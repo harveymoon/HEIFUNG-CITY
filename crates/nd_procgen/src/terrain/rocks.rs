@@ -22,7 +22,7 @@ use nd_sim::Landscape;
 /// Grid step of the placement, metres.
 pub const ROCK_STEP: f32 = 22.0;
 /// The most pieces one map holds (lowest hash kept).
-pub const MAX_ROCK_PIECES: usize = 14_000;
+pub const MAX_ROCK_PIECES: usize = 20_000;
 
 /// The shapes every rock is drawn from (one unit mesh each).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -52,6 +52,9 @@ impl RockShape {
 pub enum Formation {
     Talus,
     Scattered,
+    /// [r43-land] Bedrock breaking through a steep slope: a few big blocks
+    /// sunk side by side across it.
+    Outcrop,
     BoulderPile,
     Tor,
     Hoodoos,
@@ -80,10 +83,13 @@ impl RockTone {
     /// Linear colour, gritty and mid-dark.
     pub fn rgb(self) -> [f32; 3] {
         match self {
-            RockTone::Buff => [0.30, 0.22, 0.15],
-            RockTone::Red => [0.36, 0.16, 0.09],
-            RockTone::Grey => [0.31, 0.30, 0.29],
-            RockTone::Dark => [0.17, 0.155, 0.14],
+            // [r43-land] As light as the rock painted on the slopes they
+            // stand on (`climate::WildLook::rock`): a gray boulder was twice
+            // as light as its own hill.
+            RockTone::Buff => [0.235, 0.178, 0.126],
+            RockTone::Red => [0.270, 0.135, 0.085],
+            RockTone::Grey => [0.175, 0.166, 0.150],
+            RockTone::Dark => [0.110, 0.101, 0.091],
         }
     }
 }
@@ -197,7 +203,10 @@ fn choose(g: &Ground, arid: bool, cold: bool, pick: f32, granite: f32) -> Option
                 return Some(Formation::BoulderPile);
             }
         }
-        return (bare && pick < 0.12).then_some(Formation::Scattered);
+        if bare && pick < 0.12 {
+            return Some(Formation::Scattered);
+        }
+        return outcrop(g, pick);
     }
     // Wetter ranges: smooth domes on bare high ground, tors on ridges.
     if bare && g.high > 120.0 && g.slope < 0.45 && !cold {
@@ -215,7 +224,24 @@ fn choose(g: &Ground, arid: bool, cold: bool, pick: f32, granite: f32) -> Option
         // A generated map's steep hillside: a rock or two.
         return Some(Formation::Scattered);
     }
-    None
+    outcrop(g, pick)
+}
+
+/// [r43-land] Rock breaks through where a slope is steep, whatever grows round
+/// it, but not in woods, fields or wet ground; loose stones lie below.
+fn outcrop(g: &Ground, pick: f32) -> Option<Formation> {
+    use LandClass as L;
+    if matches!(g.class, Some(L::Trees | L::Crops | L::BuiltUp | L::Water | L::Wetland | L::Mangrove)) {
+        return None;
+    }
+    // (Counted from the top of the hash, which the picks above leave free.)
+    let roll = 0.8 - pick;
+    let chance = 0.26 * smoothstep(0.30, 0.85, g.slope);
+    if (0.0..chance).contains(&roll) {
+        Some(Formation::Outcrop)
+    } else {
+        (0.0..chance + 0.07 * smoothstep(0.12, 0.35, g.slope)).contains(&roll).then_some(Formation::Scattered)
+    }
 }
 
 /// The pieces of a formation at `p` standing at `y`.
@@ -234,6 +260,23 @@ fn pieces_of(f: Formation, p: Vec2, y: f32, seed: u64, i: i32, j: i32, arid: boo
                 let s = 0.6 + r(40 + k as u64) * 1.8;
                 let q = p + Vec2::from_angle(a) * d;
                 out.push(piece(RockShape::Block, if arid { RockTone::Red } else { RockTone::Dark }, Vec3::new(q.x, y - s * 0.3, q.y), Vec3::new(s, s * 0.8, s * 1.2), a, (r(50 + k as u64) - 0.5) * 0.6));
+            }
+        }
+        Formation::Outcrop => {
+            // Ribs of bedrock side by side, 2-6 m long, more than half of each
+            // in the ground, all lying the same way.
+            let n = 3 + (r(12) * 4.0) as usize;
+            let along = Vec2::from_angle(yaw);
+            let tone = if arid { RockTone::Buff } else if r(13) < 0.6 { RockTone::Grey } else { RockTone::Dark };
+            for k in 0..n {
+                let s = 1.1 + r(40 + k as u64).powi(2) * 2.6;
+                let q = p + along * ((k as f32 - n as f32 * 0.5) * 2.3 + r(20 + k as u64)) + along.perp() * (r(30 + k as u64) - 0.5) * 5.0;
+                out.push(piece(RockShape::Block, tone, Vec3::new(q.x, y - s * 0.55, q.y), Vec3::new(s * 1.35, s, s * 0.85), yaw + (r(50 + k as u64) - 0.5) * 0.5, (r(60 + k as u64) - 0.5) * 0.5));
+            }
+            for k in 0..2 {
+                let s = 0.35 + r(70 + k) * 0.6;
+                let q = p + Vec2::from_angle(r(80 + k) * std::f32::consts::TAU) * (3.0 + 5.0 * r(90 + k));
+                out.push(piece(RockShape::Boulder, tone, Vec3::new(q.x, y - s * 0.35, q.y), Vec3::new(s, s * 0.8, s), yaw, 0.0));
             }
         }
         Formation::Scattered => {
@@ -385,62 +428,131 @@ pub fn place_rocks(cands: &[RockSpot], clear: &(dyn Fn(Vec2) -> bool + Sync), dr
         .collect()
 }
 
-/// A lumpy ring-stacked solid round the y axis: `profile` is (radius,
-/// height) from the bottom up, `sides` round, the radius jittered by
-/// `lump` per vertex (seeded), banded light and dark by `bands` (0: none).
-fn lumpy(profile: &[(f32, f32)], sides: usize, lump: f32, salt: u64, bands: f32) -> MeshData {
-    let mut m = MeshData::default();
+/// How a rock's shape is broken out of its smooth profile.
+struct Cut {
+    /// How far its surface swells and dips, a share of its radius.
+    lump: f32,
+    /// Flat faces split off it (joints), and how deep into it they lie.
+    joints: usize,
+    deep: f32,
+    /// Bands of harder and softer rock over its height (0: none).
+    bands: f32,
+    salt: u64,
+}
+
+/// [r43-land] A rock round the y axis: `profile` is (radius, height) from the
+/// bottom up, `sides` round; its surface swelled and dipped, split along flat
+/// joints, shaded face by face, dark and earthy at its foot, streaked, in its
+/// `tone`. (It was a smooth lathe-turned dome in one flat color.)
+fn stone(profile: &[(f32, f32)], sides: usize, cut: &Cut, tone: [f32; 3]) -> MeshData {
+    let h = |k: u64| h01(cut.salt, k as i32, 7, 3);
+    let swell = |a: f32, y: f32, k: u64| {
+        let f = |n: f32, m: f32, s: u64| (a * n + h(s) * 6.28 + (y * m + h(s + 1) * 6.28).sin() * 1.3).sin();
+        f(2.0, 3.0, k) * 0.5 + f(3.0, 5.0, k + 2) * 0.32 + f(5.0, 8.0, k + 4) * 0.18
+    };
+    let mid = Vec3::Y * 0.42;
+    let joints: Vec<(Vec3, f32)> = (0..cut.joints as u64)
+        .map(|k| {
+            let (a, up) = ((k as f32 + 0.6 * h(k + 40)) / cut.joints as f32 * std::f32::consts::TAU, 0.9 * h(k + 60) - 0.12);
+            (Vec3::new(a.cos(), up, a.sin()).normalize(), 1.0 - cut.deep * (0.35 + 0.65 * h(k + 80)))
+        })
+        .collect();
+    let split = |q: Vec3| {
+        let mut d = q - mid;
+        for (n, far) in &joints {
+            // (The reach of the ellipsoid that way: rocks are 1 round, 0.6 up.)
+            let over = d.dot(*n) - far * Vec3::new(n.x, n.y * 0.6, n.z).length();
+            if over > 0.0 {
+                d -= *n * over;
+            }
+        }
+        mid + d
+    };
     let rings: Vec<Vec<Vec3>> = profile
         .iter()
-        .enumerate()
-        .map(|(ri, &(r, y))| {
+        .map(|&(r, y)| {
             (0..sides)
                 .map(|k| {
                     let a = k as f32 / sides as f32 * std::f32::consts::TAU;
-                    let j = 1.0 + (h01(salt, ri as i32, k as i32, 9) - 0.5) * 2.0 * lump;
-                    Vec3::new(a.cos() * r * j, y, a.sin() * r * j)
+                    let j = 1.0 + swell(a, y * 4.0, 10) * cut.lump;
+                    let q = Vec3::new(a.cos() * r * j, y, a.sin() * r * j);
+                    if cut.joints > 0 { split(q) } else { q }
                 })
                 .collect()
         })
         .collect();
-    m.strip(&rings, [1.0; 4]);
-    if bands > 0.0 {
-        for (k, p) in m.positions.iter().enumerate() {
-            let band = ((p[1] * bands).floor() as i32).rem_euclid(3);
-            let c = [1.0, 0.78, 1.15][band as usize];
-            m.colors[k] = [c, c * 0.97, c * 0.94, 1.0];
+    let mut solid = MeshData::default();
+    solid.strip(&rings, [1.0; 4]);
+    // A cap, where the profile stops short of a point.
+    if let Some(top) = rings.last().filter(|_| profile.last().is_some_and(|p| p.0 > 0.05)) {
+        let c = top.iter().sum::<Vec3>() / sides as f32;
+        for i in 0..sides {
+            solid.tri_facing(top[i], top[(i + 1) % sides], c, Vec3::Y, [1.0; 4]);
+        }
+    }
+    // Face by face: each triangle its own normal, softened a little.
+    let mut m = MeshData::default();
+    for (n, t) in solid.indices.chunks_exact(3).enumerate() {
+        let q = [t[0], t[1], t[2]].map(|i| Vec3::from(solid.positions[i as usize]));
+        let c = (q[0] + q[1] + q[2]) / 3.0;
+        let mut flat = (q[1] - q[0]).cross(q[2] - q[0]).normalize_or_zero();
+        if flat == Vec3::ZERO {
+            continue;
+        }
+        let round = Vec3::from(solid.normals[t[0] as usize]) + Vec3::from(solid.normals[t[1] as usize]) + Vec3::from(solid.normals[t[2] as usize]);
+        if flat.dot(round) < 0.0 && flat.dot(c - Vec3::Y * c.y * 0.8) < 0.0 {
+            flat = -flat;
+        }
+        let face = 0.88 + 0.24 * h01(cut.salt, n as i32 / 2, 11, 5);
+        for p in q {
+            let away = (p - mid).normalize_or(Vec3::Y);
+            let normal = (flat * 0.72 + away * 0.28).normalize_or(flat);
+            let a = p.z.atan2(p.x);
+            let streak = 0.93 + 0.14 * swell(a * 2.0, p.y * 1.5, 30);
+            let foot = smoothstep(-0.05, 0.38, p.y);
+            let band = if cut.bands > 0.0 { [1.0, 0.76, 1.16][((p.y * cut.bands + 0.25 * swell(a, 0.0, 50)).floor() as i32).rem_euclid(3) as usize] } else { 1.0 };
+            let k = face * streak * band * (0.62 + 0.38 * foot);
+            let earthy = 0.35 * (1.0 - foot);
+            m.positions.push(p.to_array());
+            m.normals.push(normal.to_array());
+            m.colors.push([(tone[0] * (1.0 - earthy) + 0.095 * earthy) * k, (tone[1] * (1.0 - earthy) + 0.074 * earthy) * k, (tone[2] * (1.0 - earthy) + 0.048 * earthy) * k, 1.0]);
+            m.uvs.push([p.x + p.z, p.y]);
+            let along = Vec3::Y.cross(normal).normalize_or(Vec3::X);
+            m.tangents.push([along.x, along.y, along.z, 1.0]);
+            m.indices.push(m.positions.len() as u32 - 1);
         }
     }
     m
 }
 
-/// The unit mesh of a shape at a level of detail (`far`: a few triangles
-/// for the distance).
-pub fn unit_mesh(shape: RockShape, far: bool) -> MeshData {
-    let (sides, step) = if far { (5, 2) } else { (9, 1) };
-    let pick = |v: &[(f32, f32)]| v.iter().step_by(step).copied().chain(if step > 1 && (v.len() - 1) % step != 0 { v.last().copied() } else { None }).collect::<Vec<_>>();
+/// The unit mesh of a shape in a tone at a level of detail (`far`: a few
+/// triangles for the distance).
+pub fn unit_mesh(shape: RockShape, tone: RockTone, far: bool) -> MeshData {
+    let thin = |v: &[(f32, f32)]| if far { v.iter().step_by(2).copied().chain((v.len() % 2 == 0).then(|| v[v.len() - 1])).collect::<Vec<_>>() } else { v.to_vec() };
+    let round = |near: usize, away: usize| if far { away } else { near };
+    let rgb = tone.rgb();
     match shape {
         RockShape::Boulder => {
-            let prof = [(0.55, -0.1), (0.92, 0.18), (1.0, 0.45), (0.85, 0.75), (0.45, 0.95), (0.08, 1.0)];
-            lumpy(&pick(&prof), sides, 0.16, 0xB0, 0.0)
+            let prof = [(0.60, -0.1), (0.86, 0.06), (0.98, 0.24), (1.0, 0.42), (0.93, 0.60), (0.76, 0.78), (0.50, 0.92), (0.24, 0.99), (0.04, 1.0)];
+            stone(&thin(&prof), round(13, 6), &Cut { lump: 0.10, joints: 6, deep: 0.34, bands: 0.0, salt: 0xB0 }, rgb)
         }
         RockShape::Block => {
-            let prof = [(0.9, -0.1), (1.0, 0.5), (0.7, 1.0)];
-            lumpy(&prof, if far { 4 } else { 5 }, 0.25, 0xB1, 0.0)
+            let prof = [(0.92, -0.1), (1.0, 0.15), (1.0, 0.45), (0.95, 0.70), (0.80, 0.90), (0.52, 1.0), (0.04, 1.02)];
+            stone(&thin(&prof), round(12, 5), &Cut { lump: 0.13, joints: 7, deep: 0.55, bands: 0.0, salt: 0xB1 }, rgb)
         }
         RockShape::Hoodoo => {
             // A bulging, necked column under a wider cap rock.
             let prof = [(1.0, 0.0), (0.82, 0.12), (0.6, 0.28), (0.72, 0.42), (0.5, 0.58), (0.62, 0.72), (0.42, 0.84), (1.05, 0.88), (0.95, 0.97), (0.35, 1.0)];
-            lumpy(&pick(&prof), sides, 0.1, 0xB2, 9.0)
+            stone(&thin(&prof), round(11, 5), &Cut { lump: 0.14, joints: 0, deep: 0.0, bands: 9.0, salt: 0xB2 }, rgb)
         }
         RockShape::Butte => {
             // A talus apron, steep walls, a flat cap.
-            let prof = [(1.7, 0.0), (1.25, 0.18), (1.05, 0.3), (1.0, 0.55), (0.98, 0.8), (0.95, 0.97), (0.9, 1.0)];
-            lumpy(&pick(&prof), if far { 6 } else { 12 }, 0.09, 0xB3, 6.0)
+            let prof = [(1.7, 0.0), (1.42, 0.09), (1.22, 0.18), (1.05, 0.3), (1.03, 0.42), (0.98, 0.55), (1.0, 0.68), (0.94, 0.8), (0.96, 0.97), (0.9, 1.0)];
+            stone(&thin(&prof), round(22, 7), &Cut { lump: 0.12, joints: 0, deep: 0.0, bands: 6.0, salt: 0xB3 }, rgb)
         }
         RockShape::Dome => {
-            let prof = [(1.05, -0.05), (1.0, 0.15), (0.92, 0.42), (0.75, 0.68), (0.48, 0.88), (0.18, 0.98), (0.02, 1.0)];
-            lumpy(&pick(&prof), if far { 7 } else { 14 }, 0.03, 0xB4, 0.0)
+            let prof = [(1.05, -0.05), (1.02, 0.08), (0.99, 0.2), (0.93, 0.36), (0.88, 0.5), (0.77, 0.63), (0.68, 0.75), (0.5, 0.86), (0.33, 0.94), (0.16, 0.985), (0.02, 1.0)];
+            stone(&thin(&prof), round(26, 8), &Cut { lump: 0.09, joints: 4, deep: 0.2, bands: 0.0, salt: 0xB4 }, rgb)
         }
     }
 }
@@ -489,6 +601,23 @@ mod tests {
         assert_eq!(share(|p| choose(&plain, true, false, p, 0.1), Formation::Tor), 0.0);
     }
 
+    /// [r43-land] Bedrock breaks through steep slopes, not level ground, woods
+    /// or fields; and no gray rock is lighter than the painted rock by more
+    /// than a third.
+    #[test]
+    fn steep_slopes_show_their_rock() {
+        for arid in [true, false] {
+            let steep = g(0.8, 0.0, 0.0, Some(LandClass::Grass), 200.0);
+            assert!(share(|p| choose(&steep, arid, false, p, 0.2), Formation::Outcrop) > 0.12, "arid {arid}");
+            for class in [LandClass::Trees, LandClass::Crops] {
+                assert_eq!(share(|p| choose(&g(0.8, 0.0, 0.0, Some(class), 200.0), arid, false, p, 0.2), Formation::Outcrop), 0.0);
+            }
+            assert_eq!(share(|p| choose(&g(0.1, 0.0, 0.0, Some(LandClass::Grass), 200.0), arid, false, p, 0.2), Formation::Outcrop), 0.0);
+        }
+        let painted = crate::climate::look(nd_sim::Climate::Temperate).wild.rock;
+        assert!(RockTone::Grey.rgb()[1] < painted[1] * 1.33);
+    }
+
     #[test]
     fn domes_stand_on_bare_high_ground_of_wetter_ranges() {
         let high = g(0.2, 0.0, 0.0, Some(LandClass::Bare), 400.0);
@@ -531,8 +660,12 @@ mod tests {
     #[test]
     fn unit_meshes_have_a_cheap_far_level() {
         for s in RockShape::ALL {
-            let near = unit_mesh(s, false);
-            let far = unit_mesh(s, true);
+            let near = unit_mesh(s, RockTone::Grey, false);
+            let far = unit_mesh(s, RockTone::Grey, true);
+            // [r43-land] A broken surface, not one smooth color.
+            let light = |m: &MeshData| m.colors.iter().fold((f32::MAX, 0.0f32), |(a, b), c| (a.min(c[1]), b.max(c[1])));
+            let (lo, hi) = light(&near);
+            assert!(hi > lo * 1.35, "{s:?}: {lo}..{hi}");
             assert!(!near.indices.is_empty() && !far.indices.is_empty(), "{s:?}");
             assert!(far.indices.len() < near.indices.len(), "{s:?}: far {} near {}", far.indices.len(), near.indices.len());
         }

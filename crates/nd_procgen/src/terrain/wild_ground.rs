@@ -85,11 +85,8 @@ impl LandColours {
         }
         // Dark scrub in patches low on the slopes, and what gathers in the
         // beds of the gullies, high or low.
-        let low = 1.0 - smoothstep(90.0, 330.0, lift);
-        let clump = broad * 0.45 + mid * 0.4 + fine * 0.15 - r.crest * 0.16;
-        let scrub = smoothstep(0.66 - 0.30 * look.scrubby, 0.80 - 0.30 * look.scrubby, clump) * (0.35 + 0.65 * low) * smoothstep(0.04, 0.16, steep + 0.06 * look.scrubby);
+        let (scrub, bed) = self.brush(broad, mid, fine, steep, r, lift);
         rgb = mix(rgb, look.scrub, scrub * 0.9);
-        let bed = smoothstep(0.12, 0.62, -r.crest) * smoothstep(0.05, 0.4, r.cut) * (1.0 - 0.45 * smoothstep(330.0, 620.0, lift));
         rgb = mix(rgb, look.bed, bed * 0.88);
         if let Some(c) = s.cover {
             rgb = self.covered(rgb, c, broad);
@@ -106,6 +103,35 @@ impl LandColours {
         Wild { rgb: self.snowed(rgb, s.h, up, r.crest), rock }
     }
 
+    /// How much of a place the scrub of the lower slopes takes, and the brush
+    /// of the gullies' beds.
+    fn brush(&self, broad: f32, mid: f32, fine: f32, steep: f32, r: Relief, lift: f32) -> (f32, f32) {
+        let k = self.wild_look.scrubby;
+        let low = 1.0 - smoothstep(90.0, 330.0, lift);
+        let clump = broad * 0.45 + mid * 0.4 + fine * 0.15 - r.crest * 0.16;
+        let scrub = smoothstep(0.66 - 0.30 * k, 0.80 - 0.30 * k, clump) * (0.35 + 0.65 * low) * smoothstep(0.04, 0.16, steep + 0.06 * k);
+        let bed = smoothstep(0.12, 0.62, -r.crest) * smoothstep(0.05, 0.4, r.cut) * (1.0 - 0.45 * smoothstep(330.0, 620.0, lift));
+        (scrub, bed)
+    }
+
+    /// How thickly low plants stand at `p` in open country, 0..1: where the
+    /// ground is painted with brush ([`wild`](Self::wild)), a few elsewhere,
+    /// none on rock.
+    pub(crate) fn undergrowth_at(&self, height: &dyn Fn(Vec2) -> f32, p: Vec2) -> f32 {
+        let seed = self.seed;
+        let slope = super::relief::slope_of(height, p, SLOPE_STEP);
+        let steep = slope.length();
+        if steep > 0.95 {
+            return 0.0;
+        }
+        let lift = height(p) - self.base;
+        let r = carve(seed, p, slope, lift, 12.0);
+        let broad = patch(seed ^ 0xA1, p, 310.0) * 0.6 + patch(seed ^ 0xA2, p, 120.0) * 0.4;
+        let mid = patch(seed ^ 0xA3, p, 47.0) * 0.6 + patch(seed ^ 0xA4, p, 19.0) * 0.4;
+        let (scrub, bed) = self.brush(broad, mid, patch(seed ^ 0xA5, p, 8.0), steep, r, lift);
+        (0.10 + 0.55 * scrub + 0.6 * bed).min(0.85) * (1.0 - smoothstep(0.6, 0.95, steep + 0.2 * r.crest))
+    }
+
     /// [`wild`](Self::wild) at `p` on the natural ground `height`, with the
     /// water's relief down to `finest` meters.
     pub(crate) fn wild_at(&self, height: &dyn Fn(Vec2) -> f32, p: Vec2, step: f32, water: f32, cover: Option<SpotCover>, finest: f32) -> (Wild, Relief) {
@@ -114,6 +140,13 @@ impl LandColours {
         let relief = carve(self.seed, p, slope, h - self.base, finest);
         (self.wild(WildSpot { p, h, slope, relief, water, cover, finest }), relief)
     }
+}
+
+/// How thickly low plants stand in the open country of `land`, 0..1, by
+/// place.
+pub fn low_plants<'a>(land: &'a nd_sim::Landscape, palette: &crate::Palette) -> impl Fn(Vec2) -> f32 + 'a {
+    let colours = LandColours::for_land(land, palette);
+    move |p| if land.water_distance(p) < 9.0 { 0.0 } else { colours.undergrowth_at(&|q| land.height(q), p) }
 }
 
 /// How far each way the slope is read, meters: wide enough to smooth the
@@ -257,5 +290,71 @@ impl GroundSpot {
     #[cfg(test)]
     pub(crate) fn plain(d: f32, wild: Wild) -> Self {
         Self { v: 0.5, d, hot: None, wild, rock: 0.0, talus: 0.0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nd_sim::Climate;
+
+    fn spot(p: Vec2, h: f32, slope: Vec2, relief: Relief) -> WildSpot {
+        WildSpot { p, h, slope, relief, water: 400.0, cover: None, finest: 4.0 }
+    }
+
+    fn lum(c: [f32; 3]) -> f32 {
+        0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    }
+
+    /// Rock on the steep crests, brush in the beds, neither on the flat; the
+    /// arctic's beds hold snow instead.
+    #[test]
+    fn rock_on_the_crests_and_brush_in_the_beds() {
+        for climate in [Climate::Temperate, Climate::Tropical, Climate::Desert, Climate::Volcanic, Climate::Arctic] {
+            let c = LandColours::for_climate(climate, &crate::Palette::default());
+            let mean = |slope: f32, crest: f32| {
+                let at = |k: usize| c.wild(spot(Vec2::new((k % 40) as f32 * 31.0, (k / 40) as f32 * 31.0), 120.0, Vec2::new(slope, 0.0), Relief { crest, cut: smoothstep(0.09, 0.4, slope), ..Default::default() }));
+                let all: Vec<Wild> = (0..1600).map(at).collect();
+                (all.iter().map(|w| w.rock).sum::<f32>() / 1600.0, all.iter().map(|w| lum(w.rgb)).sum::<f32>() / 1600.0)
+            };
+            let (flat, crest, bed) = (mean(0.02, 0.0), mean(0.75, 0.9), mean(0.45, -0.9));
+            assert!(flat.0 < 0.02, "{climate:?}: rock on level ground {}", flat.0);
+            assert!(crest.0 > 0.5, "{climate:?}: rock on a steep crest {}", crest.0);
+            if climate == Climate::Arctic {
+                assert!(bed.1 > crest.1, "snow in the beds");
+            } else {
+                assert!(bed.1 < flat.1 * 0.85, "{climate:?}: beds {} flat {}", bed.1, flat.1);
+            }
+        }
+    }
+
+    /// Open level country is no flat carpet, and in no climate near black (a
+    /// lava field's stood at 0.03, under dark asphalt).
+    #[test]
+    fn open_country_is_patchy_and_not_black() {
+        for climate in [Climate::Temperate, Climate::Tropical, Climate::Desert, Climate::Volcanic, Climate::Arctic] {
+            let c = LandColours::for_climate(climate, &crate::Palette::default());
+            let mut v: Vec<f32> = (0..3600).map(|k| lum(c.wild(spot(Vec2::new((k % 60) as f32 * 9.0, (k / 60) as f32 * 9.0), 20.0, Vec2::new(0.05, 0.02), Relief::default())).rgb)).collect();
+            v.sort_by(f32::total_cmp);
+            let mean = v.iter().sum::<f32>() / v.len() as f32;
+            assert!(mean > 0.05, "{climate:?}: {mean}");
+            assert!(v[3240] > v[360] * 1.12, "{climate:?}: {} to {}", v[360], v[3240]);
+        }
+    }
+
+    /// The pictures are the land's alone: drawn twice they are the same, and
+    /// they show the relief on the slopes.
+    #[test]
+    fn the_pictures_are_the_same_each_time() {
+        let params = nd_sim::LandscapeParams { preset: nd_sim::LandscapePreset::RiverValley, seed: 5, ..Default::default() };
+        let land = nd_sim::Landscape::generate(&params);
+        let far = FarLand::new(&land);
+        let colours = LandColours::for_land(&land, &crate::Palette::default());
+        let half = land.land_half();
+        let draw = || level(&colours, &far, &|p| land.height(p), half, 128, half);
+        let (a, b) = (draw(), draw());
+        assert!(a.color == b.color && a.shape == b.shape);
+        assert_eq!(a.color.len(), (0..mip_count(128)).map(|k| (128usize >> k).pow(2) * 4).sum::<usize>());
+        assert!(a.shape.chunks(4).take(128 * 128).filter(|t| t[0].abs_diff(128) > 8 || t[1].abs_diff(128) > 8).count() > 200, "no relief");
     }
 }

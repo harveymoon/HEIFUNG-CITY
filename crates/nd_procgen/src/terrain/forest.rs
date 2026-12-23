@@ -277,6 +277,22 @@ pub struct ForestInput<'a> {
     pub burnt: &'a dyn Fn(Vec2) -> bool,
 }
 
+/// [r43-land] More trees than the sim's field has where water runs together
+/// at the foot of a slope and in its hollows, as far as the climate grows
+/// them there. Drawn only: the field itself is the sim's (the land's value
+/// reads it).
+pub fn foot_wood(flora: Flora, site: &Site) -> f32 {
+    let most = match flora {
+        Flora::Palms => 0.42,
+        Flora::Leafy => 0.36,
+        Flora::Conifers => 0.24,
+        Flora::Moss => 0.08,
+        Flora::Dry => 0.05,
+    };
+    use nd_sim::geom::smoothstep;
+    most * smoothstep(0.05, 0.16, site.slope) * (1.0 - smoothstep(0.55, 0.85, site.slope)) * smoothstep(0.3, -3.0, site.relief)
+}
+
 /// The site from a coarse grid of heights and water distances, on the
 /// map's lattice (nodes every [`COARSE`] tree steps from `-half - step`), over
 /// all of it or a window of it: a window's nodes are the same nodes the
@@ -321,7 +337,8 @@ impl Coarse {
                 let gy = (h(i, j + 1) - h(i, j - 1)) / (2.0 * step);
                 let around = (h(i + 2, j) + h(i - 2, j) + h(i, j + 2) + h(i, j - 2)) * 0.25;
                 let site = Site { height, water, slope: (gx * gx + gy * gy).sqrt(), relief: height - around };
-                d.push(field.density_wild(at(i, j), &site));
+                let d0 = field.density_wild(at(i, j), &site);
+                d.push(d0 + foot_wood(field.flora, &site) * (1.0 - d0));
                 sites.push(site);
             }
         }
@@ -571,13 +588,16 @@ pub fn preserve_spots(poly: &[Vec2], seed: u64, flora: Flora, clear: &dyn Fn(Vec
 
 fn leaf_of(pal: &Palette, s: &TreeSpot) -> [f32; 3] {
     let t = s.tint;
+    // [r43-land] Each tree's own green, drier or fresher as well as lighter
+    // or darker than its neighbor's.
+    let u = (t * 7.31 + 0.37).fract();
     match s.species {
         Species::Conifer => mul(pal.foliage, 0.55 + t * 0.3),
         Species::Birch => mul(mix(pal.foliage, [0.22, 0.26, 0.07], 0.35), 0.9 + t * 0.3),
         Species::Acacia => mul(mix(pal.foliage, pal.foliage_dry, 0.4), 0.85 + t * 0.3),
         Species::Bush => mul(mix(pal.foliage, pal.foliage_dry, t * 0.35), 0.75 + t * 0.35),
         Species::Cactus => mul(mix(pal.foliage, [0.10, 0.16, 0.08], 0.5), 0.9 + t * 0.2),
-        _ => mul(pal.foliage, 0.7 + t * 0.5),
+        _ => mul(mix(pal.foliage, pal.foliage_dry, u * u * 0.5), 0.62 + t * 0.5),
     }
 }
 
@@ -785,12 +805,14 @@ pub struct Occupancy {
     cells: Vec<u8>,
     /// The highest point of a tall thing over each cell (0 if none).
     tops: Vec<f32>,
+    /// Lawn or bare earth is drawn there (something can grow in it).
+    soft: Vec<bool>,
 }
 
 impl Occupancy {
     pub fn of(g: &Geometry, lo: Vec2, hi: Vec2) -> Occupancy {
         let n = (((hi.x - lo.x).ceil() as i32 + 1).clamp(1, 600), ((hi.y - lo.y).ceil() as i32 + 1).clamp(1, 600));
-        let mut me = Occupancy { lo, n, cells: vec![0; (n.0 * n.1) as usize], tops: vec![0.0; (n.0 * n.1) as usize] };
+        let mut me = Occupancy { lo, n, cells: vec![0; (n.0 * n.1) as usize], tops: vec![0.0; (n.0 * n.1) as usize], soft: vec![false; (n.0 * n.1) as usize] };
         let mut layers: Vec<(crate::surface::Surface, &crate::mesh::MeshData)> = g.iter().collect();
         for lod in [crate::surface::Lod::Mid, crate::surface::Lod::Near, crate::surface::Lod::Close] {
             layers.extend(g.detail_iter(lod));
@@ -801,6 +823,7 @@ impl Occupancy {
                 let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.positions[i as usize]);
                 let top = a[1].max(b[1]).max(c[1]);
                 if top < 0.3 && ground_ok {
+                    me.soften([a, b, c].map(|q| Vec2::new(q[0], q[2])));
                     continue;
                 }
                 // A garden tree's crown overhead mingles with a kept one's
@@ -814,6 +837,30 @@ impl Occupancy {
             }
         }
         me
+    }
+
+    fn soften(&mut self, t: [Vec2; 3]) {
+        let lo = t[0].min(t[1]).min(t[2]) - self.lo;
+        let hi = t[0].max(t[1]).max(t[2]) - self.lo;
+        let side = (t[1] - t[0]).perp_dot(t[2] - t[0]).signum();
+        for j in (lo.y.floor() as i32).max(0)..=(hi.y.floor() as i32).min(self.n.1 - 1) {
+            for i in (lo.x.floor() as i32).max(0)..=(hi.x.floor() as i32).min(self.n.0 - 1) {
+                let p = self.lo + Vec2::new(i as f32 + 0.5, j as f32 + 0.5);
+                if (0..3).all(|k| (t[(k + 1) % 3] - t[k]).perp_dot(p - t[k]) * side >= 0.0) {
+                    self.soft[(j * self.n.0 + i) as usize] = true;
+                }
+            }
+        }
+    }
+
+    /// Is there lawn or earth at `p` with nothing on it?
+    pub fn open_soil(&self, p: Vec2) -> bool {
+        let q = p - self.lo;
+        let (i, j) = (q.x.floor() as i32, q.y.floor() as i32);
+        i >= 0 && j >= 0 && i < self.n.0 && j < self.n.1 && {
+            let k = (j * self.n.0 + i) as usize;
+            self.soft[k] && self.cells[k] == 0
+        }
     }
 
     fn raster(&mut self, t: [Vec2; 3], v: u8, top: f32) {
@@ -971,9 +1018,142 @@ pub fn draw_kept(g: &mut Geometry, pal: &Palette, spots: &[TreeSpot], poly: &[Ve
     n
 }
 
+/// [r43-land] The most trees and shrubs [`plant_yard`] adds to one lot.
+const YARD_TREES: usize = 7;
+const YARD_SHRUBS: usize = 14;
+/// A yard's own tree stands this far from the house, so it hides neither its
+/// windows nor its signs; by a street only shrubs grow, under 0.9 m, so a
+/// driver at the corner sees over them.
+const YARD_OFF_HOUSE: f32 = 3.2;
+const YARD_OFF_STREET: f32 = 4.0;
+
+/// [r43-land] Plant the open soil a low building's lot has left (its lawn
+/// and beds, never its paving, drive or paths): trees where there is room
+/// for a whole crown inside the lot, shrubs in what is left. `streets` are the
+/// lot's edges on a street. Drawn only; every pick is a hash of its place.
+/// Returns how many trees and shrubs.
+pub fn plant_yard(g: &mut Geometry, pal: &Palette, poly: &[Vec2], streets: &[[Vec2; 2]]) -> (usize, usize) {
+    let share = match pal.flora {
+        Flora::Palms => 0.62,
+        Flora::Leafy => 0.55,
+        Flora::Conifers => 0.36,
+        Flora::Moss | Flora::Dry => 0.20,
+    };
+    if poly.len() < 3 {
+        return (0, 0);
+    }
+    let lo = poly.iter().copied().fold(Vec2::splat(f32::MAX), Vec2::min);
+    let hi = poly.iter().copied().fold(Vec2::splat(f32::MIN), Vec2::max);
+    if (hi - lo).max_element() > 150.0 {
+        return (0, 0);
+    }
+    let occ = Occupancy::of(g, lo - Vec2::splat(1.0), hi + Vec2::splat(1.0));
+    // Trees already there (their trunks and crowns are not on the grid).
+    let mut placed: Vec<(Vec2, f32)> = Vec::new();
+    let (mut trees, mut shrubs) = (0, 0);
+    let to_street = |p: Vec2| streets.iter().map(|[a, b]| nd_sim::roads::project_on_segment(p, *a, *b).1.distance(p)).fold(f32::MAX, f32::min);
+    let soil = |p: Vec2, r: f32| occ.open_soil(p) && [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y].iter().all(|d| occ.open_soil(p + *d * r));
+    for (step, salt) in [(4.5f32, 0xD1u64), (2.4, 0xD2)] {
+        let tree = salt == 0xD1;
+        let (i0, j0) = ((lo.x / step).floor() as i32, (lo.y / step).floor() as i32);
+        let (i1, j1) = ((hi.x / step).ceil() as i32, (hi.y / step).ceil() as i32);
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let r = |k: u64| h01(salt, i, j, k);
+                if r(0) > share || if tree { trees >= YARD_TREES } else { shrubs >= YARD_SHRUBS } {
+                    continue;
+                }
+                let p = (Vec2::new(i as f32, j as f32) + Vec2::new(r(1), r(2))) * step;
+                if !nd_sim::geom::point_in_polygon(p, poly) || !soil(p, 0.9) {
+                    continue;
+                }
+                let edge = crate::buildings::parts::distance_to_boundary(p, poly);
+                let street = to_street(p);
+                let (any, mid, tall) = occ.clearance(p, 8.0);
+                let gap = placed.iter().map(|(q, c)| q.distance(p) - c).fold(f32::MAX, f32::min);
+                if tree {
+                    // The crown inside the lot, off the house and its
+                    // neighbors' crowns.
+                    let room = (edge - 0.3).min(tall - 1.4).min(gap - 0.6);
+                    if any < 0.9 || mid < 1.2 || tall < YARD_OFF_HOUSE || street < YARD_OFF_STREET || room < 1.3 {
+                        continue;
+                    }
+                    let canopy = room.min(1.6 + 1.6 * r(3));
+                    let h = (canopy * (2.7 + 0.8 * r(4))).clamp(4.2, 9.5);
+                    crate::trees::climate_tree(g, pal, p, h, canopy, mul(pal.foliage, 0.72 + 0.36 * r(5)));
+                    placed.push((p, canopy));
+                    trees += 1;
+                } else {
+                    let c = 0.45 + 0.4 * r(3);
+                    if any < 0.5 || tall < 0.9 || edge < c + 0.1 || gap < 0.2 {
+                        continue;
+                    }
+                    let h = if street < YARD_OFF_STREET + 2.0 { 0.5 + 0.35 * r(4) } else { 0.8 + 0.9 * r(4) };
+                    crate::trees::tree(g, p, 0.0, Species::Bush, h, c, pal.bark, mul(mix(pal.foliage, pal.foliage_dry, 0.5 * r(6)), 0.62 + 0.4 * r(5)));
+                    placed.push((p, c));
+                    shrubs += 1;
+                }
+            }
+        }
+    }
+    (trees, shrubs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [r43-land] A yard's plants stand in its open soil: none on paving,
+    /// none tall by a street, no crown over the lot's edge or on the house.
+    #[test]
+    fn a_yard_is_planted_in_its_own_soil() {
+        use crate::color::rgba;
+        use crate::surface::Surface;
+        let poly = [Vec2::ZERO, Vec2::new(40.0, 0.0), Vec2::new(40.0, 40.0), Vec2::new(0.0, 40.0)];
+        let mut g = Geometry::default();
+        let quad = |g: &mut Geometry, s: Surface, a: Vec2, b: Vec2, y: f32| {
+            let v = |x: f32, z: f32| glam::Vec3::new(x, y, z);
+            g.part(s).quad_facing([v(a.x, a.y), v(b.x, a.y), v(b.x, b.y), v(a.x, b.y)], glam::Vec3::Y, rgba([0.2; 3]));
+        };
+        quad(&mut g, Surface::Lawn, Vec2::ZERO, Vec2::splat(40.0), 0.02);
+        quad(&mut g, Surface::Pavers, Vec2::new(4.0, 0.0), Vec2::new(8.0, 40.0), 0.04);
+        g.part(Surface::Brick).boxed(glam::Vec3::new(26.0, 3.0, 14.0), glam::Vec3::new(10.0, 6.0, 8.0), 0.0, rgba([0.3; 3]));
+        let mut before = g.clone();
+        let streets = [[poly[0], poly[1]]];
+        let pal = Palette { flora: Flora::Leafy, ..Palette::default() };
+        let (trees, shrubs) = plant_yard(&mut g, &pal, &poly, &streets);
+        assert!(trees >= 3 && shrubs >= 6, "{trees} trees, {shrubs} shrubs");
+        g.flatten_detail();
+        before.flatten_detail();
+        for (s, m) in g.iter() {
+            let from = before.get(s).positions.len();
+            for q in &m.positions[from..] {
+                let p = Vec2::new(q[0], q[2]);
+                assert!(p.x > -0.6 && p.y > -0.6 && p.x < 40.6 && p.y < 40.6, "{s:?} over the lot's edge at {p}");
+                assert!(p.y > 1.0 || q[1] < 1.6, "tall by the street: {q:?}");
+                assert!(!(p.x > 21.0 && p.x < 31.0 && p.y > 10.0 && p.y < 18.0), "in the house at {p}");
+            }
+            if s == Surface::Bark {
+                assert!(m.positions[from..].iter().filter(|q| q[1] < 0.2).all(|q| !(4.0..8.0).contains(&q[0])), "a trunk on the paving");
+            }
+        }
+        let mut again = Geometry::default();
+        quad(&mut again, Surface::Pavers, Vec2::ZERO, Vec2::splat(40.0), 0.02);
+        assert_eq!(plant_yard(&mut again, &pal, &poly, &streets), (0, 0), "a paved lot");
+    }
+
+    /// [r43-land] Hill feet and hollows are wooded where the climate has
+    /// woods; level ground and crests keep the sim's own field.
+    #[test]
+    fn woods_gather_at_the_foot_of_a_slope() {
+        let site = |slope: f32, relief: f32| Site { height: 30.0, water: 400.0, slope, relief };
+        for f in [Flora::Leafy, Flora::Palms, Flora::Conifers] {
+            assert!(foot_wood(f, &site(0.3, -4.0)) > 0.2, "{f:?}");
+            assert_eq!(foot_wood(f, &site(0.0, -4.0)), 0.0);
+            assert_eq!(foot_wood(f, &site(0.3, 1.0)), 0.0);
+        }
+        assert!(foot_wood(Flora::Dry, &site(0.3, -4.0)) < 0.1);
+    }
 
     fn flat_ground(_: Vec2) -> (f32, f32) {
         (0.0, 1e4)

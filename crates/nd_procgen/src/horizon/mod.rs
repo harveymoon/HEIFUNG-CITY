@@ -144,14 +144,33 @@ pub fn far_ground(far: &FarLand, near: &(dyn Fn(Vec2) -> f32 + Sync), seam: &Sea
     // and ran along the grid: a staircase of straight water borders past
     // the map's edge (Harvey's flag "weird straight borders on the water").
     let shore = |p: Vec2, cell: f32| -> f32 {
+        let d = far.water_distance(p);
+        // [r43-land] A gorge narrower than a few cells cannot be drawn out
+        // here: its walls came out as a row of saw teeth across a mountain.
+        // It is filled to its lower rim, more and more with the distance;
+        // a valley open to one side, or a wide one, stays.
+        let deep = smoothstep(5600.0, 8800.0, p.x.abs().max(p.y.abs())) * (1.0 - smoothstep(FAR_D * 0.6, FAR_D * 0.95, d));
         let h = height(p);
+        let h = if deep > 0.0 {
+            let r = cell * 1.5 + 90.0;
+            let rim = [Vec2::X, Vec2::Y, Vec2::new(0.7, 0.7), Vec2::new(0.7, -0.7)].iter().map(|e| height(p + *e * r).min(height(p - *e * r))).fold(h, f32::max);
+            h + (rim - h) * deep * smoothstep(15.0, 60.0, rim - h)
+        } else {
+            h
+        };
+        if deep > 0.0 && h > WATER_LEVEL + 20.0 {
+            return h;
+        }
         // Linear in the distance within a cell and a half of the water (so
         // a cell side, even across, from one side of the shore to the
         // other crosses the waterline where the shore is), eased back
         // into the ground over as far again.
-        let lin = cell * 1.5;
-        let band = lin * 2.0;
-        let d = far.water_distance(p);
+        // [r43-land] Never as far as the water distance is known
+        // ([`FAR_D`]): with cells of 64 m and more every place reads "by the
+        // water", and the whole far land, its mountains too, was drawn down
+        // to a bank a meter or two high.
+        let band = (cell * 3.0).min(FAR_D * 0.95);
+        let lin = band * 0.5;
         if d.abs() >= band {
             return h;
         }

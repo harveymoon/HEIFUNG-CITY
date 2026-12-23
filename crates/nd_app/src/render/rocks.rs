@@ -28,9 +28,8 @@ const ROCK_ROAD_EXTRA: f32 = 4.0;
 #[derive(Resource, Default)]
 pub(super) struct RockRender {
     signature: Option<(u64, usize, u64, u64, u64, u64)>,
-    /// [shape][0 near, 1 far].
-    meshes: Option<Vec<[Handle<Mesh>; 2]>>,
-    mats: Vec<Handle<StandardMaterial>>,
+    /// [shape][tone][0 near, 1 far].
+    meshes: Option<Vec<Vec<[Handle<Mesh>; 2]>>>,
     /// Each tile drawn: a hash of its pieces and its near and far parents,
     /// so an edit respawns only the tiles whose rocks changed.
     tiles: HashMap<(i32, i32), (u64, [Entity; 2])>,
@@ -60,7 +59,7 @@ fn tile_dist(cam: Vec3, key: (i32, i32)) -> f32 {
 pub(super) fn sync_rocks(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mats: Res<Materials>,
     sim: Res<Sim>,
     mut st: ResMut<RockRender>,
     mut stats: ResMut<RenderStats>,
@@ -78,14 +77,7 @@ pub(super) fn sync_rocks(
     let _t = crate::frame_stats::span("sync_rocks");
     st.signature = Some(signature);
     if st.meshes.is_none() {
-        st.meshes = Some(RockShape::ALL.iter().map(|s| [meshes.add(shared_mesh(&unit_mesh(*s, false), false)), meshes.add(shared_mesh(&unit_mesh(*s, true), false))]).collect());
-        st.mats = RockTone::ALL
-            .iter()
-            .map(|t| {
-                let c = t.rgb();
-                materials.add(StandardMaterial { base_color: Color::linear_rgb(c[0], c[1], c[2]), perceptual_roughness: 0.95, reflectance: 0.2, ..default() })
-            })
-            .collect();
+        st.meshes = Some(RockShape::ALL.iter().map(|s| RockTone::ALL.iter().map(|t| [false, true].map(|far| meshes.add(shared_mesh(&unit_mesh(*s, *t, far), true)))).collect()).collect());
     }
     if w.landscape.is_flat() || sim.full_rebuild {
         for (_, (_, ents)) in st.tiles.drain() {
@@ -164,7 +156,9 @@ pub(super) fn sync_rocks(
         }
     }
     let Some(unit) = st.meshes.clone() else { return };
-    let mats = st.mats.clone();
+    // [r43-land] The open ground's own material: the rock's photo texture
+    // close up, by where it stands, over the rock's colors.
+    let Some(stone) = mats.weather[Surface::Dirt.index()].clone() else { return };
     let mut keys: Vec<(i32, i32)> = tiles.keys().copied().filter(|k| !st.tiles.contains_key(k)).collect();
     keys.sort_unstable();
     let far_n = tiles.values().flat_map(|v| v.iter()).filter(|p| p.scale.y >= FAR_MIN).count();
@@ -179,7 +173,7 @@ pub(super) fn sync_rocks(
             parent.with_children(|c| {
                 for p in list.iter().filter(|p| !far || p.scale.y >= FAR_MIN) {
                     let t = Transform { translation: Vec3::new(p.at.x, p.at.y, p.at.z), rotation: Quat::from_rotation_y(-p.yaw) * Quat::from_rotation_x(p.tilt), scale: p.scale };
-                    let mut e = c.spawn((Mesh3d(unit[p.shape.index()][far as usize].clone()), MeshMaterial3d(mats[p.tone.index()].clone()), t));
+                    let mut e = c.spawn((Mesh3d(unit[p.shape.index()][p.tone.index()][far as usize].clone()), MeshMaterial3d(stone.clone()), t));
                     if far {
                         e.insert(NotShadowCaster);
                     }

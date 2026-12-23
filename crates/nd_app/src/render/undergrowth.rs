@@ -15,7 +15,7 @@ use super::ground::Corridors;
 use super::*;
 use bevy::mesh::MeshTag;
 use nd_procgen::terrain::forest::TreeSpot;
-use nd_procgen::terrain::undergrowth::{clump_model, clumps, litter, Woods, MODELS};
+use nd_procgen::terrain::undergrowth::{clump_model, clumps, litter, scrub, Woods, MODELS};
 
 /// The clumps come and go by squares this wide.
 const CELL: f32 = 60.0;
@@ -132,10 +132,13 @@ fn litter_mesh(w: &World, f: &Floor, flora: nd_procgen::climate::Flora, ways: &C
 }
 
 /// A tile's undergrowth, binned.
-fn patches_of(w: &World, f: &Floor, flora: nd_procgen::climate::Flora, ways: &Corridors, open: &dyn Fn(SVec2) -> bool) -> Vec<Patch> {
+fn patches_of(w: &World, f: &Floor, flora: nd_procgen::climate::Flora, ways: &Corridors, thick: &dyn Fn(SVec2) -> f32, open: &dyn Fn(SVec2) -> bool) -> Vec<Patch> {
     let mut cells: std::collections::BTreeMap<(i32, i32), Vec<(u8, Transform, u32)>> = Default::default();
     let ground = |p: SVec2| nd_procgen::drawn_ground::height(w, p);
-    for c in clumps(&f.spots, &f.woods, flora).into_iter().filter(|c| open(c.p) && ways.room(c.p) > 0.0) {
+    // [r43-land] The woods' own plants, and the brush and grass of the open
+    // country round them.
+    let low = scrub(flora, f.lo, f.size, thick).into_iter().filter(|c| f.woods.dense(c.p) < 0.3);
+    for c in clumps(&f.spots, &f.woods, flora).into_iter().chain(low).filter(|c| open(c.p) && ways.room(c.p) > 0.0) {
         // Lying on its slope.
         let e = 1.2;
         let n = Vec3::new(ground(c.p - SVec2::X * e) - ground(c.p + SVec2::X * e), 2.0 * e, ground(c.p - SVec2::Y * e) - ground(c.p + SVec2::Y * e)).normalize_or(Vec3::Y);
@@ -224,6 +227,9 @@ pub(super) fn sync_undergrowth(
         let Some(clear) = kit.clear.take() else { return };
         let lots = w.wild_free_lots().map(|(_, l)| { let (lo, hi) = poly_box(&l.polygon); (lo, hi, l.polygon.as_slice()) });
         let lots: Vec<(SVec2, SVec2, &[SVec2])> = lots.chain(clear.paved.iter().map(|(lo, hi, p)| (*lo, *hi, p.as_slice()))).collect();
+        let low = nd_procgen::terrain::wild_ground::low_plants(&w.landscape, &assets.palette);
+        let flat = w.landscape.is_flat();
+        let thick = |p: SVec2| if flat { 0.0 } else { low(p) };
         for (_, e) in todo {
             let Ok((_, mut f)) = tiles.get_mut(e) else { continue };
             for old in f.litter.take().into_iter().chain(std::mem::take(&mut f.patches).into_iter().filter_map(|p| p.shown)) {
@@ -238,7 +244,7 @@ pub(super) fn sync_undergrowth(
                 let mat = kit.litter(&mut materials, &mats);
                 f.litter = Some(commands.spawn((Mesh3d(meshes.add(to_mesh(&m, true))), MeshMaterial3d(mat), Transform::IDENTITY, NotShadowCaster, ChildOf(e))).id());
             }
-            f.patches = patches_of(w, &f, assets.palette.flora, &clear.ways, &open);
+            f.patches = patches_of(w, &f, assets.palette.flora, &clear.ways, &thick, &open);
             if t0.elapsed() > BUDGET {
                 break;
             }
@@ -320,7 +326,7 @@ mod tests {
         let from_way = |p: SVec2| {
             w.roads.alive_segments().map(|(id, s)| { let (a, b) = w.roads.segment_points(id); nd_sim::roads::project_on_segment(p, a, b).1.distance(p) - s.corridor_half_width() }).fold(f32::MAX, f32::min)
         };
-        let grown: Vec<SVec2> = patches_of(&w, &f, Flora::Leafy, &clear.ways, &|_| true).iter().flat_map(|p| &p.clumps).map(|c| SVec2::new(c.1.translation.x, c.1.translation.z)).collect();
+        let grown: Vec<SVec2> = patches_of(&w, &f, Flora::Leafy, &clear.ways, &|_| 0.5, &|_| true).iter().flat_map(|p| &p.clumps).map(|c| SVec2::new(c.1.translation.x, c.1.translation.z)).collect();
         assert!(grown.len() > 1500, "{} clumps", grown.len());
         assert!(grown.iter().all(|p| from_way(*p) > nd_sim::vegetation::ROAD_MARGIN - 0.01), "{:?}", grown.iter().find(|p| from_way(**p) < nd_sim::vegetation::ROAD_MARGIN));
         assert!(grown.iter().any(|p| from_way(*p) < 6.0), "right up to it");

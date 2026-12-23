@@ -422,6 +422,30 @@ fn a_sites_horizon_is_its_own_far_land() {
 /// stands on the land below it (the old silhouettes went clear where the land
 /// was low and hung over the haze as crescents).
 #[test]
+fn the_far_land_keeps_its_height() {
+    let pal = Palette::default();
+    for (preset, seed) in [(LandscapePreset::RiverValley, 7), (LandscapePreset::Coast, 5)] {
+        let w = world(preset, seed, Climate::Temperate);
+        let far = FarLand::new(&w.landscape);
+        let g = build(&w, &pal);
+        let (mut n, mut high) = (0, 0.0f32);
+        for p in g.ground.iter().flat_map(|m| &m.positions) {
+            let q = Vec2::new(p[0], p[2]);
+            if q.x.abs().max(q.y.abs()) < 5200.0 || far.water_distance(q) < FAR_D - 1.0 {
+                continue;
+            }
+            let h = far.natural(q);
+            assert!((p[1] - h).abs() < 1.0, "{preset:?} at {q}: drawn at {} m, the land is {h} m high", p[1]);
+            high = high.max(p[1]);
+            n += 1;
+        }
+        assert!(n > 5000 && high > 150.0, "{preset:?}: {n} places, highest {high} m");
+    }
+}
+
+/// [r43-land] The mountains past the map are the ground itself: opaque, and
+/// closed out to the horizon, so none hangs over the haze.
+#[test]
 fn far_mountains_stand_on_the_ground() {
     let pal = Palette::default();
     for (preset, climate) in [(LandscapePreset::RiverValley, Climate::Arctic), (LandscapePreset::Coast, Climate::Tropical)] {

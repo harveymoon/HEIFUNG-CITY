@@ -336,6 +336,10 @@ const WEATHER_HEAD_SRC: &str = r#"
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
     mesh_view_bindings::view,
+    mesh_view_bindings as view_bindings,
+    mesh_view_types,
+    shadows,
+    view_transformations,
     pbr_fragment::nd_macro,
 }
 "#;
@@ -613,6 +617,11 @@ fn land_at(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>) -> Land {
     let rise = (s.rg * 2.0 - 1.0) * land.place.w * cut;
     out.n = normalize(n - vec3(rise.x, 0.0, rise.y) * max(n.y, 0.05));
     out.open = mix(1.0, s.b, cut);
+    // A wall by the water, where the pictures give way to the bank's own
+    // colors: stone, not grass hanging down it.
+    let wall = smoothstep(0.75, 1.3, steep) * (1.0 - own);
+    out.rgb = mix(out.rgb, dot(out.rgb, vec3(0.2126, 0.7152, 0.0722)) * vec3(1.12, 1.0, 0.86), wall * 0.85);
+    out.rock = max(out.rock, wall);
     return out;
 }
 
@@ -766,6 +775,41 @@ fn weather_color(base: vec3<f32>, world: vec3<f32>, n: vec3<f32>, aux: vec2<f32>
 "#;
 
 const WEATHER_MAIN_SRC: &str = r#"
+#ifdef DISTANCE_FOG
+// The sun's glow in the haze in front of a far slope that lies in shade. The
+// haze takes the glow away wherever its last point is shaded, right close up
+// (shafts between towers) but not out here: the air in front of the slope is
+// lit, and the shaded slopes toward a low sun stood in the glow as flat gray
+// shards. This gives it back over 250 to 900 m.
+fn haze_glow(world: vec4<f32>, frag: vec2<f32>) -> vec3<f32> {
+    let fog = view_bindings::fog;
+    let to = world.xyz - view.world_position;
+    let dist = length(to);
+    let far = smoothstep(250.0, 900.0, dist);
+    if far <= 0.0 || fog.directional_light_color.a <= 0.0 {
+        return vec3(0.0);
+    }
+    let dir = to / dist;
+    let view_z = view_transformations::position_world_to_view(world.xyz).z;
+    var glow = vec3(0.0);
+    for (var i = 0u; i < view_bindings::lights.n_directional_lights; i++) {
+        let light = view_bindings::lights.directional_lights[i];
+        let k = pow(max(dot(dir, light.direction_to_light), 0.0), fog.directional_light_exponent);
+        if k < 0.002 || (light.flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u {
+            continue;
+        }
+        let shade = 1.0 - shadows::fetch_directional_shadow(i, world, -dir, view_z, frag);
+        glow += k * shade * light.color.rgb * view.exposure;
+    }
+    let haze = smoothstep(fog.be.x, max(fog.be.y, fog.be.x + 1.0), dist);
+    return glow * far * haze * fog.directional_light_color.rgb * fog.directional_light_color.a;
+}
+#else
+fn haze_glow(world: vec4<f32>, frag: vec2<f32>) -> vec3<f32> {
+    return vec3(0.0);
+}
+#endif
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     if cut_away(in.world_position.xyz, in.position.xy, view.world_position) {
@@ -818,6 +862,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let lit_color = out.color;
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     if weather.surface.w > 2.5 {
+        out.color = vec4(out.color.rgb + haze_glow(in.world_position, in.position.xy), out.color.a);
         out.color = vec4(mix(out.color.rgb, lit_color.rgb, land_clear(in.world_position.xyz, view.world_position)), out.color.a);
     }
     return out;

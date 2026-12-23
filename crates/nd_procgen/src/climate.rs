@@ -155,7 +155,7 @@ pub fn look(c: Climate) -> ClimateLook {
             flora: Flora::Palms,
             snow: 0.0,
             steam: 0.8,
-            wild: WildLook { green: [0.045, 0.074, 0.024], dry: [0.132, 0.120, 0.056], earth: [0.150, 0.098, 0.058], bed: [0.019, 0.034, 0.012], scrub: [0.024, 0.040, 0.014], rock: [0.172, 0.158, 0.136], dryness: 0.36, scrubby: 0.72, bare_from: 0.66 },
+            wild: WildLook { green: [0.050, 0.068, 0.026], dry: [0.134, 0.116, 0.060], earth: [0.150, 0.100, 0.062], bed: [0.021, 0.034, 0.013], scrub: [0.026, 0.040, 0.016], rock: [0.172, 0.158, 0.136], dryness: 0.44, scrubby: 0.72, bare_from: 0.66 },
         },
         Climate::Arctic => ClimateLook {
             shore: Some([0.22, 0.24, 0.27]),
@@ -181,7 +181,8 @@ pub fn look(c: Climate) -> ClimateLook {
             flora: Flora::Moss,
             snow: 0.0,
             steam: 2.4,
-            wild: WildLook { green: [0.040, 0.054, 0.020], dry: [0.050, 0.047, 0.040], earth: [0.056, 0.047, 0.040], bed: [0.026, 0.036, 0.014], scrub: [0.030, 0.040, 0.017], rock: [0.044, 0.042, 0.043], dryness: 0.46, scrubby: 0.40, bare_from: 0.42 },
+            // (Woolly fringe moss, gray-green to pale straw, over dark lava.)
+            wild: WildLook { green: [0.080, 0.090, 0.045], dry: [0.126, 0.114, 0.082], earth: [0.098, 0.080, 0.066], bed: [0.050, 0.064, 0.026], scrub: [0.054, 0.066, 0.030], rock: [0.070, 0.066, 0.066], dryness: 0.46, scrubby: 0.40, bare_from: 0.42 },
         },
     }
 }

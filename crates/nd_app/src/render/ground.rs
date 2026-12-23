@@ -384,7 +384,9 @@ pub(super) fn sync_scatter(
             // Rocks, scrub and the odd lone tree: off the zones too.
             despawn_all(&mut commands, &existing);
             let scatter_clear = |p: SVec2| open(p) && !inside(&zone_bins, &zones, 0, p) && (w.vegetation.is_empty() || w.tree_loss(p).is_none());
-            let mut geo = scatter_nature(&cfg, &assets.palette, w.config.seed, &scatter_clear);
+            // [r43-land] The flat map's ground tufts only: a landscape's low
+            // plants stand on it as plants (`undergrowth`).
+            let mut geo = if w.landscape.is_flat() { scatter_nature(&cfg, &assets.palette, w.config.seed, &scatter_clear) } else { Geometry::default() };
             nd_procgen::climate::snow_cover(&mut geo, assets.palette.snow);
             spawn_geometry(&mut commands, &mut meshes, &mats, &geo, ScatterTag);
         }
@@ -392,6 +394,12 @@ pub(super) fn sync_scatter(
             // Felled ground stays open (burnt trees stand as snags).
             let clear = |p: SVec2| open(p) && w.tree_loss(p) != Some(nd_sim::vegetation::TreeLoss::Felled);
             forest.placed.clear();
+            if !w.landscape.is_flat() {
+                // Every tile of the land has a floor, trees or none.
+                let half = SVec2::splat(w.landscape.land_half() - 1.0);
+                let (lo, hi) = (forest_tile_of(-half), forest_tile_of(half));
+                forest.placed.extend((lo.0..=hi.0).flat_map(|i| (lo.1..=hi.1).map(move |j| ((i, j), Vec::new()))));
+            }
             for s in place_forest(w, &assets.palette, &cfg, &clear) {
                 forest.placed.entry(forest_tile_of(s.p)).or_default().push(s);
             }
@@ -455,12 +463,13 @@ pub(super) fn sync_scatter(
             .collect();
         let off = OffLots::new(&lots, cfg.half_size);
         for k in &todo {
-            let keep: Vec<nd_procgen::terrain::forest::TreeSpot> = forest.placed.get(k).map_or(Vec::new(), |v| v.iter().filter(|s| !off.on_one(s.p)).copied().collect());
-            if keep.is_empty() {
-                forest.shown.remove(k);
-            } else {
-                forest.shown.insert(*k, keep);
-            }
+            // [r43-land] A tile with no trees is kept too: low plants grow
+            // on its floor (`undergrowth`).
+            let keep: Option<Vec<nd_procgen::terrain::forest::TreeSpot>> = forest.placed.get(k).map(|v| v.iter().filter(|s| !off.on_one(s.p)).copied().collect());
+            match keep {
+                Some(keep) => forest.shown.insert(*k, keep),
+                None => forest.shown.remove(k),
+            };
         }
     }
     if dirty.as_ref().is_some_and(|d| d.is_empty()) {
