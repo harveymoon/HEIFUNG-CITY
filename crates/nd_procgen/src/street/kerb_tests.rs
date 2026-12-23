@@ -585,7 +585,7 @@ fn corners_of_a_save() {
 /// its asphalt and corners lie at their height: the streets' own all along
 /// them, and nothing over the highest or under the lowest of them. (Both
 /// climbs were added up in a corner: at the sharp one here its tip stood
-/// 1.2 m over both streets.)
+/// 1.8 m over both streets.)
 #[test]
 fn a_junction_lies_no_higher_than_its_streets() {
     for grade in [0.1f32, -0.1] {
