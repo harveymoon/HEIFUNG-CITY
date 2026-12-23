@@ -160,3 +160,32 @@ fn the_streets_in_squares_are_all_of_them_and_an_edit_stays_local() {
     assert_eq!(kinds.len(), marked.len(), "one mark, two drawings");
     assert!(kinds.len() * 2 < after.len() * 3, "{} marks of {} squares", kinds.len(), after.len());
 }
+
+/// [r44-ground] Land values move a hair with every car: that changes neither a
+/// square's mark nor its drawing. Streets that turn cheap are drawn again, and
+/// the marks of their squares say so.
+#[test]
+fn a_land_value_a_hair_off_draws_no_street_again() {
+    let (roads, net) = city();
+    let (pal, mut lv) = (Palette::default(), LandValue::new(400.0, 50.0));
+    let squares = |lv: &LandValue| {
+        let cells = street_cells(&input(&roads, &net, lv, &pal), None, 200.0, Some(&|_, _| false), &|| false, |c| c.geo.fingerprint()).unwrap();
+        cells.into_iter().map(|c| (c.key, (c.mark, c.done.unwrap()))).collect::<std::collections::BTreeMap<_, _>>()
+    };
+    lv.values.fill(0.62);
+    let was = squares(&lv);
+    lv.values.iter_mut().enumerate().for_each(|(k, v)| *v += if k % 2 == 0 { 0.003 } else { -0.003 });
+    assert_eq!(squares(&lv), was);
+    for iy in 0..lv.n {
+        for ix in 0..lv.n {
+            if lv.cell_center(ix, iy).min_element() > 150.0 {
+                lv.values[iy * lv.n + ix] = 0.2;
+            }
+        }
+    }
+    let now = squares(&lv);
+    let marked = now.iter().filter(|(k, v)| v.0 != was[*k].0).count();
+    assert!(now.iter().any(|(k, v)| v.1 != was[k].1), "the cheap corner looks the same");
+    assert!(now.iter().all(|(k, v)| v.1 == was[k].1 || v.0 != was[k].0), "drawn otherwise, but marked the same");
+    assert!(marked * 2 < now.len(), "{marked} of {} squares marked anew", now.len());
+}

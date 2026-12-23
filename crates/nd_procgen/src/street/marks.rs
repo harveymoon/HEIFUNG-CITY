@@ -106,9 +106,7 @@ impl Marks {
         }
         nodes.iter().for_each(|&n| h.of(self.nodes[n as usize]));
         for &(s, t) in it.midblock.iter().map(|&i| &cx.inp.midblock[i]) {
-            let (a, b) = cx.roads.segment_points(s);
             h.of((s, t.to_bits()));
-            h.floats(&[cx.inp.land_value.at(a.lerp(b, t))]);
         }
         for p in &it.peds {
             h.points(&[p.crosswalk, p.pole]);
@@ -153,9 +151,7 @@ fn run_mark(cx: &StreetCtx, ri: usize) -> u64 {
         h.points(p);
         h.floats(z);
     }
-    let middle = point_along(&run.points, path_length(&run.points) * 0.5).0;
-    h.of(cx.run_worn[ri]);
-    h.floats(&[cx.inp.land_value.at(middle)]);
+    h.of(cx.worth[ri]);
     for (start, side) in [(false, false), (false, true), (true, false), (true, true)] {
         h.debug(cx.corners.trims.get(&(ri, start, side)));
     }
@@ -171,7 +167,8 @@ fn node_mark(cx: &StreetCtx, n: NodeId) -> u64 {
     }
     h.of((n, &live));
     h.points(&[node.pos]);
-    h.floats(&[cx.node_z(n), cx.node_r(n), cx.inp.land_value.at(node.pos)]);
+    h.floats(&[cx.node_z(n), cx.node_r(n)]);
+    h.of(cx.node_worn(n.0));
     h.debug((cx.pad_mouths.get(&n.0), cx.gores.get(&n.0), cx.node_story.get(&n.0)));
     h.debug(cx.net.node_intersection.get(n.0 as usize).and_then(|&k| cx.net.intersections.get(k)).map(|i| (i.signalized, i.approaches)));
     h.debug(cx.roads.ring_of_node(n).map(|k| cx.roads.rings[k]));
