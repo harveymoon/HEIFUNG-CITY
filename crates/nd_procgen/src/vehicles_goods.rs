@@ -47,7 +47,9 @@ pub(super) fn drinks_truck(b: &mut B, col: [f32; 3]) {
     // A gold band along the roof line.
     b.sides((x0 + x1) * 0.5, top - 0.08, hw + 0.01, x1 - x0, 0.1, gold);
     b.lamps(rx, 1.0, hw - 0.15, 0.25, 0.14, -1.0, TAIL);
-    b.wear_marks(x0 + 0.3, x1 - 0.3, y0 + 0.2, top - 0.2, hw);
+    if b.near.is_none() {
+        b.wear_marks(x0 + 0.3, x1 - 0.3, y0 + 0.2, top - 0.2, hw, body);
+    }
 }
 
 /// A cement tanker: the cab and a long pale tank on its frame, two
@@ -62,8 +64,10 @@ pub(super) fn cement_tanker(b: &mut B, col: [f32; 3]) {
     // The blower and its pipe behind the cab.
     b.bx((cr - 0.35, 1.45, 0.0), (0.5, 0.7, hw * 1.2), [0.3, 0.3, 0.32]);
     let (a, z) = (Vec3::new(cr - 0.7, 2.05, 0.0), Vec3::new(rx + 0.3, 2.05, 0.0));
-    b.body.tube_capped(a, z, 0.95, 10, true, true, c4(tank));
-    if b.detail {
+    if b.near.is_none() {
+        b.body.tube_capped(a, z, 0.95, 10, true, true, c4(tank));
+    }
+    if b.detail && b.near.is_none() {
         // Discharge cones under the tank and the hatches on top.
         for t in [0.3f32, 0.7] {
             let p = a.lerp(z, t);
@@ -78,7 +82,9 @@ pub(super) fn cement_tanker(b: &mut B, col: [f32; 3]) {
     }
     let stripe = if m.livery == Livery::None { [0.1, 0.3, 0.6] } else { col };
     b.sides((a.x + z.x) * 0.5, 2.05, 0.96, a.x - z.x - 0.4, 0.25, stripe);
-    b.wear_marks(rx + 0.3, cr - 0.3, 1.2, 2.9, 0.96);
+    if b.near.is_none() {
+        b.wear_marks(rx + 0.3, cr - 0.3, 1.2, 2.9, 0.96, tank);
+    }
 }
 
 /// The nuclear flask carrier: a heavy tractor and a long low-loader with
@@ -129,7 +135,9 @@ pub(super) fn flask_carrier(b: &mut B, col: [f32; 3]) {
     b.lights.boxed(Vec3::new(fx - 1.0, 2.58, 0.0), Vec3::new(0.18, 0.14, 1.4), 0.0, c4(AMBER));
     b.lights.boxed(Vec3::new(rx + 0.2, 1.3, 0.0), Vec3::new(0.12, 0.12, 2.2), 0.0, c4(AMBER));
     b.lamps(rx, 1.0, hw - 0.15, 0.25, 0.14, -1.0, TAIL);
-    b.wear_marks(rx + 0.3, cr - 0.3, deck, deck + 1.0, hw);
+    if b.near.is_none() {
+        b.wear_marks(rx + 0.3, cr - 0.3, deck, deck + 1.0, hw, cab);
+    }
     if b.near.is_some() {
         super::heavy::chassis(b, fx - 0.95, &[rx + 0.8, rx + 1.7, rx + 2.6], 0.42, hw, Some((rx, 0.6)));
     }

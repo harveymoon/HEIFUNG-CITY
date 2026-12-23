@@ -24,6 +24,8 @@ pub struct Seat {
     pub ceiling: f32,
     /// The steering wheel in front of the driver.
     pub wheel: Option<SteeringWheel>,
+    /// Behind the joint of an articulated bus, turning with that half.
+    pub aft: bool,
 }
 
 /// A steering wheel: its middle, its radius, and how far its face is tilted
@@ -176,13 +178,13 @@ pub(super) fn seats(f: &Form, m: &VehicleModel, doors: super::coach::Doors) -> V
     let z = d.hw * 0.41;
     let wheel = SteeringWheel { center: Vec3::new(hx + if d.tall { 0.40 } else { 0.43 }, hy + if d.tall { 0.33 } else { 0.30 }, -z), radius: 0.182, tilt: if d.tall { 0.50 } else { 0.40 } };
     let feet = if d.tall { 0.74 } else { 0.82 };
-    let mut out = vec![Seat { hip: Vec3::new(hx, hy, -z), recline, feet, floor, ceiling: ceiling(hx - 0.2), wheel: Some(wheel) }, Seat { hip: Vec3::new(hx, hy, z), recline, feet: feet - 0.05, floor, ceiling: ceiling(hx - 0.2), wheel: None }];
+    let mut out = vec![Seat { hip: Vec3::new(hx, hy, -z), recline, feet, floor, ceiling: ceiling(hx - 0.2), wheel: Some(wheel), aft: false }, Seat { hip: Vec3::new(hx, hy, z), recline, feet: feet - 0.05, floor, ceiling: ceiling(hx - 0.2), wheel: None, aft: false }];
     if m.body != BodyType::Pickup {
         // The rear bench, as far back as the roof lets a head go.
         let rx = (hx - if coupe { 0.68 } else { 0.80 }).max(d.roof_r + if coupe { 0.10 } else { 0.16 });
         let ry = hy + if coupe { 0.0 } else { 0.02 };
         for s in [1.0f32, -1.0] {
-            out.push(Seat { hip: Vec3::new(rx, ry, s * z * 0.97), recline: recline + 0.06, feet: 0.52, floor, ceiling: ceiling(rx - 0.25) - 0.01, wheel: None });
+            out.push(Seat { hip: Vec3::new(rx, ry, s * z * 0.97), recline: recline + 0.06, feet: 0.52, floor, ceiling: ceiling(rx - 0.25) - 0.01, wheel: None, aft: false });
         }
     }
     out

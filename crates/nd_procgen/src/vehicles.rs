@@ -47,6 +47,10 @@ mod rims;
 mod cabin;
 #[path = "vehicle_near_kit.rs"]
 mod kit;
+#[path = "vehicle_near_cab.rs"]
+mod cab;
+#[path = "vehicle_near_bus.rs"]
+mod bus;
 pub use cabin::{Seat, SteeringWheel};
 
 /// Most triangles any far variant may have (body, lights and fx together).
@@ -490,7 +494,7 @@ struct B<'a> {
     /// vertex ranges, and the joint's pivot.
     axles: Vec<f32>,
     trailer_axles: Vec<f32>,
-    in_trailer: Option<(u32, u32, u32)>,
+    in_trailer: Option<(u32, u32, u32, u32)>,
     trailer_body: Vec<std::ops::Range<u32>>,
     trailer_lights: Vec<std::ops::Range<u32>>,
     trailer_glass: Vec<std::ops::Range<u32>>,
@@ -510,14 +514,15 @@ impl B<'_> {
     /// the trailer, turning about `pivot`.
     fn trailer_begin(&mut self, pivot: f32) {
         self.pivot = Some(pivot);
-        self.in_trailer = Some((self.body.positions.len() as u32, self.lights.positions.len() as u32, self.glass.positions.len() as u32));
+        self.in_trailer = Some((self.body.positions.len() as u32, self.lights.positions.len() as u32, self.glass.positions.len() as u32, self.seats.len() as u32));
     }
 
     fn trailer_end(&mut self) {
-        if let Some((b0, l0, g0)) = self.in_trailer.take() {
+        if let Some((b0, l0, g0, s0)) = self.in_trailer.take() {
             self.trailer_body.push(b0..self.body.positions.len() as u32);
             self.trailer_lights.push(l0..self.lights.positions.len() as u32);
             self.trailer_glass.push(g0..self.glass.positions.len() as u32);
+            self.seats[s0 as usize..].iter_mut().for_each(|s| s.aft = true);
         }
     }
 
@@ -527,6 +532,13 @@ impl B<'_> {
     }
 
     fn bx(&mut self, c: (f32, f32, f32), s: (f32, f32, f32), col: [f32; 3]) {
+        if self.near.is_some_and(|d| d.close()) {
+            // [r45-cars] Up close no edge is a knife's.
+            let half = Vec3::new(s.0, s.1, s.2) * 0.5;
+            let r = (half.min_element() * 0.45).min(0.016);
+            skin::puff(&mut self.body, Vec3::new(c.0, c.1, c.2), glam::Quat::IDENTITY, half, r, 1, c4(col));
+            return;
+        }
         self.body.boxed(Vec3::new(c.0, c.1, c.2), Vec3::new(s.0, s.1, s.2), 0.0, c4(col));
     }
 
@@ -553,6 +565,10 @@ impl B<'_> {
 
     /// A lamp facing forward (`dir` +1) or back (-1) at `x`.
     fn lamp(&mut self, x: f32, y: f32, z: f32, w: f32, h: f32, dir: f32, col: [f32; 3]) {
+        if self.near.is_some() && [HEAD, TAIL, AMBER].contains(&col) {
+            heavy::lamp(self, x, y, z, w, h, dir, col);
+            return;
+        }
         self.lights.decal(Vec3::new(x + dir * 0.02, y, z), Vec3::Z, Vec3::Y, w, h, Vec3::X * dir, c4(col));
     }
 
@@ -600,7 +616,10 @@ impl B<'_> {
         }
     }
 
-    fn wear_marks(&mut self, x0: f32, x1: f32, y0: f32, y1: f32, hw: f32) {
+    /// Rust on a flank in color `col`, somewhere between `x0` and `x1`, `y0`
+    /// and `y1`.
+    #[allow(clippy::too_many_arguments)]
+    fn wear_marks(&mut self, x0: f32, x1: f32, y0: f32, y1: f32, hw: f32, col: [f32; 3]) {
         if self.m.wear == 0 || !self.detail {
             return;
         }
@@ -611,6 +630,11 @@ impl B<'_> {
             let side = if self.rng.random_bool(0.5) { 1.0 } else { -1.0 };
             let w = self.rng.random_range(0.2..0.6);
             let h = self.rng.random_range(0.1..0.3);
+            if let Some(d) = self.near {
+                let at = |q: Vec2| (Vec3::new(q.x, q.y, hw + 0.001), Vec3::Z);
+                kit::rust_patch(&mut self.body, Vec2::new(x, y), Vec2::new(w, h) * 0.42, d.close(), col, side, |q| q, at);
+                continue;
+            }
             self.body.decal(Vec3::new(x, y, side * (hw + 0.014)), Vec3::X, Vec3::Y, w, h, Vec3::Z * side, c4(RUST));
         }
     }
@@ -672,7 +696,8 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
             // tail (Citaro: 2.81 m, wheelbase 5.85 m, 3.49 m). The axles
             // were 1.8 m in from each end, an 8 m wheelbase.
             let len = body_length(BodyType::BubbleBus);
-            bubble_bus(&mut b, col, 0.0, len, true, &[len * 0.5 - 2.8, -len * 0.5 + 3.4])
+            let h = len * 0.5;
+            bus::section(&mut b, &bus::Section { x0: -h, x1: h, front: true, back: true, axles: &[h - 2.8, -h + 3.4], doors: &[h - 1.35, -0.6] }, col)
         }
         BodyType::ArticulatedBus => articulated_bus(&mut b, col),
         BodyType::Motorcycle | BodyType::Scooter => bikes::bike(&mut b, col),
@@ -881,7 +906,7 @@ fn car(b: &mut B, col: [f32; 3]) {
         let dx = (cab_f + cab_r) * 0.5 + 0.35;
         b.body.decal(Vec3::new(dx, (sill + belt) * 0.5 + 0.04, side * (hw + 0.012)), Vec3::X, Vec3::Y, 0.9, belt - sill - 0.12, Vec3::Z * side, c4(door));
     }
-    b.wear_marks(rx + 0.2, fx - 0.2, sill + 0.05, belt - 0.1, hw);
+    b.wear_marks(rx + 0.2, fx - 0.2, sill + 0.05, belt - 0.1, hw, col);
     // Tuned: spoiler, neon strips, underglow.
     if m.tuned {
         let sy = rear_top + 0.32;
@@ -920,37 +945,174 @@ fn cyber_truck(b: &mut B, col: [f32; 3]) {
         b.underglow(len * 0.85, hw * 1.05, neon);
         b.lit_sides(0.0, 0.66, hw + 0.02, len * 0.6, 0.04, neon);
     }
-    b.wear_marks(rx + 0.3, fx - 0.3, 0.7, 1.2, hw);
+    b.wear_marks(rx + 0.3, fx - 0.3, 0.7, 1.2, hw, steel);
 }
 
 // ── vans and lorries ────────────────────────────────────────────────────────
+
+/// [r45-cars] A truck's cab, or a van from end to end, in the lines that
+/// every distance shares: the far model is pressed from them
+/// ([`truck_cab`]), the near ones are built over them (`cab::draw`).
+#[derive(Clone, Debug)]
+struct CabShape {
+    kind: cab::Cab,
+    /// The front on the middle line, the back, half the width.
+    fx: f32,
+    cr: f32,
+    hw: f32,
+    sill: f32,
+    roof: f32,
+    /// How far the front falls back behind `fx`, by height.
+    nose: Vec<(f32, f32)>,
+    /// Lower and upper edge of the windshield.
+    screen: (f32, f32),
+    /// The wheels under it: where, and their radius.
+    wheels: Vec<(f32, f32)>,
+    /// Its doors: back edge, front edge, the lower edge of their windows.
+    door: (f32, f32, f32),
+    /// The floor inside, and the top of the bumper.
+    floor: f32,
+    bumper: f32,
+    /// A window in the back: half its width, its lower and upper edge.
+    rear: Option<(f32, f32, f32)>,
+    /// A van's load bay with sliding doors.
+    bay: bool,
+}
+
+impl CabShape {
+    /// A light truck's cab (3.5 to 7.5 t) over its front wheel.
+    fn light(fx: f32, cr: f32, hw: f32, sill: f32, roof: f32, wheel: (f32, f32)) -> CabShape {
+        let y = |v: f32| sill + (v - 0.55) * (roof - sill) / 1.9;
+        CabShape {
+            kind: cab::Cab::Light,
+            fx,
+            cr,
+            hw,
+            sill,
+            roof,
+            nose: vec![(y(0.55), 0.02), (y(0.9), -0.02), (y(1.25), 0.01), (y(1.45), 0.09), (y(2.4), 0.46)],
+            screen: (y(1.48), y(2.30)),
+            wheels: vec![wheel],
+            door: ((fx - 1.36).max(cr + 0.10), fx - 0.14, y(1.36)),
+            floor: y(0.94),
+            bumper: y(0.82),
+            rear: None,
+            bay: false,
+        }
+    }
+
+    /// A heavy truck's day cab.
+    fn heavy(fx: f32, cr: f32, hw: f32, sill: f32, roof: f32, wheel: (f32, f32)) -> CabShape {
+        let y = |v: f32| sill + (v - 0.55) * (roof - sill) / 2.5;
+        CabShape {
+            kind: cab::Cab::Heavy,
+            fx,
+            cr,
+            hw,
+            sill,
+            roof,
+            nose: vec![(y(0.55), 0.02), (y(0.9), -0.03), (y(1.5), -0.01), (y(1.75), 0.05), (y(2.9), 0.30)],
+            screen: (y(1.80), y(2.80)),
+            wheels: vec![wheel],
+            door: ((fx - 1.48).max(cr + 0.14), fx - 0.14, y(1.80)),
+            floor: y(1.30),
+            bumper: y(0.96),
+            rear: None,
+            bay: false,
+        }
+    }
+
+    /// Radius of the upright edges in front.
+    fn round(&self) -> f32 {
+        match self.kind {
+            cab::Cab::Van => 0.17,
+            cab::Cab::Light => 0.14,
+            cab::Cab::Heavy => 0.12,
+        }
+    }
+
+    /// The headlamps: inner and outer `z`, lower and upper `y`. A heavy
+    /// truck wears them in its bumper.
+    fn lamps(&self) -> ((f32, f32), (f32, f32)) {
+        let z = self.hw - self.round() - 0.02;
+        let up = |k: f32| lerp_f(self.bumper, self.screen.0, k);
+        match self.kind {
+            cab::Cab::Van => ((z - 0.34, z), (up(0.20), up(0.52))),
+            cab::Cab::Light => ((z - 0.37, z), (up(0.10), up(0.42))),
+            cab::Cab::Heavy => {
+                let y0 = self.sill - 0.17;
+                ((z - 0.38, z), (lerp_f(y0, self.bumper, 0.50), lerp_f(y0, self.bumper, 0.85)))
+            }
+        }
+    }
+}
+
+fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// Draws a cab (a van from end to end) in color `col`.
+fn truck_cab(b: &mut B, s: &CabShape, col: [f32; 3]) {
+    if let Some(d) = b.near {
+        cab::draw(b, d, s, col);
+        return;
+    }
+    let nose = skin::Curve::new(&s.nose);
+    let x = |y: f32| s.fx - nose.at(y);
+    let mut p = vec![(s.cr, s.sill)];
+    p.extend(s.nose.iter().filter(|n| n.0 < s.roof - 0.02).map(|&(y, back)| (s.fx - back, y)));
+    p.push((x(s.roof) - 0.05, s.roof - 0.03));
+    p.push((s.cr, s.roof));
+    b.ext(&p, s.hw, col);
+    let (y0, y1) = s.screen;
+    slope_quad(&mut b.body, (x(y0) + 0.012, y0), (x(y1) + 0.012, y1), s.hw - 0.09, GLASS);
+    // The door's window, short of the windshield's pillar.
+    let (d0, d1, belt) = s.door;
+    let top = s.roof - 0.20;
+    let (w0, w1) = (d0 + 0.08, (d1 - 0.05).min(x((belt + top) * 0.5) - 0.22));
+    b.sides((w0 + w1) * 0.5, (belt + top) * 0.5, s.hw, w1 - w0, top - belt, GLASS);
+    let ((z0, z1), (l0, l1)) = s.lamps();
+    let yl = (l0 + l1) * 0.5;
+    let (low, front) = if s.kind == cab::Cab::Van { (s.sill, 0.02) } else { (s.sill - 0.13, 0.045) };
+    b.lamps(x(yl) + if s.kind == cab::Cab::Heavy { 0.05 } else { 0.01 }, yl, (z0 + z1) * 0.5, z1 - z0, l1 - l0, 1.0, HEAD);
+    b.bx((s.fx + front - 0.05, (low + s.bumper) * 0.5, 0.0), (0.10, s.bumper - low, s.hw * 2.0), TRIM);
+    if let Some((z, y0, y1)) = s.rear {
+        b.body.decal(Vec3::new(s.cr - 0.012, (y0 + y1) * 0.5, 0.0), Vec3::Z, Vec3::Y, z * 2.0, y1 - y0, -Vec3::X, c4(GLASS));
+    }
+}
 
 fn delivery_van(b: &mut B, col: [f32; 3]) {
     let len = body_length(BodyType::DeliveryVan);
     let (fx, rx) = (len * 0.5, -len * 0.5);
     let hw = 1.0;
-    b.ext(&[(rx, 0.38), (fx, 0.38), (fx + 0.04, 0.95), (fx - 0.4, 1.2), (fx - 1.15, 2.45), (rx, 2.5)], hw, col);
-    slope_quad(&mut b.body, (fx - 0.42, 1.24), (fx - 1.1, 2.38), hw - 0.08, GLASS);
-    b.sides(fx - 1.25, 1.75, hw, 0.7, 0.6, GLASS);
-    b.axle(fx - 0.9, hw + 0.02, 0.38, 0.26);
-    b.axle(rx + 1.0, hw + 0.02, 0.38, 0.26);
-    b.bx((fx + 0.05, 0.5, 0.0), (0.12, 0.22, hw * 2.0), TRIM);
-    b.lamps(fx + 0.02, 0.9, hw - 0.2, 0.32, 0.14, 1.0, HEAD);
-    b.lamps(rx, 0.9, hw - 0.1, 0.12, 0.5, -1.0, TAIL);
-    // Rear doors split line.
-    b.lamp(rx - 0.005, 1.45, 0.0, 0.03, 1.8, -1.0, mul(col, 0.4));
-    b.wear_marks(rx + 0.3, fx - 0.5, 0.5, 2.0, hw);
-    if b.near.is_some() {
-        near::cab_face(b, fx + 0.035, 0.66, 0.45, 0.16);
-        near::cab_mirrors(b, fx - 1.0, 1.75, hw, 0.26);
-        heavy::cab(b, heavy::Cab { fx, cr: fx - 2.2, sill: 0.5, roof: 2.45, hw, screen: ((fx - 0.42, 1.24), (fx - 1.1, 2.38)), window: (fx - 1.25, 1.75, 0.7, 0.6) }, col);
-        heavy::arch(b, fx - 0.9, 0.38, hw, 0.3, col);
-        heavy::arch(b, rx + 1.0, 0.38, hw, 0.3, col);
-        // The sliding side door: its shut line and runner on the right.
-        b.body.decal(Vec3::new(fx - 2.6, 1.3, hw + 0.006), Vec3::X, Vec3::Y, 0.025, 1.6, Vec3::Z, c4(mul(col, 0.35)));
-        b.body.boxed(Vec3::new(rx + 1.7, 1.7, hw + 0.02), Vec3::new(2.0, 0.04, 0.04), 0.0, c4(TRIM));
-        heavy::chassis(b, fx - 0.9, &[rx + 1.0], 0.38, hw, None);
+    let r = 0.36;
+    let axles = [fx - 0.92, rx + 1.05];
+    let shape = CabShape {
+        kind: cab::Cab::Van,
+        fx,
+        cr: rx,
+        hw,
+        sill: 0.36,
+        roof: 2.5,
+        nose: vec![(0.36, 0.05), (0.55, 0.0), (0.85, 0.01), (1.02, 0.12), (1.20, 0.42), (1.28, 0.50), (2.30, 1.10), (2.48, 1.28)],
+        screen: (1.30, 2.32),
+        wheels: axles.iter().map(|&x| (x, r)).collect(),
+        door: (fx - 2.14, fx - 0.98, 1.38),
+        floor: 0.62,
+        bumper: 0.66,
+        rear: None,
+        bay: true,
+    };
+    truck_cab(b, &shape, col);
+    for x in axles {
+        b.axle(x, hw - 0.01, r, 0.24);
     }
+    if b.near.is_none() {
+        b.lamps(rx, 1.1, hw - 0.12, 0.10, 0.44, -1.0, TAIL);
+        // Rear doors split line.
+        b.lamp(rx - 0.005, 1.45, 0.0, 0.03, 1.8, -1.0, mul(col, 0.4));
+    }
+    b.wear_marks(rx + 0.3, fx - 0.5, 0.5, 2.0, hw, col);
 }
 
 /// Box van (cab and a box) and panel truck (longer, ribbed, roller door).
@@ -965,22 +1127,19 @@ fn box_truck(b: &mut B, col: [f32; 3]) {
     // Cab. [sc-vehicles] The panel truck (an 18-26 t rigid on 22.5-inch
     // wheels) has a heavy lorry's day cab; the box van a light truck's
     // (Isuzu N-series, about 2.3 m).
-    let cr = if panel {
-        heavy_cab(b, fx, hw, cab_col, cab_len, 0.9)
-    } else {
-        let cr = fx - cab_len;
-        b.ext(&[(cr, 0.55), (fx, 0.55), (fx + 0.03, 1.15), (fx - 0.25, 1.45), (fx - 0.55, 2.4), (cr, 2.45)], hw - 0.05, cab_col);
-        slope_quad(&mut b.body, (fx - 0.27, 1.5), (fx - 0.53, 2.33), hw - 0.12, GLASS);
-        b.sides(fx - 0.95, 1.85, hw - 0.05, 0.7, 0.6, GLASS);
-        cr
-    };
+    let cr = fx - cab_len;
+    let r = if panel { 0.48 } else { 0.39 };
+    let shape = if panel { CabShape::heavy(fx, cr, hw - 0.05, 0.60, HEAVY_CAB_ROOF, (fx - 0.9, r)) } else { CabShape::light(fx, cr, hw - 0.05, 0.50, 2.45, (fx - 0.9, r)) };
+    truck_cab(b, &shape, cab_col);
     // Box.
     let top = if panel { 3.5 } else { 3.0 };
     let box_col = if m.livery == Livery::None { [0.78, 0.78, 0.76] } else { col };
-    b.ext(&[(rx, 0.75), (cr - 0.08, 0.75), (cr - 0.08, top), (rx, top)], hw, box_col);
-    // Chassis rail.
-    b.bx(((rx + fx) * 0.5, 0.6, 0.0), (len - 0.4, 0.25, hw * 1.4), TRIM);
-    if panel && b.detail {
+    if b.near.is_none() {
+        b.ext(&[(rx, 0.75), (cr - 0.08, 0.75), (cr - 0.08, top), (rx, top)], hw, box_col);
+        // Chassis rail.
+        b.bx(((rx + fx) * 0.5, 0.6, 0.0), (len - 0.4, 0.25, hw * 1.4), TRIM);
+    }
+    if panel && b.detail && b.near.is_none() {
         for i in 1..6 {
             let x = rx + (cr - rx) * i as f32 / 6.0;
             b.sides(x, (0.75 + top) * 0.5, hw, 0.05, top - 0.85, mul(box_col, 0.8));
@@ -991,38 +1150,32 @@ fn box_truck(b: &mut B, col: [f32; 3]) {
     // [sc-vehicles] The panel truck on 295/80 R22.5 (0.48 m radius
     // loaded); the box van, a 3.5-7.5 t light truck, on 215/85 R16 or
     // 225/75 R17.5 (0.39 m). It wore the heavy lorry's wheels too.
-    let r = if panel { 0.48 } else { 0.39 };
     b.axle(fx - 0.9, hw + 0.02, r, 0.3);
     b.axle(rx + 1.1, hw + 0.02, r, 0.3);
     if panel {
         b.axle(rx + 2.2, hw + 0.02, r, 0.3);
     }
-    if !panel {
-        b.lamps(fx + 0.02, 1.0, hw - 0.25, 0.3, 0.16, 1.0, HEAD);
+    b.lamps(rx, 0.60, hw - 0.30, 0.42, 0.13, -1.0, TAIL);
+    if b.near.is_none() {
+        b.lamps(rx, top - 0.1, hw - 0.1, 0.08, 0.08, -1.0, AMBER);
     }
-    b.lamps(rx, 0.95, hw - 0.15, 0.25, 0.15, -1.0, TAIL);
-    b.lamps(rx, top - 0.1, hw - 0.1, 0.08, 0.08, -1.0, AMBER);
-    b.wear_marks(rx + 0.3, cr - 0.3, 1.0, top - 0.3, hw);
+    b.wear_marks(rx + 0.3, cr - 0.3, 1.0, top - 0.3, hw, box_col);
     if b.near.is_some() {
-        if !panel {
-            near::cab_face(b, fx + 0.03, 0.82, 0.55, 0.26);
-            near::cab_mirrors(b, fx - 0.4, 1.85, hw - 0.05, 0.38);
-            heavy::cab(b, heavy::Cab { fx, cr, sill: 0.62, roof: 2.45, hw: hw - 0.05, screen: ((fx - 0.27, 1.5), (fx - 0.53, 2.33)), window: (fx - 0.95, 1.85, 0.7, 0.6) }, cab_col);
-            heavy::arch(b, fx - 0.9, r, hw - 0.05, 0.35, cab_col);
-        }
         let rears: &[f32] = if panel { &[rx + 1.1, rx + 2.2] } else { &[rx + 1.1] };
         heavy::chassis(b, fx - 0.9, rears, r, hw, Some((rx, 0.55)));
-        heavy::box_body(b, rx, cr - 0.08, 0.75, top, hw, box_col);
+        heavy::box_body(b, (rx, cr - 0.08), (0.75, top), hw, box_col, heavy::Walls::Sheet, if panel || near::look_hash(&m) % 2 == 0 { heavy::Doors::Roller } else { heavy::Doors::Swing });
     }
 }
 
 
 // ── [r14-materials] site lorries ───────────────────────────────────────────
 
-/// A lorry cab at the front (`fx`), `hw` half wide, its back at the
-/// returned x: the box truck's cab.
+/// A heavy truck's cab at the front (`fx`), `hw` half wide; returns the x
+/// of its back.
 fn site_cab(b: &mut B, fx: f32, hw: f32, col: [f32; 3]) -> f32 {
-    heavy_cab(b, fx, hw, col, 1.9, 0.95)
+    let cr = fx - 1.9;
+    truck_cab(b, &CabShape::heavy(fx, cr, hw - 0.05, 0.60, HEAVY_CAB_ROOF, (fx - 0.95, 0.5)), col);
+    cr
 }
 
 /// [sc-vehicles] Roof of a heavy lorry's day cab over the ground: a
@@ -1030,28 +1183,6 @@ fn site_cab(b: &mut B, fx: f32, hw: f32, col: [f32; 3]) -> f32 {
 /// chassis stands 3.0-3.1 m (the cab floor about 1.3 m up). It was 2.45 m,
 /// a 3.5 t light truck's cab on a 26 t chassis.
 const HEAVY_CAB_ROOF: f32 = 3.05;
-
-/// A lorry cab `cab_len` long at the front (`fx`), `hw` half wide, its
-/// front wheel arch at `fx - arch`, its roof at [`HEAVY_CAB_ROOF`];
-/// returns its back.
-fn heavy_cab(b: &mut B, fx: f32, hw: f32, col: [f32; 3], cab_len: f32, arch: f32) -> f32 {
-    let cr = fx - cab_len;
-    // The light truck cab's profile (roof 2.45 m) stretched up to the
-    // heavy cab's roof from its sill.
-    let k = (HEAVY_CAB_ROOF - 0.55) / (2.45 - 0.55);
-    let y = |v: f32| 0.55 + (v - 0.55) * k;
-    b.ext(&[(cr, 0.55), (fx, 0.55), (fx + 0.03, y(1.15)), (fx - 0.25, y(1.45)), (fx - 0.55, y(2.4)), (cr, y(2.45))], hw - 0.05, col);
-    slope_quad(&mut b.body, (fx - 0.27, y(1.5)), (fx - 0.53, y(2.33)), hw - 0.12, GLASS);
-    b.sides(fx - 0.95, y(1.85), hw - 0.05, 0.7, 0.6 * k, GLASS);
-    b.lamps(fx + 0.02, 1.0, hw - 0.25, 0.3, 0.16, 1.0, HEAD);
-    if b.near.is_some() {
-        near::cab_face(b, fx + 0.03, 0.82, 0.55, 0.26);
-        near::cab_mirrors(b, fx - 0.4, y(1.85), hw - 0.05, 0.38);
-        heavy::cab(b, heavy::Cab { fx, cr, sill: y(0.62), roof: y(2.45), hw: hw - 0.05, screen: ((fx - 0.27, y(1.5)), (fx - 0.53, y(2.33))), window: (fx - 0.95, y(1.85), 0.7, 0.6 * k) }, col);
-        heavy::arch(b, fx - arch, 0.5, hw - 0.05, 0.35, col);
-    }
-    cr
-}
 
 /// The start of a site lorry: its cab (the body colour, or pale grey on
 /// a plain lorry) and running gear, the deck at `deck`. Returns the rear
@@ -1068,12 +1199,15 @@ fn site_lorry(b: &mut B, col: [f32; 3], hw: f32, deck: f32) -> (f32, f32) {
 
 /// Wheels, chassis rail and tail lamps shared by the site lorries.
 fn site_running_gear(b: &mut B, fx: f32, rx: f32, hw: f32, deck: f32) {
-    b.bx(((rx + fx) * 0.5, 0.6, 0.0), (fx - rx - 0.4, 0.25, hw * 1.4), TRIM);
+    if b.near.is_none() {
+        b.bx(((rx + fx) * 0.5, 0.6, 0.0), (fx - rx - 0.4, 0.25, hw * 1.4), TRIM);
+    }
     let r = 0.5;
     b.axle(fx - 0.95, hw + 0.02, r, 0.3);
     b.axle(rx + 1.2, hw + 0.02, r, 0.32);
     b.axle(rx + 2.35, hw + 0.02, r, 0.32);
-    b.lamps(rx, deck - 0.15, hw - 0.15, 0.25, 0.14, -1.0, TAIL);
+    b.lamps(rx, 0.62, hw - 0.30, 0.42, 0.13, -1.0, TAIL);
+    let _ = deck;
     if b.near.is_some() {
         heavy::chassis(b, fx - 0.95, &[rx + 1.2, rx + 2.35], r, hw, Some((rx, 0.55)));
     }
@@ -1183,7 +1317,7 @@ fn flatbed(b: &mut B, col: [f32; 3]) {
         }
         None => {}
     }
-    b.wear_marks(rx + 0.3, cr - 0.3, 0.7, 1.1, hw);
+    b.wear_marks(rx + 0.3, cr - 0.3, 1.02, 1.12, hw, mul(col, 0.5));
 }
 
 /// A concrete mixer: the cab, the water tank behind it, and the drum: a
@@ -1292,7 +1426,9 @@ fn mixer(b: &mut B, col: [f32; 3]) {
             b.body.tube_capped(Vec3::new(wt, 1.52, zz - 0.03), Vec3::new(wt, 1.52, zz + 0.03), 0.32, 14, false, false, c4(steel));
         }
     }
-    b.wear_marks(rx + 0.3, cr - 0.3, 1.0, 2.4, hw);
+    if !near {
+        b.wear_marks(rx + 0.3, cr - 0.3, 1.0, 2.4, hw, col);
+    }
 }
 
 /// Steel of the near model's ladders.
@@ -1315,7 +1451,7 @@ fn tipper(b: &mut B, col: [f32; 3]) {
     // The load: a sand heap just over the rim.
     b.bx(((x0 + x1) * 0.5, y1 - 0.25, 0.0), (x1 - x0 - 0.3, 0.6, hw * 1.8), [0.68, 0.6, 0.45]);
     b.bx(((x0 + x1) * 0.5, y1 + 0.1, 0.0), (x1 - x0 - 1.4, 0.25, hw * 1.2), [0.62, 0.55, 0.42]);
-    b.wear_marks(x0 + 0.2, x1 - 0.2, y0 + 0.2, y1, hw);
+    b.wear_marks(x0 + 0.2, x1 - 0.2, y0 + 0.2, y1 - 0.2, hw, body);
 }
 
 /// A curtain-sider: a box body whose sides are tarpaulin curtains, with
@@ -1335,20 +1471,21 @@ fn curtainsider(b: &mut B, col: [f32; 3]) {
     } else {
         mix(col, [0.2, 0.2, 0.22], 0.3)
     };
-    b.ext(&[(rx, 0.9), (cr - 0.1, 0.9), (cr - 0.1, top), (rx, top)], hw, tarp);
-    // Roof rail and floor rail in steel.
-    b.bx(((rx + cr) * 0.5, top - 0.05, 0.0), (cr - rx - 0.1, 0.12, hw * 2.04), if military { mul(tarp, 0.8) } else { [0.6, 0.6, 0.62] });
-    b.bx(((rx + cr) * 0.5, 0.95, 0.0), (cr - rx - 0.1, 0.15, hw * 2.04), [0.4, 0.4, 0.42]);
-    if b.detail {
-        for i in 1..9 {
-            let x = rx + (cr - 0.1 - rx) * i as f32 / 9.0;
-            b.sides(x, 1.9, hw, 0.04, 1.9, mul(tarp, 0.6));
+    if b.near.is_none() {
+        b.ext(&[(rx, 0.9), (cr - 0.1, 0.9), (cr - 0.1, top), (rx, top)], hw, tarp);
+        // Roof rail and floor rail in steel.
+        b.bx(((rx + cr) * 0.5, top - 0.05, 0.0), (cr - rx - 0.1, 0.12, hw * 2.04), if military { mul(tarp, 0.8) } else { [0.6, 0.6, 0.62] });
+        b.bx(((rx + cr) * 0.5, 0.95, 0.0), (cr - rx - 0.1, 0.15, hw * 2.04), [0.4, 0.4, 0.42]);
+        if b.detail {
+            for i in 1..9 {
+                let x = rx + (cr - 0.1 - rx) * i as f32 / 9.0;
+                b.sides(x, 1.9, hw, 0.04, 1.9, mul(tarp, 0.6));
+            }
         }
-    }
-    b.lamps(rx, top - 0.1, hw - 0.1, 0.08, 0.08, -1.0, AMBER);
-    b.wear_marks(rx + 0.3, cr - 0.3, 1.0, top - 0.3, hw);
-    if b.near.is_some() {
-        heavy::box_body(b, rx, cr - 0.1, 0.9, top, hw, tarp);
+        b.lamps(rx, top - 0.1, hw - 0.1, 0.08, 0.08, -1.0, AMBER);
+        b.wear_marks(rx + 0.3, cr - 0.3, 1.0, top - 0.3, hw, tarp);
+    } else {
+        heavy::box_body(b, (rx, cr - 0.1), (0.9, top), hw, tarp, heavy::Walls::Curtain, heavy::Doors::Swing);
     }
 }
 
@@ -1494,23 +1631,25 @@ fn semi(b: &mut B, col: [f32; 3]) {
     let cr = fx - 2.2;
     let tr = fx - TRACTOR_LEN;
     let cab_col = if m.livery == Livery::None { col } else { livery_colors(m.livery, m.paint, b.pal).map_or(col, |l| l.0) };
-    b.ext(&[(cr, 0.7), (fx, 0.7), (fx + 0.05, 2.6), (fx - 0.3, 3.15), (cr, 3.2)], hw - 0.05, cab_col);
-    b.body.decal(Vec3::new(fx + 0.07, 2.05, 0.0), Vec3::Z, Vec3::Y, hw * 1.7, 0.8, Vec3::X, c4(GLASS));
-    b.sides(fx - 0.6, 2.2, hw - 0.05, 0.6, 0.55, GLASS);
+    let r = 0.5;
+    let shape = CabShape {
+        nose: vec![(0.70, 0.02), (1.05, -0.04), (1.85, -0.03), (2.02, 0.01), (3.1, 0.16)],
+        screen: (2.06, 2.98),
+        door: (fx - 1.42, fx - 0.13, 2.04),
+        floor: 1.46,
+        bumper: 1.06,
+        ..CabShape::heavy(fx, cr, hw - 0.05, 0.70, 3.2, (fx - 0.75, r))
+    };
+    truck_cab(b, &shape, cab_col);
     // Tractor frame rails, fuel tank, the fifth wheel plate and the
     // exhaust stack behind the cab.
     b.bx(((cr + tr) * 0.5, 0.85, 0.0), (cr - tr, 0.22, 0.95), TRIM);
     b.bx((cr - 0.15, 2.6, -hw + 0.3), (0.16, 1.9, 0.16), mul(TRIM, 1.6));
-    let r = 0.5;
     b.axle(fx - 0.75, hw, r, 0.3);
     b.axle(tr + 1.1, hw, r, 0.3);
-    b.lamps(fx + 0.05, 1.0, hw - 0.3, 0.32, 0.16, 1.0, HEAD);
-    b.lamps(fx + 0.02, 3.2, hw - 0.3, 0.1, 0.06, 1.0, AMBER);
-    if b.near.is_some() {
-        near::cab_face(b, fx + 0.05, 1.2, 0.75, 0.55);
-        near::cab_mirrors(b, fx - 0.1, 2.2, hw - 0.05, 0.45);
-        heavy::cab(b, heavy::Cab { fx: fx + 0.05, cr, sill: 0.95, roof: 3.2, hw: hw - 0.05, screen: ((fx + 0.04, 1.66), (fx + 0.04, 2.44)), window: (fx - 0.6, 2.2, 0.6, 0.55) }, cab_col);
-        heavy::arch(b, fx - 0.75, r, hw - 0.05, 0.35, cab_col);
+    if b.near.is_none() {
+        b.lamps(fx - 0.10, 3.2, hw - 0.3, 0.1, 0.06, 1.0, AMBER);
+    } else {
         heavy::chassis(b, fx - 0.75, &[tr + 1.1], r, hw, None);
         // A roof fairing over the cab.
         b.ext(&[(cr + 0.1, 3.2), (fx - 0.6, 3.2), (cr + 0.4, 3.75), (cr + 0.1, 3.75)], hw - 0.15, cab_col);
@@ -1530,7 +1669,7 @@ fn semi(b: &mut B, col: [f32; 3]) {
         None => curtain_trailer(b, rx, cr - 0.7, col),
     }
     b.trailer_end();
-    b.wear_marks(cr, fx - 0.2, 1.0, 2.8, hw - 0.05);
+    b.wear_marks(cr + 0.2, fx - 0.3, 1.2, 1.8, hw - 0.05, cab_col);
 }
 
 /// [r8] A skeletal container chassis from `rx` forward `lc` metres: two
@@ -1608,8 +1747,10 @@ fn curtain_trailer(b: &mut B, rx: f32, front: f32, col: [f32; 3]) {
     // allows 4.0 m; a standard curtain-sider has 2.7-2.85 m inside). It
     // was a container's height, 3.74 m.
     let (cb, ct) = (1.15, 4.0);
-    b.ext(&[(rx, cb), (front, cb), (front, ct), (rx, ct)], crate::CONTAINER_W * 0.5, curtain);
-    if b.detail {
+    if b.near.is_none() {
+        b.ext(&[(rx, cb), (front, cb), (front, ct), (rx, ct)], crate::CONTAINER_W * 0.5, curtain);
+    }
+    if b.detail && b.near.is_none() {
         for i in 1..6 {
             let x = rx + (front - rx) * i as f32 / 6.0;
             b.sides(x, (cb + ct) * 0.5 - 0.1, crate::CONTAINER_W * 0.5, 0.05, ct - cb - 0.25, mul(curtain, 0.72));
@@ -1618,7 +1759,7 @@ fn curtain_trailer(b: &mut B, rx: f32, front: f32, col: [f32; 3]) {
         b.sides((rx + front) * 0.5, cb + 0.1, crate::CONTAINER_W * 0.5 + 0.004, front - rx - 0.1, 0.18, mul(TRIM, 1.5));
         b.lamp(rx - 0.005, (cb + ct) * 0.5, 0.0, crate::CONTAINER_W - 0.3, ct - cb - 0.2, -1.0, mul(curtain, 0.55));
     }
-    b.bx(((rx + front) * 0.5, 0.95, 0.0), (front - rx, 0.3, hw * 1.2), TRIM);
+    b.bx(((rx + front) * 0.5, 0.98, 0.0), (front - rx - 0.1, 0.24, 0.96), TRIM);
     // [sc-vehicles] A tri-axle bogie on 1.31 m spacing, its last axle 3 m
     // ahead of the tail (a 13.6 m Schmitz or Krone curtain-sider's).
     let r = 0.5;
@@ -1626,12 +1767,14 @@ fn curtain_trailer(b: &mut B, rx: f32, front: f32, col: [f32; 3]) {
     for a in axles {
         b.axle(a, hw, r, 0.3);
     }
-    b.lamps(rx, 1.2, hw - 0.2, 0.3, 0.14, -1.0, TAIL);
+    b.lamps(rx, 0.80, hw - 0.30, 0.42, 0.13, -1.0, TAIL);
     if b.near.is_some() {
         heavy::chassis(b, front - 0.5, &axles, r, hw, Some((rx, 0.75)));
-        heavy::box_body(b, rx, front, cb, ct, crate::CONTAINER_W * 0.5, curtain);
+        heavy::box_body(b, (rx, front), (cb, ct), crate::CONTAINER_W * 0.5, curtain, heavy::Walls::Curtain, heavy::Doors::Swing);
     }
-    b.wear_marks(rx + 0.4, front - 0.4, 1.4, 3.4, hw);
+    if b.near.is_none() {
+        b.wear_marks(rx + 0.4, front - 0.4, 1.4, 3.4, hw, curtain);
+    }
 }
 
 /// [tow] A wrecker: a conventional cab, a low flat deck with tool lockers,
@@ -1647,10 +1790,11 @@ fn tow_truck(b: &mut B, col: [f32; 3], heavy: bool) {
     let cab_len = if heavy { 2.3 } else { 1.9 };
     let cr = fx - cab_len;
     let (sill, roof) = if heavy { (0.75, 3.0) } else { (0.6, 2.35) };
-    // Cab with a short bonnet.
-    b.ext(&[(cr, sill), (fx, sill), (fx + 0.04, sill + 0.55), (fx - 0.55, sill + 0.75), (fx - 0.85, roof - 0.05), (cr + 0.05, roof)], hw - 0.05, col);
-    slope_quad(&mut b.body, (fx - 0.58, sill + 0.8), (fx - 0.84, roof - 0.12), hw - 0.12, GLASS);
-    b.sides(cr + (fx - cr) * 0.45, (sill + roof) * 0.5 + 0.35, hw - 0.05, 0.7, 0.55, GLASS);
+    let r = if heavy { 0.52 } else { 0.42 };
+    // The cab over its front wheel, a window in the back to watch the hook.
+    let mut shape = if heavy { CabShape::heavy(fx, cr, hw - 0.05, sill, roof, (fx - 0.85, r)) } else { CabShape::light(fx, cr, hw - 0.05, sill, roof, (fx - 0.85, r)) };
+    shape.rear = Some(if heavy { (0.62, 1.95, 2.55) } else { (0.55, 1.50, 2.02) });
+    truck_cab(b, &shape, col);
     // Amber light bar across the roof.
     let bar = roof + 0.09;
     b.bx((cr + 0.6, roof + 0.04, 0.0), (0.3, 0.06, hw * 1.6), TRIM);
@@ -1687,18 +1831,14 @@ fn tow_truck(b: &mut B, col: [f32; 3], heavy: bool) {
             b.lamp(rx - 0.01, sill + 0.2 + i as f32 * 0.12, 0.0, hw * 1.6, 0.05, -1.0, if i % 2 == 0 { AMBER } else { [0.05, 0.05, 0.05] });
         }
     }
-    let r = if heavy { 0.52 } else { 0.42 };
     b.axle(fx - 0.85, hw, r, 0.3);
     b.axle(rx + 1.2, hw, r, 0.34);
     if heavy {
         b.axle(rx + 2.4, hw, r, 0.34);
     }
-    b.lamps(fx + 0.04, sill + 0.35, hw - 0.25, 0.3, 0.16, 1.0, HEAD);
     b.lamps(rx, sill + 0.15, hw - 0.15, 0.22, 0.14, -1.0, TAIL);
-    b.wear_marks(rx + 0.3, cr - 0.2, sill + 0.2, deck + 0.6, hw);
+    b.wear_marks(cr - lockers, cr - 0.3, deck + 0.15, deck + 0.55, hw - 0.01, col);
     if b.near.is_some() {
-        heavy::cab(b, heavy::Cab { fx, cr, sill: sill + 0.1, roof, hw: hw - 0.05, screen: ((fx - 0.58, sill + 0.8), (fx - 0.84, roof - 0.12)), window: (cr + (fx - cr) * 0.45, (sill + roof) * 0.5 + 0.35, 0.7, 0.55) }, col);
-        heavy::arch(b, fx - 0.85, r, hw - 0.05, 0.32, col);
         let rears: &[f32] = if heavy { &[rx + 1.2, rx + 2.4] } else { &[rx + 1.2] };
         heavy::chassis(b, fx - 0.85, rears, r, hw, None);
     }
@@ -1709,26 +1849,29 @@ fn garbage_truck(b: &mut B, col: [f32; 3]) {
     let (fx, rx) = (len * 0.5, -len * 0.5);
     let hw = 1.2;
     let cr = fx - 1.9;
-    b.ext(&[(cr, 0.6), (fx, 0.6), (fx + 0.05, 2.2), (fx - 0.25, 2.75), (cr, 2.8)], hw - 0.05, [0.82, 0.82, 0.8]);
-    b.body.decal(Vec3::new(fx + 0.07, 1.85, 0.0), Vec3::Z, Vec3::Y, hw * 1.7, 0.7, Vec3::X, c4(GLASS));
+    // A low cab the crew steps in and out of all day.
+    let r = 0.5;
+    let shape = CabShape {
+        nose: vec![(0.55, 0.02), (0.95, -0.03), (1.45, -0.02), (1.58, 0.01), (2.7, 0.16)],
+        screen: (1.62, 2.56),
+        door: (fx - 1.42, fx - 0.13, 1.66),
+        floor: 1.10,
+        bumper: 0.92,
+        ..CabShape::heavy(fx, cr, hw - 0.05, 0.55, 2.8, (fx - 0.8, r))
+    };
+    truck_cab(b, &shape, [0.62, 0.62, 0.61]);
     // Compactor body with a rounded top and a hopper.
     let body_col = mix(col, [0.15, 0.32, 0.12], if b.m.livery.base() == Livery::Utility || matches!(b.m.livery, Livery::Fleet(..)) { 0.0 } else { 0.6 });
     b.ext(&[(rx + 0.9, 0.8), (cr - 0.1, 0.8), (cr - 0.1, 3.0), (cr - 0.5, 3.35), (rx + 1.3, 3.35), (rx + 0.9, 3.0)], hw, body_col);
     b.ext(&[(rx, 0.7), (rx + 0.9, 0.7), (rx + 0.9, 3.2), (rx + 0.3, 2.9), (rx, 2.0)], hw - 0.05, mul(body_col, 0.7));
     b.bx(((rx + fx) * 0.5, 0.6, 0.0), (len - 0.4, 0.25, hw * 1.4), TRIM);
-    let r = 0.5;
     b.axle(fx - 0.8, hw, r, 0.3);
     b.axle(rx + 1.6, hw, r, 0.3);
     b.axle(rx + 2.7, hw, r, 0.3);
-    b.lamps(fx + 0.05, 1.0, hw - 0.3, 0.3, 0.16, 1.0, HEAD);
     b.lamps(fx - 0.6, 2.85, 0.4, 0.2, 0.12, 1.0, AMBER);
     b.lamps(rx, 1.0, hw - 0.2, 0.25, 0.25, -1.0, TAIL);
-    b.wear_marks(rx + 1.0, cr - 0.3, 1.0, 3.0, hw);
+    b.wear_marks(rx + 1.1, cr - 0.3, 1.0, 2.8, hw, body_col);
     if b.near.is_some() {
-        near::cab_face(b, fx + 0.05, 1.15, 0.7, 0.4);
-        near::cab_mirrors(b, fx - 0.15, 2.0, hw - 0.05, 0.42);
-        heavy::cab(b, heavy::Cab { fx: fx + 0.05, cr, sill: 0.85, roof: 2.8, hw: hw - 0.05, screen: ((fx + 0.04, 1.5), (fx + 0.04, 2.2)), window: (fx - 0.6, 1.95, 0.6, 0.5) }, [0.82, 0.82, 0.8]);
-        heavy::arch(b, fx - 0.8, r, hw - 0.05, 0.35, [0.82, 0.82, 0.8]);
         heavy::chassis(b, fx - 0.8, &[rx + 1.6, rx + 2.7], r, hw, None);
         // The bin lift arms and the hopper lip at the back.
         for s in [-1.0f32, 1.0] {
@@ -1739,69 +1882,6 @@ fn garbage_truck(b: &mut B, col: [f32; 3]) {
 }
 
 // ── buses ───────────────────────────────────────────────────────────────────
-
-/// A rounded driverless pod: glass band all round, lidar puck, no cab.
-/// Drawn centred at `x0`, `len` long; `ends` rounds both ends (an
-/// articulated section has a flat inner end).
-fn bubble_bus(b: &mut B, col: [f32; 3], x0: f32, len: f32, ends: bool, axles: &[f32]) {
-    let m = *b.m;
-    let hw = 1.27;
-    let h = len * 0.5;
-    let (fx, rx) = (x0 + h, x0 - h);
-    let round = |x_end: f32, s: f32| -> Vec<(f32, f32)> {
-        // Profile corner from the floor up to the roof at one end; s is +1
-        // for the front, -1 for the back.
-        vec![(x_end + s * 0.05, 0.75), (x_end + s * 0.02, 1.8), (x_end - s * 0.3, 2.6), (x_end - s * 0.9, 3.05)]
-    };
-    let mut prof = vec![(rx + 0.2, 0.32), (fx - 0.2, 0.32)];
-    if ends || x0 > 0.0 {
-        prof.extend(round(fx, 1.0));
-    } else {
-        prof.extend([(fx, 0.75), (fx, 3.05)]);
-    }
-    let mut back: Vec<(f32, f32)> = if ends || x0 < 0.0 { round(rx, -1.0) } else { vec![(rx, 0.75), (rx, 3.05)] };
-    back.reverse();
-    prof.extend(back);
-    b.ext(&prof, hw, col);
-    // Wraparound glass band, a hair outside the body.
-    let gb = |x_end: f32, s: f32, rounded: bool| -> Vec<(f32, f32)> {
-        if rounded {
-            vec![(x_end + s * 0.04, 1.2), (x_end + s * 0.035, 1.8), (x_end - s * 0.28, 2.55)]
-        } else {
-            vec![(x_end, 1.2), (x_end, 2.55)]
-        }
-    };
-    let mut band = gb(fx, 1.0, ends || x0 > 0.0);
-    let mut bb = gb(rx, -1.0, ends || x0 < 0.0);
-    bb.reverse();
-    band.extend(bb);
-    ext_into(&mut b.body, &band, hw + 0.015, GLASS);
-    // Roof crown and the route-colour skirt stripe.
-    b.ext(&[(rx + 1.2, 3.0), (fx - 1.2, 3.0), (fx - 1.6, 3.22), (rx + 1.6, 3.22)], hw - 0.3, mul(col, 0.95));
-    let accent = livery_colors(Livery::Transit, m.paint, b.pal).map_or(at(&b.pal.vehicle_neon, 0), |l| l.2);
-    b.sides(x0, 0.9, hw, len - 1.2, 0.12, mul(accent, 0.35));
-    b.lit_sides(x0, 2.62, hw, len - 1.4, 0.05, accent);
-    // Wheels behind skirts.
-    // [sc-vehicles] 275/70 R22.5 tyres: 0.96 m across.
-    let r = 0.48;
-    for &x in axles {
-        b.axle(x, hw - 0.04, r, 0.3);
-    }
-    if b.near.is_some() {
-        heavy::bus(b, fx, rx, hw, axles, r, ends || x0 > 0.0, ends || x0 < 0.0, col);
-    }
-    if ends || x0 > 0.0 {
-        // Lidar puck, LED face, destination strip.
-        let px = fx - 1.1;
-        b.body.cylinder(Vec2::new(px, 0.0), 0.28, 0.24, 3.0, 3.4, 8, c4([0.08, 0.08, 0.1]));
-        b.lights.cylinder(Vec2::new(px, 0.0), 0.25, 0.25, 3.25, 3.3, 8, c4(accent));
-        b.lamp(fx + 0.05, 0.95, 0.0, hw * 1.5, 0.08, 1.0, HEAD);
-        b.lamp(fx - 0.3, 2.7, 0.0, hw * 1.1, 0.14, 1.0, accent);
-    }
-    if ends || x0 < 0.0 {
-        b.lamp(rx - 0.05, 0.95, 0.0, hw * 1.5, 0.1, -1.0, TAIL);
-    }
-}
 
 /// [sc-vehicles] An 18 m articulated bus on three axles, laid out as the
 /// Mercedes Citaro G (18.13 m): the front axle 2.8 m behind the nose, the
@@ -1816,29 +1896,17 @@ fn articulated_bus(b: &mut B, col: [f32; 3]) {
     let ax_r = ax_m - 5.99;
     // The bellows over the joint, 0.8 m long, 1.3 m behind the middle axle.
     let (j0, j1) = (ax_m - 1.7, ax_m - 0.9);
-    let front = fx - j1;
-    let back = j0 + fx;
-    bubble_bus(b, col, j1 + front * 0.5, front, false, &[ax_f, ax_m]);
+    bus::section(b, &bus::Section { x0: j1, x1: fx, front: true, back: false, axles: &[ax_f, ax_m], doors: &[fx - 1.35, (ax_f + ax_m) * 0.5] }, col);
     // [r31-fix] The bellows in two halves split at the turntable, each
     // on its own section and reaching 0.15 m past the split (the front
     // half a hair narrower), so a bend folds them without a gap.
     let pm = (j0 + j1) * 0.5;
-    let bellows = [0.08, 0.08, 0.09];
-    let rib = [0.18, 0.18, 0.2];
-    b.ext(&[(pm - 0.15, 0.5), (j1, 0.5), (j1, 2.95), (pm - 0.15, 2.95)], 1.16, bellows);
-    if b.detail {
-        b.sides(j0 + (j1 - j0) * 0.75, 1.7, 1.16, 0.04, 2.3, rib);
-    }
+    bus::bellows(b, (pm - 0.15, j1), 1.16);
     // [r31-vehicles] (PT31-4) The back section turns on the turntable in
     // the middle of the bellows.
     b.trailer_begin(pm);
-    bubble_bus(b, col, -fx + back * 0.5, back, false, &[ax_r]);
-    b.ext(&[(j0, 0.5), (pm + 0.15, 0.5), (pm + 0.15, 2.95), (j0, 2.95)], 1.18, bellows);
-    if b.detail {
-        for k in 1..3 {
-            b.sides(j0 + (j1 - j0) * k as f32 / 4.0, 1.7, 1.18, 0.04, 2.3, rib);
-        }
-    }
+    bus::section(b, &bus::Section { x0: -fx, x1: j0, front: false, back: true, axles: &[ax_r], doors: &[j0 - 1.55, -fx + 1.75] }, col);
+    bus::bellows(b, (j0, pm + 0.15), 1.18);
     b.trailer_end();
 }
 
@@ -2075,7 +2143,7 @@ fn food_truck(b: &mut B, col: [f32; 3]) {
         b.body.pipe(Vec2::new(1.25, 0.0), Vec2::Y, 0.14, 0.26, 0.26, 8, c4(TYRE));
         b.lamp(1.71, 0.95, 0.0, 0.3, 0.16, 1.0, HEAD);
         b.lamps(-1.62, 0.8, hw - 0.12, 0.12, 0.12, -1.0, TAIL);
-        b.wear_marks(-1.5, 0.6, 0.6, 1.4, hw);
+        b.wear_marks(-1.5, 0.6, 0.6, 1.4, hw, col);
         return;
     }
     let len = body_length(BodyType::FoodTruck);
@@ -2118,7 +2186,7 @@ fn food_truck(b: &mut B, col: [f32; 3]) {
     b.bx((fx + 0.05, 0.55, 0.0), (0.12, 0.22, hw * 2.0), TRIM);
     b.lamps(fx + 0.03, 0.95, hw - 0.22, 0.3, 0.16, 1.0, HEAD);
     b.lamps(rx - 0.01, 0.9, hw - 0.12, 0.14, 0.4, -1.0, TAIL);
-    b.wear_marks(rx + 0.3, fx - 0.6, 0.6, 2.4, hw);
+    b.wear_marks(rx + 0.3, fx - 0.6, 0.6, 2.4, hw, col);
 }
 
 /// [r14-foodtrucks] What a food truck puts out when it trades, in its own

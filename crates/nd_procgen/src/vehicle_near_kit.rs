@@ -95,7 +95,7 @@ fn bed(k: &mut Kit, col: [f32; 3]) {
     }
     // The floor's ribs run along it.
     let ribs = if k.close { 9 } else { 1 };
-    let mut row = |z: f32, y: f32, n: Vec3| vec![(Vec3::new(x0, y, z), n), (Vec3::new(x1, y, z), n)];
+    let row = |z: f32, y: f32, n: Vec3| vec![(Vec3::new(x0, y, z), n), (Vec3::new(x1, y, z), n)];
     if k.close {
         let w = zi / ribs as f32;
         for i in 0..ribs {
@@ -305,31 +305,37 @@ fn rust(b: &mut B, k: &Kit, col: [f32; 3]) {
             let a = k.g.along(q.x);
             Vec2::new(q.x, q.y.clamp(f.sill.at(q.x) + 0.004, k.brow(a).y - 0.012))
         };
-        let sides = if k.close { 14 } else { 7 };
-        let ring = |r: f32| -> Vec<(Vec3, Vec3)> { (0..sides).map(|i| i as f32 / sides as f32 * TAU).map(|t| keep(c + Vec2::new(t.cos() * 1.25, t.sin()) * size * r)).map(|q| k.wrap.at(Vec2::new(k.g.along(q.x), q.y))).collect() };
-        let mut one = MeshData::default();
-        let (mid, inner, outer) = (k.wrap.at(Vec2::new(k.g.along(keep(c).x), keep(c).y)), ring(0.55), ring(1.0));
-        let lay = |(p, n): (Vec3, Vec3)| (p + n * 0.0011, n);
-        let tint = |t: f32| part(col, kind::RUST, t);
-        let mut put = |vs: &[((Vec3, Vec3), f32)]| {
-            let base = one.positions.len() as u32;
-            for (v, t) in vs {
-                let (p, n) = lay(*v);
-                push(&mut one, p, n, tint(*t));
-            }
-            for i in 1..vs.len() as u32 - 1 {
-                one.indices.extend_from_slice(&[base, base + i, base + i + 1]);
-            }
-        };
-        for i in 0..sides {
-            let j = (i + 1) % sides;
-            put(&[(mid, 1.0), (inner[i], 0.62), (inner[j], 0.62)]);
-            put(&[(inner[i], 0.62), (outer[i], 0.0), (outer[j], 0.0), (inner[j], 0.62)]);
+        rust_patch(&mut b.body, c, Vec2::new(1.25, 1.0) * size, k.close, col, s, keep, |q| k.wrap.at(Vec2::new(k.g.along(q.x), q.y)));
+    }
+}
+
+/// A patch of rust around `c` in the side view, `half` big each way, on the
+/// right side (`s` 1) or the left (-1): its corners are kept on the metal
+/// by `keep` and laid on it by `at`. `col` is the paint it eats into.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn rust_patch(to: &mut MeshData, c: Vec2, half: Vec2, close: bool, col: [f32; 3], s: f32, keep: impl Fn(Vec2) -> Vec2, at: impl Fn(Vec2) -> (Vec3, Vec3)) {
+    let sides = if close { 14 } else { 7 };
+    let on = |q: Vec2| at(keep(q));
+    let ring = |r: f32| -> Vec<(Vec3, Vec3)> { (0..sides).map(|i| i as f32 / sides as f32 * TAU).map(|t| on(c + Vec2::new(t.cos(), t.sin()) * half * r)).collect() };
+    let mut one = MeshData::default();
+    let (mid, inner, outer) = (on(c), ring(0.55), ring(1.0));
+    let mut put = |vs: &[((Vec3, Vec3), f32)]| {
+        let base = one.positions.len() as u32;
+        for &((p, n), t) in vs {
+            push(&mut one, p + n * 0.0011, n, part(col, kind::RUST, t));
         }
-        if s > 0.0 {
-            b.body.append(&one);
-        } else {
-            mirrored(&mut b.body, &one);
+        for i in 1..vs.len() as u32 - 1 {
+            one.indices.extend_from_slice(&[base, base + i, base + i + 1]);
         }
+    };
+    for i in 0..sides {
+        let j = (i + 1) % sides;
+        put(&[(mid, 1.0), (inner[i], 0.62), (inner[j], 0.62)]);
+        put(&[(inner[i], 0.62), (outer[i], 0.0), (outer[j], 0.0), (inner[j], 0.62)]);
+    }
+    if s > 0.0 {
+        to.append(&one);
+    } else {
+        mirrored(to, &one);
     }
 }

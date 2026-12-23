@@ -1,337 +1,473 @@
-//! [r18-detail] The near model's detail for lorries, vans and buses.
+//! [r45-cars] What stands behind a truck's cab, near and up close: the frame
+//! with its axles, tank, battery box and guards, the mudguards, the bar and
+//! the plate at the back ([`chassis`]); a box body with aluminum edges and
+//! its doors ([`box_body`]); a tanker's barrel ([`tank`]); a flat deck
+//! ([`deck`]); the lamps of everything that is not coachwork ([`lamp`]). The
+//! cab is [`super::cab`]'s.
 //!
-//! r17-cars gave the near lorries and buses only real wheels, mirrors, a
-//! grille and plates over their extruded shells. Here they get the parts
-//! that say what they are from a few metres away: on a cab the windscreen
-//! pillars and rubber, door shut lines, handles, steps and grab rails, a
-//! sun visor and roof marker lamps, a chunky bumper with fog lamps, wheel
-//! arches over the front wheels; under it the chassis' side guards, fuel
-//! tank, air tanks and battery box, mudguards and mud flaps, a rear
-//! under-run bar and lamp clusters; on a box body corner posts, top and rub
-//! rails, panel seams, rear doors with lock bars and hinges, side marker
-//! lamps; on a tanker dished ends, a ladder, a hand rail and the valves;
-//! on a flatbed stake pockets and a ribbed headboard; on a bus window
-//! pillars, glass doors on the kerb side (+z, the right), wheel arches,
-//! bumpers, a roof air-conditioning pod and the engine louvres.
-//!
-//! All of it is drawn only into the near model (`b.near` is set), in the
+//! All of it is drawn only into the near levels (`b.near` is set), in the
 //! vehicle's frame (+x forward, +y up, +z the right side).
 
-use super::near::{GRILLE, PLATE, UNDER};
-use super::{B, AMBER, CHROME, GLASS, TAIL, TRIM};
-use crate::color::{mul, rgba as c4};
-use glam::Vec3;
+use super::cab::{notched, rect, tail_lamp, Box5, Lines, Out, Shell};
+use super::face::{bowl, cover, plate, rail, tube, walls};
+use super::near::*;
+use super::skin::*;
+use super::*;
+use glam::Quat;
+use std::f32::consts::{PI, TAU};
 
-/// Matte black rubber and plastic (the trim colour the paint tags as trim).
-const RUBBER: [f32; 3] = TRIM;
-/// Galvanised steel: rails, guards, lock bars.
-const STEEL: [f32; 3] = [0.4, 0.4, 0.42];
-/// Reversing lamps.
-const WHITE_LAMP: [f32; 3] = [1.6, 1.6, 1.5];
-/// Fog lamps.
-const FOG: [f32; 3] = [1.4, 1.35, 1.1];
-
-/// A lorry or van cab to dress: its front face at `fx`, its back at `cr`,
-/// the sill (bottom of the doors) and roof heights, half its width, and
-/// the windscreen from its bottom `(x, y)` to its top.
-#[derive(Clone, Copy)]
-pub(super) struct Cab {
-    pub fx: f32,
-    pub cr: f32,
-    pub sill: f32,
-    pub roof: f32,
-    pub hw: f32,
-    pub screen: ((f32, f32), (f32, f32)),
-    /// The door's side window: middle x, middle y, width, height.
-    pub window: (f32, f32, f32, f32),
+/// Galvanized steel and bare aluminum.
+fn steel(ao: f32) -> [f32; 4] {
+    part([0.33, 0.335, 0.345], kind::ALLOY, ao)
 }
 
-/// A mudguard arc over a wheel at `x` (radius `r`) on both sides, its
-/// outer edge at `|z| = hw`, `w` wide: a curved strip from behind the
-/// wheel over the top to the front.
-pub(super) fn arch(b: &mut B, x: f32, r: f32, hw: f32, w: f32, col: [f32; 3]) {
-    let n = 7;
-    let rr = r + 0.09;
-    for s in [-1.0f32, 1.0] {
-        let (zo, zi) = (s * (hw + 0.03), s * (hw - w));
-        for k in 0..n {
-            let a0 = std::f32::consts::PI * (0.08 + 0.84 * k as f32 / n as f32);
-            let a1 = std::f32::consts::PI * (0.08 + 0.84 * (k + 1) as f32 / n as f32);
-            let p = |a: f32, z: f32| Vec3::new(x + rr * a.cos(), r + rr * a.sin(), z);
-            let mid = (a0 + a1) * 0.5;
-            let out = Vec3::new(mid.cos(), mid.sin(), 0.0);
-            b.body.quad_facing([p(a0, zi), p(a1, zi), p(a1, zo), p(a0, zo)], out, c4(col));
-            // The outer lip, a thin band facing out sideways.
-            let lip = Vec3::Z * s;
-            let q = |a: f32, d: f32| Vec3::new(x + (rr - d) * a.cos(), r + (rr - d) * a.sin(), zo);
-            b.body.quad_facing([q(a0, 0.0), q(a1, 0.0), q(a1, 0.08), q(a0, 0.08)], lip, c4(col));
-        }
-    }
+/// A frame's black paint.
+fn black(ao: f32) -> [f32; 4] {
+    part([0.022, 0.022, 0.024], kind::ROUGH, ao)
 }
 
-/// The cab's dressing (see the module notes).
-pub(super) fn cab(b: &mut B, c: Cab, col: [f32; 3]) {
-    let Cab { fx, cr, sill, roof, hw, screen, window } = c;
-    let ((sx0, sy0), (sx1, sy1)) = screen;
-    // Windscreen pillars and the rubber round the glass.
-    for s in [-1.0f32, 1.0] {
-        let z = s * (hw - 0.07);
-        b.body.beam(Vec3::new(sx0 + 0.02, sy0, z), Vec3::new(sx1 + 0.02, sy1, z), 0.1, c4(col));
-    }
-    b.body.beam(Vec3::new(sx0 + 0.03, sy0 + 0.02, -hw + 0.12), Vec3::new(sx0 + 0.03, sy0 + 0.02, hw - 0.12), 0.05, c4(RUBBER));
-    b.body.beam(Vec3::new(sx1 + 0.03, sy1 - 0.02, -hw + 0.12), Vec3::new(sx1 + 0.03, sy1 - 0.02, hw - 0.12), 0.05, c4(RUBBER));
-    // Wipers parked at the bottom of the screen.
-    for z in [-hw * 0.45, hw * 0.15] {
-        b.body.beam(Vec3::new(sx0 + 0.05, sy0 + 0.05, z), Vec3::new(sx0 + 0.04 + (sx1 - sx0) * 0.05, sy0 + 0.07, z + hw * 0.5), 0.025, c4(RUBBER));
-    }
-    // A sun visor over the screen and marker lamps on the roof's front.
-    b.bx((sx1 + 0.05, sy1 + 0.04, 0.0), (0.14, 0.05, hw * 1.9), RUBBER);
-    for z in [-hw * 0.6, -hw * 0.2, hw * 0.2, hw * 0.6] {
-        b.lights.boxed(Vec3::new(sx1 - 0.05, roof + 0.04, z), Vec3::new(0.08, 0.06, 0.14), 0.0, c4(AMBER));
-    }
-    // The door: shut lines, the window's rubber, a handle; steps below
-    // and a grab rail behind it.
-    let (wx, wy, ww, wh) = window;
-    let (d0, d1) = (wx - ww * 0.5 - 0.12, (wx + ww * 0.5 + 0.08).min(fx - 0.1));
-    for s in [-1.0f32, 1.0] {
-        let z = s * (hw + 0.004);
-        let face = Vec3::Z * s;
-        let line = |b: &mut B, x: f32, y0: f32, y1: f32| b.body.decal(Vec3::new(x, (y0 + y1) * 0.5, z), Vec3::X, Vec3::Y, 0.022, y1 - y0, face, c4(mul(col, 0.35)));
-        line(b, d0, sill + 0.05, wy + wh * 0.5 + 0.06);
-        line(b, d1, sill + 0.05, wy + wh * 0.5 + 0.06);
-        b.body.decal(Vec3::new((d0 + d1) * 0.5, sill + 0.06, z), Vec3::X, Vec3::Y, d1 - d0, 0.022, face, c4(mul(col, 0.35)));
-        b.body.decal(Vec3::new(wx, wy, s * (hw + 0.002)), Vec3::X, Vec3::Y, ww + 0.07, wh + 0.07, face, c4(RUBBER));
-        b.body.decal(Vec3::new(wx, wy, s * (hw + 0.006)), Vec3::X, Vec3::Y, ww, wh, face, c4(GLASS));
-        b.body.boxed(Vec3::new(d0 + 0.18, wy - wh * 0.5 - 0.18, s * (hw + 0.02)), Vec3::new(0.2, 0.05, 0.04), 0.0, c4(CHROME));
-        for (k, y) in [(0, sill - 0.12), (1, sill - 0.42)] {
-            if y < 0.3 {
-                continue;
-            }
-            b.body.boxed(Vec3::new((d0 + d1) * 0.5, y, s * (hw - 0.1 - k as f32 * 0.05)), Vec3::new((d1 - d0) * 0.8, 0.05, 0.28), 0.0, c4(STEEL));
-        }
-        b.body.beam(Vec3::new(d0 - 0.07, sill + 0.1, s * (hw + 0.04)), Vec3::new(d0 - 0.07, wy + wh * 0.4, s * (hw + 0.04)), 0.035, c4(CHROME));
-    }
-    // A chunky bumper with fog lamps and a step in it, a tow eye.
-    let by = (sill * 0.5).max(0.42);
-    b.bx((fx + 0.02, by, 0.0), (0.16, 0.3, hw * 2.0 - 0.04), RUBBER);
-    for s in [-1.0f32, 1.0] {
-        b.lamp(fx + 0.09, by, s * (hw - 0.3), 0.18, 0.1, 1.0, FOG);
-    }
-    b.body.decal(Vec3::new(fx + 0.105, by + 0.05, 0.0), Vec3::Z, Vec3::Y, 0.5, 0.11, Vec3::X, c4(PLATE));
-    // Air horns on the roof behind the visor.
-    for z in [-0.15f32, 0.15] {
-        b.body.tube_capped(Vec3::new(cr + 0.5, roof + 0.08, z), Vec3::new(cr + 1.0, roof + 0.08, z), 0.05, 6, true, true, c4(CHROME));
-    }
+fn plastic(ao: f32) -> [f32; 4] {
+    part(TRIM, kind::TRIM, ao)
 }
 
-/// The running gear's dressing under a lorry from its front axle `fa`
-/// back: side guards between the axles, a fuel tank on the left and air
-/// tanks and a battery box on the right, mudguards and flaps over the
-/// rear axles, the rear under-run bar and lamp clusters at `rx`.
-pub(super) fn chassis(b: &mut B, fa: f32, rears: &[f32], r: f32, hw: f32, rear: Option<(f32, f32)>) {
-    let Some(&first_rear) = rears.iter().max_by(|a, b| a.total_cmp(b)) else { return };
-    let (g0, g1) = (first_rear + r + 0.2, fa - r - 0.2);
-    if g1 - g0 > 0.6 {
-        // Fuel tank (left, -z) and air tanks / battery box (right).
-        let tl = (g1 - g0 - 0.3).min(1.4);
-        let tx = g1 - 0.15 - tl * 0.5;
-        b.body.tube_capped(Vec3::new(tx - tl * 0.5, 0.75, -hw + 0.28), Vec3::new(tx + tl * 0.5, 0.75, -hw + 0.28), 0.26, 12, true, true, c4([0.62, 0.63, 0.66]));
-        for k in [-1.0f32, 1.0] {
-            b.body.beam(Vec3::new(tx + k * tl * 0.3, 1.03, -hw + 0.28), Vec3::new(tx + k * tl * 0.3, 0.47, -hw + 0.28), 0.04, c4(RUBBER));
-        }
-        b.body.tube_capped(Vec3::new(tx - tl * 0.5, 0.62, hw - 0.3), Vec3::new(tx + tl * 0.5, 0.62, hw - 0.3), 0.15, 10, true, true, c4(UNDER));
-        b.bx((tx, 0.86, hw - 0.28), (0.6, 0.36, 0.42), RUBBER);
-        // Side guards: two rails on posts, behind and ahead of the tanks.
+/// A drawing in `(z, y)` on an upright board across the vehicle at `x`,
+/// seen from behind (`dir` -1) or from ahead (1).
+pub(super) fn on_board(x: f32, dir: f32, draw: impl FnOnce(&Sheet)) {
+    let d = move |p: Vec3| (p.x - x) * dir;
+    let skin = Skin { d: &d };
+    let sheet = Sheet::new(&skin, move |q| (Vec3::new(x + dir, q.y, q.x), Vec3::X * -dir), lines(-1.4, 1.4, 1.4), flat_rows(lines(0.0, 4.0, 2.0)));
+    draw(&sheet);
+}
+
+/// A lamp on a flat back or front: `w` by `h` around `(y, z)` at `x`,
+/// looking along `dir`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lamp(b: &mut B, x: f32, y: f32, z: f32, w: f32, h: f32, dir: f32, col: [f32; 3]) {
+    let Some(d) = b.near else { return };
+    let (close, seg) = (d.close(), if d.close() { 0.09 } else { 0.4 });
+    let mut o = Out::default();
+    let ring = rect((z - w * 0.5, z + w * 0.5), (y - h * 0.5, y + h * 0.5), (h * 0.3).min(0.02));
+    let x = x + dir * 0.012;
+    if col == AMBER || h.max(w) < 0.13 {
+        // A marker lamp: a lit lens on a rubber foot.
+        puff(&mut o.body, Vec3::new(x - dir * 0.012, y, z), Quat::IDENTITY, Vec3::new(0.014, h * 0.5 + 0.010, w * 0.5 + 0.010), 0.008, 1, plastic(0.9));
+        puff(&mut o.lights, Vec3::new(x, y, z), Quat::IDENTITY, Vec3::new(0.012, h * 0.5, w * 0.5), 0.008, 1, c4(col));
+        o.once(b);
+        return;
+    }
+    // The box it sits in, open to the front.
+    let deep = 0.050;
+    let t = 0.010;
+    let rim = plastic(0.85);
+    if close {
         for s in [-1.0f32, 1.0] {
-            for y in [0.45f32, 0.78] {
-                b.body.boxed(Vec3::new((g0 + g1) * 0.5, y, s * (hw - 0.03)), Vec3::new(g1 - g0, 0.09, 0.03), 0.0, c4(STEEL));
-            }
-            for x in [g0 + 0.05, g1 - 0.05] {
-                b.body.boxed(Vec3::new(x, 0.62, s * (hw - 0.1)), Vec3::new(0.05, 0.42, 0.14), 0.0, c4(STEEL));
-            }
-            // Amber side markers along the guard.
-            let n = ((g1 - g0) / 1.6).ceil().max(1.0) as usize;
+            puff(&mut o.body, Vec3::new(x - dir * deep * 0.5, y + s * (h * 0.5 + t * 0.4), z), Quat::IDENTITY, Vec3::new(deep * 0.5 + 0.004, t, w * 0.5 + t), 0.005, 1, rim);
+            puff(&mut o.body, Vec3::new(x - dir * deep * 0.5, y, z + s * (w * 0.5 + t * 0.4)), Quat::IDENTITY, Vec3::new(deep * 0.5 + 0.004, h * 0.5 + t, t), 0.005, 1, rim);
+        }
+    } else {
+        puff(&mut o.body, Vec3::new(x - dir * 0.032, y, z), Quat::IDENTITY, Vec3::new(0.030, h * 0.5 + 0.012, w * 0.5 + 0.012), 0.010, 1, rim);
+    }
+    on_board(x, dir, |sheet| {
+        if col == TAIL && w < 1.0 {
+            tail_lamp(close, seg, sheet, &mut o, &ring);
+            return;
+        }
+        let ring = dense(&ring, seg);
+        if !close {
+            sheet.panel(&mut o.lights, &ring, c4(col), 0.002, None, false);
+            return;
+        }
+        // A bar of light across the whole width, or a pair of bowls.
+        let red = col == TAIL;
+        let tray = if red { [0.10, 0.008, 0.008] } else { [0.030, 0.031, 0.034] };
+        sheet.panel(&mut o.body, &ring, part(tray, kind::GLOSS_BLACK, 0.5), -deep, None, false);
+        walls(sheet, &mut o.body, &ring, 0.005, deep, part(mul(tray, 0.8), kind::GLOSS_BLACK, 0.6));
+        if w > h * 4.0 {
+            tube(sheet, &mut o.lights, &(0..=8).map(|i| Vec2::new(z + (i as f32 / 8.0 - 0.5) * (w - 0.05), y)).collect::<Vec<_>>(), (h * 0.22).min(0.016), 0.022, col);
+        } else {
+            let n = if w > h * 1.7 { 2 } else { 1 };
+            let r = (h * 0.40).min(w / n as f32 * 0.42);
             for i in 0..n {
-                let x = g0 + (g1 - g0) * (i as f32 + 0.5) / n as f32;
-                b.lights.decal(Vec3::new(x, 0.95, s * (hw + 0.01)), Vec3::X, Vec3::Y, 0.09, 0.05, Vec3::Z * s, c4(AMBER));
+                let zi = z + (i as f32 - (n - 1) as f32 * 0.5) * w * 0.46;
+                bowl(&mut o.body, &mut o.lights, Vec3::new(x - dir * 0.030, y, zi), Vec3::X * dir, r, col);
             }
         }
-    }
-    // Mudguards over the rear axles (one flat wing per side over the
-    // group) and flaps behind the last.
-    let (lo, hi) = rears.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &x| (lo.min(x), hi.max(x)));
-    for s in [-1.0f32, 1.0] {
-        b.body.boxed(Vec3::new((lo + hi) * 0.5, 2.0 * r + 0.1, s * (hw - 0.17)), Vec3::new(hi - lo + 2.0 * r + 0.25, 0.04, 0.38), 0.0, c4(RUBBER));
-        b.body.boxed(Vec3::new(lo - r - 0.12, r * 0.75, s * (hw - 0.17)), Vec3::new(0.02, r * 1.3, 0.4), 0.0, c4(RUBBER));
-    }
-    // The rear under-run bar and the lamp clusters (stop, indicator,
-    // reversing) on it, the number plate between.
-    let Some((rx, lamp_y)) = rear else { return };
-    b.bx((rx - 0.04, 0.5, 0.0), (0.12, 0.12, hw * 1.9), STEEL);
-    for s in [-1.0f32, 1.0] {
-        let z = s * (hw - 0.3);
-        b.bx((rx - 0.05, lamp_y, z), (0.1, 0.16, 0.5), RUBBER);
-        b.lights.decal(Vec3::new(rx - 0.106, lamp_y, z + s * 0.14), Vec3::Z, Vec3::Y, 0.14, 0.11, -Vec3::X, c4(TAIL));
-        b.lights.decal(Vec3::new(rx - 0.106, lamp_y, z), Vec3::Z, Vec3::Y, 0.12, 0.11, -Vec3::X, c4(AMBER));
-        b.lights.decal(Vec3::new(rx - 0.106, lamp_y, z - s * 0.14), Vec3::Z, Vec3::Y, 0.1, 0.11, -Vec3::X, c4(WHITE_LAMP));
-    }
-    b.body.decal(Vec3::new(rx - 0.1, lamp_y, 0.0), Vec3::Z, Vec3::Y, 0.5, 0.12, -Vec3::X, c4(PLATE));
+        let c = if red { cover([0.26, 0.006, 0.006], 0.42) } else { cover([0.02, 0.022, 0.025], 0.05) };
+        sheet.panel(&mut o.glass, &ring, c, -0.002, None, false);
+    });
+    o.once(b);
 }
 
-/// A box body from `x0` (back) to `x1` (front), floor `y0`, roof `top`:
-/// corner posts, top and rub rails, panel seams, rear doors with four
-/// lock bars, hinges and a header, marker lamps.
-pub(super) fn box_body(b: &mut B, x0: f32, x1: f32, y0: f32, top: f32, hw: f32, col: [f32; 3]) {
-    let post = mul(col, 0.7);
-    for x in [x0 + 0.04, x1 - 0.04] {
-        for s in [-1.0f32, 1.0] {
-            b.body.boxed(Vec3::new(x, (y0 + top) * 0.5, s * (hw - 0.03)), Vec3::new(0.1, top - y0, 0.1), 0.0, c4(post));
-        }
-    }
-    for s in [-1.0f32, 1.0] {
-        let z = s * (hw + 0.005);
-        b.body.boxed(Vec3::new((x0 + x1) * 0.5, top - 0.06, z), Vec3::new(x1 - x0, 0.12, 0.04), 0.0, c4(post));
-        b.body.boxed(Vec3::new((x0 + x1) * 0.5, y0 + 0.12, z), Vec3::new(x1 - x0, 0.16, 0.05), 0.0, c4(STEEL));
-        // Panel seams.
-        let n = ((x1 - x0) / 1.25).round().max(2.0) as usize;
-        for i in 1..n {
-            let x = x0 + (x1 - x0) * i as f32 / n as f32;
-            b.body.decal(Vec3::new(x, (y0 + top) * 0.5, s * (hw + 0.008)), Vec3::X, Vec3::Y, 0.03, top - y0 - 0.3, Vec3::Z * s, c4(mul(col, 0.82)));
-        }
-        // Marker lamps high at the corners.
-        b.lights.decal(Vec3::new(x0 + 0.2, top - 0.2, s * (hw + 0.01)), Vec3::X, Vec3::Y, 0.08, 0.06, Vec3::Z * s, c4(AMBER));
-        b.lights.decal(Vec3::new(x1 - 0.2, top - 0.2, s * (hw + 0.01)), Vec3::X, Vec3::Y, 0.08, 0.06, Vec3::Z * s, c4(AMBER));
-    }
-    // The rear doors: the split, lock bars with their keepers and handles,
-    // the hinges, the header.
-    let back = x0 - 0.012;
-    let face = -Vec3::X;
-    b.body.decal(Vec3::new(back, (y0 + top) * 0.5, 0.0), Vec3::Z, Vec3::Y, 0.03, top - y0 - 0.25, face, c4(mul(col, 0.4)));
-    b.bx((x0 - 0.02, top - 0.1, 0.0), (0.06, 0.18, hw * 2.0), post);
-    for z in [-hw * 0.62, -hw * 0.14, hw * 0.14, hw * 0.62] {
-        b.body.beam(Vec3::new(x0 - 0.05, y0 + 0.2, z), Vec3::new(x0 - 0.05, top - 0.25, z), 0.035, c4(STEEL));
-        for y in [y0 + 0.25, top - 0.3] {
-            b.body.boxed(Vec3::new(x0 - 0.04, y, z), Vec3::new(0.05, 0.07, 0.08), 0.0, c4(STEEL));
-        }
-        b.body.boxed(Vec3::new(x0 - 0.09, y0 + (top - y0) * 0.4, z + 0.06), Vec3::new(0.04, 0.03, 0.14), 0.0, c4(STEEL));
-    }
-    for s in [-1.0f32, 1.0] {
-        for t in [0.15f32, 0.5, 0.85] {
-            b.body.boxed(Vec3::new(x0 - 0.03, y0 + (top - y0) * t, s * (hw - 0.04)), Vec3::new(0.06, 0.1, 0.1), 0.0, c4(STEEL));
-        }
+/// Half a mudguard over a wheel at `x`: a thin arch of dark plastic.
+fn mudguard(m: &mut MeshData, x: f32, r: f32, hw: f32, close: bool) {
+    let rr = r + 0.07;
+    let n = if close { 14 } else { 6 };
+    let at = |i: usize| lerp(PI * 0.05, PI * 0.95, i as f32 / n as f32);
+    let p = |a: f32, z: f32, d: f32| Vec3::new(x + (rr + d) * a.cos(), r + (rr + d) * a.sin(), z);
+    let (zo, zi) = (hw - 0.005, hw - 0.40);
+    for i in 0..n {
+        let (a, c) = (at(i), at(i + 1));
+        let out = |a: f32| Vec3::new(a.cos(), a.sin(), 0.0);
+        let q = plastic(0.8);
+        strip4(m, [(p(a, zi, 0.0), out(a)), (p(c, zi, 0.0), out(c)), (p(c, zo, 0.0), out(c)), (p(a, zo, 0.0), out(a))], q);
+        strip4(m, [(p(a, zi, -0.012), -out(a)), (p(c, zi, -0.012), -out(c)), (p(c, zo, -0.012), -out(c)), (p(a, zo, -0.012), -out(a))], plastic(0.35));
+        // The lip.
+        strip4(m, [(p(a, zo, 0.0), Vec3::Z), (p(c, zo, 0.0), Vec3::Z), (p(c, zo, -0.045), Vec3::Z), (p(a, zo, -0.045), Vec3::Z)], q);
     }
 }
 
-/// A tanker's barrel from `a` (front) to `z` (back), radius `r`: dished
-/// ends, a ladder at the back, a hand rail on posts along the top and the
-/// valves underneath at the back.
-pub(super) fn tank(b: &mut B, a: Vec3, z: Vec3, r: f32, col: [f32; 3]) {
-    for (p, d) in [(a, 1.0f32), (z, -1.0)] {
-        b.body.tube_capped(p, p + Vec3::X * d * 0.12, r * 0.92, 14, false, true, c4(mul(col, 0.92)));
+/// The running gear under a truck from its front axle `fa` back to `rears`,
+/// its wheels `r` in radius: the frame, axles and springs, the tank on the
+/// left, battery box and air tanks on the right, guard rails between the
+/// wheels, mudguards with flaps; with `rear` (the back and the height of
+/// the lamps) the bar and the plate there.
+pub(super) fn chassis(b: &mut B, fa: f32, rears: &[f32], r: f32, hw: f32, rear: Option<(f32, f32)>) {
+    let Some(d) = b.near else { return };
+    if rears.is_empty() {
+        return;
     }
-    // Rings round the barrel.
-    for t in [0.25f32, 0.5, 0.75] {
-        let p = a.lerp(z, t);
-        b.body.tube_capped(p - Vec3::X * 0.04, p + Vec3::X * 0.04, r + 0.025, 14, false, false, c4(mul(col, 0.8)));
-    }
-    // The ladder up the back.
-    let lx = z.x - 0.2;
-    for s in [-1.0f32, 1.0] {
-        b.body.beam(Vec3::new(lx, z.y - r * 0.9, s * 0.2), Vec3::new(lx + 0.05, z.y + r + 0.05, s * 0.2), 0.035, c4(STEEL));
-    }
-    let rungs = ((r * 2.0) / 0.3) as usize;
-    for i in 0..rungs {
-        let y = z.y - r * 0.8 + i as f32 * 0.3;
-        b.body.beam(Vec3::new(lx, y, -0.2), Vec3::new(lx, y, 0.2), 0.03, c4(STEEL));
-    }
-    // The hand rail on posts.
-    let ry = a.y + r + 0.15;
-    b.body.beam(Vec3::new(a.x - 0.3, ry, 0.35), Vec3::new(z.x + 0.3, ry, 0.35), 0.03, c4(AMBER));
-    let posts = ((a.x - z.x) / 1.4) as usize + 1;
-    for i in 0..=posts {
-        let x = z.x + 0.3 + (a.x - z.x - 0.6) * i as f32 / posts as f32;
-        b.body.beam(Vec3::new(x, a.y + r * 0.95, 0.35), Vec3::new(x, ry, 0.35), 0.03, c4(AMBER));
-    }
-    // Valves and the discharge pipe at the back, under the barrel.
-    b.body.tube_capped(Vec3::new(z.x + 0.6, z.y - r - 0.15, 0.0), Vec3::new(z.x - 0.15, z.y - r - 0.15, 0.0), 0.08, 8, true, true, c4(STEEL));
-    b.bx((z.x + 0.1, z.y - r - 0.15, 0.0), (0.12, 0.18, 0.18), RUBBER);
-}
-
-/// A flatbed's deck from `d0` to `d1` at `deck`: stake pockets down the
-/// sides and the headboard's ribs at the front.
-pub(super) fn deck(b: &mut B, d0: f32, d1: f32, deck: f32, hw: f32, col: [f32; 3]) {
-    let n = ((d1 - d0) / 0.8) as usize;
-    for i in 0..=n {
-        let x = d0 + 0.1 + (d1 - d0 - 0.2) * i as f32 / n.max(1) as f32;
-        for s in [-1.0f32, 1.0] {
-            b.body.boxed(Vec3::new(x, deck - 0.12, s * (hw + 0.01)), Vec3::new(0.1, 0.16, 0.04), 0.0, c4(mul(col, 0.45)));
+    let close = d.close();
+    let id = Quat::IDENTITY;
+    let (last, first) = rears.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &x| (lo.min(x), hi.max(x)));
+    let back = rear.map_or(last - r - 0.35, |v| v.0 + 0.05);
+    let mut m = MeshData::default();
+    let mut one = MeshData::default();
+    // ── the frame ──
+    let (x1, fy) = (fa + r * 0.7, 0.61);
+    puff(&mut m, Vec3::new((back + x1) * 0.5, fy, 0.42), id, Vec3::new((x1 - back) * 0.5, 0.105, 0.032), 0.010, 1, black(0.45));
+    if close {
+        for x in lines(back + 0.10, x1 - 0.2, 1.15) {
+            puff(&mut one, Vec3::new(x, fy, 0.0), id, Vec3::new(0.035, 0.075, 0.40), 0.010, 1, black(0.3));
         }
+        hose(&mut one, &[(Vec3::new(first, r + 0.02, 0.0), 0.05), (Vec3::new(fa - 0.5, fy + 0.02, 0.0), 0.05)], 8, false, black(0.35));
     }
-    for k in 0..4 {
-        let z = -hw * 0.75 + k as f32 * hw * 0.5;
-        b.body.boxed(Vec3::new(d1 + 0.12, deck + 0.6, z), Vec3::new(0.06, 1.2, 0.06), 0.0, c4(mul(col, 0.5)));
+    for (i, &x) in rears.iter().enumerate() {
+        hose(&mut one, &[(Vec3::new(x, r, -hw + 0.36), 0.075), (Vec3::new(x, r, -0.18), 0.070), (Vec3::new(x, r, 0.18), 0.070), (Vec3::new(x, r, hw - 0.36), 0.075)], if close { 10 } else { 5 }, false, black(0.4));
+        if close {
+            // The gears in the middle of a driven axle, its springs.
+            if i + 1 == rears.len() || rears.len() < 3 {
+                puff(&mut one, Vec3::new(x + 0.03, r + 0.01, 0.0), id, Vec3::new(0.19, 0.18, 0.16), 0.13, 2, black(0.4));
+            }
+            puff(&mut m, Vec3::new(x, r + 0.105, 0.46), id, Vec3::new(0.48, 0.022, 0.038), 0.008, 1, black(0.4));
+            turned(&mut m, Vec3::new(x - 0.24, r + 0.06, 0.40), Vec3::Y, &[(0.0, 0.085, true), (0.05, 0.105, false), (0.10, 0.085, false), (0.15, 0.105, false), (0.20, 0.085, true)], 12, black(0.4));
+        }
+        // The inner tire of a doubled wheel.
+        turned(&mut m, Vec3::new(x, r, hw - 0.62), Vec3::Z, &[(0.0, r * 0.6, false), (0.0, r - 0.02, false), (0.03, r - 0.006, false), (0.24, r - 0.006, false), (0.27, r - 0.02, false)], if close { 26 } else { 10 }, part([0.017, 0.017, 0.018], kind::TYRE, 0.35));
     }
-    b.body.boxed(Vec3::new(d1 + 0.12, deck + 1.2, 0.0), Vec3::new(0.08, 0.08, hw * 2.0), 0.0, c4(mul(col, 0.5)));
-}
-
-/// A bubble bus section from `rx` to `fx`: window pillars in the glass
-/// band, glass doors on the right, arches over the wheels at `axles`,
-/// bumpers at the rounded ends, the roof pod and the engine louvres.
-pub(super) fn bus(b: &mut B, fx: f32, rx: f32, hw: f32, axles: &[f32], r: f32, front: bool, back: bool, col: [f32; 3]) {
-    // Window pillars down the glass band (1.2..2.55), skipping the doors.
-    // [sc-vehicles] The front door ahead of the front axle (in the 2.8 m
-    // overhang, as on every low-floor bus) and one between the axles; an
-    // artic's trailer has its door just behind the joint.
-    let doors: Vec<f32> = if front { vec![fx - 1.35, (fx + rx) * 0.5 - 0.6] } else { vec![fx - 1.4] };
-    let n = ((fx - rx - 1.2) / 1.15) as usize;
-    for i in 0..=n {
-        let x = rx + 0.6 + (fx - rx - 1.2) * i as f32 / n.max(1) as f32;
-        for s in [-1.0f32, 1.0] {
-            if s > 0.0 && doors.iter().any(|d| (x - d).abs() < 0.8) {
+    hose(&mut one, &[(Vec3::new(fa, r - 0.06, -hw + 0.34), 0.055), (Vec3::new(fa, r - 0.10, 0.0), 0.055), (Vec3::new(fa, r - 0.06, hw - 0.34), 0.055)], if close { 8 } else { 4 }, false, black(0.4));
+    // ── between the wheels ──
+    let (g0, g1) = (first + r + 0.20, fa - r - 0.50);
+    let fine = if close { 3 } else { 1 };
+    if g1 - g0 > 0.7 {
+        let tl = ((g1 - g0) * 0.55).clamp(0.6, 1.35);
+        let tx = g1 - tl * 0.5;
+        // The tank: brushed aluminum in two straps, its cap on the outside.
+        let zt = -(hw - 0.32);
+        puff(&mut one, Vec3::new(tx, 0.66, zt), id, Vec3::new(tl * 0.5, 0.27, 0.27), 0.10, fine, part([0.50, 0.505, 0.515], kind::ALLOY, 0.95));
+        for k in [-0.30f32, 0.30] {
+            puff(&mut one, Vec3::new(tx + k * tl, 0.66, zt), id, Vec3::new(0.030, 0.277, 0.277), 0.105, fine, black(0.8));
+        }
+        if close {
+            turned(&mut one, Vec3::new(tx + tl * 0.40, 0.86, zt - 0.20), Vec3::new(0.0, 0.7, -0.7).normalize(), &[(0.0, 0.055, true), (0.075, 0.055, true), (0.080, 0.045, false), (0.080, 0.0, false)], 14, plastic(1.0));
+        }
+        // The battery box with its lid, two air tanks behind it.
+        let xb = g1 - 0.34;
+        puff(&mut one, Vec3::new(xb, 0.64, hw - 0.28), id, Vec3::new(0.32, 0.20, 0.23), 0.025, 1, plastic(0.9));
+        puff(&mut one, Vec3::new(xb, 0.845, hw - 0.28), id, Vec3::new(0.335, 0.020, 0.245), 0.012, 1, plastic(1.0));
+        let at = xb - 0.42;
+        if at - g0 > 0.75 {
+            for (y, z) in [(0.52, hw - 0.20), (0.79, hw - 0.24)] {
+                turned(&mut one, Vec3::new(at - 0.62, y, z), Vec3::X, &[(0.0, 0.0, false), (0.012, 0.075, false), (0.045, 0.115, false), (0.575, 0.115, false), (0.608, 0.075, false), (0.62, 0.0, false)], if close { 16 } else { 7 }, black(0.85));
+            }
+        }
+        // Guard rails from the rear wheels up to those.
+        for (s, end) in [(1.0f32, if at - g0 > 0.75 { at - 0.66 } else { xb - 0.36 }), (-1.0, tx - tl * 0.5 - 0.04)] {
+            if end - g0 < 0.35 {
                 continue;
             }
-            b.body.decal(Vec3::new(x, 1.88, s * (hw + 0.022)), Vec3::X, Vec3::Y, 0.09, 1.38, Vec3::Z * s, c4(mul(col, 0.25)));
+            for y in [0.50f32, 0.83] {
+                puff(&mut one, Vec3::new((g0 + end) * 0.5, y, s * (hw - 0.018)), id, Vec3::new((end - g0) * 0.5, 0.050, 0.014), 0.010, 1, steel(1.0));
+            }
+            let posts = (((end - g0) / 1.3).ceil() as usize).max(1);
+            for i in 0..=posts {
+                let x = lerp(g0 + 0.06, end - 0.06, i as f32 / posts as f32);
+                puff(&mut one, Vec3::new(x, 0.66, s * (hw - 0.055)), id, Vec3::new(0.022, 0.215, 0.022), 0.006, 1, steel(0.7));
+            }
+        }
+        // Amber lamps along the side.
+        let n = ((g1 - g0) / 1.9).round().max(1.0) as usize;
+        for i in 0..n {
+            let x = lerp(g0, g1, (i as f32 + 0.5) / n as f32);
+            for s in [-1.0f32, 1.0] {
+                puff(&mut b.lights, Vec3::new(x, 0.96, s * (hw + 0.004)), id, Vec3::new(0.045, 0.020, 0.010), 0.008, 1, c4(mul(AMBER, 0.6)));
+            }
         }
     }
-    for &d in &doors {
-        // A pair of glass doors: dark frames, a lit edge.
-        // [sc-cross] A low-floor bus's entrance floor is 320-360 mm over
-        // the road with no step (UNECE R107 Annex 8 practice for Class I,
-        // e.g. Citaro 320 mm, Lion's City 340 mm), so the doors open from
-        // 0.34 m: they used to start at 0.55 m over a step at 0.42 m.
-        let z = hw + 0.024;
-        b.body.decal(Vec3::new(d, 1.445, z), Vec3::X, Vec3::Y, 1.3, 2.21, Vec3::Z, c4(RUBBER));
-        for k in [-1.0f32, 1.0] {
-            b.body.decal(Vec3::new(d + k * 0.32, 1.47, z + 0.004), Vec3::X, Vec3::Y, 0.52, 1.99, Vec3::Z, c4(GLASS));
+    // ── mudguards and flaps ──
+    for &x in rears {
+        mudguard(&mut m, x, r, hw, close);
+    }
+    puff(&mut m, Vec3::new(last - r - 0.13, r * 0.78, hw - 0.20), id, Vec3::new(0.006, r * 0.52, 0.19), 0.004, 1, plastic(0.7));
+    // ── the back ──
+    if let Some((rx, lamp_y)) = rear {
+        puff(&mut one, Vec3::new(rx + 0.03, 0.46, 0.0), id, Vec3::new(0.045, 0.060, hw - 0.06), 0.018, fine, steel(1.0));
+        puff(&mut m, Vec3::new(rx + 0.09, 0.56, 0.42), id, Vec3::new(0.05, 0.12, 0.03), 0.010, 1, black(0.6));
+        // Diagonal tape on the bar.
+        if close {
+            for i in 0..8 {
+                let z = (i as f32 - 3.5) * hw * 0.24;
+                on_board(rx - 0.015, -1.0, |s| rail(s, &mut one, &[Vec2::new(z - 0.03, 0.42), Vec2::new(z + 0.03, 0.50)], 0.075, -0.001, 0.0015, part([0.55, 0.02, 0.02], kind::GLOSS_BLACK, 1.0)));
+            }
         }
-        b.lights.decal(Vec3::new(d, 2.6, z + 0.006), Vec3::X, Vec3::Y, 1.25, 0.04, Vec3::Z, c4([0.4, 1.4, 0.6]));
+        let look = look_hash(b.m);
+        on_board(rx - 0.004, -1.0, |s| plate(s, &mut one, Vec2::new(0.0, lamp_y + 0.06), Vec2::new(0.22, 0.0), true, look));
     }
-    // Arches over the wheels on the skirt.
-    for &x in axles {
-        arch(b, x, r, hw + 0.01, 0.06, RUBBER);
+    both(&mut b.body, &m);
+    b.body.append(&one);
+}
+
+/// What closes a box body behind.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Doors {
+    /// Two doors with lock rods.
+    Swing,
+    /// A shutter of slats.
+    Roller,
+}
+
+/// What its sides are.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Walls {
+    /// Smooth sheets with seams.
+    Sheet,
+    /// A tarpaulin curtain on straps.
+    Curtain,
+}
+
+/// A box body from `x.0` (back) to `x.1` (front), `y.0` (floor) to `y.1`
+/// (roof): its walls in aluminum edges, tape along the foot, marker lamps,
+/// its doors.
+pub(super) fn box_body(b: &mut B, x: (f32, f32), y: (f32, f32), hw: f32, col: [f32; 3], sides: Walls, doors: Doors) {
+    let Some(d) = b.near else { return };
+    let close = d.close();
+    let ((x0, x1), (y0, top)) = (x, y);
+    let r = 0.030;
+    let shell = Shell::boxed(x, y, hw, r);
+    let l = Lines::of(&shell, close);
+    let dist = |q: Vec3| shell.d(q);
+    let skin = Skin { d: &dist };
+    let bx = Box5::with_step(&shell, &l, &skin, close, 0.62);
+    let paint = part(col, kind::PAINT, 1.0);
+    let edge = steel(1.0);
+    let mut o = Out::default();
+    let seg = 0.5;
+    if sides == Walls::Sheet {
+        bx.side.panel(&mut o.body, &dense(&l.side(y0, &[], false), seg), paint, 0.0, None, false);
+    } else {
+        curtain(&mut o.body, (x0 + r, x1 - r), (y0 + 0.10, top - r - 0.05), hw, col, close);
     }
-    if front {
-        b.bx((fx - 0.02, 0.5, 0.0), (0.2, 0.28, hw * 1.8), RUBBER);
-        b.body.decal(Vec3::new(fx + 0.085, 0.52, 0.0), Vec3::Z, Vec3::Y, 0.5, 0.11, Vec3::X, c4(PLATE));
-        // Bus mirrors on arms out over the front corners.
-        for s in [-1.0f32, 1.0] {
-            let base = Vec3::new(fx - 0.7, 2.75, s * (hw - 0.05));
-            let tip = Vec3::new(fx + 0.15, 2.55, s * (hw + 0.25));
-            b.body.beam(base, tip, 0.04, c4(RUBBER));
-            b.body.boxed(tip - Vec3::Y * 0.25, Vec3::new(0.08, 0.45, 0.22), 0.0, c4(RUBBER));
+    bx.top.panel(&mut o.body, &dense(&l.roof(), seg), part(mix(col, [0.55, 0.55, 0.54], 0.7), kind::PAINT, 1.0), 0.0, None, false);
+    bx.front.panel(&mut o.body, &dense(&l.end(y0, true), seg), paint, 0.0, None, false);
+    bx.bends(&mut o.body, edge, edge, edge, false);
+    // ── the edges' flanges on the side, seams between the sheets ──
+    let line = |m: &mut MeshData, a: (f32, f32), z: (f32, f32), w: f32, hi: f32, c: [f32; 4]| rail(&bx.side, m, &[Vec2::new(a.0, a.1), Vec2::new((a.0 + z.0) * 0.5, (a.1 + z.1) * 0.5), Vec2::new(z.0, z.1)], w, -0.002, hi, c);
+    line(&mut o.body, (x0 + r, top - r - 0.035), (x1 - r, top - r - 0.035), 0.085, 0.0035, edge);
+    line(&mut o.body, (x0 + r, y0 + 0.070), (x1 - r, y0 + 0.070), 0.140, 0.0070, edge);
+    for x in [x0 + r + 0.030, x1 - r - 0.030] {
+        line(&mut o.body, (x, y0 + 0.14), (x, top - r - 0.07), 0.070, 0.0032, edge);
+    }
+    let n = if sides == Walls::Curtain { 0 } else { ((x1 - x0) / 1.22).round().max(2.0) as usize };
+    for i in 1..n {
+        let x = lerp(x0, x1, i as f32 / n as f32);
+        line(&mut o.body, (x, y0 + 0.14), (x, top - r - 0.075), 0.050, 0.0022, paint);
+    }
+    if close {
+        // Tape that shines in headlights, red and white by turns.
+        let k = ((x1 - x0 - 0.3) / 0.31).floor() as usize;
+        for i in 0..k {
+            let x = x0 + 0.16 + i as f32 * 0.31;
+            let c = if i % 2 == 0 { [0.55, 0.03, 0.025] } else { [0.66, 0.66, 0.65] };
+            rail(&bx.side, &mut o.body, &[Vec2::new(x, y0 + 0.070), Vec2::new(x + 0.295, y0 + 0.070)], 0.052, 0.0065, 0.0082, part(c, kind::GLOSS_BLACK, 1.0));
         }
     }
-    if back {
-        b.bx((rx + 0.02, 0.5, 0.0), (0.2, 0.28, hw * 1.8), RUBBER);
-        // Engine louvres on the back.
-        for i in 0..5 {
-            b.body.decal(Vec3::new(rx - 0.02, 1.0 + i as f32 * 0.12, 0.0), Vec3::Z, Vec3::Y, hw * 1.2, 0.05, -Vec3::X, c4(GRILLE));
+    for x in [x0 + 0.20, x1 - 0.20] {
+        puff(&mut o.lights, Vec3::new(x, top - 0.065, hw + 0.006), Quat::IDENTITY, Vec3::new(0.040, 0.017, 0.010), 0.007, 1, c4(mul(AMBER, 0.8)));
+    }
+    // ── the back ──
+    let zd = hw - r - 0.050;
+    let (d0, d1) = (y0 + 0.07, top - 0.17);
+    let end = l.end(y0, false);
+    let mut door = rounded(&[pt(0.0, d0), pt(zd, d0), pt(zd, d1), pt(0.0, d1)], &[0.0, 0.015, 0.015, 0.0]);
+    door.iter_mut().for_each(|p| p.hem = true);
+    bx.back.panel(&mut o.body, &dense(&notched(&end, &[&door]), seg), edge, 0.0, None, false);
+    match doors {
+        Doors::Swing => {
+            bx.back.panel(&mut o.body, &dense(&door, seg), paint, -0.004, close.then_some(Hem::CUT), false);
+            // Rods with their guides, cams and handles; hinges.
+            for z in [0.16, zd - 0.24] {
+                let xr = x0 - 0.026;
+                hose(&mut o.body, &[(Vec3::new(xr, d0 - 0.02, z), 0.013), (Vec3::new(xr, d1 + 0.05, z), 0.013)], if close { 8 } else { 4 }, true, edge);
+                if close {
+                    for t in [0.02f32, 0.30, 0.62, 0.98] {
+                        puff(&mut o.body, Vec3::new(x0 - 0.016, lerp(d0, d1, t), z), Quat::IDENTITY, Vec3::new(0.018, 0.030, 0.045), 0.006, 1, edge);
+                    }
+                    let y = y0 + 0.55 + if z < 0.3 { 0.0 } else { 0.12 };
+                    let s = if z < 0.3 { 1.0 } else { -1.0 };
+                    hose(&mut o.body, &[(Vec3::new(xr - 0.004, y, z), 0.010), (Vec3::new(xr - 0.020, y - 0.01, z + s * 0.06), 0.010), (Vec3::new(xr - 0.016, y - 0.02, z + s * 0.34), 0.010)], 6, true, edge);
+                    puff(&mut o.body, Vec3::new(x0 - 0.012, y - 0.02, z + s * 0.27), Quat::IDENTITY, Vec3::new(0.012, 0.030, 0.022), 0.005, 1, edge);
+                }
+            }
+            for t in [0.08f32, 0.36, 0.64, 0.92] {
+                puff(&mut o.body, Vec3::new(x0 - 0.010, lerp(d0, d1, t), zd - 0.02), Quat::IDENTITY, Vec3::new(0.014, 0.030, 0.070), 0.006, 1, edge);
+            }
+        }
+        Doors::Roller => {
+            let slat = part(mix(col, [0.5, 0.5, 0.5], 0.35), kind::ALLOY, 0.95);
+            let n = ((d1 - d0) / if close { 0.105 } else { 0.42 }).round().max(3.0) as usize;
+            for i in 0..n {
+                let (a, c) = (lerp(d0, d1, i as f32 / n as f32), lerp(d0, d1, (i + 1) as f32 / n as f32));
+                let ym = (a + c) * 0.5;
+                rail(&bx.back, &mut o.body, &[Vec2::new(0.0, ym), Vec2::new(zd, ym)], c - a - 0.004, -0.030, -0.018, slat);
+            }
+            bx.back.panel(&mut o.body, &dense(&door, seg), black(0.4), -0.029, None, false);
+            walls(&bx.back, &mut o.body, &dense(&door, seg), 0.004, 0.030, edge);
+            // Its foot bar and the strap that pulls it down.
+            puff(&mut o.body, Vec3::new(x0 + 0.004, d0 + 0.045, zd * 0.5), Quat::IDENTITY, Vec3::new(0.018, 0.045, zd * 0.5 - 0.004), 0.008, 1, edge);
+            if close {
+                hose(&mut o.body, &[(Vec3::new(x0 - 0.018, d0 + 0.05, 0.10), 0.010), (Vec3::new(x0 - 0.045, d0 + 0.05, 0.14), 0.010), (Vec3::new(x0 - 0.045, d0 + 0.05, 0.30), 0.010), (Vec3::new(x0 - 0.018, d0 + 0.05, 0.34), 0.010)], 6, true, black(1.0));
+            }
         }
     }
-    // The roof pod: air conditioning with its fan grilles.
-    let px = (fx + rx) * 0.5;
-    b.bx((px, 3.3, 0.0), (2.2, 0.22, hw * 1.2), mul(col, 0.9));
-    for k in [-0.5f32, 0.5] {
-        b.body.decal(Vec3::new(px + k, 3.412, 0.0), Vec3::X, -Vec3::Z, 0.6, 0.6, Vec3::Y, c4(GRILLE));
+    // Lamps in the header.
+    for z in [0.0f32, 0.16, zd - 0.06] {
+        let c = if z > 0.2 { AMBER } else { mul(TAIL, 0.8) };
+        puff(&mut o.lights, Vec3::new(x0 - 0.004, top - 0.085, z), Quat::IDENTITY, Vec3::new(0.010, 0.016, 0.040), 0.007, 1, c4(c));
     }
+    o.both(b);
+}
+
+/// A curtain between `x` and `y` at `hw`: canvas in soft folds, the straps
+/// that hold it with their ratchets.
+fn curtain(m: &mut MeshData, x: (f32, f32), y: (f32, f32), hw: f32, col: [f32; 3], close: bool) {
+    let c = part(col, kind::PAINT, 1.0);
+    // Folds: two lengths of wave over each other, drawn tight at the foot.
+    let wave = |v: f32, k: f32| k * (0.0075 * (v * 11.0).sin() + 0.0045 * (v * 27.0 + 1.3).sin());
+    let xs = lines(x.0, x.1, if close { 0.055 } else { 0.6 });
+    let ys = [(y.0, 0.35f32), (lerp(y.0, y.1, 0.12), 1.0), (lerp(y.0, y.1, 0.85), 1.0), (y.1, 0.2)];
+    let rows: Vec<Vec<(Vec3, Vec3)>> = ys
+        .iter()
+        .map(|&(yy, k)| {
+            xs.iter()
+                .map(|&v| {
+                    let d = (wave(v + 0.004, k) - wave(v - 0.004, k)) / 0.008;
+                    (Vec3::new(v, yy, hw - 0.008 + wave(v, k)), Vec3::new(-d, 0.0, 1.0).normalize())
+                })
+                .collect()
+        })
+        .collect();
+    grid(m, &rows, c);
+    let strap = part([0.030, 0.030, 0.032], kind::FABRIC, 1.0);
+    for v in lines(x.0 + 0.35, x.1 - 0.35, 0.70) {
+        let z = hw + 0.007;
+        strip4(m, [(Vec3::new(v - 0.022, y.0 - 0.02, z), Vec3::Z), (Vec3::new(v + 0.022, y.0 - 0.02, z), Vec3::Z), (Vec3::new(v + 0.022, y.0 + 0.55, z), Vec3::Z), (Vec3::new(v - 0.022, y.0 + 0.55, z), Vec3::Z)], strap);
+        if close {
+            puff(m, Vec3::new(v, y.0 + 0.13, z + 0.010), Quat::IDENTITY, Vec3::new(0.030, 0.060, 0.012), 0.006, 1, steel(1.0));
+        }
+    }
+}
+
+/// A tanker's barrel from `a` (front) to `z` (back), radius `r`: domed ends,
+/// weld rings, the walkway with its hatches and rail, a ladder up the back,
+/// the discharge pipe under it.
+pub(super) fn tank(b: &mut B, a: Vec3, z: Vec3, r: f32, col: [f32; 3]) {
+    let Some(d) = b.near else { return };
+    let close = d.close();
+    let sides = if close { 48 } else { 18 };
+    let id = Quat::IDENTITY;
+    let len = a.x - z.x;
+    let skin = part(col, kind::PAINT, 1.0);
+    // Along the barrel: a dome, the shell, a dome.
+    let mut prof: Vec<(f32, f32, bool)> = Vec::new();
+    let nd = if close { 7 } else { 3 };
+    for i in 0..=nd {
+        let t = i as f32 / nd as f32 * PI * 0.5;
+        prof.push((-0.20 * t.cos(), r * t.sin().max(0.0), false));
+    }
+    for i in (0..=nd).rev() {
+        let t = i as f32 / nd as f32 * PI * 0.5;
+        prof.push((len + 0.20 * t.cos(), r * t.sin().max(0.0), false));
+    }
+    turned(&mut b.body, z, Vec3::X, &prof, sides, skin);
+    for t in lines(0.06, len - 0.06, 1.45) {
+        turned(&mut b.body, z + Vec3::X * t, Vec3::X, &[(-0.030, r - 0.002, true), (-0.022, r + 0.014, false), (0.022, r + 0.014, false), (0.030, r - 0.002, true)], sides, part(mul(col, 0.9), kind::PAINT, 1.0));
+    }
+    // ── the walkway ──
+    let y = a.y + r + 0.05;
+    puff(&mut b.body, Vec3::new((a.x + z.x) * 0.5, y, 0.0), id, Vec3::new(len * 0.5 - 0.25, 0.016, 0.30), 0.006, 1, steel(1.0));
+    if close {
+        for x in lines(z.x + 0.35, a.x - 0.35, 0.12) {
+            puff(&mut b.body, Vec3::new(x, y + 0.020, 0.0), id, Vec3::new(0.008, 0.006, 0.29), 0.003, 1, steel(1.0));
+        }
+    }
+    let hatches = (len / 2.4).round().max(2.0) as usize;
+    for i in 0..hatches {
+        let x = lerp(z.x, a.x, (i as f32 + 0.5) / hatches as f32);
+        turned(&mut b.body, Vec3::new(x, y, 0.0), Vec3::Y, &[(0.0, 0.25, true), (0.10, 0.25, true), (0.10, 0.27, true), (0.13, 0.27, true), (0.155, 0.20, false), (0.165, 0.0, false)], if close { 24 } else { 9 }, steel(1.0));
+        if close {
+            for k in 0..5 {
+                let t = k as f32 / 5.0 * TAU;
+                puff(&mut b.body, Vec3::new(x + 0.275 * t.cos(), y + 0.115, 0.275 * t.sin()), Quat::from_rotation_y(-t), Vec3::new(0.030, 0.022, 0.014), 0.006, 1, plastic(1.0));
+            }
+        }
+    }
+    // Rail on posts, the ladder behind.
+    let round = if close { 8 } else { 4 };
+    let ry = y + 0.62;
+    let rail_c = part([0.62, 0.46, 0.03], kind::PAINT, 1.0);
+    hose(&mut b.body, &[(Vec3::new(a.x - 0.3, y, 0.36), 0.016), (Vec3::new(a.x - 0.36, ry, 0.36), 0.016), (Vec3::new(z.x + 0.3, ry, 0.36), 0.016), (Vec3::new(z.x + 0.24, y, 0.36), 0.016)], round, false, rail_c);
+    for x in lines(z.x + 1.2, a.x - 1.2, 1.3) {
+        hose(&mut b.body, &[(Vec3::new(x, y, 0.36), 0.013), (Vec3::new(x, ry, 0.36), 0.013)], round, false, rail_c);
+    }
+    let lx = z.x - 0.30;
+    for s in [-0.20f32, 0.20] {
+        hose(&mut b.body, &[(Vec3::new(lx, z.y - r * 0.95, s), 0.016), (Vec3::new(lx, z.y + r * 0.9, s), 0.016), (Vec3::new(lx + 0.16, y + 0.10, s), 0.016), (Vec3::new(z.x + 0.35, y + 0.06, s), 0.016)], round, false, steel(1.0));
+    }
+    for i in 0..((r * 1.9 / 0.29) as usize) {
+        let y = z.y - r * 0.85 + i as f32 * 0.29;
+        hose(&mut b.body, &[(Vec3::new(lx, y, -0.2), 0.012), (Vec3::new(lx, y, 0.2), 0.012)], round, false, steel(1.0));
+    }
+    // ── the pipe under it ──
+    let yp = z.y - r - 0.13;
+    hose(&mut b.body, &[(Vec3::new(a.x - 0.6, yp, 0.10), 0.055), (Vec3::new(z.x + 0.5, yp, 0.10), 0.055), (Vec3::new(z.x + 0.05, yp - 0.04, 0.10), 0.055), (Vec3::new(z.x - 0.22, yp - 0.10, 0.10), 0.060)], round + 2, true, steel(0.8));
+    puff(&mut b.body, Vec3::new(z.x + 0.20, yp + 0.02, 0.10), id, Vec3::new(0.055, 0.10, 0.09), 0.02, 1, part([0.45, 0.03, 0.02], kind::GLOSS_BLACK, 0.9));
+}
+
+/// A flat deck from `d0` to `d1` at height `deck`: planks, a steel edge with
+/// stake pockets and lashing rings, the headboard's frame.
+pub(super) fn deck(b: &mut B, d0: f32, d1: f32, deck: f32, hw: f32, col: [f32; 3]) {
+    let Some(d) = b.near else { return };
+    let id = Quat::IDENTITY;
+    let frame = part(mul(col, 0.5), kind::PAINT, 1.0);
+    // Planks, each its own brown.
+    let n = if d.close() { 11 } else { 5 };
+    let w = (hw * 2.0 - 0.14) / n as f32;
+    for i in 0..n {
+        let z = -hw + 0.07 + (i as f32 + 0.5) * w;
+        let k = 0.75 + 0.35 * ((i * 7 + 3) % 5) as f32 / 4.0;
+        puff(&mut b.body, Vec3::new((d0 + d1) * 0.5, deck + 0.004, z), id, Vec3::new((d1 - d0) * 0.5 - 0.02, 0.012, w * 0.5 - 0.004), 0.004, 1, part(mul([0.17, 0.115, 0.070], k), kind::ROUGH, 1.0));
+    }
+    let mut m = MeshData::default();
+    puff(&mut m, Vec3::new((d0 + d1) * 0.5, deck - 0.06, hw - 0.03), id, Vec3::new((d1 - d0) * 0.5, 0.085, 0.035), 0.012, 1, frame);
+    if d.close() {
+        for x in lines(d0 + 0.18, d1 - 0.18, 0.8) {
+            puff(&mut m, Vec3::new(x, deck - 0.055, hw + 0.012), id, Vec3::new(0.050, 0.062, 0.018), 0.006, 1, frame);
+            hose(&mut m, &[(Vec3::new(x + 0.34, deck - 0.02, hw + 0.004), 0.007), (Vec3::new(x + 0.37, deck - 0.085, hw + 0.012), 0.007), (Vec3::new(x + 0.43, deck - 0.085, hw + 0.012), 0.007), (Vec3::new(x + 0.46, deck - 0.02, hw + 0.004), 0.007)], 5, false, steel(1.0));
+        }
+    }
+    // The headboard: posts and rails before the sheet.
+    for z in [0.28, 0.74, hw - 0.04] {
+        puff(&mut m, Vec3::new(d1 + 0.015, deck + 0.60, z), id, Vec3::new(0.030, 0.62, 0.032), 0.010, 1, frame);
+    }
+    both(&mut b.body, &m);
+    puff(&mut b.body, Vec3::new(d1 + 0.03, deck + 1.20, 0.0), id, Vec3::new(0.050, 0.045, hw), 0.015, 1, frame);
 }

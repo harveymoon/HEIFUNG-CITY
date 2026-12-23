@@ -341,6 +341,15 @@ fn within(ring: &[Pt], p: Vec2) -> bool {
     }).count() % 2 == 1
 }
 
+/// The parts of an outline below and above the height `y`.
+pub(super) fn cut_level(ring: &[Pt], y: f32) -> (Vec<Vec<Pt>>, Vec<Vec<Pt>>) {
+    let ring = [turned_to(ring, true)];
+    let (mut below, mut above) = (Vec::new(), Vec::new());
+    split(&ring, Vec2::new(0.0, y), Vec2::new(1.0, y), &mut above);
+    split(&ring, Vec2::new(1.0, y), Vec2::new(0.0, y), &mut below);
+    (below, above)
+}
+
 /// An outline turned to run counter-clockwise (or clockwise), each edge
 /// keeping its hem.
 fn turned_to(pts: &[Pt], ccw: bool) -> Vec<Pt> {
