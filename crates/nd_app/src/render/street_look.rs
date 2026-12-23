@@ -721,7 +721,7 @@ mod tests {
         let vis = visibility(Climate::Temperate, 1.0, 1.0);
         assert!(at(vis, 450.0, 2500.0) > 0.8, "heavy rain: {}", at(vis, 450.0, 2500.0));
         for orbit in [450.0, 1300.0, 3000.0] {
-            assert!(fog_falloff(CameraMode::Orbit, 1.0, orbit).1 < nd_procgen::horizon::GROUND_REACH[4], "{orbit}");
+            assert!(fog_falloff(CameraMode::Orbit, 1.0, orbit).1 < nd_procgen::horizon::GROUND_REACH.into_iter().fold(0.0, f32::max), "{orbit}");
         }
     }
 
