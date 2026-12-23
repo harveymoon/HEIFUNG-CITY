@@ -2,13 +2,12 @@
 //! snow, steam and what falls from the sky. **One table** ([`look`]) holds
 //! every number, so the climates are tuned in one place.
 //!
-//! Desert is the game's original look: its row overrides nothing and the
-//! renderer draws exactly what it always drew from `assets/palette.ron`.
-//! The others keep the neon city's dark, low-key ground (the glow has to
-//! carry the night), so the greens are deep and the snow is a soft grey-blue
-//! that the sun brightens by day, not a white sheet that drowns the lights.
+//! The neon city keeps muted, middling ground tones: dark enough that the glow
+//! carries the night, light enough that open country by day is never a flat
+//! dark green carpet. The snow is a soft grey-blue that the sun brightens by
+//! day, not a white sheet that drowns the lights.
 
-use crate::buildings::parts::mix;
+use crate::buildings::parts::{mix, mul};
 use crate::mesh::MeshData;
 use crate::palette::Palette;
 use crate::surface::{Geometry, Surface};
@@ -56,11 +55,16 @@ impl Flora {
     }
 }
 
+impl WildLook {
+    /// The country's usual ground, as open lots, verges and banks wear it.
+    pub fn typical(&self) -> [f32; 3] {
+        mix(mix(self.green, self.dry, 0.15 + 0.6 * self.dryness), self.earth, 0.15)
+    }
+}
+
 /// One climate's row of the table.
 #[derive(Clone, Copy, Debug)]
 pub struct ClimateLook {
-    /// Open ground, its noise variation and the hills; `None` keeps the palette's.
-    pub ground: Option<([f32; 3], [f32; 3], [f32; 3])>,
     /// The strip along the water (sand, shingle, black sand, ice).
     pub shore: Option<[f32; 3]>,
     /// The tint at a hot spot's heart.
@@ -80,13 +84,41 @@ pub struct ClimateLook {
     pub snow: f32,
     /// Steam plume size over the base (hot spots).
     pub steam: f32,
+    /// [r43-land] What open country is made of.
+    pub wild: WildLook,
+}
+
+/// [r43-land] The makings of a climate's open country (linear colors), laid
+/// by `terrain::wild_ground` by slope, by the water's way down it and by how
+/// dry the place is.
+#[derive(Clone, Copy, Debug)]
+pub struct WildLook {
+    /// Ground where water stays, and where it does not (an arctic map's: old
+    /// snow and wind-packed snow).
+    pub green: [f32; 3],
+    pub dry: [f32; 3],
+    /// Bare earth on worn and steep ground.
+    pub earth: [f32; 3],
+    /// What gathers in the beds of gullies (brush; in the Arctic, drift snow),
+    /// and the dark scrub in patches on the lower slopes.
+    pub bed: [f32; 3],
+    pub scrub: [f32; 3],
+    /// Rock faces and the broken stone below them (an arid map's faces are
+    /// banded instead, `LandColours::cliff_rgb`).
+    pub rock: [f32; 3],
+    /// How dry the country is, 0..1.
+    pub dryness: f32,
+    /// How much of the lower slopes the scrub takes, 0..1.
+    pub scrubby: f32,
+    /// How soon a slope shows its rock: the slope (rise over run) at which
+    /// half of a crest is bare.
+    pub bare_from: f32,
 }
 
 /// The table.
 pub fn look(c: Climate) -> ClimateLook {
     match c {
         Climate::Desert => ClimateLook {
-            ground: None,
             shore: None,
             hot_ground: [0.62, 0.55, 0.22],
             foliage: None,
@@ -97,9 +129,9 @@ pub fn look(c: Climate) -> ClimateLook {
             flora: Flora::Dry,
             snow: 0.0,
             steam: 1.0,
+            wild: WildLook { green: [0.125, 0.112, 0.060], dry: [0.205, 0.155, 0.098], earth: [0.200, 0.128, 0.078], bed: [0.074, 0.070, 0.038], scrub: [0.082, 0.078, 0.044], rock: [0.200, 0.150, 0.108], dryness: 0.62, scrubby: 0.30, bare_from: 0.42 },
         },
         Climate::Temperate => ClimateLook {
-            ground: Some(([0.030, 0.052, 0.022], [0.016, 0.020, 0.010], [0.042, 0.060, 0.036])),
             shore: Some([0.20, 0.19, 0.15]),
             hot_ground: [0.55, 0.50, 0.24],
             foliage: Some(([0.08, 0.19, 0.06], [0.17, 0.19, 0.08])),
@@ -110,9 +142,9 @@ pub fn look(c: Climate) -> ClimateLook {
             flora: Flora::Leafy,
             snow: 0.0,
             steam: 1.0,
+            wild: WildLook { green: [0.050, 0.074, 0.028], dry: [0.142, 0.124, 0.064], earth: [0.122, 0.090, 0.058], bed: [0.026, 0.038, 0.016], scrub: [0.030, 0.043, 0.018], rock: [0.160, 0.152, 0.138], dryness: 0.40, scrubby: 0.50, bare_from: 0.62 },
         },
         Climate::Tropical => ClimateLook {
-            ground: Some(([0.022, 0.070, 0.016], [0.018, 0.032, 0.006], [0.020, 0.075, 0.026])),
             shore: Some([0.62, 0.58, 0.44]),
             hot_ground: [0.58, 0.52, 0.20],
             foliage: Some(([0.06, 0.30, 0.06], [0.14, 0.28, 0.06])),
@@ -123,9 +155,9 @@ pub fn look(c: Climate) -> ClimateLook {
             flora: Flora::Palms,
             snow: 0.0,
             steam: 0.8,
+            wild: WildLook { green: [0.045, 0.074, 0.024], dry: [0.132, 0.120, 0.056], earth: [0.150, 0.098, 0.058], bed: [0.019, 0.034, 0.012], scrub: [0.024, 0.040, 0.014], rock: [0.172, 0.158, 0.136], dryness: 0.36, scrubby: 0.72, bare_from: 0.66 },
         },
         Climate::Arctic => ClimateLook {
-            ground: Some(([0.34, 0.37, 0.42], [0.05, 0.05, 0.06], [0.42, 0.45, 0.50])),
             shore: Some([0.22, 0.24, 0.27]),
             hot_ground: [0.20, 0.17, 0.12],
             foliage: Some(([0.035, 0.08, 0.05], [0.10, 0.11, 0.08])),
@@ -136,9 +168,9 @@ pub fn look(c: Climate) -> ClimateLook {
             flora: Flora::Conifers,
             snow: 0.85,
             steam: 1.6,
+            wild: WildLook { green: [0.35, 0.38, 0.43], dry: [0.27, 0.29, 0.32], earth: [0.115, 0.108, 0.102], bed: [0.40, 0.43, 0.48], scrub: [0.070, 0.074, 0.060], rock: [0.098, 0.098, 0.104], dryness: 0.40, scrubby: 0.34, bare_from: 0.36 },
         },
         Climate::Volcanic => ClimateLook {
-            ground: Some(([0.020, 0.021, 0.022], [0.016, 0.034, 0.010], [0.034, 0.048, 0.030])),
             shore: Some([0.012, 0.012, 0.014]),
             hot_ground: [0.50, 0.40, 0.12],
             foliage: Some(([0.05, 0.09, 0.035], [0.075, 0.08, 0.055])),
@@ -149,21 +181,22 @@ pub fn look(c: Climate) -> ClimateLook {
             flora: Flora::Moss,
             snow: 0.0,
             steam: 2.4,
+            wild: WildLook { green: [0.040, 0.054, 0.020], dry: [0.050, 0.047, 0.040], earth: [0.056, 0.047, 0.040], bed: [0.026, 0.036, 0.014], scrub: [0.030, 0.040, 0.017], rock: [0.044, 0.042, 0.043], dryness: 0.46, scrubby: 0.40, bare_from: 0.42 },
         },
     }
 }
 
-/// The palette with the climate's ground, plants and water put in. Desert
-/// returns it unchanged.
+/// The palette with the climate's ground, plants and water put in.
+/// [r43-land] The ground is the open country's own mix (`WildLook::typical`),
+/// so banks, verges and empty lots match the land beside them.
 pub fn palette_for(base: &Palette, c: Climate) -> Palette {
     let l = look(c);
     let mut p = base.clone();
-    if let Some((g, v, h)) = l.ground {
-        p.ground = g;
-        p.ground_variation = v;
-        p.hills = h;
-        p.lot_vacant = mix(g, base.lot_vacant, 0.35);
-    }
+    let g = l.wild.typical();
+    p.ground = mul(g, 0.9);
+    p.ground_variation = mul(g, 0.2);
+    p.hills = mix(g, l.wild.rock, 0.4);
+    p.lot_vacant = mix(g, base.lot_vacant, 0.35);
     if let Some((f, d)) = l.foliage {
         p.foliage = f;
         p.foliage_dry = d;
@@ -223,10 +256,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn desert_keeps_the_palette() {
+    fn each_climate_wears_its_own_ground() {
         let base = Palette::default();
         let d = palette_for(&base, Climate::Desert);
-        assert_eq!(d.ground, base.ground);
+        assert!(d.ground[0] > d.ground[2] * 1.4, "the desert's ground is tan");
+        let t = palette_for(&base, Climate::Tropical);
+        assert!(t.ground[1] > t.ground[2] * 1.5 && t.ground[1] < 0.12, "a muted green, not a dark carpet");
+        assert!(t.ground.iter().sum::<f32>() > 0.14, "nor near black");
         assert_eq!(d.foliage, base.foliage);
         assert_eq!(d.flora, Flora::Dry);
         assert_eq!(d.snow, 0.0);

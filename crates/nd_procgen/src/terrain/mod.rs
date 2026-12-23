@@ -22,6 +22,10 @@ pub mod forest;
 /// [r42-look] The forest floor: litter and undergrowth under dense woods.
 pub mod undergrowth;
 pub mod rocks;
+/// [r43-land] Ridges and gullies cut by water.
+pub mod relief;
+/// [r43-land] What open country is made of.
+pub mod wild_ground;
 mod heightfield;
 mod junction_look;
 mod retaining;

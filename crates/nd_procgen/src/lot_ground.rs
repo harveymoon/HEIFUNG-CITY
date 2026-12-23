@@ -549,6 +549,12 @@ mod tests {
             let p: Vec<Vec3> = t.iter().map(|&i| Vec3::from(mesh.positions[i as usize])).collect();
             let c = (p[0] + p[1] + p[2]) / 3.0;
             let h = probe.height(Vec2::new(c.x, c.z));
+            // [r43-land] Out in open country the mesh has gullies cut into it
+            // (never raised); the probe is for what stands by ways and lots.
+            if crate::terrain::ground_is_open(&w, Vec2::new(c.x, c.z)) {
+                assert!(c.y < h + 0.02 && c.y > h - crate::terrain::relief::MAX_DEPTH - 0.02, "open country at ({:.1},{:.1}): mesh {:.2}, probe {h:.2}", c.x, c.z, c.y);
+                continue;
+            }
             assert!((h - c.y).abs() < 0.02, "triangle centre at ({:.1},{:.1}): mesh {:.2}, probe {h:.2}", c.x, c.z, c.y);
             checked += 1;
         }

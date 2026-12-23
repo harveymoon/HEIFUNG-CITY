@@ -13,6 +13,8 @@ pub(super) fn sync_terrain(
     existing: Query<Entity, With<TerrainTag>>,
     mut ways: Local<Vec<(SVec2, SVec2, f32)>>,
     mut pits: Local<u64>,
+    mut images: ResMut<Assets<Image>>,
+    mut weather_mats: ResMut<Assets<super::weathering::WeatherMaterial>>,
 ) {
     let _t = crate::frame_stats::span("sync_terrain");
     // A landscape's ground is drawn by `sync_landscape`.
@@ -28,12 +30,15 @@ pub(super) fn sync_terrain(
     }
     *pits = holes_key;
     *ways = now;
+    if existing.is_empty() || assets.palette_changed || sim.full_rebuild {
+        super::weathering::LandPictures::of(&super::landscape::wild_map(&sim.world, &assets.palette)).lay(&mats, &mut images, &mut weather_mats);
+    }
     despawn_all(&mut commands, &existing);
     let mut data = build_terrain(&terrain_config(&sim.world), &assets.palette);
     nd_procgen::holes::cut_holes(&mut data, &nd_procgen::holes::ground_holes(&sim.world));
     // [r36-tex] Wearing the ground's blend of texture sets, as the
     // landscape's tiles do.
-    commands.spawn((Mesh3d(meshes.add(to_mesh(&data, true))), MeshMaterial3d(mats.surface(Surface::Dirt)), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt)));
+    commands.spawn((Mesh3d(meshes.add(to_mesh(&data, true))), MeshMaterial3d(mats.surface(Surface::Dirt)), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt), super::weathering::LandGround));
 }
 
 /// Open ground within `reach` metres of a way, answered from a coarse grid.
@@ -513,7 +518,9 @@ fn place_forest(w: &World, palette: &nd_procgen::palette::Palette, cfg: &Terrain
     // Each plant stands at its own ground height (not lifted vertex by
     // vertex afterwards like the scatter: the tiles' bounds must be right
     // for culling and the distance bands, and a trunk stays upright).
-    let draw_y = |p: SVec2| if flat { hills(p) } else { w.ground_height(p) };
+    // [r43-land] The ground as drawn: the gullies are cut into the mesh.
+    let drawn = nd_procgen::drawn_ground::current(w);
+    let draw_y = |p: SVec2| if flat { hills(p) } else { drawn.as_ref().map_or_else(|| w.ground_height(p), |d| d.height(w, p)) };
     // Burnt ground (`World::tree_loss`): its trees stand as charred snags,
     // a little lower; its bushes are gone (as `lose_placed` does).
     let burnt = |p: SVec2| w.tree_loss(p) == Some(nd_sim::vegetation::TreeLoss::Burnt);

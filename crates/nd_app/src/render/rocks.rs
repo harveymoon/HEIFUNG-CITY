@@ -125,7 +125,9 @@ pub(super) fn sync_rocks(
             p.x >= lo.x - 4.0 && p.x <= hi.x + 4.0 && p.y >= lo.y - 4.0 && p.y <= hi.y + 4.0 && (nd_sim::zoning::point_in_polygon(p, poly) || nd_sim::geom::distance_to_outline(p, poly) < 4.0)
         })
     };
-    let draw_y = |p: SVec2| w.ground_height(p);
+    // [r43-land] The ground as drawn: the gullies are cut into the mesh.
+    let drawn = nd_procgen::drawn_ground::current(w);
+    let draw_y = |p: SVec2| drawn.as_ref().map_or_else(|| w.ground_height(p), |d| d.height(w, p));
     let cand_key = (sim.generation, w.config.seed, w.landscape.version(), (half - 20.0).to_bits());
     if st.candidates.as_ref().is_none_or(|(k, _)| *k != cand_key) {
         let _c = crate::frame_stats::span("rock_candidates");

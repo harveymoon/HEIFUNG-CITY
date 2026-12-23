@@ -129,9 +129,11 @@ pub(super) fn green_in(temp_c: f32) -> f32 {
 }
 
 /// [r36-tex] How a surface's weathering twin blends the ground's texture
-/// sets (`WeatherParams::surface.w`): 1 open ground (terrain, lot ground:
-/// grass, earth, gravel, sand, rock by colour and slope), 2 a mown lawn
-/// (mostly lawn, wilder grass and bare patches here and there), 0 none.
+/// sets (`WeatherParams::surface.w`): 1 open ground (lot ground: grass,
+/// earth, gravel, sand, rock by colour and slope), 2 a mown lawn (mostly
+/// lawn, wilder grass and bare patches here and there), 0 none. [r43-land]
+/// The land's own material is 3 ([`LAND_KIND`]): open ground wearing the
+/// country's pictures.
 pub(super) fn ground_kind(s: Surface) -> f32 {
     match s {
         Surface::Dirt => 1.0,
@@ -139,6 +141,60 @@ pub(super) fn ground_kind(s: Surface) -> f32 {
         _ => 0.0,
     }
 }
+
+/// [r43-land] The land's `ground_kind`.
+pub(super) const LAND_KIND: f32 = 3.0;
+
+/// [r43-land] Two square pictures `side` texels wide, each with its `mips`,
+/// as the layers of one texture.
+fn land_picture(layers: &[&[u8]], side: usize, mips: usize, srgb: bool) -> Image {
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension};
+    let mut img = Image::default();
+    img.data = Some(layers.concat());
+    img.texture_descriptor.size = Extent3d { width: side as u32, height: side as u32, depth_or_array_layers: layers.len() as u32 };
+    img.texture_descriptor.format = if srgb { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm };
+    img.texture_descriptor.mip_level_count = mips as u32;
+    img.texture_descriptor.dimension = TextureDimension::D2;
+    img.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+    img.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..default() });
+    img.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor { anisotropy_clamp: 8, ..bevy::image::ImageSamplerDescriptor::linear() });
+    img
+}
+
+/// [r43-land] The country's pictures as textures, made off the frame with
+/// the ground's meshes.
+pub(super) struct LandPictures {
+    color: Image,
+    shape: Image,
+    place: Vec4,
+}
+
+impl LandPictures {
+    pub(super) fn of(m: &nd_procgen::terrain::wild_ground::WildMap) -> Self {
+        use nd_procgen::terrain::wild_ground::{mip_count, GRAD_RANGE, SIDE};
+        let mips = mip_count(SIDE);
+        Self {
+            color: land_picture(&[&m.near.color, &m.far.color], SIDE, mips, true),
+            shape: land_picture(&[&m.near.shape, &m.far.shape], SIDE, mips, false),
+            place: Vec4::new(m.near.half, m.far.half, m.base, GRAD_RANGE),
+        }
+    }
+
+    /// Lay them on the land's material (the last map's go).
+    pub(super) fn lay(self, mats: &Materials, images: &mut Assets<Image>, weather_mats: &mut Assets<WeatherMaterial>) {
+        if let Some(mut m) = mats.land.as_ref().and_then(|h| weather_mats.get_mut(h)) {
+            m.extension.land_color = images.add(self.color);
+            m.extension.land_shape = images.add(self.shape);
+            m.extension.land.place = self.place;
+        }
+    }
+}
+
+/// [r43-land] On the ground of the land itself (the map's tiles, the flat
+/// map's hills, the far ground): its twin wears the land's material
+/// (`Materials::land`), not the lots' earth.
+#[derive(Component)]
+pub(super) struct LandGround;
 
 /// [r36-tex] The standard part of a surface's weathering twin: its own
 /// material, except that the open ground's drops its one texture set (the
@@ -191,11 +247,34 @@ pub(super) struct Weathering {
     pub ground_orm: Handle<Image>,
     #[uniform(106)]
     pub ground: GroundParams,
+    /// [r43-land] The open country round the map drawn from above
+    /// (`nd_procgen::terrain::wild_ground`), over the map and out to the
+    /// horizon: its color, and its relief. Only the land's material
+    /// ([`LandGround`]) has them.
+    #[uniform(107)]
+    pub land: LandParams,
+    #[texture(108, dimension = "2d_array")]
+    #[sampler(109)]
+    pub land_color: Handle<Image>,
+    #[texture(110, dimension = "2d_array")]
+    pub land_shape: Handle<Image>,
+}
+
+/// [r43-land] Where the pictures of the country lie, and how far its high
+/// ground stands out of the haze.
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq, Reflect)]
+pub(super) struct LandParams {
+    /// x, y: half the side of the near and the far picture, meters; z: the
+    /// low ground's height; w: the steepest relief a texel holds.
+    pub place: Vec4,
+    /// x: how much of high ground's own light shows through the haze
+    /// (`far::clarity`: none in walk view's fog or heavy weather).
+    pub haze: Vec4,
 }
 
 impl Weathering {
     pub(super) fn new(params: WeatherParams, ground: &GroundSets) -> Self {
-        Self { cut: CutParams::default(), params, ground_albedo: ground.albedo.clone(), ground_normal: ground.normal.clone(), ground_orm: ground.orm.clone(), ground: ground.params }
+        Self { cut: CutParams::default(), params, ground_albedo: ground.albedo.clone(), ground_normal: ground.normal.clone(), ground_orm: ground.orm.clone(), ground: ground.params, land: LandParams::default(), land_color: ground.blank.clone(), land_shape: ground.blank.clone() }
     }
 }
 
@@ -217,6 +296,8 @@ pub(super) struct GroundSets {
     pub albedo: Handle<Image>,
     pub normal: Handle<Image>,
     pub orm: Handle<Image>,
+    /// [r43-land] One clear texel, for the materials with no country to draw.
+    pub blank: Handle<Image>,
     pub params: GroundParams,
 }
 
@@ -229,6 +310,7 @@ impl GroundSets {
             albedo: images.add(super::materials::dds_layers(&layers(|s| s.albedo), bc)),
             normal: images.add(super::materials::dds_layers(&layers(|s| s.normal), bc)),
             orm: images.add(super::materials::dds_layers(&layers(|s| s.orm), bc)),
+            blank: images.add(land_picture(&[&[0, 0, 0, 0], &[0, 0, 0, 0]], 1, 1, false)),
             params: GroundParams { tiles_a: Vec4::new(t(0), t(1), t(2), t(3)), tiles_b: Vec4::new(t(4), t(5), t(6), t(7)), near: Vec4::new(ground_near(super::look::Quality::High), 0.0, 0.0, 0.0) },
         }
     }
@@ -476,7 +558,73 @@ fn g_hue(c: vec3<f32>, hi: f32, lo: f32) -> f32 {
     return h * 60.0;
 }
 
-fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, eye: vec3<f32>) -> Ground {
+// [r43-land] The open country drawn from above (`wild_ground::WildMap`): one
+// picture over the map, one out to the horizon, crossing over near the first
+// one's edge.
+struct LandParams {
+    place: vec4<f32>,
+    haze: vec4<f32>,
+}
+@group(#{MATERIAL_BIND_GROUP}) @binding(107) var<uniform> land: LandParams;
+@group(#{MATERIAL_BIND_GROUP}) @binding(108) var land_color: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(109) var land_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(110) var land_shape: texture_2d_array<f32>;
+
+struct Land {
+    // The ground's color, its normal bent by the relief, how open to the
+    // sky it lies and how much of it is rock.
+    rgb: vec3<f32>,
+    n: vec3<f32>,
+    open: f32,
+    rock: f32,
+}
+
+fn land_at(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>) -> Land {
+    var out: Land;
+    out.rgb = vcol;
+    out.n = n;
+    out.open = 1.0;
+    out.rock = 0.0;
+    let dx = dpdx(world.xz);
+    let dy = dpdy(world.xz);
+    if land.place.x <= 0.0 {
+        return out;
+    }
+    let out_there = smoothstep(land.place.x - 420.0, land.place.x - 60.0, max(abs(world.x), abs(world.z)));
+    var c = vec4(0.0);
+    var s = vec4(0.0);
+    if out_there < 1.0 {
+        let k = 0.5 / land.place.x;
+        c = textureSampleGrad(land_color, land_sampler, world.xz * k + 0.5, 0, dx * k, dy * k);
+        s = textureSampleGrad(land_shape, land_sampler, world.xz * k + 0.5, 0, dx * k, dy * k);
+    }
+    if out_there > 0.0 {
+        let k = 0.5 / land.place.y;
+        c = mix(c, textureSampleGrad(land_color, land_sampler, world.xz * k + 0.5, 1, dx * k, dy * k), out_there);
+        s = mix(s, textureSampleGrad(land_shape, land_sampler, world.xz * k + 0.5, 1, dx * k, dy * k), out_there);
+    }
+    // The pictures know the natural land; ground the city leveled keeps no
+    // rock face and no gully: they show by the slope the ground is drawn at.
+    let steep = length(n.xz) / max(n.y, 0.05);
+    let own = c.a * mix(1.0, smoothstep(0.08, 0.26, steep), s.a);
+    out.rgb = mix(vcol, c.rgb, own);
+    out.rock = s.a * own;
+    let cut = smoothstep(0.03, 0.13, steep);
+    let rise = (s.rg * 2.0 - 1.0) * land.place.w * cut;
+    out.n = normalize(n - vec3(rise.x, 0.0, rise.y) * max(n.y, 0.05));
+    out.open = mix(1.0, s.b, cut);
+    return out;
+}
+
+// [r43-land] How much of the land's own light at `world` stands out of the
+// haze: none at a mountain's foot, which meets the haze's color, more with
+// height (haze lies low), less the farther off.
+fn land_clear(world: vec3<f32>, eye: vec3<f32>) -> f32 {
+    let up = world.y - land.place.z;
+    return land.haze.x * 0.62 * smoothstep(25.0, 420.0, up) * exp(-distance(world, eye) / 16000.0);
+}
+
+fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, bare: f32, eye: vec3<f32>) -> Ground {
     let lum = dot(vcol, vec3(0.2126, 0.7152, 0.0722));
     let hi = max(vcol.r, max(vcol.g, vcol.b));
     let lo = min(vcol.r, min(vcol.g, vcol.b));
@@ -492,10 +640,10 @@ fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, eye:
     let by_hue = smoothstep(42.0, 58.0, hue) * (1.0 - smoothstep(165.0, 190.0, hue)) * smoothstep(0.05, 0.13, sat);
     let snowy = smoothstep(0.42, 0.55, lum) * (1.0 - smoothstep(0.12, 0.25, sat));
     let lawn = smoothstep(28.0, 40.0, hue) * (1.0 - smoothstep(165.0, 190.0, hue)) * (1.0 - snowy);
-    let green = select(by_hue, max(by_hue * (1.0 - snowy), lawn), kind > 1.5);
+    let green = select(by_hue, max(by_hue * (1.0 - snowy), lawn), kind > 1.5 && kind < 2.5);
     let warm = clamp((vcol.r - vcol.b) / max(lum, 0.02), 0.0, 1.0);
     let slope = 1.0 - clamp(n.y, 0.0, 1.0);
-    let rock = smoothstep(0.22, 0.42, slope);
+    let rock = max(smoothstep(0.22, 0.42, slope), smoothstep(0.35, 0.75, bare));
     let flat = 1.0 - rock;
     let sand = smoothstep(0.3, 0.5, lum) * smoothstep(0.3, 0.7, warm) * (1.0 - green);
     let grey = (1.0 - smoothstep(0.06, 0.22, sat)) * (1.0 - green) * (1.0 - smoothstep(0.5, 0.7, lum));
@@ -503,15 +651,15 @@ fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, eye:
     let patchy = smoothstep(0.3, 0.7, w_noise(world.xz * 0.045 + vec2(2.3, 5.1)) * 0.75 + w_noise(world.xz * 0.21 + vec2(7.7, 0.4)) * 0.25);
     // A mown lawn is mostly lawn, with rougher grass and worn, bare
     // patches here and there; open ground is wild grass with some lawn.
-    let mown = select(0.0, 1.0, kind > 1.5);
-    let bare = smoothstep(0.72, 0.9, w_noise(world.xz * 0.13 + vec2(4.4, 9.1))) * mown;
+    let mown = select(0.0, 1.0, kind > 1.5 && kind < 2.5);
+    let worn = smoothstep(0.72, 0.9, w_noise(world.xz * 0.13 + vec2(4.4, 9.1))) * mown;
     var w: array<f32, 6>;
     w[0] = green * flat * mix(0.3 + 0.7 * patchy, 0.25 * patchy, mown);
     w[5] = green * flat * mix(0.7 * (1.0 - patchy), 1.0, mown);
     w[3] = rock;
     w[4] = sand * flat;
     w[2] = grey * flat * 0.8;
-    w[1] = max(0.0, 1.0 - green - sand - grey * 0.8) * flat + 0.04 + bare * 0.7;
+    w[1] = max(0.0, 1.0 - green - sand - grey * 0.8) * flat + 0.04 + worn * 0.7;
     // Warp the ground a little (metres) so no set lines up with its repeat.
     let p = world.xz + (vec2(w_noise(world.xz * 0.09 + vec2(1.3, 8.1)), w_noise(world.xz * 0.09 + vec2(6.2, 3.3))) - 0.5) * 1.6;
     let uv = vec2(p.x, -p.y);
@@ -628,13 +776,27 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #ifdef VERTEX_COLORS
     // [r36-tex] The open ground blends its texture sets.
     if weather.surface.w > 0.5 {
-        let n = normalize(in.world_normal);
-        let g = ground_blend(in.color.rgb, in.world_position.xyz, n, weather.surface.w, view.world_position);
-        let rgb = pbr_functions::nd_plant_color(nd_macro(in.color.rgb * g.albedo * GROUND_GAIN, in.world_position.xyz, n, GROUND_MACRO));
-        pbr_input.material.base_color = vec4(rgb, pbr_input.material.base_color.a);
+        var here: Land;
+        here.rgb = in.color.rgb;
+        here.n = normalize(in.world_normal);
+        here.open = 1.0;
+        here.rock = 0.0;
+        if weather.surface.w > 2.5 {
+            here = land_at(in.color.rgb, in.world_position.xyz, here.n);
+            pbr_input.N = here.n;
+        }
+        let g = ground_blend(here.rgb, in.world_position.xyz, here.n, weather.surface.w, here.rock, view.world_position);
+        let rgb = pbr_functions::nd_plant_color(nd_macro(here.rgb * g.albedo * GROUND_GAIN, in.world_position.xyz, here.n, GROUND_MACRO));
+        pbr_input.material.base_color = vec4(rgb * mix(0.72, 1.0, here.open), pbr_input.material.base_color.a);
         pbr_input.N = normalize(pbr_input.N + g.bend);
         pbr_input.material.perceptual_roughness = g.rough;
-        pbr_input.diffuse_occlusion = min(pbr_input.diffuse_occlusion, vec3(g.ao));
+        pbr_input.diffuse_occlusion = min(pbr_input.diffuse_occlusion, vec3(g.ao * here.open));
+        if weather.surface.w > 2.5 {
+            // Grass and earth do not shine: a low sun laid a glare like wet
+            // stone over an open field.
+            pbr_input.material.perceptual_roughness = max(g.rough, 0.94);
+            pbr_input.material.reflectance *= 0.35;
+        }
     }
 #endif
 #ifdef VERTEX_UVS_B
@@ -653,7 +815,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     } else {
         out.color = pbr_input.material.base_color;
     }
+    let lit_color = out.color;
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    if weather.surface.w > 2.5 {
+        out.color = vec4(mix(out.color.rgb, lit_color.rgb, land_clear(in.world_position.xyz, view.world_position)), out.color.a);
+    }
     return out;
 }
 "#;
@@ -720,6 +886,14 @@ pub(super) fn make_materials(surfaces: &[Handle<StandardMaterial>], std_mats: &A
         .collect()
 }
 
+/// [r43-land] The land's material: the open ground's, with the country's
+/// pictures to come ([`LandPictures`]).
+pub(super) fn land_material(weather: &[Option<Handle<WeatherMaterial>>], weather_mats: &mut Assets<WeatherMaterial>) -> Option<Handle<WeatherMaterial>> {
+    let mut m = weather.get(Surface::Dirt.index())?.as_ref().and_then(|h| weather_mats.get(h))?.clone();
+    m.extension.params.surface.w = LAND_KIND;
+    Some(weather_mats.add(m))
+}
+
 /// Keep the weathering copies looking like their surfaces: a surface
 /// material changed (wet streets, a reloaded look) is copied over, and the
 /// climate's grime set when the city's climate changes. Nothing to do on
@@ -748,9 +922,13 @@ pub(super) fn sync_weather_materials(
     let key = (now, step, lighting.weathering, stats.graphics.tier, (street.x * 1000.0) as i32);
     if *climate != Some(key) {
         *climate = Some(key);
-        for (&s, h) in Surface::ALL.iter().zip(&mats.weather) {
-            if let Some(mut m) = h.as_ref().and_then(|h| weather_mats.get_mut(h)) {
+        let land = std::iter::once((Surface::Dirt, mats.land.as_ref(), true));
+        for (s, h, is_land) in Surface::ALL.iter().zip(&mats.weather).map(|(&s, h)| (s, h.as_ref(), false)).chain(land) {
+            if let Some(mut m) = h.and_then(|h| weather_mats.get_mut(h)) {
                 m.extension.params = WeatherParams::of_at(now, s, step as f32 * 2.0).with_grime(lighting.weathering);
+                if is_land {
+                    m.extension.params.surface.w = LAND_KIND;
+                }
                 m.extension.params.street = street;
                 m.extension.ground.near.x = ground_near(stats.graphics.tier);
             }
@@ -760,8 +938,11 @@ pub(super) fn sync_weather_materials(
         let AssetEvent::Modified { id } = ev else { continue };
         let Some(k) = mats.surfaces.iter().position(|h| h.id() == *id) else { continue };
         let (Some(o), Some(Some(h))) = (std_mats.get(*id), mats.weather.get(k)) else { continue };
-        if let Some(mut m) = weather_mats.get_mut(h) {
-            m.base = twin_base(Surface::ALL[k], o);
+        let s = Surface::ALL[k];
+        for h in std::iter::once(h).chain(mats.land.as_ref().filter(|_| s == Surface::Dirt)) {
+            if let Some(mut m) = weather_mats.get_mut(h) {
+                m.base = twin_base(s, o);
+            }
         }
     }
 }
@@ -781,7 +962,7 @@ pub(super) fn apply_weathering(
     tools: Option<Res<crate::tools::ToolState>>,
     mats: Res<Materials>,
     meshes: Res<Assets<Mesh>>,
-    mut new: Query<(Entity, &Weathered, &Mesh3d, &Transform, &mut Visibility, Option<&Aabb>, Option<&VisibilityRange>, (Option<&super::far_lod::DrawnTris>, Option<&super::far_lod::LodCell>, Option<&super::far_lod::DetailShadow>)), Without<Twin>>,
+    mut new: Query<(Entity, &Weathered, &Mesh3d, &Transform, &mut Visibility, Option<&Aabb>, Option<&VisibilityRange>, (Option<&super::far_lod::DrawnTris>, Option<&super::far_lod::LodCell>, Option<&super::far_lod::DetailShadow>), (Has<LandGround>, Has<bevy::light::NotShadowCaster>)), Without<Twin>>,
     mut plain: Query<(&Twin, &Weathered, &mut Visibility), Without<TwinOf>>,
     mut twins: Query<(Entity, &TwinOf, &mut Visibility), Without<Weathered>>,
 ) {
@@ -792,8 +973,9 @@ pub(super) fn apply_weathering(
     let view_ok = normal && !overlays.map;
     let wants = |s: Surface| view_ok && (lighting.weathering || ground_kind(s) > 0.0);
     let (show, hide) = (Visibility::Inherited, Visibility::Hidden);
-    for (e, w, mesh, tf, mut vis, aabb, range, marks) in &mut new {
-        let Some(Some(h)) = mats.weather.get(w.0.index()) else { continue };
+    for (e, w, mesh, tf, mut vis, aabb, range, marks, (is_land, no_shadow)) in &mut new {
+        let own = if is_land { mats.land.as_ref() } else { mats.weather.get(w.0.index()).and_then(|h| h.as_ref()) };
+        let Some(h) = own else { continue };
         let want = wants(w.0);
         let mut t = commands.spawn((Mesh3d(mesh.0.clone()), MeshMaterial3d(h.clone()), *tf, TwinOf(e), if want { show } else { hide }));
         // Its bounds: the mesh's own (render-world meshes keep their data
@@ -807,6 +989,9 @@ pub(super) fn apply_weathering(
         // [r21-lod] Its triangles, far cell and detail shadow distance:
         // the twin is the mesh drawn.
         super::far_lod::copy_marks(&mut t, marks);
+        if no_shadow {
+            t.insert(bevy::light::NotShadowCaster);
+        }
         let id = t.id();
         commands.entity(e).insert(Twin(id));
         if want {
@@ -834,7 +1019,7 @@ pub(super) fn apply_weathering(
 
 /// [chase-cam] The weathering materials cut like the rest (`cutaway`).
 pub(super) fn set_cut(mats: &Materials, weather_mats: &mut Assets<WeatherMaterial>, params: CutParams) {
-    for h in mats.weather.iter().flatten() {
+    for h in mats.weather.iter().flatten().chain(&mats.land) {
         if let Some(mut m) = weather_mats.get_mut(h) {
             m.extension.cut = params;
         }
@@ -861,9 +1046,10 @@ mod tests {
 @fragment fn main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
     let a = weather_color(vec3(0.5), p.xyz, vec3(0.0, 0.0, -1.0), vec2(0.6, 1.0), 0.8, vec3(0.0));
     let b = weather_color(a, p.xyz, vec3(0.0, 1.0, 0.0), vec2(-0.5, 37.2), 1.0, vec3(0.0));
-    let g = ground_blend(b, p.xyz, vec3(0.0, 1.0, 0.0), 2.0, vec3(0.0));
+    let l = land_at(b, p.xyz, vec3(0.0, 1.0, 0.0));
+    let g = ground_blend(l.rgb, p.xyz, l.n, 3.0, l.rock, vec3(0.0));
     let s = street_on_wall(p.xyz, vec3(0.0, 0.0, -1.0), vec2(0.6, 1.0));
-    return vec4(b * g.albedo * GROUND_GAIN + g.bend + s, g.rough);
+    return vec4(b * g.albedo * GROUND_GAIN + g.bend + s, g.rough * land_clear(p.xyz, vec3(0.0)) * l.open);
 }}",
             format!("{}{WEATHER_FN_SRC}", ground_consts()).replace("#{MATERIAL_BIND_GROUP}", "2")
         );

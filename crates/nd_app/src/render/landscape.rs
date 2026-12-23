@@ -150,6 +150,8 @@ pub(super) struct GroundReady {
     water: Option<Mesh>,
     works: Vec<super::cell_jobs::ReadyMesh>,
     far: Option<super::far::FarBuilt>,
+    /// [r43-land] The country drawn from above.
+    pictures: super::weathering::LandPictures,
     /// The vehicle models the city drives that were not drawn before.
     pub(super) vehicles: Vec<super::vehicles::NewVariant>,
     /// Every building's style.
@@ -169,6 +171,21 @@ pub(super) fn build_ground(w: &World, rules: &nd_procgen::BuildingRules, palette
         let (styles, vehicles) = (styles.join().expect("styles"), vehicles.join().expect("vehicle models"));
         land.map(|g| GroundReady { styles, vehicles, ..g })
     })
+}
+
+/// [r43-land] The open country round `w`'s map, drawn from above: from its
+/// natural ground, so nothing the city builds changes it.
+pub(super) fn wild_map(w: &World, palette: &nd_procgen::Palette) -> nd_procgen::terrain::wild_ground::WildMap {
+    let t0 = std::time::Instant::now();
+    let far = nd_procgen::horizon::FarLand::new(&w.landscape);
+    let cfg = terrain_config(w);
+    let hills = nd_procgen::flat_height(&cfg);
+    let flat = w.landscape.is_flat();
+    let half = if flat { cfg.half_size } else { w.landscape.land_half() };
+    let height = |p: SVec2| if flat { hills(p) } else { w.landscape.height(p) } + far.extra(p);
+    let m = nd_procgen::terrain::wild_ground::WildMap::build(&far, &height, half, palette);
+    info!("land: the country drawn in {:.0} ms, {} MB", t0.elapsed().as_secs_f32() * 1000.0, m.bytes() >> 20);
+    m
 }
 
 fn build_land(w: &World, palette: &nd_procgen::Palette, halt: &dyn Fn() -> bool) -> Option<GroundReady> {
@@ -193,7 +210,11 @@ fn build_land(w: &World, palette: &nd_procgen::Palette, halt: &dyn Fn() -> bool)
         return None;
     }
     let far = super::far::build_far(w, palette, Some(&tiles), None, false);
-    Some(GroundReady { tiles, tile_meshes, drawn, water, works, far, vehicles: Vec::new(), styles: StyleBook::default() })
+    if halt() {
+        return None;
+    }
+    let pictures = super::weathering::LandPictures::of(&wild_map(w, palette));
+    Some(GroundReady { pictures, tiles, tile_meshes, drawn, water, works, far, vehicles: Vec::new(), styles: StyleBook::default() })
 }
 
 /// The ground of a landscape (graded to the roads and lots), the water
@@ -214,6 +235,7 @@ pub(super) fn sync_landscape(
     works: Query<Entity, With<WaterworksTag>>,
     mut water_mats: ResMut<Assets<super::water_look::WaterMaterial>>,
     mut water_look: ResMut<super::water_look::WaterLook>,
+    (mut images, mut weather_mats): (ResMut<Assets<Image>>, ResMut<Assets<super::weathering::WeatherMaterial>>),
 ) {
     let _t = crate::frame_stats::span("sync_landscape");
     let w = &sim.world;
@@ -252,15 +274,16 @@ pub(super) fn sync_landscape(
     let spawn_tiles = |commands: &mut Commands, meshes: &mut Assets<Mesh>, tiles: &nd_procgen::terrain::LandscapeTiles, which: &[usize]| -> Vec<Option<Entity>> {
         let data: Vec<&nd_procgen::MeshData> = which.iter().map(|&t| tiles.mesh(t)).filter(|m| !m.is_empty()).collect();
         let mut made = super::mesh_util::to_meshes(&data, true).into_iter();
-        which.iter().map(|&t| (!tiles.mesh(t).is_empty()).then(|| commands.spawn((Mesh3d(meshes.add(made.next().expect("one mesh a tile"))), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt))).id())).collect()
+        which.iter().map(|&t| (!tiles.mesh(t).is_empty()).then(|| commands.spawn((Mesh3d(meshes.add(made.next().expect("one mesh a tile"))), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt), super::weathering::LandGround)).id())).collect()
     };
     let reuse = !fresh && state.water_signature == Some(map);
     let sim_ground = std::env::var_os("ND_SIM_GROUND").is_some();
     // [r38-load] A new city's, built off the frame.
     if let Some(mut g) = state.ready.take().filter(|_| sim.full_rebuild) {
         despawn_all(&mut commands, &terrain);
-        state.tile_ents = g.tile_meshes.drain(..).map(|m| m.map(|m| commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt))).id())).collect();
+        state.tile_ents = g.tile_meshes.drain(..).map(|m| m.map(|m| commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt), super::weathering::LandGround)).id())).collect();
         state.tiles = Some(g.tiles);
+        g.pictures.lay(&mats, &mut images, &mut weather_mats);
         if sim_ground {
             nd_procgen::drawn_ground::clear();
         } else {
@@ -291,6 +314,7 @@ pub(super) fn sync_landscape(
             let all: Vec<usize> = (0..tiles.len()).collect();
             state.tile_ents = spawn_tiles(&mut commands, &mut meshes, &tiles, &all);
             state.tiles = Some(tiles);
+            super::weathering::LandPictures::of(&wild_map(w, &assets.palette)).lay(&mats, &mut images, &mut weather_mats);
         }
     }
     // [r16-ground] What is drawn is what things are set on

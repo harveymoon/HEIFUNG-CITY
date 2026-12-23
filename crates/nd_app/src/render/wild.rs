@@ -247,7 +247,7 @@ fn burnt_ground(w: &World) -> MeshData {
                 let t = 1.0 - k;
                 let v = 0.85 + 0.3 * vnoise(q, 2.1, 0xA5);
                 let col = [(0.05 + 0.12 * t) * v, (0.045 + 0.13 * t) * v, (0.04 + 0.06 * t) * v, a];
-                verts.push(([q.x, w.ground_height(q) + 0.07, q.y], col));
+                verts.push(([q.x, nd_procgen::drawn_ground::height(w, q) + 0.07, q.y], col));
             }
         }
         if !any {
@@ -421,7 +421,7 @@ pub(super) fn sync_wild(
                 let off = SVec2::new((h & 0xFF) as f32 / 255.0 - 0.5, ((h >> 8) & 0xFF) as f32 / 255.0 - 0.5) * 14.0;
                 let q = p + off;
                 let size = (1.8 + 2.4 * (1.0 - age)) * (0.7 + ((h >> 16) & 0xFF) as f32 / 255.0 * 0.6);
-                fires.push((q, size, k == 0, w.ground_height(q)));
+                fires.push((q, size, k == 0, nd_procgen::drawn_ground::height(w, q)));
             }
         }
     }
