@@ -84,6 +84,12 @@ impl<T: Send + 'static> CellJob<T> {
         Self { stop, task, _out: Out::new() }
     }
 
+    /// Call it off and wait until it is out of whatever it holds.
+    pub(super) fn stop_and_wait(mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        block_on(&mut self.task);
+    }
+
     pub(super) fn finished(&self) -> bool {
         self.task.is_finished()
     }

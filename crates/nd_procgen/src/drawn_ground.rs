@@ -75,6 +75,11 @@ impl DrawnGround {
         crate::terrain::drawn_ground(w, crate::lot_ground::LAND_CELL)
     }
 
+    /// Is the ground mesh cut out at `p`, for a quay, a bank, a lot?
+    pub fn is_cut(&self, p: Vec2) -> bool {
+        self.holes.contains(p)
+    }
+
     fn fits(&self, w: &World) -> bool {
         self.key == key_of(w) && self.n >= 2
     }

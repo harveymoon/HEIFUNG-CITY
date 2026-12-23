@@ -49,31 +49,56 @@ pub(super) fn signals_key(closed: u64, signals_version: u64) -> u64 {
     closed ^ signals_version.wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
+/// [r44-ground] The streets are drawn in squares this wide, meters: each its
+/// own meshes, so an edit makes (and hands the graphics card) only the squares
+/// it changed, and the streets behind the camera are not drawn.
+const STREET_CELL: f32 = 384.0;
+
+/// A square of streets: on the surface or underground (true), and which.
+type CellKey = (bool, i32, i32);
+
 /// [r32-play] The streets as meshes, made from the world: on the main thread
 /// for a road edit or a load, or on the async pool (`StreetJob`) when only
 /// the furniture and paint changed in play (the hourly bike racks, a
-/// footbridge's crosswalk, the signals): the whole street mesh of a big city
-/// took ~0.5 s of one frame then (DC2 at 16x: 443 and 504 ms).
+/// footbridge's crosswalk, the signals).
 pub(super) struct StreetMeshes {
-    cells: Vec<Vec<super::cell_jobs::ReadyMesh>>,
-    puddles: Option<Mesh>,
-    /// Each surface's mesh, and whether it wears the weathering.
-    surfaces: Vec<(Surface, Mesh, bool)>,
-    tunnels: Vec<(Surface, Mesh)>,
+    cells: Vec<CellMeshes>,
+}
+
+/// One square of them.
+struct CellMeshes {
+    key: CellKey,
+    /// What it was made from (`Geometry::fingerprint`s).
+    hash: u64,
+    /// None: the same as drawn now.
+    made: Option<CellParts>,
     lamps: Vec<Vec3>,
-    /// [r36-ground] The verges' and kerbs' ground detail sites, in 64 m cells.
-    ground: Vec<nd_procgen::ground_detail::Sites>,
     tones: HashMap<(i32, i32), nd_procgen::street::kit::LampTone>,
     steam: Vec<Vec3>,
     triangles: usize,
 }
 
-/// [r32-play] The street meshes for `w` (`StreetMeshes`). [r33-play] On the
+#[derive(Default)]
+struct CellParts {
+    dressing: Vec<super::cell_jobs::ReadyMesh>,
+    puddles: Option<Mesh>,
+    /// Each surface's mesh, and whether it wears the weathering.
+    surfaces: Vec<(Surface, Mesh, bool)>,
+    /// [r36-ground] The verges' and kerbs' ground detail sites, in 64 m cells.
+    ground: Vec<nd_procgen::ground_detail::Sites>,
+}
+
+/// [r44-ground] The squares of streets as drawn: what each was made from and
+/// its entities.
+type DrawnCells = HashMap<CellKey, (u64, Vec<Entity>)>;
+
+/// [r32-play] The street meshes for `w` (`StreetMeshes`), but for the squares
+/// that come out as `drawn` has them. [r33-play] On the
 /// pool, `halt` is asked between the passes (and inside the street
 /// drawing, every few runs and nodes): a player's edit recalls the world
 /// and waits for the job to let go of it, so the job stops within a few ms
 /// (None) instead of making the edit wait ~250 ms and then copy the city.
-fn build_streets(w: &World, palette: &nd_procgen::Palette, halt: &dyn Fn() -> bool) -> Option<StreetMeshes> {
+fn build_streets(w: &World, palette: &nd_procgen::Palette, drawn: &HashMap<CellKey, u64>, halt: &(dyn Fn() -> bool + Sync)) -> Option<StreetMeshes> {
     // [footbridge] A footbridge built (or its crosswalk kept) repaints the
     // streets: its zebra goes or comes back.
     let closed = w.closed_crosswalks();
@@ -88,62 +113,88 @@ fn build_streets(w: &World, palette: &nd_procgen::Palette, halt: &dyn Fn() -> bo
     // bins keep clear of them (racks change with the shops, hourly; the
     // streets take them in whenever they are drawn).
     let keep_clear = rack_strips(&w.vehicles.bikes);
-    // [r25-walled] With the district stories' street kits.
-    if halt() {
-        return None;
+    let layer = |under: bool| {
+        let layer = if under { nd_procgen::street::StreetLayer::Underground } else { nd_procgen::street::StreetLayer::Surface };
+        let inp = StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear, midblock: &midblock };
+        // [r25-walled] The surface with the district stories' street kits.
+        nd_procgen::street::street_cells(&inp, (!under).then_some(&w.districts), STREET_CELL, halt, |c| {
+            let key = (under, c.key.0, c.key.1);
+            let hash = cell_hash(&c);
+            let made = (drawn.get(&key) != Some(&hash)).then(|| cell_parts(&c, under, w.config.seed));
+            CellMeshes { key, hash, made, triangles: c.geo.triangle_count() + c.dress.cells.iter().map(|c| c.triangle_count()).sum::<usize>(), lamps: if under { Vec::new() } else { c.geo.lamps }, tones: c.dress.lamp_tones, steam: c.dress.steam }
+        })
+    };
+    let mut cells = layer(false)?;
+    // The tunnels on their own, shown in the underground view.
+    if w.roads.alive_segments().any(|(_, s)| s.tunnel) {
+        cells.extend(layer(true)?);
     }
-    let (geo, dress) = nd_procgen::street::generate_street_dressed_halting(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Surface, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear, midblock: &midblock }, Some(&w.districts), halt)?;
-    if halt() {
-        return None;
-    }
-    let mut triangles = geo.triangle_count() + dress.cells.iter().map(|c| c.triangle_count()).sum::<usize>();
-    // [r25-walled] Each kit run's wires and poles (Mid band) and clutter
-    // (Near band), and the puddles in a dark mirror.
-    let cells = dress.cells.iter().map(super::cell_jobs::geometry_meshes).collect();
-    let puddles = (!dress.puddles.is_empty()).then(|| to_mesh(&dress.puddles, false));
+    // (A square with nothing in it.)
+    cells.retain(|c| c.triangles > 0);
+    Some(StreetMeshes { cells })
+}
+
+fn cell_hash(c: &nd_procgen::street::StreetCell) -> u64 {
+    c.dress.cells.iter().map(|g| g.fingerprint()).chain([c.dress.puddles.fingerprint()]).fold(c.geo.fingerprint(), nd_procgen::hash::hash2)
+}
+
+/// A square's streets as meshes.
+fn cell_parts(c: &nd_procgen::street::StreetCell, under: bool, seed: u64) -> CellParts {
     // [r12-grime] The pavements, marked with their distance from the back
     // edge, wear the weathering (weeds, patches, kerb grime). [r19-photo]
     // The asphalt too, for the macro variation alone (no channel: no
     // grime), so a long road does not show its tile.
-    let surfaces = geo.iter().map(|(s, data)| (s, to_mesh(data, !s.is_glow()), weathering::has_channel(data) || matches!(s.base(), Surface::Asphalt))).collect();
+    let surfaces = c.geo.iter().map(|(s, data)| (s, to_mesh(data, !s.is_glow()), weathering::has_channel(data) || matches!(s.base(), Surface::Asphalt))).collect();
+    if under {
+        return CellParts { surfaces, ..Default::default() };
+    }
+    // [r25-walled] Each kit run's wires and poles (Mid band) and clutter
+    // (Near band), and the puddles in a dark mirror.
+    let dressing = c.dress.cells.iter().flat_map(super::cell_jobs::geometry_meshes).collect();
+    let puddles = (!c.dress.puddles.is_empty()).then(|| to_mesh(&c.dress.puddles, false));
     // [r36-ground] Weeds at the pavements' back edges and in the gutters
     // (by the street's wear), grass on the verges.
     let mut sites = nd_procgen::ground_detail::Sites::default();
-    nd_procgen::ground_detail::collect(&geo, nd_procgen::ground_detail::Owner { land_use: None, wear: 0.4, seed: w.config.seed }, &mut sites);
-    let ground = sites.binned(64.0);
-    // The tunnels on their own, shown in the underground view.
-    let mut tunnels = Vec::new();
-    if halt() {
-        return None;
-    }
-    if w.roads.alive_segments().any(|(_, s)| s.tunnel) {
-        let (geo, _) = nd_procgen::street::generate_street_dressed_halting(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Underground, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear, midblock: &midblock }, None, halt)?;
-        triangles += geo.triangle_count();
-        tunnels = geo.iter().map(|(s, data)| (s, to_mesh(data, !s.is_glow()))).collect();
-    }
-    Some(StreetMeshes { cells, puddles, surfaces, tunnels, lamps: geo.lamps.clone(), ground, tones: dress.lamp_tones, steam: dress.steam, triangles })
+    nd_procgen::ground_detail::collect(&c.geo, nd_procgen::ground_detail::Owner { land_use: None, wear: 0.4, seed }, &mut sites);
+    CellParts { dressing, puddles, surfaces, ground: sites.binned(64.0) }
 }
 
-/// [r32-play] Spawn the streets from `StreetMeshes` (the old ones already
-/// despawned).
+/// [r32-play] Show the streets of `StreetMeshes`: the squares made anew in
+/// place of the old ones, those gone taken away, the rest left.
 #[allow(clippy::too_many_arguments)]
-fn spawn_streets(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, stats: &mut RenderStats, lamps: &mut street_look::StreetLamps, kits: &mut KitKey, std_mats: &mut Assets<StandardMaterial>, built: StreetMeshes) {
-    stats.street_triangles = built.triangles;
-    lamps.lamps = built.lamps;
-    lamps.tones = built.tones;
-    lamps.steam = built.steam;
+fn spawn_streets(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, stats: &mut RenderStats, lamps: &mut street_look::StreetLamps, kits: &mut KitKey, std_mats: &mut Assets<StandardMaterial>, drawn: &mut DrawnCells, built: StreetMeshes) {
+    stats.street_triangles = built.cells.iter().map(|c| c.triangles).sum();
+    let mut old = std::mem::take(drawn);
+    lamps.lamps.clear();
+    lamps.tones.clear();
+    lamps.steam.clear();
     lamps.version += 1;
-    for cell in built.cells {
-        super::cell_jobs::spawn_meshes(commands, meshes, mats, cell, RoadsTag);
+    for c in built.cells {
+        lamps.lamps.extend(c.lamps);
+        lamps.tones.extend(c.tones);
+        lamps.steam.extend(c.steam);
+        let ents = match c.made {
+            Some(parts) => spawn_cell(commands, meshes, mats, kits, std_mats, c.key.0, parts),
+            None => old.remove(&c.key).map(|o| o.1).unwrap_or_default(),
+        };
+        drawn.insert(c.key, (c.hash, ents));
     }
-    for sites in built.ground {
-        super::ground_detail::spawn_sites(commands, sites, RoadsTag);
+    for e in old.into_values().flat_map(|o| o.1) {
+        commands.entity(e).despawn();
     }
-    if let Some(p) = built.puddles {
+}
+
+fn spawn_cell(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, kits: &mut KitKey, std_mats: &mut Assets<StandardMaterial>, under: bool, parts: CellParts) -> Vec<Entity> {
+    if under {
+        return parts.surfaces.into_iter().map(|(s, mesh, _)| commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, holo::TunnelTag, NotShadowCaster)).id()).collect();
+    }
+    let mut out = super::cell_jobs::spawn_meshes(commands, meshes, mats, parts.dressing, RoadsTag);
+    out.extend(parts.ground.into_iter().filter_map(|sites| super::ground_detail::spawn_sites(commands, sites, RoadsTag)));
+    if let Some(p) = parts.puddles {
         let m = kits.puddle.get_or_insert_with(|| std_mats.add(StandardMaterial { base_color: Color::srgb(0.02, 0.022, 0.026), perceptual_roughness: 0.04, reflectance: 0.9, ..default() })).clone();
-        commands.spawn((Mesh3d(meshes.add(p)), MeshMaterial3d(m), Transform::IDENTITY, NotShadowCaster, RoadsTag));
+        out.push(commands.spawn((Mesh3d(meshes.add(p)), MeshMaterial3d(m), Transform::IDENTITY, NotShadowCaster, RoadsTag)).id());
     }
-    for (s, mesh, weathered) in built.surfaces {
+    for (s, mesh, weathered) in parts.surfaces {
         let mesh = meshes.add(mesh);
         let mut e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, RoadsTag));
         if weathering::wants_twin(s, weathered) {
@@ -151,16 +202,16 @@ fn spawn_streets(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mate
         }
         if s.is_glow() {
             e.insert((NotShadowCaster, NotShadowReceiver));
-        } else if ghosts_underground(s) {
+        }
+        out.push(e.id());
+        if !s.is_glow() && ghosts_underground(s) {
             // The same mesh again, see-through, for the underground view.
             // [pt-ux] Only the street itself: trees, lamps, poles and
             // street furniture stood over the tunnels as ghosts too.
-            commands.spawn((Mesh3d(mesh), MeshMaterial3d(mats.ghost_road.clone()), Transform::IDENTITY, holo::GhostRoadTag, NotShadowCaster, NotShadowReceiver));
+            out.push(commands.spawn((Mesh3d(mesh), MeshMaterial3d(mats.ghost_road.clone()), Transform::IDENTITY, holo::GhostRoadTag, NotShadowCaster, NotShadowReceiver)).id());
         }
     }
-    for (s, mesh) in built.tunnels {
-        commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, holo::TunnelTag, NotShadowCaster));
-    }
+    out
 }
 
 /// [r32-play] A street redraw on the async pool, and the keys it was
@@ -168,6 +219,8 @@ fn spawn_streets(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mate
 #[derive(Default)]
 pub(super) struct StreetJob {
     job: Option<(super::cell_jobs::CellJob<StreetMeshes>, u64, u64)>,
+    /// [r44-ground] The streets on screen (None: never drawn).
+    drawn: Option<DrawnCells>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -180,15 +233,6 @@ pub(super) fn sync_roads(
     mut state: ResMut<RenderState>,
     mut stats: ResMut<RenderStats>,
     mut lamps: ResMut<street_look::StreetLamps>,
-    // [r25-art] The road tunnels only: `TunnelTag` (what the Underground
-    // view shows) is also on the metro's tunnels and train cars
-    // (`subway.rs`), which this redraw used to despawn with the streets.
-    // The metro then kept ids of entities that were gone: its trains and
-    // tunnels vanished from the Underground view until the next subway
-    // edit, and every train's end despawned its cars a second time (the
-    // "Entity despawned" warnings, about 500 a smoke run once the bike
-    // racks redrew the streets every hour).
-    existing: Query<Entity, Or<(With<RoadsTag>, (With<holo::TunnelTag>, Without<super::subway::MetroTunnelTag>, Without<super::subway::MetroCarTag>), With<holo::GhostRoadTag>)>>,
     mut racks: Local<(Option<u64>, u64)>,
     mut kits: Local<KitKey>,
     mut std_mats: ResMut<Assets<StandardMaterial>>,
@@ -208,7 +252,7 @@ pub(super) fn sync_roads(
     // [fix/roads-tools] Signals switched on in the Intersection editor
     // repaint them too: their poles are part of the street mesh.
     let closed_key = signals_key(closed_hash(&closed), sim.world.traffic.net.signals_version) ^ racks.1.rotate_left(17) ^ kits.key(&sim.world.districts, sim.generation).rotate_left(29) ^ midblock_key.rotate_left(41);
-    let current = version == state.roads_version && closed_key == state.closed_roads && !existing.is_empty() && !assets.palette_changed && !sim.full_rebuild;
+    let current = version == state.roads_version && closed_key == state.closed_roads && pending.drawn.is_some() && !assets.palette_changed && !sim.full_rebuild;
     // [r32-play] A redraw on the pool: drawn when done, if still what the
     // city wants (else dropped); a recalled one (an edit) is drawn again.
     if let Some((job, v, k)) = pending.job.as_mut() {
@@ -219,8 +263,7 @@ pub(super) fn sync_roads(
             let built = job.take();
             pending.job = None;
             if let Some(built) = built {
-                despawn_all(&mut commands, &existing);
-                spawn_streets(&mut commands, &mut meshes, &mats, &mut stats, &mut lamps, &mut kits, &mut std_mats, built);
+                spawn_streets(&mut commands, &mut meshes, &mats, &mut stats, &mut lamps, &mut kits, &mut std_mats, pending.drawn.get_or_insert_default(), built);
                 state.closed_roads = closed_key;
             }
             return;
@@ -234,7 +277,8 @@ pub(super) fn sync_roads(
     // In play, with the roads as drawn (only the paint and the furniture
     // changed): on the pool, the old streets shown until it is done.
     // [r38-load] And a new city's, under the loading card.
-    let repaint = version == state.roads_version && !existing.is_empty() && !assets.palette_changed;
+    let repaint = version == state.roads_version && pending.drawn.is_some() && !assets.palette_changed;
+    let known: HashMap<CellKey, u64> = pending.drawn.iter().flatten().map(|(k, d)| (*k, d.0)).collect();
     if (repaint || sim.full_rebuild) && super::cell_jobs::off_thread(&sim) {
         if sim.full_rebuild {
             // (The old city's may have the same numbers.)
@@ -242,15 +286,14 @@ pub(super) fn sync_roads(
             state.closed_roads = !closed_key;
         }
         let palette = assets.palette.clone();
-        let job = super::cell_jobs::CellJob::start(sim.world.lend(), move |w, halt| build_streets(w, &palette, halt));
+        let job = super::cell_jobs::CellJob::start(sim.world.lend(), move |w, halt| build_streets(w, &palette, &known, halt));
         pending.job = Some((job, version, closed_key));
         return;
     }
     state.roads_version = version;
     state.closed_roads = closed_key;
-    despawn_all(&mut commands, &existing);
-    let built = build_streets(&sim.world, &assets.palette, &|| false).expect("never halted");
-    spawn_streets(&mut commands, &mut meshes, &mats, &mut stats, &mut lamps, &mut kits, &mut std_mats, built);
+    let built = build_streets(&sim.world, &assets.palette, &known, &|| false).expect("never halted");
+    spawn_streets(&mut commands, &mut meshes, &mats, &mut stats, &mut lamps, &mut kits, &mut std_mats, pending.drawn.get_or_insert_default(), built);
 }
 
 /// [r25-walled] What the street kits were last drawn from: the district grid

@@ -308,6 +308,8 @@ pub(super) struct PoolState {
     version: Option<u64>,
     material: Option<Handle<PoolMaterial>>,
     applied: Option<[i32; 5]>,
+    /// [r44-ground] The patches as drawn: their mesh's number and entity.
+    patches: HashMap<(i32, i32), (u64, Entity)>,
 }
 
 /// Radius of a lamp's pool on the ground, metres.
@@ -394,7 +396,7 @@ pub(super) fn sync_lamp_pools(
     fogs: Query<&DistanceFog, With<OrbitCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<PoolMaterial>>,
-    mut pools: Query<(Entity, &mut Visibility), With<LampPoolTag>>,
+    mut pools: Query<&mut Visibility, With<LampPoolTag>>,
     mut state: Local<PoolState>,
 ) {
     let _t = crate::frame_stats::span("sync_lamp_pools");
@@ -409,9 +411,6 @@ pub(super) fn sync_lamp_pools(
         .clone();
     if state.version != Some(lamps.version) {
         state.version = Some(lamps.version);
-        for (e, _) in &pools {
-            commands.entity(e).despawn();
-        }
         let w = &sim.world;
         let mut patches: HashMap<(i32, i32), Vec<Vec3>> = HashMap::new();
         for l in &lamps.lamps {
@@ -419,12 +418,29 @@ pub(super) fn sync_lamp_pools(
         }
         let mut keys: Vec<_> = patches.keys().copied().collect();
         keys.sort_unstable();
-        for k in keys {
-            let data = pool_mesh_toned(&patches[&k], |p, hint| w.surface_height_near(nd_sim::Vec2::new(p.x, p.y), hint), |l| {
+        let data = super::mesh_util::par_map(&keys, 4, |k| {
+            pool_mesh_toned(&patches[k], |p, hint| w.surface_height_near(nd_sim::Vec2::new(p.x, p.y), hint), |l| {
                 let (rgb, k, _) = lamps.tone(l);
                 (rgb, k)
-            });
-            commands.spawn((Mesh3d(meshes.add(to_mesh(&data, false))), MeshMaterial3d(material.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NotShadowReceiver, LampPoolTag));
+            })
+        });
+        // [r44-ground] A patch whose pools came out as they lie is left.
+        let mut old = std::mem::take(&mut state.patches);
+        for (k, data) in keys.into_iter().zip(data) {
+            let made = data.fingerprint();
+            let e = match old.remove(&k) {
+                Some((was, e)) if was == made => e,
+                gone => {
+                    if let Some((_, e)) = gone {
+                        commands.entity(e).despawn();
+                    }
+                    commands.spawn((Mesh3d(meshes.add(to_mesh(&data, false))), MeshMaterial3d(material.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NotShadowReceiver, LampPoolTag)).id()
+                }
+            };
+            state.patches.insert(k, (made, e));
+        }
+        for (_, e) in old.into_values() {
+            commands.entity(e).despawn();
         }
         state.applied = None;
         return;
@@ -432,7 +448,7 @@ pub(super) fn sync_lamp_pools(
     let night = lamp_night(look.daylight);
     let show = night > 0.01 && !lighting.heat && tools.depth != Depth::Underground && lamps.reach.is_some();
     let want = if show { Visibility::Inherited } else { Visibility::Hidden };
-    for (_, mut v) in &mut pools {
+    for mut v in &mut pools {
         if *v != want {
             *v = want;
         }

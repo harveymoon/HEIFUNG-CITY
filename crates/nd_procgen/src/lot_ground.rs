@@ -26,8 +26,9 @@ use crate::mesh::MeshData;
 use crate::palette::Palette;
 use glam::{Vec2, Vec3};
 use nd_sim::{LotId, World};
-use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 /// The renderer's ground cell (`LandscapeTiles::new(.., 8.0)`).
 pub const LAND_CELL: f32 = 8.0;
@@ -51,9 +52,19 @@ pub struct TerrainProbe<'a> {
     reach: Vec<f32>,
     max_reach: f32,
     /// The graded ground at each vertex asked for, and what the streets hold
-    /// it under.
-    cache: RefCell<HashMap<(i32, i32), (f32, f32)>>,
+    /// it under: two `f32`s in a word (0: not asked yet), in blocks of
+    /// `BLOCK` by `BLOCK` vertices. [r44-ground] Read and filled by any
+    /// number of threads: one probe serves a whole redraw of the ground.
+    cache: Vec<OnceLock<Box<[AtomicU64]>>>,
+    /// Blocks along a side.
+    blocks: usize,
+    /// [r44-ground] What several parts of a redraw ask for, worked out once.
+    coast: OnceLock<crate::terrain::coast::Coast>,
+    cut_lots: OnceLock<Vec<LotId>>,
+    cut_shore: OnceLock<Vec<crate::water_edge::ShorePiece>>,
 }
+
+const BLOCK: usize = 64;
 
 impl<'a> TerrainProbe<'a> {
     pub fn new(world: &'a World) -> Self {
@@ -69,7 +80,24 @@ impl<'a> TerrainProbe<'a> {
                 max_reach = max_reach.max(r);
             }
         }
-        Self { world, cell, half: world.landscape.land_half(), reach, max_reach, cache: RefCell::new(HashMap::new()) }
+        let half = world.landscape.land_half();
+        let blocks = ((half * 2.0 / cell).ceil() as usize + 1).div_ceil(BLOCK);
+        Self { world, cell, half, reach, max_reach, cache: (0..blocks * blocks).map(|_| OnceLock::new()).collect(), blocks, coast: OnceLock::new(), cut_lots: OnceLock::new(), cut_shore: OnceLock::new() }
+    }
+
+    /// The coast as the world stands.
+    pub fn coast(&self) -> &crate::terrain::coast::Coast {
+        self.coast.get_or_init(|| crate::terrain::coast::Coast::of(self.world))
+    }
+
+    /// The lots cut out of the ground mesh ([`cut_lots_with`]).
+    pub fn cut_lots(&self) -> &[LotId] {
+        self.cut_lots.get_or_init(|| cut_lots_with(self.world, self))
+    }
+
+    /// The shore cut out of it (`water_edge::cut_pieces`).
+    pub fn cut_shore(&self) -> &[crate::water_edge::ShorePiece] {
+        self.cut_shore.get_or_init(|| crate::water_edge::cut_pieces(self.world, self))
     }
 
     /// World position of grid vertex (i, j).
@@ -84,8 +112,13 @@ impl<'a> TerrainProbe<'a> {
     }
 
     fn graded(&self, i: i32, j: i32) -> (f32, f32) {
-        if let Some(&h) = self.cache.borrow().get(&(i, j)) {
-            return h;
+        let (x, y) = (i as usize, j as usize);
+        let kept = (i >= 0 && j >= 0 && x < self.blocks * BLOCK && y < self.blocks * BLOCK).then(|| {
+            let block = self.cache[y / BLOCK * self.blocks + x / BLOCK].get_or_init(|| (0..BLOCK * BLOCK).map(|_| AtomicU64::new(0)).collect());
+            &block[y % BLOCK * BLOCK + x % BLOCK]
+        });
+        if let Some(v) = kept.map(|k| k.load(Ordering::Relaxed)).filter(|v| *v != 0) {
+            return (f32::from_bits((v >> 32) as u32), f32::from_bits(v as u32));
         }
         let w = self.world;
         let p = self.at(i, j);
@@ -106,7 +139,9 @@ impl<'a> TerrainProbe<'a> {
                 hold = hold.min(crate::terrain::street_hold_height(w, sid, a.distance(b), t, self.cell));
             }
         }
-        self.cache.borrow_mut().insert((i, j), (h, hold));
+        if let Some(k) = kept {
+            k.store((h.to_bits() as u64) << 32 | hold.to_bits() as u64, Ordering::Relaxed);
+        }
         (h, hold)
     }
 
@@ -237,9 +272,9 @@ pub fn lot_cut_with(world: &World, probe: &TerrainProbe, id: LotId) -> bool {
 
 /// The holes `cut_lots` leaves in the ground mesh: each lot's outline in
 /// triangles (the holes must be convex).
-pub fn lot_holes(world: &World) -> Vec<Vec<Vec2>> {
+pub fn lot_holes(world: &World, probe: &TerrainProbe) -> Vec<Vec<Vec2>> {
     let mut out = Vec::new();
-    for id in cut_lots(world) {
+    for &id in probe.cut_lots() {
         let Some(l) = world.lots.get(id) else { continue };
         for t in crate::mesh::triangulate(&l.polygon) {
             let tri = vec![l.polygon[t[0]], l.polygon[t[1]], l.polygon[t[2]]];
@@ -308,14 +343,14 @@ pub fn wall_colour(face: WallFace, palette: &Palette) -> [f32; 3] {
 /// The floors of the cut lots and their sides: `(earth, walls)`, the caps
 /// and low banks in the ground's colour, the tall sides as walls.
 pub fn lot_ground(world: &World, palette: &Palette) -> (MeshData, MeshData) {
-    let probe = TerrainProbe::new(world);
-    let ids = cut_lots_with(world, &probe);
-    lot_ground_for(world, palette, &probe, &ids)
+    lot_ground_cells(palette, &TerrainProbe::new(world), f32::INFINITY).pop().unwrap_or_default()
 }
 
-pub fn lot_ground_for(world: &World, palette: &Palette, probe: &TerrainProbe, ids: &[LotId]) -> (MeshData, MeshData) {
-    let mut earth = MeshData::default();
-    let mut walls = MeshData::default();
+/// [r44-ground] [`lot_ground`] in squares `side` meters wide, by the lots'
+/// centers, drawn on several threads.
+pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> Vec<(MeshData, MeshData)> {
+    let world = probe.world;
+    let ids = probe.cut_lots();
     let ground = rgba(mul(palette.ground, 0.9));
     let bank = rgba(mul(palette.ground, 0.7));
     let index = LotIndex::new(world, ids);
@@ -324,6 +359,14 @@ pub fn lot_ground_for(world: &World, palette: &Palette, probe: &TerrainProbe, id
     for r in &world.ground.retaining {
         walls_of.entry(r.lot).or_default().push(r);
     }
+    let mut squares: std::collections::BTreeMap<(i32, i32), Vec<LotId>> = std::collections::BTreeMap::new();
+    for &id in ids {
+        let c = world.lots[id].center / side;
+        squares.entry((c.x.floor() as i32, c.y.floor() as i32)).or_default().push(id);
+    }
+    let squares: Vec<Vec<LotId>> = squares.into_values().collect();
+    crate::par::par_map(&squares, 2, |ids| {
+    let (mut earth, mut walls) = (MeshData::default(), MeshData::default());
     for &id in ids {
         let (Some(lot), Some(&floor)) = (world.lots.get(id), floors.get(&id)) else { continue };
         // The floor: one cap at the pad, or a cap either side of the step.
@@ -397,11 +440,12 @@ pub fn lot_ground_for(world: &World, palette: &Palette, probe: &TerrainProbe, id
                     }
                     None => (probe.height(p0), probe.height(p1)),
                 };
-                side(&mut earth, &mut walls, p0, p1, f - 0.03, g0, g1, inward, bank, wall_col, dark, face);
+                draw_side(&mut earth, &mut walls, p0, p1, f - 0.03, g0, g1, inward, bank, wall_col, dark, face);
             }
         }
     }
     (earth, walls)
+    })
 }
 
 /// [r19-fix3] The top of the pavement at `p` when `p` is on a street's
@@ -477,7 +521,7 @@ fn promenade_wall(walls: &mut MeshData, a: Vec2, b: Vec2, f: f32, z0: f32, z1: f
 /// they cross; faced into the lot where the ground stands over the floor
 /// (a cut bank), out where it lies under it (the lot's fill held up).
 #[allow(clippy::too_many_arguments)]
-fn side(earth: &mut MeshData, walls: &mut MeshData, p0: Vec2, p1: Vec2, f: f32, g0: f32, g1: f32, inward: Vec2, bank: [f32; 4], wall: [f32; 4], dark: [f32; 4], face: WallFace) {
+fn draw_side(earth: &mut MeshData, walls: &mut MeshData, p0: Vec2, p1: Vec2, f: f32, g0: f32, g1: f32, inward: Vec2, bank: [f32; 4], wall: [f32; 4], dark: [f32; 4], face: WallFace) {
     let (d0, d1) = (g0 - f, g1 - f);
     if d0.abs() < 0.02 && d1.abs() < 0.02 {
         return;
@@ -487,8 +531,8 @@ fn side(earth: &mut MeshData, walls: &mut MeshData, p0: Vec2, p1: Vec2, f: f32, 
     if d0 * d1 < 0.0 {
         let s = d0 / (d0 - d1);
         let x = p0.lerp(p1, s);
-        side(earth, walls, p0, x, f, g0, f, inward, bank, wall, dark, face);
-        side(earth, walls, x, p1, f, f, g1, inward, bank, wall, dark, face);
+        draw_side(earth, walls, p0, x, f, g0, f, inward, bank, wall, dark, face);
+        draw_side(earth, walls, x, p1, f, f, g1, inward, bank, wall, dark, face);
         return;
     }
     // Facing into the lot where the ground beyond stands over the floor.
@@ -645,7 +689,7 @@ mod tests {
         let (mut earth, mut walls) = (MeshData::default(), MeshData::default());
         let (p0, p1) = (Vec2::new(0.0, 0.0), Vec2::new(8.0, 0.0));
         let inward = Vec2::new(0.0, 1.0);
-        side(&mut earth, &mut walls, p0, p1, 10.0, 14.0, 6.0, inward, [1.0; 4], [0.5, 0.5, 0.5, 1.0], [0.1, 0.1, 0.1, 1.0], WallFace::Concrete);
+        draw_side(&mut earth, &mut walls, p0, p1, 10.0, 14.0, 6.0, inward, [1.0; 4], [0.5, 0.5, 0.5, 1.0], [0.1, 0.1, 0.1, 1.0], WallFace::Concrete);
         assert!(earth.positions.is_empty(), "a 4 m side is a wall");
         let span = |x: f32| {
             walls.positions.iter().filter(|p| (p[0] - x).abs() < 1e-3 && p[2].abs() < 1e-3).fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])))
@@ -662,13 +706,13 @@ mod tests {
         // higher side (it was an earth face, read as a dark trench); a
         // step of a few centimetres stays an earth face.
         let (mut earth, mut walls) = (MeshData::default(), MeshData::default());
-        side(&mut earth, &mut walls, p0, p1, 10.0, 10.4, 10.6, inward, [1.0; 4], [0.5; 4], [0.1; 4], WallFace::Stone);
+        draw_side(&mut earth, &mut walls, p0, p1, 10.0, 10.4, 10.6, inward, [1.0; 4], [0.5; 4], [0.1; 4], WallFace::Stone);
         assert!(earth.positions.is_empty() && !walls.positions.is_empty(), "a 0.4-0.6 m step is a kerb");
         let top = walls.positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
         assert!((top - 10.64).abs() < 1e-3, "the coping stands 4 cm over the higher side: {top}");
         assert!(walls.positions.iter().any(|p| p[2] < -0.2), "the coping lies on the higher ground beyond the lot");
         let (mut earth, mut walls) = (MeshData::default(), MeshData::default());
-        side(&mut earth, &mut walls, p0, p1, 10.0, 10.03, 10.04, inward, [1.0; 4], [0.5; 4], [0.1; 4], WallFace::Stone);
+        draw_side(&mut earth, &mut walls, p0, p1, 10.0, 10.03, 10.04, inward, [1.0; 4], [0.5; 4], [0.1; 4], WallFace::Stone);
         assert!(walls.positions.is_empty() && !earth.positions.is_empty(), "a 3 cm step stays earth");
     }
 

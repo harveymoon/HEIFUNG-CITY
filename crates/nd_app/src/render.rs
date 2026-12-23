@@ -112,7 +112,6 @@ mod lights;
 /// [chase-cam] What stands between the chase camera and its subject, cut away.
 mod cutaway;
 // [review] retaining walls at corner lots over a lower side street
-mod retaining;
 // [pt-visual] moored boats and beach boardwalks
 mod waterside;
 /// [r18-water] The residents' private boats and their home docks.
@@ -185,6 +184,7 @@ mod pipeline_hold;
 mod materials;
 mod daylight;
 mod ground;
+mod ground_ahead;
 // [r42-look] The forest floor: litter and undergrowth.
 mod undergrowth;
 mod streets;
@@ -635,6 +635,8 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, (climate::sync_precipitation, climate::sync_steam).in_set(SimSet::Sync).after(sync_landscape));
         // [r17-fixes] Rain and snow fade near the eye (photo F12).
         app.add_plugins(MaterialPlugin::<climate::PrecipMaterial>::default()).add_systems(Startup, climate::add_precip_shader);
+        // [r44-ground] The next batch's ground, before the sim's step takes the batch in.
+        app.init_resource::<coast_look::ShoreProps>().add_systems(Update, ground_ahead::look_ahead.after(SimSet::Input).before(SimSet::Step));
         app.init_resource::<LandscapeRender>().add_systems(Update, (sync_landscape, sync_scatter.run_if(turn(Turn::Scatter)), sync_ships, lift_spawned, lift_movers).chain().in_set(SimSet::Sync).after(update_daylight));
         app.init_resource::<undergrowth::FloorKit>().add_systems(Update, undergrowth::sync_undergrowth.in_set(SimSet::Sync).after(sync_scatter));
         app.add_systems(Update, water_look::sync_water_look.in_set(SimSet::Sync).after(update_daylight));
@@ -653,7 +655,6 @@ impl Plugin for RenderPlugin {
         // materials follow the fog and the night once the fog is set.
         app.init_resource::<far::FarRender>().add_systems(Update, far::sync_far.in_set(SimSet::Sync).after(sync_landscape));
         app.add_systems(PostUpdate, far::update_far_look.after(street_look::sync_fog_reach).after(heat::apply_heat).after(focus::focus_fog));
-        app.add_systems(Update, retaining::sync_retaining.in_set(SimSet::Sync).after(sync_landscape));
         // [r34-wild] Rock formations, and which of their levels shows.
         app.init_resource::<wild::WildRender>().add_systems(Update, wild::sync_wild.in_set(SimSet::Sync).after(sync_landscape));
         app.init_resource::<rocks::RockRender>().add_systems(Update, (rocks::sync_rocks, rocks::rocks_lod).chain().in_set(SimSet::Sync).after(sync_landscape));

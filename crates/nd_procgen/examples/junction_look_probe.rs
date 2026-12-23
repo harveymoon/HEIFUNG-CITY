@@ -110,10 +110,10 @@ fn main() {
             n
         };
         let mut g = Geometry::default();
-        nd_procgen::terrain::tunnel_works(&w, &mut g, concrete, steel);
+        nd_procgen::terrain::tunnel_works(&w, &nd_procgen::lot_ground::TerrainProbe::new(&w), &mut g, concrete, steel);
         println!("  tunnel_works (earthwork walls) tris {}", inside(&g));
         let mut g = Geometry::default();
-        nd_procgen::terrain::bench_verges(&w, &mut g, concrete);
+        nd_procgen::terrain::bench_verges(&w, &nd_procgen::lot_ground::TerrainProbe::new(&w), &mut g, concrete);
         println!("  bench_verges tris {}", inside(&g));
         let mut g = Geometry::default();
         nd_procgen::terrain::viaducts(&w, &mut g, concrete, steel);

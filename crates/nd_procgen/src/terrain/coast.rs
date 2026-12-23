@@ -319,6 +319,12 @@ impl Coast {
         moved
     }
 
+    /// [r44-ground] Is `other` (of the same map) the same coast: neither
+    /// built on nor given a beach anywhere since.
+    pub fn same_as(&self, other: &Coast) -> bool {
+        self.hard == other.hard && self.reach == other.reach
+    }
+
     /// `f(index, distance)` for every grid point within `r` of a segment.
     fn near(&self, a: Vec2, b: Vec2, r: f32, mut f: impl FnMut(usize, f32)) {
         let at = |v: f32| ((v + self.half) / COAST_CELL).clamp(0.0, (self.n - 1) as f32);

@@ -2,7 +2,10 @@
 //!
 //! [refactor/app] Split out of `render.rs`.
 
+use super::ground_ahead::{build_update, build_works, GroundUpdate, Shown, WorkPieces};
 use super::*;
+use nd_procgen::lot_ground::TerrainProbe;
+use std::sync::Arc;
 
 #[derive(Component)]
 pub(super) struct WaterTag;
@@ -20,10 +23,20 @@ pub(super) struct LandscapeRender {
     pub(super) water_signature: Option<u64>,
     /// [refactor/procgen] The ground in tiles, each its own entity (culled
     /// on its own): an edit rebuilds only the tiles it moved.
-    pub(super) tiles: Option<nd_procgen::terrain::LandscapeTiles>,
+    pub(super) tiles: Option<Arc<nd_procgen::terrain::LandscapeTiles>>,
     pub(super) tile_ents: Vec<Option<Entity>>,
     /// [r43-surf] Counts the ground's redraws, for `coast_look`.
     pub(super) coast_version: u64,
+    /// [r44-ground] Counts the times the coast itself moved (or came anew).
+    pub(super) coast_moved: u64,
+    /// [r44-ground] What is built in, over and against the ground, as drawn:
+    /// each piece's fingerprint and its entities.
+    works: HashMap<u64, Vec<Entity>>,
+    /// [r44-ground] The next batch's ground, made before it is shown.
+    pub(super) ahead: super::ground_ahead::Ahead,
+    /// And the shore's props that go with the ground just redrawn, for
+    /// `sync_shore_props`.
+    pub(super) shore_ready: Option<super::coast_look::ShoreLaid>,
     /// [r38-load] A new city's ground, built on a worker thread
     /// (`first_build`), to be spawned.
     pub(super) ready: Option<GroundReady>,
@@ -56,6 +69,27 @@ impl LandscapeRender {
             self.cleared = (stamp, w.cleared_ground_key() | 1);
         }
         self.cleared.1
+    }
+
+    /// [r44-ground] The ground on screen, for an update to be made against
+    /// (`shore`: its props as they lie). None: none is drawn.
+    pub(super) fn shown(&self, shore: Option<HashMap<(i32, i32), u64>>) -> Option<Shown> {
+        Some(Shown { tiles: self.tiles.clone()?, works: self.works.keys().copied().collect(), shore })
+    }
+
+    /// Put the pieces of `made` that are new on screen, take away those gone.
+    fn show_works(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, made: WorkPieces) {
+        let mut old = std::mem::take(&mut self.works);
+        for (k, piece) in made {
+            let ents = match piece {
+                Some(ready) => super::cell_jobs::spawn_meshes(commands, meshes, mats, ready, WaterworksTag),
+                None => old.remove(&k).unwrap_or_default(),
+            };
+            self.works.entry(k).or_default().extend(ents);
+        }
+        for e in old.into_values().flatten() {
+            commands.entity(e).despawn();
+        }
     }
 }
 
@@ -173,7 +207,7 @@ pub(super) struct GroundReady {
     tile_meshes: Vec<Option<Mesh>>,
     drawn: nd_procgen::drawn_ground::DrawnGround,
     water: Option<Mesh>,
-    works: Vec<super::cell_jobs::ReadyMesh>,
+    works: WorkPieces,
     far: Option<super::far::FarBuilt>,
     /// [r43-land] The country drawn from above.
     pictures: super::weathering::LandPictures,
@@ -230,10 +264,7 @@ fn build_land(w: &World, palette: &nd_procgen::Palette, halt: &(dyn Fn() -> bool
     if halt() {
         return None;
     }
-    let works = works_geometry(w, palette).iter().flat_map(super::cell_jobs::geometry_meshes).collect();
-    if halt() {
-        return None;
-    }
+    let works = build_works(w, palette, &TerrainProbe::new(w), &HashSet::new(), halt)?;
     let far = super::far::build_far(w, palette, super::far::seam_of(w, palette, Some(&tiles))?, halt);
     if halt() {
         return None;
@@ -257,7 +288,7 @@ pub(super) fn sync_landscape(
     mut state: ResMut<LandscapeRender>,
     terrain: Query<Entity, With<TerrainTag>>,
     water: Query<Entity, With<WaterTag>>,
-    works: Query<Entity, With<WaterworksTag>>,
+    (lighting, shore): (Res<Lighting>, Res<super::coast_look::ShoreProps>),
     mut water_mats: ResMut<Assets<super::water_look::WaterMaterial>>,
     mut water_look: ResMut<super::water_look::WaterLook>,
     (mut images, mut weather_mats): (ResMut<Assets<Image>>, ResMut<Assets<super::weathering::WeatherMaterial>>),
@@ -274,43 +305,42 @@ pub(super) fn sync_landscape(
     if state.signature == Some(sig) && !assets.palette_changed && !sim.full_rebuild {
         return;
     }
+    let over = state.coast_version;
     state.signature = Some(sig);
     state.coast_version += 1;
+    state.shore_ready = None;
     let map = map_signature(w);
     let fresh = assets.palette_changed || sim.full_rebuild;
-    despawn_all(&mut commands, &works);
+    let state = &mut *state;
     if w.landscape.is_flat() {
         despawn_all(&mut commands, &water);
         despawn_all(&mut commands, &terrain);
         state.water_signature = None;
+        state.ahead.drop_all();
         state.tiles = None;
         state.tile_ents.clear();
+        state.coast_moved += 1;
         nd_procgen::drawn_ground::clear();
         // No terrain or water to draw, but viaducts and flyovers the
         // player built stand on the flat ground.
-        if w.relief {
-            let geo = nd_procgen::terrain::waterworks(w, &assets.palette);
-            spawn_geometry(&mut commands, &mut meshes, &mats, &geo, WaterworksTag);
-        }
+        let known = state.works.keys().copied().collect();
+        let works = if w.relief { build_works(w, &assets.palette, &TerrainProbe::new(w), &known, &|| false).expect("never halted") } else { Vec::new() };
+        state.show_works(&mut commands, &mut meshes, &mats, works);
         return;
     }
     // The ground: every tile afresh for a new map or palette, else only
     // the tiles the edit moved.
     let dirt = mats.surface(Surface::Dirt);
-    // [r16-speed] The tiles' meshes (and their tangents) are made on
-    // several threads, then added and spawned in order.
-    let spawn_tiles = |commands: &mut Commands, meshes: &mut Assets<Mesh>, tiles: &nd_procgen::terrain::LandscapeTiles, which: &[usize]| -> Vec<Option<Entity>> {
-        let data: Vec<&nd_procgen::MeshData> = which.iter().map(|&t| tiles.mesh(t)).filter(|m| !m.is_empty()).collect();
-        let mut made = super::mesh_util::to_meshes(&data, true).into_iter();
-        which.iter().map(|&t| (!tiles.mesh(t).is_empty()).then(|| commands.spawn((Mesh3d(meshes.add(made.next().expect("one mesh a tile"))), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt), super::weathering::LandGround)).id())).collect()
-    };
+    let spawn_tile = |commands: &mut Commands, meshes: &mut Assets<Mesh>, m: Mesh| commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt), super::weathering::LandGround)).id();
     let reuse = !fresh && state.water_signature == Some(map);
     let sim_ground = std::env::var_os("ND_SIM_GROUND").is_some();
     // [r38-load] A new city's, built off the frame.
     if let Some(mut g) = state.ready.take().filter(|_| sim.full_rebuild) {
         despawn_all(&mut commands, &terrain);
-        state.tile_ents = g.tile_meshes.drain(..).map(|m| m.map(|m| commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt), super::weathering::LandGround)).id())).collect();
-        state.tiles = Some(g.tiles);
+        state.ahead.drop_all();
+        state.tile_ents = g.tile_meshes.drain(..).map(|m| m.map(|m| spawn_tile(&mut commands, &mut meshes, m))).collect();
+        state.tiles = Some(Arc::new(g.tiles));
+        state.coast_moved += 1;
         g.pictures.lay(&mats, &mut images, &mut weather_mats);
         if sim_ground {
             nd_procgen::drawn_ground::clear();
@@ -322,36 +352,61 @@ pub(super) fn sync_landscape(
         if let Some(m) = g.water {
             commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(water_look.material(&mut water_mats)), Transform::IDENTITY, NotShadowCaster, WaterTag));
         }
-        super::cell_jobs::spawn_meshes(&mut commands, &mut meshes, &mats, g.works, WaterworksTag);
+        for e in state.works.drain().flat_map(|(_, ents)| ents) {
+            commands.entity(e).despawn();
+        }
+        state.show_works(&mut commands, &mut meshes, &mats, g.works);
         state.far_ready = g.far;
         return;
     }
-    match state.tiles.as_mut().filter(|_| reuse) {
-        Some(tiles) => {
-            let changed = tiles.update(w);
-            let boxes: Vec<(SVec2, SVec2)> = changed.iter().map(|&t| tiles.bounds(t)).collect();
-            let ents = spawn_tiles(&mut commands, &mut meshes, tiles, &changed);
-            state.regraded.extend(boxes);
-            for (t, e) in changed.into_iter().zip(ents) {
+    // [r44-ground] The update made while the batch waited, if it is this
+    // ground's; else (a player's edit) here and now.
+    let made = state.ahead.ready.take().filter(|(_, seen)| reuse && seen.signature == sig && seen.over == over).map(|(u, _)| u);
+    let shown = state.shown(shore.lie(lighting.nature == NatureDetail::Off)).filter(|_| reuse);
+    match made.or_else(|| shown.map(|shown| build_update(w, &assets.palette, &shown, &|| false).expect("never halted"))) {
+        Some(GroundUpdate { plan, tile_meshes, drawn, works, shore }) => {
+            state.ahead.drop_all();
+            let tiles = Arc::get_mut(state.tiles.as_mut().expect("an update of them")).expect("no job holds them");
+            state.coast_moved += u64::from(plan.moves_coast());
+            let changed = tiles.apply(plan);
+            state.regraded.extend(changed.iter().map(|&t| tiles.bounds(t)));
+            for (t, m) in changed.into_iter().zip(tile_meshes) {
+                let e = m.map(|m| spawn_tile(&mut commands, &mut meshes, m));
                 if let Some(old) = std::mem::replace(&mut state.tile_ents[t], e) {
                     commands.entity(old).despawn();
                 }
             }
+            // [r16-ground] What is drawn is what things are set on
+            // (`ND_SIM_GROUND=1`: on the sim's ground, as before, to compare).
+            if sim_ground {
+                nd_procgen::drawn_ground::clear();
+            } else {
+                nd_procgen::drawn_ground::install(drawn);
+            }
+            state.show_works(&mut commands, &mut meshes, &mats, works);
+            state.shore_ready = shore;
         }
         None => {
+            state.ahead.drop_all();
             despawn_all(&mut commands, &terrain);
             let tiles = nd_procgen::terrain::LandscapeTiles::new(w, &assets.palette, 8.0);
-            let all: Vec<usize> = (0..tiles.len()).collect();
-            state.tile_ents = spawn_tiles(&mut commands, &mut meshes, &tiles, &all);
-            state.tiles = Some(tiles);
+            let data: Vec<&MeshData> = (0..tiles.len()).map(|t| tiles.mesh(t)).filter(|m| !m.is_empty()).collect();
+            let mut made = super::mesh_util::to_meshes(&data, true).into_iter();
+            state.tile_ents = (0..tiles.len()).map(|t| (!tiles.mesh(t).is_empty()).then(|| spawn_tile(&mut commands, &mut meshes, made.next().expect("one mesh a tile")))).collect();
+            if sim_ground {
+                nd_procgen::drawn_ground::clear();
+            } else {
+                nd_procgen::drawn_ground::install(tiles.drawn(w));
+            }
+            state.tiles = Some(Arc::new(tiles));
+            state.coast_moved += 1;
             super::weathering::LandPictures::of(&wild_map(w, &assets.palette)).lay(&mats, &mut images, &mut weather_mats);
+            for e in state.works.drain().flat_map(|(_, ents)| ents) {
+                commands.entity(e).despawn();
+            }
+            let works = build_works(w, &assets.palette, &TerrainProbe::new(w), &HashSet::new(), &|| false).expect("never halted");
+            state.show_works(&mut commands, &mut meshes, &mats, works);
         }
-    }
-    // [r16-ground] What is drawn is what things are set on
-    // (`ND_SIM_GROUND=1`: on the sim's ground, as before, to compare).
-    match &state.tiles {
-        Some(tiles) if !sim_ground => nd_procgen::drawn_ground::install(tiles.drawn(w)),
-        _ => nd_procgen::drawn_ground::clear(),
     }
     if state.water_signature != Some(map) || fresh {
         state.water_signature = Some(map);
@@ -363,18 +418,6 @@ pub(super) fn sync_landscape(
             commands.spawn((Mesh3d(meshes.add(to_mesh(&sheet, false))), MeshMaterial3d(water_mat), Transform::IDENTITY, NotShadowCaster, WaterTag));
         }
     }
-    for geo in works_geometry(w, &assets.palette) {
-        spawn_geometry(&mut commands, &mut meshes, &mats, &geo, WaterworksTag);
-    }
-}
-
-/// The works in and over the water: docks, plants and viaducts in one
-/// geometry, [r42-bridges] every bridge in cells along its length (a detail
-/// band is measured to a mesh's middle).
-fn works_geometry(w: &World, palette: &nd_procgen::Palette) -> Vec<nd_procgen::Geometry> {
-    let mut out = vec![nd_procgen::terrain::waterworks(w, palette)];
-    out.extend(nd_procgen::bridges::bridges(w, palette));
-    out
 }
 
 /// [economy] The ship kinds in `ship_meshes` order.

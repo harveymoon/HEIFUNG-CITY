@@ -177,6 +177,10 @@ pub struct SimCore {
     /// [r16-crash] A tick on the thread panicked: what and on which tick,
     /// until the screen takes it ([`Self::take_fault`]).
     fault: Option<(u64, String)>,
+    /// [r44-ground] The renderer looks at each batch before it is taken in
+    /// ([`Self::look_ahead`]), and the last one it let in.
+    looks: bool,
+    let_in: u64,
 }
 
 /// [r10-chunk-hitch] The world lent to readers off the main thread
@@ -237,6 +241,8 @@ impl SimCore {
             leases: Arc::default(),
             changes: 0,
             fault: None,
+            looks: false,
+            let_in: 0,
         }
     }
 
@@ -419,9 +425,47 @@ impl SimCore {
         self.ready.is_some()
     }
 
+    /// [r44-ground] From now on (`on`) a batch waits until the renderer has
+    /// seen it and [let it in](Self::let_in): it may have something to make
+    /// ready for that city first.
+    pub fn look_ahead(&mut self, on: bool) {
+        self.looks = on;
+    }
+
+    /// The batch waiting: its number, and its city.
+    pub fn waiting(&self) -> Option<(u64, &World)> {
+        // (No other batch comes in while one waits.)
+        self.ready.as_ref().map(|b| (self.stats.batches, &*b.world))
+    }
+
+    /// Its city lent to a reader on another thread (see [`Lease`]).
+    pub fn lend_waiting(&self) -> Option<Lease> {
+        let world = self.ready.as_ref()?.world.clone();
+        self.leases.out.fetch_add(1, Ordering::AcqRel);
+        Some(Lease { world: Some(world), book: self.leases.clone() })
+    }
+
+    /// Batch number `batch` may be shown.
+    pub fn let_in(&mut self, batch: u64) {
+        self.let_in = batch;
+    }
+
+    pub fn let_in_already(&self, batch: u64) -> bool {
+        self.let_in == batch
+    }
+
+    /// Is the batch waiting held for the renderer?
+    fn held(&self) -> bool {
+        self.looks && self.let_in != self.stats.batches
+    }
+
     /// Show the batch waiting: it becomes the screen's city. Returns what
     /// came with it: the minds, the events and the tick count.
+    /// None: there is none, or the renderer is not ready for it.
     pub fn adopt(&mut self) -> Option<Adopted> {
+        if self.held() {
+            return None;
+        }
         let b = self.ready.take()?;
         self.changes += 1;
         let old = std::mem::replace(&mut self.world, b.world);

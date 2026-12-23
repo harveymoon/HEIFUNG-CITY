@@ -159,7 +159,7 @@ pub fn cut_pieces(world: &World, probe: &TerrainProbe) -> Vec<ShorePiece> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    let coast = crate::terrain::coast::Coast::of(world);
+    let coast = probe.coast();
     for line in shore_lines(land) {
         let covered: Vec<bool> = line
             .iter()
@@ -187,12 +187,8 @@ pub fn cut_pieces(world: &World, probe: &TerrainProbe) -> Vec<ShorePiece> {
 }
 
 /// The holes the cut shore leaves in the ground mesh.
-pub fn water_holes(world: &World) -> Vec<Vec<Vec2>> {
-    water_holes_with(world, &TerrainProbe::new(world))
-}
-
-pub fn water_holes_with(world: &World, probe: &TerrainProbe) -> Vec<Vec<Vec2>> {
-    cut_pieces(world, probe).iter().flat_map(|p| p.triangles()).collect()
+pub fn water_holes(probe: &TerrainProbe) -> Vec<Vec<Vec2>> {
+    probe.cut_shore().iter().flat_map(|p| p.triangles()).collect()
 }
 
 /// A cut piece as it is drawn: a quay wall or a bank from the ground's edge
@@ -218,20 +214,20 @@ struct Edge {
 /// dips early, the banks hung a meter under the grass behind them.
 struct CutShore<'a> {
     probe: &'a TerrainProbe<'a>,
-    coast: crate::terrain::coast::Coast,
+    coast: &'a crate::terrain::coast::Coast,
     edges: Vec<Edge>,
 }
 
 impl<'a> CutShore<'a> {
     fn new(world: &World, probe: &'a TerrainProbe<'a>, cut: &[ShorePiece]) -> Self {
-        let coast = crate::terrain::coast::Coast::of(world);
+        let coast = probe.coast();
         let beaches: Vec<&Vec<Vec2>> = world.lots.values().filter(|l| l.shore.beach && l.polygon.len() >= 3).map(|l| &l.polygon).collect();
         let mut edges: Vec<Edge> = cut
             .iter()
             .map(|&pc| {
                 let mid = pc.a.lerp(pc.b, 0.5);
                 let beach = beaches.iter().any(|poly| nd_sim::geom::point_in_polygon(mid, poly) || nd_sim::geom::distance_to_outline(mid, poly) < 4.0);
-                let high = probe.breaks(pc.a, pc.b).into_iter().map(|t| probe.height_with_coast(&coast, pc.a.lerp(pc.b, t))).fold(f32::MIN, f32::max);
+                let high = probe.breaks(pc.a, pc.b).into_iter().map(|t| probe.height_with_coast(coast, pc.a.lerp(pc.b, t))).fold(f32::MIN, f32::max);
                 let walled = high > WALL_FROM && !beach;
                 // At the line for a wall, a meter out for an earth bank, a
                 // few for a beach's sand.
@@ -256,7 +252,7 @@ impl<'a> CutShore<'a> {
     }
 
     fn ground(&self, p: Vec2) -> f32 {
-        self.probe.height_with_coast(&self.coast, p)
+        self.probe.height_with_coast(self.coast, p)
     }
 
     /// The bed's height at a strip's far edge, at `p`: that of the ground
@@ -327,7 +323,7 @@ pub struct DrawnGround<'a> {
 
 impl<'a> DrawnGround<'a> {
     pub fn new(world: &World, probe: &'a TerrainProbe<'a>) -> Self {
-        let cut = CutShore::new(world, probe, &cut_pieces(world, probe));
+        let cut = CutShore::new(world, probe, probe.cut_shore());
         let mut bins: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         for (k, e) in cut.edges.iter().enumerate() {
             let [t0, t1] = e.pc.triangles();
@@ -370,20 +366,31 @@ fn bed_at(t: f32) -> f32 {
 /// The cut shore drawn: quay walls, earth banks and the bed (absolute
 /// heights), into `g`.
 pub fn water_edges(world: &World, palette: &Palette, g: &mut Geometry) {
-    let probe = TerrainProbe::new(world);
-    water_edges_with(world, palette, &probe, &cut_pieces(world, &probe), g);
+    for part in water_edges_cells(world, palette, &TerrainProbe::new(world), f32::INFINITY) {
+        g.append(&part);
+    }
 }
 
-pub fn water_edges_with(world: &World, palette: &Palette, probe: &TerrainProbe, cut: &[ShorePiece], g: &mut Geometry) {
+/// [r44-ground] [`water_edges`] in squares `side` meters wide, drawn on
+/// several threads (the culverts by themselves).
+pub fn water_edges_cells(world: &World, palette: &Palette, probe: &TerrainProbe, side: f32) -> Vec<Geometry> {
     let stone = mix(palette.stone, palette.concrete(0), 0.35);
     let wet = mul(mix(stone, [0.16, 0.2, 0.17], 0.55), 0.55);
-    culverts(&world.landscape, probe, stone, wet, g);
+    let mut under = Geometry::default();
+    culverts(&world.landscape, probe, stone, wet, &mut under);
     let earth = mul(mix(palette.ground, [0.3, 0.26, 0.2], 0.5), 0.8);
     let mud = mul(mix(palette.ground, [0.25, 0.22, 0.16], 0.6), 0.6);
     let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
     let sand = mul(crate::terrain::coast_colors(&world.landscape, palette).0, 0.6);
-    let shore = CutShore::new(world, probe, cut);
+    let shore = CutShore::new(world, probe, probe.cut_shore());
+    let mut squares: std::collections::BTreeMap<(i32, i32), Vec<&Edge>> = std::collections::BTreeMap::new();
     for e in &shore.edges {
+        squares.entry(((e.pc.a.x / side).floor() as i32, (e.pc.a.y / side).floor() as i32)).or_default().push(e);
+    }
+    let squares: Vec<Vec<&Edge>> = squares.into_values().collect();
+    let cells = crate::par::par_map(&squares, 2, |edges| {
+    let g = &mut Geometry::default();
+    for e in edges {
         let pc = &e.pc;
         let into = pc.na.lerp(pc.nb, 0.5).normalize_or_zero();
         let into3 = Vec3::new(into.x, 0.0, into.y);
@@ -430,6 +437,9 @@ pub fn water_edges_with(world: &World, palette: &Palette, probe: &TerrainProbe, 
             }
         }
     }
+    std::mem::take(g)
+    });
+    std::iter::once(under).chain(cells).collect()
 }
 
 /// [r17-fixes] (photo 2026-11-24 F6) Where a stream starts in town (its
@@ -564,7 +574,7 @@ mod tests {
         for (preset, seed) in [(crate::citygen::CityPreset::CoastalRiver, 2), (crate::citygen::CityPreset::OldTown, 2)] {
             let (w, _, _) = crate::citygen::generate_world(preset, seed);
             let probe = TerrainProbe::new(&w);
-            let shore = CutShore::new(&w, &probe, &cut_pieces(&w, &probe));
+            let shore = CutShore::new(&w, &probe, probe.cut_shore());
             let mut g = Geometry::default();
             water_edges(&w, &Palette::default(), &mut g);
             // The banks' and the beds' own corners, by the centimeter.

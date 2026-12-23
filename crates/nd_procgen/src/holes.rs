@@ -225,6 +225,11 @@ pub fn cut_hole_set(mesh: &mut MeshData, set: &HoleSet) {
 /// edge its benches are drawn from (`strip_mine_hole` on the building's
 /// footprint).
 pub fn ground_holes(world: &nd_sim::World) -> Vec<Vec<Vec2>> {
+    ground_holes_with(world, &crate::lot_ground::TerrainProbe::new(world))
+}
+
+/// [`ground_holes`] with a probe at `world`'s ground that others share.
+pub fn ground_holes_with(world: &nd_sim::World, probe: &crate::lot_ground::TerrainProbe) -> Vec<Vec<Vec2>> {
     let mut out: Vec<Vec<Vec2>> = world
         .buildings
         .iter()
@@ -237,9 +242,9 @@ pub fn ground_holes(world: &nd_sim::World) -> Vec<Vec<Vec2>> {
     // [r15-hillside] Every lot whose ground mesh leaves its floor (the
     // stepped lots among them): its floor and sides are drawn
     // (`lot_ground`).
-    out.extend(crate::lot_ground::lot_holes(world));
+    out.extend(crate::lot_ground::lot_holes(world, probe));
     // [r15-water] The shore where the ground stood over the water.
-    out.extend(crate::water_edge::water_holes(world));
+    out.extend(crate::water_edge::water_holes(probe));
     out
 }
 

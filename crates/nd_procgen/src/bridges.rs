@@ -99,11 +99,11 @@ struct Drawer<'a> {
 
 /// Every bridge over water of the city, in cells along their lengths.
 pub fn bridges(world: &World, palette: &Palette) -> Vec<Geometry> {
-    let mut out = Vec::new();
-    for b in &world.bridges.spans {
+    let drawn = crate::par::par_map(&world.bridges.spans, 2, |b| {
         let road = |s: f32| b.deck(s, &world.roads, &world.road_z, &world.road_inner);
-        out.extend(bridge(world, b, &world.roads, &road, palette));
-    }
+        bridge(world, b, &world.roads, &road, palette)
+    });
+    let mut out: Vec<Geometry> = drawn.into_iter().flatten().collect();
     let mut gores = Geometry::default();
     gore_decks(world, &mut gores, mul(palette.concrete(0), 0.85));
     out.push(gores);

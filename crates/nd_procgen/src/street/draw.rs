@@ -53,11 +53,9 @@ pub(super) struct StreetCtx<'a> {
     pub(super) run_story: Vec<Option<nd_sim::stories::Story>>,
     /// [r25-walled] Each junction's kit story (`kit::node_stories`).
     pub(super) node_story: HashMap<u32, nd_sim::stories::Story>,
-    /// [r25-walled] What the kits draw beside the street mesh.
-    pub(super) dress: std::cell::RefCell<super::kit::StreetDressing>,
     /// [r33-play] Asked between runs and nodes by a drawing on another
     /// thread that may be called off (`generate_street_dressed_halting`).
-    pub(super) halt: Option<&'a dyn Fn() -> bool>,
+    pub(super) halt: Option<&'a (dyn Fn() -> bool + Sync)>,
 }
 
 impl<'a> StreetCtx<'a> {
@@ -135,7 +133,6 @@ impl<'a> StreetCtx<'a> {
             controls: net.approaches.iter().map(|a| ((a.node.0, a.segment.0), a.control)).collect(),
             run_story: Vec::new(),
             node_story: HashMap::new(),
-            dress: Default::default(),
             halt: None,
         }
     }
@@ -345,14 +342,32 @@ pub fn generate_street_dressed(inp: &StreetInput, districts: Option<&nd_sim::dis
 /// `halt` is asked between the passes and every few runs and nodes, and
 /// None comes back as soon as it says stop (a player's edit waiting for the
 /// world the drawing reads). Not halted, the same geometry.
-pub fn generate_street_dressed_halting(inp: &StreetInput, districts: Option<&nd_sim::districts::Districts>, halt: &dyn Fn() -> bool) -> Option<(Geometry, super::kit::StreetDressing)> {
-    let mut g = Geometry::default();
+pub fn generate_street_dressed_halting(inp: &StreetInput, districts: Option<&nd_sim::districts::Districts>, halt: &(dyn Fn() -> bool + Sync)) -> Option<(Geometry, super::kit::StreetDressing)> {
+    let all = street_cells(inp, districts, f32::INFINITY, halt, |c| c)?.pop();
+    Some(all.map_or_else(Default::default, |c| (c.geo, c.dress)))
+}
+
+/// [r44-ground] The streets of one square of the map: every run, junction,
+/// crossing and post whose middle lies in it, whole.
+pub struct StreetCell {
+    /// Which square: its corner over its side.
+    pub key: (i32, i32),
+    pub geo: Geometry,
+    pub dress: super::kit::StreetDressing,
+}
+
+/// [r44-ground] The streets in squares `side` meters wide, drawn on several
+/// threads, each handed to `done` on the thread that drew it (in the order of
+/// their keys). An edit leaves the squares it does not touch as they were,
+/// to the bit: the renderer keeps those on the graphics card. Together the
+/// squares hold what one drawing of all the streets does. None: `halt`ed.
+pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::districts::Districts>, side: f32, halt: &(dyn Fn() -> bool + Sync), done: impl Fn(StreetCell) -> R + Sync) -> Option<Vec<R>> {
     if halt() {
         return None;
     }
     let runs = build_runs(inp.roads);
     let node_z = |n: NodeId| inp.heights.get(n.0 as usize).copied().unwrap_or(0.0);
-    let profiles: Vec<(Vec<Vec2>, Vec<f32>)> = if inp.heights.is_empty() { Vec::new() } else { runs.iter().map(|r| run_profile(inp.roads, r, &node_z, inp.inner)).collect() };
+    let profiles: Vec<(Vec<Vec2>, Vec<f32>)> = if inp.heights.is_empty() { Vec::new() } else { crate::par::par_map(&runs, 256, |r| run_profile(inp.roads, r, &node_z, inp.inner)) };
     let mut cx = StreetCtx::new(inp, &runs, &profiles);
     cx.halt = Some(halt);
     if halt() {
@@ -367,37 +382,93 @@ pub fn generate_street_dressed_halting(inp: &StreetInput, districts: Option<&nd_
             }
         }
     }
-    let passes: [fn(&StreetCtx, &mut Geometry); 8] = [draw_runs, draw_roundabout_aprons, draw_nodes, draw_corners, draw_midblock, draw_ped_signals, draw_signals, super::road_signs::draw_priority_signs];
-    // [r23-roads] (GAP-6) The last: stop and give-way signs and markings.
-    for pass in passes {
-        pass(&cx, &mut g);
-        if cx.halted() {
-            return None;
+    let items: Vec<((i32, i32), CellItems)> = CellItems::of(&cx, side).into_iter().collect();
+    let cx = &cx;
+    let cells = crate::par::par_map(&items, 2, |(key, it)| {
+        let mut c = StreetCell { key: *key, geo: Geometry::default(), dress: Default::default() };
+        draw_runs(cx, &it.runs, &mut c.geo, &mut c.dress);
+        // [r23-roads] (GAP-6) The last: stop and give-way signs and markings.
+        let passes: [fn(&StreetCtx, &CellItems, &mut Geometry); 7] = [draw_roundabout_aprons, draw_nodes, draw_corners, draw_midblock, draw_ped_signals, draw_signals, super::road_signs::draw_priority_signs];
+        for pass in passes {
+            if cx.halted() {
+                return None;
+            }
+            pass(cx, it, &mut c.geo);
         }
+        (!cx.halted()).then(|| done(c))
+    });
+    cells.into_iter().collect()
+}
+
+/// [r44-ground] What is drawn in one square of the map ([`street_cells`]), by
+/// where its middle lies: runs, roundabouts, nodes, corners' nodes and
+/// mid-block crossings by index, posts and signs as worked out for all.
+#[derive(Default)]
+pub(super) struct CellItems {
+    runs: Vec<usize>,
+    rings: Vec<usize>,
+    nodes: Vec<u32>,
+    corners: Vec<u32>,
+    midblock: Vec<usize>,
+    peds: Vec<PedSignalPost>,
+    signals: Vec<super::signals::SignalGroup>,
+    pub(super) signs: Vec<super::road_signs::PrioritySign>,
+}
+
+impl CellItems {
+    fn of(cx: &StreetCtx, side: f32) -> BTreeMap<(i32, i32), CellItems> {
+        let (roads, net) = (cx.roads, cx.net);
+        let mut out: BTreeMap<(i32, i32), CellItems> = BTreeMap::new();
+        let square = |p: Vec2| ((p.x / side).floor() as i32, (p.y / side).floor() as i32);
+        for (i, run) in cx.runs.iter().enumerate() {
+            out.entry(square(point_along(&run.points, path_length(&run.points) * 0.5).0)).or_default().runs.push(i);
+        }
+        for (i, ring) in roads.rings.iter().enumerate() {
+            out.entry(square(ring.center)).or_default().rings.push(i);
+        }
+        for (i, node) in roads.nodes.iter().enumerate().filter(|(_, n)| !n.segments.is_empty()) {
+            out.entry(square(node.pos)).or_default().nodes.push(i as u32);
+        }
+        for &n in cx.corners.by_node.keys() {
+            out.entry(square(roads.node(NodeId(n)).pos)).or_default().corners.push(n);
+        }
+        for (i, &(sid, t)) in cx.inp.midblock.iter().enumerate() {
+            let (a, b) = roads.segment_points(sid);
+            out.entry(square(a.lerp(b, t))).or_default().midblock.push(i);
+        }
+        for post in ped_signal_posts_at(roads, net, &cx.corners) {
+            out.entry(square(post.pole)).or_default().peds.push(post);
+        }
+        for post in signal_groups(roads, net, &cx.corners) {
+            out.entry(square(post.pole)).or_default().signals.push(post);
+        }
+        for s in super::road_signs::priority_signs_at(roads, net, &cx.corners) {
+            out.entry(square(s.pole)).or_default().signs.push(s);
+        }
+        out
     }
-    Some((g, cx.dress.into_inner()))
 }
 
 /// Every run: carriageway, markings, kerbs, pavements and furniture, each
 /// set on its profile and (on a cheap street) moved onto the worn surfaces
 /// once drawn.
-pub(super) fn draw_runs(cx: &StreetCtx, g: &mut Geometry) {
+pub(super) fn draw_runs(cx: &StreetCtx, runs: &[usize], g: &mut Geometry, dress: &mut super::kit::StreetDressing) {
     // Where a neglected run started in each weathered surface's mesh: its
     // carriageway, kerbs and slabs move onto the worn materials once drawn.
     let mut worn_from: Option<Vec<(Surface, usize, usize)>> = None;
     // The run drawn last and where its drawing began, to set it on its
     // profile once it is complete (runs end at several returns).
     let mut drawn: Option<(Vec<usize>, usize)> = None;
-    for (ri, run) in cx.runs.iter().enumerate() {
+    for (k, &ri) in runs.iter().enumerate() {
         // [r33-play] Called off: stop (the caller throws the result away).
-        if ri % 32 == 31 && cx.halted() {
+        if k % 32 == 31 && cx.halted() {
             return;
         }
         cx.finish_run(g, &mut drawn);
         if let Some(marks) = worn_from.take() {
             weather_tail(g, marks);
         }
-        draw_run(cx, g, ri, run, &mut drawn, &mut worn_from);
+        draw_run(cx, g, dress, ri, &mut drawn, &mut worn_from);
     }
     cx.finish_run(g, &mut drawn);
     if let Some(marks) = worn_from.take() {
@@ -405,8 +476,8 @@ pub(super) fn draw_runs(cx: &StreetCtx, g: &mut Geometry) {
     }
 }
 
-pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, drawn: &mut Option<(Vec<usize>, usize)>, worn_from: &mut Option<Vec<(Surface, usize, usize)>>) {
-    let (pal, roads) = (cx.pal, cx.roads);
+pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, dress: &mut super::kit::StreetDressing, ri: usize, drawn: &mut Option<(Vec<usize>, usize)>, worn_from: &mut Option<Vec<(Surface, usize, usize)>>) {
+    let (pal, roads, run) = (cx.pal, cx.roads, &cx.runs[ri]);
     // The run is drawn through its profile's points: a long street's
     // inner height samples become vertices of its carriageway, kerbs
     // and pavements. Drawn through its nodes alone, a street over a
@@ -533,7 +604,7 @@ pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, d
         }
         return;
     }
-    draw_furniture(cx, g, ri, run, pts, &walk, hw, lv_mid, (t0, t1), kerb_ends, &mut rng);
+    draw_furniture(cx, g, dress, ri, run, pts, &walk, hw, lv_mid, (t0, t1), kerb_ends, &mut rng);
     if grit {
         street_grit(g, pal, &walk, hw, path_length(&walk), &mut rng);
     }
@@ -838,7 +909,7 @@ pub(super) const STREET_CROWN_MAX: f32 = 2.5;
 /// streets, wooden poles and wires on cheap ones, bins, benches, kiosks and
 /// phone boxes.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, pts: &[Vec2], walk: &[Vec2], hw: f32, lv_mid: f32, (t0, _t1): (f32, f32), kerb_ends: [(f32, f32); 2], rng: &mut impl Rng) {
+pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super::kit::StreetDressing, ri: usize, run: &Run, pts: &[Vec2], walk: &[Vec2], hw: f32, lv_mid: f32, (t0, _t1): (f32, f32), kerb_ends: [(f32, f32); 2], rng: &mut impl Rng) {
     let (pal, roads) = (cx.pal, cx.roads);
     let walk_line = Polyline::new(walk);
     let len = path_length(walk);
@@ -876,12 +947,12 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
     if let Some(kit) = kit {
         let at_dyn = |s: f32, side: f32, off: f32| at(s, side, off);
         let ok_lamp = |p: Vec2, s: f32, side: f32| free(p) && kerbed(s, side) && clear(p, 0.4) && !cx.under_deck(ri, p, 0.8, 9.0);
-        lamp_ts = super::kit::kit_lamps(kit, g, &mut cx.dress.borrow_mut(), len, &at_dyn, &ok_lamp, hw);
+        lamp_ts = super::kit::kit_lamps(kit, g, dress, len, &at_dyn, &ok_lamp, hw);
         let ok_any = |p: Vec2, s: f32, side: f32| free(p) && kerbed(s, side) && clear(p, 0.6) && !cx.under_deck(ri, p, 1.0, 12.0) && !lamp_ts.iter().any(|(lt, ls)| *ls == side && (lt - s).abs() < 1.5);
         let seed = cx.inp.seed ^ (run.first.0 as u64).wrapping_mul(0x9E37_79B9);
         let lift = cx.lifts.get(ri).and_then(Option::as_ref);
         let hf = |p: Vec2| lift.map_or(0.0, |l| l.height(p));
-        super::kit::dress_run(kit, &mut cx.dress.borrow_mut(), walk, hw, seed, &at_dyn, &ok_any, lift.map(|_| &hf as &dyn Fn(Vec2) -> f32));
+        super::kit::dress_run(kit, dress, walk, hw, seed, &at_dyn, &ok_any, lift.map(|_| &hf as &dyn Fn(Vec2) -> f32));
         // A gate where the street enters the district: an end whose
         // junction has a street of another kit (or none).
         if let Some(gk) = kit.gate {
@@ -982,7 +1053,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
                 }
             }
         }
-        cx.dress.borrow_mut().cells.push(tree_detail);
+        dress.cells.push(tree_detail);
     }
     if lv_mid < 0.4 && kit.is_none_or(|k| k.plain_poles) {
         let mut prev: Option<Vec3> = None;
@@ -1083,9 +1154,9 @@ pub const BIG_RING_RADIUS: f32 = 40.0;
 
 /// Roundabouts: a mountable apron inside the ring lanes; the middle is
 /// open land. At the height of the ring's nodes.
-pub(super) fn draw_roundabout_aprons(cx: &StreetCtx, g: &mut Geometry) {
+pub(super) fn draw_roundabout_aprons(cx: &StreetCtx, it: &CellItems, g: &mut Geometry) {
     let roads = cx.roads;
-    for ring in roads.rings.iter().filter(|_| cx.inp.layer != StreetLayer::Underground) {
+    for ring in it.rings.iter().map(|&i| &roads.rings[i]).filter(|_| cx.inp.layer != StreetLayer::Underground) {
         let from = marks(g);
         roundabout_apron(g, cx.pal, ring);
         if !cx.heights.is_empty() {
@@ -1126,12 +1197,13 @@ pub(super) fn ring_height_at(nodes: &[(f32, f32)], a: f32) -> f32 {
 
 /// Junction pads, crossings and stop lines (bends need none), each at its
 /// node's height.
-pub(super) fn draw_nodes(cx: &StreetCtx, g: &mut Geometry) {
-    for (i, node) in cx.roads.nodes.iter().enumerate() {
-        if i % 64 == 63 && cx.halted() {
+pub(super) fn draw_nodes(cx: &StreetCtx, it: &CellItems, g: &mut Geometry) {
+    for (k, &i) in it.nodes.iter().enumerate() {
+        if k % 64 == 63 && cx.halted() {
             return;
         }
-        let nid = NodeId(i as u32);
+        let nid = NodeId(i);
+        let node = cx.roads.node(nid);
         let from = (!cx.heights.is_empty()).then(|| (marks(g), cx.node_z(nid)));
         draw_node(cx, g, nid, node);
         if let Some((from, z)) = from {
@@ -1341,9 +1413,9 @@ pub(super) fn draw_arm_marks(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node
 /// shows between the arms. The kerb drops where the arms' crosswalks cross
 /// it. Each corner is set on the heights of the two runs it joins, blended
 /// along it; a cheap junction's corners are worn like its streets.
-pub(super) fn draw_corners(cx: &StreetCtx, g: &mut Geometry) {
+pub(super) fn draw_corners(cx: &StreetCtx, it: &CellItems, g: &mut Geometry) {
     let (pal, roads) = (cx.pal, cx.roads);
-    for (&node, list) in cx.corners.by_node.iter().filter(|_| cx.inp.layer.keeps(false)) {
+    for (node, list) in it.corners.iter().filter(|_| cx.inp.layer.keeps(false)).map(|n| (*n, &cx.corners.by_node[n])) {
         let nid = NodeId(node);
         let centre = roads.node(nid).pos;
         let worn = worn_marks(g);
@@ -1428,9 +1500,9 @@ pub(super) fn corner_fill(g: &mut Geometry, corner: &Corner, centre: Vec2, pavin
 
 /// [pedestrians] Mid-block zebras on long blocks, with a beacon post at
 /// each kerb.
-pub(super) fn draw_midblock(cx: &StreetCtx, g: &mut Geometry) {
+pub(super) fn draw_midblock(cx: &StreetCtx, it: &CellItems, g: &mut Geometry) {
     let (pal, roads) = (cx.pal, cx.roads);
-    for &(sid, t) in cx.inp.midblock {
+    for (sid, t) in it.midblock.iter().map(|&i| cx.inp.midblock[i]) {
         let seg = roads.segment(sid);
         // Each layer draws only its own roads' crossings: these used to be
         // drawn in every layer, so the underground view showed zebras and
@@ -1461,9 +1533,9 @@ pub(super) fn draw_midblock(cx: &StreetCtx, g: &mut Geometry) {
 
 /// [pedestrians] Walk / don't walk heads on signalised crosswalks: a short
 /// pole at each kerb with a head facing across.
-pub(super) fn draw_ped_signals(cx: &StreetCtx, g: &mut Geometry) {
+pub(super) fn draw_ped_signals(cx: &StreetCtx, it: &CellItems, g: &mut Geometry) {
     let (roads, net) = (cx.roads, cx.net);
-    for post in ped_signal_posts_at(roads, net, &cx.corners).into_iter().filter(|p| !crosswalk_closed(cx.inp.closed, p.crosswalk)) {
+    for post in it.peds.iter().filter(|p| !crosswalk_closed(cx.inp.closed, p.crosswalk)) {
         // The junction the crosswalk belongs to decides the layer and the
         // height (not the nearest node, which may be another road's).
         let Some(node) = net.intersections.get(post.inter).map(|i| i.node) else { continue };
@@ -1480,10 +1552,10 @@ pub(super) fn draw_ped_signals(cx: &StreetCtx, g: &mut Geometry) {
 }
 
 /// Signal posts: pole at the kerb, arm over the approach, one head per lane.
-pub(super) fn draw_signals(cx: &StreetCtx, g: &mut Geometry) {
+pub(super) fn draw_signals(cx: &StreetCtx, it: &CellItems, g: &mut Geometry) {
     let roads = cx.roads;
     let heights = cx.heights;
-    for post in signal_groups(roads, cx.net, &cx.corners) {
+    for post in &it.signals {
         // Layer and height from the junction the approach feeds: two
         // nearest-node scans per post were O(nodes) each, and a node with
         // no live roads counted as underground (`all` of nothing).

@@ -123,7 +123,7 @@ pub fn build_landscape_terrain(world: &World, palette: &Palette, cell: f32) -> M
     let n = landscape_n(half, cell);
     let colours = LandColours::new(world, palette);
     let spots = ground_spots(world, &colours, cell, n);
-    let at = landscape_heights(world, &coast::Coast::of(world), cell, n, &relief_depths(world, cell, n));
+    let at = landscape_heights(world, &coast::Coast::of(world), cell, n, &relief_depths(world, cell, n), &natural_heights(world, cell, n));
     let mut mesh = MeshData::default();
     for j in 0..n {
         for i in 0..n {
@@ -147,7 +147,7 @@ pub fn build_landscape_terrain(world: &World, palette: &Palette, cell: f32) -> M
 pub fn drawn_ground(world: &World, cell: f32) -> crate::drawn_ground::DrawnGround {
     let half = world.landscape.land_half();
     let n = landscape_n(half, cell);
-    let (raw, kept) = landscape_heights(world, &coast::Coast::of(world), cell, n, &relief_depths(world, cell, n)).for_drawn();
+    let (raw, kept) = landscape_heights(world, &coast::Coast::of(world), cell, n, &relief_depths(world, cell, n), &natural_heights(world, cell, n)).for_drawn();
     crate::drawn_ground::DrawnGround::from_grid(world, half, cell, n, raw, kept, crate::holes::HoleSet::new(crate::holes::ground_holes(world)))
 }
 
@@ -496,16 +496,18 @@ impl LandColours {
 /// [r43-surf] Outside the shoreline the drawn beach and sea floor
 /// (`coast`): the ground there is raised to them, never lowered.
 /// [r43-land] `depths`: the relief's ([`relief_depths`]), cut into open country.
-fn landscape_heights(world: &World, coast: &coast::Coast, cell: f32, n: usize, depths: &[f32]) -> Heights {
-    let raw = by_rows(n, |i, j| {
+fn landscape_heights(world: &World, coast: &coast::Coast, cell: f32, n: usize, depths: &[f32], natural: &[f32]) -> Heights {
+    // (The height, and whether the city graded the ground there.)
+    let ground = by_rows(n, |i, j| {
         let (x, z) = grid_xz(world.landscape.land_half(), cell, i, j);
         let p = Vec2::new(x, z);
         let h = world.ground_height(p);
-        coast.floor(p).map_or(h, |f| h.max(f)) - 0.08
+        (coast.floor(p).map_or(h, |f| h.max(f)) - 0.08, (h - natural[j * n + i]).abs() > 0.05)
     });
+    let (raw, graded): (Vec<f32>, Vec<bool>) = ground.into_iter().unzip();
     let mut kept = raw.clone();
     keep_under_streets(world, cell, n, &mut kept);
-    let sunk = open_country(world, cell, n).into_iter().zip(depths).map(|(open, d)| open * d).collect();
+    let sunk = open_country(world, cell, n, &graded).into_iter().zip(depths).map(|(open, d)| open * d).collect();
     Heights { raw, kept, sunk }
 }
 
@@ -532,6 +534,14 @@ impl Heights {
         let less = |v: &[f32]| v.iter().zip(&self.sunk).map(|(h, s)| h - s).collect();
         (less(&self.raw), less(&self.kept))
     }
+}
+
+/// The natural ground's height at every vertex: fixed for a map.
+fn natural_heights(world: &World, cell: f32, n: usize) -> Vec<f32> {
+    by_rows(n, |i, j| {
+        let (x, z) = grid_xz(world.landscape.land_half(), cell, i, j);
+        world.landscape.height(Vec2::new(x, z))
+    })
 }
 
 /// [r43-land] How deep the water's relief cuts the ground at every vertex
@@ -565,8 +575,8 @@ const FULLY_OPEN: f32 = 84.0;
 /// [r43-land] Where the ground mesh may leave the sim's ground: 0 within
 /// [`KEEP_CLEAR`] of every way (rails, paths, tunnels and planned ones
 /// too), lot, zone, cleared ground, graded slope, dam, pylon and hot spot, 1
-/// from [`FULLY_OPEN`] on.
-fn open_country(world: &World, cell: f32, n: usize) -> Vec<f32> {
+/// from [`FULLY_OPEN`] on. `graded`: the vertices whose ground the city graded.
+fn open_country(world: &World, cell: f32, n: usize, graded: &[bool]) -> Vec<f32> {
     let land = &world.landscape;
     let half = land.land_half();
     let mut far = vec![f32::MAX; n * n];
@@ -618,13 +628,8 @@ fn open_country(world: &World, cell: f32, n: usize) -> Vec<f32> {
         }
     }
     // Ground the city graded, whatever for.
-    let graded = by_rows(n, |i, j| {
-        let (x, z) = grid_xz(half, cell, i, j);
-        let p = Vec2::new(x, z);
-        (world.ground_height(p) - land.height(p)).abs() > 0.05
-    });
     for (f, g) in far.iter_mut().zip(graded) {
-        if g {
+        if *g {
             *f = 0.0;
         }
     }
@@ -691,11 +696,34 @@ pub struct LandscapeTiles {
     at: Heights,
     /// [r43-land] The relief's depth at every vertex were nothing built.
     depths: Vec<f32>,
+    /// [r44-ground] The natural ground's height at every vertex.
+    natural: Vec<f32>,
     /// [p2-look] The holes cut through the ground (`holes::ground_holes`).
     holes: crate::holes::HoleSet,
     meshes: Vec<MeshData>,
     /// [r43-surf] The beaches the ground was drawn with.
     coast: coast::Coast,
+}
+
+/// [r44-ground] A redraw of some of [`LandscapeTiles`], ready to be taken in.
+pub struct TilePlan {
+    at: Heights,
+    /// None: as they were.
+    holes: Option<crate::holes::HoleSet>,
+    coast: Option<coast::Coast>,
+    meshes: Vec<(usize, MeshData)>,
+}
+
+impl TilePlan {
+    /// The tiles made anew, with their meshes.
+    pub fn meshes(&self) -> &[(usize, MeshData)] {
+        &self.meshes
+    }
+
+    /// Is the coast another one?
+    pub fn moves_coast(&self) -> bool {
+        self.coast.is_some()
+    }
 }
 
 impl LandscapeTiles {
@@ -708,35 +736,34 @@ impl LandscapeTiles {
         let per_side = (n - 1).div_ceil(Self::TILE);
         let depths = relief_depths(world, cell, n);
         let coast = coast::Coast::of(world);
-        let at = landscape_heights(world, &coast, cell, n, &depths);
+        let natural = natural_heights(world, cell, n);
+        let at = landscape_heights(world, &coast, cell, n, &depths, &natural);
         let colours = LandColours::new(world, palette);
         let holes = crate::holes::HoleSet::new(crate::holes::ground_holes(world));
-        let mut t = Self { coast, half, cell, n, per_side, spots: ground_spots(world, &colours, cell, n), colours, at, depths, holes, meshes: Vec::new() };
+        let mut t = Self { coast, half, cell, n, per_side, spots: ground_spots(world, &colours, cell, n), colours, at, depths, natural, holes, meshes: Vec::new() };
         let all: Vec<usize> = (0..per_side * per_side).collect();
-        t.meshes = t.build_tiles(&all);
+        t.meshes = crate::par::par_map(&all, 16, |&k| t.build_tile(k, &t.at, &t.holes));
         t
-    }
-
-    /// [r16-speed] `build_tile` for each of `tiles`, on up to 8 threads
-    /// (the same meshes, in the same order): a load drew 841 tiles one by
-    /// one on the frame.
-    fn build_tiles(&self, tiles: &[usize]) -> Vec<MeshData> {
-        let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).clamp(1, 8);
-        if tiles.len() < 16 || threads == 1 {
-            return tiles.iter().map(|&k| self.build_tile(k)).collect();
-        }
-        let per = tiles.len().div_ceil(threads);
-        std::thread::scope(|s| {
-            let parts: Vec<_> = tiles.chunks(per).map(|c| s.spawn(move || c.iter().map(|&k| self.build_tile(k)).collect::<Vec<_>>())).collect();
-            parts.into_iter().flat_map(|h| h.join().expect("landscape tiles")).collect()
-        })
     }
 
     /// Re-read the graded ground and rebuild the tiles it changed; returns
     /// their indices (ascending).
     pub fn update(&mut self, world: &World) -> Vec<usize> {
-        self.coast.update(world);
-        let at = landscape_heights(world, &self.coast, self.cell, self.n, &self.depths);
+        let plan = self.plan(world, &crate::lot_ground::TerrainProbe::with_cell(world, self.cell));
+        self.apply(plan)
+    }
+
+    /// [r44-ground] What `world`'s ground changes of these tiles: all of the
+    /// work of an update, these left as they are (the renderer runs it off
+    /// the frame, beside the ground still shown). `probe` is at `world`'s
+    /// ground.
+    pub fn plan(&self, world: &World, probe: &crate::lot_ground::TerrainProbe) -> TilePlan {
+        let coast = Some(probe.coast()).filter(|c| !c.same_as(&self.coast)).cloned();
+        let (at, holes) = std::thread::scope(|s| {
+            let holes = s.spawn(|| crate::holes::ground_holes_with(world, probe));
+            let at = landscape_heights(world, coast.as_ref().unwrap_or(&self.coast), self.cell, self.n, &self.depths, &self.natural);
+            (at, holes.join().expect("the ground's holes"))
+        });
         let mut dirty = vec![false; self.meshes.len()];
         let n = self.n;
         for k in 0..n * n {
@@ -757,8 +784,7 @@ impl LandscapeTiles {
         // [p2-look] A pit dug, grown or filled in: the tiles under it.
         // [r15-hillside] Only the holes that changed (every hillside lot is
         // one or more).
-        let holes = crate::holes::ground_holes(world);
-        if holes != self.holes.holes {
+        let holes = (holes != self.holes.holes).then(|| {
             let tile_of = |v: f32| (((v + self.half) / self.cell).floor().max(0.0) as usize / Self::TILE).min(self.per_side - 1);
             let key = |h: &Vec<Vec2>| h.iter().flat_map(|p| [p.x.to_bits(), p.y.to_bits()]).collect::<Vec<u32>>();
             let old: std::collections::HashSet<Vec<u32>> = self.holes.holes.iter().map(key).collect();
@@ -771,14 +797,34 @@ impl LandscapeTiles {
                     }
                 }
             }
-            self.holes = crate::holes::HoleSet::new(holes);
-        }
-        self.at = at;
+            crate::holes::HoleSet::new(holes)
+        });
         let changed: Vec<usize> = (0..dirty.len()).filter(|&t| dirty[t]).collect();
-        for (&t, m) in changed.iter().zip(self.build_tiles(&changed)) {
-            self.meshes[t] = m;
+        let cut = holes.as_ref().unwrap_or(&self.holes);
+        let meshes = crate::par::par_map(&changed, 16, |&t| self.build_tile(t, &at, cut));
+        TilePlan { at, holes, coast, meshes: changed.into_iter().zip(meshes).collect() }
+    }
+
+    /// Take in a [`plan`](Self::plan) of these tiles; returns the tiles it
+    /// changed (ascending).
+    pub fn apply(&mut self, plan: TilePlan) -> Vec<usize> {
+        self.at = plan.at;
+        if let Some(h) = plan.holes {
+            self.holes = h;
         }
-        changed
+        if let Some(c) = plan.coast {
+            self.coast = c;
+        }
+        plan.meshes.into_iter().map(|(t, m)| {
+            self.meshes[t] = m;
+            t
+        }).collect()
+    }
+
+    /// The ground as it is drawn once `plan` is taken in, to set things on.
+    pub fn drawn_after(&self, plan: &TilePlan, world: &World) -> crate::drawn_ground::DrawnGround {
+        let (raw, kept) = plan.at.for_drawn();
+        crate::drawn_ground::DrawnGround::from_grid(world, self.half, self.cell, self.n, raw, kept, plan.holes.as_ref().unwrap_or(&self.holes).clone())
     }
 
     /// [r16-ground] The ground as these tiles draw it, to set things on.
@@ -825,7 +871,7 @@ impl LandscapeTiles {
         ((i0, (i0 + Self::TILE).min(self.n - 1)), (j0, (j0 + Self::TILE).min(self.n - 1)))
     }
 
-    fn build_tile(&self, tile: usize) -> MeshData {
+    fn build_tile(&self, tile: usize, at: &Heights, holes: &crate::holes::HoleSet) -> MeshData {
         let ((i0, i1), (j0, j1)) = self.range(tile);
         let (n, cell) = (self.n, self.cell);
         let mut mesh = MeshData::default();
@@ -833,15 +879,15 @@ impl LandscapeTiles {
             for i in i0..=i1 {
                 let k = j * n + i;
                 let (x, z) = grid_xz(self.half, cell, i, j);
-                let rgb = self.colours.rgb_on(self.spots[k], self.at.raw[k], grid_normal(&self.at.raw, n, cell, i, j)[1]);
-                mesh.positions.push([x, self.at.drawn(k), z]);
-                mesh.normals.push(grid_normal(&self.at.kept, n, cell, i, j));
+                let rgb = self.colours.rgb_on(self.spots[k], at.raw[k], grid_normal(&at.raw, n, cell, i, j)[1]);
+                mesh.positions.push([x, at.drawn(k), z]);
+                mesh.normals.push(grid_normal(&at.kept, n, cell, i, j));
                 mesh.colors.push([rgb[0], rgb[1], rgb[2], 1.0]);
                 mesh.uvs.push([x, -z]);
             }
         }
         grid_indices(&mut mesh, 0, i1 - i0 + 1, j1 - j0 + 1);
-        crate::holes::cut_hole_set(&mut mesh, &self.holes);
+        crate::holes::cut_hole_set(&mut mesh, holes);
         mesh
     }
 }
@@ -1007,8 +1053,8 @@ mod tile_tests {
         let n = landscape_n(w.landscape.land_half(), cell);
         let depths = relief_depths(&w, cell, n);
         let coast = coast::Coast::of(&w);
-        let with = landscape_heights(&w, &coast, cell, n, &depths);
-        let without = landscape_heights(&w, &coast, cell, n, &vec![0.0; n * n]);
+        let with = landscape_heights(&w, &coast, cell, n, &depths, &natural_heights(&w, cell, n));
+        let without = landscape_heights(&w, &coast, cell, n, &vec![0.0; n * n], &natural_heights(&w, cell, n));
         let (mut near, mut cut, mut deepest) = (0, 0, 0.0f32);
         for k in 0..n * n {
             let (x, z) = grid_xz(w.landscape.land_half(), cell, k % n, k / n);
