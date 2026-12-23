@@ -50,7 +50,9 @@ pub struct TerrainProbe<'a> {
     /// Per segment: how far it holds the vertices down (NaN: not at all).
     reach: Vec<f32>,
     max_reach: f32,
-    cache: RefCell<HashMap<(i32, i32), f32>>,
+    /// The graded ground at each vertex asked for, and what the streets hold
+    /// it under.
+    cache: RefCell<HashMap<(i32, i32), (f32, f32)>>,
 }
 
 impl<'a> TerrainProbe<'a> {
@@ -77,12 +79,18 @@ impl<'a> TerrainProbe<'a> {
 
     /// The drawn height of grid vertex (i, j).
     pub fn vertex(&self, i: i32, j: i32) -> f32 {
+        let (h, hold) = self.graded(i, j);
+        h.min(hold)
+    }
+
+    fn graded(&self, i: i32, j: i32) -> (f32, f32) {
         if let Some(&h) = self.cache.borrow().get(&(i, j)) {
             return h;
         }
         let w = self.world;
         let p = self.at(i, j);
-        let mut h = w.ground_height(p) - 0.08;
+        let h = w.ground_height(p) - 0.08;
+        let mut hold = f32::INFINITY;
         if self.max_reach > 0.0 {
             let r = Vec2::splat(self.max_reach + 1.0);
             for sid in w.roads.segments_in_box(p - r, p + r) {
@@ -95,11 +103,11 @@ impl<'a> TerrainProbe<'a> {
                 if q.distance(p) > reach {
                     continue;
                 }
-                h = h.min(crate::terrain::street_hold_height(w, sid, a.distance(b), t, self.cell));
+                hold = hold.min(crate::terrain::street_hold_height(w, sid, a.distance(b), t, self.cell));
             }
         }
-        self.cache.borrow_mut().insert((i, j), h);
-        h
+        self.cache.borrow_mut().insert((i, j), (h, hold));
+        (h, hold)
     }
 
     /// The drawn ground's height at `p` (on the cell's triangle).
@@ -107,12 +115,12 @@ impl<'a> TerrainProbe<'a> {
         self.height_by(p, &|i, j| self.vertex(i, j))
     }
 
-    /// [r43-surf] The same out over the water, where the mesh is raised to
-    /// the drawn beach and sea floor (`terrain::coast`).
+    /// [r43-surf] The same by the shore and out over the water, where the mesh
+    /// is raised to the drawn bank, beach and sea floor (`terrain::coast`).
     pub fn height_with_coast(&self, coast: &crate::terrain::coast::Coast, p: Vec2) -> f32 {
         self.height_by(p, &|i, j| {
-            let h = self.vertex(i, j);
-            coast.floor(self.at(i, j)).map_or(h, |f| h.max(f - 0.08))
+            let (h, hold) = self.graded(i, j);
+            coast.floor(self.at(i, j)).map_or(h, |f| h.max(f - 0.08)).min(hold)
         })
     }
 

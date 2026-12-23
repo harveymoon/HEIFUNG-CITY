@@ -30,7 +30,7 @@ pub(super) struct LandscapeRender {
     /// [r38-load] And its far land, for `far::sync_far`.
     pub(super) far_ready: Option<super::far::FarBuilt>,
     /// [refactor/app] The counters `signature` was hashed under.
-    pub(super) gate: Gate<(u64, u64, u64, usize, usize, u64, bool, u64, u64, u64)>,
+    pub(super) gate: Gate<(u64, u64, u64, u64, usize, u64, bool, u64, u64, u64)>,
     /// [economy] One mesh per `ShipKind` (freighter, ferry, trawler, yacht, sailboat).
     pub(super) ship_meshes: Option<[Handle<Mesh>; 6]>,
     /// Each drawn ship and the kind its mesh shows.
@@ -134,12 +134,11 @@ pub(super) fn landscape_signature(w: &World) -> u64 {
     w.relief.hash(&mut h);
     // [dams] A wall drawn or awaited redraws the works.
     w.dams.version.hash(&mut h);
-    // [p2-look] A strip mine's pit is cut out of the ground.
+    // [p2-look] A strip mine's pit is cut out of the ground, [r43-surf] and
+    // the sand gives way to docks, jetties and quays.
     nd_procgen::holes::holes_key(w).hash(&mut h);
     // [r19-feat1] A dock site's pier grows a stage.
     nd_procgen::terrain::dock_sites_key(w).hash(&mut h);
-    // [r43-surf] The sand gives way to docks and jetties.
-    nd_procgen::terrain::coast::built_key(w).hash(&mut h);
     h.finish()
 }
 
@@ -222,7 +221,7 @@ pub(super) fn sync_landscape(
     let _t = crate::frame_stats::span("sync_landscape");
     let w = &sim.world;
     let fresh = !assets.palette_changed && !sim.full_rebuild;
-    if state.gate.same((sim.generation, w.landscape.version(), w.roads.version, w.lots.len(), w.ports.ports.len(), w.buildings.version(), w.relief, w.dams.version, nd_procgen::terrain::dock_sites_key(w) ^ nd_procgen::terrain::coast::built_key(w), w.ground.version())) && state.signature.is_some() && fresh {
+    if state.gate.same((sim.generation, w.landscape.version(), w.roads.version, w.lots.version(), w.ports.ports.len(), w.buildings.version(), w.relief, w.dams.version, nd_procgen::terrain::dock_sites_key(w) ^ nd_procgen::terrain::coast::afloat_key(w), w.ground.version())) && state.signature.is_some() && fresh {
         return;
     }
     let sig = landscape_signature(w);

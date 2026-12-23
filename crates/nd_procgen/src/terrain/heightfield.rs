@@ -636,6 +636,11 @@ impl LandscapeTiles {
         crate::drawn_ground::DrawnGround::from_grid(world, self.half, self.cell, self.n, self.raw.clone(), self.kept.clone(), self.holes.clone())
     }
 
+    /// [r43-surf] Is the ground cut out at `p`, for a quay, a bank, a lot?
+    pub fn is_cut(&self, p: Vec2) -> bool {
+        self.holes.contains(p)
+    }
+
     /// [r43-surf] The coast these tiles are drawn with.
     pub fn coast(&self) -> &coast::Coast {
         &self.coast

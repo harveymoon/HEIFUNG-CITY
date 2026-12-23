@@ -679,7 +679,7 @@ pub(super) fn sync_shore_props(
                 .collect();
             let bins = super::ground::ZoneBins::new(&taken, half, 0.0);
             let clear = |p: SVec2| !ways.inside(p) && !bins.at(p).iter().any(|&i| nd_sim::zoning::point_in_polygon(p, taken[i as usize].2) || nd_sim::geom::distance_to_outline(p, taken[i as usize].2) < 1.5);
-            nd_procgen::terrain::shore_props::shore_props(c, w.landscape.params.climate, w.config.seed, &clear, &|p| nd_procgen::drawn_ground::height(w, p))
+            nd_procgen::terrain::shore_props::shore_props(c, w.landscape.params.climate, w.config.seed, &clear, &|p| land.tiles.as_ref().is_some_and(|t| t.is_cut(p)), &|p| nd_procgen::drawn_ground::height(w, p))
         }
         None => Default::default(),
     };

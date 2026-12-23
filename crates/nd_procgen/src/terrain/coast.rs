@@ -104,6 +104,17 @@ pub struct Coast {
 /// What stands in or on the water with an edge a wave slaps against: each a
 /// line and how far out from it the edge is.
 fn hard_edges(world: &World) -> Vec<(Vec2, Vec2, f32)> {
+    let mut out = afloat(world);
+    for l in world.lots.values().filter(|l| l.land_use == LandUse::Industrial && l.shore.is_waterfront()) {
+        for k in 0..l.polygon.len() {
+            out.push((l.polygon[k], l.polygon[(k + 1) % l.polygon.len()], 0.0));
+        }
+    }
+    out
+}
+
+/// Those of them that are no lots: docks, jetties and boats' landings.
+fn afloat(world: &World) -> Vec<(Vec2, Vec2, f32)> {
     let mut out = Vec::new();
     for p in world.ports.ports.values() {
         let foot = p.footprint();
@@ -120,11 +131,6 @@ fn hard_edges(world: &World) -> Vec<(Vec2, Vec2, f32)> {
     for [a, z] in world.boats.boats.values().filter_map(|b| b.jetty) {
         out.push((a, z, 3.0));
     }
-    for l in world.lots.values().filter(|l| l.land_use == LandUse::Industrial && l.shore.is_waterfront()) {
-        for k in 0..l.polygon.len() {
-            out.push((l.polygon[k], l.polygon[(k + 1) % l.polygon.len()], 0.0));
-        }
-    }
     out
 }
 
@@ -136,15 +142,22 @@ fn public_beaches(world: &World) -> Vec<(Vec2, f32)> {
 /// What of the city the coast is drawn from, as one number: the ground by
 /// the water is drawn again when it changes.
 pub fn built_key(world: &World) -> u64 {
-    let mut h = 0u64;
-    let mut put = |v: f32| h = hash2_salted(h, v.to_bits() as u64, 0xC0A57);
-    for (a, b, r) in hard_edges(world) {
-        [a.x, a.y, b.x, b.y, r].into_iter().for_each(&mut put);
-    }
-    for (c, r) in public_beaches(world) {
-        [c.x, c.y, r].into_iter().for_each(&mut put);
-    }
-    h
+    let beaches = public_beaches(world).into_iter().flat_map(|(c, r)| [c.x, c.y, r]);
+    key(hard_edges(world).into_iter().flat_map(edge_numbers).chain(beaches))
+}
+
+/// The part of [`built_key`] that no version of the world's covers, cheap
+/// enough for every frame; the rest goes with the lots' version.
+pub fn afloat_key(world: &World) -> u64 {
+    key(afloat(world).into_iter().flat_map(edge_numbers))
+}
+
+fn edge_numbers((a, b, r): (Vec2, Vec2, f32)) -> [f32; 5] {
+    [a.x, a.y, b.x, b.y, r]
+}
+
+fn key(of: impl Iterator<Item = f32>) -> u64 {
+    of.fold(0, |h, v| hash2_salted(h, v.to_bits() as u64, 0xC0A57))
 }
 
 /// The width of the sand where it would be `wild` wide with nothing built,
@@ -561,6 +574,57 @@ mod tests {
         assert!(walked > 500 && wet * 50 < walked, "{wet} of {walked} points behind the sand are under water");
         let (p, s) = shallows(&w, 9.0).into_iter().find(|(_, s)| s.reach > 14.0 && s.d < -6.0).expect("a beach");
         assert!(drawn.height(&w, p) > 0.1 && w.ground_height(p) < 0.0, "{s:?}: drawn {} over {}", drawn.height(&w, p), w.ground_height(p));
+    }
+
+    /// No sand at a real dock, jetty or industrial quay, and the ground there
+    /// is drawn again when one is built.
+    #[test]
+    fn docks_jetties_and_quays_keep_deep_water() {
+        // Docks placed on an island's shores, each taken away again.
+        let isle = world(LandscapePreset::Islands, 3, nd_sim::Climate::Tropical);
+        let mut w = isle.clone();
+        w.relief = true;
+        for kind in [nd_sim::ports::PortKind::FerryTerminal, nd_sim::ports::PortKind::MarinaLarge] {
+            let placed = shallows(&isle, 12.0).into_iter().filter(|(_, s)| s.reach > 8.0).step_by(5).any(|(p, _)| {
+                (0..8).any(|k| w.place_port(kind, p + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * 26.0).is_ok())
+            });
+            assert!(placed, "a {kind:?} on the island's shore");
+        }
+        let keys = |w: &World| (built_key(w), afloat_key(w));
+        let built = Coast::of(&w);
+        let mut sandy = 0;
+        for (id, port) in w.ports.ports.iter() {
+            let mut bare = w.clone();
+            bare.ports.ports.remove(id);
+            assert!(keys(&bare).0 != keys(&w).0 && keys(&bare).1 != keys(&w).1, "a {:?} is noticed", port.kind);
+            let wild = Coast::of(&bare);
+            for k in 0..=8 {
+                let p = port.pier[0].lerp(port.pier[1], k as f32 / 8.0);
+                let s = built.at(p).unwrap();
+                // (Half a meter or less is not drawn: `Coast::floor`.)
+                assert!(s.reach <= 0.5 && s.hard < 8.0, "{} m of sand at the pier of a {:?}", s.reach, port.kind);
+                sandy += (wild.at(p).unwrap().reach > 1.0) as u32;
+            }
+        }
+        assert!(sandy > 0, "there would be sand without them");
+        // A lot on the water turned into an industrial quay.
+        let (w, _, _) = crate::citygen::generate_world(crate::citygen::CityPreset::CoastalRiver, 2);
+        let id = w.lots.iter().find(|(_, l)| l.land_use != LandUse::Industrial && !l.shore.beach && l.polygon.len() >= 3).expect("a lot").0;
+        let mut mill = w.clone();
+        mill.lots[id].shore.frontage = 30.0;
+        let before = built_key(&mill);
+        mill.lots[id].land_use = LandUse::Industrial;
+        assert!(built_key(&mill) != before);
+        assert!(Coast::spot(&mill, mill.lots[id].polygon[0]).unwrap().hard < 0.01);
+        // A jetty on an island's beach.
+        let (p, s) = shallows(&isle, 12.0).into_iter().find(|(_, s)| s.reach > 14.0).expect("a beach");
+        let sea = Vec2::X;
+        let mut jetty = isle.clone();
+        let kind = nd_sim::shore::JettyKind::Pier;
+        let tip = p + sea * kind.size().0;
+        jetty.shore.jetties.insert(Default::default(), nd_sim::shore::Jetty { kind, root: p, tip, berth: tip, seaward: sea, water: nd_sim::landscape::WaterKind::Sea, built: 0, loads: 0, last_load: 0 });
+        assert!(keys(&jetty).0 != keys(&isle).0 && keys(&jetty).1 != keys(&isle).1);
+        assert!(s.reach > 14.0 && Coast::of(&jetty).at(p).unwrap().reach < 0.1);
     }
 
     /// A dock keeps deep water at its quay, and one point asked alone agrees
