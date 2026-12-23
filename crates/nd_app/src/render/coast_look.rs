@@ -198,7 +198,7 @@ fn surf_piece(id: f32, foot: vec2<f32>) -> vec2<f32> {
     let q = c_turn(foot) * 0.027 + r * 380.0;
     let m = c_noise(q) * 0.72 + c_noise(q * 2.7 + 9.1) * 0.28;
     let from_ = mix(0.47, 0.36, coast.sea.y);
-    let k = smoothstep(from_, from_ + 0.13, m);
+    let k = smoothstep(from_, from_ + 0.2, m);
     let big = 0.62 + 0.5 * r.x;
     return vec2(big * (0.34 + 0.66 * k), k);
 }
@@ -249,7 +249,9 @@ fn surf_at(s: f32, foot: vec2<f32>, amp: f32, t: f32, rag: f32) -> Surf {
             o.slope += -h * (-2.0 * a * q * q / 1.25 * fade - q / SURF_T) * dtau;
             o.face = max(o.face, w.y * steep * (1.0 - smoothstep(0.0, 1.6, u)) * far_);
             let e = u + rag;
-            o.white = max(o.white, broken * smoothstep(-0.12, 0.05, e) * (1.0 - smoothstep(0.35, 1.15, e)));
+            // (Narrower and torn towards the ends of a piece.)
+            let last = mix(0.12, 1.15, broken);
+            o.white = max(o.white, smoothstep(0.0, 0.45, broken + rag * 0.5) * smoothstep(-0.12, 0.05, e) * (1.0 - smoothstep(last * 0.3, last, e)));
             o.lace = max(o.lace, broken * smoothstep(0.1, 0.5, u) * exp(-max(u - 0.4, 0.0) / 1.9));
         } else {
             // In front of the next: a steep, smooth face.
@@ -607,6 +609,28 @@ pub(super) fn sync_coast(
 #[derive(Component, Clone)]
 pub(super) struct ShorePropTag;
 
+/// One tile's meshes, each with its origin in the middle of the tile: Bevy
+/// measures a detail layer's fade from there. With the world's as theirs
+/// they cast shadows and were not drawn a few hundred meters from the middle
+/// of the map.
+fn spawn_tile(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, g: &nd_procgen::Geometry, (i, j): (i32, i32)) -> Vec<Entity> {
+    let side = nd_procgen::terrain::shore_props::TILE;
+    let at = Vec3::new((i as f32 + 0.5) * side, 0.0, (j as f32 + 0.5) * side);
+    super::mesh_util::geometry_layers(g)
+        .map(|(lod, s, m)| {
+            let mut m = m.clone();
+            for p in &mut m.positions {
+                *p = [p[0] - at.x, p[1], p[2] - at.z];
+            }
+            let mut e = commands.spawn((Mesh3d(meshes.add(super::to_mesh(&m, true))), MeshMaterial3d(mats.surface(s)), Transform::from_translation(at), ShorePropTag));
+            if lod != nd_procgen::Lod::Base {
+                e.insert(super::mesh_util::detail_range(lod));
+            }
+            e.id()
+        })
+        .collect()
+}
+
 /// Boulders, driftwood and dune grass, laid again when the ground or what is
 /// built on it changes; only the tiles that came out different are redrawn.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -674,7 +698,7 @@ pub(super) fn sync_shore_props(
     });
     for (k, (g, _)) in tiles {
         let h = hash(&g);
-        drawn.insert(k, (h, super::spawn_geometry(&mut commands, &mut meshes, &mats, &g, ShorePropTag)));
+        drawn.insert(k, (h, spawn_tile(&mut commands, &mut meshes, &mats, &g, k)));
     }
 }
 

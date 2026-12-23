@@ -16,7 +16,7 @@
 //! a beach that was not there before.
 //!
 //! Where waves come from: a point's *surf* (0..1) is how much of the horizon
-//! round it lies open over a mile or more of sea ([`FETCH_NEAR`],
+//! round it lies open over kilometers of sea ([`FETCH_NEAR`],
 //! [`FETCH_FAR`]). A straight open coast sees half of it; the middle of a
 //! harbor a kilometer wide only a sliver up and down the channel; a river, a
 //! canal, a lake or a frozen sea none.
@@ -31,12 +31,12 @@ use std::sync::{Arc, Mutex};
 /// The map's grid step, meters (the water sheet's).
 pub const COAST_CELL: f32 = 10.0;
 /// Open water shorter than this raises no swell; as long as this, all of it.
-pub const FETCH_NEAR: f32 = 900.0;
-pub const FETCH_FAR: f32 = 2400.0;
+pub const FETCH_NEAR: f32 = 3000.0;
+pub const FETCH_FAR: f32 = 7000.0;
 /// The share of the horizon open to the sea at which surf begins, and at
 /// which a coast has all of it.
-const OPEN_FROM: f32 = 0.14;
-const OPEN_FULL: f32 = 0.36;
+const OPEN_FROM: f32 = 0.22;
+const OPEN_FULL: f32 = 0.38;
 /// How wide the drawn sand is, from the bank to the waterline: on a rocky
 /// and on a sandy stretch, of calm water and of an open coast.
 pub const CALM_REACH: [f32; 2] = [2.5, 6.0];
@@ -257,25 +257,11 @@ impl Coast {
         let look = climate::look(land.params.climate);
         let open = if look.sea_ice <= 0.0 && salt.v.iter().any(|v| *v > 0.5) {
             let reach = Field::new(half + FETCH_FAR, 60.0, |p| dist(p));
-            const WAYS: usize = 32;
             Field::new(half, 40.0, |p| {
                 if dist(p) >= 0.0 {
                     return -1.0;
                 }
-                let mut sum = 0.0;
-                for k in 0..WAYS {
-                    let dir = Vec2::from_angle(k as f32 / WAYS as f32 * std::f32::consts::TAU);
-                    let mut t = 25.0f32;
-                    while t < FETCH_FAR {
-                        let q = reach.at(p + dir * t);
-                        if q > 8.0 {
-                            break;
-                        }
-                        t += (-q).clamp(25.0, 160.0);
-                    }
-                    sum += smoothstep(FETCH_NEAR, FETCH_FAR, t);
-                }
-                smoothstep(OPEN_FROM, OPEN_FULL, sum / WAYS as f32)
+                openness(p, &|q| reach.at(q))
             })
         } else {
             Field { half, cell: 40.0, n: (half * 2.0 / 40.0).ceil() as usize + 1, v: vec![0.0; ((half * 2.0 / 40.0).ceil() as usize + 1).pow(2)] }
@@ -406,6 +392,27 @@ fn even_out(d: &mut [f32], n: usize) {
     }
 }
 
+/// How open the water at `p` is to the swell, 0..1: the share of the horizon
+/// with kilometers of sea before the next land (`dist`: signed distance to
+/// the water, negative in it).
+fn openness(p: Vec2, dist: &dyn Fn(Vec2) -> f32) -> f32 {
+    const WAYS: usize = 32;
+    let mut sum = 0.0;
+    for k in 0..WAYS {
+        let dir = Vec2::from_angle(k as f32 / WAYS as f32 * std::f32::consts::TAU);
+        let mut t = 25.0f32;
+        while t < FETCH_FAR {
+            let q = dist(p + dir * t);
+            if q > 8.0 {
+                break;
+            }
+            t += (-q).clamp(25.0, 160.0);
+        }
+        sum += smoothstep(FETCH_NEAR, FETCH_FAR, t);
+    }
+    smoothstep(OPEN_FROM, OPEN_FULL, sum / WAYS as f32)
+}
+
 /// A field known over water (-1 on land), carried up the beach from the
 /// water beside it.
 fn carried_ashore(mut f: Field) -> Field {
@@ -478,6 +485,17 @@ mod tests {
             let worst = shallows(&w, 400.0).iter().map(|(_, s)| s.surf).fold(0.0f32, f32::max);
             assert!(worst < 0.02, "{preset:?} {climate:?}: surf {worst}");
         }
+    }
+
+    /// A harbor two and a half kilometers across is calm on both its shores
+    /// however long it is (Victoria Harbor broke with surf at first); a
+    /// straight open coast has all its waves.
+    #[test]
+    fn a_wide_harbor_is_calm() {
+        let harbor = |p: Vec2| p.y.abs() - 1250.0;
+        assert!(openness(Vec2::new(0.0, 1240.0), &harbor) < 0.05, "{}", openness(Vec2::new(0.0, 1240.0), &harbor));
+        assert!(openness(Vec2::ZERO, &harbor) < 0.05);
+        assert!(openness(Vec2::new(0.0, -10.0), &|p| p.y) > 0.95);
     }
 
     /// The beach runs from the bank down into the water without a step, no

@@ -11,7 +11,6 @@
 //! what ground is free.
 
 use super::coast::{Coast, CoastSpot};
-use super::rocks::{unit_mesh, RockShape};
 use crate::hash::hash2_salted;
 use crate::surface::{Geometry, Lod, Surface};
 use crate::MeshData;
@@ -65,7 +64,7 @@ pub fn shore_props(coast: &Coast, climate: Climate, seed: u64, clear: &dyn Fn(Ve
     let (_, half) = coast.size();
     let reach = half - 420.0;
     let n = (reach * 2.0 / STEP) as i32;
-    let boulder = [unit_mesh(RockShape::Boulder, false), unit_mesh(RockShape::Block, false), unit_mesh(RockShape::Boulder, true)];
+    let boulder = [stone_mesh(9, 6, 1), stone_mesh(8, 5, 2), stone_mesh(9, 6, 3), stone_mesh(5, 3, 4)];
     // Coarse squares with no shore in them are passed over.
     const SQUARE: i32 = 8;
     for sj in 0..=n / SQUARE {
@@ -94,7 +93,7 @@ pub fn shore_props(coast: &Coast, climate: Climate, seed: u64, clear: &dyn Fn(Ve
 }
 
 #[allow(clippy::too_many_arguments)]
-fn cell(g: &mut Geometry, n: &mut Counts, r: &mut Pick, p: Vec2, s: &CoastSpot, climate: Climate, unit: &[MeshData; 3], draw_y: &dyn Fn(Vec2) -> f32) {
+fn cell(g: &mut Geometry, n: &mut Counts, r: &mut Pick, p: Vec2, s: &CoastSpot, climate: Climate, unit: &[MeshData; 4], draw_y: &dyn Fn(Vec2) -> f32) {
     let (foot, tip, grows, stone) = tones(climate);
     let (up, sandy) = (s.up(), s.sand());
     // Boulders: thick on the rocky stretches, thinning out into the water
@@ -110,7 +109,7 @@ fn cell(g: &mut Geometry, n: &mut Counts, r: &mut Pick, p: Vec2, s: &CoastSpot, 
             let size = Vec3::new(big * r.range(0.8, 1.3), big * r.range(0.8, 1.25), big);
             // The small ones only close by.
             g.lod(if big > 0.7 { Lod::Mid } else { Lod::Near }, |g| {
-                stone_at(g.part(Surface::Matte), &unit[if big < 0.6 { 2 } else { (r.f() < 0.3) as usize }], Vec3::new(q.x, y - size.y * 0.15, q.y), size, r.f() * TAU, stone, r.range(0.75, 1.25));
+                stone_at(g.part(Surface::Matte), &unit[if big < 0.6 { 3 } else { (r.f() * 3.0) as usize }], Vec3::new(q.x, y - size.y * 0.15, q.y), size, r.f() * TAU, stone, r.range(0.75, 1.25));
             });
             n.boulders += 1;
         }
@@ -158,7 +157,7 @@ fn cell(g: &mut Geometry, n: &mut Counts, r: &mut Pick, p: Vec2, s: &CoastSpot, 
                 let root = Vec3::new(q.x, draw_y(q) - 0.03, q.y);
                 let tall = r.range(0.45, 0.95);
                 let tone = r.range(0.75, 1.2);
-                for _ in 0..17 {
+                for _ in 0..15 {
                     blade(m, r, root, tall, foot.map(|v| v * tone), tip.map(|v| v * tone));
                 }
             }
@@ -181,7 +180,7 @@ fn blade(m: &mut MeshData, r: &mut Pick, root: Vec3, tall: f32, foot: [f32; 3], 
     let wide = side * r.range(0.013, 0.024);
     let base = root + out * r.range(0.0, 0.16);
     let h = tall * r.range(0.6, 1.1);
-    let lean = r.range(0.1, 0.55) * h;
+    let lean = r.range(0.15, 0.8) * h;
     let mid = base + out * lean * 0.35 + Vec3::Y * h * 0.62;
     let top = base + out * lean + Vec3::Y * h * 0.95;
     let half = [0, 1, 2].map(|k| (foot[k] + tip[k]) * 0.5);
@@ -200,6 +199,54 @@ fn blade(m: &mut MeshData, r: &mut Pick, root: Vec3, tall: f32, foot: [f32; 3], 
     for t in [[0u32, 1, 2], [2, 1, 3], [2, 3, 4]] {
         m.indices.extend_from_slice(&[i + t[0], i + t[1], i + t[2], i + t[0], i + t[2], i + t[1]]);
     }
+}
+
+/// A stone about a unit in radius, its foot at -0.3: a squarish ball knocked
+/// out of shape and planed off here and there, so it has flats and edges.
+fn stone_mesh(sides: usize, rings: usize, salt: u64) -> MeshData {
+    let mut m = MeshData::default();
+    let mut r = Pick(hash2_salted(salt, 77, 0x570E), 0);
+    let mut way = || Vec3::new(r.range(-1.0, 1.0), r.range(-0.4, 1.0), r.range(-1.0, 1.0)).normalize_or(Vec3::Y);
+    let cuts: Vec<(Vec3, f32)> = (0..9).map(|k| (way(), 0.62 + 0.035 * k as f32)).collect();
+    let out = |p: Vec3| {
+        let mut q = p * (1.0 + 0.07 * (p.x * 5.1 + p.y * 3.3 + salt as f32).sin() + 0.06 * (p.z * 6.7 - p.x * 2.9 + salt as f32 * 2.0).sin());
+        for (n, d) in &cuts {
+            let over = q.dot(*n) - d;
+            if over > 0.0 {
+                q -= *n * over;
+            }
+        }
+        q
+    };
+    m.positions.push(out(Vec3::Y).to_array());
+    for j in 1..=rings {
+        let a = j as f32 / rings as f32 * 1.95;
+        for i in 0..sides {
+            let b = (i as f32 + 0.5 * (j % 2) as f32) / sides as f32 * TAU;
+            m.positions.push(out(Vec3::new(a.sin() * b.cos(), a.cos(), a.sin() * b.sin())).to_array());
+        }
+    }
+    let at = |j: usize, i: usize| (1 + (j - 1) * sides + i % sides) as u32;
+    for i in 0..sides {
+        m.indices.extend_from_slice(&[0, at(1, i + 1), at(1, i)]);
+        for j in 1..rings {
+            // (Every other ring is turned by half a side.)
+            let (a, b, c, d) = (at(j, i), at(j, i + 1), at(j + 1, i), at(j + 1, i + 1));
+            if j % 2 == 1 {
+                m.indices.extend_from_slice(&[a, b, d, a, d, c]);
+            } else {
+                m.indices.extend_from_slice(&[a, b, c, b, d, c]);
+            }
+        }
+    }
+    let mut n = vec![Vec3::ZERO; m.positions.len()];
+    for t in m.indices.chunks_exact(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|k| Vec3::from(m.positions[k as usize]));
+        let f = (b - a).cross(c - a);
+        t.iter().for_each(|k| n[*k as usize] += f);
+    }
+    m.normals = n.iter().map(|v| v.normalize_or(Vec3::Y).to_array()).collect();
+    m
 }
 
 /// A stone from a unit mesh, dark and slick below the reach of the water.
@@ -261,6 +308,12 @@ mod tests {
         assert!(tris < 1_300_000, "{tris} triangles");
         let built = shore_props(&coast, Climate::Tropical, 3, &|_| false, &y);
         assert!(total(&built).grass < n.grass / 2, "grass keeps off built ground");
+        // The stones face out all the way around.
+        for salt in 1..4 {
+            let m = stone_mesh(9, 6, salt);
+            let inward = m.positions.iter().zip(&m.normals).filter(|(p, n)| Vec3::from(**p).dot(Vec3::from(**n)) <= 0.0).count();
+            assert_eq!(inward, 0, "stone {salt}");
+        }
         // A river has none of it.
         let river = World::new(WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::RiverValley, 8), ..WorldConfig::default() });
         assert!(shore_props(&Coast::of(&river), Climate::Temperate, 8, &|_| true, &|_| 0.0).is_empty());

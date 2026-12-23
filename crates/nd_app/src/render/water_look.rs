@@ -341,6 +341,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let edge = 1.0 - smoothstep(0.0, (0.22 + 0.18 * n) * mix(1.0, 0.3, smoothstep(1.0, 4.0, c.y)) + 0.9 * slap, thick);
         let lap = 0.5 + 0.5 * sin(thick * 16.0 - t * 1.7 + n * 4.0);
         foam = edge * (0.45 + 0.55 * lap) * smoothstep(0.25, 0.65, n + 0.3 * edge + 0.3 * slap);
+        // (A pond's or a river's edge hardly foams.)
+        foam *= mix(0.3, 1.0, max(smoothstep(0.0, 0.3, c.z), slap));
         rgb = mix(rgb, vec3(0.7, 0.75, 0.76), foam * 0.6);
         alpha = max(alpha, foam * 0.75);
         // The breakers: a smooth dark face the light comes green through, a
