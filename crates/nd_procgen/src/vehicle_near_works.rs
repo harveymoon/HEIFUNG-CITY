@@ -11,19 +11,6 @@ use super::*;
 use glam::Quat;
 use std::f32::consts::FRAC_PI_2;
 
-const ID: Quat = Quat::IDENTITY;
-
-fn paint(c: [f32; 3]) -> [f32; 4] {
-    part(c, kind::PAINT, 1.0)
-}
-
-fn plastic(ao: f32) -> [f32; 4] {
-    part(TRIM, kind::TRIM, ao)
-}
-
-fn steel(ao: f32) -> [f32; 4] {
-    part([0.33, 0.335, 0.345], kind::ALLOY, ao)
-}
 
 fn flat(v: f32) -> Curve {
     Curve::new(&[(0.0, v), (9.0, v)])
@@ -267,11 +254,16 @@ pub(super) fn tow_deck(b: &mut B, rx: f32, cr: f32, hw: f32, deck: f32, col: [f3
     let plate = part([0.24, 0.245, 0.25], kind::ALLOY, 1.0);
     puff(&mut b.body, Vec3::new(mid, deck, 0.0), ID, Vec3::new(half, 0.045, hw - 0.06), 0.012, 1, plate);
     if close {
-        // Tread bars across it.
+        // Tread bars across it: ridges of two slopes.
         for (i, x) in lines(x0 + 0.08, x1 - lockers - 0.05, 0.085).into_iter().enumerate() {
             for (j, z) in lines(-(hw - 0.22), hw - 0.22, 0.17).into_iter().enumerate() {
-                let turn = if (i + j) % 2 == 0 { 0.7 } else { -0.7 };
-                puff(&mut b.body, Vec3::new(x, deck + 0.046, z), Quat::from_rotation_y(turn), Vec3::new(0.026, 0.004, 0.006), 0.003, 1, plate);
+                let turn = if (i + j) % 2 == 0 { 0.7f32 } else { -0.7 };
+                let (along, across) = (Vec3::new(turn.cos(), 0.0, turn.sin()) * 0.028, Vec3::new(-turn.sin(), 0.0, turn.cos()) * 0.009);
+                let (c, top) = (Vec3::new(x, deck + 0.0455, z), Vec3::Y * 0.006);
+                for s in [-1.0f32, 1.0] {
+                    let n = (across * s + Vec3::Y * 0.012).normalize();
+                    strip4(&mut b.body, [(c - along + across * s, n), (c + along + across * s, n), (c + along * 0.7 + top, n), (c - along * 0.7 + top, n)], plate);
+                }
             }
         }
     }
@@ -313,7 +305,7 @@ pub(super) fn tow_deck(b: &mut B, rx: f32, cr: f32, hw: f32, deck: f32, col: [f3
     puff(&mut b.body, Vec3::new(rx + 0.22, 0.42, 0.0), ID, Vec3::new(0.34, 0.065, 0.085), 0.015, 1, plastic(0.8));
     puff(&mut b.body, Vec3::new(rx - 0.05, 0.42, 0.0), ID, Vec3::new(0.060, 0.060, hw * 0.72), 0.018, 1, yellow);
     for s in [-1.0f32, 1.0] {
-        puff(&mut b.body, Vec3::new(rx - 0.13, 0.46, s * hw * 0.62), Quat::from_rotation_z(0.25 * FRAC_PI_2), Vec3::new(0.13, 0.035, 0.040), 0.012, 1, yellow);
+        puff(&mut b.body, Vec3::new(rx - 0.07, 0.46, s * hw * 0.62), Quat::from_rotation_z(0.25 * FRAC_PI_2), Vec3::new(0.11, 0.035, 0.040), 0.012, 1, yellow);
     }
     // Outriggers at the back corners of the big one.
     if heavy {
@@ -388,13 +380,18 @@ pub(super) fn drinks_bays(b: &mut B, x: (f32, f32), y: (f32, f32), hw: f32, col:
 
 /// A steel keg standing at `at`.
 fn keg(m: &mut MeshData, at: Vec3, close: bool) {
+    let c = part([0.52, 0.525, 0.535], kind::ALLOY, 0.7);
+    if !close {
+        turned(m, at, Vec3::Y, &[(0.0, 0.170, true), (0.18, 0.197, false), (0.42, 0.197, false), (0.60, 0.160, true), (0.56, 0.0, false)], 7, c);
+        return;
+    }
     turned(
         m,
         at,
         Vec3::Y,
         &[(0.0, 0.170, true), (0.06, 0.172, false), (0.07, 0.182, false), (0.16, 0.190, false), (0.18, 0.197, false), (0.20, 0.190, false), (0.40, 0.190, false), (0.42, 0.197, false), (0.44, 0.190, false), (0.52, 0.178, false), (0.53, 0.168, false), (0.60, 0.166, true), (0.60, 0.150, true), (0.55, 0.148, true), (0.56, 0.0, false)],
-        if close { 20 } else { 7 },
-        part([0.52, 0.525, 0.535], kind::ALLOY, 0.7),
+        20,
+        c,
     );
 }
 
@@ -413,7 +410,7 @@ fn crate_of(m: &mut MeshData, at: Vec3, s: f32, c: [f32; 3], close: bool) {
     for i in 0..5 {
         for z in [0.09f32, -0.03] {
             let b = at + Vec3::new((i as f32 - 2.0) * 0.072, 0.0, s * z);
-            turned(m, b, Vec3::Y, &[(0.0, 0.029, false), (0.05, 0.028, false), (0.085, 0.012, false), (0.125, 0.011, true), (0.125, 0.013, true), (0.137, 0.013, true), (0.137, 0.0, false)], 7, part([0.055, 0.035, 0.012], kind::GLOSS_BLACK, 0.7));
+            turned(m, b, Vec3::Y, &[(0.055, 0.028, false), (0.090, 0.012, false), (0.134, 0.012, true), (0.134, 0.0, false)], 6, part([0.055, 0.035, 0.012], kind::GLOSS_BLACK, 0.7));
         }
     }
 }

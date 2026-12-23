@@ -70,6 +70,27 @@ impl Curve {
         Curve(out)
     }
 
+    /// Straight from key to key (in rising order), each corner turned
+    /// within `r` of it.
+    pub fn folded(keys: &[(f32, f32)], r: f32) -> Curve {
+        let on = |j: usize, x: f32| (x, lerp(keys[j].1, keys[j + 1].1, (x - keys[j].0) / (keys[j + 1].0 - keys[j].0)));
+        let n = keys.len();
+        let mut out = Vec::with_capacity(n * 4);
+        for (i, &(x, v)) in keys.iter().enumerate() {
+            if i == 0 || i + 1 == n {
+                out.push((x, v));
+            } else {
+                out.extend([on(i - 1, x - r * 2.0), on(i - 1, x - r), on(i, x + r), on(i, x + r * 2.0)]);
+            }
+        }
+        Curve::new(&out)
+    }
+
+    /// Where its keys are.
+    pub fn keys(&self) -> impl Iterator<Item = f32> + '_ {
+        self.0.iter().map(|k| k.0)
+    }
+
     pub fn at(&self, x: f32) -> f32 {
         let k = &self.0;
         if x <= k[0].0 {
@@ -158,6 +179,36 @@ pub(super) fn part_of(a: f32) -> Option<(u8, f32)> {
         let k = v.floor();
         (k as u8, ((v - k) / 0.98).clamp(0.0, 1.0))
     })
+}
+
+/// A painted part in the open.
+pub(super) fn paint(c: [f32; 3]) -> [f32; 4] {
+    part(c, kind::PAINT, 1.0)
+}
+
+/// Dark plastic, `ao` open to the sky.
+pub(super) fn plastic(ao: f32) -> [f32; 4] {
+    part(TRIM, kind::TRIM, ao)
+}
+
+/// Galvanized steel.
+pub(super) fn steel(ao: f32) -> [f32; 4] {
+    part([0.35, 0.355, 0.365], kind::ALLOY, ao)
+}
+
+/// Not turned.
+pub(super) const ID: glam::Quat = glam::Quat::IDENTITY;
+
+pub(super) fn mix_hash(a: u64, b: u64) -> u64 {
+    let mut h = a.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ b.wrapping_add(0x51).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
+    h ^= h >> 31;
+    h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h ^ (h >> 29)
+}
+
+/// 0 to 1 from two numbers.
+pub(super) fn dice(a: u64, b: u64) -> f32 {
+    (mix_hash(a, b) >> 40) as f32 / (1u64 << 24) as f32
 }
 
 /// `c` with its light scaled by `k`.
@@ -864,11 +915,54 @@ pub(super) fn weld(m: &mut MeshData) {
 // ── solid shapes ────────────────────────────────────────────────────────────
 
 /// A cushion: a box `half` big each way about `at`, turned by `rot`, its
-/// edges rounded to `r`, `n` cells along each edge.
+/// edges rounded to `r`, `n` cells along each edge (one: a bevel that is
+/// shaded round, what small parts need).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn puff(m: &mut MeshData, at: Vec3, rot: glam::Quat, half: Vec3, r: f32, n: usize, c: [f32; 4]) {
     let r = r.min(half.min_element());
     let core = half - Vec3::splat(r);
+    if n <= 1 {
+        // Every corner three times, once with the normal of each of its
+        // faces: the faces, the bevels between them, the corners.
+        let base = m.positions.len() as u32;
+        let sign = |i: usize, k: usize| if i >> k & 1 == 1 { 1.0f32 } else { -1.0 };
+        for i in 0..8 {
+            let s = Vec3::new(sign(i, 0), sign(i, 1), sign(i, 2));
+            for w in 0..3 {
+                let n = Vec3::AXES[w] * s[w];
+                push(m, at + rot * (s * core + n * r), rot * n, c);
+            }
+        }
+        let v = |i: usize, w: usize| base + (i * 3 + w) as u32;
+        // (Turned over where the corner's signs mirror it.)
+        let mut tri = |t: [u32; 3], out: Vec3| {
+            let [a, b, c] = t.map(|i| Vec3::from(m.positions[i as usize]));
+            let n = (b - a).cross(c - a);
+            if n.length() > 1e-9 {
+                m.indices.extend(if n.dot(rot * out) > 0.0 { t } else { [t[0], t[2], t[1]] });
+            }
+        };
+        for w in 0..3 {
+            let (a, b) = (1 << ((w + 1) % 3), 1 << ((w + 2) % 3));
+            for s in [0, 1usize << w] {
+                let out = Vec3::AXES[w] * if s > 0 { 1.0 } else { -1.0 };
+                tri([v(s, w), v(s | a, w), v(s | a | b, w)], out);
+                tri([v(s, w), v(s | a | b, w), v(s | b, w)], out);
+            }
+            // The four edges along this axis.
+            let (p, q) = ((w + 1) % 3, (w + 2) % 3);
+            for e in [0, a, b, a | b] {
+                let out = Vec3::AXES[p] * sign(e, p) + Vec3::AXES[q] * sign(e, q);
+                let far = e | 1 << w;
+                tri([v(e, p), v(e, q), v(far, q)], out);
+                tri([v(e, p), v(far, q), v(far, p)], out);
+            }
+        }
+        for i in 0..8 {
+            tri([v(i, 0), v(i, 1), v(i, 2)], Vec3::new(sign(i, 0), sign(i, 1), sign(i, 2)));
+        }
+        return;
+    }
     // Lines across a face: its flat middle, and `n` steps round each edge.
     let mut ks: Vec<(f32, f32)> = Vec::new();
     for i in 0..=n {

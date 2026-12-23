@@ -528,7 +528,7 @@ fn inside(b: &mut B, s: &Section, bx: &Box5) {
     let mut places: Vec<(bool, Vec3)> = Vec::new();
     for i in 0..=rows {
         let x = last + i as f32 * 0.79;
-        for (side, out) in [(1.0f32, 0.98f32), (-1.0, 0.98), (1.0, 0.53), (-1.0, 0.53)] {
+        for (side, out) in [(1.0f32, 0.90f32), (-1.0, 0.90), (1.0, 0.46), (-1.0, 0.46)] {
             if side > 0.0 && s.doors.iter().any(|d| (x + 0.12 - d).abs() < DOOR + 0.30) {
                 continue;
             }
@@ -544,7 +544,7 @@ fn inside(b: &mut B, s: &Section, bx: &Box5) {
     // Their pedestals, one to a pair.
     for &(outer, hip) in &places {
         if outer {
-            puff(&mut b.body, Vec3::new(hip.x + 0.10, (FLOOR + hip.y - 0.20) * 0.5, hip.z.signum() * 0.76), id, Vec3::new(0.10, (hip.y - 0.20 - FLOOR) * 0.5, 0.30), 0.02, 1, shell);
+            puff(&mut b.body, Vec3::new(hip.x + 0.10, (FLOOR + hip.y - 0.20) * 0.5, hip.z.signum() * 0.68), id, Vec3::new(0.10, (hip.y - 0.20 - FLOOR) * 0.5, 0.30), 0.02, 1, shell);
         }
     }
     // Those by the windows fill first, spread along the bus.

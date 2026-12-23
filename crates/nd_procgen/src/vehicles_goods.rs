@@ -103,48 +103,47 @@ pub(super) fn flask_carrier(b: &mut B, col: [f32; 3]) {
     let cr = site_cab(b, fx, hw, cab);
     // The low deck: drops between the cab's axle and the bogies at the back.
     let deck = 0.8;
-    b.bx(((rx + cr) * 0.5 - 0.2, deck, 0.0), (cr - rx - 0.6, 0.25, hw * 2.0), [0.18, 0.18, 0.2]);
-    b.bx((cr - 0.4, 1.1, 0.0), (0.5, 0.7, hw * 1.6), [0.18, 0.18, 0.2]);
     b.axle(fx - 0.95, hw + 0.02, 0.5, 0.3);
     for k in 0..3 {
         b.axle(rx + 0.8 + k as f32 * 0.9, hw + 0.02, 0.42, 0.32);
     }
-    // The cradle and the cask: grey steel with cooling fins, yellow bands.
     let (c0, c1) = (rx + 0.6, cr - 1.0);
-    let mid = (c0 + c1) * 0.5;
-    for x in [c0 + 0.5, c1 - 0.5] {
-        b.bx((x, deck + 0.45, 0.0), (0.35, 0.7, hw * 1.7), [0.25, 0.25, 0.28]);
-    }
     let r = 0.95;
-    let (a, z) = (Vec3::new(c1, deck + 0.25 + r, 0.0), Vec3::new(c0, deck + 0.25 + r, 0.0));
-    b.body.tube_capped(a, z, r, 12, true, true, c4([0.55, 0.57, 0.6]));
-    let yellow = [1.0, 0.78, 0.05];
-    for t in [0.12f32, 0.5, 0.88] {
-        let p = a.lerp(z, t);
-        b.body.tube_capped(p - Vec3::X * 0.12, p + Vec3::X * 0.12, r + 0.04, 12, false, false, c4(yellow));
-    }
-    if b.detail {
-        for t in [0.3f32, 0.7] {
-            let p = a.lerp(z, t);
-            b.body.tube_capped(p - Vec3::X * 0.03, p + Vec3::X * 0.03, r + 0.08, 12, false, false, c4([0.42, 0.44, 0.47]));
-        }
-        // Straps over the cask.
-        for x in [mid - 0.9, mid + 0.9] {
-            b.bx((x, deck + 0.25 + r, 0.0), (0.06, r * 2.0 + 0.1, hw * 1.95), [0.9, 0.5, 0.1]);
-        }
-    }
-    // A black-and-yellow placard on each side of the cask, lit faintly.
-    b.lit_sides(mid, deck + 0.25 + r, r + 0.1, 0.7, 0.7, [1.4, 1.1, 0.1]);
-    // Amber beacons on the cab and the back of the deck, marker lamps.
-    b.lights.boxed(Vec3::new(fx - 1.0, 2.58, 0.0), Vec3::new(0.18, 0.14, 1.4), 0.0, c4(AMBER));
-    b.lights.boxed(Vec3::new(rx + 0.2, 1.3, 0.0), Vec3::new(0.12, 0.12, 2.2), 0.0, c4(AMBER));
-    b.lamps(rx, 1.0, hw - 0.15, 0.25, 0.14, -1.0, TAIL);
-    if b.near.is_none() {
-        b.wear_marks(rx + 0.3, cr - 0.3, deck, deck + 1.0, hw, cab);
-    }
     if b.near.is_some() {
         super::heavy::chassis(b, fx - 0.95, &[rx + 0.8, rx + 1.7, rx + 2.6], 0.42, hw, Some((rx, 0.6)));
+        super::loads::low_deck(b, rx, cr, deck, hw);
+        super::loads::cask(b, c0, c1, deck, r, hw);
+    } else {
+        b.bx(((rx + cr) * 0.5 - 0.2, deck, 0.0), (cr - rx - 0.6, 0.25, hw * 2.0), [0.18, 0.18, 0.2]);
+        b.bx((cr - 0.4, 1.1, 0.0), (0.5, 0.5, hw * 1.6), [0.18, 0.18, 0.2]);
+        // The cradle and the cask: gray steel between two white shock
+        // absorbers, yellow bands.
+        for x in [c0 + 0.72, c1 - 0.72] {
+            b.bx((x, deck + 0.40, 0.0), (0.35, 0.6, hw * 1.7), [0.25, 0.25, 0.28]);
+        }
+        let mid = (c0 + c1) * 0.5;
+        let at = |x: f32| Vec3::new(x, deck + 0.25 + r, 0.0);
+        b.body.tube_capped(at(c1), at(c0), r - 0.10, 12, false, false, c4([0.55, 0.57, 0.6]));
+        for (a, z) in [(c1, c1 - 0.62), (c0 + 0.62, c0)] {
+            b.body.tube_capped(at(a), at(z), r, 12, true, true, c4([0.84, 0.84, 0.82]));
+        }
+        let yellow = [1.0, 0.78, 0.05];
+        for (x, r) in [(c0 + 0.30, r + 0.01), (mid, r - 0.08), (c1 - 0.30, r + 0.01)] {
+            b.body.tube_capped(at(x - 0.11), at(x + 0.11), r, 12, false, false, c4(yellow));
+        }
+        if b.detail {
+            b.sides(mid, deck + 0.25 + r, r - 0.08, 0.42, 0.42, yellow);
+        }
+        b.wear_marks(rx + 0.3, cr - 0.3, deck, deck + 1.0, hw, cab);
     }
+    // Amber light bar on the cab, beacons at the back corners of the deck.
+    if let Some((x, y, _)) = b.roof {
+        super::marks::light_bar(b, x + 0.2, y, 1.4, AMBER, AMBER, true);
+    }
+    for s in [-1.0f32, 1.0] {
+        super::marks::beacon(b, Vec3::new(rx + 0.22, deck + 0.13, s * (hw - 0.16)));
+    }
+    b.lamps(rx, 0.62, hw - 0.30, 0.42, 0.13, -1.0, TAIL);
 }
 
 /// A convoy escort's marks on its car: a dark blue body, a white band, a

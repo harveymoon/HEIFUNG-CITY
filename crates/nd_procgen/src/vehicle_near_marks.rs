@@ -6,13 +6,7 @@ use super::near::*;
 use super::skin::*;
 use super::*;
 use crate::logo::{sign_line, Ink, Paint};
-use glam::Quat;
 
-const ID: Quat = Quat::IDENTITY;
-
-fn plastic(ao: f32) -> [f32; 4] {
-    part(TRIM, kind::TRIM, ao)
-}
 
 /// The word a trade's vehicles carry.
 pub(super) fn trade(l: Livery) -> &'static str {
@@ -166,7 +160,7 @@ pub(super) fn side_sign(b: &mut B, x: f32, y: f32, hw: f32, w: f32, h: f32, acce
         puff(&mut b.body, at(0.012), ID, Vec3::new(w * 0.5, h * 0.5, 0.022), 0.012, 1, part(accent, kind::GLOSS_BLACK, 1.0));
         let q = |u: f32, v: f32| (at(0.0355) + Vec3::new(u * (w * 0.5 - 0.05), v * (h * 0.5 - 0.05), 0.0), Vec3::Z * s);
         strip4(&mut b.lights, [q(-1.0, -1.0), q(1.0, -1.0), q(1.0, 1.0), q(-1.0, 1.0)], c4(mul(sign, 0.8)));
-        sign_line(&mut b.lights, at(0.0365), Vec3::X * s, Vec3::Z * s, w - 0.22, h - 0.20, None, text, &ink([0.012, 0.012, 0.014]), Ink::Brand);
+        sign_line(&mut b.lights, at(0.0365), Vec3::X * s, Vec3::Z * s, w - 0.22, h - (h * 0.30).min(0.20), None, text, &ink([0.012, 0.012, 0.014]), Ink::Brand);
     }
 }
 

@@ -74,7 +74,9 @@ impl Shell {
         let back = (self.back(p.y, z) - p.x) / run(slope(&self.tail, p.y));
         let side = (z - self.wide.at(p.y)) / run(slope(&self.wide, p.y));
         let top = (p.y - self.top(p.x, z)) / run(slope(&self.roof, p.x));
-        rmax(rmax(rmax(side, front, self.rf), back, self.rb), top, self.re).max(self.y0 - p.y)
+        // (Its underside a hair lower, so the lower edge of a face keeps
+        // the face's own normal.)
+        rmax(rmax(rmax(side, front, self.rf), back, self.rb), top, self.re).max(self.y0 - 0.002 - p.y)
     }
 }
 
@@ -125,10 +127,17 @@ impl Lines {
         };
         let (fs, mut bs) = (up(true, cf), up(false, cb));
         bs.reverse();
+        // Even steps, and wherever the roof is folded.
         let ng = ((cf.x - cb.x) / if close { 0.30 } else { 1.2 }).ceil().max(3.0) as usize;
-        let mut gut: Vec<Vec3> = (0..=ng)
-            .map(|i| {
-                let x = lerp(cf.x, cb.x, i as f32 / ng as f32);
+        let folds: Vec<f32> = s.roof.keys().filter(|x| *x < cf.x - 0.04 && *x > cb.x + 0.04).collect();
+        let mut xs: Vec<f32> = (0..=ng).map(|i| lerp(cf.x, cb.x, i as f32 / ng as f32)).collect();
+        xs.retain(|x| (*x == cf.x) || (*x == cb.x) || folds.iter().all(|f| (x - f).abs() > 0.05));
+        xs.extend(folds);
+        xs.sort_by(|a, b| b.total_cmp(a));
+        let ng = xs.len() - 1;
+        let mut gut: Vec<Vec3> = xs
+            .into_iter()
+            .map(|x| {
                 let mut y = s.roof.at(x) - r;
                 for _ in 0..6 {
                     y = s.top(x, z_at(y)) - r;
@@ -163,6 +172,10 @@ impl Lines {
     pub fn side_top(&self, x: f32) -> f32 {
         Lines::along(&self.gut, x, |p| p.x).y
     }
+    /// How far the roof reaches out at `x`.
+    pub fn top_side(&self, x: f32) -> f32 {
+        Lines::along(&self.gut, x, |p| p.x).z
+    }
     pub fn front_side(&self, y: f32) -> f32 {
         Lines::along(&self.fs, y, |p| p.y).z
     }
@@ -180,21 +193,28 @@ impl Lines {
     /// The outline of the side in `(x, y)`, its lower edge cut by wheel
     /// arches `(x, height of the middle, radius)`.
     pub fn side(&self, y0: f32, arches: &[(f32, f32, f32)], fine: bool) -> Vec<Pt> {
+        let mut a = arches.to_vec();
+        a.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let n = if fine { 22 } else { 8 };
+        let cuts: Vec<Vec<Vec2>> = a
+            .into_iter()
+            .map(|(ax, cy, ra)| {
+                let t0 = ((y0 - cy) / ra).clamp(-0.99, 0.99).asin();
+                (0..=n).map(|i| lerp(std::f32::consts::PI - t0, t0, i as f32 / n as f32)).map(|t| Vec2::new(ax + ra * t.cos(), cy + ra * t.sin())).collect()
+            })
+            .collect();
+        self.side_cut(y0, &cuts)
+    }
+
+    /// The same with its lower edge cut along `cuts`, from the rearmost
+    /// one, each from its back end to its front one.
+    pub fn side_cut(&self, y0: f32, cuts: &[Vec<Vec2>]) -> Vec<Pt> {
         let mut p: Vec<Pt> = vec![open(self.side_front(y0), y0)];
         p.extend(self.fs.iter().filter(|v| v.y > y0 + 1e-3).map(|v| open(v.x, v.y)));
         p.extend(self.gut[1..].iter().map(|v| open(v.x, v.y)));
         p.extend(self.bs[1..].iter().filter(|v| v.y > y0 + 1e-3).map(|v| open(v.x, v.y)));
         p.push(pt(self.side_back(y0), y0));
-        let mut a = arches.to_vec();
-        a.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (ax, cy, ra) in a {
-            let t0 = ((y0 - cy) / ra).clamp(-0.99, 0.99).asin();
-            let n = if fine { 22 } else { 8 };
-            for i in 0..=n {
-                let t = lerp(std::f32::consts::PI - t0, t0, i as f32 / n as f32);
-                p.push(pt(ax + ra * t.cos(), cy + ra * t.sin()));
-            }
-        }
+        p.extend(cuts.iter().flatten().map(|q| pt(q.x, q.y)));
         p
     }
 
@@ -209,6 +229,22 @@ impl Lines {
         let mut p = vec![pt(0.0, y0), open(z0, y0)];
         p.extend(e.iter().filter(|v| v.y > y0 + 1e-3).map(|v| open(v.z, v.y)));
         p.extend(over[..over.len() - 1].iter().rev().map(|v| open(v.z, v.y)));
+        p
+    }
+
+    /// A stretch of the roof between `x0` and `x1` with an opening over the
+    /// middle line cut in (`notch`: from its back end on that line round to
+    /// its front end); the cuts across it are hemmed.
+    pub fn roof_part(&self, x0: f32, x1: f32, notch: &[Pt]) -> Vec<Pt> {
+        let g = &self.gut;
+        let mut p: Vec<Pt> = if x1 >= g[0].x - 1e-3 { self.fr.iter().map(|v| open(v.x, v.z)).collect() } else { vec![pt(x1, 0.0), open(x1, self.top_side(x1))] };
+        p.extend(g.iter().filter(|v| v.x < x1 - 2e-3 && v.x > x0 + 2e-3).map(|v| open(v.x, v.z)));
+        if x0 <= g[g.len() - 1].x + 1e-3 {
+            p.extend(self.br.iter().rev().map(|v| open(v.x, v.z)));
+        } else {
+            p.extend([pt(x0, self.top_side(x0)), open(x0, 0.0)]);
+        }
+        p.extend(notch);
         p
     }
 
@@ -268,7 +304,7 @@ pub(super) struct Box5<'a> {
 }
 
 /// How far the lining stands in from the skin.
-const LINING: f32 = 0.045;
+pub(super) const LINING: f32 = 0.045;
 
 impl<'a> Box5<'a> {
     pub fn new(s: &'a Shell, l: &'a Lines, skin: &'a Skin<'a>, close: bool) -> Box5<'a> {
@@ -280,13 +316,15 @@ impl<'a> Box5<'a> {
         let cf = l.gut[0];
         let cb = l.gut[l.gut.len() - 1];
         let (x0, x1) = (l.bs.iter().map(|p| p.x).fold(cb.x, f32::min), l.fs.iter().map(|p| p.x).fold(cf.x, f32::max));
-        // Rows of the ends as far apart along the slope as elsewhere.
+        // Rows of the ends as far apart along the slope as elsewhere,
+        // closer where the face bends.
         let rows = |c: &Curve| -> Vec<f32> {
             let (mut y, mut left) = (s.y0, step);
             let mut v = vec![s.y0];
+            let bend = step / if close { 0.10 } else { 0.35 };
             while y < cf.y.max(cb.y) {
                 y += 0.01;
-                left -= 0.01 * run(slope(c, y));
+                left -= 0.01 * run(slope(c, y)) + (slope(c, y).atan() - slope(c, y - 0.01).atan()).abs() * bend;
                 if left <= 0.0 {
                     v.push(y);
                     left = step;
@@ -308,7 +346,7 @@ impl<'a> Box5<'a> {
             side: Sheet::side(skin, hw + 0.4, lines(x0, x1, step), flat_rows(lines(s.y0, cf.y.max(cb.y), step))),
             front: Sheet::new(skin, move |q| (Vec3::new(fx, q.y, q.x), -Vec3::X), zs.clone(), flat_rows(rows(&s.nose))),
             back: Sheet::new(skin, move |q| (Vec3::new(-rx, q.y, q.x), Vec3::X), zs.clone(), flat_rows(rows(&s.tail))),
-            top: Sheet::top(skin, ry + 0.6, lines(cb.x, cf.x, step), flat_rows(zs)),
+            top: Sheet::top(skin, ry + 0.6, lines(cb.x, cf.x, step).into_iter().chain(s.roof.keys().filter(|x| *x < cf.x && *x > cb.x)).collect(), flat_rows(zs)),
         }
     }
 
@@ -341,8 +379,10 @@ impl<'a> Box5<'a> {
     }
 
     /// A face: its outline in color `c` with `panels` (doors, hatches) cut
-    /// out of it and drawn in their own colors, and windows in either.
-    fn face(&self, sheet: &Sheet, o: &mut Out, outline: &[Pt], panels: &[(Vec<Pt>, [f32; 4])], windows: &[Window], c: [f32; 4]) {
+    /// out of it and drawn in their own colors, windows in either, and
+    /// `holes` left open.
+    #[allow(clippy::too_many_arguments)]
+    pub fn face(&self, sheet: &Sheet, o: &mut Out, outline: &[Pt], panels: &[(Vec<Pt>, [f32; 4])], windows: &[Window], holes: &[Vec<Pt>], c: [f32; 4]) {
         if !self.close {
             sheet.panel(&mut o.body, &dense(outline, self.seg), c, 0.0, None, false);
             for (p, pc) in panels {
@@ -358,7 +398,8 @@ impl<'a> Box5<'a> {
             return;
         }
         let centre = |r: &[Pt]| r.iter().map(|p| p.q).sum::<Vec2>() / r.len() as f32;
-        let mut holes: Vec<Vec<Pt>> = panels.iter().map(|p| p.0.clone()).collect();
+        let mut holes = holes.to_vec();
+        holes.extend(panels.iter().map(|p| p.0.clone()));
         for (p, pc) in panels {
             let own: Vec<Vec<Pt>> = windows.iter().filter(|w| inside(p, centre(&w.ring))).map(|w| w.ring.clone()).collect();
             for q in carve(p, &own) {
@@ -489,9 +530,9 @@ impl Lamp {
         let ((z0, z1), (y0, y1)) = (self.z, self.y);
         let (zm, ym) = ((z0 + z1) * 0.5, (y0 + y1) * 0.5);
         if !bx.close {
-            sheet.panel(&mut o.body, &ring, part([0.22, 0.23, 0.25], kind::CHROME, 0.7), 0.004, None, false);
+            sheet.panel(&mut o.body, &dense(&self.ring(), 0.12), part([0.22, 0.23, 0.25], kind::CHROME, 0.7), 0.004, None, false);
             let lit: Vec<Pt> = inset(&flat, (y1 - y0) * 0.2).iter().map(|q| open(q.x, q.y)).collect();
-            sheet.panel(&mut o.lights, &dense(&lit, 0.4), c4(HEAD), 0.008, None, false);
+            sheet.panel(&mut o.lights, &dense(&lit, 0.12), c4(HEAD), 0.010, None, false);
             return;
         }
         let deep = 0.075;
@@ -603,6 +644,8 @@ struct Plan {
     bay: bool,
     /// The headlamps.
     lamps: ((f32, f32), (f32, f32)),
+    /// An opening in the curb side.
+    hatch: Vec<Vec<Pt>>,
 }
 
 impl Plan {
@@ -643,6 +686,7 @@ impl Plan {
             crew: s.crew,
             bay: van && s.bay,
             lamps: s.lamps(),
+            hatch: s.hatch.iter().map(|&(x, y)| rect(x, y, 0.02)).collect(),
         }
     }
 }
@@ -776,7 +820,18 @@ pub(super) fn draw(b: &mut B, d: NearDetail, shape: &CabShape, color: [f32; 3]) 
     if p.bay {
         van_sides(&bx, &mut o, p, &w);
     }
-    bx.face(&bx.side, &mut o, &l.side(s.y0, &p.arches, close), &panels, &windows, w.paint);
+    // The curb side is a drawing of its own where a hatch is open in it.
+    let outline = l.side(s.y0, &p.arches, close);
+    if p.hatch.is_empty() {
+        bx.face(&bx.side, &mut o, &outline, &panels, &windows, &[], w.paint);
+    } else {
+        let mut road = Out::default();
+        bx.face(&bx.side, &mut road, &outline, &panels, &windows, &[], w.paint);
+        road.to(b, false);
+        let mut curb = Out::default();
+        bx.face(&bx.side, &mut curb, &outline, &panels, &windows, &p.hatch, w.paint);
+        curb.to(b, true);
+    }
     // Lips over the wheels, dark plastic on all but the dear ones.
     for &(ax, cy, ra) in &p.arches {
         let t0 = ((s.y0 - cy) / ra).clamp(-0.99, 0.99).asin();
@@ -807,15 +862,7 @@ pub(super) fn draw(b: &mut B, d: NearDetail, shape: &CabShape, color: [f32; 3]) 
     let dark_posts = p.kind != Cab::Van && w.look % 3 == 0 && !w.cheap;
     bx.bends(&mut o.body, if dark_posts && p.kind == Cab::Heavy { w.gloss } else { w.paint }, w.paint, w.paint, false);
     fittings(&bx, &mut o, &mut one, p, &w);
-    // ── the floor under it ──
-    let under = part(UNDER, kind::ROUGH, 0.25);
-    let (x0, x1) = (l.side_back(s.y0), l.side_front(s.y0) + l.r * 0.5);
-    for xs in lines(x0, x1, 0.8).windows(2) {
-        let near = |x: f32| p.arches.iter().any(|a| (x - a.0).abs() < a.2 + 0.05);
-        let z = if near(xs[0]) || near(xs[1]) || near((xs[0] + xs[1]) * 0.5) { s.hw - 0.45 } else { s.wide.at(s.y0) - 0.02 };
-        let q = |x: f32, z: f32| (Vec3::new(x, s.y0 + 0.02, z), -Vec3::Y);
-        strip4(&mut o.body, [q(xs[0], 0.0), q(xs[1], 0.0), q(xs[1], z), q(xs[0], z)], under);
-    }
+    under(&bx, &mut o.body, &p.arches.iter().map(|a| (a.0, a.2 + 0.05)).collect::<Vec<_>>());
     if close {
         cabin(b, &bx, &mut o, p, &windows);
     }
@@ -823,16 +870,35 @@ pub(super) fn draw(b: &mut B, d: NearDetail, shape: &CabShape, color: [f32; 3]) 
     one.once(b);
 }
 
+/// The floor under a body, narrow where its wheels stand (`x`, half as
+/// long as their opening).
+pub(super) fn under(bx: &Box5, m: &mut MeshData, wheels: &[(f32, f32)]) {
+    let (s, l) = (bx.s, bx.l);
+    let c = part(UNDER, kind::ROUGH, 0.25);
+    let (x0, x1) = (l.side_back(s.y0), l.side_front(s.y0) + l.r * 0.5);
+    for xs in lines(x0, x1, 0.8).windows(2) {
+        let near = |x: f32| wheels.iter().any(|a| (x - a.0).abs() < a.1);
+        let z = if near(xs[0]) || near(xs[1]) || near((xs[0] + xs[1]) * 0.5) { s.hw - 0.45 } else { s.wide.at(s.y0) - 0.02 };
+        let q = |x: f32, z: f32| (Vec3::new(x, s.y0 + 0.02, z), -Vec3::Y);
+        strip4(m, [q(xs[0], 0.0), q(xs[1], 0.0), q(xs[1], z), q(xs[0], z)], c);
+    }
+}
+
 /// The wheel well: a dark liner over the wheel and the wall behind it.
 pub(super) fn well(bx: &Box5, m: &mut MeshData, ax: f32, ra: f32, cy: f32) {
+    let n = if bx.close { 16 } else { 6 };
+    let t0 = ((bx.s.y0 - cy) / ra).clamp(-0.95, 0.95).asin();
+    let ring: Vec<Vec2> = (0..=n).map(|i| lerp(t0, std::f32::consts::PI - t0, i as f32 / n as f32)).map(|t| Vec2::new(ax + ra * t.cos(), cy + ra * t.sin())).collect();
+    liner(bx, m, &ring, Vec2::new(ax, cy));
+}
+
+/// The same behind an opening of any shape about `c`.
+pub(super) fn liner(bx: &Box5, m: &mut MeshData, ring: &[Vec2], c: Vec2) {
     let s = bx.s;
     let (dark, deep) = (part(UNDER, kind::ROUGH, 0.35), part(UNDER, kind::ROUGH, 0.12));
-    let n = if bx.close { 16 } else { 6 };
-    let t0 = ((s.y0 - cy) / ra).clamp(-0.95, 0.95).asin();
-    let ring: Vec<Vec2> = (0..=n).map(|i| lerp(t0, std::f32::consts::PI - t0, i as f32 / n as f32)).map(|t| Vec2::new(ax + ra * t.cos(), cy + ra * t.sin())).collect();
     let zi = s.hw - 0.46;
     for w in ring.windows(2) {
-        let nn = |v: Vec2| (Vec3::new(ax, cy, 0.0) - Vec3::new(v.x, v.y, 0.0)).normalize_or(-Vec3::Y);
+        let nn = |v: Vec2| (Vec3::new(c.x, c.y, 0.0) - Vec3::new(v.x, v.y, 0.0)).normalize_or(-Vec3::Y);
         let q = |v: Vec2, z: f32| (Vec3::new(v.x, v.y, z), nn(v));
         let (zo, zm) = (s.wide.at(w[0].y) - 0.012, s.hw - 0.18);
         strip4(m, [q(w[0], zo), q(w[1], zo), q(w[1], zm), q(w[0], zm)], dark);
@@ -854,15 +920,17 @@ fn front(bx: &Box5, o: &mut Out, one: &mut Out, p: &Plan, w: &Dress) {
     let no = (w.look % 3) as usize;
     let open_of = |ring: Vec<Pt>, fill: Fill, bars: [f32; 4], frame: Option<[f32; 4]>| Opening { ring, depth: 0.06, fill, bars, frame };
     let eyes = [Eyes::Slim, Eyes::Twin, Eyes::Round][no];
+    // A van's grille ends short of the lamps, however narrow the front.
+    let g = ((p.lamps.0 .0 - 0.03) / 0.43).min(1.0);
     let (grilles, pockets, lamps, black): (Vec<Opening>, Vec<Opening>, Vec<Lamp>, Option<(f32, f32)>) = match p.kind {
         Cab::Van => {
             let t = |k: f32| lerp(yb, ys, k);
             let y = (t(0.10), t(0.52));
             (
                 match no {
-                    0 => vec![open_of(half_rect(0.40, 0.43, y, 0.03), Fill::Bars(0.055), bright, Some(w.chrome))],
-                    1 => vec![open_of(half_rect(0.36, 0.42, (y.0, t(0.34)), 0.03), Fill::Mesh(0.030), w.black, None), open_of(half_rect(0.42, 0.42, (t(0.40), t(0.50)), 0.02), Fill::Dark, w.black, None)],
-                    _ => vec![open_of(half_rect(0.38, 0.40, y, 0.05), Fill::Upright(0.05), w.black, Some(w.gloss))],
+                    0 => vec![open_of(half_rect(0.40 * g, 0.43 * g, y, 0.03), Fill::Bars(0.055), bright, Some(w.chrome))],
+                    1 => vec![open_of(half_rect(0.36 * g, 0.42 * g, (y.0, t(0.34)), 0.03), Fill::Mesh(0.030), w.black, None), open_of(half_rect(0.42 * g, 0.42 * g, (t(0.40), t(0.50)), 0.02), Fill::Dark, w.black, None)],
+                    _ => vec![open_of(half_rect(0.38 * g, 0.40 * g, y, 0.05), Fill::Upright(0.05), w.black, Some(w.gloss))],
                 },
                 vec![],
                 vec![Lamp { z: p.lamps.0, y: p.lamps.1, slant: 0.03, eyes }],
@@ -873,9 +941,9 @@ fn front(bx: &Box5, o: &mut Out, one: &mut Out, p: &Plan, w: &Dress) {
             let t = |k: f32| lerp(yb, ys, k);
             (
                 match no {
-                    0 => vec![open_of(half_rect(0.36, 0.40, (t(0.10), t(0.52)), 0.03), Fill::Bars(0.050), bright, Some(bright))],
-                    1 => vec![open_of(half_rect(0.40, 0.40, (t(0.34), t(0.52)), 0.02), Fill::Mesh(0.028), w.black, None), open_of(half_rect(0.32, 0.36, (t(0.08), t(0.24)), 0.02), Fill::Bars(0.04), w.black, None)],
-                    _ => vec![open_of(half_rect(0.38, 0.34, (t(0.10), t(0.60)), 0.05), Fill::Upright(0.045), bright, Some(w.gloss))],
+                    0 => vec![open_of(half_rect(0.36 * g, 0.40 * g, (t(0.10), t(0.52)), 0.03), Fill::Bars(0.050), bright, Some(bright))],
+                    1 => vec![open_of(half_rect(0.40 * g, 0.40 * g, (t(0.34), t(0.52)), 0.02), Fill::Mesh(0.028), w.black, None), open_of(half_rect(0.32 * g, 0.36 * g, (t(0.08), t(0.24)), 0.02), Fill::Bars(0.04), w.black, None)],
+                    _ => vec![open_of(half_rect(0.38 * g, 0.34 * g, (t(0.10), t(0.60)), 0.05), Fill::Upright(0.045), bright, Some(w.gloss))],
                 },
                 vec![],
                 vec![Lamp { z: p.lamps.0, y: p.lamps.1, slant: 0.02, eyes }],
@@ -939,17 +1007,7 @@ fn front(bx: &Box5, o: &mut Out, one: &mut Out, p: &Plan, w: &Dress) {
         g.draw(bx, sheet, o);
     }
     // ── bumper ──
-    match p.kind {
-        Cab::Van => {
-            // Dark plastic, a hand's width under the lamps.
-            let z1 = l.front_side(yb);
-            let q = [pt(0.0, s.y0 + 0.004), pt(z1, s.y0 + 0.004), pt(z1, yb), Pt { hem: false, ..pt(0.0, yb) }];
-            let c = if w.dear { w.paint } else { w.black };
-            sheet.panel(&mut o.body, &dense(&q, bx.seg), c, 0.018, close.then_some(Hem::lip(0.006, 0.020, None)), false);
-            plate(sheet, &mut one.body, Vec2::new(0.0, lerp(s.y0, yb, 0.55)), Vec2::new(0.22, 0.0), false, w.look);
-        }
-        _ => bumper(bx, o, one, p, w, eyes),
-    }
+    bumper(bx, o, one, p, w, eyes);
     if close {
         let y = lerp(yb, ys, if p.kind == Cab::Heavy { 0.88 } else { 0.62 });
         badge(sheet, &mut one.body, Vec2::new(0.0, y), if p.kind == Cab::Heavy { 0.055 } else { 0.038 }, w.look);
@@ -973,33 +1031,34 @@ fn front(bx: &Box5, o: &mut Out, one: &mut Out, p: &Plan, w: &Dress) {
 pub(super) fn groove(sheet: &Sheet, m: &mut MeshData, path: &[Vec2]) {
     let mut q: Vec<Vec2> = Vec::new();
     for w in path.windows(2) {
-        let n = (w[0].distance(w[1]) / 0.09).ceil().max(1.0) as usize;
+        let n = (w[0].distance(w[1]) / 0.05).ceil().max(1.0) as usize;
         q.extend((0..n).map(|i| w[0].lerp(w[1], i as f32 / n as f32)));
     }
     q.extend(path.last());
-    rail(sheet, m, &q, 0.0075, -0.002, 0.0012, GAP);
+    rail(sheet, m, &q, 0.0075, -0.002, 0.0018, GAP);
 }
 
-/// A truck's bumper: a rounded bar of its own around the front, with the
+/// The bumper: a rounded bar of its own around the front, with a truck's
 /// headlamps, fog lamps, a step and the plate.
 fn bumper(bx: &Box5, o: &mut Out, one: &mut Out, p: &Plan, w: &Dress, eyes: Eyes) {
     let s = bx.s;
     let heavy = p.kind == Cab::Heavy;
-    let (y0, y1) = (s.y0 - if heavy { 0.17 } else { 0.10 }, p.bumper);
-    let fx = s.nose.at(p.bumper) + 0.045;
+    let van = p.kind == Cab::Van;
+    let (y0, y1) = (s.y0 - if heavy { 0.17 } else if van { 0.03 } else { 0.10 }, p.bumper);
+    let (fx, out) = if van { (s.nose.at(p.bumper) + 0.022, 0.010) } else { (s.nose.at(p.bumper) + 0.045, 0.018) };
     // Back to the front wheel's arch.
     let back = p.arches.iter().map(|a| a.0 + a.2 + 0.02).fold(fx - 0.6, f32::max).min(fx - 0.22);
     let k = Shell {
         nose: Curve::new(&[(y0, fx - 0.05), (lerp(y0, y1, 0.35), fx), (y1, fx - 0.004)]),
         tail: Curve::new(&[(y0, back), (y1, back)]),
-        wide: Curve::new(&[(y0, s.hw - 0.02), (lerp(y0, y1, 0.4), s.hw + 0.02), (y1, s.hw + 0.016)]),
+        wide: Curve::new(&[(y0, s.hw - 0.02), (lerp(y0, y1, 0.4), s.hw + out), (y1, s.hw + out - 0.003)]),
         roof: Curve::new(&[(back, y1), (fx, y1)]),
         hw: s.hw,
         y0,
         bow: s.bow + 0.02,
         bow_back: 0.0,
         crown: 0.0,
-        rf: 0.15,
+        rf: if van { s.rf } else { 0.15 },
         re: 0.030,
         rb: 0.02,
     };
@@ -1207,14 +1266,16 @@ fn fittings(bx: &Box5, o: &mut Out, one: &mut Out, p: &Plan, w: &Dress) {
         mirror(o, c, Vec3::new(0.055, 0.155, 0.105));
         hose(&mut o.body, &[(pf - Vec3::new(0.0, 0.06, 0.02), 0.035), (c - Vec3::new(0.0, 0.10, 0.03), 0.030)], 6, true, w.black);
     } else {
-        let (tall, low) = if heavy { (0.26, 0.115) } else { (0.19, 0.0) };
-        let c = pf + Vec3::new(0.17, 0.16, 0.18);
-        mirror(o, c, Vec3::new(0.050, tall, 0.115));
+        // (Small ones on a small cab.)
+        let k = if heavy { 1.0 } else { ((l.gut[0].y - s.y0) / 1.8).powi(2).clamp(0.5, 1.0) };
+        let (tall, low) = if heavy { (0.26, 0.115) } else { (0.19 * k, 0.0) };
+        let c = pf + Vec3::new(0.17, 0.16, 0.18) * lerp(0.5, 1.0, k);
+        mirror(o, c, Vec3::new(0.050 * k, tall, 0.115 * k.max(0.7)));
         if low > 0.0 {
             mirror(o, c - Vec3::Y * (tall + low + 0.025), Vec3::new(0.050, low, 0.115));
         }
         for y in [tall * 0.72, -tall * 0.72 - low] {
-            hose(&mut o.body, &[(pf + Vec3::new(0.0, y + 0.10, -0.01), 0.014), (pf + Vec3::new(0.10, y + 0.14, 0.12), 0.014), (c + Vec3::new(0.0, y, 0.0), 0.014)], if close { 6 } else { 4 }, true, w.black);
+            hose(&mut o.body, &[(pf + Vec3::new(0.0, y + 0.10 * k, -0.01), 0.014 * k), (pf + Vec3::new(0.10, 0.14, 0.12) * k + Vec3::Y * y, 0.014 * k), (c + Vec3::new(0.0, y, 0.0), 0.014 * k)], if close { 6 } else { 4 }, true, w.black);
         }
         // Where the driver looks down at the curb and the bumper.
         if heavy && close {
@@ -1291,7 +1352,7 @@ fn cabin(b: &mut B, bx: &Box5, o: &mut Out, p: &Plan, windows: &[Window]) {
     let screen = Window { ring: l.screen(p.screen, 0.030, 0.012, 0.07), dark: 0.0, print: 0.0 };
     // The front's inside, over and beside the windshield.
     let head = notched(&l.end((p.screen - 0.02).max(s.y0), true), &[&screen.ring]);
-    bx.front.panel(&mut o.body, &dense(&head.iter().map(|q| Pt { q: q.q, hem: false }).collect::<Vec<_>>(), 0.4), t.black, -LINING, None, true);
+    bx.front.panel(&mut o.body, &dense(&head.iter().map(|q| Pt { q: q.q, hem: false }).collect::<Vec<_>>(), 0.12), t.black, -LINING, None, true);
     bx.bends(&mut o.body, t.liner, t.liner, t.liner, true);
     // ── floor and back wall ──
     let zi = s.hw - LINING - 0.03;
@@ -1314,17 +1375,32 @@ fn cabin(b: &mut B, bx: &Box5, o: &mut Out, p: &Plan, windows: &[Window]) {
     // ── seats ──
     let heavy = p.kind == Cab::Heavy;
     let van = p.kind == Cab::Van;
-    let (up_h, recline, feet) = if heavy { (0.46, 0.20, 0.62) } else if van { (0.40, 0.28, 0.70) } else { (0.42, 0.24, 0.66) };
-    let zs = s.hw * 0.50;
-    let hx = (x_wall + 0.42).max(x1 - feet - 0.42);
+    // (Upright in a cab too short to lean back in.)
+    let (up_h, recline, feet) = if heavy {
+        (0.46, 0.20, 0.62)
+    } else if van {
+        (0.40, 0.28, 0.70)
+    } else if x1 - x_wall < 1.3 {
+        (0.38, 0.06, 0.60)
+    } else {
+        (0.40, 0.22, 0.66)
+    };
+    // Two abreast, or one in the middle of a narrow cab.
+    let one = s.hw < 0.8;
+    let zs = if one { 0.0 } else { s.hw * 0.50 };
+    let hx = (x_wall + 0.46).max(x1 - feet - 0.42).min((l.side_front(p.screen) - 0.55).max(x_wall + 0.34));
     let ceiling = l.side_top(hx).max(s.roof.at(hx) - s.crown) - 0.05;
-    let wheel = if heavy { SteeringWheel { center: Vec3::new(hx + 0.44, p.floor + up_h + 0.24, -zs), radius: 0.215, tilt: 0.95 } } else { SteeringWheel { center: Vec3::new(hx + 0.43, p.floor + up_h + 0.27, -zs), radius: 0.190, tilt: 0.62 } };
-    for z in [-zs, zs] {
+    // Closer to the wheel and the dashboard where the cab is short.
+    let ahead = ((l.side_front(p.screen) - 0.06 - hx) / 0.76).min(1.0);
+    let feet = feet * ahead.max(0.8);
+    let wheel = if heavy { SteeringWheel { center: Vec3::new(hx + 0.44, p.floor + up_h + 0.24, -zs), radius: 0.215, tilt: 0.95 } } else { SteeringWheel { center: Vec3::new(hx + 0.43 * ahead, p.floor + up_h + 0.27, -zs), radius: 0.190, tilt: 0.62 } };
+    let places = [-zs, zs];
+    for &z in &places[..if one { 1 } else { 2 }] {
         let hip = Vec3::new(hx, p.floor + up_h, z);
         seat(&mut b.body, hip, 0.50, recline, &t, true);
         // On a pedestal.
         puff(&mut b.body, Vec3::new(hx + 0.10, p.floor + (up_h - 0.30) * 0.5, z), glam::Quat::IDENTITY, Vec3::new(0.18, ((up_h - 0.28) * 0.5).max(0.03), 0.17), 0.02, 1, t.black);
-        b.seats.push(Seat { hip, recline, feet, floor: p.floor, ceiling, wheel: (z < 0.0).then_some(wheel), aft: false });
+        b.seats.push(Seat { hip, recline, feet, floor: p.floor, ceiling, wheel: (z <= 0.0).then_some(wheel), aft: false });
     }
     if p.crew.is_some() {
         // The crew behind them, on a bench along the back wall.
@@ -1338,7 +1414,7 @@ fn cabin(b: &mut B, bx: &Box5, o: &mut Out, p: &Plan, windows: &[Window]) {
     }
     // ── dashboard: a deep shelf under the windshield, a binnacle, the
     // middle panel turned to the driver ──
-    let (yd, xd) = (p.screen - 0.03, hx + 0.62);
+    let (yd, xd) = (p.screen - 0.03, hx + 0.62 * ahead);
     let far = l.side_front(p.screen) - 0.06;
     let mid = ((xd + far) * 0.5).max(xd + 0.08);
     let id = glam::Quat::IDENTITY;

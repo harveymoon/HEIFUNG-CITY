@@ -54,17 +54,13 @@ impl NearDetail {
     }
     /// Most triangles a variant may have.
     pub fn budget(self) -> usize {
-        if self.close() { 52_000 } else { 7_000 }
+        if self.close() { 58_000 } else { 8_000 }
     }
-    /// [r18-detail] Most triangles a variant of `body` may have: the
-    /// step's budget, half as much again for trucks and buses (their cabs,
-    /// chassis, boxes and up to a dozen wheels).
-    pub fn budget_for(self, body: BodyType) -> usize {
-        if super::body_length(body) > 5.0 && !matches!(body, BodyType::Pickup | BodyType::CyberTruck) {
-            self.budget() * 3 / 2
-        } else {
-            self.budget()
-        }
+    /// [r18-detail] Most triangles a model may have: the step's budget for
+    /// a car, more by the meter for what is longer (a truck's chassis, box
+    /// and up to a dozen wheels, a bus's seats).
+    pub fn budget_for(self, m: &VehicleModel) -> usize {
+        (self.budget() as f32 * (1.0 + (super::drawn_length(m) - 5.0).max(0.0) * 0.12)) as usize
     }
     pub(super) fn wheel_sides(self) -> usize {
         if self.close() { 40 } else { 18 }

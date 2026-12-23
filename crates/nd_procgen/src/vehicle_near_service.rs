@@ -10,9 +10,7 @@ use super::marks;
 use super::near::*;
 use super::skin::*;
 use super::*;
-use glam::Quat;
 
-const ID: Quat = Quat::IDENTITY;
 
 /// Whose unit it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -110,18 +108,6 @@ pub const TURNTABLE_X: f32 = -3.3;
 
 pub(super) const WHITE: [f32; 3] = [0.74, 0.74, 0.725];
 const LIME: [f32; 3] = [0.56, 0.66, 0.05];
-
-fn paint(c: [f32; 3]) -> [f32; 4] {
-    part(c, kind::PAINT, 1.0)
-}
-
-fn plastic(ao: f32) -> [f32; 4] {
-    part(TRIM, kind::TRIM, ao)
-}
-
-fn steel(ao: f32) -> [f32; 4] {
-    part([0.36, 0.365, 0.375], kind::ALLOY, ao)
-}
 
 /// The warning lamps on the roof and the corners, off.
 fn dark_lamps(b: &mut B, s: Service) {
@@ -271,7 +257,7 @@ pub(super) fn ambulance(b: &mut B) {
     for z in [-0.10f32, 0.10] {
         hose(&mut one.body, &[(Vec3::new(rx - 0.005, 1.02, z), 0.012), (Vec3::new(rx - 0.045, 1.04, z), 0.012), (Vec3::new(rx - 0.045, 1.46, z), 0.012), (Vec3::new(rx - 0.005, 1.48, z), 0.012)], round, false, steel(1.0));
     }
-    puff(&mut one.body, Vec3::new(rx - 0.10, 0.45, 0.0), ID, Vec3::new(0.14, 0.030, hw - 0.10), 0.015, 1, steel(1.0));
+    puff(&mut one.body, Vec3::new(rx - 0.06, 0.45, 0.0), ID, Vec3::new(0.11, 0.030, hw - 0.10), 0.015, 1, steel(1.0));
     puff(&mut one.body, Vec3::new(rx - 0.02, 0.36, 0.0), ID, Vec3::new(0.05, 0.075, hw - 0.14), 0.02, 1, plastic(1.0));
     // The words, an air conditioner on the roof.
     for side in [-1.0f32, 1.0] {
@@ -294,6 +280,7 @@ pub(super) fn fire_engine(b: &mut B) {
     let shape = CabShape {
         // A crew cab: a second pair of doors behind the first.
         crew: Some((cr + 0.16, fx - 1.60)),
+        hatch: None,
         ..CabShape::heavy(fx, cr, hw - 0.02, 0.58, ENGINE_CAB, (af, r))
     };
     truck_cab(b, &shape, red);
@@ -309,7 +296,9 @@ pub(super) fn fire_engine(b: &mut B) {
         for (a, z, lo) in bays {
             b.sides((a + z) * 0.5, (lo + lid) * 0.5, hw, z - a, lid - lo, [0.55, 0.555, 0.56]);
         }
-        b.sides((rx + fx) * 0.5, 0.64, hw, ENGINE - 1.4, 0.07, LIME);
+        for (x0, x1) in [(rx + 0.2, ar - 0.58), (ar + 0.58, af - 0.58), (af + 0.58, fx - 0.2)] {
+            b.sides((x0 + x1) * 0.5, 0.64, hw, x1 - x0, 0.07, LIME);
+        }
         b.lamps(rx, 0.95, hw - 0.16, 0.16, 0.40, -1.0, TAIL);
         return;
     };
@@ -402,7 +391,7 @@ pub(super) fn fire_engine(b: &mut B) {
     puff(&mut o.body, Vec3::new(x1 - 1.05, top + 0.11, 0.86), ID, Vec3::new(0.72, 0.11, 0.24), 0.02, 1, steel(1.0));
     o.both(b);
     plate(&bx.back, &mut one.body, Vec2::new(0.0, 0.76), Vec2::new(0.22, 0.0), true, 5);
-    puff(&mut one.body, Vec3::new(rx - 0.12, 0.48, 0.0), ID, Vec3::new(0.17, 0.028, hw - 0.06), 0.014, 1, steel(1.0));
+    puff(&mut one.body, Vec3::new(rx - 0.07, 0.48, 0.0), ID, Vec3::new(0.12, 0.028, hw - 0.06), 0.014, 1, steel(1.0));
     puff(&mut one.body, Vec3::new(rx - 0.02, 0.38, 0.0), ID, Vec3::new(0.05, 0.085, hw - 0.10), 0.02, 1, plastic(1.0));
     // The way up: a ladder on the left of the back.
     for z in [-0.98f32, -0.70] {

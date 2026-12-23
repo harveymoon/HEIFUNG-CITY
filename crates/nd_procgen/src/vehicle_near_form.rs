@@ -275,22 +275,6 @@ impl Form {
         rmax(a, p.y - self.roof_y(p.x, z), self.rail)
     }
 
-    /// Where the side turns into the top of the lower body at `x`, moved
-    /// `inward` from there over the top.
-    pub fn shoulder(&self, x: f32, inward: f32) -> Vec3 {
-        let e = self.edge.at(x) * EDGE;
-        let (mut y, mut z) = (self.top.at(x) - 0.05, self.d.hw * 0.9);
-        for _ in 0..6 {
-            z = self.half(x, y) - e;
-            y = self.deck(x, z) - e;
-        }
-        if inward > 0.0 {
-            z -= inward;
-            y = self.deck(x, z);
-        }
-        Vec3::new(x, y, z)
-    }
-
     /// Where the side glass turns into the roof at `x`.
     pub fn gutter(&self, x: f32) -> Vec3 {
         let e = self.rail * EDGE;
@@ -324,19 +308,6 @@ impl Form {
         Vec3::new(x, y, z)
     }
 
-    /// Where the hood or the trunk lid turns down at the nose or tail, `z`
-    /// from the middle.
-    pub fn lip(&self, z: f32, front: bool) -> Vec3 {
-        let mut x = if front { self.d.fx - 0.15 } else { self.d.rx + 0.05 };
-        let mut y = self.deck(x, z);
-        for _ in 0..8 {
-            let e = self.edge.at(x) * EDGE;
-            x = if front { self.nose_x(z, y) - e } else { self.tail_x(z, y) + e };
-            y = self.deck(x, z) - e;
-        }
-        Vec3::new(x, y, z)
-    }
-
     /// The view unrolled round the body.
     pub fn guide(&self) -> Guide {
         Guide { fx: self.d.fx, rx: self.d.rx, w: self.d.hw, r: 0.42 }
@@ -359,11 +330,6 @@ impl Guide {
         self.r * std::f32::consts::FRAC_PI_2
     }
 
-    /// `a` of a place `z` from the middle on the nose.
-    pub fn front(&self, z: f32) -> f32 {
-        z
-    }
-
     /// `a` of a place along the side.
     pub fn along(&self, x: f32) -> f32 {
         self.w - self.r + self.arc() + (self.fx - self.r - x)
@@ -377,19 +343,6 @@ impl Guide {
     /// `a` of a place `z` from the middle on the tail.
     pub fn rear(&self, z: f32) -> f32 {
         self.end() - z
-    }
-
-    /// `a` of any point near the body: the nearest place on the guide.
-    pub fn of(&self, p: Vec3) -> f32 {
-        let z = p.z.abs();
-        let (cf, cr, cz) = (self.fx - self.r, self.rx + self.r, self.w - self.r);
-        if p.x > cf {
-            if z <= cz { z } else { cz + self.r * (z - cz).atan2(p.x - cf) }
-        } else if p.x < cr {
-            if z <= cz { self.end() - z } else { self.end() - cz - self.r * (z - cz).atan2(cr - p.x) }
-        } else {
-            self.along(p.x)
-        }
     }
 
     pub fn ray(&self, q: Vec2) -> (Vec3, Vec3) {
@@ -473,6 +426,19 @@ mod tests {
         }
     }
 
+    /// `a` of any point near the body: the nearest place on the guide.
+    fn along_of(g: &Guide, p: Vec3) -> f32 {
+        let z = p.z.abs();
+        let (cf, cr, cz) = (g.fx - g.r, g.rx + g.r, g.w - g.r);
+        if p.x > cf {
+            if z <= cz { z } else { cz + g.r * (z - cz).atan2(p.x - cf) }
+        } else if p.x < cr {
+            if z <= cz { g.end() - z } else { g.end() - cz - g.r * (z - cz).atan2(cr - p.x) }
+        } else {
+            g.along(p.x)
+        }
+    }
+
     /// The unrolled view is its own inverse and has no jumps.
     #[test]
     fn the_unrolled_view_goes_round_the_body() {
@@ -482,12 +448,12 @@ mod tests {
             let a = g.end() * i as f32 / 200.0;
             let (o, d) = g.ray(Vec2::new(a, 0.5));
             let on = o + d * 0.25;
-            assert!((g.of(on) - a).abs() < 2e-3, "{a}: {}", g.of(on));
+            assert!((along_of(&g, on) - a).abs() < 2e-3, "{a}: {}", along_of(&g, on));
             if let Some(l) = last {
                 assert!((on - l).length() < g.end() / 200.0 * 1.05);
             }
             last = Some(on);
         }
-        assert!((g.along(0.0) - g.of(Vec3::new(0.0, 0.5, 0.9))).abs() < 1e-4);
+        assert!((g.along(0.0) - along_of(&g, Vec3::new(0.0, 0.5, 0.9))).abs() < 1e-4);
     }
 }

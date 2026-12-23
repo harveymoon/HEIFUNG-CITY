@@ -17,17 +17,9 @@ use glam::Quat;
 use std::f32::consts::{PI, TAU};
 
 /// Galvanized steel and bare aluminum.
-fn steel(ao: f32) -> [f32; 4] {
-    part([0.33, 0.335, 0.345], kind::ALLOY, ao)
-}
-
 /// A frame's black paint.
 fn black(ao: f32) -> [f32; 4] {
     part([0.022, 0.022, 0.024], kind::ROUGH, ao)
-}
-
-fn plastic(ao: f32) -> [f32; 4] {
-    part(TRIM, kind::TRIM, ao)
 }
 
 /// A drawing in `(z, y)` on an upright board across the vehicle at `x`,
@@ -422,7 +414,7 @@ pub(super) fn tank(b: &mut B, a: Vec3, z: Vec3, r: f32, col: [f32; 3]) {
     }
     // Rail on posts, the ladder behind.
     let round = if close { 8 } else { 4 };
-    let ry = y + 0.62;
+    let ry = y + 0.30;
     let rail_c = part([0.62, 0.46, 0.03], kind::PAINT, 1.0);
     hose(&mut b.body, &[(Vec3::new(a.x - 0.3, y, 0.36), 0.016), (Vec3::new(a.x - 0.36, ry, 0.36), 0.016), (Vec3::new(z.x + 0.3, ry, 0.36), 0.016), (Vec3::new(z.x + 0.24, y, 0.36), 0.016)], round, false, rail_c);
     for x in lines(z.x + 1.2, a.x - 1.2, 1.3) {

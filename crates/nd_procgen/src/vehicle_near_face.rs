@@ -114,11 +114,6 @@ fn chrome() -> [f32; 4] {
     part(CHROME, kind::CHROME, 1.0)
 }
 
-/// Dark plastic, `light` open to the sky.
-fn plastic(light: f32) -> [f32; 4] {
-    part(TRIM, kind::TRIM, light)
-}
-
 /// Clear glass or plastic: how much of what is behind it it holds back.
 pub(super) fn cover(c: [f32; 3], a: f32) -> [f32; 4] {
     part(c, kind::LENS, a)
