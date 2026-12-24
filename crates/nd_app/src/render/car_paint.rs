@@ -804,9 +804,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 neon = neon_env(r, world) * night;
             }
             if glass {
-                // Both faces of the pane.
+                // Both faces of the pane. (A flat one shows the streaks in the
+                // road as they are, so on a dry road there is little of them.)
                 let f = min(0.15 + 0.85 * grazing, 1.0);
-                add = env.sharp * f * view.exposure + neon * f * select(1.0, 0.35, kind == LENS);
+                add = env.sharp * f * view.exposure + neon * f * select(mix(0.25, 1.0, car.look.y), 0.35, kind == LENS);
                 if clear_part {
                     let closed = select(0.0, smoothstep(car.mode.z, car.mode.w, away), kind == GLASS);
                     var hold = mix(reach, 1.0, closed);
