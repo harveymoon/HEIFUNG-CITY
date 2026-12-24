@@ -3,7 +3,7 @@
 
 use super::pose::{self, BIKE_BRACKET, BIKE_CRANK, BIKE_GRIP, BIKE_PEDAL_OUT};
 use super::*;
-use crate::people::{PersonKey, OUTFIT_SWIM, SIT_BENCH, SIT_GROUND, YEARS};
+use crate::people::{PersonKey, BENCH_SEAT, OUTFIT_SWIM, SIT_BENCH, SIT_GROUND, YEARS};
 use crate::people_near::{Carry, NearExtras};
 use glam::Vec3;
 use nd_people::{bone, point, BONES, PARENT};
@@ -324,4 +324,31 @@ fn a_look_is_always_the_same() {
     assert!(a.positions == b.positions && a.colors == b.colors && a.aux == b.aux);
     let other = mesh(&NearKey { face: 100, ..k }, Level::Near);
     assert_ne!(a.positions, other.positions, "another face");
+}
+
+/// Whoever sits, sits on their clothes: nothing they wear hangs through the
+/// seat or into the ground (tops did, by up to 7 cm), and in a skirt the
+/// knees are together.
+#[test]
+fn a_sitters_clothes_lie_on_the_seat() {
+    for k in everyone().into_iter().filter(|k| k.sit != 0) {
+        let key = NearKey { base: k, extras: plain(), face: 5 };
+        let (on, act) = (if k.sit == SIT_BENCH { BENCH_SEAT } else { 0.0 }, act_of(&key, 9));
+        let rig = Look::rig_of(&k, false);
+        let bones = pose::bones(&rig, &act);
+        for level in [Level::Far, Level::Near, Level::Closest] {
+            let m = mesh(&key, level);
+            let dual = bones.map(|b| b.dual());
+            for (i, p) in m.positions.iter().enumerate() {
+                let (b, w, _) = body::unpack_aux(m.aux[i]);
+                let hips = b.iter().zip(w).filter(|(b, _)| **b == bone::PELVIS || bone::SIDE.iter().any(|s| s + bone::THIGH == **b)).map(|(_, w)| w).sum::<f32>();
+                let y = pose::pose_vertex((*p).into(), Vec3::Y, m.aux[i], &dual).0.y;
+                assert!(hips < 0.8 || y > on - 0.03, "{k:?} {level:?}: {:.3} under the seat", on - y);
+            }
+        }
+        if rig.skirt {
+            let knee = |s: usize| bones[bone::SIDE[s] + bone::SHIN].at(rig.side(s, bone::SHIN)).z;
+            assert!(knee(1) - knee(0) < 0.16, "{k:?}: knees {:.3} apart", knee(1) - knee(0));
+        }
+    }
 }

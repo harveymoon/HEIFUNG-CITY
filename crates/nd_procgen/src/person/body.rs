@@ -56,6 +56,8 @@ pub struct Girth {
     pub waist: [f32; 2],
     /// Where hands hang: ahead, behind, and to a side.
     pub hips: [f32; 3],
+    /// Half way down a thigh, ahead of its bone: a sitter's lap.
+    pub thigh: f32,
 }
 
 /// What clothes hang about the hips.
@@ -79,7 +81,8 @@ impl Girth {
     }
 
     fn each(&mut self, other: &Girth, f: impl Fn(&mut f32, f32)) {
-        self.waist.iter_mut().zip(other.waist).chain(self.hips.iter_mut().zip(other.hips)).for_each(|(to, from)| f(to, from));
+        let mine = self.waist.iter_mut().chain(&mut self.hips).chain([&mut self.thigh]);
+        mine.zip(other.waist.into_iter().chain(other.hips).chain([other.thigh])).for_each(|(to, from)| f(to, from));
     }
 
     /// Of a piece of clothing on a corner body, as large as the source has
@@ -95,6 +98,7 @@ impl Girth {
             let arm = |b: &u8| bone::SIDE.iter().any(|s| (s + bone::UPPER_ARM..=s + bone::THUMB).contains(&(*b as usize)));
             part.bones[i].iter().zip(part.weights[i]).filter(|(b, _)| arm(b)).map(|(_, w)| u32::from(w)).sum::<u32>() > 100
         };
+        let (hip, knee) = (r.side(1, bone::THIGH), r.side(1, bone::SHIN));
         let n = part.levels[Level::Near as usize].positions;
         for (_, p) in part.shape(&mix, &[], n).into_iter().enumerate().filter(|(i, _)| !on_arm(*i)) {
             let d = (r.place(p) - r.joint[bone::PELVIS]) / size;
@@ -110,6 +114,12 @@ impl Girth {
                 most(&mut g.hips[1], -d.x);
                 most(&mut g.hips[2], d.z.abs());
             }
+            let p = r.place(p);
+            let down = (hip.y - p.y) / (hip.y - knee.y);
+            let bone = hip.lerp(knee, down);
+            if (0.4..0.8).contains(&down) && (p.z.abs() - bone.z).abs() < 0.05 * size {
+                g.thigh = g.thigh.max(p.x - bone.x);
+            }
         }
         g
     }
@@ -123,6 +133,9 @@ pub struct Rig {
     pub joint: [Vec3; BONES],
     pub point: [Vec3; POINTS],
     pub girth: Girth,
+    /// One piece of clothing hangs around both bare legs: whoever sits keeps
+    /// the knees together.
+    pub skirt: bool,
     scale: f32,
     sole: f32,
 }
@@ -132,6 +145,7 @@ impl Rig {
     pub fn new(mix: &[f32; corner::COUNT], crown_m: f32, wears: &[&str]) -> Self {
         let mut r = Rig::bones_only(mix, crown_m);
         r.girth = Girth::of(mix, r.scale, wears);
+        r.skirt = wears.iter().any(|w| ["skirt", "dress"].contains(w));
         r
     }
 
@@ -145,7 +159,7 @@ impl Rig {
             }
         }
         let sole = point[point::SOLE].y;
-        let mut r = Rig { joint, point, girth: Girth::default(), scale: crown_m / (point[point::CROWN].y - sole).max(0.1), sole };
+        let mut r = Rig { joint, point, girth: Girth::default(), skirt: false, scale: crown_m / (point[point::CROWN].y - sole).max(0.1), sole };
         r.joint = joint.map(|p| r.place(p.into()));
         r.point = point.map(|p| r.place(p.into()));
         r

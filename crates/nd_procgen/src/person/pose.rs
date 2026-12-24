@@ -711,18 +711,19 @@ fn on_a_bench(rig: &Rig, a: &Act) -> Pose {
     let head = yaw(look * 0.7) * lean(0.05 + 0.08 * wander(a.seed, 5, a.time, 5.0, 0.6));
     p.trunk(Vec3::new(0.0, a.seat + p.seat([0.047, 0.335, -1.174]), 0.0) + pelvis * up, pelvis, chest, head);
     let thigh = rig.side(0, bone::THIGH).distance(rig.side(0, bone::SHIN));
-    let apart = 1.05 + 0.9 * chance(a.seed, 42);
+    // (In a skirt with the knees together.)
+    let (apart, toed, aside) = if rig.skirt { (0.42 + 0.12 * chance(a.seed, 42), 0.04, -0.08) } else { (1.05 + 0.9 * chance(a.seed, 42), 0.16, 0.10) };
     let mut knees = [Vec3::ZERO; 2];
     for s in 0..2 {
         let far = thigh * 0.98 + 0.05 * (chance(a.seed, 43 + s as u32) - 0.35);
-        let f = p.foot(s, far, out(s) * hips * apart, 0.16, 0.0, 0.0);
-        p.leg(s, f.0, Vec3::new(0.55, 1.0, out(s) * 0.10), f.1, f.2);
+        let f = p.foot(s, far, out(s) * hips * apart, toed, 0.0, 0.0);
+        p.leg(s, f.0, Vec3::new(0.55, 1.0, out(s) * aside), f.1, f.2);
         knees[s] = p.at[bone::SIDE[s] + bone::SHIN];
     }
     for (s, knee) in knees.iter().enumerate() {
-        // Hands on the thighs.
+        // Hands on the thighs, or on the cloth that spans them.
         let hip = p.at[bone::SIDE[s] + bone::THIGH];
-        let on = hip.lerp(*knee, 0.56 + 0.12 * chance(a.seed, 45 + s as u32)) + Vec3::new(0.0, 0.098, -out(s) * 0.02) * (rig.leg() / 0.85);
+        let on = hip.lerp(*knee, 0.56 + 0.12 * chance(a.seed, 45 + s as u32)) + Vec3::new(0.0, rig.girth.thigh, 0.0) - Vec3::new(0.0, 0.017, out(s) * 0.02) * (rig.leg() / 0.85);
         let fingers = Vec3::new(0.86, -0.12, -out(s) * 0.42).normalize();
         let palm = Vec3::new(-0.12, -1.0, 0.0).normalize();
         let wrist = p.wrist_for(s, on, fingers, palm);
@@ -742,15 +743,18 @@ fn on_the_ground(rig: &Rig, a: &Act) -> Pose {
     let chest = lean(0.20) * yaw(look * 0.08);
     let head = yaw(look * 0.6) * lean(0.10 + 0.10 * wander(a.seed, 5, a.time, 5.0, 0.6));
     p.trunk(Vec3::new(-0.05, p.seat([0.047, 0.435, -1.857]), 0.0) + pelvis * up, pelvis, chest, head);
+    let (apart, toed, aside) = if rig.skirt { (0.46, 0.04, -0.06) } else { (1.25, 0.18, 0.16) };
     let mut knees = [Vec3::ZERO; 2];
     for s in 0..2 {
-        let f = p.foot(s, (0.42 + 0.10 * chance(a.seed, 51 + s as u32)) * size, out(s) * hips * 1.25, 0.18, 0.0, 0.0);
-        p.leg(s, f.0, Vec3::new(0.25, 1.0, out(s) * 0.16), f.1, f.2);
+        let f = p.foot(s, (0.42 + 0.10 * chance(a.seed, 51 + s as u32)) * size, out(s) * hips * apart, toed, 0.0, 0.0);
+        p.leg(s, f.0, Vec3::new(0.25, 1.0, out(s) * aside), f.1, f.2);
         knees[s] = p.at[bone::SIDE[s] + bone::SHIN];
     }
     for (s, knee) in knees.iter().enumerate() {
-        // Forearms over the knees, hands hanging in front.
-        let wrist = *knee + Vec3::new(0.055, 0.052, -out(s) * 0.055) * size;
+        // Forearms over the knees, hands hanging in front, one over the
+        // other where the knees are together.
+        let hangs = if rig.skirt { Vec3::new(0.060, 0.056 - 0.040 * s as f32, out(s) * 0.012) } else { Vec3::new(0.055, 0.052, -out(s) * 0.055) };
+        let wrist = *knee + hangs * size;
         let fingers = Vec3::new(0.62, -0.62, -out(s) * 0.45).normalize();
         let palm = Vec3::new(-0.60, -0.75, 0.0).normalize();
         p.reach(s, wrist, Vec3::new(-0.35, -0.45, out(s) * 0.85), Some((fingers, palm)));
@@ -948,6 +952,27 @@ pub fn unpose_vertex(p: Vec3, n: Vec3, aux: [f32; 2], bones: &Duals) -> (Vec3, V
     let (q, t) = blended(aux, bones);
     let q = q.inverse();
     (q * (p - t), q * n)
+}
+
+/// Whatever of someone who sits would hang below the seat, or in the ground,
+/// lies pressed flat on it: the backs of tops, a coat, a skirt.
+pub fn press(m: &mut MeshData, rig: &Rig, doing: Doing) {
+    let act = Act { doing, ..Act::default() };
+    let on = if doing == Doing::Bench { act.seat } else { 0.0 };
+    let dual = bones(rig, &act).map(|b| b.dual());
+    // (Shins and feet are before the seat.)
+    let before = |b: usize| bone::SIDE.iter().any(|s| (s + bone::SHIN..=s + bone::TOES).contains(&b));
+    for (i, aux) in m.aux.iter().enumerate() {
+        let (b, w, _) = unpack_aux(*aux);
+        if b.iter().zip(w).any(|(b, w)| before(*b) && w > 0.3) {
+            continue;
+        }
+        let (p, n) = pose_vertex(m.positions[i].into(), Vec3::Y, *aux, &dual);
+        if p.y < on {
+            // (What was lower still is, by a little.)
+            m.positions[i] = unpose_vertex(Vec3::new(p.x, on + (p.y - on) * 0.08, p.z), n, *aux, &dual).0.into();
+        }
+    }
 }
 
 /// A mesh posed for good; its rig channel is dropped.

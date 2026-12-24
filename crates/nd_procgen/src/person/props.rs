@@ -522,6 +522,10 @@ impl Build<'_> {
         let saddle = pose::BIKE_SADDLE;
         let seat = Vec3::new(-0.145, 0.80, 0.0);
         let (head_top, head_low) = (Vec3::new(0.375, 0.95, 0.0), Vec3::new(0.415, 0.79, 0.0));
+        // A basket on some, right before the bars, held up from the axle; the
+        // light is on its front, or on a bracket at the stem.
+        let basket = (!k.child && (k.fav[0] as u32 * 7 + k.skin as u32 + k.style as u32) % 3 == 0).then_some(Vec3::new(0.525, 0.93, 0.0));
+        let light = basket.map_or(Vec3::new(0.430, 0.985, 0.0), |c| c + Vec3::new(0.108, 0.060, 0.0));
         let frame = {
             let l = 0.2126 * paint[0] + 0.7152 * paint[1] + 0.0722 * paint[2];
             if l < 0.02 { [0.05, 0.05, 0.055] } else { paint }
@@ -545,6 +549,14 @@ impl Build<'_> {
         let g = pose::BIKE_GRIP;
         self.bar(&[seat, saddle - Vec3::Y * 0.045], 0.0125, s, STEEL);
         self.bar(&[head_top, Vec3::new(0.350, g.y - 0.02, 0.0), Vec3::new(0.375, g.y, 0.0)], 0.0135, s, STEEL);
+        self.bar(&[seat + Vec3::new(-0.030, 0.02, 0.0), seat + Vec3::Y * 0.02], 0.006, 4, STEEL);
+        if let Some(c) = basket {
+            for z in [-1.0f32, 1.0] {
+                self.bar(&[c + Vec3::Z * (z * 0.10), front + Vec3::Z * (z * 0.052)], 0.004, 4, STEEL);
+            }
+        } else {
+            self.bar(&[head_top + Vec3::Y * 0.035, light], 0.006, 4, STEEL);
+        }
         self.bar(&[Vec3::new(g.x - 0.03, g.y, -g.z - 0.04), Vec3::new(g.x + 0.045, g.y, -0.09), Vec3::new(g.x + 0.06, g.y, 0.0), Vec3::new(g.x + 0.045, g.y, 0.09), Vec3::new(g.x - 0.03, g.y, g.z + 0.04)], 0.0105, s, STEEL);
         self.done(v0, bone::PELVIS, Stuff::Metal);
         self.back(v0, &bones[bone::PELVIS]);
@@ -577,14 +589,12 @@ impl Build<'_> {
         }
         // White ahead, red behind.
         let v0 = self.mark();
-        self.bar(&[Vec3::new(0.430, 0.985, 0.0), Vec3::new(0.468, 0.985, 0.0)], 0.024, 8, [0.80, 0.78, 0.70]);
+        self.bar(&[light, light + Vec3::X * 0.038], 0.024, 8, [0.80, 0.78, 0.70]);
         self.bar(&[seat + Vec3::new(-0.05, 0.02, 0.0), seat + Vec3::new(-0.022, 0.02, 0.0)], 0.016, 6, [0.55, 0.015, 0.012]);
         self.done(v0, bone::PELVIS, Stuff::Lit);
         self.back(v0, &bones[bone::PELVIS]);
-        // A basket on some.
-        if !k.child && (k.fav[0] as u32 * 7 + k.skin as u32 + k.style as u32) % 3 == 0 {
+        if let Some(c) = basket {
             let v0 = self.mark();
-            let c = Vec3::new(0.575, 0.93, 0.0);
             let rings: Vec<Vec<Vec3>> = [(0.0, 0.85f32), (0.19, 1.0)].iter().map(|&(y, r)| ring(c + Vec3::Y * y, Vec3::X * 0.115 * r, Vec3::Z * 0.155 * r, 8, 0.6)).collect();
             self.m.strip(&rings, rgba([0.13, 0.085, 0.040]));
             self.done(v0, bone::PELVIS, Stuff::Leather);

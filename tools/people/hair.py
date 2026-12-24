@@ -620,8 +620,8 @@ def hawk(kit, faces):
 def ring(kit, faces):
     """What is left around a bald head."""
     g = Grow(kit, "hair_ring", faces)
-    top = [(0, 9.0), (46, 0.30), (62, 0.36), (90, 0.46), (130, 0.52), (180, 0.58)]
-    at = shell(g, 24, lambda p, far: 0.075 * smoothstep(-0.02, 0.16, far), rough=0.3, ragged=0.03, rows=(0.10, 0.34, 0.46, 0.56, 0.66, 0.76, 0.86, 0.94, 1.0))
+    top = [(0, 9.0), (46, 0.50), (62, 0.62), (90, 0.72), (130, 0.68), (180, 0.62)]
+    at = shell(g, 24, lambda p, far: 0.075 * smoothstep(-0.02, 0.16, far), rough=0.3, ragged=0.03, rows=(0.10, 0.40, 0.48, 0.56, 0.64, 0.72, 0.81, 0.91, 1.0))
     # Bare above a line around the back of the head.
     v = g.kit.ref.v
     for i, r in enumerate(at):
@@ -629,7 +629,7 @@ def ring(kit, faces):
         a, h = np.array(top, float).T
         y = p[:, 1] - eyes(kit)
         ang = np.degrees(np.arctan2(np.abs(p[:, 0]), p[:, 2] - AXIS))
-        less = smoothstep(0.10, -0.26, y - np.interp(ang, a[1:], h[1:])) * (ang > 46)
+        less = smoothstep(0.10, -0.30, y - np.interp(ang, a[1:], h[1:])) * smoothstep(44, 54, ang)
         g.tone_[1 + i] = g.tone_[1 + i] * less
         g.near[1 + i] = g.near[1 + i] * less[:, None]
     g.tone_[0] = np.zeros(1)

@@ -16,9 +16,10 @@
 
 use super::body::{add_part, packed, Body, Painted, Painter, Rig, Spot, Stuff};
 use super::cloth::{light, mix, mul, Rgb};
+use super::pose::{self, Doing};
 use super::wardrobe::{dress, Dressed, Garment};
 use crate::hash::hash2;
-use crate::people::{hair_rgb, PersonKey, SKIN_STEPS};
+use crate::people::{hair_rgb, PersonKey, SIT_BENCH, SIT_GROUND, SKIN_STEPS};
 use crate::people_near::NearKey;
 use crate::MeshData;
 use nd_people::{corner, part, Level, Part, INSIDE};
@@ -35,6 +36,8 @@ pub struct Look {
     pub rig: Rig,
     /// What a bag or an umbrella may match.
     pub accent: Rgb,
+    /// On a bench or on the ground, what they wear lies flat on it.
+    sits: Option<Doing>,
     mix: [f32; corner::COUNT],
     face: Vec<f32>,
     wears: Vec<Wear>,
@@ -260,7 +263,8 @@ impl Look {
         // undyed).
         let shown = strands(k);
         let root = match k.hair {
-            8.. => [0.030, 0.019, 0.013],
+            // (Dark brown, or black with dark skin.)
+            8.. => if k.skin > 4 { [0.011, 0.008, 0.007] } else { [0.030, 0.019, 0.013] },
             6 | 7 => mix(shown, [0.050, 0.041, 0.034], 0.60),
             _ => shown,
         };
@@ -325,7 +329,12 @@ impl Look {
             wear("shins", Box::new(bare));
         }
         wears.extend(clothes.on.into_iter().map(|g: Garment| Wear { part: part(g.part), without: g.without, paint: Box::new(move |s| g.painted(s)) }));
-        Look { rig, accent: clothes.accent, mix: mix_, face: face_seed.map_or(Vec::new(), |s| face(s, k.child)), wears }
+        let sits = match k.sit {
+            SIT_BENCH => Some(Doing::Bench),
+            SIT_GROUND => Some(Doing::Ground),
+            _ => None,
+        };
+        Look { rig, sits, accent: clothes.accent, mix: mix_, face: face_seed.map_or(Vec::new(), |s| face(s, k.child)), wears }
     }
 
     /// The parts put together at a level, standing as they were drawn.
@@ -333,6 +342,9 @@ impl Look {
         let mut m = MeshData::default();
         for w in &self.wears {
             add_part(&mut m, w.part, level, &self.mix, &self.face, &self.rig, w.without, &w.paint);
+        }
+        if let Some(doing) = self.sits {
+            pose::press(&mut m, &self.rig, doing);
         }
         m
     }
