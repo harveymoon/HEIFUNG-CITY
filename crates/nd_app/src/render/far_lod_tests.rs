@@ -276,7 +276,8 @@ fn a_far_cells_leaves_keep_their_plant_and_get_no_weathering_twin() {
 
 /// [r43-light] Balconies and roof units cast as far as they are drawn on High,
 /// and vehicles and people near the camera cast too: turned on and off by
-/// distance and tier, with nothing cast on Low.
+/// distance and tier; on Low only by the vehicles beside you, and wherever a
+/// cabin can be looked into its roof keeps the sun out.
 #[test]
 fn detail_vehicles_and_people_cast_shadows_near_the_camera() {
     use super::super::look::Quality;
@@ -303,5 +304,10 @@ fn detail_vehicles_and_people_cast_shadows_near_the_camera() {
     assert!(casts(Quality::High, MoverShadow::Vehicle, 450.0));
     assert!(casts(Quality::High, MoverShadow::Person, 100.0) && !casts(Quality::High, MoverShadow::Person, 300.0));
     assert!(casts(Quality::Medium, MoverShadow::Vehicle, 200.0) && !casts(Quality::Medium, MoverShadow::Vehicle, 450.0));
-    assert!(!casts(Quality::Low, MoverShadow::Vehicle, 20.0));
+    assert!(casts(Quality::Low, MoverShadow::Vehicle, 20.0) && !casts(Quality::Low, MoverShadow::Vehicle, 100.0));
+    assert!(!casts(Quality::Low, MoverShadow::Person, 5.0));
+    for q in [Quality::Low, Quality::Medium, Quality::High] {
+        let close = super::super::close_cars::reach(q);
+        assert!(close >= 12.0 && mover_shadow_reach(q, MoverShadow::Vehicle) > close, "{q:?}");
+    }
 }

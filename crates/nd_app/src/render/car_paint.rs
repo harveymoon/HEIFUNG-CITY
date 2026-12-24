@@ -68,7 +68,8 @@ pub(crate) struct CarPaint {
     #[uniform(100)]
     pub params: CarPaintParams,
     /// [r45-cars] What stands around the camera (`street_mirror`).
-    #[texture(101, sample_type = "float", filterable = false)]
+    #[texture(101)]
+    #[sampler(102)]
     pub street: Option<Handle<Image>>,
 }
 
@@ -97,6 +98,12 @@ const CAR_HEAD_SRC: &str = r#"
 #ifdef VISIBILITY_RANGE_DITHER
 #import bevy_pbr::pbr_functions::visibility_range_dither
 #endif
+// Whether a filter over time (TAA) melts the grain of one frame away.
+#ifdef SHADOW_FILTER_METHOD_TEMPORAL
+const MELTS: bool = true;
+#else
+const MELTS: bool = false;
+#endif
 "#;
 
 /// The paint itself. Kept apart from the entry point so a test can
@@ -112,7 +119,9 @@ struct CarPaintParams {
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> car: CarPaintParams;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var street_map: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var street_between: sampler;
 
+const PI: f32 = 3.14159265;
 const PAINT: u32 = 0u;
 const GLASS: u32 = 1u;
 const TIRE: u32 = 2u;
@@ -304,6 +313,16 @@ fn street_cell(x: vec2<f32>) -> vec4<f32> {
     return textureLoad(street_map, vec2<i32>(c), 0);
 }
 
+// The map at `x`. Where a filter over time follows, the jitter of the look
+// melts its squares into each other; else they are run together here.
+fn street_at(x: vec2<f32>) -> vec4<f32> {
+    let c = (x - car.street.xy) / (car.street.z * car.street.w);
+    if MELTS || min(c.x, c.y) < 0.0 || max(c.x, c.y) >= 1.0 {
+        return street_cell(x);
+    }
+    return textureSampleLevel(street_map, street_between, c, 0.0);
+}
+
 struct Met {
     color: vec3<f32>,
     // 1 where the ray met something, less as that is far off.
@@ -326,6 +345,7 @@ fn street_ray(place: vec3<f32>, r: vec3<f32>, jitter: vec2<f32>) -> Met {
         return m;
     }
     let p = place + vec3(jitter.x, 0.0, jitter.y) * car.street.z;
+    let ahead = normalize(r.xz + vec2(1e-4));
     var t = 1.1 + 0.4 * jitter.x;
     var before = 0.0;
     for (var i = 0; i < 18; i++) {
@@ -333,22 +353,29 @@ fn street_ray(place: vec3<f32>, r: vec3<f32>, jitter: vec2<f32>) -> Met {
         if r.y > 0.0 && q.y > car.mode.y {
             break;
         }
-        var c = street_cell(q.xz);
-        if c.a > q.y {
+        if street_at(q.xz).a > q.y {
             var lo = before;
             var hi = t;
-            for (var k = 0; k < 4; k++) {
+            for (var k = 0; k < select(7, 4, MELTS); k++) {
                 let mid = 0.5 * (lo + hi);
                 let qm = p + r * mid;
-                let cm = street_cell(qm.xz);
-                if cm.a > qm.y {
+                if street_at(qm.xz).a > qm.y {
                     hi = mid;
-                    c = cm;
                 } else {
                     lo = mid;
                 }
             }
+            let x = p.xz + r.xz * hi;
             m.at = place + r * hi;
+            var c = street_at(x);
+            if !MELTS {
+                // (Run together, the ground climbs to a roof over a square:
+                // what stands there is found a step further in.)
+                let d = street_cell(x + ahead * 0.8 * car.street.z);
+                if d.a > m.at.y + 0.5 {
+                    c = d;
+                }
+            }
             m.color = c.rgb;
             m.under = c.a - m.at.y;
             m.dist = hi;
@@ -356,11 +383,22 @@ fn street_ray(place: vec3<f32>, r: vec3<f32>, jitter: vec2<f32>) -> Met {
             if m.under > 0.5 {
                 // The way the ground falls away from the top: the wall's face.
                 let e = 1.5 * car.street.z;
-                let x = p.xz + r.xz * hi;
-                let g = vec2(clamp(street_cell(x + vec2(e, 0.0)).a - street_cell(x - vec2(e, 0.0)).a, -9.0, 9.0),
-                             clamp(street_cell(x + vec2(0.0, e)).a - street_cell(x - vec2(0.0, e)).a, -9.0, 9.0));
-                let n = -g - normalize(r.xz + vec2(1e-4)) * 0.8;
+                let g = vec2(clamp(street_at(x + vec2(e, 0.0)).a - street_at(x - vec2(e, 0.0)).a, -9.0, 9.0),
+                             clamp(street_at(x + vec2(0.0, e)).a - street_at(x - vec2(0.0, e)).a, -9.0, 9.0));
+                var n = -g - ahead * 0.8;
+                if !MELTS {
+                    // (One direction for all of a wall, or its windows run askew.)
+                    let turn = round(atan2(n.y, n.x) * 8.0 / PI) * PI / 8.0;
+                    n = vec2(cos(turn), sin(turn));
+                }
                 m.normal = normalize(vec3(n.x, 0.0, n.y));
+            } else {
+                // On the ground: where the ray comes down on it, and not a
+                // hand's breadth under it, in the ground's own shadow.
+                if r.y < -0.01 {
+                    m.at = place + r * clamp((c.a - p.y) / r.y, lo, hi);
+                }
+                m.at.y = c.a;
             }
             return m;
         }
@@ -528,8 +566,6 @@ fn plate(u: f32, v: f32, style: f32, id: u32) -> vec3<f32> {
 "#;
 
 const CAR_ENV_SRC: &str = r#"
-const PI: f32 = 3.14159265;
-
 // The sky over the city along `r`, blurred by `rough` (the camera's
 // environment map; nothing stands in front of it here).
 fn sky(r: vec3<f32>, rough: f32) -> vec3<f32> {
@@ -551,6 +587,8 @@ fn sky(r: vec3<f32>, rough: f32) -> vec3<f32> {
 
 // Whether the sun reaches the ground at `at`, from the shadow map (the car's
 // own shadow is in it, and the trees'): x, and whether the map knows: y.
+// (Looked up a foot over the ground: the street map does not know its height
+// any better, and just under it begins the ground's own shadow.)
 fn sun_on_ground(at: vec3<f32>) -> vec2<f32> {
     let light = &lights.directional_lights[0];
     if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u {
@@ -561,7 +599,7 @@ fn sun_on_ground(at: vec3<f32>) -> vec2<f32> {
     if c >= (*light).num_cascades {
         return vec2(0.0);
     }
-    let q = shadows::world_to_directional_light_local(0u, c, vec4(at + vec3(0.0, 0.04, 0.0) + (*light).direction_to_light * 0.04, 1.0));
+    let q = shadows::world_to_directional_light_local(0u, c, vec4(at + vec3(0.0, 0.35, 0.0) + (*light).direction_to_light * 0.04, 1.0));
     if q.w == 0.0 {
         return vec2(0.0);
     }
@@ -744,7 +782,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         var bead = 0.0;
 #ifdef VERTEX_UVS_B
-        let close = 1.0 - smoothstep(1.5, 6.0, away);
+        var close = 1.0 - smoothstep(1.5, 6.0, away);
+        if !MELTS {
+            // Flakes finer than a pixel would be noise.
+            close *= 1.0 - smoothstep(0.7, 1.6, 900.0 * max(length(q_x), length(q_y)));
+        }
         if kind == PAINT && (fin == 2u || fin == 3u) && close > 0.0 {
             // Metallic flakes under the coat: some cells tilt their normal a
             // little and catch the light.
@@ -789,15 +831,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let n = pbr_input.clearcoat_N;
             let cv = clamp(dot(n, v), 0.0, 1.0);
             var r = reflect(-v, n);
-#ifdef SHADOW_FILTER_METHOD_TEMPORAL
-            let jitter = vec2(interleaved_gradient_noise(in.position.xy, globals.frame_count), interleaved_gradient_noise(in.position.yx + 17.3, globals.frame_count)) - vec2(0.5);
-#else
-            let jitter = vec2(0.0);
-#endif
+            let jitter = select(vec2(0.0), vec2(interleaved_gradient_noise(in.position.xy, globals.frame_count), interleaved_gradient_noise(in.position.yx + 17.3, globals.frame_count)) - vec2(0.5), MELTS);
             let detail = 1.0 - smoothstep(55.0, 75.0, away);
             let grazing = pow(1.0 - cv, 5.0);
             let glass = kind == GLASS || kind == LENS;
-            let env = mirrored(world, r, select(s.coat_rough, s.rough, glass || kind == CHROME), s.rough, detail, night, jitter, away < 20.0);
+            let env = mirrored(world, r, select(s.coat_rough, s.rough, glass || kind == CHROME), s.rough, detail, night, jitter, MELTS && away < 20.0);
             // The neon of the street after dark.
             var neon = vec3(0.0);
             if night > 0.01 {
@@ -939,8 +977,10 @@ mod tests {
     /// them (a slip would leave every car undrawn).
     #[test]
     fn the_car_paint_shader_parses_and_validates() {
-        let src = format!(
-            "{}
+        for melts in [true, false] {
+            let src = format!(
+                "const MELTS: bool = {melts};
+{}
 @fragment fn main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
     var acc = vec3(0.0);
     for (var k = 0u; k < 12u; k++) {{
@@ -954,9 +994,10 @@ mod tests {
     acc += f.albedo + f.glow + plate(p.x, p.y, 1.0, 4711u);
     return vec4(acc, 1.0);
 }}",
-            CAR_FN_SRC.replace("#{MATERIAL_BIND_GROUP}", "2")
-        );
-        let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
+                CAR_FN_SRC.replace("#{MATERIAL_BIND_GROUP}", "2")
+            );
+            let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
+        }
     }
 }

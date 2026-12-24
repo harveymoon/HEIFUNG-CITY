@@ -35,7 +35,7 @@ pub(super) fn reach(q: Quality) -> f32 {
     match q {
         Quality::High => 34.0,
         Quality::Medium => 20.0,
-        Quality::Low => 0.0,
+        Quality::Low => 14.0,
     }
 }
 

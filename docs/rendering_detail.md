@@ -189,7 +189,7 @@ worn car wears). `Service` liveries exist for drawing only: no car in the
 sim has one.
 
 **The closest models** (`render/close_cars.rs`) are lent to the vehicles
-within reach of the eye (34 m at High, 20 m at Medium, none at Low), built
+within reach of the eye (34 m at High, 20 m at Medium, 14 m at Low), built
 beside the frame as a car comes near, at most 28 at once (in a jam the reach
 shrinks to that many) and taken back behind you. The near model's own range
 starts where the closest one's ends, so Bevy dithers the swap, and the panes
@@ -236,7 +236,10 @@ the ground around the eye (`render/street_mirror.rs`: 256 x 256 cells of 1 m,
 each with the height of its top and the color of the wall under it, read from
 the far cells' simplified houses and repainted beside the frame as the eye
 moves), so a car shows the houses beside it with rows of windows, the road
-low on its doors and the strip of sky over the roofs. After dark the windows
+low on its doors and the strip of sky over the roofs. Under TAA each frame
+looks from a slightly different place, which melts the map's squares into
+each other; on Low, without it, the map is read between its cells (`MELTS`
+in the shader). After dark the windows
 in those walls are lit, the lamps' pools lie on the mirrored road, and neon
 signs stand on the walls where the city has neon (letters in a frame, their
 color by the place; `ND_CAR_NEON` scales them); a wet road adds a soft light
@@ -597,8 +600,9 @@ bands, the building base meshes themselves get a far version:
 - **Shadows.** Detail-layer meshes (`DetailShadow`) stop casting shadows
   past 760 m from the camera on High, 280 m on Medium and Low
   (`detail_shadow_reach` [r43-light]); vehicles and people cast within
-  700 / 160 m on High, 250 / 70 m on Medium, never on Low
-  (`mover_shadow_reach`, the `MoverShadow` marker); far cells cast from the
+  700 / 160 m on High, 250 / 70 m on Medium; on Low vehicles within 45 m, so
+  a car beside you stands on its shadow and its roof keeps the sun out of the
+  cabin (`mover_shadow_reach`, the `MoverShadow` marker); far cells cast from the
   simplified mesh. Weathered twins (`weathering.rs`) copy the marks
   (`copy_marks`), since the twin is the mesh drawn.
 - `ND_FAR_LOD=0` draws every chunk at full detail at every distance (for

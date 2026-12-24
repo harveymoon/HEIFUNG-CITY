@@ -17,6 +17,7 @@ use super::far_lod::FarParts;
 use super::*;
 use crate::camera::OrbitCamera;
 use bevy::tasks::{block_on, Task};
+use nd_procgen::depth::{ASPHALT_Y, PAVE_Y};
 
 /// Cells per side, and a cell's size (m).
 pub(super) const SIDE: usize = 256;
@@ -179,7 +180,7 @@ fn paint(s: &Scene) -> Painted {
                     if q.distance(a.lerp(b, t)) > half || top[k] > ground[k] + 1.5 {
                         continue;
                     }
-                    top[k] = w.a.y + (w.b.y - w.a.y) * t;
+                    top[k] = w.a.y + (w.b.y - w.a.y) * t + if walk { PAVE_Y } else { ASPHALT_Y };
                     color[k] = if walk { paving } else { asphalt };
                 }
             }
@@ -215,7 +216,9 @@ fn paint(s: &Scene) -> Painted {
 
 fn image_of(p: &Painted) -> Image {
     let bytes: Vec<u8> = p.cells.iter().flatten().flat_map(|v| super::coast_look::f16_bits(*v).to_le_bytes()).collect();
-    Image::new(Extent3d { width: SIDE as u32, height: SIDE as u32, depth_or_array_layers: 1 }, TextureDimension::D2, bytes, TextureFormat::Rgba16Float, RenderAssetUsages::RENDER_WORLD)
+    let mut img = Image::new(Extent3d { width: SIDE as u32, height: SIDE as u32, depth_or_array_layers: 1 }, TextureDimension::D2, bytes, TextureFormat::Rgba16Float, RenderAssetUsages::RENDER_WORLD);
+    img.sampler = ImageSampler::linear();
+    img
 }
 
 /// Keep the map around the eye, and the car paints looking in it.
@@ -334,7 +337,7 @@ mod tests {
         let at = |x: usize, z: usize| p.cells[z * SIDE + x];
         let front = at(30, 10);
         assert!((front[3] - h).abs() < 0.01 && front[0] > 0.3 && front[1] < 0.1, "{front:?}");
-        assert_eq!(at(30, 4), [0.05, 0.05, 0.05, 0.0]);
+        assert_eq!(at(30, 4), [0.05, 0.05, 0.05, ASPHALT_Y], "the road, as high as it is drawn");
         assert_eq!(at(30, 8)[0], 0.25, "the sidewalk");
         assert!((p.top - h).abs() < 0.01);
         assert_eq!(at(200, 200)[3], 0.0);

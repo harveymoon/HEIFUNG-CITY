@@ -153,7 +153,9 @@ pub(super) enum MoverShadow {
 
 /// How far from the camera vehicles and people cast shadows, by tier. High:
 /// every car the city camera (450 m) sees has its shadow under it, people
-/// while a figure is more than a few pixels tall. Low has none.
+/// while a figure is more than a few pixels tall. On Low only the vehicles
+/// beside you: a car stands on its shadow, and its roof keeps the sun out of
+/// the cabin.
 pub(super) fn mover_shadow_reach(tier: super::look::Quality, m: MoverShadow) -> f32 {
     use super::look::Quality;
     match (tier, m) {
@@ -161,7 +163,8 @@ pub(super) fn mover_shadow_reach(tier: super::look::Quality, m: MoverShadow) -> 
         (Quality::High, MoverShadow::Person) => 160.0,
         (Quality::Medium, MoverShadow::Vehicle) => 250.0,
         (Quality::Medium, MoverShadow::Person) => 70.0,
-        (Quality::Low, _) => 0.0,
+        (Quality::Low, MoverShadow::Vehicle) => 45.0,
+        (Quality::Low, MoverShadow::Person) => 0.0,
     }
 }
 
