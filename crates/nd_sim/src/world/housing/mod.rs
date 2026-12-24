@@ -27,6 +27,15 @@ impl World {
         Some((p.estate, self.estate.housing.get(p.estate)?, p))
     }
 
+    /// The seed a building's looks come from: its own, or its estate's one
+    /// design where every block is the same building.
+    pub fn looks_seed(&self, bid: BuildingId) -> u64 {
+        match self.housing_of(bid) {
+            Some((_, e, _)) if e.design.same => e.design.seed,
+            _ => self.buildings.get(bid).map_or(0, |b| b.seed),
+        }
+    }
+
     /// The estate on whose ground `p` lies.
     pub fn housing_at(&self, p: Vec2) -> Option<HousingId> {
         self.estate.housing.iter().find(|(_, e)| point_in_polygon(p, &e.site)).map(|(id, _)| id)

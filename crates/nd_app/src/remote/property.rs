@@ -37,6 +37,8 @@ fn form_key(f: Form) -> &'static str {
         Form::MegaMall => "mega_mall",
         Form::MegaBlock => "mega_block",
         Form::PodiumTower => "podium_tower",
+        Form::EstateBlock => "estate_block",
+        Form::EstateHouse => "estate_house",
     }
 }
 

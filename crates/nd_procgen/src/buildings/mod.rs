@@ -38,6 +38,8 @@ mod goods_detail;
 mod dense;
 /// [r4-style] The Hong Kong detail pass (docs/STYLE_REFERENCE.md).
 pub mod hk;
+/// [r46-estates] Housing estates: one design, four to twelve times.
+pub mod housing;
 /// [capsule] The Capsule district's white domes, saucers and pill towers.
 mod capsule;
 /// [r4-brick] Foundry Row's Brick & Steel: rows, lofts, pub, hall, estate.
@@ -235,6 +237,8 @@ pub fn generate_styled_extras(
     extras: &Extras,
 ) -> Geometry {
     let mut rng = rng_for(seed, 13);
+    // [r46-estates] A block of an estate is what the estate's design says.
+    let (floors, tier) = extras.housing.map_or((floors, tier), |b| (b.estate.design.floors, b.estate.design.tier));
     let r = rules.for_land_use(land_use);
     // [districts] A look re-tints the walls, windows and signs.
     let tinted = extras.look.filter(|_| extras.service.is_none() && extras.plant.is_none()).map(|l| district::apply(l, rules.style(tier), r, palette));
@@ -269,6 +273,9 @@ pub fn generate_styled_extras(
         // [fix/buildings-ui] Stripped out first: the power is off.
         construction::lights_out(&mut g);
         construction::demolition_site(&mut g, &ctx, &mut rng, progress);
+        return g;
+    }
+    if let Some(g) = extras.housing.and_then(|b| housing::draw(&ctx, lot, finish, &mut rng, extras, &b)) {
         return g;
     }
     if let Some(progress) = extras.construction {

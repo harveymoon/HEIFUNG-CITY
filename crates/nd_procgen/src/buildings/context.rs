@@ -3,6 +3,7 @@
 use super::*;
 
 /// Everything a style generator needs.
+#[derive(Clone)]
 pub struct Ctx<'a> {
     pub frame: Frame,
     pub rules: &'a LandUseRules,
@@ -123,7 +124,7 @@ impl std::fmt::Debug for GroundSource<'_> {
 /// words on an office with one business). Signs follow the tenants: a
 /// tenant moving in or out raises `BuildingChanged`, which redraws the
 /// building with its new units.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SignPlan<'a> {
     /// The businesses the style's boards name, each once: the building's
     /// own business (unless its shopfront sign names it: `shopfronts`),
@@ -354,6 +355,9 @@ pub struct Extras<'a> {
     pub tower: Option<nd_sim::towers::Tower>,
     /// [megablocks] A mega-corp's arcology: its plan (towers, storeys).
     pub megablock: Option<nd_sim::megablock::MegaBlock>,
+    /// [r46-estates] The housing estate it is a block of: its shape, colors
+    /// and roof are the estate's one design (`housing.rs`).
+    pub housing: Option<super::housing::BlockLook<'a>>,
     /// [r25-tall] (Harvey flag 10) Built on dear land
     /// (`Building::prime_site`): never a bottom-tier style
     /// (`choose::bottom_tier`).
@@ -468,7 +472,7 @@ pub struct Extras<'a> {
 
 impl Default for Extras<'_> {
     fn default() -> Self {
-        Self { prime_site: false, split: 0, rooftop: 0, plant_scale: 1.0, parking: None, own_parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, story: None, night_story: None, landmark: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_by_water: false, site_crew: 0, site_clear: 0.0, site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, campground: false, ground: None, kept_trees: &[], keep_trees: 0.0, coat: None, age_days: 0.0, street_edges: &[] }
+        Self { prime_site: false, split: 0, rooftop: 0, plant_scale: 1.0, parking: None, own_parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, story: None, night_story: None, landmark: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_by_water: false, site_crew: 0, site_clear: 0.0, site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, campground: false, ground: None, kept_trees: &[], keep_trees: 0.0, coat: None, age_days: 0.0, street_edges: &[], housing: None }
     }
 }
 

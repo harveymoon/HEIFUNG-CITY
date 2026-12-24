@@ -81,6 +81,8 @@ pub fn group(s: Style) -> &'static str {
         // [megablocks] the corps' arcologies sit with the league towers
         Supertall | MegaBlock => "League towers",
         PodiumTower => "Residential",
+        // [r46-estates] the designs of a housing estate
+        EstateTower | EstateSlab | EstateWalkup | EstateLuxe | EstateHouse => "Homes and estates",
         BeachResort | WaterfrontHotel | PierRestaurant | BeachBar | BoatRental => "Waterfront",
         DomeHouse | SaucerHouse | PopsicleDome | TwinDomes | DomePods | CapsuleTower | SaucerStack | StiltTower | DomeHall | DomeCampus => "Capsule district",
         StripMall | Mall | MegaMall => "Malls",
@@ -219,6 +221,9 @@ fn heights(s: Style, family: Family) -> &'static [u8] {
     if s == Style::Supertall {
         return &[60, 120, 200];
     }
+    if matches!(s, Style::EstateTower | Style::EstateLuxe) {
+        return &[12, 30];
+    }
     match family {
         Family::Slum | Family::Walkup => &[3, 6],
         Family::Slab => &[6, 14],
@@ -281,6 +286,10 @@ pub fn lot_size(s: Style, tier: Tier) -> (f32, f32) {
         Brewery | Distillery | BottlingPlant | DrugPlant | BatchingPlant | SawMill | TextileMill => (60.0, 52.0),
         CementWorks => (80.0, 70.0),
         FashionWholesale => (30.0, 20.0),
+        // [r46-estates] room for the design's own footprint and its canopies
+        EstateSlab => (48.0, 32.0),
+        EstateTower | EstateWalkup | EstateLuxe => (40.0, 38.0),
+        EstateHouse => (18.0, 28.0),
         Stadium | Arena | GrandPark | Zoo | AmusementPark | BotanicalGarden | ConventionCentre | MegaMall | ShippingPort | PowerCoal | PowerNuclear | PowerSolar | PowerWind | PowerHydro | PowerTidal | PowerGeothermal | FreightYard | CentralStation | StripMine | OilField | Refinery | Farmstead | CowFarm | Feedlot | Prison | University | CasinoResort | SkySlab | CultureHouse | Megastructure | MegaBlock => (130.0, 110.0),
         Hospital | School | MarketHall | Mall | MegaHotel | Mansion | ArtMuseum | ScienceMuseum | HistoryMuseum | ConcertHall | Cathedral | LedgeHouse | PrairieHall | HillChapel | FanLibrary | Aquarium | Observatory | PleasurePier | Station | ContainerYard | TruckLot | Smelter | ChemicalWorks | ChickenFarm | Slaughterhouse | TankFarm | Depot | Junkyard | Factory | FabPlant | BusDepot | TrashDepot | Incinerator | RecyclingPlant | TransferStation | TrashCompany | MarinaLarge | FishingPortLarge | FerryTerminal | GolfRange | BeachResort | Beach | TrailerPark | Suburb | Supertall | CarDealer | StripMall | Casino | Cinema | DomeCampus | Courthouse | Ministry | CivicTower | FoundryWorks | GasWorks | LoftEstate | SawtoothFactory | CulDeSac | GardenManor | StoneManor => (75.0, 65.0),
         _ => match tier {

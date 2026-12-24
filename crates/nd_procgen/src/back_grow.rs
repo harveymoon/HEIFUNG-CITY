@@ -217,9 +217,10 @@ pub struct Owner<'a> {
 const ADU_MAX_TOP_M: f32 = 11.0;
 
 /// Styles a second block is never drawn in (they stand for one building
-/// on its own site): the league towers, arcologies, landmarks.
+/// on its own site): the league towers, arcologies, landmarks, the blocks
+/// of a housing estate.
 fn copyable(s: Style) -> bool {
-    !(s.is_attraction() || matches!(s, Style::Supertall | Style::MegaBlock))
+    !(s.is_attraction() || matches!(s, Style::Supertall | Style::MegaBlock | Style::EstateTower | Style::EstateSlab | Style::EstateWalkup | Style::EstateLuxe | Style::EstateHouse))
 }
 
 /// [r26-backlots] A granny flat (`adu`) or a second block on the back

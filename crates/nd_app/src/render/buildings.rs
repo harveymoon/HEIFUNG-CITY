@@ -219,7 +219,8 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
     let kept = if b.land_use != nd_sim::LandUse::Park && b.demolition.is_none() && world.deck_soffit_over(&lot.polygon).is_none() { kept_wild_spots(world, kit, b.lot, &lot.polygon) } else { Vec::new() };
     let kept_at: Vec<nd_sim::Vec2> = kept.iter().map(|s| s.p).collect();
     // [r42-density] A podium tower has shops on both streets of a corner.
-    let street_edges = if b.plot.form == Some(nd_sim::estate::Form::PodiumTower) { nd_sim::zoning::street_edges(&lot.polygon, &world.roads) } else { Vec::new() };
+    // [r46-estates] An estate has its wall and its gate along its streets.
+    let street_edges = if b.plot.form.is_some_and(|f| f == nd_sim::estate::Form::PodiumTower || f.is_housing()) { nd_sim::zoning::street_edges(&lot.polygon, &world.roads) } else { Vec::new() };
     // What decides the style comes from `style_extras`, the same inputs the
     // style book and the inspector's label use (a taxi company's yard is a
     // surface lot whose cabs `render/taxis.rs` stands in the bays); only
@@ -264,7 +265,7 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
             // [r43-color] And in its own style: among the neighbors it had.
             let (coat, among) = if d.seed == b.seed { (styles.coat(id), styles.neighbours(id)) } else { (styles.coat_coming_down(id), styles.neighbors_coming_down(id)) };
             let age_days = world.clock.tick.saturating_sub(d.built) as f32 / nd_sim::clock::MINUTES_PER_DAY as f32;
-            let extras = Extras { powered: b.powered, park: lot.park.as_ref(), demolition: Some(d.progress), neighbours: among, animated_cranes: true, look: d.look, coat, age_days, ..Extras::default() };
+            let extras = Extras { powered: b.powered, park: lot.park.as_ref(), demolition: Some(d.progress), neighbours: among, animated_cranes: true, look: d.look, coat, age_days, street_edges: &street_edges, housing: extras.housing.filter(|_| d.seed == b.seed), ..Extras::default() };
             generate_building(lot, d.land_use, d.floors, d.tier, d.condition, d.seed, kit.rules, kit.palette, &extras)
         }
         None => generate_building(lot, b.land_use, b.floors, b.tier, b.condition, b.seed, kit.rules, kit.palette, &extras),
@@ -282,7 +283,7 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
             nd_procgen::terrain::forest::draw_kept(&mut g, kit.palette, &kept, &lot.polygon);
             // [r43-land] And the garden of a low one: what is left of its
             // lawn and beds is planted.
-            if b.construction.is_none() && b.floors <= 5 && matches!(b.land_use, nd_sim::LandUse::Residential | nd_sim::LandUse::Commercial | nd_sim::LandUse::Civic) {
+            if b.construction.is_none() && b.floors <= 5 && b.plot.housing.is_none() && matches!(b.land_use, nd_sim::LandUse::Residential | nd_sim::LandUse::Commercial | nd_sim::LandUse::Civic) {
                 nd_procgen::terrain::forest::plant_yard(&mut g, kit.palette, &lot.polygon, &nd_sim::zoning::street_edges(&lot.polygon, &world.roads));
             }
         }
