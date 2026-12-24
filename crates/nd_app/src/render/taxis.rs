@@ -79,7 +79,7 @@ pub(super) fn sync_taxis(mut commands: Commands, sim: Res<Sim>, assets: Res<Game
         }
         let v = vr.variant(&mut meshes, &model, &assets.palette);
         let pose = Transform::from_translation(Vec3::new(p.x, 0.05, p.y)).with_rotation(Quat::from_rotation_y(-heading));
-        let body = v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, ParkedCabTag, Grounded));
+        let body = v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, ParkedCabTag, Grounded, super::close_cars::Number::of_cab(id)));
         v.spawn_lamps(&mut commands, mats.glow(), body, LampOf::Cab(id));
         // [r45-cars] Its driver waits for a fare at the wheel.
         if waits {

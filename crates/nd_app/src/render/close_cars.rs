@@ -244,10 +244,33 @@ fn key_of<K: slotmap::Key>(k: K) -> u64 {
     k.data().as_ffi()
 }
 
-/// A car's number (`car_paint` writes it on the plates).
-fn plate_of(car: Option<nd_sim::VehicleId>, or: u64) -> u32 {
-    let k = car.map_or(or, |v| key_of(v));
-    (nd_sim::hash::mix2(k, 0x9_1A7E) % 121_670_000) as u32
+/// The number on a vehicle's plates (`car_paint` writes it). A parked one
+/// carries it as a component, and it is the one it drives off with.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Number(u32);
+
+impl Number {
+    fn new(k: u64) -> Number {
+        Number((nd_sim::hash::mix2(k, 0x9_1A7E) % 121_670_000) as u32)
+    }
+
+    pub(super) fn of_vehicle(v: nd_sim::VehicleId) -> Number {
+        Number::new(key_of(v))
+    }
+
+    pub(super) fn of_cab(c: nd_sim::taxi::CabId) -> Number {
+        Number::new(nd_sim::hash::mix2(key_of(c), 0xCAB))
+    }
+
+    /// Of a vehicle on the road: somebody's car, a cab, or any other for as
+    /// long as its trip lasts.
+    fn on_the_road(w: &World, id: CarId) -> Number {
+        match w.traffic.cars.get(id).map(|c| (c.owned, c.errand)) {
+            Some((Some(v), _)) => Number::of_vehicle(v),
+            Some((_, nd_sim::Errand::Taxi(cab))) => Number::of_cab(cab),
+            _ => Number::new(key_of(id)),
+        }
+    }
 }
 
 /// The people the sim has in a road vehicle, by seat: whoever drives it
@@ -299,7 +322,7 @@ pub(super) fn sync_close_cars(
     mut meshes: ResMut<Assets<Mesh>>,
     (mut paints, mut std): (ResMut<Assets<CarPaintMaterial>>, ResMut<Assets<StandardMaterial>>),
     cams: Query<&GlobalTransform, With<OrbitCamera>>,
-    cars: Query<(Entity, &GlobalTransform, &CloseUp, &InheritedVisibility, Option<&Driven>, Option<&Children>, Option<&Aboard>, Option<&Rolls>)>,
+    cars: Query<(Entity, &GlobalTransform, &CloseUp, &InheritedVisibility, Option<&Driven>, Option<&Children>, Option<&Aboard>, Option<&Rolls>, Option<&Number>)>,
     near: Query<(), (With<CarDetail>, Without<CloseTag>, Without<WheelTag>)>,
     mut ranges: Query<&mut VisibilityRange>,
     mut wheel_meshes: Query<&mut Mesh3d, With<WheelTag>>,
@@ -384,7 +407,7 @@ pub(super) fn sync_close_cars(
     let (glass, glow) = (vr.glass.clone().unwrap_or_default(), mats.glow());
     let caster = cc.caster.get_or_insert_with(|| std.add(StandardMaterial { cull_mode: None, double_sided: true, ..default() })).clone();
     for &(d, e) in close.iter().take_while(|c| c.0 < r * AHEAD) {
-        let Ok((_, _, up, _, driven, children, ..)) = cars.get(e) else { continue };
+        let Ok((_, _, up, _, driven, children, _, _, number)) = cars.get(e) else { continue };
         let Some(set) = cc.sets.get_mut(&up.key) else {
             if cc.jobs.len() < JOBS && !cc.jobs.contains_key(&up.key) {
                 let (key, pal) = (up.key, assets.palette.clone());
@@ -399,8 +422,8 @@ pub(super) fn sync_close_cars(
         }
         let near = children.and_then(|c| c.iter().find(|c| near.contains(*c)));
         let mut ents = Vec::new();
-        let owned = driven.and_then(|d| sim.world.traffic.cars.get(d.0)).and_then(|c| c.owned);
-        let tag = MeshTag(plate_of(owned, driven.map_or(e.to_bits(), |d| key_of(d.0))));
+        let number = number.copied().or(driven.map(|d| Number::on_the_road(&sim.world, d.0))).unwrap_or(Number::new(e.to_bits()));
+        let tag = MeshTag(number.0);
         let range = close_visibility(r);
         let mut solid = |commands: &mut Commands, p: &Piece, at: Transform| {
             ents.push(commands.spawn((Mesh3d(p.0.clone()), MeshMaterial3d(paint.clone()), at, tag.clone(), NotShadowCaster, range.clone(), CarDetail(p.1), CloseTag, ChildOf(e))).id());
@@ -580,6 +603,19 @@ mod tests {
         assert_eq!(Aboard::Car(cars[0]).people(&w), [None]);
         w.taxis.cabs[id].job = CabJob::Fare { rider, from: SVec2::ZERO };
         assert_eq!(Aboard::Car(cars[0]).people(&w), [None, Some(rider)]);
+    }
+
+    /// Somebody's car and a cab drive with the number they are parked with,
+    /// and no two have the same.
+    #[test]
+    fn a_car_drives_off_with_the_number_it_was_parked_with() {
+        let (mut w, cars) = street(3);
+        let mine = slotmap::SlotMap::<nd_sim::VehicleId, ()>::with_key().insert(());
+        w.traffic.cars[cars[0]].owned = Some(mine);
+        let id = cab(&mut w, cars[1], CabJob::Idle);
+        let on = |k: usize| Number::on_the_road(&w, cars[k]);
+        assert_eq!((on(0), on(1)), (Number::of_vehicle(mine), Number::of_cab(id)));
+        assert!(on(0) != on(1) && on(1) != on(2) && on(0) != on(2));
     }
 
     /// A unit has a crew aboard on the road and on its beat; on scene they
