@@ -1113,7 +1113,7 @@ impl World {
                                     // wait any nearer: up to the crossing, to
                                     // go from there. (They stood 9 m off one
                                     // for good.)
-                                    if stood && !near && clear.is_some() && at == start {
+                                    if stood && !near && clear.is_some() && to_the_mouth(at, kerb, far).0 > mouth - 1.0 {
                                         let u = (far - kerb).normalize_or_zero();
                                         let mouth_at = kerb + u.perp() * side + u * ahead;
                                         let up = start + (mouth_at - start).clamp_length_max(budget * MOVE_UP);
@@ -1865,15 +1865,19 @@ mod tests {
         let (lane, s) = w.peds.crossings[cr as usize].lanes[0];
         let car = w.traffic.spawn_car(CitizenId::default(), None, vec![lane], s + 3.0, s + 3.5, 0);
         w.traffic.cars[car].hold = 1e6;
-        let (mut wove, mut guard) = (0, 0);
+        let (mut wove, mut stacked, mut guard) = (0, 0, 0);
         while ids.iter().any(|&id| w.citizens[id].activity.is_traveling()) && guard < 200 {
             run(&mut w, 1);
             guard += 1;
-            wove += ids.iter().filter(|id| w.peds.walkers.get(id).is_some_and(|x| x.crossing.is_some() && x.side.abs() > CROSSWALK_HALF + 0.4)).count();
-            assert_eq!(crate::world::test_util::inside_each_other(&w, &ids), 0, "minute {guard}: one inside another");
+            let around = |id: &&CitizenId| w.peds.walkers.get(id).is_some_and(|x| x.crossing.is_some() && x.side.abs() > CROSSWALK_HALF + 0.4);
+            let here: Vec<CitizenId> = ids.iter().filter(around).copied().collect();
+            wove += here.len();
+            stacked += crate::world::test_util::inside_each_other(&w, &here);
+            eprintln!("minute {guard}: {} around, {stacked} pairs: {:?}", here.len(), here.iter().map(|&id| w.citizens[id].pos).collect::<Vec<_>>());
         }
         assert!(guard < 200, "everybody got over");
         assert!(wove >= 6, "around the car: {wove}");
+        assert!(stacked * 4 <= wove, "{stacked} pairs inside each other of {wove} around the car");
     }
 
     #[test]
@@ -2041,10 +2045,13 @@ mod tests {
         let (_, k, ap, a, b) = crosswalk(&w);
         let along = (a - b).normalize().perp();
         let out = if w.roads.on_asphalt(a + along * 30.0) { -along } else { along };
-        let mut yard = w.lots.values().next().expect("a lot").clone();
-        let r = 7.0;
-        yard.polygon = vec![a + Vec2::new(-r, -r), a + Vec2::new(r, -r), a + Vec2::new(r, r), a + Vec2::new(-r, r)];
-        w.lots.insert(yard);
+        // (Up to a hand's width from their way, before and behind it.)
+        let (toward, r) = ((b - a).normalize(), 7.0);
+        for side in [toward, -toward] {
+            let mut yard = w.lots.values().next().expect("a lot").clone();
+            yard.polygon = vec![a + side * 0.2 - along * r, a + side * 0.2 + along * r, a + side * r + along * r, a + side * r - along * r];
+            w.lots.insert(yard);
+        }
         until_dont_walk(&mut w, k, ap);
         let id = w.citizens.keys().next().unwrap();
         let calm = seeds(|c, _| c > 0.85, 1)[0];

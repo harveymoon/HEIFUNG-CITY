@@ -549,7 +549,9 @@ impl World {
             return self.free_place(spot, me, from, reach).filter(|p| p.distance(kerb) + CLOSE_UP_BY < far).unwrap_or(from);
         }
         let level = self.walk.crossings.get(cr as usize).map_or(0.0, |c| self.street_level(c.segment, kerb));
-        self.free_place(spot, me, from, reach).or_else(|| self.free_place(Spot::around(from, level), me, from, reach)).unwrap_or(from)
+        let here = Spot::around(from, level);
+        let stays = |w: &World, t: &mut Table| (t.holds(w, from) && w.peds.room.nobody_stands(from, level, me)).then_some(from);
+        self.free_place(spot, me, from, reach).or_else(|| self.with_table(here, stays)?).or_else(|| self.free_place(here, me, from, reach)).unwrap_or(from)
     }
 
     /// What the leg `a` to `b` of a walk is like, kept: every walker of the

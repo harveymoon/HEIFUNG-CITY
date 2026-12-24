@@ -1519,10 +1519,13 @@ Citizens are rendered from their simulated positions every frame.
   on good ground (`Ground::look`: not on the road, in a bike's way, in a wall, on a lot, in a
   doorway, on a stair's foot, in the water) with nobody within `STAND_SPACE` (0.5 m), and keeps it
   until they leave (closing up when room opens well nearer). At a full corner that is further back
-  along the sidewalk; on a raised path it is along the railings. `standing::Room` holds every body's
+  along the sidewalk, with every place within 6 m of a point taken it is further off
+  (`Spot::Beyond`); on a raised path it is along the railings, up on a viaduct or a bridge on its
+  sidewalk, whatever lies below. Who waits too far back from a crossing to step onto it in one tick
+  walks up to it first, when it is clear. `standing::Room` holds every body's
   place at the tick's end and half way through it; walkers step aside or fall back for it
-  (`Room::way_past`).
-  *Walkers* keep to their right of the leg's middle within the room beside it (`leg_room`: between
+  (`Room::way_past`), and go around a car that stands on a crosswalk side by side, too.
+  *Walkers* keep to their right of the leg's middle within the room beside it (`walk_leg`: between
   the lots built on and the lower steps of stairs). Where both sidewalks of a street cost about the
   same (5%, `walk::route::OTHER_SIDE`) half of all households walk on the one and half on the other
   (`walk::Hand`, `World::hand_of`), and those who go together walk side by side where there is room
@@ -1545,7 +1548,8 @@ Citizens are rendered from their simulated positions every frame.
   does who comes down a footbridge's stairs to a full lane, and who comes out of a door to one: they
   wait beside it first, the bike at their side, each in a place of their own (`wait_at_the_door`).
   From the sidewalk a rider gets into a lane only where there is a free place in it, never in among
-  those in line there. A
+  those in line there. After three minutes of that a place is kept free for the one who has waited
+  longest beside it (`places_to_get_in`), so a queue that moves lets them in one at a time. A
   sharp right turn goes around the tip of the block, not over it. A ride keeps
   to its line along the street up to the door (`with_front_streets`).
   *Floors* (`walk/floors.rs`, `walk/decks.rs`, `world/person_level.rs`): how high what is drawn
