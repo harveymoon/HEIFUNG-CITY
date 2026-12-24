@@ -616,28 +616,6 @@ pub(super) fn sync_coast(
 #[derive(Component, Clone)]
 pub(super) struct ShorePropTag;
 
-fn tile_middle((i, j): (i32, i32)) -> Vec3 {
-    let side = nd_procgen::terrain::shore_props::TILE;
-    Vec3::new((i as f32 + 0.5) * side, 0.0, (j as f32 + 0.5) * side)
-}
-
-/// One tile's meshes, each with its origin in the middle of the tile: Bevy
-/// measures a detail layer's fade from there. With the world's as theirs
-/// they cast shadows and were not drawn a few hundred meters from the middle
-/// of the map.
-fn tile_meshes(g: &nd_procgen::Geometry, k: (i32, i32)) -> Vec<super::cell_jobs::ReadyMesh> {
-    let at = tile_middle(k);
-    super::mesh_util::geometry_layers(g)
-        .map(|(lod, s, m)| {
-            let mut m = m.clone();
-            for p in &mut m.positions {
-                *p = [p[0] - at.x, p[1], p[2] - at.z];
-            }
-            (s, super::to_mesh(&m, true), lod)
-        })
-        .collect()
-}
-
 /// The ground taken by lots, zones and clearings, each with its bounds.
 fn taken_ground<'a>(w: &'a nd_sim::World, cleared: &'a [Vec<SVec2>]) -> impl Iterator<Item = (SVec2, SVec2, &'a [SVec2])> {
     let polys = w.zones.values().map(|z| z.polygon.as_slice()).chain(w.lots.values().map(|l| l.polygon.as_slice())).chain(cleared.iter().map(|p| p.as_slice()));
@@ -702,7 +680,7 @@ pub(super) fn lay_shore(w: &nd_sim::World, coast: &Coast, drawn: &nd_procgen::dr
     let props: Vec<_> = props.into_iter().collect();
     let tiles = super::mesh_util::par_map(&props, 4, |(k, (g, _))| {
         let made = g.fingerprint();
-        (*k, made, (lie.get(k) != Some(&made)).then(|| tile_meshes(g, *k)))
+        (*k, made, (lie.get(k) != Some(&made)).then(|| super::cell_jobs::geometry_meshes(g)))
     });
     ShoreLaid { roads: w.roads.version, taken: shore_taken_key(w, coast), tiles }
 }
@@ -755,12 +733,7 @@ pub(super) fn sync_shore_props(
             (None, was) => was.map_or_else(Vec::new, |w| w.1),
             (Some(parts), was) => {
                 was.into_iter().flat_map(|w| w.1).for_each(|e| commands.entity(e).despawn());
-                let at = tile_middle(k);
-                let ents = super::cell_jobs::spawn_meshes(&mut commands, &mut meshes, &mats, parts, ShorePropTag);
-                ents.iter().for_each(|e| {
-                    commands.entity(*e).insert(Transform::from_translation(at));
-                });
-                ents
+                super::cell_jobs::spawn_meshes(&mut commands, &mut meshes, &mats, parts, ShorePropTag)
             }
         };
         drawn.insert(k, (made, ents));

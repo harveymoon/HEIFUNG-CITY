@@ -111,17 +111,19 @@ pub(super) fn sync_undercroft(mut commands: Commands, mut meshes: ResMut<Assets<
         return;
     }
     lights::tag_windows(&mut geo, None);
-    for (lod, s, data) in geometry_layers(&geo) {
-        let mesh = Mesh3d(meshes.add(to_mesh(data, !s.is_glow())));
-        let e = if s.is_glow() {
-            commands.spawn((mesh, MeshMaterial3d(mats.windows.clone()), Transform::IDENTITY, UndercroftTag, NotShadowCaster, NotShadowReceiver)).id()
-        } else if lod != nd_procgen::Lod::Base {
-            // [r13-detail] The bays' detail within its band.
-            commands.spawn((mesh, MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, UndercroftTag, detail_range(lod))).id()
+    for m in super::cell_jobs::geometry_meshes(&geo) {
+        let mut e = commands.spawn((Mesh3d(meshes.add(m.mesh)), Transform::from_translation(m.at), UndercroftTag));
+        if m.surface.is_glow() {
+            // Windows and lamps, lit by the hour.
+            e.insert((MeshMaterial3d(mats.windows.clone()), NotShadowCaster, NotShadowReceiver));
         } else {
-            commands.spawn((mesh, MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, UndercroftTag)).id()
-        };
-        state.ents.push(e);
+            e.insert(MeshMaterial3d(mats.surface(m.surface)));
+        }
+        if m.lod != nd_procgen::Lod::Base {
+            // [r13-detail] The bays' detail within its band.
+            e.insert(detail_range(m.lod));
+        }
+        state.ents.push(e.id());
     }
 }
 

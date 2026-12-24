@@ -132,10 +132,8 @@ pub(super) fn sync_crossings(
             let rig = rigs(c);
             let mut g = Geometry::default();
             furniture(&mut g, pal, &rig);
-            for e in spawn_geometry(&mut commands, &mut meshes, &mats, &g, CrossingPart) {
-                commands.entity(e).insert(Transform::from_xyz(0.0, y, 0.0));
-                ents.push(e);
-            }
+            nd_procgen::terrain::raise_geometry(&mut g, y);
+            ents.extend(spawn_geometry(&mut commands, &mut meshes, &mats, &g, CrossingPart));
             for r in &rig {
                 let turn = Quat::from_rotation_y(-r.facing.y.atan2(r.facing.x));
                 for (side, l) in r.lamps.iter().enumerate() {

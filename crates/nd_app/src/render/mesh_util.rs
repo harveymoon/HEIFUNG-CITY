@@ -123,28 +123,89 @@ pub(super) fn geometry_layers(geo: &Geometry) -> impl Iterator<Item = (nd_procge
     geo.iter().map(|(s, m)| (nd_procgen::Lod::Base, s, m)).chain(nd_procgen::Lod::DETAIL.into_iter().flat_map(move |l| geo.detail_iter(l).map(move |(s, m)| (l, s, m))))
 }
 
-/// Spawn one entity per non-empty surface of a geometry. Glow strips are
-/// thin unlit decals: they neither cast nor receive shadows, which also
-/// keeps them out of the shadow passes.
-///
-/// [r13-detail] The detail layers come too, each within its distance band
-/// ([`detail_range`]), as a building chunk's are: parks, vacant lots, the
-/// undercroft and every other world-placed geometry fade their detail at
-/// the same distances. (Previews and the viewer draw their own meshes.)
-pub(super) fn spawn_geometry<T: Component + Clone>(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, geo: &Geometry, tag: T) -> Vec<Entity> {
-    let mut out = Vec::new();
-    for (lod, s, data) in geometry_layers(geo) {
-        let mesh = to_mesh(data, !s.is_glow());
-        let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag.clone()));
-        if s.is_glow() {
-            e.insert((NotShadowCaster, NotShadowReceiver));
+/// [r31-faraway] A mesh's triangles sorted into squares `cell` meters wide
+/// (by each triangle's first corner), each with the middle of its square.
+/// The squares come out in a fixed order.
+pub(super) fn split_by_cell(m: &MeshData, cell: f32) -> Vec<(SVec2, MeshData)> {
+    let mut cells: std::collections::BTreeMap<(i32, i32), (MeshData, std::collections::HashMap<u32, u32>)> = Default::default();
+    for tri in m.indices.chunks_exact(3) {
+        let p = m.positions[tri[0] as usize];
+        let key = ((p[0] / cell).floor() as i32, (p[2] / cell).floor() as i32);
+        let (out, map) = cells.entry(key).or_default();
+        for &i in tri {
+            let j = *map.entry(i).or_insert_with(|| {
+                let j = out.positions.len() as u32;
+                out.positions.push(m.positions[i as usize]);
+                if let Some(n) = m.normals.get(i as usize) {
+                    out.normals.push(*n);
+                }
+                if let Some(c) = m.colors.get(i as usize) {
+                    out.colors.push(*c);
+                }
+                if let Some(uv) = m.uvs.get(i as usize) {
+                    out.uvs.push(*uv);
+                }
+                if let Some(t) = m.tangents.get(i as usize) {
+                    out.tangents.push(*t);
+                }
+                if !m.aux.is_empty() {
+                    out.aux.push(m.aux.get(i as usize).copied().unwrap_or_default());
+                }
+                j
+            });
+            out.indices.push(j);
         }
-        if lod != nd_procgen::Lod::Base {
-            e.insert(detail_range(lod));
-        }
-        out.push(e.id());
     }
-    out
+    cells.into_iter().map(|((x, z), (m, _))| (SVec2::new((x as f32 + 0.5) * cell, (z as f32 + 0.5) * cell), m)).collect()
+}
+
+/// The box round some meshes (None: they have no vertex).
+fn bounds<'a>(meshes: impl Iterator<Item = &'a MeshData>) -> Option<(Vec3, Vec3)> {
+    meshes.flat_map(|m| &m.positions).map(|p| Vec3::from(*p)).fold(None, |b: Option<(Vec3, Vec3)>, p| Some(b.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p)))))
+}
+
+/// [r45-near] A detail layer spread wider than this (meters) is cut into
+/// squares this wide.
+const DETAIL_PIECE: f32 = 128.0;
+
+/// [r45-near] A detail layer of `geo` in pieces to draw: where each stands
+/// (its own middle), and its surfaces' meshes about that point.
+///
+/// Bevy measures a mesh's fade from the mesh's origin. With the world's as
+/// theirs, the window frames, sills, rails, tanks and cables of the whole
+/// city faded by the camera's distance from the middle of the map: 320 m out
+/// from there no near detail was drawn on anything, 700 m out no detail at
+/// all, wherever the camera stood. And what lies far apart in one geometry
+/// (the jetties of a whole city, a mile of street) fades part by part.
+pub(super) fn detail_pieces(geo: &Geometry, lod: nd_procgen::Lod) -> Vec<(Vec3, Vec<(Surface, MeshData)>)> {
+    let layer = || geo.detail_iter(lod);
+    let Some((lo, hi)) = bounds(layer().map(|(_, m)| m)) else { return Vec::new() };
+    let pieces: Vec<Vec<(Surface, MeshData)>> = if (hi.x - lo.x).max(hi.z - lo.z) <= DETAIL_PIECE {
+        vec![layer().map(|(s, m)| (s, m.clone())).collect()]
+    } else {
+        let mut squares: std::collections::BTreeMap<(i32, i32), Vec<(Surface, MeshData)>> = Default::default();
+        for (s, m) in layer() {
+            for (mid, part) in split_by_cell(m, DETAIL_PIECE) {
+                squares.entry((mid.x.floor() as i32, mid.y.floor() as i32)).or_default().push((s, part));
+            }
+        }
+        squares.into_values().collect()
+    };
+    pieces
+        .into_iter()
+        .filter_map(|mut parts| {
+            let (lo, hi) = bounds(parts.iter().map(|(_, m)| m))?;
+            let at = (lo + hi) * 0.5;
+            parts.iter_mut().for_each(|(s, m)| super::far_lod::offset(*s, m, at));
+            Some((at, parts))
+        })
+        .collect()
+}
+
+/// Spawn a geometry in world coordinates (`cell_jobs::geometry_meshes`), its
+/// meshes made here and now.
+pub(super) fn spawn_geometry<T: Component + Clone>(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, geo: &Geometry, tag: T) -> Vec<Entity> {
+    super::cell_jobs::spawn_meshes(commands, meshes, mats, super::cell_jobs::geometry_meshes(geo), tag)
 }
 
 /// [r19-photo] [`spawn_geometry`], and the base meshes of the open ground
@@ -153,7 +214,7 @@ pub(super) fn spawn_geometry<T: Component + Clone>(commands: &mut Commands, mesh
 /// this was for (lawn, paving, stone too) is in every surface's own
 /// material now (`materials::surface_code`).
 pub(super) fn spawn_meshes_varied<T: Component + Clone>(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, ready: Vec<super::cell_jobs::ReadyMesh>, tag: T) -> Vec<Entity> {
-    let kinds: Vec<_> = ready.iter().map(|(s, _, lod)| (*s, *lod)).collect();
+    let kinds: Vec<_> = ready.iter().map(|m| (m.surface, m.lod)).collect();
     let ents = super::cell_jobs::spawn_meshes(commands, meshes, mats, ready, tag);
     for ((s, lod), &e) in kinds.into_iter().zip(&ents) {
         if lod == nd_procgen::Lod::Base && super::weathering::ground_kind(s) > 0.0 {
@@ -165,17 +226,17 @@ pub(super) fn spawn_meshes_varied<T: Component + Clone>(commands: &mut Commands,
 
 /// [r13-detail] The `VisibilityRange` of a shared detail band
 /// ([`nd_procgen::DetailBand`]): drawn, and casting shadows, only within
-/// its range of the camera, fading out over its last part. `use_aabb`:
-/// measured to the mesh's bounds (merged meshes: a chunk's detail), else to
-/// its origin (an instanced prop).
-pub(super) fn band_range(band: nd_procgen::DetailBand, use_aabb: bool) -> VisibilityRange {
-    VisibilityRange { start_margin: 0.0..0.0, end_margin: band.fade(), use_aabb }
+/// its range of the camera, fading out over its last part. Measured to the
+/// mesh's origin, by Bevy's culling and by its shader alike: a prop's foot,
+/// the middle of a piece of a merged layer ([`detail_pieces`]).
+pub(super) fn band_range(band: nd_procgen::DetailBand) -> VisibilityRange {
+    VisibilityRange { start_margin: 0.0..0.0, end_margin: band.fade(), use_aabb: false }
 }
 
 /// [r10-chunk-hitch] The distance range a geometry detail layer is drawn
 /// within: its band's ([`band_range`]).
 pub(super) fn detail_range(lod: nd_procgen::Lod) -> VisibilityRange {
-    band_range(nd_procgen::DetailBand::of(lod).unwrap_or(nd_procgen::DetailBand::Mid), true)
+    band_range(nd_procgen::DetailBand::of(lod).unwrap_or(nd_procgen::DetailBand::Mid))
 }
 
 /// Spawn a glow-surface mesh: unlit, no shadows either way.
@@ -248,7 +309,79 @@ pub(super) fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::cell_jobs::geometry_meshes;
     use super::*;
+    use nd_procgen::Lod;
+
+    /// Two boxes of near detail either side of a wall, all about `at`.
+    fn wall_with_sills(at: Vec3) -> Geometry {
+        let mut g = Geometry::default();
+        g.part(Surface::Concrete).boxed(at, Vec3::splat(20.0), 0.0, [1.0; 4]);
+        g.lod(Lod::Near, |g| {
+            g.part(Surface::Metal).boxed(at + Vec3::X * 11.0, Vec3::ONE, 0.0, [1.0; 4]);
+            g.part(Surface::Panel).boxed(at - Vec3::X * 11.0, Vec3::ONE, 0.0, [1.0; 4]);
+        });
+        g
+    }
+
+    /// The vertices of a mesh that stands at `at`, in the world.
+    fn placed(mesh: &Mesh, at: Vec3) -> Vec<Vec3> {
+        let p = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).expect("positions");
+        p.iter().map(|p| Vec3::from(*p) + at).collect()
+    }
+
+    /// [r45-near] A detail layer's meshes stand about the layer's own middle,
+    /// where Bevy measures their fade from (all its surfaces together). About
+    /// the world's middle, the sills and rails of a building 1.1 km out were
+    /// faded away for a camera right in front of it.
+    #[test]
+    fn a_detail_layer_fades_from_its_own_middle() {
+        let at = Vec3::new(900.0, 12.0, -700.0);
+        let ready = geometry_meshes(&wall_with_sills(at));
+        let (base, detail): (Vec<_>, Vec<_>) = ready.iter().partition(|m| m.lod == Lod::Base);
+        assert_eq!((base.len(), detail.len()), (1, 2));
+        assert_eq!(base[0].at, Vec3::ZERO, "what never fades stays in world coordinates");
+        for m in &detail {
+            assert!(m.at.distance(at) < 0.01, "{:?} stands at {:?}", m.surface, m.at);
+            let side = if m.surface == Surface::Metal { 11.0 } else { -11.0 };
+            assert!(placed(&m.mesh, m.at).iter().all(|p| p.distance(at + Vec3::X * side) < 1.0), "and is drawn where it was");
+        }
+        for lod in Lod::DETAIL {
+            assert!(!detail_range(lod).use_aabb, "Bevy's culling measures from where its shader does");
+        }
+    }
+
+    /// [r45-near] What lies far apart in one geometry (the jetties of a whole
+    /// city) is cut into squares, each fading by its own distance; nothing is
+    /// lost or moved, and a leaf still knows its plant.
+    #[test]
+    fn a_detail_layer_spread_wide_fades_part_by_part() {
+        let ends = [Vec3::new(-1200.0, 3.0, 40.0), Vec3::new(-1150.0, 3.0, 44.0), Vec3::new(1300.0, 9.0, -800.0)];
+        let mut g = Geometry::default();
+        for at in ends {
+            g.append(&wall_with_sills(at));
+            g.lod(Lod::Near, |g| {
+                let m = g.part(Surface::Leaves);
+                let from = m.positions.len();
+                m.boxed(at + Vec3::Y * 4.0, Vec3::ONE, 0.0, [1.0; 4]);
+                m.set_aux(from, [at.x, at.z]);
+            });
+        }
+        let pieces = detail_pieces(&g, Lod::Near);
+        let vertices = |g: &Geometry| g.detail_iter(Lod::Near).map(|(_, m)| m.indices.len()).sum::<usize>();
+        assert_eq!(pieces.iter().flat_map(|(_, p)| p).map(|(_, m)| m.indices.len()).sum::<usize>(), vertices(&g), "every triangle, once");
+        assert!(pieces.len() >= 2);
+        for (at, parts) in &pieces {
+            for (s, m) in parts {
+                assert!(m.positions.iter().all(|p| Vec3::from(*p).length() < DETAIL_PIECE), "{s:?} of the piece at {at:?} reaches too far");
+                assert_eq!((m.normals.len(), m.colors.len(), m.uvs.len(), m.tangents.len()), (m.positions.len(), m.positions.len(), m.positions.len(), m.positions.len()));
+                for (p, plant) in m.positions.iter().zip(&m.aux).filter(|_| *s == Surface::Leaves) {
+                    let (p, plant) = (Vec3::from(*p) + *at, Vec3::new(plant[0] + at.x, 0.0, plant[1] + at.z));
+                    assert!(ends.iter().any(|e| (e.x - plant.x).hypot(e.z - plant.z) < 0.01 && (p - *e).length() < 6.0), "a leaf at {p:?} takes itself for one of the plant at {plant:?}");
+                }
+            }
+        }
+    }
 
     /// [r40-view] An empty mesh (Bevy logs a "Use-after-free" for each) is
     /// one zero-area triangle with the same attributes, whatever builder

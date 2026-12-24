@@ -208,8 +208,8 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
     // the deck over the point, so a drive-thru's loops under a viaduct
     // stood in its traffic lane 12 m up.
     let ground = |p: SVec2| rack_ground(w, p);
-    let near = band_range(nd_procgen::DetailBand::Near, false);
-    let mid = band_range(nd_procgen::DetailBand::Mid, false);
+    let near = band_range(nd_procgen::DetailBand::Near);
+    let mid = band_range(nd_procgen::DetailBand::Mid);
     // Racks gone.
     let gone: Vec<u64> = st.racks.keys().copied().filter(|k| !bp.racks.contains_key(k)).collect();
     for k in gone {

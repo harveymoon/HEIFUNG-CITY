@@ -212,6 +212,37 @@ fn an_edit_recalls_a_job_instead_of_copying_the_city() {
     assert_eq!(core.leases_out(), 0);
 }
 
+/// [r45-near] A chunk's detail fades by the camera's distance from it: each
+/// of its meshes stands about its cell's middle, where Bevy measures from,
+/// and is drawn where the building has it.
+#[test]
+fn a_chunks_detail_fades_from_where_it_is() {
+    use bevy::camera::visibility::VisibilityRange;
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).add_plugins(AssetPlugin::default());
+    app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>();
+    let surfaces: Vec<_> = Surface::ALL.iter().map(|_| app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default())).collect();
+    let mats = Materials { surfaces, ..Materials::for_test(default(), default()) };
+    let at = Vec3::new(-940.0, 21.0, 610.0);
+    let mut cell = Geometry::default();
+    for lod in nd_procgen::Lod::DETAIL {
+        cell.lod(lod, |g| g.part(Surface::Metal).boxed(at, Vec3::new(3.0, 1.0, 2.0), 0.3, [1.0; 4]));
+    }
+    let layer = LayerGeo { key: ((-8, 4), Layer::Settled), geo: Geometry::default(), cells: vec![cell], drawn: Vec::new(), sites: Default::default() };
+    let mut r = ready(layer, 0.0);
+    let mut meshes = app.world_mut().remove_resource::<Assets<Mesh>>().unwrap();
+    spawn_layer(&mut app.world_mut().commands(), &mut meshes, &mats, &mut r, 0, None, None);
+    app.world_mut().flush();
+    let w = app.world_mut();
+    let fading: Vec<_> = w.query::<(&VisibilityRange, &Transform, &Mesh3d)>().iter(w).collect();
+    assert_eq!(fading.len(), nd_procgen::Lod::DETAIL.len());
+    for (range, tf, mesh) in fading {
+        assert!(!range.use_aabb && tf.translation.distance(at) < 0.01, "measured from {:?}", tf.translation);
+        let p = meshes.get(&mesh.0).and_then(|m| m.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3()).expect("positions");
+        assert!(p.iter().all(|p| Vec3::from(*p).length() < 2.0), "its vertices lie about that point");
+    }
+}
+
 /// [r39-roads] (PT31-13) Only the glow, whose UVs `tag_windows` codes, wears
 /// the window lights; marking paint wears its own material. In the window
 /// lights its UVs (meters) read as some building's windows, and faces of

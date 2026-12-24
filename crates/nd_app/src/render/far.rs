@@ -44,7 +44,7 @@ use std::hash::{Hash, Hasher};
 
 use super::landscape::LandscapeRender;
 use super::sky::SkyLook;
-use super::{despawn_all, terrain_config, to_mesh, Materials};
+use super::{despawn_all, split_by_cell, terrain_config, to_mesh, Materials};
 use crate::assets::GameAssets;
 use crate::camera::OrbitCamera;
 use crate::sim::Sim;
@@ -458,36 +458,6 @@ fn near_lamps(w: &World, ground: &dyn Fn(SVec2) -> f32) -> MeshData {
         }
     }
     m
-}
-
-/// [r31-faraway] A mesh's triangles sorted into squares `cell` metres wide
-/// (by each triangle's first corner), each with the middle of its square.
-/// The squares come out in a fixed order.
-pub(super) fn split_by_cell(m: &MeshData, cell: f32) -> Vec<(SVec2, MeshData)> {
-    let mut cells: std::collections::BTreeMap<(i32, i32), (MeshData, std::collections::HashMap<u32, u32>)> = Default::default();
-    for tri in m.indices.chunks_exact(3) {
-        let p = m.positions[tri[0] as usize];
-        let key = ((p[0] / cell).floor() as i32, (p[2] / cell).floor() as i32);
-        let (out, map) = cells.entry(key).or_default();
-        for &i in tri {
-            let j = *map.entry(i).or_insert_with(|| {
-                let j = out.positions.len() as u32;
-                out.positions.push(m.positions[i as usize]);
-                if let Some(n) = m.normals.get(i as usize) {
-                    out.normals.push(*n);
-                }
-                if let Some(c) = m.colors.get(i as usize) {
-                    out.colors.push(*c);
-                }
-                if let Some(uv) = m.uvs.get(i as usize) {
-                    out.uvs.push(*uv);
-                }
-                j
-            });
-            out.indices.push(j);
-        }
-    }
-    cells.into_iter().map(|((x, z), (m, _))| (SVec2::new((x as f32 + 0.5) * cell, (z as f32 + 0.5) * cell), m)).collect()
 }
 
 /// How clearly the far silhouettes show: not at all when the fog closes

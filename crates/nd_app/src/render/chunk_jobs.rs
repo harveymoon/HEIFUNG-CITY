@@ -144,7 +144,8 @@ pub(super) fn generate_layer(world: &World, kit: Kit, styles: &StyleBook, key: L
     Some(LayerGeo { key, geo, cells, drawn, sites })
 }
 
-/// One detail layer of a detail cell, as meshes.
+/// One detail layer of a detail cell (a piece of it, when it is wide), as
+/// meshes about its middle `at`.
 pub(super) struct ReadyDetail {
     pub lod: nd_procgen::Lod,
     pub at: Vec3,
@@ -208,20 +209,10 @@ pub(super) fn ready(mut l: LayerGeo, gen_ms: f32) -> ReadyLayer {
     let mut detail = Vec::new();
     for cell in &l.cells {
         for lod in nd_procgen::Lod::DETAIL {
-            let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-            let mut tris = 0;
-            for (_, m) in cell.detail_iter(lod) {
-                for p in &m.positions {
-                    lo = lo.min(Vec3::from(*p));
-                    hi = hi.max(Vec3::from(*p));
-                }
-                tris += m.indices.len() / 3;
+            for (at, parts) in detail_pieces(cell, lod) {
+                let meshes: Vec<_> = parts.iter().map(|(s, data)| (*s, to_mesh(data, true), data.indices.len() / 3)).collect();
+                detail.push(ReadyDetail { lod, at, triangles: meshes.iter().map(|m| m.2).sum(), meshes });
             }
-            if tris == 0 {
-                continue;
-            }
-            let meshes = cell.detail_iter(lod).map(|(s, data)| (s, to_mesh(data, true), data.indices.len() / 3)).collect();
-            detail.push(ReadyDetail { lod, at: (lo + hi) * 0.5, triangles: tris, meshes });
         }
     }
     let triangles = l.geo.triangle_count() + detail.iter().map(|d| d.triangles).sum::<usize>();
@@ -339,7 +330,7 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
         let vis = detail_range(d.lod);
         for (s, mesh, tris) in d.meshes.drain(..) {
             let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
-            let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, BuildingTag, vis.clone(), DrawnTris(tris as u32), DetailShadow(d.at)));
+            let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::from_translation(d.at), BuildingTag, vis.clone(), DrawnTris(tris as u32), DetailShadow(d.at)));
             if s == nd_procgen::Surface::Leaves {
                 e.insert(super::far_lod::LeafDetail);
             }

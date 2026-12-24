@@ -200,7 +200,7 @@ pub(super) fn sync_yards(
             changed = true;
         }
     }
-    let fade = band_range(nd_procgen::DetailBand::Close, false);
+    let fade = band_range(nd_procgen::DetailBand::Close);
     for (_, id) in near {
         let Some((ver, spots)) = sim.yard_spots.get(&id) else { continue };
         let key = (sy::home_signature(w, id), *ver, laundry);
