@@ -508,9 +508,12 @@ fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
     // The hood's rear edge lies in front of the windshield's foot.
     let rear = |z: f32| f.screen_x(f.cowl, z) + 0.085;
     let a_end = g.along(cab_f - 0.02);
-    // Along the nose and the fender, a little in from the brow.
+    // Along the nose and the fender, a little in from the brow. (A strip
+    // beside the hood or the lid runs a little over the side's edge: around
+    // a corner their two outlines bow apart.)
+    const LAP: f32 = -0.006;
     let n = if k.close { 34 } else { 14 };
-    let edge: Vec<Vec2> = (0..=n).map(|i| k.brow_in(lerp(0.0, a_end, i as f32 / n as f32), 0.0)).collect();
+    let edge: Vec<Vec2> = (0..=n).map(|i| k.brow_in(lerp(0.0, a_end, i as f32 / n as f32), LAP)).collect();
     let side_from = hw * 0.62;
     let cut_in = |a: f32| gap_in * step(side_from - 0.1, side_from + 0.12, a);
     let cut: Vec<Vec2> = (0..=n).map(|i| lerp(0.0, a_end, i as f32 / n as f32)).map(|a| k.brow_in(a, cut_in(a))).collect();
@@ -627,7 +630,7 @@ fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
         let mut p: Vec<Pt> = Vec::new();
         let i1 = (0..=n).rev().find(|&i| cut_in(lerp(a0, a1, i as f32 / n as f32)) > 0.002).unwrap_or(n);
         for i in 0..=i1 {
-            let q = k.brow_in(lerp(a0, a1, i as f32 / n as f32), 0.0);
+            let q = k.brow_in(lerp(a0, a1, i as f32 / n as f32), LAP);
             p.push(open(q.x, q.y));
         }
         for i in (0..=i1).rev() {
@@ -1053,7 +1056,12 @@ fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
             // Each edge keeps its hem though the outline runs the other way.
             q[i].hem = true;
         }
-        let foot = base - 0.05;
+        // Down into the shoulder, and no farther: the tail's rounded corner
+        // is close behind it. (A pickup's comes down behind the bed.)
+        let mut foot = base - 0.004;
+        while foot > base - 0.05 && (pickup || f.low(s.at(Vec2::new(at_s(foot), foot)).0) > -0.008) {
+            foot -= 0.004;
+        }
         q.push(open(at_s(foot), foot));
         q.extend(posts.iter().filter(|p| p.y > foot + 0.01).map(|p| open(p.x, p.y)));
         q.extend(over[..over.len() - 1].iter().rev().map(|p| open(p.x, p.y)));
