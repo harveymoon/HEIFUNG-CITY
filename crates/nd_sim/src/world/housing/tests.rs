@@ -58,6 +58,7 @@ fn check_laid_out(w: &World, id: HousingId) {
         let lot = &w.lots[b.lot];
         assert_eq!(lot.building, Some(bid));
         assert!(lot.usable() && lot.car_access(), "block {}: a street at its door, a van gets in", i + 1);
+        assert!(lot.front_dir.dot(e.outlook(k)) > 0.7, "{:?} {}: its door is on the street its building looks at, not on the one beside it", e.design.plan, i + 1);
         assert!(poly_inside(&lot.polygon, &corners(k.at, k.facing, e.design.half)), "block {} stands on its own plot", i + 1);
         assert_eq!((b.floors, b.tier, b.look, b.land_use), (e.design.floors, e.design.tier, e.design.look, LandUse::Residential));
         assert_eq!(b.plot.housing.map(|p| (p.estate, p.no)), Some((id, (i + 1) as u8)));
@@ -106,8 +107,11 @@ fn every_design_is_laid_out_on_plots_side_by_side() {
 }
 
 /// Two worlds that save the very same; else the first lines that differ.
+/// (Not compared: the finishes of buildings, which the drawing keeps, and
+/// the count the plan's caches go by, which starts afresh with a load.)
 fn assert_same_save(a: &World, b: &World) {
-    let lines = |w: &World| w.to_ron().unwrap().lines().filter(|l| !l.trim_start().starts_with(crate::paintwork::FIELD)).map(str::to_string).collect::<Vec<_>>();
+    let kept = |l: &&str| ![crate::paintwork::FIELD, "plan_version:"].iter().any(|f| l.trim_start().starts_with(f));
+    let lines = |w: &World| w.to_ron().unwrap().lines().filter(kept).map(str::to_string).collect::<Vec<_>>();
     let (a, b) = (lines(a), lines(b));
     let near = |v: &[String], i: usize| v[i.saturating_sub(12)..(i + 3).min(v.len())].join("\n");
     if let Some(i) = (0..a.len().max(b.len())).find(|&i| a.get(i) != b.get(i)) {
@@ -503,31 +507,55 @@ fn homes_sold_off_the_plan_pay_for_the_next_phase() {
     assert!(w.estate.owners[dev].money > before, "the developer gained");
 }
 
-/// Nothing decides on failure but the homes the town wants: where it wants
-/// none any more the money runs out in the middle of a phase, the site
-/// stands still, the families who paid wait, and once the town grows again
-/// the cranes turn.
-#[test]
-fn when_sales_dry_up_the_site_stops_and_goes_on_when_the_town_grows() {
-    let (mut w, id) = begun(5);
-    // A few families of the town with money in the purse.
-    let homes: Vec<BuildingId> = w.lots.iter().filter(|(_, l)| l.building.is_none() && l.usable()).map(|(l, _)| l).take(3).collect::<Vec<_>>().into_iter().filter_map(|l| crate::world::test_util::built(&mut w, l)).collect();
-    for b in &homes {
+/// Three houses of the town with four families each, who have money.
+fn families(w: &mut World) {
+    let lots: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.building.is_none() && l.usable()).map(|(l, _)| l).take(3).collect();
+    for l in lots {
+        let Some(b) = crate::world::test_util::built(w, l) else { continue };
         for _ in 0..4 {
-            let h = move_in(&mut w, *b);
+            let h = move_in(w, b);
             w.households[h].money = 50_000.0;
         }
     }
-    // (A home a day, three in ten of them to somebody from here.)
-    for _ in 0..12 {
-        if w.estate.housing[id].sales.buyers.is_empty() {
-            day(&mut w, 1);
-        }
-    }
+}
+
+/// Families of the town who bought off the plan wait for their keys. While
+/// the site stands still it wears on them and they say so; when it goes on
+/// and their block is finished, they move in.
+#[test]
+fn families_who_paid_wait_for_their_homes() {
+    let (mut w, id) = begun(5);
+    families(&mut w);
+    day(&mut w, 900);
     let waiting = w.estate.housing[id].sales.buyers.clone();
     assert!(!waiting.is_empty(), "families of the town bought off the plan");
-    let mood = |w: &World| waiting.iter().map(|h| w.citizens[w.households[*h].members[0]].mood).sum::<f32>();
-    let glad = mood(&w);
+    assert!(waiting.iter().all(|h| w.households[*h].home.is_some_and(|b| w.housing_of(b).is_none())), "nothing stands yet");
+    w.break_housing(id);
+    let mood = |w: &World| waiting.iter().map(|h| w.citizens[w.households[*h].members[0]].mood).sum::<f32>() / waiting.len() as f32;
+    let before = mood(&w);
+    for _ in 0..6 {
+        day(&mut w, 0);
+    }
+    assert_eq!(w.estate.housing[id].state, HousingState::Stopped);
+    assert!(mood(&w) < before - 0.1, "six days of it wear on them: {before} to {}", mood(&w));
+    let name = w.estate.housing[id].name.clone();
+    assert!(waiting.iter().all(|h| w.citizens[w.households[*h].members[0]].memories.iter().any(|m| m.text.contains(&name))), "they talk about it");
+    let mut days = 0;
+    while w.estate.housing[id].state != HousingState::Finished && days < 120 {
+        day(&mut w, 900);
+        days += 1;
+    }
+    assert_eq!(w.estate.housing[id].state, HousingState::Finished);
+    assert!(waiting.iter().all(|h| w.households[*h].home.is_some_and(|b| w.housing_of(b).is_some())), "they have their keys");
+    assert!(w.estate.housing[id].sales.buyers.is_empty());
+}
+
+/// Nothing decides on failure but the homes the town wants: where it wants
+/// none any more the money runs out in the middle of a phase and the site
+/// stands still, and once the town grows again the cranes turn.
+#[test]
+fn when_sales_dry_up_the_site_stops_and_goes_on_when_the_town_grows() {
+    let (mut w, id) = begun(5);
     let mut days = 0;
     while w.estate.housing[id].state != HousingState::Stopped && days < 60 {
         day(&mut w, 0);
@@ -541,11 +569,6 @@ fn when_sales_dry_up_the_site_stops_and_goes_on_when_the_town_grows() {
     assert!(w.housing_finish_price(id).is_some() && w.housing_clear_price(id).is_some());
     // It counts toward the limits and toward the sites a town may have.
     assert!(w.housing_tally().0.held_plots > 0.0);
-    for _ in 0..6 {
-        day(&mut w, 0);
-    }
-    assert!(mood(&w) < glad - 0.05, "waiting wears on them: {glad} to {}", mood(&w));
-    assert!(w.citizens[w.households[waiting[0]].members[0]].memories.iter().any(|m| m.text.contains(&w.estate.housing[id].name)));
     let mut days = 0;
     while w.estate.housing[id].state != HousingState::Finished && days < 120 {
         day(&mut w, 900);
@@ -554,7 +577,6 @@ fn when_sales_dry_up_the_site_stops_and_goes_on_when_the_town_grows() {
     let e = &w.estate.housing[id];
     assert_eq!((e.state, e.sales.stops), (HousingState::Finished, 1), "after {days} days");
     assert_eq!(w.estate.housing_log.resumed, 1);
-    assert!(waiting.iter().all(|h| w.households[*h].home.is_some_and(|b| w.housing_of(b).is_some())), "they have their keys");
 }
 
 /// A site that stopped, with the developers of the town's towers rich or not.

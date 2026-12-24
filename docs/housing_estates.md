@@ -43,10 +43,11 @@ every building wants to be noticed.
 - None within 300 m of another of the same plan (`SAME_DESIGN_M`).
 - Open ground first: where plots are zoned for homes in such a district, a developer looks at them
   before the day's next houses go up there (`World::housing_first_pick`). A street of old houses only on
-  one night in ten while the town is short of homes, when the new homes pay for the old ones (what is
-  pulled down costs at most 15% of what goes up, `ground_pays`; the ground itself is paid for by whoever
-  buys a home on it) and the people there have somewhere to go (`can_rehouse`); they get notice like
-  everybody who is bought out.
+  one night in ten while the town is short of homes, when the new homes pay for the old ones
+  (`ground_pays`: building takes 72% of what a home is worth, the other 28% at most buys what is pulled
+  down; the ground itself is paid for by whoever buys a home on it) and the people there have somewhere
+  to go (`can_rehouse`); they get notice like everybody who is bought out. In hk_d40 that is four of the
+  18 groups of old plots: some 15 to 21 tenements of 7 floors for 4 to 8 towers of 22 to 26.
 
 ## The same building, exactly
 
@@ -70,7 +71,8 @@ zoned between them) on a grid along each street front and looks for the most col
 fit in one row or two around a garden 12 to 84 m deep: the square blocks a new town begins with, 124 m on
 a side, hold eight towers. Someone who will not sell is built around. Where only the limits stand in the
 way of a large estate, the developer looks for one of half the size. All
-buildings face the way of the gate's street. Every plot has a street at its own front, and a van gets in
+buildings face the way of the gate's street. Every plot has its front on the street its building looks at,
+also at a corner where the side street is longer (`zoning::frontage_toward`), and a van gets in
 (`World::estate_lot`, the rules every lot follows). `replat` makes the plots lots and parcels like any
 others, painted in the master plan, so a rebuild of the zoning keeps them. Houses keep the plots there
 are: a run of 4 to 12 along one street.
@@ -78,10 +80,12 @@ are: a run of 4 to 12 along one street.
 On a hillside every other lot is a flat floor at the height of its own street, held by walls. The plots of
 an estate share one ground instead (`nd_sim/src/landscape/grade.rs`, `Ground::graded`): level under each
 building, at the street's height along the streets, and stretched evenly between them like a skin, so the
-lawns and paths of two plots meet at one height and no wall stands in the garden. It is worked out from
-the plots and streets whenever the ground is rebuilt, never saved; a site where a bank between two
-buildings would fall more than 45 in 100, or the garden's path or the way in more than 1 in 5, is refused
-(`BANK`, `PATH`). `Ground::floor` answers how high a lot is at a point, for
+lawns and paths of two plots meet at one height and no wall stands in the garden. The path and the drive
+through the gate are level from side to side (`LevelWay`), so what two buildings differ in height is in the
+planted banks beside them. It is worked out from
+the plots and streets whenever the ground is rebuilt, never saved; a site where a bank would fall more
+than 70 in 100, or the garden's path or the way in more than 22, is refused
+(`BANK`, `PATH`): streets that climb up to 6 in 100 hold an estate. `Ground::floor` answers how high a lot is at a point, for
 every kind of lot; `lot_ground::set_on_floor` cuts what is drawn flat (lawns, paths, drives) along the
 creases of that ground and sets it down, the building itself stays upright and level.
 
@@ -118,8 +122,8 @@ city's own (`world/builders.rs`).
    cheap, less when the first blocks stand dark, the site has stood still before or there is a ruin in
    town. The price moves with the sales, between 70% and 115% of what the home is worth.
    Three in ten homes go to families of the town, who wait for theirs and move in when their block is
-   finished; the others to people who are still on their way: a newcomer who can pay for one goes to a
-   home that was bought (`bought_home`).
+   finished (homes are sold in the order they are built); the others to people who are still on their way: a
+   newcomer who can pay for one goes to a home that was bought (`bought_home`).
 5. **Stopping.** A load that cannot be paid for three days, or a phase that finds no money in twelve,
    and the crews go home: bare frames, cranes that stand still, torn netting, weeds. Families of the town
    who bought off the plan wait; it wears on their mood and they say so. People without a home put their

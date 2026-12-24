@@ -6,7 +6,8 @@
 use super::*;
 use crate::districts::Look;
 use crate::housing::layout::{self, Piece};
-use crate::landscape::{Footing, Grade, GradedPlot};
+use crate::housing::garden_ways;
+use crate::landscape::{Footing, Garden, Grade, GradedPlot};
 
 /// What may stand on the ground a developer takes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -22,17 +23,13 @@ pub enum HousingBar {
 
 /// Days a house stands before anyone buys it for its plot.
 const OLD_DAYS: u64 = 20;
-/// What stands on the ground, bought to be pulled down, costs at most this
-/// share of what the new homes are worth: empty land, or a street of few and
-/// cheap homes. (The ground itself is paid for by whoever buys a home on it.)
-const OLD_SHARE: f64 = 0.15;
 /// Blocks of plots measured for one estate, the most promising first.
 const TRIES: usize = 6;
 /// The steepest its garden may fall, m per m: a planted bank between two
-/// buildings, and the garden's path and the way in through the gate. Past
-/// that its rows would stand on terraces.
-const BANK: f32 = 0.45;
-const PATH: f32 = 0.2;
+/// buildings or down to a street, and the garden's path and the way in
+/// through the gate. Past that its rows would stand on terraces.
+const BANK: f32 = 0.7;
+const PATH: f32 = 0.22;
 
 /// One plot of a site.
 #[derive(Clone, Debug)]
@@ -62,6 +59,13 @@ pub struct HousingSite {
     pub plots: Vec<SitePlot>,
     pub walk: [Vec2; 2],
     pub gate: [Vec2; 2],
+}
+
+impl SitePlot {
+    /// The way to its own street.
+    fn outlook(&self) -> Vec2 {
+        if self.front { self.facing } else { -self.facing }
+    }
 }
 
 impl HousingSite {
@@ -377,21 +381,22 @@ impl World {
         }
     }
 
-    /// The buildings of each estate that shares one ground, which is graded
-    /// as one (`crate::landscape::Grade`); a suburb's houses keep their own
-    /// plots.
-    pub(in crate::world) fn housing_footings(&self) -> Vec<Vec<Footing>> {
-        let mut by: BTreeMap<HousingId, Vec<Footing>> = BTreeMap::new();
+    /// The buildings and ways of each estate that shares one ground, which
+    /// is graded as one (`crate::landscape::Grade`); a suburb's houses keep
+    /// their own plots.
+    pub(in crate::world) fn housing_gardens(&self) -> Vec<Garden> {
+        let mut by: BTreeMap<HousingId, Garden> = BTreeMap::new();
         for (bid, b) in self.buildings.iter().filter(|(_, b)| b.plot.housing.is_some()) {
             let Some((id, e, p)) = self.housing_of(bid).filter(|(_, e, _)| !e.design.plan.is_house()) else { continue };
             if let Some(block) = e.blocks.get((p.no as usize).wrapping_sub(1)) {
-                by.entry(id).or_default().push(Footing { lot: b.lot, at: block.at, facing: block.facing, half: e.design.half });
+                let g = by.entry(id).or_insert_with(|| Garden { footings: Vec::new(), ways: garden_ways(e.walk, e.gate) });
+                g.footings.push(Footing { lot: b.lot, at: block.at, facing: block.facing, half: e.design.half });
             }
         }
         by.into_values()
-            .map(|mut v| {
-                v.sort_by_key(|f| f.lot);
-                v
+            .map(|mut g| {
+                g.footings.sort_by_key(|f| f.lot);
+                g
             })
             .collect()
     }
@@ -404,11 +409,11 @@ impl World {
     /// The ground `s` would have.
     fn housing_grade(&self, s: &HousingSite) -> std::sync::Arc<Grade> {
         let half = s.plan.fit().half;
-        let lots: Vec<(Lot, &SitePlot)> = s.plots.iter().filter_map(|p| Some((self.estate_lot(&p.plot, LandUse::Residential).ok()?, p))).collect();
+        let lots: Vec<(Lot, &SitePlot)> = s.plots.iter().filter_map(|p| Some((self.estate_lot(&p.plot, LandUse::Residential, p.outlook()).ok()?, p))).collect();
         let level = |l: &Lot| crate::landscape::lot_pad(&self.roads, &self.road_z, &self.road_inner, l, &self.landscape);
         let plots: Vec<GradedPlot> = lots.iter().map(|(l, p)| GradedPlot { outline: &l.polygon, footing: Footing { lot: LotId::default(), at: p.at, facing: p.facing, half }, level: level(l) }).collect();
         let streets: Vec<_> = plots.iter().flat_map(|p| crate::landscape::street_edges_with(&self.roads, &self.road_z, &self.road_inner, p.outline)).collect();
-        Grade::of(&plots, &streets, None)
+        Grade::of(&plots, &garden_ways(s.walk, s.gate), &streets, None)
     }
 
     /// PROBE (r46): what stands on every estate the plots under `bar` would
@@ -449,7 +454,7 @@ impl World {
                 let mut plots = Vec::new();
                 let mut streets = Vec::new();
                 for p in &s.plots {
-                    let Ok(l) = self.estate_lot(&p.plot, LandUse::Residential) else { continue };
+                    let Ok(l) = self.estate_lot(&p.plot, LandUse::Residential, p.outlook()) else { continue };
                     let z = crate::landscape::lot_pad(&self.roads, &self.road_z, &self.road_inner, &l, &self.landscape);
                     plots.push(format!("{{\"o\":{},\"at\":{},\"f\":{},\"h\":{},\"z\":{z:.3},\"front\":{}}}", vs(&l.polygon), v(p.at), v(p.facing), v(half), p.front));
                     for [(a, za), (b, zb)] in crate::landscape::street_edges_with(&self.roads, &self.road_z, &self.road_inner, &l.polygon) {
@@ -462,11 +467,15 @@ impl World {
         out
     }
 
-    /// Do the homes on `s` pay for what stands there today?
+    /// Do the homes on `s` pay for what stands there today? Sold for what
+    /// they are worth they pay for building them, and what is left buys the
+    /// old houses: empty land, or a street of few and cheap homes. Nothing
+    /// need be over; that is the developer's risk. (The ground itself is paid
+    /// for by whoever buys a home on it.)
     fn ground_pays(&self, s: &HousingSite) -> bool {
         let homes = s.design(0, true).homes() as f64 * s.plots.len() as f64;
         let ground: f64 = s.lots.iter().map(|l| self.land_price(*l)).sum();
-        self.plots_price(&s.lots) - ground <= homes * crate::world::estate::price::unit_worth(s.tier) * OLD_SHARE
+        self.plots_price(&s.lots) - ground <= homes * crate::world::estate::price::unit_worth(s.tier) * (1.0 - super::money::BUILD_SHARE)
     }
 
     /// What `plan` would be on `lots`: its floors and its tier; `None` where
@@ -495,11 +504,11 @@ impl World {
             .map(|l| {
                 let lots: Vec<LotId> = l.taken.iter().filter_map(|k| q.lots.get(*k).copied()).collect();
                 let (floors, tier) = self.housing_height(plan, q.look, &lots).ok_or("nothing this tall may stand here")?;
+                let plots: Vec<SitePlot> = l.blocks.iter().map(|b| SitePlot { at: b.at, facing: l.facing, plot: b.plot.clone(), front: !b.far, lot: None }).collect();
                 // Everybody has a street at their door, and a van gets in.
-                for b in &l.blocks {
-                    self.estate_lot(&b.plot, LandUse::Residential)?;
+                for p in &plots {
+                    self.estate_lot(&p.plot, LandUse::Residential, p.outlook())?;
                 }
-                let plots = l.blocks.iter().map(|b| SitePlot { at: b.at, facing: l.facing, plot: b.plot.clone(), front: !b.far, lot: None }).collect();
                 Ok(HousingSite { plan, look: q.look, custom: q.custom, floors, tier, lots, outline: l.outline, plots, walk: l.walk, gate: l.gate })
             })
             .collect()
@@ -509,7 +518,7 @@ impl World {
     /// square to its street, in the middle of its front; else why it does not.
     fn house_place(&self, lid: LotId, plan: BlockPlan) -> Result<(Vec2, Vec2), &'static str> {
         let l = self.lots.get(lid).ok_or("no plot at all")?;
-        self.estate_lot(&l.polygon, LandUse::Residential)?;
+        self.estate_lot(&l.polygon, LandUse::Residential, l.front_dir)?;
         let (fit, facing) = (plan.fit(), l.front_dir);
         let half = fit.half + Vec2::splat(0.5);
         [fit.setback, fit.setback - 1.2, fit.setback - 2.4]

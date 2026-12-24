@@ -73,7 +73,7 @@ fn hill(w: &World, id: HousingId) -> (Arc<Grade>, impl Fn(BuildingId) -> f32) {
     let plots: Vec<GradedPlot> = lots.iter().map(|(l, b)| GradedPlot { outline: &l.polygon, footing: Footing { lot: nd_sim::LotId::default(), at: b.at, facing: b.facing, half: e.design.half }, level: z(l.entrance()) }).collect();
     let streets: Vec<StreetEdge> = lots.iter().flat_map(|(l, _)| nd_sim::zoning::street_edges(&l.polygon, &w.roads)).map(|e| e.map(|p| (p, z(p)))).collect();
     let doors: std::collections::BTreeMap<BuildingId, f32> = lots.iter().map(|(l, b)| (b.building.unwrap(), z(l.entrance()))).collect();
-    (Grade::of(&plots, &streets, None), move |b| doors[&b])
+    (Grade::of(&plots, &nd_sim::housing::garden_ways(e.walk, e.gate), &streets, None), move |b| doors[&b])
 }
 
 /// [`drawn`], on a ground the estate's plots share.

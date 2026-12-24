@@ -10,12 +10,10 @@ use super::super::kit::{self, clip_box, hedge, hoarding, rail_fence, HOARDING_H}
 use super::super::{construction, estates, shopfronts, Face};
 use super::*;
 use crate::surface::Lod;
+use nd_sim::housing::layout::{DRIVE, WALK};
 use nd_sim::zoning::{clip_halfplane, point_in_polygon};
 
-/// Half the width of the garden's path, of the drive through the gate, of a
-/// path to a door, m.
-const WALK: f32 = 1.5;
-const DRIVE: f32 = 2.3;
+/// Half the width of a path to a door, m.
 const DOOR: f32 = 1.2;
 /// Half the gap the gate needs in the street's wall and between the shops.
 const GATE: f32 = 3.6;

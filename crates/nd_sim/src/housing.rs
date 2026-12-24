@@ -338,6 +338,24 @@ impl HousingEstate {
     pub fn center(&self) -> Vec2 {
         self.blocks.iter().map(|b| b.at).sum::<Vec2>() / self.blocks.len().max(1) as f32
     }
+
+    /// Is block `b` in the row on the gate's street (else in the one across
+    /// the garden, on the street behind)?
+    pub fn in_front(&self, b: &Block) -> bool {
+        self.design.plan.is_house() || (b.at - self.walk[0]).dot(b.facing) > 0.0
+    }
+
+    /// The way from block `b` to its own street.
+    pub fn outlook(&self, b: &Block) -> Vec2 {
+        if self.in_front(b) { b.facing } else { -b.facing }
+    }
+}
+
+/// The ways over an estate's garden, level from side to side: its path from
+/// end to end, and the drive in through the gate.
+pub fn garden_ways(walk: [Vec2; 2], gate: [Vec2; 2]) -> Vec<crate::landscape::LevelWay> {
+    let way = |ends, half| crate::landscape::LevelWay { ends, half };
+    vec![way(walk, layout::WALK), way(gate, layout::DRIVE)]
 }
 
 /// Which estate a building is a block of (`estate::Plot::housing`), its

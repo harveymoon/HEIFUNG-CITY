@@ -7,7 +7,9 @@
 //! they are graded as one ([`Grade`]). Under each building the ground is
 //! level with the building's own street, along each street it lies at that
 //! street's height, and in between it runs as evenly as it can (every spot at
-//! the mean of those around it, like a skin stretched between the levels).
+//! the mean of those around it, like a skin stretched between the levels). A
+//! path or a drive over it is level from side to side; what that leaves
+//! between it and the buildings is a bank.
 
 use super::*;
 use std::sync::Arc;
@@ -35,6 +37,20 @@ pub struct Footing {
     pub half: Vec2,
 }
 
+/// A way over graded ground: from where to where, and half its width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LevelWay {
+    pub ends: [Vec2; 2],
+    pub half: f32,
+}
+
+/// What stands on one graded ground: its buildings, and the ways over it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Garden {
+    pub footings: Vec<Footing>,
+    pub ways: Vec<LevelWay>,
+}
+
 /// A plot of a grade: its outline, its building and the level that stands at.
 pub struct GradedPlot<'a> {
     pub outline: &'a [Vec2],
@@ -60,7 +76,7 @@ pub struct Grade {
     steepest: f32,
 }
 
-fn key_of(plots: &[GradedPlot], streets: &[StreetEdge]) -> u64 {
+fn key_of(plots: &[GradedPlot], ways: &[LevelWay], streets: &[StreetEdge]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let mut put = |v: f32| v.to_bits().hash(&mut h);
@@ -71,6 +87,9 @@ fn key_of(plots: &[GradedPlot], streets: &[StreetEdge]) -> u64 {
         });
         put(p.level);
     }
+    for w in ways {
+        w.ends.iter().flat_map(|p| [p.x, p.y]).chain([w.half]).for_each(&mut put);
+    }
     for (p, z) in streets.iter().flatten() {
         put(p.x);
         put(p.y);
@@ -80,17 +99,17 @@ fn key_of(plots: &[GradedPlot], streets: &[StreetEdge]) -> u64 {
 }
 
 impl Grade {
-    /// The ground of `plots` between `streets`; `before`, when it was worked
-    /// out from the very same.
-    pub fn of(plots: &[GradedPlot], streets: &[StreetEdge], before: Option<&Arc<Grade>>) -> Arc<Grade> {
-        let key = key_of(plots, streets);
+    /// The ground of `plots` between `streets`, with `ways` over it;
+    /// `before`, when it was worked out from the very same.
+    pub fn of(plots: &[GradedPlot], ways: &[LevelWay], streets: &[StreetEdge], before: Option<&Arc<Grade>>) -> Arc<Grade> {
+        let key = key_of(plots, ways, streets);
         if let Some(g) = before.filter(|g| g.key == key) {
             return Arc::clone(g);
         }
-        Arc::new(Self::stretched(key, plots, streets))
+        Arc::new(Self::stretched(key, plots, ways, streets))
     }
 
-    fn stretched(key: u64, plots: &[GradedPlot], streets: &[StreetEdge]) -> Grade {
+    fn stretched(key: u64, plots: &[GradedPlot], ways: &[LevelWay], streets: &[StreetEdge]) -> Grade {
         let Some(first) = plots.first() else { return Grade::default() };
         let along = first.footing.facing.perp().normalize_or(Vec2::X);
         let turn = |p: Vec2| Vec2::new(p.dot(along), p.dot(along.perp()));
@@ -141,18 +160,47 @@ impl Grade {
                 }
             }
         }
+        // The points across a way move as one.
+        fn head(with: &[usize], mut k: usize) -> usize {
+            while with[k] != k {
+                k = with[k];
+            }
+            k
+        }
+        let mut with: Vec<usize> = (0..g.h.len()).collect();
+        for w in ways {
+            let (on, len) = ((w.ends[1] - w.ends[0]).normalize_or_zero(), w.ends[0].distance(w.ends[1]));
+            let by_column = on.dot(along).abs() > 0.7;
+            let mut lines: std::collections::BTreeMap<usize, usize> = Default::default();
+            for k in (0..g.h.len()).filter(|&k| !held[k] && !g.h[k].is_nan()) {
+                let d = g.point(k % n[0], k / n[0]) - w.ends[0];
+                if d.dot(on.perp()).abs() > w.half + GRADE_CELL * 0.5 || d.dot(on) < -GRADE_CELL || d.dot(on) > len + GRADE_CELL {
+                    continue;
+                }
+                let line = if by_column { k % n[0] } else { k / n[0] };
+                let (a, b) = (head(&with, *lines.entry(line).or_insert(k)), head(&with, k));
+                with[a.max(b)] = a.min(b);
+            }
+        }
         // Stretched: every free point goes to the mean of those around it.
         let around = |k: usize| {
             let (i, j) = (k % n[0], k / n[0]);
             [(i > 0).then(|| k - 1), (i + 1 < n[0]).then_some(k + 1), (j > 0).then(|| k - n[0]), (j + 1 < n[1]).then_some(k + n[0])].into_iter().flatten()
         };
-        let free: Vec<(usize, Vec<usize>)> = (0..g.h.len()).filter(|&k| !held[k] && !g.h[k].is_nan()).map(|k| (k, around(k).filter(|&o| !g.h[o].is_nan()).collect())).collect();
+        let mut free: std::collections::BTreeMap<usize, (Vec<usize>, Vec<usize>)> = Default::default();
+        for k in (0..g.h.len()).filter(|&k| !held[k] && !g.h[k].is_nan()) {
+            let one = head(&with, k);
+            let (points, by) = free.entry(one).or_default();
+            points.push(k);
+            by.extend(around(k).filter(|&o| !g.h[o].is_nan() && (held[o] || head(&with, o) != one)));
+        }
+        let free: Vec<(Vec<usize>, Vec<usize>)> = free.into_values().filter(|(_, by)| !by.is_empty()).collect();
         for _ in 0..PASSES {
             let mut moved = 0.0f32;
-            for (k, by) in &free {
-                let want = by.iter().map(|&o| g.h[o]).sum::<f32>() / by.len().max(1) as f32;
-                let d = (want - g.h[*k]) * OVERSHOOT;
-                g.h[*k] += d;
+            for (points, by) in &free {
+                let want = by.iter().map(|&o| g.h[o]).sum::<f32>() / by.len() as f32;
+                let d = (want - g.h[points[0]]) * OVERSHOOT;
+                points.iter().for_each(|&k| g.h[k] += d);
                 moved = moved.max(d.abs());
             }
             if moved < STILL {
@@ -331,14 +379,14 @@ impl Ground {
         Some(LotFloor { pad: *self.pads.get(&lot)?, step: self.steps.get(&lot).copied(), grade: self.graded.get(&lot).cloned() })
     }
 
-    /// The grades of `estates`, each a list of the buildings that stand on it
-    /// (`self.pads` are found), by lot.
-    pub(super) fn grade_estates(&mut self, estates: &[Vec<Footing>], prev: Option<&Ground>, roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>) {
-        for footings in estates {
+    /// The grades of `estates`, each what stands on it (`self.pads` are
+    /// found), by lot.
+    pub(super) fn grade_estates(&mut self, estates: &[Garden], prev: Option<&Ground>, roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>) {
+        for Garden { footings, ways } in estates {
             let plots: Vec<GradedPlot> = footings.iter().filter_map(|f| Some(GradedPlot { outline: &lots.get(f.lot)?.polygon, footing: *f, level: *self.pads.get(&f.lot)? })).collect();
             let streets: Vec<StreetEdge> = plots.iter().flat_map(|p| street_edges_with(roads, node_z, inner, p.outline)).collect();
             let before = prev.and_then(|g| g.graded.get(&footings.first()?.lot));
-            let grade = Grade::of(&plots, &streets, before);
+            let grade = Grade::of(&plots, ways, &streets, before);
             for p in &plots {
                 self.graded.insert(p.footing.lot, Arc::clone(&grade));
             }
@@ -411,8 +459,41 @@ mod tests {
     }
 
     fn grade(plots: &[(Vec<Vec2>, Footing, f32)], streets: &[StreetEdge]) -> Arc<Grade> {
+        with_ways(plots, &[], streets)
+    }
+
+    fn with_ways(plots: &[(Vec<Vec2>, Footing, f32)], ways: &[LevelWay], streets: &[StreetEdge]) -> Arc<Grade> {
         let p: Vec<GradedPlot> = plots.iter().map(|(o, f, l)| GradedPlot { outline: o, footing: *f, level: *l }).collect();
-        Grade::of(&p, streets, None)
+        Grade::of(&p, ways, streets, None)
+    }
+
+    /// Between two buildings at different heights a drive climbs, but does
+    /// not lean: the difference is in the banks beside it. The same for the
+    /// path along the garden, and where the two cross.
+    #[test]
+    fn a_way_is_level_from_side_to_side() {
+        let (plots, streets) = estate(3.0);
+        let ways = [LevelWay { ends: [Vec2::new(56.0, 0.0), Vec2::new(56.0, 40.0)], half: 2.3 }, LevelWay { ends: [Vec2::new(8.0, 40.0), Vec2::new(104.0, 40.0)], half: 1.5 }];
+        // The street in front climbs 6 in 100, so the towers beside the drive
+        // stand at two heights.
+        let climbs = |p: Vec2, z: f32| if p.y < 40.0 { 10.0 + p.x * 0.06 } else { z };
+        let streets: Vec<StreetEdge> = streets.into_iter().map(|e| e.map(|(p, z)| (p, climbs(p, z)))).collect();
+        let plots: Vec<_> = plots.into_iter().map(|(o, f, l)| (o, Footing { half: Vec2::new(9.0, 7.0), ..f }, climbs(f.at, l))).collect();
+        let lean = |g: &Grade| {
+            let across = |w: &LevelWay, t: f32| {
+                let on = (w.ends[1] - w.ends[0]).normalize();
+                let p = w.ends[0] + on * t;
+                (g.at(p + on.perp() * w.half * 0.8) - g.at(p - on.perp() * w.half * 0.8)).abs()
+            };
+            (4..20).map(|t| across(&ways[0], t as f32 * 2.0)).chain((2..46).map(|t| across(&ways[1], t as f32 * 2.0))).fold(0.0f32, f32::max)
+        };
+        let (bare, level) = (grade(&plots, &streets), with_ways(&plots, &ways, &streets));
+        assert!(lean(&bare) > 0.3, "on the bare skin it leans by {}", lean(&bare));
+        assert!(lean(&level) < 0.02, "it leans by {}", lean(&level));
+        assert!(level.steepest_along(ways[0].ends) < 0.2 && level.steepest_along(ways[1].ends) < 0.2);
+        for (_, f, l) in &plots {
+            assert!((level.at(f.at) - l).abs() < 0.01, "the buildings stand where they stood");
+        }
     }
 
     #[test]
@@ -476,9 +557,9 @@ mod tests {
     fn the_same_plots_keep_their_grade() {
         let (plots, streets) = estate(1.0);
         let p: Vec<GradedPlot> = plots.iter().map(|(o, f, l)| GradedPlot { outline: o, footing: *f, level: *l }).collect();
-        let a = Grade::of(&p, &streets, None);
-        assert!(Arc::ptr_eq(&a, &Grade::of(&p, &streets, Some(&a))));
-        let c = Grade::of(&p[1..], &streets, Some(&a));
+        let a = Grade::of(&p, &[], &streets, None);
+        assert!(Arc::ptr_eq(&a, &Grade::of(&p, &[], &streets, Some(&a))));
+        let c = Grade::of(&p[1..], &[], &streets, Some(&a));
         assert!(!Arc::ptr_eq(&a, &c) && a.key() != c.key());
     }
 }

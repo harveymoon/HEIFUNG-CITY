@@ -28,7 +28,7 @@ use crate::world::trips::AFFORDABLE_SHARE;
 /// What a home costs to build, of what it is worth finished
 /// (`price::unit_worth`): sold at the full price an estate pays for itself
 /// with a quarter of its homes to spare; at the lowest it does not.
-const BUILD_SHARE: f64 = 0.72;
+pub(super) const BUILD_SHARE: f64 = 0.72;
 /// A phase starts once the account holds this share of what it costs: the
 /// rest is to come from the homes that sell meanwhile.
 const START_SHARE: f64 = 0.5;
@@ -402,12 +402,17 @@ impl World {
     }
 
     /// The families of the town who bought in estate `id` move into what
-    /// stands finished there.
+    /// stands finished there. The homes are sold in the order they are built:
+    /// whoever bought after the finished blocks were sold out waits.
     fn hand_over_keys(&mut self, id: HousingId) {
-        for bid in self.estate.housing[id].blocks.iter().filter_map(|b| b.building).collect::<Vec<_>>() {
-            let room = self.buildings.get(bid).filter(|b| self.offers_home(b)).map_or(0, |b| b.free_homes() as usize);
+        let e = &self.estate.housing[id];
+        let before_them = (e.sales.sold as usize).saturating_sub(e.sales.buyers.len());
+        let mut theirs = (self.housing_lived_in(e).0 as usize).saturating_sub(before_them);
+        for bid in e.blocks.iter().filter_map(|b| b.building).collect::<Vec<_>>() {
+            let room = self.buildings.get(bid).filter(|b| self.offers_home(b)).map_or(0, |b| b.free_homes() as usize).min(theirs);
             let buyers = &mut self.estate.housing[id].sales.buyers;
             let families: Vec<HouseholdId> = buyers.drain(..room.min(buyers.len())).collect();
+            theirs -= families.len();
             for h in families {
                 if self.households.contains_key(h) {
                     self.move_household(h, bid, "We got the keys at last: {} is home.");

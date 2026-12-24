@@ -106,24 +106,28 @@ pub fn generate_lots(
 /// frontage it may use, a sharp inward corner, a sliver, too narrow).
 /// None when there is no road anywhere to hang it on.
 pub fn make_lot(zone_id: ZoneId, lu: LandUse, poly: Vec<Vec2>, center: Vec2, roads: &RoadNetwork) -> Option<Lot> {
-    make_lot_shaped(zone_id, lu, poly, center, roads, true)
+    make_lot_shaped(zone_id, lu, poly, center, roads, true, None)
 }
 
 /// [r46-estates] [`make_lot`] for a plot laid out for a building whose place
-/// on it is known: where it goes around a neighbor's corner is garden.
-pub fn make_laid_lot(lu: LandUse, poly: Vec<Vec2>, center: Vec2, roads: &RoadNetwork) -> Option<Lot> {
-    make_lot_shaped(ZoneId::default(), lu, poly, center, roads, false)
+/// on it is known and that looks `toward` its street: where the plot goes
+/// around a neighbor's corner is garden.
+pub fn make_laid_lot(lu: LandUse, poly: Vec<Vec2>, center: Vec2, toward: Vec2, roads: &RoadNetwork) -> Option<Lot> {
+    make_lot_shaped(ZoneId::default(), lu, poly, center, roads, false, Some(toward))
 }
 
-/// `lot` on today's roads. The shape of an outline that holds a building
-/// already is not judged again: only an empty one's is.
+/// `lot` on today's roads. What holds a building already is not judged by
+/// its shape again, and keeps its front where there still is a street on
+/// that side: a house does not turn around for a longer street beside it.
 pub fn make_lot_again(lot: &Lot, roads: &RoadNetwork) -> Option<Lot> {
-    make_lot_shaped(lot.zone, lot.land_use, lot.polygon.clone(), lot.center, roads, lot.building.is_none() || lot.landlocked)
+    let built = lot.building.is_some();
+    make_lot_shaped(lot.zone, lot.land_use, lot.polygon.clone(), lot.center, roads, !built || lot.landlocked, built.then_some(lot.front_dir))
 }
 
 /// [`make_lot`]; `strict_shape` false lets a notched or long site with a
-/// street front be a lot ([attractions] a landmark's joined plots).
-fn make_lot_shaped(zone_id: ZoneId, lu: LandUse, poly: Vec<Vec2>, center: Vec2, roads: &RoadNetwork, strict_shape: bool) -> Option<Lot> {
+/// street front be a lot ([attractions] a landmark's joined plots); `toward`:
+/// the side its front is on, if there is a street (`frontage_toward`).
+fn make_lot_shaped(zone_id: ZoneId, lu: LandUse, poly: Vec<Vec2>, center: Vec2, roads: &RoadNetwork, strict_shape: bool, toward: Option<Vec2>) -> Option<Lot> {
     // [r15-lots] (F1) A zoned lot the raw outline would kill loses its
     // hairline spikes (a lot that was fine keeps its outline as it was).
     let raw_dead = reflex_vertex(&poly, 0.6).is_some() || polygon_area(&poly) / perimeter(&poly).powi(2) < MIN_COMPACTNESS;
@@ -131,7 +135,7 @@ fn make_lot_shaped(zone_id: ZoneId, lu: LandUse, poly: Vec<Vec2>, center: Vec2, 
     let poly = if strict_shape && raw_dead && lu != LandUse::Park { cut_spikes(&poly) } else { poly };
     #[cfg(test)]
     let area = polygon_area(&poly);
-    let (fi, road) = frontage_edge(&poly, roads, lu.fronts_paths());
+    let (fi, road) = frontage_toward(&poly, roads, lu.fronts_paths(), toward);
     let n = poly.len();
     let fa = poly[fi];
     let fb = poly[(fi + 1) % n];
@@ -241,7 +245,7 @@ pub fn landlocked_why(lu: LandUse, poly: &[Vec2], roads: &RoadNetwork) -> Option
 /// [attractions] [`make_placed_lot`] for a landmark's site of joined
 /// parcels: notches and length are no bar, a street front is.
 pub fn make_placed_lot_concave(zone_id: ZoneId, poly: Vec<Vec2>, center: Vec2, roads: &RoadNetwork) -> Option<Lot> {
-    let mut lot = make_lot_shaped(zone_id, LandUse::Civic, poly.clone(), center, roads, false).filter(|l| !l.landlocked).or_else(|| make_lot_shaped(zone_id, LandUse::Residential, poly, center, roads, false))?;
+    let mut lot = make_lot_shaped(zone_id, LandUse::Civic, poly.clone(), center, roads, false, None).filter(|l| !l.landlocked).or_else(|| make_lot_shaped(zone_id, LandUse::Residential, poly, center, roads, false, None))?;
     lot.land_use = LandUse::Civic;
     Some(lot)
 }

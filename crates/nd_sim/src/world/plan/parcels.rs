@@ -303,12 +303,13 @@ impl World {
 
     /// [r46-estates] The ground inside `site` laid out anew: the parcels
     /// and empty lots whose middles lie in it go, and each of `plots` (which
-    /// together cover it) is a parcel and a lot of `land_use`, painted in
+    /// together cover it; its outline and the way its building looks at its
+    /// street) is a parcel and a lot of `land_use`, painted in
     /// the master plan like any other, so a rebuild keeps them. Returns the
     /// new lots in the order of `plots`; `None`, with nothing changed, where
     /// one of them could not be a lot people and vans get to from the
     /// street, or something still stands there.
-    pub(in crate::world) fn replat(&mut self, site: &[Vec2], plots: &[Vec<Vec2>], land_use: LandUse) -> Option<Vec<LotId>> {
+    pub(in crate::world) fn replat(&mut self, site: &[Vec2], plots: &[(Vec<Vec2>, Vec2)], land_use: LandUse) -> Option<Vec<LotId>> {
         let bounds = crate::geom::bounds(site);
         let within = |c: Vec2| crate::geom::boxes_overlap(bounds, (c, c), 0.5) && point_in_polygon(c, site);
         let old: Vec<LotId> = self.lots.iter().filter(|(_, l)| within(l.center)).map(|(id, _)| id).collect();
@@ -316,8 +317,9 @@ impl World {
             return None;
         }
         let (water, _, _) = self.cut_inputs();
-        let mut fresh = crate::zoning::parcels_from_outlines(plots, &self.roads, &water);
-        let mut lots: Vec<Lot> = plots.iter().filter_map(|p| self.estate_lot(p, land_use).ok()).collect();
+        let outlines: Vec<Vec<Vec2>> = plots.iter().map(|p| p.0.clone()).collect();
+        let mut fresh = crate::zoning::parcels_from_outlines(&outlines, &self.roads, &water);
+        let mut lots: Vec<Lot> = plots.iter().filter_map(|(p, toward)| self.estate_lot(p, land_use, *toward).ok()).collect();
         if fresh.len() != plots.len() || lots.len() != plots.len() {
             return None;
         }
@@ -355,11 +357,11 @@ impl World {
         Some(ids)
     }
 
-    /// [r46-estates] The lot `plot` would be (not in the world yet), if
-    /// people and vans get to it from a street and it can be built on; else
-    /// why not.
-    pub(in crate::world) fn estate_lot(&self, plot: &[Vec2], land_use: LandUse) -> Result<Lot, &'static str> {
-        let l = crate::zoning::make_laid_lot(land_use, plot.to_vec(), inner_center(plot), &self.roads).ok_or("no plot at all")?;
+    /// [r46-estates] The lot `plot` would be (not in the world yet) for a
+    /// building that looks `toward` its street, if people and vans get to it
+    /// from there and it can be built on; else why not.
+    pub(in crate::world) fn estate_lot(&self, plot: &[Vec2], land_use: LandUse, toward: Vec2) -> Result<Lot, &'static str> {
+        let l = crate::zoning::make_laid_lot(land_use, plot.to_vec(), inner_center(plot), toward, &self.roads).ok_or("no plot at all")?;
         if !l.usable() {
             return Err("too little of a street in front");
         }

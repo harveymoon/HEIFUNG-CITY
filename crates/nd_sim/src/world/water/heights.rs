@@ -366,7 +366,7 @@ impl World {
                 pad_at.insert(id, old);
             }
         }
-        GroundJob { locked, pad_at, estates: self.housing_footings(), half: self.ground_half(), whole: crate::roads::full_rebuild() }
+        GroundJob { locked, pad_at, estates: self.housing_gardens(), half: self.ground_half(), whole: crate::roads::full_rebuild() }
     }
 
     /// [r33-edit] The ground for the roads and lots as they stand
@@ -803,7 +803,7 @@ pub(in crate::world) struct GroundJob {
     locked: Vec<LotId>,
     pad_at: HashMap<LotId, f32>,
     /// [r46-estates] The housing estates' plots, each estate one ground.
-    estates: Vec<Vec<crate::landscape::Footing>>,
+    estates: Vec<crate::landscape::Garden>,
     half: f32,
     /// Graded whole (tests and probes: `roads::set_full_rebuild`, read on
     /// the thread that asked).

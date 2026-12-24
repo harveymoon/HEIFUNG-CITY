@@ -67,6 +67,9 @@ pub struct Layout {
 /// this much: on a deeper block a developer builds along one of its streets.
 const GARDEN: f32 = 12.0;
 const GARDEN_MOST: f32 = 84.0;
+/// Half the width of the garden's walk and of the drive in through the gate.
+pub const WALK: f32 = 1.5;
+pub const DRIVE: f32 = 2.3;
 /// Clear ground along the garden's walk and in through the gate, m each side.
 const WAY: f32 = 2.0;
 /// A street that runs out of line with the row moves a building at most

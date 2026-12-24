@@ -977,7 +977,7 @@ impl Ground {
     /// [r46-estates] `estates`: plots graded as one piece of ground, each
     /// list the buildings on one.
     #[allow(clippy::too_many_arguments)]
-    pub fn build_from(prev: Option<&Ground>, land_version: u64, land: &Landscape, roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>, half: f32, last: &[LotId], pad_at: &std::collections::HashMap<LotId, f32>, estates: &[Vec<Footing>]) -> Ground {
+    pub fn build_from(prev: Option<&Ground>, land_version: u64, land: &Landscape, roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>, half: f32, last: &[LotId], pad_at: &std::collections::HashMap<LotId, f32>, estates: &[Garden]) -> Ground {
         #[cfg(feature = "profile")]
         let _g_pads = crate::prof::Guard::new("gb.pads");
         let mut pads = std::collections::HashMap::new();

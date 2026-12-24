@@ -224,7 +224,7 @@ impl World {
     /// building site, waiting for its phase. False when it could not be.
     fn lay_out_housing(&mut self, id: HousingId) -> bool {
         let e = &self.estate.housing[id];
-        let plots: Vec<Vec<Vec2>> = e.blocks.iter().map(|b| b.plot.clone()).collect();
+        let plots: Vec<(Vec<Vec2>, Vec2)> = e.blocks.iter().map(|b| (b.plot.clone(), e.outlook(b))).collect();
         let lots: Option<Vec<LotId>> = if e.design.plan.is_house() {
             // Houses stand on the plots there are.
             let ats: Vec<Vec2> = e.blocks.iter().map(|b| b.at).collect();
@@ -245,13 +245,9 @@ impl World {
         }
         // Shops along the street the gate is on, where the market would open
         // any.
-        let front: Vec<bool> = {
-            let e = &self.estate.housing[id];
-            let row = |at: Vec2| (at - e.gate[0]).dot(-e.blocks[0].facing);
-            let first = e.blocks.iter().map(|b| row(b.at)).fold(f32::MAX, f32::min);
-            e.blocks.iter().map(|b| row(b.at) < first + 6.0).collect()
-        };
-        let trade = !self.estate.housing[id].design.plan.is_house() && self.street_shops_wanted();
+        let e = &self.estate.housing[id];
+        let front: Vec<bool> = e.blocks.iter().map(|b| e.in_front(b)).collect();
+        let trade = !e.design.plan.is_house() && self.street_shops_wanted();
         let shops = self.estate.housing[id].design.plan.shops();
         for (i, lot) in lots.into_iter().enumerate() {
             self.stake_block(id, i, lot, if trade && front[i] { shops } else { 0 });
