@@ -538,7 +538,7 @@ def _full(p, far):
 
 
 def bob(kit, faces):
-    """To the jaw, with a fringe to the brows, the ends turned in a little."""
+    """To the jaw, with bangs to the brows, the ends turned in a little."""
     g = Grow(kit, "hair_bob", faces)
 
     def ends(turn):
