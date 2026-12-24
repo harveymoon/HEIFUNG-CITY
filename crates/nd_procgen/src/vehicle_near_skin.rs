@@ -898,6 +898,20 @@ pub(super) fn strip4(m: &mut MeshData, v: [(Vec3, Vec3); 4], c: [f32; 4]) {
     tri(m, base, [0, 2, 3], &v);
 }
 
+/// What was drawn into `m` since it had `from` indices, once more for those
+/// who look at it from behind, in color `c`.
+pub(super) fn other_side(m: &mut MeshData, from: usize, c: [f32; 4]) {
+    let mut to: std::collections::HashMap<u32, u32> = Default::default();
+    for t in m.indices[from..].to_vec().chunks_exact(3) {
+        let t = [t[0], t[2], t[1]].map(|i| {
+            let k = i as usize;
+            let (p, n) = (Vec3::from(m.positions[k]), Vec3::from(m.normals[k]));
+            *to.entry(i).or_insert_with(|| push(m, p, -n, c))
+        });
+        m.indices.extend(t);
+    }
+}
+
 /// A round opening over a wheel (`x` and height of its middle, radius) from
 /// its front foot at the height `y0` over the wheel to its rear one, `out`
 /// farther out. The opening and the lip around it have the same corners, so

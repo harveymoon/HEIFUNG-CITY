@@ -200,7 +200,7 @@ fn near(b: &mut B, d: NearDetail, col: [f32; 3]) {
     cab::under(&bx, &mut o.body, &WHEELS.map(|x| (x, 0.64)));
     if close {
         let from = b.body.positions.len();
-        cabin(b, &bx, &mut o, &windows, &screen, &m);
+        cabin(b, &bx, &mut o, &windows, (&screen, &rear), &m);
         clear_wells(&mut b.body, from, &WHEELS.map(|x| (Vec2::new(x, 0.55), 0.62)), HW - WELL);
     }
     o.both(b);
@@ -288,16 +288,16 @@ fn ends(bx: &Box5, o: &mut Out, one: &mut Out, paint: [f32; 4], black: [f32; 4],
 }
 
 /// Behind the glass.
-fn cabin(b: &mut B, bx: &Box5, o: &mut Out, windows: &[Window], screen: &[Pt], m: &VehicleModel) {
+fn cabin(b: &mut B, bx: &Box5, o: &mut Out, windows: &[Window], (screen, rear): (&[Pt], &[Pt]), m: &VehicleModel) {
     let l = bx.l;
     let t = Trim::of(m);
     let (floor, wall, nose) = (0.60, -1.00, 1.40);
     // ── linings ──
     let inside: Vec<Pt> = l.side_cut(SILL, &[]).into_iter().map(|q| open(q.q.x.clamp(wall, nose), q.q.y.max(floor - 0.05))).collect();
     bx.lining(&bx.side, &mut o.body, &inside, windows, BELT - 0.02, t.panel, t.liner);
-    for (x0, x1, notch) in [(0.44, nose, Some(screen)), (-0.70, 0.44, None)] {
-        let ring: Vec<Pt> = l.roof_part(x0, x1, notch.unwrap_or(&[])).into_iter().map(|q| Pt { hem: false, ..q }).collect();
-        bx.top.panel(&mut o.body, &dense(&ring, 0.2), if notch.is_some() { t.black } else { t.liner }, -LINING, None, true);
+    for (x0, x1, notch, c) in [(0.44, nose, screen, t.black), (-0.62, 0.44, &[][..], t.liner), (-1.05, -0.62, rear, t.liner)] {
+        let ring: Vec<Pt> = l.roof_part(x0, x1, notch).into_iter().map(|q| Pt { hem: false, ..q }).collect();
+        bx.top.panel(&mut o.body, &dense(&ring, 0.2), c, -LINING, None, true);
     }
     bx.bends(&mut o.body, t.black, t.liner, t.black, true);
     let v = Vec3::new;
@@ -305,7 +305,17 @@ fn cabin(b: &mut B, bx: &Box5, o: &mut Out, windows: &[Window], screen: &[Pt], m
     let zi = HW - 0.12;
     let up = Vec3::Y;
     strip4(body, [(v(wall, floor, -zi), up), (v(nose, floor, -zi), up), (v(nose, floor, zi), up), (v(wall, floor, zi), up)], t.carpet);
-    strip4(body, [(v(wall, floor, -zi), Vec3::X), (v(wall, floor, zi), Vec3::X), (v(wall, 1.36, zi - 0.03), Vec3::X), (v(wall, 1.36, -zi + 0.03), Vec3::X)], t.panel);
+    // The walls behind the seats and before the feet, up into the lining
+    // under the windows.
+    for (x, n) in [(wall, Vec3::X), (nose, -Vec3::X)] {
+        let edge = l.top_side(x) - 0.02;
+        let q = |z: f32, k: f32| (v(x, lerp(floor, bx.top.at(Vec2::new(x, z)).0.y - LINING * 0.8, k), z * lerp((HW - LINING) / edge, 1.0, k)), n);
+        let mut half = MeshData::default();
+        for w in lines(0.0, edge, 0.25).windows(2) {
+            strip4(&mut half, [q(w[0], 0.0), q(w[1], 0.0), q(w[1], 1.0), q(w[0], 1.0)], t.panel);
+        }
+        both(body, &half);
+    }
     // ── seats ──
     let (hip, zs) = (v(0.22, floor + 0.335, 0.0), 0.40);
     let ceiling = 1.785;

@@ -146,7 +146,7 @@ pub(super) fn steering(m: &mut MeshData, w: &SteeringWheel, dash_x: f32, t: &Tri
         hose(m, &[(hub, 0.017), (hub.lerp(e, 0.55) - face * 0.004, 0.012), (e, 0.011)], 5, false, t.bright);
     }
     let foot = Vec3::new(dash_x + 0.05, w.center.y - (dash_x + 0.05 - w.center.x) * 0.45, w.center.z);
-    hose(m, &[(hub, 0.045), (foot, 0.05)], 8, false, t.black);
+    hose(m, &[(hub, 0.045), (foot, 0.05)], 8, true, t.black);
     // Stalks.
     for s in [-1.0f32, 1.0] {
         hose(m, &[(hub - face * 0.03, 0.007), (hub - face * 0.03 + Vec3::new(0.0, 0.015, s * 0.145), 0.006)], 4, true, t.black);
@@ -196,8 +196,9 @@ fn floor(f: &Form) -> f32 {
 }
 
 /// The whole cabin of a car (closest level only), into `b.body`; the
-/// lit instruments into `b.lights`.
-pub(super) fn car(b: &mut B, f: &Form, doors: super::coach::Doors) {
+/// lit instruments into `b.lights`. `rear` is its rear wheels' arch: the
+/// middle, the radius.
+pub(super) fn car(b: &mut B, f: &Form, doors: super::coach::Doors, rear: (Vec2, f32)) {
     let m = *b.m;
     let d = f.d;
     let t = Trim::of(&m);
@@ -208,27 +209,32 @@ pub(super) fn car(b: &mut B, f: &Form, doors: super::coach::Doors) {
     let body = &mut b.body;
     // ── floor and tunnel ──
     let back = if pickup { d.cab_r + 0.06 } else { list.last().map_or(front.hip.x, |s| s.hip.x) - 0.32 };
-    let nose = front.hip.x + front.feet + 0.16;
-    let wide = |x: f32| {
-        // Narrower between the wheels.
-        let over = (x - (d.ax_f - f.arch - 0.12)).max(0.0) + ((d.ax_r + f.arch + 0.12) - x).max(0.0);
-        if over > 0.0 { d.hw - 0.44 } else { f.half(x, fl + 0.05) - 0.07 }
-    };
     let up = Vec3::Y;
-    for w in lines(back, nose, 0.4).windows(2) {
-        let p = |x: f32, z: f32| (Vec3::new(x, fl, z), up);
-        strip4(body, [p(w[0], -wide(w[0])), p(w[1], -wide(w[1])), p(w[1], wide(w[1])), p(w[0], wide(w[0]))], t.carpet);
+    // Out into the door panels, and only as far as the wheel wells beside
+    // the feet in front and beside the bench.
+    let xk = d.ax_f - f.arch - 0.12;
+    let nose = (front.hip.x + front.feet + 0.16).max(xk);
+    let zw = d.hw - 0.44;
+    let (c, ra) = rear;
+    let well = ra * 1.03 + 0.008;
+    let xr = c.x + (well * well - (fl - c.y).powi(2)).max(0.0).sqrt();
+    for (a, z, open) in [(back, xr, false), (back.max(xr), xk, true), (xk, nose, false)] {
+        if z - a < 1e-3 {
+            continue;
+        }
+        for w in lines(a, z, 0.4).windows(2) {
+            let p = |x: f32, s: f32| (Vec3::new(x, fl, s * if open { f.half(x, fl) - 0.012 } else { zw }), up);
+            strip4(body, [p(w[0], -1.0), p(w[1], -1.0), p(w[1], 1.0), p(w[0], 1.0)], t.carpet);
+        }
     }
     // The toe board, rising to the cowl.
     let toe = -Vec3::X * 0.8 + Vec3::Y * 0.6;
     let (y1, xw) = (f.cowl - 0.12, nose + 0.18);
-    let zw = d.hw - 0.44;
     strip4(body, [(Vec3::new(nose, fl, -zw), toe), (Vec3::new(xw, y1, -zw), toe), (Vec3::new(xw, y1, zw), toe), (Vec3::new(nose, fl, zw), toe)], t.carpet);
     // Beside the feet the wheel wells come in: their walls.
-    let xk = d.ax_f - f.arch - 0.12;
     if xk < xw {
         for s in [-1.0f32, 1.0] {
-            let (zo, zt) = (f.half(xk, fl + 0.05) - 0.07, f.half(xk, y1) - 0.07);
+            let (zo, zt) = (f.half(xk, fl) - 0.012, f.half(xk, y1) - 0.05);
             let q = |x: f32, y: f32, z: f32, n: Vec3| (Vec3::new(x, y, s * z), n);
             strip4(body, [q(xk, fl, zw, -Vec3::X), q(xk, fl, zo, -Vec3::X), q(xk, y1, zt, -Vec3::X), q(xk, y1, zw, -Vec3::X)], t.carpet);
             let inn = Vec3::Z * -s;
@@ -261,7 +267,10 @@ pub(super) fn car(b: &mut B, f: &Form, doors: super::coach::Doors) {
     dash(body, &mut b.lights, f, &m, &t, front.hip, &wheel);
     steering(body, &wheel, front.hip.x + 0.62, &t);
     // ── the insides of doors, pillars and roof ──
-    inside(b, f, &t, doors, back, fl);
+    let mut wells = MeshData::default();
+    wheel_box(&mut wells, rear.0, rear.1, fl, (d.hw - super::coach::WELL - 0.006, f.half(rear.0.x, fl + 0.05) - 0.05), true, t.carpet);
+    both(&mut b.body, &wells);
+    inside(b, f, &t, doors, back, fl, rear);
 }
 
 /// One place on a rear bench.
@@ -277,6 +286,8 @@ fn bench_place(m: &mut MeshData, hip: Vec3, w: f32, recline: f32, t: &Trim) {
 /// over the instruments, a screen, vents and the glove box.
 fn dash(m: &mut MeshData, lights: &mut MeshData, f: &Form, model: &VehicleModel, t: &Trim, hip: Vec3, wheel: &SteeringWheel) {
     let d = &f.d;
+    let green = |p: Vec3| f.green(p);
+    let house = Skin { d: &green };
     let x0 = hip.x + 0.60;
     let top = (f.cowl - 0.015).min(wheel.center.y + 0.16);
     // The section, from the windshield's foot back over the pad and down.
@@ -298,7 +309,9 @@ fn dash(m: &mut MeshData, lights: &mut MeshData, f: &Form, model: &VehicleModel,
                 let t = (p[(i + 1).min(p.len() - 1)] - p[i.saturating_sub(1)]).normalize_or(Vec2::X);
                 let n = Vec2::new(t.y, -t.x);
                 let n = if n.y - n.x < 0.0 { -n } else { n };
-                (Vec3::new(p[i].x, p[i].y, z), Vec3::new(n.x, n.y, 0.0))
+                // (The pad ends inside the pillars.)
+                let side = if i < 4 { house.hit(Vec3::new(p[i].x.min(front - 0.02), p[i].y.max(f.cowl + 0.012), 1.3), -Vec3::Z).z - 0.022 } else { f32::MAX };
+                (Vec3::new(p[i].x, p[i].y, z.clamp(-side, side)), Vec3::new(n.x, n.y, 0.0))
             })
             .collect()
     };
@@ -335,30 +348,69 @@ fn dash(m: &mut MeshData, lights: &mut MeshData, f: &Form, model: &VehicleModel,
 }
 
 /// The inner side of the shell: door panels with an armrest, the pillars,
-/// the roof's lining, the shelf behind the seats, sun visors and mirror.
-fn inside(b: &mut B, f: &Form, t: &Trim, doors: super::coach::Doors, back: f32, fl: f32) {
+/// the roof's lining, what is behind the seats, sun visors and mirror.
+fn inside(b: &mut B, f: &Form, t: &Trim, doors: super::coach::Doors, back: f32, fl: f32, rear: (Vec2, f32)) {
     let d = f.d;
     let (low, green) = (|p: Vec3| f.low(p), |p: Vec3| f.green(p));
     let (lower, upper) = (Skin { d: &low }, Skin { d: &green });
     let mut half = MeshData::default();
     let pickup = b.m.body == BodyType::Pickup;
     let trunk = matches!(b.m.body, BodyType::Sedan | BodyType::Coupe);
+    // Behind the seats: the parcel shelf or the load floor, `end` its rear
+    // end (a pickup's cab ends at the wall there).
+    let shelf = f.belt.at(back) + if trunk { -0.015 } else { -0.10 };
+    let end = if pickup {
+        back - 0.02
+    } else if trunk {
+        d.cab_r + 0.25
+    } else {
+        f.tail_x(0.0, shelf) + 0.045
+    };
     // Door panels.
-    let (x0, x1) = (back - 0.02, d.cab_f + 0.06);
+    let (x0, x1) = (end, d.cab_f + 0.06);
     let belt = |x: f32| f.belt.at(x) + 0.004;
     let side = Sheet::side(&lower, 1.3, lines(x0, x1, 0.22), vec![Box::new(|x: f32| lerp(fl, belt(x), 0.45)), Box::new(|x: f32| belt(x) - 0.13), Box::new(|x: f32| belt(x) - 0.05)]);
-    let out = |y0: &dyn Fn(f32) -> f32, y1: &dyn Fn(f32) -> f32| -> Vec<Pt> {
+    let out = |x0: f32, y0: &dyn Fn(f32) -> f32, x1: f32, y1: &dyn Fn(f32) -> f32| -> Vec<Pt> {
         let xs = lines(x0, x1, 0.25);
         let mut p: Vec<Pt> = xs.iter().map(|&x| open(x, y0(x))).collect();
         p.extend(xs.iter().rev().map(|&x| open(x, y1(x))));
         p
     };
-    side.panel(&mut half, &out(&|_| fl, &|x| belt(x) - 0.12), t.panel, -0.075, None, true);
-    side.panel(&mut half, &out(&|x| belt(x) - 0.12, &belt), t.dash, -0.075, None, true);
-    // Their top, from the glass in to the panel.
-    for w in lines(x0, x1, 0.25).windows(2) {
-        let p = |x: f32, k: f32| (Vec3::new(x, belt(x), f.half(x, f.belt.at(x)) - k), Vec3::Y);
-        strip4(&mut half, [p(w[0], 0.02), p(w[1], 0.02), p(w[1], 0.080), p(w[0], 0.080)], t.dash);
+    side.panel(&mut half, &out(back - 0.02, &|_| fl, x1, &|x| belt(x) - 0.12), t.panel, -0.075, None, true);
+    let brim = |x: f32| belt(x) - 0.045;
+    side.panel(&mut half, &out(x0, &|x| belt(x) - 0.12, x1, &brim), t.dash, -0.075, None, true);
+    if !pickup && !trunk {
+        // Beside the load floor.
+        side.panel(&mut half, &out(x0, &|_| shelf - 0.02, back - 0.01, &|x| (belt(x) - 0.11).max(shelf)), t.panel, -0.075, None, true);
+    }
+    // How far out a part at `(x, y)` reaches that ends `k` inside the metal,
+    // around the corners of the tail as well; and one inside the glass.
+    let wide = |x: f32, y: f32, k: f32| lower.hit(Vec3::new(x, y, 1.3), -Vec3::Z).z - k;
+    let glazed = |x: f32, y: f32, k: f32| upper.hit(Vec3::new(x, y, 1.3), -Vec3::Z).z - k;
+    let (frame, roof, windows) = super::coach::linings(f, b.m);
+    // Their top under the windows: up from the panel's edge, and out to the
+    // foot of the glass.
+    let sill: Vec<Vec<(Vec3, Vec3)>> = lines(windows.0, windows.1 - 0.01, 0.2)
+        .into_iter()
+        .map(|x| {
+            let (p, n) = side.at(Vec2::new(x, brim(x)));
+            let y = belt(x) + 0.012;
+            let z = glazed(x, y, 0.012);
+            vec![(p - n * 0.076, -Vec3::Z), (Vec3::new(x, y - 0.014, z - 0.042), Vec3::new(0.0, 0.7, -0.7)), (Vec3::new(x, y, z - 0.024), Vec3::Y), (Vec3::new(x, y, z), Vec3::Y)]
+        })
+        .collect();
+    grid(&mut half, &sill, t.dash);
+    // And beside the windows up behind the pillars' lining.
+    let post = |x: f32| {
+        let (p, n) = side.at(Vec2::new(x, brim(x)));
+        let y = belt(x) + 0.02;
+        vec![(p - n * 0.076, -Vec3::Z), (Vec3::new(x, y, glazed(x, y, 0.029)), -Vec3::Z)]
+    };
+    let ends = (f.c_post(belt(d.cab_r)).x + 0.03, f.a_post(belt(windows.1)).x - 0.03);
+    for (a, z) in [(ends.0, windows.0 + 0.01), (windows.1 - 0.02, ends.1)] {
+        if z > a {
+            grid(&mut half, &lines(a, z, 0.15).into_iter().map(post).collect::<Vec<_>>(), t.dash);
+        }
     }
     // Armrests with a pull handle.
     let mut arm = |xa: f32, xb: f32| {
@@ -374,33 +426,69 @@ fn inside(b: &mut B, f: &Form, t: &Trim, doors: super::coach::Doors, back: f32, 
     }
     // The greenhouse from inside: the frame and the roof.
     let gside = Sheet::side(&upper, 1.3, lines(d.cab_r - 0.1, d.cab_f + 0.1, 0.22), vec![]);
-    let (frame, roof) = super::coach::linings(f, b.m);
     for p in &frame {
         gside.panel(&mut half, p, t.liner, -0.026, None, true);
     }
     let gtop = Sheet::top(&upper, 2.6, lines(d.roof_r - 0.3, d.roof_f + 0.3, 0.24), flat_rows(vec![0.2, 0.42, 0.58]));
     gtop.panel(&mut half, &roof, t.liner, -0.030, None, true);
-    both(&mut b.body, &half);
-    // Behind the seats: the parcel shelf, the load floor, or the cab's wall.
-    let y = f.belt.at(back) + if trunk { -0.015 } else { -0.10 };
-    let z = f.half(back, y) - 0.10;
+    // The wall behind the seats, out into the door panels and down to the
+    // box over the wheel; over it the shelf, and at the end of a load floor
+    // the tailgate under its glass.
+    let top = if pickup { f.back_y() + 0.02 } else { shelf };
+    let (c, well) = (rear.0, rear.1 * 1.03 + 0.008);
+    let zi = d.hw - super::coach::WELL - 0.006;
+    let over = (c.y + (well * well - (back - 0.015 - c.x).powi(2)).max(0.0).sqrt() - 0.01).max(fl);
+    let wall = |y: f32, z: f32| (Vec3::new(back - 0.015, y, z), Vec3::X);
+    strip4(&mut half, [wall(fl, 0.0), wall(fl, zi), wall(shelf, zi), wall(shelf, 0.0)], t.panel);
+    strip4(&mut half, [wall(over, zi), wall(over, wide(back, over, 0.03)), wall(shelf, wide(back, shelf, 0.03)), wall(shelf, zi)], t.panel);
     if pickup {
-        let wall = Vec3::X;
-        strip4(&mut b.body, [(Vec3::new(back, fl, -z), wall), (Vec3::new(back, fl, z), wall), (Vec3::new(back, y, z), wall), (Vec3::new(back, y, -z), wall)], t.panel);
-    } else {
-        let end = if trunk { d.cab_r + 0.04 } else { d.rx + 0.22 };
-        let (a, c) = (back - 0.02 + 0.10, end);
-        let zc = (f.half(end, y) - 0.12).max(0.3);
-        strip4(&mut b.body, [(Vec3::new(a, y, -z), Vec3::Y), (Vec3::new(a, y, z), Vec3::Y), (Vec3::new(c, y, zc), Vec3::Y), (Vec3::new(c, y, -zc), Vec3::Y)], t.carpet);
+        // On up to its back window.
+        strip4(&mut half, [wall(shelf, 0.0), wall(shelf, wide(back, shelf, 0.03)), wall(top, glazed(back - 0.015, top, 0.025)), wall(top, 0.0)], t.panel);
     }
+    if !pickup {
+        for w in lines(end, back + 0.08, 0.3).windows(2) {
+            // (Under the glass where a low tail makes that come down on it.)
+            let p = |x: f32, k: f32| {
+                let z = wide(x, shelf - 0.02, 0.03).min(if trunk { glazed(x, shelf + 0.02, 0.02) } else { f32::MAX }) * k;
+                let glass = f.back_y() + (x - f.back_x(f.back_y(), z)) * f.rake_r.tan();
+                (Vec3::new(x, shelf.min(glass.max(f.deck(x, z)) - 0.03), z), Vec3::Y)
+            };
+            for (a, c) in [(0.0, 0.5), (0.5, 1.0)] {
+                strip4(&mut half, [p(w[0], a), p(w[1], a), p(w[1], c), p(w[0], c)], t.carpet);
+            }
+        }
+        if !trunk {
+            // Up to the foot of its glass, and out behind the side's panel
+            // and the pillar's lining.
+            let c = f.c_post(f.back_y());
+            let zs = (wide(c.x + 0.055, shelf, 0.03), c.z - 0.015);
+            let rows: Vec<Vec<(Vec3, Vec3)>> = lines(0.0, 1.0, 0.13)
+                .into_iter()
+                .map(|u| {
+                    let z = u * zs.1;
+                    let x = f.back_foot(z);
+                    let y = f.deck(x, z);
+                    let up = (Vec3::X + Vec3::Y).normalize();
+                    vec![(Vec3::new(x + 0.056, shelf - 0.02, u * zs.0), Vec3::X), (Vec3::new(x + 0.052, y - 0.012, z), Vec3::X), (Vec3::new(x + 0.036, y + 0.001, z), up), (Vec3::new(x + 0.016, y + 0.004, z), Vec3::Y)]
+                })
+                .collect();
+            grid(&mut half, &rows, t.panel);
+        }
+    }
+    both(&mut b.body, &half);
     // The mirror behind the windshield, and the sun visors.
     let hy = f.roof_y(d.roof_f, 0.0) - 0.150;
     let mx = f.screen_x(hy, 0.0) - 0.11;
     puff(&mut b.body, Vec3::new(mx, hy, 0.0), Quat::from_rotation_y(0.18), Vec3::new(0.012, 0.030, 0.105), 0.010, 1, t.black);
     hose(&mut b.body, &[(Vec3::new(mx + 0.01, hy + 0.02, 0.0), 0.006), (Vec3::new(mx + 0.045, hy + 0.055, 0.0), 0.007)], 4, false, t.black);
+    // (These as far down as their outer corners need in a narrow roof.)
+    let x = d.roof_f - 0.10;
+    let mut y = f.roof_y(x, 0.34) - 0.075;
+    while f.green(Vec3::new(x - 0.07, y + 0.022, 0.50)) > -0.030 && y > 1.0 {
+        y -= 0.004;
+    }
     for s in [-1.0f32, 1.0] {
-        let x = d.roof_f - 0.10;
-        puff(&mut b.body, Vec3::new(x, f.roof_y(x, 0.34) - 0.075, s * 0.34), Quat::from_rotation_z(-0.20), Vec3::new(0.075, 0.008, 0.16), 0.007, 1, t.liner);
+        puff(&mut b.body, Vec3::new(x, y, s * 0.34), Quat::from_rotation_z(-0.20), Vec3::new(0.075, 0.008, 0.16), 0.007, 1, t.liner);
     }
 }
 

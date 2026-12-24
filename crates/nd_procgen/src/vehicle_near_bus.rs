@@ -305,19 +305,20 @@ pub(super) fn bellows(b: &mut B, x: (f32, f32), hw: f32) {
 fn door(bx: &Box5, o: &mut Out, c: f32, ring: &[Pt]) {
     let sheet = &bx.side;
     let black = part(TRIM, kind::TRIM, 0.9);
-    let y = (SILL + 0.055, PANES.1 + 0.05);
+    // (Its leaves run in under the opening's edge on the three sides.)
+    let y = (SILL + 0.035, PANES.1 + 0.07);
     if !bx.close {
         sheet.panel(&mut o.body, &dense(ring, bx.seg), black, -0.012, None, false);
         for k in [-1.0f32, 1.0] {
-            let leaf = rect((c + k * DOOR * 0.5 - 0.26, c + k * DOOR * 0.5 + 0.26), (y.0 + 0.09, y.1 - 0.07), 0.04);
+            let leaf = rect((c + k * DOOR * 0.5 - 0.26, c + k * DOOR * 0.5 + 0.26), (y.0 + 0.11, y.1 - 0.09), 0.04);
             sheet.panel(&mut o.body, &dense(&leaf, bx.seg), part(GLASS, kind::GLASS, 1.0), -0.006, None, false);
         }
         return;
     }
     for k in [-1.0f32, 1.0] {
         let x = (c + k * DOOR * 0.5 - DOOR * 0.5 + 0.006, c + k * DOOR * 0.5 + DOOR * 0.5 - 0.006);
-        let leaf = rect(x, y, 0.03);
-        let pane = rect((x.0 + 0.052, x.1 - 0.052), (y.0 + 0.085, y.1 - 0.065), 0.05);
+        let leaf = rect(if k < 0.0 { (x.0 - 0.020, x.1) } else { (x.0, x.1 + 0.020) }, y, 0.03);
+        let pane = rect((x.0 + 0.052, x.1 - 0.052), (y.0 + 0.105, y.1 - 0.085), 0.05);
         for q in carve(&leaf, &[pane.clone()]) {
             sheet.panel(&mut o.body, &dense(&q, bx.seg), black, -0.022, Some(Hem::lip(0.006, 0.030, None)), false);
             sheet.panel(&mut o.body, &dense(&q, 0.3), black, -0.040, None, true);
@@ -346,12 +347,20 @@ fn destination(look: u64) -> String {
     format!("{} {}", 1 + look % 89, to[(look / 89 % to.len() as u64) as usize])
 }
 
+/// The opening of a bus's windshield, and of the window in its back.
+fn windshield(l: &Lines) -> Vec<Pt> {
+    l.screen(1.02, 0.075, 0.015, 0.12)
+}
+fn back_window() -> Vec<Pt> {
+    half_rect(0.86, 0.80, (1.55, 2.36), 0.09)
+}
+
 /// The front: a windshield from the driver's knees to the roof with the
 /// destination in it, lamps, a dark bumper.
 fn face(bx: &Box5, o: &mut Out, one: &mut Out, look: u64, paint: [f32; 4], gloss: [f32; 4], black: [f32; 4]) {
     let (l, sheet, close) = (bx.l, &bx.front, bx.close);
     let ys = 1.02;
-    let screen = Window { ring: l.screen(ys, 0.075, 0.015, 0.12), dark: 0.14, print: 0.05 };
+    let screen = Window { ring: windshield(l), dark: 0.14, print: 0.05 };
     let zf = l.front_side(0.8);
     let no = (look / 3 % 3) as usize;
     let lamp = Lamp { z: (zf - [0.36, 0.30, 0.42][no], zf - 0.02), y: [(0.70, 0.86), (0.66, 0.88), (0.74, 0.86)][no], slant: [0.02, 0.0, 0.03][no], eyes: [Eyes::Slim, Eyes::Twin, Eyes::Slim][no] };
@@ -421,7 +430,7 @@ fn rump(bx: &Box5, o: &mut Out, one: &mut Out, look: u64, paint: [f32; 4], black
     let zw = l.back_side();
     let lamp = rect((zw - 0.135, zw - 0.012), (0.82, 1.44), 0.03);
     let louvers = Opening { ring: half_rect(0.72, 0.72, (0.72, 1.18), 0.04), depth: 0.05, fill: Fill::Bars(0.050), bars: black, frame: None };
-    let pane = Window { ring: half_rect(0.86, 0.80, (1.55, 2.36), 0.09), dark: 0.55, print: 0.05 };
+    let pane = Window { ring: back_window(), dark: 0.55, print: 0.05 };
     if close {
         for q in carve(&notched(&outline, &[&louvers.ring, &pane.ring]), &[lamp.clone()]) {
             let (low, high) = cut_level(&q, 0.56);
@@ -473,6 +482,19 @@ fn inside(b: &mut B, s: &Section, bx: &Box5) {
     let roof: Vec<Pt> = l.roof().into_iter().map(|q| Pt { hem: false, ..q }).collect();
     bx.top.panel(&mut m, &dense(&roof, 0.6), t.liner, -0.09, None, true);
     bx.bends(&mut m, t.liner, t.liner, t.liner, true);
+    // The ends, around the windshield and the window in the back.
+    for (sheet, front, ring) in [(&bx.front, true, windshield(l)), (&bx.back, false, back_window())] {
+        if !(if front { s.front } else { s.back }) {
+            continue;
+        }
+        let end: Vec<Pt> = notched(&l.end(FLOOR - 0.03, front), &[&ring]).into_iter().map(|q| Pt { hem: false, ..q }).collect();
+        let (low, high) = cut_level(&end, 1.0);
+        for (parts, c) in [(low, t.dash), (high, t.liner)] {
+            for q in parts {
+                sheet.panel(&mut m, &dense(&q, 0.3), c, -super::cab::LINING, None, true);
+            }
+        }
+    }
     both(&mut b.body, &m);
     let y = ROOF - 0.20;
     for z in [-0.62f32, 0.62] {

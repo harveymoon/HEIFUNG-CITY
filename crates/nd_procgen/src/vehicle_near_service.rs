@@ -178,7 +178,10 @@ pub(super) fn ambulance(b: &mut B) {
                     bx.banded(&bx.side, &mut o.body, &q, &bands, hem);
                 }
             }
-            bx.pane(&bx.side, &mut o, &Window { ring: window, dark: 0.80, print: 0.03 });
+            let window = Window { ring: window, dark: 0.80, print: 0.03 };
+            bx.pane(&bx.side, &mut o, &window);
+            let wall: Vec<Pt> = l.side(y0, &[], false).into_iter().map(|p| Pt { q: Vec2::new(p.q.x, p.q.y.max(ROOM - 0.05)), hem: false }).collect();
+            bx.lining(&bx.side, &mut o.body, &wall, &[window], 1.45, room_wall(), room_wall());
             for p in &lockers {
                 let x = p.iter().map(|q| q.q.x).fold(f32::MIN, f32::max) - 0.13;
                 handle_bar(&bx.side, &mut o.body, Vec2::new(x, 1.30), 0.055, plastic(1.0));
@@ -223,13 +226,16 @@ pub(super) fn ambulance(b: &mut B) {
         for q in carve(&leaf, &[win.clone()]) {
             bx.banded(&bx.back, &mut o.body, &q, &bands, hem);
         }
-        bx.pane(&bx.back, &mut o, &Window { ring: win, dark: 0.80, print: 0.03 });
+        let win = Window { ring: win, dark: 0.80, print: 0.03 };
+        bx.pane(&bx.back, &mut o, &win);
         for q in carve(&notched(&end, &[&leaf]), &[lamp.clone()]) {
             bx.banded(&bx.back, &mut o.body, &q, &bands, hem);
         }
         for y in [0.90, 1.55, 2.28] {
             puff(&mut o.body, Vec3::new(rx - 0.010, y, zl - 0.02), ID, Vec3::new(0.014, 0.045, 0.045), 0.008, 1, steel(1.0));
         }
+        bx.lining(&bx.back, &mut o.body, &l.end(ROOM - 0.05, false), &[win], 1.45, room_wall(), room_wall());
+        room(b, &bx, &mut o);
     } else {
         bx.banded(&bx.back, &mut o.body, &end, &bands, None);
         bx.back.panel(&mut o.body, &dense(&win, bx.seg), part(GLASS, kind::GLASS, 1.0), 0.006, None, false);
@@ -255,6 +261,56 @@ pub(super) fn ambulance(b: &mut B) {
     marks::letters(&mut one.body, Vec3::new(rx - 0.002, 2.43, 0.0), -Vec3::X, 0.95, 0.11, "AMBULANCE", red);
     puff(&mut one.body, Vec3::new(-0.7, top + 0.06, 0.0), ID, Vec3::new(0.48, 0.10, 0.55), 0.06, if close { 3 } else { 1 }, paint(mul(WHITE, 0.9)));
     one.once(b);
+}
+
+/// The floor of the ambulance's room, over its wheels.
+const ROOM: f32 = 0.90;
+
+fn room_wall() -> [f32; 4] {
+    part([0.46, 0.47, 0.465], kind::LEATHER, 0.6)
+}
+
+/// Behind the ambulance's dark windows: a white room with its stretcher,
+/// a bench, cupboards, a seat at the head, light from the ceiling.
+fn room(b: &mut B, bx: &Box5, o: &mut Out) {
+    let (l, wall) = (bx.l, room_wall());
+    let plain = |v: Vec<Pt>| -> Vec<Pt> { v.into_iter().map(|p| Pt { hem: false, ..p }).collect() };
+    bx.front.panel(&mut o.body, &dense(&plain(l.end(ROOM - 0.05, true)), 0.5), wall, -super::cab::LINING, None, true);
+    bx.top.panel(&mut o.body, &dense(&plain(l.roof()), 0.5), wall, -super::cab::LINING, None, true);
+    bx.bends(&mut o.body, wall, wall, wall, true);
+    let v = Vec3::new;
+    let (x0, x1, zw) = (l.side_back(ROOM) + 0.03, l.side_front(ROOM) - 0.03, bx.s.hw - 0.06);
+    let up = Vec3::Y;
+    let trim = super::cabin::Trim::of(b.m);
+    let m = &mut b.body;
+    strip4(m, [(v(x0, ROOM, -zw), up), (v(x1, ROOM, -zw), up), (v(x1, ROOM, zw), up), (v(x0, ROOM, zw), up)], part([0.10, 0.12, 0.14], kind::ROUGH, 0.5));
+    // The stretcher: a frame on its wheels, the mattress with its raised
+    // head, a blanket.
+    let (a, z) = (x0 + 0.35, x0 + 2.30);
+    let mid = (a + z) * 0.5;
+    for s in [-1.0f32, 1.0] {
+        hose(m, &[(v(a, ROOM + 0.50, s * 0.26), 0.015), (v(z, ROOM + 0.50, s * 0.26), 0.015)], 6, true, steel(0.7));
+        hose(m, &[(v(a + 0.25, ROOM + 0.05, s * 0.24), 0.014), (v(z - 0.35, ROOM + 0.49, s * 0.24), 0.014)], 5, true, steel(0.6));
+        hose(m, &[(v(z - 0.25, ROOM + 0.05, s * 0.24), 0.014), (v(a + 0.35, ROOM + 0.49, s * 0.24), 0.014)], 5, true, steel(0.6));
+    }
+    let sheet = part([0.05, 0.12, 0.24], kind::LEATHER, 0.7);
+    puff(m, v(mid - 0.22, ROOM + 0.56, 0.0), ID, v(0.72, 0.045, 0.27), 0.03, 1, sheet);
+    puff(m, v(z - 0.30, ROOM + 0.70, 0.0), glam::Quat::from_rotation_z(0.55), v(0.36, 0.045, 0.27), 0.03, 1, sheet);
+    puff(m, v(mid - 0.35, ROOM + 0.615, 0.0), ID, v(0.50, 0.020, 0.285), 0.015, 1, part([0.60, 0.42, 0.06], kind::FABRIC, 0.8));
+    // The bench along the right, cupboards along the left and over both.
+    puff(m, v(x0 + 1.10, ROOM + 0.22, zw - 0.24), ID, v(0.90, 0.22, 0.22), 0.03, 1, wall);
+    puff(m, v(x0 + 1.10, ROOM + 0.47, zw - 0.24), ID, v(0.90, 0.035, 0.22), 0.03, 1, sheet);
+    let locker = part([0.38, 0.40, 0.41], kind::LEATHER, 0.65);
+    for (x, h, y, side) in [(x1 - 0.50, 0.42, ROOM + 0.42, -1.0f32), (x0 + 0.95, 0.85, ROOM + 0.42, -1.0), (x0 + 0.95, 0.85, 2.44, -1.0), (x0 + 1.10, 0.95, 2.44, 1.0)] {
+        puff(m, v(x, y, side * (zw - 0.19)), ID, v(h, if y > 2.0 { 0.20 } else { 0.42 }, 0.18), 0.015, 1, locker);
+    }
+    // The crew's seat at the head, facing back.
+    super::cabin::seat(m, v(x1 - 0.42, ROOM + 0.42, 0.18), 0.46, 0.12, &trim, true);
+    for s in [-0.42f32, 0.42] {
+        puff(m, v((x0 + x1) * 0.5, 2.70, s), ID, v((x1 - x0) * 0.5 - 0.35, 0.09, 0.09), 0.02, 1, wall);
+        let q = |x: f32, dz: f32| (v(x, 2.606, s + dz), -up);
+        strip4(&mut b.lights, [q(x0 + 0.4, -0.06), q(x1 - 0.4, -0.06), q(x1 - 0.4, 0.06), q(x0 + 0.4, 0.06)], c4([0.62, 0.65, 0.62]));
+    }
 }
 
 /// The fire engine under its ladder (the ladder itself is the renderer's:

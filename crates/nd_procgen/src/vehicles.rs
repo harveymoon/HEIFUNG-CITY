@@ -3426,6 +3426,147 @@ mod tests {
         (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && h > 0.0).then_some(h)
     }
 
+    /// What a passer-by sees through the windows of a vehicle: every triangle
+    /// drawn into a small depth buffer from `eye` toward `to`. Gives the
+    /// points where nothing hides the inner side of the metal (`skin`, not
+    /// drawn from there) or the road between the wheels, the points where a
+    /// part of the cabin (not `skin`) stands before the metal with no window
+    /// in front of it, both 1.5 cm wide and more (a picture's point is
+    /// 5 mm), and how many points look through a window.
+    fn holes_seen(eye: Vec3, to: Vec3, body: &[([Vec3; 3], bool)], panes: &[[Vec3; 3]], under: Vec2) -> ([Vec<Vec3>; 2], usize) {
+        const W: usize = 480;
+        const H: usize = 270;
+        let ahead = (to - eye).normalize();
+        let right = ahead.cross(Vec3::Y).normalize();
+        let up = right.cross(ahead);
+        let scale = eye.distance(to) / 0.005;
+        // Nearness (1 / depth) of a triangle at each point it covers.
+        let fill = |t: &[Vec3; 3], put: &mut dyn FnMut(usize, f32)| {
+            let q = t.map(|p| {
+                let d = p - eye;
+                let z = d.dot(ahead);
+                (Vec2::new(d.dot(right) / z * scale + W as f32 * 0.5, d.dot(up) / z * scale + H as f32 * 0.5), 1.0 / z)
+            });
+            let area = (q[1].0 - q[0].0).perp_dot(q[2].0 - q[0].0);
+            let (lo, hi) = (q[0].0.min(q[1].0).min(q[2].0), q[0].0.max(q[1].0).max(q[2].0));
+            if area.abs() < 1e-6 || hi.x < 0.0 || hi.y < 0.0 {
+                return;
+            }
+            for y in (lo.y.max(0.0) as usize)..=(hi.y.min(H as f32 - 1.0).max(0.0) as usize) {
+                for x in (lo.x.max(0.0) as usize)..=(hi.x.min(W as f32 - 1.0).max(0.0) as usize) {
+                    let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    let w = [0, 1, 2].map(|k| (q[(k + 1) % 3].0 - p).perp_dot(q[(k + 2) % 3].0 - p) / area);
+                    if w.iter().all(|w| *w >= 0.0) {
+                        put(y * W + x, w[0] * q[0].1 + w[1] * q[1].1 + w[2] * q[2].1);
+                    }
+                }
+            }
+        };
+        // One that runs on behind the eye is cut off in front of it.
+        let draw = |t: &[Vec3; 3], put: &mut dyn FnMut(usize, f32)| {
+            let deep = t.map(|p| (p - eye).dot(ahead) - 0.05);
+            if deep.iter().all(|d| *d >= 0.0) {
+                fill(t, put);
+            } else if deep.iter().any(|d| *d > 0.0) {
+                let mut ring: Vec<Vec3> = Vec::with_capacity(4);
+                for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                    if deep[i] >= 0.0 {
+                        ring.push(t[i]);
+                    }
+                    if (deep[i] >= 0.0) != (deep[j] >= 0.0) {
+                        ring.push(t[i].lerp(t[j], deep[i] / (deep[i] - deep[j])));
+                    }
+                }
+                (2..ring.len()).for_each(|k| fill(&[ring[0], ring[k - 1], ring[k]], put));
+            }
+        };
+        let faces = |t: &[Vec3; 3]| (t[1] - t[0]).cross(t[2] - t[0]).dot(eye - t[0]) > 0.0;
+        let (mut pane, mut front, mut back) = (vec![0.0f32; W * H], vec![0.0f32; W * H], vec![0.0f32; W * H]);
+        let mut cabin = vec![false; W * H];
+        for t in panes.iter().filter(|t| faces(t)) {
+            draw(t, &mut |i, z| pane[i] = pane[i].max(z));
+        }
+        for (t, skin) in body {
+            if faces(t) {
+                draw(t, &mut |i, z| if z > front[i] { (front[i], cabin[i]) = (z, !skin) });
+            } else if *skin {
+                draw(t, &mut |i, z| if z < pane[i] * 0.99 { back[i] = back[i].max(z) });
+            }
+        }
+        let dir = |i: usize| ahead + right * (((i % W) as f32 + 0.5 - W as f32 * 0.5) / scale) + up * (((i / W) as f32 + 0.5 - H as f32 * 0.5) / scale);
+        let mut through = 0;
+        let open: Vec<Option<Vec3>> = (0..W * H)
+            .map(|i| {
+                if pane[i] <= front[i] {
+                    return None;
+                }
+                through += 1;
+                let d = dir(i);
+                if front[i] > 0.0 {
+                    return None;
+                }
+                if back[i] > 0.0 {
+                    return Some(eye + d / back[i]);
+                }
+                let road = eye + d * (eye.y / -d.y);
+                (d.y < 0.0 && road.x.abs() < under.x && road.z.abs() < under.y).then_some(road)
+            })
+            .collect();
+        let out: Vec<Option<Vec3>> = (0..W * H).map(|i| (cabin[i] && pane[i] == 0.0).then(|| eye + dir(i) / front[i])).collect();
+        let wide = |seen: &[Option<Vec3>]| -> Vec<Vec3> {
+            let all = |i: usize| i % W > 0 && i % W < W - 1 && i / W > 0 && i / W < H - 1 && [i - W - 1, i - W, i - W + 1, i - 1, i + 1, i + W - 1, i + W, i + W + 1].iter().all(|&k| seen[k].is_some());
+            (0..W * H).filter_map(|i| seen[i].filter(|_| all(i))).collect()
+        };
+        ([wide(&open), wide(&out)], through)
+    }
+
+    /// [r45-cars] A cabin is closed: whoever looks in through a window, from
+    /// the sidewalk or from above, sees a seat, a wall or the floor, or looks
+    /// out again through another window, but never through the inner side of
+    /// the metal (which is not drawn) at the street, nor at the road below.
+    /// And nothing of it sticks out of the metal.
+    #[test]
+    fn a_cabin_is_closed_and_stays_inside() {
+        let pal = Palette::default();
+        let mut open: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        let mut looks = 0;
+        let bikes = |b| matches!(b, BodyType::Motorcycle | BodyType::AkiraBike | BodyType::Scooter);
+        let mut models: Vec<VehicleModel> = BodyType::ALL.into_iter().filter(|&b| has_near(b) && !bikes(b)).flat_map(|body| [VehicleClass::Cheap, VehicleClass::Expensive].map(|class| VehicleModel { body, class, ..Default::default() })).collect();
+        models.extend(Service::ALL.map(Service::model));
+        for m in models {
+            let v = vehicle_mesh_near(&m, &pal, NearDetail::Close).unwrap();
+            let panes = triangles(&v.glass, Vec3::ZERO);
+            let windows = panes.iter().zip(v.glass.indices.chunks(3)).filter(|(_, t)| v.glass.uvs[t[0] as usize][0].round() as u8 == kind::GLASS).flat_map(|(p, _)| p);
+            let (lo, hi) = windows.fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+            // (Linings and the parts of a cabin have an outer side nobody
+            // is meant to see; what shuts the light out is the body's.)
+            // (What lies in a pickup's bed is no part of it.)
+            let shell = |i: u32| !matches!(v.body.uvs[i as usize][0].round() as u8, kind::FABRIC | kind::LEATHER) || v.body.positions[i as usize][0] < lo.x - 0.3;
+            let body: Vec<([Vec3; 3], bool)> = triangles(&v.body, Vec3::ZERO).into_iter().zip(v.body.indices.chunks(3).map(|t| shell(t[0]))).collect();
+            let under = Vec2::new(drawn_length(&m) * 0.5, hi.z - 0.1);
+            let long = (hi.x - lo.x).min(6.0);
+            for (x, up, side, off, aim) in [(0.1f32, 1.65f32, 1.0f32, 1.3f32, 0.35f32), (0.5, 1.65, -1.0, 1.5, 0.5), (0.95, 1.65, 1.0, 1.3, 0.6), (1.5, 1.65, -1.0, 1.2, 0.8), (1.4, 1.75, 1.0, 0.4, 0.7), (-0.5, 1.7, 1.0, 0.8, 0.3), (0.6, 3.6, -1.0, 1.4, 0.5), (1.4, 3.2, 1.0, 1.0, 0.7), (-0.4, 3.4, -1.0, 0.8, 0.3)] {
+                let eye = Vec3::new(hi.x - long * (1.0 - x), up.max(hi.y * 0.72), side * (hi.z + off));
+                let to = Vec3::new(hi.x - long * (1.0 - aim), (lo.y + hi.y) * 0.5, side * hi.z * 0.4);
+                let (found, through) = holes_seen(eye, to, &body, &panes, under);
+                looks += through;
+                for (what, holes) in ["a hole in", "the cabin outside"].into_iter().zip(found) {
+                    // (Two such points at a corner nobody will ever find.)
+                    if holes.len() <= 2 {
+                        continue;
+                    }
+                    let n = holes.len() as f32;
+                    let mid = holes.iter().sum::<Vec3>() / n;
+                    let at = holes.iter().copied().min_by(|a, b| a.distance(mid).total_cmp(&b.distance(mid))).unwrap();
+                    let (a, b) = holes.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+                    open.entry(format!("{:?} {:?} {:?}", m.body, m.class, m.livery)).or_default().push(format!("{what} {:.2} % of the windows from {eye:.2} to {to:.2}: about {at:.2}, {a:.2} to {b:.2}", n * 100.0 / through as f32));
+                }
+            }
+        }
+        assert!(looks > 1_000_000, "{looks}");
+        assert!(open.is_empty(), "{open:#?}");
+    }
+
     /// [r45-cars] Rust eats into painted metal, and leaves a rim of the
     /// paint: under all of a patch lies a panel in that very paint (a patch
     /// half on a black sill was a painted disc there; on a door of another

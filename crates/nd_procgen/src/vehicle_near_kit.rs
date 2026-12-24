@@ -116,8 +116,16 @@ fn bed(k: &mut Kit, col: [f32; 3]) {
     strip4(&mut k.body, [(Vec3::new(x1, floor, 0.0), -Vec3::X), (Vec3::new(x1, floor, zi), -Vec3::X), (Vec3::new(x1, y1, zi), -Vec3::X), (Vec3::new(x1, y1, 0.0), -Vec3::X)], liner);
     puff(&mut k.whole, Vec3::new(x1 + 0.018, y1 - 0.012, 0.0), glam::Quat::IDENTITY, Vec3::new(0.024, 0.024, zi + 0.02), 0.010, 1, cap);
     let (yb, zb) = (f.back_y() + 0.05, f.glass_half(cab_r + 0.03, f.belt.at(cab_r)) + 0.01);
-    let x = cab_r + 0.004;
-    strip4(&mut k.body, [(Vec3::new(x, 0.5, 0.0), -Vec3::X), (Vec3::new(x, 0.5, zb), -Vec3::X), (Vec3::new(x, yb, zb), -Vec3::X), (Vec3::new(x, yb, 0.0), -Vec3::X)], paint);
+    // (Bowed as its glass is.)
+    let back: Vec<Vec<(Vec3, Vec3)>> = lines(0.0, zb, if k.close { 0.12 } else { 0.4 }).into_iter().map(|z| [(0.5, f.back_y()), (yb, yb)].map(|(y, of)| (Vec3::new(f.back_x(of, z) - 0.003, y, z), -Vec3::X)).to_vec()).collect();
+    grid(&mut k.body, &back, paint);
+    // Between the two it is dark: out to the side's metal, and shut below.
+    let zo = f.half(cab_r, 0.8).min(f.half(cab_r, y1 - 0.02)) - 0.012;
+    let x = cab_r + 0.038;
+    let q = |x: f32, y: f32, z: f32, n: Vec3| (Vec3::new(x, y, z), n);
+    let step = f.back_x(f.back_y(), zb) - 0.003;
+    grid(&mut k.body, &[0.5, y1 - 0.004].map(|y| vec![q(step, y, zb - 0.002, -Vec3::Z), q(x, y, zb, -Vec3::Z), q(x, y, zb, -Vec3::X), q(x, y, zo.max(zb), -Vec3::X)]), liner);
+    strip4(&mut k.body, [q(x1, 0.55, 0.0, Vec3::Y), q(x, 0.55, 0.0, Vec3::Y), q(x, 0.55, zo, Vec3::Y), q(x1, 0.55, zo, Vec3::Y)], liner);
 }
 
 /// An SUV's roof rails, and the plate under its nose.

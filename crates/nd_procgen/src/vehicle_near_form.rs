@@ -231,7 +231,7 @@ impl Form {
         self.d.fx - self.nose.at(y) - self.nose_bow * t.powf(2.4)
     }
 
-    fn tail_x(&self, z: f32, y: f32) -> f32 {
+    pub fn tail_x(&self, z: f32, y: f32) -> f32 {
         let t = (z.abs() / self.d.hw).min(1.2);
         self.d.rx + self.tail.at(y) + self.tail_bow * t.powf(2.6)
     }

@@ -124,7 +124,21 @@ fn shot(spec: &str, w: usize, h: usize) -> Vec<u8> {
             add(&m, 0);
         }
     }
-    add(&v.glass, 2);
+    let slots = std::env::var("SLOTS").is_ok();
+    add(&v.glass, if slots { 1 } else { 2 });
+    if slots {
+        // Windows shut, the cabin in magenta: what is seen of it is a slot.
+        let n = v.glass.indices.len() / 3;
+        let l = tris.len();
+        for (i, t) in tris.iter_mut().enumerate() {
+            if i >= l - n {
+                t.c = [Vec4::new(0.0, 0.08, 0.35, 1.0); 3];
+            } else if t.layer == 0 && matches!(t.uv[0].x.round() as u8, 8 | 9) {
+                t.layer = 1;
+                t.c = [Vec4::new(4.0, 0.0, 4.0, 1.0); 3];
+            }
+        }
+    }
     let l = drawn_length(&m);
     let k = l / 4.6;
     let (eye, at, fov) = match s[7] {
@@ -188,7 +202,12 @@ fn shot(spec: &str, w: usize, h: usize) -> Vec<u8> {
         }
         let q = c.map(|c| Vec3::new((c.x / c.w + 1.0) * 0.5 * ww as f32, (1.0 - c.y / c.w) * 0.5 * hh as f32, c.w));
         let ar = (q[1] - q[0]).truncate().perp_dot((q[2] - q[0]).truncate());
-        if ar >= 0.0 {
+        let holes = std::env::var("HOLES").is_ok();
+        if holes && t.layer == 2 {
+            continue;
+        }
+        let behind = ar >= 0.0;
+        if behind && !(holes && t.layer == 0 && !matches!(t.uv[0].x.round() as u8, 8 | 9)) {
             continue; // seen from behind
         }
         let lo = q[0].min(q[1]).min(q[2]).max(Vec3::ZERO);
@@ -216,6 +235,11 @@ fn shot(spec: &str, w: usize, h: usize) -> Vec<u8> {
                 let n = (t.n[0] * b[0] + t.n[1] * b[1] + t.n[2] * b[2]).normalize_or_zero();
                 let col = t.c[0] * b[0] + t.c[1] * b[1] + t.c[2] * b[2];
                 let uv = t.uv[0];
+                if behind {
+                    z[k] = d;
+                    img[k] = Vec3::new(0.1, 3.0, 0.1);
+                    continue;
+                }
                 if t.layer == 1 {
                     z[k] = d;
                     img[k] = col.truncate();

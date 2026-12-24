@@ -504,7 +504,9 @@ impl<'a> Box5<'a> {
         let c = cover([0.012, 0.016, 0.018], w.dark);
         sheet.panel(&mut o.glass, &ring, part([c[0], c[1], c[2]], kind::GLASS, w.dark), -0.007, None, false);
         if w.print > 0.0 {
+            let from = o.body.indices.len();
             sheet.band(&mut o.body, &ring, w.print, part(GLOSS_BLACK, kind::GLOSS_BLACK, 1.0), -0.009);
+            other_side(&mut o.body, from, part(GLOSS_BLACK, kind::GLOSS_BLACK, 0.5));
         }
         sheet.band(&mut o.body, &ring, 0.011, part(RUBBER, kind::TRIM, 0.8), -0.005);
         walls(sheet, &mut o.body, &ring, 0.008, LINING + 0.004, part(RUBBER, kind::TRIM, 0.4));
@@ -1268,7 +1270,7 @@ fn van_back(bx: &Box5, o: &mut Out, one: &mut Out, end: &[Pt], w: &Dress) {
     let zl = zw - 0.115;
     let (y0, y1) = (0.56, l.back_top(zl).min(l.back_top(0.0)) - 0.02);
     let lamp = rect((zl + 0.012, zw - 0.004), (0.86, 1.34), 0.02);
-    let win = rect((0.07, zl - 0.06), (1.42, y1 - 0.16), 0.05);
+    let win = van_window(bx);
     if bx.close {
         let mut door = rounded(&[pt(0.0, y0), pt(zl, y0), pt(zl, y1), pt(0.0, y1)], &[0.0, 0.03, 0.04, 0.0]);
         door.iter_mut().for_each(|p| p.hem = true);
@@ -1449,6 +1451,44 @@ fn fittings(bx: &Box5, o: &mut Out, one: &mut Out, p: &Plan, w: &Dress) {
     hose(&mut one.body, &[(Vec3::new(r.x, r.y, -r.z), 0.008), (Vec3::new(r.x - 0.30, r.y + 0.42, -r.z), 0.0035)], 4, true, w.black);
 }
 
+/// The window in each of a van's back doors.
+fn van_window(bx: &Box5) -> Vec<Pt> {
+    let l = bx.l;
+    let zl = l.back_side() - 0.115;
+    let y1 = l.back_top(zl).min(l.back_top(0.0)) - 0.02;
+    rect((0.07, zl - 0.06), (1.42, y1 - 0.16), 0.05)
+}
+
+/// A van's hold, seen through the windows in its back: the inner side of its
+/// doors, and in a delivery van the day's parcels against the bulkhead.
+fn hold(b: &mut B, bx: &Box5, o: &mut Out, p: &Plan, t: &Trim) {
+    let l = bx.l;
+    bx.lining(&bx.back, &mut o.body, &l.end(p.floor - 0.10, false), &[Window { ring: van_window(bx), dark: 0.0, print: 0.0 }], 1.30, t.panel, t.liner);
+    if !p.bay {
+        return;
+    }
+    let look = look_hash(b.m);
+    let card = |h: u64| part([[0.30, 0.20, 0.115], [0.36, 0.26, 0.16], [0.24, 0.155, 0.09], [0.42, 0.41, 0.39]][(h >> 40) as usize % 4], kind::ROUGH, 0.6);
+    let mut x = p.wall - 0.04;
+    let mut n = 0;
+    while x > l.side_back(p.floor) + 0.75 {
+        for side in [-1.0f32, 1.0] {
+            let h = mix_hash(look, n);
+            n += 1;
+            let r = |k: u32| ((h >> k) % 100) as f32 / 100.0;
+            let half = Vec3::new(0.15 + 0.07 * r(0), 0.13 + 0.10 * r(8), 0.16 + 0.07 * r(16));
+            let turn = |k: u32| glam::Quat::from_rotation_y((r(k) - 0.5) * 0.16);
+            let at = Vec3::new(x - half.x - 0.02, p.floor + half.y + 0.002, side * 0.265);
+            puff(&mut b.body, at, turn(24), half, 0.010, 1, card(h));
+            if r(32) > 0.35 {
+                let top = half * Vec3::new(0.80, 0.55 + 0.4 * r(12), 0.85);
+                puff(&mut b.body, at + Vec3::new(0.02, half.y + top.y + 0.001, side * 0.02), turn(28), top, 0.010, 1, card(h >> 7));
+            }
+        }
+        x -= 0.50;
+    }
+}
+
 /// Behind the glass: linings, floor, dashboard, wheel, two seats, the wall
 /// behind them.
 fn cabin(b: &mut B, bx: &Box5, o: &mut Out, p: &Plan, windows: &[Window]) {
@@ -1457,14 +1497,29 @@ fn cabin(b: &mut B, bx: &Box5, o: &mut Out, p: &Plan, windows: &[Window]) {
     let belt = (p.door.belt.0 + p.door.belt.1) * 0.5 - 0.02;
     // ── linings ──
     let x_wall = p.wall;
-    let cut = |ring: Vec<Pt>| -> Vec<Pt> { ring.into_iter().map(|q| Pt { q: Vec2::new(q.q.x.max(x_wall), q.q.y.max(p.floor - 0.10)), hem: false }).collect() };
-    bx.lining(&bx.side, &mut o.body, &cut(l.side(s.y0, &[], false)), windows, belt, t.panel, t.liner);
-    let roof: Vec<Pt> = l.roof().into_iter().map(|q| Pt { q: Vec2::new(q.q.x.max(x_wall), q.q.y), hem: false }).collect();
+    // (A van is lined from end to end, its hold like its cab.)
+    let van = p.kind == Cab::Van;
+    let back = if van { f32::MIN } else { x_wall };
+    let cut = |ring: Vec<Pt>| -> Vec<Pt> { ring.into_iter().map(|q| Pt { q: Vec2::new(q.q.x.max(back), q.q.y.max(p.floor - 0.10)), hem: false }).collect() };
+    let side = cut(l.side(s.y0, &[], false));
+    if p.hatch.is_empty() {
+        bx.lining(&bx.side, &mut o.body, &side, windows, belt, t.panel, t.liner);
+    } else {
+        // The curb side's is open where the hatch is.
+        let mut road = MeshData::default();
+        bx.lining(&bx.side, &mut road, &side, windows, belt, t.panel, t.liner);
+        mirrored(&mut b.body, &road);
+        let mut holes = windows.to_vec();
+        holes.extend(p.hatch.iter().map(|r| Window { ring: r.clone(), dark: 0.0, print: 0.0 }));
+        let low = p.hatch.iter().flatten().map(|q| q.q.y).fold(belt, f32::min) - 0.05;
+        bx.lining(&bx.side, &mut b.body, &side, &holes, low, t.panel, t.liner);
+    }
+    let roof: Vec<Pt> = l.roof().into_iter().map(|q| Pt { q: Vec2::new(q.q.x.max(back), q.q.y), hem: false }).collect();
     bx.top.panel(&mut o.body, &dense(&roof, 0.4), t.liner, -LINING, None, true);
     let screen = Window { ring: l.screen(p.screen, 0.030, 0.012, 0.07), dark: 0.0, print: 0.0 };
-    // The front's inside, over and beside the windshield.
-    let head = notched(&l.end((p.screen - 0.02).max(s.y0), true), &[&screen.ring]);
-    bx.front.panel(&mut o.body, &dense(&head.iter().map(|q| Pt { q: q.q, hem: false }).collect::<Vec<_>>(), 0.12), t.black, -LINING, None, true);
+    // The front's inside, around the windshield and down past the floor.
+    let head = notched(&l.end((p.floor - 0.40).max(s.y0), true), &[&screen.ring]);
+    bx.front.panel(&mut o.body, &dense(&head.iter().map(|q| Pt { q: q.q, hem: false }).collect::<Vec<_>>(), 0.2), t.black, -LINING, None, true);
     bx.bends(&mut o.body, t.liner, t.liner, t.liner, true);
     // ── floor and back wall ──
     let zi = s.hw - LINING - 0.03;
@@ -1472,7 +1527,7 @@ fn cabin(b: &mut B, bx: &Box5, o: &mut Out, p: &Plan, windows: &[Window]) {
     let up = Vec3::Y;
     // (The floor ends at the wheel wells that rise through it, each a box
     // of carpet to those in the cab.)
-    let mut stretches = vec![(x_wall, x1, zi)];
+    let mut stretches = vec![(if van { l.side_back(p.floor) + 0.02 } else { x_wall }, x1, zi)];
     for &(ax, cy, ra) in &p.arches {
         let r = ra * 1.03 + 0.008;
         let (h, zw) = (p.floor - cy, s.hw - well_depth(ax, ra) - 0.006);
@@ -1489,19 +1544,25 @@ fn cabin(b: &mut B, bx: &Box5, o: &mut Out, p: &Plan, windows: &[Window]) {
     }
     let (yt, zt) = (l.side_top(x_wall.max(l.gut[l.gut.len() - 1].x)) + l.r - 0.05, l.gut[l.gut.len() - 1].z);
     let w = |y: f32, z: f32| (Vec3::new(x_wall + 0.03, y, z), Vec3::X);
+    // (On into the lining at both sides.)
+    let zi_w = zi + 0.03;
     if p.rear.is_none() {
-        strip4(&mut b.body, [w(p.floor, -zi), w(p.floor, zi), w(yt, zt), w(yt, -zt)], t.panel);
+        let from = b.body.indices.len();
+        strip4(&mut b.body, [w(p.floor, -zi_w), w(p.floor, zi_w), w(yt, zt), w(yt, -zt)], t.panel);
+        if van {
+            other_side(&mut b.body, from, t.panel);
+            hold(b, bx, o, p, &t);
+        }
     } else if let Some((z, y0, y1)) = p.rear {
         // Around the back window.
-        strip4(&mut b.body, [w(p.floor, -zi), w(p.floor, zi), w(y0, zi), w(y0, -zi)], t.panel);
+        strip4(&mut b.body, [w(p.floor, -zi_w), w(p.floor, zi_w), w(y0, zi_w), w(y0, -zi_w)], t.panel);
         strip4(&mut b.body, [w(y1, -zt), w(y1, zt), w(yt, zt), w(yt, -zt)], t.panel);
         for s in [-1.0f32, 1.0] {
-            strip4(&mut b.body, [w(y0, s * z), w(y0, s * zi), w(y1, s * zt), w(y1, s * z)], t.panel);
+            strip4(&mut b.body, [w(y0, s * z), w(y0, s * zi_w), w(y1, s * zt), w(y1, s * z)], t.panel);
         }
     }
     // ── seats ──
     let heavy = p.kind == Cab::Heavy;
-    let van = p.kind == Cab::Van;
     // (Upright in a cab too short to lean back in.)
     let (up_h, recline, feet) = if heavy {
         (0.46, 0.20, 0.62)

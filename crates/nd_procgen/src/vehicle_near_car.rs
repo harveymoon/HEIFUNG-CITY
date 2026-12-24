@@ -412,7 +412,7 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
     both(&mut b.glass, &glass);
     if close {
         let from = b.body.positions.len();
-        super::cabin::car(b, &f, doors);
+        super::cabin::car(b, &f, doors, (Vec2::new(ax_r, cy), ra));
         clear_wells(&mut b.body, from, &[ax_f, ax_r].map(|ax| (Vec2::new(ax, cy), ra)), hw - WELL);
         b.seats = super::cabin::seats(&f, &m, doors);
     }
@@ -546,8 +546,11 @@ fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
         let z = zc * i as f32 / 6.0;
         p.push(open(rear(z) + 0.004, z));
     }
+    // (On under the end of the fender's strip.)
     let zo = k.brow_in(a_end, 0.004).y;
-    p.push(open(cab_f - 0.02, zo));
+    let xo = (cab_f - 0.02).max(rear(zc)) + 0.02;
+    p.push(open(xo, zc));
+    p.push(open(xo, zo));
     p.push(open(cab_f - 0.5, zo));
     p.push(open(cab_f - 0.5, 0.0));
     k.top.panel(&mut k.body, &p, black, -0.004, None, false);
@@ -556,16 +559,26 @@ fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
     let back_end = if trunk {
         cab_r - 0.1
     } else if pickup_bed(m) {
-        cab_r
+        cab_r - 0.03
     } else {
         rx + 0.10
     };
-    let ledge: Vec<(Vec3, f32)> = lines(cab_f - 0.05, back_end, k.seg * 2.0).into_iter().map(|x| (xs(x), f.glass_half(x, f.belt.at(x)) - 0.03)).collect();
+    // (The shoulder rises to the foot of the glass, and falls again behind
+    // the last window and before the first.)
+    let (w1, w0) = (k.house.x0, k.house.xe);
+    let ledge: Vec<[(Vec3, Vec3); 2]> = lines(cab_f - 0.05, back_end, k.seg * 2.0)
+        .into_iter()
+        .map(|x| {
+            let a = xs(x);
+            let up = step(back_end, w0 - 0.02, x) * step(cab_f - 0.05, w1 - 0.02, x);
+            let y = lerp(a.y - 0.001, f.belt.at(x) + 0.006, up);
+            let c = Vec3::new(a.x, y, lerp(f.glass_half(x, f.belt.at(x)) - 0.015, k.side.at(Vec2::new(x, y)).0.z - 0.003, up));
+            let n = Vec3::new(0.0, a.z - c.z, c.y - a.y).normalize_or(Vec3::Y);
+            [(a, (n + Vec3::Z * 0.45).normalize()), (c, n)]
+        })
+        .collect();
     for w in ledge.windows(2) {
-        let (a, c) = (w[0], w[1]);
-        let i = |v: (Vec3, f32)| Vec3::new(v.0.x, v.0.y - 0.001, v.1);
-        let up = Vec3::new(0.0, 1.0, 0.2).normalize();
-        strip4(&mut k.body, [(a.0, up), (c.0, up), (i(c), up), (i(a), up)], paint);
+        strip4(&mut k.body, [w[0][0], w[1][0], w[1][1], w[0][1]], paint);
     }
     if !trunk && !pickup_bed(m) {
         // The tailgate's shelf under its glass, and on around the corner.
@@ -574,8 +587,8 @@ fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
         let line: Vec<(Vec3, Vec3)> = (0..=n)
             .map(|i| k.brow(lerp(a0, a1, i as f32 / n as f32)))
             .map(|p| {
-                let z = (p.z - 0.03).min(f.glass_half(p.x.max(cab_r + 0.05), p.y) - 0.05).max(0.0);
-                (p, Vec3::new((f.back_x(p.y, z) + 0.05).max(p.x), p.y - 0.003, z))
+                let z = (p.z - 0.03).min(f.glass_half(p.x.max(cab_r + 0.05), p.y) - 0.020).max(0.0);
+                (p, Vec3::new((f.back_x(p.y, z) + 0.020).max(p.x), p.y - 0.003, z))
             })
             .collect();
         let up = Vec3::new(-0.15, 1.0, 0.1).normalize();
@@ -624,11 +637,16 @@ fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
         let l = p.len();
         p[l - 1].hem = false;
         k.top.panel(&mut k.body, &p, paint, 0.0, k.hem, false);
-        // The shelf the back glass stands on.
-        let mut p = vec![open(cab_r + 0.4, 0.0), open(foot(0.0) - 0.004, 0.0)];
+        // The shelf the back glass stands on, from under the lid to under
+        // the pillars.
+        let mut p = vec![open(cab_r + 0.4, 0.0)];
+        for i in 0..=6 {
+            let z = z0 * i as f32 / 6.0;
+            p.push(open(foot(z) - 0.030, z));
+        }
         for i in 0..=5 {
-            let x = lerp(foot(z0) - 0.004, cab_r + 0.4, i as f32 / 5.0);
-            p.push(open(x, (z0 + 0.02).min(f.glass_half(x, f.belt.at(x)) - 0.045)));
+            let x = lerp(foot(z0), cab_r + 0.4, i as f32 / 5.0);
+            p.push(open(x, (f.glass_half(x, f.belt.at(x)) - 0.012).max(z0)));
         }
         k.top.panel(&mut k.body, &dense(&p, k.seg * 2.0), black, -0.006, None, false);
     }
@@ -843,10 +861,11 @@ fn head_at(f: &Form, gut: &[Vec3], x: f32, rail_h: f32) -> f32 {
 }
 
 /// The outlines of the greenhouse's lining, seen from inside: its frame in
-/// the side view, the roof from above.
-pub(super) fn linings(f: &Form, m: &VehicleModel) -> (Vec<Vec<Pt>>, Vec<Pt>) {
+/// the side view, the roof from above; and where the side windows begin and
+/// end along their foot.
+pub(super) fn linings(f: &Form, m: &VehicleModel) -> (Vec<Vec<Pt>>, Vec<Pt>, (f32, f32)) {
     let h = House::of(f, m, true);
-    (h.frame(f).iter().map(|p| dense(p, 0.3)).collect(), dense(&h.roof(), 0.3))
+    (h.frame(f).iter().map(|p| dense(p, 0.3)).collect(), dense(&h.roof(), 0.3), (h.xe, h.x0))
 }
 
 /// The pillars, the roof, the windows and their frames.
@@ -925,11 +944,18 @@ fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
             k.side.panel(&mut k.body, &out, glass_c, -0.006, None, false);
         }
     }
+    let liner = super::cabin::Trim::of(m).liner;
     for (a, c) in posts {
+        // (A hair over the edges of the glass on both sides.)
+        let (a, c) = (a - 0.004, c + 0.004);
         let p = split(a, c);
         if p.len() >= 3 {
             let post_c = if m.class == VehicleClass::Cheap && !doors.two { paint } else { gloss };
             k.side.panel(&mut k.body, &dense(&p, k.seg), post_c, -0.003, None, false);
+            if k.close {
+                // Its trim inside, against the glass.
+                k.side.panel(&mut k.body, &dense(&split(a - 0.008, c + 0.008), k.seg * 2.0), liner, -0.012, None, true);
+            }
         }
     }
     // The bright (or black) strip along the sill, and over the windows on
@@ -978,16 +1004,16 @@ fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
             let (a, b) = (posts[i - 1], posts[i]);
             lerp(a.x, b.x, ((s - a.y) / (b.y - a.y).max(1e-4)).clamp(-0.5, 1.5))
         };
-        // Its foot: behind the cowl, along the trunk lid, or over the
-        // tailgate's panel.
+        // Its foot: behind the cowl, along the trunk lid or the tailgate's
+        // edge, or over a pickup's bed.
         let foot = |z: f32| -> f32 {
             if front {
                 -0.012
-            } else if trunk {
+            } else if pickup {
+                0.03
+            } else {
                 let x = f.back_foot(z);
                 (f.deck(x, z) - f.back_y()) / f.rake_r.sin() - 0.015
-            } else {
-                0.03
             }
         };
         let zc = (0..4).fold(0.6, |z, _| at_s(foot(z)) - edge_in);
@@ -1037,16 +1063,20 @@ fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
         round.extend(std::iter::repeat_n(0.0, e));
         let c = if front && dear { gloss } else { paint };
         s.panel(&mut k.body, &dense(&rounded(&q, &round), k.seg * 1.3), c, 0.0, k.close.then_some(Hem::lip(0.003, 0.012, Some(rubber))), false);
+        if k.close {
+            s.panel(&mut k.body, &dense(&rounded(&q, &round), k.seg * 2.6), liner, -0.016, None, true);
+        }
     }
 }
 
 /// A printed edge along an open path (the pane's own edge, without the
-/// middle line).
+/// middle line), black from inside as well.
 fn edge_print(s: &Sheet, m: &mut MeshData, q: &[Pt], w: f32, c: [f32; 4], lift: f32) {
     let n = q.len();
     if n < 3 {
         return;
     }
+    let from = m.indices.len();
     let mid = Vec2::new(0.0, q.iter().map(|p| p.q.y).sum::<f32>() / n as f32);
     let inner: Vec<Vec2> = (0..n)
         .map(|i| {
@@ -1062,6 +1092,7 @@ fn edge_print(s: &Sheet, m: &mut MeshData, q: &[Pt], w: f32, c: [f32; 4], lift: 
         });
         strip4(m, v, c);
     }
+    other_side(m, from, c);
 }
 
 /// Clear glass: how much of what is behind it it holds back.
