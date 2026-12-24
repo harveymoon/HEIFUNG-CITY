@@ -317,7 +317,7 @@ impl World {
         }
         let (water, _, _) = self.cut_inputs();
         let mut fresh = crate::zoning::parcels_from_outlines(plots, &self.roads, &water);
-        let mut lots: Vec<Lot> = plots.iter().filter_map(|p| self.estate_lot(p, land_use)).collect();
+        let mut lots: Vec<Lot> = plots.iter().filter_map(|p| self.estate_lot(p, land_use).ok()).collect();
         if fresh.len() != plots.len() || lots.len() != plots.len() {
             return None;
         }
@@ -356,11 +356,22 @@ impl World {
     }
 
     /// [r46-estates] The lot `plot` would be (not in the world yet), if
-    /// people and vans get to it from a street and it can be built on.
-    pub(in crate::world) fn estate_lot(&self, plot: &[Vec2], land_use: LandUse) -> Option<Lot> {
-        let l = make_lot(ZoneId::default(), land_use, plot.to_vec(), inner_center(plot), &self.roads)?;
-        let ground = self.landscape.lot_ground(&l.polygon, l.center);
-        (l.usable() && l.car_access() && ground == crate::landscape::LotGround::Level && !self.under_facility(l.center)).then_some(l)
+    /// people and vans get to it from a street and it can be built on; else
+    /// why not.
+    pub(in crate::world) fn estate_lot(&self, plot: &[Vec2], land_use: LandUse) -> Result<Lot, &'static str> {
+        let l = make_lot(ZoneId::default(), land_use, plot.to_vec(), inner_center(plot), &self.roads).ok_or("no plot at all")?;
+        if !l.usable() {
+            return Err(crate::zoning::landlocked_why(land_use, &l.polygon, &self.roads).unwrap_or("no plot to build on"));
+        }
+        if !l.car_access() {
+            return Err("no way in for a van");
+        }
+        match self.landscape.lot_ground(&l.polygon, l.center) {
+            crate::landscape::LotGround::Level => {}
+            crate::landscape::LotGround::Hillside => return Err("on a hillside"),
+            crate::landscape::LotGround::Problem(why) => return Err(why),
+        }
+        if self.under_facility(l.center) { Err("under something the city runs") } else { Ok(l) }
     }
 
     /// [r15-lots] (F1) Why lot `id` is landlocked, in words (None when it

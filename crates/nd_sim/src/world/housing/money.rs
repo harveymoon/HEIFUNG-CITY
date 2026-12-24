@@ -7,8 +7,9 @@
 //! block is paid for as its materials are ordered ([`World::housing_pays`]),
 //! and a site that cannot pay for days on end stops.
 //!
-//! How fast homes sell follows from the homes the town wants and the
-//! households that move anyway, the price, and how the first phases went
+//! How fast homes sell follows from the households that look for one (the
+//! newcomers, those who move anyway, those the town is short of homes for),
+//! what else stands free in town, the price, and how the first phases went
 //! ([`World::sell_homes`]). Nothing else decides who fails: a big city has
 //! families looking for a home every day, a small town that stops growing
 //! has none.
@@ -30,13 +31,17 @@ const BUILD_SHARE: f64 = 0.72;
 /// A phase starts once the account holds this share of what it costs: the
 /// rest is to come from the homes that sell meanwhile.
 const START_SHARE: f64 = 0.5;
-/// The town wants at least this share of the first phase's homes on the day
-/// a developer signs. (Nobody asks who will want the rest.)
-const FIRST_WANTED: f32 = 0.5;
-/// Of the homes the town wants, those that find their buyer in a day.
-const SALES_RATE: f32 = 0.15;
-/// Households of the town that look for another home on any day.
+/// On the day a developer signs, the town looks as if it would buy at least
+/// this share of the first phase's homes in the days meant for it. (Nobody
+/// asks who will want the rest.)
+const FIRST_WANTED: f32 = 0.7;
+/// Of the homes the town is short of, those somebody looks for in a day, and
+/// the households of the town that look for another home on any day.
+const SHORT_RATE: f32 = 0.1;
 const MOVERS: f32 = 0.0025;
+/// A new home at its fair price counts this many times an old one that
+/// stands free.
+const NEW_HOME: f32 = 3.0;
 /// What a home is offered for, of what the town's prices make it worth, and
 /// how much that moves in a day.
 const PRICE_RANGE: (f32, f32) = (0.7, 1.15);
@@ -104,10 +109,21 @@ impl World {
         e.state == HousingState::Finished && self.clock.day() as u32 >= e.finished_day + EMPTY_DAYS && (lived as f32) < homes as f32 * EMPTY_SHARE
     }
 
-    /// Does the town want enough homes for a developer to sign for a first
-    /// phase of `homes`?
+    /// Households that look for a home on a day like this one: the
+    /// newcomers, those who move anyway, and some of those the town is short
+    /// of homes for (`counted` homes on offer here count as the town's
+    /// already, `World::homes_wanted`).
+    fn home_seekers(&self, counted: u32) -> f32 {
+        let e = &self.economy;
+        let coming = e.growth_per_day.max(0.0) * e.households as f32;
+        coming + self.households.len() as f32 * MOVERS + (self.homes_wanted() + counted as f32).max(0.0) * SHORT_RATE
+    }
+
+    /// Would the first phase of an estate, `homes` homes, sell as the town
+    /// is today?
     pub(super) fn first_phase_wanted(&self, homes: u32) -> bool {
-        self.homes_wanted() >= homes as f32 * FIRST_WANTED
+        let weight = homes as f32 * NEW_HOME;
+        self.home_seekers(0) * weight / (weight + self.economy.homes_open() as f32) * PHASE_DAYS >= homes as f32 * FIRST_WANTED
     }
 
     /// How `e` is doing, in a line, for its card.
@@ -233,9 +249,9 @@ impl World {
 
     // ── selling ────────────────────────────────────────────────────────────
 
-    /// The day's sales of every estate: of the homes the town wants, and of
-    /// the households that move anyway, each estate gets its part by the
-    /// homes it has on offer, more of them the lower its price and the better
+    /// The day's sales: whoever looks for a home takes one of those that
+    /// stand free in town or one of an estate's, by how many each has on
+    /// offer; an estate's draw the more the lower its price and the better
     /// its name.
     pub(super) fn sell_homes(&mut self) {
         // Whoever moved into a finished block without waiting for it has
@@ -250,21 +266,22 @@ impl World {
             .iter()
             .map(|(id, e)| {
                 let pull = (self.home_worth(e) / e.sales.price.max(1.0)).powi(2) * self.trust_in(e);
-                (id, self.homes_on_offer(e), pull)
+                let offer = self.homes_on_offer(e);
+                (id, offer, offer as f32 * NEW_HOME * pull)
             })
             .filter(|x| x.1 > 0)
             .collect();
-        let all: u32 = offers.iter().map(|x| x.1).sum();
-        if all == 0 {
+        let all: f32 = offers.iter().map(|x| x.2).sum();
+        if offers.is_empty() {
             return;
         }
-        // `homes_wanted` counts what stands open and what goes up as homes
-        // the town has: those on offer here are what the wanting is for.
-        let counted: u32 = offers.iter().map(|x| x.1.min(self.homes_counted(&self.estate.housing[x.0]))).sum();
-        let buyers = (self.homes_wanted() + counted as f32).max(0.0) * SALES_RATE + self.households.len() as f32 * MOVERS;
-        for (id, offer, pull) in offers {
+        // What stands free or goes up here is no other home to choose.
+        let own = |f: fn(&World, &HousingEstate) -> u32| offers.iter().map(|x| x.1.min(f(self, &self.estate.housing[x.0]))).sum::<u32>();
+        let others = self.economy.homes_open().saturating_sub(own(|w, e| { let (homes, lived) = w.housing_lived_in(e); homes.saturating_sub(lived) }));
+        let buyers = self.home_seekers(own(World::homes_counted)) * all / (all + others as f32).max(1.0);
+        for (id, offer, weight) in offers {
             let e = &mut self.estate.housing[id];
-            let n = (buyers * offer as f32 / all as f32 * pull + e.sales.part).min(offer as f32);
+            let n = (buyers * weight / all.max(1.0) + e.sales.part).min(offer as f32);
             e.sales.part = n.fract();
             let n = n as u32;
             e.sales.pace += (n as f32 - e.sales.pace) * 0.3;
@@ -444,8 +461,7 @@ impl World {
         if (self.clock.day() as u32) < e.sales.stopped_day + TAKEOVER_DAYS {
             return false;
         }
-        let rest = self.homes_on_offer(e);
-        if self.homes_wanted() < rest as f32 * FIRST_WANTED {
+        if !self.first_phase_wanted(self.homes_on_offer(e)) {
             return false;
         }
         let left = self.housing_cost_left(e, e.phase);

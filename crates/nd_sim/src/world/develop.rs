@@ -865,6 +865,10 @@ impl World {
         if vacant.is_empty() {
             return;
         }
+        // [r46-estates] A developer of estates has the first pick of it.
+        if self.housing_first_pick(&vacant) {
+            return;
+        }
         let mut built = 0;
         let start = self.rng.random_range(0..vacant.len());
         // Parking follows the drivers who could not find a space: once a few

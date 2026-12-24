@@ -1675,8 +1675,9 @@ shared garden, a gate with its name and shops along the street (`docs/housing_es
 | `pull_down` | `id` | the city pulls down what stands unfinished or empty of it; `done`, `estate` |
 | `start` | `near`? [x,y], `radius`? (300), `plan`? (`tower`, `slab`, `walkup`, `luxe`, `house`), `bar`? what may stand on the ground (`empty`, `old` low houses, `any`), `most`? blocks, `seed`? | dev: an estate here now, its ground cleared at once; `started` |
 | `finish` | `id`, `phase`? | dev: its blocks (up to the end of that phase) stand finished; `estate` |
+| `people` | `id`, `share`? (0.9) | dev: families of the town move into its finished blocks; `families`, `estate` |
 | `break` | `id` | dev: its money is gone, work stops now; `estate` |
-| `ground` | `near`, `radius`?, `plan`?, `bar`? | dev: why there is no room for one here: `plots` (how many, and what keeps the others), `groups` side by side [{at, plots, m2, ways}] |
+| `ground` | `near`, `radius`?, `plan`?, `bar`? | dev: why there is no room for one here: `plots` (how many, and what keeps the others), `groups` side by side [{at, plots, m2, ways, wrong}] |
 
 ```json
 {"cmd": "housing", "action": "start", "near": [325, -414], "radius": 400, "plan": "tower", "most": 8}

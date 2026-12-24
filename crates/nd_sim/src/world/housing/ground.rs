@@ -186,15 +186,26 @@ impl World {
     /// The developer tools' answer to "why is there no estate here": of the
     /// plots within `r` of `at`, how many a developer could have and why not
     /// the rest; the groups they lie in, with the plots and ground of each,
-    /// and how many ways each could be laid out for `plan`.
-    pub fn housing_ground_report(&self, at: Vec2, r: f32, plan: BlockPlan, bar: HousingBar) -> (BTreeMap<String, usize>, Vec<(Vec2, usize, f32, usize)>) {
+    /// how many ways each could be laid out for `plan`, and what is wrong
+    /// with the others.
+    pub fn housing_ground_report(&self, at: Vec2, r: f32, plan: BlockPlan, bar: HousingBar) -> (BTreeMap<String, usize>, Vec<(Vec2, usize, f32, usize, Vec<&'static str>)>) {
         let mut why: BTreeMap<String, usize> = BTreeMap::new();
         for (lid, _) in self.lots.iter().filter(|(_, l)| l.center.distance(at) <= r) {
             *why.entry(self.housing_lot(lid, bar).map_or_else(|e| e, |_| "could be had".into())).or_default() += 1;
         }
         let quarters = self.housing_quarters(bar, Some((at, r)));
-        let ways = |q: &Quarter| if plan.is_house() { self.house_rows(q, plan, MAX_BLOCKS).len() } else { self.laid_blocks(q, plan, MAX_BLOCKS).len() };
-        (why, quarters.iter().map(|q| (self.lots[q.lots[0]].center, q.lots.len(), q.area, ways(q))).collect())
+        let ways = |q: &Quarter| {
+            if plan.is_house() {
+                return (self.house_rows(q, plan, MAX_BLOCKS).len(), Vec::new());
+            }
+            let all = self.laid_blocks(q, plan, MAX_BLOCKS);
+            (all.iter().filter(|s| s.is_ok()).count(), all.into_iter().filter_map(|s| s.err()).collect())
+        };
+        let of = |q: &Quarter| {
+            let (n, wrong) = ways(q);
+            (self.lots[q.lots[0]].center, q.lots.len(), q.area, n, wrong)
+        };
+        (why, quarters.iter().map(of).collect())
     }
 
     /// The groups of plots a developer could take, each of one architecture.
@@ -314,7 +325,7 @@ impl World {
         let district = self.lots.get(q.lots[0]).and_then(|l| self.districts.story_at(l.center)).map_or(0, |d| d.id);
         let fits = |n: usize, m2: f32| room.is_none_or(|(city, by)| city.has_room(CITY_SHARE, n, m2) && by.get(&district).is_some_and(|t| t.has_room(q.custom.share, n, m2)));
         let most = (MIN_BLOCKS..=order.most.unwrap_or(MAX_BLOCKS).clamp(MIN_BLOCKS, MAX_BLOCKS)).rev().find(|n| fits(*n, *n as f32 * plot_m2(plan)))?;
-        let sites = if plan.is_house() { self.house_rows(q, plan, most) } else { self.laid_blocks(q, plan, most) };
+        let sites = if plan.is_house() { self.house_rows(q, plan, most) } else { self.laid_blocks(q, plan, most).into_iter().flatten().collect() };
         sites.into_iter().find(|s| {
             let m2 = crate::geom::polygon_area(&s.outline).abs();
             fits(s.plots.len(), m2 * 0.95)
@@ -346,22 +357,23 @@ impl World {
         (floors >= plan.floors(0.0)).then_some((floors, tier))
     }
 
-    /// The ways `q`'s ground could be laid out anew as an estate of `plan`.
-    fn laid_blocks(&self, q: &Quarter, plan: BlockPlan, most: usize) -> Vec<HousingSite> {
+    /// The ways `q`'s ground could be laid out anew as an estate of `plan`,
+    /// and what is wrong with those that will not do.
+    fn laid_blocks(&self, q: &Quarter, plan: BlockPlan, most: usize) -> Vec<Result<HousingSite, &'static str>> {
         let polys: Vec<Vec<Vec2>> = q.lots.iter().map(|l| self.lots[*l].polygon.clone()).chain(q.scraps.iter().map(|i| self.parcels.parcels[*i].polygon.clone())).collect();
         let pieces: Vec<Piece> = polys.into_iter().enumerate().map(|(k, poly)| Piece { streets: if k < q.lots.len() { crate::zoning::street_edges(&poly, &self.roads) } else { Vec::new() }, poly }).collect();
         layout::lay_out(&pieces, &plan.fit(), MIN_BLOCKS, most)
             .into_iter()
-            .filter_map(|l| {
+            .map(|l| {
                 let lots: Vec<LotId> = l.taken.iter().filter_map(|k| q.lots.get(*k).copied()).collect();
-                let (floors, tier) = self.housing_height(plan, q.look, &lots)?;
+                let (floors, tier) = self.housing_height(plan, q.look, &lots).ok_or("nothing this tall may stand here")?;
                 // Everybody has a street at their door, and a van gets in.
-                if !l.blocks.iter().all(|b| self.estate_lot(&b.plot, LandUse::Residential).is_some()) {
-                    return None;
+                for b in &l.blocks {
+                    self.estate_lot(&b.plot, LandUse::Residential)?;
                 }
-                let outline = crate::zoning::joined_outline(&l.blocks.iter().map(|b| b.plot.clone()).collect::<Vec<_>>())?;
+                let outline = crate::zoning::joined_outline(&l.blocks.iter().map(|b| b.plot.clone()).collect::<Vec<_>>()).ok_or("its plots do not join up")?;
                 let plots = l.blocks.iter().map(|b| SitePlot { at: b.at, facing: l.facing, plot: b.plot.clone(), front: !b.far, lot: None }).collect();
-                Some(HousingSite { plan, look: q.look, custom: q.custom, floors, tier, lots, outline, plots, walk: l.walk, gate: l.gate })
+                Ok(HousingSite { plan, look: q.look, custom: q.custom, floors, tier, lots, outline, plots, walk: l.walk, gate: l.gate })
             })
             .collect()
     }
@@ -374,7 +386,7 @@ impl World {
         // middle of its front.
         let place = |lid: LotId| -> Option<(Vec2, Vec2)> {
             let l = self.lots.get(lid)?;
-            self.estate_lot(&l.polygon, LandUse::Residential)?;
+            self.estate_lot(&l.polygon, LandUse::Residential).ok()?;
             let facing = l.front_dir;
             let half = fit.half + Vec2::splat(0.5);
             [fit.setback, fit.setback - 1.2, fit.setback - 2.4].into_iter().map(|s| l.entrance() - facing * (s + fit.half.y)).find(|at| layout::holds(&l.polygon, *at, facing, half)).map(|at| (at, facing))

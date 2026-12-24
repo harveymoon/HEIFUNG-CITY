@@ -2,7 +2,7 @@
 //! same probe on main and on the branch (`// [housing]` lines are cut out for
 //! main). Not part of the game; goes when the round merges.
 //!
-//! r46_run <save.ron | new:<seed>[:<blocks>]> <days> [out.ron]
+//! r46_run <save.ron | new:<seed>[:<look>]> <days> [out.ron]
 
 use nd_minds::RuleBasedMind;
 use nd_sim::{Gesture, LandUse, Vec2, World, WorldConfig};
@@ -20,64 +20,48 @@ fn street(a: Vec2, b: Vec2) -> Gesture {
     Gesture::Road { points: vec![a, b], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: nd_sim::roads::RoadKind::Street, elevation: Vec::new(), car_only: None }
 }
 
-/// A new town of `nx` by 6 blocks of 130 by 100 m: homes in the Hong Kong
-/// look west and in the Chinese look north, suburbs east, shops and works
-/// between.
-fn town(seed: u64, nx: i32) -> World {
+/// A new small town: the demo's five by five streets in a Hong Kong look,
+/// with a school, a clinic, police, fire and two small parks.
+fn town(seed: u64, look: &str) -> World {
     let mut w = World::new(WorldConfig { seed, ..WorldConfig::default() });
     w.grant_treasury(3.0e6);
-    let ny = 6;
-    let (bw, bh) = (130.0, 100.0);
-    let at = |i: i32, j: i32| Vec2::new((i as f32 - nx as f32 * 0.5) * bw, (j as f32 - ny as f32 * 0.5) * bh);
-    w.start_project();
-    for i in 0..=nx {
-        w.add_gesture(street(at(i, 0), at(i, ny)));
+    nd_sim::scenarios::demo_district(&mut w);
+    let spec = match look {
+        "lantern" => nd_sim::districts::ResidentialSpec::Lantern,
+        "suburban" => nd_sim::districts::ResidentialSpec::Suburban,
+        "luxe" => nd_sim::districts::ResidentialSpec::SkylineLuxe,
+        _ => nd_sim::districts::ResidentialSpec::Kowloon,
+    };
+    let d = w.create_district(Some("Jade Bay".into())).expect("a district");
+    w.paint_district_polygon(&[Vec2::new(-280.0, -280.0), Vec2::new(980.0, -280.0), Vec2::new(980.0, 280.0), Vec2::new(-280.0, 280.0)], d).expect("painted");
+    w.set_district_policy(d, nd_sim::world::PolicyChange { residential: Some(Some(spec)), ..Default::default() }).expect("policy");
+    let mut built = Vec::new();
+    for kind in [nd_sim::services::ServiceKind::School, nd_sim::services::ServiceKind::Health, nd_sim::services::ServiceKind::Police, nd_sim::services::ServiceKind::Fire, nd_sim::services::ServiceKind::TrashDepot] {
+        let mut lots: Vec<_> = w.lots.iter().filter(|(_, l)| l.usable() && l.building.is_none() && l.land_use == LandUse::Civic).map(|(id, l)| (id, l.area())).collect();
+        lots.sort_by(|a, b| b.1.total_cmp(&a.1));
+        built.push((kind.label(), lots.iter().any(|(l, _)| w.build_service(*l, kind, nd_sim::Tier::Mid).is_ok())));
     }
-    for j in 0..=ny {
-        w.add_gesture(street(at(0, j), at(nx, j)));
-    }
-    w.implement();
-    if let Some(why) = &w.implement_refused {
-        eprintln!("streets refused: {why}");
-    }
-    w.start_project();
-    for i in 0..nx {
-        for j in 0..ny {
-            let (a, b) = (at(i, j) + Vec2::splat(6.0), at(i + 1, j + 1) - Vec2::splat(6.0));
-            let lu = match (i * 7 + j * 3) % 9 {
-                2 | 7 => LandUse::Commercial,
-                4 if j < 2 => LandUse::Industrial,
-                5 => LandUse::Industrial,
-                8 if j == 3 => LandUse::Park,
-                _ => LandUse::Residential,
-            };
-            w.add_gesture(Gesture::Zone { polygon: vec![a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)], land_use: lu });
-        }
-    }
-    w.implement();
-    if let Some(why) = &w.implement_refused {
-        eprintln!("zones refused: {why}");
-    }
-    for (name, spec, x0, x1, y0, y1) in [
-        ("Jade Bay", nd_sim::districts::ResidentialSpec::Kowloon, 0, nx / 2, 0, 4),
-        ("Lantern Row", nd_sim::districts::ResidentialSpec::Lantern, 0, nx / 2, 4, ny),
-        ("Elm Park", nd_sim::districts::ResidentialSpec::Suburban, nx / 2, nx, 0, ny),
-    ] {
-        let d = w.create_district(Some(name.into())).expect("a district");
-        let (a, b) = (at(x0, y0), at(x1, y1));
-        w.paint_district_polygon(&[a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)], d).expect("painted");
-        w.set_district_policy(d, nd_sim::world::PolicyChange { residential: Some(Some(spec)), ..Default::default() }).expect("policy");
-    }
-    let mut lots: Vec<_> = w.lots.iter().filter(|(_, l)| l.usable() && l.land_use == LandUse::Industrial && l.building.is_none() && l.area() >= 600.0).map(|(id, l)| (id, l.area())).collect();
-    lots.sort_by(|a, b| (a.1 - nd_sim::power::COAL_REFERENCE_AREA).abs().total_cmp(&(b.1 - nd_sim::power::COAL_REFERENCE_AREA).abs()));
-    let mut built = 0;
-    for (lot, _) in lots {
-        if built < 2 && w.build_power(lot, nd_sim::PowerPlantKind::Coal).is_ok() {
-            built += 1;
-        }
-    }
-    eprintln!("new town: {} lots, {built} plants, treasury {:.0}", w.lots.len(), w.economy.treasury);
+    eprintln!("new small town: {} lots, {built:?}, a way in: {}, treasury {:.0}", w.lots.len(), w.has_way_in(), w.economy.treasury);
     w
+}
+
+/// The town grows by a row of four blocks to the east, homes but for one.
+fn grow(w: &mut World, k: i32) {
+    let x = 280.0 + k as f32 * 140.0;
+    w.start_project();
+    for j in -2..=2 {
+        let y = j as f32 * 140.0;
+        w.add_gesture(street(Vec2::new(x, y), Vec2::new(x + 140.0, y)));
+    }
+    w.add_gesture(street(Vec2::new(x + 140.0, -280.0), Vec2::new(x + 140.0, 280.0)));
+    for (j, lu) in [LandUse::Residential, LandUse::Residential, if k % 2 == 0 { LandUse::Commercial } else { LandUse::Industrial }, LandUse::Residential].into_iter().enumerate() {
+        let (cx, cy) = (x + 70.0, -210.0 + j as f32 * 140.0);
+        w.add_gesture(Gesture::Zone { polygon: vec![Vec2::new(cx - 65.0, cy - 65.0), Vec2::new(cx + 65.0, cy - 65.0), Vec2::new(cx + 65.0, cy + 65.0), Vec2::new(cx - 65.0, cy + 65.0)], land_use: lu });
+    }
+    w.implement();
+    if let Some(why) = &w.implement_refused {
+        eprintln!("row {k} refused: {why}");
+    }
 }
 
 fn main() {
@@ -85,8 +69,9 @@ fn main() {
     let days: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(40);
     let mut w = match args[1].strip_prefix("new:") {
         Some(s) => {
-            let mut p = s.split(':').filter_map(|v| v.parse::<u64>().ok());
-            town(p.next().unwrap_or(1), p.next().unwrap_or(8) as i32)
+            let mut p = s.split(':');
+            let seed = p.next().and_then(|v| v.parse().ok()).unwrap_or(1);
+            town(seed, p.next().unwrap_or("kowloon"))
         }
         None => World::read_save(&args[1]).expect("load"),
     };
@@ -94,6 +79,14 @@ fn main() {
     let first = w.clock.day();
     for _ in 0..days {
         let day = w.clock.day();
+        // The player lays out more of the town as it fills.
+        if args[1].starts_with("new:") {
+            for (k, on) in [8, 16, 24, 32].into_iter().enumerate() {
+                if day - first == on {
+                    grow(&mut w, k as i32);
+                }
+            }
+        }
         let (mut times, mut on_road, mut still, mut long) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         while w.clock.day() == day {
             let t = Instant::now();

@@ -191,11 +191,10 @@ fn estates_never_take_over_the_town() {
     let mut most = 0.0f32;
     for day in 1..400u64 {
         w.clock = SimClock::starting_at(day, 1, 0);
-        // As many homes wanted as ever.
-        w.economy.homes_total = 6_000;
-        w.economy.homes_free = 0;
-        w.economy.homes_building = 0;
-        w.economy.unhoused = 800;
+        // As many homes wanted as ever, and nobody else builds.
+        wanted(&mut w, 800);
+        let open: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.building.is_none()).map(|(id, _)| id).collect();
+        w.housing_first_pick(&open);
         w.daily_housing();
         crate::world::test_util::finish_all(&mut w);
         let (city, by) = w.housing_tally();
@@ -214,6 +213,29 @@ fn estates_never_take_over_the_town() {
             assert!(a.design.plan != b.design.plan || crate::housing::layout::apart(&a.site, &b.site) >= SAME_DESIGN_M, "{} and {} stand too close", a.name, b.name);
             assert_ne!(a.name, b.name);
         }
+    }
+}
+
+/// New ground in a district that builds estates: a developer signs for a part
+/// of it before ordinary builders have filled its blocks, while the town
+/// wants homes; where homes stand open nobody does.
+#[test]
+fn a_developer_has_the_first_pick_of_open_ground() {
+    for (homes, some) in [(900, true), (0, false)] {
+        let mut w = blocks(4, 3, ResidentialSpec::Kowloon, 0..4);
+        w.config.max_builds_per_interval = 4;
+        for k in 0..12 {
+            w.clock.tick += 60;
+            wanted(&mut w, homes);
+            w.economy.demand[LandUse::Residential.index()] = 1.0;
+            w.develop();
+            if !w.estate.housing.is_empty() {
+                assert!(k < 8);
+                break;
+            }
+        }
+        assert_eq!(!w.estate.housing.is_empty(), some, "{homes} homes wanted");
+        assert!(w.buildings.values().filter(|b| b.plot.housing.is_none()).count() < w.lots.len() / 2);
     }
 }
 

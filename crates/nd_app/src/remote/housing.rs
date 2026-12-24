@@ -93,7 +93,7 @@ pub fn command(cmd: &Value, w: &mut World) -> Result<Value, String> {
         "ground" => {
             let at = place(cmd)?.ok_or("near must be [x, y]")?;
             let (why, quarters) = w.housing_ground_report(at.0, at.1, plan_of(cmd)?.unwrap_or(BlockPlan::Tower), bar_of(cmd));
-            Ok(json!({ "plots": why, "groups": quarters.iter().map(|(at, n, m2, ways)| json!({ "at": v2(*at), "plots": n, "m2": m2.round(), "ways": ways })).collect::<Vec<_>>() }))
+            Ok(json!({ "plots": why, "groups": quarters.iter().map(|(at, n, m2, ways, wrong)| json!({ "at": v2(*at), "plots": n, "m2": m2.round(), "ways": ways, "wrong": wrong })).collect::<Vec<_>>() }))
         }
         // Dev: an estate here now, whatever stands there.
         "start" => {
@@ -111,13 +111,19 @@ pub fn command(cmd: &Value, w: &mut World) -> Result<Value, String> {
             w.finish_housing(id, phase);
             Ok(json!({ "estate": estate_json(w, id) }))
         }
+        // Dev: families of the town move in.
+        "people" => {
+            let id: HousingId = key_from(field(cmd, "id").ok_or("missing id")?)?;
+            let moved = w.people_housing(id, field(cmd, "share").and_then(|v| v.as_f64()).unwrap_or(0.9) as f32);
+            Ok(json!({ "families": moved, "estate": estate_json(w, id) }))
+        }
         // Dev: its money is gone.
         "break" => {
             let id: HousingId = key_from(field(cmd, "id").ok_or("missing id")?)?;
             w.break_housing(id);
             Ok(json!({ "estate": estate_json(w, id) }))
         }
-        a => Err(format!("unknown action {a:?}: list, pay_to_finish, pull_down, start, finish, break, ground")),
+        a => Err(format!("unknown action {a:?}: list, pay_to_finish, pull_down, start, finish, people, break, ground")),
     }
 }
 

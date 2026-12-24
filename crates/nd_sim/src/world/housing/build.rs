@@ -13,11 +13,11 @@ const CLEAR_DAYS: u32 = 16;
 /// The blocks of a phase have got this far before the next one starts: the
 /// frames topped out, the crews free.
 const TOPPED_OUT: f32 = 0.7;
-/// The chance a night that a developer looks for ground while homes are
-/// wanted, and that it then looks at a lived-in street when no empty ground
-/// will do.
-const LOOK_CHANCE: f32 = 0.5;
-const LIVED_IN_CHANCE: f32 = 0.08;
+/// The chance that a developer looks at open ground before the day's next
+/// houses go up on it, and the chance a night, while the town is short of
+/// homes, that one looks at a street of old houses instead.
+const FIRST_LOOK: f32 = 0.5;
+const LIVED_IN_CHANCE: f32 = 0.1;
 
 /// What kind of estate, and where.
 #[derive(Clone, Debug, Default)]
@@ -36,32 +36,43 @@ pub struct HousingOrder {
 impl World {
     // ── starting one ───────────────────────────────────────────────────────
 
-    /// A developer may start another estate tonight: while homes are wanted,
-    /// no more than a few are going up, stand still or stand empty, and the
-    /// limits leave room.
-    pub(super) fn plan_housing(&mut self) {
-        let people = self.citizens.len();
+    /// May a developer start another estate? Only a few at a time are going
+    /// up, stand still or stand empty.
+    fn housing_may_start(&self) -> bool {
         let busy = self.estate.housing.values().filter(|e| e.state != HousingState::Finished || self.housing_stands_empty(e)).count();
-        if busy >= going_up(people) || self.homes_wanted() <= 0.0 {
-            return;
+        busy < going_up(self.citizens.len())
+    }
+
+    /// Open ground where estates are built: before its plots go one by one
+    /// to whoever builds a house, a developer looks whether it holds one.
+    /// True when one has signed for a part of `vacant`.
+    pub(in crate::world) fn housing_first_pick(&mut self, vacant: &[LotId]) -> bool {
+        let fits = |l: &&LotId| self.lots[**l].land_use == LandUse::Residential && custom(self.district_look_for(**l, LandUse::Residential)).is_some();
+        if vacant.len() < MIN_BLOCKS || !self.housing_may_start() || vacant.iter().filter(fits).take(MIN_BLOCKS).count() < MIN_BLOCKS {
+            return false;
         }
-        let day = self.clock.day();
-        let seed = crate::hash::mix(self.config.seed ^ 0x0E57_A7E5, day);
-        if hash01(seed, 1, 0) >= LOOK_CHANCE {
-            return;
+        let seed = crate::hash::mix(self.config.seed ^ 0x0E57_A7E5, self.clock.tick);
+        hash01(seed, 1, 0) < FIRST_LOOK && self.sign_for_housing(HousingBar::Empty, seed)
+    }
+
+    /// Once a night: a street of old houses, now and then while the town is
+    /// short of homes, by the rules for buying people out.
+    pub(super) fn buy_street_for_housing(&mut self) {
+        let seed = crate::hash::mix(self.config.seed ^ 0x0E57_01D5, self.clock.day());
+        if hash01(seed, 2, 0) < LIVED_IN_CHANCE && self.homes_wanted() > 0.0 && self.housing_may_start() {
+            self.sign_for_housing(HousingBar::Old, seed);
         }
+    }
+
+    /// The best ground there is under `bar`, within the limits, where the
+    /// people living on it have somewhere to go. The homes of the first
+    /// phase would sell; what comes after nobody asks.
+    fn sign_for_housing(&mut self, bar: HousingBar, seed: u64) -> bool {
         let room = self.housing_tally();
-        let mut order = HousingOrder { seed, ..Default::default() };
-        let mut site = self.housing_site(&order, Some(&room));
-        if site.is_none() && hash01(seed, 2, 0) < LIVED_IN_CHANCE {
-            order.bar = HousingBar::Old;
-            site = self.housing_site(&order, Some(&room)).filter(|s| self.can_rehouse(self.living_on(s)));
-        }
-        // The town wants the homes of the first phase; what comes after
-        // nobody asks.
-        if let Some(site) = site.filter(|s| self.first_phase_wanted(s.first_phase_homes())) {
-            self.start_housing(site, seed);
-        }
+        let site = self.housing_site(&HousingOrder { seed, bar, ..Default::default() }, Some(&room));
+        let Some(site) = site.filter(|s| self.first_phase_wanted(s.first_phase_homes()) && self.can_rehouse(self.living_on(s))) else { return false };
+        self.start_housing(site, seed);
+        true
     }
 
     /// Households living on the plots of `s`.
@@ -345,6 +356,25 @@ impl World {
             self.step_housing(id);
         }
         self.estate.housing.contains_key(id).then_some(id).ok_or_else(|| "its ground could not be cleared or laid out".into())
+    }
+
+    /// The developer tools: families of the town move into the blocks that
+    /// stand, until `share` of their homes are lived in.
+    pub fn people_housing(&mut self, id: HousingId, share: f32) -> usize {
+        let Some(e) = self.estate.housing.get(id) else { return 0 };
+        let blocks: Vec<BuildingId> = e.blocks.iter().filter_map(|b| b.building).filter(|b| self.buildings.get(*b).is_some_and(|b| b.operating())).collect();
+        let mut from: Vec<(u64, crate::citizens::HouseholdId)> = self.households.iter().filter(|(_, h)| h.home.is_some_and(|b| !blocks.contains(&b))).map(|(h, _)| (crate::hash::mix(slotmap::Key::data(&h).as_ffi(), 0x0E57), h)).collect();
+        from.sort_unstable();
+        let mut moved = 0;
+        for b in blocks {
+            let want = (self.buildings[b].homes as f32 * share.clamp(0.0, 1.0)) as usize;
+            while self.buildings[b].households.len() < want {
+                let Some((_, h)) = from.pop() else { return moved };
+                self.move_household(h, b, "We moved into {}.");
+                moved += 1;
+            }
+        }
+        moved
     }
 
     /// The developer tools: the money of estate `id` is gone, and work stops.

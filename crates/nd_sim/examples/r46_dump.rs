@@ -9,7 +9,33 @@ fn poly(p: &[nd_sim::Vec2]) -> String {
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let w = World::read_save(&a[1]).expect("load");
+    let mut w = World::read_save(&a[1]).expect("load");
+    if a[2] == "ground" {
+        // Where estates would fit: `r46_dump <save> ground`.
+        w.skyline.always = false;
+        for plan in nd_sim::housing::BlockPlan::ALL {
+            for bar in [nd_sim::world::HousingBar::Any, nd_sim::world::HousingBar::Old, nd_sim::world::HousingBar::Empty] {
+                let (why, qs) = w.housing_ground_report(nd_sim::Vec2::ZERO, 1.0e5, plan, bar);
+                println!("{plan:?} {bar:?}: {why:?}");
+                let mut wrong: std::collections::BTreeMap<&str, usize> = Default::default();
+                for q in &qs {
+                    for x in &q.4 {
+                        *wrong.entry(x).or_default() += 1;
+                    }
+                }
+                let ok = qs.iter().filter(|q| q.3 > 0).count();
+                println!("  {} groups, {ok} hold one; wrong with layouts: {wrong:?}", qs.len());
+                let mut big: Vec<_> = qs.iter().filter(|q| q.2 > 3000.0).collect();
+                big.sort_by(|a, b| b.2.total_cmp(&a.2));
+                if bar == nd_sim::world::HousingBar::Any {
+                    for q in big.iter().take(12) {
+                        println!("    ({:.0},{:.0}) {} plots {:.0} m2: {} ways {:?}", q.0.x, q.0.y, q.1, q.2, q.3, q.4);
+                    }
+                }
+            }
+        }
+        return;
+    }
     let mut out = String::new();
     for (id, l) in w.lots.iter() {
         let b = l.building.and_then(|b| w.buildings.get(b));

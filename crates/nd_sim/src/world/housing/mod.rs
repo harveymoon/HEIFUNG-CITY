@@ -5,8 +5,8 @@
 //! says what becomes of a developer whose money runs out.
 //!
 //! Costs: one pass over the estates a night; the search for ground runs only
-//! on a night one may start. Draws come from hashes, never the world's own
-//! stream.
+//! while one may start, on open plots enough for one or on a night a street
+//! is looked at. Draws come from hashes, never the world's own stream.
 
 use super::may::MarketAction;
 use super::*;
@@ -50,7 +50,8 @@ impl World {
     }
 
     /// Once a day: every estate takes its next step, and a developer may
-    /// start another.
+    /// buy a street of old houses for another (open ground:
+    /// [`World::housing_first_pick`]).
     pub(in crate::world) fn daily_housing(&mut self) {
         crate::prof_scope!("daily_housing");
         self.prune_housing();
@@ -59,7 +60,7 @@ impl World {
             self.step_housing(id);
         }
         self.wait_for_homes();
-        self.plan_housing();
+        self.buy_street_for_housing();
     }
 
     /// Blocks that burned down or were bulldozed are off the books; an
