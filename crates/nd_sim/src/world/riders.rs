@@ -304,6 +304,9 @@ fn slot_of(id: CitizenId, r: &Rider) -> u8 {
     if r.parked.is_some() { 1 } else { bike_slot(id, r.lane) }
 }
 
+/// [r45-crowd] Who waits to get on stands this near to where they would, meters.
+const BY_THE_ROAD: f32 = 6.0;
+
 /// [r45-crowd] Rider `id`'s place abreast (`slot_of`), and how far to the right
 /// of the line of their way they are in it, or where they walk who wheel the
 /// bike, meters.
@@ -2443,7 +2446,7 @@ impl World {
                 clear = if taken || self.in_junction_box(p) { 0.0 } else { clear + FOLLOW_GAP };
                 if clear > 2.0 * FOLLOW_GAP {
                     let Some(pts) = self.walk_beside(pos, p, d) else { return false };
-                    let walked: f32 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
+                    let walked = pos.distance(pts[0]) + pts.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
                     if walked > DISMOUNT_DETOUR * pos.distance(p) + 20.0 {
                         return false;
                     }
@@ -2481,7 +2484,8 @@ impl World {
             n.level == 0.0 && !n.deck && from_p(n.pos).0 >= 0.0 && beside(n.pos)
         });
         let next = ahead.min_by(|&a, &b| from_p(self.walk.nodes[a as usize].pos).0.total_cmp(&from_p(self.walk.nodes[b as usize].pos).0).then(a.cmp(&b)))?;
-        let way = self.walk.route_nodes(self.walk.snap_end(pos)?, next)?;
+        let from = self.walk.snap_end(pos).or_else(|| self.walk.nearest_matching(pos, WALK_PAST_M, |_| true))?;
+        let way = self.walk.route_nodes(from, next)?;
         let mut pts: Vec<Vec2> = way.iter().map(|&n| self.walk.nodes[n as usize].pos).collect();
         let k = (1..pts.len()).rev().find(|&k| from_p(pts[k - 1]).0 <= 0.0)?;
         let (a, b) = (from_p(pts[k - 1]).0, from_p(pts[k]).0);
@@ -2623,11 +2627,7 @@ impl World {
     /// (They all stood on the one point they had come out at: a hundred at DC2's
     /// camp (771,159), a station's exit beside a long queue.)
     fn wait_at_the_door(&mut self, id: CitizenId, r: &mut Rider, pos: Vec2, path: &mut Vec<Vec2>, by_the_bike: bool, feet: &Feet) -> Vec2 {
-        let me = crate::standing::who(id);
-        let place = match by_the_bike && self.peds.room.nobody_stands(pos, r.over, me) {
-            true => None,
-            false => self.free_place(super::standing::Spot::around(pos, r.over), me, pos, f32::INFINITY),
-        };
+        let place = self.place_by(id, pos, r.over, pos, by_the_bike);
         let stood = if r.stood_since > 0 { self.clock.tick.saturating_sub(r.stood_since) } else { 0 };
         let walks = stood > 0 && stood % ROOM_PATIENCE_TICKS == 0 && path.len() > 1 && {
             let on = path[0];
@@ -2637,6 +2637,17 @@ impl World {
             r.on_foot = Some(0.0);
         }
         place.unwrap_or(pos)
+    }
+
+    /// [r45-crowd] Where a rider waits, the bike at their side, for room to get
+    /// on at `at`: where they are (`from`) when they stand there already and
+    /// nobody else does, else in the first free place by it.
+    fn place_by(&mut self, id: CitizenId, at: Vec2, level: f32, from: Vec2, stands: bool) -> Option<Vec2> {
+        let me = crate::standing::who(id);
+        if stands && self.peds.room.nobody_stands(from, level, me) {
+            return Some(from);
+        }
+        self.free_place(super::standing::Spot::around(at, level), me, from, f32::INFINITY)
     }
 
     /// [r45-crowd] The place in a queue at a stop of whoever stands right ahead
@@ -2965,7 +2976,6 @@ impl World {
                 // (With nowhere to go for as long as their patience lasts, on
                 // through the others, until there is room again.)
                 let length: f32 = ridden.windows(2).map(|z| z[0].0.distance(z[1].0)).sum();
-                let waits = by_the_door && short(&b);
                 if b.among {
                     r.held = if passing == Through::Anybody { QUEUE_PATIENCE } else { GAP_PATIENCE + 1 };
                 } else if !at_stop && length > ON && length - b.back < ON {
@@ -2980,7 +2990,7 @@ impl World {
                 if b.slot != slot_of(id, &r) {
                     r.lane ^= 1;
                 }
-                if waits {
+                if by_the_door && *idx == 0 && (b.back > 0.0 || r.held > 0) {
                     pos = self.wait_at_the_door(id, &mut r, trail[0].0, path, by_the_bike, feet);
                 }
             } else {
@@ -3018,6 +3028,11 @@ impl World {
                     pos = self.curb_place(id, cr, a, start, waited_at == Some(cr), self.config.walk_speed * super::pedestrians::STEP_TO_PLACE);
                     r.on_foot = Some(0.0);
                     *idx -= 1;
+                } else if let Some(at) = got_on.and_then(|_| self.place_by(id, path[*idx], r.over, start, r.stood_since > 0 && start.distance(path[*idx]) < BY_THE_ROAD)) {
+                    // Nor on the bike yet: a place beside where they would get
+                    // on, out of the way of those who come after.
+                    pos = at;
+                    r.on_foot = Some(0.0);
                 } else {
                     let (side, back, inside) = self.peds.room.way_past(&stride, &mut feet.beside);
                     self.peds.squeezed_total += inside as u64;

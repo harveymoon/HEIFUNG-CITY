@@ -395,14 +395,17 @@ fn a_rush_of_riders_both_ways_over_a_footbridge_gets_away() {
         set_off(&mut w, id, TravelMode::Bike, path);
         w.citizens[id].next_decision_tick = u64::MAX;
     }
-    let (mut ticks, mut stacked) = (0, 0);
+    let (mut ticks, mut under_way, mut stacked) = (0, 0, 0);
     while ids.iter().any(|&id| w.citizens[id].activity.is_traveling()) {
         run(&mut w, 1);
         ticks += 1;
+        under_way += ids.iter().filter(|&&id| w.citizens[id].activity.is_traveling()).count();
         stacked += inside_each_other(&w, &ids);
         assert!(ticks < 150, "still under way: {:?}", ids.iter().filter(|&&id| w.citizens[id].activity.is_traveling()).map(|&id| w.citizens[id].pos).collect::<Vec<_>>());
     }
-    assert!(stacked as f32 / (ticks as f32) < 1.0, "{stacked} pairs inside each other over {ticks} ticks");
+    // (Beside the foot of the stairs there is a strip of sidewalk one bike wide:
+    // thirty of them at once are close there for a minute.)
+    assert!(stacked * 40 < under_way, "{stacked} pairs inside each other in {under_way} rider-minutes");
 }
 
 /// [r45-crowd] A ride along the avenue leaves it beside the foot of the
