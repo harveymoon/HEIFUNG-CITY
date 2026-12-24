@@ -56,6 +56,8 @@ pub mod fmt;
 pub mod hash;
 pub mod history;
 pub mod homeless;
+/// [r46-estates] Housing estates: one developer, one design, many buildings.
+pub mod housing;
 /// [identity] The city's name and game id.
 pub mod identity;
 /// [insight] The city's memory: trips, re-plans, life and building events.

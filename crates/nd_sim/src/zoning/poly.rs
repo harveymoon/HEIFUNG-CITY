@@ -391,6 +391,46 @@ fn untangle_into(ring: Vec<Vec2>, depth: u32, out: &mut Vec<Vec<Vec2>>) {
     }
 }
 
+/// [r46-estates] Touching pieces of ground dealt out anew: the union of
+/// `polys` cut into `cells` (convex outlines that cover it between them).
+/// Each cell's share is its biggest piece; what else a cut leaves of a cell
+/// goes to the share it lies along the furthest. `None` when the ground is
+/// not one piece, has a hole in it (somebody else's plot inside) or leaves a
+/// cell with nothing.
+pub fn deal_ground(polys: &[Vec<Vec2>], cells: &[Vec<Vec2>]) -> Option<Vec<Vec<Vec2>>> {
+    const CRUMB: f32 = 12.0;
+    let all = union_robust(polys.iter().map(|p| p.as_slice()));
+    let whole = all.0.iter().max_by(|a, b| area_f(a).total_cmp(&area_f(b)))?.clone();
+    let rest: f32 = all.0.iter().map(area_f).sum::<f32>() - area_f(&whole);
+    let hole = whole.interiors().iter().map(|h| area_f(&Polygon::new(h.clone(), vec![]))).fold(0.0, f32::max);
+    if rest > CRUMB || hole > CRUMB {
+        return None;
+    }
+    let whole = Polygon::new(whole.exterior().clone(), vec![]);
+    let mut shares: Vec<Polygon<f64>> = Vec::new();
+    let mut left: Vec<Polygon<f64>> = Vec::new();
+    for c in cells {
+        let mut parts = whole.intersection(&to_geo(c)).0;
+        parts.sort_by(|a, b| area_f(b).total_cmp(&area_f(a)));
+        let mut parts = parts.into_iter();
+        shares.push(parts.next().filter(|p| area_f(p) > CRUMB)?);
+        left.extend(parts.filter(|p| area_f(p) > 1.0));
+    }
+    for p in left {
+        let ring = from_geo(&p);
+        let (len, k) = shares.iter().enumerate().map(|(k, s)| (geom::shared_boundary(&from_geo(s), &ring), k)).max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))?;
+        let joined = shares[k].union(&p);
+        if len > 1.0 && joined.0.len() == 1 {
+            shares[k] = joined.0.into_iter().next()?;
+        } else if area_f(&p) > CRUMB {
+            return None;
+        }
+    }
+    let out: Vec<Vec<Vec2>> = shares.iter().map(|p| simplify_collinear(&from_geo(p))).collect();
+    let (sum, area) = (out.iter().map(|p| polygon_area(p).abs()).sum::<f32>(), area_f(&whole));
+    (out.iter().all(|p| p.len() >= 3) && (sum - area).abs() < area * 0.01 + CRUMB).then_some(out)
+}
+
 /// How many outlines `union_many` joins at a time.
 const UNION_GROUP: usize = 16;
 
