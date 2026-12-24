@@ -1753,30 +1753,6 @@ mod hillground_tests {
             .fold(f32::MAX, f32::min)
     }
 
-    /// [r45-raised] Beside the joint of two pieces of a way, the edge of the
-    /// ground cut out for the one is not under the other: with half a meter
-    /// more to each, the wall that closes it was left out there, and one saw
-    /// under the land beside a footpath's stairs.
-    #[test]
-    fn the_lands_edge_beside_a_joint_belongs_to_neither_piece() {
-        let mut w = World::new(WorldConfig::default());
-        w.economy.treasury = 1.0e9;
-        let points = vec![Vec2::new(-60.0, 0.0), Vec2::ZERO, Vec2::new(58.0, 12.0)];
-        w.add_gesture(Gesture::Road { points, lanes_fwd: 0, lanes_bwd: 0, curved: false, kind: RoadKind::Path, elevation: Vec::new(), car_only: None });
-        w.implement();
-        let pieces: Vec<_> = w.roads.alive_segments().filter(|(_, s)| s.kind == RoadKind::Path).map(|(sid, seg)| (sid, seg, w.roads.segment_points(sid))).collect();
-        assert!(pieces.len() >= 2, "one piece only: the test needs a joint");
-        for &(sid, seg, (a, b)) in &pieces {
-            let out = (b - a).normalize().perp() * (nd_sim::landscape::held_band(seg, Hold::Bench).0 + 0.1);
-            for p in (0..=200).flat_map(|k| [1.0, -1.0].map(|side| a.lerp(b, k as f32 / 200.0) + out * side)) {
-                assert_eq!(other_way_surface(&w, sid, &[], p), None, "beside {sid:?} at {p}");
-            }
-            for &(other, _, (c, d)) in pieces.iter().filter(|o| o.0 != sid) {
-                assert!(other_way_surface(&w, sid, &[], c.lerp(d, 0.5)).is_some(), "{other:?} lies on its own paving");
-            }
-        }
-    }
-
     /// [r19-hillground] (W2, PF8) Wherever the ground mesh is cut out for a
     /// way in a bench on a hillside, the gap between the way's verge and
     /// the cut edge of the drawn ground is closed by a wall or a skirt:
@@ -1800,10 +1776,36 @@ mod hillground_tests {
             w.add_gesture(Gesture::Road { points: pts, lanes_fwd: lanes, lanes_bwd: lanes, curved: false, kind, elevation: Vec::new(), car_only: None });
         }
         w.implement();
+        closed_all_round(&w);
+    }
+
+    /// [r45-raised] The same in the narrow wedge between two footpaths that
+    /// leave a street's corner side by side: half a meter beside the one's
+    /// paving counted as its own, the wall along the other was left out there,
+    /// and one saw under the land beside the stairs.
+    #[test]
+    fn the_wedge_between_two_footpaths_is_closed() {
+        let mut w = World::new(WorldConfig { landscape: nd_sim::landscape::LandscapeParams { relief: 1.0, ..nd_sim::landscape::LandscapeParams::default() }, ..WorldConfig::default() });
+        w.economy.treasury = 1.0e9;
+        let corners: Vec<Vec2> = (0..=8).map(|k| Vec2::new(-650.0 + 160.0 * k as f32, 300.0 + 15.0 * k as f32 + if k % 2 == 1 { 40.0 } else { 0.0 })).collect();
+        let mut lay = |points: Vec<Vec2>, lanes: u8, kind: RoadKind| w.add_gesture(Gesture::Road { points, lanes_fwd: lanes, lanes_bwd: lanes, curved: false, kind, elevation: Vec::new(), car_only: None });
+        lay(corners.clone(), 1, RoadKind::Street);
+        for (k, &at) in corners.iter().enumerate().skip(1).take(7) {
+            let side = if k % 2 == 1 { 1.0 } else { -1.0 };
+            for turn in [-0.25f32, 0.25] {
+                lay(vec![at, at + Vec2::from_angle(side * std::f32::consts::FRAC_PI_2 + turn) * 130.0], 0, RoadKind::Path);
+            }
+        }
+        w.implement();
+        closed_all_round(&w);
+    }
+
+    /// Nothing open under the land along the cut of any way in a bench.
+    fn closed_all_round(w: &World) {
         let c = [0.6; 3];
         let mut g = Geometry::default();
-        tunnel_works(&w, &crate::lot_ground::TerrainProbe::new(&w), &mut g, c, c);
-        bench_verges(&w, &crate::lot_ground::TerrainProbe::new(&w), &mut g, c);
+        tunnel_works(w, &crate::lot_ground::TerrainProbe::new(w), &mut g, c, c);
+        bench_verges(w, &crate::lot_ground::TerrainProbe::new(w), &mut g, c);
         let tris: Vec<[Vec3; 3]> = g.iter().flat_map(|(_, m)| m.indices.chunks_exact(3).map(|t| [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]))).collect::<Vec<_>>()).collect();
         let mut bins: std::collections::HashMap<(i32, i32), Vec<usize>> = std::collections::HashMap::new();
         for (k, t) in tris.iter().enumerate() {
@@ -1815,10 +1817,10 @@ mod hillground_tests {
             }
         }
         let covered = |q: Vec3| bins.get(&((q.x / 4.0).floor() as i32, (q.z / 4.0).floor() as i32)).is_some_and(|v| v.iter().any(|&k| dist_to_tri(q, &tris[k]) < 0.2));
-        let probe = crate::lot_ground::TerrainProbe::new(&w);
-        let benches = crate::holes::HoleSet::new(crate::holes::bench_holes(&w));
-        let shore = crate::holes::HoleSet::new(crate::water_edge::water_holes(&crate::lot_ground::TerrainProbe::new(&w)));
-        let lots = crate::holes::HoleSet::new(crate::lot_ground::lot_holes(&w, &crate::lot_ground::TerrainProbe::new(&w)));
+        let probe = crate::lot_ground::TerrainProbe::new(w);
+        let benches = crate::holes::HoleSet::new(crate::holes::bench_holes(w));
+        let shore = crate::holes::HoleSet::new(crate::water_edge::water_holes(&crate::lot_ground::TerrainProbe::new(w)));
+        let lots = crate::holes::HoleSet::new(crate::lot_ground::lot_holes(w, &crate::lot_ground::TerrainProbe::new(w)));
         let roads = &w.roads;
         let bench: Vec<bool> = (0..roads.segments.len())
             .map(|k| {
@@ -1858,7 +1860,7 @@ mod hillground_tests {
                     let o = side * sgn;
                     let p = a.lerp(b, t) + o * face;
                     // The verge as drawn (dropped to a lower way it reaches over).
-                    let r = bench_verge_height(&w, &bench, sid, p, rr);
+                    let r = bench_verge_height(w, &bench, sid, p, rr);
                     // Within a meter of ground beyond that is another's, or
                     // half a meter (one piece of the edge) of a way's paving
                     // at or under the verge ([r19-hillground]: under a way
