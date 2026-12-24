@@ -1,5 +1,6 @@
 """[r45-people] The pictures people wear, made here from noise and from the
-source's own shapes, no photo of anyone: folds of cloth."""
+source's own shapes, no photo of anyone: folds of cloth, strands of hair,
+pores, and a face unrolled (brows, lashes, beard, blood, lips, lines, spots)."""
 
 import os
 
@@ -62,11 +63,12 @@ def even(x):
     return r.reshape(x.shape)
 
 
-def strands(path, seed, along, bend, turns, size=512):
+def strands(path, seed, along, bend, turns, coarse, size=512):
     """Six centimeters of hair, strands running down: their lean across, and
     how high each lies (every height as common, so a share of the hair is a
     share of its strands). `along`: how long the locks are, `bend`: how far
-    they wander, `turns`: waves on the way down."""
+    they wander, `turns`: waves on the way down, `coarse`: how much its locks
+    count beside its strands."""
     rng = np.random.default_rng(seed)
     y, x = np.mgrid[0:size, 0:size]
 
@@ -78,10 +80,11 @@ def strands(path, seed, along, bend, turns, size=512):
         n = np.fft.ifft2(f).real
         return n / n.std()
 
-    h = streaks(4, along) * 0.95 + streaks(11, along * 1.6) * 0.65 + streaks(40, along * 2.2) * 0.40
-    # Each lock has its own waves.
-    lock = wave_noise(rng, size, size / 3.0, 0.6)
-    way = bend * np.sin(2 * np.pi * turns * y / size + lock * (0.8 if turns else 0)) + bend * 0.5 * wave_noise(rng, size, size / 2.0, 0.5)
+    h = streaks(3.5, along) + streaks(9, along * 1.6) * 0.70 * coarse + streaks(36, along * 2.2) * 0.42 * coarse
+    # Waves, a little behind each other from lock to lock. (Strands that lie
+    # side by side wave together: any more and it is wood.)
+    calm = lambda: wave_noise(rng, size, size / 1.4, 0.3)
+    way = bend * np.sin(2 * np.pi * turns * y / size + 0.30 * calm()) * bool(turns) + (2.5 + 0.12 * bend) * calm()
     at = (x + way) % size
     i = np.floor(at).astype(int)
     f = at - i
@@ -113,7 +116,7 @@ def coils(path, size=512):
 def pores(path, size=512):
     """Six centimeters of skin: pores and the fine net between them."""
     rng = np.random.default_rng(5)
-    h = -(np.maximum(wave_noise(rng, size, 11, 0.30), 0.4) ** 1.5) * 1.0 + wave_noise(rng, size, 7, 0.35, 0.6, 0.6) * 0.30 + wave_noise(rng, size, 7, 0.35, -0.7, 0.6) * 0.30 + wave_noise(rng, size, 60, 0.6) * 1.2
+    h = -(np.maximum(wave_noise(rng, size, 11, 0.30), 0.4) ** 1.5) * 1.0 + wave_noise(rng, size, 7, 0.35, 0.6, 0.6) * 0.30 + wave_noise(rng, size, 7, 0.35, -0.7, 0.6) * 0.30 + wave_noise(rng, size, 60, 0.6) * 0.45
     sx, sy = slopes(h, 1.0)
     k = 0.22 / max(sx.std(), sy.std())
     sx, sy = np.tanh(sx * k), np.tanh(sy * k)
@@ -238,7 +241,7 @@ def smooth(e0, e1, x):
 def brow(x):
     """A brow's middle over the eye and half its height, by how far outward of
     the eye's middle."""
-    return np.interp(x, [-0.20, -0.06, 0.08, 0.17, 0.27], [0.205, 0.232, 0.254, 0.250, 0.212]), np.interp(x, [-0.19, -0.12, 0.05, 0.27], [0.036, 0.050, 0.038, 0.010])
+    return np.interp(x, [-0.20, -0.06, 0.08, 0.17, 0.27], [0.183, 0.210, 0.234, 0.232, 0.198]), np.interp(x, [-0.19, -0.12, 0.05, 0.27], [0.038, 0.056, 0.044, 0.010])
 
 
 def brows(f):
@@ -246,7 +249,7 @@ def brows(f):
     e, rng = f.eye, f.rng
     out, wide = [], []
     for m in (1, -1):
-        for _ in range(520):
+        for _ in range(600):
             u = rng.beta(1.05, 1.25)  # from the inner end to the tail
             x = -0.185 + 0.455 * u
             mid, half = brow(x)
@@ -258,13 +261,13 @@ def brows(f):
             a = lean - 0.35 * t
             q = np.stack([x + np.cumsum(np.cos(a)) * long / 5, y + np.cumsum(np.sin(a)) * long / 5], 1)
             out.append(np.stack([(q[:, 0] + e[0]) * m, q[:, 1]], 1))
-            wide.append(rng.uniform(0.9, 1.7))
+            wide.append(rng.uniform(1.0, 2.0))
     a = f.hairs(out, wide)
     # Thin skin of shade between the hairs.
     x = np.abs(f.x) - e[0]
     mid, half = brow(x)
-    under = smooth(1.3, 0.3, np.abs(f.y - e[1] - mid) / half) * smooth(-0.21, -0.12, x) * smooth(0.27, 0.17, x) * (f.z > 0.8)
-    return np.maximum(a, 0.55 * under)
+    under = smooth(1.3, 0.3, np.abs(f.y - e[1] - mid) / half) * smooth(-0.22, -0.08, x) * smooth(0.27, 0.12, x) * (f.z > 0.8)
+    return np.maximum(a, 0.45 * under)
 
 
 def lashes(f):
@@ -297,13 +300,14 @@ def beard(f):
     of coming, so a strength is a share of the hairs."""
     e, k = f.eye[1], f.kit
     a = np.abs(f.ang)
-    upper = e + np.interp(a, [0, 9, 17, 24, 34, 50, 62, 72, 84], [-0.50, -0.50, -0.56, -0.68, -0.76, -0.60, -0.36, -0.10, 0.10])
+    upper = e + np.interp(a, [0, 9, 17, 24, 34, 50, 62, 72, 84], [-0.47, -0.47, -0.53, -0.66, -0.75, -0.60, -0.36, -0.10, 0.10])
     lower = np.interp(a, [0, 25, 50, 68, 84], [6.10, 6.12, 6.24, 6.45, 6.72])
-    where = smooth(0.02, -0.12, f.y - upper) * smooth(-0.04, 0.16, f.y - lower) * smooth(88, 78, a)
+    # (Under the nose it begins at once.)
+    where = smooth(0.02, np.interp(a, [14, 26], [-0.04, -0.12]), f.y - upper) * smooth(-0.04, 0.16, f.y - lower) * smooth(88, 78, a)
     lip = lips(f)
     where = where * smooth(0.5, 0.0, lip)
     # Thinner on the cheeks and beside the mouth.
-    where = where * (0.55 + 0.45 * smooth(0.06, 0.20, np.abs(f.y - upper)))
+    where = where * (0.55 + 0.45 * np.maximum(smooth(0.06, 0.20, np.abs(f.y - upper)), smooth(24, 14, a)))
     rng = f.rng
     dots = np.zeros((f.n, f.n))
     n = 26000
@@ -331,11 +335,11 @@ def lips(f):
 
 
 def lip_color(f):
-    """Lips with a darker line between them and paler edges."""
+    """Lips with paler edges, up to 0.75; more is the line between them."""
     l = lips(f)
-    line = np.exp(-(((f.y - f.kit.mouth[1]) / 0.018) ** 2)) * smooth(0.27, 0.20, np.abs(f.x)) * (f.z > 0.9)
+    line = np.exp(-(((f.y - f.kit.mouth[1] - 0.05) / 0.012) ** 2)) * smooth(0.25, 0.21, np.abs(f.x)) * (f.z > 0.9)
     fine = wave_noise(np.random.default_rng(8), f.n, 9 * OVER, 0.4, np.pi / 2, 0.35)
-    return np.clip(l * (0.80 + 0.07 * fine) + 0.25 * line, 0, 1)
+    return np.maximum(np.clip(l * (0.68 + 0.05 * fine), 0, 0.75), line)
 
 
 def redness(f):
@@ -355,7 +359,7 @@ def tired(f):
     under = np.exp(-(((x + 0.05) / 0.20) ** 2) - (((f.y - e[1] + 0.150 - 0.18 * np.abs(x) ** 1.5) / 0.055) ** 2)) * (f.z > 0.7)
     corner = np.exp(-(((x + 0.20) / 0.07) ** 2) - (((f.y - e[1] - 0.01) / 0.09) ** 2)) * (f.z > 0.7)
     fold = np.exp(-(((np.abs(f.x) - 0.165) / 0.035) ** 2) - (((f.y - e[1] + 0.47) / 0.07) ** 2)) * (f.z > 0.7)
-    return np.clip(0.75 * under + 0.35 * corner + 0.45 * fold, 0, 1)
+    return np.clip(0.60 * under + 0.35 * corner + 0.40 * fold, 0, 1)
 
 
 def freckles(f):
@@ -442,4 +446,4 @@ def face(kit, out):
 def build(out, kit):
     """All of them. Returns their size."""
     p = lambda n: os.path.join(out, n + ".dds")
-    return folds(p("folds")) + pores(p("pores")) + strands(p("hair_straight"), 61, 330, 5, 0) + strands(p("hair_wavy"), 62, 260, 13, 2) + coils(p("hair_coily")) + face(kit, out)
+    return folds(p("folds")) + pores(p("pores")) + strands(p("hair_straight"), 61, 330, 0, 0, 0.9) + strands(p("hair_wavy"), 62, 300, 24, 1, 0.75) + coils(p("hair_coily")) + face(kit, out)

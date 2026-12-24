@@ -26,6 +26,12 @@ fn strands(layer: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec2<f32>
     return textureSampleGrad(cloth_normal, cloth_sampler, uv * 16.0, layer, dx * 16.0, dy * 16.0).xy;
 }
 
+// How much hair is at a place: what its vertices say, and a loose lock (its u
+// lies around 4, `LOCK_AT` in tools/people/hair.py) thins out to both edges.
+fn hair_there(u: f32, alpha: f32) -> f32 {
+    return alpha * select(1.0, smoothstep(0.009, 0.003, abs(u - 4.0)), u > 3.5);
+}
+
 // Where hair thins out (`there` under 1) the lowest strands go first.
 fn no_hair(high: f32, there: f32) -> bool {
     return high < 1.0 - smoothstep(0.02, 0.85, there);
@@ -564,12 +570,12 @@ fn patterned(which: u32, chart: i32, x: f32, v: f32, base: vec3<f32>, second: ve
         }
         case 12u: {
             // Flowers strewn on it, no two alike.
-            let s = 0.034 + 0.006 * f32(phase & 3u);
+            let s = 0.020 + 0.004 * f32(phase & 3u);
             let cell = floor(vec2(x, v) / s);
             let r = vec2(hash2(cell + f32(phase)), hash2(cell.yx + 7.0));
             let q = (fract(vec2(x, v) / s) - 0.5) * s - (r - 0.5) * s * 0.42;
             let a = atan2(q.y, q.x) + r.x * 6.0;
-            let petals = s * (0.15 + 0.13 * r.y) * (1.0 + 0.38 * cos(5.0 * a));
+            let petals = s * (0.13 + 0.15 * r.y * r.y) * (1.0 + 0.22 * cos(5.0 * a));
             let l = length(q);
             let near = smoothstep(0.7, 0.3, px / s);
             let flower = clamp((petals - l) / px + 0.5, 0.0, 1.0);
@@ -679,8 +685,9 @@ fn skin(s: Spot) -> PersonSurface {
         o.base *= mix(vec3(1.0), vec3(0.72, 0.62, 0.68), spots.x * more.x);
         o.base *= mix(vec3(1.0), vec3(0.56, 0.43, 0.34), spots.y * some.w * 0.8);
         let lip = s.color.rgb * mix(vec3(0.94, 0.66, 0.64), vec3(0.72, 0.27, 0.30), some.y);
-        o.base = mix(o.base, lip, blood.y * 0.85);
-        o.rough = mix(o.rough, 0.40, blood.y);
+        let on_lips = min(blood.y * 1.4, 1.0);
+        o.base = mix(o.base, lip, on_lips * 0.85) * (1.0 - 0.72 * smoothstep(0.76, 0.98, blood.y));
+        o.rough = mix(o.rough, 0.40, on_lips);
         // A beard's hairs come in their own order; under them the skin is
         // darker where one was shaved off.
         let beard = smoothstep(1.02 - some.x, 1.30 - some.x, hairs.y) * step(0.01, some.x);
@@ -691,8 +698,9 @@ fn skin(s: Spot) -> PersonSurface {
         // The scalp under hair.
         let scalp = clamp(s.look.y, 0.0, 1.0);
         o.base = mix(o.base, root * 0.75 + s.color.rgb * 0.04, scalp);
-        o.base = mix(o.base, min(root * 0.55, s.color.rgb * 0.34), clamp(hairs.x * more.z * 1.05, 0.0, 0.94));
-        o.lean = pore * 0.16 * (1.0 - 0.6 * blood.y) + lines * (0.25 + 1.5 * more.y) * more.y;
+        // (Brows are fine hairs that shade each other: more than their share.)
+        o.base = mix(o.base, min(root * 0.55, s.color.rgb * 0.34), min(1.0 - pow(1.0 - min(hairs.x, 0.98), 0.3 + 1.1 * more.z), 0.92));
+        o.lean = pore * 0.14 * (1.0 - 0.6 * on_lips) + lines * (0.25 + 1.5 * more.y) * more.y;
         o.rough = mix(o.rough, 0.62, max(scalp, beard));
     }
     // Light goes a little way in: where the sun only grazes it comes out red.
@@ -706,14 +714,14 @@ fn eye(s: Spot) -> PersonSurface {
     // An eye from its rings: pupil, iris, its dark rim, the white.
     let v = s.uv.y;
     let turn = s.uv.x * 6.2832;
-    let ray = 0.80 + 0.20 * sin(turn * 25.0) * sin(turn * 14.0 + 1.3) + 0.25 * smoothstep(0.30, 0.18, v);
-    var c = mix(vec3(0.004), s.color.rgb * ray * (1.0 - 0.35 * sin(turn)), smoothstep(0.155, 0.185, v));
-    c = mix(c, s.color.rgb * 0.22, smoothstep(0.37, 0.45, v));
+    let ray = 0.78 + 0.22 * sin(turn * 25.0) * sin(turn * 14.0 + 1.3) + 0.35 * smoothstep(0.31, 0.19, v);
+    var c = mix(vec3(0.004), s.color.rgb * ray * (1.0 - 0.45 * sin(turn)), smoothstep(0.155, 0.185, v));
+    c = mix(c, s.color.rgb * 0.16, smoothstep(0.34, 0.445, v));
     let white = mix(vec3(0.47, 0.44, 0.415), vec3(0.42, 0.26, 0.23), smoothstep(0.72, 1.0, v) * 0.8);
     c = mix(c, white, smoothstep(0.455, 0.53, v));
     // The upper lid and its lashes throw their shade on it.
     let up = sin(turn) * v;
-    return PersonSurface(c * (1.0 - 0.55 * smoothstep(0.10, 0.42, up)), 0.07, 0.0, 0.60, 0.0, vec2(0.0));
+    return PersonSurface(c * (1.0 - 0.66 * smoothstep(0.02, 0.38, up)), 0.07, 0.0, 0.60, 0.0, vec2(0.0));
 }
 
 fn hair(s: Spot, layer: u32) -> PersonSurface {
@@ -721,7 +729,9 @@ fn hair(s: Spot, layer: u32) -> PersonSurface {
     // (From afar a lock is as dark as its strands and the gaps together.)
     let high = strand.y;
     let coily = layer == 12u;
-    var c = s.color.rgb * select(mix(0.60, 1.40, high), mix(0.28, 1.72, high), coily);
+    // (Light goes through fair hair: less shade between its strands.)
+    let deep = mix(0.42, 0.24, smoothstep(0.03, 0.22, dot(s.color.rgb, vec3(0.3, 0.5, 0.2))));
+    var c = s.color.rgb * select(mix(1.0 - deep, 1.0 + deep, high), mix(0.28, 1.72, high), coily);
     // Gray hair is white hair among dark.
     c = mix(c, mix(s.color.rgb * 0.42, s.color.rgb * 1.50, smoothstep(0.20, 0.80, high)), s.look.y);
     if (s.look.x > 0.5) {
@@ -755,6 +765,21 @@ fn leaned(n: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, dux: vec2<f32>, duy: vec
     let k = inverseSqrt(max(max(dot(t, t), dot(u, u)), 1e-20));
     return normalize(n + (t * by.x + u * by.y) * k);
 }
+
+// Which way strands run: where the texture's v grows, along the surface.
+fn along_v(n: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, dux: vec2<f32>, duy: vec2<f32>) -> vec3<f32> {
+    let t = cross(dpy, n) * dux.y + cross(n, dpx) * duy.y;
+    return t * inverseSqrt(max(dot(t, t), 1e-20));
+}
+
+// A strand is round: light glances off it wherever the half way `h` between
+// sun and eye stands square on it, which draws a band across hair and not a
+// spot on it.
+fn combed(n: vec3<f32>, along: vec3<f32>, h: vec3<f32>) -> vec3<f32> {
+    let to = h - along * dot(h, along);
+    let square = to * inverseSqrt(max(dot(to, to), 1e-8));
+    return normalize(n + square * 0.45 * smoothstep(-0.1, 0.5, dot(square, n)));
+}
 // ---- entry ----
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -766,11 +791,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let kind = u32(in.uv_b.x + 0.5);
     let strands_of = hair_layer(kind);
 #ifdef MAY_DISCARD
-    if (strands_of > 0u && in.color.a < 0.85 && no_hair(strands(strands_of, in.uv, dx, dy).y, in.color.a)) { discard; }
+    let there = hair_there(in.uv.x, in.color.a);
+    if (strands_of > 0u && there < 0.85 && no_hair(strands(strands_of, in.uv, dx, dy).y, there)) { discard; }
 #endif
     var pbr_input = pbr_input_from_standard_material(in, is_front);
-    // A lock has no wrong side: seen from its back it is lit as the head is.
-    if (strands_of > 0u && !is_front) { pbr_input.N = -pbr_input.N; pbr_input.world_normal = -pbr_input.world_normal; }
+    // Cloth seen from behind is lit from there. (The engine leaves that to
+    // us, as the mesh has tangents.) A lock of hair has no wrong side: it is
+    // lit as the head is.
+    if (strands_of == 0u && !is_front) { pbr_input.N = -pbr_input.N; pbr_input.world_normal = -pbr_input.world_normal; }
     let ndv = clamp(dot(pbr_input.N, pbr_input.V), 0.0, 1.0);
     var sun = 1.0;
     if (lights.n_directional_lights > 0u) { sun = dot(pbr_input.N, lights.directional_lights[0].direction_to_light); }
@@ -778,6 +806,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // How open to the sky it is; the inside of a collar or a sleeve hardly.
     let sky = select(in.color.a, in.world_tangent.z, strands_of > 0u) * select(0.35, 1.0, is_front || strands_of > 0u);
     pbr_input.N = leaned(pbr_input.N, dpdx(in.world_position.xyz), dpdy(in.world_position.xyz), dx, dy, s.lean);
+    if (strands_of > 0u && lights.n_directional_lights > 0u) {
+        pbr_input.N = combed(pbr_input.N, along_v(pbr_input.N, dpdx(in.world_position.xyz), dpdy(in.world_position.xyz), dx, dy), normalize(pbr_input.V + lights.directional_lights[0].direction_to_light));
+    }
     // (In the hollows of skin the light between is red.)
     let shade_ = select(vec3(mix(0.62, 1.0, sky)), mix(vec3(0.78, 0.56, 0.52), vec3(1.0), sky), kind == 1u);
     pbr_input.material.base_color = vec4(s.base * shade_, 1.0);

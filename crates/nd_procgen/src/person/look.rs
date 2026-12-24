@@ -89,7 +89,7 @@ fn face(seed: u32, child: bool) -> Vec<f32> {
         .iter()
         .enumerate()
         .map(|(i, name)| match name.as_str() {
-            "lids" => 0.1,
+            "lids" => 0.22,
             "calm" | "smile" => 0.2,
             n => {
                 // (A skull's own measures add up: any more and it is an egg.)
@@ -102,14 +102,14 @@ fn face(seed: u32, child: bool) -> Vec<f32> {
 
 /// The sim's skin tone (a step of `SKIN_STEPS`) as skin gives light back.
 /// The sim's tones are drawn for portraits on a screen; under a sun the
-/// palest of them would be porcelain. Real skin gives back about 0.62, 0.43
-/// and 0.33 of the red, green and blue light where it is palest, and a tenth
+/// palest of them would be porcelain. Real skin gives back about 0.58, 0.36
+/// and 0.26 of the red, green and blue light where it is palest, and a tenth
 /// of that where it is deepest.
 fn skin_of(step: u8) -> Rgb {
     let tone = (f32::from(step.min(SKIN_STEPS - 1)) + 0.5) / f32::from(SKIN_STEPS);
     let c = mul(linear(skin_srgb(tone)), 0.66 + 0.34 * smooth(0.30, 1.0, tone));
     let pale = smooth(0.30, 0.0, tone);
-    [c[0], c[1] * (1.0 - 0.13 * pale), c[2] * (1.0 - 0.20 * pale)]
+    [c[0] * (1.0 - 0.07 * pale), c[1] * (1.0 - 0.26 * pale), c[2] * (1.0 - 0.35 * pale)]
 }
 
 // ── hair ─────────────────────────────────────────────────────────────────────
@@ -136,7 +136,8 @@ fn hair_cut(k: &PersonKey, h: u64, african: f32, hat: bool) -> (Option<&'static 
     let cut = match style {
         HairStyle::Bald if k.drawn_years() >= 40 && t < 0.55 => "hair_ring",
         HairStyle::Bald => return (None, grows),
-        HairStyle::Buzz => "hair_buzz",
+        HairStyle::Buzz if hat || k.woman || coily => "hair_buzz",
+        HairStyle::Buzz => of(&[(0.45, "hair_buzz"), (1.0, "hair_crew")]),
         _ if hat => if matches!(style, HairStyle::Long | HairStyle::Bun) { "hair_flatlong" } else { "hair_flat" },
         HairStyle::Short if coily => of(&[(0.60, "hair_coils"), (1.0, "hair_buzz")]),
         HairStyle::Short if k.woman => of(&[(0.40, "hair_bob"), (0.68, "hair_curls"), (1.0, "hair_swept")]),
@@ -144,7 +145,7 @@ fn hair_cut(k: &PersonKey, h: u64, african: f32, hat: bool) -> (Option<&'static 
         HairStyle::Long if k.woman => of(&[(0.55, "hair_long"), (0.82, "hair_tail"), (1.0, "hair_bob")]),
         HairStyle::Long => of(&[(0.45, "hair_bob"), (0.75, "hair_long"), (1.0, "hair_tail")]),
         HairStyle::Bun => of(&[(0.50, "hair_bun"), (0.80, "hair_knot"), (1.0, "hair_tail")]),
-        HairStyle::Mohawk => "hair_mohawk",
+        HairStyle::Mohawk => of(&[(0.50, "hair_mohawk"), (1.0, "hair_hawk")]),
         HairStyle::Afro => of(&[(0.62, "hair_afro"), (1.0, "hair_coils")]),
     };
     let grows = match cut {
@@ -198,9 +199,9 @@ impl FaceMarks {
             lips: if k.woman && !k.child { if t(51) < 0.35 { 0.75 + 0.25 * t(52) } else { 0.52 } } else { 0.36 },
             blood: (0.30 + 0.45 * pale) * (0.6 + 0.8 * t(53)),
             freckles: if k.skin <= 3 && t(54) < 0.22 { 0.5 + 0.5 * t(55) } else { 0.10 + 0.35 * smooth(55.0, 80.0, years) },
-            tired: (0.12 + 0.35 * t(56) + 0.25 * smooth(35.0, 70.0, years)) * if k.child { 0.4 } else { 1.0 },
+            tired: (0.12 + 0.35 * t(56) + 0.20 * smooth(35.0, 70.0, years)) * if k.child { 0.4 } else { 1.0 },
             lines: smooth(32.0, 82.0, years) * (0.75 + 0.25 * t(57)),
-            brows: if k.child { 0.55 } else if k.woman { 0.75 } else { 1.0 },
+            brows: if k.child { 0.70 } else if k.woman { 0.85 } else { 1.0 },
         }
     }
 }
@@ -284,7 +285,7 @@ impl Look {
         let light_eyes = if k.skin > 3 || body.kinds[1] > 0.4 { 0.0 } else if k.hair == 0 { 0.12 } else { 0.50 };
         let pick = |list: &[Rgb], t: f32| list[((t * list.len() as f32) as usize).min(list.len() - 1)];
         let iris: Rgb = if chance(f, 31) < light_eyes {
-            pick(&[[0.058, 0.086, 0.122], [0.082, 0.102, 0.118], [0.058, 0.076, 0.046], [0.098, 0.064, 0.030]], chance(f, 32))
+            pick(&[[0.044, 0.066, 0.092], [0.062, 0.076, 0.086], [0.046, 0.058, 0.034], [0.084, 0.054, 0.025]], chance(f, 32))
         } else {
             pick(&[[0.055, 0.026, 0.012], [0.095, 0.045, 0.018], [0.030, 0.015, 0.009]], chance(f, 32))
         };
@@ -328,6 +329,38 @@ impl Look {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The seven styles of the sim are more than seven heads of hair: each has
+    /// at least two cuts, and a hat flattens all but the shortest.
+    #[test]
+    fn a_style_has_several_cuts() {
+        let mut cuts: [std::collections::BTreeSet<Option<&str>>; 7] = Default::default();
+        for i in 0..4000u64 {
+            let k = PersonKey { style: (i % 7) as u8, woman: i % 2 == 0, years: 18 + (i * 13 % 60) as u8, skin: (i % 10) as u8, ..PersonKey::default() };
+            let (h, african) = (hash2(i, 9), [0.0, 0.8][(i / 14 % 2) as usize]);
+            cuts[k.style as usize].insert(hair_cut(&k, h, african, false).0);
+            let under = hair_cut(&k, h, african, true).0;
+            assert!(matches!(under, None | Some("hair_flat" | "hair_flatlong" | "hair_buzz" | "hair_ring")), "{under:?} under a hat");
+        }
+        for (style, c) in HairStyle::ALL.iter().zip(&cuts) {
+            assert!(c.len() >= 2, "{style:?}: {c:?}");
+        }
+    }
+
+    /// Beards and stubble are for men: nobody else has a hair on the chin.
+    #[test]
+    fn only_men_have_beards() {
+        let mut beards = 0;
+        for i in 0..3000u64 {
+            let years = 6 + (i % 75) as u8;
+            let k = PersonKey { woman: i % 2 == 0, years, child: years < 13, style: (i % 7) as u8, build: (i % 3) as u8, skin: (i % 10) as u8, ..PersonKey::default() };
+            let (marks, bearded) = (FaceMarks::of(&k, i), Look::of(&k, Some(i as u32)).parts().contains(&"beard"));
+            assert!(!(k.woman || years < 16) || marks.stubble == 0.0 && !bearded, "{k:?}");
+            assert_eq!(marks.lines > 0.0, years > 32, "lines of age: {k:?}");
+            beards += u32::from(bearded);
+        }
+        assert!((60..300).contains(&beards), "{beards} beards among 1500 men and boys");
+    }
 
     /// Each step of skin gives back less light than the one before, in every
     /// color, and the palest no more than skin does.

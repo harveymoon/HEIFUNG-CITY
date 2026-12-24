@@ -128,6 +128,17 @@ def vertex_normals(p, t):
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
 
 
+INSIDE = 9  # the band of linings
+
+
+def own_sides(p, vp, t, band):
+    """The normals of places by the faces of each side they are on: where the
+    outside of a hem and its lining meet, each has its own. (outside, lining,
+    where there is an outside)"""
+    out, lining = (vertex_normals(p, vp[t[s]]) for s in (band[t[:, 0]] != INSIDE, band[t[:, 0]] == INSIDE))
+    return out, lining, np.linalg.norm(out, axis=1) > 0.5
+
+
 def dressed(parts, body, names, mix, level, face=None, turns=None, colors=None):
     """Meshes for `preview.picture`: the named parts of one person, in meters."""
     out = []
@@ -139,11 +150,14 @@ def dressed(parts, body, names, mix, level, face=None, turns=None, colors=None):
             continue
         k = part.counts[level]
         p = part.shape(mix, face if face is not None else ())[: k[0]]
-        nr = vertex_normals(p, part.p[t]) + part.lift[level]
-        nr /= np.maximum(np.linalg.norm(nr, axis=1, keepdims=True), 1e-9)
-        if turns is not None:
-            p, nr = turns(p, nr, part.bones[: k[0]].astype(int), part.weights[: k[0]], heads)
+        outer, lining, there = own_sides(p, part.p, t, part.band)
         ids = part.p[: k[1]]
+        inner = (part.band[: k[1]] == INSIDE)[:, None]
+        nr = np.where(inner, lining[ids], outer[ids]) + np.where(inner & there[ids][:, None], 0, part.lift[level][ids])
+        nr /= np.maximum(np.linalg.norm(nr, axis=1, keepdims=True), 1e-9)
+        at = p[ids]
+        if turns is not None:
+            at, nr = turns(at, nr, part.bones[ids].astype(int), part.weights[ids], heads)
         c = np.asarray(colors(part, k[1], part.tone[level]), float) * (0.25 + 0.75 * part.sky[level][ids])[:, None]
-        out.append(dict(v=p[ids], n=nr[ids], t=t, c=c))
+        out.append(dict(v=at, n=nr, t=t, c=c))
     return out

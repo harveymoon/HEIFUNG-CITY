@@ -133,6 +133,19 @@ impl Trunk {
         (a.0.distance(b.0) < half.length() * 3.4).then_some([a, b])
     }
 
+    /// A strap's way by the rays that meet its middle, each with half its
+    /// width there: square across the way it runs.
+    fn along(&self, rays: &[(Vec3, Vec3, f32)]) -> Vec<[Place; 2]> {
+        let mid: Vec<_> = rays.iter().filter_map(|&(from, dir, half)| Some((self.hit(from, dir)?.0, from, dir, half))).collect();
+        (0..mid.len())
+            .filter_map(|i| {
+                let (_, from, dir, half) = mid[i];
+                let run = mid[(i + 1).min(mid.len() - 1)].0 - mid[i.saturating_sub(1)].0;
+                self.lay(from, dir, run.cross(dir).normalize_or(Vec3::Z) * half)
+            })
+            .collect()
+    }
+
     /// A strap's way around: from outside toward `c` at each angle in the
     /// plane of `x` and `y`.
     fn around(&self, c: Vec3, x: Vec3, y: Vec3, width: f32, (from, to): (f32, f32), n: usize) -> Vec<[Place; 2]> {
@@ -266,21 +279,28 @@ impl Build<'_> {
         }
         self.done(v0, bone::CHEST, Stuff::Cloth);
         for s in [-1.0f32, 1.0] {
-            // Over the shoulder and down the chest; then, narrower and
-            // turned on edge, in a bow back under the arm to the pack's lower
-            // corner.
+            // Over the shoulder and down the chest, then, narrower, in a
+            // bow back under the arm to the pack's lower corner.
             let c0 = Vec3::new(0.0, sh.y - 0.10, s * self.rig.side(1, bone::UPPER_ARM).z * 0.60);
-            let mut way = trunk.around(c0, Vec3::X, Vec3::Y, 0.034, (2.9, -0.30), self.sides(8, 13));
-            let n = self.sides(6, 11);
-            way.extend((1..=n).filter_map(|i| {
-                let f = i as f32 / n as f32;
-                let down = 1.0 - (1.0 - f).powf(1.7);
-                let (t, y) = (0.72 + 1.98 * f.powf(1.6), sh.y - 0.150 + (mid - h * 0.38 - sh.y + 0.150) * down);
+            let (over, under) = (self.sides(8, 13), self.sides(7, 15));
+            let mut rays: Vec<(Vec3, Vec3, f32)> = (0..=over)
+                .map(|i| {
+                    let a = 2.9 - 3.1 * i as f32 / over as f32;
+                    let d = Vec3::new(a.cos(), a.sin(), 0.0);
+                    (c0 + d * 1.2, -d, 0.017)
+                })
+                .collect();
+            // (Down first, back at last: a quarter of an oval around them.)
+            let from = trunk.hit(rays[over].0, rays[over].1).map_or(c0, |p| p.0);
+            let (t0, low) = ((from.z * s).atan2(from.x), mid - h * 0.38);
+            rays.extend((1..=under).map(|i| {
+                let f = i as f32 / under as f32;
+                let (b, a) = (f * TAU / 4.0).sin_cos();
+                let t = t0 + (2.70 - t0) * (1.0 - a);
                 let d = Vec3::new(t.cos(), 0.0, t.sin() * s);
-                let turn = (f * 1.7).min(1.0);
-                let half = Vec3::new(0.0, s * turn, 1.0 - turn).normalize_or(Vec3::Y) * (0.017 - 0.008 * turn);
-                trunk.lay(Vec3::Y * y + d * 1.2, -d, half)
+                (Vec3::Y * (from.y + (low - from.y) * b) + d * 1.2, -d, 0.017 - 0.008 * (f * 1.7).min(1.0))
             }));
+            let way = trunk.along(&rays);
             self.strap(trunk, &way, 0.010, webbing(c));
         }
     }

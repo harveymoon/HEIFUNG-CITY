@@ -399,7 +399,7 @@ class Hat:
 # Heights over the eyes of a cap's edge and a beanie's, as `SHORT`.
 CAP = [(0, 0.60), (40, 0.56), (70, 0.36), (95, 0.24), (130, 0.10), (180, 0.02)]
 # (The beanie's is one level cut, tilted back, over the ears.)
-BEANIE = [(0, 0.46), (45, 0.39), (72, 0.32), (100, 0.27), (125, 0.18), (150, 0.07), (180, 0.02)]
+BEANIE = [(0, 0.41), (45, 0.36), (72, 0.31), (100, 0.27), (125, 0.18), (150, 0.05), (180, -0.02)]
 
 
 class Cap(Hat):
@@ -458,7 +458,7 @@ class Beanie(Hat):
 
     def __init__(self, kit, faces):
         crown = kit.ref.v[kit.rig.crown, 1]
-        super().__init__(kit, "beanie", faces, BEANIE, lambda p, far: 0.050 + 0.030 * smoothstep(0.0, 0.08, far) + 0.030 * smoothstep(0.46, 0.38, far) + 0.17 * smoothstep(crown - 0.8, crown, p[:, 1]), evens=8, turned=0.42)
+        super().__init__(kit, "beanie", faces, BEANIE, lambda p, far: 0.035 + 0.045 * smoothstep(0.0, 0.14, far) + 0.030 * smoothstep(0.46, 0.38, far) + (0.24 + 0.14 * smoothstep(0.7, -0.4, p[:, 2])) * smoothstep(crown - 0.75, crown, p[:, 1]), evens=8, turned=0.42)
 
 
 class Glasses:
@@ -466,6 +466,7 @@ class Glasses:
     if they are for the sun."""
 
     AROUND, SIDES = 20, 5
+    ARMS = (0.25, 0.50, 0.72, 0.90)  # places along an arm
 
     def __init__(self, kit, name, lens):
         self.kit, self.name, self.lens = kit, name, lens
@@ -477,6 +478,15 @@ class Glasses:
             top = e[np.argsort(-(v[e, 1] + 0.6 * v[e, 2]))[:6]]
             self.ears.append(top)
         self.eyes = [np.unique(kit.src.quads[f"helper-{s}-eye"]) for s in "lr"]
+        # What of the head they pass on the way there.
+        skin = np.unique(kit.body_tris)
+        skin = skin[~kit.ear[skin] & (np.abs(v[skin, 0]) > 0.45)]
+        eye = [v[e].mean(0) for e in self.eyes]
+        self.beside = []
+        for m, top, e in zip((1.0, -1.0), self.ears, eye):
+            on = skin[v[skin, 0] * m > 0]
+            to, of = v[top].mean(0), e + [0, 0.12, 0.1]
+            self.beside.append([on[np.argsort(((v[on] - of - (to - of) * t)[:, 1:] ** 2).sum(1))[:3]] for t in self.ARMS])
         tris, band = [], []
         self.n = 0
 
@@ -495,7 +505,7 @@ class Glasses:
             tube(self.AROUND, True)
         tube(5, False)
         for _ in range(2):
-            tube(6, False)
+            tube(len(self.ARMS) + 4, False)
         if lens:
             for _ in range(2):
                 at = self.n
@@ -535,12 +545,16 @@ class Glasses:
         bridge = a * (1 - f) + b * f + [0, 0.05 * k, 0.02 * k] * (4 * f * (1 - f)) + [0, 0.03 * k, 0]
         out.append(self._tube(bridge, 0.013 * k, False))
         for i, m in enumerate((1.0, -1.0)):
-            hinge = rims[i][np.argmax(rims[i][:, 0] * m)] + [0, 0.05 * k, 0]
-            ear = s.v[self.ears[i]].mean(0) + [m * 0.03 * k, 0.0, 0.0]
-            # Straight back from the hinge to the top of the ear, over it and
-            # down behind it.
-            way = lambda t, x: hinge * [1 - x, 1 - t, 1 - t] + ear * [x, t, t] + [m * 0.02 * k, 0, 0]
-            pts = np.array([hinge, way(0.10, 0.0), way(0.55, 0.62), ear, ear + np.array([m * -0.03, -0.02, -0.15]) * k, ear + np.array([m * -0.05, -0.20, -0.30]) * k])
+            hinge = rims[i][np.argmax(rims[i][:, 0] * m)] + [0, 0.08 * k, 0]
+            ear = s.v[self.ears[i]].mean(0) + [m * 0.05 * k, 0.03 * k, 0.0]
+            # Straight back from the hinge to the top of the ear, a little off
+            # the head on the way, over the ear and down behind it.
+            pts = [hinge]
+            for t, on in zip(self.ARMS, self.beside[i]):
+                q = hinge * (1 - t) + ear * t
+                q[0] = m * max(q[0] * m, (s.v[on, 0] * m).max() + 0.028 * k)
+                pts.append(q)
+            pts = np.array(pts + [ear, ear + np.array([m * -0.03, -0.03, -0.15]) * k, ear + np.array([m * -0.05, -0.20, -0.28]) * k])
             out.append(self._tube(pts, 0.012 * k, False))
         if self.lens:
             for r in rims:

@@ -258,6 +258,8 @@ fn main() {
     .insert_resource(DirectionalLightShadowMap { size: 4096 })
     .insert_resource(stage)
     .add_systems(Startup, setup)
+    // (After the plugin has put its own there.)
+    .add_systems(PostStartup, |stage: Res<Stage>, mut shaders: ResMut<Assets<bevy::shader::Shader>>| people_rig::set_surface(&mut shaders, &stage.shader))
     .add_systems(Update, film);
     if let Some(r) = app.get_sub_app_mut(RenderApp) {
         r.add_systems(Render, |c: Res<PipelineCache>| WAITING.store(c.waiting_pipelines().count() as u32, Ordering::Relaxed));
@@ -393,9 +395,8 @@ struct Eye;
 struct Mat(Handle<RigMaterial>);
 
 #[allow(clippy::too_many_arguments)]
-fn setup(mut commands: Commands, mut stage: ResMut<Stage>, mut images: ResMut<Assets<Image>>, mut meshes: ResMut<Assets<Mesh>>, mut std: ResMut<Assets<StandardMaterial>>, mut rig: ResMut<Assets<RigMaterial>>, mut shaders: ResMut<Assets<bevy::shader::Shader>>, device: Res<RenderDevice>, mut bones: ResMut<BoneFrame>) {
+fn setup(mut commands: Commands, mut stage: ResMut<Stage>, mut images: ResMut<Assets<Image>>, mut meshes: ResMut<Assets<Mesh>>, mut std: ResMut<Assets<StandardMaterial>>, mut rig: ResMut<Assets<RigMaterial>>, device: Res<RenderDevice>, mut bones: ResMut<BoneFrame>) {
     let l = light(stage.hour);
-    people_rig::set_surface(&mut shaders, &stage.shader);
     stage.target = images.add(Image::new_target_texture(stage.size.x, stage.size.y, TextureFormat::Rgba8UnormSrgb, None));
     let c = |c: [f32; 3]| Color::linear_rgb(c[0], c[1], c[2]);
     commands.insert_resource(GlobalAmbientLight { color: c(l.ambient.0), brightness: l.ambient.1, ..default() });

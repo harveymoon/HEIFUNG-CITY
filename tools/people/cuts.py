@@ -7,6 +7,8 @@ Lengths are the source's (0.1 m) on the reference, the average grown-up
 everything is marked out on; on another body they grow with its height.
 Heights on the torso count from the hip joints."""
 
+import heapq
+
 import numpy as np
 
 import meshops as mo
@@ -89,11 +91,79 @@ def under(points, dirs, v, tris, far=1.2):
     return hit, b1, b2
 
 
+class Lips:
+    """Lips that lie together. The source's mouth stands open a crack, more at
+    its corners, and some bodies and sliders open it further. The rim of each
+    lip goes halfway to the other's and what is around it comes along, the
+    less the farther. (Always by the same shares: lips that are shut on two
+    bodies are shut on every mix of them.)"""
+
+    RIM = 520  # the source's vertex in the middle of the upper lip's rim
+    REACH = 0.15
+
+    def __init__(self, quads, v):
+        beside = {}
+        for q in quads.tolist():
+            for i, a in enumerate(q):
+                beside.setdefault(a, []).append((q[i - 1], q[(i + 1) % 4], q[(i + 2) % 4]))
+        # Along the rim, from face to face straight on.
+        ring = [self.RIM, max((x for q in beside[self.RIM] for x in q[:2]), key=lambda x: v[x, 0])]
+        while ring[-1] != ring[0]:
+            last, at = ring[-2:]
+            shared = {x for q in beside[at] if last in q for x in q}
+            ring += [x for x in {x for q in beside[at] for x in q[:2]} if x not in shared]
+        self.ring = ring = np.array(ring[:-1])
+        x = v[ring, 0]
+        n = len(ring)
+        # It runs from the upper lip's middle by the left corner to the lower
+        # lip and by the right one back.
+        left, right = int(np.argmax(x)), int(np.argmin(x))
+        rims = [np.arange(left, right + 1), np.concatenate([np.arange(right, n), np.arange(left + 1)])]
+        # How each goes halfway to the place across from it.
+        go = np.zeros((n, n))
+        for one, two in (rims, rims[::-1]):
+            two = two[np.argsort(x[two])]
+            for i in one[1:-1]:
+                j = int(np.clip(np.searchsorted(x[two], x[i]), 1, len(two) - 1))
+                f = np.clip((x[i] - x[two[j - 1]]) / max(x[two[j]] - x[two[j - 1]], 1e-9), 0, 1)
+                go[i, i] -= 0.5
+                go[i, two[j - 1]] += 0.5 * (1 - f)
+                go[i, two[j]] += 0.5 * f
+        # How far along the skin everything else is from each of them.
+        d = {}
+        for i, a in enumerate(ring.tolist()):
+            todo, seen = [(0.0, a)], set()
+            while todo:
+                far, b = heapq.heappop(todo)
+                if b in seen or far > self.REACH:
+                    continue
+                seen.add(b)
+                d.setdefault(b, {})[i] = far
+                for q in beside[b]:
+                    for c in q[:2]:
+                        heapq.heappush(todo, (far + float(np.linalg.norm(v[c] - v[b])), c))
+        self.ids = np.array(sorted(d))
+        w = np.zeros((len(self.ids), n))
+        for row, b in zip(w, self.ids.tolist()):
+            for i, far in d[b].items():
+                row[i] = np.exp(-((far / 0.03) ** 2)) + 1e-9
+            row *= smoothstep(self.REACH, 0.0, min(d[b].values())) / row.sum()
+        w[np.searchsorted(self.ids, ring)] = np.eye(n)
+        self.move = w @ go
+
+    def __call__(self, v):
+        v = v.copy()
+        v[self.ids] += self.move @ v[self.ring]
+        return v
+
+
 class Shape:
     """One body to cut on: the suit made smooth and drawn in to the limbs, and
     where its limbs are."""
 
     def __init__(self, kit, v):
+        if kit.lips is not None:
+            v = kit.lips(v)
         self.kit, self.v = kit, v
         self.heads = kit.rig.heads(v)
         self.cc = kit.cc(v)
@@ -123,7 +193,7 @@ class Kit:
     """The suit, one step finer, with what every cut asks of it."""
 
     def __init__(self, src, rig):
-        self.src, self.rig, self.ref = src, rig, None
+        self.src, self.rig, self.ref, self.lips = src, rig, None, None
         ids, quads = mo.compact(src.quads["helper-tights"])
         mix, self.cc_quads = mo.catmull_clark(quads, len(ids))
         self.cc = mo.Mix.of(ids).then(mix)
@@ -150,6 +220,7 @@ class Kit:
         # The ears, by what moves them.
         self.ear = sum(np.linalg.norm(src.target(f"ears/{s}-ear-{n}"), axis=1) for s in "lr" for n in ("scale-incr", "wing-incr"))
         self.ear = self.ear > 0.45 * self.ear.max()
+        self.lips = Lips(src.quads["body"], v)
         self.ref = Shape(self, v)
         self.ref.k = 1.0
 

@@ -3,7 +3,7 @@
 
 use crate::MeshData;
 use glam::Vec3;
-use nd_people::{bone, corner, point, shares, Level, Part, BONES, PARENT, POINTS};
+use nd_people::{bone, corner, point, shares, Level, Part, BONES, INSIDE, PARENT, POINTS};
 use std::sync::OnceLock;
 
 /// Who is drawn, as the source's shapes are mixed. The game itself knows
@@ -276,12 +276,14 @@ pub fn add_part(m: &mut MeshData, part: &Part, level: Level, mix: &[f32; corner:
         return;
     }
     let p: Vec<Vec3> = part.shape(mix, face, l.positions).into_iter().map(Vec3::from).collect();
-    let mut n = vec![Vec3::ZERO; l.positions];
+    // The normals of the outside and of the lining: where they meet, on the
+    // edge of a hem, each has its own (lit as one, a collar's edge was black).
+    let mut n = vec![[Vec3::ZERO; 2]; l.positions];
     for f in l.indices.chunks_exact(3) {
         let [a, b, c] = [0, 1, 2].map(|i| part.at[f[i] as usize] as usize);
         let k = (p[b] - p[a]).cross(p[c] - p[a]);
         for i in [a, b, c] {
-            n[i] += k;
+            n[i][usize::from(part.band[f[0] as usize] == INSIDE)] += k;
         }
     }
     let kept = |f: &&[u16]| without.is_none_or(|b| f.iter().any(|&i| part.band[i as usize] != b));
@@ -292,7 +294,9 @@ pub fn add_part(m: &mut MeshData, part: &Part, level: Level, mix: &[f32; corner:
     for v in (0..l.vertices).filter(|v| to[*v] == 0).collect::<Vec<_>>() {
         to[v] = m.positions.len() as u32;
         let i = part.at[v] as usize;
-        let lit = (n[i].normalize_or(Vec3::Y) + Vec3::from(l.lift[i])).normalize_or(Vec3::Y);
+        let inside = part.band[v] == INSIDE;
+        let lift = if inside && n[i][0] != Vec3::ZERO { Vec3::ZERO } else { Vec3::from(l.lift[i]) };
+        let lit = (n[i][usize::from(inside)].normalize_or(Vec3::Y) + lift).normalize_or(Vec3::Y);
         let spot = Spot { level, band: part.band[v], tone: l.tone[i] as f32 / 255.0, uv: part.uv[v], sky: l.sky[i] as f32 / 255.0, crease: crease(&part.bones[i], &part.weights[i]) };
         let c = paint(&spot);
         m.positions.push(rig.place(p[i].into()).into());

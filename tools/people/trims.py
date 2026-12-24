@@ -5,7 +5,7 @@ path on the cloth, so it follows every body as the cloth under it does."""
 import numpy as np
 
 import meshops as mo
-from cuts import smoothstep, unit
+from cuts import INSIDE, smoothstep, unit
 
 
 class Trim:
@@ -64,11 +64,12 @@ def down_front(cut, base, x, top, bottom, m):
     return mo.Mix(np.array(idx), np.array(w))
 
 
-def strip(cut, base, path, section, side, band, closed=False, chart=5.5, over=None, rim=None):
+def strip(cut, base, path, section, side, band, inner, closed=False, chart=5.5, over=None, rim=None):
     """A closed tube along `path` (shares of the cut's vertices). `section`: (M,
     K, 3) for its M points: how far each of the K corners of the section there
     is along `side(s, p, n)` (away from the edge the path is), out of the
-    cloth, and up the neck. `band`: a number, or one for each side of it.
+    cloth, and up the neck. `inner`: its sides (from that corner to the next)
+    that face the wearer or lie on the cloth: lining.
     `over`: (edge, under, middle, least): its corners at the outer edge, on
     the underside there and halfway to it stay `least` over the cloth.
     `rim`: the corner that is its outer edge, 10 cm down in cloth coordinates
@@ -79,11 +80,11 @@ def strip(cut, base, path, section, side, band, closed=False, chart=5.5, over=No
     i, k = i.ravel(), k.ravel()
     at = lambda i, k: (i % M) * K + k % K
     tris = np.concatenate([np.stack([at(i, k), at(i, k + 1), at(i + 1, k + 1)], 1), np.stack([at(i, k), at(i + 1, k + 1), at(i + 1, k)], 1)])
-    bands = np.tile(np.broadcast_to(np.asarray(band), (K,))[k], 2)
+    bands = np.tile(np.where(np.isin(k, inner), INSIDE, band), 2)
     if not closed:
         for e, o in ((0, 1), (M - 1, -1)):
             cap = np.array([[at(e, 0), at(e, j + 1), at(e, j)][::o] for j in range(1, K - 1)])
-            tris, bands = np.concatenate([tris, cap]), np.concatenate([bands, np.full(len(cap), bands.max())])
+            tris, bands = np.concatenate([tris, cap]), np.concatenate([bands, np.full(len(cap), band)])
 
     def place(s, q, nq):
         p, n = path(q[: cut.n1]), unit(path(nq))
@@ -172,7 +173,7 @@ def shirt_collar(cut, base, stand=0.30, fall=0.24, tip=0.62, gap=0.10, hug=(0.07
         np.stack([f, 0.052 + over * front, 0.0 * st], 1), np.stack([f - 0.03, 0.028 + over * front, -0.02 * o], 1),
         np.stack([lean * 0.5 + 0.045, 0.034 * o, st * 0.5], 1),
     ], 1)
-    return strip(cut, base, path, sec, _spread(a, gap, spread), band, over=(5, 6, 4, 0.05), rim=5)
+    return strip(cut, base, path, sec, _spread(a, gap, spread), band, (0, 6, 7), over=(5, 6, 4, 0.05), rim=5)
 
 
 def stand_collar(cut, base, high=0.42, thick=0.045, gap=0.05, band=5, m=28, lean=0.05):
@@ -188,7 +189,7 @@ def stand_collar(cut, base, high=0.42, thick=0.045, gap=0.05, band=5, m=28, lean
         np.stack([lean * o + thick, 0.03 * o, h + 0.02], 1), np.stack([lean * 1.2 * o + thick * 1.6, 0.03 * o, h * 0.5], 1),
         np.stack([thick * 2.2 * o, 0.035 * o, 0.0 * o], 1), np.stack([thick * 1.2 * o, 0.005 * o, 0.0 * o], 1),
     ], 1)
-    return strip(cut, base, path, sec, _neck_side, band, rim=2)
+    return strip(cut, base, path, sec, _neck_side, band, (0, 4, 5), rim=2)
 
 
 def lapels(cut, base, bottom, notch, wide=0.82, band=5, m=14):
@@ -216,7 +217,7 @@ def lapels(cut, base, bottom, notch, wide=0.82, band=5, m=14):
             a = np.cross(n, unit(q[-1] - q[0]))
             return unit(a * np.sign(a[:, :1] * s + 1e-9))
 
-        out.append(strip(cut, base, path, sec, side, band, chart=6.5 if s > 0 else 7.5, rim=3))
+        out.append(strip(cut, base, path, sec, side, band, (4, 5), chart=6.5 if s > 0 else 7.5, rim=3))
     return out
 
 
@@ -238,7 +239,7 @@ def coat_collar(cut, base, notch, stand=0.34, fall=0.62, front=0.70, band=5, m=2
         np.stack([f, 0.085 * o, 0.0 * o], 1), np.stack([f - 0.03, 0.04 * o, -0.01 * o], 1),
         np.stack([0.10 * o, 0.04 * o, st * 0.4], 1),
     ], 1)
-    return strip(cut, base, path, sec, _neck_side, band, over=(4, 5, 3, 0.07), rim=4)
+    return strip(cut, base, path, sec, _neck_side, band, (0, 5, 6), over=(4, 5, 3, 0.07), rim=4)
 
 
 def hood_down(cut, base, band=6, m=30, big=1.0):
@@ -255,7 +256,7 @@ def hood_down(cut, base, band=6, m=30, big=1.0):
         np.stack([0.95 * h + 0.10, 0.30 * h + 0.03, -0.02 * o], 1), np.stack([1.28 * h + 0.12, 0.14 * h + 0.02, -0.04 * o], 1),
         np.stack([1.15 * h + 0.08, 0.02 * o, 0.0 * o], 1), np.stack([0.30 * h + 0.05, 0.02 * o, 0.0 * o], 1),
     ], 1)
-    return strip(cut, base, path, sec, _neck_side, band, closed=True)
+    return strip(cut, base, path, sec, _neck_side, band, (0, 6, 7), closed=True)
 
 
 def tie(cut, base, bottom, band=7, m=14):
@@ -272,4 +273,4 @@ def tie(cut, base, bottom, band=7, m=14):
         np.stack([w * 0.9, high * 0.75 + 0.01, 0 * o], 1), np.stack([w, 0.012 * o, 0 * o], 1), np.stack([0 * o, 0.005 * o, 0 * o], 1),
     ], 1)
     side = lambda s, p, n: unit(np.cross(np.gradient(p, axis=0), n) * -1.0)
-    return strip(cut, base, path, sec, side, band, chart=8.5)
+    return strip(cut, base, path, sec, side, band, (4, 5), chart=8.5)

@@ -90,11 +90,12 @@ def seen_from(verts, tris, dirs, res):
     return seen / np.maximum(faced, 1)
 
 
-def open_sky(verts, normals, tris, dirs, res, bias=0.05):
+def open_sky(verts, normals, tris, solid, dirs, res, bias=0.05):
     """How much of what each vertex faces is open (0 to 1), by a depth picture
-    from each of `dirs`. Asked of every face around it, a little way in; where
-    they differ (the edge of a collar) the open ones count for more: the shade
-    under an edge stays under it."""
+    from each of `dirs` of the `solid` faces (loose hair shades nothing).
+    Asked of every face around it, a little way in; where they differ (the
+    edge of a collar) the open ones count for more: the shade under an edge
+    stays under it."""
     corner = verts[tris]
     face = np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0])
     size = np.linalg.norm(face, axis=1, keepdims=True)
@@ -109,7 +110,7 @@ def open_sky(verts, normals, tris, dirs, res, bias=0.05):
         p, a = verts @ b.T, at @ b.T
         lo = p[:, :2].min(0)
         wh = np.ceil((p[:, :2].max(0) - lo) * res).astype(int) + 3
-        _, _, _, z = nearest(((p[:, :2] - lo) * res + 1)[tris], p[:, 2][tris], int(wh[0]), int(wh[1]))
+        _, _, _, z = nearest(((p[:, :2] - lo) * res + 1)[tris[solid]], p[:, 2][tris[solid]], int(wh[0]), int(wh[1]))
         i = np.floor((a[:, :2] - lo) * res + 1).astype(int)
         w = np.maximum(way @ d, 0)
         got += w * (a[:, 2] + bias >= z[i[:, 1], i[:, 0]])

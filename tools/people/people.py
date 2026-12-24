@@ -107,7 +107,7 @@ def make(kit, only=None):
         "hands": (lambda: skin("hands", near(arms & (t > 1.6)), np.where(arms, (t - 1.72) * 3, -1)), (900, 230, 12)),
         "arms": (lambda: skin("arms", near(arms & (t > 0.3)), np.where(arms, (t - 0.36) * 2.5, -1)), (1100, 330, 18)),
         "shins": (lambda: skin("shins", near(legs & (t > 0.5) & (t < 2.2)), np.where(legs, np.minimum((t - 0.62) * 3.7, v[:, 1] - ankle - 0.02), -1)), (320, 120, 16)),
-        "tee": (lambda: wd.top(kit, "tee", 0.52, -0.25), (1500, 400, 36)),
+        "tee": (lambda: wd.top(kit, "tee", 0.52, -0.25), (1500, 400, 34)),
         "swimtop": (lambda: wd.top(kit, "swimtop", 0.42, 0.10, wide=0.72, front=0.80, room=0.45, sleeve_room=0.05, folded=0.4, seed=2), (1300, 360, 36)),
         "sweater": (lambda: wd.top(kit, "sweater", 1.93, 0.0, room=1.25, cuffs=True, seed=3), (1700, 460, 40)),
         "shirt": (lambda: wd.shirt(kit), (1800, 500, 40)),
@@ -122,10 +122,10 @@ def make(kit, only=None):
         "pants": (lambda: wd.pants(kit, "pants", close=0.10, end=0.57, bell=0.13, longer=0.78, stack=0.45), (1150, 320, 30)),
         "jeans": (lambda: wd.pants(kit, "jeans", room=0.80, close=0.145, end=0.60, bell=0.06, longer=0.72, stack=0.8, seed=17), (1250, 330, 30)),
         "shorts": (lambda: wd.pants(kit, "shorts", leg=0.86, longer=0, room=1.5), (860, 220, 24)),
-        "skirt": (lambda: wd.skirt(kit), (900, 250, 24)),
-        "sneakers": (lambda: pt.Shoes(kit), (700, 200, 16)),
-        "shoes": (lambda: pt.Shoes(kit, "shoes", collar=0.80, laces=3, sole=0.55, slim=0.92, toe=0.16), (620, 180, 16)),
-        "boots": (lambda: pt.Shoes(kit, "boots", collar=1.25, laces=5, sole=1.25), (740, 210, 18)),
+        "skirt": (lambda: wd.skirt(kit), (900, 250, 22)),
+        "sneakers": (lambda: pt.Shoes(kit), (700, 200, 22)),
+        "shoes": (lambda: pt.Shoes(kit, "shoes", collar=0.80, laces=3, sole=0.55, slim=0.92, toe=0.16), (620, 180, 22)),
+        "boots": (lambda: pt.Shoes(kit, "boots", collar=1.25, laces=5, sole=1.25), (740, 210, 22)),
         "cap": (lambda: pt.Cap(kit, scalp()), (560, 150, 14)),
         "beanie": (lambda: pt.Beanie(kit, scalp()), (460, 130, 12)),
         "glasses": (lambda: pt.Glasses(kit, "glasses", lens=False), (500, 90, 0)),
@@ -363,11 +363,12 @@ def write_part(path, lv, vp, uv, band, rows, of, ends, tolerance):
         n = count(l)[0]
         for x, more in ((of["sky"], 3), (of["tone"], 0)):
             b += np.round(np.clip(spread(x, base, lv[0], vp, band, n, more), 0, 1) * 255).astype("u1").tobytes()
-        # What the thinned faces' own normals lack. (Where thinning laid the
-        # two sides of an edge together, it goes by its faces: a collar's edge
-        # that looked in at the neck was black.)
+        # What the thinned faces' own normals lack. (Not where they are far
+        # apart, on the edge of a hem: a collar that is lit as its lining is
+        # black.)
         if n:
-            low, own = mo.vertex_normals(base[:n], vp[l]), ct.unit(of["normals"][:n])
+            out, lining, there = fl.own_sides(base[:n], vp, l, band)
+            low, own = np.where(there[:, None], out, lining), ct.unit(of["normals"][:n])
             lift = np.where((((own * low).sum(1) > 0.70) | of["built"])[:, None], own - low, 0)
             b += np.round(np.clip(lift, -1.98, 1.98) * 64).astype("i1").tobytes()
     # The sliders of a face, for what sits on the head: two ends each, the
@@ -449,15 +450,16 @@ def build(only):
     for o in OUTFITS:
         if not (set(o) & set(wanted)) - set(sky):
             continue
-        ps, ns, ts, at, where = [], [], [], 0, {}
+        ps, ns, ts, solid, at, where = [], [], [], [], 0, {}
         for n in o:
             p, nr = made[n].shape(kit.ref)
             where[n] = slice(at, at + len(p))
             ps.append(p)
             ns.append(nr)
             ts.append(made[n].tris + at)
+            solid.append((made[n].band != hr.LOCK) | (n not in hr.STYLES))
             at += len(p)
-        a = raster.open_sky(np.concatenate(ps), np.concatenate(ns), np.concatenate(ts), dirs, 40)
+        a = raster.open_sky(np.concatenate(ps), np.concatenate(ns), np.concatenate(ts), np.concatenate(solid), dirs, 40)
         for n in o:
             if n not in sky:
                 sky[n] = mo.Smooth(made[n].tris, len(made[n].w)).run(a[where[n]], 2, 0.5)
@@ -552,7 +554,7 @@ COLORS = {
 
 
 # A face at rest.
-REST = {"lids": 0.1, "calm": 0.2, "smile": 0.2}
+REST = {"lids": 0.22, "calm": 0.2, "smile": 0.2}
 
 
 def paint(part, n, tone):

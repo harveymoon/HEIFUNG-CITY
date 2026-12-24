@@ -296,7 +296,8 @@ fn thin_out(in: prepass_io::VertexOutput) {
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
     let layer = hair_layer(u32(in.uv_b.x + 0.5));
-    if (layer > 0u && in.color.a < 0.85 && no_hair(strands(layer, in.uv, dx, dy).y, in.color.a)) { discard; }
+    let there = hair_there(in.uv.x, in.color.a);
+    if (layer > 0u && there < 0.85 && no_hair(strands(layer, in.uv, dx, dy).y, there)) { discard; }
 #endif
 }
 
@@ -312,7 +313,8 @@ fn fragment(in: prepass_io::VertexOutput, @builtin(front_facing) is_front: bool)
     out.frag_depth = in.unclipped_depth;
 #endif
 #ifdef NORMAL_PREPASS
-    out.normal = vec4(pbr_functions::prepare_world_normal(in.world_normal, true, is_front) * 0.5 + vec3(0.5), 1.0);
+    let hair = hair_layer(u32(in.uv_b.x + 0.5)) > 0u;
+    out.normal = vec4(select(-in.world_normal, in.world_normal, is_front || hair) * 0.5 + vec3(0.5), 1.0);
 #endif
 #ifdef MOTION_VECTOR_PREPASS
     out.motion_vector = pbr_prepass_functions::calculate_motion_vector(in.world_position, in.previous_world_position);
@@ -464,8 +466,9 @@ mod tests {
             "{}{}
 @fragment fn main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
     let s = person_surface(Spot(u32(p.x), p, p.xy, p.xy, p.yx, p, p.z, p.w));
-    if (no_hair(p.x, p.y)) {{ discard; }}
-    return vec4(leaned(s.base, dpdx(p.xyz), dpdy(p.xyz), p.xy, p.yx, s.lean) * s.rough + vec3(s.metal + s.refl + s.glow), 1.0);
+    if (no_hair(p.x, hair_there(p.x, p.y))) {{ discard; }}
+    let n = combed(leaned(s.base, dpdx(p.xyz), dpdy(p.xyz), p.xy, p.yx, s.lean), along_v(s.base, p.xyz, p.yzx, p.xy, p.yx), p.xyz);
+    return vec4(n * s.rough + vec3(s.metal + s.refl + s.glow), 1.0);
 }}",
             section(SURFACE, "hair"),
             section(SURFACE, "surfaces")
