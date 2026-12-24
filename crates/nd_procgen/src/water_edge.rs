@@ -40,6 +40,9 @@ const QUAY_FOR: f32 = 15.0;
 /// A gap in a quay shorter than this (m) is walled too, and so short a stretch
 /// of wall between banks is left out.
 const QUAY_RUN: f32 = 20.0;
+/// On a stream narrower than [`STRIP`] a strip ends this far (m) before the far
+/// shore.
+const SHORT_OF_IT: f32 = 0.1;
 /// The copings of a quay step up and down by this (m).
 const COPING_STEP: f32 = 0.5;
 /// Less sand than this along the shore between two cut runs, meters, is none:
@@ -180,8 +183,6 @@ pub fn shore_lines(land: &Landscape) -> Vec<Vec<ShorePiece>> {
 /// its own quay wall, and the water showed in a strip meters wide along both
 /// sides of every stream of a real place.
 fn narrow(land: &Landscape, lines: &mut [Vec<ShorePiece>]) {
-    /// It ends this far before the far shore.
-    const SHORT_OF_IT: f32 = 0.1;
     let all: Vec<[Vec2; 2]> = lines.iter().flatten().map(|pc| [pc.a, pc.b]).collect();
     let grid = nd_sim::geom::Grid::new(16.0, all.iter().map(|[a, b]| (a.min(*b), a.max(*b))));
     // How far the water goes on from `p` along `n`, up to `far`.
@@ -454,10 +455,13 @@ impl<'a> CutShore<'a> {
     /// water. It was always deep, and the step up to the floor beyond (3 to 4
     /// m) showed through the clear water as a dark border along every quay.
     /// [r45-shore] On a narrow stream it comes up to the far bank too, unless
-    /// that is cut as well and has a bed of its own.
+    /// that is cut as well and has a bed of its own. (Looked for in the water
+    /// left between the strip and the far shore: on the land behind there is no
+    /// strip, and every bed came up over the water.)
     fn strip_end(&self, pc: &ShorePiece, s: f32) -> f32 {
-        let ground = self.ground(Self::point(pc, s, pc.width));
-        let across = || pc.share(s) < 0.999 && !self.strips.contains(Self::point(pc, s, pc.width) + pc.na.lerp(pc.nb, s).normalize_or_zero() * 0.2);
+        let end = Self::point(pc, s, pc.width);
+        let ground = self.ground(end);
+        let across = || pc.share(s) < 0.999 && !self.strips.contains(end + pc.na.lerp(pc.nb, s).normalize_or_zero() * (SHORT_OF_IT * 0.5));
         if ground < WATER_LEVEL - 0.3 || across() { ground } else { bed_at(STRIP) }
     }
 
@@ -539,18 +543,19 @@ impl<'a> DrawnGround<'a> {
         self.cut.edges.len()
     }
 
-    /// The drawn ground's height at `p`.
+    /// The drawn ground's height at `p`. (Where the strips of two banks lie over
+    /// each other, that of the higher one.)
     pub fn height(&self, p: Vec2) -> f32 {
         let key = ((p.x / 16.0).floor() as i32, (p.y / 16.0).floor() as i32);
-        for &k in self.bins.get(&key).into_iter().flatten() {
+        let strips = self.bins.get(&key).into_iter().flatten().filter_map(|&k| {
             let e = &self.cut.edges[k as usize];
-            let [t0, t1] = e.pc.triangles();
-            if nd_sim::geom::point_in_polygon(p, &t0) || nd_sim::geom::point_in_polygon(p, &t1) {
-                let (s, on) = nd_sim::geom::project_on_segment(p, e.pc.a, e.pc.b);
-                return self.cut.height(e, s, (p.distance(on) / e.pc.share(s).max(1e-3)).min(e.pc.width));
+            if !e.pc.triangles().iter().any(|t| nd_sim::geom::point_in_polygon(p, t)) {
+                return None;
             }
-        }
-        self.cut.ground(p)
+            let (s, on) = nd_sim::geom::project_on_segment(p, e.pc.a, e.pc.b);
+            Some(self.cut.height(e, s, (p.distance(on) / e.pc.share(s).max(1e-3)).min(e.pc.width)))
+        });
+        strips.max_by(f32::total_cmp).unwrap_or_else(|| self.cut.ground(p))
     }
 }
 
@@ -790,7 +795,8 @@ mod tests {
         let drawn = DrawnGround::new(&w, &probe);
         // (All of it but the foot of its banks.)
         let water: Vec<Vec2> = line.windows(2).flat_map(|p| [-0.8f32, -0.4, 0.0, 0.4, 0.8].map(|s| p[0].0.lerp(p[1].0, 0.5) + (p[1].0 - p[0].0).normalize().perp() * p[0].1.min(p[1].1) * s)).filter(|p| land.is_water(*p) && nd_sim::geom::distance_to_outline(*p, &outline) > 1.05).collect();
-        let covered: Vec<&Vec2> = water.iter().filter(|p| drawn.height(**p) > WATER_LEVEL).collect();
+        let covered: Vec<&Vec2> = water.iter().filter(|p| drawn.height(**p) > WATER_LEVEL - 0.5).collect();
+        println!("{} of {} places in the stream are less than half a meter deep", covered.len(), water.len());
         assert!(water.len() > 250 && covered.len() * 100 <= water.len(), "{} of {} places in the stream are drawn as ground: {covered:?}", covered.len(), water.len());
     }
 
