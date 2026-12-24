@@ -240,7 +240,7 @@ cable cars and a monorail; a weekly city paper. See [`todo.md`](todo.md).
 ## Contributing
 
 Issues and pull requests are welcome. Please keep the simulation deterministic (no new unseeded
-randomness, no hash-map iteration order in the sim), keep old saves loading, and run the test suite
+randomness, no hash-map iteration order in the sim) and run the test suite
 before sending a change. Everything visual is generated in code: please don't add third-party
 images, models or textures.
 
