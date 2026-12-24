@@ -32,6 +32,8 @@ pub(super) struct StuntState {
     loads: HashMap<CarId, (Entity, nd_sim::VehicleModel, SVec2)>,
     /// Burned rings, oldest first (kept after the takeover: rubber stays).
     skids: Vec<(SVec2, Entity)>,
+    /// How light the smoke was last shaded, in 64ths.
+    shade: Option<i32>,
 }
 
 const MAX_SKIDS: usize = 24;
@@ -60,8 +62,8 @@ impl Smoke {
     /// Puffs in flight, and the seconds one takes from the foot to gone.
     fn puffs(self) -> (usize, f32) {
         match self {
-            Smoke::Hood => (7, 4.5),
-            Smoke::Tires => (16, 3.2),
+            Smoke::Hood => (11, 4.5),
+            Smoke::Tires => (18, 3.2),
         }
     }
 
@@ -71,13 +73,32 @@ impl Smoke {
         let (n, life) = self.puffs();
         let age = (t / life + k as f32 / n as f32).fract();
         let (rise, spread, from, to) = match self {
-            Smoke::Hood => (3.0, 0.45, 0.30, 1.8),
+            Smoke::Hood => (3.0, 0.40, 0.55, 2.3),
             Smoke::Tires => (1.5, 2.4, 0.9, 3.2),
         };
         let (s, c) = (k as f32 * 2.4).sin_cos();
         let up = 1.0 - (1.0 - age).powi(2);
         let sway = (t * 0.7 + k as f32 * 2.1).sin() * 0.25 * age;
         (Vec3::new(c * spread * up + sway, rise * up, s * spread * up), (from + (to - from) * age.powf(0.7)) * (1.0 - age).powf(0.4))
+    }
+
+    /// How far puff `k` is turned in the picture at `t`: each its own way,
+    /// rolling slowly (side by side the same way up, the lumps of the one
+    /// texture show as a pattern).
+    fn turn(k: usize, t: f32) -> f32 {
+        k as f32 * 2.4 + t * if k % 2 == 0 { 0.25 } else { -0.2 }
+    }
+
+    /// Its color where the light for smoke is `light` (`haze::smoke_light`).
+    fn color(self, light: f32) -> Color {
+        let ([r, g, b], a) = match self {
+            Smoke::Hood => ([0.10, 0.10, 0.11], 0.42),
+            Smoke::Tires => ([0.62, 0.62, 0.65], 0.42),
+        };
+        // (Close to the ground, so out of the sky's glow: darker by night
+        // than a stack's plume.)
+        let l = light * light;
+        Color::linear_rgba(r * l, g * l, b * l, a * super::haze::smoke_alpha(light))
     }
 
     /// Spawn it for car `id`.
@@ -104,16 +125,16 @@ pub(super) fn puff_smoke(clock: Res<super::climate::SceneClock>, cams: Query<&Gl
             continue;
         }
         vis.set_if_neq(Visibility::Inherited);
-        *tf = Transform { translation: at, rotation: cam.rotation(), scale: Vec3::splat(size) };
+        *tf = Transform { translation: at, rotation: cam.rotation() * Quat::from_rotation_z(Smoke::turn(p.k, clock.t)), scale: Vec3::splat(size) };
     }
 }
 
 fn make_assets(meshes: &mut Assets<Mesh>, images: &mut Assets<Image>, materials: &mut Assets<StandardMaterial>) -> StuntAssets {
     let tex = images.add(super::haze::puff_image());
-    let mut soft = |r: f32, g: f32, b: f32, a: f32| {
-        materials.add(StandardMaterial { base_color: Color::linear_rgba(r, g, b, a), base_color_texture: Some(tex.clone()), unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() })
+    let mut soft = |of: Smoke| {
+        materials.add(StandardMaterial { base_color: of.color(1.0), base_color_texture: Some(tex.clone()), unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() })
     };
-    let (hood, tires) = (soft(0.10, 0.10, 0.11, 0.50), soft(0.62, 0.62, 0.65, 0.45));
+    let (hood, tires) = (soft(Smoke::Hood), soft(Smoke::Tires));
     // A burned ring: dark rubber in overlapping arcs.
     let skid = {
         let mut m = MeshData::default();
@@ -153,6 +174,7 @@ pub(super) fn sync_stunts(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     sim: Res<Sim>,
+    lighting: Res<Lighting>,
     mats: Res<Materials>,
     state: Res<RenderState>,
     mut assets: Local<Option<StuntAssets>>,
@@ -175,6 +197,17 @@ pub(super) fn sync_stunts(
     let a = assets.get_or_insert_with(|| make_assets(&mut meshes, &mut images, &mut materials));
     let f = sim.frac();
     vr.ensure_materials(&mut materials);
+    // Smoke is unlit, so it is shaded here.
+    let light = super::haze::smoke_light(super::daylight::sun_elev(w, &lighting));
+    let shade = (light * 64.0).round() as i32;
+    if st.shade != Some(shade) {
+        st.shade = Some(shade);
+        for (of, h) in [(Smoke::Hood, &a.hood), (Smoke::Tires, &a.tires)] {
+            if let Some(mut m) = materials.get_mut(h) {
+                m.base_color = of.color(light);
+            }
+        }
+    }
 
     // Smoke off the back tires of the donut cars, and from the hood of a
     // written-off one: which car, its kind, how far ahead of the car's

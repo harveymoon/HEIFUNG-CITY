@@ -537,6 +537,8 @@ struct B<'a> {
     seats: Vec<Seat>,
     /// [r45-cars] [`VehicleMesh::switched`].
     switched: Vec<MeshData>,
+    /// [r45-cars] Where a near model's walls rust.
+    worn: Vec<kit::Worn>,
     /// [r45-cars] The roof over the driver, for signs and beacons: the `x`
     /// of its middle, its height there, half its flat width.
     roof: Option<(f32, f32, f32)>,
@@ -701,17 +703,18 @@ impl B<'_> {
             return;
         }
         let n = if self.m.wear >= 2 { 4 } else { 1 };
+        if self.near.is_some() {
+            // (Laid on the metal once the body stands.)
+            let seed = self.rng.random();
+            self.worn.push(kit::Worn { x: (x0, x1), y: (y0, y1), n, col, seed });
+            return;
+        }
         for _ in 0..n {
             let x = self.rng.random_range(x0..x1);
             let y = self.rng.random_range(y0..y1);
             let side = if self.rng.random_bool(0.5) { 1.0 } else { -1.0 };
             let w = self.rng.random_range(0.2..0.6);
             let h = self.rng.random_range(0.1..0.3);
-            if let Some(d) = self.near {
-                let at = |q: Vec2| (Vec3::new(q.x, q.y, hw + 0.001), Vec3::Z);
-                kit::rust_patch(&mut self.body, Vec2::new(x, y), Vec2::new(w, h) * 0.42, d.close(), col, side, |q| q, at);
-                continue;
-            }
             self.body.decal(Vec3::new(x, y, side * (hw + 0.014)), Vec3::X, Vec3::Y, w, h, Vec3::Z * side, c4(RUST));
         }
     }
@@ -748,7 +751,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         }
         h.0
     };
-    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, form: None, glass: MeshData::default(), seats: Vec::new(), switched: Vec::new(), roof: None, wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), trailer_glass: Vec::new(), pivot: None };
+    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, form: None, glass: MeshData::default(), seats: Vec::new(), switched: Vec::new(), worn: Vec::new(), roof: None, wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), trailer_glass: Vec::new(), pivot: None };
     // Body colour: livery first, else paint, dulled by wear.
     let livery = livery_colors(m.livery, m.paint, pal);
     let mut col = livery.map(|l| l.0).unwrap_or(paint);
@@ -799,6 +802,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
             livery_marks(&mut b, accent, sign);
         }
     }
+    kit::weather(&mut b);
     // [r17-cars] Every part tagged for the paint shader.
     let mut body = b.body;
     // [r23-fix] Dirt measured against the top with the drum on.
@@ -3419,6 +3423,45 @@ mod tests {
         let v = d.dot(q) / det;
         let h = e2.dot(q) / det;
         (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && h > 0.0).then_some(h)
+    }
+
+    /// [r45-cars] Rust eats into painted metal, and leaves a rim of the
+    /// paint: under all of a patch lies a panel in that very paint (a patch
+    /// half on a black sill was a painted disc there; on a door of another
+    /// color, or over the gap beside it, just as odd).
+    #[test]
+    fn rust_lies_on_paint_of_its_own_color() {
+        use super::near::kind;
+        let pal = Palette::default();
+        let mut off: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+        let mut patches = 0;
+        for body in BodyType::ALL {
+            for paint in 0..4u8 {
+                for class in [VehicleClass::Cheap, VehicleClass::Mid] {
+                    let m = VehicleModel { class, body, wear: 2, paint, ..Default::default() };
+                    let Some(v) = vehicle_mesh_near(&m, &pal, if paint % 2 == 0 { NearDetail::Close } else { NearDetail::Near }) else { continue };
+                    let b = &v.body;
+                    let is = |i: u32, k: u8| b.uvs[i as usize][0].round() as u8 == k;
+                    let at = |i: u32| Vec3::from(b.positions[i as usize]);
+                    let rust: Vec<u32> = (0..b.positions.len() as u32).filter(|&i| is(i, kind::RUST)).collect();
+                    let skin: Vec<&[u32]> = b.indices.chunks(3).filter(|t| !is(t[0], kind::RUST)).collect();
+                    for &i in &rust {
+                        patches += 1;
+                        let n = Vec3::from(b.normals[i as usize]);
+                        let o = at(i) + n * 0.02;
+                        let near: Option<(f32, u32)> = skin.iter().filter(|t| t.iter().any(|&i| at(i).x > o.x - 0.05) && t.iter().any(|&i| at(i).x < o.x + 0.05)).filter_map(|t| ray_hits(o, -n, &[at(t[0]), at(t[1]), at(t[2])]).map(|h| (h, t[0]))).min_by(|a, b| a.0.total_cmp(&b.0));
+                        let (own, e) = (b.colors[i as usize], off.entry(format!("{body:?} {class:?} {paint}")).or_default());
+                        e.1 += 1;
+                        // (Or something drawn over the rust: a gap's line.)
+                        let good = near.is_some_and(|(h, j)| h < 0.0205 || h < 0.035 && is(j, kind::PAINT) && (0..3).all(|k| (b.colors[j as usize][k] - own[k]).abs() < 1e-3));
+                        e.0 += !good as usize;
+                    }
+                }
+            }
+        }
+        assert!(patches > 2_000, "{patches}");
+        off.retain(|_, e| e.0 > 0);
+        assert!(off.is_empty(), "of each vehicle's rust, off its paint: {off:#?}");
     }
 
     /// [r45-cars] A cab's roof sign reads TAXI on both faces, lit or not, and

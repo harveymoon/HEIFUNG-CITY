@@ -70,6 +70,11 @@ pub(super) struct Form {
 }
 
 impl Form {
+    /// Top of the rocker panel at `x`: the doors end over it.
+    pub fn rocker(&self, x: f32) -> f32 {
+        self.sill.at(x) + if self.d.tall { 0.13 } else { 0.095 }
+    }
+
     pub fn of(m: &VehicleModel) -> Form {
         let d = CarDims::of(m);
         let CarDims { fx, rx, k, tall, sill, belt, hood, roof, cab_f, roof_f, cab_r, roof_r, rear_top: rt, r, .. } = d;

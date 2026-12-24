@@ -23,7 +23,6 @@ pub(super) fn dress(b: &mut B, k: &mut Kit, doors: Doors, col: [f32; 3]) {
     if m.tuned {
         tuned(b, k, doors, col);
     }
-    rust(b, k, col);
 }
 
 /// Lays a flat drawing of the side view (its points the car's own `x` and
@@ -267,10 +266,15 @@ fn tuned(b: &mut B, k: &mut Kit, doors: Doors, col: [f32; 3]) {
     }
 }
 
-/// Rust, where it starts on a car: at the lips of the arches, along the
-/// sills. Each patch says in its light how deep in it a place is; the paint
-/// shader eats it out unevenly from the middle.
-fn rust(b: &mut B, k: &Kit, col: [f32; 3]) {
+/// Rust, where it starts on a car: on the lips of the arches and along the
+/// doors' lower edges. Each patch says in its light how deep in it a place
+/// is; the paint shader eats it out unevenly from there, and leaves a rim
+/// of the body's paint. So a patch keeps to one panel of painted metal:
+/// between the gaps, off the plastic sills and bumpers (`cuts`: the line
+/// along the top of each bumper, from the arch to the lamp), and off doors
+/// that are not in the body's paint (`own`, left and right). One that finds
+/// no room there (a hatchback's lamp comes close to its arch) is left out.
+pub(super) fn rust(b: &mut B, k: &Kit, doors: Doors, cuts: [[Vec2; 2]; 2], own: [bool; 2], col: [f32; 3]) {
     let m = *b.m;
     let n = match (m.wear.min(2), m.class) {
         (0, _) => 0,
@@ -281,43 +285,214 @@ fn rust(b: &mut B, k: &Kit, col: [f32; 3]) {
         (_, VehicleClass::Mid) => 6,
         _ => 2,
     };
-    let f = k.f;
-    let (ra, cy) = (f.arch, f.d.r + 0.012);
     for _ in 0..n {
         let s = if b.rng.random_bool(0.5) { 1.0f32 } else { -1.0 };
         let size = b.rng.random_range(0.05..0.13f32);
-        let ax = if b.rng.random_bool(0.65) { f.d.ax_r } else { f.d.ax_f };
+        let rear = b.rng.random_bool(0.65);
         let on_arch = b.rng.random_bool(0.65);
         let u = b.rng.random_range(0.0..1.0f32);
-        let c = if on_arch {
-            let t = lerp(0.30, PI - 0.30, u);
-            Vec2::new(ax + (ra + 0.01) * t.cos(), cy + (ra + 0.01) * t.sin())
-        } else {
-            let x = lerp(f.d.ax_r + ra + 0.12, f.d.ax_f - ra - 0.12, u);
-            Vec2::new(x, f.sill.at(x) + 0.11)
-        };
-        // Kept on the metal: off the wheel's opening, over the sill, under
-        // the brow.
-        let keep = |q: Vec2| -> Vec2 {
-            let to = q - Vec2::new(ax, cy);
-            let q = if to.length() < ra + 0.002 { Vec2::new(ax, cy) + to.normalize_or(Vec2::Y) * (ra + 0.002) } else { q };
-            let a = k.g.along(q.x);
-            Vec2::new(q.x, q.y.clamp(f.sill.at(q.x) + 0.004, k.brow(a).y - 0.012))
-        };
-        rust_patch(&mut b.body, c, Vec2::new(1.25, 1.0) * size, k.close, col, s, keep, |q| k.wrap.at(Vec2::new(k.g.along(q.x), q.y)));
+        let on = |q: Vec2| k.wrap.at(Vec2::new(k.g.along(q.x), q.y));
+        // (The near model draws its gaps as lines, wider than they are.)
+        let off = if k.close { 0.006 } else { 0.014 };
+        if on_arch {
+            let lip = Lip { off, ..Lip::of(k.f, doors, cuts, rear) };
+            let c = Vec2::new(lip.at(u), 0.0);
+            let room = wall(&b.body, lip.metal(c), Vec2::splat(0.35), col, s);
+            rust_patch(&mut b.body, c, Vec2::new(1.6, 0.62) * size, k.close, col, s, |q| on_metal(&room, on(lip.metal(q))));
+        } else if own[(s > 0.0) as usize] {
+            let foot = Foot { off, ..Foot::of(k.f, doors, u) };
+            let c = Vec2::new(foot.x, k.f.rocker(foot.x) + 0.012);
+            let room = wall(&b.body, c, Vec2::splat(0.35), col, s);
+            rust_patch(&mut b.body, c, Vec2::new(1.4, 0.75) * size, k.close, col, s, |q| on_metal(&room, on(foot.metal(q))));
+        }
     }
 }
 
-/// A patch of rust around `c` in the side view, `half` big each way, on the
-/// right side (`s` 1) or the left (-1): its corners are kept on the metal
-/// by `keep` and laid on it by `at`. `col` is the paint it eats into.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn rust_patch(to: &mut MeshData, c: Vec2, half: Vec2, close: bool, col: [f32; 3], s: f32, keep: impl Fn(Vec2) -> Vec2, at: impl Fn(Vec2) -> (Vec3, Vec3)) {
+/// The metal around a wheel's arch, front or rear.
+struct Lip<'a> {
+    f: &'a Form,
+    doors: Doors,
+    rear: bool,
+    /// The axle, and where the arch runs on metal: its angles at the ends.
+    ax: f32,
+    ends: (f32, f32),
+    /// How low the metal goes at the bumper's end: the bumper's top.
+    cut: [Vec2; 2],
+    /// How near rust comes to a gap.
+    off: f32,
+}
+
+impl Lip<'_> {
+    fn of(f: &Form, doors: Doors, cuts: [[Vec2; 2]; 2], rear: bool) -> Lip<'_> {
+        let ax = if rear { f.d.ax_r } else { f.d.ax_f };
+        let cut = cuts[rear as usize];
+        let up = |y: f32| ((y - f.d.r - 0.012) / f.arch).clamp(-0.9, 0.9).asin() + 0.05;
+        let ends = if rear { (up(f.rocker(ax + f.arch)), PI - up(cut[0].y)) } else { (up(cut[0].y), PI - up(f.rocker(ax - f.arch))) };
+        Lip { f, doors, rear, ax, ends, cut, off: 0.0 }
+    }
+
+    /// Meters along the arch at `u` (0 to 1) of the way.
+    fn at(&self, u: f32) -> f32 {
+        lerp(self.ends.0, self.ends.1, lerp(0.08, 0.92, u)) * self.f.arch
+    }
+
+    /// Meters along the arch and out from its lip, as a place in the side
+    /// view that is on the metal.
+    fn metal(&self, q: Vec2) -> Vec2 {
+        let (f, ax) = (self.f, self.ax);
+        let (s, c) = (q.x / f.arch).clamp(self.ends.0, self.ends.1).sin_cos();
+        // (Under the fuel flap there is little of it.)
+        let room = if self.rear && (c * f.arch + 0.03).abs() < 0.11 { 0.028 } else { 0.066 };
+        let r = f.arch + q.y.clamp(self.off, room);
+        let p = Vec2::new(ax + c * r, f.d.r + 0.012 + s * r);
+        let [a, b] = self.cut;
+        let low = if (p.x > ax) == self.rear { f.rocker(p.x) } else { lerp(a.y, b.y, ((p.x - a.x) / (b.x - a.x)).clamp(0.0, 1.0)) };
+        let y = p.y.max(low + self.off);
+        // From the lamp's corner to the door.
+        let door = if self.rear { self.doors.back(f, y) - self.off } else { self.doors.front(f, y) + self.off };
+        let lamp = b.x + if self.rear { self.off } else { -self.off } * 2.0;
+        Vec2::new(p.x.clamp(door.min(lamp), door.max(lamp)), y)
+    }
+}
+
+/// The metal over the sill, on the door (or quarter panel) at `x`.
+struct Foot<'a> {
+    f: &'a Form,
+    doors: Doors,
+    x: f32,
+    off: f32,
+}
+
+impl Foot<'_> {
+    /// At `u` (0 to 1) of the way from the rear arch to the front one.
+    fn of(f: &Form, doors: Doors, u: f32) -> Foot<'_> {
+        Foot { f, doors, x: lerp(f.d.ax_r + f.arch + 0.12, f.d.ax_f - f.arch - 0.12, u), off: 0.0 }
+    }
+
+    fn metal(&self, q: Vec2) -> Vec2 {
+        let (f, d) = (self.f, self.doors);
+        let y = q.y.max(f.rocker(q.x) + self.off);
+        let mid = d.mid(f, y);
+        let (x0, x1) = if self.x > d.bp {
+            (mid, d.front(f, y))
+        } else if d.two {
+            // (The quarter panel, up to the arch.)
+            let dy = y - f.d.r - 0.012;
+            (f.d.ax_r + (f.arch * f.arch - dy * dy).max(0.0).sqrt(), mid)
+        } else {
+            (d.back(f, y), mid)
+        };
+        Vec2::new(q.x.clamp(x0 + self.off, x1 - self.off), y)
+    }
+}
+
+/// Walls of a lorry, van or bed that rust: `n` patches over `x` by `y` of
+/// the side view, wherever there is metal in color `col`.
+pub(super) struct Worn {
+    pub x: (f32, f32),
+    pub y: (f32, f32),
+    pub n: usize,
+    pub col: [f32; 3],
+    pub seed: u64,
+}
+
+/// Rust on the walls that asked for it ([`Worn`]), once the body stands:
+/// each patch where all of it lies on flat metal in its color, with nothing
+/// over it: not in front of a window, a wheel or the open air. Smaller and
+/// smaller ones are tried until one fits.
+pub(super) fn weather(b: &mut B) {
+    let Some(d) = b.near else { return };
+    for w in std::mem::take(&mut b.worn) {
+        let all = (Vec2::new(w.x.0 + w.x.1, w.y.0 + w.y.1) * 0.5, Vec2::new(w.x.1 - w.x.0, w.y.1 - w.y.0) * 0.5 + Vec2::splat(0.3));
+        let walls = [1.0f32, -1.0].map(|s| wall(&b.body, all.0, all.1, w.col, s));
+        for k in 0..w.n {
+            // (The near and the closest model try the same places.)
+            let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(w.seed ^ (k as u64) << 32);
+            let left = rng.random_bool(0.5);
+            for shrink in 0..14 {
+                let half = Vec2::new(rng.random_range(0.2..0.6f32), rng.random_range(0.1..0.3f32)) * 0.42 * 0.86f32.powi(shrink);
+                let c = Vec2::new(rng.random_range(w.x.0..w.x.1), rng.random_range(w.y.0..w.y.1));
+                let near: Vec<Face> = walls[left as usize].iter().filter(|f| f.meets(c, half)).copied().collect();
+                let z = metal(&near, c).map_or(0.0, |v| v.0.z);
+                let on = |q: Vec2| metal(&near, q).filter(|v| (v.0.z - z).abs() < 0.006);
+                if rust_patch(&mut b.body, c, half, d.close(), w.col, if left { -1.0 } else { 1.0 }, on) {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// A face that looks out to the side, as if on the right one.
+#[derive(Clone, Copy)]
+struct Face {
+    p: [Vec3; 3],
+    n: [Vec3; 3],
+    lo: Vec2,
+    hi: Vec2,
+    /// Whether it is metal in the color asked for.
+    metal: bool,
+}
+
+impl Face {
+    /// Whether it comes into the box `half` big around `c` of the side view.
+    fn meets(&self, c: Vec2, half: Vec2) -> bool {
+        self.hi.cmpgt(c - half).all() && self.lo.cmplt(c + half).all()
+    }
+}
+
+/// The faces a patch within `half` of `c` in the side view could meet on
+/// side `s`; metal is what is in color `col`.
+fn wall(m: &MeshData, c: Vec2, half: Vec2, col: [f32; 3], s: f32) -> Vec<Face> {
+    let out = Vec3::new(1.0, 1.0, s);
+    m.indices
+        .chunks_exact(3)
+        .filter_map(|t| {
+            let p = [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]) * out);
+            let n = [0, 1, 2].map(|k| Vec3::from(m.normals[t[k] as usize]) * out);
+            let (lo, hi) = (p[0].min(p[1]).min(p[2]).truncate(), p[0].max(p[1]).max(p[2]).truncate());
+            let own = m.colors[t[0] as usize];
+            let f = Face { p, n, lo, hi, metal: (0..3).all(|k| (own[k] - col[k]).abs() < 1e-4) };
+            (p[0].z > 0.0 && n[0].z > 0.2 && f.meets(c, half)).then_some(f)
+        })
+        .collect()
+}
+
+/// `v`, a place on a car's skin, if it is metal and nothing lies over it.
+/// (The near model's panels are flatter than the skin they are cut from.)
+fn on_metal(faces: &[Face], v: (Vec3, Vec3)) -> Option<(Vec3, Vec3)> {
+    metal(faces, v.0.truncate()).filter(|m| (-0.004..0.013).contains(&(v.0.z - m.0.z))).map(|_| v)
+}
+
+/// The outermost of `faces` at `q` of the side view, if it is metal: the
+/// place on it and the way it looks.
+fn metal(faces: &[Face], q: Vec2) -> Option<(Vec3, Vec3)> {
+    let mut best: Option<(f32, bool, Vec3)> = None;
+    for f in faces {
+        let [a, b, c] = f.p.map(|p| p.truncate() - q);
+        let k = [b.perp_dot(c), c.perp_dot(a), a.perp_dot(b)];
+        let sum = k[0] + k[1] + k[2];
+        if sum.abs() < 1e-10 || k.iter().any(|x| x * sum < 0.0) {
+            continue;
+        }
+        let k = k.map(|x| x / sum);
+        let z = f.p[0].z * k[0] + f.p[1].z * k[1] + f.p[2].z * k[2];
+        if best.is_none_or(|b| z > b.0) {
+            best = Some((z, f.metal, f.n[0] * k[0] + f.n[1] * k[1] + f.n[2] * k[2]));
+        }
+    }
+    best.filter(|b| b.1).map(|(z, _, n)| (q.extend(z), n.normalize()))
+}
+
+/// A patch of rust around `c`, `half` big each way, on the right side (`s`
+/// 1) or the left (-1); `at` lays a place of it on the metal. `col` is the
+/// paint it eats into. `false`, and nothing drawn, where there is no metal
+/// under some of it.
+pub(super) fn rust_patch(to: &mut MeshData, c: Vec2, half: Vec2, close: bool, col: [f32; 3], s: f32, at: impl Fn(Vec2) -> Option<(Vec3, Vec3)>) -> bool {
     let sides = if close { 14 } else { 7 };
-    let on = |q: Vec2| at(keep(q));
-    let ring = |r: f32| -> Vec<(Vec3, Vec3)> { (0..sides).map(|i| i as f32 / sides as f32 * TAU).map(|t| on(c + Vec2::new(t.cos(), t.sin()) * half * r)).collect() };
+    let ring = |r: f32| -> Option<Vec<(Vec3, Vec3)>> { (0..sides).map(|i| i as f32 / sides as f32 * TAU).map(|t| at(c + Vec2::new(t.cos(), t.sin()) * half * r)).collect() };
     let mut one = MeshData::default();
-    let (mid, inner, outer) = (on(c), ring(0.55), ring(1.0));
+    let (Some(mid), Some(outer), Some(inner)) = (at(c), ring(1.0), ring(0.55)) else { return false };
     let mut put = |vs: &[((Vec3, Vec3), f32)]| {
         let base = one.positions.len() as u32;
         for &((p, n), t) in vs {
@@ -337,4 +512,5 @@ pub(super) fn rust_patch(to: &mut MeshData, c: Vec2, half: Vec2, close: bool, co
     } else {
         mirrored(to, &one);
     }
+    true
 }

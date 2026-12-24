@@ -211,7 +211,7 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
     let cy = r + 0.012;
     let g = k.g;
     let sill = |x: f32| f.sill.at(x);
-    let rocker = |x: f32| f.sill.at(x) + if tall { 0.13 } else { 0.095 };
+    let rocker = |x: f32| f.rocker(x);
     let doors = Doors::of(&f, &m);
     let Doors { fd, bp, rd, two } = doors;
     // The arch over an axle from its front foot to its rear one, between
@@ -223,7 +223,7 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
         (0..=n).map(|i| lerp(a0, a1, i as f32 / n as f32)).map(|t| Vec2::new(ax + ra * t.cos(), cy + ra * t.sin())).collect()
     };
     let side_pt = |p: Vec2| pt(g.along(p.x), p.y);
-    let door_front = |y: f32| fd + 0.03 * step_down(y, rocker(fd), f.belt.at(fd));
+    let door_front = |y: f32| doors.front(&f, y);
     let brow_y = |k: &Kit, x: f32| k.brow(g.along(x)).y;
     let on_arch = |ax: f32, y: f32, s: f32| Vec2::new(ax + s * (ra * ra - (y - cy).powi(2)).max(0.0).sqrt(), y);
 
@@ -273,7 +273,9 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
         None
     };
     let mut odd_side = MeshData::default();
-    let bl = |y: f32| bp + 0.012 * step_down(y, rocker(bp), f.belt.at(bp));
+    // Whether the doors are in the body's own paint, on the left and right.
+    let mut own = [!police; 2];
+    let bl = |y: f32| doors.mid(&f, y);
     {
         let mut p = vec![pt(g.along(bl(rocker(bp))), rocker(bp)), pt(g.along(door_front(rocker(fd))), rocker(fd))];
         for i in 1..5 {
@@ -288,28 +290,19 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
         if let Some(c) = odd_col {
             let mut one = MeshData::default();
             k.wrap.panel(&mut one, &out, c, 0.0, k.hem, false);
-            let mut own = MeshData::default();
-            k.wrap.panel(&mut own, &out, leaf, 0.0, k.hem, false);
-            // The odd door on one side, its own on the other.
-            if b.rng.random_bool(0.5) {
-                odd_side.append(&one);
-                mirrored(&mut odd_side, &own);
-            } else {
-                odd_side.append(&own);
-                mirrored(&mut odd_side, &one);
-            }
+            let mut first = MeshData::default();
+            k.wrap.panel(&mut first, &out, leaf, 0.0, k.hem, false);
+            // The odd door on one side, its first one on the other.
+            let right = b.rng.random_bool(0.5);
+            let (r, l) = if right { (&one, &first) } else { (&first, &one) };
+            odd_side.append(r);
+            mirrored(&mut odd_side, l);
+            own[right as usize] = false;
         } else {
             k.wrap_panel(&out, leaf);
         }
     }
-    // The rear door's back edge: down from the rear pillar and around the
-    // arch.
-    let ar = ra + 0.075;
-    let rear_edge = |y: f32| -> f32 {
-        let dy = y - cy;
-        let round = if dy.abs() < ar { ax_r + (ar * ar - dy * dy).sqrt() } else { f32::MIN };
-        round.max(rd)
-    };
+    let rear_edge = |y: f32| doors.back(&f, y);
     if !two {
         let y0 = rocker(rd + 0.3);
         let mut p = vec![pt(g.along(rear_edge(y0)), y0), pt(g.along(bl(rocker(bp))), rocker(bp))];
@@ -342,7 +335,7 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
     let mut flap = None;
     {
         let y0 = if two { rocker(bp) } else { rocker(rd + 0.3) };
-        let mut p = vec![pt(g.along(if two { bl(y0) } else { rear_edge(y0) }), y0)];
+        let mut p = vec![pt(g.along(rear_edge(y0)), y0)];
         p.extend(arch(ax_r, y0, tcut).iter().filter(|v| v.x > ax_r || v.y > tcut + 0.01).map(|&v| side_pt(v)));
         p.push(side_pt(on_arch(ax_r, tcut, -1.0)));
         // Along the bumper's cut to the lamp, up its front end, and forward
@@ -362,7 +355,7 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
         let n = if two { 4 } else if close { 14 } else { 6 };
         for i in 1..n {
             let y = lerp(k.brow(a1).y, y0, i as f32 / n as f32);
-            p.push(pt(g.along(if two { bl(y) } else { rear_edge(y) }), y));
+            p.push(pt(g.along(rear_edge(y)), y));
         }
         // The fuel flap on the right side.
         let qx = ax_r - 0.03;
@@ -403,14 +396,18 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
     underside(&mut k);
     fittings(&mut k, &m, col, doors);
     super::kit::dress(b, &mut k, doors, col);
+    // Where the bumpers end: at the arch, and at the lamp's outer corner.
+    let cut = |ax: f32, y: f32, s: f32, lamp: Vec2| [on_arch(ax, y, s), Vec2::new(g.along(0.0) - lamp.x, lamp.y)];
+    let cuts = [cut(ax_f, front.cut, 1.0, front.lamp.low[0]), cut(ax_r, tail.cut, -1.0, tail.lamp.low[0])];
     if police {
         super::service::police_marks(b, &mut k, doors);
     }
 
-    let (body, lights, glass, whole) = (k.body, k.lights, k.glass, k.whole);
+    let [body, lights, glass, whole] = [&mut k.body, &mut k.lights, &mut k.glass, &mut k.whole].map(std::mem::take);
     both(&mut b.body, &body);
     b.body.append(&odd_side);
     b.body.append(&whole);
+    super::kit::rust(b, &k, doors, cuts, own, col);
     both(&mut b.lights, &lights);
     both(&mut b.glass, &glass);
     if close {
@@ -477,6 +474,27 @@ impl Doors {
         let bp = if two { (fd - 1.30).max(ax_r + f.arch + 0.10) } else { fd - 0.98 - if tall { 0.05 } else { 0.0 } };
         let rd = if pickup_bed(m) { cab_r + 0.03 } else { (ax_r + 0.18).max(bp - 1.05) };
         Doors { fd, bp, rd, two }
+    }
+
+    /// The front door's front edge at height `y`.
+    pub fn front(&self, f: &Form, y: f32) -> f32 {
+        self.fd + 0.03 * step_down(y, f.rocker(self.fd), f.belt.at(self.fd))
+    }
+
+    /// The cut behind the front door.
+    pub fn mid(&self, f: &Form, y: f32) -> f32 {
+        self.bp + 0.012 * step_down(y, f.rocker(self.bp), f.belt.at(self.bp))
+    }
+
+    /// Where the quarter panel begins: behind the only door, or behind the
+    /// rear one, whose edge comes down from the pillar and around the arch.
+    pub fn back(&self, f: &Form, y: f32) -> f32 {
+        if self.two {
+            return self.mid(f, y);
+        }
+        let (r, dy) = (f.arch + 0.075, y - f.d.r - 0.012);
+        let bend = if dy.abs() < r { f.d.ax_r + (r * r - dy * dy).sqrt() } else { f32::MIN };
+        bend.max(self.rd)
     }
 }
 
