@@ -23,6 +23,7 @@
 //!   --rain-at hh:mm          a storm from then on
 //!   --bridges                only walk every footbridge from street to street
 //!                            and count where the feet are more than 3 cm off
+//!   --bare                   riders where they are, not moved clear of cars
 //! ```
 
 use glam::{Vec2, Vec3};
@@ -359,7 +360,7 @@ fn bodies(w: &World, d: &Drawn, f: f32) -> Vec<Body> {
         if ride {
             pos += nd_sim::rider_pose::lane_offset(w, id, heading);
         }
-        if ride && !wheeled {
+        if ride && !wheeled && !BARE.load(std::sync::atomic::Ordering::Relaxed) {
             pos += nd_sim::rider_pose::clear_of_cars(&cars, pos, heading);
         }
         at.pos = pos;
@@ -501,6 +502,10 @@ fn cars(w: &World) -> HashMap<(i32, i32), Vec<(Vec2, Vec2, f32, f32, f32, &'stat
     m
 }
 
+/// Riders where they are, not pushed clear of the cars as they are drawn
+/// (`rider_pose::clear_of_cars`).
+static BARE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn main() {
     let (mut at, mut minutes, mut most, mut saves) = (vec![8 * 60 + 16, 12 * 60, 18 * 60], 5usize, 5usize, Vec::new());
     let mut near: Vec<(Vec2, f32)> = Vec::new();
@@ -519,6 +524,7 @@ fn main() {
             "--spots" => most = val().parse().expect("spots"),
             "--rain-at" => rain = Some(hm(&val())),
             "--bridges" => bridges = true,
+            "--bare" => BARE.store(true, std::sync::atomic::Ordering::Relaxed),
             "--near" => {
                 let v: Vec<f32> = val().split(',').filter_map(|x| x.parse().ok()).collect();
                 near.push((Vec2::new(v[0], v[1]), v[2]));
@@ -540,6 +546,31 @@ fn main() {
                 legs.entry(*leg).or_default().push((*p, *d));
             }
             t.spots(1, most);
+            for (p, d, _) in off.iter().filter(|(p, _, _)| near.iter().any(|(q, r)| q.distance(Vec2::new(p.x, p.z)) < *r)) {
+                println!("      ({:.2},{:.2}) feet at {:.2}, {d:.2} m off", p.x, p.z, p.y);
+            }
+            // The floors drawn around there, centimeters over the feet of the
+            // first that are off (x to the right, y down, every 15 cm).
+            for (q, r) in &near {
+                let Some(h) = off.iter().find(|(p, _, _)| q.distance(Vec2::new(p.x, p.z)) < *r).map(|o| o.0.y) else { continue };
+                let floors = nd_procgen::footbridge::DrawnFloors::of(&w);
+                for s in w.roads.segments_near(*q, 12.0) {
+                    let (sg, (a, b)) = (w.roads.segment(s), w.roads.segment_points(s));
+                    println!("      {s:?} {:?} viaduct {} from {:?} ({:.2},{:.2}) at {:.2} to {:?} ({:.2},{:.2}) at {:.2}, {:.1} m to either side", sg.kind, sg.viaduct, sg.a, a.x, a.y, w.road_height(s, 0.0), sg.b, b.x, b.y, w.road_height(s, 1.0), sg.half_width());
+                }
+                println!("      around ({:.2},{:.2}), over {h:.2}", q.x, q.y);
+                for j in -14..=14 {
+                    let row: String = (-14..=14).map(|i| floors.at(*q + Vec2::new(i as f32, j as f32) * 0.15, h).map_or("   .".into(), |z| if z < h - 9.0 { "  --".into() } else { format!("{:4.0}", (z - h) * 100.0) })).collect();
+                    println!("      {row}");
+                }
+            }
+            for (k, f) in w.walk.footbridges.iter().enumerate() {
+                if !off.iter().any(|(p, _, _)| f.top.iter().any(|t| t.distance(Vec2::new(p.x, p.z)) < 3.0)) {
+                    continue;
+                }
+                let links: Vec<_> = w.walk.footbridge_links.iter().filter(|l| l.iter().any(|p| f.top.iter().any(|t| t.distance(*p) < 0.01))).collect();
+                println!("   bridge {k} over {:?} ramp {}: {:.2?}, stairs {:?}, links {links:.2?}, runs {:.2?}", w.walk.crossings[f.crossing as usize].kind, w.walk.crossings[f.crossing as usize].ramp, f.top, f.stairs.iter().map(|s| format!("{:?} along {:.2} out {:.2}", s.kind, s.along, s.out)).collect::<Vec<_>>(), w.walk.deck_runs().iter().filter(|r| r.0.iter().any(|p| f.top.iter().any(|t| t.distance(*p) < 0.01))).collect::<Vec<_>>());
+            }
             for ((m, n), v) in legs {
                 let (a, b) = (&w.walk.nodes[m as usize], &w.walk.nodes[n as usize]);
                 let (lo, hi) = v.iter().fold((f32::MAX, f32::MIN), |(lo, hi), (_, d)| (lo.min(*d), hi.max(*d)));
@@ -547,6 +578,11 @@ fn main() {
                     let near = |p: Vec2| f.top.iter().chain(&f.foot).chain(f.stairs.iter().flat_map(|s| s.path.iter().map(|x| &x.0))).any(|q| q.distance(p) < 0.01);
                     (near(a.pos) || near(b.pos)).then(|| format!("bridge {k} level {:.2} {:?} joined {:?} path {:?}", f.level, f.stairs.iter().map(|s| s.kind).collect::<Vec<_>>(), f.joined, f.path_join))
                 });
+                // (The decks that lie over or beside the worst of them.)
+                let worst = v.iter().max_by(|x, y| x.1.abs().total_cmp(&y.1.abs())).map(|x| Vec2::new(x.0.x, x.0.z)).unwrap();
+                let decks = w.walk.footbridges.iter().enumerate().map(|(k, f)| (format!("{k}"), f.top)).chain(w.walk.footbridge_links.iter().map(|l| ("link".to_string(), *l)));
+                let by: Vec<String> = decks.map(|(k, d)| (k, d, nd_sim::geom::project_on_segment(worst, d[0], d[1]).1.distance(worst))).filter(|x| x.2 < 4.0).map(|(k, d, m)| format!("{k} {:.2?} to {:.2?} at {:.2}, {m:.2} m", d[0], d[1], w.walk.floors.deck(d[0]))).collect();
+                println!("   worst at {worst:.2?}; decks near: {}", by.join("; "));
                 println!("   leg ({:.2},{:.2}) level {:.2} to ({:.2},{:.2}) level {:.2}: {} places, {lo:.2} to {hi:.2} m off, feet {:.2} to {:.2}, ground {:.2} {:.2} | {}", a.pos.x, a.pos.y, a.level, b.pos.x, b.pos.y, b.level, v.len(), v.iter().map(|x| x.0.y).fold(f32::MAX, f32::min), v.iter().map(|x| x.0.y).fold(f32::MIN, f32::max), w.ground_height(a.pos), w.ground_height(b.pos), of.unwrap_or_default());
             }
             continue;
@@ -566,7 +602,7 @@ fn main() {
                 }
             }
             let (mut pairs, mut wall, mut house, mut bikes, mut feet) = (Tally::default(), Tally::default(), Tally::default(), Tally::default(), Tally::default());
-            let (mut half, mut road_stand, mut door) = (Tally::default(), Tally::default(), Tally::default());
+            let (mut half, mut road_stand, mut door, mut in_line) = (Tally::default(), Tally::default(), Tally::default(), Tally::default());
             let mut outdoors: BTreeMap<Doing, usize> = BTreeMap::new();
             let mut by_car: BTreeMap<(&str, &str), usize> = BTreeMap::new();
             let (mut dense, mut packed) = ((0usize, Vec2::ZERO), (0usize, Vec2::ZERO));
@@ -580,6 +616,7 @@ fn main() {
                     doors.entry(k).or_default().push(q);
                 }
             }
+            let mut were: std::collections::HashMap<usize, std::collections::HashSet<String>> = std::collections::HashMap::new();
             for minute in 0..minutes {
                 if minute > 0 {
                     w.tick(&mut minds);
@@ -598,6 +635,9 @@ fn main() {
                 all.retain(kept);
                 for b in &all {
                     *outdoors.entry(b.doing).or_default() += 1;
+                    if matches!(b.doing, Doing::Line | Doing::Crossing) {
+                        in_line.add(b.pos, b.doing, || format!("{} at ({:.1},{:.1})", b.who, b.pos.x, b.pos.y));
+                    }
                 }
                 // Pairs, at the end of the minute and halfway through it.
                 pairs_of(&all, &mut pairs);
@@ -673,13 +713,26 @@ fn main() {
                         feet.add(b.pos, b.doing, || format!("{} {off:+.2} m{}", b.who, if b.up { " on a footbridge" } else { "" }));
                     }
                 }
+                for (k, (p, r)) in near.iter().enumerate() {
+                    let here: std::collections::HashSet<String> = all.iter().filter(|b| b.pos.distance(*p) < *r).map(|b| b.who.clone()).collect();
+                    let line = all.iter().filter(|b| b.pos.distance(*p) < *r && matches!(b.doing, Doing::Line | Doing::Crossing)).count();
+                    if let Some(last) = were.get(&k) {
+                        println!("   flow {:02}:{:02} within {r} m of ({:.0},{:.0}): {} there, {line} of them waiting; {} came, {} left", w.clock.hour(), w.clock.minute_of_day() % 60, p.x, p.y, here.len(), here.difference(last).count(), last.difference(&here).count());
+                    }
+                    were.insert(k, here);
+                }
                 for (p, r) in near.iter().filter(|_| minute == 0) {
                     println!("-- {name} {:02}:{:02}, within {r} m of ({:.0},{:.0}):", w.clock.hour(), w.clock.minute_of_day() % 60, p.x, p.y);
                     for b in all.iter().filter(|b| b.pos.distance(*p) < *r) {
                         let more = w.citizens.iter().find(|(id, _)| format!("{id:?}") == b.who).map(|(id, c)| {
                             let wait = w.peds.walkers.get(&id).and_then(|k| k.waiting).map(|(cr, _, t)| (cr, w.clock.tick - t));
                             let ride = w.peds.riders.get(&id).map(|r| (r.waiting.map(|(k, t)| (k, w.clock.tick - t)), r.queue, r.held));
-                            format!("{} | sim at ({:.2},{:.2}) up {:.2} | waits {wait:?} ride {ride:?} | {:?} | {:?}", c.activity.label(), c.pos.x, c.pos.y, c.up, c.transit.map(|t| t.leg), c.thought)
+                            let way = if let nd_sim::citizens::Activity::Traveling { path, idx, .. } = &c.activity {
+                                path[idx.saturating_sub(1)..].iter().take(6).map(|p| format!("({:.1},{:.1}){}", p.x, p.y, if w.walk.lifted_at_node(*p).is_some() { format!("*{:.1}", w.walk.level_at_node(*p)) } else { String::new() })).collect::<Vec<_>>().join(" ")
+                            } else {
+                                String::new()
+                            };
+                            format!("{} | sim at ({:.2},{:.2}) up {:.2} | waits {wait:?} ride {ride:?} | {:?} | {:?} | way {way}", c.activity.label(), c.pos.x, c.pos.y, c.up, c.transit.map(|t| t.leg), c.thought)
                         });
                         let off = b.feet - dr.floor(&w, b.pos, b.feet, &mut buf);
                         println!("   {} {:?} at ({:.2},{:.2}) facing {:.2}, feet {:.2} ({off:+.2} m) | {}", b.who, b.doing, b.pos.x, b.pos.y, b.heading, b.feet, more.unwrap_or_default());
@@ -698,8 +751,9 @@ fn main() {
                 }
             }
             let out: usize = outdoors.values().sum();
-            println!("== {name} day {} {:02}:{:02}, mean of {minutes} min: {:.0} outdoors of {} people ({}); most within 25 m {} at ({:.0},{:.0}), within 5 m {} at ({:.0},{:.0})", start.0 + 1, start.1, start.2, out as f32 / minutes as f32, w.citizens.len(), DOING.iter().filter_map(|(d, l)| outdoors.get(d).map(|n| format!("{l} {:.0}", *n as f32 / minutes as f32))).collect::<Vec<_>>().join(", "), dense.0, dense.1.x, dense.1.y, packed.0, packed.1.x, packed.1.y);
-            for (label, t) in [("pairs closer than 0.4 m", &pairs), ("pairs, mid-minute", &half), ("in a wall", &wall), ("in a building", &house), ("standing in the road", &road_stand), ("standing in a doorway", &door), ("handlebars in a car", &bikes), ("feet off by > 5 cm", &feet)] {
+            let wet = w.weather.rain.cue.map_or(String::new(), |c| format!(" ({c:?} for {} min)", w.clock.tick - w.weather.rain.since));
+            println!("== {name} day {} {:02}:{:02}, mean of {minutes} min{wet}: {:.0} outdoors of {} people ({}); most within 25 m {} at ({:.0},{:.0}), within 5 m {} at ({:.0},{:.0})", start.0 + 1, start.1, start.2, out as f32 / minutes as f32, w.citizens.len(), DOING.iter().filter_map(|(d, l)| outdoors.get(d).map(|n| format!("{l} {:.0}", *n as f32 / minutes as f32))).collect::<Vec<_>>().join(", "), dense.0, dense.1.x, dense.1.y, packed.0, packed.1.x, packed.1.y);
+            for (label, t) in [("pairs closer than 0.4 m", &pairs), ("pairs, mid-minute", &half), ("in a wall", &wall), ("in a building", &house), ("standing in the road", &road_stand), ("standing in a doorway", &door), ("handlebars in a car", &bikes), ("feet off by > 5 cm", &feet), ("in line or waiting to cross", &in_line)] {
                 println!("   {label:24} {}", t.line(minutes));
                 t.spots(minutes, most);
             }

@@ -2,6 +2,7 @@ use super::*;
 use crate::mind::IdleMind;
 use crate::crossing_rule::Control;
 use crate::pedestrians::CAUTIOUS;
+use crate::world::test_util::more_people;
 
 fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
     vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
@@ -937,17 +938,15 @@ fn a_bike_queue_leaves_the_green_one_after_another() {
     let (cr, k, ap, centre, out) = arm(&w);
     let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
     until_red(&mut w, k, ap);
-    let ids: Vec<CitizenId> = w.citizens.keys().take(8).collect();
+    let ids = more_people(&mut w, 28);
     let cautious = seeds(|c, _| c > 0.85, ids.len());
     let line = mid_out + CROSSWALK_HALF;
-    // A column on the shoulder just short of the line, set down at once, each
-    // in their own place abreast.
-    let mut rows = [0; 2];
+    // A column on the shoulder just short of the line, two abreast, set down
+    // at once as close as they stand.
     for (n, &id) in ids.iter().enumerate() {
-        let row = &mut rows[bike_slot(id, 0) as usize];
-        let path = shoulder(&w, centre, out, line + STOP_SHORT + 0.5 + FOLLOW_GAP * *row as f32, -120.0);
-        *row += 1;
+        let path = shoulder(&w, centre, out, line + STOP_SHORT + BIKE_ROW * (n / 2) as f32, -120.0);
         rider(&mut w, id, cautious[n], path);
+        w.peds.riders.insert(id, Rider { lane: bike_slot(id, 0) ^ (n % 2) as u8, ..Default::default() });
     }
     let speed = w.config.bike_speed;
     let mut all_stood = false;
@@ -957,7 +956,7 @@ fn a_bike_queue_leaves_the_green_one_after_another() {
         run(&mut w, 1);
         let rode: Vec<f32> = ids.iter().enumerate().map(|(n, &id)| before[n] - out_of(w.citizens[id].pos, centre, out)).collect();
         let most = rode.iter().copied().fold(0.0f32, f32::max);
-        if all_stood && most > 0.05 {
+        if all_stood && w.approach_green(k, ap) {
             // The first tick of the green.
             assert!(most > speed * 0.5, "the front got going: {most} m");
             assert!(most < speed - 1.0, "getting going takes a moment: {most} m of {speed}");
@@ -966,7 +965,8 @@ fn a_bike_queue_leaves_the_green_one_after_another() {
             checked = true;
             break;
         }
-        all_stood = rode.iter().all(|&m| m.abs() < 0.05) && ids.iter().all(|&id| w.citizens[id].activity.is_traveling());
+        // (At most moving up, the first into the bike box beside the line.)
+        all_stood = most < speed * 0.25 && ids.iter().enumerate().all(|(n, _)| before[n] - rode[n] > line);
     }
     assert!(checked, "the queue stood at the red and left on the green");
 }
@@ -1850,4 +1850,41 @@ fn a_rider_held_for_room_does_not_walk_into_the_queue_that_held_it() {
     // hold once the queue had cleared off the way).
     assert!(w.dismount_across(ids[0], &mut r, cr, pos, &mut p, 1, false, &feet), "walks across at a red");
     assert!(r.afoot.is_some());
+}
+
+/// [r45-crowd] Riders each in the way of the next, all the way around: streams
+/// that cross without a light where every way on is full. Out of patience they
+/// go on among each other, and all get away; at one such crossing of Harvey's
+/// big city 1,300 riders stood in line for good.
+#[test]
+fn riders_each_in_the_way_of_the_next_all_get_away() {
+    let mut w = town();
+    let (middle, radius) = (Vec2::new(-150.0, 150.0), 16.0);
+    let rows = (std::f32::consts::TAU * radius / BIKE_ROW) as usize;
+    let mut row = [0; 2];
+    let mut ids = more_people(&mut w, rows * 3);
+    ids.retain(|&id| {
+        let n = &mut row[bike_slot(id, 0) as usize];
+        *n += 1;
+        *n <= rows
+    });
+    assert!(row.iter().all(|&n| n >= rows), "both places abreast are full: {row:?} of {rows}");
+    row = [0; 2];
+    let start: Vec<Vec2> = ids.iter().enumerate().map(|(k, &id)| {
+        let n = &mut row[bike_slot(id, 0) as usize];
+        let first = std::f32::consts::TAU * *n as f32 / rows as f32;
+        *n += 1;
+        // Three quarters of the way around, and out.
+        let mut path: Vec<Vec2> = (0..=40).map(|j| middle + Vec2::from_angle(first + j as f32 * 0.12) * radius).collect();
+        path.push(middle + (path[40] - middle) * 12.0);
+        let at = path[0];
+        rider(&mut w, id, 1 + k as u64, path);
+        at
+    }).collect();
+    run(&mut w, 3);
+    let stood = ids.iter().zip(&start).filter(|(&id, at)| w.citizens[id].pos.distance(**at) < 0.5).count();
+    assert!(stood > ids.len() / 2, "each in the way of the next: {stood} of {} stand", ids.len());
+    run(&mut w, 60);
+    let left = ids.iter().filter(|&&id| w.citizens[id].activity.is_traveling() && w.citizens[id].pos.distance(middle) < radius + 5.0).count();
+    assert_eq!(left, 0, "of {} riders, still in the ring", ids.len());
 }

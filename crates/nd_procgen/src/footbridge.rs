@@ -9,7 +9,7 @@ use crate::color::{mul, rgba};
 use crate::palette::Palette;
 use crate::surface::{Geometry, Surface};
 use glam::{Vec2, Vec3};
-use nd_sim::walk::{Flight, SpiralFlight, Stair, StairKind, STRINGER};
+use nd_sim::walk::{DeckPlan, Flight, SpiralFlight, Stair, StairKind, STRINGER};
 use nd_sim::World;
 
 /// Depth of the walkway deck.
@@ -30,9 +30,12 @@ pub fn footbridges(world: &World, palette: &Palette) -> Geometry {
     // one walkway, drawn along its line with mitred corners, so the ring
     // reads as one continuous deck with unbroken rails (G14) rather than
     // slabs crossing at every corner.
-    let heads = stair_heads(world);
-    for (pts, closed) in world.walk.deck_runs() {
-        walkway(&mut g, &pts, closed, floors.deck(pts[0]), nd_sim::junctions::FOOTBRIDGE_WIDTH, palette, &heads);
+    let (heads, decks) = (stair_heads(world), decks(world));
+    for deck in &decks {
+        walkway(&mut g, deck, &decks, palette, &heads);
+    }
+    for h in &heads {
+        landing(&mut g, h, &decks, &heads, palette);
     }
     for (k, fb) in world.walk.footbridges.iter().enumerate() {
         // Stairs from each end down to its foot on the pavement.
@@ -48,7 +51,9 @@ pub fn footbridges(world: &World, palette: &Palette) -> Geometry {
                 StairKind::Spiral => spiral(&mut g, &st.spiral(z, gz), st, palette),
                 StairKind::Straight | StairKind::None => {
                     let Some(fl) = flights.first() else { continue };
-                    flight(&mut g, fl, fb.width, DECK_DEPTH, false, palette);
+                    // (Up from the deck to a sidewalk that lies higher, its
+                    // last step is the deck's.)
+                    flight(&mut g, fl, fb.width, DECK_DEPTH, fl.a == foot, palette);
                     // A column under the stair head, on the pavement.
                     let along = (foot - top).normalize_or_zero();
                     let col = top + along * 0.6;
@@ -85,20 +90,21 @@ pub fn footbridges(world: &World, palette: &Palette) -> Geometry {
 /// posts from the stringer to the rail, and the rail runs on level for a
 /// stride past the foot to a newel post on the ground.
 ///
-/// [r45-crowd] `landing`: at its foot is a landing, whose slab starts past
-/// the last step (on the ground the paving is the last step).
+/// [r45-crowd] `landing`: at its foot is a landing or a deck, which starts
+/// past the last step (on the ground the paving is the last step).
 fn flight(g: &mut Geometry, fl: &Flight, w: f32, head: f32, landing: bool, palette: &Palette) {
     let Flight { a, za, b, zb } = *fl;
     let concrete = mul(palette.concrete(0), 0.9);
     let rise = za - zb;
     let run = (b - a).length();
-    if run < 0.2 || rise < 0.2 {
+    if run < 0.2 {
         return;
     }
     let along = (b - a) / run;
     let yaw = along.y.atan2(along.x);
     let side = Vec2::new(-along.y, along.x);
     let (steps, r, t) = fl.steps();
+    let landing = landing || steps == 1;
     // The soffit under the flight: from under the deck's edge to the foot,
     // all the way under the steps. ([r45-crowd] It met the ground at the
     // nosings' line: over the lowest third of the steps, which lay in it.)
@@ -187,7 +193,7 @@ fn switchback(g: &mut Geometry, st: &Stair, flights: &[Flight], z: f32, palette:
     let concrete = rgba(mul(palette.concrete(0), 0.85));
     let steel = rgba(palette.steel);
     let across = SWITCHBACK_FLIGHT * 2.0 + SWITCHBACK_GAP;
-    let near = (p[2].0 + p[5].0) * 0.5;
+    let near = (p[3].0 + p[6].0) * 0.5;
     let mid = near + st.along * (SWITCHBACK_LANDING * 0.5);
     let yaw = st.along.y.atan2(st.along.x);
     g.part(Surface::Concrete).boxed(Vec3::new(mid.x, zm - 0.175, mid.y), Vec3::new(SWITCHBACK_LANDING, 0.35, across), yaw, concrete);
@@ -225,7 +231,7 @@ fn switchback(g: &mut Geometry, st: &Stair, flights: &[Flight], z: f32, palette:
 }
 
 /// [r5-stairs] A spiral (`StairKind::Spiral`): open steel treads round a
-/// concrete column, one and a half turns from the deck's end down to the
+/// concrete column, one and a quarter turns from the deck's side down to the
 /// pavement, with a handrail and a neon strip spiralling round the outside
 /// and a cage of steel posts tied by a ring at the top.
 fn spiral(g: &mut Geometry, down: &SpiralFlight, st: &Stair, palette: &Palette) {
@@ -272,104 +278,177 @@ fn spiral(g: &mut Geometry, down: &SpiralFlight, st: &Stair, palette: &Palette) 
         g.part(Surface::Metal).beam(v(p0, h0 - 0.05), v(p0, h0 + RAIL), 0.04, steel);
     }
     // The cage: posts round the tower from the plinth to a ring over the
-    // deck's rail, left open on the deck's side and over the foot.
+    // deck's rail, left open over the foot. [r45-crowd] On the deck's side they
+    // carry the deck, which lies over that half of the tower.
     let cage = SPIRAL_OUTER + 0.1;
     let ring: Vec<Vec2> = (0..8).map(|k| c + Vec2::from_angle(k as f32 * std::f32::consts::TAU / 8.0) * cage).collect();
     let top_ring = z + RAIL + 0.3;
     let to_foot = (st.foot().unwrap_or(c) - c).normalize_or_zero();
+    let under = |q: Vec2| (q - c).dot(st.along) < 0.15;
     for (k, &q) in ring.iter().enumerate() {
         let dir = (q - c).normalize_or_zero();
         let r = ring[(k + 1) % ring.len()];
-        let open = dir.dot(-st.along) > 0.8 || dir.dot(to_foot) > 0.8;
-        if !open {
-            g.part(Surface::Metal).beam(v(q, gz + 0.1), v(q, top_ring), 0.09, steel);
+        if dir.dot(to_foot) <= 0.8 {
+            g.part(Surface::Metal).beam(v(q, gz + 0.1), v(q, if under(q) { z - DECK_DEPTH } else { top_ring }), 0.09, steel);
             // A diagonal tie to the next post.
             g.part(Surface::Metal).beam(v(q, gz + 2.2), v(r, gz + 4.4), 0.04, steel);
         }
-        g.part(Surface::Metal).beam(v(q, top_ring), v(r, top_ring), 0.08, steel);
+        if !under(q) && !under(r) {
+            g.part(Surface::Metal).beam(v(q, top_ring), v(r, top_ring), 0.08, steel);
+        }
     }
 }
 
-/// [r19-photo] Where a flight leaves a deck: the bridge end's top node,
-/// the way the stairs go (`along`), the bridge's way out at that end, and
-/// the stretch of the deck's side (offsets from the top along the bridge's
-/// way out) that is open for the flight.
+/// [r19-photo] Where a stair leaves a deck: the ground plan of the way out to
+/// it, from the middle of the deck over its side to the first step, and the
+/// deck's height.
+///
+/// The flights leave the deck through its side (they run along the pavement,
+/// the deck across the road), where the glass balustrade ran on unbroken:
+/// people walked through the glass, and the deck's end had no rail at all.
 #[derive(Clone, Copy, Debug)]
 struct StairHead {
-    top: Vec2,
-    along: Vec2,
-    out: Vec2,
-    open: (f32, f32),
+    out: [Vec2; 4],
+    /// How far past the deck's own edge the first step is (a straight flight
+    /// that leaves a deck at an angle, or beside a corner deck).
+    past: f32,
+    z: f32,
 }
 
-/// [r19-photo] Every stair head of every footbridge. The flights leave the
-/// deck through its side (they run along the pavement, the deck across the
-/// road), where the glass balustrade ran on unbroken: people walked
-/// through the glass, and the deck's end had no rail at all.
+/// [r19-photo] Every stair head of every footbridge.
 fn stair_heads(world: &World) -> Vec<StairHead> {
+    use nd_sim::walk::{SPIRAL_INNER, SPIRAL_OUTER, SPIRAL_SHIFT, SWITCHBACK_FLIGHT, SWITCHBACK_GAP};
     let half = nd_sim::junctions::FOOTBRIDGE_WIDTH * 0.5;
     let mut v = Vec::new();
     for fb in &world.walk.footbridges {
-        for i in 0..2 {
-            let (top, other) = (fb.top[i], fb.top[1 - i]);
-            let out = (top - other).normalize_or_zero();
-            let st = &fb.stairs[i];
-            let (along, open) = match st.kind {
+        for (st, top) in fb.stairs.iter().zip(fb.top) {
+            // (Its near and far side, across from the deck's end; its first step.)
+            let (lo, hi, to) = match st.kind {
+                StairKind::None => continue,
+                StairKind::Straight => (-half, half, st.head),
                 StairKind::Switchback => {
-                    let o = (nd_sim::walk::SWITCHBACK_FLIGHT + nd_sim::walk::SWITCHBACK_GAP) * 0.5;
-                    (st.along, (-o - nd_sim::walk::SWITCHBACK_FLIGHT * 0.5 - 0.05, -o + nd_sim::walk::SWITCHBACK_FLIGHT * 0.5 + 0.05))
+                    let o = (SWITCHBACK_FLIGHT + SWITCHBACK_GAP) * 0.5;
+                    (-o - SWITCHBACK_FLIGHT * 0.5, -o + SWITCHBACK_FLIGHT * 0.5, half)
                 }
-                StairKind::Spiral => (st.along, (-0.9, half)),
-                StairKind::Straight | StairKind::None => {
-                    let d = fb.foot[i] - top;
-                    if d.length() < 0.5 || fb.joined[i] || fb.path_join.is_some_and(|pj| pj.0 == i) {
-                        continue;
-                    }
-                    (d.normalize(), (-fb.width * 0.5, half + 0.1))
-                }
+                StairKind::Spiral => (SPIRAL_SHIFT + SPIRAL_INNER, SPIRAL_SHIFT + SPIRAL_OUTER, half),
             };
-            v.push(StairHead { top, along, out, open });
+            let at = |o: f32, s: f32| top + st.out * o + st.along * s;
+            v.push(StairHead { out: [at(lo, 0.0), at(hi, 0.0), at(hi, to), at(lo, to)], past: to - half, z: world.walk.floors.deck(top) });
         }
     }
     v
 }
 
-/// [walk-crossings] One walkway along `pts` at height `z`: the deck, its
-/// paving, glass balustrades with a steel top rail and posts, and a neon
-/// strip under each edge, all following the line round its corners.
-/// [r19-photo] The balustrade opens where a flight leaves (`heads`), and a
-/// free end at a stair head is railed across.
-fn walkway(g: &mut Geometry, pts: &[Vec2], closed: bool, z: f32, w: f32, palette: &Palette, heads: &[StairHead]) {
-    if pts.len() < 2 {
+/// [r45-crowd] The deck between a walkway's edge and a straight flight that
+/// starts past it, railed along its sides.
+fn landing(g: &mut Geometry, h: &StairHead, decks: &[Deck], heads: &[StairHead], palette: &Palette) {
+    if h.past < 0.02 {
+        return;
+    }
+    let up = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
+    let [a, b, c, d] = h.out;
+    let concrete = mul(palette.concrete(0), 0.9);
+    let color = rgba(concrete);
+    let (top, bottom) = (h.z, h.z - DECK_DEPTH);
+    let m = g.part(Surface::Concrete);
+    m.quad_facing([up(a, top), up(b, top), up(c, top), up(d, top)], Vec3::Y, color);
+    m.quad_facing([up(a, bottom), up(d, bottom), up(c, bottom), up(b, bottom)], -Vec3::Y, color);
+    for (p, q) in [(b, c), (d, a)] {
+        let side = (q - p).normalize_or_zero().perp();
+        let out = if side.dot((a + c) * 0.5 - p) > 0.0 { -side } else { side };
+        m.quad_facing([up(p, bottom), up(q, bottom), up(q, top), up(p, top)], Vec3::new(out.x, 0.0, out.y), color);
+    }
+    let y = h.z + nd_sim::walk::DECK_PAVING;
+    g.part(Surface::Paving).quad_facing([up(a, y), up(b, y), up(c, y), up(d, y)], Vec3::Y, rgba(mul(concrete, 1.15)));
+    let aside = (b - a).normalize_or_zero() * 0.06;
+    for (p, q) in [(a + aside, d + aside), (b - aside, c - aside)] {
+        balustrade(g, p, q, h.z, taken(p, q, h.z, decks.iter(), heads), false, palette);
+    }
+}
+
+/// [r45-crowd] A walkway (`nd_sim::walk::DeckPlan`) and how high it lies.
+struct Deck {
+    plan: DeckPlan,
+    z: f32,
+}
+
+fn decks(world: &World) -> Vec<Deck> {
+    world.walk.deck_plans().into_iter().map(|plan| Deck { z: world.walk.floors.deck(plan.at), plan }).collect()
+}
+
+/// [r45-crowd] The stretch of the line from `a` to `b` over the four-cornered
+/// deck `q`, a hand's width in from its edge, in meters from `a`.
+fn stretch_over(a: Vec2, b: Vec2, q: &[Vec2; 4]) -> Option<(f32, f32)> {
+    const IN: f32 = 0.12;
+    let (len, dir) = (a.distance(b), (b - a).normalize_or_zero());
+    let around = (q[2] - q[0]).perp_dot(q[3] - q[1]).signum();
+    let (mut lo, mut hi) = (0.0f32, len);
+    for i in 0..4 {
+        let inward = (q[(i + 1) % 4] - q[i]).normalize_or_zero().perp() * around;
+        let (off, going) = ((a - q[i]).dot(inward) - IN, dir.dot(inward));
+        if going.abs() < 1e-4 {
+            if off < 0.0 {
+                return None;
+            }
+        } else if going > 0.0 {
+            lo = lo.max(-off / going);
+        } else {
+            hi = hi.min(-off / going);
+        }
+    }
+    (hi > lo).then_some((lo, hi))
+}
+
+/// [r45-crowd] The stretches of the line from `a` to `b` at the height `z` that
+/// lie on one of these `decks` or in the way out to a flight, where no rail
+/// may stand.
+fn taken<'a>(a: Vec2, b: Vec2, z: f32, decks: impl Iterator<Item = &'a Deck>, heads: &[StairHead]) -> Vec<(f32, f32)> {
+    let level = |h: f32| (h - z).abs() < 1.5;
+    let mut v: Vec<(f32, f32)> = decks.filter(|o| level(o.z)).flat_map(|o| o.plan.legs()).filter_map(|q| stretch_over(a, b, &q)).collect();
+    v.extend(heads.iter().filter(|h| level(h.z)).filter_map(|h| stretch_over(a, b, &h.out)));
+    v
+}
+
+/// A balustrade from `a` to `b` on a deck at `z`, but for the stretches `open`:
+/// glass, the top rail, posts (one at `b` where it `stops` there).
+fn balustrade(g: &mut Geometry, a: Vec2, b: Vec2, z: f32, mut open: Vec<(f32, f32)>, stops: bool, palette: &Palette) {
+    let up = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
+    let (len, dir) = (a.distance(b), (b - a).normalize_or_zero());
+    open.push((len, len));
+    open.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut from = 0.0f32;
+    for (lo, hi) in open {
+        let lo = lo.min(len);
+        // (A stub at an opening is left out.)
+        if lo - from > 0.3 || (from == 0.0 && lo == len) {
+            let (p, q, mid_y) = (a + dir * from, a + dir * lo, z + RAIL * 0.5 + 0.05);
+            g.part(Surface::Glass).slab(up(p, mid_y), up(q, mid_y), 0.04, RAIL * 0.5, rgba(palette.footbridge_glass));
+            g.part(Surface::Metal).beam(up(p, z + RAIL), up(q, z + RAIL), 0.08, rgba(palette.steel));
+            let posts = ((lo - from) / 2.5).ceil().max(1.0) as usize;
+            for k in 0..posts + usize::from(stops || lo < len) {
+                let at = p.lerp(q, k as f32 / posts as f32);
+                g.part(Surface::Metal).beam(up(at, z), up(at, z + RAIL), 0.06, rgba(palette.steel));
+            }
+        }
+        from = from.max(hi);
+    }
+}
+
+/// [walk-crossings] One walkway: the deck, its paving, glass balustrades with
+/// a steel top rail and posts, and a neon strip under each edge, all following
+/// the line around its corners. [r19-photo] The balustrade opens where a
+/// flight leaves (`heads`), and a free end is railed across. [r45-crowd] No
+/// rail stands on another walkway's deck (`all` of them).
+fn walkway(g: &mut Geometry, deck: &Deck, all: &[Deck], palette: &Palette, heads: &[StairHead]) {
+    let (z, w, deck) = (deck.z, nd_sim::junctions::FOOTBRIDGE_WIDTH, &deck.plan);
+    if deck.pts.len() < 2 {
         return;
     }
     let concrete = mul(palette.concrete(0), 0.9);
-    // A closed ring is drawn once round and back to its start, with the
-    // first corner repeated so the seam is mitred like the rest.
-    // A free end (a stair head) runs on half the deck's width, so the
-    // deck covers the head of the stairs.
-    let line: Vec<Vec2> = if closed {
-        let mut v = pts.to_vec();
-        v.push(pts[0]);
-        v.push(pts[1]);
-        v
-    } else {
-        let mut v = pts.to_vec();
-        let n = v.len();
-        let (d0, d1) = ((v[0] - v[1]).normalize_or_zero(), (v[n - 1] - v[n - 2]).normalize_or_zero());
-        v[0] += d0 * w * 0.5;
-        v[n - 1] += d1 * w * 0.5;
-        v
-    };
-    let pts = &line[..if closed { pts.len() } else { line.len() }];
-    let span = |v: &[Vec2]| if closed { v[1..].to_vec() } else { v.to_vec() };
-    let off_line = |o: f32| span(&crate::mesh::offset_path(&line, o));
-    let deck_l = off_line(-w * 0.5);
-    let deck_r = off_line(w * 0.5);
-    // The deck: its top, sides and underside between the two edges.
     let up = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
-    for i in 0..deck_l.len().saturating_sub(1) {
-        let (l0, l1, r0, r1) = (deck_l[i], deck_l[i + 1], deck_r[i], deck_r[i + 1]);
+    let legs = deck.legs();
+    // The deck: its top, sides and underside between the two edges.
+    for &[l0, l1, r1, r0] in &legs {
         let c = rgba(concrete);
         g.part(Surface::Concrete).quad_facing([up(l0, z), up(l1, z), up(r1, z), up(r0, z)], Vec3::Y, c);
         g.part(Surface::Concrete).quad_facing([up(l0, z - DECK_DEPTH), up(r0, z - DECK_DEPTH), up(r1, z - DECK_DEPTH), up(l1, z - DECK_DEPTH)], -Vec3::Y, c);
@@ -378,76 +457,80 @@ fn walkway(g: &mut Geometry, pts: &[Vec2], closed: bool, z: f32, w: f32, palette
         g.part(Surface::Concrete).quad_facing([up(l0, z - DECK_DEPTH), up(l1, z - DECK_DEPTH), up(l1, z), up(l0, z)], out_l, c);
         g.part(Surface::Concrete).quad_facing([up(r0, z - DECK_DEPTH), up(r1, z - DECK_DEPTH), up(r1, z), up(r0, z)], -out_l, c);
     }
-    if !closed {
-        let n = deck_l.len();
-        let d0 = (pts[1] - pts[0]).normalize_or_zero();
-        let d1 = (pts[n - 1] - pts[n - 2]).normalize_or_zero();
-        let c = rgba(concrete);
-        g.part(Surface::Concrete).quad_facing([up(deck_l[0], z - DECK_DEPTH), up(deck_r[0], z - DECK_DEPTH), up(deck_r[0], z), up(deck_l[0], z)], Vec3::new(-d0.x, 0.0, -d0.y), c);
-        g.part(Surface::Concrete).quad_facing([up(deck_l[n - 1], z - DECK_DEPTH), up(deck_r[n - 1], z - DECK_DEPTH), up(deck_r[n - 1], z), up(deck_l[n - 1], z)], Vec3::new(d1.x, 0.0, d1.y), c);
+    // Its free ends, square.
+    let ends: Vec<[Vec2; 2]> = if deck.closed { Vec::new() } else { vec![[legs[0][0], legs[0][3]], [legs[legs.len() - 1][1], legs[legs.len() - 1][2]]] };
+    let outward = |i: usize| {
+        let n = deck.pts.len();
+        if i == 0 { deck.pts[0] - deck.pts[1] } else { deck.pts[n - 1] - deck.pts[n - 2] }.normalize_or_zero()
+    };
+    for (i, [l, r]) in ends.iter().enumerate() {
+        let d = outward(i);
+        g.part(Surface::Concrete).quad_facing([up(*l, z - DECK_DEPTH), up(*r, z - DECK_DEPTH), up(*r, z), up(*l, z)], Vec3::new(d.x, 0.0, d.y), rgba(concrete));
     }
     // The paving on top.
-    let pave_l = off_line(-(w - 0.3) * 0.5);
-    let pave_r = off_line((w - 0.3) * 0.5);
-    for i in 0..pave_l.len().saturating_sub(1) {
-        g.part(Surface::Paving).quad_facing([up(pave_l[i], z + 0.02), up(pave_l[i + 1], z + 0.02), up(pave_r[i + 1], z + 0.02), up(pave_r[i], z + 0.02)], Vec3::Y, rgba(mul(concrete, 1.15)));
+    let (pave_l, pave_r) = (deck.beside(-(w - 0.3) * 0.5), deck.beside((w - 0.3) * 0.5));
+    for i in 1..pave_l.len() {
+        let y = z + nd_sim::walk::DECK_PAVING;
+        g.part(Surface::Paving).quad_facing([up(pave_l[i - 1], y), up(pave_l[i], y), up(pave_r[i], y), up(pave_r[i - 1], y)], Vec3::Y, rgba(mul(concrete, 1.15)));
     }
-    // Each edge: glass, the top rail, posts, the neon strip below.
-    let balustrade = |g: &mut Geometry, a: Vec2, b: Vec2, end_post: bool| {
-        let mid_y = z + RAIL * 0.5 + 0.05;
-        g.part(Surface::Glass).slab(up(a, mid_y), up(b, mid_y), 0.04, RAIL * 0.5, rgba(palette.footbridge_glass));
-        g.part(Surface::Metal).beam(up(a, z + RAIL), up(b, z + RAIL), 0.08, rgba(palette.steel));
-        let len = a.distance(b);
-        let posts = (len / 2.5).ceil().max(1.0) as usize;
-        for k in 0..posts + usize::from(end_post) {
-            let p = a.lerp(b, k as f32 / posts as f32);
-            g.part(Surface::Metal).beam(up(p, z), up(p, z + RAIL), 0.06, rgba(palette.steel));
-        }
+    let rail = |g: &mut Geometry, a: Vec2, b: Vec2, stops: bool| {
+        let others = all.iter().filter(|o| !std::ptr::eq(&o.plan, deck));
+        balustrade(g, a, b, z, taken(a, b, z, others, heads), stops, palette);
     };
     for s in [-1.0f32, 1.0] {
-        let edge = off_line(s * (w * 0.5 - 0.06));
-        for i in 0..edge.len().saturating_sub(1) {
-            let (a, b) = (edge[i], edge[i + 1]);
+        for e in deck.beside(s * (w * 0.5 - 0.06)).windows(2) {
+            let (a, b) = (e[0], e[1]);
             g.part(Surface::Glow).beam(up(a, z - DECK_DEPTH + 0.05), up(b, z - DECK_DEPTH + 0.05), 0.07, rgba(palette.footbridge_neon));
-            // [r19-photo] The stretch a flight leaves through stays open.
-            let len = a.distance(b);
-            let dir = if len > 1e-3 { (b - a) / len } else { Vec2::X };
-            let mut cut: Option<(f32, f32)> = None;
-            for h in heads {
-                let m = (a + b) * 0.5 - h.top;
-                let side = m.dot(h.along);
-                if dir.dot(h.out).abs() < 0.9 || side <= 0.0 || side > w {
-                    continue;
-                }
-                let u = |o: f32| (h.top + h.out * o - a).dot(dir);
-                let (u0, u1) = (u(h.open.0), u(h.open.1));
-                cut = Some((u0.min(u1), u0.max(u1)));
-            }
-            match cut {
-                Some((u0, u1)) if u1 > 0.0 && u0 < len => {
-                    if u0 > 0.3 {
-                        balustrade(g, a, a + dir * u0, true);
-                    }
-                    if u1 < len - 0.3 {
-                        balustrade(g, a + dir * u1, b, false);
-                    }
-                }
-                _ => balustrade(g, a, b, false),
-            }
+            rail(g, a, b, false);
         }
     }
-    // [r19-photo] A free end at a stair head is railed across (people
-    // stood at the open end of a deck six metres up).
-    if !closed {
-        let (el, er) = (off_line(-(w * 0.5 - 0.06)), off_line(w * 0.5 - 0.06));
-        let n = el.len();
-        for (end, top, inward) in [(0usize, pts[0], (pts[1] - pts[0]).normalize_or_zero()), (n - 1, pts[pts.len() - 1], (pts[pts.len() - 2] - pts[pts.len() - 1]).normalize_or_zero())] {
-            let half = w * 0.5;
-            if heads.iter().any(|h| h.top.distance(top + inward * half) < 0.05) {
-                let (l, r) = (el[end] + inward * 0.06, er[end] + inward * 0.06);
-                balustrade(g, l, r, true);
+    // [r19-photo] A free end is railed across (people stood at the open end
+    // of a deck six metres up).
+    for (i, [l, r]) in ends.iter().enumerate().filter(|(i, _)| deck.railed[*i]) {
+        let (d, across) = (outward(i), (*r - *l).normalize_or_zero());
+        let (a, b) = (*l + across * 0.06 - d * 0.06, *r - across * 0.06 - d * 0.06);
+        rail(g, a, b, true);
+    }
+}
+
+/// [r45-crowd] What there is to stand on as drawn, on and around the
+/// footbridges: every flat enough triangle, by square meter.
+#[cfg(any(test, feature = "probes"))]
+pub struct DrawnFloors(std::collections::HashMap<(i32, i32), Vec<[Vec3; 3]>>);
+
+#[cfg(any(test, feature = "probes"))]
+impl DrawnFloors {
+    pub fn of(w: &World) -> Self {
+        let palette = Palette::default();
+        let mut drawn = footbridges(w, &palette);
+        crate::terrain::viaducts(w, &mut drawn, palette.concrete(0), palette.steel);
+        let mut floors: std::collections::HashMap<(i32, i32), Vec<[Vec3; 3]>> = std::collections::HashMap::new();
+        for (_, m) in drawn.iter().filter(|(s, _)| !matches!(s, Surface::Glass | Surface::Glow)) {
+            for t in m.indices.chunks_exact(3) {
+                let v = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+                let n = (v[1] - v[0]).cross(v[2] - v[0]).normalize_or_zero();
+                if n.y.abs() < 0.7 {
+                    continue;
+                }
+                let (lo, hi) = (v[0].min(v[1]).min(v[2]), v[0].max(v[1]).max(v[2]));
+                for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
+                    for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
+                        floors.entry((x, z)).or_default().push(v);
+                    }
+                }
             }
         }
+        Self(floors)
+    }
+
+    /// The floor at `p` for someone whose feet are at about height `h`.
+    pub fn at(&self, p: Vec2, h: f32) -> Option<f32> {
+        self.0.get(&(p.x.floor() as i32, p.y.floor() as i32)).into_iter().flatten().filter_map(|&[a, b, c]| {
+            let f = |v: Vec3| Vec2::new(v.x, v.z);
+            let whole = (f(b) - f(a)).perp_dot(f(c) - f(a));
+            let (u, v) = ((p - f(a)).perp_dot(f(c) - f(a)) / whole, (f(b) - f(a)).perp_dot(p - f(a)) / whole);
+            (u >= -1e-4 && v >= -1e-4 && u + v <= 1.0001).then(|| a.y + (b.y - a.y) * u + (c.y - a.y) * v).filter(|y| *y < h + 0.4)
+        }).reduce(f32::max)
     }
 }
 
@@ -460,35 +543,7 @@ fn walkway(g: &mut Geometry, pts: &[Vec2], closed: bool, z: f32, w: f32, palette
 pub fn feet_off_the_bridges(w: &World) -> (usize, Vec<(Vec3, f32, (u32, u32))>) {
     use nd_sim::citizens::TravelMode;
     const NEAR: f32 = 0.03;
-    // What is drawn to stand on, by square meter.
-    let palette = Palette::default();
-    let mut drawn = footbridges(w, &palette);
-    crate::terrain::viaducts(w, &mut drawn, palette.concrete(0), palette.steel);
-    let mut floors: std::collections::HashMap<(i32, i32), Vec<[Vec3; 3]>> = std::collections::HashMap::new();
-    for (_, m) in drawn.iter().filter(|(s, _)| !matches!(s, Surface::Glass | Surface::Glow)) {
-        for t in m.indices.chunks_exact(3) {
-            let v = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
-            let n = (v[1] - v[0]).cross(v[2] - v[0]).normalize_or_zero();
-            if n.y.abs() < 0.7 {
-                continue;
-            }
-            let (lo, hi) = (v[0].min(v[1]).min(v[2]), v[0].max(v[1]).max(v[2]));
-            for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
-                for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
-                    floors.entry((x, z)).or_default().push(v);
-                }
-            }
-        }
-    }
-    // The floor at `p` for someone at about height `h`.
-    let floor = |p: Vec2, h: f32| {
-        floors.get(&(p.x.floor() as i32, p.y.floor() as i32)).into_iter().flatten().filter_map(|&[a, b, c]| {
-            let f = |v: Vec3| Vec2::new(v.x, v.z);
-            let whole = (f(b) - f(a)).perp_dot(f(c) - f(a));
-            let (u, v) = ((p - f(a)).perp_dot(f(c) - f(a)) / whole, (f(b) - f(a)).perp_dot(p - f(a)) / whole);
-            (u >= -1e-4 && v >= -1e-4 && u + v <= 1.0001).then(|| a.y + (b.y - a.y) * u + (c.y - a.y) * v).filter(|y| *y < h + 0.4)
-        }).reduce(f32::max)
-    };
+    let floors = DrawnFloors::of(w);
     let (mut looked, mut off) = (0, Vec::new());
     for &(m, n) in &w.walk.raised {
         let path = [w.walk.nodes[m as usize].pos, w.walk.nodes[n as usize].pos];
@@ -509,7 +564,7 @@ pub fn feet_off_the_bridges(w: &World) -> (usize, Vec<(Vec3, f32, (u32, u32))>) 
                     };
                     // The floors within a few centimeters: over the edge of
                     // a step the foot is on its way from one to the next.
-                    let near = [Vec2::ZERO, Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y].map(|d| floor(p + d * NEAR, h).unwrap_or(f32::MIN).max(if foot { sidewalk } else { f32::MIN }));
+                    let near = [Vec2::ZERO, along, along.perp(), -along, -along.perp()].map(|d| floors.at(p + d * NEAR, h).unwrap_or(f32::MIN).max(if foot { sidewalk } else { f32::MIN }));
                     let (lo, hi) = near.into_iter().filter(|y| *y > f32::MIN).fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(y), hi.max(y)));
                     let d = if lo > hi { f32::INFINITY } else { h - h.clamp(lo, hi) };
                     if d.abs() > NEAR {
@@ -539,7 +594,7 @@ mod tests {
         let v = Vec2::new;
         let bridge = |w: &mut World, near: Vec2| {
             let k = (0..w.walk.crossings.len()).filter(|k| !w.walk.crossings[*k].closed).min_by(|a, b| w.walk.crossings[*a].mid.distance(near).total_cmp(&w.walk.crossings[*b].mid.distance(near))).expect("a crossing");
-            w.set_crossing_upgrade(k as u32, CrossingUpgrade::Footbridge).expect("room for a bridge");
+            w.set_crossing_upgrade(k as u32, CrossingUpgrade::Footbridge)
         };
         let block = |hills: bool, length: f32| {
             let mut w = if hills { TestCity::new() } else { TestCity::flat() }.quiet().treasury(1.0e7).build();
@@ -559,18 +614,32 @@ mod tests {
         for hills in [false, true] {
             for (length, what) in [(120.0, "a straight flight"), (31.0, "a switchback"), (26.0, "a spiral")] {
                 let mut w = block(hills, length);
-                bridge(&mut w, v(9.0, 0.0));
+                bridge(&mut w, v(9.0, 0.0)).expect("room for a bridge");
                 check(&w, &format!("{what}, hills {hills}"));
             }
             // All around the junction: decks joined at the corners.
             let mut w = block(hills, 120.0);
             for near in [v(9.0, 0.0), v(0.0, 9.0), v(-9.0, 0.0), v(0.0, -9.0)] {
-                bridge(&mut w, near);
+                bridge(&mut w, near).expect("room for a bridge");
             }
             assert!(!w.walk.footbridge_links.is_empty(), "corner decks");
             check(&w, &format!("around a junction, hills {hills}"));
         }
-        assert!([StairKind::Straight, StairKind::Switchback, StairKind::Spiral].iter().all(|k| kinds.contains(k)), "{kinds:?}");
+        // Where two streets meet at a sharp angle the ends of their bridges
+        // cross, and the deck turns back on itself.
+        let mut sharp = 0;
+        for (dx, dy) in [(160.0, 60.0), (150.0, 90.0), (130.0, 110.0)] {
+            let mut w = TestCity::flat().quiet().treasury(1.0e7).build();
+            w.add_road(&[v(-200.0, 0.0), v(200.0, 0.0)], 1, 1);
+            w.add_road(&[v(-dx, -dy), v(dx, dy)], 1, 1);
+            let d = v(dx, dy).normalize() * 12.0;
+            // (Not every arm has room for one.)
+            let built = [v(12.0, 0.0), d, v(-12.0, 0.0), -d].into_iter().filter(|near| bridge(&mut w, *near).is_ok()).count();
+            assert!(built >= 2, "{built} bridges");
+            sharp += decks(&w).len() - w.walk.deck_runs().len();
+            check(&w, &format!("streets at {:.0} degrees", (dy / dx).atan().to_degrees()));
+        }
+        assert!(sharp > 0, "a deck that turns back on itself");
         // On to a path up on its own deck.
         let mut w = TestCity::flat().quiet().treasury(1.0e7).build();
         w.add_road(&[v(-200.0, 0.0), v(200.0, 0.0)], 1, 1);
@@ -583,6 +652,7 @@ mod tests {
         w.set_crossing_upgrade(cr as u32, CrossingUpgrade::Footbridge).unwrap();
         assert!(w.walk.footbridges[0].path_join.is_some());
         check(&w, "on to a raised path");
+        assert!([StairKind::Straight, StairKind::Switchback, StairKind::Spiral].iter().all(|k| kinds.contains(k)), "{kinds:?}");
     }
 
     #[test]

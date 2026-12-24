@@ -59,7 +59,7 @@ fn stepped(s: f32, t: f32, r: f32, n: usize) -> f32 {
 }
 
 /// A flight of steps from the edge `a`, its top at `za`, down to `b` on the
-/// floor at `zb`.
+/// floor at `zb`, never the higher one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flight {
     pub a: Vec2,
@@ -112,7 +112,7 @@ impl SpiralFlight {
     /// `about` (it goes around more than once).
     fn share(&self, p: Vec2, about: f32) -> f32 {
         let q = p - self.centre;
-        let turn = q.dot(self.out).atan2(-q.dot(self.along)) / (SPIRAL_TURNS * std::f32::consts::TAU);
+        let turn = q.dot(self.along).atan2(q.dot(self.out)) / (SPIRAL_TURNS * std::f32::consts::TAU);
         let once = 1.0 / SPIRAL_TURNS;
         turn + ((about - turn) / once).round() * once
     }
@@ -164,10 +164,21 @@ impl BridgeFloors {
         use crate::junctions::{FOOTBRIDGE_LEVEL, FOOTBRIDGE_WIDTH};
         let mut f = Self::default();
         // The bridges and corner decks joined end to end are one level
-        // walkway, `FOOTBRIDGE_LEVEL` over the highest street it crosses.
-        for (pts, _) in walk.deck_runs() {
-            let z = pts.iter().map(|&p| ground(p)).fold(f32::MIN, f32::max) + FOOTBRIDGE_LEVEL;
-            f.decks.extend(pts.iter().map(|&p| (at(p), z)));
+        // walkway, `FOOTBRIDGE_LEVEL` over the highest street it crosses
+        // (two runs where three meet at one point).
+        let runs = walk.deck_runs();
+        for p in runs.iter().flat_map(|r| &r.0) {
+            f.decks.insert(at(*p), ground(*p) + FOOTBRIDGE_LEVEL);
+        }
+        let mut level = false;
+        while !level {
+            level = true;
+            for (pts, _) in &runs {
+                let z = pts.iter().map(|&p| f.deck(p)).fold(f32::MIN, f32::max);
+                for p in pts {
+                    level &= f.decks.insert(at(*p), z) == Some(z);
+                }
+            }
         }
         let on_deck = FOOTBRIDGE_WIDTH * 0.5 - HALF_BODY - 0.1;
         for fb in &walk.footbridges {
@@ -183,22 +194,26 @@ impl BridgeFloors {
                 feet[i] = gz;
                 let flights = st.flights(top, fb.foot[i], z, gz);
                 match st.kind {
-                    StairKind::Switchback if st.path.len() >= 7 => {
+                    StairKind::Switchback if st.path.len() >= 8 => {
                         let p: Vec<Vec2> = st.path.iter().map(|x| x.0).collect();
                         let side = SWITCHBACK_FLIGHT * 0.5 - STRINGER - HALF_BODY;
-                        f.level(p[0], p[1], z + DECK_PAVING, side);
-                        f.leg(p[1], p[2], Floor::Steps(flights[0]), side);
-                        for k in 2..5 {
+                        for k in 0..2 {
+                            f.level(p[k], p[k + 1], z + DECK_PAVING, side);
+                        }
+                        f.leg(p[2], p[3], Floor::Steps(flights[0]), side);
+                        for k in 3..6 {
                             f.level(p[k], p[k + 1], flights[0].zb, side);
                         }
-                        f.leg(p[5], p[6], Floor::Steps(flights[1]), side);
+                        f.leg(p[6], p[7], Floor::Steps(flights[1]), side);
                     }
-                    StairKind::Spiral if st.path.len() > 2 => {
-                        f.level(st.path[0].0, st.path[1].0, z + DECK_PAVING, on_deck);
+                    StairKind::Spiral if st.path.len() > 3 => {
+                        for k in 0..2 {
+                            f.level(st.path[k].0, st.path[k + 1].0, z + DECK_PAVING, SPIRAL_ASIDE);
+                        }
                         let spiral = st.spiral(z, gz);
-                        let pieces = (st.path.len() - 2) as f32;
-                        for k in 2..st.path.len() {
-                            f.leg(st.path[k - 1].0, st.path[k].0, Floor::Spiral(spiral, (k as f32 - 1.5) / pieces), SPIRAL_ASIDE);
+                        let pieces = (st.path.len() - 3) as f32;
+                        for k in 3..st.path.len() {
+                            f.leg(st.path[k - 1].0, st.path[k].0, Floor::Spiral(spiral, (k as f32 - 2.5) / pieces), SPIRAL_ASIDE);
                         }
                     }
                     _ => {
@@ -217,8 +232,9 @@ impl BridgeFloors {
         for &(m, n) in &walk.raised {
             let (a, b) = (walk.nodes[m as usize].pos, walk.nodes[n as usize].pos);
             if !f.legs.contains_key(&between(a, b)) {
-                let z = |p: Vec2| f.decks.get(&at(p)).map_or_else(|| ground(p), |z| z + DECK_PAVING);
-                f.leg(a, b, Floor::Deck { a, za: z(a), b, zb: z(b) }, on_deck);
+                let [za, zb] = [a, b].map(|p| f.decks.get(&at(p)).copied().unwrap_or_else(|| ground(p)));
+                let [a1, b1] = level_ends(a, b);
+                f.leg(a, b, Floor::Deck { a: a1, za, b: b1, zb }, on_deck);
             }
         }
         f
@@ -264,39 +280,55 @@ impl BridgeFloors {
     }
 }
 
+/// Between which two points the deck from the end `a` of a footbridge to the
+/// raised path it joins at `b` (or the other way) goes up or down, evenly:
+/// level over the bridge's own end, and around the corner on to the path.
+pub fn level_ends(a: Vec2, b: Vec2) -> [Vec2; 2] {
+    let level = (b - a).normalize_or_zero() * JOIN_LEVEL.min(a.distance(b) * 0.25);
+    [a + level, b - level]
+}
+
+/// How far the deck between a footbridge and a raised path is level from
+/// either end, meters.
+const JOIN_LEVEL: f32 = 2.0;
+
 /// How far to the side of a spiral's walk line there is room: between its
 /// column and its rail.
 const SPIRAL_ASIDE: f32 = SPIRAL_OUTER - SPIRAL_WALK - HALF_BODY;
 
 impl Stair {
-    /// The flights of steps of these stairs, from a deck at `z` with its end
-    /// at `top` down to the sidewalk at `foot`, at `gz`: one, two with a
-    /// landing between them (a switchback's), none for a spiral.
+    /// The flights of steps of these stairs, from the paving of a deck at `z`
+    /// with its end at `top` down to the sidewalk at `foot`, at `gz`: one, two
+    /// with a landing between them (a switchback's), none for a spiral.
     pub fn flights(&self, top: Vec2, foot: Vec2, z: f32, gz: f32) -> Vec<Flight> {
+        let z = z + DECK_PAVING;
         match self.kind {
             StairKind::Spiral => Vec::new(),
-            StairKind::Switchback if self.path.len() >= 7 => {
+            StairKind::Switchback if self.path.len() >= 8 => {
                 let p = &self.path;
-                let half_way = gz + (z - gz) * p[2].1 / p[1].1.max(0.1);
-                vec![Flight { a: p[1].0, za: z, b: p[2].0, zb: half_way }, Flight { a: p[5].0, za: half_way, b: p[6].0, zb: gz }]
+                let half_way = gz + (z - gz) * p[3].1 / p[2].1.max(0.1);
+                vec![Flight { a: p[2].0, za: z, b: p[3].0, zb: half_way }, Flight { a: p[6].0, za: half_way, b: p[7].0, zb: gz }]
             }
             _ => {
                 let run = top.distance(foot);
-                if run < 0.5 || z - gz < 0.5 {
+                if run < 0.5 {
                     return Vec::new();
                 }
-                // [r19-photo] From the deck's edge (half its width on from
-                // the top node), not from under the deck: the first steps
-                // were inside the slab and the flight came out under it a
-                // meter below the deck's top.
-                vec![Flight { a: top + (foot - top) / run * STRAIGHT_HEAD.min(run * 0.5), za: z, b: foot, zb: gz }]
+                // [r19-photo] From the deck's edge (`head` on from the top
+                // node), not from under the deck: the first steps were inside
+                // the slab and the flight came out under it a meter below the
+                // deck's top.
+                let head = top + (foot - top) / run * self.head.min(run * 0.5);
+                // (By a slope the sidewalk may lie higher than the deck.)
+                vec![if z < gz { Flight { a: foot, za: gz, b: head, zb: z } } else { Flight { a: head, za: z, b: foot, zb: gz } }]
             }
         }
     }
 
-    /// These stairs as a spiral from a deck at `z` to the sidewalk at `gz`.
+    /// These stairs as a spiral from the paving of a deck at `z` to the
+    /// sidewalk at `gz`.
     pub fn spiral(&self, z: f32, gz: f32) -> SpiralFlight {
-        SpiralFlight { centre: self.centre, along: self.along, out: self.out, z, gz }
+        SpiralFlight { centre: self.centre, along: self.along, out: self.out, z: z + DECK_PAVING, gz }
     }
 }
 
@@ -374,12 +406,12 @@ mod tests {
         assert!((f.height(Vec2::new(t * 3.0, 0.0)) - (6.0 - r * 3.5)).abs() < 1e-3, "half way over at the edge");
     }
 
-    /// Once around and a half: each turn at its own height.
+    /// Once around and a quarter: each turn at its own height.
     #[test]
     fn a_foot_on_a_spiral_is_on_the_step_of_its_turn() {
         let st = Stair::plan(Vec2::ZERO, Vec2::X, Vec2::Y, SPIRAL_NEEDS, 6.0);
         assert_eq!(st.kind, StairKind::Spiral);
-        let s = st.spiral(6.0, 0.0);
+        let s = st.spiral(6.0 - DECK_PAVING, 0.0);
         let (n, r) = s.steps();
         for k in 0..n {
             let share = (k as f32 + 0.5) / n as f32;

@@ -602,12 +602,14 @@ impl World {
         !self.walk.raised.is_empty() && (self.walk.level_at_node(from) > 0.0 || self.walk.level_at_node(to) > 0.0)
     }
 
-    /// [r4-crossings] A cyclist on a footbridge's stairs or deck (a raised
-    /// walkway leg): the bike is wheeled there (`step_rider` slows them to
-    /// a walk), so the figure is drawn on foot, not riding up the steps.
+    /// [r4-crossings] A cyclist on a footbridge's stairs or deck, or
+    /// [r45-crowd] anywhere on the walkers' way (`leg_on_walk_graph`): the
+    /// bike is wheeled there (`step_rider` slows them to a walk and gives them
+    /// a walker's place), so the figure is drawn on foot, not riding up the
+    /// steps.
     pub fn wheeling_bike(&self, c: &Citizen) -> bool {
         match &c.activity {
-            Activity::Traveling { path, idx, .. } if c.mode == crate::citizens::TravelMode::Bike && *idx > 0 && *idx < path.len() => self.leg_raised(path[*idx - 1], path[*idx]),
+            Activity::Traveling { path, idx, .. } if c.mode == crate::citizens::TravelMode::Bike && *idx > 0 && *idx < path.len() => self.leg_on_walk_graph(path[*idx - 1], path[*idx]),
             _ => false,
         }
     }

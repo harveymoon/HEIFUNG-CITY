@@ -79,6 +79,10 @@ impl World {
         if purpose == Purpose::Wander && to.is_none() && self.truck_arrive(id) {
             return;
         }
+        // [r45-crowd] On their feet in a park with no seat left.
+        if purpose == Purpose::Wander && to.is_none() && self.stands_about(id) {
+            return;
+        }
         // A park is not a building to go inside: walk its paths to a free
         // seat on a bench ([benches]), held from now so nobody else takes it.
         // [under-construction] A park that is a site (or coming down) has
@@ -152,7 +156,9 @@ impl World {
                 c.activity = Activity::Idle;
                 c.inside = None;
                 // Not straight back to the park: give it half an hour.
-                c.next_decision_tick = tick + 30;
+                if let Some(lot) = lot {
+                    self.stand_about(id, lot);
+                }
                 return;
             }
         }

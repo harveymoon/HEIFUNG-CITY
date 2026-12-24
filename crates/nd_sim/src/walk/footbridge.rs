@@ -45,7 +45,7 @@ impl Footbridge {
 }
 
 /// [r5-stairs] How a footbridge's stairs come down at one end.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum StairKind {
     /// No stairs: the end joins another deck or a raised path.
     #[default]
@@ -75,6 +75,10 @@ pub struct Stair {
     pub out: Vec2,
     /// A spiral's axis (else the deck's end).
     pub centre: Vec2,
+    /// [r45-crowd] How far on from the deck's end a straight flight leaves
+    /// the deck: past the edges of every deck that meets there
+    /// (`WalkGraph::fit_stair_heads`), meters.
+    pub head: f32,
 }
 
 impl Stair {
@@ -95,6 +99,42 @@ impl Stair {
     /// The foot (None without stairs).
     pub fn foot(&self) -> Option<Vec2> {
         self.path.last().map(|p| p.0)
+    }
+
+    /// [r45-crowd] How far on past its end the deck runs over the head of
+    /// these stairs, which all leave it through its side: half its width, or
+    /// over the quarter of a spiral's tower on this side of its first step.
+    pub fn deck_past(&self) -> f32 {
+        if self.kind == StairKind::Spiral { SPIRAL_SHIFT + SPIRAL_OUTER } else { crate::junctions::FOOTBRIDGE_WIDTH * 0.5 }
+    }
+
+    /// [r45-crowd] The ground the stairs leave no way through, where there is
+    /// less than `HEADROOM` under them: the middle of it from end to end, and
+    /// half its width. The lower steps of the last flight; all of a spiral.
+    pub fn footprint(&self) -> Option<(Vec2, Vec2, f32)> {
+        use crate::junctions::FOOTBRIDGE_WIDTH;
+        let &[.., (a, la), (b, lb)] = &self.path[..] else { return None };
+        let half = match self.kind {
+            StairKind::None => return None,
+            StairKind::Straight => FOOTBRIDGE_WIDTH * 0.5,
+            StairKind::Switchback => SWITCHBACK_FLIGHT * 0.5,
+            StairKind::Spiral => return Some((self.centre - self.along * SPIRAL_OUTER, self.centre + self.along * SPIRAL_OUTER, SPIRAL_OUTER)),
+        };
+        Some((a.lerp(b, ((la - HEADROOM) / (la - lb).max(0.1)).clamp(0.0, 1.0)), b, half))
+    }
+
+    /// [r45-crowd] The ground plan of the stairs where nothing may lie over
+    /// them: the middle of it from end to end, and half its width. (The upper
+    /// half of a straight flight starts wherever the decks there end.)
+    fn ground(&self) -> Option<(Vec2, Vec2, f32)> {
+        let half = crate::junctions::FOOTBRIDGE_WIDTH * 0.5;
+        let (top, foot) = (self.path.first()?.0, self.foot()?);
+        match self.kind {
+            StairKind::None => None,
+            StairKind::Straight => Some((top.midpoint(foot), foot, half)),
+            StairKind::Switchback => Some((top + self.along * half, top + self.along * (SWITCHBACK_NEEDS - 0.8), SWITCHBACK_FLIGHT + SWITCHBACK_GAP * 0.5)),
+            StairKind::Spiral => Some((self.centre, self.centre, SPIRAL_OUTER)),
+        }
     }
 
     /// [r5-stairs] Lay out stairs from a deck end `top` at `level`, running
@@ -123,6 +163,9 @@ impl Stair {
                 let run = level * 0.5 / STAIR_GRADE;
                 let mid = level * 0.5;
                 let land = head + run + SWITCHBACK_LANDING * 0.5;
+                // ([r45-crowd] Onto a flight straight on, not at an angle over
+                // the corner of its first step.)
+                path.push((top - out * o + along * (head - HEAD_ON), level));
                 path.push((top - out * o + along * head, level));
                 path.push((top - out * o + along * (head + run), mid));
                 path.push((top - out * o + along * land, mid));
@@ -131,33 +174,64 @@ impl Stair {
                 path.push((top + out * o + along * head, 0.0));
             }
             StairKind::Spiral => {
-                // On from the deck's end a step out from the road, then
-                // round the column one and a half turns, the walk line
+                // [r45-crowd] On over the deck to the outer half of its side,
+                // off it there like every other stair (off its end, a corner
+                // deck on to the next bridge lay over the first steps), and
+                // round the column one and a quarter turns, the walk line
                 // `SPIRAL_WALK` from its axis, to a foot on the pavement on
                 // the far side of the tower.
-                let start = top + out * SPIRAL_SHIFT;
-                centre = start + along * SPIRAL_WALK;
+                centre = top + out * SPIRAL_SHIFT + along * SPIRAL_WALK;
+                let start = centre + out * SPIRAL_WALK;
+                path.push((start - along * HEAD_ON, level));
                 path.push((start, level));
-                let stair = Stair { kind, path: Vec::new(), along, out, centre };
+                let stair = Stair { kind, path: Vec::new(), along, out, centre, head: 0.0 };
                 for k in 1..=SPIRAL_PIECES {
                     let f = k as f32 / SPIRAL_PIECES as f32;
                     path.push((stair.spiral_point(f, SPIRAL_WALK), level * (1.0 - f)));
                 }
             }
         }
-        Stair { kind, path, along, out, centre }
+        Stair { kind, path, along, out, centre, head: STRAIGHT_HEAD }
     }
 
     /// [r5-stairs] The point `r` from a spiral's axis a share `f` of the
     /// way round it from the top (0) to the foot (1).
     pub fn spiral_point(&self, f: f32, r: f32) -> Vec2 {
         let a = SPIRAL_TURNS * std::f32::consts::TAU * f;
-        self.centre + (-self.along * a.cos() + self.out * a.sin()) * r
+        self.centre + (self.out * a.cos() + self.along * a.sin()) * r
     }
 }
 
 /// [r5-stairs] Rise over run of a footbridge's flights (6 m up in 10 m).
 pub const STAIR_GRADE: f32 = 0.6;
+/// [r45-crowd] The walk onto a switchback or a spiral comes straight on to its
+/// first step from this far before it, meters.
+const HEAD_ON: f32 = 0.6;
+/// [r45-crowd] Lower than this over the sidewalk a flight is in the way of
+/// whoever comes along under it (2.2 m clear, and the flight itself), meters.
+const HEADROOM: f32 = 2.5;
+/// [r45-crowd] The sidewalk goes past the stairs this far from their side (a
+/// spiral's is round, and takes the sidewalk to its curb), and back to its line
+/// this far before and behind them, meters.
+const PAST_STAIRS: f32 = 0.28;
+const PAST_A_TOWER: f32 = 0.08;
+const BEFORE_STAIRS: f32 = 0.6;
+
+/// [r45-crowd] Does the way from `p` to `q` come through the ground (or within
+/// a shoulder of it) from `from` to `to`, `half` to either side?
+fn runs_through(p: Vec2, q: Vec2, from: Vec2, to: Vec2, half: f32) -> bool {
+    let len = from.distance(to).max(0.01);
+    let d = (to - from) / len;
+    let at = |x: Vec2| ((x - from).dot(d), (x - from).perp_dot(d));
+    let ((s0, x0), (s1, x1)) = (at(p), at(q));
+    let (lo, hi) = (0.1, len - 0.1);
+    if s0.max(s1) < lo || s0.min(s1) > hi {
+        return false;
+    }
+    let across = |s: f32| if (s1 - s0).abs() < 1e-3 { x0 } else { x0 + (x1 - x0) * ((s - s0) / (s1 - s0)).clamp(0.0, 1.0) };
+    let (y0, y1) = (across(lo), across(hi));
+    (y0.min(y1)..=y0.max(y1)).contains(&0.0) || y0.abs().min(y1.abs()) < half + 0.2
+}
 /// [r5-stairs] Pavement a straight flight takes from the deck's end, with
 /// a little to spare.
 pub const STRAIGHT_NEEDS: f32 = crate::junctions::FOOTBRIDGE_RUN + 0.8;
@@ -175,7 +249,7 @@ pub const SWITCHBACK_NEEDS: f32 = crate::junctions::FOOTBRIDGE_WIDTH * 0.5 + cra
 pub const SPIRAL_WALK: f32 = 1.1;
 pub const SPIRAL_OUTER: f32 = 1.7;
 pub const SPIRAL_INNER: f32 = 0.24;
-pub const SPIRAL_TURNS: f32 = 1.5;
+pub const SPIRAL_TURNS: f32 = 1.25;
 pub const SPIRAL_SHIFT: f32 = 0.1;
 pub const SPIRAL_PIECES: usize = 19;
 /// [r5-stairs] Pavement a spiral takes from the deck's end.
@@ -253,25 +327,41 @@ impl WalkGraph {
         // stand clear (the biggest there is room for when none do).
         let end = |i: usize, out: f32| -> Option<(Vec2, Stair, bool)> {
             let (top, along, sid) = further_along(roads, ways[i].1, ways[i].0, usual[i], out)?;
+            // [r45-crowd] Out from under the deck: over a slip road's mouth it
+            // may come from the pavement's far side, and the top of a spiral
+            // there wound back up into it.
             let side = self.away_from_road(top, along, sid, roads);
+            let side = if side.dot(usual[i] - usual[1 - i]) < 0.0 { -side } else { side };
             let room = self.stair_room(k, top, along, sid, roads);
             let stairs = [room, room.min(SWITCHBACK_NEEDS), room.min(SPIRAL_NEEDS)].map(|r| Stair::plan(top, along, side, r, FOOTBRIDGE_LEVEL));
-            let clear = stairs.iter().position(|s| s.path.iter().all(|p| !roads.on_asphalt(p.0)));
+            let off_the_road = |s: &Stair| s.path.iter().all(|p| !roads.on_asphalt(p.0));
+            // [r45-crowd] The biggest whose foot is still on the sidewalk,
+            // around a bend too (one stood 8 m up in the hillside beside it).
+            let on_the_walk = |s: &Stair| s.foot().and_then(|p| Some((p, roads.nearest_street(p)?))).is_some_and(|(p, (s, _, q))| q.distance(p) < roads.segment(s).half_width() + crate::zoning::SIDEWALK);
+            let clear = stairs.iter().position(|s| off_the_road(s) && on_the_walk(s)).or_else(|| stairs.iter().position(off_the_road));
             let [first, ..] = &stairs;
             Some((top, clear.map_or_else(|| first.clone(), |n| stairs[n].clone()), clear.is_some()))
         };
         // Over a street both ends go together, square across it; over a
         // slip road's mouth each stands on its own street.
+        // [r45-crowd] And at the first place where it is in nobody's way, if
+        // there is one.
         let together = ways[0] == ways[1];
-        let steps = || (0..=BRIDGE_REACH as usize).map(|m| m as f32);
+        let places = |i: usize| (0..=BRIDGE_REACH as usize).filter_map(move |m| Some((m, end(i, m as f32).filter(|e| e.2)?)));
+        let free = |a: &(Vec2, Stair, bool), b: &(Vec2, Stair, bool)| !self.in_the_way(k, [a.0, b.0], [&a.1, &b.1], roads);
         let found = if together {
-            steps().find_map(|out| {
-                let (a, b) = (end(0, out)?, end(1, out)?);
-                (a.2 && b.2).then_some([a, b])
-            })
+            let pairs = || places(0).filter_map(|(m, a)| Some([a, end(1, m as f32).filter(|b| b.2)?]));
+            pairs().find(|[a, b]| free(a, b)).or_else(|| pairs().next())
         } else {
-            let one = |i: usize| steps().find_map(|out| end(i, out).filter(|e| e.2));
-            one(0).zip(one(1)).map(|(a, b)| [a, b])
+            let (a, b) = (places(0).next()?.1, places(1).next()?.1);
+            let further = |i: usize, other: &(Vec2, Stair, bool)| places(i).map(|e| e.1).find(|e| if i == 0 { free(e, other) } else { free(other, e) });
+            Some(if let Some(b) = further(1, &a) {
+                [a, b]
+            } else if let Some(a) = further(0, &b) {
+                [a, b]
+            } else {
+                [a, b]
+            })
         };
         // [r40-junction] (PT31-5) Nowhere with pavement under both ends (a
         // junction edit left the street too short between two junctions,
@@ -279,6 +369,32 @@ impl WalkGraph {
         // stairs and columns on the asphalt.
         let [a, b] = found?;
         Some(([a.0, b.0], [a.1, b.1]))
+    }
+
+    /// [r45-crowd] Would crossing `k`'s bridge, its `deck` with these `stairs`,
+    /// lie over another's stairs or have its own under another's deck, or would
+    /// a raised path run through it? (Where a flight only starts under a deck,
+    /// it is fitted to it: `fit_stair_heads`.)
+    fn in_the_way(&self, k: u32, deck: [Vec2; 2], stairs: [&Stair; 2], roads: &RoadNetwork) -> bool {
+        use crate::junctions::{FOOTBRIDGE_LEVEL, FOOTBRIDGE_WIDTH};
+        let over = |d: &[Vec2; 2], st: &Stair| st.ground().is_some_and(|(p, q, half)| geom::segment_distance_between(d[0], d[1], p, q) < FOOTBRIDGE_WIDTH * 0.5 + half - 0.1);
+        let others = || self.footbridges.iter().filter(|f| f.crossing != k);
+        if others().any(|f| f.stairs.iter().any(|st| over(&deck, st)) || stairs.iter().any(|st| over(&f.top, st))) {
+            return true;
+        }
+        let node = self.crossings[k as usize].node;
+        let r = Vec2::splat(FOOTBRIDGE_WIDTH);
+        roads.segments_in_box(deck[0].min(deck[1]) - r, deck[0].max(deck[1]) + r).any(|s| {
+            let sg = roads.segment(s);
+            if !sg.alive || !sg.viaduct || sg.kind != RoadKind::Path || [sg.a, sg.b].iter().any(|n| node == Some(*n)) {
+                return false;
+            }
+            let (a, b) = roads.segment_points(s);
+            // How high the path is where it comes nearest the deck.
+            let (t, _) = (0..=8).map(|i| deck[0].lerp(deck[1], i as f32 / 8.0)).map(|p| (geom::project_on_segment(p, a, b), p)).map(|((t, q), p)| (t, q.distance(p))).min_by(|x, y| x.1.total_cmp(&y.1)).unwrap();
+            let level = roads.node(sg.a).level * (1.0 - t) + roads.node(sg.b).level * t;
+            (level - FOOTBRIDGE_LEVEL).abs() < HEADROOM && geom::segment_distance_between(deck[0], deck[1], a, b) < FOOTBRIDGE_WIDTH * 0.5 + sg.half_width() + 0.6
+        })
     }
 
     /// [r5-stairs] Across the pavement at `p` away from street `sid`'s
@@ -509,6 +625,74 @@ impl WalkGraph {
         self.crossings[k as usize].bridged = true;
         self.footbridges.push(Footbridge { crossing: k, top: tops, foot: feet, level: FOOTBRIDGE_LEVEL, width: FOOTBRIDGE_WIDTH, nodes: [nodes[0], nodes[2], nodes[1], nodes[3]], joined, path_join, stairs });
         true
+    }
+
+    /// [r45-crowd] The sidewalk past a footbridge's stairs, and back from their
+    /// foot to the crossing they stand in for, goes around their lower steps,
+    /// on the curb's side (free on every street; past the other side there may
+    /// be a wall). It ran on through them: walkers were sunk to the chest in
+    /// the steps, and riders wheeling their bikes back from the foot stood in
+    /// the way of those still coming down, for good.
+    pub(super) fn walk_around_stairs(&mut self) {
+        // Beside the steps before and past them, the ground they take, and
+        // the foot's node.
+        let mut blocks: Vec<([u32; 2], (Vec2, Vec2, f32), u32)> = Vec::new();
+        for i in 0..self.footbridges.len() * 2 {
+            let f = &self.footbridges[i / 2];
+            let (stair, foot) = (&f.stairs[i % 2], f.nodes[i % 2]);
+            let Some(taken) = stair.footprint() else { continue };
+            let (from, to, half) = taken;
+            let d = (to - from).normalize_or(stair.along);
+            let aside = -stair.out * (half + if stair.kind == StairKind::Spiral { PAST_A_TOWER } else { PAST_STAIRS });
+            let beside = [from - d * BEFORE_STAIRS + aside, to + d * BEFORE_STAIRS + aside];
+            let (lifted, on) = (self.nodes[foot as usize].lifted, self.nodes[foot as usize].on);
+            let beside = beside.map(|p| {
+                let n = self.add_node(p, None);
+                (self.nodes[n as usize].lifted, self.nodes[n as usize].on) = (lifted, on);
+                n
+            });
+            self.link(beside[0], beside[1], false);
+            blocks.push((beside, taken, foot));
+        }
+        if blocks.is_empty() {
+            return;
+        }
+        let near = crate::geom::Grid::new(
+            NODE_CELL,
+            blocks.iter().map(|&(_, (from, to, half), _)| {
+                let r = Vec2::splat(half + 0.5);
+                (from.min(to) - r, from.max(to) + r)
+            }),
+        );
+        let sidewalk = |e: &WalkEdge| e.cross == NO_CROSSING && !(e.raised || e.gate || e.park || e.interior);
+        let first_new = blocks[0].0[0];
+        let mut through: Vec<(u32, u32, usize)> = Vec::new();
+        for a in 0..first_new {
+            for e in self.adj[a as usize].iter().filter(|e| e.to > a && e.to < first_new && sidewalk(e)) {
+                let (p, q) = (self.nodes[a as usize].pos, self.nodes[e.to as usize].pos);
+                let in_the_way = near.in_box(p.min(q), p.max(q)).into_iter().map(|k| k as usize).find(|&k| {
+                    let (_, (from, to, half), foot) = blocks[k];
+                    // From the foot itself: only back beside the steps.
+                    let other = if a == foot { Some(q) } else if e.to == foot { Some(p) } else { None };
+                    other.map_or_else(|| runs_through(p, q, from, to, half), |o| (o - self.nodes[foot as usize].pos).dot(to - from) < 0.0)
+                });
+                if let Some(k) = in_the_way {
+                    through.push((a, e.to, k));
+                }
+            }
+        }
+        for (a, b, k) in through {
+            let (beside, _, foot) = blocks[k];
+            for (n, o) in [(a, b), (b, a)] {
+                self.adj[n as usize].retain(|e| e.to != o || !sidewalk(e));
+                let p = self.nodes[n as usize].pos;
+                let [d0, d1] = beside.map(|v| self.nodes[v as usize].pos.distance(p));
+                let v = beside[(n == foot || d1 < d0) as usize];
+                if !self.adj[n as usize].iter().any(|e| e.to == v) {
+                    self.link(n, v, false);
+                }
+            }
+        }
     }
 
     /// [r39-roads] From pavement node `n` on along `along`, the last node

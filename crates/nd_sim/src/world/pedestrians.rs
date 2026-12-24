@@ -236,7 +236,10 @@ pub(super) fn keep_of(seed: u64) -> f32 {
 /// ... and do, on a leg with `room` to the left (-) and right of it: further
 /// out where it is wide.
 pub(super) fn keep_right(keep: f32, (lo, hi): (f32, f32)) -> f32 {
-    (if hi - lo > 4.0 { keep * 1.8 } else { keep }).clamp(lo + 0.2, (hi - 0.2).max(lo + 0.2))
+    if hi - lo < 0.4 {
+        return (lo + hi) * 0.5;
+    }
+    (if hi - lo > 4.0 { keep * 1.8 } else { keep }).clamp(lo + 0.2, hi - 0.2)
 }
 
 fn walking(c: &Citizen) -> bool {
@@ -316,10 +319,12 @@ impl World {
             } else if c.mode == TravelMode::Bike && matches!(c.activity, Activity::Traveling { .. }) {
                 // A rider waiting at a stop longer than any light keeps
                 // one waiting is no queue's head: those behind go round
-                // (as they did behind any stopped rider before).
+                // (as they did behind any stopped rider before). [r45-crowd]
+                // At the stop itself, not the time it took to get there: in a
+                // long queue at a busy light everybody went on past the rest.
                 let tick = self.clock.tick;
                 let queue = self.peds.riders.get(&id).map_or(0, |r| match r.waiting {
-                    Some((_, since)) if tick.saturating_sub(since) <= super::riders::QUEUE_HEAD_TICKS => 1,
+                    Some((_, since)) if tick.saturating_sub(if r.line_since > 0 { r.line_since } else { since }) <= super::riders::QUEUE_HEAD_TICKS => 1,
                     Some(_) => 0,
                     None if r.queue > 0 => r.queue + 1,
                     None => 0,
@@ -1185,7 +1190,7 @@ impl World {
             // [r45-crowd] (Over a crossing they go beside each other as they
             // stood, not all to its right-hand side.)
             if w.crossing.is_none() {
-                w.side += (keep - w.side) * 0.25;
+                w.side = (w.side + (keep - w.side) * 0.25).clamp(lo, hi.max(lo));
             }
             // Personal space: past someone going the same way (or standing)
             // with room beside them, else fall in behind; aside for anyone

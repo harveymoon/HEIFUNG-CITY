@@ -1069,6 +1069,8 @@ impl WalkGraph {
                 }
             }
         }
+        self.fit_stair_heads();
+        self.walk_around_stairs();
         self.reindex();
     }
 }

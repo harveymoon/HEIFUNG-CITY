@@ -732,6 +732,9 @@ fn a_storm_clears_the_sand_and_people_come_back_little_by_little() {
     assert!(w.parks.under_roofs.iter().all(|(id, at)| at.y.abs() < 14.0 && matches!(w.citizens[*id].activity, Activity::Traveling { to: None, .. })), "on their way there");
     assert!(!on_the_way(&w), "the latecomer turned around");
     assert!(!sunning.iter().any(|t| still_there(&w, *t)) && still_there(&w, indoors), "visitors left the sand, not the museum");
+    // (Nobody walks in this test: the visitors' next step takes them away.)
+    w.tourism.tourists.clear();
+    w.reckon_beach_crowds();
     assert_eq!((crowd(&w), w.sand_packed()), (0, 4));
     assert!(!w.park_open_for_visits(beach), "no visits planned");
     assert_eq!(w.choose_place(late, LandUse::Park, false), None, "nobody sets out in a storm");
@@ -754,6 +757,8 @@ fn a_storm_clears_the_sand_and_people_come_back_little_by_little() {
 fn in_a_drizzle_a_few_stay_on_the_sand() {
     let (mut w, _, beach) = beach_behind(LandUse::Park);
     let sitters = lie_on_the_sand(&mut w, beach, None, 0);
+    // (It never rains on the test town's desert.)
+    w.weather.climate = crate::landscape::Climate::Temperate;
     w.weather.cloud = 0.68;
     let gone = minutes_of_packing(&mut w, &sitters, 25);
     let left = on_the_sand(&w, &sitters).len();

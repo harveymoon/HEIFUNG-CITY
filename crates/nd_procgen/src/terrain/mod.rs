@@ -30,6 +30,7 @@ pub mod relief;
 pub mod wild_ground;
 mod heightfield;
 mod junction_look;
+mod parapets;
 mod retaining;
 /// [r43-surf] Boulders, driftwood and dune grass.
 pub mod shore_props;

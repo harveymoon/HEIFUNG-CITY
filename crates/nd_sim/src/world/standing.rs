@@ -529,7 +529,8 @@ impl World {
     }
 
     /// `lo..hi` either side of the leg `a` to `b`, no further than the lots
-    /// built on beside it: past their lines are their walls.
+    /// built on beside it (past their lines are their walls) and the lower
+    /// steps of a footbridge's stairs.
     fn between_buildings(&self, places: &Places, a: Vec2, b: Vec2, mut lo: f32, mut hi: f32) -> (f32, f32) {
         let len = a.distance(b);
         if len < 0.5 {
@@ -538,15 +539,21 @@ impl World {
         let dir = (b - a) / len;
         let right = Vec2::new(-dir.y, dir.x);
         let m = Vec2::splat(hi.max(-lo));
-        for lot in self.lots_in(places, a.min(b) - m, a.max(b) + m) {
-            if lot.building.is_none() || lot.park.is_some() {
-                continue;
+        let built = self.lots_in(places, a.min(b) - m, a.max(b) + m).into_iter().filter(|lot| lot.building.is_some() && lot.park.is_none());
+        let mut outlines: Vec<std::borrow::Cow<[Vec2]>> = built.map(|lot| lot.polygon.as_slice().into()).collect();
+        if !self.leg_raised(a, b) {
+            let near = |p: Vec2| crate::geom::project_on_segment(p, a, b).1.distance(p) < 8.0;
+            for (from, to, half) in self.walk.footbridges.iter().flat_map(|f| &f.stairs).filter_map(|s| s.footprint()).filter(|s| near(s.1)) {
+                let side = (to - from).normalize_or_zero().perp() * half;
+                outlines.push(vec![from - side, to - side, to + side, from + side].into());
             }
+        }
+        for outline in &outlines {
             let at = |p: Vec2| ((p - a).dot(dir), (p - a).dot(right));
-            let n = lot.polygon.len();
+            let n = outline.len();
             let (mut left, mut to_right, mut through) = (f32::INFINITY, f32::INFINITY, false);
             for i in 0..n {
-                let ((s0, x0), (s1, x1)) = (at(lot.polygon[i]), at(lot.polygon[(i + 1) % n]));
+                let ((s0, x0), (s1, x1)) = (at(outline[i]), at(outline[(i + 1) % n]));
                 // The part of this side beside the leg.
                 let (t0, t1) = if (s1 - s0).abs() < 1e-4 {
                     if !(0.05..=len - 0.05).contains(&s0) {

@@ -118,6 +118,19 @@ pub(super) fn tick(w: &mut World, n: u32) {
     }
 }
 
+/// [r45-crowd] `n` more people, like the first in town.
+pub(super) fn more_people(w: &mut World, n: usize) -> Vec<CitizenId> {
+    let one = w.citizens.values().next().unwrap().clone();
+    (0..n).map(|k| w.citizens.insert(Citizen { seed: 1 + k as u64, home: None, ..one.clone() })).collect()
+}
+
+/// Pairs of these riders closer than 0.4 m, where they are drawn.
+pub(super) fn inside_each_other(w: &World, ids: &[CitizenId]) -> usize {
+    let on_the_way = ids.iter().filter_map(|&id| w.citizens.get(id).filter(|c| c.activity.is_traveling()).map(|c| (id, c)));
+    let at: Vec<(Vec2, f32)> = on_the_way.map(|(id, c)| (c.pos + crate::rider_pose::lane_offset(w, id, c.heading), w.rider_level(c))).collect();
+    (0..at.len()).map(|i| at[i + 1..].iter().filter(|b| at[i].0.distance(b.0) < 0.4 && (at[i].1 - b.1).abs() < 2.0).count()).sum()
+}
+
 /// Every building site finished at once.
 pub(super) fn finish_all(w: &mut World) {
     let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
