@@ -113,8 +113,8 @@ type DrawnCells = HashMap<CellKey, DrawnCell>;
 
 /// [r32-play] The street meshes for `w` (`StreetMeshes`), but for the squares
 /// that are, or come out, as `drawn` (their mark and hash) has them. For an
-/// `edit`, in its own frame, those play alone changed are left out as well
-/// (one square of a street kit can take 0.2 s). [r33-play] On the
+/// `edit`, in its own frame, those that play alone changed are left out as
+/// well: right after a land value update they took 0.2 s. [r33-play] On the
 /// pool, `halt` is asked between the passes (and inside the street
 /// drawing, every few runs and nodes): a player's edit recalls the world
 /// and waits for the job to let go of it, so the job stops within a few ms
