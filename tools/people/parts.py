@@ -109,9 +109,10 @@ def fine(kit, faces, times):
 
 class Shell:
     """A smooth shell over the scalp from a line up, `high(p, far)` thick,
-    `far` being the way to its edge."""
+    `far` being the way to its edge; `turned`: how far up that a band of
+    another cloth ends."""
 
-    def __init__(self, kit, name, line, high, faces, evens=8):
+    def __init__(self, kit, name, line, high, faces, evens=8, turned=0.0):
         self.kit, self.name, self.evens = kit, name, evens
         # Not on the ears.
         self.mix, t = fine(kit, faces[~kit.ear[kit.body_tris[faces]].any(1)], 2)
@@ -119,13 +120,22 @@ class Shell:
         mix, t, _ = mo.clip(t, hair.inside(kit, p, line), len(p))
         ids, self.tris = mo.compact(t[mo.largest(t, len(mix.idx))])
         self.mix = self.mix.then(mix.take(ids))
+        far = self._far(kit)
+        self.band = np.zeros(len(self.tris), int)
+        if turned:
+            mix, self.tris, there, _ = mo.cut_along(self.tris, turned - far, len(far))
+            self.mix, self.band = self.mix.then(mix), there.astype(int)
+            far = self._far(kit)
         t, p = self.tris, self.mix(kit.ref.v)
-        rim = p[np.unique(np.concatenate(mo.loops(t)))]
-        self.thick = high(p, np.sqrt(((p[:, None] - rim[None]) ** 2).sum(2)).min(1))
+        self.thick = high(p, far)
         self.relax = mo.Smooth(t, len(p))
         self.w = np.zeros((len(p), len(rg.BONES)))
         self.w[:, rg.INDEX["head"]] = 1
-        self.band = np.zeros(len(t), int)
+
+    def _far(self, kit):
+        p = self.mix(kit.ref.v)
+        rim = p[np.unique(np.concatenate(mo.loops(self.tris)))]
+        return np.sqrt(((p[:, None] - rim[None]) ** 2).sum(2)).min(1)
 
     def shape(self, s):
         p = self.mix(s.v)
@@ -265,8 +275,8 @@ class Shoes:
         # The sole's outline: round toe, waist on the inner side, round heel.
         x = 0.5 + 0.5 * np.cos(ang)
         z = np.sin(ang)
-        x = 0.5 + 0.5 * np.sign(np.cos(ang)) * np.abs(np.cos(ang)) ** 0.86
-        wide = np.interp(x, [0, 0.12, 0.35, 0.55, 0.74, 0.9, 1.0], [0.30, 0.35, 0.36, 0.42, 0.48, 0.42, 0.30]) * k
+        x = 0.5 + 0.5 * np.sign(np.cos(ang)) * np.abs(np.cos(ang)) ** np.where(np.cos(ang) > 0, 0.62, 0.86)
+        wide = np.interp(x, [0, 0.12, 0.35, 0.55, 0.74, 0.9, 1.0], [0.30, 0.35, 0.36, 0.42, 0.48, 0.475, 0.44]) * k
         wide = wide * self.slim * (1 - 1.6 * self.toe * smoothstep(0.82, 1.0, x))
         waist = np.where(z < 0, 0.05 * np.exp(-(((x - 0.42) / 0.16) ** 2)), 0) * k
         zz = np.sign(z) * np.abs(z) ** 0.80 * wide - np.sign(z) * waist
@@ -345,8 +355,8 @@ class Hat:
     """A shell over the skull that ends at a `line`, `high(p, far)` thick.
     (Hair under a hat is thin: hair.flat.)"""
 
-    def __init__(self, kit, name, faces, line, high, evens=30):
-        self.shell = Shell(kit, name, line, high, faces, evens)
+    def __init__(self, kit, name, faces, line, high, evens=30, turned=0.0):
+        self.shell = Shell(kit, name, line, high, faces, evens, turned)
         self.kit, self.name = kit, name
         self.tris, self.band, self.w = self.shell.tris, self.shell.band, self.shell.w
         q = self.shell.shape(kit.ref)[0]
@@ -388,7 +398,7 @@ class Hat:
 
 # Heights over the eyes of a cap's edge and a beanie's, as `SHORT`.
 CAP = [(0, 0.60), (40, 0.56), (70, 0.36), (95, 0.24), (130, 0.10), (180, 0.02)]
-BEANIE = [(0, 0.50), (45, 0.42), (75, 0.20), (100, 0.06), (130, -0.20), (180, -0.34)]
+BEANIE = [(0, 0.44), (45, 0.37), (72, 0.20), (100, 0.10), (130, -0.20), (180, -0.27)]
 
 
 class Cap(Hat):
@@ -447,14 +457,7 @@ class Beanie(Hat):
 
     def __init__(self, kit, faces):
         crown = kit.ref.v[kit.rig.crown, 1]
-        super().__init__(kit, "beanie", faces, BEANIE, lambda p, far: 0.11 + 0.055 * smoothstep(0.46, 0.38, far) + 0.26 * smoothstep(crown - 0.9, crown, p[:, 1]), evens=14)
-        far = self._far(kit)
-        self.band = np.where(far[self.tris].mean(1) < 0.38, 1, 0)
-
-    def _far(self, kit):
-        p = self.shell.mix(kit.ref.v)
-        rim = p[np.unique(np.concatenate(mo.loops(self.shell.tris)))]
-        return np.sqrt(((p[:, None] - rim[None]) ** 2).sum(2)).min(1)
+        super().__init__(kit, "beanie", faces, BEANIE, lambda p, far: 0.050 + 0.030 * smoothstep(0.0, 0.08, far) + 0.030 * smoothstep(0.46, 0.38, far) + 0.17 * smoothstep(crown - 0.8, crown, p[:, 1]), evens=8, turned=0.42)
 
 
 class Glasses:
@@ -514,7 +517,7 @@ class Glasses:
         c = np.array([s.v[e].mean(0) for e in self.eyes])
         k = s.k ** 0.5
         apart = np.linalg.norm(c[0] - c[1])
-        w, h = 0.41 * apart, 0.30 * apart
+        w, h = 0.395 * apart, 0.285 * apart
         mid = c.mean(0)
         # In front of the lashes, leaning like the face, down a little.
         z = max(e[:, 2].max() for e in (s.v[i] for i in self.eyes)) + 0.115 * k
@@ -525,17 +528,17 @@ class Glasses:
             o = np.array([mid[0] + m * 0.53 * apart, mid[1] - 0.03 * k, z])
             ring = o + np.stack([sq(np.cos(ang), 0.78) * w, sq(np.sin(ang), 0.84) * h * (1 + 0.06 * (np.sin(ang) > 0)), -0.18 * (np.cos(ang) * m * 0.5 + 0.5) ** 2 * k * 0.55 + 0 * ang], 1)
             rims.append(ring)
-            out.append(self._tube(ring, 0.022 * k, True))
+            out.append(self._tube(ring, 0.014 * k, True))
         a, b = rims[0][np.argmin(rims[0][:, 0])], rims[1][np.argmax(rims[1][:, 0])]
         f = np.linspace(0, 1, 5)[:, None]
         bridge = a * (1 - f) + b * f + [0, 0.05 * k, 0.02 * k] * (4 * f * (1 - f)) + [0, 0.03 * k, 0]
-        out.append(self._tube(bridge, 0.022 * k, False))
+        out.append(self._tube(bridge, 0.013 * k, False))
         for i, m in enumerate((1.0, -1.0)):
             hinge = rims[i][np.argmax(rims[i][:, 0] * m)] + [0, 0.05 * k, 0]
             ear = s.v[self.ears[i]].mean(0) + [m * 0.03 * k, 0.0, 0.0]
             behind = ear + [m * -0.02 * k, -0.22 * k, -0.20 * k]
             pts = np.array([hinge, hinge * [1, 0.5, 0.92] + ear * [0, 0.5, 0.08] + [m * 0.02 * k, 0, 0], hinge * 0.35 + ear * 0.65 + [m * 0.02 * k, 0, 0], ear, behind])
-            out.append(self._tube(pts, 0.018 * k, False))
+            out.append(self._tube(pts, 0.012 * k, False))
         if self.lens:
             for r in rims:
                 out.append(np.concatenate([r, r.mean(0, keepdims=True) + [0, 0, 0.03 * k]]))

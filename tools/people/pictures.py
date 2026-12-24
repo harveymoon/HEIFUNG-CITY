@@ -63,7 +63,7 @@ def even(x):
 
 
 def strands(path, seed, along, bend, turns, size=512):
-    """Ten centimeters of hair, strands running down: their lean across, and
+    """Six centimeters of hair, strands running down: their lean across, and
     how high each lies (every height as common, so a share of the hair is a
     share of its strands). `along`: how long the locks are, `bend`: how far
     they wander, `turns`: waves on the way down."""
@@ -78,10 +78,10 @@ def strands(path, seed, along, bend, turns, size=512):
         n = np.fft.ifft2(f).real
         return n / n.std()
 
-    h = streaks(5, along) * 0.55 + streaks(13, along * 1.6) * 0.8 + streaks(46, along * 2.2) * 0.9
+    h = streaks(4, along) * 0.95 + streaks(11, along * 1.6) * 0.65 + streaks(40, along * 2.2) * 0.40
     # Each lock has its own waves.
     lock = wave_noise(rng, size, size / 3.0, 0.6)
-    way = bend * np.sin(2 * np.pi * turns * y / size + lock * (1.1 if turns else 0)) + bend * 0.5 * wave_noise(rng, size, size / 2.0, 0.5)
+    way = bend * np.sin(2 * np.pi * turns * y / size + lock * (0.8 if turns else 0)) + bend * 0.5 * wave_noise(rng, size, size / 2.0, 0.5)
     at = (x + way) % size
     i = np.floor(at).astype(int)
     f = at - i
@@ -92,7 +92,7 @@ def strands(path, seed, along, bend, turns, size=512):
 
 
 def coils(path, size=512):
-    """Ten centimeters of tight coils: little rings, some over others."""
+    """Six centimeters of tight coils: little rings, some over others."""
     rng = np.random.default_rng(77)
     y, x = np.mgrid[0:size, 0:size].astype(float)
     top, cover = np.zeros((size, size)), np.zeros((size, size))
@@ -438,4 +438,4 @@ def face(kit, out):
 def build(out, kit):
     """All of them. Returns their size."""
     p = lambda n: os.path.join(out, n + ".dds")
-    return folds(p("folds")) + pores(p("pores")) + strands(p("hair_straight"), 61, 330, 5, 0) + strands(p("hair_wavy"), 62, 190, 26, 2) + coils(p("hair_coily")) + face(kit, out)
+    return folds(p("folds")) + pores(p("pores")) + strands(p("hair_straight"), 61, 330, 5, 0) + strands(p("hair_wavy"), 62, 260, 13, 2) + coils(p("hair_coily")) + face(kit, out)

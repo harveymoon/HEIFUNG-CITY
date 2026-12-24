@@ -3,7 +3,8 @@
 //! into one sheet without starting the game.
 //!
 //! `cargo run -p nd_app --features probes --example people_stage -- <out.png> <what> [hour] [near|closest] [from=N] [n=N] [w=N] [h=N] [turn=x]`
-//! `what`: crowd, faces, cuts, hair, ages, or one of the names in `scene`.
+//! `what`: crowd, faces, styles, ages, outfits, walk, or one of the names in
+//! `scene`.
 //! The surface shader is read from the source folder at the start, so it can
 //! be worked on without building anything.
 
@@ -138,6 +139,20 @@ fn scene(what: &str, opt: &dyn Fn(&str, f32) -> f32) -> (Vec<Cell>, usize, UVec2
             });
             (cells.collect(), ages.len(), UVec2::new(260, 620))
         }
+        // Every hair style on two women and two men, from ahead and behind.
+        "styles" => {
+            let mut cells = Vec::new();
+            for style in 0..7u8 {
+                for (woman, j) in [(true, 0u64), (true, 1), (false, 0), (false, 1)] {
+                    let (mut k, st) = (0..).map(|s| someone(from * 1000 + 31 + s * 17 + j * 5003, AGES[(j + s) as usize % 3], Tier::Mid)).find(|(k, _)| k.base.woman == woman && k.base.style == style).unwrap();
+                    k.extras = plain();
+                    for turn in [opt("turn", 0.55), opt("turn", 0.55) + 2.1] {
+                        cells.push(face(stand(k, st, 3, turn), 1.0, 0.40));
+                    }
+                }
+            }
+            (cells, 14, UVec2::new(260, 320))
+        }
         // Every outfit on a woman and a man, a few seeds each.
         "outfits" => {
             let per = opt("per", 4.0) as u64;
@@ -179,7 +194,9 @@ fn scene(what: &str, opt: &dyn Fn(&str, f32) -> f32) -> (Vec<Cell>, usize, UVec2
             let act = Act { doing, time: 3.0, ..person::act_of(&k, 3) };
             // Bit by bit from 1.2 m: chest, hips and shoes, front and back.
             if opt("detail", 0.0) > 0.0 {
-                for (t, y, tall) in [(0.25f32, 1.28f32, 0.62), (1.45, 1.20, 0.62), (3.3, 1.28, 0.62), (0.35, 0.80, 0.62), (3.4, 0.80, 0.62), (0.9, 0.12, 0.42)] {
+                let all = [(0.25f32, 1.28f32, 0.62), (1.45, 1.20, 0.62), (3.3, 1.28, 0.62), (0.35, 0.80, 0.62), (3.4, 0.80, 0.62), (0.9, 0.12, 0.42)];
+                let collar = [(0.0f32, 1.48f32, 0.26), (0.6, 1.48, 0.26), (1.57, 1.48, 0.26), (2.5, 1.48, 0.26), (3.14, 1.48, 0.26), (-0.6, 1.48, 0.26)];
+                for (t, y, tall) in if opt("detail", 0.0) > 1.0 { collar } else { all } {
                     let c = Vec3::Y * y;
                     cells.push(Cell { people: vec![Person { key: k, act, stature: st, at: Vec3::ZERO, turn: t }], eye: c + Vec3::new(1.35, 0.12, 0.0), look: c, fov: 2.0 * (tall * 0.5f32 / 1.2).atan() });
                 }

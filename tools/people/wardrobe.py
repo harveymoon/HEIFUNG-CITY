@@ -5,7 +5,7 @@ more line in people.py's list of parts."""
 import numpy as np
 
 import trims as tr
-from cuts import ARM_L, ARM_R, LEG_L, LEG_R, TORSO, Cut, Hem, folds, smoothstep
+from cuts import ARM_L, ARM_R, LEG_L, LEG_R, TORSO, Cut, Hem, folds, from_edge, smoothstep
 
 # Heights count from the hip joints. Where a top's own cloth leaves the suit
 # and hangs on by itself: over the hips, above where the legs part.
@@ -24,7 +24,7 @@ def neckline(kit, p, wide, front):
     x, z = q[:, 0], q @ np.array([0, -d[2], d[1]])
     ang = np.arctan2(np.abs(x), z)
     # (Higher at the nape, where the line would else dip between the shoulders.)
-    return np.hypot(np.hypot(x, z), 1.15 * np.minimum(h, 0)) - (wide + (front - wide) * smoothstep(1.5, 0.3, ang) - 0.12 * smoothstep(2.0, 3.0, ang))
+    return np.hypot(np.hypot(x, z), 1.15 * np.minimum(h, 0)) - (wide + (front - wide) * smoothstep(1.5, 0.3, ang) - 0.25 * smoothstep(1.9, 3.0, ang))
 
 
 def top(kit, name, sleeve, hem, wide=0.74, front=0.88, room=1.0, sleeve_room=0.13, cuffs=False, waistband=None, vee=None, bulk=0.0, pad=0.0, hang=0.16, rings=4, hem_room=0.17, flare=0.0, stripes=(), trims=(), folded=1.0, seed=1):
@@ -97,7 +97,7 @@ def top(kit, name, sleeve, hem, wide=0.74, front=0.88, room=1.0, sleeve_room=0.1
     w = [x[:8] + (x[8] * folded,) + x[9:] for x in w]
 
     # 1 the neck band, 2 cuffs and (where the cloth runs on) the waistband.
-    lines = [] if vee else [(1, 0.18 - neckline(kit, p, wide, front) - 9.0 * arm)]
+    lines = [] if vee else [(1, 0.20 - from_edge(kit, neckline(kit, p, wide, front)) - 9.0 * arm)]
     if cuffs:
         lines.append((2, np.where(arm, t - (sleeve - 0.24), -1.0)))
     for lo, hi in stripes:
@@ -126,7 +126,7 @@ def hoodie(kit):
 def workjacket(kit):
     """A working person's jacket, a bomber or one of denim: they differ in
     cloth, color and what is drawn on them."""
-    return top(kit, "workjacket", 1.94, -0.55, wide=0.72, front=0.80, room=1.6, sleeve_room=0.17, cuffs=True, waistband=False, hem_room=0.22, seed=8, stripes=[(1.95, 2.50)], trims=[lambda c, b: tr.shirt_collar(c, b, stand=0.26, fall=0.34, tip=0.62, gap=0.18)])
+    return top(kit, "workjacket", 1.94, -0.55, wide=0.72, front=0.80, room=1.6, sleeve_room=0.17, cuffs=True, waistband=False, hem_room=0.22, seed=8, stripes=[(1.95, 2.50)], trims=[lambda c, b: tr.shirt_collar(c, b, stand=0.30, fall=0.30, tip=0.70, gap=0.14, hug=(0.12, 0.21, 0.12), spread=0.5, over=0.10)])
 
 
 def puffer(kit):
@@ -171,8 +171,8 @@ def front(kit, name, vee, collar):
     in_v = np.where(p[:, 2] > 0.2, w + 0.42 - np.abs(p[:, 0]), -9.0)
     f = np.minimum(ring, np.maximum(in_v, 0.46 - ring))
     f[(part != TORSO)] = -1
-    trims = [tr.shirt_collar, lambda c, b: tr.tie(c, b, high - 0.62, vee[1] - 0.25)] if collar else []
-    lines = [] if collar else [(1, 0.17 - ring)]
+    trims = [tr.shirt_collar, lambda c, b: tr.tie(c, b, vee[1] - 0.25)] if collar else []
+    lines = [] if collar else [(1, 0.19 - from_edge(kit, ring))]
     return Cut(kit, name, f, np.full(len(p), 0.045), least=0.035, hem_of=lambda at, part: Hem(0.02, 0.06), lines=lines, trims=trims)
 
 
@@ -192,15 +192,17 @@ def skirt(kit):
     return Cut(kit, "skirt", f, np.full(len(p), 0.03), least=0.03, hang={TORSO: 0.05}, folds=folds(23, [(TORSO, 0.4, 0.0, 0.3, 3.0, 1.35, 1.4, 0.30, 0.05, 6)]), hem_of=hem_of, over_legs=True)
 
 
-def pants(kit, name, waist=0.75, leg=1.80, room=1.0, close=0.10, longer=0.62, end=0.62, bell=0.10, seed=7):
+def pants(kit, name, waist=0.75, leg=1.80, room=1.0, close=0.10, longer=0.62, end=0.62, bell=0.10, stack=1.0, seed=7):
     """Pants from under the top's hem to `leg` (1 the knee, 2 the ankle) and on
     by `longer`; `close`: how fast the lower leg narrows, to `end` at the hem,
-    `bell`: how far it stands off the ankle."""
+    `bell`: how far it stands off the ankle, `stack`: how much of its folds
+    pile up on the shoe."""
     t, part, y = kit.t, kit.part, kit.ref.cc[:, 1] - kit.hip
     legs = part >= LEG_L
     f = np.where(legs, (leg - t) * 3.7, waist - y)
     f[(part == ARM_L) | (part == ARM_R)] = -1
-    e = (0.05 + 0.01 * smoothstep(0.9, -0.2, y)) / room
+    # (Under a top the waist lies close, so no belly pushes it through.)
+    e = (0.02 + 0.04 * smoothstep(0.5, -0.2, y)) / room
     el = 0.06 / room + 0.06 * smoothstep(0.1, 0.4, t) + 0.03 * smoothstep(0.7, 1.0, t) - 0.07 * smoothstep(1.0, 1.3, t) + bell * smoothstep(1.4, 1.8, t)
     e = np.where(legs, el, e) * room
 
@@ -214,11 +216,11 @@ def pants(kit, name, waist=0.75, leg=1.80, room=1.0, close=0.10, longer=0.62, en
     w = []
     for k, m in ((LEG_L, 1), (LEG_R, -1)):
         w += [
-            (k, 0.10, 0.0, 0.07, 0.5, 0.45 * m, 0.7, 0.24, 0.055, 2),
+            (k, 0.10, 0.0, 0.07, 0.5, 0.45 * m, 0.7, 0.24, 0.035, 2),
             (k, 0.13, 3.1, 0.06, 0.5, 0.1, 0.8, 0.26, 0.045, 2),
             (k, 1.02, 3.1, 0.10, 0.5, 0.15 * m, 0.8, 0.22, 0.06, 3),
             (k, 0.93, 0.0, 0.10, 0.9, 0.3 * m, 0.7, 0.24, 0.035, 2),
         ]
         if leg > 1.5:
-            w += [(k, 1.84, 0.0, 0.12, 2.6, 0.12, 0.8, 0.24, 0.07, 4), (k, 1.45, 1.0 * m, 0.2, 1.6, 0.7, 1.0, 0.28, 0.04, 3)]
+            w += [(k, 1.86, 0.0, 0.10, 2.6, 0.12, 0.8, 0.24, 0.07 * stack, 3), (k, 1.45, 1.0 * m, 0.2, 1.6, 0.7, 1.0, 0.28, 0.04, 3)]
     return Cut(kit, name, f, e, least=0.04, hang={LEG_L: fall, LEG_R: fall}, folds=folds(seed, w), hem_of=hem_of, halves=True)

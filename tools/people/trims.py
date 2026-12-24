@@ -5,7 +5,7 @@ path on the cloth, so it follows every body as the cloth under it does."""
 import numpy as np
 
 import meshops as mo
-from cuts import unit
+from cuts import smoothstep, unit
 
 
 class Trim:
@@ -64,11 +64,13 @@ def down_front(cut, base, x, top, bottom, m):
     return mo.Mix(np.array(idx), np.array(w))
 
 
-def strip(cut, base, path, section, side, band, closed=False, chart=5.5):
+def strip(cut, base, path, section, side, band, closed=False, chart=5.5, over=None):
     """A closed tube along `path` (shares of the cut's vertices). `section`: (M,
     K, 3) for its M points: how far each of the K corners of the section there
     is along `side(s, p, n)` (away from the edge the path is), out of the
-    cloth, and up the neck. `band`: a number, or one for each side of it."""
+    cloth, and up the neck. `band`: a number, or one for each side of it.
+    `over`: (edge, under, middle, least): its corners at the outer edge, on
+    the underside there and halfway to it stay `least` over the cloth."""
     M, K, _ = section.shape
     rows = M if closed else M - 1
     i, k = np.meshgrid(np.arange(rows), np.arange(K), indexing="ij")
@@ -86,6 +88,18 @@ def strip(cut, base, path, section, side, band, closed=False, chart=5.5):
         axis = unit(s.h("head") - s.h("neck"))
         a = side(s, p, n)
         x = p[:, None] + (section[..., :1] * a[:, None] + section[..., 1:2] * n[:, None] + section[..., 2:] * axis) * s.k
+        if over:
+            edge, under, middle, least = over
+
+            def lift(k):
+                near = ((x[:, k, None] - q[None, : cut.n1]) ** 2).sum(2).argmin(1)
+                high = ((x[:, k] - q[near]) * nq[near]).sum(1)
+                return nq[near] * np.maximum(least * s.k - high, 0)[:, None]
+
+            up = lift(edge)
+            x[:, [edge, under]] += up[:, None]
+            x[:, middle] += 0.5 * up
+            x[:, middle] += lift(middle)
         return x.reshape(-1, 3)
 
     p = place(cut.kit.ref, base, mo.vertex_normals(base[: cut.n1], cut.cloth))
@@ -107,34 +121,54 @@ def strip(cut, base, path, section, side, band, closed=False, chart=5.5):
 def _neck_side(s, p, n):
     """Along the cloth, away from the neck."""
     axis = unit(s.h("head") - s.h("neck"))
-    c = p.mean(0)
-    out = p - c
+    out = p - s.h("neck") - np.array([0, 0, 0.10]) * s.k
     out = unit(out - np.outer(out @ axis, axis))
-    # Down the shoulder: across the way out of the cloth.
-    a = out - n * (out * n).sum(1, keepdims=True)
-    return unit(a)
+    # Out over the shoulder and down the back. (By the way out alone, a collar
+    # turned up wherever the cloth behind the neck faced down a little.)
+    a = out - axis
+    return unit(a - n * (a * n).sum(1, keepdims=True))
 
 
-def shirt_collar(cut, base, stand=0.31, fall=0.17, tip=0.56, gap=0.11, band=5, m=26):
-    """A turned-down collar with two points, open a little at the throat."""
+def _spread(a, gap, much):
+    """`_neck_side`, but the two points of a collar turned apart by `much` in
+    front (`a`: each point's angle around the neck, 0 in front)."""
+    from_front = np.minimum(a, 2 * np.pi - a) - gap
+    turn = much * np.exp(-((from_front / 0.60) ** 2)) * np.where(a < np.pi, 1.0, -1.0)
+
+    def side(s, p, n):
+        down = _neck_side(s, p, n)
+        t = np.cross(unit(s.h("head") - s.h("neck")), down)
+        t = unit(t - n * (t * n).sum(1, keepdims=True))
+        return down * np.cos(turn)[:, None] + t * np.sin(turn)[:, None]
+
+    return side
+
+
+def shirt_collar(cut, base, stand=0.30, fall=0.24, tip=0.62, gap=0.10, hug=(0.06, 0.20, 0.13), spread=0.62, over=0.025, band=5, m=26):
+    """A turned-down collar with two points, open a little at the throat.
+    `hug`: how far its stand leans to the neck, in front, beside it and behind;
+    `over`: how far its points lie over the cloth."""
     loop, a = neck(cut, base)
     keep = (a > gap) & (a < 2 * np.pi - gap)
     path, t = evenly(loop[keep], base, m)
     a = np.interp(t, np.linspace(0, 1, keep.sum()), a[keep])
-    front = np.exp(-(((np.minimum(a, 2 * np.pi - a) - gap) / 0.42) ** 2))
-    f = fall + (tip - fall) * front
-    st = stand * (1 - 0.35 * front)
+    from_front = np.minimum(a, 2 * np.pi - a) - gap
+    front = np.exp(-((from_front / 0.42) ** 2))
+    f = fall + (tip - fall) * np.exp(-((from_front / 0.62) ** 2))
+    # (Higher behind, where the border is lower: its upper edge runs level.)
+    st = stand * (1 - 0.35 * front) + 0.12 * smoothstep(1.6, 2.7, np.minimum(a, 2 * np.pi - a))
     o = np.ones(m)
     # The stand follows the neck in, the fall lies close over it and its
     # points on the chest.
-    lean = -0.075
+    lean = -np.interp(from_front, [0.0, 0.9, 1.9, 3.0], [hug[0], hug[1], hug[1], hug[2]])
     sec = np.stack([
-        np.stack([0 * o, 0.012 * o, 0 * o], 1), np.stack([lean * o, 0.02 * o, st], 1),
-        np.stack([(lean + 0.035) * o, 0.040 * o, st + 0.035], 1), np.stack([(lean + 0.11) * o, 0.065 * o, st * 0.75], 1),
-        np.stack([f, 0.060 * o, 0.0 * st], 1), np.stack([f - 0.03, 0.035 * o, -0.02 * o], 1),
-        np.stack([0.04 * o, 0.035 * o, st * 0.5], 1),
+        np.stack([0 * o, 0.012 * o, 0 * o], 1), np.stack([lean, 0.02 * o, st], 1),
+        np.stack([lean + 0.030, 0.034 * o, st + 0.03], 1), np.stack([lean * 0.75 + 0.075, 0.055 * o, st * 0.72], 1),
+        np.stack([0.5 * (f + lean * 0.75 + 0.075), 0.066 + 1.5 * over * front, st * 0.33], 1),
+        np.stack([f, 0.052 + over * front, 0.0 * st], 1), np.stack([f - 0.03, 0.028 + over * front, -0.02 * o], 1),
+        np.stack([lean * 0.5 + 0.045, 0.034 * o, st * 0.5], 1),
     ], 1)
-    return strip(cut, base, path, sec, _neck_side, band)
+    return strip(cut, base, path, sec, _spread(a, gap, spread), band, over=(5, 6, 4, 0.05))
 
 
 def stand_collar(cut, base, high=0.42, thick=0.045, gap=0.05, band=5, m=28, lean=0.05):
@@ -200,7 +234,7 @@ def coat_collar(cut, base, notch, stand=0.34, fall=0.62, front=0.70, band=5, m=2
         np.stack([f, 0.085 * o, 0.0 * o], 1), np.stack([f - 0.03, 0.04 * o, -0.01 * o], 1),
         np.stack([0.10 * o, 0.04 * o, st * 0.4], 1),
     ], 1)
-    return strip(cut, base, path, sec, _neck_side, band)
+    return strip(cut, base, path, sec, _neck_side, band, over=(4, 5, 3, 0.07))
 
 
 def hood_down(cut, base, band=6, m=30, big=1.0):
@@ -220,9 +254,11 @@ def hood_down(cut, base, band=6, m=30, big=1.0):
     return strip(cut, base, path, sec, _neck_side, band, closed=True)
 
 
-def tie(cut, base, top, bottom, band=7, m=14):
-    """A tie down the middle of a shirt: its knot, and a blade that widens."""
-    path = down_front(cut, base, 0.0, top, bottom, m)
+def tie(cut, base, bottom, band=7, m=14):
+    """A tie down the middle of a shirt: its knot at the throat, and a blade
+    that widens."""
+    loop, _ = neck(cut, base)
+    path = down_front(cut, base, 0.0, base[loop[0], 1] - cut.kit.hip - 0.03, bottom, m)
     t = np.linspace(0, 1, m)
     w = np.interp(t, [0, 0.055, 0.075, 0.12, 0.92, 0.985, 1.0], [0.17, 0.145, 0.10, 0.12, 0.33, 0.36, 0.05])
     high = np.interp(t, [0, 0.055, 0.08, 1.0], [0.13, 0.11, 0.045, 0.035])

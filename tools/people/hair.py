@@ -20,9 +20,9 @@ LOCK, HOOD = 1, 2  # bands: loose locks (only from close by), a raised hood
 
 # Hairlines, in degrees from the face around to the nape, and their height over
 # the eyes: forehead, temple, sideburn, over the ear, behind it, nape.
-SHORT = [(0, 0.66), (18, 0.67), (34, 0.68), (47, 0.58), (56, 0.36), (63, 0.10), (69, -0.12), (75, -0.16), (80, 0.02), (87, 0.16), (101, 0.17), (112, -0.05), (124, -0.45), (145, -0.86), (180, -0.96)]
-LONGER = [(0, 0.70), (20, 0.70), (36, 0.66), (48, 0.52), (58, 0.36), (75, 0.28), (100, 0.22), (125, -0.10), (150, -0.62), (180, -0.80)]
-ROUND = [(0, 0.67), (20, 0.68), (38, 0.64), (50, 0.46), (60, 0.16), (70, -0.10), (100, -0.16), (120, -0.42), (145, -0.80), (180, -0.90)]
+SHORT = [(0, 0.59), (18, 0.60), (34, 0.60), (47, 0.50), (56, 0.31), (63, 0.10), (69, -0.12), (75, -0.16), (80, 0.02), (87, 0.16), (101, 0.17), (112, -0.05), (124, -0.45), (145, -0.86), (180, -0.96)]
+LONGER = [(0, 0.62), (20, 0.62), (36, 0.57), (48, 0.44), (58, 0.31), (75, 0.28), (100, 0.22), (125, -0.10), (150, -0.62), (180, -0.80)]
+ROUND = [(0, 0.60), (20, 0.61), (38, 0.57), (50, 0.40), (60, 0.14), (70, -0.10), (100, -0.16), (120, -0.42), (145, -0.80), (180, -0.90)]
 
 
 def eyes(kit):
@@ -508,7 +508,7 @@ def bob(kit, faces):
         return [(0.03, 0.30 * low, 1.0), (0.02 - 0.02 * back, 0.58 * low, 1.0), (-0.03 - 0.05 * back, 0.84 * low, 0.92), (-0.13 - 0.09 * back, 1.06 * low, 0.0)]
 
     at = shell(g, -18, _full, line=LONGER, aside=9, rough=0.14, hang=ends, straight=0.92)
-    locks(g, at, (1.0, 7.0), 26, length=3.0, wide=0.26, lift=0.035, off=(0.02, 0.14))
+    locks(g, at, (0.6, 5.0), 26, length=3.0, wide=0.20, lift=0.030, where=lambda p: p[1] > 7.95, off=(0.02, 0.14))
     return g.done()
 
 
@@ -526,7 +526,7 @@ def long(kit, faces):
     """Past the shoulders behind, to the collar bones in front."""
     g = Grow(kit, "hair_long", faces)
     at = shell(g, -20, _full, line=LONGER, aside=7, rough=0.14, hang=_long, straight=1.0)
-    locks(g, at, (1.0, 7.0), 26, length=3.0, wide=0.28, lift=0.035, off=(0.02, 0.16))
+    locks(g, at, (0.6, 5.0), 26, length=3.0, wide=0.20, lift=0.030, where=lambda p: p[1] > 7.95, off=(0.02, 0.16))
     return g.done()
 
 
@@ -642,14 +642,14 @@ def mohawk(kit, faces):
 def flat(kit, faces):
     """Short hair under a hat."""
     g = Grow(kit, "hair_flat", faces)
-    shell(g, 24, lambda p, far: (0.050 + 0.02 * smoothstep(7.6, 7.2, p[:, 1])) * smoothstep(-0.03, 0.12, far), rough=0.20)
+    shell(g, 24, lambda p, far: (0.026 + 0.03 * smoothstep(7.5, 7.1, p[:, 1])) * smoothstep(-0.03, 0.12, far), rough=0.20)
     return g.done()
 
 
 def flat_long(kit, faces):
     """Long hair under a hat."""
     g = Grow(kit, "hair_flatlong", faces)
-    shell(g, -20, lambda p, far: 0.050 + 0.10 * smoothstep(7.75, 7.35, p[:, 1]), line=LONGER, aside=0, rough=0.10, hang=_long, straight=0.8)
+    shell(g, -20, lambda p, far: 0.026 + 0.12 * smoothstep(7.60, 7.20, p[:, 1]), line=LONGER, aside=0, rough=0.10, hang=_long, straight=0.8)
     return g.done()
 
 

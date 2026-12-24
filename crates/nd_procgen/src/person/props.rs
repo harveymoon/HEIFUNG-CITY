@@ -27,6 +27,11 @@ fn dim(c: Rgb, k: f32) -> Rgb {
     c.map(|v| v * k)
 }
 
+/// A pack's straps: dark, with a little of its color.
+fn webbing(pack: Rgb) -> Rgb {
+    std::array::from_fn(|i| pack[i] * 0.18 + BLACK[i] * 0.8)
+}
+
 /// Everything a key says someone has with them.
 pub(super) fn add(m: &mut MeshData, key: &NearKey, look: &Look, level: Level) {
     let fine = level == Level::Closest;
@@ -262,19 +267,21 @@ impl Build<'_> {
         self.done(v0, bone::CHEST, Stuff::Cloth);
         for s in [-1.0f32, 1.0] {
             // Over the shoulder and down the chest; then, narrower and
-            // turned on edge, back under the arm to the pack's lower corner.
+            // turned on edge, in a bow back under the arm to the pack's lower
+            // corner.
             let c0 = Vec3::new(0.0, sh.y - 0.10, s * self.rig.side(1, bone::UPPER_ARM).z * 0.60);
-            let mut way = trunk.around(c0, Vec3::X, Vec3::Y, 0.040, (2.9, -0.45), self.sides(8, 13));
-            let n = self.sides(5, 9);
+            let mut way = trunk.around(c0, Vec3::X, Vec3::Y, 0.034, (2.9, -0.30), self.sides(8, 13));
+            let n = self.sides(6, 11);
             way.extend((1..=n).filter_map(|i| {
                 let f = i as f32 / n as f32;
-                let (t, y) = (0.75 + 1.95 * f, sh.y - 0.175 + (mid - h * 0.38 - sh.y + 0.175) * f);
+                let down = 1.0 - (1.0 - f).powf(1.7);
+                let (t, y) = (0.72 + 1.98 * f.powf(1.6), sh.y - 0.150 + (mid - h * 0.38 - sh.y + 0.150) * down);
                 let d = Vec3::new(t.cos(), 0.0, t.sin() * s);
-                let turn = (f * 2.5).min(1.0);
-                let half = Vec3::new(0.0, s * turn, 1.0 - turn).normalize_or(Vec3::Y) * (0.020 - 0.009 * turn);
+                let turn = (f * 1.7).min(1.0);
+                let half = Vec3::new(0.0, s * turn, 1.0 - turn).normalize_or(Vec3::Y) * (0.017 - 0.008 * turn);
                 trunk.lay(Vec3::Y * y + d * 1.2, -d, half)
             }));
-            self.strap(trunk, &way, 0.011, dim(c, 0.45));
+            self.strap(trunk, &way, 0.010, webbing(c));
         }
     }
 
@@ -571,7 +578,7 @@ mod tests {
                 let clothes = look.mesh(Level::Closest);
                 let mut m = clothes.clone();
                 add(&mut m, &key, &look, Level::Closest);
-                let strap = rgba(if carry == Carry::Backpack { dim(dim(look.accent, 0.8), 0.45) } else { dim(LEATHER, 0.6) });
+                let strap = rgba(if carry == Carry::Backpack { webbing(dim(look.accent, 0.8)) } else { dim(LEATHER, 0.6) });
                 let faces: Vec<_> = m.indices[clothes.indices.len()..].chunks_exact(6).filter(|q| m.colors[q[0] as usize] == strap).collect();
                 assert!(faces.len() > 18, "{carry:?} {base:?}: {} pieces", faces.len());
                 for (what, act) in [("stands", Act::default()), ("walks", Act { pace: 1.0, phase: 0.15, ..Act::default() }), ("walks", Act { pace: 1.0, phase: 0.65, ..Act::default() }), ("looks at a phone", Act { doing: Doing::Phone, ..Act::default() }), ("sits", Act { doing: Doing::Bench, ..Act::default() })] {

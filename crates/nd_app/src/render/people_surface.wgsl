@@ -656,11 +656,14 @@ fn cloth(s: Spot) -> PersonSurface {
 const FACE_SIZE = vec2<f32>(0.377, 0.250);
 
 fn skin(s: Spot) -> PersonSurface {
-    var o = PersonSurface(s.color.rgb, 0.50, 0.0, 0.42, 0.0, vec2(0.0));
+    var o = PersonSurface(s.color.rgb, 0.55, 0.0, 0.36, 0.0, vec2(0.0));
     let marks = u32(s.look.x + 0.5);
     let scale = select(vec2(1.0), FACE_SIZE, marks != 0u) / 0.06;
     let pore = textureSampleGrad(cloth_normal, cloth_sampler, s.uv * scale, 9, s.dx * scale, s.dy * scale).xy * 2.0 - 1.0;
     o.lean = pore * 0.16;
+    // Skin is never one color: patches of it, and the pores' shade.
+    let patches = dot(textureSampleGrad(cloth_normal, cloth_sampler, s.uv * scale * 0.19 + 0.31, 9, s.dx * scale * 0.19, s.dy * scale * 0.19).xy - 0.5, vec2(1.0));
+    o.base *= (1.0 + patches * vec3(0.20, 0.34, 0.34)) * (1.0 - 0.10 * length(pore));
     if (marks != 0u) {
         // (Behind the ears the chart has nothing.)
         let at = clamp(s.uv, vec2(0.002), vec2(0.998));
@@ -680,11 +683,13 @@ fn skin(s: Spot) -> PersonSurface {
         // A beard's hairs come in their own order; under them the skin is
         // darker where one was shaved off.
         let beard = smoothstep(1.02 - some.x, 1.30 - some.x, hairs.y) * step(0.01, some.x);
-        o.base = mix(o.base, root * 0.8 + s.color.rgb * 0.10, max(beard * 0.80, min(hairs.y * some.x, 1.0) * 0.42));
+        let luma = vec3(0.3, 0.5, 0.2);
+        let shaved = select(0.15, 0.42, dot(root, luma) < dot(s.color.rgb, luma));
+        o.base = mix(o.base, root * 0.8 + s.color.rgb * 0.10, max(beard * 0.80, min(hairs.y * some.x, 1.0) * shaved));
         // The scalp under hair.
         let scalp = clamp(s.look.y, 0.0, 1.0);
         o.base = mix(o.base, root * 0.75 + s.color.rgb * 0.04, scalp);
-        o.base = mix(o.base, root * 0.55, clamp(hairs.x * more.z * 1.05, 0.0, 0.94));
+        o.base = mix(o.base, min(root * 0.55, s.color.rgb * 0.34), clamp(hairs.x * more.z * 1.05, 0.0, 0.94));
         o.lean = pore * 0.16 * (1.0 - 0.6 * blood.y) + lines * (0.25 + 1.5 * more.y) * more.y;
         o.rough = mix(o.rough, 0.62, max(scalp, beard));
     }
@@ -713,9 +718,9 @@ fn hair(s: Spot, layer: u32) -> PersonSurface {
     let strand = strands(layer, s.uv, s.dx, s.dy);
     // (From afar a lock is as dark as its strands and the gaps together.)
     let high = strand.y;
-    var c = s.color.rgb * mix(0.55, 1.45, high);
+    var c = s.color.rgb * mix(0.60, 1.40, high);
     // Gray hair is white hair among dark.
-    c = mix(c, mix(s.color.rgb * 0.30, s.color.rgb * 1.75, smoothstep(0.30, 0.70, high)), s.look.y);
+    c = mix(c, mix(s.color.rgb * 0.42, s.color.rgb * 1.50, smoothstep(0.20, 0.80, high)), s.look.y);
     if (s.look.x > 0.5) {
         // Not cut strand by strand: it thins out to skin.
         c = mix(second_color(s.look.w), c, smoothstep(0.03, 0.55, s.color.a));

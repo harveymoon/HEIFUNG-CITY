@@ -235,7 +235,7 @@ impl Look {
         let shown = strands(hair_rgb(k), k.hair >= 8);
         let root = match k.hair {
             8.. => [0.030, 0.019, 0.013],
-            6 | 7 => mix(shown, [0.05, 0.045, 0.04], 0.45),
+            6 | 7 => mix(shown, [0.050, 0.041, 0.034], 0.60),
             _ => shown,
         };
         let gray = if k.hair == 6 { 1.0 } else if k.hair == 7 { 0.35 } else { 0.0 };

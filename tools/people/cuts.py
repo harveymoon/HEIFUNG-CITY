@@ -170,6 +170,35 @@ class Kit:
         return part, t
 
 
+def to_line(p, a, b):
+    """How far points are from the nearest of the pieces of line from `a` to
+    `b`."""
+    e, d = b - a, np.full(len(p), 9.0)
+    k = np.maximum((e * e).sum(1), 1e-12)
+    for i in range(len(a)):
+        t = np.clip((p - a[i]) @ e[i] / k[i], 0, 1)
+        d = np.minimum(d, np.linalg.norm(p - (a[i] + t[:, None] * e[i]), axis=1))
+    return d
+
+
+def piece(kit, field):
+    """The suit where `field` is >= 0, without scraps beside it: (Mix of its
+    vertices, triangles)."""
+    mix, tris, _ = mo.clip(kit.cc_tris, field, len(kit.ref.cc))
+    ids, tris = mo.compact(tris[mo.largest(tris, len(mix.idx))])
+    return mix.take(ids), tris
+
+
+def from_edge(kit, field):
+    """How far each of the suit's vertices is from the line where a cut by
+    `field` ends, on the reference: a band along it is as wide everywhere."""
+    mix, tris = piece(kit, field)
+    p, d = mix(kit.ref.cc), np.full(len(kit.ref.cc), 9.0)
+    for loop in mo.loops(tris):
+        d = np.minimum(d, to_line(kit.ref.cc, p[loop], p[np.roll(loop, -1)]))
+    return np.where(field >= 0, d, -d)
+
+
 def hull(points, ang, n=48):
     """The radius of the points' convex outline (around the origin) at angles."""
     th = np.arange(n) * 2 * np.pi / n
@@ -198,7 +227,7 @@ class Cut:
     def __init__(self, kit, name, field, ease, least=0.05, hang=None, folds=(), hem_of=None, smooth=(25, 6), lines=(), rim=0, care=None, over_legs=False, halves=False, trims=()):
         self.kit, self.name, self.hang = kit, name, hang or {}
         r = kit.ref
-        self.mix, tris, _ = mo.clip(kit.cc_tris, field, len(r.cc))
+        self.mix, tris = piece(kit, field)
         band, chart = np.zeros(len(tris), int), np.zeros(len(tris), int)
         # Each limb has cloth coordinates of its own, from where a vertex is
         # more the limb's than the torso's; pants are two halves that meet in
@@ -302,11 +331,8 @@ class Cut:
         """How far each vertex is from where the cloth ends (its neck, hems
         and cuffs), 1 for five centimeters or more."""
         p, d = base[: self.n1], np.full(self.n1, 9.0)
-        for h, last, _, _ in self.turn:
-            a, b = p[last], p[np.roll(last, -1)]
-            e = b - a
-            t = np.clip(((p[:, None] - a[None]) * e[None]).sum(2) / np.maximum((e * e).sum(1), 1e-12)[None], 0, 1)
-            d = np.minimum(d, np.linalg.norm(p[:, None] - (a[None] + t[..., None] * e[None]), axis=2).min(1))
+        for _, last, _, _ in self.turn:
+            d = np.minimum(d, to_line(p, p[last], p[np.roll(last, -1)]))
         return np.concatenate([np.clip(d / 0.5, 0, 1), np.zeros(self.n - self.n1)])
 
     @staticmethod
@@ -353,7 +379,8 @@ class Cut:
 
     def _drape(self, s, q):
         """Cloth hangs: a vertex is at least as far out as the ones above it,
-        less what its slope lets it close in."""
+        less what its slope lets it close in. (Above, not beside: a shoulder
+        does not push out the chest.)"""
         ax, down = self._axis(s, q)
         rad = q - ax
         r = np.linalg.norm(rad, axis=1)
@@ -365,13 +392,15 @@ class Cut:
         for k, f in self.hang.items():
             m = self.part == k
             slope[m] = f(self.t[m]) if callable(f) else f
-        ok = (self.part[a] == self.part[b]) & (slope[b] < 5)
+        fall = down[b] - down[a]
+        ok = (self.part[a] == self.part[b]) & (slope[b] < 5) & (np.linalg.norm(q[a] - q[b], axis=1) < 1.5 * fall)
         a, b = a[ok], b[ok]
-        drop = (down[b] - down[a]) * slope[b]
+        drop = fall[ok] * slope[b]
+        turned = (unit(rad[a]) * unit(rad[b])).sum(1)
         r2 = r.copy()
         for _ in range(70):
             old = r2.copy()
-            np.maximum.at(r2, b, old[a] - drop)
+            np.maximum.at(r2, b, old[a] * turned - drop)
             if np.abs(r2 - old).max() < 1e-4:
                 break
         return ax + rad * (r2 / np.maximum(r, 1e-6))[:, None]
@@ -447,8 +476,9 @@ class Cut:
             for h, loop, _ in self.on:
                 if self.part[loop[0]] == TORSO:
                     # A waistband's upper edge runs level.
-                    y = q[loop, 1]
-                    q[loop, 1] = (np.roll(y, 1) + 2 * y + np.roll(y, -1)) / 4
+                    for _ in range(12):
+                        y = q[loop, 1]
+                        q[loop, 1] = (np.roll(y, 1) + 2 * y + np.roll(y, -1)) / 4
             for ring, c, u, v, least in floor:
                 x, z = (q[ring] - c) @ u, (q[ring] - c) @ v
                 grow = np.maximum(least / np.maximum(np.hypot(x, z), 1e-6) - 1, 0)
