@@ -756,6 +756,7 @@ impl Plugin for RenderPlugin {
         app.init_resource::<street_mirror::StreetMirror>().add_systems(Update, street_mirror::sync_street_mirror.after(sync_buildings).in_set(SimSet::Sync));
         app.init_resource::<show_cars::VehicleShow>().add_systems(Update, show_cars::sync_vehicle_show.before(lift_movers).in_set(SimSet::Sync));
         app.add_observer(fresh_children::mark_parents);
+        app.add_systems(Startup, close_cars::ready_the_glass.after(car_paint::setup_car_paint));
         app.init_resource::<close_cars::CloseCars>().add_systems(Update, close_cars::sync_close_cars.after(vehicles::roll_wheels).in_set(SimSet::Sync));
         app.add_systems(Update, games::sync_game_days.after(sync_buildings).in_set(SimSet::Sync));
         app.add_systems(Update, airlift::sync_airlifts.in_set(SimSet::Sync));

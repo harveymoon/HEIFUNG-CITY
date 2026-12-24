@@ -337,16 +337,20 @@ welded (`MeshData::weld`, `mesh_util::vehicle_mesh`): corners that are alike
 in all that is drawn are one, which halves those of trucks and buses. Panes
 are a mesh of their own in a second copy of the paint (premultiplied, no depth
 written), one mesh for all of a car's glass drawn outer side only, so windows
-never sort against each other within a car. In the sun's shadow maps a light
-body stands in for each: the near model with its windows and lamps open
-(`vehicles::shade_of`), on a layer only the sun looks at (`depth::sun_only`)
-and drawn from both sides, or the sun that comes in at a window would leave
-through the inside of the door across. A shadow map shows nothing finer, and
-every cascade draws its casters once more (test
-`a_light_body_throws_the_shadow_of_the_closest_model`). Status:
-`render.vehicles.close` and `close_triangles`. Cost on an RTX A4500 (High,
-1600 x 900, a Hong Kong jam with 27 of them in view): 1.1 ms in the passes
-Bevy times, about 1.5 ms of a GPU frame of 10.3 with the sun's shadow maps.
+never sort against each other within a car. That paint is in the picture from
+the start, on a triangle without area (`ready_the_glass`): Bevy builds a
+pipeline when something is first drawn with it and leaves that out until then,
+and the first cars you came to stood without glass for seconds. Now the load
+card waits for it. In the sun's shadow maps a light body stands in for each:
+the near model with its windows and lamps open (`vehicles::shade_of`), on a
+layer only the sun looks at (`depth::sun_only`) and drawn from both sides, or
+the sun that comes in at a window would leave through the inside of the door
+across. A shadow map shows nothing finer, and every cascade draws its casters
+once more (test `a_light_body_throws_the_shadow_of_the_closest_model`).
+Status: `render.vehicles.close` and `close_triangles`. Cost on an RTX A4500
+(High, 1600 x 900, a Hong Kong jam with 27 of them in view): 1.1 ms in the
+passes Bevy times, about 1.5 ms of a GPU frame of 10.3 with the sun's shadow
+maps.
 
 **People aboard** (`close_cars::Aboard`): the citizen the sim has at the
 wheel, then its passengers (a cab's rider while the meter runs, a bus's
@@ -374,29 +378,31 @@ lifts or removes a car takes all of them, and in the stand-in views (heat,
 focus, ghost) they count as that car (`swap.rs`).
 
 All models carry per-vertex part tags for the **car paint**
-(`render/car_paint.rs`): paint finishes (solid, gloss, metallic flakes,
-pearl, matte wrap, worn), glass, chrome, tires, trim, alloy, cloth, leather,
-lens covers, license plates; dirt low on the body by wear and class; a water
-film and beads in rain (and on melting snow). Rust is a patch of the body's
-own paint that the shader eats out from the middle, so it has to lie on that
+(`render/car_paint.rs`): paint finishes (solid, gloss, metallic flakes, pearl,
+matte wrap, worn), glass, chrome, tires, trim, alloy, cloth, leather, lens
+covers, license plates; dirt low on the body by wear and class; a water film
+and beads in rain (and on melting snow). Rust is a patch of the body's own
+paint that the shader eats out from the middle, so it has to lie on that
 paint: `kit::rust` puts it on a car's arches and door bottoms, and
 `B::wear_marks` asks for it on a wall, where `kit::weather` finds metal in the
 wall's color once the body stands (test
-`rust_lies_on_paint_of_its_own_color`). Glossy parts also
-**mirror the street**: the shader follows the mirrored ray through a map of
-the ground around the eye (`render/street_mirror.rs`: 256 x 256 cells of 1 m,
-each with the height of its top and the color of the wall under it, read from
-the far cells' simplified houses and repainted beside the frame as the eye
-moves), so a car shows the houses beside it with rows of windows, the road
-low on its doors and the strip of sky over the roofs. Under TAA each frame
-looks from a slightly different place, which melts the map's squares into
-each other; on Low, without it, the map is read between its cells (`MELTS`
-in the shader). After dark the windows
-in those walls are lit, the lamps' pools lie on the mirrored road, and neon
-signs stand on the walls where the city has neon (letters in a frame, their
-color by the place; `ND_CAR_NEON` scales them); a wet road adds a soft light
-of the same colors. The heat, focus and
-ghost views swap the paint for a stand-in copy with the effects off.
+`rust_lies_on_paint_of_its_own_color`). Glossy parts also **mirror the
+street**: the shader follows the mirrored ray through a map of the ground
+around the eye (`render/street_mirror.rs`: 256 x 256 cells of 1 m, each with
+the height of its top and the color of the wall under it, read from the far
+cells' simplified houses and repainted beside the frame as the eye moves), so
+a car shows the houses beside it with rows of windows, the road low on its
+doors and the strip of sky over the roofs. Under TAA each frame looks from a
+slightly different place, which melts the map's squares into each other (the
+two parts of the jitter must step on by amounts of their own, or a net stays
+in the picture: test `a_look_wanders_over_all_of_a_square`; within 20 m of the
+eye it takes two looks a frame, within 9 m four); on Low, without it, the map
+is read between its cells (`MELTS` in the shader). After dark the windows in
+those walls are lit, the lamps' pools lie on the mirrored road, and neon signs
+stand on the walls where the city has neon (letters in a frame, their color by
+the place; `ND_CAR_NEON` scales them); a wet road adds a soft light of the
+same colors. The heat, focus and ghost views swap the paint for a stand-in
+copy with the effects off.
 
 **Built beside the frame.** A variant nobody has seen yet takes 15 ms to
 build near and about 90 ms closest. `VehicleRender::ready` starts that on
