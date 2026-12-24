@@ -5,7 +5,7 @@
 //! - **Lamps.** Every lamp post records its lantern (`Geometry::lamps`); at
 //!   night a small pool of real point lights (no shadows, clustered) is hung
 //!   on the lamps in view nearest the camera, fading out at the pool's edge
-//!   so moving the camera does not pop them (none at Low). Every lamp also
+//!   so moving the camera does not pop them. Every lamp also
 //!   throws a cheap pool of light on the ground: an additive disc under the
 //!   lantern, one merged mesh per patch of the map, that fades in where the
 //!   real lights stop, so a city seen from far off is lit street by street
@@ -78,12 +78,14 @@ pub(super) fn flicker(t: f32, p: Vec3) -> f32 {
 #[derive(Component)]
 pub(super) struct LampLight;
 
-/// Most real lights at once, by tier.
+/// Most real lights at once, by tier. [r45-raised] (Low had none: the glow
+/// meant for lamps far away lay flat over the paving, the lawns and the cars
+/// right in front of the camera.)
 pub(super) fn lamp_pool(tier: Quality) -> usize {
     match tier {
         Quality::High => 40,
         Quality::Medium => 18,
-        Quality::Low => 0,
+        Quality::Low => 8,
     }
 }
 /// Farthest a lamp gets a real light, metres from the focus (the eye, for
@@ -188,12 +190,10 @@ pub(super) fn sync_lamp_lights(
     // eases in rather than pops.
     let edge = near.last().map(|n| n.0).unwrap_or(0.0).max(30.0);
     // The ground pools take over where the real lights fade: from the
-    // start of that fade when the pool is full, everywhere when there is
-    // no pool (Low), nowhere when every lamp in view has its light.
+    // start of that fade when the pool is full, nowhere when every lamp in
+    // view has its light.
     let reach = if !on {
         None
-    } else if want == 0 {
-        Some((0.0, 0.0))
     } else if near.len() >= want {
         Some((edge * 0.75, edge * 1.001))
     } else {
@@ -651,9 +651,20 @@ mod tests {
         // Out of reach: none.
         nearest_lamps(&lamps, Vec3::new(5000.0, 0.0, 0.0), 4, &mut out);
         assert!(out.is_empty());
-        // Low tier: no pool.
-        nearest_lamps(&lamps, Vec3::ZERO, lamp_pool(Quality::Low), &mut out);
-        assert!(out.is_empty());
+    }
+
+    /// [r45-raised] On a street lit on both sides every 30 m the lamps for 40 m
+    /// about have real light at every tier: at Low nothing but the far glow lit
+    /// it, a flat patch over sidewalk, grass and cars.
+    #[test]
+    fn the_street_about_the_eye_is_really_lit_at_every_tier() {
+        let lamps: Vec<Vec3> = (-20..20).map(|i| Vec3::new(i as f32 * 15.0, 7.0, if i % 2 == 0 { 8.0 } else { -8.0 })).collect();
+        for tier in [Quality::Low, Quality::Medium, Quality::High] {
+            let mut out = Vec::new();
+            lamps_in_view(&lamps, Vec3::new(3.0, 1.7, 6.0), lamp_pool(tier), |_| true, &mut out);
+            // (The ground's glow begins at three quarters of the way to the last.)
+            assert!(out.last().is_some_and(|l| l.0 * 0.75 > 40.0), "{tier:?}: {out:?}");
+        }
     }
 
     #[test]

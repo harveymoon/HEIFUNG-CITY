@@ -1008,11 +1008,12 @@ mod tests {
         let low = about.map(|p| w.landscape.height(p)).fold(f32::MAX, f32::min);
         for n in 0..w.roads.nodes.len() {
             let p = w.roads.nodes[n].pos;
-            let height = ways.iter().flat_map(|(points, ..)| points.windows(2)).find_map(|s| {
+            // (Of the line it lies on, or beside, as the first points of a ramp do.)
+            let beside = ways.iter().flat_map(|(points, ..)| points.windows(2)).map(|s| {
                 let (t, q) = nd_sim::roads::project_on_segment(p, Vec2::new(s[0].0, s[0].1), Vec2::new(s[1].0, s[1].1));
-                (q.distance(p) < 0.5).then(|| s[0].2 + (s[1].2 - s[0].2) * t)
+                (q.distance(p), s[0].2 + (s[1].2 - s[0].2) * t)
             });
-            if let Some(h) = height {
+            if let Some((_, h)) = beside.filter(|b| b.0 < 15.0).min_by(|a, b| a.0.total_cmp(&b.0)) {
                 w.road_z[n] = low + h;
                 w.roads.nodes[n].level = if sunk { -1.0 } else { 0.0 };
             }

@@ -866,6 +866,7 @@ fn exit((grade, ramp_grade, level): (f32, f32, f32)) -> Exit {
 /// went under in dashes.
 #[test]
 fn a_ramps_join_shows_all_its_lines() {
+    let mut wrong = String::new();
     for shape in EXITS {
         let g = exit(shape).draw();
         let tops = |surfaces: &[Surface]| {
@@ -884,14 +885,18 @@ fn a_ramps_join_shows_all_its_lines() {
             }
         }
         assert!(looked > 5000, "{looked}");
-        assert!(under.is_empty(), "{shape:?}: {} of {looked} places under the asphalt (where, how deep): {:?}", under.len(), &under[..under.len().min(6)]);
+        if !under.is_empty() {
+            wrong += &format!("{shape:?}: {} of {looked} places under the asphalt (where, how deep): {:?}\n", under.len(), &under[..under.len().min(6)]);
+        }
     }
+    assert!(wrong.is_empty(), "{wrong}");
 }
 
 /// [r45-raised] No barrier of either road stands on the lanes where a ramp
 /// leaves a highway, and none in the paved gore up to its top: with the ramp
 /// already more than 2.5 m higher its own ran on above the highway's lanes. The
-/// ramp's begins with its own strip, and across the highway it never stops.
+/// ramp's begins with its own strip (beside the highway where it is a meter
+/// clear of that one's asphalt), and across the highway it never stops.
 #[test]
 fn no_barrier_stands_across_an_exit() {
     for shape in EXITS {
@@ -933,7 +938,9 @@ fn no_barrier_stands_across_an_exit() {
             for side in [-1.0, 1.0] {
                 let along = gl.clear + s as f32;
                 let p = gl.dr * along + gl.nr * side * (gl.hw_r + 0.2);
-                assert!(stands(p, e.ramp(along)), "{what}: a gap in the ramp's barrier {s} m along its own strip, side {side}");
+                if side < 0.0 || gl.out(along, p) > 2.5 {
+                    assert!(stands(p, e.ramp(along)), "{what}: a gap in the ramp's barrier {s} m along its own strip, side {side}");
+                }
             }
         }
     }

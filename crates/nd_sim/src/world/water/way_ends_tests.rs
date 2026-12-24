@@ -1,7 +1,7 @@
-//! [r45-raised] What leaves a highway stays on its surface until it is clear of
-//! it, and is no steeper than it must be from there.
+//! [r45-raised] What leaves a highway or a street stays on its surface until it
+//! is clear of it, and is no steeper than it must be from there.
 
-use super::ramp_heights::{mean, off_highways, taut};
+use super::way_ends::{mean, taut, Town};
 use super::*;
 use crate::geom::project_on_segment;
 use crate::landscape::LandscapeParams;
@@ -119,14 +119,14 @@ fn by_hand(rest: &[(Vec2, f32)]) -> (RoadNetwork, Vec<f32>, NodeId) {
     (roads, z, n)
 }
 
-/// `off_highways` for it on flat land: the heights along the exit.
+/// `Town::settle` for it on flat land: the heights along the exit.
 fn laid(roads: &RoadNetwork, z: &mut Vec<f32>, n: NodeId) -> Vec<(f32, Vec2, f32)> {
     let land = flat_world().landscape;
     let crossings = roads.grade_crossings();
     let to_clear: Vec<_> = crossings.iter().map(|c| (c, 4.5)).collect();
     let least = vec![f32::NEG_INFINITY; z.len()];
     let ends: Vec<(usize, f32)> = z.iter().copied().enumerate().filter(|&(k, _)| roads.street_degree(NodeId(k as u32)) != 2).collect();
-    let inner = off_highways(&land, roads, z, &least, 0.0, &to_clear);
+    let inner = Town { land: &land, roads, least: &least, floor: 0.0, crossings: &to_clear }.settle(z, None);
     for (k, was) in ends {
         assert_eq!(z[k], was, "a junction or an end stays where it is");
     }
@@ -135,7 +135,7 @@ fn laid(roads: &RoadNetwork, z: &mut Vec<f32>, n: NodeId) -> Vec<(f32, Vec2, f32
 }
 
 /// It follows a highway that climbs, whatever its own points were given. The
-/// less room there is, the steeper it gets, and past `STEEPEST` it leaves the
+/// less room there is, the steeper it gets, and past `RAMP`'s most it leaves the
 /// highway's surface sooner.
 #[test]
 fn a_ramp_follows_a_climbing_highway_and_a_short_one_leaves_it_sooner() {
@@ -230,7 +230,7 @@ fn a_street_off_the_highway_is_left_alone_further_on() {
     let n = roads.node_near(Vec2::ZERO, 0.5).unwrap();
     let first = roads.off_highway(n).next().expect("the street");
     let least = vec![f32::NEG_INFINITY; z.len()];
-    let inner = off_highways(&flat_world().landscape, &roads, &mut z, &least, 0.0, &[]);
+    let inner = Town { land: &flat_world().landscape, roads: &roads, least: &least, floor: 0.0, crossings: &[] }.settle(&mut z, None);
     let height = |sid: SegmentId, t: f32| crate::landscape::height_between(z[roads.segment(sid).a.0 as usize], inner.get(&sid).map_or(&[], |v| v.as_slice()), z[roads.segment(sid).b.0 as usize], t);
     let forward = roads.segment(first).a == n;
     let len = far[0].0.length();
@@ -245,4 +245,79 @@ fn a_street_off_the_highway_is_left_alone_further_on() {
             assert_eq!(z[i], before[i], "point {k} of the street, {:.0} m from the highway, stays at {}", r.0.length(), before[i]);
         }
     }
+}
+
+/// A footpath from a street to a deck, or up a hill: over the street and its
+/// sidewalk it lies on them, and its stairs begin behind them. (They stood in
+/// the middle of the lanes, and were 5 m up at the curb.)
+#[test]
+fn a_paths_stairs_begin_behind_the_sidewalk() {
+    let mut w = flat_world();
+    w.add_road(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 1, 1);
+    let deck = [Vec2::new(0.0, 0.0), Vec2::new(0.0, 28.0), Vec2::new(0.0, 90.0)];
+    // One that crosses the street at a slant, 20 degrees off it.
+    let slant = Vec2::from_angle(20f32.to_radians());
+    let along = [Vec2::new(60.0, 0.0), Vec2::new(60.0, 0.0) + slant * 60.0, Vec2::new(60.0, 0.0) + slant * 60.0 + Vec2::new(0.0, 60.0)];
+    for points in [&deck, &along] {
+        w.project = None;
+        w.economy.treasury = 1e9;
+        w.add_gesture(Gesture::Road { points: points.to_vec(), lanes_fwd: 0, lanes_bwd: 0, curved: false, kind: RoadKind::Path, elevation: vec![0.0, 7.0, 7.0], car_only: None });
+        w.try_implement().expect("built");
+        let n = w.roads.node_near(points[0], 0.5).expect("its end");
+        let first = w.roads.node(n).segments.iter().copied().find(|&s| w.roads.segment(s).alive && w.roads.segment(s).kind == RoadKind::Path).expect("the path");
+        let (seg, (a, b)) = (w.roads.segment(first).clone(), w.roads.segment_points(first));
+        let corridor = w.roads.streets_at(n).map(|s| w.roads.segment(s).corridor_half_width()).fold(0.0, f32::max);
+        let (len, forward) = (a.distance(b), seg.a == n);
+        let height = |d: f32| w.road_height(first, if forward { d / len } else { 1.0 - d / len });
+        let (mut over, mut steepest) = (0, 0.0f32);
+        for k in 0..(len * 2.0) as i32 {
+            let d = k as f32 * 0.5;
+            let p = if forward { a.lerp(b, d / len) } else { b.lerp(a, d / len) };
+            if p.y.abs() < corridor {
+                over += 1;
+                assert!(height(d).abs() < 0.02, "{d} m along, {:.1} m from the middle of the street, it is {:+.2} m over it", p.y, height(d));
+            }
+            steepest = steepest.max((height(d + 0.5) - height(d)) / 0.5);
+        }
+        assert!(over > 8, "{over}");
+        let room = len - corridor / ((b - a) / len).y.abs();
+        assert!((height(len) - 7.0).abs() < 0.01 && steepest < 1.25 * 7.0 / room, "evenly up to the deck, {steepest:.2} at the steepest over {room:.0} m");
+    }
+}
+
+/// Two streets that part at a sharp angle, the one climbing and the other
+/// falling away: as long as they overlap the lesser lies on the greater, and
+/// further on it has its own heights again. (It lay across the other's lanes
+/// like a step.)
+#[test]
+fn streets_that_part_at_a_sharp_angle_share_their_surface() {
+    let out = Vec2::from_angle(25f32.to_radians());
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::ZERO, Vec2::new(200.0, 0.0)], 2, 2);
+    roads.add_polyline(&[Vec2::ZERO, out * 40.0, out * 80.0, out * 160.0, out * 240.0], 1, 1);
+    let greater = |x: f32| 10.0 + 0.06 * x;
+    let mut z: Vec<f32> = roads.nodes.iter().map(|n| if n.pos.y.abs() < 0.5 { greater(n.pos.x) } else { 10.0 - 0.06 * n.pos.length() }).collect();
+    let before = z.clone();
+    let n = roads.node_near(Vec2::ZERO, 0.5).unwrap();
+    let least = vec![f32::NEG_INFINITY; z.len()];
+    let inner = Town { land: &flat_world().landscape, roads: &roads, least: &least, floor: 0.0, crossings: &[] }.settle(&mut z, None);
+    for (k, node) in roads.nodes.iter().enumerate() {
+        if node.pos.y.abs() < 0.5 || node.pos.length() > 159.0 {
+            assert_eq!(z[k], before[k], "the greater street, and the lesser from 160 m on, stay as they were: {:?}", node.pos);
+        }
+    }
+    let first = roads.streets_at(n).find(|&s| roads.away_dir(s, n).dot(out) > 0.99).expect("the lesser street");
+    let on = |s: f32| {
+        // Along its first two pieces, 40 m each.
+        let sid = if s < 40.0 { first } else { roads.streets_at(roads.node_near(out * 40.0, 0.5).unwrap()).find(|&o| o != first).unwrap() };
+        let (a, b) = roads.segment_points(sid);
+        let (t, seg) = (project_on_segment(out * s, a, b).0, roads.segment(sid));
+        crate::landscape::height_between(z[seg.a.0 as usize], inner.get(&sid).map_or(&[], |v| v.as_slice()), z[seg.b.0 as usize], t)
+    };
+    for k in 0..64 {
+        let s = k as f32 * 0.5;
+        assert!((on(s) - greater((out * s).x)).abs() < 0.02, "{s} m along it is {:+.2} m off the greater street beside it", on(s) - greater((out * s).x));
+    }
+    let steepest = (0..76).map(|k| (on(k as f32 + 4.0) - on(k as f32)).abs() / 4.0).fold(0.0, f32::max);
+    assert!(steepest < 0.15, "a little steeper than it was: {steepest:.3}");
 }

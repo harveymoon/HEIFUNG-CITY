@@ -940,12 +940,12 @@ pub(super) fn draw_hard_shoulders(cx: &StreetCtx, g: &mut Geometry, ri: usize, r
     };
     // [r45-raised] Nor on the lane that widens out from the one into the other,
     // however far the two are apart in height by there, or buried in the paved
-    // gore as it climbs to the higher one.
+    // gore as it climbs to the higher one (at its outer face).
     let joins: Vec<_> = run.nodes.iter().filter_map(|&n| cx.gores.get(&n.0).and_then(|&(ramp, _)| Some((n, ramp, gore_lines(roads, n, ramp)?)))).collect();
     let in_join = |p: Vec2| {
         joins.iter().any(|(n, ramp, gl)| {
             let ramps = cx.arm_run.get(&(n.0, ramp.0)) == Some(&ri);
-            gl.widening(p, ramps) || !ramps && gl.in_gore(p) && gore_z(cx, *n, gl, *ramp)(p) > cx.run_z(ri, p) + 0.2
+            gl.widening(p, ramps) || !ramps && gl.in_gore(p) && gore_z(cx, *n, gl, *ramp)(p + gl.nh * 0.2) > cx.run_z(ri, p) + 0.2
         })
     };
     let blocked = |p: Vec2| {
@@ -1470,9 +1470,9 @@ pub(super) fn draw_node(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd
         // Bright paint, as the lane arrows: the hatching is the one
         // marking that tells a driver where not to be.
         let (from, v, ix) = (marks(g), g.get(Asphalt).positions.len(), g.get(Asphalt).indices.len());
-        ramp_gore(g, &gl, cx.asphalt_c, rgba(mul(pal.lane_marker, 1.25)));
-        // (The node pass adds the node's own height.)
         let (z, z0) = (gore_z(cx, nid, &gl, ramp), cx.node_z(nid));
+        ramp_gore(g, &gl, &z, cx.asphalt_c, rgba(mul(pal.lane_marker, 1.25)));
+        // (The node pass adds the node's own height.)
         lift_since(g, &from, |p| z(p) - z0);
         // In the same asphalt as the carriageway it widens out of (a
         // highway out of town is worn; the gore was a pale patch on it).

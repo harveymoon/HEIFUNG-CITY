@@ -10,6 +10,7 @@ use crate::palette::Palette;
 use crate::street::{generate_street, street_decks, StreetInput, StreetLayer};
 use crate::surface::{Geometry, Surface};
 use glam::Vec2;
+use nd_sim::landscape::height_between;
 use nd_sim::roads::{RoadKind, RoadNetwork, TUNNEL_LEVEL, VIADUCT_LEVEL};
 use nd_sim::traffic::LaneNetwork;
 use nd_sim::World;
@@ -152,6 +153,20 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
             inner[id.0 as usize] = (1..m).map(|k| k as f32 / m as f32).map(|t| (t, spans[i].profile(s0 + (s1 - s0) * t))).collect();
         }
     }
+    // [r45-raised] Where it leaves a highway or a street it lies on that one
+    // first, as it will once it is built.
+    let mut all: Vec<f32> = (0..net.nodes.len()).map(|k| world.road_z.get(k).copied().unwrap_or(0.0)).collect();
+    let same: Vec<(usize, usize)> = net.nodes.iter().enumerate().filter_map(|(k, n)| Some((k, mini.nodes.iter().position(|m| m.pos.distance(n.pos) < 0.01)?))).collect();
+    same.iter().for_each(|&(k, i)| all[k] = z[i]);
+    let ends = world.settle_preview(net, &made, &mut all);
+    same.iter().for_each(|&(k, i)| z[i] = all[k]);
+    let mut settled: Vec<Vec<(f32, f32)>> = vec![Vec::new(); mini.segments.len()];
+    for (sid, samples) in ends {
+        let (a, b) = net.segment_points(sid);
+        if let Some((id, _)) = mini.alive_segments().find(|&(id, _)| mini.segment_points(id).0.distance(a) < 0.01 && mini.segment_points(id).1.distance(b) < 0.01) {
+            settled[id.0 as usize] = samples;
+        }
+    }
     for id in ids {
         let (a, b) = (mini.segment(id).a, mini.segment(id).b);
         let (la, lb) = (mini.node(a).level, mini.node(b).level);
@@ -167,6 +182,10 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
     let drawn = crate::drawn_ground::current(world);
     let hill = |p: Vec2| drawn.as_ref().map_or_else(|| world.ground_height(p), |d| d.height(world, p));
     out.half = nd_sim::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, car_only).widths().deck;
+    let road = |id: nd_sim::SegmentId, z: &[f32], t: f32| {
+        let s = mini.segment(id);
+        height_between(z[s.a.0 as usize], &settled[id.0 as usize], z[s.b.0 as usize], t)
+    };
     // Each piece, and how far the hill stands over it every half step.
     let legs: Vec<(nd_sim::SegmentId, [usize; 2], Vec<f32>)> = mini
         .alive_segments()
@@ -176,7 +195,7 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
             let across = (b - a).normalize_or_zero().perp() * out.half;
             let n = 2 * (a.distance(b) / HILL_STEP).ceil().max(1.0) as usize;
             let over = (0..=n).map(|k| k as f32 / n as f32).map(|t| {
-                let (p, road) = (a.lerp(b, t), z[ends[0]] + (z[ends[1]] - z[ends[0]]) * t);
+                let (p, road) = (a.lerp(b, t), road(id, &z, t));
                 [-1.0, -0.5, 0.0, 0.5, 1.0].iter().map(|k| hill(p + across * *k) - road).fold(0.0, f32::max)
             });
             (id, ends, over.collect())
@@ -201,13 +220,15 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
         let line: Vec<(Vec2, f32, f32)> = (0..=n)
             .map(|k| {
                 let t = k as f32 / n as f32;
-                let (p, road) = (a.lerp(b, t), z[na] + (z[nb] - z[na]) * t);
+                let (p, road) = (a.lerp(b, t), road(id, &z, t));
                 (p, road, if k == 0 { top[na] } else if k == n { top[nb] } else { lifted(road, &over[2 * k - 1..2 * k + 2]) })
             })
             .collect();
-        // Points between the ends only where the hill makes it bend.
+        // Points between the ends only where the hill makes it bend, or the
+        // way it leaves.
         let over = |k: usize| line[k].2 > line[k].1 + 0.02;
-        inner[id.0 as usize] = (1..n).filter(|&k| over(k - 1) || over(k) || over(k + 1)).map(|k| (k as f32 / n as f32, line[k].2)).collect();
+        let bends = !settled[id.0 as usize].is_empty();
+        inner[id.0 as usize] = (1..n).filter(|&k| bends || over(k - 1) || over(k) || over(k + 1)).map(|k| (k as f32 / n as f32, line[k].2)).collect();
         if [na, nb].iter().all(|&n| mini.nodes[n].level.abs() <= 0.05) {
             out.at_grade.push(line.iter().map(|l| (l.0, l.2)).collect());
         }
@@ -222,12 +243,13 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
     let [concrete, steel] = crate::terrain::deck_colors(palette);
     for (sid, s) in mini.alive_segments().filter(|(_, s)| s.viaduct) {
         let ((a, b), hw) = (mini.segment_points(sid), s.widths().deck);
-        let [za, zb] = [s.a, s.b].map(|n| z[n.0 as usize]);
+        let ([za, zb], between) = ([s.a, s.b].map(|n| z[n.0 as usize]), &inner[sid.0 as usize]);
         if s.kind == RoadKind::Path {
-            crate::terrain::deck_run(&mut geo, &[a, b], &[za, zb], false, hw, &crate::terrain::VIADUCT_DECK, concrete, steel);
+            let (line, heights): (Vec<Vec2>, Vec<f32>) = [(0.0, za)].iter().chain(between).chain(&[(1.0, zb)]).map(|&(t, z)| (a.lerp(b, t), z)).unzip();
+            crate::terrain::deck_run(&mut geo, &line, &heights, false, hw, &crate::terrain::VIADUCT_DECK, concrete, steel);
         }
         if pillars.is_none() {
-            crate::terrain::span_columns(a, b, &|t| za + (zb - za) * t, hw, &ground).for_each(|c| c.draw(&mut geo, c.arms(), false, concrete));
+            crate::terrain::span_columns(a, b, &|t| height_between(za, between, zb, t), hw, &ground).for_each(|c| c.draw(&mut geo, c.arms(), false, concrete));
         }
     }
     // [tools] The planned columns, at the deck's height over each.
@@ -239,7 +261,7 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
                 .map(|(sid, s)| {
                     let (a, b) = mini.segment_points(sid);
                     let (t, q) = nd_sim::roads::project_on_segment(p.at, a, b);
-                    (z[s.a.0 as usize] + (z[s.b.0 as usize] - z[s.a.0 as usize]) * t, q.distance(p.at))
+                    (height_between(z[s.a.0 as usize], &inner[sid.0 as usize], z[s.b.0 as usize], t), q.distance(p.at))
                 })
                 .min_by(|x, y| x.1.total_cmp(&y.1));
             let top = deck.map_or(ground(p.at) + p.level, |d| d.0) - 1.2;
@@ -357,6 +379,43 @@ mod tests {
         let pv = road_preview(&w, &[Vec2::new(-60.0, -100.0), Vec2::new(-60.0, 100.0)], &[], 1, 1, RoadKind::Street, &pal, &[0], [0.3, 0.6, 1.0], [1.0, 0.2, 0.2], 0.5);
         assert_eq!(pv.junctions.len(), 1);
         assert!(pv.mesh.colors.iter().any(|c| c[0] > c[2]), "the steep leg is tinted");
+    }
+
+    /// [r45-raised] An exit from a highway on a deck and a footpath up to
+    /// another are shown as they will be built: on the lanes they leave until
+    /// they are clear of them. (Both hung straight from the middle of the road
+    /// to their next point, up to 5 m off.)
+    #[test]
+    fn a_ways_ends_are_shown_as_they_are_built() {
+        let mut w = world();
+        let build = |w: &mut World, points: &[Vec2], lanes: u8, kind: RoadKind, levels: &[f32]| {
+            w.project = None;
+            w.add_gesture(Gesture::Road { points: points.to_vec(), lanes_fwd: lanes, lanes_bwd: 0, curved: false, kind, elevation: levels.to_vec(), car_only: None });
+            w.implement();
+        };
+        build(&mut w, &[Vec2::new(-600.0, -200.0), Vec2::new(600.0, -200.0)], 3, RoadKind::Street, &[8.0; 2]);
+        let exit = vec![Vec2::new(0.0, -200.0), Vec2::new(40.0, -211.0), Vec2::new(160.0, -260.0)];
+        let stairs = vec![Vec2::new(-100.0, 0.0), Vec2::new(-100.0, 30.0), Vec2::new(-100.0, 80.0)];
+        for (points, lanes, kind, levels) in [(exit, 1, RoadKind::Street, [8.0, 6.0, 0.0]), (stairs, 0, RoadKind::Path, [0.0, 6.0, 6.0])] {
+            let pv = road_preview(&w, &points, &levels, lanes, 0, kind, &Palette::default(), &[], [0.3, 0.6, 1.0], [1.0, 0.2, 0.2], 0.5);
+            let mut tops = crate::terrain::StreetTops::default();
+            tops.add(&pv.mesh, 0.2);
+            build(&mut w, &points, lanes, kind, &levels);
+            let (mut looked, mut off) = (0, Vec::new());
+            for (sid, _) in w.roads.alive_segments().filter(|(sid, s)| s.kind == kind && (s.kind == RoadKind::Path || s.ramp) && w.roads.segment_points(*sid).0.x > -200.0) {
+                let (a, b) = w.roads.segment_points(sid);
+                for k in 0..a.distance(b) as usize {
+                    let t = k as f32 / a.distance(b);
+                    let (p, z) = (a.lerp(b, t), w.road_height(sid, t));
+                    looked += 1;
+                    if !tops.over(p).any(|top| (top - z).abs() < 0.25) {
+                        off.push((p, z, tops.over(p).collect::<Vec<_>>()));
+                    }
+                }
+            }
+            assert!(looked > 70, "{looked}");
+            assert!(off.is_empty(), "{kind:?}: {} of {looked} meters shown at another height (where, how high it is built, what is shown): {:?}", off.len(), &off[..off.len().min(5)]);
+        }
     }
 
     /// [r44-ground] A road is shown over the hills it will be cut into, not

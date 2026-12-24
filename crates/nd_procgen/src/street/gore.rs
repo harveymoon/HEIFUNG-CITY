@@ -6,6 +6,15 @@ use super::*;
 /// the carriageway's (each reaches half a shoulder past its line).
 const CLEAR_GAP: f32 = SHOULDER + 0.05;
 
+/// [r45-raised] Within the gore each way's shoulder stays level with that way,
+/// at least as far as the gore's outline reaches to either side of the edge
+/// line. The rest, at least so much where there is room, climbs from the one to
+/// the other. It is laid in so many strips: it twists where the two ways climb
+/// differently, and in one the hatching sank into it.
+const OUTLINE: f32 = 0.15;
+const GORE_SLOPE: f32 = 1.25;
+const SLOPE_STRIPS: usize = 5;
+
 /// The lines of a ramp's join with a highway carriageway at a node, as
 /// straight lines from the node: the carriageway's edge line on the ramp's
 /// side and the ramp's edge lines and outer asphalt edge.
@@ -83,10 +92,19 @@ impl GoreLines {
         }
         if across > self.hr {
             let (gore, gap) = self.row(out, across, self.hr);
-            return inner(gap) * gore;
+            let own = Self::shoulder(gap);
+            return inner(gap) * ((gore * gap - own) / (gap - 2.0 * own).max(1e-3)).clamp(0.0, 1.0);
         }
         let edge = inner(self.out(0.0, self.er(q.dot(self.dr))));
         edge + (1.0 - edge) * ((self.hr - across) / (self.hr + self.hw_r)).min(1.0)
+    }
+
+    /// How far in from either end of a row across the gore, `gap` wide, it is
+    /// level with the way there. (Each way's own asphalt reaches half a shoulder
+    /// past its edge line, and hid the hatching where the gore fell off right at
+    /// the line.)
+    fn shoulder(gap: f32) -> f32 {
+        ((gap - GORE_SLOPE) * 0.5).max(OUTLINE.min(gap / 3.0)).min(SHOULDER * 0.5)
     }
 
     /// The row through a point, from the carriageway's edge line to the line
@@ -162,24 +180,32 @@ pub(super) fn gore_lines(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> 
     g.parted.is_finite().then_some(g)
 }
 
-/// The asphalt of a ramp's join, as two strips, each by its two edges point by
+/// The asphalt of a ramp's join, as strips, each by its two edges point by
 /// point. The widening lane, from where the ramp's outer edge leaves the
 /// carriageway to where the ramp is clear. (Past the gore's point its inner side
 /// is the ramp's own, where the gore ends: the two may lie at different
-/// heights.) And the gore beyond its point, between the two edge lines.
-pub(super) fn gore_areas(gl: &GoreLines) -> [[Vec<Vec2>; 2]; 2] {
-    let (mut lane, mut gore) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
+/// heights.) And the gore beyond its point, between the two edge lines: the
+/// carriageway's shoulder, the slope between, and the ramp's shoulder.
+pub(super) fn gore_areas(gl: &GoreLines) -> [[Vec<Vec2>; 2]; 3 + SLOPE_STRIPS] {
+    let mut out: [[Vec<Vec2>; 2]; 3 + SLOPE_STRIPS] = Default::default();
     for s in gl.steps(0.0, gl.widened()).filter(|&s| gl.out(s, gl.eo(s)) > 0.0) {
-        lane[0].push(if s < gl.parted { gl.eh(s) } else { gl.er(s) });
-        lane[1].push(gl.eo(s));
+        out[0][0].push(if s < gl.parted { gl.eh(s) } else { gl.er(s) });
+        out[0][1].push(gl.eo(s));
     }
     let mut s = gl.parted;
     while s <= gl.end {
-        gore[0].push(gl.eh(s));
-        gore[1].push(gl.er(s));
+        let (a, b) = (gl.eh(s), gl.er(s));
+        let gap = gl.out(s, b);
+        let own = GoreLines::shoulder(gap) / gap;
+        let slope = |k: usize| own + (1.0 - 2.0 * own) * k as f32 / SLOPE_STRIPS as f32;
+        let across: Vec<f32> = std::iter::once(0.0).chain((0..=SLOPE_STRIPS).map(slope)).chain([1.0]).collect();
+        for (strip, w) in out[1..].iter_mut().zip(across.windows(2)) {
+            strip[0].push(a.lerp(b, w[0]));
+            strip[1].push(a.lerp(b, w[1]));
+        }
         s += 0.5;
     }
-    [lane, gore]
+    out
 }
 
 /// Where a ramp joins a highway (or leaves it): the ramp's lane widening
@@ -189,46 +215,60 @@ pub(super) fn gore_areas(gl: &GoreLines) -> [[Vec<Vec2>; 2]; 2] {
 /// point. The ramp's own strip and markings begin where it is clear
 /// (`GoreLines::clear`): drawn from the node on the carriageway's centre
 /// line, its edge lines used to cross the carriageway's lanes in an X.
-pub(super) fn ramp_gore(g: &mut Geometry, gl: &GoreLines, asphalt: [f32; 4], paint: [f32; 4]) {
-    let [[taper_h, taper_o], [side_h, side_r]] = gore_areas(gl);
-    let outline: Vec<Vec2> = gl.steps(0.0, gl.widened()).filter(|&s| gl.out(s, gl.eo_line(s)) > 0.0).map(|s| gl.eo_line(s)).collect();
-    if taper_h.len() >= 2 {
-        // Strips of quads: the outline bends where the ramp leaves the
-        // carriageway, and one polygon of it is not convex.
-        for k in 0..taper_h.len() - 1 {
-            g.part(Asphalt).ground_polygon(&[taper_h[k], taper_h[k + 1], taper_o[k + 1], taper_o[k]], ASPHALT_Y + 0.004, asphalt);
+/// (Drawn flat; `z` is the height it will have.)
+pub(super) fn ramp_gore(g: &mut Geometry, gl: &GoreLines, z: &dyn Fn(Vec2) -> f32, asphalt: [f32; 4], paint: [f32; 4]) {
+    // Strips of quads: the outline bends where the ramp leaves the carriageway,
+    // and one polygon of it is not convex.
+    let [taper, gore @ ..] = gore_areas(gl);
+    for ([l, r], y) in std::iter::once((&taper, 0.004)).chain(gore.iter().map(|strip| (strip, 0.007))) {
+        for (l, r) in l.windows(2).zip(r.windows(2)) {
+            g.part(Asphalt).ground_polygon(&[l[0], l[1], r[1], r[0]], ASPHALT_Y + y, asphalt);
         }
     }
+    let (side_h, side_r) = (&gore[0][0], &gore[SLOPE_STRIPS + 1][1]);
+    let outline: Vec<Vec2> = gl.steps(0.0, gl.widened()).filter(|&s| gl.out(s, gl.eo_line(s)) > 0.0).map(|s| gl.eo_line(s)).collect();
     if outline.len() >= 2 {
         g.part(Paint).ground_strip(&outline, 0.18, MARK_Y, paint);
     }
     // The gore beyond its point: paved between the two edge lines, outlined
     // in solid wide lines and hatched with chevrons.
     let mut s = gl.parted;
-    for (&eh, &er) in side_h.iter().zip(&side_r) {
+    for (&eh, &er) in side_h.iter().zip(side_r) {
         let gap = gl.out(s, er);
         // Chevrons across the gore every 4 m, at road-marking scale:
         // 0.3 m strokes every 3 m read as a grey smear from the top-down
         // camera. Each stroke is 0.6 m wide, and the V's point is drawn 2 m
         // along so the arms sweep at a clear angle.
         let k = s - gl.parted;
-        if k >= 1.0 && (k as i32) % 4 == 1 && (k - k.floor()) < 0.25 && gap > 1.2 {
+        // [r45-raised] None where the gore is a bank between two ways that climb
+        // apart: hardly any slope while its level shoulders are narrower than
+        // the ways' own asphalt, which hid the strokes' ends there.
+        let (own, far) = (GoreLines::shoulder(gap), s + 2.0);
+        let climb = (z(gl.er(far)) - z(gl.eh(far))).abs() / (gap - 2.0 * own);
+        let level = climb < if own < SHOULDER * 0.5 { 0.04 } else { 0.2 };
+        if k >= 1.0 && (k as i32) % 4 == 1 && (k - k.floor()) < 0.25 && gap > 1.2 && level {
             let mid = (eh + er) * 0.5 + (gl.dh + gl.dr).normalize_or_zero() * 2.0;
-            // [r45-raised] (Half a meter at a time: the gore twists where the two
-            // ways climb differently.)
-            for (a, b) in [(eh + (er - eh) * 0.1, mid), (mid, er - (er - eh) * 0.1)] {
-                let n = (a.distance(b) / 0.5).ceil().max(1.0) as usize;
-                let arm: Vec<Vec2> = (0..=n).map(|i| a.lerp(b, i as f32 / n as f32)).collect();
-                g.part(Paint).ground_strip(&arm, 0.6, MARK_Y + 0.004, paint);
+            // (In small pieces: the gore twists there.)
+            let own = ((own + 0.3) / gap).min(0.4);
+            for (a, b) in [(eh.lerp(er, own), mid), (mid, er.lerp(eh, own))] {
+                let n = (a.distance(b) / 0.25).ceil().max(1.0) as usize;
+                let aside = (b - a).normalize_or_zero().perp() * 0.15;
+                for half in [-aside, aside] {
+                    let arm: Vec<Vec2> = (0..=n).map(|i| a.lerp(b, i as f32 / n as f32) + half).collect();
+                    g.part(Paint).ground_strip(&arm, 0.3, MARK_Y + 0.004, paint);
+                }
             }
         }
         s += 0.5;
     }
-    if side_h.len() >= 2 {
-        for k in 0..side_h.len() - 1 {
-            g.part(Asphalt).ground_polygon(&[side_h[k], side_h[k + 1], side_r[k + 1], side_r[k]], ASPHALT_Y + 0.007, asphalt);
+    // (Either line in two halves, the gore's no wider than the level shoulder: at
+    // the edge line the surface may bend.)
+    let within = |k: usize| GoreLines::shoulder(gl.out(gl.parted + k as f32 * 0.5, side_r[k])).min(OUTLINE);
+    for (line, n) in [(side_h, gl.nh), (side_r, gl.nr)] {
+        for (k, w) in line.windows(2).enumerate() {
+            let m = g.part(Paint);
+            m.ground_polygon(&[w[0] - n * OUTLINE, w[1] - n * OUTLINE, w[1], w[0]], MARK_Y + 0.002, paint);
+            m.ground_polygon(&[w[0], w[1], w[1] + n * within(k + 1), w[0] + n * within(k)], MARK_Y + 0.002, paint);
         }
-        g.part(Paint).ground_strip(&side_h, 0.3, MARK_Y + 0.002, paint);
-        g.part(Paint).ground_strip(&side_r, 0.3, MARK_Y + 0.002, paint);
     }
 }

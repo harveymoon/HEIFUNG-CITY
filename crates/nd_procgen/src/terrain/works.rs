@@ -377,6 +377,7 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f3
         // Grow the run both ways from `first` through nodes where exactly
         // two long raised path pieces meet.
         let mut nodes: std::collections::VecDeque<NodeId> = std::collections::VecDeque::from([seg.a, seg.b]);
+        let mut pieces: std::collections::VecDeque<SegmentId> = std::collections::VecDeque::from([first]);
         done.insert(first);
         for forward in [true, false] {
             let mut prev_seg = first;
@@ -395,8 +396,10 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f3
                 let far = if ns.a == n { ns.b } else { ns.a };
                 if forward {
                     nodes.push_back(far);
+                    pieces.push_back(next);
                 } else {
                     nodes.push_front(far);
+                    pieces.push_front(next);
                 }
                 prev_seg = next;
             }
@@ -407,6 +410,11 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f3
         }
         let mut pts: Vec<Vec2> = nodes.iter().map(|&n| roads.node(n).pos).collect();
         let mut zs: Vec<f32> = nodes.iter().map(|&n| z_of(n)).collect();
+        // [r45-raised] How much of each piece is left (as shares of it from its
+        // first node), and its height along it.
+        let mut left = vec![(0.0f32, 1.0f32); pieces.len()];
+        let forward = |i: usize| roads.segment(pieces[i]).a == nodes[i];
+        let along = |i: usize, t: f32| world.road_height(pieces[i], if forward(i) { t } else { 1.0 - t });
         // [r1-roads] (K14) A footbridge joined to the path where it came
         // down to the street: the deck stays up and runs on into the
         // bridge's end (the bridge's stairs on the far side take walkers
@@ -450,15 +458,43 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f3
                 };
                 let back = roads.node(n).segments.iter().filter(|&&s| roads.segment(s).alive && roads.segment(s).is_street()).map(|&s| clear(s)).fold(curb, f32::max);
                 if len > curb + 1.0 {
-                    pts[i] = here + out * back.min(len - 1.0);
+                    let back = back.min(len - 1.0);
+                    let piece = i.min(j);
+                    let share = back / roads.node(nodes[piece]).pos.distance(roads.node(nodes[piece + 1]).pos);
+                    if i == 0 {
+                        left[piece].0 = share;
+                        zs[i] = along(piece, share);
+                    } else {
+                        left[piece].1 = 1.0 - share;
+                        zs[i] = along(piece, 1.0 - share);
+                    }
+                    pts[i] = here + out * back;
                 }
             }
         }
-        deck_run(g, &pts, &zs, closed, hw, &VIADUCT_DECK, concrete, steel);
+        // The deck, with the heights between its nodes (but for a piece that runs
+        // to a footbridge's end now).
+        let joined = |i: usize| joined_end[0] && i == 0 || joined_end[1] && i + 2 == pts.len();
+        let (mut line, mut heights) = (Vec::new(), Vec::new());
+        for (i, (&p, &z)) in pts.iter().zip(&zs).enumerate() {
+            line.push(p);
+            heights.push(z);
+            let Some(&sid) = pieces.get(i).filter(|_| !joined(i)) else { continue };
+            let mut inner: Vec<(f32, f32)> = world.road_inner.get(sid.0 as usize).into_iter().flatten().map(|&(t, z)| (if forward(i) { t } else { 1.0 - t }, z)).collect();
+            inner.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let (a, b) = (roads.node(nodes[i]).pos, roads.node(nodes[(i + 1) % nodes.len()]).pos);
+            for (t, z) in inner.into_iter().filter(|x| x.0 > left[i].0 + 1e-3 && x.0 < left[i].1 - 1e-3) {
+                line.push(a.lerp(b, t));
+                heights.push(z);
+            }
+        }
+        deck_run(g, &line, &heights, closed, hw, &VIADUCT_DECK, concrete, steel);
         let planned = nodes.iter().any(|&n| roads.node(n).level >= nd_sim::roads::VIADUCT_LEVEL) && !world.pillars.is_empty();
         if !planned {
-            for (p, z) in pts.windows(2).zip(zs.windows(2)) {
-                span_columns(p[0], p[1], &|t| z[0] + (z[1] - z[0]) * t, hw, &|p| world.ground_height(p)).for_each(|c| stand(g, &c, false, &lanes, &in_park, concrete));
+            for i in 0..pts.len() - 1 {
+                let (from, to) = left[i];
+                let deck = |t: f32| if joined(i) { zs[i] + (zs[i + 1] - zs[i]) * t } else { along(i, from + (to - from) * t) };
+                span_columns(pts[i], pts[i + 1], &deck, hw, &|p| world.ground_height(p)).for_each(|c| stand(g, &c, false, &lanes, &in_park, concrete));
             }
         }
     }

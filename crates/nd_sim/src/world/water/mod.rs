@@ -8,9 +8,9 @@ use crate::ports::{self, Port, PortId, PortKind, Ship, ShipKind};
 use crate::zoning::WaterMask;
 
 mod heights;
-mod ramp_heights;
+mod way_ends;
 #[cfg(test)]
-mod ramp_heights_tests;
+mod way_ends_tests;
 /// [r19-hills] The earthwork limits, for the hill route search.
 pub(crate) use heights::BENCH_EARTHWORK;
 pub(in crate::world) use heights::ground_of;

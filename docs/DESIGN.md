@@ -3428,7 +3428,7 @@ trait MindProvider {
   corners' aprons on their arms' profiles at steep junctions. A footpath crossing the track
   (no street) gets a dark rubber panel at the rails' height over the ballast and sleepers, the
   rails flush in it, ramps down to the paving and yellow tactile strips; the crossings' flashing lamps throw a pulsing red point light on the road at
-  night (a pool beside the street lamps', a third its size, none at Low).
+  night (a pool beside the street lamps', a third its size).
 - Hillside lots cut to their pads [r15-hillside] (`nd_procgen::lot_ground`): the renderer's ground
   mesh has 8 m cells running straight from vertex to vertex, so beside a levelled lot it rose
   through the lot's floor or hung under it, and next to a walled terrace it ran up the wall in
