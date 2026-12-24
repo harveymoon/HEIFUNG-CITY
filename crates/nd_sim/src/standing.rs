@@ -130,6 +130,18 @@ impl Room {
         self.push(When::Mid, who, (from + to) * 0.5, level, from == to, false);
     }
 
+    /// The same of someone who waits to get in among the riders in the road: a
+    /// place for their bike is kept there, at `kept` along `fwd`. Bikes ride
+    /// up to it, or past it, but end no tick in it.
+    pub fn go_and_keep(&mut self, id: CitizenId, from: Vec2, to: Vec2, level: f32, (kept, fwd): (Vec2, Vec2)) {
+        let first = self.bodies.len() as u32;
+        self.go(id, from, to, level);
+        for k in [-1.5, -1.0, 0.0, 1.0, 1.5] {
+            self.push(When::End, who(id), kept + fwd * (BIKE_REACH * k), level, false, true);
+        }
+        self.of.insert(id, (first, 7));
+    }
+
     /// Citizen `id`'s bike, drawn at `at` and pointing `fwd` at the tick's
     /// end and at `mid`, pointing `mid_fwd`, half way.
     pub fn bike(&mut self, id: CitizenId, at: Vec2, fwd: Vec2, mid: Vec2, mid_fwd: Vec2, level: f32) {
@@ -238,17 +250,25 @@ fn shuffled(p: Vec2, k: u64) -> Vec2 {
 /// Places around a spot, the nearest first: a loose honeycomb out to 6 m.
 pub fn knot() -> &'static [Vec2] {
     static AT: OnceLock<Vec<Vec2>> = OnceLock::new();
-    AT.get_or_init(|| {
-        let mut at: Vec<Vec2> = Vec::new();
-        for j in -11..=11i32 {
-            for i in -10..=10i32 {
-                at.push(Vec2::new((i as f32 + 0.5 * j.rem_euclid(2) as f32) * PLACE_STEP, j as f32 * ROW_STEP));
-            }
-        }
-        at.retain(|p| p.length() <= 6.0);
-        at.sort_by(|a, b| a.length().total_cmp(&b.length()));
-        at.iter().enumerate().map(|(k, p)| shuffled(*p, k as u64)).collect()
-    })
+    AT.get_or_init(|| honeycomb(0.0, KNOT_REACH))
+}
+
+/// The same from there on out to 16 m, for when all of those are taken.
+pub fn beyond_the_knot() -> &'static [Vec2] {
+    static AT: OnceLock<Vec<Vec2>> = OnceLock::new();
+    AT.get_or_init(|| honeycomb(KNOT_REACH, 16.0))
+}
+
+/// How far a knot of people goes out, meters.
+const KNOT_REACH: f32 = 6.0;
+
+fn honeycomb(from: f32, to: f32) -> Vec<Vec2> {
+    let (rows, columns) = ((to / ROW_STEP) as i32, (to / PLACE_STEP) as i32 + 1);
+    let place = |j: i32, i: i32| Vec2::new((i as f32 + 0.5 * j.rem_euclid(2) as f32) * PLACE_STEP, j as f32 * ROW_STEP);
+    let mut at: Vec<Vec2> = (-rows..=rows).flat_map(|j| (-columns..=columns).map(move |i| place(j, i))).collect();
+    at.retain(|p| (from == 0.0 || p.length() > from) && p.length() <= to);
+    at.sort_by(|a, b| a.length().total_cmp(&b.length()));
+    at.iter().enumerate().map(|(k, p)| shuffled(*p, k as u64)).collect()
 }
 
 /// Places for those who wait to step off a curb, from the point of the walk

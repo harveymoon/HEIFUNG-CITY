@@ -15,7 +15,7 @@ use super::*;
 use crate::geom::{distance_to_outline, point_in_polygon, project_on_segment, Grid};
 use crate::hash::FastMap;
 use crate::roads::{RoadNetwork, GRADE_SEPARATION};
-use crate::standing::{self, behind_a_curb, knot, CURB_CLEAR};
+use crate::standing::{self, behind_a_curb, beyond_the_knot, knot, CURB_CLEAR};
 use crate::transit::TransitLeg;
 use crate::zoning::SIDEWALK;
 
@@ -31,10 +31,11 @@ const RAIL_CLEAR: f32 = crate::roads::RAIL_HALF_WIDTH + 0.6;
 /// far off the curb (`street_path`); nobody stands this near their line.
 const CONTRA_LINE: f32 = 0.35 * SIDEWALK;
 const CONTRA_CLEAR: f32 = 0.5;
-/// The ground of a spot people stand around is looked up this far about it;
-/// and with none there to stand on, the nearest is looked for this far off,
-/// meters.
+/// The ground of a spot people stand around is looked up this far about it,
+/// and with every place there taken this far; and with none there to stand
+/// on, the nearest is looked for this far off, meters.
 const KNOT: f32 = 6.5;
+const BEYOND: f32 = 16.5;
 const FAR_LOOK: f32 = 28.0;
 /// Most spots whose places are kept (they are found again when needed).
 const SPOTS_KEPT: usize = 6000;
@@ -54,6 +55,10 @@ pub(crate) enum Spot {
     /// For anything else, around this point, this high over the ground
     /// (tenths of a meter: a street on an embankment, a viaduct).
     Around([u32; 2], i16),
+    /// The same, further off, when all there is around it is taken
+    /// (`World::free_place`): six people turned away at a door with a
+    /// footbridge's stairs right in front of it stood on one point.
+    Beyond([u32; 2], i16),
     /// Just out of a door or off a ride at this point, about to set off.
     Out([u32; 2]),
 }
@@ -121,7 +126,8 @@ struct Ground {
     stairs: Vec<(Vec2, Vec2, f32)>,
     /// What a park's own ground is taken up by (`ParkLayout::taken_ground`).
     closed: Vec<(Vec2, f32)>,
-    /// Up on a deck: only as wide as the street and its sidewalks there.
+    /// Up on a deck: only as wide as the street and its sidewalks there, and
+    /// whatever lies below it (lots, water) is nothing to who stands on it.
     deck: bool,
     /// The paths up on a deck (middle line, half the width): along their
     /// railings.
@@ -176,7 +182,7 @@ impl Ground {
                 look = Look::Tight;
             }
         }
-        if !w.landscape.is_flat() && w.landscape.is_water(p) && w.pier_deck_at(p).is_none() {
+        if !self.deck && !w.landscape.is_flat() && w.landscape.is_water(p) && w.pier_deck_at(p).is_none() {
             return Look::No;
         }
         look
@@ -188,7 +194,8 @@ impl Ground {
 enum Shape {
     /// `behind_a_curb`, along and toward the street.
     Curb(Vec2, Vec2),
-    Knot,
+    /// Around it (`standing::knot`, `beyond_the_knot`).
+    Knot(&'static [Vec2]),
     Own(Vec<Vec2>),
 }
 
@@ -213,7 +220,7 @@ impl Table {
             let k = self.looked;
             let p = match &self.shape {
                 Shape::Curb(along, toward) => behind_a_curb().get(k).map(|p| self.at + *along * p.x + *toward * p.y),
-                Shape::Knot => knot().get(k).map(|p| self.at + *p),
+                Shape::Knot(places) => places.get(k).map(|p| self.at + *p),
                 Shape::Own(v) => v.get(k).copied(),
             };
             let Some(p) = p else { return false };
@@ -249,7 +256,7 @@ impl Table {
     fn holds(&self, w: &World, p: Vec2) -> bool {
         match &self.shape {
             Shape::Own(v) => v.iter().any(|q| q.distance_squared(p) < 0.01),
-            Shape::Knot if p.distance(self.at) > KNOT => false,
+            Shape::Knot(_) if p.distance(self.at) > KNOT => false,
             _ => self.ground.look(w, p) != Look::No,
         }
     }
@@ -373,7 +380,8 @@ impl World {
                 g.corners.push((i, j, r));
             }
         }
-        for lot in self.lots_in(places, at - Vec2::splat(reach), at + Vec2::splat(reach)) {
+        let lots = if g.deck { Vec::new() } else { self.lots_in(places, at - Vec2::splat(reach), at + Vec2::splat(reach)) };
+        for lot in lots {
             if doors && lot.building.is_some() {
                 g.doors.push(lot.entrance());
             }
@@ -419,8 +427,9 @@ impl World {
                 let toward = (far - at).normalize_or_zero();
                 (at, self.street_level(c.segment, at), Shape::Curb(Vec2::new(-toward.y, toward.x), toward))
             }
-            Spot::Around(p, up) => (point(p), up as f32 * 0.1, Shape::Knot),
-            Spot::Out(p) => (point(p), 0.0, Shape::Knot),
+            Spot::Around(p, up) => (point(p), up as f32 * 0.1, Shape::Knot(knot())),
+            Spot::Beyond(p, up) => (point(p), up as f32 * 0.1, Shape::Knot(beyond_the_knot())),
+            Spot::Out(p) => (point(p), 0.0, Shape::Knot(knot())),
             Spot::Stop(segment, p) => {
                 let at = point(p);
                 self.roads.try_segment(segment).filter(|s| s.alive)?;
@@ -454,7 +463,12 @@ impl World {
                 (mid, 0.0, Shape::Own(standing::along_a_platform(len, lo, hi).into_iter().map(|p| mid + along * p.x + out * p.y).collect()))
             }
         };
-        let ground = if matches!(shape, Shape::Own(_)) { Ground::default() } else { self.standing_ground(places, at, if matches!(shape, Shape::Knot) { KNOT } else { 11.0 }, level, !matches!(spot, Spot::Out(_))) };
+        let reach = match spot {
+            Spot::Curb(..) => 11.0,
+            Spot::Beyond(..) => BEYOND,
+            _ => KNOT,
+        };
+        let ground = if matches!(shape, Shape::Own(_)) { Ground::default() } else { self.standing_ground(places, at, reach, level, !matches!(spot, Spot::Out(_))) };
         let mut table = Table { at, level, shape, ground, looked: 0, good: Vec::new(), tight: Vec::new() };
         // No room at all to stand there (the middle of a wide road, a pond, a
         // yard): around the nearest place that has.
@@ -462,7 +476,7 @@ impl World {
             let far = self.standing_ground(places, at, FAR_LOOK, level, true);
             let ring = |k: usize| (0..8 + 4 * k).map(move |i| at + Vec2::from_angle(std::f32::consts::TAU * i as f32 / (8 + 4 * k) as f32) * (6.0 + 3.0 * k as f32));
             if let Some(p) = (0..8).flat_map(ring).find(|p| far.look(self, *p) == Look::Good) {
-                table = Table { at: p, level, shape: Shape::Knot, ground: self.standing_ground(places, p, KNOT, level, true), looked: 0, good: Vec::new(), tight: Vec::new() };
+                table = Table { at: p, level, shape: Shape::Knot(knot()), ground: self.standing_ground(places, p, KNOT, level, true), looked: 0, good: Vec::new(), tight: Vec::new() };
             }
         }
         Some(table)
@@ -483,10 +497,15 @@ impl World {
 
     /// The first free place of `spot` within `reach` of `from`, for `me`.
     pub(super) fn free_place(&mut self, spot: Spot, me: u64, from: Vec2, reach: f32) -> Option<Vec2> {
-        self.with_table(spot, |w, t| {
+        let find = |w: &World, t: &mut Table| {
             let level = t.level;
             t.first(w, |p| from.distance_squared(p) <= reach * reach && w.peds.room.free(p, level, me))
-        })?
+        };
+        let found = self.with_table(spot, find)?;
+        match spot {
+            Spot::Around(p, up) if found.is_none() => self.with_table(Spot::Beyond(p, up), find)?,
+            _ => found,
+        }
     }
 
     /// Where a visitor who comes to `p` to look at something stands.
@@ -724,7 +743,7 @@ impl World {
             Spot::Pier(b, _) => self.ports.port_of(b).and_then(|port| look(port.pier[1] - port.pier[0], 0.6)),
             Spot::Platform(b) => self.buildings.get(b)?.rail.as_ref().and_then(|l| look(-l.out(), 1.4)),
             Spot::Around(at, _) => look(point(at) - p, 0.8),
-            Spot::Curb(..) | Spot::Out(_) => None,
+            Spot::Curb(..) | Spot::Out(_) | Spot::Beyond(..) => None,
         }
     }
 }
