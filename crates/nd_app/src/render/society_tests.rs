@@ -116,10 +116,10 @@ fn a_job_on_the_pool_draws_what_the_main_thread_draws() {
     for (a, b) in here.iter().zip(&there) {
         assert_eq!((a.cell, a.hash), (b.cell, b.hash));
         assert_eq!(a.meshes.len(), b.meshes.len());
-        for ((sa, ma, _), (sb, mb, _)) in a.meshes.iter().zip(&b.meshes) {
-            assert_eq!(sa, sb);
-            assert_eq!(ma.count_vertices(), mb.count_vertices());
-            assert_eq!(format!("{:?}", ma.attribute(Mesh::ATTRIBUTE_POSITION)), format!("{:?}", mb.attribute(Mesh::ATTRIBUTE_POSITION)));
+        for (a, b) in a.meshes.iter().zip(&b.meshes) {
+            assert_eq!((a.surface, a.lod, a.at), (b.surface, b.lod, b.at));
+            assert_eq!(a.mesh.count_vertices(), b.mesh.count_vertices());
+            assert_eq!(format!("{:?}", a.mesh.attribute(Mesh::ATTRIBUTE_POSITION)), format!("{:?}", b.mesh.attribute(Mesh::ATTRIBUTE_POSITION)));
         }
     }
 }
