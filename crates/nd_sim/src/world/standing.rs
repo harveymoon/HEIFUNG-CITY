@@ -14,6 +14,7 @@
 use super::*;
 use crate::geom::{distance_to_outline, point_in_polygon, project_on_segment, Grid};
 use crate::hash::FastMap;
+use crate::pedestrians::RideLeg;
 use crate::roads::{RoadNetwork, GRADE_SEPARATION};
 use crate::standing::{self, behind_a_curb, beyond_the_knot, knot, CURB_CLEAR};
 use crate::transit::TransitLeg;
@@ -262,11 +263,8 @@ impl Table {
     }
 }
 
-/// What a leg of a ride is like: `Rider::plain` and `Rider::parked`.
-pub(super) type RideLeg = (bool, Option<SegmentId>);
-
 /// What a leg of a walk is like: the room either side of it (`walk_room`), and
-/// `Walker::plain`.
+/// `Walker::level`.
 pub(super) type WalkLeg = ((f32, f32), bool);
 
 /// The places of the spots in use, and what they are found from. Not saved,
@@ -277,9 +275,12 @@ pub(crate) struct Places {
     /// buildings as they were.
     key: (u64, u64, usize, usize),
     tables: FastMap<Spot, Table>,
-    /// The lots by where they are.
+    /// The lots by where they are, and the lower steps of the footbridges'
+    /// stairs (`Stair::footprint`).
     lots: Vec<LotId>,
     lot_grid: Grid,
+    steps: Vec<(Vec2, Vec2, f32)>,
+    step_grid: Grid,
     /// The room either side of a leg of a walk (`World::walk_room`), by its
     /// ends.
     rooms: FastMap<[u32; 4], WalkLeg>,
@@ -304,6 +305,8 @@ impl World {
             if (p.key.0, p.key.1, p.key.2) != (key.0, key.1, key.2) || p.lots.is_empty() {
                 p.lots = self.lots.keys().collect();
                 p.lot_grid = Grid::new(24.0, self.lots.values().map(|l| crate::geom::bounds(&l.polygon)));
+                p.steps = self.walk.footbridges.iter().flat_map(|f| &f.stairs).filter_map(|s| s.footprint()).collect();
+                p.step_grid = Grid::new(24.0, p.steps.iter().map(|s| (s.1, s.1)));
             }
             p.key = key;
             p.tables.clear();
@@ -563,7 +566,7 @@ impl World {
         }
         let mut places = self.take_places();
         let (lo, hi) = self.walk_room(a, b);
-        let leg = (self.between_buildings(&places, a, b, lo, hi), self.leg_is_plain(a, b, super::pedestrians::PLAIN_REACH));
+        let leg = (self.between_buildings(&places, a, b, lo, hi), self.leg_at_grade(TravelMode::Walk, a, b));
         places.rooms.insert(k, leg);
         self.peds.places = places;
         leg
@@ -576,7 +579,7 @@ impl World {
             return *leg;
         }
         let mut places = self.take_places();
-        let leg = (self.leg_is_plain(a, b, super::pedestrians::PLAIN_REACH), self.beside_parked_cars(a, b));
+        let leg = RideLeg { plain: self.leg_is_plain(a, b, super::pedestrians::PLAIN_REACH), level: self.leg_at_grade(TravelMode::Bike, a, b), walked: self.leg_on_walk_graph(a, b), parked: self.beside_parked_cars(a, b) };
         places.rides.insert(k, leg);
         self.peds.places = places;
         leg
@@ -597,7 +600,8 @@ impl World {
         let mut outlines: Vec<std::borrow::Cow<[Vec2]>> = built.map(|lot| lot.polygon.as_slice().into()).collect();
         if !self.leg_raised(a, b) {
             let near = |p: Vec2| crate::geom::project_on_segment(p, a, b).1.distance(p) < 8.0;
-            for (from, to, half) in self.walk.footbridges.iter().flat_map(|f| &f.stairs).filter_map(|s| s.footprint()).filter(|s| near(s.1)) {
+            let r = Vec2::splat(8.0);
+            for (from, to, half) in places.step_grid.in_box(a.min(b) - r, a.max(b) + r).into_iter().map(|k| places.steps[k as usize]).filter(|s| near(s.1)) {
                 let side = (to - from).normalize_or_zero().perp() * half;
                 outlines.push(vec![from - side, to - side, to + side, from + side].into());
             }

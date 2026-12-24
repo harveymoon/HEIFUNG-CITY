@@ -190,10 +190,13 @@ impl Figures<'_, '_, '_> {
         if crowd.spots.get(&id).map_or(c.pos, |s| s.0).distance_squared(SVec2::new(eye.x, eye.z)) + eye.y * eye.y > super::vehicles::MOVERS_FAR.end * super::vehicles::MOVERS_FAR.end {
             return hide;
         }
+        let from_eye = |p: SVec2| (p.distance_squared(SVec2::new(eye.x, eye.z)) + eye.y * eye.y).sqrt();
         // [r18-bikes] A rider along the path it rode this tick, facing
         // along it (not the chord, which cut corners and slid sideways).
         let mut at = match crowd.spots.get(&id) {
             Some(&(pos, heading)) => crate::rider_pose::DrawnAt { pos, heading, leg: 0 },
+            // [r45-crowd] From close by, around the cars in their way.
+            None if from_eye(c.pos) < FEET_NEAR => crate::rider_pose::drawn_among(c, &crowd.cars, f),
             None => crate::rider_pose::drawn_at(c, f),
         };
         let (pos, heading, leg) = (at.pos, at.heading, at.leg);
@@ -221,7 +224,7 @@ impl Figures<'_, '_, '_> {
         // [r6-perf] The heights, worked out again only when what they are
         // read from changed (`FigureCache`).
         at.pos = pos;
-        let close = pos.distance_squared(SVec2::new(eye.x, eye.z)) + eye.y * eye.y < FEET_NEAR * FEET_NEAR;
+        let close = from_eye(pos) < FEET_NEAR;
         let mut hkey = height_key(c, pos, leg, stamp);
         hkey.1 |= (close as u8) << 7;
         let cached = (cache.key == Some(hkey)).then_some((cache.below, cache.way, cache.top));

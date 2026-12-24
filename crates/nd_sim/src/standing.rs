@@ -40,10 +40,17 @@ pub enum When {
     Mid = 1,
 }
 
+/// Where a body is (not a number once they have left it), and the next one in
+/// its list: all that is looked at of most of them.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    at: Vec2,
+    next: u32,
+}
+
+/// The rest of it.
 #[derive(Clone, Copy, Debug)]
 struct Body {
-    /// Not a number once they have left it.
-    at: Vec2,
     level: f32,
     /// Standing there (and staying), not passing.
     stands: bool,
@@ -51,7 +58,6 @@ struct Body {
     /// the bikes that ride before it only.
     yet: bool,
     who: u64,
-    next: u32,
 }
 
 /// Everybody outdoors whose place this tick is settled: those who stand,
@@ -60,6 +66,8 @@ struct Body {
 #[derive(Clone, Debug, Default)]
 pub struct Room {
     lists: [Vec<u32>; 2],
+    places: Vec<Place>,
+    /// As many, in their order.
     bodies: Vec<Body>,
     /// Each citizen's bodies in `bodies`: the first, and how many.
     of: slotmap::SecondaryMap<CitizenId, (u32, u8)>,
@@ -79,8 +87,13 @@ fn cell(p: Vec2) -> (i32, i32) {
 }
 
 fn list(x: i32, y: i32) -> usize {
+    list_of(x, y, LISTS)
+}
+
+/// Which of `lists` (a power of two) the things in cell (`x`, `y`) are in.
+pub(crate) fn list_of(x: i32, y: i32, lists: usize) -> usize {
     let h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
-    ((h ^ h >> 15) as usize) & (LISTS - 1)
+    ((h ^ h >> 15) as usize) & (lists - 1)
 }
 
 impl Room {
@@ -89,6 +102,7 @@ impl Room {
             l.clear();
             l.resize(LISTS, NONE);
         }
+        self.places.clear();
         self.bodies.clear();
         self.of.clear();
     }
@@ -100,13 +114,14 @@ impl Room {
         let (x, y) = cell(at);
         let head = &mut self.lists[when as usize][list(x, y)];
         let next = std::mem::replace(head, self.bodies.len() as u32);
-        self.bodies.push(Body { at, level, stands, yet, who, next });
+        self.places.push(Place { at, next });
+        self.bodies.push(Body { level, stands, yet, who });
     }
 
     /// Citizen `id` takes up nothing any more.
     pub fn leave(&mut self, id: CitizenId) {
         if let Some((first, n)) = self.of.remove(id) {
-            for b in &mut self.bodies[first as usize..first as usize + n as usize] {
+            for b in &mut self.places[first as usize..first as usize + n as usize] {
                 b.at = Vec2::NAN;
             }
         }
@@ -163,9 +178,9 @@ impl Room {
         }
     }
 
-    /// Every body but `me`'s within `reach` of `p` at `when`, and how far off
-    /// it is (squared).
-    fn each(&self, when: When, p: Vec2, level: f32, me: u64, reach: f32, mut f: impl FnMut(&Body, f32)) {
+    /// Every body but `me`'s within `reach` of `p` at `when`: where it is, and
+    /// how far off (squared).
+    fn each(&self, when: When, p: Vec2, level: f32, me: u64, reach: f32, mut f: impl FnMut(Vec2, &Body, f32)) {
         let lists = &self.lists[when as usize];
         if lists.is_empty() {
             return;
@@ -174,12 +189,15 @@ impl Room {
         for x in x0..=x1 {
             for y in y0..=y1 {
                 let mut k = lists[list(x, y)];
-                while let Some(b) = self.bodies.get(k as usize) {
-                    let d = b.at.distance_squared(p);
-                    if d < reach * reach && b.who != me && (b.level - level).abs() < LEVELS_APART {
-                        f(b, d);
+                while let Some(q) = self.places.get(k as usize) {
+                    let d = q.at.distance_squared(p);
+                    if d < reach * reach {
+                        let b = &self.bodies[k as usize];
+                        if b.who != me && (b.level - level).abs() < LEVELS_APART {
+                            f(q.at, b, d);
+                        }
                     }
-                    k = b.next;
+                    k = q.next;
                 }
             }
         }
@@ -189,7 +207,7 @@ impl Room {
     /// nobody is nearer.
     pub fn clearance(&self, when: When, p: Vec2, level: f32, me: u64, reach: f32) -> f32 {
         let mut best = reach * reach;
-        self.each(when, p, level, me, reach, |b, d| best = if b.yet { best } else { best.min(d) });
+        self.each(when, p, level, me, reach, |_, b, d| best = if b.yet { best } else { best.min(d) });
         best.sqrt()
     }
 
@@ -203,7 +221,7 @@ impl Room {
     /// nobody from their place.
     pub fn nobody_stands(&self, p: Vec2, level: f32, me: u64) -> bool {
         let mut clear = true;
-        self.each(When::End, p, level, me, STAND_SPACE - 0.02, |b, _| clear &= !b.stands);
+        self.each(When::End, p, level, me, STAND_SPACE - 0.02, |_, b, _| clear &= !b.stands);
         clear
     }
 
@@ -217,8 +235,8 @@ impl Room {
     /// for the citizens' bodies that are no matter (`but`).
     pub fn bike_back_off(&self, at: Vec2, fwd: Vec2, level: f32, me: u64, space: f32, but: impl Fn(CitizenId) -> bool) -> f32 {
         let mut off = 0.0f32;
-        self.each(When::End, at, level, me, BIKE_REACH + space, |b, _| {
-            let rel = b.at - at;
+        self.each(When::End, at, level, me, BIKE_REACH + space, |there, b, _| {
+            let rel = there - at;
             let (along, aside) = (rel.dot(fwd), rel.perp_dot(fwd));
             // (From the nearest of the bike's three spots of ground.)
             let near = along - BIKE_REACH * (along / BIKE_REACH).round().clamp(-1.0, 1.0);
@@ -233,9 +251,9 @@ impl Room {
     /// Everybody but `me` within `reach` of `p` at `when`.
     pub fn near(&self, when: When, p: Vec2, level: f32, me: u64, reach: f32, out: &mut Vec<Vec2>) {
         out.clear();
-        self.each(when, p, level, me, reach, |b, _| {
+        self.each(when, p, level, me, reach, |at, b, _| {
             if !b.yet {
-                out.push(b.at);
+                out.push(at);
             }
         });
     }

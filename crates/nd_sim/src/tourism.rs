@@ -327,13 +327,13 @@ pub struct Tourist {
 
 impl Tourist {
     /// [r45-crowd] Where they are drawn `f` (0..1) of the way through the
-    /// tick.
-    pub fn drawn_at(&self, f: f32) -> crate::rider_pose::DrawnAt {
+    /// tick, among the cars on the road.
+    pub fn drawn_among(&self, cars: &crate::rider_pose::CarCells, f: f32) -> crate::rider_pose::DrawnAt {
         let (path, leg): (&[Vec2], usize) = match &self.state {
             TouristState::Walking { path, step, .. } => (path, *step),
             _ => (&[], 0),
         };
-        crate::rider_pose::Stepped { path, leg, passed: self.passed, from: self.prev_pos, to: self.pos, headings: (self.prev_heading, self.heading) }.at(f)
+        crate::rider_pose::Stepped { path, leg, passed: self.passed, from: self.prev_pos, to: self.pos, headings: (self.prev_heading, self.heading) }.among(cars, f)
     }
 
     /// Out on the street where the renderer should draw them.

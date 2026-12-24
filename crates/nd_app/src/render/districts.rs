@@ -155,7 +155,7 @@ pub(super) fn sync_tourists(
         let key = tourist_key(&look, t.age, t.class);
         // [r45-crowd] As the residents: around the corners, and on a deck, a
         // step or whatever is laid on the ground.
-        let drawn = t.drawn_at(f);
+        let drawn = t.drawn_among(&people.crowd.cars, f);
         let pos = drawn.pos;
         let foot = w.visitor_footing(t, &drawn);
         if way.0 != foot.way {

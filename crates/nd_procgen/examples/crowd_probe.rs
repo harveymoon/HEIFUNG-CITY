@@ -6,7 +6,7 @@
 //!
 //! - pairs of people closer than 0.4 m at one level;
 //! - people inside a wall or a building;
-//! - bikes whose handlebars reach into a car;
+//! - bikes whose handlebars reach into a car, and people on foot in one;
 //! - feet more than 5 cm above or below the surface they stand on;
 //! - people who stand (not walk) in the road, or in a building's doorway;
 //!
@@ -349,7 +349,7 @@ fn bodies(w: &World, d: &Drawn, f: f32) -> Vec<Body> {
         if !c.is_visible() || w.citizen_in_tunnel(c) {
             continue;
         }
-        let mut at = nd_sim::rider_pose::drawn_at(c, f);
+        let mut at = nd_sim::rider_pose::drawn_among(c, &cars, f);
         let (pos, heading) = (at.pos, at.heading);
         let pose = w.pose_among(id, &down, &homeless);
         let ride = c.mode == TravelMode::Bike && c.activity.is_traveling();
@@ -389,7 +389,7 @@ fn bodies(w: &World, d: &Drawn, f: f32) -> Vec<Body> {
         if !t.is_visible() {
             continue;
         }
-        let at = t.drawn_at(f);
+        let at = t.drawn_among(&cars, f);
         let foot = w.visitor_footing(t, &at);
         let ground = d.ground.lie(w, at.pos);
         let feet = foot.top + foot.way.unwrap_or(ground);
@@ -477,30 +477,54 @@ fn dist_seg(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> f32 {
     p(a, c, d).min(p(b, c, d)).min(p(c, a, b)).min(p(d, a, b))
 }
 
-/// The cars on the road and at the curb: front, unit heading, length, half width.
-fn cars(w: &World) -> HashMap<(i32, i32), Vec<(Vec2, Vec2, f32, f32, f32, &'static str)>> {
-    let mut m: HashMap<(i32, i32), Vec<(Vec2, Vec2, f32, f32, f32, &'static str)>> = HashMap::new();
-    let mut add = |front: Vec2, fwd: Vec2, len: f32, half: f32, z: f32, what: &'static str| {
+/// A car on the road or at the curb: front, unit heading, length, half width,
+/// height, what it does, and whether it has stood there all through the tick.
+type Car = (Vec2, Vec2, f32, f32, f32, &'static str, bool);
+
+/// Every car on the road and at the curb, by the cells it reaches into.
+fn cars(w: &World) -> HashMap<(i32, i32), Vec<Car>> {
+    let mut m: HashMap<(i32, i32), Vec<Car>> = HashMap::new();
+    let mut add = |front: Vec2, fwd: Vec2, len: f32, half: f32, z: f32, what: &'static str, stood: bool| {
         let (a, b) = (cell(front.min(front - fwd * len) - Vec2::ONE), cell(front.max(front - fwd * len) + Vec2::ONE));
         for i in a.0..=b.0 {
             for j in a.1..=b.1 {
-                m.entry((i, j)).or_default().push((front, fwd, len, half, z, what));
+                m.entry((i, j)).or_default().push((front, fwd, len, half, z, what, stood));
             }
         }
     };
     for (_, c) in w.traffic.cars.iter() {
         if !c.entering && !w.car_in_tunnel(c) {
             // Mirrors aside, a drawn body is a little narrower than its lane.
-            add(c.pos, Vec2::from_angle(c.heading), c.length(), nd_sim::traffic::hazard_width(c) * 0.5, w.car_height_at(c, c.pos), if c.v < 0.3 { "standing" } else { "moving" });
+            add(c.pos, Vec2::from_angle(c.heading), c.length(), nd_sim::traffic::hazard_width(c) * 0.5, w.car_height_at(c, c.pos), if c.v < 0.3 { "standing" } else { "moving" }, c.stalled >= 4.0);
         }
     }
     for (_, c) in w.vehicles.cars.iter() {
         if let Some(s) = c.spot().filter(|s| s.kind.on_street()) {
             let fwd = Vec2::from_angle(s.heading);
-            add(s.pos + fwd * 2.4, fwd, 4.8, 0.9, w.surface_height_near(s.pos, w.ground_height(s.pos)), "parked");
+            add(s.pos + fwd * 2.4, fwd, 4.8, 0.9, w.surface_height_near(s.pos, w.ground_height(s.pos)), "parked", true);
         }
     }
     m
+}
+
+/// Do the handlebars of the bike `b` reach into the car?
+fn bars_in(b: &Body, &(front, cf, len, half, z, ..): &Car) -> bool {
+    let fwd = Vec2::from_angle(b.heading);
+    let bar = b.pos + fwd * 0.35;
+    let (h0, h1) = (bar - fwd.perp() * 0.3, bar + fwd.perp() * 0.3);
+    let into = |p: Vec2| {
+        let rel = p - front;
+        let along = rel.dot(cf);
+        along < 0.0 && along > -len && rel.dot(cf.perp()).abs() < half
+    };
+    let edge = |s: f32| dist_seg(h0, h1, front + cf.perp() * s * half, front - cf * len + cf.perp() * s * half) < 1e-3;
+    (z - b.feet).abs() <= 2.0 && (into(h0) || into(h1) || edge(1.0) || edge(-1.0))
+}
+
+/// Does `b`, on foot, stand or walk in the car?
+fn body_in(b: &Body, &(front, cf, len, half, z, ..): &Car) -> bool {
+    let rel = b.pos - front;
+    (z - b.feet).abs() <= 2.0 && (-len..0.0).contains(&rel.dot(cf)) && rel.dot(cf.perp()).abs() < half
 }
 
 /// Riders where they are, not pushed clear of the cars as they are drawn
@@ -541,51 +565,10 @@ fn main() {
             let (looked, off) = nd_procgen::footbridge::feet_off_the_bridges(&w);
             println!("== {name}: {} footbridges, {looked} places looked at, {} more than 3 cm off", w.walk.footbridges.len(), off.len());
             let mut t = Tally::default();
-            let mut legs: BTreeMap<(u32, u32), Vec<(Vec3, f32)>> = BTreeMap::new();
-            for (p, d, leg) in &off {
+            for (p, d, _) in &off {
                 t.add(Vec2::new(p.x, p.z), Doing::Walk, || format!("feet at {:.2}, {d:.2} m off", p.y));
-                legs.entry(*leg).or_default().push((*p, *d));
             }
             t.spots(1, most);
-            for (p, d, _) in off.iter().filter(|(p, _, _)| near.iter().any(|(q, r)| q.distance(Vec2::new(p.x, p.z)) < *r)) {
-                println!("      ({:.2},{:.2}) feet at {:.2}, {d:.2} m off", p.x, p.z, p.y);
-            }
-            // The floors drawn around there, centimeters over the feet of the
-            // first that are off (x to the right, y down, every 15 cm).
-            for (q, r) in &near {
-                let Some(h) = off.iter().find(|(p, _, _)| q.distance(Vec2::new(p.x, p.z)) < *r).map(|o| o.0.y) else { continue };
-                let floors = nd_procgen::footbridge::DrawnFloors::of(&w);
-                for s in w.roads.segments_near(*q, 12.0) {
-                    let (sg, (a, b)) = (w.roads.segment(s), w.roads.segment_points(s));
-                    println!("      {s:?} {:?} viaduct {} from {:?} ({:.2},{:.2}) at {:.2} to {:?} ({:.2},{:.2}) at {:.2}, {:.1} m to either side", sg.kind, sg.viaduct, sg.a, a.x, a.y, w.road_height(s, 0.0), sg.b, b.x, b.y, w.road_height(s, 1.0), sg.half_width());
-                }
-                println!("      around ({:.2},{:.2}), over {h:.2}", q.x, q.y);
-                for j in -14..=14 {
-                    let row: String = (-14..=14).map(|i| floors.at(*q + Vec2::new(i as f32, j as f32) * 0.15, h).map_or("   .".into(), |z| if z < h - 9.0 { "  --".into() } else { format!("{:4.0}", (z - h) * 100.0) })).collect();
-                    println!("      {row}");
-                }
-            }
-            for (k, f) in w.walk.footbridges.iter().enumerate() {
-                if !off.iter().any(|(p, _, _)| f.top.iter().any(|t| t.distance(Vec2::new(p.x, p.z)) < 3.0)) {
-                    continue;
-                }
-                let links: Vec<_> = w.walk.footbridge_links.iter().filter(|l| l.iter().any(|p| f.top.iter().any(|t| t.distance(*p) < 0.01))).collect();
-                println!("   bridge {k} over {:?} ramp {}: {:.2?}, stairs {:?}, links {links:.2?}, runs {:.2?}", w.walk.crossings[f.crossing as usize].kind, w.walk.crossings[f.crossing as usize].ramp, f.top, f.stairs.iter().map(|s| format!("{:?} along {:.2} out {:.2}", s.kind, s.along, s.out)).collect::<Vec<_>>(), w.walk.deck_runs().iter().filter(|r| r.0.iter().any(|p| f.top.iter().any(|t| t.distance(*p) < 0.01))).collect::<Vec<_>>());
-            }
-            for ((m, n), v) in legs {
-                let (a, b) = (&w.walk.nodes[m as usize], &w.walk.nodes[n as usize]);
-                let (lo, hi) = v.iter().fold((f32::MAX, f32::MIN), |(lo, hi), (_, d)| (lo.min(*d), hi.max(*d)));
-                let of = w.walk.footbridges.iter().enumerate().find_map(|(k, f)| {
-                    let near = |p: Vec2| f.top.iter().chain(&f.foot).chain(f.stairs.iter().flat_map(|s| s.path.iter().map(|x| &x.0))).any(|q| q.distance(p) < 0.01);
-                    (near(a.pos) || near(b.pos)).then(|| format!("bridge {k} level {:.2} {:?} joined {:?} path {:?}", f.level, f.stairs.iter().map(|s| s.kind).collect::<Vec<_>>(), f.joined, f.path_join))
-                });
-                // (The decks that lie over or beside the worst of them.)
-                let worst = v.iter().max_by(|x, y| x.1.abs().total_cmp(&y.1.abs())).map(|x| Vec2::new(x.0.x, x.0.z)).unwrap();
-                let decks = w.walk.footbridges.iter().enumerate().map(|(k, f)| (format!("{k}"), f.top)).chain(w.walk.footbridge_links.iter().map(|l| ("link".to_string(), *l)));
-                let by: Vec<String> = decks.map(|(k, d)| (k, d, nd_sim::geom::project_on_segment(worst, d[0], d[1]).1.distance(worst))).filter(|x| x.2 < 4.0).map(|(k, d, m)| format!("{k} {:.2?} to {:.2?} at {:.2}, {m:.2} m", d[0], d[1], w.walk.floors.deck(d[0]))).collect();
-                println!("   worst at {worst:.2?}; decks near: {}", by.join("; "));
-                println!("   leg ({:.2},{:.2}) level {:.2} to ({:.2},{:.2}) level {:.2}: {} places, {lo:.2} to {hi:.2} m off, feet {:.2} to {:.2}, ground {:.2} {:.2} | {}", a.pos.x, a.pos.y, a.level, b.pos.x, b.pos.y, b.level, v.len(), v.iter().map(|x| x.0.y).fold(f32::MAX, f32::min), v.iter().map(|x| x.0.y).fold(f32::MIN, f32::max), w.ground_height(a.pos), w.ground_height(b.pos), of.unwrap_or_default());
-            }
             continue;
         }
         // The next times of day, in the order they come.
@@ -604,6 +587,7 @@ fn main() {
             }
             let (mut pairs, mut wall, mut house, mut bikes, mut feet) = (Tally::default(), Tally::default(), Tally::default(), Tally::default(), Tally::default());
             let (mut half, mut road_stand, mut door, mut in_line) = (Tally::default(), Tally::default(), Tally::default(), Tally::default());
+            let (mut foot_car, mut foot_mid, mut bikes_mid) = (Tally::default(), Tally::default(), Tally::default());
             let mut outdoors: BTreeMap<Doing, usize> = BTreeMap::new();
             let mut by_car: BTreeMap<(&str, &str), usize> = BTreeMap::new();
             let (mut dense, mut packed) = ((0usize, Vec2::ZERO), (0usize, Vec2::ZERO));
@@ -664,6 +648,15 @@ fn main() {
                     }
                 }
                 let road = cars(&w);
+                // In a car that stood there all minute: on foot, at the end of
+                // the minute and half way through it, and bikes half way.
+                for (people, bike, t) in [(&all, false, &mut foot_car), (&mid, false, &mut foot_mid), (&mid, true, &mut bikes_mid)] {
+                    for b in people.iter().filter(|b| b.bike == bike) {
+                        if let Some(c) = road.get(&cell(b.pos)).into_iter().flatten().find(|c| c.6 && if bike { bars_in(b, c) } else { body_in(b, c) }) {
+                            t.add(b.pos, b.doing, || format!("{} at ({:.1},{:.1}) in a {} car at ({:.1},{:.1})", b.who, b.pos.x, b.pos.y, c.5, c.0.x, c.0.y));
+                        }
+                    }
+                }
                 for b in &all {
                     // In a wall, or a building's.
                     let body = b.feet + 0.6;
@@ -687,26 +680,12 @@ fn main() {
                     }
                     // Handlebars in a car.
                     if b.bike {
-                        let fwd = Vec2::from_angle(b.heading);
-                        let bar = b.pos + fwd * 0.35;
-                        let (h0, h1) = (bar - fwd.perp() * 0.3, bar + fwd.perp() * 0.3);
-                        for &(front, cf, len, half, z, what) in road.get(&cell(b.pos)).into_iter().flatten() {
-                            if (z - b.feet).abs() > 2.0 {
-                                continue;
-                            }
-                            let into = |p: Vec2| {
-                                let rel = p - front;
-                                let along = rel.dot(cf);
-                                along < 0.0 && along > -len && rel.dot(cf.perp()).abs() < half
-                            };
-                            let edge = |s: f32| dist_seg(h0, h1, front + cf.perp() * s * half, front - cf * len + cf.perp() * s * half) < 1e-3;
-                            if into(h0) || into(h1) || edge(1.0) || edge(-1.0) {
-                                *by_car.entry((what, if cf.dot(fwd) > 0.7 { "along" } else if cf.dot(fwd) < -0.7 { "head on" } else { "across" })).or_default() += 1;
-                                let rel = b.pos - front;
-                                let turned = cf.perp_dot(fwd).atan2(cf.dot(fwd)).to_degrees();
-                                bikes.add(b.pos, b.doing, || format!("{} at ({:.1},{:.1}) in a {what} car {len:.1} m long at ({:.1},{:.1}): {:.1} m behind its front, {:+.2} m right of its middle, turned {turned:.0} degrees", b.who, b.pos.x, b.pos.y, front.x, front.y, -rel.dot(cf), rel.dot(cf.perp())));
-                                break;
-                            }
+                        if let Some(&(front, cf, len, _, _, what, _)) = road.get(&cell(b.pos)).into_iter().flatten().find(|c| bars_in(b, c)) {
+                            let fwd = Vec2::from_angle(b.heading);
+                            *by_car.entry((what, if cf.dot(fwd) > 0.7 { "along" } else if cf.dot(fwd) < -0.7 { "head on" } else { "across" })).or_default() += 1;
+                            let rel = b.pos - front;
+                            let turned = cf.perp_dot(fwd).atan2(cf.dot(fwd)).to_degrees();
+                            bikes.add(b.pos, b.doing, || format!("{} at ({:.1},{:.1}) in a {what} car {len:.1} m long at ({:.1},{:.1}): {:.1} m behind its front, {:+.2} m right of its middle, turned {turned:.0} degrees", b.who, b.pos.x, b.pos.y, front.x, front.y, -rel.dot(cf), rel.dot(cf.perp())));
                         }
                     }
                     // Feet.
@@ -756,7 +735,7 @@ fn main() {
             let out: usize = outdoors.values().sum();
             let wet = w.weather.rain.cue.map_or(String::new(), |c| format!(" ({c:?} for {} min)", w.clock.tick - w.weather.rain.since));
             println!("== {name} day {} {:02}:{:02}, mean of {minutes} min{wet}: {:.0} outdoors of {} people ({}); most within 25 m {} at ({:.0},{:.0}), within 5 m {} at ({:.0},{:.0})", start.0 + 1, start.1, start.2, out as f32 / minutes as f32, w.citizens.len(), DOING.iter().filter_map(|(d, l)| outdoors.get(d).map(|n| format!("{l} {:.0}", *n as f32 / minutes as f32))).collect::<Vec<_>>().join(", "), dense.0, dense.1.x, dense.1.y, packed.0, packed.1.x, packed.1.y);
-            for (label, t) in [("pairs closer than 0.4 m", &pairs), ("pairs, mid-minute", &half), ("in a wall", &wall), ("in a building", &house), ("standing in the road", &road_stand), ("standing in a doorway", &door), ("handlebars in a car", &bikes), ("feet off by > 5 cm", &feet), ("in line or waiting to cross", &in_line)] {
+            for (label, t) in [("pairs closer than 0.4 m", &pairs), ("pairs, mid-minute", &half), ("in a wall", &wall), ("in a building", &house), ("standing in the road", &road_stand), ("standing in a doorway", &door), ("handlebars in a car", &bikes), ("handlebars, mid-minute", &bikes_mid), ("on foot in a car", &foot_car), ("on foot, mid-minute", &foot_mid), ("feet off by > 5 cm", &feet), ("in line or waiting to cross", &in_line)] {
                 println!("   {label:24} {}", t.line(minutes));
                 t.spots(minutes, most);
             }

@@ -59,6 +59,9 @@ impl Footing {
 /// looked for (a rider's curve through a junction is eight short legs).
 const LEGS_LOOKED: usize = 14;
 
+/// [r45-crowd] A way this near to the height of the ground is on it, meters.
+const AT_GRADE: f32 = 0.5;
+
 /// How far past the last leg that names its way someone is still on it,
 /// meters; further off they have stepped down from it (across a forecourt).
 const STILL_ON: f32 = 12.0;
@@ -569,6 +572,25 @@ impl World {
             let s = self.roads.segment(sid);
             !s.tunnel && !s.bridge && !s.viaduct && self.roads.node(s.a).level.abs() <= 0.3 && self.roads.node(s.b).level.abs() <= 0.3
         })
+    }
+
+    /// [r45-crowd] Does the leg `from`..`to` of a way in `mode` run along the
+    /// ground, whatever else runs over it or under it? Then whoever is on it is
+    /// not over it (`level_over_ground`), but for a hand or two.
+    pub(super) fn leg_at_grade(&self, mode: TravelMode, from: Vec2, to: Vec2) -> bool {
+        if self.leg_is_plain(from, to, super::pedestrians::PLAIN_REACH) {
+            return true;
+        }
+        let n = (from.distance(to) / 8.0).ceil().clamp(1.0, 24.0) as usize;
+        self.walk.level_at_node(from) == 0.0
+            && self.walk.level_at_node(to) == 0.0
+            && (0..=n).map(|k| from.lerp(to, k as f32 / n as f32)).all(|p| {
+                let on_the_ground = match self.leg_level(mode, Some(from), to, p) {
+                    Some(PersonLevel::Way(z)) => (z - self.ground_height(p)).abs() < AT_GRADE,
+                    level => level == Some(PersonLevel::Ground),
+                };
+                on_the_ground && self.pier_deck_at(p).is_none()
+            })
     }
 
     /// [walk-networks] Is someone at `pos` on the leg `from`..`to` down in a

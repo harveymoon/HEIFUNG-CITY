@@ -655,6 +655,21 @@ mod tests {
         assert!([StairKind::Straight, StairKind::Switchback, StairKind::Spiral].iter().all(|k| kinds.contains(k)), "{kinds:?}");
     }
 
+    /// The same for every footbridge of real cities:
+    /// `ND_SAVES=folder/a.ron,folder/b.ron`. (One place in ten thousand may
+    /// be off: where a steep street or a steep raised path meets a bridge.)
+    #[test]
+    #[ignore = "needs a folder of saves"]
+    fn feet_are_on_the_footbridges_of_real_cities() {
+        let list = std::env::var("ND_SAVES").expect("ND_SAVES=folder/a.ron,folder/b.ron");
+        for path in list.split(',') {
+            let w = World::read_save(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+            let (looked, off) = feet_off_the_bridges(&w);
+            println!("{path}: {} footbridges, {looked} places looked at, {} more than 3 cm off", w.walk.footbridges.len(), off.len());
+            assert!(off.len() * 10_000 <= looked, "{path}: {} of {looked} off: {:?}", off.len(), &off[..off.len().min(6)]);
+        }
+    }
+
     #[test]
     fn a_footbridge_is_drawn_up_at_its_walkway() {
         let mut w = World::new(WorldConfig { landscape: nd_sim::landscape::LandscapeParams::flat(), ..WorldConfig::default() });
