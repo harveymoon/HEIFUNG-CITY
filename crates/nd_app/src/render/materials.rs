@@ -220,7 +220,13 @@ pub(super) fn surface_material(s: Surface, set: &nd_textures::Set, imgs: &SetIma
         occlusion_texture: Some(imgs.orm.clone()),
         perceptual_roughness: s.roughness_scale(),
         metallic: s.metallic(),
-        reflectance: if s.base() == Surface::Glass { 0.6 } else { 0.4 },
+        reflectance: match s.base() {
+            Surface::Glass => 0.6,
+            // [r45-homes] Grass and earth do not shine: the sun lay on the
+            // airport's grass like on a sheet of plastic.
+            Surface::Lawn | Surface::Dirt | Surface::Soil | Surface::Mulch => 0.14,
+            _ => 0.4,
+        },
         uv_transform: Affine2::from_scale(Vec2::new(1.0 / set.tile, 1.0 / (set.tile * aspect))),
         parallax_mapping_method: bevy::pbr::ParallaxMappingMethod::Relief { max_steps: surface_code(s) },
         ..default()

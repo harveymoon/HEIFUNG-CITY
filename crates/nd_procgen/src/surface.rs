@@ -199,6 +199,8 @@ impl Surface {
             // Glazed: it takes a sheen in the sun, seen from far off.
             Surface::Tile => 0.6,
             Surface::Matte => 0.9,
+            // [r45-homes] Grass and earth do not shine.
+            Surface::Lawn | Surface::Dirt | Surface::Soil | Surface::Mulch => 1.3,
             _ => 1.0,
         }
     }

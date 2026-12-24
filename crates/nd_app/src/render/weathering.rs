@@ -917,13 +917,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.N = normalize(pbr_input.N + g.bend);
         pbr_input.material.perceptual_roughness = g.rough;
         pbr_input.diffuse_occlusion = min(pbr_input.diffuse_occlusion, vec3(g.ao * here.open));
-        if weather.surface.w > 2.5 {
-            // Grass and earth do not shine: a low sun laid a glare like wet
-            // stone over an open field. Wet sand does.
-            let dull = 1.0 - max(shore.wet, shore.film) * (1.0 - shore.sunk);
-            pbr_input.material.perceptual_roughness = max(g.rough, 0.94);
-            pbr_input.material.reflectance *= mix(1.0, 0.35, dull);
-        }
+        // Grass and earth do not shine: a low sun laid a glare like wet stone
+        // over an open field ([r45-homes] and over every lawn in town). Wet sand
+        // does (the ground's own material is dull: `materials::surface_material`).
+        let shiny = max(shore.wet, shore.film) * (1.0 - shore.sunk);
+        pbr_input.material.perceptual_roughness = max(g.rough, 0.94);
+        pbr_input.material.reflectance *= mix(1.0, 2.86, shiny);
         if shore.on > 0.0 {
             // Wet sand is darker and smoother, with the water's own skin
             // over it while the wash runs; foam is white and dull.
