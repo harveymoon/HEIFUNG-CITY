@@ -27,6 +27,19 @@ pub(super) struct Step {
     pub(super) player: bool,
 }
 
+/// [r45-crowd] How far a driver swings out of the lane's middle to pass
+/// `bikes`, the riders beside the parked cars at its right (`Traffic::bikes`):
+/// clear of their handlebars, and with that a meter from the parked cars to
+/// the car's side. (With riders on both sides of a street two cars that meet
+/// still pass each other.) One that stands stays where it stands.
+fn room_for_bikes(car: &Car, bikes: &[(f32, f32)]) -> f32 {
+    if car.v < 0.5 {
+        return car.drive.dodge;
+    }
+    let beside = car.s - car.length() - 1.0..car.s + 3.0 + car.v * 1.5;
+    if bikes.iter().any(|b| beside.contains(&b.0)) { 0.2 - super::hazard::body_width(car) * 0.5 } else { 0.0 }
+}
+
 /// Kerb spots claimed this substep, per lane: `(front at, length, car)`.
 pub(super) type Claims = crate::hash::FastMap<LaneId, Vec<(f32, f32, CarId)>>;
 
@@ -67,6 +80,7 @@ impl Traffic {
         let player = self.player_now();
         for (lane_id, lane) in self.net.lanes.iter().enumerate() {
             let lane_claims = claims.get(&(lane_id as LaneId));
+            let bikes = self.bikes.get(&(lane_id as LaneId));
             for (k, &cid) in lane.cars.iter().enumerate() {
                 let car = &self.cars[cid];
                 if car.hold > 0.0 {
@@ -192,7 +206,7 @@ impl Traffic {
                     v0 = v0.min(cap);
                 }
                 let reason = detail.unwrap_or_else(|| self.reason_for(car, why, by));
-                accs.push(Step { by, id: cid, acc: car.idm(v0, gap, car.v - seen), why, reason, left_wait, seen, run, dodge: ask.dodge, player: held && gap < 50.0 });
+                accs.push(Step { by, id: cid, acc: car.idm(v0, gap, car.v - seen), why, reason, left_wait, seen, run, dodge: if ask.dodge != 0.0 { ask.dodge } else { bikes.map_or(0.0, |b| room_for_bikes(car, b)) }, player: held && gap < 50.0 });
             }
         }
             accs

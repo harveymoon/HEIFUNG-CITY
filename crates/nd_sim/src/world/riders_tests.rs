@@ -940,9 +940,13 @@ fn a_bike_queue_leaves_the_green_one_after_another() {
     let ids: Vec<CitizenId> = w.citizens.keys().take(8).collect();
     let cautious = seeds(|c, _| c > 0.85, ids.len());
     let line = mid_out + CROSSWALK_HALF;
-    // A column on the shoulder just short of the line, set down at once.
+    // A column on the shoulder just short of the line, set down at once, each
+    // in their own place abreast.
+    let mut rows = [0; 2];
     for (n, &id) in ids.iter().enumerate() {
-        let path = shoulder(&w, centre, out, line + STOP_SHORT + 0.5 + FOLLOW_GAP * (n / 2) as f32, -120.0);
+        let row = &mut rows[bike_slot(id, 0) as usize];
+        let path = shoulder(&w, centre, out, line + STOP_SHORT + 0.5 + FOLLOW_GAP * *row as f32, -120.0);
+        *row += 1;
         rider(&mut w, id, cautious[n], path);
     }
     let speed = w.config.bike_speed;

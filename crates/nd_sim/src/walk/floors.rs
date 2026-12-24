@@ -16,6 +16,26 @@ pub const SIDEWALK_TOP: f32 = 0.155;
 pub const ASPHALT_TOP: f32 = 0.05;
 pub const GROUND_TOP: f32 = 0.03;
 
+/// The curb: how wide it is, and how far it is dropped where a crosswalk
+/// meets it, with a sloped flare either side, a landing behind it and a ramp
+/// back up from there, meters ([sc-street]: the flare 1:10 and the ramp 1:12,
+/// the steepest ADA 2010 allows).
+pub const CURB_WIDTH: f32 = 0.3;
+pub const CURB_DROP: f32 = 0.085;
+pub const CUT_FLARE: f32 = 0.85;
+pub const CUT_LANDING: f32 = 0.9;
+pub const CUT_RAMP: f32 = 1.02;
+
+/// [r45-crowd] How far under its full height a sidewalk lies by a crosswalk's
+/// curb cut: `off` meters in from the curb's face, `along` meters along the
+/// street from the middle of the crosswalk. (Drawn so by `nd_procgen`'s
+/// `street::kerb`; everybody who waited to cross stood 8 cm over it.)
+pub fn curb_cut(off: f32, along: f32) -> f32 {
+    let flare = 1.0 - (along.abs() - CROSSWALK_HALF) / CUT_FLARE;
+    let ramp = 1.0 - (off - CURB_WIDTH - CUT_LANDING) / CUT_RAMP;
+    CURB_DROP * flare.clamp(0.0, 1.0) * ramp.clamp(0.0, 1.0)
+}
+
 /// One step up a flight and up a spiral, meters (about: each stair takes a
 /// whole number of them). [r19-photo] Was 0.3 m, half again a real riser.
 pub const STEP_RISE: f32 = 0.175;

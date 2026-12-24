@@ -263,7 +263,7 @@ pub(crate) fn ray_prism(o: Vec3, d: Vec3, poly: &[SVec2], base: f32, top: f32) -
 /// back, past the reach of 2 m), so only a click at the feet picked.
 fn person_distance(w: &World, id: nd_sim::CitizenId, c: &nd_sim::Citizen, f: f32, p: SVec2, ray: Option<(Vec3, Vec3)>, reach: f32) -> Option<f32> {
     let mut drawn = crate::rider_pose::drawn_at(c, f);
-    if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() && !w.wheeling_bike(c) {
+    if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() {
         drawn.pos += crate::rider_pose::lane_offset(w, id, drawn.heading);
     }
     let at = drawn.pos;

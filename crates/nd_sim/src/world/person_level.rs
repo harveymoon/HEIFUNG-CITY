@@ -402,7 +402,20 @@ impl World {
                 best = Some((off, z));
             }
         }
-        best.map(|(_, z)| (z, if on_asphalt { ASPHALT_TOP } else { SIDEWALK_TOP }))
+        best.map(|(_, z)| (z, if on_asphalt { ASPHALT_TOP } else { SIDEWALK_TOP - self.curb_cut_at(p) }))
+    }
+
+    /// How far a crosswalk's curb cut lowers the sidewalk at `p`.
+    fn curb_cut_at(&self, p: Vec2) -> f32 {
+        let r = Vec2::splat(crate::walk::CURB_WIDTH + crate::walk::CUT_LANDING + crate::walk::CUT_RAMP);
+        let cuts = self.peds.cross_grid.in_box(p - r, p + r).into_iter().filter_map(|k| {
+            let c = self.walk.crossings.get(k as usize).filter(|c| c.kind != crate::walk::CrossingKind::Jay)?;
+            let half = self.roads.try_segment(c.segment)?.half_width();
+            let (a, b) = self.roads.segment_points(c.segment);
+            let (along, d) = ((b - a).normalize_or_zero(), p - c.mid);
+            Some(crate::walk::curb_cut(d.perp_dot(along).abs() - half, d.dot(along)))
+        });
+        cuts.fold(0.0, f32::max)
     }
 
     /// The way someone off the walk graph (a rider, or a walk along the

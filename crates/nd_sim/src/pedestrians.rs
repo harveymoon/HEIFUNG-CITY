@@ -235,16 +235,23 @@ pub struct Rider {
     /// the walkers (`World::dismount_across`) up to this point, where it gets
     /// back on (None: riding).
     pub afoot: Option<Vec2>,
-    /// [r45-crowd] As `Walker::plain` and `Walker::over`, with the leg (its
-    /// ends' bits) `plain` was found for.
+    /// [r45-crowd] As `Walker::plain` and `Walker::over`, and the street whose
+    /// parked cars the leg runs beside (`World::beside_parked_cars`: there
+    /// they ride one behind the other), with what the two were found for: the
+    /// leg, on the roads as they were.
     pub leg: u64,
     pub plain: bool,
+    pub parked: Option<crate::roads::SegmentId>,
     pub over: f32,
+    /// [r45-crowd] Wheeling the bike over a footbridge, one of its walkers: how
+    /// far to the right of the line of their way they walk, meters (None:
+    /// riding, in a place abreast).
+    pub on_foot: Option<f32>,
 }
 
 impl Default for Rider {
     fn default() -> Self {
-        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, line_since: 0, box_wait: None, box_rank: 0, afoot: None, leg: 0, plain: false, over: 0.0 }
+        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, line_since: 0, box_wait: None, box_rank: 0, afoot: None, leg: 0, plain: false, parked: None, over: 0.0, on_foot: None }
     }
 }
 

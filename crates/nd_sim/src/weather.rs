@@ -20,6 +20,7 @@
 use crate::geom::smoothstep;
 use crate::landscape::{fbm, Climate, Landscape};
 use crate::pedestrians::hash01;
+use crate::time_to_go::Cue;
 use glam::Vec2;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -200,6 +201,11 @@ pub fn wind_dir(tick: u64) -> Vec2 {
 pub const RAIN_CLOUD: f32 = 0.6;
 /// How hard it falls at the least in a storm (0..1), whatever the cloud.
 pub const STORM_PRECIP: f32 = 0.5;
+/// [r45-crowd] From how hard on it falls (0..1) people outdoors mind the
+/// rain, find it too much to sit in, and run from it as from a storm.
+pub const RAIN_FELT: f32 = 0.05;
+pub const RAIN_STEADY: f32 = 0.25;
+pub const RAIN_HEAVY: f32 = 0.6;
 /// [r17-fixes] Air temperature (°C) under which it snows, before the
 /// climate's lean: a sleet band of [`SLEET_BAND`] either side of it falls
 /// as one or the other, hour by hour.
@@ -259,6 +265,9 @@ pub struct Weather {
     /// a generated map, which reads its climate's row of the table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normals: Option<ClimateProfile>,
+    /// [r45-crowd] The rain as those outdoors take it (`watch_the_rain`).
+    #[serde(default)]
+    pub rain: crate::time_to_go::Rain,
 }
 
 fn mild() -> f32 {
@@ -275,7 +284,7 @@ impl Weather {
     /// A fresh map's weather: the climate's ordinary day at midnight.
     pub fn for_climate(climate: Climate) -> Self {
         let p = profile(climate);
-        Self { cloud: p.cloud.max(0.1), wind: 0.45, temp_c: p.mean_temp_c + p.daily_swing_c * diurnal(0.0), temp_anomaly: 0.0, spell: Spell::Normal, spell_hours: 0, climate, normals: None }
+        Self { cloud: p.cloud.max(0.1), wind: 0.45, temp_c: p.mean_temp_c + p.daily_swing_c * diurnal(0.0), temp_anomaly: 0.0, spell: Spell::Normal, spell_hours: 0, climate, normals: None, rain: Default::default() }
     }
 
     /// [r25-site] A fresh map's weather on `land`: a real site's normals
@@ -310,6 +319,22 @@ impl Weather {
             i = i.max(STORM_PRECIP);
         }
         (i > 0.0).then_some(i)
+    }
+
+    /// [r45-crowd] What the rain (or snow) now sends people in for: nobody
+    /// minds a few drops ([`RAIN_FELT`]).
+    fn rain_cue(&self) -> Option<Cue> {
+        match self.precip_intensity()? {
+            i if self.spell == Spell::Storm || i >= RAIN_HEAVY => Some(Cue::Storm),
+            i if i >= RAIN_STEADY => Some(Cue::Rain),
+            i if i >= RAIN_FELT => Some(Cue::Drizzle),
+            _ => None,
+        }
+    }
+
+    /// [r45-crowd] Every tick: note when it comes on to rain, and stops.
+    pub fn watch_the_rain(&mut self, tick: u64) {
+        self.rain.note(self.rain_cue(), tick);
     }
 
     /// [r37-wild] (item 14) What falls now and how hard ([`Weather::precip_intensity`]),

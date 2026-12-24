@@ -1009,7 +1009,7 @@ impl Citizen {
     pub fn stands_outdoors(&self) -> bool {
         match self.activity {
             Activity::Idle | Activity::Sitting { .. } => true,
-            Activity::Waiting { .. } => !self.on_platform() && !self.in_cable_station(),
+            Activity::Waiting { .. } => !self.on_platform() && !self.in_cable_station() && !self.at_a_pad(),
             Activity::Visiting(_) => self.inside.is_none(),
             _ => false,
         }
@@ -1019,6 +1019,12 @@ impl Citizen {
     /// drawn: inside the station, perhaps up on a roof).
     pub fn in_cable_station(&self) -> bool {
         matches!(self.activity, Activity::Waiting { .. }) && matches!(self.transit.map(|t| t.leg), Some(crate::transit::TransitLeg::Cable { .. }))
+    }
+
+    /// [r45-crowd] Waiting for a drone taxi: in the hall under its pad (most
+    /// are on a roof), not drawn.
+    fn at_a_pad(&self) -> bool {
+        matches!(self.activity, Activity::Waiting { .. }) && matches!(self.transit.map(|t| t.leg), Some(crate::transit::TransitLeg::Air { .. }))
     }
 
     /// [r4-metroloop] At a stop, platform, pad or kerb waiting for the

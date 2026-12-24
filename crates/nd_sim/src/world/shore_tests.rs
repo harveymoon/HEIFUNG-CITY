@@ -605,49 +605,159 @@ fn a_painted_strip_of_beach_is_one_beach_with_one_name() {
     assert_eq!(groups.len(), 1, "the strip is one run");
 }
 
+/// `n` people on the towels of `beach` (none: on all of them), the first
+/// `young` of them children.
+fn lie_on_the_sand(w: &mut World, beach: LotId, n: Option<usize>, young: usize) -> Vec<CitizenId> {
+    let (bid, _) = w.beach_on(beach).expect("the beach");
+    let spots: Vec<Vec2> = w.lots[beach].park.as_ref().expect("towel spots").benches.iter().map(|b| b.0).collect();
+    assert!(spots.len() >= n.unwrap_or(12), "{} towel spots", spots.len());
+    let mut who = Vec::new();
+    for (k, at) in spots.iter().take(n.unwrap_or(spots.len())).enumerate() {
+        let age = if k < young { 8 } else { 30 };
+        let mut c = Citizen::newcomer(format!("Bather {k}"), 7000 + k as u64, age, None, None, *at, 0);
+        c.activity = Activity::Sitting { at: *at, park: bid };
+        who.push(w.citizens.insert(c));
+    }
+    who
+}
+
+/// Those of `who` who are still on the sand.
+fn on_the_sand(w: &World, who: &[CitizenId]) -> Vec<CitizenId> {
+    who.iter().filter(|id| matches!(w.citizens[**id].activity, Activity::Sitting { .. })).copied().collect()
+}
+
+/// `n` minutes go by: how many of `who` packed up in each.
+fn minutes_of_packing(w: &mut World, who: &[CitizenId], n: usize) -> Vec<usize> {
+    (0..n)
+        .map(|_| {
+            let before = on_the_sand(w, who).len();
+            w.clock.advance();
+            if w.clock.minute_of_day() % 60 == 0 {
+                w.beach_fires();
+            }
+            w.pack_up();
+            before - on_the_sand(w, who).len()
+        })
+        .collect()
+}
+
 /// [r31-island] (PT31-8) The sand empties at dusk: children and most of the
 /// grown-ups go home, a bonfire group of grown-ups (on a big beach, on a
-/// night it has a fire) stays round the fire until it is put out; by day
-/// nobody is moved on.
+/// night it has a fire) stays around the fire until it is put out; by day
+/// nobody is moved on. [r45-crowd] Each goes at a moment of their own, not
+/// all in the one minute of 19:00.
 #[test]
 fn the_beach_empties_at_dusk_but_for_a_bonfire_group() {
     let (mut w, _, beach) = beach_behind(LandUse::Park);
     let (bid, _) = w.beach_on(beach).expect("the beach");
-    let spots: Vec<Vec2> = w.lots[beach].park.as_ref().expect("towel spots").benches.iter().map(|b| b.0).collect();
-    assert!(spots.len() >= 12, "{} towel spots", spots.len());
     // Twelve on the sand: four children, eight grown-ups.
-    let mut sitters = Vec::new();
-    for (k, at) in spots.iter().take(12).enumerate() {
-        let age = if k < 4 { 8 } else { 30 };
-        let mut c = Citizen::newcomer(format!("Bather {k}"), 7000 + k as u64, age, None, None, *at, 0);
-        c.activity = Activity::Sitting { at: *at, park: bid };
-        sitters.push(w.citizens.insert(c));
-    }
-    let on_sand = |w: &World| sitters.iter().filter(|id| matches!(w.citizens[**id].activity, Activity::Sitting { park, .. } if park == bid)).copied().collect::<Vec<_>>();
+    let sitters = lie_on_the_sand(&mut w, beach, Some(12), 4);
+    let spots: Vec<Vec2> = sitters.iter().map(|id| w.citizens[*id].pos).collect();
     // A hot afternoon: everyone stays.
-    w.beach_nightfall();
-    assert_eq!(on_sand(&w).len(), 12);
+    assert_eq!(minutes_of_packing(&mut w, &sitters, 40).iter().sum::<usize>(), 0);
     // A big beach on a night with a fire.
     let seed = slotmap::Key::data(&bid).as_ffi();
     let day = (1..400).find(|d| crate::shore::bonfire_tonight(seed, *d, 3000.0)).expect("a night with a fire");
     w.shore.beaches.get_mut(&bid).unwrap().area = 3000.0;
-    w.clock = SimClock::starting_at(day, 20, 0);
-    w.beach_nightfall();
+    w.clock = SimClock::starting_at(day, 18, 55);
+    let gone = minutes_of_packing(&mut w, &sitters, 36);
+    assert_eq!(gone[..4].iter().sum::<usize>(), 0, "nobody before 19:00: {gone:?}");
+    assert!(gone.iter().all(|n| *n <= 2), "nor all at once: {gone:?}");
     let fire = w.shore.beaches[&bid].fire.expect("a fire tonight");
-    let left = on_sand(&w);
-    assert_eq!(left.len(), crate::shore::BONFIRE_GROUP, "the group round the fire");
+    let left = on_the_sand(&w, &sitters);
+    assert_eq!(left.len(), crate::shore::BONFIRE_GROUP, "the group around the fire: {gone:?}");
     assert!(left.iter().all(|id| w.citizens[*id].age >= 18), "no children out after dark");
-    // The ones round it are the nearest the fire.
+    // The ones around it are the nearest the fire.
     let far_in = left.iter().map(|id| w.citizens[*id].pos.distance(fire)).fold(0.0f32, f32::max);
     let gone_near = sitters.iter().filter(|id| !left.contains(id) && w.citizens[**id].age >= 18).map(|id| spots[sitters.iter().position(|s| s == id).unwrap()].distance(fire)).fold(f32::MAX, f32::min);
     assert!(far_in <= gone_near, "{far_in} {gone_near}");
     // A small beach has no fire: everyone goes.
     w.shore.beaches.get_mut(&bid).unwrap().area = 900.0;
-    w.beach_nightfall();
+    w.beach_fires();
     assert!(w.shore.beaches[&bid].fire.is_none());
-    assert!(on_sand(&w).is_empty(), "a strip of sand empties");
+    minutes_of_packing(&mut w, &sitters, 10);
+    assert!(on_the_sand(&w, &sitters).is_empty(), "a strip of sand empties");
     // The crowd's hour: nobody on the sand by the reckoning after dusk.
     w.hourly_shore();
     let s = &w.shore.beaches[&bid];
     assert_eq!((s.visitors, s.swimmers), (0, 0), "{s:?}");
+}
+
+/// [r45-crowd] A storm clears the sand within a quarter of an hour, visitors
+/// too: some wait under a footbridge nearby, whoever was on the way turns
+/// around, and nobody sets out. When it is over they come back little by
+/// little, the towels with them. (90 minutes into a storm 210 of 369 people
+/// were still on their towels.)
+#[test]
+fn a_storm_clears_the_sand_and_people_come_back_little_by_little() {
+    use crate::tourism::{AttractionKind, TouristState};
+    let (mut w, _, beach) = beach_behind(LandUse::Park);
+    let (bid, _) = w.beach_on(beach).expect("the beach");
+    w.economy.treasury = 1.0e6;
+    w.place_crosswalk(Vec2::new(15.0, 0.0), crate::junctions::CrossingUpgrade::None).expect("a crosswalk");
+    let cr = (0..w.walk.crossings.len()).min_by(|a, b| w.walk.crossings[*a].mid.distance(Vec2::new(15.0, 0.0)).total_cmp(&w.walk.crossings[*b].mid.distance(Vec2::new(15.0, 0.0)))).unwrap();
+    w.set_crossing_upgrade(cr as u32, crate::junctions::CrossingUpgrade::Footbridge).expect("a footbridge");
+    let sitters = lie_on_the_sand(&mut w, beach, None, 3);
+    let late = w.citizens.insert(Citizen::newcomer("Latecomer".to_string(), 8000, 30, None, None, Vec2::new(-150.0, -8.0), 0));
+    w.travel_to(late, Some(bid), Purpose::Visit(LandUse::Park));
+    let on_the_way = |w: &World| matches!(w.citizens[late].activity, Activity::Traveling { to: Some(b), .. } if b == bid);
+    assert!(on_the_way(&w));
+    let mut rng = crate::rng_for(1, 2);
+    let until = w.clock.tick + 500;
+    let mut see = |w: &mut World, kind: AttractionKind, seed: u64| {
+        let mut t = w.new_tourist(&mut rng, seed, Tier::Mid, bid, crate::tourism::Arrival::Road, None, Vec2::new(15.0, 60.0));
+        t.state = TouristState::Sightseeing { kind, until };
+        w.tourism.tourists.insert(t)
+    };
+    let sunning: Vec<_> = (0..8).map(|k| see(&mut w, AttractionKind::Beach, 90 + k)).collect();
+    let indoors = see(&mut w, AttractionKind::ArtMuseum, 99);
+    let still_there = |w: &World, id: crate::tourism::TouristId| matches!(w.tourism.tourists[id].state, TouristState::Sightseeing { until: u, .. } if u == until);
+    // The rest of the crowd is only reckoned.
+    let crowd = |w: &World| w.shore.beaches[&bid].visitors;
+    w.shore.beaches.get_mut(&bid).unwrap().draw = 80.0;
+    w.reckon_beach_crowds();
+    assert_eq!((crowd(&w), w.sand_packed()), (80, 0));
+    minutes_of_packing(&mut w, &sitters, 10);
+    assert!(on_the_sand(&w, &sitters).len() == sitters.len() && on_the_way(&w) && sunning.iter().all(|t| still_there(&w, *t)), "a fine afternoon");
+
+    w.weather.spell = crate::weather::Spell::Storm;
+    w.weather.cloud = 0.95;
+    let gone = minutes_of_packing(&mut w, &sitters, 5);
+    let left = on_the_sand(&w, &sitters).len();
+    assert!(left > sitters.len() / 3 && left < sitters.len(), "they pack up one after another: {gone:?}");
+    minutes_of_packing(&mut w, &sitters, 10);
+    assert!(on_the_sand(&w, &sitters).is_empty(), "the sand is empty in 15 minutes");
+    let under = w.parks.under_roofs.len();
+    assert!(under >= 1 && under <= sitters.len() * 2 / 3, "{under} of {} wait under the footbridge", sitters.len());
+    assert!(w.parks.under_roofs.iter().all(|(id, at)| at.y.abs() < 14.0 && matches!(w.citizens[*id].activity, Activity::Traveling { to: None, .. })), "on their way there");
+    assert!(!on_the_way(&w), "the latecomer turned around");
+    assert!(!sunning.iter().any(|t| still_there(&w, *t)) && still_there(&w, indoors), "visitors left the sand, not the museum");
+    assert_eq!((crowd(&w), w.sand_packed()), (0, 4));
+    assert!(!w.park_open_for_visits(beach), "no visits planned");
+    assert_eq!(w.choose_place(late, LandUse::Park, false), None, "nobody sets out in a storm");
+
+    w.weather.spell = crate::weather::Spell::Normal;
+    w.weather.cloud = 0.1;
+    let mut back = Vec::new();
+    for _ in 0..12 {
+        minutes_of_packing(&mut w, &sitters, 20);
+        back.push(crowd(&w));
+    }
+    assert!(w.park_open_for_visits(beach));
+    assert!(back[0] < 35 && (30..60).contains(&back[1]) && back[11] > 75, "little by little: {back:?}");
+    assert!(back.windows(2).all(|b| b[0] <= b[1]) && w.sand_packed() == 0, "{back:?}");
+    assert!(w.parks.under_roofs.is_empty(), "the last have left the footbridge");
+}
+
+/// [r45-crowd] In light rain most pack up, a few stay under an umbrella.
+#[test]
+fn in_a_drizzle_a_few_stay_on_the_sand() {
+    let (mut w, _, beach) = beach_behind(LandUse::Park);
+    let sitters = lie_on_the_sand(&mut w, beach, None, 0);
+    w.weather.cloud = 0.68;
+    let gone = minutes_of_packing(&mut w, &sitters, 25);
+    let left = on_the_sand(&w, &sitters).len();
+    assert!(left >= 1 && left * 3 < sitters.len(), "{left} of {} stay: {gone:?}", sitters.len());
+    minutes_of_packing(&mut w, &sitters, 60);
+    assert_eq!(on_the_sand(&w, &sitters).len(), left, "they don't mind it");
 }

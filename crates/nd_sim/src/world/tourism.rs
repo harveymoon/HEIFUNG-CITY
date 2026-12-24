@@ -171,8 +171,9 @@ impl World {
                 LandUse::Park => {
                     let score = tm::park_score(b.tier, lot.area());
                     if score > 0.0 {
-                        // Parks are walked into: the middle of the lot.
-                        out.push(Attraction { kind: AttractionKind::Park, name: b.name.clone(), pos: lot.center, building: Some(id), score });
+                        // Parks are walked into.
+                        let pos = lot.park.as_ref().map_or(lot.center, |p| p.heart(lot.center));
+                        out.push(Attraction { kind: AttractionKind::Park, name: b.name.clone(), pos, building: Some(id), score });
                     }
                 }
                 LandUse::Entertainment if b.business().is_some_and(|z| matches!(z.kind, BusinessKind::Venue | BusinessKind::Theatre | BusinessKind::ConcertHall) && !z.closed) && !b.is_derelict() => {
@@ -809,7 +810,9 @@ impl World {
         let Some(t) = self.tourism.tourists.get(id) else { return };
         let here = t.pos;
         let night = hour >= 18 || hour < 2;
-        let shop_first = if night { rng.random_bool(0.6) } else { rng.random_bool(0.3) };
+        // [r45-crowd] In the rain, somewhere indoors.
+        let dry = self.sits_out(t.seed);
+        let shop_first = rng.random_bool(if !dry { 0.8 } else if night { 0.6 } else { 0.3 });
         if shop_first {
             if let Some(b) = self.tourist_pick_shop(here, night, t.class, rng) {
                 let to = self.building_entrance(b).unwrap_or(here);
@@ -823,7 +826,7 @@ impl World {
             .attractions
             .iter()
             .enumerate()
-            .filter(|(_, a)| a.kind != AttractionKind::Nightlife && a.kind.open_at(hour))
+            .filter(|(_, a)| a.kind != AttractionKind::Nightlife && a.kind.open_at(hour) && (dry || !a.kind.in_the_open()))
             .map(|(i, a)| (i, a.score / (1.0 + a.pos.distance(here) / 600.0).powi(2)))
             .filter(|(_, w)| *w > 0.0)
             .collect();

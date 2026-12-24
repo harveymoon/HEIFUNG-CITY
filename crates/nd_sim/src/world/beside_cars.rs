@@ -112,6 +112,37 @@ impl CarBodies {
 }
 
 impl World {
+    /// The street whose parked cars a rider on the leg `a`..`b` goes beside
+    /// (`route_path`'s line there), if any.
+    pub(super) fn beside_parked_cars(&self, a: Vec2, b: Vec2) -> Option<SegmentId> {
+        let (mid, dir) = ((a + b) * 0.5, (b - a).normalize_or_zero());
+        self.roads.segments_near(mid, 10.0).into_iter().find(|&sid| {
+            let s = self.roads.segment(sid);
+            if !s.is_street() || !self.kerb_parking(sid) {
+                return false;
+            }
+            let (p, q) = self.roads.segment_points(sid);
+            let off = crate::geom::project_on_segment(mid, p, q).1.distance(mid);
+            (off - (s.half_width() - super::trips::travel::BESIDE_PARKED)).abs() < 0.2 && (q - p).normalize_or_zero().dot(dir).abs() > 0.95
+        })
+    }
+
+    /// The riders beside parked cars, for the drivers in the same lane
+    /// (`Traffic::bikes`).
+    pub(super) fn riders_in_lanes(&mut self) {
+        let mut bikes = std::mem::take(&mut self.traffic.bikes);
+        bikes.clear();
+        let s = self.config.traffic_seconds_per_tick.max(0.1);
+        for (id, r) in &self.peds.riders {
+            let Some(seg) = r.parked else { continue };
+            let Some(c) = self.citizens.get(*id).filter(|c| c.mode == TravelMode::Bike && c.activity.is_traveling()) else { continue };
+            if let Some((lane, at, _)) = self.traffic.net.nearest_lane_on(seg, c.pos) {
+                bikes.entry(lane).or_default().push((at, c.pos.distance(c.prev_pos) / s));
+            }
+        }
+        self.traffic.bikes = bikes;
+    }
+
     /// Is car `id` at the height of someone `over` meters over the ground?
     pub(super) fn car_at_level(&self, id: crate::traffic::CarId, over: f32) -> bool {
         let Some(c) = self.traffic.cars.get(id) else { return false };

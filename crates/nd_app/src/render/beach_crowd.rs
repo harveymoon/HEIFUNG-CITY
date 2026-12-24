@@ -42,8 +42,7 @@ pub(super) struct Bather {
 /// (centre, yaw) in hash order, none on a spot within [`TAKEN`] of a real
 /// sitter's seat. Pure, for the test.
 pub(super) fn bathers_on(spots: &[(SVec2, f32)], taken: &[SVec2], n: usize, seed: u64, sea: SVec2) -> Vec<Bather> {
-    let mut order: Vec<usize> = (0..spots.len()).collect();
-    order.sort_by_key(|i| nd_procgen::hash::hash2(seed, *i as u64));
+    let order = nd_procgen::buildings::shore::towel_order(spots.len(), seed);
     let mut out = Vec::new();
     for i in order {
         if out.len() >= n.min(MAX_PER_LOT) {
@@ -156,12 +155,12 @@ pub(super) fn sync_beach_crowd(
                 continue;
             }
             let Some(look) = nd_procgen::buildings::shore::shore_look(w, bid).and_then(|l| l.beach) else { continue };
-            if look.night || look.closed || look.bathers == 0 {
+            if look.closed || look.bathers == 0 {
                 continue;
             }
             let Some(park) = lot.park.as_ref() else { continue };
             let ground = w.lot_pad(b.lot);
-            for bather in bathers_on(&park.benches, seats.get(&bid).unwrap_or(&none), look.bathers as usize, slotmap::Key::data(&bid).as_ffi(), lot.shore.seaward) {
+            for bather in bathers_on(&park.benches, seats.get(&bid).unwrap_or(&none), look.bathers as usize, b.seed, lot.shore.seaward) {
                 todo.push((bather, ground));
             }
         }

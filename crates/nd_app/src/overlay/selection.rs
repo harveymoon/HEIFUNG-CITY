@@ -465,7 +465,7 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
     // footbridge, not on the ground under it).
     let mut drawn = crate::rider_pose::drawn_at(c, f);
     // [r18-motion] In its place abreast.
-    if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() && !w.wheeling_bike(c) {
+    if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() {
         drawn.pos += crate::rider_pose::lane_offset(w, id, drawn.heading);
     }
     let here = drawn.pos;

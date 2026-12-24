@@ -31,6 +31,11 @@ const RAIL_CLEAR: f32 = crate::roads::RAIL_HALF_WIDTH + 0.6;
 /// far off the curb (`street_path`); nobody stands this near their line.
 const CONTRA_LINE: f32 = 0.35 * SIDEWALK;
 const CONTRA_CLEAR: f32 = 0.5;
+/// The ground of a spot people stand around is looked up this far about it;
+/// and with none there to stand on, the nearest is looked for this far off,
+/// meters.
+const KNOT: f32 = 6.5;
+const FAR_LOOK: f32 = 28.0;
 /// Most spots whose places are kept (they are found again when needed).
 const SPOTS_KEPT: usize = 6000;
 
@@ -46,8 +51,9 @@ pub(crate) enum Spot {
     Pier(BuildingId, bool),
     /// For a train, on this station's platform.
     Platform(BuildingId),
-    /// For anything else, around this point.
-    Around([u32; 2]),
+    /// For anything else, around this point, this high over the ground
+    /// (tenths of a meter: a street on an embankment, a viaduct).
+    Around([u32; 2], i16),
     /// Just out of a door or off a ride at this point, about to set off.
     Out([u32; 2]),
 }
@@ -61,8 +67,8 @@ fn point(b: [u32; 2]) -> Vec2 {
 }
 
 impl Spot {
-    pub fn around(p: Vec2) -> Spot {
-        Spot::Around(bits(p))
+    pub fn around(p: Vec2, up: f32) -> Spot {
+        Spot::Around(bits(p), (up * 10.0).round() as i16)
     }
 
     pub fn out(p: Vec2) -> Spot {
@@ -113,6 +119,8 @@ struct Ground {
     doors: Vec<Vec2>,
     /// The flights of footbridge stairs: center lines, and half the width.
     stairs: Vec<(Vec2, Vec2, f32)>,
+    /// What a park's own ground is taken up by (`ParkLayout::taken_ground`).
+    closed: Vec<(Vec2, f32)>,
     /// Up on a deck: only as wide as the street and its sidewalks there.
     deck: bool,
 }
@@ -149,7 +157,9 @@ impl Ground {
                 return Look::No;
             }
         }
-        if self.rails.iter().any(|&(a, b)| project_on_segment(p, a, b).1.distance(p) < RAIL_CLEAR) || self.stairs.iter().any(|&(a, b, half)| project_on_segment(p, a, b).1.distance(p) < half) || self.doors.iter().any(|d| d.distance(p) < DOORWAY) {
+        let on_rail = self.rails.iter().any(|&(a, b)| project_on_segment(p, a, b).1.distance(p) < RAIL_CLEAR);
+        let on_stairs = self.stairs.iter().any(|&(a, b, half)| project_on_segment(p, a, b).1.distance(p) < half);
+        if on_rail || on_stairs || self.doors.iter().any(|d| d.distance(p) < DOORWAY) || self.closed.iter().any(|(c, r)| c.distance(p) < r + WALL_CLEAR) {
             return Look::No;
         }
         let mut look = Look::Good;
@@ -235,6 +245,7 @@ impl Table {
     fn holds(&self, w: &World, p: Vec2) -> bool {
         match &self.shape {
             Shape::Own(v) => v.iter().any(|q| q.distance_squared(p) < 0.01),
+            Shape::Knot if p.distance(self.at) > KNOT => false,
             _ => self.ground.look(w, p) != Look::No,
         }
     }
@@ -343,6 +354,10 @@ impl World {
             if doors && lot.building.is_some() {
                 g.doors.push(lot.entrance());
             }
+            if let Some(park) = &lot.park {
+                g.closed.extend(park.taken_ground());
+                g.plots.extend(park.car_park.as_ref().map(|yard| Plot { outline: yard.outline.to_vec(), built: false }));
+            }
             if point_in_polygon(at, &lot.polygon) && distance_to_outline(at, &lot.polygon) > 0.5 {
                 continue;
             }
@@ -363,6 +378,14 @@ impl World {
         g
     }
 
+    /// How high over the ground the street `segment` is by `p`, meters.
+    fn street_level(&self, segment: SegmentId, p: Vec2) -> f32 {
+        self.roads.try_segment(segment).map_or(0.0, |_| {
+            let (a, b) = self.roads.segment_points(segment);
+            self.roads.segment_level(segment, project_on_segment(p, a, b).0)
+        })
+    }
+
     /// The places of `spot`, none looked at yet.
     fn table_of(&self, places: &Places, spot: Spot) -> Option<Table> {
         let (at, level, shape) = match spot {
@@ -371,22 +394,18 @@ impl World {
                 let (a, b) = (self.walk.nodes.get(c.a as usize)?.pos, self.walk.nodes.get(c.b as usize)?.pos);
                 let (at, far) = if end == 0 { (a, b) } else { (b, a) };
                 let toward = (far - at).normalize_or_zero();
-                let level = self.roads.try_segment(c.segment).map_or(0.0, |_| {
-                    let (p, q) = self.roads.segment_points(c.segment);
-                    self.roads.segment_level(c.segment, project_on_segment(at, p, q).0)
-                });
-                (at, level, Shape::Curb(Vec2::new(-toward.y, toward.x), toward))
+                (at, self.street_level(c.segment, at), Shape::Curb(Vec2::new(-toward.y, toward.x), toward))
             }
-            Spot::Around(p) | Spot::Out(p) => (point(p), 0.0, Shape::Knot),
+            Spot::Around(p, up) => (point(p), up as f32 * 0.1, Shape::Knot),
+            Spot::Out(p) => (point(p), 0.0, Shape::Knot),
             Spot::Stop(segment, p) => {
                 let at = point(p);
                 self.roads.try_segment(segment).filter(|s| s.alive)?;
                 let (a, b) = self.roads.segment_points(segment);
-                let (t, mid) = project_on_segment(at, a, b);
-                let away = (at - mid).normalize_or_zero();
+                let away = (at - project_on_segment(at, a, b).1).normalize_or_zero();
                 // The way the bus comes from: traffic keeps right.
                 let back = Vec2::new(-away.y, away.x);
-                let level = self.roads.segment_level(segment, t);
+                let level = self.street_level(segment, at);
                 let ground = self.standing_ground(places, at, 24.0, level, true);
                 let all = (0..80).map(|k| {
                     let (along, off) = standing::stop_place(k);
@@ -412,8 +431,18 @@ impl World {
                 (mid, 0.0, Shape::Own(standing::along_a_platform(len, lo, hi).into_iter().map(|p| mid + along * p.x + out * p.y).collect()))
             }
         };
-        let ground = if matches!(shape, Shape::Own(_)) { Ground::default() } else { self.standing_ground(places, at, if matches!(shape, Shape::Knot) { 6.5 } else { 11.0 }, level, !matches!(spot, Spot::Out(_))) };
-        Some(Table { at, level, shape, ground, looked: 0, good: Vec::new(), tight: Vec::new() })
+        let ground = if matches!(shape, Shape::Own(_)) { Ground::default() } else { self.standing_ground(places, at, if matches!(shape, Shape::Knot) { KNOT } else { 11.0 }, level, !matches!(spot, Spot::Out(_))) };
+        let mut table = Table { at, level, shape, ground, looked: 0, good: Vec::new(), tight: Vec::new() };
+        // No room at all to stand there (the middle of a wide road, a pond, a
+        // yard): around the nearest place that has.
+        if matches!(spot, Spot::Around(..)) && !table.more(self) && table.tight.is_empty() {
+            let far = self.standing_ground(places, at, FAR_LOOK, level, true);
+            let ring = |k: usize| (0..8 + 4 * k).map(move |i| at + Vec2::from_angle(std::f32::consts::TAU * i as f32 / (8 + 4 * k) as f32) * (6.0 + 3.0 * k as f32));
+            if let Some(p) = (0..8).flat_map(ring).find(|p| far.look(self, *p) == Look::Good) {
+                table = Table { at: p, level, shape: Shape::Knot, ground: self.standing_ground(places, p, KNOT, level, true), looked: 0, good: Vec::new(), tight: Vec::new() };
+            }
+        }
+        Some(table)
     }
 
     /// Work with the places of `spot` (None: it has none, a stop taken away).
@@ -440,7 +469,7 @@ impl World {
     /// Where a visitor who comes to `p` to look at something stands.
     pub(super) fn visitor_place(&mut self, id: crate::tourism::TouristId, p: Vec2) -> Vec2 {
         let me = standing::visitor(id);
-        let at = self.free_place(Spot::around(p), me, p, f32::INFINITY).unwrap_or(p);
+        let at = self.free_place(Spot::around(p, 0.0), me, p, f32::INFINITY).unwrap_or(p);
         self.peds.room.anyone(me, at, at, 0.0);
         at
     }
@@ -477,7 +506,8 @@ impl World {
             }
             return self.free_place(spot, me, from, reach).filter(|p| p.distance(kerb) + CLOSE_UP_BY < far).unwrap_or(from);
         }
-        self.free_place(spot, me, from, reach).or_else(|| self.free_place(Spot::around(from), me, from, reach)).unwrap_or(from)
+        let level = self.walk.crossings.get(cr as usize).map_or(0.0, |c| self.street_level(c.segment, kerb));
+        self.free_place(spot, me, from, reach).or_else(|| self.free_place(Spot::around(from, level), me, from, reach)).unwrap_or(from)
     }
 
     /// The room either side of the leg `a` to `b` of a walk (`walk_room`),
@@ -549,25 +579,22 @@ impl World {
 
     /// What citizen `id`, outdoors and not on the way, waits at. None:
     /// where they are is not this rule's to say (on a bench, down on a metro
-    /// platform, up on a roof or a deck).
+    /// platform, up in a station's hall).
     fn waits_at(&self, id: CitizenId) -> Option<Spot> {
         let c = self.citizens.get(id)?;
-        if c.inside.is_some() || c.up != 0.0 || c.on_platform() || c.in_cable_station() {
-            return None;
-        }
         match c.activity {
+            _ if c.inside.is_some() || !c.is_visible() => None,
             Activity::Waiting { at } => Some(match c.transit.as_ref().map(|t| t.leg) {
                 Some(TransitLeg::Bus { route, board, .. }) => match self.transit.routes.get(route).and_then(|r| r.stops.get(board)).filter(|s| s.pos.distance(at) < 12.0) {
                     Some(s) => Spot::Stop(s.segment, bits(s.pos)),
-                    None => Spot::around(at),
+                    None => Spot::around(at, c.up),
                 },
                 Some(TransitLeg::Ferry { board, .. }) if self.ports.port_of(board).is_some_and(|p| p.on_pier(at)) => Spot::Pier(board, self.weather.precip_intensity().is_some()),
                 Some(TransitLeg::Rail { board, .. }) if self.buildings.get(board).is_some_and(|b| b.rail.as_ref().is_some_and(|l| l.kind.is_passenger())) => Spot::Platform(board),
-                Some(TransitLeg::Air { .. }) => return None,
-                _ => Spot::around(at),
+                _ => Spot::around(at, c.up),
             }),
-            Activity::Visiting(shop) => self.shop_door(shop).map(Spot::around),
-            Activity::Idle => Some(Spot::around(c.pos)),
+            Activity::Visiting(shop) => self.shop_door(shop).map(|door| Spot::around(door, c.up)),
+            Activity::Idle => Some(Spot::around(c.pos, c.up)),
             // Just come out, or off a ride: off on the next tick.
             Activity::Traveling { .. } => Some(Spot::out(c.pos)),
             _ => None,
@@ -606,18 +633,25 @@ impl World {
                 (c.pos, c.prev_pos, c.activity.is_traveling())
             };
             let me = standing::who(id);
-            let clear = self.peds.room.nobody_stands(pos, 0.0, me);
+            let level = match spot {
+                Spot::Around(_, up) => up as f32 * 0.1,
+                Spot::Stop(segment, p) => self.street_level(segment, point(p)),
+                _ => 0.0,
+            };
+            let clear = self.peds.room.nobody_stands(pos, level, me);
             let well = clear && (self.peds.places.well.get(id) == Some(&pos) || setting_off || self.with_table(spot, |w, t| t.holds(w, pos)).unwrap_or(true));
             if well {
                 if !setting_off {
                     self.peds.places.well.insert(id, pos);
                 }
-                self.peds.room.stand(id, pos, 0.0);
+                self.peds.room.stand(id, pos, level);
                 continue;
             }
-            let at = self.free_place(spot, me, pos, f32::INFINITY).unwrap_or(pos);
+            // (A stop's sidewalk full: anywhere around it.)
+            let around = if let Spot::Stop(_, p) = spot { Some(Spot::around(point(p), level)) } else { None };
+            let at = self.free_place(spot, me, pos, f32::INFINITY).or_else(|| self.free_place(around?, me, pos, f32::INFINITY)).unwrap_or(pos);
             let faces = self.faces(spot, at);
-            self.peds.room.stand(id, at, 0.0);
+            self.peds.room.stand(id, at, level);
             if !setting_off {
                 self.peds.places.well.insert(id, at);
             }
@@ -649,7 +683,7 @@ impl World {
             }
             Spot::Pier(b, _) => self.ports.port_of(b).and_then(|port| look(port.pier[1] - port.pier[0], 0.6)),
             Spot::Platform(b) => self.buildings.get(b)?.rail.as_ref().and_then(|l| look(-l.out(), 1.4)),
-            Spot::Around(at) => look(point(at) - p, 0.8),
+            Spot::Around(at, _) => look(point(at) - p, 0.8),
             Spot::Curb(..) | Spot::Out(_) => None,
         }
     }

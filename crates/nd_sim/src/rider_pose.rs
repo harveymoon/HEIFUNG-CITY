@@ -302,14 +302,20 @@ pub const ABREAST: f32 = 0.8;
 /// a street), the second to its right, so two riding side by side, and one
 /// going around another, are drawn beside each other and not through. Eased
 /// by `ease_spread`. [r45-crowd] Each half of `ABREAST` off the line: the
-/// second rode the curb's edge.
+/// second rode the curb's edge. And over a footbridge, where the bike is
+/// wheeled, where they walk (`World::rider_side`).
 pub fn lane_offset(w: &World, id: CitizenId, heading: f32) -> SVec2 {
-    abreast(w.rider_slot(id), SVec2::from_angle(heading))
+    SVec2::from_angle(heading).perp() * w.rider_side(id)
 }
 
-/// [r45-crowd] The same of a rider in place `slot` who faces `fwd`.
+/// [r45-crowd] How far to the right of the line place `slot` abreast is.
+pub fn side_of(slot: u8) -> f32 {
+    if slot == 0 { -0.5 * ABREAST } else { 0.5 * ABREAST }
+}
+
+/// [r45-crowd] The same as an offset, of a rider who faces `fwd`.
 pub fn abreast(slot: u8, fwd: SVec2) -> SVec2 {
-    fwd.perp() * if slot == 0 { -0.5 * ABREAST } else { 0.5 * ABREAST }
+    fwd.perp() * side_of(slot)
 }
 
 /// [r18-motion] The offset drawn now, `cur`, moved toward `target` by at most

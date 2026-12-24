@@ -21,6 +21,8 @@
 //!   --near x,y,r             only people within r of a place, and list them
 //!                            (as often as wanted)
 //!   --rain-at hh:mm          a storm from then on
+//!   --bridges                only walk every footbridge from street to street
+//!                            and count where the feet are more than 3 cm off
 //! ```
 
 use glam::{Vec2, Vec3};
@@ -354,8 +356,10 @@ fn bodies(w: &World, d: &Drawn, f: f32) -> Vec<Body> {
         if pose == Pose::Lying && down.contains(&id) {
             pos += Vec2::new(-c.heading.sin(), c.heading.cos()) * 2.6;
         }
-        if ride && !wheeled {
+        if ride {
             pos += nd_sim::rider_pose::lane_offset(w, id, heading);
+        }
+        if ride && !wheeled {
             pos += nd_sim::rider_pose::clear_of_cars(&cars, pos, heading);
         }
         at.pos = pos;
@@ -501,6 +505,7 @@ fn main() {
     let (mut at, mut minutes, mut most, mut saves) = (vec![8 * 60 + 16, 12 * 60, 18 * 60], 5usize, 5usize, Vec::new());
     let mut near: Vec<(Vec2, f32)> = Vec::new();
     let mut rain: Option<u32> = None;
+    let mut bridges = false;
     let hm = |s: &str| {
         let v: Vec<u32> = s.split(':').filter_map(|x| x.parse().ok()).collect();
         v[0] * 60 + v.get(1).copied().unwrap_or(0)
@@ -513,6 +518,7 @@ fn main() {
             "--minutes" => minutes = val().parse().expect("minutes"),
             "--spots" => most = val().parse().expect("spots"),
             "--rain-at" => rain = Some(hm(&val())),
+            "--bridges" => bridges = true,
             "--near" => {
                 let v: Vec<f32> = val().split(',').filter_map(|x| x.parse().ok()).collect();
                 near.push((Vec2::new(v[0], v[1]), v[2]));
@@ -524,6 +530,27 @@ fn main() {
         let mut w = World::read_save(save).unwrap_or_else(|e| panic!("{save}: {e}"));
         let mut minds = HybridMind::new(Box::new(MockBackend::default()));
         let name = std::path::Path::new(save).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        if bridges {
+            let (looked, off) = nd_procgen::footbridge::feet_off_the_bridges(&w);
+            println!("== {name}: {} footbridges, {looked} places looked at, {} more than 3 cm off", w.walk.footbridges.len(), off.len());
+            let mut t = Tally::default();
+            let mut legs: BTreeMap<(u32, u32), Vec<(Vec3, f32)>> = BTreeMap::new();
+            for (p, d, leg) in &off {
+                t.add(Vec2::new(p.x, p.z), Doing::Walk, || format!("feet at {:.2}, {d:.2} m off", p.y));
+                legs.entry(*leg).or_default().push((*p, *d));
+            }
+            t.spots(1, most);
+            for ((m, n), v) in legs {
+                let (a, b) = (&w.walk.nodes[m as usize], &w.walk.nodes[n as usize]);
+                let (lo, hi) = v.iter().fold((f32::MAX, f32::MIN), |(lo, hi), (_, d)| (lo.min(*d), hi.max(*d)));
+                let of = w.walk.footbridges.iter().enumerate().find_map(|(k, f)| {
+                    let near = |p: Vec2| f.top.iter().chain(&f.foot).chain(f.stairs.iter().flat_map(|s| s.path.iter().map(|x| &x.0))).any(|q| q.distance(p) < 0.01);
+                    (near(a.pos) || near(b.pos)).then(|| format!("bridge {k} level {:.2} {:?} joined {:?} path {:?}", f.level, f.stairs.iter().map(|s| s.kind).collect::<Vec<_>>(), f.joined, f.path_join))
+                });
+                println!("   leg ({:.2},{:.2}) level {:.2} to ({:.2},{:.2}) level {:.2}: {} places, {lo:.2} to {hi:.2} m off, feet {:.2} to {:.2}, ground {:.2} {:.2} | {}", a.pos.x, a.pos.y, a.level, b.pos.x, b.pos.y, b.level, v.len(), v.iter().map(|x| x.0.y).fold(f32::MAX, f32::min), v.iter().map(|x| x.0.y).fold(f32::MIN, f32::max), w.ground_height(a.pos), w.ground_height(b.pos), of.unwrap_or_default());
+            }
+            continue;
+        }
         // The next times of day, in the order they come.
         let now = w.clock.minute_of_day() as u32;
         let mut due: Vec<u32> = at.iter().map(|m| (m + 1440 - now) % 1440).collect();
@@ -652,9 +679,15 @@ fn main() {
                         let more = w.citizens.iter().find(|(id, _)| format!("{id:?}") == b.who).map(|(id, c)| {
                             let wait = w.peds.walkers.get(&id).and_then(|k| k.waiting).map(|(cr, _, t)| (cr, w.clock.tick - t));
                             let ride = w.peds.riders.get(&id).map(|r| (r.waiting.map(|(k, t)| (k, w.clock.tick - t)), r.queue, r.held));
-                            format!("{} | sim at ({:.2},{:.2}) | waits {wait:?} ride {ride:?} | {:?} | {:?}", c.activity.label(), c.pos.x, c.pos.y, c.transit.map(|t| t.leg), c.thought)
+                            format!("{} | sim at ({:.2},{:.2}) up {:.2} | waits {wait:?} ride {ride:?} | {:?} | {:?}", c.activity.label(), c.pos.x, c.pos.y, c.up, c.transit.map(|t| t.leg), c.thought)
                         });
-                        println!("   {} {:?} at ({:.2},{:.2}) facing {:.2}, feet {:.2} | {}", b.who, b.doing, b.pos.x, b.pos.y, b.heading, b.feet, more.unwrap_or_default());
+                        let off = b.feet - dr.floor(&w, b.pos, b.feet, &mut buf);
+                        println!("   {} {:?} at ({:.2},{:.2}) facing {:.2}, feet {:.2} ({off:+.2} m) | {}", b.who, b.doing, b.pos.x, b.pos.y, b.heading, b.feet, more.unwrap_or_default());
+                    }
+                    // Whose ground it is.
+                    for l in w.lots.values().filter(|l| nd_sim::geom::distance_to_outline(*p, &l.polygon) < 4.0) {
+                        let inside = nd_sim::geom::point_in_polygon(*p, &l.polygon);
+                        println!("   lot {:?} {}, its line {:.2} m away{}, door at ({:.1},{:.1}): {}", l.land_use, l.building.and_then(|b| w.buildings.get(b)).map_or("empty", |b| &b.name), nd_sim::geom::distance_to_outline(*p, &l.polygon), if inside { ", inside" } else { "" }, l.entrance().x, l.entrance().y, l.polygon.iter().map(|q| format!("{:.1},{:.1}", q.x, q.y)).collect::<Vec<_>>().join(" "));
                     }
                     // What controls the crossings here, and what they see.
                     for (k, c) in w.walk.crossings.iter().enumerate().filter(|(_, c)| c.mid.distance(*p) < *r + 12.0) {

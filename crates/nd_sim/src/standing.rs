@@ -47,6 +47,9 @@ struct Body {
     level: f32,
     /// Standing there (and staying), not passing.
     stands: bool,
+    /// A bike where the tick found it, its rider still to ride: in the way of
+    /// the bikes that ride before it only.
+    yet: bool,
     who: u64,
     next: u32,
 }
@@ -90,14 +93,14 @@ impl Room {
         self.of.clear();
     }
 
-    fn push(&mut self, when: When, who: u64, at: Vec2, level: f32, stands: bool) {
+    fn push(&mut self, when: When, who: u64, at: Vec2, level: f32, stands: bool, yet: bool) {
         if self.lists[0].is_empty() {
             self.lists = [vec![NONE; LISTS], vec![NONE; LISTS]];
         }
         let (x, y) = cell(at);
         let head = &mut self.lists[when as usize][list(x, y)];
         let next = std::mem::replace(head, self.bodies.len() as u32);
-        self.bodies.push(Body { at, level, stands, who, next });
+        self.bodies.push(Body { at, level, stands, yet, who, next });
     }
 
     /// Citizen `id` takes up nothing any more.
@@ -123,8 +126,8 @@ impl Room {
 
     /// Whoever `who` is goes from `from` to `to` this tick (or stands there).
     pub fn anyone(&mut self, who: u64, from: Vec2, to: Vec2, level: f32) {
-        self.push(When::End, who, to, level, from == to);
-        self.push(When::Mid, who, (from + to) * 0.5, level, from == to);
+        self.push(When::End, who, to, level, from == to, false);
+        self.push(When::Mid, who, (from + to) * 0.5, level, from == to, false);
     }
 
     /// Citizen `id`'s bike, drawn at `at` and pointing `fwd` at the tick's
@@ -133,8 +136,18 @@ impl Room {
         self.leave(id);
         self.of.insert(id, (self.bodies.len() as u32, 6));
         for k in [-BIKE_REACH, 0.0, BIKE_REACH] {
-            self.push(When::End, who(id), at + fwd * k, level, false);
-            self.push(When::Mid, who(id), mid + mid_fwd * k, level, false);
+            self.push(When::End, who(id), at + fwd * k, level, false, false);
+            self.push(When::Mid, who(id), mid + mid_fwd * k, level, false, false);
+        }
+    }
+
+    /// Citizen `id`'s bike where the tick finds it, on the move: until it has
+    /// ridden, no other bike takes its place (it may have to stay there).
+    pub fn bike_yet(&mut self, id: CitizenId, at: Vec2, fwd: Vec2, level: f32) {
+        self.leave(id);
+        self.of.insert(id, (self.bodies.len() as u32, 3));
+        for k in [-BIKE_REACH, 0.0, BIKE_REACH] {
+            self.push(When::End, who(id), at + fwd * k, level, false, true);
         }
     }
 
@@ -164,7 +177,7 @@ impl Room {
     /// nobody is nearer.
     pub fn clearance(&self, when: When, p: Vec2, level: f32, me: u64, reach: f32) -> f32 {
         let mut best = reach * reach;
-        self.each(when, p, level, me, reach, |_, d| best = best.min(d));
+        self.each(when, p, level, me, reach, |b, d| best = if b.yet { best } else { best.min(d) });
         best.sqrt()
     }
 
@@ -184,13 +197,21 @@ impl Room {
 
     /// Room for a bike at `at` pointing `fwd`: no body within `space` of it.
     pub fn bike_free(&self, at: Vec2, fwd: Vec2, level: f32, me: u64, space: f32) -> bool {
-        [0.0, BIKE_REACH, -BIKE_REACH].into_iter().all(|k| self.clearance(When::End, at + fwd * k, level, me, space) >= space)
+        [0.0, BIKE_REACH, -BIKE_REACH].into_iter().all(|k| {
+            let mut free = true;
+            self.each(When::End, at + fwd * k, level, me, space, |_, _| free = false);
+            free
+        })
     }
 
     /// Everybody but `me` within `reach` of `p` at `when`.
     pub fn near(&self, when: When, p: Vec2, level: f32, me: u64, reach: f32, out: &mut Vec<Vec2>) {
         out.clear();
-        self.each(when, p, level, me, reach, |b, _| out.push(b.at));
+        self.each(when, p, level, me, reach, |b, _| {
+            if !b.yet {
+                out.push(b.at);
+            }
+        });
     }
 }
 

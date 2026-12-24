@@ -85,6 +85,7 @@ impl World {
         // no benches to sit on: the visit ends at the gate, below.
         let park_open = to.and_then(|b| self.buildings.get(b)).is_some_and(|b| b.operating());
         // [r31-people] Shut for the night by the time they got there: home.
+        // ([r45-crowd] In the rain or at dusk they turn around: `pack_up`.)
         if let (Purpose::Visit(LandUse::Park) | Purpose::Sit, Some(b), true) = (purpose, to, park_open) {
             if !self.park_open_now(b) && self.buildings.get(b).is_some_and(|x| x.land_use == LandUse::Park) {
                 let name = self.buildings[b].name.clone();

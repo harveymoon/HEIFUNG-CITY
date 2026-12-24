@@ -67,7 +67,7 @@ pub(super) struct BikeSnap {
 /// Scratch for one tick of walking.
 pub(super) struct Feet {
     /// Those near the walker looked at (`Room::way_past`), kept for its room.
-    beside: crate::standing::Beside,
+    pub(super) beside: crate::standing::Beside,
     /// [r45-crowd] How many set off from one point this tick (a station's
     /// door): each a place further from it.
     set_off: FastMap<[u32; 2], usize>,
@@ -228,6 +228,17 @@ fn to_the_mouth(at: Vec2, kerb: Vec2, far: Vec2) -> (f32, f32, f32) {
     ((across - side).hypot(along.min(0.0)), side, along.max(0.0))
 }
 
+/// How far to the right of a way's middle someone likes to walk, meters...
+pub(super) fn keep_of(seed: u64) -> f32 {
+    KEEP_SPREAD.0 + (KEEP_SPREAD.1 - KEEP_SPREAD.0) * hash01(seed, 0x5eed, 1)
+}
+
+/// ... and do, on a leg with `room` to the left (-) and right of it: further
+/// out where it is wide.
+pub(super) fn keep_right(keep: f32, (lo, hi): (f32, f32)) -> f32 {
+    (if hi - lo > 4.0 { keep * 1.8 } else { keep }).clamp(lo + 0.2, (hi - 0.2).max(lo + 0.2))
+}
+
 fn walking(c: &Citizen) -> bool {
     c.mode == TravelMode::Walk && matches!(c.activity, Activity::Traveling { .. })
 }
@@ -316,10 +327,14 @@ impl World {
                 let moved = if queue == 1 { Vec2::ZERO } else { c.pos - c.prev_pos };
                 riders.insert(id, (false, bike_cell(c.pos)));
                 let (level, slot) = (self.rider_level(c), self.rider_slot(id));
-                if c.pos == c.prev_pos {
-                    let fwd = Vec2::from_angle(c.heading);
-                    let at = c.pos + crate::rider_pose::abreast(slot, fwd);
-                    room.bike(id, at, fwd, at, fwd, self.peds.riders.get(&id).map_or(0.0, |r| r.over));
+                let fwd = Vec2::from_angle(c.heading);
+                let at = c.pos + crate::rider_pose::lane_offset(self, id, c.heading);
+                let (over, on_foot) = self.peds.riders.get(&id).map_or((0.0, false), |r| (r.over, r.on_foot.is_some()));
+                match (c.pos == c.prev_pos, on_foot) {
+                    (true, true) => room.stand(id, at, over),
+                    (true, false) => room.bike(id, at, fwd, at, fwd, over),
+                    (false, true) => {}
+                    (false, false) => room.bike_yet(id, at, fwd, over),
                 }
                 bikes.entry(bike_cell(c.pos)).or_default().push(BikeSnap { id, level, place: queue, pos: c.pos, moved, slot, ridden: false, now: c.pos });
             } else if c.stands_outdoors() {
@@ -921,7 +936,7 @@ impl World {
             Some(w) => *w,
             None => {
                 let (caution, hedonism) = driver_traits(seed);
-                let keep = KEEP_SPREAD.0 + (KEEP_SPREAD.1 - KEEP_SPREAD.0) * hash01(seed, 0x5eed, 1);
+                let keep = keep_of(seed);
                 // [sc-people] Slower for small children and the old.
                 let pace = (PACE.0 + (PACE.1 - PACE.0) * hash01(seed, 0x9ace, 2)) * crate::pedestrians::age_pace(self.citizens[id].age);
                 Walker { key: (usize::MAX, 0, 0), base: start, side: 0.0, keep, crossing: None, waiting: None, against: false, caution, hedonism, pace, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX, plain: false, over: 0.0, tried: 0 }
@@ -1166,7 +1181,7 @@ impl World {
             // [emergency] Where in the width of the leg this walker likes to
             // be (further out on a wide path or a plaza).
             let (lo, hi) = w.room;
-            let keep = (if hi - lo > 4.0 { w.keep * 1.8 } else { w.keep }).clamp(lo + 0.2, (hi - 0.2).max(lo + 0.2));
+            let keep = keep_right(w.keep, w.room);
             // [r45-crowd] (Over a crossing they go beside each other as they
             // stood, not all to its right-hand side.)
             if w.crossing.is_none() {

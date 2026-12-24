@@ -221,6 +221,12 @@ impl AttractionKind {
         self as usize
     }
 
+    /// [r45-crowd] Is it seen out in the open? (Not in the rain, then.)
+    pub fn in_the_open(self) -> bool {
+        use AttractionKind::*;
+        matches!(self, Monument | Park | District | Coast | Beach | Pier | GrandPark | Zoo | BotanicalGarden | AmusementPark | NationalPark)
+    }
+
     /// Open to sightseers at this hour: nightlife after dark, everything
     /// else by day, stadiums and the landmarks by their own hours.
     pub fn open_at(self, hour: u32) -> bool {
@@ -229,6 +235,8 @@ impl AttractionKind {
             // [r37-people] (audit #58) By the stadium's own hours.
             AttractionKind::Stadium => crate::services::ServiceKind::Stadium.hours().contains(hour as u8),
             AttractionKind::District => (9..24).contains(&hour),
+            // [r45-crowd] Until the sand empties.
+            AttractionKind::Beach => (8..crate::shore::BEACH_DUSK as u32).contains(&hour),
             // [attractions] By the landmark's own hours.
             k if k.landmark().is_some() => k.landmark().is_some_and(|s| s.hours().contains(hour as u8)),
             _ => (8..21).contains(&hour),

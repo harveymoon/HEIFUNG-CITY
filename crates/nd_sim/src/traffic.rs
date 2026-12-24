@@ -397,6 +397,12 @@ pub struct Traffic {
     /// before every step (`traffic/scene.rs`).
     #[serde(skip)]
     pub scenes: Vec<SceneZone>,
+    /// [r45-crowd] The riders beside a street's parked cars, by lane: how far
+    /// along it and how fast (m, m/s), set by the world before every step
+    /// (`World::riders_in_lanes`). Drivers swing out to pass them
+    /// (`room_for_bikes`).
+    #[serde(skip)]
+    pub bikes: crate::hash::FastMap<LaneId, Vec<(f32, f32)>>,
     /// [insight] What happened to vehicles since the world last drained
     /// them, for their history (`crate::insight`): street pieces driven
     /// onto, re-plans and why. Recording only.
@@ -622,6 +628,9 @@ impl Traffic {
             let zones = crate::prof!("tr_scene_zones", self.scene_zones());
             let accs = crate::prof!("tr_plan_substep", self.plan_substep(dt, &claims, &zones));
             crate::prof!("tr_apply_steps", self.apply_steps(accs, dt));
+            for b in self.bikes.values_mut().flatten() {
+                b.0 += b.1 * dt;
+            }
             crate::prof!("tr_yield_to_sirens", self.yield_to_sirens(dt));
             crate::prof!("tr_pull_out_waiting", self.pull_out_waiting(dt));
             crate::prof!("tr_lane_changes", self.lane_changes());

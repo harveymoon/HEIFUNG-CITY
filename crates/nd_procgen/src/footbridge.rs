@@ -451,11 +451,139 @@ fn walkway(g: &mut Geometry, pts: &[Vec2], closed: bool, z: f32, w: f32, palette
     }
 }
 
+/// [r45-crowd] Do the feet meet the floor? Every leg of the walks over `w`'s
+/// footbridges, all along it and from side to side, on foot and wheeling a
+/// bike: how many places were looked at, and those where what is drawn is more
+/// than 3 cm from the feet (where they are, how far over it: below 0 under
+/// it, and the walk nodes of the leg).
+#[cfg(any(test, feature = "probes"))]
+pub fn feet_off_the_bridges(w: &World) -> (usize, Vec<(Vec3, f32, (u32, u32))>) {
+    use nd_sim::citizens::TravelMode;
+    const NEAR: f32 = 0.03;
+    // What is drawn to stand on, by square meter.
+    let palette = Palette::default();
+    let mut drawn = footbridges(w, &palette);
+    crate::terrain::viaducts(w, &mut drawn, palette.concrete(0), palette.steel);
+    let mut floors: std::collections::HashMap<(i32, i32), Vec<[Vec3; 3]>> = std::collections::HashMap::new();
+    for (_, m) in drawn.iter().filter(|(s, _)| !matches!(s, Surface::Glass | Surface::Glow)) {
+        for t in m.indices.chunks_exact(3) {
+            let v = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+            let n = (v[1] - v[0]).cross(v[2] - v[0]).normalize_or_zero();
+            if n.y.abs() < 0.7 {
+                continue;
+            }
+            let (lo, hi) = (v[0].min(v[1]).min(v[2]), v[0].max(v[1]).max(v[2]));
+            for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
+                for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
+                    floors.entry((x, z)).or_default().push(v);
+                }
+            }
+        }
+    }
+    // The floor at `p` for someone at about height `h`.
+    let floor = |p: Vec2, h: f32| {
+        floors.get(&(p.x.floor() as i32, p.y.floor() as i32)).into_iter().flatten().filter_map(|&[a, b, c]| {
+            let f = |v: Vec3| Vec2::new(v.x, v.z);
+            let whole = (f(b) - f(a)).perp_dot(f(c) - f(a));
+            let (u, v) = ((p - f(a)).perp_dot(f(c) - f(a)) / whole, (f(b) - f(a)).perp_dot(p - f(a)) / whole);
+            (u >= -1e-4 && v >= -1e-4 && u + v <= 1.0001).then(|| a.y + (b.y - a.y) * u + (c.y - a.y) * v).filter(|y| *y < h + 0.4)
+        }).reduce(f32::max)
+    };
+    let (mut looked, mut off) = (0, Vec::new());
+    for &(m, n) in &w.walk.raised {
+        let path = [w.walk.nodes[m as usize].pos, w.walk.nodes[n as usize].pos];
+        let run = path[0].distance(path[1]);
+        let along = (path[1] - path[0]).normalize_or_zero();
+        let aside = w.walk.floors.room_on_leg(path[0], path[1]).unwrap_or(0.0);
+        // (Down on the sidewalk its paving is the last step.)
+        let sidewalk = path.iter().map(|&p| w.footing_on(TravelMode::Walk, &path, 1, p).height().unwrap_or(f32::MIN)).fold(f32::MAX, f32::min);
+        let foot = w.walk.nodes[m as usize].level.min(w.walk.nodes[n as usize].level) == 0.0;
+        for mode in [TravelMode::Walk, TravelMode::Bike] {
+            for k in 0..=(run / 0.05) as usize {
+                for side in [-aside, 0.0, aside] {
+                    let p = path[0] + along * (k as f32 * 0.05).min(run) + along.perp() * side;
+                    looked += 1;
+                    let Some(h) = w.footing_on(mode, &path, 1, p).height() else {
+                        off.push((Vec3::new(p.x, f32::NAN, p.y), f32::NAN, (m, n)));
+                        continue;
+                    };
+                    // The floors within a few centimeters: over the edge of
+                    // a step the foot is on its way from one to the next.
+                    let near = [Vec2::ZERO, Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y].map(|d| floor(p + d * NEAR, h).unwrap_or(f32::MIN).max(if foot { sidewalk } else { f32::MIN }));
+                    let (lo, hi) = near.into_iter().filter(|y| *y > f32::MIN).fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(y), hi.max(y)));
+                    let d = if lo > hi { f32::INFINITY } else { h - h.clamp(lo, hi) };
+                    if d.abs() > NEAR {
+                        off.push((Vec3::new(p.x, h, p.y), d, (m, n)));
+                    }
+                }
+            }
+        }
+    }
+    (looked, off)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use nd_sim::junctions::CrossingUpgrade;
     use nd_sim::{LandUse, WorldConfig};
+
+    /// [r45-crowd] Whoever walks (or wheels a bike) over a footbridge has
+    /// their feet on what is drawn: on every kind of stairs, on the decks and
+    /// corner decks around a junction, on to a raised path, and where the two
+    /// sidewalks lie at different heights.
+    #[test]
+    fn feet_are_on_the_decks_and_steps_as_drawn() {
+        use nd_sim::testkit::TestCity;
+        use nd_sim::walk::{CrossingKind, StairKind};
+        let v = Vec2::new;
+        let bridge = |w: &mut World, near: Vec2| {
+            let k = (0..w.walk.crossings.len()).filter(|k| !w.walk.crossings[*k].closed).min_by(|a, b| w.walk.crossings[*a].mid.distance(near).total_cmp(&w.walk.crossings[*b].mid.distance(near))).expect("a crossing");
+            w.set_crossing_upgrade(k as u32, CrossingUpgrade::Footbridge).expect("room for a bridge");
+        };
+        let block = |hills: bool, length: f32| {
+            let mut w = if hills { TestCity::new() } else { TestCity::flat() }.quiet().treasury(1.0e7).build();
+            w.add_road(&[v(-200.0, 0.0), v(200.0, 0.0)], 1, 1);
+            w.add_road(&[v(0.0, -120.0), v(0.0, 120.0)], 1, 1);
+            w.add_road(&[v(length, -120.0), v(length, 120.0)], 1, 1);
+            w
+        };
+        let mut kinds = std::collections::HashSet::new();
+        let mut check = |w: &World, what: &str| {
+            assert!(!w.walk.footbridges.is_empty(), "{what}");
+            kinds.extend(w.walk.footbridges.iter().flat_map(|f| f.stairs.iter().enumerate().filter(|(i, _)| !f.joined[*i]).map(|(_, s)| s.kind)));
+            let (looked, off) = feet_off_the_bridges(w);
+            let worst = off.iter().map(|o| o.1.abs()).fold(0.0f32, f32::max);
+            assert!(looked > 500 && off.is_empty(), "{what}: {} of {looked} off, the worst {worst} m: {:?}", off.len(), &off[..off.len().min(6)]);
+        };
+        for hills in [false, true] {
+            for (length, what) in [(120.0, "a straight flight"), (31.0, "a switchback"), (26.0, "a spiral")] {
+                let mut w = block(hills, length);
+                bridge(&mut w, v(9.0, 0.0));
+                check(&w, &format!("{what}, hills {hills}"));
+            }
+            // All around the junction: decks joined at the corners.
+            let mut w = block(hills, 120.0);
+            for near in [v(9.0, 0.0), v(0.0, 9.0), v(-9.0, 0.0), v(0.0, -9.0)] {
+                bridge(&mut w, near);
+            }
+            assert!(!w.walk.footbridge_links.is_empty(), "corner decks");
+            check(&w, &format!("around a junction, hills {hills}"));
+        }
+        assert!([StairKind::Straight, StairKind::Switchback, StairKind::Spiral].iter().all(|k| kinds.contains(k)), "{kinds:?}");
+        // On to a path up on its own deck.
+        let mut w = TestCity::flat().quiet().treasury(1.0e7).build();
+        w.add_road(&[v(-200.0, 0.0), v(200.0, 0.0)], 1, 1);
+        w.add_road(&[v(-200.0, -160.0), v(200.0, -160.0)], 1, 1);
+        w.project = None;
+        let points = vec![v(0.0, 0.0), v(0.0, -24.0), v(0.0, -120.0), v(0.0, -160.0)];
+        w.add_gesture(nd_sim::Gesture::Road { points, lanes_fwd: 0, lanes_bwd: 0, curved: false, kind: nd_sim::roads::RoadKind::Path, elevation: vec![0.0, 6.0, 6.0, 0.0], car_only: None });
+        w.try_implement().expect("the raised path is built");
+        let cr = w.walk.crossings.iter().position(|c| c.kind == CrossingKind::Zebra && c.mid.length() < 3.0).expect("the path's zebra");
+        w.set_crossing_upgrade(cr as u32, CrossingUpgrade::Footbridge).unwrap();
+        assert!(w.walk.footbridges[0].path_join.is_some());
+        check(&w, "on to a raised path");
+    }
 
     #[test]
     fn a_footbridge_is_drawn_up_at_its_walkway() {
@@ -515,6 +643,7 @@ mod tests {
             let (t0, t1) = (Vec2::new(10.0, 10.0), Vec2::new(10.0, 10.0) + across * 16.0);
             let width = 3.0;
             w.walk.footbridges.push(nd_sim::walk::Footbridge { crossing: 0, top: [t0, t1], foot: [t0 + along * 9.0, t1 + along * 9.0], level: 5.4, width, nodes: [0; 4], joined: [false; 2], path_join: None, stairs: Default::default() });
+            w.lay_bridge_floors();
             let g = footbridges(&w, &Palette::default());
             // [r19-photo] The steps' risers (solid steps, each its own
             // height down to the soffit): every upright concrete face

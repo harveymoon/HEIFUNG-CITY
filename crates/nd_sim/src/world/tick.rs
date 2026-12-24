@@ -191,6 +191,9 @@ impl World {
         crate::prof!("step_bots", self.step_bots());
         // [tourism] Arrivals on the hour, visitors' days, departures.
         crate::prof!("step_tourism", self.step_tourism());
+        // [r45-crowd] Off the beaches and out of the parks: the rain, dusk,
+        // closing time.
+        crate::prof!("pack_up", self.pack_up());
         crate::prof!("step_citizens", self.step_citizens(minds));
         // [passengers] With their drivers, in or out of the car.
         crate::prof!("step_passengers", self.step_passengers());
@@ -435,6 +438,7 @@ impl World {
     pub(super) fn step_traffic(&mut self) {
         // [fire-scene] What stands at the roadside for the traffic to pass.
         self.set_traffic_scenes();
+        self.riders_in_lanes();
         // [rail-crossing] Lights and barriers for the trains coming.
         self.step_level_crossings();
         // [r25-flagsb] (PT30-16) Who left the road last tick is old news.

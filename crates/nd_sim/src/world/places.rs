@@ -207,6 +207,9 @@ impl World {
         let who = if lu == LandUse::Entertainment { self.outgoer(id) } else { None };
         // [megablocks] A corp with a standing arcology: its brand draws.
         let brands = self.megablock_brands();
+        // [r45-crowd] Nobody sets out to sit in the rain, and after it each
+        // goes out again when they are ready to.
+        let sits_out = lu != LandUse::Park || self.sits_out(self.citizens[id].seed);
         let ways = self.walk.ways_from(here);
         for &bid in &there {
             let Some(b) = self.buildings.get(bid) else { continue };
@@ -221,7 +224,7 @@ impl World {
             let Some(lot) = self.lots.get(b.lot) else { continue };
             // [benches] A park with every seat taken is no place to go now.
             // [waterfront] nor a beach that is shut, out of reach or deserted by the weather
-            if lu == LandUse::Park && !landmark && (self.park_full(b.lot) || !self.park_open_for_visits(b.lot)) {
+            if lu == LandUse::Park && !landmark && (!sits_out || self.park_full(b.lot) || !self.park_open_for_visits(b.lot)) {
                 continue;
             }
             // [r19-rf] RF9 Not the park they are standing in: idle and

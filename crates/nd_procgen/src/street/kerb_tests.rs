@@ -1,5 +1,8 @@
 use super::*;
 
+/// Top of a dropped kerb at a crossing: just proud of the asphalt.
+const KERB_LOW: f32 = KERB_H - KERB_DROP;
+
 fn rich() -> LandValue {
     let mut lv = LandValue::new(600.0, 50.0);
     for v in &mut lv.values {

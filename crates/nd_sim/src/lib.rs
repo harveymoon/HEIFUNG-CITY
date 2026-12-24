@@ -98,6 +98,7 @@ pub mod crossing_rule;
 pub mod pedestrians;
 pub mod rider_pose;
 pub mod standing;
+pub mod time_to_go;
 pub mod pillars;
 /// [r5-layered] Life under the raised roads: bays, markets, camps.
 pub mod undercroft;

@@ -154,16 +154,12 @@ fn main() {
                 for k in 1..=frames {
                     let f = k as f32 / frames as f32;
                     let DrawnAt { pos: p, heading: h, leg } = drawn_at(c, f);
-                    let p = if !wheel {
-                        let target = lane_offset(&w, id, h);
-                        let now = (w.clock.tick as f64 + f as f64) * secs;
-                        let (cur, at) = spreads.get(&id).copied().unwrap_or((target, 0.0));
-                        let next = if at <= 0.0 || now - at > 60.0 { target } else { ease_spread(cur, target, (now - at) as f32) };
-                        spreads.insert(id, (next, now));
-                        p + next
-                    } else {
-                        p
-                    };
+                    let target = lane_offset(&w, id, h);
+                    let now = (w.clock.tick as f64 + f as f64) * secs;
+                    let (cur, at) = spreads.get(&id).copied().unwrap_or((target, 0.0));
+                    let next = if at <= 0.0 || now - at > 60.0 { target } else { ease_spread(cur, target, (now - at) as f32) };
+                    spreads.insert(id, (next, now));
+                    let p = p + next;
                     let z = feet_height(&w, c, &DrawnAt { pos: p, heading: h, leg });
                     if k > 1 {
                         js.push(',');

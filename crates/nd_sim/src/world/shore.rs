@@ -190,8 +190,10 @@ impl World {
     /// Can people go to the park on this lot now? Always for an ordinary
     /// park; a beach must be open, reachable and not deserted by the weather.
     /// [r31-people] And within the park's opening hours (`park_hours`).
+    /// [r45-crowd] Nor in the rain (`too_wet_out`).
     pub fn park_open_for_visits(&self, lot: LotId) -> bool {
         match self.lots.get(lot) {
+            Some(l) if self.too_wet_out(l.shore.beach) => false,
             // [r31-island] (PT31-8) Nor after dusk: the sand empties for the night.
             Some(l) if l.shore.beach => !shore::beach_dark(self.clock.minute_of_day() as f32 / 60.0) && self.beach_on(lot).is_some_and(|(_, s)| s.usable() && s.appeal > 0.08),
             Some(l) => l.building.is_none_or(|b| self.park_open_for_an_outing(b)),
@@ -454,20 +456,19 @@ impl World {
         self.refresh_beach_list();
         if !self.shore.beaches.is_empty() {
             self.refresh_beach_access();
-            self.beach_nightfall();
+            self.beach_fires();
             self.beach_crowds();
         }
         self.build_jetties();
         self.land_jetty_loads();
-        self.furl_umbrellas();
     }
 
     /// [r31-island] (PT31-8) The waterfront trades' umbrellas (a beach bar's
     /// sand, a resort's beach, a hotel's terrace) come down after sunset
     /// and go up in the morning: their buildings are redrawn when that
-    /// changes (`shore::umbrellas_down`).
-    fn furl_umbrellas(&mut self) {
-        let furled = shore::umbrellas_down(self.clock.minute_of_day() as f32 / 60.0);
+    /// changes (`shore::umbrellas_down`). [r45-crowd] And in the rain.
+    pub(super) fn furl_umbrellas(&mut self) {
+        let furled = self.sand_packed() >= 2;
         if self.shore.umbrellas_furled == Some(furled) {
             return;
         }
@@ -491,16 +492,12 @@ impl World {
         }
     }
 
-    /// [r31-island] (PT31-8) After dusk the sand empties: everyone sitting
-    /// out on a beach goes home (children first of all), but on a big beach
-    /// that has a bonfire tonight (`shore::bonfire_tonight`) a group of
-    /// grown-ups, the ones nearest the fire, stays round it until it is put
-    /// out (`wild::evening_fire_lit`: never on a fire-ban day). Walkers passing along the boardwalk are
-    /// travelling, not sitting, and go their way. On a beach of 21:00 in
-    /// Harvey's island city 600-700 people sat on the sand (children of
-    /// four among them) until midnight. No random draws: the group and the
-    /// fire are hashes of the beach and the day.
-    pub(super) fn beach_nightfall(&mut self) {
+    /// [r31-island] (PT31-8) On a big beach that has a bonfire tonight
+    /// (`shore::bonfire_tonight`) a group of grown-ups, the ones nearest the
+    /// fire, stays around it when the sand empties at dusk (`pack_up`), until
+    /// it is put out (`wild::evening_fire_lit`: never on a fire-ban day). No
+    /// random draws: the fires are hashes of the beach and the day.
+    pub(super) fn beach_fires(&mut self) {
         let hour = self.clock.minute_of_day() as f32 / 60.0;
         let dark = shore::beach_dark(hour);
         let day = self.clock.day();
@@ -531,44 +528,6 @@ impl World {
                     s.fire = fire;
                     s.shown = 0;
                 }
-            }
-        }
-        if !dark {
-            return;
-        }
-        // Who sits out on each beach now: (beach, citizen, seat, grown up).
-        let mut sitting: Vec<(BuildingId, CitizenId, Vec2, bool)> = Vec::new();
-        for (id, c) in self.citizens.iter() {
-            if let Activity::Sitting { park, at } = c.activity {
-                if let Some(b) = self.shore.beach_anchor(park) {
-                    sitting.push((b, id, at, c.is_adult()));
-                }
-            }
-        }
-        if sitting.is_empty() {
-            return;
-        }
-        let mut stay: std::collections::HashSet<CitizenId> = std::collections::HashSet::new();
-        for b in &ids {
-            let Some(fire) = self.shore.beaches.get(b).and_then(|s| s.fire) else { continue };
-            let mut round: Vec<(f32, CitizenId)> = sitting.iter().filter(|(x, _, _, grown)| x == b && *grown).map(|(_, id, at, _)| (at.distance(fire), *id)).collect();
-            round.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            stay.extend(round.iter().take(shore::BONFIRE_GROUP).map(|(_, id)| *id));
-        }
-        for (_, id, _, _) in sitting {
-            if stay.contains(&id) {
-                continue;
-            }
-            let home = self.citizens[id].home;
-            if home.is_some() {
-                self.travel_to(id, home, Purpose::Home);
-                if let Some(c) = self.citizens.get_mut(id) {
-                    c.thought = "Getting dark. Time to head home.".to_string();
-                }
-            } else {
-                // Off the sand (the seat freed) and away.
-                self.leave_building(id);
-                self.wander(id);
             }
         }
     }
@@ -629,6 +588,35 @@ impl World {
                 *catchment.entry(pick).or_default() += 1;
             }
         }
+        let in_town = self.tourism.tourists.len() as f32;
+        let n_usable = usable.len().max(1) as f32;
+        for (b, ..) in list {
+            let s = self.shore.beaches.get_mut(&b).expect("a listed beach");
+            s.catchment = catchment.get(&b).copied().unwrap_or(0);
+            let locals = s.catchment as f32 * shore::PEAK_SHARE * appeal;
+            let visitors = in_town * 0.2 * appeal / n_usable;
+            // A crowd past the comfortable one thins as people give up.
+            let raw = locals + visitors;
+            let cap = s.capacity.max(4) as f32;
+            s.draw = if !s.usable() {
+                0.0
+            } else if raw > cap {
+                cap + (raw - cap) * 0.5
+            } else {
+                raw
+            };
+        }
+        self.reckon_beach_crowds();
+        for s in self.shore.beaches.values_mut().filter(|s| s.usable()) {
+            s.visits_today += s.visitors;
+        }
+    }
+
+    /// [r45-crowd] Who is on the sand of every beach now, of the crowd this
+    /// hour draws: all of it on a dry day, fewer in the rain and for a while
+    /// after it (`Rain::out_now`); so on the hour, and every few minutes
+    /// while that changes (`world/time_to_go.rs`).
+    pub(super) fn reckon_beach_crowds(&mut self) {
         // The sim's own people there now.
         let mut here: HashMap<BuildingId, u32> = HashMap::new();
         for c in self.citizens.values() {
@@ -642,19 +630,22 @@ impl World {
             }
         }
         let tourists: Vec<Vec2> = self.tourism.tourists.values().filter(|t| t.is_visible()).map(|t| t.pos).collect();
-        let in_town = self.tourism.tourists.len() as f32;
-        let n_usable = usable.len().max(1) as f32;
-        for (b, _, _, area) in list {
-            let sand = polys.remove(&b).unwrap_or_default();
-            let tourists_here = tourists.iter().filter(|p| sand.iter().any(|poly| point_in_polygon(**p, poly))).count() as u32;
+        let out = self.weather.rain.out_now(self.clock.tick);
+        let ids: Vec<BuildingId> = self.shore.beaches.keys().copied().collect();
+        for b in ids {
+            let sand: Vec<&Lot> = self.beach_lots(b).into_iter().filter_map(|l| self.lots.get(l)).collect();
+            if sand.is_empty() {
+                continue;
+            }
+            let area: f32 = sand.iter().map(|l| l.area()).sum();
+            let tourists_here = tourists.iter().filter(|p| sand.iter().any(|l| point_in_polygon(**p, &l.polygon))).count() as u32;
             let s = self.shore.beaches.get_mut(&b).expect("a listed beach");
-            s.catchment = catchment.get(&b).copied().unwrap_or(0);
             s.people_here = here.get(&b).copied().unwrap_or(0) + tourists_here;
             s.note = if !s.access {
                 Some("no access: connect a path or a road, or a park next to it".to_string())
             } else if !s.open {
                 Some(format!("closed: the water is fouled by industry ({:.0}% contaminated)", s.contamination * 100.0))
-            } else if appeal < 0.02 {
+            } else if s.appeal < 0.02 {
                 Some(if self.weather.spell == crate::weather::Spell::Storm {
                     "empty: a storm".to_string()
                 } else if self.weather.temp_c < 12.0 {
@@ -670,30 +661,22 @@ impl World {
             if !s.usable() {
                 s.visitors = 0;
                 s.swimmers = 0;
-                s.draw = 0.0;
                 continue;
             }
-            let locals = s.catchment as f32 * shore::PEAK_SHARE * appeal;
-            let visitors = in_town * 0.2 * appeal / n_usable;
-            // A crowd past the comfortable one thins as people give up.
-            let raw = locals + visitors;
-            let cap = s.capacity.max(4) as f32;
-            let crowd = if raw > cap { cap + (raw - cap) * 0.5 } else { raw };
-            s.draw = crowd;
-            let total = (crowd.round() as u32).max(s.people_here).min((area / 4.0) as u32);
+            let total = ((s.draw * out).round() as u32).max(s.people_here).min((area / 4.0) as u32);
             s.visitors = total;
             let warm = ((self.weather.temp_c - 18.0) / 14.0).clamp(0.0, 1.0);
             // [r19-qa2] Nobody swims when the beach has no appeal (cold, storm, night).
-            s.swimmers = if appeal < 0.02 { 0 } else { (total as f32 * (0.15 + 0.35 * warm)).round() as u32 };
-            s.visits_today += total;
+            s.swimmers = if s.appeal < 0.02 { 0 } else { (total as f32 * (0.15 + 0.35 * warm)).round() as u32 };
             s.peak_today = s.peak_today.max(total);
         }
         // Redraw a beach whose crowd, sign or lights changed.
         // [r31-island] (PT31-8) Umbrellas down from half an hour after sunset.
         let night = shore::umbrellas_down(self.clock.minute_of_day() as f32 / 60.0);
+        let packed = u32::from(self.sand_packed());
         let mut changed = Vec::new();
         for (b, s) in self.shore.beaches.iter_mut() {
-            let key = (s.visitors / 4).min(60) | ((s.swimmers / 4).min(60) << 8) | (u32::from(!s.open) << 16) | (u32::from(night) << 17) | (u32::from(s.fire.is_some()) << 18) | (1 << 20);
+            let key = (s.visitors / 4).min(60) | ((s.swimmers / 4).min(60) << 8) | (u32::from(!s.open) << 16) | (u32::from(night) << 17) | (u32::from(s.fire.is_some()) << 18) | (1 << 20) | (packed << 21);
             if key != s.shown {
                 s.shown = key;
                 changed.push(*b);

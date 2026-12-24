@@ -4,25 +4,12 @@ use super::*;
 
 // ── kerbs, corners and curb cuts ────────────────────────────────────────────
 
-/// Kerb width; its road-side face is at the carriageway's half width.
-pub(super) const KERB_W: f32 = 0.3;
-/// Top of a dropped kerb at a crossing: just proud of the asphalt.
-pub(super) const KERB_LOW: f32 = ASPHALT_Y + 0.025;
-pub(super) const KERB_DROP: f32 = KERB_H - KERB_LOW;
-/// Along the kerb, the sloped flare either side of a dropped kerb.
-/// [sc-street] The kerb drops `KERB_DROP`, 0.085 m (0.16 m pavement top to
-/// 0.075 m, the asphalt and a 25 mm lip): 0.85 m is 1:10, the steepest
-/// flare ADA 2010 (406.3) allows. It was 0.8 m (1:9.4).
-pub(super) const CUT_FLARE: f32 = 0.85;
-/// Behind a dropped kerb: the low landing the tactile pad lies on, then the
-/// ramp back up to the pavement.
-pub(super) const CUT_LANDING: f32 = 0.9;
-/// [sc-street] The ramp from the landing back up to the pavement: the
-/// 0.085 m `KERB_DROP` over 1.02 m is 1:12, the steepest ramp ADA 2010
-/// (405.2, 406.1) and the UK's Inclusive Mobility (1:12) allow. It was
-/// 0.8 m (1:9.4). The corner's ribbon (`CORNER_RIBBON`) is as deep as the
-/// ramp.
-pub(super) const CUT_RAMP: f32 = 1.02;
+/// Curb width (its road-side face is at the carriageway's half width), and
+/// where a crosswalk meets it the flare either side, the landing behind it
+/// (the tactile pad lies there) and the ramp back up to the sidewalk.
+/// [r45-crowd] The sim's own, for the feet of those who stand there
+/// (`nd_sim::walk::curb_cut`).
+pub(super) use nd_sim::walk::{CURB_DROP as KERB_DROP, CURB_WIDTH as KERB_W, CUT_FLARE, CUT_LANDING, CUT_RAMP};
 /// Depth of a tactile pad (the real ones are 0.8 m deep at a crossing).
 pub(super) const TACTILE_DEPTH: f32 = 0.8;
 /// How deep a corner's kerb ribbon reaches into the pavement: to the top of

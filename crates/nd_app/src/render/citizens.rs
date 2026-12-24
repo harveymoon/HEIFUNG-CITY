@@ -206,7 +206,8 @@ impl Figures<'_, '_, '_> {
         // Thrown clear of the wreck: beside it, not under it.
         let pos = if lying && crowd.down.contains(&id) { pos + SVec2::new(-c.heading.sin(), c.heading.cos()) * 2.6 } else { pos };
         // [r18-motion] In its place abreast, eased over as it changes places.
-        let pos = if key.ride {
+        // [r45-crowd] Or where it walks, the bike wheeled over a footbridge.
+        let pos = if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() {
             let target = crate::rider_pose::lane_offset(w, id, heading);
             let now = (w.clock.tick as f64 + f as f64) * w.config.traffic_seconds_per_tick as f64;
             let (cur, at) = cache.spread;
@@ -214,7 +215,7 @@ impl Figures<'_, '_, '_> {
             cache.spread = (spread, now);
             // [r29-cycling] Clear of the cars beside it.
             let at = pos + spread;
-            at + crate::rider_pose::clear_of_cars(&crowd.cars, at, heading)
+            if key.ride { at + crate::rider_pose::clear_of_cars(&crowd.cars, at, heading) } else { at }
         } else {
             pos
         };
