@@ -227,7 +227,7 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
             crate::terrain::deck_run(&mut geo, &[a, b], &[za, zb], false, hw, &crate::terrain::VIADUCT_DECK, concrete, steel);
         }
         if pillars.is_none() {
-            crate::terrain::span_columns(a, b, za, zb, hw, &ground).for_each(|c| c.draw(&mut geo, c.arms(), false, concrete));
+            crate::terrain::span_columns(a, b, &|t| za + (zb - za) * t, hw, &ground).for_each(|c| c.draw(&mut geo, c.arms(), false, concrete));
         }
     }
     // [tools] The planned columns, at the deck's height over each.

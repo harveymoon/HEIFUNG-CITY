@@ -57,12 +57,7 @@ impl Mouth {
 /// The ramp of a highway's merge or diverge at `n` (three streets, two of
 /// them highway carriageways): drawn as a taper and gore, no pad.
 pub(crate) fn gore_ramp(roads: &RoadNetwork, n: NodeId) -> Option<SegmentId> {
-    let alive: Vec<SegmentId> = roads.node(n).segments.iter().copied().filter(|&s| roads.segment(s).alive && roads.segment(s).is_street()).collect();
-    if alive.len() == 3 && alive.iter().filter(|&&s| roads.segment(s).is_highway()).count() == 2 {
-        alive.iter().copied().find(|&s| !roads.segment(s).is_highway())
-    } else {
-        None
-    }
+    roads.gore_ramp(n)
 }
 
 /// Is `n` a junction drawn with a pad: three or more streets, not a ramp's

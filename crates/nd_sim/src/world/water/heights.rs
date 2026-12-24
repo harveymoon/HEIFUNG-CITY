@@ -270,6 +270,10 @@ impl World {
                 break;
             }
         }
+        // [r45-raised] What leaves a highway stays level with it until it is
+        // clear of it.
+        let to_clear: Vec<(&crate::roads::Crossing, f32)> = crossings.iter().zip(clearances.iter().copied()).collect();
+        let ramps_inner = crate::prof!("gh.ramps", super::ramp_heights::off_highways(land, roads, &mut z, &least, floor, &to_clear));
         // A ramp that has to climb well above the land (to the highway's
         // embankment, onto a deck) stands on piers rather than on earth.
         let ramps: Vec<SegmentId> = self
@@ -298,6 +302,9 @@ impl World {
         }
         self.road_z = z;
         self.road_inner = crate::prof!("gh.inner", inner_heights(&self.landscape, &self.roads, &self.road_z, floor, &crossings));
+        for (sid, samples) in ramps_inner {
+            self.road_inner[sid.0 as usize] = samples;
+        }
         for b in spans.iter().filter(|b| b.layout.crest > 0.0) {
             let step = (b.len() / 40.0).clamp(5.0, 25.0);
             for (k, &(sid, forward)) in b.pieces.iter().enumerate() {

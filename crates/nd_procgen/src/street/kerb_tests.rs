@@ -9,9 +9,14 @@ fn rich() -> LandValue {
 }
 
 fn draw(roads: &RoadNetwork, net: &LaneNetwork, heights: &[f32]) -> Geometry {
+    draw_with(roads, net, heights, &[])
+}
+
+/// The same with heights between the nodes.
+fn draw_with(roads: &RoadNetwork, net: &LaneNetwork, heights: &[f32], inner: &[Vec<(f32, f32)>]) -> Geometry {
     let lv = rich();
     let pal = Palette::default();
-    generate_street(&StreetInput { roads, net, land_value: &lv, palette: &pal, seed: 4, heights, inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &nd_sim::walk::legacy_midblock_crossings(roads) })
+    generate_street(&StreetInput { roads, net, land_value: &lv, palette: &pal, seed: 4, heights, inner, layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &nd_sim::walk::legacy_midblock_crossings(roads) })
 }
 
 /// Junctions of every shape: a crossroads of a wide and a narrow street,
@@ -806,5 +811,130 @@ fn a_junction_on_a_crest_follows_its_streets() {
         assert!(off.len() > 75, "{}", off.len());
         let far: Vec<_> = off.iter().filter(|(_, d)| !(0.0..0.12).contains(d)).collect();
         assert!(far.is_empty(), "climbing {grade}: {} of {} points off the street (how far along, how far over it): {:?}", far.len(), off.len(), &far[..far.len().min(8)]);
+    }
+}
+
+/// A highway of three lanes along x, climbing `grade`, and a ramp of one that
+/// leaves it at the origin, 13 degrees to the side.
+struct Exit {
+    roads: RoadNetwork,
+    net: LaneNetwork,
+    heights: Vec<f32>,
+    inner: Vec<Vec<(f32, f32)>>,
+    gl: GoreLines,
+    grade: f32,
+    /// The ramp's own, past the first so many meters, which lie level with
+    /// the highway (as the city lays a ramp: `World::road_inner`).
+    ramp_grade: f32,
+    level: f32,
+}
+
+/// With room to do so the ramp is level with the highway until it is clear of it
+/// (41 m) and a little on; a short one leaves its surface sooner.
+const EXITS: [(f32, f32, f32); 5] = [(-0.03, 0.06, 47.0), (-0.04, 0.09, 47.0), (0.03, -0.06, 47.0), (0.05, 0.05, 47.0), (0.0, 0.16, 30.0)];
+
+impl Exit {
+    fn highway(&self, x: f32) -> f32 {
+        20.0 + self.grade * x
+    }
+    fn ramp(&self, s: f32) -> f32 {
+        self.highway(self.gl.dr.x * s.min(self.level)) + self.ramp_grade * (s - self.level).max(0.0)
+    }
+    fn draw(&self) -> Geometry {
+        draw_with(&self.roads, &self.net, &self.heights, &self.inner)
+    }
+}
+
+fn exit((grade, ramp_grade, level): (f32, f32, f32)) -> Exit {
+    let d = Vec2::from_angle(-13f32.to_radians());
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-300.0, 0.0), Vec2::ZERO, Vec2::new(300.0, 0.0)], 3, 0);
+    roads.add_polyline(&[Vec2::ZERO, d * 150.0], 1, 0);
+    let node = roads.node_near(Vec2::ZERO, 0.5).expect("the exit");
+    let ramp = gore_ramp(&roads, node).expect("a ramp");
+    let gl = gore_lines(&roads, node, ramp).expect("its join");
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    let mut e = Exit { net, heights: Vec::new(), inner: vec![Vec::new(); roads.segments.len()], gl, grade, ramp_grade, level, roads };
+    e.heights = e.roads.nodes.iter().map(|n| if n.pos.y == 0.0 { e.highway(n.pos.x) } else { e.ramp(150.0) }).collect();
+    e.inner[ramp.0 as usize] = vec![(level / 150.0, e.ramp(level))];
+    e
+}
+
+/// [r45-raised] All the lines on a ramp's join lie on its asphalt, also where the
+/// ramp is off the highway's surface before it is clear of it: its edge line
+/// went under in dashes.
+#[test]
+fn a_ramps_join_shows_all_its_lines() {
+    for shape in EXITS {
+        let g = exit(shape).draw();
+        let tops = |surfaces: &[Surface]| {
+            let mut tops = crate::terrain::StreetTops::default();
+            surfaces.iter().for_each(|&s| tops.add(g.get(s), 0.2));
+            tops
+        };
+        let (paint, asphalt) = (tops(&[Paint]), tops(&[Asphalt, WornAsphalt]));
+        let (mut under, mut looked) = (Vec::new(), 0);
+        for (x, y) in (0..=750).flat_map(|x| (-280..=0).map(move |y| (x, y))) {
+            let p = Vec2::new(x as f32 + 0.3, y as f32 + 0.7) * 0.1;
+            let (Some(line), Some(street)) = (paint.over(p).max_by(f32::total_cmp), asphalt.over(p).max_by(f32::total_cmp)) else { continue };
+            looked += 1;
+            if line < street + 0.01 {
+                under.push((p, street - line));
+            }
+        }
+        assert!(looked > 5000, "{looked}");
+        assert!(under.is_empty(), "{shape:?}: {} of {looked} places under the asphalt (where, how deep): {:?}", under.len(), &under[..under.len().min(6)]);
+    }
+}
+
+/// [r45-raised] No barrier of either road stands on the lanes where a ramp
+/// leaves a highway, and none in the paved gore up to its top: with the ramp
+/// already more than 2.5 m higher its own ran on above the highway's lanes. The
+/// ramp's begins with its own strip, and across the highway it never stops.
+#[test]
+fn no_barrier_stands_across_an_exit() {
+    for shape in EXITS {
+        let what = format!("{shape:?}");
+        let e = exit(shape);
+        let (g, gl) = (e.draw(), &e.gl);
+        let tops = |surfaces: &[Surface]| {
+            let mut tops = crate::terrain::StreetTops::default();
+            surfaces.iter().for_each(|&s| tops.add(g.get(s), 0.2));
+            tops
+        };
+        let (barrier, asphalt) = (tops(&[Concrete, WornConcrete]), tops(&[Asphalt, WornAsphalt]));
+        let (mut on_lanes, mut buried, mut looked) = (Vec::new(), Vec::new(), 0);
+        for (x, y) in (-100..=500).flat_map(|x| (-160..=30).map(move |y| (x, y))) {
+            let p = Vec2::new(x as f32 + 0.3, y as f32 + 0.7) * 0.2;
+            let Some(street) = asphalt.over(p).max_by(f32::total_cmp) else { continue };
+            looked += 1;
+            // Up to the edge lines, and the lane that widens out between.
+            let (out, across) = (-p.y, p.dot(gl.nr));
+            let lane = out.abs() < gl.hh || p.x > 0.0 && across.abs() < gl.hr;
+            for top in barrier.over(p) {
+                if lane && top > street + 0.15 && top < street + 5.0 {
+                    on_lanes.push((p, top - street));
+                } else if !lane && gl.in_gore(p) && (0.05..0.5).contains(&(top - street)) {
+                    buried.push((p, top - street));
+                }
+            }
+        }
+        assert!(looked > 20_000, "{what}: {looked}");
+        assert!(on_lanes.is_empty(), "{what}: {} places on the lanes (where, how high): {:?}", on_lanes.len(), &on_lanes[..on_lanes.len().min(6)]);
+        assert!(buried.is_empty(), "{what}: {} places half in the gore: {:?}", buried.len(), &buried[..buried.len().min(6)]);
+        // Where one belongs, its top 0.8 m over the road it stands beside.
+        let stands = |p: Vec2, z: f32| barrier.over(p).any(|t| (t - z - 0.8).abs() < 0.1);
+        for x in -80..=120 {
+            let far = Vec2::new(x as f32, gl.hh + SHOULDER * 0.5 + 0.2);
+            assert!(stands(far, e.highway(far.x)), "{what}: a gap in the highway's far barrier at {far:?}");
+        }
+        for s in 3..60 {
+            for side in [-1.0, 1.0] {
+                let along = gl.clear + s as f32;
+                let p = gl.dr * along + gl.nr * side * (gl.hw_r + 0.2);
+                assert!(stands(p, e.ramp(along)), "{what}: a gap in the ramp's barrier {s} m along its own strip, side {side}");
+            }
+        }
     }
 }

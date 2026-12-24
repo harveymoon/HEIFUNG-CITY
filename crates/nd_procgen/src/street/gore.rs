@@ -70,18 +70,50 @@ impl GoreLines {
     /// How much of the ramp's height the join has at `p`, the rest being the
     /// carriageway's: none along the carriageway's edge line, all of it on
     /// the ramp's outer edge, and by where the ramp's own strip begins
-    /// (`clear`) on the whole ramp.
+    /// (`clear`) on the whole ramp. It rises evenly along each of the rows the
+    /// asphalt is drawn in (`gore_areas`): where it bent between their ends the
+    /// ramp's edge line sank into the asphalt.
     pub(super) fn ramp_share(&self, p: Vec2) -> f32 {
         let q = p - self.at;
-        // Out from the carriageway's edge line; in from the ramp's inner one.
-        let (out, on) = ((q.dot(self.nh) - self.hh).max(0.0), self.hr - q.dot(self.nr));
-        let width = self.hr + self.hw_r;
-        let gap = out - on;
-        if gap <= 0.0 {
-            return (out / (gap + width).max(0.1)).min(1.0);
+        let (out, across) = ((q.dot(self.nh) - self.hh).max(0.0), q.dot(self.nr));
+        let inner = |gap: f32| (gap / CLEAR_GAP).clamp(0.0, 1.0);
+        let (lane, reach) = self.row(out, across, -self.hw_r);
+        if reach < self.out(self.parted, self.eo(self.parted)) {
+            return lane;
         }
-        let inner = (gap / CLEAR_GAP).min(1.0);
-        if on < 0.0 { inner * out / gap } else { inner + (1.0 - inner) * (on / width).min(1.0) }
+        if across > self.hr {
+            let (gore, gap) = self.row(out, across, self.hr);
+            return inner(gap) * gore;
+        }
+        let edge = inner(self.out(0.0, self.er(q.dot(self.dr))));
+        edge + (1.0 - edge) * ((self.hr - across) / (self.hr + self.hw_r)).min(1.0)
+    }
+
+    /// The row through a point, from the carriageway's edge line to the line
+    /// `off` from the ramp's middle (toward the carriageway), as far along the
+    /// one as along the other: how far along it the point lies (0 to 1), and how
+    /// far out from the carriageway's edge line the row ends. The point lies
+    /// `out` from that line and `across` from the ramp's middle.
+    fn row(&self, out: f32, across: f32, off: f32) -> (f32, f32) {
+        // With `t` along the row and `w` left to its end:
+        // out = t reach, w = (1 - t) (reach + turned).
+        let (w, turned) = ((across - off).max(0.0), (self.hh - off) * (1.0 - self.dh.dot(self.dr)));
+        let reach = (out + w - turned + ((out - w + turned).powi(2) + 4.0 * out * w).sqrt()) * 0.5;
+        (if reach > 1e-3 { (out / reach).min(1.0) } else { 0.0 }, reach)
+    }
+
+    /// Is `p` on the lane that widens out of the carriageway into the ramp, or
+    /// (for an edge of the `ramp`'s own) over the carriageway beside it, before
+    /// the ramp's own strip begins?
+    pub(super) fn widening(&self, p: Vec2, ramp: bool) -> bool {
+        let q = p - self.at;
+        (0.0..self.widened()).contains(&q.dot(self.dr)) && q.dot(self.nr) > -self.hw_r && (ramp || q.dot(self.nh) > self.hh)
+    }
+
+    /// Is `p` on the paved gore past its point, between the two edge lines?
+    pub(super) fn in_gore(&self, p: Vec2) -> bool {
+        let q = p - self.at;
+        (self.parted..self.end).contains(&q.dot(self.dr)) && q.dot(self.nr) > self.hr && q.dot(self.nh) > self.hh
     }
 }
 
@@ -120,9 +152,10 @@ pub(super) fn gore_lines(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> 
     // is 20 m, the hatching 40 m), a big chevron triangle beside a ramp already
     // turning away.
     g.end = (g.parted + 40.0).min(len);
-    // [r45-raised] In the air no further than where the two decks part, and
-    // their parapets with them: past that it lay between the two over nothing.
-    if [ramp, hw_seg].iter().all(|&s| super::deck::raised(roads, s)) {
+    // [r45-raised] Beside a raised road no further than where the two part, and
+    // the parapets begin: past that it lay between two decks over nothing, or
+    // climbed like a wall from a highway on the ground to its ramp.
+    if [ramp, hw_seg].iter().any(|&s| super::deck::raised(roads, s)) {
         let apart = super::deck::PARTED + roads.segment(ramp).widths().deck - hr + roads.segment(hw_seg).widths().deck - hh;
         g.end = g.steps(g.parted, g.end).find(|&s| g.out(s, g.er(s)) >= apart).unwrap_or(g.end);
     }
@@ -181,8 +214,13 @@ pub(super) fn ramp_gore(g: &mut Geometry, gl: &GoreLines, asphalt: [f32; 4], pai
         let k = s - gl.parted;
         if k >= 1.0 && (k as i32) % 4 == 1 && (k - k.floor()) < 0.25 && gap > 1.2 {
             let mid = (eh + er) * 0.5 + (gl.dh + gl.dr).normalize_or_zero() * 2.0;
-            g.part(Paint).ground_strip(&[eh + (er - eh) * 0.1, mid], 0.6, MARK_Y + 0.004, paint);
-            g.part(Paint).ground_strip(&[mid, er - (er - eh) * 0.1], 0.6, MARK_Y + 0.004, paint);
+            // [r45-raised] (Half a meter at a time: the gore twists where the two
+            // ways climb differently.)
+            for (a, b) in [(eh + (er - eh) * 0.1, mid), (mid, er - (er - eh) * 0.1)] {
+                let n = (a.distance(b) / 0.5).ceil().max(1.0) as usize;
+                let arm: Vec<Vec2> = (0..=n).map(|i| a.lerp(b, i as f32 / n as f32)).collect();
+                g.part(Paint).ground_strip(&arm, 0.6, MARK_Y + 0.004, paint);
+            }
         }
         s += 0.5;
     }

@@ -1853,8 +1853,13 @@ pub fn way_height(roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>]
     let Some(seg) = roads.try_segment(sid) else { return 0.0 };
     let za = node_z.get(seg.a.0 as usize).copied().unwrap_or(0.0);
     let zb = node_z.get(seg.b.0 as usize).copied().unwrap_or(0.0);
+    height_between(za, inner.get(sid.0 as usize).map_or(&[], |v| v.as_slice()), zb, t)
+}
+
+/// The height at `t` between two ends (at `za` and `zb`), through the samples
+/// `(t, z)` between them.
+pub fn height_between(za: f32, samples: &[(f32, f32)], zb: f32, t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
-    let samples = inner.get(sid.0 as usize).map(|v| v.as_slice()).unwrap_or(&[]);
     if samples.is_empty() {
         return za + (zb - za) * t;
     }

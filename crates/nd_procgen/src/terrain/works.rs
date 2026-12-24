@@ -328,12 +328,11 @@ fn park_footing(g: &mut Geometry, at: Vec2, yaw: f32, w: f32, foot: f32, concret
 /// placed for them (`World::pillars`).
 fn street_columns(world: &World, g: &mut Geometry, lanes: &dyn Fn(Vec2, f32, f32) -> bool, in_park: &dyn Fn(Vec2) -> bool, concrete: [f32; 3]) {
     let roads = &world.roads;
-    let z_of = |n: nd_sim::NodeId| world.road_z.get(n.0 as usize).copied().unwrap_or(0.0);
     for (s, sg) in roads.alive_segments().filter(|(_, s)| s.viaduct && s.kind != nd_sim::roads::RoadKind::Path) {
         let planned = roads.node(sg.a).level.max(roads.node(sg.b).level) >= nd_sim::roads::VIADUCT_LEVEL && !world.pillars.is_empty();
         if !planned {
             let (a, b) = roads.segment_points(s);
-            span_columns(a, b, z_of(sg.a), z_of(sg.b), sg.widths().deck, &|p| world.ground_height(p)).for_each(|c| stand(g, &c, false, lanes, in_park, concrete));
+            span_columns(a, b, &|t| world.road_height(s, t), sg.widths().deck, &|p| world.ground_height(p)).for_each(|c| stand(g, &c, false, lanes, in_park, concrete));
         }
     }
 }
@@ -459,7 +458,7 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f3
         let planned = nodes.iter().any(|&n| roads.node(n).level >= nd_sim::roads::VIADUCT_LEVEL) && !world.pillars.is_empty();
         if !planned {
             for (p, z) in pts.windows(2).zip(zs.windows(2)) {
-                span_columns(p[0], p[1], z[0], z[1], hw, &|p| world.ground_height(p)).for_each(|c| stand(g, &c, false, &lanes, &in_park, concrete));
+                span_columns(p[0], p[1], &|t| z[0] + (z[1] - z[0]) * t, hw, &|p| world.ground_height(p)).for_each(|c| stand(g, &c, false, &lanes, &in_park, concrete));
             }
         }
     }
@@ -508,10 +507,11 @@ pub(crate) fn deck_run(g: &mut Geometry, pts: &[Vec2], zs: &[f32], closed: bool,
     }
 }
 
-/// The columns under a deck from `a` to `b` (at `za` and `zb`, `hw` wide to
-/// either side): one at each end and every 24 m or so between, wherever it
-/// stands clear of the `ground` (a ramp's foot does not).
-pub fn span_columns<'a>(a: Vec2, b: Vec2, za: f32, zb: f32, hw: f32, ground: &'a dyn Fn(Vec2) -> f32) -> impl Iterator<Item = Column> + 'a {
+/// The columns under a deck from `a` to `b` (at the height `deck` gives for a
+/// share of the way, `hw` wide to either side): one at each end and every 24 m
+/// or so between, wherever it stands clear of the `ground` (a ramp's foot does
+/// not).
+pub fn span_columns<'a>(a: Vec2, b: Vec2, deck: &'a dyn Fn(f32) -> f32, hw: f32, ground: &'a dyn Fn(Vec2) -> f32) -> impl Iterator<Item = Column> + 'a {
     let len = a.distance(b);
     let spans = (len / 24.0).ceil().max(1.0) as i32;
     (0..=spans)
@@ -519,7 +519,7 @@ pub fn span_columns<'a>(a: Vec2, b: Vec2, za: f32, zb: f32, hw: f32, ground: &'a
         .map(move |k| {
             let t = k as f32 / spans as f32;
             let at = a.lerp(b, t);
-            Column { at, dir: (b - a) / len, top: za + (zb - za) * t - 1.2, foot: ground(at), hw }
+            Column { at, dir: (b - a) / len, top: deck(t) - 1.2, foot: ground(at), hw }
         })
         .filter(Column::stands)
 }
@@ -1568,7 +1568,7 @@ mod orientation_tests {
             let mut g = Geometry::default();
             let a = Vec2::new(-20.0, 15.0);
             deck_run(&mut g, &[a, a + dir * 60.0], &[12.0; 2], false, hw, &VIADUCT_DECK, c, c);
-            span_columns(a, a + dir * 60.0, 12.0, 12.0, hw, &|_| 0.0).for_each(|column| column.draw(&mut g, column.arms(), false, c));
+            span_columns(a, a + dir * 60.0, &|_| 12.0, hw, &|_| 0.0).for_each(|column| column.draw(&mut g, column.arms(), false, c));
             faces_along_are(&upright_faces(g.get(Surface::Concrete), 0.7), dir, hw * 1.7).map_err(|e| format!("viaduct at {deg}: {e}")).unwrap();
             // A bridge abutment's seat spans the deck's width.
             let mut g = Geometry::default();

@@ -668,7 +668,7 @@ pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, dress: &mut super::kit:
     // barrier at the edge and lamps, nothing else beside them.
     let motorway = seg.is_motorway() || (seg.ring && ring_out.is_none());
     if motorway {
-        draw_hard_shoulders(cx, g, ri, run, &walk, hw);
+        draw_hard_shoulders(cx, g, ri, run, pts, &walk, hw);
         return;
     }
     if seg.tunnel {
@@ -902,16 +902,21 @@ const WIRE_MAX: f32 = 90.0;
 /// A highway's or ramp's edges: a low barrier each side (broken where it
 /// would stand on or right beside another motorway's lanes at its height,
 /// and following a taper's edge), and lamps alternating sides.
-pub(super) fn draw_hard_shoulders(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, walk: &[Vec2], hw: f32) {
+pub(super) fn draw_hard_shoulders(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, pts: &[Vec2], walk: &[Vec2], hw: f32) {
     let (pal, roads) = (cx.pal, cx.roads);
     let seg = roads.segment(run.first);
+    // [r45-raised] Past an exit the highway's barriers run on: both stopped a
+    // junction's width before it and began again as far behind it.
+    let past = |n: NodeId| seg.is_highway() && cx.gores.contains_key(&n.0);
+    let back = |n: NodeId| if past(n) { 0.0 } else { cx.node_r(n) + 0.6 };
+    let edges = trim(pts, back(run.start_node), back(run.end_node));
     let barrier = rgba(mul(pal.concrete(0), 0.8));
     // Where a ramp runs beside the carriageway to merge or diverge,
     // neither barrier stands between them: a barrier stops where it
     // would be on (or right beside) another motorway's lanes.
     let mine = |sid: SegmentId| {
         let s = roads.segment(sid);
-        run.nodes.contains(&s.a) && run.nodes.contains(&s.b)
+        run.nodes.contains(&s.a) && run.nodes.contains(&s.b) || s.is_highway() && [s.a, s.b].iter().any(|&n| (n == run.start_node || n == run.end_node) && past(n))
     };
     // Only a way at this one's height counts: a tunnel (or any way
     // passing well under or over) is not beside it, and the
@@ -933,8 +938,18 @@ pub(super) fn draw_hard_shoulders(cx: &StreetCtx, g: &mut Geometry, ri: usize, r
             })
         })
     };
+    // [r45-raised] Nor on the lane that widens out from the one into the other,
+    // however far the two are apart in height by there, or buried in the paved
+    // gore as it climbs to the higher one.
+    let joins: Vec<_> = run.nodes.iter().filter_map(|&n| cx.gores.get(&n.0).and_then(|&(ramp, _)| Some((n, ramp, gore_lines(roads, n, ramp)?)))).collect();
+    let in_join = |p: Vec2| {
+        joins.iter().any(|(n, ramp, gl)| {
+            let ramps = cx.arm_run.get(&(n.0, ramp.0)) == Some(&ri);
+            gl.widening(p, ramps) || !ramps && gl.in_gore(p) && gore_z(cx, *n, gl, *ramp)(p) > cx.run_z(ri, p) + 0.2
+        })
+    };
     let blocked = |p: Vec2| {
-        in_taper(p) || roads.segments_in_box(p - Vec2::splat(30.0), p + Vec2::splat(30.0)).any(|o| {
+        in_taper(p) || in_join(p) || roads.segments_in_box(p - Vec2::splat(30.0), p + Vec2::splat(30.0)).any(|o| {
             let os = roads.segment(o);
             if mine(o) || !(os.is_motorway() || os.ring) || os.tunnel != seg.tunnel {
                 return false;
@@ -946,7 +961,7 @@ pub(super) fn draw_hard_shoulders(cx: &StreetCtx, g: &mut Geometry, ri: usize, r
         })
     };
     for side in [-1.0f32, 1.0] {
-        let line = offset_path(walk, side * (hw + 0.2));
+        let line = offset_path(&edges, side * (hw + 0.2));
         let along = Polyline::new(&line);
         let len = path_length(&line);
         let steps = (len / 2.0).ceil().max(1.0) as usize;

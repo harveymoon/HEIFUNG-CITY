@@ -292,3 +292,27 @@ fn a_ramps_foot_leaves_the_junction_open() {
         assert!(!r.on_lanes(p, 0.0) && p.y > 5.0, "a rail in the junction at {p:?}");
     }
 }
+
+/// Where a raised ramp climbs away from a highway on the ground, the paved gore
+/// between the two ends where the ramp's parapet begins: it went on for 40 m, a
+/// wall of asphalt from the one up to the other.
+#[test]
+fn the_gore_beside_a_raised_ramp_is_short() {
+    for turn in [13.0f32, -9.0] {
+        let highway = [Vec2::new(-200.0, 0.0), Vec2::ZERO, Vec2::new(200.0, 0.0)];
+        let ramp = [Vec2::ZERO, deg(turn) * 100.0, deg(turn) * 180.0];
+        let z = |p: Vec2| 20.0 + if p.y == 0.0 { 0.0 } else { 0.06 * p.length() };
+        let ways: [Way; 2] = [(&highway, 3, 0, false), (&ramp, 1, 0, true)];
+        for raised in [false, true] {
+            let r = Raised::some(&ways, z, |mid| raised && mid.y != 0.0);
+            // Halfway between the two edge lines, 3 m apart and more.
+            let paved = (30..95).map(|s| s as f32).filter(|&s| {
+                let n = r.roads.node_near(Vec2::ZERO, 0.5).unwrap();
+                let gl = gore_lines(&r.roads, n, gore_ramp(&r.roads, n).unwrap()).unwrap();
+                gl.out(s, gl.er(s)) > 3.0 && r.asphalt.over((gl.eh(s) + gl.er(s)) * 0.5).next().is_some()
+            });
+            let paved = paved.count();
+            assert!(if raised { paved == 0 } else { paved > 10 }, "{turn} deg, raised {raised}: paved at {paved} places");
+        }
+    }
+}

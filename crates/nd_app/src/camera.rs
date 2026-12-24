@@ -1022,7 +1022,7 @@ pub(crate) fn span_columns(w: &nd_sim::World, near: Vec2, reach: f32) -> Vec<Vec
     let (r, ground) = (Vec2::splat(reach), |p| w.ground_height(p));
     for sid in roads.segments_in_box(near - r, near + r).filter(|&s| roads.segment(s).viaduct) {
         let (a, b) = roads.segment_points(sid);
-        out.extend(nd_procgen::terrain::span_columns(a, b, w.road_height(sid, 0.0), w.road_height(sid, 1.0), 0.0, &ground).map(|c| c.at));
+        out.extend(nd_procgen::terrain::span_columns(a, b, &|t| w.road_height(sid, t), 0.0, &ground).map(|c| c.at));
     }
     out
 }
