@@ -371,10 +371,10 @@ pub fn road_cars(w: &World) -> CarCells {
 const PARKED_LEN: f32 = 4.8;
 const PARKED_HALF: f32 = 0.95;
 
-/// [r29-cycling] The handlebars: how far they reach to either side of a rider,
-/// with a hand's width of air, and how far ahead of them they are, meters.
+/// [r29-cycling] The handlebars: how far they reach to either side of a rider
+/// and ahead of them, with a hand's width of air, meters.
 const BARS_HALF: f32 = 0.35;
-const BARS_AHEAD: f32 = 0.35;
+const BARS_AHEAD: f32 = 0.4;
 /// [r45-crowd] How far apart two riders are who go around a car side by side,
 /// and how far before its end they start to, meters.
 const AROUND_APART: f32 = 0.55;

@@ -109,6 +109,7 @@ fn feet_on_a_steep_street_are_at_its_own_height() {
     let ring = u * -150.0;
     w.add_road(&[ring, ring - v * 90.0], 1, 1);
     w.add_roundabout(ring, 20.0, 1).expect("a ring");
+    w.implement();
     test_util::run(&mut w, 1);
     let (sid, _, _) = w.roads.nearest_street(u * 100.0).unwrap();
     let hw = w.roads.segment(sid).half_width();

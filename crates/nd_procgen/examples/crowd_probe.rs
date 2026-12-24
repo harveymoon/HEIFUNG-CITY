@@ -353,7 +353,7 @@ fn bodies(w: &World, d: &Drawn, f: f32) -> Vec<Body> {
         let (pos, heading) = (at.pos, at.heading);
         let pose = w.pose_among(id, &down, &homeless);
         let ride = c.mode == TravelMode::Bike && c.activity.is_traveling();
-        let wheeled = ride && w.wheeling_bike(c);
+        let wheeled = ride && w.wheeling_bike(id);
         let mut pos = pos;
         if pose == Pose::Lying && down.contains(&id) {
             pos += Vec2::new(-c.heading.sin(), c.heading.cos()) * 2.6;

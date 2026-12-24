@@ -43,7 +43,7 @@ const SET_OFF_WITHIN: f32 = 3.0;
 /// someone on it (`World::leg_is_plain`), meters.
 pub(super) const PLAIN_REACH: f32 = 14.0;
 /// [r45-crowd] A place at a curb may be this many ticks' walk away.
-const STEP_TO_PLACE: f32 = 1.4;
+pub(super) const STEP_TO_PLACE: f32 = 1.4;
 
 /// [r18-motion] A rider as it was at the start of the tick (`Feet::bikes`).
 #[derive(Clone, Copy)]
@@ -324,8 +324,11 @@ impl World {
         let mut riders = slotmap::SecondaryMap::with_capacity(self.citizens.capacity());
         for (id, c) in self.citizens.iter() {
             if walking(c) {
-                if c.pos == c.prev_pos {
-                    room.stand(id, c.pos, self.peds.walkers.get(&id).map_or(c.up, |w| w.over));
+                // (Who came to a curb last tick has a place there: the next to
+                // come took it.)
+                let w = self.peds.walkers.get(&id);
+                if c.pos == c.prev_pos || w.is_some_and(|w| w.waiting.is_some()) {
+                    room.stand(id, c.pos, w.map_or(c.up, |w| w.over));
                 }
             } else if c.mode == TravelMode::Bike && matches!(c.activity, Activity::Traveling { .. }) {
                 // A rider waiting at a stop longer than any light keeps
@@ -345,8 +348,8 @@ impl World {
                 let (level, slot) = (self.rider_level(c), self.rider_slot(id));
                 let fwd = Vec2::from_angle(c.heading);
                 let at = c.pos + crate::rider_pose::lane_offset(self, id, c.heading);
-                let (over, on_foot) = self.peds.riders.get(&id).map_or((0.0, false), |r| (r.over, r.on_foot.is_some()));
-                match (c.pos == c.prev_pos, on_foot) {
+                let (over, on_foot, waits) = self.peds.riders.get(&id).map_or((0.0, false, false), |r| (r.over, r.on_foot.is_some(), r.waiting.is_some()));
+                match (c.pos == c.prev_pos || on_foot && waits, on_foot) {
                     (true, true) => room.stand(id, at, over),
                     (true, false) => room.bike(id, at, fwd, at, fwd, over),
                     (false, true) => {}
@@ -1871,6 +1874,37 @@ mod tests {
         // (Six of them had the other light, and went.)
         assert!(most >= 18, "they waited there together: {most}");
         assert!(moved <= 6, "each keeps their place: {moved} changes of place");
+    }
+
+    /// [r45-crowd] Eight people come to a curb one a minute, the last of them
+    /// first in the tick: nobody takes the place of who came before them.
+    #[test]
+    fn the_next_to_come_takes_no_place_that_is_taken() {
+        let mut w = town();
+        quiet(&mut w);
+        run(&mut w, 1);
+        let (_, k, ap, a, b) = crosswalk(&w);
+        until_dont_walk(&mut w, k, ap);
+        let ids: Vec<CitizenId> = w.citizens.keys().take(8).collect();
+        let calm = seeds(|c, _| c > 0.85, 1)[0];
+        let along = (a - b).normalize().perp();
+        let out = if w.roads.on_asphalt(a + along * 30.0) { -along } else { along };
+        let minute = w.config.walk_speed;
+        for (n, &id) in ids.iter().rev().enumerate() {
+            walker(&mut w, id, calm, vec![a + out * (2.0 + minute * n as f32), a, b]);
+        }
+        let mut most = 0;
+        for t in 0..12 {
+            run(&mut w, 1);
+            let stood: Vec<Vec2> = ids.iter().filter(|id| w.peds.walkers.get(id).is_some_and(|x| x.waiting.is_some())).map(|id| w.citizens[*id].pos).collect();
+            most = most.max(stood.len());
+            for (n, p) in stood.iter().enumerate() {
+                for q in &stood[..n] {
+                    assert!(p.distance(*q) >= crate::standing::STAND_SPACE - 0.03, "minute {t}: one at {p} inside one at {q}");
+                }
+            }
+        }
+        assert!(most >= 3, "they waited there together: {most}");
     }
 
     /// [r45-crowd] On a path up on a deck whoever stops stands along its

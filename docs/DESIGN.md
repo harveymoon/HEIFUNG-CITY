@@ -1519,26 +1519,31 @@ Citizens are rendered from their simulated positions every frame.
   on good ground (`Ground::look`: not on the road, in a bike's way, in a wall, on a lot, in a
   doorway, on a stair's foot, in the water) with nobody within `STAND_SPACE` (0.5 m), and keeps it
   until they leave (closing up when room opens well nearer). At a full corner that is further back
-  along the sidewalk. `standing::Room` holds every body's place at the tick's end and half way
-  through it; walkers step aside or fall back for it (`Room::way_past`).
+  along the sidewalk; on a raised path it is along the railings. `standing::Room` holds every body's
+  place at the tick's end and half way through it; walkers step aside or fall back for it
+  (`Room::way_past`).
   *Walkers* keep to their right of the leg's middle within the room beside it (`leg_room`: between
   the lots built on and the lower steps of stairs). Where both sidewalks of a street cost about the
   same (5%, `walk::route::OTHER_SIDE`) half of all households walk on the one and half on the other
   (`walk::Hand`, `World::hand_of`), and those who go together walk side by side where there is room
-  (`Walker::abreast`, `World::place_abreast`).
+  (`Walker::abreast`, `World::place_abreast`). Those who get a lift walk to the car beside the driver
+  or behind the two (`step_passengers`); nobody walks along with a driver who rides a bike to it.
   *Riders* (`World::room_to_ride`) end a tick only where there is 1.8 m of road for the bike, in
-  either place abreast, or else further back along the way they rode. Out of patience they ride on
+  either place abreast, or else further back along the way they rode; with no room at all they keep
+  the place they stood in. Out of patience they ride on
   through those whose way crosses theirs, never onto those ahead of them. A queue at a stop stands
-  `FOLLOW_GAP` (1.8 m) apart, one place abreast each. They pass cars that stand in line only with a meter of
+  `FOLLOW_GAP` (1.8 m) apart, one place abreast each; beside parked cars there is room for one. They pass cars that stand in line only with a meter of
   room beside them (`world/beside_cars.rs`), else they wait behind the last one; drivers on a street
   with parked cars leave them that meter (`room_for_bikes`). Around cars left at the curb of streets
   where nobody may park (whole rows along some avenues) they are only drawn, on the curb's side
   (`rider_pose::clear_of_cars`): a line outside of those cars has half the width, and the riders'
   queues doubled with it. Wheeling the bike over a footbridge or
-  across a junction they are walkers among walkers. A ride past a footbridge's stairs leaves the
+  across a junction they are walkers among walkers, with places at the curb like theirs. A ride past a footbridge's stairs leaves the
   street beside the stairs' foot and joins it again beside the other's. A rider with no room past a
   junction gets off and walks the bike on past the queue there, to the first free place along the
-  sidewalk or to the end of the ride (`walk_past_the_queue`), and around a turn box that is full. A
+  sidewalk or to the end of the ride (`walk_past_the_queue`), and around a turn box that is full. So
+  does who comes down a footbridge's stairs to a full lane, and who comes out of a door to one: they
+  wait beside it first, the bike at their side, each in a place of their own (`wait_at_the_door`). A
   sharp right turn goes around the tip of the block, not over it. A ride keeps
   to its line along the street up to the door (`with_front_streets`).
   *Floors* (`walk/floors.rs`, `walk/decks.rs`, `world/person_level.rs`): how high what is drawn

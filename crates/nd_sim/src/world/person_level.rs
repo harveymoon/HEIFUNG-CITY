@@ -621,9 +621,12 @@ impl World {
     /// bike is wheeled there (`step_rider` slows them to a walk and gives them
     /// a walker's place), so the figure is drawn on foot, not riding up the
     /// steps.
-    pub fn wheeling_bike(&self, c: &Citizen) -> bool {
-        match &c.activity {
-            Activity::Traveling { path, idx, .. } if c.mode == crate::citizens::TravelMode::Bike && *idx > 0 && *idx < path.len() => self.leg_on_walk_graph(path[*idx - 1], path[*idx]),
+    /// And who stands by the bike at a door, with no room in the street yet.
+    pub fn wheeling_bike(&self, id: CitizenId) -> bool {
+        match self.citizens.get(id).map(|c| (c.mode, &c.activity)) {
+            Some((crate::citizens::TravelMode::Bike, Activity::Traveling { path, idx, .. })) => {
+                self.peds.riders.get(&id).is_some_and(|r| r.on_foot.is_some()) || *idx > 0 && *idx < path.len() && self.leg_on_walk_graph(path[*idx - 1], path[*idx])
+            }
             _ => false,
         }
     }

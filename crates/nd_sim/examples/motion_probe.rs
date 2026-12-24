@@ -128,7 +128,7 @@ fn main() {
             };
             let rider = w.peds.riders.get(&id);
             let lvl = w.walker_level(c, c.pos);
-            let wheel = w.wheeling_bike(c);
+            let wheel = w.wheeling_bike(id);
             let (idx, plen) = match &c.activity {
                 Activity::Traveling { path, idx, .. } => (*idx, path.len()),
                 _ => (0, 0),

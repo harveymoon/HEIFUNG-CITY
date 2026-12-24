@@ -415,7 +415,10 @@ pub(super) fn sync_citizens(
     };
     // [r4-crossings] A cyclist on a footbridge's stairs or deck walks the
     // bike over: drawn on foot there, not riding up the steps into the air.
-    let wheeled = |c: &nd_sim::Citizen, (k, s): (nd_procgen::people::PersonKey, f32)| (nd_procgen::people::PersonKey { ride: k.ride && !w.wheeling_bike(c), bike: if k.ride && !w.wheeling_bike(c) { k.bike } else { 0 }, ..k }, s);
+    let wheeled = |id: CitizenId, (k, s): (nd_procgen::people::PersonKey, f32)| match k.ride && w.wheeling_bike(id) {
+        true => (nd_procgen::people::PersonKey { ride: false, bike: 0, ..k }, s),
+        false => (k, s),
+    };
     // [r19-flagsR] (Harvey's flag FL11: "most people are fully dressed" on
     // the beach) Someone sitting out on a beach is in swimwear.
     let swim_outfit = |c: &nd_sim::Citizen, k: &nd_procgen::people::PersonKey| match c.activity {
@@ -438,7 +441,7 @@ pub(super) fn sync_citizens(
             let out = shown(id, c).then(|| {
                 let (look, new) = people::kept_look(c, kept.get(&id));
                 fresh = new;
-                let (k, s) = wheeled(c, people::figure_with(c, look));
+                let (k, s) = wheeled(id, people::figure_with(c, look));
                 // On the sand they sit on their towels, not on a bench seat
                 // in the air.
                 let outfit = swim_outfit(c, &k);

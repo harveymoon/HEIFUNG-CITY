@@ -271,9 +271,10 @@ const DISMOUNT_MIN_TICKS: u64 = 12;
 /// At a junction crosswalk with no lights (a wait for room past the
 /// junction, or for walkers): two cycles of a plain two-phase light.
 const DISMOUNT_UNLIT_TICKS: u64 = 17;
-/// [r45-crowd] Held for room past a junction (lights or not) a rider looks for
-/// a way to walk the bike on past the queue there after this many ticks, as far
-/// as this many meters along the ride.
+/// [r45-crowd] Held for room past a junction (lights or not), or in front of
+/// the door they came out of, a rider looks for a way to walk the bike on past
+/// the queue there after this many ticks, as far as this many meters along the
+/// ride.
 const ROOM_PATIENCE_TICKS: u64 = 6;
 const WALK_PAST_M: f32 = 150.0;
 /// Metres past a junction's box the walk across ends at the most (the ride's
@@ -2486,7 +2487,9 @@ impl World {
     /// (`trail`, its points with the path's place at each) with room for the
     /// bike: at its end, or else back along it, in the rider's place abreast
     /// or the other one where that is further on; with no room anywhere, at
-    /// its start when that is where they `stood`. On a ramp each place is at a
+    /// its start when they `stood` there, in that place abreast (gone over to
+    /// the other one, they stood in whoever was there, and the next rider took
+    /// the place they had left). On a ramp each place is at a
     /// level of its own: at the end's, whoever stood further up was not there.
     ///
     /// `through`: with no room further on, on among those others, to where
@@ -2494,7 +2497,7 @@ impl World {
     /// next, none of a thousand ever got away). At a stop nobody does that:
     /// whoever is crowded in there backs off to the first free place.
     #[allow(clippy::too_many_arguments)]
-    fn room_to_ride(&self, id: CitizenId, r: &Rider, path: &[Vec2], trail: &[(Vec2, usize)], legs: &[super::standing::RideLeg], heading: f32, cars: &super::beside_cars::CarBodies, stood: bool, through: Through) -> Option<Berth> {
+    fn room_to_ride(&self, id: CitizenId, r: &Rider, path: &[Vec2], trail: &[(Vec2, usize)], legs: &[super::standing::RideLeg], heading: f32, cars: &super::beside_cars::CarBodies, stood: Option<u8>, through: Through) -> Option<Berth> {
         let me = crate::standing::who(id);
         let room = &self.peds.room;
         let (&(end, idx), &(start, idx0)) = (trail.last()?, trail.first()?);
@@ -2575,16 +2578,36 @@ impl World {
             }
         }
         found.or_else(|| {
-            if !stood {
-                return None;
-            }
+            let stood = stood?;
             let ahead = trail.windows(2).map(|z| z[1].0 - z[0].0).find(|d| d.length() > 1e-3).map_or(Vec2::from_angle(heading), |d| d.normalize());
             let before = idx0.checked_sub(1).map_or(0.0, |k| path[k].distance(start)).min(BACK_OFF);
             let steps = if through != Through::Nobody { 0 } else { (before / BACK_STEP) as usize };
-            let mine = mine(idx0);
+            let mine = if single(idx0) { 1 } else { stood };
             let off = (0..=steps).map(|k| k as f32 * BACK_STEP).find(|&b| free(start - ahead * b, ahead, mine, level(start, idx0))).unwrap_or(0.0);
             Some(Berth { back: length + off, pos: start - ahead * off, idx: idx0, heading: ahead.to_angle(), slot: mine, among: false })
         })
+    }
+
+    /// [r45-crowd] Where a rider stands who has just set off, from `pos` on, and
+    /// finds no room in the street in front of the door: there, or with someone
+    /// there in a free place by it, the bike at their side (`by_the_bike`: they
+    /// stood so already). After a while of that they walk it on along the
+    /// sidewalk, past those in line. (They all stood on the one point they had
+    /// come out at: a hundred at DC2's camp (771,159), a station's exit beside
+    /// a long queue.)
+    fn wait_at_the_door(&mut self, id: CitizenId, r: &mut Rider, pos: Vec2, path: &mut Vec<Vec2>, by_the_bike: bool, feet: &Feet) -> Vec2 {
+        let me = crate::standing::who(id);
+        let alone = if by_the_bike { self.peds.room.nobody_stands(pos, r.over, me) } else { self.peds.room.free(pos, r.over, me) };
+        let place = if alone { None } else { self.free_place(super::standing::Spot::around(pos, r.over), me, pos, f32::INFINITY) };
+        let stood = if r.stood_since > 0 { self.clock.tick.saturating_sub(r.stood_since) } else { 0 };
+        let walks = stood > 0 && stood % ROOM_PATIENCE_TICKS == 0 && path.len() > 1 && {
+            let on = path[0];
+            self.walk_past_the_queue(id, r, pos, path, 0, 1, on, feet)
+        };
+        if by_the_bike || walks || place.is_some() {
+            r.on_foot = Some(0.0);
+        }
+        place.unwrap_or(pos)
     }
 
     /// [r45-crowd] The place in a queue at a stop of whoever stands right ahead
@@ -2661,7 +2684,8 @@ impl World {
         // Standing since (in a queue, before its stop came in reach), for
         // the junction's wait when the rider rides on (`note_junction_wait`).
         let stood0 = r.stood_since;
-        let side_before = self.rider_side(id);
+        let (side_before, slot_before) = (self.rider_side(id), slot_of(id, &r));
+        let waited_at = r.waiting.filter(|_| r.on_foot.is_some()).map(|w| w.0);
         let mut pos = self.citizens[id].pos;
         let mut heading = self.citizens[id].heading;
         let mut budget = speed;
@@ -2884,15 +2908,17 @@ impl World {
             r.on_leg(self, legs[legs.len() - 1], path, *idx, pos);
         }
         if *idx < path.len() {
-            let on_foot = |k: usize| k > 0 && self.leg_on_walk_graph(path[k - 1], path[k]);
+            // (Off the bike to walk it somewhere: from where they stand, too.)
+            let to_the_walk = r.afoot.is_some() && *idx + 1 < path.len() && self.leg_on_walk_graph(path[*idx], path[*idx + 1]);
+            let on_foot = |k: usize| k > 0 && self.leg_on_walk_graph(path[k - 1], path[k]) || to_the_walk && k == *idx;
             // The part of the way they rode: from where they got on the bike.
             let rides = !on_foot(*idx);
             let got_on = trail.iter().rposition(|&(p, k)| rides && k > 1 && p == path[k - 1] && on_foot(k - 1));
             let at_stop = stopped.is_some() || behind_car || rail_wait.is_some();
             let ridden = &trail[got_on.unwrap_or(0)..];
-            let berth = if rides { self.room_to_ride(id, &r, path, ridden, &legs, heading, &feet.cars, got_on.is_none(), if at_stop { Through::Nobody } else { passing }) } else { None };
+            let berth = if rides { self.room_to_ride(id, &r, path, ridden, &legs, heading, &feet.cars, got_on.is_none().then_some(slot_before), if at_stop { Through::Nobody } else { passing }) } else { None };
             if let Some(b) = berth {
-                r.on_foot = None;
+                let by_the_bike = r.on_foot.take().is_some();
                 // (With nowhere to go for as long as their patience lasts, on
                 // through the others, until there is room again.)
                 let length: f32 = ridden.windows(2).map(|z| z[0].0.distance(z[1].0)).sum();
@@ -2910,6 +2936,9 @@ impl World {
                 if b.slot != slot_of(id, &r) {
                     r.lane ^= 1;
                 }
+                if *idx == 0 && !b.among && length > ON && b.back >= length {
+                    pos = self.wait_at_the_door(id, &mut r, pos, path, by_the_bike, feet);
+                }
             } else {
                 // Wheeling the bike: one of the walkers, on the right-hand
                 // side, past the others where there is room. (Still, when there
@@ -2920,16 +2949,17 @@ impl World {
                     let leg = self.ride_leg(idx.checked_sub(1).map_or(pos, |k| path[k]), path[*idx]);
                     r.on_leg(self, leg, path, *idx, pos);
                 }
-                let (a, b) = (idx.checked_sub(1).map_or(pos, |k| path[k]), path[*idx]);
+                let (a, b) = (idx.checked_sub(1).filter(|_| !to_the_walk).map_or(trail[0].0, |k| path[k]), path[*idx]);
                 let dir = (b - a).normalize_or(Vec2::from_angle(heading));
                 heading = dir.to_angle();
                 let room = self.leg_room(a, b);
                 let keep = super::pedestrians::keep_right(super::pedestrians::keep_of(seed), (0.0, 0.0), room);
                 let c = &self.citizens[id];
+                let start = c.pos + Vec2::from_angle(c.heading).perp() * side_before;
                 let stride = crate::standing::Stride {
                     me: crate::standing::who(id),
                     level: r.over,
-                    start: c.pos + Vec2::from_angle(c.heading).perp() * side_before,
+                    start,
                     base: pos,
                     dir,
                     side: r.on_foot.map_or(keep, |s| s + (keep - s) * 0.25).clamp(room.0, room.1.max(room.0)),
@@ -2937,10 +2967,18 @@ impl World {
                     back: trail.windows(2).map(|z| z[0].0.distance(z[1].0)).sum::<f32>().min(pos.distance(a)),
                     space: crate::pedestrians::PERSONAL_SPACE,
                 };
-                let (side, back, inside) = self.peds.room.way_past(&stride, &mut feet.beside);
-                self.peds.squeezed_total += inside as u64;
-                pos -= dir * back;
-                r.on_foot = Some(side);
+                if let Some(cr) = stopped.filter(|&cr| *idx > 0 && self.walk.crossing_between(a, b) == Some(cr)) {
+                    // Not over the crossing yet: a place at the curb like
+                    // everybody's, and from there by way of its end.
+                    pos = self.curb_place(id, cr, a, start, waited_at == Some(cr), self.config.walk_speed * super::pedestrians::STEP_TO_PLACE);
+                    r.on_foot = Some(0.0);
+                    *idx -= 1;
+                } else {
+                    let (side, back, inside) = self.peds.room.way_past(&stride, &mut feet.beside);
+                    self.peds.squeezed_total += inside as u64;
+                    pos -= dir * back;
+                    r.on_foot = Some(side);
+                }
                 // Still no room to get on, a tick later: on along the sidewalk,
                 // past those in line on the road there. (Riders came down from
                 // DC2's bridge at (-179,-488) onto a full bike lane and stood

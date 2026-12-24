@@ -473,7 +473,7 @@ impl World {
     }
 
     /// The first free place of `spot` within `reach` of `from`, for `me`.
-    fn free_place(&mut self, spot: Spot, me: u64, from: Vec2, reach: f32) -> Option<Vec2> {
+    pub(super) fn free_place(&mut self, spot: Spot, me: u64, from: Vec2, reach: f32) -> Option<Vec2> {
         self.with_table(spot, |w, t| {
             let level = t.level;
             t.first(w, |p| from.distance_squared(p) <= reach * reach && w.peds.room.free(p, level, me))
