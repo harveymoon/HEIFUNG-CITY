@@ -110,7 +110,8 @@ fn lot_for(style: Style, lu: LandUse) -> Lot {
 /// [r45-people] A stadium's crowd are people, each on a seat of their own up
 /// the rows and facing the pitch, about half in the home side's shirt and
 /// some in the visitors', most of them seated; the two teams are on the grass
-/// in their kits.
+/// in their kits, and the grass takes the light: only the lamps glow (a green
+/// sheet that glowed lay over it, and nobody had a shadow on it).
 #[test]
 fn a_stadiums_crowd_sits_on_its_rows() {
     use crate::people::{Duty, Stance};
@@ -135,6 +136,9 @@ fn a_stadiums_crowd_sits_on_its_rows() {
         assert!(to.normalize().dot(Vec3::new(a.yaw.cos(), 0.0, a.yaw.sin())) > 0.8, "someone at {} looks away from the pitch", a.at);
     }
     assert_eq!((count(&rig.players, &|s| s.key.duty == Duty::Home), count(&rig.players, &|s| s.key.duty == Duty::Away)), (11, 11));
+    let top = rig.stands.iter().map(|s| s.at.y).fold(0.0, f32::max);
+    let lit: Vec<f32> = rig.pitch.iter().filter(|(s, _)| s.is_glow()).flat_map(|(_, m)| m.positions.iter().map(|p| p[1])).collect();
+    assert!(!lit.is_empty() && lit.iter().all(|y| *y > top), "something other than the lamps glows");
 }
 
 /// Not a check: the triangles of each dressed kind per band (base, mid,

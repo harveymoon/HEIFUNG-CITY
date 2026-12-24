@@ -253,7 +253,8 @@ figures and puts them among the near figures' candidates. They are:
 
 They have 512 looks to themselves (`StandIns`), so a rush hour cannot leave a
 fire without its crew. A stadium's crowd is lit at night by its floodlights
-(one spot light over the pitch while a game is on, `GameRig::light`).
+(one spot light over the pitch while a game is on, `GameRig::light`); the grass
+is the stadium's own and takes that light, and by day the players' shadows.
 
 - The pipelines for people are made with the city's, behind the load card: one
   figure of each level with no size is always at the eye (`near_people::warm_up`).
