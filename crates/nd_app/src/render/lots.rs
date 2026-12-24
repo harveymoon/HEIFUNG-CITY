@@ -209,7 +209,7 @@ pub(super) fn sync_lots(
         }
         let fill = fill_mesh_in(w, &fills, *k, pal);
         let e = (!fill.is_empty()).then(|| {
-            let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(&fill, true))), MeshMaterial3d(mats.surface(Surface::Dirt)), Transform::IDENTITY, LotsTag));
+            let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(&fill, true))), MeshMaterial3d(mats.surface(Surface::Dirt)), Transform::IDENTITY));
             // [r12-grime] Weeds and soil in from the lots' edges; [r36-tex]
             // and the ground's blend of texture sets.
             if weathering::wants_twin(Surface::Dirt, weathering::has_channel(&fill)) {
@@ -252,7 +252,8 @@ pub(super) fn fill_of(w: &World, dense: &nd_sim::world::DenseGround, id: LotId, 
     if is_backland_meadow(lot) {
         return LotFill::None;
     }
-    let own_floor = lot.land_use == nd_sim::LandUse::Park || lot.building.and_then(|b| w.buildings.get(b)).is_some_and(|b| b.service.is_some_and(|s| s.kind.is_landmark()) || b.airport.is_some() || b.military);
+    // [r46-estates] A block of an estate lies in the garden of all of them.
+    let own_floor = lot.land_use == nd_sim::LandUse::Park || lot.building.and_then(|b| w.buildings.get(b)).is_some_and(|b| b.service.is_some_and(|s| s.kind.is_landmark()) || b.airport.is_some() || b.military || b.plot.housing.is_some());
     let fill = lot_fill(lot.landlocked, lot.building.is_some(), holed.contains(&id), own_floor);
     // [r15-lots] (F8) A building alone on its own street lot has its
     // apron; a site over joined plots (a yard, a pit, a tower's podium)
@@ -269,9 +270,8 @@ pub(super) fn fill_of(w: &World, dense: &nd_sim::world::DenseGround, id: LotId, 
 }
 
 /// [r11-adopt-frames] Each chunk's fills hashed: the lots, their fill and
-/// their outlines, and the ground they are set on (`lift_spawned` lifts a
-/// fill onto the ground only when it is spawned: a regraded ground draws
-/// every chunk again, as the one mesh was).
+/// their outlines, and the ground they are set on (a regraded ground draws
+/// every chunk again).
 pub(super) fn fill_hashes(w: &World, fills: &[(ChunkKey, LotId, LotFill)]) -> HashMap<ChunkKey, u64> {
     let mut hs: HashMap<ChunkKey, DefaultHasher> = HashMap::new();
     let ground = (w.ground.version(), w.landscape.version(), w.relief);
@@ -345,11 +345,10 @@ pub(super) fn apron(lot: &nd_sim::Lot) -> Vec<SVec2> {
 
 /// [r12-odd-lots] A built lot's gravel lies under its building's yard, on
 /// the pad the building stands on (its primary lot's, for every plot of a
-/// merged one), not on the ground vertex by vertex: `lift_spawned` adds
-/// the ground under each vertex, so each is lowered by that first. Lifted
-/// as it was, a vertex on the street edge took the pavement's height and
-/// tilted a whole triangle of the fill up through the yard: a pale wedge
-/// of gravel cutting across the plot from its far corner to the street
+/// merged one), not on the ground vertex by vertex. Lifted that way, a
+/// vertex on the street edge took the sidewalk's height and tilted a whole
+/// triangle of the fill up through the yard: a pale wedge of gravel cutting
+/// across the plot from its far corner to the street
 /// (Harvey's "large triangular cut through it in a diagonal" on Null
 /// Pointer Karaoke; 1,092 lots of his day-81 city rose over their yard,
 /// 407 by over half a metre, up the hill tens of metres).
@@ -357,7 +356,12 @@ fn fill_pad(w: &World, lot: LotId) -> f32 {
     w.lots.get(lot).and_then(|l| l.building).and_then(|b| w.buildings.get(b)).map_or_else(|| w.lot_pad(lot), |b| w.lot_pad(b.lot))
 }
 
-/// What `m` holds since `from` (vertices, indices) set on lot `lot`'s floor.
+/// What `m` holds since `from` (vertices, indices) set on lot `lot`'s floor,
+/// at its height in the world. ([r46-estates] It used to be lowered here by
+/// the drawn ground under it and lifted again by `lift_spawned`. When a
+/// ground was graded anew the new one was put on screen in between, and the
+/// gravel of every plot drawn in that frame lay off its floor by what the
+/// ground had moved: over an estate's lawns and paths.)
 pub(super) fn set_on_pad(w: &World, lot: LotId, m: &mut MeshData, from: (usize, usize)) {
     use nd_procgen::lot_ground::{lot_floor, set_on_floor};
     if !w.relief {
@@ -368,9 +372,6 @@ pub(super) fn set_on_pad(w: &World, lot: LotId, m: &mut MeshData, from: (usize, 
     let pad = fill_pad(w, lot);
     let floor = lot_floor(w, lot).filter(|f| f.pad == pad).unwrap_or(nd_sim::landscape::LotFloor::level(pad));
     set_on_floor(m, from, &floor, 0.0);
-    for p in &mut m.positions[from.0..] {
-        p[1] -= super::lift::lie_height(w, SVec2::new(p[0], p[2]));
-    }
 }
 
 /// [r12-grime] How worn a lot's floor looks: its building's grime (by
@@ -782,11 +783,11 @@ mod lot_fill_tests {
     }
 
     /// [r12-odd-lots] A built lot's gravel lies on its building's pad at
-    /// every vertex once `lift_spawned` has set it on the ground (Harvey's
-    /// "large triangular cut through it in a diagonal": lifted vertex by
-    /// vertex, a street-side vertex took the pavement's height and tilted a
-    /// triangle of gravel up through the yard). On hilly ground, so some
-    /// vertices really do sit off the pad.
+    /// every vertex (Harvey's "large triangular cut through it in a
+    /// diagonal": lifted vertex by vertex, a street-side vertex took the
+    /// sidewalk's height and tilted a triangle of gravel up through the
+    /// yard), whatever ground was on screen when it was drawn. On hilly
+    /// ground, so some vertices really do sit off the pad.
     #[test]
     fn a_built_lots_floor_lies_on_its_pad_not_up_the_kerb() {
         let mut w = World::new(nd_sim::WorldConfig::default());
@@ -809,8 +810,7 @@ mod lot_fill_tests {
             off_pad += lot.polygon.iter().filter(|v| (super::super::lift::lie_height(&w, **v) - pad).abs() > 0.05).count();
             let mesh = fill_mesh_in(&w, &[(*k, *id, *f)], *k, &pal);
             for p in &mesh.positions {
-                let laid = p[1] + super::super::lift::lie_height(&w, SVec2::new(p[0], p[2]));
-                assert!((laid - (pad + 0.02)).abs() < 0.01, "lot {id:?}: floor at {laid:.2} m, pad {pad:.2} m");
+                assert!((p[1] - (pad + 0.02)).abs() < 0.01, "lot {id:?}: floor at {:.2} m, pad {pad:.2} m", p[1]);
             }
             checked += 1;
         }

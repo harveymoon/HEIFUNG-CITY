@@ -5,7 +5,7 @@ use crate::districts::{Look, ResidentialSpec};
 use crate::estate::{Pressure, PRESSURE_CELL};
 use crate::geom::{poly_inside, polygon_area};
 use crate::housing::layout::corners;
-use crate::world::test_util::rect;
+use crate::world::test_util::{move_in, rect};
 
 /// Flat ground cut into blocks of 120 by 80 m by streets, all of it zoned
 /// for homes, one district of `spec` over the blocks `cols` (by column).
@@ -512,10 +512,10 @@ fn when_sales_dry_up_the_site_stops_and_goes_on_when_the_town_grows() {
     // A few families of the town with money in the purse.
     let homes: Vec<BuildingId> = w.lots.iter().filter(|(_, l)| l.building.is_none() && l.usable()).map(|(l, _)| l).take(3).collect::<Vec<_>>().into_iter().filter_map(|l| crate::world::test_util::built(&mut w, l)).collect();
     for b in &homes {
-        super::super::density_tests::fill(&mut w, *b, 1.0, 2);
-    }
-    for h in w.households.values_mut() {
-        h.money = 50_000.0;
+        for _ in 0..4 {
+            let h = move_in(&mut w, *b);
+            w.households[h].money = 50_000.0;
+        }
     }
     // (A home a day, three in ten of them to somebody from here.)
     for _ in 0..12 {
@@ -564,6 +564,37 @@ fn stopped(seed: u64) -> (World, HousingId) {
         day(&mut w, 0);
     }
     (w, id)
+}
+
+/// People with nowhere to go pitch their tents behind the fence of a site
+/// that stands still, clear of the walls, and move on when the cranes turn.
+#[test]
+fn a_ruin_shelters_people_without_a_home() {
+    let (mut w, id) = stopped(5);
+    let lot = w.lots.iter().find(|(_, l)| l.building.is_none() && l.usable()).map(|(l, _)| l).unwrap();
+    let home = crate::world::test_util::built(&mut w, lot).unwrap();
+    let h = move_in(&mut w, home);
+    for m in w.households[h].members.clone() {
+        w.citizens[m].owns_car = false;
+    }
+    // Only the ruin lies on ground cheap enough to camp on.
+    let n = w.land_value.n;
+    for k in 0..n * n {
+        let near = w.housing_at(w.land_value.cell_center(k % n, k / n)) == Some(id);
+        w.land_value.values[k] = if near { 0.1 } else { 0.9 };
+    }
+    w.land_value.version += 1;
+    assert!(w.force_homeless(h));
+    let inside = |w: &World| w.society.homeless.camps.iter().any(|c| c.households.contains(&h) && !c.sidewalk && c.lot.and_then(|l| w.lots[l].building).is_some_and(|b| w.housing_of(b).is_some_and(|x| x.0 == id)));
+    assert!(inside(&w), "{:?}", w.society.homeless.camps);
+    for (c, walls) in w.society.homeless.camps.iter().filter_map(|c| Some((c, *w.deserted_sites().get(&w.lots[c.lot?].building?)?))) {
+        assert!(!crate::geom::point_in_polygon(c.pos, &walls) && crate::geom::distance_to_outline(c.pos, &walls) > 2.0, "{} in the walls", c.pos);
+    }
+    w.move_camps_on(false);
+    assert!(inside(&w), "nobody works there");
+    w.resume_housing(id, "the cranes turn".into());
+    w.move_camps_on(false);
+    assert!(!inside(&w), "not between the builders");
 }
 
 /// Another developer takes it over for a part of what was sunk into it, once
@@ -618,6 +649,7 @@ fn the_city_finishes_a_ruin_or_pulls_it_down() {
         day(&mut w, 0);
     }
     assert!(w.housing_stands_empty(&w.estate.housing[id]));
+    assert!(w.estate.housing_log.empty == 1 && w.skyline.news.iter().any(|n| n.headline.contains("stands empty")), "the town talks about it, once");
     // Homes sell at last: the city gets its money back first.
     let has = w.economy.treasury;
     for _ in 0..90 {

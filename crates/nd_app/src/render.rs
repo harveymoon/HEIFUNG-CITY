@@ -270,7 +270,8 @@ struct TerrainTag;
 struct ScatterTag;
 #[derive(Component, Clone)]
 struct RoadsTag;
-/// Lot ground fills and outline glows: one mesh per surface for the whole city.
+/// The zoning layer over the lots (outlines and washes): laid on the ground
+/// by `lift_spawned`.
 #[derive(Component, Clone)]
 struct LotsTag;
 /// Park layouts, one set of entities per park lot.

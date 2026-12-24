@@ -213,6 +213,20 @@ impl World {
         (why, self.housing_quarters(bar, order.near).iter().map(of).collect())
     }
 
+    /// Why `order` finds no place, for the developer tools.
+    pub(super) fn why_no_housing(&self, order: &HousingOrder) -> String {
+        let mut why: BTreeMap<&str, usize> = BTreeMap::new();
+        for q in self.housing_quarters(order.bar, order.near) {
+            for plan in order.plan.map_or_else(|| q.custom.plans.to_vec(), |p| vec![p]) {
+                for no in self.housing_sites(&q, plan, order, None).into_iter().filter_map(|s| s.err()) {
+                    *why.entry(no).or_default() += 1;
+                }
+            }
+        }
+        let why: Vec<String> = why.into_iter().map(|(no, n)| format!("; {n} times {no}")).collect();
+        format!("no plots side by side there that hold four of one building{}", why.concat())
+    }
+
     /// The groups of plots a developer could take, each of one architecture.
     fn housing_quarters(&self, bar: HousingBar, near: Option<(Vec2, f32)>) -> Vec<Quarter> {
         let close = |p: Vec2| near.is_none_or(|(at, r)| p.distance(at) <= r + 200.0);

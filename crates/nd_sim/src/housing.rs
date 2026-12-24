@@ -368,6 +368,8 @@ pub struct HousingLog {
     pub taken_over: u32,
     pub city_finished: u32,
     pub pulled_down: u32,
+    /// Finished, and still dark ten days later.
+    pub empty: u32,
 }
 
 impl HousingLog {

@@ -139,6 +139,24 @@ pub(super) fn built(w: &mut World, lot: LotId) -> Option<BuildingId> {
     Some(b)
 }
 
+/// A household of two with work-sized incomes in `home`.
+pub(super) fn move_in(w: &mut World, home: BuildingId) -> HouseholdId {
+    let at = w.building_entrance(home).unwrap();
+    let hid = w.households.insert(Household { members: Vec::new(), home: Some(home), money: 500.0, groceries: 10.0, rent_stress_days: 0, moved_day: 0, notice: None });
+    for k in 0..2 {
+        let mut c = Citizen::newcomer(format!("Reyes {k}"), 40 + k, 40, Some(home), Some(hid), at, 0);
+        c.income = 150.0;
+        c.inside = Some(home);
+        c.activity = Activity::AtHome;
+        c.next_decision_tick = u64::MAX;
+        let id = w.citizens.insert(c);
+        w.households[hid].members.push(id);
+        w.buildings[home].residents.push(id);
+    }
+    w.buildings[home].households.push(hid);
+    hid
+}
+
 /// The first river's point nearest y = 0: where, its flow, the normal
 /// towards the map's middle, and its width.
 pub(super) fn river_spot(w: &World) -> (Vec2, Vec2, Vec2, f32) {

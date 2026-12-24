@@ -43,6 +43,14 @@ impl World {
         self.estate.housing.iter().find(|(_, e)| point_in_polygon(p, &e.site)).map(|(id, _)| id)
     }
 
+    /// The building sites of estates whose money ran out, each with its walls:
+    /// nobody works there, and whoever has nowhere to sleep finds a corner.
+    pub(crate) fn deserted_sites(&self) -> BTreeMap<BuildingId, [Vec2; 4]> {
+        let site = |b: &BuildingId| self.buildings.get(*b).is_some_and(|b| b.construction.is_some());
+        let still = self.estate.housing.values().filter(|e| e.state == HousingState::Stopped);
+        still.flat_map(|e| e.blocks.iter().filter_map(move |b| Some((b.building.filter(site)?, layout::corners(b.at, b.facing, e.design.half))))).collect()
+    }
+
     /// Is the ground at `p` being bought for an estate? Nobody else builds
     /// on it meanwhile ([`World::site_clear`]).
     pub(in crate::world) fn sold_for_housing(&self, p: Vec2) -> bool {

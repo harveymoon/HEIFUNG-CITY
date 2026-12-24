@@ -170,7 +170,7 @@ impl World {
                     self.sell_stopped_housing(id);
                 }
             }
-            HousingState::Finished => {}
+            HousingState::Finished => self.look_for_lit_windows(id),
         }
         self.settle_housing_books(id);
     }
@@ -344,7 +344,7 @@ impl World {
     /// the town needs, the limits say or stands there, cleared and laid out
     /// at once.
     pub fn force_housing(&mut self, order: &HousingOrder) -> Result<HousingId, String> {
-        let site = self.housing_site(order, None).ok_or("no plots side by side there that hold four of one building")?;
+        let site = self.housing_site(order, None).ok_or_else(|| self.why_no_housing(order))?;
         let id = self.start_housing(site, order.seed);
         for _ in 0..3 {
             let Some(e) = self.estate.housing.get(id).filter(|e| e.state == HousingState::Clearing) else { break };
@@ -379,6 +379,25 @@ impl World {
             }
         }
         moved
+    }
+
+    /// The developer tools: the builders are at the estate's phase, whatever
+    /// its books say, and its blocks have come so far (0 to 1, short of
+    /// finished).
+    pub fn raise_housing(&mut self, id: HousingId, progress: f32) {
+        let progress = progress.clamp(0.0, 0.99);
+        let Some(e) = self.estate.housing.get_mut(id).filter(|e| matches!(e.state, HousingState::Selling | HousingState::Building | HousingState::Stopped)) else { return };
+        e.state = HousingState::Building;
+        self.release_phase(id);
+        let e = &mut self.estate.housing[id];
+        for block in &mut e.blocks {
+            let Some(bid) = block.building else { continue };
+            let Some(c) = self.buildings.get_mut(bid).and_then(|b| b.construction.as_mut()).filter(|c| !c.held) else { continue };
+            c.progress = progress;
+            c.deliveries = c.stage() + 1;
+            block.paid = block.paid.max(c.deliveries);
+            self.events.push(SimEvent::BuildingChanged(bid));
+        }
     }
 
     /// The developer tools: the money of estate `id` is gone, and work stops.

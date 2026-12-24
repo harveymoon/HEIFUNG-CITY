@@ -1675,6 +1675,7 @@ shared garden, a gate with its name and shops along the street (`docs/housing_es
 | `pull_down` | `id` | the city pulls down what stands unfinished or empty of it; `done`, `estate` |
 | `start` | `near`? [x,y], `radius`? (300), `plan`? (`tower`, `slab`, `walkup`, `luxe`, `house`), `bar`? what may stand on the ground (`empty`, `old` low houses, `any`), `most`? blocks, `seed`? | dev: an estate here now, its ground cleared at once; `started` |
 | `finish` | `id`, `phase`? | dev: its blocks (up to the end of that phase) stand finished; `estate` |
+| `raise` | `id`, `progress`? 0..1 (0.5) | dev: the builders are at its phase and its blocks have come so far (then `break` it to see a ruin); `estate` |
 | `people` | `id`, `share`? (0.9) | dev: families of the town move into its finished blocks; `families`, `estate` |
 | `break` | `id` | dev: its money is gone, work stops now; `estate` |
 | `ground` | `near`, `radius`?, `plan`?, `bar`? | dev: why there is no room for one here: `plots` (how many, and what keeps the others), `groups` side by side [{at, plots, m2, ways, wrong}] |

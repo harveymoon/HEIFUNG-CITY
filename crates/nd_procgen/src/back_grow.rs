@@ -220,7 +220,7 @@ const ADU_MAX_TOP_M: f32 = 11.0;
 /// on its own site): the league towers, arcologies, landmarks, the blocks
 /// of a housing estate.
 fn copyable(s: Style) -> bool {
-    !(s.is_attraction() || matches!(s, Style::Supertall | Style::MegaBlock | Style::EstateTower | Style::EstateSlab | Style::EstateWalkup | Style::EstateLuxe | Style::EstateHouse))
+    !(s.is_attraction() || matches!(s, Style::Supertall | Style::MegaBlock) || Style::ESTATES.contains(&s))
 }
 
 /// [r26-backlots] A granny flat (`adu`) or a second block on the back

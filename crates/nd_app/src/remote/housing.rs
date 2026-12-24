@@ -1,7 +1,8 @@
 //! [r46-estates] Housing estates over the remote API: `housing` (every
 //! estate with its blocks and its books, the shares of the plots they hold,
 //! the city's two ways out of one that stands still, dev actions to start
-//! one here, to finish its phases, and to ask why there is no room for one)
+//! one here, to raise and finish its phases, and to ask why there is no room
+//! for one)
 //! and the `housing` block of `inspect` on one of their buildings.
 
 use super::view::{field, key_from, key_str, points, round, v2};
@@ -111,6 +112,12 @@ pub fn command(cmd: &Value, w: &mut World) -> Result<Value, String> {
             w.finish_housing(id, phase);
             Ok(json!({ "estate": estate_json(w, id) }))
         }
+        // Dev: what goes up now has come so far.
+        "raise" => {
+            let id: HousingId = key_from(field(cmd, "id").ok_or("missing id")?)?;
+            w.raise_housing(id, field(cmd, "progress").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32);
+            Ok(json!({ "estate": estate_json(w, id) }))
+        }
         // Dev: families of the town move in.
         "people" => {
             let id: HousingId = key_from(field(cmd, "id").ok_or("missing id")?)?;
@@ -123,7 +130,7 @@ pub fn command(cmd: &Value, w: &mut World) -> Result<Value, String> {
             w.break_housing(id);
             Ok(json!({ "estate": estate_json(w, id) }))
         }
-        a => Err(format!("unknown action {a:?}: list, pay_to_finish, pull_down, start, finish, people, break, ground")),
+        a => Err(format!("unknown action {a:?}: list, pay_to_finish, pull_down, start, finish, raise, people, break, ground")),
     }
 }
 

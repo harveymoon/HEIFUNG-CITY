@@ -727,6 +727,9 @@ impl Style {
     /// [lantern] Lantern Alley's styles.
     pub const LANTERN: [Style; 9] = [Style::LanternShophouse, Style::AlleyWalkups, Style::StallRows, Style::FoodCourt, Style::TeaHouse, Style::LanternMarket, Style::AlleyWorkshops, Style::BackKitchens, Style::LanternCompound];
 
+    /// [r46-estates] The designs of the housing estates (`housing`).
+    pub const ESTATES: [Style; 5] = [Style::EstateTower, Style::EstateSlab, Style::EstateWalkup, Style::EstateLuxe, Style::EstateHouse];
+
     /// [garden] The Garden Suburb's styles.
     pub const GARDEN: [Style; 7] = [Style::GardenHouse, Style::Bungalow, Style::CulDeSac, Style::ShoppingParade, Style::GardenCentre, Style::CornerCafe, Style::GardenManor];
 

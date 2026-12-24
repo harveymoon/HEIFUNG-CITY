@@ -110,6 +110,19 @@ impl World {
         e.state == HousingState::Finished && self.clock.day() as u32 >= e.finished_day + EMPTY_DAYS && (lived as f32) < homes as f32 * EMPTY_SHARE
     }
 
+    /// Ten days after the last block was finished the town talks about an
+    /// estate whose windows are still dark.
+    pub(super) fn look_for_lit_windows(&mut self, id: HousingId) {
+        let e = &self.estate.housing[id];
+        if self.clock.day() as u32 != e.finished_day + EMPTY_DAYS || !self.housing_stands_empty(e) {
+            return;
+        }
+        let (homes, lived) = self.housing_lived_in(e);
+        let (text, pos) = (format!("{} is finished and stands empty: people in {lived} of its {homes} homes", e.name), e.center());
+        self.estate.housing_log.empty += 1;
+        self.skyline.push_news(self.clock.tick, text, pos, None);
+    }
+
     /// Households that look for a home on a day like this one: the
     /// newcomers, those who move anyway, and some of those the town is short
     /// of homes for (`counted` homes on offer here count as the town's

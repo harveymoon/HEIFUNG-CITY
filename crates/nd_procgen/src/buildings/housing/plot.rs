@@ -710,7 +710,8 @@ pub(super) fn going_up(g: &mut Geometry, p: &Plot, site: &Ctx, rng: &mut nd_sim:
     let c = Ctx { poly, animated_cranes: site.animated_cranes && !b.held, ..site.clone() };
     construction::construction_site_by(g, &c, rng, progress, extras.site_builder);
     super::super::age_paint(g, &c, None);
-    if super::super::weathered(c.tier, c.wear) {
+    // A frame the money ran out on has stood in the rain.
+    if b.held || super::super::weathered(style_of(d.plan), c.tier, c.wear) {
         g.weather();
     }
     if p.keeps_gate() {

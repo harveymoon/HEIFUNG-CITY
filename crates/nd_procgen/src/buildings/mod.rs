@@ -345,7 +345,7 @@ fn building_site(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Ext
     }
     construction::construction_site_by(&mut g, ctx, rng, progress, extras.site_builder);
     age_paint(&mut g, ctx, None);
-    if weathered(ctx.tier, ctx.wear) {
+    if weathered(style, ctx.tier, ctx.wear) {
         g.weather();
     }
     g
@@ -399,18 +399,21 @@ fn finished(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Extras) 
         let grime = crate::weathering::building_grime(ctx.tier, 1.0 - ctx.wear, extras.age_days, ctx.land_use, Some(style));
         coat::apply(&mut g, coat, grime);
     }
-    // [capsule] The dome district is spotless whatever its tier or age.
-    if weathered(ctx.tier, ctx.wear) && !Style::CAPSULE.contains(&style) {
+    if weathered(style, ctx.tier, ctx.wear) {
         g.weather();
     }
     g
 }
 
-/// Whether a building is drawn with the weathered materials: everything
-/// cheap (low land value builds low tier), and anything left to decay.
-pub fn weathered(tier: Tier, wear: f32) -> bool {
+/// Whether a building of `style` is drawn with the weathered materials:
+/// everything cheap (low land value builds low tier), and anything left to
+/// decay. [r46-estates] An estate is cheap and new: the plaster comes off its
+/// walls when nobody looks after it, not on the day it is finished.
+/// [capsule] The dome district is spotless whatever its tier or age.
+pub fn weathered(style: Style, tier: Tier, wear: f32) -> bool {
     match tier {
-        Tier::Low => true,
+        _ if Style::CAPSULE.contains(&style) => false,
+        Tier::Low => wear > 0.45 || !Style::ESTATES.contains(&style),
         Tier::Mid => wear > 0.45,
         Tier::High => wear > 0.7,
     }
