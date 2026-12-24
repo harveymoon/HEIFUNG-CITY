@@ -361,6 +361,9 @@ impl World {
             // train stands and the next headway brings fresh ones.
             self.clear_trains();
             self.resnap_bus_stops();
+            // The night's gangs hold a junction, a road end and its lanes.
+            self.resettle_takeover();
+            self.resettle_moto();
         }
         // [carlife] Parked cars on streets that changed find a kerb again.
         crate::prof!("rb.kerbs", self.refresh_kerbs());

@@ -639,6 +639,65 @@ fn land_clear(world: vec3<f32>, eye: vec3<f32>) -> f32 {
     return land.haze.x * 0.62 * smoothstep(25.0, 420.0, up) * exp(-distance(world, eye) / 16000.0);
 }
 
+// [r44-ground] The rock face from 50 m to 2 km off, where the rock set's own
+// grain (3 m) has mipped away: the same picture laid from the side at larger
+// sizes, the next size taking over as one gets too fine. Its color around 1.
+const CLIFF_REACH: f32 = 2200.0;
+fn g_cliff(rock: f32, world: vec3<f32>, n: vec3<f32>, away: f32) -> GLayer {
+    var o: GLayer;
+    o.alb = vec3(1.0);
+    o.orm = vec3(1.0, 0.9, 0.5);
+    o.bend = vec3(0.0);
+    let show = rock * smoothstep(25.0, 90.0, away) * (1.0 - smoothstep(CLIFF_REACH * 0.6, CLIFF_REACH, away));
+    let dxw = dpdx(world);
+    let dyw = dpdy(world);
+    if show <= 0.01 {
+        return o;
+    }
+    // 11 m at 90 m off, twice that at twice the way, in whole steps.
+    let step = clamp(log2(max(away, 1.0) / 90.0), 0.0, 4.0);
+    let size = 11.0 * exp2(floor(step));
+    let next = smoothstep(0.55, 1.0, fract(step));
+    // From the side the slope faces, both where it faces between the two.
+    let turn = smoothstep(0.4, 0.6, abs(n.x) / max(abs(n.x) + abs(n.z), 1e-4));
+    var alb = vec3(0.0);
+    var bend = vec3(0.0);
+    for (var k = 0; k < 4; k++) {
+        let by_x = (k & 1) == 1;
+        let big = k > 1;
+        let part = select(1.0 - turn, turn, by_x) * select(1.0 - next, next, big);
+        if part <= 0.01 {
+            continue;
+        }
+        let s = 1.0 / (size * select(1.0, 2.0, big));
+        let q = select(world.xy, world.zy, by_x) * s;
+        let gx = select(dxw.xy, dxw.zy, by_x) * s;
+        let gy = select(dyw.xy, dyw.zy, by_x) * s;
+        alb += part * textureSampleGrad(ground_albedo, ground_sampler, q, 3, gx, gy).rgb;
+        let b = textureSampleGrad(ground_normal, ground_sampler, q, 3, gx, gy).rg * 2.0 - 1.0;
+        bend += part * (select(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), by_x) * b.x - vec3(0.0, b.y, 0.0));
+    }
+    o.alb = mix(vec3(1.0), alb * 2.0, show);
+    o.bend = bend * show;
+    return o;
+}
+
+// [r44-ground] The normal to light the ground with, turned out of the sun
+// where the ground as drawn (`own`, its smooth normal) turns away from it.
+// The normal it is shaded with is finer than the mesh (the pictures' gullies)
+// or smoother (held level by the streets), so it could face a sun its whole
+// triangle turned its back on: the triangle's own shadow then stood on a lit
+// slope as a dark block 8 m wide. Level ground keeps all its light.
+fn sun_leaves(n: vec3<f32>, own: vec3<f32>, to: vec3<f32>) -> vec3<f32> {
+    let lit = dot(n, to);
+    if lit <= 0.0 || to.y <= 0.0 {
+        return n;
+    }
+    let full = clamp(to.y, 0.02, 0.45);
+    let left = smoothstep(full * 0.3, full, dot(own, to));
+    return normalize(n - to * lit * (1.0 - left));
+}
+
 fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, bare: f32, eye: vec3<f32>) -> Ground {
     let lum = dot(vcol, vec3(0.2126, 0.7152, 0.0722));
     let hi = max(vcol.r, max(vcol.g, vcol.b));
@@ -682,6 +741,8 @@ fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, bare
     let dy = dpdy(vec2(world.x, -world.z));
     // Rock from the side: along whichever axis the slope faces more.
     let side_x = abs(n.x) > abs(n.z);
+    let away = distance(world, eye);
+    let cliff = g_cliff(rock, world, n, away);
     let ruv = vec2(select(world.x, world.z, side_x), world.y);
     let rdx = dpdx(ruv);
     let rdy = dpdy(ruv);
@@ -708,7 +769,7 @@ fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, bare
     out.bend = vec3(0.0);
     out.rough = 0.9;
     out.ao = 1.0;
-    let fade = 1.0 - smoothstep(ground.near.x * 0.7, ground.near.x, distance(world, eye));
+    let fade = 1.0 - smoothstep(ground.near.x * 0.7, ground.near.x, away);
     if fade > 0.0 {
         let a = g_sample(i1, uv, dx, dy, ruv, rdx, rdy, r_axis);
         var b = a;
@@ -728,6 +789,8 @@ fn ground_blend(vcol: vec3<f32>, world: vec3<f32>, n: vec3<f32>, kind: f32, bare
         out.rough = mix(0.9, (a.orm.g * fa + b.orm.g * fb) * inv, fade);
         out.ao = mix(1.0, (a.orm.r * fa + b.orm.r * fb) * inv, fade);
     }
+    out.albedo *= cliff.alb;
+    out.bend += cliff.bend;
     // Lush and dry patches (a few metres and a metre across): the texture's
     // own grain is gone a few dozen metres off, so the tone carries the
     // grass from there; bare ground varies lighter and darker.
@@ -840,9 +903,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // the country, whose pictures give way by the water.
         var shore: Shore;
         shore.rgb = here.rgb;
-#ifndef VERTEX_UVS_B
-        shore = shore_ground(here.rgb, in.world_position.xyz, here.n, view.world_position, globals.time);
+#ifdef VERTEX_UVS_B
+        let lot = weather.surface.w < 2.5;
+#else
+        let lot = false;
 #endif
+        if !lot {
+            shore = shore_ground(here.rgb, in.world_position.xyz, here.n, view.world_position, globals.time);
+        }
         let g = ground_blend(shore.rgb, in.world_position.xyz, here.n, weather.surface.w, here.rock * (1.0 - shore.on), view.world_position);
         let rgb = pbr_functions::nd_plant_color(nd_macro(shore.rgb * g.albedo * GROUND_GAIN, in.world_position.xyz, here.n, GROUND_MACRO));
         pbr_input.material.base_color = vec4(rgb * mix(0.72, 1.0, here.open), pbr_input.material.base_color.a);
@@ -870,11 +938,21 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             rough = mix(rough, 1.0, shore.sunk);
             pbr_input.material.perceptual_roughness = mix(rough, 0.85, shore.foam);
         }
+#ifdef VERTEX_UVS_B
+        if !lot {
+            let own = vec3(in.uv_b.x, sqrt(max(1.0 - dot(in.uv_b, in.uv_b), 0.0)), in.uv_b.y);
+            for (var i = 0u; i < view_bindings::lights.n_directional_lights; i++) {
+                pbr_input.N = sun_leaves(pbr_input.N, own, view_bindings::lights.directional_lights[i].direction_to_light);
+            }
+        }
+#endif
     }
 #endif
 #ifdef VERTEX_UVS_B
     let ao = pbr_input.diffuse_occlusion.g;
-    let rgb = weather_color(pbr_input.material.base_color.rgb, in.world_position.xyz, normalize(in.world_normal), in.uv_b, ao, view.world_position);
+    // (The land's second UV set is its own normal.)
+    let grime = select(in.uv_b, vec2(0.0), weather.surface.w > 2.5);
+    let rgb = weather_color(pbr_input.material.base_color.rgb, in.world_position.xyz, normalize(in.world_normal), grime, ao, view.world_position);
     pbr_input.material.base_color = vec4(rgb, pbr_input.material.base_color.a);
 #endif
     var out: FragmentOutput;
@@ -882,7 +960,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         out.color = apply_pbr_lighting(pbr_input);
 #ifdef VERTEX_UVS_B
         // (Under the fog, which `main_pass_post_lighting_processing` lays.)
-        let lit = pbr_input.material.base_color.rgb * pbr_input.diffuse_occlusion * street_on_wall(in.world_position.xyz, normalize(in.world_normal), in.uv_b);
+        let lit = pbr_input.material.base_color.rgb * pbr_input.diffuse_occlusion * street_on_wall(in.world_position.xyz, normalize(in.world_normal), grime);
         out.color = vec4(out.color.rgb + lit, out.color.a);
 #endif
     } else {
@@ -1121,7 +1199,7 @@ mod tests {
     let a = weather_color(vec3(0.5), p.xyz, vec3(0.0, 0.0, -1.0), vec2(0.6, 1.0), 0.8, vec3(0.0));
     let b = weather_color(a, p.xyz, vec3(0.0, 1.0, 0.0), vec2(-0.5, 37.2), 1.0, vec3(0.0));
     let l = land_at(b, p.xyz, vec3(0.0, 1.0, 0.0));
-    let g = ground_blend(l.rgb, p.xyz, l.n, 3.0, l.rock, vec3(0.0));
+    let g = ground_blend(l.rgb, p.xyz, sun_leaves(l.n, p.xyz, p.zyx), 3.0, l.rock, vec3(0.0));
     let s = street_on_wall(p.xyz, vec3(0.0, 0.0, -1.0), vec2(0.6, 1.0));
     return vec4(b * g.albedo * GROUND_GAIN + g.bend + s, g.rough * land_clear(p.xyz, vec3(0.0)) * l.open);
 }}",

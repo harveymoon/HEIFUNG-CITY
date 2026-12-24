@@ -108,13 +108,10 @@ impl World {
         Some((lane, s, lot.car_point, name))
     }
 
-    /// [moto] Start a moto pack ride now: the road end nearest `near` (or
-    /// one picked for the day) is the meet. Returns its id.
-    pub fn start_moto_pack(&mut self, near: Option<Vec2>) -> Result<u32, String> {
-        if self.street_events.moto.is_some() {
-            return Err("a moto pack is already riding".into());
-        }
-        let tick = self.clock.tick;
+    /// The ways a pack rides, through `via`: the road end it meets at (the
+    /// one nearest `near`, or one picked for the day), the lane in from it,
+    /// how far along it the locals wait, and the lane out it leaves by.
+    fn moto_ways(&self, near: Option<Vec2>, via: (LaneId, f32)) -> Result<(NodeId, LaneId, f32, (LaneId, f32)), String> {
         // Road ends to ride in by and out by: the city's own, and the
         // highway's carriageways at the map edge (one-way: in on one, out
         // on another; a city reached only by the highway has no other).
@@ -123,41 +120,62 @@ impl World {
         ends.extend(hw_in.iter().chain(hw_out.iter()).map(|e| e.0));
         ends.sort_by_key(|n| n.0);
         ends.dedup();
-        let leaves: Vec<NodeId> = ends.iter().copied().filter(|&n| self.lane_in_from(n).is_some()).collect();
+        let mut meets: Vec<NodeId> = ends.iter().copied().filter(|&n| self.lane_in_from(n).is_some()).collect();
         let outs: Vec<NodeId> = ends.iter().copied().filter(|&n| self.lane_out_to(n).is_some()).collect();
-        if leaves.is_empty() || outs.iter().all(|o| leaves == [*o]) {
+        if meets.is_empty() || outs.iter().all(|o| meets == [*o]) {
             return Err("no road ends to ride in and out by".into());
         }
-        let (via_lane, via_s, via, via_name) = self.moto_via().ok_or("nowhere to ride to")?;
-        let id = self.street_events.next_id;
-        let pick = |w: &World, ns: &[NodeId]| -> Vec<NodeId> {
-            let mut ns = ns.to_vec();
-            match near {
-                Some(q) => ns.sort_by(|a, b| w.roads.node(*a).pos.distance(q).total_cmp(&w.roads.node(*b).pos.distance(q)).then(a.0.cmp(&b.0))),
-                None => ns.sort_by_key(|n| (hash01(w.config.seed ^ 0x070_7E47, n.0 as u64, tick / 1440) * 1e6) as u64),
-            }
-            ns
-        };
+        let far = |n: NodeId, from: Vec2| self.roads.node(n).pos.distance(from);
+        match near {
+            Some(q) => meets.sort_by(|a, b| far(*a, q).total_cmp(&far(*b, q)).then(a.0.cmp(&b.0))),
+            None => meets.sort_by_key(|n| (hash01(self.config.seed ^ 0x070_7E47, n.0 as u64, self.clock.tick / 1440) * 1e6) as u64),
+        }
         // The meet: a road end the pack can ride in from, through the
         // nightlife and out at another (the one farthest away).
-        let mut plan = None;
-        'outer: for entry in pick(self, &leaves) {
+        for entry in meets {
             let lane = self.lane_in_from(entry).expect("picked for a lane in");
-            let len = self.traffic.net.lanes[lane as usize].length;
-            let meet_s = (len * 0.5).min(40.0).max(0.5);
             let at = self.roads.node(entry).pos;
             let mut exits: Vec<NodeId> = outs.iter().copied().filter(|&n| n != entry).collect();
-            exits.sort_by(|a, b| self.roads.node(*b).pos.distance(at).total_cmp(&self.roads.node(*a).pos.distance(at)).then(a.0.cmp(&b.0)));
+            exits.sort_by(|a, b| far(*b, at).total_cmp(&far(*a, at)).then(a.0.cmp(&b.0)));
             for exit in exits {
                 let out = self.lane_out_to(exit).expect("outs have a lane out");
                 let out_s = (self.traffic.net.lanes[out as usize].length - 1.0).max(0.0);
-                if self.route_via((lane, 0.5), (via_lane, via_s), (out, out_s)).is_some() {
-                    plan = Some((entry, lane, meet_s, (out, out_s)));
-                    break 'outer;
+                if self.route_via((lane, 0.5), via, (out, out_s)).is_some() {
+                    return Ok((entry, lane, (self.traffic.net.lanes[lane as usize].length * 0.5).min(40.0).max(0.5), (out, out_s)));
                 }
             }
         }
-        let (entry, meet_lane, meet_s, exit) = plan.ok_or("no way through town for a pack")?;
+        Err("no way through town for a pack".into())
+    }
+
+    /// [r44-gangs] A pack still at its meet once the roads are laid anew
+    /// (nodes and lanes are numbered afresh): its road end, the lane in and
+    /// the way out again; the ride is off when there is no road end there
+    /// now. Once it rides, only the bikes' own routes matter, and those are
+    /// carried over with the traffic.
+    pub(in crate::world) fn resettle_moto(&mut self) {
+        let Some(mut p) = self.street_events.moto.take_if(|p| p.stage != MotoStage::Riding) else { return };
+        let via = self.roads.nearest_street(p.via).and_then(|(s, _, _)| self.traffic.net.nearest_lane_on(s, p.via)).map(|(l, s, _)| (l, s));
+        let ways = via.and_then(|v| self.moto_ways(Some(p.meet), v).ok()).map(|w| (w, self.traffic.net.lanes[w.1 as usize].point_at(w.2).0));
+        match ways {
+            Some(((entry, lane, s, exit), meet)) if meet.distance(p.meet) < 60.0 => {
+                (p.entry, p.meet_lane, p.meet_s, p.exit, p.meet) = (entry, lane, s, exit, meet);
+                self.street_events.moto = Some(p);
+            }
+            _ => self.end_moto(p),
+        }
+    }
+
+    /// [moto] Start a moto pack ride now: the road end nearest `near` (or
+    /// one picked for the day) is the meet. Returns its id.
+    pub fn start_moto_pack(&mut self, near: Option<Vec2>) -> Result<u32, String> {
+        if self.street_events.moto.is_some() {
+            return Err("a moto pack is already riding".into());
+        }
+        let tick = self.clock.tick;
+        let (via_lane, via_s, via, via_name) = self.moto_via().ok_or("nowhere to ride to")?;
+        let id = self.street_events.next_id;
+        let (entry, meet_lane, meet_s, exit) = self.moto_ways(near, (via_lane, via_s))?;
         let meet = self.traffic.net.lanes[meet_lane as usize].point_at(meet_s).0;
         let place = self.building_near(meet).and_then(|b| self.buildings.get(b)).map(|b| b.name.clone()).unwrap_or_else(|| "the edge of town".into());
         let mut rng = crate::rng_for(self.stream_seed(Stream::MotoStart), tick);

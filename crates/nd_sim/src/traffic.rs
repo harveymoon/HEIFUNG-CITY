@@ -477,17 +477,15 @@ impl Traffic {
         for lane in &mut self.net.lanes {
             lane.cars.clear();
         }
-        // [r2-traffic] What cars meant to avoid was on the lanes as they
-        // were; `carry_from` renumbers it, this does not.
+        // [r2-traffic] What cars mean to avoid is on the lanes as saved, like
+        // their routes.
         for c in self.cars.values_mut() {
-            c.avoided.clear();
+            c.avoided.retain(|&(l, _)| l < lane_count);
         }
         let ids: Vec<CarId> = self.cars.keys().filter(|&id| !self.cars[id].entering && !self.cars[id].in_stunt()).collect();
         for id in ids {
             let lane = self.cars[id].route[self.cars[id].idx];
-            // (A lane may end sooner than when the car was saved on it.)
-            let len = self.net.lanes[lane as usize].length;
-            self.cars[id].s = self.cars[id].s.min(len);
+            // (Past the lane's end it goes on over at the next step.)
             self.insert_sorted(lane, id);
         }
         dropped

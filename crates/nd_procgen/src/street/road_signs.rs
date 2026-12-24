@@ -149,16 +149,16 @@ pub(super) fn priority_signs_at(roads: &RoadNetwork, net: &LaneNetwork, corners:
 
 /// The sign post with its plate and blades, and the markings, for every
 /// priority approach.
-pub(super) fn draw_priority_signs(cx: &StreetCtx, g: &mut Geometry) {
+pub(super) fn draw_priority_signs(cx: &StreetCtx, it: &super::draw::CellItems, g: &mut Geometry) {
     let roads = cx.roads;
     let col = SignColours::of(cx.pal);
-    for s in priority_signs_at(roads, cx.net, &cx.corners) {
+    for s in &it.signs {
         if !cx.inp.layer.keeps(tunnel_node(roads, s.node)) {
             continue;
         }
         at_height(g, cx.node_z(s.node), |g| {
-            draw_markings(g, &s, col);
-            draw_post(g, &s, col);
+            draw_markings(g, s, col);
+            draw_post(g, s, col);
         });
     }
 }

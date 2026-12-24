@@ -93,7 +93,7 @@ r28-plancheck: the drag frame shows only the laid preview).
 | **Re-lay** the plan | `lay_roads` in: `mend_curves_through_laid`, `rebuild_from_master_laid` (when mend_curves changed the plan), `mend_junctions` (check), `relay_roads_after_load` (only when `LAYING_RULES` rose), `fill_road_ways` (old saves), the migrations guard test | implement lays the whole plan 2-3 times (performance pass: make `mend_junctions` a pure function of the laid network and skip its re-lay; `mend_curves` before the lay) |
 | Lay one road | `lay_way` (build and previews), `road_traps` (clone + `add_polyline_levels`), `road_preview_with` (clone + `add_polyline_use`) | the last two are the left duplicates (section 1) |
 | **Reroute** | `carry_traffic` (`rebuild_carrying`), `resume_through_car`, `strand_car`, `closed_ways::reroute_off_closed_ways` (walkers), route caches rebuilt with the lanes, ETA cache (stale, #16) | each re-finds its things by position (review #3) |
-| Re-anchor by position | `anchor_lane_use` (arrows), `remap_lot_keys`, `remap_kerb_slots`, `resnap_bus_stops`, `reanchor_crossing_rules`, `road_select::keep_on_rebuild` (app) | Step 6 (stable ids) |
+| Re-anchor by position | `anchor_lane_use` (arrows), `remap_lot_keys`, `remap_kerb_slots`, `resnap_bus_stops`, `resettle_takeover` and `resettle_moto` (r44), `reanchor_crossing_rules`, `road_select::keep_on_rebuild` (app) | Step 6 (stable ids) |
 
 ## 5. Fixed in this lane (r30-roads, Step 4)
 

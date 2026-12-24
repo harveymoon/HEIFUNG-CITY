@@ -510,6 +510,14 @@ impl Geometry {
         Surface::ALL.iter().copied().zip(self.parts.iter()).filter(|(_, m)| !m.is_empty())
     }
 
+    /// [r44-ground] A number for all the meshes held, detail layers and lamps
+    /// too ([`MeshData::fingerprint`]).
+    pub fn fingerprint(&self) -> u64 {
+        let meshes = self.parts.iter().chain(self.detail.iter().flatten());
+        let h = meshes.enumerate().filter(|(_, m)| !m.is_empty()).fold(self.lamps.len() as u64, |h, (k, m)| crate::hash::hash2_salted(h, m.fingerprint(), k as u64));
+        self.lamps.iter().flat_map(|l| l.to_array()).fold(h, |h, v| crate::hash::hash2(h, v.to_bits() as u64))
+    }
+
     pub fn append(&mut self, other: &Geometry) {
         for (a, b) in self.parts.iter_mut().zip(other.parts.iter()) {
             a.append(b);

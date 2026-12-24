@@ -198,7 +198,7 @@ pub fn hover_button(
     let Some((at, _)) = *shown else { return Ok(()) };
     let Some((camera, gt)) = cams.iter().next() else { return Ok(()) };
     let w = &sim.world;
-    let Ok(v) = camera.world_to_viewport(gt, Vec3::new(at.x, w.surface_height(at) + 2.0, at.y)) else { return Ok(()) };
+    let Ok(v) = camera.world_to_viewport(gt, Vec3::new(at.x, nd_procgen::drawn_ground::surface(w, at) + 2.0, at.y)) else { return Ok(()) };
     let ctx = contexts.ctx_mut()?;
     let screen = crate::ui::theme::to_points(ctx, v);
     let mut open = false;
@@ -307,7 +307,7 @@ pub fn on_map(mut contexts: EguiContexts, mut sim: ResMut<crate::sim::Sim>, mut 
     let Some(view) = sim.world.intersection_view(st.at) else { return Ok(()) };
     let Some((camera, gt)) = cams.iter().next() else { return Ok(()) };
     let ctx = contexts.ctx_mut()?.clone();
-    let sc = Screen { camera, gt, z: sim.world.surface_height(st.at) + 0.15, zoom: ctx.zoom_factor() };
+    let sc = Screen { camera, gt, z: nd_procgen::drawn_ground::surface(&sim.world, st.at) + 0.15, zoom: ctx.zoom_factor() };
     let corners: Vec<egui::Pos2> = st.box_corners().iter().map(|&c| sc.at(c)).collect();
     if corners.iter().any(|c| c.x < -1.0e4) {
         return Ok(());

@@ -382,6 +382,7 @@ pub(super) fn update_daylight(
         sun_dir: if elev > TWILIGHT_END { Vec3::new(sun_now.x, sun_now.y.max(0.0), sun_now.z).normalize_or_zero() } else { light_dir },
         sun_glare: glare_c.map(|c| c * glare_k),
         daylight,
+        overcast,
         day,
         night: night_dome,
         // The moon's halo once the dome's glare has left the sun for it.

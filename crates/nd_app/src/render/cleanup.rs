@@ -353,7 +353,7 @@ pub(super) fn sync_cleanup(mut commands: Commands, mut meshes: ResMut<Assets<Mes
     if w.cleanups.is_empty() {
         return;
     }
-    let y = |p: SVec2| w.surface_height(p);
+    let y = |p: SVec2| nd_procgen::drawn_ground::surface(w, p);
     let mut g = Geometry::default();
     let parts = [(Part::House, house()), (Part::Boom, boom()), (Part::Stick, stick()), (Part::Bucket, bucket())];
     let tracks = undercarriage();

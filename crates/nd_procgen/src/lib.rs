@@ -54,6 +54,7 @@ pub mod mesh;
 /// [r43-color] What the weather leaves of a paint card's color.
 pub mod old_paint;
 pub mod overlay;
+pub mod par;
 pub mod palette;
 pub mod preview;
 /// [looks] Low-poly people from a citizen's look.

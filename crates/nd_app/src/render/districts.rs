@@ -82,7 +82,7 @@ pub(super) fn sync_district_layer(mut commands: Commands, mut meshes: ResMut<Ass
     }
     if !w.landscape.is_flat() {
         for p in &mut m.positions {
-            p[1] += w.surface_height(SVec2::new(p[0], p[2]));
+            p[1] += nd_procgen::drawn_ground::surface(w, SVec2::new(p[0], p[2]));
         }
     }
     commands.spawn((Mesh3d(meshes.add(to_mesh(&m, false))), MeshMaterial3d(mats.overlay.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, DistrictLayerTag));

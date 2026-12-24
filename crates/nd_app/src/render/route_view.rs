@@ -308,7 +308,7 @@ fn route_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, selection: Res<Selection
         let mut marks = Vec::new();
         let view = s.map(|s| measure(w, s)).unwrap_or_default();
         if s.is_some() {
-            let y = |p: Vec2| w.surface_height(p) + 3.0;
+            let y = |p: Vec2| nd_procgen::drawn_ground::surface(w, p) + 3.0;
             let at = Vec3::new(view.at.x, y(view.at) + 6.0, view.at.y);
             for origins in [true, false] {
                 for (p, n, mode) in binned(&view, origins).into_iter().take(300) {

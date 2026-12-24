@@ -292,7 +292,7 @@ pub fn pick_ray(w: &World, o: Vec3, d: Vec3) -> Option<(f32, SiteMachine)> {
     };
     if let Ok(cranes) = CRANES.lock() {
         for c in cranes.iter() {
-            let base = w.surface_height(c.pos);
+            let base = nd_procgen::drawn_ground::surface(w, c.pos);
             let (off, t) = ray_to_upright(o, d, c.pos, base, c.top + 3.0);
             if off < 1.6 {
                 take(t, SiteMachine::Crane(c.site));
@@ -312,7 +312,7 @@ pub fn pick_ray(w: &World, o: Vec3, d: Vec3) -> Option<(f32, SiteMachine)> {
         }
         for (k, rig) in cleanup_diggers(w, j).into_iter().enumerate() {
             let Some((p, _)) = rig else { continue };
-            let base = w.surface_height(p);
+            let base = nd_procgen::drawn_ground::surface(w, p);
             let (off, t) = ray_to_upright(o, d, p, base, base + 3.4);
             if off < 2.4 {
                 take(t, SiteMachine::Excavator(j.id, k as u8));
@@ -345,14 +345,14 @@ pub fn pose(w: &World, m: SiteMachine) -> Option<(SVec2, f32, f32)> {
     match m {
         SiteMachine::Crane(b) => match crane_seen(b) {
             Some(c) => Some((c.pos, c.heading, c.top)),
-            None => w.building_lot(b).map(|l| (l.center, 0.0, w.surface_height(l.center) + 20.0)),
+            None => w.building_lot(b).map(|l| (l.center, 0.0, nd_procgen::drawn_ground::surface(w, l.center) + 20.0)),
         },
         SiteMachine::Excavator(j, k) => {
             let job = w.cleanups.iter().find(|x| x.id == j)?;
             let (p, yaw) = cleanup_diggers(w, job).get(k as usize).copied().flatten()?;
-            Some((p, yaw, w.surface_height(p) + 3.0))
+            Some((p, yaw, nd_procgen::drawn_ground::surface(w, p) + 3.0))
         }
-        SiteMachine::Cleanup(j) => w.cleanups.iter().find(|x| x.id == j).map(|x| (x.center, 0.0, w.surface_height(x.center))),
+        SiteMachine::Cleanup(j) => w.cleanups.iter().find(|x| x.id == j).map(|x| (x.center, 0.0, nd_procgen::drawn_ground::surface(w, x.center))),
     }
 }
 
@@ -445,6 +445,26 @@ mod tests {
         assert!(off < 1e-3);
     }
 
+    /// [r44-ground] In a gully the outline, the click and the camera find a
+    /// machine where it is drawn, not up on the sim's ground.
+    #[test]
+    fn a_dig_in_a_gully_is_marked_where_it_is_drawn() {
+        let mut w = World::new(nd_sim::WorldConfig { landscape: nd_sim::LandscapeParams { relief: 1.0, ..nd_sim::LandscapeParams::preset(nd_sim::LandscapePreset::RiverValley, 11) }, ..nd_sim::WorldConfig::default() });
+        let _drawn = nd_procgen::drawn_ground::TestGround::of(&w);
+        let drawn = nd_procgen::drawn_ground::current(&w).unwrap();
+        let gap = |p: SVec2| w.ground_height(p) - drawn.height(&w, p);
+        let center = (0..40_000).map(|k| SVec2::new((k % 200) as f32 * 15.0 - 1500.0, (k / 200) as f32 * 15.0 - 1500.0)).filter(|p| !w.landscape.is_water(*p)).max_by(|a, b| gap(*a).total_cmp(&gap(*b))).unwrap();
+        assert!(gap(center) > 2.0, "no gully: {}", gap(center));
+        w.cleanups.push(CleanupJob { id: 1, center, radius: 20.0, start_tick: 0, hours: 10, done: 0, cost: 0.0, amount: 1.0, contractor: None, firm: String::new(), anchor: None, part: 0.0, crew: None });
+        let (at, _, y) = pose(&w, SiteMachine::Cleanup(1)).unwrap();
+        assert!((y - drawn.height(&w, at)).abs() < 0.05, "the dig at {y}, the ground at {}", drawn.height(&w, at));
+        let (at, _, y) = pose(&w, SiteMachine::Excavator(1, 0)).unwrap();
+        assert!((y - 3.0 - drawn.height(&w, at)).abs() < 0.05, "the excavator at {y}, the ground at {}", drawn.height(&w, at));
+        // A flat ray past it, a meter over the ground it stands on.
+        let o = Vec3::new(at.x - 60.0, drawn.height(&w, at) + 1.0, at.y);
+        assert_eq!(pick_ray(&w, o, Vec3::X).map(|(_, m)| m), Some(SiteMachine::Excavator(1, 0)));
+    }
+
     #[test]
     fn a_big_clean_up_brings_more_excavators() {
         assert_eq!(diggers(20.0), 1);
@@ -469,7 +489,7 @@ pub fn draw(gizmos: &mut bevy::prelude::Gizmos, w: &World, m: SiteMachine) {
     match m {
         SiteMachine::Crane(b) => {
             if let Some(c) = crane_seen(b) {
-                vehicle_box(gizmos, c.pos, c.heading, 2.6, 2.6, w.surface_height(c.pos) + 0.3, GOLD);
+                vehicle_box(gizmos, c.pos, c.heading, 2.6, 2.6, nd_procgen::drawn_ground::surface(w, c.pos) + 0.3, GOLD);
                 ring(gizmos, c.pos, c.jib, c.top + 2.2);
                 let tip = c.pos + SVec2::from_angle(c.heading) * c.jib;
                 gizmos.line(Vec3::new(c.pos.x, c.top + 2.2, c.pos.y), Vec3::new(tip.x, c.top + 2.2, tip.y), GOLD);
@@ -477,12 +497,12 @@ pub fn draw(gizmos: &mut bevy::prelude::Gizmos, w: &World, m: SiteMachine) {
         }
         SiteMachine::Excavator(..) => {
             if let Some((p, h, _)) = pose(w, m) {
-                vehicle_box(gizmos, p, -h, 5.2, 3.4, w.surface_height(p) + 0.3, GOLD);
+                vehicle_box(gizmos, p, -h, 5.2, 3.4, nd_procgen::drawn_ground::surface(w, p) + 0.3, GOLD);
             }
         }
         SiteMachine::Cleanup(j) => {
             if let Some(job) = w.cleanups.iter().find(|x| x.id == j) {
-                ring(gizmos, job.center, job.radius, w.surface_height(job.center) + 1.4);
+                ring(gizmos, job.center, job.radius, nd_procgen::drawn_ground::surface(w, job.center) + 1.4);
             }
         }
     }

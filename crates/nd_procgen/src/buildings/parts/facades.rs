@@ -3,6 +3,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::buildings::facade_kit::{band_slot, punched_slots, Slot};
 use crate::buildings::Board;
 
 // ── facades ──────────────────────────────────────────────────────────────────
@@ -40,38 +41,34 @@ impl WindowSpec {
 /// Punched windows on one face for `floors` storeys starting at `y0`.
 #[allow(clippy::too_many_arguments)]
 pub fn windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, floors: i32, fh: f32, spec: &WindowSpec) {
-    let usable = face.len - 1.4;
-    let count = (usable / spec.spacing).floor() as i32;
-    if count < 1 || floors < 1 {
-        return;
-    }
-    let step = usable / count as f32;
-    let w = spec.w.min(step * 0.8);
     // [r20-photo] Set into the wall: a reveal round each opening (near) and
     // a sill under it (mid), no longer a frame and a pane stuck on the wall.
-    let border = (0.12f32).min((step - w) * 0.35).max(0.04);
     let sill_col = mix(spec.frame, SILL_STONE, 0.55);
-    for k in 0..floors {
-        let y = y0 + k as f32 * fh + spec.sill + spec.h * 0.5;
-        for i in 0..count {
-            let t = -usable * 0.5 + (i as f32 + 0.5) * step;
-            face.window_frame(g, c, t, y, w, spec.h, 0.24, spec.frame);
-            set_in(g, c, face, t, y, w, spec.h, border, spec.frame, sill_col);
-            let r: f32 = rng.random();
-            if r < spec.boarded {
-                face.glaze(g, c, t, y, PANE, w, spec.h, Pane::Boarded);
-            } else if coin(rng, spec.lit) {
-                let wc = pick(rng, &c.style.window_colors);
-                let col = mul(wc, rng.random_range(0.55..1.0));
-                face.glaze(g, c, t, y, PANE, w, spec.h, Pane::Lit(col));
-            } else {
-                face.glaze(g, c, t, y, PANE, w, spec.h, Pane::Dark);
-            }
-            if coin(rng, spec.ac) {
-                ac_unit(g, c, face, t + w * 0.25, y - spec.h * 0.5 - 0.35, 0.32);
-            }
+    for Slot { t, y, w, h, border } in punched_slots(face.len, y0, floors, fh, spec) {
+        face.window_frame(g, c, t, y, w, h, 0.24, spec.frame);
+        set_in(g, c, face, t, y, w, h, border, spec.frame, sill_col);
+        punched_pane(g, c, rng, face, t, y, w, spec);
+        if coin(rng, spec.ac) {
+            ac_unit(g, c, face, t + w * 0.25, y - h * 0.5 - 0.35, 0.32);
         }
     }
+}
+
+/// The glass of one punched window of `spec`, drawn from the style's
+/// stream: boarded up, lit (and its color) or dark. Returns which.
+#[allow(clippy::too_many_arguments)]
+pub fn punched_pane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y: f32, w: f32, spec: &WindowSpec) -> Pane {
+    let r: f32 = rng.random();
+    let pane = if r < spec.boarded {
+        Pane::Boarded
+    } else if coin(rng, spec.lit) {
+        let wc = pick(rng, &c.style.window_colors);
+        Pane::Lit(mul(wc, rng.random_range(0.55..1.0)))
+    } else {
+        Pane::Dark
+    };
+    face.glaze(g, c, t, y, PANE, w, spec.h, pane);
+    pane
 }
 
 /// [r20-photo] How far a window's reveal stands proud of its wall: 9.3 cm,
@@ -198,16 +195,15 @@ pub fn deep_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f3
 /// Continuous recessed window band per floor with lit segments.
 pub fn band_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, floors: i32, fh: f32) {
     let f = &c.frame;
-    let len = face.len * 0.92;
     let lit = c.lit_chance();
-    let segs = (len / 3.0).floor().max(1.0) as i32;
-    let seg = len / segs as f32;
     for k in 0..floors {
-        let y = y0 + k as f32 * fh + fh * 0.55;
-        face.glaze(g, c, 0.0, y, FRAME, len, fh * 0.46, Pane::Dark);
+        let Slot { y, w: len, h, border, .. } = band_slot(face.len, y0, k, fh);
+        let segs = (len / 3.0).floor().max(1.0) as i32;
+        let seg = len / segs as f32;
+        face.glaze(g, c, 0.0, y, FRAME, len, h, Pane::Dark);
         face.bx(g, f, Matte, 0.0, y - fh * 0.26, 0.05, Vec3::new(len, 0.12, 0.12), c.style.trim_color);
         // [r20-photo] The band set into the wall: a reveal round it (near).
-        g.lod(Lod::Near, |g| face.reveal(g, c, 0.0, y, len, fh * 0.46, 0.06, 0.117, mul(c.style.trim_color, 0.85)));
+        g.lod(Lod::Near, |g| face.reveal(g, c, 0.0, y, len, h, border, 0.117, mul(c.style.trim_color, 0.85)));
         for i in 0..segs {
             if !coin(rng, lit) {
                 continue;

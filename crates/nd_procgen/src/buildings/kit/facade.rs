@@ -15,6 +15,7 @@
 //! seed draws the same home. See `docs/rendering_detail.md`.
 
 use super::super::parts::*;
+use super::super::facade_kit::{punched_slots, Slot};
 use super::super::hk::FlatGrid;
 use super::super::{Ctx, Face};
 use super::{spot01, Muntins};
@@ -214,34 +215,13 @@ pub(crate) fn glass_dress(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32
 /// and blocks of flats.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn home_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, floors: i32, fh: f32, spec: &WindowSpec, look: &SetIn) {
-    let usable = face.len - 1.4;
-    let count = (usable / spec.spacing).floor() as i32;
-    if count < 1 || floors < 1 {
-        return;
-    }
-    let step = usable / count as f32;
-    let w = spec.w.min(step * 0.8);
-    for k in 0..floors {
-        let y = y0 + k as f32 * fh + spec.sill + spec.h * 0.5;
-        for i in 0..count {
-            let t = -usable * 0.5 + (i as f32 + 0.5) * step;
-            // The flat frame (for distance) hides behind the reveal's front.
-            face.window_frame(g, c, t, y, w, spec.h, 0.14, spec.frame);
-            let r: f32 = rng.random();
-            let boarded = r < spec.boarded;
-            if boarded {
-                face.glaze(g, c, t, y, PANE, w, spec.h, Pane::Boarded);
-            } else if coin(rng, spec.lit) {
-                let wc = pick(rng, &c.style.window_colors);
-                let col = mul(wc, rng.random_range(0.55..1.0));
-                face.glaze(g, c, t, y, PANE, w, spec.h, Pane::Lit(col));
-            } else {
-                face.glaze(g, c, t, y, PANE, w, spec.h, Pane::Dark);
-            }
-            set_in_window(g, c, face, t, y, w, spec.h, look, boarded);
-            if coin(rng, spec.ac) {
-                ac_unit(g, c, face, t + w * 0.25, y - spec.h * 0.5 - 0.35, 0.32);
-            }
+    for Slot { t, y, w, h, .. } in punched_slots(face.len, y0, floors, fh, spec) {
+        // The flat frame (for distance) hides behind the reveal's front.
+        face.window_frame(g, c, t, y, w, h, 0.14, spec.frame);
+        let boarded = matches!(punched_pane(g, c, rng, face, t, y, w, spec), Pane::Boarded);
+        set_in_window(g, c, face, t, y, w, h, look, boarded);
+        if coin(rng, spec.ac) {
+            ac_unit(g, c, face, t + w * 0.25, y - h * 0.5 - 0.35, 0.32);
         }
     }
 }
@@ -663,14 +643,10 @@ fn crack_line(g: &mut Geometry, c: &Ctx, face: &Face, s: Surface, t: f32, y: f32
 /// `spec`: each window's `t` and width; and each storey's sill-to-head
 /// heights over `floors` from `y0`. For [`wall_grain`].
 pub(crate) fn window_grid(face: &Face, spec: &WindowSpec, y0: f32, floors: i32, fh: f32) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
-    let usable = face.len - 1.4;
-    let count = (usable / spec.spacing).floor() as i32;
-    if count < 1 {
-        return (Vec::new(), Vec::new());
+    let slots: Vec<(f32, f32)> = punched_slots(face.len, y0, 1, fh, spec).map(|s| (s.t, s.w)).collect();
+    if slots.is_empty() {
+        return (slots, Vec::new());
     }
-    let step = usable / count as f32;
-    let w = spec.w.min(step * 0.8);
-    let slots = (0..count).map(|i| (-usable * 0.5 + (i as f32 + 0.5) * step, w)).collect();
     let rows = (0..floors).map(|k| {
         let y = y0 + k as f32 * fh + spec.sill;
         (y, y + spec.h)

@@ -235,7 +235,11 @@ impl World {
         let from = self.version;
         self.load_report = Some(super::migrations::LoadReport { from_version: from, ..Default::default() });
         self.derive_settings();
+        let shares = self.services.stats.coverage;
         self.repair();
+        if from < SAVE_VERSION {
+            self.catch_up();
+        }
         // [r30-roads] A city laid by older rules keeps its ways as built
         // (`legacy_ways`), before anything is measured or laid (migration 7
         // lays the roads to give old pieces their way).
@@ -245,11 +249,11 @@ impl World {
         self.version = SAVE_VERSION;
         self.rebuild_derived();
         self.migrate(from, super::migrations::Stage::Settled);
-        // [r25-flags] Ferry riders waiting off their pier's deck stand at
-        // their spot on it (a repair: play still leaves some off it). It
-        // reads the ports, so after the rebuild.
-        crate::prof!("al_riders_onto_the_deck", self.riders_onto_the_deck());
-        self.settle_after_load();
+        if from < SAVE_VERSION {
+            self.settle_older();
+        }
+        self.refresh_on_offer();
+        crate::prof!("al_recut_parcels", self.recut_parcels());
         self.relay_if_rules_changed();
         crate::prof!("al_plan_changed", self.plan_changed());
         self.events.push(SimEvent::PlanChanged);
@@ -269,9 +273,20 @@ impl World {
         crate::prof!("al_refresh_car_light", self.refresh_car_light());
         // [r39-crash] The lots as they settled.
         crate::prof!("al_coverage_settled", self.coverage_in_step());
+        // [r44-tidy] (The shares of homes covered as saved: play counts them
+        // when a station, a road or a lot changes.)
+        if self.loads_as_saved() {
+            self.services.stats.coverage = shares;
+        }
         // Why each vehicle stands (not saved), for the inspector at once.
         self.traffic.refresh_reasons();
         self.parcel_cut.loading = false;
+    }
+
+    /// [r44-tidy] Whether a save of today's version is being loaded: what
+    /// play has not caught up with yet is left for play to do.
+    pub(in crate::world) fn loads_as_saved(&self) -> bool {
+        self.parcel_cut.loading && self.load_report.as_ref().is_some_and(|r| r.from_version >= SAVE_VERSION)
     }
 
     /// Settings derived from the saved ones: speeds follow the time scale,
@@ -297,9 +312,16 @@ impl World {
             self.land_value.set(crate::land_value::LandValue::new(self.grid_half(32.0), 32.0));
         }
         crate::prof!("al_validate", self.validate());
-        crate::prof!("al_through_cars", self.repair_through_cars());
         // [people] Everyone belongs to a household that lists them.
         crate::prof!("al_repair_households", self.repair_households());
+    }
+
+    /// [r44-tidy] What an older build may have left out of step in ways
+    /// play puts right on its own clock (at midnight, on the hour). Only for
+    /// an older save: on one of today's this ran play's passes ahead of
+    /// their time, and the city that was loaded was not the city saved.
+    fn catch_up(&mut self) {
+        crate::prof!("al_through_cars", self.repair_through_cars());
         // [r23-life] Newcomers since midnight have no birth day yet (the
         // midnight pass gives them one): from their age, children linked
         // to their parents.
@@ -393,16 +415,15 @@ impl World {
             }
         }
         crate::prof!("al_refresh_legs", self.transit.refresh_legs(&self.traffic.net));
-        // Trains are not saved: their riders are set down.
-        let on_trains: Vec<CitizenId> = self.citizens.iter().filter(|(_, c)| matches!(c.activity, Activity::OnTrain { .. })).map(|(id, _)| id).collect();
+        // Riders of a train that does not list them (a save from before
+        // trains were saved) are set down.
+        let trains = &self.rail.trains;
+        let on_trains: Vec<CitizenId> = self.citizens.iter().filter(|(id, c)| matches!(c.activity, Activity::OnTrain { train } if !trains.get(train).is_some_and(|t| t.passengers.contains(id)))).map(|(id, _)| id).collect();
         for id in on_trains {
             let pos = self.citizens[id].pos;
             self.citizens[id].transit = None;
             crate::prof!("al_strand_driver", self.strand_driver(id, pos));
         }
-        // [ped-highway] People a save left standing on a highway or ramp
-        // walk to the pavement.
-        crate::prof!("al_rescue_stranded", self.rescue_stranded());
         crate::prof!("al_refresh_facility_cache", self.refresh_facility_cache());
         // [land] A cold pressure grid (it warms on the first hourly sample)
         // when the save's cannot be used; stale references dropped.
@@ -412,17 +433,21 @@ impl World {
         // [sweep-sim] Grids that do not cover the far islands grow (cells
         // keep their place; land value refills, pressure warms again).
         crate::prof!("al_grow_grids", self.grow_grids());
-        crate::prof!("al_prune_estate", self.prune_estate());
+        // [r44-tidy] (Play's own, every night.)
+        if !self.loads_as_saved() {
+            crate::prof!("al_prune_estate", self.prune_estate());
+        }
         if self.config.social && self.social_concern.is_none() {
             self.social_concern = self.concern_of_the_week();
         }
         crate::prof!("al_subway_after_load", self.subway_after_load());
         // [r14-photofix] Hunger demand from the first tick after a load.
         crate::prof!("al_food_need_after_load", self.food_need_after_load());
-        // [cable] Riders aboard a cabin (not saved) set down at a station.
+        // [cable] Riders of a cabin that does not list them set down at a
+        // station.
         crate::prof!("al_cable_after_load", self.cable_after_load());
         // [ferry-islands] The crossings (not saved), and riders whose boat
-        // (ships are not saved) is gone set down where they were going.
+        // is gone set down where they were going.
         crate::prof!("al_refresh_ferry_links", self.refresh_ferry_links());
         crate::prof!("al_ferries_after_load", self.ferries_after_load());
         crate::prof!("al_seats_after_load", self.seats_after_load());
@@ -437,12 +462,14 @@ impl World {
         }
     }
 
-    /// The tenants, the economy's figures and the parcels (derived, saved
-    /// with the lots) from the city as loaded.
-    fn settle_after_load(&mut self) {
+    /// [`World::catch_up`] for what reads the caches: the ferry riders'
+    /// spots on the deck, people left standing on a highway or ramp, the
+    /// tenants and the economy's figures.
+    fn settle_older(&mut self) {
+        crate::prof!("al_rescue_stranded", self.rescue_stranded());
+        crate::prof!("al_riders_onto_the_deck", self.riders_onto_the_deck());
         crate::prof!("al_sync_tenants", self.sync_tenants());
         crate::prof!("al_update_economy", self.update_economy());
-        crate::prof!("al_recut_parcels", self.recut_parcels());
     }
 
     /// Drop every reference to something that is not there: a hand-edited
@@ -511,15 +538,23 @@ impl World {
                 c.household = None;
             }
         }
+        // [r44-tidy] What play leaves for a while and then sees to itself
+        // stays in a save of today's version: a trip to a building that has
+        // just gone (`arrive`), a car in a garage pulled down
+        // (`hourly_vehicles`), a rider whose vehicle has left.
+        let as_saved = self.loads_as_saved();
         let buildings = &self.buildings;
         let routes = &self.transit.routes;
         for (id, c) in self.citizens.iter_mut() {
             let mut lost = false;
-            for slot in [&mut c.home, &mut c.work, &mut c.inside, &mut c.parked_at] {
+            for slot in [&mut c.home, &mut c.work, &mut c.inside] {
                 if slot.is_some_and(|b| !buildings.contains_key(b)) {
                     *slot = None;
                     lost = true;
                 }
+            }
+            if !as_saved && c.parked_at.is_some_and(|b| !buildings.contains_key(b)) {
+                c.parked_at = None;
             }
             let trip_ok = match c.transit.map(|t| t.leg) {
                 None => true,
@@ -530,22 +565,26 @@ impl World {
                 Some(TransitLeg::Taxi) => true,
                 Some(TransitLeg::Ferry { board, alight }) => buildings.contains_key(board) && buildings.contains_key(alight),
                 Some(TransitLeg::Cable { line, board, alight }) => self.cable.lines.get(line).is_some_and(|l| l.index_of(board).is_some() && l.index_of(alight).is_some()),
-            } && c.transit.is_none_or(|t| buildings.contains_key(t.target));
+            } && (as_saved || c.transit.is_none_or(|t| buildings.contains_key(t.target)));
             if !trip_ok {
                 c.transit = None;
                 lost = true;
             }
             let target_gone = match &c.activity {
                 Activity::Visiting(b) | Activity::Sitting { park: b, .. } => !buildings.contains_key(*b),
-                Activity::Traveling { to: Some(b), .. } | Activity::Driving { to: Some(b), .. } => !buildings.contains_key(*b),
-                Activity::AtHome => c.home.is_none(),
-                Activity::Working => c.work.is_none(),
-                Activity::Waiting { .. } | Activity::Riding { .. } | Activity::OnTrain { .. } => c.transit.is_none(),
+                Activity::Traveling { to: Some(b), .. } | Activity::Driving { to: Some(b), .. } => !as_saved && !buildings.contains_key(*b),
+                // [r44-tidy] (Moved out while in, laid off at the desk: they
+                // stay till they next decide.)
+                Activity::AtHome => c.home.is_none() && c.inside.is_none(),
+                Activity::Working => c.work.is_none() && c.inside.is_none(),
+                // (A food truck's crew and a cab's fare ride with no line.)
+                Activity::Riding { bus } => !as_saved && !self.traffic.cars.contains_key(*bus),
+                Activity::Waiting { .. } | Activity::OnTrain { .. } => c.transit.is_none(),
                 Activity::OnFerry { to, .. } => c.transit.is_none() || !buildings.contains_key(*to),
                 Activity::Flying { drone } => self.air.drones.get(*drone).and_then(|d| d.aboard()) != Some(id),
-                // Trains are not saved: `subway_after_load` sets riders down.
+                // (No such train: `subway_after_load` sets riders down.)
                 Activity::OnMetro { .. } => c.transit.is_none(),
-                // [cable] Cabins' riders are not saved: `cable_after_load`.
+                // [cable] (Not in a cabin's list: `cable_after_load`.)
                 Activity::OnCable { line, .. } => c.transit.is_none() || !self.cable.lines.contains_key(*line),
                 _ => false,
             };
@@ -560,7 +599,8 @@ impl World {
         // it gets there (`lorry_arrived` looks every building up), and a bus
         // whose line is gone lets its riders off (`validate` above already
         // set them to decide again) and heads for its depot when it reaches
-        // the end of this leg. Riders who no longer exist get off.
+        // the end of this leg. Riders who no longer exist get off where the
+        // ride ends, as in play.
         for car in self.traffic.cars.values_mut() {
             if let Some(bus) = car.bus.as_mut() {
                 if !routes.contains_key(bus.route) {
@@ -568,16 +608,31 @@ impl World {
                     bus.to_depot = true;
                     bus.next_stop = usize::MAX;
                 }
-                bus.passengers.retain(|p| self.citizens.contains_key(*p));
             }
         }
+        // [r44-tidy] A train on track that is not there goes, and its goods
+        // are ordered again.
+        let nodes = self.roads.nodes.len();
+        let mut unridden = Vec::new();
+        self.rail.trains.retain(|_, t| {
+            t.cargo.retain(|c| building_ids.contains(&c.to));
+            let there = t.poly.len() >= 2 && t.nodes.iter().all(|n| (n.0 as usize) < nodes);
+            if !there {
+                unridden.append(&mut t.cargo);
+            }
+            there
+        });
+        self.rail.orders.extend(unridden.into_iter().map(|cargo| crate::rail::RailOrder { cargo, since: tick }));
+        let lines = &self.subway.lines;
+        self.subway.trains.retain(|_, t| lines.contains_key(t.line) && t.run.poly.len() >= 2);
+        self.ports.ships.retain(|_, s| s.path.len() >= 2 && building_ids.contains(&s.port));
     }
 
     /// [services] A car with no driver, owner, cargo or bus that no system
     /// tracks (service units, tow and garbage trucks) is through traffic.
-    /// Saves from before `Errand::Through` marked it only so, and a save
-    /// can still hold such cars (r28-saves found 4 in Harvey's DC2 at day
-    /// 68), so this runs on every load.
+    /// Saves from before `Errand::Through` marked it only so. (Play still
+    /// leaves a few a day in a big city, r28-saves: they drive to the end of
+    /// their route and are put away there, `unclaimed_arrival`.)
     fn repair_through_cars(&mut self) {
         use crate::vehicle::Errand;
         let mut tracked: std::collections::HashSet<CarId> = self.services.units.values().filter_map(|u| u.car).collect();

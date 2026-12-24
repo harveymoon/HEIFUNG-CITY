@@ -52,5 +52,5 @@ pub fn draw(gizmos: &mut Gizmos, w: &World, id: TruckId, f: f32) {
     }
     let Some((p, h)) = pose(w, id, f) else { return };
     let (len, wid) = size(w, id);
-    vehicle_box(gizmos, p, h, len + 0.4, wid + 0.4, w.surface_height(p) + 0.35, GOLD);
+    vehicle_box(gizmos, p, h, len + 0.4, wid + 0.4, nd_procgen::drawn_ground::surface(w, p) + 0.35, GOLD);
 }

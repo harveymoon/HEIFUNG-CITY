@@ -37,11 +37,11 @@ pub fn pick(w: &World, p: SVec2) -> Option<u32> {
 pub fn draw(gizmos: &mut Gizmos, w: &World, id: u32) {
     let Some(b) = w.tolls.get(id) else { return };
     let (c, dir, depth, wide) = footprint(w, b);
-    let y = w.surface_height(c);
+    let y = nd_procgen::drawn_ground::surface(w, c);
     crate::overlay::shapes::vehicle_box(gizmos, c, dir.y.atan2(dir.x), depth + 1.0, wide + 1.0, y + 0.35, GOLD);
     // Ticks along the road where drivers start braking for it, both ways.
     let right = SVec2::new(-dir.y, dir.x);
-    let lift = |p: SVec2| Vec3::new(p.x, w.surface_height(p) + 0.6, p.y);
+    let lift = |p: SVec2| Vec3::new(p.x, nd_procgen::drawn_ground::surface(w, p) + 0.6, p.y);
     for side in [-1.0f32, 1.0] {
         let at = c + dir * side * nd_sim::tolls::APPROACH_M;
         gizmos.line(lift(at - right * wide * 0.5), lift(at + right * wide * 0.5), GOLD.with_alpha(0.45));

@@ -48,6 +48,9 @@ pub const SHELF: f32 = 0.2;
 /// How far inside the shoreline the bank is filled up to its height, meters
 /// (the simulation's ground is a coarse grid that dips early).
 pub const BANK_FILL: f32 = 12.0;
+/// How near a cut run of shore the sand is gone, and how far off it is as
+/// wide as ever, meters (from the run, the sand itself lying up to 6 m out).
+const CUT_TAPER: [f32; 2] = [8.0, 28.0];
 /// As far as a hard edge matters, meters.
 pub const HARD_REACH: f32 = 60.0;
 
@@ -76,7 +79,12 @@ impl CoastSpot {
     /// shore, where calm water keeps its earth bank or quay wall
     /// (`water_edge`).
     pub fn beach(&self) -> bool {
-        self.surf > 0.3 && self.reach > 3.0
+        self.surf > 0.3 && self.sandy()
+    }
+
+    /// Is there sand enough to be the shore itself?
+    pub fn sandy(&self) -> bool {
+        self.reach > 3.0
     }
 
     /// How sandy the shore is, 0 (rock) to 1 (sand).
@@ -85,6 +93,14 @@ impl CoastSpot {
         let hi = CALM_REACH[1] + (OPEN_REACH[1] - CALM_REACH[1]) * self.surf;
         ((self.reach - lo) / (hi - lo)).clamp(0.0, 1.0)
     }
+}
+
+/// [r44-ground] What the map alone says of a coast, kept between calls: the
+/// coast with nothing built, and its shore in pieces
+/// (`water_edge::shore_lines`).
+pub(crate) struct Map {
+    coast: Coast,
+    pub(crate) shore: Vec<Vec<crate::water_edge::ShorePiece>>,
 }
 
 /// The coast of one landscape. The distances and the openness depend on the
@@ -98,6 +114,9 @@ pub struct Coast {
     /// The width of the sand with nothing built.
     wild: Vec<f32>,
     reach: Vec<f32>,
+    /// The same before it narrows beside a cut run of shore, whose bank is
+    /// filled up as behind the sand.
+    laid: Vec<f32>,
     hard: Vec<f32>,
 }
 
@@ -212,32 +231,85 @@ fn bilinear(v: &[f32], n: usize, half: f32, cell: f32, p: Vec2) -> f32 {
 }
 
 impl Coast {
-    /// The coast as `world` stands now (the map's part kept between calls).
+    /// The coast as `world` stands now (the map's part kept between calls;
+    /// a redraw of the ground asks its probe, which keeps it).
     pub fn of(world: &World) -> Coast {
-        let mut c = (*Self::map_of(world)).clone();
+        crate::lot_ground::TerrainProbe::new(world).into_coast()
+    }
+
+    /// The coast before the shore is cut: what says where it may be
+    /// (`water_edge::cut_pieces`).
+    pub(crate) fn uncut(world: &World) -> Coast {
+        let mut c = Self::map_of(world).coast.clone();
         c.update(world);
         c
     }
 
-    /// The coast of `world` at one point (what [`Coast::of`] says there, for
-    /// a building's own few questions).
+    /// [r44-ground] This coast with the shore `cut` out of it for banks and
+    /// walls: the sand narrows to nothing over the last [`CUT_TAPER`] meters
+    /// before a cut run, whose water starts at the simulation's own line.
+    /// The two met in a square notch as deep as the sand was wide.
+    pub(crate) fn beside_cuts(&self, cut: &[crate::water_edge::ShorePiece]) -> Coast {
+        let mut c = self.clone();
+        if c.n == 0 {
+            return c;
+        }
+        let mut far = vec![f32::MAX; c.n * c.n];
+        let [from, to] = CUT_TAPER;
+        for pc in cut {
+            c.near(pc.a, pc.b, to, |k, d| far[k] = far[k].min(d));
+        }
+        for (r, d) in c.reach.iter_mut().zip(far).filter(|(_, d)| *d < to) {
+            *r *= smoothstep(from, to, d);
+        }
+        c
+    }
+
+    /// The coast of `world` at one point: what [`Coast::of`] says there, for
+    /// a building's own few questions, with only the map around it looked at.
     pub fn spot(world: &World, p: Vec2) -> Option<CoastSpot> {
-        let c = Self::map_of(world);
-        let s = c.at(p)?;
-        let hard = hard_edges(world).into_iter().map(|(a, b, r)| (project_on_segment(p, a, b).1.distance(p) - r).max(0.0)).fold(HARD_REACH, f32::min);
-        let beach = public_beaches(world).into_iter().map(|(c, r)| c.distance(p) - r).fold(f32::MAX, f32::min);
-        Some(CoastSpot { reach: built_reach(s.reach, s.surf, beach, hard), hard, ..s })
+        let map = Self::map_of(world);
+        let (edges, beaches) = (hard_edges(world), public_beaches(world));
+        // (reach, hard) at a grid point, as `update` has them.
+        let uncut = |q: Vec2| {
+            let s = map.coast.at(q).unwrap_or_default();
+            let hard = edges.iter().map(|&(a, b, r)| (project_on_segment(q, a, b).1.distance(q) - r).max(0.0)).fold(HARD_REACH, f32::min);
+            let beach = beaches.iter().map(|(c, r)| c.distance(q) - r).fold(f32::MAX, f32::min);
+            [built_reach(s.reach, s.surf, beach, hard), hard]
+        };
+        let s = map.coast.between(p, &uncut)?;
+        if s.reach <= 0.0 {
+            return Some(s);
+        }
+        // [r44-ground] And narrowed beside the cut shore (`beside_cuts`).
+        let [from, to] = CUT_TAPER;
+        let cut = crate::water_edge::cut_near(world, p, to + COAST_CELL * std::f32::consts::SQRT_2, &|q| map.coast.between(q, &uncut));
+        map.coast.between(p, &|q| {
+            let d = cut.iter().map(|pc| project_on_segment(q, pc.a, pc.b).1.distance(q)).fold(f32::MAX, f32::min);
+            let [reach, hard] = uncut(q);
+            [reach * smoothstep(from, to, d), hard]
+        })
+    }
+
+    /// The coast at `p` with the sand's width and the nearest hard edge read
+    /// between what `of` says of the four grid points around it.
+    fn between(&self, p: Vec2, of: &dyn Fn(Vec2) -> [f32; 2]) -> Option<CoastSpot> {
+        let s = self.at(p)?;
+        let o = ((p + Vec2::splat(self.half)) / COAST_CELL).floor() * COAST_CELL - Vec2::splat(self.half);
+        let v = [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE].map(|c| of(o + c * COAST_CELL));
+        let read = |k: usize| bilinear(&v.map(|v| v[k]), 2, 0.0, COAST_CELL, p - o);
+        Some(CoastSpot { reach: read(0), hard: read(1), ..s })
     }
 
     /// The part that depends on the map alone, worked out once per landscape.
-    fn map_of(world: &World) -> Arc<Coast> {
+    pub(crate) fn map_of(world: &World) -> Arc<Map> {
         let land: &Landscape = &world.landscape;
-        static KEPT: Mutex<Vec<((u64, u32, u64), Arc<Coast>)>> = Mutex::new(Vec::new());
+        static KEPT: Mutex<Vec<((u64, u32, u64), Arc<Map>)>> = Mutex::new(Vec::new());
         let key = (world.landscape.version(), land.land_half().to_bits(), land.params.seed);
         if let Some((_, c)) = KEPT.lock().expect("coast maps").iter().find(|(k, _)| *k == key) {
             return c.clone();
         }
-        let c = Arc::new(Self::new(land));
+        let c = Arc::new(Map { coast: Self::new(land), shore: crate::water_edge::shore_lines(land) });
         let mut kept = KEPT.lock().expect("coast maps");
         if kept.len() >= 4 {
             kept.remove(0);
@@ -250,7 +322,7 @@ impl Coast {
         let half = land.land_half() + 400.0;
         let n = (half * 2.0 / COAST_CELL).round() as usize + 1;
         if land.is_flat() {
-            return Coast { half, n: 0, d: Vec::new(), surf: Vec::new(), wild: Vec::new(), reach: Vec::new(), hard: Vec::new() };
+            return Coast { half, n: 0, d: Vec::new(), surf: Vec::new(), wild: Vec::new(), reach: Vec::new(), laid: Vec::new(), hard: Vec::new() };
         }
         let far = crate::horizon::FarLand::new(land);
         let edge = land.land_half();
@@ -294,7 +366,7 @@ impl Coast {
                 (calm + (wide - calm) * s) * smoothstep(0.35, 0.9, salt.at(p))
             })
             .collect();
-        Coast { half, n, d, surf, reach: wild.clone(), hard: vec![HARD_REACH; n * n], wild }
+        Coast { half, n, d, surf, reach: wild.clone(), laid: wild.clone(), hard: vec![HARD_REACH; n * n], wild }
     }
 
     /// Read what is built on the water again: the sand gives way to docks,
@@ -315,8 +387,15 @@ impl Coast {
         let reach: Vec<f32> = (0..self.n * self.n).map(|k| built_reach(self.wild[k], self.surf[k], beach[k], hard[k])).collect();
         let moved = hard != self.hard || reach != self.reach;
         self.hard = hard;
+        self.laid = reach.clone();
         self.reach = reach;
         moved
+    }
+
+    /// [r44-ground] Is `other` (of the same map) the same coast: neither
+    /// built on nor given a beach anywhere since.
+    pub fn same_as(&self, other: &Coast) -> bool {
+        self.hard == other.hard && self.reach == other.reach && self.laid == other.laid
     }
 
     /// `f(index, distance)` for every grid point within `r` of a segment.
@@ -348,7 +427,8 @@ impl Coast {
     /// the ground there is raised to it, never lowered.
     pub fn floor(&self, p: Vec2) -> Option<f32> {
         let s = self.at(p)?;
-        if s.reach <= 0.5 || s.d > BANK_FILL {
+        let sand = if s.d < 0.0 { s.reach } else { bilinear(&self.laid, self.n, self.half, COAST_CELL, p) };
+        if sand <= 0.5 || s.d > BANK_FILL {
             return None;
         }
         // Just inside the shoreline the simulation's coarse ground already
@@ -615,7 +695,8 @@ mod tests {
         let before = built_key(&mill);
         mill.lots[id].land_use = LandUse::Industrial;
         assert!(built_key(&mill) != before);
-        assert!(Coast::spot(&mill, mill.lots[id].polygon[0]).unwrap().hard < 0.01);
+        // (Within a cell of the coast's grid, which the drawn sand is read from.)
+        assert!(Coast::spot(&mill, mill.lots[id].polygon[0]).unwrap().hard < COAST_CELL);
         // A jetty on an island's beach.
         let (p, s) = shallows(&isle, 12.0).into_iter().find(|(_, s)| s.reach > 14.0).expect("a beach");
         let sea = Vec2::X;
@@ -639,5 +720,59 @@ mod tests {
         assert_eq!(built_reach(0.0, 0.0, 0.0, HARD_REACH), 0.0, "but not up a river");
         let one = Coast::spot(&w, p).expect("on the map");
         assert!((one.reach - s.reach).abs() < 0.05 && (one.surf - s.surf).abs() < 0.01, "{one:?} {s:?}");
+    }
+
+    /// [r44-ground] The sand narrows to nothing toward a cut run of shore,
+    /// with no step, and is as wide as ever 30 m from it. A sandy calm shore
+    /// whose ground is low is cut only between two runs with no room for sand
+    /// between them, where it always is: walls stopped short there.
+    #[test]
+    fn the_sand_ends_before_a_cut_run_begins() {
+        let (w, _, _) = crate::citygen::generate_world(crate::citygen::CityPreset::CoastalRiver, 2);
+        let probe = crate::lot_ground::TerrainProbe::new(&w);
+        let (cut, wide, c) = (probe.cut_shore(), probe.uncut_coast(), probe.coast());
+        assert!(!cut.is_empty());
+        let away = |p: Vec2| cut.iter().map(|pc| project_on_segment(p, pc.a, pc.b).1.distance(p)).fold(f32::MAX, f32::min);
+        let (mut gone, mut kept) = (0, 0);
+        for (k, p) in grid(c.n, c.half).enumerate().filter(|(k, _)| wide.reach[*k] > 1.0) {
+            let d = away(p);
+            assert!(c.reach[k] <= wide.reach[k]);
+            if d <= CUT_TAPER[0] {
+                assert_eq!(c.reach[k], 0.0, "{d} m from a cut run at {p}");
+                gone += 1;
+            } else if d >= CUT_TAPER[1] {
+                assert_eq!(c.reach[k], wide.reach[k]);
+                kept += 1;
+            }
+        }
+        assert!(gone > 10 && kept > 1000, "{gone} {kept}");
+        use crate::water_edge::{ShorePiece, SAND_ROOM, WALL_FROM};
+        let low_sand = |pc: &ShorePiece| wide.at(pc.at(0.5, 0.0)).unwrap().sandy() && [0.0, 0.5, 1.0].iter().all(|&t| probe.height(pc.a.lerp(pc.b, t)) <= WALL_FROM);
+        for line in &Coast::map_of(&w).shore {
+            let is_cut: Vec<bool> = line.iter().map(|pc| cut.iter().any(|c| c.a == pc.a && c.b == pc.b)).collect();
+            let own: Vec<usize> = (0..line.len()).filter(|&k| is_cut[k] && !low_sand(&line[k])).collect();
+            let mut between = vec![false; line.len()];
+            for gap in own.windows(2).map(|o| o[0] + 1..o[1]) {
+                let room = line[gap.clone()].iter().map(ShorePiece::len).sum::<f32>() >= SAND_ROOM;
+                if !room && is_cut[gap.clone()].contains(&true) {
+                    assert!(is_cut[gap.clone()].iter().all(|c| *c), "a wall open at {}", line[gap.start].a);
+                    between[gap].fill(true);
+                }
+            }
+            for k in (0..line.len()).filter(|&k| is_cut[k] && low_sand(&line[k])) {
+                assert!(between[k], "a notch in the sand at {}", line[k].a);
+            }
+        }
+        // One point asked for alone (how far a building's jetty has to run
+        // over the sand) has the same answer, beside the cuts and away.
+        for narrowed in [true, false] {
+            let sandy = grid(c.n, c.half).enumerate().filter(|(k, p)| wide.reach[*k] > 1.0 && p.abs().max_element() < c.half - 20.0);
+            let at: Vec<Vec2> = sandy.filter(|(k, _)| (wide.reach[*k] > c.reach[*k] + 0.5) == narrowed).map(|(_, p)| p + Vec2::new(2.5, 1.0)).collect();
+            assert!(at.len() > 40, "{} places", at.len());
+            for p in at.iter().step_by(at.len() / 40) {
+                let (one, all) = (Coast::spot(&w, *p).unwrap(), c.at(*p).unwrap());
+                assert!((one.reach - all.reach).abs() < 0.02 && (one.hard - all.hard).abs() < 0.02, "at {p}: {one:?}, drawn {all:?}");
+            }
+        }
     }
 }

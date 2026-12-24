@@ -206,7 +206,7 @@ pub fn place_pin(mut contexts: EguiContexts, tools: Res<crate::tools::ToolState>
     let Ok(ctx) = contexts.ctx_mut() else { return };
     let at = tools.cursor_pin.and_then(|p| {
         let (camera, gt) = cams.iter().next()?;
-        let v = camera.world_to_viewport(gt, Vec3::new(p.x, sim.world.ground_height(p), p.y)).ok()?;
+        let v = camera.world_to_viewport(gt, Vec3::new(p.x, nd_procgen::drawn_ground::surface(&sim.world, p), p.y)).ok()?;
         Some(theme::to_points(ctx, v))
     });
     ctx.data_mut(|d| d.insert_temp(pin_id(), at));

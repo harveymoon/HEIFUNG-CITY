@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// How far apart the two edge lines are where the ramp's asphalt is clear of
+/// the carriageway's (each reaches half a shoulder past its line).
+const CLEAR_GAP: f32 = SHOULDER + 0.05;
+
 /// The lines of a ramp's join with a highway carriageway at a node, as
 /// straight lines from the node: the carriageway's edge line on the ramp's
 /// side and the ramp's edge lines and outer asphalt edge.
@@ -24,6 +28,8 @@ pub(super) struct GoreLines {
     pub(super) clear: f32,
     /// [interchange] Length of the ramp's first piece (its straight lead).
     pub(super) len: f32,
+    /// The carriageway's piece on the ramp's side of the node.
+    pub(super) carriageway: SegmentId,
 }
 
 impl GoreLines {
@@ -45,6 +51,23 @@ impl GoreLines {
     pub(super) fn out(&self, s: f32, p: Vec2) -> f32 {
         (p - self.eh(s)).dot(self.nh)
     }
+
+    /// How much of the ramp's height the join has at `p`, the rest being the
+    /// carriageway's: none along the carriageway's edge line, all of it on
+    /// the ramp's outer edge, and by where the ramp's own strip begins
+    /// (`clear`) on the whole ramp.
+    pub(super) fn ramp_share(&self, p: Vec2) -> f32 {
+        let q = p - self.at;
+        // Out from the carriageway's edge line; in from the ramp's inner one.
+        let (out, on) = ((q.dot(self.nh) - self.hh).max(0.0), self.hr - q.dot(self.nr));
+        let width = self.hr + self.hw_r;
+        let gap = out - on;
+        if gap <= 0.0 {
+            return (out / (gap + width).max(0.1)).min(1.0);
+        }
+        let inner = (gap / CLEAR_GAP).min(1.0);
+        if on < 0.0 { inner * out / gap } else { inner + (1.0 - inner) * (on / width).min(1.0) }
+    }
 }
 
 pub(super) fn gore_lines(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> Option<GoreLines> {
@@ -64,16 +87,14 @@ pub(super) fn gore_lines(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> 
     let nh = { let n = Vec2::new(-dh.y, dh.x); if n.dot(dr) >= 0.0 { n } else { -n } };
     let nr = { let n = Vec2::new(-dr.y, dr.x); if n.dot(dh) >= 0.0 { n } else { -n } };
     let len = { let (a, b) = roads.segment_points(ramp); a.distance(b) };
-    let mut g = GoreLines { at, dh, dr, nh, nr, hh, hr, hw_r, parted: f32::INFINITY, clear: f32::INFINITY, len };
+    let mut g = GoreLines { at, dh, dr, nh, nr, hh, hr, hw_r, parted: f32::INFINITY, clear: f32::INFINITY, len, carriageway: hw_seg };
     let mut s = 0.0f32;
     while s <= len.min(150.0) {
         let gap = g.out(s, g.er(s));
         if gap > 0.15 && g.parted.is_infinite() {
             g.parted = s;
         }
-        // Clear when the two asphalt edges have parted (each 0.75 m out
-        // past its edge line).
-        if gap > SHOULDER + 0.05 {
+        if gap > CLEAR_GAP {
             g.clear = s;
             break;
         }
@@ -89,10 +110,10 @@ pub(super) fn gore_lines(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> 
 /// point. The ramp's own strip and markings begin where it is clear
 /// (`GoreLines::clear`): drawn from the node on the carriageway's centre
 /// line, its edge lines used to cross the carriageway's lanes in an X.
-pub(super) fn ramp_gore(g: &mut Geometry, roads: &RoadNetwork, node: NodeId, ramp: SegmentId, asphalt: [f32; 4], paint: [f32; 4]) {
-    let Some(gl) = gore_lines(roads, node, ramp) else { return };
+pub(super) fn ramp_gore(g: &mut Geometry, gl: &GoreLines, asphalt: [f32; 4], paint: [f32; 4]) {
     // The widening: from where the ramp's outer edge leaves the carriageway
-    // to where the ramp is clear.
+    // to where the ramp is clear. (Past the gore's point its inner side is the
+    // ramp's own, where the gore ends: the two may lie at different heights.)
     let mut taper_h: Vec<Vec2> = Vec::new();
     let mut taper_o: Vec<Vec2> = Vec::new();
     let mut outline: Vec<Vec2> = Vec::new();
@@ -100,7 +121,7 @@ pub(super) fn ramp_gore(g: &mut Geometry, roads: &RoadNetwork, node: NodeId, ram
     let mut s = 0.0f32;
     while s <= end + 1e-3 {
         if gl.out(s, gl.eo(s)) > 0.0 {
-            taper_h.push(gl.eh(s));
+            taper_h.push(if s < gl.parted { gl.eh(s) } else { gl.er(s) });
             taper_o.push(gl.eo(s));
         }
         if gl.out(s, gl.eo_line(s)) > 0.0 {
@@ -145,7 +166,6 @@ pub(super) fn ramp_gore(g: &mut Geometry, roads: &RoadNetwork, node: NodeId, ram
         s += 0.5;
     }
     if side_h.len() >= 2 {
-        // Above the widening's asphalt, which it overlaps up to `clear`.
         for k in 0..side_h.len() - 1 {
             g.part(Asphalt).ground_polygon(&[side_h[k], side_h[k + 1], side_r[k + 1], side_r[k]], ASPHALT_Y + 0.007, asphalt);
         }

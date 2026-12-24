@@ -485,7 +485,7 @@ draws from the sim's random streams):
   by 4-20 % and lit 0.86-1.0 by a hash of the lot's centre; parks keep their
   own `lawn_colour` (`ground_plain`). The open ground and verges where the
   palette's ground is grass green are toned the same way
-  (`terrain::heightfield::open_grass`, shared with the far ground).
+  (shared with the far ground).
 - **Scaffold netting** (`construction.rs netting`, `Surface::Net`) [r43-color]:
   see-through mesh (alpha 0.6-0.88, the scaffold and the wall show behind) in
   one quiet color a site, its contractor's (`Coat::net`), so towers going up
@@ -619,7 +619,7 @@ up to the new pieces:
 - **Gallery checks**: the live-music hall's back (`music_hall_back`: brick
   piers and a cast band on a brick hall, two fire exits with canopy lamps,
   air handlers, downpipes); the twist tower's lit panes laid on the twisted
-  glass (`commercial::twist_lights`: the flat panes crossed the ruled
+  glass (the flat panes crossed the ruled
   facets and showed as white wedges after dark); the tidal plant's land
   side (`waterworks::tidal_pad`: switchyard, control block and car park,
   roadway, grass margins on the free pad).
@@ -892,8 +892,9 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
   on the task pool ahead of the sun and blends the two either side of it, so the sky moves smoothly and
   the 1.8 ms build never lands on the main thread (it was a hitch several times a second at 64x and up).
   It paints the dome, gives the sun's colour and strength through the air, the horizon the fog fades
-  into (aerial perspective) and the shade's fill. A twilight gain (`twilight_gain`, up to 2.5x once the
-  sun is down) stands in for the light scattered more than once, which is most of the blue hour's sky.
+  into (aerial perspective) and the shade's fill. The twilight (`sky::twilight`) is
+  added to it: the light still scattered down from the high air once the sun is low or down, deep blue
+  overhead with the afterglow over the sunset, fading out by nautical dusk.
   The night's dome (palette `sky`/`fog`, the light-pollution band) is laid over it. The palette's
   `sky_day`, `fog_day`, `sun`, `sun_low`, `sky_dusk` are no longer read.
 - **Cloud and rain** [r36-light2] (`daylight.rs` `overcast_of`, `sun_through_cloud`): the sky greys
@@ -1015,7 +1016,7 @@ modelled geometry (no CC0 flower set added: the texture budget is left to the le
   all within the run-to-run spread (median differences -12% to +14%, a few +20-40% outliers when another
   lane's game held the GPU at 99%). `frame_stats` per system: no lighting system (`update_daylight`,
   `sync_grade`, `throttle`) shows among the costly ones; the frame is `sync_citizens` + `cit_figures`
-  (~12-20 ms on DC2; 1-2 ms paused and 2-3 running since [r44-tick]). Contact shadows, the sky and bloom stay where they are; Low keeps its 2048 shadow
+  (~12-20 ms on DC2; since [r44-tick] 1-2 ms paused, 2-3 running, and 9-14 in a frame that takes in a tick). Contact shadows, the sky and bloom stay where they are; Low keeps its 2048 shadow
   map (Low measured no slower than before round 36's 1024). Raw numbers:
   Q:/BUILD_CACHE/Heifung_District/shots/r36-light2/perf2.json and prof.json.
 
@@ -1086,7 +1087,7 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   1.04 x the lobe (the core is 0.6-0.66), five sides on four rings (30 triangles a lobe; the base
   budget test counts them against the detail allowance, since they are collapsed wherever the
   detail layers draw), in the cards'
-  colour (`SHELL_SHADE` 1.0 x the lobe's shade) on its cell's solid patch, so it takes the atlas's
+  color (`SHELL_SHADE` 0.78 x the lobe's shade) on its cell's solid patch, so it takes the atlas's
   texture, the instanced tint and the autumn exactly as the cards do. Its UVs are moved
   `SHELL_U` (2) to the right: the foliage shader takes them back and draws it only past
   300 m from the eye (fix 5: over the cards' own fade, below), dithered in with the
@@ -1574,11 +1575,11 @@ material, and a firmer silhouette, all drawn so they show from the mid camera (7
     reveal. So the mid depth is part geometry (this frame) and part painted shadow; a full reveal is
     still drawn only at **Near** (`parts::set_in`). Window bands get a head soffit along the top
     of the glass at **Mid** (front and underside, 4 triangles a floor).
-  - One layout per helper: `punched_slots`, `flat_slots`, `pane_row_slots` and `band_slot` are the
-    kit's copies of the layouts of `parts::windows`, `hk::flat_windows`, `kit::pane_row` and
-    `parts::band_windows` (which draw from the style's stream and cannot be run for the layout
-    alone). The test `facade_kit::tests::kit_openings_sit_on_the_glass` fails if an original
-    changes its spacing, margins or sizes.
+  - One layout per helper [r44-tidy]: `punched_slots`, `pane_row_slots`, `band_slot` and
+    `hk::FlatGrid` are the layouts themselves. The window helpers (`parts::windows`,
+    `kit::pane_row`, `parts::band_windows`, `hk::flat_windows`, `kit::window_grid`) draw their
+    glass on them and the kit its frames and shadows, so the two stay together. (Older copies of a
+    window layout are left in `windows_depth` and `band_depth` below.)
   - Mirrors of the shared window helpers: `windows_depth` (`parts::windows`), `band_depth`
     (`band_windows`: mullions, head shadow, spandrel tones at **Mid**, joints at **Near**),
     `flat_openings` (`hk::flat_windows`), `pane_row_depth` (`kit::pane_row`), and `loft_grid`
@@ -2187,9 +2188,53 @@ the parapets are base mesh (they read from the air), the rest Mid.
   (13 to 16 before), and woods gather at the foot of a slope (`foot_wood`).
 - **Rocks and low plants**: `terrain::rocks` adds outcrops on steep slopes in the
   painted rock's tones; `terrain::undergrowth` stands scrub and tussocks where the
-  ground is painted with brush. They hang on their forest tile and are laid
-  after the forest each frame: a tile taken away takes them with it. The flat green disks of `scatter_nature` are
-  now drawn on a map without a landscape only.
+  ground is painted with brush. They hang on their forest tile; a tile taken away
+  takes them with it. One job on the task pool (`undergrowth::look_over`) both finds
+  the tiles whose ground, ways, lots or trees changed (`Kept::mark`) and lays those
+  again, up to 12 at a time, the nearest first [r44-ground]. The flat green disks of
+  `scatter_nature` are now drawn on a map without a landscape only.
+
+### Redrawing the ground and the streets [r44-ground]
+
+- **A growing city**: `render/ground_ahead.rs` looks at the sim thread's next batch
+  before the screen takes it in. If its ground differs, the update (tiles, holes,
+  walls, bridges, the shore's props) is made on the task pool from that batch's
+  world and the batch waits for it (`SimCore::waiting`, `let_in`), so the ground,
+  the streets and the lots change in the same frame. The key must be worked out by
+  the frame's own rule (`LandscapeRender::cleared_key`). An edit throws the batch away
+  and calls its job off; the job holds the ground's tiles until it has stopped, so
+  whoever needs the tiles waits for it first (`Ahead::drop_all`).
+- **A player's edit** shows in the frame it is made: the same function runs there,
+  its parts on up to 8 threads (`nd_procgen::par`), and only what differs gets a
+  new mesh. Streets, markings and lamps are drawn by squares of 384 m; each has a
+  mark (`street/marks.rs`), a hash of all it is drawn from, and a square whose
+  mark stands is not drawn again. Whatever a street's drawing starts to read must
+  go into the mark: `kit_tests.rs` compares marks and drawings over edits. A street
+  reads its land value through `Worth` only (worn or not, trees or not, grime in 32
+  steps): land values move a hair all the time, and the raw number in the mark had
+  half the city drawn again at the first edit after every update. The mark has two
+  parts (`CellMark`): the ways, and what play itself changes by them (`Worth`, the
+  bike racks). The frame of an edit draws only the squares whose ways changed; the
+  others that differ are drawn on the pool right after it.
+- **An edit while a save is being written** copies the world. The copy is exact
+  (`World::exact_copy`, versions kept); a plain clone has the whole city drawn again.
+
+### The sun on cut slopes, and rock from the side [r44-ground]
+
+- The ground mesh carries a second normal in `MeshData::aux` (UV 1): that of the
+  ground as drawn. The shading normal is finer than the 8 m mesh, so it could face
+  the sun on a triangle that turns its back on it, which then stood in its own shadow
+  as a dark block. `sun_leaves` (`weathering.rs`) takes the sun off by the second
+  normal before the shadow is asked for; bushes and rocks keep their shadows.
+- Steep ground takes the rock texture from the side (`g_cliff`), in sizes that double
+  with the distance, from 25 m to 2.2 km.
+- Low tropical hills keep soil and brush on steeper slopes (`LandColours::clings`).
+- Previews, marks, labels and what a click tests lie on `drawn_ground::surface`. Aircraft
+  and their boxes keep the sim's height, which is where they are drawn. A road's hologram
+  stays at its planned height and shows its fill down to a gully (`holo::fill_sides`);
+  where the ground stands over it (a hill it will be cut into, a planned cut) it is shown
+  on top of the ground, not hidden inside (`road_preview_laid`; `RoadPreview::heights`
+  stays the road's own). Only a bored tunnel stays in the hill.
 
 ## Paint gets old [r43-color]
 
@@ -2205,7 +2250,8 @@ quieter in their own lists (`palette.ron`, `vehicles.rs`).
 **Signs and windows by day** (`lights.rs glow_by_day`): in clear day a sign's
 own color is deepened instead of brightened, so magenta stays magenta under the
 day's exposure, and an unlit colored window is gray glass. A little of the
-deepening stays on at night.
+deepening stays on at night, and no more than that under an overcast
+(`lights_clock.w`), whose gray light washes nothing out [r44-tidy].
 
 **Containers by night** take the street's light like other walls: they have the
 weathering channel with no grime in it (`weathering::stands_in_street`).
@@ -2271,6 +2317,10 @@ the distance to a hard edge.
   water line, dune grass at the back; none of it by a shore cut for a wall or bank, few
   boulders on calm water; tiles of 96 m in the usual bands, follows the
   Nature detail setting.
+- **Beside a cut shore** (a quay, a bank) [r44-ground] the sand narrows to nothing
+  between 28 and 8 m from it (`CUT_TAPER`), and low sandy ground is never cut
+  (`CoastSpot::sandy`), so no square notches. `Coast::spot` says the same of one
+  point, for how far a building's jetty has to run over the sand.
 
 A fading mesh needs its own origin: Bevy measures the dither fade from a mesh's origin,
 not from its box, so geometry in world coordinates under an identity transform

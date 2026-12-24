@@ -7,14 +7,16 @@
 //! follows the table. Tests that fake an older save set `world.version` to
 //! the version before the migration they test.
 //!
-//! A row is only for a save format that play no longer makes. A fix for a
-//! state play can still leave (a newcomer with no birth day yet, job
-//! titles out of step since the hourly pass, a ferry rider off the deck,
-//! a car-only setting its pieces never took) is a repair in `after_load`
-//! that runs on every load:
+//! A row is only for a save format that play no longer makes. A state play
+//! can still leave (a newcomer with no birth day yet, job titles out of
+//! step since the hourly pass, a shop whose host has just closed) is put
+//! right by play on its own clock. [r44-tidy] A load leaves it alone: a save
+//! of today's version comes back as it was saved (`nd_procgen`'s
+//! `tests/save_load.rs`); any older one is caught up once
+//! (`World::catch_up`, `World::settle_older`).
 //! `perf_probe livecheck <save> <ticks>` plays a city on with this build and
-//! loads it again as every older version, and a row that changes it is a
-//! repair, not a migration.
+//! loads it again as every older version: a row that changes it is no
+//! migration.
 //!
 //! Dropped eras (Harvey 2026-12-04, "drop very old save eras: yes"): the
 //! oldest save still in use is the October 8 format of the committed
@@ -782,19 +784,19 @@ mod tests {
         let r2 = second.load_report.clone().unwrap();
         assert!(r2.migrations.is_empty() && r2.relay.is_none(), "{r2:?}");
         // The city itself is the same. (Not compared: counters a load bumps,
-        // `plan_version` and cache versions, and the day's ledger tallies,
-        // where every load books the opening balances again: filed.)
+        // `plan_version` and cache versions. `nd_procgen/tests/save_load.rs`
+        // compares every saved field.)
         let city = |w: &World| ron::to_string(&(&*w.roads, &*w.lots, &*w.buildings, &w.citizens, &w.households, &w.master, w.economy.treasury, w.ledger_sum(), &w.legacy_ways)).unwrap();
         assert!(city(&first) == city(&second), "a second load changed the city");
     }
 
-    /// [r28-saves] States play still makes are repaired on every load, a
-    /// save of today's version too (`perf_probe livecheck` found them on
-    /// cities played a day with this build): a role kept after the job
-    /// ended (job titles are put in step on every load), a newcomer with
-    /// no birth day yet.
+    /// [r44-tidy] States play still makes (`perf_probe livecheck` found them
+    /// on cities played a day with this build: a role kept after the job
+    /// ended, a newcomer with no birth day yet) stay as they were saved in a
+    /// save of today's version, for play to put right on its own clock; an
+    /// older save is caught up on load.
     #[test]
-    fn a_save_of_today_still_gets_the_repairs_play_needs() {
+    fn only_an_older_save_is_caught_up() {
         let mut w = World::from_ron(&crate::world::legacy_save_text()).expect("legacy loads");
         assert_eq!(w.version, SAVE_VERSION);
         let id = w.citizens.keys().next().expect("people");
@@ -802,8 +804,12 @@ mod tests {
         c.work = None;
         c.role = Some(crate::roles::Role::Cashier);
         c.born_day = None;
+        // One of today's: play's midnight and hourly passes see to it.
         let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
         assert!(back.load_report.as_ref().unwrap().migrations.is_empty());
+        assert_eq!((back.citizens[id].role, back.citizens[id].born_day), (Some(crate::roles::Role::Cashier), None), "as saved");
+        w.version = SAVE_VERSION - 1;
+        let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
         assert_eq!(back.citizens[id].role, None, "nobody without a job holds a role");
         assert!(back.citizens[id].born_day.is_some(), "a birth day from the age");
     }

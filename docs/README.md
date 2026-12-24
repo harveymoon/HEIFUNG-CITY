@@ -28,6 +28,8 @@ Where to look. One line each; newest facts win over older notes.
 - `playtest/trip_review_2026-11-21.md`: the trip review (following people and bikes; its open items are in `todo.md`).
 - `playtest/flags_2026-10-15.md`: Harvey's flags K1-K52, still referenced by the open "J. Flags" section of `todo.md`.
 - `review/save_determinism_wip.patch`: unfinished save-determinism work, referenced by `todo.md` and `crates/nd_sim/tests/determinism.rs`.
+- `plans/`: plans written before a big change (map size, real terrain, freight terminals, realism gaps); what was built is in `DESIGN.md`.
+- `scale/`: how big things are drawn against the real ones, by family (buildings, street, vehicles, people, nature, and across them).
 - `reference/` (not in git): Harvey's reference material; leave it where it is.
 
 ## Elsewhere

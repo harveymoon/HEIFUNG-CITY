@@ -102,7 +102,7 @@ pub fn draw(gizmos: &mut Gizmos, w: &World, id: DroneId, f: f32, t: f32) {
     };
     let p = SVec2::new(at.x, at.z);
     vehicle_box(gizmos, p, heading, len, wid, at.y - 0.8, GOLD);
-    let ground = w.surface_height(p);
+    let ground = nd_procgen::drawn_ground::surface(w, p);
     let pulse = 0.5 + 0.5 * (t * 3.0).sin();
     ring(gizmos, Vec3::new(p.x, ground + 0.3, p.y), 3.0 + 2.0 * pulse, GOLD);
     gizmos.line(Vec3::new(p.x, ground + 0.3, p.y), at, GOLD.with_alpha(0.5));

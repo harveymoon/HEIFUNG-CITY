@@ -51,7 +51,7 @@ fn main() {
         println!("{path}: site {site}, base level {:.1}, land half {:.0}, {} towns", w.landscape.base_level(), w.landscape.land_half(), list.len());
         let seam = Seam::from_meshes(std::iter::empty(), w.landscape.land_half(), 8.0);
         let near = |p: Vec2| w.ground_height(p);
-        let ground = horizon::far_ground(&far, &near, &seam, &Palette::default(), &|| false).expect("not halted");
+        let ground = horizon::far_ground(&far, &near, &ways::way_pieces(&w), &seam, &Palette::default(), &|| false).expect("not halted");
         for t in &list {
             let drawn = mesh_height(&ground.ground, t.pos);
             let mut lo = f32::INFINITY;

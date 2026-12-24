@@ -113,12 +113,7 @@ impl FlatGrid {
     /// The windows on `face`, about `spacing` apart, storeys `fh` high;
     /// `None` where not one fits.
     pub(crate) fn of(face: &Face, fh: f32, spacing: f32) -> Option<FlatGrid> {
-        let usable = face.len - 0.8;
-        let count = (usable / spacing).floor() as i32;
-        if count < 1 {
-            return None;
-        }
-        let step = usable / count as f32;
+        let (usable, count, step) = super::facade_kit::row(face.len, 0.8, spacing)?;
         Some(FlatGrid { usable, count, step, w: (step * 0.62).min(1.3), h: (fh * 0.45).min(1.5) })
     }
     /// Window `i`'s middle along the face.

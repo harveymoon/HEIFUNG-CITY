@@ -70,7 +70,7 @@ fn lift(w: &World, m: &mut MeshData) {
         return;
     }
     for p in &mut m.positions {
-        p[1] += w.surface_height(SVec2::new(p[0], p[2]));
+        p[1] += nd_procgen::drawn_ground::surface(w, SVec2::new(p[0], p[2]));
     }
 }
 
@@ -151,7 +151,7 @@ pub(super) fn danger_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Re
                 cache.1.push((Vec3::new(a.x + o.x, za + 1.0, a.y + o.y), Vec3::new(b.x + o.x, zb + 1.0, b.y + o.y), col));
             }
         }
-        cache.2 = w.journeys.crash_sites.iter().map(|s| Vec3::new(s.pos.x, w.surface_height(s.pos) + 1.2, s.pos.y)).collect();
+        cache.2 = w.journeys.crash_sites.iter().map(|s| Vec3::new(s.pos.x, nd_procgen::drawn_ground::surface(w, s.pos) + 1.2, s.pos.y)).collect();
     }
     for (a, b, c) in &cache.1 {
         gizmos.line(*a, *b, *c);
@@ -206,7 +206,7 @@ pub(super) fn people_danger_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, light
                 cache.1.push((Vec3::new(a.x + o.x, za + 1.0, a.y + o.y), Vec3::new(b.x + o.x, zb + 1.0, b.y + o.y), col));
             }
         }
-        cache.2 = w.peds.danger.iter().map(|d| (Vec3::new(d.pos.x, w.surface_height(d.pos) + 1.2, d.pos.y), d.hurt)).collect();
+        cache.2 = w.peds.danger.iter().map(|d| (Vec3::new(d.pos.x, nd_procgen::drawn_ground::surface(w, d.pos) + 1.2, d.pos.y), d.hurt)).collect();
     }
     for (a, b, c) in &cache.1 {
         gizmos.line(*a, *b, *c);
@@ -524,7 +524,7 @@ pub(super) fn layer_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res
         let t = time.elapsed_secs();
         for i in w.services.incidents.iter().filter(|i| i.kind == nd_sim::services::IncidentKind::Crime && i.resolved.is_none()) {
             let pulse = (t * 0.9 + i.id as f32 * 0.37).fract();
-            let at = Vec3::new(i.pos.x, w.surface_height(i.pos) + 0.6, i.pos.y);
+            let at = Vec3::new(i.pos.x, nd_procgen::drawn_ground::surface(w, i.pos) + 0.6, i.pos.y);
             gizmos.circle(ground_ring(at), 4.0 + 14.0 * pulse, Color::linear_rgba(1.8, 0.25, 0.1, 1.0 - pulse));
             gizmos.circle(ground_ring(at), 3.0, Color::linear_rgb(1.6, 0.4, 0.1));
         }
@@ -540,7 +540,7 @@ pub(super) fn layer_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res
             };
             let Some(car) = u.car.and_then(|c| w.traffic.cars.get(c)) else {
                 if u.out() {
-                    let at = Vec3::new(u.pos.x, w.surface_height(u.pos) + 0.6, u.pos.y);
+                    let at = Vec3::new(u.pos.x, nd_procgen::drawn_ground::surface(w, u.pos) + 0.6, u.pos.y);
                     gizmos.circle(ground_ring(at), 5.0, col);
                 }
                 continue;
@@ -579,7 +579,7 @@ pub(super) fn lot_ring(w: &World, l: &nd_sim::Lot, inset: f32, lift: f32) -> Vec
         .chain(l.polygon.first())
         .map(|p| {
             let q = *p + (l.center - *p).normalize_or_zero() * inset;
-            Vec3::new(q.x, w.surface_height(q) + lift, q.y)
+            Vec3::new(q.x, nd_procgen::drawn_ground::surface(w, q) + lift, q.y)
         })
         .collect()
 }

@@ -386,7 +386,7 @@ fn waiting_riders_give_up_at_closing_and_a_closed_line_strands_nobody() {
 }
 
 #[test]
-fn a_save_keeps_lines_and_stations_and_sets_riders_down() {
+fn a_save_keeps_lines_stations_and_riders() {
     let mut w = town();
     let mut mind = IdleMind;
     w.clock = SimClock::starting_at(0, 9, 0);
@@ -410,10 +410,15 @@ fn a_save_keeps_lines_and_stations_and_sets_riders_down() {
     assert_eq!(l.supports, m.supports);
     assert_eq!(back.cable.stations.len(), 2);
     assert!(back.buildings.values().filter(|b| b.cable).count() == 2);
-    assert!(!matches!(back.citizens[r].activity, Activity::OnCable { .. }), "nobody is left in a cabin that was not saved");
+    assert_eq!(l.aboard, m.aboard);
+    assert!(matches!(back.citizens[r].activity, Activity::OnCable { .. }), "still in the cabin");
     // The cabins stand where they stood.
     assert_eq!(l.phase, m.phase);
     assert_eq!(l.cabin_pose(3, 4.0), m.cabin_pose(3, 4.0));
+    // One no cabin lists (a save from before riders were saved) is set down.
+    w.cable.lines[line].aboard.clear();
+    let old = World::from_ron(&w.to_ron().unwrap()).unwrap();
+    assert!(!matches!(old.citizens[r].activity, Activity::OnCable { .. }), "nobody is left in a cabin that does not list them");
 }
 
 #[test]

@@ -38,8 +38,13 @@ Open work: `todo.md` (sorted by area; tick items with "→ DONE [branch]: what")
 - Never send scripted clicks or keys to other windows. Never use Ctrl+Shift+G (a system
   shortcut on this machine).
 - Billionaires and other "named rich" people are fictional, from the game's name generator.
-- New `World` fields need `#[serde(default)]` so old saves load. Keep the sim deterministic:
-  no new world-RNG draws in hot paths; prefer hashes.
+- **Old saves do not matter until the game is done** (Harvey 2026-12-24: "none of my saves are
+  precious, we are in dev mode so dont worry about changing previous saves (IMPORTANT) dont do
+  anything to try to keep my previous saves intact"): no migrations, no code that repairs or
+  converts an old save, no rule or random draw kept only so that a saved city looks as it did.
+  A plain `#[serde(default)]` on a new field is fine, because the test cities are saves too; when
+  a change makes a test city useless, make a new one. (Not a permission to delete his save files.)
+- Keep the sim deterministic: no new world-RNG draws in hot paths; prefer hashes.
 - Work in a git worktree under `.claude/worktrees/<name>` on its own branch; merge main into it
   before reporting; do not merge into main yourself.
 

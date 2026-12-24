@@ -9,6 +9,7 @@
 //! sits in the shared bands (`docs/rendering_detail.md`): what reads from a
 //! few blocks in `Lod::Mid`, the street grain in `Lod::Near`.
 
+use super::facade_kit::{punched_slots, row, Slot};
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::logo::{sign_line, Ink, Paint};
@@ -57,26 +58,6 @@ pub fn lettering(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, d: f32,
     }
 }
 
-/// The window grid [`windows`] lays on a face (same arithmetic): the
-/// centers `(t, y)` and the pane size.
-pub fn window_grid(face: &Face, y0: f32, floors: i32, fh: f32, spec: &WindowSpec) -> (Vec<(f32, f32)>, f32) {
-    let usable = face.len - 1.4;
-    let count = (usable / spec.spacing).floor() as i32;
-    if count < 1 || floors < 1 {
-        return (Vec::new(), 0.0);
-    }
-    let step = usable / count as f32;
-    let w = spec.w.min(step * 0.8);
-    let mut out = Vec::new();
-    for k in 0..floors {
-        let y = y0 + k as f32 * fh + spec.sill + spec.h * 0.5;
-        for i in 0..count {
-            out.push((-usable * 0.5 + (i as f32 + 0.5) * step, y));
-        }
-    }
-    (out, w)
-}
-
 /// The grain of punched windows laid by [`windows`] or [`deep_windows`]:
 /// a mullion and a transom in front of each pane (near; a replaced
 /// window's in white uPVC, the rest in the frame color), and a soft dirty
@@ -88,12 +69,11 @@ pub fn window_grain(g: &mut Geometry, c: &Ctx, face: &Face, y0: f32, floors: i32
     if c.reach_out(face) < -0.25 {
         return;
     }
-    let (grid, w) = window_grid(face, y0, floors, fh, spec);
     let f = &c.frame;
     let streaks = 0.15 + 0.6 * dirt(c);
-    let border = 0.12f32.min(w * 0.1).max(0.04);
     g.lod(Lod::Near, |g| {
-        for (i, &(t, y)) in grid.iter().enumerate() {
+        for (i, Slot { t, y, w, .. }) in punched_slots(face.len, y0, floors, fh, spec).enumerate() {
+            let border = 0.12f32.min(w * 0.1).max(0.04);
             let k = salt ^ (i as u64).wrapping_mul(0x9E37);
             let upvc = h01(c, k ^ 0x51) < 0.08 + 0.12 * c.wear;
             let col = if upvc { [0.78, 0.78, 0.76] } else { mul(spec.frame, 0.85) };
@@ -815,40 +795,18 @@ pub fn crack(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, len: f32, d
 /// head throws on the dark panes (mid), and [`window_grain`] (near).
 #[allow(clippy::too_many_arguments)]
 pub fn deep_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, floors: i32, fh: f32, spec: &WindowSpec, wall: Wall, salt: u64) {
-    let usable = face.len - 1.4;
-    let count = (usable / spec.spacing).floor() as i32;
-    if count < 1 || floors < 1 {
-        return;
-    }
-    let step = usable / count as f32;
-    let w = spec.w.min(step * 0.8);
-    let border = 0.15f32.min((step - w) * 0.38).max(0.05);
     let reach = c.reach_out(face) > -0.25;
     let hh = spec.h * 0.5;
-    for k in 0..floors {
-        let y = y0 + k as f32 * fh + spec.sill + hh;
-        for i in 0..count {
-            let t = -usable * 0.5 + (i as f32 + 0.5) * step;
-            face.window_frame(g, c, t, y, w, spec.h, 0.24, spec.frame);
-            let r: f32 = rng.random();
-            let dark = if r < spec.boarded {
-                face.glaze(g, c, t, y, PANE, w, spec.h, Pane::Boarded);
-                false
-            } else if coin(rng, spec.lit) {
-                let wc = pick(rng, &c.style.window_colors);
-                let col = mul(wc, rng.random_range(0.55..1.0));
-                face.glaze(g, c, t, y, PANE, w, spec.h, Pane::Lit(col));
-                false
-            } else {
-                face.glaze(g, c, t, y, PANE, w, spec.h, Pane::Dark);
-                true
-            };
-            if coin(rng, spec.ac) {
-                ac_unit(g, c, face, t + w * 0.25, y - hh - 0.35, 0.32);
-            }
-            if reach {
-                deep_opening(g, c, face, t, y, w, spec.h, border, spec.frame, wall, dark);
-            }
+    let step = row(face.len, 1.4, spec.spacing).map_or(0.0, |(_, _, step)| step);
+    for Slot { t, y, w, .. } in punched_slots(face.len, y0, floors, fh, spec) {
+        let border = 0.15f32.min((step - w) * 0.38).max(0.05);
+        face.window_frame(g, c, t, y, w, spec.h, 0.24, spec.frame);
+        let dark = matches!(punched_pane(g, c, rng, face, t, y, w, spec), Pane::Dark);
+        if coin(rng, spec.ac) {
+            ac_unit(g, c, face, t + w * 0.25, y - hh - 0.35, 0.32);
+        }
+        if reach {
+            deep_opening(g, c, face, t, y, w, spec.h, border, spec.frame, wall, dark);
         }
     }
     window_grain(g, c, face, y0, floors, fh, spec, wall, salt);

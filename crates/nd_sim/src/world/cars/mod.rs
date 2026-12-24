@@ -228,11 +228,12 @@ impl World {
         for (bid, cap) in surface {
             self.set_spaces(bid, cap);
         }
-        // [r7-citizen-story] Parks from older saves had a few spaces no one
-        // could see: none now, and cars parked in them go to the street.
-        let parks: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Park && b.parking_capacity > 0).map(|(id, _)| id).collect();
-        for bid in parks {
-            self.set_spaces(bid, 0);
+        // [r7-citizen-story] A park has the bays of its own car park
+        // (`sync_park_bays`, run before this) and no others: cars parked in
+        // spaces an older save gave it go to the street.
+        let parks: Vec<(BuildingId, u16)> = self.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Park).map(|(id, b)| (id, if b.service.is_none() { b.parking_capacity } else { 0 })).collect();
+        for (bid, bays) in parks {
+            self.set_spaces(bid, bays);
         }
         // Building counts follow the cars in them.
         for b in self.buildings.values_mut() {

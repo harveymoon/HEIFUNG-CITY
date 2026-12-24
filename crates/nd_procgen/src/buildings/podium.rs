@@ -277,7 +277,7 @@ fn podium_garden(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pod: &[Vec2], to
 }
 
 /// A tower of apartments: the cross plan, floor over floor of small windows,
-/// a refuge floor, tanks and lift rooms on its roof.
+/// a refuge floor, tanks and elevator rooms on its roof.
 #[allow(clippy::too_many_arguments)]
 fn apartments(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: &Plan, y0: f32, floors: i32, fh: f32, which: u64) {
     let f = &c.frame;
@@ -333,7 +333,7 @@ fn apartments(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: &Plan, y0: f32, 
         }
         parapet(g, c, &poly, top, 0.9, 0.18, s, mul(wall, 0.9));
     }
-    // The middle bay goes on up as the lift room and the tanks.
+    // The middle bay goes on up as the elevator room and the tanks.
     let cap = rect(p.at.x, p.at.y, mid_w * 0.42, p.d * 0.3);
     parapet(g, c, &mid, top, 0.9, 0.18, s, mul(bay, 0.9));
     extrude(g, f, s, &cap, top, top + 4.2, mul(bay, 0.95));

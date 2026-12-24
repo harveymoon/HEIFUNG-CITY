@@ -120,7 +120,7 @@ pub fn draw_selection(gizmos: &mut Gizmos, pens: &mut Pens, cx: &SelectionCx) {
         Selection::Car(_) => {}
         Selection::Parked(vid) if outside => {
             let Some(spot) = w.vehicles.cars.get(vid).and_then(|c| c.spot()) else { return };
-            vehicle_box(gizmos, spot.pos, spot.heading, 5.2, 2.6, w.surface_height(spot.pos) + 0.35, GOLD);
+            vehicle_box(gizmos, spot.pos, spot.heading, 5.2, 2.6, nd_procgen::drawn_ground::surface(w, spot.pos) + 0.35, GOLD);
         }
         Selection::Parked(_) => {}
         Selection::Toll(id) if outside => crate::toll_select::draw(gizmos, w, id),
@@ -187,7 +187,7 @@ fn stop_mark(gizmos: &mut Gizmos, w: &World, p: SVec2, fade: f32) {
     }
     let c = STOP.to_linear();
     let col = Color::linear_rgba(c.red * fade, c.green * fade, c.blue * fade, fade);
-    let at = |y: f32| Vec3::new(p.x, y + w.surface_height(p), p.y);
+    let at = |y: f32| Vec3::new(p.x, y + nd_procgen::drawn_ground::surface(w, p), p.y);
     for y in [1.2, 1.5] {
         super::shapes::ring(gizmos, at(y), 3.0, col);
     }
@@ -196,7 +196,7 @@ fn stop_mark(gizmos: &mut Gizmos, w: &World, p: SVec2, fade: f32) {
 
 /// Heights are above the ground there, so lines never sink into hills.
 fn at(w: &World, p: SVec2, y: f32) -> Vec3 {
-    Vec3::new(p.x, y + w.surface_height(p), p.y)
+    Vec3::new(p.x, y + nd_procgen::drawn_ground::surface(w, p), p.y)
 }
 
 /// [r19-polish] (W3) A walker's way point `q`, reached along the leg from
@@ -205,7 +205,7 @@ fn at(w: &World, p: SVec2, y: f32) -> Vec3 {
 /// it). Drawn at the topmost surface, a route along the pavement under an
 /// elevated path jumped up onto the deck and down again at every node.
 fn walk_at(w: &World, from: Option<SVec2>, q: SVec2, y: f32) -> Vec3 {
-    let ground = w.surface_height_near(q, w.ground_height(q));
+    let ground = nd_procgen::drawn_ground::lie(w, q);
     let z = match from {
         Some(a) if a.distance(q) > 1e-3 => w.way_height_on_leg(a, q, q).unwrap_or(ground) + w.walk.level_on_leg(a, q, q).max(0.0),
         _ => ground,
@@ -267,7 +267,7 @@ fn unit(gizmos: &mut Gizmos, pens: &mut Pens, w: &World, f: f32, uid: nd_sim::Un
             nd_sim::UnitKind::Ambulance => (6.3, 2.6, 2.7),
             nd_sim::UnitKind::PoliceCar => (5.0, 2.3, 1.9),
         };
-        vehicle_box(gizmos, p, h, len, wid, tall + w.surface_height(p), GOLD);
+        vehicle_box(gizmos, p, h, len, wid, tall + nd_procgen::drawn_ground::surface(w, p), GOLD);
     }
     if let Some(i) = crate::fire_scene::unit_incident(w, uid).filter(|i| w.buildings.contains_key(i.building)) {
         lot_outline(gizmos, w, i.building, 1.3, Color::linear_rgb(3.0, 0.9, 0.2));
@@ -303,7 +303,7 @@ const OWNER: Color = Color::linear_rgb(0.4, 2.6, 2.2);
 fn roof_point(sim: &Sim, b: BuildingId) -> Option<Vec3> {
     let w = &sim.world;
     let c = w.footprint(b)?.center;
-    let top = crate::tools::building_prism(w, &sim.building_tops, b).map_or(w.surface_height(c) + 2.0, |(_, _, top)| top);
+    let top = crate::tools::building_prism(w, &sim.building_tops, b).map_or(nd_procgen::drawn_ground::surface(w, c) + 2.0, |(_, _, top)| top);
     Some(Vec3::new(c.x, top + 1.5, c.y))
 }
 
@@ -663,7 +663,7 @@ fn places(gizmos: &mut Gizmos, sim: &Sim, id: CitizenId, t: f32) {
         let [r, g, bl] = crate::marks::holding_rgb(h);
         let col = Color::srgb_u8(r, g, bl).to_linear() * 3.0;
         let col = Color::LinearRgba(col);
-        let foot = Vec3::new(top.x, w.surface_height(SVec2::new(top.x, top.z)), top.z);
+        let foot = Vec3::new(top.x, nd_procgen::drawn_ground::surface(w, SVec2::new(top.x, top.z)), top.z);
         gizmos.line(foot, top - Vec3::Y * 4.0, col);
         gizmos.circle(flat_at(foot + Vec3::Y * 0.5), 4.0, col);
         lot_outline(gizmos, w, b, 1.0, col);
@@ -674,7 +674,7 @@ fn places(gizmos: &mut Gizmos, sim: &Sim, id: CitizenId, t: f32) {
 /// fleet's colour, the door it is heading for and the shop it belongs to.
 fn bot(gizmos: &mut Gizmos, w: &World, f: f32, id: nd_sim::BotId) {
     // On the level walkers and robots are drawn on (under a viaduct, not on it).
-    let at = |p: SVec2, y: f32| Vec3::new(p.x, y + w.surface_height_near(p, w.ground_height(p)), p.y);
+    let at = |p: SVec2, y: f32| Vec3::new(p.x, y + nd_procgen::drawn_ground::lie(w, p), p.y);
     let Some(b) = w.bots.bots.get(id) else { return };
     let [r, g, bl] = nd_sim::bots::fleet_colour(b.shop);
     let fleet = Color::linear_rgb(r * 3.0, g * 3.0, bl * 3.0);

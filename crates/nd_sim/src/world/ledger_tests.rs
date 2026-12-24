@@ -17,12 +17,14 @@ fn an_old_save_opens_its_books_from_its_money_fields() {
     let mut w = World::from_ron(&text).expect("the old save loads");
     assert_eq!(w.ledger_sum(), 0);
     let bank = &w.economy.bank;
+    // (To the ledger's own hundredth of a cent.)
+    const LEAST: f64 = 0.0001;
     assert_eq!(bank.balance(Account::Treasury) as f32, w.economy.treasury);
     for (hid, h) in w.households.iter().take(40) {
-        assert_eq!(bank.balance(Account::Household(hid)) as f32, h.money, "a household's purse is its opening balance");
+        assert!((bank.balance(Account::Household(hid)) - h.money as f64).abs() <= LEAST, "a household's purse is its opening balance");
     }
     for (bid, b) in w.buildings.iter().filter(|(_, b)| b.business().is_some()).take(40) {
-        assert_eq!(bank.balance(Account::Business(bid)) as f32, b.business().unwrap().money);
+        assert!((bank.balance(Account::Business(bid)) - b.business().unwrap().money as f64).abs() <= LEAST);
     }
     assert!(bank.today_cells().iter().any(|c| c.kind == Kind::Opening), "booked as opening balances");
     assert!(w.estate.owners.values().all(|o| o.money == 0.0), "owners had no money of their own before");

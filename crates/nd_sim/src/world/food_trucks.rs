@@ -813,17 +813,24 @@ impl World {
         }
     }
 
-    /// The crew back indoors at home (if still with the truck).
+    /// The crew back indoors at home (if still with the truck); one who has
+    /// moved house since is let out in the yard.
     fn crew_home(&mut self, cid: CitizenId, base: BuildingId) {
         let tick = self.clock.tick;
         let entrance = self.building_entrance(base);
         let Some(c) = self.citizens.get_mut(cid) else { return };
-        if !matches!(c.activity, Activity::Riding { .. } | Activity::Idle) || c.home != Some(base) {
+        let riding = matches!(c.activity, Activity::Riding { .. });
+        if !riding && (c.home != Some(base) || !matches!(c.activity, Activity::Idle)) {
             return;
         }
         if let Some(e) = entrance {
             c.pos = e;
             c.prev_pos = e;
+        }
+        if c.home != Some(base) {
+            c.activity = Activity::Idle;
+            c.next_decision_tick = tick + 1;
+            return;
         }
         c.inside = Some(base);
         c.activity = Activity::AtHome;
@@ -1297,13 +1304,11 @@ impl World {
                 TruckPlace::Road(car) => {
                     if !self.traffic.cars.get(car).is_some_and(|c| c.errand == Errand::FoodTruck(id)) {
                         self.truck_home_now(id);
-                    } else if let Some(c) = crew.and_then(|c| self.citizens.get_mut(c)) {
-                        c.activity = Activity::Riding { bus: car };
-                        c.inside = None;
                     }
                 }
                 TruckPlace::Pitch { .. } | TruckPlace::Base => {
-                    if crew.is_some_and(|c| !self.citizens.contains_key(c)) {
+                    // [r44-tidy] (In a save of today's version play does it.)
+                    if !self.loads_as_saved() && crew.is_some_and(|c| !self.citizens.contains_key(c)) {
                         self.food_trucks.trucks[id].crew = None;
                     }
                 }

@@ -9,13 +9,18 @@ use super::*;
 /// concrete wall along the lot's edge, its outer face on the edge, from
 /// below the side street's pavement up to a coping just over the pad; and
 /// the lot's ground as one level cap at the pad (the coarse terrain mesh
-/// dips toward the street behind the wall, `keep_under_streets`). Absolute
+/// dips toward the street behind the wall, held under it). Absolute
 /// heights: drawn as is, not lifted. Returns (walls, caps).
 /// [r4-hillside] A terrace's wall this high over the drop is drawn as a
 /// podium (piers and dark bays) rather than a blank wall.
 pub const PODIUM_FROM: f32 = 3.5;
 
 pub fn retaining_walls(world: &World, palette: &Palette) -> (MeshData, MeshData) {
+    retaining_walls_with(world, palette, &crate::lot_ground::TerrainProbe::new(world))
+}
+
+/// [`retaining_walls`] with a probe at `world`'s ground that others share.
+pub fn retaining_walls_with(world: &World, palette: &Palette, probe: &crate::lot_ground::TerrainProbe) -> (MeshData, MeshData) {
     const THICK: f32 = 0.35;
     const COPING: f32 = 0.12;
     const FOOTING: f32 = 0.3;
@@ -29,7 +34,6 @@ pub fn retaining_walls(world: &World, palette: &Palette) -> (MeshData, MeshData)
     // the face runs down to it (or the wall up to it), so no gap opens
     // under a wall's straight foot where the coarse cells dip, and no hill
     // stands over a wall's top (the "saw-tooth skirts" under ParkHaus 8).
-    let probe = crate::lot_ground::TerrainProbe::new(world);
     for r in &world.ground.retaining {
         let (a, b) = (r.a, r.b);
         let drawn: Vec<f32> = probe.breaks(a, b).into_iter().map(|t| probe.height(a.lerp(b, t))).collect();

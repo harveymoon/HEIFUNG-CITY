@@ -75,6 +75,48 @@ impl DrawnGround {
         crate::terrain::drawn_ground(w, crate::lot_ground::LAND_CELL)
     }
 
+    /// Is the ground mesh cut out at `p`, for a quay, a bank, a lot?
+    pub fn is_cut(&self, p: Vec2) -> bool {
+        self.holes.contains(p)
+    }
+
+    /// [r44-ground] A number for the ground in the square `lo`..`hi`: while
+    /// it is the same, whatever was set on the ground there still lies on it
+    /// (the mesh's heights, the lots' floors, the holes and the ways, whose
+    /// own surfaces show in them).
+    pub fn mark(&self, w: &World, lo: Vec2, hi: Vec2) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let at = |v: f32| ((v + self.half) / self.cell).clamp(0.0, self.n.saturating_sub(1) as f32);
+        for j in at(lo.y).floor() as usize..=at(hi.y).ceil() as usize {
+            for i in at(lo.x).floor() as usize..=at(hi.x).ceil() as usize {
+                let k = j * self.n + i;
+                (self.raw[k].to_bits(), self.kept[k].to_bits()).hash(&mut h);
+            }
+        }
+        let point = |p: &Vec2| (p.x.to_bits(), p.y.to_bits());
+        let b = |v: f32| (v / LOT_BIN).floor() as i32;
+        let mut lots: Vec<u32> = (b(lo.y)..=b(hi.y)).flat_map(|j| (b(lo.x)..=b(hi.x)).map(move |i| (i, j))).filter_map(|k| self.lot_bins.get(&k)).flatten().copied().collect();
+        lots.sort_unstable();
+        lots.dedup();
+        for (poly, pad, step) in lots.iter().map(|&k| &self.lots[k as usize]) {
+            poly.iter().for_each(|p| point(p).hash(&mut h));
+            (pad.to_bits(), step.map(|s| s.back.to_bits())).hash(&mut h);
+        }
+        for k in self.holes.near((lo, hi)) {
+            self.holes.holes[k as usize].iter().for_each(|p| point(p).hash(&mut h));
+        }
+        let mut ways: Vec<nd_sim::SegmentId> = w.roads.segments_in_box(lo, hi).collect();
+        ways.sort_unstable();
+        ways.dedup();
+        for sid in ways {
+            let Some(s) = w.roads.try_segment(sid) else { continue };
+            let (a, b) = w.roads.segment_points(sid);
+            (point(&a), point(&b), s.corridor_half_width().to_bits(), [0.0, 0.5, 1.0].map(|t| w.road_height(sid, t).to_bits())).hash(&mut h);
+        }
+        h.finish()
+    }
+
     fn fits(&self, w: &World) -> bool {
         self.key == key_of(w) && self.n >= 2
     }
@@ -165,6 +207,16 @@ impl DrawnGround {
         }
         let ground = self.ground_or_water(w, p);
         w.ground.decks_at(p).into_iter().fold(ground, |best, z| if (z - hint).abs() < (best - hint).abs() { z } else { best })
+    }
+
+    /// [r44-ground] The top surface at `p` as drawn
+    /// (`World::surface_height` on the drawn ground): a deck over it, or the
+    /// ground or the water.
+    pub fn surface(&self, w: &World, p: Vec2) -> f32 {
+        if !w.relief {
+            return 0.0;
+        }
+        w.ground.deck_at(p).unwrap_or_else(|| self.ground_or_water(w, p))
     }
 
     /// Where something is laid on the ground at `p`: the drawn ground,
@@ -258,6 +310,31 @@ pub fn clear() {
     }
 }
 
+/// [r44-ground] For tests, which all share the one installed ground: `w`'s,
+/// installed until this is let go, the next test waiting for it.
+#[doc(hidden)]
+pub struct TestGround(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+impl TestGround {
+    pub fn of(w: &World) -> Self {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let it = TestGround(ONE.lock().unwrap_or_else(|e| e.into_inner()));
+        it.again(w);
+        it
+    }
+
+    /// `w` changed: its ground drawn again.
+    pub fn again(&self, w: &World) {
+        install(DrawnGround::new(w));
+    }
+}
+
+impl Drop for TestGround {
+    fn drop(&mut self) {
+        clear();
+    }
+}
+
 /// Bumped whenever the installed ground changes: whatever was set on the
 /// old one is set again.
 pub fn serial() -> u64 {
@@ -279,6 +356,12 @@ pub fn height(w: &World, p: Vec2) -> f32 {
 /// The drawn surface at `p` nearest `hint` (`World::surface_height_near`).
 pub fn near(w: &World, p: Vec2, hint: f32) -> f32 {
     current(w).map_or_else(|| w.surface_height_near(p, hint), |d| d.near(w, p, hint))
+}
+
+/// The top surface at `p` as drawn (see [`DrawnGround::surface`]): what a
+/// tool's preview or an overlay is laid on.
+pub fn surface(w: &World, p: Vec2) -> f32 {
+    current(w).map_or_else(|| w.surface_height(p), |d| d.surface(w, p))
 }
 
 /// Where something is laid on the ground at `p` (see [`DrawnGround::lie`]).
@@ -345,7 +428,7 @@ mod tests {
         // Another world (a fresh landscape) gets the sim's answer.
         let other = built_demo();
         let p = Vec2::new(500.0, 500.0);
-        install(DrawnGround::new(&w));
+        let _drawn = TestGround::of(&w);
         assert!(current(&w).is_some());
         assert!(current(&other).is_none());
         assert_eq!(height(&other, p), other.ground_height(p));
@@ -385,5 +468,19 @@ mod tests {
             }
         }
         assert!(pave > 10 && road > 10, "pavements {pave}, carriageways {road}");
+    }
+
+    /// [r44-ground] What a preview is laid on is the ground as drawn, in a
+    /// gully meters under the ground the city builds on; a deck over it still
+    /// carries it.
+    #[test]
+    fn previews_lie_on_the_drawn_ground() {
+        let mut w = World::new(nd_sim::WorldConfig { landscape: nd_sim::LandscapeParams { relief: 1.0, ..nd_sim::LandscapeParams::preset(nd_sim::LandscapePreset::RiverValley, 11) }, ..nd_sim::WorldConfig::default() });
+        w.economy.treasury = 1.0e9;
+        let d = DrawnGround::new(&w);
+        let dry = |p: &Vec2| !w.landscape.is_water(*p) && !d.is_cut(*p);
+        let deep = (0..40_000).map(|k| Vec2::new((k % 200) as f32 * 15.0 - 1500.0, (k / 200) as f32 * 15.0 - 1500.0)).filter(dry).max_by(|a, b| (w.surface_height(*a) - d.surface(&w, *a)).total_cmp(&(w.surface_height(*b) - d.surface(&w, *b)))).unwrap();
+        assert!(w.surface_height(deep) - d.surface(&w, deep) > 1.5, "no gully");
+        assert_eq!(d.surface(&w, deep), d.height(&w, deep));
     }
 }

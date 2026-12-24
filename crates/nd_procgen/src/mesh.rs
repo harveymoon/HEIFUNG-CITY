@@ -154,6 +154,31 @@ pub fn triangulate(poly: &[Vec2]) -> Vec<[usize; 3]> {
 }
 
 impl MeshData {
+    /// [r44-ground] A number for all the mesh holds: two meshes with the same
+    /// one are drawn the same.
+    pub fn fingerprint(&self) -> u64 {
+        fn eat<const N: usize>(h: &mut [u64; 2], v: &[[f32; N]]) {
+            h[0] = (h[0] ^ v.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29);
+            for a in v {
+                for (k, x) in a.iter().enumerate() {
+                    let l = &mut h[k & 1];
+                    *l = (*l ^ x.to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29);
+                }
+            }
+        }
+        let mut h = [0x51_7C_C1_B7_27_22_0A_95u64, 0x2545_F491_4F6C_DD1D];
+        eat(&mut h, &self.positions);
+        eat(&mut h, &self.normals);
+        eat(&mut h, &self.colors);
+        eat(&mut h, &self.uvs);
+        eat(&mut h, &self.tangents);
+        eat(&mut h, &self.aux);
+        for i in &self.indices {
+            h[0] = (h[0] ^ *i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29);
+        }
+        crate::hash::hash2(h[0], h[1])
+    }
+
     pub fn is_empty(&self) -> bool {
         self.indices.is_empty()
     }
@@ -585,6 +610,8 @@ impl MeshData {
     /// Quad whose normal is made to face `outward`.
     pub fn quad_facing(&mut self, corners: [Vec3; 4], outward: Vec3, color: [f32; 4]) {
         let n = (corners[1] - corners[0]).cross(corners[3] - corners[0]).normalize_or_zero();
+        // A quad run to a point at its first corner (a wedge) by its area.
+        let n = if n == Vec3::ZERO { (corners[2] - corners[0]).cross(corners[3] - corners[1]) } else { n };
         if n.dot(outward) < 0.0 {
             self.quad([corners[0], corners[3], corners[2], corners[1]], color);
         } else {
