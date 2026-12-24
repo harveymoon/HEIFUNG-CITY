@@ -191,7 +191,12 @@ impl World {
     pub fn housing_ground_report(&self, at: Vec2, r: f32, plan: BlockPlan, bar: HousingBar) -> (BTreeMap<String, usize>, Vec<(Vec2, usize, f32, usize, Vec<&'static str>)>) {
         let mut why: BTreeMap<String, usize> = BTreeMap::new();
         for (lid, _) in self.lots.iter().filter(|(_, l)| l.center.distance(at) <= r) {
-            *why.entry(self.housing_lot(lid, bar).map_or_else(|e| e, |_| "could be had".into())).or_default() += 1;
+            let word = match self.housing_lot(lid, bar) {
+                Err(no) => no,
+                Ok((_, c)) if plan.is_house() && c.plans.contains(&plan) => self.house_place(lid, plan).map_or_else(|no| format!("could be had, but {no}"), |_| "could be had, and holds the house".into()),
+                Ok(_) => "could be had".into(),
+            };
+            *why.entry(word).or_default() += 1;
         }
         let order = HousingOrder { near: Some((at, r)), plan: Some(plan), bar, ..Default::default() };
         let of = |q: &Quarter| {
@@ -382,20 +387,25 @@ impl World {
             .collect()
     }
 
+    /// Where a house of `plan` stands on plot `lid` and the way it faces:
+    /// square to its street, in the middle of its front; else why it does not.
+    fn house_place(&self, lid: LotId, plan: BlockPlan) -> Result<(Vec2, Vec2), &'static str> {
+        let l = self.lots.get(lid).ok_or("no plot at all")?;
+        self.estate_lot(&l.polygon, LandUse::Residential)?;
+        let (fit, facing) = (plan.fit(), l.front_dir);
+        let half = fit.half + Vec2::splat(0.5);
+        [fit.setback, fit.setback - 1.2, fit.setback - 2.4]
+            .into_iter()
+            .map(|s| l.entrance() - facing * (s + fit.half.y))
+            .find(|at| layout::holds(&l.polygon, *at, facing, half))
+            .map(|at| (at, facing))
+            .ok_or("too narrow or too shallow for the house")
+    }
+
     /// Runs of plots along one street in `q` that take a house each, as they
     /// are.
     fn house_rows(&self, q: &Quarter, plan: BlockPlan, most: usize) -> Vec<Result<HousingSite, &'static str>> {
-        let fit = plan.fit();
-        // Where the house stands on each plot: square to its street, in the
-        // middle of its front.
-        let place = |lid: LotId| -> Option<(Vec2, Vec2)> {
-            let l = self.lots.get(lid)?;
-            self.estate_lot(&l.polygon, LandUse::Residential).ok()?;
-            let facing = l.front_dir;
-            let half = fit.half + Vec2::splat(0.5);
-            [fit.setback, fit.setback - 1.2, fit.setback - 2.4].into_iter().map(|s| l.entrance() - facing * (s + fit.half.y)).find(|at| layout::holds(&l.polygon, *at, facing, half)).map(|at| (at, facing))
-        };
-        let can: BTreeMap<LotId, (Vec2, Vec2)> = q.lots.iter().filter_map(|l| place(*l).map(|p| (*l, p))).collect();
+        let can: BTreeMap<LotId, (Vec2, Vec2)> = q.lots.iter().filter_map(|l| self.house_place(*l, plan).ok().map(|p| (*l, p))).collect();
         // Next door: a long side in common, and the same street at the front.
         let next_door = |a: LotId, b: LotId| can[&a].1.dot(can[&b].1) > 0.8 && crate::geom::shared_boundary(&self.lots[a].polygon, &self.lots[b].polygon) > 8.0;
         let ids: Vec<LotId> = can.keys().copied().collect();

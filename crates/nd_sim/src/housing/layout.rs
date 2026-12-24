@@ -554,15 +554,22 @@ mod tests {
         }
     }
 
-    /// The two rows of a real block are cut differently, so the corners of
-    /// one lie on the long edges of the other, a hair off them by rounding:
-    /// all the same one piece of ground. (Nearly every block of a grown city
-    /// was refused for it.)
+    /// The rows of a real block are cut at different times, so the corners of
+    /// one lie on the long edges of the other, a hair off them by rounding (a
+    /// hundredth of a millimeter): all the same one piece of ground. (Nine
+    /// whole blocks of ten of a grown city were refused for it.)
     #[test]
     fn plots_that_miss_each_other_by_a_hair_are_one_piece_of_ground() {
-        for turn in [0.45, 2.0, -1.2, 0.8] {
+        for i in 0..12u64 {
+            let turn = i as f32 * 0.307;
             let mut p: Vec<Piece> = block(120.0, 70.0, 14.0, &[], turn).into_iter().step_by(2).collect();
             p.extend(block(120.0, 70.0, 11.0, &[], turn).into_iter().skip(1).step_by(2));
+            let hair = |k: u64| (crate::hash::hash01(i, k, 0x4A12) - 0.5) * 6e-5;
+            for (k, q) in p.iter_mut().enumerate() {
+                for (j, v) in q.poly.iter_mut().enumerate() {
+                    *v += Vec2::new(hair((k * 16 + j) as u64), hair((k * 16 + j + 8) as u64));
+                }
+            }
             let l = lay_out(&p, &tower(), 4, 12).into_iter().next().unwrap_or_else(|| panic!("no layout at {turn}"));
             assert_eq!(l.blocks.len(), 8, "{turn}");
             assert!((polygon_area(&l.outline).abs() - 8400.0).abs() < 5.0, "{}", polygon_area(&l.outline));

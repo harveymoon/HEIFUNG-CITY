@@ -101,6 +101,38 @@ fn every_design_is_laid_out_on_plots_side_by_side() {
     }
 }
 
+/// Somebody would not sell: the plots go around the corner of what stands
+/// there, and stay plots to their residents and vans when the streets around
+/// them are laid out again.
+#[test]
+fn plots_go_around_a_neighbor_who_would_not_sell() {
+    /// A corner that points into the plot.
+    fn notched(p: &[Vec2]) -> bool {
+        let n = p.len();
+        (0..n).any(|i| {
+            let (a, b) = ((p[i] - p[(i + n - 1) % n]).normalize_or_zero(), (p[(i + 1) % n] - p[i]).normalize_or_zero());
+            a.perp_dot(b) < -0.6
+        })
+    }
+    let (mut tried, mut around) = (0, 0);
+    for k in 0..6 {
+        let mut w = blocks(1, 1, ResidentialSpec::Kowloon, 0..1);
+        let mut row: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.usable() && l.center.y > 0.0 && l.center.x.abs() < 40.0).map(|(id, _)| id).collect();
+        row.sort_by(|a, b| w.lots[*a].center.x.total_cmp(&w.lots[*b].center.x));
+        let stays = crate::world::test_util::built(&mut w, row[k % row.len()]).expect("a house");
+        let Ok(id) = w.force_housing(&HousingOrder { plan: Some(BlockPlan::Tower), bar: HousingBar::Empty, ..order(3) }) else { continue };
+        check_laid_out(&w, id);
+        tried += 1;
+        let lots: Vec<LotId> = w.estate.housing[id].blocks.iter().map(|b| w.buildings[b.building.unwrap()].lot).collect();
+        around += lots.iter().filter(|l| notched(&w.lots[**l].polygon)).count();
+        // A new street beside the block: every plot in reach is judged again.
+        w.add_road(&[Vec2::new(-67.0, 47.0), Vec2::new(-67.0, 120.0), Vec2::new(67.0, 120.0), Vec2::new(67.0, 47.0)], 1, 1);
+        check_laid_out(&w, id);
+        assert!(w.buildings.contains_key(stays));
+    }
+    assert!(tried >= 3 && around > 0, "{tried} laid out, {around} plots around a corner");
+}
+
 /// Nobody builds one in New York, in the old town or outside a district.
 #[test]
 fn no_estate_where_the_architecture_has_none() {
