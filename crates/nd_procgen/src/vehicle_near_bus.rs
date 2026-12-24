@@ -402,7 +402,7 @@ fn face(bx: &Box5, o: &mut Out, one: &mut Out, look: u64, paint: [f32; 4], gloss
         sheet.panel(&mut o.body, &dense(&low, 0.5), black, 0.004, None, false);
     }
     lamp.draw(bx, sheet, o);
-    plate(sheet, &mut one.body, Vec2::new(0.0, 0.68), Vec2::new(0.22, 0.0), false, look);
+    plate(sheet, &mut one.body, Vec2::new(0.0, 0.68), false, look);
     // Mirrors hung from the roof's corners like ears.
     let zc = l.gut[0].z;
     let (base, n) = bx.top.at(Vec2::new(l.gut[0].x - 0.05, zc - 0.05));
@@ -443,7 +443,7 @@ fn rump(bx: &Box5, o: &mut Out, one: &mut Out, look: u64, paint: [f32; 4], black
     }
     louvers.draw(sheet, &mut o.body, close, bx.seg);
     tail_lamp(close, bx.seg, sheet, o, &lamp);
-    plate(sheet, &mut one.body, Vec2::new(0.0, 1.34), Vec2::new(0.22, 0.0), true, look);
+    plate(sheet, &mut one.body, Vec2::new(0.0, 1.34), true, look);
     // A bumper bar, a third brake lamp over the window.
     let x = bx.s.tail.at(0.46);
     puff(&mut one.body, Vec3::new(x + 0.005, 0.45, 0.0), Quat::IDENTITY, Vec3::new(0.055, 0.075, HW - 0.16), 0.025, if close { 2 } else { 1 }, black);

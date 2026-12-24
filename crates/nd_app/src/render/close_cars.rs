@@ -504,3 +504,56 @@ pub(super) fn sync_close_cars(
     cc.out = cc.lent.values().filter(|l| !matches!(l.part, Part::Lights | Part::Half(2 | 3))).count();
     cc.triangles = cc.lent.values().filter_map(|l| cc.sets.get(&l.key)).flatten().map(|s| s.body.1 as usize).sum();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::switch_lamps::tests::{cab, street, unit};
+    use super::*;
+    use nd_sim::services::UnitState;
+    use nd_sim::taxi::CabJob;
+
+    fn people(w: &mut World, n: u64) -> Vec<CitizenId> {
+        (0..n).map(|k| w.citizens.insert(nd_sim::Citizen::newcomer(format!("Rider {k}"), 40 + k, 30, None, None, SVec2::ZERO, 0))).collect()
+    }
+
+    /// The person the sim has at the wheel comes first, whoever rides along
+    /// after them, nobody twice; a car nobody is named for has a plain
+    /// driver.
+    #[test]
+    fn the_driver_sits_first_and_nobody_twice() {
+        let (mut w, cars) = street(2);
+        let who = people(&mut w, 3);
+        let car = &mut w.traffic.cars[cars[0]];
+        car.citizen = who[1];
+        car.occupants = vec![who[0], who[1], who[2], who[0]];
+        assert_eq!(Aboard::Car(cars[0]).people(&w), [Some(who[1]), Some(who[0]), Some(who[2])]);
+        assert_eq!(Aboard::Car(cars[1]).people(&w), [None]);
+        assert_eq!(Aboard::Plain { people: 2, seed: 9 }.people(&w), [None, None]);
+    }
+
+    /// A cab carries its rider while the meter runs, not on the way to them.
+    #[test]
+    fn a_rider_sits_in_the_cab_while_the_meter_runs() {
+        let (mut w, cars) = street(1);
+        let rider = people(&mut w, 1)[0];
+        let id = cab(&mut w, cars[0], CabJob::Pickup { rider });
+        assert_eq!(Aboard::Car(cars[0]).people(&w), [None]);
+        w.taxis.cabs[id].job = CabJob::Fare { rider, from: SVec2::ZERO };
+        assert_eq!(Aboard::Car(cars[0]).people(&w), [None, Some(rider)]);
+    }
+
+    /// A unit has a crew aboard on the road and on its beat; on scene they
+    /// are out at work.
+    #[test]
+    fn a_crew_is_aboard_until_it_is_at_work() {
+        let (mut w, cars) = street(1);
+        let driving = unit(&mut w, nd_sim::UnitKind::FireEngine, UnitState::Responding, Some(cars[0]));
+        assert!(!Aboard::Car(cars[0]).people(&w).is_empty());
+        let standing = unit(&mut w, nd_sim::UnitKind::PoliceCar, UnitState::Patrol, None);
+        assert!(!Aboard::Unit(standing).people(&w).is_empty());
+        for u in [driving, standing] {
+            w.services.units[u].state = UnitState::OnScene;
+            assert!(Aboard::Unit(u).people(&w).is_empty());
+        }
+    }
+}

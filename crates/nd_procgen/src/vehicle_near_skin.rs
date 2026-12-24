@@ -41,7 +41,13 @@ pub(super) fn step(a: f32, b: f32, x: f32) -> f32 {
 /// A smooth curve through `(x, value)` keys that never overshoots them
 /// (monotone cubic), held flat past its ends.
 #[derive(Clone, Debug)]
-pub(super) struct Curve(Vec<(f32, f32, f32)>);
+pub(super) struct Curve {
+    /// Place, value and slope.
+    keys: Vec<(f32, f32, f32)>,
+    /// How many there are to the meter where they stand evenly (0: they
+    /// have to be searched).
+    even: f32,
+}
 
 impl Curve {
     pub fn new(keys: &[(f32, f32)]) -> Curve {
@@ -67,7 +73,38 @@ impl Curve {
             };
             out.push((k[i].0, k[i].1, m));
         }
-        Curve(out)
+        Curve { keys: out, even: 0.0 }
+    }
+
+    /// The line from key to key with every corner rounded off evenly over
+    /// up to `r` to both sides. It bends only the way the keys do and never
+    /// starts bending all at once, so reflections run over sheet metal drawn
+    /// with it without a dent; it cuts the corners a little.
+    pub fn flowing(keys: &[(f32, f32)], r: f32) -> Curve {
+        let mut k = keys.to_vec();
+        k.sort_by(|a, b| a.0.total_cmp(&b.0));
+        k.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-4);
+        let leg: Vec<(f32, f32)> = k.windows(2).map(|w| (w[1].0 - w[0].0, (w[1].1 - w[0].1) / (w[1].0 - w[0].0))).collect();
+        // Where it turns, by how much, and how wide the turn is.
+        let turns: Vec<(f32, f32, f32)> = leg.windows(2).zip(&k[1..]).map(|(l, q)| (q.0, l[1].1 - l[0].1, r.min(0.8 * l[0].0.min(l[1].0)))).collect();
+        let (x0, x1) = (k[0].0, k[k.len() - 1].0);
+        let fine = turns.iter().map(|t| t.2).fold(r, f32::min) * 0.5;
+        let n = ((x1 - x0) / fine).ceil().clamp(1.0, 96.0) as usize;
+        Curve {
+            even: n as f32 / (x1 - x0),
+            keys: (0..=n)
+                .map(|i| {
+                    let x = lerp(x0, x1, i as f32 / n as f32);
+                    let (mut y, mut m) = (k[0].1 + leg[0].1 * (x - x0), leg[0].1);
+                    for &(at, turn, r) in &turns {
+                        let v = ((x - at) / r).clamp(-1.0, 1.0);
+                        y += turn * if v >= 1.0 { x - at } else { r * (0.1875 + v * (0.5 + v * (0.375 - v * v * 0.0625))) };
+                        m += turn * (0.5 + v * (0.75 - v * v * 0.25));
+                    }
+                    (x, y, m)
+                })
+                .collect(),
+        }
     }
 
     /// Straight from key to key (in rising order), each corner turned
@@ -88,23 +125,23 @@ impl Curve {
 
     /// Where its keys are.
     pub fn keys(&self) -> impl Iterator<Item = f32> + '_ {
-        self.0.iter().map(|k| k.0)
+        self.keys.iter().map(|k| k.0)
     }
 
     pub fn at(&self, x: f32) -> f32 {
-        let k = &self.0;
+        let k = &self.keys;
         if x <= k[0].0 {
             return k[0].1;
         }
-        for w in k.windows(2) {
-            if x <= w[1].0 {
-                let h = w[1].0 - w[0].0;
-                let t = (x - w[0].0) / h;
-                let (t2, t3) = (t * t, t * t * t);
-                return w[0].1 * (2.0 * t3 - 3.0 * t2 + 1.0) + w[0].2 * h * (t3 - 2.0 * t2 + t) + w[1].1 * (3.0 * t2 - 2.0 * t3) + w[1].2 * h * (t3 - t2);
-            }
+        if x >= k[k.len() - 1].0 {
+            return k[k.len() - 1].1;
         }
-        k[k.len() - 1].1
+        let i = if self.even > 0.0 { (((x - k[0].0) * self.even) as usize + 1).min(k.len() - 1) } else { k.partition_point(|q| q.0 < x) };
+        let (a, b) = (k[i - 1], k[i]);
+        let h = b.0 - a.0;
+        let t = (x - a.0) / h;
+        let (t2, t3) = (t * t, t * t * t);
+        a.1 * (2.0 * t3 - 3.0 * t2 + 1.0) + a.2 * h * (t3 - 2.0 * t2 + t) + b.1 * (3.0 * t2 - 2.0 * t3) + b.2 * h * (t3 - t2)
     }
 }
 

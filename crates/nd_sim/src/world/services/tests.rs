@@ -1108,9 +1108,9 @@ fn a_fire_knows_where_it_burns() {
 
 /// [r40-parking] A unit that arrives stands where its body was, not where
 /// its nose was: its place on scene is its body's middle, as its car's
-/// (drawn there with its mesh's origin, `unit_pose`). An ambulance jumped
-/// 2.8 m forward as it stopped, a fire engine 3.9 m (round 39 review; an
-/// engine at a fire then pulls in to the kerb from there, `park_engine`).
+/// (`unit_pose` draws it there). An ambulance jumped 2.8 m forward as it
+/// stopped, a fire engine 3.9 m (round 39 review; an engine at a fire then
+/// pulls in to the curb from there, `park_engine`).
 #[test]
 fn a_unit_that_stops_stands_where_its_body_was() {
     let mut w = town();

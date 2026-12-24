@@ -253,7 +253,7 @@ fn ends(bx: &Box5, o: &mut Out, one: &mut Out, paint: [f32; 4], black: [f32; 4],
         let q = |z: f32, y: f32| (Vec3::new(sheet.at(Vec2::new(z, y)).0.x + 0.006, y, z), Vec3::X);
         strip4(&mut o.lights, [q(0.0, 0.855), q(0.86, 0.855), q(0.86, 0.905), q(0.0, 0.905)], c4(HEAD));
     }
-    plate(sheet, &mut one.body, Vec2::new(0.0, 0.72), Vec2::new(0.22, 0.0), false, look);
+    plate(sheet, &mut one.body, Vec2::new(0.0, 0.72), false, look);
     // ── the tail ──
     let sheet = &bx.back;
     let bar = slot((1.105, 1.200));
@@ -276,7 +276,7 @@ fn ends(bx: &Box5, o: &mut Out, one: &mut Out, paint: [f32; 4], black: [f32; 4],
         sheet.band(&mut o.body, &dense(&gate, bx.seg), 0.012, GAP, 0.004);
     }
     bar.draw(sheet, &mut o.body, close, bx.seg);
-    plate(sheet, &mut one.body, Vec2::new(0.0, 0.84), Vec2::new(0.22, 0.0), true, look);
+    plate(sheet, &mut one.body, Vec2::new(0.0, 0.84), true, look);
 }
 
 /// Behind the glass.

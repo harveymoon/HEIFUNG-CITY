@@ -73,8 +73,91 @@ pub(super) fn switch_lamps(sim: Res<Sim>, time: Res<Time>, mut lamps: Query<(&Sw
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    use nd_sim::services::UnitState;
+    use nd_sim::taxi::{Cab, CabJob};
+    use nd_sim::{Unit, UnitKind, VehicleModel};
+
+    /// A town with a street and `n` cars on it.
+    pub(in crate::render) fn street(n: usize) -> (World, Vec<CarId>) {
+        let mut w = World::new(nd_sim::WorldConfig { landscape: nd_sim::landscape::LandscapeParams::flat(), ..default() });
+        w.add_road(&[SVec2::new(-400.0, 0.0), SVec2::new(400.0, 0.0)], 1, 1);
+        w.implement();
+        let lane = w.traffic.net.lanes.iter().position(|l| matches!(l.kind, nd_sim::traffic::LaneKind::Road { .. }) && l.length > 200.0).expect("a lane");
+        let end = w.traffic.net.lanes[lane].length;
+        let cars = (0..n).map(|i| w.traffic.spawn_car(default(), None, vec![lane as nd_sim::LaneId], 20.0 + 15.0 * i as f32, end, 0)).collect();
+        (w, cars)
+    }
+
+    /// A unit of `kind` driving `car`, or standing where it is.
+    pub(in crate::render) fn unit(w: &mut World, kind: UnitKind, state: UnitState, car: Option<CarId>) -> UnitId {
+        let id = w.services.units.insert(Unit { kind, station: default(), number: 1, state, car, incident: None, pos: SVec2::ZERO, heading: 0.0, hospital: None, patrol_until: 0, leaving: false, packing_until: 0 });
+        if let Some(c) = car {
+            w.services.by_car.insert(c, id);
+            w.traffic.cars[c].unit = Some(kind);
+        }
+        id
+    }
+
+    /// Cab number 1 of nobody's company, on the road as `car`.
+    pub(in crate::render) fn cab(w: &mut World, car: CarId, job: CabJob) -> CabId {
+        let id = w.taxis.cabs.insert(Cab { company: default(), number: 1, model: nd_sim::taxi::cab_model(1), place: CabPlace::Road(car), job, on_duty: true, last_pos: SVec2::ZERO, since: 0 });
+        w.traffic.cars[car].errand = nd_sim::Errand::Taxi(id);
+        id
+    }
+
+    /// A cab's sign is on while it is free, on the road as at a curb: not on
+    /// a call, not with a fare, not in the yard.
+    #[test]
+    fn a_cabs_sign_is_on_while_it_is_free() {
+        let (mut w, cars) = street(1);
+        let id = cab(&mut w, cars[0], CabJob::Idle);
+        let on = |w: &World| [switched_on(w, LampOf::Car(cars[0])), switched_on(w, LampOf::Cab(id))];
+        assert_eq!(on(&w), [true; 2]);
+        for job in [CabJob::Pickup { rider: default() }, CabJob::Fare { rider: default(), from: SVec2::ZERO }, CabJob::Leaving] {
+            w.taxis.cabs[id].job = job;
+            assert_eq!(on(&w), [false; 2], "{}", job.label());
+        }
+        w.taxis.cabs[id].job = CabJob::ToYard;
+        assert_eq!(on(&w), [true; 2]);
+        (w.taxis.cabs[id].job, w.taxis.cabs[id].place) = (CabJob::Idle, CabPlace::Yard);
+        assert_eq!(on(&w), [false; 2], "put away");
+    }
+
+    /// Warning lamps flash on a unit on a call, driving or standing, on the
+    /// police car ahead of a convoy and on a truck out to a wreck; not on a
+    /// beat, and on no other car.
+    #[test]
+    fn warning_lamps_flash_on_a_call_only() {
+        let (mut w, cars) = street(4);
+        let u = unit(&mut w, UnitKind::Ambulance, UnitState::Responding, Some(cars[0]));
+        let lit = |w: &World| cars.iter().map(|c| switched_on(w, LampOf::Car(*c))).collect::<Vec<_>>();
+        assert_eq!(lit(&w), [true, false, false, false]);
+        assert!(switched_on(&w, LampOf::Unit(u)));
+        w.services.units[u].state = UnitState::Patrol;
+        assert_eq!(lit(&w), [false; 4]);
+        w.traffic.cars[cars[1]].drive.amber = true;
+        w.estate.convoys.push(nd_sim::estate::Convoy { citizen: default(), boss: cars[3], escorts: Vec::new(), police: Some(cars[2]), stop: None });
+        assert_eq!(lit(&w), [false, true, true, false]);
+    }
+
+    /// The car of a unit is drawn as its service's vehicle, whatever body
+    /// the traffic drives it with; so is the police car ahead of a convoy.
+    #[test]
+    fn a_units_car_is_drawn_as_its_services_vehicle() {
+        let (mut w, cars) = street(5);
+        let kinds = [UnitKind::FireEngine, UnitKind::PoliceCar, UnitKind::Ambulance];
+        for (k, c) in kinds.into_iter().zip(&cars) {
+            unit(&mut w, k, UnitState::Patrol, Some(*c));
+        }
+        w.estate.convoys.push(nd_sim::estate::Convoy { citizen: default(), boss: cars[4], escorts: Vec::new(), police: Some(cars[3]), stop: None });
+        let drawn: Vec<VehicleModel> = cars.iter().map(|c| super::super::vehicles::car_model(&w, *c, &w.traffic.cars[*c])).collect();
+        use nd_sim::Livery::{Ambulance, Fire, Police};
+        assert_eq!(drawn[..4].iter().map(|m| m.livery).collect::<Vec<_>>(), [Fire, Police, Ambulance, Police]);
+        assert!(![Fire, Police, Ambulance].contains(&drawn[4].livery));
+        assert!(nd_procgen::vehicles::drawn_length(&drawn[0]) > 9.0);
+    }
 
     /// The halves take turns, a second long both are seen, and two vehicles
     /// do not flash in step.

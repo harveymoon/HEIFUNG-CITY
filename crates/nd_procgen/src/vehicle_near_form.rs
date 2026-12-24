@@ -81,7 +81,13 @@ impl Form {
         let cowl = belt + if tall { 0.03 } else { 0.045 };
         let f = face as f32;
         // ── lengthwise lines ──
-        let mut top = vec![(fx - 0.02, hood - 0.055), (fx - 0.30, hood + 0.005), (lerp(cab_f, fx, 0.45), lerp(hood, cowl, 0.74)), (cab_f + 0.05, cowl), (cab_f - 0.4, belt + 0.01)];
+        // The hood falls faster and faster toward the nose: `hood` high
+        // 30 cm behind its front edge, 5.5 cm less at it.
+        let (x0, long, fall) = (cab_f + 0.05, fx - cab_f - 0.07, cowl - hood + 0.055);
+        let u = 1.0 - 0.28 / long;
+        let even = (((cowl - hood - 0.005) / fall - u.powi(3)) / (u - u.powi(3))).clamp(0.1, 0.85);
+        let mut top = vec![(cab_f - 0.4, belt + 0.01)];
+        top.extend([0.0f32, 0.25, 0.48, 0.68, 0.85, 1.0].map(|u| (x0 + long * u, cowl - fall * (even * u + (1.0 - even) * u.powi(3)))));
         if pickup {
             top.extend([(cab_r + 0.2, belt + 0.02), (cab_r, belt + 0.14), (rx, belt + 0.15)]);
         } else if boot {
@@ -105,11 +111,15 @@ impl Form {
         };
         let nose_h = hood - sill;
         let ny = |t: f32| sill + nose_h * t;
-        let nose = if tall {
+        let mut nose = if tall {
             vec![(ny(0.0), 0.10), (ny(0.18), 0.025), (ny(0.45), 0.0), (ny(0.8), 0.012), (ny(1.0), 0.05)]
         } else {
             vec![(ny(0.0), 0.075), (ny(0.12), 0.02), (ny(0.36), 0.0), (ny(0.62), 0.018), (ny(0.88), 0.085 + 0.02 * k), (ny(1.0), 0.15 + 0.03 * k)]
         };
+        // (It leans on as it did above the hood's edge, so the metal rolls
+        // over there without a break.)
+        let [(y0, n0), (y1, n1)] = [nose[nose.len() - 2], nose[nose.len() - 1]];
+        nose.push((y1 + 0.10, n1 + (n1 - n0) / (y1 - y0) * 0.10));
         let ty = |t: f32| lerp(sill + 0.04, rt + 0.05, t);
         let tail = if boot {
             vec![(ty(0.0), 0.10), (ty(0.2), 0.02), (ty(0.42), 0.0), (ty(0.5), 0.012), (ty(0.62), 0.05), (ty(0.85), 0.055), (ty(1.0), 0.02)]
@@ -133,24 +143,24 @@ impl Form {
             d,
             face,
             tail_no,
-            top: Curve::new(&top),
-            belt: Curve::new(&belt_c),
+            top: Curve::flowing(&top, 0.24),
+            belt: Curve::flowing(&belt_c, 0.4),
             sill: Curve::new(&[(fx, sill + 0.01), (fx - 0.5, sill), (rx + 0.5, sill + 0.005), (rx, sill + 0.05)]),
-            plan: Curve::new(&plan),
-            crease: Curve::new(&crease),
+            plan: Curve::flowing(&plan, 0.3),
+            crease: Curve::flowing(&crease, 0.4),
             crease_k: Curve::new(&[(fx - 0.15, 0.0), (fx - 0.5, 0.7), (d.ax_f - 0.3, 1.0), (d.ax_r + 0.2, 1.0), (rx + 0.35, 0.8), (rx + 0.05, 0.3)]),
             low_line: Curve::new(&[(fx, cy(0.2)), (d.ax_f - 0.5, cy(0.22)), (d.ax_r + 0.4, cy(0.33 + 0.03 * f)), (rx, cy(0.4))]),
-            nose: Curve::new(&nose),
-            tail: Curve::new(&tail),
+            nose: Curve::flowing(&nose, 0.09),
+            tail: Curve::flowing(&tail, 0.06),
             nose_bow: if tall { 0.16 } else { 0.24 + 0.03 * k },
             tail_bow: if boot { 0.13 } else { 0.10 },
             edge: Curve::new(&[(fx, 0.05), (fx - 0.4, 0.075), (cab_f, 0.07), (cab_f - 0.4, 0.04), (cab_r.max(rx + 0.6), 0.05), (rx + 0.25, 0.045), (rx, 0.02)]),
             bulge: [0.012, 0.006, 0.018, 0.009][face as usize],
-            crown: Curve::new(&if boot { vec![(cab_f + 0.25, 0.045), (cab_f - 0.10, 0.0), (cab_r + 0.45, 0.0), (cab_r - 0.05, 0.035)] } else { vec![(cab_f + 0.25, 0.045), (cab_f - 0.10, 0.0)] }),
+            crown: Curve::flowing(&[(fx, 0.058), (cab_f - 0.10, 0.0), (cab_r + 0.45, 0.0), (rx, if boot { 0.045 } else { 0.0 })], 0.25),
             arch: r + if tall { 0.075 } else { 0.05 + 0.005 * k },
             flare: if m.tuned { 0.05 } else if coupe { 0.03 } else if tall { 0.022 } else { 0.014 + 0.006 * k },
             cowl,
-            roof: Curve::new(&roof_c),
+            roof: Curve::flowing(&roof_c, 0.35),
             rake_f: sf.atan(),
             rake_r: sr.atan(),
             bow_f: 0.17,
@@ -193,15 +203,22 @@ impl Form {
 
     /// Height of the hood, sills and trunk lid at `(x, z)`.
     pub fn deck(&self, x: f32, z: f32) -> f32 {
-        let CarDims { fx, hw, cab_f, .. } = self.d;
+        let CarDims { hw, cab_f, .. } = self.d;
         let t = (z.abs() / hw).min(1.1);
         let mut y = self.top.at(x) - self.crown.at(x) * t * t;
         if x > cab_f - 0.1 {
-            // The hood's raised middle, its edges running in to the nose.
-            let w = 0.60 - 0.12 * step(cab_f, fx, x);
-            y += self.bulge * step(w + 0.05, w - 0.012, t) * step(fx - 0.05, fx - 0.3, x);
+            // The hood's raised middle, running on over the front edge.
+            y += self.bulge * step(self.fold(x, 1.0), self.fold(x, 0.0), z.abs());
         }
         y
+    }
+
+    /// The fold along the edge of the hood's raised middle, from its upper
+    /// edge (`s` 0) to its foot (1): how far out it is at `x`. The grid has
+    /// rows along it.
+    pub fn fold(&self, x: f32, s: f32) -> f32 {
+        let CarDims { fx, hw, cab_f, .. } = self.d;
+        hw * lerp(0.60, 0.47, ((x - cab_f) / (fx - cab_f)).clamp(0.0, 1.0)) + 0.034 * s
     }
 
     fn nose_x(&self, z: f32, y: f32) -> f32 {
@@ -397,6 +414,32 @@ mod tests {
                                 assert!((p - l).length() < 0.05, "{body:?} {class:?} a {a:.3} y {y:.3}: from {l} to {p}");
                             }
                             last = Some(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// No dents in a hood: from the windshield to the nose it only ever
+    /// turns down, on both sides of the fold along its raised middle. (The
+    /// raised middle used to fade out in front, and every hood had a dimple
+    /// there that broke up what it reflected.)
+    #[test]
+    fn a_hood_bends_one_way_only() {
+        for body in [BodyType::Hatchback, BodyType::Sedan, BodyType::Coupe, BodyType::Suv, BodyType::Pickup] {
+            for class in [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive] {
+                for paint in 0..8 {
+                    let f = Form::of(&VehicleModel { body, class, paint, ..Default::default() });
+                    let low = |p: Vec3| f.low(p);
+                    let skin = Skin { d: &low };
+                    for t in [0.0f32, 0.2, 0.4, 0.68, 0.74] {
+                        let (mut x, mut most) = (f.d.cab_f + 0.12, f32::MIN);
+                        while x < f.d.fx - 0.16 {
+                            let n = skin.normal(skin.hit(Vec3::new(x, 1.7, f.d.hw * t), -Vec3::Y));
+                            assert!(n.x > most - 0.002, "{body:?} {class:?} paint {paint}: a dent {x:.2} m along the hood, {t} of the half width out ({} after {most})", n.x);
+                            most = most.max(n.x);
+                            x += 0.02;
                         }
                     }
                 }

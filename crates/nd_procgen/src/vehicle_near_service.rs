@@ -243,7 +243,7 @@ pub(super) fn ambulance(b: &mut B) {
     bx.top.panel(&mut o.body, &dense(&l.roof(), 0.5), white, 0.0, None, false);
     bx.bends(&mut o.body, white, white, white, false);
     o.both(b);
-    plate(&bx.back, &mut one.body, Vec2::new(0.0, 0.60), Vec2::new(0.22, 0.0), true, look);
+    plate(&bx.back, &mut one.body, Vec2::new(0.0, 0.60), true, look);
     let round = if close { 8 } else { 4 };
     for z in [-0.10f32, 0.10] {
         hose(&mut one.body, &[(Vec3::new(rx - 0.005, 1.02, z), 0.012), (Vec3::new(rx - 0.045, 1.04, z), 0.012), (Vec3::new(rx - 0.045, 1.46, z), 0.012), (Vec3::new(rx - 0.005, 1.48, z), 0.012)], round, false, steel(1.0));
@@ -384,7 +384,7 @@ pub(super) fn fire_engine(b: &mut B) {
     puff(&mut o.body, Vec3::new(x1 - 0.20, top + 0.09, 0.46), ID, Vec3::new(0.035, 0.095, 0.035), 0.008, 1, steel(1.0));
     puff(&mut o.body, Vec3::new(x1 - 0.20, top + 0.20, 0.25), ID, Vec3::new(0.05, 0.022, 0.27), 0.008, 1, plastic(1.0));
     o.both(b);
-    plate(&bx.back, &mut one.body, Vec2::new(0.0, 0.76), Vec2::new(0.22, 0.0), true, 5);
+    plate(&bx.back, &mut one.body, Vec2::new(0.0, 0.76), true, 5);
     puff(&mut one.body, Vec3::new(rx - 0.07, 0.48, 0.0), ID, Vec3::new(0.12, 0.028, hw - 0.06), 0.014, 1, steel(1.0));
     puff(&mut one.body, Vec3::new(rx - 0.02, 0.38, 0.0), ID, Vec3::new(0.05, 0.085, hw - 0.10), 0.02, 1, plastic(1.0));
     let gold = [0.62, 0.42, 0.10];

@@ -1106,7 +1106,7 @@ fn bumper(bx: &Box5, o: &mut Out, one: &mut Out, p: &Plan, w: &Dress, eyes: Eyes
     b5.side.panel(&mut o.body, &dense(&l.side(y0, &[], bx.close), bx.seg), c, 0.0, None, false);
     b5.top.panel(&mut o.body, &dense(&l.roof(), bx.seg), w.black, 0.0, None, false);
     b5.bends(&mut o.body, c, c, c, false);
-    plate(sheet, &mut one.body, Vec2::new(0.0, t(0.60)), Vec2::new(0.22, 0.0), false, w.look);
+    plate(sheet, &mut one.body, Vec2::new(0.0, t(0.60)), false, w.look);
 }
 
 /// A van's load bay outside: a sliding door behind the front one with its
@@ -1183,7 +1183,7 @@ fn van_back(bx: &Box5, o: &mut Out, one: &mut Out, end: &[Pt], w: &Dress) {
     let hw = bx.s.hw;
     let x = bx.s.tail.at(0.45);
     puff(&mut one.body, Vec3::new(x - 0.02, 0.44, 0.0), glam::Quat::IDENTITY, Vec3::new(0.075, 0.085, hw - 0.05), 0.030, 2, w.black);
-    plate(sheet, &mut one.body, Vec2::new(0.0, 0.70), Vec2::new(0.22, 0.0), true, w.look);
+    plate(sheet, &mut one.body, Vec2::new(0.0, 0.70), true, w.look);
 }
 
 /// A tail lamp in a hole of a sheet: a dark red tray with ribs and lines of

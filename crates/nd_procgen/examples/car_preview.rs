@@ -29,6 +29,11 @@ mod rayon_lite {
 }
 
 fn env(d: Vec3) -> Vec3 {
+    if std::env::var_os("ZEBRA").is_some() {
+        // Stripes across and along the car: a dent bends them.
+        let a = (d.x.atan2(d.y.abs().max(1e-4)) * 14.0 / std::f32::consts::PI).rem_euclid(1.0) < 0.5;
+        return if d.y < 0.0 { Vec3::splat(0.05) } else if a { Vec3::splat(1.6) } else { Vec3::splat(0.02) };
+    }
     // A street: sky strip overhead, house fronts at the sides, road below.
     if d.y < 0.0 {
         return Vec3::splat(0.16) * (1.0 + d.y * 0.5);

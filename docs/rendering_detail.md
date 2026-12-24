@@ -103,7 +103,7 @@ prop from the library. Don't add a private fade or a private bike.
 | Skid row | `nd_procgen::society`, `render/society.rs` | camps, RVs, trash | base (see todo) | merged per cell |
 | Street look | `render/street_look.rs` | real lamp lights (nearest the view, 320 m reach), ground light pools, wet roads | lights: own pool by count, not a detail band | |
 | Worn paths | `render/foot_wear.rs` | worn-ground masks on soft ground and paving | none (a texture) | a sheet per tile |
-| Vehicles [r17-cars] | `nd_procgen::vehicles` (far) and `vehicle_near.rs` (near); `render/vehicles.rs` `spawn_lod`, `render/car_paint.rs` | every moving, parked, waiting and towed vehicle | its own range: near model within `near_range` (90 m, dithered hand-over over the last 20 %), far model beyond | one mesh per variant and model, one paint material for all bodies: Bevy batches each variant |
+| Vehicles [r17-cars] [r45-cars] | `nd_procgen::vehicles` (far), `vehicle_near*.rs` (near and closest); `render/vehicles.rs`, `render/close_cars.rs`, `render/car_paint.rs` | every moving, parked, waiting and towed vehicle | its own ranges: the closest model within about 34 m (`close_cars::reach`), the near model to 90 m (`near_range`), the far one beyond, cross-faded | one mesh per variant and model, one paint material for all bodies and one for all panes: Bevy batches each variant |
 | Bridges over water [r42-bridges] | `nd_procgen::bridges`, `render/landscape.rs works_geometry` | decks, beams, piers and footings, trusses, arches, towers, cables, hangers, bulbs and neon in the base; middle rails, gussets, cross bracing Mid; rail posts, joints, bearings, fenders, ladders, cable clamps Near | base, Mid, Near | cells of about 110 m along each bridge (a band is measured to a mesh's middle) |
 | Rail stations and yards [r41-rail] | `buildings/rail.rs` (r41-industry's file); `street/rail_path.rs` | the island platform (two edges, posts, benches, a glass shelter, name boards, a footbridge with stair towers) where a double line has no room across; yard sidings from `RailLink::yard_siding`; the near track bent around an island (`RoadNetwork.rail_bends`) | base (no detail band: the same as the station's near platform) | in the building's chunk mesh; the track in the street mesh |
 | Forest floor [r42-look] | `nd_procgen::terrain::undergrowth`, `render/undergrowth.rs` | only where crowns close over the ground (`Woods::dense`, by crown size), off the ways and the railway by the trees' own rule (`ground::Corridors`): dark leaf litter; ferns, low shrubs, saplings, fallen leaves | litter to 1,500 m (`LITTER_REACH`); undergrowth to the trees' crossfade (`foliage::fade_at`, 150 m at High), dissolving | litter one blended mesh per 240 m forest tile; undergrowth instances of six shared clump meshes by 60 m cells, no shadows |
@@ -145,63 +145,92 @@ places.
 detail generated and within its band now), `visible_meshes` and
 `visible_detail_meshes` (mesh entities the camera drew last frame, before
 Bevy's batching, and those under a band) and `yards` (household things
-placed), `vehicles` [r17-cars] (vehicle models drawn: the near detail
-step, far and near entities, their triangles and the distinct meshes
-among them). `yards` (remote) gives the household layer's reach, fade and eye
+placed), `vehicles` [r17-cars] (vehicle models drawn: far, near and closest
+entities, their triangles and the distinct meshes among them). `yards` (remote) gives the household layer's reach, fade and eye
 limit.
 
 Before/after numbers for the unification are in the r13-detail report
 (todo.md, "Unify the close-up detail passes").
 
-## Vehicles [r17-cars]
+## Vehicles [r17-cars] [r45-cars]
 
-Every vehicle variant has two models built once and shared:
+Every vehicle variant (`vehicles::variant_key`) has three models, built
+once and shared:
 
 - **far** (`vehicles.rs`): the side silhouette extruded across the width,
-  at most `TRI_BUDGET` (600) triangles; drawn beyond the hand-over;
-- **near** (`vehicle_near.rs`, `NearDetail` steps 1-4): cars lofted from
-  cross-sections (tumblehome, crowned roof and bonnet, rounded nose and tail,
-  arches with flares, crisp shoulder and window lines), turned tyres with
-  rims, spokes or hubcaps and brake discs, door and shut lines, handles,
-  mirrors, wipers, grilles, shaped lamp clusters, plates, exhausts; lorries,
-  vans and bikes get the wheels, mirrors, grilles and plates. The step is
-  `ND_CAR_DETAIL` (default `NEAR_STEP_DEFAULT` in `render/vehicles.rs`);
-  the hand-over distance `ND_CAR_NEAR_M` (default 90 m).
+  at most `TRI_BUDGET` (600) triangles; drawn beyond 90 m
+  (`near_range`; `ND_CAR_NEAR_M` overrides it);
+- **near** (`NearDetail::Near`): 5,000 to 12,000 triangles, from about 34 m
+  to the far model;
+- **closest** (`NearDetail::Close`): 45,000 to 58,000 for a car, up to
+  120,000 for the articulated bus; only beside the camera.
 
-The near model is a child of the far one's entity, so whatever hides,
-moves, lifts or removes a car takes both. The player's own car (drive mode)
-is always the near model. Both models carry per-vertex part tags for the
-**car paint** (`render/car_paint.rs`): paint finishes (solid, gloss,
-metallic flakes, pearl, matte wrap, worn), glass, chrome, tyres, trim,
-alloy; dirt low on the body by wear and class; a water film and beads in
-rain (and on melting snow); the street's neon reflected in glossy parts
-after dark (`ND_CAR_NEON` scales it). The heat, focus and ghost views swap
-the paint for a stand-in copy with the effects off (`swap.rs`).
+Near and closest are the same drawing at two grids. The body is a smooth
+solid (`vehicle_near_skin.rs`), and every panel, window, lamp and grille is
+an outline pressed onto it, so its normals are the solid's and reflections
+run on over the gaps. Closest, the gaps have rolled edges, lamps are bowls
+with lenses under a cover, and the windows are holes with clear panes over
+a cabin (`vehicle_near_cabin.rs`: seats, dashboard, wheel, door panels, trim
+by class). The other files: `form` (a car's shape), `car`, `face` (four
+fronts and four backs, picked from the variant), `cab` (vans, trucks' cabs,
+box bodies: `Shell`), `bus`, `heavy` (chassis, box, tank), `works`, `loads`,
+`kitchen`, `service` (police car, ambulance, fire engine), `wedge` (the
+angular pickup), `rims`, `marks` (signs, light bars), `kit` (what a tuned or
+worn car wears). `Service` liveries exist for drawing only: no car in the
+sim has one.
 
-## Vehicles, round 18 [r18-detail]
+**The closest models** (`render/close_cars.rs`) are lent to the vehicles
+within reach of the eye (34 m at High, 20 m at Medium, none at Low), built on
+the async pool as a car comes near, at most 28 at once (in a jam the reach
+shrinks to that many) and taken back behind you. The near model's own range
+starts where the closest one's ends, so Bevy dithers the swap, and the panes
+grow opaque towards it. Panes are a mesh of their own in a second copy of
+the paint (premultiplied, no depth written), one mesh for all of a car's
+glass drawn outer side only, so windows never sort against each other within
+a car. Status: `render.vehicles.close` and `close_triangles`.
+
+**People aboard** (`close_cars::Aboard`): the citizen the sim has at the
+wheel, then its passengers (a cab's rider while the meter runs, a bus's
+passengers, a unit's crew until it is out on scene), in the cabin's seats
+(`VehicleMesh::seats`) as the near figure in the pose
+`people_near::seated_person_mesh`; a driver nobody is named for is a plain
+person picked from the vehicle's id. Parked cars are empty.
+
+**Switched lamps** (`render/switch_lamps.rs`): a body has its roof sign or
+warning lamps dark; their shining selves are meshes of their own
+(`VehicleMesh::switched`) that hang on it and are shown while the sim says so:
+a free cab's sign; the two halves of the lamps of a unit on a call, of the
+police car ahead of a convoy, of a truck out to a wreck, by turns.
+
+The nearer models hang on the far one's entity, so whatever hides, moves,
+lifts or removes a car takes all of them, and in the stand-in views (heat,
+focus, ghost) they count as that car (`swap.rs`).
+
+All models carry per-vertex part tags for the **car paint**
+(`render/car_paint.rs`): paint finishes (solid, gloss, metallic flakes,
+pearl, matte wrap, worn), glass, chrome, tires, trim, alloy, cloth, leather,
+lens covers, number plates; dirt low on the body by wear and class; a water
+film and beads in rain (and on melting snow); the street's neon reflected in
+glossy parts after dark (`ND_CAR_NEON` scales it). Glossy parts also
+**mirror the street**: the shader follows the mirrored ray through a map of
+the ground around the eye (`render/street_mirror.rs`: 256 x 256 cells of 1 m,
+each with the height of its top and the color of the wall under it, read from
+the far cells' simplified houses and repainted on the async pool as the eye
+moves), so a car shows the houses beside it with rows of windows, the road
+low on its doors and the strip of sky over the roofs. The heat, focus and
+ghost views swap the paint for a stand-in copy with the effects off.
 
 - **Turning wheels.** A near model's road wheels are built apart from its
-  body (`VehicleMesh::wheels`: each wheel's axle centre, radius, whether it
+  body (`VehicleMesh::wheels`: each wheel's axle center, radius, whether it
   steers, and one of `wheel_meshes`, shared where alike). Vehicles on the
-  road wear the body without them (`spawn_body_rolling`) and
+  road, and the player's car, wear the body without them (`spawn_road`) and
   `render/vehicles.rs roll_wheels` lends wheel entities (children of the
-  far body, near range) to the ones within the near range plus 15 m of the
+  body, near range) to the ones within the near range plus 15 m of the
   camera (dropped at plus 40 m): they spin by the distance driven along the
-  nose (backwards when reversing) and the front axle steers by the turn
-  rate (`atan(wheelbase * dyaw / ds)`, held to 0.6 rad, eased). Everything
-  that stands still (kerb parking, cab ranks, food trucks, lot cars, stunts)
-  wears `body_with_wheels`. Bikes keep their wheels in the body.
-- **Lorries, vans and buses near** (`vehicle_near_heavy.rs`): cabs get
-  windscreen pillars and rubber, wipers, a visor, roof marker lamps, door
-  shut lines, window rubber, handles, steps and grab rails, a bumper with
-  fog lamps, wheel arches and air horns; the chassis side guards, fuel and
-  air tanks, a battery box, mudguards and flaps, a rear under-run bar and
-  lamp clusters; box bodies corner posts, rails, seams, rear doors with lock
-  bars and hinges, marker lamps; tankers dished ends, rings, a ladder, a
-  hand rail and valves; flatbeds stake pockets and a headboard; buses window
-  pillars, glass doors on the right (+z), arches, bumpers, mirrors, a roof
-  air-conditioning pod and engine louvres. Near budgets: twice the step's
-  for bodies over 5 m (`NearDetail::budget_for`).
+  nose (backwards when reversing) and the front axle steers, held to
+  0.5 rad (`vehicle_pose::LOCK`). Everything that stands still (curb
+  parking, cab ranks, food trucks, lot cars, stunts) wears the body with its
+  wheels on.
 - **Lot cars.** `draw_parked` leaves a car in `Geometry::parked` (not the
   mesh) when the geometry is `live_parked` (the city sets
   `Extras::live_parked`); the chunk spawns each as a `LotCar` entity
@@ -217,8 +246,8 @@ the paint for a stand-in copy with the effects off (`swap.rs`).
   its middle along the path's tangent: the front axle runs along the sim's
   path (`Car::pose_at`) and the rear axle is dragged after it in short
   steps (it can only roll along the body), so the back swings in through a
-  turn; the front wheels point the way the front axle moves (`Follow::steer`,
-  held to a 0.65 rad lock), which `roll_wheels` now uses. Each variant's
+  turn; the front wheels point the way the front axle moves (`Follow::steer`),
+  which `roll_wheels` uses. Each variant's
   axles come from where its wheels were drawn (`VehicleMesh::gear`: the
   front group's and the rear group's middles). An articulated lorry and
   the 18 m bus are cut at their joint (`Gear::joint`, the trailer's vertex

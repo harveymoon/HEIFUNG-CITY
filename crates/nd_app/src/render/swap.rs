@@ -492,4 +492,43 @@ mod tests {
         assert!(app.world().get::<SwapOriginal>(wall).is_none());
         assert!(app.world().get::<SwapOriginalExt<Foliage>>(leaves).is_none());
     }
+
+    /// [r45-cars] What hangs on a vehicle, however deep, is drawn as the
+    /// vehicle is: a unit's nearer model and its lamps stay in the Crime
+    /// layer while the rest goes dark, and a car's glow in heat vision.
+    #[test]
+    fn what_hangs_on_a_vehicle_counts_as_the_vehicle() {
+        use super::super::{switch_lamps, vehicles::CarDetail};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_plugins(AssetPlugin::default());
+        app.init_asset::<StandardMaterial>().init_asset::<WindowMaterial>().init_asset::<CarPaintMaterial>().init_asset::<FoliageMaterial>().init_asset::<Image>();
+        app.init_resource::<Lighting>().init_resource::<Overlays>().init_resource::<SwapState>();
+        app.insert_resource(Materials::for_test(default(), default()));
+        app.add_systems(Update, swap_materials);
+        app.world_mut().resource_mut::<Overlays>().crime = true;
+        let paint = app.world_mut().resource_mut::<Assets<CarPaintMaterial>>().add(CarPaintMaterial { base: default(), extension: super::super::car_paint::CarPaint { params: default(), street: None } });
+        let lamp = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let mut vehicle = |unit: bool| {
+            let w = app.world_mut();
+            let body = w.spawn((MeshMaterial3d(paint.clone()), CarTag)).id();
+            if unit {
+                w.entity_mut(body).insert((focus::UnitTag, focus::PoliceTag));
+            }
+            let near = w.spawn((MeshMaterial3d(paint.clone()), CarDetail(0), ChildOf(body))).id();
+            let light = w.spawn((MeshMaterial3d(lamp.clone()), switch_lamps::SwitchLamp { of: switch_lamps::LampOf::Shown, half: None }, ChildOf(near))).id();
+            (body, near, light)
+        };
+        let (police, other) = (vehicle(true), vehicle(false));
+        let drawn = |app: &App, v: (Entity, Entity, Entity)| {
+            let p = |e| app.world().get::<MeshMaterial3d<CarPaintMaterial>>(e).unwrap().0.clone();
+            (p(v.0), p(v.1), app.world().get::<MeshMaterial3d<StandardMaterial>>(v.2).unwrap().0.clone())
+        };
+        app.update();
+        app.update();
+        let (a, b) = (drawn(&app, police), drawn(&app, other));
+        assert_eq!(a.0, a.1, "a near model as its body");
+        assert_eq!(b.0, b.1);
+        assert_ne!(a.0, b.0, "a police car stands out in the Crime layer");
+        assert_ne!(a.2, b.2, "and so do its lamps");
+    }
 }

@@ -3112,7 +3112,7 @@ mod tests {
             }
         }
         // A tow truck's flash like them.
-        let tow = |body| VehicleModel { body, ..nd_sim::vehicle::tow_model() };
+        let tow = |body| VehicleModel { body, class: VehicleClass::Mid, livery: Livery::Utility, wear: 1, paint: 3, ..VehicleModel::default() };
         for m in Service::ALL.map(Service::model).into_iter().chain([tow(BodyType::TowTruck), tow(BodyType::HeavyTow)]) {
             for v in [vehicle_mesh(&m), vehicle_mesh_near(&m, &pal, NearDetail::Near).unwrap(), vehicle_mesh_near(&m, &pal, NearDetail::Close).unwrap()] {
                 assert_eq!(v.switched.len(), 2, "{:?} {:?}", m.body, m.livery);
@@ -3134,6 +3134,63 @@ mod tests {
         let v = vehicle_mesh_near(&Service::Police.model(), &pal, NearDetail::Close).unwrap();
         let paint = |f: &dyn Fn(&[f32; 4]) -> bool| v.body.uvs.iter().zip(&v.body.colors).filter(|(uv, c)| uv[0].round() as u8 == kind::PAINT && f(c)).count();
         assert!(paint(&|c| c[0] > 0.6 && c[1] > 0.6) > 500 && paint(&|c| c[0] < 0.06 && c[1] < 0.06) > 500);
+    }
+
+    /// [r45-cars] Every number plate can be read: nothing of the vehicle (a
+    /// lip, a bumper, a hitch) stands before any part of it up to a hand's
+    /// width off.
+    #[test]
+    fn nothing_covers_a_number_plate() {
+        let pal = Palette::default();
+        let mut plates = 0;
+        for body in BodyType::ALL {
+            for paint in 0..4u8 {
+                let m = VehicleModel { body, paint, class: [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive][paint as usize % 3], ..VehicleModel::default() };
+                let Some(v) = vehicle_mesh_near(&m, &pal, NearDetail::Close) else { continue };
+                let b = &v.body;
+                let at = |i: u32| Vec3::from(b.positions[i as usize]);
+                let is_plate = |i: u32| b.uvs[i as usize][0].round() as u8 == kind::PLATE;
+                let (faces, rest): (Vec<_>, Vec<_>) = b.indices.chunks(3).partition(|t| is_plate(t[0]));
+                for f in faces {
+                    plates += 1;
+                    let [a, d, e] = [at(f[0]), at(f[1]), at(f[2])];
+                    let out = Vec3::from(b.normals[f[0] as usize]);
+                    let near = (a + d + e) / 3.0;
+                    // (Nor does the one at the back cover the maker's badge.)
+                    let hidden = rest.iter().filter(|t| out.x < 0.0 && b.uvs[t[0] as usize][0].round() as u8 == kind::CHROME).find(|t| {
+                        let c = (at(t[0]) + at(t[1]) + at(t[2])) / 3.0;
+                        let (h, foot) = ((c - a).dot(out), c - out * (c - a).dot(out));
+                        h > -0.05 && ray_hits(foot + out * 0.5, -out, &[a, d, e]).is_some()
+                    });
+                    assert!(hidden.is_none(), "{body:?} in paint {paint}: chrome behind its plate at {:?}", hidden.map(|t| at(t[0])));
+                    let before: Vec<[Vec3; 3]> = rest.iter().map(|t| [at(t[0]), at(t[1]), at(t[2])]).filter(|t| t.iter().any(|p| p.distance(near) < 0.6 && (*p - a).dot(out) > 0.002)).collect();
+                    for k in 0..15 {
+                        let (u, w) = ((k % 5) as f32 * 0.24 + 0.02, (k / 5) as f32 * 0.24 + 0.02);
+                        let (u, w) = if u + w > 1.0 { (1.0 - u, 1.0 - w) } else { (u, w) };
+                        let p = a + (d - a) * u + (e - a) * w;
+                        let covered = before.iter().any(|t| ray_hits(p + out * 0.001, out, t).is_some_and(|h| h < 0.10));
+                        assert!(!covered, "{body:?} in paint {paint}: something stands before its plate at {p:?}");
+                    }
+                }
+            }
+        }
+        assert!(plates > 150, "{plates}");
+    }
+
+    /// How far along `d` from `o` a ray meets a triangle.
+    fn ray_hits(o: Vec3, d: Vec3, t: &[Vec3; 3]) -> Option<f32> {
+        let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+        let p = d.cross(e2);
+        let det = e1.dot(p);
+        if det.abs() < 1e-12 {
+            return None;
+        }
+        let s = o - t[0];
+        let u = s.dot(p) / det;
+        let q = s.cross(e1);
+        let v = d.dot(q) / det;
+        let h = e2.dot(q) / det;
+        (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && h > 0.0).then_some(h)
     }
 
     /// [r45-cars] A cab's roof sign reads TAXI on both faces, lit or not, and

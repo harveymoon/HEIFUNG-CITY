@@ -1,32 +1,31 @@
-//! [r17-cars] The near level of detail for vehicles, and the paint and part
+//! [r17-cars] [r45-cars] Vehicles near the camera, and the paint and part
 //! tags every vehicle mesh carries for the car paint shader.
 //!
 //! The far model (`vehicles.rs`) extrudes a side silhouette across the
-//! width: flat sides, cheap, read from a distance. Near the camera a car is
-//! drawn instead as a **loft**: a ring of cross-section points at each of a
-//! few dozen stations along its length, joined into a smooth skin with
-//! shared normals inside each smoothing group and crisp creases between
-//! them (the shoulder line, the window sill, the cowl, the bumpers). The
-//! ring gives the body tumblehome (the glass leans in over the shoulder),
-//! a crowned roof and bonnet, a rounded nose and tail in plan, and wheel
-//! arches cut by raising the lower rows over each axle, with flares. Glass,
-//! pillars, bumpers and two-tone roofs are colours of whole cells; door
-//! lines, stripes, rust and liveries are thin patches laid on the skin
-//! (`Loft::side_quad`, `Loft::top_rect`), so they follow its curves.
-//! Wheels are turned tyres with a rim, spokes or a hubcap and a brake disc.
+//! width: flat sides, cheap, read from a distance. Nearer, a vehicle is
+//! drawn as **coachwork** ([`skin`]): its body is a smooth solid, and every
+//! panel, window, lamp and grille is an outline pressed onto it. The same
+//! drawing serves two levels ([`NearDetail`]):
 //!
-//! How much detail the near model carries is a step of a ladder
-//! ([`NearDetail`]): more stations, more sides on the wheels, spokes, then
-//! the small parts (wipers, handles, fins, exhausts, calipers). The
-//! renderer picks the step; the frame-cost measurements that chose it are
-//! in `todo.md` (r17-cars).
+//! - [`NearDetail::Near`], from a few car lengths to where the far model
+//!   takes over: large cells, the gaps between panels as dark lines, the
+//!   glass opaque;
+//! - [`NearDetail::Close`], beside the camera: gaps with rolled edges, lamps
+//!   as bowls with lenses under a cover, clear glass over a cabin with seats
+//!   for the people aboard ([`cabin`]).
+//!
+//! Cars are drawn in [`coach`] on the shapes in [`form`], with the fronts and
+//! backs in [`face`]; vans, cabs, buses and box bodies in [`cab`], [`bus`]
+//! and [`heavy`], with what they carry in [`works`], [`loads`],
+//! [`kitchen`]; the emergency services in [`service`]; the angular pickup in
+//! [`wedge`]; wheels in [`rims`]; signs and warning lamps in [`marks`].
 //!
 //! Every vehicle mesh (far and near) is tagged per vertex for the paint
 //! shader (`nd_app/src/render/car_paint.rs`): `uv.x` the kind of part
-//! (paint, glass, tyre, chrome, black trim, alloy, rough, gloss black),
-//! `uv.y` the paint finish (solid, gloss, metallic, pearl, matte wrap,
-//! worn) plus a fraction for the dirt at that height, and the second UV set
-//! a position on the body for the paint's flakes and the rain's beads.
+//! ([`kind`]), `uv.y` the paint's finish (solid, gloss, metallic, pearl,
+//! matte wrap, worn) plus a fraction for the dirt at that height, the second
+//! UV set a position on the body for the paint's flakes and the rain's
+//! beads, and the color's alpha how much daylight reaches the part.
 
 use super::*;
 use nd_sim::geom::smoothstep;

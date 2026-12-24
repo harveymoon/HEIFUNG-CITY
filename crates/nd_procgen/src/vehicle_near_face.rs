@@ -285,20 +285,26 @@ pub(super) fn tube(s: &Sheet, lights: &mut MeshData, path: &[Vec2], r: f32, deep
     hose(lights, &pts, 5, true, c4(c));
 }
 
-/// A plate on a sheet at `q`, its side edge `edge` farther: its frame, its
-/// bracket, and a face the paint shader writes the car's number on.
-pub(super) fn plate(s: &Sheet, m: &mut MeshData, q: Vec2, edge: Vec2, back: bool, look: u64) {
+/// A plate on a sheet at `q`: its frame, its bracket, and a face the paint
+/// shader writes the car's number on. It leans with the skin behind it and
+/// stands clear of it all over.
+pub(super) fn plate(s: &Sheet, m: &mut MeshData, q: Vec2, back: bool, look: u64) {
     let (p, n) = s.at(q);
-    // Upright, square to the car.
-    let out = Vec3::new(n.x.signum(), if back { 0.10 } else { 0.06 }, 0.0).normalize();
+    let ahead = Vec3::X * n.x.signum();
+    let (w, h) = (0.44f32, 0.112f32);
+    let skin = |at: Vec3, out: Vec3| s.skin.hit(at + out * 0.20, -out);
+    let (low, top) = (skin(p - Vec3::Y * h * 0.5, ahead), skin(p + Vec3::Y * h * 0.5, ahead));
+    let lean = ((top.x - low.x) / (top.y - low.y).max(0.02)).clamp(-0.3, 0.3);
+    let out = Vec3::new(ahead.x, -ahead.x * lean, 0.0).normalize();
     let up = (Vec3::Y - out * out.y).normalize();
     let right = up.cross(out);
-    let (w, h) = (0.44f32, 0.112f32);
-    // Clear of the skin over its whole width.
-    let edge = s.at(q + edge).0;
-    let lift = ((edge - p).dot(out)).max(0.0) + if back { 0.006 } else { 0.012 };
-    let c = p + out * lift;
-    let rot = glam::Quat::from_mat3(&glam::Mat3::from_cols(out, up, right));
+    let mut lift = 0.0f32;
+    for (u, v) in (0..15).map(|i| ((i % 3) as f32 * 0.5 - 0.5, (i / 3) as f32 * 0.25 - 0.5)) {
+        let at = p + right * (u * w) + up * (v * h);
+        lift = lift.max((skin(at, out) - at).dot(out));
+    }
+    let c = p + out * (lift + if back { 0.006 } else { 0.012 });
+    let rot = glam::Quat::from_mat3(&glam::Mat3::from_cols(out, up, -right));
     puff(m, c - out * 0.004, rot, Vec3::new(0.007, h * 0.5 + 0.008, w * 0.5 + 0.008), 0.004, 1, plastic(0.9));
     let face = c + out * 0.0045;
     let style = (look % 3) as f32;
@@ -336,19 +342,19 @@ pub(super) fn badge(s: &Sheet, m: &mut MeshData, q: Vec2, r: f32, look: u64) {
     }
 }
 
-/// An invented model name in small raised letters on the tail.
+/// An invented model name in small raised letters on the tail, laid along
+/// the metal.
 fn script(k: &mut Kit, a: f32, y: f32) {
     use crate::logo::{sign_line, Ink, Paint};
     const NAMES: [&str; 12] = ["VELA", "ORBIT S", "KITE 2", "MARO", "TAZU", "SOLEN", "NIMO XE", "HARU", "ARDEN", "LYRA GT", "PICO", "TOVAR"];
-    let (p, n) = k.wrap.at(Vec2::new(a, y));
-    let up = (Vec3::Y - n * n.y).normalize();
     let mut text = MeshData::default();
     let ink = Paint { brand: CHROME, deep: CHROME, accent: CHROME, light: CHROME, dark: CHROME };
-    sign_line(&mut text, p + n * 0.003, up.cross(n), n, 0.16, 0.026, None, NAMES[(k.look / 11 % 12) as usize], &ink, Ink::Brand);
+    sign_line(&mut text, Vec3::ZERO, Vec3::X, Vec3::Z, 0.16, 0.026, None, NAMES[(k.look / 11 % 12) as usize], &ink, Ink::Brand);
+    // (Satin: a mirror's letters would vanish into what they reflect.)
     for c in &mut text.colors {
-        *c = chrome();
+        *c = part([0.60, 0.61, 0.63], kind::ALLOY, 1.0);
     }
-    k.whole.append(&text);
+    super::kit::press(&mut k.whole, text, 1.0, 0.0025, |q| k.wrap.at(Vec2::new(a - q.x, y + q.y)));
 }
 
 // ── fronts ──────────────────────────────────────────────────────────────────
@@ -477,7 +483,7 @@ impl Front {
         let h = if self.openings.iter().any(|o| o.ring.iter().any(|q| q.q.y < self.y0 + h + 0.01)) { 0.028 } else { h };
         let lip = [pt(0.0, self.y0 + 0.003), pt(0.75, self.y0 + 0.015), pt(a1, foot + 0.004), pt(a1 - 0.05, foot + h * 0.8), pt(0.7, self.y0 + 0.012 + h), Pt { hem: false, ..pt(0.0, self.y0 + h) }];
         k.wrap.panel(&mut k.body, &dense(&lip, k.seg), plastic(0.9), 0.004, k.close.then_some(Hem::lip(0.003, 0.004, None)), false);
-        plate(&k.wrap, &mut k.whole, Vec2::new(0.0, self.plate), Vec2::new(0.22, 0.0), false, k.look);
+        plate(&k.wrap, &mut k.whole, Vec2::new(0.0, self.plate), false, k.look);
         if k.close {
             let y = match self.no {
                 0 | 3 => lerp(self.y0, self.y1, 0.965),
@@ -717,9 +723,11 @@ impl Tail {
         let h = if self.cheap || k.f.d.tall { 0.16 } else { 0.085 };
         let skirt = [pt(g.along(rx + 0.40), foot + 0.004), pt(g.rear(0.6), self.y0 + 0.004), open(end, self.y0 + 0.004), pt(end, self.y0 + h), pt(g.rear(0.50), self.y0 + h), pt(g.rear(0.62), self.y0 + h * 0.75)];
         k.wrap.panel(&mut k.body, &dense(&skirt, k.seg), plastic(0.9), 0.004, k.close.then_some(Hem::lip(0.003, 0.004, None)), false);
-        plate(&k.wrap, &mut k.whole, Vec2::new(end, self.plate), Vec2::new(-0.22, 0.0), true, k.look);
+        plate(&k.wrap, &mut k.whole, Vec2::new(end, self.plate), true, k.look);
         if k.close {
-            let y = lerp(self.lid, k.brow(end).y, if self.no == 2 { 0.30 } else { 0.72 });
+            // The badge over the plate, or over the band of light.
+            let over = if self.no == 2 { self.band_y(k) + 0.012 } else { (self.plate + 0.07).max(self.lid + 0.02) };
+            let y = lerp(over, k.brow(end).y, if self.no == 2 { 0.5 } else { 0.55 });
             badge(&k.wrap, &mut k.whole, Vec2::new(end, y), 0.028, k.look);
             script(k, g.rear(0.40).max(self.al + 0.10), self.lid + 0.045);
             // Exhaust tips under the skirt.
@@ -808,11 +816,15 @@ impl Tail {
         k.wrap.panel(&mut k.glass, &ring, cover([0.26, 0.006, 0.006], 0.42), -0.0015, None, false);
     }
 
-    /// The band of light across the lid.
+    /// The height of the band of light across the lid.
+    fn band_y(&self, k: &Kit) -> f32 {
+        self.lamp.at(0.0, 0.66).y.min(k.brow(k.g.end()).y - 0.02)
+    }
+
     fn band(&self, k: &mut Kit) {
         let l = &self.lamp;
         let (a0, a1) = (l.top[0].x + 0.006, k.g.end());
-        let y = (l.at(0.0, 0.66).y).min(k.brow(a1).y - 0.02);
+        let y = self.band_y(k);
         let path: Vec<Vec2> = (0..=6).map(|i| Vec2::new(lerp(a0, a1, i as f32 / 6.0), y)).collect();
         rail(&k.wrap, &mut k.body, &path, 0.030, -0.004, 0.0015, part([0.12, 0.008, 0.008], kind::GLOSS_BLACK, 1.0));
         rail(&k.wrap, &mut k.lights, &path, 0.012, -0.004, 0.0028, c4(mul(TAIL, 0.8)));

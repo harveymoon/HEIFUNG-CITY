@@ -150,18 +150,28 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
     let (lower, upper) = (Skin { d: &low }, Skin { d: &green });
     let (wrap, brow) = wrap_sheet(&f, &lower, step);
     let house = House::of(&f, &m, close);
-    // Rows of the views from above: flat ones over the middle, and two that
-    // run along the edge where the metal turns down.
+    // Rows of the views from above: flat ones over the middle, some along
+    // the fold in the hood, and some along the edge where the metal turns
+    // down; each keeps inside the next.
     let (gd, bz) = (f.guide(), brow.clone());
     let brow_z = std::rc::Rc::new(move |x: f32| along(&bz, gd.along(x)).z);
     let top_rows: Vec<Row> = {
-        let flat = if close { vec![0.18f32, 0.36, 0.55] } else { vec![0.33] };
-        let mut v: Vec<Row> = flat.iter().map(|&t| Box::new(move |_: f32| hw * t) as Row).collect();
-        for inn in if close { vec![0.16f32, 0.075, 0.030, 0.006] } else { vec![0.12] } {
-            let bz = brow_z.clone();
-            v.push(Box::new(move |x: f32| bz(x) - inn));
-        }
-        v
+        let (flat, fold, edge): (&[f32], &[f32], &[f32]) = if close { (&[0.16, 0.32], &[0.0, 0.25, 0.5, 0.75, 1.0], &[0.16, 0.075, 0.030, 0.006]) } else { (&[0.28], &[0.0, 0.5, 1.0], &[0.12]) };
+        let fr = &f;
+        let inner = flat.len() + fold.len();
+        (0..inner + edge.len())
+            .map(|i| {
+                let bz = brow_z.clone();
+                Box::new(move |x: f32| {
+                    let brow = bz(x);
+                    match i.checked_sub(flat.len()) {
+                        None => hw * flat[i],
+                        Some(k) if k < fold.len() => fr.fold(x, fold[k]).min(brow - edge[0] - 0.008 * (inner - i) as f32),
+                        Some(k) => brow - edge[k - fold.len()],
+                    }
+                }) as Row
+            })
+            .collect()
     };
     let gz = std::rc::Rc::new(house.gut.clone());
     let roof_rows: Vec<Row> = (if close { vec![0.22f32, 0.44, 0.64, 0.80, 0.91, 0.975] } else { vec![0.45, 0.85] })

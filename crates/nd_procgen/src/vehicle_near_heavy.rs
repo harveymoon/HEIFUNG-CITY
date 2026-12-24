@@ -212,7 +212,7 @@ pub(super) fn chassis(b: &mut B, fa: f32, rears: &[f32], r: f32, hw: f32, rear: 
             }
         }
         let look = look_hash(b.m);
-        on_board(rx - 0.004, -1.0, |s| plate(s, &mut one, Vec2::new(0.0, lamp_y + 0.06), Vec2::new(0.22, 0.0), true, look));
+        on_board(rx - 0.004, -1.0, |s| plate(s, &mut one, Vec2::new(0.0, lamp_y + 0.06), true, look));
     }
     both(&mut b.body, &m);
     b.body.append(&one);
