@@ -62,13 +62,19 @@ pub(in crate::world) fn wear_a_day(tier: Tier) -> f32 {
     }
 }
 
+/// Whether a building is kept up out of rents: homes. (A parking lot on
+/// residential land is a business like any other.)
+fn lives_on_rents(b: &Building) -> bool {
+    b.land_use == LandUse::Residential && (b.homes > 0 || b.business().is_none())
+}
+
 impl World {
     /// One building's day of wear, and what its rents or its takings mend.
     /// `full`: every home let, or every post filled.
     pub(super) fn wear_and_repair(&mut self, bid: BuildingId, full: bool) {
         // [stories] A heritage grant keeps the repairs up.
         let wear = wear_a_day(self.buildings[bid].tier) * (1.0 - self.heritage_wear_cut(bid));
-        if self.buildings[bid].land_use == LandUse::Residential {
+        if lives_on_rents(&self.buildings[bid]) {
             let kept = self.kept_at(bid);
             let c = &mut self.buildings[bid].condition;
             *c = match kept {
@@ -87,7 +93,7 @@ impl World {
     /// not homes, or nobody lives there and nobody pays for it).
     pub fn kept_at(&self, bid: BuildingId) -> Option<f32> {
         let b = self.buildings.get(bid)?;
-        if b.land_use != LandUse::Residential || b.homes == 0 || b.households.is_empty() {
+        if !lives_on_rents(b) || b.homes == 0 || b.households.is_empty() {
             return None;
         }
         let paying = b.households.len() as f32 / b.homes as f32;
@@ -106,19 +112,31 @@ impl World {
     pub fn upkeep_note(&self, bid: BuildingId) -> Option<String> {
         let b = self.buildings.get(bid).filter(|b| b.operating() && b.land_use != LandUse::Park && !Self::is_civic_structure(b))?;
         let pct = |c: f32| (c * 100.0).round() as i32;
-        if b.land_use == LandUse::Residential {
+        if lives_on_rents(b) {
             return Some(match self.kept_at(bid) {
                 None => "nobody lives here, so nobody pays for repairs".into(),
-                Some(k) if pct(b.condition) < pct(k) => format!("being mended: its rents pay to keep it at {}%", pct(k)),
+                Some(k) if pct(b.condition) < pct(k) => format!("its rents are mending it, up to {}%", pct(k)),
                 Some(k) => format!("its rents pay to keep it at {}%", pct(k)),
             });
         }
-        let z = b.business()?;
-        Some(if z.closed || b.workers.is_empty() {
-            "nobody works here, so nobody pays for repairs".into()
-        } else {
-            format!("repaired out of the takings when it falls to {}%, if there is the money", pct(PREMISES_REPAIR_AT))
+        b.business()?;
+        Some(match Self::repair_bill(b) {
+            None => "nobody works here, so nobody pays for repairs".into(),
+            Some(_) if b.condition >= PREMISES_REPAIR_AT => format!("its business repairs it when it falls to {}%", pct(PREMISES_REPAIR_AT)),
+            Some((cost, true)) => format!("its business pays ${cost:.0} for repairs tonight"),
+            Some((cost, false)) => format!("its business does not have the ${cost:.0} for repairs"),
         })
+    }
+
+    /// What it costs the business in `b` to repair its premises, and whether
+    /// it has that much: its money, or what its shelves are worth at half the
+    /// base price (a shop run down past use sold nothing, but kept stocking
+    /// up). `None`: closed, or nobody works there.
+    fn repair_bill(b: &Building) -> Option<(f32, bool)> {
+        let z = b.business().filter(|z| !z.closed && !b.workers.is_empty())?;
+        let cost = PREMISES_REPAIR_PER_JOB * b.jobs.max(1) as f32;
+        let shelves: f32 = z.kind.recipe().outputs.iter().map(|(r, _)| z.stock_of(*r) * r.base_price() * 0.5).sum();
+        Some((cost, z.money.max(0.0) + shelves >= cost))
     }
 
     /// [r12-hunger] A business that is open and staffed repairs its premises
@@ -135,21 +153,11 @@ impl World {
     pub(super) fn keep_up_premises(&mut self, bid: BuildingId) {
         let Some(b) = self.buildings.get(bid) else { return };
         let site = b.unit_of.filter(|h| self.buildings.contains_key(*h)).unwrap_or(bid);
-        if self.buildings[site].condition >= PREMISES_REPAIR_AT || b.workers.is_empty() {
+        if self.buildings[site].condition >= PREMISES_REPAIR_AT {
             return;
         }
-        let Some(z) = &b.business() else { return };
-        if z.closed {
-            return;
-        }
-        let shop = z.kind.customers_per_job().is_some();
-        // Its money, or what its shelves are worth at half the base price
-        // (a shop run down past use sold nothing, but kept stocking up).
-        let cost = PREMISES_REPAIR_PER_JOB * b.jobs.max(1) as f32;
-        let shelves: f32 = z.kind.recipe().outputs.iter().map(|(r, _)| z.stock_of(*r) * r.base_price() * 0.5).sum();
-        if z.money.max(0.0) + shelves < cost {
-            return;
-        }
+        let Some((cost, true)) = Self::repair_bill(b) else { return };
+        let shop = b.business().is_some_and(|z| z.kind.customers_per_job().is_some());
         if let Some(z) = self.buildings[bid].business_mut() {
             z.spend_today += cost;
         }
