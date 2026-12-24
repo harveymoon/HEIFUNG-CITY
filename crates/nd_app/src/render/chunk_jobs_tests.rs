@@ -100,7 +100,7 @@ fn a_layer_whose_site_was_finished_meanwhile_is_drawn_again() {
     assert!(!left_meanwhile(&w, &drawn));
     w.finish_construction(site);
     assert_eq!(changed_layers(&w, &HashMap::new(), &[SimEvent::BuildingChanged(site)]), vec![((live.0, Layer::Settled), "changed_other")]);
-    assert!(left_meanwhile(&w, &drawn), "the finished house would keep its hoarding");
+    assert!(left_meanwhile(&w, &drawn), "the finished house would keep its site fence");
     let again = draw(&w, live);
     assert!(!left_meanwhile(&w, &again));
 }

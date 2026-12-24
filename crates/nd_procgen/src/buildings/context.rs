@@ -95,7 +95,7 @@ pub struct Ctx<'a> {
     /// [r34-trees] See [`Extras::keep_trees`].
     pub keep: f32,
     /// [r46-estates] A building site nobody works at any more: no crew, no
-    /// lorry, its netting in rags, weeds in the yard.
+    /// truck, its netting in rags, weeds in the yard.
     pub idle: bool,
     /// [r42-look] (B22) The debris netting of a tower going up
     /// (`coat::Coat::netting`; green without a coat).

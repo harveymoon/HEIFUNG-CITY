@@ -64,13 +64,12 @@ impl World {
         }
     }
 
-    /// The best ground there is under `bar`, within the limits, where the
-    /// people living on it have somewhere to go. The homes of the first
-    /// phase would sell; what comes after nobody asks.
+    /// The best ground there is under `bar`, within the limits. The homes of
+    /// the first phase would sell; what comes after nobody asks.
     fn sign_for_housing(&mut self, bar: HousingBar, seed: u64) -> bool {
         let room = self.housing_tally();
         let site = self.housing_site(&HousingOrder { seed, bar, ..Default::default() }, Some(&room));
-        let Some(site) = site.filter(|s| self.first_phase_wanted(s.first_phase_homes()) && self.can_rehouse(self.living_on(s))) else { return false };
+        let Some(site) = site.filter(|s| self.first_phase_wanted(s.first_phase_homes())) else { return false };
         self.start_housing(site, seed);
         true
     }

@@ -1,4 +1,4 @@
-//! [r46-estates] What a lot's ground is levelled to, and one piece of ground
+//! [r46-estates] What a lot's ground is leveled to, and one piece of ground
 //! under plots that were laid out together.
 //!
 //! A lot is level, at its street's height in front of its door
@@ -338,7 +338,7 @@ impl Grade {
     }
 }
 
-/// What a lot's ground is levelled to: one pad, two on either side of a step,
+/// What a lot's ground is leveled to: one pad, two on either side of a step,
 /// or the grade it shares with the plots beside it.
 #[derive(Clone, Debug, Default)]
 pub struct LotFloor {
@@ -374,7 +374,7 @@ impl LotFloor {
 }
 
 impl Ground {
-    /// What lot `lot` is levelled to.
+    /// What lot `lot` is leveled to.
     pub fn floor(&self, lot: LotId) -> Option<LotFloor> {
         Some(LotFloor { pad: *self.pads.get(&lot)?, step: self.steps.get(&lot).copied(), grade: self.graded.get(&lot).cloned() })
     }

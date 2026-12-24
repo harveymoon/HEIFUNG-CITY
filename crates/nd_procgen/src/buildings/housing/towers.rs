@@ -297,9 +297,9 @@ pub(super) fn tower_marks(g: &mut Geometry, c: &Ctx, no: u8) {
 const BAR: (f32, f32) = (-6.5, 3.6);
 const DECK: f32 = 5.0;
 const SLAB: Vec2 = Vec2::new(18.0, 6.5);
-const LIFTS: f32 = 3.3;
+const SHAFT: f32 = 3.3;
 const STAIRS: f32 = 2.9;
-const FLATS: i32 = 10;
+const HOMES: i32 = 10;
 
 fn slab_bar(st: &Stand, grow: f32) -> Vec<Vec2> {
     st.rect(0.0, (BAR.0 + BAR.1) * 0.5, SLAB.x, (BAR.1 - BAR.0) * 0.5, grow)
@@ -322,9 +322,9 @@ pub fn slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     course(g, c, Concrete, &bar, &slab_bar(&st, 0.24), foot, foot + 0.32, s.pale);
     // The elevator tower and the two stairs behind the bar, over its roof.
     let depth = (SLAB.y - BAR.1) * 0.5;
-    let lift = st.rect(0.0, BAR.1 + depth, LIFTS, depth, 0.0);
+    let shaft = st.rect(0.0, BAR.1 + depth, SHAFT, depth, 0.0);
     let stair = |q: f32| st.rect(q * (SLAB.x - STAIRS * 0.5), BAR.1 + depth, STAIRS * 0.5, depth, 0.0);
-    extrude(g, f, Tile, &lift, 0.0, h.top + 4.6, s.accent);
+    extrude(g, f, Tile, &shaft, 0.0, h.top + 4.6, s.accent);
     for q in [-1.0f32, 1.0] {
         extrude(g, f, s.s, &stair(q), 0.0, h.top + 2.4, s.wall);
     }
@@ -332,20 +332,20 @@ pub fn slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let front = *faces.iter().max_by(|a, b| (-a.out.y).total_cmp(&-b.out.y)).expect("four sides");
     let back = *faces.iter().max_by(|a, b| a.out.y.total_cmp(&b.out.y)).expect("four sides");
     // The front: a window and a kitchen to every apartment, fins between
-    // them, poles for the washing.
-    let each = front.len / k / FLATS as f32;
+    // them, poles for the laundry.
+    let each = front.len / k / HOMES as f32;
     let mut cols: Vec<Column> = Vec::new();
     let glazed = s.way(0x51A, 2) == 0;
-    for i in 0..FLATS {
-        let mid = (i as f32 + 0.5 - FLATS as f32 * 0.5) * each;
+    for i in 0..HOMES {
+        let mid = (i as f32 + 0.5 - HOMES as f32 * 0.5) * each;
         // Handed in pairs, wet rooms together.
         let q = if i % 2 == 0 { 1.0 } else { -1.0 };
         cols.push(((mid - q * 0.5) * k, 1.75, if glazed { Fill::Bay } else { Fill::Window }));
         cols.push(((mid + q * 1.15) * k, 0.62, Fill::Small));
     }
     grid(g, c, rng, &s, &h, &front, &cols, k);
-    for i in (0..=FLATS).step_by(2) {
-        let t = ((i as f32 - FLATS as f32 * 0.5) * each * k).clamp(-front.len * 0.5 + 0.2, front.len * 0.5 - 0.2);
+    for i in (0..=HOMES).step_by(2) {
+        let t = ((i as f32 - HOMES as f32 * 0.5) * each * k).clamp(-front.len * 0.5 + 0.2, front.len * 0.5 - 0.2);
         hk::wall_box(g, c, Panel, &front, t, (h.ground + h.top + 0.6) * 0.5, 0.0, Vec3::new(0.34 * k, h.top + 0.6 - h.ground, 0.75 * k), if i % 4 == 0 { s.accent } else { s.pale });
     }
     laundry_poles(g, c, rng, &front, h.ground, h.up, h.fh, 0.35 * if better(c) { 0.3 } else { 1.0 });
@@ -369,14 +369,14 @@ pub fn slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     let (w, tall) = ((3.6 * k).max(1.6), (foot - 0.95).min(2.9));
     door(g, c, &s, &front, 0.0, w, tall, 2.3);
-    let rear = c.faces(&lift).into_iter().max_by(|a, b| a.out.y.total_cmp(&b.out.y)).expect("four sides");
+    let rear = c.faces(&shaft).into_iter().max_by(|a, b| a.out.y.total_cmp(&b.out.y)).expect("four sides");
     door(g, c, &s, &rear, 0.0, w * 0.8, tall, 2.0);
     // The roof: the tank room over the elevators, a frame along the front.
     parapet(g, c, &bar, h.top, 1.0, 0.18, s.s, s.wall);
     ground_plain(g, f, Concrete, &slab_bar(&st, -0.2), h.top + 0.02, [0.33, 0.32, 0.30]);
     let tank = st.at(0.0, BAR.1 - 1.6);
     f.bx(g, Concrete, tank.x, h.top + 1.6, tank.y, Vec3::new(5.4 * k, 3.2, 3.2 * k), mul(s.pale, 0.85));
-    course(g, c, Concrete, &lift, &st.rect(0.0, BAR.1 + depth, LIFTS, depth, 0.25), h.top + 4.3, h.top + 4.6, s.pale);
+    course(g, c, Concrete, &shaft, &st.rect(0.0, BAR.1 + depth, SHAFT, depth, 0.25), h.top + 4.3, h.top + 4.6, s.pale);
     if s.way(0x3D, 2) == 0 {
         let line = Face::new(st.at(-SLAB.x + 0.4, BAR.0 + 0.5), st.at(SLAB.x - 0.4, BAR.0 + 0.5), Vec2::new(0.0, -1.0));
         for i in 0..=5 {
@@ -401,7 +401,7 @@ pub fn slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     });
     if h.top > 45.0 {
-        aviation_light_local(g, f, c.palette, lift[0].x + 0.5, h.top + 5.0, lift[0].y + 0.5, 0.3);
+        aviation_light_local(g, f, c.palette, shaft[0].x + 0.5, h.top + 5.0, shaft[0].y + 0.5, 0.3);
     }
 }
 
@@ -412,10 +412,10 @@ pub fn slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 fn galleries(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, st: &Stand, s: &Scheme, h: &Stories, back: &Face) {
     let f = &c.frame;
     let k = st.k;
-    let each = back.len / k / FLATS as f32;
+    let each = back.len / k / HOMES as f32;
     let refuge = h.refuge();
     // From the elevator tower to the stair at each end.
-    let (a, b) = (LIFTS * k, (SLAB.x - STAIRS) * k);
+    let (a, b) = (SHAFT * k, (SLAB.x - STAIRS) * k);
     let deep = (DECK - BAR.1) * k;
     let doors = ACCENTS[(s.way(0xD00, ACCENTS.len() as u64)) as usize];
     let lamps = g.get(Glow).colors.len();
@@ -431,7 +431,7 @@ fn galleries(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, st: &Stand, s: &Sche
             if refuge == Some(q) {
                 continue;
             }
-            for i in 0..FLATS / 2 {
+            for i in 0..HOMES / 2 {
                 let mid = side * (i as f32 + 0.5) * each * k;
                 if mid.abs() < a + 0.7 || mid.abs() > b - 0.7 {
                     continue;
@@ -459,8 +459,8 @@ fn galleries(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, st: &Stand, s: &Sche
             }
         }
         // Slits up the stairs, a wide one at each elevator lobby.
-        let lift = Face::new(st.at(-LIFTS, SLAB.y), st.at(LIFTS, SLAB.y), Vec2::new(0.0, 1.0));
-        lift.glaze(g, c, 0.0, y + h.fh * 0.55, 0.045, 2.4 * k, h.fh * 0.42, Pane::Lit(mul(c.palette.window_cold, 0.6)));
+        let shaft = Face::new(st.at(-SHAFT, SLAB.y), st.at(SHAFT, SLAB.y), Vec2::new(0.0, 1.0));
+        shaft.glaze(g, c, 0.0, y + h.fh * 0.55, 0.045, 2.4 * k, h.fh * 0.42, Pane::Lit(mul(c.palette.window_cold, 0.6)));
         for side in [-1.0f32, 1.0] {
             let u = side * (SLAB.x - STAIRS * 0.5);
             let sf = Face::new(st.at(u - STAIRS * 0.5, SLAB.y), st.at(u + STAIRS * 0.5, SLAB.y), Vec2::new(0.0, 1.0));
@@ -488,7 +488,7 @@ pub(super) fn slab_marks(g: &mut Geometry, c: &Ctx, no: u8) {
     if let Some(front) = bar.iter().max_by(|a, b| (-a.out.y).total_cmp(&-b.out.y)) {
         door_sign(g, c, front, 0.0, w, tall, &format!("BLOCK {no}"));
     }
-    let rear = Face::new(st.at(-LIFTS, SLAB.y), st.at(LIFTS, SLAB.y), Vec2::new(0.0, 1.0));
+    let rear = Face::new(st.at(-SHAFT, SLAB.y), st.at(SHAFT, SLAB.y), Vec2::new(0.0, 1.0));
     door_sign(g, c, &rear, 0.0, w * 0.8, tall, &format!("BLOCK {no}"));
     // Its number high on the elevator tower too, seen over the trees.
     number(g, c, &rear, 0.0, h.top + 2.2, 0.02, 4.2 * st.k, 2.9 * st.k, no, paint);

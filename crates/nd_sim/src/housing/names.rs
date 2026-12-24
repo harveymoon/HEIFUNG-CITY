@@ -22,7 +22,7 @@ const FIELD: &[&str] = &["Copper Finch", "Whistling Mill", "Foxglove", "Quail Ho
 const TRACT: &[&str] = &["Acres", "Estates", "Run", "Commons", "Pointe", "Farms", "Crossing"];
 
 const FLOWER: &[&str] = &["Hollyhock", "Thistledown", "Larkspur", "Honeysuckle", "Bramble", "Cowslip", "Lavender", "Primrose", "Elderflower", "Sweetbriar"];
-const CLOSE: &[&str] = &["Close", "Green", "Gardens", "Mead", "Walk"];
+const GREEN: &[&str] = &["Court", "Green", "Gardens", "Meadow", "Walk"];
 
 /// The name of an estate of `plan` under `look`, from its own seed; `taken`
 /// says which names the city has used.
@@ -30,7 +30,7 @@ pub fn name(plan: BlockPlan, look: Option<Look>, seed: u64, taken: impl Fn(&str)
     let one = |h: u64| {
         let pick = |list: &[&'static str], salt: u64| list[(mix(h, salt) % list.len() as u64) as usize];
         match (plan, look) {
-            (BlockPlan::House, Some(Look::Garden)) => format!("{} {}", pick(FLOWER, 1), pick(CLOSE, 2)),
+            (BlockPlan::House, Some(Look::Garden)) => format!("{} {}", pick(FLOWER, 1), pick(GREEN, 2)),
             (BlockPlan::House, _) => format!("{} {}", pick(FIELD, 3), pick(TRACT, 4)),
             (BlockPlan::Walkup, _) => format!("{} {}", pick(LANE, 5), pick(VILLAGE, 6)),
             (BlockPlan::Luxe, _) => format!("The {} {}", pick(LUXE, 7), pick(LUXE_END, 8)),

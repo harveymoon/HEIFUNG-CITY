@@ -17,7 +17,7 @@ Nobody asks the player: it happens in the districts that build so, within limits
 | one ground under all its plots | `nd_sim/src/landscape/grade.rs`, drawn by `nd_procgen/src/lot_ground.rs` |
 | signing, clearing, laying out, phases | `nd_sim/src/world/housing/build.rs` |
 | selling homes, the bank, sites that stop, the ways out | `nd_sim/src/world/housing/money.rs` |
-| the five buildings, the garden, the gate, the shop row, the hoardings | `nd_procgen/src/buildings/housing/` |
+| the five buildings, the garden, the gate, the shop row, the site fences | `nd_procgen/src/buildings/housing/` |
 | one paint for a whole estate | `nd_procgen/src/buildings/{choose,coat}.rs` |
 | the card | `nd_app/src/ui/inspector/housing.rs` |
 | `housing` over the remote API | `nd_app/src/remote/housing.rs`, `docs/REMOTE.md` |
@@ -56,7 +56,7 @@ own around the origin and set down on every plot, so the blocks are one mesh, mo
 coat are picked under the design's seed (`World::looks_seed`), once, and remembered in the save: the
 estate is one building to `coat::pick`, against everything outside it. The far models are cut from the
 same meshes. A block differs from the next in the number painted on it, the windows that are lit, its
-washing, its wear and grime, and its shops.
+laundry, its wear and grime, and its shops.
 
 `every_block_of_an_estate_is_the_same_building` compares the meshes of all blocks of every plan, each
 moved back to its own middle, before and after a save and a load.
@@ -103,9 +103,9 @@ New walls are clean: they do not wear the marks of the houses that stood there b
 
 ## Phases
 
-Every block is a building site from the day the ground is laid out, `held` behind a hoarding until its
+Every block is a building site from the day the ground is laid out, `held` behind a fence until its
 phase comes; 2 to 4 blocks go up at once. The next phase starts when the frames of the last one have
-topped out (70%) and there is money for half of it. Builders, cranes, lorries and materials are the
+topped out (70%) and there is money for half of it. Builders, cranes, trucks and materials are the
 city's own (`world/builders.rs`).
 
 ## Money, and developers who bite off more than they can chew
@@ -127,7 +127,7 @@ city's own (`world/builders.rs`).
 5. **Stopping.** A load that cannot be paid for three days, or a phase that finds no money in twelve,
    and the crews go home: bare frames, cranes that stand still, torn netting, weeds. Families of the town
    who bought off the plan wait; it wears on their mood and they say so. People without a home put their
-   tents up behind the hoarding.
+   tents up behind the fence.
 6. **Or it is finished and stands empty**: under 35% lived in ten days after the last block, and the
    news says so.
 7. **Ways out.** Homes sell again as the town grows into it and the cranes turn; another tower developer

@@ -61,7 +61,7 @@ pub(super) fn building_layer(world: &World, id: BuildingId) -> Option<LayerKey> 
 
 /// [r46-estates] Has a building left layer `r` since its job began (a site
 /// finished before its first drawing was on screen)? Then the layer is drawn
-/// again without it: nothing else would, and its hoarding stood on in front
+/// again without it: nothing else would, and its site fence stood on in front
 /// of the finished house.
 pub(super) fn left_meanwhile(world: &World, r: &ReadyLayer) -> bool {
     r.drawn.iter().any(|d| building_layer(world, d.id).is_some_and(|k| k != r.key))

@@ -9,7 +9,7 @@
 //! [`SAME_DESIGN_M`]), the plans ([`BlockPlan`]), how a piece of a block is
 //! laid out ([`layout`]), the names ([`names`]) and the record of an estate
 //! ([`HousingEstate`]). The developer's side is `world/housing/`;
-//! `nd_procgen` `buildings/housing.rs` draws the blocks.
+//! `nd_procgen` `buildings/housing/` draws the blocks.
 //!
 //! (`estate.rs` and `world/estate/` are the land market.)
 
@@ -171,7 +171,7 @@ impl BlockPlan {
 }
 
 /// The one design every block of an estate is built to. Everything about how
-/// a block looks but its number, its lit windows, its washing, its wear and
+/// a block looks but its number, its lit windows, its laundry, its wear and
 /// its shops comes from here.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Design {
@@ -189,7 +189,7 @@ pub struct Design {
 }
 
 impl Design {
-    /// Gross floor area of one storey, m2.
+    /// Gross floor area of one floor, m2.
     pub fn storey_m2(&self) -> f32 {
         self.half.x * self.half.y * 4.0 * self.plan.cover()
     }

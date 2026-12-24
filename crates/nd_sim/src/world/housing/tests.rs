@@ -239,7 +239,7 @@ fn no_estate_where_the_architecture_has_none() {
 }
 
 /// It goes up a few blocks at a time: the next phase when the one before
-/// has topped out, the rest waiting behind their hoardings, the homes of a
+/// has topped out, the rest waiting behind their fences, the homes of a
 /// waiting block nobody's yet.
 #[test]
 fn an_estate_goes_up_in_phases() {

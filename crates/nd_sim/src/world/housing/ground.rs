@@ -350,12 +350,15 @@ impl World {
         let district = self.lots.get(q.lots[0]).and_then(|l| self.districts.story_at(l.center)).map_or(0, |d| d.id);
         let fits = |n: usize, m2: f32| room.is_none_or(|(city, by)| city.has_room(CITY_SHARE, n, m2) && by.get(&district).is_some_and(|t| t.has_room(q.custom.share, n, m2)));
         const SHARE: &str = "the district or the city has its share of estates";
+        const NOWHERE: &str = "the people there would have nowhere to go";
         let Some(mut most) = (MIN_BLOCKS..=order.most.unwrap_or(MAX_BLOCKS).clamp(MIN_BLOCKS, MAX_BLOCKS)).rev().find(|n| fits(*n, *n as f32 * plot_m2(plan))) else { return vec![Err(SHARE)] };
         let fine = |s: HousingSite| {
             if !fits(s.plots.len(), crate::geom::polygon_area(&s.outline).abs() * 0.95) {
                 Err(SHARE)
             } else if order.bar != HousingBar::Any && !self.ground_pays(&s) {
                 Err("the homes would not pay for what stands there")
+            } else if order.bar != HousingBar::Any && !self.can_rehouse(self.living_on(&s)) {
+                Err(NOWHERE)
             } else if order.near.is_some_and(|(at, r)| s.center().distance(at) > r + 60.0) {
                 Err("too far off")
             } else if self.estate.housing.values().any(|e| e.design.plan == plan && layout::apart(&e.site, &s.outline) < SAME_DESIGN_M) {
@@ -372,9 +375,9 @@ impl World {
                 return vec![Err("no room for four of them in rows")];
             }
             let sites: Vec<_> = sites.into_iter().map(|s| s.and_then(fine)).collect();
-            // On a deep block they take more ground than it seemed: fewer, in
-            // one row, take less.
-            if most == MIN_BLOCKS || sites.iter().any(|s| s.is_ok()) || !sites.iter().any(|s| s.as_ref().is_err_and(|e| *e == SHARE)) {
+            // Fewer of them take less ground (on a deep block one row in place
+            // of two) and put fewer people out.
+            if most == MIN_BLOCKS || sites.iter().any(|s| s.is_ok()) || !sites.iter().any(|s| s.as_ref().is_err_and(|e| [SHARE, NOWHERE].contains(e))) {
                 return sites;
             }
             most = (most / 2).max(MIN_BLOCKS);

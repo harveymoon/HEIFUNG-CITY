@@ -4,7 +4,7 @@
 //! the rows of trees run on across the lot lines and nothing is drawn
 //! twice. Along the gate's street the shops, a floor high, in front of the
 //! towers; elsewhere a wall. A plot whose turn has not come is bare ground
-//! behind a hoarding that sells the homes to be built on it.
+//! behind a fence that sells the homes to be built on it.
 
 use super::super::kit::{self, clip_box, hedge, hoarding, rail_fence, HOARDING_H};
 use super::super::{construction, estates, shopfronts, Face};
@@ -746,7 +746,7 @@ fn house_sign(g: &mut Geometry, p: &Plot) {
 // ── a plot going up, or waiting ──────────────────────────────────────────────
 
 /// A block under construction. Its turn not come: bare ground behind a
-/// hoarding. Started: a building site like any other, the frame going up in
+/// fence. Started: a building site like any other, the frame going up in
 /// the shape of the design, the netting in the estate's color.
 pub(super) fn going_up(g: &mut Geometry, p: &Plot, site: &Ctx, rng: &mut nd_sim::SimRng, extras: &Extras, b: &BlockLook, progress: f32) {
     if b.held && progress < 0.02 {
@@ -784,10 +784,10 @@ pub(super) fn going_up(g: &mut Geometry, p: &Plot, site: &Ctx, rng: &mut nd_sim:
     }
 }
 
-/// Bare ground behind a hoarding: rubble, weeds, a cabin.
+/// Bare ground behind a fence: rubble, weeds, a cabin.
 fn waiting(g: &mut Geometry, p: &Plot, rng: &mut nd_sim::SimRng) {
     let c = &p.c;
-    let (f, pal) = (&c.frame, c.palette);
+    let pal = c.palette;
     p.lay(g, Dirt, &c.lot_poly, 0.02, pal.dirt);
     for _ in 0..4 {
         if let Some(q) = c.random_inside(rng, 3.0) {
@@ -813,13 +813,12 @@ fn waiting(g: &mut Geometry, p: &Plot, rng: &mut nd_sim::SimRng) {
     weeds(g, c, rng, &c.lot_poly, 14);
     for _ in 0..2 {
         if let Some(q) = c.random_inside(rng, 5.0) {
-            super::super::kit::heap(g, c, q, rng.random_range(1.4..2.6), rng.random_range(0.6..1.2), mul(pal.gravel, 0.8));
+            kit::heap(g, c, q, rng.random_range(1.4..2.6), rng.random_range(0.6..1.2), mul(pal.gravel, 0.8));
         }
     }
-    let _ = f;
 }
 
-/// The board that sells the homes, over the hoarding on the street.
+/// The board that sells the homes, over the fence on the street.
 fn sales_board(g: &mut Geometry, p: &Plot) {
     let c = &p.c;
     let f = &c.frame;

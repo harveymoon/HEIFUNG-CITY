@@ -825,7 +825,7 @@ revenue}). Saves from before this keep their booths with the new books empty.
 All money in the sim lives in accounts and moves only by one door (`World::transfer`), so nothing is
 made or lost in town: every household's purse, every citizen's pocket, every business's till, every
 property owner (firms, developers, residents' property companies, mega-corps' cash, the university's
-funds), the tower developers, every tourist's wallet, the air taxi company, the independent landlords
+funds), the tower developers, every housing estate's own books [r46-estates], every tourist's wallet, the air taxi company, the independent landlords
 (one pool for the buildings no owner record holds), the city treasury and one **outside world**
 (wages earned out of town, imports and exports, visitors' money, owners out of town). Balances are
 exact (whole 1/10000 dollars); the sum of every balance and the outside world is always zero.
@@ -838,7 +838,7 @@ changes: tick, account, amount, the last kind it booked), `today` and `yesterday
 kind's total, how much came `from_outside` and went `to_outside`), `days_kept` (60 days are saved).
 
 - `{account: "household 12:3"}` (also `"person ID"`, `"business ID"` with the building's id,
-  `"owner ID"`, `"tourist ID"`, `"tower N"`, `"treasury"`, `"outside"`, `"landlords"`, `"airline"`):
+  `"owner ID"`, `"tourist ID"`, `"tower N"`, `"estate ID"` (a housing estate), `"treasury"`, `"outside"`, `"landlords"`, `"airline"`):
   `balance`, `class`, `name`, `open`, and `recent` (the account's last 50 moves, 24 for a person or
   tourist, newest first: tick, when, kind, other account and its name, amount: + in, - out). Not
   saved: after a load the rings start empty.
