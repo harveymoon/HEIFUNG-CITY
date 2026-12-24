@@ -82,10 +82,10 @@ an estate share one ground instead (`nd_sim/src/landscape/grade.rs`, `Ground::gr
 building, at the street's height along the streets, and stretched evenly between them like a skin, so the
 lawns and paths of two plots meet at one height and no wall stands in the garden. The path and the drive
 through the gate are level from side to side (`LevelWay`), so what two buildings differ in height is in the
-planted banks beside them. It is worked out from
-the plots and streets whenever the ground is rebuilt, never saved; a site where a bank would fall more
-than 70 in 100, or the garden's path or the way in more than 22, is refused
-(`BANK`, `PATH`): two rows of towers fit on a hillside that climbs 4 in 100, not on one of 6.
+planted banks beside them. It is worked out from the plots and streets whenever the ground is rebuilt,
+never saved; a site where a bank would fall more than 70 in 100, or the garden's path or the way in more
+than 22, is refused (`BANK`, `PATH`): two rows of towers fit on a hillside that climbs 5 in 100, not on
+one of 6.
 `Ground::floor` answers how high a lot is at a point, for every kind of lot; `lot_ground::set_on_floor`
 cuts what is drawn flat (lawns, paths, drives) along the creases of that ground and sets it down, the
 building itself stays upright and level.
@@ -106,22 +106,24 @@ New walls are clean: they do not wear the marks of the houses that stood there b
 
 Every block is a building site from the day the ground is laid out, `held` behind a fence until its
 phase comes; 2 to 4 blocks go up at once. The next phase starts when the frames of the last one have
-topped out (70%) and there is money for half of it. Builders, cranes, trucks and materials are the
-city's own (`world/builders.rs`).
+topped out (70%) and there is money for its first load, a quarter of it. Builders, cranes, trucks and
+materials are the city's own (`world/builders.rs`).
 
 ## Money, and developers who bite off more than they can chew
 
 1. **Signing.** A developer signs when the first phase would sell as the town is today. Nobody asks who
    will want the rest.
-2. **The books.** It puts down a tenth of the ground and of half of the first phase (or what it has); a
-   bank lends the rest. The ground is paid for. From then on the estate lives on what it sells.
+2. **The books.** It puts down a tenth of the ground and of the first load (or what it has); a bank
+   lends the rest. The ground is paid for. From then on the estate lives on what it sells, and the bank
+   takes its part of every home.
 3. **Building** costs 72% of what a home is worth finished; every load of a block is paid when it is
    ordered (`housing_pays`).
 4. **Selling** (`sell_homes`, once a day). Households that look for a home are the newcomers, a few of
    those who live here, and a tenth of the homes the town is short of. They choose between what stands
-   free in town and what the estates offer, a new home counting three times an old one, more when it is
-   cheap, less when the first blocks stand dark, the site has stood still before or there is a ruin in
-   town. The price moves with the sales, between 70% and 115% of what the home is worth.
+   free in town and what the estates offer, a new home counting one and a half times an old one, more when
+   it is cheap, less when the first blocks stand dark, the site has stood still before or there is a ruin
+   in town. The price moves with the sales, between 70% and 115% of what the home is worth. So in a town
+   where thousands of homes stand free an estate sells slowly, and a second phase there can run dry.
    Three in ten homes go to families of the town, who wait for theirs and move in when their block is
    finished (homes are sold in the order they are built); the others to people who are still on their way: a
    newcomer who can pay for one goes to a home that was bought (`bought_home`).

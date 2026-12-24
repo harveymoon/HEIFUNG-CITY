@@ -325,6 +325,7 @@ pub fn collect(g: &Geometry, owner: Owner, out: &mut Sites) {
             _ => continue,
         };
         let mut lawn_edges: HashMap<((i32, i32), (i32, i32)), (Vec3, Vec3, u32, Vec3)> = HashMap::new();
+        let mut corners = Corners::default();
         for t in m.indices.chunks_exact(3) {
             let [ia, ib, ic] = [t[0] as usize, t[1] as usize, t[2] as usize];
             let tri = [Vec3::from(m.positions[ia]), Vec3::from(m.positions[ib]), Vec3::from(m.positions[ic])];
@@ -337,7 +338,7 @@ pub fn collect(g: &Geometry, owner: Owner, out: &mut Sites) {
             // lawn bent over a slope is cut into many).
             if kind == Some(Ground::Lawn) {
                 for (p, q, third) in [(tri[0], tri[1], tri[2]), (tri[1], tri[2], tri[0]), (tri[2], tri[0], tri[1])] {
-                    let (kp, kq) = (qkey(p), qkey(q));
+                    let (kp, kq) = (corners.key(p), corners.key(q));
                     let k = if kp < kq { (kp, kq) } else { (kq, kp) };
                     lawn_edges.entry(k).or_insert((p, q, 0, third)).2 += 1;
                 }
@@ -442,8 +443,23 @@ pub fn inward(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(-(b.z - a.z), 0.0, b.x - a.x).normalize_or_zero()
 }
 
-fn qkey(p: Vec3) -> (i32, i32) {
-    ((p.x * 50.0).round() as i32, (p.z * 50.0).round() as i32)
+/// The corners of a lawn by where they lie, on a grid of 2 cm: two that
+/// differ by a hair (one place reached along two edges) are one, on either
+/// side of a line of that grid as well.
+#[derive(Default)]
+struct Corners(HashMap<(i32, i32), Vec2>);
+
+impl Corners {
+    fn key(&mut self, p: Vec3) -> (i32, i32) {
+        let q = Vec2::new(p.x, p.z) * 50.0;
+        let (i, j) = ((q.x - 0.5).floor() as i32, (q.y - 0.5).floor() as i32);
+        let known = [(i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1)].into_iter().find(|k| self.0.get(k).is_some_and(|c| c.distance_squared(q) < 0.01));
+        known.unwrap_or_else(|| {
+            let k = (q.x.round() as i32, q.y.round() as i32);
+            self.0.entry(k).or_insert(q);
+            k
+        })
+    }
 }
 
 /// Tree crowns in a foliage mesh: 2.5 m cells holding leaves, with the
@@ -1057,6 +1073,21 @@ mod tests {
         let bins = s.clone().binned(4.0);
         let n: usize = bins.iter().map(|b| on_path(&generate(b, look))).sum();
         assert_eq!(n, 0, "roots on the path after binning");
+    }
+
+    /// [r46-estates] Two pieces of a lawn that meet within a hair are one
+    /// lawn, wherever their corners lie: only its outline is a border.
+    #[test]
+    fn pieces_of_a_lawn_that_meet_have_no_border_between_them() {
+        for x in [5.0, 5.01 - 1e-5, 5.0033] {
+            let mut g = Geometry::default();
+            for (x0, x1) in [(0.0, x), (x + 2e-5, 10.0)] {
+                g.part(Surface::Lawn).ground_polygon(&[Vec2::new(x0, 0.0), Vec2::new(x1, 0.0), Vec2::new(x1, 8.0), Vec2::new(x0, 8.0)], 0.03, [0.2, 0.4, 0.15, 1.0]);
+            }
+            let mut s = Sites::default();
+            collect(&g, Owner { land_use: Some(LandUse::Residential), wear: 0.4, seed: 7 }, &mut s);
+            assert_eq!(s.borders.len(), 6, "cut at {x}");
+        }
     }
 
     /// [r36-ground] (review 5) A snowed lawn and bed: no flowers, no white

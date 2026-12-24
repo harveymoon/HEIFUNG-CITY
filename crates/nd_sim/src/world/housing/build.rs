@@ -272,7 +272,7 @@ impl World {
         b.prime_site = true;
         b.plot.form = Some(if d.plan.is_house() { Form::EstateHouse } else { Form::EstateBlock });
         b.plot.housing = Some(HousingPlot { estate: id, no, shops });
-        b.ground = if d.plan.is_house() { self.lots[lot].area() } else { d.storey_m2() };
+        b.ground = if d.plan.is_house() { self.lots[lot].area() } else { d.floor_m2() };
         let mut site = Construction::new(Construction::days_for(d.floors, d.tier));
         site.held = true;
         b.construction = Some(site);

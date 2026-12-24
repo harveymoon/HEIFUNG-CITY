@@ -190,21 +190,21 @@ pub struct Design {
 
 impl Design {
     /// Gross floor area of one floor, m2.
-    pub fn storey_m2(&self) -> f32 {
+    pub fn floor_m2(&self) -> f32 {
         self.half.x * self.half.y * 4.0 * self.plan.cover()
     }
 
     /// Homes in one of its buildings.
     pub fn homes(&self) -> u16 {
-        if self.plan.is_house() { self.floors as u16 * crate::buildings::split_homes(self.tier, 0) } else { block_homes(self.storey_m2(), self.floors, self.tier) }
+        if self.plan.is_house() { self.floors as u16 * crate::buildings::split_homes(self.tier, 0) } else { block_homes(self.floor_m2(), self.floors, self.tier) }
     }
 }
 
-/// Homes in an estate's block of `floors` floors of `storey_m2` each: whole
+/// Homes in an estate's block of `floors` floors of `floor_m2` each: whole
 /// apartments, as many on every floor but the ground floor (the lobby, the
 /// mail boxes, the bike room).
-pub fn block_homes(storey_m2: f32, floors: u8, tier: Tier) -> u16 {
-    let each = (storey_m2 / crate::posts::apartment_m2(tier)).floor().max(2.0);
+pub fn block_homes(floor_m2: f32, floors: u8, tier: Tier) -> u16 {
+    let each = (floor_m2 / crate::posts::apartment_m2(tier)).floor().max(2.0);
     (each * floors.saturating_sub(1).max(1) as f32) as u16
 }
 

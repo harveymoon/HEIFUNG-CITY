@@ -365,49 +365,32 @@ pub fn lot_floor(world: &World, id: LotId) -> Option<LotFloor> {
 /// does: a crane's foot follows a slope, its jib stays level.
 const FOOT: f32 = 3.0;
 const RIGID: f32 = 12.0;
-/// A thing that stands on the ground is cut where it bends only when it
-/// would leave the ground by this much otherwise, m.
+/// What lies flat no higher than this is laid on the ground: paths over
+/// lawns, lines over paths. The rest stands on it, m.
+const LAID: f32 = 0.1;
+/// A thing that stands on the ground bends with it where it would leave it by
+/// this much otherwise, m.
 const GAP: f32 = 0.02;
+
+fn on(p: [f32; 3]) -> Vec2 {
+    Vec2::new(p[0], p[2])
+}
 
 /// [r46-estates] What was added to `m` since it held `from` (vertices,
 /// indices), drawn as if the ground were level at height 0, set on `floor`,
-/// with heights counted from `base`: what lies flat is cut along the lines
-/// the floor bends or steps along and lies on it exactly, so layers a hair
-/// apart stay in their order; what stands on it goes up and down with it.
+/// with heights counted from `base`: what is laid on it is cut where the
+/// floor bends or steps and lies on it exactly, so layers a hair apart stay
+/// in their order; what stands on it goes up and down with it.
 pub fn set_on_floor(m: &mut MeshData, from: (usize, usize), floor: &LotFloor, base: f32) {
-    let on = |p: [f32; 3]| Vec2::new(p[0], p[2]);
     let (verts, first) = from;
-    let (lo, hi) = m.positions[verts..].iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(on(*p)), hi.max(on(*p))));
-    if lo.x > hi.x {
-        return;
-    }
-    if !floor.creases(lo, hi).is_empty() {
-        // Does triangle `t` leave the ground if it is not cut?
-        let leaves = |t: &[u32; 3]| {
-            let p = t.map(|i| m.positions[i as usize]);
-            if p.iter().all(|p| p[1] > FOOT) {
-                return false;
-            }
-            if p.iter().all(|q| (q[1] - p[0][1]).abs() < 1e-3) {
-                return true;
-            }
-            (0..3).any(|k| {
-                let (a, b) = (on(p[k]), on(p[(k + 1) % 3]));
-                let n = (a.distance(b) / 1.5).ceil() as usize;
-                (1..n).map(|i| i as f32 / n as f32).any(|s| (floor.at(a.lerp(b, s)) - floor.at(a) - (floor.at(b) - floor.at(a)) * s).abs() > GAP)
-            })
-        };
-        let all: Vec<[u32; 3]> = m.indices[first..].chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
-        let cut: Vec<bool> = all.iter().map(leaves).collect();
-        m.indices.truncate(first);
-        for (t, cut) in all.iter().zip(cut) {
-            let at = m.indices.len();
-            m.indices.extend_from_slice(t);
-            if cut {
-                let p = t.map(|i| on(m.positions[i as usize]));
-                for (a, across, gap) in floor.creases(p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2])) {
-                    m.split_by_line(at, a, across, gap);
-                }
+    if floor.step.is_some() || floor.grade.as_ref().is_some_and(|g| !g.is_level()) {
+        for t in m.indices.split_off(first).chunks_exact(3) {
+            let p = [t[0], t[1], t[2]].map(|i| m.positions[i as usize]);
+            let laid = p.iter().all(|q| q[1] <= LAID && (q[1] - p[0][1]).abs() < 1e-3);
+            if laid || floor.step.is_some() {
+                lay(m, t.to_vec(), floor);
+            } else {
+                bend(m, [t[0], t[1], t[2]], floor);
             }
         }
     }
@@ -419,6 +402,65 @@ pub fn set_on_floor(m: &mut MeshData, from: (usize, usize), floor: &LotFloor, ba
             *n = g.up(on(p));
         }
     }
+}
+
+/// Lay `piece` (corners of `m`, in order) on `floor`, cut wherever that
+/// bends.
+fn lay(m: &mut MeshData, piece: Vec<u32>, floor: &LotFloor) {
+    let mut todo = vec![piece];
+    while let Some(piece) = todo.pop() {
+        let outline: Vec<Vec2> = piece.iter().map(|i| on(m.positions[*i as usize])).collect();
+        match floor.crease(&outline).map(|(a, across, gap)| m.cut_piece(&piece, a, across, gap)) {
+            Some(sides) if sides.iter().all(|p| p.len() > 2) => todo.extend(sides),
+            _ => (1..piece.len() - 1).for_each(|k| m.indices.extend_from_slice(&[piece[0], piece[k], piece[k + 1]])),
+        }
+    }
+}
+
+/// Bend a triangle of something that stands on `floor`: its level edges get
+/// the corners they need to follow the ground.
+fn bend(m: &mut MeshData, t: [u32; 3], floor: &LotFloor) {
+    let edges = [0, 1, 2].map(|k| bent_edge(m, t[k], t[(k + 1) % 3], floor));
+    let mut todo = vec![(t, edges)];
+    while let Some((t, edges)) = todo.pop() {
+        let k = (0..3).max_by_key(|k| edges[*k].len()).unwrap_or(0);
+        let [mut first, next, last] = [0, 1, 2].map(|q| edges[(k + q) % 3].clone());
+        if first.is_empty() {
+            m.indices.extend_from_slice(&t);
+            continue;
+        }
+        // Parted at the middle corner of the edge with the most.
+        let (i, j, o) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+        let rest = first.split_off(first.len() / 2);
+        todo.extend([([i, rest[0], o], [first, Vec::new(), last]), ([rest[0], j, o], [rest[1..].to_vec(), next, Vec::new()])]);
+    }
+}
+
+/// The corners an edge of `m` from `i` to `j` needs to stay within `GAP` of
+/// the ground, in order. None where it slants (what crosses an upright face
+/// stays in it) or lies too high to go with the ground. The two triangles
+/// along an edge get the same ones.
+fn bent_edge(m: &mut MeshData, i: u32, j: u32, floor: &LotFloor) -> Vec<u32> {
+    let (p, q) = (m.positions[i as usize], m.positions[j as usize]);
+    let Some(g) = floor.grade.as_ref().filter(|_| p[1] <= FOOT && (p[1] - q[1]).abs() < 1e-3) else { return Vec::new() };
+    let back = p > q;
+    let (i, j, a, b) = if back { (j, i, on(q), on(p)) } else { (i, j, on(p), on(q)) };
+    let at: Vec<(f32, f32)> = [0.0].into_iter().chain(g.crossings(a, b)).chain([1.0]).map(|s| (s, g.at(a.lerp(b, s)))).collect();
+    let mut parts: Vec<f32> = Vec::new();
+    let mut todo = vec![(0, at.len() - 1)];
+    while let Some((from, to)) = todo.pop() {
+        let ((s0, z0), (s1, z1)) = (at[from], at[to]);
+        let off = |k: &usize| (at[*k].1 - z0 - (z1 - z0) * (at[*k].0 - s0) / (s1 - s0).max(1e-6)).abs();
+        if let Some(k) = (from + 1..to).max_by(|x, y| off(x).total_cmp(&off(y))).filter(|k| off(k) > GAP) {
+            parts.push(at[k].0);
+            todo.extend([(from, k), (k, to)]);
+        }
+    }
+    parts.sort_by(f32::total_cmp);
+    if back {
+        parts.reverse();
+    }
+    parts.into_iter().map(|s| m.lerp_vertex(i, j, s)).collect()
 }
 
 /// The lots cut out of the ground mesh: on a landscape with relief, every
@@ -863,6 +905,87 @@ mod tests {
         assert!(shown.len() > 10_000 && covered > 50, "{covered} of {} points covered with each piece alone: too tame a road", shown.len());
         let (over, at) = shown.iter().map(|&(z, p)| (probe.height(p) - z, p)).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
         assert!(over < 0.05, "the ground lies {over:.2} m over the street at {at}");
+    }
+
+    /// The area of the triangles of `m` in plan, m2.
+    fn area(m: &MeshData) -> f32 {
+        let tri = |t: &[u32]| [t[0], t[1], t[2]].map(|i| on(m.positions[i as usize]));
+        m.indices.chunks_exact(3).map(tri).map(|[a, b, c]| (b - a).perp_dot(c - a).abs() * 0.5).sum()
+    }
+
+    /// [r19-flagsR] (FL16/FL14) On a stepped lot no triangle of its fill has
+    /// corners on both sides of the step (it hung between the two pads, a
+    /// slope of gravel across the building), and none of the fill is lost.
+    #[test]
+    fn a_fill_is_cut_along_a_step() {
+        use nd_sim::landscape::PadStep;
+        let mut m = MeshData::default();
+        // (The step ends in a corner of the outline.)
+        m.ground_polygon(&[Vec2::new(0.0, 0.0), Vec2::new(12.0, 0.0), Vec2::new(30.0, 0.0), Vec2::new(30.0, 20.0), Vec2::new(0.0, 20.0)], 0.03, [0.2, 0.5, 0.2, 1.0]);
+        let step = PadStep { a: Vec2::new(12.0, 0.0), b: Vec2::new(8.0, 20.0), back_dir: Vec2::new(1.0, 0.2).normalize(), back: 7.0 };
+        let floor = LotFloor { step: Some(step), ..LotFloor::level(4.0) };
+        set_on_floor(&mut m, (0, 0), &floor, 0.0);
+        assert!((area(&m) - 600.0).abs() < 0.2, "{} m2 of 600", area(&m));
+        let height = |t: &[u32]| [t[0], t[1], t[2]].map(|i| m.positions[i as usize][1]);
+        let on_back = m.indices.chunks_exact(3).map(height).inspect(|h| assert!(h.iter().all(|z| *z == h[0]), "a tilted sheet: {h:?}")).filter(|h| h[0] == 7.03).count();
+        assert!(on_back > 0 && on_back < m.indices.len() / 3);
+        assert!([m.colors.len(), m.uvs.len(), m.normals.len()].iter().all(|n| *n == m.positions.len()));
+    }
+
+    /// [r46-estates] On ground graded for a whole estate what is laid lies on
+    /// it exactly, in about as many pieces as that has flat ones (it was fifty
+    /// to a square of the grid, slivers all of them), edge to edge, and a
+    /// fence follows it in a few long ones.
+    #[test]
+    fn what_is_laid_on_a_slope_lies_on_it_in_few_pieces() {
+        use nd_sim::landscape::{Footing, Grade, GradedPlot, GRADE_CELL};
+        let corners = |x: f32| vec![Vec2::new(x, 0.0), Vec2::new(x + 30.0, 0.0), Vec2::new(x + 30.0, 40.0), Vec2::new(x, 40.0)];
+        let plots: Vec<(Vec<Vec2>, f32)> = [(0.0, 10.0), (30.0, 11.0), (60.0, 12.5)].map(|(x, z)| (corners(x), z)).into();
+        let graded: Vec<GradedPlot> = plots.iter().map(|(p, level)| GradedPlot { outline: p, footing: Footing { lot: LotId::default(), at: p[0] + Vec2::new(15.0, 14.0), facing: Vec2::NEG_Y, half: Vec2::new(9.0, 7.0) }, level: *level }).collect();
+        let floor = LotFloor { grade: Some(Grade::of(&graded, &[], &[], None)), ..LotFloor::level(11.0) };
+        let whole = [Vec2::ZERO, Vec2::new(90.0, 0.0), Vec2::new(90.0, 40.0), Vec2::new(0.0, 40.0)];
+        let mut m = MeshData::default();
+        m.ground_polygon(&whole, 0.03, [0.2, 0.5, 0.2, 1.0]);
+        set_on_floor(&mut m, (0, 0), &floor, 11.0);
+        assert!((area(&m) - 3600.0).abs() < 1.0, "{} m2 of 3600", area(&m));
+        let mut tilted = 0;
+        for t in m.indices.chunks_exact(3) {
+            let p = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+            let mid = (p[0] + p[1] + p[2]) / 3.0;
+            let over = mid.y - (floor.at(Vec2::new(mid.x, mid.z)) - 11.0);
+            assert!((over - 0.03).abs() < 2e-3, "{over} over the ground at {mid}");
+            tilted += usize::from(p.iter().any(|q| (q.y - mid.y).abs() > 0.01));
+        }
+        // Each edge inside it has a triangle on either side, so no grass
+        // takes it for the lawn's border.
+        let at = |i: u32| m.positions[i as usize].map(|x| (x * 200.0).round() as i32);
+        let mut sides = std::collections::BTreeMap::new();
+        for t in m.indices.chunks_exact(3) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])].map(|(a, b)| (at(a), at(b))).into_iter().filter(|(a, b)| a != b) {
+                *sides.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+            }
+        }
+        let edge = |p: &[i32; 3]| [0, 18_000].contains(&p[0]) || [0, 8_000].contains(&p[2]);
+        let open: Vec<_> = sides.iter().filter(|((a, b), n)| **n != 2 && !(edge(a) && edge(b))).collect();
+        assert!(open.is_empty(), "{} edges with one side, {:?}", open.len(), open[0]);
+        let cells = 3600.0 / (GRADE_CELL * GRADE_CELL);
+        assert!(tilted > 100 && ((m.indices.len() / 3) as f32) < cells * 2.6, "{} triangles, {tilted} of them tilted, on {cells} squares", m.indices.len() / 3);
+        // A fence along the middle of it.
+        let mut m = MeshData::default();
+        let at = |x: f32, y: f32| Vec3::new(x, y, 30.0);
+        m.quad_facing([at(1.0, 0.0), at(89.0, 0.0), at(89.0, 2.0), at(1.0, 2.0)], Vec3::Z, [0.4, 0.3, 0.2, 1.0]);
+        set_on_floor(&mut m, (0, 0), &floor, 11.0);
+        let size: f32 = m.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]))).map(|p| (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5).sum();
+        assert!((size - 176.0).abs() < 1.0 && m.indices.len() / 3 < 90, "{size} m2 of 176 in {} triangles of fence", m.indices.len() / 3);
+        for t in m.indices.chunks_exact(3) {
+            let p = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+            for q in (0..3).flat_map(|k| (0..=8).map(move |s| (k, s as f32 / 8.0))).map(|(k, s)| p[k].lerp(p[(k + 1) % 3], s)) {
+                let over = q.y - (floor.at(Vec2::new(q.x, q.z)) - 11.0);
+                assert!(over > -GAP - 1e-3 && over < 2.0 + GAP + 1e-3, "{over} over the ground at {q}");
+            }
+            // It stands upright, all of one piece.
+            assert!((p[1] - p[0]).cross(p[2] - p[0]).normalize_or(Vec3::Z).z > 0.999, "{p:?}");
+        }
     }
 
     fn built_demo() -> World {

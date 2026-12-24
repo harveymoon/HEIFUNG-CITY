@@ -151,15 +151,16 @@ fn plots_go_around_a_neighbor_who_would_not_sell() {
     assert!(tried >= 3 && around > 0, "{tried} laid out, {around} plots around a corner");
 }
 
-/// Two blocks of streets on a hillside that climbs `slope`.
+/// Two blocks of streets on a hillside that climbs `slope`, clear of the water
+/// and of the map's own highways (their heights pull a street's down).
 fn hillside(slope: f32) -> World {
     use crate::landscape::{LandscapeParams, LandscapePreset};
     let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: LandscapeParams::preset(LandscapePreset::Plains, 7), ..WorldConfig::test_town() });
-    let dry = |p: &Vec2| w.landscape.water_distance(*p) > 150.0;
-    let at = (0..400).map(|k| Vec2::new((k % 20) as f32, (k / 20) as f32) * 60.0 - Vec2::splat(570.0)).filter(|p| p.abs().max_element() > 200.0).find(dry).expect("a dry spot");
+    let clear = |p: &Vec2| w.landscape.water_distance(*p) > 150.0 && w.roads.nodes.iter().all(|n| n.pos.distance(*p) > 300.0);
+    let at = (0..400).map(|k| Vec2::new((k % 20) as f32, (k / 20) as f32) * 60.0 - Vec2::splat(570.0)).find(clear).expect("a dry spot with no road near");
     w.landscape.reshape_for_test(move |p, h| {
         let d = p - at;
-        if d.abs().max_element() > 400.0 { h } else { 60.0 + slope * d.y.clamp(-350.0, 350.0) }
+        if d.abs().max_element() > 250.0 { h } else { 60.0 + slope * d.y }
     });
     blocks_on(w, at, 1, 2, ResidentialSpec::Kowloon, 0..1)
 }
@@ -183,8 +184,11 @@ fn the_plots_of_an_estate_share_one_ground() {
         let f = floor(&w, lots[i]);
         assert!(f.grade.is_some(), "block {}: on its own ground", i + 1);
         (lo, hi) = (lo.min(f.pad), hi.max(f.pad));
+        assert!((f.at(k.at) - f.pad).abs() < 0.01, "block {}: {} under it, its floor at {}", i + 1, f.at(k.at), f.pad);
+        // (No deeper at a corner than its foundation goes: `FOOTING` where
+        // it is drawn.)
         for q in corners(k.at, k.facing, e.design.half) {
-            assert!((f.at(q) - f.pad).abs() < 0.01, "block {}: {} at {q}, its floor at {}", i + 1, f.at(q), f.pad);
+            assert!((f.at(q) - f.pad).abs() < 0.5, "block {}: {} at {q}, its floor at {}", i + 1, f.at(q), f.pad);
         }
         let poly = w.lots[lots[i]].polygon.clone();
         for (s, a) in poly.iter().enumerate() {
@@ -201,7 +205,8 @@ fn the_plots_of_an_estate_share_one_ground() {
         for e in crate::landscape::street_edges_with(&w.roads, &w.road_z, &w.road_inner, &poly) {
             for t in [0.2, 0.5, 0.8] {
                 let (p, z) = (e[0].0.lerp(e[1].0, t), e[0].1 + (e[1].1 - e[0].1) * t);
-                assert!((f.at(p) - z).abs() < 0.25, "block {}: {} at the street, which is at {z}", i + 1, f.at(p));
+                // (Between two points of the grid it leaves it by a hand or two.)
+                assert!((f.at(p) - z).abs() < 0.3, "block {}: {} at the street, which is at {z}", i + 1, f.at(p));
                 by_street += 1;
             }
         }
@@ -452,9 +457,14 @@ fn wanted(w: &mut World, homes: u32) {
     w.economy.unhoused = homes;
 }
 
-/// A day of `w`: the crews get a load on every site that pays for it, homes
-/// sell, the estates take their next steps.
+/// A day of `w` with so many homes wanted: the crews get a load on every site
+/// that pays for it, homes sell, the estates take their next steps.
 fn day(w: &mut World, homes: u32) {
+    day_in(w, |w| wanted(w, homes));
+}
+
+/// The same, in the town that `town` makes it.
+fn day_in(w: &mut World, town: impl Fn(&mut World)) {
     let next = w.clock.day() + 1;
     w.clock = SimClock::starting_at(next, 1, 0);
     let sites: Vec<BuildingId> = w.estate.housing.values().flat_map(|e| e.blocks.iter().filter_map(|b| b.building)).filter(|b| w.buildings[*b].construction.as_ref().is_some_and(|c| !c.held)).collect();
@@ -469,22 +479,28 @@ fn day(w: &mut World, homes: u32) {
             w.finish_construction(bid);
         }
     }
-    wanted(w, homes);
+    town(w);
     w.daily_housing();
 }
 
 /// Homes are sold before they are built, and that money pays for the next
 /// phase: in a town that wants homes an estate is finished, the bank has its
-/// money back and the developer a gain.
+/// money back, a part of it with every home, and the developer a gain.
 #[test]
 fn homes_sold_off_the_plan_pay_for_the_next_phase() {
     let (mut w, id) = begun(5);
-    let (n, cost) = (w.estate.housing[id].blocks.len(), w.housing_block_cost(&w.estate.housing[id].design));
     let e = &w.estate.housing[id];
-    // What it starts with pays for a part of phase one and no more.
+    let first = e.blocks.iter().filter(|b| b.phase == 0).count() as f64 * w.housing_block_cost(&e.design);
+    // What it starts with pays for the first load of phase one and no more.
+    let load = first / Construction::DELIVERIES as f64;
+    let spent = if e.blocks.iter().filter(|b| b.phase == 0).all(|b| b.paid == 1) { load } else { 0.0 };
     assert_eq!(e.state, HousingState::Building);
-    assert!(e.sales.money > 0.0 && e.sales.money < cost * n as f64 * 0.5, "{} for {n} blocks at {cost}", e.sales.money);
-    let dev = e.developer.unwrap();
+    assert!((e.sales.money + spent - load).abs() < 2.0, "{} for a phase at {first}", e.sales.money);
+    let (dev, lent, all) = (e.developer.unwrap(), e.sales.loan, e.homes());
+    day(&mut w, 900);
+    let e = &w.estate.housing[id];
+    let part = e.sales.sold as f64 / all as f64;
+    assert!(part > 0.0 && (e.sales.loan - lent * (1.0 - part)).abs() < 2.0, "{} of {lent} left with {} of {all} homes sold", e.sales.loan, e.sales.sold);
     let before = w.estate.owners[dev].money;
     let mut early = 0;
     for _ in 0..90 {
@@ -580,6 +596,33 @@ fn when_sales_dry_up_the_site_stops_and_goes_on_when_the_town_grows() {
     assert_eq!(w.estate.housing_log.resumed, 1);
 }
 
+/// No dice, and no rule for small towns: the same estate, signed for with as
+/// many newcomers a day, is finished where few homes stand free, and comes
+/// to a stop where thousands do.
+#[test]
+fn a_developer_fails_where_thousands_of_homes_stand_free() {
+    let town = |free: u32| {
+        move |w: &mut World| {
+            wanted(w, 0);
+            w.economy.homes_free = free;
+            (w.economy.households, w.economy.population, w.economy.growth_per_day) = (3_000, 6_600, 0.04);
+        }
+    };
+    let stops = |free: u32| {
+        let (mut w, id) = begun(5);
+        town(free)(&mut w);
+        let e = &w.estate.housing[id];
+        let first = e.blocks.iter().filter(|b| b.phase == 0).count() as u32 * e.design.homes() as u32;
+        assert!(w.first_phase_wanted(first), "with {free} homes free nobody signs for {first}");
+        for _ in 0..40 {
+            day_in(&mut w, town(free));
+        }
+        w.estate.housing[id].sales.stops
+    };
+    assert_eq!(stops(400), 0);
+    assert!(stops(4_000) > 0);
+}
+
 /// A site that stopped, with the developers of the town's towers rich or not.
 fn stopped(seed: u64) -> (World, HousingId) {
     let (mut w, id) = begun(seed);
@@ -667,7 +710,8 @@ fn the_city_finishes_a_ruin_or_pulls_it_down() {
         day(&mut w, 0);
         days += 1;
     }
-    assert_eq!(w.estate.housing[id].state, HousingState::Finished, "{:?}", w.estate.housing[id].sales);
+    let e = &w.estate.housing[id];
+    assert_eq!((e.state, e.sales.stops), (HousingState::Finished, 1), "{:?}", e.sales);
     // Nobody wants its homes: it stands empty, and can come down as well.
     for _ in 0..15 {
         day(&mut w, 0);

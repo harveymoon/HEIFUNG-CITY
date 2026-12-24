@@ -19,7 +19,13 @@ use std::sync::Arc;
 pub const GRADE_CELL: f32 = 2.0;
 
 /// Level ground kept around a building and along a street, m.
-const APRON: f32 = 1.2;
+pub const APRON: f32 = 1.2;
+
+/// The lines of the grid run across these: its two axes, and the diagonals
+/// that part its cells in two.
+const ACROSS: [Vec2; 3] = [Vec2::X, Vec2::Y, Vec2::ONE];
+/// A piece of ground that reaches no farther over a line is not cut there, m.
+const INSIDE: f32 = 1.2e-3;
 
 /// The skin is stretched until no point moves by this much in a pass (m), in
 /// this many passes at most, each overshooting by this factor.
@@ -72,6 +78,8 @@ pub struct Grade {
     along: Vec2,
     n: [usize; 2],
     h: Vec<f32>,
+    /// Which of its lines it bends along anywhere (by `ACROSS`).
+    bent: [Vec<bool>; 3],
     /// Its steepest fall on the plots, m per m.
     steepest: f32,
 }
@@ -121,7 +129,7 @@ impl Grade {
         lo -= Vec2::splat(GRADE_CELL * 2.0);
         let n = ((hi - lo) / GRADE_CELL + Vec2::splat(3.0)).as_uvec2().to_array().map(|v| v as usize);
         let origin = along * lo.x + along.perp() * lo.y;
-        let mut g = Grade { key, origin, along, n, h: vec![f32::NAN; n[0] * n[1]], steepest: 0.0 };
+        let mut g = Grade { key, origin, along, n, h: vec![f32::NAN; n[0] * n[1]], ..Grade::default() };
         // Each point held at a height, free, or off the plots (NaN).
         let boxes: Vec<(Vec2, Vec2)> = plots.iter().map(|p| crate::geom::bounds(p.outline)).collect();
         let mean = plots.iter().map(|p| p.level).sum::<f32>() / plots.len() as f32;
@@ -235,7 +243,32 @@ impl Grade {
                 g.h[k] = z;
             }
         }
+        g.bent = g.bends();
         g
+    }
+
+    /// The lines of the grid this ground bends along. (Hardly a bend is none:
+    /// a level garden has no such line, and nothing laid on it is cut.)
+    fn bends(&self) -> [Vec<bool>; 3] {
+        let [nx, ny] = self.n;
+        let h = |i: usize, j: usize| self.h[j * nx + i];
+        let mut bent = [vec![false; nx], vec![false; ny], vec![false; nx + ny]];
+        for j in 0..ny - 1 {
+            for i in 0..nx - 1 {
+                // The rise of the cell's lower triangle beside that of the
+                // upper one of the cell before it, and of its own.
+                let (right, up) = (h(i + 1, j) - h(i, j), h(i, j + 1) - h(i, j));
+                bent[0][i] |= i > 0 && (right - (h(i, j + 1) - h(i - 1, j + 1))).abs() > 1e-4;
+                bent[1][j] |= j > 0 && (up - (h(i + 1, j) - h(i + 1, j - 1))).abs() > 1e-4;
+                bent[2][i + j + 1] |= (h(i + 1, j + 1) - h(i, j + 1) - right).abs() > 1e-4;
+            }
+        }
+        bent
+    }
+
+    /// It bends nowhere: the ground of a garden in a flat town.
+    pub fn is_level(&self) -> bool {
+        !self.bent.iter().flatten().any(|b| *b)
     }
 
     /// A number for this ground: another one, another ground.
@@ -300,40 +333,48 @@ impl Grade {
         [-x / l, 1.0 / l, -y / l]
     }
 
-    /// The lines it bends along between the corners `lo` and `hi` of a box: a
-    /// point on each and the way across it. What is laid on this ground is
-    /// cut there and lies on it exactly.
-    pub fn creases(&self, lo: Vec2, hi: Vec2) -> Vec<(Vec2, Vec2)> {
-        let mut out = Vec::new();
-        if self.h.is_empty() {
-            return out;
+    /// A line this ground bends along that crosses `piece` (a convex
+    /// outline), the one nearest its middle: a point on it and the way across
+    /// it. `None` where there is none left. What is laid on this ground is cut
+    /// there, and each part again, until it lies on it exactly. (By the line
+    /// alone, whether it bends just there or not, so two pieces side by side
+    /// are cut at the same points of the edge between them.)
+    pub fn crease(&self, piece: &[Vec2]) -> Option<(Vec2, Vec2)> {
+        let mut nearest: Option<(f32, usize, usize)> = None;
+        for (way, across) in ACROSS.into_iter().enumerate() {
+            let (lo, hi) = piece.iter().map(|p| self.on_grid(*p).dot(across)).fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+            let (mid, inside) = ((lo + hi) * 0.5, INSIDE / GRADE_CELL * across.length());
+            let first = (lo + inside).ceil().max(0.0) as usize;
+            for k in (first..self.bent[way].len()).take_while(|k| *k as f32 + inside < hi).filter(|k| self.bent[way][*k]) {
+                let off = (k as f32 - mid).abs() / across.length();
+                if nearest.is_none_or(|n| off < n.0) {
+                    nearest = Some((off, way, k));
+                }
+            }
         }
-        let corners = [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)].map(|p| self.on_grid(p));
-        let (a, b) = corners.iter().fold((corners[0], corners[0]), |(a, b), p| (a.min(*p), b.max(*p)));
-        let [nx, ny] = self.n;
-        let span = |lo: f32, hi: f32, n: usize| (lo.floor().max(0.0) as usize).min(n - 1)..=(hi.ceil().max(0.0) as usize).min(n - 1);
-        let (is, js) = (span(a.x, b.x, nx), span(a.y, b.y, ny));
-        let h = |i: usize, j: usize| self.h[j * nx + i];
-        // Hardly a bend is none: a level plot is not cut at all.
-        let bends = |d: f32| d.abs() > 1e-4;
+        let (_, way, k) = nearest?;
         let v = self.along.perp();
-        for i in is.clone().filter(|i| *i > 0 && i + 1 < nx) {
-            if js.clone().filter(|j| j + 1 < ny).any(|j| bends((h(i + 1, j) - h(i, j)) - (h(i, j + 1) - h(i - 1, j + 1)))) {
-                out.push((self.point(i, 0), self.along));
+        Some(match way {
+            0 => (self.point(k, 0), self.along),
+            1 => (self.point(0, k), v),
+            _ => (self.point(k, 0), (self.along + v).normalize_or_zero()),
+        })
+    }
+
+    /// The lines of its grid that the way from `a` to `b` crosses, as parts
+    /// of that way, in order: between two of them this ground is straight.
+    pub fn crossings(&self, a: Vec2, b: Vec2) -> Vec<f32> {
+        let (p, q) = (self.on_grid(a), self.on_grid(b));
+        let mut out: Vec<f32> = Vec::new();
+        for across in ACROSS {
+            let (from, by) = (p.dot(across), (q - p).dot(across));
+            if by.abs() > INSIDE {
+                let (lo, hi) = (from.min(from + by), from.max(from + by));
+                out.extend((lo.ceil() as i32..=hi.floor() as i32).map(|k| (k as f32 - from) / by));
             }
         }
-        for j in js.clone().filter(|j| *j > 0 && j + 1 < ny) {
-            if is.clone().filter(|i| i + 1 < nx).any(|i| bends((h(i, j + 1) - h(i, j)) - (h(i + 1, j) - h(i + 1, j - 1)))) {
-                out.push((self.point(0, j), v));
-            }
-        }
-        let across = (self.along + v).normalize_or_zero();
-        for k in is.start() + js.start()..=is.end() + js.end() {
-            let bent = is.clone().filter(|i| i + 1 < nx && k >= *i && js.contains(&(k - i)) && k - i + 1 < ny).any(|i| bends(h(i, k - i) + h(i + 1, k - i + 1) - h(i + 1, k - i) - h(i, k - i + 1)));
-            if bent {
-                out.push((self.origin + self.along * ((k + 1) as f32 * GRADE_CELL), across));
-            }
-        }
+        out.retain(|s| *s > 1e-4 && *s < 1.0 - 1e-4);
+        out.sort_by(f32::total_cmp);
         out
     }
 }
@@ -361,14 +402,17 @@ impl LotFloor {
         }
     }
 
-    /// The lines it bends or steps along between the corners `lo` and `hi` of
-    /// a box: a point on each, the way across it, and how far apart a mesh
-    /// cut there stands (each side of a step takes its own height).
-    pub fn creases(&self, lo: Vec2, hi: Vec2) -> Vec<(Vec2, Vec2, f32)> {
+    /// A line it bends or steps along inside `piece` ([`Grade::crease`]): a
+    /// point on it, the way across it, and how far off it on either side a
+    /// mesh cut there stands (each side of a step takes its own height).
+    pub fn crease(&self, piece: &[Vec2]) -> Option<(Vec2, Vec2, f32)> {
         match (&self.grade, &self.step) {
-            (Some(g), _) => g.creases(lo, hi).into_iter().map(|(a, d)| (a, d, 0.0)).collect(),
-            (_, Some(st)) => vec![(st.a, st.back_dir, 0.002)],
-            _ => Vec::new(),
+            (Some(g), _) => g.crease(piece).map(|(a, d)| (a, d, 0.0)),
+            (_, Some(st)) => {
+                let off = |p: &Vec2| (*p - st.a).dot(st.back_dir);
+                (piece.iter().any(|p| off(p) > 1e-3) && piece.iter().any(|p| off(p) < -1e-3)).then_some((st.a, st.back_dir, 0.002))
+            }
+            _ => None,
         }
     }
 }
@@ -528,29 +572,38 @@ mod tests {
         assert!((g.steepest() - steep).abs() < 0.08, "{} said, {steep} found", g.steepest());
     }
 
-    /// Between two of the lines it names the ground is flat; a level plot
+    /// Cut along the creases it names, a plot falls into pieces the ground is
+    /// flat on, about as many as its grid has triangles there; level ground
     /// names none, so nothing on it is cut.
     #[test]
     fn it_bends_only_along_its_creases() {
         let (plots, streets) = estate(2.0);
         let g = grade(&plots, &streets);
-        let (lo, hi) = (Vec2::new(30.0, 25.0), Vec2::new(52.0, 47.0));
-        let lines = g.creases(lo, hi);
-        assert!(lines.len() > 20 && lines.len() < 60, "{}", lines.len());
-        let mut checked = 0;
-        for i in 0..400 {
-            let a = lo + (hi - lo) * Vec2::new((i % 20) as f32 / 20.0, (i / 20) as f32 / 20.0);
-            let b = a + Vec2::new(0.7, 0.45);
-            if lines.iter().any(|(q, d)| (a - *q).dot(*d) * (b - *q).dot(*d) < 0.0) {
-                continue;
+        let whole = vec![Vec2::new(28.0, 5.0), Vec2::new(56.0, 2.0), Vec2::new(60.0, 41.0), Vec2::new(30.0, 44.0)];
+        let (mut todo, mut flat) = (vec![whole.clone()], Vec::new());
+        while let Some(piece) = todo.pop() {
+            match g.crease(&piece) {
+                Some((a, across)) => todo.extend([across, -across].map(|d| crate::zoning::clip_halfplane(&piece, a, d))),
+                None => flat.push(piece),
             }
-            checked += 1;
-            let mid = (g.at(a) + g.at(b)) * 0.5;
-            assert!((g.at(a.lerp(b, 0.5)) - mid).abs() < 1e-3, "{a} to {b}");
         }
-        assert!(checked > 50, "{checked}");
+        let area = |p: &[Vec2]| crate::geom::polygon_area(p).abs();
+        let cells = area(&whole) / (GRADE_CELL * GRADE_CELL);
+        assert!(flat.len() as f32 > cells * 1.5 && (flat.len() as f32) < cells * 2.8, "{} pieces of {cells:.0} cells", flat.len());
+        assert!((flat.iter().map(|p| area(p)).sum::<f32>() - area(&whole)).abs() < 0.5);
+        for p in &flat {
+            let mid = p.iter().sum::<Vec2>() / p.len() as f32;
+            let by_corners = p.iter().map(|q| g.at(*q)).sum::<f32>() / p.len() as f32;
+            assert!((g.at(mid) - by_corners).abs() < 1e-3, "{p:?}: {} in the middle, {by_corners} by its corners", g.at(mid));
+        }
+        // Along a way over it as well.
+        let (a, b) = (whole[0], whole[2]);
+        let cuts: Vec<f32> = [0.0].into_iter().chain(g.crossings(a, b)).chain([1.0]).collect();
+        assert!(cuts.len() > 20 && cuts.is_sorted(), "{cuts:?}");
+        let z = |s: f32| g.at(a.lerp(b, s));
+        assert!(cuts.windows(2).all(|w| (z((w[0] + w[1]) * 0.5) - (z(w[0]) + z(w[1])) * 0.5).abs() < 1e-3));
         let (plots, _) = estate(0.0);
-        assert!(grade(&plots, &[]).creases(lo, hi).is_empty(), "level ground is one piece");
+        assert!(!g.is_level() && grade(&plots, &[]).is_level() && grade(&plots, &[]).crease(&whole).is_none(), "level ground is one piece");
     }
 
     #[test]

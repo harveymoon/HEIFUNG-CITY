@@ -521,7 +521,7 @@ fn shop_row(g: &mut Geometry, p: &Plot, extras: &Extras, b: &BlockLook, shops: u
     let front = p.curb() + FORECOURT;
     let walkup = p.e.design.plan == BlockPlan::Walkup;
     // The walk-up's balconies stand over its row, its wall behind them.
-    let back = if walkup { wall + 1.2 } else { wall + 0.05 };
+    let back = if walkup { wall + 1.15 } else { wall + 0.05 };
     if back - front < 1.2 {
         return;
     }
@@ -623,7 +623,7 @@ impl Shops<'_> {
         // Their roof: a coping, condensers.
         line.bx(g, f, Concrete, 0.0, SHOP_H + 0.14, -0.1, Vec3::new(line.len + 0.1, 0.3, 0.5), mul(body, 0.9));
         for (u, q) in [(a, -1.0f32), (b, 1.0)] {
-            f.bx(g, Concrete, u - q * 0.12, SHOP_H + 0.12, (front + back) * 0.5, Vec3::new(0.24, 0.26, back - front), mul(body, 0.9));
+            f.bx(g, Concrete, u - q * 0.12, SHOP_H + 0.13, (front + back) * 0.5, Vec3::new(0.24, 0.26, back - front), mul(body, 0.9));
         }
         if p.e.design.plan != BlockPlan::Walkup {
             g.lod(Lod::Mid, |g| {

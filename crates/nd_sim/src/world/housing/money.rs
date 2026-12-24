@@ -2,10 +2,11 @@
 //! becomes of developers who bite off more than they can chew.
 //!
 //! Homes are sold before they are built, and that money pays for the next
-//! phase. The developer and a bank put up the ground and half of the first
-//! phase; from then on an estate lives on what it sells. Every quarter of a
-//! block is paid for as its materials are ordered ([`World::housing_pays`]),
-//! and a site that cannot pay for days on end stops.
+//! phase. The developer and a bank put up the ground and the first load of
+//! the first phase; from then on an estate lives on what it sells, and the
+//! bank takes its part of every home. Every quarter of a block is paid for as
+//! its materials are ordered ([`World::housing_pays`]), and a site that
+//! cannot pay for days on end stops.
 //!
 //! How fast homes sell follows from the households that look for one (the
 //! newcomers, those who move anyway, those the town is short of homes for),
@@ -29,20 +30,22 @@ use crate::world::trips::AFFORDABLE_SHARE;
 /// (`price::unit_worth`): sold at the full price an estate pays for itself
 /// with a quarter of its homes to spare; at the lowest it does not.
 pub(super) const BUILD_SHARE: f64 = 0.72;
-/// A phase starts once the account holds this share of what it costs: the
-/// rest is to come from the homes that sell meanwhile.
-const START_SHARE: f64 = 0.5;
+/// A phase starts once the account holds this share of what it costs, its
+/// first load: the rest is to come from the homes that sell meanwhile. The
+/// builders of a site that stopped come back for this share of what is left.
+const START_SHARE: f64 = 0.25;
+const AGAIN_SHARE: f64 = 0.5;
 /// On the day a developer signs, the town looks as if it would buy at least
 /// this share of the first phase's homes in the days meant for it. (Nobody
 /// asks who will want the rest.)
-const FIRST_WANTED: f32 = 0.7;
+const FIRST_WANTED: f32 = 0.35;
 /// Of the homes the town is short of, those somebody looks for in a day, and
 /// the households of the town that look for another home on any day.
 const SHORT_RATE: f32 = 0.1;
 const MOVERS: f32 = 0.0025;
 /// A new home at its fair price counts this many times an old one that
 /// stands free.
-const NEW_HOME: f32 = 3.0;
+const NEW_HOME: f32 = 1.5;
 /// What a home is offered for, of what the town's prices make it worth, and
 /// how much that moves in a day.
 const PRICE_RANGE: (f32, f32) = (0.7, 1.15);
@@ -179,8 +182,8 @@ impl World {
     // ── the books ──────────────────────────────────────────────────────────
 
     /// The ground is laid out: the developer puts down its share of the
-    /// ground and half the first phase, or what it has, a bank out of town
-    /// lends the rest, and the ground is paid for.
+    /// ground and of the first load, or what it has, a bank out of town lends
+    /// the rest, and the ground is paid for.
     pub(super) fn open_housing_books(&mut self, id: HousingId) {
         let Some(e) = self.estate.housing.get(id) else { return };
         let (dev, ground) = (e.developer, e.sales.ground);
@@ -231,34 +234,39 @@ impl World {
     /// The account holds enough to start, or to go on with, what stands
     /// unfinished up to the phase it is at.
     pub(super) fn housing_can_start(&self, e: &HousingEstate) -> bool {
-        e.sales.money >= self.housing_cost_left(e, e.phase) * START_SHARE
+        let share = if e.state == HousingState::Stopped { AGAIN_SHARE } else { START_SHARE };
+        e.sales.money >= self.housing_cost_left(e, e.phase) * share
     }
 
-    /// Money an estate no longer needs: what the city put in first, then the
-    /// bank, the rest is the developer's.
+    /// `sum` from the account of estate `id` to those it owes: what the city
+    /// put in first, then the bank. What is left of it stays.
+    fn pay_back(&mut self, id: HousingId, sum: f64) -> f64 {
+        let e = &self.estate.housing[id];
+        let (city, name, account) = (sum.min(e.sales.city), e.name.clone(), Account::Housing(id));
+        let bank = (sum - city).min(e.sales.loan);
+        if city > 0.0 {
+            self.pay_city(account, Flow::Housing, city as f32, Some(Item::Named(name)));
+            self.estate.housing[id].sales.city -= city;
+        }
+        if bank > 0.0 {
+            self.transfer64(account, Account::Outside, bank, Kind::Loan);
+            self.estate.housing[id].sales.loan -= bank;
+        }
+        sum - city - bank
+    }
+
+    /// Money an estate no longer needs goes to those it owes, the rest to the
+    /// developer once the last block stands.
     pub(super) fn settle_housing_books(&mut self, id: HousingId) {
         let Some(e) = self.estate.housing.get(id) else { return };
-        let spare = e.sales.money - self.housing_cost_left(e, u8::MAX);
-        let (city, loan, dev, name) = (e.sales.city, e.sales.loan, e.developer, e.name.clone());
+        let (spare, dev) = (e.sales.money - self.housing_cost_left(e, u8::MAX), e.developer);
         if spare < 1.0 {
             return;
         }
-        let account = Account::Housing(id);
-        let back = spare.min(city);
-        if back > 0.0 {
-            self.pay_city(account, Flow::Housing, back as f32, Some(Item::Named(name)));
-            self.estate.housing[id].sales.city -= back;
-        }
-        let owed = (spare - back).min(loan);
-        if owed > 0.0 {
-            self.transfer64(account, Account::Outside, owed, Kind::Loan);
-            self.estate.housing[id].sales.loan -= owed;
-        }
-        // The developer's own part only once the last block stands.
-        let rest = spare - back - owed;
+        let rest = self.pay_back(id, spare);
         if rest > 0.0 && self.estate.housing[id].state == HousingState::Finished {
             let to = dev.filter(|o| self.estate.owners.contains_key(*o)).map_or(Account::Outside, Account::Owner);
-            self.transfer64(account, to, rest, Kind::Dividend);
+            self.transfer64(Account::Housing(id), to, rest, Kind::Dividend);
         }
     }
 
@@ -335,7 +343,8 @@ impl World {
     /// `n` homes of estate `id` sold at today's price, up to `families` of
     /// them to households of the town, who put down their share from their
     /// purse and wait for the keys if no home there is finished; the banks
-    /// pay the rest at once.
+    /// pay the rest at once. Out of each home its part of what the estate owes
+    /// is paid back, so money put in to build with stays for that.
     fn sell(&mut self, id: HousingId, n: u32, families: usize) {
         if n == 0 {
             return;
@@ -352,6 +361,9 @@ impl World {
             self.estate.housing[id].sales.buyers.push(h);
         }
         self.transfer64(Account::Outside, account, price * n as f64 - from_town, Kind::PropertySale);
+        let e = &self.estate.housing[id];
+        let part = n as f64 / e.homes().saturating_sub(e.sales.sold).max(n) as f64;
+        self.pay_back(id, ((e.sales.city + e.sales.loan) * part).min(price * n as f64));
         self.estate.housing[id].sales.sold += n;
         self.hand_over_keys(id);
     }

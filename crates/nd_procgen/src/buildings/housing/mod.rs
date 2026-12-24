@@ -18,10 +18,10 @@
 use super::parts::*;
 use super::{Ctx, Extras, Finish, Frame, Style};
 use crate::surface::{Geometry, Surface, Surface::*, WashLine};
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec2Swizzles, Vec3};
 use nd_sim::hash::mix as mix_hash;
 use nd_sim::housing::{Block, BlockPlan, HousingEstate, HousingPlot};
-use nd_sim::landscape::{Grade, LotFloor};
+use nd_sim::landscape::{Grade, LotFloor, APRON};
 use nd_sim::{LandUse, Lot, Tier};
 use rand::Rng;
 use std::sync::Arc;
@@ -481,7 +481,7 @@ fn opening(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, s: &Scheme, face: &sup
                 // The slab lines standing past the glass, its bars, the panes
                 // at its ends.
                 for side in [-1.0f32, 1.0] {
-                    super::hk::wall_box(g, c, Concrete, face, t, y + side * (h * 0.5 + 0.075 * m), 0.0, Vec3::new(w + 0.12, 0.11 * m, d + 0.09), mul(s.pale, 1.04));
+                    super::hk::wall_box(g, c, Concrete, face, t, y + side * (h * 0.5 + 0.075 * m), 0.0, Vec3::new(w + 0.12, 0.13 * m, d + 0.09), mul(s.pale, 1.04));
                     face.decal(g, f, Matte, t + side * w * 0.2, y, d + 0.041, 0.06, h, s.frame);
                     let at = f.at2(face.at(t + side * (w * 0.5 + 0.012), d * 0.5), y);
                     let (along, out) = (f.dir3(face.tangent), f.dir3(face.out));
@@ -556,7 +556,10 @@ fn door(g: &mut Geometry, c: &Ctx, s: &Scheme, face: &super::Face, t: f32, w: f3
     if d > 0.7 {
         face.bx(g, f, Panel, t, h + 0.03, 0.46 + (d - 0.46) * 0.5, Vec3::new(w + 1.7, 0.18, d - 0.46), mul(s.accent, 0.9));
         face.bx(g, f, Glow, t, h - 0.075, d * 0.55, Vec3::new(w * 0.7, 0.03, 0.3), mul(c.palette.lamp, 0.8));
-        ground_plain(g, f, Pavers, &rect(face.at(t, d * 0.5).x, face.at(t, d * 0.5).y, if face.out.x.abs() > 0.5 { d * 0.5 } else { w * 0.5 + 0.8 }, if face.out.x.abs() > 0.5 { w * 0.5 + 0.8 } else { d * 0.5 }), 0.09, mul(c.palette.paving, 1.05));
+        // The doorstep, a block the ground may fall away from.
+        let (mid, half) = (face.at(t, d.min(APRON) * 0.5 - 0.05), Vec2::new(w * 0.5 + 0.8, d.min(APRON) * 0.5 + 0.05));
+        let half = if face.out.x.abs() > 0.5 { half.yx() } else { half };
+        extrude(g, f, Pavers, &rect(mid.x, mid.y, half.x, half.y), -FOOTING, 0.09, mul(c.palette.paving, 1.05));
     }
     g.lod(Lod::Mid, |g| {
         let n = ((w / 1.1).round() as i32).max(2);
@@ -567,7 +570,7 @@ fn door(g: &mut Geometry, c: &Ctx, s: &Scheme, face: &super::Face, t: f32, w: f3
         face.bx(g, f, Metal, t, h * 0.76, 0.09, Vec3::new(w, 0.07, 0.1), [0.30, 0.29, 0.27]);
         for side in [-1.0f32, 1.0] {
             if d > 1.6 {
-                face.bx(g, f, Metal, t + side * (w * 0.5 + 0.6), h * 0.5, d - 0.14, Vec3::new(0.13, h, 0.13), mul(s.accent, 0.8));
+                face.bx(g, f, Metal, t + side * (w * 0.5 + 0.6), (h - FOOTING) * 0.5, d - 0.14, Vec3::new(0.13, h + FOOTING, 0.13), mul(s.accent, 0.8));
             }
         }
     });

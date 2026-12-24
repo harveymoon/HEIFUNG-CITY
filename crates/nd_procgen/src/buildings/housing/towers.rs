@@ -374,7 +374,7 @@ pub fn slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // The roof: the tank room over the elevators, a frame along the front.
     parapet(g, c, &bar, h.top, 1.0, 0.18, s.s, s.wall);
     ground_plain(g, f, Concrete, &slab_bar(&st, -0.2), h.top + 0.02, [0.33, 0.32, 0.30]);
-    let tank = st.at(0.0, BAR.1 - 1.6);
+    let tank = st.at(0.0, BAR.1 - 1.8);
     f.bx(g, Concrete, tank.x, h.top + 1.6, tank.y, Vec3::new(5.4 * k, 3.2, 3.2 * k), mul(s.pale, 0.85));
     course(g, c, Concrete, &shaft, &st.rect(0.0, BAR.1 + depth, SHAFT, depth, 0.25), h.top + 4.3, h.top + 4.6, s.pale);
     if s.way(0x3D, 2) == 0 {
@@ -522,7 +522,7 @@ pub fn luxe(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // The lobby floor in stone and tall glass, the shaft in glass over it.
     extrude(g, f, Glass, &poly, 0.0, h.top, glass);
     let foot = h.ground - 0.35;
-    course(g, c, Stone, &poly, &luxe_outline(&st, core, CUT - 0.6, 0.9), foot, h.ground + 0.1, stone);
+    course(g, c, Stone, &poly, &luxe_outline(&st, core, CUT - 0.6, 0.9), foot, h.ground + 0.05, stone);
     let refuge = h.refuge();
     let faces = c.faces(&poly);
     let deck_out = luxe_outline(&st, LUXE, CUT, 0.0);

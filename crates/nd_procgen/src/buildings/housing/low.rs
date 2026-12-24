@@ -141,7 +141,7 @@ fn walkup_roof(g: &mut Geometry, c: &Ctx, st: &Stand, s: &Scheme, h: &Stories, b
         // The pitched roof the city put on when it did the block up, in the
         // same colored steel as all the others.
         let steel = [[0.10, 0.19, 0.33], [0.36, 0.12, 0.08], [0.16, 0.27, 0.22]][s.way(0x41F, 3) as usize];
-        let low = block_bar(st, 0.55);
+        let low = block_bar(st, 0.5);
         let high = st.rect(0.0, (FRONT + BACK) * 0.5, BLOCK.x - 3.4, 0.12, 0.0);
         course(g, c, Concrete, bar, &low, y - 0.12, y + 0.1, s.pale);
         loft(g, f, Metal, &low, &high, y + 0.1, y + 2.9, steel);

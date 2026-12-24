@@ -395,7 +395,8 @@ fn structure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], built
                 let t = (-face.len * 0.5 + k as f32 * (face.len / n as f32)).clamp(-face.len * 0.5 + 0.5, face.len * 0.5 - 0.5);
                 face.bx(g, f, Rust, t, y1 + 0.45, -0.27, Vec3::new(0.05, 0.9, 0.05), c.palette.rust);
                 if rng.random_bool(0.4) {
-                    face.bx(g, f, Wood, t, (y0 + y1) * 0.5, -0.27, Vec3::new(0.7, y1 - y0, 0.7), mul(c.palette.plywood, 0.9));
+                    // Its boards stand a little over the pour.
+                    face.bx(g, f, Wood, t, (y0 + y1) * 0.5 + 0.03, -0.27, Vec3::new(0.7, y1 - y0 + 0.06, 0.7), mul(c.palette.plywood, 0.9));
                 }
             }
         }

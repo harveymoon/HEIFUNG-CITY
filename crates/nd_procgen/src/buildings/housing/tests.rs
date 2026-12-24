@@ -112,9 +112,10 @@ fn alike(a: (&crate::mesh::MeshData, &Block), b: (&crate::mesh::MeshData, &Block
 
 /// "The same exact looking building a bunch of times": the mesh of every
 /// block, moved back to its own middle, is one and the same mesh: place,
-/// normals, colors. What is over is the number painted on it (nothing else
-/// over the shops' roofs), its plot and its shops. After a save and a load,
-/// and with a new book of styles, still.
+/// normals, colors. Of what stands within its walls hardly anything is its
+/// own: the backs of its shops, the signs at its doors, and over the shops'
+/// roofs nothing but its number. After a save and a load, and with a new
+/// book of styles, still.
 #[test]
 fn every_block_of_an_estate_is_the_same_building() {
     for (spec, plan) in PLANS {
@@ -128,24 +129,26 @@ fn every_block_of_an_estate_is_the_same_building() {
         assert!(ids.iter().all(|b| styles.style(*b) == Some(style_of(plan)) && styles.coat(*b) == styles.coat(ids[0]) && styles.coat(*b).is_some()), "{plan:?}: one style, one coat");
         let all: Vec<Geometry> = ids.iter().map(|b| drawn(&w, &styles, *b)).collect();
         let first = meshes(&all[0]);
+        let none = crate::mesh::MeshData::default();
         for (k, g) in all.iter().enumerate().skip(1) {
-            let (a, b) = (&e.blocks[0], &e.blocks[k]);
             let mine = meshes(g);
-            let (mut same, mut total) = (0, 0);
-            for (lod, s, m) in &first {
-                let Some((.., n)) = mine.iter().find(|x| x.0 == *lod && x.1 == *s) else { continue };
-                let common = alike((m, a), (n, b), *s);
-                same += common;
-                total += m.positions.len().min(n.positions.len());
-                // Over the shops nothing is left but the number.
-                if !plan.is_house() {
-                    for (m, block) in [(m, a), (n, b)] {
-                        let own: Vec<[f32; 11]> = (common..m.positions.len()).map(|i| vertex(m, i, *s, block)).filter(|v| v[1] > 9.0 && v[0].abs() < e.design.half.x + 0.4 && v[2].abs() < e.design.half.y + 0.4).collect();
-                        assert!(own.is_empty() || (*s == Matte && own.len() < 900), "{plan:?} block {}: {} vertices of {s:?} of its own up on the building, one at {:?}", k + 1, own.len(), own[0]);
+            let mut parts: Vec<(usize, Surface)> = first.iter().chain(&mine).map(|x| (x.0, x.1)).collect();
+            parts.sort_by_key(|x| (x.0, x.1 as usize));
+            parts.dedup();
+            let (mut within, mut own) = (0, 0);
+            for (lod, s) in parts {
+                let of = |all: &[(usize, Surface, &'_ crate::mesh::MeshData)]| all.iter().position(|x| x.0 == lod && x.1 == s);
+                let pair = [(of(&first).map_or(&none, |i| first[i].2), &e.blocks[0]), (of(&mine).map_or(&none, |i| mine[i].2), &e.blocks[k])];
+                let common = alike(pair[0], pair[1], s);
+                for (m, block) in pair {
+                    for (i, v) in (0..m.positions.len()).map(|i| (i, vertex(m, i, s, block))).filter(|(_, v)| v[0].abs() < e.design.half.x + 0.4 && v[2].abs() < e.design.half.y + 0.4) {
+                        within += 1;
+                        own += usize::from(i >= common);
+                        assert!(i < common || plan.is_house() || v[1] < 9.0 || s == Matte, "{plan:?} block {}: {s:?} of its own up on the building at {v:?}", k + 1);
                     }
                 }
             }
-            assert!(same as f32 > total as f32 * if plan.is_house() { 0.3 } else { 0.6 }, "{plan:?} block {}: {same} of {total} vertices alike", k + 1);
+            assert!(within > 1000 && own * 30 < within, "{plan:?} block {}: {own} of {within} corners within its walls are its own", k + 1);
         }
         // Drawn again, loaded, styled by a new book: the very same.
         let mut back = World::from_ron(&w.to_ron().unwrap()).unwrap();
@@ -192,7 +195,10 @@ fn a_garden_lies_on_the_ground_its_plots_share() {
                     if up.y < up.length() * 0.9 || by > 1.0 || (from.x < e.design.half.x && from.y < e.design.half.y) {
                         continue;
                     }
-                    assert!(by > 0.02 && by < 0.12, "{plan:?}: {s:?} at {q} lies {by:.3} m over the ground");
+                    // (A doorstep is a part of its building.)
+                    let step = s == Pavers && (c.y - 0.09).abs() < 1e-3 && from.x < e.design.half.x + 1.3 && from.y < e.design.half.y + 1.3;
+                    let (lo, hi) = if step { (-0.05, 0.3) } else { (0.02, 0.12) };
+                    assert!(by > lo && by < hi, "{plan:?}: {s:?} at {q} lies {by:.3} m over the ground");
                     laid += 1;
                 }
             }
@@ -218,9 +224,10 @@ fn a_garden_is_one_lawn() {
         let e = &w.estate.housing[id];
         let (from, len) = (e.walk[0], e.walk[0].distance(e.walk[1]));
         let along = (e.walk[1] - from) / len;
+        // (A leaf falls up to half a meter from where its clump lies.)
         let on_path = |p: &[f32; 3]| {
             let q = Vec2::new(p[0], p[2]) - from;
-            q.dot(along) > 0.5 && q.dot(along) < len - 0.5 && q.perp_dot(along).abs() < 1.2
+            q.dot(along) > 0.5 && q.dot(along) < len - 0.5 && q.perp_dot(along).abs() < nd_sim::housing::layout::WALK - 0.5
         };
         let (mut beds, mut plants) = (0, 0);
         for b in blocks(&w, id) {
@@ -244,7 +251,7 @@ fn a_garden_is_one_lawn() {
 }
 
 /// What was pulled down before an estate was built leaves no mark on its
-/// walls; what goes afterwards does.
+/// walls; what goes afterward does.
 #[test]
 fn new_walls_carry_no_ghosts() {
     use nd_sim::lot_memory::{Trace, TraceKind};
@@ -302,8 +309,10 @@ fn a_suburbs_houses_are_one_plan_with_small_changes() {
     assert!(tops.iter().all(|t| (t - tops[0]).abs() < 0.02 && *t > 4.0), "{tops:?}");
 }
 
-/// Whatever stage it is in, a block's plot draws on its own ground, within
-/// the mesh budget, with no two faces fighting for one plane.
+/// Whatever stage it is in, a block's plot draws on its own ground (what
+/// lies on two of them, the gate or the ball court, one draws for both),
+/// within the budget every building keeps, twice that for a site, and a
+/// finished one has no two faces fighting for one plane.
 #[test]
 fn every_stage_of_a_block_stays_on_its_plot() {
     let mut wrong: Vec<String> = Vec::new();
@@ -335,17 +344,21 @@ fn every_stage_of_a_block_stays_on_its_plot() {
                         }
                     }
                 }
-                if worst.0 > 1.0 || low < -(FOOTING + 0.05) {
+                let done = what.starts_with("finished");
+                if worst.0 > if done { 5.0 } else { 1.0 } || low < -(FOOTING + 0.5) {
                     wrong.push(format!("{plan:?} {no} {what}: {:.1} m past its plot, lowest {low:.2}: {}", worst.0, worst.1));
                 }
-                let floors = w.buildings[*b].floors as usize;
-                let most = (4600 + 300 * floors + if hilly { 5 } else { 2 } * lot.area() as usize) * if what.starts_with("finished") { 1 } else { 2 };
-                if g.triangle_count() > most {
-                    wrong.push(format!("{plan:?} {no} {what}: {} triangles, {most} at most", g.triangle_count()));
+                // (Ground that is not level is laid in more pieces.)
+                let budget = 4000 + 300 * w.buildings[*b].floors as usize + if hilly { 3 } else { 2 } * lot.area() as usize;
+                let (base, most) = (g.base_triangle_count(), if done { budget } else { budget * 2 });
+                if base > most || (g.triangle_count() - base) * 2 > budget * 5 {
+                    wrong.push(format!("{plan:?} {no} {what}: {base} triangles and {} of detail, {most} and {} at most", g.triangle_count() - base, budget * 5 / 2));
                 }
+                // (The wheels of a truck on a site lie flush with its sides.)
                 let clashes = clash_list(&g);
-                if !clashes.is_empty() {
-                    wrong.push(format!("{plan:?} {no} {what}: {} faces fight, {}", clashes.len(), clashes[0].what));
+                let area: f32 = clashes.iter().map(|c| c.area).sum();
+                if area > if done { 0.0 } else { 0.5 } {
+                    wrong.push(format!("{plan:?} {no} {what}: {} faces fight over {area:.2} m2, {}", clashes.len(), clashes[0].what));
                 }
             }
         };

@@ -150,7 +150,7 @@ fn a_lamps_light_goes_up_with_its_post() {
     let mut g = Geometry::default();
     parts::lamp_post_world(&mut g, Vec2::new(2.0, 1.0), 3.6, [1.0, 0.9, 0.7]);
     crate::terrain::raise_geometry(&mut g, 13.0);
-    let bowl = g.get(Glow).positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+    let bowl = g.get(crate::surface::Surface::Glow).positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
     assert_eq!(g.lamps.len(), 1);
     assert!((bowl - g.lamps[0].y).abs() < 0.3, "light at {}, lantern at {bowl}", g.lamps[0].y);
 }

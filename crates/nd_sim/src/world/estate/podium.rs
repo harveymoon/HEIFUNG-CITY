@@ -265,7 +265,7 @@ impl World {
     pub(in crate::world) fn measure_ground(&mut self, bid: BuildingId) {
         // [r46-estates] An estate's block goes by what its design covers.
         let m2 = match self.housing_of(bid) {
-            Some((_, e, _)) if !e.design.plan.is_house() => e.design.storey_m2(),
+            Some((_, e, _)) if !e.design.plan.is_house() => e.design.floor_m2(),
             _ => self.plot_area(bid),
         };
         if let Some(b) = self.buildings.get_mut(bid).filter(|b| !b.is_tenant()) {
