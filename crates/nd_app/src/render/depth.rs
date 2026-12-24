@@ -48,9 +48,8 @@ impl Plugin for DepthPlugin {
     }
 }
 
-/// What goes along with a car as an entity of its own (its smoke, its hazard
-/// lamp, the car on a tow truck's lift, a light trail): in the tunnel when
-/// the car is.
+/// What goes along with a car as an entity of its own (its smoke, the car on
+/// a tow truck's lift, a light trail): in the tunnel when the car is.
 #[derive(Component)]
 #[require(InTunnel)]
 pub(crate) struct OfCar(pub CarId);
@@ -237,8 +236,8 @@ mod tests {
         assert!(seen(&mut app, Depth::Ground, car) && seen(&mut app, Depth::Ground, wheel));
     }
 
-    /// A wreck's smoke and hazard lamp, the car on a tow truck's lift and a
-    /// bike's light trail are seen where their car is: in the Underground
+    /// A wreck's smoke, the car on a tow truck's lift and a bike's light
+    /// trail are seen where their car is: in the Underground
     /// view while it is in a tunnel, above ground when it is not.
     #[test]
     fn what_goes_along_with_a_car_goes_below_with_it() {
@@ -264,7 +263,7 @@ mod tests {
         assert!(w.car_in_tunnel(&w.traffic.cars[wreck]) && w.car_in_tunnel(&w.traffic.cars[truck]));
 
         let mut app = app();
-        app.init_asset::<StandardMaterial>().init_asset::<super::super::car_paint::CarPaintMaterial>();
+        app.init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<super::super::car_paint::CarPaintMaterial>();
         app.insert_resource(sim).insert_resource(Materials::for_test(default(), default())).insert_resource(GameAssets::for_tests());
         app.init_resource::<RenderState>().init_resource::<VehicleRender>();
         app.add_systems(Update, stunts::sync_stunts);
@@ -276,8 +275,8 @@ mod tests {
             let mut q = app.world_mut().query_filtered::<Option<&RenderLayers>, With<OfCar>>();
             q.iter(app.world()).map(|l| l.cloned().unwrap_or_default()).collect()
         };
-        // Smoke, lamp, the towed car and the trail.
-        assert_eq!(layers(&mut app), vec![RenderLayers::layer(UNDER_LAYER); 4], "below with their cars");
+        // Smoke, the towed car and the trail.
+        assert_eq!(layers(&mut app), vec![RenderLayers::layer(UNDER_LAYER); 3], "below with their cars");
         // The same cars out on the street.
         let mut sim = app.world_mut().resource_mut::<Sim>();
         for id in [wreck, truck] {
@@ -286,7 +285,7 @@ mod tests {
         }
         app.update();
         app.update();
-        assert_eq!(layers(&mut app), vec![RenderLayers::default(); 4], "up on the street with them");
+        assert_eq!(layers(&mut app), vec![RenderLayers::default(); 3], "up on the street with them");
     }
 
     #[test]

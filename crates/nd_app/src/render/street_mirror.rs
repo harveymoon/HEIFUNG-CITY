@@ -9,14 +9,14 @@
 //! real houses beside it in their own colors; the windows in them are
 //! drawn by the shader.
 //!
-//! The map is painted on the async pool when the eye has moved
+//! The map is painted beside the frame when the eye has moved
 //! [`MOVE`] meters from its middle, or a building in it changed, and only
 //! while the eye is low enough to see a car's paint.
 
 use super::far_lod::FarParts;
 use super::*;
 use crate::camera::OrbitCamera;
-use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
+use bevy::tasks::{block_on, Task};
 
 /// Cells per side, and a cell's size (m).
 pub(super) const SIDE: usize = 256;
@@ -293,7 +293,7 @@ pub(super) fn sync_street_mirror(
         .collect();
     let pal = &assets.palette;
     let scene = Scene { corner, parts: state.far.parts_between(lo, hi), ways, ground, asphalt: pal.asphalt, paving: pal.paving, lot: pal.lot_vacant };
-    sm.job = Some(AsyncComputeTaskPool::get().spawn(async move { paint(&scene) }));
+    sm.job = Some(super::first_build::pool().spawn(async move { paint(&scene) }));
 }
 
 #[cfg(test)]

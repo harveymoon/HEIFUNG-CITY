@@ -168,7 +168,12 @@ once and shared:
 Near and closest are the same drawing at two grids. The body is a smooth
 solid (`vehicle_near_skin.rs`), and every panel, window, lamp and grille is
 an outline pressed onto it, so its normals are the solid's and reflections
-run on over the gaps. Closest, the gaps have rolled edges, lamps are bowls
+run on over the gaps. An outline must not cross itself, or the metal comes
+out torn (test `no_panels_outline_crosses_itself`, over every body). A wheel
+stands in a closed box: `well_ring` around the opening `arch_line` cuts,
+a wall behind it, `clear_wells` for whatever of the cabin would stand in it
+(tests `nobody_sees_through_a_wheel_arch`, `nothing_stands_in_a_wheel`: add a
+body and they look at it from the sidewalk). Closest, the gaps have rolled edges, lamps are bowls
 with lenses under a cover, and the windows are holes with clear panes over
 a cabin (`vehicle_near_cabin.rs`: seats, dashboard, wheel, door panels, trim
 by class). The other files: `form` (a car's shape), `car`, `face` (four
@@ -184,7 +189,7 @@ within reach of the eye (34 m at High, 20 m at Medium, none at Low), built on
 the async pool as a car comes near, at most 28 at once (in a jam the reach
 shrinks to that many) and taken back behind you. The near model's own range
 starts where the closest one's ends, so Bevy dithers the swap, and the panes
-grow opaque towards it. Panes are a mesh of their own in a second copy of
+grow opaque toward it. Panes are a mesh of their own in a second copy of
 the paint (premultiplied, no depth written), one mesh for all of a car's
 glass drawn outer side only, so windows never sort against each other within
 a car. Status: `render.vehicles.close` and `close_triangles`.
@@ -200,7 +205,11 @@ person picked from the vehicle's id. Parked cars are empty.
 warning lamps dark; their shining selves are meshes of their own
 (`VehicleMesh::switched`) that hang on it and are shown while the sim says so:
 a free cab's sign; the two halves of the lamps of a unit on a call, of the
-police car ahead of a convoy, of a truck out to a wreck, by turns.
+police car ahead of a convoy, of a truck out to a wreck, by turns. A crashed
+vehicle blinks its turn signals: `VehicleMesh::hazards` puts one at the outer
+corner of each head and tail lamp of whatever body it is, and `stunts.rs`
+hangs them on it. The smoke of a wreck's hood and of a takeover's tires is a
+handful of soft puffs with the steam's texture (`stunts::Smoke`).
 
 The nearer models hang on the far one's entity, so whatever hides, moves,
 lifts or removes a car takes all of them, and in the stand-in views (heat,
@@ -209,16 +218,32 @@ focus, ghost) they count as that car (`swap.rs`).
 All models carry per-vertex part tags for the **car paint**
 (`render/car_paint.rs`): paint finishes (solid, gloss, metallic flakes,
 pearl, matte wrap, worn), glass, chrome, tires, trim, alloy, cloth, leather,
-lens covers, number plates; dirt low on the body by wear and class; a water
-film and beads in rain (and on melting snow); the street's neon reflected in
-glossy parts after dark (`ND_CAR_NEON` scales it). Glossy parts also
+lens covers, license plates; dirt low on the body by wear and class; a water
+film and beads in rain (and on melting snow). Glossy parts also
 **mirror the street**: the shader follows the mirrored ray through a map of
 the ground around the eye (`render/street_mirror.rs`: 256 x 256 cells of 1 m,
 each with the height of its top and the color of the wall under it, read from
 the far cells' simplified houses and repainted on the async pool as the eye
 moves), so a car shows the houses beside it with rows of windows, the road
-low on its doors and the strip of sky over the roofs. The heat, focus and
+low on its doors and the strip of sky over the roofs. After dark the windows
+in those walls are lit, the lamps' pools lie on the mirrored road, and neon
+signs stand on the walls where the city has neon (letters in a frame, their
+color by the place; `ND_CAR_NEON` scales them); a wet road adds a soft light
+of the same colors. The heat, focus and
 ghost views swap the paint for a stand-in copy with the effects off.
+
+**Built beside the frame.** A variant nobody has seen yet takes 15 ms to
+build near and about 90 ms closest. `VehicleRender::ready` starts that on
+`first_build::pool()` and says no until it is done; every system that spawns
+vehicles in the city asks it first and looks again next frame. During the
+first build the loading card waits for them; the player's car, a wreck and
+`vehicle_show` build theirs at once.
+
+**Parts lent late.** Bevy 0.19 tells entities in its list of moved trees
+apart by index only, so a part hung on a car in the frame in which another
+entity gave back that index can stay at the world's origin for good if the
+car stands still. `render/fresh_children.rs` marks every parent that gets a
+child, for the whole game; keep it until the engine compares the generation.
 
 - **Turning wheels.** A near model's road wheels are built apart from its
   body (`VehicleMesh::wheels`: each wheel's axle center, radius, whether it
@@ -262,7 +287,7 @@ ghost views swap the paint for a stand-in copy with the effects off.
   turn (`tan(lean) = v^2 k / g` from the steer angle). Other code that
   reads `body_pose_at` (selection outlines, the chase camera) still uses
   the sim's pose, at most about a metre off in a tight turn.
-- **Motorcycles and scooters** [r31-vehicles] (`vehicles_bikes.rs`). Seven
+- **Motorcycles and scooters** [r31-vehicles] [r45-cars] (`vehicles_bikes.rs`). Eight
   kinds, picked from the model's class, paint, wear, tuning and livery (all
   in the variant key, no sim field: `bike_kind`): a `Motorcycle` is a sport
   bike (faired, twin slit lamps, neon fairing strips; every tuned bike), a
@@ -273,7 +298,9 @@ ghost views swap the paint for a stand-in copy with the effects off.
   fleet livery: top box with the fleet's lit sign on three sides, the
   rider in the fleet's helmet and jacket, a phone on the bars), a classic
   Vespa-style scooter (curved apron, cowls, tan seat, chrome) or an
-  electric moped (neon halo lamp and side strips, no exhaust). Each sits on
+  electric moped (neon halo lamp and side strips, no exhaust). The gangs'
+  `AkiraBike` is a low rider: feet forward between the wheels, a nose and a
+  tail over them, a line of light along the sills. Each sits on
   its real wheel sizes, wheelbase and seat and bar heights (sources in the
   file's header). Lamps (headlamp, tail lamp, four indicators) are in the
   lights mesh, so they glow at night. The rider is lofted like the near

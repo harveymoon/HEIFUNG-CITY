@@ -686,7 +686,7 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, emergency::hurt_markers.in_set(SimSet::Sync));
         app.add_systems(Update, fire_scene::sync_fire_scene.after(emergency::sync_emergency).in_set(SimSet::Sync));
         // [driving] Tyre smoke, skid marks, wrecks and tows.
-        app.add_systems(Update, stunts::sync_stunts.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
+        app.add_systems(Update, (stunts::sync_stunts, stunts::puff_smoke).chain().after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [land] billionaires' convoys and bodyguards
         app.init_resource::<convoys::ConvoyRender>().add_systems(Update, convoys::sync_convoys.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [events]

@@ -11,7 +11,7 @@
 //! standard lighting:
 //!
 //! - **paint**: a clear coat over the base on all but worn and matte cars,
-//!   metallic flakes that glint close up, a pearl's hue that shifts towards
+//!   metallic flakes that glint close up, a pearl's hue that shifts toward
 //!   the edges;
 //! - **the street in it** ([r45-cars]): glossy parts look up what stands
 //!   where they mirror (`street_ray`): the houses along the street in their
@@ -23,7 +23,7 @@
 //!   their own in a second, see-through copy of the material (`mode.x`):
 //!   reflections by the angle, tint, dust and rain beads; farther out glass
 //!   is an opaque dark part of the body, and the clear panes grow opaque
-//!   towards there (`mode.zw`);
+//!   toward there (`mode.zw`);
 //! - **dirt** low on the body: browner, rougher, the coat dulled;
 //! - **rain**: a water film (glossier, darker on rough parts, the coat
 //!   full) and beads on the upper surfaces, following the wet streets;
@@ -178,7 +178,7 @@ fn car_surface(base: vec3<f32>, kind: u32, fin: u32, dirt: f32, wet: f32) -> Car
         case 9u: { s.rough = 0.55; s.refl = 0.35; }
         case 10u: { s.rough = 0.05; s.refl = 0.16; }
         case 11u: { s.rough = 0.42; s.refl = 0.4; }
-        default: { s.rough = 0.1; s.coat = 1.0; s.coat_rough = 0.04; }
+        default: { s.rough = 0.1; s.refl = 0.2; s.coat = 1.0; s.coat_rough = 0.04; }
     }
     // Road dirt: browner, rougher, the coat dulled (glass keeps a little).
     let d = select(dirt, dirt * 0.35, kind == GLASS || kind == LENS);
@@ -271,7 +271,7 @@ fn neon_env(r: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
         return vec3(0.0);
     }
     let az = atan2(r.z, r.x);
-    // (A whole number of places round, so none is cut at the seam.)
+    // (A whole number of places around, so none is cut at the seam.)
     let a = az * 44.0 / 6.2831853 + dot(p.xz, vec2(0.13, 0.10));
     let k = floor(a);
     let f = fract(a);
@@ -465,7 +465,7 @@ fn signs(m: Met, ground: f32, rough: f32) -> vec3<f32> {
     return light;
 }
 
-// ── number plates ──
+// ── license plates ──
 
 const GLYPHS = array<vec2<u32>, 33>(vec2(588826158u, 14u), vec2(138547588u, 14u), vec2(545457710u, 31u), vec2(35062846u, 30u), vec2(100214978u, 2u), vec2(571537951u, 14u), vec2(589251086u, 14u), vec2(276957247u, 8u), vec2(588727854u, 14u), vec2(35112494u, 14u), vec2(589284910u, 17u), vec2(589252158u, 30u), vec2(587743790u, 14u), vec2(588826174u, 30u), vec2(554648095u, 31u), vec2(554648095u, 16u), vec2(589021742u, 14u), vec2(589284913u, 17u), vec2(606144583u, 12u), vec2(625758801u, 17u), vec2(554189328u, 31u), vec2(588961649u, 17u), vec2(588896049u, 17u), vec2(554649150u, 16u), vec2(625952318u, 17u), vec2(35078671u, 30u), vec2(138547359u, 4u), vec2(588826161u, 14u), vec2(353945137u, 4u), vec2(928695857u, 17u), vec2(581052977u, 17u), vec2(138553905u, 4u), vec2(545392703u, 31u));
 
@@ -778,7 +778,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // of cloud, not a spot. The mirror image below keeps its sharpness.)
         let veil = car.look.y * (1.0 - car.look.x);
         pbr_input.material.perceptual_roughness = max(s.rough, 0.42 * veil);
-        pbr_input.material.clearcoat = s.coat;
+        // (A black pillar stands flat beside the glass: as wide a glint as the
+        // paint's would turn all of it white.)
+        pbr_input.material.clearcoat = s.coat * select(1.0, 0.12, kind == GLOSS_BLACK);
         pbr_input.material.clearcoat_perceptual_roughness = max(s.coat_rough, 0.42 * veil);
         // ── what it mirrors ──
         let glossy = kind == PAINT || kind == GLASS || kind == CHROME || kind == GLOSS_BLACK || kind == LENS;

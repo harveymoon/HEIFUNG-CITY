@@ -5,7 +5,7 @@
 //! tail) with the edges between them rounded to a radius ([`rmax`]). On that
 //! solid the car is **drawn**: every sheet-metal panel, window, lamp and
 //! grille is a flat outline in a drawing ([`Sheet`]: the side view, the top
-//! view, a windshield's slope, or the view unrolled round the bumpers) that
+//! view, a windshield's slope, or the view unrolled around the bumpers) that
 //! is projected onto the solid. A panel follows the body's curves exactly,
 //! its normals are the solid's own (so reflections run smoothly over the
 //! gaps from one panel to the next), and its edge is a real edge: rolled
@@ -836,7 +836,7 @@ impl<'a> Sheet<'a> {
         }
     }
 
-    /// A band `w` wide round the inside of an outline (a window's black
+    /// A band `w` wide around the inside of an outline (a window's black
     /// edge), `lift` off the solid.
     pub fn band(&self, m: &mut MeshData, out: &[Pt], w: f32, c: [f32; 4], lift: f32) {
         let mut q: Vec<Vec2> = out.iter().map(|p| p.q).collect();
@@ -1073,7 +1073,7 @@ pub(super) fn puff(m: &mut MeshData, at: Vec3, rot: glam::Quat, half: Vec3, r: f
         }
         return;
     }
-    // Lines across a face: its flat middle, and `n` steps round each edge.
+    // Lines across a face: its flat middle, and `n` steps around each edge.
     let mut ks: Vec<(f32, f32)> = Vec::new();
     for i in 0..=n {
         let a = (1.0 - i as f32 / n as f32) * std::f32::consts::FRAC_PI_4;
@@ -1235,7 +1235,7 @@ mod tests {
         assert!((hemmed - (4.0 + 1.0 + 0.8 + 2.0)).abs() < 1e-3, "{hemmed}");
     }
 
-    /// A hemmed panel turns its edge in all the way round, and leaves the
+    /// A hemmed panel turns its edge in all the way around, and leaves the
     /// open edges alone.
     #[test]
     fn a_hem_turns_the_edge_in() {

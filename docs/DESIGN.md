@@ -3616,15 +3616,16 @@ trait MindProvider {
 - Vehicles (`nd_procgen::vehicles`): one parametric generator draws every road vehicle from a
   `nd_sim::VehicleModel` (body, class, wear, tuned, livery, paint): hatchback, sedan, coupe, SUV,
   pickup, faceted cyber-truck, box van, delivery van, panel truck, semi with a container, garbage
-  truck, a rounded driverless bubble bus (glass band all round, lidar puck, no cab) and an
-  articulated one, motorcycle, scooter, a long low red Akira bike, and the six-wheeled pavement
-  delivery robot. Bodies are side silhouettes extruded across with a narrower glass greenhouse;
-  class bends them (cheap: taller, boxy, black bumpers, rust, a primer door, a dead headlamp;
+  truck, a low-floor city bus and an articulated one, motorcycle, scooter, a long low red
+  Akira bike, and the six-wheeled sidewalk delivery robot. Each is drawn as one of three models by
+  distance: a silhouette from afar, and near the eye a real body with panel gaps, doors, lamps and
+  wheels, right beside it with clear glass, a cabin and the people the sim has aboard
+  (`rendering_detail.md`, "Vehicles"). Class bends them (cheap: taller, boxy, black bumpers, rust, a primer door, a dead headlamp;
   expensive: lower, raked, chrome, full-width light bars), tuning adds a spoiler, wide wheels, neon
   side strips and underglow, and a fleet livery (pizza, parcels, grocery, construction, utility,
-  transit) repaints it with a stripe, a lit sign panel and a beacon. Each variant is under 600
-  triangles and built once into three meshes (lit body, glow lamps, additive night fx) that the
-  renderer caches per variant; underglow and the Akira bikes' ribbon light trails only show after
+  transit) repaints it with a stripe, a lit sign panel and a beacon. The far model of a variant is
+  under 600 triangles; every model is built once into a few meshes (lit body, glow lamps, clear
+  panes, additive night fx) that the renderer caches per variant; underglow and the Akira bikes' ribbon light trails only show after
   dark. Parked vehicles in building dressing use the same generator at low detail.
 - Mobility: one sim minute shows `traffic_seconds_per_tick` (1.5 s) of motion for everyone, so
   walking is 1.4 m/s, cycling 4.5 m/s and driving the lane speed limit on the same clock. Citizens
@@ -3639,7 +3640,7 @@ trait MindProvider {
   driven in the car lanes like cars. Lorries follow their cargo (groceries and goods in delivery
   vans, chilled food and electronics in box vans, farm goods in panel trucks, imports and parts on
   semis, building materials in construction-liveried trucks) and wear the seller's livery; buses
-  are bubble pods, a quarter articulated; through traffic mixes cars, semis, parcel vans and
+  are low-floor ones, a quarter articulated; through traffic mixes cars, semis, parcel vans and
   garbage trucks.
 - Home deliveries (`nd_sim::bots`): every quarter hour from 08:00 to 22:00 a few grocers,
   bakeries and gadget shops sell an order to a household within 450 m that can pay (groceries

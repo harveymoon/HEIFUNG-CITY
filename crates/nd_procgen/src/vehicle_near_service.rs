@@ -428,7 +428,7 @@ pub(super) fn police_far(b: &mut B) {
 }
 
 /// Its marks near: the word along the doors, a star on the fender, the bar
-/// on the roof, a push bar, the lamp by the driver's mirror, aerials.
+/// on the roof, a push bar, the lamp by the driver's mirror, antennas.
 pub(super) fn police_marks(b: &mut B, k: &mut super::coach::Kit, doors: super::coach::Doors) {
     let f = k.f;
     let CarDims { fx, rx, belt, sill, .. } = f.d;
@@ -468,7 +468,7 @@ pub(super) fn police_marks(b: &mut B, k: &mut super::coach::Kit, doors: super::c
     for (y, off) in [(0.44, 0.012), (0.62, 0.0)] {
         hose(&mut k.whole, &[(Vec3::new(x - 0.05, y, -0.47), 0.018), (Vec3::new(x + off, y, -0.38), 0.018), (Vec3::new(x + off, y, 0.38), 0.018), (Vec3::new(x - 0.05, y, 0.47), 0.018)], round, true, steel);
     }
-    // ── two aerials on the trunk lid ──
+    // ── two antennas on the trunk lid ──
     if k.close {
         for z in [-0.42f32, 0.36] {
             let at = k.top.at(Vec2::new(rx + 0.36, z.abs())).0;

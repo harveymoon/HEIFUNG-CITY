@@ -346,7 +346,7 @@ pub(super) fn load(b: &mut B, l: Load, d0: f32, d1: f32, deck: f32, hw: f32) {
                 let zc = (k as f32 - 1.0) * hw * 0.60;
                 let bars = if close { 26 } else { 9 };
                 for i in 0..bars {
-                    // Packed round a middle.
+                    // Packed around a middle.
                     let (r, t) = (0.030 + 0.165 * ((i as f32 + 0.5) / bars as f32).sqrt(), i as f32 * 2.4);
                     let (y, z) = (deck + 0.095 + 0.20 + r * t.sin() * 0.9, zc + r * t.cos());
                     let out = 0.12 * (dice(k as u64, i as u64) - 0.5);
@@ -475,7 +475,7 @@ pub(super) fn load(b: &mut B, l: Load, d0: f32, d1: f32, deck: f32, hw: f32) {
                     let bh = h / boards as f32;
                     m.boxed(v(c.x, deck + 0.10 + (k as f32 + 0.5) * bh, 0.0), v(half.x * 2.0, bh - 0.008, half.z * 2.0), 0.0, wood(0.95 + 0.25 * dice(i as u64, k as u64)));
                 }
-                // Battens round it.
+                // Battens around it.
                 for sx in [-1.0f32, 0.0, 1.0] {
                     for s in [-1.0f32, 1.0] {
                         puff(m, c + v(sx * (half.x - 0.05), 0.0, s * (half.z + 0.010)), ID, v(0.045, half.y, 0.012), 0.005, 1, wood(0.8));
@@ -567,7 +567,7 @@ pub(super) fn cask(b: &mut B, c0: f32, c1: f32, deck: f32, r: f32, hw: f32) {
         let s = if (x - mid).abs() < 0.1 { r - 0.150 } else { r + 0.004 };
         turned(m, at, Vec3::X, &[(x - 0.10, s, true), (x + 0.10, s, true)], n, yellow);
     }
-    // Bolts round the caps.
+    // Bolts around the caps.
     if close {
         for (x, s) in [(0.0f32, -1.0f32), (long, 1.0)] {
             for i in 0..16 {
@@ -583,7 +583,7 @@ pub(super) fn cask(b: &mut B, c0: f32, c1: f32, deck: f32, r: f32, hw: f32) {
             beam(m, v(x - 0.42, deck + 0.12, s * (hw - 0.10)), v(x, y - 0.04, s * (r + 0.02)), 0.035, 0.09, yellow);
             beam(m, v(x + 0.42, deck + 0.12, s * (hw - 0.10)), v(x, y - 0.04, s * (r + 0.02)), 0.035, 0.09, yellow);
         }
-        // A saddle cut to the cask's round.
+        // A saddle cut to the cask's curve.
         let k = 9;
         for w in (0..=k).map(|i| lerp(-1.0, 1.0, i as f32 / k as f32)).collect::<Vec<_>>().windows(2) {
             let top = |t: f32| y - (r - 0.16) * (1.0 - (t * 0.80).powi(2)).sqrt() - 0.01;

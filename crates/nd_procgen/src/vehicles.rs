@@ -93,6 +93,10 @@ pub struct VehicleMesh {
     /// two are the left and the right half of warning lamps that flash by
     /// turns (the emergency services', a tow truck's).
     pub switched: Vec<MeshData>,
+    /// [r45-cars] The near model's turn signals, shining: the renderer
+    /// blinks all of them on a vehicle that has crashed. Empty on the other
+    /// models.
+    pub hazards: MeshData,
     /// [r18-detail] A near model's road wheels, left out of `body` so the
     /// renderer can turn them (spin with the speed, the front ones steer):
     /// where each sits and which of `wheel_meshes` it wears. Empty on far
@@ -293,7 +297,6 @@ const PRIMER: [f32; 3] = [0.36, 0.34, 0.31];
 const HEAD: [f32; 3] = [2.8, 2.8, 2.5];
 const TAIL: [f32; 3] = [2.4, 0.12, 0.12];
 const AMBER: [f32; 3] = [2.4, 1.1, 0.1];
-const RIDER: [f32; 3] = [0.10, 0.10, 0.12];
 /// [taxis] Cab yellow: saturated enough to read as a cab from the top-down camera.
 const TAXI_YELLOW: [f32; 3] = [1.0, 0.55, 0.0];
 
@@ -659,12 +662,34 @@ impl B<'_> {
         }
     }
 
-    /// Underglow pad (fx): a bright core and a dim spill.
+    /// Underglow (fx): light on the road under a body `len` long and `hw`
+    /// half as wide, brightest along its edge, gone an arm's length out.
     fn underglow(&mut self, len: f32, hw: f32, col: [f32; 3]) {
-        let y = 0.07;
-        for (k, s) in [(1.0f32, 1.0f32), (0.35, 1.5)] {
-            let (l, w) = (len * 0.5 * s.min(1.2), hw * s);
-            self.fx.quad_facing([Vec3::new(-l, y, -w), Vec3::new(l, y, -w), Vec3::new(l, y, w), Vec3::new(-l, y, w)], Vec3::Y, c4(mul(col, k)));
+        use std::f32::consts::FRAC_PI_2;
+        let (round, k) = ((hw * 0.5).min(0.45), (hw / 0.9).clamp(0.35, 1.0));
+        // A rounded rectangle `out` around that edge, two or three points to
+        // a corner (a bike's is small).
+        let (m, steps): (usize, &[(f32, f32)]) = if hw < 0.5 { (2, &[(-0.40, 0.35), (0.0, 1.0), (0.65, 0.0)]) } else { (3, &[(-0.40, 0.35), (0.0, 1.0), (0.22, 0.30), (0.65, 0.0)]) };
+        let ring = |out: f32| -> Vec<Vec3> {
+            (0..4 * m)
+                .map(|i| {
+                    let t = ((i / m) as f32 + (i % m) as f32 / (m - 1) as f32) * FRAC_PI_2;
+                    let (x, z) = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)][i / m];
+                    let r = (round + out * k).max(0.02);
+                    Vec3::new(x * (len * 0.5 - round) + r * t.cos(), 0.07, z * (hw - round) + r * t.sin())
+                })
+                .collect()
+        };
+        let rings: Vec<(Vec<Vec3>, [f32; 4])> = steps.iter().map(|&(out, k)| (ring(out), c4(mul(col, k)))).collect();
+        self.fx.cap(&rings[0].0, Vec3::Y, rings[0].1);
+        for w in rings.windows(2) {
+            let ((a, ca), (b, cb)) = ((&w[0].0, w[0].1), (&w[1].0, w[1].1));
+            for i in 0..a.len() {
+                let j = (i + 1) % a.len();
+                self.fx.quad([a[i], a[j], b[j], b[i]], ca);
+                let n = self.fx.colors.len();
+                self.fx.colors[n - 4..].copy_from_slice(&[ca, ca, cb, cb]);
+            }
         }
     }
 
@@ -754,8 +779,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
             bus::section(&mut b, &bus::Section { x0: -h, x1: h, front: true, back: true, axles: &[h - 2.8, -h + 3.4], doors: &[h - 1.35, -0.6] }, col)
         }
         BodyType::ArticulatedBus => articulated_bus(&mut b, col),
-        BodyType::Motorcycle | BodyType::Scooter => bikes::bike(&mut b, col),
-        BodyType::AkiraBike => akira(&mut b),
+        BodyType::Motorcycle | BodyType::Scooter | BodyType::AkiraBike => bikes::bike(&mut b, col),
         BodyType::DeliveryBot => bot(&mut b, col),
         BodyType::AirTaxi => air_taxi(&mut b, col),
         BodyType::Helicopter => helicopter(&mut b, col),
@@ -797,7 +821,26 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
     if let (Some(pivot), false) = (b.pivot, b.trailer_axles.is_empty()) {
         gear.joint = Some(Joint { pivot, axle: b.trailer_axles.iter().sum::<f32>() / b.trailer_axles.len() as f32 });
     }
-    VehicleMesh { body, lights: b.lights, fx: b.fx, glass, seats: b.seats, switched: b.switched, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights, trailer_glass: b.trailer_glass }
+    let hazards = if near == Some(NearDetail::Near) { hazards(&b.lights, &b.trailer_lights, m.body.two_wheeler()) } else { MeshData::default() };
+    VehicleMesh { body, lights: b.lights, fx: b.fx, glass, seats: b.seats, switched: b.switched, hazards, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights, trailer_glass: b.trailer_glass }
+}
+
+/// [r45-cars] The turn signals, shining: one at the outer corner of each
+/// head and tail lamp among `lights` (`trailer`: which of them turn with a
+/// trailer), on a bike its own amber lamps.
+fn hazards(lights: &MeshData, trailer: &[std::ops::Range<u32>], bike: bool) -> MeshData {
+    let mut m = MeshData::default();
+    let amber = |c: &[f32; 4]| c[2] < c[1] * 0.3 && c[1] > c[0] * 0.3;
+    for (end, side) in [(1.0f32, 1.0f32), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+        let lamp = |c: &[f32; 4]| c[0] > 1.0 && if bike { amber(c) } else { amber(c) || if end > 0.0 { c[2] > c[0] * 0.5 } else { c[1].max(c[2]) < c[0] * 0.2 } };
+        let out = |p: &Vec3| p.x * end + p.z * side;
+        let lit = lights.positions.iter().zip(&lights.colors).enumerate().filter(|(i, (_, c))| lamp(c) && !trailer.iter().any(|r| r.contains(&(*i as u32)))).map(|(_, (p, _))| Vec3::from(*p));
+        let corner = lit.filter(|p| (0.35..1.45).contains(&p.y) && p.x * end > 0.0 && p.z * side >= 0.0).max_by(|a, b| out(a).total_cmp(&out(b)));
+        if let Some(p) = corner {
+            skin::puff(&mut m, p + Vec3::new(end * 0.012, 0.0, side * 0.004), glam::Quat::IDENTITY, Vec3::new(0.018, 0.022, 0.032), 0.014, 1, c4(mul(AMBER, 2.2)));
+        }
+    }
+    m
 }
 
 // ── cars ────────────────────────────────────────────────────────────────────
@@ -1451,7 +1494,7 @@ fn mixer(b: &mut B, col: [f32; 3]) {
         ra + (rb - ra) * ((t - ta) / (tb - ta)).clamp(0.0, 1.0)
     };
     if b.detail {
-        // Spiral fins round it, two starts of a turn and a half: painted
+        // Spiral fins around it, two starts of a turn and a half: painted
         // ribbons a hand wide standing proud of the skin, what says it turns.
         let segs = 9;
         for start in 0..2 {
@@ -1968,52 +2011,6 @@ fn articulated_bus(b: &mut B, col: [f32; 3]) {
 
 // ── two wheels and robots ───────────────────────────────────────────────────
 
-/// A rider sitting at `x`, leaning `lean` (0 upright, 1 flat on the tank).
-fn rider(b: &mut B, x: f32, seat: f32, lean: f32, helmet: [f32; 3]) {
-    let jacket = RIDER;
-    // Legs (thigh forward to the pegs), torso, arms, helmet.
-    b.bx((x + 0.18, seat + 0.02, 0.0), (0.5, 0.16, 0.34), mul(jacket, 0.8));
-    // [sc-people] Seat to helmet top 0.95 m upright (was 1.02): sitting
-    // height (seat to crown) 0.91 m men / 0.85 women (Bodyspace, British
-    // adults) and a helmet's 4-5 cm over the crown.
-    let th = 0.55 - 0.22 * lean;
-    let tx = x - 0.05 + 0.25 * lean;
-    b.bx((tx, seat + 0.1 + th * 0.5, 0.0), (0.3 + 0.2 * lean, th, 0.38), jacket);
-    b.bx((tx + 0.3 + 0.1 * lean, seat + th * 0.85, 0.0), (0.5, 0.09, 0.48), jacket);
-    let hy = seat + 0.15 + th + 0.12;
-    b.bx((tx + 0.12 + 0.25 * lean, hy, 0.0), (0.28, 0.26, 0.25), helmet);
-    if b.detail {
-        b.body.decal(Vec3::new(tx + 0.27 + 0.25 * lean, hy + 0.02, 0.0), Vec3::Z, Vec3::Y, 0.2, 0.08, Vec3::X, c4(GLASS));
-    }
-}
-
-/// Kaneda's bike, more or less: long, low, red, a rider lying flat.
-fn akira(b: &mut B) {
-    let red = [0.62, 0.02, 0.02];
-    let len = body_length(BodyType::AkiraBike);
-    let (fx, rx) = (len * 0.5, -len * 0.5);
-    let r = 0.36;
-    for x in [fx - 0.45, rx + 0.42] {
-        b.note_axle(x);
-        b.body.pipe(Vec2::new(x, 0.0), Vec2::Y, 0.22, r, r, if b.near.is_some() { 22 } else { 10 }, c4(TYRE));
-        for s in [-1.0f32, 1.0] {
-            b.body.decal(Vec3::new(x, r, s * 0.115), Vec3::X, Vec3::Y, 0.5, 0.5, Vec3::Z * s, c4(red));
-        }
-    }
-    // Faired body: nose cone to a high tail.
-    b.ext(&[(rx + 0.05, 0.3), (fx - 0.1, 0.32), (fx + 0.02, 0.55), (fx - 0.35, 0.92), (0.15, 0.82), (-0.6, 0.72), (rx + 0.25, 0.95), (rx - 0.02, 0.6)], 0.27, red);
-    // Windscreen bubble and white trim.
-    slope_quad(&mut b.body, (fx - 0.33, 0.92), (fx - 0.75, 1.08), 0.16, GLASS);
-    b.sides(0.2, 0.5, 0.27, 1.6, 0.06, [0.85, 0.85, 0.82]);
-    b.sides(-0.3, 0.62, 0.27, 0.5, 0.14, [0.85, 0.85, 0.82]);
-    rider(b, -0.55, 0.72, 0.85, [0.75, 0.75, 0.72]);
-    // Twin headlamps, a long tail lamp, glowing rim strips.
-    b.lamps(fx + 0.02, 0.58, 0.1, 0.1, 0.08, 1.0, HEAD);
-    b.lamp(rx - 0.02, 0.72, 0.0, 0.4, 0.06, -1.0, TAIL);
-    b.lit_sides(0.0, 0.34, 0.27, len * 0.75, 0.04, [2.6, 0.15, 0.1]);
-    b.underglow(len * 0.8, 0.35, [2.0, 0.08, 0.06]);
-}
-
 /// Pavement delivery robot: a rounded white box on six little wheels, a
 /// lid stripe, LED eyes and a tall flag.
 fn bot(b: &mut B, col: [f32; 3]) {
@@ -2037,7 +2034,7 @@ fn bot(b: &mut B, col: [f32; 3]) {
     b.lamps(0.425, 0.38, 0.1, 0.1, 0.05, 1.0, [0.6, 2.2, 2.6]);
     b.lamp(-0.425, 0.32, 0.0, 0.3, 0.04, -1.0, TAIL);
     b.lit_sides(0.0, 0.47, hw, 0.6, 0.03, accent);
-    b.fx.quad_facing([Vec3::new(-0.5, 0.05, -0.38), Vec3::new(0.5, 0.05, -0.38), Vec3::new(0.5, 0.05, 0.38), Vec3::new(-0.5, 0.05, 0.38)], Vec3::Y, c4(mul(accent, 0.5)));
+    b.underglow(0.9, 0.32, mul(accent, 0.5));
 }
 
 // ── aircraft ────────────────────────────────────────────────────────────────
@@ -2640,7 +2637,7 @@ mod tests {
                 assert!((1.4..1.9).contains(&top), "{kind:?}: top at {top}");
             }
             let wb = far.gear.wheelbase();
-            assert!((1.25..1.7).contains(&wb), "{kind:?}: wheelbase {wb}");
+            assert!((1.25..if kind == BikeKind::LowRider { 2.0 } else { 1.7 }).contains(&wb), "{kind:?}: wheelbase {wb}");
             shapes.push((kind, (far.body.positions.len(), (wb * 100.0) as i32)));
         }
         for i in 0..shapes.len() {
@@ -2649,8 +2646,78 @@ mod tests {
             }
         }
         // Every kind turns up among the models the city draws.
-        let seen: std::collections::HashSet<BikeKind> = (0..PAINTS).flat_map(|paint| [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive].into_iter().flat_map(move |class| [BodyType::Motorcycle, BodyType::Scooter].into_iter().map(move |body| VehicleModel { body, class, paint, ..Default::default() }))).chain([VehicleModel { body: BodyType::Scooter, livery: Livery::Pizza, ..Default::default() }]).filter_map(|m| bike_kind(&m)).collect();
+        let seen: std::collections::HashSet<BikeKind> = (0..PAINTS).flat_map(|paint| [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive].into_iter().flat_map(move |class| [BodyType::Motorcycle, BodyType::Scooter, BodyType::AkiraBike].into_iter().map(move |body| VehicleModel { body, class, paint, ..Default::default() }))).chain([VehicleModel { body: BodyType::Scooter, livery: Livery::Pizza, ..Default::default() }]).filter_map(|m| bike_kind(&m)).collect();
         assert_eq!(seen.len(), BikeKind::ALL.len());
+    }
+
+    /// [r45-cars] A crashed vehicle blinks from its own four corners: every
+    /// kind that drives has a turn signal at each, on the body, both sides
+    /// alike (a tractor's trailer keeps its own dark).
+    #[test]
+    fn a_crashed_vehicle_blinks_from_its_corners() {
+        let pal = Palette::default();
+        for body in BodyType::ALL {
+            for paint in 0..4u8 {
+                let m = VehicleModel { body, paint, class: [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive][paint as usize % 3], tuned: paint == 3, ..VehicleModel::default() };
+                if body.flies() || body == BodyType::DeliveryBot {
+                    continue;
+                }
+                let v = vehicle_mesh_near(&m, &pal, NearDetail::Near).unwrap();
+                let lamps: Vec<Vec3> = v.hazards.positions.chunks(24).map(|c| c.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / c.len() as f32).collect();
+                assert!(lamps.len() == 4 || lamps.len() == 2 && !v.trailer_lights.is_empty(), "{m:?}: {lamps:?}");
+                let half = drawn_length(&m) * 0.5;
+                for (i, p) in lamps.iter().enumerate() {
+                    let end = if i < 2 { 1.0 } else { -1.0 };
+                    let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+                    assert!(p.z * side > 0.0 && (0.3..1.5).contains(&p.y), "{m:?}: {lamps:?}");
+                    if v.trailer_lights.is_empty() {
+                        assert!(p.x * end > half * if body.two_wheeler() { 0.4 } else { 0.55 }, "{m:?}: {p:?}, {half} m to the end");
+                    }
+                    let near = v.body.positions.iter().map(|q| Vec3::from(*q).distance(*p)).fold(f32::MAX, f32::min);
+                    assert!(near < 0.30, "{m:?}: a lamp in the air at {p:?}, {near} m off");
+                }
+                for q in lamps.chunks(2) {
+                    assert!((q[0].x - q[1].x).abs() < 0.12 && (q[0].y - q[1].y).abs() < 0.12, "{m:?}: {lamps:?}");
+                }
+            }
+        }
+    }
+
+    /// [r45-cars] No rider's helmet floats over the collar, and a bike's
+    /// wheel is open between its spokes (its rim used to be a drum with a
+    /// lid on either side).
+    #[test]
+    fn a_biker_has_a_neck_and_the_wheels_have_spokes() {
+        let pal = Palette::default();
+        for kind in BikeKind::ALL {
+            let m = bike_model(kind);
+            for step in [NearDetail::Near, NearDetail::Close] {
+                let v = vehicle_mesh_near(&m, &pal, step).unwrap();
+                let top = v.body.positions.iter().map(|p| Vec3::from(*p)).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+                // What there is of the body around a line down from the crown.
+                let mut spans: Vec<(f32, f32)> = v.body.indices.chunks(3).map(|t| [0, 1, 2].map(|k| Vec3::from(v.body.positions[t[k] as usize]))).filter(|t| t.iter().all(|p| Vec2::new(p.x - top.x, p.z).length() < 0.24)).map(|t| t.iter().fold((f32::MAX, f32::MIN), |r, p| (r.0.min(p.y), r.1.max(p.y)))).collect();
+                spans.sort_by(|a, b| b.1.total_cmp(&a.1));
+                let mut low = top.y;
+                for (lo, hi) in spans {
+                    assert!(hi > low - 1e-3 || low < top.y - 0.42, "{kind:?} {step:?}: nothing between {low} and {hi} m, crown at {}", top.y);
+                    low = low.min(lo);
+                }
+                for w in &v.wheels {
+                    let mesh = &v.wheel_meshes[w.mesh];
+                    let rim = w.radius - mesh.positions.iter().map(|p| p[2]).fold(0.0f32, f32::max) - 0.025;
+                    let open = (0..72).filter(|i| {
+                        let a = (*i as f32 + 0.5) / 72.0 * std::f32::consts::TAU;
+                        let q = Vec2::new(a.cos(), a.sin()) * rim * 0.86;
+                        !mesh.indices.chunks(3).any(|t| {
+                            let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(mesh.positions[t[k] as usize]).truncate() - q);
+                            let s = [a.perp_dot(b), b.perp_dot(c), c.perp_dot(a)];
+                            s.iter().all(|x| *x > 0.0) || s.iter().all(|x| *x < 0.0)
+                        })
+                    }).count();
+                    assert!(open > 28, "{kind:?} {step:?}: {open} of 72 looks through the wheel beside its disc are free");
+                }
+            }
+        }
     }
 
     fn bus_len() -> f32 {
@@ -2744,7 +2811,7 @@ mod tests {
                 if !(-0.01..0.2).contains(&lo) {
                     say(format!("floats or sinks: lowest point {lo}"));
                 }
-                // How tall: what more than a whip aerial reaches, signs too.
+                // How tall: what more than a whip antenna reaches, signs too.
                 let tall = |parts: [&MeshData; 2]| {
                     let mut y: Vec<f32> = parts.iter().flat_map(|m| m.positions.iter().map(|p| p[1])).collect();
                     y.sort_by(f32::total_cmp);
@@ -3137,7 +3204,7 @@ mod tests {
         assert!(paint(&|c| c[0] > 0.6 && c[1] > 0.6) > 500 && paint(&|c| c[0] < 0.06 && c[1] < 0.06) > 500);
     }
 
-    /// [r45-cars] Every number plate can be read: nothing of the vehicle (a
+    /// [r45-cars] Every license plate can be read: nothing of the vehicle (a
     /// lip, a bumper, a hitch) stands before any part of it up to a hand's
     /// width off.
     #[test]

@@ -515,7 +515,7 @@ mod tests {
                 w.entity_mut(body).insert((focus::UnitTag, focus::PoliceTag));
             }
             let near = w.spawn((MeshMaterial3d(paint.clone()), CarDetail(0), ChildOf(body))).id();
-            let light = w.spawn((MeshMaterial3d(lamp.clone()), switch_lamps::SwitchLamp { of: switch_lamps::LampOf::Shown, half: None }, ChildOf(near))).id();
+            let light = w.spawn((MeshMaterial3d(lamp.clone()), switch_lamps::SwitchLamp { of: switch_lamps::LampOf::Shown, kind: switch_lamps::LampKind::Sign }, ChildOf(near))).id();
             (body, near, light)
         };
         let (police, other) = (vehicle(true), vehicle(false));

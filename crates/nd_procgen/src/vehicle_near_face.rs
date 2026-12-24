@@ -55,7 +55,7 @@ impl Lamp {
     }
 }
 
-/// A closed outline drawn in by `d` all the way round.
+/// A closed outline drawn in by `d` all the way around.
 pub(super) fn inset(q: &[Vec2], d: f32) -> Vec<Vec2> {
     let mut q = q.to_vec();
     if area(&q) < 0.0 {
@@ -106,7 +106,7 @@ pub(super) struct Opening {
     pub depth: f32,
     pub fill: Fill,
     pub bars: [f32; 4],
-    /// A frame round it.
+    /// A frame around it.
     pub frame: Option<[f32; 4]>,
 }
 
@@ -182,7 +182,7 @@ impl Opening {
             Fill::Dark => {}
         }
         if let Some(c) = self.frame {
-            // Round it, but not along the middle line.
+            // Around it, but not along the middle line.
             let n = ring.len();
             let start = (0..n).find(|&i| !ring[(i + n - 1) % n].hem && ring[i].hem).unwrap_or(0);
             let closed = ring.iter().all(|p| p.hem);
@@ -250,7 +250,7 @@ pub(super) fn rail(s: &Sheet, m: &mut MeshData, path: &[Vec2], w: f32, lo: f32, 
 }
 
 /// A flat round light facing `out`.
-fn dot(m: &mut MeshData, at: Vec3, out: Vec3, r: f32, sides: usize, c: [f32; 3]) {
+pub(super) fn dot(m: &mut MeshData, at: Vec3, out: Vec3, r: f32, sides: usize, c: [f32; 3]) {
     let u = if out.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
     let u = (u - out * u.dot(out)).normalize();
     let v = out.cross(u);
@@ -384,7 +384,7 @@ impl Front {
         let w = hw / 0.89;
         let (cheap, dear) = (m.class == VehicleClass::Cheap, m.class == VehicleClass::Expensive);
         let big = if tall { 1.3 } else { 1.0 };
-        // ── the lamp: under the brow from `ai` round the corner, its lower
+        // ── the lamp: under the brow from `ai` around the corner, its lower
         // edge by height under the brow ──
         let (ai, reach, slant, low): (f32, f32, f32, &[(f32, f32)]) = match f.face {
             0 => (0.46, 0.56, 0.05, &[(0.0, 0.055), (0.22, 0.088), (0.62, 0.118), (0.86, 0.112), (1.0, 0.060)]),
@@ -446,7 +446,7 @@ impl Front {
     }
 
     /// The bumper with its openings, from the wheel arch's front foot
-    /// (`arch` runs up from it to the cut) round to the middle.
+    /// (`arch` runs up from it to the cut) around to the middle.
     pub fn draw(&self, k: &mut Kit, paint: [f32; 4], foot: f32, arch: &[Vec2]) {
         let g = k.g;
         let CarDims { ax_f, fx, .. } = k.f.d;
@@ -603,7 +603,7 @@ impl Front {
         hose(&mut k.lights, &pts, 5, false, c4(lit));
     }
 
-    /// The indicator in the outer end.
+    /// The turn signal in the outer end.
     fn amber(&self, k: &mut Kit, s: f32) {
         let l = &self.lamp;
         // Narrow ribs of amber plastic, stepped back one behind the other.
@@ -651,12 +651,12 @@ impl Tail {
         let f = k.f;
         let g = k.g;
         let CarDims { rx, hw, rear_top, r, .. } = f.d;
-        let boot = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
+        let trunk = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
         let w = hw / 0.89;
         let y0 = f.sill.at(rx);
         let y1 = rear_top + 0.03;
         let y = |t: f32| lerp(y0, y1, t);
-        // The lamp by design: its inner end from the middle, how far round
+        // The lamp by design: its inner end from the middle, how far around
         // the corner it reaches, its lower and upper edge (inner, corner,
         // outer).
         let (inner, reach, low, high): (f32, f32, [f32; 3], [f32; 3]) = match f.tail_no {
@@ -669,7 +669,7 @@ impl Tail {
             // Upright at the corner.
             _ => (0.60, 0.17, [0.48, 0.47, 0.50], [0.88, 0.90, 0.91]),
         };
-        let lid = y(if boot { 0.52 } else { 0.42 });
+        let lid = y(if trunk { 0.52 } else { 0.42 });
         let (ai, ao) = (g.rear(inner * w), g.along(rx + reach));
         let ac = g.along(rx + 0.42) + 0.33;
         let n = if k.close { 8 } else { 4 };
@@ -683,7 +683,7 @@ impl Tail {
         bottom.reverse();
         let lamp = Lamp { top, outer: vec![], low: bottom, inner: vec![] };
         let cut = (r + f.arch * 0.55).min(lamp.low[0].y - 0.03);
-        Tail { no: f.tail_no, y0, cut, lid: lid.min(lamp.low[n].y - 0.02), al: ai, lamp, plate: if boot && f.tail_no != 1 { y(0.62) } else { y(0.36) }, cheap: m.class == VehicleClass::Cheap, dear: m.class == VehicleClass::Expensive }
+        Tail { no: f.tail_no, y0, cut, lid: lid.min(lamp.low[n].y - 0.02), al: ai, lamp, plate: if trunk && f.tail_no != 1 { y(0.62) } else { y(0.36) }, cheap: m.class == VehicleClass::Cheap, dear: m.class == VehicleClass::Expensive }
     }
 
     /// Bumper, lid and what stands over the lamps. `arch` runs from the
@@ -777,7 +777,7 @@ impl Tail {
         }
         match self.no {
             0 => {
-                // A line round the outline, open at the inner end.
+                // A line around the outline, open at the inner end.
                 let inn = l.drawn_in(0.016);
                 let n = inn.len();
                 let from = (0..n).min_by(|&i, &j| inn[i].distance(l.at(0.0, 1.0)).total_cmp(&inn[j].distance(l.at(0.0, 1.0)))).unwrap_or(0);
@@ -808,7 +808,7 @@ impl Tail {
                 }
             }
         }
-        // The white reversing lamp and the indicator at the inner end.
+        // The white reversing lamp and the turn signal at the inner end.
         for (s0, s1, c) in [(0.05, 0.20, [0.55, 0.55, 0.56]), (0.21, 0.33, [0.55, 0.20, 0.02])] {
             if self.no != 3 {
                 let q: Vec<Pt> = [(s0, 0.06), (s1, 0.06), (s1, 0.22), (s0, 0.22)].iter().map(|&(s, t)| l.at(s, t)).map(|q| open(q.x, q.y)).collect();

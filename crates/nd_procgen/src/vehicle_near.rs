@@ -106,7 +106,7 @@ pub mod kind {
     pub const FABRIC: u8 = 8;
     pub const LEATHER: u8 = 9;
     pub const LENS: u8 = 10;
-    /// A number plate: its color is the place on it (0 to 1 each way) and
+    /// A license plate: its color is the place on it (0 to 1 each way) and
     /// its style; the shader writes the car's number.
     pub const PLATE: u8 = 11;
     /// A patch of rust on paint: its color is the paint's, its light how

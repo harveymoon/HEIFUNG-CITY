@@ -54,7 +54,7 @@ pub(super) fn draw(b: &mut B, col: [f32; 3]) {
     }
 }
 
-/// A wheel opening: its outline from the back of the sill round to the
+/// A wheel opening: its outline from the back of the sill around to the
 /// front, `out` wider.
 fn arch(ax: f32, out: f32) -> Vec<Vec2> {
     let top = RADIUS * 2.0 + 0.10 + out;
@@ -139,7 +139,7 @@ fn near(b: &mut B, d: NearDetail, col: [f32; 3]) {
         let flap = rounded(&[pt(1.20, 1.00), pt(1.38, 1.00), pt(1.38, 1.10), pt(1.20, 1.10)], &[0.012]);
         let edge: Vec<Vec2> = flap.iter().chain(flap.first()).map(|p| p.q).collect();
         rail(&bx.side, &mut o.body, &edge, 0.005, -0.002, 0.0012, GAP);
-        // The indicator ahead of the front wheel.
+        // The turn signal ahead of the front wheel.
         rail(&bx.side, &mut o.body, &[Vec2::new(2.52, 0.88), Vec2::new(2.68, 0.88)], 0.022, -0.002, 0.004, part([0.62, 0.20, 0.015], kind::GLOSS_BLACK, 1.0));
     }
     // ── the top ──

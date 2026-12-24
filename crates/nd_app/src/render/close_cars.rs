@@ -10,7 +10,7 @@
 //! They are taken back when the vehicle is out of reach again.
 //!
 //! The closest models are heavy (some 45,000 triangles a car), so they are
-//! built on the async pool as cars come near, kept for a while, and never
+//! built beside the frame as cars come near, kept for a while, and never
 //! more than [`MOST`] are out at once: in a jam the reach shrinks smoothly
 //! to that many. Until one is built the near model stands in.
 //!
@@ -51,6 +51,8 @@ const KEPT: usize = 72;
 /// Sitters' meshes built a frame, and kept.
 const SITTERS_A_FRAME: usize = 3;
 const SITTERS_KEPT: usize = 256;
+/// People whose looks are remembered while they ride past.
+const LOOKS_KEPT: usize = 1024;
 
 /// What an entity of a vehicle is drawn as up close.
 #[derive(Component, Clone, Copy, Debug)]
@@ -500,6 +502,10 @@ pub(super) fn sync_close_cars(
     if cc.sitters.len() > SITTERS_KEPT {
         let out: HashSet<SitterKey> = cc.lent.values().flat_map(|l| l.sitters.iter().map(|s| s.0)).collect();
         cc.sitters.retain(|k, m| out.contains(k) || m.1 + 600 > frame);
+    }
+    if cc.looks.len() > LOOKS_KEPT {
+        let aboard: HashSet<CitizenId> = cc.lent.keys().filter_map(|e| cars.get(*e).ok()?.6).flat_map(|a| a.people(w)).flatten().collect();
+        cc.looks.retain(|c, _| aboard.contains(c));
     }
     cc.out = cc.lent.values().filter(|l| !matches!(l.part, Part::Lights | Part::Half(2 | 3))).count();
     cc.triangles = cc.lent.values().filter_map(|l| cc.sets.get(&l.key)).flatten().map(|s| s.body.1 as usize).sum();

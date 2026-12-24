@@ -342,7 +342,7 @@ fn inside(b: &mut B, f: &Form, t: &Trim, doors: super::coach::Doors, back: f32, 
     let (lower, upper) = (Skin { d: &low }, Skin { d: &green });
     let mut half = MeshData::default();
     let pickup = b.m.body == BodyType::Pickup;
-    let boot = matches!(b.m.body, BodyType::Sedan | BodyType::Coupe);
+    let trunk = matches!(b.m.body, BodyType::Sedan | BodyType::Coupe);
     // Door panels.
     let (x0, x1) = (back - 0.02, d.cab_f + 0.06);
     let belt = |x: f32| f.belt.at(x) + 0.004;
@@ -382,13 +382,13 @@ fn inside(b: &mut B, f: &Form, t: &Trim, doors: super::coach::Doors, back: f32, 
     gtop.panel(&mut half, &roof, t.liner, -0.030, None, true);
     both(&mut b.body, &half);
     // Behind the seats: the parcel shelf, the load floor, or the cab's wall.
-    let y = f.belt.at(back) + if boot { -0.015 } else { -0.10 };
+    let y = f.belt.at(back) + if trunk { -0.015 } else { -0.10 };
     let z = f.half(back, y) - 0.10;
     if pickup {
         let wall = Vec3::X;
         strip4(&mut b.body, [(Vec3::new(back, fl, -z), wall), (Vec3::new(back, fl, z), wall), (Vec3::new(back, y, z), wall), (Vec3::new(back, y, -z), wall)], t.panel);
     } else {
-        let end = if boot { d.cab_r + 0.04 } else { d.rx + 0.22 };
+        let end = if trunk { d.cab_r + 0.04 } else { d.rx + 0.22 };
         let (a, c) = (back - 0.02 + 0.10, end);
         let zc = (f.half(end, y) - 0.12).max(0.3);
         strip4(&mut b.body, [(Vec3::new(a, y, -z), Vec3::Y), (Vec3::new(a, y, z), Vec3::Y), (Vec3::new(c, y, zc), Vec3::Y), (Vec3::new(c, y, -zc), Vec3::Y)], t.carpet);

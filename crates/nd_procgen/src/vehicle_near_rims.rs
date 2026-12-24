@@ -13,7 +13,7 @@ use super::skin::*;
 use super::*;
 use std::f32::consts::TAU;
 
-/// How far a tire's round goes under the road: its footprint is
+/// How far a tire's curve goes under the road: its footprint is
 /// `2 sqrt(2 r SINK)` long, 14 cm on a car.
 pub(super) const SINK: f32 = 0.007;
 
@@ -102,7 +102,7 @@ fn wheel(d: NearDetail, r: f32, w: f32, s: f32, m: &VehicleModel, truck: Option<
         for v in [[-0.80f32, -0.46], [-0.38, -0.05], [0.05, 0.38], [0.46, 0.80]] {
             turned(&mut o, Vec3::ZERO, out, &[(v[0] * h, r, false), (v[1] * h, r, false)], n, tire(0.9));
         }
-        // The shoulder, its edge, the bulging sidewall with a rib round it
+        // The shoulder, its edge, the bulging sidewall with a rib around it
         // and the one that keeps the rim off the curb.
         let at = |t: f32| rr + side * t;
         turned(&mut o, Vec3::ZERO, out, &[(h * 0.80, r, false), (h * 0.915, r - 0.006, false), (h * 0.985, r - 0.021, true), (h * 0.972, r - 0.025, true), (h + 0.003, at(0.64), false), (h + 0.004, at(0.50), false), (h + 0.002, at(0.31), true), (h + 0.006, at(0.285), false), (h + 0.006, at(0.235), false), (h * 0.985, at(0.20), true), (h * 0.93, at(0.05), false), (h * 0.90, rr, false)], n, tire(1.0));

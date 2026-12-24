@@ -76,7 +76,7 @@ impl Form {
         let h = look_hash(m);
         let (face, tail_no) = ((h % 4) as u8, (h / 4 % 4) as u8);
         let pickup = m.body == BodyType::Pickup;
-        let boot = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
+        let trunk = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
         let coupe = m.body == BodyType::Coupe;
         let cowl = belt + if tall { 0.03 } else { 0.045 };
         let f = face as f32;
@@ -90,7 +90,7 @@ impl Form {
         top.extend([0.0f32, 0.25, 0.48, 0.68, 0.85, 1.0].map(|u| (x0 + long * u, cowl - fall * (even * u + (1.0 - even) * u.powi(3)))));
         if pickup {
             top.extend([(cab_r + 0.2, belt + 0.02), (cab_r, belt + 0.14), (rx, belt + 0.15)]);
-        } else if boot {
+        } else if trunk {
             top.extend([(cab_r + 0.5, belt + 0.04), (cab_r, rt + 0.075), (lerp(cab_r, rx, 0.6), rt + 0.07), (rx + 0.06, rt + 0.055 + if tail_no == 0 { 0.02 } else { 0.0 }), (rx, rt + 0.05)]);
         } else {
             top.extend([(cab_r + 0.6, belt + 0.03), (rx, rt + 0.05)]);
@@ -121,7 +121,7 @@ impl Form {
         let [(y0, n0), (y1, n1)] = [nose[nose.len() - 2], nose[nose.len() - 1]];
         nose.push((y1 + 0.10, n1 + (n1 - n0) / (y1 - y0) * 0.10));
         let ty = |t: f32| lerp(sill + 0.04, rt + 0.05, t);
-        let tail = if boot {
+        let tail = if trunk {
             vec![(ty(0.0), 0.10), (ty(0.2), 0.02), (ty(0.42), 0.0), (ty(0.5), 0.012), (ty(0.62), 0.05), (ty(0.85), 0.055), (ty(1.0), 0.02)]
         } else if pickup {
             vec![(ty(0.0), 0.06), (ty(0.2), 0.0), (ty(0.38), 0.0), (ty(0.42), 0.03), (ty(1.0), 0.03)]
@@ -131,14 +131,14 @@ impl Form {
         let ledge = 0.055;
         let side_in = if pickup {
             vec![(cab_f, ledge), (cab_r, ledge)]
-        } else if boot {
+        } else if trunk {
             vec![(roof_r - 0.15, ledge), (cab_r + 0.35, ledge * 0.6), (cab_r + 0.05, 0.012), (cab_r - 0.2, 0.03)]
         } else {
             vec![(roof_r + 0.5, ledge), (roof_r + 0.15, 0.02), (cab_r, 0.015)]
         };
         let (sf, sr) = ((roof - 0.02 - cowl) / (cab_f - roof_f), if pickup { 7.0 } else { (roof - 0.03 - rt - 0.05) / (roof_r - cab_r).max(0.02) });
-        let lift = if boot { 0.012 } else { 0.008 };
-        let roof_c = vec![(roof_f + 0.25, roof - 0.06), (roof_f, roof - 0.012), (lerp(roof_f, roof_r, 0.35), roof + lift), (lerp(roof_f, roof_r, 0.75), roof - 0.004), (roof_r, roof - if boot { 0.05 } else { 0.035 }), (roof_r - 0.3, roof - 0.12)];
+        let lift = if trunk { 0.012 } else { 0.008 };
+        let roof_c = vec![(roof_f + 0.25, roof - 0.06), (roof_f, roof - 0.012), (lerp(roof_f, roof_r, 0.35), roof + lift), (lerp(roof_f, roof_r, 0.75), roof - 0.004), (roof_r, roof - if trunk { 0.05 } else { 0.035 }), (roof_r - 0.3, roof - 0.12)];
         Form {
             d,
             face,
@@ -153,10 +153,10 @@ impl Form {
             nose: Curve::flowing(&nose, 0.09),
             tail: Curve::flowing(&tail, 0.06),
             nose_bow: if tall { 0.16 } else { 0.24 + 0.03 * k },
-            tail_bow: if boot { 0.13 } else { 0.10 },
+            tail_bow: if trunk { 0.13 } else { 0.10 },
             edge: Curve::new(&[(fx, 0.05), (fx - 0.4, 0.075), (cab_f, 0.07), (cab_f - 0.4, 0.04), (cab_r.max(rx + 0.6), 0.05), (rx + 0.25, 0.045), (rx, 0.02)]),
             bulge: [0.012, 0.006, 0.018, 0.009][face as usize],
-            crown: Curve::flowing(&[(fx, 0.058), (cab_f - 0.10, 0.0), (cab_r + 0.45, 0.0), (rx, if boot { 0.045 } else { 0.0 })], 0.25),
+            crown: Curve::flowing(&[(fx, 0.058), (cab_f - 0.10, 0.0), (cab_r + 0.45, 0.0), (rx, if trunk { 0.045 } else { 0.0 })], 0.25),
             arch: r + if tall { 0.075 } else { 0.05 + 0.005 * k },
             flare: if m.tuned { 0.05 } else if coupe { 0.03 } else if tall { 0.022 } else { 0.014 + 0.006 * k },
             cowl,
@@ -164,7 +164,7 @@ impl Form {
             rake_f: sf.atan(),
             rake_r: sr.atan(),
             bow_f: 0.17,
-            bow_r: if boot { 0.10 } else { 0.07 },
+            bow_r: if trunk { 0.10 } else { 0.07 },
             lean: if tall { 0.26 } else { 0.40 + 0.04 * k },
             ledge: Curve::new(&side_in),
             post: 0.045,
@@ -325,14 +325,14 @@ impl Form {
         Vec3::new(x, y, z)
     }
 
-    /// The view unrolled round the body.
+    /// The view unrolled around the body.
     pub fn guide(&self) -> Guide {
         Guide { fx: self.d.fx, rx: self.d.rx, w: self.d.hw, r: 0.42 }
     }
 }
 
-/// The unrolled view: `a` runs from the middle of the nose round the right
-/// corner, along the side and round the back to the middle of the tail;
+/// The unrolled view: `a` runs from the middle of the nose around the right
+/// corner, along the side and around the back to the middle of the tail;
 /// each point looks straight in at the body.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Guide {

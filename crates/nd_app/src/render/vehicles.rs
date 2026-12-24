@@ -3,7 +3,7 @@
 //! [refactor/app] Split out of `render.rs`.
 
 use super::close_cars::{Aboard, CloseUp, Driven, Part};
-use super::switch_lamps::{LampOf, SwitchLamp};
+use super::switch_lamps::{LampKind, LampOf, SwitchLamp};
 use super::vehicle_pose::LOCK;
 use super::*;
 
@@ -36,6 +36,8 @@ pub(super) struct VariantMeshes {
     /// [r45-cars] Its lamps the sim switches, far and near, with their
     /// triangles (`VehicleMesh::switched`).
     switched: Vec<(Piece, Option<Piece>)>,
+    /// [r45-cars] Its turn signals, shining (`VehicleMesh::hazards`).
+    hazards: Option<Piece>,
 }
 
 /// A mesh and its triangles.
@@ -188,9 +190,16 @@ impl VariantMeshes {
     pub(super) fn spawn_lamps(&self, commands: &mut Commands, glow: Handle<StandardMaterial>, body: Entity, of: LampOf) {
         let pair = self.switched.len() == 2;
         for (i, (far, near)) in self.switched.iter().enumerate() {
-            let lamp = SwitchLamp { of, half: pair.then_some(i as u8) };
+            let lamp = SwitchLamp { of, kind: if pair { LampKind::Half(i as u8) } else { LampKind::Sign } };
             spawn_lod(commands, far.clone(), near.clone(), MeshMaterial3d(glow.clone()), false, (lamp, Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NotShadowReceiver, ChildOf(body)));
         }
+    }
+
+    /// [r45-cars] Hang the blinking turn signals on the `body` of car `id`,
+    /// which has crashed.
+    pub(super) fn spawn_hazards(&self, commands: &mut Commands, glow: Handle<StandardMaterial>, body: Entity, id: CarId) -> Option<Entity> {
+        let lamp = (SwitchLamp { of: LampOf::Car(id), kind: LampKind::Hazard }, Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NotShadowReceiver, ChildOf(body));
+        self.hazards.clone().map(|h| spawn_lod(commands, h, None, MeshMaterial3d(glow), false, lamp))
     }
 
     /// [r18-detail] Spawn this variant's body for a vehicle on the road: the
@@ -491,7 +500,8 @@ fn build_variant(add: &mut dyn FnMut(Mesh) -> Handle<Mesh>, key: &nd_sim::Vehicl
     let mut lamp = |m: &MeshData| (add(shared_mesh(m, false)), tris(m));
     let near_lamps: Vec<Piece> = near_mesh.iter().flat_map(|n| &n.switched).map(&mut lamp).collect();
     let switched = v.switched.iter().enumerate().map(|(i, m)| (lamp(m), near_lamps.get(i).cloned())).collect();
-    VariantMeshes { key: *key, switched, body: add(shared_mesh(&v.body, false)), lights: add(shared_mesh(&v.lights, false)), fx: (!v.fx.is_empty()).then(|| add(shared_mesh(&v.fx, false))), tris: (tris(&v.body), tris(&v.lights)), near, gear: v.gear, art }
+    let hazards = near_mesh.as_ref().map(|n| &n.hazards).filter(|h| !h.is_empty()).map(&mut lamp);
+    VariantMeshes { key: *key, switched, hazards, body: add(shared_mesh(&v.body, false)), lights: add(shared_mesh(&v.lights, false)), fx: (!v.fx.is_empty()).then(|| add(shared_mesh(&v.fx, false))), tris: (tris(&v.body), tris(&v.lights)), near, gear: v.gear, art }
 }
 
 /// [r45-cars] The police car driving ahead of a billionaire's convoy.
@@ -970,7 +980,7 @@ pub(super) fn sync_cars(
 
 /// A watchdog for the moving cars: every few seconds, every car on the road
 /// must have a body entity, visible, holding a loaded, non-empty mesh,
-/// within a few metres of the car.
+/// within a few meters of the car.
 /// Anything else is logged with an example, since a car without a body is
 /// otherwise only noticed by eye.
 #[allow(clippy::type_complexity)]
@@ -1132,7 +1142,7 @@ pub(super) struct Rolls {
 }
 
 /// A vehicle whose near model's wheels turn: the wheel entities while it is
-/// near the camera (children of its body), how far round they are and the
+/// near the camera (children of its body), how far around they are and the
 /// steering angle.
 struct Rolling {
     wheels: std::sync::Arc<Vec<(Handle<Mesh>, nd_procgen::vehicles::WheelSpot, u32)>>,

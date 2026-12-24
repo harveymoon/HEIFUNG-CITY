@@ -233,7 +233,7 @@ impl Lines {
     }
 
     /// A stretch of the roof between `x0` and `x1` with an opening over the
-    /// middle line cut in (`notch`: from its back end on that line round to
+    /// middle line cut in (`notch`: from its back end on that line around to
     /// its front end); the cuts across it are hemmed.
     pub fn roof_part(&self, x0: f32, x1: f32, notch: &[Pt]) -> Vec<Pt> {
         let g = &self.gut;
@@ -442,17 +442,17 @@ impl<'a> Box5<'a> {
             }
             return;
         }
-        let centre = |r: &[Pt]| r.iter().map(|p| p.q).sum::<Vec2>() / r.len() as f32;
+        let center = |r: &[Pt]| r.iter().map(|p| p.q).sum::<Vec2>() / r.len() as f32;
         let mut holes = holes.to_vec();
         holes.extend(panels.iter().map(|p| p.0.clone()));
         for (p, pc) in panels {
-            let own: Vec<Vec<Pt>> = windows.iter().filter(|w| inside(p, centre(&w.ring))).map(|w| w.ring.clone()).collect();
+            let own: Vec<Vec<Pt>> = windows.iter().filter(|w| inside(p, center(&w.ring))).map(|w| w.ring.clone()).collect();
             for q in carve(p, &own) {
                 sheet.panel(&mut o.body, &dense(&q, self.seg), *pc, 0.0, Some(Hem::CUT), false);
             }
         }
         for w in windows {
-            if !panels.iter().any(|p| inside(&p.0, centre(&w.ring))) {
+            if !panels.iter().any(|p| inside(&p.0, center(&w.ring))) {
                 holes.push(w.ring.clone());
             }
             self.pane(sheet, o, w);
@@ -546,7 +546,7 @@ pub(super) fn inside(ring: &[Pt], p: Vec2) -> bool {
 pub(super) enum Eyes {
     /// Two reflector bowls side by side.
     Twin,
-    /// A lens and a line of light round the outside.
+    /// A lens and a line of light around the outside.
     Slim,
     /// One big round bowl in a ring.
     Round,
@@ -592,7 +592,7 @@ impl Lamp {
         };
         let drl = [2.1, 2.25, 2.5];
         let h = y1 - y0;
-        // The indicator: upright ribs of amber.
+        // The turn signal: upright ribs of amber.
         let amber = |o: &mut Out, z0: f32, z1: f32| {
             for i in 0..4 {
                 let z = lerp(z0, z1, (i as f32 + 0.5) / 4.0);
@@ -1238,7 +1238,7 @@ fn van_sides(bx: &Box5, o: &mut Out, p: &Plan, w: &Dress) {
         let y = front.belt.0 - 0.02;
         rail(&bx.side, &mut o.body, &[Vec2::new(x0 - 0.04, y), Vec2::new((x0 + back) * 0.5, y), Vec2::new(back + 0.22, y)], 0.034, -0.004, 0.0015, GAP);
         handle(bx, o, Vec2::new(x0 + 0.16, y - 0.10), w);
-        // Pressed fields: a raised bead round each.
+        // Pressed fields: a raised bead around each.
         for (a, b) in [(x0 + 0.10, x1 - 0.10), (back + 0.16, x0 - 0.12)] {
             if b - a > 0.3 {
                 let f = l.bay((a, b), (y + 0.10, y + 0.10), 0.16, 0.16, 0.06);
@@ -1314,7 +1314,7 @@ pub(super) fn tail_lamp(close: bool, seg: f32, sheet: &Sheet, o: &mut Out, ring:
     sheet.panel(&mut o.body, &ring, part([0.10, 0.008, 0.008], kind::GLOSS_BLACK, 0.6), -deep, None, false);
     walls(sheet, &mut o.body, &ring, 0.008, deep, part([0.07, 0.008, 0.008], kind::GLOSS_BLACK, 0.7));
     let tall = hi.y - lo.y > hi.x - lo.x;
-    // Along its longer side: lines of light, then the indicator and the
+    // Along its longer side: lines of light, then the turn signal and the
     // white reversing lamp.
     let q = |a: f32, c: f32| if tall { at(c, a) } else { at(a, c) };
     for c in [0.3, 0.7] {
@@ -1442,7 +1442,7 @@ fn fittings(bx: &Box5, o: &mut Out, one: &mut Out, p: &Plan, w: &Dress) {
             }
         }
     }
-    // The indicator on the side, and the aerial.
+    // The turn signal on the side, and the antenna.
     let (q, n) = bx.side.at(Vec2::new(d.x1 - 0.03, d.belt.0 - 0.24));
     puff(&mut o.body, q + n * 0.004, id, Vec3::new(0.040, 0.016, 0.008), 0.006, 1, part([0.62, 0.20, 0.015], kind::GLOSS_BLACK, 1.0));
     let r = bx.top.at(Vec2::new(l.gut[0].x - 0.16, l.gut[0].z * 0.55)).0;

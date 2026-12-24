@@ -67,7 +67,7 @@ fn bed(k: &mut Kit, col: [f32; 3]) {
     let g = k.g;
     let n = if k.close { 44 } else { 16 };
     let a0 = g.along(cab_r - 0.01);
-    // From the cab along the side and round the tailgate to the middle: the
+    // From the cab along the side and around the tailgate to the middle: the
     // metal's edge, the cap's crown, the box's edge, the box's wall.
     let rim: Vec<[Vec3; 3]> = (0..=n)
         .map(|i| k.brow(lerp(a0, g.end(), i as f32 / n as f32)))
@@ -185,7 +185,7 @@ fn tuned(b: &mut B, k: &mut Kit, doors: Doors, col: [f32; 3]) {
     let neon = at(&b.pal.vehicle_neon, m.paint as usize);
     let wrap = if luma(col) > 0.25 { part(GLOSS_BLACK, kind::GLOSS_BLACK, 1.0) } else { part(mul(mix(neon.map(|v| v.min(1.0)), [1.0; 3], 0.2), 0.75), kind::PAINT, 1.0) };
     let g = k.g;
-    let boot = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
+    let trunk = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
     let off = 0.0012;
     match k.look / 7 % 3 {
         0 => {
@@ -201,7 +201,7 @@ fn tuned(b: &mut B, k: &mut Kit, doors: Doors, col: [f32; 3]) {
             on(0, hood, nose);
             let (hf, hr) = (k.house.front_top(), k.house.back_top());
             on(1, [hr.x + 0.02; 2], [hf.x - 0.03; 2]);
-            if boot {
+            if trunk {
                 let tail = [z0, z1].map(|z| k.brow.iter().rev().take_while(|v| v.0 > g.rear(z)).last().map_or(rx, |v| v.1.x) + 0.014);
                 on(0, tail, [z0, z1].map(|z| f.back_foot(z) - 0.022));
             }
@@ -243,7 +243,7 @@ fn tuned(b: &mut B, k: &mut Kit, doors: Doors, col: [f32; 3]) {
     let gloss = part(GLOSS_BLACK, kind::GLOSS_BLACK, 1.0);
     let id = glam::Quat::IDENTITY;
     let fine = if k.close { 2 } else { 1 };
-    if boot {
+    if trunk {
         let x = rx + 0.24;
         let (y, span) = (f.deck(x, 0.0), hw - 0.12);
         let h = 0.15;

@@ -1,5 +1,5 @@
 //! [r45-cars] What stands behind a truck's cab, near and up close: the frame
-//! with its axles, tank, battery box and guards, the mudguards, the bar and
+//! with its axles, tank, battery box and guards, the fenders, the bar and
 //! the plate at the back ([`chassis`]); a box body with aluminum edges and
 //! its doors ([`box_body`]); a tanker's barrel ([`tank`]); a flat deck
 //! ([`deck`]); the lamps of everything that is not coachwork ([`lamp`]). The
@@ -89,8 +89,8 @@ pub(super) fn lamp(b: &mut B, x: f32, y: f32, z: f32, w: f32, h: f32, dir: f32, 
     o.once(b);
 }
 
-/// Half a mudguard over a wheel at `x`: a thin arch of dark plastic.
-fn mudguard(m: &mut MeshData, x: f32, r: f32, hw: f32, close: bool) {
+/// Half a fender over a wheel at `x`: a thin arch of dark plastic.
+fn fender(m: &mut MeshData, x: f32, r: f32, hw: f32, close: bool) {
     let rr = r + 0.07;
     let n = if close { 14 } else { 6 };
     let at = |i: usize| lerp(PI * 0.05, PI * 0.95, i as f32 / n as f32);
@@ -117,7 +117,7 @@ pub(super) enum Ahead {
 
 /// The running gear from `ahead` back to the axles `rears`, the wheels `r`
 /// in radius: the frame, axles and springs, guard rails between the wheels,
-/// mudguards with flaps; under a truck the tank on the left, battery box and
+/// fenders with flaps; under a truck the tank on the left, battery box and
 /// air tanks on the right, under a trailer the legs it is set down on; with
 /// `rear` (the back and the height of the lamps) the bar and the plate there.
 pub(super) fn chassis(b: &mut B, ahead: Ahead, rears: &[f32], r: f32, hw: f32, rear: Option<(f32, f32)>) {
@@ -224,9 +224,9 @@ pub(super) fn chassis(b: &mut B, ahead: Ahead, rears: &[f32], r: f32, hw: f32, r
             }
         }
     }
-    // ── mudguards and flaps ──
+    // ── fenders and flaps ──
     for &x in rears {
-        mudguard(&mut m, x, r, hw, close);
+        fender(&mut m, x, r, hw, close);
     }
     puff(&mut m, Vec3::new(last - r - 0.13, r * 0.78, hw - 0.20), id, Vec3::new(0.006, r * 0.52, 0.19), 0.004, 1, plastic(0.7));
     // ── the back ──

@@ -80,7 +80,7 @@ impl Kit<'_> {
     }
 }
 
-/// The unrolled view's grid: columns closer together round the corners, and
+/// The unrolled view's grid: columns closer together around the corners, and
 /// rows that follow the sill, the creases and the brow.
 fn wrap_sheet<'a>(f: &'a Form, skin: &'a Skin<'a>, step: f32) -> (Sheet<'a>, Vec<(f32, Vec3)>) {
     let g = f.guide();
@@ -302,7 +302,7 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
             k.wrap_panel(&out, leaf);
         }
     }
-    // The rear door's back edge: down from the rear pillar and round the
+    // The rear door's back edge: down from the rear pillar and around the
     // arch.
     let ar = ra + 0.075;
     let rear_edge = |y: f32| -> f32 {
@@ -485,7 +485,7 @@ fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
     let f = k.f;
     let CarDims { rx, hw, cab_f, cab_r, .. } = f.d;
     let g = k.g;
-    let boot = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
+    let trunk = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
     let gap_in = 0.030;
     // The hood's rear edge lies in front of the windshield's foot.
     let rear = |z: f32| f.screen_x(f.cowl, z) + 0.085;
@@ -535,7 +535,7 @@ fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
     k.top.panel(&mut k.body, &p, black, -0.004, None, false);
     // The sills under the side windows, and behind the back glass.
     let xs = |x: f32| k.brow(g.along(x));
-    let back_end = if boot {
+    let back_end = if trunk {
         cab_r - 0.1
     } else if pickup_bed(m) {
         cab_r
@@ -549,7 +549,7 @@ fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
         let up = Vec3::new(0.0, 1.0, 0.2).normalize();
         strip4(&mut k.body, [(a.0, up), (c.0, up), (i(c), up), (i(a), up)], paint);
     }
-    if !boot && !pickup_bed(m) {
+    if !trunk && !pickup_bed(m) {
         // The tailgate's shelf under its glass, and on around the corner.
         let n = if k.close { 18 } else { 7 };
         let (a0, a1) = (g.along(rx + 0.34), g.end());
@@ -565,7 +565,7 @@ fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
             strip4(&mut k.body, [(w[0].0, up), (w[1].0, up), (w[1].1, up), (w[0].1, up)], paint);
         }
     }
-    if boot {
+    if trunk {
         // The lid ends in front of the glass, the gap between them black.
         let foot = |z: f32| f.back_foot(z) - 0.010;
         let (a0, a1) = (g.along(cab_r + 0.12), g.end());
@@ -666,7 +666,7 @@ impl House {
 
     fn of(f: &Form, m: &VehicleModel, close: bool) -> House {
         let CarDims { tall, cab_f, roof_f, cab_r, roof_r, .. } = f.d;
-        let boot = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
+        let trunk = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
         let pickup = m.body == BodyType::Pickup;
         let green = |p: Vec3| f.green(p);
         let skin = Skin { d: &green };
@@ -728,7 +728,7 @@ impl House {
         let sail = 0.10;
         let fr_x = |y: f32| f.a_post(y).x - post_w / f.rake_f.sin().max(0.4);
         let head = |x: f32| head_at(f, &gut, x, rail_h);
-        let c_w = if boot { [0.30, 0.17] } else if pickup { [0.09, 0.09] } else { [0.24, 0.20] };
+        let c_w = if trunk { [0.30, 0.17] } else if pickup { [0.09, 0.09] } else { [0.24, 0.20] };
         let yr = cr.y;
         let back_x = |y: f32| {
             let t = ((y - ybr) / (yr - ybr)).clamp(0.0, 1.0);
@@ -761,7 +761,7 @@ impl House {
             let y = lerp(hb, belt(cab_r), i as f32 / n as f32);
             o.push(pt(back_x(y), y));
         }
-        let xe = back_x(belt(cab_r)) + if boot { 0.05 } else { 0.0 };
+        let xe = back_x(belt(cab_r)) + if trunk { 0.05 } else { 0.0 };
         o.push(pt(xe, belt(xe)));
         for i in 1..n {
             let x = lerp(xe, x0, i as f32 / n as f32);
@@ -770,7 +770,7 @@ impl House {
         House { ap, gut, cp, hf, hr, opening: rounded(&o, &[0.03]), x0, xe, x1, x2, rail_h }
     }
 
-    /// The pressing round the windows, from the windshield pillar's foot up
+    /// The pressing around the windows, from the windshield pillar's foot up
     /// and over to the rear pillar's and back along the opening's top, in
     /// three parts: a strip along each pillar's rounded edge, and the rest.
     fn frame(&self, f: &Form) -> Vec<Vec<Pt>> {
@@ -835,7 +835,7 @@ pub(super) fn linings(f: &Form, m: &VehicleModel) -> (Vec<Vec<Pt>>, Vec<Pt>) {
 fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
     let f = k.f;
     let CarDims { tall, cab_f, roof_f, cab_r, roof_r, .. } = f.d;
-    let boot = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
+    let trunk = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
     let pickup = pickup_bed(m);
     let dear = m.class == VehicleClass::Expensive;
     let paint = part(col, kind::PAINT, 1.0);
@@ -947,7 +947,7 @@ fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
         let up = |p: Vec3| Vec2::new(p.z, (p - o).dot(u));
         let posts: Vec<Vec2> = if front { house.ap.iter().map(|&p| up(p)).collect() } else { house.cp.iter().rev().map(|&p| up(p)).collect() };
         let over: Vec<Vec2> = (if front { &house.hf } else { &house.hr }).iter().map(|&p| up(p)).collect();
-        let edge_in = if front { 0.028 } else if boot { 0.05 } else { 0.10 };
+        let edge_in = if front { 0.028 } else if trunk { 0.05 } else { 0.10 };
         // Its upper edge, a hand under the roof's.
         let top = |z: f32| -> f32 {
             let i = over.partition_point(|p| p.x < z).clamp(1, over.len() - 1);
@@ -965,7 +965,7 @@ fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
         let foot = |z: f32| -> f32 {
             if front {
                 -0.012
-            } else if boot {
+            } else if trunk {
                 let x = f.back_foot(z);
                 (f.deck(x, z) - f.back_y()) / f.rake_r.sin() - 0.015
             } else {
@@ -992,14 +992,14 @@ fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
         let pane = dense(&rounded(&p, &radii), k.seg * 1.3);
         if k.close {
             s.panel(&mut k.glass, &pane, cover_dark(if front { 0.13 } else { priv_a }), -0.004, None, false);
-            // The black print round the edge, from the middle line round to
+            // The black print around the edge, from the middle line around to
             // the middle line.
             let end = pane.iter().rposition(|q| q.q.x > 1e-3).map_or(0, |i| i + 1);
             edge_print(s, &mut k.body, &pane[..(end + 1).min(pane.len())], if front { 0.045 } else { 0.04 }, gloss, -0.006);
         } else {
             s.panel(&mut k.body, &pane, glass_c, -0.004, None, false);
         }
-        // The pillar's face and the header round it: from the middle line
+        // The pillar's face and the header around it: from the middle line
         // up over the pane, out along the roof's edge, down the pillar.
         let mut q: Vec<Pt> = p.iter().skip(low).rev().copied().collect();
         // (`p` runs from the pane's foot up its side and in to the middle.)
@@ -1113,7 +1113,7 @@ fn underside(k: &mut Kit) {
 
 // ── what is fixed to the body ───────────────────────────────────────────────
 
-/// Mirrors, handles, wipers, aerial, side lamps, exhaust; rust on worn cars.
+/// Mirrors, handles, wipers, antenna, side lamps, exhaust; rust on worn cars.
 fn fittings(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
     let f = k.f;
     let CarDims { tall, cab_f, roof_r, .. } = f.d;
@@ -1145,7 +1145,7 @@ fn fittings(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
             c + back * 0.0572 + side * (x * q * (hz - 0.013)) + Vec3::Y * (y * q * (hh - 0.013))
         }).collect();
         fan(&mut k.body, &ring, back, part([0.72, 0.75, 0.80], kind::CHROME, 1.0));
-        // The indicator in its front edge.
+        // The turn signal in its front edge.
         hose(&mut k.body, &[(c + turn * Vec3::new(0.050, 0.004, -0.02), 0.007), (c + turn * Vec3::new(0.040, 0.004, hz - 0.035), 0.007)], 5, true, part([0.55, 0.24, 0.05], kind::GLOSS_BLACK, 1.0));
         // The corner's black triangle.
         let y0 = f.belt.at(mx) + 0.004;
@@ -1194,7 +1194,7 @@ fn fittings(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
         let arm = [(on(z1 + 0.02, -0.035, 0.012), 0.012), (on(z1 - 0.06, 0.006, 0.022), 0.008), (on(zm, s(zm), 0.018), 0.006)];
         hose(&mut k.whole, &arm, 5, true, black);
     }
-    // ── the aerial ──
+    // ── the antenna ──
     if m.body != BodyType::Pickup && !cheap {
         let x = roof_r + 0.16;
         let y = f.roof_y(x, 0.0);

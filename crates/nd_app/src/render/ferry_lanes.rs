@@ -1,7 +1,7 @@
-//! [r18-ferries] The lorries waiting in a large terminal's marshalling
+//! [r18-ferries] The trucks waiting in a large terminal's marshalling
 //! lanes for the car ferry to an island. Residents' cars there are drawn
 //! as parked cars (`parked.rs`, `ParkKind::Ferry`) and emergency units as
-//! units (`emergency.rs`); the lorries are loads, not cars, until they
+//! units (`emergency.rs`); the trucks are loads, not cars, until they
 //! drive off the deck, so they are drawn here at their places
 //! (`World::lane_poses`). Rebuilt only when what stands there changes.
 
@@ -24,7 +24,7 @@ pub(super) fn sync_ferry_lanes(mut commands: Commands, sim: Res<Sim>, assets: Re
         return;
     }
     let _t = crate::frame_stats::span("sync_ferry_lanes");
-    let mut lorries = Vec::new();
+    let mut trucks = Vec::new();
     let mut terminals: Vec<nd_sim::BuildingId> = w.ports.ferry_freight.iter().map(|l| l.at).collect();
     terminals.sort();
     terminals.dedup();
@@ -32,10 +32,10 @@ pub(super) fn sync_ferry_lanes(mut commands: Commands, sim: Res<Sim>, assets: Re
         for (v, p, h) in w.lane_poses(b) {
             let LaneVehicle::Lorry(i) = v else { continue };
             let Some(model) = w.lane_lorry_model(i) else { continue };
-            lorries.push((p, h, model));
+            trucks.push((p, h, model));
         }
     }
-    let key: Vec<(i32, i32, i32, u64)> = lorries
+    let key: Vec<(i32, i32, i32, u64)> = trucks
         .iter()
         .map(|(p, h, m)| {
             use std::hash::{Hash, Hasher};
@@ -48,7 +48,7 @@ pub(super) fn sync_ferry_lanes(mut commands: Commands, sim: Res<Sim>, assets: Re
         return;
     }
     // (All are asked for: `all` would stop at the first.)
-    if lorries.iter().filter(|l| !vr.ready(&sim, &mut meshes, &l.2, &assets.palette)).count() > 0 {
+    if trucks.iter().filter(|l| !vr.ready(&sim, &mut meshes, &l.2, &assets.palette)).count() > 0 {
         return;
     }
     for e in fr.ents.drain(..) {
@@ -56,7 +56,7 @@ pub(super) fn sync_ferry_lanes(mut commands: Commands, sim: Res<Sim>, assets: Re
     }
     fr.key = key;
     vr.ensure_materials(&mut materials);
-    for (p, h, model) in lorries {
+    for (p, h, model) in trucks {
         let v = vr.variant(&mut meshes, &model, &assets.palette);
         let pose = Transform::from_translation(Vec3::new(p.x, 0.05, p.y)).with_rotation(Quat::from_rotation_y(-h));
         let e = v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, FerryLaneTag, Grounded));

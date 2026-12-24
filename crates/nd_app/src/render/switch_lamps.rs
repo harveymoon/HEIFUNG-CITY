@@ -5,7 +5,8 @@
 //! A vehicle's body has them dark. Their shining selves
 //! (`nd_procgen::vehicles::VehicleMesh::switched`) hang on it, spawned by
 //! `VariantMeshes::spawn_lamps`, and are shown and hidden here: a sign while
-//! it is on, the two halves of warning lamps by turns.
+//! it is on, the two halves of warning lamps by turns. A crashed vehicle's
+//! turn signals (`VehicleMesh::hazards`, hung on by `stunts`) blink here too.
 
 use super::*;
 use nd_sim::taxi::{CabId, CabPlace};
@@ -24,12 +25,20 @@ pub(super) enum LampOf {
     Shown,
 }
 
+/// What the lamp is there for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum LampKind {
+    Sign,
+    /// Half of its warning lamps (0 left, 1 right).
+    Half(u8),
+    /// The turn signals, all four at once: it has crashed.
+    Hazard,
+}
+
 #[derive(Component)]
 pub(super) struct SwitchLamp {
     pub(super) of: LampOf,
-    /// The half of its warning lamps this is (0 left, 1 right); `None` for a
-    /// sign.
-    pub(super) half: Option<u8>,
+    pub(super) kind: LampKind,
 }
 
 /// Whether the sim has a vehicle's sign on, or its warning lamps flashing.
@@ -47,13 +56,23 @@ fn switched_on(w: &World, of: LampOf) -> bool {
     }
 }
 
-/// Half-flashes a second.
+/// Half-flashes a second, and of the hazard lights.
 const FLASH_RATE: f32 = 5.0;
+const HAZARD_RATE: f32 = 2.6;
 
 /// Which half of a vehicle's warning lamps is lit at scene time `t`, each
 /// vehicle on its own phase.
 fn half_at<T: Hash>(t: f32, id: T) -> u8 {
     ((t * FLASH_RATE + phase_of(id)) as i64 % 2) as u8
+}
+
+/// Whether `l` shines at scene time `t`.
+fn shines(w: &World, l: &SwitchLamp, t: f32) -> bool {
+    match l.kind {
+        LampKind::Sign => switched_on(w, l.of),
+        LampKind::Half(h) => switched_on(w, l.of) && h == half_at(t, l.of),
+        LampKind::Hazard => matches!(l.of, LampOf::Car(id) if w.traffic.cars.get(id).is_some_and(|c| c.crashed())) && (t * HAZARD_RATE + phase_of(l.of)) as i64 % 2 == 0,
+    }
 }
 
 /// A stable phase in `0..1` per thing, so lamps and flames do not beat in
@@ -67,8 +86,7 @@ pub(super) fn phase_of<T: Hash>(id: T) -> f32 {
 pub(super) fn switch_lamps(sim: Res<Sim>, time: Res<Time>, mut lamps: Query<(&SwitchLamp, &mut Visibility)>) {
     let t = time.elapsed_secs();
     for (l, mut v) in &mut lamps {
-        let on = switched_on(&sim.world, l.of) && l.half.is_none_or(|h| h == half_at(t, l.of));
-        v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+        v.set_if_neq(if shines(&sim.world, l, t) { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
 
@@ -140,6 +158,19 @@ pub(super) mod tests {
         w.traffic.cars[cars[1]].drive.amber = true;
         w.estate.convoys.push(nd_sim::estate::Convoy { citizen: default(), boss: cars[3], escorts: Vec::new(), police: Some(cars[2]), stop: None });
         assert_eq!(lit(&w), [false, true, true, false]);
+    }
+
+    /// A crashed car blinks its turn signals, on and off by turns; no other
+    /// car does.
+    #[test]
+    fn a_crashed_car_blinks() {
+        let (mut w, cars) = street(2);
+        w.traffic.cars[cars[0]].drive.crash = Some(nd_sim::traffic::CrashState { id: 1, hold: 0.0, wrecked: false });
+        let seen = |id: CarId| (0..120).map(|i| shines(&w, &SwitchLamp { of: LampOf::Car(id), kind: LampKind::Hazard }, i as f32 / 60.0)).collect::<Vec<bool>>();
+        let on = seen(cars[0]);
+        assert!(on.contains(&true) && on.contains(&false), "{on:?}");
+        assert!((4..=6).contains(&on.windows(2).filter(|w| w[0] != w[1]).count()), "{on:?}");
+        assert!(!seen(cars[1]).contains(&true));
     }
 
     /// The car of a unit is drawn as its service's vehicle, whatever body
