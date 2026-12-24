@@ -2724,7 +2724,7 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   back at the hotel by 22:00; their footsteps count as footfall for the shops they pass. At midnight
   each pays the night to the hotel plus a 12% tourist tax to the treasury (ledger "tourist tax"). On
   the last day they leave the way they came. Visitors are not citizens: no home, job, rent or mind;
-  they are drawn with the citizens' figure generator with a daypack and a camera. All of it rolls on
+  they are drawn as the citizens are, with a daypack and a camera (`render/stand_ins.rs`). All of it rolls on
   its own seeded streams. City › Districts and City › Tourism and the `tourism` API show attractiveness, demand,
   arrivals by mode, beds, the turned away, spending by hotels / shops / venues and the tax.
 - **Taxes** (`nd_sim::tax`, `world/taxes.rs`, City Data's Economy › Taxes): a rate per line, collected at
@@ -3036,8 +3036,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
 - **Depth view** (Underground / Ground / Sky, U cycles, top bar): one rule (`render/depth.rs`,
   [r39-roads]): everything drawn is on the surface unless it carries a marker, and the Underground
   view does not show the surface. `depth::below()` marks what lies below ground (road tunnels, the
-  metro, platform figures, the see-through streets; cars, units and people while they are in a
-  tunnel), `depth::both()` what belongs to both views (the tools' holograms, the selection, the
+  metro, the see-through streets; cars, units and people while they are in a
+  tunnel or down on a platform), `depth::both()` what belongs to both views (the tools' holograms, the selection, the
   information layers, the sky, trains and aircraft, which go see-through there). What goes along with a car as its own entity (smoke, hazard
   lamp, towed car, light trail) carries `depth::OfCar` and follows its tunnel. A new renderer on
   the surface needs nothing. It is done with render layers (the camera and the sun look at layer 0
@@ -3625,7 +3625,7 @@ trait MindProvider {
   derives the camera's components from the tier and the view (heat vision adds motion blur,
   drops the haze) and touches the camera only when that set changes, so nothing has to be
   put back. The Dev window shows the tier, the frame time and the effects.
-- Citizens: small figures that walk the pavements, or ride a bike mesh when cycling; positions
+- Citizens: figures that walk the sidewalks or ride a bike (rendering_detail.md, "People"); positions
   are interpolated between ticks from the previous pose so nothing jumps. Cars and trucks have wheels.
 - Vehicles (`nd_procgen::vehicles`): one parametric generator draws every road vehicle from a
   `nd_sim::VehicleModel` (body, class, wear, tuned, livery, paint): hatchback, sedan, coupe, SUV,

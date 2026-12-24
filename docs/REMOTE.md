@@ -2454,11 +2454,11 @@ station) and incident. `kind` filters (fire_engine, police_car, ambulance, or En
 
 `select {unit}` selects one (driving, or standing on scene or on a beat), as a click does: a click
 on a unit's car or on a unit standing still picks the unit (Selection kind `unit`), and a click right
-on a firefighter at work picks that crew member (a citizen). `inspect {unit}` (or `inspect` /
+on a firefighter, medic or police officer at work picks that crew member (a citizen). `inspect {unit}` (or `inspect` /
 `selected` with one selected; `inspect {car}` of a unit's car adds `unit`) gives: unit, title, kind,
 call_sign, station, station_name, state, doing, lights, packing, car (while driving), pos, heading,
 crew_size, crew (citizen, name, and at a fire role pump operator / on the hose / on the ladder, out,
-pos [x, height, y], pose stand / nozzle / pump), incident (id, kind, stage, place, building, name,
+pos [x, height, y], pose up / hose / panel), incident (id, kind, stage, place, building, name,
 minutes_on_scene, outcome; a fire adds intensity, how_bad smouldering / burning / well alight /
 fully involved / out, minutes_to_out at one engine's rate, progress 0..1 knocked down, damage; other
 calls add patient, suspect, people), hospital (ambulances), and for a fire engine at work `scene`:

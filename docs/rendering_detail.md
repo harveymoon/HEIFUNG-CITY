@@ -121,11 +121,11 @@ body, so nobody changes shape at a handover:
 
 **Where a body comes from.** `tools/people/people.py` (run with `python -I`,
 numpy and Pillow) reads MakeHuman's public-domain body data and writes
-`assets/people/` (Git LFS, about 9.3 MB, embedded by the `nd_people` crate; the
+`assets/people/` (Git LFS, 9.8 MB of 10 at most, embedded by the `nd_people` crate; the
 layouts are in `crates/nd_people/src/lib.rs`). A build never needs the source
 folder; `sources.lock.json` pins its version and every file's hash. Everyone is
 a mix of 52 corner bodies (woman or man, baby to old, thin to heavy, slight to
-strong, three kinds of face), and each *part* (`<part>.ndp`, 47 of them) holds
+strong, three kinds of face), and each *part* (`<part>.ndp`, 50 of them) holds
 its shape on all of them, so clothes and hair fit whoever is mixed. Skin is
 only cut where clothes leave it open: no file holds an unclothed body.
 
@@ -172,7 +172,9 @@ only cut where clothes leave it open: no file holds an unclothed body.
   and as it is dyed, and which cut of the sim's style someone has (`hair_cut`).
 - `wardrobe.rs`: `dress` is the one place that says who wears what: the sim's
   six outfits, each in several cuts, cloths and colors by the person's own
-  word. `cloth.rs`: fabric, pattern, what is sewn on, and the one place that
+  word, and what a `Duty` puts on them instead (a site's or a clean-up's vest
+  and helmet, turnout gear, police, medics, cooks, bodyguards, swimwear, a life
+  vest, a team's kit or its fans' shirts). `cloth.rs`: fabric, pattern, what is sewn on, and the one place that
   turns the 22 favorite colors into dyed cloth (`dyed`; `accent` for what is
   small and may be loud). Tests keep a crowd from being confetti.
 - `props.rs`: bags, phone, umbrella and bike, made on the same bones; straps
@@ -180,14 +182,18 @@ only cut where clothes leave it open: no file holds an unclothed body.
   is on the head.
 - `pose.rs`: 29 bones and everything a body does (`Doing`: walk or stand with
   the weight on one leg and look about, phone, talk, bench, ground, ride,
-  steering wheel; plus an umbrella or a bag in hand). `bones(rig, act)` gives
+  steering wheel, a hose, a panel, a cab's levers, lying, swimming, cheering, on
+  one knee, astride a saddle; plus an umbrella or a bag in hand). A `Stance` in
+  the key is one of these for good. `bones(rig, act)` gives
   dual quaternions, `between` blends from one thing to the next. Hands keep
   clear of the clothes by how far they stand out (`Girth`); in a skirt one sits
   with the knees together, and what a sitter wears lies flat on the seat
   (`press`). `person::posed(key, level, act)` bakes a pose into a plain mesh: a
   driver is
   `posed(&key, Level::Near, &Act { doing: Doing::Drive(wheel), ..default() })`
-  with the hips at the origin. The far figure is the same thing at `Level::Far`
+  with the hips at the origin, and whoever rides astride (a motorcycle, a
+  scooter, a jet ski) `Doing::Astride(Saddle)`: where grips and pegs are. The far
+  figure is the same thing at `Level::Far`
   (`people::person_mesh`).
 
 **The surface** (`render/people_surface.wgsl`). Weave, knit, denim, twill,
@@ -220,6 +226,28 @@ people. The pose rules are in Rust only, so tests, far figures, drivers and the
 game cannot drift apart. (The meshes have tangents, so the engine does not turn
 the normals of back faces: the surface shader does, but for hair.)
 
+**Everyone else.** Nobody drawn is another kind of figure. Who is out as a
+citizen is drawn by `citizens.rs`, dressed for what they do there (`duty_of`,
+`Crowd::duties`: site and clean-up crews, crane operators, cooks, bathers), and
+stands where they work (`Crowd::spots`, `Crowd::floors`: a slab, a metro's
+platform in the Underground view). All others are an entity with a
+`stand_ins::Someone` (a key, a size, a seed, walking or not, hidden or not)
+placed by its `Transform`; `stand_ins::sync_stand_ins` gives them their far
+figures and puts them among the near figures' candidates. They are:
+
+| Who | Known by |
+|---|---|
+| visitors | `render/districts.rs`, one each |
+| fans, players, swimmers, dealers, wreckers: whoever a building has about it | `nd_procgen::people::StandIn` in `Geometry::people` (`chunk_jobs.rs`) or `services::GameRig` (`render/games.rs`: people come and go with the game) |
+| towels nobody real lies on | `render/beach_crowd.rs` |
+| firefighters | `fire_scene::EngineScene::figures`: the hose line ends in their hands (`pose::hose`) |
+| police and medics out of their units | `fire_scene::crews_on_foot`: medics kneel by whoever lies hurt on the street, police stand by their car |
+| bodyguards | `render/convoys.rs` |
+| a jet ski's rider | `render/boats.rs`: whoever the simulation has aboard |
+
+They have 512 looks to themselves (`StandIns`), so a rush hour cannot leave a
+fire without its crew.
+
 - Far looks: a tick of a rush hour brings dozens of new ones. The nearest have
   first claim on the cache's 1,024 places (`FigureCache::claim`); those that got
   one and are missing are built together, side by side on the compute pool
@@ -233,7 +261,7 @@ the normals of back faces: the surface shader does, but for hair.)
 - Pictures without the game, as the game draws them (its material, lights and
   anti-aliasing): `cargo build -p nd_app --profile fast --features probes
   --example people_stage`, then from the worktree
-  `people_stage <out.png> crowd|faces|styles|ages|outfits|sits|walk|<one look> [hour] [near] [n= from= rain=1 outfit= style= woman= years= ...]`;
+  `people_stage <out.png> crowd|faces|styles|ages|outfits|sits|duties|stances|walk|<one look> [hour] [near] [n= from= rain=1 outfit= style= woman= years= ...]`;
   hour + 100 is shade, + 200 overcast. It reads the shader from the source, so a
   change to it needs no build.
 - Plain shapes and poses: `cargo build -p nd_procgen --features probes
