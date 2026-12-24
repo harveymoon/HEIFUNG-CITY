@@ -71,6 +71,8 @@ mod concerns;
 mod corp;
 /// [megablocks] Mega-corps' arcologies.
 mod megablock;
+/// [r46-estates] Housing estates: one design, many buildings.
+mod housing;
 /// [rail-crossing] Level crossings.
 mod crossings;
 mod crosswalk;

@@ -94,6 +94,9 @@ pub struct Ctx<'a> {
     pub kept: Vec<Vec2>,
     /// [r34-trees] See [`Extras::keep_trees`].
     pub keep: f32,
+    /// [r46-estates] A building site nobody works at any more: no crew, no
+    /// lorry, its netting in rags, weeds in the yard.
+    pub idle: bool,
     /// [r42-look] (B22) The debris netting of a tower going up
     /// (`coat::Coat::netting`; green without a coat).
     pub net: [f32; 3],
@@ -558,6 +561,7 @@ impl<'a> Ctx<'a> {
             rooftop: extras.rooftop,
             kept: extras.kept_trees.iter().map(|&p| frame.to_local(p)).collect(),
             keep: extras.keep_trees,
+            idle: extras.housing.is_some_and(|b| b.estate.state == nd_sim::housing::HousingState::Stopped),
             net: extras.coat.map_or([0.18, 0.32, 0.22], |k| k.netting()),
             street_edges: extras.street_edges.iter().map(|e| e.map(|p| frame.to_local(p))).collect(),
         }

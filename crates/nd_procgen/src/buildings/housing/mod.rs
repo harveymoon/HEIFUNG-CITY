@@ -37,6 +37,9 @@ pub(super) use towers::{luxe, slab, tower};
 pub struct BlockLook<'a> {
     pub estate: &'a HousingEstate,
     pub plot: HousingPlot,
+    /// The floors it stands at: the design's, or what is left of them when
+    /// a half-built one comes down.
+    pub floors: u8,
     /// Its site stands still: its phase has not come, or the money ran out.
     pub held: bool,
 }
@@ -106,7 +109,7 @@ fn design<'a>(lot: &Lot, finish: Finish<'a>, extras: &Extras<'a>, b: &BlockLook<
     // Each its own neglect, but the same small wear while looked after.
     let wear = if wear >= NEGLECT { wear } else { KEPT };
     let plain = Extras { powered: extras.powered, dynamic_lights: extras.dynamic_lights, night_story: extras.night_story, look: extras.look, form: extras.form, ..Extras::default() };
-    let mut c = Ctx::new(lot, style_of(d.plan), LandUse::Residential, d.floors, d.tier, 1.0 - wear, d.seed, finish, &plain);
+    let mut c = Ctx::new(lot, style_of(d.plan), LandUse::Residential, b.floors, d.tier, 1.0 - wear, d.seed, finish, &plain);
     c.frame = Frame { center: Vec2::ZERO, along: Vec2::X, inward: Vec2::Y, width: d.half.x * 2.0, depth: d.half.y * 2.0 };
     c.lot_poly = rect(0.0, 0.0, d.half.x + ROOM, d.half.y + ROOM);
     c.poly = rect(0.0, 0.0, d.half.x, d.half.y);

@@ -1,0 +1,221 @@
+//! [r46-estates] The blocks of an estate, drawn as the city draws them: from
+//! a world with one in it, through the style book.
+
+use super::super::coplanar_tests::clash_list;
+use super::super::{generate_building, style_extras, BuildingRules, StyleBook};
+use super::*;
+use crate::palette::Palette;
+use crate::surface::Lod;
+use nd_sim::districts::ResidentialSpec;
+use nd_sim::housing::{HousingId, HousingState};
+use nd_sim::zoning::point_in_polygon;
+use nd_sim::world::{HousingOrder, PolicyChange, WorldConfig};
+use nd_sim::{BuildingId, World};
+
+const PLANS: [(ResidentialSpec, BlockPlan); 5] = [
+    (ResidentialSpec::Kowloon, BlockPlan::Tower),
+    (ResidentialSpec::Kowloon, BlockPlan::Slab),
+    (ResidentialSpec::Lantern, BlockPlan::Walkup),
+    (ResidentialSpec::SkylineLuxe, BlockPlan::Luxe),
+    (ResidentialSpec::Suburban, BlockPlan::House),
+];
+
+fn block_of(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
+    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
+}
+
+/// A flat town of three by three blocks of 120 by 80 m in a district of
+/// `spec`, a street askew so nothing leans on the world's axes, with an
+/// estate of `plan` laid out in it.
+fn town(spec: ResidentialSpec, plan: BlockPlan, seed: u64) -> (World, HousingId) {
+    let mut w = World::new(WorldConfig { landscape: nd_sim::LandscapeParams::flat(), emergencies: false, society: false, ..WorldConfig::default() });
+    let turn = Vec2::from_angle(0.31);
+    let at = |x: f32, y: f32| turn.rotate(Vec2::new(x, y)) + Vec2::new(40.0, -25.0);
+    let (bw, bh, n) = (134.0, 94.0, 3);
+    let (x0, y0) = (-bw * 1.5, -bh * 1.5);
+    for i in 0..=n {
+        let k = i as f32;
+        w.add_road(&[at(x0 + k * bw, y0), at(x0 + k * bw, y0 + 3.0 * bh)], 1, 1);
+        w.add_road(&[at(x0, y0 + k * bh), at(x0 + 3.0 * bw, y0 + k * bh)], 1, 1);
+    }
+    for i in 0..n {
+        for j in 0..n {
+            let z = block_of(x0 + i as f32 * bw + 7.0, y0 + j as f32 * bh + 7.0, bw - 14.0, bh - 14.0);
+            w.add_zone(z.iter().map(|p| at(p.x, p.y)).collect(), LandUse::Residential);
+        }
+    }
+    let d = w.create_district(Some("Jade Bay".into())).unwrap();
+    w.paint_district_polygon(&block_of(x0, y0, 3.0 * bw, 3.0 * bh).iter().map(|p| at(p.x, p.y)).collect::<Vec<_>>(), d).unwrap();
+    w.set_district_policy(d, PolicyChange { residential: Some(Some(spec)), ..Default::default() }).unwrap();
+    w.skyline.always = true;
+    w.land_value.fill(0.45);
+    let id = w.force_housing(&HousingOrder { plan: Some(plan), seed, ..Default::default() }).unwrap_or_else(|e| panic!("{plan:?}: {e}"));
+    (w, id)
+}
+
+fn blocks(w: &World, id: HousingId) -> Vec<BuildingId> {
+    w.estate.housing[id].blocks.iter().filter_map(|b| b.building).collect()
+}
+
+/// A building as the city's renderer asks for it.
+fn drawn(w: &World, styles: &StyleBook, id: BuildingId) -> Geometry {
+    let b = &w.buildings[id];
+    let lot = w.footprint(id).unwrap();
+    let edges = nd_sim::zoning::street_edges(&lot.polygon, &w.roads);
+    let extras = Extras { construction: b.construction.as_ref().map(|c| c.progress), dynamic_lights: true, coat: styles.coat(id), street_edges: &edges, ..style_extras(w, id, styles.neighbours(id)) };
+    generate_building(&lot, b.land_use, b.floors, b.tier, b.condition, b.seed, &BuildingRules::default(), &Palette::default(), &extras)
+}
+
+/// Every mesh of a building, base and detail, in a fixed order.
+fn meshes(g: &Geometry) -> Vec<(usize, Surface, &crate::mesh::MeshData)> {
+    let base = g.iter().map(|(s, m)| (0, s, m));
+    base.chain(Lod::DETAIL.into_iter().enumerate().flat_map(|(k, l)| g.detail_iter(l).map(move |(s, m)| (k + 1, s, m)))).collect()
+}
+
+/// One vertex with everything drawn from it, moved back to its block's own
+/// middle: place, normal, color. A window's light is its block's own.
+fn vertex(m: &crate::mesh::MeshData, i: usize, s: Surface, block: &Block) -> [f32; 11] {
+    let f = Frame::along_street(block.facing);
+    let p = f.to_local(Vec2::new(m.positions[i][0], m.positions[i][2]) - block.at);
+    let n = f.to_local(Vec2::new(m.normals[i][0], m.normals[i][2]));
+    let c = m.colors[i];
+    let light = if s == Glow && c[3] >= WINDOW_LIGHT_MARK { 0.0 } else { c[3] };
+    [p.x, m.positions[i][1], p.y, n.x, m.normals[i][1], n.y, c[0], c[1], c[2], light, m.uvs[i][0]]
+}
+
+/// How many vertices `meshes` of two blocks begin with that are the same,
+/// each moved back to its own middle.
+fn alike(a: (&crate::mesh::MeshData, &Block), b: (&crate::mesh::MeshData, &Block), s: Surface) -> usize {
+    let n = a.0.positions.len().min(b.0.positions.len());
+    (0..n).find(|&i| vertex(a.0, i, s, a.1).iter().zip(vertex(b.0, i, s, b.1)).any(|(x, y)| (x - y).abs() > 4e-3)).unwrap_or(n)
+}
+
+/// "The same exact looking building a bunch of times": the mesh of every
+/// block, moved back to its own middle, is one and the same mesh: place,
+/// normals, colors. What is over is the number painted on it (nothing else
+/// over the shops' roofs), its plot and its shops. After a save and a load,
+/// and with a new book of styles, still.
+#[test]
+fn every_block_of_an_estate_is_the_same_building() {
+    for (spec, plan) in PLANS {
+        let (mut w, id) = (0..40).map(|seed| town(spec, plan, seed)).find(|(w, id)| w.estate.housing[*id].design.same).expect("one of forty is all alike");
+        w.finish_housing(id, u8::MAX);
+        let e = w.estate.housing[id].clone();
+        assert_eq!(e.state, HousingState::Finished);
+        let mut styles = StyleBook::default();
+        styles.refresh(&w, &BuildingRules::default());
+        let ids = blocks(&w, id);
+        assert!(ids.iter().all(|b| styles.style(*b) == Some(style_of(plan)) && styles.coat(*b) == styles.coat(ids[0]) && styles.coat(*b).is_some()), "{plan:?}: one style, one coat");
+        let all: Vec<Geometry> = ids.iter().map(|b| drawn(&w, &styles, *b)).collect();
+        let first = meshes(&all[0]);
+        for (k, g) in all.iter().enumerate().skip(1) {
+            let (a, b) = (&e.blocks[0], &e.blocks[k]);
+            let mine = meshes(g);
+            let (mut same, mut total) = (0, 0);
+            for (lod, s, m) in &first {
+                let Some((.., n)) = mine.iter().find(|x| x.0 == *lod && x.1 == *s) else { continue };
+                let common = alike((m, a), (n, b), *s);
+                same += common;
+                total += m.positions.len().min(n.positions.len());
+                // Over the shops nothing is left but the number.
+                if !plan.is_house() {
+                    for (m, block) in [(m, a), (n, b)] {
+                        let own: Vec<[f32; 11]> = (common..m.positions.len()).map(|i| vertex(m, i, *s, block)).filter(|v| v[1] > 9.0 && v[0].abs() < e.design.half.x + 0.4 && v[2].abs() < e.design.half.y + 0.4).collect();
+                        assert!(own.is_empty() || (*s == Matte && own.len() < 900), "{plan:?} block {}: {} vertices of {s:?} of its own up on the building, one at {:?}", k + 1, own.len(), own[0]);
+                    }
+                }
+            }
+            assert!(same as f32 > total as f32 * if plan.is_house() { 0.3 } else { 0.6 }, "{plan:?} block {}: {same} of {total} vertices alike", k + 1);
+        }
+        // Drawn again, loaded, styled by a new book: the very same.
+        let mut back = World::from_ron(&w.to_ron().unwrap()).unwrap();
+        // A house next door is gone and another stands there.
+        back.land_value.fill(0.6);
+        let mut again = StyleBook::default();
+        again.refresh(&back, &BuildingRules::default());
+        for (k, b) in ids.iter().enumerate() {
+            assert_eq!(again.coat(*b), styles.coat(*b));
+            assert_eq!(drawn(&back, &again, *b).fingerprint(), all[k].fingerprint(), "{plan:?} block {} after a load", k + 1);
+        }
+    }
+}
+
+/// A suburb's houses are one plan with small changes: some built the other
+/// way around, their own color, their own porch.
+#[test]
+fn a_suburbs_houses_are_one_plan_with_small_changes() {
+    let (mut w, id) = (0..40).map(|seed| town(ResidentialSpec::Suburban, BlockPlan::House, seed)).find(|(w, id)| !w.estate.housing[*id].design.same).expect("most are");
+    w.finish_housing(id, u8::MAX);
+    let mut styles = StyleBook::default();
+    styles.refresh(&w, &BuildingRules::default());
+    let e = &w.estate.housing[id];
+    let ids = blocks(&w, id);
+    let around = (1..=ids.len() as u8).filter(|no| mirrored(&BlockLook { estate: e, plot: HousingPlot { estate: id, no: *no, shops: 0 }, floors: 2, held: false })).count();
+    assert!(around > 0 && around < ids.len(), "{around} of {} the other way around", ids.len());
+    let coats: std::collections::BTreeSet<String> = ids.iter().map(|b| format!("{:?}", styles.coat(*b))).collect();
+    assert!(coats.len() > 1, "each picks its own color");
+    // One plan: as tall, as wide.
+    let size = |b: &BuildingId| {
+        let g = drawn(&w, &styles, *b);
+        g.get(Shingles).positions.iter().chain(g.get(ClayTile).positions.iter()).map(|p| p[1]).fold(0.0f32, f32::max)
+    };
+    let tops: Vec<f32> = ids.iter().map(size).collect();
+    assert!(tops.iter().all(|t| (t - tops[0]).abs() < 0.02 && *t > 4.0), "{tops:?}");
+}
+
+/// Whatever stage it is in, a block's plot draws on its own ground, within
+/// the mesh budget, with no two faces fighting for one plane.
+#[test]
+fn every_stage_of_a_block_stays_on_its_plot() {
+    let mut wrong: Vec<String> = Vec::new();
+    for (spec, plan) in PLANS {
+        let (mut w, id) = town(spec, plan, 3);
+        let ids = blocks(&w, id);
+        let mut check = |w: &World, what: &str| {
+            let mut styles = StyleBook::default();
+            styles.refresh(w, &BuildingRules::default());
+            for b in &ids {
+                let g = drawn(w, &styles, *b);
+                let lot = &w.lots[w.buildings[*b].lot];
+                let no = w.buildings[*b].plot.housing.unwrap().no;
+                let mut worst = (0.0f32, String::new());
+                let mut low = 0.0f32;
+                for (_, s, m) in meshes(&g) {
+                    for p in &m.positions {
+                        let q = Vec2::new(p[0], p[2]);
+                        low = low.min(p[1]);
+                        if !p.iter().all(|v| v.is_finite()) {
+                            wrong.push(format!("{plan:?} {no} {what}: {s:?} is not finite"));
+                        }
+                        let over = if point_in_polygon(q, &lot.polygon) { 0.0 } else { distance_to_boundary(q, &lot.polygon) } - if s == Leaves { 0.6 } else { 0.0 };
+                        if over > worst.0 {
+                            worst = (over, format!("{s:?} at {:?} y {:.1}", w.estate.housing[id].blocks[no as usize - 1].at - q, p[1]));
+                        }
+                    }
+                }
+                if worst.0 > 1.0 || low < -0.3 {
+                    wrong.push(format!("{plan:?} {no} {what}: {:.1} m past its plot, lowest {low:.2}: {}", worst.0, worst.1));
+                }
+                let floors = w.buildings[*b].floors as usize;
+                let most = (4600 + 300 * floors + 2 * lot.area() as usize) * if what == "finished" { 1 } else { 2 };
+                if g.triangle_count() > most {
+                    wrong.push(format!("{plan:?} {no} {what}: {} triangles, {most} at most", g.triangle_count()));
+                }
+                let clashes = clash_list(&g);
+                if !clashes.is_empty() {
+                    wrong.push(format!("{plan:?} {no} {what}: {} faces fight, {}", clashes.len(), clashes[0].what));
+                }
+            }
+        };
+        check(&w, "waiting");
+        for b in &ids {
+            if let Some(c) = w.buildings[*b].construction.as_mut() {
+                c.progress = 0.55;
+            }
+        }
+        check(&w, "half built");
+        w.finish_housing(id, u8::MAX);
+        check(&w, "finished");
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}

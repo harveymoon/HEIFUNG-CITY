@@ -18,7 +18,7 @@ mod density;
 mod acquire;
 pub(in crate::world) use acquire::PlotBar;
 mod owners;
-mod price;
+pub(in crate::world) mod price;
 pub(in crate::world) use price::must_move;
 mod growth;
 #[cfg(test)]

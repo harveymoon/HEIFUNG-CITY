@@ -17,6 +17,7 @@ pub mod layout;
 pub mod names;
 
 use crate::buildings::{BuildingId, Tier};
+use crate::citizens::HouseholdId;
 use crate::districts::Look;
 use crate::estate::OwnerId;
 use glam::Vec2;
@@ -152,9 +153,8 @@ impl BlockPlan {
     /// Shops in the row at the foot of a building on the gate's street.
     pub fn shops(self) -> u8 {
         match self {
-            BlockPlan::Tower | BlockPlan::Luxe => 3,
-            BlockPlan::Walkup => 4,
-            BlockPlan::Slab => 5,
+            BlockPlan::Tower | BlockPlan::Luxe | BlockPlan::Walkup => 4,
+            BlockPlan::Slab => 6,
             BlockPlan::House => 0,
         }
     }
@@ -216,7 +216,10 @@ pub enum HousingState {
     /// The developer is buying the ground and pulling down what stood there.
     #[default]
     Clearing,
-    /// Homes are being sold off the plan and a phase of it goes up.
+    /// Homes are being sold off the plan until there is money for the next
+    /// phase.
+    Selling,
+    /// A phase of it goes up, homes selling meanwhile.
     Building,
     /// Sales dried up and the money ran out: the site stands still.
     Stopped,
@@ -228,6 +231,7 @@ impl HousingState {
     pub fn key(self) -> &'static str {
         match self {
             HousingState::Clearing => "clearing",
+            HousingState::Selling => "selling",
             HousingState::Building => "building",
             HousingState::Stopped => "stopped",
             HousingState::Finished => "finished",
@@ -249,6 +253,37 @@ pub struct Block {
     pub plot: Vec<Vec2>,
     /// The phase it goes up in, from 0.
     pub phase: u8,
+    /// Quarters of what it costs that are paid for.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub paid: u8,
+}
+
+/// The money of an estate: homes are sold before they are built, and that
+/// pays for the next phase (`world/housing/money.rs`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sales {
+    /// In its account now (the mirror of `Account::Housing`), $.
+    pub money: f64,
+    /// What the ground cost, $.
+    pub ground: f64,
+    /// Owed to the bank, and to the city that paid to have it finished, $.
+    pub loan: f64,
+    pub city: f64,
+    /// What a home is offered for, $.
+    pub price: f32,
+    /// Homes sold, and the part of the next one.
+    pub sold: u32,
+    pub part: f32,
+    /// Homes sold a day lately.
+    pub pace: f32,
+    /// Families of the town who have paid and wait for the keys.
+    pub buyers: Vec<HouseholdId>,
+    /// Since this day a load of materials could not be paid for.
+    pub short_since: Option<u32>,
+    /// The day the site stopped last, and how often it did.
+    pub stopped_day: u32,
+    pub stops: u8,
 }
 
 /// A housing estate.
@@ -260,6 +295,9 @@ pub struct HousingEstate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub developer: Option<OwnerId>,
     pub firm: String,
+    /// The firm that began it, once another took it over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
     pub design: Design,
     #[serde(default)]
     pub state: HousingState,
@@ -277,6 +315,8 @@ pub struct HousingEstate {
     pub started_day: u32,
     #[serde(default)]
     pub finished_day: u32,
+    #[serde(default)]
+    pub sales: Sales,
 }
 
 impl HousingEstate {

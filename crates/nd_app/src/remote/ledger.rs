@@ -45,6 +45,7 @@ pub fn account_name(w: &World, a: Account) -> String {
         Account::Owner(o) => w.estate.owners.get(o).map_or("an owner (gone)".into(), |o| o.name.clone()),
         Account::Tourist(_) => "a visitor".into(),
         Account::Tower(i) => w.skyline.developers.get(i as usize).map_or("a tower developer".into(), |d| d.name.clone()),
+        Account::Housing(h) => w.estate.housing.get(h).map_or("a housing estate".into(), |e| e.name.clone()),
     }
 }
 

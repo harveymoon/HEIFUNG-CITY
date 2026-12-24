@@ -238,7 +238,7 @@ pub fn generate_styled_extras(
 ) -> Geometry {
     let mut rng = rng_for(seed, 13);
     // [r46-estates] A block of an estate is what the estate's design says.
-    let (floors, tier) = extras.housing.map_or((floors, tier), |b| (b.estate.design.floors, b.estate.design.tier));
+    let (floors, tier) = extras.housing.map_or((floors, tier), |b| (b.floors, b.estate.design.tier));
     let r = rules.for_land_use(land_use);
     // [districts] A look re-tints the walls, windows and signs.
     let tinted = extras.look.filter(|_| extras.service.is_none() && extras.plant.is_none()).map(|l| district::apply(l, rules.style(tier), r, palette));

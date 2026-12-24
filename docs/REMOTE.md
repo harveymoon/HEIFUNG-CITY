@@ -124,7 +124,7 @@ the replies back. So:
 Every example is the POST body; the reply always carries `"ok"`.
 
 **Other names.** Some commands answer to other names as well (`help` lists them under `aliases`):
-`add_interchange` (`interchange`); `airlift` (`chinook`); `tracks` (`gravel_roads`); `pave` (`pave_track`); `military` (`military_base`, `army_base`); `audio` (`sound`); `building_notes` (`notes`); `bus_lane` (`bus_lanes`); `cable` (`cable_car`, `gondola`, `cablecar`); `campus` (`university`); `city_name` (`city_identity`); `city_story` (`citystory`); `cleanup` (`clean_up`); `committee_meeting` (`meeting`); `connectivity` (`stranded`, `no_route`); `containers` (`boxes`); `corps` (`corp`, `megacorp`); `crosswalk` (`crosswalks`); `dirt_at` (`contamination_at`); `district` (`districts`); `estate` (`land_market`); `favourite` (`favorite`); `foot_wear` (`worn_paths`); `frame_stats` (`frames`); `get` (`dump`); `graphics` (`quality`); `grounds_junctions` (`park_junctions`); `heat_vision` (`heat`); `islands` (`ferry_islands`); `ledger` (`money`, `books`); `level_crossings` (`level_crossing`, `crossings`, `rail_crossings`); `lot_memory` (`what_stood_here`, `lot_history`); `megablock` (`megablocks`, `arcology`); `photo_mode` (`photo`); `pressure` (`pressures`); `pressure_where` (`show_where`); `replay` (`trip_replay`); `road_use` (`set_road`, `road_edit`); `roads` (`road_condition`, `road_budget`); `shore` (`waterfront`); `skyline` (`towers`, `height_limit`); `stadium_game` (`game_day`); `street_events` (`nights`); `subway` (`metro`); `talk` (`chat`); `taxes` (`tax`); `tiles` (`land_tiles`); `timetable` (`timetables`, `schedule`); `tolls` (`toll`); `tourism` (`tourists`); `tow_car` (`tow`, `boot`); `food_trucks` (`trucks`, `street_vendors`); `boats` (`private_boats`); `under_decks` (`undercroft`, `bays`); `walk_crossings` (`crossing_use`); `walk_networks` (`walknets`, `pedestrian_networks`); `widen_roundabout` (`widen_ring`); `yards` (`out_front`, `yard_props`); `zoom_to` (`zoom`).
+`add_interchange` (`interchange`); `airlift` (`chinook`); `tracks` (`gravel_roads`); `pave` (`pave_track`); `military` (`military_base`, `army_base`); `audio` (`sound`); `building_notes` (`notes`); `bus_lane` (`bus_lanes`); `cable` (`cable_car`, `gondola`, `cablecar`); `campus` (`university`); `city_name` (`city_identity`); `city_story` (`citystory`); `cleanup` (`clean_up`); `committee_meeting` (`meeting`); `connectivity` (`stranded`, `no_route`); `containers` (`boxes`); `corps` (`corp`, `megacorp`); `crosswalk` (`crosswalks`); `dirt_at` (`contamination_at`); `district` (`districts`); `estate` (`land_market`); `favourite` (`favorite`); `foot_wear` (`worn_paths`); `frame_stats` (`frames`); `get` (`dump`); `graphics` (`quality`); `grounds_junctions` (`park_junctions`); `heat_vision` (`heat`); `housing` (`housing_estate`, `housing_estates`); `islands` (`ferry_islands`); `ledger` (`money`, `books`); `level_crossings` (`level_crossing`, `crossings`, `rail_crossings`); `lot_memory` (`what_stood_here`, `lot_history`); `megablock` (`megablocks`, `arcology`); `photo_mode` (`photo`); `pressure` (`pressures`); `pressure_where` (`show_where`); `replay` (`trip_replay`); `road_use` (`set_road`, `road_edit`); `roads` (`road_condition`, `road_budget`); `shore` (`waterfront`); `skyline` (`towers`, `height_limit`); `stadium_game` (`game_day`); `street_events` (`nights`); `subway` (`metro`); `talk` (`chat`); `taxes` (`tax`); `tiles` (`land_tiles`); `timetable` (`timetables`, `schedule`); `tolls` (`toll`); `tourism` (`tourists`); `tow_car` (`tow`, `boot`); `food_trucks` (`trucks`, `street_vendors`); `boats` (`private_boats`); `under_decks` (`undercroft`, `bays`); `walk_crossings` (`crossing_use`); `walk_networks` (`walknets`, `pedestrian_networks`); `widen_roundabout` (`widen_ring`); `yards` (`out_front`, `yard_props`); `zoom_to` (`zoom`).
 
 `help` is checked against the dispatcher by a unit test (`remote::dispatch_tests`): every command
 it runs is documented in `help` or named as an alias, and nothing else is. [r16-docs] And this file
@@ -1658,6 +1658,26 @@ inside_share_yesterday, inside_total}, jobs_moved_inside_total, `tenants` [{id, 
 ```json
 {"cmd": "megablock", "action": "force", "progress": 0.6}
 {"cmd": "megablock", "action": "force"}
+```
+
+### Housing estates [r46-estates]
+
+A developer's estate: one building, 4 to 12 times over, on plots side by side laid out anew, with a
+shared garden, a gate with its name and shops along the street (`nd_sim::housing` has the limits, the
+plans and the names). `inspect {building}` carries `housing` (null otherwise): estate, name, block,
+blocks, firm, state, shops.
+
+`housing {action?}` (also `housing_estate`, `housing_estates`):
+
+| action | fields | reply |
+| --- | --- | --- |
+| `list` (default) | | `estates` [{id, name, firm, state (`clearing`, `building`, `stopped`, `finished`), phase, phases, pos, gate, facing, `design` {plan, look, tier, floors, same}, homes, started_day, finished_day, `blocks` [{no, phase, at, building, progress, waits, homes, households}], site}], `city` and `districts` [{id, name, tally}] {plots, estate_plots, share}, `log`, `rules` |
+| `start` | `near`? [x,y], `radius`? (300), `plan`? (`tower`, `slab`, `walkup`, `luxe`, `house`), `bar`? (`empty`, `low`, `any`), `most`?, `seed`? | dev: an estate here now, its ground cleared at once; `started` |
+| `finish` | `id`, `phase`? | dev: its blocks (up to the end of that phase) stand finished; `estate` |
+
+```json
+{"cmd": "housing", "action": "start", "near": [325, -414], "radius": 400, "plan": "tower", "most": 8}
+{"cmd": "housing", "action": "finish", "id": "0:1", "phase": 2}
 ```
 
 ### Skyline: skyscrapers, supertalls, megatalls [supertall]

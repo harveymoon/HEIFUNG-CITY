@@ -779,6 +779,17 @@ pub(super) static COMMANDS: &[Cmd] = &[
     Cmd { name: "megablock", aliases: &["megablocks", "arcology"], effect: Game, run: |cmd, ctx| megablock::command(cmd, &mut ctx.sim.world), help: &[
         ("action", "summary (default: every block with what is inside, its trips inside/out and sky garden visits; each corp may build or why not; stats) | start {corp?, force} (a corp breaks ground now; force (dev) skips the population, age and holdings gates) | force {corp?, progress 0..1} (dev: start if needed, clear the plots, set the stage; no progress = built and open)"),
     ] },
+    Cmd { name: "housing", aliases: &["housing_estate", "housing_estates"], effect: Game, run: |cmd, ctx| housing::command(cmd, &mut ctx.sim.world), help: &[
+        ("action", "list (default: every housing estate with its design, state, phase and blocks; the share of the plots estates hold in the city and by district; the limits) | start (dev: an estate here now, its ground cleared at once) | finish (dev: its blocks stand finished)"),
+        ("near", "start: [x,y] build within `radius` m of here (else anywhere)"),
+        ("radius", "start: meters (default 300)"),
+        ("plan", "start: tower | slab | walkup | luxe | house (else what the district builds)"),
+        ("bar", "start: what may stand on the ground: empty | low | any (default)"),
+        ("most", "start: at most so many blocks (4-12)"),
+        ("seed", "start: another estate for another number"),
+        ("id", "finish: the estate"),
+        ("phase", "finish: up to the end of this phase (else all of it)"),
+    ] },
     Cmd { name: "campus", aliases: &["university"], effect: Game, run: |cmd, ctx| corp::campus(cmd, &mut ctx.sim.world), help: &[
         ("action", "summary (default) | grow {building, days} (dev: run the campus's days with one annex each, sites finished)"),
     ] },
@@ -1554,7 +1565,7 @@ mod dispatch_tests {
     /// [r27-panes] Every field `inspect` gives today (filled from a run on
     /// the demo city, 2026-12-03).
     const CITIZEN_FIELDS: &[&str] = &["activity", "age", "appearance", "arrived_day", "artist", "asleep", "bike_at", "bike_pos", "car_whereabouts", "class", "commute", "doing", "driving_truck", "favourite", "groceries", "heading", "holdings", "home", "home_name", "household", "hungry_days", "id", "income", "inside", "job_title", "life_stage", "memories", "mode", "mood", "name", "owns_bike", "owns_car", "parked_at", "personality", "places", "pos", "pose", "raised_level", "rent", "rent_stress_days", "role", "role_label", "satiety", "savings", "social", "spotlight", "stress", "thought", "travel", "vehicles", "visible", "wakefulness", "way_height", "work", "work_name"];
-    const BUILDING_FIELDS: &[&str] = &["bike_racks", "block_density", "brand", "built_day", "business", "campground", "car_access", "condition", "containers", "demand_mw", "demand_now_mw", "demolition", "depot", "dilapidated", "dirt", "district", "extension", "fishing", "floors", "footfall_hour", "footfall_today", "homes", "id", "jobs", "land", "land_use", "land_value", "look", "lot", "megablock", "name", "national_park", "non_conforming", "park", "parking", "parking_office", "place", "plant", "pos", "powered", "rail", "redevelopment", "rent", "residents", "site", "split", "staff", "story", "style", "taxis_and_freight", "tenant_of", "tenants", "tier", "tow_company", "tower", "under_construction", "units", "units_vacant", "unpowered_hours_today", "use", "visitors", "wage", "what_stood_here", "workers"];
+    const BUILDING_FIELDS: &[&str] = &["bike_racks", "block_density", "brand", "built_day", "business", "campground", "car_access", "condition", "containers", "demand_mw", "demand_now_mw", "demolition", "depot", "dilapidated", "dirt", "district", "extension", "fishing", "floors", "footfall_hour", "footfall_today", "homes", "housing", "id", "jobs", "land", "land_use", "land_value", "look", "lot", "megablock", "name", "national_park", "non_conforming", "park", "parking", "parking_office", "place", "plant", "pos", "powered", "rail", "redevelopment", "rent", "residents", "site", "split", "staff", "story", "style", "taxis_and_freight", "tenant_of", "tenants", "tier", "tow_company", "tower", "under_construction", "units", "units_vacant", "unpowered_hours_today", "use", "visitors", "wage", "what_stood_here", "workers"];
     const CAR_FIELDS: &[&str] = &["at_stop", "containers", "crew", "driver", "errand", "heading", "id", "jam", "journey", "kind", "label", "lanes", "model", "occupants", "pos", "route_lanes_left", "speed_kmh", "traffic", "trip", "why", "wreck"];
 
     /// [talk] A chat through the remote API: offline the stand-in answers

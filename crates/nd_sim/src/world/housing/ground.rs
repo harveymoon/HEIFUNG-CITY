@@ -13,16 +13,17 @@ pub enum HousingBar {
     /// Nothing: empty plots.
     #[default]
     Empty,
-    /// Low old houses the market may buy.
-    Low,
-    /// Whatever the market may buy (the developer tools).
+    /// Old houses the market may buy, where the new homes pay for the old.
+    Old,
+    /// Whatever the market put up (the developer tools).
     Any,
 }
 
-/// Most floors of an old house a developer pulls down for an estate.
-const OLD_FLOORS: u8 = 4;
 /// Days a house stands before anyone buys it for its plot.
 const OLD_DAYS: u64 = 20;
+/// The ground, with what stands on it, costs at most this share of what the
+/// estate's homes sell for: empty land, or a street of few and cheap homes.
+const GROUND_SHARE: f64 = 0.22;
 /// Blocks of plots measured for one estate, the most promising first.
 const TRIES: usize = 6;
 
@@ -59,6 +60,16 @@ pub struct HousingSite {
 impl HousingSite {
     pub fn center(&self) -> Vec2 {
         self.plots.iter().map(|p| p.at).sum::<Vec2>() / self.plots.len().max(1) as f32
+    }
+
+    /// The design of its buildings, drawn from `seed`.
+    pub fn design(&self, seed: u64, same: bool) -> Design {
+        Design { seed, plan: self.plan, look: Some(self.look), tier: self.tier, floors: self.floors, half: self.plan.fit().half, same }
+    }
+
+    /// Homes in the buildings that go up first.
+    pub fn first_phase_homes(&self) -> u32 {
+        phases(self.plots.len()).iter().filter(|p| **p == 0).count() as u32 * self.design(0, true).homes() as u32
     }
 }
 
@@ -124,43 +135,72 @@ impl World {
     }
 
     /// Could a developer have lot `lid` for an estate, and in which
-    /// architecture?
-    fn housing_lot(&self, lid: LotId, bar: HousingBar) -> Option<(Look, Custom)> {
-        let l = self.lots.get(lid)?;
-        if l.land_use != LandUse::Residential || l.polygon.len() < 3 || l.shore.is_waterfront() || l.park.is_some() {
-            return None;
+    /// architecture? Else why not.
+    fn housing_lot(&self, lid: LotId, bar: HousingBar) -> Result<(Look, Custom), String> {
+        let l = self.lots.get(lid).ok_or("no such plot")?;
+        if l.land_use != LandUse::Residential {
+            return Err("not for homes".into());
         }
-        let look = self.district_look_for(lid, LandUse::Residential)?;
-        let custom = custom(Some(look))?;
+        if l.polygon.len() < 3 || l.shore.is_waterfront() || l.park.is_some() {
+            return Err("a park or on the water".into());
+        }
+        let look = self.district_look_for(lid, LandUse::Residential).ok_or("a district with no architecture of its own")?;
+        let custom = custom(Some(look)).ok_or("nobody builds estates in this architecture")?;
         if let Some(b) = l.building {
-            if bar == HousingBar::Empty || !self.housing_buyable(b, bar) {
-                return None;
+            if bar == HousingBar::Empty {
+                return Err("built on".into());
             }
+            self.housing_buyable(b, bar)?;
         }
-        let barred = self.estate.rezoned.contains_key(&lid) || self.estate.in_nimby(l.center) || self.under_a_deck(lid) || self.lot_on_track(lid);
-        (!barred && self.site_clear(lid, SiteRule::ANY_NOT_HISTORIC)).then_some((look, custom))
+        if self.estate.rezoned.contains_key(&lid) || self.estate.in_nimby(l.center) || self.under_a_deck(lid) || self.lot_on_track(lid) || !self.site_clear(lid, SiteRule::ANY_NOT_HISTORIC) {
+            return Err("taken: rezoned, by a mansion, under a deck or promised".into());
+        }
+        Ok((look, custom))
     }
 
-    /// May a developer buy `bid` to pull it down for an estate?
-    fn housing_buyable(&self, bid: BuildingId, bar: HousingBar) -> bool {
-        let Some(b) = self.buildings.get(bid) else { return false };
-        if self.may(bid, MarketAction::Buy).is_err() || b.plot.merged() {
-            return false;
+    /// May a developer buy `bid` to pull it down for an estate? Else why not.
+    fn housing_buyable(&self, bid: BuildingId, bar: HousingBar) -> Result<(), String> {
+        let b = self.buildings.get(bid).ok_or("gone")?;
+        if b.plot.merged() {
+            return Err("stands on joined plots".into());
         }
-        bar == HousingBar::Any
-            || (b.floors <= OLD_FLOORS
-                && b.tier < Tier::High
-                && b.plot.form.is_none()
-                && b.redev_offer.is_none()
-                && b.notice_until.is_none()
-                && !self.in_densify_deal(bid)
-                && self.clock.tick.saturating_sub(b.built_tick) >= OLD_DAYS * 1440)
+        match self.may(bid, MarketAction::Buy) {
+            // The developer tools take a building site too.
+            Err(super::super::may::MarketRefusal::NotOperating) if bar == HousingBar::Any && b.is_grown() && b.demolition.is_none() => return Ok(()),
+            Err(no) => return Err(no.why()),
+            Ok(()) if bar == HousingBar::Any => return Ok(()),
+            Ok(()) => {}
+        }
+        if b.tier == Tier::High || b.plot.form.is_some() {
+            return Err("too good to pull down".into());
+        }
+        if b.redev_offer.is_some() || b.notice_until.is_some() || self.in_densify_deal(bid) {
+            return Err("sold to someone else".into());
+        }
+        if self.clock.tick.saturating_sub(b.built_tick) < OLD_DAYS * 1440 {
+            return Err("nearly new".into());
+        }
+        Ok(())
+    }
+
+    /// The developer tools' answer to "why is there no estate here": of the
+    /// plots within `r` of `at`, how many a developer could have and why not
+    /// the rest; the groups they lie in, with the plots and ground of each,
+    /// and how many ways each could be laid out for `plan`.
+    pub fn housing_ground_report(&self, at: Vec2, r: f32, plan: BlockPlan, bar: HousingBar) -> (BTreeMap<String, usize>, Vec<(Vec2, usize, f32, usize)>) {
+        let mut why: BTreeMap<String, usize> = BTreeMap::new();
+        for (lid, _) in self.lots.iter().filter(|(_, l)| l.center.distance(at) <= r) {
+            *why.entry(self.housing_lot(lid, bar).map_or_else(|e| e, |_| "could be had".into())).or_default() += 1;
+        }
+        let quarters = self.housing_quarters(bar, Some((at, r)));
+        let ways = |q: &Quarter| if plan.is_house() { self.house_rows(q, plan, MAX_BLOCKS).len() } else { self.laid_blocks(q, plan, MAX_BLOCKS).len() };
+        (why, quarters.iter().map(|q| (self.lots[q.lots[0]].center, q.lots.len(), q.area, ways(q))).collect())
     }
 
     /// The groups of plots a developer could take, each of one architecture.
     fn housing_quarters(&self, bar: HousingBar, near: Option<(Vec2, f32)>) -> Vec<Quarter> {
         let close = |p: Vec2| near.is_none_or(|(at, r)| p.distance(at) <= r + 200.0);
-        let open: Vec<(LotId, Look, Custom)> = self.lots.iter().filter(|(_, l)| close(l.center)).filter_map(|(id, _)| self.housing_lot(id, bar).map(|(look, c)| (id, look, c))).collect();
+        let open: Vec<(LotId, Look, Custom)> = self.lots.iter().filter(|(_, l)| close(l.center)).filter_map(|(id, _)| self.housing_lot(id, bar).ok().map(|(look, c)| (id, look, c))).collect();
         if open.len() < MIN_BLOCKS {
             return Vec::new();
         }
@@ -278,9 +318,16 @@ impl World {
         sites.into_iter().find(|s| {
             let m2 = crate::geom::polygon_area(&s.outline).abs();
             fits(s.plots.len(), m2 * 0.95)
+                && (order.bar == HousingBar::Any || self.ground_pays(s))
                 && order.near.is_none_or(|(at, r)| s.center().distance(at) <= r + 60.0)
                 && !self.estate.housing.values().any(|e| e.design.plan == plan && layout::apart(&e.site, &s.outline) < SAME_DESIGN_M)
         })
+    }
+
+    /// Do the homes on `s` pay for its ground and what stands there?
+    fn ground_pays(&self, s: &HousingSite) -> bool {
+        let homes = s.design(0, true).homes() as f64 * s.plots.len() as f64;
+        self.plots_price(&s.lots) <= homes * crate::world::estate::price::unit_worth(s.tier) * GROUND_SHARE
     }
 
     /// What `plan` would be on `lots`: its floors and its tier; `None` where
@@ -326,7 +373,7 @@ impl World {
         // Where the house stands on each plot: square to its street, in the
         // middle of its front.
         let place = |lid: LotId| -> Option<(Vec2, Vec2)> {
-            let l = self.lots.get(lid).filter(|l| l.building.is_none())?;
+            let l = self.lots.get(lid)?;
             self.estate_lot(&l.polygon, LandUse::Residential)?;
             let facing = l.front_dir;
             let half = fit.half + Vec2::splat(0.5);

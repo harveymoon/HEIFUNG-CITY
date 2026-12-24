@@ -70,7 +70,7 @@ impl<'a> Plot<'a> {
         let d = &e.design;
         let look = design(lot, finish, extras, b, KEPT);
         let s = Scheme::of(&look, &mut nd_sim::rng_for(look.seed, 13));
-        let mut c = Ctx::new(lot, style_of(d.plan), LandUse::Residential, d.floors, d.tier, 1.0 - KEPT, mix_hash(d.seed, 0x6A2D), finish, extras);
+        let mut c = Ctx::new(lot, style_of(d.plan), LandUse::Residential, b.floors, d.tier, 1.0 - KEPT, mix_hash(d.seed, 0x6A2D), finish, extras);
         let own = c.frame;
         if !d.plan.is_house() {
             let shared = Frame { center: e.walk[0], width: own.width, depth: own.depth, ..Frame::along_street(block.facing) };

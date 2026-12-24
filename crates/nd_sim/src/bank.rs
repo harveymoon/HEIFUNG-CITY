@@ -37,6 +37,7 @@ use crate::buildings::BuildingId;
 use crate::citizens::{CitizenId, HouseholdId};
 use crate::economy::{Flow, FLOWS};
 use crate::estate::OwnerId;
+use crate::housing::HousingId;
 use crate::tourism::TouristId;
 use serde::{Deserialize, Serialize};
 use slotmap::{Key, KeyData};
@@ -96,6 +97,8 @@ pub enum Account {
     Tourist(TouristId),
     /// A supertall developer (`TowerDeveloper::capital`), by its index.
     Tower(u16),
+    /// [r46-estates] A housing estate's own books (`housing::Sales::money`).
+    Housing(HousingId),
 }
 
 impl Account {
@@ -117,6 +120,7 @@ impl Account {
             Account::Owner(o) => format!("owner {}", k(o.data())),
             Account::Tourist(t) => format!("tourist {}", k(t.data())),
             Account::Tower(i) => format!("tower {i}"),
+            Account::Housing(h) => format!("estate {}", k(h.data())),
         }
     }
 
@@ -143,6 +147,7 @@ impl Account {
             "owner" | "company" => Account::Owner(key()?.into()),
             "tourist" => Account::Tourist(key()?.into()),
             "tower" => Account::Tower(id.parse().ok()?),
+            "estate" | "housing" => Account::Housing(key()?.into()),
             _ => return None,
         })
     }
@@ -155,6 +160,7 @@ impl Account {
             Account::Business(b) => b.data().as_ffi(),
             Account::Owner(o) => o.data().as_ffi(),
             Account::Tourist(t) => t.data().as_ffi(),
+            Account::Housing(h) => h.data().as_ffi(),
             _ => 0,
         }
     }
@@ -680,6 +686,8 @@ pub struct Bank {
     tourists: Slots,
     #[serde(skip)]
     towers: Vec<Entry>,
+    #[serde(skip)]
+    housing: Slots,
 }
 
 impl Bank {
@@ -700,6 +708,7 @@ impl Bank {
             Account::Business(_) => &self.businesses,
             Account::Owner(_) => &self.owners,
             Account::Tourist(_) => &self.tourists,
+            Account::Housing(_) => &self.housing,
             _ => return None,
         })
     }
@@ -711,6 +720,7 @@ impl Bank {
             Account::Business(_) => &mut self.businesses,
             Account::Owner(_) => &mut self.owners,
             Account::Tourist(_) => &mut self.tourists,
+            Account::Housing(_) => &mut self.housing,
             _ => return None,
         })
     }
@@ -862,6 +872,7 @@ impl Bank {
             Account::Business(_) => (Account::Business(d.into()), Class::Business),
             Account::Owner(_) => (Account::Owner(d.into()), Class::Company),
             Account::Tourist(_) => (Account::Tourist(d.into()), Class::Tourist),
+            Account::Housing(_) => (Account::Housing(d.into()), Class::Company),
             _ => return,
         };
         self.close(a, class);
@@ -875,6 +886,7 @@ impl Bank {
         v.extend(self.businesses.keys().map(|k| Account::Business(KeyData::from_ffi(k).into())));
         v.extend(self.owners.keys().map(|k| Account::Owner(KeyData::from_ffi(k).into())));
         v.extend(self.tourists.keys().map(|k| Account::Tourist(KeyData::from_ffi(k).into())));
+        v.extend(self.housing.keys().map(|k| Account::Housing(KeyData::from_ffi(k).into())));
         v
     }
 
@@ -895,11 +907,12 @@ impl Bank {
             + self.businesses.sum()
             + self.owners.sum()
             + self.tourists.sum()
+            + self.housing.sum()
     }
 
     /// Accounts with an entry.
     pub fn accounts(&self) -> usize {
-        4 + self.towers.len() + self.households.len() + self.persons.len() + self.businesses.len() + self.owners.len() + self.tourists.len()
+        4 + self.towers.len() + self.households.len() + self.persons.len() + self.businesses.len() + self.owners.len() + self.tourists.len() + self.housing.len()
     }
 
     /// Close the day: today's totals into the history.

@@ -36,10 +36,11 @@ impl World {
     // ── starting one ───────────────────────────────────────────────────────
 
     /// A developer may start another estate tonight: while homes are wanted,
-    /// no more than a few are going up and the limits leave room.
+    /// no more than a few are going up, stand still or stand empty, and the
+    /// limits leave room.
     pub(super) fn plan_housing(&mut self) {
         let people = self.citizens.len();
-        let busy = self.estate.housing.values().filter(|e| e.state != HousingState::Finished).count();
+        let busy = self.estate.housing.values().filter(|e| e.state != HousingState::Finished || self.housing_stands_empty(e)).count();
         if busy >= going_up(people) || self.homes_wanted() <= 0.0 {
             return;
         }
@@ -52,10 +53,12 @@ impl World {
         let mut order = HousingOrder { seed, ..Default::default() };
         let mut site = self.housing_site(&order, Some(&room));
         if site.is_none() && hash01(seed, 2, 0) < LIVED_IN_CHANCE {
-            order.bar = HousingBar::Low;
+            order.bar = HousingBar::Old;
             site = self.housing_site(&order, Some(&room)).filter(|s| self.can_rehouse(self.living_on(s)));
         }
-        if let Some(site) = site {
+        // The town wants the homes of the first phase; what comes after
+        // nobody asks.
+        if let Some(site) = site.filter(|s| self.first_phase_wanted(s.first_phase_homes())) {
             self.start_housing(site, seed);
         }
     }
@@ -71,26 +74,20 @@ impl World {
         let mut rng = crate::rng_for(seed, 0x0E57);
         let dev = self.builder_for(site.lots[0], &mut rng);
         let firm = self.estate.owners.get(dev).map(|o| o.name.clone()).unwrap_or_default();
-        let design = Design {
-            seed: self.fresh_seed(),
-            plan: site.plan,
-            look: Some(site.look),
-            tier: site.tier,
-            floors: site.floors,
-            half: site.plan.fit().half,
-            same: hash01(seed, 3, 0) < site.custom.same,
-        };
+        let design = site.design(self.fresh_seed(), hash01(seed, 3, 0) < site.custom.same);
         let taken: std::collections::BTreeSet<&str> = self.estate.housing.values().map(|e| e.name.as_str()).collect();
         let name = names::name(site.plan, Some(site.look), design.seed, |n| taken.contains(n));
         let phase = phases(site.plots.len());
-        let blocks: Vec<Block> = site.plots.iter().zip(phase).map(|(p, phase)| Block { building: None, at: p.at, facing: p.facing, plot: p.plot.clone(), phase }).collect();
+        let blocks: Vec<Block> = site.plots.iter().zip(phase).map(|(p, phase)| Block { building: None, at: p.at, facing: p.facing, plot: p.plot.clone(), phase, paid: 0 }).collect();
         let n = blocks.len();
         let what = format!("{n} {}s", site.plan.unit());
         let pos = site.center();
+        let sales = Sales { ground: self.plots_price(&site.lots), ..Default::default() };
         let e = HousingEstate {
             name: name.clone(),
             developer: Some(dev),
             firm: firm.clone(),
+            before: None,
             design,
             state: HousingState::Clearing,
             blocks,
@@ -100,6 +97,7 @@ impl World {
             phase: 0,
             started_day: self.clock.day() as u32,
             finished_day: 0,
+            sales,
         };
         let floors = e.design.floors;
         let id = self.estate.housing.insert(e);
@@ -115,13 +113,23 @@ impl World {
 
     /// The next step of one estate.
     pub(super) fn step_housing(&mut self, id: HousingId) {
+        let day = self.clock.day() as u32;
         let Some(e) = self.estate.housing.get(id) else { return };
         match e.state {
             HousingState::Clearing => {
                 if self.clear_housing_ground(id) && self.lay_out_housing(id) {
-                    self.release_phase(id);
-                } else if self.estate.housing.get(id).is_some_and(|e| self.clock.day() as u32 > e.started_day + CLEAR_DAYS) {
+                    self.open_housing_books(id);
+                    self.step_housing(id);
+                } else if self.estate.housing.get(id).is_some_and(|e| day > e.started_day + CLEAR_DAYS) {
                     self.drop_housing_deal(id);
+                }
+            }
+            HousingState::Selling => {
+                if self.housing_can_start(e) {
+                    self.estate.housing[id].state = HousingState::Building;
+                    self.release_phase(id);
+                } else if self.housing_kept_waiting(e) {
+                    self.stop_housing(id);
                 }
             }
             HousingState::Building => {
@@ -130,12 +138,26 @@ impl World {
                 if blocks.iter().all(|(_, p)| *p >= 1.0) {
                     self.housing_done(id);
                 } else if e.phase < last && blocks.iter().filter(|(k, _)| *k <= e.phase).all(|(_, p)| *p >= TOPPED_OUT) {
-                    self.estate.housing[id].phase += 1;
-                    self.release_phase(id);
+                    let e = &mut self.estate.housing[id];
+                    e.phase += 1;
+                    e.state = HousingState::Selling;
+                    e.sales.short_since = Some(day);
+                    self.step_housing(id);
+                } else if self.housing_kept_waiting(e) {
+                    self.stop_housing(id);
                 }
             }
-            HousingState::Stopped | HousingState::Finished => {}
+            HousingState::Stopped => {
+                if self.housing_can_start(e) {
+                    let text = format!("Homes sell again at {}: the cranes turn", e.name);
+                    self.resume_housing(id, text);
+                } else {
+                    self.sell_stopped_housing(id);
+                }
+            }
+            HousingState::Finished => {}
         }
+        self.settle_housing_books(id);
     }
 
     /// Buy what stands on the estate's ground and pull it down, its families
@@ -201,7 +223,8 @@ impl World {
             return false;
         };
         let e = &mut self.estate.housing[id];
-        e.state = HousingState::Building;
+        e.state = HousingState::Selling;
+        e.sales.short_since = Some(self.clock.day() as u32);
         for b in &mut e.blocks {
             b.plot = Vec::new();
         }
@@ -252,10 +275,12 @@ impl World {
         self.events.push(SimEvent::BuildingBuilt(bid));
     }
 
-    /// The builders start on the blocks of the estate's phase.
-    fn release_phase(&mut self, id: HousingId) {
-        let Some(e) = self.estate.housing.get(id) else { return };
-        let ids: Vec<BuildingId> = e.blocks.iter().filter(|b| b.phase == e.phase).filter_map(|b| b.building).collect();
+    /// The builders start on the blocks of the estate's phase, or go on
+    /// with what stands unfinished.
+    pub(super) fn release_phase(&mut self, id: HousingId) {
+        let Some(e) = self.estate.housing.get_mut(id) else { return };
+        e.sales.short_since = None;
+        let ids: Vec<BuildingId> = e.blocks.iter().filter(|b| b.phase <= e.phase).filter_map(|b| b.building).filter(|b| self.buildings.get(*b).is_some_and(|b| b.construction.as_ref().is_some_and(|c| c.held))).collect();
         for bid in ids {
             self.hold_site(bid, false);
             self.economy.homes_building += self.buildings[bid].planned_capacity().0 as u32;
@@ -274,12 +299,13 @@ impl World {
     }
 
     /// Why block `bid` stands still, for its card.
-    pub(in crate::world) fn housing_holdup(&self, bid: BuildingId) -> (&'static str, String) {
+    pub fn housing_holdup(&self, bid: BuildingId) -> (&'static str, String) {
         match self.housing_of(bid) {
             Some((_, e, _)) if e.state == HousingState::Stopped => ("stopped", format!("{} has run out of money for {}: nobody works here.", e.firm, e.name)),
             Some((_, e, p)) => {
-                let k = e.blocks.get(p.no as usize - 1).map_or(0, |b| b.phase) + 1;
-                ("phase", format!("Waits for its turn: {} of {} goes up in phase {k} of {}.", e.block_label(p.no), e.name, e.phases()))
+                let k = e.blocks.get(p.no as usize - 1).map_or(0, |b| b.phase);
+                let why = if e.state == HousingState::Selling && k == e.phase { "the crews start once enough of its homes are sold" } else { "the phase before it goes up first" };
+                ("phase", format!("{} of {} goes up in phase {} of {}: {why}.", capital(&e.block_label(p.no)), e.name, k + 1, e.phases()))
             }
             None => ("stopped", "Nobody works here.".into()),
         }
@@ -331,17 +357,10 @@ impl World {
                 self.finish_construction(bid);
             }
         }
+        for b in self.estate.housing[id].blocks.iter_mut().filter(|b| b.phase <= phase) {
+            b.paid = Construction::DELIVERIES;
+        }
         self.step_housing(id);
-    }
-
-    /// Does the building of block `no` stand clear of its plot's edges? (For
-    /// the tests.)
-    #[cfg(test)]
-    pub(super) fn block_fits(&self, id: HousingId, i: usize) -> bool {
-        let e = &self.estate.housing[id];
-        let b = &e.blocks[i];
-        let lot = &self.lots[self.buildings[b.building.unwrap()].lot];
-        crate::geom::poly_inside(&lot.polygon, &crate::housing::layout::corners(b.at, b.facing, e.design.half))
     }
 }
 

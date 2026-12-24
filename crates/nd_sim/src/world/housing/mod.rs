@@ -1,7 +1,8 @@
 //! [r46-estates] Housing estates on the `World`: one developer puts up the
 //! same building four to twelve times (`crate::housing` has the limits, the
 //! plans and the record). `ground.rs` finds the plots, `build.rs` buys and
-//! lays them out and builds phase by phase.
+//! lays them out and builds phase by phase, `money.rs` sells the homes and
+//! says what becomes of a developer whose money runs out.
 //!
 //! Costs: one pass over the estates a night; the search for ground runs only
 //! on a night one may start. Draws come from hashes, never the world's own
@@ -15,6 +16,7 @@ use crate::housing::*;
 
 mod build;
 mod ground;
+mod money;
 #[cfg(test)]
 mod tests;
 pub use build::HousingOrder;
@@ -52,24 +54,28 @@ impl World {
     pub(in crate::world) fn daily_housing(&mut self) {
         crate::prof_scope!("daily_housing");
         self.prune_housing();
+        self.sell_homes();
         for id in self.estate.housing.keys().collect::<Vec<_>>() {
             self.step_housing(id);
         }
+        self.wait_for_homes();
         self.plan_housing();
     }
 
     /// Blocks that burned down or were bulldozed are off the books; an
-    /// estate with none left is forgotten.
+    /// estate is forgotten with the last rubble of its last block (what
+    /// comes down is drawn as what it was).
     fn prune_housing(&mut self) {
         if self.estate.housing.is_empty() {
             return;
         }
         let buildings = &self.buildings;
+        let known: std::collections::BTreeSet<HousingId> = buildings.values().filter_map(|b| b.plot.housing).map(|p| p.estate).collect();
         self.estate.housing.retain(|id, e| {
             for b in &mut e.blocks {
                 b.building = b.building.filter(|x| buildings.get(*x).is_some_and(|x| !x.being_demolished() && x.plot.housing.is_some_and(|p| p.estate == id)));
             }
-            e.state == HousingState::Clearing || e.blocks.iter().any(|b| b.building.is_some())
+            e.state == HousingState::Clearing || known.contains(&id)
         });
         let housing = &self.estate.housing;
         for b in self.buildings.values_mut().filter(|b| b.demolition.is_none() && b.plot.housing.is_some_and(|p| !housing.contains_key(p.estate))) {

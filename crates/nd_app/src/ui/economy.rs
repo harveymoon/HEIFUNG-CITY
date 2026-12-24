@@ -61,6 +61,7 @@ pub fn flow_color(f: Flow) -> Color32 {
         Flow::LandSales => Color32::from_rgb(150, 200, 120),
         Flow::Fees => Color32::from_rgb(150, 160, 110),
         Flow::BuyOuts => Color32::from_rgb(210, 120, 60),
+        Flow::Housing => Color32::from_rgb(120, 170, 110),
     }
 }
 
@@ -101,6 +102,7 @@ fn flow_note(f: Flow) -> &'static str {
         Flow::StaffWages => "The pay of the city's own staff (civic buildings, services, plants, stations, depots, ports, airports and the car parks it runs), at midnight, by workplace; the income tax on it is kept back and shows under income tax.",
         Flow::Fees => "Payments in lieu of rates: the military base's daily fee to the city (its ground pays no property tax), by step: 500 an outpost up to 4,000 a major base.",
         Flow::BuyOuts => "Buildings the city bought out to pull down, for road works or under a city building: a tenth of the land and the structure (the bank carries the rest), paid to the owner; the plan and the placement check show it first.",
+        Flow::Housing => "What the city put into a housing estate whose developer ran out of money, to have it finished or to pull it down: a tenth of what it takes (the bank carries the rest), by estate; and what the homes sold there since brought back.",
         Flow::LandSales => "Landlocked back plots the city sold to a neighbour (a yard, a car park, a granny flat, a second block); a house's or a block's yard at a quarter of the back-land price, paid by its owner.",
     }
 }

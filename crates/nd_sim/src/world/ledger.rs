@@ -109,7 +109,7 @@ impl World {
             Account::Person(_) => Class::Person,
             Account::Business(_) => Class::Business,
             Account::Tourist(_) => Class::Tourist,
-            Account::Tower(_) => Class::Company,
+            Account::Tower(_) | Account::Housing(_) => Class::Company,
             Account::Owner(o) => match self.estate.owners.get(o).map(|o| &o.kind) {
                 Some(OwnerKind::MegaCorp { .. }) => Class::Corp,
                 Some(OwnerKind::University { .. }) => Class::University,
@@ -130,6 +130,7 @@ impl World {
             Account::Business(b) => Mirror::F32(self.buildings.get(b)?.business()?.money),
             Account::Tourist(t) => Mirror::F32(self.tourism.tourists.get(t)?.money),
             Account::Tower(i) => Mirror::F64(self.skyline.developers.get(i as usize)?.capital),
+            Account::Housing(h) => Mirror::F64(self.estate.housing.get(h)?.sales.money),
             Account::Owner(o) => {
                 let ow = self.estate.owners.get(o)?;
                 match ow.kind {
@@ -171,6 +172,11 @@ impl World {
             Account::Tower(i) => {
                 if let Some(t) = self.skyline.developers.get_mut(i as usize) {
                     t.capital = d;
+                }
+            }
+            Account::Housing(h) => {
+                if let Some(e) = self.estate.housing.get_mut(h) {
+                    e.sales.money = d;
                 }
             }
             Account::Owner(o) => {
@@ -465,6 +471,10 @@ impl World {
         if b.construction.as_ref().is_some_and(|c| c.civic.is_some()) {
             return Account::Outside;
         }
+        // [r46-estates] A block of an estate is paid out of the estate's books.
+        if let Some((id, ..)) = self.housing_of(bid) {
+            return Account::Housing(id);
+        }
         match b.plot.owner.and_then(|o| self.estate.owners.get(o).map(|x| (o, &x.kind))) {
             Some((o, OwnerKind::Developer | OwnerKind::Company { .. } | OwnerKind::Builder { .. })) => Account::Owner(o),
             None if b.plot.owner.is_none() && self.economy.bank.balance(Account::Landlords) > OUT_OF_TOWN_FLOAT => Account::Landlords,
@@ -512,6 +522,7 @@ impl World {
         );
         v.extend(self.tourism.tourists.keys().map(Account::Tourist));
         v.extend((0..self.skyline.developers.len()).map(|i| Account::Tower(i as u16)));
+        v.extend(self.estate.housing.keys().map(Account::Housing));
         v
     }
 
