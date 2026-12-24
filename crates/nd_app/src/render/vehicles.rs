@@ -477,11 +477,12 @@ pub(super) fn new_variants(w: &World, pal: &nd_procgen::Palette, known: &HashSet
 fn build_variant(add: &mut dyn FnMut(Mesh) -> Handle<Mesh>, key: &nd_sim::VehicleModel, pal: &nd_procgen::Palette) -> VariantMeshes {
     let v = nd_procgen::vehicles::vehicle_mesh_with(key, pal);
     let tris = |m: &MeshData| (m.indices.len() / 3) as u32;
+    let part = |m: &MeshData| super::mesh_util::vehicle_mesh(m, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD);
     // [r31-vehicles] (PT31-4) An articulated one cut at its joint.
     let near_mesh = nd_procgen::vehicles::vehicle_mesh_near(key, pal, nd_procgen::vehicles::NearDetail::Near);
     let art = v.articulated().map(|[fb, tb, fl, tl]| {
         let near_cut = near_mesh.as_ref().and_then(|n| n.articulated());
-        let mut put = |m: &MeshData| (add(shared_mesh(m, false)), tris(m));
+        let mut put = |m: &MeshData| (add(part(m)), tris(m));
         let (nfb, ntb, nfl, ntl) = match &near_cut {
             Some([a, b, c, d]) => (Some(put(a)), Some(put(b)), Some(put(c)), Some(put(d))),
             None => (None, None, None, None),
@@ -492,16 +493,16 @@ fn build_variant(add: &mut dyn FnMut(Mesh) -> Handle<Mesh>, key: &nd_sim::Vehicl
     let near = near_mesh.as_ref().map(|n| {
         // [r18-detail] Standing (wheels in place) and rolling (wheels apart).
         let whole = n.body_with_wheels();
-        let wm: Vec<(Handle<Mesh>, u32)> = n.wheel_meshes.iter().map(|w| (add(shared_mesh(w, false)), tris(w))).collect();
+        let wm: Vec<(Handle<Mesh>, u32)> = n.wheel_meshes.iter().map(|w| (add(part(w)), tris(w))).collect();
         let wheels = n.wheels.iter().map(|w| (wm[w.mesh].0.clone(), *w, wm[w.mesh].1)).collect();
-        NearMeshes { body: add(shared_mesh(&whole, false)), lights: add(shared_mesh(&n.lights, false)), tris: (tris(&whole), tris(&n.lights)), rolling: add(shared_mesh(&n.body, false)), rolling_tris: tris(&n.body), wheels: std::sync::Arc::new(wheels), drum: n.spinner.as_ref().map(|sp| Drum { mesh: add(shared_mesh(&sp.mesh, false)), centre: sp.centre, axis: sp.axis.normalize_or(Vec3::X), tris: tris(&sp.mesh) }) }
+        NearMeshes { body: add(part(&whole)), lights: add(part(&n.lights)), tris: (tris(&whole), tris(&n.lights)), rolling: add(part(&n.body)), rolling_tris: tris(&n.body), wheels: std::sync::Arc::new(wheels), drum: n.spinner.as_ref().map(|sp| Drum { mesh: add(part(&sp.mesh)), centre: sp.centre, axis: sp.axis.normalize_or(Vec3::X), tris: tris(&sp.mesh) }) }
     });
     // [r45-cars] The lamps the sim switches.
-    let mut lamp = |m: &MeshData| (add(shared_mesh(m, false)), tris(m));
+    let mut lamp = |m: &MeshData| (add(part(m)), tris(m));
     let near_lamps: Vec<Piece> = near_mesh.iter().flat_map(|n| &n.switched).map(&mut lamp).collect();
     let switched = v.switched.iter().enumerate().map(|(i, m)| (lamp(m), near_lamps.get(i).cloned())).collect();
     let hazards = near_mesh.as_ref().map(|n| &n.hazards).filter(|h| !h.is_empty()).map(&mut lamp);
-    VariantMeshes { key: *key, switched, hazards, body: add(shared_mesh(&v.body, false)), lights: add(shared_mesh(&v.lights, false)), fx: (!v.fx.is_empty()).then(|| add(shared_mesh(&v.fx, false))), tris: (tris(&v.body), tris(&v.lights)), near, gear: v.gear, art }
+    VariantMeshes { key: *key, switched, hazards, body: add(part(&v.body)), lights: add(part(&v.lights)), fx: (!v.fx.is_empty()).then(|| add(part(&v.fx))), tris: (tris(&v.body), tris(&v.lights)), near, gear: v.gear, art }
 }
 
 /// [r45-cars] The police car driving ahead of a billionaire's convoy.

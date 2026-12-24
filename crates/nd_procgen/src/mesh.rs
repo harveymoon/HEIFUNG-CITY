@@ -396,6 +396,27 @@ impl MeshData {
         }
     }
 
+    /// [r45-cars] Make corners that are alike in all that is drawn one: the
+    /// same triangles with fewer corners to keep on the graphics card and to
+    /// work through. (Tangents do not count, so only for what is drawn
+    /// without them.)
+    pub fn weld(&mut self) {
+        let mut seen = std::collections::HashMap::with_capacity(self.positions.len());
+        let first: Vec<u32> = (0..self.positions.len())
+            .map(|i| {
+                let bits = |v: Option<&[f32; 2]>| v.copied().unwrap_or_default().map(f32::to_bits);
+                let normal = self.normals.get(i).map(|n| n.map(f32::to_bits));
+                let color = self.colors.get(i).map(|c| c.map(f32::to_bits));
+                let corner = (self.positions[i].map(f32::to_bits), normal, color, bits(self.uvs.get(i)), bits(self.aux.get(i)));
+                *seen.entry(corner).or_insert(i as u32)
+            })
+            .collect();
+        for i in &mut self.indices {
+            *i = first[*i as usize];
+        }
+        self.drop_unused();
+    }
+
     /// Split off everything added since the mesh had `vstart` vertices and
     /// `istart` indices, rebased to start at zero. Meshes only grow by
     /// appending, so the tail's indices all point into the tail.

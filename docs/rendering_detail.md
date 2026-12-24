@@ -193,12 +193,16 @@ within reach of the eye (34 m at High, 20 m at Medium, 14 m at Low), built
 beside the frame as a car comes near, at most 28 at once (in a jam the reach
 shrinks to that many) and taken back behind you. The near model's own range
 starts where the closest one's ends, so Bevy dithers the swap, and the panes
-grow opaque toward it. Panes are a mesh of their own in a second copy of
-the paint (premultiplied, no depth written), one mesh for all of a car's
-glass drawn outer side only, so windows never sort against each other within
-a car. In the sun's shadow maps a light body stands in for each: the near
-model with its windows and lamps open (`vehicles::shade_of`), on a layer only
-the sun looks at (`depth::sun_only`). A shadow map shows nothing finer, and
+grow opaque toward it. Every part of a vehicle goes to the graphics card
+welded (`MeshData::weld`, `mesh_util::vehicle_mesh`): corners that are alike
+in all that is drawn are one, which halves those of trucks and buses. Panes
+are a mesh of their own in a second copy of the paint (premultiplied, no depth
+written), one mesh for all of a car's glass drawn outer side only, so windows
+never sort against each other within a car. In the sun's shadow maps a light
+body stands in for each: the near model with its windows and lamps open
+(`vehicles::shade_of`), on a layer only the sun looks at (`depth::sun_only`)
+and drawn from both sides, or the sun that comes in at a window would leave
+through the inside of the door across. A shadow map shows nothing finer, and
 every cascade draws its casters once more (test
 `a_light_body_throws_the_shadow_of_the_closest_model`). Status:
 `render.vehicles.close` and `close_triangles`.

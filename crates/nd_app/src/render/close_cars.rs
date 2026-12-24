@@ -47,11 +47,11 @@ pub(super) fn reach(q: Quality) -> f32 {
 const MOST: usize = 28;
 /// The cross-fade with the near model: the last part of the reach.
 const FADE: f32 = 0.84;
-/// Models are built for cars this many times the reach away.
+/// Models are built for cars this many times the reach in use away.
 const AHEAD: f32 = 1.7;
 /// Models being built at once, and kept built.
 const JOBS: usize = 3;
-const KEPT: usize = 72;
+const KEPT: usize = 48;
 /// Sitters' meshes built a frame, and kept.
 const SITTERS_A_FRAME: usize = 3;
 const SITTERS_KEPT: usize = 256;
@@ -157,7 +157,7 @@ struct Built {
 fn build(key: &VehicleModel, pal: &nd_procgen::Palette) -> Option<Built> {
     let v = vehicle_mesh_near(key, pal, NearDetail::Close)?;
     let near = vehicle_mesh_near(key, pal, NearDetail::Near)?;
-    let mesh = |m: &MeshData| super::mesh_util::mesh_with_usage(m, false, RenderAssetUsages::RENDER_WORLD);
+    let mesh = |m: &MeshData| super::mesh_util::vehicle_mesh(m, RenderAssetUsages::RENDER_WORLD);
     let shade = std::iter::once(near.body_with_wheels()).chain(near.articulated().into_iter().flat_map(|h| h.into_iter().take(2))).map(|m| mesh(&shade_of(&m))).collect();
     let mut b = Built { meshes: Vec::new(), shade, tris: Vec::new(), halves: false, glass: !v.glass.is_empty(), wheels: Vec::new(), seats: v.seats.clone() };
     let mut add = |m: &MeshData| {
@@ -326,10 +326,9 @@ pub(super) fn sync_close_cars(
     let eye = cams.single().map(|g| g.translation()).unwrap_or(Vec3::splat(1e9));
     let mut close: Vec<(f32, Entity)> = Vec::new();
     if most > 0.0 {
-        let far = most * AHEAD;
         for (e, at, _, seen, ..) in &cars {
             let d = at.translation().distance_squared(eye);
-            if d < far * far && seen.get() {
+            if d < (most * AHEAD).powi(2) && seen.get() {
                 close.push((d.sqrt(), e));
             }
         }
@@ -384,7 +383,7 @@ pub(super) fn sync_close_cars(
     let paint = vr.paint();
     let (glass, glow) = (vr.glass.clone().unwrap_or_default(), mats.glow());
     let caster = cc.caster.get_or_insert_with(|| std.add(StandardMaterial { cull_mode: None, double_sided: true, ..default() })).clone();
-    for &(d, e) in &close {
+    for &(d, e) in close.iter().take_while(|c| c.0 < r * AHEAD) {
         let Ok((_, _, up, _, driven, children, ..)) = cars.get(e) else { continue };
         let Some(set) = cc.sets.get_mut(&up.key) else {
             if cc.jobs.len() < JOBS && !cc.jobs.contains_key(&up.key) {

@@ -3578,6 +3578,25 @@ mod tests {
         ([wide(&open), wide(&out)], through)
     }
 
+    /// [r45-cars] Welded ([`MeshData::weld`]), a truck has half the corners,
+    /// and every triangle is what it was, corner for corner.
+    #[test]
+    fn a_welded_truck_has_half_the_corners_and_the_same_triangles() {
+        let m = VehicleModel { body: BodyType::PanelTruck, ..Default::default() };
+        for d in NearDetail::ALL {
+            let old = vehicle_mesh_near(&m, &Palette::default(), d).unwrap().body_with_wheels();
+            let mut new = old.clone();
+            new.weld();
+            assert!(new.positions.len() * 10 < old.positions.len() * 6, "{d:?}: {} of {} corners", new.positions.len(), old.positions.len());
+            assert_eq!(new.indices.len(), old.indices.len());
+            let corner = |m: &MeshData, i: u32| {
+                let i = i as usize;
+                (m.positions[i], m.normals[i], m.colors[i], m.uvs[i], m.aux.get(i).copied().unwrap_or_default())
+            };
+            assert!(old.indices.iter().zip(&new.indices).all(|(&a, &b)| corner(&old, a) == corner(&new, b)), "{d:?}");
+        }
+    }
+
     /// [r45-cars] In the sun's shadow maps a light body stands in for the
     /// closest model ([`shade_of`]). With a fraction of the triangles it
     /// holds the sun off where the model itself would: it lays no shadow on

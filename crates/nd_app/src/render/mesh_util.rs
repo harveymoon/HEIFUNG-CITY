@@ -50,6 +50,14 @@ pub(super) fn shared_mesh(data: &MeshData, tangents: bool) -> Mesh {
     mesh_with_usage(data, tangents, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD)
 }
 
+/// [r45-cars] A part of a vehicle, which is drawn without tangents: corners
+/// that are alike are one (half of a truck's).
+pub(super) fn vehicle_mesh(data: &MeshData, usage: RenderAssetUsages) -> Mesh {
+    let mut data = data.clone();
+    data.weld();
+    mesh_with_usage(&data, false, usage)
+}
+
 pub(super) fn mesh_with_usage(data: &MeshData, tangents: bool, usage: RenderAssetUsages) -> Mesh {
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, usage)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, data.positions.clone())
