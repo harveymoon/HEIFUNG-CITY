@@ -12,7 +12,9 @@
 //! - Stain: the saved contamination (`World::contamination`) as a
 //!   translucent, lit wash a little over the ground, sickly yellow-green
 //!   where it is light and dead brown where it is bad; rebuilt when the
-//!   contamination changes, at most every few seconds.
+//!   contamination changes, at most every few seconds. [r45-people] It takes
+//!   on what faces up (`materials::WASH_CODE`): legs, benches and lamp posts
+//!   were stained to the wash's height, as if they stood in a pool.
 
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
@@ -151,7 +153,14 @@ pub(super) fn sync_grime(
                 }));
             }
         }
-        state.stain_material = Some(materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 1.0, reflectance: 0.05, alpha_mode: AlphaMode::Blend, ..default() }));
+        state.stain_material = Some(materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            perceptual_roughness: 1.0,
+            reflectance: 0.05,
+            alpha_mode: AlphaMode::Blend,
+            parallax_mapping_method: bevy::pbr::ParallaxMappingMethod::Relief { max_steps: super::materials::WASH_CODE },
+            ..default()
+        }));
     }
 
     // ── the stain ──

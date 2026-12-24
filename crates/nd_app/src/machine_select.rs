@@ -11,24 +11,26 @@
 //! - **The crews at work, drawn where they work** ([`crew_spots`]): the
 //!   sim has a site's or a clean-up's crew inside the job while at work
 //!   (real citizens of a contractor, or labourers a firm from out of town
-//!   hired at the gate); here each gets a spot on the ground round the
-//!   footprint, or by an excavator on the dig front, which the people
-//!   renderer draws them at with their own figure and the click picks them
-//!   at. The hybrid rule: the sim decides who is there; the drawing only
-//!   places them.
+//!   hired at the gate); here each gets a spot where the site as drawn
+//!   has room, in the yard or up on the deck being worked, or on the dig
+//!   front (by an excavator if one got in), which the people renderer draws
+//!   them at with their own figure and the click picks them at. The hybrid
+//!   rule: the sim decides who is there; the drawing only places them.
 //! - **The operators in their cabs** ([`cab_seats`]): the crane's operator
-//!   (`World::crane_operator`), up in the cab while at work on the site,
+//!   (`World::crane_operator`), up in its seat while at work on the site,
 //!   and each excavator's driver (one of the clean-up's crew), placed in
 //!   the cab as the crane slews and the excavator swings (the animation
 //!   systems write where the cabs are each frame).
 
 use std::collections::HashMap;
 use std::f32::consts::TAU;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use bevy::math::Vec3;
 use nd_sim::world::CleanupJob;
-use nd_sim::{BuildingId, CitizenId, Vec2 as SVec2, World};
+use nd_sim::zoning::Lot;
+use nd_sim::{BuildingId, CitizenId, LandUse, Vec2 as SVec2, World};
 
 /// A machine on a job, or a clean-up's ground.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -58,7 +60,7 @@ pub struct CraneSeen {
 /// The tower cranes drawn this frame.
 pub static CRANES: Mutex<Vec<CraneSeen>> = Mutex::new(Vec::new());
 
-/// Where each operator stands in a cab this frame: the cab floor (world)
+/// Where each operator sits in a cab this frame: the cab floor (world)
 /// and the way they face. Cranes and excavators write their own halves.
 pub static CRANE_CABS: Mutex<Vec<(CitizenId, Vec3, f32)>> = Mutex::new(Vec::new());
 pub static DIGGER_CABS: Mutex<Vec<(CitizenId, Vec3, f32)>> = Mutex::new(Vec::new());
@@ -74,36 +76,100 @@ pub fn cab_seats() -> HashMap<CitizenId, (Vec3, f32)> {
     out
 }
 
+/// [r45-people] Where one can stand on each site as last drawn, up on the deck
+/// being worked and in the yard (`nd_procgen`'s `Geometry::footholds`, raised
+/// onto the lot).
+static SLABS: Mutex<Option<HashMap<BuildingId, Vec<Vec3>>>> = Mutex::new(None);
+
+/// Counts the changes to [`SLABS`]: the crews are placed anew when it moves.
+static SLABS_DRAWN: AtomicU64 = AtomicU64::new(0);
+
+pub fn slabs_drawn() -> u64 {
+    SLABS_DRAWN.load(Ordering::Relaxed)
+}
+
+/// Keep site `id`'s footholds (None: it is no site, or no longer).
+pub fn keep_slab(id: BuildingId, spots: Option<Vec<Vec3>>) {
+    if let Ok(mut m) = SLABS.lock() {
+        let m = m.get_or_insert_default();
+        let (now, before) = (spots.is_some(), m.remove(&id).is_some());
+        m.extend(spots.map(|v| (id, v)));
+        if now || before {
+            SLABS_DRAWN.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Another city runs now: its buildings have the old one's ids.
+pub fn forget_slabs() {
+    if let Ok(mut m) = SLABS.lock() {
+        *m = None;
+    }
+}
+
 /// Excavators a clean-up brings: one per 40 m of radius, one to five.
 pub fn diggers(radius: f32) -> usize {
     ((radius / 40.0).round() as usize).clamp(1, 5)
 }
 
 /// Is `q` on a street (its carriageway and pavement)?
-fn on_street(w: &World, q: SVec2) -> bool {
+pub fn on_street(w: &World, q: SVec2) -> bool {
     w.roads.nearest_where(q, |s| !s.tunnel).is_some_and(|(sid, _, at)| at.distance(q) < w.roads.segments[sid.0 as usize].half_width() + 3.0)
 }
 
-/// Is `q` on a lot something is built on?
-fn built(w: &World, q: SVec2) -> bool {
-    w.buildings.values().any(|b| std::iter::once(b.lot).chain(b.plot.extra_lots.iter().copied()).any(|l| w.lots.get(l).is_some_and(|l| l.contains(q))))
+/// The ground a clean-up digs: what of it is open to its machines, and to
+/// the crew.
+pub struct DigGround<'a> {
+    w: &'a World,
+    j: &'a CleanupJob,
+    /// The lots there that something is built on. True: a park.
+    built: Vec<(&'a Lot, bool)>,
+}
+
+impl<'a> DigGround<'a> {
+    pub fn of(w: &'a World, j: &'a CleanupJob) -> DigGround<'a> {
+        let (from, to) = (j.center - j.radius, j.center + j.radius);
+        let near = |l: &Lot| {
+            let (lo, hi) = l.polygon.iter().fold((SVec2::MAX, SVec2::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+            lo.cmplt(to).all() && hi.cmpgt(from).all()
+        };
+        let lots = w.buildings.values().flat_map(|b| std::iter::once(b.lot).chain(b.plot.extra_lots.iter().copied()).map(move |l| (l, b.land_use == LandUse::Park)));
+        DigGround { w, j, built: lots.filter_map(|(l, park)| Some((w.lots.get(l)?, park))).filter(|(l, _)| near(l)).collect() }
+    }
+
+    /// Can a machine or a heap of earth stand at `q`? On land, off the
+    /// streets, clear of buildings and of a park's paths and benches.
+    pub fn open(&self, q: SVec2) -> bool {
+        self.on_foot(q) && !self.built.iter().any(|(l, _)| l.contains(q))
+    }
+
+    /// Can one of the crew? A park is open to them.
+    fn on_foot(&self, q: SVec2) -> bool {
+        !on_street(self.w, q) && !self.w.landscape.is_water(q) && !self.built.iter().any(|(l, park)| !park && l.contains(q))
+    }
+
+    /// Places on the dig front and the way out from it, all around from
+    /// `from` (0 to 1) of the way on; then further out to the fence (the
+    /// front may lie on a street).
+    fn front(&self, from: f32) -> impl Iterator<Item = (SVec2, f32)> {
+        let (c, r, fence) = (self.j.center, self.j.dug_radius().max(6.0) - 2.0, self.j.radius - 2.0);
+        let rings = (0..).map(move |k| r + 3.0 * k as f32).take_while(move |x| *x == r || *x < fence);
+        rings.flat_map(move |r| (0..16).map(move |t| (from + t as f32 / 16.0) * TAU).map(move |a| (c + SVec2::from_angle(a) * r, a)))
+    }
+
+    /// Where one of the crew digs by hand, where no machine gets in.
+    fn by_hand(&self, from: f32) -> Option<CrewSpot> {
+        self.front(from).find(|(q, _)| self.on_foot(*q)).map(|(at, facing)| CrewSpot { at, facing, floor: None })
+    }
 }
 
 /// Where a clean-up's excavators stand on the dig front, and their tracks'
-/// heading: on open ground (off the streets, clear of buildings), none
-/// where there is no such ground. Indexed by excavator.
+/// heading: on open ground, none where there is no such ground. Indexed by
+/// excavator.
 pub fn cleanup_diggers(w: &World, j: &CleanupJob) -> Vec<Option<(SVec2, f32)>> {
     let m = diggers(j.radius);
-    let dug = j.dug_radius().max(6.0);
-    (0..m)
-        .map(|k| {
-            let place = |t: usize| {
-                let a = (k as f32 + 0.5) / m as f32 * TAU + j.progress() * 2.0 + t as f32 / 16.0 * TAU;
-                (a, j.center + SVec2::from_angle(a) * (dug - 2.0).max(2.0))
-            };
-            (0..16).map(place).find(|(_, q)| !on_street(w, *q) && !built(w, *q)).map(|(a, p)| (p, -a))
-        })
-        .collect()
+    let ground = DigGround::of(w, j);
+    (0..m).map(|k| ground.front((k as f32 + 0.5) / m as f32 + j.progress() * 2.0 / TAU).find(|(q, _)| ground.open(*q)).map(|(q, a)| (q, -a))).collect()
 }
 
 /// Who drives a clean-up's excavators now: the crew at work on it take the
@@ -122,15 +188,26 @@ pub fn digger_driver(w: &World, j: &CleanupJob, k: usize) -> Option<CitizenId> {
     digger_drivers(w, j).into_iter().find(|(x, _)| *x == k).map(|(_, c)| c)
 }
 
+/// Where one of a crew stands at work.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CrewSpot {
+    pub at: SVec2,
+    /// Radians from +x toward +z.
+    pub facing: f32,
+    /// [r45-people] The height of the floor under them. None: on the ground.
+    pub floor: Option<f32>,
+}
+
 /// [r34-builders] The crews at work on building sites and clean-ups, each
-/// at a spot of their own (and facing their work): round the footprint
-/// between it and the fence, or by an excavator on the dig front.
+/// at a spot of their own (and facing their work): where the site as drawn has
+/// room, one of two up on the deck being worked (the rest are at work inside),
+/// or on the dig front, by an excavator if there is one.
 /// Operators up in a cab are not here (`cab_seats`). Worked out once a
 /// sim minute.
-pub fn crew_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
-    type Cache = ((u64, u64, usize), HashMap<CitizenId, (SVec2, f32)>);
+pub fn crew_spots(w: &World) -> HashMap<CitizenId, CrewSpot> {
+    type Cache = ((u64, u64, usize, u64), HashMap<CitizenId, CrewSpot>);
     static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
-    let key = (w.clock.tick, w.buildings.len() as u64 ^ (w.cleanups.len() as u64) << 32, w.citizens.len());
+    let key = (w.clock.tick, w.buildings.len() as u64 ^ (w.cleanups.len() as u64) << 32, w.citizens.len(), slabs_drawn());
     if let Ok(c) = CACHE.lock() {
         if let Some((k, v)) = c.as_ref() {
             if *k == key {
@@ -141,45 +218,28 @@ pub fn crew_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
     let _t = crate::frame_stats::span("crew_spots");
     let mut out = HashMap::new();
     let turn = w.clock.tick / 25;
-    for (id, b) in w.buildings.iter() {
-        if b.construction.is_none() || b.demolition.is_some() {
-            continue;
-        }
-        let crew = w.site_crew(id);
-        if crew.is_empty() {
-            continue;
-        }
-        let op = w.crane_operator(id);
-        let here: Vec<CitizenId> = crew.into_iter().filter(|c| w.at_work_on(*c, id) && Some(*c) != op).collect();
-        if here.is_empty() {
-            continue;
-        }
-        let Some(lot) = w.building_lot(id) else { continue };
-        let foot = w.footprint(id).map(|l| l.polygon.clone()).unwrap_or_else(|| lot.polygon.clone());
-        let c = lot.center;
-        for cid in here {
+    let slabs = SLABS.lock().ok();
+    for (id, spots) in slabs.iter().filter_map(|m| m.as_ref()).flatten() {
+        let site = w.buildings.get(*id).is_some_and(|b| b.construction.is_some() && b.demolition.is_none());
+        let Some(lot) = w.building_lot(*id).filter(|_| site) else { continue };
+        let op = w.crane_operator(*id);
+        let here = w.site_crew(*id).into_iter().filter(|c| w.at_work_on(*c, *id) && Some(*c) != op);
+        // (Each foothold is one person's; they change them with the turn.)
+        for (i, cid) in here.take(spots.len()).enumerate() {
             let seed = w.citizens.get(cid).map_or(0, |x| x.seed);
-            let a = nd_sim::pedestrians::hash01(seed, turn, 0x51E) * TAU;
-            let dir = SVec2::from_angle(a);
-            let reach = |poly: &[SVec2]| poly.iter().map(|p| (*p - c).dot(dir)).fold(0.0f32, f32::max);
-            let (f, l) = (reach(&foot), reach(&lot.polygon) * 0.92);
-            let d = if l > f + 2.5 { f + 1.2 + (l - f - 2.2) * nd_sim::pedestrians::hash01(seed, turn, 0x51F) } else { f + 0.8 };
-            let mut p = c + dir * d;
-            if !nd_sim::zoning::point_in_polygon(p, &lot.polygon) {
-                p = lot.entrance() - lot.front_dir.normalize_or_zero() * 3.0;
-            }
-            let to = c - p;
-            out.insert(cid, (p, to.y.atan2(to.x)));
+            let p = spots[(i + turn as usize) % spots.len()];
+            let at = SVec2::new(p.x, p.z);
+            let facing = (lot.center - at).to_angle() + (nd_sim::pedestrians::hash01(seed, turn, 0x520) - 0.5) * 2.4;
+            out.insert(cid, CrewSpot { at, facing, floor: Some(p.y) });
         }
     }
+    drop(slabs);
     for j in &w.cleanups {
         let Some(anchor) = j.anchor else { continue };
         let crew = w.cleanup_crew(j.id);
         let rigs = cleanup_diggers(w, j);
         let stands: Vec<(SVec2, f32)> = rigs.iter().flatten().copied().collect();
-        if stands.is_empty() {
-            continue;
-        }
+        let ground = DigGround::of(w, j);
         let drivers: Vec<CitizenId> = digger_drivers(w, j).into_iter().map(|(_, c)| c).collect();
         for (i, cid) in crew.iter().copied().enumerate() {
             // The drivers are in their cabs.
@@ -187,11 +247,15 @@ pub fn crew_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
                 continue;
             }
             let seed = w.citizens.get(cid).map_or(0, |x| x.seed);
-            let (p, yaw) = stands[i % stands.len()];
+            let Some(&(p, yaw)) = stands.get(i % stands.len().max(1)) else {
+                let from = i as f32 / crew.len() as f32 + 0.15 * nd_sim::pedestrians::hash01(seed, turn, 0xD16);
+                out.extend(ground.by_hand(from).map(|s| (cid, s)));
+                continue;
+            };
             let a = -yaw + 0.5 + nd_sim::pedestrians::hash01(seed, turn, 0xD16) * 1.2;
             let q = p + SVec2::from_angle(a) * (6.5 + nd_sim::pedestrians::hash01(seed, turn, 0xD17) * 2.5);
             let to = p - q;
-            out.insert(cid, (q, to.y.atan2(to.x)));
+            out.insert(cid, CrewSpot { at: q, facing: to.y.atan2(to.x), floor: None });
         }
     }
     if let Ok(mut c) = CACHE.lock() {
@@ -341,6 +405,47 @@ pub fn crane_lifting(w: &World, b: BuildingId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Heaps and machines keep off streets, lots and parks (heaps stood on the
+    /// lanes of a highway and on benches); the crew of a dig in a park, where
+    /// no machine gets in, is on it all the same (nobody was seen there).
+    #[test]
+    fn a_dig_keeps_to_open_ground_and_has_its_crew() {
+        let mut w = World::new(nd_sim::WorldConfig::default());
+        nd_sim::scenarios::demo_district(&mut w);
+        // (The demo has no park: the biggest lot is one here.)
+        let big = w.buildings.iter().max_by(|a, b| w.lots[a.1.lot].area().total_cmp(&w.lots[b.1.lot].area())).expect("a building").0;
+        w.buildings[big].land_use = LandUse::Park;
+        let dig = |center, radius| CleanupJob { id: 1, center, radius, start_tick: 0, hours: 10, done: 5, cost: 0.0, amount: 1.0, contractor: None, firm: String::new(), anchor: None, part: 0.0, crew: None };
+        let mut parks = 0;
+        for b in w.buildings.values() {
+            let l = &w.lots[b.lot];
+            let j = dig(l.center, 14.0);
+            let ground = DigGround::of(&w, &j);
+            assert!(!l.contains(l.center) || !ground.open(l.center), "a heap on the lot of {:?}", b.land_use);
+            assert!(cleanup_diggers(&w, &j).iter().flatten().all(|(q, _)| !on_street(&w, *q) && !w.landscape.is_water(*q)));
+            if b.land_use == LandUse::Park && ground.on_foot(l.center) {
+                parks += 1;
+                let at: Vec<SVec2> = (0..4).filter_map(|k| ground.by_hand(k as f32 / 4.0)).map(|s| s.at).collect();
+                assert!(at.len() == 4 && at.iter().all(|q| q.distance(j.center) < j.radius && !on_street(&w, *q)), "{at:?}");
+            }
+        }
+        assert!(parks > 0, "no park to dig in");
+        // In the middle of a street: beside it, not on it, and somebody is.
+        let mid = |s: &nd_sim::roads::Segment| (w.roads.nodes[s.a.0 as usize].pos + w.roads.nodes[s.b.0 as usize].pos) * 0.5;
+        let mut beside = 0;
+        for s in w.roads.segments.iter().filter(|s| s.alive && !s.tunnel) {
+            let j = CleanupJob { done: 0, ..dig(mid(s), 30.0) };
+            let ground = DigGround::of(&w, &j);
+            let near = |r: f32| (0..16).any(|t| ground.on_foot(j.center + SVec2::from_angle(t as f32 / 16.0 * TAU) * r));
+            if on_street(&w, j.center) && !near(j.dug_radius().max(6.0) - 2.0) && near(16.0) {
+                let s = ground.by_hand(0.0).expect("open ground beside the street");
+                assert!(!on_street(&w, s.at) && s.at.distance(j.center) < j.radius, "{s:?}");
+                beside += 1;
+            }
+        }
+        assert!(beside > 0, "no street wide enough");
+    }
 
     #[test]
     fn a_ray_meets_an_upright_and_a_segment() {

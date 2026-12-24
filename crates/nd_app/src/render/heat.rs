@@ -237,9 +237,9 @@ pub(super) fn apply_heat(
 /// How hot an entity's body and its lights are, by what it is; `None` for
 /// the cold world.
 #[allow(clippy::type_complexity)]
-pub(super) fn temperature(tags: (bool, bool, bool, bool, bool, bool, bool, bool, bool, bool)) -> Option<(f32, f32)> {
-    let (car, citizen, bot, train, parked, ship, emergency, stunt, air, puff) = tags;
-    Some(if citizen {
+pub(super) fn temperature(tags: (bool, bool, bool, bool, bool, bool, bool, bool, bool, bool, bool)) -> Option<(f32, f32)> {
+    let (car, citizen, bot, train, parked, ship, emergency, stunt, air, puff, someone) = tags;
+    Some(if citizen || someone {
         (1.5, 1.5)
     } else if emergency {
         (0.85, 2.8)

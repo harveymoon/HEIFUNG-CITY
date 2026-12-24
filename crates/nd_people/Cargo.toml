@@ -1,0 +1,8 @@
+[package]
+name = "nd_people"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What the people of HEIFUNG://CITY are put together from, embedded (built by tools/people/people.py)"
+
+[dependencies]

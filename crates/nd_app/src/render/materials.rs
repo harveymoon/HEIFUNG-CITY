@@ -2,6 +2,7 @@
 //!
 //! [refactor/app] Split out of `render.rs`.
 
+use super::dds::{bc_supported, dds_image};
 use super::*;
 
 #[derive(Resource)]
@@ -79,65 +80,6 @@ impl Materials {
     }
 }
 
-/// [r36-tex] A texture set's map as a GPU image: the block-compressed DDS
-/// as it is embedded (mips and all), or, on a GPU without BC support,
-/// decoded to RGBA8. Repeats, trilinear, 8x anisotropic (as the old
-/// procedural textures; 16x cost GPU time over the open ground).
-pub(super) fn dds_image(bytes: &[u8], bc: bool) -> Image {
-    let dds = nd_textures::parse(bytes).expect("an embedded texture set reads");
-    dds_layers(&[dds], bc)
-}
-
-/// [r36-tex] Several maps of one size and format as one image (a texture
-/// array when there are more than one: the ground's sets).
-pub(super) fn dds_layers(layers: &[nd_textures::Dds], bc: bool) -> Image {
-    use nd_textures::Format;
-    let first = layers[0];
-    let format = match (first.format, bc) {
-        (Format::Bc1Srgb, true) => TextureFormat::Bc1RgbaUnormSrgb,
-        (Format::Bc1, true) => TextureFormat::Bc1RgbaUnorm,
-        (Format::Bc5, true) => TextureFormat::Bc5RgUnorm,
-        // [r36-trees] The foliage atlas: colour and alpha.
-        (Format::Bc3Srgb, true) => TextureFormat::Bc3RgbaUnormSrgb,
-        (Format::Bc1Srgb | Format::Bc3Srgb, false) => TextureFormat::Rgba8UnormSrgb,
-        (Format::Bc1, false) => TextureFormat::Rgba8Unorm,
-        // Two channels, so the normal map is still read as x and y.
-        (Format::Bc5, false) => TextureFormat::Rg8Unorm,
-    };
-    let mut data = Vec::new();
-    for d in layers {
-        assert!(d.width == first.width && d.height == first.height && d.format == first.format && d.mips == first.mips, "texture array layers differ");
-        if bc {
-            data.extend_from_slice(d.data);
-        } else if d.format == Format::Bc5 {
-            data.extend(nd_textures::decode_rgba8(d).chunks(4).flat_map(|p| [p[0], p[1]]));
-        } else {
-            data.extend(nd_textures::decode_rgba8(d));
-        }
-    }
-    let mut img = Image::default();
-    img.data = Some(data);
-    img.texture_descriptor.size = Extent3d { width: first.width, height: first.height, depth_or_array_layers: layers.len() as u32 };
-    img.texture_descriptor.format = format;
-    img.texture_descriptor.mip_level_count = first.mips;
-    img.texture_descriptor.dimension = TextureDimension::D2;
-    img.asset_usage = RenderAssetUsages::RENDER_WORLD;
-    if layers.len() > 1 {
-        img.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor { dimension: Some(bevy::render::render_resource::TextureViewDimension::D2Array), ..default() });
-    }
-    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        address_mode_v: ImageAddressMode::Repeat,
-        address_mode_w: ImageAddressMode::Repeat,
-        mag_filter: ImageFilterMode::Linear,
-        min_filter: ImageFilterMode::Linear,
-        mipmap_filter: ImageFilterMode::Linear,
-        anisotropy_clamp: 8,
-        ..ImageSamplerDescriptor::linear()
-    });
-    img
-}
-
 /// [r36-tex] The code the city's `pbr_fragment` reads for a surface's
 /// anti-tiling (`nd_procgen::anti_tiling`), riding in the parallax step
 /// count (only read with a depth map; the surfaces have none): 0xA5 in the
@@ -151,6 +93,11 @@ pub(super) fn surface_code(s: Surface) -> u32 {
     let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
     0xA5 << 24 | surface_marks(s) << 16 | q(warp) << 8 | q(mac)
 }
+
+/// [r45-people] The code of a wash that floats a little over the ground, in
+/// the same place: the city's `pbr_fragment` keeps it to what faces up there
+/// (where the normals are drawn first: with ambient occlusion on).
+pub(super) const WASH_CODE: u32 = 0xA6 << 24;
 
 /// [r36-ground] Marks the city's `pbr_fragment` draws over a surface's set
 /// (byte 2 of [`surface_code`]): bits 0-1 the pattern ([`MARK_MULLIONS`]: a
@@ -242,11 +189,6 @@ impl SetImages {
     pub(super) fn of(set: &nd_textures::Set, images: &mut Assets<Image>, bc: bool) -> Self {
         Self { albedo: images.add(dds_image(set.albedo, bc)), normal: images.add(dds_image(set.normal, bc)), orm: images.add(dds_image(set.orm, bc)) }
     }
-}
-
-/// [r36-tex] Whether the GPU reads BC textures (every desktop GPU does).
-pub(super) fn bc_supported(device: Option<&bevy::render::renderer::RenderDevice>) -> bool {
-    device.is_none_or(|d| d.features().contains(bevy::render::render_resource::WgpuFeatures::TEXTURE_COMPRESSION_BC))
 }
 
 pub(super) fn setup(
@@ -463,7 +405,7 @@ mod tests {
             let n = dds_image(set.normal, bc);
             assert_eq!(n.texture_descriptor.format, if bc { TextureFormat::Bc5RgUnorm } else { TextureFormat::Rg8Unorm });
         }
-        let arr = dds_layers(&nd_procgen::GROUND_SETS.map(|n| nd_textures::parse(nd_textures::get(n).unwrap().orm).unwrap()), true);
+        let arr = crate::render::dds::dds_layers(&nd_procgen::GROUND_SETS.map(|n| nd_textures::parse(nd_textures::get(n).unwrap().orm).unwrap()), true);
         assert_eq!(arr.texture_descriptor.size.depth_or_array_layers, nd_procgen::GROUND_SETS.len() as u32);
     }
 
@@ -475,6 +417,9 @@ mod tests {
         for part in ["fn nd_macro(", "fn nd_code_of(", "let nd_warp", "let nd_k"] {
             assert!(PBR_FRAGMENT_CITY.contains(part), "{part}");
         }
+        // [r45-people] The wash's own code: no surface has it.
+        assert!(PBR_FRAGMENT_CITY.contains(&format!("if (nd_raw >> 24u) == {:#X}u", WASH_CODE >> 24)));
+        assert!(Surface::ALL.iter().all(|s| surface_code(*s) >> 24 != WASH_CODE >> 24));
     }
 
     /// [r36-ground] The marks' WGSL (the noise, `nd_lines`, `nd_blob`,

@@ -21,6 +21,12 @@ pub(super) struct FoodTruckRender {
     stalls: HashMap<u8, (Handle<Mesh>, Handle<Mesh>)>,
 }
 
+/// [r45-people] Where a van's cook stands: on the sidewalk at the front end of
+/// its counter (`food_stall`: 0.6 m ahead of its middle, 1.5 m out).
+pub(super) fn cook_spot(p: &nd_sim::food_trucks::Pitch) -> SVec2 {
+    p.pos + p.fwd() * 1.05 + p.out() * 1.50
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sync_food_trucks(mut commands: Commands, sim: Res<Sim>, assets: Res<GameAssets>, mats: Res<Materials>, mut fr: ResMut<FoodTruckRender>, mut vr: ResMut<VehicleRender>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     let _t = crate::frame_stats::span("sync_food_trucks");

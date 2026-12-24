@@ -10,6 +10,8 @@ autoexamples = false
 
 [dependencies]
 nd_sim = { workspace = true }
+# [r45-people] What people are put together from (assets/people).
+nd_people = { path = "../nd_people" }
 serde = { workspace = true }
 glam = { workspace = true }
 rand = { workspace = true }
@@ -184,4 +186,9 @@ required-features = ["probes"]
 
 [[example]]
 name = "bike_gallery_probe"
+required-features = ["probes"]
+
+# [r45-people] People posed as the game draws them, for tools/people/sheet.py to picture.
+[[example]]
+name = "people_sheet"
 required-features = ["probes"]

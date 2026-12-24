@@ -137,6 +137,9 @@ mod street_look;
 mod people;
 /// [r17-people] Near figures: the detailed, walking person close to the camera.
 mod near_people;
+mod people_rig;
+/// [r45-people] Everyone else drawn: visitors, fans, bathers, crews.
+mod stand_ins;
 pub use people::MESH_CAP as PEOPLE_MESH_CAP;
 mod stunts;
 /// [events] Rave lights, race markers, road cracks and the road condition layer.
@@ -171,6 +174,8 @@ mod beach_crowd;
 
 // [refactor/app] render.rs split into these modules (review 3.1).
 mod mesh_util;
+/// Embedded texture sets as GPU images.
+mod dds;
 mod chunk_jobs;
 /// [r21-lod] Building chunks' far version, merged per cell, by distance.
 mod far_lod;
@@ -524,6 +529,8 @@ pub struct RenderStats {
     /// [r17-people] Near figures drawn, their triangles, those lent (drawn
     /// or out of view), near looks cached and built over the run.
     pub people_near: usize,
+    /// [r45-people] Those at the closest level among them.
+    pub people_closest: usize,
     pub people_near_tris: usize,
     pub people_near_lent: usize,
     pub people_near_meshes: usize,
@@ -632,7 +639,6 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, holo::sync_hill_offer.in_set(SimSet::Sync).after(holo::sync_draw_hologram).before(lift_spawned));
         app.add_systems(Update, (holo::sync_tunnel_hints, holo::ghost_centre_lines).in_set(SimSet::Sync));
         app.add_systems(Update, (subway::sync_metro_tunnels, subway::sync_metro_trains).in_set(SimSet::Sync).after(sync_trains));
-        app.add_systems(Update, subway::sync_platform_figures.in_set(SimSet::Sync));
         app.add_systems(Update, beach_crowd::sync_beach_crowd.in_set(SimSet::Sync).after(sync_citizens).before(lift_spawned));
         app.add_systems(Update, (turbines::sync_turbines, observatory::sync_observatories, solar::sync_solar, haze::sync_haze, street_steam::sync_street_steam, dust::sync_dust, gulls::sync_gulls, wildlife::sync_wildlife, ground::forest_lod, grime::sync_grime, foot_wear::sync_foot_wear, foot_wear::sync_foot_wear_layer, yards::sync_yards, layers::sync_layers, survey::sync_land_layer, lights::update_window_lights).chain().in_set(SimSet::Sync).after(sync_trains).before(update_daylight));
         app.init_resource::<yards::YardRender>();
@@ -783,10 +789,15 @@ impl Plugin for RenderPlugin {
         app.add_plugins(mapview::MapViewPlugin);
         // [r17-people] Near figures, posed on the far ones once those are
         // lifted.
-        app.add_plugins(MaterialPlugin::<near_people::RigMaterial>::default())
+        app.add_plugins(people_rig::PeopleRigPlugin)
             .init_resource::<near_people::NearPeople>()
-            .add_systems(Startup, near_people::add_rig_shader)
             .add_systems(Update, near_people::sync_near_people.in_set(SimSet::Sync).after(lift_movers));
+        // [r45-people] Whoever is not a citizen on the street, once all who
+        // place them have.
+        app.init_resource::<stand_ins::StandIns>().add_systems(
+            Update,
+            stand_ins::sync_stand_ins.in_set(SimSet::Sync).after(lift_movers).after(sync_citizens).after(fire_scene::sync_fire_scene).after(games::sync_game_days).after(boats::sync_private_boats).before(near_people::sync_near_people),
+        );
         // [r36-trees] The foliage material on every leaf and bark mesh, the
         // wind, the season and the eye each frame.
         app.add_plugins(MaterialPlugin::<foliage::FoliageMaterial>::default())

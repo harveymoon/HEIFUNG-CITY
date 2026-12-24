@@ -108,36 +108,175 @@ prop from the library. Don't add a private fade or a private bike.
 | Rail stations and yards [r41-rail] | `buildings/rail.rs` (r41-industry's file); `street/rail_path.rs` | the island platform (two edges, posts, benches, a glass shelter, name boards, a footbridge with stair towers) where a double line has no room across; yard sidings from `RailLink::yard_siding`; the near track bent around an island (`RoadNetwork.rail_bends`) | base (no detail band: the same as the station's near platform) | in the building's chunk mesh; the track in the street mesh |
 | Forest floor [r42-look] | `nd_procgen::terrain::undergrowth`, `render/undergrowth.rs` | only where crowns close over the ground (`Woods::dense`, by crown size), off the ways and the railway by the trees' own rule (`ground::Corridors`): dark leaf litter; ferns, low shrubs, saplings, fallen leaves | litter to 1,500 m (`LITTER_REACH`); undergrowth to the trees' crossfade (`foliage::fade_at`, 150 m at High), dissolving | litter one blended mesh per 240 m forest tile; undergrowth instances of six shared clump meshes by 60 m cells, no shadows |
 
-## People: the near figure [r17-people]
+## People [r45-people]
 
-People have their own two levels, not a `DetailBand`: the far figure
-(`nd_procgen::people`, 150-180 triangles, boxes, one mesh per quantised
-`PersonKey`) everywhere, and within a few dozen metres of the camera the
-near figure (`nd_procgen::people_near`, ~900-1,300 triangles on foot, ~1,700-1,950
-riding): a lofted torso by build, round limbs on a skeleton, hands and
-shoes, a head with a face (eyes, brows, nose, mouth, ears), hair with
-volume by style, clothes by cut (short sleeves, hood, work jacket band,
-suit shirt and tie, flared skirt, long coat) and extras from a hash of the
-seed (shoulder bag, backpack, tote, briefcase, lit phone; an umbrella or
-the hood up in rain or snow; an older stoop). Same skin, hair, colours and
-emissive palette cells as the far figure, so the night trim lights the same
-places.
+People have their own three levels, not a `DetailBand`, and all three are ONE
+body, so nobody changes shape at a handover:
 
-- `render/near_people.rs` lends a pooled near entity (at most `NEAR_CAP`)
-  to each far figure close enough, copying its place, turn and visibility
-  after the lift; the far one gets a `VisibilityRange` starting where the
-  near one's ends, so Bevy dithers the swap (orbit 30-42 m, walk / drive /
-  follow 44-58 m; lent 3 m before the band, kept 10 m past it).
-- The walk is in the near material's vertex shader: each vertex's limb and
-  joints are in UV1 (`rig_aux`), each figure's stride phase and swing in its
-  `MeshTag` (`walk_tag`), advanced by the distance it moved. Riders pedal
-  (a two-bone reach to the pedal). `pose_vertex` is the same motion in Rust
-  for the tests.
-- The near material has its own prepass vertex shader posing the limbs the same way: without depth and motion vectors TAA ghosted the background through the figures.
+| Level | Where | Triangles | Moves |
+|---|---|---|---|
+| closest | to 10-12 m, the 48 nearest | 8,000-10,000, about 8,800 on average (a face, separate fingers, loose locks, linings) | yes |
+| near | to 30-42 m (orbit), 44-58 m (walk, drive, follow), 360 at most | 1,700-2,600, about 2,100 on average | yes |
+| far | everywhere else, one mesh per `PersonKey` | about 180, a rider with the bike up to 500 | no: stands, sits or rides |
+
+**Where a body comes from.** `tools/people/people.py` (run with `python -I`,
+numpy and Pillow) reads MakeHuman's public-domain body data and writes
+`assets/people/` (Git LFS, 9.8 MB of 10 at most, embedded by the `nd_people` crate; the
+layouts are in `crates/nd_people/src/lib.rs`). A build never needs the source
+folder; `sources.lock.json` pins its version and every file's hash. Everyone is
+a mix of 52 corner bodies (woman or man, baby to old, thin to heavy, slight to
+strong, three kinds of face), and each *part* (`<part>.ndp`, 50 of them) holds
+its shape on all of them, so clothes and hair fit whoever is mixed. Skin is
+only cut where clothes leave it open: no file holds an unclothed body.
+
+- `build [parts | pictures]` (all: 6 minutes), `check` (sizes, budgets, bare
+  skin, holes, linings that show on people who stand or walk, the source's
+  hashes) and `sheet` are the commands. The files are embedded, so do not
+  compile `nd_people` while a build writes them.
+- **Clothes** (`wardrobe.py`, by `cuts.py`): a cut is a field on the source's
+  close suit (sleeve, hem, neck), a `room` that says how far it stands off, how
+  it hangs and folds, and `Hem`s, which turn in and have a thickness and a
+  lining. What is sewn on is in `trims.py`: collars, lapels, a tie, a hood. A
+  face's *band* says what it is of (1 trim, 2 cuffs, 3 a stripe or laces, 5
+  collar, 6 hood, 7 tie); 9 and up is a lining, of the band above 9. Whoever
+  leaves a band out (`Garment::without`) leaves out its lining too.
+- **Hair** (`hair.py`): a shell that follows the strands from where they part
+  to the hairline, loose locks over it, and balls and tails. 15 heads of hair
+  and a beard for the sim's seven styles, and two flat cuts for under a hat
+  (long hair comes out below it; a raised hood has all of it inside), with
+  nothing inside the hats' lines (`CAP`, `BEANIE`). The part of a head that lies
+  well under any hair is a band of its own (`SCALP`), left out where there is
+  some. A hoodie's hood when it is up is here as well: a dome that goes with the
+  head, and cloth from there to the hoodie's neckline that goes more and more
+  with the hoodie, or a bowed head left a gap at the nape.
+- **Levels.** The near level is thinned out of the closest one, both halves of
+  a face alike (`meshops.decimate(mirror=)`), and lit by the mean normal of all
+  that each of its vertices stands for (`write_part`), or a face became a
+  grimace at the handover; what thinning would spoil has faces of its own
+  (`near_faces`: a cap's visor, glasses). The far level of head, hands, hats
+  and hair is built, not thinned (`far.py`).
+- **Pictures** (`pictures.py`, all drawn by code): a face unrolled, with brows,
+  lashes, beard, blood, lips, lines of age, spots and freckles in twelve
+  channels; folds of cloth, strands, coils and pores.
+- A new cut: a function in `wardrobe.py`, a line in `make()` and in `OUTFITS`
+  (`people.py`), its name in `nd_people`'s `parts!` list, and someone who wears
+  it in `person/wardrobe.rs`.
+
+**How a look is put together** (`nd_procgen::person`, no Bevy):
+
+- `body.rs`: a key's mix and its joints (`Rig`), and one part made into mesh
+  data on it (`add_part`: color with the open sky, or how much hair there is,
+  in its alpha; each vertex's bones, weights and stuff packed into UV1; four
+  numbers of its look in the tangent).
+- `look.rs`: `Look::of(key, face)`: body by age, build and height, sex picked
+  from the seed to go with hair and outfit (for the drawing only, shown
+  nowhere), face sliders and marks from the seed, ten skins, hair as it grows
+  and as it is dyed, and which cut of the sim's style someone has (`hair_cut`).
+- `wardrobe.rs`: `dress` is the one place that says who wears what: the sim's
+  six outfits, each in several cuts, cloths and colors by the person's own
+  word, and what a `Duty` puts on them instead (a site's or a clean-up's vest
+  and helmet, turnout gear, police, medics, cooks, bodyguards, swimwear, a life
+  vest, a team's kit or its fans' shirts). `cloth.rs`: fabric, pattern, what is sewn on, and the one place that
+  turns the 22 favorite colors into dyed cloth (`dyed`; `accent` for what is
+  small and may be loud). Tests keep a crowd from being confetti.
+- `props.rs`: bags, phone, umbrella and bike, made on the same bones; straps
+  are laid on the clothes as they are worn, pulled tight, and never over what
+  is on the head.
+- `pose.rs`: 29 bones and everything a body does (`Doing`: walk or stand with
+  the weight on one leg and look about, phone, talk, bench, ground, ride,
+  steering wheel, a hose, a panel, a cab's levers, lying, swimming, cheering, on
+  one knee, astride a saddle; plus an umbrella or a bag in hand). A `Stance` in
+  the key is one of these for good. `bones(rig, act)` gives
+  dual quaternions, `between` blends from one thing to the next. Hands keep
+  clear of the clothes by how far they stand out (`Girth`); in a skirt one sits
+  with the knees together, and what a sitter wears lies flat on the seat
+  (`press`). `person::posed(key, level, act)` bakes a pose into a plain mesh: a
+  driver is
+  `posed(&key, Level::Near, &Act { doing: Doing::Drive(wheel), ..default() })`
+  with the hips at the origin, and whoever rides astride (a motorcycle, a
+  scooter, a jet ski) `Doing::Astride(Saddle)`: where grips and pegs are. The far
+  figure is the same thing at `Level::Far`
+  (`people::person_mesh`).
+
+**The surface** (`render/people_surface.wgsl`). Weave, knit, denim, twill,
+wool, sweatshirt cloth and leather are eight CC0 sets (`tools/textures`,
+`cloth_*`), one texture array for everyone; patterns, prints, seams, pockets,
+buttons and zippers are drawn by the shader, none finer than a pixel. Cloth has
+a soft edge light and no shine of its own but on leather, satin and down
+jackets. Skin is redder in its hollows and where light wanes, and pale skin is
+deeper where the sun falls square on it, or it washes out; lips are redder than
+pale skin and more of a plum on deep skin. Pores, brows and stubble are in the
+pictures. Eyes are drawn from texture coordinates. Hair
+shines in a band across its strands; at the closest level it is left out strand
+by strand toward its edge (that material may discard, and the prepass leaves
+out the same strands), at the near level it thins out to skin. Only real lights
+glow: a phone, lit trim on a few of the young, both by night.
+
+**In the game.** `render/near_people.rs` lends pooled entities to whoever is
+close, copies the far figure's place, turn and visibility after the lift, and
+keeps what each one does (the stride by the distance moved, so feet keep to
+the ground; two who stand close and face each other talk; a paused city holds
+everyone in mid-step). A look is put together on the task pool, never in a
+frame, and shared by all who look alike; until it is there its figure stays a
+level further. The levels cross-fade (`VisibilityRange`).
+`render/people_rig.rs` is the material: every frame the bones of all lent
+figures go into one storage buffer (this frame's and the last one's, 1 KB per
+figure each), a figure's `MeshTag` says which are its own, and one vertex
+function blends them in the main pass and in the prepass, with last frame's
+bones for the motion vectors: without those TAA blended the street through
+people. The pose rules are in Rust only, so tests, far figures, drivers and the
+game cannot drift apart. (The meshes have tangents, so the engine does not turn
+the normals of back faces: the surface shader does, but for hair.)
+
+**Everyone else.** Nobody drawn is another kind of figure. Who is out as a
+citizen is drawn by `citizens.rs`, dressed for what they do there (`duty_of`,
+`Crowd::duties`: site and clean-up crews, crane operators, cooks, bathers), and
+stands where they work (`Crowd::spots`, `Crowd::floors`: a metro's platform in
+the Underground view; whoever has the middle seat of a beach spot with a lounger
+lies on it, `shore::spread_at`). A building site's crew has footholds measured on
+the site as it is drawn (`construction.rs` `foothold`: level ground or the deck
+being worked, open sky, room all around), one for each; whoever is left over is
+at work inside, and before a site is drawn all are. All others are an entity with a
+`stand_ins::Someone` (a key, a size, a seed, walking or not, hidden or not)
+placed by its `Transform`; `stand_ins::sync_stand_ins` gives them their far
+figures and puts them among the near figures' candidates. They are:
+
+| Who | Known by |
+|---|---|
+| visitors | `render/districts.rs`, one each |
+| fans, players, swimmers, dealers, wreckers: whoever a building has about it | `nd_procgen::people::StandIn` in `Geometry::people` (`chunk_jobs.rs`) or `services::GameRig` (`render/games.rs`: people come and go with the game) |
+| towels nobody real lies on | `render/beach_crowd.rs` |
+| firefighters | `fire_scene::EngineScene::figures`: the hose line ends in their hands (`pose::hose`) |
+| police and medics out of their units | `fire_scene::crews_on_foot`: medics kneel by whoever lies hurt on the street, police stand by their car |
+| bodyguards | `render/convoys.rs` |
+| a jet ski's rider | `render/boats.rs`: whoever the simulation has aboard |
+
+They have 512 looks to themselves (`StandIns`), so a rush hour cannot leave a
+fire without its crew. A stadium's crowd is lit at night by its floodlights
+(one spot light over the pitch while a game is on, `GameRig::light`).
+
+- The pipelines for people are made with the city's, behind the load card: one
+  figure of each level with no size is always at the eye (`near_people::warm_up`).
+  Without it the first to come near were holes in the picture for a second or two.
+- Far looks: a tick of a rush hour brings dozens of new ones. The nearest have
+  first claim on the cache's 1,024 places (`FigureCache::claim`); those that got
+  one and are missing are built together, side by side on the compute pool
+  (`PeopleRender::prepare`), about 40 µs of work each.
+- Someone selected or in the spotlight keeps their look and is lit from within
+  in the far figures' glow color, brightest at the edges (`PeopleRig::params`).
 - In a tight crowd only one umbrella in 0.8 m stays up (by seed rank, with hysteresis): `spread_umbrellas`.
 - Off with `ND_NEAR_PEOPLE=0`, `ND_PLAIN_PEOPLE=1`, and in the stand-in views
-  (heat, focus, ghost); the selected and spotlit keep their far figure.
-- `status.render.people.near`: drawn, triangles, lent, meshes cached, built.
+  (heat, focus, ghost).
+- `status.render.people.near`: drawn, closest, triangles, lent, meshes cached, built.
+- Pictures without the game, as the game draws them (its material, lights and
+  anti-aliasing): `cargo build -p nd_app --profile fast --features probes
+  --example people_stage`, then from the worktree
+  `people_stage <out.png> crowd|faces|styles|ages|outfits|sits|duties|stances|walk|<one look> [hour] [near] [n= from= rain=1 outfit= style= woman= years= carry= ...]`;
+  hour + 100 is shade, + 200 overcast. It reads the shader from the source, so a
+  change to it needs no build.
+- Plain shapes and poses: `cargo build -p nd_procgen --features probes
+  --example people_sheet`, `people_sheet <out.bin> walk|doing|crowd|ages|faces|far|bike`,
+  then `python -I tools/people/sheet.py <out.bin> <out.png>`.
 
 ## Measuring
 
@@ -211,12 +350,14 @@ Bevy times, about 1.5 ms of a GPU frame of 10.3 with the sun's shadow maps.
 
 **People aboard** (`close_cars::Aboard`): the citizen the sim has at the
 wheel, then its passengers (a cab's rider while the meter runs, a bus's
-passengers, a unit's crew until it is out on scene), in the cabin's seats
-(`VehicleMesh::seats`) as the near figure in the pose
-`people_near::seated_person_mesh`; a driver nobody is named for is a plain
-person picked from the vehicle's id. Parked cars are empty. They wear the
-crowd's material without its glow, a little darker (`close_cars::indoors`):
-the light strips on clothes outshone the street behind a car's window.
+passengers, a unit's crew in uniform until it is out on scene), in the cabin's
+seats (`VehicleMesh::seats`) as the near figure, a driver's hands on the wheel,
+anyone else's in their lap (`nd_procgen::person::seated`); a driver nobody is
+named for is a plain person picked from the vehicle's id. Parked cars are
+empty. Each is posed for good and built beside the frames, and drawn in the
+near figures' own material with bones that do nothing (`people_rig::STILL`),
+without its glow and a little darker (`people_rig::Pictures::indoors`): the
+light strips on clothes outshone the street behind a car's window.
 
 **Switched lamps** (`render/switch_lamps.rs`): a body has its roof sign or
 warning lamps dark; their shining selves are meshes of their own
@@ -796,7 +937,10 @@ top). One place for each step:
   organic sets, macro light/dark and warm/cool patches for all) drawn by the
   city's copy of Bevy's `pbr_fragment` (`render/pbr_fragment_city.wgsl`,
   registered like `pbr_functions_city.wgsl`), read from a code in the
-  material's parallax step count (only read with a depth map).
+  material's parallax step count (only read with a depth map). A wash that
+  floats over the ground (the stain of poisoned ground, `render/grime.rs`)
+  has a code of its own there, `materials::WASH_CODE`: it takes on what faces
+  up, not on the legs and posts seen through it.
 - **The ground**: terrain and lot ground (Dirt) wear the weathering twin,
   whose shader blends `nd_procgen::GROUND_SETS` (wild grass, earth, gravel,
   rock, sand, lawn) from three texture arrays: green ground grass and lawn
@@ -1007,7 +1151,10 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   checkerboard). The foliage shader measures the level from each vertex (the CPU still culls a layer
   by its box, `use_aabb`) and dithers with noise that moves every frame (`range_drop`), so TAA
   resolves the fade. The other materials measure from the mesh's origin, so since r45 every detail
-  layer stands about its own middle (`mesh_util::detail_pieces`, below). Street trees'
+  layer stands about its own middle (`mesh_util::detail_pieces`, below). The weathered surfaces and
+  those with the chase camera's cut do not dither a fade, in no pass ([r45-people]: their prepass did,
+  so a chunk's detail was missing from it and took the light of whatever lay behind it, a bench that
+  of the person sitting on it). Street trees'
   detail layers go in a dressing cell of their run (`street::draw_furniture`; the street mesh's own
   detail layers are never spawned), so a street tree has its outer cards and limbs.
 - **Alpha cut** (fix 2, `foliage::leaf_cut`): 0.5 where a leaf is drawn as large as its texels, easing

@@ -2,7 +2,8 @@
 //! where the sim has it, at its berth (a marina's, or its owner's own dock
 //! off a waterfront home) or out on a trip, rolling a little on the water,
 //! a planing boat's bow up at speed, a sailing boat heeled; its navigation
-//! lights on in the dark, a jet ski's rider aboard only out on the water.
+//! lights on in the dark, a jet ski's rider aboard only out on the water
+//! ([r45-people] whoever the sim has on it, `stand_ins`).
 //! The home docks are drawn here too, rebuilt when the set of them changes.
 //!
 //! [`wakes`] lists every boat under way (ferries, freighters, trawlers and
@@ -10,6 +11,7 @@
 
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
+use nd_procgen::people::{Duty, StandIn, Stance};
 use nd_procgen::Surface;
 use nd_sim::boats::{BoatId, BoatKind, Leg};
 use nd_sim::landscape::WATER_LEVEL;
@@ -18,6 +20,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
+use super::stand_ins::{self, Someone};
 use super::{despawn_all, night_strength, shared_mesh, spawn_geometry, Lighting, Materials};
 use crate::assets::GameAssets;
 use crate::sim::Sim;
@@ -31,7 +34,8 @@ pub(super) struct HomeJettyTag;
 struct Ents {
     body: Entity,
     glow: Entity,
-    rider: Entity,
+    /// Its light bar or its cargo.
+    extra: Entity,
     look: (BoatKind, u8),
 }
 
@@ -39,6 +43,7 @@ struct Ents {
 pub(super) struct BoatsRender {
     meshes: HashMap<(BoatKind, u8), (Handle<Mesh>, Handle<Mesh>, Handle<Mesh>)>,
     boats: HashMap<BoatId, Ents>,
+    riders: Vec<Entity>,
 }
 
 fn look(kind: BoatKind, seed: u64) -> (BoatKind, u8) {
@@ -60,6 +65,7 @@ pub(super) fn sync_private_boats(
     time: Res<Time>,
     mut st: Local<BoatsRender>,
     mut q: Query<(&mut Transform, &mut Visibility), With<PrivateBoatTag>>,
+    mut riders: Query<(&mut Someone, &mut Transform), Without<PrivateBoatTag>>,
 ) {
     let _t = crate::frame_stats::span("sync_private_boats");
     let w = &sim.world;
@@ -68,7 +74,7 @@ pub(super) fn sync_private_boats(
     }
     if assets.palette_changed || sim.full_rebuild {
         for (_, e) in st.boats.drain() {
-            for x in [e.body, e.glow, e.rider] {
+            for x in [e.body, e.glow, e.extra] {
                 commands.entity(x).despawn();
             }
         }
@@ -78,7 +84,7 @@ pub(super) fn sync_private_boats(
     let gone: Vec<BoatId> = st.boats.iter().filter(|(id, e)| w.boats.boats.get(**id).is_none_or(|b| look(b.kind, b.seed) != e.look)).map(|(id, _)| *id).collect();
     for id in gone {
         if let Some(e) = st.boats.remove(&id) {
-            for x in [e.body, e.glow, e.rider] {
+            for x in [e.body, e.glow, e.extra] {
                 commands.entity(x).despawn();
             }
         }
@@ -89,7 +95,7 @@ pub(super) fn sync_private_boats(
             continue;
         }
         let lk = look(b.kind, b.seed);
-        let (body, glow, rider) = st
+        let (body, glow, extra) = st
             .meshes
             .entry(lk)
             .or_insert_with(|| {
@@ -100,7 +106,7 @@ pub(super) fn sync_private_boats(
         let ents = Ents {
             body: commands.spawn((Mesh3d(body), MeshMaterial3d(mats.surface(Surface::Panel)), hidden.clone())).id(),
             glow: commands.spawn((Mesh3d(glow), MeshMaterial3d(mats.glow()), NotShadowCaster, NotShadowReceiver, hidden.clone())).id(),
-            rider: commands.spawn((Mesh3d(rider), MeshMaterial3d(mats.surface(Surface::Panel)), NotShadowCaster, hidden.clone())).id(),
+            extra: commands.spawn((Mesh3d(extra), MeshMaterial3d(mats.surface(Surface::Panel)), NotShadowCaster, hidden.clone())).id(),
             look: lk,
         };
         st.boats.insert(id, ents);
@@ -109,6 +115,7 @@ pub(super) fn sync_private_boats(
     let dark = night_strength(&sim, &lighting) > 0.25;
     let t = time.elapsed_secs();
     let mps = w.config.traffic_seconds_per_tick.max(1e-3);
+    let mut riding: Vec<(Someone, Transform)> = Vec::new();
     for (id, e) in st.boats.iter() {
         let Some(b) = w.boats.boats.get(*id) else { continue };
         let (p, dir) = b.drawn(f);
@@ -148,23 +155,25 @@ pub(super) fn sync_private_boats(
         if b.kind.is_emergency() {
             // [r18-eboats] The light bar on a call, flashing.
             let flash = ((t * 4.0 + ph) as i64) % 2 == 0;
-            show(&mut q, e.rider, b.duty.is_some() && flash);
+            show(&mut q, e.extra, b.duty.is_some() && flash);
         } else if b.kind == BoatKind::WorksBarge {
             // [r22-islands] A works barge's deck cargo while laden.
-            show(&mut q, e.rider, b.barge.as_ref().is_some_and(|r| !r.loads.is_empty()));
+            show(&mut q, e.extra, b.barge.as_ref().is_some_and(|r| !r.loads.is_empty()));
             // [r23-islands] Unloading at the landing: the stacks on deck go
             // down as they are carried ashore.
             if let Some(k) = b.barge.as_ref().and_then(|r| barge_unload_left(w, r, f)) {
-                if let Ok((mut x, _)) = q.get_mut(e.rider) {
+                if let Ok((mut x, _)) = q.get_mut(e.extra) {
                     let deck = nd_procgen::terrain::WORKS_BARGE_DECK_Y;
                     x.scale = Vec3::new(1.0, k, 1.0);
                     x.translation.y += deck * (1.0 - k);
                 }
             }
-        } else {
-            show(&mut q, e.rider, out && b.kind == BoatKind::JetSki);
+        } else if let Some(c) = b.aboard.first().and_then(|c| w.citizens.get(*c)).filter(|_| out && b.kind == BoatKind::JetSki) {
+            let who = Someone::from(&StandIn::of(c, Vec3::ZERO, 0.0).as_(Duty::Afloat, Stance::Astride));
+            riding.push((who, tf * who.stand(nd_procgen::terrain::JET_SKI_SEAT, 0.0)));
         }
     }
+    stand_ins::keep(&mut commands, &mut st.riders, &mut riders, &riding, || ());
 }
 
 /// [r23-islands] The share of a works barge's deck cargo still aboard

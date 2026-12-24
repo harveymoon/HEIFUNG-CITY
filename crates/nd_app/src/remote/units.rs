@@ -29,8 +29,8 @@ pub fn unit_detail(sim: &crate::sim::Sim, uid: UnitId, rules: &BuildingRules) ->
             let fig = scene.as_ref().and_then(|s| s.figures.get(i));
             json!({
                 "citizen": key_str(c), "name": w.citizens.get(c).map(|x| x.name.as_str()),
-                "role": fig.map(|f| f.role.label()), "out": fig.map(|f| f.out), "pos": fig.filter(|f| f.out).map(|f| p3(f.pos)),
-                "pose": fig.filter(|f| f.out).map(|f| format!("{:?}", f.pose).to_lowercase()),
+                "role": fig.map(|f| f.role.label()), "out": fig.map(|f| f.out), "pos": fig.filter(|f| f.out).map(|f| p3(f.who.at)),
+                "pose": fig.filter(|f| f.out).map(|f| format!("{:?}", f.who.key.stance).to_lowercase()),
             })
         })
         .collect();

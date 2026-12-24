@@ -23,14 +23,15 @@
 
 use super::car_paint::CarPaintMaterial;
 use super::look::Quality;
-use super::people::{kept_look, PeopleRender};
+use super::people::kept_look;
 use super::swap::{SwapState, View};
 use super::vehicles::{near_range, near_visibility, CarDetail, Rolls, VehicleRender, WheelRender, WheelTag};
 use super::*;
 use crate::camera::OrbitCamera;
 use bevy::mesh::MeshTag;
-use bevy::tasks::{block_on, Task};
-use nd_procgen::people_near::{near_extras, seated_person_mesh, NearKey};
+use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
+use nd_procgen::people::{Duty, PersonKey, Stance};
+use nd_procgen::people_near::{face_of, near_extras, NearKey};
 use nd_procgen::vehicles::{shade_of, vehicle_mesh_near, NearDetail, Seat};
 use nd_sim::{CitizenId, VehicleModel};
 
@@ -52,8 +53,8 @@ const AHEAD: f32 = 1.7;
 /// Models being built at once, and kept built.
 const JOBS: usize = 3;
 const KEPT: usize = 48;
-/// Sitters' meshes built a frame, and kept.
-const SITTERS_A_FRAME: usize = 3;
+/// Sitters' meshes on their way at once, and kept.
+const SITTERS_MAKING: usize = 12;
 const SITTERS_KEPT: usize = 256;
 /// People whose looks are remembered while they ride past.
 const LOOKS_KEPT: usize = 1024;
@@ -102,6 +103,21 @@ impl Aboard {
             Aboard::Car(id) => w.traffic.cars.get(id).map_or(Vec::new(), |car| in_car(w, id, car)),
             Aboard::Unit(u) => w.services.units.get(u).filter(|u| u.state != nd_sim::services::UnitState::OnScene).map_or(Vec::new(), |_| crew(w, u)),
             Aboard::Plain { people, .. } => vec![None; people as usize],
+        }
+    }
+
+    /// [r45-people] What they are dressed for: a unit's crew.
+    fn duty(self, w: &World) -> Duty {
+        let unit = match self {
+            Aboard::Car(id) => w.services.unit_of_car(id),
+            Aboard::Unit(u) => Some(u),
+            Aboard::Plain { .. } => None,
+        };
+        match unit.and_then(|u| w.services.units.get(u)).map(|u| u.kind) {
+            Some(nd_sim::services::UnitKind::FireEngine) => Duty::Fire,
+            Some(nd_sim::services::UnitKind::PoliceCar) => Duty::Police,
+            Some(nd_sim::services::UnitKind::Ambulance) => Duty::Medic,
+            _ => Duty::Own,
         }
     }
 
@@ -208,8 +224,7 @@ pub(super) struct CloseCars {
     jobs: HashMap<VehicleModel, Task<Option<Built>>>,
     lent: HashMap<Entity, Lent>,
     sitters: HashMap<SitterKey, (Handle<Mesh>, u64)>,
-    /// What the people in the cabins are drawn in ([`indoors`]).
-    skin: Option<Handle<StandardMaterial>>,
+    making: HashMap<SitterKey, Task<Mesh>>,
     /// What the bodies that throw their shadows are drawn in: from both
     /// sides, or the sun that comes in at a window would leave through the
     /// inside of the door across.
@@ -221,13 +236,6 @@ pub(super) struct CloseCars {
     /// For `status`: closest models out, their triangles.
     pub(super) out: usize,
     pub(super) triangles: usize,
-}
-
-/// The crowd's material as it looks in a cabin: less light comes in, and
-/// nobody's clothes shine after dark (behind a car's window they were the
-/// brightest thing in the street).
-fn indoors(crowd: &StandardMaterial) -> StandardMaterial {
-    StandardMaterial { base_color: Color::linear_rgb(0.62, 0.62, 0.62), emissive: LinearRgba::BLACK, emissive_texture: None, ..crowd.clone() }
 }
 
 fn close_visibility(r: f32) -> VisibilityRange {
@@ -307,7 +315,7 @@ fn plain_driver(seed: u64) -> (NearKey, f32) {
     let (age, class) = (24 + (nd_sim::hash::mix2(seed, 3) % 38) as u8, nd_sim::Tier::Low);
     let look = nd_sim::looks::Appearance::of_seed(seed, age, class);
     let base = nd_procgen::people::person_key(&look, age, class, false);
-    (NearKey { base, extras: near_extras(&base, seed, age, false) }, look.stature(age))
+    (NearKey { base, extras: near_extras(&base, seed, age, false), face: face_of(seed) }, look.stature(age))
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -317,7 +325,7 @@ pub(super) fn sync_close_cars(
     time: Res<Time<Real>>,
     (assets, mats): (Res<GameAssets>, Res<Materials>),
     (stats, swap): (Res<RenderStats>, Res<SwapState>),
-    (vr, wr, people): (Res<VehicleRender>, Res<WheelRender>, Res<PeopleRender>),
+    (vr, wr, people): (Res<VehicleRender>, Res<WheelRender>, Res<super::near_people::NearPeople>),
     mut cc: ResMut<CloseCars>,
     mut meshes: ResMut<Assets<Mesh>>,
     (mut paints, mut std): (ResMut<Assets<CarPaintMaterial>>, ResMut<Assets<StandardMaterial>>),
@@ -470,13 +478,13 @@ pub(super) fn sync_close_cars(
     }
     // ── the turning wheels, and who is aboard ──
     let w = &sim.world;
-    if cc.skin.is_none() {
-        let m = people.material_handle().and_then(|h| std.get(&h).map(indoors));
-        cc.skin = m.map(|m| std.add(m));
-    }
-    let skin = cc.skin.clone();
-    let mut fresh = SITTERS_A_FRAME;
     let frame = cc.frame;
+    // (Built beside the frames: each is a whole person, clothes and all.)
+    let made: Vec<SitterKey> = cc.making.iter().filter(|(_, t)| t.is_finished()).map(|(k, _)| *k).collect();
+    for k in made {
+        let mesh = block_on(cc.making.remove(&k).expect("a finished sitter"));
+        cc.sitters.insert(k, (meshes.add(mesh), frame));
+    }
     for (e, l) in cc.lent.iter_mut() {
         if !matches!(l.part, Part::Standing | Part::Rolling | Part::Half(0)) {
             continue;
@@ -493,13 +501,13 @@ pub(super) fn sync_close_cars(
             }
         }
         l.looked += dt;
-        let Some(skin) = &skin else { continue };
+        let Some(skin) = &people.indoors else { continue };
         if l.looked < 0.5 || set.seats.is_empty() {
             continue;
         }
         l.looked = 0.0;
         let Some(aboard) = aboard else { continue };
-        let seed = aboard.seed();
+        let (seed, duty) = (aboard.seed(), aboard.duty(w));
         let mut want: Vec<SitterKey> = Vec::new();
         for (i, who) in aboard.people(w).into_iter().take(set.seats.len()).enumerate() {
             let (look, stature) = match who.and_then(|c| w.citizens.get(c).map(|x| (c, x))) {
@@ -509,11 +517,11 @@ pub(super) fn sync_close_cars(
                         cc.looks.insert(cid, k);
                     }
                     let (base, stature) = super::people::figure_with(c, look);
-                    let base = nd_procgen::people::PersonKey { ride: false, sit: 0, ..base };
-                    (NearKey { base, extras: near_extras(&base, c.seed, c.age, false) }, stature)
+                    (NearKey { base, extras: near_extras(&base, c.seed, c.age, false), face: face_of(c.seed) }, stature)
                 }
                 None => plain_driver(nd_sim::hash::mix2(seed, 0xD21 + i as u64)),
             };
+            let look = NearKey { base: PersonKey { ride: false, bike: 0, stance: Stance::Up, duty, ..look.base }, ..look };
             want.push((look, (stature * 100.0).round() as u8, l.key, i as u8));
         }
         if want.len() == l.sitters.len() && want.iter().zip(&l.sitters).all(|(a, b)| *a == b.0) {
@@ -530,13 +538,12 @@ pub(super) fn sync_close_cars(
                     m.1 = frame;
                     m.0.clone()
                 }
-                None if fresh > 0 => {
-                    fresh -= 1;
-                    let m = meshes.add(shared_mesh(&seated_person_mesh(&k.0, k.1 as f32 * 0.01, &set.seats[k.3 as usize]), false));
-                    cc.sitters.insert(k, (m.clone(), frame));
-                    m
-                }
                 None => {
+                    if cc.making.len() < SITTERS_MAKING && !cc.making.contains_key(&k) {
+                        let (stature, seat) = (k.1 as f32 * 0.01, set.seats[k.3 as usize]);
+                        let task = AsyncComputeTaskPool::get().spawn(async move { shared_mesh(&nd_procgen::person::seated(&k.0, stature, &seat), true) });
+                        cc.making.insert(k, task);
+                    }
                     l.looked = 1e9;
                     continue;
                 }

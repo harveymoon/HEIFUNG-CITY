@@ -3087,8 +3087,8 @@ mod tests {
         let mut out = Vec::new();
         for (build, stature, child) in [(0u8, 0.88, false), (1, 1.0, false), (2, 1.12, false), (2, 0.9, false), (0, 1.12, false), (1, 0.62, true)] {
             for style in 0..7u8 {
-                let base = PersonKey { style, outfit: style % 7, build, child, skin: 3 % SKIN_STEPS, hair: 2, fav: [1, 4], wear: 1, ride: false, tourist: false, sit: 0, bike: 0 };
-                out.push((NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false } }, stature));
+                let base = PersonKey { style, outfit: style % 7, build, child, skin: 3 % SKIN_STEPS, hair: 2, fav: [1, 4], wear: 1, woman: style % 2 == 0, ..PersonKey::default() };
+                out.push((NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }, face: style as u32 }, stature));
             }
         }
         out
@@ -3099,7 +3099,7 @@ mod tests {
     /// hands are on the wheel.
     #[test]
     fn everyone_fits_in_the_seat_they_take() {
-        use crate::people_near::seated_person_mesh;
+        use crate::person::seated;
         let pal = Palette::default();
         for body in [BodyType::Hatchback, BodyType::Sedan, BodyType::Coupe, BodyType::Suv, BodyType::Pickup] {
             for class in [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive] {
@@ -3112,7 +3112,7 @@ mod tests {
                         if who.base.child && i < 2 {
                             continue;
                         }
-                        let mesh = seated_person_mesh(&who, stature, seat);
+                        let mesh = seated(&who, stature, seat);
                         for p in &mesh.positions {
                             let p = Vec3::from(*p);
                             assert!(p.y <= seat.ceiling + 1e-3, "{body:?} {class:?} seat {i}: {p:?} through the roof");
@@ -3134,7 +3134,7 @@ mod tests {
     /// the wheel.
     #[test]
     fn no_sitter_pokes_through_paint_or_glass() {
-        use crate::people_near::seated_person_mesh;
+        use crate::person::seated;
         let pal = Palette::default();
         let mut models: Vec<VehicleModel> = BodyType::ALL.into_iter().filter(|&b| has_near(b) && !matches!(b, BodyType::Motorcycle | BodyType::AkiraBike | BodyType::Scooter)).map(|body| VehicleModel { body, class: VehicleClass::Mid, ..Default::default() }).collect();
         models.extend(Service::ALL.map(Service::model));
@@ -3159,7 +3159,7 @@ mod tests {
                     if who.base.child && i < 2 {
                         continue;
                     }
-                    let mesh = seated_person_mesh(&who, stature, seat);
+                    let mesh = seated(&who, stature, seat);
                     let top = mesh.positions.iter().map(|p| p[1]).fold(0.0f32, f32::max);
                     if top > seat.ceiling + 1e-3 {
                         say("over the ceiling", i, format!("{top} over {} ({stature} style {})", seat.ceiling, who.base.style));

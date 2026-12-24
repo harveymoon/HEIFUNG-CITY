@@ -3,6 +3,7 @@
 //! [refactor/app] Split out of `render.rs`.
 
 use super::*;
+use nd_procgen::people::{Duty, Stance};
 use people::Outdoors;
 
 /// [r6-perf] What [`sync_citizens`] worked out for a figure: the heights
@@ -40,7 +41,7 @@ pub(super) struct FigureCache {
 /// 10.5 ms on one thread, 8.8 on four OS threads, 7.2 on the pool.
 /// [r44-tick] In runs of at least `min_run`, a few for each thread: the ones
 /// near the camera cost more than the ones behind it.
-fn par_filter_map<T: Sync, U: Send + 'static>(items: &[T], min_run: usize, f: impl Fn(&T) -> Option<U> + Sync) -> Vec<U> {
+pub(super) fn par_filter_map<T: Sync, U: Send + 'static>(items: &[T], min_run: usize, f: impl Fn(&T) -> Option<U> + Sync) -> Vec<U> {
     let pool = bevy::tasks::ComputeTaskPool::try_get();
     let threads = pool.map_or(1, |p| p.thread_num().clamp(1, 6));
     let (Some(pool), true) = (pool, threads > 1 && items.len() >= min_run * 2) else {
@@ -66,6 +67,8 @@ const FIGURE_VIEW_RADIUS: f32 = 25.0;
 
 /// How far over the ground the middle of someone lying on it is, meters.
 const LYING: f32 = 0.08;
+/// [r45-people] A figure modeled lying down is so from its back up.
+const LYING_DOWN: f32 = 0.02;
 
 /// [r6-perf] How far round a leg `leg_is_plain` looks: anyone within
 /// this less the height queries' own 12 m of the leg is covered.
@@ -203,7 +206,7 @@ impl Figures<'_, '_, '_> {
         let seated = matches!(pose, nd_sim::world::Pose::Bench | nd_sim::world::Pose::SittingKerb);
         let lying = pose == nd_sim::world::Pose::Lying;
         // Thrown clear of the wreck: beside it, not under it.
-        let pos = if lying && crowd.down.contains(&id) { pos + SVec2::new(-c.heading.sin(), c.heading.cos()) * 2.6 } else { pos };
+        let pos = if lying && crowd.down.contains(&id) { pos + crate::fire_scene::thrown_clear(c) } else { pos };
         // [r18-motion] In its place abreast, eased over as it changes places.
         // [r45-crowd] Or where it walks, the bike wheeled over a footbridge.
         let pos = if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() {
@@ -275,20 +278,19 @@ impl Figures<'_, '_, '_> {
         // seat is the bench's whatever their size, a child's feet off the
         // ground as on a real bench (a scaled figure sat at 0.46 x stature:
         // a child half into the slats).
-        let bench_lift = if key.sit == nd_procgen::people::SIT_BENCH { nd_procgen::people::BENCH_SEAT * (1.0 - stature) } else { 0.0 };
+        let bench_lift = nd_procgen::people::seat_lift(&key, stature);
         // (A flat city is not lifted: `lift_movers`.)
         let floor = if w.relief { 0.0 } else { way_h.unwrap_or(0.0) };
-        let mut t = Transform::from_translation(Vec3::new(pos.x, floor + if seated && !curb { 0.02 + bench_lift } else if lying { top + LYING } else { top }, pos.y));
-        // [r34-builders] Up in a cab: its floor, over the ground the lift
-        // stands it on.
-        if let Some((cab, _)) = crowd.cabs.get(&id) {
-            t.translation.y = cab.y - super::lift::lie_height(w, pos);
-        }
-        if c.on_platform() {
-            t.translation.y = 0.16 - nd_sim::subway::DEPTH;
+        let mut t = Transform::from_translation(Vec3::new(pos.x, floor + if seated && !curb { 0.02 + bench_lift } else if lying { top + if people::plain() { LYING } else { LYING_DOWN } } else { top }, pos.y));
+        // [r34-builders] Up in a cab (or [r45-people] on the slab, or down on a
+        // metro's platform): its floor, over the ground the lift stands it on.
+        let floor = crowd.cabs.get(&id).map(|(cab, _)| cab.y + bench_lift).or_else(|| crowd.floors.get(&id).copied());
+        if let Some(floor) = floor {
+            t.translation.y = floor - super::lift::lie_height(w, pos);
         }
         t.rotation = Quat::from_rotation_y(-heading);
-        if lying {
+        // (Someone lying is modeled so; the plain stand-in is laid down.)
+        if lying && people::plain() {
             t.rotation *= Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
         }
         // (The plain stand-in is squashed to sit: `write_figure`.)
@@ -302,7 +304,7 @@ impl Figures<'_, '_, '_> {
 /// (none: the plain stand-in). A figure drawn so already is not touched.
 fn write_figure(commands: &mut Commands, q: &mut FigureQuery, d: Drawn, figure: Option<&Handle<Mesh>>, mats: &Materials, ride: bool, plain: bool) {
     let mut t = d.pose;
-    // The seated figures are modeled sitting (`PersonKey::sit`); only
+    // The seated figures are modeled sitting (`PersonKey::stance`); only
     // the plain stand-in is squashed.
     if plain {
         t.scale = if d.seated { Vec3::new(1.0, 0.62, 1.15) } else { Vec3::ONE };
@@ -353,7 +355,6 @@ pub(super) fn sync_citizens(
     mut stats: ResMut<RenderStats>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
     camera: Query<&GlobalTransform, With<Camera3d>>,
     view: Query<Option<&bevy::camera::primitives::Frustum>, With<crate::camera::OrbitCamera>>,
     tools: Res<crate::tools::ToolState>,
@@ -375,9 +376,8 @@ pub(super) fn sync_citizens(
     // is down and the cars on the road (the cabs move as they swing).
     let moved = people.crowd.place(w, scan_key);
     let f = sim.frac();
-    // [looks] One lit material for every figure; its trim glows at night.
-    let look_mat = people.material(&mut materials, &mut images);
-    people.set_night(night_strength(&sim, &lighting), &mut materials);
+    // [looks] One lit material for every figure.
+    let look_mat = people.material(&mut materials);
     people.cache.begin_frame();
     let sp = crate::frame_stats::span("cit_scan");
     if rescan {
@@ -406,12 +406,15 @@ pub(super) fn sync_citizens(
     let crowd = &people.crowd;
     let shown = |id: CitizenId, c: &nd_sim::Citizen| c.is_visible() || (under && c.on_platform()) || crowd.away.contains(&id);
     // [K18] A seated figure of their own (on a bench, or on the kerb with
-    // their knees up), not a standing one squashed into the ground.
-    let sit_of = |id: CitizenId, ride: bool| match w.pose_among(id, &crowd.down, &crowd.homeless) {
-        _ if ride || plain => 0,
-        nd_sim::world::Pose::Bench => nd_procgen::people::SIT_BENCH,
-        nd_sim::world::Pose::SittingKerb => nd_procgen::people::SIT_GROUND,
-        _ => 0,
+    // their knees up), not a standing one squashed into the ground; [r45-people]
+    // on their back, or at a machine's levers.
+    let stance_of = |id: CitizenId, ride: bool| match w.pose_among(id, &crowd.down, &crowd.homeless) {
+        _ if ride || plain => Stance::Up,
+        _ if crowd.cabs.contains_key(&id) => Stance::Levers,
+        nd_sim::world::Pose::Bench => Stance::Bench,
+        nd_sim::world::Pose::SittingKerb => Stance::Ground,
+        nd_sim::world::Pose::Lying => Stance::Lie,
+        _ => Stance::Up,
     };
     // [r4-crossings] A cyclist on a footbridge's stairs or deck walks the
     // bike over: drawn on foot there, not riding up the steps into the air.
@@ -420,10 +423,12 @@ pub(super) fn sync_citizens(
         false => (k, s),
     };
     // [r19-flagsR] (Harvey's flag FL11: "most people are fully dressed" on
-    // the beach) Someone sitting out on a beach is in swimwear.
-    let swim_outfit = |c: &nd_sim::Citizen, k: &nd_procgen::people::PersonKey| match c.activity {
-        nd_sim::Activity::Sitting { park, .. } if !k.ride && w.buildings.get(park).and_then(|b| w.lots.get(b.lot)).is_some_and(|l| l.shore.beach) => nd_procgen::people::OUTFIT_SWIM,
-        _ => k.outfit,
+    // the beach) Someone sitting out on a beach is in swimwear; [r45-people] a
+    // crew at work and a cook are dressed for it.
+    let duty_of = |id: CitizenId, c: &nd_sim::Citizen, ride: bool| match c.activity {
+        _ if crowd.duties.contains_key(&id) => crowd.duties[&id],
+        nd_sim::Activity::Sitting { park, .. } if !ride && w.buildings.get(park).and_then(|b| w.lots.get(b.lot)).is_some_and(|l| l.shore.beach) => Duty::Swim,
+        _ => Duty::Own,
     };
     if rescan {
         // Everyone's looks pass flags (shown, in the spotlight) and, for
@@ -443,13 +448,13 @@ pub(super) fn sync_citizens(
                 fresh = new;
                 let (k, s) = wheeled(id, people::figure_with(c, look));
                 // On the sand they sit on their towels, not on a bench seat
-                // in the air.
-                let outfit = swim_outfit(c, &k);
-                let sit = match sit_of(id, k.ride) {
-                    nd_procgen::people::SIT_BENCH if outfit == nd_procgen::people::OUTFIT_SWIM => nd_procgen::people::SIT_GROUND,
+                // in the air; [r45-people] or lie on a lounger.
+                let duty = duty_of(id, c, k.ride);
+                let stance = match stance_of(id, k.ride) {
+                    Stance::Bench if duty == Duty::Swim => if crowd.floors.contains_key(&id) { Stance::Lie } else { Stance::Ground },
                     other => other,
                 };
-                (id, e, nd_procgen::people::PersonKey { sit, outfit, ..k }, s, c.pos)
+                (id, e, nd_procgen::people::PersonKey { stance, duty, ..k }, s, c.pos)
             });
             Some(((id, e, flags), out, fresh))
         };
@@ -507,7 +512,7 @@ pub(super) fn sync_citizens(
                 0
             };
             let extras = nd_procgen::people_near::near_extras(&key, c.seed, c.age, rain);
-            near.candidates.push(near_people::NearCandidate { src: e, rank: nd_procgen::hash::hash2(c.seed, 0x756D_6272) as u32, key: nd_procgen::people_near::NearKey { base: key, extras }, stature, glow });
+            near.candidates.push(near_people::NearCandidate { src: e, rank: nd_procgen::hash::hash2(c.seed, 0x756D_6272) as u32, key: nd_procgen::people_near::NearKey { base: key, extras, face: nd_procgen::people_near::face_of(c.seed) }, stature, glow, walking: c.prev_pos.distance_squared(c.pos) > 1e-4 });
         }
     }
     drop(sp);
@@ -527,6 +532,18 @@ pub(super) fn sync_citizens(
     // The figure of each look on screen, asked of the cache once.
     let mut meshes_of: Vec<Option<Handle<Mesh>>> = vec![None; people.crowd.looks_out.len()];
     let mut on_screen = vec![false; meshes_of.len()];
+    // [r45-people] Those it lacks are built together first.
+    let mut looks = Vec::new();
+    for s in &seen {
+        if let Seen::Drawn(d) = s {
+            if !std::mem::replace(&mut on_screen[d.look as usize], true) {
+                looks.push(people.crowd.looks_out[d.look as usize]);
+            }
+        }
+    }
+    if !plain {
+        people.prepare(&looks);
+    }
     for s in seen {
         let d = match s {
             Seen::Hide(e) => {
@@ -538,7 +555,6 @@ pub(super) fn sync_citizens(
             Seen::Drawn(d) => d,
         };
         let key = people.crowd.looks_out[d.look as usize];
-        on_screen[d.look as usize] = true;
         let known = meshes_of[d.look as usize].clone();
         let figure = known.or_else(|| {
             if plain {

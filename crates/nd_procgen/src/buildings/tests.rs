@@ -312,6 +312,7 @@ fn budget(floors: u8, lot: &Lot) -> usize {
 fn construction_sites_stay_on_their_lot() {
     let rules = BuildingRules::default();
     let pal = Palette::default();
+    let mut stood = (0, 0);
     let mut worst: Vec<String> = Vec::new();
     for lu in LandUse::ALL {
         let lots = many_lots(lu);
@@ -323,6 +324,21 @@ fn construction_sites_stay_on_their_lot() {
                     assert!(g.triangle_count() > 0, "site at {progress} on {lu:?} lot {li} drew nothing");
                     check_mesh(&g, &format!("site at {progress} on {lu:?} lot {li}"));
                     let (over, top, low, culprit) = extent(&g, lot, None);
+                    // [r45-people] Wherever the crew may stand is a floor on the
+                    // lot, with room for each and nothing drawn through them.
+                    for (i, p) in g.footholds.iter().enumerate() {
+                        let inside = nd_sim::geom::point_in_polygon(glam::Vec2::new(p.x, p.z), &lot.polygon);
+                        let apart = g.footholds[..i].iter().all(|q| q.distance(*p) > 0.9);
+                        let through = g.parts.iter().flat_map(|m| &m.positions).any(|v| {
+                            let d = glam::Vec3::from(*v) - *p;
+                            d.y > 0.3 && d.y < 1.9 && d.x.hypot(d.z) < 0.35
+                        });
+                        assert!(inside && p.y > 0.0 && p.y < top && apart && !through, "site at {progress} on {lu:?} lot {li}: nobody can stand at {p}");
+                    }
+                    if (0.05..0.97).contains(&progress) {
+                        stood.0 += usize::from(g.footholds.len() >= 3);
+                        stood.1 += 1;
+                    }
                     // Scaffolding and hoarding are dense, and a site is temporary: it
                     // gets twice the finished building's budget.
                     let site_budget = budget(floors, lot) * 2;
@@ -336,6 +352,7 @@ fn construction_sites_stay_on_their_lot() {
         }
     }
     assert!(worst.is_empty(), "{} sites leave their lot or budget:\n{}", worst.len(), worst.join("\n"));
+    assert!(stood.0 * 10 > stood.1 * 8, "a crew finds room on only {} of {} sites", stood.0, stood.1);
 }
 
 /// The site's small ground-level triangles (wholly under `y_max`, no

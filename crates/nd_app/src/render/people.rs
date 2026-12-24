@@ -1,10 +1,10 @@
 //! [looks] Citizens drawn with their own look.
 //!
-//! Every figure is a small vertex-coloured mesh (`nd_procgen::people`),
+//! Every figure is a small vertex-colored mesh (`nd_procgen::people`),
 //! built once per quantised look (`PersonKey`) and shared by everyone who
 //! looks alike; size is the entity's scale. All of them use one lit
-//! material whose emissive map is the trim palette, so the whole crowd is a
-//! single material (batched across meshes) however varied it is.
+//! material, so the whole crowd is batched across meshes however varied it
+//! is.
 //!
 //! The mesh cache is bounded (`FigureCache`): only people outdoors hold a
 //! figure (indoors they drop back to the plain stand-in, releasing it), and
@@ -15,7 +15,7 @@
 
 use super::*;
 use nd_sim::hash::{FastMap, FastSet};
-use nd_procgen::people::{emissive_palette, person_key, person_mesh, FigureCache, PersonKey, EMISSIVE_CELLS};
+use nd_procgen::people::{person_key, person_mesh, Duty, FigureCache, PersonKey};
 
 /// Figures kept at most.
 pub const MESH_CAP: usize = 1024;
@@ -24,7 +24,8 @@ pub const MESH_CAP: usize = 1024;
 pub(super) struct PeopleRender {
     material: Option<Handle<StandardMaterial>>,
     pub(super) cache: FigureCache<Handle<Mesh>>,
-    night_key: Option<i32>,
+    /// [r45-people] Figures built for this frame, on their way to the cache.
+    ready: HashMap<PersonKey, Mesh>,
     /// [r11-adopt-frames] The crowd as `sync_citizens` last worked it out.
     pub(super) crowd: Crowd,
 }
@@ -49,7 +50,7 @@ pub(super) struct Crowd {
     protected: Vec<u32>,
     /// [r44-tick] What `spots`, `away`, `down`, `homeless` and `cars` were
     /// read for: the city (as `key`).
-    placed: Option<(u64, u64, bool, bool)>,
+    placed: Option<((u64, u64, bool, bool), u64)>,
     /// Where those stand who are drawn elsewhere than the sim has them, and
     /// which way they face (`citizens::viewer_spots` and the crews).
     pub(super) spots: FastMap<CitizenId, (SVec2, f32)>,
@@ -58,6 +59,12 @@ pub(super) struct Crowd {
     pub(super) away: FastSet<CitizenId>,
     /// The operators up in cabs (the cab's floor, their heading).
     pub(super) cabs: HashMap<CitizenId, (Vec3, f32)>,
+    /// [r45-people] Who is dressed for work: the crews on sites, clean-ups and
+    /// in cabs, the cooks at open food trucks.
+    pub(super) duties: FastMap<CitizenId, Duty>,
+    /// The height of what those are on who are not on the ground: a site's
+    /// slab, a metro's platform, a lounger.
+    pub(super) floors: FastMap<CitizenId, f32>,
     pub(super) down: HashSet<CitizenId>,
     /// [r11-adopt-frames] The households sleeping rough, gathered once (each
     /// idle figure's pose looked through the whole list).
@@ -95,19 +102,20 @@ pub(super) struct Outdoors {
 impl Crowd {
     /// [r44-tick] Where those are drawn that the sim has elsewhere, who is
     /// down, who sleeps rough and the cars on the road, read again when the
-    /// city changed (`key`) or a cab moved. True: someone may stand elsewhere
-    /// than before.
+    /// city changed (`key`), a site was drawn or a cab moved. True: someone
+    /// may stand elsewhere than before.
     pub(super) fn place(&mut self, w: &nd_sim::World, key: (u64, u64, bool, bool)) -> bool {
+        let now = (key, crate::machine_select::slabs_drawn());
         let cabs = crate::machine_select::cab_seats();
-        if self.placed == Some(key) && self.cabs == cabs {
+        if self.placed == Some(now) && self.cabs == cabs {
             return false;
         }
-        if self.placed != Some(key) {
+        if self.placed.is_none_or(|(k, _)| k != key) {
             self.down = w.down_on_street();
             self.homeless = w.homeless_households();
             self.cars = crate::rider_pose::road_cars(w);
         }
-        self.placed = Some(key);
+        self.placed = Some(now);
         self.spots.clear();
         self.away.clear();
         // [r25-viewdeck] Observatory visitors out at its coin-op viewers.
@@ -118,11 +126,35 @@ impl Crowd {
         // they work (`machine_select::crew_spots`), and the operators up in
         // the cabs of the cranes and excavators (at the cab floor's height).
         let crew = crate::machine_select::crew_spots(w);
+        self.duties.clear();
+        self.duties.extend(crew.keys().chain(cabs.keys()).map(|k| (*k, Duty::Site)));
+        self.floors.clear();
+        self.floors.extend(crew.iter().filter_map(|(k, s)| Some((*k, s.floor?))));
         self.away.extend(crew.keys());
-        self.spots.extend(crew);
+        self.spots.extend(crew.iter().map(|(k, s)| (*k, (s.at, s.facing))));
         self.away.extend(cabs.keys());
         self.spots.extend(cabs.iter().map(|(k, (p, h))| (*k, (SVec2::new(p.x, p.z), *h))));
         self.cabs = cabs;
+        // [r45-people] The cook of an open food truck: at the end of its counter
+        // (the sim has them in the van, behind its hatch), a cart's where the
+        // sim has them.
+        for t in w.food_trucks.trucks.values() {
+            let (Some(cook), nd_sim::food_trucks::TruckPlace::Pitch { pitch, open: true }) = (t.crew, t.place) else { continue };
+            self.duties.insert(cook, Duty::Cook);
+            if !t.kind.cart() {
+                let to = pitch.queue_spot(0, false) - food_trucks::cook_spot(&pitch);
+                self.spots.insert(cook, (food_trucks::cook_spot(&pitch), to.y.atan2(to.x)));
+            }
+        }
+        // Someone with a lounger on the beach lies on it.
+        self.floors.extend(beach_crowd::on_loungers(w));
+        // In the Underground view those waiting for a metro, on its platform.
+        if key.2 {
+            for (id, at, facing, floor) in subway::platform_spots(w) {
+                self.spots.insert(id, (at, facing));
+                self.floors.insert(id, floor);
+            }
+        }
         true
     }
 
@@ -150,60 +182,14 @@ impl Crowd {
 
 impl Default for PeopleRender {
     fn default() -> Self {
-        Self { material: None, cache: FigureCache::new(MESH_CAP), night_key: None, crowd: Crowd::default() }
+        Self { material: None, cache: FigureCache::new(MESH_CAP), ready: HashMap::default(), crowd: Crowd::default() }
     }
 }
 
 impl PeopleRender {
     /// The one material every figure uses.
-    pub(super) fn material(&mut self, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Handle<StandardMaterial> {
-        if let Some(m) = &self.material {
-            return m.clone();
-        }
-        let srgb = |v: f32| {
-            let v = v.clamp(0.0, 1.0);
-            let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
-            (s * 255.0).round() as u8
-        };
-        let data: Vec<u8> = emissive_palette().iter().flat_map(|c| [srgb(c[0]), srgb(c[1]), srgb(c[2]), 255]).collect();
-        let mut img = Image::new(
-            Extent3d { width: EMISSIVE_CELLS as u32, height: 1, depth_or_array_layers: 1 },
-            TextureDimension::D2,
-            data,
-            TextureFormat::Rgba8UnormSrgb,
-            RenderAssetUsages::RENDER_WORLD,
-        );
-        img.sampler = ImageSampler::nearest();
-        let palette = images.add(img);
-        let m = materials.add(StandardMaterial {
-            base_color: Color::WHITE,
-            perceptual_roughness: 0.85,
-            reflectance: 0.3,
-            emissive: LinearRgba::BLACK,
-            emissive_texture: Some(palette),
-            ..default()
-        });
-        self.material = Some(m.clone());
-        m
-    }
-
-    /// [r17-people] The figures' material, once made.
-    pub(super) fn material_handle(&self) -> Option<Handle<StandardMaterial>> {
-        self.material.clone()
-    }
-
-    /// The trim and the clothes glow with the night (`night` 0 day to 1).
-    pub(super) fn set_night(&mut self, night: f32, materials: &mut Assets<StandardMaterial>) {
-        let key = (night * 32.0).round() as i32;
-        if self.night_key == Some(key) {
-            return;
-        }
-        self.night_key = Some(key);
-        if let Some(mut m) = self.material.as_ref().and_then(|h| materials.get_mut(h)) {
-            // A touch by day (the trim catches the eye), more at night.
-            let k = 0.15 + 2.2 * key as f32 / 32.0;
-            m.emissive = LinearRgba::rgb(k, k, k);
-        }
+    pub(super) fn material(&mut self, materials: &mut Assets<StandardMaterial>) -> Handle<StandardMaterial> {
+        self.material.get_or_insert_with(|| materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.85, reflectance: 0.3, ..default() })).clone()
     }
 
     /// The looks nearest the camera are on screen this frame: none of them
@@ -214,12 +200,28 @@ impl PeopleRender {
         }
     }
 
-    pub(super) fn mesh_for(&mut self, key: PersonKey, meshes: &mut Assets<Mesh>) -> Option<Handle<Mesh>> {
-        self.cache.get_or_build(key, |k| {
-            let _b = crate::frame_stats::span("fig_build");
-            meshes.add(shared_mesh(&person_mesh(k), false))
-        })
+    /// [r45-people] Build the looks on screen (the nearest first) the cache
+    /// lacks and has a place for, side by side (a rush hour brings fifty with
+    /// a tick, and one after another they held up the frame):
+    /// [`Self::mesh_for`] takes them in.
+    pub(super) fn prepare(&mut self, looks: &[PersonKey]) {
+        self.ready.clear();
+        let missing = self.cache.claim(looks);
+        if missing.is_empty() {
+            return;
+        }
+        let _b = crate::frame_stats::span("fig_build");
+        self.ready.extend(citizens::par_filter_map(&missing, 4, |k| Some((*k, figure(k)))));
     }
+
+    pub(super) fn mesh_for(&mut self, key: PersonKey, meshes: &mut Assets<Mesh>) -> Option<Handle<Mesh>> {
+        let ready = &mut self.ready;
+        self.cache.get_or_build(key, |k| meshes.add(ready.remove(k).unwrap_or_else(|| figure(k))))
+    }
+}
+
+pub(super) fn figure(k: &PersonKey) -> Mesh {
+    shared_mesh(&person_mesh(k), false)
 }
 
 /// `ND_PLAIN_PEOPLE=1`: draw everyone as the old plain figure, for

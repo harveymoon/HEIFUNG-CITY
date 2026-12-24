@@ -9,6 +9,7 @@
 use super::civic_kit as kit;
 use super::parts::*;
 use super::{Ctx, Face};
+use crate::people::{Duty, StandIn, Stance, BENCH_SEAT};
 use crate::surface::{Geometry, Lod, Surface, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::Tier;
@@ -850,6 +851,25 @@ pub fn stadium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         // Lip joining wall and stands.
         g.part(Panel).quad_facing([od, oc, cc + Vec3::Y * 0.8, d + Vec3::Y * 0.8], Vec3::Y, rgba(mul(panel, 0.8)));
     }
+    // [r45-people] The rows themselves close up: a bench along each on a low
+    // step of the rake (`game_rig` seats the crowd on them).
+    g.lod(Lod::Near, |g| {
+        let rows = stand_rows(h);
+        for row in 0..rows {
+            let (k, y) = stand_row(row, rows, h);
+            let deep = 0.21 / (r * k);
+            let (front, back) = (oval(r * k * (1.0 - deep)), oval(r * k * (1.0 + deep)));
+            for i in 0..n {
+                let j = (i + 1) % n;
+                let q = |p: Vec2, y: f32| f.at2(p, y);
+                let inward = (center3 - q((front[i] + front[j]) * 0.5, 0.0)).normalize_or_zero();
+                let seat = rgba(if i % 2 == 0 { [0.40, 0.09, 0.10] } else { [0.10, 0.16, 0.36] });
+                g.part(Matte).quad_facing([q(front[i], y), q(front[j], y), q(back[j], y), q(back[i], y)], Vec3::Y, seat);
+                g.part(Matte).quad_facing([q(front[i], y - 0.06), q(front[j], y - 0.06), q(front[j], y), q(front[i], y)], inward, seat);
+                g.part(Concrete).quad_facing([q(front[i], y - 0.55), q(front[j], y - 0.55), q(front[j], y - 0.06), q(front[i], y - 0.06)], inward, rgba(mul(pal.concrete(0), 0.55)));
+            }
+        }
+    });
     stadium_facade(g, c, rng, center, &outer, h, panel);
     // Centre circle and halfway line.
     let ring = |k: f32| -> Vec<Vec2> { (0..n).map(|i| { let a = i as f32 / n as f32 * TAU; center + Vec2::new(a.cos(), a.sin()) * r * 0.12 * k }).collect() };
@@ -1024,20 +1044,47 @@ fn stadium_facade(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, center: Vec2, o
 pub struct GameRig {
     /// The building it dresses (set by whoever draws the building).
     pub building: Option<nd_sim::BuildingId>,
-    pub stands: Geometry,
+    pub stands: Vec<StandIn>,
+    /// The two teams; the pitch under its lights, the ball and the lamps.
+    pub players: Vec<StandIn>,
     pub pitch: Geometry,
-    pub outside: Geometry,
+    /// [r45-people] The floodlights' light as one: where it is over the middle
+    /// of the pitch, how high, and the angle from straight down to the rim.
+    pub light: Option<(Vec3, f32, f32)>,
+    pub outside: Vec<StandIn>,
     /// Car bays on the plaza, nearest the gates first: center (world, at
     /// the ground) and heading.
     pub slots: Vec<(Vec3, f32)>,
 }
 
-/// The shirts in a crowd: the home side's red, the visitors' blue, and
-/// the rest.
-const SHIRTS: [[f32; 3]; 8] = [[0.75, 0.1, 0.12], [0.75, 0.1, 0.12], [0.8, 0.15, 0.15], [0.12, 0.25, 0.7], [0.15, 0.3, 0.75], [0.9, 0.88, 0.82], [0.2, 0.2, 0.22], [0.85, 0.7, 0.2]];
+/// Rows of seats up a stadium's rake, `h` from the ground to the rim.
+fn stand_rows(h: f32) -> usize {
+    (h / 1.4).clamp(3.0, 9.0) as usize
+}
 
-fn shirt(seed: u64, k: u64) -> [f32; 3] {
-    SHIRTS[(nd_sim::hash::mix(seed, k) % SHIRTS.len() as u64) as usize]
+/// A row's place on the rake: its share of the bowl's radius and its height
+/// (the seat's).
+fn stand_row(row: usize, rows: usize, h: f32) -> (f32, f32) {
+    let t = 0.12 + 0.76 * (row as f32 + 0.5) / rows as f32;
+    (0.62 + (0.96 - 0.62) * t, 0.6 + (h - 0.6) * t)
+}
+
+/// [r45-people] How many looks a stadium's crowd is made of; each of them
+/// has a face of their own.
+const FAN_LOOKS: u64 = 72;
+
+/// Someone come to the game (`look` of the crowd's, `h`: their own number):
+/// about half in the shirt of the home side, a few in the visitors', the rest
+/// as they go out.
+fn fan(seed: u64, look: u64, h: u64, at: Vec3, yaw: f32, stance: Stance) -> StandIn {
+    let l = nd_sim::hash::mix(seed ^ 0xFA4, look);
+    let duty = match look * 100 / FAN_LOOKS {
+        0..=44 => Duty::HomeFan,
+        45..=55 => Duty::AwayFan,
+        _ => Duty::Own,
+    };
+    let age = if l % 9 == 0 { 7 + (l >> 8) % 8 } else { 17 + (l >> 8) % 52 } as u8;
+    StandIn::new(l, age, Tier::ALL[((l >> 20) % 3) as usize], at, yaw).as_(duty, stance).faced(nd_sim::hash::mix(h, seed))
 }
 
 /// [games] Build the stadium's `GameRig` (see `stadium` for the bowl's
@@ -1048,28 +1095,37 @@ fn game_rig(g: &mut Geometry, c: &Ctx, center: Vec2, r: f32, ax: f32, ay: f32, h
     let seed = c.seed;
     let at = |a: f32, k: f32| center + Vec2::new(a.cos() * r * k * ax, a.sin() * r * k * ay);
     let mut rig = GameRig::default();
+    let toward = |from: Vec3, to: Vec3| (to.z - from.z).atan2(to.x - from.x);
+    let middle = f.at2(center, 0.0);
+    // Everyone's looks in an order of the stadium's own, each row a stretch
+    // further along it, so that nobody sits beside their double.
+    let mut looks: Vec<u64> = (0..FAN_LOOKS).collect();
+    looks.sort_by_key(|l| nd_sim::hash::mix(seed ^ 0x100C, *l));
     // The stands: rows of spectators up the rake, from just above the
     // touchline to under the rim.
-    let rows = (h / 1.4).clamp(3.0, 9.0) as usize;
-    let per_seg = 7;
-    for i in 0..n {
-        for col in 0..per_seg {
-            let a = (i as f32 + (col as f32 + 0.5) / per_seg as f32) / n as f32 * TAU;
-            for row in 0..rows {
-                let t = 0.12 + 0.76 * (row as f32 + 0.5) / rows as f32;
-                let k = 0.62 + (0.96 - 0.62) * t;
-                let y = 0.6 + (h - 0.6) * t;
+    let rows = stand_rows(h);
+    for row in 0..rows {
+        let (k, y) = stand_row(row, rows, h);
+        // Seven to a stretch of a real stadium's row; a seat's width each on
+        // a small one's.
+        let per_seg = ((r * k * ax.min(ay) * TAU / n as f32 / 0.62) as usize).clamp(1, 7);
+        for i in 0..n {
+            for col in 0..per_seg {
+                let a = (i as f32 + (col as f32 + 0.5) / per_seg as f32) / n as f32 * TAU;
                 let key = (i * 1000 + col * 50 + row) as u64;
                 // A few empty seats.
                 if nd_sim::hash::mix(seed, key ^ 0xE0) % 9 == 0 {
                     continue;
                 }
-                // [sc-people] A seated fan: the head's top 1.30 m over the
-                // tread (a 0.43 m seat, Green Guide / EN 13200-1, plus a
-                // sitting height of 0.88 m pooled, Bodyspace), 0.48 m a
-                // place (seat width 0.46-0.50). It was 1.1 m tall, 0.55 wide.
-                let p = f.at2(at(a, k), y + 0.65);
-                rig.stands.part(Matte).boxed(p, Vec3::new(0.48, 1.3, 0.55), a, rgba(shirt(seed, key)));
+                // [r45-people] Seated on their row's bench, the feet down the
+                // rake before it; one in eight up on them with the arms in
+                // the air.
+                let p = f.at2(at(a, k), y);
+                let yaw = toward(p, middle);
+                let up = nd_sim::hash::mix(seed, key ^ 0xC4) % 8 == 0;
+                let ahead = Vec3::new(yaw.cos(), 0.0, yaw.sin());
+                let look = looks[(i * per_seg + col + row * 29) % looks.len()];
+                rig.stands.push(if up { fan(seed, look, key, p + ahead * 0.42 - Vec3::Y * 0.34, yaw, Stance::Cheer) } else { fan(seed, look, key, p + ahead * 0.10 - Vec3::Y * BENCH_SEAT, yaw, Stance::Bench) });
             }
         }
     }
@@ -1084,11 +1140,18 @@ fn game_rig(g: &mut Geometry, c: &Ctx, center: Vec2, r: f32, ax: f32, ay: f32, h
         let u = (nd_sim::hash::mix(seed, 0x9100 + k) % 1000) as f32 / 1000.0;
         let v = (nd_sim::hash::mix(seed, 0x9200 + k) % 1000) as f32 / 1000.0;
         let a = if ax > ay { Vec2::new(side * (0.05 + 0.42 * u), v * 0.8 - 0.4) } else { Vec2::new(v * 0.8 - 0.4, side * (0.05 + 0.42 * u)) };
-        let p = center + Vec2::new(a.x * r * ax * 0.6, a.y * r * ay * 0.6);
-        let kit = if k < 11 { [0.85, 0.1, 0.12] } else { [0.95, 0.95, 0.95] };
-        rig.pitch.part(Matte).boxed(f.at2(p, 0.95), Vec3::new(0.5, 1.8, 0.5), 0.0, rgba(kit));
+        let p = f.at2(center + Vec2::new(a.x * r * ax * 0.6, a.y * r * ay * 0.6), 0.10);
+        let h = nd_sim::hash::mix(seed, 0x9300 + k);
+        rig.players.push(StandIn::new(h, 19 + (h % 15) as u8, Tier::Mid, p, toward(p, middle)).as_(if k < 11 { Duty::Home } else { Duty::Away }, Stance::Up));
     }
-    rig.pitch.part(Glow).boxed(f.at2(center + Vec2::new(r * 0.04, 0.0), 0.3), Vec3::splat(0.45), 0.0, rgba([1.0, 1.0, 0.95]));
+    // The ball, a real one's size.
+    let ball = f.at2(center + Vec2::new(r * 0.04, 0.0), 0.21);
+    let round: Vec<(f32, f32)> = (0..=6).map(|k| (k as f32 / 6.0 * std::f32::consts::PI).sin_cos()).map(|(s, c)| (0.11 * s, ball.y - 0.11 * c)).collect();
+    rig.pitch.part(Matte).lathe(Vec2::new(ball.x, ball.z), &round, 10, rgba([0.92, 0.92, 0.90]));
+    let wide = r * ax.max(ay);
+    // (High up, so that little of it falls outside the walls.)
+    let high = h + 3.0 * wide;
+    rig.light = Some((f.at2(center, high), high, (wide / (high - h)).atan()));
     // Brighter lamps on the masts while the game is on.
     for k in 0..4 {
         let a = (k as f32 + 0.5) / 4.0 * TAU;
@@ -1103,11 +1166,13 @@ fn game_rig(g: &mut Geometry, c: &Ctx, center: Vec2, r: f32, ax: f32, ay: f32, h
     for k in 0..90u64 {
         let u = (nd_sim::hash::mix(seed, 0xA100 + k) % 1000) as f32 / 1000.0 - 0.5;
         let v = (nd_sim::hash::mix(seed, 0xA200 + k) % 1000) as f32 / 1000.0;
-        let p = gate + front.tangent * u * r * 0.9 + (front.mid() - center).normalize_or_zero() * v * 6.0;
-        if c.inside_local(p) {
-            // [sc-people] A standing fan 1.65 m (pooled mean 1.654, NCD-RisC),
-            // 0.46 m across (was 1.70 by 0.55).
-            rig.outside.part(Matte).boxed(f.at2(p, 0.825), Vec3::new(0.46, 1.65, 0.3), 0.0, rgba(shirt(seed, 0xA300 + k)));
+        let p = f.at2(gate + front.tangent * u * r * 0.9 + (front.mid() - center).normalize_or_zero() * v * 6.0, 0.02);
+        // (Nobody in somebody else.)
+        if c.inside_local(f.to_local(Vec2::new(p.x, p.z))) && rig.outside.iter().all(|o| o.at.distance(p) > 0.75) {
+            let h = nd_sim::hash::mix(seed, 0xA300 + k);
+            // By twos and threes, turned to someone near by, or to the gate.
+            let near = rig.outside.iter().map(|o| o.at).filter(|o| o.distance(p) < 2.2).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)));
+            rig.outside.push(fan(seed, looks[rig.outside.len() % looks.len()], h, p, toward(p, near.unwrap_or(f.at2(gate, 0.0))), Stance::Up));
         }
     }
     // Car bays on the plaza clear of the bowl, nearest the gates first.

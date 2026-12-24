@@ -196,7 +196,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
 /// The prepass (depth, normals, motion for SSAO and TAA): Bevy's own
 /// standard-material prepass, after the cut, or a cut wall would still
-/// hide the car in the depth buffer.
+/// hide the car in the depth buffer. It leaves out nothing else that the
+/// main passes draw: the light on a surface is worked out with the normal
+/// the prepass kept there. (It thinned a range's fade, which they do not;
+/// a chunk's detail, measured from the middle of the map, was gone from it,
+/// and a bench took the light of whoever sat behind its slats.)
 const CUT_PREPASS_SRC: &str = r#"
 #import bevy_pbr::{
     pbr_prepass_functions,
@@ -231,9 +235,6 @@ fn fragment(in: prepass_io::VertexOutput, @builtin(front_facing) is_front: bool)
 #else
     let flags = pbr_bindings::material.flags;
     let uv_transform = pbr_bindings::material.uv_transform;
-#endif
-#ifdef VISIBILITY_RANGE_DITHER
-    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
 #endif
     pbr_prepass_functions::prepass_alpha_discard(in);
 
@@ -458,6 +459,17 @@ mod tests {
         );
         let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
+    }
+
+    /// A surface the prepass leaves out and a main pass draws is lit with the
+    /// normal of what lies behind it: they thin a range's fade together or
+    /// not at all.
+    #[test]
+    fn the_prepass_keeps_what_the_main_passes_draw() {
+        let thins = |src: &str| src.contains("visibility_range_dither(");
+        for main in [CUT_MAIN_SRC, super::super::weathering::WEATHER_MAIN_SRC] {
+            assert_eq!(thins(main), thins(CUT_PREPASS_SRC));
+        }
     }
 
     /// Meshes along the line of sight wear the cutting copy while the chase

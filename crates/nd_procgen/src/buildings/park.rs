@@ -12,6 +12,7 @@ use super::parts::*;
 use super::{Ctx, Face, Frame};
 use crate::mesh::MeshData;
 use crate::palette::Palette;
+use crate::people::{Duty, StandIn, Stance};
 use crate::surface::{Geometry, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::park::{distance_to_boundary as edge_distance, ParkCarPark, ParkFeature, ParkFeatureSlot, ParkLayout};
@@ -215,8 +216,7 @@ fn park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 }
 
 /// [parks] (D5) Litter over a neglected park's ground (paper, cans,
-/// bags, by how much there is) and the dealers by its paths: hooded
-/// figures standing about, a phone lit in a hand.
+/// bags, by how much there is) and the dealers by its paths, their hoods up.
 fn let_go(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, look: ParkLook) {
     let area = nd_sim::zoning::polygon_area(&park.lot).abs();
     let n = ((look.trash - 0.1).max(0.0) * area / 25.0).min(160.0) as usize;
@@ -244,23 +244,14 @@ fn let_go(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, look: Park
             if !park.inside_world(w, 0.5) {
                 continue;
             }
-            hooded_figure(g, w, d.perp().to_angle() + PI, rng);
+            // [r45-people] Facing the path. (A draw apiece, as ever: the
+            // rest of the park stays as it is.)
+            let seed = crate::hash::hash2(c.seed, u64::from(rng.random_range(0..3u32)) << 8 | placed as u64);
+            let age = 17 + (seed % 14) as u8;
+            g.people.push(StandIn::new(seed, age, Tier::Low, Vec3::new(w.x, 0.0, w.y), (-d.perp()).to_angle()).as_(Duty::Hooded, Stance::Up));
             placed += 1;
         }
     }
-}
-
-/// A figure in a dark hoodie, hands at a lit phone (world).
-/// [sc-people] An average grown-up: the hood's top at 1.70 m over a crown
-/// at about 1.65 (NCD-RisC pooled mean 1.654 m), 0.46 m across the
-/// shoulders (Bodyspace bideltoid 0.395-0.465). It stood 1.90 m, 0.48 wide.
-fn hooded_figure(g: &mut Geometry, w: Vec2, yaw: f32, rng: &mut impl Rng) {
-    let hoodie = [[0.1, 0.1, 0.12], [0.2, 0.05, 0.06], [0.08, 0.12, 0.2]][rng.random_range(0..3)];
-    g.part(Matte).boxed(Vec3::new(w.x, 0.4, w.y), Vec3::new(0.32, 0.8, 0.24), yaw, rgba([0.14, 0.14, 0.16]));
-    g.part(Matte).boxed(Vec3::new(w.x, 1.11, w.y), Vec3::new(0.46, 0.62, 0.28), yaw, rgba(hoodie));
-    g.part(Matte).boxed(Vec3::new(w.x, 1.56, w.y), Vec3::new(0.24, 0.28, 0.22), yaw, rgba(hoodie));
-    let f = Vec2::from_angle(yaw + FRAC_PI_2) * 0.22;
-    g.part(Glow).boxed(Vec3::new(w.x + f.x, 1.08, w.y + f.y), Vec3::new(0.075, 0.15, 0.01), yaw, rgba([0.6, 0.9, 1.4]));
 }
 
 /// [parks] (D5) A nature preserve: long meadow grass with wildflowers,

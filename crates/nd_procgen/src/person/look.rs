@@ -1,0 +1,618 @@
+//! [r45-people] Who a key is: a body, a face, skin and hair.
+//!
+//! Everything that shapes someone comes from the [`PersonKey`] alone, so the
+//! far, near and closest figure are one body in the same clothes; only the
+//! face takes a seed of its own ([`crate::people_near::NearKey::face`]), and
+//! only close by. What they wear is [`super::wardrobe`]'s.
+//!
+//! **What the shader is told.** The mesh carries a color for every vertex and
+//! four numbers of its look. On a head the first is a code of small amounts
+//! ([`FaceMarks`]) that says how much of the pictures of a face
+//! (`tools/people/pictures.py`) shows: stubble, lips, blood, freckles, tired
+//! eyes, the lines of age, brows; then how much its scalp is tinted, and the
+//! color of brows and beard. Hair carries how much of it is there in its
+//! color's alpha: at the closest level the shader leaves out the strands
+//! beyond that, one by one, which is what makes a hairline.
+
+use super::body::{add_part, packed, unpack_aux, Body, Painted, Painter, Rig, Spot, Stuff};
+use super::cloth::{light, mix, mul, Rgb};
+use super::pose;
+use super::wardrobe::{dress, Dressed, Garment, OverHead};
+use crate::hash::hash2;
+use crate::people::{hair_rgb, PersonKey, Stance, SKIN_STEPS};
+use crate::people_near::NearKey;
+use crate::MeshData;
+use nd_people::{bone, corner, part, Level, Part, INSIDE, SCALP};
+use nd_sim::looks::{HairStyle, CHILD_FIGURE_CROWN_M, FIGURE_CROWN_M};
+
+/// A part someone is made of or wears.
+struct Wear {
+    part: &'static Part,
+    without: Option<u8>,
+    paint: Box<Painter>,
+}
+
+pub struct Look {
+    pub rig: Rig,
+    /// What a bag or an umbrella may match.
+    pub accent: Rgb,
+    pub(super) apron: Option<Rgb>,
+    stance: Stance,
+    mix: [f32; corner::COUNT],
+    face: Vec<f32>,
+    wears: Vec<Wear>,
+}
+
+/// 0..1 from a word and a number.
+pub(super) fn chance(h: u64, n: u64) -> f32 {
+    (hash2(h, 0x6C6F_6F6B ^ n) % 65_536) as f32 / 65_536.0
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// A word from everything in a key that is the same standing, sitting and
+/// riding, on duty and off: neither what someone is made of nor what they
+/// wear changes when they sit down.
+pub(super) fn word(k: &PersonKey) -> u64 {
+    let a = u64::from_le_bytes([k.style, k.build, k.skin, k.hair, k.fav[0], k.fav[1], k.wear, k.woman as u8]);
+    hash2(a, u64::from(k.years) | u64::from(k.outfit) << 8)
+}
+
+/// The body of a key.
+pub fn body(k: &PersonKey) -> Body {
+    let h = word(k);
+    let about = |n: u64| chance(h, n) * 2.0 - 1.0;
+    let years = f32::from(k.drawn_years());
+    let (weight, muscle) = match k.build {
+        0 => (-0.38, -0.25),
+        2 => (0.42, 0.30),
+        _ => (0.02, 0.0),
+    };
+    let skin = (f32::from(k.skin) + 0.5) / f32::from(SKIN_STEPS);
+    let african = smooth(0.52, 0.86, skin + about(3) * 0.10);
+    let asian = (1.0 - african) * smooth(0.40, 0.62, chance(h, 4));
+    Body {
+        man: !k.woman,
+        years,
+        weight: (weight + about(1) * 0.22).clamp(-1.0, 1.0),
+        muscle: (muscle + about(2) * 0.28).clamp(-1.0, 1.0),
+        kinds: [african, asian, 1.0 - african - asian],
+    }
+}
+
+/// A face's sliders from its seed: small steps from the average, a little
+/// more to one side than the other, lids and mouth at ease.
+fn face(seed: u32, child: bool) -> Vec<f32> {
+    let h = hash2(u64::from(seed), 0x6661_6365);
+    let normal = |n: u64| (-2.0 * chance(h, 2 * n + 100).max(1e-5).ln()).sqrt() * (chance(h, 2 * n + 101) * std::f32::consts::TAU).cos();
+    nd_people::body()
+        .sliders
+        .iter()
+        .enumerate()
+        .map(|(i, name)| match name.as_str() {
+            "lids" => 0.22,
+            "calm" | "smile" => 0.2,
+            n => {
+                // (A skull's own measures add up: any more and it is an egg.)
+                let much = if n.starts_with("asym") || n.starts_with("head-") { 0.10 } else if child { 0.12 } else { 0.17 };
+                (normal(i as u64) * much).clamp(-2.6 * much, 2.6 * much)
+            }
+        })
+        .collect()
+}
+
+/// The sim's skin tone (a step of `SKIN_STEPS`) as skin gives light back: how
+/// much of the red, green and blue. The sim's own colors are drawn for
+/// portraits on a screen: under a sun the palest of them would be porcelain
+/// and the middle ones orange.
+fn skin_of(step: u8) -> Rgb {
+    const STOPS: [(f32, Rgb); 7] = [
+        (0.0, [0.555, 0.345, 0.250]),
+        (0.18, [0.510, 0.305, 0.210]),
+        (0.36, [0.46, 0.265, 0.168]),
+        (0.52, [0.37, 0.200, 0.120]),
+        (0.68, [0.265, 0.137, 0.082]),
+        (0.84, [0.165, 0.084, 0.052]),
+        (1.0, [0.085, 0.045, 0.031]),
+    ];
+    let tone = (f32::from(step.min(SKIN_STEPS - 1)) + 0.5) / f32::from(SKIN_STEPS);
+    let i = STOPS.iter().position(|s| s.0 >= tone).unwrap_or(STOPS.len() - 1).max(1);
+    let (a, b) = (STOPS[i - 1], STOPS[i]);
+    mix(a.1, b.1, (tone - a.0) / (b.0 - a.0))
+}
+
+// ── hair ─────────────────────────────────────────────────────────────────────
+
+/// A key's hair as a head of it shows: between the strands it is dark, so all
+/// of it is deeper and duller than one lock; fair hair is warmer in there; a
+/// dye sits on dark hair.
+fn strands(k: &PersonKey) -> Rgb {
+    let c = hair_rgb(k);
+    let l = light(c);
+    let (dull, much) = match k.hair {
+        8.. => (0.35, 0.42),
+        6 | 7 => (0.0, 0.50),
+        _ => (0.25, 0.60),
+    };
+    let fair = if k.hair < 6 { smooth(0.10, 0.45, l) } else { 0.0 };
+    let c = mul(mix(c, [l; 3], dull), much);
+    [c[0], c[1] * (1.0 - 0.14 * fair), c[2] * (1.0 - 0.22 * fair)]
+}
+
+/// The cut someone wears of the sim's seven styles, two or three of each, and
+/// how their hair grows.
+fn hair_cut(k: &PersonKey, h: u64, african: f32, over: OverHead) -> (Option<&'static str>, Stuff) {
+    let style = HairStyle::ALL[(k.style as usize).min(HairStyle::ALL.len() - 1)];
+    let t = chance(h, 40);
+    let coily = african > 0.55;
+    let grows = match chance(h, 41) {
+        _ if coily => Stuff::CoilyHair,
+        t if t < 0.55 => Stuff::Hair,
+        _ => Stuff::WavyHair,
+    };
+    let of = |cuts: &[(f32, &'static str)]| cuts.iter().find(|c| t < c.0).unwrap_or(&cuts[cuts.len() - 1]).1;
+    let cut = match style {
+        HairStyle::Bald if k.drawn_years() < 40 || t >= 0.55 => return (None, grows),
+        HairStyle::Long | HairStyle::Bun if over == OverHead::Hat => "hair_flatlong",
+        _ if over != OverHead::Nothing => "hair_flat",
+        // (Hair around a bare crown is how men go bald.)
+        HairStyle::Bald if k.woman => "hair_buzz",
+        HairStyle::Bald => "hair_ring",
+        HairStyle::Buzz if k.woman || coily => "hair_buzz",
+        HairStyle::Buzz => of(&[(0.45, "hair_buzz"), (1.0, "hair_crew")]),
+        HairStyle::Short if coily => of(&[(0.60, "hair_coils"), (1.0, "hair_buzz")]),
+        HairStyle::Short if k.woman => of(&[(0.40, "hair_bob"), (0.68, "hair_curls"), (1.0, "hair_swept")]),
+        HairStyle::Short => of(&[(0.48, "hair_short"), (0.80, "hair_swept"), (1.0, "hair_curls")]),
+        HairStyle::Long if k.woman => of(&[(0.55, "hair_long"), (0.82, "hair_tail"), (1.0, "hair_bob")]),
+        // (A bob is rare on a man: he looks out of it as out of a helmet.)
+        HairStyle::Long => of(&[(0.10, "hair_bob"), (0.50, "hair_long"), (1.0, "hair_tail")]),
+        HairStyle::Bun => of(&[(0.50, "hair_bun"), (0.80, "hair_knot"), (1.0, "hair_tail")]),
+        HairStyle::Mohawk => of(&[(0.50, "hair_mohawk"), (1.0, "hair_hawk")]),
+        HairStyle::Afro => of(&[(0.62, "hair_afro"), (1.0, "hair_coils")]),
+    };
+    let grows = match cut {
+        "hair_afro" | "hair_coils" => Stuff::CoilyHair,
+        "hair_curls" => Stuff::WavyHair,
+        _ => grows,
+    };
+    (Some(cut), grows)
+}
+
+/// Hair as the shader takes it. `gray`: how far its strands go apart between
+/// dark and white; `skin`: what it thins out to where strands are not cut one
+/// by one.
+fn hair_paint(color: Rgb, grows: Stuff, gray: f32, skin: Rgb) -> impl Fn(&Spot) -> Painted {
+    move |s| {
+        let near = f32::from(u8::from(s.level != Level::Closest));
+        let alpha = if s.level == Level::Far { s.sky } else { s.tone };
+        Painted { color: [color[0], color[1], color[2], alpha], stuff: grows, look: [near, gray, s.sky, packed(skin)] }
+    }
+}
+
+// ── the face ─────────────────────────────────────────────────────────────────
+
+/// How much of each picture of a face shows on someone, 0 to 1.
+#[derive(Clone, Copy, Debug, Default)]
+struct FaceMarks {
+    stubble: f32,
+    lips: f32,
+    blood: f32,
+    freckles: f32,
+    tired: f32,
+    lines: f32,
+    brows: f32,
+}
+
+impl FaceMarks {
+    /// As one number the shader takes apart (`face_marks` there). Never 0: 0
+    /// is skin without a face.
+    fn code(&self) -> f32 {
+        let q = |v: f32, bits: u32| (v.clamp(0.0, 1.0) * ((1 << bits) - 1) as f32).round() as u32;
+        (q(self.stubble, 4) | q(self.lips, 3) << 4 | q(self.blood, 3) << 7 | q(self.freckles, 3) << 10 | q(self.tired, 3) << 13 | q(self.lines, 4) << 16 | q(self.brows, 3).max(1) << 20) as f32
+    }
+
+    fn of(k: &PersonKey, f: u64) -> FaceMarks {
+        let years = f32::from(k.drawn_years());
+        let t = |n: u64| chance(f, n);
+        let pale = smooth(4.0, 0.0, f32::from(k.skin));
+        FaceMarks {
+            stubble: if k.woman || years < 16.5 { 0.0 } else { smooth(15.0, 23.0, years) * match t(50) { t if t < 0.34 => 0.12, t if t < 0.66 => 0.32, t if t < 0.88 => 0.62, _ => 0.90 } },
+            // (Some women's are made up a little.)
+            lips: if k.child { 0.28 } else if !k.woman { 0.14 } else if t(51) < 0.35 { 0.72 + 0.28 * t(52) } else { 0.43 },
+            blood: (0.30 + 0.45 * pale) * (0.6 + 0.8 * t(53)),
+            freckles: if k.skin <= 3 && t(54) < 0.22 { 0.5 + 0.5 * t(55) } else { 0.10 + 0.35 * smooth(55.0, 80.0, years) },
+            tired: (0.12 + 0.35 * t(56) + 0.20 * smooth(35.0, 70.0, years)) * if k.child { 0.4 } else { 1.0 },
+            lines: smooth(32.0, 82.0, years) * (0.75 + 0.25 * t(57)),
+            brows: if k.child { 0.70 } else if k.woman { 0.85 } else { 1.0 },
+        }
+    }
+}
+
+/// What hangs over the hips, and what is on the legs under it.
+const TOPS: [&str; 8] = ["tee", "sweater", "shirt", "hoodie", "workjacket", "puffer", "jacket", "coat"];
+const LEGS: [&str; 4] = ["pants", "jeans", "shorts", "skirt"];
+
+/// Whether a corner goes with an arm.
+fn on_an_arm(aux: [f32; 2]) -> bool {
+    let (b, w, _) = unpack_aux(aux);
+    bone::SIDE.iter().any(|s| b.iter().zip(w).any(|(b, w)| w > 0.4 && (s + bone::UPPER_ARM..=s + bone::THUMB).contains(b)))
+}
+
+impl Look {
+    /// The joints of a key's body in its clothes, without the rest of its
+    /// look.
+    pub fn rig_of(k: &PersonKey, hood_up: bool) -> Rig {
+        Look::rig(k, &body(k).mix(), &dress(k, word(k), hood_up))
+    }
+
+    fn rig(k: &PersonKey, mix: &[f32; corner::COUNT], clothes: &Dressed) -> Rig {
+        let wears: Vec<_> = clothes.on.iter().map(|g| g.part).collect();
+        Rig::new(mix, if k.child { CHILD_FIGURE_CROWN_M } else { FIGURE_CROWN_M }, &wears)
+    }
+
+    /// Someone, with a face of their own if it can be seen.
+    pub fn of(k: &PersonKey, face_seed: Option<u32>) -> Look {
+        Look::dressed(k, face_seed, false)
+    }
+
+    /// Someone near, in the rain perhaps with the hood up.
+    pub fn near(key: &NearKey) -> Look {
+        Look::dressed(&key.base, Some(key.face), key.extras.hood_up)
+    }
+
+    fn dressed(k: &PersonKey, face_seed: Option<u32>, hood_up: bool) -> Look {
+        let h = word(k);
+        let body = body(k);
+        let mix_ = body.mix();
+        let f = u64::from(face_seed.unwrap_or(0));
+        let clothes = dress(k, h, hood_up);
+        let rig = Look::rig(k, &mix_, &clothes);
+        let mut wears: Vec<Wear> = Vec::with_capacity(12);
+        let mut wear = |name: &str, without: Option<u8>, paint: Box<Painter>| wears.push(Wear { part: part(name), without, paint });
+
+        // Hair as it is, and as it grows (brows, beards and roots stay
+        // undyed).
+        let shown = strands(k);
+        let root = match k.hair {
+            // (Dark brown, or black with dark skin.)
+            8.. => if k.skin > 4 { [0.011, 0.008, 0.007] } else { [0.030, 0.019, 0.013] },
+            6 | 7 => mix(shown, [0.050, 0.041, 0.034], 0.60),
+            _ => shown,
+        };
+        let gray = if k.hair == 6 { 1.0 } else if k.hair == 7 { 0.35 } else { 0.0 };
+        let skin = skin_of(k.skin);
+        let (cut, grows) = hair_cut(k, h, body.kinds[0], clothes.over_head);
+        let bearded = !k.woman && k.years >= 23 && chance(h, 42) < 0.15;
+
+        // Skin: redder at the lips, dark inside the mouth. A scalp has the
+        // color of the hair on it, or its shadow where it is shaved.
+        let mut marks = FaceMarks::of(k, f);
+        if bearded {
+            marks.stubble = 1.0;
+        }
+        let code = marks.code();
+        let cover = match cut {
+            None => if k.woman || k.drawn_years() < 20 { 0.10 } else { 0.22 },
+            Some("hair_ring") => 0.10,
+            Some(_) => 0.92,
+        };
+        let bare = move |s: &Spot| {
+            let c = if s.band == INSIDE { [skin[0] * 0.30, skin[1] * 0.12, skin[2] * 0.11] } else { skin };
+            Painted { color: [c[0], c[1], c[2], s.sky], stuff: Stuff::Skin, look: [0.0, 0.0, 0.0, 0.0] }
+        };
+        // (What lies under a full head of hair came through a close crop.)
+        let under = cut.is_some_and(|c| c != "hair_ring").then_some(SCALP);
+        wear("head", under, Box::new(move |s| {
+            let mut p = bare(s);
+            if s.band == INSIDE {
+                return p;
+            }
+            // From further off it is as the hair over it, which it comes
+            // through here and there.
+            let full = s.level == Level::Near && cover > 0.5;
+            if full || s.level == Level::Far {
+                let c = mix(skin, if cover > 0.5 { shown } else { root }, s.tone * cover);
+                p.color = [c[0], c[1], c[2], s.sky];
+            }
+            p.look = [code, if full { 0.0 } else { s.tone * cover }, 0.0, packed(root)];
+            p
+        }));
+
+        // Eyes: brown for most; lighter ones with light skin, and few of them
+        // with black hair.
+        let light_eyes = if k.skin > 3 || body.kinds[1] > 0.4 { 0.0 } else if k.hair == 0 { 0.12 } else { 0.50 };
+        let pick = |list: &[Rgb], t: f32| list[((t * list.len() as f32) as usize).min(list.len() - 1)];
+        let iris: Rgb = if chance(f, 31) < light_eyes {
+            pick(&[[0.044, 0.066, 0.092], [0.062, 0.076, 0.086], [0.046, 0.058, 0.034], [0.084, 0.054, 0.025]], chance(f, 32))
+        } else {
+            pick(&[[0.055, 0.026, 0.012], [0.095, 0.045, 0.018], [0.030, 0.015, 0.009]], chance(f, 32))
+        };
+        // (The shader draws pupil, iris and white from the texture
+        // coordinates.)
+        wear("eyes", None, Box::new(move |s| {
+            let c = if s.uv[1] < 0.47 { iris } else { [0.52, 0.49, 0.46] };
+            Painted { color: [c[0], c[1], c[2], s.sky], stuff: Stuff::Eye, look: [0.0; 4] }
+        }));
+
+        if let Some(cut) = cut {
+            wear(cut, None, Box::new(hair_paint(shown, grows, gray, skin)));
+        }
+        if bearded {
+            wear("beard", None, Box::new(hair_paint(root, if grows == Stuff::Hair { Stuff::WavyHair } else { grows }, gray, skin)));
+        }
+        wear(if clothes.short_sleeves { "arms" } else { "hands" }, None, Box::new(bare));
+        if clothes.bare_shins {
+            wear("shins", None, Box::new(bare));
+        }
+        if clothes.barefoot() {
+            wear("feet", None, Box::new(bare));
+        }
+        wears.extend(clothes.on.into_iter().map(|g: Garment| Wear { part: part(g.part), without: g.without, paint: Box::new(move |s| g.painted(s)) }));
+        Look { rig, stance: k.stance, apron: clothes.apron, accent: clothes.accent, mix: mix_, face: face_seed.map_or(Vec::new(), |s| face(s, k.child)), wears }
+    }
+
+    /// The parts one after the other, and at which corner and which index each
+    /// of them begins.
+    fn put_together(&self, level: Level) -> (MeshData, Vec<[usize; 2]>) {
+        let (mut m, mut from) = (MeshData::default(), vec![[0; 2]]);
+        for w in &self.wears {
+            add_part(&mut m, w.part, level, &self.mix, &self.face, &self.rig, w.without, &w.paint);
+            from.push([m.positions.len(), m.indices.len()]);
+        }
+        if level == Level::Far {
+            self.tuck_in(&mut m, &from);
+        }
+        (m, from)
+    }
+
+    /// At the far level's few corners a top fits so loosely that what is on
+    /// the legs came out through it, dark specks along a light shirt's hem:
+    /// what is under the top there is drawn in by a few centimeters.
+    fn tuck_in(&self, m: &mut MeshData, from: &[[usize; 2]]) {
+        let of = |list: &'static [&'static str]| self.wears.iter().enumerate().filter(move |(_, w)| list.contains(&w.part.name)).flat_map(move |(i, _)| from[i][0]..from[i + 1][0]);
+        let hem = of(&TOPS).filter(|i| !on_an_arm(m.aux[*i])).map(|i| m.positions[i][1]).fold(f32::MAX, f32::min);
+        let axis = self.rig.joint[bone::PELVIS].x;
+        for i in of(&LEGS).collect::<Vec<_>>() {
+            let p = &mut m.positions[i];
+            let k = 1.0 - 0.28 * ((p[1] - hem) / 0.02).clamp(0.0, 1.0);
+            (p[0], p[2]) = (axis + (p[0] - axis) * k, p[2] * k);
+        }
+    }
+
+    /// The parts put together at a level, standing as they were drawn.
+    pub fn mesh(&self, level: Level) -> MeshData {
+        let mut m = self.put_together(level).0;
+        // What they wear lies flat on what they sit or lie on.
+        if let Some((doing, on)) = pose::resting(self.stance) {
+            pose::press(&mut m, &self.rig, doing, on);
+        }
+        m
+    }
+
+    /// The names of the parts, for the tests.
+    #[cfg(test)]
+    pub(crate) fn parts(&self) -> Vec<&'static str> {
+        self.wears.iter().map(|w| w.part.name).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pose::{Act, Doing};
+    use super::*;
+    use crate::people::{Duty, YEARS};
+    use crate::people_near::{Carry, NearExtras};
+    use glam::Vec3;
+
+    impl Look {
+        /// The faces of one of its parts, but those of the arms.
+        fn faces(&self, name: &str, level: Level) -> Vec<[Vec3; 3]> {
+            let i = self.wears.iter().position(|w| w.part.name == name).expect("a part of it");
+            let (m, from) = self.put_together(level);
+            m.indices[from[i][1]..from[i + 1][1]].chunks_exact(3).filter(|t| !t.iter().any(|i| on_an_arm(m.aux[*i as usize]))).map(|t| [0, 1, 2].map(|i| m.positions[t[i] as usize].into())).collect()
+        }
+
+        /// The same of a few of them, while they are doing something.
+        fn faces_of(&self, names: &[&str], level: Level, bones: &pose::Bones) -> Vec<[Vec3; 3]> {
+            let (m, from) = self.put_together(level);
+            let duals = bones.map(|b| b.dual());
+            let at = |i: u32| pose::pose_vertex(m.positions[i as usize].into(), Vec3::Y, m.aux[i as usize], &duals).0;
+            let of = self.wears.iter().enumerate().filter(|(_, w)| names.contains(&w.part.name)).flat_map(|(i, _)| m.indices[from[i][1]..from[i + 1][1]].chunks_exact(3));
+            of.map(|t| [at(t[0]), at(t[1]), at(t[2])]).collect()
+        }
+    }
+
+    /// How far out faces reach along a ray from inside of them (0: it meets
+    /// none).
+    fn reach(faces: &[[Vec3; 3]], from: Vec3, dir: Vec3) -> f32 {
+        let meets = |[a, b, c]: &[Vec3; 3]| {
+            let (e, f, s) = (*b - *a, *c - *a, from - *a);
+            let h = dir.cross(f);
+            let k = 1.0 / e.dot(h);
+            let q = s.cross(e);
+            let (u, v) = (s.dot(h) * k, dir.dot(q) * k);
+            (k.is_finite() && u >= 0.0 && v >= 0.0 && u + v <= 1.0).then_some(f.dot(q) * k)
+        };
+        faces.iter().filter_map(meets).fold(0.0, f32::max)
+    }
+
+    /// A top hangs over what is on the legs: just over its hem it is the top
+    /// that one sees, all around. (Skirts came out through it.)
+    #[test]
+    fn a_top_hangs_over_what_is_on_the_legs() {
+        let mut seen = std::collections::BTreeMap::<_, usize>::new();
+        let mut afar = (0, 0);
+        for i in 0..900u64 {
+            let years = YEARS[(i % YEARS.len() as u64) as usize];
+            let k = PersonKey { woman: i % 4 != 0, years, child: years < 13, build: (i / 5 % 3) as u8, outfit: [0, 4, 1, 2, 4, 0, 3][(i % 7) as usize], wear: (i * 37 % 256) as u8, fav: [(i % 22) as u8, 3], ..PersonKey::default() };
+            let look = Look::of(&k, None);
+            let one = |list: &[&'static str]| look.parts().into_iter().find(|p| list.contains(p));
+            let (Some(top), Some(legs)) = (one(&TOPS[..7]), one(&LEGS)) else { continue };
+            // (Some of each pair, on different bodies.)
+            let n = seen.entry((top, legs)).or_default();
+            *n += 1;
+            if *n > 5 {
+                continue;
+            }
+            for level in [Level::Far, Level::Near, Level::Closest] {
+                let (over, under) = (look.faces(top, level), look.faces(legs, level));
+                let hem = over.iter().flatten().map(|p| p.y).fold(f32::MAX, f32::min);
+                let axis = look.rig.joint[bone::PELVIS];
+                let (mut met, mut out) = (0, 0);
+                for up in [0.012, 0.025, 0.04] {
+                    for a in 0..48 {
+                        let (s, c) = (a as f32 / 48.0 * std::f32::consts::TAU).sin_cos();
+                        let ray = |f: &[[Vec3; 3]]| reach(f, Vec3::new(axis.x, hem + up, 0.0), Vec3::new(c, 0.0, s));
+                        let (o, u) = (ray(&over), ray(&under));
+                        met += usize::from(o > 0.0 && u > 0.0);
+                        out += usize::from(o > 0.0 && u > o);
+                    }
+                }
+                // (From afar, on a dozen corners, here and there. What is open
+                // in front, or gathered at the hem, shows them as it should.)
+                if level == Level::Far {
+                    afar = if ["jacket", "sweater"].contains(&top) { afar } else { (afar.0 + out, afar.1 + met) };
+                    continue;
+                }
+                assert!(met > 90 && out * 40 <= met, "{legs} out of {top} at {out} of {met} places, {level:?}: {k:?}");
+            }
+        }
+        assert!(afar.0 * 9 <= afar.1, "what is on the legs comes out at {} of {} places from afar", afar.0, afar.1);
+        assert!(seen.keys().filter(|(_, legs)| *legs == "skirt").count() >= 2 && seen.len() >= 12, "{seen:?}");
+    }
+
+    /// Hair and skin stay under a hat, on every kind of head.
+    #[test]
+    fn nothing_comes_out_through_a_hat() {
+        const HATS: [&str; 4] = ["cap", "beanie", "hardhat", "firehelmet"];
+        let mut hats = [0; 4];
+        for i in 0..1500u64 {
+            let years = YEARS[(i % YEARS.len() as u64) as usize];
+            let k = PersonKey { style: (i % 5) as u8, woman: i % 2 == 0, years, child: years < 13, build: (i / 3 % 3) as u8, outfit: [2, 5, 0][(i % 3) as usize], wear: (i * 37 % 256) as u8, skin: (i % 10) as u8, ..PersonKey::default() };
+            let k = PersonKey { duty: [Duty::Own, Duty::Own, Duty::Site, Duty::Own, Duty::Own, Duty::Fire][(i % 6) as usize], ..k };
+            let look = Look::of(&k, Some(i as u32));
+            let Some((n, hat)) = HATS.iter().enumerate().find(|(_, h)| look.parts().contains(h)) else { continue };
+            let n = &mut hats[n];
+            *n += 1;
+            if *n > 12 {
+                continue;
+            }
+            let under: Vec<_> = look.parts().into_iter().filter(|p| *p == "head" || p.starts_with("hair")).collect();
+            assert!(under.iter().all(|p| ["head", "hair_flat", "hair_flatlong"].contains(p)), "{under:?} under a hat");
+            for level in [Level::Near, Level::Closest] {
+                let (over, under) = (look.faces(hat, level), under.iter().flat_map(|p| look.faces(p, level)).collect::<Vec<_>>());
+                let top = over.iter().flatten().fold(Vec3::MIN, |a, p| a.max(*p)).y;
+                let from = Vec3::new(look.rig.joint[bone::HEAD].x, top - 0.10 * look.rig.joint[bone::HEAD].y / 1.55, 0.0);
+                let (mut met, mut out) = (0, 0);
+                for a in 0..40 {
+                    for up in [0.35f32, 0.6, 0.9, 1.2] {
+                        let (s, c) = (a as f32 / 40.0 * std::f32::consts::TAU).sin_cos();
+                        let dir = Vec3::new(c * up.cos(), up.sin(), s * up.cos());
+                        let (o, u) = (reach(&over, from, dir), reach(&under, from, dir));
+                        met += usize::from(o > 0.0);
+                        out += usize::from(o > 0.0 && u > o + 0.0005);
+                    }
+                }
+                assert!(met > 150 && out * 60 <= met, "{under_} out of a {hat} at {out} of {met} places, {level:?}: {k:?}", under_ = "hair or skin");
+            }
+        }
+        assert!(hats.iter().all(|n| *n > 12), "{hats:?} {HATS:?}");
+    }
+
+    /// With its hood up a hoodie has none on its back: neither that cloth nor
+    /// its lining (which stayed, black, on the shoulders).
+    #[test]
+    fn a_raised_hood_is_off_the_back() {
+        let base = PersonKey { outfit: 1, ..PersonKey::default() };
+        let look = Look::near(&NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: true, old: false }, face: 3 });
+        let worn = look.wears.iter().find(|w| w.part.name == "hoodie").expect("a hoodie");
+        let hood = worn.without.expect("no hood on its back");
+        let l = &worn.part.levels[Level::Closest as usize];
+        let of_it = |f: &&[u16]| f.iter().all(|&i| worn.part.band[i as usize] % INSIDE == hood);
+        let all = l.indices.len() / 3;
+        let its = l.indices.chunks_exact(3).filter(of_it).count();
+        let mut m = MeshData::default();
+        add_part(&mut m, worn.part, Level::Closest, &look.mix, &look.face, &look.rig, worn.without, &worn.paint);
+        assert!(its > 200, "{its} faces of a hood");
+        assert_eq!(m.indices.len() / 3, all - its);
+    }
+
+    /// A raised hood hangs from the neck of its hoodie: whoever bows or turns
+    /// the head shows no neck between the two, nor any hair out of it.
+    #[test]
+    fn a_raised_hood_is_sewn_on() {
+        for i in 0..18u64 {
+            let years = YEARS[(i % YEARS.len() as u64) as usize];
+            let base = PersonKey { outfit: 1, style: (i % 7) as u8, woman: i % 2 == 0, years, child: years < 13, build: (i / 3 % 3) as u8, ..PersonKey::default() };
+            let look = Look::near(&NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: true, old: false }, face: i as u32 });
+            for (n, doing) in [Doing::Up, Doing::Phone, Doing::Talk, Doing::Bench].into_iter().enumerate() {
+                let bones = pose::bones(&look.rig, &Act { doing, time: 3.0 + 5.3 * (n as f32 + i as f32), seed: i as u32, ..Act::default() });
+                let neck = bones[bone::NECK].at(look.rig.joint[bone::NECK].lerp(look.rig.joint[bone::HEAD], 0.4));
+                // Around the back, from one shoulder to the other. (A turned
+                // head has its face over the shoulder.)
+                let chest = bones[bone::CHEST].q * Vec3::X;
+                let ahead = chest.z.atan2(chest.x);
+                for level in [Level::Near, Level::Closest] {
+                    let (cloth, bare) = (look.faces_of(&["hood", "hoodie"], level, &bones), look.faces_of(&["head", "hair_flat"], level, &bones));
+                    let mut out = Vec::new();
+                    for (a, up) in (-20..=20).flat_map(|a| [-0.35f32, -0.15, 0.05, 0.25, 0.5].map(|up| (a as f32 * 0.065 + std::f32::consts::PI, up))) {
+                        let (s, c) = (ahead + a).sin_cos();
+                        let dir = Vec3::new(c * up.cos(), up.sin(), s * up.cos());
+                        if reach(&bare, neck, dir) > reach(&cloth, neck, dir) {
+                            out.push((a.to_degrees() as i32, up));
+                        }
+                    }
+                    assert!(out.is_empty(), "bare at {out:?}, {doing:?}, {level:?}: {base:?}");
+                }
+            }
+        }
+    }
+
+    /// The seven styles of the sim are more than seven heads of hair: each has
+    /// at least two cuts, and all of it lies flat under a hat.
+    #[test]
+    fn a_style_has_several_cuts() {
+        let mut cuts: [std::collections::BTreeSet<Option<&str>>; 7] = Default::default();
+        for i in 0..4000u64 {
+            let k = PersonKey { style: (i % 7) as u8, woman: i % 2 == 0, years: 18 + (i * 13 % 60) as u8, skin: (i % 10) as u8, ..PersonKey::default() };
+            let (h, african) = (hash2(i, 9), [0.0, 0.8][(i / 14 % 2) as usize]);
+            let cut = hair_cut(&k, h, african, OverHead::Nothing).0;
+            assert!(!k.woman || cut != Some("hair_ring"), "a woman bald the way men go bald: {k:?}");
+            cuts[k.style as usize].insert(cut);
+            let under = [OverHead::Hat, OverHead::Hood].map(|over| hair_cut(&k, h, african, over).0);
+            assert!(matches!(under, [None | Some("hair_flat" | "hair_flatlong"), None | Some("hair_flat")]), "{under:?} under a hat and in a hood");
+        }
+        for (style, c) in HairStyle::ALL.iter().zip(&cuts) {
+            assert!(c.len() >= 2, "{style:?}: {c:?}");
+        }
+    }
+
+    /// Beards and stubble are for men: nobody else has a hair on the chin.
+    #[test]
+    fn only_men_have_beards() {
+        let mut beards = 0;
+        for i in 0..3000u64 {
+            let years = 6 + (i % 75) as u8;
+            let k = PersonKey { woman: i % 2 == 0, years, child: years < 13, style: (i % 7) as u8, build: (i % 3) as u8, skin: (i % 10) as u8, ..PersonKey::default() };
+            let (marks, bearded) = (FaceMarks::of(&k, i), Look::of(&k, Some(i as u32)).parts().contains(&"beard"));
+            assert!(!(k.woman || years < 16) || marks.stubble == 0.0 && !bearded, "{k:?}");
+            assert_eq!(marks.lines > 0.0, years > 32, "lines of age: {k:?}");
+            beards += u32::from(bearded);
+        }
+        assert!((60..300).contains(&beards), "{beards} beards among 1500 men and boys");
+    }
+
+    /// Each step of skin gives back less light than the one before, in every
+    /// color, and the palest no more than skin does.
+    #[test]
+    fn skin_deepens_step_by_step() {
+        let all: Vec<Rgb> = (0..SKIN_STEPS).map(skin_of).collect();
+        assert!(all[0][0] < 0.66 && all[0][2] < 0.36, "{:?}", all[0]);
+        for (a, b) in all.iter().zip(&all[1..]) {
+            assert!((0..3).all(|i| b[i] < a[i]), "{a:?} then {b:?}");
+        }
+    }
+}

@@ -482,6 +482,7 @@ impl Sim {
         self.generation += 1;
         // [r25-viewdeck] The old city's drawn domes, viewers and queues.
         crate::render::forget_drawn_city();
+        crate::machine_select::forget_slabs();
         // A new city starts with nothing to lose (a load sets it again).
         self.mark_saved();
         self.start_gestures = self.world.master.gestures.len();

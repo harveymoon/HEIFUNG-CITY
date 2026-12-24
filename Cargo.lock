@@ -4010,6 +4010,7 @@ dependencies = [
  "naga",
  "nd_audio",
  "nd_minds",
+ "nd_people",
  "nd_procgen",
  "nd_sim",
  "nd_textures",
@@ -4045,11 +4046,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nd_people"
+version = "0.1.0"
+
+[[package]]
 name = "nd_procgen"
 version = "0.1.0"
 dependencies = [
  "glam",
  "nd_minds",
+ "nd_people",
  "nd_sim",
  "noise",
  "rand 0.9.5",
