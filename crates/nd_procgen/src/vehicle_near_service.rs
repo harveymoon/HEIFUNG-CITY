@@ -140,7 +140,7 @@ pub(super) fn ambulance(b: &mut B) {
         b.lamps(rx, 1.0, hw - 0.12, 0.12, 0.44, -1.0, TAIL);
         return;
     };
-    heavy::chassis(b, af, &[ar], r, hw - 0.12, None);
+    heavy::chassis(b, heavy::Ahead::Axle(af), &[ar], r, hw - 0.12, None);
     let close = d.close();
     let look = 3;
     let s = Shell::boxed((rx, x1), (y0, top), hw, 0.075);
@@ -193,11 +193,8 @@ pub(super) fn ambulance(b: &mut B) {
                 bx.side.band(&mut o.body, &dense(p, bx.seg), 0.012, GAP, 0.003);
             }
         }
-        let (ax, cy, ra) = arches[0];
-        super::cab::well(&bx, &mut o.body, ax, ra, cy);
-        let n = if close { 18 } else { 7 };
-        let path: Vec<Vec2> = (0..=n).map(|i| i as f32 / n as f32 * std::f32::consts::PI).map(|t| Vec2::new(ax + (ra + 0.02) * t.cos(), cy + (ra + 0.02) * t.sin())).collect();
-        rail(&bx.side, &mut o.body, &path, 0.050, -0.010, 0.022, plastic(1.0));
+        super::cab::well(&bx, &mut o.body, arches[0]);
+        rail(&bx.side, &mut o.body, &arch_line(arches[0], y0, 0.020, close), 0.050, -0.010, 0.022, plastic(1.0));
         // The pulse along the band.
         let beat = [(0.0f32, 0.0f32), (0.22, 0.0), (0.27, 0.045), (0.32, 0.0), (0.37, -0.035), (0.44, 0.115), (0.52, -0.085), (0.58, 0.0), (0.66, 0.03), (0.74, 0.0), (1.0, 0.0)];
         let (a, z) = (rx + 0.95, cr - 1.45);
@@ -293,7 +290,7 @@ pub(super) fn fire_engine(b: &mut B) {
         b.lamps(rx, 0.95, hw - 0.16, 0.16, 0.40, -1.0, TAIL);
         return;
     };
-    heavy::chassis(b, af, &[ar], r, hw - 0.05, None);
+    heavy::chassis(b, heavy::Ahead::Axle(af), &[ar], r, hw - 0.05, None);
     let close = d.close();
     let s = Shell::boxed((rx, x1), (y0, top), hw, 0.045);
     let l = Lines::of(&s, close);
@@ -331,11 +328,8 @@ pub(super) fn fire_engine(b: &mut B) {
         rail(&bx.side, &mut o.body, &[Vec2::new(a + 0.01, lo + 0.045), Vec2::new(z - 0.01, lo + 0.045)], 0.070, -0.030, -0.008, steel(1.0));
         rail(&bx.side, &mut o.body, &[Vec2::new((a + z) * 0.5 - 0.16, lo + 0.05), Vec2::new((a + z) * 0.5 + 0.16, lo + 0.05)], 0.022, -0.010, 0.012, plastic(1.0));
     }
-    let (ax, cy, ra) = arches[0];
-    super::cab::well(&bx, &mut o.body, ax, ra, cy);
-    let n = if close { 18 } else { 7 };
-    let path: Vec<Vec2> = (0..=n).map(|i| i as f32 / n as f32 * std::f32::consts::PI).map(|t| Vec2::new(ax + (ra + 0.02) * t.cos(), cy + (ra + 0.02) * t.sin())).collect();
-    rail(&bx.side, &mut o.body, &path, 0.050, -0.010, 0.022, steel(1.0));
+    super::cab::well(&bx, &mut o.body, arches[0]);
+    rail(&bx.side, &mut o.body, &arch_line(arches[0], y0, 0.020, close), 0.050, -0.010, 0.022, steel(1.0));
     // A lamp rail under the roof's edge.
     let run: Vec<Vec2> = lines(rx + 0.2, x1 - 0.1, 0.8).into_iter().map(|x| Vec2::new(x, 2.44)).collect();
     rail(&bx.side, &mut o.body, &run, 0.030, -0.002, 0.026, plastic(1.0));

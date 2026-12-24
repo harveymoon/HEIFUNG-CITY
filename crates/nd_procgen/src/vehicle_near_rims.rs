@@ -96,12 +96,11 @@ fn wheel(d: NearDetail, r: f32, w: f32, s: f32, m: &VehicleModel, truck: Option<
     let side = r - rr;
     if close {
         turned(&mut o, Vec3::ZERO, out, &[(-h * 0.90, rr + side * 0.35, false), (-h, rr + side * 0.62, false), (-h * 0.95, r - 0.022, false), (-h * 0.80, r - 0.002, true)], n, tire(0.6));
-        // Ribs and the grooves between them.
-        let marks = [-0.80f32, -0.46, -0.38, -0.05, 0.05, 0.38, 0.46, 0.80];
-        for (i, v) in marks.windows(2).enumerate() {
-            let groove = i % 2 == 1;
-            let rad = if groove { r - 0.006 } else { r };
-            turned(&mut o, Vec3::ZERO, out, &[(v[0] * h, rad, false), (v[1] * h, rad, false)], n, tire(if groove { 0.18 } else { 0.9 }));
+        // Ribs, and under all of them the floor of the grooves between (one
+        // floor to each groove let the street show through beside it).
+        turned(&mut o, Vec3::ZERO, out, &[(-h * 0.80, r - 0.006, false), (h * 0.80, r - 0.006, false)], n, tire(0.18));
+        for v in [[-0.80f32, -0.46], [-0.38, -0.05], [0.05, 0.38], [0.46, 0.80]] {
+            turned(&mut o, Vec3::ZERO, out, &[(v[0] * h, r, false), (v[1] * h, r, false)], n, tire(0.9));
         }
         // The shoulder, its edge, the bulging sidewall with a rib round it
         // and the one that keeps the rim off the curb.
@@ -234,10 +233,12 @@ fn pair(b: &mut B, d: NearDetail, x: f32, r: f32, z: f32, w: f32, truck: Option<
         if d.close() && truck.is_none() {
             let rr = r * 0.66;
             let c = if m.tuned { at(&b.pal.vehicle_neon, m.paint as usize).map(|v| (v * 0.35).min(0.9)) } else if m.class == VehicleClass::Expensive && look_hash(&m) % 2 == 0 { [0.42, 0.030, 0.022] } else { [0.16, 0.16, 0.165] };
-            // Behind the axle on the front wheels, ahead of it on the rear.
-            let side = if x > 0.0 { -1.0 } else { 1.0 };
-            let turn = glam::Quat::from_rotation_z(side * -0.35);
-            puff(&mut b.body, Vec3::new(x + side * rr * 0.62, r + rr * 0.22, s * (z - w * 0.05 - 0.112)), turn, Vec3::new(0.034, 0.075, 0.036), 0.014, 1, part(c, kind::GLOSS_BLACK, 0.5));
+            // Ahead of the axle on the rear wheels; on top of the disc on
+            // the front ones, where it hardly moves as they steer (it stays
+            // with the body, which does not).
+            let (at, turn) = if x > 0.0 { (Vec2::new(-0.02, 0.70), 0.03) } else { (Vec2::new(0.62, 0.22), 0.0) };
+            let (half, tilt) = if x > 0.0 { (Vec3::new(0.062, 0.032, 0.034), turn) } else { (Vec3::new(0.034, 0.075, 0.036), -0.35) };
+            puff(&mut b.body, Vec3::new(x + at.x * rr, r + at.y * rr, s * (z - w * 0.05 - 0.112)), glam::Quat::from_rotation_z(tilt), half, 0.014, 1, part(c, kind::GLOSS_BLACK, 0.5));
         }
     }
 }

@@ -1226,7 +1226,7 @@ fn box_truck(b: &mut B, col: [f32; 3]) {
     b.wear_marks(rx + 0.3, cr - 0.3, floor + 0.2, top - 0.3, hw, box_col);
     if b.near.is_some() {
         let rears: &[f32] = if panel { &[rx + 1.1, rx + 2.2] } else { &[rx + 1.1] };
-        heavy::chassis(b, fx - 0.9, rears, r, hw, Some((rx, 0.55)));
+        heavy::chassis(b, heavy::Ahead::Axle(fx - 0.9), rears, r, hw, Some((rx, 0.55)));
         heavy::box_body(b, (rx, cr - 0.08), (floor, top), hw, box_col, heavy::Walls::Sheet, if panel || near::look_hash(&m) % 2 == 0 { heavy::Doors::Roller } else { heavy::Doors::Swing });
     }
 }
@@ -1273,7 +1273,7 @@ fn site_running_gear(b: &mut B, fx: f32, rx: f32, hw: f32, deck: f32) {
     b.lamps(rx, 0.62, hw - 0.30, 0.42, 0.13, -1.0, TAIL);
     let _ = deck;
     if b.near.is_some() {
-        heavy::chassis(b, fx - 0.95, &[rx + 1.2, rx + 2.35], r, hw, Some((rx, 0.55)));
+        heavy::chassis(b, heavy::Ahead::Axle(fx - 0.95), &[rx + 1.2, rx + 2.35], r, hw, Some((rx, 0.55)));
     }
 }
 
@@ -1705,7 +1705,7 @@ fn semi(b: &mut B, col: [f32; 3]) {
         b.lamps(fx - 0.10, 3.2, hw - 0.3, 0.1, 0.06, 1.0, AMBER);
         b.ext(&[(cr + 0.08, y0), (fx - 0.50, y0), (cr + 0.60, y1), (cr + 0.08, y1)], hw - 0.10, cab_col);
     } else {
-        heavy::chassis(b, fx - 0.75, &[tr + 1.1], r, hw, None);
+        heavy::chassis(b, heavy::Ahead::Axle(fx - 0.75), &[tr + 1.1], r, hw, None);
         works::fairing(b, (cr + 0.08, fx - 0.42), (y0, y1), hw - 0.10, cab_col);
     }
     // [r31-vehicles] (PT31-4) The trailer turns on its kingpin over the
@@ -1720,7 +1720,7 @@ fn semi(b: &mut B, col: [f32; 3]) {
         Some(forty) => skeletal_chassis(b, rx, if forty { CHASSIS_40_LEN } else { CHASSIS_20_LEN }, forty),
         // [sc-vehicles] A standard 13.6 m trailer, its front 0.7 m behind
         // the cab (the kingpin over the fifth wheel).
-        None => curtain_trailer(b, rx, cr - 0.7, col),
+        None => curtain_trailer(b, rx, cr - 0.7, tr + 1.1, col),
     }
     b.trailer_end();
     b.wear_marks(cr + 0.2, fx - 0.3, 1.2, 1.8, hw - 0.05, cab_col);
@@ -1794,7 +1794,8 @@ fn skeletal_chassis(b: &mut B, rx: f32, lc: f32, forty: bool) {
 
 /// [r8] A curtain-sided trailer for goods not in containers: a box body
 /// with tarpaulin sides strapped down, in the lorry's paint.
-fn curtain_trailer(b: &mut B, rx: f32, front: f32, col: [f32; 3]) {
+/// (`drive`: the last axle of the tractor before it.)
+fn curtain_trailer(b: &mut B, rx: f32, front: f32, drive: f32, col: [f32; 3]) {
     let hw = 1.22;
     let curtain = mix(col, [0.5, 0.5, 0.48], 0.45);
     // [sc-vehicles] Deck 1.15 m up, roof at the usual 4.0 m (EU 96/53/EC
@@ -1823,7 +1824,7 @@ fn curtain_trailer(b: &mut B, rx: f32, front: f32, col: [f32; 3]) {
     }
     b.lamps(rx, 0.80, hw - 0.30, 0.42, 0.13, -1.0, TAIL);
     if b.near.is_some() {
-        heavy::chassis(b, front - 0.5, &axles, r, hw, Some((rx, 0.75)));
+        heavy::chassis(b, heavy::Ahead::Tractor(drive), &axles, r, hw, Some((rx, 0.75)));
         heavy::box_body(b, (rx, front), (cb, ct), crate::CONTAINER_W * 0.5, curtain, heavy::Walls::Curtain, heavy::Doors::Swing);
     }
     if b.near.is_none() {
@@ -1863,7 +1864,7 @@ fn tow_truck(b: &mut B, col: [f32; 3], heavy: bool) {
     b.wear_marks(cr - lockers, cr - 0.3, deck + 0.15, deck + 0.55, hw - 0.01, col);
     if b.near.is_some() {
         let rears: &[f32] = if heavy { &[rx + 1.2, rx + 2.4] } else { &[rx + 1.2] };
-        heavy::chassis(b, fx - 0.85, rears, r, hw, None);
+        heavy::chassis(b, heavy::Ahead::Axle(fx - 0.85), rears, r, hw, None);
         works::tow_deck(b, rx, cr, hw, deck, col, lockers, (bx1, by1), heavy);
         b.lamps(rx, deck - 0.26, hw - 0.20, 0.30, 0.13, -1.0, TAIL);
         return;
@@ -1924,7 +1925,7 @@ fn garbage_truck(b: &mut B, col: [f32; 3]) {
     marks::light_bar(b, cr + 0.75, 2.79, 1.5, AMBER, AMBER, true);
     b.wear_marks(rx + 1.1, cr - 0.3, floor + 0.35, 2.8, hw, body_col);
     if b.near.is_some() {
-        heavy::chassis(b, fx - 0.8, &[rx + 1.75, rx + 2.85], r, hw, None);
+        heavy::chassis(b, heavy::Ahead::Axle(fx - 0.8), &[rx + 1.75, rx + 2.85], r, hw, None);
         works::packer(b, rx, (cr - 0.1, floor), hw, body_col);
         b.lamps(rx, 2.62, hw - 0.32, 0.30, 0.12, -1.0, TAIL);
         b.lamps(rx, 0.56, hw - 0.30, 0.34, 0.12, -1.0, TAIL);
@@ -3175,6 +3176,166 @@ mod tests {
             }
         }
         assert!(plates > 150, "{plates}");
+    }
+
+    /// [r45-cars] No panel's outline crosses itself (its metal would come
+    /// out torn), and the cells of every panel add up to its outline.
+    #[test]
+    fn no_panels_outline_crosses_itself() {
+        let pal = Palette::default();
+        let mut torn: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+        for body in BodyType::ALL {
+            for k in 0..8u8 {
+                let m = VehicleModel { body, paint: k, class: [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive][k as usize % 3], tuned: k == 5, ..VehicleModel::default() };
+                for d in NearDetail::ALL {
+                    skin::crossed::FOUND.take();
+                    vehicle_mesh_near(&m, &pal, d);
+                    for f in skin::crossed::FOUND.take() {
+                        let at = f.split(' ').next().unwrap_or("").to_string();
+                        torn.entry(format!("{at} {body:?} {d:?}")).or_insert(format!("paint {k}: {f}"));
+                    }
+                }
+            }
+        }
+        assert!(torn.is_empty(), "{torn:#?}");
+    }
+
+    /// The triangles of a mesh set down at `at`.
+    fn triangles(m: &MeshData, at: Vec3) -> Vec<[Vec3; 3]> {
+        m.indices.chunks(3).map(|t| [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]) + at)).collect()
+    }
+
+    /// The nearest triangle that shows its face along `d` from `o`: how far
+    /// off it is, and which.
+    fn first_seen(o: Vec3, d: Vec3, all: &[[Vec3; 3]]) -> Option<(f32, usize)> {
+        all.iter().enumerate().filter(|(_, t)| (t[1] - t[0]).cross(t[2] - t[0]).dot(d) < 0.0).filter_map(|(k, t)| Some((ray_hits(o, d, t)?, k))).min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    /// [r45-cars] Nothing of a vehicle that can be seen from the sidewalk
+    /// stands in its wheels, neither straight ahead nor turned as far as they
+    /// are drawn: no fender, no frame, no locker of a trailer. (What lies
+    /// hidden behind the wheel wells, a cabin's floor and linings, may.)
+    #[test]
+    fn nothing_stands_in_a_wheel() {
+        // `nd_app::render::vehicle_pose::LOCK`.
+        const LOCK: f32 = 0.5;
+        let pal = Palette::default();
+        let mut hits: std::collections::BTreeMap<String, (usize, Vec3, Vec3)> = std::collections::BTreeMap::new();
+        let mut wheels = 0;
+        let looks: Vec<Vec3> = [-1.2f32, -0.8, -0.4, 0.0, 0.4, 0.8, 1.2].into_iter().flat_map(|yaw| [0.03f32, 0.25, 0.5].map(|up| Vec3::new(yaw.sin() * up.cos(), up.sin(), yaw.cos() * up.cos()))).collect();
+        let plain = BodyType::ALL.into_iter().filter(|b| !b.flies()).map(|body| VehicleModel { body, ..VehicleModel::default() });
+        let units = [(BodyType::BoxVan, Livery::Ambulance), (BodyType::PanelTruck, Livery::Fire), (BodyType::Sedan, Livery::Police)].map(|(body, livery)| VehicleModel { body, livery, ..VehicleModel::default() });
+        let rigs = [nd_sim::vehicle::CHASSIS_20, nd_sim::vehicle::CHASSIS_40].map(|boxed| VehicleModel { body: BodyType::Semi, boxed, ..VehicleModel::default() });
+        for m in plain.chain(units).chain(rigs) {
+            for d in [NearDetail::Near, NearDetail::Close] {
+                let Some(v) = vehicle_mesh_near(&m, &pal, d) else { continue };
+                let all = triangles(&v.body, Vec3::ZERO);
+                for w in v.wheels.iter().filter(|w| w.centre.z.abs() > 0.3) {
+                    wheels += 1;
+                    let (c, r, side) = (w.centre, w.radius, w.centre.z.signum());
+                    let z = v.wheel_meshes[w.mesh].positions.iter().map(|p| p[2] * side).fold((f32::MAX, f32::MIN), |(a, b), z| (a.min(z), b.max(z)));
+                    let near: Vec<&[Vec3; 3]> = all.iter().filter(|t| t.iter().any(|p| (p.x - c.x).abs() < r + 1.6 && p.z * side > 0.0)).collect();
+                    for turn in if w.steer { vec![-LOCK, 0.0, LOCK] } else { vec![0.0] } {
+                        let to = glam::Quat::from_rotation_y(turn);
+                        let mut seen: Vec<[Vec3; 3]> = near.iter().map(|t| **t).collect();
+                        seen.extend(triangles(&v.wheel_meshes[w.mesh], Vec3::ZERO).into_iter().map(|t| t.map(|p| to * p + c)));
+                        for t in near.iter().filter(|t| t.iter().any(|p| p.distance(c) < r + 0.6)) {
+                            let out = (t[1] - t[0]).cross(t[2] - t[0]);
+                            let n = (t[0].distance(t[1]).max(t[1].distance(t[2])).max(t[2].distance(t[0])) / 0.025).ceil().max(1.0) as usize;
+                            let hit = (0..=n).flat_map(|i| (0..=n - i).map(move |j| (i as f32 / n as f32, j as f32 / n as f32))).map(|(u, k)| t[0] + (t[1] - t[0]) * u + (t[2] - t[0]) * k).find(|p| {
+                                let p = to.inverse() * (*p - c);
+                                let (rho, far) = (Vec2::new(p.x, p.y).length(), p.z * side);
+                                // In the rubber, or out through the face of the rim.
+                                let within = (rho < r - 0.012 && rho > r * 0.72 && far > z.0 + 0.02 && far < z.1 - 0.02) || (rho <= r * 0.72 && far > z.1 - 0.01 && far < z.1 + 0.2);
+                                within
+                            });
+                            let Some(q) = hit else { continue };
+                            let shows = looks.iter().map(|l| Vec3::new(l.x, l.y, l.z * side)).filter(|l| l.dot(out) > 0.0).any(|l| first_seen(q + l * 3.0, -l, &seen).is_none_or(|h| h.0 > 2.985));
+                            if shows {
+                                let e = hits.entry(format!("{:?} {:?} {} {d:?} wheel at {:.1} {:.1} turned {turn}", m.body, m.livery, m.boxed, c.x, c.z)).or_insert((0, q, q));
+                                *e = (e.0 + 1, e.1.min(q), e.2.max(q));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wheels > 200, "{wheels}");
+        assert!(hits.is_empty(), "stands in a wheel: {hits:#.2?}");
+    }
+
+    /// [r45-cars] Nobody sees the street through a vehicle beside its
+    /// wheels, nor its seats: a look into an arch from the sidewalk, past the
+    /// wheel, ends in the wheel well, and one at the tread ends on the tire.
+    /// (The rear wheels of a box truck stand under an open frame.)
+    #[test]
+    fn nobody_sees_through_a_wheel_arch() {
+        use BodyType::*;
+        let pal = Palette::default();
+        let mut open: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        let mut looks = 0;
+        let turned = |yaw: f32, down: f32| Vec3::new(yaw.sin() * down.cos(), -down.sin(), -yaw.cos() * down.cos());
+        for (body, livery) in [Hatchback, Sedan, Coupe, Suv, Pickup, CyberTruck, BoxVan, DeliveryVan, FoodTruck, BubbleBus, ArticulatedBus, PanelTruck, GarbageTruck, Semi].map(|b| (b, Livery::None)).into_iter().chain([(BoxVan, Livery::Ambulance), (PanelTruck, Livery::Fire)]) {
+            let framed = livery == Livery::None && matches!(body, BoxVan | PanelTruck | GarbageTruck | Semi);
+            for d in [NearDetail::Near, NearDetail::Close] {
+                let v = vehicle_mesh_near(&VehicleModel { body, livery, ..VehicleModel::default() }, &pal, d).unwrap();
+                let cabin = |i: u32| matches!(v.body.uvs[i as usize][0].round() as u8, kind::LEATHER | kind::FABRIC);
+                let mut all: Vec<([Vec3; 3], bool)> = triangles(&v.body, Vec3::ZERO).into_iter().zip(v.body.indices.chunks(3).map(|t| cabin(t[0]))).collect();
+                for w in &v.wheels {
+                    all.extend(triangles(&v.wheel_meshes[w.mesh], w.centre).into_iter().map(|t| (t, false)));
+                }
+                for w in v.wheels.iter().filter(|w| w.centre.z > 0.0 && (w.steer || !framed)) {
+                    let (c, r) = (w.centre, w.radius);
+                    let tire = triangles(&v.wheel_meshes[w.mesh], c);
+                    let near: Vec<&([Vec3; 3], bool)> = all.iter().filter(|t| t.0.iter().any(|p| (p.x - c.x).abs() < r + 1.0 && p.z > -0.1)).collect();
+                    let shown: Vec<[Vec3; 3]> = near.iter().map(|t| t.0).collect();
+                    let face = tire.iter().flatten().map(|p| p.z).fold(0.0f32, f32::max);
+                    for i in 0..=10 {
+                        let a = (30.0 + 12.0 * i as f32).to_radians();
+                        // Up to the metal at the edge of the opening.
+                        let spoke: Vec<Vec3> = (0..12).map(|k| c + Vec3::new(a.cos(), a.sin(), 0.0) * (r + 0.015 + 0.03 * k as f32) + Vec3::Z * (face - c.z)).collect();
+                        let Some(edge) = spoke.iter().position(|p| first_seen(*p + Vec3::Z, -Vec3::Z, &shown).is_some_and(|h| h.0 < 1.06)) else { continue };
+                        for p in &spoke[..edge] {
+                            for (yaw, down) in [(-0.9f32, 0.15f32), (-0.5, 0.1), (0.0, 0.05), (0.5, 0.1), (0.9, 0.15), (-0.7, 0.4), (0.0, 0.35), (0.7, 0.4)] {
+                                let dir = turned(yaw, down);
+                                // (Not down onto the road under it.)
+                                if p.y - 0.5 * down.tan() / yaw.cos() < 0.42 {
+                                    continue;
+                                }
+                                looks += 1;
+                                let what = match first_seen(*p - dir * 3.0, dir, &shown) {
+                                    None => "the street",
+                                    Some((_, k)) if near[k].1 => "the cabin",
+                                    _ => continue,
+                                };
+                                open.entry(format!("{body:?} {livery:?} {d:?} arch at {:.1}", c.x)).or_default().push(format!("{what} at {:.2} {:.2} yaw {yaw} down {down}", p.x - c.x, p.y));
+                            }
+                        }
+                    }
+                    // Across the tread, from ahead and from the sidewalk.
+                    let wide = tire.iter().flatten().filter(|p| Vec2::new(p.x - c.x, p.y - c.y).length() > r * 0.93).map(|p| (p.z - c.z).abs()).fold(0.0f32, f32::max);
+                    for i in 0..24 {
+                        // (Off the inner edge: a coarse tire's sides are flat.)
+                        let z = (i as f32 / 11.5 - 1.0) * wide * 0.76;
+                        if d == NearDetail::Near && z < -0.5 * wide {
+                            continue;
+                        }
+                        for up in [-0.7f32, -0.3, 0.0, 0.3] {
+                            for yaw in [0.0f32, 0.2, 0.5, 0.9, 1.2] {
+                                let dir = Vec3::new(-yaw.cos(), 0.0, -yaw.sin());
+                                let p = c + Vec3::new(up.cos() * r, up.sin() * r, z);
+                                looks += 1;
+                                if first_seen(p - dir * 2.0, dir, &tire).is_none() {
+                                    open.entry(format!("{body:?} {livery:?} {d:?} tread at {:.1}", c.x)).or_default().push(format!("{z:.3} of {wide:.3} up {up} yaw {yaw}"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(looks > 20_000, "{looks}");
+        assert!(open.is_empty(), "seen through: {open:#?}");
     }
 
     /// How far along `d` from `o` a ray meets a triangle.

@@ -17,6 +17,8 @@ const HW: f32 = 1.0;
 const TOP: [(f32, f32); 6] = [(-2.85, 1.30), (-1.02, 1.37), (-0.80, 1.86), (0.52, 1.84), (1.44, 1.20), (2.85, 1.02)];
 const WHEELS: [f32; 2] = [1.85, -1.85];
 const RADIUS: f32 = 0.44;
+/// How deep the boxes are that they stand in.
+const WELL: f32 = 0.50;
 const SILL: f32 = 0.42;
 /// The lower edge of the side windows.
 const BELT: f32 = 1.31;
@@ -102,18 +104,22 @@ fn near(b: &mut B, d: NearDetail, col: [f32; 3]) {
         p.extend(under_roof(x1, x0, 0.070));
         Window { ring: rounded(&p, &[0.012]), dark, print: 0.0 }
     };
-    let panels = [(door(-0.08, 1.06), paint), (door(-0.94, -0.08), paint)];
+    // (Two doors, one opening in the body: they meet at `POST`.)
+    const POST: f32 = -0.08;
+    let panels = [(door(-0.94, 1.06), paint)];
     let windows = [glass(-0.03, 1.00, 0.24), glass(-0.88, -0.13, 0.52)];
     let cuts = WHEELS.map(|x| arch(x, 0.0));
     let mut order = cuts.to_vec();
     order.sort_by(|a, b| a[0].x.total_cmp(&b[0].x));
     let outline = l.side_cut(SILL, &order);
     bx.face(&bx.side, &mut o, &outline, &panels, &windows, &[], paint);
+    let y = |k: fn(f32, f32) -> f32| panels[0].0.iter().filter(|p| (p.q.x - POST).abs() < 0.6).map(|p| p.q.y).reduce(k).unwrap_or(1.0);
+    groove(&bx.side, &mut o.body, &[Vec2::new(POST, y(f32::min)), Vec2::new(POST, y(f32::max) - 0.01)]);
     for x in WHEELS {
         // Its flare, and the box the wheel stands in.
-        let path = arch(x, 0.028);
+        let path = arch(x, 0.020);
         rail(&bx.side, &mut o.body, &path, 0.066, -0.012, 0.030, black);
-        cab::liner(&bx, &mut o.body, &arch(x, 0.0), Vec2::new(x, 0.55));
+        cab::liner(&bx, &mut o.body, &arch(x, 0.0), Vec2::new(x, 0.55), WELL);
     }
     // Cladding along the foot between the wheels, black corners beyond.
     let path: Vec<Vec2> = lines(WHEELS[1] + 0.70, WHEELS[0] - 0.70, 0.5).into_iter().map(|x| Vec2::new(x, 0.515)).collect();
@@ -193,7 +199,9 @@ fn near(b: &mut B, d: NearDetail, col: [f32; 3]) {
     strip4(&mut o.body, [(f - u - v, back), (f + u - v, back), (f + u + v, back), (f - u + v, back)], part([0.62, 0.65, 0.68], kind::CHROME, 1.0));
     cab::under(&bx, &mut o.body, &WHEELS.map(|x| (x, 0.64)));
     if close {
+        let from = b.body.positions.len();
         cabin(b, &bx, &mut o, &windows, &screen, &m);
+        clear_wells(&mut b.body, from, &WHEELS.map(|x| (Vec2::new(x, 0.55), 0.62)), HW - WELL);
     }
     o.both(b);
     one.once(b);

@@ -414,7 +414,9 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
     both(&mut b.lights, &lights);
     both(&mut b.glass, &glass);
     if close {
+        let from = b.body.positions.len();
         super::cabin::car(b, &f, doors);
+        clear_wells(&mut b.body, from, &[ax_f, ax_r].map(|ax| (Vec2::new(ax, cy), ra)), hw - WELL);
         b.seats = super::cabin::seats(&f, &m, doors);
     }
     weld(&mut b.body);
@@ -738,14 +740,17 @@ impl House {
         let n = if close { 8 } else { 3 };
         // Up the windshield pillar to the roof.
         let ytop = head(fr_x(cf.y) - 0.10);
-        for i in 1..n {
-            let y = lerp(belt(x0) + 0.05, ytop, i as f32 / n as f32);
+        let mut x1 = x0;
+        for i in 1..8 {
+            let y = lerp(belt(x0) + 0.05, ytop, i as f32 / 8.0);
             let x = fr_x(y).min(x0 + 0.02);
             if y < head(x) - 0.006 {
-                o.push(pt(x, y));
+                x1 = x - 0.06;
+                if close || i % 3 == 1 {
+                    o.push(pt(x, y));
+                }
             }
         }
-        let x1 = o.last().map_or(x0, |p| p.q.x) - 0.06;
         let x2 = back_x(yr - 0.03) + 0.02;
         for i in 0..=n + 2 {
             let x = lerp(x1, x2, i as f32 / (n + 2) as f32);
@@ -943,7 +948,12 @@ fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
         let posts: Vec<Vec2> = if front { house.ap.iter().map(|&p| up(p)).collect() } else { house.cp.iter().rev().map(|&p| up(p)).collect() };
         let over: Vec<Vec2> = (if front { &house.hf } else { &house.hr }).iter().map(|&p| up(p)).collect();
         let edge_in = if front { 0.028 } else if boot { 0.05 } else { 0.10 };
-        let ts = over[0].y - if front { 0.015 } else { 0.035 };
+        // Its upper edge, a hand under the roof's.
+        let top = |z: f32| -> f32 {
+            let i = over.partition_point(|p| p.x < z).clamp(1, over.len() - 1);
+            let (a, b) = (over[i - 1], over[i]);
+            lerp(a.y, b.y, ((z - a.x) / (b.x - a.x).max(1e-4)).clamp(0.0, 1.0)) - if front { 0.015 } else { 0.035 }
+        };
         // The pane: up beside the pillar, across under the roof.
         let at_s = |s: f32| -> f32 {
             let i = posts.partition_point(|p| p.y < s).clamp(1, posts.len() - 1);
@@ -967,13 +977,14 @@ fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
         let nn = if k.close { 8 } else { 3 };
         let mut p: Vec<Pt> = (0..nn).map(|i| zc * i as f32 / nn as f32).map(|z| open(z, foot(z))).collect();
         let low = p.len();
+        let zt = (0..6).fold(0.6, |z, _| at_s(top(z)) - edge_in);
         for i in 0..=nn {
-            let s = lerp(base, ts - 0.01, i as f32 / nn as f32);
+            let s = lerp(base, top(zt), i as f32 / nn as f32);
             p.push(pt(at_s(s) - edge_in, s));
         }
         for i in (0..4).rev() {
-            let z = (at_s(ts - 0.01) - edge_in) * i as f32 / 4.0;
-            p.push(pt(z, ts - 0.035 * (z / 0.6f32).powi(2)));
+            let z = zt * i as f32 / 4.0;
+            p.push(pt(z, top(z)));
         }
         let l = p.len();
         p[l - 1].hem = false;
@@ -1058,16 +1069,16 @@ fn clip_x(poly: &[Vec2], at: f32, keep_right: bool, out: &mut Vec<Vec2>) {
     }
 }
 
+/// How deep a car's wheel wells are.
+pub(super) const WELL: f32 = 0.42;
+
 /// The wheel well: a dark liner over the wheel and the wall behind it.
 fn well(k: &mut Kit, ax: f32, ra: f32, cy: f32) {
     let f = k.f;
     let dark = part(UNDER, kind::ROUGH, 0.35);
     let deep = part(UNDER, kind::ROUGH, 0.12);
-    let zi = f.d.hw - 0.42;
-    let n = if k.close { 16 } else { 7 };
-    let y0 = f.sill.at(ax);
-    let t0 = ((y0 - cy) / ra).clamp(-0.95, 0.95).asin();
-    let ring: Vec<Vec2> = (0..=n).map(|i| lerp(t0, std::f32::consts::PI - t0, i as f32 / n as f32)).map(|t| Vec2::new(ax + ra * t.cos(), cy + ra * t.sin())).collect();
+    let zi = f.d.hw - WELL;
+    let ring = well_ring(Vec2::new(ax, cy), ra, f.sill.at(ax), k.close);
     for w in ring.windows(2) {
         let p = |v: Vec2, z: f32| Vec3::new(v.x, v.y, z);
         let nn = |v: Vec2| (Vec3::new(ax, cy, 0.0) - Vec3::new(v.x, v.y, 0.0)).normalize_or(-Vec3::Y);

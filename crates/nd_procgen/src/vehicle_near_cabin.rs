@@ -222,7 +222,19 @@ pub(super) fn car(b: &mut B, f: &Form, doors: super::coach::Doors) {
     // The toe board, rising to the cowl.
     let toe = -Vec3::X * 0.8 + Vec3::Y * 0.6;
     let (y1, xw) = (f.cowl - 0.12, nose + 0.18);
-    strip4(body, [(Vec3::new(nose, fl, -d.hw + 0.2), toe), (Vec3::new(xw, y1, -d.hw + 0.2), toe), (Vec3::new(xw, y1, d.hw - 0.2), toe), (Vec3::new(nose, fl, d.hw - 0.2), toe)], t.carpet);
+    let zw = d.hw - 0.44;
+    strip4(body, [(Vec3::new(nose, fl, -zw), toe), (Vec3::new(xw, y1, -zw), toe), (Vec3::new(xw, y1, zw), toe), (Vec3::new(nose, fl, zw), toe)], t.carpet);
+    // Beside the feet the wheel wells come in: their walls.
+    let xk = d.ax_f - f.arch - 0.12;
+    if xk < xw {
+        for s in [-1.0f32, 1.0] {
+            let (zo, zt) = (f.half(xk, fl + 0.05) - 0.07, f.half(xk, y1) - 0.07);
+            let q = |x: f32, y: f32, z: f32, n: Vec3| (Vec3::new(x, y, s * z), n);
+            strip4(body, [q(xk, fl, zw, -Vec3::X), q(xk, fl, zo, -Vec3::X), q(xk, y1, zt, -Vec3::X), q(xk, y1, zw, -Vec3::X)], t.carpet);
+            let inn = Vec3::Z * -s;
+            strip4(body, [q(xk, fl, zw, inn), q(xw, fl, zw, inn), q(xw, y1, zw, inn), q(xk, y1, zw, inn)], t.carpet);
+        }
+    }
     // The console between the seats: tunnel, armrest, shifter.
     let (cx0, cx1) = (front.hip.x - 0.10, wheel.center.x + 0.26);
     puff(body, Vec3::new((cx0 + cx1) * 0.5, fl + 0.13, 0.0), Quat::IDENTITY, Vec3::new((cx1 - cx0) * 0.5, 0.14, 0.095), 0.025, 1, t.dash);

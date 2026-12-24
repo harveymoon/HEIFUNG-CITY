@@ -80,9 +80,12 @@ impl Shell {
     }
 }
 
-/// The lines the rounded edges bend around, `r` inside the faces.
+/// The lines the rounded edges bend around: `r` inside the sides, and as
+/// far inside the front, the back and the roof as their own edges need.
 pub(super) struct Lines {
     pub r: f32,
+    ends: [f32; 2],
+    over: f32,
     /// Up the front edge, back along the roof's, down the back's.
     fs: Vec<Vec3>,
     pub gut: Vec<Vec3>,
@@ -95,19 +98,20 @@ pub(super) struct Lines {
 impl Lines {
     pub fn of(s: &Shell, close: bool) -> Lines {
         let r = s.rf.max(s.re).max(s.rb);
+        let (ends, under) = ([s.rf.max(s.re), s.rb.max(s.re)], s.re);
         let z_at = |y: f32| s.wide.at(y) - r;
         // Inside the edge over the front (the back) at `z`; the corner
         // itself where `z` is left open.
         let over = |front: bool, z: Option<f32>| -> Vec3 {
             let c = if front { &s.nose } else { &s.tail };
-            let mut y = s.roof.at(c.at(1e3)) - r;
+            let mut y = s.roof.at(c.at(1e3)) - under;
             let mut p = Vec3::ZERO;
             for _ in 0..32 {
                 let z = z.unwrap_or_else(|| z_at(y));
                 let k = run(slope(c, y));
-                let x = if front { s.front(y, z) - r * k } else { s.back(y, z) + r * k };
+                let x = if front { s.front(y, z) - ends[0] * k } else { s.back(y, z) + ends[1] * k };
                 p = Vec3::new(x, y, z);
-                y = lerp(y, s.top(x, z) - r, 0.6);
+                y = lerp(y, s.top(x, z) - under, 0.6);
             }
             p
         };
@@ -119,7 +123,7 @@ impl Lines {
                 .map(|i| {
                     let y = lerp(s.y0, c.y, i as f32 / n as f32);
                     let (z, k) = (z_at(y), run(slope(e, y)));
-                    Vec3::new(if front { s.front(y, z) - r * k } else { s.back(y, z) + r * k }, y, z)
+                    Vec3::new(if front { s.front(y, z) - ends[0] * k } else { s.back(y, z) + ends[1] * k }, y, z)
                 })
                 .collect();
             v[n] = c;
@@ -138,9 +142,9 @@ impl Lines {
         let mut gut: Vec<Vec3> = xs
             .into_iter()
             .map(|x| {
-                let mut y = s.roof.at(x) - r;
+                let mut y = s.roof.at(x) - under;
                 for _ in 0..6 {
-                    y = s.top(x, z_at(y)) - r;
+                    y = s.top(x, z_at(y)) - under;
                 }
                 Vec3::new(x, y, z_at(y))
             })
@@ -152,7 +156,7 @@ impl Lines {
             v[nz] = c;
             v
         };
-        Lines { r, fr: across(true, cf), br: across(false, cb), fs, gut, bs }
+        Lines { r, ends, over: under, fr: across(true, cf), br: across(false, cb), fs, gut, bs }
     }
 
     fn along(line: &[Vec3], at: f32, key: impl Fn(Vec3) -> f32) -> Vec3 {
@@ -161,8 +165,9 @@ impl Lines {
         let (a, b) = (line[i - 1], line[i]);
         a.lerp(b, ((at - key(a)) / (key(b) - key(a))).clamp(0.0, 1.0))
     }
-    /// Where the side ends in front and behind at height `y`, and under the
-    /// roof at `x`; how far the front reaches out at `y`.
+    /// Where the side ends in front and behind at height `y`; how high it
+    /// may be opened under the roof at `x` (as far off that edge as off the
+    /// upright ones); how far the front reaches out at `y`.
     pub fn side_front(&self, y: f32) -> f32 {
         Lines::along(&self.fs, y, |p| p.y).x
     }
@@ -170,7 +175,7 @@ impl Lines {
         Lines::along(&self.bs, y, |p| p.y).x
     }
     pub fn side_top(&self, x: f32) -> f32 {
-        Lines::along(&self.gut, x, |p| p.x).y
+        Lines::along(&self.gut, x, |p| p.x).y - (self.r - self.over)
     }
     /// How far the roof reaches out at `x`.
     pub fn top_side(&self, x: f32) -> f32 {
@@ -184,10 +189,10 @@ impl Lines {
         self.bs.iter().map(|p| p.z).fold(f32::MAX, f32::min)
     }
     pub fn front_top(&self, z: f32) -> f32 {
-        Lines::along(&self.fr, z, |p| p.z).y
+        Lines::along(&self.fr, z, |p| p.z).y - (self.r - self.over)
     }
     pub fn back_top(&self, z: f32) -> f32 {
-        Lines::along(&self.br, z, |p| p.z).y
+        Lines::along(&self.br, z, |p| p.z).y - (self.r - self.over)
     }
 
     /// The outline of the side in `(x, y)`, its lower edge cut by wheel
@@ -195,14 +200,9 @@ impl Lines {
     pub fn side(&self, y0: f32, arches: &[(f32, f32, f32)], fine: bool) -> Vec<Pt> {
         let mut a = arches.to_vec();
         a.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let n = if fine { 22 } else { 8 };
-        let cuts: Vec<Vec<Vec2>> = a
-            .into_iter()
-            .map(|(ax, cy, ra)| {
-                let t0 = ((y0 - cy) / ra).clamp(-0.99, 0.99).asin();
-                (0..=n).map(|i| lerp(std::f32::consts::PI - t0, t0, i as f32 / n as f32)).map(|t| Vec2::new(ax + ra * t.cos(), cy + ra * t.sin())).collect()
-            })
-            .collect();
+        // (Beside the ends' bends, however short the overhang.)
+        let keep = |q: Vec2| Vec2::new(q.x.min(self.side_front(q.y) - 0.012).max(self.side_back(q.y) + 0.012), q.y);
+        let cuts: Vec<Vec<Vec2>> = a.into_iter().map(|a| arch_line(a, y0, 0.0, fine).into_iter().rev().map(keep).collect()).collect();
         self.side_cut(y0, &cuts)
     }
 
@@ -354,26 +354,71 @@ impl<'a> Box5<'a> {
     /// front edge, the roof's edge and the back edge; seen from inside with
     /// `lining`.
     pub fn bends(&self, m: &mut MeshData, front: [f32; 4], roof: [f32; 4], back: [f32; 4], lining: bool) {
-        let n = if self.close { 7 } else { 3 };
         let r = self.l.r;
-        let hit = |o: Vec3, d: Vec3| -> (Vec3, Vec3) {
+        let hit = |o: Vec3, d: Vec3, sunk: bool| -> (Vec3, Vec3) {
             let p = self.side.skin.hit(o + d * (r + 0.35), -d);
             let n = self.side.skin.normal(p);
-            if lining { (p - n * LINING, -n) } else { (p, n) }
+            if lining { (p - n * LINING, -n) } else { (p - n * if sunk { 0.0015 } else { 0.0 }, n) }
         };
-        let turn = |i: usize| i as f32 / n as f32 * FRAC_PI_2;
-        let bend = |m: &mut MeshData, line: &[Vec3], a: Vec3, b: Vec3, c: [f32; 4]| {
-            let rows: Vec<Vec<(Vec3, Vec3)>> = line.iter().map(|&o| (0..=n).map(|i| hit(o, a * turn(i).cos() + b * turn(i).sin())).collect()).collect();
+        // Where the rays go around an edge rounded by `edge`, from a line
+        // `from` inside the one face and `to` inside the other: evenly over
+        // the round itself, and to either end of the flats beside it. Up
+        // close a hair more on both sides dips under the faces, so no light
+        // shows through the seam.
+        let turns = |edge: f32, from: f32, to: f32| -> Vec<(f32, bool)> {
+            let flat = |a: f32, b: f32| ((b - edge).max(0.0) / a).atan();
+            let sharp = edge < r * 0.94;
+            let n = match (self.close, sharp) {
+                (true, false) => 7,
+                (true, true) => 5,
+                (false, false) => 3,
+                (false, true) => 1,
+            };
+            let mut v: Vec<(f32, bool)> = Vec::new();
+            let under = (0.005 / r).min(0.12);
+            if self.close && !lining {
+                v.push((-under, true));
+            }
+            if sharp && to > edge + 1e-4 {
+                v.push((0.0, false));
+            }
+            let (a, z) = if sharp { (flat(from, to), FRAC_PI_2 - flat(to, from)) } else { (0.0, FRAC_PI_2) };
+            v.extend((0..=n).map(|i| (lerp(a, z, i as f32 / n as f32), false)));
+            if sharp {
+                v.push((FRAC_PI_2, false));
+            }
+            if self.close && !lining {
+                v.push((FRAC_PI_2 + under, true));
+            }
+            v
+        };
+        let s = self.s;
+        let ([ef, eb], up) = (self.l.ends, self.l.over);
+        let (rf, re, rb) = (turns(s.rf, r, ef), turns(s.re, r, up), turns(s.rb, r, eb));
+        let (over_f, over_b) = (turns(s.re, ef, up), turns(s.re, eb, up));
+        let bend = |m: &mut MeshData, line: &[Vec3], a: Vec3, b: Vec3, turns: &[(f32, bool)], c: [f32; 4]| {
+            let rows: Vec<Vec<(Vec3, Vec3)>> = line.iter().map(|&o| turns.iter().map(|&(t, sunk)| hit(o, a * t.cos() + b * t.sin(), sunk)).collect()).collect();
             grid(m, &rows, c);
         };
         let l = self.l;
-        bend(m, &l.fs, Vec3::Z, Vec3::X, front);
-        bend(m, &l.gut, Vec3::Z, Vec3::Y, roof);
-        bend(m, &l.bs, Vec3::Z, -Vec3::X, back);
-        bend(m, &l.fr, Vec3::X, Vec3::Y, roof);
-        bend(m, &l.br, -Vec3::X, Vec3::Y, roof);
-        for (o, x) in [(l.gut[0], Vec3::X), (l.gut[l.gut.len() - 1], -Vec3::X)] {
-            let rows: Vec<Vec<(Vec3, Vec3)>> = (0..=n).map(|k| (0..=n).map(|i| hit(o, ((Vec3::Z * turn(i).cos() + x * turn(i).sin()) * turn(k).cos() + Vec3::Y * turn(k).sin()).normalize())).collect()).collect();
+        bend(m, &l.fs, Vec3::Z, Vec3::X, &rf, front);
+        bend(m, &l.gut, Vec3::Z, Vec3::Y, &re, roof);
+        bend(m, &l.bs, Vec3::Z, -Vec3::X, &rb, back);
+        bend(m, &l.fr, Vec3::X, Vec3::Y, &over_f, roof);
+        bend(m, &l.br, -Vec3::X, Vec3::Y, &over_b, roof);
+        for (o, x, around, over) in [(l.gut[0], Vec3::X, &rf, &over_f), (l.gut[l.gut.len() - 1], -Vec3::X, &rb, &over_b)] {
+            // (From the turns over the side to those over the end.)
+            let rows: Vec<Vec<(Vec3, Vec3)>> = re
+                .iter()
+                .zip(over)
+                .map(|(&(a, low), &(z, _))| {
+                    let dir = |t: f32| {
+                        let k = lerp(a, z, (t / FRAC_PI_2).clamp(0.0, 1.0));
+                        ((Vec3::Z * t.cos() + x * t.sin()) * k.cos() + Vec3::Y * k.sin()).normalize()
+                    };
+                    around.iter().map(|&(t, sunk)| hit(o, dir(t), low || sunk)).collect()
+                })
+                .collect();
             grid(m, &rows, roof);
         }
     }
@@ -518,9 +563,12 @@ pub(super) struct Lamp {
 }
 
 impl Lamp {
-    pub fn ring(&self) -> Vec<Pt> {
+    fn corners(&self) -> [Pt; 4] {
         let ((z0, z1), (y0, y1)) = (self.z, self.y);
-        rounded(&[pt(z0, y0), pt(z1, y0 + self.slant * 0.4), pt(z1, y1), pt(z0, y1 - self.slant)], &[0.028])
+        [pt(z0, y0), pt(z1, y0 + self.slant * 0.4), pt(z1, y1), pt(z0, y1 - self.slant)]
+    }
+    pub fn ring(&self) -> Vec<Pt> {
+        rounded(&self.corners(), &[0.028])
     }
 
     /// The lamp in its opening: housing, what is in it, the clear cover.
@@ -531,7 +579,7 @@ impl Lamp {
         let (zm, ym) = ((z0 + z1) * 0.5, (y0 + y1) * 0.5);
         if !bx.close {
             sheet.panel(&mut o.body, &dense(&self.ring(), 0.12), part([0.22, 0.23, 0.25], kind::CHROME, 0.7), 0.004, None, false);
-            let lit: Vec<Pt> = inset(&flat, (y1 - y0) * 0.2).iter().map(|q| open(q.x, q.y)).collect();
+            let lit: Vec<Pt> = inset(&self.corners().map(|p| p.q), (y1 - y0) * 0.2).iter().map(|q| open(q.x, q.y)).collect();
             sheet.panel(&mut o.lights, &dense(&lit, 0.12), c4(HEAD), 0.010, None, false);
             return;
         }
@@ -699,12 +747,22 @@ impl Lines {
         let y1 = |x: f32| self.side_top(x) - m;
         let top = y1(front(self.gut[0].y));
         let mut p = vec![pt(x.0, lo.0), pt(front(lo.1), lo.1)];
+        // Straight up, and along the front's bend wherever that is in the
+        // way: corners on it and where the two meet.
+        let bent = |y: f32| front(y) < x.1 - 1e-4;
         let n = 7;
-        for i in 1..n {
-            let y = lerp(lo.1, top, i as f32 / n as f32);
-            // (Straight stretches need no corners of their own.)
-            if (front(y) - x.1).abs() > 1e-3 || i == n - 1 {
-                p.push(pt(front(y), y));
+        for i in 0..n {
+            let (mut a, mut b) = (lerp(lo.1, top, i as f32 / n as f32), lerp(lo.1, top, (i + 1) as f32 / n as f32));
+            if i > 0 && bent(a) {
+                p.push(pt(front(a), a));
+            }
+            if bent(a) != bent(b) {
+                let was = bent(a);
+                for _ in 0..12 {
+                    let y = (a + b) * 0.5;
+                    if bent(y) == was { a = y } else { b = y }
+                }
+                p.push(pt(front(a), a));
             }
         }
         p.push(pt(front(top), y1(front(top))));
@@ -757,13 +815,45 @@ pub(super) fn notched(outline: &[Pt], halves: &[&[Pt]]) -> Vec<Pt> {
     p
 }
 
-/// `ring` kept out of the circle at `(x, y)` of radius `r`.
+/// How far a door stays off the opening over a wheel: the lip around it, and
+/// two fingers of metal.
+const FLANGE: f32 = 0.068;
+
+/// `ring` with the circle at `(x, y)` of radius `r` cut out of it.
 fn clear_of(ring: Vec<Pt>, (x, y, r): (f32, f32, f32)) -> Vec<Pt> {
     let c = Vec2::new(x, y);
-    if !ring.iter().any(|p| p.q.distance(c) < r) {
-        return ring;
+    let n = ring.len();
+    let Some(first) = (0..n).find(|&i| ring[i].q.distance(c) > r) else { return ring };
+    let turn = if area(&ring.iter().map(|p| p.q).collect::<Vec<_>>()) > 0.0 { -1.0 } else { 1.0 };
+    let (mut out, mut into) = (Vec::with_capacity(n), None);
+    for i in (0..n).map(|i| (first + i) % n) {
+        let (a, b) = (ring[i], ring[(i + 1) % n].q);
+        if into.is_none() {
+            out.push(a);
+        }
+        // Where this edge enters the circle and leaves it.
+        let (d, f) = (b - a.q, a.q - c);
+        let (k, h, g) = (d.length_squared(), f.dot(d), f.length_squared() - r * r);
+        let s = h * h - k * g;
+        if k < 1e-12 || s <= 0.0 {
+            continue;
+        }
+        let (t0, t1) = ((-h - s.sqrt()) / k, (-h + s.sqrt()) / k);
+        if into.is_none() && (0.0..1.0).contains(&t0) {
+            into = Some(a.q + d * t0);
+        }
+        if let Some(from) = into.filter(|_| (0.0..1.0).contains(&t1)) {
+            // Around it on the outside to where the outline comes out.
+            let to = a.q + d * t1;
+            let (u, v) = ((from - c).to_angle(), (to - c).to_angle());
+            let sweep = ((v - u) * turn).rem_euclid(std::f32::consts::TAU);
+            let m = (sweep / 0.16).ceil().max(1.0) as usize;
+            out.extend((0..m).map(|j| u + turn * sweep * j as f32 / m as f32).map(|t| pt(c.x + r * t.cos(), c.y + r * t.sin())));
+            out.push(Pt { q: to, hem: a.hem });
+            into = None;
+        }
     }
-    dense(&ring, 0.06).into_iter().map(|p| if p.q.distance(c) < r { Pt { q: c + (p.q - c).normalize_or(Vec2::Y) * r, hem: p.hem } } else { p }).collect()
+    out
 }
 
 /// How a cab is dressed, from its variant.
@@ -804,7 +894,7 @@ pub(super) fn draw(b: &mut B, d: NearDetail, shape: &CabShape, color: [f32; 3]) 
     {
         let mut ring = l.bay((dr.x0, dr.x1), (dr.y0, dr.y0), 0.012, 0.014, 0.05);
         for a in &p.arches {
-            ring = clear_of(ring, (a.0, a.1, a.2 + 0.055));
+            ring = clear_of(ring, (a.0, a.1, a.2 + FLANGE));
         }
         panels.push((ring, w.paint));
         windows.push(Window { ring: l.bay((dr.x0 + 0.075, dr.x1 - 0.055), dr.belt, 0.080, 0.085, 0.045), dark: 0.20, print: 0.0 });
@@ -812,7 +902,7 @@ pub(super) fn draw(b: &mut B, d: NearDetail, shape: &CabShape, color: [f32; 3]) 
     if let Some((x0, x1)) = p.crew {
         let mut ring = l.bay((x0, x1), (s.y0 + 0.05, s.y0 + 0.05), 0.012, 0.014, 0.05);
         for a in &p.arches {
-            ring = clear_of(ring, (a.0, a.1, a.2 + 0.055));
+            ring = clear_of(ring, (a.0, a.1, a.2 + FLANGE));
         }
         panels.push((ring, w.paint));
         windows.push(Window { ring: l.bay((x0 + 0.075, x1 - 0.075), (dr.belt.0, dr.belt.0), 0.080, 0.085, 0.045), dark: 0.55, print: 0.0 });
@@ -833,12 +923,9 @@ pub(super) fn draw(b: &mut B, d: NearDetail, shape: &CabShape, color: [f32; 3]) 
         curb.to(b, true);
     }
     // Lips over the wheels, dark plastic on all but the dear ones.
-    for &(ax, cy, ra) in &p.arches {
-        let t0 = ((s.y0 - cy) / ra).clamp(-0.99, 0.99).asin();
-        let n = if close { 18 } else { 7 };
-        let path: Vec<Vec2> = (0..=n).map(|i| lerp(t0, std::f32::consts::PI - t0, i as f32 / n as f32)).map(|t| Vec2::new(ax + (ra + 0.022) * t.cos(), cy + (ra + 0.022) * t.sin())).collect();
-        rail(&bx.side, &mut o.body, &path, 0.055, -0.012, if p.kind == Cab::Van { 0.012 } else { 0.028 }, if w.dear { w.paint } else { w.black });
-        well(&bx, &mut o.body, ax, ra, cy);
+    for &a in &p.arches {
+        rail(&bx.side, &mut o.body, &arch_line(a, s.y0, 0.022, close), 0.055, -0.012, if p.kind == Cab::Van { 0.012 } else { 0.028 }, if w.dear { w.paint } else { w.black });
+        well(&bx, &mut o.body, a);
     }
     // ── the front ──
     front(&bx, &mut o, &mut one, p, &w);
@@ -864,7 +951,11 @@ pub(super) fn draw(b: &mut B, d: NearDetail, shape: &CabShape, color: [f32; 3]) 
     fittings(&bx, &mut o, &mut one, p, &w);
     under(&bx, &mut o.body, &p.arches.iter().map(|a| (a.0, a.2 + 0.05)).collect::<Vec<_>>());
     if close {
+        let from = b.body.positions.len();
         cabin(b, &bx, &mut o, p, &windows);
+        for &(ax, cy, ra) in &p.arches {
+            clear_wells(&mut b.body, from, &[(Vec2::new(ax, cy), ra)], s.hw - well_depth(ax, ra));
+        }
     }
     o.both(b);
     one.once(b);
@@ -875,7 +966,7 @@ pub(super) fn draw(b: &mut B, d: NearDetail, shape: &CabShape, color: [f32; 3]) 
 pub(super) fn under(bx: &Box5, m: &mut MeshData, wheels: &[(f32, f32)]) {
     let (s, l) = (bx.s, bx.l);
     let c = part(UNDER, kind::ROUGH, 0.25);
-    let (x0, x1) = (l.side_back(s.y0), l.side_front(s.y0) + l.r * 0.5);
+    let (x0, x1) = (l.side_back(s.y0), l.side_front(s.y0) + l.ends[0] * 0.5);
     for xs in lines(x0, x1, 0.8).windows(2) {
         let near = |x: f32| wheels.iter().any(|a| (x - a.0).abs() < a.1);
         let z = if near(xs[0]) || near(xs[1]) || near((xs[0] + xs[1]) * 0.5) { s.hw - 0.45 } else { s.wide.at(s.y0) - 0.02 };
@@ -884,27 +975,43 @@ pub(super) fn under(bx: &Box5, m: &mut MeshData, wheels: &[(f32, f32)]) {
     }
 }
 
-/// The wheel well: a dark liner over the wheel and the wall behind it.
-pub(super) fn well(bx: &Box5, m: &mut MeshData, ax: f32, ra: f32, cy: f32) {
-    let n = if bx.close { 16 } else { 6 };
-    let t0 = ((bx.s.y0 - cy) / ra).clamp(-0.95, 0.95).asin();
-    let ring: Vec<Vec2> = (0..=n).map(|i| lerp(t0, std::f32::consts::PI - t0, i as f32 / n as f32)).map(|t| Vec2::new(ax + ra * t.cos(), cy + ra * t.sin())).collect();
-    liner(bx, m, &ring, Vec2::new(ax, cy));
+/// How deep the well behind an arch of radius `ra` at `ax` is: room for a
+/// front wheel to turn in.
+fn well_depth(ax: f32, ra: f32) -> f32 {
+    if ax > 0.0 { 0.25 + ra * 0.72 } else { 0.46 }
 }
 
-/// The same behind an opening of any shape about `c`.
-pub(super) fn liner(bx: &Box5, m: &mut MeshData, ring: &[Vec2], c: Vec2) {
+/// The wheel well behind an arch (`x` and height of its middle, radius): a
+/// dark liner over the wheel and the wall behind it.
+pub(super) fn well(bx: &Box5, m: &mut MeshData, (ax, cy, ra): (f32, f32, f32)) {
+    let c = Vec2::new(ax, cy);
+    liner(bx, m, &well_ring(c, ra, bx.s.y0, bx.close), c, well_depth(ax, ra));
+}
+
+/// The same behind an opening of any shape about `c`, `depth` deep.
+pub(super) fn liner(bx: &Box5, m: &mut MeshData, ring: &[Vec2], c: Vec2, depth: f32) {
     let s = bx.s;
     let (dark, deep) = (part(UNDER, kind::ROUGH, 0.35), part(UNDER, kind::ROUGH, 0.12));
-    let zi = s.hw - 0.46;
+    let (zi, zm) = (s.hw - depth, s.hw - 0.18);
     for w in ring.windows(2) {
         let nn = |v: Vec2| (Vec3::new(c.x, c.y, 0.0) - Vec3::new(v.x, v.y, 0.0)).normalize_or(-Vec3::Y);
         let q = |v: Vec2, z: f32| (Vec3::new(v.x, v.y, z), nn(v));
-        let (zo, zm) = (s.wide.at(w[0].y) - 0.012, s.hw - 0.18);
-        strip4(m, [q(w[0], zo), q(w[1], zo), q(w[1], zm), q(w[0], zm)], dark);
+        // From the skin inward, which curves along a straight edge: in steps.
+        let steps: Vec<(Vec2, f32)> = lines(0.0, 1.0, 0.2 / w[0].distance(w[1]).max(0.05)).into_iter().map(|t| w[0].lerp(w[1], t)).map(|v| (v, bx.side.at(v).0.z.abs() - 0.008)).collect();
+        for e in steps.windows(2) {
+            strip4(m, [q(e[0].0, e[0].1), q(e[1].0, e[1].1), q(e[1].0, zm), q(e[0].0, zm)], dark);
+        }
         strip4(m, [q(w[0], zm), q(w[1], zm), q(w[1], zi), q(w[0], zi)], deep);
     }
-    let wall: Vec<Vec3> = ring.iter().map(|v| Vec3::new(v.x, v.y, zi)).collect();
+    // The wall, and what hangs behind the wheel under a high body (axle and
+    // springs, one dark shape): a look down past the wheel ends there too.
+    let mut wall: Vec<Vec3> = ring.iter().map(|v| Vec3::new(v.x, v.y, zi)).collect();
+    let low = c.y * 0.6;
+    for foot in [ring[ring.len() - 1], ring[0]] {
+        if foot.y > low {
+            wall.push(Vec3::new(foot.x, low, zi));
+        }
+    }
     fan(m, &wall, Vec3::Z, deep);
 }
 
@@ -1046,8 +1153,11 @@ fn bumper(bx: &Box5, o: &mut Out, one: &mut Out, p: &Plan, w: &Dress, eyes: Eyes
     let van = p.kind == Cab::Van;
     let (y0, y1) = (s.y0 - if heavy { 0.17 } else if van { 0.03 } else { 0.10 }, p.bumper);
     let (fx, out) = if van { (s.nose.at(p.bumper) + 0.022, 0.010) } else { (s.nose.at(p.bumper) + 0.045, 0.018) };
-    // Back to the front wheel's arch.
-    let back = p.arches.iter().map(|a| a.0 + a.2 + 0.02).fold(fx - 0.6, f32::max).min(fx - 0.22);
+    // Back to the front wheel's arch, or as far as its own ends need: they
+    // fall back under the bow and turn around a corner.
+    let bow = s.bow + 0.02;
+    let fall = 0.05 + bow + 0.05;
+    let back = p.arches.iter().map(|a| a.0 + a.2 + 0.02).fold(fx - 0.6, f32::max).min(fx - fall - 0.07);
     let k = Shell {
         nose: Curve::new(&[(y0, fx - 0.05), (lerp(y0, y1, 0.35), fx), (y1, fx - 0.004)]),
         tail: Curve::new(&[(y0, back), (y1, back)]),
@@ -1055,10 +1165,10 @@ fn bumper(bx: &Box5, o: &mut Out, one: &mut Out, p: &Plan, w: &Dress, eyes: Eyes
         roof: Curve::new(&[(back, y1), (fx, y1)]),
         hw: s.hw,
         y0,
-        bow: s.bow + 0.02,
+        bow,
         bow_back: 0.0,
         crown: 0.0,
-        rf: if van { s.rf } else { 0.15 },
+        rf: (fx - fall - back).min(if van { s.rf } else { 0.15 }),
         re: 0.030,
         rb: 0.02,
     };
@@ -1074,7 +1184,9 @@ fn bumper(bx: &Box5, o: &mut Out, one: &mut Out, p: &Plan, w: &Dress, eyes: Eyes
     let outline = l.end(y0, true);
     let mut lamps = Vec::new();
     if heavy {
-        lamps.push(Lamp { z: p.lamps.0, y: p.lamps.1, slant: 0.0, eyes });
+        // (As far out as the bumper's face goes.)
+        let (z, y) = p.lamps;
+        lamps.push(Lamp { z: (z.0, z.1.min(l.front_side(y.0).min(l.front_side(y.1)) - 0.02)), y, slant: 0.0, eyes });
     }
     // A slot across the middle, fog lamps beside it.
     let slot = Opening { ring: half_rect(if heavy { 0.50 } else { 0.44 }, if heavy { 0.50 } else { 0.44 }, (t(0.12), t(0.34)), 0.02), depth: 0.05, fill: Fill::Mesh(0.032), bars: w.black, frame: None };
@@ -1152,9 +1264,9 @@ fn van_sides(bx: &Box5, o: &mut Out, p: &Plan, w: &Dress) {
 /// upright at the corners, a bumper with a step.
 fn van_back(bx: &Box5, o: &mut Out, one: &mut Out, end: &[Pt], w: &Dress) {
     let (l, sheet) = (bx.l, &bx.back);
-    let (y0, y1) = (0.56, l.back_top(0.0) - 0.02);
     let zw = l.back_side();
     let zl = zw - 0.115;
+    let (y0, y1) = (0.56, l.back_top(zl).min(l.back_top(0.0)) - 0.02);
     let lamp = rect((zl + 0.012, zw - 0.004), (0.86, 1.34), 0.02);
     let win = rect((0.07, zl - 0.06), (1.42, y1 - 0.16), 0.05);
     if bx.close {
@@ -1358,8 +1470,23 @@ fn cabin(b: &mut B, bx: &Box5, o: &mut Out, p: &Plan, windows: &[Window]) {
     let zi = s.hw - LINING - 0.03;
     let x1 = l.side_front(p.floor.max(s.y0 + 0.02)) - 0.05;
     let up = Vec3::Y;
-    let q = |x: f32, z: f32| (Vec3::new(x, p.floor, z), up);
-    strip4(&mut b.body, [q(x_wall, -zi), q(x1, -zi), q(x1, zi), q(x_wall, zi)], t.carpet);
+    // (The floor ends at the wheel wells that rise through it, each a box
+    // of carpet to those in the cab.)
+    let mut stretches = vec![(x_wall, x1, zi)];
+    for &(ax, cy, ra) in &p.arches {
+        let r = ra * 1.03 + 0.008;
+        let (h, zw) = (p.floor - cy, s.hw - well_depth(ax, ra) - 0.006);
+        if h >= r {
+            continue;
+        }
+        let half = (r * r - h * h).sqrt();
+        stretches = stretches.into_iter().flat_map(|(a, z, w)| [(a, z.min(ax - half), w), (a.max(ax - half), z.min(ax + half), w.min(zw)), (a.max(ax + half), z, w)]).filter(|v| v.1 - v.0 > 1e-3).collect();
+        wheel_box(&mut o.body, Vec2::new(ax, cy), ra, p.floor, (zw, zi), true, t.carpet);
+    }
+    for (a, z, w) in stretches {
+        let q = |x: f32, z: f32| (Vec3::new(x, p.floor, z), up);
+        strip4(&mut o.body, [q(a, 0.0), q(z, 0.0), q(z, w), q(a, w)], t.carpet);
+    }
     let (yt, zt) = (l.side_top(x_wall.max(l.gut[l.gut.len() - 1].x)) + l.r - 0.05, l.gut[l.gut.len() - 1].z);
     let w = |y: f32, z: f32| (Vec3::new(x_wall + 0.03, y, z), Vec3::X);
     if p.rear.is_none() {

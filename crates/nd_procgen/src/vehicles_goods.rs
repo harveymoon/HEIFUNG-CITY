@@ -95,6 +95,8 @@ pub(super) fn cement_tanker(b: &mut B, col: [f32; 3]) {
 /// a fat yellow-banded cask strapped down in a cradle, marker lights and
 /// amber beacons; it never travels alone (`World::send_fuel_convoy`).
 pub(super) fn flask_carrier(b: &mut B, col: [f32; 3]) {
+    // Small wheels, to fit under the low deck.
+    const BOGIE: f32 = 0.35;
     let m = *b.m;
     let len = body_length(m.body);
     let (fx, rx) = (len * 0.5, -len * 0.5);
@@ -105,12 +107,12 @@ pub(super) fn flask_carrier(b: &mut B, col: [f32; 3]) {
     let deck = 0.8;
     b.axle(fx - 0.95, hw + 0.02, 0.5, 0.3);
     for k in 0..3 {
-        b.axle(rx + 0.8 + k as f32 * 0.9, hw + 0.02, 0.42, 0.32);
+        b.axle(rx + 0.8 + k as f32 * 0.9, hw + 0.02, BOGIE, 0.32);
     }
     let (c0, c1) = (rx + 0.6, cr - 1.0);
     let r = 0.95;
     if b.near.is_some() {
-        super::heavy::chassis(b, fx - 0.95, &[rx + 0.8, rx + 1.7, rx + 2.6], 0.42, hw, Some((rx, 0.6)));
+        super::heavy::chassis(b, super::heavy::Ahead::Axle(fx - 0.95), &[rx + 0.8, rx + 1.7, rx + 2.6], BOGIE, hw, Some((rx, 0.6)));
         super::loads::low_deck(b, rx, cr, deck, hw);
         super::loads::cask(b, c0, c1, deck, r, hw);
     } else {

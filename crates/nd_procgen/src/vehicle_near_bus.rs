@@ -80,8 +80,8 @@ pub(super) fn section(b: &mut B, s: &Section, col: [f32; 3]) {
     let black = part(TRIM, kind::TRIM, 1.0);
     let arches: Vec<(f32, f32, f32)> = s.axles.iter().map(|&x| (x, TIRE + 0.012, TIRE + 0.075)).collect();
     // ── the two sides ──
-    let front_end = if s.front { l.side_front(1.7) - 0.10 } else { s.x1 - 0.12 };
-    let back_end = if s.back { l.side_back(1.7) + 0.34 } else { s.x0 + 0.12 };
+    let front_end = l.side_front(1.7) - if s.front { 0.10 } else { 0.0 };
+    let back_end = l.side_back(1.7) + if s.back { 0.34 } else { 0.0 };
     let outline = l.side(SILL, &arches, close);
     for right in [true, false] {
         let mut o = Out::default();
@@ -141,12 +141,9 @@ pub(super) fn section(b: &mut B, s: &Section, col: [f32; 3]) {
         for (&c, ring) in doors.iter().zip(&openings) {
             door(&bx, &mut o, c, ring);
         }
-        for &(ax, cy, ra) in &arches {
-            let t0 = ((SILL - cy) / ra).clamp(-0.99, 0.99).asin();
-            let n = if close { 18 } else { 7 };
-            let path: Vec<Vec2> = (0..=n).map(|i| lerp(t0, std::f32::consts::PI - t0, i as f32 / n as f32)).map(|t| Vec2::new(ax + (ra + 0.016) * t.cos(), cy + (ra + 0.016) * t.sin())).collect();
-            rail(&bx.side, &mut o.body, &path, 0.040, -0.010, 0.010, black);
-            super::cab::well(&bx, &mut o.body, ax, ra, cy);
+        for &a in &arches {
+            rail(&bx.side, &mut o.body, &arch_line(a, SILL, 0.016, close), 0.040, -0.010, 0.010, black);
+            super::cab::well(&bx, &mut o.body, a);
         }
         // Panels of the skirt, a line in the route's color over the windows.
         if close {
@@ -483,14 +480,23 @@ fn inside(b: &mut B, s: &Section, bx: &Box5) {
         let (a, c) = (x0 + 0.5, x1 - if s.front { 1.6 } else { 0.5 });
         strip4(&mut b.lights, [q(a, -0.07), q(c, -0.07), q(c, 0.07), q(a, 0.07)], c4([0.62, 0.64, 0.60]));
     }
-    // ── boxes over the wheels ──
+    // ── boxes over the wheels, open to the outside ──
     let shell = part([0.16, 0.17, 0.185], kind::LEATHER, 0.7);
+    let lid = TIRE * 2.0 + 0.10;
+    let mut m = MeshData::default();
     for &x in s.axles {
-        for z in [-1.0f32, 1.0] {
-            let h = TIRE * 2.0 + 0.10;
-            puff(&mut b.body, Vec3::new(x, (FLOOR + h) * 0.5, z * (HW - 0.29)), id, Vec3::new(TIRE + 0.14, (h - FLOOR) * 0.5, 0.22), 0.03, 1, shell);
+        let (w, zo, zi) = (TIRE + 0.14, HW - 0.07, HW - 0.51);
+        let v = Vec3::new;
+        for (n, q) in [
+            (up, [(x - w, lid, zi), (x + w, lid, zi), (x + w, lid, zo), (x - w, lid, zo)]),
+            (-Vec3::Z, [(x - w, FLOOR, zi), (x + w, FLOOR, zi), (x + w, lid, zi), (x - w, lid, zi)]),
+            (Vec3::X, [(x + w, FLOOR, zi), (x + w, FLOOR, zo), (x + w, lid, zo), (x + w, lid, zi)]),
+            (-Vec3::X, [(x - w, FLOOR, zi), (x - w, FLOOR, zo), (x - w, lid, zo), (x - w, lid, zi)]),
+        ] {
+            strip4(&mut m, q.map(|(x, y, z)| (v(x, y, z), n)), shell);
         }
     }
+    both(&mut b.body, &m);
     // ── the driver, in front on the left ──
     let ceiling = 2.46;
     if s.front {
@@ -533,7 +539,8 @@ fn inside(b: &mut B, s: &Section, bx: &Box5) {
                 continue;
             }
             let over = s.axles.iter().any(|a| (x + 0.10 - a).abs() < TIRE + 0.38);
-            let up = if over { 0.26 } else { 0.0 };
+            // (Its cushion lies on the lid of the box.)
+            let up = if over { lid + 0.16 - FLOOR - 0.47 } else { 0.0 };
             places.push((out > 0.8, Vec3::new(x, FLOOR + 0.47 + up, side * out)));
         }
     }
@@ -541,9 +548,9 @@ fn inside(b: &mut B, s: &Section, bx: &Box5) {
         let aisle = -hip.z.signum();
         bench(&mut b.body, hip, aisle, cloth, shell);
     }
-    // Their pedestals, one to a pair.
+    // Their pedestals, one to a pair (not where a wheel's box carries them).
     for &(outer, hip) in &places {
-        if outer {
+        if outer && hip.y < lid {
             puff(&mut b.body, Vec3::new(hip.x + 0.10, (FLOOR + hip.y - 0.20) * 0.5, hip.z.signum() * 0.68), id, Vec3::new(0.10, (hip.y - 0.20 - FLOOR) * 0.5, 0.30), 0.02, 1, shell);
         }
     }

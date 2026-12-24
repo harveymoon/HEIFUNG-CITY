@@ -110,8 +110,7 @@ fn bed(k: &mut Kit, col: [f32; 3]) {
         let v = [row(0.0, floor, Vec3::Y), row(zi, floor, Vec3::Y)];
         grid(&mut k.body, &v, liner);
     }
-    let top = r + f.arch + 0.035;
-    puff(&mut k.body, Vec3::new(ax_r, (floor + top) * 0.5 - 0.02, zi - 0.15), glam::Quat::IDENTITY, Vec3::new(f.arch + 0.05, (top - floor) * 0.5 + 0.02, 0.18), 0.05, if k.close { 3 } else { 1 }, liner);
+    wheel_box(&mut k.body, Vec2::new(ax_r, r + 0.012), f.arch, floor, (hw - super::coach::WELL - 0.006, zi), k.close, liner);
     // The box's front wall with its rail, and the cab's back behind it.
     let y1 = k.brow(a0).y;
     let paint = part(col, kind::PAINT, 0.8);

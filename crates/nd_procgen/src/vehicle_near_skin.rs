@@ -455,9 +455,22 @@ pub(super) fn carve(outer: &[Pt], holes: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
     let outer = turned_to(outer, true);
     let Some(h) = holes.first() else { return vec![outer] };
     let (lo, hi) = h.iter().fold((f32::MAX, f32::MIN), |r, p| (r.0.min(p.q.y), r.1.max(p.q.y)));
-    let y = (lo + hi) * 0.5;
     let mut rings = vec![outer];
     rings.extend(holes.iter().map(|h| turned_to(h, false)));
+    // Clear of every level edge: a cut beside one leaves a sliver.
+    let clear = |y: f32| {
+        rings.iter().flat_map(|r| (0..r.len()).map(move |i| (r[i].q, r[(i + 1) % r.len()].q))).filter(|(a, b)| (a.y - b.y).abs() < (a.x - b.x).abs() * 0.1).map(|(a, b)| (a.y - y).abs().min((b.y - y).abs())).fold(f32::MAX, f32::min)
+    };
+    let mut y = (lo + hi) * 0.5;
+    for k in [0.42, 0.58, 0.34, 0.66, 0.26, 0.74] {
+        if clear(y) > 0.015 {
+            break;
+        }
+        let v = lerp(lo, hi, k);
+        if clear(v) > clear(y) {
+            y = v;
+        }
+    }
     let mut out = Vec::new();
     for (a, b) in [(Vec2::new(0.0, y), Vec2::new(1.0, y)), (Vec2::new(1.0, y), Vec2::new(0.0, y))] {
         let mut parts = Vec::new();
@@ -883,6 +896,66 @@ pub(super) fn strip4(m: &mut MeshData, v: [(Vec3, Vec3); 4], c: [f32; 4]) {
     }
     tri(m, base, [0, 1, 2], &v);
     tri(m, base, [0, 2, 3], &v);
+}
+
+/// A round opening over a wheel (`x` and height of its middle, radius) from
+/// its front foot at the height `y0` over the wheel to its rear one, `out`
+/// farther out. The opening and the lip around it have the same corners, so
+/// neither peeks out beside the other.
+pub(super) fn arch_line((x, y, ra): (f32, f32, f32), y0: f32, out: f32, close: bool) -> Vec<Vec2> {
+    let n = if close { 22 } else { 8 };
+    let t0 = ((y0 - y) / ra).clamp(-0.99, 0.99).asin();
+    // (The feet of a wider one do not reach below the body.)
+    let foot = if out > 0.0 { y0 + 0.004 } else { f32::MIN };
+    (0..=n).map(|i| lerp(t0, std::f32::consts::PI - t0, i as f32 / n as f32)).map(|t| Vec2::new(x + (ra + out) * t.cos(), (y + (ra + out) * t.sin()).max(foot))).collect()
+}
+
+/// Moves what a cabin reaches into the wheel wells `(middle, radius)` with
+/// out of them: over the wheel, or in to the wall `zi` from the middle of
+/// the vehicle, whichever is nearer. `from` is the first vertex of it.
+pub(super) fn clear_wells(m: &mut MeshData, from: usize, wells: &[(Vec2, f32)], zi: f32) {
+    for p in &mut m.positions[from..] {
+        for &(c, ra) in wells {
+            // (The corners of the liner stand a little outside its circle.)
+            let r = ra * 1.03 + 0.006;
+            let to = Vec2::new(p[0], p[1]) - c;
+            let (rho, z) = (to.length(), p[2].abs());
+            if rho >= r || z <= zi {
+                continue;
+            }
+            if r - rho < z - zi {
+                let q = c + to.normalize_or(Vec2::Y) * r;
+                (p[0], p[1]) = (q.x, q.y);
+            } else {
+                p[2] = (zi - 0.004).copysign(p[2]);
+            }
+        }
+    }
+}
+
+/// The edge of a wheel well about `c` from its front foot at the height `y0`
+/// over the wheel to its rear one. Its corners stand far enough out for the
+/// whole circle of the opening before it to lie inside: no daylight between
+/// the two, however finely either is drawn.
+pub(super) fn well_ring(c: Vec2, ra: f32, y0: f32, close: bool) -> Vec<Vec2> {
+    let n = if close { 16 } else { 7 };
+    let t0 = ((y0 - c.y) / ra).clamp(-0.95, 0.95).asin();
+    let turn = std::f32::consts::PI - 2.0 * t0;
+    let out = (ra + 0.003) / (turn / n as f32 * 0.5).cos();
+    (0..=n).map(|i| t0 + turn * i as f32 / n as f32).map(|t| Vec2::new(c.x + out * t.cos(), (c.y + out * t.sin()).max(y0))).collect()
+}
+
+/// The same well as those inside the vehicle see it: a box of `col` that
+/// rises through the floor at `y0` over the wheel, its wall at `zw`, out to
+/// the vehicle's side at `zo`.
+pub(super) fn wheel_box(m: &mut MeshData, c: Vec2, ra: f32, y0: f32, (zw, zo): (f32, f32), close: bool, col: [f32; 4]) {
+    let ring = well_ring(c, ra * 1.03 + 0.008, y0, close);
+    for v in ring.windows(2) {
+        let q = |v: Vec2, z: f32| (v.extend(z), (v - c).normalize_or(Vec2::Y).extend(0.0));
+        strip4(m, [q(v[0], zw), q(v[1], zw), q(v[1], zo), q(v[0], zo)], col);
+    }
+    let wall: Vec<Vec3> = ring.iter().map(|v| v.extend(zw)).collect();
+    fan(m, &wall, -Vec3::Z, col);
 }
 
 /// Smooth patches over a grid of points `rows` (each as long as the next).

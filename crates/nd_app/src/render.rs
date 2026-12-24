@@ -210,6 +210,7 @@ mod lot_cars;
 // [r17-cars] One paint material for every vehicle body.
 mod car_paint;
 mod close_cars;
+mod fresh_children;
 pub(crate) mod show_cars;
 mod switch_lamps;
 mod street_mirror;
@@ -747,6 +748,7 @@ impl Plugin for RenderPlugin {
         // cabins, clear windows and the people in them.
         app.init_resource::<street_mirror::StreetMirror>().add_systems(Update, street_mirror::sync_street_mirror.after(sync_buildings).in_set(SimSet::Sync));
         app.init_resource::<show_cars::VehicleShow>().add_systems(Update, show_cars::sync_vehicle_show.before(lift_movers).in_set(SimSet::Sync));
+        app.add_observer(fresh_children::mark_parents);
         app.init_resource::<close_cars::CloseCars>().add_systems(Update, close_cars::sync_close_cars.after(vehicles::roll_wheels).in_set(SimSet::Sync));
         app.add_systems(Update, games::sync_game_days.after(sync_buildings).in_set(SimSet::Sync));
         app.add_systems(Update, airlift::sync_airlifts.in_set(SimSet::Sync));

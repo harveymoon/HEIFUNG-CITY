@@ -695,7 +695,9 @@ impl Tail {
         let n = l.top.len();
         // ── the bumper ──
         let mut p: Vec<Pt> = arch.iter().map(|v| pt(g.along(v.x), v.y)).collect();
-        p.extend([pt(g.along(rx + 0.45), foot), pt(g.rear(0.6), self.y0), open(end, self.y0), pt(end, self.lid), pt(self.al, self.lid)]);
+        // (Behind the arch, however short the tail.)
+        let heel = arch.last().map_or(rx + 0.45, |v| v.x.min(rx + 0.47) - 0.02);
+        p.extend([pt(g.along(heel), foot), pt(g.rear(0.6), self.y0), open(end, self.y0), pt(end, self.lid), pt(self.al, self.lid)]);
         // Up the lid's side to the lamp, and along under it.
         p.extend(l.low.iter().rev().map(|q| pt(q.x, q.y)));
         k.wrap.panel(&mut k.body, &dense(&p, k.seg), paint, 0.0, k.hem, false);
@@ -721,7 +723,7 @@ impl Tail {
         k.wrap.panel(&mut k.body, &dense(&p, k.seg), paint, 0.0, k.hem, false);
         // ── the skirt under the bumper ──
         let h = if self.cheap || k.f.d.tall { 0.16 } else { 0.085 };
-        let skirt = [pt(g.along(rx + 0.40), foot + 0.004), pt(g.rear(0.6), self.y0 + 0.004), open(end, self.y0 + 0.004), pt(end, self.y0 + h), pt(g.rear(0.50), self.y0 + h), pt(g.rear(0.62), self.y0 + h * 0.75)];
+        let skirt = [pt(g.along(heel - 0.03), foot + 0.004), pt(g.rear(0.6), self.y0 + 0.004), open(end, self.y0 + 0.004), pt(end, self.y0 + h), pt(g.rear(0.50), self.y0 + h), pt(g.rear(0.62), self.y0 + h * 0.75)];
         k.wrap.panel(&mut k.body, &dense(&skirt, k.seg), plastic(0.9), 0.004, k.close.then_some(Hem::lip(0.003, 0.004, None)), false);
         plate(&k.wrap, &mut k.whole, Vec2::new(end, self.plate), true, k.look);
         if k.close {

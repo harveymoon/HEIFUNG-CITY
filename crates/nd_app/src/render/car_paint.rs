@@ -261,11 +261,10 @@ fn trickle(q: vec2<f32>) -> vec3<f32> {
     return vec3(x / w * on, -0.6 * drop * on, on);
 }
 
-// The street's neon as seen along `r` from `p`: lit sign strips of three
-// colors around the car, sliding as it moves, and the glow of the lit,
-// often wet street under them. Seen from the game's cameras (above the
-// cars) a door reflects mostly what is below the horizon, so the signs
-// are spread over both: shopfronts and their reflections in the road.
+// The light of the street's neon in the road (often wet), as seen along `r`
+// from `p`: soft streaks of three colors, sliding as the car moves, and
+// their glow. Seen from the game's cameras (above the cars) a door mirrors
+// mostly the road. (The signs themselves are on the walls: `signs`.)
 fn neon_env(r: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
     let el = r.y;
     if el > 0.75 {
@@ -278,10 +277,9 @@ fn neon_env(r: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
     let f = fract(a);
     let lit = step(0.52, c_hash(vec2(k, 17.0))) * (0.4 + 0.8 * c_hash(vec2(k, 23.0)));
     let wide = 0.3 + 0.35 * c_hash(vec2(k, 29.0));
-    let strip = smoothstep(0.03, 0.26, f) * (1.0 - smoothstep(wide, wide + 0.26, f));
-    let lo = -0.42 + 0.5 * c_hash(vec2(k + 5.0, 3.0));
-    let hi = lo + 0.10 + 0.25 * c_hash(vec2(k + 9.0, 7.0));
-    let v = smoothstep(lo - 0.10, lo + 0.05, el) * (1.0 - smoothstep(hi - 0.05, hi + 0.10, el));
+    let strip = smoothstep(0.0, 0.33, f) * (1.0 - smoothstep(wide, wide + 0.33, f));
+    let lo = -0.45 + 0.3 * c_hash(vec2(k + 5.0, 3.0));
+    let v = smoothstep(lo - 0.18, lo + 0.10, el) * (1.0 - smoothstep(-0.06, 0.04, el));
     let pick = c_hash(vec2(k * 1.3, 11.0));
     var col = car.neon_c.rgb;
     if pick < 0.36 {
@@ -291,7 +289,7 @@ fn neon_env(r: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
     }
     // The glow of all of it, strongest around the horizon and in the road.
     let glow = (car.neon_a.rgb + car.neon_b.rgb + car.neon_c.rgb) * ((1.0 - smoothstep(0.0, 0.6, abs(el + 0.1))) * 0.02);
-    return col * (lit * strip * v) + glow;
+    return col * (lit * strip * v * 0.6) + glow;
 }
 
 // ── the street in the paint ──
@@ -350,7 +348,7 @@ fn street_ray(place: vec3<f32>, r: vec3<f32>, jitter: vec2<f32>) -> Met {
                     lo = mid;
                 }
             }
-            m.at = p + r * hi;
+            m.at = place + r * hi;
             m.color = c.rgb;
             m.under = c.a - m.at.y;
             m.dist = hi;
@@ -358,7 +356,7 @@ fn street_ray(place: vec3<f32>, r: vec3<f32>, jitter: vec2<f32>) -> Met {
             if m.under > 0.5 {
                 // The way the ground falls away from the top: the wall's face.
                 let e = 1.5 * car.street.z;
-                let x = m.at.xz;
+                let x = p.xz + r.xz * hi;
                 let g = vec2(clamp(street_cell(x + vec2(e, 0.0)).a - street_cell(x - vec2(e, 0.0)).a, -9.0, 9.0),
                              clamp(street_cell(x + vec2(0.0, e)).a - street_cell(x - vec2(0.0, e)).a, -9.0, 9.0));
                 let n = -g - normalize(r.xz + vec2(1e-4)) * 0.8;
@@ -400,6 +398,71 @@ fn facade(m: Met, ground: f32, rough: f32, night: f32) -> Facade {
     let warm = mix(vec3(1.0, 0.72, 0.42), vec3(0.8, 0.9, 1.0), step(0.7, c_hash(cell + vec2(7.0, 5.0))));
     f.glow = warm * (mix(0.4, lit, sharp) * f.glass * night * (0.5 + shop));
     return f;
+}
+
+// A line of made-up letters: `u` letters along, `v` up its height (0..1).
+fn letters(u: f32, v: f32, id: f32) -> f32 {
+    let place = floor(u);
+    let g = u32(c_hash(vec2(place, id)) * 32.99);
+    let at = vec2((u - place - 0.14) / 0.72 * 5.0, (1.0 - v) * 7.0) - vec2(0.5);
+    let c = vec2<i32>(floor(at));
+    let w = smoothstep(vec2(0.0), vec2(1.0), fract(at));
+    return mix(mix(glyph_dot(g, c), glyph_dot(g, c + vec2(1, 0)), w.x), mix(glyph_dot(g, c + vec2(0, 1)), glyph_dot(g, c + vec2(1, 1)), w.x), w.y);
+}
+
+fn sign_color(h: f32) -> vec3<f32> {
+    if h < 0.34 {
+        return car.neon_a.rgb;
+    }
+    return select(car.neon_c.rgb, car.neon_b.rgb, h < 0.67);
+}
+
+// One lit sign, `at` meters from its middle, `half` its half size: letters
+// of `tall` meters along its longer side in a thin frame, and its glow on
+// the wall. Far off, where the letters would be finer than the mirror
+// shows, their average (`fine` 0).
+fn one_sign(at: vec2<f32>, half: vec2<f32>, tall: f32, id: f32, fine: f32) -> f32 {
+    let q = abs(at) - half;
+    let out = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0);
+    let inside = 1.0 - smoothstep(-0.03, 0.03, out);
+    let frame = 1.0 - smoothstep(0.025, 0.06, abs(out + 0.07));
+    var ink = 0.0;
+    if half.x > half.y {
+        let v = at.y / tall + 0.5;
+        ink = letters((at.x + half.x) / (0.82 * tall), v, id) * step(0.0, v) * step(v, 1.0);
+    } else {
+        // Down a blade: one letter to a line.
+        let line = (half.y - at.y) / (1.16 * tall);
+        let v = (1.0 - fract(line)) * 1.16 - 0.08;
+        ink = letters(at.x / (0.82 * tall) + 0.5, v, id + floor(line) * 3.0) * step(0.0, v) * step(v, 1.0) * step(abs(at.x), 0.41 * tall);
+    }
+    return mix(0.36, max(ink, frame * 0.8), fine) * inside + 0.07 * exp(-1.6 * max(out, 0.0));
+}
+
+// The signs on the wall met at `m`: a strip over the shops, and blades down
+// the floors over it.
+fn signs(m: Met, ground: f32, rough: f32) -> vec3<f32> {
+    // (To the right as one faces the wall.)
+    let s = dot(m.at.xz, vec2(m.normal.z, -m.normal.x));
+    let y = m.at.y - ground;
+    let fine = 1.0 - smoothstep(0.12, 0.34, rough + m.dist * 0.006);
+    var light = vec3(0.0);
+    if y < 5.6 {
+        let bay = floor(s / 7.0);
+        let h = c_hash(vec2(bay, 61.0));
+        if h > 0.42 {
+            let half = vec2(1.3 + 1.5 * c_hash(vec2(bay, 67.0)), 0.40);
+            light += sign_color(c_hash(vec2(bay, 71.0))) * (one_sign(vec2(s - (bay + 0.5) * 7.0, y - 3.75), half, 0.52, bay + 7.0, fine) * (0.5 + h));
+        }
+    }
+    let k = floor(s / 9.5);
+    let h = c_hash(vec2(k, 83.0));
+    if h > 0.5 {
+        let half = vec2(0.46, 1.5 + 1.9 * c_hash(vec2(k, 89.0)));
+        let x = s - (k + 0.25 + 0.5 * c_hash(vec2(k, 97.0))) * 9.5;
+        light += sign_color(c_hash(vec2(k, 101.0))) * (one_sign(vec2(x, y - 5.2 - half.y), half, 0.66, k + 31.0, fine) * (0.4 + h));
+    }
+    return light;
 }
 
 // ── number plates ──
@@ -540,6 +603,30 @@ fn daylight(at: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return light;
 }
 
+// What the street sends along `r` to `p`: the light, and how much of the sky
+// behind it that hides.
+fn street_light(p: vec3<f32>, r: vec3<f32>, rough: f32, night: f32, jitter: vec2<f32>) -> vec4<f32> {
+    let m = street_ray(p, r, jitter);
+    if m.hit <= 0.0 {
+        return vec4(0.0);
+    }
+    var seen = vec3(0.0);
+    if m.under > 0.5 {
+        let ground = street_cell(p.xz).a;
+        let f = facade(m, ground, rough, car.look.x);
+        seen = f.albedo * daylight(m.at, m.normal);
+        // Window glass mirrors the sky over the street.
+        seen += sky(normalize(vec3(-r.x, abs(r.y) + 0.25, -r.z)), 0.3) * f.glass * 0.16;
+        seen += f.glow * 0.35 / max(view.exposure, 1e-9);
+        if night > 0.01 {
+            seen += signs(m, ground, rough) * (night / max(view.exposure, 1e-9));
+        }
+    } else {
+        seen = m.color * daylight(m.at, vec3(0.0, 1.0, 0.0));
+    }
+    return vec4(seen * m.hit, m.hit);
+}
+
 // What a glossy part mirrors along `r`: `sharp` in a clear coat or glass,
 // `soft` in the paint under it.
 struct Mirrored {
@@ -547,30 +634,22 @@ struct Mirrored {
     soft: vec3<f32>,
 }
 
-fn mirrored(p: vec3<f32>, r: vec3<f32>, sharp_rough: f32, soft_rough: f32, detail: f32, jitter: vec2<f32>) -> Mirrored {
+fn mirrored(p: vec3<f32>, r: vec3<f32>, sharp_rough: f32, soft_rough: f32, detail: f32, night: f32, jitter: vec2<f32>, twice: bool) -> Mirrored {
     var o: Mirrored;
     o.sharp = sky(r, sharp_rough);
     o.soft = sky(r, soft_rough);
     if detail <= 0.0 {
         return o;
     }
-    let m = street_ray(p, r, jitter);
-    if m.hit > 0.0 {
-        let ground = street_cell(p.xz).a;
-        var seen = vec3(0.0);
-        if m.under > 0.5 {
-            let f = facade(m, ground, sharp_rough, car.look.x);
-            seen = f.albedo * daylight(m.at, m.normal);
-            // Window glass mirrors the sky over the street.
-            seen += sky(normalize(vec3(-r.x, abs(r.y) + 0.25, -r.z)), 0.3) * f.glass * 0.16;
-            seen += f.glow * 0.35 / max(view.exposure, 1e-9);
-        } else {
-            seen = m.color * daylight(m.at, vec3(0.0, 1.0, 0.0));
-        }
-        let w = m.hit * detail;
-        o.sharp = mix(o.sharp, seen, w);
-        o.soft = mix(o.soft, seen, w * 0.85);
+    var seen = street_light(p, r, sharp_rough, night, jitter);
+    if twice {
+        // Beside the camera the jitter's grain would show: a second look, off
+        // to the other side, takes most of it out.
+        seen = 0.5 * (seen + street_light(p, r, sharp_rough, night, -jitter));
     }
+    seen *= detail;
+    o.sharp = o.sharp * (1.0 - seen.a) + seen.rgb;
+    o.soft = o.soft * (1.0 - 0.85 * seen.a) + 0.85 * seen.rgb;
     return o;
 }
 "#;
@@ -716,7 +795,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let detail = 1.0 - smoothstep(55.0, 75.0, away);
             let grazing = pow(1.0 - cv, 5.0);
             let glass = kind == GLASS || kind == LENS;
-            let env = mirrored(world, r, select(s.coat_rough, s.rough, glass || kind == CHROME), s.rough, detail, jitter);
+            let env = mirrored(world, r, select(s.coat_rough, s.rough, glass || kind == CHROME), s.rough, detail, night, jitter, away < 20.0);
             // The neon of the street after dark.
             var neon = vec3(0.0);
             if night > 0.01 {

@@ -16,7 +16,6 @@ use super::*;
 use glam::Quat;
 use std::f32::consts::{PI, TAU};
 
-/// Galvanized steel and bare aluminum.
 /// A frame's black paint.
 fn black(ao: f32) -> [f32; 4] {
     part([0.022, 0.022, 0.024], kind::ROUGH, ao)
@@ -108,13 +107,25 @@ fn mudguard(m: &mut MeshData, x: f32, r: f32, hw: f32, close: bool) {
     }
 }
 
-/// The running gear under a truck from its front axle `fa` back to `rears`,
-/// its wheels `r` in radius: the frame, axles and springs, the tank on the
-/// left, battery box and air tanks on the right, guard rails between the
-/// wheels, mudguards with flaps; with `rear` (the back and the height of
-/// the lamps) the bar and the plate there.
-pub(super) fn chassis(b: &mut B, fa: f32, rears: &[f32], r: f32, hw: f32, rear: Option<(f32, f32)>) {
+/// What a frame rides on in front.
+pub(super) enum Ahead {
+    /// Its own steered axle at this `x`.
+    Axle(f32),
+    /// A tractor, whose last axle is at this `x`: it is a trailer.
+    Tractor(f32),
+}
+
+/// The running gear from `ahead` back to the axles `rears`, the wheels `r`
+/// in radius: the frame, axles and springs, guard rails between the wheels,
+/// mudguards with flaps; under a truck the tank on the left, battery box and
+/// air tanks on the right, under a trailer the legs it is set down on; with
+/// `rear` (the back and the height of the lamps) the bar and the plate there.
+pub(super) fn chassis(b: &mut B, ahead: Ahead, rears: &[f32], r: f32, hw: f32, rear: Option<(f32, f32)>) {
     let Some(d) = b.near else { return };
+    let (fa, truck) = match ahead {
+        Ahead::Axle(x) => (x, true),
+        Ahead::Tractor(x) => (x, false),
+    };
     if rears.is_empty() {
         return;
     }
@@ -125,19 +136,21 @@ pub(super) fn chassis(b: &mut B, fa: f32, rears: &[f32], r: f32, hw: f32, rear: 
     let mut m = MeshData::default();
     let mut one = MeshData::default();
     // ── the frame ──
-    let (x1, fy) = (fa + r * 0.7, 0.61);
+    let (x1, fy) = (if truck { fa + r * 0.7 } else { fa - r - 0.25 }, 0.61);
     puff(&mut m, Vec3::new((back + x1) * 0.5, fy, 0.42), id, Vec3::new((x1 - back) * 0.5, 0.105, 0.032), 0.010, 1, black(0.45));
     if close {
         for x in lines(back + 0.10, x1 - 0.2, 1.15) {
             puff(&mut one, Vec3::new(x, fy, 0.0), id, Vec3::new(0.035, 0.075, 0.40), 0.010, 1, black(0.3));
         }
-        hose(&mut one, &[(Vec3::new(first, r + 0.02, 0.0), 0.05), (Vec3::new(fa - 0.5, fy + 0.02, 0.0), 0.05)], 8, false, black(0.35));
+        if truck {
+            hose(&mut one, &[(Vec3::new(first, r + 0.02, 0.0), 0.05), (Vec3::new(fa - 0.5, fy + 0.02, 0.0), 0.05)], 8, false, black(0.35));
+        }
     }
     for (i, &x) in rears.iter().enumerate() {
         hose(&mut one, &[(Vec3::new(x, r, -hw + 0.36), 0.075), (Vec3::new(x, r, -0.18), 0.070), (Vec3::new(x, r, 0.18), 0.070), (Vec3::new(x, r, hw - 0.36), 0.075)], if close { 10 } else { 5 }, false, black(0.4));
         if close {
             // The gears in the middle of a driven axle, its springs.
-            if i + 1 == rears.len() || rears.len() < 3 {
+            if truck && (i + 1 == rears.len() || rears.len() < 3) {
                 puff(&mut one, Vec3::new(x + 0.03, r + 0.01, 0.0), id, Vec3::new(0.19, 0.18, 0.16), 0.13, 2, black(0.4));
             }
             puff(&mut m, Vec3::new(x, r + 0.105, 0.46), id, Vec3::new(0.48, 0.022, 0.038), 0.008, 1, black(0.4));
@@ -146,11 +159,24 @@ pub(super) fn chassis(b: &mut B, fa: f32, rears: &[f32], r: f32, hw: f32, rear: 
         // The inner tire of a doubled wheel.
         turned(&mut m, Vec3::new(x, r, hw - 0.62), Vec3::Z, &[(0.0, r * 0.6, false), (0.0, r - 0.02, false), (0.03, r - 0.006, false), (0.24, r - 0.006, false), (0.27, r - 0.02, false)], if close { 26 } else { 10 }, part([0.017, 0.017, 0.018], kind::TYRE, 0.35));
     }
-    hose(&mut one, &[(Vec3::new(fa, r - 0.06, -hw + 0.34), 0.055), (Vec3::new(fa, r - 0.10, 0.0), 0.055), (Vec3::new(fa, r - 0.06, hw - 0.34), 0.055)], if close { 8 } else { 4 }, false, black(0.4));
+    if truck {
+        hose(&mut one, &[(Vec3::new(fa, r - 0.06, -hw + 0.34), 0.055), (Vec3::new(fa, r - 0.10, 0.0), 0.055), (Vec3::new(fa, r - 0.06, hw - 0.34), 0.055)], if close { 8 } else { 4 }, false, black(0.4));
+    }
     // ── between the wheels ──
-    let (g0, g1) = (first + r + 0.20, fa - r - 0.50);
+    let (g0, g1) = (first + r + 0.20, fa - r - if truck { 0.50 } else { 0.25 });
+    // Where the guard rails end, on the right and on the left.
+    let mut ends = [g1 - 0.35; 2];
     let fine = if close { 3 } else { 1 };
-    if g1 - g0 > 0.7 {
+    if !truck {
+        // The legs, drawn up, with their braces and the crank's shaft.
+        let x = g1 - 0.15;
+        puff(&mut m, Vec3::new(x, 0.70, 0.66), id, Vec3::new(0.062, 0.24, 0.062), 0.010, 1, steel(0.65));
+        puff(&mut m, Vec3::new(x, 0.41, 0.66), id, Vec3::new(0.046, 0.12, 0.046), 0.008, 1, steel(0.9));
+        puff(&mut m, Vec3::new(x, 0.285, 0.66), id, Vec3::new(0.13, 0.014, 0.11), 0.008, 1, steel(0.7));
+        hose(&mut m, &[(Vec3::new(x - 0.04, 0.52, 0.66), 0.022), (Vec3::new(x - 0.42, 0.88, 0.52), 0.022)], 5, false, steel(0.6));
+        hose(&mut one, &[(Vec3::new(x, 0.60, -0.62), 0.018), (Vec3::new(x, 0.60, hw - 0.30), 0.018)], 5, false, steel(0.6));
+    }
+    if truck && g1 - g0 > 0.7 {
         let tl = ((g1 - g0) * 0.55).clamp(0.6, 1.35);
         let tx = g1 - tl * 0.5;
         // The tank: brushed aluminum in two straps, its cap on the outside.
@@ -172,8 +198,11 @@ pub(super) fn chassis(b: &mut B, fa: f32, rears: &[f32], r: f32, hw: f32, rear: 
                 turned(&mut one, Vec3::new(at - 0.62, y, z), Vec3::X, &[(0.0, 0.0, false), (0.012, 0.075, false), (0.045, 0.115, false), (0.575, 0.115, false), (0.608, 0.075, false), (0.62, 0.0, false)], if close { 16 } else { 7 }, black(0.85));
             }
         }
+        ends = [if at - g0 > 0.75 { at - 0.66 } else { xb - 0.36 }, tx - tl * 0.5 - 0.04];
+    }
+    if g1 - g0 > 0.7 {
         // Guard rails from the rear wheels up to those.
-        for (s, end) in [(1.0f32, if at - g0 > 0.75 { at - 0.66 } else { xb - 0.36 }), (-1.0, tx - tl * 0.5 - 0.04)] {
+        for (s, end) in [(1.0f32, ends[0]), (-1.0, ends[1])] {
             if end - g0 < 0.35 {
                 continue;
             }
