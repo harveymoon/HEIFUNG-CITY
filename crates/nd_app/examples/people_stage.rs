@@ -218,8 +218,16 @@ fn scene(what: &str, opt: &dyn Fn(&str, f32) -> f32) -> (Vec<Cell>, usize, UVec2
                         Stance::Cheer => (1.08, 1.2),
                         _ => (0.95, 1.1),
                     };
-                    let eye = Vec3::new(3.0, if stance == Stance::Lie { 2.0 } else { mid * st + 0.45 }, 0.0);
-                    cells.push(Cell { people: vec![stand(k, st, 5 + i as u32, turn)], eye, look: Vec3::new(0.0, mid * st, 0.0), fov: 2.0 * (half / 3.0).atan() });
+                    // (A swimmer hangs from the water, a rider from the saddle:
+                    // here from the air.)
+                    let up = match stance {
+                        Stance::Swim => 1.35,
+                        Stance::Astride => 0.6,
+                        _ => 0.0,
+                    };
+                    let mid = mid * st + up;
+                    let eye = Vec3::new(3.0, if stance == Stance::Lie { 2.0 } else { mid + 0.45 }, 0.0);
+                    cells.push(Cell { people: vec![Person { at: Vec3::Y * up, ..stand(k, st, 5 + i as u32, turn) }], eye, look: Vec3::Y * mid, fov: 2.0 * (half / 3.0).atan() });
                 }
             }
             (cells, 10, UVec2::new(380, 400))
