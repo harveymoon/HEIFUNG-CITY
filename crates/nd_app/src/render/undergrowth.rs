@@ -424,7 +424,7 @@ mod tests {
         w.add_rail_tracks(&[SVec2::new(-300.0, 60.0), SVec2::new(300.0, 60.0)], 2);
         w.add_road(&[SVec2::new(-300.0, 180.0), SVec2::new(300.0, 180.0)], 1, 1);
         let f = Floor::new(SVec2::ZERO, 240.0, &[], std::iter::empty());
-        let grown = patches_of(&w, &f, Flora::Leafy, &Cleared::new(&w).ways, &|_| 0.8, &|_| true);
+        let grown = patches_of(&w, &f.plot, Flora::Leafy, &Kept::new(&w).ways, &|_| 0.8, &|_| true);
         let mut nearest = [f32::MAX; 2];
         for c in grown.iter().flat_map(|p| &p.clumps) {
             let p = SVec2::new(c.1.translation.x, c.1.translation.z);

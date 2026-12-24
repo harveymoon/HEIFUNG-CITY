@@ -74,6 +74,25 @@ fn main() {
     // the drawn asphalt off the height the traffic runs at.
     let street = nd_procgen::terrain::terrain_over_street_samples(&w, &areas);
     println!("streets as drawn: terrain over {} of {} samples ({} in holes), {} of them by over 5 cm", street.over.len(), street.samples, street.in_holes, street.over.iter().filter(|o| o.2 > 0.05).count());
+    let decks = nd_procgen::terrain::deck_over_street_samples(&w, &areas);
+    println!("lanes with a raised street's deck standing over them: {} samples", decks.len());
+    if std::env::var_os("ND_PROBE_OVER").is_some() {
+        let mut worst = decks;
+        worst.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let mut seen = std::collections::BTreeSet::new();
+        for (sid, p, d) in worst.iter().filter(|o| seen.insert(o.0 .0)).take(25) {
+            println!("  deck over the lane: seg {} {d:+.2} m at ({:.1}, {:.1})", sid.0, p.x, p.y);
+        }
+    }
+    // [r44-bends] Past the map's edge, against the land drawn there.
+    if !w.landscape.is_flat() {
+        use nd_procgen::horizon::{far_ground, ways, FarLand, Seam};
+        let (edge, pieces) = (w.landscape.land_half(), ways::way_pieces(&w));
+        let seam = Seam::from_meshes(std::iter::empty(), edge, 8.0);
+        let ground = far_ground(&FarLand::new(&w.landscape), &|p| w.ground_height(p), &pieces, &seam, &nd_procgen::Palette::default(), &|| false).expect("not halted");
+        let (looked, over) = ways::under_far_ground(&ground, &pieces, edge);
+        println!("past the map's edge: far ground over {} of {looked} samples of the ways, {} of them by over 5 cm", over.len(), over.iter().filter(|o| o.1 > 0.05).count());
+    }
     // (Farther off than an island or a curb on it is high.)
     let off = nd_procgen::terrain::street_off_height(&w, &areas, 0.2);
     let (sunk, proud) = (off.iter().filter(|o| o.2 < 0.0).count(), off.iter().filter(|o| o.2 > 0.0).count());

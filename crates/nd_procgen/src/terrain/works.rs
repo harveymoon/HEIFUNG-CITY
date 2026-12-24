@@ -329,13 +329,22 @@ fn street_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [
         }
         let pts: Vec<Vec2> = nodes.iter().map(|&n| roads.node(n).pos).collect();
         let zs: Vec<f32> = nodes.iter().map(|&n| z_of(n)).collect();
-        if pts.len() == 2 {
+        // [r44-bends] Where the street bends on past the end of its deck, along
+        // the ground: the point and the height it goes on to. (A bridge over
+        // water ends square on its bank, and what is raised here meets it so.)
+        let on = [(nodes.front(), segs.front()), (nodes.back(), segs.back())].map(|(n, s)| {
+            let (&n, &s) = (n?, s?);
+            let next = roads.segment(crate::street::bends_into(roads, n, s).filter(|_| !closed)?);
+            let far = if next.a == n { next.b } else { next.a };
+            (next.viaduct || !next.bridge).then(|| (roads.node(far).pos, z_of(far)))
+        });
+        if pts.len() == 2 && on == [None, None] {
             // A single piece: as it always was.
             let planned = roads.node(seg.a).level.max(roads.node(seg.b).level) >= nd_sim::roads::VIADUCT_LEVEL && !world.pillars.is_empty();
             viaduct_span(g, pts[0], pts[1], zs[0], zs[1], hw, &|p| world.ground_height(p), concrete, steel, !planned);
             continue;
         }
-        deck_run(g, &pts, &zs, closed, hw, Some(seg.half_width()), &VIADUCT_DECK, concrete, steel);
+        deck_run(g, &pts, &zs, closed, on, hw, Some(seg.half_width()), &VIADUCT_DECK, concrete, steel);
         // Columns as `viaduct_span` stands them, piece by piece, where none
         // were placed for the way (`World::pillars`).
         for &s in &segs {
@@ -456,7 +465,7 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f3
                 }
             }
         }
-        deck_run(g, &pts, &zs, closed, hw, None, &VIADUCT_DECK, concrete, steel);
+        deck_run(g, &pts, &zs, closed, [None, None], hw, None, &VIADUCT_DECK, concrete, steel);
         let planned = nodes.iter().any(|&n| roads.node(n).level >= nd_sim::roads::VIADUCT_LEVEL) && !world.pillars.is_empty();
         if !planned {
             // Columns as `viaduct_span` stands them, piece by piece.
@@ -470,24 +479,25 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f3
 
 /// [walk-crossings] A deck along `pts` (heights `zs` at each point), `hw`
 /// either side, mitred at every corner, with parapet walls and rails along
-/// both edges; square ends unless `closed`.
+/// both edges. Its ends are square, but mitred where the way bends on past
+/// them (`on`: to which point, and its height); a `closed` one has none.
 #[allow(clippy::too_many_arguments)]
-fn deck_run(g: &mut Geometry, pts: &[Vec2], zs: &[f32], closed: bool, hw: f32, surface: Option<f32>, d: &Deck, concrete: [f32; 3], steel: [f32; 3]) {
+fn deck_run(g: &mut Geometry, pts: &[Vec2], zs: &[f32], closed: bool, on: [Option<(Vec2, f32)>; 2], hw: f32, surface: Option<f32>, d: &Deck, concrete: [f32; 3], steel: [f32; 3]) {
     use glam::Vec3;
-    if pts.len() < 2 {
+    let n = pts.len();
+    if n < 2 {
         return;
     }
-    let (line, hs): (Vec<Vec2>, Vec<f32>) = if closed {
-        let mut l = pts.to_vec();
-        l.push(pts[0]);
-        l.push(pts[1]);
-        let mut h = zs.to_vec();
-        h.push(zs[0]);
-        h.push(zs[1]);
-        (l, h)
+    let mut run: Vec<(Vec2, f32)> = pts.iter().copied().zip(zs.iter().copied()).collect();
+    let on = if closed {
+        run.push(run[0]);
+        [Some(run[n - 1]), Some(run[1])]
     } else {
-        (pts.to_vec(), zs.to_vec())
+        on
     };
+    // The way with what it goes on to, and which of its points are the deck's.
+    let (line, hs): (Vec<Vec2>, Vec<f32>) = on[0].into_iter().chain(run).chain(on[1]).unzip();
+    let (first, last) = (on[0].is_some() as usize, line.len() - 1 - on[1].is_some() as usize);
     let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
     // The edge of the deck `o` beside the way, on the `side` given (by its
     // sign), with its heights.
@@ -499,16 +509,20 @@ fn deck_run(g: &mut Geometry, pts: &[Vec2], zs: &[f32], closed: bool, hw: f32, s
     // slope of the whole leg wrong, and on a climbing bend the deck stood up
     // through the asphalt (flag day 3 at (974,417)). [r44-bends] And at a
     // bend it has the points the street's edge has there (`offset_bends`),
-    // so the slab keeps its drop under the asphalt all the way around.
+    // so the slab keeps its drop under the asphalt all the way around, and
+    // past a ramp's foot at a bend: square to the node there, the deck's inner
+    // corner stood up to a meter and a half over the lane turning onto it.
     let edge = |o: f32, side: f32| -> Vec<Vec3> {
-        let skip = closed as usize;
         match surface {
             Some(sw) => {
-                let beside = |o: f32| crate::street::offset_bends(&line, o, sw.copysign(side)).into_iter().skip(skip);
+                let beside = |o: f32| {
+                    let (points, corners) = crate::street::offset_corners(&line, o, sw.copysign(side));
+                    points[corners[first]..=corners[last]].to_vec()
+                };
                 let height = |q: Vec2| crate::street::profile_height(&line, &hs, q) - STREET_DECK_DROP;
-                beside(o).zip(beside(o.clamp(-sw, sw))).map(|(p, q)| v(p, height(q))).collect()
+                beside(o).into_iter().zip(beside(o.clamp(-sw, sw))).map(|(p, q)| v(p, height(q))).collect()
             }
-            None => crate::mesh::offset_path(&line, o).into_iter().zip(&hs).skip(skip).map(|(p, z)| v(p, z - 0.02)).collect(),
+            None => crate::mesh::offset_path(&line, o)[first..=last].iter().zip(&hs[first..=last]).map(|(p, z)| v(*p, z - 0.02)).collect(),
         }
     };
     // A street's slab either side of the way's middle on its own, as its
@@ -533,7 +547,7 @@ fn deck_run(g: &mut Geometry, pts: &[Vec2], zs: &[f32], closed: bool, hw: f32, s
         }
         if !closed {
             let n = l.len();
-            for (i, a, b) in [(0, 0, 1), (n - 1, line.len() - 1, line.len() - 2)] {
+            for (i, a, b) in [(0, first, first + 1), (n - 1, last, last - 1)] {
                 let dir = (line[a] - line[b]).normalize_or_zero();
                 g.part(Surface::Concrete).quad_facing([l[i] - down, r[i] - down, r[i], l[i]], Vec3::new(dir.x, 0.0, dir.y), c);
             }
@@ -1572,6 +1586,36 @@ mod street_viaduct_tests {
     use super::*;
     use nd_sim::roads::RoadKind;
     use nd_sim::{Gesture, WorldConfig};
+
+    /// [r44-bends] A ramp that starts at a bend ends its deck on the miter
+    /// there, as the street's own edges do. Square to the node, the deck's
+    /// inner corner stood up through the lane that turns onto it.
+    #[test]
+    fn a_ramp_from_a_bend_leaves_the_lane_that_turns_onto_it_clear() {
+        for turn in [80.0f32, -60.0, 120.0] {
+            let mut w = World::new(WorldConfig { landscape: nd_sim::landscape::LandscapeParams::flat(), ..WorldConfig::default() });
+            w.economy.treasury = 1.0e8;
+            let on = Vec2::from_angle(turn.to_radians());
+            let points = vec![Vec2::new(-160.0, 0.0), Vec2::ZERO, on * 90.0, on * 180.0];
+            w.add_gesture(Gesture::Road { points, lanes_fwd: 2, lanes_bwd: 2, curved: false, kind: RoadKind::Street, elevation: vec![0.0, 0.0, 9.0, 9.0], car_only: None });
+            w.try_implement().expect("implemented");
+            let bend = w.roads.node(w.roads.node_near(Vec2::ZERO, 1.0).expect("the bend's node"));
+            assert_eq!(bend.segments.iter().filter(|&&s| w.roads.segment(s).viaduct).count(), 1, "the ramp starts at the bend");
+            let over = crate::terrain::deck_over_street_samples(&w, &[(Vec2::ZERO, 200.0)]);
+            assert!(over.is_empty(), "{turn} deg: {} points of the lanes under the deck, e.g. {:?}", over.len(), &over[..over.len().min(4)]);
+            // The deck still carries the whole of the street up the ramp, and
+            // reaches the ground's street at the bend.
+            let mut decks = Geometry::default();
+            viaducts(&w, &mut decks, [0.6; 3], [0.4; 3]);
+            let decks = crate::terrain::StreetTops::new(&decks);
+            let hw = w.roads.segment(bend.segments[0]).half_width();
+            let inner = hw * (turn.to_radians() * 0.5).tan().abs();
+            for (along, side) in [(2.0, 0.0), (inner + 2.0, hw), (inner + 2.0, -hw), (40.0, hw), (40.0, -hw)] {
+                let p = on * along + on.perp() * side;
+                assert!(decks.over(p).any(|h| (h - along * 0.1).abs() < 0.6), "{turn} deg: no deck {along} m up the ramp, {side} m beside its middle: {:?}", decks.over(p).collect::<Vec<_>>());
+            }
+        }
+    }
 
     /// [r4-flags-look] (flag day 3 at (974,417)) A raised avenue turning a
     /// corner is one deck: its parapet rails keep to the deck's edges round

@@ -2,7 +2,7 @@
 //! same seed, carries the coast and sea on, and keeps to its budget.
 
 use super::towns::{place, skyline};
-use super::ways::{lane_lights, lane_starts, lanes, way_ends, ways};
+use super::ways::{lane_lights, lane_starts, lanes, under_far_ground, way_ends, way_pieces, ways};
 use super::*;
 use crate::terrain::{build_water, LandscapeTiles};
 use nd_sim::landscape::{Climate, LandscapeParams, LandscapePreset, WAY_REACH};
@@ -19,7 +19,7 @@ fn seam_of(w: &World, pal: &Palette) -> Seam {
 
 fn build(w: &World, pal: &Palette) -> FarGround {
     let far = FarLand::new(&w.landscape);
-    far_ground(&far, &|p| w.ground_height(p), &seam_of(w, pal), pal, &|| false).expect("not halted")
+    far_ground(&far, &|p| w.ground_height(p), &way_pieces(w), &seam_of(w, pal), pal, &|| false).expect("not halted")
 }
 
 fn hash(meshes: &[MeshData]) -> u64 {
@@ -115,6 +115,25 @@ fn the_far_landscape_is_deterministic_per_seed() {
     let fwd: Vec<u32> = pts.iter().map(|p| far.natural(*p).to_bits()).collect();
     let back: Vec<u32> = pts.iter().rev().map(|p| FarLand::new(&b.landscape).natural(*p).to_bits()).collect();
     assert_eq!(fwd, back.into_iter().rev().collect::<Vec<_>>());
+}
+
+/// [r44-bends] The highway and the roads out of town run on past the map in
+/// cuttings narrower than the far ground's cells, and none of that ground
+/// comes up through them: they were there only in stretches.
+#[test]
+fn no_far_ground_lies_over_the_ways_out() {
+    let pal = Palette::default();
+    for (preset, seed) in [(LandscapePreset::RiverValley, 3), (LandscapePreset::Coast, 11)] {
+        let w = world(preset, seed, Climate::Temperate);
+        let (far, seam, ways) = (FarLand::new(&w.landscape), seam_of(&w, &pal), way_pieces(&w));
+        let ground = |ways: &[super::ways::WayPiece]| far_ground(&far, &|p| w.ground_height(p), ways, &seam, &pal, &|| false).expect("not halted");
+        let (looked, over) = under_far_ground(&ground(&ways), &ways, LAND_HALF);
+        assert!(looked > 5000, "{preset:?}: {looked} points of the ways out");
+        assert!(over.is_empty(), "{preset:?}: {} of {looked} points of the ways out under the ground, e.g. {:?}", over.len(), &over[..over.len().min(4)]);
+        // (With nothing said of the ways, a good part of them was.)
+        let (_, over) = under_far_ground(&ground(&[]), &ways, LAND_HALF);
+        assert!(over.len() * 20 > looked, "{preset:?}: only {} of {looked} points: this proves nothing", over.len());
+    }
 }
 
 /// A coast runs on east and west past the generated square (no straight

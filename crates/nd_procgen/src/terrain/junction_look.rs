@@ -290,7 +290,7 @@ pub struct RoadSamples {
 }
 
 /// The streets as drawn: every way above the ground.
-fn drawn_streets(w: &World) -> crate::surface::Geometry {
+pub(super) fn drawn_streets(w: &World) -> crate::surface::Geometry {
     use crate::street::{generate_street, StreetInput, StreetLayer};
     let pal = crate::palette::Palette::default();
     let heights: &[f32] = if w.relief { &w.road_z } else { &[] };
@@ -462,14 +462,40 @@ pub fn street_off_height(w: &World, areas: &[(Vec2, f32)], slack: f32) -> Vec<(S
     off
 }
 
+/// [r44-bends] The samples on the carriageways within `areas` with the deck of
+/// a raised street standing over the lane, by less than 2 m (a way that
+/// crosses overhead clears it by more): way, point, how far above it.
+pub fn deck_over_street_samples(w: &World, areas: &[(Vec2, f32)]) -> Vec<(SegmentId, Vec2, f32)> {
+    let mut decks = crate::surface::Geometry::default();
+    super::viaducts(w, &mut decks, [0.5; 3], [0.5; 3]);
+    let (tops, decks) = (StreetTops::new(&drawn_streets(w)), StreetTops::new(&decks));
+    let mut over = Vec::new();
+    each_road_sample(w, areas, |sid, t, p, side| {
+        let seg = w.roads.segment(sid);
+        if !seg.is_street() || side > seg.half_width() - 0.3 {
+            return;
+        }
+        let Some(road) = tops.at(p, w.road_height(sid, t)) else { return };
+        if let Some(d) = decks.over(p).map(|h| h - road).filter(|d| *d > 0.0 && *d < 2.0).max_by(f32::total_cmp) {
+            over.push((sid, p, d));
+        }
+    });
+    over
+}
+
 /// The road samples within `areas` whose `surface` (way, how far along it,
 /// where; None: neither covered nor clear) has the drawn ground more than
-/// `slack` above it.
+/// `slack` above it. (On the map: past its edge the land is
+/// `horizon::far_ground`'s.)
 fn samples_under_ground(w: &World, areas: &[(Vec2, f32)], slack: f32, surface: impl Fn(SegmentId, f32, Vec2) -> Option<f32>) -> RoadSamples {
     let probe = crate::lot_ground::TerrainProbe::new(w);
     let holes = crate::holes::HoleSet::new(crate::holes::ground_holes(w));
     let mut s = RoadSamples { samples: 0, in_holes: 0, over: Vec::new() };
+    let edge = w.landscape.land_half();
     each_road_sample(w, areas, |sid, t, p, _| {
+        if p.x.abs().max(p.y.abs()) > edge {
+            return;
+        }
         s.samples += 1;
         if holes.contains(p) {
             s.in_holes += 1;
@@ -527,7 +553,8 @@ fn each_road_sample(w: &World, areas: &[(Vec2, f32)], mut visit: impl FnMut(Segm
 /// under the road though the land there does not (the hold lowered it: a
 /// dip or gap beside the pavement).
 pub fn footway_edge_dips(w: &World, areas: &[(Vec2, f32)]) -> (usize, usize) {
-    let within = |p: Vec2| areas.iter().any(|(c, r)| p.distance(*c) <= *r);
+    let edge = w.landscape.land_half();
+    let within = |p: Vec2| p.x.abs().max(p.y.abs()) < edge && areas.iter().any(|(c, r)| p.distance(*c) <= *r);
     if w.landscape.is_flat() {
         return (0, 0);
     }

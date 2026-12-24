@@ -93,22 +93,31 @@ impl Nearest {
 /// `wide` is how far the carriageway reaches from the way's middle, with the
 /// sign of the side the line is on: lines on one side match point by point.
 pub(crate) fn offset_bends(points: &[Vec2], offset: f32, wide: f32) -> Vec<Vec2> {
-    let mut out = Vec::with_capacity(points.len() + 8);
+    offset_corners(points, offset, wide).0
+}
+
+/// [`offset_bends`], and where in it the corner beside each of `points` is.
+pub(crate) fn offset_corners(points: &[Vec2], offset: f32, wide: f32) -> (Vec<Vec2>, Vec<usize>) {
+    let (mut out, mut corners) = (Vec::with_capacity(points.len() + 8), Vec::with_capacity(points.len()));
     for (i, corner) in offset_path(points, offset).into_iter().enumerate() {
-        let Some((d0, d1)) = bend(points, i) else {
-            out.push(corner);
-            continue;
+        // The squares before and after the corner.
+        let (before, after) = match bend(points, i) {
+            None => (None, None),
+            Some((d0, d1)) => {
+                let square = |d: Vec2, along: f32| points[i] + d * along + d.perp() * offset;
+                if d0.perp_dot(d1) * wide < 0.0 {
+                    (Some(square(d0, 0.0)), Some(square(d1, 0.0)))
+                } else {
+                    (back_on(points, i, i - 1, wide).map(|s| square(d0, -s)), back_on(points, i, i + 1, wide).map(|s| square(d1, s)))
+                }
+            }
         };
-        let square = |d: Vec2, along: f32| points[i] + d * along + d.perp() * offset;
-        if d0.perp_dot(d1) * wide < 0.0 {
-            out.extend([square(d0, 0.0), corner, square(d1, 0.0)]);
-        } else {
-            out.extend(back_on(points, i, i - 1, wide).map(|s| square(d0, -s)));
-            out.push(corner);
-            out.extend(back_on(points, i, i + 1, wide).map(|s| square(d1, s)));
-        }
+        out.extend(before);
+        corners.push(out.len());
+        out.push(corner);
+        out.extend(after);
     }
-    out
+    (out, corners)
 }
 
 /// How far from bend `i` toward the point `j` next to it the inside of a

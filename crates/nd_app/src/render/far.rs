@@ -243,7 +243,7 @@ pub(super) fn build_far(w: &World, pal: &nd_procgen::Palette, seam: Seam, halt: 
     let far = FarLand::new(&w.landscape);
     let flat_h = nd_procgen::flat_height(&cfg);
     let near = |p: SVec2| if flat { flat_h(p) } else { w.ground_height(p) };
-    let ground = horizon::far_ground(&far, &near, &seam, pal, halt)?;
+    let ground = horizon::far_ground(&far, &near, &ways::way_pieces(w), &seam, pal, halt)?;
     let height = |p: SVec2| horizon::land_height(&far, near(p), p);
     let mut triangles = ground.triangles();
     let placed = |m: &MeshData| {
