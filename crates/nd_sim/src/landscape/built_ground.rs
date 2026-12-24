@@ -1417,11 +1417,10 @@ impl Ground {
                     continue;
                 }
                 let d = (b - a) / len;
-                // Into the lot: the side its centre is on.
-                let mut inward = Vec2::new(-d.y, d.x);
-                if (lot.center - a).dot(inward) < 0.0 {
-                    inward = -inward;
-                }
+                // Into the lot. ([r45-homes] Not simply toward its centre: in an
+                // outline that turns in on itself an edge may have that behind
+                // it, and its wall was turned inside out.)
+                let inward = if crate::geom::polygon_area(&lot.polygon) > 0.0 { d.perp() } else { -d.perp() };
                 let beyond = |f: f32| a.lerp(b, f) - inward * OUT;
                 // Not along a street: its own walls, the lot's front and the
                 // side-street walls (`find_retaining`) are there. Along a
