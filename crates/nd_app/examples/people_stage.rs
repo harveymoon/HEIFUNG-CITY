@@ -181,8 +181,8 @@ fn scene(what: &str, opt: &dyn Fn(&str, f32) -> f32) -> (Vec<Cell>, usize, UVec2
                     (k.base.sit, k.base.ride) = (sit, ride);
                     for turn in [0.5, 1.6] {
                         let p = stand(k, st, 5, turn);
-                        let mid = if sit == SIT_GROUND { 0.42 } else { 0.72 } * st;
-                        cells.push(Cell { people: vec![p], eye: Vec3::new(3.0, 1.25, 0.0), look: Vec3::new(0.0, mid, 0.0), fov: 2.0 * (0.92f32 / 3.0).atan() });
+                        let (mid, half) = if ride { (0.98, 1.12f32) } else if sit == SIT_GROUND { (0.42, 0.92) } else { (0.72, 0.92) };
+                        cells.push(Cell { people: vec![p], eye: Vec3::new(3.0, 1.25, 0.0), look: Vec3::new(0.0, mid * st, 0.0), fov: 2.0 * (half / 3.0).atan() });
                     }
                 }
             }

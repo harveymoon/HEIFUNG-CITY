@@ -141,9 +141,10 @@ only cut where clothes leave it open: no file holds an unclothed body.
   collar, 6 hood, 7 tie); 9 and up is a lining, of the band above 9. Whoever
   leaves a band out (`Garment::without`) leaves out its lining too.
 - **Hair** (`hair.py`): a shell that follows the strands from where they part
-  to the hairline, loose locks over it, and balls and tails. 19 heads of hair
-  and a beard for the sim's seven styles. Under any hat or hood lies one flat
-  cut that has nothing inside the hats' lines (`CAP`, `BEANIE`). The part of a
+  to the hairline, loose locks over it, and balls and tails. 15 heads of hair
+  and a beard for the sim's seven styles, and two flat cuts (short and long)
+  for under any hat or hood, with nothing inside the hats' lines (`CAP`,
+  `BEANIE`). The part of a
   head that lies well under any hair is a band of its own (`SCALP`), left out
   where there is some.
 - **Levels.** The near level is thinned out of the closest one, both halves of
@@ -194,8 +195,10 @@ wool, sweatshirt cloth and leather are eight CC0 sets (`tools/textures`,
 `cloth_*`), one texture array for everyone; patterns, prints, seams, pockets,
 buttons and zippers are drawn by the shader, none finer than a pixel. Cloth has
 a soft edge light and no shine of its own but on leather, satin and down
-jackets. Skin is redder in its hollows and where light wanes; pores, brows and
-stubble are in the pictures. Eyes are drawn from texture coordinates. Hair
+jackets. Skin is redder in its hollows and where light wanes, and pale skin is
+deeper where the sun falls square on it, or it washes out; lips are redder than
+pale skin and more of a plum on deep skin. Pores, brows and stubble are in the
+pictures. Eyes are drawn from texture coordinates. Hair
 shines in a band across its strands; at the closest level it is left out strand
 by strand toward its edge (that material may discard, and the prepass leaves
 out the same strands), at the near level it thins out to skin. Only real lights

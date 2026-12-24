@@ -157,6 +157,8 @@ fn hair_cut(k: &PersonKey, h: u64, african: f32, hat: bool) -> (Option<&'static 
         HairStyle::Bald if k.drawn_years() < 40 || t >= 0.55 => return (None, grows),
         HairStyle::Long | HairStyle::Bun if hat => "hair_flatlong",
         _ if hat => "hair_flat",
+        // (Hair around a bare crown is how men go bald.)
+        HairStyle::Bald if k.woman => "hair_buzz",
         HairStyle::Bald => "hair_ring",
         HairStyle::Buzz if k.woman || coily => "hair_buzz",
         HairStyle::Buzz => of(&[(0.45, "hair_buzz"), (1.0, "hair_crew")]),
@@ -217,7 +219,7 @@ impl FaceMarks {
         FaceMarks {
             stubble: if k.woman || years < 16.5 { 0.0 } else { smooth(15.0, 23.0, years) * match t(50) { t if t < 0.34 => 0.12, t if t < 0.66 => 0.32, t if t < 0.88 => 0.62, _ => 0.90 } },
             // (Some women's are made up a little.)
-            lips: if k.woman && !k.child { if t(51) < 0.35 { 0.75 + 0.25 * t(52) } else { 0.52 } } else { 0.36 },
+            lips: if k.child { 0.28 } else if !k.woman { 0.14 } else if t(51) < 0.35 { 0.72 + 0.28 * t(52) } else { 0.43 },
             blood: (0.30 + 0.45 * pale) * (0.6 + 0.8 * t(53)),
             freckles: if k.skin <= 3 && t(54) < 0.22 { 0.5 + 0.5 * t(55) } else { 0.10 + 0.35 * smooth(55.0, 80.0, years) },
             tired: (0.12 + 0.35 * t(56) + 0.20 * smooth(35.0, 70.0, years)) * if k.child { 0.4 } else { 1.0 },
@@ -497,7 +499,9 @@ mod tests {
         for i in 0..4000u64 {
             let k = PersonKey { style: (i % 7) as u8, woman: i % 2 == 0, years: 18 + (i * 13 % 60) as u8, skin: (i % 10) as u8, ..PersonKey::default() };
             let (h, african) = (hash2(i, 9), [0.0, 0.8][(i / 14 % 2) as usize]);
-            cuts[k.style as usize].insert(hair_cut(&k, h, african, false).0);
+            let cut = hair_cut(&k, h, african, false).0;
+            assert!(!k.woman || cut != Some("hair_ring"), "a woman bald the way men go bald: {k:?}");
+            cuts[k.style as usize].insert(cut);
             let under = hair_cut(&k, h, african, true).0;
             assert!(matches!(under, None | Some("hair_flat" | "hair_flatlong")), "{under:?} under a hat");
         }

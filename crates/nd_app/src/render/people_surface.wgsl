@@ -688,10 +688,15 @@ fn skin(s: Spot) -> PersonSurface {
         o.base *= mix(vec3(1.0), vec3(1.06, 0.72, 0.70), blood.x * some.z);
         o.base *= mix(vec3(1.0), vec3(0.72, 0.62, 0.68), spots.x * more.x);
         o.base *= mix(vec3(1.0), vec3(0.56, 0.43, 0.34), spots.y * some.w * 0.8);
-        let lip = s.color.rgb * mix(vec3(0.94, 0.66, 0.64), vec3(0.72, 0.27, 0.30), some.y);
+        // Lips are redder than pale skin; on deep skin they are nearer to it
+        // and more of a plum.
+        let deep = 1.0 - smoothstep(0.12, 0.36, s.color.r);
+        let bare = mix(vec3(0.94, 0.66, 0.64), vec3(0.88, 0.75, 0.80), deep);
+        let made_up = mix(vec3(0.72, 0.27, 0.30), vec3(0.84, 0.38, 0.47), deep);
+        let lip = s.color.rgb * mix(bare, made_up, some.y);
         let on_lips = min(blood.y * 1.4, 1.0);
         o.base = mix(o.base, lip, on_lips * 0.85) * (1.0 - 0.72 * smoothstep(0.76, 0.98, blood.y));
-        o.rough = mix(o.rough, 0.40, on_lips);
+        o.rough = mix(o.rough, mix(0.50, 0.36, some.y), on_lips);
         // A beard's hairs come in their own order; under them the skin is
         // darker where one was shaved off.
         let beard = smoothstep(1.02 - some.x, 1.30 - some.x, hairs.y) * step(0.01, some.x);
