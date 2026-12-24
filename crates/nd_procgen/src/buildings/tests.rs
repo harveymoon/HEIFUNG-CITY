@@ -302,7 +302,7 @@ fn far_crown_budget(lot: &Lot) -> usize {
 }
 
 fn budget(floors: u8, lot: &Lot) -> usize {
-    4600 + 300 * floors as usize + 2 * polygon_area(&lot.polygon).abs() as usize
+    4600 + 300 * floors as usize + 3 * polygon_area(&lot.polygon).abs() as usize
 }
 
 /// Building sites at every stage stay on their lot and are well formed.

@@ -353,7 +353,7 @@ fn low_variant(g: &mut Geometry, floors: u8) {
     // fits under the cap; else only the top of the crown.
     let mut by_h: std::collections::BTreeMap<i32, f32> = std::collections::BTreeMap::new();
     for (surf, m) in g.iter() {
-        if matches!(surf, Foliage | Lawn | Wood | Glow) {
+        if NOT_BUILT.contains(&surf) {
             continue;
         }
         for t in m.indices.chunks_exact(3) {
@@ -407,16 +407,22 @@ fn low_variant(g: &mut Geometry, floors: u8) {
     }
 }
 
+/// What is no roof however flat it lies: leaves, wood (trunks, fences),
+/// lawn, lamps and signs. [r46-trees] (`Leaves` and `Bark`, what trees have
+/// been drawn with since round 36, were missing: the palms of a front garden
+/// passed for the granny flat's roof.)
+const NOT_BUILT: [crate::surface::Surface; 6] = [Foliage, Leaves, Bark, Lawn, Wood, Glow];
+
 /// [r26-backlots] A granny flat drawn with less roof than this has no
 /// house (only its style's garden, gate or trees).
 const ADU_MIN_ROOF_M2: f32 = 15.0;
 
-/// Roof over `g` (m2): upward-facing faces above 2.5 m that are not leaves,
-/// wood (trunks, fences), lamps or signs.
+/// Roof over `g` (m2): upward-facing faces above 2.5 m ([`NOT_BUILT`] left
+/// out).
 fn roofed_area(g: &Geometry) -> f32 {
     let mut a = 0.0;
     for (surf, m) in g.iter() {
-        if matches!(surf, Foliage | Lawn | Wood | Glow) {
+        if NOT_BUILT.contains(&surf) {
             continue;
         }
         for t in m.indices.chunks_exact(3) {

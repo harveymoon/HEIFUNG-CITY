@@ -14,9 +14,9 @@
 
 use crate::trees::LeafCell;
 
-/// Corners an outline has: a sixth takes four times off a card what a
-/// seventh and an eighth do together, for two triangles more than the
-/// square's.
+/// Corners an outline has. Over the eight cells the smallest polygon is, of
+/// the square: 75 % with four corners, 65 % with six, 63 % with eight; each
+/// corner past the fourth is a triangle and a vertex more on every card.
 pub const CORNERS: usize = 6;
 
 /// The smallest mip the leaves are drawn from (the leaf atlas's sampler
@@ -35,7 +35,16 @@ pub fn of(cell: LeafCell) -> &'static [[f32; 2]; CORNERS] {
 }
 
 /// In the order of [`LeafCell::ALL`].
-const OUTLINES: [[[f32; 2]; CORNERS]; 8] = [[[0.0; 2]; CORNERS]; 8];
+const OUTLINES: [[[f32; 2]; CORNERS]; 8] = [
+    [[0.4746, 0.0000], [0.5153, 0.0000], [0.9341, 0.2411], [0.8993, 0.9708], [0.2480, 0.9708], [0.1179, 0.4502]], // Broadleaf: 62 % of its cell
+    [[0.4746, 0.0000], [0.5149, 0.0000], [0.9083, 0.2167], [0.9083, 1.0000], [0.1616, 1.0000], [0.1344, 0.4293]], // Oak: 65 % of its cell
+    [[0.4801, 0.0000], [0.5373, 0.0000], [0.9366, 0.1997], [0.9058, 0.9708], [0.1855, 0.9708], [0.0544, 0.4464]], // Plane: 68 % of its cell
+    [[0.4746, 0.0000], [0.5186, 0.0000], [0.9603, 0.3771], [0.7624, 0.9708], [0.1542, 0.9708], [0.1542, 0.4667]], // Birch: 57 % of its cell
+    [[0.4620, 0.0000], [0.7439, 0.0000], [0.9708, 0.5292], [0.9708, 0.9864], [0.0955, 0.9864], [0.0717, 0.4879]], // Tropical: 73 % of its cell
+    [[0.1867, 0.1543], [1.0000, 0.1542], [1.0000, 0.6353], [0.4050, 0.7841], [0.0000, 0.5801], [0.0000, 0.5136]], // Conifer: 51 % of its cell
+    [[0.5917, 0.0917], [1.0000, 0.0917], [1.0000, 0.7540], [0.7695, 0.9845], [0.0000, 0.6546], [0.0000, 0.3454]], // Frond: 66 % of its cell
+    [[0.2460, 0.0000], [1.0000, 0.0000], [1.0000, 0.6769], [0.8041, 0.9708], [0.0000, 0.9708], [0.0000, 0.2460]], // Shrub: 91 % of its cell
+];
 
 /// The triangles of a convex outline, by corner: every second corner cut off
 /// first, so the biggest triangle lies in the middle and none is a sliver
@@ -126,10 +135,28 @@ mod tests {
         out
     }
 
-    /// The rule: the convex hull of all a cell can show, a hair larger, then
-    /// one side after another left out (its two neighbors drawn on until
-    /// they meet, never outside the cell), the one that adds least first,
-    /// until [`CORNERS`] are left.
+    /// The corners a polygon of these sides (each a line through two points,
+    /// in order round a hull) has; none if it is open or leaves the cell.
+    fn corners(sides: &[(P, P)]) -> Option<Vec<P>> {
+        (0..sides.len())
+            .map(|i| {
+                let ((a, b), (c, d)) = (sides[i], sides[(i + 1) % sides.len()]);
+                let (r, s) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
+                let k = r[0] * s[1] - r[1] * s[0];
+                if k < 1e-12 {
+                    return None;
+                }
+                let t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / k;
+                let q = [a[0] + t * r[0], a[1] + t * r[1]];
+                q.iter().all(|v| (-1e-9..=1.0 + 1e-9).contains(v)).then(|| q.map(|v| v.clamp(0.0, 1.0) + 0.0))
+            })
+            .collect()
+    }
+
+    /// The rule: of all polygons of [`CORNERS`] sides that lie along the
+    /// convex hull of what a cell can show (a hair larger) and stay in the
+    /// cell, the smallest. (A hull has 20 to 40 sides: the 16 that matter
+    /// most are tried, the ones left out first that add least.)
     fn rule(atlas: &LeafAtlas, cell: LeafCell) -> Vec<P> {
         const HAIR: f64 = 0.002;
         let mut p: Vec<P> = shown(atlas, cell)
@@ -152,28 +179,20 @@ mod tests {
         };
         let mut hull = half(&mut p.iter());
         hull.extend(half(&mut p.iter().rev()));
-        while hull.len() > CORNERS {
-            let n = hull.len();
-            let best = (0..n)
-                .filter_map(|i| {
-                    let (a, b, c, d) = (hull[(i + n - 1) % n], hull[i], hull[(i + 1) % n], hull[(i + 2) % n]);
-                    // a->b and d->c drawn on past b and c.
-                    let (r, s) = ([b[0] - a[0], b[1] - a[1]], [c[0] - d[0], c[1] - d[1]]);
-                    let k = r[0] * s[1] - r[1] * s[0];
-                    if k.abs() < 1e-12 {
-                        return None;
-                    }
-                    let t = ((d[0] - a[0]) * s[1] - (d[1] - a[1]) * s[0]) / k;
-                    let q = [a[0] + t * r[0], a[1] + t * r[1]];
-                    let inside = q.iter().all(|v| (-1e-9..=1.0 + 1e-9).contains(v));
-                    (t >= 1.0 && inside).then(|| (area(&[b, q, c]).abs(), i, q))
-                })
-                .min_by(|x, y| x.0.total_cmp(&y.0));
-            let Some((_, i, q)) = best else { break };
-            hull[i] = q;
-            hull.remove((i + 1) % n);
+        let n = hull.len();
+        let mut sides: Vec<(P, P)> = (0..n).map(|i| (hull[i], hull[(i + 1) % n])).collect();
+        let size = |sides: &[(P, P)]| corners(sides).map_or(f64::MAX, |c| area(&c));
+        while sides.len() > 16 {
+            let without = |i: usize| { let mut s = sides.clone(); s.remove(i); s };
+            let least = (0..sides.len()).min_by(|a, b| size(&without(*a)).total_cmp(&size(&without(*b)))).unwrap();
+            sides.remove(least);
         }
-        hull
+        let best = (0u32..1 << sides.len())
+            .filter(|m| m.count_ones() as usize == CORNERS)
+            .map(|m| sides.iter().enumerate().filter(|(i, _)| m >> i & 1 == 1).map(|(_, s)| *s).collect::<Vec<_>>())
+            .min_by(|a, b| size(a).total_cmp(&size(b)))
+            .unwrap();
+        corners(&best).unwrap_or_default()
     }
 
     /// Every cell's outline is what the rule makes of the atlas the game is

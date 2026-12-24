@@ -448,13 +448,13 @@ impl Marks {
 /// rounded mass, and are not flipped on the back face (the foliage
 /// material draws both faces with the same normal). [r42-look] Each corner
 /// takes the light that reaches it there (`light`, [`canopy_light`]).
+/// [r46-trees] Cut to the cell's outline ([`crate::leaf_outline`]): what a
+/// square's four corners would have, laid out between them.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn card(m: &mut MeshData, foot: Vec3, reach: Vec3, across: Vec3, len: f32, wide: f32, cell: LeafCell, along_u: bool, col: [f32; 3], light: &dyn Fn(Vec3) -> f32, bend: f32, out_of: &dyn Fn(Vec3) -> Vec3) {
     let [u0, v0, u1, v1] = cell.rect();
     let half = across * (wide * 0.5);
     let corners = [foot - half, foot + half, foot + half + reach * len, foot - half + reach * len];
-    // (s across 0..1, t along 0..1)
-    let st = [(0.0f32, 0.0f32), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
     let mid = foot + reach * (len * 0.5);
     let mut nc = across.cross(reach).normalize_or(Vec3::Y);
     if nc.dot(out_of(mid)) < 0.0 {
@@ -464,27 +464,30 @@ pub(crate) fn card(m: &mut MeshData, foot: Vec3, reach: Vec3, across: Vec3, len:
     // the card's normal (the bitangent along v).
     let (tu, tv) = if along_u { (reach, across) } else { (across, reach) };
     let hand = if nc.cross(tu).dot(tv) >= 0.0 { 1.0 } else { -1.0 };
-    let base = m.positions.len() as u32;
-    for (p, (s, t)) in corners.iter().zip(st) {
-        let mut n = (nc * (1.0 - bend) + out_of(*p) * bend).normalize_or(nc);
+    let at = corners.map(|p| {
+        let mut n = (nc * (1.0 - bend) + out_of(p) * bend).normalize_or(nc);
         // (Never turned against the card's face: its shading flips there.)
         if n.dot(nc) < 0.3 {
             n = (n + nc * (0.3 - n.dot(nc) + 0.05)).normalize_or(nc);
         }
-        let uv = if along_u { [u0 + (u1 - u0) * t, v0 + (v1 - v0) * s] } else { [u0 + (u1 - u0) * s, v0 + (v1 - v0) * t] };
-        m.positions.push(p.to_array());
+        (n, light(p))
+    });
+    let base = m.positions.len() as u32;
+    for &[x, y] in crate::leaf_outline::of(cell) {
+        // (s across, t along; the four corners' shares of the point.)
+        let (s, t) = if along_u { (y, x) } else { (x, y) };
+        let share = [(1.0 - s) * (1.0 - t), s * (1.0 - t), s * t, (1.0 - s) * t];
+        let n = (0..4).map(|k| at[k].0 * share[k]).sum::<Vec3>().normalize_or(nc);
+        let k: f32 = (0..4).map(|k| at[k].1 * share[k]).sum();
+        m.positions.push((foot + across * (wide * (s - 0.5)) + reach * (len * t)).to_array());
         m.normals.push(n.to_array());
-        m.colors.push(rgba(mul(col, light(*p))));
-        m.uvs.push(uv);
+        m.colors.push(rgba(mul(col, k)));
+        m.uvs.push([u0 + (u1 - u0) * x, v0 + (v1 - v0) * y]);
         m.tangents.push([tu.x, tu.y, tu.z, hand]);
     }
-    let [a, b, c, d] = corners;
-    if (b - a).cross(c - a).dot(nc) >= 0.0 {
-        m.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-    } else {
-        m.indices.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
-    }
-    let _ = d;
+    // (The outline runs counterclockwise from u to v.)
+    let round = tu.cross(tv).dot(nc) >= 0.0;
+    m.indices.extend(crate::leaf_outline::triangles().flat_map(|[a, b, c]| if round { [a, b, c] } else { [a, c, b] }).map(|i| base + i));
 }
 
 /// The outward normal of an ellipsoid crown (centre, radius round,
@@ -1057,10 +1060,10 @@ fn conifer(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3
     let light = |p: Vec3| {
         let t = ((p.y - base_y) / (y + h - base_y).max(0.1)).clamp(0.0, 1.0);
         let out = Vec2::new(p.x - w.x, p.z - w.y).length() / (canopy * (1.0 - 0.8 * t)).max(0.15);
-        1.2 * (0.34 + 0.66 * nd_sim::geom::smoothstep(0.1, 0.95, out)) * (0.66 + 0.34 * t)
+        1.26 * (0.34 + 0.66 * nd_sim::geom::smoothstep(0.1, 0.95, out)) * (0.66 + 0.34 * t)
     };
     // Its far crown.
-    far_shell(g, &whorls(w, y, h, canopy * 0.78, seed), mul(leaf, SHELL_SHADE), LeafCell::Conifer, (crown.0, canopy, crown.2), &light);
+    far_shell(g, &whorls(w, y, h, canopy * 0.72, seed), mul(leaf, SHELL_SHADE), LeafCell::Conifer, (crown.0, canopy, crown.2), &light);
     let whorls = (((h * 0.93 - low) / gap).round() as usize).max(4);
     for k in 0..whorls {
         let t = k as f32 / whorls as f32;
@@ -1588,20 +1591,29 @@ fn frond(g: &mut Geometry, top: Vec3, a: f32, len: f32, rise: f32, droop: f32, c
     let vm = (v0 + v1) * 0.5;
     let half = len * 0.24;
     let m = g.part(Leaves);
-    for i in 0..3 {
-        let ((p0, t0), (p1, t1)) = (st[i], st[i + 1]);
-        for s in [1.0f32, -1.0] {
-            let fold = Vec3::Y * (-0.35 * half);
-            let (e0, e1) = (p0 + side * (s * half) + fold, p1 + side * (s * half) + fold);
+    for s in [1.0f32, -1.0] {
+        // [r46-trees] Cut to the frond's outline: the arch's stations and
+        // those where the outline turns.
+        let mut ts: Vec<f32> = st.iter().map(|s| s.1).chain(crate::leaf_outline::turns(LeafCell::Frond, s > 0.0)).collect();
+        ts.sort_by(f32::total_cmp);
+        ts.dedup_by(|a, b| *a - *b < 0.02);
+        let at = |t: f32| {
+            let i = ((t * 3.0) as usize).min(2);
+            let p = st[i].0.lerp(st[i + 1].0, t * 3.0 - i as f32);
+            let w = crate::leaf_outline::half_width(LeafCell::Frond, t, s > 0.0);
+            (p, p + (side * s + Vec3::Y * -0.35) * (half * w), vm + s * 0.5 * (v1 - v0) * w)
+        };
+        for k in 1..ts.len() {
+            let (t0, t1) = (ts[k - 1], ts[k]);
+            let ((p0, e0, w0), (p1, e1, w1)) = (at(t0), at(t1));
             let along = (p1 - p0).normalize_or(dir);
             let n = (side * s).cross(along).normalize_or(Vec3::Y) * s;
             let n = if n.y < 0.0 { -n } else { n };
             let n = (n + Vec3::Y * 0.4).normalize();
             let base = m.positions.len() as u32;
-            let ve = if s > 0.0 { v1 } else { v0 };
             // [r42-look] Dark in the crown's heart, light toward the tips.
             let lit = |t: f32| 0.5 + 0.62 * nd_sim::geom::smoothstep(0.0, 0.55, t);
-            for (p, uv, k) in [(p0, [u0 + (u1 - u0) * t0, vm], lit(t0)), (p1, [u0 + (u1 - u0) * t1, vm], lit(t1)), (e1, [u0 + (u1 - u0) * t1, ve], lit(t1)), (e0, [u0 + (u1 - u0) * t0, ve], lit(t0))] {
+            for (p, uv, k) in [(p0, [u0 + (u1 - u0) * t0, vm], lit(t0)), (p1, [u0 + (u1 - u0) * t1, vm], lit(t1)), (e1, [u0 + (u1 - u0) * t1, w1], lit(t1)), (e0, [u0 + (u1 - u0) * t0, w0], lit(t0))] {
                 m.positions.push(p.to_array());
                 m.normals.push(n.to_array());
                 m.colors.push(rgba(mul(c, k)));

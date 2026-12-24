@@ -350,7 +350,8 @@ fn common_wgsl() -> String {
         consts = format!("const SHELL_U: f32 = {:?};
 const SHELL_FROM: f32 = {:?};
 const SHELL_TO: f32 = {:?};
-", nd_procgen::trees::SHELL_U, shell_band().start, shell_band().end),
+const LOWEST_CUT: f32 = {:?};
+", nd_procgen::trees::SHELL_U, shell_band().start, shell_band().end, nd_procgen::leaf_outline::LOWEST_CUT),
         own = r#"
 struct FoliageParams {
     wind: vec4<f32>,
@@ -516,7 +517,8 @@ fn leaf_cut(uv: vec2<f32>, far: bool) -> f32 {
     let t = uv * vec2<f32>(2048.0, 1024.0);
     let d = sqrt(max(dot(dpdx(t), dpdx(t)), 1e-8) * max(dot(dpdy(t), dpdy(t)), 1e-8));
     let lod = 0.5 * log2(max(d, 1e-8));
-    return 0.5 - 0.28 * smoothstep(1.0, 4.5, lod) - select(0.0, 0.19 * smoothstep(5.5, 7.5, lod), far);
+    // [r46-trees] (The cards are cut to what LOWEST_CUT can show.)
+    return mix(0.5, LOWEST_CUT, smoothstep(1.0, 4.5, lod)) - select(0.0, 0.19 * smoothstep(5.5, 7.5, lod), far);
 }
 
 // An instanced tree's tint (its mesh tag), the autumn, on a leaf colour.
