@@ -153,7 +153,7 @@ pub(super) fn status(ctx: &Ctx) -> Value {
     // [r34-wild] Rock formations.
     v["render"]["rocks"] = json!({ "formations": st.rocks[0], "pieces": st.rocks[1], "far_pieces": st.rocks[2], "tiles": st.rocks[3], "placements": st.rock_runs[0], "scans": st.rock_runs[1], "kinds": st.rock_kinds.iter().map(|(k, n)| (k.clone(), json!(n))).collect::<serde_json::Map<String, serde_json::Value>>(), "samples": st.rock_samples.iter().map(|(k, p)| json!({ "kind": k, "at": p })).collect::<Vec<_>>() });
     // [r19-wild] Forests and wild animals.
-    v["render"]["forest"] = json!({ "plants": st.forest[0], "near_triangles": st.forest[1], "far_triangles": st.forest[2], "tiles": st.forest[3], "animals": st.wildlife, "drawn": { "forest_meshes": st.nature_drawn[0], "forest_triangles": st.nature_drawn[1], "animal_meshes": st.nature_drawn[2], "animal_triangles": st.nature_drawn[3] }, "undergrowth": { "clumps": st.undergrowth[0], "triangles": st.undergrowth[1] } });
+    v["render"]["forest"] = json!({ "plants": st.forest[0], "near_triangles": st.forest[1], "far_triangles": st.forest[2], "tiles": st.forest[3], "animals": st.wildlife, "drawn": { "forest_meshes": st.nature_drawn[0], "forest_triangles": st.nature_drawn[1], "animal_meshes": st.nature_drawn[2], "animal_triangles": st.nature_drawn[3] }, "undergrowth": { "clumps": st.undergrowth[0], "triangles": st.undergrowth[1] }, "pictures": { "plants": st.tree_book.0, "pages": st.tree_book.1, "megabytes": round(st.tree_book.2) } });
     // [r18-power] The outage icons drawn last frame.
     v["render"]["outage_icons"] = crate::ui::power_alert::icons_json();
     // [r24-cursor] The one box beside the pointer last frame: its source,

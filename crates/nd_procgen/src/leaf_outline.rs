@@ -9,7 +9,7 @@
 //! alpha they are ever cut at ([`LOWEST_CUT`]).
 //!
 //! The corners ([`of`]) come from the atlas itself, by one rule
-//! (`tests::rule`); a test holds them to it, so a rebuilt atlas
+//! ([`around`]); a test holds them to it, so a rebuilt atlas
 //! (`tools/textures/atlas.py`) fails it and prints the new table.
 
 use crate::trees::LeafCell;
@@ -97,20 +97,77 @@ pub fn turns(cell: LeafCell, up: bool) -> impl Iterator<Item = f32> {
     of(cell).iter().filter(move |c| (c[1] >= 0.5) == up).map(|c| c[0])
 }
 
+/// A point of an outline being made.
+pub(crate) type P = [f64; 2];
+
+fn turn(a: P, b: P, c: P) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+fn area(p: &[P]) -> f64 {
+    (0..p.len()).map(|i| { let (a, b) = (p[i], p[(i + 1) % p.len()]); a[0] * b[1] - b[0] * a[1] }).sum::<f64>() * 0.5
+}
+
+/// The corners a polygon of these sides (each a line through two points, in
+/// order round a hull) has; none if it is open or leaves the square.
+fn corners(sides: &[(P, P)]) -> Option<Vec<P>> {
+    (0..sides.len())
+        .map(|i| {
+            let ((a, b), (c, d)) = (sides[i], sides[(i + 1) % sides.len()]);
+            let (r, s) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
+            let k = r[0] * s[1] - r[1] * s[0];
+            if k < 1e-12 {
+                return None;
+            }
+            let t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / k;
+            let q = [a[0] + t * r[0], a[1] + t * r[1]];
+            q.iter().all(|v| (-1e-9..=1.0 + 1e-9).contains(v)).then(|| q.map(|v| v.clamp(0.0, 1.0) + 0.0))
+        })
+        .collect()
+}
+
+/// The smallest polygon of [`CORNERS`] sides that lie along the convex hull
+/// of the points (in the square 0..1) and that stays in the square,
+/// counterclockwise. (A hull has 20 to 40 sides: the 16 that matter most are
+/// tried, the ones left out first that add least.)
+pub(crate) fn around(mut p: Vec<P>) -> Vec<P> {
+    for q in p.iter_mut() {
+        *q = q.map(|v| v.clamp(0.0, 1.0));
+    }
+    p.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    p.dedup();
+    let half = |it: &mut dyn Iterator<Item = &P>| {
+        let mut h: Vec<P> = Vec::new();
+        for q in it {
+            while h.len() > 1 && turn(h[h.len() - 2], h[h.len() - 1], *q) <= 0.0 {
+                h.pop();
+            }
+            h.push(*q);
+        }
+        h.pop();
+        h
+    };
+    let mut hull = half(&mut p.iter());
+    hull.extend(half(&mut p.iter().rev()));
+    let n = hull.len();
+    let mut sides: Vec<(P, P)> = (0..n).map(|i| (hull[i], hull[(i + 1) % n])).collect();
+    let size = |sides: &[(P, P)]| corners(sides).map_or(f64::MAX, |c| area(&c));
+    while sides.len() > 16 {
+        let without = |i: usize| { let mut s = sides.clone(); s.remove(i); s };
+        let least = (0..sides.len()).map(|i| (size(&without(i)), i)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0, |x| x.1);
+        sides.remove(least);
+    }
+    (0u32..1 << sides.len())
+        .filter(|m| m.count_ones() as usize == CORNERS)
+        .filter_map(|m| corners(&sides.iter().enumerate().filter(|(i, _)| m >> i & 1 == 1).map(|(_, s)| *s).collect::<Vec<_>>()))
+        .min_by(|a, b| area(a).total_cmp(&area(b)))
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tree_pictures::{tests::atlas, LeafAtlas};
-
-    type P = [f64; 2];
-
-    fn turn(a: P, b: P, c: P) -> f64 {
-        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-    }
-
-    fn area(p: &[P]) -> f64 {
-        (0..p.len()).map(|i| { let (a, b) = (p[i], p[(i + 1) % p.len()]); a[0] * b[1] - b[0] * a[1] }).sum::<f64>() * 0.5
-    }
 
     /// The squares (in the cell's own, 0..1) of everything a cell can show:
     /// round every texel cut in at [`LOWEST_CUT`] in a mip in use, as far as
@@ -135,64 +192,11 @@ mod tests {
         out
     }
 
-    /// The corners a polygon of these sides (each a line through two points,
-    /// in order round a hull) has; none if it is open or leaves the cell.
-    fn corners(sides: &[(P, P)]) -> Option<Vec<P>> {
-        (0..sides.len())
-            .map(|i| {
-                let ((a, b), (c, d)) = (sides[i], sides[(i + 1) % sides.len()]);
-                let (r, s) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
-                let k = r[0] * s[1] - r[1] * s[0];
-                if k < 1e-12 {
-                    return None;
-                }
-                let t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / k;
-                let q = [a[0] + t * r[0], a[1] + t * r[1]];
-                q.iter().all(|v| (-1e-9..=1.0 + 1e-9).contains(v)).then(|| q.map(|v| v.clamp(0.0, 1.0) + 0.0))
-            })
-            .collect()
-    }
-
-    /// The rule: of all polygons of [`CORNERS`] sides that lie along the
-    /// convex hull of what a cell can show (a hair larger) and stay in the
-    /// cell, the smallest. (A hull has 20 to 40 sides: the 16 that matter
-    /// most are tried, the ones left out first that add least.)
+    /// The rule: the smallest outline ([`around`]) of what a cell can show, a
+    /// hair larger.
     fn rule(atlas: &LeafAtlas, cell: LeafCell) -> Vec<P> {
         const HAIR: f64 = 0.002;
-        let mut p: Vec<P> = shown(atlas, cell)
-            .into_iter()
-            .flat_map(|[a, b, c, d]| [[a - HAIR, b - HAIR], [c + HAIR, b - HAIR], [c + HAIR, d + HAIR], [a - HAIR, d + HAIR]])
-            .map(|q| q.map(|v| v.clamp(0.0, 1.0)))
-            .collect();
-        p.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-        p.dedup();
-        let half = |it: &mut dyn Iterator<Item = &P>| {
-            let mut h: Vec<P> = Vec::new();
-            for q in it {
-                while h.len() > 1 && turn(h[h.len() - 2], h[h.len() - 1], *q) <= 0.0 {
-                    h.pop();
-                }
-                h.push(*q);
-            }
-            h.pop();
-            h
-        };
-        let mut hull = half(&mut p.iter());
-        hull.extend(half(&mut p.iter().rev()));
-        let n = hull.len();
-        let mut sides: Vec<(P, P)> = (0..n).map(|i| (hull[i], hull[(i + 1) % n])).collect();
-        let size = |sides: &[(P, P)]| corners(sides).map_or(f64::MAX, |c| area(&c));
-        while sides.len() > 16 {
-            let without = |i: usize| { let mut s = sides.clone(); s.remove(i); s };
-            let least = (0..sides.len()).min_by(|a, b| size(&without(*a)).total_cmp(&size(&without(*b)))).unwrap();
-            sides.remove(least);
-        }
-        let best = (0u32..1 << sides.len())
-            .filter(|m| m.count_ones() as usize == CORNERS)
-            .map(|m| sides.iter().enumerate().filter(|(i, _)| m >> i & 1 == 1).map(|(_, s)| *s).collect::<Vec<_>>())
-            .min_by(|a, b| size(a).total_cmp(&size(b)))
-            .unwrap();
-        corners(&best).unwrap_or_default()
+        around(shown(atlas, cell).into_iter().flat_map(|[a, b, c, d]| [[a - HAIR, b - HAIR], [c + HAIR, b - HAIR], [c + HAIR, d + HAIR], [a - HAIR, d + HAIR]]).collect())
     }
 
     /// Every cell's outline is what the rule makes of the atlas the game is

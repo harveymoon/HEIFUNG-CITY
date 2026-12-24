@@ -70,8 +70,9 @@ pub(super) struct FoliageParams {
     /// whole, 1 the near side of the crossfade (the forest's detail cards).
     pub eye: Vec4,
     /// x: the crossfade's distance (by tier, [`fade_at`]), y: its half-width (metres), z: how
-    /// autumnal the deciduous leaves are (0..1), w: unused (the far
-    /// crowns' band is a constant, [`shell_band`]).
+    /// autumnal the deciduous leaves are (0..1), w: how much farther than on
+    /// a screen of 1080 lines a plant is handed over to its pictures
+    /// ([r46-trees] `far_trees::stretch`).
     pub lod: Vec4,
 }
 
@@ -148,6 +149,9 @@ pub(super) fn fade_at(tier: super::look::Quality) -> f32 {
 pub(super) struct FoliageMats {
     pub leaves: [Handle<FoliageMaterial>; 2],
     pub bark: [Handle<FoliageMaterial>; 2],
+    /// [r46-trees] What else an instanced plant is made of (a cactus's
+    /// body), so that it is handed over with the rest.
+    pub body: Handle<FoliageMaterial>,
     std_leaves: AssetId<StandardMaterial>,
     std_bark: AssetId<StandardMaterial>,
 }
@@ -211,12 +215,13 @@ pub(super) fn setup(mut commands: Commands, mats: Res<Materials>, std_mats: Res<
     let make = |s: Surface, lod: Lod, fol: &mut Assets<FoliageMaterial>| {
         let base = std_mats.get(&mats.surface(s)).cloned().unwrap_or_default();
         let leafy = if s == Surface::Leaves { 1.0 } else { 0.0 };
-        fol.add(FoliageMaterial { base, extension: Foliage { cut: CutParams::default(), params: FoliageParams { wind: Vec4::new(1.0, 0.0, 0.4, leafy), eye: Vec4::new(0.0, 100.0, 0.0, lod as u32 as f32), lod: Vec4::new(FADE_AT, FADE_HALF, 0.0, 0.0) } } })
+        fol.add(FoliageMaterial { base, extension: Foliage { cut: CutParams::default(), params: FoliageParams { wind: Vec4::new(1.0, 0.0, 0.4, leafy), eye: Vec4::new(0.0, 100.0, 0.0, lod as u32 as f32), lod: Vec4::new(FADE_AT, FADE_HALF, 0.0, 1.0) } } })
     };
     let lods = [Lod::Whole, Lod::Near];
     let leaves = lods.map(|l| make(Surface::Leaves, l, &mut fol));
     let bark = lods.map(|l| make(Surface::Bark, l, &mut fol));
-    commands.insert_resource(FoliageMats { leaves, bark, std_leaves: mats.surface(Surface::Leaves).id(), std_bark: mats.surface(Surface::Bark).id() });
+    let body = make(Surface::Foliage, Lod::Whole, &mut fol);
+    commands.insert_resource(FoliageMats { leaves, bark, body, std_leaves: mats.surface(Surface::Leaves).id(), std_bark: mats.surface(Surface::Bark).id() });
 }
 
 /// Put the foliage material on every new mesh that was given the leaves'
@@ -283,8 +288,9 @@ pub(super) fn sync_foliage(
     overlays: Res<super::Overlays>,
     stats: Res<super::RenderStats>,
     tools: Option<Res<crate::tools::ToolState>>,
-    camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>,
+    camera: Query<(&GlobalTransform, &Projection, &Camera), With<crate::camera::OrbitCamera>>,
     mut fol: ResMut<Assets<FoliageMaterial>>,
+    (mut far, far_mat, book, mut edition): (ResMut<Assets<super::far_trees::FarTreeMaterial>>, Option<Res<super::far_trees::FarTreeMat>>, Res<super::tree_book::TreeBook>, Local<u32>),
 ) {
     let _t = crate::frame_stats::span("sync_foliage");
     let Some(fm) = fm else { return };
@@ -294,10 +300,11 @@ pub(super) fn sync_foliage(
     let season = autumn(seasonal(w), w.weather.profile().mean_temp_c, w.weather.temp_anomaly);
     let look = night_look(if lighting.heat { 0.0 } else { super::daylight::night_strength(&sim, &lighting) });
     // The eye's height over the ground under it (as `forest_lod`'s).
-    let eye = camera.iter().next().map(|t| {
+    let eye = camera.iter().next().map(|(t, ..)| {
         let p = t.translation();
         Vec3::new(p.x, (p.y - w.ground_height(super::SVec2::new(p.x, p.z))).max(0.0), p.z)
     });
+    let stretch = camera.iter().next().map_or(1.0, |(_, p, c)| super::far_trees::stretch_of(p, c, lighting.nature));
     let normal = super::swap::View::wanted(&overlays, &lighting, tools.as_deref().and_then(super::swap::Ghost::wanted)) == super::swap::View::Normal;
     let c = cut.map(|c| c.0).filter(|c| c.on && normal).unwrap_or_default();
     let cut = CutParams::of(&c);
@@ -310,7 +317,7 @@ pub(super) fn sync_foliage(
         let want = FoliageParams {
             wind: Vec4::new(dir.x, dir.y, strength, p.wind.w),
             eye: eye.map_or(p.eye, |e| e.extend(p.eye.w)),
-            lod: Vec4::new(fade_at(stats.graphics.tier), FADE_HALF, season, 0.0),
+            lod: Vec4::new(fade_at(stats.graphics.tier), FADE_HALF, season, stretch),
         };
         if want != p || m.extension.cut != cut {
             if let Some(mut m) = fol.get_mut(id) {
@@ -318,6 +325,11 @@ pub(super) fn sync_foliage(
                 m.extension.cut = cut;
             }
         }
+    }
+    // [r46-trees] The far trees' pictures: whole leafy plants.
+    if let Some(m) = far_mat {
+        let params = FoliageParams { wind: Vec4::new(dir.x, dir.y, strength, 1.0), eye: eye.map_or(Vec4::ZERO, |e| e.extend(0.0)), lod: Vec4::new(0.0, 0.0, season, stretch) };
+        super::far_trees::sync(&mut far, &book, &mut edition, params, look, m.0.id());
     }
     // The leaves' sheen by day, none at night (the originals: a stand-in
     // has its own flat look).
@@ -335,7 +347,9 @@ pub(super) fn sync_foliage(
 /// [r36-trees] The leaf colour an instanced tree is tinted by (its leaves'
 /// colour over the model's white), packed for its `MeshTag`: 8 bits a
 /// channel of the colour x 128 (so up to 2), and 1 in the top byte so a
-/// tagged tree is never 0 (an untagged mesh's tag: no tint).
+/// tagged tree is never 0 (an untagged mesh's tag: no tint). [r46-trees]
+/// More than 1 there is where the plant is handed over to its pictures
+/// (`far_trees::tagged`).
 pub(super) fn tint_tag(c: [f32; 3]) -> u32 {
     let q = |v: f32| ((v * 128.0).round().clamp(0.0, 255.0)) as u32;
     1 << 24 | q(c[2]) << 16 | q(c[1]) << 8 | q(c[0])
@@ -343,7 +357,10 @@ pub(super) fn tint_tag(c: [f32; 3]) -> u32 {
 
 /// The WGSL both passes share: the parameters, the wind, the plant, the
 /// crossfade.
-fn common_wgsl() -> String {
+pub(super) fn common_wgsl() -> String {
+    use super::far_trees::{HALF, STEP};
+    use nd_procgen::trees::{LeafCell, SWAY_A_METER, SWAY_MOST};
+    let turning = LeafCell::ALL.iter().filter(|c| !c.evergreen()).fold(0u32, |m, c| m | 1 << *c as u32);
     format!(
         "{cut}{consts}{own}",
         cut = cut_wgsl(100),
@@ -351,6 +368,11 @@ fn common_wgsl() -> String {
 const SHELL_FROM: f32 = {:?};
 const SHELL_TO: f32 = {:?};
 const LOWEST_CUT: f32 = {:?};
+const TURNING: u32 = {turning}u;
+const SWAY_A_METER: f32 = {SWAY_A_METER:?};
+const SWAY_MOST: f32 = {SWAY_MOST:?};
+const OVER_STEP: f32 = {STEP:?};
+const OVER_HALF: f32 = {HALF:?};
 ", nd_procgen::trees::SHELL_U, shell_band().start, shell_band().end, nd_procgen::leaf_outline::LOWEST_CUT),
         own = r#"
 struct FoliageParams {
@@ -521,24 +543,48 @@ fn leaf_cut(uv: vec2<f32>, far: bool) -> f32 {
     return mix(0.5, LOWEST_CUT, smoothstep(1.0, 4.5, lod)) - select(0.0, 0.19 * smoothstep(5.5, 7.5, lod), far);
 }
 
-// An instanced tree's tint (its mesh tag), the autumn, on a leaf colour.
-fn leaf_colour(c: vec3<f32>, tag: u32, uv: vec2<f32>, plant: vec2<f32>) -> vec3<f32> {
+// [r46-trees] How far an instanced plant has gone over to its pictures
+// (`far_trees`): 0 the plant itself .. 1 its card alone. `tag`'s top byte
+// says where, in steps of OVER_STEP meters (1 or none: it has no pictures);
+// `eye` is the main camera's, also in a shadow view.
+fn gone_over(tag: u32, foot: vec3<f32>, eye: vec3<f32>) -> f32 {
+    let code = tag >> 24u;
+    if code < 2u {
+        return 0.0;
+    }
+    let far = distance(foot, eye) / (f32(code) * OVER_STEP * foliage.lod.w);
+    return clamp((far - 1.0) / (2.0 * OVER_HALF) + 0.5, 0.0, 1.0);
+}
+
+// What a vertex passes on of it in its color's alpha (`shell_mark`), and
+// whether a fragment of the near plant is dropped: where its card is drawn.
+const OVER_MARK: f32 = 4.0;
+fn over_drop(mark: f32, frag: vec2<f32>, frame: u32) -> bool {
+    return mark >= OVER_MARK && dither_at(frag, frame) < mark - OVER_MARK;
+}
+
+// Whether the leaves at a place of the atlas turn in autumn
+// (`trees::LeafCell::evergreen`: the tropical, conifer and frond cells stay
+// green). (A crown's middle has its u one atlas to the left:
+// `LeafCell::in_core`.)
+fn turns(uv: vec2<f32>) -> bool {
+    let cell = u32(clamp(floor(select(uv.x, uv.x + 1.0, uv.x < 0.0) * 4.0), 0.0, 3.0)) + 4u * u32(clamp(floor((1.0 - uv.y) * 2.0), 0.0, 1.0));
+    return (TURNING & (1u << cell)) != 0u;
+}
+
+// An instanced tree's tint (its mesh tag), the autumn, on a leaf colour
+// (`turning`: of a kind that turns).
+fn leaf_colour(c: vec3<f32>, tag: u32, turning: bool, plant: vec2<f32>) -> vec3<f32> {
     var col = c;
     if tag != 0u {
         col = col * vec3<f32>(f32(tag & 255u), f32((tag >> 8u) & 255u), f32((tag >> 16u) & 255u)) / 128.0;
     }
-    if foliage.wind.w > 0.5 && foliage.lod.z > 0.0 {
-        // The atlas cell: the tropical, conifer and frond cells stay green.
-        // (A crown's middle has its u one atlas to the left:
-        // `LeafCell::in_core`.)
-        let cell = u32(clamp(floor(select(uv.x, uv.x + 1.0, uv.x < 0.0) * 4.0), 0.0, 3.0)) + 4u * u32(clamp(floor((1.0 - uv.y) * 2.0), 0.0, 1.0));
-        if cell < 4u || cell == 7u {
-            let h = f_hash(floor(plant * 2.0) + vec2<f32>(7.0, 3.0));
-            let a = clamp(foliage.lod.z * 1.7 - h * 0.7, 0.0, 1.0);
-            let l = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
-            let tone = mix(vec3<f32>(0.85, 0.55, 0.12), vec3<f32>(0.7, 0.2, 0.06), f_hash(plant + vec2<f32>(1.0, 9.0)));
-            col = mix(col, tone * l * 2.2, a);
-        }
+    if turning && foliage.wind.w > 0.5 && foliage.lod.z > 0.0 {
+        let h = f_hash(floor(plant * 2.0) + vec2<f32>(7.0, 3.0));
+        let a = clamp(foliage.lod.z * 1.7 - h * 0.7, 0.0, 1.0);
+        let l = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let tone = mix(vec3<f32>(0.85, 0.55, 0.12), vec3<f32>(0.7, 0.2, 0.06), f_hash(plant + vec2<f32>(1.0, 9.0)));
+        col = mix(col, tone * l * 2.2, a);
     }
     return col;
 }
@@ -605,6 +651,15 @@ fn vertex(vertex: Vertex) -> VertexOutput {
         out.position = position_world_to_clip(sp);
     }
 #endif
+    // [r46-trees] An instanced plant goes over to its pictures whole; wholly
+    // over, all of it is in one point.
+    let over = gone_over(mesh_functions::get_tag(vertex.instance_index), world_from_local[3].xyz, view.lod_view_world_position);
+    if over > 0.0 {
+        mark = OVER_MARK + over;
+        if over >= 1.0 {
+            out.position = position_world_to_clip(world_from_local[3].xyz);
+        }
+    }
 #ifdef VERTEX_UVS_B
     out.uv_b = plant;
 #endif
@@ -612,7 +667,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex.tangent, vertex.instance_index);
 #endif
 #ifdef VERTEX_COLORS
-    out.color = vec4<f32>(leaf_colour(col.rgb, mesh_functions::get_tag(vertex.instance_index), uv, plant), mark);
+    out.color = vec4<f32>(leaf_colour(col.rgb, mesh_functions::get_tag(vertex.instance_index), turns(uv), plant), mark);
 #endif
 #ifdef VERTEX_OUTPUT_INSTANCE_INDEX
     out.instance_index = vertex.instance_index;
@@ -634,7 +689,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 fn fragment(vin: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var in = vin;
 #ifdef VERTEX_COLORS
-    if shell_drop(in.color.a, in.position.xy, globals.frame_count) {
+    if shell_drop(in.color.a, in.position.xy, globals.frame_count) || over_drop(in.color.a, in.position.xy, globals.frame_count) {
         discard;
     }
     in.color.a = 1.0;
@@ -686,7 +741,10 @@ fn fragment(vin: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragmen
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }
+"#;
 
+/// [r46-trees] The light through a leaf, near and far (`far_trees`).
+pub(super) const LEAF_GLOW_SRC: &str = r#"
 // [r36-trees] (fix pass) The sun let through a leaf: a sunlit crown glows
 // from behind. The sun's diffuse light on the leaf's back face, at the
 // share a thin leaf lets through (0.42), where the sun reaches it (one
@@ -795,6 +853,15 @@ fn vertex(vertex: Vertex) -> VertexOutput {
         out.position = position_world_to_clip(sp);
     }
 #endif
+    // [r46-trees] An instanced plant goes over to its pictures whole; wholly
+    // over, all of it is in one point.
+    let over = gone_over(mesh_functions::get_tag(vertex.instance_index), world_from_local[3].xyz, view.lod_view_world_position);
+    if over > 0.0 {
+        mark = OVER_MARK + over;
+        if over >= 1.0 {
+            out.position = position_world_to_clip(world_from_local[3].xyz);
+        }
+    }
 #ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
     out.unclipped_depth = out.position.z;
     out.position.z = min(out.position.z, 1.0);
@@ -891,7 +958,7 @@ fn fragment(in: prepass_io::VertexOutput, @builtin(front_facing) is_front: bool)
         discard;
     }
 #ifdef VERTEX_COLORS
-    if shell_drop(in.color.a, in.position.xy, dither_frame()) {
+    if shell_drop(in.color.a, in.position.xy, dither_frame()) || over_drop(in.color.a, in.position.xy, dither_frame()) {
         discard;
     }
 #endif
@@ -966,7 +1033,7 @@ fn fragment(in: prepass_io::VertexOutput) {
         discard;
     }
 #ifdef VERTEX_COLORS
-    if shell_drop(in.color.a, in.position.xy, dither_frame()) {
+    if shell_drop(in.color.a, in.position.xy, dither_frame()) || over_drop(in.color.a, in.position.xy, dither_frame()) {
         discard;
     }
 #endif
@@ -982,8 +1049,33 @@ fn fragment(in: prepass_io::VertexOutput) {
 
 pub(super) fn add_shader(mut shaders: ResMut<Assets<Shader>>) {
     let common = common_wgsl();
-    let _ = shaders.insert(FOLIAGE_SHADER.id(), Shader::from_wgsl(format!("{MAIN_SRC}{common}"), "nd_app/foliage.wgsl"));
+    let _ = shaders.insert(FOLIAGE_SHADER.id(), Shader::from_wgsl(format!("{MAIN_SRC}{LEAF_GLOW_SRC}{common}"), "nd_app/foliage.wgsl"));
     let _ = shaders.insert(FOLIAGE_PREPASS_SHADER.id(), Shader::from_wgsl(format!("{PREPASS_SRC}{common}"), "nd_app/foliage_prepass.wgsl"));
+}
+
+/// A small `#ifdef` / `#else` / `#endif` preprocessor (nested), as
+/// Bevy's shader composer runs over these blocks.
+#[cfg(test)]
+pub(super) fn preprocess(src: &str, defs: &[&str]) -> String {
+    let mut out = String::new();
+    let mut stack: Vec<(bool, bool)> = Vec::new(); // (parent on, this branch on)
+    for line in src.lines() {
+        let t = line.trim();
+        let on = stack.last().map_or(true, |s| s.0 && s.1);
+        if let Some(d) = t.strip_prefix("#ifdef ") {
+            stack.push((on, defs.contains(&d.split_whitespace().next().unwrap_or(""))));
+        } else if t.starts_with("#else") {
+            let s = stack.last_mut().expect("an #ifdef");
+            s.1 = !s.1;
+        } else if t.starts_with("#endif") {
+            stack.pop().expect("an #ifdef");
+        } else if on {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    assert!(stack.is_empty(), "balanced");
+    out
 }
 
 #[cfg(test)]
@@ -1002,7 +1094,8 @@ mod tests {
     if shell_drop(m, p.xy, 3u) {{ discard; }}
     if lod_drop(p.xy, p.xy, 3u) || lod_gone(p.zw) || range_drop(p.xy, 5, 3u) || c < 0.2 {{ discard; }}
     let w = wind_at(vec3(0.0, 1.0, 0.0), 0.3, p.xy, 1.0, p.xyz, 1.0);
-    return vec4(leaf_colour(w, 16843009u, p.xy, p.zw), 1.0);
+    if over_drop(gone_over(3u, p.xyz, p.xyz), p.xy, 3u) {{ discard; }}
+    return vec4(leaf_colour(w, 16843009u, turns(p.xy), p.zw), 1.0);
 }}",
             common_wgsl().replace("#{MATERIAL_BIND_GROUP}", "2")
         );
@@ -1055,30 +1148,6 @@ mod tests {
         let i = src.find(start).expect("the function");
         let end = src[i..].find("\n}\n").expect("its end") + i + 3;
         src[i..end].to_string()
-    }
-
-    /// A small `#ifdef` / `#else` / `#endif` preprocessor (nested), as
-    /// Bevy's shader composer runs over these blocks.
-    fn preprocess(src: &str, defs: &[&str]) -> String {
-        let mut out = String::new();
-        let mut stack: Vec<(bool, bool)> = Vec::new(); // (parent on, this branch on)
-        for line in src.lines() {
-            let t = line.trim();
-            let on = stack.last().map_or(true, |s| s.0 && s.1);
-            if let Some(d) = t.strip_prefix("#ifdef ") {
-                stack.push((on, defs.contains(&d.split_whitespace().next().unwrap_or(""))));
-            } else if t.starts_with("#else") {
-                let s = stack.last_mut().expect("an #ifdef");
-                s.1 = !s.1;
-            } else if t.starts_with("#endif") {
-                stack.pop().expect("an #ifdef");
-            } else if on {
-                out.push_str(line);
-                out.push('\n');
-            }
-        }
-        assert!(stack.is_empty(), "balanced");
-        out
     }
 
     /// [r36-trees] (fix 3) The prepass's copy of Bevy's alpha test

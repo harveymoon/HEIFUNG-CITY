@@ -196,6 +196,9 @@ mod games;
 mod airlift;
 // [r36-trees] The leaf cards' and bark's material (wind, tint, crossfade).
 mod foliage;
+/// [r46-trees] Trees past the hand-over: pictures of the near ones.
+mod far_trees;
+mod tree_book;
 mod reset;
 mod citizens;
 // [r19-feat2] Where a lunch-goer is drawn (the selection box and clicks follow).
@@ -556,6 +559,9 @@ pub struct RenderStats {
     /// [r19-wild] The open-land forests: plants, near and far triangles,
     /// tiles; and the wild animals drawn now.
     pub forest: [usize; 4],
+    /// [r46-trees] The picture book of far trees (`tree_book`): plants with a
+    /// place in it, pages in use, megabytes on the graphics card.
+    pub tree_book: (usize, usize, f32),
     pub wildlife: usize,
     /// [r19-wild] Forest and animal mesh entities the main camera drew last
     /// frame (draw items before Bevy's batching) and their triangles:
@@ -782,7 +788,11 @@ impl Plugin for RenderPlugin {
         app.add_plugins(MaterialPlugin::<foliage::FoliageMaterial>::default())
             .add_systems(Startup, (foliage::add_shader, foliage::setup.after(setup)))
             .add_systems(PostUpdate, foliage::adopt.before(swap::swap_materials))
-            .add_systems(Update, foliage::sync_foliage.after(SimSet::Sync));
+            .add_systems(Update, (tree_book::sync_book, foliage::sync_foliage).chain().after(SimSet::Sync));
+        // [r46-trees] And the far trees' pictures of them.
+        tree_book::plugin(app);
+        app.add_plugins(MaterialPlugin::<far_trees::FarTreeMaterial>::default())
+            .add_systems(Startup, (far_trees::add_shaders, tree_book::setup, far_trees::setup.after(setup)));
         // [districts] The district layer; [tourism] visitors on foot, after
         // the citizens whose figure cache they share.
         app.init_resource::<districts::DistrictRender>().add_systems(Update, (districts::sync_district_layer, districts::sync_tourists.after(sync_citizens).before(lift_movers)).in_set(SimSet::Sync));

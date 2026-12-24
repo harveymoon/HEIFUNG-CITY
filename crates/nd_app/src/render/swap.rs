@@ -26,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::focus::{self, Focus};
 use super::car_paint::{CarPaint, CarPaintMaterial};
+use super::far_trees::{FarTree, FarTreeMaterial};
 use super::foliage::{Foliage, FoliageMaterial};
 use super::{heat, lights::WindowMaterial, BotTag, CarTag, CitizenTag, Lighting, Materials, Overlays, ParkedTag, ShipTag, TrainTag};
 
@@ -152,6 +153,8 @@ pub(super) struct SwapState {
     paints: ExtSwap<CarPaint>,
     /// [r36-trees] Leaf and bark stand-ins.
     foliage: ExtSwap<Foliage>,
+    /// [r46-trees] The far trees'.
+    far_trees: ExtSwap<FarTree>,
 }
 
 /// What an entity is, for heat (how hot) and the focus views (what lights up).
@@ -180,6 +183,7 @@ pub(super) fn swap_materials(
     mut paints: Query<(Entity, &mut MeshMaterial3d<CarPaintMaterial>, Option<&SwapOriginalExt<CarPaint>>, HeatTags, FocusTags, GhostTags, Has<super::vehicles::CarDetail>)>,
     mut fol_mats: ResMut<Assets<FoliageMaterial>>,
     mut fols: Query<(Entity, &mut MeshMaterial3d<FoliageMaterial>, Option<&SwapOriginalExt<Foliage>>, HeatTags, FocusTags, GhostTags)>,
+    (mut far_mats, mut fars): (ResMut<Assets<FarTreeMaterial>>, Query<(Entity, &mut MeshMaterial3d<FarTreeMaterial>, Option<&SwapOriginalExt<FarTree>>, HeatTags, FocusTags, GhostTags)>),
 ) {
     let want = View::wanted(&overlays, &lighting, tools.as_deref().and_then(Ghost::wanted));
     // [r25-quickfix] A data layer's lit city by day, flat after dark.
@@ -262,6 +266,13 @@ pub(super) fn swap_materials(
         }
         let key_of = |o: &StandardMaterial| key_for(want, o, heat_tags, focus_tags, ghost_tags, false);
         swap_ext(&mut commands, e, &mut mat, orig, key_of, &mut state.foliage, &mut fol_mats, |f| f.cut = Default::default());
+    }
+    for (e, mut mat, orig, heat_tags, focus_tags, ghost_tags) in &mut fars {
+        if !changed && !mat.is_changed() {
+            continue;
+        }
+        let key_of = |o: &StandardMaterial| key_for(want, o, heat_tags, focus_tags, ghost_tags, false);
+        swap_ext(&mut commands, e, &mut mat, orig, key_of, &mut state.far_trees, &mut far_mats, |_| ());
     }
     let window_k = match want {
         View::Normal => None,
@@ -424,7 +435,7 @@ mod tests {
     fn views_restore_the_originals() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).add_plugins(AssetPlugin::default());
-        app.init_asset::<StandardMaterial>().init_asset::<WindowMaterial>().init_asset::<CarPaintMaterial>().init_asset::<FoliageMaterial>().init_asset::<Image>();
+        app.init_asset::<StandardMaterial>().init_asset::<WindowMaterial>().init_asset::<CarPaintMaterial>().init_asset::<FoliageMaterial>().init_asset::<FarTreeMaterial>().init_asset::<Image>();
         app.init_resource::<Lighting>().init_resource::<Overlays>().init_resource::<SwapState>();
         let (red, car_paint, overlay) = {
             let mut m = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
@@ -443,6 +454,9 @@ mod tests {
         // photo colours in heat vision and every data layer).
         let leaf_mat = app.world_mut().resource_mut::<Assets<FoliageMaterial>>().add(FoliageMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), ..default() }, extension: Foliage { cut: Default::default(), params: Default::default() } });
         let leaves = app.world_mut().spawn(MeshMaterial3d(leaf_mat.clone())).id();
+        // [r46-trees] And the same tree far off.
+        let far_mat = app.world_mut().resource_mut::<Assets<FarTreeMaterial>>().add(FarTreeMaterial { base: StandardMaterial::default(), extension: FarTree { cut: Default::default(), params: Default::default(), table: Default::default(), color: None, normal: None, depth: None } });
+        let far = app.world_mut().spawn(MeshMaterial3d(far_mat.clone())).id();
         let check = |app: &mut App, stand_in: bool| {
             let w = app.world();
             let wall_m = &w.get::<MeshMaterial3d<StandardMaterial>>(wall).unwrap().0;
@@ -450,6 +464,7 @@ mod tests {
             let glow_m = &w.get::<MeshMaterial3d<WindowMaterial>>(glow).unwrap().0;
             let leaves_m = &w.get::<MeshMaterial3d<FoliageMaterial>>(leaves).unwrap().0;
             assert_eq!(*leaves_m != leaf_mat, stand_in);
+            assert_eq!(w.get::<MeshMaterial3d<FarTreeMaterial>>(far).unwrap().0 != far_mat, stand_in);
             if stand_in {
                 // Cut out as the leaf it stands in for.
                 let f = w.resource::<Assets<FoliageMaterial>>();

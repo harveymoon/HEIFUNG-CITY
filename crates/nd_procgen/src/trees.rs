@@ -374,6 +374,11 @@ impl LeafCell {
 /// reads as one).
 pub const SHELL_U: f32 = 2.0;
 
+/// [r46-trees] How far a plant's tip sways for each meter of its height, and
+/// at most ([`sway`]; the far trees' cards bend as much: `nd_app` `far_trees`).
+pub const SWAY_A_METER: f32 = 0.03;
+pub const SWAY_MOST: f32 = 0.7;
+
 /// [r36-trees] How far the wind sways a point of a plant per unit of wind
 /// (metres, before the material's wind strength), stored in its colour's
 /// alpha: nothing at the foot, rising with the square of the height up the
@@ -382,7 +387,7 @@ pub const SHELL_U: f32 = 2.0;
 pub fn sway(rise: f32, out: f32, h: f32) -> f32 {
     let h = h.max(0.5);
     let t = (rise / h).clamp(0.0, 1.2);
-    ((t * t) * (0.03 * h).min(0.7) + 0.02 * out.min(6.0) * t.min(1.0)).clamp(0.0, 1.0)
+    ((t * t) * (SWAY_A_METER * h).min(SWAY_MOST) + 0.02 * out.min(6.0) * t.min(1.0)).clamp(0.0, 1.0)
 }
 
 /// [r36-trees] The vertex counts of the leaves and bark in every layer of a
@@ -2156,7 +2161,7 @@ mod tests {
     /// every three meters: the "black lampshade" in the planters.)
     #[test]
     fn a_spruce_is_needles_from_its_lowest_bough_to_its_tip() {
-        use crate::tree_pictures::{shoot, tests::atlas, Film, Model, Part, View};
+        use crate::tree_pictures::{shoot, tests::atlas, Film, Lens, Model, Part, View};
         for (h, canopy) in [(3.0f32, 0.6f32), (4.5, 1.1), (6.5, 1.4), (9.0, 1.8), (14.0, 3.0), (22.0, 5.0)] {
             for k in 0..3 {
                 let w = Vec2::new(13.7 * k as f32 + 3.3, -7.9 * k as f32 + 2.1);
@@ -2170,7 +2175,7 @@ mod tests {
                 for to in around.chain([Vec3::new(0.02, 1.0, 0.0), Vec3::new(0.3, -1.0, 0.1)]) {
                     let n = 240;
                     let view = View::from(to.normalize(), (lo + hi) * 0.5, (hi - lo).length() * 0.5);
-                    let film = shoot(&m, &view, n, atlas());
+                    let film = shoot(&m, &view, [n, n], atlas(), Lens::Near);
                     let (mut needles, mut bare) = (0, 0);
                     for i in 0..n * n {
                         let Some(p) = film.point(&m, i) else { continue };
@@ -2185,7 +2190,7 @@ mod tests {
                     // Closed down its middle: three rows in four of the
                     // crown have no daylight on the stem's line.
                     if to.y.abs() < 0.5 {
-                        let stem = |y: f32| { let d = Vec3::new(w.x, y, w.y) - view.center; ((d.dot(view.right) / view.radius * 0.5 + 0.5) * n as f32, (d.dot(view.up) / view.radius * 0.5 + 0.5) * n as f32) };
+                        let stem = |y: f32| { let d = Vec3::new(w.x, y, w.y) - view.center; ((d.dot(view.right) / view.half.x * 0.5 + 0.5) * n as f32, (d.dot(view.up) / view.half.y * 0.5 + 0.5) * n as f32) };
                         let rows = 60;
                         let open = (0..rows).filter(|r| { let (x, y) = stem(low + (h * 0.95 - low) * (*r as f32 + 0.5) / rows as f32); film.tri[y as usize * n + x as usize] == Film::NONE }).count();
                         assert!(open * 10 <= rows, "{h} m spruce {k} from {to}: daylight through {open} of {rows}");
