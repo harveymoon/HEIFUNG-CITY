@@ -15,10 +15,12 @@
 //! and stands in the ground and among its neighbors as a solid thing.
 //!
 //! The hand-over ([`reach`]) is one fade for a whole plant: the near parts
-//! (`foliage`) are dropped where the card is drawn, by the same moving
-//! noise. The card sits on the plant's front, so what is hidden behind a
+//! (`plants`, `foliage`) are dropped where the card is drawn, by the same
+//! moving noise. The card sits on the plant's front, so what is hidden behind a
 //! house is thrown away before the shader runs; what shows is decided in
-//! the prepass, and the main pass draws only what the prepass left.
+//! the prepass, and the main pass draws only what the prepass left. (In a
+//! view where they are see-through, `swap`, they are not in the prepass, and
+//! the main pass decides.)
 //!
 //! The materials' parameters (wind, season, night) are the foliage's own
 //! (`foliage::sync_foliage`), and so are their stand-ins in the other views
@@ -34,7 +36,7 @@ use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, Mater
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError};
 use bevy::shader::{Shader, ShaderRef};
 use nd_procgen::leaf_outline::CORNERS;
-use nd_procgen::terrain::forest::Instance;
+use nd_procgen::tree_models::Instance;
 use nd_procgen::tree_pictures::{reach, BORDER, BRIGHTEST, GRID, LEVELS, PIXELS};
 
 pub(super) type FarTreeMaterial = ExtendedMaterial<StandardMaterial, FarTree>;
@@ -62,8 +64,9 @@ pub(super) struct FarTree {
 const SHADER: Handle<Shader> = uuid_handle!("6d1f3b92-08c5-4e7a-b2d4-91f0c7a5e368");
 const PREPASS_SHADER: Handle<Shader> = uuid_handle!("e27a90c4-5b1d-43f8-86ce-3d9f14b7a052");
 
-/// Which way a plant is turned (about its foot), its scale across and up.
-const STAND: MeshVertexAttribute = MeshVertexAttribute::new("PlantStand", 460_001, VertexFormat::Float32x3);
+/// Which way a plant is turned (about its foot), its scale along, up and
+/// across.
+const STAND: MeshVertexAttribute = MeshVertexAttribute::new("PlantStand", 460_001, VertexFormat::Float32x4);
 /// Its model's row in the book and, from bit 16 on, which corner of its card
 /// this is; its tint and hand-over (`foliage::tint_tag`, [`tagged`]).
 const WHO: MeshVertexAttribute = MeshVertexAttribute::new("PlantWho", 460_002, VertexFormat::Uint32x2);
@@ -91,6 +94,13 @@ impl MaterialExtension for FarTree {
             if let Some(f) = d.fragment.as_mut() {
                 f.shader_defs.push("VERTEX_COLORS".into());
             }
+            // See-through they are not in the prepass.
+            let blend = key.mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS);
+            if blend != MeshPipelineKey::BLEND_OPAQUE {
+                if let Some(f) = d.fragment.as_mut() {
+                    f.shader_defs.push("SEE_THROUGH".into());
+                }
+            }
             // The prepass wrote the crowns' own depth: the cards, which stand
             // before them, leave it.
             if key.mesh_key.contains(MeshPipelineKey::DEPTH_PREPASS) {
@@ -117,6 +127,12 @@ pub(super) fn tagged(tint: u32, h: f32) -> u32 {
     (tint & 0x00ff_ffff) | ((reach(h) / STEP).round() as u32).clamp(2, 255) << 24
 }
 
+/// How far from the camera a plant with this tag is wholly over to its
+/// pictures (the shaders' `gone_over`), on a screen 1080 lines high.
+pub(super) fn over_at(tag: u32) -> f32 {
+    (tag >> 24) as f32 * STEP * (1.0 + HALF)
+}
+
 /// How much farther than [`reach`] the hand-over is for this camera: a
 /// screen of more lines (or a longer lens) shows a tree larger. By the
 /// square root: at twice the lines the pictures are seen a little softer,
@@ -136,48 +152,31 @@ pub(super) fn stretch_of(projection: &Projection, camera: &Camera, nature: Natur
 
 // ── the mesh ────────────────────────────────────────────────────────────────
 
-/// A plant for [`cards`]: its model's row in the book, where it stands, its
-/// tag ([`tagged`]).
-pub(super) struct Standing {
-    pub row: u32,
-    pub at: Instance,
-    pub tag: u32,
-}
-
-/// What a renderer needs to draw plants far off: the book and the material.
-#[derive(bevy::ecs::system::SystemParam)]
-pub(super) struct Far<'w> {
-    pub book: ResMut<'w, TreeBook>,
-    bc: Res<'w, super::tree_book::Packed>,
-    pub mat: Res<'w, FarTreeMat>,
-}
-
-impl Far<'_> {
-    /// A plant `h` meters tall, with a place in the book.
-    pub(super) fn standing(&mut self, palette: &nd_procgen::palette::Palette, at: Instance, h: f32) -> Standing {
-        Standing { row: self.book.place(palette, at.key, self.bc.0), tag: tagged(super::foliage::tint_tag(at.leaf), h), at }
-    }
+/// A plant's mesh tag, near and far: its tint and where it goes over.
+pub(super) fn tag_of(p: &Instance) -> u32 {
+    tagged(super::foliage::tint_tag(p.leaf), p.height())
 }
 
 /// The cards of many plants as one mesh, and the room they take.
-pub(super) fn cards(plants: &[&Standing]) -> (Mesh, bevy::camera::primitives::Aabb) {
+pub(super) fn cards(book: &TreeBook, plants: &[Instance]) -> (Mesh, bevy::camera::primitives::Aabb) {
     let n = plants.len() * CORNERS;
     let (mut foot, mut stand, mut who, mut index) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(plants.len() * (CORNERS - 2) * 3));
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
     for p in plants {
-        let base = foot.len() as u32;
+        let (base, row, tag) = (foot.len() as u32, book.row(p.key), tag_of(p));
         for k in 0..CORNERS as u32 {
-            foot.push(p.at.at.to_array());
-            stand.push([p.at.turn, p.at.scale.x, p.at.scale.y]);
-            who.push([p.row | k << 16, p.tag]);
+            foot.push(p.at.to_array());
+            stand.push([p.turn, p.scale.x, p.scale.y, p.scale.z]);
+            who.push([row | k << 16, tag]);
         }
         for k in 1..CORNERS as u32 - 1 {
             index.extend([base, base + k, base + k + 1]);
         }
-        // (No model is wider or taller than this at its own size.)
-        let room = Vec3::new(15.0, 26.0, 15.0) * p.at.scale;
-        lo = lo.min(p.at.at - Vec3::new(room.x, 6.0, room.z));
-        hi = hi.max(p.at.at + room);
+        // (No model reaches farther out or stands taller than this:
+        // `tree_models`' tests.)
+        let (wide, tall) = (15.0 * p.scale.x.max(p.scale.z), 1.25 * p.height() + 0.5 * p.scale.y);
+        lo = lo.min(p.at - Vec3::new(wide, 1.0, wide));
+        hi = hi.max(p.at + Vec3::new(wide, tall + 1.0, wide));
     }
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::RENDER_WORLD);
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, foot);
@@ -203,9 +202,10 @@ const LEAF_OPEN: f32 = 0.85;
 /// white veins over every crown).
 const CROWN_GLOSS: f32 = 0.25;
 
-/// A point of a crown looks for its shadow this much of the plant's radius
-/// nearer to the sun: a texel's depth is the mean of the leaves it shows, so
-/// it lies behind the foremost of them, and in their shadow it was a dark pit.
+/// A leafy point of a crown looks for its shadow this much of the plant's
+/// radius nearer to the sun: a texel's depth is the mean of the leaves it
+/// shows, so it lies behind the foremost of them, and in their shadow it was a
+/// dark pit. (Bark is solid, and stays in the shade it stands in.)
 const SHADE_FREE: f32 = 0.17;
 
 pub(super) fn setup(mut commands: Commands, mats: Res<Materials>, std_mats: Res<Assets<StandardMaterial>>, mut far: ResMut<Assets<FarTreeMaterial>>) {
@@ -293,8 +293,8 @@ struct PlantTable {
 struct CardIn {
     @builtin(instance_index) instance_index: u32,
     @location(0) foot: vec3<f32>,
-    // How it is turned, its scale across and up.
-    @location(1) stand: vec3<f32>,
+    // How it is turned, its scale along, up and across.
+    @location(1) stand: vec4<f32>,
     // Its row and corner; its tint and hand-over.
     @location(2) who: vec2<u32>,
 }
@@ -319,9 +319,10 @@ struct CardOut {
     @location(7) @interpolate(flat) shares: vec3<f32>,
     // The three pictures (across | up << 8), the row.
     @location(8) @interpolate(flat) cells: vec4<u32>,
-    // The turn's cosine and sine, the scale across and up.
+    // The turn's cosine and sine, the scale along and up.
     @location(9) @interpolate(flat) stand: vec4<f32>,
-    @location(10) @interpolate(flat) tint: vec3<f32>,
+    // xyz: the leaves' tint; w: the scale across.
+    @location(10) @interpolate(flat) tint: vec4<f32>,
     @location(11) @interpolate(flat) instance_index: u32,
 #ifdef MOTION_VECTOR_PREPASS
     // How far the wind moved it since the last frame.
@@ -370,7 +371,7 @@ fn card(v: CardIn, time: f32, before: f32) -> CardOut {
     let body = plants.rows[row].body;
     let page = plants.rows[row].page;
     let t = vec2<f32>(cos(v.stand.x), sin(v.stand.x));
-    let size = v.stand.yzy;
+    let size = v.stand.yzw;
     let foot = (mesh_functions::get_world_from_local(v.instance_index) * vec4<f32>(v.foot, 1.0)).xyz;
     let middle = foot + turned(body.xyz * size, t);
     // From the plant's middle to the eye, in the plant's own space.
@@ -415,22 +416,25 @@ fn card(v: CardIn, time: f32, before: f32) -> CardOut {
     // Texels to a pixel. (Half a level sharper on the screen, where the
     // frames are blended.)
     let pixels = abs(view.clip_from_view[1][1]) * view.viewport.w * 0.5 / max(out.position.w, 0.001);
-    let level = log2(page.w / (pow(size.x * size.x * size.y, 1.0 / 3.0) * max(pixels, 0.000001))) - select(0.5, 0.0, parallel());
+    let level = log2(page.w / (pow(size.x * size.y * size.z, 1.0 / 3.0) * max(pixels, 0.000001))) - select(0.5, 0.0, parallel());
     let over = gone_over(v.who.y, foot, view.lod_view_world_position);
     out.step2 = vec4<f32>(d.step, clamp(level, 0.0, LAST_LEVEL), over);
     out.stand = vec4<f32>(t, size.xy);
-    out.tint = leaf_colour(vec3<f32>(1.0), v.who.y, page.z > 0.5, foot.xz);
+    out.tint = vec4<f32>(leaf_colour(vec3<f32>(1.0), v.who.y, page.z > 0.5, foot.xz), size.z);
     out.instance_index = v.instance_index;
 #ifdef MOTION_VECTOR_PREPASS
     out.moved = wind - wind_at(vec3<f32>(0.0), sway, foot.xz, size.y, vec3<f32>(0.0), before);
 #endif
-    // The near tree is drawn, or its pictures are not in: every corner in one
-    // point.
-    if over <= 0.0 || page.y < 0.0 {
+    // The near tree is drawn, or its pictures are not in, or there is next to
+    // nothing of it to see: every corner in one point.
+    if over <= 0.0 || page.y < 0.0 || h * size.y * pixels < LEAST {
         out.position = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     return out;
 }
+
+// A plant is drawn from this many pixels tall.
+const LEAST: f32 = 0.4;
 
 fn cell_code(c: vec2<f32>) -> u32 {
     return u32(c.x) | u32(c.y) << 8u;
@@ -460,10 +464,12 @@ fn placed(cell: vec2<f32>, to: vec3<f32>, p: vec3<f32>, radius: f32, half: f32) 
 }
 
 // What a card shows at a fragment (`tree_pictures::Pictures::seen`): how much
-// of it is plant, how far toward the eye that lies, the color of what is not
-// leaf and of what is, the normal (in the plant's own space).
+// of it is plant, how much of that is leaf, how far toward the eye it lies,
+// the color of what is not leaf and of what is, the normal (in the plant's own
+// space).
 struct Shown {
     share: f32,
+    leafy: f32,
     near: f32,
     wood: vec3<f32>,
     leaf: vec3<f32>,
@@ -498,6 +504,7 @@ fn add_picture(s: ptr<function, Shown>, code: u32, share: f32, at: vec2<f32>, st
     let t = max(-nz, 0.0);
     let n = normalize(vec3<f32>(p.x - select(-t, t, p.x >= 0.0), p.y - select(-t, t, p.y >= 0.0), nz));
     (*s).share += k;
+    (*s).leafy += k * there.x;
     (*s).near += k * (near0 + near1 * (there.y * 2.0 - 1.0));
     (*s).wood += color.rgb * (k * (1.0 - there.x));
     (*s).leaf += color.rgb * (k * there.x);
@@ -512,11 +519,12 @@ fn shown(in: CardOut) -> Shown {
     add_picture(&s, in.cells.y, in.shares.y, in.at01.zw, in.step01.zw, in.near0.y, in.near1.y, row, level);
     add_picture(&s, in.cells.z, in.shares.z, in.at2, in.step2.xy, in.near0.z, in.near1.z, row, level);
     let k = 1.0 / max(s.share, 0.00001);
+    s.leafy *= k;
     s.near *= k;
     s.wood *= k * PICTURE_GAIN;
     s.leaf *= k * PICTURE_GAIN;
     // (A normal goes by the inverse of the scale.)
-    let n = turned(s.normal / vec3<f32>(in.stand.z, in.stand.w, in.stand.z), in.stand.xy);
+    let n = turned(s.normal / vec3<f32>(in.stand.z, in.stand.w, in.tint.w), in.stand.xy);
     s.normal = n / max(length(n), 0.00001);
     return s;
 }
@@ -579,22 +587,29 @@ fn fragment(in: CardOut) -> FragmentOutput {
     let world = surface_at(in, s.near);
     let clip = position_world_to_clip(world);
     let depth = clip.z / clip.w;
+    var chosen = false;
 #ifdef DEPTH_PREPASS
-    // The prepass chose what is seen here: this plant, or something else.
-    if s.share < 0.01 || abs(depth - drawn) > drawn * 0.0005 {
+#ifdef SEE_THROUGH
+    if depth < drawn {
         discard;
     }
 #else
-    if hole(s.share, in.position.xy, globals.frame_count) {
+    // The prepass chose what is seen here: this plant, or something else.
+    chosen = true;
+    if s.share < 0.01 || abs(depth - drawn) > drawn * 0.0005 {
         discard;
     }
 #endif
+#endif
+    if !chosen && hole(s.share, in.position.xy, globals.frame_count) {
+        discard;
+    }
     var v: VertexOutput;
     v.position = vec4<f32>(in.position.xy, depth, in.position.w);
-    let free = plants.rows[in.cells.w].body.w * in.stand.z * SHADE_FREE;
+    let free = plants.rows[in.cells.w].body.w * max(in.stand.z, in.tint.w) * SHADE_FREE * s.leafy;
     v.world_position = vec4<f32>(world + lights.directional_lights[0].direction_to_light * free, 1.0);
     v.world_normal = s.normal;
-    let leaf = s.leaf * in.tint;
+    let leaf = s.leaf * in.tint.xyz;
     v.color = vec4<f32>(s.wood + leaf, 1.0);
 #ifdef VERTEX_OUTPUT_INSTANCE_INDEX
     v.instance_index = in.instance_index;
@@ -677,14 +692,15 @@ mod tests {
     /// knowing its plant, and a box round them all.
     #[test]
     fn a_plant_is_one_card() {
-        use nd_procgen::terrain::forest::{ModelKey, Species};
-        let at = |x: f32| Instance { key: ModelKey { species: Species::Oak, variant: 0, shape: 0, burnt: false }, at: Vec3::new(x, 3.0, -x), turn: 0.5, scale: Vec3::new(0.9, 1.1, 0.9), leaf: [1.0; 3] };
-        let plants = [Standing { row: 3, at: at(10.0), tag: tagged(foliage::tint_tag([0.5, 1.0, 0.25]), 18.0) }, Standing { row: 7, at: at(-40.0), tag: 0 }];
-        let (m, b) = cards(&plants.iter().collect::<Vec<_>>());
+        use nd_procgen::trees::Species;
+        let at = |sp: Species, x: f32, h: f32| Instance::grown(sp, Vec3::new(x, 3.0, -x), h, 0.3 * h, false, [0.5, 1.0, 0.25]);
+        let plants = [at(Species::Oak, 10.0, 18.0), at(Species::Bush, -40.0, 1.0)];
+        // (A book that knows neither: the row that is never in.)
+        let (m, b) = cards(&TreeBook::default(), &plants);
         assert_eq!((m.count_vertices(), m.indices().unwrap().len()), (12, 24));
         assert!(b.min().x < -45.0 && b.max().x > 15.0 && b.max().y > 20.0);
         let Some(bevy::mesh::VertexAttributeValues::Uint32x2(who)) = m.attribute(WHO) else { panic!("who") };
-        assert_eq!(who.iter().map(|w| (w[0] & 0xffff, w[0] >> 16)).collect::<Vec<_>>(), (0..12).map(|k| (if k < 6 { 3 } else { 7 }, k % 6)).collect::<Vec<_>>());
+        assert_eq!(who.iter().map(|w| (w[0] & 0xffff, w[0] >> 16)).collect::<Vec<_>>(), (0..12).map(|k| (ROWS as u32 - 1, k % 6)).collect::<Vec<_>>());
         let tag = who[0][1];
         assert_eq!((tag & 255, tag >> 8 & 255, tag >> 16 & 255), (64, 128, 32));
         assert_eq!((tag >> 24) as f32 * STEP, 216.0, "an 18 m tree is handed over at 216 m");

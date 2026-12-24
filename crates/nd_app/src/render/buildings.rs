@@ -183,9 +183,9 @@ pub(crate) fn building_geometry(world: &World, kit: Kit, styles: &StyleBook, id:
     building_geometry_with(world, kit, styles, id, true)
 }
 
-/// [RA6] As [`building_geometry`]; `live_parked` false draws its parked
-/// cars into the mesh (the building viewer, which spawns no lot cars).
-pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook, id: BuildingId, live_parked: bool) -> Option<Geometry> {
+/// [RA6] As [`building_geometry`]; `live` false draws its parked cars and its
+/// plants into the mesh (the building viewer, which spawns neither).
+pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook, id: BuildingId, live: bool) -> Option<Geometry> {
     let b = world.buildings.get(id)?;
     // [airport] The whole field is drawn by `render/airport.rs`.
     // [r34-offroad] So is the military base (`render/military.rs`).
@@ -245,8 +245,10 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
         ads: Some(nd_procgen::ads::AdSource(&ad_source)),
         shop_marks: &shop_marks,
         own: own.as_ref(),
-        // [r18-detail] Its parked cars stand as vehicles (render/lot_cars.rs).
-        live_parked,
+        // [r18-detail] Its parked cars stand as vehicles (render/lot_cars.rs),
+        // [r46-trees] its plants as instances (render/plants.rs).
+        live_parked: live,
+        live_trees: live,
         ground: probe.as_ref().map(|_| nd_procgen::buildings::GroundSource(&ground_at)),
         kept_trees: &kept_at,
         // [r42-look] Its own wall color, glass, roof and dirt.
@@ -264,7 +266,7 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
             // [r43-color] And in its own style: among the neighbors it had.
             let (coat, among) = if d.seed == b.seed { (styles.coat(id), styles.neighbours(id)) } else { (styles.coat_coming_down(id), styles.neighbors_coming_down(id)) };
             let age_days = world.clock.tick.saturating_sub(d.built) as f32 / nd_sim::clock::MINUTES_PER_DAY as f32;
-            let extras = Extras { powered: b.powered, park: lot.park.as_ref(), demolition: Some(d.progress), neighbours: among, animated_cranes: true, look: d.look, coat, age_days, ..Extras::default() };
+            let extras = Extras { powered: b.powered, park: lot.park.as_ref(), demolition: Some(d.progress), neighbours: among, animated_cranes: true, look: d.look, coat, age_days, live_trees: live, ..Extras::default() };
             generate_building(lot, d.land_use, d.floors, d.tier, d.condition, d.seed, kit.rules, kit.palette, &extras)
         }
         None => generate_building(lot, b.land_use, b.floors, b.tier, b.condition, b.seed, kit.rules, kit.palette, &extras),
@@ -318,7 +320,8 @@ fn kept_wild_spots(world: &World, kit: Kit, lot: nd_sim::LotId, poly: &[nd_sim::
 /// [r5-layered] Squash a building's geometry (heights over its ground) so
 /// its top is at most `room` up.
 pub(crate) fn fit_under(g: &mut Geometry, room: f32) {
-    let top = g.parts.iter().chain(g.detail.iter().flatten()).flat_map(|p| p.positions.iter()).map(|p| p[1]).fold(0.0f32, f32::max);
+    let built = g.parts.iter().chain(g.detail.iter().flatten()).flat_map(|p| p.positions.iter()).map(|p| p[1]);
+    let top = built.chain(g.trees.iter().map(|t| t.at.y + t.height())).fold(0.0f32, f32::max);
     if room <= 0.5 || top <= room {
         return;
     }
@@ -340,6 +343,10 @@ pub(crate) fn fit_under(g: &mut Geometry, room: f32) {
     }
     for c in g.parked.iter_mut() {
         c.at.y *= k;
+    }
+    for t in g.trees.iter_mut() {
+        t.at.y *= k;
+        t.scale.y *= k;
     }
 }
 
@@ -454,7 +461,7 @@ pub(super) fn sync_buildings(
         state.pending_chunks.clear();
         state.chunk_dirty_since.clear();
         for (_, chunk) in state.chunks.drain() {
-            for e in chunk.entities {
+            for e in chunk.entities.into_iter().chain(chunk.grove.map(|g| g.grove)) {
                 commands.entity(e).despawn();
             }
         }
@@ -702,10 +709,12 @@ fn chunk_groups(sim: &mut Sim, assets: &GameAssets, keys: &HashSet<LayerKey>) ->
 /// and bays, plant sites.
 #[allow(clippy::too_many_arguments)]
 fn swap_in(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, sim: &mut Sim, state: &mut RenderState, stats: &mut RenderStats, r: &mut ReadyLayer, work: u64) {
+    let mut plants = None;
     if let Some(chunk) = state.chunks.remove(&r.key) {
         for e in chunk.entities {
             commands.entity(e).despawn();
         }
+        plants = chunk.grove;
     }
     for mut d in r.drawn.drain(..) {
         let id = d.id;
@@ -783,8 +792,8 @@ fn swap_in(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials,
     } else {
         state.far.set_live(r.key.0, r.near_at.is_some() && !r.base.is_empty());
     }
-    let chunk = spawn_layer(commands, meshes, mats, r, work, near, far);
-    if !chunk.entities.is_empty() {
+    let chunk = spawn_layer(commands, meshes, mats, r, plants, work, near, far);
+    if !chunk.entities.is_empty() || chunk.grove.is_some() {
         state.chunks.insert(r.key, chunk);
     }
     stats.chunks.rebuilt += 1;
@@ -819,17 +828,18 @@ pub(super) fn detail_stats(state: Res<RenderState>, cams: Query<&GlobalTransform
 /// [r13-detail] Count the mesh entities the camera drew last frame, and
 /// those under a distance band, for `status.render`.
 /// [r21-lod] The near base meshes and far cells carry a range too but are
-/// not detail: counted apart, with the building triangles drawn.
+/// not detail: counted apart, with the building triangles drawn. (Their
+/// gardens' plants are counted with all plants: `plants`.)
 #[allow(clippy::type_complexity)]
 pub(super) fn mesh_stats(
-    q: Query<(&ViewVisibility, Has<bevy::camera::visibility::VisibilityRange>, Option<&super::far_lod::DrawnTris>, Option<&super::far_lod::LodCell>, Has<super::far_lod::DetailShadow>, Has<BuildingTag>, Has<NotShadowReceiver>), With<Mesh3d>>,
+    q: Query<(&ViewVisibility, Has<bevy::camera::visibility::VisibilityRange>, Option<&super::far_lod::DrawnTris>, Option<&super::far_lod::LodCell>, Has<super::far_lod::DetailShadow>, Has<BuildingTag>, Has<NotShadowReceiver>, (Has<super::plants::Part>, Has<super::plants::Grove>)), With<Mesh3d>>,
     mut stats: ResMut<RenderStats>,
 ) {
     let (mut all, mut banded, mut tris) = (0, 0, 0);
     // Building meshes drawn by kind: near base, far cell, glow, detail,
     // the rest (live layers' walls, cranes, rigs); meshes and triangles.
     let mut kinds = [[0usize; 2]; 5];
-    for (v, ranged, t, cell, det, bld, glow) in &q {
+    for (v, ranged, t, cell, det, bld, glow, plant) in &q {
         if v.get() {
             all += 1;
             let (nb, fc) = (cell.is_some_and(|c| !c.far), cell.is_some_and(|c| c.far));
@@ -837,7 +847,7 @@ pub(super) fn mesh_stats(
             let n = t.map_or(0, |t| t.0 as usize);
             tris += n;
             // Weathered twins carry the marks, not the tag.
-            if bld || t.is_some() {
+            if bld && plant == (false, false) || t.is_some() {
                 let k = if nb { 0 } else if fc { 1 } else if glow { 2 } else if det { 3 } else { 4 };
                 kinds[k][0] += 1;
                 kinds[k][1] += n;

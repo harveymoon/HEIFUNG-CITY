@@ -491,8 +491,8 @@ pub(super) fn sync_wildlife(
     }
     if detail == NatureDetail::Off {
         stats.wildlife = 0;
-        stats.nature_drawn[2] = 0;
-        stats.nature_drawn[3] = 0;
+        stats.animals_drawn[0] = 0;
+        stats.animals_drawn[1] = 0;
         return;
     }
     let (at, height) = camera_ground(w, &cam);
@@ -500,8 +500,8 @@ pub(super) fn sync_wildlife(
         despawn_all(&mut commands, &mut *st);
         stats.wildlife = 0;
         if height > MAX_HEIGHT {
-            stats.nature_drawn[2] = 0;
-            stats.nature_drawn[3] = 0;
+            stats.animals_drawn[0] = 0;
+            stats.animals_drawn[1] = 0;
             return;
         }
     }
@@ -588,8 +588,8 @@ pub(super) fn sync_wildlife(
         tf.translation = pos;
         tf.rotation = rot;
     }
-    stats.nature_drawn[2] = items;
-    stats.nature_drawn[3] = tris;
+    stats.animals_drawn[0] = items;
+    stats.animals_drawn[1] = tris;
 }
 
 fn near_road(ways: &NearWays, p: SVec2, reach: f32) -> bool {

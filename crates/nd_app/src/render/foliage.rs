@@ -11,26 +11,23 @@
 //!   the land, the leaves flutter on top. How far a vertex may move is its
 //!   colour's alpha (`nd_procgen::trees::sway`), whose plant it belongs to
 //!   its second UV set (the plant's place: world x, z for a merged mesh, the
-//!   model's own (0, 0) for an instanced tree);
+//!   model's own (0, 0) for an instanced plant, as the city's are);
 //! - **tints** an instanced tree by its `MeshTag` (the leaf colour of that
 //!   tree over the model's white), and turns deciduous leaves autumnal in a
 //!   cool stretch of days where the climate has seasons ([`autumn`]: the
 //!   game has no calendar), each tree at its own pace;
-//! - **dissolves** the forest's detail cards into its base past
-//!   [`FADE_AT`]: every fragment of a tree's detail tests the distance from
-//!   the main camera to the tree against a dither, so the hand-over is a
-//!   smooth dissolve, not a pop (`Lod`); a tree's detail wholly past it is
-//!   collapsed in the vertex shader (costs no fragments);
-//! - **fades a chunk's detail layers** at their band's end by each vertex's
-//!   own distance, with noise that moves every frame (`range_drop` in the
-//!   WGSL; Bevy measured from the merged mesh's origin, the world origin,
-//!   with a fixed 4 x 4 pattern), and **eases the alpha test** from 0.5 up
-//!   close to 0.22 in the atlas's small mips (`leaf_cut`), so a distant
-//!   crown fills out;
-//! - **brings in the far crowns** (`nd_procgen::trees::far_shell`, fix 4):
-//!   a solid leafy shell the size of each crown, dithered in over the outer
-//!   cards' fade ([`shell_band`]), where the cards are a few pixels and cannot hold the
-//!   crown's mass (`shell_mark`, `shell_drop` in the WGSL);
+//! - **hands a plant over** to its pictures ([r46-trees] `far_trees`): every
+//!   fragment of an instanced plant tests the distance from the main camera
+//!   to the plant against a dither, so the whole plant dissolves into its
+//!   card, not a pop (`gone_over`); wholly over, it is collapsed in the vertex
+//!   shader (costs no fragments);
+//! - **dissolves** the undergrowth past [`FADE_AT`] the same way ([`Lod`]);
+//! - **fades a merged mesh's detail layers** (a pot in a yard) at their band's
+//!   end by each vertex's own distance, with noise that moves every frame
+//!   (`range_drop` in the WGSL; Bevy measured from the merged mesh's origin,
+//!   the world origin, with a fixed 4 x 4 pattern), and **eases the alpha
+//!   test** from 0.5 up close to 0.22 in the atlas's small mips (`leaf_cut`),
+//!   so a crown some way off fills out;
 //! - **cuts** what stands between the chase camera and its subject, as the
 //!   other scenery materials do (`cutaway`);
 //! - **lets the sun through** a leaf (`leaf_glow`), so a sunlit crown glows
@@ -66,8 +63,7 @@ pub(super) struct FoliageParams {
     /// tint), 0 for bark.
     pub wind: Vec4,
     /// xyz: the main camera's eye (y its height over the ground it looks
-    /// at); w: the level of detail this material draws: 0 every plant
-    /// whole, 1 the near side of the crossfade (the forest's detail cards).
+    /// at); w: the level of detail this material draws ([`Lod`]).
     pub eye: Vec4,
     /// x: the crossfade's distance (by tier, [`fade_at`]), y: its half-width (metres), z: how
     /// autumnal the deciduous leaves are (0..1), w: how much farther than on
@@ -105,36 +101,20 @@ impl MaterialExtension for Foliage {
 /// The level of detail a foliage material draws (`FoliageParams::eye.w`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Lod {
-    /// Every plant whole: the chunks', parks' and lots' trees, and the
-    /// forest's base (its trunks, cores and big inner cards).
+    /// Trees, bushes and hedges.
     Whole = 0,
-    /// The near side of the crossfade: the forest's detail cards, which
-    /// dissolve into the base past `FADE_AT`.
+    /// The undergrowth, which dissolves past `FADE_AT`.
     Near = 1,
 }
 
-/// [r36-trees] Where the forest's detail cards dissolve into its base
-/// (ground metres from the camera, the camera's height over the ground
-/// counting 0.8), and over how many metres either side.
+/// [r36-trees] Where the undergrowth dissolves (ground meters from the
+/// camera, the camera's height over the ground counting 0.8), and over how
+/// many meters either side.
 pub(super) const FADE_AT: f32 = 150.0;
 pub(super) const FADE_HALF: f32 = 18.0;
 
-/// [r36-trees] (fix 4) Where a crown's far shell (`nd_procgen::trees`
-/// `far_shell`, the solid crown past the card bands) dissolves in: over
-/// the outer cards' own fade, the Near band's last fifth (256-320 m from
-/// the camera, as Bevy measures a visibility range), past which a crown's
-/// base cards alone thinned to wisps.
-/// [r36-trees] (fix 5) The same distances and the same dither as the
-/// cards' fade, the shell drawn where the cards are dropped, so the two
-/// add up to one crown across the band (the shell full only at 350 m left
-/// 250-400 m 13-19 % thinner: review r36-trees fix 4 re-review, B).
-pub(super) fn shell_band() -> std::ops::Range<f32> {
-    nd_procgen::DetailBand::Near.fade()
-}
-
-/// [r36-trees] (fix 2) The crossfade's distance by graphics tier: High
-/// [`FADE_AT`], Medium 120 m, Low 90 m (fewer of the forest's detail
-/// cards drawn and shadowed on a tier picked to save frame time).
+/// [r36-trees] (fix 2) The undergrowth's distance by graphics tier: High
+/// [`FADE_AT`], Medium 120 m, Low 90 m.
 pub(super) fn fade_at(tier: super::look::Quality) -> f32 {
     match tier {
         super::look::Quality::High => FADE_AT,
@@ -160,8 +140,8 @@ pub(super) struct FoliageMats {
 /// a soft sheen in the sun; none at night, when the sky's faint
 /// reflection on every card read as grey speckles over the dark crowns
 /// (the street lamps light the leaves facing them).
-/// [r42-look] By day (0.62, 0.35) before: a crown's solid parts (its core,
-/// its far shell) shone like glazed pottery, a white highlight on each.
+/// [r42-look] By day (0.62, 0.35) before: a crown's solid parts shone like
+/// glazed pottery, a white highlight on each.
 const LEAF_LOOK: [(f32, f32); 2] = [(0.86, 0.2), (0.94, 0.04)];
 
 /// [r36-trees] (fix pass) The leaves' (roughness, reflectance) at a
@@ -187,9 +167,8 @@ pub(super) fn tune(s: Surface, m: &mut StandardMaterial) {
             // tiled set's scale (1 / tile, 1 / (tile x aspect)) doubled the
             // 2:1 atlas's v, so every card drew two cells squashed into one
             // (a spruce's branch half its width: bare spines) and every
-            // crown's core and far shell sampled the wrong place (the
-            // conifer's fell on empty atlas: no core, no far crown; review
-            // r36-trees fix 4 re-review, A).
+            // crown's core sampled the wrong place (the conifer's fell on
+            // empty atlas; review r36-trees fix 4 re-review, A).
             m.uv_transform = bevy::math::Affine2::IDENTITY;
             m.alpha_mode = AlphaMode::Mask(0.5);
             m.cull_mode = None;
@@ -299,7 +278,7 @@ pub(super) fn sync_foliage(
     let strength = wind_strength(w.weather.wind_ms());
     let season = autumn(seasonal(w), w.weather.profile().mean_temp_c, w.weather.temp_anomaly);
     let look = night_look(if lighting.heat { 0.0 } else { super::daylight::night_strength(&sim, &lighting) });
-    // The eye's height over the ground under it (as `forest_lod`'s).
+    // The eye's height over the ground under it.
     let eye = camera.iter().next().map(|(t, ..)| {
         let p = t.translation();
         Vec3::new(p.x, (p.y - w.ground_height(super::SVec2::new(p.x, p.z))).max(0.0), p.z)
@@ -364,16 +343,13 @@ pub(super) fn common_wgsl() -> String {
     format!(
         "{cut}{consts}{own}",
         cut = cut_wgsl(100),
-        consts = format!("const SHELL_U: f32 = {:?};
-const SHELL_FROM: f32 = {:?};
-const SHELL_TO: f32 = {:?};
-const LOWEST_CUT: f32 = {:?};
+        consts = format!("const LOWEST_CUT: f32 = {:?};
 const TURNING: u32 = {turning}u;
 const SWAY_A_METER: f32 = {SWAY_A_METER:?};
 const SWAY_MOST: f32 = {SWAY_MOST:?};
 const OVER_STEP: f32 = {STEP:?};
 const OVER_HALF: f32 = {HALF:?};
-", nd_procgen::trees::SHELL_U, shell_band().start, shell_band().end, nd_procgen::leaf_outline::LOWEST_CUT),
+", nd_procgen::leaf_outline::LOWEST_CUT),
         own = r#"
 struct FoliageParams {
     wind: vec4<f32>,
@@ -421,52 +397,8 @@ fn lod_fade(plant: vec2<f32>) -> f32 {
     return smoothstep(foliage.lod.x - foliage.lod.y, foliage.lod.x + foliage.lod.y, d);
 }
 
-// [r36-trees] (fix 4) The far crown (`trees::far_shell`): a shell's UVs
-// are its cell's solid patch moved SHELL_U over. How far it has come in at
-// a plant `d` metres from the camera, 0 near .. 1 past the outer cards'
-// band: linear over their fade (`foliage::shell_band`, SHELL_FROM ..
-// SHELL_TO), as Bevy's visibility-range dither level is, so with the same
-// dither the shell fills exactly what the cards leave (`range_drop`).
-fn shell_fade(d: f32) -> f32 {
-    return clamp((d - SHELL_FROM) / (SHELL_TO - SHELL_FROM), 0.0, 1.0);
-}
-
-// [r36-trees] (fix 6) The one point a plant's far crown is measured from
-// and collapses to: the plant's x, z at one height for every plant (the
-// ground under the camera, `cam` the camera the visibility ranges
-// measure from, plus SHELL_Y, a crown's middle). Fix 5 measured each
-// vertex at its own height, so a shell across SHELL_FROM had some
-// vertices collapsed off screen and others not: long green streaks
-// (review r36-trees fix 5 re-review). One distance per plant, one point
-// a collapsed shell shares: a split can never stretch a triangle.
-const SHELL_Y: f32 = 5.0;
-fn shell_point(plant: vec2<f32>, cam: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(plant.x, cam.y - foliage.eye.y + SHELL_Y, plant.y);
-}
-
-// What a vertex passes on in its colour's alpha (which the leaves never
-// use: their sway is taken out before): 1 for any leaf, 2 + the fade for
-// a far shell's; 0 when the whole shell is not drawn yet (the vertex is
-// collapsed: it costs no fragments).
-fn shell_mark(uv: vec2<f32>, d: f32) -> f32 {
-    if uv.x < SHELL_U - 0.5 || foliage.wind.w < 0.5 {
-        return 1.0;
-    }
-    let f = shell_fade(d);
-    if f <= 0.0 {
-        return 0.0;
-    }
-    return 2.0 + f;
-}
-
-// Whether a fragment of a far shell is dropped (`mark` as `shell_mark`):
-// dithered in over its band.
-fn shell_drop(mark: f32, frag: vec2<f32>, frame: u32) -> bool {
-    return mark > 1.5 && dither_at(frag, frame) >= mark - 2.0;
-}
-
-// Whether a whole plant's detail is past the crossfade (collapsed in the
-// vertex shader: it costs no fragments).
+// Whether a whole clump is past the crossfade (collapsed in the vertex
+// shader: it costs no fragments).
 fn lod_gone(plant: vec2<f32>) -> bool {
     return foliage.eye.w > 0.5 && lod_fade(plant) >= 1.0;
 }
@@ -479,8 +411,8 @@ fn dither_at(frag: vec2<f32>, frame: u32) -> f32 {
     return fract(52.9829189 * fract(dot(f, vec2<f32>(0.06711056, 0.00583715))));
 }
 
-// Whether this fragment of the detail is dropped: a dither against the
-// crossfade, so the detail dissolves into the base over its width.
+// Whether this fragment of a clump is dropped: a dither against the
+// crossfade, so it dissolves over its width.
 fn lod_drop(plant: vec2<f32>, frag: vec2<f32>, frame: u32) -> bool {
     if foliage.eye.w < 0.5 {
         return false;
@@ -518,29 +450,16 @@ fn range_drop(frag: vec2<f32>, level: i32, frame: u32) -> bool {
 // from the city view (review r36-trees round 2, A). Past that, a lower
 // cut lets each spray's blurred mip fill out into the solid clump a
 // distant crown is. (Derivatives: called before any discard.)
-// [r36-trees] (fix 3) Further out, where a whole card is a few pixels
-// (its 512-texel cell in the 6th to 8th mip: a park tree from ~400 m, any
-// tree in a far cell), the cut falls on to 0.03 and the card is drawn
-// near whole, an opaque patch of leaves: past the bands that hold a
-// crown's outer cards, its few base cards at 0.22 were faint dark specks
-// and a park of young trees all but vanished from 700 m out (review
-// r36-trees fix 2 re-review, the far parks). The atlas's empty texels
-// carry their leaves' colour, normal and shade (`atlas.py` push_pull), so
-// a whole card reads as leaves, not a grey square.
 // [r36-trees] (fix 4) The level of detail from the geometric mean of the
 // two screen derivatives, not the larger: a card seen near edge on is
-// thin one way only, and took the high level (and the near-whole cut) of a
-// card a few pixels across, drawing a straight-edged sliver (review
-// r36-trees fix 3 re-review). `far`: whether the near-whole cut may apply
-// at all; not in a sun's shadow cascade (`ortho`), whose coarse texels made
-// every card a few texels and cast card-shaped blocks at 60-150 m (the far
-// crowns' shells cast the far shadows).
-fn leaf_cut(uv: vec2<f32>, far: bool) -> f32 {
+// thin one way only, and took the high level of a card a few pixels across,
+// drawing a straight-edged sliver (review r36-trees fix 3 re-review).
+fn leaf_cut(uv: vec2<f32>) -> f32 {
     let t = uv * vec2<f32>(2048.0, 1024.0);
     let d = sqrt(max(dot(dpdx(t), dpdx(t)), 1e-8) * max(dot(dpdy(t), dpdy(t)), 1e-8));
     let lod = 0.5 * log2(max(d, 1e-8));
     // [r46-trees] (The cards are cut to what LOWEST_CUT can show.)
-    return mix(0.5, LOWEST_CUT, smoothstep(1.0, 4.5, lod)) - select(0.0, 0.19 * smoothstep(5.5, 7.5, lod), far);
+    return mix(0.5, LOWEST_CUT, smoothstep(1.0, 4.5, lod));
 }
 
 // [r46-trees] How far an instanced plant has gone over to its pictures
@@ -556,8 +475,9 @@ fn gone_over(tag: u32, foot: vec3<f32>, eye: vec3<f32>) -> f32 {
     return clamp((far - 1.0) / (2.0 * OVER_HALF) + 0.5, 0.0, 1.0);
 }
 
-// What a vertex passes on of it in its color's alpha (`shell_mark`), and
-// whether a fragment of the near plant is dropped: where its card is drawn.
+// What a vertex passes on of it in its color's alpha (which the leaves never
+// use: their sway is taken out before; 1: none), and whether a fragment of the
+// near plant is dropped: where its card is drawn.
 const OVER_MARK: f32 = 4.0;
 fn over_drop(mark: f32, frag: vec2<f32>, frame: u32) -> bool {
     return mark >= OVER_MARK && dither_at(frag, frame) < mark - OVER_MARK;
@@ -641,15 +561,8 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     var uv = vec2<f32>(0.0, 0.0);
     var mark = 1.0;
 #ifdef VERTEX_UVS_A
-    // (From the camera the visibility ranges measure from, also in a
-    // shadow view, to the plant's one point: `shell_point`.)
-    let sp = shell_point(plant, view.lod_view_world_position);
-    mark = shell_mark(vertex.uv, distance(view.lod_view_world_position, sp));
-    uv = vertex.uv - vec2<f32>(select(0.0, SHELL_U, mark != 1.0), 0.0);
+    uv = vertex.uv;
     out.uv = uv;
-    if mark == 0.0 {
-        out.position = position_world_to_clip(sp);
-    }
 #endif
     // [r46-trees] An instanced plant goes over to its pictures whole; wholly
     // over, all of it is in one point.
@@ -689,7 +602,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 fn fragment(vin: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var in = vin;
 #ifdef VERTEX_COLORS
-    if shell_drop(in.color.a, in.position.xy, globals.frame_count) || over_drop(in.color.a, in.position.xy, globals.frame_count) {
+    if over_drop(in.color.a, in.position.xy, globals.frame_count) {
         discard;
     }
     in.color.a = 1.0;
@@ -700,7 +613,7 @@ fn fragment(vin: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragmen
     let plant = in.world_position.xz;
 #endif
 #ifdef VERTEX_UVS_A
-    let cut = leaf_cut(in.uv, true);
+    let cut = leaf_cut(in.uv);
 #else
     let cut = 0.5;
 #endif
@@ -717,7 +630,7 @@ fn fragment(vin: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragmen
     if lod_drop(plant, in.position.xy, globals.frame_count) {
         discard;
     }
-    if cut_at(in.world_position.xyz, plant, in.position.xy, view.world_position) {
+    if cut_away(in.world_position.xyz, in.position.xy, view.world_position) {
         discard;
     }
 #ifdef VISIBILITY_RANGE_DITHER
@@ -844,14 +757,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     }
     var mark = 1.0;
 #ifdef VERTEX_UVS_A
-    // (From the camera the visibility ranges measure from, also in a
-    // shadow view, to the plant's one point: `shell_point`.)
-    let sp = shell_point(plant, view.lod_view_world_position);
-    mark = shell_mark(vertex.uv, distance(view.lod_view_world_position, sp));
-    out.uv = vertex.uv - vec2<f32>(select(0.0, SHELL_U, mark != 1.0), 0.0);
-    if mark == 0.0 {
-        out.position = position_world_to_clip(sp);
-    }
+    out.uv = vertex.uv;
 #endif
     // [r46-trees] An instanced plant goes over to its pictures whole; wholly
     // over, all of it is in one point.
@@ -950,7 +856,7 @@ fn fragment(in: prepass_io::VertexOutput, @builtin(front_facing) is_front: bool)
     let plant = in.world_position.xz;
 #endif
 #ifdef VERTEX_UVS_A
-    let cut = leaf_cut(in.uv, !ortho());
+    let cut = leaf_cut(in.uv);
 #else
     let cut = 0.5;
 #endif
@@ -958,11 +864,11 @@ fn fragment(in: prepass_io::VertexOutput, @builtin(front_facing) is_front: bool)
         discard;
     }
 #ifdef VERTEX_COLORS
-    if shell_drop(in.color.a, in.position.xy, dither_frame()) || over_drop(in.color.a, in.position.xy, dither_frame()) {
+    if over_drop(in.color.a, in.position.xy, dither_frame()) {
         discard;
     }
 #endif
-    if cut_at(in.world_position.xyz, plant, in.position.xy, view.world_position) {
+    if cut_away(in.world_position.xyz, in.position.xy, view.world_position) {
         discard;
     }
 #ifdef BINDLESS
@@ -1025,7 +931,7 @@ fn fragment(in: prepass_io::VertexOutput) {
     let plant = in.world_position.xz;
 #endif
 #ifdef VERTEX_UVS_A
-    let cut = leaf_cut(in.uv, !ortho());
+    let cut = leaf_cut(in.uv);
 #else
     let cut = 0.5;
 #endif
@@ -1033,7 +939,7 @@ fn fragment(in: prepass_io::VertexOutput) {
         discard;
     }
 #ifdef VERTEX_COLORS
-    if shell_drop(in.color.a, in.position.xy, dither_frame()) || over_drop(in.color.a, in.position.xy, dither_frame()) {
+    if over_drop(in.color.a, in.position.xy, dither_frame()) {
         discard;
     }
 #endif
@@ -1079,6 +985,15 @@ pub(super) fn preprocess(src: &str, defs: &[&str]) -> String {
 }
 
 #[cfg(test)]
+impl FoliageMats {
+    pub(super) fn for_test() -> Self {
+        let none = || Handle::<FoliageMaterial>::default();
+        let std = AssetId::<StandardMaterial>::default();
+        FoliageMats { leaves: [none(), none()], bark: [none(), none()], body: none(), std_leaves: std, std_bark: std }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1089,9 +1004,7 @@ mod tests {
         let src = format!(
             "{}
 @fragment fn main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
-    let c = leaf_cut(p.xy * 0.001, true);
-    let m = shell_mark(p.xy, p.z);
-    if shell_drop(m, p.xy, 3u) {{ discard; }}
+    let c = leaf_cut(p.xy * 0.001);
     if lod_drop(p.xy, p.xy, 3u) || lod_gone(p.zw) || range_drop(p.xy, 5, 3u) || c < 0.2 {{ discard; }}
     let w = wind_at(vec3(0.0, 1.0, 0.0), 0.3, p.xy, 1.0, p.xyz, 1.0);
     if over_drop(gone_over(3u, p.xyz, p.xyz), p.xy, 3u) {{ discard; }}

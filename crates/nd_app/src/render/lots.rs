@@ -524,7 +524,7 @@ pub(super) fn sync_parks(
         let seed = (lot.center.x * 31.0 + lot.center.y * 17.0).abs() as u64;
         // [r5-layered] No trees under a raised deck over the park.
         let overhead = nd_procgen::undercroft::deck_quads(w, &lot.polygon);
-        let extras = Extras { park: Some(layout), overhead: &overhead, ..Extras::default() };
+        let extras = Extras { park: Some(layout), overhead: &overhead, live_trees: true, ..Extras::default() };
         let mut geo = generate_building(lot, nd_sim::LandUse::Park, 1, layout.tier, 1.0, seed, &assets.rules, &assets.palette, &extras);
         nd_procgen::climate::snow_cover(&mut geo, assets.palette.snow);
         // [r36-ground] Its lawns' tufts, beds' flowers and the leaf litter
@@ -532,12 +532,13 @@ pub(super) fn sync_parks(
         let mut sites = nd_procgen::ground_detail::Sites::default();
         let wear = nd_procgen::weathering::street_grime(w.land_value.at(lot.center));
         nd_procgen::ground_detail::collect(&geo, nd_procgen::ground_detail::Owner { land_use: Some(nd_sim::LandUse::Park), wear, seed }, &mut sites);
-        Some((super::cell_jobs::geometry_meshes(&geo), sites))
+        Some((super::cell_jobs::geometry_meshes(&geo), sites, geo.trees))
     });
     for ((id, key), drawn) in todo.into_iter().zip(drawn) {
-        let Some((ready, sites)) = drawn else { continue };
+        let Some((ready, sites, trees)) = drawn else { continue };
         let mut ents = super::mesh_util::spawn_meshes_varied(&mut commands, &mut meshes, &mats, ready, ParkTag);
         ents.extend(super::ground_detail::spawn_sites(&mut commands, sites, ParkTag));
+        ents.extend(super::plants::plant(&mut commands, trees, super::plants::Of::Lots));
         state.parks.insert(id, (key, ents));
     }
 }
@@ -635,13 +636,13 @@ pub(super) fn sync_vacant(
     let (styles, rules): (&StyleBook, &GameAssets) = (&sim.styles, &assets);
     let todo: Vec<(ChunkKey, (u64, Vec<Bare>))> = wanted.into_iter().filter(|(k, _)| !state.vacant_chunks.contains_key(k)).collect();
     let drawn = super::mesh_util::par_map(&todo, 2, |(k, (_, ids))| {
-        let mut geo = Geometry::default();
+        let mut geo = Geometry::with_live_trees(true);
         for &bare in ids {
             let seed_at = |p: nd_sim::Vec2| w.config.seed ^ ((p.x * 31.0 + p.y * 17.0).abs() as u64);
             let (id, court) = match bare {
                 Bare::Court(i) => {
                     let p = &w.parcels.parcels[i];
-                    geo.append(&nd_procgen::generate_court(&p.polygon, seed_at(p.center), pal));
+                    nd_procgen::generate_court(&mut geo, &p.polygon, seed_at(p.center), pal);
                     continue;
                 }
                 Bare::Lot(id, court) => (id, court),
@@ -652,7 +653,7 @@ pub(super) fn sync_vacant(
                 continue;
             }
             if court {
-                geo.append(&nd_procgen::generate_court(&lot.polygon, seed, pal));
+                nd_procgen::generate_court(&mut geo, &lot.polygon, seed, pal);
                 continue;
             }
             if is_backland_meadow(lot) {
@@ -662,9 +663,9 @@ pub(super) fn sync_vacant(
                         let owner = w.buildings.get(r.by);
                         let toward = owner.and_then(|b| w.lots.get(b.lot)).map_or(lot.center, |l| l.center);
                         let works = owner.is_some_and(|b| b.land_use == nd_sim::LandUse::Industrial);
-                        geo.append(&back_use_geometry(w, styles, rules, lot, r, toward, works, seed));
+                        draw_back_use(&mut geo, w, styles, rules, lot, r, toward, works, seed);
                     }
-                    None => geo.append(&nd_procgen::generate_backland(lot, seed, pal)),
+                    None => nd_procgen::generate_backland(&mut geo, lot, seed, pal),
                 }
                 continue;
             }
@@ -675,7 +676,7 @@ pub(super) fn sync_vacant(
             let slab = nd_procgen::lot_memory::slab_trace(w, lot).filter(|(_, s)| vacant_bucket(value) < 2 || *s < 2);
             let value = if slab.is_some() && vacant_bucket(value) == 2 { (nd_procgen::vacant::LOW + nd_procgen::vacant::HIGH) * 0.5 } else { value };
             // Dormant, going wild or kept as a parklet, by what the land is worth.
-            geo.append(&generate_vacant(lot, value, seed, pal));
+            generate_vacant(&mut geo, lot, value, seed, pal);
             if let Some((t, s)) = slab {
                 nd_procgen::lot_memory::slab(&mut geo, &lot.polygon, t, s, pal);
             }
@@ -686,11 +687,12 @@ pub(super) fn sync_vacant(
         let mut sites = nd_procgen::ground_detail::Sites::default();
         let seed = w.config.seed ^ ((k.0 as i64 as u64) << 20) ^ (k.1 as i64 as u64);
         nd_procgen::ground_detail::collect(&geo, nd_procgen::ground_detail::Owner { land_use: None, wear: 0.7, seed }, &mut sites);
-        (super::cell_jobs::geometry_meshes(&geo), sites)
+        (super::cell_jobs::geometry_meshes(&geo), sites, geo.trees)
     });
-    for ((k, (key, _)), (ready, sites)) in todo.into_iter().zip(drawn) {
+    for ((k, (key, _)), (ready, sites, trees)) in todo.into_iter().zip(drawn) {
         let mut ents = super::cell_jobs::spawn_meshes(&mut commands, &mut meshes, &mats, ready, VacantTag);
         ents.extend(super::ground_detail::spawn_sites(&mut commands, sites, VacantTag));
+        ents.extend(super::plants::plant(&mut commands, trees, super::plants::Of::Lots));
         state.vacant_chunks.insert(k, (key, ents));
     }
 }
@@ -700,14 +702,14 @@ pub(super) fn sync_vacant(
 /// block in the owner's own style (`nd_procgen::back_grow`); r23's wing,
 /// yard, terrace and garden as before (`generate_back_use`).
 #[allow(clippy::too_many_arguments)]
-fn back_use_geometry(w: &World, styles: &nd_procgen::StyleBook, assets: &GameAssets, lot: &nd_sim::Lot, r: &nd_sim::estate::BackLot, toward: nd_sim::Vec2, works: bool, seed: u64) -> nd_procgen::Geometry {
+fn draw_back_use(geo: &mut Geometry, w: &World, styles: &nd_procgen::StyleBook, assets: &GameAssets, lot: &nd_sim::Lot, r: &nd_sim::estate::BackLot, toward: nd_sim::Vec2, works: bool, seed: u64) {
     use nd_sim::estate::BackUse as U;
     let pal = &assets.palette;
-    let Some(b) = w.buildings.get(r.by) else { return nd_procgen::Geometry::default() };
+    let Some(b) = w.buildings.get(r.by) else { return };
     match r.use_ {
-        U::Playground | U::Pool => nd_procgen::back_grow::back_yard(lot, toward, r.use_ == U::Pool, b.tier, seed, pal),
+        U::Playground | U::Pool => nd_procgen::back_grow::back_yard(geo, lot, toward, r.use_ == U::Pool, b.tier, seed, pal),
         // Cars in about half the bays by day: the store's customers.
-        U::CarPark => nd_procgen::back_grow::back_car_park(lot, 0.55, seed, pal),
+        U::CarPark => nd_procgen::back_grow::back_car_park(geo, lot, 0.55, seed, pal),
         U::Adu | U::Annex => {
             let foot = w.footprint(r.by);
             let poly: Vec<nd_sim::Vec2> = foot.as_ref().map_or_else(|| w.lots.get(b.lot).map_or(Vec::new(), |l| l.polygon.clone()), |l| l.polygon.clone());
@@ -716,15 +718,14 @@ fn back_use_geometry(w: &World, styles: &nd_procgen::StyleBook, assets: &GameAss
             let full = nd_procgen::style_extras(w, r.by, &[]);
             let extras = nd_procgen::Extras { look: full.look, story: full.story, night_story: full.night_story, business: full.business, prime_site: full.prime_site, split: full.split, ..nd_procgen::Extras::default() };
             let low = nd_procgen::back_grow::LOW_VARIANTS.load(std::sync::atomic::Ordering::Relaxed);
-            let g = nd_procgen::back_grow::back_building(lot, r.use_ == U::Adu, r.floors.max(1), toward, &owner, &assets.rules, pal, &extras);
+            nd_procgen::back_grow::back_building(geo, lot, r.use_ == U::Adu, r.floors.max(1), toward, &owner, &assets.rules, pal, &extras);
             // [r26-backlots] (re-review) Counted in the log: a granny flat
             // drawn as the low version of its owner's style.
             if nd_procgen::back_grow::LOW_VARIANTS.load(std::sync::atomic::Ordering::Relaxed) != low {
                 bevy::log::info!("[r26-backlots] granny flat behind {:?} drawn as a low {:?} (low versions so far: {})", r.by, owner.style, low + 1);
             }
-            g
         }
-        u => nd_procgen::vacant::generate_back_use(lot, u, toward, works, seed, pal),
+        u => nd_procgen::vacant::generate_back_use(geo, lot, u, toward, works, seed, pal),
     }
 }
 

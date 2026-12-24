@@ -171,6 +171,8 @@ pub(super) struct ReadyLayer {
     pub games: Vec<nd_procgen::GameRig>,
     /// [r18-detail] The cars parked on its lots and decks.
     pub parked: Vec<nd_procgen::ParkedCar>,
+    /// [r46-trees] Its plants (`plants`).
+    pub trees: Vec<nd_procgen::tree_models::Instance>,
     pub triangles: usize,
     pub drawn: Vec<Drawn>,
     /// [r36-ground] The ground detail sites (built near the camera only).
@@ -193,14 +195,14 @@ pub(super) fn ready(mut l: LayerGeo, gen_ms: f32) -> ReadyLayer {
         let parts = far.take().unwrap_or_default();
         for (s, m) in parts.iter() {
             let mut m = m.clone();
-            super::far_lod::offset(*s, &mut m, at);
+            super::far_lod::offset(&mut m, at);
             far_meshes.push((*s, to_mesh(&m, true), m.indices.len() / 3));
         }
     }
     if let Some(at) = near_at {
         for (k, m) in l.geo.parts.iter_mut().enumerate() {
             if !Surface::ALL[k].is_glow() {
-                super::far_lod::offset(Surface::ALL[k], m, at);
+                super::far_lod::offset(m, at);
             }
         }
     }
@@ -225,7 +227,7 @@ pub(super) fn ready(mut l: LayerGeo, gen_ms: f32) -> ReadyLayer {
         }
     }
     let triangles = l.geo.triangle_count() + detail.iter().map(|d| d.triangles).sum::<usize>();
-    ReadyLayer { key: l.key, base, far, far_meshes, near_at, detail, cranes: l.geo.cranes, games: l.geo.games, parked: l.geo.parked, triangles, drawn: l.drawn, sites: l.sites, ms: gen_ms + t.elapsed().as_secs_f32() * 1000.0 }
+    ReadyLayer { key: l.key, base, far, far_meshes, near_at, detail, cranes: l.geo.cranes, games: l.geo.games, parked: l.geo.parked, trees: l.geo.trees, triangles, drawn: l.drawn, sites: l.sites, ms: gen_ms + t.elapsed().as_secs_f32() * 1000.0 }
 }
 
 /// Generate a chunk's layers and turn them into meshes, building by
@@ -286,11 +288,12 @@ impl Drop for Job {
 
 /// Spawn a ready layer: one entity per surface (glow with the window-lights
 /// material, so lights follow occupancy, and no shadows), the detail cells
-/// with their distance ranges (`detail_range`), and the crane heads and
-/// game-day rigs.
+/// with their distance ranges (`detail_range`), the crane heads and
+/// game-day rigs, and its plants, in place of those it had (`was`).
 /// [r21-lod] `near`: the range a settled layer's base meshes take now
 /// (`FarCells::range_for`).
-pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, r: &mut ReadyLayer, work_minutes: u64, near: Option<VisibilityRange>, far: Option<VisibilityRange>) -> ChunkMeshes {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, r: &mut ReadyLayer, was: Option<super::plants::Planted>, work_minutes: u64, near: Option<VisibilityRange>, far: Option<VisibilityRange>) -> ChunkMeshes {
     let mut entities = Vec::new();
     use super::far_lod::{DetailShadow, DrawnTris, LodCell};
     for (s, mesh, tris) in r.base.drain(..) {
@@ -340,9 +343,6 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
         for (s, mesh, tris) in d.meshes.drain(..) {
             let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
             let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, BuildingTag, vis.clone(), DrawnTris(tris as u32), DetailShadow(d.at)));
-            if s == nd_procgen::Surface::Leaves {
-                e.insert(super::far_lod::LeafDetail);
-            }
             if super::weathering::wants_twin(s, weathered) {
                 e.insert(super::weathering::Weathered(s));
             }
@@ -364,7 +364,8 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
     for c in r.parked.drain(..) {
         entities.push(super::lot_cars::spawn_lot_car(commands, &c));
     }
-    ChunkMeshes { entities, triangles: r.triangles, detail }
+    let grove = super::plants::replant(commands, was, std::mem::take(&mut r.trees), super::plants::Of::Buildings);
+    ChunkMeshes { entities, grove, triangles: r.triangles, detail }
 }
 
 #[cfg(test)]

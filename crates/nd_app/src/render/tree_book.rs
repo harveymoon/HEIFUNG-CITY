@@ -1,15 +1,17 @@
-//! [r46-trees] The picture book: the pictures the far trees are drawn with
+//! [r46-trees] The picture book: every plant model the city wears
+//! (`nd_procgen::tree_models`), drawn once, as the meshes of the trees near
+//! the camera ([`NearModel`]) and as the pictures of the far ones
 //! (`nd_procgen::tree_pictures`), on the graphics card.
 //!
-//! Every plant model that stands somewhere has a place in the book
+//! A model that stands somewhere has a place in the book
 //! ([`TreeBook::place`]): a row of the table the cards' shader reads
 //! (`far_trees`), and a field on one of the pages, which are the layers of
-//! three texture arrays (color; normal; leaf share and depth). Its pictures
-//! are taken on the city's worker threads, packed there, and carried
-//! to the graphics card a few megabytes a frame: nothing here takes a frame
-//! long, and the loading card waits for all of it (`first_build::Out`).
-//! Until its pictures are in, a plant's row says so and its cards are not
-//! drawn.
+//! three texture arrays (color; normal; leaf share and depth). It is drawn
+//! and its pictures are taken on the city's worker threads, packed there, and
+//! carried to the graphics card a few megabytes a frame: nothing here takes a
+//! frame long, and the loading card waits for all of it (`first_build::Out`).
+//! Until its meshes are in, a plant's near parts wait for them (`plants`);
+//! until its pictures are, its row says so and its cards are not drawn.
 
 use super::first_build::{pool, Out};
 use super::*;
@@ -24,7 +26,7 @@ use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems}
 use bevy::tasks::{block_on, Task};
 use nd_procgen::leaf_outline::CORNERS;
 use nd_procgen::palette::Palette;
-use nd_procgen::terrain::forest::{draw_model, ModelKey};
+use nd_procgen::tree_models::{draw_model, ModelKey};
 use nd_procgen::tree_pictures::{LeafAtlas, Model, Pictures, BORDER, GRID, LEVELS, UNIT};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, Weak};
@@ -87,9 +89,12 @@ impl Default for Table {
 /// The book. (Its pages are the cards' material's: `far_trees`.)
 #[derive(Resource, Default)]
 pub(super) struct TreeBook {
-    /// The palette its pictures were taken with ([`TreeBook::open`]).
-    palette: u64,
-    places: HashMap<ModelKey, u32>,
+    /// How often it was opened for another palette ([`TreeBook::open`]; 0:
+    /// never yet), that palette, and a number that stands for it.
+    pub opened: u32,
+    palette: Arc<Palette>,
+    stamp: u64,
+    models: HashMap<ModelKey, Entry>,
     pub table: Table,
     /// Goes up when the table or the pages change.
     pub edition: u32,
@@ -98,10 +103,36 @@ pub(super) struct TreeBook {
     /// The maps (None: no page yet), and the layers they have.
     pub maps: Option<Maps>,
     layers: u32,
-    /// Pictures being taken, taken, and on their way to the graphics card.
-    taking: Vec<(u32, Out, Task<Taken>)>,
+    /// Models being drawn or having their pictures taken, pictures taken, and
+    /// on their way to the graphics card.
+    making: Vec<(ModelKey, Out, Making)>,
     taken: VecDeque<(u32, Out, Taken)>,
     moves: Vec<Move>,
+}
+
+/// A model in the book: its row, and its meshes once they are made.
+struct Entry {
+    row: u32,
+    near: Option<NearModel>,
+}
+
+/// A model whole, for the plants near the camera: the larger leaf cards with
+/// the crowns' middles, the smaller cards, the bark, and whatever else is
+/// solid (a cactus's body), each with its triangles.
+#[derive(Default)]
+pub(super) struct NearModel {
+    pub leaves: Option<(Handle<Mesh>, u32)>,
+    pub small: Option<(Handle<Mesh>, u32)>,
+    pub bark: Option<(Handle<Mesh>, u32)>,
+    pub body: Option<(Handle<Mesh>, u32)>,
+}
+
+/// What a worker thread is at for a model: its meshes first (they are quick,
+/// and wanted by the plants the camera stands among), then its pictures, of
+/// the same drawing.
+enum Making {
+    Meshes(Task<(Geometry, [Option<(Mesh, u32)>; 4])>),
+    Pictures(Task<Taken>),
 }
 
 /// A model's pictures, packed.
@@ -141,9 +172,29 @@ fn atlas() -> Arc<LeafAtlas> {
     })
 }
 
-fn take(palette: &Palette, key: ModelKey, bc: bool) -> Taken {
-    let geo = draw_model(palette, key);
-    let p = Pictures::take(&Model::of(&geo), &atlas());
+/// A model's drawing and its meshes, in [`NearModel`]'s order.
+fn draw(palette: &Palette, key: ModelKey) -> (Geometry, [Option<(Mesh, u32)>; 4]) {
+    let g = draw_model(palette, key);
+    let (mut leaves, mut small) = (g.get(Surface::Leaves).clone(), MeshData::default());
+    let (mut bark, mut body) = (g.get(Surface::Bark).clone(), g.get(Surface::Foliage).clone());
+    for lod in nd_procgen::Lod::DETAIL {
+        for (s, m) in g.detail_iter(lod) {
+            match s {
+                // (The crown's outer cards cast its shadow with the inner.)
+                Surface::Leaves if lod == nd_procgen::Lod::Mid => leaves.append(m),
+                Surface::Leaves => small.append(m),
+                Surface::Bark => bark.append(m),
+                Surface::Foliage => body.append(m),
+                _ => {}
+            }
+        }
+    }
+    let made = [leaves, small, bark, body].map(|m| (!m.is_empty()).then(|| (to_mesh(&m, true), (m.indices.len() / 3) as u32)));
+    (g, made)
+}
+
+fn take(geo: &Geometry, key: ModelKey, bc: bool) -> Taken {
+    let p = Pictures::take(&Model::of(geo), &atlas());
     let [w, h] = p.size;
     let colors = |(l, rgba): (usize, &Vec<u8>)| if bc { nd_textures::encode_bc3(rgba, (w * GRID) >> l, (h * GRID) >> l) } else { rgba.clone() };
     let two = |c: [usize; 2]| {
@@ -207,35 +258,83 @@ fn map(which: usize, layers: u32, bc: bool) -> Image {
 }
 
 impl TreeBook {
-    /// Turn to a palette (as a number that stands for it): another one's
-    /// pictures are thrown away, places and all.
-    pub(super) fn open(&mut self, palette: u64) {
-        if self.palette != palette {
-            *self = Self { palette, maps: self.maps.take(), layers: self.layers, edition: self.edition + 1, ..default() };
+    /// Turn to a palette: the models of one with other leaves, bark or snow
+    /// are thrown away, places and all, and every plant is planted anew by
+    /// whoever draws it.
+    pub(super) fn open(&mut self, palette: &Palette) {
+        let mut h = DefaultHasher::new();
+        format!("{:?}{:?}{:?}{:?}", palette.foliage, palette.foliage_dry, palette.bark, palette.snow).hash(&mut h);
+        let stamp = h.finish();
+        if self.opened == 0 || self.stamp != stamp {
+            *self = Self { opened: self.opened + 1, palette: Arc::new(palette.clone()), stamp, maps: self.maps.take(), layers: self.layers, edition: self.edition + 1, ..default() };
         }
     }
 
-    /// The row of a model's place, and a job to take its pictures if it is
-    /// new.
-    pub(super) fn place(&mut self, palette: &Palette, key: ModelKey, bc: bool) -> u32 {
-        if let Some(&p) = self.places.get(&key) {
-            return p;
+    /// Give a model its place, and a job to draw it, if it is new.
+    pub(super) fn place(&mut self, key: ModelKey) {
+        if self.models.contains_key(&key) {
+            return;
         }
-        let row = self.places.len().min(ROWS - 1) as u32;
-        if row as usize == ROWS - 1 {
-            warn_once!("the picture book has no row left: some plants are not drawn far off");
-            return row;
+        let row = self.models.len().min(ROWS - 1) as u32;
+        self.models.insert(key, Entry { row, near: None });
+        let palette = self.palette.clone();
+        self.making.push((key, Out::new(), Making::Meshes(pool().spawn(async move { draw(&palette, key) }))));
+    }
+
+    /// The row of a model's place (one that has none: the last, which is
+    /// never in).
+    pub(super) fn row(&self, key: ModelKey) -> u32 {
+        self.models.get(&key).map_or(ROWS as u32 - 1, |m| m.row)
+    }
+
+    /// A model's own meshes, once they are made.
+    pub(super) fn near(&self, key: ModelKey) -> Option<&NearModel> {
+        self.models.get(&key)?.near.as_ref()
+    }
+
+    /// A model that is made: a leaf mesh and a bark mesh, both empty.
+    #[cfg(test)]
+    pub(super) fn make_up(&mut self, key: ModelKey) {
+        let mesh = || Some((Handle::default(), 1));
+        self.models.insert(key, Entry { row: 0, near: Some(NearModel { leaves: mesh(), bark: mesh(), ..default() }) });
+    }
+
+    /// Take over what the workers finished: meshes at once, pictures into the
+    /// line for the graphics card.
+    fn gather(&mut self, meshes: &mut Assets<Mesh>, bc: bool) {
+        let mut i = 0;
+        while i < self.making.len() {
+            let done = match &self.making[i].2 {
+                Making::Meshes(t) => t.is_finished(),
+                Making::Pictures(t) => t.is_finished(),
+            };
+            if !done {
+                i += 1;
+                continue;
+            }
+            let (key, out, work) = self.making.swap_remove(i);
+            let Some(entry) = self.models.get_mut(&key) else { continue };
+            match work {
+                Making::Meshes(t) => {
+                    let (geo, made) = block_on(t);
+                    let [leaves, small, bark, body] = made.map(|m| m.map(|(mesh, n)| (meshes.add(mesh), n)));
+                    entry.near = Some(NearModel { leaves, small, bark, body });
+                    // (The last row has no pictures: `row`.)
+                    if entry.row as usize == ROWS - 1 {
+                        warn_once!("the picture book has no row left: some plants are not drawn far off");
+                    } else {
+                        self.making.push((key, out, Making::Pictures(pool().spawn(async move { take(&geo, key, bc) }))));
+                    }
+                }
+                Making::Pictures(t) => self.taken.push_back((entry.row, out, block_on(t))),
+            }
         }
-        self.places.insert(key, row);
-        let palette = palette.clone();
-        self.taking.push((row, Out::new(), pool().spawn(async move { take(&palette, key, bc) })));
-        row
     }
 
     /// (Models with a place, pages in use, megabytes of maps.)
     fn stats(&self, bc: bool) -> (usize, usize, f32) {
         let bytes = |m: usize| (halvings(m)..LEVELS as u32).map(|l| (PAGE >> l).pow(2) * if bc { 1 } else { texel_bytes(m) }).sum::<u32>();
-        (self.places.len(), self.pages.len(), ((0..MAPS).map(bytes).sum::<u32>() * self.layers) as f32 / 1e6)
+        (self.models.len(), self.pages.len(), ((0..MAPS).map(bytes).sum::<u32>() * self.layers) as f32 / 1e6)
     }
 
     /// Put a model's pictures on a page.
@@ -272,22 +371,15 @@ pub(super) fn setup(mut commands: Commands, device: Option<Res<RenderDevice>>) {
     commands.insert_resource(Packed(super::materials::bc_supported(device.as_deref())));
 }
 
-/// Take in the pictures that are ready, a frame's worth at a time.
-pub(super) fn sync_book(mut book: ResMut<TreeBook>, mut images: ResMut<Assets<Image>>, mut stats: ResMut<super::RenderStats>, bc: Res<Packed>) {
-    if book.taking.is_empty() && book.taken.is_empty() {
+/// Take in the models and pictures that are ready, a frame's worth of the
+/// pictures at a time.
+pub(super) fn sync_book(mut book: ResMut<TreeBook>, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut stats: ResMut<super::RenderStats>, bc: Res<Packed>) {
+    if book.making.is_empty() && book.taken.is_empty() {
         return;
     }
     let _t = crate::frame_stats::span("tree_book");
     let b = &mut *book;
-    let mut i = 0;
-    while i < b.taking.len() {
-        if b.taking[i].2.is_finished() {
-            let (row, out, task) = b.taking.swap_remove(i);
-            b.taken.push_back((row, out, block_on(task)));
-        } else {
-            i += 1;
-        }
-    }
+    b.gather(&mut meshes, bc.0);
     let mut bytes = 0;
     while bytes < CARRY {
         let Some((row, out, t)) = b.taken.pop_front() else { break };
@@ -388,9 +480,9 @@ mod tests {
     /// `do_moves` writes), packed as BC3 and not.
     #[test]
     fn a_plants_maps_are_the_size_of_its_field() {
-        let key = ModelKey { species: nd_procgen::terrain::forest::Species::Bush, variant: 0, shape: 0, burnt: false };
+        let key = ModelKey { species: nd_procgen::trees::Species::Bush, variant: 0, shape: 0, burnt: false };
         for bc in [true, false] {
-            let t = take(&Palette::default(), key, bc);
+            let t = take(&draw(&Palette::default(), key).0, key, bc);
             assert!(t.turns);
             for k in 0..MAPS {
                 assert_eq!(t.maps[k].len() as u32, LEVELS as u32 - halvings(k));
