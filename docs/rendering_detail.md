@@ -205,7 +205,9 @@ and drawn from both sides, or the sun that comes in at a window would leave
 through the inside of the door across. A shadow map shows nothing finer, and
 every cascade draws its casters once more (test
 `a_light_body_throws_the_shadow_of_the_closest_model`). Status:
-`render.vehicles.close` and `close_triangles`.
+`render.vehicles.close` and `close_triangles`. Cost on an RTX A4500 (High,
+1600 x 900, a Hong Kong jam with 27 of them in view): 1.1 ms in the passes
+Bevy times, about 1.5 ms of a GPU frame of 10.3 with the sun's shadow maps.
 
 **People aboard** (`close_cars::Aboard`): the citizen the sim has at the
 wheel, then its passengers (a cab's rider while the meter runs, a bus's
@@ -332,7 +334,9 @@ child, for the whole game; keep it until the engine compares the generation.
   a reflective or neon stripe, sitting crouched, upright or laid back by
   kind. Far models stay under 600 triangles; the near model's wheels are
   apart (`VehicleMesh::wheels`), so they spin and the front one steers, and
-  the renderer leans the bike into turns (`vehicle_pose`).
+  the renderer leans the bike into turns (`vehicle_pose`). Parked, a bike has nobody in the
+  saddle and stands on its center stand (`vehicles::standing`: 1 in the
+  model's `boxed`, as for a food truck's open hatch).
 
 ## Close-up realism, round 19 [r19-photo]
 
@@ -400,6 +404,9 @@ frame was a decal a few centimetres proud of a flat wall. Now (report
   (timestamp queries round each render pass) and `frame_stats.gpu` reports
   the per-frame sum of the top-level passes and each pass. Bevy 0.19 does
   not time the shadow passes on the GPU, so the total is a lower bound.
+  Windows counts the whole: the counter `GPU Engine`, `Running Time`, of the
+  game's process, read before and after some hundred frames (`frame_stats`
+  counts them) while no other game runs and the card is at full clock speed.
 
 ## Around the buildings, round 20 [r20-scene]
 

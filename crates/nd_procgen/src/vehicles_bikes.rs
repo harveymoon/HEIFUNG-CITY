@@ -552,11 +552,32 @@ pub(super) fn bike(b: &mut B, col: [f32; 3]) {
             b.body.decal(head + Vec3::new(-0.022, 0.02, 0.0), Vec3::Z, Vec3::Y, 0.09, 0.06, -Vec3::X, c4(near::MIRROR));
         }
     }
-    // Rider: the helmet in the bike's colour, the fleet's on a delivery
-    // round, plain on a cheap bike; a neon trim on the jacket.
+    if m.boxed == 0 {
+        astride(b, &d, kind, col, neon, fleet);
+    } else if b.near.is_some() {
+        // Parked: up on its center stand, two legs with a bar between them.
+        let foot = |s: f32| Vec3::new(-0.13, 0.012, s * 0.15);
+        for s in [-1.0f32, 1.0] {
+            hose(&mut b.body, &[(Vec3::new(-0.05, 0.27, s * 0.075), 0.014), (foot(s), 0.011), (foot(s) + Vec3::new(-0.05, 0.004, s * 0.012), 0.010)], 6, true, c4(near::GRILLE));
+        }
+        b.body.tube(foot(-1.0) + Vec3::Y * 0.06, foot(1.0) + Vec3::Y * 0.06, 0.009, 6, c4(near::GRILLE));
+    }
+    if kind == BikeKind::LowRider {
+        b.underglow(2.3, 0.35, [2.0, 0.08, 0.06]);
+    } else if m.tuned {
+        b.underglow(1.5, 0.3, neon);
+    }
+    if m.wear >= 2 && b.detail {
+        b.body.decal(Vec3::new(-0.1, 0.62, 0.17), Vec3::X, Vec3::Y, 0.3, 0.1, Vec3::Z, c4(RUST));
+    }
+}
+
+/// The rider, dressed for the bike: the helmet in its color, the fleet's on
+/// a delivery bike, plain on a cheap one; a neon trim on the jacket.
+fn astride(b: &mut B, d: &Dims, kind: BikeKind, col: [f32; 3], neon: [f32; 3], fleet: Option<([f32; 3], [f32; 3], [f32; 3])>) {
     let helmet = match (kind, fleet) {
         (BikeKind::Delivery, Some(l)) => l.1,
-        _ if m.class == VehicleClass::Cheap => [0.32, 0.32, 0.33],
+        _ if b.m.class == VehicleClass::Cheap => [0.32, 0.32, 0.33],
         _ if kind == BikeKind::Cruiser => [0.04, 0.04, 0.045],
         _ if kind == BikeKind::LowRider => [0.70, 0.70, 0.68],
         _ => mix(col, [1.0, 1.0, 1.0], 0.15),
@@ -570,15 +591,7 @@ pub(super) fn bike(b: &mut B, col: [f32; 3]) {
         (BikeKind::Delivery, Some(l)) => l.2,
         _ => neon,
     };
-    rider(b, &d, helmet, jacket, accent, kind != BikeKind::Cruiser);
-    if kind == BikeKind::LowRider {
-        b.underglow(2.3, 0.35, [2.0, 0.08, 0.06]);
-    } else if m.tuned {
-        b.underglow(1.5, 0.3, neon);
-    }
-    if m.wear >= 2 && b.detail {
-        b.body.decal(Vec3::new(-0.1, 0.62, 0.17), Vec3::X, Vec3::Y, 0.3, 0.1, Vec3::Z, c4(RUST));
-    }
+    rider(b, d, helmet, jacket, accent, kind != BikeKind::Cruiser);
 }
 
 /// Turn signals: small amber lamps at each corner, on stalks.
@@ -804,6 +817,20 @@ fn delivery(b: &mut B, d: &Dims, col: [f32; 3], fleet: Option<([f32; 3], [f32; 3
     // Top box on a rack over the back wheel.
     let bx = (-0.62, 1.03);
     b.bx((bx.0, bx.1, 0.0), (0.44, 0.42, 0.44), accent);
+    if b.near.is_some() {
+        // The rack: a rail under each side of the box, on two posts out of
+        // the body, and a bar across at either end.
+        let (y, ends) = (bx.1 - 0.22, [(-0.80, -0.77), (-0.44, -0.48)]);
+        for s in [-1.0f32, 1.0] {
+            b.body.tube(Vec3::new(ends[0].0, y, s * 0.13), Vec3::new(ends[1].0, y, s * 0.13), 0.011, 6, c4(near::GRILLE));
+            for (up, down) in ends {
+                b.body.tube(Vec3::new(up, y, s * 0.13), Vec3::new(down, 0.60, s * 0.11), 0.010, 6, c4(near::GRILLE));
+            }
+        }
+        for (up, _) in ends {
+            b.body.tube(Vec3::new(up, y, -0.13), Vec3::new(up, y, 0.13), 0.010, 6, c4(near::GRILLE));
+        }
+    }
     for s in [-1.0f32, 1.0] {
         b.lights.decal(Vec3::new(bx.0, bx.1 + 0.02, s * 0.225), Vec3::X, Vec3::Y, 0.32, 0.22, Vec3::Z * s, c4(sign));
     }

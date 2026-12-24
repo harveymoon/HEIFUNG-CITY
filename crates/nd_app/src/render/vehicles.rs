@@ -466,7 +466,8 @@ fn new_variant(key: &nd_sim::VehicleModel, pal: &nd_procgen::Palette, handles: &
 /// 100 of them in one frame, 0.9 s).
 pub(super) fn new_variants(w: &World, pal: &nd_procgen::Palette, known: &HashSet<nd_sim::VehicleModel>, handles: &bevy::asset::AssetHandleProvider) -> Vec<NewVariant> {
     let road = w.traffic.cars.iter().map(|(id, c)| car_model(w, id, c));
-    let owned = w.vehicles.cars.iter().map(|(_, c)| c.model);
+    let parked = |c: &nd_sim::OwnedCar| c.spot().is_some_and(|s| s.kind.on_street());
+    let owned = w.vehicles.cars.iter().map(|(_, c)| if parked(c) { nd_procgen::vehicles::standing(&c.model) } else { c.model });
     let units = nd_sim::UnitKind::ALL.into_iter().map(unit_model);
     let mut seen = HashSet::new();
     let keys: Vec<nd_sim::VehicleModel> = road.chain(owned).chain(units).map(|m| nd_procgen::vehicles::variant_key(&m)).filter(|k| !known.contains(k) && seen.insert(*k)).collect();

@@ -452,8 +452,9 @@ pub fn variant_key(m: &VehicleModel) -> VehicleModel {
         if nd_sim::vehicle::Load::from_code(k.boxed).is_none() {
             k.boxed = 0;
         }
-    } else if k.body == BodyType::FoodTruck {
-        // [r45-cars] 1: open for business, its hatch up.
+    } else if k.body == BodyType::FoodTruck || k.body.two_wheeler() {
+        // [r45-cars] 1: open for business, its hatch up; or on its stand
+        // with nobody in the saddle ([`standing`]).
         k.boxed = k.boxed.min(1);
     } else if k.body != BodyType::Semi {
         k.boxed = 0;
@@ -466,6 +467,12 @@ pub fn variant_key(m: &VehicleModel) -> VehicleModel {
         k.tuned = false;
     }
     k
+}
+
+/// [r45-cars] A model as it stands parked. The people in a car are figures
+/// of their own; a two-wheeler's rider is part of its mesh, and gets off.
+pub fn standing(m: &VehicleModel) -> VehicleModel {
+    VehicleModel { boxed: if m.body.two_wheeler() { 1 } else { m.boxed }, ..*m }
 }
 
 /// Every body in every class, plus wear, tuning and liveries: the set the
@@ -2707,6 +2714,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// [r45-cars] Nobody sits on a parked two-wheeler: it has lost its
+    /// rider, helmet and all, and nothing else, at every distance.
+    #[test]
+    fn nobody_sits_on_a_parked_bike() {
+        let pal = Palette::default();
+        for kind in BikeKind::ALL {
+            let m = bike_model(kind);
+            for d in [None, Some(NearDetail::Near), Some(NearDetail::Close)] {
+                let [ridden, parked] = [m, standing(&m)].map(|m| d.map_or_else(|| vehicle_mesh(&m), |d| vehicle_mesh_near(&m, &pal, d).unwrap()));
+                let top = |v: &VehicleMesh| v.body.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
+                assert!(top(&parked) + 0.1 < top(&ridden), "{kind:?} {d:?}: {} m high, {} ridden", top(&parked), top(&ridden));
+                assert_eq!(parked.wheels.len(), ridden.wheels.len());
+                let floor = parked.body.positions.iter().map(|p| p[1]).fold(1.0, f32::min);
+                assert!(floor > -0.02, "{kind:?} {d:?}: {floor} m under the ground");
+            }
+        }
+        let car = VehicleModel { body: BodyType::Semi, boxed: nd_sim::vehicle::CHASSIS_40, ..Default::default() };
+        assert_eq!(standing(&car), car, "a truck keeps its load");
     }
 
     /// [r45-cars] No rider's helmet floats over the collar, and a bike's

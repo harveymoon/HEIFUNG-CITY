@@ -56,7 +56,9 @@ pub(super) fn sync_parked_cars(mut commands: Commands, sim: Res<Sim>, assets: Re
         if pr.cars.get(&vid).is_some_and(|(k, _, _)| *k == at) {
             continue;
         }
-        if !vr.ready(&sim, &mut meshes, &car.model, &assets.palette) {
+        // [r45-cars] Nobody sits on a parked motorcycle.
+        let model = nd_procgen::vehicles::standing(&car.model);
+        if !vr.ready(&sim, &mut meshes, &model, &assets.palette) {
             pr.key = None;
             continue;
         }
@@ -66,7 +68,7 @@ pub(super) fn sync_parked_cars(mut commands: Commands, sim: Res<Sim>, assets: Re
                 commands.entity(c).despawn();
             }
         }
-        let v = vr.variant(&mut meshes, &car.model, &assets.palette);
+        let v = vr.variant(&mut meshes, &model, &assets.palette);
         let pose = Transform::from_translation(Vec3::new(spot.pos.x, 0.05, spot.pos.y)).with_rotation(Quat::from_rotation_y(-spot.heading));
         // [r17-cars] Near and far models in the car paint.
         let e = v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, ParkedTag, Grounded, super::close_cars::Number::of_vehicle(vid)));
