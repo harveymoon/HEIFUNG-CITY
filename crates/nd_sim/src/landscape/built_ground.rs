@@ -479,7 +479,21 @@ pub(super) struct Terrace {
     pub(super) walls: Vec<u32>,
     /// [r5-hillside] Its step onto a second pad, if any.
     pub(super) step: Option<PadStep>,
+    pub(super) lot: LotId,
+    /// Walled all around ([`walled_terrace`]), the hill beside it left as it
+    /// is: not only toward a side street below.
+    pub(super) in_hill: bool,
 }
+
+impl Terrace {
+    /// Its floor at `p`.
+    fn floor(&self, p: Vec2) -> f32 {
+        self.step.map_or(self.pad, |st| st.pad_at(p, self.pad))
+    }
+}
+
+/// How far around a lot's outline its cells are held at its pad, meters.
+const HELD_AROUND: f32 = 2.0;
 
 /// [r5-hillside] A terraced lot too deep for its slope stands on two pads:
 /// the front one (`Ground::pads`) near its street's height, so its door is
@@ -1228,7 +1242,7 @@ impl Ground {
             // [r4-hillside] Round a walled terrace its walls stand at most
             // `BENCH_WALL_MAX` high: past that the hill above is cut back,
             // the drop below banked, as round a bench.
-            let margin = if terraced { 2.0 + BENCH_CAP_REACH } else { 2.0 };
+            let margin = if terraced { HELD_AROUND + BENCH_CAP_REACH } else { HELD_AROUND };
             let (i0, i1) = range(lo_b.x - margin, hi_b.x + margin);
             let (j0, j1) = range(lo_b.y - margin, hi_b.y + margin);
             for j in j0..=j1 {
@@ -1245,10 +1259,10 @@ impl Ground {
                     let inside_poly = point_in_polygon(p, &lot.polygon);
                     let edge = if inside_poly { 0.0 } else { distance_to_outline(p, &lot.polygon) };
                     // [r19-nature] A lot's margin stops at a nature park.
-                    if inside_poly || (edge < 2.0 && !in_nature(p)) {
+                    if inside_poly || (edge < HELD_AROUND && !in_nature(p)) {
                         cells.push((k, Some(floor_at(p, pad_of(p))), (0.0, 0.0)));
                     } else if terraced && edge <= margin {
-                        let out = edge - 2.0;
+                        let out = edge - HELD_AROUND;
                         let pad = pad_of(p);
                         cells.push((k, None, (pad - BENCH_WALL_MAX - out * BENCH_FILL_SLOPE, pad + BENCH_WALL_MAX + out * BENCH_ROCK_SLOPE)));
                     }
@@ -1466,17 +1480,23 @@ impl Ground {
             // A lot walled along a side street already has its terrace.
             if let Some(t) = self.terraces.iter_mut().find(|t| t.polygon == lot.polygon) {
                 t.walls.extend(walls);
+                t.in_hill = true;
                 continue;
             }
-            let (lo, hi) = crate::geom::bounds(&lot.polygon);
-            let t = self.terraces.len() as u32;
-            for bx in bucket(lo.x - 0.1)..=bucket(hi.x + 0.1) {
-                for by in bucket(lo.y - 0.1)..=bucket(hi.y + 0.1) {
-                    self.terrace_index.entry((bx, by)).or_default().push(t);
-                }
-            }
-            self.terraces.push(Terrace { polygon: lot.polygon.clone(), pad, lo, hi, walls, step });
+            self.add_terrace(id, lot, pad, step, walls, true);
         }
+    }
+
+    fn add_terrace(&mut self, id: LotId, lot: &Lot, pad: f32, step: Option<PadStep>, walls: Vec<u32>, in_hill: bool) {
+        let (lo, hi) = crate::geom::bounds(&lot.polygon);
+        let t = self.terraces.len() as u32;
+        let bucket = |v: f32| (v / TERRACE_BUCKET).floor() as i32;
+        for bx in bucket(lo.x - HELD_AROUND)..=bucket(hi.x + HELD_AROUND) {
+            for by in bucket(lo.y - HELD_AROUND)..=bucket(hi.y + HELD_AROUND) {
+                self.terrace_index.entry((bx, by)).or_default().push(t);
+            }
+        }
+        self.terraces.push(Terrace { polygon: lot.polygon.clone(), pad, lo, hi, walls, step, lot: id, in_hill });
     }
 
     /// [r4-hillside] The raster's height at `p` (no terraces), the
@@ -1561,15 +1581,7 @@ impl Ground {
             if walls.is_empty() {
                 continue;
             }
-            let (lo, hi) = crate::geom::bounds(&lot.polygon);
-            let t = self.terraces.len() as u32;
-            let bucket = |v: f32| (v / TERRACE_BUCKET).floor() as i32;
-            for bx in bucket(lo.x - 0.1)..=bucket(hi.x + 0.1) {
-                for by in bucket(lo.y - 0.1)..=bucket(hi.y + 0.1) {
-                    self.terrace_index.entry((bx, by)).or_default().push(t);
-                }
-            }
-            self.terraces.push(Terrace { polygon: lot.polygon.clone(), pad: front_pad, lo, hi, walls, step });
+            self.add_terrace(id, lot, front_pad, step, walls, false);
         }
     }
 
@@ -1600,10 +1612,34 @@ impl Ground {
                 })
             };
             if point_in_polygon(p, &tr.polygon) || on_wall() {
-                return Some(tr.step.map_or(tr.pad, |st| st.pad_at(p, tr.pad)));
+                return Some(tr.floor(p));
             }
         }
         None
+    }
+
+    /// [r45-homes] Where a terrace walled into the hill holds the ground at
+    /// its floor (within it, and the cells right around it): its lot, and how
+    /// high the hill beside it would run on through `p`, which is as the land
+    /// lay before, no farther from the floor than a wall stands high.
+    ///
+    /// For a mesh of the ground whose cells are wider than a wall: one corner
+    /// of a cell at the terrace's floor drew the hill outside down to it, so
+    /// the land rose and fell along every wall from cell to cell.
+    pub fn hill_at_terrace(&self, land: &Landscape, p: Vec2) -> Option<(LotId, f32)> {
+        if self.terraces.is_empty() || self.n < 2 || p.x.abs() >= self.half || p.y.abs() >= self.half {
+            return None;
+        }
+        let cell = |v: f32| (((v + self.half) / GROUND_CELL).round() as usize).min(self.n - 1);
+        if self.fix[cell(p.y) * self.n + cell(p.x)] != Fix::Wall {
+            return None;
+        }
+        let key = ((p.x / TERRACE_BUCKET).floor() as i32, (p.y / TERRACE_BUCKET).floor() as i32);
+        let around = self.terrace_index.get(&key)?.iter().map(|&t| &self.terraces[t as usize]).filter(|t| t.in_hill);
+        let off = |t: &Terrace| if point_in_polygon(p, &t.polygon) { 0.0 } else { distance_to_outline(p, &t.polygon) };
+        let (_, t) = around.map(|t| (off(t), t)).filter(|(d, _)| *d < HELD_AROUND).min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let floor = t.floor(p);
+        Some((t.lot, land.height(p).max(BANK_HEIGHT).clamp(floor - BENCH_WALL_MAX, floor + BENCH_WALL_MAX)))
     }
 
     /// The last stretch of the raster eases into the ground beyond it
