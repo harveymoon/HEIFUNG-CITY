@@ -112,6 +112,7 @@ pub fn make_lot(zone_id: ZoneId, lu: LandUse, poly: Vec<Vec2>, center: Vec2, roa
 /// [`make_lot`]; `strict_shape` false lets a notched or long site with a
 /// street front be a lot ([attractions] a landmark's joined plots).
 fn make_lot_shaped(zone_id: ZoneId, lu: LandUse, poly: Vec<Vec2>, center: Vec2, roads: &RoadNetwork, strict_shape: bool) -> Option<Lot> {
+    let poly: Vec<Vec2> = geom::without_hairlines(&poly).into_iter().map(|i| poly[i]).collect();
     // [r15-lots] (F1) A zoned lot the raw outline would kill loses its
     // hairline spikes (a lot that was fine keeps its outline as it was).
     let raw_dead = reflex_vertex(&poly, 0.6).is_some() || polygon_area(&poly) / perimeter(&poly).powi(2) < MIN_COMPACTNESS;
