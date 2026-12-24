@@ -123,7 +123,7 @@ pub fn build_landscape_terrain(world: &World, palette: &Palette, cell: f32) -> M
     let n = landscape_n(half, cell);
     let colours = LandColours::new(world, palette);
     let spots = ground_spots(world, &colours, cell, n);
-    let at = landscape_heights(world, &coast::Coast::of(world), cell, n, &relief_depths(world, cell, n), &natural_heights(world, cell, n));
+    let Afresh { at, holes, .. } = Afresh::new(world, cell, n);
     let mut mesh = MeshData::default();
     for j in 0..n {
         for i in 0..n {
@@ -138,7 +138,7 @@ pub fn build_landscape_terrain(world: &World, palette: &Palette, cell: f32) -> M
     }
     grid_indices(&mut mesh, 0, n, n);
     // [p2-look] The strip mines' pits are dug below it.
-    crate::holes::cut_holes(&mut mesh, &crate::holes::ground_holes(world));
+    crate::holes::cut_hole_set(&mut mesh, &holes);
     mesh
 }
 
@@ -147,8 +147,9 @@ pub fn build_landscape_terrain(world: &World, palette: &Palette, cell: f32) -> M
 pub fn drawn_ground(world: &World, cell: f32) -> crate::drawn_ground::DrawnGround {
     let half = world.landscape.land_half();
     let n = landscape_n(half, cell);
-    let (raw, kept) = landscape_heights(world, &coast::Coast::of(world), cell, n, &relief_depths(world, cell, n), &natural_heights(world, cell, n)).for_drawn();
-    crate::drawn_ground::DrawnGround::from_grid(world, half, cell, n, raw, kept, crate::holes::HoleSet::new(crate::holes::ground_holes(world)))
+    let Afresh { at, holes, .. } = Afresh::new(world, cell, n);
+    let (raw, kept) = at.for_drawn();
+    crate::drawn_ground::DrawnGround::from_grid(world, half, cell, n, raw, kept, holes)
 }
 
 /// Vertices along a side of the landscape's ground at `cell`.
@@ -496,19 +497,33 @@ impl LandColours {
 /// [r43-surf] Outside the shoreline the drawn beach and sea floor
 /// (`coast`): the ground there is raised to them, never lowered.
 /// [r43-land] `depths`: the relief's ([`relief_depths`]), cut into open country.
-fn landscape_heights(world: &World, coast: &coast::Coast, cell: f32, n: usize, depths: &[f32], natural: &[f32]) -> Heights {
-    // (The height, and whether the city graded the ground there.)
-    let ground = by_rows(n, |i, j| {
-        let (x, z) = grid_xz(world.landscape.land_half(), cell, i, j);
-        let p = Vec2::new(x, z);
-        let h = world.ground_height(p);
-        (coast.floor(p).map_or(h, |f| h.max(f)) - 0.08, (h - natural[j * n + i]).abs() > 0.05)
-    });
-    let (raw, graded): (Vec<f32>, Vec<bool>) = ground.into_iter().unzip();
-    let mut kept = raw.clone();
-    keep_under_streets(world, cell, n, &mut kept);
+/// `probe` is at `world`'s ground, on the same grid.
+fn landscape_heights(world: &World, probe: &crate::lot_ground::TerrainProbe, coast: &coast::Coast, cell: f32, n: usize, depths: &[f32], natural: &[f32]) -> Heights {
+    let ground = by_rows(n, |i, j| probe.vertex_with_coast(coast, i as i32, j as i32));
+    let (raw, kept): (Vec<f32>, Vec<f32>) = ground.into_iter().unzip();
+    // Whether the city graded the ground there.
+    let graded = by_rows(n, |i, j| (probe.built(i as i32, j as i32) - natural[j * n + i]).abs() > 0.05);
     let sunk = open_country(world, cell, n, &graded).into_iter().zip(depths).map(|(open, d)| open * d).collect();
     Heights { raw, kept, sunk }
+}
+
+/// The ground of a world worked out from nothing.
+struct Afresh {
+    depths: Vec<f32>,
+    natural: Vec<f32>,
+    coast: coast::Coast,
+    at: Heights,
+    holes: crate::holes::HoleSet,
+}
+
+impl Afresh {
+    fn new(world: &World, cell: f32, n: usize) -> Self {
+        let (depths, natural) = (relief_depths(world, cell, n), natural_heights(world, cell, n));
+        let probe = crate::lot_ground::TerrainProbe::with_cell(world, cell);
+        let at = landscape_heights(world, &probe, probe.coast(), cell, n, &depths, &natural);
+        let holes = crate::holes::HoleSet::new(crate::holes::ground_holes_with(world, &probe));
+        Self { depths, natural, at, holes, coast: probe.into_coast() }
+    }
 }
 
 /// The ground mesh's heights at every vertex.
@@ -734,12 +749,8 @@ impl LandscapeTiles {
         let half = world.landscape.land_half();
         let n = landscape_n(half, cell);
         let per_side = (n - 1).div_ceil(Self::TILE);
-        let depths = relief_depths(world, cell, n);
-        let coast = coast::Coast::of(world);
-        let natural = natural_heights(world, cell, n);
-        let at = landscape_heights(world, &coast, cell, n, &depths, &natural);
+        let Afresh { depths, natural, coast, at, holes } = Afresh::new(world, cell, n);
         let colours = LandColours::new(world, palette);
-        let holes = crate::holes::HoleSet::new(crate::holes::ground_holes(world));
         let mut t = Self { coast, half, cell, n, per_side, spots: ground_spots(world, &colours, cell, n), colours, at, depths, natural, holes, meshes: Vec::new() };
         let all: Vec<usize> = (0..per_side * per_side).collect();
         t.meshes = crate::par::par_map(&all, 16, |&k| t.build_tile(k, &t.at, &t.holes));
@@ -761,7 +772,7 @@ impl LandscapeTiles {
         let coast = Some(probe.coast()).filter(|c| !c.same_as(&self.coast)).cloned();
         let (at, holes) = std::thread::scope(|s| {
             let holes = s.spawn(|| crate::holes::ground_holes_with(world, probe));
-            let at = landscape_heights(world, coast.as_ref().unwrap_or(&self.coast), self.cell, self.n, &self.depths, &self.natural);
+            let at = landscape_heights(world, probe, coast.as_ref().unwrap_or(&self.coast), self.cell, self.n, &self.depths, &self.natural);
             (at, holes.join().expect("the ground's holes"))
         });
         let mut dirty = vec![false; self.meshes.len()];
@@ -896,80 +907,29 @@ impl LandscapeTiles {
     }
 }
 
-/// Lower the terrain mesh's vertices round every street on the ground so no
-/// triangle rises over its carriageway. The mesh is coarser than the built
-/// ground (`cell` against `GROUND_CELL`) and runs straight from vertex to
-/// vertex, so a vertex on a cutting's side slope, a lot's pad or the far
-/// side of a junction a few metres off the kerb drew a sheet of earth over
-/// the lanes beside it on any slope. Each vertex near enough for one of its
-/// triangles to reach the carriageway is held to the height of the way
-/// beside it (as if the road ran on sideways at its own height), a hair
-/// under: a triangle whose corners are all under that surface is under it
-/// everywhere between. Sunken roads between retaining walls, tunnels and
-/// decks are left alone: their walls and portals meet the ground as built.
-fn keep_under_streets(world: &World, cell: f32, n: usize, heights: &mut [f32]) {
-    let half = world.landscape.land_half();
-    let roads = &world.roads;
-    let index = |v: f32| (((v + half) / cell).floor().max(0.0) as usize).min(n - 1);
-    for (sid, s) in roads.alive_segments() {
-        let Some(r) = street_hold_reach(world, sid, s, cell) else { continue };
-        let (a, b) = roads.segment_points(sid);
-        let (lo, hi) = (a.min(b) - Vec2::splat(r), a.max(b) + Vec2::splat(r));
-        for j in index(lo.y)..=(index(hi.y) + 1).min(n - 1) {
-            for i in index(lo.x)..=(index(hi.x) + 1).min(n - 1) {
-                let p = Vec2::new(-half + i as f32 * cell, -half + j as f32 * cell);
-                let (t, q) = nd_sim::roads::project_on_segment(p, a, b);
-                if q.distance(p) > r {
-                    continue;
-                }
-                let k = j * n + i;
-                heights[k] = heights[k].min(street_hold_height(world, sid, a.distance(b), t, cell));
-            }
-        }
-    }
+/// How far from its centre line street `s` has its lanes and pavements on
+/// the ground, or `None` when it has none there: decks and tunnels, sunken
+/// ways (their walls and portals meet the ground as built), rail, paths.
+pub(crate) fn street_on_ground(world: &World, s: &nd_sim::Segment) -> Option<f32> {
+    let sunken = |n| world.roads.node(n).level < 0.0;
+    let off = s.bridge || s.viaduct || s.tunnel || !s.is_street() || sunken(s.a) || sunken(s.b);
+    (!off).then(|| if s.is_motorway() { s.half_width() } else { s.corridor_half_width() })
 }
 
-/// [r27-junctionlook] The height a ground vertex projecting onto street
-/// `sid` (`len` long) at `t` is held under: the street's lowest within a
-/// cell's diagonal along it, 8 cm down. Held at the street's height at `t`
-/// alone, a vertex up the slope of a steep street stood over the asphalt
-/// lower down the cell, and the grass came through the road between.
-pub(crate) fn street_hold_height(world: &World, sid: nd_sim::roads::SegmentId, len: f32, t: f32, cell: f32) -> f32 {
-    let mode = PROBE_STREET_HOLD_MODE.load(std::sync::atomic::Ordering::Relaxed);
-    if mode == 1 {
-        return world.road_height(sid, t) - 0.08;
-    }
-    let d = cell * std::f32::consts::SQRT_2 / len.max(1e-3);
-    if mode == 2 {
-        return [t, (t - d).max(0.0), (t + d).min(1.0), (t - d * 0.5).max(0.0), (t + d * 0.5).min(1.0)].iter().map(|&u| world.road_height(sid, u)).fold(f32::MAX, f32::min) - 0.08;
-    }
-    let r = world.road_height(sid, t);
-    let (lo, hi) = ((t - d).max(0.0), (t + d).min(1.0));
-    let grade = if hi > lo { (world.road_height(sid, hi) - world.road_height(sid, lo)) / (hi - lo) } else { 0.0 };
-    let sag = [lo, (t - d * 0.5).max(0.0), (t + d * 0.5).min(1.0), hi].iter().map(|&u| world.road_height(sid, u) - (r + grade * (u - t))).fold(0.0f32, f32::min);
-    r + sag - 0.08
-}
-
-/// [r27-junctionlook] For probes comparing with the ground before r27
-/// (`junction_look_probe`): hold the ground at the street's height abreast
-/// only, as before. Never set by the game.
-#[doc(hidden)]
-pub static PROBE_STREET_HOLD_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-/// How far from its centre line the street `sid` holds the ground mesh's
-/// vertices down to its own height (`keep_under_streets`), or `None` when
-/// it does not (decks, tunnels, sunken ways, rail, paths, benches).
-pub(crate) fn street_hold_reach(world: &World, sid: nd_sim::roads::SegmentId, s: &nd_sim::Segment, cell: f32) -> Option<f32> {
-    let roads = &world.roads;
-    if s.bridge || s.viaduct || s.tunnel || roads.node(s.a).level < 0.0 || roads.node(s.b).level < 0.0 || s.is_rail() {
-        return None;
-    }
+/// How far from its centre line street `s`, in the earthwork `hold`, holds
+/// the ground mesh's vertices down to its own height
+/// (`lot_ground::TerrainProbe`), or `None` when it does not (benches and
+/// whatever is not on the ground). The mesh is coarser than the built ground
+/// (`cell` against `GROUND_CELL`) and runs straight from vertex to vertex:
+/// one on a cutting's side slope, a lot's pad or the far side of a junction
+/// a few meters off the curb drew a sheet of earth over the lanes.
+pub(crate) fn street_hold_reach(world: &World, s: &nd_sim::Segment, hold: Option<nd_sim::landscape::Hold>, cell: f32) -> Option<f32> {
+    street_on_ground(world, s)?;
     // [r4-hillside] A way in a bench on a hillside is cut out of the
     // ground mesh instead (`holes::bench_holes`): its 8 m cells held
     // down to the way dug a trench into the hill beside it, and the odd
     // vertex caught at its edge fanned the slope into zig-zags.
-    let hold = nd_sim::landscape::earthwork_hold(&world.landscape, roads, &world.road_z, &world.road_inner, sid);
-    if hold == Some(nd_sim::landscape::Hold::Bench) || !s.is_street() {
+    if hold == Some(nd_sim::landscape::Hold::Bench) {
         return None;
     }
     // A vertex reaches a point at most a cell's diagonal from it.
@@ -1021,8 +981,9 @@ mod tile_tests {
         w.implement();
         let probe = crate::lot_ground::TerrainProbe::new(&w);
         let mut worst = (f32::MIN, Vec2::ZERO);
+        let holds = crate::terrain::earthwork_holds(&w);
         for (sid, s) in w.roads.alive_segments() {
-            if street_hold_reach(&w, sid, s, crate::lot_ground::LAND_CELL).is_none() {
+            if street_hold_reach(&w, s, holds[sid.0 as usize], crate::lot_ground::LAND_CELL).is_none() {
                 continue;
             }
             let (a, b) = w.roads.segment_points(sid);
@@ -1057,8 +1018,9 @@ mod tile_tests {
         let n = landscape_n(w.landscape.land_half(), cell);
         let depths = relief_depths(&w, cell, n);
         let coast = coast::Coast::of(&w);
-        let with = landscape_heights(&w, &coast, cell, n, &depths, &natural_heights(&w, cell, n));
-        let without = landscape_heights(&w, &coast, cell, n, &vec![0.0; n * n], &natural_heights(&w, cell, n));
+        let probe = crate::lot_ground::TerrainProbe::new(&w);
+        let with = landscape_heights(&w, &probe, &coast, cell, n, &depths, &natural_heights(&w, cell, n));
+        let without = landscape_heights(&w, &probe, &coast, cell, n, &vec![0.0; n * n], &natural_heights(&w, cell, n));
         let (mut near, mut cut, mut deepest) = (0, 0, 0.0f32);
         for k in 0..n * n {
             let (x, z) = grid_xz(w.landscape.land_half(), cell, k % n, k / n);
@@ -1168,18 +1130,10 @@ mod tile_tests {
             (t4 - t3).as_secs_f64() * 1e3
         );
         let t5 = Instant::now();
-        let n = landscape_n(LAND_HALF, 8.0);
-        let mut raw = Vec::with_capacity(n * n);
-        for j in 0..n {
-            for i in 0..n {
-                let (x, z) = grid_xz(LAND_HALF, 8.0, i, j);
-                raw.push(w.ground_height(Vec2::new(x, z)) - 0.08);
-            }
-        }
-        let t6 = Instant::now();
-        keep_under_streets(&w, 8.0, n, &mut raw);
-        let t7 = Instant::now();
-        eprintln!("of which ground heights {:.1} ms, held under the streets {:.1} ms", (t6 - t5).as_secs_f64() * 1e3, (t7 - t6).as_secs_f64() * 1e3);
+        let n = landscape_n(w.landscape.land_half(), 8.0);
+        let probe = crate::lot_ground::TerrainProbe::new(&w);
+        let held = by_rows(n, |i, j| probe.vertex(i as i32, j as i32));
+        eprintln!("of which the heights of {} vertices, held under the streets, {:.1} ms", held.len(), t5.elapsed().as_secs_f64() * 1e3);
         for t in 0..tiles.len() {
             assert!(*tiles.mesh(t) == *fresh.mesh(t));
         }

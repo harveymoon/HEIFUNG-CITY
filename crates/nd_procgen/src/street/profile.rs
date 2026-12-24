@@ -81,26 +81,47 @@ impl Nearest {
 }
 
 /// [r44-bends] `offset_path`, for a line that is then set on a height
-/// profile. Each vertex takes the height of the way nearest it, so on the
-/// outside of a bend a leg's edge needs a vertex square to where the leg
-/// ends, and the next leg's where that begins. With the mitered corner alone,
-/// meters farther on, the edge ran at the wrong grade from the last sample
-/// (up to 30 m back) to it, and a climbing street's outer lane, curb and
-/// sidewalk lay up to half a meter under the lawn that is held to the
-/// street's true height. The wedge between the two lies level.
+/// profile. Each vertex takes the height of the way nearest it, so at a bend
+/// each leg's edge needs one square to the way besides the mitered corner.
+/// With the corner alone the edge ran at the wrong grade from the leg's last
+/// sample (up to 35 m back) to it, and a climbing street's lanes, curb and
+/// sidewalk lay up to half a meter off the way there, under the lawn or over
+/// it. On the outside the leg's own end is that place, and the wedge between
+/// the two legs lies level. On the inside, where the corner is midway between
+/// the legs' heights (`Nearest`), it is a little past the corner (`back_on`).
 ///
-/// `side` is the side of the way the line is on (its sign; it matters for
-/// the way's middle line, `offset` 0): lines on one side match point by
-/// point.
-pub(crate) fn offset_bends(points: &[Vec2], offset: f32, side: f32) -> Vec<Vec2> {
+/// `wide` is how far the carriageway reaches from the way's middle, with the
+/// sign of the side the line is on: lines on one side match point by point.
+pub(crate) fn offset_bends(points: &[Vec2], offset: f32, wide: f32) -> Vec<Vec2> {
     let mut out = Vec::with_capacity(points.len() + 8);
     for (i, corner) in offset_path(points, offset).into_iter().enumerate() {
-        match bend(points, i) {
-            Some((d0, d1)) if d0.perp_dot(d1) * side < 0.0 => out.extend([points[i] + d0.perp() * offset, corner, points[i] + d1.perp() * offset]),
-            _ => out.push(corner),
+        let Some((d0, d1)) = bend(points, i) else {
+            out.push(corner);
+            continue;
+        };
+        let square = |d: Vec2, along: f32| points[i] + d * along + d.perp() * offset;
+        if d0.perp_dot(d1) * wide < 0.0 {
+            out.extend([square(d0, 0.0), corner, square(d1, 0.0)]);
+        } else {
+            out.extend(back_on(points, i, i - 1, wide).map(|s| square(d0, -s)));
+            out.push(corner);
+            out.extend(back_on(points, i, i + 1, wide).map(|s| square(d1, s)));
         }
     }
     out
+}
+
+/// How far from bend `i` toward the point `j` next to it the inside of a
+/// street is back at the way's own height: twice as far as the inner corner
+/// of its sidewalk. `None` where the leg ends before that.
+fn back_on(points: &[Vec2], i: usize, j: usize, wide: f32) -> Option<f32> {
+    let (d0, d1) = bend(points, i)?;
+    // (By the tangent of half the bend.)
+    let corner = (wide.abs() + SIDEWALK) * d0.perp_dot(d1).abs() / (1.0 + d0.dot(d1)).max(1e-3);
+    let leg = points[i].distance(points[j]);
+    // (Short of the leg's middle where it bends again at its other end.)
+    let on = if bend(points, j).is_some() { (corner * 2.0).min(leg * 0.45) } else { corner * 2.0 };
+    (on > corner * 1.1 && on < leg - 0.5).then_some(on)
 }
 
 /// The directions into and out of point `i`, if the way bends there by more

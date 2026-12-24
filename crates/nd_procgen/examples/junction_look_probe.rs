@@ -26,8 +26,7 @@
 //!   holes and those no drawn surface covers (sky through the ground).
 //!
 //! Then the walls as drawn before r27 (every held way in 4 m pieces,
-//! `earthwork_wall_pieces_4m`) counted the same way, and with the ground
-//! held as before r27 (`PROBE_OLD_STREET_HOLD`) and as now: road samples
+//! `earthwork_wall_pieces_4m`) counted the same way, and the road samples
 //! with the ground over them and footway edges with the ground dug out
 //! beside them (`footway_edge_dips`).
 //!
@@ -62,13 +61,9 @@ fn main() {
     let mut old = nd_procgen::terrain::JunctionDefects::default();
     nd_procgen::terrain::wall_defects(&w, &nd_procgen::terrain::earthwork_wall_pieces_4m(&w), &areas, &mut old);
     println!("walls before r27 (4 m pieces): wall_pieces {} loose {} steps {} floating_m {:.1} buried_m {:.1}", old.wall_pieces, old.loose_wall_pieces, old.wall_steps, old.floating_wall_m, old.buried_wall_m);
-    for (label, flag) in [("ground held as before r27", 1u8), ("ground held at the lowest within a cell", 2), ("ground held as now", 0)] {
-        nd_procgen::terrain::PROBE_STREET_HOLD_MODE.store(flag, std::sync::atomic::Ordering::Relaxed);
-        let s = nd_procgen::terrain::terrain_over_road_samples(&w, &areas);
-        let (n, dips) = nd_procgen::terrain::footway_edge_dips(&w, &areas);
-        println!("{label}: terrain_over_road {} of {} samples ({} in holes); footway edges dug out {dips} of {n}", s.over.len(), s.samples, s.in_holes);
-    }
-    nd_procgen::terrain::PROBE_STREET_HOLD_MODE.store(0, std::sync::atomic::Ordering::Relaxed);
+    let s = nd_procgen::terrain::terrain_over_road_samples(&w, &areas);
+    let (n, dips) = nd_procgen::terrain::footway_edge_dips(&w, &areas);
+    println!("terrain_over_road {} of {} samples ({} in holes); footway edges dug out {dips} of {n}", s.over.len(), s.samples, s.in_holes);
     if std::env::var_os("ND_PROBE_UNCOVERED").is_some() {
         let (_, open) = nd_procgen::terrain::uncovered_hole_samples(&w, &areas);
         for p in open.iter().take(60) {

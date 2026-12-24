@@ -537,7 +537,8 @@ pub fn footway_edge_dips(w: &World, areas: &[(Vec2, f32)]) -> (usize, usize) {
     let cell = crate::lot_ground::LAND_CELL;
     let (mut n, mut dips) = (0usize, 0usize);
     for (sid, seg) in roads.alive_segments() {
-        if super::street_hold_reach(w, sid, seg, cell).is_none() || nd_sim::landscape::earthwork_hold(&w.landscape, roads, &w.road_z, &w.road_inner, sid).is_some() {
+        let hold = nd_sim::landscape::earthwork_hold(&w.landscape, roads, &w.road_z, &w.road_inner, sid);
+        if hold.is_some() || super::street_hold_reach(w, seg, hold, cell).is_none() {
             continue;
         }
         let (a, b) = roads.segment_points(sid);

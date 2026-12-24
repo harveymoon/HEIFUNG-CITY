@@ -417,15 +417,18 @@ fn held_edge(world: &World, holds: &[Option<Hold>], probe: &crate::lot_ground::T
 /// verge and its walls are drawn there, and the coarse ground mesh never
 /// shows through the road or stands in steps along it.
 pub fn earthwork_holes(world: &World) -> Vec<Vec<Vec2>> {
+    earthwork_holes_of(world, &earthwork_holds(world))
+}
+
+pub(crate) fn earthwork_holes_of(world: &World, holds: &[Option<Hold>]) -> Vec<Vec<Vec2>> {
     if world.landscape.is_flat() {
         return Vec::new();
     }
-    let holds = earthwork_holds(world);
     let roads = &world.roads;
     roads
         .alive_segments()
-        .filter(|(sid, s)| !s.tunnel && cut_out(world, &holds, *sid))
-        .filter_map(|(sid, _)| earthwork_hole(world, &holds, sid))
+        .filter(|(sid, s)| !s.tunnel && cut_out(world, holds, *sid))
+        .filter_map(|(sid, _)| earthwork_hole(world, holds, sid))
         .collect()
 }
 

@@ -662,7 +662,7 @@ pub(super) fn draw_carriageway(cx: &StreetCtx, g: &mut Geometry, ri: usize, run:
     let paint_k = cx.kit(ri).map_or(1.0, |k| k.markings);
     let fade = |c: [f32; 4]| if grit { [c[0] * 0.5 * paint_k, c[1] * 0.5 * paint_k, c[2] * 0.5 * paint_k, c[3]] } else if paint_k != 1.0 { [c[0] * paint_k, c[1] * paint_k, c[2] * paint_k, c[3]] } else { c };
     let asphalt_c = cx.asphalt_run(ri);
-    let climbs = cx.climbs(ri);
+    let bends = cx.climbs(ri).then_some(hw);
     // The carriageway stops at each junction's mouth, where the pad takes
     // over, and the markings at the stop line (`junction::mouths`); a
     // ramp's at the point it is clear of the highway it joins.
@@ -687,14 +687,14 @@ pub(super) fn draw_carriageway(cx: &StreetCtx, g: &mut Geometry, ri: usize, run:
     let marked = cut(m0.max(s0), m1.max(s1));
     if carriage.len() >= 2 {
         let cuts = [(s0 == 0.0).then(|| cx.joint_cut(ri, true)).flatten(), (s1 == 0.0).then(|| cx.joint_cut(ri, false)).flatten()];
-        run_strip(g.part(Asphalt), &carriage, (-hw, hw), ASPHALT_Y, asphalt_c, cuts, climbs);
+        run_strip(g.part(Asphalt), &carriage, (-hw, hw), ASPHALT_Y, asphalt_c, cuts, bends);
     }
     for under in [(s0 > c0 + 0.1).then(|| trim(pts, c0, (run_len - s0).max(0.0))), (s1 > c1 + 0.1).then(|| trim(pts, (run_len - s1).max(0.0), c1))].into_iter().flatten() {
         if under.len() >= 2 {
-            run_strip(g.part(Asphalt), &under, (-hw, hw), ASPHALT_Y - 0.03, asphalt_c, [None, None], climbs);
+            run_strip(g.part(Asphalt), &under, (-hw, hw), ASPHALT_Y - 0.03, asphalt_c, [None, None], bends);
         }
     }
-    let paint = |g: &mut Geometry, line: &[Vec2], off: f32, w: f32, c: [f32; 4]| run_strip(g.part(Paint), line, (off - w * 0.5, off + w * 0.5), MARK_Y, c, [None, None], climbs);
+    let paint = |g: &mut Geometry, line: &[Vec2], off: f32, w: f32, c: [f32; 4]| run_strip(g.part(Paint), line, (off - w * 0.5, off + w * 0.5), MARK_Y, c, [None, None], bends);
     // Round a ring only the outer edge line is broken at the arms.
     let ring_lines = if ring_out.is_some() { pts.clone() } else { marked.clone() };
     for side in [-1.0f32, 1.0] {
@@ -735,15 +735,16 @@ pub(super) fn draw_carriageway(cx: &StreetCtx, g: &mut Geometry, ri: usize, run:
 /// A level strip along `pts` from `across.0` to `across.1` of it (as
 /// `offset_path` counts it), its first and last edges cut along the line
 /// through `cuts[0]` / `cuts[1]` (a point and a direction) where given. On a
-/// run that `climbs`, laid so that it takes the run's heights all the way
-/// around each bend and out to a cut end (`offset_bends`), either side of
-/// the middle on its own.
-fn run_strip(m: &mut crate::mesh::MeshData, pts: &[Vec2], across: (f32, f32), y: f32, color: [f32; 4], cuts: [Option<(Vec2, Vec2)>; 2], climbs: bool) {
-    let bent = climbs && (cuts.iter().any(Option::is_some) || (0..pts.len()).any(|i| bend(pts, i).is_some()));
+/// run that climbs, `bends` is its carriageway's half width, and it is laid
+/// so that it takes the run's heights all the way around each bend and out
+/// to a cut end (`offset_bends`), either side of the middle on its own.
+fn run_strip(m: &mut crate::mesh::MeshData, pts: &[Vec2], across: (f32, f32), y: f32, color: [f32; 4], cuts: [Option<(Vec2, Vec2)>; 2], bends: Option<f32>) {
+    let bends = bends.filter(|_| cuts.iter().any(Option::is_some) || (0..pts.len()).any(|i| bend(pts, i).is_some()));
+    let bent = bends.is_some();
     let halves = [(across.0, 0.0), (0.0, across.1)];
     let strips = if bent && across.0 < 0.0 && across.1 > 0.0 { &halves[..] } else { std::slice::from_ref(&across) };
     for &(lo, hi) in strips {
-        let mut lines = [lo, hi].map(|o| if bent { offset_bends(pts, o, lo + hi) } else { offset_path(pts, o) });
+        let mut lines = [lo, hi].map(|o| bends.map_or_else(|| offset_path(pts, o), |hw| offset_bends(pts, o, hw.copysign(lo + hi))));
         for (end, cut) in cuts.into_iter().enumerate() {
             let Some((at, w)) = cut else { continue };
             // Where the cut meets each edge, and how far past the end.
@@ -946,7 +947,7 @@ pub(super) fn draw_kerbs(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run,
             let band = if start { trim(pts, h, (total - e).max(0.0)) } else { trim(pts, (total - e).max(0.0), h) };
             if band.len() >= 2 {
                 let across = if side > 0.0 { (hw, hw + SIDEWALK) } else { (-hw - SIDEWALK, -hw) };
-                run_strip(g.part(Asphalt), &band, across, ASPHALT_Y - 0.03, cx.asphalt_c, [None, None], cx.climbs(ri));
+                run_strip(g.part(Asphalt), &band, across, ASPHALT_Y - 0.03, cx.asphalt_c, [None, None], cx.climbs(ri).then_some(hw));
             }
         }
         let line = if (e0, e1) == (t0, t1) { walk.to_vec() } else { trim(pts, e0, e1) };

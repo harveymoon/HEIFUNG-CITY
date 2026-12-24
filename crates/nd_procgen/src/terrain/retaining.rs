@@ -9,7 +9,7 @@ use super::*;
 /// concrete wall along the lot's edge, its outer face on the edge, from
 /// below the side street's pavement up to a coping just over the pad; and
 /// the lot's ground as one level cap at the pad (the coarse terrain mesh
-/// dips toward the street behind the wall, `keep_under_streets`). Absolute
+/// dips toward the street behind the wall, held under it). Absolute
 /// heights: drawn as is, not lifted. Returns (walls, caps).
 /// [r4-hillside] A terrace's wall this high over the drop is drawn as a
 /// podium (piers and dark bays) rather than a blank wall.

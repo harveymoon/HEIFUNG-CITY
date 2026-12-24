@@ -293,7 +293,10 @@ fn corners_follow_the_slope_of_their_streets() {
 /// the outside of it as well, carriageway and sidewalk, right up to the
 /// corner and in the wedge between its two legs. (With one vertex at each
 /// mitered corner the outer lane lay up to 0.6 m low before the bend, under
-/// the lawn, and that high past it.) So it is where the lanes change.
+/// the lawn, and that high past it.) So it is where the lanes change. On the
+/// inside, where its two legs meet at one corner, it is back at its own
+/// height within twice the way to its sidewalk's corner. (It was so only at
+/// the leg's other end.)
 #[test]
 fn a_climbing_street_keeps_its_height_around_a_bend() {
     let grade = 0.1;
@@ -329,6 +332,15 @@ fn a_climbing_street_keeps_its_height_around_a_bend() {
                     let near = tops.over(p).map(|h| h - want).min_by(|a, b| a.abs().total_cmp(&b.abs()));
                     if near.is_none_or(|d| d.abs() > 0.03) {
                         off.push((along, o, near));
+                    }
+                }
+                if along.abs() > (hw + SIDEWALK) * (bend.abs().to_radians() * 0.5).tan() * 2.0 + 0.1 {
+                    for (o, up) in [(1.0, ASPHALT_Y), (hw - 0.3, ASPHALT_Y), (hw + SIDEWALK - 0.2, KERB_H - 0.01)].into_iter().take(if lanes == 2 { 3 } else { 2 }) {
+                        let p = dir * along - dir.perp() * out * o;
+                        let near = tops.over(p).map(|h| h - height(along) - up).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+                        if near.is_none_or(|d| d.abs() > 0.03) {
+                            off.push((along, -o, near));
+                        }
                     }
                 }
             }

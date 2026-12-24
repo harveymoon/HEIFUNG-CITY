@@ -3465,10 +3465,12 @@ trait MindProvider {
   in a wall (stations where the coping would lie on another way) is walled over with a thin
   coping (`BRIDGE_GAP`), and a run still under 8 m (`SHORT_RUN`) not carried on by the next held
   way's wall is drawn as a skirt flush with the ground (no loose blocks with end faces at a
-  junction's corners). Ground vertices held under a street are held at its height abreast,
-  lowered by any sag of its profile below the straight grade within a cell's diagonal
-  (`street_hold_height`; a sag's chord stood over the asphalt; the first pass's lowest-within-
-  the-diagonal dug the ground out beside the footways of every steep street). An underpass's wing walls beyond the upper way's deck are a wall
+  junction's corners). Ground vertices held under a street are held at its height abreast, then
+  lowered by what a triangle around them still stands over a street [r44-bends]
+  (`TerrainProbe::pressed`: in a bend, a sag, at the foot of a ramp or where a street leaves its
+  bench the chord between two held vertices stood over the asphalt; lowering every vertex to the
+  street's lowest within a cell dug the ground out beside the footways of every steep street).
+  An underpass's wing walls beyond the upper way's deck are a wall
   with a coping and a grass bank (the land's colour) down to the ground at the cut's edge, not a
   flat concrete apron; under the deck they stay solid as the bridge seat. Probe
   `examples/junction_look_probe.rs` (`complex_junctions`, `junction_look_defects`: ground over a

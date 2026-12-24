@@ -489,7 +489,7 @@ fn deck_run(g: &mut Geometry, pts: &[Vec2], zs: &[f32], closed: bool, hw: f32, s
         (pts.to_vec(), zs.to_vec())
     };
     let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
-    // The edge of the deck `o` beside the way, on the `side` given (its
+    // The edge of the deck `o` beside the way, on the `side` given (by its
     // sign), with its heights.
     // [r4-flags-look] Under a street (`surface`: its carriageway's half
     // width) each point of the slab takes the height the street mesh gives
@@ -504,7 +504,7 @@ fn deck_run(g: &mut Geometry, pts: &[Vec2], zs: &[f32], closed: bool, hw: f32, s
         let skip = closed as usize;
         match surface {
             Some(sw) => {
-                let beside = |o: f32| crate::street::offset_bends(&line, o, side).into_iter().skip(skip);
+                let beside = |o: f32| crate::street::offset_bends(&line, o, sw.copysign(side)).into_iter().skip(skip);
                 let height = |q: Vec2| crate::street::profile_height(&line, &hs, q) - STREET_DECK_DROP;
                 beside(o).zip(beside(o.clamp(-sw, sw))).map(|(p, q)| v(p, height(q))).collect()
             }
