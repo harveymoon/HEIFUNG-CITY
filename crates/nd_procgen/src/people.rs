@@ -734,12 +734,17 @@ mod tests {
     fn the_drawn_crown_is_the_citizens_height() {
         use crate::people_near::{Carry, NearExtras, NearKey};
         let top = |m: &MeshData| m.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
+        let mut seen = 0;
         for seed in [1u64, 77, 4242, 0x9E37_79B9] {
             for age in [5u8, 11, 12, 15, 17, 18, 40, 70] {
                 let mut look = Appearance::of_seed(seed, age, Tier::Mid);
                 look.style = HairStyle::Bald;
                 let k = person_key(&look, age, Tier::Mid, false);
                 assert_eq!(k.child, age < 12, "age {age}");
+                if person::Look::of(&k, Some(0)).parts().iter().any(|p| matches!(*p, "cap" | "beanie")) {
+                    continue; // A hat's crown is over its wearer's.
+                }
+                seen += 1;
                 let want = look.height_m(age);
                 let far = top(&person_mesh(&k)) * look.stature(age);
                 assert!((-0.05..0.015).contains(&(far - want)), "seed {seed} age {age}: far crown {far:.3} m, height {want:.3} m");
@@ -748,6 +753,7 @@ mod tests {
                 assert!((-0.035..0.015).contains(&(near - want)), "seed {seed} age {age}: near crown {near:.3} m, height {want:.3} m");
             }
         }
+        assert!(seen > 24, "bare heads: {seen}");
     }
 
     /// [sc-people] A rider's bike is drawn at its real size whatever the

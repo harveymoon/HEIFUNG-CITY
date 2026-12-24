@@ -17,6 +17,10 @@ CENTER = np.array([0.0, 7.55, 0.40])  # the middle of the skull on the reference
 AXIS = 0.42  # and how far ahead its axis is
 AROUND = 40  # columns of a shell
 LOCK, HOOD = 1, 2  # bands: loose locks (only from close by), a raised hood
+# A loose lock's texture u is this many meters at its middle, and that much more
+# or less at its edges, however wide it is: there the shader thins it out
+# (`there_at` in people_surface.wgsl), so no lock has a cut edge.
+LOCK_AT, LOCK_HALF = 4.0, 0.009
 
 # Hairlines, in degrees from the face around to the nape, and their height over
 # the eyes: forehead, temple, sideburn, over the ear, behind it, nape.
@@ -115,7 +119,7 @@ class Grow:
         self.kit, self.name = kit, name
         self.scalp = Scalp(kit, faces)
         self.idx, self.w_, self.near, self.long, self.out, self.tone_ = [], [], [], [], [], []
-        self.grids, self.loose, self.sees = [], [], []
+        self.grids, self.loose = [], []
         self.n = 0
         self.rng = np.random.default_rng(sum(map(ord, name)))
 
@@ -140,10 +144,6 @@ class Grow:
         """`near`, `far`: every how many columns those levels keep."""
         mix, self.near, self.long, self.out, self.tone = self.all()
         self.mix = mix.pack()
-        # Whose sky each sees: its own, or that of what it grows out of.
-        self.under = np.arange(self.n)
-        for a, n, i in self.sees:
-            self.under[a : a + n] = i
         self.w = np.zeros((self.n, len(rg.BONES)))
         self.w[:, rg.INDEX["head"]] = 1
         q = self.place(self.kit.ref)
@@ -392,42 +392,30 @@ def locks(g, at, rows, many, length=3.0, wide=0.17, lift=0.05, where=None, off=(
         tan = unit(np.gradient(p, axis=0))
         s = unit(np.cross(tan, o))
         half = wide * rng.uniform(0.7, 1.25) * np.array([0.40, 0.52, 0.50, 0.40, 0.16])
-        u0, v0 = rng.uniform(0, 0.4), rng.uniform(0, 0.4)
+        v0 = rng.uniform(0, 0.4)
         run = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]) * 0.1
         two = lambda i: np.repeat(np.array([x[i] for x in rows_]), 2, 0)
         hx = np.stack([-half, half], 1).reshape(-1, 1)
-        uv = np.stack([u0 + (hx[:, 0] + half.max()) * 0.1, v0 + np.repeat(run, 2)], 1)
+        uv = np.stack([LOCK_AT + np.sign(hx[:, 0]) * LOCK_HALF, v0 + np.repeat(run, 2)], 1)
         t = np.array([[2 * i, 2 * i + 1, 2 * i + 3] for i in range(n - 1)] + [[2 * i, 2 * i + 3, 2 * i + 2] for i in range(n - 1)])
         a = g.add(mo.Mix(two(0), two(1)).pack(), two(2) + np.repeat(more, 2, 0) + np.repeat(s, 2, 0) * hx, two(3), np.repeat(o, 2, 0), np.repeat([0.75, 1.0, 0.9, 0.62, tip], 2))
         g.loose.append((t + a, uv[t]))
         made += 1
 
 
-def tufts(g, at, many, tall, wide=0.30, sink=0.08):
-    """Little tufts that stand out of a shell of coils, so its outline is
+def fuzz(g, lifts, step=2):
+    """Thinner and thinner shells over one of coils, each `lift` higher and
+    with only so `much` of its hair: what stands out of it, so its outline is
     hair and not the shell's own."""
-    rng, M = g.rng, AROUND
     mix, near, _, out, tone = g.all()
-    R, made = len(at), 0
-    # (More where the columns lie farther apart.)
-    share = np.sin(np.pi * np.linspace(0.08, 0.92, R))
-    while made < many:
-        r, c = rng.integers(0, R), rng.integers(0, M)
-        i = at[r][c]
-        if rng.uniform() > share[r] or tone[i] < 0.6:
-            continue
-        o = out[i]
-        s = unit(np.cross(o, rng.normal(size=3)))
-        lean = unit(o + 0.35 * rng.normal(size=3))
-        half, high = wide * rng.uniform(0.7, 1.2) / 2, tall * rng.uniform(0.6, 1.2)
-        x = np.array([[-half, -sink], [half, -sink], [half * 0.8, high], [-half * 0.8, high]])
-        off = near[i] + s * x[:, :1] + lean * x[:, 1:]
-        uv = rng.uniform(0, 0.4, 2) + x * 0.1
-        a = g.add(mo.Mix(np.repeat(mix.idx[i : i + 1], 4, 0), np.repeat(mix.w[i : i + 1], 4, 0)), off, 0, np.repeat(o[None], 4, 0), [1.0, 1.0, 0.0, 0.0])
-        t = np.array([[0, 1, 2], [0, 2, 3]])
-        g.loose.append((t + a, uv[t]))
-        g.sees.append((a, 4, i))
-        made += 1
+    grid = g.grids[-1]
+    rows, cols = list(range(0, len(grid.ids), 2)), list(range(0, grid.ids.shape[1], step))
+    f, uv = grid.faces(rows, cols)
+    use, f = mo.compact(f)
+    for lift, much in lifts:
+        rise = lift * smoothstep(0.0, 0.8, tone[use])
+        a = g.add(mix.take(use), near[use] + out[use] * rise[:, None], 0, out[use], tone[use] * much)
+        g.loose.append((f + a, uv))
 
 
 def rows_grid(g, mix, near, long, out, tone, uv, shape, near_rows, far_rows):
@@ -528,12 +516,13 @@ def _full(p, far):
 
 
 def bob(kit, faces):
-    """To the jaw, parted near the middle, the ends turned in a little."""
+    """To the jaw, with a fringe to the brows, the ends turned in a little."""
     g = Grow(kit, "hair_bob", faces)
 
     def ends(turn):
-        if turn < 54:
-            return None
+        if turn < 50:
+            low = 1 + 0.10 * smoothstep(25, 50, turn)
+            return [(0.03, 0.12 * low, 1.0), (0.05, 0.25 * low, 1.0), (0.05, 0.37 * low, 0.92), (0.03, 0.49 * low, 0.0)]
         back = smoothstep(80, 150, turn)
         low = 1.05 - 0.35 * back + 0.05 * smoothstep(75, 55, turn)
         return [(0.03, 0.30 * low, 1.0), (0.02 - 0.02 * back, 0.58 * low, 1.0), (-0.03 - 0.05 * back, 0.84 * low, 0.92), (-0.13 - 0.09 * back, 1.06 * low, 0.0)]
@@ -556,7 +545,8 @@ def _long(turn):
 def long(kit, faces):
     """Past the shoulders behind, to the collar bones in front."""
     g = Grow(kit, "hair_long", faces)
-    at = shell(g, -20, _full, line=LONGER, aside=7, rough=0.14, hang=_long, straight=1.0)
+    # (Parted at the forehead, a little to one side: it falls to both.)
+    at = shell(g, -46, _full, line=LONGER, aside=8, rough=0.14, hang=_long, straight=1.0)
     locks(g, at, (0.6, 5.0), 26, length=3.0, wide=0.20, lift=0.030, where=lambda p: p[1] > 7.95, off=(0.02, 0.16))
     return g.done()
 
@@ -631,8 +621,9 @@ def _afro(kit, faces, name, big, line):
         side = 1 if big > 0.3 else 0.30 + 0.70 * smoothstep(7.35, 8.0, p[:, 1])
         return np.maximum((whole - r) * side, 0.06) * np.sqrt(1 - (1 - f) ** 2) + 0.02
 
-    at = shell(g, 14, thick, line=line, rough=0.10, ragged=0.04, thin=0.10, u=1.0, rows=(0.12, 0.28, 0.44, 0.58, 0.70, 0.80, 0.89, 0.96, 1.0))
-    tufts(g, at, 170 if big > 0.3 else 110, 0.14 if big > 0.3 else 0.08)
+    shell(g, 14, thick, line=line, rough=0.10, ragged=0.04, thin=0.10, u=1.0, rows=(0.12, 0.28, 0.44, 0.58, 0.70, 0.80, 0.89, 0.96, 1.0))
+    high = 0.11 if big > 0.3 else 0.07
+    fuzz(g, ((high, 0.44), (2 * high, 0.24)))
     return g.done()
 
 
@@ -657,7 +648,7 @@ def mohawk(kit, faces):
     tall = np.interp(f, [0, 0.08, 0.35, 0.75, 1.0], [0.14, 0.36, 0.52, 0.30, 0.08])
     wide = np.interp(f, [0, 0.12, 0.8, 1.0], [0.17, 0.24, 0.20, 0.07])
     # (Its top is strands' ends: it thins out to a ridge.)
-    sec = [(-1.0, -0.02, 0.45), (-1.0, 0.30, 1.0), (-0.88, 0.66, 1.0), (-0.52, 0.94, 0.70), (0.0, 1.10, 0.0), (0.52, 0.94, 0.70), (0.88, 0.66, 1.0), (1.0, 0.30, 1.0), (1.0, -0.02, 0.45)]
+    sec = [(-1.0, -0.02, 0.45), (-1.0, 0.30, 1.0), (-0.86, 0.66, 1.0), (-0.44, 0.98, 1.0), (0.0, 1.24, 0.30), (0.44, 0.98, 1.0), (0.86, 0.66, 1.0), (1.0, 0.30, 1.0), (1.0, -0.02, 0.45)]
     K = len(sec)
     up = np.array(sec)[:, :2] * [np.mean(wide), np.mean(tall)]
     up = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(up, axis=0), axis=1))])

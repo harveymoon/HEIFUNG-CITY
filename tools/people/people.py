@@ -363,10 +363,13 @@ def write_part(path, lv, vp, uv, band, rows, of, ends, tolerance):
         n = count(l)[0]
         for x, more in ((of["sky"], 3), (of["tone"], 0)):
             b += np.round(np.clip(spread(x, base, lv[0], vp, band, n, more), 0, 1) * 255).astype("u1").tobytes()
-        # What the thinned faces' own normals lack.
+        # What the thinned faces' own normals lack. (Where thinning laid the
+        # two sides of an edge together, it goes by its faces: a collar's edge
+        # that looked in at the neck was black.)
         if n:
-            low = mo.vertex_normals(base[:n], vp[l])
-            b += np.round(np.clip(ct.unit(of["normals"][:n]) - low, -1.98, 1.98) * 64).astype("i1").tobytes()
+            low, own = mo.vertex_normals(base[:n], vp[l]), ct.unit(of["normals"][:n])
+            lift = np.where((((own * low).sum(1) > 0.70) | of["built"])[:, None], own - low, 0)
+            b += np.round(np.clip(lift, -1.98, 1.98) * 64).astype("i1").tobytes()
     # The sliders of a face, for what sits on the head: two ends each, the
     # offsets of the positions they move.
     b += struct.pack("<I", len(ends) // 2)
@@ -457,7 +460,7 @@ def build(only):
         a = raster.open_sky(np.concatenate(ps), np.concatenate(ns), np.concatenate(ts), dirs, 40)
         for n in o:
             if n not in sky:
-                sky[n] = mo.Smooth(made[n].tris, len(made[n].w)).run(a[where[n]], 2, 0.5)[getattr(made[n], "under", slice(None))]
+                sky[n] = mo.Smooth(made[n].tris, len(made[n].w)).run(a[where[n]], 2, 0.5)
         say("shade", o[-3:])
     looks = [ct.Shape(kit, v) for v in (src.average("female", "young"), src.average("male", "young"), src.average("male", "child"), src.average("female", "old") + src.build("female", "old", "average", "max"), src.average("male", "young") + src.build("male", "young", "max", "average"), src.average("female", "young") + src.build("female", "young", "average", "max"))]
     bodies = [ct.Shape(kit, corner(src, c)) for c in CORNERS]
@@ -483,7 +486,7 @@ def build(only):
             take = lambda x: np.concatenate([m @ x, x[ps]])
         rows = np.array([take(part.shape(s)[0]).ravel() for s in [kit.ref] + bodies])
         ends = [None if s is None else take(part.shape(s)[0]) - rows[0].reshape(-1, 3) for s in slid] if n in FACE_PARTS else []
-        of = dict(weights=take(part.w), normals=take(part.shape(kit.ref)[1]), sky=take(sky[n]), tone=take(tones(part)))
+        of = dict(weights=take(part.w), normals=take(part.shape(kit.ref)[1]), sky=take(sky[n]), tone=take(tones(part)), built=goals is None)
         size, dirs_ = write_part(os.path.join(OUT, n + ".ndp"), lv, vp, uv, band, rows, of, ends, 0.02 if n in ("head", "eyes") else 0.035)
         say(f"{n}: {[len(l) for l in lv]} faces, {rows.shape[1] // 3} positions, {len(vp)} vertices, {dirs_} directions, {size // 1024} KB")
 

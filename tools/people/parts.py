@@ -398,8 +398,8 @@ class Hat:
 
 # Heights over the eyes of a cap's edge and a beanie's, as `SHORT`.
 CAP = [(0, 0.60), (40, 0.56), (70, 0.36), (95, 0.24), (130, 0.10), (180, 0.02)]
-# (The beanie's is one level cut, tilted back.)
-BEANIE = [(0, 0.44), (45, 0.36), (72, 0.25), (100, 0.12), (130, 0.00), (155, -0.07), (180, -0.10)]
+# (The beanie's is one level cut, tilted back, over the ears.)
+BEANIE = [(0, 0.46), (45, 0.39), (72, 0.32), (100, 0.27), (125, 0.18), (150, 0.07), (180, 0.02)]
 
 
 class Cap(Hat):
@@ -495,7 +495,7 @@ class Glasses:
             tube(self.AROUND, True)
         tube(5, False)
         for _ in range(2):
-            tube(5, False)
+            tube(6, False)
         if lens:
             for _ in range(2):
                 at = self.n
@@ -537,8 +537,10 @@ class Glasses:
         for i, m in enumerate((1.0, -1.0)):
             hinge = rims[i][np.argmax(rims[i][:, 0] * m)] + [0, 0.05 * k, 0]
             ear = s.v[self.ears[i]].mean(0) + [m * 0.03 * k, 0.0, 0.0]
-            behind = ear + [m * -0.02 * k, -0.22 * k, -0.20 * k]
-            pts = np.array([hinge, hinge * [1, 0.5, 0.92] + ear * [0, 0.5, 0.08] + [m * 0.02 * k, 0, 0], hinge * 0.35 + ear * 0.65 + [m * 0.02 * k, 0, 0], ear, behind])
+            # Straight back from the hinge to the top of the ear, over it and
+            # down behind it.
+            way = lambda t, x: hinge * [1 - x, 1 - t, 1 - t] + ear * [x, t, t] + [m * 0.02 * k, 0, 0]
+            pts = np.array([hinge, way(0.10, 0.0), way(0.55, 0.62), ear, ear + np.array([m * -0.03, -0.02, -0.15]) * k, ear + np.array([m * -0.05, -0.20, -0.30]) * k])
             out.append(self._tube(pts, 0.012 * k, False))
         if self.lens:
             for r in rims:

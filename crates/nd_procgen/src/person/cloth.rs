@@ -182,13 +182,13 @@ pub const BLOCK_AT: f32 = -0.335;
 /// paint. In the order of `nd_sim::looks::COLORS`, whose names and swatches
 /// (what a person says they like) stay as they are.
 const DYED: [[u8; 3]; COLORS.len()] = [
-    [42, 98, 98],    // teal: a deep green-blue cotton
+    [32, 102, 102],  // teal: a deep green-blue cotton
     [126, 48, 88],   // magenta: berry
-    [100, 146, 162], // cyan: washed sky blue
+    [84, 144, 170],  // cyan: washed sky blue
     [170, 120, 64],  // amber: ochre
-    [84, 70, 116],   // violet: aubergine
-    [126, 136, 78],  // acid green: moss
-    [180, 116, 126], // hot pink: old rose
+    [88, 68, 128],   // violet: aubergine
+    [124, 138, 66],  // acid green: moss
+    [186, 104, 120], // hot pink: old rose
     [48, 74, 140],   // electric blue: cobalt
     [27, 27, 29],    // black
     [58, 60, 65],    // charcoal
@@ -223,11 +223,14 @@ pub fn accent(i: u8) -> Rgb {
 }
 
 /// Whether cloth of this color catches the eye in a crowd: neither dark nor
-/// washed out nor a shade of gray.
+/// a shade of gray, earth or denim. (By how far it is from gray as the eye
+/// has it: the chroma and the lightness of Oklab.)
+#[cfg(test)]
 pub fn is_strong(c: Rgb) -> bool {
-    let s = c.map(|v| v.max(0.0).powf(1.0 / 2.2));
-    let (hi, lo) = (s[0].max(s[1]).max(s[2]), s[0].min(s[1]).min(s[2]));
-    hi - lo > 0.27 && hi > 0.40
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let l = [[0.4122, 0.5363, 0.0515], [0.2119, 0.6807, 0.1074], [0.0883, 0.2817, 0.6300]].map(|m| dot(m, c).max(0.0).cbrt());
+    let (light, a, b) = (dot([0.2105, 0.7936, -0.0041], l), dot([1.9780, -2.4286, 0.4506], l), dot([0.0259, 0.7828, -0.8087], l));
+    a.hypot(b) > 0.070 && light > 0.36
 }
 
 #[cfg(test)]

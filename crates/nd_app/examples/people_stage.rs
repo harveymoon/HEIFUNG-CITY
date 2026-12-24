@@ -3,8 +3,8 @@
 //! into one sheet without starting the game.
 //!
 //! `cargo run -p nd_app --features probes --example people_stage -- <out.png> <what> [hour] [near|closest] [from=N] [n=N] [w=N] [h=N] [turn=x]`
-//! `what`: crowd, faces, styles, ages, outfits, walk, or one of the names in
-//! `scene`.
+//! `what`: crowd, faces, styles, ages, outfits, sits, walk, or one of the
+//! names in `scene`.
 //! The surface shader is read from the source folder at the start, so it can
 //! be worked on without building anything.
 
@@ -24,7 +24,7 @@ use bevy::render::renderer::RenderDevice;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use bevy::render::{Render, RenderApp};
-use nd_procgen::people::{person_key, PersonKey};
+use nd_procgen::people::{person_key, PersonKey, SIT_BENCH, SIT_GROUND};
 use nd_procgen::people_near::{face_of, near_extras, Carry, NearExtras, NearKey, OLD_AGE};
 use nd_procgen::person::{self, Act, Doing, Level, Look};
 use nd_procgen::MeshData;
@@ -167,6 +167,26 @@ fn scene(what: &str, opt: &dyn Fn(&str, f32) -> f32) -> (Vec<Cell>, usize, UVec2
                 }
             }
             (cells, 6 * per as usize, UVec2::new(230, 600))
+        }
+        // Every outfit on a bench, on the ground and on a bike, from ahead
+        // and from the side.
+        "sits" => {
+            let mut cells = Vec::new();
+            for (sit, ride) in [(SIT_BENCH, false), (SIT_GROUND, false), (0, true)] {
+                for outfit in 0..6u8 {
+                    let woman = opt("woman", f32::from(outfit % 2)) == 1.0;
+                    let age = if opt("child", 0.0) > 0.0 { 6 } else { AGES[outfit as usize % 3] };
+                    let (mut k, st) = (0..).map(|s| someone(from * 1000 + 77 + s * 13, age, Tier::Mid)).find(|(k, _)| k.base.woman == woman && k.base.outfit == outfit).unwrap();
+                    k.extras = plain();
+                    (k.base.sit, k.base.ride) = (sit, ride);
+                    for turn in [0.5, 1.6] {
+                        let p = stand(k, st, 5, turn);
+                        let mid = if sit == SIT_GROUND { 0.42 } else { 0.72 } * st;
+                        cells.push(Cell { people: vec![p], eye: Vec3::new(3.0, 1.25, 0.0), look: Vec3::new(0.0, mid, 0.0), fov: 2.0 * (0.92f32 / 3.0).atan() });
+                    }
+                }
+            }
+            (cells, 12, UVec2::new(330, 400))
         }
         // One key, all around and close up: style, outfit, woman, years,
         // skin, hair, fav, fav2, build, wear and face from the options.

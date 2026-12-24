@@ -134,7 +134,7 @@ impl Who<'_> {
 
     /// A top's color: neutral for most, else their favorite, dyed.
     fn top(&self, n: u64) -> Rgb {
-        if self.t(n) < if self.k.child { 0.35 } else { 0.62 } { self.one(n + 1, &TOPS) } else { dyed(self.k.fav[0]) }
+        if self.t(n) < if self.k.child { 0.28 } else { 0.45 } { self.one(n + 1, &TOPS) } else { dyed(self.k.fav[0]) }
     }
 
     /// What goes on a color in stripes or as a print: light on dark, dark on
@@ -259,7 +259,7 @@ impl Who<'_> {
     }
 
     fn puffer(&self) -> Garment {
-        let c = if self.t(60) < 0.80 { self.one(61, &SHELLS) } else { dyed(self.k.fav[0]) };
+        let c = if self.t(60) < 0.66 { self.one(61, &SHELLS) } else { dyed(self.k.fav[0]) };
         let made = Cloth::new(Fabric::Nylon, c).phase(self.phase());
         Garment::of("puffer", made.sewn(Sewn::Puffer)).band(TRIM, made).band(CUFFS, Cloth::new(Fabric::Rib, mul(c, 0.8))).band(COLLAR, made)
     }
@@ -313,7 +313,7 @@ impl Who<'_> {
     }
 
     fn dress(&self) -> Garment {
-        let c = if self.t(90) < 0.45 { self.one(91, &[BLACK, NAVY, [92, 36, 46], OLIVE, CREAM, [142, 160, 184], [150, 108, 84]]) } else { dyed(self.k.fav[0]) };
+        let c = if self.t(90) < 0.36 { self.one(91, &[BLACK, NAVY, [92, 36, 46], OLIVE, CREAM, [142, 160, 184], [150, 108, 84]]) } else { dyed(self.k.fav[0]) };
         let plain = Cloth::new(if self.t(92) < 0.7 { Fabric::Poplin } else { Fabric::Jersey }, c).phase(self.phase());
         let over = self.over(c, 93);
         let made = match self.t(95) {

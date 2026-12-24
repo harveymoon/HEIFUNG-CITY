@@ -92,8 +92,9 @@ fn face(seed: u32, child: bool) -> Vec<f32> {
             "lids" => 0.1,
             "calm" | "smile" => 0.2,
             n => {
-                let much = if n.starts_with("asym") { 0.10 } else if child { 0.12 } else { 0.17 };
-                (normal(i as u64) * much).clamp(-0.45, 0.45)
+                // (A skull's own measures add up: any more and it is an egg.)
+                let much = if n.starts_with("asym") || n.starts_with("head-") { 0.10 } else if child { 0.12 } else { 0.17 };
+                (normal(i as u64) * much).clamp(-2.6 * much, 2.6 * much)
             }
         })
         .collect()
@@ -319,7 +320,7 @@ impl Look {
 
     /// The names of the parts, for the tests.
     #[cfg(test)]
-    pub(super) fn parts(&self) -> Vec<&'static str> {
+    pub(crate) fn parts(&self) -> Vec<&'static str> {
         self.wears.iter().map(|w| w.part.name).collect()
     }
 }

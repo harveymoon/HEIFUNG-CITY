@@ -424,7 +424,7 @@ pub(super) fn sync_near_people(
         // A new look (riding now, the rain): its mesh when there is one.
         let Some((mesh, n)) = looks.get(&c.key, Level::Near).map(|m| (Some(m.0), m.1)).or_else(|| looks.get(&l.key, Level::Near).map(|m| (None, m.1))) else { continue };
         if mesh.is_some() && l.key != c.key {
-            if l.key.base != c.key.base {
+            if (l.key.base, l.key.extras.hood_up) != (c.key.base, c.key.extras.hood_up) {
                 l.rig = Box::new(Look::rig_of(&c.key.base, c.key.extras.hood_up));
             }
             l.key = c.key;
