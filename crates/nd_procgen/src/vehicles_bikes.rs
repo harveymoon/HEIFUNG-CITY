@@ -1,4 +1,4 @@
-//! [r31-vehicles] Motorcycles and scooters: seven kinds, each on its real
+//! [r31-vehicles] Motorcycles and scooters: eight kinds, each on its real
 //! proportions (wheel sizes, wheelbase, seat and bar heights), with lamps
 //! that light at night (headlamp, tail lamp, indicators), neon accents,
 //! a rider in a helmet sitting the way that kind is ridden, and a far and
@@ -16,9 +16,11 @@
 //! 0.68 m (Harley Softail, Indian Scout); naked 0.60/0.62 m, 1.42 m, 0.82 m
 //! (MT-07, Duke 790); adventure 0.74/0.68 m (21/18 inch), 1.52 m, 0.87 m
 //! (Tenere 700, GS); Vespa 12 inch 0.48 m, 1.35 m, 0.79 m (Primavera);
+//! low rider 0.68/0.70 m, 1.94 m, 0.56 m (a feet-forward cruiser);
 //! delivery scooter 14 inch 0.54 m, 1.31 m, 0.76 m (PCX 125); electric
 //! moped 0.52 m, 1.30 m, 0.76 m (NIU NQi).
 
+use super::skin::{grid, hose, lerp, puff, turned, Curve};
 use super::*;
 
 /// What a two-wheeler is drawn as.
@@ -31,10 +33,12 @@ pub enum BikeKind {
     Delivery,
     Vespa,
     EMoped,
+    /// [r45-cars] The gangs' machine (`BodyType::AkiraBike`).
+    LowRider,
 }
 
 impl BikeKind {
-    pub const ALL: [BikeKind; 7] = [BikeKind::Sport, BikeKind::Cruiser, BikeKind::Naked, BikeKind::Adventure, BikeKind::Delivery, BikeKind::Vespa, BikeKind::EMoped];
+    pub const ALL: [BikeKind; 8] = [BikeKind::Sport, BikeKind::Cruiser, BikeKind::Naked, BikeKind::Adventure, BikeKind::Delivery, BikeKind::Vespa, BikeKind::EMoped, BikeKind::LowRider];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -45,6 +49,7 @@ impl BikeKind {
             BikeKind::Delivery => "delivery scooter",
             BikeKind::Vespa => "classic scooter",
             BikeKind::EMoped => "electric moped",
+            BikeKind::LowRider => "low rider",
         }
     }
 
@@ -77,6 +82,7 @@ pub fn bike_kind(m: &VehicleModel) -> Option<BikeKind> {
                 VehicleClass::Cheap => [EMoped, EMoped, Vespa, EMoped][k],
             }
         }),
+        BodyType::AkiraBike => Some(LowRider),
         _ => None,
     }
 }
@@ -91,6 +97,7 @@ pub fn bike_model(kind: BikeKind) -> VehicleModel {
         BikeKind::Delivery => (BodyType::Scooter, VehicleClass::Mid, 3, false, Livery::Pizza),
         BikeKind::Vespa => (BodyType::Scooter, VehicleClass::Expensive, 6, false, Livery::None),
         BikeKind::EMoped => (BodyType::Scooter, VehicleClass::Mid, 2, false, Livery::None),
+        BikeKind::LowRider => (BodyType::AkiraBike, VehicleClass::Expensive, 1, false, Livery::None),
     };
     let m = VehicleModel { body, class, paint, tuned, livery, ..Default::default() };
     debug_assert_eq!(bike_kind(&m), Some(kind));
@@ -125,6 +132,7 @@ fn dims(kind: BikeKind) -> Dims {
         BikeKind::Delivery => (1.31, 0.27, 0.27, 0.1, 0.12, (-0.26, 0.76), (0.4, 1.02, 0.34), (0.12, 0.3, 0.15), 0.06),
         BikeKind::Vespa => (1.35, 0.24, 0.24, 0.11, 0.11, (-0.26, 0.79), (0.44, 1.04, 0.33), (0.14, 0.3, 0.14), 0.02),
         BikeKind::EMoped => (1.30, 0.26, 0.26, 0.1, 0.11, (-0.24, 0.76), (0.4, 1.02, 0.33), (0.12, 0.3, 0.15), 0.04),
+        BikeKind::LowRider => (1.94, 0.34, 0.35, 0.17, 0.23, (-0.46, 0.56), (0.0, 0.92, 0.33), (0.36, 0.30, 0.23), -0.05),
     };
     let shift = -0.04;
     Dims { xf: wb * 0.5 + shift, xr: -wb * 0.5 + shift, rf, rr, wf, wr, seat, bar, foot, lean }
@@ -143,9 +151,25 @@ fn ell(x: f32, y: f32, ry: f32, rz: f32, n: usize) -> Vec<Vec3> {
         .collect()
 }
 
-/// A smooth body lofted through sections `(x, y, ry, rz)` (back to front).
+/// A smooth body lofted through sections `(x, y, ry, rz)` from end to end.
 fn loft(m: &mut MeshData, secs: &[(f32, f32, f32, f32)], n: usize, col: [f32; 3]) {
-    let rings: Vec<Vec<Vec3>> = secs.iter().map(|&(x, y, ry, rz)| ell(x, y, ry, rz, n)).collect();
+    loft_at(m, 0.0, secs, n, col);
+}
+
+/// The same `z` off the middle. A near model's (eight sides and more) bends
+/// from section to section instead of folding at each.
+fn loft_at(m: &mut MeshData, z: f32, secs: &[(f32, f32, f32, f32)], n: usize, col: [f32; 3]) {
+    let one_way = secs.windows(2).all(|w| w[1].0 > w[0].0 + 1e-3) || secs.windows(2).all(|w| w[1].0 < w[0].0 - 1e-3);
+    let steps = if n < 8 || !one_way { 1 } else { (n / 4).min(4) };
+    let of = |k: fn(&(f32, f32, f32, f32)) -> f32| Curve::new(&secs.iter().map(|s| (s.0, k(s))).collect::<Vec<_>>());
+    let (y, ry, rz) = (of(|s| s.1), of(|s| s.2), of(|s| s.3));
+    let mut rings: Vec<Vec<Vec3>> = Vec::with_capacity(secs.len() * steps);
+    for (i, s) in secs.iter().enumerate() {
+        rings.push(ell(s.0, s.1, s.2, s.3, n));
+        let Some(e) = secs.get(i + 1) else { break };
+        rings.extend((1..steps).map(|k| lerp(s.0, e.0, k as f32 / steps as f32)).map(|x| ell(x, y.at(x), ry.at(x), rz.at(x), n)));
+    }
+    rings.iter_mut().flatten().for_each(|p| p.z += z);
     m.strip(&rings, c4(col));
 }
 
@@ -207,67 +231,118 @@ fn bend(a: Vec3, c: Vec3, l1: f32, l2: f32, hint: Vec3) -> (Vec3, Vec3) {
 
 // ── wheels ──────────────────────────────────────────────────────────────────
 
-/// A wheel round its own axle (along z): a rounded tyre, the rim and its
-/// spokes (`spokes` cast spokes, or wire spokes when `wire`), the hub and a
-/// brake disc. Built at the origin, for the near model to turn.
-fn near_wheel_mesh(r: f32, w: f32, sides: usize, spokes: usize, wire: bool, rim_col: [f32; 3], knobbly: bool) -> MeshData {
+/// A wheel around its own axle (along z): a rounded tire, the rim open
+/// between its lips, the spokes (`spokes` cast ones, forked toward the rim
+/// where there are few, or laced wires), the hub, and a brake disc on the
+/// left, in front on both sides. Built at the origin, for the near model to
+/// turn.
+#[allow(clippy::too_many_arguments)]
+fn near_wheel_mesh(r: f32, w: f32, close: bool, spokes: usize, wire: bool, rim_col: [f32; 3], knobbly: bool, front: bool) -> MeshData {
+    use std::f32::consts::TAU;
     let mut m = MeshData::default();
-    let a = w * 0.5;
-    let big = r - a;
+    let (sides, arc) = if close { (48, 14) } else { (24, 8) };
+    let (a, side) = (w * 0.5, tire_height(w));
+    let rim = r - side;
+    let out = |th: f32| Vec3::new(th.cos(), th.sin(), 0.0);
     let rings: Vec<Vec<Vec3>> = (0..=sides)
         .map(|k| {
-            let th = k as f32 / sides as f32 * std::f32::consts::TAU;
-            let radial = Vec3::new(th.cos(), th.sin(), 0.0);
-            let bump = if knobbly && k % 2 == 0 { 1.04 } else { 1.0 };
-            (0..6)
+            let bump = if knobbly && k % 2 == 1 { 0.009 } else { 0.0 };
+            (0..arc)
                 .map(|i| {
-                    let ph = i as f32 / 6.0 * std::f32::consts::TAU;
-                    radial * (big + a * ph.cos() * bump) + Vec3::Z * (a * 0.95 * ph.sin())
+                    let ph = i as f32 / arc as f32 * TAU;
+                    out(k as f32 / sides as f32 * TAU) * (r - side * 0.5 + side * 0.5 * ph.cos() - bump * ph.cos().max(0.0)) + Vec3::Z * (a * 0.98 * ph.sin())
                 })
                 .collect()
         })
         .collect();
     m.strip(&rings, c4(TYRE));
-    // Rim barrel, and a disc at the middle carrying the spokes.
-    let rim = r - w * 0.9;
-    let ring = |z: f32, rr: f32| -> Vec<Vec3> { (0..sides).map(|k| { let th = k as f32 / sides as f32 * std::f32::consts::TAU; Vec3::new(rr * th.cos(), rr * th.sin(), z) }).collect() };
-    m.strip(&[ring(-a * 0.8, rim), ring(a * 0.8, rim)], c4(rim_col));
-    // Hub.
-    m.tube(Vec3::new(0.0, 0.0, -a * 0.7), Vec3::new(0.0, 0.0, a * 0.7), r * 0.14, 8, c4(near::ALLOY));
+    // The rim: a lip on either side and the band between them, seen from
+    // within, through the spokes.
+    let z = a * 0.66;
+    turned(&mut m, Vec3::ZERO, Vec3::Z, &[(z, rim + 0.018, false), (z + 0.005, rim + 0.004, false), (z - 0.002, rim - 0.012, true), (0.002 - z, rim - 0.012, true), (-z - 0.005, rim + 0.004, false), (-z, rim + 0.018, false)], sides, c4(rim_col));
+    let hub = (r * 0.12).min(rim * 0.3);
+    turned(&mut m, Vec3::ZERO, Vec3::Z, &[(-a * 0.75, 0.0, true), (-a * 0.75, hub, true), (a * 0.75, hub, true), (a * 0.75, 0.0, true)], if close { 20 } else { 10 }, c4(near::ALLOY));
     if wire {
-        // Laced spokes, crossing from each side of the hub to the rim.
-        let n = 16;
+        // Laced from both ends of the hub, crossing on the way.
+        let (n, thick) = if close { (36, 0.0024) } else { (16, 0.005) };
         for k in 0..n {
-            let th = k as f32 / n as f32 * std::f32::consts::TAU;
-            let z = if k % 2 == 0 { a * 0.5 } else { -a * 0.5 };
-            let hub = Vec3::new((th + 0.3).cos() * r * 0.12, (th + 0.3).sin() * r * 0.12, z);
-            let out = Vec3::new(th.cos() * rim * 0.98, th.sin() * rim * 0.98, 0.0);
-            m.tube_capped(hub, out, 0.006, 3, false, false, c4(CHROME));
+            let (th, s) = (k as f32 / n as f32 * TAU, if k % 2 == 0 { 1.0 } else { -1.0 });
+            let lean = if k % 4 < 2 { 0.30 } else { -0.30 };
+            hose(&mut m, &[(out(th + lean) * hub * 0.95 + Vec3::Z * s * a * 0.55, thick), (out(th) * (rim - 0.010), thick)], 4, false, c4(CHROME));
         }
     } else {
+        let n = if close { 8 } else { 4 };
         for k in 0..spokes {
-            let th = k as f32 / spokes as f32 * std::f32::consts::TAU + 0.3;
-            let (c, s) = th.cos_sin_pair();
-            for off in [-0.07f32, 0.07] {
-                let (c2, s2) = (th + off).cos_sin_pair();
-                m.tube_capped(Vec3::new(c * r * 0.13, s * r * 0.13, 0.0), Vec3::new(c2 * rim * 0.97, s2 * rim * 0.97, 0.0), 0.012, 4, false, false, c4(rim_col));
+            let th = k as f32 / spokes as f32 * TAU + 0.3;
+            if spokes > 7 {
+                hose(&mut m, &[(out(th) * hub * 0.9, 0.013), (out(th) * rim * 0.7, 0.010), (out(th) * (rim - 0.008), 0.012)], n, false, c4(rim_col));
+                continue;
+            }
+            let fork = out(th) * rim * 0.42;
+            hose(&mut m, &[(out(th) * hub * 0.9, 0.019), (fork, 0.015)], n, true, c4(rim_col));
+            for off in [-0.21f32, 0.21] {
+                hose(&mut m, &[(fork, 0.013), (out(th + off) * (rim - 0.008), 0.011)], n, false, c4(rim_col));
             }
         }
     }
-    // Brake disc on the left, a wavy steel ring.
-    let disc = |z: f32| -> Vec<Vec3> { (0..sides).map(|k| { let th = k as f32 / sides as f32 * std::f32::consts::TAU; Vec3::new(rim * 0.82 * th.cos(), rim * 0.82 * th.sin(), z) }).collect() };
-    let z = -a * 0.65;
-    m.cap(&disc(z), -Vec3::Z, c4(near::DISC));
+    for s in if front { &[-1.0f32, 1.0][..] } else { &[-1.0] } {
+        let z = s * (z + 0.012);
+        let (r0, r1) = (rim * 0.50, rim * 0.78);
+        turned(&mut m, Vec3::ZERO, Vec3::Z, &[(z - 0.0025, r0, true), (z - 0.0025, r1, true), (z + 0.0025, r1, true), (z + 0.0025, r0, true)], sides, c4(near::DISC));
+        for k in 0..5 {
+            let th = k as f32 / 5.0 * TAU;
+            hose(&mut m, &[(out(th) * hub * 0.8 + Vec3::Z * z, 0.006), (out(th + 0.25) * (r0 + 0.006) + Vec3::Z * z, 0.005)], 4, false, c4(near::DARK_ALLOY));
+        }
+    }
     m
 }
 
-trait CosSin {
-    fn cos_sin_pair(self) -> (f32, f32);
+/// How far a tire `w` wide stands out from its rim.
+fn tire_height(w: f32) -> f32 {
+    w * 0.5 + 0.025
 }
 
-impl CosSin for f32 {
-    fn cos_sin_pair(self) -> (f32, f32) {
-        (self.cos(), self.sin())
+/// A fender wrapped over a tire (axle `at`, radius `r`, `w` wide) from the
+/// angle `a.0` to `a.1` up from straight ahead.
+fn hugger(m: &mut MeshData, at: Vec2, r: f32, w: f32, a: (f32, f32), n: usize, col: [f32; 3]) {
+    let arch: Vec<(f32, f32)> = (0..=8).map(|i| lerp(-1.45, 1.45, i as f32 / 8.0)).map(|p| (p.sin() * (w * 0.5 + 0.016), r + 0.020 - 0.055 * (1.0 - p.cos()))).collect();
+    let ring: Vec<(f32, f32)> = arch.iter().copied().chain(arch.iter().rev().map(|&(z, h)| (z * 0.95, h - 0.006))).collect();
+    let rings: Vec<Vec<Vec3>> = (0..=n)
+        .map(|k| {
+            let (s, c) = lerp(a.0, a.1, k as f32 / n as f32).sin_cos();
+            ring.iter().map(|&(z, h)| Vec3::new(at.x + c * h, at.y + s * h, z)).collect()
+        })
+        .collect();
+    m.strip(&rings, c4(col));
+}
+
+/// The plate behind a bike's tail (near models): `c` its middle in the side
+/// view, held by a bracket from `tail`, with a small lamp over it.
+fn number_plate(b: &mut B, c: Vec2, tail: Vec2) {
+    let out = Vec3::new(-0.94, 0.34, 0.0).normalize();
+    let up = Vec3::new(out.y, -out.x, 0.0);
+    let (c, tail) = (c.extend(0.0), tail.extend(0.0));
+    let (w, h) = (0.21, 0.078);
+    face::plate_at(&mut b.body, c, out, (w, h), near::look_hash(b.m));
+    for z in [-0.035f32, 0.035].map(|z| Vec3::Z * z) {
+        let back = c - out * 0.012;
+        hose(&mut b.body, &[(tail + z * 0.7, 0.010), (back + up * (h * 0.5 + 0.02) + z, 0.009), (back - up * h * 0.2 + z, 0.008)], 6, true, c4(TRIM));
+    }
+    puff(&mut b.body, c + up * (h * 0.5 + 0.022) + out * 0.006, glam::Quat::IDENTITY, Vec3::new(0.018, 0.010, 0.036), 0.006, 1, c4(TRIM));
+}
+
+/// A round headlamp of radius `r` at `c`, looking ahead.
+fn round_lamp(b: &mut B, c: Vec3, r: f32) {
+    let Some(d) = b.near else {
+        b.lamp(c.x, c.y, c.z, r * 2.0, r * 2.0, 1.0, HEAD);
+        return;
+    };
+    turned(&mut b.body, c, Vec3::X, &[(-0.055, r * 0.55, false), (-0.030, r * 0.98, false), (0.004, r * 1.12, false), (0.016, r * 1.10, true), (0.018, r * 1.02, true), (0.006, r * 0.98, false)], if d.close() { 28 } else { 14 }, c4(CHROME));
+    if d.close() {
+        face::bowl(&mut b.body, &mut b.lights, c + Vec3::X * 0.004, Vec3::X, r * 0.92, HEAD);
+        turned(&mut b.glass, c, Vec3::X, &[(0.012, r * 1.02, false), (0.019, r * 0.70, false), (0.022, 0.0, false)], 24, face::cover([0.02, 0.022, 0.025], 0.05));
+    } else {
+        face::dot(&mut b.lights, c + Vec3::X * 0.012, Vec3::X, r * 0.95, 12, HEAD);
     }
 }
 
@@ -277,8 +352,7 @@ impl B<'_> {
     fn bike_wheel(&mut self, x: f32, r: f32, w: f32, spokes: usize, wire: bool, rim_col: [f32; 3], knobbly: bool) {
         match self.near {
             Some(d) => {
-                let sides = [14, 18, 22, 28][(d.0.clamp(1, NearDetail::MAX) - 1) as usize];
-                let mesh = near_wheel_mesh(r, w, sides, spokes, wire, rim_col, knobbly);
+                let mesh = near_wheel_mesh(r, w, d.close(), spokes, wire, rim_col, knobbly, x > 0.0);
                 self.own_wheel(Vec3::new(x, r, 0.0), r, mesh);
             }
             None => {
@@ -294,9 +368,13 @@ impl B<'_> {
 
 }
 
-/// Ring sides for a part: rounder near.
+/// Ring sides for a part: rounder near, twice as round up close.
 fn pick(d: Option<NearDetail>, far: usize, near: usize) -> usize {
-    if d.is_some() { near } else { far }
+    match d {
+        None => far,
+        Some(d) if d.close() => near * 2,
+        Some(_) => near,
+    }
 }
 
 // ── the rider ───────────────────────────────────────────────────────────────
@@ -307,33 +385,57 @@ const TROUSERS: [f32; 3] = [0.05, 0.055, 0.07];
 const BOOT: [f32; 3] = [0.02, 0.02, 0.022];
 const SKIN_GLOVE: [f32; 3] = [0.025, 0.025, 0.028];
 
+/// A full-face helmet around `c`, `n` sides to its half: a shell longer
+/// than it is wide with the chin drawn forward, open below, a dark visor
+/// bent around its front and a flash of `accent` on either side.
+fn helmet(m: &mut MeshData, c: Vec3, n: usize, col: [f32; 3], accent: [f32; 3]) {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let size = Vec3::new(0.137, 0.137, 0.118);
+    // A place `out` off the shell and the way it faces, by its angles up
+    // from the middle and around from straight ahead.
+    let at = |up: f32, side: f32, out: f32| -> (Vec3, Vec3) {
+        let d = Vec3::new(up.cos() * side.cos(), up.sin(), up.cos() * side.sin());
+        let face = (d / size).normalize();
+        let chin = 0.030 * side.cos().max(0.0).powi(2) * (1.0 - ((up + 0.60) / 0.46).abs()).max(0.0);
+        (c + d * size + Vec3::X * chin + face * out, face)
+    };
+    let mut patch = |up: (f32, f32), side: (f32, f32), (i, j): (usize, usize), out: f32, col: [f32; 3]| {
+        let rows: Vec<Vec<(Vec3, Vec3)>> = (0..=i).map(|a| (0..=j).map(|b| at(lerp(up.0, up.1, a as f32 / i as f32), lerp(side.0, side.1, b as f32 / j as f32), out)).collect()).collect();
+        grid(m, &rows, c4(col));
+    };
+    patch((-0.98, FRAC_PI_2), (-PI, PI), (n + 2, n * 2), 0.0, col);
+    patch((-0.17, 0.45), (-1.32, 1.32), (4, n), 0.003, GLASS);
+    for s in [-1.0f32, 1.0] {
+        patch((-0.34, 0.04), (s * 1.75, s * 2.7), (2, 6), 0.002, accent);
+    }
+}
+
 /// A rider astride: hips on the seat, hands on the grips, feet on the pegs
 /// (or the floorboard), the torso leaning `lean` forward; a full-face
-/// helmet in `helmet` with a dark visor, and an `accent` stripe on the
-/// jacket (lit when `lit`: a reflective or neon trim).
-fn rider(b: &mut B, d: &Dims, helmet: [f32; 3], jacket: [f32; 3], accent: [f32; 3], lit: bool) {
-    let n = pick(b.near, 4, 8);
+/// helmet in `shell`, and an `accent` line on the jacket (lit when `lit`: a
+/// reflective or neon trim).
+fn rider(b: &mut B, d: &Dims, shell: [f32; 3], jacket: [f32; 3], accent: [f32; 3], lit: bool) {
+    let (n, near) = (pick(b.near, 4, 8), b.near.is_some());
     let hip = Vec3::new(d.seat.0, d.seat.1 + 0.09, 0.0);
     let up = Vec3::new(d.lean.sin(), d.lean.cos(), 0.0);
+    let back = Vec3::new(-up.y, up.x, 0.0);
     let shoulder = hip + up * 0.5;
-    // Torso: hips, chest, shoulders.
-    let rings = vec![
-        ring_round(hip, up, (0.15, 0.11), Vec3::Z, n + 1),
-        ring_round(hip + up * 0.28, up, (0.17, 0.12), Vec3::Z, n + 1),
-        ring_round(shoulder - up * 0.04, up, (0.19, 0.1), Vec3::Z, n + 1),
-        ring_round(shoulder + up * 0.03, up, (0.08, 0.06), Vec3::Z, n + 1),
-    ];
-    b.body.strip(&rings, c4(jacket));
+    // Torso: how far up from the hips, half its width and its depth.
+    let torso: &[(f32, f32, f32)] = if near { &[(-0.09, 0.120, 0.085), (0.0, 0.160, 0.115), (0.10, 0.158, 0.112), (0.19, 0.150, 0.105), (0.33, 0.176, 0.124), (0.43, 0.184, 0.114), (0.49, 0.140, 0.092), (0.525, 0.078, 0.072), (0.560, 0.068, 0.066)] } else { &[(0.0, 0.15, 0.11), (0.28, 0.17, 0.12), (0.46, 0.19, 0.10), (0.53, 0.08, 0.06)] };
+    b.body.strip(&torso.iter().map(|&(t, w, h)| ring_round(hip + up * t, up, (w, h), Vec3::Z, n + 1)).collect::<Vec<_>>(), c4(jacket));
     // Head up and looking ahead, whatever the torso does.
-    let neck = shoulder + up * 0.06;
-    let head = neck + Vec3::new(0.05 + 0.04 * d.lean.max(0.0), 0.15, 0.0);
-    blob(&mut b.body, head, Vec3::new(0.155, 0.15, 0.135), pick(b.near, 5, 12), helmet);
-    // Visor: dark, across the front of the helmet.
-    b.body.decal(head + Vec3::new(0.15, 0.0, 0.0), Vec3::Z, Vec3::Y, 0.17, 0.07, Vec3::X, c4(GLASS));
-    if b.near.is_some() {
-        // A chin bar under the visor and a stripe over the crown.
-        blob(&mut b.body, head + Vec3::new(0.1, -0.08, 0.0), Vec3::new(0.06, 0.05, 0.1), 8, mul(helmet, 0.85));
-        b.lights.decal(head + Vec3::new(0.0, 0.151, 0.0), Vec3::X, Vec3::Z, 0.22, 0.025, Vec3::Y, c4(if lit { accent } else { mul(accent, 0.35) }));
+    let head = shoulder + up * 0.06 + Vec3::new(0.045 + 0.05 * d.lean.max(0.0), 0.115, 0.0);
+    let trim = c4(if lit { accent } else { mul(accent, 0.3) });
+    if near {
+        limb(&mut b.body, shoulder, head - Vec3::Y * 0.05, 0.062, 0.058, n, [0.022, 0.022, 0.026]);
+        helmet(&mut b.body, head, n, shell, mul(accent, 0.3));
+        // A line across the back, around from side to side.
+        let line: Vec<(Vec3, f32)> = (0..=8).map(|k| lerp(-0.95, 0.95, k as f32 / 8.0)).map(|a| (hip + up * 0.36 + Vec3::Z * a.sin() * 0.180 + back * a.cos() * 0.125, 0.006)).collect();
+        hose(&mut b.lights, &line, 5, true, trim);
+    } else {
+        blob(&mut b.body, head, Vec3::new(0.155, 0.15, 0.135), 5, shell);
+        b.body.decal(head + Vec3::new(0.15, 0.0, 0.0), Vec3::Z, Vec3::Y, 0.17, 0.07, Vec3::X, c4(GLASS));
+        b.lights.decal(hip + up * 0.3 + back * 0.125, Vec3::Z, up, 0.3, 0.03, back, trim);
     }
     for s in [-1.0f32, 1.0] {
         let z = Vec3::Z * s;
@@ -341,28 +443,29 @@ fn rider(b: &mut B, d: &Dims, helmet: [f32; 3], jacket: [f32; 3], accent: [f32; 
         let sh = shoulder + z * 0.18 - up * 0.03;
         let grip = Vec3::new(d.bar.0, d.bar.1, s * d.bar.2);
         let (elbow, hand) = bend(sh, grip, 0.3, 0.3, z * 0.6 - Vec3::Y * 0.5 - Vec3::X * 0.3);
-        limb(&mut b.body, sh, elbow, 0.055, 0.045, n, jacket);
-        limb(&mut b.body, elbow, hand, 0.045, 0.035, n, jacket);
-        if b.near.is_some() {
-            blob(&mut b.body, hand, Vec3::splat(0.045), 6, SKIN_GLOVE);
-        }
+        limb(&mut b.body, sh, elbow, 0.058, 0.048, n, jacket);
+        limb(&mut b.body, elbow, hand, 0.048, 0.036, n, jacket);
         // Leg: hip to foot, knee forward and up.
         let hp = hip + z * 0.1;
         let foot = Vec3::new(d.foot.0, d.foot.1 + 0.04, s * d.foot.2);
         let (knee, ankle) = bend(hp, foot, 0.46, 0.46, Vec3::new(0.7, 0.6, 0.15 * s));
-        limb(&mut b.body, hp, knee, 0.08, 0.06, n, TROUSERS);
-        limb(&mut b.body, knee, ankle, 0.06, 0.045, n, TROUSERS);
-        b.bx((ankle.x + 0.06, ankle.y - 0.02, ankle.z), (0.24, 0.09, 0.1), BOOT);
-        // The jacket's stripe down each arm.
-        if b.near.is_some() {
-            let mid = (sh + elbow) * 0.5 + z * 0.056;
-            let along = (elbow - sh).normalize_or(Vec3::X);
-            b.lights.decal(mid, along, Vec3::Y.cross(along).cross(along).normalize_or(Vec3::Y) * -1.0, 0.22, 0.02, z, c4(if lit { accent } else { mul(accent, 0.3) }));
+        limb(&mut b.body, hp, knee, 0.085, 0.064, n, TROUSERS);
+        limb(&mut b.body, knee, ankle, 0.062, 0.050, n, TROUSERS);
+        if !near {
+            b.bx((ankle.x + 0.06, ankle.y - 0.02, ankle.z), (0.24, 0.09, 0.1), BOOT);
+            continue;
         }
+        // The joints, padded; the glove around the grip; the boot on a sole.
+        for (at, r, col) in [(sh, Vec3::new(0.074, 0.070, 0.066), jacket), (elbow, Vec3::splat(0.053), mul(jacket, 0.8)), (hp, Vec3::new(0.095, 0.092, 0.088), TROUSERS), (knee, Vec3::splat(0.069), mul(TROUSERS, 0.7)), (hand, Vec3::new(0.048, 0.040, 0.050), SKIN_GLOVE), (ankle, Vec3::splat(0.054), BOOT)] {
+            blob(&mut b.body, at, r, n, col);
+        }
+        loft_at(&mut b.body, ankle.z, &[(ankle.x - 0.075, ankle.y - 0.018, 0.026, 0.026), (ankle.x - 0.045, ankle.y - 0.012, 0.046, 0.043), (ankle.x + 0.03, ankle.y - 0.010, 0.052, 0.046), (ankle.x + 0.11, ankle.y - 0.024, 0.036, 0.049), (ankle.x + 0.18, ankle.y - 0.036, 0.022, 0.042), (ankle.x + 0.205, ankle.y - 0.040, 0.012, 0.022)], n, BOOT);
+        b.bx((ankle.x + 0.065, ankle.y - 0.058, ankle.z), (0.25, 0.016, 0.084), near::GRILLE);
+        // The jacket's line down the outside of each arm.
+        let along = (elbow - sh).normalize_or(Vec3::X);
+        let side = (z - along * z.dot(along)).normalize_or(z);
+        hose(&mut b.lights, &[(sh + along * 0.05 + side * 0.057, 0.005), (elbow - along * 0.03 + side * 0.050, 0.005)], 5, true, trim);
     }
-    // A stripe across the back.
-    let back = hip + up * 0.3 - Vec3::new(up.y, -up.x, 0.0) * 0.125;
-    b.lights.decal(back, Vec3::Z, up, 0.3, 0.03, -Vec3::new(up.y, -up.x, 0.0), c4(if lit { accent } else { mul(accent, 0.3) }));
 }
 
 // ── the bikes ───────────────────────────────────────────────────────────────
@@ -373,7 +476,12 @@ pub(super) fn bike(b: &mut B, col: [f32; 3]) {
     let Some(kind) = bike_kind(&m) else { return };
     let d = dims(kind);
     // A classic scooter in pastel: the paint mixed toward cream.
-    let col = if kind == BikeKind::Vespa { mix(col, [0.86, 0.83, 0.72], 0.35) } else { col };
+    // The low riders are red, all of them.
+    let col = match kind {
+        BikeKind::Vespa => mix(col, [0.86, 0.83, 0.72], 0.35),
+        BikeKind::LowRider => [0.42, 0.012, 0.012],
+        _ => col,
+    };
     let neon = at(&b.pal.vehicle_neon, m.paint as usize);
     let fleet = livery_colors(m.livery, m.paint, b.pal);
     // Wheels.
@@ -381,13 +489,14 @@ pub(super) fn bike(b: &mut B, col: [f32; 3]) {
         BikeKind::Sport if m.class == VehicleClass::Expensive => [0.55, 0.38, 0.08],
         BikeKind::Naked => mul(neon, 0.25),
         BikeKind::Cruiser | BikeKind::Vespa => CHROME,
-        BikeKind::Adventure => near::ALLOY,
+        BikeKind::Adventure | BikeKind::LowRider => near::ALLOY,
         _ => near::DARK_ALLOY,
     };
     let (spokes, wire) = match kind {
         BikeKind::Cruiser | BikeKind::Adventure => (0, true),
         BikeKind::Sport | BikeKind::Naked => (5, false),
         BikeKind::Vespa => (5, false),
+        BikeKind::LowRider => (11, false),
         _ => (6, false),
     };
     b.bike_wheel(d.xf, d.rf, d.wf, spokes, wire, rim_col, kind == BikeKind::Adventure);
@@ -395,7 +504,8 @@ pub(super) fn bike(b: &mut B, col: [f32; 3]) {
     // Front fork up from the axle to the bars (raked), and the bars.
     let top = Vec3::new(d.bar.0 - 0.06, d.bar.1 - 0.06, 0.0);
     let fork_col = if matches!(kind, BikeKind::Cruiser) { CHROME } else if kind.scooter() { mul(col, 0.9) } else { [0.55, 0.42, 0.12] };
-    for s in [-1.0f32, 1.0] {
+    // (The low rider's front wheel hangs in an arm under the nose.)
+    for s in [-1.0f32, 1.0].into_iter().filter(|_| kind != BikeKind::LowRider) {
         let z = s * (d.wf * 0.5 + 0.03);
         b.body.tube(Vec3::new(d.xf, d.rf, z), Vec3::new(top.x, top.y, z * 0.9), if kind.scooter() { 0.025 } else { 0.03 }, pick(b.near, 4, 8), c4(fork_col));
     }
@@ -403,6 +513,24 @@ pub(super) fn bike(b: &mut B, col: [f32; 3]) {
     // Grips (near).
     for s in [-1.0f32, 1.0].into_iter().filter(|_| b.near.is_some()) {
         b.body.tube(Vec3::new(d.bar.0, d.bar.1, s * (d.bar.2 - 0.12)), Vec3::new(d.bar.0, d.bar.1, s * (d.bar.2 + 0.01)), 0.02, pick(b.near, 4, 6), c4(near::GRILLE));
+    }
+    if b.near.is_some() {
+        // The brakes' calipers, behind the fork, and a fender over the
+        // front wheel where the body does not reach.
+        let rim = d.rf - tire_height(d.wf);
+        for s in [-1.0f32, 1.0] {
+            let at = Vec3::new(d.xf - rim * 0.50, d.rf + rim * 0.42, s * (d.wf * 0.33 + 0.012));
+            puff(&mut b.body, at, glam::Quat::from_rotation_z(0.87), Vec3::new(0.052, 0.026, 0.020), 0.007, 1, c4(if matches!(kind, BikeKind::Sport | BikeKind::Naked) { [0.55, 0.38, 0.08] } else { near::DARK_ALLOY }));
+        }
+        let reach = match kind {
+            BikeKind::Sport | BikeKind::Naked => Some((0.55, 2.55)),
+            BikeKind::Cruiser => Some((0.45, 2.85)),
+            BikeKind::Delivery | BikeKind::EMoped => Some((0.60, 2.40)),
+            _ => None,
+        };
+        if let Some(reach) = reach {
+            hugger(&mut b.body, Vec2::new(d.xf, d.rf), d.rf, d.wf, reach, pick(b.near, 0, 8), if kind == BikeKind::Naked { near::GRILLE } else { col });
+        }
     }
     match kind {
         BikeKind::Sport => sport(b, &d, col, neon),
@@ -412,9 +540,10 @@ pub(super) fn bike(b: &mut B, col: [f32; 3]) {
         BikeKind::Delivery => delivery(b, &d, col, fleet),
         BikeKind::Vespa => vespa(b, &d, col),
         BikeKind::EMoped => emoped(b, &d, col, neon),
+        BikeKind::LowRider => low_rider(b, &d, col),
     }
     // Mirrors on stalks (near).
-    if b.near.is_some() && kind != BikeKind::Sport {
+    if b.near.is_some() && !matches!(kind, BikeKind::Sport | BikeKind::LowRider) {
         for s in [-1.0f32, 1.0] {
             let base = Vec3::new(d.bar.0, d.bar.1, s * (d.bar.2 - 0.14));
             let head = base + Vec3::new(-0.04, 0.2, s * 0.06);
@@ -423,12 +552,34 @@ pub(super) fn bike(b: &mut B, col: [f32; 3]) {
             b.body.decal(head + Vec3::new(-0.022, 0.02, 0.0), Vec3::Z, Vec3::Y, 0.09, 0.06, -Vec3::X, c4(near::MIRROR));
         }
     }
-    // Rider: the helmet in the bike's colour, the fleet's on a delivery
-    // round, plain on a cheap bike; a neon trim on the jacket.
+    if m.boxed == 0 {
+        astride(b, &d, kind, col, neon, fleet);
+    } else if b.near.is_some() {
+        // Parked: up on its center stand, two legs with a bar between them.
+        let foot = |s: f32| Vec3::new(-0.13, 0.012, s * 0.15);
+        for s in [-1.0f32, 1.0] {
+            hose(&mut b.body, &[(Vec3::new(-0.05, 0.27, s * 0.075), 0.014), (foot(s), 0.011), (foot(s) + Vec3::new(-0.05, 0.004, s * 0.012), 0.010)], 6, true, c4(near::GRILLE));
+        }
+        b.body.tube(foot(-1.0) + Vec3::Y * 0.06, foot(1.0) + Vec3::Y * 0.06, 0.009, 6, c4(near::GRILLE));
+    }
+    if kind == BikeKind::LowRider {
+        b.underglow(2.3, 0.35, [2.0, 0.08, 0.06]);
+    } else if m.tuned {
+        b.underglow(1.5, 0.3, neon);
+    }
+    if m.wear >= 2 && b.detail {
+        b.body.decal(Vec3::new(-0.1, 0.62, 0.17), Vec3::X, Vec3::Y, 0.3, 0.1, Vec3::Z, c4(RUST));
+    }
+}
+
+/// The rider, dressed for the bike: the helmet in its color, the fleet's on
+/// a delivery bike, plain on a cheap one; a neon trim on the jacket.
+fn astride(b: &mut B, d: &Dims, kind: BikeKind, col: [f32; 3], neon: [f32; 3], fleet: Option<([f32; 3], [f32; 3], [f32; 3])>) {
     let helmet = match (kind, fleet) {
         (BikeKind::Delivery, Some(l)) => l.1,
-        _ if m.class == VehicleClass::Cheap => [0.32, 0.32, 0.33],
+        _ if b.m.class == VehicleClass::Cheap => [0.32, 0.32, 0.33],
         _ if kind == BikeKind::Cruiser => [0.04, 0.04, 0.045],
+        _ if kind == BikeKind::LowRider => [0.70, 0.70, 0.68],
         _ => mix(col, [1.0, 1.0, 1.0], 0.15),
     };
     let jacket = match (kind, fleet) {
@@ -440,23 +591,23 @@ pub(super) fn bike(b: &mut B, col: [f32; 3]) {
         (BikeKind::Delivery, Some(l)) => l.2,
         _ => neon,
     };
-    rider(b, &d, helmet, jacket, accent, kind != BikeKind::Cruiser);
-    if m.tuned {
-        b.underglow(1.5, 0.3, neon);
-    }
-    if m.wear >= 2 && b.detail {
-        b.body.decal(Vec3::new(-0.1, 0.62, 0.17), Vec3::X, Vec3::Y, 0.3, 0.1, Vec3::Z, c4(RUST));
-    }
+    rider(b, d, helmet, jacket, accent, kind != BikeKind::Cruiser);
 }
 
-/// Indicators: small amber lamps at each corner, facing out.
+/// Turn signals: small amber lamps at each corner, on stalks.
 fn indicators(b: &mut B, front: (f32, f32, f32), back: (f32, f32, f32)) {
     for s in [-1.0f32, 1.0] {
-        b.lights.boxed(Vec3::new(front.0, front.1, s * front.2), Vec3::new(0.05, 0.035, 0.05), 0.0, c4(AMBER));
-        b.lights.boxed(Vec3::new(back.0, back.1, s * back.2), Vec3::new(0.05, 0.035, 0.05), 0.0, c4(AMBER));
-        if b.near.is_some() {
-            b.body.tube(Vec3::new(front.0, front.1, s * (front.2 - 0.08)), Vec3::new(front.0, front.1, s * (front.2 - 0.02)), 0.008, 3, c4(TRIM));
-            b.body.tube(Vec3::new(back.0, back.1, s * (back.2 - 0.08)), Vec3::new(back.0, back.1, s * (back.2 - 0.02)), 0.008, 3, c4(TRIM));
+        for at in [front, back].map(|(x, y, z)| Vec3::new(x, y, s * z)) {
+            let ahead = Vec3::X * at.x.signum();
+            if b.near.is_none() {
+                // (Its two faces that are ever seen.)
+                b.lights.decal(at + ahead * 0.025, Vec3::Z, Vec3::Y, 0.05, 0.035, ahead, c4(AMBER));
+                b.lights.decal(at + Vec3::Z * s * 0.025, Vec3::X, Vec3::Y, 0.05, 0.035, Vec3::Z * s, c4(AMBER));
+                continue;
+            }
+            hose(&mut b.body, &[(at - Vec3::Z * s * (at.z.abs() - 0.02).min(0.12), 0.007), (at - ahead * 0.012, 0.009)], 6, false, c4(TRIM));
+            puff(&mut b.body, at - ahead * 0.010, glam::Quat::IDENTITY, Vec3::new(0.018, 0.018, 0.029), 0.012, 1, c4(TRIM));
+            puff(&mut b.lights, at + ahead * 0.006, glam::Quat::IDENTITY, Vec3::new(0.009, 0.014, 0.025), 0.007, 1, c4(mul(AMBER, 0.6)));
         }
     }
 }
@@ -464,6 +615,19 @@ fn indicators(b: &mut B, front: (f32, f32, f32), back: (f32, f32, f32)) {
 /// An engine block and the swingarm to the rear axle.
 fn engine(b: &mut B, d: &Dims, c: (f32, f32), size: (f32, f32, f32), finish: [f32; 3]) {
     b.bx((c.0, c.1, 0.0), size, finish);
+    if let Some(near) = b.near {
+        // Round covers on both sides, fins across the front.
+        let n = if near.close() { 28 } else { 12 };
+        for (x, y, r) in [(-0.11, -0.06, 0.088), (0.09, -0.05, 0.068)] {
+            let axis = Vec3::Z * (size.2 * 0.5);
+            for s in [-1.0f32, 1.0] {
+                turned(&mut b.body, Vec3::new(c.0 + x, c.1 + y, 0.0) + axis * s, Vec3::Z * s, &[(-0.01, r, false), (0.010, r * 0.97, false), (0.022, r * 0.80, true), (0.018, r * 0.42, true), (0.026, r * 0.36, false), (0.026, 0.0, false)], n, c4(near::STEEL));
+            }
+        }
+        for k in 0..6 {
+            b.bx((c.0 + 0.10, c.1 + 0.03 + k as f32 * 0.024, 0.0), (size.0 * 0.56, 0.007, size.2 + 0.028), mul(finish, 1.5));
+        }
+    }
     let pivot = Vec3::new(c.0 - size.0 * 0.5, c.1 - 0.02, 0.0);
     for s in [-1.0f32, 1.0] {
         b.body.tube(pivot + Vec3::Z * s * 0.1, Vec3::new(d.xr, d.rr, s * (d.wr * 0.5 + 0.03)), 0.028, pick(b.near, 4, 6), c4(near::DARK_ALLOY));
@@ -497,9 +661,11 @@ fn sport(b: &mut B, d: &Dims, col: [f32; 3], neon: [f32; 3]) {
         // Belly pan, clip-on mirrors on the fairing, the plate.
         loft(&mut b.body, &[(-0.2, 0.3, 0.05, 0.1), (0.25, 0.3, 0.07, 0.13), (0.45, 0.36, 0.05, 0.1)], 8, mul(col, 0.8));
         for s in [-1.0f32, 1.0] {
-            blob(&mut b.body, Vec3::new(0.52, 0.92, s * 0.24), Vec3::new(0.03, 0.03, 0.06), 6, col);
+            let mirror = Vec3::new(0.50, 0.93, s * 0.25);
+            hose(&mut b.body, &[(Vec3::new(0.48, 0.80, s * 0.10), 0.011), (mirror - Vec3::Z * s * 0.02, 0.008)], 6, false, c4(TRIM));
+            blob(&mut b.body, mirror, Vec3::new(0.026, 0.032, 0.062), pick(b.near, 4, 8), col);
         }
-        b.body.decal(Vec3::new(-0.92, 0.68, 0.0), Vec3::Z, Vec3::Y, 0.16, 0.1, -Vec3::X, c4(near::PLATE));
+        number_plate(b, Vec2::new(-0.985, 0.70), Vec2::new(-0.90, 0.86));
     }
 }
 
@@ -529,7 +695,7 @@ fn cruiser(b: &mut B, d: &Dims, col: [f32; 3], neon: [f32; 3]) {
     // Headlamp nacelle, the lamp and a pair of spots.
     let hl = Vec3::new(d.bar.0 + 0.12, d.bar.1 - 0.18, 0.0);
     blob(&mut b.body, hl, Vec3::new(0.1, 0.1, 0.1), pick(b.near, 5, 10), CHROME);
-    b.lamp(hl.x + 0.1, hl.y, 0.0, 0.15, 0.15, 1.0, HEAD);
+    round_lamp(b, hl + Vec3::X * 0.09, 0.080);
     // Pipes: two long chrome runs down the right side.
     for (y, dz) in [(0.3f32, 0.0f32), (0.42, 0.02)] {
         b.body.tube(Vec3::new(0.12, y + 0.08, 0.17 + dz), Vec3::new(d.xr - 0.25, y + 0.06, 0.2 + dz), 0.04, pick(b.near, 4, 8), c4(CHROME));
@@ -545,7 +711,7 @@ fn cruiser(b: &mut B, d: &Dims, col: [f32; 3], neon: [f32; 3]) {
         for s in [-1.0f32, 1.0] {
             b.body.decal(Vec3::new(0.15, 0.84, s * 0.162), Vec3::X, Vec3::Y, 0.35, 0.02, Vec3::Z * s, c4(mul(neon, 0.3)));
         }
-        b.body.decal(Vec3::new(d.xr - d.rr - 0.05, 0.5, 0.0), Vec3::Z, Vec3::Y, 0.16, 0.1, -Vec3::X, c4(near::PLATE));
+        number_plate(b, Vec2::new(d.xr - d.rr - 0.060, 0.495), Vec2::new(d.xr - d.rr - 0.02, 0.555));
     }
 }
 
@@ -571,7 +737,7 @@ fn naked(b: &mut B, d: &Dims, col: [f32; 3], neon: [f32; 3]) {
     // Headlamp: a round lamp with a neon ring round it.
     let hl = Vec3::new(d.bar.0 + 0.13, d.bar.1 - 0.2, 0.0);
     blob(&mut b.body, hl, Vec3::new(0.07, 0.09, 0.09), pick(b.near, 4, 10), [0.08, 0.08, 0.09]);
-    b.lamp(hl.x + 0.07, hl.y, 0.0, 0.1, 0.1, 1.0, HEAD);
+    round_lamp(b, hl + Vec3::X * 0.06, 0.055);
     let segs = pick(b.near, 6, 12);
     let ring: Vec<Vec3> = (0..segs).map(|k| { let t = k as f32 / segs as f32 * std::f32::consts::TAU; hl + Vec3::new(0.068, 0.075 * t.sin(), 0.075 * t.cos()) }).collect();
     for k in 0..segs {
@@ -584,8 +750,7 @@ fn naked(b: &mut B, d: &Dims, col: [f32; 3], neon: [f32; 3]) {
     if b.near.is_some() {
         // Radiator in front of the engine, a hugger over the back wheel, the plate.
         b.bx((0.3, 0.5, 0.0), (0.05, 0.28, 0.3), near::GRILLE);
-        b.body.decal(Vec3::new(-0.72, 0.62, 0.0), Vec3::Z, Vec3::Y, 0.16, 0.1, -Vec3::X, c4(near::PLATE));
-        b.body.tube(Vec3::new(-0.72, 0.86, 0.0), Vec3::new(-0.72, 0.64, 0.0), 0.012, 4, c4(TRIM));
+        number_plate(b, Vec2::new(-0.82, 0.67), Vec2::new(-0.73, 0.85));
     }
 }
 
@@ -618,7 +783,7 @@ fn adventure(b: &mut B, d: &Dims, col: [f32; 3]) {
     b.body.tube(Vec3::new(-0.15, 0.4, 0.15), Vec3::new(-0.58, 0.68, 0.18), 0.05, pick(b.near, 4, 8), c4(near::ALLOY));
     if b.near.is_some() {
         b.bx((d.xr - 0.02, 0.98, 0.0), (0.36, 0.03, 0.26), TRIM);
-        b.body.decal(Vec3::new(-0.86, 0.7, 0.0), Vec3::Z, Vec3::Y, 0.16, 0.1, -Vec3::X, c4(near::PLATE));
+        number_plate(b, Vec2::new(-0.905, 0.73), Vec2::new(-0.82, 0.92));
         // A pair of aux spot lamps on the crash bars.
         for s in [-1.0f32, 1.0] {
             blob(&mut b.body, Vec3::new(0.3, 0.5, s * 0.24), Vec3::splat(0.035), 6, TRIM);
@@ -634,6 +799,11 @@ fn scooter_body(b: &mut B, d: &Dims, col: [f32; 3], apron: &[(f32, f32, f32, f32
     b.bx((d.foot.0 - 0.05, d.foot.1 - 0.03, 0.0), (0.5, 0.06, 0.32), [0.07, 0.07, 0.075]);
     loft(&mut b.body, apron, n, col);
     loft(&mut b.body, rear, n, col);
+    if b.near.is_some() {
+        // What the seat stands on, and the cowl around the bars.
+        b.bx((-0.32, d.seat.1 - 0.075, 0.0), (0.46, 0.11, 0.21), TRIM);
+        blob(&mut b.body, Vec3::new(d.bar.0 + 0.07, d.bar.1 - 0.05, 0.0), Vec3::new(0.115, 0.075, 0.135), n, col);
+    }
     // Engine and swingarm unit on the left of the back wheel.
     b.bx((d.xr + 0.25, d.rr + 0.02, -0.12), (0.5, 0.16, 0.12), [0.14, 0.14, 0.15]);
 }
@@ -647,6 +817,20 @@ fn delivery(b: &mut B, d: &Dims, col: [f32; 3], fleet: Option<([f32; 3], [f32; 3
     // Top box on a rack over the back wheel.
     let bx = (-0.62, 1.03);
     b.bx((bx.0, bx.1, 0.0), (0.44, 0.42, 0.44), accent);
+    if b.near.is_some() {
+        // The rack: a rail under each side of the box, on two posts out of
+        // the body, and a bar across at either end.
+        let (y, ends) = (bx.1 - 0.22, [(-0.80, -0.77), (-0.44, -0.48)]);
+        for s in [-1.0f32, 1.0] {
+            b.body.tube(Vec3::new(ends[0].0, y, s * 0.13), Vec3::new(ends[1].0, y, s * 0.13), 0.011, 6, c4(near::GRILLE));
+            for (up, down) in ends {
+                b.body.tube(Vec3::new(up, y, s * 0.13), Vec3::new(down, 0.60, s * 0.11), 0.010, 6, c4(near::GRILLE));
+            }
+        }
+        for (up, _) in ends {
+            b.body.tube(Vec3::new(up, y, -0.13), Vec3::new(up, y, 0.13), 0.010, 6, c4(near::GRILLE));
+        }
+    }
     for s in [-1.0f32, 1.0] {
         b.lights.decal(Vec3::new(bx.0, bx.1 + 0.02, s * 0.225), Vec3::X, Vec3::Y, 0.32, 0.22, Vec3::Z * s, c4(sign));
     }
@@ -660,7 +844,7 @@ fn delivery(b: &mut B, d: &Dims, col: [f32; 3], fleet: Option<([f32; 3], [f32; 3
         let ph = Vec3::new(d.bar.0 - 0.02, d.bar.1 + 0.08, 0.0);
         b.bx((ph.x, ph.y, ph.z), (0.02, 0.15, 0.08), TRIM);
         b.lights.decal(ph + Vec3::new(-0.012, 0.0, 0.0), Vec3::Z, Vec3::Y, 0.065, 0.13, -Vec3::X, c4([0.5, 0.8, 1.2]));
-        b.body.decal(Vec3::new(-0.84, 0.42, 0.0), Vec3::Z, Vec3::Y, 0.14, 0.09, -Vec3::X, c4(near::PLATE));
+        number_plate(b, Vec2::new(-0.935, 0.48), Vec2::new(-0.84, 0.55));
     }
 }
 
@@ -674,8 +858,10 @@ fn vespa(b: &mut B, d: &Dims, col: [f32; 3]) {
     loft(&mut b.body, &[(-0.62, 0.74, 0.03, 0.1), (-0.32, 0.77, 0.04, 0.14), (-0.05, 0.75, 0.03, 0.12)], pick(b.near, 4, 8), [0.24, 0.14, 0.07]);
     // Headset with its round lamp, the horn cover's chrome flash.
     let hl = Vec3::new(d.bar.0 + 0.06, d.bar.1 - 0.02, 0.0);
-    blob(&mut b.body, Vec3::new(d.bar.0, d.bar.1 - 0.01, 0.0), Vec3::new(0.1, 0.06, 0.14), pick(b.near, 4, 10), col);
-    b.lamp(hl.x + 0.05, hl.y, 0.0, 0.11, 0.11, 1.0, HEAD);
+    if b.near.is_none() {
+        blob(&mut b.body, Vec3::new(d.bar.0, d.bar.1 - 0.01, 0.0), Vec3::new(0.1, 0.06, 0.14), 4, col);
+    }
+    round_lamp(b, hl + Vec3::X * 0.045, 0.058);
     b.body.decal(Vec3::new(0.5, 0.72, 0.0), Vec3::Z, Vec3::Y, 0.05, 0.18, Vec3::X, c4(CHROME));
     b.lamp(-0.9, 0.56, 0.0, 0.1, 0.06, -1.0, TAIL);
     indicators(b, (hl.x, hl.y - 0.03, 0.15), (-0.85, 0.6, 0.15));
@@ -683,9 +869,10 @@ fn vespa(b: &mut B, d: &Dims, col: [f32; 3]) {
         for s in [-1.0f32, 1.0] {
             b.body.decal(Vec3::new(-0.42, 0.42, s * 0.245), Vec3::X, Vec3::Y, 0.55, 0.02, Vec3::Z * s, c4(CHROME));
         }
-        b.body.decal(Vec3::new(-0.88, 0.4, 0.0), Vec3::Z, Vec3::Y, 0.14, 0.09, -Vec3::X, c4(near::PLATE));
-        // A spare wheel's chrome carrier behind the seat.
-        b.body.tube(Vec3::new(-0.66, 0.78, -0.12), Vec3::new(-0.66, 0.78, 0.12), 0.01, 4, c4(CHROME));
+        number_plate(b, Vec2::new(-0.93, 0.43), Vec2::new(-0.86, 0.49));
+        // A chrome rail around the back of the seat.
+        let rail: Vec<(Vec3, f32)> = [(-0.50, 0.70, -0.13), (-0.66, 0.79, -0.12), (-0.70, 0.80, 0.0), (-0.66, 0.79, 0.12), (-0.50, 0.70, 0.13)].iter().map(|&(x, y, z)| (Vec3::new(x, y, z), 0.009)).collect();
+        hose(&mut b.body, &rail, 6, true, c4(CHROME));
     }
 }
 
@@ -697,7 +884,7 @@ fn emoped(b: &mut B, d: &Dims, col: [f32; 3], neon: [f32; 3]) {
     loft(&mut b.body, &[(-0.62, 0.72, 0.025, 0.1), (-0.3, 0.73, 0.035, 0.14), (0.0, 0.72, 0.025, 0.12)], pick(b.near, 4, 8), near::GRILLE);
     // Headlamp with its halo ring.
     let hl = Vec3::new(0.52, 0.86, 0.0);
-    b.lamp(hl.x + 0.03, hl.y, 0.0, 0.12, 0.12, 1.0, HEAD);
+    round_lamp(b, hl + Vec3::X * 0.02, 0.062);
     let segs = pick(b.near, 7, 14);
     let ring: Vec<Vec3> = (0..segs).map(|k| { let t = k as f32 / segs as f32 * std::f32::consts::TAU; hl + Vec3::new(0.035, 0.08 * t.sin(), 0.08 * t.cos()) }).collect();
     for k in 0..segs {
@@ -712,6 +899,78 @@ fn emoped(b: &mut B, d: &Dims, col: [f32; 3], neon: [f32; 3]) {
     if b.near.is_some() {
         // Charging port cap and the plate.
         b.body.decal(Vec3::new(-0.2, 0.6, 0.175), Vec3::X, Vec3::Y, 0.06, 0.06, Vec3::Z, c4(near::GRILLE));
-        b.body.decal(Vec3::new(-0.86, 0.42, 0.0), Vec3::Z, Vec3::Y, 0.14, 0.09, -Vec3::X, c4(near::PLATE));
+        number_plate(b, Vec2::new(-0.91, 0.44), Vec2::new(-0.84, 0.52));
+    }
+}
+
+/// [r45-cars] The gangs' machine: long and low, the rider between the
+/// wheels with their feet forward. A nose and a tail reach over the wheels
+/// as two shells, joined by a sill along each side; the motor sits open
+/// between them, and a line of light runs along the sills.
+fn low_rider(b: &mut B, d: &Dims, col: [f32; 3]) {
+    let (n, few, near) = (pick(b.near, 5, 12), pick(b.near, 4, 8), b.near.is_some());
+    let glow = [2.6, 0.15, 0.1];
+    // (From afar every other section, and nothing the rider hides.)
+    let cut = |secs: &[(f32, f32, f32, f32)]| -> Vec<(f32, f32, f32, f32)> { secs.iter().enumerate().filter(|(i, _)| near || i % 2 == 0 || *i + 1 == secs.len()).map(|(_, s)| *s).collect() };
+    // The motor's case, and an arm to each side of both wheels.
+    loft(&mut b.body, &cut(&[(-0.60, 0.38, 0.06, 0.10), (-0.46, 0.38, 0.17, 0.16), (0.22, 0.38, 0.19, 0.17), (0.46, 0.41, 0.09, 0.12)]), few, [0.07, 0.07, 0.078]);
+    for s in [-1.0f32, 1.0] {
+        for (from, x, r, w) in [(Vec3::new(-0.52, 0.42, s * 0.12), d.xr, d.rr, d.wr), (Vec3::new(0.40, 0.46, s * 0.11), d.xf, d.rf, d.wf)] {
+            let end = Vec3::new(x, r, s * (w * 0.5 + 0.04));
+            if near {
+                hose(&mut b.body, &[(from, 0.045), (Vec3::new(x + (from.x - x) * 0.45, r + 0.10, end.z), 0.036), (end, 0.030)], few, true, c4(near::ALLOY));
+            } else {
+                limb(&mut b.body, from, end, 0.045, 0.030, 3, near::ALLOY);
+            }
+        }
+    }
+    // The nose, from the rider's knees out over the front wheel.
+    loft(&mut b.body, &cut(&[(0.20, 0.80, 0.06, 0.10), (0.36, 0.82, 0.115, 0.17), (0.66, 0.85, 0.115, 0.20), (0.96, 0.83, 0.092, 0.18), (1.20, 0.765, 0.078, 0.14), (1.36, 0.69, 0.055, 0.09), (1.42, 0.655, 0.025, 0.045)]), n, col);
+    // The tail, a hump behind the seat and out over the back wheel.
+    loft(&mut b.body, &cut(&[(-1.45, 0.88, 0.022, 0.05), (-1.30, 0.875, 0.055, 0.12), (-1.02, 0.86, 0.095, 0.17), (-0.80, 0.83, 0.13, 0.19), (-0.68, 0.79, 0.12, 0.17), (-0.63, 0.76, 0.07, 0.11)]), n, col);
+    // The sills between them.
+    for s in [-1.0f32, 1.0] {
+        loft_at(&mut b.body, s * 0.175, &cut(&[(-0.80, 0.70, 0.04, 0.02), (-0.62, 0.55, 0.075, 0.042), (-0.30, 0.44, 0.080, 0.050), (0.12, 0.44, 0.080, 0.050), (0.42, 0.56, 0.085, 0.042), (0.58, 0.74, 0.06, 0.02)]), few, col);
+        b.lights.decal(Vec3::new(-0.09, 0.435, s * 0.229), Vec3::X, Vec3::Y, 0.62, 0.018, Vec3::Z * s, c4(glow));
+    }
+    // A bucket seat.
+    if near {
+        loft(&mut b.body, &[(-0.70, 0.66, 0.05, 0.10), (-0.60, 0.565, 0.04, 0.15), (-0.42, 0.53, 0.032, 0.16), (-0.12, 0.545, 0.03, 0.13), (0.04, 0.57, 0.018, 0.08)], few, near::GRILLE);
+    }
+    // The bars' stem, and the screen in front of them.
+    if near {
+        limb(&mut b.body, Vec3::new(0.30, 0.84, 0.0), Vec3::new(d.bar.0, d.bar.1, 0.0), 0.030, 0.022, few, near::DARK_ALLOY);
+    }
+    loft(&mut b.body, &cut(&[(0.98, 0.90, 0.012, 0.04), (0.80, 0.945, 0.055, 0.12), (0.58, 0.985, 0.085, 0.155), (0.44, 1.005, 0.085, 0.155)]), n, GLASS);
+    // Two slits in the nose, one across the tail.
+    b.lamps(1.375, 0.70, 0.052, 0.075, 0.026, 1.0, HEAD);
+    b.lamp(-1.455, 0.88, 0.0, 0.10, 0.024, -1.0, TAIL);
+    indicators(b, (1.10, 0.74, 0.20), (-1.24, 0.80, 0.17));
+    // Two flat pipes, low on the right.
+    for y in [0.24f32, 0.33].into_iter().take(if near { 2 } else { 1 }) {
+        limb(&mut b.body, Vec3::new(-0.30, y + 0.02, 0.20), Vec3::new(-0.98, y + 0.03, 0.235), 0.038, 0.044, pick(b.near, 4, 10), near::DARK_ALLOY);
+    }
+    if near {
+        // White marks along the tail, bent with it.
+        let wide = Curve::new(&[(-1.30, 0.12), (-1.02, 0.17), (-0.80, 0.19)]);
+        for s in [-1.0f32, 1.0] {
+            let row = |y: f32| (0..=5).map(|k| lerp(-1.14, -0.90, k as f32 / 5.0)).map(|x| (Vec3::new(x, y, s * (wide.at(x) + 0.0015)), Vec3::Z * s)).collect();
+            grid(&mut b.body, &[row(0.845), row(0.880)], c4([0.72, 0.72, 0.70]));
+        }
+        // The dash behind the screen, gills in the nose, the motor's fins,
+        // foot pegs and the plate.
+        b.lights.decal(Vec3::new(0.432, 1.0, 0.0), Vec3::Z, Vec3::Y, 0.17, 0.06, -Vec3::X, c4([0.35, 0.8, 1.1]));
+        for s in [-1.0f32, 1.0] {
+            for k in 0..3 {
+                let x = 0.60 + k as f32 * 0.075;
+                b.body.decal(Vec3::new(x, 0.845, s * 0.2015), Vec3::new(0.35, 1.0, 0.0).normalize(), Vec3::new(-1.0, 0.35, 0.0).normalize(), 0.075, 0.016, Vec3::Z * s, c4(near::GRILLE));
+            }
+            b.body.tube(Vec3::new(d.foot.0, d.foot.1, s * 0.12), Vec3::new(d.foot.0, d.foot.1, s * (d.foot.2 + 0.05)), 0.014, 6, c4(near::ALLOY));
+        }
+        for k in 0..7 {
+            let x = -0.34 + k as f32 * 0.075;
+            b.bx((x, 0.36, 0.0), (0.018, 0.33, 0.37), near::DARK_ALLOY);
+        }
+        number_plate(b, Vec2::new(-1.43, 0.73), Vec2::new(-1.35, 0.85));
     }
 }

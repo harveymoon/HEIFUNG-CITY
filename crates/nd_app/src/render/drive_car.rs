@@ -1,7 +1,10 @@
-//! [r5-drive] The player's own car in Drive mode: a tuned coupé in the
-//! city's vehicle style (body, lamps and, after dark, its underglow),
-//! drawn where `drive::DriveCar` is, at the height of what it stands on.
+//! [r5-drive] The player's own car in Drive mode: a tuned coupe drawn like
+//! the cars on the road (near and closest models, turning wheels, somebody
+//! at the wheel, after dark its underglow), where `drive::DriveCar` is, at
+//! the height of what it stands on.
 
+use super::close_cars::Aboard;
+use super::vehicle_pose::LOCK;
 use super::*;
 
 /// The player's car's entities: body, lights and underglow.
@@ -35,13 +38,13 @@ pub(super) fn sync_drive_car(
     mut dr: ResMut<DriveCarRender>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut q: Query<(&mut Transform, &mut Visibility), With<DriveCarTag>>,
+    mut q: Query<(&mut Transform, &mut Visibility, Option<&mut Rolls>), With<DriveCarTag>>,
 ) {
     let _t = crate::frame_stats::span("sync_drive_car");
     let car = drive.car.filter(|_| *mode == crate::camera::CameraMode::Drive);
     let Some(car) = car else {
         for &e in &dr.ents {
-            if let Ok((_, mut vis)) = q.get_mut(e) {
+            if let Ok((_, mut vis, _)) = q.get_mut(e) {
                 *vis = Visibility::Hidden;
             }
         }
@@ -57,20 +60,22 @@ pub(super) fn sync_drive_car(
         vr.ensure_materials(&mut materials);
         let m = model();
         let v = vr.variant(&mut meshes, &m, &assets.palette);
-        // [r17-cars] The player's car is always the near model.
-        let (body_mesh, lights_mesh) = v.near.as_ref().map_or((v.body.clone(), v.lights.clone()), |n| (n.body.clone(), n.lights.clone()));
-        let body = commands.spawn((Mesh3d(body_mesh), MeshMaterial3d(vr.paint()), pose, Visibility::Inherited, NotShadowCaster, super::far_lod::MoverShadow::Vehicle, SelfLifted, DriveCarTag)).id();
-        let lights = commands.spawn((Mesh3d(lights_mesh), MeshMaterial3d(mats.glow()), pose, Visibility::Inherited, NotShadowCaster, NotShadowReceiver, SelfLifted, DriveCarTag)).id();
-        dr.ents = vec![body, lights];
+        let you = Aboard::Plain { people: 1, seed: 1 };
+        let (ents, _) = v.spawn_road(&mut commands, vr.paint(), mats.glow(), (pose, Visibility::Inherited, NotShadowCaster, SelfLifted, DriveCarTag, you), (pose, Visibility::Inherited, NotShadowCaster, NotShadowReceiver, SelfLifted, DriveCarTag));
+        dr.ents = ents.to_vec();
         if let (Some(fx), Some(fx_mat)) = (v.fx, vr.fx.clone()) {
             dr.ents.push(commands.spawn((Mesh3d(fx), MeshMaterial3d(fx_mat), pose, Visibility::Inherited, NotShadowCaster, NotShadowReceiver, SelfLifted, DriveCarTag)).id());
         }
         return;
     }
     for &e in &dr.ents {
-        if let Ok((mut tf, mut vis)) = q.get_mut(e) {
+        if let Ok((mut tf, mut vis, rolls)) = q.get_mut(e) {
             *tf = pose;
             *vis = Visibility::Inherited;
+            if let Some(mut r) = rolls {
+                // (Its wheel is + to the right, a turn about +Y to the left.)
+                r.steer = Some(-car.wheel * LOCK);
+            }
         }
     }
 }

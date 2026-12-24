@@ -180,6 +180,30 @@ pub(super) fn photo_mode(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     Ok(json!({ "photo_mode": f.photo_mode, "window": window_size }))
 }
 
+/// [r45-cars] `vehicle_show {at, models?, heading?, spacing?, people?, off?}`:
+/// vehicle models set down on the map for a picture, side by side.
+pub(super) fn vehicle_show(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
+    use crate::render::show_cars::ShownCar;
+    use nd_sim::{BodyType, VehicleModel};
+    let mut cars = Vec::new();
+    if !opt_bool(cmd, "off")?.unwrap_or(false) {
+        let at = opt_vec2(cmd, "at")?.ok_or("at: [x, y] is needed (or off: true)")?;
+        let models: Vec<VehicleModel> = match cmd.get("models") {
+            None | Some(Value::Null) => BodyType::ALL.iter().map(|&body| VehicleModel { body, ..Default::default() }).collect(),
+            Some(v) => serde_json::from_value(v.clone()).map_err(|e| format!("models: {e}"))?,
+        };
+        let heading = opt_f32(cmd, "heading")?.unwrap_or(0.0);
+        let spacing = opt_f32(cmd, "spacing")?.unwrap_or(3.2).clamp(1.0, 60.0);
+        let people = opt_u64(cmd, "people")?.unwrap_or(0).min(80) as u8;
+        let right = nd_sim::Vec2::new(-heading.sin(), heading.cos());
+        cars.extend(models.into_iter().take(80).enumerate().map(|(i, model)| ShownCar { model, at: at + right * (spacing * i as f32), heading, people }));
+    }
+    let n = cars.len();
+    ctx.vehicle_show.cars = cars;
+    ctx.vehicle_show.version += 1;
+    Ok(json!({ "shown": n }))
+}
+
 /// [look] `graphics {quality: auto|low|medium|high}` pins the tier (for
 /// screenshots that must compare) or hands it back to Auto.
 pub(super) fn graphics(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {

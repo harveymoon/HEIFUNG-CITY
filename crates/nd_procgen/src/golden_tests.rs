@@ -652,11 +652,11 @@ fn extra(out: &Out) {
             out.mesh(format!("corp vehicle {i} body"), &v.body);
             out.mesh(format!("corp vehicle {i} lights"), &v.lights);
         }
-        for d in 1..=crate::vehicles::NearDetail::MAX {
-            if let Some(v) = crate::vehicles::vehicle_mesh_near(m, &pal, crate::vehicles::NearDetail(d)) {
-                out.mesh(format!("near vehicle {i} {d} body"), &v.body);
-                out.mesh(format!("near vehicle {i} {d} lights"), &v.lights);
-                out.mesh(format!("near vehicle {i} {d} fx"), &v.fx);
+        for d in crate::vehicles::NearDetail::ALL {
+            if let Some(v) = crate::vehicles::vehicle_mesh_near(m, &pal, d) {
+                out.mesh(format!("near vehicle {i} {d:?} body"), &v.body);
+                out.mesh(format!("near vehicle {i} {d:?} lights"), &v.lights);
+                out.mesh(format!("near vehicle {i} {d:?} fx"), &v.fx);
             }
         }
     }

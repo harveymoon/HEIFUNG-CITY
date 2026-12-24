@@ -153,7 +153,9 @@ pub(super) enum MoverShadow {
 
 /// How far from the camera vehicles and people cast shadows, by tier. High:
 /// every car the city camera (450 m) sees has its shadow under it, people
-/// while a figure is more than a few pixels tall. Low has none.
+/// while a figure is more than a few pixels tall. On Low only the vehicles
+/// beside you: a car stands on its shadow, and its roof keeps the sun out of
+/// the cabin.
 pub(super) fn mover_shadow_reach(tier: super::look::Quality, m: MoverShadow) -> f32 {
     use super::look::Quality;
     match (tier, m) {
@@ -161,7 +163,8 @@ pub(super) fn mover_shadow_reach(tier: super::look::Quality, m: MoverShadow) -> 
         (Quality::High, MoverShadow::Person) => 160.0,
         (Quality::Medium, MoverShadow::Vehicle) => 250.0,
         (Quality::Medium, MoverShadow::Person) => 70.0,
-        (Quality::Low, _) => 0.0,
+        (Quality::Low, MoverShadow::Vehicle) => 45.0,
+        (Quality::Low, MoverShadow::Person) => 0.0,
     }
 }
 
@@ -374,6 +377,8 @@ pub(super) struct FarCells {
     showing_far: HashSet<CellKey>,
     /// Live layers drawn with a far side of their own.
     live: HashSet<ChunkKey>,
+    /// [r45-cars] Counts the changes to `chunks`.
+    version: u64,
 }
 
 impl FarCells {
@@ -382,8 +387,20 @@ impl FarCells {
         range(far, switch_at(self.showing_far.contains(&k)))
     }
 
+    /// [r45-cars] The settled houses of the chunks that touch the box from
+    /// `lo` to `hi`, and a number that changes when any chunk's do.
+    pub(super) fn parts_between(&self, lo: SVec2, hi: SVec2) -> Vec<FarParts> {
+        let (a, b) = (chunk_of(lo), chunk_of(hi));
+        (a.0..=b.0).flat_map(|x| (a.1..=b.1).map(move |z| (x, z))).filter_map(|k| self.chunks.get(&k).cloned()).collect()
+    }
+
+    pub(super) fn version(&self) -> u64 {
+        self.version
+    }
+
     /// A settled chunk drawn again: its far mesh (None or empty: nothing).
     pub(super) fn set(&mut self, chunk: ChunkKey, far: Option<FarParts>) {
+        self.version += 1;
         match far.filter(|f| !f.is_empty()) {
             Some(f) => {
                 self.chunks.insert(chunk, f);

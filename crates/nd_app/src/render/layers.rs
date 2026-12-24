@@ -33,7 +33,7 @@ pub(super) struct CrimeLayerTag;
 /// Lines drawn over everything (depth bias -1): cars in tunnels in the
 /// Traffic load layer, police routes and calls in the Crime layer.
 #[derive(Default, Reflect, GizmoConfigGroup)]
-pub(super) struct XrayGizmos;
+pub struct XrayGizmos;
 /// A coloured disc under one vehicle, for the traffic types layer.
 #[derive(Component)]
 #[require(super::depth::Shown = super::depth::both())]
@@ -84,7 +84,7 @@ fn spawn_layer<T: Component>(commands: &mut Commands, meshes: &mut Assets<Mesh>,
 /// [clarity] Traffic load lines and crash markers, drawn over everything
 /// (depth bias -1) so buildings, trees and viaducts never hide them.
 #[derive(Default, Reflect, GizmoConfigGroup)]
-pub(super) struct LoadGizmos;
+pub struct LoadGizmos;
 
 /// [clarity] Traffic load per lane: a line down each lane carrying cars,
 /// green to red with the load (fullness and slowness), half clear, and a

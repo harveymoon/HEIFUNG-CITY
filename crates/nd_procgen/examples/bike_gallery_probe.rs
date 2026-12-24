@@ -20,7 +20,7 @@ fn main() {
     let pal = Palette::default();
     for kind in BikeKind::ALL {
         let m = bike_model(kind);
-        for (tag, v) in [("far", vehicle_mesh(&m)), ("near", vehicle_mesh_near(&m, &pal, NearDetail(3)).expect("near"))] {
+        for (tag, v) in [("far", vehicle_mesh(&m)), ("near", vehicle_mesh_near(&m, &pal, NearDetail::Near).expect("near"))] {
             let body = v.body_with_wheels();
             let tris = v.triangles();
             let json = format!("{{\"kind\":\"{}\",\"model\":\"{tag}\",\"tris\":{tris},\"body\":{},\"lights\":{},\"fx\":{}}}", kind.label(), dump(&body), dump(&v.lights), dump(&v.fx));

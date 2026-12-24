@@ -1,9 +1,8 @@
-//! [r14-foodtrucks] Food trucks standing at the kerb (`world.food_trucks`):
-//! the van or cart itself (the vehicle mesh in its type's livery), and when
-//! it is open for business the stall it puts out: the hatch open and lit,
-//! the awning raised over the pavement with bulbs along its edge, an
-//! A-board menu, stools and a high table (a cart's umbrella). The lights
-//! take the shared glow material, so a truck trading after dark glows.
+//! [r14-foodtrucks] Food trucks standing at the curb (`world.food_trucks`):
+//! the van or cart itself (the vehicle mesh in its type's livery, its hatch
+//! up over a lit kitchen while it is open for business), and then what it
+//! puts out on the sidewalk: an A-board menu, stools and a high table. The
+//! lights take the shared glow material, so a truck trading after dark glows.
 //! Trucks on the road are cars of the traffic model and drawn with them;
 //! at home they are out of sight in the yard.
 
@@ -37,6 +36,11 @@ pub(super) fn sync_food_trucks(mut commands: Commands, sim: Res<Sim>, assets: Re
         seen.insert(id);
         let at = ((p.x * 10.0) as i32, (p.y * 10.0) as i32);
         if fr.trucks.get(&id).is_some_and(|(k, o, _)| *k == at && *o == open) && !sim.full_rebuild {
+            continue;
+        }
+        let model = nd_sim::VehicleModel { boxed: open as u8, ..model };
+        if !vr.ready(&sim, &mut meshes, &model, &assets.palette) {
+            fr.key = None;
             continue;
         }
         if let Some((_, _, es)) = fr.trucks.remove(&id) {

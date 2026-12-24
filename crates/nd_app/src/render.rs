@@ -124,7 +124,7 @@ mod swap;
 /// [layers] Map view: a flat street map with names and pins.
 mod mapview;
 pub use focus::{POLICE_GLOW, TRAFFIC_BLUE};
-pub use layers::{danger_color, people_danger_color, PEOPLE_HIT, PEOPLE_NEAR};
+pub use layers::{danger_color, people_danger_color, LoadGizmos, XrayGizmos, PEOPLE_HIT, PEOPLE_NEAR};
 pub use nights::road_wear_color;
 pub use foot_wear::{pave_wear as foot_pave_wear, PAVE_FULL as FOOT_PAVE_FULL, PAVE_START as FOOT_PAVE_START};
 pub use mapview::{zone_tint as map_zone_tint, PIN_KEY as MAP_PIN_KEY, ROAD_KEY as MAP_ROAD_KEY};
@@ -206,6 +206,11 @@ mod vehicle_pose;
 mod lot_cars;
 // [r17-cars] One paint material for every vehicle body.
 mod car_paint;
+mod close_cars;
+mod fresh_children;
+pub(crate) mod show_cars;
+mod switch_lamps;
+mod street_mirror;
 /// [r5-drive] The player's car in Drive mode.
 mod drive_car;
 mod parked;
@@ -675,13 +680,14 @@ impl Plugin for RenderPlugin {
         app.init_resource::<taxis::TaxiRender>().add_systems(Update, taxis::sync_taxis.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [r14-foodtrucks] Food trucks at the kerb, open or not.
         app.init_resource::<food_trucks::FoodTruckRender>().add_systems(Update, food_trucks::sync_food_trucks.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
-        // Emergency vehicles, fires and rubble, after the cars they hide.
+        // Units standing, the engines' ladders, fires and rubble.
         app.add_systems(Update, emergency::sync_emergency.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
-        app.add_systems(Update, emergency::amber_beacons.after(sync_cars).in_set(SimSet::Sync));
+        // [r45-cars] Cabs' signs and warning lamps.
+        app.add_systems(Update, switch_lamps::switch_lamps.after(sync_cars).in_set(SimSet::Sync));
         app.add_systems(Update, emergency::hurt_markers.in_set(SimSet::Sync));
         app.add_systems(Update, fire_scene::sync_fire_scene.after(emergency::sync_emergency).in_set(SimSet::Sync));
         // [driving] Tyre smoke, skid marks, wrecks and tows.
-        app.add_systems(Update, stunts::sync_stunts.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
+        app.add_systems(Update, (stunts::sync_stunts, stunts::puff_smoke).chain().after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [land] billionaires' convoys and bodyguards
         app.init_resource::<convoys::ConvoyRender>().add_systems(Update, convoys::sync_convoys.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [events]
@@ -739,6 +745,12 @@ impl Plugin for RenderPlugin {
         app.add_plugins(MaterialPlugin::<car_paint::CarPaintMaterial>::default());
         app.add_systems(Startup, (car_paint::add_shader, car_paint::setup_car_paint));
         app.add_systems(Update, (car_paint::sync_car_paint, vehicles::vehicle_draw_stats));
+        // [r45-cars] The houses their paint mirrors, and the closest cars'
+        // cabins, clear windows and the people in them.
+        app.init_resource::<street_mirror::StreetMirror>().add_systems(Update, street_mirror::sync_street_mirror.after(sync_buildings).in_set(SimSet::Sync));
+        app.init_resource::<show_cars::VehicleShow>().add_systems(Update, show_cars::sync_vehicle_show.before(lift_movers).in_set(SimSet::Sync));
+        app.add_observer(fresh_children::mark_parents);
+        app.init_resource::<close_cars::CloseCars>().add_systems(Update, close_cars::sync_close_cars.after(vehicles::roll_wheels).in_set(SimSet::Sync));
         app.add_systems(Update, games::sync_game_days.after(sync_buildings).in_set(SimSet::Sync));
         app.add_systems(Update, airlift::sync_airlifts.in_set(SimSet::Sync));
         app.init_resource::<military::BaseRender>().add_systems(Update, military::sync_military.after(sync_buildings).in_set(SimSet::Sync));

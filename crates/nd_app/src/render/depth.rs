@@ -24,8 +24,18 @@ use crate::tools::{Depth, ToolState};
 /// The layer the Underground view looks at (the surface is layer 0).
 pub(crate) const UNDER_LAYER: usize = 9;
 
+/// [r45-cars] The layer only the sun looks at, besides the surface.
+const SUN_LAYER: usize = 10;
+
 /// The marker: on an entity and everything under it.
 pub(crate) type Shown = Propagate<RenderLayers>;
+
+/// [r45-cars] Seen by the sun alone: a simple shape that throws the shadow
+/// of something drawn in more detail than a shadow map can show (and which
+/// casts none itself).
+pub(crate) fn sun_only() -> Shown {
+    Propagate(RenderLayers::layer(SUN_LAYER))
+}
 
 /// Below ground: seen in the Underground view only.
 pub(crate) fn below() -> Shown {
@@ -48,9 +58,8 @@ impl Plugin for DepthPlugin {
     }
 }
 
-/// What goes along with a car as an entity of its own (its smoke, its hazard
-/// lamp, the car on a tow truck's lift, a light trail): in the tunnel when
-/// the car is.
+/// What goes along with a car as an entity of its own (its smoke, the car on
+/// a tow truck's lift, a light trail): in the tunnel when the car is.
 #[derive(Component)]
 #[require(InTunnel)]
 pub(crate) struct OfCar(pub CarId);
@@ -94,20 +103,25 @@ fn mark_movers(
     }
 }
 
-/// Point the camera and the city's sun at the view's layer, and draw the
-/// tools' lines in both.
+/// Point the camera and the city's sun at the view's layer (the sun also at
+/// what is there for its shadows alone, [`sun_only`]), and draw the tools'
+/// lines in both.
 #[allow(clippy::type_complexity)]
 fn look_at_depth(
     mut commands: Commands,
     tools: Option<Res<ToolState>>,
-    looking: Query<(Entity, Option<&RenderLayers>), Or<(With<OrbitCamera>, (With<SunTag>, With<DirectionalLight>))>>,
+    looking: Query<(Entity, Option<&RenderLayers>, Has<DirectionalLight>), Or<(With<OrbitCamera>, (With<SunTag>, With<DirectionalLight>))>>,
     gizmos: Option<ResMut<GizmoConfigStore>>,
 ) {
     let under = tools.is_some_and(|t| t.depth == Depth::Underground);
-    let want = RenderLayers::layer(if under { UNDER_LAYER } else { 0 });
-    for (e, now) in &looking {
+    for (e, now, sun) in &looking {
+        let want = match (under, sun) {
+            (true, _) => RenderLayers::layer(UNDER_LAYER),
+            (false, true) => RenderLayers::from_layers(&[0, SUN_LAYER]),
+            (false, false) => RenderLayers::layer(0),
+        };
         if now.cloned().unwrap_or_default() != want {
-            commands.entity(e).insert(want.clone());
+            commands.entity(e).insert(want);
         }
     }
     let Some(mut gizmos) = gizmos else { return };
@@ -222,6 +236,25 @@ mod tests {
         assert!(!seen(&mut app, Depth::Underground, plain) && !seen(&mut app, Depth::Ground, plain), "hidden by its owner");
     }
 
+    /// What is there for its shadow alone (a closest car's light stand-in)
+    /// is on the sun's list and on no camera's, on a body that is itself
+    /// seen; underground there is no sun for it.
+    #[test]
+    fn what_only_throws_a_shadow_is_seen_by_the_sun_alone() {
+        let mut app = app();
+        let sun = app.world_mut().spawn((SunTag, DirectionalLight::default())).id();
+        let car = thing(&mut app);
+        let shade = thing(&mut app);
+        app.world_mut().entity_mut(shade).insert((sun_only(), ChildOf(car)));
+        let on_the_suns_list = |app: &App, e: Entity| {
+            let of = |e: Entity| app.world().get::<RenderLayers>(e).cloned().unwrap_or_default();
+            of(sun).intersects(&of(e))
+        };
+        assert!(seen(&mut app, Depth::Ground, car) && !seen(&mut app, Depth::Ground, shade));
+        assert!(on_the_suns_list(&app, car) && on_the_suns_list(&app, shade));
+        assert!(!seen(&mut app, Depth::Underground, shade) && !on_the_suns_list(&app, shade));
+    }
+
     #[test]
     fn a_car_and_its_parts_go_below_with_its_tunnel() {
         let mut app = app();
@@ -237,8 +270,8 @@ mod tests {
         assert!(seen(&mut app, Depth::Ground, car) && seen(&mut app, Depth::Ground, wheel));
     }
 
-    /// A wreck's smoke and hazard lamp, the car on a tow truck's lift and a
-    /// bike's light trail are seen where their car is: in the Underground
+    /// A wreck's smoke, the car on a tow truck's lift and a bike's light
+    /// trail are seen where their car is: in the Underground
     /// view while it is in a tunnel, above ground when it is not.
     #[test]
     fn what_goes_along_with_a_car_goes_below_with_it() {
@@ -264,9 +297,9 @@ mod tests {
         assert!(w.car_in_tunnel(&w.traffic.cars[wreck]) && w.car_in_tunnel(&w.traffic.cars[truck]));
 
         let mut app = app();
-        app.init_asset::<StandardMaterial>().init_asset::<super::super::car_paint::CarPaintMaterial>();
+        app.init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<super::super::car_paint::CarPaintMaterial>();
         app.insert_resource(sim).insert_resource(Materials::for_test(default(), default())).insert_resource(GameAssets::for_tests());
-        app.init_resource::<RenderState>().init_resource::<VehicleRender>();
+        app.init_resource::<RenderState>().init_resource::<VehicleRender>().init_resource::<Lighting>();
         app.add_systems(Update, stunts::sync_stunts);
         let trail = thing(&mut app);
         app.world_mut().entity_mut(trail).insert(OfCar(wreck));
@@ -276,8 +309,8 @@ mod tests {
             let mut q = app.world_mut().query_filtered::<Option<&RenderLayers>, With<OfCar>>();
             q.iter(app.world()).map(|l| l.cloned().unwrap_or_default()).collect()
         };
-        // Smoke, lamp, the towed car and the trail.
-        assert_eq!(layers(&mut app), vec![RenderLayers::layer(UNDER_LAYER); 4], "below with their cars");
+        // Smoke, the towed car and the trail.
+        assert_eq!(layers(&mut app), vec![RenderLayers::layer(UNDER_LAYER); 3], "below with their cars");
         // The same cars out on the street.
         let mut sim = app.world_mut().resource_mut::<Sim>();
         for id in [wreck, truck] {
@@ -286,7 +319,7 @@ mod tests {
         }
         app.update();
         app.update();
-        assert_eq!(layers(&mut app), vec![RenderLayers::default(); 4], "up on the street with them");
+        assert_eq!(layers(&mut app), vec![RenderLayers::default(); 3], "up on the street with them");
     }
 
     #[test]

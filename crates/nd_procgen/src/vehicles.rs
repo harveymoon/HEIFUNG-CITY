@@ -31,6 +31,46 @@ use rand::{Rng, SeedableRng};
 mod near;
 pub use near::{dirt_of, finish, kind, paint_finish, part_kind, NearDetail, WheelSpot};
 
+// [r45-cars] Coachwork: the tool the near bodies are made with, the shape of
+// a car, the car drawn on it, and what is behind its glass.
+#[path = "vehicle_near_skin.rs"]
+mod skin;
+#[path = "vehicle_near_form.rs"]
+mod form;
+#[path = "vehicle_near_car.rs"]
+mod coach;
+#[path = "vehicle_near_face.rs"]
+mod face;
+#[path = "vehicle_near_rims.rs"]
+mod rims;
+#[path = "vehicle_near_cabin.rs"]
+mod cabin;
+#[path = "vehicle_near_kit.rs"]
+mod kit;
+#[path = "vehicle_near_cab.rs"]
+mod cab;
+#[path = "vehicle_near_bus.rs"]
+mod bus;
+// What stands on them: signs and lamps, working gear, the emergency
+// services' marks.
+#[path = "vehicle_near_marks.rs"]
+mod marks;
+#[path = "vehicle_near_works.rs"]
+mod works;
+#[path = "vehicle_near_service.rs"]
+mod service;
+// [r45-cars] Food trucks and carts.
+#[path = "vehicle_near_kitchen.rs"]
+mod kitchen;
+// [r45-cars] The mixer's drum, loads, the flask.
+#[path = "vehicle_near_loads.rs"]
+mod loads;
+// [r45-cars] The angular pickup.
+#[path = "vehicle_near_wedge.rs"]
+mod wedge;
+pub use cabin::{Seat, SteeringWheel};
+pub use service::{Service, ENGINE_DECK, TURNTABLE_X};
+
 /// Most triangles any far variant may have (body, lights and fx together).
 /// [r17-cars] The near model's budget is its step's ([`NearDetail::budget`]).
 pub const TRI_BUDGET: usize = 600;
@@ -41,6 +81,22 @@ pub struct VehicleMesh {
     pub body: MeshData,
     pub lights: MeshData,
     pub fx: MeshData,
+    /// [r45-cars] The closest model's clear parts (windows, lamp covers):
+    /// see-through, drawn apart; the alpha of a vertex is how much of what
+    /// lies behind it holds back. Empty on the other models, whose windows
+    /// are dark faces of the body.
+    pub glass: MeshData,
+    /// [r45-cars] Where people sit in the closest model: the driver first.
+    pub seats: Vec<Seat>,
+    /// [r45-cars] Lamps the renderer switches, shining, each just over its
+    /// dark one in `body`: one is a sign that is on or off (a free cab's),
+    /// two are the left and the right half of warning lamps that flash by
+    /// turns (the emergency services', a tow truck's).
+    pub switched: Vec<MeshData>,
+    /// [r45-cars] The near model's turn signals, shining: the renderer
+    /// blinks all of them on a vehicle that has crashed. Empty on the other
+    /// models.
+    pub hazards: MeshData,
     /// [r18-detail] A near model's road wheels, left out of `body` so the
     /// renderer can turn them (spin with the speed, the front ones steer):
     /// where each sits and which of `wheel_meshes` it wears. Empty on far
@@ -62,6 +118,8 @@ pub struct VehicleMesh {
     /// body turning about [`Joint::pivot`]. Empty on rigid vehicles.
     pub trailer_body: Vec<std::ops::Range<u32>>,
     pub trailer_lights: Vec<std::ops::Range<u32>>,
+    /// [r45-cars] The same of `glass`.
+    pub trailer_glass: Vec<std::ops::Range<u32>>,
 }
 
 /// [r31-vehicles] (PT31-4) A vehicle's running gear as the renderer steers
@@ -113,20 +171,15 @@ impl Gear {
     }
 }
 
-/// [r31-vehicles] Split a mesh in two by vertex: the triangles whose
-/// vertices lie in `ranges` and the rest, each with only its own vertices.
-pub fn split_mesh(m: &MeshData, ranges: &[std::ops::Range<u32>]) -> (MeshData, MeshData) {
-    let inside = |i: u32| ranges.iter().any(|r| r.contains(&i));
-    let mut out = (MeshData::default(), MeshData::default());
-    let mut map: Vec<(bool, u32)> = vec![(false, u32::MAX); m.positions.len()];
-    for tri in m.indices.chunks_exact(3) {
-        let back = inside(tri[0]);
-        let o = if back { &mut out.1 } else { &mut out.0 };
+/// The triangles of `m` that `keep` picks, with the vertices they use.
+fn only(m: &MeshData, keep: impl Fn(&[u32]) -> bool) -> MeshData {
+    let mut o = MeshData::default();
+    let mut map = vec![u32::MAX; m.positions.len()];
+    for tri in m.indices.chunks_exact(3).filter(|t| keep(t)) {
         for &i in tri {
-            let slot = &mut map[i as usize];
-            if slot.1 == u32::MAX || slot.0 != back {
-                let n = o.positions.len() as u32;
-                let i = i as usize;
+            let i = i as usize;
+            if map[i] == u32::MAX {
+                map[i] = o.positions.len() as u32;
                 o.positions.push(m.positions[i]);
                 o.normals.push(m.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]));
                 o.colors.push(m.colors.get(i).copied().unwrap_or([1.0; 4]));
@@ -139,10 +192,44 @@ pub fn split_mesh(m: &MeshData, ranges: &[std::ops::Range<u32>]) -> (MeshData, M
                 if !m.aux.is_empty() {
                     o.aux.push(m.aux.get(i).copied().unwrap_or([0.0; 2]));
                 }
-                *slot = (back, n);
             }
-            o.indices.push(slot.1);
+            o.indices.push(map[i]);
         }
+    }
+    o
+}
+
+/// [r31-vehicles] Split a mesh in two by vertex: the triangles whose
+/// vertices lie in `ranges` (the second) and the rest.
+pub fn split_mesh(m: &MeshData, ranges: &[std::ops::Range<u32>]) -> (MeshData, MeshData) {
+    let back = |t: &[u32]| ranges.iter().any(|r| r.contains(&t[0]));
+    (only(m, |t| !back(t)), only(m, back))
+}
+
+/// [r45-cars] What throws the shadow of a vehicle drawn as its closest
+/// model, made of the near one: the same walls, roof and wheels with the
+/// windows and lamps open, so that the sun shines into the cabin. A shadow
+/// map shows nothing finer, and the closest model has ten times the
+/// triangles, which each of the sun's cascades would draw once more. It lies
+/// a centimeter inside the paint, which it must not darken; it is to be drawn
+/// from both sides.
+pub fn shade_of(near: &MeshData) -> MeshData {
+    let kind = |t: &[u32]| near.uvs.get(t[0] as usize).map_or(kind::PAINT, |uv| uv[0].round() as u8);
+    let corners = |t: &[u32]| [0, 1, 2].map(|k| Vec3::from(near.positions[t[k] as usize]));
+    // Each pane, and the way it faces. (Some bodies run on behind them.)
+    let panes: Vec<([Vec3; 3], Vec3)> = near.indices.chunks_exact(3).filter(|t| kind(t) == kind::GLASS).map(|t| corners(t)).map(|c| (c, (c[1] - c[0]).cross(c[2] - c[0]).normalize_or_zero())).collect();
+    let behind_glass = |p: Vec3| {
+        panes.iter().any(|(c, n)| {
+            let deep = (c[0] - p).dot(*n);
+            (-0.01..0.08).contains(&deep) && (0..3).all(|k| (c[(k + 1) % 3] - c[k]).cross(p - c[k]).dot(*n) >= 0.0)
+        })
+    };
+    let mut out = only(near, |t| {
+        let c = corners(t);
+        !matches!(kind(t), kind::GLASS | kind::CHROME | kind::GLOSS_BLACK | kind::LENS) && !behind_glass((c[0] + c[1] + c[2]) / 3.0)
+    });
+    for (p, n) in out.positions.iter_mut().zip(&out.normals) {
+        *p = (Vec3::from(*p) - Vec3::from(*n) * 0.01).to_array();
     }
     out
 }
@@ -206,8 +293,10 @@ impl VehicleMesh {
 pub const PAINT: [[f32; 3]; PAINTS as usize] = [
     [0.025, 0.025, 0.03],
     [0.11, 0.12, 0.14],
-    [0.60, 0.62, 0.66],
-    [0.78, 0.78, 0.76],
+    // [r45-cars] Silver and white as dark as the real paints (they were 0.6
+    // and 0.78 and burned out in the sun, with nothing left to mirror).
+    [0.46, 0.475, 0.505],
+    [0.64, 0.64, 0.625],
     [0.04, 0.08, 0.24],
     [0.30, 0.03, 0.045],
     // [r43-color] A gray green and a bronze (were teal and orange: a quarter
@@ -237,7 +326,6 @@ const PRIMER: [f32; 3] = [0.36, 0.34, 0.31];
 const HEAD: [f32; 3] = [2.8, 2.8, 2.5];
 const TAIL: [f32; 3] = [2.4, 0.12, 0.12];
 const AMBER: [f32; 3] = [2.4, 1.1, 0.1];
-const RIDER: [f32; 3] = [0.10, 0.10, 0.12];
 /// [taxis] Cab yellow: saturated enough to read as a cab from the top-down camera.
 const TAXI_YELLOW: [f32; 3] = [1.0, 0.55, 0.0];
 
@@ -260,6 +348,9 @@ fn livery_code(l: Livery) -> u64 {
         Livery::Fashion => 10,
         Livery::Escort => 11,
         Livery::Military => 12,
+        Livery::Police => 13,
+        Livery::Ambulance => 14,
+        Livery::Fire => 15,
     }
 }
 
@@ -306,6 +397,10 @@ pub fn livery_colors(l: Livery, paint: u8, pal: &Palette) -> Option<([f32; 3], [
         // [r34-offroad] Drab olive, black bumpers and trim, a dim amber
         // convoy light: no insignia.
         Livery::Military => ([0.16, 0.17, 0.10], [0.05, 0.05, 0.045], [1.6, 0.9, 0.15]),
+        // [r45-cars] The emergency services: body, second color, lamp.
+        Livery::Police => ([0.014, 0.014, 0.016], service::WHITE, service::LAMP_BLUE),
+        Livery::Ambulance => (service::WHITE, [0.52, 0.022, 0.020], service::LAMP_RED),
+        Livery::Fire => ([0.46, 0.018, 0.013], [0.62, 0.42, 0.10], service::LAMP_RED),
         // [megacorp] A dark body tinted with the brand, the brand as accent
         // and lit sign.
         Livery::Corp(c, _) => {
@@ -331,6 +426,17 @@ pub fn livery_colors(l: Livery, paint: u8, pal: &Palette) -> Option<([f32; 3], [
 /// the sim's own (`nd_sim::vehicle`), which queues them by it.
 pub use nd_sim::vehicle::{body_length, model_length};
 
+/// [r45-cars] The length a model is drawn at: the sim's, but an emergency
+/// vehicle its own (in the sim its unit drives a car like any other).
+pub fn drawn_length(m: &VehicleModel) -> f32 {
+    match m.livery {
+        Livery::Fire => service::ENGINE,
+        Livery::Ambulance => service::AMBULANCE,
+        _ if m.body == BodyType::Semi => nd_sim::vehicle::semi_length(m.boxed),
+        _ => body_length(m.body),
+    }
+}
+
 /// The variant a model is drawn as. Everything that changes the mesh is in
 /// the key; the renderer caches by it.
 pub fn variant_key(m: &VehicleModel) -> VehicleModel {
@@ -346,6 +452,10 @@ pub fn variant_key(m: &VehicleModel) -> VehicleModel {
         if nd_sim::vehicle::Load::from_code(k.boxed).is_none() {
             k.boxed = 0;
         }
+    } else if k.body == BodyType::FoodTruck || k.body.two_wheeler() {
+        // [r45-cars] 1: open for business, its hatch up; or on its stand
+        // with nobody in the saddle ([`standing`]).
+        k.boxed = k.boxed.min(1);
     } else if k.body != BodyType::Semi {
         k.boxed = 0;
     } else if let Some(forty) = nd_sim::vehicle::chassis_of(k.boxed) {
@@ -357,6 +467,12 @@ pub fn variant_key(m: &VehicleModel) -> VehicleModel {
         k.tuned = false;
     }
     k
+}
+
+/// [r45-cars] A model as it stands parked. The people in a car are figures
+/// of their own; a two-wheeler's rider is part of its mesh, and gets off.
+pub fn standing(m: &VehicleModel) -> VehicleModel {
+    VehicleModel { boxed: if m.body.two_wheeler() { 1 } else { m.boxed }, ..*m }
 }
 
 /// Every body in every class, plus wear, tuning and liveries: the set the
@@ -377,6 +493,10 @@ pub fn catalogue() -> Vec<VehicleModel> {
     for load in nd_sim::vehicle::Load::ALL {
         out.push(VehicleModel { class: VehicleClass::Mid, body: BodyType::Flatbed, wear: 1, tuned: false, livery: Livery::Construction, paint: 3, boxed: load.code(), ..Default::default() });
     }
+    // [r45-cars] The emergency services' own, food trucks and carts open
+    // for business.
+    out.extend(Service::ALL.map(Service::model));
+    out.extend((0..7).map(|k| VehicleModel { class: VehicleClass::Mid, body: BodyType::FoodTruck, livery: Livery::FoodTruck(k), paint: k, boxed: 1, ..Default::default() }));
     out
 }
 
@@ -399,11 +519,11 @@ pub fn has_near(body: BodyType) -> bool {
     body != BodyType::DeliveryBot && !body.flies()
 }
 
-/// [r17-cars] The near model of a variant at detail step `d` (`None` for a
-/// body without one, or step 0).
+/// [r17-cars] The near model of a variant, in one of its two levels
+/// (`None` for a body without one).
 pub fn vehicle_mesh_near(model: &VehicleModel, pal: &Palette, d: NearDetail) -> Option<VehicleMesh> {
     let m = variant_key(model);
-    if !has_near(m.body) || d.0 == 0 {
+    if !has_near(m.body) {
         return None;
     }
     let paint = at(&pal.vehicle_paint, m.paint as usize);
@@ -437,9 +557,20 @@ struct B<'a> {
     detail: bool,
     /// [r17-cars] The near model's detail step (`None`: the far model).
     near: Option<NearDetail>,
-    /// [r17-cars] A near car's skin: side panels and stripes are laid on
+    /// [r45-cars] A near car's shape: side panels and stripes are laid on
     /// it rather than as flat decals at `|z| = hw`.
-    loft: Option<near::Loft>,
+    form: Option<form::Form>,
+    /// [r45-cars] The closest model's clear parts (windows, lamp covers),
+    /// and where people sit in it.
+    glass: MeshData,
+    seats: Vec<Seat>,
+    /// [r45-cars] [`VehicleMesh::switched`].
+    switched: Vec<MeshData>,
+    /// [r45-cars] Where a near model's walls rust.
+    worn: Vec<kit::Worn>,
+    /// [r45-cars] The roof over the driver, for signs and beacons: the `x`
+    /// of its middle, its height there, half its flat width.
+    roof: Option<(f32, f32, f32)>,
     /// [r18-detail] A near model's road wheels, kept apart to turn.
     wheels: Vec<near::WheelPart>,
     /// [r23-fix] A near model's turning part: centre, axis and its mesh
@@ -450,9 +581,10 @@ struct B<'a> {
     /// vertex ranges, and the joint's pivot.
     axles: Vec<f32>,
     trailer_axles: Vec<f32>,
-    in_trailer: Option<(u32, u32)>,
+    in_trailer: Option<(u32, u32, u32, u32)>,
     trailer_body: Vec<std::ops::Range<u32>>,
     trailer_lights: Vec<std::ops::Range<u32>>,
+    trailer_glass: Vec<std::ops::Range<u32>>,
     pivot: Option<f32>,
 }
 
@@ -469,13 +601,15 @@ impl B<'_> {
     /// the trailer, turning about `pivot`.
     fn trailer_begin(&mut self, pivot: f32) {
         self.pivot = Some(pivot);
-        self.in_trailer = Some((self.body.positions.len() as u32, self.lights.positions.len() as u32));
+        self.in_trailer = Some((self.body.positions.len() as u32, self.lights.positions.len() as u32, self.glass.positions.len() as u32, self.seats.len() as u32));
     }
 
     fn trailer_end(&mut self) {
-        if let Some((b0, l0)) = self.in_trailer.take() {
+        if let Some((b0, l0, g0, s0)) = self.in_trailer.take() {
             self.trailer_body.push(b0..self.body.positions.len() as u32);
             self.trailer_lights.push(l0..self.lights.positions.len() as u32);
+            self.trailer_glass.push(g0..self.glass.positions.len() as u32);
+            self.seats[s0 as usize..].iter_mut().for_each(|s| s.aft = true);
         }
     }
 
@@ -485,13 +619,20 @@ impl B<'_> {
     }
 
     fn bx(&mut self, c: (f32, f32, f32), s: (f32, f32, f32), col: [f32; 3]) {
+        if self.near.is_some_and(|d| d.close()) {
+            // [r45-cars] Up close no edge is a knife's.
+            let half = Vec3::new(s.0, s.1, s.2) * 0.5;
+            let r = (half.min_element() * 0.45).min(0.016);
+            skin::puff(&mut self.body, Vec3::new(c.0, c.1, c.2), glam::Quat::IDENTITY, half, r, 1, c4(col));
+            return;
+        }
         self.body.boxed(Vec3::new(c.0, c.1, c.2), Vec3::new(s.0, s.1, s.2), 0.0, c4(col));
     }
 
     /// The same panel on both flanks at `|z| = hw`.
     fn sides(&mut self, x: f32, y: f32, hw: f32, w: f32, h: f32, col: [f32; 3]) {
-        if let Some(l) = &self.loft {
-            l.side_rect(&mut self.body, x - w * 0.5, x + w * 0.5, y - h * 0.5, y + h * 0.5, 0.005, col);
+        if let Some(f) = &self.form {
+            coach::side_rect(&mut self.body, f, (x - w * 0.5, x + w * 0.5), (y - h * 0.5, y + h * 0.5), 0.003, c4(col));
             return;
         }
         for s in [-1.0f32, 1.0] {
@@ -500,8 +641,8 @@ impl B<'_> {
     }
 
     fn lit_sides(&mut self, x: f32, y: f32, hw: f32, w: f32, h: f32, col: [f32; 3]) {
-        if let Some(l) = &self.loft {
-            l.side_rect(&mut self.lights, x - w * 0.5, x + w * 0.5, y - h * 0.5, y + h * 0.5, 0.009, col);
+        if let Some(f) = &self.form {
+            coach::side_rect(&mut self.lights, f, (x - w * 0.5, x + w * 0.5), (y - h * 0.5, y + h * 0.5), 0.006, c4(col));
             return;
         }
         for s in [-1.0f32, 1.0] {
@@ -511,6 +652,10 @@ impl B<'_> {
 
     /// A lamp facing forward (`dir` +1) or back (-1) at `x`.
     fn lamp(&mut self, x: f32, y: f32, z: f32, w: f32, h: f32, dir: f32, col: [f32; 3]) {
+        if self.near.is_some() && [HEAD, TAIL, AMBER].contains(&col) {
+            heavy::lamp(self, x, y, z, w, h, dir, col);
+            return;
+        }
         self.lights.decal(Vec3::new(x + dir * 0.02, y, z), Vec3::Z, Vec3::Y, w, h, Vec3::X * dir, c4(col));
     }
 
@@ -529,14 +674,13 @@ impl B<'_> {
             return;
         }
         if let Some(d) = self.near {
-            // [r17-cars] Turned tyres and rims.
-            let rim = match self.m.class {
-                VehicleClass::Cheap => near::Rim::Cap,
-                VehicleClass::Mid => near::Rim::Spokes(near::STEEL, 6),
-                VehicleClass::Expensive => near::Rim::Spokes(near::ALLOY, 8),
-            };
-            for s in [-1.0f32, 1.0] {
-                self.near_wheel(d, x, r, s * hw, w, rim, None);
+            // [r45-cars] A car's rims on a van, a truck's steel wheels on
+            // the rest: domed out on the steered axle, hollow on the others.
+            if matches!(self.m.body, BodyType::DeliveryVan | BodyType::FoodTruck | BodyType::CyberTruck) {
+                rims::axle(self, d, x, r, hw, w);
+            } else {
+                let deep = self.in_trailer.is_some() || self.axles.iter().any(|a| *a > x + 0.05);
+                rims::truck_axle(self, d, x, r, hw, w, deep);
             }
             return;
         }
@@ -549,20 +693,51 @@ impl B<'_> {
         }
     }
 
-    /// Underglow pad (fx): a bright core and a dim spill.
+    /// Underglow (fx): light on the road under a body `len` long and `hw`
+    /// half as wide, brightest along its edge, gone an arm's length out.
     fn underglow(&mut self, len: f32, hw: f32, col: [f32; 3]) {
-        let y = 0.07;
-        for (k, s) in [(1.0f32, 1.0f32), (0.35, 1.5)] {
-            let (l, w) = (len * 0.5 * s.min(1.2), hw * s);
-            self.fx.quad_facing([Vec3::new(-l, y, -w), Vec3::new(l, y, -w), Vec3::new(l, y, w), Vec3::new(-l, y, w)], Vec3::Y, c4(mul(col, k)));
+        use std::f32::consts::FRAC_PI_2;
+        let (round, k) = ((hw * 0.5).min(0.45), (hw / 0.9).clamp(0.35, 1.0));
+        // A rounded rectangle `out` around that edge, two or three points to
+        // a corner (a bike's is small).
+        let (m, steps): (usize, &[(f32, f32)]) = if hw < 0.5 { (2, &[(-0.40, 0.35), (0.0, 1.0), (0.65, 0.0)]) } else { (3, &[(-0.40, 0.35), (0.0, 1.0), (0.22, 0.30), (0.65, 0.0)]) };
+        let ring = |out: f32| -> Vec<Vec3> {
+            (0..4 * m)
+                .map(|i| {
+                    let t = ((i / m) as f32 + (i % m) as f32 / (m - 1) as f32) * FRAC_PI_2;
+                    let (x, z) = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)][i / m];
+                    let r = (round + out * k).max(0.02);
+                    Vec3::new(x * (len * 0.5 - round) + r * t.cos(), 0.07, z * (hw - round) + r * t.sin())
+                })
+                .collect()
+        };
+        let rings: Vec<(Vec<Vec3>, [f32; 4])> = steps.iter().map(|&(out, k)| (ring(out), c4(mul(col, k)))).collect();
+        self.fx.cap(&rings[0].0, Vec3::Y, rings[0].1);
+        for w in rings.windows(2) {
+            let ((a, ca), (b, cb)) = ((&w[0].0, w[0].1), (&w[1].0, w[1].1));
+            for i in 0..a.len() {
+                let j = (i + 1) % a.len();
+                self.fx.quad([a[i], a[j], b[j], b[i]], ca);
+                let n = self.fx.colors.len();
+                self.fx.colors[n - 4..].copy_from_slice(&[ca, ca, cb, cb]);
+            }
         }
     }
 
-    fn wear_marks(&mut self, x0: f32, x1: f32, y0: f32, y1: f32, hw: f32) {
+    /// Rust on a flank in color `col`, somewhere between `x0` and `x1`, `y0`
+    /// and `y1`.
+    #[allow(clippy::too_many_arguments)]
+    fn wear_marks(&mut self, x0: f32, x1: f32, y0: f32, y1: f32, hw: f32, col: [f32; 3]) {
         if self.m.wear == 0 || !self.detail {
             return;
         }
         let n = if self.m.wear >= 2 { 4 } else { 1 };
+        if self.near.is_some() {
+            // (Laid on the metal once the body stands.)
+            let seed = self.rng.random();
+            self.worn.push(kit::Worn { x: (x0, x1), y: (y0, y1), n, col, seed });
+            return;
+        }
         for _ in 0..n {
             let x = self.rng.random_range(x0..x1);
             let y = self.rng.random_range(y0..y1);
@@ -605,7 +780,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         }
         h.0
     };
-    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, loft: None, wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), pivot: None };
+    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, form: None, glass: MeshData::default(), seats: Vec::new(), switched: Vec::new(), worn: Vec::new(), roof: None, wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), trailer_glass: Vec::new(), pivot: None };
     // Body colour: livery first, else paint, dulled by wear.
     let livery = livery_colors(m.livery, m.paint, pal);
     let mut col = livery.map(|l| l.0).unwrap_or(paint);
@@ -615,8 +790,10 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         col = mix(col, [0.3, 0.29, 0.27], 0.12);
     }
     match m.body {
+        _ if m.livery == Livery::Fire => service::fire_engine(&mut b),
+        _ if m.livery == Livery::Ambulance => service::ambulance(&mut b),
         BodyType::Hatchback | BodyType::Sedan | BodyType::Coupe | BodyType::Suv | BodyType::Pickup => match near {
-            Some(d) => near::car_near(&mut b, col, d),
+            Some(d) => coach::car(&mut b, col, d),
             None => car(&mut b, col),
         },
         BodyType::CyberTruck => cyber_truck(&mut b, col),
@@ -630,11 +807,11 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
             // tail (Citaro: 2.81 m, wheelbase 5.85 m, 3.49 m). The axles
             // were 1.8 m in from each end, an 8 m wheelbase.
             let len = body_length(BodyType::BubbleBus);
-            bubble_bus(&mut b, col, 0.0, len, true, &[len * 0.5 - 2.8, -len * 0.5 + 3.4])
+            let h = len * 0.5;
+            bus::section(&mut b, &bus::Section { x0: -h, x1: h, front: true, back: true, axles: &[h - 2.8, -h + 3.4], doors: &[h - 1.35, -0.6] }, col)
         }
         BodyType::ArticulatedBus => articulated_bus(&mut b, col),
-        BodyType::Motorcycle | BodyType::Scooter => bikes::bike(&mut b, col),
-        BodyType::AkiraBike => akira(&mut b),
+        BodyType::Motorcycle | BodyType::Scooter | BodyType::AkiraBike => bikes::bike(&mut b, col),
         BodyType::DeliveryBot => bot(&mut b, col),
         BodyType::AirTaxi => air_taxi(&mut b, col),
         BodyType::Helicopter => helicopter(&mut b, col),
@@ -654,6 +831,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
             livery_marks(&mut b, accent, sign);
         }
     }
+    kit::weather(&mut b);
     // [r17-cars] Every part tagged for the paint shader.
     let mut body = b.body;
     // [r23-fix] Dirt measured against the top with the drum on.
@@ -665,17 +843,37 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         }
         None => near::tag_parts(&mut body, m, pal),
     };
+    let mut glass = b.glass;
+    near::tag_parts_to(&mut glass, m, pal, top);
     // [r18-detail] The near wheels, each centred on its axle, tagged as the
     // body (dirt by the body's height) and shared where alike.
     let (wheels, wheel_meshes) = near::finish_wheels(b.wheels, m, pal, top);
     let spinner = b.spinner.map(|(centre, axis, mesh)| near::finish_spinner(mesh, centre, axis, m, pal, top));
     // [r31-vehicles] (PT31-4) The running gear the renderer steers by.
-    let len = if m.body == BodyType::Semi { nd_sim::vehicle::semi_length(m.boxed) } else { body_length(m.body) };
-    let mut gear = Gear::from_axles(&b.axles, len);
+    let mut gear = Gear::from_axles(&b.axles, drawn_length(m));
     if let (Some(pivot), false) = (b.pivot, b.trailer_axles.is_empty()) {
         gear.joint = Some(Joint { pivot, axle: b.trailer_axles.iter().sum::<f32>() / b.trailer_axles.len() as f32 });
     }
-    VehicleMesh { body, lights: b.lights, fx: b.fx, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights }
+    let hazards = if near == Some(NearDetail::Near) { hazards(&b.lights, &b.trailer_lights, m.body.two_wheeler()) } else { MeshData::default() };
+    VehicleMesh { body, lights: b.lights, fx: b.fx, glass, seats: b.seats, switched: b.switched, hazards, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights, trailer_glass: b.trailer_glass }
+}
+
+/// [r45-cars] The turn signals, shining: one at the outer corner of each
+/// head and tail lamp among `lights` (`trailer`: which of them turn with a
+/// trailer), on a bike its own amber lamps.
+fn hazards(lights: &MeshData, trailer: &[std::ops::Range<u32>], bike: bool) -> MeshData {
+    let mut m = MeshData::default();
+    let amber = |c: &[f32; 4]| c[2] < c[1] * 0.3 && c[1] > c[0] * 0.3;
+    for (end, side) in [(1.0f32, 1.0f32), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+        let lamp = |c: &[f32; 4]| c[0] > 1.0 && if bike { amber(c) } else { amber(c) || if end > 0.0 { c[2] > c[0] * 0.5 } else { c[1].max(c[2]) < c[0] * 0.2 } };
+        let out = |p: &Vec3| p.x * end + p.z * side;
+        let lit = lights.positions.iter().zip(&lights.colors).enumerate().filter(|(i, (_, c))| lamp(c) && !trailer.iter().any(|r| r.contains(&(*i as u32)))).map(|(_, (p, _))| Vec3::from(*p));
+        let corner = lit.filter(|p| (0.35..1.45).contains(&p.y) && p.x * end > 0.0 && p.z * side >= 0.0).max_by(|a, b| out(a).total_cmp(&out(b)));
+        if let Some(p) = corner {
+            skin::puff(&mut m, p + Vec3::new(end * 0.012, 0.0, side * 0.004), glam::Quat::IDENTITY, Vec3::new(0.024, 0.034, 0.052), 0.018, 1, c4(mul(AMBER, 5.0)));
+        }
+    }
+    m
 }
 
 // ── cars ────────────────────────────────────────────────────────────────────
@@ -722,28 +920,38 @@ impl CarDims {
             BodyType::Hatchback => 0.84,
             BodyType::Suv | BodyType::Pickup => 0.97,
             BodyType::Coupe => 0.93,
-            _ => 0.89,
+            _ => 0.91,
         };
         // Cheap: taller and boxier; expensive: lower and raked.
         let tall = matches!(m.body, BodyType::Suv | BodyType::Pickup);
         let sill = if tall { 0.42 } else { 0.28 - 0.04 * k };
-        let belt = if tall { 1.12 } else { 0.92 - 0.12 * k } + if m.body == BodyType::Coupe { -0.08 } else { 0.0 };
-        let hood = belt - 0.06 - 0.08 * k;
+        // [r45-cars] The waist and the hood as high as on real cars (a
+        // compact sedan 1.44 m tall has its sills at 0.95 m, a low one at
+        // 0.88 m): they were so low on the dear ones (0.80 and 0.66 m) that
+        // the front wheels, 0.70 m tall, stood through the fenders.
+        let belt = if tall { 1.12 } else { 0.94 - 0.04 * k } + if m.body == BodyType::Coupe { -0.025 } else { 0.0 };
+        let hood = belt - 0.07 - 0.03 * k;
         let roof = match m.body {
-            BodyType::Suv | BodyType::Pickup => 1.82,
-            BodyType::Coupe => 1.22,
-            _ => 1.5 - 0.12 * k,
+            BodyType::Suv | BodyType::Pickup => 1.80,
+            BodyType::Coupe => 1.32,
+            _ => 1.5 - 0.08 * k,
         };
         let nose = 0.05 + 0.35 * k; // how far the hood line sweeps back
+        // [r45-cars] Where the glass meets the body and the roof, as on real
+        // cars: the windshield's top ahead of the driver's face, the back
+        // glass behind a rear passenger's head.
         let (cab_f, roof_f) = match m.body {
-            BodyType::Pickup => (1.05, 0.35),
-            _ => (fx - 1.55 - 0.1 * k, fx - 2.45 - 0.35 * k + if m.body == BodyType::Hatchback { 0.45 } else { 0.0 }),
+            BodyType::Pickup => (1.05, 0.30),
+            BodyType::Hatchback => (fx - 1.16, fx - 1.82 - 0.05 * k),
+            BodyType::Coupe => (fx - 1.55 - 0.05 * k, fx - 2.42 - 0.08 * k),
+            BodyType::Suv => (fx - 1.45 - 0.05 * k, fx - 2.14 - 0.10 * k),
+            _ => (fx - 1.38 - 0.06 * k, fx - 2.10 - 0.12 * k),
         };
         let (cab_r, roof_r) = match m.body {
-            BodyType::Hatchback => (rx + 0.08, rx + 0.28 + 0.1 * k),
-            BodyType::Sedan => (rx + 0.85 - 0.1 * k, rx + 1.35 + 0.05 * k),
-            BodyType::Coupe => (rx + 0.45, rx + 1.6),
-            BodyType::Suv => (rx + 0.06, rx + 0.18),
+            BodyType::Hatchback => (rx + 0.10, rx + 0.34 + 0.08 * k),
+            BodyType::Sedan => (rx + 0.52 - 0.06 * k, rx + 1.24),
+            BodyType::Coupe => (rx + 0.45, rx + 1.55),
+            BodyType::Suv => (rx + 0.08, rx + 0.30 + 0.08 * k),
             _ => (-0.75, -0.65), // pickup cab
         };
         let rear_top = if matches!(m.body, BodyType::Sedan | BodyType::Coupe) { belt - 0.02 } else { belt };
@@ -772,8 +980,9 @@ fn car(b: &mut B, col: [f32; 3]) {
     let ghw = hw - 0.1 - 0.04 * k;
     b.ext(&[(cab_r, belt), (cab_f, belt), (roof_f, roof), (roof_r, roof)], ghw, GLASS);
     if b.detail {
-        b.ext(&[(roof_r - 0.03, roof - 0.02), (roof_f + 0.03, roof - 0.02), (roof_f - 0.02, roof + 0.05), (roof_r + 0.02, roof + 0.05)], ghw + 0.015, col);
+        b.ext(&[(roof_r - 0.03, roof - 0.02), (roof_f + 0.03, roof - 0.02), (roof_f - 0.02, roof + 0.05), (roof_r + 0.02, roof + 0.05)], ghw + 0.015, if m.livery == Livery::Police { service::WHITE } else { col });
     }
+    b.roof = Some((lerp_f(roof_r, roof_f, 0.55), roof + 0.05, ghw - 0.10));
     // B-pillar.
     if b.detail {
         let px = (cab_f + cab_r) * 0.5 - 0.1;
@@ -827,7 +1036,7 @@ fn car(b: &mut B, col: [f32; 3]) {
         let dx = (cab_f + cab_r) * 0.5 + 0.35;
         b.body.decal(Vec3::new(dx, (sill + belt) * 0.5 + 0.04, side * (hw + 0.012)), Vec3::X, Vec3::Y, 0.9, belt - sill - 0.12, Vec3::Z * side, c4(door));
     }
-    b.wear_marks(rx + 0.2, fx - 0.2, sill + 0.05, belt - 0.1, hw);
+    b.wear_marks(rx + 0.2, fx - 0.2, sill + 0.05, belt - 0.1, hw, col);
     // Tuned: spoiler, neon strips, underglow.
     if m.tuned {
         let sy = rear_top + 0.32;
@@ -839,64 +1048,208 @@ fn car(b: &mut B, col: [f32; 3]) {
         b.lit_sides(0.0, sill + 0.04, hw, len * 0.7, 0.04, neon);
         b.underglow(len * 0.85, hw * 1.05, neon);
     }
+    if m.livery == Livery::Police {
+        service::police_far(b);
+    }
 }
 
+/// An angular electric pickup of flat planes with rows of light blocks
+/// across its nose and tail ([`wedge`]).
 fn cyber_truck(b: &mut B, col: [f32; 3]) {
     let m = *b.m;
     let steel = if m.livery == Livery::None && m.paint <= 3 { [0.55, 0.57, 0.6] } else { col };
-    let hw = 1.0;
-    let len = body_length(m.body);
-    let (fx, rx) = (len * 0.5, -len * 0.5);
-    // One wedge: low nose, apex over the front seats, a long flat slope to
-    // the tailgate.
-    b.ext(&[(rx, 0.5), (fx, 0.5), (fx + 0.02, 1.0), (0.25, 1.95), (rx, 1.3)], hw, steel);
-    // Glass: windscreen on the front slope, side band.
-    slope_quad(&mut b.body, (1.6, 1.43), (0.35, 1.9), hw - 0.1, GLASS);
-    b.sides(-0.2, 1.55, hw, 2.4, 0.32, GLASS);
-    // Black arch flares and a skirt.
-    b.ext(&[(rx + 0.1, 0.35), (fx - 0.1, 0.35), (fx - 0.1, 0.62), (rx + 0.1, 0.62)], hw + 0.02, TRIM);
-    let r = 0.44;
-    b.axle(1.85, hw + 0.06, r, 0.3);
-    b.axle(-1.85, hw + 0.06, r, 0.3);
-    // Full-width light bars.
-    b.lamp(fx + 0.02, 0.98, 0.0, hw * 1.9, 0.05, 1.0, HEAD);
-    b.lamp(rx, 1.22, 0.0, hw * 1.9, 0.06, -1.0, TAIL);
+    let (len, hw) = (body_length(m.body), 1.0);
+    wedge::draw(b, steel);
     if m.tuned {
         let neon = at(&b.pal.vehicle_neon, m.paint as usize);
-        b.underglow(len * 0.85, hw * 1.05, neon);
-        b.lit_sides(0.0, 0.66, hw + 0.02, len * 0.6, 0.04, neon);
+        if b.near.is_none() {
+            b.underglow(len * 0.85, hw * 1.05, neon);
+        }
+        b.lit_sides(0.0, 0.62, hw + 0.01, len * 0.4, 0.03, neon);
     }
-    b.wear_marks(rx + 0.3, fx - 0.3, 0.7, 1.2, hw);
+    b.wear_marks(-len * 0.5 + 0.3, len * 0.5 - 0.3, 0.7, 1.1, hw, steel);
 }
 
 // ── vans and lorries ────────────────────────────────────────────────────────
+
+/// [r45-cars] A truck's cab, or a van from end to end, in the lines that
+/// every distance shares: the far model is pressed from them
+/// ([`truck_cab`]), the near ones are built over them (`cab::draw`).
+#[derive(Clone, Debug)]
+struct CabShape {
+    kind: cab::Cab,
+    /// The front on the middle line, the back, half the width.
+    fx: f32,
+    cr: f32,
+    hw: f32,
+    sill: f32,
+    roof: f32,
+    /// How far the front falls back behind `fx`, by height.
+    nose: Vec<(f32, f32)>,
+    /// Lower and upper edge of the windshield.
+    screen: (f32, f32),
+    /// The wheels under it: where, and their radius.
+    wheels: Vec<(f32, f32)>,
+    /// Its doors: back edge, front edge, the lower edge of their windows.
+    door: (f32, f32, f32),
+    /// The floor inside, and the top of the bumper.
+    floor: f32,
+    bumper: f32,
+    /// A window in the back: half its width, its lower and upper edge.
+    rear: Option<(f32, f32, f32)>,
+    /// A van's load bay with sliding doors.
+    bay: bool,
+    /// A crew cab's second pair of doors: back and front edge.
+    crew: Option<(f32, f32)>,
+    /// An opening in the curb side: along the van, and its height.
+    hatch: Option<((f32, f32), (f32, f32))>,
+}
+
+impl CabShape {
+    /// A light truck's cab (3.5 to 7.5 t) over its front wheel.
+    fn light(fx: f32, cr: f32, hw: f32, sill: f32, roof: f32, wheel: (f32, f32)) -> CabShape {
+        let y = |v: f32| sill + (v - 0.55) * (roof - sill) / 1.9;
+        CabShape {
+            kind: cab::Cab::Light,
+            fx,
+            cr,
+            hw,
+            sill,
+            roof,
+            nose: vec![(y(0.55), 0.02), (y(0.9), -0.02), (y(1.25), 0.01), (y(1.45), 0.09), (y(2.4), 0.46)],
+            screen: (y(1.48), y(2.30)),
+            wheels: vec![wheel],
+            door: ((fx - 1.36).max(cr + 0.10), fx - 0.14, y(1.36)),
+            floor: y(0.94),
+            bumper: y(0.82),
+            rear: None,
+            bay: false,
+            crew: None,
+            hatch: None,
+        }
+    }
+
+    /// A heavy truck's day cab.
+    fn heavy(fx: f32, cr: f32, hw: f32, sill: f32, roof: f32, wheel: (f32, f32)) -> CabShape {
+        let y = |v: f32| sill + (v - 0.55) * (roof - sill) / 2.5;
+        CabShape {
+            kind: cab::Cab::Heavy,
+            fx,
+            cr,
+            hw,
+            sill,
+            roof,
+            nose: vec![(y(0.55), 0.02), (y(0.9), -0.03), (y(1.5), -0.01), (y(1.75), 0.05), (y(2.9), 0.30)],
+            screen: (y(1.80), y(2.80)),
+            wheels: vec![wheel],
+            door: ((fx - 1.48).max(cr + 0.14), fx - 0.14, y(1.80)),
+            floor: y(1.30),
+            bumper: y(0.96),
+            rear: None,
+            bay: false,
+            crew: None,
+            hatch: None,
+        }
+    }
+
+    /// Radius of the upright edges in front.
+    fn round(&self) -> f32 {
+        match self.kind {
+            cab::Cab::Van => 0.17,
+            cab::Cab::Light => 0.14,
+            cab::Cab::Heavy => 0.12,
+        }
+    }
+
+    /// The headlamps: inner and outer `z`, lower and upper `y`. A heavy
+    /// truck wears them in its bumper.
+    fn lamps(&self) -> ((f32, f32), (f32, f32)) {
+        let z = self.hw - self.round() - 0.02;
+        let up = |k: f32| lerp_f(self.bumper, self.screen.0, k);
+        match self.kind {
+            cab::Cab::Van => ((z - 0.34, z), (up(0.20), up(0.52))),
+            cab::Cab::Light => ((z - 0.37, z), (up(0.10), up(0.42))),
+            cab::Cab::Heavy => {
+                let y0 = self.sill - 0.17;
+                ((z - 0.38, z), (lerp_f(y0, self.bumper, 0.50), lerp_f(y0, self.bumper, 0.85)))
+            }
+        }
+    }
+}
+
+fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// Draws a cab (a van from end to end) in color `col`.
+fn truck_cab(b: &mut B, s: &CabShape, col: [f32; 3]) {
+    let nose = skin::Curve::new(&s.nose);
+    let x = |y: f32| s.fx - nose.at(y);
+    let top = x(s.roof);
+    b.roof = Some(((s.cr.max(top - 1.8) + top) * 0.5, s.roof - 0.012, s.hw - s.round()));
+    if let Some(d) = b.near {
+        cab::draw(b, d, s, col);
+        return;
+    }
+    let mut p = vec![(s.cr, s.sill)];
+    p.extend(s.nose.iter().filter(|n| n.0 < s.roof - 0.02).map(|&(y, back)| (s.fx - back, y)));
+    p.push((x(s.roof) - 0.05, s.roof - 0.03));
+    p.push((s.cr, s.roof));
+    b.ext(&p, s.hw, col);
+    let (y0, y1) = s.screen;
+    slope_quad(&mut b.body, (x(y0) + 0.012, y0), (x(y1) + 0.012, y1), s.hw - 0.09, GLASS);
+    // The door's window, short of the windshield's pillar.
+    let (d0, d1, belt) = s.door;
+    let top = s.roof - 0.20;
+    let (w0, w1) = (d0 + 0.08, (d1 - 0.05).min(x((belt + top) * 0.5) - 0.22));
+    b.sides((w0 + w1) * 0.5, (belt + top) * 0.5, s.hw, w1 - w0, top - belt, GLASS);
+    if let Some((x0, x1)) = s.crew {
+        b.sides((x0 + x1) * 0.5, (belt + top) * 0.5, s.hw, x1 - x0 - 0.15, top - belt, GLASS);
+    }
+    let ((z0, z1), (l0, l1)) = s.lamps();
+    let yl = (l0 + l1) * 0.5;
+    let (low, front) = if s.kind == cab::Cab::Van { (s.sill, 0.02) } else { (s.sill - 0.13, 0.045) };
+    b.lamps(x(yl) + if s.kind == cab::Cab::Heavy { 0.05 } else { 0.01 }, yl, (z0 + z1) * 0.5, z1 - z0, l1 - l0, 1.0, HEAD);
+    b.bx((s.fx + front - 0.05, (low + s.bumper) * 0.5, 0.0), (0.10, s.bumper - low, s.hw * 2.0 + 0.02), TRIM);
+    if let Some((z, y0, y1)) = s.rear {
+        b.body.decal(Vec3::new(s.cr - 0.012, (y0 + y1) * 0.5, 0.0), Vec3::Z, Vec3::Y, z * 2.0, y1 - y0, -Vec3::X, c4(GLASS));
+    }
+}
 
 fn delivery_van(b: &mut B, col: [f32; 3]) {
     let len = body_length(BodyType::DeliveryVan);
     let (fx, rx) = (len * 0.5, -len * 0.5);
     let hw = 1.0;
-    b.ext(&[(rx, 0.38), (fx, 0.38), (fx + 0.04, 0.95), (fx - 0.4, 1.2), (fx - 1.15, 2.45), (rx, 2.5)], hw, col);
-    slope_quad(&mut b.body, (fx - 0.42, 1.24), (fx - 1.1, 2.38), hw - 0.08, GLASS);
-    b.sides(fx - 1.25, 1.75, hw, 0.7, 0.6, GLASS);
-    b.axle(fx - 0.9, hw + 0.02, 0.38, 0.26);
-    b.axle(rx + 1.0, hw + 0.02, 0.38, 0.26);
-    b.bx((fx + 0.05, 0.5, 0.0), (0.12, 0.22, hw * 2.0), TRIM);
-    b.lamps(fx + 0.02, 0.9, hw - 0.2, 0.32, 0.14, 1.0, HEAD);
-    b.lamps(rx, 0.9, hw - 0.1, 0.12, 0.5, -1.0, TAIL);
-    // Rear doors split line.
-    b.lamp(rx - 0.005, 1.45, 0.0, 0.03, 1.8, -1.0, mul(col, 0.4));
-    b.wear_marks(rx + 0.3, fx - 0.5, 0.5, 2.0, hw);
-    if b.near.is_some() {
-        near::cab_face(b, fx + 0.035, 0.66, 0.45, 0.16);
-        near::cab_mirrors(b, fx - 1.0, 1.75, hw, 0.26);
-        heavy::cab(b, heavy::Cab { fx, cr: fx - 2.2, sill: 0.5, roof: 2.45, hw, screen: ((fx - 0.42, 1.24), (fx - 1.1, 2.38)), window: (fx - 1.25, 1.75, 0.7, 0.6) }, col);
-        heavy::arch(b, fx - 0.9, 0.38, hw, 0.3, col);
-        heavy::arch(b, rx + 1.0, 0.38, hw, 0.3, col);
-        // The sliding side door: its shut line and runner on the right.
-        b.body.decal(Vec3::new(fx - 2.6, 1.3, hw + 0.006), Vec3::X, Vec3::Y, 0.025, 1.6, Vec3::Z, c4(mul(col, 0.35)));
-        b.body.boxed(Vec3::new(rx + 1.7, 1.7, hw + 0.02), Vec3::new(2.0, 0.04, 0.04), 0.0, c4(TRIM));
-        heavy::chassis(b, fx - 0.9, &[rx + 1.0], 0.38, hw, None);
+    let r = 0.36;
+    let axles = [fx - 0.92, rx + 1.05];
+    let shape = CabShape {
+        kind: cab::Cab::Van,
+        fx,
+        cr: rx,
+        hw,
+        sill: 0.36,
+        roof: 2.5,
+        nose: vec![(0.36, 0.05), (0.55, 0.0), (0.85, 0.01), (1.02, 0.12), (1.20, 0.42), (1.28, 0.50), (2.30, 1.10), (2.48, 1.28)],
+        screen: (1.30, 2.32),
+        wheels: axles.iter().map(|&x| (x, r)).collect(),
+        door: (fx - 2.14, fx - 0.98, 1.38),
+        floor: 0.62,
+        bumper: 0.66,
+        rear: None,
+        bay: true,
+        crew: None,
+        hatch: None,
+    };
+    truck_cab(b, &shape, col);
+    for x in axles {
+        b.axle(x, hw - 0.01, r, 0.24);
     }
+    if b.near.is_none() {
+        b.lamps(rx, 1.1, hw - 0.12, 0.10, 0.44, -1.0, TAIL);
+        // Rear doors split line.
+        b.lamp(rx - 0.005, 1.45, 0.0, 0.03, 1.8, -1.0, mul(col, 0.4));
+    }
+    b.wear_marks(rx + 0.3, fx - 0.5, 0.5, 2.0, hw, col);
 }
 
 /// Box van (cab and a box) and panel truck (longer, ribbed, roller door).
@@ -911,64 +1264,58 @@ fn box_truck(b: &mut B, col: [f32; 3]) {
     // Cab. [sc-vehicles] The panel truck (an 18-26 t rigid on 22.5-inch
     // wheels) has a heavy lorry's day cab; the box van a light truck's
     // (Isuzu N-series, about 2.3 m).
-    let cr = if panel {
-        heavy_cab(b, fx, hw, cab_col, cab_len, 0.9)
-    } else {
-        let cr = fx - cab_len;
-        b.ext(&[(cr, 0.55), (fx, 0.55), (fx + 0.03, 1.15), (fx - 0.25, 1.45), (fx - 0.55, 2.4), (cr, 2.45)], hw - 0.05, cab_col);
-        slope_quad(&mut b.body, (fx - 0.27, 1.5), (fx - 0.53, 2.33), hw - 0.12, GLASS);
-        b.sides(fx - 0.95, 1.85, hw - 0.05, 0.7, 0.6, GLASS);
-        cr
-    };
+    let cr = fx - cab_len;
+    let r = if panel { 0.48 } else { 0.39 };
+    let shape = if panel { CabShape::heavy(fx, cr, hw - 0.05, 0.60, HEAVY_CAB_ROOF, (fx - 0.9, r)) } else { CabShape::light(fx, cr, hw - 0.05, 0.50, 2.45, (fx - 0.9, r)) };
+    truck_cab(b, &shape, cab_col);
     // Box.
     let top = if panel { 3.5 } else { 3.0 };
+    // [r45-cars] Its floor clear of the tires (it was 0.75 m up, the wheels
+    // of the panel truck stand 0.96 m tall).
+    let floor = if panel { 1.02 } else { 0.86 };
     let box_col = if m.livery == Livery::None { [0.78, 0.78, 0.76] } else { col };
-    b.ext(&[(rx, 0.75), (cr - 0.08, 0.75), (cr - 0.08, top), (rx, top)], hw, box_col);
-    // Chassis rail.
-    b.bx(((rx + fx) * 0.5, 0.6, 0.0), (len - 0.4, 0.25, hw * 1.4), TRIM);
-    if panel && b.detail {
+    if b.near.is_none() {
+        b.ext(&[(rx, floor), (cr - 0.08, floor), (cr - 0.08, top), (rx, top)], hw, box_col);
+        // Chassis rail.
+        b.bx(((rx + fx) * 0.5, 0.6, 0.0), (len - 0.4, 0.25, hw * 1.4), TRIM);
+    }
+    if panel && b.detail && b.near.is_none() {
         for i in 1..6 {
             let x = rx + (cr - rx) * i as f32 / 6.0;
-            b.sides(x, (0.75 + top) * 0.5, hw, 0.05, top - 0.85, mul(box_col, 0.8));
+            b.sides(x, (floor + top) * 0.5, hw, 0.05, top - floor - 0.1, mul(box_col, 0.8));
         }
         // Roller door slats.
-        b.lamp(rx - 0.005, (0.75 + top) * 0.5, 0.0, hw * 1.8, top - 0.9, -1.0, mul(box_col, 0.35));
+        b.lamp(rx - 0.005, (floor + top) * 0.5, 0.0, hw * 1.8, top - floor - 0.15, -1.0, mul(box_col, 0.35));
     }
     // [sc-vehicles] The panel truck on 295/80 R22.5 (0.48 m radius
     // loaded); the box van, a 3.5-7.5 t light truck, on 215/85 R16 or
     // 225/75 R17.5 (0.39 m). It wore the heavy lorry's wheels too.
-    let r = if panel { 0.48 } else { 0.39 };
     b.axle(fx - 0.9, hw + 0.02, r, 0.3);
     b.axle(rx + 1.1, hw + 0.02, r, 0.3);
     if panel {
         b.axle(rx + 2.2, hw + 0.02, r, 0.3);
     }
-    if !panel {
-        b.lamps(fx + 0.02, 1.0, hw - 0.25, 0.3, 0.16, 1.0, HEAD);
+    b.lamps(rx, 0.60, hw - 0.30, 0.42, 0.13, -1.0, TAIL);
+    if b.near.is_none() {
+        b.lamps(rx, top - 0.1, hw - 0.1, 0.08, 0.08, -1.0, AMBER);
     }
-    b.lamps(rx, 0.95, hw - 0.15, 0.25, 0.15, -1.0, TAIL);
-    b.lamps(rx, top - 0.1, hw - 0.1, 0.08, 0.08, -1.0, AMBER);
-    b.wear_marks(rx + 0.3, cr - 0.3, 1.0, top - 0.3, hw);
+    b.wear_marks(rx + 0.3, cr - 0.3, floor + 0.2, top - 0.3, hw, box_col);
     if b.near.is_some() {
-        if !panel {
-            near::cab_face(b, fx + 0.03, 0.82, 0.55, 0.26);
-            near::cab_mirrors(b, fx - 0.4, 1.85, hw - 0.05, 0.38);
-            heavy::cab(b, heavy::Cab { fx, cr, sill: 0.62, roof: 2.45, hw: hw - 0.05, screen: ((fx - 0.27, 1.5), (fx - 0.53, 2.33)), window: (fx - 0.95, 1.85, 0.7, 0.6) }, cab_col);
-            heavy::arch(b, fx - 0.9, r, hw - 0.05, 0.35, cab_col);
-        }
         let rears: &[f32] = if panel { &[rx + 1.1, rx + 2.2] } else { &[rx + 1.1] };
-        heavy::chassis(b, fx - 0.9, rears, r, hw, Some((rx, 0.55)));
-        heavy::box_body(b, rx, cr - 0.08, 0.75, top, hw, box_col);
+        heavy::chassis(b, heavy::Ahead::Axle(fx - 0.9), rears, r, hw, Some((rx, 0.55)));
+        heavy::box_body(b, (rx, cr - 0.08), (floor, top), hw, box_col, heavy::Walls::Sheet, if panel || near::look_hash(&m) % 2 == 0 { heavy::Doors::Roller } else { heavy::Doors::Swing });
     }
 }
 
 
 // ── [r14-materials] site lorries ───────────────────────────────────────────
 
-/// A lorry cab at the front (`fx`), `hw` half wide, its back at the
-/// returned x: the box truck's cab.
+/// A heavy truck's cab at the front (`fx`), `hw` half wide; returns the x
+/// of its back.
 fn site_cab(b: &mut B, fx: f32, hw: f32, col: [f32; 3]) -> f32 {
-    heavy_cab(b, fx, hw, col, 1.9, 0.95)
+    let cr = fx - 1.9;
+    truck_cab(b, &CabShape::heavy(fx, cr, hw - 0.05, 0.60, HEAVY_CAB_ROOF, (fx - 0.95, 0.5)), col);
+    cr
 }
 
 /// [sc-vehicles] Roof of a heavy lorry's day cab over the ground: a
@@ -976,28 +1323,6 @@ fn site_cab(b: &mut B, fx: f32, hw: f32, col: [f32; 3]) -> f32 {
 /// chassis stands 3.0-3.1 m (the cab floor about 1.3 m up). It was 2.45 m,
 /// a 3.5 t light truck's cab on a 26 t chassis.
 const HEAVY_CAB_ROOF: f32 = 3.05;
-
-/// A lorry cab `cab_len` long at the front (`fx`), `hw` half wide, its
-/// front wheel arch at `fx - arch`, its roof at [`HEAVY_CAB_ROOF`];
-/// returns its back.
-fn heavy_cab(b: &mut B, fx: f32, hw: f32, col: [f32; 3], cab_len: f32, arch: f32) -> f32 {
-    let cr = fx - cab_len;
-    // The light truck cab's profile (roof 2.45 m) stretched up to the
-    // heavy cab's roof from its sill.
-    let k = (HEAVY_CAB_ROOF - 0.55) / (2.45 - 0.55);
-    let y = |v: f32| 0.55 + (v - 0.55) * k;
-    b.ext(&[(cr, 0.55), (fx, 0.55), (fx + 0.03, y(1.15)), (fx - 0.25, y(1.45)), (fx - 0.55, y(2.4)), (cr, y(2.45))], hw - 0.05, col);
-    slope_quad(&mut b.body, (fx - 0.27, y(1.5)), (fx - 0.53, y(2.33)), hw - 0.12, GLASS);
-    b.sides(fx - 0.95, y(1.85), hw - 0.05, 0.7, 0.6 * k, GLASS);
-    b.lamps(fx + 0.02, 1.0, hw - 0.25, 0.3, 0.16, 1.0, HEAD);
-    if b.near.is_some() {
-        near::cab_face(b, fx + 0.03, 0.82, 0.55, 0.26);
-        near::cab_mirrors(b, fx - 0.4, y(1.85), hw - 0.05, 0.38);
-        heavy::cab(b, heavy::Cab { fx, cr, sill: y(0.62), roof: y(2.45), hw: hw - 0.05, screen: ((fx - 0.27, y(1.5)), (fx - 0.53, y(2.33))), window: (fx - 0.95, y(1.85), 0.7, 0.6 * k) }, col);
-        heavy::arch(b, fx - arch, 0.5, hw - 0.05, 0.35, col);
-    }
-    cr
-}
 
 /// The start of a site lorry: its cab (the body colour, or pale grey on
 /// a plain lorry) and running gear, the deck at `deck`. Returns the rear
@@ -1014,14 +1339,17 @@ fn site_lorry(b: &mut B, col: [f32; 3], hw: f32, deck: f32) -> (f32, f32) {
 
 /// Wheels, chassis rail and tail lamps shared by the site lorries.
 fn site_running_gear(b: &mut B, fx: f32, rx: f32, hw: f32, deck: f32) {
-    b.bx(((rx + fx) * 0.5, 0.6, 0.0), (fx - rx - 0.4, 0.25, hw * 1.4), TRIM);
+    if b.near.is_none() {
+        b.bx(((rx + fx) * 0.5, 0.6, 0.0), (fx - rx - 0.4, 0.25, hw * 1.4), TRIM);
+    }
     let r = 0.5;
     b.axle(fx - 0.95, hw + 0.02, r, 0.3);
     b.axle(rx + 1.2, hw + 0.02, r, 0.32);
     b.axle(rx + 2.35, hw + 0.02, r, 0.32);
-    b.lamps(rx, deck - 0.15, hw - 0.15, 0.25, 0.14, -1.0, TAIL);
+    b.lamps(rx, 0.62, hw - 0.30, 0.42, 0.13, -1.0, TAIL);
+    let _ = deck;
     if b.near.is_some() {
-        heavy::chassis(b, fx - 0.95, &[rx + 1.2, rx + 2.35], r, hw, Some((rx, 0.55)));
+        heavy::chassis(b, heavy::Ahead::Axle(fx - 0.95), &[rx + 1.2, rx + 2.35], r, hw, Some((rx, 0.55)));
     }
 }
 
@@ -1038,8 +1366,12 @@ fn flatbed(b: &mut B, col: [f32; 3]) {
     let cr = site_cab(b, fx, hw, cab_col);
     // The crane: a post and a folded boom just behind the cab.
     let crane = [0.85, 0.62, 0.12];
-    b.bx((cr - 0.35, 1.6, 0.0), (0.45, 2.1, 0.5), crane);
-    b.bx((cr - 0.35, 2.55, 0.0), (0.5, 0.25, hw * 1.7), crane);
+    if b.near.is_some() {
+        loads::crane(b, cr - 0.35, hw, mul(crane, 0.8));
+    } else {
+        b.bx((cr - 0.35, 1.6, 0.0), (0.45, 2.1, 0.5), crane);
+        b.bx((cr - 0.35, 2.45, 0.0), (0.4, 0.25, hw * 1.7), crane);
+    }
     // The deck: a steel floor with low side rails.
     let deck = 1.15;
     let (d0, d1) = (rx, cr - 0.7);
@@ -1050,6 +1382,13 @@ fn flatbed(b: &mut B, col: [f32; 3]) {
         heavy::deck(b, d0, d1, deck, hw, col);
     }
     let load = nd_sim::vehicle::Load::from_code(m.boxed);
+    if b.near.is_some() {
+        if let Some(l) = load {
+            loads::load(b, l, d0, d1, deck, hw);
+        }
+        b.wear_marks(rx + 0.3, cr - 0.3, 1.02, 1.12, hw, mul(col, 0.5));
+        return;
+    }
     let (mid, l) = ((d0 + d1) * 0.5, d1 - d0 - 0.4);
     let strap = [0.9, 0.55, 0.1];
     use nd_sim::vehicle::Load as L;
@@ -1129,7 +1468,7 @@ fn flatbed(b: &mut B, col: [f32; 3]) {
         }
         None => {}
     }
-    b.wear_marks(rx + 0.3, cr - 0.3, 0.7, 1.1, hw);
+    b.wear_marks(rx + 0.3, cr - 0.3, 1.02, 1.12, hw, mul(col, 0.5));
 }
 
 /// A concrete mixer: the cab, the water tank behind it, and the drum: a
@@ -1144,28 +1483,32 @@ fn mixer(b: &mut B, col: [f32; 3]) {
     let len = body_length(m.body);
     let (fx, rx) = (len * 0.5, -len * 0.5);
     let hw = 1.2;
-    let near = b.near.is_some();
     let cab_col = if m.livery == Livery::None { mix(col, [0.8, 0.8, 0.82], 0.5) } else { col };
     let cr = site_cab(b, fx, hw, cab_col);
     site_running_gear(b, fx, rx, hw, 1.2);
-    // Frame under the drum.
-    b.bx(((rx + cr) * 0.5, 0.95, 0.0), (cr - rx - 0.3, 0.3, hw * 1.5), TRIM);
     let drum = if m.livery == Livery::None { [0.86, 0.86, 0.82] } else { col };
     let fin = if m.livery == Livery::None { [0.78, 0.42, 0.10] } else { mix(col, [0.1, 0.1, 0.1], 0.45) };
     let steel = [0.32, 0.32, 0.34];
-    // The water tank across the frame behind the cab.
-    let wt = cr - 0.32;
-    b.body.tube_capped(Vec3::new(wt, 1.52, -0.9), Vec3::new(wt, 1.52, 0.9), 0.3, if near { 14 } else { 8 }, true, true, c4(mix(cab_col, [0.7, 0.72, 0.75], 0.5)));
     // The drum: front hub low behind the tank, mouth high at the back.
     let (a, z) = (Vec3::new(cr - 0.7, 2.0, 0.0), Vec3::new(rx + 0.5, 2.62, 0.0));
     let profile: [(f32, f32); 7] = [(0.0, 0.32), (0.07, 0.72), (0.2, 1.0), (0.4, 1.1), (0.62, 1.0), (0.85, 0.72), (1.0, 0.5)];
-    let sides = if near { 20 } else { 10 };
     let axis = (z - a).normalize();
+    let tank = mix(cab_col, [0.7, 0.72, 0.75], 0.5);
+    let rim = profile[6].1;
+    if let Some(d) = b.near {
+        // [r23-fix] The drum, its mouth and its fins are a part of their
+        // own, turned by the renderer while the truck is on the road.
+        b.spinner = Some((a, axis, loads::drum(d, a, z, &profile, drum, fin)));
+        loads::mixer_frame(b, rx, cr, a, z, 0.80, rim, tank, cab_col);
+        return;
+    }
+    // Frame under the drum, the water tank across it behind the cab.
+    b.bx(((rx + cr) * 0.5, 0.95, 0.0), (cr - rx - 0.3, 0.3, hw * 1.5), TRIM);
+    let wt = cr - 0.32;
+    b.body.tube_capped(Vec3::new(wt, 1.50, -0.9), Vec3::new(wt, 1.50, 0.9), 0.3, 8, true, true, c4(tank));
+    let sides = 10;
     let p1 = axis.cross(Vec3::Y).normalize();
     let p2 = axis.cross(p1).normalize();
-    // [r23-fix] Close up the drum, its mouth and its fins are a part of
-    // their own, turned by the renderer while the lorry is on the road.
-    let body_rest = if near { Some(std::mem::take(&mut b.body)) } else { None };
     let ring = |t: f32, r: f32| -> Vec<Vec3> {
         let c = a.lerp(z, t);
         (0..sides).map(|i| c + (p1 * (i as f32 / sides as f32 * std::f32::consts::TAU).cos() + p2 * (i as f32 / sides as f32 * std::f32::consts::TAU).sin()) * r).collect()
@@ -1176,7 +1519,6 @@ fn mixer(b: &mut B, col: [f32; 3]) {
         b.body.frustum_capped(&ring(ta, ra), &ring(tb, rb), ta == 0.0, false, c4(drum));
     }
     // The mouth: dark inside the rim.
-    let rim = profile[6].1;
     b.body.tube_capped(z - axis * 0.35, z - axis * 0.12, rim * 0.92, sides, false, true, c4([0.08, 0.08, 0.08]));
     // The radius of the drum's skin at `t` along it.
     let radius = |t: f32| -> f32 {
@@ -1184,65 +1526,36 @@ fn mixer(b: &mut B, col: [f32; 3]) {
         let ((ta, ra), (tb, rb)) = (profile[k], profile[k + 1]);
         ra + (rb - ra) * ((t - ta) / (tb - ta)).clamp(0.0, 1.0)
     };
-    // Spiral fins round it, two starts of a turn and a half: painted
-    // ribbons standing proud of the skin (bars close up), what says it
-    // turns.
     if b.detail {
-        let segs = if near { 26 } else { 9 };
+        // Spiral fins around it, two starts of a turn and a half: painted
+        // ribbons a hand wide standing proud of the skin, what says it turns.
+        let segs = 9;
         for start in 0..2 {
-            let at = |s: usize, lift: f32| -> Vec3 {
-                let t = 0.1 + 0.8 * s as f32 / segs as f32;
+            let at = |s: usize| -> Vec3 {
+                let t = 0.08 + 0.68 * s as f32 / segs as f32;
                 let th = start as f32 * std::f32::consts::PI + t * 1.5 * std::f32::consts::TAU;
-                a.lerp(z, t) + (p1 * th.cos() + p2 * th.sin()) * (radius(t) + lift)
+                a.lerp(z, t) + (p1 * th.cos() + p2 * th.sin()) * (radius(t) + 0.03)
             };
             for s in 0..segs {
-                if near {
-                    b.body.beam(at(s, 0.04), at(s + 1, 0.04), 0.08, c4(fin));
-                } else {
-                    // A ribbon a hand wide along the helix, facing out.
-                    let (p, q) = (at(s, 0.03), at(s + 1, 0.03));
-                    let mid = (p + q) * 0.5;
-                    let out = (mid - a.lerp(z, (mid - a).dot(axis) / (z - a).length())).normalize_or_zero();
-                    let wide = (q - p).cross(out).normalize_or_zero() * 0.09;
-                    b.body.quad_facing([p - wide, q - wide, q + wide, p + wide], out, c4(fin));
-                }
+                let (p, q) = (at(s), at(s + 1));
+                let mid = (p + q) * 0.5;
+                let out = (mid - a.lerp(z, (mid - a).dot(axis) / (z - a).length())).normalize_or_zero();
+                let wide = (q - p).cross(out).normalize_or_zero() * 0.07;
+                b.body.quad_facing([p - wide, q - wide, q + wide, p + wide], out, c4(fin));
             }
         }
-    }
-    if let Some(rest) = body_rest {
-        let drum_mesh = std::mem::replace(&mut b.body, rest);
-        b.spinner = Some((a, axis, drum_mesh));
-    }
-    if b.detail {
         // The rollers' frame at the back and the pedestal at the front.
         for s in [-1.0f32, 1.0] {
             b.body.beam(Vec3::new(rx + 0.75, 1.1, s * 0.85), Vec3::new(rx + 1.05, 2.1, s * 0.5), 0.12, c4(steel));
         }
-        b.bx((a.x - 0.3, 1.45, 0.0), (0.35, 0.7, 0.6), steel);
+        b.bx((a.x + 0.10, 1.45, 0.0), (0.35, 0.7, 0.6), steel);
         // The hopper over the mouth and the chute under it.
         let top = z + Vec3::Y * (rim + 0.12);
         b.body.lathe(Vec2::new(top.x - 0.1, 0.0), &[(0.2, top.y - 0.15), (0.5, top.y + 0.4)], 8, c4(steel));
         b.body.beam(Vec3::new(z.x + 0.1, z.y - rim - 0.05, 0.0), Vec3::new(rx + 0.05, 1.35, 0.0), 0.3, c4(steel));
     }
-    if near {
-        // The ladder up the back to the hopper, the tank's straps.
-        for s in [-1.0f32, 1.0] {
-            b.body.beam(Vec3::new(rx + 0.12, 0.7, -0.75 + s * 0.2), Vec3::new(rx + 0.45, 3.1, -0.75 + s * 0.2), 0.04, c4(STEEL_NEAR));
-        }
-        for i in 0..7 {
-            let k = i as f32 / 7.0;
-            let (x, y) = (rx + 0.12 + 0.33 * k, 0.85 + 2.2 * k);
-            b.body.beam(Vec3::new(x, y, -0.95), Vec3::new(x, y, -0.55), 0.035, c4(STEEL_NEAR));
-        }
-        for zz in [-0.5f32, 0.5] {
-            b.body.tube_capped(Vec3::new(wt, 1.52, zz - 0.03), Vec3::new(wt, 1.52, zz + 0.03), 0.32, 14, false, false, c4(steel));
-        }
-    }
-    b.wear_marks(rx + 0.3, cr - 0.3, 1.0, 2.4, hw);
+    b.wear_marks(rx + 0.3, cr - 0.3, 1.0, 2.4, hw, col);
 }
-
-/// Steel of the near model's ladders.
-const STEEL_NEAR: [f32; 3] = [0.30, 0.30, 0.31];
 
 /// A tipper: the cab and an open steel body, a heap of sand showing.
 fn tipper(b: &mut B, col: [f32; 3]) {
@@ -1250,7 +1563,13 @@ fn tipper(b: &mut B, col: [f32; 3]) {
     let hw = 1.2;
     let (rx, cr) = site_lorry(b, col, hw, 1.2);
     let body = if m.livery == Livery::None { mul(col, 0.8) } else { col };
-    let (x0, x1, y0, y1) = (rx + 0.05, cr - 0.25, 1.0, 2.3);
+    let (x0, x1, y0, y1) = (rx + 0.05, cr - 0.25, 1.08, 2.3);
+    let sand = [0.52, 0.43, 0.29];
+    b.wear_marks(x0 + 0.2, x1 - 0.2, y0 + 0.2, y1 - 0.2, hw, body);
+    if b.near.is_some() {
+        works::tipper_bed(b, (x0, x1), (y0, y1), hw, body, sand);
+        return;
+    }
     // Floor, sides, front wall (a cab guard) and tailgate.
     b.bx(((x0 + x1) * 0.5, y0, 0.0), (x1 - x0, 0.15, hw * 2.0), body);
     for s in [-1.0f32, 1.0] {
@@ -1259,9 +1578,8 @@ fn tipper(b: &mut B, col: [f32; 3]) {
     b.bx((x1, (y0 + y1) * 0.5 + 0.15, 0.0), (0.1, y1 - y0 + 0.3, hw * 2.0), body);
     b.bx((x0, (y0 + y1) * 0.5, 0.0), (0.1, y1 - y0, hw * 2.0), mul(body, 0.85));
     // The load: a sand heap just over the rim.
-    b.bx(((x0 + x1) * 0.5, y1 - 0.25, 0.0), (x1 - x0 - 0.3, 0.6, hw * 1.8), [0.68, 0.6, 0.45]);
-    b.bx(((x0 + x1) * 0.5, y1 + 0.1, 0.0), (x1 - x0 - 1.4, 0.25, hw * 1.2), [0.62, 0.55, 0.42]);
-    b.wear_marks(x0 + 0.2, x1 - 0.2, y0 + 0.2, y1, hw);
+    b.bx(((x0 + x1) * 0.5, y1 - 0.25, 0.0), (x1 - x0 - 0.3, 0.6, hw * 1.8), sand);
+    b.bx(((x0 + x1) * 0.5, y1 + 0.1, 0.0), (x1 - x0 - 1.4, 0.25, hw * 1.2), mul(sand, 0.92));
 }
 
 /// A curtain-sider: a box body whose sides are tarpaulin curtains, with
@@ -1281,20 +1599,21 @@ fn curtainsider(b: &mut B, col: [f32; 3]) {
     } else {
         mix(col, [0.2, 0.2, 0.22], 0.3)
     };
-    b.ext(&[(rx, 0.9), (cr - 0.1, 0.9), (cr - 0.1, top), (rx, top)], hw, tarp);
-    // Roof rail and floor rail in steel.
-    b.bx(((rx + cr) * 0.5, top - 0.05, 0.0), (cr - rx - 0.1, 0.12, hw * 2.04), if military { mul(tarp, 0.8) } else { [0.6, 0.6, 0.62] });
-    b.bx(((rx + cr) * 0.5, 0.95, 0.0), (cr - rx - 0.1, 0.15, hw * 2.04), [0.4, 0.4, 0.42]);
-    if b.detail {
-        for i in 1..9 {
-            let x = rx + (cr - 0.1 - rx) * i as f32 / 9.0;
-            b.sides(x, 1.9, hw, 0.04, 1.9, mul(tarp, 0.6));
+    if b.near.is_none() {
+        b.ext(&[(rx, 1.03), (cr - 0.1, 1.03), (cr - 0.1, top), (rx, top)], hw, tarp);
+        // Roof rail and floor rail in steel.
+        b.bx(((rx + cr) * 0.5, top - 0.05, 0.0), (cr - rx - 0.1, 0.12, hw * 2.04), if military { mul(tarp, 0.8) } else { [0.6, 0.6, 0.62] });
+        b.bx(((rx + cr) * 0.5, 1.08, 0.0), (cr - rx - 0.1, 0.15, hw * 2.04), [0.4, 0.4, 0.42]);
+        if b.detail {
+            for i in 1..9 {
+                let x = rx + (cr - 0.1 - rx) * i as f32 / 9.0;
+                b.sides(x, 1.9, hw, 0.04, 1.9, mul(tarp, 0.6));
+            }
         }
-    }
-    b.lamps(rx, top - 0.1, hw - 0.1, 0.08, 0.08, -1.0, AMBER);
-    b.wear_marks(rx + 0.3, cr - 0.3, 1.0, top - 0.3, hw);
-    if b.near.is_some() {
-        heavy::box_body(b, rx, cr - 0.1, 0.9, top, hw, tarp);
+        b.lamps(rx, top - 0.1, hw - 0.1, 0.08, 0.08, -1.0, AMBER);
+        b.wear_marks(rx + 0.3, cr - 0.3, 1.0, top - 0.3, hw, tarp);
+    } else {
+        heavy::box_body(b, (rx, cr - 0.1), (1.03, top), hw, tarp, heavy::Walls::Curtain, heavy::Doors::Swing);
     }
 }
 
@@ -1440,26 +1759,30 @@ fn semi(b: &mut B, col: [f32; 3]) {
     let cr = fx - 2.2;
     let tr = fx - TRACTOR_LEN;
     let cab_col = if m.livery == Livery::None { col } else { livery_colors(m.livery, m.paint, b.pal).map_or(col, |l| l.0) };
-    b.ext(&[(cr, 0.7), (fx, 0.7), (fx + 0.05, 2.6), (fx - 0.3, 3.15), (cr, 3.2)], hw - 0.05, cab_col);
-    b.body.decal(Vec3::new(fx + 0.07, 2.05, 0.0), Vec3::Z, Vec3::Y, hw * 1.7, 0.8, Vec3::X, c4(GLASS));
-    b.sides(fx - 0.6, 2.2, hw - 0.05, 0.6, 0.55, GLASS);
+    let r = 0.5;
+    let shape = CabShape {
+        nose: vec![(0.70, 0.02), (1.05, -0.04), (1.85, -0.03), (2.02, 0.01), (3.1, 0.16)],
+        screen: (2.06, 2.98),
+        door: (fx - 1.42, fx - 0.13, 2.04),
+        floor: 1.46,
+        bumper: 1.06,
+        ..CabShape::heavy(fx, cr, hw - 0.05, 0.70, 3.2, (fx - 0.75, r))
+    };
+    truck_cab(b, &shape, cab_col);
     // Tractor frame rails, fuel tank, the fifth wheel plate and the
     // exhaust stack behind the cab.
     b.bx(((cr + tr) * 0.5, 0.85, 0.0), (cr - tr, 0.22, 0.95), TRIM);
     b.bx((cr - 0.15, 2.6, -hw + 0.3), (0.16, 1.9, 0.16), mul(TRIM, 1.6));
-    let r = 0.5;
     b.axle(fx - 0.75, hw, r, 0.3);
     b.axle(tr + 1.1, hw, r, 0.3);
-    b.lamps(fx + 0.05, 1.0, hw - 0.3, 0.32, 0.16, 1.0, HEAD);
-    b.lamps(fx + 0.02, 3.2, hw - 0.3, 0.1, 0.06, 1.0, AMBER);
-    if b.near.is_some() {
-        near::cab_face(b, fx + 0.05, 1.2, 0.75, 0.55);
-        near::cab_mirrors(b, fx - 0.1, 2.2, hw - 0.05, 0.45);
-        heavy::cab(b, heavy::Cab { fx: fx + 0.05, cr, sill: 0.95, roof: 3.2, hw: hw - 0.05, screen: ((fx + 0.04, 1.66), (fx + 0.04, 2.44)), window: (fx - 0.6, 2.2, 0.6, 0.55) }, cab_col);
-        heavy::arch(b, fx - 0.75, r, hw - 0.05, 0.35, cab_col);
-        heavy::chassis(b, fx - 0.75, &[tr + 1.1], r, hw, None);
-        // A roof fairing over the cab.
-        b.ext(&[(cr + 0.1, 3.2), (fx - 0.6, 3.2), (cr + 0.4, 3.75), (cr + 0.1, 3.75)], hw - 0.15, cab_col);
+    // The wind deflector on its roof, up to the trailer's height.
+    let (y0, y1) = (3.16, 3.80);
+    if b.near.is_none() {
+        b.lamps(fx - 0.10, 3.2, hw - 0.3, 0.1, 0.06, 1.0, AMBER);
+        b.ext(&[(cr + 0.08, y0), (fx - 0.50, y0), (cr + 0.60, y1), (cr + 0.08, y1)], hw - 0.10, cab_col);
+    } else {
+        heavy::chassis(b, heavy::Ahead::Axle(fx - 0.75), &[tr + 1.1], r, hw, None);
+        works::fairing(b, (cr + 0.08, fx - 0.42), (y0, y1), hw - 0.10, cab_col);
     }
     // [r31-vehicles] (PT31-4) The trailer turns on its kingpin over the
     // fifth wheel, just ahead of the tractor's drive axle, and at least
@@ -1473,10 +1796,10 @@ fn semi(b: &mut B, col: [f32; 3]) {
         Some(forty) => skeletal_chassis(b, rx, if forty { CHASSIS_40_LEN } else { CHASSIS_20_LEN }, forty),
         // [sc-vehicles] A standard 13.6 m trailer, its front 0.7 m behind
         // the cab (the kingpin over the fifth wheel).
-        None => curtain_trailer(b, rx, cr - 0.7, col),
+        None => curtain_trailer(b, rx, cr - 0.7, tr + 1.1, col),
     }
     b.trailer_end();
-    b.wear_marks(cr, fx - 0.2, 1.0, 2.8, hw - 0.05);
+    b.wear_marks(cr + 0.2, fx - 0.3, 1.2, 1.8, hw - 0.05, cab_col);
 }
 
 /// [r8] A skeletal container chassis from `rx` forward `lc` metres: two
@@ -1547,15 +1870,18 @@ fn skeletal_chassis(b: &mut B, rx: f32, lc: f32, forty: bool) {
 
 /// [r8] A curtain-sided trailer for goods not in containers: a box body
 /// with tarpaulin sides strapped down, in the lorry's paint.
-fn curtain_trailer(b: &mut B, rx: f32, front: f32, col: [f32; 3]) {
+/// (`drive`: the last axle of the tractor before it.)
+fn curtain_trailer(b: &mut B, rx: f32, front: f32, drive: f32, col: [f32; 3]) {
     let hw = 1.22;
     let curtain = mix(col, [0.5, 0.5, 0.48], 0.45);
     // [sc-vehicles] Deck 1.15 m up, roof at the usual 4.0 m (EU 96/53/EC
     // allows 4.0 m; a standard curtain-sider has 2.7-2.85 m inside). It
     // was a container's height, 3.74 m.
     let (cb, ct) = (1.15, 4.0);
-    b.ext(&[(rx, cb), (front, cb), (front, ct), (rx, ct)], crate::CONTAINER_W * 0.5, curtain);
-    if b.detail {
+    if b.near.is_none() {
+        b.ext(&[(rx, cb), (front, cb), (front, ct), (rx, ct)], crate::CONTAINER_W * 0.5, curtain);
+    }
+    if b.detail && b.near.is_none() {
         for i in 1..6 {
             let x = rx + (front - rx) * i as f32 / 6.0;
             b.sides(x, (cb + ct) * 0.5 - 0.1, crate::CONTAINER_W * 0.5, 0.05, ct - cb - 0.25, mul(curtain, 0.72));
@@ -1564,7 +1890,7 @@ fn curtain_trailer(b: &mut B, rx: f32, front: f32, col: [f32; 3]) {
         b.sides((rx + front) * 0.5, cb + 0.1, crate::CONTAINER_W * 0.5 + 0.004, front - rx - 0.1, 0.18, mul(TRIM, 1.5));
         b.lamp(rx - 0.005, (cb + ct) * 0.5, 0.0, crate::CONTAINER_W - 0.3, ct - cb - 0.2, -1.0, mul(curtain, 0.55));
     }
-    b.bx(((rx + front) * 0.5, 0.95, 0.0), (front - rx, 0.3, hw * 1.2), TRIM);
+    b.bx(((rx + front) * 0.5, 0.98, 0.0), (front - rx - 0.1, 0.24, 0.96), TRIM);
     // [sc-vehicles] A tri-axle bogie on 1.31 m spacing, its last axle 3 m
     // ahead of the tail (a 13.6 m Schmitz or Krone curtain-sider's).
     let r = 0.5;
@@ -1572,12 +1898,14 @@ fn curtain_trailer(b: &mut B, rx: f32, front: f32, col: [f32; 3]) {
     for a in axles {
         b.axle(a, hw, r, 0.3);
     }
-    b.lamps(rx, 1.2, hw - 0.2, 0.3, 0.14, -1.0, TAIL);
+    b.lamps(rx, 0.80, hw - 0.30, 0.42, 0.13, -1.0, TAIL);
     if b.near.is_some() {
-        heavy::chassis(b, front - 0.5, &axles, r, hw, Some((rx, 0.75)));
-        heavy::box_body(b, rx, front, cb, ct, crate::CONTAINER_W * 0.5, curtain);
+        heavy::chassis(b, heavy::Ahead::Tractor(drive), &axles, r, hw, Some((rx, 0.75)));
+        heavy::box_body(b, (rx, front), (cb, ct), crate::CONTAINER_W * 0.5, curtain, heavy::Walls::Curtain, heavy::Doors::Swing);
     }
-    b.wear_marks(rx + 0.4, front - 0.4, 1.4, 3.4, hw);
+    if b.near.is_none() {
+        b.wear_marks(rx + 0.4, front - 0.4, 1.4, 3.4, hw, curtain);
+    }
 }
 
 /// [tow] A wrecker: a conventional cab, a low flat deck with tool lockers,
@@ -1593,20 +1921,33 @@ fn tow_truck(b: &mut B, col: [f32; 3], heavy: bool) {
     let cab_len = if heavy { 2.3 } else { 1.9 };
     let cr = fx - cab_len;
     let (sill, roof) = if heavy { (0.75, 3.0) } else { (0.6, 2.35) };
-    // Cab with a short bonnet.
-    b.ext(&[(cr, sill), (fx, sill), (fx + 0.04, sill + 0.55), (fx - 0.55, sill + 0.75), (fx - 0.85, roof - 0.05), (cr + 0.05, roof)], hw - 0.05, col);
-    slope_quad(&mut b.body, (fx - 0.58, sill + 0.8), (fx - 0.84, roof - 0.12), hw - 0.12, GLASS);
-    b.sides(cr + (fx - cr) * 0.45, (sill + roof) * 0.5 + 0.35, hw - 0.05, 0.7, 0.55, GLASS);
-    // Amber light bar across the roof.
-    let bar = roof + 0.09;
-    b.bx((cr + 0.6, roof + 0.04, 0.0), (0.3, 0.06, hw * 1.6), TRIM);
-    b.lights.boxed(Vec3::new(cr + 0.6, bar, 0.0), Vec3::new(0.24, 0.12, hw * 1.5), 0.0, c4(AMBER));
+    let r = if heavy { 0.52 } else { 0.42 };
+    // The cab over its front wheel, a window in the back to watch the hook.
+    let mut shape = if heavy { CabShape::heavy(fx, cr, hw - 0.05, sill, roof, (fx - 0.85, r)) } else { CabShape::light(fx, cr, hw - 0.05, sill, roof, (fx - 0.85, r)) };
+    shape.rear = Some(if heavy { (0.62, 1.95, 2.55) } else { (0.55, 1.50, 2.02) });
+    truck_cab(b, &shape, col);
+    // Amber light bar across the roof, on while it is off to a wreck.
+    marks::light_bar(b, cr + 0.6, roof - 0.01, hw * 1.55, AMBER, AMBER, false);
+    b.axle(fx - 0.85, hw, r, 0.3);
+    b.axle(rx + 1.2, hw, r, 0.34);
+    if heavy {
+        b.axle(rx + 2.4, hw, r, 0.34);
+    }
     // Chassis and the deck behind the cab.
     let deck = sill + 0.35;
+    let lockers = if heavy { 2.6 } else { 1.4 };
+    let (bx1, by1) = (rx + if heavy { 0.6 } else { 0.35 }, if heavy { 3.3 } else { 2.55 });
+    b.wear_marks(cr - lockers, cr - 0.3, deck + 0.15, deck + 0.55, hw - 0.01, col);
+    if b.near.is_some() {
+        let rears: &[f32] = if heavy { &[rx + 1.2, rx + 2.4] } else { &[rx + 1.2] };
+        heavy::chassis(b, heavy::Ahead::Axle(fx - 0.85), rears, r, hw, None);
+        works::tow_deck(b, rx, cr, hw, deck, col, lockers, (bx1, by1), heavy);
+        b.lamps(rx, deck - 0.26, hw - 0.20, 0.30, 0.13, -1.0, TAIL);
+        return;
+    }
     b.bx(((rx + cr) * 0.5, sill + 0.1, 0.0), (cr - rx, 0.3, hw * 1.2), TRIM);
     b.bx(((rx + cr) * 0.5 + 0.2, deck, 0.0), (cr - rx - 0.4, 0.12, hw * 2.0 - 0.1), mul(col, 0.8));
     // Tool lockers down both sides.
-    let lockers = if heavy { 2.6 } else { 1.4 };
     for s in [-1.0f32, 1.0] {
         b.bx((cr - 0.15 - lockers * 0.5, deck + 0.35, s * (hw - 0.22)), (lockers, 0.6, 0.42), col);
     }
@@ -1614,7 +1955,6 @@ fn tow_truck(b: &mut B, col: [f32; 3], heavy: bool) {
     // hook hanging off its end.
     let boom = 0.18;
     let (bx0, by0) = (cr - 0.3, deck + 0.1);
-    let (bx1, by1) = (rx + if heavy { 0.6 } else { 0.35 }, if heavy { 3.3 } else { 2.55 });
     b.ext(&[(bx0, by0), (bx0 + 0.45, by0), (bx1 + 0.2, by1 - 0.15), (bx1, by1)], boom, [0.12, 0.12, 0.13]);
     b.bx((bx1 - 0.05, (by1 + deck) * 0.5, 0.0), (0.04, by1 - deck - 0.2, 0.04), CHROME);
     b.bx((bx1 - 0.05, deck + 0.12, 0.0), (0.16, 0.2, 0.1), [0.85, 0.5, 0.05]);
@@ -1633,21 +1973,7 @@ fn tow_truck(b: &mut B, col: [f32; 3], heavy: bool) {
             b.lamp(rx - 0.01, sill + 0.2 + i as f32 * 0.12, 0.0, hw * 1.6, 0.05, -1.0, if i % 2 == 0 { AMBER } else { [0.05, 0.05, 0.05] });
         }
     }
-    let r = if heavy { 0.52 } else { 0.42 };
-    b.axle(fx - 0.85, hw, r, 0.3);
-    b.axle(rx + 1.2, hw, r, 0.34);
-    if heavy {
-        b.axle(rx + 2.4, hw, r, 0.34);
-    }
-    b.lamps(fx + 0.04, sill + 0.35, hw - 0.25, 0.3, 0.16, 1.0, HEAD);
     b.lamps(rx, sill + 0.15, hw - 0.15, 0.22, 0.14, -1.0, TAIL);
-    b.wear_marks(rx + 0.3, cr - 0.2, sill + 0.2, deck + 0.6, hw);
-    if b.near.is_some() {
-        heavy::cab(b, heavy::Cab { fx, cr, sill: sill + 0.1, roof, hw: hw - 0.05, screen: ((fx - 0.58, sill + 0.8), (fx - 0.84, roof - 0.12)), window: (cr + (fx - cr) * 0.45, (sill + roof) * 0.5 + 0.35, 0.7, 0.55) }, col);
-        heavy::arch(b, fx - 0.85, r, hw - 0.05, 0.32, col);
-        let rears: &[f32] = if heavy { &[rx + 1.2, rx + 2.4] } else { &[rx + 1.2] };
-        heavy::chassis(b, fx - 0.85, rears, r, hw, None);
-    }
 }
 
 fn garbage_truck(b: &mut B, col: [f32; 3]) {
@@ -1655,99 +1981,39 @@ fn garbage_truck(b: &mut B, col: [f32; 3]) {
     let (fx, rx) = (len * 0.5, -len * 0.5);
     let hw = 1.2;
     let cr = fx - 1.9;
-    b.ext(&[(cr, 0.6), (fx, 0.6), (fx + 0.05, 2.2), (fx - 0.25, 2.75), (cr, 2.8)], hw - 0.05, [0.82, 0.82, 0.8]);
-    b.body.decal(Vec3::new(fx + 0.07, 1.85, 0.0), Vec3::Z, Vec3::Y, hw * 1.7, 0.7, Vec3::X, c4(GLASS));
+    // A low cab the crew steps in and out of all day.
+    let r = 0.5;
+    let shape = CabShape {
+        nose: vec![(0.55, 0.02), (0.95, -0.03), (1.45, -0.02), (1.58, 0.01), (2.7, 0.16)],
+        screen: (1.62, 2.56),
+        door: (fx - 1.42, fx - 0.13, 1.66),
+        floor: 1.10,
+        bumper: 0.92,
+        ..CabShape::heavy(fx, cr, hw - 0.05, 0.55, 2.8, (fx - 0.8, r))
+    };
+    truck_cab(b, &shape, [0.62, 0.62, 0.61]);
     // Compactor body with a rounded top and a hopper.
     let body_col = mix(col, [0.15, 0.32, 0.12], if b.m.livery.base() == Livery::Utility || matches!(b.m.livery, Livery::Fleet(..)) { 0.0 } else { 0.6 });
-    b.ext(&[(rx + 0.9, 0.8), (cr - 0.1, 0.8), (cr - 0.1, 3.0), (cr - 0.5, 3.35), (rx + 1.3, 3.35), (rx + 0.9, 3.0)], hw, body_col);
-    b.ext(&[(rx, 0.7), (rx + 0.9, 0.7), (rx + 0.9, 3.2), (rx + 0.3, 2.9), (rx, 2.0)], hw - 0.05, mul(body_col, 0.7));
-    b.bx(((rx + fx) * 0.5, 0.6, 0.0), (len - 0.4, 0.25, hw * 1.4), TRIM);
-    let r = 0.5;
+    let floor = 1.05;
     b.axle(fx - 0.8, hw, r, 0.3);
-    b.axle(rx + 1.6, hw, r, 0.3);
-    b.axle(rx + 2.7, hw, r, 0.3);
-    b.lamps(fx + 0.05, 1.0, hw - 0.3, 0.3, 0.16, 1.0, HEAD);
-    b.lamps(fx - 0.6, 2.85, 0.4, 0.2, 0.12, 1.0, AMBER);
-    b.lamps(rx, 1.0, hw - 0.2, 0.25, 0.25, -1.0, TAIL);
-    b.wear_marks(rx + 1.0, cr - 0.3, 1.0, 3.0, hw);
+    b.axle(rx + 1.75, hw, r, 0.3);
+    b.axle(rx + 2.85, hw, r, 0.3);
+    marks::light_bar(b, cr + 0.75, 2.79, 1.5, AMBER, AMBER, true);
+    b.wear_marks(rx + 1.1, cr - 0.3, floor + 0.35, 2.8, hw, body_col);
     if b.near.is_some() {
-        near::cab_face(b, fx + 0.05, 1.15, 0.7, 0.4);
-        near::cab_mirrors(b, fx - 0.15, 2.0, hw - 0.05, 0.42);
-        heavy::cab(b, heavy::Cab { fx: fx + 0.05, cr, sill: 0.85, roof: 2.8, hw: hw - 0.05, screen: ((fx + 0.04, 1.5), (fx + 0.04, 2.2)), window: (fx - 0.6, 1.95, 0.6, 0.5) }, [0.82, 0.82, 0.8]);
-        heavy::arch(b, fx - 0.8, r, hw - 0.05, 0.35, [0.82, 0.82, 0.8]);
-        heavy::chassis(b, fx - 0.8, &[rx + 1.6, rx + 2.7], r, hw, None);
-        // The bin lift arms and the hopper lip at the back.
-        for s in [-1.0f32, 1.0] {
-            b.body.beam(Vec3::new(rx - 0.05, 0.6, s * (hw - 0.25)), Vec3::new(rx - 0.05, 1.6, s * (hw - 0.25)), 0.08, c4([0.85, 0.55, 0.05]));
-        }
-        b.bx((rx - 0.08, 1.0, 0.0), (0.12, 0.1, hw * 1.5), [0.85, 0.55, 0.05]);
+        heavy::chassis(b, heavy::Ahead::Axle(fx - 0.8), &[rx + 1.75, rx + 2.85], r, hw, None);
+        works::packer(b, rx, (cr - 0.1, floor), hw, body_col);
+        b.lamps(rx, 2.62, hw - 0.32, 0.30, 0.12, -1.0, TAIL);
+        b.lamps(rx, 0.56, hw - 0.30, 0.34, 0.12, -1.0, TAIL);
+        return;
     }
+    b.ext(&[(rx + 0.9, floor), (cr - 0.1, floor), (cr - 0.1, 3.0), (cr - 0.5, 3.35), (rx + 1.3, 3.35), (rx + 0.9, 3.0)], hw, body_col);
+    b.ext(&[(rx, 0.7), (rx + 0.9, 0.7), (rx + 0.9, 3.2), (rx + 0.3, 2.9), (rx, 2.0)], hw - 0.05, mul(body_col, 0.7));
+    b.bx(((rx + fx) * 0.5, 0.72, 0.0), (len - 0.4, 0.45, hw * 1.2), TRIM);
+    b.lamps(rx, 1.0, hw - 0.2, 0.25, 0.25, -1.0, TAIL);
 }
 
 // ── buses ───────────────────────────────────────────────────────────────────
-
-/// A rounded driverless pod: glass band all round, lidar puck, no cab.
-/// Drawn centred at `x0`, `len` long; `ends` rounds both ends (an
-/// articulated section has a flat inner end).
-fn bubble_bus(b: &mut B, col: [f32; 3], x0: f32, len: f32, ends: bool, axles: &[f32]) {
-    let m = *b.m;
-    let hw = 1.27;
-    let h = len * 0.5;
-    let (fx, rx) = (x0 + h, x0 - h);
-    let round = |x_end: f32, s: f32| -> Vec<(f32, f32)> {
-        // Profile corner from the floor up to the roof at one end; s is +1
-        // for the front, -1 for the back.
-        vec![(x_end + s * 0.05, 0.75), (x_end + s * 0.02, 1.8), (x_end - s * 0.3, 2.6), (x_end - s * 0.9, 3.05)]
-    };
-    let mut prof = vec![(rx + 0.2, 0.32), (fx - 0.2, 0.32)];
-    if ends || x0 > 0.0 {
-        prof.extend(round(fx, 1.0));
-    } else {
-        prof.extend([(fx, 0.75), (fx, 3.05)]);
-    }
-    let mut back: Vec<(f32, f32)> = if ends || x0 < 0.0 { round(rx, -1.0) } else { vec![(rx, 0.75), (rx, 3.05)] };
-    back.reverse();
-    prof.extend(back);
-    b.ext(&prof, hw, col);
-    // Wraparound glass band, a hair outside the body.
-    let gb = |x_end: f32, s: f32, rounded: bool| -> Vec<(f32, f32)> {
-        if rounded {
-            vec![(x_end + s * 0.04, 1.2), (x_end + s * 0.035, 1.8), (x_end - s * 0.28, 2.55)]
-        } else {
-            vec![(x_end, 1.2), (x_end, 2.55)]
-        }
-    };
-    let mut band = gb(fx, 1.0, ends || x0 > 0.0);
-    let mut bb = gb(rx, -1.0, ends || x0 < 0.0);
-    bb.reverse();
-    band.extend(bb);
-    ext_into(&mut b.body, &band, hw + 0.015, GLASS);
-    // Roof crown and the route-colour skirt stripe.
-    b.ext(&[(rx + 1.2, 3.0), (fx - 1.2, 3.0), (fx - 1.6, 3.22), (rx + 1.6, 3.22)], hw - 0.3, mul(col, 0.95));
-    let accent = livery_colors(Livery::Transit, m.paint, b.pal).map_or(at(&b.pal.vehicle_neon, 0), |l| l.2);
-    b.sides(x0, 0.9, hw, len - 1.2, 0.12, mul(accent, 0.35));
-    b.lit_sides(x0, 2.62, hw, len - 1.4, 0.05, accent);
-    // Wheels behind skirts.
-    // [sc-vehicles] 275/70 R22.5 tyres: 0.96 m across.
-    let r = 0.48;
-    for &x in axles {
-        b.axle(x, hw - 0.04, r, 0.3);
-    }
-    if b.near.is_some() {
-        heavy::bus(b, fx, rx, hw, axles, r, ends || x0 > 0.0, ends || x0 < 0.0, col);
-    }
-    if ends || x0 > 0.0 {
-        // Lidar puck, LED face, destination strip.
-        let px = fx - 1.1;
-        b.body.cylinder(Vec2::new(px, 0.0), 0.28, 0.24, 3.0, 3.4, 8, c4([0.08, 0.08, 0.1]));
-        b.lights.cylinder(Vec2::new(px, 0.0), 0.25, 0.25, 3.25, 3.3, 8, c4(accent));
-        b.lamp(fx + 0.05, 0.95, 0.0, hw * 1.5, 0.08, 1.0, HEAD);
-        b.lamp(fx - 0.3, 2.7, 0.0, hw * 1.1, 0.14, 1.0, accent);
-    }
-    if ends || x0 < 0.0 {
-        b.lamp(rx - 0.05, 0.95, 0.0, hw * 1.5, 0.1, -1.0, TAIL);
-    }
-}
 
 /// [sc-vehicles] An 18 m articulated bus on three axles, laid out as the
 /// Mercedes Citaro G (18.13 m): the front axle 2.8 m behind the nose, the
@@ -1762,79 +2028,21 @@ fn articulated_bus(b: &mut B, col: [f32; 3]) {
     let ax_r = ax_m - 5.99;
     // The bellows over the joint, 0.8 m long, 1.3 m behind the middle axle.
     let (j0, j1) = (ax_m - 1.7, ax_m - 0.9);
-    let front = fx - j1;
-    let back = j0 + fx;
-    bubble_bus(b, col, j1 + front * 0.5, front, false, &[ax_f, ax_m]);
+    bus::section(b, &bus::Section { x0: j1, x1: fx, front: true, back: false, axles: &[ax_f, ax_m], doors: &[fx - 1.35, (ax_f + ax_m) * 0.5] }, col);
     // [r31-fix] The bellows in two halves split at the turntable, each
     // on its own section and reaching 0.15 m past the split (the front
     // half a hair narrower), so a bend folds them without a gap.
     let pm = (j0 + j1) * 0.5;
-    let bellows = [0.08, 0.08, 0.09];
-    let rib = [0.18, 0.18, 0.2];
-    b.ext(&[(pm - 0.15, 0.5), (j1, 0.5), (j1, 2.95), (pm - 0.15, 2.95)], 1.16, bellows);
-    if b.detail {
-        b.sides(j0 + (j1 - j0) * 0.75, 1.7, 1.16, 0.04, 2.3, rib);
-    }
+    bus::bellows(b, (pm - 0.15, j1), 1.16);
     // [r31-vehicles] (PT31-4) The back section turns on the turntable in
     // the middle of the bellows.
     b.trailer_begin(pm);
-    bubble_bus(b, col, -fx + back * 0.5, back, false, &[ax_r]);
-    b.ext(&[(j0, 0.5), (pm + 0.15, 0.5), (pm + 0.15, 2.95), (j0, 2.95)], 1.18, bellows);
-    if b.detail {
-        for k in 1..3 {
-            b.sides(j0 + (j1 - j0) * k as f32 / 4.0, 1.7, 1.18, 0.04, 2.3, rib);
-        }
-    }
+    bus::section(b, &bus::Section { x0: -fx, x1: j0, front: false, back: true, axles: &[ax_r], doors: &[j0 - 1.55, -fx + 1.75] }, col);
+    bus::bellows(b, (j0, pm + 0.15), 1.18);
     b.trailer_end();
 }
 
 // ── two wheels and robots ───────────────────────────────────────────────────
-
-/// A rider sitting at `x`, leaning `lean` (0 upright, 1 flat on the tank).
-fn rider(b: &mut B, x: f32, seat: f32, lean: f32, helmet: [f32; 3]) {
-    let jacket = RIDER;
-    // Legs (thigh forward to the pegs), torso, arms, helmet.
-    b.bx((x + 0.18, seat + 0.02, 0.0), (0.5, 0.16, 0.34), mul(jacket, 0.8));
-    // [sc-people] Seat to helmet top 0.95 m upright (was 1.02): sitting
-    // height (seat to crown) 0.91 m men / 0.85 women (Bodyspace, British
-    // adults) and a helmet's 4-5 cm over the crown.
-    let th = 0.55 - 0.22 * lean;
-    let tx = x - 0.05 + 0.25 * lean;
-    b.bx((tx, seat + 0.1 + th * 0.5, 0.0), (0.3 + 0.2 * lean, th, 0.38), jacket);
-    b.bx((tx + 0.3 + 0.1 * lean, seat + th * 0.85, 0.0), (0.5, 0.09, 0.48), jacket);
-    let hy = seat + 0.15 + th + 0.12;
-    b.bx((tx + 0.12 + 0.25 * lean, hy, 0.0), (0.28, 0.26, 0.25), helmet);
-    if b.detail {
-        b.body.decal(Vec3::new(tx + 0.27 + 0.25 * lean, hy + 0.02, 0.0), Vec3::Z, Vec3::Y, 0.2, 0.08, Vec3::X, c4(GLASS));
-    }
-}
-
-/// Kaneda's bike, more or less: long, low, red, a rider lying flat.
-fn akira(b: &mut B) {
-    let red = [0.62, 0.02, 0.02];
-    let len = body_length(BodyType::AkiraBike);
-    let (fx, rx) = (len * 0.5, -len * 0.5);
-    let r = 0.36;
-    for x in [fx - 0.45, rx + 0.42] {
-        b.note_axle(x);
-        b.body.pipe(Vec2::new(x, 0.0), Vec2::Y, 0.22, r, r, if b.near.is_some() { 22 } else { 10 }, c4(TYRE));
-        for s in [-1.0f32, 1.0] {
-            b.body.decal(Vec3::new(x, r, s * 0.115), Vec3::X, Vec3::Y, 0.5, 0.5, Vec3::Z * s, c4(red));
-        }
-    }
-    // Faired body: nose cone to a high tail.
-    b.ext(&[(rx + 0.05, 0.3), (fx - 0.1, 0.32), (fx + 0.02, 0.55), (fx - 0.35, 0.92), (0.15, 0.82), (-0.6, 0.72), (rx + 0.25, 0.95), (rx - 0.02, 0.6)], 0.27, red);
-    // Windscreen bubble and white trim.
-    slope_quad(&mut b.body, (fx - 0.33, 0.92), (fx - 0.75, 1.08), 0.16, GLASS);
-    b.sides(0.2, 0.5, 0.27, 1.6, 0.06, [0.85, 0.85, 0.82]);
-    b.sides(-0.3, 0.62, 0.27, 0.5, 0.14, [0.85, 0.85, 0.82]);
-    rider(b, -0.55, 0.72, 0.85, [0.75, 0.75, 0.72]);
-    // Twin headlamps, a long tail lamp, glowing rim strips.
-    b.lamps(fx + 0.02, 0.58, 0.1, 0.1, 0.08, 1.0, HEAD);
-    b.lamp(rx - 0.02, 0.72, 0.0, 0.4, 0.06, -1.0, TAIL);
-    b.lit_sides(0.0, 0.34, 0.27, len * 0.75, 0.04, [2.6, 0.15, 0.1]);
-    b.underglow(len * 0.8, 0.35, [2.0, 0.08, 0.06]);
-}
 
 /// Pavement delivery robot: a rounded white box on six little wheels, a
 /// lid stripe, LED eyes and a tall flag.
@@ -1859,7 +2067,7 @@ fn bot(b: &mut B, col: [f32; 3]) {
     b.lamps(0.425, 0.38, 0.1, 0.1, 0.05, 1.0, [0.6, 2.2, 2.6]);
     b.lamp(-0.425, 0.32, 0.0, 0.3, 0.04, -1.0, TAIL);
     b.lit_sides(0.0, 0.47, hw, 0.6, 0.03, accent);
-    b.fx.quad_facing([Vec3::new(-0.5, 0.05, -0.38), Vec3::new(0.5, 0.05, -0.38), Vec3::new(0.5, 0.05, 0.38), Vec3::new(-0.5, 0.05, 0.38)], Vec3::Y, c4(mul(accent, 0.5)));
+    b.underglow(0.9, 0.32, mul(accent, 0.5));
 }
 
 // ── aircraft ────────────────────────────────────────────────────────────────
@@ -1994,86 +2202,88 @@ pub fn food_cart(k: u8) -> bool {
     matches!(k % 7, 4..=6)
 }
 
-/// [r14-foodtrucks] A food truck as it drives (hatch shut): a step van
-/// with a tall box, the serving hatch on the kerb side (+Z) under a lit
-/// sign board, the type's roof sign (a giant cone on the ice-cream van);
-/// or a three-wheeler cart with a glass counter and a canopy.
+/// [r14-foodtrucks] A food truck: a step van with a tall box, the serving
+/// hatch on the curb side (+Z) under a lit sign board, the type's roof sign
+/// (a giant cone on the ice-cream van); or a three-wheeler cart with a glass
+/// case and a canopy. [r45-cars] With its hatch up while it trades
+/// (`VehicleModel::boxed` 1).
 fn food_truck(b: &mut B, col: [f32; 3]) {
     let k = food_kind(b.m.livery);
     let (_, accent, sign) = food_truck_colors(k);
+    let open = b.m.boxed > 0;
+    let len = body_length(BodyType::FoodTruck);
     if food_cart(k) {
-        // Cab up front, the counter box behind, a canopy over it.
-        let hw = 0.78;
-        b.ext(&[(0.75, 0.38), (1.65, 0.38), (1.7, 0.95), (1.45, 1.75), (0.75, 1.8)], hw - 0.08, col);
-        slope_quad(&mut b.body, (1.68, 1.0), (1.47, 1.7), hw - 0.14, GLASS);
-        b.bx((-0.45, 1.05, 0.0), (2.3, 1.1, hw * 2.0), col);
-        // The glass counter on the kerb side, the menu on the road side.
-        b.body.decal(Vec3::new(-0.45, 1.25, hw + 0.012), Vec3::X, Vec3::Y, 1.9, 0.5, Vec3::Z, c4(GLASS));
-        b.body.decal(Vec3::new(-0.45, 0.72, hw + 0.012), Vec3::X, Vec3::Y, 2.2, 0.16, Vec3::Z, c4(accent));
-        b.body.decal(Vec3::new(-0.45, 1.25, -hw - 0.012), Vec3::X, Vec3::Y, 1.9, 0.5, -Vec3::Z, c4(accent));
-        // Canopy posts and roof.
-        for (x, z) in [(-1.5, hw - 0.05), (0.6, hw - 0.05), (-1.5, -hw + 0.05), (0.6, -hw + 0.05)] {
-            b.bx((x, 1.85, z), (0.05, 0.5, 0.05), TRIM);
+        // A little cab over one front wheel, the counter behind it.
+        let (fx, hw, r) = (1.72, 0.70, 0.26);
+        let shape = CabShape {
+            kind: cab::Cab::Light,
+            fx,
+            cr: 0.58,
+            hw,
+            sill: 0.36,
+            roof: 1.92,
+            nose: vec![(0.36, 0.04), (0.60, 0.0), (0.98, 0.02), (1.10, 0.08), (1.92, 0.36)],
+            screen: (1.12, 1.80),
+            wheels: Vec::new(),
+            door: (0.70, 1.50, 1.12),
+            floor: 0.48,
+            bumper: 0.56,
+            rear: None,
+            bay: false,
+            crew: None,
+            hatch: None,
+        };
+        truck_cab(b, &shape, col);
+        kitchen::cart(b, k, (-1.62, 0.52), 0.78, col, accent, sign, open);
+        b.axle(-1.05, 0.80, r, 0.18);
+        match b.near {
+            Some(d) => rims::single(b, d, fx - 0.42, r, 0.15),
+            None => b.body.pipe(Vec2::new(fx - 0.42, 0.0), Vec2::Y, 0.15, r, r, 8, c4(TYRE)),
         }
-        b.bx((-0.45, 2.12, 0.0), (2.5, 0.06, hw * 2.0 + 0.1), accent);
-        b.lights.boxed(Vec3::new(-0.45, 2.27, 0.0), Vec3::new(1.4, 0.24, 0.06), 0.0, c4(sign));
-        b.axle(-1.1, hw + 0.02, 0.26, 0.18);
-        b.body.pipe(Vec2::new(1.25, 0.0), Vec2::Y, 0.14, 0.26, 0.26, 8, c4(TYRE));
-        b.lamp(1.71, 0.95, 0.0, 0.3, 0.16, 1.0, HEAD);
-        b.lamps(-1.62, 0.8, hw - 0.12, 0.12, 0.12, -1.0, TAIL);
-        b.wear_marks(-1.5, 0.6, 0.6, 1.4, hw);
+        b.lamps(-1.62, 0.66, 0.62, 0.15, 0.09, -1.0, TAIL);
+        b.wear_marks(-1.5, 0.6, 0.55, 0.9, 0.78, col);
         return;
     }
-    let len = body_length(BodyType::FoodTruck);
     let (fx, rx) = (len * 0.5, -len * 0.5);
-    let hw = 1.08;
-    let top = 2.75;
-    // One body: a bonnet, a raked screen, a tall box to the back.
-    b.ext(&[(rx, 0.42), (fx, 0.42), (fx + 0.03, 1.05), (fx - 0.45, 1.3), (fx - 1.05, 2.3), (fx - 1.2, top), (rx, top)], hw, col);
-    slope_quad(&mut b.body, (fx - 0.47, 1.34), (fx - 1.03, 2.24), hw - 0.08, GLASS);
-    b.sides(fx - 1.45, 1.8, hw, 0.6, 0.55, GLASS);
-    // A band of the accent along the bottom, and across the back.
-    b.sides(-0.4, 0.75, hw, len - 1.4, 0.22, accent);
-    b.lamp(rx - 0.005, 1.6, 0.0, hw * 1.9, 0.2, -1.0, accent);
-    // The serving hatch on the kerb side, shut: an accent shutter with a
-    // dark seam; a lit sign board over it on both sides.
-    b.body.decal(Vec3::new(-0.7, 1.62, hw + 0.012), Vec3::X, Vec3::Y, 2.6, 0.95, Vec3::Z, c4(mul(accent, 0.85)));
-    b.body.decal(Vec3::new(-0.7, 1.14, hw + 0.016), Vec3::X, Vec3::Y, 2.7, 0.05, Vec3::Z, c4(TRIM));
-    b.lit_sides(-0.7, 2.38, hw, 2.8, 0.34, sign);
-    // Roof: an air-con unit, and the type's sign.
-    b.bx((-1.9, top + 0.12, 0.0), (0.7, 0.24, 0.8), [0.7, 0.7, 0.72]);
-    match k {
-        // A giant cone and a scoop.
-        0 => {
-            b.body.cylinder(Vec2::new(0.6, 0.0), 0.06, 0.32, top, top + 0.8, 8, c4([0.78, 0.55, 0.25]));
-            b.body.cylinder(Vec2::new(0.6, 0.0), 0.36, 0.2, top + 0.8, top + 1.1, 8, c4([0.95, 0.75, 0.82]));
-            b.lights.boxed(Vec3::new(0.6, top + 1.15, 0.0), Vec3::new(0.12, 0.1, 0.12), 0.0, c4(sign));
-        }
-        // A noodle bowl.
-        2 => {
-            b.body.cylinder(Vec2::new(0.4, 0.0), 0.22, 0.42, top, top + 0.3, 8, c4(accent));
-            b.lights.boxed(Vec3::new(0.4, top + 0.42, 0.0), Vec3::new(0.12, 0.25, 0.04), 0.0, c4(sign));
-        }
-        // A spit: the kebab cone.
-        3 => b.body.cylinder(Vec2::new(0.4, 0.0), 0.12, 0.26, top, top + 0.6, 8, c4([0.5, 0.25, 0.1])),
-        // A lit sign board on the roof.
-        _ => b.lights.boxed(Vec3::new(0.3, top + 0.35, 0.0), Vec3::new(1.4, 0.5, 0.08), 0.0, c4(sign)),
+    let (hw, top, r) = (1.08, 2.75, 0.4);
+    let axles = [fx - 0.95, rx + 1.1];
+    let shape = CabShape {
+        kind: cab::Cab::Van,
+        fx,
+        cr: rx,
+        hw,
+        sill: 0.42,
+        roof: top,
+        nose: vec![(0.42, 0.05), (0.62, 0.0), (0.98, 0.01), (1.13, 0.10), (1.27, 0.38), (1.35, 0.47), (2.34, 1.04), (2.72, 1.20)],
+        screen: (1.37, 2.34),
+        wheels: axles.iter().map(|&x| (x, r)).collect(),
+        door: (fx - 2.12, fx - 0.98, 1.44),
+        floor: 0.66,
+        bumper: 0.72,
+        rear: None,
+        bay: false,
+        crew: None,
+        hatch: open.then_some(kitchen::HATCH),
+    };
+    truck_cab(b, &shape, col);
+    for x in axles {
+        b.axle(x, hw - 0.01, r, 0.26);
     }
-    b.axle(fx - 0.95, hw + 0.02, 0.4, 0.26);
-    b.axle(rx + 1.1, hw + 0.02, 0.4, 0.26);
-    b.bx((fx + 0.05, 0.55, 0.0), (0.12, 0.22, hw * 2.0), TRIM);
-    b.lamps(fx + 0.03, 0.95, hw - 0.22, 0.3, 0.16, 1.0, HEAD);
-    b.lamps(rx - 0.01, 0.9, hw - 0.12, 0.14, 0.4, -1.0, TAIL);
-    b.wear_marks(rx + 0.3, fx - 0.6, 0.6, 2.4, hw);
+    if b.near.is_none() {
+        b.lamps(rx, 1.1, hw - 0.12, 0.10, 0.44, -1.0, TAIL);
+    }
+    // A band of the accent over the wheels.
+    b.sides(-1.0, 1.0, hw, len - 2.3, 0.13, accent);
+    kitchen::truck(b, k, hw, top, col, accent, sign, open);
+    b.wear_marks(rx + 0.3, fx - 0.6, 0.6, 2.4, hw, col);
 }
 
-/// [r14-foodtrucks] What a food truck puts out when it trades, in its own
-/// frame (+X forward, +Z the kerb and the pavement): the hatch open (a lit
-/// counter inside, a steel shelf), the awning raised over the pavement,
-/// an A-board menu, and stools (and a high table) on the pavement; a
-/// cart's umbrella. `body` is lit like the vehicle; `lights` (bulbs under
-/// the awning, the lit menu, the warm hatch) take the glow material, so
-/// they show after dark.
+/// [r14-foodtrucks] What a food truck puts out on the sidewalk when it
+/// trades, in its own frame (+X forward, +Z the curb): an A-board menu, and
+/// stools (and a high table); a cart's umbrella and its side flap. `body` is
+/// lit like the vehicle; `lights` (the lit menu, a cart's bulbs) take the
+/// glow material, so they show after dark. (Its hatch, awning and shelf are
+/// the truck's own: `VehicleModel::boxed` 1.)
 pub fn food_stall(k: u8) -> (MeshData, MeshData) {
     let k = k % 7;
     let (col, accent, sign) = food_truck_colors(k);
@@ -2081,53 +2291,39 @@ pub fn food_stall(k: u8) -> (MeshData, MeshData) {
     let mut lights = MeshData::default();
     let steel = [0.62, 0.63, 0.66];
     let seat = [0.75, 0.12, 0.1];
+    // A stool: a foot, a post, a round seat.
+    let stool = |m: &mut MeshData, x: f32, z: f32, h: f32| {
+        m.cylinder(Vec2::new(x, z), 0.17, 0.15, 0.0, 0.025, 14, c4(TRIM));
+        m.cylinder(Vec2::new(x, z), 0.025, 0.025, 0.025, h - 0.05, 8, c4(steel));
+        m.cylinder(Vec2::new(x, z), 0.165, 0.175, h - 0.06, h, 16, c4(seat));
+    };
     if food_cart(k) {
         let hw = 0.78;
         // An umbrella beside the cart, and a stool or two.
         let (ux, uz) = (0.2, hw + 1.25);
-        body.cylinder(Vec2::new(ux, uz), 0.03, 0.03, 0.0, 2.3, 5, c4(TRIM));
-        body.cylinder(Vec2::new(ux, uz), 1.15, 0.05, 2.0, 2.45, 8, c4(accent));
-        body.cylinder(Vec2::new(ux, uz), 1.17, 1.15, 1.95, 2.0, 8, c4(col));
+        body.cylinder(Vec2::new(ux, uz), 0.022, 0.022, 0.0, 2.42, 8, c4(TRIM));
+        body.cylinder(Vec2::new(ux, uz), 0.26, 0.24, 0.0, 0.07, 14, c4(TRIM));
+        body.cylinder(Vec2::new(ux, uz), 1.15, 0.05, 2.0, 2.45, 16, c4(accent));
+        body.cylinder(Vec2::new(ux, uz), 1.17, 1.15, 1.90, 2.0, 16, c4(col));
         for (x, z) in [(-0.4, hw + 1.6), (0.9, hw + 1.8)] {
-            body.cylinder(Vec2::new(x, z), 0.16, 0.16, 0.0, 0.6, 6, c4(seat));
+            stool(&mut body, x, z, 0.6);
         }
         // The vendor's side flap down as a shelf, a lit string of bulbs.
-        body.boxed(Vec3::new(-0.45, 1.05, hw + 0.2), Vec3::new(1.9, 0.05, 0.38), 0.0, c4(steel));
+        body.boxed(Vec3::new(-0.45, 1.03, hw + 0.2), Vec3::new(1.9, 0.03, 0.38), 0.0, c4(steel));
         for i in 0..5 {
-            lights.boxed(Vec3::new(-1.5 + i as f32 * 0.5, 2.05, hw + 0.06), Vec3::new(0.07, 0.07, 0.07), 0.0, c4([2.8, 2.0, 0.9]));
+            lights.boxed(Vec3::new(-1.5 + i as f32 * 0.5, 1.92, hw + 0.06), Vec3::new(0.05, 0.06, 0.05), 0.0, c4([2.8, 2.0, 0.9]));
         }
-        lights.decal(Vec3::new(-0.45, 1.25, hw + 0.02), Vec3::X, Vec3::Y, 1.8, 0.45, Vec3::Z, c4([1.6, 1.3, 0.8]));
     } else {
         let hw = 1.08;
-        let (x0, x1) = (-2.0, 0.6);
-        let (y0, y1) = (1.15, 2.1);
-        // Inside the open hatch: a lit counter, a steel shelf out over the kerb.
-        lights.decal(Vec3::new((x0 + x1) * 0.5, (y0 + y1) * 0.5, hw + 0.014), Vec3::X, Vec3::Y, x1 - x0, y1 - y0, Vec3::Z, c4([1.5, 1.15, 0.75]));
-        body.boxed(Vec3::new((x0 + x1) * 0.5, y0, hw + 0.2), Vec3::new(x1 - x0 + 0.1, 0.06, 0.42), 0.0, c4(steel));
-        // The awning: the shutter swung up on its struts, out over the
-        // pavement, striped.
-        let a = [Vec3::new(x0 - 0.1, y1 + 0.08, hw), Vec3::new(x1 + 0.1, y1 + 0.08, hw), Vec3::new(x1 + 0.1, y1 + 0.42, hw + 1.25), Vec3::new(x0 - 0.1, y1 + 0.42, hw + 1.25)];
-        body.quad_facing(a, Vec3::new(0.0, 0.95, -0.3), c4(accent));
-        body.quad_facing([a[0] - Vec3::Y * 0.02, a[3] - Vec3::Y * 0.02, a[2] - Vec3::Y * 0.02, a[1] - Vec3::Y * 0.02], Vec3::new(0.0, -0.95, 0.3), c4(mul(accent, 0.6)));
-        for i in 0..4 {
-            let x = x0 + 0.25 + i as f32 * 0.7;
-            body.quad_facing([Vec3::new(x, y1 + 0.095, hw), Vec3::new(x + 0.3, y1 + 0.095, hw), Vec3::new(x + 0.3, y1 + 0.435, hw + 1.25), Vec3::new(x, y1 + 0.435, hw + 1.25)], Vec3::new(0.0, 0.95, -0.3), c4(col));
-        }
-        for x in [x0, x1] {
-            body.tube(Vec3::new(x, y1 - 0.3, hw), Vec3::new(x, y1 + 0.4, hw + 1.2), 0.025, 4, c4(steel));
-        }
-        // Bulbs along the awning's edge.
-        for i in 0..7 {
-            lights.boxed(Vec3::new(x0 + i as f32 * (x1 - x0) / 6.0, y1 + 0.32, hw + 1.22), Vec3::new(0.08, 0.08, 0.08), 0.0, c4([2.8, 2.1, 1.0]));
-        }
-        // A high table and two stools down the pavement behind it.
-        body.cylinder(Vec2::new(-3.1, hw + 1.3), 0.04, 0.04, 0.0, 1.05, 5, c4(TRIM));
-        body.cylinder(Vec2::new(-3.1, hw + 1.3), 0.32, 0.32, 1.05, 1.1, 8, c4(steel));
+        // A high table and two stools down the sidewalk behind it.
+        body.cylinder(Vec2::new(-3.1, hw + 1.3), 0.22, 0.20, 0.0, 0.03, 16, c4(TRIM));
+        body.cylinder(Vec2::new(-3.1, hw + 1.3), 0.03, 0.03, 0.03, 1.05, 8, c4(TRIM));
+        body.cylinder(Vec2::new(-3.1, hw + 1.3), 0.32, 0.32, 1.05, 1.08, 20, c4(steel));
         for (x, z) in [(-3.6, hw + 1.75), (-2.6, hw + 1.85)] {
-            body.cylinder(Vec2::new(x, z), 0.17, 0.17, 0.0, 0.7, 6, c4(seat));
+            stool(&mut body, x, z, 0.7);
         }
     }
-    // An A-board menu on the pavement ahead, its face lit.
+    // An A-board menu on the sidewalk ahead, its face lit.
     let (mx, mz) = if food_cart(k) { (1.8, 1.4) } else { (3.6, 1.9) };
     body.boxed(Vec3::new(mx, 0.5, mz), Vec3::new(0.08, 1.0, 0.6), 0.0, c4([0.08, 0.07, 0.07]));
     for s in [-1.0f32, 1.0] {
@@ -2138,14 +2334,18 @@ pub fn food_stall(k: u8) -> (MeshData, MeshData) {
 
 // ── fleet liveries ──────────────────────────────────────────────────────────
 
-/// Stripes and a lit sign panel for a business fleet, placed for the body.
+/// A business fleet's marks, placed for the body: a stripe and a lit panel
+/// with the trade's word on a van or a box, a decal and a roof sign on a
+/// car, beacons on site and city vehicles.
 fn livery_marks(b: &mut B, accent: [f32; 3], sign: [f32; 3]) {
     let m = *b.m;
-    // [r34-offroad] No marks on a military vehicle: no insignia.
-    if m.livery == Livery::Transit || m.livery == Livery::Military || m.body.is_bus() || m.body == BodyType::DeliveryBot {
+    // [r34-offroad] No marks on a military vehicle: no insignia. (The
+    // emergency services' own are `service`'s.)
+    if matches!(m.livery, Livery::Transit | Livery::Military) || Service::of(m.livery).is_some() || m.body.is_bus() || m.body == BodyType::DeliveryBot {
         return;
     }
-    let len = if m.body == BodyType::Semi { nd_sim::vehicle::semi_length(m.boxed) } else { body_length(m.body) };
+    let len = drawn_length(&m);
+    let word = marks::trade(m.livery);
     match m.body {
         BodyType::DeliveryVan | BodyType::BoxVan | BodyType::PanelTruck | BodyType::GarbageTruck | BodyType::Curtainsider => {
             let (hw, x, y, w, h) = match m.body {
@@ -2153,44 +2353,46 @@ fn livery_marks(b: &mut B, accent: [f32; 3], sign: [f32; 3]) {
                 BodyType::BoxVan => (1.05, -1.2, 1.9, 3.4, 1.4),
                 BodyType::PanelTruck => (1.2, -1.0, 2.2, 4.4, 1.6),
                 BodyType::Curtainsider => (1.22, -1.0, 2.2, 4.4, 1.6),
-                _ => (1.2, -0.8, 2.1, 3.0, 1.3),
+                _ => (1.22, -0.55, 2.1, 3.0, 1.3),
             };
             // A stripe along the bottom and a lit logo panel.
             b.sides(x, y - h * 0.5 - 0.2, hw, w + 0.6, 0.18, accent);
-            if m.livery.base() == Livery::Construction {
-                for i in 0..5 {
-                    b.lamp(-len * 0.5 - 0.01, 0.7 + i as f32 * 0.12, 0.0, 1.8, 0.05, -1.0, if i % 2 == 0 { AMBER } else { [0.05, 0.05, 0.05] });
+            if m.livery.base() == Livery::Construction && m.body != BodyType::GarbageTruck {
+                if b.near.is_some() {
+                    marks::chevrons(b, -len * 0.5 - 0.075, 0.44, 1.5, 0.12, [0.62, 0.38, 0.02], [0.02, 0.02, 0.022]);
+                } else {
+                    for i in 0..3 {
+                        b.lamp(-len * 0.5 - 0.01, 0.38 + i as f32 * 0.09, 0.0, 1.5, 0.05, -1.0, if i % 2 == 0 { AMBER } else { [0.05, 0.05, 0.05] });
+                    }
                 }
             }
             if let Livery::Corp(colour, mark) = m.livery {
                 // [megacorp] The corp's logo, big on the box.
                 corp_logo(b, x, y, hw, (h * 0.85).min(w * 0.6), colour, mark);
             } else {
-                b.sides(x, y, hw, w * 0.5, h * 0.6, accent);
-                b.lit_sides(x, y, hw + 0.005, w * 0.42, h * 0.45, sign);
-                // Brand emblem: a dark square inside the lit panel.
-                b.lit_sides(x, y, hw + 0.01, h * 0.25, h * 0.25, mul(accent, 0.2));
+                marks::side_sign(b, x, y, hw, w * 0.5, h * 0.6, accent, sign, word);
             }
         }
         BodyType::Hatchback | BodyType::Sedan | BodyType::Suv | BodyType::Coupe if m.livery.base() == Livery::Taxi => taxi_marks(b, accent, sign),
         // [r17-goods] A nuclear convoy's escort.
-        BodyType::Suv | BodyType::Pickup if m.livery == Livery::Escort => goods::escort_marks(b, 1.87, 0.97),
+        BodyType::Suv | BodyType::Pickup if m.livery == Livery::Escort => goods::escort_marks(b, 0.97),
         BodyType::Hatchback | BodyType::Sedan | BodyType::Suv | BodyType::Pickup | BodyType::Coupe | BodyType::CyberTruck => {
-            // Door decal and a lit roof topper.
-            b.sides(0.0, 0.7, if matches!(m.body, BodyType::Suv | BodyType::Pickup | BodyType::CyberTruck) { 0.97 } else { 0.89 }, 1.2, 0.3, accent);
-            let roof = match m.body {
-                BodyType::Suv | BodyType::Pickup => 1.87,
-                BodyType::CyberTruck => 1.95,
-                BodyType::Coupe => 1.27,
-                _ => 1.55,
+            // A decal on the doors and a lit sign on the roof.
+            let (hw, y) = match m.body {
+                BodyType::Suv | BodyType::Pickup => (0.97, 0.80),
+                BodyType::CyberTruck => (1.0, 0.86),
+                _ => (0.89, 0.62),
             };
-            b.lights.boxed(Vec3::new(-0.4, roof + 0.13, 0.0), Vec3::new(0.5, 0.22, 0.12), 0.0, c4(sign));
+            b.sides(0.0, y, hw, 1.2, 0.22, accent);
+            if let Some((x, y, _)) = b.roof {
+                marks::roof_sign(b, Vec3::new(x, y, 0.0), Vec3::new(0.16, 0.21, 0.66), word, sign, true);
+            }
         }
         // [r31-vehicles] A delivery scooter's sign is on its top box
         // (`bikes::delivery`).
         BodyType::Scooter | BodyType::Motorcycle => return,
         BodyType::Semi => {
-            b.lit_sides(len * 0.5 - 1.1, 2.75, 1.17, 0.9, 0.3, sign);
+            marks::side_sign(b, len * 0.5 - 2.2 + 0.44, 3.46, 1.12, 0.62, 0.30, accent, sign, word);
             // [megacorp] The logo on the trailer (a bare chassis has none).
             if let Livery::Corp(colour, mark) = m.livery {
                 if nd_sim::vehicle::chassis_of(m.boxed).is_none() {
@@ -2205,16 +2407,14 @@ fn livery_marks(b: &mut B, accent: [f32; 3], sign: [f32; 3]) {
         }
         _ => {}
     }
-    if matches!(m.livery.base(), Livery::Construction | Livery::Utility) {
-        // Beacon on the roof of the cab.
-        let (x, y) = match m.body {
-            BodyType::PanelTruck | BodyType::BoxVan | BodyType::Flatbed | BodyType::Mixer | BodyType::Tipper | BodyType::Curtainsider | BodyType::DrinksTruck | BodyType::CementTanker | BodyType::FlaskCarrier => (len * 0.5 - 1.0, 2.5),
-            BodyType::Semi => (len * 0.5 - 1.0, 3.2),
-            BodyType::GarbageTruck => (len * 0.5 - 1.0, 2.85),
-            BodyType::Pickup => (0.0, 1.9),
-            _ => (0.0, 2.55),
-        };
-        b.lights.boxed(Vec3::new(x, y + 0.08, 0.0), Vec3::new(0.18, 0.14, 0.5), 0.0, c4(AMBER));
+    // Beacons on the cab's roof (some bodies have a light bar there).
+    let bar = matches!(m.body, BodyType::TowTruck | BodyType::HeavyTow | BodyType::GarbageTruck | BodyType::FlaskCarrier);
+    if let (Livery::Construction | Livery::Utility, Some((x, y, hw)), false) = (m.livery.base(), b.roof, bar) {
+        let car = matches!(m.body, BodyType::Hatchback | BodyType::Sedan | BodyType::Suv | BodyType::Pickup | BodyType::Coupe | BodyType::CyberTruck);
+        for s in [-1.0f32, 1.0] {
+            // Beside the sign on a car, over the corners of a cab.
+            marks::beacon(b, Vec3::new(if car { x - 0.02 } else { x }, y, s * if car { 0.47f32.min(hw) } else { hw * 0.72 }));
+        }
     }
 }
 
@@ -2223,8 +2423,10 @@ fn livery_marks(b: &mut B, accent: [f32; 3], sign: [f32; 3]) {
 /// length and height. Above the logo panel on a box, on the cab doors of
 /// the site lorries and wreckers; `None` for bodies with no place for it.
 pub fn name_strip(m: &VehicleModel) -> Option<(f32, f32, f32, f32, f32)> {
-    let len = if m.body == BodyType::Semi { nd_sim::vehicle::semi_length(m.boxed) } else { body_length(m.body) };
-    let fx = len * 0.5;
+    if Service::of(m.livery).is_some() {
+        return None;
+    }
+    let fx = drawn_length(m) * 0.5;
     Some(match m.body {
         BodyType::DeliveryVan => (-0.6, 2.12, 1.0, 2.6, 0.34),
         BodyType::BoxVan => (-1.2, 2.72, 1.05, 3.4, 0.42),
@@ -2232,9 +2434,9 @@ pub fn name_strip(m: &VehicleModel) -> Option<(f32, f32, f32, f32, f32)> {
         BodyType::Curtainsider => (-1.0, 3.12, 1.22, 4.4, 0.46),
         BodyType::GarbageTruck => (-0.8, 2.86, 1.2, 3.0, 0.4),
         BodyType::Semi if nd_sim::vehicle::chassis_of(m.boxed).is_none() => (-1.4, 3.45, crate::CONTAINER_W * 0.5, 5.0, 0.48),
-        BodyType::Flatbed | BodyType::Mixer | BodyType::Tipper | BodyType::DrinksTruck | BodyType::CementTanker | BodyType::FlaskCarrier => (fx - 0.95, 1.22, if m.body == BodyType::FlaskCarrier { 1.2 } else { 1.17 }, 0.95, 0.28),
-        BodyType::TowTruck => (fx - 1.05, 1.12, 1.0, 0.9, 0.26),
-        BodyType::HeavyTow => (fx - 1.25, 1.32, 1.2, 1.1, 0.3),
+        BodyType::Flatbed | BodyType::Mixer | BodyType::Tipper | BodyType::DrinksTruck | BodyType::CementTanker | BodyType::FlaskCarrier => (fx - 0.84, 1.46, if m.body == BodyType::FlaskCarrier { 1.2 } else { 1.17 }, 0.95, 0.26),
+        BodyType::TowTruck => (fx - 0.84, 1.10, 1.0, 0.85, 0.26),
+        BodyType::HeavyTow => (fx - 0.86, 1.50, 1.2, 0.95, 0.28),
         _ => return None,
     })
 }
@@ -2270,47 +2472,30 @@ pub fn fleet_name_mesh(model: &VehicleModel, pal: &Palette) -> Option<MeshData> 
     Some(m)
 }
 
-/// [taxis] A cab: a checker band along both sides, a wide lit TAXI sign on
-/// the roof (two bright faces, readable from above and from the street), a
-/// neon sill strip and underglow in the cab's accent so the fleet glows at
-/// night: the cyberpunk cab.
+/// [taxis] A cab: a checker band along the doors, the lit TAXI sign across
+/// the roof (dark while the cab is hired: `boxed` 1 in the variant), a neon
+/// strip along the sills and an underglow in the cab's accent.
 fn taxi_marks(b: &mut B, dark: [f32; 3], sign: [f32; 3]) {
     let m = *b.m;
-    let len = body_length(m.body);
-    let tall = matches!(m.body, BodyType::Suv);
-    let hw = match m.body {
-        BodyType::Hatchback => 0.84,
-        BodyType::Suv => 0.97,
-        BodyType::Coupe => 0.93,
-        _ => 0.89,
-    };
-    let roof = match m.body {
-        BodyType::Suv => 1.87,
-        BodyType::Coupe => 1.27,
-        _ => 1.5,
-    };
-    // Checker band: alternating dark squares along the doors.
-    let y = if tall { 0.95 } else { 0.72 };
-    let sq = 0.16;
-    let n = ((len * 0.62) / sq) as i32;
-    let x0 = -(n as f32) * sq * 0.5;
+    let CarDims { len, sill, belt, hw, ax_f, ax_r, r, .. } = CarDims::of(&m);
+    // Two rows of squares between the wheels.
+    let sq = 0.105;
+    let y = lerp_f(sill, belt, 0.62) - sq * 0.5;
+    let (x0, x1) = (ax_r + r + 0.14, ax_f - r - 0.14);
+    let n = ((x1 - x0) / sq) as i32;
+    let x0 = (x0 + x1 - n as f32 * sq) * 0.5;
     for i in 0..n {
-        for row in 0..2 {
-            if (i + row) % 2 == 0 {
-                let x = x0 + (i as f32 + 0.5) * sq;
-                b.sides(x, y + row as f32 * sq, hw + 0.004, sq, sq, dark);
-            }
-        }
+        let row = i % 2;
+        b.sides(x0 + (i as f32 + 0.5) * sq, y + row as f32 * sq, hw + 0.004, sq, sq, dark);
     }
-    // Roof sign: a lit box across the roof, its top lit too for the
-    // camera overhead.
-    if b.detail {
-        b.bx((-0.25, roof + 0.03, 0.0), (0.9, 0.06, 0.7), dark);
+    if let Some((x, y, _)) = b.roof {
+        marks::roof_sign(b, Vec3::new(x, y, 0.0), Vec3::new(0.23, 0.20, 0.76), "TAXI", sign, false);
     }
-    b.lights.boxed(Vec3::new(-0.25, roof + 0.2, 0.0), Vec3::new(0.75, 0.26, 0.6), 0.0, c4(sign));
-    // Neon sill strip and underglow in the cab's accent.
     let neon = at(&b.pal.vehicle_neon, m.paint as usize);
-    b.lit_sides(0.0, if tall { 0.46 } else { 0.32 }, hw, len * 0.7, 0.05, neon);
+    match (&b.form, b.near) {
+        (Some(f), Some(d)) => kit::sill_light(&mut b.lights, f, d.close(), neon),
+        _ => b.lit_sides(0.0, sill + 0.04, hw, len * 0.5, 0.05, neon),
+    }
     b.underglow(len * 0.85, hw * 1.05, neon);
 }
 
@@ -2408,7 +2593,7 @@ mod tests {
         assert!((bus.gear.front - (bus_len() * 0.5 - 2.8)).abs() < 0.01 && (bus.gear.rear + bus_len() * 0.5 - 3.4).abs() < 0.01, "{:?}", bus.gear);
         for (body, boxed) in [(BodyType::Semi, 0), (BodyType::Semi, nd_sim::vehicle::CHASSIS_20), (BodyType::Semi, nd_sim::vehicle::CHASSIS_40), (BodyType::ArticulatedBus, 0)] {
             let model = VehicleModel { body, boxed, livery: Livery::Corp(2, 3), ..Default::default() };
-            for v in [vehicle_mesh(&model), vehicle_mesh_near(&model, crate::palette::default_palette(), NearDetail(3)).unwrap()] {
+            for v in [vehicle_mesh(&model), vehicle_mesh_near(&model, crate::palette::default_palette(), NearDetail::Near).unwrap()] {
                 let j = v.gear.joint.unwrap_or_else(|| panic!("{model:?} has no joint"));
                 assert!(j.axle < j.pivot - 3.0, "{model:?}: {j:?}");
                 assert!(j.pivot < v.gear.front && (j.pivot - v.gear.rear).abs() < 1.5, "{model:?}: pivot {j:?} gear {:?}", v.gear);
@@ -2443,8 +2628,8 @@ mod tests {
         }
         models.push(VehicleModel { body: BodyType::ArticulatedBus, ..Default::default() });
         for m in &models {
-            for step in 1..=NearDetail::MAX {
-                let Some(v) = vehicle_mesh_near(m, pal, NearDetail(step)) else { continue };
+            for step in NearDetail::ALL {
+                let Some(v) = vehicle_mesh_near(m, pal, step) else { continue };
                 if v.wheels.is_empty() {
                     continue;
                 }
@@ -2452,12 +2637,12 @@ mod tests {
                 let j = g.joint.unwrap_or_else(|| panic!("{m:?} has no joint"));
                 let on_axle = |x: f32, a: f32| (x - a).abs() < 0.05;
                 let tractor: Vec<_> = v.wheels.iter().filter(|w| on_axle(w.centre.x, g.front) || on_axle(w.centre.x, g.rear)).collect();
-                assert!(tractor.len() >= 4, "step {step} {m:?}: tractor wheels {tractor:?} gear {g:?}");
-                assert!(tractor.iter().all(|w| !w.trailer), "step {step} {m:?}: a tractor wheel is on the trailer: {tractor:?} gear {g:?}");
+                assert!(tractor.len() >= 4, "{step:?} {m:?}: tractor wheels {tractor:?} gear {g:?}");
+                assert!(tractor.iter().all(|w| !w.trailer), "{step:?} {m:?}: a tractor wheel is on the trailer: {tractor:?} gear {g:?}");
                 let trailer: Vec<_> = v.wheels.iter().filter(|w| w.trailer).collect();
-                assert!(!trailer.is_empty(), "step {step} {m:?}: no trailer wheels");
-                assert!(trailer.iter().all(|w| w.centre.x < j.pivot - 2.0), "step {step} {m:?}: {trailer:?} {j:?}");
-                assert_eq!(tractor.len() + trailer.len(), v.wheels.len(), "step {step} {m:?}: a wheel on neither axle group");
+                assert!(!trailer.is_empty(), "{step:?} {m:?}: no trailer wheels");
+                assert!(trailer.iter().all(|w| w.centre.x < j.pivot - 2.0), "{step:?} {m:?}: {trailer:?} {j:?}");
+                assert_eq!(tractor.len() + trailer.len(), v.wheels.len(), "{step:?} {m:?}: a wheel on neither axle group");
             }
         }
     }
@@ -2473,7 +2658,7 @@ mod tests {
             let m = bike_model(kind);
             assert_eq!(bike_kind(&m), Some(kind));
             let far = vehicle_mesh(&m);
-            let near = vehicle_mesh_near(&m, &pal, NearDetail(3)).expect("near");
+            let near = vehicle_mesh_near(&m, &pal, NearDetail::Near).expect("near");
             assert_eq!(near.wheels.len(), 2, "{kind:?}");
             assert!(near.wheels.iter().filter(|w| w.steer).count() == 1, "{kind:?}: the front wheel steers");
             for v in [&far, &near] {
@@ -2485,7 +2670,7 @@ mod tests {
                 assert!((1.4..1.9).contains(&top), "{kind:?}: top at {top}");
             }
             let wb = far.gear.wheelbase();
-            assert!((1.25..1.7).contains(&wb), "{kind:?}: wheelbase {wb}");
+            assert!((1.25..if kind == BikeKind::LowRider { 2.0 } else { 1.7 }).contains(&wb), "{kind:?}: wheelbase {wb}");
             shapes.push((kind, (far.body.positions.len(), (wb * 100.0) as i32)));
         }
         for i in 0..shapes.len() {
@@ -2494,8 +2679,99 @@ mod tests {
             }
         }
         // Every kind turns up among the models the city draws.
-        let seen: std::collections::HashSet<BikeKind> = (0..PAINTS).flat_map(|paint| [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive].into_iter().flat_map(move |class| [BodyType::Motorcycle, BodyType::Scooter].into_iter().map(move |body| VehicleModel { body, class, paint, ..Default::default() }))).chain([VehicleModel { body: BodyType::Scooter, livery: Livery::Pizza, ..Default::default() }]).filter_map(|m| bike_kind(&m)).collect();
+        let seen: std::collections::HashSet<BikeKind> = (0..PAINTS).flat_map(|paint| [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive].into_iter().flat_map(move |class| [BodyType::Motorcycle, BodyType::Scooter, BodyType::AkiraBike].into_iter().map(move |body| VehicleModel { body, class, paint, ..Default::default() }))).chain([VehicleModel { body: BodyType::Scooter, livery: Livery::Pizza, ..Default::default() }]).filter_map(|m| bike_kind(&m)).collect();
         assert_eq!(seen.len(), BikeKind::ALL.len());
+    }
+
+    /// [r45-cars] A crashed vehicle blinks from its own four corners: every
+    /// kind that drives has a turn signal at each, on the body, both sides
+    /// alike (a tractor's trailer keeps its own dark).
+    #[test]
+    fn a_crashed_vehicle_blinks_from_its_corners() {
+        let pal = Palette::default();
+        for body in BodyType::ALL {
+            for paint in 0..4u8 {
+                let m = VehicleModel { body, paint, class: [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive][paint as usize % 3], tuned: paint == 3, ..VehicleModel::default() };
+                if body.flies() || body == BodyType::DeliveryBot {
+                    continue;
+                }
+                let v = vehicle_mesh_near(&m, &pal, NearDetail::Near).unwrap();
+                let lamps: Vec<Vec3> = v.hazards.positions.chunks(24).map(|c| c.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / c.len() as f32).collect();
+                assert!(lamps.len() == 4 || lamps.len() == 2 && !v.trailer_lights.is_empty(), "{m:?}: {lamps:?}");
+                let half = drawn_length(&m) * 0.5;
+                for (i, p) in lamps.iter().enumerate() {
+                    let end = if i < 2 { 1.0 } else { -1.0 };
+                    let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+                    assert!(p.z * side > 0.0 && (0.3..1.5).contains(&p.y), "{m:?}: {lamps:?}");
+                    if v.trailer_lights.is_empty() {
+                        assert!(p.x * end > half * if body.two_wheeler() { 0.4 } else { 0.55 }, "{m:?}: {p:?}, {half} m to the end");
+                    }
+                    let near = v.body.positions.iter().map(|q| Vec3::from(*q).distance(*p)).fold(f32::MAX, f32::min);
+                    assert!(near < 0.30, "{m:?}: a lamp in the air at {p:?}, {near} m off");
+                }
+                for q in lamps.chunks(2) {
+                    assert!((q[0].x - q[1].x).abs() < 0.12 && (q[0].y - q[1].y).abs() < 0.12, "{m:?}: {lamps:?}");
+                }
+            }
+        }
+    }
+
+    /// [r45-cars] Nobody sits on a parked two-wheeler: it has lost its
+    /// rider, helmet and all, and nothing else, at every distance.
+    #[test]
+    fn nobody_sits_on_a_parked_bike() {
+        let pal = Palette::default();
+        for kind in BikeKind::ALL {
+            let m = bike_model(kind);
+            for d in [None, Some(NearDetail::Near), Some(NearDetail::Close)] {
+                let [ridden, parked] = [m, standing(&m)].map(|m| d.map_or_else(|| vehicle_mesh(&m), |d| vehicle_mesh_near(&m, &pal, d).unwrap()));
+                let top = |v: &VehicleMesh| v.body.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
+                assert!(top(&parked) + 0.1 < top(&ridden), "{kind:?} {d:?}: {} m high, {} ridden", top(&parked), top(&ridden));
+                assert_eq!(parked.wheels.len(), ridden.wheels.len());
+                let floor = parked.body.positions.iter().map(|p| p[1]).fold(1.0, f32::min);
+                assert!(floor > -0.02, "{kind:?} {d:?}: {floor} m under the ground");
+            }
+        }
+        let car = VehicleModel { body: BodyType::Semi, boxed: nd_sim::vehicle::CHASSIS_40, ..Default::default() };
+        assert_eq!(standing(&car), car, "a truck keeps its load");
+    }
+
+    /// [r45-cars] No rider's helmet floats over the collar, and a bike's
+    /// wheel is open between its spokes (its rim used to be a drum with a
+    /// lid on either side).
+    #[test]
+    fn a_biker_has_a_neck_and_the_wheels_have_spokes() {
+        let pal = Palette::default();
+        for kind in BikeKind::ALL {
+            let m = bike_model(kind);
+            for step in [NearDetail::Near, NearDetail::Close] {
+                let v = vehicle_mesh_near(&m, &pal, step).unwrap();
+                let top = v.body.positions.iter().map(|p| Vec3::from(*p)).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+                // What there is of the body around a line down from the crown.
+                let mut spans: Vec<(f32, f32)> = v.body.indices.chunks(3).map(|t| [0, 1, 2].map(|k| Vec3::from(v.body.positions[t[k] as usize]))).filter(|t| t.iter().all(|p| Vec2::new(p.x - top.x, p.z).length() < 0.24)).map(|t| t.iter().fold((f32::MAX, f32::MIN), |r, p| (r.0.min(p.y), r.1.max(p.y)))).collect();
+                spans.sort_by(|a, b| b.1.total_cmp(&a.1));
+                let mut low = top.y;
+                for (lo, hi) in spans {
+                    assert!(hi > low - 1e-3 || low < top.y - 0.42, "{kind:?} {step:?}: nothing between {low} and {hi} m, crown at {}", top.y);
+                    low = low.min(lo);
+                }
+                assert_eq!(v.body.uvs.iter().filter(|uv| uv[0].round() as u8 == kind::PLATE).count(), 4, "{kind:?} {step:?}: its number");
+                for w in &v.wheels {
+                    let mesh = &v.wheel_meshes[w.mesh];
+                    let rim = w.radius - mesh.positions.iter().map(|p| p[2]).fold(0.0f32, f32::max) - 0.025;
+                    let open = (0..72).filter(|i| {
+                        let a = (*i as f32 + 0.5) / 72.0 * std::f32::consts::TAU;
+                        let q = Vec2::new(a.cos(), a.sin()) * rim * 0.86;
+                        !mesh.indices.chunks(3).any(|t| {
+                            let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(mesh.positions[t[k] as usize]).truncate() - q);
+                            let s = [a.perp_dot(b), b.perp_dot(c), c.perp_dot(a)];
+                            s.iter().all(|x| *x > 0.0) || s.iter().all(|x| *x < 0.0)
+                        })
+                    }).count();
+                    assert!(open > 28, "{kind:?} {step:?}: {open} of 72 looks through the wheel beside its disc are free");
+                }
+            }
+        }
     }
 
     fn bus_len() -> f32 {
@@ -2520,7 +2796,7 @@ mod tests {
                 assert_eq!(mesh.positions.len(), mesh.colors.len());
             }
             // Stands on the ground and within its length.
-            let len = body_length(m.body);
+            let len = drawn_length(&m);
             let (lo, hi) = v.body.positions.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])));
             assert!(lo >= -0.01 && lo < 0.2, "{m:?} floats or sinks: lowest point {lo}");
             assert!(hi < 4.2, "{m:?} is {hi} m tall");
@@ -2544,8 +2820,8 @@ mod tests {
     #[test]
     fn near_variants_are_finite_under_budget_and_match_the_far_size() {
         let pal = Palette::default();
-        for step in 1..=NearDetail::MAX {
-            let d = NearDetail(step);
+        let mut wrong: std::collections::BTreeSet<String> = Default::default();
+        for d in NearDetail::ALL {
             let mut worst = (0, String::new());
             for m in catalogue() {
                 let Some(v) = vehicle_mesh_near(&m, &pal, d) else {
@@ -2553,7 +2829,10 @@ mod tests {
                     continue;
                 };
                 let t = v.triangles();
-                assert!(t <= d.budget_for(m.body), "step {step}: {m:?} has {t} triangles, budget {}", d.budget_for(m.body));
+                let mut say = |what: String| wrong.insert(format!("{d:?} {:?} {:?} {:?} {}: {what}", m.body, m.livery, m.class, m.boxed));
+                if t > d.budget_for(&m) {
+                    say(format!("{t} triangles, budget {}", d.budget_for(&m)));
+                }
                 if t > worst.0 {
                     worst = (t, format!("{m:?}"));
                 }
@@ -2581,18 +2860,31 @@ mod tests {
                 }
                 let whole = v.body_with_wheels();
                 let far = vehicle_mesh(&m);
-                let len = body_length(m.body);
-                let (lo, hi) = whole.positions.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])));
-                assert!(lo >= -0.01 && lo < 0.2, "{m:?} near floats or sinks: lowest point {lo}");
-                let far_hi = far.body.positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
-                assert!((hi - far_hi).abs() < 0.25, "{m:?}: near {hi:.2} m tall, far {far_hi:.2}");
+                let len = drawn_length(&m);
+                let lo = whole.positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+                if !(-0.01..0.2).contains(&lo) {
+                    say(format!("floats or sinks: lowest point {lo}"));
+                }
+                // How tall: what more than a whip antenna reaches, signs too.
+                let tall = |parts: [&MeshData; 2]| {
+                    let mut y: Vec<f32> = parts.iter().flat_map(|m| m.positions.iter().map(|p| p[1])).collect();
+                    y.sort_by(f32::total_cmp);
+                    y[y.len() - 1 - (y.len() / 200).min(60)]
+                };
+                let (hi, far_hi) = (tall([&whole, &v.lights]), tall([&far.body, &far.lights]));
+                if (hi - far_hi).abs() > 0.25 {
+                    say(format!("{hi:.2} m tall, far {far_hi:.2}"));
+                }
                 let reach = whole.positions.iter().map(|p| p[0].abs()).fold(0.0, f32::max);
                 if m.body != BodyType::Semi {
-                    assert!(reach <= len * 0.5 + 0.2, "{m:?} near reaches {reach} m, length {len}");
+                    if reach > len * 0.5 + 0.2 {
+                        say(format!("reaches {reach} m, half its length {}", len * 0.5));
+                    }
                 }
             }
-            eprintln!("step {step}: heaviest near variant {} triangles, {}", worst.0, worst.1);
+            eprintln!("{d:?}: heaviest variant {} triangles, {}", worst.0, worst.1);
         }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// [r17-cars] Near cars are smooth: most of a saloon's skin shares
@@ -2602,7 +2894,7 @@ mod tests {
     fn near_cars_are_rounded_and_tagged() {
         let pal = Palette::default();
         let m = VehicleModel { body: BodyType::Sedan, class: VehicleClass::Mid, ..Default::default() };
-        let v = vehicle_mesh_near(&m, &pal, NearDetail(3)).unwrap();
+        let v = vehicle_mesh_near(&m, &pal, NearDetail::Near).unwrap();
         // Distinct normal directions: a rounded body has many.
         let mut dirs: Vec<[i32; 3]> = v.body.normals.iter().map(|n| [(n[0] * 20.0) as i32, (n[1] * 20.0) as i32, (n[2] * 20.0) as i32]).collect();
         dirs.sort();
@@ -2650,8 +2942,8 @@ mod tests {
         for body in BodyType::ALL {
             let n = |class, tuned, livery| vehicle_mesh(&VehicleModel { body, class, tuned, livery, wear: 2, paint: 1, boxed: 0, ..Default::default() }).triangles();
             eprintln!("{:16} cheap {:4} mid {:4} exp {:4} tuned {:4} livery {:4}", body.label(), n(VehicleClass::Cheap, false, Livery::None), n(VehicleClass::Mid, false, Livery::None), n(VehicleClass::Expensive, false, Livery::None), n(VehicleClass::Expensive, true, Livery::None), n(VehicleClass::Mid, false, Livery::Pizza));
-            let nn = |step: u8, class, tuned| vehicle_mesh_near(&VehicleModel { body, class, tuned, livery: Livery::None, wear: 2, paint: 1, boxed: 0, ..Default::default() }, &Palette::default(), NearDetail(step)).map_or(0, |v| v.triangles());
-            eprintln!("{:16} near mid by step {:?} exp tuned by step {:?}", "", (1..=NearDetail::MAX).map(|s| nn(s, VehicleClass::Mid, false)).collect::<Vec<_>>(), (1..=NearDetail::MAX).map(|s| nn(s, VehicleClass::Expensive, true)).collect::<Vec<_>>());
+            let nn = |d, class, tuned| vehicle_mesh_near(&VehicleModel { body, class, tuned, livery: Livery::None, wear: 2, paint: 1, boxed: 0, ..Default::default() }, &Palette::default(), d).map_or(0, |v| v.triangles());
+            eprintln!("{:16} near and close, mid {:?} exp tuned {:?}", "", NearDetail::ALL.map(|d| nn(d, VehicleClass::Mid, false)), NearDetail::ALL.map(|d| nn(d, VehicleClass::Expensive, true)));
         }
     }
 
@@ -2774,7 +3066,7 @@ mod tests {
     fn the_mixer_drum_is_a_turning_part() {
         let pal = Palette::default();
         let m = VehicleModel { body: BodyType::Mixer, ..Default::default() };
-        let v = vehicle_mesh_near(&m, &pal, NearDetail(3)).unwrap();
+        let v = vehicle_mesh_near(&m, &pal, NearDetail::Near).unwrap();
         let d = v.spinner.as_ref().expect("the mixer's drum turns");
         assert!(d.mesh.indices.len() / 3 > 100, "drum and fins: {} triangles", d.mesh.indices.len() / 3);
         assert_eq!(d.mesh.uvs.len(), d.mesh.positions.len());
@@ -2785,6 +3077,737 @@ mod tests {
         assert_eq!(whole.indices.len(), v.body.indices.len() + v.wheels.iter().map(|w| v.wheel_meshes[w.mesh].indices.len()).sum::<usize>() + d.mesh.indices.len());
         assert!(vehicle_mesh(&m).spinner.is_none(), "far: the drum is in the body");
         let car = VehicleModel { body: BodyType::Sedan, ..Default::default() };
-        assert!(vehicle_mesh_near(&car, &pal, NearDetail(3)).unwrap().spinner.is_none());
+        assert!(vehicle_mesh_near(&car, &pal, NearDetail::Near).unwrap().spinner.is_none());
+    }
+
+    /// Every build, height and hair a sitter can have.
+    fn sitters() -> Vec<(crate::people_near::NearKey, f32)> {
+        use crate::people::{PersonKey, SKIN_STEPS};
+        use crate::people_near::{Carry, NearExtras, NearKey};
+        let mut out = Vec::new();
+        for (build, stature, child) in [(0u8, 0.88, false), (1, 1.0, false), (2, 1.12, false), (2, 0.9, false), (0, 1.12, false), (1, 0.62, true)] {
+            for style in 0..7u8 {
+                let base = PersonKey { style, outfit: style % 7, build, child, skin: 3 % SKIN_STEPS, hair: 2, fav: [1, 4], wear: 1, ride: false, tourist: false, sit: 0, bike: 0 };
+                out.push((NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false } }, stature));
+            }
+        }
+        out
+    }
+
+    /// [r45-cars] Whoever sits in a car, of any build, height and hair,
+    /// stays under its roof and inside its doors and glass; a driver's
+    /// hands are on the wheel.
+    #[test]
+    fn everyone_fits_in_the_seat_they_take() {
+        use crate::people_near::seated_person_mesh;
+        let pal = Palette::default();
+        for body in [BodyType::Hatchback, BodyType::Sedan, BodyType::Coupe, BodyType::Suv, BodyType::Pickup] {
+            for class in [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive] {
+                let m = VehicleModel { body, class, ..Default::default() };
+                let f = form::Form::of(&m);
+                let seats = vehicle_mesh_near(&m, &pal, NearDetail::Close).unwrap().seats;
+                assert!(seats.len() >= 2 && seats[0].wheel.is_some(), "{m:?}");
+                for (i, seat) in seats.iter().enumerate() {
+                    for (who, stature) in sitters() {
+                        if who.base.child && i < 2 {
+                            continue;
+                        }
+                        let mesh = seated_person_mesh(&who, stature, seat);
+                        for p in &mesh.positions {
+                            let p = Vec3::from(*p);
+                            assert!(p.y <= seat.ceiling + 1e-3, "{body:?} {class:?} seat {i}: {p:?} through the roof");
+                            // (The two solids are the outside: glass and
+                            // door skin with their linings are inside
+                            // them, and the cabin runs through both.)
+                            let out = f.green(p).min(f.low(p));
+                            assert!(out < -0.02, "{body:?} {class:?} seat {i} {who:?} {stature}: {p:?} is {out} from the outside");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// [r45-cars] In every vehicle with a cabin, buses and trucks too:
+    /// nothing of a sitter is on the far side of the paint or the glass as
+    /// seen from their chest, or over the ceiling; the driver's hands are on
+    /// the wheel.
+    #[test]
+    fn no_sitter_pokes_through_paint_or_glass() {
+        use crate::people_near::seated_person_mesh;
+        let pal = Palette::default();
+        let mut models: Vec<VehicleModel> = BodyType::ALL.into_iter().filter(|&b| has_near(b) && !matches!(b, BodyType::Motorcycle | BodyType::AkiraBike | BodyType::Scooter)).map(|body| VehicleModel { body, class: VehicleClass::Mid, ..Default::default() }).collect();
+        models.extend(Service::ALL.map(Service::model));
+        models.extend([2, 6].map(|k| VehicleModel { body: BodyType::FoodTruck, livery: Livery::FoodTruck(k), boxed: 1, ..Default::default() }));
+        let mut wrong: std::collections::BTreeMap<String, (usize, String)> = Default::default();
+        for m in models {
+            let mut say = |what: &str, seat: usize, text: String| {
+                let e = wrong.entry(format!("{:?} {:?} seat {seat}: {what}", m.body, m.livery)).or_insert((0, text));
+                e.0 += 1;
+            };
+            let v = vehicle_mesh_near(&m, &pal, NearDetail::Close).unwrap();
+            assert!(v.seats.first().is_some_and(|s| s.wheel.is_some()), "{m:?}: nobody can drive it");
+            // Paint and glass, as triangles.
+            let mut skin: Vec<[Vec3; 3]> = v.glass.indices.chunks(3).map(|t| [0, 1, 2].map(|k| Vec3::from(v.glass.positions[t[k] as usize]))).collect();
+            skin.extend(v.body.indices.chunks(3).filter(|t| v.body.uvs[t[0] as usize][0].round() as u8 == kind::PAINT).map(|t| [0, 1, 2].map(|k| Vec3::from(v.body.positions[t[k] as usize]))));
+            let n = v.seats.len();
+            // (A bus: the driver, then every seventh seat and the last.)
+            for (i, seat) in v.seats.iter().enumerate().filter(|(i, _)| n <= 6 || i % 7 == 0 || i + 1 == n) {
+                let chest = seat.hip + Vec3::new(0.02, 0.30, 0.0);
+                let near: Vec<&[Vec3; 3]> = skin.iter().filter(|t| t.iter().any(|p| p.distance(chest) < 1.6)).collect();
+                for (who, stature) in sitters() {
+                    if who.base.child && i < 2 {
+                        continue;
+                    }
+                    let mesh = seated_person_mesh(&who, stature, seat);
+                    let top = mesh.positions.iter().map(|p| p[1]).fold(0.0f32, f32::max);
+                    if top > seat.ceiling + 1e-3 {
+                        say("over the ceiling", i, format!("{top} over {} ({stature} style {})", seat.ceiling, who.base.style));
+                    }
+                    // The farthest point of them each way.
+                    let ends: std::collections::BTreeSet<usize> = (0..90)
+                        .map(|k| {
+                            let (y, a) = (1.0 - (k as f32 + 0.5) / 45.0, k as f32 * 2.399_963);
+                            let r = (1.0 - y * y).max(0.0).sqrt();
+                            let dir = Vec3::new(r * a.cos(), y, r * a.sin());
+                            let far = |p: &[f32; 3]| (Vec3::from(*p) - chest).dot(dir);
+                            (0..mesh.positions.len()).max_by(|&a, &b| far(&mesh.positions[a]).total_cmp(&far(&mesh.positions[b]))).unwrap()
+                        })
+                        .collect();
+                    for e in ends {
+                        let p = Vec3::from(mesh.positions[e]);
+                        let hit = near.iter().find(|t| crosses(chest, p, t));
+                        if let Some(t) = hit {
+                            say("through the skin", i, format!("{p:.2?} through {:.2?} ({stature} build {} style {})", t[0], who.base.build, who.base.style));
+                        }
+                    }
+                    if let Some(w) = &seat.wheel {
+                        for s in [-1.0f32, 1.0] {
+                            let rim = w.rim(s * 1.35);
+                            let near = mesh.positions.iter().map(|p| Vec3::from(*p).distance(rim)).fold(f32::MAX, f32::min);
+                            if near > 0.05 {
+                                say("hand off the wheel", i, format!("{near} m ({stature})"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Whether the way from `a` to `b` goes through a triangle.
+    fn crosses(a: Vec3, b: Vec3, t: &[Vec3; 3]) -> bool {
+        let (d, e1, e2) = (b - a, t[1] - t[0], t[2] - t[0]);
+        let h = d.cross(e2);
+        let det = e1.dot(h);
+        if det.abs() < 1e-12 {
+            return false;
+        }
+        let s = a - t[0];
+        let u = s.dot(h) / det;
+        let q = s.cross(e1);
+        let v = d.dot(q) / det;
+        let w = e2.dot(q) / det;
+        u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&w)
+    }
+
+    /// How far a ray from `at` along `dir` gets before it meets a mesh.
+    fn first_hit(m: &MeshData, at: Vec3, dir: Vec3) -> Option<f32> {
+        (1..=600).map(|i| i as f32 * 0.01).find(|&t| m.indices.chunks(3).any(|k| crosses(at + dir * (t - 0.01), at + dir * t, &[0, 1, 2].map(|j| Vec3::from(m.positions[k[j] as usize])))))
+    }
+
+    /// [r45-cars] The emergency services' vehicles are bodies of the same
+    /// make as the rest, one length at every level, and their warning lamps
+    /// shine over the dark lenses drawn on them.
+    #[test]
+    fn emergency_vehicles_flash_over_their_own_lamps() {
+        let pal = Palette::default();
+        for s in Service::ALL {
+            let m = s.model();
+            assert_eq!(Service::of(m.livery), Some(s));
+            let (far, close) = (vehicle_mesh(&m), vehicle_mesh_near(&m, &pal, NearDetail::Close).unwrap());
+            for v in [&far, &close] {
+                let (lo, hi) = v.body.positions.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p[0]), b.max(p[0])));
+                let half = drawn_length(&m) * 0.5;
+                assert!((hi - half).abs() < 0.25 && (lo + half).abs() < 0.25, "{s:?}: drawn from {lo} to {hi} m, {} m long", half * 2.0);
+            }
+        }
+        // A tow truck's flash like them.
+        let tow = |body| VehicleModel { body, class: VehicleClass::Mid, livery: Livery::Utility, wear: 1, paint: 3, ..VehicleModel::default() };
+        for m in Service::ALL.map(Service::model).into_iter().chain([tow(BodyType::TowTruck), tow(BodyType::HeavyTow)]) {
+            for v in [vehicle_mesh(&m), vehicle_mesh_near(&m, &pal, NearDetail::Near).unwrap(), vehicle_mesh_near(&m, &pal, NearDetail::Close).unwrap()] {
+                assert_eq!(v.switched.len(), 2, "{:?} {:?}", m.body, m.livery);
+                for (half, side) in v.switched.iter().zip([-1.0f32, 1.0]) {
+                    assert!(!half.is_empty(), "{:?}", m.body);
+                    for t in half.indices.chunks(3) {
+                        let c = t.iter().map(|&i| Vec3::from(half.positions[i as usize])).sum::<Vec3>() / 3.0;
+                        assert!(c.z * side > 0.0, "{:?}: a lamp of the other half at {c:?}", m.body);
+                        let lens = v.body.positions.iter().map(|p| Vec3::from(*p).distance(c)).fold(f32::MAX, f32::min);
+                        assert!(lens < 0.45, "{:?}: a lamp in the air at {c:?}, {lens} m from the body", m.body);
+                    }
+                }
+                // Dark until the renderer switches them on.
+                let bar = v.switched.iter().flat_map(|h| h.positions.iter()).map(|p| p[1]).fold(0.0, f32::max);
+                assert!(v.lights.positions.iter().all(|p| p[1] < bar - 0.09), "{:?}: a lamp on the roof is always on", m.body);
+            }
+        }
+        // The police car is black and white.
+        let v = vehicle_mesh_near(&Service::Police.model(), &pal, NearDetail::Close).unwrap();
+        let paint = |f: &dyn Fn(&[f32; 4]) -> bool| v.body.uvs.iter().zip(&v.body.colors).filter(|(uv, c)| uv[0].round() as u8 == kind::PAINT && f(c)).count();
+        assert!(paint(&|c| c[0] > 0.6 && c[1] > 0.6) > 500 && paint(&|c| c[0] < 0.06 && c[1] < 0.06) > 500);
+    }
+
+    /// [r45-cars] Every license plate can be read: nothing of the vehicle (a
+    /// lip, a bumper, a hitch) stands before any part of it up to a hand's
+    /// width off.
+    #[test]
+    fn nothing_covers_a_number_plate() {
+        let pal = Palette::default();
+        let mut plates = 0;
+        for body in BodyType::ALL {
+            for paint in 0..4u8 {
+                let m = VehicleModel { body, paint, class: [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive][paint as usize % 3], ..VehicleModel::default() };
+                let Some(v) = vehicle_mesh_near(&m, &pal, NearDetail::Close) else { continue };
+                let b = &v.body;
+                let at = |i: u32| Vec3::from(b.positions[i as usize]);
+                let is_plate = |i: u32| b.uvs[i as usize][0].round() as u8 == kind::PLATE;
+                let (faces, rest): (Vec<_>, Vec<_>) = b.indices.chunks(3).partition(|t| is_plate(t[0]));
+                for f in faces {
+                    plates += 1;
+                    let [a, d, e] = [at(f[0]), at(f[1]), at(f[2])];
+                    let out = Vec3::from(b.normals[f[0] as usize]);
+                    let near = (a + d + e) / 3.0;
+                    // (Nor does the one at the back cover the maker's badge.)
+                    let hidden = rest.iter().filter(|t| out.x < 0.0 && b.uvs[t[0] as usize][0].round() as u8 == kind::CHROME).find(|t| {
+                        let c = (at(t[0]) + at(t[1]) + at(t[2])) / 3.0;
+                        let (h, foot) = ((c - a).dot(out), c - out * (c - a).dot(out));
+                        h > -0.05 && ray_hits(foot + out * 0.5, -out, &[a, d, e]).is_some()
+                    });
+                    assert!(hidden.is_none(), "{body:?} in paint {paint}: chrome behind its plate at {:?}", hidden.map(|t| at(t[0])));
+                    let before: Vec<[Vec3; 3]> = rest.iter().map(|t| [at(t[0]), at(t[1]), at(t[2])]).filter(|t| t.iter().any(|p| p.distance(near) < 0.6 && (*p - a).dot(out) > 0.002)).collect();
+                    for k in 0..15 {
+                        let (u, w) = ((k % 5) as f32 * 0.24 + 0.02, (k / 5) as f32 * 0.24 + 0.02);
+                        let (u, w) = if u + w > 1.0 { (1.0 - u, 1.0 - w) } else { (u, w) };
+                        let p = a + (d - a) * u + (e - a) * w;
+                        let covered = before.iter().any(|t| ray_hits(p + out * 0.001, out, t).is_some_and(|h| h < 0.10));
+                        assert!(!covered, "{body:?} in paint {paint}: something stands before its plate at {p:?}");
+                    }
+                }
+            }
+        }
+        assert!(plates > 150, "{plates}");
+    }
+
+    /// [r45-cars] No panel's outline crosses itself (its metal would come
+    /// out torn), and the cells of every panel add up to its outline.
+    #[test]
+    fn no_panels_outline_crosses_itself() {
+        let pal = Palette::default();
+        let mut torn: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+        for body in BodyType::ALL {
+            for k in 0..8u8 {
+                let m = VehicleModel { body, paint: k, class: [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive][k as usize % 3], tuned: k == 5, ..VehicleModel::default() };
+                for d in NearDetail::ALL {
+                    skin::crossed::FOUND.take();
+                    vehicle_mesh_near(&m, &pal, d);
+                    for f in skin::crossed::FOUND.take() {
+                        let at = f.split(' ').next().unwrap_or("").to_string();
+                        torn.entry(format!("{at} {body:?} {d:?}")).or_insert(format!("paint {k}: {f}"));
+                    }
+                }
+            }
+        }
+        assert!(torn.is_empty(), "{torn:#?}");
+    }
+
+    /// The triangles of a mesh set down at `at`.
+    fn triangles(m: &MeshData, at: Vec3) -> Vec<[Vec3; 3]> {
+        m.indices.chunks(3).map(|t| [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]) + at)).collect()
+    }
+
+    /// The nearest triangle that shows its face along `d` from `o`: how far
+    /// off it is, and which.
+    fn first_seen(o: Vec3, d: Vec3, all: &[[Vec3; 3]]) -> Option<(f32, usize)> {
+        all.iter().enumerate().filter(|(_, t)| (t[1] - t[0]).cross(t[2] - t[0]).dot(d) < 0.0).filter_map(|(k, t)| Some((ray_hits(o, d, t)?, k))).min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    /// [r45-cars] Nothing of a vehicle that can be seen from the sidewalk
+    /// stands in its wheels, neither straight ahead nor turned as far as they
+    /// are drawn: no fender, no frame, no locker of a trailer. (What lies
+    /// hidden behind the wheel wells, a cabin's floor and linings, may.)
+    #[test]
+    fn nothing_stands_in_a_wheel() {
+        // `nd_app::render::vehicle_pose::LOCK`.
+        const LOCK: f32 = 0.5;
+        let pal = Palette::default();
+        let mut hits: std::collections::BTreeMap<String, (usize, Vec3, Vec3)> = std::collections::BTreeMap::new();
+        let mut wheels = 0;
+        let looks: Vec<Vec3> = [-1.2f32, -0.8, -0.4, 0.0, 0.4, 0.8, 1.2].into_iter().flat_map(|yaw| [0.03f32, 0.25, 0.5].map(|up| Vec3::new(yaw.sin() * up.cos(), up.sin(), yaw.cos() * up.cos()))).collect();
+        let plain = BodyType::ALL.into_iter().filter(|b| !b.flies()).map(|body| VehicleModel { body, ..VehicleModel::default() });
+        let units = [(BodyType::BoxVan, Livery::Ambulance), (BodyType::PanelTruck, Livery::Fire), (BodyType::Sedan, Livery::Police)].map(|(body, livery)| VehicleModel { body, livery, ..VehicleModel::default() });
+        let rigs = [nd_sim::vehicle::CHASSIS_20, nd_sim::vehicle::CHASSIS_40].map(|boxed| VehicleModel { body: BodyType::Semi, boxed, ..VehicleModel::default() });
+        for m in plain.chain(units).chain(rigs) {
+            for d in [NearDetail::Near, NearDetail::Close] {
+                let Some(v) = vehicle_mesh_near(&m, &pal, d) else { continue };
+                let all = triangles(&v.body, Vec3::ZERO);
+                for w in v.wheels.iter().filter(|w| w.centre.z.abs() > 0.3) {
+                    wheels += 1;
+                    let (c, r, side) = (w.centre, w.radius, w.centre.z.signum());
+                    let z = v.wheel_meshes[w.mesh].positions.iter().map(|p| p[2] * side).fold((f32::MAX, f32::MIN), |(a, b), z| (a.min(z), b.max(z)));
+                    let near: Vec<&[Vec3; 3]> = all.iter().filter(|t| t.iter().any(|p| (p.x - c.x).abs() < r + 1.6 && p.z * side > 0.0)).collect();
+                    for turn in if w.steer { vec![-LOCK, 0.0, LOCK] } else { vec![0.0] } {
+                        let to = glam::Quat::from_rotation_y(turn);
+                        let mut seen: Vec<[Vec3; 3]> = near.iter().map(|t| **t).collect();
+                        seen.extend(triangles(&v.wheel_meshes[w.mesh], Vec3::ZERO).into_iter().map(|t| t.map(|p| to * p + c)));
+                        for t in near.iter().filter(|t| t.iter().any(|p| p.distance(c) < r + 0.6)) {
+                            let out = (t[1] - t[0]).cross(t[2] - t[0]);
+                            let n = (t[0].distance(t[1]).max(t[1].distance(t[2])).max(t[2].distance(t[0])) / 0.025).ceil().max(1.0) as usize;
+                            let hit = (0..=n).flat_map(|i| (0..=n - i).map(move |j| (i as f32 / n as f32, j as f32 / n as f32))).map(|(u, k)| t[0] + (t[1] - t[0]) * u + (t[2] - t[0]) * k).find(|p| {
+                                let p = to.inverse() * (*p - c);
+                                let (rho, far) = (Vec2::new(p.x, p.y).length(), p.z * side);
+                                // In the rubber, or out through the face of the rim.
+                                let within = (rho < r - 0.012 && rho > r * 0.72 && far > z.0 + 0.02 && far < z.1 - 0.02) || (rho <= r * 0.72 && far > z.1 - 0.01 && far < z.1 + 0.2);
+                                within
+                            });
+                            let Some(q) = hit else { continue };
+                            let shows = looks.iter().map(|l| Vec3::new(l.x, l.y, l.z * side)).filter(|l| l.dot(out) > 0.0).any(|l| first_seen(q + l * 3.0, -l, &seen).is_none_or(|h| h.0 > 2.985));
+                            if shows {
+                                let e = hits.entry(format!("{:?} {:?} {} {d:?} wheel at {:.1} {:.1} turned {turn}", m.body, m.livery, m.boxed, c.x, c.z)).or_insert((0, q, q));
+                                *e = (e.0 + 1, e.1.min(q), e.2.max(q));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wheels > 200, "{wheels}");
+        assert!(hits.is_empty(), "stands in a wheel: {hits:#.2?}");
+    }
+
+    /// [r45-cars] Nothing hangs before a wheel: whoever looks at it square
+    /// from the side sees the tire and the rim, in every class and with every
+    /// front and tail a car comes with. (A strip of an expensive coupe's
+    /// fender hung over its front wheel, and no other test looked at one.)
+    #[test]
+    fn nothing_hangs_before_a_wheel() {
+        use BodyType::*;
+        let pal = Palette::default();
+        let mut hung: std::collections::BTreeMap<String, (usize, Vec3, Vec3)> = std::collections::BTreeMap::new();
+        let mut looks = 0;
+        for body in BodyType::ALL.into_iter().filter(|b| !b.flies()) {
+            let paints = if matches!(body, Hatchback | Sedan | Coupe | Suv | Pickup) { 8 } else { 2 };
+            for (class, paint) in [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive].into_iter().flat_map(|c| (0..paints).map(move |p| (c, p))) {
+                for d in [NearDetail::Near, NearDetail::Close] {
+                    let Some(v) = vehicle_mesh_near(&VehicleModel { body, class, paint, ..VehicleModel::default() }, &pal, d) else { continue };
+                    let all = triangles(&v.body, Vec3::ZERO);
+                    for w in v.wheels.iter().filter(|w| w.centre.z.abs() > 0.3) {
+                        let (c, r, side) = (w.centre, w.radius, w.centre.z.signum());
+                        let face = v.wheel_meshes[w.mesh].positions.iter().map(|p| (c.z + p[2]) * side).fold(f32::MIN, f32::max);
+                        let near: Vec<[Vec3; 3]> = all.iter().filter(|t| t.iter().any(|p| p.z * side > face - 0.02) && t.iter().any(|p| (p.x - c.x).abs() < r + 0.4)).copied().collect();
+                        for (turn, out) in (0..16).flat_map(|k| [0.35f32, 0.6, 0.85].map(|q| (k as f32 * std::f32::consts::TAU / 16.0, q * r))) {
+                            looks += 1;
+                            let at = Vec3::new(c.x + turn.cos() * out, c.y + turn.sin() * out, face * side);
+                            let Some((h, _)) = first_seen(at + Vec3::Z * side * 2.0, -Vec3::Z * side, &near).filter(|h| h.0 < 2.0) else { continue };
+                            let q = at + Vec3::Z * side * (2.0 - h);
+                            let e = hung.entry(format!("{body:?} {class:?} {d:?} wheel at {:.1} {:.1}, from paint {paint}", c.x, c.z)).or_insert((0, q, q));
+                            *e = (e.0 + 1, e.1.min(q), e.2.max(q));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(looks > 20_000, "{looks}");
+        assert!(hung.is_empty(), "hangs before a wheel: {hung:#.2?}");
+    }
+
+    /// [r45-cars] Nobody sees the street through a vehicle beside its
+    /// wheels, nor its seats: a look into an arch from the sidewalk, past the
+    /// wheel, ends in the wheel well, and one at the tread ends on the tire.
+    /// (The rear wheels of a box truck stand under an open frame.)
+    #[test]
+    fn nobody_sees_through_a_wheel_arch() {
+        use BodyType::*;
+        let pal = Palette::default();
+        let mut open: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        let mut looks = 0;
+        let turned = |yaw: f32, down: f32| Vec3::new(yaw.sin() * down.cos(), -down.sin(), -yaw.cos() * down.cos());
+        for (body, livery) in [Hatchback, Sedan, Coupe, Suv, Pickup, CyberTruck, BoxVan, DeliveryVan, FoodTruck, BubbleBus, ArticulatedBus, PanelTruck, GarbageTruck, Semi].map(|b| (b, Livery::None)).into_iter().chain([(BoxVan, Livery::Ambulance), (PanelTruck, Livery::Fire)]) {
+            let framed = livery == Livery::None && matches!(body, BoxVan | PanelTruck | GarbageTruck | Semi);
+            for d in [NearDetail::Near, NearDetail::Close] {
+                let v = vehicle_mesh_near(&VehicleModel { body, livery, ..VehicleModel::default() }, &pal, d).unwrap();
+                let cabin = |i: u32| matches!(v.body.uvs[i as usize][0].round() as u8, kind::LEATHER | kind::FABRIC);
+                let mut all: Vec<([Vec3; 3], bool)> = triangles(&v.body, Vec3::ZERO).into_iter().zip(v.body.indices.chunks(3).map(|t| cabin(t[0]))).collect();
+                for w in &v.wheels {
+                    all.extend(triangles(&v.wheel_meshes[w.mesh], w.centre).into_iter().map(|t| (t, false)));
+                }
+                for w in v.wheels.iter().filter(|w| w.centre.z > 0.0 && (w.steer || !framed)) {
+                    let (c, r) = (w.centre, w.radius);
+                    let tire = triangles(&v.wheel_meshes[w.mesh], c);
+                    let near: Vec<&([Vec3; 3], bool)> = all.iter().filter(|t| t.0.iter().any(|p| (p.x - c.x).abs() < r + 1.0 && p.z > -0.1)).collect();
+                    let shown: Vec<[Vec3; 3]> = near.iter().map(|t| t.0).collect();
+                    let face = tire.iter().flatten().map(|p| p.z).fold(0.0f32, f32::max);
+                    for i in 0..=10 {
+                        let a = (30.0 + 12.0 * i as f32).to_radians();
+                        // Up to the metal at the edge of the opening.
+                        let spoke: Vec<Vec3> = (0..12).map(|k| c + Vec3::new(a.cos(), a.sin(), 0.0) * (r + 0.015 + 0.03 * k as f32) + Vec3::Z * (face - c.z)).collect();
+                        let Some(edge) = spoke.iter().position(|p| first_seen(*p + Vec3::Z, -Vec3::Z, &shown).is_some_and(|h| h.0 < 1.06)) else { continue };
+                        for p in &spoke[..edge] {
+                            for (yaw, down) in [(-0.9f32, 0.15f32), (-0.5, 0.1), (0.0, 0.05), (0.5, 0.1), (0.9, 0.15), (-0.7, 0.4), (0.0, 0.35), (0.7, 0.4)] {
+                                let dir = turned(yaw, down);
+                                // (Not down onto the road under it.)
+                                if p.y - 0.5 * down.tan() / yaw.cos() < 0.42 {
+                                    continue;
+                                }
+                                looks += 1;
+                                let what = match first_seen(*p - dir * 3.0, dir, &shown) {
+                                    None => "the street",
+                                    Some((_, k)) if near[k].1 => "the cabin",
+                                    _ => continue,
+                                };
+                                open.entry(format!("{body:?} {livery:?} {d:?} arch at {:.1}", c.x)).or_default().push(format!("{what} at {:.2} {:.2} yaw {yaw} down {down}", p.x - c.x, p.y));
+                            }
+                        }
+                    }
+                    // Across the tread, from ahead and from the sidewalk.
+                    let wide = tire.iter().flatten().filter(|p| Vec2::new(p.x - c.x, p.y - c.y).length() > r * 0.93).map(|p| (p.z - c.z).abs()).fold(0.0f32, f32::max);
+                    for i in 0..24 {
+                        // (Off the inner edge: a coarse tire's sides are flat.)
+                        let z = (i as f32 / 11.5 - 1.0) * wide * 0.76;
+                        if d == NearDetail::Near && z < -0.5 * wide {
+                            continue;
+                        }
+                        for up in [-0.7f32, -0.3, 0.0, 0.3] {
+                            for yaw in [0.0f32, 0.2, 0.5, 0.9, 1.2] {
+                                let dir = Vec3::new(-yaw.cos(), 0.0, -yaw.sin());
+                                let p = c + Vec3::new(up.cos() * r, up.sin() * r, z);
+                                looks += 1;
+                                if first_seen(p - dir * 2.0, dir, &tire).is_none() {
+                                    open.entry(format!("{body:?} {livery:?} {d:?} tread at {:.1}", c.x)).or_default().push(format!("{z:.3} of {wide:.3} up {up} yaw {yaw}"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(looks > 20_000, "{looks}");
+        assert!(open.is_empty(), "seen through: {open:#?}");
+    }
+
+    /// How far along `d` from `o` a ray meets a triangle.
+    fn ray_hits(o: Vec3, d: Vec3, t: &[Vec3; 3]) -> Option<f32> {
+        let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+        let p = d.cross(e2);
+        let det = e1.dot(p);
+        if det.abs() < 1e-12 {
+            return None;
+        }
+        let s = o - t[0];
+        let u = s.dot(p) / det;
+        let q = s.cross(e1);
+        let v = d.dot(q) / det;
+        let h = e2.dot(q) / det;
+        (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && h > 0.0).then_some(h)
+    }
+
+    /// What a passer-by sees through the windows of a vehicle: every triangle
+    /// drawn into a small depth buffer from `eye` toward `to`. Gives the
+    /// points where nothing hides the inner side of the metal (`skin`, not
+    /// drawn from there) or the road between the wheels, the points where a
+    /// part of the cabin (not `skin`) stands before the metal with no window
+    /// in front of it, both 1.5 cm wide and more (a picture's point is
+    /// 5 mm), and how many points look through a window.
+    fn holes_seen(eye: Vec3, to: Vec3, body: &[([Vec3; 3], bool)], panes: &[[Vec3; 3]], under: Vec2) -> ([Vec<Vec3>; 2], usize) {
+        const W: usize = 480;
+        const H: usize = 270;
+        let ahead = (to - eye).normalize();
+        let right = ahead.cross(Vec3::Y).normalize();
+        let up = right.cross(ahead);
+        let scale = eye.distance(to) / 0.005;
+        // Nearness (1 / depth) of a triangle at each point it covers.
+        let fill = |t: &[Vec3; 3], put: &mut dyn FnMut(usize, f32)| {
+            let q = t.map(|p| {
+                let d = p - eye;
+                let z = d.dot(ahead);
+                (Vec2::new(d.dot(right) / z * scale + W as f32 * 0.5, d.dot(up) / z * scale + H as f32 * 0.5), 1.0 / z)
+            });
+            let area = (q[1].0 - q[0].0).perp_dot(q[2].0 - q[0].0);
+            let (lo, hi) = (q[0].0.min(q[1].0).min(q[2].0), q[0].0.max(q[1].0).max(q[2].0));
+            if area.abs() < 1e-6 || hi.x < 0.0 || hi.y < 0.0 {
+                return;
+            }
+            for y in (lo.y.max(0.0) as usize)..=(hi.y.min(H as f32 - 1.0).max(0.0) as usize) {
+                for x in (lo.x.max(0.0) as usize)..=(hi.x.min(W as f32 - 1.0).max(0.0) as usize) {
+                    let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    let w = [0, 1, 2].map(|k| (q[(k + 1) % 3].0 - p).perp_dot(q[(k + 2) % 3].0 - p) / area);
+                    if w.iter().all(|w| *w >= 0.0) {
+                        put(y * W + x, w[0] * q[0].1 + w[1] * q[1].1 + w[2] * q[2].1);
+                    }
+                }
+            }
+        };
+        // One that runs on behind the eye is cut off in front of it.
+        let draw = |t: &[Vec3; 3], put: &mut dyn FnMut(usize, f32)| {
+            let deep = t.map(|p| (p - eye).dot(ahead) - 0.05);
+            if deep.iter().all(|d| *d >= 0.0) {
+                fill(t, put);
+            } else if deep.iter().any(|d| *d > 0.0) {
+                let mut ring: Vec<Vec3> = Vec::with_capacity(4);
+                for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                    if deep[i] >= 0.0 {
+                        ring.push(t[i]);
+                    }
+                    if (deep[i] >= 0.0) != (deep[j] >= 0.0) {
+                        ring.push(t[i].lerp(t[j], deep[i] / (deep[i] - deep[j])));
+                    }
+                }
+                (2..ring.len()).for_each(|k| fill(&[ring[0], ring[k - 1], ring[k]], put));
+            }
+        };
+        let faces = |t: &[Vec3; 3]| (t[1] - t[0]).cross(t[2] - t[0]).dot(eye - t[0]) > 0.0;
+        let (mut pane, mut front, mut back) = (vec![0.0f32; W * H], vec![0.0f32; W * H], vec![0.0f32; W * H]);
+        let mut cabin = vec![false; W * H];
+        for t in panes.iter().filter(|t| faces(t)) {
+            draw(t, &mut |i, z| pane[i] = pane[i].max(z));
+        }
+        for (t, skin) in body {
+            if faces(t) {
+                draw(t, &mut |i, z| if z > front[i] { (front[i], cabin[i]) = (z, !skin) });
+            } else if *skin {
+                draw(t, &mut |i, z| if z < pane[i] * 0.99 { back[i] = back[i].max(z) });
+            }
+        }
+        let dir = |i: usize| ahead + right * (((i % W) as f32 + 0.5 - W as f32 * 0.5) / scale) + up * (((i / W) as f32 + 0.5 - H as f32 * 0.5) / scale);
+        let mut through = 0;
+        let open: Vec<Option<Vec3>> = (0..W * H)
+            .map(|i| {
+                if pane[i] <= front[i] {
+                    return None;
+                }
+                through += 1;
+                let d = dir(i);
+                if front[i] > 0.0 {
+                    return None;
+                }
+                if back[i] > 0.0 {
+                    return Some(eye + d / back[i]);
+                }
+                let road = eye + d * (eye.y / -d.y);
+                (d.y < 0.0 && road.x.abs() < under.x && road.z.abs() < under.y).then_some(road)
+            })
+            .collect();
+        let out: Vec<Option<Vec3>> = (0..W * H).map(|i| (cabin[i] && pane[i] == 0.0).then(|| eye + dir(i) / front[i])).collect();
+        let wide = |seen: &[Option<Vec3>]| -> Vec<Vec3> {
+            let all = |i: usize| i % W > 0 && i % W < W - 1 && i / W > 0 && i / W < H - 1 && [i - W - 1, i - W, i - W + 1, i - 1, i + 1, i + W - 1, i + W, i + W + 1].iter().all(|&k| seen[k].is_some());
+            (0..W * H).filter_map(|i| seen[i].filter(|_| all(i))).collect()
+        };
+        ([wide(&open), wide(&out)], through)
+    }
+
+    /// [r45-cars] Welded ([`MeshData::weld`]), a truck has half the corners,
+    /// and every triangle is what it was, corner for corner.
+    #[test]
+    fn a_welded_truck_has_half_the_corners_and_the_same_triangles() {
+        let m = VehicleModel { body: BodyType::PanelTruck, ..Default::default() };
+        for d in NearDetail::ALL {
+            let old = vehicle_mesh_near(&m, &Palette::default(), d).unwrap().body_with_wheels();
+            let mut new = old.clone();
+            new.weld();
+            assert!(new.positions.len() * 10 < old.positions.len() * 6, "{d:?}: {} of {} corners", new.positions.len(), old.positions.len());
+            assert_eq!(new.indices.len(), old.indices.len());
+            let corner = |m: &MeshData, i: u32| {
+                let i = i as usize;
+                (m.positions[i], m.normals[i], m.colors[i], m.uvs[i], m.aux.get(i).copied().unwrap_or_default())
+            };
+            assert!(old.indices.iter().zip(&new.indices).all(|(&a, &b)| corner(&old, a) == corner(&new, b)), "{d:?}");
+        }
+    }
+
+    /// [r45-cars] In the sun's shadow maps a light body stands in for the
+    /// closest model ([`shade_of`]). With a fraction of the triangles it
+    /// holds the sun off where the model itself would: it lays no shadow on
+    /// sunlit paint, the sun shines into the cabin through every window it
+    /// shines through, and what the car shades is in the shade.
+    #[test]
+    fn a_light_body_throws_the_shadow_of_the_closest_model() {
+        let pal = Palette::default();
+        // (What the shadow maps forgive: the light's depth bias and a texel.)
+        const SLACK: f32 = 0.03;
+        // Places looked at, and those the stand-in gets wrong.
+        let (mut paint, mut cabin, mut shaded) = ([0, 0], [0, 0], [0, 0]);
+        for body in BodyType::ALL.into_iter().filter(|&b| has_near(b)) {
+            let m = VehicleModel { body, ..Default::default() };
+            let [near, close] = NearDetail::ALL.map(|d| vehicle_mesh_near(&m, &pal, d).unwrap().body_with_wheels());
+            let shade = shade_of(&near);
+            assert!(shade.indices.len() * 2 < close.indices.len(), "{body:?}: {} of {} triangles", shade.indices.len() / 3, close.indices.len() / 3);
+            let (own, light) = (triangles(&close, Vec3::ZERO), triangles(&shade, Vec3::ZERO));
+            let dark = |o: Vec3, d: Vec3, ts: &[[Vec3; 3]]| ts.iter().any(|t| ray_hits(o, d, t).is_some_and(|x| x > SLACK));
+            for sun in [Vec3::new(0.7, 0.5, 0.5), Vec3::new(-0.6, 0.6, -0.5)].map(Vec3::normalize) {
+                for i in (0..close.positions.len()).step_by(close.positions.len() / 300) {
+                    let n = Vec3::from(close.normals[i]);
+                    if n.dot(sun) < 0.1 {
+                        continue;
+                    }
+                    let o = Vec3::from(close.positions[i]) + n * 0.002;
+                    let now = dark(o, sun, &light);
+                    let (list, right) = match (dark(o, sun, &own), close.uvs[i][0].round() as u8) {
+                        (true, _) => (&mut shaded, now),
+                        (false, kind::PAINT) => (&mut paint, !now),
+                        (false, kind::FABRIC | kind::LEATHER) => (&mut cabin, !now),
+                        _ => continue,
+                    };
+                    list[0] += 1;
+                    list[1] += !right as usize;
+                }
+            }
+        }
+        let found = format!("sunlit paint {paint:?}, sunlit cabin {cabin:?}, in the shade {shaded:?}");
+        assert!(paint[0] > 1000 && cabin[0] > 30 && shaded[0] > 1000, "{found}");
+        // (Of what the car shades, a seat's shadow on the next one is not
+        // thrown: nobody sees it from the street.)
+        assert!(paint[1] * 200 <= paint[0] && cabin[1] * 10 <= cabin[0] && shaded[1] * 5 <= shaded[0], "{found}");
+    }
+
+    /// [r45-cars] A cabin is closed: whoever looks in through a window, from
+    /// the sidewalk or from above, sees a seat, a wall or the floor, or looks
+    /// out again through another window, but never through the inner side of
+    /// the metal (which is not drawn) at the street, nor at the road below.
+    /// And nothing of it sticks out of the metal.
+    #[test]
+    fn a_cabin_is_closed_and_stays_inside() {
+        let pal = Palette::default();
+        let mut open: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        let mut looks = 0;
+        let bikes = |b| matches!(b, BodyType::Motorcycle | BodyType::AkiraBike | BodyType::Scooter);
+        let mut models: Vec<VehicleModel> = BodyType::ALL.into_iter().filter(|&b| has_near(b) && !bikes(b)).flat_map(|body| [VehicleClass::Cheap, VehicleClass::Expensive].map(|class| VehicleModel { body, class, ..Default::default() })).collect();
+        models.extend(Service::ALL.map(Service::model));
+        for m in models {
+            let v = vehicle_mesh_near(&m, &pal, NearDetail::Close).unwrap();
+            let panes = triangles(&v.glass, Vec3::ZERO);
+            let windows = panes.iter().zip(v.glass.indices.chunks(3)).filter(|(_, t)| v.glass.uvs[t[0] as usize][0].round() as u8 == kind::GLASS).flat_map(|(p, _)| p);
+            let (lo, hi) = windows.fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+            // (Linings and the parts of a cabin have an outer side nobody
+            // is meant to see; what shuts the light out is the body's.)
+            // (What lies in a pickup's bed is no part of it.)
+            let shell = |i: u32| !matches!(v.body.uvs[i as usize][0].round() as u8, kind::FABRIC | kind::LEATHER) || v.body.positions[i as usize][0] < lo.x - 0.3;
+            let body: Vec<([Vec3; 3], bool)> = triangles(&v.body, Vec3::ZERO).into_iter().zip(v.body.indices.chunks(3).map(|t| shell(t[0]))).collect();
+            let under = Vec2::new(drawn_length(&m) * 0.5, hi.z - 0.1);
+            let long = (hi.x - lo.x).min(6.0);
+            for (x, up, side, off, aim) in [(0.1f32, 1.65f32, 1.0f32, 1.3f32, 0.35f32), (0.5, 1.65, -1.0, 1.5, 0.5), (0.95, 1.65, 1.0, 1.3, 0.6), (1.5, 1.65, -1.0, 1.2, 0.8), (1.4, 1.75, 1.0, 0.4, 0.7), (-0.5, 1.7, 1.0, 0.8, 0.3), (0.6, 3.6, -1.0, 1.4, 0.5), (1.4, 3.2, 1.0, 1.0, 0.7), (-0.4, 3.4, -1.0, 0.8, 0.3)] {
+                let eye = Vec3::new(hi.x - long * (1.0 - x), up.max(hi.y * 0.72), side * (hi.z + off));
+                let to = Vec3::new(hi.x - long * (1.0 - aim), (lo.y + hi.y) * 0.5, side * hi.z * 0.4);
+                let (found, through) = holes_seen(eye, to, &body, &panes, under);
+                looks += through;
+                for (what, holes) in ["a hole in", "the cabin outside"].into_iter().zip(found) {
+                    // (Two such points at a corner nobody will ever find.)
+                    if holes.len() <= 2 {
+                        continue;
+                    }
+                    let n = holes.len() as f32;
+                    let mid = holes.iter().sum::<Vec3>() / n;
+                    let at = holes.iter().copied().min_by(|a, b| a.distance(mid).total_cmp(&b.distance(mid))).unwrap();
+                    let (a, b) = holes.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+                    open.entry(format!("{:?} {:?} {:?}", m.body, m.class, m.livery)).or_default().push(format!("{what} {:.2} % of the windows from {eye:.2} to {to:.2}: about {at:.2}, {a:.2} to {b:.2}", n * 100.0 / through as f32));
+                }
+            }
+        }
+        assert!(looks > 1_000_000, "{looks}");
+        assert!(open.is_empty(), "{open:#?}");
+    }
+
+    /// [r45-cars] Rust eats into painted metal, and leaves a rim of the
+    /// paint: under all of a patch lies a panel in that very paint (a patch
+    /// half on a black sill was a painted disc there; on a door of another
+    /// color, or over the gap beside it, just as odd).
+    #[test]
+    fn rust_lies_on_paint_of_its_own_color() {
+        use super::near::kind;
+        let pal = Palette::default();
+        let mut off: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+        let mut patches = 0;
+        for body in BodyType::ALL {
+            for paint in 0..4u8 {
+                for class in [VehicleClass::Cheap, VehicleClass::Mid] {
+                    let m = VehicleModel { class, body, wear: 2, paint, ..Default::default() };
+                    let Some(v) = vehicle_mesh_near(&m, &pal, if paint % 2 == 0 { NearDetail::Close } else { NearDetail::Near }) else { continue };
+                    let b = &v.body;
+                    let is = |i: u32, k: u8| b.uvs[i as usize][0].round() as u8 == k;
+                    let at = |i: u32| Vec3::from(b.positions[i as usize]);
+                    let rust: Vec<u32> = (0..b.positions.len() as u32).filter(|&i| is(i, kind::RUST)).collect();
+                    let skin: Vec<&[u32]> = b.indices.chunks(3).filter(|t| !is(t[0], kind::RUST)).collect();
+                    for &i in &rust {
+                        patches += 1;
+                        let n = Vec3::from(b.normals[i as usize]);
+                        let o = at(i) + n * 0.02;
+                        let near: Option<(f32, u32)> = skin.iter().filter(|t| t.iter().any(|&i| at(i).x > o.x - 0.05) && t.iter().any(|&i| at(i).x < o.x + 0.05)).filter_map(|t| ray_hits(o, -n, &[at(t[0]), at(t[1]), at(t[2])]).map(|h| (h, t[0]))).min_by(|a, b| a.0.total_cmp(&b.0));
+                        let (own, e) = (b.colors[i as usize], off.entry(format!("{body:?} {class:?} {paint}")).or_default());
+                        e.1 += 1;
+                        // (Or something drawn over the rust: a gap's line.)
+                        let good = near.is_some_and(|(h, j)| h < 0.0205 || h < 0.035 && is(j, kind::PAINT) && (0..3).all(|k| (b.colors[j as usize][k] - own[k]).abs() < 1e-3));
+                        e.0 += !good as usize;
+                    }
+                }
+            }
+        }
+        assert!(patches > 2_000, "{patches}");
+        off.retain(|_, e| e.0 > 0);
+        assert!(off.is_empty(), "of each vehicle's rust, off its paint: {off:#?}");
+    }
+
+    /// [r45-cars] A cab's roof sign reads TAXI on both faces, lit or not, and
+    /// is dark until the renderer switches it on.
+    #[test]
+    fn a_cabs_sign_reads_taxi_and_can_be_switched_on() {
+        let pal = Palette::default();
+        let cab = nd_sim::taxi::cab_model(3);
+        let roof = vehicle_mesh(&VehicleModel { livery: Livery::None, ..cab }).body.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
+        for d in [None, Some(NearDetail::Near), Some(NearDetail::Close)] {
+            let v = d.map_or_else(|| vehicle_mesh(&cab), |d| vehicle_mesh_near(&cab, &pal, d).unwrap());
+            assert_eq!(v.switched.len(), 1, "{d:?}");
+            assert!(v.lights.positions.iter().all(|p| p[1] < roof), "{d:?}: its sign is always on");
+            // The shining one covers the dark one.
+            let reach = |m: &MeshData, k: usize| m.positions.iter().filter(|p| p[1] > roof + 0.03).fold(0.0f32, |a, p| a.max(p[k].abs()));
+            for k in [1, 2] {
+                assert!(reach(&v.switched[0], k) > reach(&v.body, k), "{d:?}: {k}");
+            }
+            if d.is_none() {
+                continue;
+            }
+            // Four letters on either face: runs of dark strokes with gaps.
+            for (m, face) in [(&v.switched[0], 1.0f32), (&v.switched[0], -1.0), (&v.body, 1.0), (&v.body, -1.0)] {
+                let ink = |i: usize| m.positions[i][1] > roof - 0.02 && m.normals[i][0] * face > 0.98 && (0.010..0.018).contains(&m.colors[i][0]);
+                let tris = m.indices.chunks(3).map(|t| [0, 1, 2].map(|k| t[k] as usize)).filter(|t| t.iter().all(|&i| ink(i)));
+                let mut runs: Vec<(f32, f32)> = tris.map(|t| t.iter().fold((f32::MAX, f32::MIN), |(a, b), &i| (a.min(m.positions[i][2]), b.max(m.positions[i][2])))).collect();
+                runs.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut letters: Vec<(f32, f32)> = Vec::new();
+                for r in runs {
+                    match letters.last_mut() {
+                        Some(l) if r.0 <= l.1 + 0.002 => l.1 = l.1.max(r.1),
+                        _ => letters.push(r),
+                    }
+                }
+                assert_eq!(letters.len(), 4, "{d:?} face {face}: {letters:?}");
+                // The I is the narrow one: last as it is read.
+                let narrow = (0..4).min_by(|&a, &b| (letters[a].1 - letters[a].0).total_cmp(&(letters[b].1 - letters[b].0))).unwrap();
+                assert_eq!(narrow, if face > 0.0 { 0 } else { 3 }, "{d:?} face {face}: {letters:?}");
+            }
+        }
+    }
+
+    /// [r45-cars] An open food truck has a hole where its hatch is, a shut
+    /// one its wall.
+    #[test]
+    fn a_food_trucks_hatch_opens_into_its_kitchen() {
+        let pal = Palette::default();
+        for (boxed, open) in [(0u8, false), (1, true)] {
+            let m = VehicleModel { class: VehicleClass::Mid, body: BodyType::FoodTruck, livery: Livery::FoodTruck(1), boxed, ..Default::default() };
+            let v = vehicle_mesh_near(&m, &pal, NearDetail::Close).unwrap();
+            let ((x0, x1), (y0, y1)) = kitchen::HATCH;
+            for (kx, ky) in [(0.2, 0.7), (0.5, 0.6), (0.8, 0.7)] {
+                let hit = first_hit(&v.body, Vec3::new(x0 + (x1 - x0) * kx, y0 + (y1 - y0) * ky, 1.6), -Vec3::Z).unwrap();
+                assert_eq!(hit > 1.0, open, "open {open}: the wall {hit} m in at {kx} {ky}");
+            }
+        }
     }
 }

@@ -154,10 +154,20 @@ pub(super) struct SwapState {
     foliage: ExtSwap<Foliage>,
 }
 
+impl SwapState {
+    /// The view the city is drawn in now.
+    pub(super) fn view(&self) -> View {
+        self.active
+    }
+}
+
 /// What an entity is, for heat (how hot) and the focus views (what lights up).
 type HeatTags = (Has<CarTag>, Has<CitizenTag>, Has<BotTag>, Has<TrainTag>, Has<ParkedTag>, Has<ShipTag>, Has<super::emergency::EmergencyTag>, Has<super::stunts::StuntTag>, Has<super::air::AirTag>, Has<super::haze::Puff>);
 type GhostTags = (Has<super::BuildingTag>, Has<super::air::AirTag>, Has<TrainTag>);
 type FocusTags = (Has<CarTag>, Has<focus::UnitTag>, Has<focus::PoliceTag>, Has<focus::FocusKeep>, Has<super::emergency::EmergencyTag>);
+/// [r45-cars] What hangs on a vehicle (its nearer models, wheels, panes,
+/// lamps, trailer) and has no tags of its own: it counts as the vehicle.
+type OnVehicle = Or<(With<super::vehicles::CarDetail>, With<super::vehicles::TrailerTag>, With<super::switch_lamps::SwitchLamp>)>;
 
 /// Put every mesh in the material the current view wants: a stand-in of its
 /// original, or the original itself. A view change revisits every mesh; in
@@ -177,10 +187,18 @@ pub(super) fn swap_materials(
     mut q: Query<(Entity, &mut MeshMaterial3d<StandardMaterial>, Option<&SwapOriginal>, HeatTags, FocusTags, GhostTags)>,
     mut windows: Query<(Entity, &mut MeshMaterial3d<WindowMaterial>, Option<&SwapOriginalWindow>)>,
     mut paint_mats: ResMut<Assets<CarPaintMaterial>>,
-    mut paints: Query<(Entity, &mut MeshMaterial3d<CarPaintMaterial>, Option<&SwapOriginalExt<CarPaint>>, HeatTags, FocusTags, GhostTags, Has<super::vehicles::CarDetail>)>,
+    mut paints: Query<(Entity, &mut MeshMaterial3d<CarPaintMaterial>, Option<&SwapOriginalExt<CarPaint>>)>,
     mut fol_mats: ResMut<Assets<FoliageMaterial>>,
     mut fols: Query<(Entity, &mut MeshMaterial3d<FoliageMaterial>, Option<&SwapOriginalExt<Foliage>>, HeatTags, FocusTags, GhostTags)>,
+    (tags, hung): (Query<(HeatTags, FocusTags, GhostTags)>, Query<&ChildOf, OnVehicle>),
 ) {
+    // What an entity counts as.
+    let counts_as = |mut e: Entity| {
+        while let Ok(on) = hung.get(e) {
+            e = on.parent();
+        }
+        tags.get(e).unwrap_or_default()
+    };
     let want = View::wanted(&overlays, &lighting, tools.as_deref().and_then(Ghost::wanted));
     // [r25-quickfix] A data layer's lit city by day, flat after dark.
     let want = match (want, sim.as_deref()) {
@@ -193,9 +211,12 @@ pub(super) fn swap_materials(
     }
     state.active = want;
     let overlay = mats.overlay.id();
-    for (e, mut mat, orig, heat_tags, focus_tags, ghost_tags) in &mut q {
+    for (e, mut mat, orig, mut heat_tags, mut focus_tags, mut ghost_tags) in &mut q {
         if !changed && !mat.is_changed() {
             continue;
+        }
+        if hung.contains(e) {
+            (heat_tags, focus_tags, ghost_tags) = counts_as(e);
         }
         let showing_stand_in = state.stand_ins.contains(&mat.0.id());
         // What the entity really wears: the original behind a stand-in, or
@@ -242,15 +263,12 @@ pub(super) fn swap_materials(
         }
     }
     // [r17-cars] Vehicle bodies in the car paint: the paint's effects off
-    // in a stand-in. A near model counts as its car.
-    for (e, mut mat, orig, mut heat_tags, mut focus_tags, ghost_tags, detail) in &mut paints {
+    // in a stand-in.
+    for (e, mut mat, orig) in &mut paints {
         if !changed && !mat.is_changed() {
             continue;
         }
-        if detail {
-            heat_tags.0 = true;
-            focus_tags.0 = true;
-        }
+        let (heat_tags, focus_tags, ghost_tags) = counts_as(e);
         let key_of = |o: &StandardMaterial| key_for(want, o, heat_tags, focus_tags, ghost_tags, false);
         swap_ext(&mut commands, e, &mut mat, orig, key_of, &mut state.paints, &mut paint_mats, |p| p.params.look.z = 1.0);
     }
@@ -473,5 +491,44 @@ mod tests {
         assert_eq!(m.get(&red).unwrap().base_color, Color::linear_rgb(1.0, 0.0, 0.0));
         assert!(app.world().get::<SwapOriginal>(wall).is_none());
         assert!(app.world().get::<SwapOriginalExt<Foliage>>(leaves).is_none());
+    }
+
+    /// [r45-cars] What hangs on a vehicle, however deep, is drawn as the
+    /// vehicle is: a unit's nearer model and its lamps stay in the Crime
+    /// layer while the rest goes dark, and a car's glow in heat vision.
+    #[test]
+    fn what_hangs_on_a_vehicle_counts_as_the_vehicle() {
+        use super::super::{switch_lamps, vehicles::CarDetail};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_plugins(AssetPlugin::default());
+        app.init_asset::<StandardMaterial>().init_asset::<WindowMaterial>().init_asset::<CarPaintMaterial>().init_asset::<FoliageMaterial>().init_asset::<Image>();
+        app.init_resource::<Lighting>().init_resource::<Overlays>().init_resource::<SwapState>();
+        app.insert_resource(Materials::for_test(default(), default()));
+        app.add_systems(Update, swap_materials);
+        app.world_mut().resource_mut::<Overlays>().crime = true;
+        let paint = app.world_mut().resource_mut::<Assets<CarPaintMaterial>>().add(CarPaintMaterial { base: default(), extension: super::super::car_paint::CarPaint { params: default(), street: None } });
+        let lamp = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let mut vehicle = |unit: bool| {
+            let w = app.world_mut();
+            let body = w.spawn((MeshMaterial3d(paint.clone()), CarTag)).id();
+            if unit {
+                w.entity_mut(body).insert((focus::UnitTag, focus::PoliceTag));
+            }
+            let near = w.spawn((MeshMaterial3d(paint.clone()), CarDetail(0), ChildOf(body))).id();
+            let light = w.spawn((MeshMaterial3d(lamp.clone()), switch_lamps::SwitchLamp { of: switch_lamps::LampOf::Shown, kind: switch_lamps::LampKind::Sign }, ChildOf(near))).id();
+            (body, near, light)
+        };
+        let (police, other) = (vehicle(true), vehicle(false));
+        let drawn = |app: &App, v: (Entity, Entity, Entity)| {
+            let p = |e| app.world().get::<MeshMaterial3d<CarPaintMaterial>>(e).unwrap().0.clone();
+            (p(v.0), p(v.1), app.world().get::<MeshMaterial3d<StandardMaterial>>(v.2).unwrap().0.clone())
+        };
+        app.update();
+        app.update();
+        let (a, b) = (drawn(&app, police), drawn(&app, other));
+        assert_eq!(a.0, a.1, "a near model as its body");
+        assert_eq!(b.0, b.1);
+        assert_ne!(a.0, b.0, "a police car stands out in the Crime layer");
+        assert_ne!(a.2, b.2, "and so do its lamps");
     }
 }

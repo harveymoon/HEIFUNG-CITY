@@ -1,8 +1,9 @@
-//! [driving] What driving leaves on the street: tyre smoke boiling off the
+//! [driving] What driving leaves on the street: tire smoke boiling off the
 //! cars spinning donuts in a takeover, the black rings they burn into the
-//! junction, smoke from the bonnet of a crashed car (written-off ones sit
-//! askew), and the car a tow truck pulls on its wheel lift. The crowd round
-//! a takeover needs nothing here: its people are citizens, drawn as such.
+//! junction, smoke from the hood of a written-off car (which sits askew) and
+//! the blinking turn signals of every crashed one, and the car a tow truck
+//! pulls on its wheel lift. The crowd around a takeover needs nothing here:
+//! its people are citizens, drawn as such.
 
 use super::depth::OfCar;
 use super::*;
@@ -12,50 +13,128 @@ use nd_sim::traffic::StuntKind;
 pub(super) struct StuntTag;
 
 pub(super) struct StuntAssets {
-    smoke: Handle<Mesh>,
-    bonnet: Handle<Mesh>,
+    /// A puff of smoke, facing the camera, and what each kind is drawn in.
+    puff: Handle<Mesh>,
+    hood: Handle<StandardMaterial>,
+    tires: Handle<StandardMaterial>,
     skid: Handle<Mesh>,
-    hazard: Handle<StandardMaterial>,
 }
 
 #[derive(Default)]
 pub(super) struct StuntState {
-    /// Tyre smoke per spinning car.
+    /// The smoke of each spinning car and of each written-off one.
     smoke: HashMap<CarId, Entity>,
-    /// Bonnet smoke and the hazard lamp per crashed car.
-    crashed: HashMap<CarId, [Entity; 2]>,
+    /// Per crashed car its body and the turn signals blinking on it.
+    hazards: HashMap<CarId, (Entity, Option<Entity>)>,
     /// [tow] The car on a tow truck's wheel lift: its body, the model it
     /// was made for, and where its rear axle trails (it follows the hitch
     /// like a trailer, so it swings round corners behind the truck).
     loads: HashMap<CarId, (Entity, nd_sim::VehicleModel, SVec2)>,
     /// Burned rings, oldest first (kept after the takeover: rubber stays).
     skids: Vec<(SVec2, Entity)>,
+    /// How light the smoke was last shaded, in 64ths.
+    shade: Option<i32>,
 }
 
 const MAX_SKIDS: usize = 24;
 
-fn make_assets(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) -> StuntAssets {
-    // Tyre smoke: a low, wide bank of pale puffs, thickest at the wheels.
-    let smoke = {
-        let mut m = MeshData::default();
-        for k in 0..10 {
-            let t = k as f32;
-            let a = t * 2.2;
-            let r = 0.7 + t * 0.18;
-            m.boxed(Vec3::new(-1.2 - t * 0.35 + a.cos() * 0.8, 0.35 + t * 0.22, a.sin() * (0.9 + t * 0.15)), Vec3::new(r * 2.2, r * 1.1, r * 2.2), a, [0.75, 0.75, 0.78, (0.5 - t * 0.04).max(0.08)]);
+/// How far a written-off car is knocked askew (radians).
+const ASKEW: f32 = 0.5;
+
+/// [r45-cars] What smokes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Smoke {
+    /// The hood of a written-off car: a gray plume, steam and smoke.
+    Hood,
+    /// The back tires of a car spinning a donut: a low, wide, pale bank.
+    Tires,
+}
+
+/// [r45-cars] One of the soft puffs rising one after the other from an
+/// entity at the foot of the smoke.
+#[derive(Component)]
+pub(super) struct Puff {
+    of: Smoke,
+    k: usize,
+}
+
+impl Smoke {
+    /// Puffs in flight, and the seconds one takes from the foot to gone.
+    fn puffs(self) -> (usize, f32) {
+        match self {
+            Smoke::Hood => (14, 5.0),
+            Smoke::Tires => (18, 3.2),
         }
-        meshes.add(super::shared_mesh(&m, false))
-    };
-    // A thin plume from a crumpled bonnet.
-    let bonnet = {
-        let mut m = MeshData::default();
-        for k in 0..6 {
-            let t = k as f32;
-            let r = 0.25 + t * 0.12;
-            m.boxed(Vec3::new(1.4 + t * 0.15, 1.0 + t * 0.45, t * 0.05), Vec3::new(r * 2.0, r * 1.3, r * 2.0), t * 0.7, [0.18, 0.18, 0.2, (0.4 - t * 0.05).max(0.08)]);
+    }
+
+    /// Where puff `k` is over the foot at scene time `t`, and how big: it
+    /// slows as it rises and spreads, grows, and shrinks away at the end.
+    fn at(self, k: usize, t: f32) -> (Vec3, f32) {
+        let (n, life) = self.puffs();
+        let age = (t / life + k as f32 / n as f32).fract();
+        let (rise, spread, from, to) = match self {
+            Smoke::Hood => (4.2, 0.35, 0.50, 2.4),
+            Smoke::Tires => (1.5, 2.4, 0.9, 3.2),
+        };
+        let (s, c) = (k as f32 * 2.4).sin_cos();
+        let up = 1.0 - (1.0 - age).powi(2);
+        let sway = (t * 0.7 + k as f32 * 2.1).sin() * 0.25 * age;
+        (Vec3::new(c * spread * up + sway, rise * up, s * spread * up), (from + (to - from) * age.powf(0.7)) * (1.0 - age).powf(0.4))
+    }
+
+    /// How far puff `k` is turned in the picture at `t`: each its own way,
+    /// rolling slowly (side by side the same way up, the lumps of the one
+    /// texture show as a pattern).
+    fn turn(k: usize, t: f32) -> f32 {
+        k as f32 * 2.4 + t * if k % 2 == 0 { 0.25 } else { -0.2 }
+    }
+
+    /// Its color where the light for smoke is `light` (`haze::smoke_light`).
+    fn color(self, light: f32) -> Color {
+        let ([r, g, b], a) = match self {
+            Smoke::Hood => ([0.30, 0.30, 0.32], 0.62),
+            Smoke::Tires => ([0.62, 0.62, 0.65], 0.42),
+        };
+        // (Close to the ground, so out of the sky's glow: darker by night
+        // than a stack's plume.)
+        let l = light * light;
+        Color::linear_rgba(r * l, g * l, b * l, a * super::haze::smoke_alpha(light))
+    }
+
+    /// Spawn it for car `id`.
+    fn spawn(self, commands: &mut Commands, a: &StuntAssets, id: CarId) -> Entity {
+        let mat = if self == Smoke::Hood { &a.hood } else { &a.tires };
+        let foot = commands.spawn((Transform::IDENTITY, Visibility::Inherited, StuntTag, OfCar(id))).id();
+        for k in 0..self.puffs().0 {
+            commands.spawn((Mesh3d(a.puff.clone()), MeshMaterial3d(mat.clone()), Transform::from_scale(Vec3::ZERO), Visibility::Hidden, NotShadowCaster, NotShadowReceiver, Puff { of: self, k }, ChildOf(foot)));
         }
-        meshes.add(super::shared_mesh(&m, false))
+        foot
+    }
+}
+
+/// [r45-cars] Move the puffs, facing the camera. They hang still while the
+/// game is paused.
+pub(super) fn puff_smoke(clock: Res<super::climate::SceneClock>, cams: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>, feet: Query<&Transform, (With<StuntTag>, Without<Puff>)>, mut puffs: Query<(&Puff, &ChildOf, &mut Transform, &mut Visibility)>) {
+    let Some(cam) = cams.iter().next() else { return };
+    for (p, foot, mut tf, mut vis) in &mut puffs {
+        let Ok(foot) = feet.get(foot.parent()) else { continue };
+        let (at, size) = p.of.at(p.k, clock.t);
+        let size = size * super::haze::near_fade(cam.translation().distance(foot.translation + at), size);
+        if size < 0.05 {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        vis.set_if_neq(Visibility::Inherited);
+        *tf = Transform { translation: at, rotation: cam.rotation() * Quat::from_rotation_z(Smoke::turn(p.k, clock.t)), scale: Vec3::splat(size) };
+    }
+}
+
+fn make_assets(meshes: &mut Assets<Mesh>, images: &mut Assets<Image>, materials: &mut Assets<StandardMaterial>) -> StuntAssets {
+    let tex = images.add(super::haze::puff_image());
+    let mut soft = |of: Smoke| {
+        materials.add(StandardMaterial { base_color: of.color(1.0), base_color_texture: Some(tex.clone()), unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() })
     };
+    let (hood, tires) = (soft(Smoke::Hood), soft(Smoke::Tires));
     // A burned ring: dark rubber in overlapping arcs.
     let skid = {
         let mut m = MeshData::default();
@@ -67,17 +146,17 @@ fn make_assets(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMateria
         }
         meshes.add(super::shared_mesh(&m, false))
     };
-    let hazard = materials.add(StandardMaterial { base_color: Color::linear_rgb(3.0, 1.4, 0.1), emissive: LinearRgba::rgb(9.0, 4.0, 0.3), unlit: true, ..default() });
-    StuntAssets { smoke, bonnet, skid, hazard }
+    StuntAssets { puff: meshes.add(Rectangle::new(1.0, 1.0)), hood, tires, skid }
 }
 
 fn despawn_all(commands: &mut Commands, st: &mut StuntState) {
     for (_, e) in st.smoke.drain() {
         commands.entity(e).despawn();
     }
-    for (_, es) in st.crashed.drain() {
-        for e in es {
-            commands.entity(e).despawn();
+    // (The signals go with the body they hang on, if that goes first.)
+    for (_, (_, lamp)) in st.hazards.drain() {
+        if let Some(e) = lamp {
+            commands.entity(e).try_despawn();
         }
     }
     for (_, (e, _, _)) in st.loads.drain() {
@@ -92,14 +171,15 @@ fn despawn_all(commands: &mut Commands, st: &mut StuntState) {
 pub(super) fn sync_stunts(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     sim: Res<Sim>,
+    lighting: Res<Lighting>,
     mats: Res<Materials>,
     state: Res<RenderState>,
-    time: Res<Time>,
     mut assets: Local<Option<StuntAssets>>,
     mut st: Local<StuntState>,
-    mut q: Query<(&mut Transform, &mut Visibility), With<StuntTag>>,
+    mut q: Query<&mut Transform, With<StuntTag>>,
     mut cars: Query<&mut Transform, (With<CarTag>, Without<StuntTag>)>,
     mut vr: ResMut<VehicleRender>,
     game: Res<GameAssets>,
@@ -111,45 +191,52 @@ pub(super) fn sync_stunts(
     }
     let traffic = &w.traffic;
     let busy = traffic.cars.values().any(|c| c.in_stunt() || c.crashed()) || !w.tows().is_empty();
-    if !busy && st.smoke.is_empty() && st.crashed.is_empty() && st.loads.is_empty() {
+    if !busy && st.smoke.is_empty() && st.hazards.is_empty() && st.loads.is_empty() {
         return;
     }
-    let a = assets.get_or_insert_with(|| make_assets(&mut meshes, &mut materials));
-    let t = time.elapsed_secs();
+    let a = assets.get_or_insert_with(|| make_assets(&mut meshes, &mut images, &mut materials));
     let f = sim.frac();
+    vr.ensure_materials(&mut materials);
+    // Smoke is unlit, so it is shaded here.
+    let light = super::haze::smoke_light(super::daylight::sun_elev(w, &lighting));
+    let shade = (light * 64.0).round() as i32;
+    if st.shade != Some(shade) {
+        st.shade = Some(shade);
+        for (of, h) in [(Smoke::Hood, &a.hood), (Smoke::Tires, &a.tires)] {
+            if let Some(mut m) = materials.get_mut(h) {
+                m.base_color = of.color(light);
+            }
+        }
+    }
 
-    // Tyre smoke and burned rings under the donut cars.
-    let spinning: Vec<(CarId, SVec2, f32, SVec2)> = traffic
+    // Smoke off the back tires of the donut cars, and from the hood of a
+    // written-off one: which car, its kind, how far ahead of the car's
+    // middle and how high its foot is.
+    let smoking: HashMap<CarId, (Smoke, f32, f32)> = traffic
         .cars
         .iter()
-        .filter_map(|(id, c)| match c.drive.stunt {
-            Some(s) if s.settled => match s.kind {
-                StuntKind::Donut { centre, .. } => {
-                    let (p, h) = c.body_pose_at(f);
-                    Some((id, p, h, centre))
-                }
-                StuntKind::Ring { .. } | StuntKind::Manoeuvre { .. } => None,
-            },
+        .filter_map(|(id, c)| match (c.drive.stunt, c.drive.crash) {
+            (Some(s), _) if s.settled && matches!(s.kind, StuntKind::Donut { .. }) => Some((id, (Smoke::Tires, -1.2, 0.30))),
+            (_, Some(crash)) if crash.wrecked => Some((id, (Smoke::Hood, nd_procgen::vehicles::drawn_length(&c.model) * 0.5 - 0.8, 0.85))),
             _ => None,
         })
         .collect();
-    let live: HashSet<CarId> = spinning.iter().map(|s| s.0).collect();
     st.smoke.retain(|id, e| {
-        let keep = live.contains(id);
+        let keep = smoking.contains_key(id);
         if !keep {
             commands.entity(*e).despawn();
         }
         keep
     });
-    for &(id, p, h, centre) in &spinning {
-        let e = *st.smoke.entry(id).or_insert_with(|| commands.spawn((Mesh3d(a.smoke.clone()), MeshMaterial3d(mats.overlay.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, StuntTag, OfCar(id))).id());
-        let y = traffic.cars.get(id).map_or(0.0, |c| w.car_height(c));
-        if let Ok((mut tf, _)) = q.get_mut(e) {
-            let billow = 1.0 + 0.15 * (t * 4.0 + p.x).sin();
-            tf.translation = Vec3::new(p.x, y + 0.02, p.y);
-            tf.rotation = Quat::from_rotation_y(-h + 0.2 * (t * 3.0).sin());
-            tf.scale = Vec3::new(0.85 * billow, 0.7 * billow, 0.85 * billow);
+    for (&id, &(kind, ahead, up)) in &smoking {
+        let e = *st.smoke.entry(id).or_insert_with(|| kind.spawn(&mut commands, a, id));
+        let car = &traffic.cars[id];
+        let (p, h) = car.body_pose_at(f);
+        let h = if kind == Smoke::Hood { h + ASKEW } else { h };
+        if let Ok(mut tf) = q.get_mut(e) {
+            tf.translation = Vec3::new(p.x + h.cos() * ahead, w.car_height(car) + up, p.y + h.sin() * ahead);
         }
+        let Some(StuntKind::Donut { centre, .. }) = car.drive.stunt.map(|s| s.kind) else { continue };
         if !st.skids.iter().any(|s| s.0.distance(centre) < 1.0) {
             let e = commands.spawn((Mesh3d(a.skid.clone()), MeshMaterial3d(mats.overlay.clone()), Transform::from_translation(Vec3::new(centre.x, w.surface_height(centre) + 0.02, centre.y)), NotShadowCaster, NotShadowReceiver, StuntTag)).id();
             st.skids.push((centre, e));
@@ -160,19 +247,23 @@ pub(super) fn sync_stunts(
         }
     }
 
-    // Crashed cars: bonnet smoke, a blinking hazard lamp, and written-off
-    // ones knocked askew.
+    // Crashed cars blink their turn signals; written-off ones are knocked
+    // askew.
     let crashed: Vec<(CarId, bool)> = traffic.cars.iter().filter_map(|(id, c)| c.drive.crash.map(|s| (id, s.wrecked))).collect();
-    let ids: HashSet<CarId> = crashed.iter().map(|c| c.0).collect();
-    st.crashed.retain(|id, es| {
-        let keep = ids.contains(id);
-        if !keep {
-            for e in es.iter() {
-                commands.entity(*e).despawn();
-            }
+    let bodies: HashMap<CarId, Entity> = crashed.iter().filter_map(|(id, _)| Some((*id, state.cars.get(id)?[0]))).collect();
+    st.hazards.retain(|id, (body, lamp)| {
+        let keep = bodies.get(id) == Some(body);
+        if let (false, Some(e)) = (keep, *lamp) {
+            commands.entity(e).try_despawn();
         }
         keep
     });
+    for (&id, &body) in &bodies {
+        st.hazards.entry(id).or_insert_with(|| {
+            let v = vr.variant(&mut meshes, &super::vehicles::car_model(w, id, &traffic.cars[id]), &game.palette);
+            (body, v.spawn_hazards(&mut commands, mats.glow(), body, id))
+        });
+    }
     // [driving] Wrecks on their side or roof, rolling back onto their
     // wheels while the recovery crew rights them: (roll, lift).
     let now = w.clock.tick as f32 + f;
@@ -187,37 +278,18 @@ pub(super) fn sync_stunts(
             (x.car, base * left)
         })
         .collect();
-    for &(id, wrecked) in &crashed {
-        let Some(car) = traffic.cars.get(id) else { continue };
-        let (p, h) = car.body_pose_at(f);
+    for id in crashed.iter().filter(|c| c.1).map(|c| c.0) {
+        let car = &traffic.cars[id];
+        let (_, h) = car.body_pose_at(f);
         let y = w.car_height(car);
-        let es = *st.crashed.entry(id).or_insert_with(|| {
-            let smoke = commands.spawn((Mesh3d(a.bonnet.clone()), MeshMaterial3d(mats.overlay.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, StuntTag, OfCar(id))).id();
-            let lamp = commands.spawn((Mesh3d(meshes.add(Cuboid::new(0.35, 0.18, 0.35))), MeshMaterial3d(a.hazard.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, StuntTag, OfCar(id))).id();
-            [smoke, lamp]
-        });
-        let skew = if wrecked { 0.5 } else { 0.0 };
-        if let Ok((mut tf, mut vis)) = q.get_mut(es[0]) {
-            tf.translation = Vec3::new(p.x, y, p.y);
-            tf.rotation = Quat::from_rotation_y(-(h + skew));
-            *vis = if wrecked { Visibility::Inherited } else { Visibility::Hidden };
-        }
-        if let Ok((mut tf, mut vis)) = q.get_mut(es[1]) {
-            tf.translation = Vec3::new(p.x, y + 1.7, p.y);
-            *vis = if (t * 2.5) as i64 % 2 == 0 { Visibility::Inherited } else { Visibility::Hidden };
-        }
-        if wrecked {
-            if let Some(ents) = state.cars.get(&id) {
-                for e in ents {
-                    if let Ok(mut tf) = cars.get_mut(*e) {
-                        let roll = flips.get(&id).copied().unwrap_or(0.0);
-                        tf.rotation = Quat::from_rotation_y(-(h + skew)) * Quat::from_rotation_x(0.12 + roll);
-                        if roll > 0.0 {
-                            // Rolled about its length, raised to lie on the road.
-                            let half = if car.model.body.two_wheeler() { 0.35 } else { 0.9 };
-                            tf.translation.y = y + 0.05 + half * roll.sin().abs() + 0.7 * (1.0 - roll.cos());
-                        }
-                    }
+        for e in state.cars.get(&id).into_iter().flatten() {
+            if let Ok(mut tf) = cars.get_mut(*e) {
+                let roll = flips.get(&id).copied().unwrap_or(0.0);
+                tf.rotation = Quat::from_rotation_y(-(h + ASKEW)) * Quat::from_rotation_x(0.12 + roll);
+                if roll > 0.0 {
+                    // Rolled about its length, raised to lie on the road.
+                    let half = if car.model.body.two_wheeler() { 0.35 } else { 0.9 };
+                    tf.translation.y = y + 0.05 + half * roll.sin().abs() + 0.7 * (1.0 - roll.cos());
                 }
             }
         }
@@ -235,7 +307,6 @@ pub(super) fn sync_stunts(
         }
         keep
     });
-    vr.ensure_materials(&mut materials);
     for (id, model) in tows {
         let car = &traffic.cars[id];
         let (p, h) = car.body_pose_at(f);
@@ -269,7 +340,7 @@ pub(super) fn sync_stunts(
         // The body's middle: half the wheelbase ahead of the rear axle
         // (axles sit about 0.85 m in from each end).
         let mid = rear + tdir * (wheelbase * 0.5);
-        if let Ok((mut tf, _)) = q.get_mut(entry.0) {
+        if let Ok(mut tf) = q.get_mut(entry.0) {
             tf.translation = Vec3::new(mid.x, w.car_height(car) + 0.03 + lift * 0.5, mid.y);
             tf.rotation = Quat::from_rotation_y(-th) * Quat::from_rotation_z(pitch);
         }

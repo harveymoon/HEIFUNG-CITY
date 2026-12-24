@@ -572,6 +572,55 @@ fn riding_pose(l: &Look) -> Pose {
     Pose { torso, hips, knees, ankles, toes: [Vec3::X; 2], shoulders, elbows, wrists, walk: false, ride: true }
 }
 
+/// [r45-cars] Sitting in a vehicle, in units of a figure `size` tall
+/// (1: 1.8 m), measured from the seat's hip point: leaning back with the
+/// seat, a driver's hands on the wheel at a quarter to three, anyone
+/// else's in their lap, the feet on the floor as far as the legs reach.
+fn driving_pose(l: &Look, seat: &crate::vehicles::Seat, size: f32) -> Pose {
+    let local = |p: Vec3| (p - seat.hip) / size;
+    let floor = (seat.floor - seat.hip.y) / size;
+    let lean = -(seat.recline - 0.05);
+    let belly = if l.bw > 1.1 { 0.03 } else { 0.0 };
+    let frame = |slide: f32| Torso { origin: Vec2::new(slide, 0.0) - rot_lean(Vec2::new(0.0, 0.08), lean), lean, bw: l.bw, belly };
+    // Short arms: further forward on the seat, as it would be set.
+    let mut torso = frame(0.0);
+    if let Some(w) = &seat.wheel {
+        let far = local(w.rim(1.35)).distance(torso.shoulder(1.0));
+        torso = frame((far - (UPPER_ARM + FOREARM) * 0.93).clamp(0.0, 0.14 / size));
+    }
+    let hips = [torso.hip(-1.0), torso.hip(1.0)];
+    let spread = 0.13 * l.bw;
+    let ankles = [-1.0f32, 1.0].map(|s| {
+        // The right foot on the pedal, the left one resting.
+        let ahead = seat.feet / size - if seat.wheel.is_some() && s < 0.0 { 0.10 } else { 0.0 };
+        let to = Vec3::new(ahead - 0.10, floor + 0.10, s * spread);
+        let hip = hips[(s > 0.0) as usize];
+        hip + (to - hip).clamp_length_max((THIGH + SHIN) * 0.985)
+    });
+    let knees = [0, 1].map(|i| two_bone(hips[i], ankles[i], THIGH, SHIN, Vec3::new(0.25, 1.0, if i == 0 { -0.18 } else { 0.18 })));
+    let shoulders = [torso.shoulder(-1.0), torso.shoulder(1.0)];
+    let mut wrists = [0, 1].map(|i| knees[i].lerp(hips[i], 0.42) + Vec3::new(0.0, 0.085, if i == 0 { 0.03 } else { -0.03 }));
+    let mut elbows = [Vec3::ZERO; 2];
+    for i in 0..2 {
+        let s = if i == 0 { -1.0f32 } else { 1.0 };
+        let hint = Vec3::new(-0.25, -1.0, s * 0.45);
+        if let Some(w) = &seat.wheel {
+            // The palm lies on the rim: the wrist behind it, along the arm.
+            let rim = local(w.rim(s * 1.35) + w.facing() * 0.012);
+            let mut along = (rim - shoulders[i]).normalize_or(Vec3::X);
+            for _ in 0..4 {
+                wrists[i] = rim - along * 0.05;
+                elbows[i] = two_bone(shoulders[i], wrists[i], UPPER_ARM, FOREARM, hint);
+                along = (wrists[i] - elbows[i]).normalize_or(along);
+            }
+        } else {
+            elbows[i] = two_bone(shoulders[i], wrists[i], UPPER_ARM, FOREARM, hint);
+        }
+    }
+    let toe = |i: usize| if i == 1 && seat.wheel.is_some() { Vec3::new(1.0, 0.45, 0.0).normalize() } else { Vec3::new(1.0, 0.12, 0.0).normalize() };
+    Pose { torso, hips, knees, ankles, toes: [toe(0), toe(1)], shoulders, elbows, wrists, walk: false, ride: false }
+}
+
 /// The rig channel of each part of a pose.
 struct Rigs {
     thigh: [[f32; 2]; 2],
@@ -1114,6 +1163,34 @@ pub fn near_person_mesh(key: &NearKey) -> MeshData {
     let n = m.positions.len();
     m.set_aux(n, [0.0, 0.0]);
     m
+}
+
+/// [r45-cars] The near figure for `key` sitting in `seat` of a vehicle's
+/// closest model, `stature` as tall as an average adult, in the vehicle's
+/// own frame (`driving_pose`). Someone too tall for the cabin's roof is
+/// drawn as much smaller as it takes (a few parts in a hundred: they
+/// slouch). It does not move by itself: no rig.
+pub fn seated_person_mesh(key: &NearKey, stature: f32, seat: &crate::vehicles::Seat) -> MeshData {
+    let k = PersonKey { ride: false, sit: 0, ..key.base };
+    let x = NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: key.extras.old };
+    let l = look_of(&k);
+    let mut size = stature;
+    loop {
+        let mut m = MeshData::default();
+        let pose = driving_pose(&l, seat, size);
+        let rigs = rigs_of(&pose, &x);
+        body(&mut B { m: &mut m }, &k, &x, &l, &pose, &rigs);
+        let mut top = f32::MIN;
+        for p in &mut m.positions {
+            *p = (seat.hip + Vec3::from(*p) * size).to_array();
+            top = top.max(p[1]);
+        }
+        if top <= seat.ceiling || size < stature * 0.6 {
+            m.aux.clear();
+            return m;
+        }
+        size *= ((seat.ceiling - seat.hip.y) / (top - seat.hip.y)).min(0.995);
+    }
 }
 
 #[cfg(test)]

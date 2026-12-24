@@ -22,7 +22,7 @@ pub(super) fn spawn_lot_car(commands: &mut Commands, c: &nd_procgen::ParkedCar) 
 }
 
 /// Give the new lot cars their far body and near model.
-pub(super) fn dress_lot_cars(mut commands: Commands, assets: Res<GameAssets>, mut vr: ResMut<VehicleRender>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, fresh: Query<(Entity, &LotCar), Without<CarFar>>) {
+pub(super) fn dress_lot_cars(mut commands: Commands, sim: Res<Sim>, assets: Res<GameAssets>, mut vr: ResMut<VehicleRender>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, fresh: Query<(Entity, &LotCar), Without<CarFar>>) {
     if fresh.is_empty() {
         return;
     }
@@ -30,6 +30,9 @@ pub(super) fn dress_lot_cars(mut commands: Commands, assets: Res<GameAssets>, mu
     vr.ensure_materials(&mut materials);
     let paint = vr.paint();
     for (e, car) in &fresh {
+        if !vr.ready(&sim, &mut meshes, &car.0, &assets.palette) {
+            continue;
+        }
         let v = vr.variant(&mut meshes, &car.0, &assets.palette);
         v.dress_body(&mut commands, e, paint.clone());
     }

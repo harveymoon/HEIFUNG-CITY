@@ -518,7 +518,12 @@ pub fn sign_line(m: &mut MeshData, centre: Vec3, right: Vec3, normal: Vec3, w: f
             // Baselines stacked down from the top line, the block centred.
             let base = th * (0.6 * (n - 1.0) - 1.2 * k as f32) - th * 0.5;
             let (p, _) = text_prims(l, x0 + side + gap, base, th, ty, ink);
+            // [r45-cars] The strokes of a line lie in one plane: each a
+            // layer farther out, the end of a long name stood a hand's
+            // width off its board.
+            let (from, layer) = (t.layers.len(), t.layers.iter().copied().max().map_or(0, |l| l + 1));
             t.add(&p);
+            t.layers[from..].fill(layer);
         }
     }
     emit(m, &t, &Place { centre, right: right.normalize_or_zero(), up: Vec3::Y, normal, lift: (h * 0.01).clamp(0.003, 0.01) }, paint, 1.0);
@@ -861,6 +866,18 @@ mod tests {
                 assert!(tri.iter().all(|i| (*i as usize) < t.pts.len()));
             }
         }
+    }
+
+    /// [r45-cars] The letters of a sign lie on its board, the last as
+    /// close as the first.
+    #[test]
+    fn the_letters_of_a_sign_lie_in_one_plane() {
+        let mut m = MeshData::default();
+        let paint = Paint { brand: [0.8, 0.1, 0.1], deep: [0.3, 0.0, 0.0], accent: [0.9, 0.7, 0.1], light: [1.0; 3], dark: [0.0; 3] };
+        sign_line(&mut m, Vec3::ZERO, Vec3::X, Vec3::Z, 4.0, 0.5, None, "BUILDERS MERCHANT", &paint, Ink::Dark);
+        assert!(m.positions.len() > 100);
+        let (lo, hi) = m.positions.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p[2]), b.max(p[2])));
+        assert!(lo >= 0.0 && hi - lo < 0.001, "letters stand {lo} to {hi} m off the board");
     }
 
     #[test]

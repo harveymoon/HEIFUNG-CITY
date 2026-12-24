@@ -455,7 +455,7 @@ const FINE_CELL: f32 = 1.0;
 const FINE_EYE: f32 = 70.0;
 
 /// A 16-bit float (the map's numbers: hundreds of meters at most).
-fn f16_bits(v: f32) -> u16 {
+pub(super) fn f16_bits(v: f32) -> u16 {
     let b = v.to_bits();
     let sign = ((b >> 16) & 0x8000) as u16;
     let exp = ((b >> 23) & 0xff) as i32 - 112;
