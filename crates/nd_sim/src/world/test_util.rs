@@ -124,10 +124,11 @@ pub(super) fn more_people(w: &mut World, n: usize) -> Vec<CitizenId> {
     (0..n).map(|k| w.citizens.insert(Citizen { seed: 1 + k as u64, home: None, ..one.clone() })).collect()
 }
 
-/// Pairs of these riders closer than 0.4 m, where they are drawn.
+/// Pairs of these riders and walkers closer than 0.4 m, where they are drawn.
 pub(super) fn inside_each_other(w: &World, ids: &[CitizenId]) -> usize {
     let on_the_way = ids.iter().filter_map(|&id| w.citizens.get(id).filter(|c| c.activity.is_traveling()).map(|c| (id, c)));
-    let at: Vec<(Vec2, f32)> = on_the_way.map(|(id, c)| (c.pos + crate::rider_pose::lane_offset(w, id, c.heading), w.rider_level(c))).collect();
+    let aside = |id: CitizenId, c: &Citizen| if c.mode == TravelMode::Bike { crate::rider_pose::lane_offset(w, id, c.heading) } else { Vec2::ZERO };
+    let at: Vec<(Vec2, f32)> = on_the_way.map(|(id, c)| (c.pos + aside(id, c), w.rider_level(c))).collect();
     (0..at.len()).map(|i| at[i + 1..].iter().filter(|b| at[i].0.distance(b.0) < 0.4 && (at[i].1 - b.1).abs() < 2.0).count()).sum()
 }
 

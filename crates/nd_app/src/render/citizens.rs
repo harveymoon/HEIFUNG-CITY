@@ -196,11 +196,14 @@ impl Figures<'_, '_, '_> {
         let from_eye = |p: SVec2| (p.distance_squared(SVec2::new(eye.x, eye.z)) + eye.y * eye.y).sqrt();
         // [r18-bikes] A rider along the path it rode this tick, facing
         // along it (not the chord, which cut corners and slid sideways).
-        let mut at = match crowd.spots.get(&id) {
-            Some(&(pos, heading)) => crate::rider_pose::DrawnAt { pos, heading, leg: 0 },
-            // [r45-crowd] From close by, around the cars in their way.
-            None if from_eye(c.pos) < FEET_NEAR => crate::rider_pose::drawn_among(c, &crowd.cars, f),
-            None => crate::rider_pose::drawn_at(c, f),
+        // [r45-crowd] Who wheels the bike walks beside that line; and from
+        // close by, all on foot go around the cars in their way.
+        let step = crate::rider_pose::on_foot(w, id, c);
+        let mut at = match (crowd.spots.get(&id), &step) {
+            (Some(&(pos, heading)), _) => crate::rider_pose::DrawnAt { pos, heading, leg: 0 },
+            (None, Some(step)) if from_eye(c.pos) < FEET_NEAR => step.among(&crowd.cars, f),
+            (None, Some(step)) => step.at(f),
+            (None, None) => crate::rider_pose::drawn_at(c, f),
         };
         let (pos, heading, leg) = (at.pos, at.heading, at.leg);
         // [clarity] Benches and curbs sit; the hurt (and the homeless
@@ -210,17 +213,17 @@ impl Figures<'_, '_, '_> {
         let lying = pose == nd_sim::world::Pose::Lying;
         // Thrown clear of the wreck: beside it, not under it.
         let pos = if lying && crowd.down.contains(&id) { pos + crate::fire_scene::thrown_clear(c) } else { pos };
-        // [r18-motion] In its place abreast, eased over as it changes places.
-        // [r45-crowd] Or where it walks, the bike wheeled over a footbridge.
+        // [r18-motion] In its place abreast, eased over as it changes places
+        // (from beside the bike, too).
         let pos = if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() {
             let target = crate::rider_pose::lane_offset(w, id, heading);
             let now = (w.clock.tick as f64 + f as f64) * w.config.traffic_seconds_per_tick as f64;
             let (cur, at) = cache.spread;
-            let spread = if at <= 0.0 || now < at || now - at > 60.0 { target } else { crate::rider_pose::ease_spread(cur, target, (now - at) as f32) };
+            let spread = if step.is_some() || at <= 0.0 || now < at || now - at > 60.0 { target } else { crate::rider_pose::ease_spread(cur, target, (now - at) as f32) };
             cache.spread = (spread, now);
             // [r29-cycling] Clear of the cars beside it.
             let at = pos + spread;
-            if key.ride { at + crate::rider_pose::clear_of_cars(&crowd.cars, at, heading, spread.dot(SVec2::from_angle(heading).perp())) } else { at }
+            if step.is_some() { pos } else { at + crate::rider_pose::clear_of_cars(&crowd.cars, at, heading, spread.dot(SVec2::from_angle(heading).perp())) }
         } else {
             pos
         };

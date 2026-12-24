@@ -353,6 +353,14 @@ impl World {
     pub fn rider_side(&self, id: CitizenId) -> f32 {
         place_of(id, self.peds.riders.get(&id)).1
     }
+
+    /// [r45-crowd] The same of one who wheels the bike (`wheeling_bike`), a
+    /// tick ago and now. None: they ride.
+    pub fn wheels_beside(&self, id: CitizenId) -> Option<(f32, f32)> {
+        let r = self.peds.riders.get(&id);
+        let side = place_of(id, r).1;
+        self.wheeling_bike(id).then(|| (r.map_or(side, |r| r.was_beside), side))
+    }
 }
 
 /// [r45-crowd] No nearer than this to anybody a rider ends a tick (either
@@ -869,7 +877,8 @@ impl World {
         let pad = Vec2::splat(3.5);
         let mut near = self.peds.cross_grid.in_box(pos.min(end) - pad, pos.max(end) + pad);
         if !near.is_empty() && !r.leg.plain {
-            if let Some(z) = self.path_height(crate::citizens::TravelMode::Bike, path, idx, pos) {
+            let height = if r.leg.level { Some(self.ground_height(pos)) } else { self.path_height(crate::citizens::TravelMode::Bike, path, idx, pos) };
+            if let Some(z) = height {
                 near.retain(|&cr| !self.crossing_apart_from(cr, z));
             }
         }
@@ -3089,7 +3098,8 @@ impl World {
                     pos = at;
                     r.on_foot = Some(0.0);
                 } else {
-                    let (side, back, inside) = self.peds.room.way_past(&stride, &mut feet.beside);
+                    let in_the_road = r.afoot.is_some() || self.walk.crossing_between(a, b).is_some();
+                    let (side, back, inside) = if in_the_road { self.over_the_road(&stride, &feet.cars, &mut feet.beside) } else { self.peds.room.way_past(&stride, &mut feet.beside) };
                     self.peds.squeezed_total += inside as u64;
                     pos -= dir * back;
                     r.on_foot = Some(side);
@@ -3104,6 +3114,7 @@ impl World {
                 }
             }
         }
+        let passed = idx.saturating_sub(trail[0].1).min(255) as u8;
         (feet.trail, feet.legs) = (trail, legs);
         // [fourth fix pass] Back on the bike where the walk across ends; or
         // off it, held at a junction's stop line two cycles.
@@ -3140,10 +3151,12 @@ impl World {
         }
         feet.rode(id, pos);
         self.citizens[id].activity = act;
+        r.was_beside = side_before;
         let from = {
             let c = &mut self.citizens[id];
             c.pos = pos;
             c.heading = heading;
+            c.passed = passed;
             (c.prev_pos, c.prev_heading)
         };
         if arrived {

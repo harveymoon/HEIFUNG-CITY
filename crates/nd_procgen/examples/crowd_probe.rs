@@ -349,7 +349,7 @@ fn bodies(w: &World, d: &Drawn, f: f32) -> Vec<Body> {
         if !c.is_visible() || w.citizen_in_tunnel(c) {
             continue;
         }
-        let mut at = nd_sim::rider_pose::drawn_among(c, &cars, f);
+        let mut at = nd_sim::rider_pose::drawn_among(w, id, c, &cars, f);
         let (pos, heading) = (at.pos, at.heading);
         let pose = w.pose_among(id, &down, &homeless);
         let ride = c.mode == TravelMode::Bike && c.activity.is_traveling();
@@ -358,7 +358,7 @@ fn bodies(w: &World, d: &Drawn, f: f32) -> Vec<Body> {
         if pose == Pose::Lying && down.contains(&id) {
             pos += Vec2::new(-c.heading.sin(), c.heading.cos()) * 2.6;
         }
-        let side = if ride { w.rider_side(id) } else { 0.0 };
+        let side = if ride && !wheeled { w.rider_side(id) } else { 0.0 };
         pos += Vec2::from_angle(heading).perp() * side;
         let bare = BARE.load(std::sync::atomic::Ordering::Relaxed);
         if ride && !wheeled && !bare {

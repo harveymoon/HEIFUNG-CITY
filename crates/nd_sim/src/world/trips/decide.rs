@@ -438,27 +438,29 @@ impl World {
         let from = self.walk.nearest_within(here, 60.0);
         let comp = from.and_then(|k| self.walk.component(k));
         let r = Vec2::splat(WANDER_REACH);
-        // [r45-crowd] Not in somebody's yard: where the building fills its
-        // lot, that is inside its walls (they stood there until their next
-        // idea). Nor in a park or on a beach in the rain.
-        let keep_off = |l: LotId| self.lots.get(l).is_some_and(|l| if l.park.is_some() { self.too_wet_out(l.shore.beach) } else { l.building.is_some() });
         let near: Vec<u32> = self
             .walk
             .nodes_in_box(here - r, here + r)
             .into_iter()
             .filter(|&i| {
                 let n = &self.walk.nodes[i as usize];
-                n.level == 0.0 && !n.lot.is_some_and(keep_off) && !self.walk.adj[i as usize].is_empty() && n.pos.distance(here) <= WANDER_REACH && n.pos.distance(here) >= 40.0 && (comp.is_none() || self.walk.component(i) == comp) && !self.walk.node_closed(i)
+                n.level == 0.0 && !self.walk.adj[i as usize].is_empty() && n.pos.distance(here) <= WANDER_REACH && n.pos.distance(here) >= 40.0 && (comp.is_none() || self.walk.component(i) == comp) && !self.walk.node_closed(i)
             })
             .collect();
         if near.is_empty() {
             return None;
         }
+        // [r45-crowd] Not in somebody's yard: where the building fills its
+        // lot, that is inside its walls (they stood there until their next
+        // idea). Nor in a park or on a beach in the rain.
+        let keep_off = |l: LotId| self.lots.get(l).is_some_and(|l| if l.park.is_some() { self.too_wet_out(l.shore.beach) } else { l.building.is_some() });
+        let picked = (0..WANDER_CANDIDATES * 4).map(|k| {
+            let h = crate::hash::mix2_salted(seed ^ draw, k, 0x3a7d_e7);
+            (h, near[(h % near.len() as u64) as usize])
+        });
         let ways = self.walk.ways_from(here);
         let mut best: Option<(f32, u32)> = None;
-        for k in 0..WANDER_CANDIDATES {
-            let h = crate::hash::mix2_salted(seed ^ draw, k, 0x3a7d_e7);
-            let i = near[(h % near.len() as u64) as usize];
+        for (h, i) in picked.filter(|p| !self.walk.nodes[p.1 as usize].lot.is_some_and(keep_off)).take(WANDER_CANDIDATES as usize) {
             // [r42-hkbugs] Not the far bank: near by, but a long way around.
             if ways.as_ref().is_some_and(|w| w.to_node(i) > WANDER_REACH * 2.0) {
                 continue;

@@ -1242,35 +1242,14 @@ impl World {
             // Personal space: past someone going the same way (or standing)
             // with room beside them, else fall in behind; aside for anyone
             // else.
-            let mut fall_back = moved.min(w.base.distance(leg_start));
-            let mut past = |w: &mut Walker, room: (f32, f32)| {
-                let stride = Stride { me, level, start, base: w.base, dir, side: w.side, room, back: fall_back, space: PERSONAL_SPACE };
-                let (side, back, inside) = self.peds.room.way_past(&stride, &mut feet.beside);
+            if !arrived {
+                let stride = Stride { me, level, start, base: w.base, dir, side: w.side, room: (lo, hi), back: moved.min(w.base.distance(leg_start)), space: PERSONAL_SPACE };
+                let (side, back, inside) = if w.crossing.is_some() { self.over_the_road(&stride, &feet.cars, &mut feet.beside) } else { self.peds.room.way_past(&stride, &mut feet.beside) };
                 w.side = side;
                 w.base -= dir * back;
-                fall_back -= back;
-                inside
-            };
-            let mut inside = !arrived && past(&mut w, (lo, hi));
-            let mut p = w.base + right * w.side;
-            // [emergency] Between the cars of a jam standing on the crossing.
-            if w.crossing.is_some() {
-                let q = feet.cars.step_around(p, |c| self.car_at_level(c, level));
-                if q != p {
-                    let by = (q - p).dot(right);
-                    w.side += by;
-                    p = q;
-                    // [r45-crowd] Each with room of their own there too:
-                    // twenty at a time went by a bumper on one line.
-                    if !arrived {
-                        let end = w.side;
-                        inside = past(&mut w, if by > 0.0 { (end, end + AROUND_A_CAR) } else { (end - AROUND_A_CAR, end) });
-                        p = w.base + right * w.side;
-                    }
-                }
+                self.peds.squeezed_total += inside as u64;
             }
-            self.peds.squeezed_total += inside as u64;
-            p
+            w.base + right * w.side
         };
         {
             let c = &mut self.citizens[id];
@@ -1286,6 +1265,28 @@ impl World {
             self.peds.walkers.insert(id, w);
         }
         arrived
+    }
+
+    /// `Room::way_past` for someone who walks over a street: past the others,
+    /// and [emergency] between the cars of a jam that stand there, out by the
+    /// nearer end of each (`CarBodies::step_around`). [r45-crowd] Each with
+    /// room of their own there too: twenty at a time went by a bumper on one
+    /// line.
+    pub(super) fn over_the_road(&self, stride: &Stride, cars: &super::beside_cars::CarBodies, beside: &mut crate::standing::Beside) -> (f32, f32, bool) {
+        let room = &self.peds.room;
+        let (side, back, inside) = room.way_past(stride, beside);
+        let base = stride.base - stride.dir * back;
+        let right = stride.dir.perp();
+        let p = base + right * side;
+        let q = cars.step_around(p, |c| self.car_at_level(c, stride.level));
+        if q == p {
+            return (side, back, inside);
+        }
+        let by = (q - p).dot(right);
+        let end = side + by;
+        let span = if by > 0.0 { (end, end + AROUND_A_CAR) } else { (end - AROUND_A_CAR, end) };
+        let (side, more, inside) = room.way_past(&Stride { base, side: end, room: span, back: stride.back - back, ..*stride }, beside);
+        (side, back + more, inside)
     }
 
     /// [r45-crowd] Where on its way a walker at `start` sets off, and how far
@@ -1837,9 +1838,10 @@ mod tests {
         assert!((q - middle).dot(fwd).abs() >= c.length() * 0.5 + 0.4, "stepped out past the car's end: {q} from {middle}");
     }
 
-    /// [r45-crowd] Sixteen people get the walk light with a car standing on
-    /// the crosswalk: they go around its end, each in a place of their own.
-    /// (At hk_d40 (780,-573) they all went past the bumper on one line.)
+    /// [r45-crowd] Sixteen people, four of them wheeling a bike, get the walk
+    /// light with a car standing on the crosswalk: they go around its end, each
+    /// in a place of their own. (At hk_d40 (780,-573) they all went past the
+    /// bumper on one line; who wheeled a bike went through the car.)
     #[test]
     fn a_crowd_goes_around_a_car_on_the_crosswalk_side_by_side() {
         let mut w = town();
@@ -1851,30 +1853,34 @@ mod tests {
         let calm = seeds(|c, _| c > 0.85, 16);
         for (n, &id) in ids.iter().enumerate() {
             walker(&mut w, id, calm[n], if n % 4 == 3 { vec![b, a] } else { vec![a, b] });
+            if n % 4 == 1 {
+                w.citizens[id].mode = TravelMode::Bike;
+            }
         }
         let (lane, s) = w.peds.crossings[cr as usize].lanes[0];
         let car = w.traffic.spawn_car(CitizenId::default(), None, vec![lane], s + 3.0, s + 3.5, 0);
         w.traffic.cars[car].hold = 1e6;
-        let (mut wove, mut stacked, mut guard) = (0, 0, 0);
+        let (mut wove, mut wheeled, mut stacked, mut guard) = (0, 0, 0, 0);
         while ids.iter().any(|&id| w.citizens[id].activity.is_traveling()) && guard < 200 {
             run(&mut w, 1);
             guard += 1;
-            let around = |id: &&CitizenId| w.peds.walkers.get(id).is_some_and(|x| x.crossing.is_some() && x.side.abs() > CROSSWALK_HALF + 0.4);
-            let here: Vec<CitizenId> = ids.iter().filter(around).copied().collect();
+            let side = |id: CitizenId| w.peds.walkers.get(&id).filter(|x| x.crossing.is_some()).map(|x| x.side).or_else(|| w.peds.riders.get(&id)?.on_foot);
+            let here: Vec<CitizenId> = ids.iter().copied().filter(|&id| side(id).is_some_and(|s| s.abs() > CROSSWALK_HALF + 0.4)).collect();
             wove += here.len();
+            wheeled += here.iter().filter(|&&id| w.citizens[id].mode == TravelMode::Bike).count();
             stacked += crate::world::test_util::inside_each_other(&w, &here);
             // Nor do they walk through it from one tick to the next.
             let cars = crate::rider_pose::road_cars(&w);
             let c = &w.traffic.cars[car];
             let (fwd, half) = (Vec2::from_angle(c.heading), c.length() * 0.5);
             for (id, k) in ids.iter().flat_map(|id| (0..=20).map(move |k| (id, k))) {
-                let p = crate::rider_pose::drawn_among(&w.citizens[*id], &cars, k as f32 / 20.0).pos;
+                let p = crate::rider_pose::drawn_among(&w, *id, &w.citizens[*id], &cars, k as f32 / 20.0).pos;
                 let rel = p - (c.pos - fwd * half);
                 assert!(rel.dot(fwd).abs() > half || rel.dot(fwd.perp()).abs() > 0.8, "minute {guard}: {id:?} is drawn in the car at {p}");
             }
         }
         assert!(guard < 200, "everybody got over");
-        assert!(wove >= 6, "around the car: {wove}");
+        assert!(wove >= 6 && wheeled >= 1, "around the car: {wove}, {wheeled} of them with a bike");
         assert!(stacked * 4 <= wove, "{stacked} pairs inside each other of {wove} around the car");
     }
 

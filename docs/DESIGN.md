@@ -1545,7 +1545,10 @@ Citizens are rendered from their simulated positions every frame.
   sidewalk, whatever lies below. Who waits too far back from a crossing to step onto it in one tick
   walks up to it first, when it is clear. `standing::Room` holds every body's
   place at the tick's end and half way through it; walkers step aside or fall back for it
-  (`Room::way_past`), and go around a car that stands on a crosswalk side by side, too.
+  (`Room::way_past`), and go around a car that stands on a crosswalk side by side, too
+  (`CarBodies::step_around`: whichever lane its front is in). Between two ticks they are drawn on the
+  way they went, around the corners they passed and around the cars that stand on the straight line
+  (`rider_pose::Stepped::among`).
   *Walkers* keep to their right of the leg's middle within the room beside it (`walk_leg`: between
   the lots built on and the lower steps of stairs). Where both sidewalks of a street cost about the
   same (5%, `walk::route::OTHER_SIDE`) half of all households walk on the one and half on the other
