@@ -70,7 +70,7 @@ pub(super) struct Worth {
     poles: bool,
     benches: bool,
     kiosks: bool,
-    /// The pavements' grime, in steps too small to see.
+    /// The sidewalks' grime, in steps too small to see.
     grime: u8,
 }
 
