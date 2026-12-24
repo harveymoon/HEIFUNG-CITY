@@ -92,7 +92,8 @@ impl Default for CarSeat {
 pub struct Wheel {
     pub center: Vec3,
     pub radius: f32,
-    /// How far its face leans back from upright.
+    /// How far it leans from upright, its top away from the driver (as
+    /// `vehicles::SteeringWheel` does; a bus's is nearly flat).
     pub tilt: f32,
     /// Turned so far, radians (positive to the left).
     pub turn: f32,
@@ -110,7 +111,7 @@ impl Default for Wheel {
 impl Wheel {
     /// The point of the rim `t` radians around from its right side to its top.
     fn rim(&self, t: f32) -> Vec3 {
-        self.center + Quat::from_rotation_z(self.tilt) * Vec3::new(0.0, t.sin() * self.radius, t.cos() * self.radius)
+        self.center + Quat::from_rotation_z(-self.tilt) * Vec3::new(0.0, t.sin() * self.radius, t.cos() * self.radius)
     }
 
     /// Where on the rim a side's hand is (0 the left): a quarter to three,
@@ -806,20 +807,21 @@ fn on_a_seat(rig: &Rig, a: &Act, levers: bool) -> Pose {
             p.fingers(s, 1.05, 1.10, 0.45);
             continue;
         }
-        lap(&mut p, rig, a, s);
+        lap(&mut p, rig, a, s, 0.75);
     }
     p.done()
 }
 
 /// A hand on the thigh of someone who sits, or on the cloth that spans both.
 /// (Once the legs are where they belong.)
-fn lap(p: &mut Poser, rig: &Rig, a: &Act, s: usize) {
+/// `elbow`: how far out it goes (in a vehicle someone may sit right beside).
+fn lap(p: &mut Poser, rig: &Rig, a: &Act, s: usize, elbow: f32) {
     let (hip, knee) = (p.at[bone::SIDE[s] + bone::THIGH], p.at[bone::SIDE[s] + bone::SHIN]);
     let on = hip.lerp(knee, 0.56 + 0.12 * chance(a.seed, 45 + s as u32)) + Vec3::new(0.0, rig.girth.thigh, 0.0) - Vec3::new(0.0, 0.017, out(s) * 0.02) * (rig.leg() / 0.85);
     let fingers = Vec3::new(0.86, -0.12, -out(s) * 0.42).normalize();
     let palm = Vec3::new(-0.12, -1.0, 0.0).normalize();
     let wrist = p.wrist_for(s, on, fingers, palm);
-    p.reach(s, wrist, Vec3::new(-0.7, -0.25, out(s) * 0.75), Some((fingers, palm)));
+    p.reach(s, wrist, Vec3::new(-0.7, -0.25, out(s) * elbow), Some((fingers, palm)));
     p.fingers(s, 0.25, 0.35, 0.0);
 }
 
@@ -1126,14 +1128,14 @@ fn aboard(rig: &Rig, a: &Act, seat: &CarSeat, wheel: Option<&Wheel>) -> Pose {
         let heel = Vec3::new(seat.feet.0, seat.feet.1, out(s) * hips * 0.95);
         p.leg(s, heel + q * (a0 - h0), Vec3::new(0.35, 1.0, out(s) * 0.16), q, q);
         let Some(w) = wheel else {
-            lap(&mut p, rig, a, s);
+            lap(&mut p, rig, a, s, 0.10);
             continue;
         };
         let t = w.grip(s);
         let grip = w.rim(t);
         // Around the rim: the fingers ahead over it, the palm in to it.
         let rim = (w.rim(t + 0.05) - w.rim(t - 0.05)).normalize_or(Vec3::Y) * out(s);
-        let face = Quat::from_rotation_z(w.tilt) * Vec3::X;
+        let face = Quat::from_rotation_z(-w.tilt) * Vec3::X;
         let palm = (w.center - grip).normalize_or(Vec3::NEG_Y);
         let fingers = (face * 0.80 + rim * 0.60).normalize();
         let wrist = p.wrist_for(s, grip, fingers, palm);

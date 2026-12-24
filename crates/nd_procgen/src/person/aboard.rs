@@ -25,19 +25,22 @@ pub fn seated(key: &NearKey, stature: f32, seat: &Seat) -> MeshData {
     let mut size = stature;
     loop {
         // In the figure's own space, which is `size` times smaller.
-        let own = |slid: f32| CarSeat { feet: ((seat.feet - 0.10 - slid) / size, (seat.floor - seat.hip.y) / size), recline: seat.recline };
-        let at = |slid: f32| match &seat.wheel {
-            Some(w) => Doing::Drive(Wheel { center: (w.center - seat.hip - Vec3::X * slid) / size, radius: w.radius / size, tilt: w.tilt, turn: 0.0, seat: own(slid) }),
-            None => Doing::RideAlong(own(slid)),
+        let own = |slid: f32, bent: f32| CarSeat { feet: ((seat.feet - 0.10 - slid) / size, (seat.floor - seat.hip.y) / size), recline: seat.recline - bent };
+        let at = |slid: f32, bent: f32| match &seat.wheel {
+            Some(w) => Doing::Drive(Wheel { center: (w.center - seat.hip - Vec3::X * slid) / size, radius: w.radius / size, tilt: w.tilt, turn: 0.0, seat: own(slid, bent) }),
+            None => Doing::RideAlong(own(slid, bent)),
         };
-        let act = |slid: f32| Act { doing: at(slid), old: extras.old, seed: key.face, ..Act::default() };
-        // Short arms: further forward on the seat, as it would be set.
-        let slid = match at(0.0) {
-            Doing::Drive(w) => (pose::short_of(&look.rig, &act(0.0), &w) * size).min(0.14),
+        let act = |slid: f32, bent: f32| Act { doing: at(slid, bent), old: extras.old, seed: key.face, ..Act::default() };
+        // Short arms: further forward on the seat, as it would be set, then bent
+        // toward the wheel (a bus's or a truck's is a long way off).
+        let short = |slid: f32, bent: f32| match at(slid, bent) {
+            Doing::Drive(w) => pose::short_of(&look.rig, &act(slid, bent), &w) * size,
             _ => 0.0,
         };
+        let slid = short(0.0, 0.0).min(0.14);
+        let bent = (0..=9).map(|k| k as f32 * 0.05).find(|&b| short(slid, b) < 0.01).unwrap_or(0.45);
         let mut m = drawn.clone();
-        pose::settle(&mut m, &pose::bones(&look.rig, &act(slid)));
+        pose::settle(&mut m, &pose::bones(&look.rig, &act(slid, bent)));
         let hip = seat.hip + Vec3::X * slid;
         let mut top = f32::MIN;
         for p in &mut m.positions {
