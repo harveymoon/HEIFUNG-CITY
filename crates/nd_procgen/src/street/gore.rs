@@ -26,6 +26,8 @@ pub(super) struct GoreLines {
     /// carriageway's (its own strip begins).
     pub(super) parted: f32,
     pub(super) clear: f32,
+    /// Where the gore between them ends.
+    pub(super) end: f32,
     /// [interchange] Length of the ramp's first piece (its straight lead).
     pub(super) len: f32,
     /// The carriageway's piece on the ramp's side of the node.
@@ -47,6 +49,21 @@ impl GoreLines {
     pub(super) fn eo_line(&self, s: f32) -> Vec2 {
         self.at + self.dr * s - self.nr * self.hr
     }
+    /// How far along the ramp its lane widens out of the carriageway.
+    fn widened(&self) -> f32 {
+        if self.clear.is_finite() { self.clear } else { self.parted + 40.0 }
+    }
+
+    /// Every half meter from `a` to `b` along the ramp, and `b`.
+    fn steps(&self, a: f32, b: f32) -> impl Iterator<Item = f32> + use<> {
+        let mut next = Some(a);
+        std::iter::from_fn(move || {
+            let s = next.filter(|s| *s <= b + 1e-3)?;
+            next = Some(if s < b && s + 0.5 > b { b } else { s + 0.5 });
+            Some(s)
+        })
+    }
+
     /// How far a point lies out from the carriageway's edge line.
     pub(super) fn out(&self, s: f32, p: Vec2) -> f32 {
         (p - self.eh(s)).dot(self.nh)
@@ -87,7 +104,7 @@ pub(super) fn gore_lines(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> 
     let nh = { let n = Vec2::new(-dh.y, dh.x); if n.dot(dr) >= 0.0 { n } else { -n } };
     let nr = { let n = Vec2::new(-dr.y, dr.x); if n.dot(dh) >= 0.0 { n } else { -n } };
     let len = { let (a, b) = roads.segment_points(ramp); a.distance(b) };
-    let mut g = GoreLines { at, dh, dr, nh, nr, hh, hr, hw_r, parted: f32::INFINITY, clear: f32::INFINITY, len, carriageway: hw_seg };
+    let mut g = GoreLines { at, dh, dr, nh, nr, hh, hr, hw_r, parted: f32::INFINITY, clear: f32::INFINITY, end: 0.0, len, carriageway: hw_seg };
     let mut s = 0.0f32;
     while s <= len.min(150.0) {
         let gap = g.out(s, g.er(s));
@@ -100,7 +117,38 @@ pub(super) fn gore_lines(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> 
         }
         s += 0.5;
     }
+    // [interchange] No further than the ramp's first piece runs straight: past
+    // its bend the gore's lines ran on over the grass (a short ramp's lead piece
+    // is 20 m, the hatching 40 m), a big chevron triangle beside a ramp already
+    // turning away.
+    g.end = (g.parted + 40.0).min(len);
+    // [r45-raised] In the air no further than where the two decks part, and
+    // their parapets with them: past that it lay between the two over nothing.
+    if [ramp, hw_seg].iter().all(|&s| super::deck::raised(roads, s)) {
+        let apart = super::deck::PARTED + roads.segment(ramp).widths().deck - hr + roads.segment(hw_seg).widths().deck - hh;
+        g.end = g.steps(g.parted, g.end).find(|&s| g.out(s, g.er(s)) >= apart).unwrap_or(g.end);
+    }
     g.parted.is_finite().then_some(g)
+}
+
+/// The asphalt of a ramp's join, as two strips, each by its two edges point by
+/// point. The widening lane, from where the ramp's outer edge leaves the
+/// carriageway to where the ramp is clear. (Past the gore's point its inner side
+/// is the ramp's own, where the gore ends: the two may lie at different
+/// heights.) And the gore beyond its point, between the two edge lines.
+pub(super) fn gore_areas(gl: &GoreLines) -> [[Vec<Vec2>; 2]; 2] {
+    let (mut lane, mut gore) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
+    for s in gl.steps(0.0, gl.widened()).filter(|&s| gl.out(s, gl.eo(s)) > 0.0) {
+        lane[0].push(if s < gl.parted { gl.eh(s) } else { gl.er(s) });
+        lane[1].push(gl.eo(s));
+    }
+    let mut s = gl.parted;
+    while s <= gl.end {
+        gore[0].push(gl.eh(s));
+        gore[1].push(gl.er(s));
+        s += 0.5;
+    }
+    [lane, gore]
 }
 
 /// Where a ramp joins a highway (or leaves it): the ramp's lane widening
@@ -111,24 +159,8 @@ pub(super) fn gore_lines(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> 
 /// (`GoreLines::clear`): drawn from the node on the carriageway's centre
 /// line, its edge lines used to cross the carriageway's lanes in an X.
 pub(super) fn ramp_gore(g: &mut Geometry, gl: &GoreLines, asphalt: [f32; 4], paint: [f32; 4]) {
-    // The widening: from where the ramp's outer edge leaves the carriageway
-    // to where the ramp is clear. (Past the gore's point its inner side is the
-    // ramp's own, where the gore ends: the two may lie at different heights.)
-    let mut taper_h: Vec<Vec2> = Vec::new();
-    let mut taper_o: Vec<Vec2> = Vec::new();
-    let mut outline: Vec<Vec2> = Vec::new();
-    let end = if gl.clear.is_finite() { gl.clear } else { gl.parted + 40.0 };
-    let mut s = 0.0f32;
-    while s <= end + 1e-3 {
-        if gl.out(s, gl.eo(s)) > 0.0 {
-            taper_h.push(if s < gl.parted { gl.eh(s) } else { gl.er(s) });
-            taper_o.push(gl.eo(s));
-        }
-        if gl.out(s, gl.eo_line(s)) > 0.0 {
-            outline.push(gl.eo_line(s));
-        }
-        s = if s < end && s + 0.5 > end { end } else { s + 0.5 };
-    }
+    let [[taper_h, taper_o], [side_h, side_r]] = gore_areas(gl);
+    let outline: Vec<Vec2> = gl.steps(0.0, gl.widened()).filter(|&s| gl.out(s, gl.eo_line(s)) > 0.0).map(|s| gl.eo_line(s)).collect();
     if taper_h.len() >= 2 {
         // Strips of quads: the outline bends where the ramp leaves the
         // carriageway, and one polygon of it is not convex.
@@ -141,18 +173,9 @@ pub(super) fn ramp_gore(g: &mut Geometry, gl: &GoreLines, asphalt: [f32; 4], pai
     }
     // The gore beyond its point: paved between the two edge lines, outlined
     // in solid wide lines and hatched with chevrons.
-    let (mut side_h, mut side_r): (Vec<Vec2>, Vec<Vec2>) = (Vec::new(), Vec::new());
     let mut s = gl.parted;
-    // [interchange] No further than the ramp's first piece runs straight:
-    // past its bend the gore's lines ran on over the grass (a short ramp's
-    // lead piece is 20 m, the hatching 40 m), a big chevron triangle beside
-    // a ramp already turning away.
-    let gore_end = (gl.parted + 40.0).min(gl.len);
-    while s <= gore_end {
-        let (eh, er) = (gl.eh(s), gl.er(s));
+    for (&eh, &er) in side_h.iter().zip(&side_r) {
         let gap = gl.out(s, er);
-        side_h.push(eh);
-        side_r.push(er);
         // Chevrons across the gore every 4 m, at road-marking scale:
         // 0.3 m strokes every 3 m read as a grey smear from the top-down
         // camera. Each stroke is 0.6 m wide, and the V's point is drawn 2 m

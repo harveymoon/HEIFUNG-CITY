@@ -43,6 +43,9 @@ fn outrigger_edge(leg: f32) -> f32 {
 /// Another deck's parapets give way to it this far from where it joins.
 const JOIN_REACH: f32 = 60.0;
 
+/// The same for a street that meets a bridge's end on the bank.
+const BANK_REACH: f32 = 24.0;
+
 fn rgba(c: [f32; 3]) -> [f32; 4] {
     [c[0], c[1], c[2], 1.0]
 }
@@ -91,9 +94,10 @@ struct Drawer<'a> {
     road: &'a dyn Fn(f32) -> f32,
     look: Look,
     cells: Vec<Geometry>,
-    /// How far along another way's bridge joins it, and the decks that go on
-    /// from there (centerline, half width): no parapet stands on them.
-    joins: Vec<f32>,
+    /// How far along another way joins it (and how far from there that counts),
+    /// and the decks and streets that go on from there (centerline, half
+    /// width): no parapet stands on them.
+    joins: Vec<(f32, f32)>,
     decks: Vec<(Vec2, Vec2, f32)>,
 }
 
@@ -137,18 +141,26 @@ pub fn bridge(world: &World, b: &BridgeSpan, roads: &RoadNetwork, road: &dyn Fn(
 
 /// Where other ways' bridges join this one, and their decks within
 /// `JOIN_REACH` of there: a ramp's runs beside the highway it leaves for a
-/// long way, so more than its first piece counts.
-fn joined_decks(b: &BridgeSpan, roads: &RoadNetwork) -> (Vec<f32>, Vec<(Vec2, Vec2, f32)>) {
+/// long way, so more than its first piece counts. [r45-raised] And the streets
+/// that meet it at its two ends, on the bank.
+fn joined_decks(b: &BridgeSpan, roads: &RoadNetwork) -> (Vec<(f32, f32)>, Vec<(Vec2, Vec2, f32)>) {
     let other = |o: nd_sim::SegmentId| {
         let s = roads.segment(o);
         s.alive && s.bridge && !b.pieces.iter().any(|p| p.0 == o)
     };
-    let (mut joins, mut found): (Vec<f32>, Vec<nd_sim::SegmentId>) = (Vec::new(), Vec::new());
+    let (mut joins, mut found): (Vec<(f32, f32)>, Vec<nd_sim::SegmentId>) = (Vec::new(), Vec::new());
     for (k, node) in b.nodes.iter().enumerate() {
         let at = roads.node(*node).pos;
         let mut next: Vec<nd_sim::SegmentId> = roads.node(*node).segments.iter().copied().filter(|&o| other(o)).collect();
         if !next.is_empty() {
-            joins.push(b.at[k]);
+            joins.push((b.at[k], JOIN_REACH));
+        }
+        if k == 0 || k + 1 == b.nodes.len() {
+            let ashore: Vec<_> = roads.node(*node).segments.iter().copied().filter(|&o| roads.segment(o).alive && !roads.segment(o).bridge && !roads.segment(o).tunnel).collect();
+            if ashore.len() > 1 {
+                joins.push((b.at[k], BANK_REACH));
+                found.extend(ashore);
+            }
         }
         while let Some(o) = next.pop() {
             if found.contains(&o) {
@@ -264,7 +276,7 @@ impl Drawer<'_> {
         if !self.joins.is_empty() {
             let len = self.len();
             let n = (len / 2.0).ceil().max(1.0) as usize;
-            let fine = (0..=n).map(|k| len * k as f32 / n as f32).filter(|s| self.joins.iter().any(|j| (j - s).abs() < JOIN_REACH));
+            let fine = (0..=n).map(|k| len * k as f32 / n as f32).filter(|s| self.joins.iter().any(|(at, reach)| (at - s).abs() < *reach));
             out.extend(fine);
             out.sort_by(f32::total_cmp);
             out.dedup_by(|a, b| (*a - *b).abs() < 0.01);
@@ -1024,17 +1036,17 @@ impl Drawer<'_> {
     fn banks(&mut self) {
         let (hw, roads) = (self.hw(), self.roads);
         for (s, n) in [(0.0, self.b.nodes[0]), (self.len(), self.b.nodes[self.b.nodes.len() - 1])] {
-            let goes_on = roads.node(n).segments.iter().any(|&o| {
-                let seg = roads.segment(o);
-                seg.alive && seg.bridge && !seg.viaduct && !self.b.pieces.iter().any(|p| p.0 == o)
-            });
-            if goes_on {
+            // (Raised over land too: its deck goes on, with no bank to stand on.)
+            if roads.node(n).segments.iter().any(|&o| roads.segment(o).alive && roads.segment(o).bridge && !self.b.pieces.iter().any(|p| p.0 == o)) {
                 continue;
             }
             let (p, d) = self.b.point(s);
             let out = if s == 0.0 { d } else { -d };
             let (z, ground, concrete) = ((self.road)(s), self.bed(p).max(WATER_LEVEL - 1.0), self.look.concrete);
-            crate::terrain::abutment(self.cell(s), p, out, z, hw, ground, concrete);
+            let own = self.b.pieces[if s == 0.0 { 0 } else { self.b.pieces.len() - 1 }].0;
+            let world = self.world;
+            let street = |q: Vec2| crate::terrain::other_way_surface(world, own, &[], q);
+            crate::terrain::abutment(self.cell(s), p, out, z, hw, ground, &street, concrete);
         }
     }
 }
@@ -1115,6 +1127,36 @@ mod tests {
             let d = nd_sim::geom::distance_to_polyline(p, &line);
             assert!(d > hw - 0.8, "the railing cuts onto the deck at the bend: {d:.1} m from the middle of {hw:.1}");
         }
+    }
+
+    /// [r45-raised] Where another street meets a bridge's end on the bank, no
+    /// railing and no wall of the bridge stands in its lanes (they ran on to
+    /// the middle of the junction).
+    #[test]
+    fn a_street_that_meets_a_bridges_end_is_open_to_it() {
+        let (mut w, a, b) = nd_sim::testkit::strait(420.0, 900.0);
+        let road = |points: Vec<Vec2>| Gesture::Road { points, lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None };
+        let id = w.add_gesture(road(vec![a, b]));
+        w.implement();
+        let span = |w: &World| w.bridges.spans.iter().find(|s| s.way == Some(id.0)).expect("a bridge").clone();
+        let (bank, d) = span(&w).point(0.0);
+        let side = Vec2::from_angle(2.1).rotate(d);
+        // What of it stands in the lanes of a street that leaves its end that way.
+        let in_the_way = |w: &World| {
+            let b = span(w);
+            let deck = b.deck(0.0, &w.roads, &w.road_z, &w.road_inner);
+            let on = |p: &[f32; 3]| {
+                let q = Vec2::new(p[0], p[2]) - bank;
+                q.length() < 30.0 && q.dot(side) > 0.0 && q.perp_dot(side).abs() < 4.7 && (0.2..3.0).contains(&(p[1] - deck))
+            };
+            drawn(w, &b).iter().flat_map(|g| g.iter()).flat_map(|(_, m)| m.positions.iter()).filter(|p| on(p)).count()
+        };
+        assert!(in_the_way(&w) > 0, "its railing begins there: else this proves nothing");
+        w.add_gesture(road(vec![bank, bank + side * 160.0]));
+        w.implement();
+        let node = span(&w).nodes[0];
+        assert!(w.roads.node(node).pos.distance(bank) < 1.0 && w.roads.street_degree(node) == 3, "a junction at the bridge's end");
+        assert_eq!(in_the_way(&w), 0, "corners of the bridge in the lanes of the street beside it");
     }
 
     /// A suspension bridge over a strait, its approach streets on both banks.

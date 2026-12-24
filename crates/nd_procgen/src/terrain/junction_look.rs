@@ -290,11 +290,30 @@ pub struct RoadSamples {
 
 /// The streets as drawn: every way above the ground.
 pub(super) fn drawn_streets(w: &World) -> crate::surface::Geometry {
-    use crate::street::{generate_street, StreetInput, StreetLayer};
+    of_streets(w, crate::street::generate_street)
+}
+
+/// [r45-raised] What the raised ways stand on: decks, parapets, columns.
+pub fn raised_ways(w: &World) -> crate::surface::Geometry {
+    let mut g = of_streets(w, crate::street::street_decks);
+    g.append(&raised_paths(w));
+    g
+}
+
+/// The raised footpaths' decks, and every raised way's columns.
+fn raised_paths(w: &World) -> crate::surface::Geometry {
+    let mut g = crate::surface::Geometry::default();
+    super::viaducts(w, &mut g, [0.5; 3], [0.5; 3]);
+    g
+}
+
+/// What `draw` makes of the ways above the ground.
+fn of_streets(w: &World, draw: impl Fn(&crate::street::StreetInput) -> crate::surface::Geometry) -> crate::surface::Geometry {
+    use crate::street::{StreetInput, StreetLayer};
     let pal = crate::palette::Palette::default();
     let heights: &[f32] = if w.relief { &w.road_z } else { &[] };
     let inner: &[Vec<(f32, f32)>] = if w.relief { &w.road_inner } else { &[] };
-    generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras() })
+    draw(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras() })
 }
 
 /// The level pieces of the streets as drawn (carriageways, sidewalks, curb
@@ -316,7 +335,7 @@ impl StreetTops {
 
     /// Take in the triangles of `m` that face up (their normal's height at
     /// least `up`).
-    fn add(&mut self, m: &crate::mesh::MeshData, up: f32) {
+    pub(crate) fn add(&mut self, m: &crate::mesh::MeshData, up: f32) {
         let key = |v: f32| (v / Self::CELL).floor() as i32;
         for t in m.indices.chunks_exact(3) {
             let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]));
@@ -620,9 +639,7 @@ pub fn street_off_height(w: &World, areas: &[(Vec2, f32)], slack: f32) -> Vec<(S
 /// a raised street standing over the lane, by less than 2 m (a way that
 /// crosses overhead clears it by more): way, point, how far above it.
 pub fn deck_over_street_samples(w: &World, areas: &[(Vec2, f32)]) -> Vec<(SegmentId, Vec2, f32)> {
-    let mut decks = crate::surface::Geometry::default();
-    super::viaducts(w, &mut decks, [0.5; 3], [0.5; 3]);
-    let (tops, decks) = (StreetTops::new(&drawn_streets(w)), StreetTops::new(&decks));
+    let [tops, decks] = [drawn_streets(w), raised_ways(w)].map(|g| StreetTops::new(&g));
     let mut over = Vec::new();
     each_road_sample(w, areas, |sid, t, p, side| {
         let seg = w.roads.segment(sid);
@@ -660,8 +677,9 @@ fn works_meshes(w: &World) -> Vec<(&'static str, crate::surface::Geometry)> {
         g
     };
     type Make<'a> = &'a (dyn Fn(&mut crate::surface::Geometry) + Sync);
-    let makes: [(&'static str, Make); 8] = [
-        ("raised street", &|g| super::viaducts(w, g, gray, gray)),
+    let makes: [(&'static str, Make); 9] = [
+        ("raised street", &|g| *g = of_streets(w, crate::street::street_decks)),
+        ("raised footpath", &|g| *g = raised_paths(w)),
         ("cutting or tunnel", &|g| super::tunnel_works(w, &probe, g, gray, gray)),
         ("underpass", &|g| super::works::underpasses(w, &probe, g, gray, gray, gray)),
         ("bench verge", &|g| super::bench_verges(w, &probe, g, gray)),
@@ -773,7 +791,8 @@ pub fn surfaces_at(w: &World, points: &[Vec2]) -> Vec<Vec<(String, f32)>> {
 /// [r44-bends] The samples of the streets within `areas` with a level piece of
 /// anything built in or against the ground standing over the street as drawn,
 /// by less than 2 m: verges, floors, copings, decks and lots' floors that
-/// cover what is driven or walked on.
+/// cover what is driven or walked on. (Not the deck of another street that
+/// passes over it: that one's lanes are what is too low there.)
 pub fn works_over_street_samples(w: &World, areas: &[(Vec2, f32)]) -> Vec<WorksOver> {
     let meshes = works_tops(w);
     let street = StreetTops::new(&drawn_streets(w));
@@ -784,8 +803,9 @@ pub fn works_over_street_samples(w: &World, areas: &[(Vec2, f32)]) -> Vec<WorksO
             return;
         }
         let Some(road) = street.at(p, w.road_height(sid, t)) else { return };
+        let carries = |h: f32| street.over(p).any(|s| (0.1..0.5).contains(&(s - h)));
         for (mesh, tops) in &meshes {
-            if let Some(by) = tops.over(p).map(|h| h - road).filter(|d| *d > 0.0 && *d < 2.0).max_by(f32::total_cmp) {
+            if let Some(by) = tops.over(p).filter(|&h| *mesh != "raised street" || !carries(h)).map(|h| h - road).filter(|d| *d > 0.0 && *d < 2.0).max_by(f32::total_cmp) {
                 over.push(WorksOver { mesh, way: sid, at: p, by, lane: side < seg.half_width() - 0.3 });
             }
         }

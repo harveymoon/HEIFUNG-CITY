@@ -22,6 +22,7 @@ use rand::Rng;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod arrows;
+mod deck;
 mod draw;
 mod marks;
 mod gore;
@@ -38,6 +39,8 @@ mod tunnel;
 #[cfg(test)]
 mod arrow_tests;
 #[cfg(test)]
+mod deck_tests;
+#[cfg(test)]
 mod kerb_tests;
 #[cfg(test)]
 mod kit_tests;
@@ -47,14 +50,13 @@ mod sweep_visual_tests;
 mod tests;
 
 pub use arrows::*;
-pub use draw::{generate_street, generate_street_dressed, generate_street_dressed_halting, street_cells, CellDone, Known, StreetCell};
+pub use draw::{generate_street, generate_street_dressed, generate_street_dressed_halting, street_cells, street_decks, CellDone, Known, StreetCell};
 pub use marks::CellMark;
 pub use road_signs::{priority_signs, PrioritySign};
 use gore::*;
 pub(crate) use kerb::*;
 pub use profile::*;
 use rail_path::*;
-pub(crate) use runs::bends_into;
 use runs::*;
 pub use signals::*;
 pub use tunnel::*;

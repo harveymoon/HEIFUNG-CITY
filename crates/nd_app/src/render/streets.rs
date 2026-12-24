@@ -140,7 +140,9 @@ fn build_streets(w: &World, palette: &nd_procgen::Palette, drawn: &HashMap<CellK
         // [r25-walled] The surface with the district stories' street kits.
         let on_screen = |(x, y): (i32, i32)| drawn.get(&(under, x, y));
         let known = |key, mark: CellMark| on_screen(key).is_some_and(|d| d.0 == mark || edit && d.0.ways == mark.ways);
-        let cells = nd_procgen::street::street_cells(&inp, (!under).then_some(&w.districts), STREET_CELL, Some(&known), halt, |c| {
+        let cells = nd_procgen::street::street_cells(&inp, (!under).then_some(&w.districts), STREET_CELL, Some(&known), halt, |mut c| {
+            // [r45-raised] With what the raised ones stand on.
+            c.geo.append(&std::mem::take(&mut c.decks));
             let hash = cell_hash(&c);
             let parts = on_screen(c.key).is_none_or(|d| d.1 != hash).then(|| cell_parts(&c, under, w.config.seed));
             let triangles = c.geo.triangle_count() + c.dress.cells.iter().map(|c| c.triangle_count()).sum::<usize>();

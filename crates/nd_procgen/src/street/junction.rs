@@ -40,7 +40,7 @@ pub(crate) struct Mouth {
 impl Mouth {
     /// The middle of the arm's mouth and its direction there (along the
     /// circle for a ring's arm).
-    fn mouth(&self, here: Vec2) -> (Vec2, Vec2) {
+    pub(super) fn mouth(&self, here: Vec2) -> (Vec2, Vec2) {
         match self.ring {
             Some((c, r)) if r > 1.0 => {
                 let radial = (here - c).normalize_or_zero();

@@ -61,17 +61,6 @@ pub(super) fn continuation(roads: &RoadNetwork, node: NodeId, from_seg: SegmentI
     (f == lanes_fwd && b == lanes_bwd && roads.segment(next).tunnel == roads.segment(from_seg).tunnel && roads.segment(next).surface == roads.segment(from_seg).surface).then_some(next)
 }
 
-/// [r44-bends] The street piece that `from_seg` bends into at `node`, drawn as
-/// one street with it: their edges meet on the miter between the two. None
-/// where the street ends there, changes its lanes or runs straight on.
-pub(crate) fn bends_into(roads: &RoadNetwork, node: NodeId, from_seg: SegmentId) -> Option<SegmentId> {
-    let far = |s: SegmentId| if roads.segment(s).a == node { roads.segment(s).b } else { roads.segment(s).a };
-    let (_, fwd, bwd) = oriented(roads, from_seg, far(from_seg));
-    let next = continuation(roads, node, from_seg, fwd, bwd)?;
-    let line = [far(from_seg), node, far(next)].map(|n| roads.node(n).pos);
-    bend(&line, 1).map(|_| next)
-}
-
 /// The run that arm (node, segment) at either end of a run is part of.
 pub(super) fn arm_runs(runs: &[Run]) -> HashMap<(u32, u32), usize> {
     let mut out = HashMap::new();

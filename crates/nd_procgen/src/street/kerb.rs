@@ -28,6 +28,9 @@ pub(super) const TACTILE_DEPTH: f32 = 0.8;
 /// How deep a corner's kerb ribbon reaches into the pavement: to the top of
 /// a curb cut's ramp. The flat paving fill of the corner begins there.
 pub(super) const CORNER_RIBBON: f32 = KERB_W + CUT_LANDING + CUT_RAMP;
+/// The lines the ribbon runs along, that deep into the pavement: the curb's
+/// face and back, the end of a curb cut's landing and the top of its ramp.
+pub(super) const RIBBON: [f32; 4] = [0.0, KERB_W, KERB_W + CUT_LANDING, CORNER_RIBBON];
 /// The paving that fills a junction corner behind its kerb ribbon: a layer
 /// over the arms' pavements (KERB_H - 0.01) where it overlaps them.
 pub(super) const CORNER_FILL_Y: f32 = KERB_H - 0.007;
@@ -132,6 +135,51 @@ pub(crate) fn crossing_cuts(roads: &RoadNetwork, midblock: &[(SegmentId, f32)]) 
     out
 }
 
+/// The curb `face` (and its `normals`, the ways into the pavement), with a
+/// point wherever the drop or the flare of one of the `cuts` begins or ends.
+pub(super) fn cut_points(face: &[Vec2], normals: Option<&[Vec2]>, cuts: &[Cut]) -> (Vec<Vec2>, Vec<Vec2>) {
+    let mut pts: Vec<Vec2> = vec![face[0]];
+    let mut nrm: Vec<Vec2> = normals.map(|n| vec![n[0]]).unwrap_or_default();
+    for (wi, w) in face.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        let (na, nb) = normals.map_or((Vec2::ZERO, Vec2::ZERO), |n| (n[wi], n[wi + 1]));
+        let mut ts: Vec<f32> = Vec::new();
+        for k in cuts {
+            if !(k.near(a) || k.near(b)) {
+                continue;
+            }
+            let (ua, ub) = (k.u(a), k.u(b));
+            if (ub - ua).abs() < 1e-5 {
+                continue;
+            }
+            for thr in [-k.half - CUT_FLARE, -k.half, k.half, k.half + CUT_FLARE] {
+                let t = (thr - ua) / (ub - ua);
+                if t > 1e-3 && t < 1.0 - 1e-3 {
+                    ts.push(t);
+                }
+            }
+        }
+        ts.sort_by(f32::total_cmp);
+        let mut last = 0.0;
+        for t in ts {
+            if t - last > 1e-3 {
+                pts.push(a.lerp(b, t));
+                if normals.is_some() {
+                    nrm.push(na.lerp(nb, t));
+                }
+                last = t;
+            }
+        }
+        if b.distance(*pts.last().unwrap()) > 1e-3 {
+            pts.push(b);
+            if normals.is_some() {
+                nrm.push(nb);
+            }
+        }
+    }
+    (pts, nrm)
+}
+
 /// The colours a kerb ribbon is drawn in.
 #[derive(Clone, Copy)]
 pub(super) struct KerbColours {
@@ -165,8 +213,9 @@ fn mark_pavement(m: &mut crate::mesh::MeshData, start: usize, corners: &[(Vec3, 
 /// edge), with the pavement on the `out` side (+1 right of travel, as
 /// `offset_path` counts it) and `width` deep from the face. `back` closes
 /// the pavement's far edge and `caps` its two ends. `normals`, if given,
-/// are the exact directions into the pavement at each point of `face` (a
-/// rounded corner's: mitred offsets fold over on its short chords).
+/// are the exact ways into the pavement at each point of `face`, a meter of
+/// it (a rounded corner's, whose mitred offsets fold over on its short chords,
+/// and a run's: `StreetCtx::curb`).
 ///
 /// Wherever a crosswalk in `cuts` meets it, the kerb drops to just above
 /// the road across the crosswalk's width with a sloped flare either side;
@@ -180,54 +229,16 @@ pub(super) fn kerb_ribbon(g: &mut Geometry, face: &[Vec2], normals: Option<&[Vec
     if face.len() < 2 || normals.is_some_and(|n| n.len() != face.len()) {
         return;
     }
-    let mut pts: Vec<Vec2> = vec![face[0]];
-    let mut nrm: Vec<Vec2> = normals.map(|n| vec![n[0]]).unwrap_or_default();
-    for (wi, w) in face.windows(2).enumerate() {
-        let (a, b) = (w[0], w[1]);
-        let (na, nb) = normals.map_or((Vec2::ZERO, Vec2::ZERO), |n| (n[wi], n[wi + 1]));
-        let mut ts: Vec<f32> = Vec::new();
-        for k in cuts {
-            if !(k.near(a) || k.near(b)) {
-                continue;
-            }
-            let (ua, ub) = (k.u(a), k.u(b));
-            if (ub - ua).abs() < 1e-5 {
-                continue;
-            }
-            for thr in [-k.half - CUT_FLARE, -k.half, k.half, k.half + CUT_FLARE] {
-                let t = (thr - ua) / (ub - ua);
-                if t > 1e-3 && t < 1.0 - 1e-3 {
-                    ts.push(t);
-                }
-            }
-        }
-        ts.sort_by(f32::total_cmp);
-        let mut last = 0.0;
-        for t in ts {
-            if t - last > 1e-3 {
-                pts.push(a.lerp(b, t));
-                if normals.is_some() {
-                    nrm.push(na.lerp(nb, t).normalize_or_zero());
-                }
-                last = t;
-            }
-        }
-        if b.distance(*pts.last().unwrap()) > 1e-3 {
-            pts.push(b);
-            if normals.is_some() {
-                nrm.push(nb);
-            }
-        }
-    }
+    let (pts, nrm) = cut_points(face, normals, cuts);
     let n = pts.len();
     if n < 2 {
         return;
     }
     let f: Vec<f32> = pts.iter().map(|&p| cuts.iter().map(|k| k.drop(p)).fold(0.0, f32::max)).collect();
     let pad: Vec<Option<usize>> = pts.iter().map(|&p| cuts.iter().position(|k| k.on_pad(p))).collect();
-    // Stations across: kerb face, kerb back, end of the landing, top of the
-    // ramp, and the pavement's far edge (when it reaches past the ramp).
-    let mut st = vec![0.0, KERB_W, KERB_W + CUT_LANDING, CORNER_RIBBON];
+    // Stations across: the ribbon's, and the pavement's far edge (when it
+    // reaches past the ramp).
+    let mut st = RIBBON.to_vec();
     if width > CORNER_RIBBON + 0.01 {
         st.push(width);
     }

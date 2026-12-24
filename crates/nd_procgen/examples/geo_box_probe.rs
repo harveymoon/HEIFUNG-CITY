@@ -19,8 +19,7 @@ fn main() {
     let water = nd_procgen::terrain::waterworks(&w, &pal);
     let (walls, caps) = nd_procgen::terrain::retaining_walls(&w, &pal);
     let ground = nd_procgen::terrain::build_landscape_terrain(&w, &pal, 4.0);
-    let mut via = nd_procgen::Geometry::default();
-    nd_procgen::terrain::viaducts(&w, &mut via, [0.5; 3], [0.5; 3]);
+    let via = nd_procgen::terrain::raised_ways(&w);
     let extra: Vec<(&str, &nd_procgen::MeshData)> = water.parts.iter().map(|m| ("waterworks", m)).chain(via.parts.iter().map(|m| ("viaducts", m))).chain([("walls", &walls), ("caps", &caps)]).collect();
     for (name, m) in extra {
         for t in m.indices.chunks(3) {

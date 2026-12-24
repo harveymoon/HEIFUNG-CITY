@@ -69,10 +69,12 @@ impl Nearest {
     /// bend's inner corner, which both legs' strips share) stands midway
     /// between them. By whichever leg came first, or by whichever the
     /// rounding favored, the other one's edge began a whole step off.
+    /// [r45-raised] Even a centimeter off the middle of a hairpin, where the
+    /// far edge of a sidewalk lies 30 m back from the bend.
     fn leg(&mut self, points: &[Vec2], z: &[f32], i: usize, p: Vec2) {
         let (t, q) = nd_sim::roads::project_on_segment(p, points[i], points[i + 1]);
         let (d, h) = (q.distance(p), z[i] + (z[i + 1] - z[i]) * t);
-        if (d - self.distance).abs() < 0.005 {
+        if (d - self.distance).abs() < 0.05 {
             *self = Self { distance: d.min(self.distance), height: (self.height + h) * 0.5 };
         } else if d < self.distance {
             *self = Self { distance: d, height: h };

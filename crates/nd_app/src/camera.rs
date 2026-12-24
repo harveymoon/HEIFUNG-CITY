@@ -1011,34 +1011,18 @@ pub(crate) fn raised_ways(w: &nd_sim::World, near: Vec2, reach: f32) -> Vec<(Vec
 }
 
 /// [r25-camwalk] (P25-2) Where the columns stand under the raised ways
-/// within `reach` of `near` whose columns are not in `World::pillars`: as
-/// `nd_procgen::terrain::viaduct_span` stands them, at each end of a piece
-/// and every 24 m or so between, where the deck is a metre or more over
-/// the ground. (For the ways with planned columns too: a spot is only
+/// within `reach` of `near` whose columns are not in `World::pillars`
+/// (`nd_procgen::terrain::span_columns`). (For the ways with planned columns
+/// too: a spot is only
 /// moved a little further.) The photographer's walk at (-176,640) on this
 /// save opened facing one of a raised path's columns on the pavement.
 pub(crate) fn span_columns(w: &nd_sim::World, near: Vec2, reach: f32) -> Vec<Vec2> {
     let roads = &w.roads;
     let mut out = Vec::new();
-    let r = Vec2::splat(reach);
-    for sid in roads.segments_in_box(near - r, near + r) {
-        let seg = roads.segment(sid);
-        if !seg.viaduct {
-            continue;
-        }
+    let (r, ground) = (Vec2::splat(reach), |p| w.ground_height(p));
+    for sid in roads.segments_in_box(near - r, near + r).filter(|&s| roads.segment(s).viaduct) {
         let (a, b) = roads.segment_points(sid);
-        let len = a.distance(b);
-        if len < 0.3 {
-            continue;
-        }
-        let spans = (len / 24.0).ceil().max(1.0) as i32;
-        for k in 0..=spans {
-            let t = k as f32 / spans as f32;
-            let p = a.lerp(b, t);
-            if w.road_height(sid, t) - 1.2 - w.ground_height(p) >= 1.0 {
-                out.push(p);
-            }
-        }
+        out.extend(nd_procgen::terrain::span_columns(a, b, w.road_height(sid, 0.0), w.road_height(sid, 1.0), 0.0, &ground).map(|c| c.at));
     }
     out
 }

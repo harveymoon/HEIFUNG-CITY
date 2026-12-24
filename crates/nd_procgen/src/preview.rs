@@ -7,7 +7,7 @@
 
 use crate::mesh::MeshData;
 use crate::palette::Palette;
-use crate::street::{generate_street, StreetInput, StreetLayer};
+use crate::street::{generate_street, street_decks, StreetInput, StreetLayer};
 use crate::surface::{Geometry, Surface};
 use glam::Vec2;
 use nd_sim::roads::{RoadKind, RoadNetwork, TUNNEL_LEVEL, VIADUCT_LEVEL};
@@ -215,16 +215,20 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
     let z = top;
     let mut lanes = LaneNetwork::default();
     lanes.rebuild(&mini);
-    let mut geo = generate_street(&StreetInput { roads: &mini, net: &lanes, land_value: &world.land_value, palette, seed: 1, heights: &z, inner: &inner, layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] });
-    // Decks and pillars under the raised parts.
-    let concrete = crate::buildings::parts::mul(palette.concrete(0), 0.85);
-    for (sid, s) in mini.alive_segments() {
-        if !s.viaduct {
-            continue;
+    let streets = StreetInput { roads: &mini, net: &lanes, land_value: &world.land_value, palette, seed: 1, heights: &z, inner: &inner, layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] };
+    let mut geo = generate_street(&streets);
+    // Decks and columns under the raised parts.
+    geo.append(&street_decks(&streets));
+    let [concrete, steel] = crate::terrain::deck_colors(palette);
+    for (sid, s) in mini.alive_segments().filter(|(_, s)| s.viaduct) {
+        let ((a, b), hw) = (mini.segment_points(sid), s.widths().deck);
+        let [za, zb] = [s.a, s.b].map(|n| z[n.0 as usize]);
+        if s.kind == RoadKind::Path {
+            crate::terrain::deck_run(&mut geo, &[a, b], &[za, zb], false, hw, &crate::terrain::VIADUCT_DECK, concrete, steel);
         }
-        let (a, b) = mini.segment_points(sid);
-        let hw = s.widths().deck;
-        crate::terrain::viaduct_span(&mut geo, a, b, z[s.a.0 as usize], z[s.b.0 as usize], hw, &ground, concrete, palette.steel, pillars.is_none());
+        if pillars.is_none() {
+            crate::terrain::span_columns(a, b, za, zb, hw, &ground).for_each(|c| c.draw(&mut geo, c.arms(), false, concrete));
+        }
     }
     // [tools] The planned columns, at the deck's height over each.
     if let Some(plan) = pillars {
@@ -239,7 +243,8 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
                 })
                 .min_by(|x, y| x.1.total_cmp(&y.1));
             let top = deck.map_or(ground(p.at) + p.level, |d| d.0) - 1.2;
-            crate::terrain::pillar_column(&mut geo, p.at, p.dir, top, ground(p.at), p.half_width, concrete);
+            let c = crate::terrain::Column { at: p.at, dir: p.dir, top, foot: ground(p.at), hw: p.half_width };
+            c.draw(&mut geo, c.arms(), true, concrete);
         }
     }
     let gaps: Vec<(Vec2, Vec2)> = pillars.map(|p| p.gaps.iter().map(|g| (g.a, g.b)).collect()).unwrap_or_default();
@@ -370,8 +375,10 @@ mod tests {
             let at = |i: u32| Vec3::from(pv.mesh.positions[i as usize]);
             pv.mesh.indices.chunks_exact(3).flat_map(|t| [at(t[0]), (at(t[0]) + at(t[1]) + at(t[2])) / 3.0]).collect()
         };
-        let hidden = |pv: &RoadPreview| spots(pv).iter().filter(|p| p.y < ground(p.to_array())).count();
-        assert_eq!([hidden(&pv), hidden(&show(-3.0)), hidden(&show(6.0))], [0; 3], "places in the hill, at grade, in a cut, raised");
+        let hidden = |pv: &RoadPreview, deep: f32| spots(pv).iter().filter(|p| p.y < ground(p.to_array()) - deep).count();
+        // (Where the hill comes up to a raised road, it covers the deck under
+        // the asphalt, not the asphalt.)
+        assert_eq!([hidden(&pv, 0.0), hidden(&show(-3.0), 0.0), hidden(&show(6.0), 0.2)], [0; 3], "places in the hill, at grade, in a cut, raised");
         assert!(spots(&pv).len() > 5000);
         let tunnel = show(-9.0);
         let lowest = |y: &mut dyn Iterator<Item = f32>| y.fold(f32::MAX, f32::min);
