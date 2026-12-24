@@ -407,11 +407,10 @@ pub(super) fn sync_cleanup(mut commands: Commands, mut meshes: ResMut<Assets<Mes
         for k in 0..heaps {
             let a = (k as f32 + nd_sim::pedestrians::hash01(seed, k as u64, 1)) / heaps as f32 * TAU;
             let p = c + SVec2::from_angle(a) * (dug + 4.0).min(j.radius - 3.0).max(3.0);
-            if !ground.open(p) {
-                continue;
-            }
             let r = 2.2 + 1.5 * nd_sim::pedestrians::hash01(seed, k as u64, 2);
-            g.part(Surface::Dirt).cylinder(p, r, r * 0.25, y(p), y(p) + r * 0.7, 9, SPOIL);
+            if ground.open(p, r) {
+                g.part(Surface::Dirt).cylinder(p, r, r * 0.25, y(p), y(p) + r * 0.7, 9, SPOIL);
+            }
         }
         // The excavators on the front (`machine_select::cleanup_diggers`:
         // the same places the click looks at).
