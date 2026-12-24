@@ -1045,7 +1045,7 @@ pub struct GameRig {
     /// The building it dresses (set by whoever draws the building).
     pub building: Option<nd_sim::BuildingId>,
     pub stands: Vec<StandIn>,
-    /// The two teams; the pitch under its lights, the ball and the lamps.
+    /// The two teams; the ball and the lit lamps (the grass is the stadium's).
     pub players: Vec<StandIn>,
     pub pitch: Geometry,
     /// [r45-people] The floodlights' light as one: where it is over the middle
@@ -1129,12 +1129,7 @@ fn game_rig(g: &mut Geometry, c: &Ctx, center: Vec2, r: f32, ax: f32, ay: f32, h
             }
         }
     }
-    // The pitch under the lights, and the two teams on it.
-    let pitch: Vec<Vec2> = (0..n).map(|i| at(i as f32 / n as f32 * TAU, 0.6)).collect();
-    for i in 0..n {
-        let j = (i + 1) % n;
-        rig.pitch.part(Glow).quad_facing([f.at2(center, 0.08), f.at2(pitch[j], 0.08), f.at2(pitch[i], 0.08), f.at2(center, 0.08)].map(|p| p), Vec3::Y, rgba([0.16, 0.42, 0.18]));
-    }
+    // The two teams.
     for k in 0..22u64 {
         let side = if k < 11 { -1.0 } else { 1.0 };
         let u = (nd_sim::hash::mix(seed, 0x9100 + k) % 1000) as f32 / 1000.0;

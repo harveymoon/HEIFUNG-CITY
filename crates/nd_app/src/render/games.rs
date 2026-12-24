@@ -20,7 +20,7 @@ pub(super) enum GamePart {
     Outside,
 }
 
-/// The pitch under its lights, its lamps and their light, the ball.
+/// The lamps over the pitch and their light, the ball.
 #[derive(Component)]
 pub(super) struct GameDress {
     pub(super) building: BuildingId,
