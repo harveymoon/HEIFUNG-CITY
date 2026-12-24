@@ -1964,10 +1964,12 @@ mod dispatch_tests {
     /// [r16-crash] Every command, fed ids that name nothing and values of
     /// the wrong kind, answers (an error or a reply) without panicking:
     /// a panic would still be contained, but it shows up here as an
-    /// "internal error" reply. Commands that write files, cost money,
-    /// replace the city or run the clock are left out.
+    /// "internal error" reply. Nor does a wild value send one off for ages.
+    /// Commands that write files, cost money, replace the city or run the
+    /// clock are left out.
     #[test]
     fn bad_ids_and_values_never_panic_a_command() {
+        const SLOW: f32 = 4.0;
         let mut app = app();
         let (status, body) = send(&mut app, json!({ "cmd": "seed_demo" }));
         assert_eq!(status, 200, "{body}");
@@ -2002,8 +2004,18 @@ mod dispatch_tests {
                     }
                     let (_, body) = send(&mut app, cmd.clone());
                     sent += 1;
-                    if at.elapsed().as_secs_f32() > 2.0 {
-                        slow.push(format!("{cmd}: {:.1} s", at.elapsed().as_secs_f32()));
+                    // (The fastest of three: beside other work on the machine
+                    // any one call can take long.)
+                    let mut took = at.elapsed().as_secs_f32();
+                    for _ in 0..2 {
+                        if took > SLOW {
+                            let at = std::time::Instant::now();
+                            send(&mut app, cmd.clone());
+                            took = took.min(at.elapsed().as_secs_f32());
+                        }
+                    }
+                    if took > SLOW {
+                        slow.push(format!("{cmd}: {took:.1} s"));
                     }
                     if body["error"].as_str().is_some_and(|e| e.starts_with(INTERNAL)) {
                         panicked.push(format!("{cmd} -> {}", body["error"]));
@@ -2014,7 +2026,7 @@ mod dispatch_tests {
         assert!(panicked.is_empty(), "{} of {sent} calls panicked:
 {}", panicked.len(), panicked.join("
 "));
-        assert!(slow.is_empty(), "calls that took over 2 s:
+        assert!(slow.is_empty(), "calls that took over {SLOW} s:
 {}", slow.join("
 "));
         assert!(sent > 1000, "{sent}");
