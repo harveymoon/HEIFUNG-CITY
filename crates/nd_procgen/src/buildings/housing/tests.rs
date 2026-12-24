@@ -214,6 +214,9 @@ fn every_stage_of_a_block_stays_on_its_plot() {
             }
         }
         check(&w, "half built");
+        w.break_housing(id);
+        assert_eq!(w.estate.housing[id].state, HousingState::Stopped);
+        check(&w, "given up");
         w.finish_housing(id, u8::MAX);
         check(&w, "finished");
     }

@@ -48,6 +48,10 @@ name = "r46_dump"
 required-features = ["probes"]
 
 [[example]]
+name = "r46_run"
+required-features = ["probes"]
+
+[[example]]
 name = "cut_probe"
 required-features = ["probes"]
 

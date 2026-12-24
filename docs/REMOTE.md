@@ -1663,17 +1663,20 @@ inside_share_yesterday, inside_total}, jobs_moved_inside_total, `tenants` [{id, 
 ### Housing estates [r46-estates]
 
 A developer's estate: one building, 4 to 12 times over, on plots side by side laid out anew, with a
-shared garden, a gate with its name and shops along the street (`nd_sim::housing` has the limits, the
-plans and the names). `inspect {building}` carries `housing` (null otherwise): estate, name, block,
-blocks, firm, state, shops.
+shared garden, a gate with its name and shops along the street (`docs/housing_estates.md`).
+`inspect {building}` carries `housing` (null otherwise): estate, name, block, blocks, firm, state, shops.
 
 `housing {action?}` (also `housing_estate`, `housing_estates`):
 
 | action | fields | reply |
 | --- | --- | --- |
-| `list` (default) | | `estates` [{id, name, firm, state (`clearing`, `building`, `stopped`, `finished`), phase, phases, pos, gate, facing, `design` {plan, look, tier, floors, same}, homes, started_day, finished_day, `blocks` [{no, phase, at, building, progress, waits, homes, households}], site}], `city` and `districts` [{id, name, tally}] {plots, estate_plots, share}, `log`, `rules` |
-| `start` | `near`? [x,y], `radius`? (300), `plan`? (`tower`, `slab`, `walkup`, `luxe`, `house`), `bar`? (`empty`, `low`, `any`), `most`?, `seed`? | dev: an estate here now, its ground cleared at once; `started` |
+| `list` (default) | | `estates` [{id, name, firm, taken_over_from, state (`clearing`, `selling`, `building`, `stopped`, `finished`, `empty`), phase, phases, pos, gate, facing, `design` {plan, look, tier, floors, same}, homes, homes_standing, homes_lived_in, `sales` {sold, a_day, price, money, ground, loan, city, families_waiting, stopped_day, stops}, `city_can` {finish_for, pull_down_for} (null while it does well), started_day, finished_day, `blocks` [{no, phase, at, building, progress, waits, homes, households}], site}], `city` and `districts` [{id, name, tally}] {plots, estate_plots, share}, `log`, `rules` |
+| `pay_to_finish` | `id` | the city pays for the rest of one that stands still, as the button on its card does; `done`, `estate` |
+| `pull_down` | `id` | the city pulls down what stands unfinished or empty of it; `done`, `estate` |
+| `start` | `near`? [x,y], `radius`? (300), `plan`? (`tower`, `slab`, `walkup`, `luxe`, `house`), `bar`? what may stand on the ground (`empty`, `old` low houses, `any`), `most`? blocks, `seed`? | dev: an estate here now, its ground cleared at once; `started` |
 | `finish` | `id`, `phase`? | dev: its blocks (up to the end of that phase) stand finished; `estate` |
+| `break` | `id` | dev: its money is gone, work stops now; `estate` |
+| `ground` | `near`, `radius`?, `plan`?, `bar`? | dev: why there is no room for one here: `plots` (how many, and what keeps the others), `groups` side by side [{at, plots, m2, ways}] |
 
 ```json
 {"cmd": "housing", "action": "start", "near": [325, -414], "radius": 400, "plan": "tower", "most": 8}

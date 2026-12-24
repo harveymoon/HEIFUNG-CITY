@@ -4,6 +4,7 @@
 //! city's builders put the blocks up phase by phase.
 
 use super::*;
+use crate::bank::{Account, Kind};
 use crate::housing::names;
 
 /// Days a developer waits for a street's families to leave and its houses to
@@ -344,6 +345,13 @@ impl World {
             self.step_housing(id);
         }
         self.estate.housing.contains_key(id).then_some(id).ok_or_else(|| "its ground could not be cleared or laid out".into())
+    }
+
+    /// The developer tools: the money of estate `id` is gone, and work stops.
+    pub fn break_housing(&mut self, id: HousingId) {
+        let Some(money) = self.estate.housing.get(id).map(|e| e.sales.money) else { return };
+        self.transfer64(Account::Housing(id), Account::Outside, money, Kind::Building);
+        self.stop_housing(id);
     }
 
     /// The developer tools: every block up to the end of `phase` (from 0)

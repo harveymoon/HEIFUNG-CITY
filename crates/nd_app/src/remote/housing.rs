@@ -111,7 +111,13 @@ pub fn command(cmd: &Value, w: &mut World) -> Result<Value, String> {
             w.finish_housing(id, phase);
             Ok(json!({ "estate": estate_json(w, id) }))
         }
-        a => Err(format!("unknown action {a:?}: list, pay_to_finish, pull_down, start, finish, ground")),
+        // Dev: its money is gone.
+        "break" => {
+            let id: HousingId = key_from(field(cmd, "id").ok_or("missing id")?)?;
+            w.break_housing(id);
+            Ok(json!({ "estate": estate_json(w, id) }))
+        }
+        a => Err(format!("unknown action {a:?}: list, pay_to_finish, pull_down, start, finish, break, ground")),
     }
 }
 

@@ -9,8 +9,9 @@ use crate::ui::fmt::money;
 use nd_sim::housing::HousingState;
 
 /// What the player asked for, answered on the next frame.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Default)]
 enum Ask {
+    #[default]
     Finish,
     PullDown,
 }
