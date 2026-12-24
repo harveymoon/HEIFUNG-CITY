@@ -22,7 +22,7 @@ use super::foliage::{tint_tag, FoliageMaterial, FoliageMats, Lod};
 use super::mesh_util::par_slices;
 use super::tree_book::TreeBook;
 use super::*;
-use bevy::camera::visibility::NoAutoAabb;
+use bevy::camera::visibility::{NoAutoAabb, NoFrustumCulling};
 use bevy::ecs::bundle::NoBundleEffect;
 use bevy::mesh::MeshTag;
 use nd_procgen::leaf_outline::CORNERS;
@@ -290,6 +290,33 @@ fn put_up<B: Bundle<Effect: NoBundleEffect> + Clone>(commands: &mut Commands, st
     }
 }
 
+/// One of a kind of thing that plants are drawn with ([`keep_samples`]).
+#[derive(Component)]
+pub(super) struct Sample(usize);
+
+/// Keep one of every kind of thing plants are drawn with (leaves, bark, a
+/// cactus's body, a far plant's card) in every view at all times, a thousand
+/// kilometers down, where nothing of it is seen. A shader is built when
+/// something that wears it first comes into view, which the loading card waits
+/// for (`load_card`); the near plants came out when the camera first went down
+/// among them, long after a load, and stood there as flat blue shapes until
+/// theirs was built.
+pub(super) fn keep_samples(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, book: Res<TreeBook>, fm: Option<Res<FoliageMats>>, far: Option<Res<FarTreeMat>>, have: Query<&Sample>) {
+    let (Some(fm), Some(far)) = (fm, far) else { return };
+    let missing = |k: usize| have.iter().all(|s| s.0 != k);
+    let down = |k: usize| (Sample(k), Transform::from_xyz(0.0, -1.0e6, 0.0), NoFrustumCulling);
+    let near = [&fm.leaves[Lod::Whole as usize], &fm.bark[Lod::Whole as usize], &fm.body];
+    for (k, mat) in near.into_iter().enumerate().filter(|(k, _)| missing(*k)) {
+        if let Some((mesh, _)) = book.made().find_map(|m| [&m.leaves, &m.bark, &m.body][k].as_ref()) {
+            commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), down(k)));
+        }
+    }
+    if missing(near.len()) {
+        let one = Instance::grown(nd_procgen::trees::Species::Bush, Vec3::ZERO, 1.0, 1.0, false, [1.0; 3]);
+        commands.spawn((Mesh3d(meshes.add(cards(&book, &[one]).0)), MeshMaterial3d(far.0.clone()), down(near.len())));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,6 +373,29 @@ mod tests {
             }
         }
         assert!((400..g.stands.len() * 700).contains(&out), "not always, not never: {out}");
+    }
+
+    /// From the first model on there is one of each kind of part in every view,
+    /// and one card, and never a second.
+    #[test]
+    fn one_of_every_part_is_always_in_view() {
+        let mut w = bevy::ecs::world::World::new();
+        w.init_resource::<Assets<Mesh>>();
+        w.insert_resource(FoliageMats::for_test());
+        w.insert_resource(FarTreeMat(Handle::default()));
+        w.insert_resource(TreeBook::default());
+        let mut each_frame = Schedule::default();
+        each_frame.add_systems(keep_samples);
+        let mut kinds = |w: &mut bevy::ecs::world::World| {
+            each_frame.run(w);
+            each_frame.run(w);
+            let mut k: Vec<usize> = w.query_filtered::<&Sample, With<NoFrustumCulling>>().iter(w).map(|s| s.0).collect();
+            k.sort_unstable();
+            k
+        };
+        assert_eq!(kinds(&mut w), [3], "the card");
+        w.resource_mut::<TreeBook>().make_up(some()[0].key);
+        assert_eq!(kinds(&mut w), [0, 1, 3], "and what the first model has: leaves and bark");
     }
 
     /// A drawing made again with the same plants keeps its grove, near plants

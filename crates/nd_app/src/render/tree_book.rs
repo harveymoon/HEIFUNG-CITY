@@ -300,6 +300,11 @@ impl TreeBook {
         self.models.get(&key)?.near.as_ref()
     }
 
+    /// Every model whose meshes are made.
+    pub(super) fn made(&self) -> impl Iterator<Item = &NearModel> {
+        self.models.values().filter_map(|m| m.near.as_ref())
+    }
+
     /// A model that is made: a leaf mesh and a bark mesh, both empty.
     #[cfg(test)]
     pub(super) fn make_up(&mut self, key: ModelKey) {

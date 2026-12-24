@@ -180,8 +180,10 @@ impl FrameStats {
             "ticks": ticks, "ticks_per_second": round(ticks as f32 / total_s.max(1e-3)),
             "systems": self.systems_json(),
             "gpu": self.gpu_json(),
-            // [r23-fix] Pipelines still to build (the load card waits for none).
+            // [r23-fix] Pipelines still to build (the load card waits for none),
+            // [r46-trees] and all asked for since the start.
             "pipelines_waiting": crate::load_card::pipelines_waiting(),
+            "pipelines": crate::load_card::pipelines(),
             "load_card": load_card_json(),
             "slow": self.slow.iter().map(|l| {
                 let phases: Vec<&str> = [(1, "ticking"), (2, "copying"), (4, "freeing")].into_iter().filter(|(b, _)| l.phases & b != 0).map(|(_, n)| n).collect();

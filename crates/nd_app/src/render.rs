@@ -652,7 +652,7 @@ impl Plugin for RenderPlugin {
         app.init_resource::<coast_look::ShoreProps>().add_systems(Update, ground_ahead::look_ahead.after(SimSet::Input).before(SimSet::Step));
         app.init_resource::<LandscapeRender>().add_systems(Update, (sync_landscape, sync_scatter.run_if(turn(Turn::Scatter)), sync_ships, lift_spawned, lift_movers).chain().in_set(SimSet::Sync).after(update_daylight));
         // [r46-trees] After everything that plants, and the land's own.
-        app.add_systems(Update, (plants::grow, plants::come_and_go).chain().in_set(SimSet::Sync).after(lift_movers));
+        app.add_systems(Update, (plants::grow, plants::come_and_go, plants::keep_samples).chain().in_set(SimSet::Sync).after(lift_movers));
         app.init_resource::<undergrowth::FloorKit>().add_systems(Update, undergrowth::sync_undergrowth.in_set(SimSet::Sync).after(sync_scatter));
         app.add_systems(Update, water_look::sync_water_look.in_set(SimSet::Sync).after(update_daylight));
         app.init_resource::<coast_look::CoastLook>().add_systems(Update, (coast_look::sync_coast, coast_look::sync_shore_props).in_set(SimSet::Sync).after(sync_landscape));
