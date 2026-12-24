@@ -224,7 +224,7 @@ macro_rules! parts {
     };
 }
 parts![
-    "head", "eyes", "hands", "arms", "shins", // skin
+    "head", "eyes", "hands", "arms", "shins", "feet", // skin
     "tee", "swimtop", "sweater", "shirt", "hoodie", "workjacket", "puffer", "jacket", "coat", "shirtfront", "crewfront", "dress", // tops
     "pants", "jeans", "shorts", "skirt", // on the legs
     "sneakers", "shoes", "boots", "cap", "beanie", "hardhat", "firehelmet", "glasses", "sunglasses", "hood", // on feet and heads
@@ -398,16 +398,17 @@ mod tests {
 
     /// The skin parts, and how far each may reach: a T-shirt's and shorts'
     /// openings are the most anyone shows.
-    const SKIN: [&str; 4] = ["head", "hands", "arms", "shins"];
+    const SKIN: [&str; 5] = ["head", "hands", "arms", "shins", "feet"];
 
     /// Whole outfits, the lightest and the heaviest ones.
-    const OUTFITS: [&[&str]; 6] = [
+    const OUTFITS: [&[&str]; 7] = [
         &["head", "eyes", "hair_short", "arms", "tee", "jeans", "sneakers"],
         &["head", "eyes", "hair_ring", "arms", "shins", "tee", "shorts", "sneakers"],
         &["head", "eyes", "hair_bun", "hands", "jacket", "shirtfront", "pants", "shoes"],
         &["head", "eyes", "hair_long", "hands", "coat", "crewfront", "pants", "boots"],
         &["head", "eyes", "hair_flat", "cap", "hands", "workjacket", "jeans", "boots"],
         &["head", "eyes", "hair_tail", "arms", "shins", "dress", "shoes"],
+        &["head", "eyes", "hair_short", "arms", "shins", "swimtop", "shorts", "feet"],
     ];
 
     fn mix(c: usize) -> [f32; corner::COUNT] {
@@ -464,7 +465,7 @@ mod tests {
                     let side = bone::SIDE[(q[0] < 0.0) as usize];
                     let ok = match name {
                         "head" => q[1] > j[side + bone::CLAVICLE][1] - 0.13 * size,
-                        "shins" => q[1] < (j[side + bone::THIGH][1] + j[side + bone::SHIN][1]) * 0.5,
+                        "shins" | "feet" => q[1] < (j[side + bone::THIGH][1] + j[side + bone::SHIN][1]) * 0.5,
                         _ => {
                             let (a, b) = (j[side + bone::UPPER_ARM], j[side + bone::FOREARM]);
                             let (d, e): (Vec<f32>, Vec<f32>) = (0..3).map(|i| (b[i] - a[i], q[i] - a[i])).unzip();
@@ -531,7 +532,7 @@ mod tests {
             }
             of.iter().filter(|(a, b)| a == b).count()
         };
-        for (name, want) in [("head", 1), ("hands", 2), ("arms", 2), ("shins", 4), ("tee", 4), ("swimtop", 4), ("sweater", 4), ("dress", 4), ("skirt", 2), ("pants", 3), ("jeans", 3), ("shorts", 3), ("beanie", 1)] {
+        for (name, want) in [("head", 1), ("hands", 2), ("arms", 2), ("shins", 4), ("feet", 2), ("tee", 4), ("swimtop", 4), ("sweater", 4), ("dress", 4), ("skirt", 2), ("pants", 3), ("jeans", 3), ("shorts", 3), ("beanie", 1)] {
             let p = part(name);
             for level in [Level::Far, Level::Near, Level::Closest] {
                 // (The near head's eye sockets are open too, behind the eyes.)

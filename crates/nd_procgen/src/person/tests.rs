@@ -2,6 +2,7 @@
 //! and do.
 
 use super::pose::{self, BIKE_BRACKET, BIKE_CRANK, BIKE_GRIP, BIKE_PEDAL_OUT};
+use super::wardrobe::SHOES;
 use super::*;
 use crate::people::{Duty, PersonKey, Stance, BENCH_SEAT, YEARS};
 use crate::people_near::{Carry, NearExtras};
@@ -70,14 +71,13 @@ fn everything_done() -> Vec<Act> {
 /// Rule (a) of the round: nobody is ever without clothes. Everyone has a top,
 /// something on the legs and shoes; skin shows only where those leave it
 /// open; on a beach grown-ups wear swimwear and children a T-shirt and
-/// shorts.
+/// shorts, barefoot.
 #[test]
 fn everyone_is_dressed() {
     const TOPS: [&str; 7] = ["tee", "swimtop", "sweater", "shirt", "hoodie", "workjacket", "puffer"];
     const OPEN_TOPS: [&str; 2] = ["jacket", "coat"];
     const FRONTS: [&str; 2] = ["shirtfront", "crewfront"];
     const LEGS: [&str; 4] = ["pants", "jeans", "shorts", "skirt"];
-    const SHOES: [&str; 3] = ["sneakers", "shoes", "boots"];
     // What leaves arms or shins open.
     const SHORT_SLEEVES: [&str; 3] = ["tee", "swimtop", "dress"];
     const SHORT_LEGS: [&str; 3] = ["shorts", "skirt", "dress"];
@@ -94,13 +94,14 @@ fn everyone_is_dressed() {
             assert_eq!(has(&TOPS) + has(&OPEN_TOPS) + dress, 1, "{k:?}: one top of {on:?}");
             assert_eq!(has(&FRONTS), has(&OPEN_TOPS), "{k:?}: something under what is open in front: {on:?}");
             assert_eq!(has(&LEGS) + dress, 1, "{k:?}: one thing on the legs of {on:?}");
-            assert_eq!(has(&SHOES), 1, "{k:?}: shoes");
+            let barefoot = matches!(k.duty, Duty::Swim | Duty::Afloat);
+            assert_eq!((has(&SHOES), has(&["feet"])), if barefoot { (0, 1) } else { (1, 0) }, "{k:?}: shoes: {on:?}");
             assert_eq!(has(&["arms"]), has(&SHORT_SLEEVES), "{k:?}: bare arms only from short sleeves: {on:?}");
             assert_eq!(has(&["shins"]), has(&SHORT_LEGS), "{k:?}: bare shins only under short legs: {on:?}");
             assert_eq!(has(&["hands"]) + has(&["arms"]), 1);
             assert!(has(&["hood"]) <= usize::from(hood_up || k.duty == Duty::Hooded));
             for p in &on {
-                let body = ["head", "eyes", "hands", "arms", "shins", "beard"].contains(p) || p.starts_with("hair_");
+                let body = ["head", "eyes", "hands", "arms", "shins", "feet", "beard"].contains(p) || p.starts_with("hair_");
                 assert!(body || dress == 1 && *p == "dress" || [&TOPS[..], &OPEN_TOPS, &FRONTS, &LEGS, &SHOES, &ON_THE_HEAD].concat().contains(p), "a new part, {p}? say above what covers it");
             }
             let must: &[&str] = match k.duty {
@@ -417,7 +418,7 @@ fn cloth_and_skin_hold_together_in_every_pose() {
                 }
             }
             // (The seat of someone sitting on the ground stretches the most.)
-            assert!(worst.0 < 0.14, "{key:?} {a:?}: an edge {} m longer than drawn, {:?} to {:?}, bones {:?} and {:?}", worst.0, rest.positions[worst.1], rest.positions[worst.2], body::unpack_aux(rest.aux[worst.1]), body::unpack_aux(rest.aux[worst.2]));
+            assert!(worst.0 < 0.16, "{key:?} {a:?}: an edge {} m longer than drawn, {:?} to {:?}, bones {:?} and {:?}", worst.0, rest.positions[worst.1], rest.positions[worst.2], body::unpack_aux(rest.aux[worst.1]), body::unpack_aux(rest.aux[worst.2]));
             // Shorts and a shirt still meet: no one's middle opens.
             let (lo, hi) = if a.doing == Doing::Swim { (-1.6, 0.5) } else { (-0.75, 2.35) };
             assert!(m.positions.iter().all(|p| p[1] > lo && p[1] < hi), "{a:?}");

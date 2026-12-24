@@ -337,6 +337,9 @@ impl Look {
         if clothes.bare_shins {
             wear("shins", None, Box::new(bare));
         }
+        if clothes.barefoot() {
+            wear("feet", None, Box::new(bare));
+        }
         wears.extend(clothes.on.into_iter().map(|g: Garment| Wear { part: part(g.part), without: g.without, paint: Box::new(move |s| g.painted(s)) }));
         Look { rig, stance: k.stance, apron: clothes.apron, accent: clothes.accent, mix: mix_, face: face_seed.map_or(Vec::new(), |s| face(s, k.child)), wears }
     }

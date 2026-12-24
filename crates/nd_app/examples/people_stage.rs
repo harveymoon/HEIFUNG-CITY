@@ -225,11 +225,11 @@ fn scene(what: &str, opt: &dyn Fn(&str, f32) -> f32) -> (Vec<Cell>, usize, UVec2
             (cells, 10, UVec2::new(380, 400))
         }
         // One key, all around and close up: style, outfit, woman, years,
-        // skin, hair, fav, fav2, build, wear and face from the options.
+        // skin, hair, fav, fav2, build, wear, duty and face from the options.
         _ => {
             let o = |n: &str, d: f32| opt(n, d) as u8;
             let years = o("years", 31.0);
-            let base = PersonKey { style: o("style", 0.0), outfit: o("outfit", 0.0), build: o("build", 1.0), child: years < 13, skin: o("skin", 3.0), hair: o("hair", 1.0), fav: [o("fav", 11.0), o("fav2", 18.0)], wear: o("wear", 1.0), woman: o("woman", 0.0) == 1, years, ..PersonKey::default() };
+            let base = PersonKey { style: o("style", 0.0), outfit: o("outfit", 0.0), build: o("build", 1.0), child: years < 13, skin: o("skin", 3.0), hair: o("hair", 1.0), fav: [o("fav", 11.0), o("fav2", 18.0)], wear: o("wear", 1.0), woman: o("woman", 0.0) == 1, years, duty: Duty::ALL[o("duty", 0.0) as usize], ..PersonKey::default() };
             let k = NearKey { base, extras: NearExtras { hood_up: opt("hood", 0.0) > 0.0, umbrella: opt("umbrella", 0.0) > 0.0, ..plain() }, face: opt("face", 5.0) as u32 };
             let doing = match what {
                 "bench" => Doing::Bench,

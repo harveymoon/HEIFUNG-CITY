@@ -997,12 +997,29 @@ fn kneeling(rig: &Rig, a: &Act) -> Pose {
     p.done()
 }
 
+/// How far someone with the hips at `hip` bends ahead, `least` at the least,
+/// for their arms to reach grips at `grip` (z: how far out) easily.
+fn bend_to_reach(rig: &Rig, hip: Vec3, grip: Vec3, least: f32) -> f32 {
+    let arm = rig.side(0, bone::UPPER_ARM).distance(rig.side(0, bone::FOREARM)) + rig.side(0, bone::FOREARM).distance(rig.side(0, bone::HAND));
+    let (reach, grip) = ((arm + 0.06 * rig.leg() / 0.85) * 0.93, grip * Vec3::new(1.0, 1.0, -1.0));
+    let mut bent = least;
+    for _ in 0..12 {
+        let shoulder = hip + lean(bent) * (rig.side(0, bone::UPPER_ARM) - rig.side(0, bone::THIGH));
+        if shoulder.distance(grip) < reach {
+            break;
+        }
+        bent += 0.07;
+    }
+    bent
+}
+
 fn astride(rig: &Rig, a: &Act, on: &Saddle) -> Pose {
     let mut p = Poser::new(rig);
     let up = rig.joint[bone::PELVIS] - (rig.side(0, bone::THIGH) + rig.side(1, bone::THIGH)) * 0.5;
     let look = wander(a.seed, 4, a.time, 4.0, 0.5);
+    let bent = bend_to_reach(rig, Vec3::ZERO, on.grip, on.lean);
     let pelvis = lean(on.lean * 0.5 - 0.06);
-    p.trunk(pelvis * up, pelvis, lean(on.lean), yaw(look * 0.35) * lean(0.03 + on.lean * 0.10));
+    p.trunk(pelvis * up, pelvis, lean(bent), yaw(look * 0.35) * lean(0.03 + bent * 0.10));
     for s in 0..2 {
         let side = Vec3::new(1.0, 1.0, out(s));
         let peg = on.peg * side;
@@ -1024,18 +1041,8 @@ fn on_a_bike(rig: &Rig, a: &Act) -> Pose {
     let size = rig.leg() / 0.85;
     let up = rig.joint[bone::PELVIS] - (rig.side(0, bone::THIGH) + rig.side(1, bone::THIGH)) * 0.5;
     let pelvis = lean(0.22);
-    // Bent as far ahead as the arms need to reach the grips easily.
-    let arm = rig.side(0, bone::UPPER_ARM).distance(rig.side(0, bone::FOREARM)) + rig.side(0, bone::FOREARM).distance(rig.side(0, bone::HAND));
     let hip = BIKE_SADDLE + Vec3::new(0.03, 0.055 * size, 0.0);
-    let mut bent = 0.10;
-    for _ in 0..12 {
-        let sh = hip + lean(bent) * (rig.side(0, bone::UPPER_ARM) - rig.side(0, bone::THIGH)) * Vec3::new(1.0, 1.0, 1.0);
-        let grip = Vec3::new(BIKE_GRIP.x, BIKE_GRIP.y, -BIKE_GRIP.z);
-        if sh.distance(grip) < (arm + 0.06 * size) * 0.93 {
-            break;
-        }
-        bent += 0.07;
-    }
+    let bent = bend_to_reach(rig, hip, BIKE_GRIP, 0.10);
     let look = wander(a.seed, 4, a.time, 4.0, 0.5);
     let chest = lean(bent + 0.04);
     let head = yaw(look * 0.35) * lean(0.04 + bent * 0.12);

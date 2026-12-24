@@ -4,7 +4,8 @@ coordinates per corner, bone weights, and `shape(body)` -> positions and
 normals, so it follows every body as the clothes do.
 
 Only skin that clothes leave open is ever cut out: head and neck to under a
-collar, hands and arms to under a sleeve, shins between shorts and shoes."""
+collar, hands and arms to under a sleeve, shins between shorts and shoes, a
+bather's feet."""
 
 import numpy as np
 
@@ -452,12 +453,14 @@ class Brimmed(Hat):
     def _brim(self, s, q):
         e = self.on(q)
         k = s.k ** 0.5
-        axis = unit(s.h("head") - s.h("neck"))
-        level = lambda d: unit(d - np.outer(d @ axis, axis))
         g = self.g[:, None]
-        ahead = level(np.array([[0, 0, 1.0]]))
+        ahead = np.array([[0, 0, 1.0]])
         if self.away:
-            ahead = level(np.stack([np.sin(self.g * self.side), np.zeros(len(self.g)), np.cos(self.g * self.side)], 1))
+            ahead = np.stack([np.sin(self.g * self.side), np.zeros(len(self.g)), np.cos(self.g * self.side)], 1)
+        # Level on the reference, and nodding with the head of whoever stoops.
+        axis = lambda x: unit(x.h("head") - x.h("neck"))
+        w, c = np.cross(axis(self.kit.ref), axis(s)), axis(self.kit.ref) @ axis(s)
+        ahead = ahead + np.cross(w, ahead) + np.cross(w, np.cross(w, ahead)) / (1 + c)
         rows = []
         for top in (True, False):
             for r in range(self.rows):
@@ -469,10 +472,10 @@ class Brimmed(Hat):
 
 def cap(kit, faces):
     """A baseball cap: a round crown and a curved visor, further out in the
-    middle and bent down at the sides."""
+    middle, steeper to the sides and gone into the edge where it ends."""
     crown = kit.ref.v[kit.rig.crown, 1]
     high = lambda p, far: 0.045 + 0.10 * smoothstep(0.0, 0.5, far) * smoothstep(crown - 1.5, crown - 0.4, p[:, 1])
-    return Brimmed(kit, "cap", faces, hair.CAP, high, lambda g: 0.72 * (1 - g**2.6) ** 0.55, lambda g: 0.30 * (0.16 + 0.62 * g**2.0))
+    return Brimmed(kit, "cap", faces, hair.CAP, high, lambda g: 0.72 * (1 - g**2.6) ** 0.55, lambda g: (0.13 + 0.25 * g**2) * (1 - g**2.6) ** 0.55)
 
 
 def hardhat(kit, faces):

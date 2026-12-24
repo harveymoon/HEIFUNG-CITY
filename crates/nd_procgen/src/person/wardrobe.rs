@@ -73,6 +73,9 @@ impl Garment {
     }
 }
 
+/// Whoever has none of these on is barefoot.
+pub const SHOES: [&str; 3] = ["sneakers", "shoes", "boots"];
+
 pub struct Dressed {
     pub on: Vec<Garment>,
     pub short_sleeves: bool,
@@ -83,6 +86,12 @@ pub struct Dressed {
     pub accent: Rgb,
     /// An apron over it: the part of it that hangs free.
     pub apron: Option<Rgb>,
+}
+
+impl Dressed {
+    pub fn barefoot(&self) -> bool {
+        !self.on.iter().any(|g| SHOES.contains(&g.part))
+    }
 }
 
 /// What someone has on from the neck to the feet, and whether the arms and
@@ -587,7 +596,7 @@ impl Who<'_> {
     }
 
     /// Grown-ups in swimwear, a close swim shirt and swim shorts; children in
-    /// a T-shirt and shorts.
+    /// a T-shirt and shorts. Barefoot.
     fn for_the_beach(&self) -> Clothes {
         let top = if self.k.child {
             self.tee()
@@ -596,7 +605,7 @@ impl Who<'_> {
             let made = Cloth::new(Fabric::Satin, c).phase(self.phase());
             Garment::of("swimtop", if self.t(5) < 0.4 { made.with(Pattern::Block, self.over(c, 6)) } else { made })
         };
-        Clothes { on: vec![top, self.shorts(!self.k.child), self.sneakers()], short_sleeves: true, bare_shins: true }
+        Clothes { on: vec![top, self.shorts(!self.k.child)], short_sleeves: true, bare_shins: true }
     }
 
     /// The same under a life vest.
@@ -776,7 +785,7 @@ mod tests {
     fn a_crowd_is_not_confetti() {
         let (mut quiet, mut dark, mut all) = (0, 0, 0);
         for (k, d) in crowd(3000) {
-            let large = |g: &&Garment| !["sneakers", "shoes", "boots", "cap", "beanie", "glasses", "sunglasses", "shirtfront", "crewfront"].contains(&g.part);
+            let large = |g: &&Garment| !SHOES.contains(&g.part) && !["cap", "beanie", "glasses", "sunglasses", "shirtfront", "crewfront"].contains(&g.part);
             let c: Vec<Rgb> = d.on.iter().filter(large).map(|g| g.main().from_afar([0.0, -0.2])).collect();
             all += 1;
             quiet += u32::from(!c.iter().any(|c| cloth::is_strong(*c)));

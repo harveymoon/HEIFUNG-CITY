@@ -434,6 +434,14 @@ impl Build<'_> {
             }
         }
         self.done_in(v0, bone::PELVIS, Stuff::Cloth, Fabric::Canvas);
+        // The further down, the more each half goes with the thigh behind it.
+        let thigh = [0, 1].map(|s| (bone::SIDE[s] + bone::THIGH) as u8);
+        for i in v0..self.m.positions.len() {
+            let [_, y, z] = self.m.positions[i];
+            let (down, right) = (((top - y) / (top - low)).clamp(0.0, 1.0) * 0.85, (0.5 + 0.5 * z / wide).clamp(0.0, 1.0));
+            let w = [(1.0 - down) * 255.0, down * (1.0 - right) * 255.0].map(|w| w.round() as u8);
+            self.m.aux[i] = rig_aux([bone::PELVIS as u8, thigh[0], thigh[1], 0], [w[0], w[1], 255 - w[0] - w[1], 0], Stuff::Cloth);
+        }
     }
 
     /// A pack its owner has put down: under the bench behind their feet, or

@@ -110,6 +110,7 @@ def make(kit, only=None):
         "hands": (lambda: skin("hands", near(arms & (t > 1.6)), np.where(arms, (t - 1.72) * 3, -1)), (900, 230, 12)),
         "arms": (lambda: skin("arms", near(arms & (t > 0.3)), np.where(arms, (t - 0.36) * 2.5, -1)), (1100, 330, 18)),
         "shins": (lambda: skin("shins", near(legs & (t > 0.5) & (t < 2.2)), np.where(legs, np.minimum((t - 0.62) * 3.7, v[:, 1] - ankle - 0.02), -1)), (320, 120, 16)),
+        "feet": (lambda: skin("feet", near(legs & (v[:, 1] < ankle + 0.7)), np.where(legs, ankle + 0.13 - v[:, 1], -1)), (760, 180, 16)),
         "tee": (lambda: wd.top(kit, "tee", 0.52, -0.25), (1500, 400, 34)),
         "swimtop": (lambda: wd.top(kit, "swimtop", 0.42, 0.10, wide=0.72, front=0.80, room=0.45, sleeve_room=0.05, folded=0.4, seed=2), (1300, 360, 36)),
         "sweater": (lambda: wd.top(kit, "sweater", 1.93, 0.0, room=1.25, cuffs=True, seed=3), (1700, 460, 40)),
@@ -148,7 +149,7 @@ OUTFITS = [
     ("head", "tee"),
     ("head", "eyes", "arms", "tee", "jeans", "sneakers"),
     ("head", "hands", "sweater", "pants", "sneakers"),
-    ("head", "arms", "shins", "swimtop", "shorts", "sneakers"),
+    ("head", "arms", "shins", "swimtop", "shorts", "feet"),
     ("head", "hands", "shirt", "pants", "shoes"),
     ("head", "hands", "hoodie", "jeans", "sneakers"),
     ("head", "hands", "workjacket", "pants", "boots"),
@@ -754,11 +755,11 @@ def check():
 # Where a part is open, another one begins: a neck, cuffs, hems. More would be
 # a hole to look through someone by.
 # (Hair is loose locks, collars and lapels are laid on; they are not listed.)
-OPEN = {"head": 1, "hands": 2, "arms": 2, "shins": 4, "tee": 4, "swimtop": 4, "sweater": 4, "dress": 4, "skirt": 2, "pants": 3, "jeans": 3, "shorts": 3, "beanie": 1}
+OPEN = {"head": 1, "hands": 2, "arms": 2, "shins": 4, "feet": 2, "tee": 4, "swimtop": 4, "sweater": 4, "dress": 4, "skirt": 2, "pants": 3, "jeans": 3, "shorts": 3, "beanie": 1}
 # Worn under something that is open only in front.
 UNDER = ("shirtfront", "crewfront")
 # Every part is one or the other; skin has a rule for where it may be.
-SKIN = ("head", "hands", "arms", "shins")
+SKIN = ("head", "hands", "arms", "shins", "feet")
 NOT_SKIN = ("eyes", "tee", "swimtop", "sweater", "shirt", "hoodie", "workjacket", "puffer", "jacket", "coat", "shirtfront", "crewfront", "dress", "pants", "jeans", "shorts", "skirt", "sneakers", "shoes", "boots", *HATS, "glasses", "sunglasses", *hr.STYLES)
 
 
