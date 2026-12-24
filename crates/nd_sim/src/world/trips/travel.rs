@@ -1140,7 +1140,7 @@ impl World {
     }
 
     /// Route along the right-hand side of each leg: walkers in the middle
-    /// of the pavement, bikes on the road shoulder; both a little right of the
+    /// of the sidewalk, bikes on the road shoulder; both a little right of the
     /// middle of a path.
     ///
     /// [trip-review] Through a junction (a node of three or more ways) the

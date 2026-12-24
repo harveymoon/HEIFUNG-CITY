@@ -306,6 +306,9 @@ fn slot_of(id: CitizenId, r: &Rider) -> u8 {
 
 /// [r45-crowd] Who waits to get on stands this near to where they would, meters.
 const BY_THE_ROAD: f32 = 6.0;
+/// [r45-crowd] Whoever has waited this long beside the road to get in is let in
+/// by those riding there (`World::places_to_get_in`), minutes.
+const LET_IN_AFTER: u64 = 3;
 
 /// [r45-crowd] Rider `id`'s place abreast (`slot_of`), and how far to the right
 /// of the line of their way they are in it, or where they walk who wheel the
@@ -686,7 +689,7 @@ impl World {
     /// [r45-crowd] The walkers' way over footbridge `f` from its crossing `c`'s
     /// end `i` to the other: along the sidewalk to the stairs and around their
     /// steps, up, over and down again, every point of the stairs on the way
-    /// (a switchback's landing, a spiral's turns); round a ring of decks where
+    /// (a switchback's landing, a spiral's turns); around a ring of decks where
     /// it joins one, never more than `most` meters.
     fn way_over(&self, f: &crate::walk::Footbridge, c: &crate::walk::Crossing, i: usize, most: f32) -> Option<Vec<Vec2>> {
         let ends = if i == 0 { [c.a, c.b] } else { [c.b, c.a] };
@@ -2639,6 +2642,38 @@ impl World {
         place.unwrap_or(pos)
     }
 
+    /// [r45-crowd] The places in the road kept for riders who wait beside it, by
+    /// a door or where they get back on the bike: at each the one who has
+    /// waited longest, in the place abreast at the curb. Those who come along
+    /// the road stop short of it, one is let in, and they go on. (A queue that
+    /// moves closes up at once: twenty people from a beach stood by the road
+    /// for more than an hour beside one, and never got in.)
+    pub(super) fn places_to_get_in(&self) -> crate::hash::FastMap<CitizenId, (Vec2, Vec2)> {
+        let tick = self.clock.tick;
+        let mut first: crate::hash::FastMap<[u32; 2], (u64, CitizenId, (Vec2, Vec2))> = Default::default();
+        for (&id, r) in &self.peds.riders {
+            if r.on_foot.is_none() || r.waiting.is_some() || r.stood_since == 0 || tick.saturating_sub(r.stood_since) < LET_IN_AFTER {
+                continue;
+            }
+            let Some(Activity::Traveling { path, idx, .. }) = self.citizens.get(id).filter(|c| c.mode == TravelMode::Bike).map(|c| &c.activity) else { continue };
+            // (Out of a door the ride starts in the road; else they walk to a
+            // point beside it and the next one is in it.)
+            let in_road = if *idx == 0 && r.afoot.is_none() { 0 } else { idx + 1 };
+            let (Some(&p), Some(&q)) = (path.get(in_road), path.get(in_road + 1)) else { continue };
+            if in_road > 0 && self.leg_on_walk_graph(path[*idx], p) {
+                continue;
+            }
+            let d = (q - p).normalize_or(Vec2::X);
+            let at = p + d * (0.5 * FOLLOW_GAP).min(0.5 * p.distance(q)) + crate::rider_pose::abreast(1, d);
+            let mine = (r.stood_since, id, (at, d));
+            let e = first.entry([p.x.to_bits(), p.y.to_bits()]).or_insert(mine);
+            if (mine.0, mine.1) < (e.0, e.1) {
+                *e = mine;
+            }
+        }
+        first.into_values().map(|(_, id, place)| (id, place)).collect()
+    }
+
     /// [r45-crowd] Where a rider waits, the bike at their side, for room to get
     /// on at `at`: where they are (`from`) when they stand there already and
     /// nobody else does, else in the first free place by it.
@@ -2783,12 +2818,12 @@ impl World {
         let patience = if boxed { BOX_GAP_PATIENCE } else if r.queue > 0 { QUEUE_PATIENCE } else { GAP_PATIENCE };
         let (queue_before, held_before) = (r.queue, r.held);
         // [r45-crowd] Out of patience: on through whoever is in the way, but
-        // in a queue at a stop.
+        // in a queue at a stop, or in among those who stand in one.
         // (Through those who cross their way; through those going the same way,
         // whose turn is before theirs, only when nothing else helps: a ring of
         // riders each behind the next.)
         let passing = match held_before {
-            h if queue_before > 0 || h < patience => Through::Nobody,
+            h if queue_before > 0 || h < patience || self.queue_right_ahead(id, pos, heading, feet) > 0 => Through::Nobody,
             h if h < QUEUE_PATIENCE => Through::Crossing,
             _ => Through::Anybody,
         };
@@ -2980,7 +3015,8 @@ impl World {
                     r.held = if passing == Through::Anybody { QUEUE_PATIENCE } else { GAP_PATIENCE + 1 };
                 } else if !at_stop && length > ON && length - b.back < ON {
                     r.queue = self.queue_right_ahead(id, pos, heading, feet);
-                    r.held = r.held.max(held_before + 1);
+                    // (Their patience does not run while they wait in line.)
+                    r.held = if r.queue > 0 { (held_before + 1).min(BOX_GAP_PATIENCE + PASS_TICKS) } else { r.held.max(held_before + 1) };
                 }
                 if b.back > 0.0 {
                     r.on_leg(self, legs[b.idx + legs.len() - 1 - *idx], path, b.idx, b.pos);
@@ -3094,7 +3130,12 @@ impl World {
         if arrived {
             self.peds.room.leave(id);
         } else if let Some(side) = r.on_foot {
-            self.peds.room.go(id, from.0 + Vec2::from_angle(from.1).perp() * side_before, pos + Vec2::from_angle(heading).perp() * side, r.over);
+            let (was, at) = (from.0 + Vec2::from_angle(from.1).perp() * side_before, pos + Vec2::from_angle(heading).perp() * side);
+            // (Not let in yet: the place stays kept.)
+            match feet.let_in.get(&id).filter(|_| r.stood_since > 0) {
+                Some(kept) => self.peds.room.go_and_keep(id, was, at, r.over, *kept),
+                None => self.peds.room.go(id, was, at, r.over),
+            }
         } else {
             let slot = slot_of(id, &r);
             let (fwd, was) = (Vec2::from_angle(heading), Vec2::from_angle(from.1));

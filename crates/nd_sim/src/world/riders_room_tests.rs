@@ -59,6 +59,39 @@ fn a_queue_at_the_line_never_stacks_up() {
     assert!(most >= 8, "a queue: {most} stood at once");
 }
 
+/// Whoever comes up behind a queue at a stop out of patience gets in line like
+/// everybody. (Where two paths and a street come together at the island's
+/// (456,694) each rider who took themselves for out of the line for a moment
+/// rode on in among those ahead, three on one place.)
+#[test]
+fn who_is_out_of_patience_gets_in_line_too() {
+    let mut w = town();
+    let (cr, _, _, centre, out) = arm(&w);
+    let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+    let path = shoulder(&w, centre, out, mid_out + CROSSWALK_HALF + 75.0, -80.0);
+    let d = (path[1] - path[0]).normalize();
+    let far = on_path(&path, centre, out, -(mid_out + CROSSWALK_HALF + 1.0));
+    let mut ids = more_people(&mut w, 40 + to_fill(path[1].distance(far)));
+    let ahead = ids.split_off(40);
+    for t in 0..40 {
+        for &id in ids.iter().skip(2 * t).take(2) {
+            rider(&mut w, id, 100 + t as u64, path.clone());
+        }
+        full(&mut w, &ahead, far, d);
+        run(&mut w, 1);
+    }
+    let last = ids.iter().copied().max_by(|&a, &b| out_of(w.citizens[a].pos, centre, out).total_cmp(&out_of(w.citizens[b].pos, centre, out))).unwrap();
+    let line = out_of(w.citizens[last].pos, centre, out) - mid_out - CROSSWALK_HALF;
+    assert!(line > w.config.bike_speed + STOP_SHORT + 3.0, "a line longer than a minute's ride: {line} m");
+    for t in 0..8 {
+        let r = Rider { held: QUEUE_PATIENCE + 5, queue: 0, ..w.peds.riders.get(&last).copied().unwrap_or_default() };
+        w.peds.riders.insert(last, r);
+        full(&mut w, &ahead, far, d);
+        run(&mut w, 1);
+        assert_eq!(inside_each_other(&w, &ids), 0, "minute {t}: in among those in line");
+    }
+}
+
 /// Riders come two abreast to a corner and turn into a street where cars park:
 /// there they ride one behind the other, each to a place of their own. (Both
 /// abreast took the one there was.)
@@ -312,6 +345,42 @@ fn who_comes_out_to_a_full_street_waits_by_the_door() {
     let left: Vec<Vec2> = ids.iter().map(|&id| &w.citizens[id]).filter(|c| c.activity.is_traveling() && (c.pos - on).dot(d) < 40.0).map(|c| c.pos).collect();
     assert!(by_the_door >= 4, "they waited there together: {by_the_door}");
     assert!(left.is_empty(), "still there: {left:?}, by the door at {door}");
+    assert!(most <= 1, "{most} pairs inside each other");
+}
+
+/// Four riders come out of a door to a queue that has no end and moves up half
+/// a bike's length a minute: those in it let one in at a time. (They closed up
+/// at once, and nobody beside the road ever found a place in it.)
+#[test]
+fn a_queue_that_moves_lets_those_by_the_door_in() {
+    let mut w = town();
+    let (.., centre, out) = arm(&w);
+    let path = shoulder(&w, centre, out, 290.0, 20.0);
+    let d = (path[1] - path[0]).normalize();
+    let on = path[0] + d * 60.0;
+    let door = on + d.perp() * (crate::roads::SHOULDER * 0.5 + crate::zoning::SIDEWALK);
+    // (Those from the door last, as their ride comes after the others'.)
+    let mut ids = more_people(&mut w, 56 + 2 * 190 + 4);
+    let from_the_door = ids.split_off(56 + 2 * 190);
+    let block = ids.split_off(56);
+    for (k, &id) in ids.iter().enumerate() {
+        rider(&mut w, id, 7, vec![path[0] + d * (FOLLOW_GAP * (28 - k / 2) as f32), path[1]]);
+        let r = Rider { lane: ((k % 2) as u8) ^ bike_slot(id, 0), ..w.peds.riders.get(&id).copied().unwrap_or_default() };
+        w.peds.riders.insert(id, r);
+    }
+    for (k, &id) in from_the_door.iter().enumerate() {
+        rider(&mut w, id, 100 + k as u64, vec![on, path[1]]);
+        (w.citizens[id].pos, w.citizens[id].prev_pos) = (door, door);
+    }
+    let everybody: Vec<CitizenId> = ids.iter().chain(&from_the_door).copied().collect();
+    let mut most = 0;
+    let all_in = (0..60).find(|&t| {
+        crowd(&mut w, &block, on + d * (0.5 * FOLLOW_GAP * t as f32), d);
+        run(&mut w, 1);
+        most = most.max(inside_each_other(&w, &everybody));
+        from_the_door.iter().all(|&id| w.roads.on_asphalt(w.citizens[id].pos))
+    });
+    assert!(all_in.is_some(), "still by the door: {:?}", from_the_door.iter().map(|&id| w.citizens[id].pos).collect::<Vec<_>>());
     assert!(most <= 1, "{most} pairs inside each other");
 }
 

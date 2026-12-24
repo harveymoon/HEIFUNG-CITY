@@ -679,9 +679,9 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
 }
 
 /// [r19-fix3] A beach's promenade wall along its street edge `a`-`b`, each
-/// with the top of the pavement there: a straight face from the sand `f` up
-/// to the pavement, and a coping along its top, open at the lot's `door`
-/// (with the pavement's height) if that is on this edge.
+/// with the top of the sidewalk there: a straight face from the sand `f` up
+/// to the sidewalk, and a coping along its top, open at the lot's `door`
+/// (with the sidewalk's height) if that is on this edge.
 fn promenade_wall(walls: &mut MeshData, a: (Vec2, f32), b: (Vec2, f32), door: Option<(Vec2, f32)>, f: f32, inward: Vec2, col: [f32; 4]) {
     let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
     let out = Vec3::new(inward.x, 0.0, inward.y);
@@ -699,7 +699,7 @@ fn promenade_wall(walls: &mut MeshData, a: (Vec2, f32), b: (Vec2, f32), door: Op
         if door.is_some() && k == 1 {
             continue;
         }
-        // The coping: a lip a little proud of the pavement.
+        // The coping: a lip a little proud of the sidewalk.
         let (c0, c1) = (p + inward * 0.3, q + inward * 0.3);
         walls.quad_facing([v(p, y0 + 0.1), v(q, y1 + 0.1), v(c1, y1 + 0.1), v(c0, y0 + 0.1)], Vec3::Y, col);
         walls.quad_facing([v(c0, y0), v(c1, y1), v(c1, y1 + 0.1), v(c0, y0 + 0.1)], out, col);
@@ -1106,7 +1106,7 @@ mod tests {
     }
 
     /// [r19-fix3] A beach's promenade wall is one straight face from the
-    /// sand to the pavement (no saw-tooth), its coping open at the door.
+    /// sand to the sidewalk (no saw-tooth), its coping open at the door.
     /// [r45-crowd] The steps there are drawn where a foot is set on them.
     #[test]
     fn a_beach_promenade_is_a_straight_wall_with_steps_at_its_door() {
@@ -1114,7 +1114,7 @@ mod tests {
         let door = Vec2::new(30.0, 0.0);
         let mut walls = MeshData::default();
         promenade_wall(&mut walls, (a, 3.6), (b, 3.8), Some((door, 3.7)), 1.2, inward, [0.5; 4]);
-        // The face, all along: on the edge line, from the sand to the pavement.
+        // The face, all along: on the edge line, from the sand to the sidewalk.
         let along = |x: f32, y: f32| walls.positions.chunks_exact(4).any(|q| {
             let (lo, hi) = (q.iter().map(|p| p[0]).fold(f32::MAX, f32::min), q.iter().map(|p| p[0]).fold(f32::MIN, f32::max));
             let (y0, y1) = (q.iter().map(|p| p[1]).fold(f32::MAX, f32::min), q.iter().map(|p| p[1]).fold(f32::MIN, f32::max));

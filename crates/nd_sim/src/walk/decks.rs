@@ -1,5 +1,5 @@
 //! [r45-crowd] The footbridges' walkways in plan: each run of decks joined end
-//! to end as one line with mitred corners, how it ends, and the ground plan it
+//! to end as one line with mitered corners, how it ends, and the ground plan it
 //! covers. Drawn from here (`nd_procgen::footbridge`), and the stairs start
 //! past its edge (`WalkGraph::fit_stair_heads`).
 
@@ -9,7 +9,7 @@ use crate::junctions::{FOOTBRIDGE_RUN, FOOTBRIDGE_WIDTH};
 
 /// Half a deck's width.
 const HALF: f32 = FOOTBRIDGE_WIDTH * 0.5;
-/// A corner sharper than this (the cosine of its turn) is not mitred.
+/// A corner sharper than this (the cosine of its turn) is not mitered.
 const SHARPEST: f32 = -0.35;
 /// A deck that comes to the head of its stairs within this of straight across
 /// the sidewalk (the cosine) carries it; else they have a landing of their own.
@@ -32,7 +32,7 @@ pub struct DeckPlan {
 
 impl DeckPlan {
     /// The line the deck is laid along: a closed ring once around and back to
-    /// its start, with the first corner repeated so the seam is mitred like
+    /// its start, with the first corner repeated so the seam is mitered like
     /// the rest; a free end `past` its last point.
     fn line(&self) -> Vec<Vec2> {
         let mut v = self.pts.clone();
@@ -63,7 +63,7 @@ impl WalkGraph {
     /// The walkways: each run of decks joined end to end, cut in two where
     /// stairs go down (the deck they belong to ends square over their head, the
     /// other at its middle), where it turns back on itself, or where its
-    /// corners stand closer than their mitres reach (two bridges whose ends
+    /// corners stand closer than their miters reach (two bridges whose ends
     /// cross at a sharp corner; there both run on over the corner). And the
     /// landings of the stairs that no deck comes straight to. (A bridge between
     /// two such corners was drawn with no width at all: people walked on air.)
@@ -80,7 +80,7 @@ impl WalkGraph {
         let mut out = Vec::new();
         for (mut pts, closed) in self.deck_runs() {
             let (at, n) = (pts[0], pts.len());
-            // How far the mitre of the corner at `i` reaches along its legs;
+            // How far the miter of the corner at `i` reaches along its legs;
             // None: it is no corner.
             let reach = |pts: &[Vec2], i: usize| {
                 if !closed && (i == 0 || i == n - 1) {

@@ -367,7 +367,7 @@ pub fn road_cars(w: &World) -> CarCells {
 }
 
 /// [third fix pass] A parked car's length and half its width for
-/// `clear_of_cars` (a car or van at the kerb, about its middle), metres.
+/// `clear_of_cars` (a car or van at the curb, about its middle), meters.
 const PARKED_LEN: f32 = 4.8;
 const PARKED_HALF: f32 = 0.95;
 

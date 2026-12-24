@@ -188,7 +188,7 @@ impl Stair {
                 // [r45-crowd] On over the deck to the outer half of its side,
                 // off it there like every other stair (off its end, a corner
                 // deck on to the next bridge lay over the first steps), and
-                // round the column one and a quarter turns, the walk line
+                // around the column one and a quarter turns, the walk line
                 // `SPIRAL_WALK` from its axis, to a foot on the pavement on
                 // the far side of the tower.
                 centre = top + out * SPIRAL_SHIFT + along * SPIRAL_WALK;
@@ -342,7 +342,7 @@ impl WalkGraph {
         let end = |i: usize, out: f32| -> Option<(Vec2, Stair, bool)> {
             let (top, along, sid) = further_along(roads, ways[i].1, ways[i].0, usual[i], out)?;
             // [r45-crowd] Out from under the deck: over a slip road's mouth it
-            // may come from the pavement's far side, and the top of a spiral
+            // may come from the sidewalk's far side, and the top of a spiral
             // there wound back up into it.
             let side = self.away_from_road(top, along, sid, roads);
             let side = if side.dot(usual[i] - usual[1 - i]) < 0.0 { -side } else { side };

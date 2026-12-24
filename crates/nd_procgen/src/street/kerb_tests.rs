@@ -1,6 +1,6 @@
 use super::*;
 
-/// Top of a dropped kerb at a crossing: just proud of the asphalt.
+/// Top of a dropped curb at a crossing: just proud of the asphalt.
 const KERB_LOW: f32 = KERB_H - KERB_DROP;
 
 fn rich() -> LandValue {
