@@ -719,6 +719,10 @@ def check():
             holes = len(mo.loops(p.p[t])) - OPEN.get(n, 99) if len(t) else 0
             if holes > 0:
                 bad.append(f"{n}: {holes} holes at the {fl.LEVELS[level]} level")
+        for level in (1, 2):
+            out = inside_out(p, body, level)
+            if out:
+                bad.append(f"{n}: {out} pieces are inside out at the {fl.LEVELS[level]} level")
         if len(p.sliders) not in (0, len(body.faces)):
             bad.append(f"{n}: {len(p.sliders)} sliders of {len(body.faces)}")
         if n in SKIN and not open_skin(p, body):
@@ -752,6 +756,25 @@ UNDER = ("shirtfront", "crewfront")
 # Every part is one or the other; skin has a rule for where it may be.
 SKIN = ("head", "hands", "arms", "shins")
 NOT_SKIN = ("eyes", "tee", "swimtop", "sweater", "shirt", "hoodie", "workjacket", "puffer", "jacket", "coat", "shirtfront", "crewfront", "dress", "pants", "jeans", "shorts", "skirt", "sneakers", "shoes", "boots", "cap", "beanie", "glasses", "sunglasses", *hr.STYLES)
+
+
+def inside_out(part, body, level):
+    """How many of a part's pieces that are closed, or nearly, face inward:
+    they would be lit and shaded as an inside is."""
+    t = part.p[part.faces[level]]
+    if not len(t):
+        return 0
+    p = part.shape(np.eye(len(body.heads))[0])
+    piece = mo.pieces(t)
+    n = 0
+    for k in np.unique(piece):
+        f = t[piece == k]
+        e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1)
+        _, uses = np.unique(e, axis=0, return_counts=True)
+        q = p[f] - p[np.unique(f)].mean(0)
+        volume = (np.cross(q[:, 0], q[:, 1]) * q[:, 2]).sum()
+        n += int((uses == 1).mean() < 0.1 and volume < 0)
+    return n
 
 
 def open_skin(part, body):

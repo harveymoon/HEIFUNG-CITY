@@ -148,6 +148,70 @@ fn the_levels_keep_to_their_budgets() {
     assert!(mean[1] <= 2500 && mean[2] <= 9500, "{mean:?}");
 }
 
+/// What is closed faces outward: the frames of glasses were tubes turned
+/// inside out, black at any light.
+#[test]
+fn nothing_is_inside_out() {
+    let mut ids = std::collections::HashMap::new();
+    let mut bad = std::collections::BTreeMap::new();
+    for k in everyone().into_iter().step_by(5) {
+        for (carry, umbrella) in [(Carry::Backpack, true), (Carry::ShoulderBag, false), (Carry::Tote, true), (Carry::Briefcase, false), (Carry::Phone, false)] {
+            let key = NearKey { base: k, extras: NearExtras { carry, umbrella: umbrella && !k.ride && k.sit == 0, ..plain() }, face: 5 };
+            for level in [Level::Near, Level::Closest] {
+                let m = mesh(&key, level);
+                ids.clear();
+                let at: Vec<usize> = m
+                    .positions
+                    .iter()
+                    .map(|p| {
+                        let next = ids.len();
+                        *ids.entry(p.map(|x| (x * 2e4).round() as i32)).or_insert(next)
+                    })
+                    .collect();
+                // Which piece each place is of.
+                let mut piece: Vec<usize> = (0..ids.len()).collect();
+                fn root(piece: &mut [usize], mut a: usize) -> usize {
+                    while piece[a] != a {
+                        piece[a] = piece[piece[a]];
+                        a = piece[a];
+                    }
+                    a
+                }
+                let faces: Vec<[usize; 3]> = m.indices.chunks_exact(3).map(|t| [t[0] as usize, t[1] as usize, t[2] as usize]).collect();
+                for t in &faces {
+                    let r = root(&mut piece, at[t[0]]);
+                    for v in &t[1..] {
+                        let q = root(&mut piece, at[*v]);
+                        piece[q] = r;
+                    }
+                }
+                let mut of: std::collections::HashMap<usize, Vec<[usize; 3]>> = std::collections::HashMap::new();
+                for t in &faces {
+                    of.entry(root(&mut piece, at[t[0]])).or_default().push(*t);
+                }
+                for f in of.values() {
+                    let mut edges: std::collections::HashMap<(usize, usize), u32> = std::collections::HashMap::new();
+                    for t in f {
+                        for i in 0..3 {
+                            let (a, b) = (at[t[i]], at[t[(i + 1) % 3]]);
+                            *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+                        }
+                    }
+                    let open = edges.values().filter(|n| **n == 1).count();
+                    let p = |v: usize| Vec3::from(m.positions[v]);
+                    let mid = f.iter().flatten().map(|v| p(*v)).sum::<Vec3>() / (3 * f.len()) as f32;
+                    let volume: f32 = f.iter().map(|t| (p(t[0]) - mid).cross(p(t[1]) - mid).dot(p(t[2]) - mid) / 6.0).sum();
+                    // (An umbrella's underside is a wide open bowl.)
+                    if open * 10 < edges.len() && volume < 0.0 {
+                        bad.entry(format!("{carry:?} umbrella {} ride {} {level:?} {} faces by {:.2?}", key.extras.umbrella, k.ride, f.len(), mid.to_array())).or_insert(k);
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} pieces inside out, first {:#?}", bad.len(), bad.iter().take(12).collect::<Vec<_>>());
+}
+
 /// No joint comes apart in any pose, and no hand or foot is where a limb
 /// cannot reach: every bone turns about the place its parent carries it to.
 #[test]

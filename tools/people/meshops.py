@@ -234,6 +234,20 @@ def largest(tris, n):
     return f == np.bincount(f).argmax()
 
 
+def pieces(tris):
+    """Which connected piece each face is of (a vertex of it)."""
+    to = np.arange(tris.max() + 1)
+    while True:
+        new = to.copy()
+        low = to[tris].min(1)
+        for i in range(3):
+            np.minimum.at(new, tris[:, i], low)
+        new = new[new]
+        if (new == to).all():
+            return to[tris[:, 0]]
+        to = new
+
+
 def loops(tris):
     """Border loops, each a list of vertices in the direction of its faces."""
     e = np.concatenate([tris[:, [i, (i + 1) % 3]] for i in range(3)])

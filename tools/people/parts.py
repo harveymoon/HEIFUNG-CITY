@@ -508,7 +508,7 @@ class Glasses:
                 for k in range(self.SIDES):
                     a, b = at + i * self.SIDES + k, at + i * self.SIDES + (k + 1) % self.SIDES
                     c, d = at + (i + 1) % m * self.SIDES + (k + 1) % self.SIDES, at + (i + 1) % m * self.SIDES + k
-                    tris.extend([[a, b, c], [a, c, d]])
+                    tris.extend([[a, c, b], [a, d, c]])
                     band.extend([0, 0])
             self.n += m * self.SIDES
 
