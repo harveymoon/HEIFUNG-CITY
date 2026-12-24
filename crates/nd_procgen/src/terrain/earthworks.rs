@@ -87,6 +87,7 @@ pub fn earthwork_wall_pieces_4m(world: &World) -> Vec<Vec<WallPiece>> {
 /// (the walls before r27).
 fn bench_wall_runs(world: &World, holds: &[Option<Hold>], probe: &crate::lot_ground::TerrainProbe, every: bool) -> Vec<Vec<WallPiece>> {
     let roads = &world.roads;
+    let edge = world.landscape.land_half();
     let mut runs: Vec<Vec<WallPiece>> = Vec::new();
     for (sid, seg) in roads.alive_segments() {
         if seg.tunnel {
@@ -118,6 +119,12 @@ fn bench_wall_runs(world: &World, holds: &[Option<Hold>], probe: &crate::lot_gro
         for k in 0..steps {
             let (t0, t1) = (k as f32 / steps as f32, (k + 1) as f32 / steps as f32);
             let (p0, p1) = (a.lerp(b, t0), a.lerp(b, t1));
+            // [r44-bends] Past the map's edge the land is drawn up to the way
+            // (`horizon::far_ground`), not to the height the wall would hold:
+            // the walls stood free beside the highways out there.
+            if [p0, p1].iter().any(|p| p.x.abs().max(p.y.abs()) > edge) {
+                continue;
+            }
             let (r0, r1) = (world.road_height(sid, t0), world.road_height(sid, t1));
             for (si, sgn) in [-1.0f32, 1.0].into_iter().enumerate() {
                 let out2 = side * sgn;

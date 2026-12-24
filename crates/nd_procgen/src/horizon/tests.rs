@@ -43,7 +43,8 @@ fn hash(meshes: &[MeshData]) -> u64 {
 
 /// The far ground's first row of vertices is the playable ground's last,
 /// height, normal and colour, all the way round; the next row out is only
-/// a hair lower (no step, no gap), and the far land adds nothing at the edge.
+/// a hair lower (no step, no gap; lower beside a way running out in its
+/// cutting), and the far land adds nothing at the edge.
 #[test]
 fn the_far_ground_meets_the_map_exactly() {
     let pal = Palette::default();
@@ -52,6 +53,8 @@ fn the_far_ground_meets_the_map_exactly() {
         let seam = seam_of(&w, &pal);
         assert_eq!(seam.len(), (LAND_HALF * 2.0 / 8.0) as usize * 4, "{preset:?}: the tiles' edge vertices");
         let far = build(&w, &pal);
+        let ways = way_pieces(&w);
+        let by_a_way = |q: Vec2| ways.iter().any(|s| nd_sim::roads::project_on_segment(q, Vec2::new(s.a.x, s.a.z), Vec2::new(s.b.x, s.b.z)).1.distance(q) < s.half + 24.0);
         let mut on_seam = 0;
         let mut next = 0;
         for m in &far.ground {
@@ -66,7 +69,7 @@ fn the_far_ground_meets_the_map_exactly() {
                     on_seam += 1;
                 } else if (r - LAND_HALF - 8.0).abs() < 0.01 {
                     let d = w.ground_height(q) - 0.5 - p[1];
-                    assert!(d.abs() < 0.6, "{preset:?}: a step of {d} m one cell out at {q}");
+                    assert!(d.abs() < 0.6 || d > 0.0 && by_a_way(q), "{preset:?}: a step of {d} m one cell out at {q}");
                     next += 1;
                 }
             }

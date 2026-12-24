@@ -3069,7 +3069,7 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   Newcomers need a way in: a street joined to the highway by ramps, a road off the map edge, or a
   working station; walkers arriving by road are set down at their door. Through traffic on the
   highway carries on across a road rebuild. The ground and water beyond the map are drawn out to
-  the horizon, graded to the ways that run out there. Docks
+  the horizon, graded to the ways that run out there and never over them (no walls hold it). Docks
   (`nd_sim::ports`) stand on the shore with a pier and a street stub, take over grown lots, and work
   once their street reaches the city. [dock-access] They need only the water's edge: one not set
   down by a street lays its own access road (`Port::stub`, a 1+1 street with pavements from its gate
@@ -3488,8 +3488,9 @@ trait MindProvider {
   bank vertex to a bed vertex metres into the water, so `nd_procgen::water_edge` cuts every piece
   of shore (6 m pieces along river banks, lake outlines and the sea's shores) whose strip, 12 m
   into the water or the whole of a narrow river, is drawn over the sheet anywhere, plus a piece
-  either side, out of the ground mesh (`holes::ground_holes`), and draws it in `waterworks`: a
-  stone quay wall with a wet dark band below the waterline and a coping where the bank stands
+  either side, out of the ground mesh (`holes::ground_holes`; not an open coast's beach nor calm
+  water's sand on low ground, unless two cuts leave less than `SAND_ROOM` of it), and draws it in
+  `waterworks`: a stone quay wall with a wet dark band below the waterline and a coping where the bank stands
   over 1.4 m (`WALL_FROM`), else an earth bank shelving 1 m into the water, and the bed below.
   `DrawnGround` gives the drawn height anywhere for probes and tests; `examples/water_probe`
   counts water points drawn under ground and river widths drawn against the sim's. The water

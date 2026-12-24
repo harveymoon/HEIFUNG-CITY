@@ -526,9 +526,11 @@ fn deck_run(g: &mut Geometry, pts: &[Vec2], zs: &[f32], closed: bool, on: [Optio
         }
     };
     // A street's slab either side of the way's middle on its own, as its
-    // carriageway is laid.
-    let strips = match surface {
-        Some(_) => vec![[edge(-hw, -1.0), edge(0.0, -1.0)], [edge(0.0, 1.0), edge(hw, 1.0)]],
+    // carriageway is laid, and with a line at the curb as that has. (From the
+    // middle straight out to the deck's edge it stood over the lane's edge
+    // inside a steep bend.)
+    let strips: Vec<[Vec<Vec3>; 2]> = match surface.map(|sw| sw.min(hw)) {
+        Some(sw) => [(-hw, -sw, -1.0), (-sw, 0.0, -1.0), (0.0, sw, 1.0), (sw, hw, 1.0)].into_iter().filter(|(l, r, _)| r - l > 0.01).map(|(l, r, side)| [edge(l, side), edge(r, side)]).collect(),
         None => vec![[edge(-hw, -1.0), edge(hw, 1.0)]],
     };
     let c = rgba(concrete);
@@ -1603,16 +1605,17 @@ mod street_viaduct_tests {
             assert_eq!(bend.segments.iter().filter(|&&s| w.roads.segment(s).viaduct).count(), 1, "the ramp starts at the bend");
             let over = crate::terrain::deck_over_street_samples(&w, &[(Vec2::ZERO, 200.0)]);
             assert!(over.is_empty(), "{turn} deg: {} points of the lanes under the deck, e.g. {:?}", over.len(), &over[..over.len().min(4)]);
-            // The deck still carries the whole of the street up the ramp, and
-            // reaches the ground's street at the bend.
+            // And right under the asphalt it carries all of the ramp, from the
+            // bend on.
             let mut decks = Geometry::default();
             viaducts(&w, &mut decks, [0.6; 3], [0.4; 3]);
-            let decks = crate::terrain::StreetTops::new(&decks);
-            let hw = w.roads.segment(bend.segments[0]).half_width();
-            let inner = hw * (turn.to_radians() * 0.5).tan().abs();
-            for (along, side) in [(2.0, 0.0), (inner + 2.0, hw), (inner + 2.0, -hw), (40.0, hw), (40.0, -hw)] {
+            let (streets, decks) = [crate::terrain::junction_look::drawn_streets(&w), decks].map(|g| crate::terrain::StreetTops::new(&g)).into();
+            let side = w.roads.segment(bend.segments[0]).half_width() - 0.5;
+            let inner = side * (turn.to_radians() * 0.5).tan().abs();
+            for (along, side) in [(1.0, 0.0), (inner + 1.0, side), (inner + 1.0, -side), (40.0, side), (40.0, -side)] {
                 let p = on * along + on.perp() * side;
-                assert!(decks.over(p).any(|h| (h - along * 0.1).abs() < 0.6), "{turn} deg: no deck {along} m up the ramp, {side} m beside its middle: {:?}", decks.over(p).collect::<Vec<_>>());
+                let (street, deck): (Vec<f32>, Vec<f32>) = (streets.over(p).collect(), decks.over(p).collect());
+                assert!(street.iter().any(|s| deck.iter().any(|d| (0.0..0.5).contains(&(s - d)))), "{turn} deg, {along} m up the ramp, {side} m beside its middle: street {street:?}, deck {deck:?}");
             }
         }
     }

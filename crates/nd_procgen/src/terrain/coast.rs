@@ -723,8 +723,9 @@ mod tests {
     }
 
     /// [r44-ground] The sand narrows to nothing toward a cut run of shore,
-    /// with no step, and is as wide as ever 30 m from it; nor is a run cut
-    /// out of a sandy calm shore whose ground is low.
+    /// with no step, and is as wide as ever 30 m from it. A sandy calm shore
+    /// whose ground is low is cut only between two runs with no room for sand
+    /// between them, where it always is: walls stopped short there.
     #[test]
     fn the_sand_ends_before_a_cut_run_begins() {
         let (w, _, _) = crate::citygen::generate_world(crate::citygen::CityPreset::CoastalRiver, 2);
@@ -745,9 +746,22 @@ mod tests {
             }
         }
         assert!(gone > 10 && kept > 1000, "{gone} {kept}");
-        for pc in cut {
-            let s = wide.at(pc.at(0.5, 0.0)).unwrap();
-            assert!(!s.sandy() || [0.0, 0.5, 1.0].iter().any(|&t| probe.height(pc.a.lerp(pc.b, t)) > crate::water_edge::WALL_FROM), "a notch in {} m of sand", s.reach);
+        use crate::water_edge::{ShorePiece, SAND_ROOM, WALL_FROM};
+        let low_sand = |pc: &ShorePiece| wide.at(pc.at(0.5, 0.0)).unwrap().sandy() && [0.0, 0.5, 1.0].iter().all(|&t| probe.height(pc.a.lerp(pc.b, t)) <= WALL_FROM);
+        for line in &Coast::map_of(&w).shore {
+            let is_cut: Vec<bool> = line.iter().map(|pc| cut.iter().any(|c| c.a == pc.a && c.b == pc.b)).collect();
+            let own: Vec<usize> = (0..line.len()).filter(|&k| is_cut[k] && !low_sand(&line[k])).collect();
+            let mut between = vec![false; line.len()];
+            for gap in own.windows(2).map(|o| o[0] + 1..o[1]) {
+                let room = line[gap.clone()].iter().map(ShorePiece::len).sum::<f32>() >= SAND_ROOM;
+                if !room && is_cut[gap.clone()].contains(&true) {
+                    assert!(is_cut[gap.clone()].iter().all(|c| *c), "a wall open at {}", line[gap.start].a);
+                    between[gap].fill(true);
+                }
+            }
+            for k in (0..line.len()).filter(|&k| is_cut[k] && low_sand(&line[k])) {
+                assert!(between[k], "a notch in the sand at {}", line[k].a);
+            }
         }
         // One point asked for alone (how far a building's jetty has to run
         // over the sand) has the same answer, beside the cuts and away.
