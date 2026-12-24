@@ -10,9 +10,13 @@ use crate::world::test_util::rect;
 /// Flat ground cut into blocks of 120 by 80 m by streets, all of it zoned
 /// for homes, one district of `spec` over the blocks `cols` (by column).
 fn blocks(nx: usize, ny: usize, spec: ResidentialSpec, cols: std::ops::Range<usize>) -> World {
-    let mut w = super::super::density_tests::town();
+    blocks_on(super::super::density_tests::town(), Vec2::ZERO, nx, ny, spec, cols)
+}
+
+/// [`blocks`] on the ground of `w`, around `at`.
+fn blocks_on(mut w: World, at: Vec2, nx: usize, ny: usize, spec: ResidentialSpec, cols: std::ops::Range<usize>) -> World {
     let (bw, bh) = (134.0, 94.0);
-    let (x0, y0) = (-(nx as f32) * bw * 0.5, -(ny as f32) * bh * 0.5);
+    let (x0, y0) = (at.x - nx as f32 * bw * 0.5, at.y - ny as f32 * bh * 0.5);
     for i in 0..=nx {
         let x = x0 + i as f32 * bw;
         w.add_road(&[Vec2::new(x, y0), Vec2::new(x, y0 + ny as f32 * bh)], 1, 1);
@@ -97,7 +101,17 @@ fn every_design_is_laid_out_on_plots_side_by_side() {
         let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
         assert_eq!(back.estate.housing[id], w.estate.housing[id]);
         check_laid_out(&back, id);
-        assert_eq!(back.fingerprint(), w.fingerprint());
+        assert_same_save(&back, &w);
+    }
+}
+
+/// Two worlds that save the very same; else the first lines that differ.
+fn assert_same_save(a: &World, b: &World) {
+    let lines = |w: &World| w.to_ron().unwrap().lines().filter(|l| !l.trim_start().starts_with(crate::paintwork::FIELD)).map(str::to_string).collect::<Vec<_>>();
+    let (a, b) = (lines(a), lines(b));
+    let near = |v: &[String], i: usize| v[i.saturating_sub(12)..(i + 3).min(v.len())].join("\n");
+    if let Some(i) = (0..a.len().max(b.len())).find(|&i| a.get(i) != b.get(i)) {
+        panic!("line {i} of {} and {}:\n{}\n---\n{}", a.len(), b.len(), near(&a, i.min(a.len())), near(&b, i.min(b.len())));
     }
 }
 
@@ -131,6 +145,76 @@ fn plots_go_around_a_neighbor_who_would_not_sell() {
         assert!(w.buildings.contains_key(stays));
     }
     assert!(tried >= 3 && around > 0, "{tried} laid out, {around} plots around a corner");
+}
+
+/// Two blocks of streets on a hillside that climbs `slope`.
+fn hillside(slope: f32) -> World {
+    use crate::landscape::{LandscapeParams, LandscapePreset};
+    let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: LandscapeParams::preset(LandscapePreset::Plains, 7), ..WorldConfig::test_town() });
+    let dry = |p: &Vec2| w.landscape.water_distance(*p) > 150.0;
+    let at = (0..400).map(|k| Vec2::new((k % 20) as f32, (k / 20) as f32) * 60.0 - Vec2::splat(570.0)).filter(|p| p.abs().max_element() > 200.0).find(dry).expect("a dry spot");
+    w.landscape.reshape_for_test(move |p, h| {
+        let d = p - at;
+        if d.abs().max_element() > 400.0 { h } else { 60.0 + slope * d.y.clamp(-350.0, 350.0) }
+    });
+    blocks_on(w, at, 1, 2, ResidentialSpec::Kowloon, 0..1)
+}
+
+/// On a hillside the plots of an estate share one ground: level under every
+/// building, at the street's height along the streets, and one height where
+/// two of them meet, so there is no wall between them. A plot whose block is
+/// gone is level with its own street again. Where the hill is too steep for
+/// one garden, nobody lays one out.
+#[test]
+fn the_plots_of_an_estate_share_one_ground() {
+    use crate::geom::distance_to_outline;
+    let mut w = hillside(0.06);
+    let id = w.force_housing(&HousingOrder { plan: Some(BlockPlan::Tower), ..order(3) }).unwrap();
+    check_laid_out(&w, id);
+    let e = w.estate.housing[id].clone();
+    let lots: Vec<LotId> = e.blocks.iter().map(|b| w.buildings[b.building.unwrap()].lot).collect();
+    let floor = |w: &World, l: LotId| w.ground.floor(l).unwrap();
+    let (mut lo, mut hi, mut met, mut by_street) = (f32::MAX, f32::MIN, 0, 0);
+    for (i, k) in e.blocks.iter().enumerate() {
+        let f = floor(&w, lots[i]);
+        assert!(f.grade.is_some(), "block {}: on its own ground", i + 1);
+        (lo, hi) = (lo.min(f.pad), hi.max(f.pad));
+        for q in corners(k.at, k.facing, e.design.half) {
+            assert!((f.at(q) - f.pad).abs() < 0.01, "block {}: {} at {q}, its floor at {}", i + 1, f.at(q), f.pad);
+        }
+        let poly = w.lots[lots[i]].polygon.clone();
+        for (s, a) in poly.iter().enumerate() {
+            for p in (0..=8).map(|t| a.lerp(poly[(s + 1) % poly.len()], t as f32 / 8.0)) {
+                for (j, other) in lots.iter().enumerate().filter(|(j, _)| *j != i) {
+                    if distance_to_outline(p, &w.lots[*other].polygon) < 0.01 {
+                        let z = floor(&w, *other).at(p);
+                        assert!((z - f.at(p)).abs() < 1e-3, "plots {} and {} meet at {} and {z}", i + 1, j + 1, f.at(p));
+                        met += 1;
+                    }
+                }
+            }
+        }
+        for e in crate::landscape::street_edges_with(&w.roads, &w.road_z, &w.road_inner, &poly) {
+            for t in [0.2, 0.5, 0.8] {
+                let (p, z) = (e[0].0.lerp(e[1].0, t), e[0].1 + (e[1].1 - e[0].1) * t);
+                assert!((f.at(p) - z).abs() < 0.25, "block {}: {} at the street, which is at {z}", i + 1, f.at(p));
+                by_street += 1;
+            }
+        }
+    }
+    assert!(hi - lo > 2.0, "a hillside: {lo} to {hi}");
+    assert!(met > 20 && by_street > 6, "{met} points where plots meet, {by_street} along streets");
+    assert_eq!(w.incremental_vs_full(), Vec::<String>::new());
+    // One block burns down: its plot is a plot like any other.
+    let gone = e.blocks[1].building.unwrap();
+    w.demolish_with(gone, None, None);
+    w.finish_demolition(gone);
+    w.daily_housing();
+    assert!(floor(&w, lots[1]).grade.is_none() && floor(&w, lots[0]).grade.is_some());
+    assert_eq!(w.incremental_vs_full(), Vec::<String>::new());
+    let mut w = hillside(0.4);
+    let refused = w.force_housing(&HousingOrder { plan: Some(BlockPlan::Tower), ..order(3) });
+    assert!(refused.is_err(), "four rows of terraces are no garden");
 }
 
 /// Nobody builds one in New York, in the old town or outside a district.
@@ -433,7 +517,12 @@ fn when_sales_dry_up_the_site_stops_and_goes_on_when_the_town_grows() {
     for h in w.households.values_mut() {
         h.money = 50_000.0;
     }
-    day(&mut w, 1);
+    // (A home a day, three in ten of them to somebody from here.)
+    for _ in 0..12 {
+        if w.estate.housing[id].sales.buyers.is_empty() {
+            day(&mut w, 1);
+        }
+    }
     let waiting = w.estate.housing[id].sales.buyers.clone();
     assert!(!waiting.is_empty(), "families of the town bought off the plan");
     let mood = |w: &World| waiting.iter().map(|h| w.citizens[w.households[*h].members[0]].mood).sum::<f32>();
@@ -537,11 +626,12 @@ fn the_city_finishes_a_ruin_or_pulls_it_down() {
     assert!(w.estate.housing[id].sales.city < 1.0 && w.economy.treasury > has, "{:?}", w.estate.housing[id].sales);
     // The other way out.
     let price = other.housing_clear_price(id).unwrap();
-    let up = other.estate.housing[id].blocks.len();
+    let blocks: Vec<BuildingId> = other.estate.housing[id].blocks.iter().filter_map(|b| b.building).collect();
     other.pull_down_housing(id).unwrap();
     assert!((other.economy.treasury as f64 - (5e6 - price)).abs() < 2.0);
     let down: Vec<BuildingId> = other.buildings.iter().filter(|(_, b)| b.demolition.is_some()).map(|(id, _)| id).collect();
-    assert_eq!(down.len(), up);
+    // (Where nothing had risen yet there is nothing to pull down.)
+    assert!(!down.is_empty() && blocks.iter().all(|b| down.contains(b) || !other.buildings.contains_key(*b)), "{down:?} of {blocks:?}");
     for b in down {
         other.finish_demolition(b);
     }

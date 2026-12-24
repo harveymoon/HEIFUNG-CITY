@@ -27,9 +27,11 @@ const OLD_DAYS: u64 = 20;
 const GROUND_SHARE: f64 = 0.22;
 /// Blocks of plots measured for one estate, the most promising first.
 const TRIES: usize = 6;
-/// The steepest its garden may fall anywhere, m per m: past that its rows
-/// would stand on terraces.
-const STEEPEST: f32 = 0.25;
+/// The steepest its garden may fall, m per m: a planted bank between two
+/// buildings, and the garden's path and the way in through the gate. Past
+/// that its rows would stand on terraces.
+const BANK: f32 = 0.45;
+const PATH: f32 = 0.2;
 
 /// One plot of a site.
 #[derive(Clone, Debug)]
@@ -342,7 +344,7 @@ impl World {
                 Err("too far off")
             } else if self.estate.housing.values().any(|e| e.design.plan == plan && layout::apart(&e.site, &s.outline) < SAME_DESIGN_M) {
                 Err("too near another of the same design")
-            } else if !plan.is_house() && !self.landscape.is_flat() && self.housing_grade(&s).steepest() > STEEPEST {
+            } else if !plan.is_house() && !self.landscape.is_flat() && self.too_steep(&s) {
                 Err("too steep for one garden")
             } else {
                 Ok(s)
@@ -370,6 +372,11 @@ impl World {
             .collect()
     }
 
+    fn too_steep(&self, s: &HousingSite) -> bool {
+        let g = self.housing_grade(s);
+        g.steepest() > BANK || g.steepest_along(s.walk).max(g.steepest_along(s.gate)) > PATH
+    }
+
     /// The ground `s` would have.
     fn housing_grade(&self, s: &HousingSite) -> std::sync::Arc<Grade> {
         let half = s.plan.fit().half;
@@ -378,6 +385,34 @@ impl World {
         let plots: Vec<GradedPlot> = lots.iter().map(|(l, p)| GradedPlot { outline: &l.polygon, footing: Footing { lot: LotId::default(), at: p.at, facing: p.facing, half }, level: level(l) }).collect();
         let streets: Vec<_> = plots.iter().flat_map(|p| crate::landscape::street_edges_with(&self.roads, &self.road_z, &self.road_inner, p.outline)).collect();
         Grade::of(&plots, &streets, None)
+    }
+
+    /// PROBE (r46): every way to lay out an estate of `plan` anywhere, with
+    /// what its ground would be graded from, as JSON lines.
+    pub fn r46_sites(&self, plan: BlockPlan) -> String {
+        let mut out = String::new();
+        let v = |p: Vec2| format!("[{:.3},{:.3}]", p.x, p.y);
+        let vs = |p: &[Vec2]| format!("[{}]", p.iter().map(|p| v(*p)).collect::<Vec<_>>().join(","));
+        for q in self.housing_quarters(HousingBar::Any, None) {
+            if !q.custom.plans.contains(&plan) {
+                continue;
+            }
+            for s in self.laid_blocks(&q, plan, MAX_BLOCKS).into_iter().flatten() {
+                let half = s.plan.fit().half;
+                let mut plots = Vec::new();
+                let mut streets = Vec::new();
+                for p in &s.plots {
+                    let Ok(l) = self.estate_lot(&p.plot, LandUse::Residential) else { continue };
+                    let z = crate::landscape::lot_pad(&self.roads, &self.road_z, &self.road_inner, &l, &self.landscape);
+                    plots.push(format!("{{\"o\":{},\"at\":{},\"f\":{},\"h\":{},\"z\":{z:.3},\"front\":{}}}", vs(&l.polygon), v(p.at), v(p.facing), v(half), p.front));
+                    for [(a, za), (b, zb)] in crate::landscape::street_edges_with(&self.roads, &self.road_z, &self.road_inner, &l.polygon) {
+                        streets.push(format!("[{},{za:.3},{},{zb:.3}]", v(a), v(b)));
+                    }
+                }
+                out += &format!("{{\"plan\":\"{plan:?}\",\"walk\":{},\"gate\":{},\"plots\":[{}],\"streets\":[{}]}}\n", vs(&s.walk), vs(&s.gate), plots.join(","), streets.join(","));
+            }
+        }
+        out
     }
 
     /// Do the homes on `s` pay for its ground and what stands there?

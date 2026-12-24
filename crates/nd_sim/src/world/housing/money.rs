@@ -23,6 +23,7 @@ use crate::bank::{Account, Kind};
 use crate::economy::{Flow, Item};
 use crate::world::estate::price::{land_worth, unit_worth};
 use crate::world::land_assembly::LAND_DEPOSIT;
+use crate::world::trips::AFFORDABLE_SHARE;
 
 /// What a home costs to build, of what it is worth finished
 /// (`price::unit_worth`): sold at the full price an estate pays for itself
@@ -280,6 +281,7 @@ impl World {
         let own = |f: fn(&World, &HousingEstate) -> u32| offers.iter().map(|x| x.1.min(f(self, &self.estate.housing[x.0]))).sum::<u32>();
         let others = self.economy.homes_open().saturating_sub(own(|w, e| { let (homes, lived) = w.housing_lived_in(e); homes.saturating_sub(lived) }));
         let buyers = self.home_seekers(own(World::homes_counted)) * all / (all + others as f32).max(1.0);
+        let day = self.clock.day();
         for (id, offer, weight) in offers {
             let e = &mut self.estate.housing[id];
             let n = (buyers * weight / all.max(1.0) + e.sales.part).min(offer as f32);
@@ -293,8 +295,22 @@ impl World {
             let worth = self.home_worth(&self.estate.housing[id]);
             let s = &mut self.estate.housing[id].sales;
             s.price = (s.price + worth * step).clamp(worth * PRICE_RANGE.0, worth * PRICE_RANGE.1);
-            self.sell(id, n, (n as f32 * FROM_TOWN).round() as usize);
+            // (One home a day goes to a family of the town now and then.)
+            let draw = hash01(self.estate.housing[id].design.seed, day, 0x70F4);
+            self.sell(id, n, (n as f32 * FROM_TOWN + draw) as usize);
         }
+    }
+
+    /// A home in an estate that somebody out of town has bought and nobody
+    /// lives in yet, for a household with `income` that has just come to town
+    /// and would have taken `home`: as good a home, in the block with the
+    /// most of them dark.
+    pub(in crate::world) fn bought_home(&self, home: BuildingId, income: f32) -> Option<BuildingId> {
+        let tier = self.buildings.get(home)?.tier;
+        let bought = |e: &&HousingEstate| e.design.tier == tier && e.sales.sold > self.housing_lived_in(e).1 + e.sales.buyers.len() as u32;
+        let free = |b: &BuildingId| self.buildings.get(*b).filter(|b| self.offers_home(b)).map_or(0, |b| b.free_homes());
+        let blocks = self.estate.housing.values().filter(bought).flat_map(|e| e.blocks.iter().filter_map(|b| b.building));
+        blocks.filter(|b| free(b) > 0 && self.rent_felt(None, *b) <= income * AFFORDABLE_SHARE).max_by(|a, b| free(a).cmp(&free(b)).then(b.cmp(a)))
     }
 
     /// Homes of `e` that `homes_wanted` takes for homes the town has: in the
@@ -305,7 +321,8 @@ impl World {
 
     /// `n` homes of estate `id` sold at today's price, up to `families` of
     /// them to households of the town, who put down their share from their
-    /// purse and wait for the keys; the banks pay the rest at once.
+    /// purse and wait for the keys if no home there is finished; the banks
+    /// pay the rest at once.
     fn sell(&mut self, id: HousingId, n: u32, families: usize) {
         if n == 0 {
             return;
@@ -318,11 +335,12 @@ impl World {
         for h in self.home_buyers(id, room) {
             let put = (price * LAND_DEPOSIT).min(self.households[h].money as f64 * 0.5);
             from_town += self.transfer64(Account::Household(h), account, put, Kind::PropertySale);
-            self.tell_household(h, 0.05, &format!("We bought a home in {name}, off the plan. {} down; the keys come when it stands.", crate::fmt::money(put)));
+            self.tell_household(h, 0.05, &format!("We bought a home in {name}. {} down, the bank has the rest.", crate::fmt::money(put)));
             self.estate.housing[id].sales.buyers.push(h);
         }
         self.transfer64(Account::Outside, account, price * n as f64 - from_town, Kind::PropertySale);
         self.estate.housing[id].sales.sold += n;
+        self.hand_over_keys(id);
     }
 
     /// Up to `n` households of the town that buy a home in estate `id` off
@@ -366,17 +384,24 @@ impl World {
         if let Some(o) = self.buildings[bid].plot.owner.take().and_then(|o| self.estate.owners.get_mut(o)) {
             o.properties.retain(|p| *p != bid);
         }
-        let room = (self.buildings[bid].homes as usize).saturating_sub(self.buildings[bid].households.len());
-        let buyers = &mut self.estate.housing[id].sales.buyers;
-        let n = room.min(buyers.len());
-        let families: Vec<HouseholdId> = buyers.drain(..n).collect();
-        for h in families {
-            if self.households.contains_key(h) {
-                self.move_household(h, bid, "We got the keys at last: {} is home.");
-                self.tell_household(h, 0.15, "Our own front door. No more landlord.");
+        self.hand_over_keys(id);
+        self.step_housing(id);
+    }
+
+    /// The families of the town who bought in estate `id` move into what
+    /// stands finished there.
+    fn hand_over_keys(&mut self, id: HousingId) {
+        for bid in self.estate.housing[id].blocks.iter().filter_map(|b| b.building).collect::<Vec<_>>() {
+            let room = self.buildings.get(bid).filter(|b| self.offers_home(b)).map_or(0, |b| b.free_homes() as usize);
+            let buyers = &mut self.estate.housing[id].sales.buyers;
+            let families: Vec<HouseholdId> = buyers.drain(..room.min(buyers.len())).collect();
+            for h in families {
+                if self.households.contains_key(h) {
+                    self.move_household(h, bid, "We got the keys at last: {} is home.");
+                    self.tell_household(h, 0.15, "Our own front door. No more landlord.");
+                }
             }
         }
-        self.step_housing(id);
     }
 
     // ── when it goes wrong ─────────────────────────────────────────────────

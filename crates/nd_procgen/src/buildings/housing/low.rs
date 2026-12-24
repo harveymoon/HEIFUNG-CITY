@@ -216,9 +216,11 @@ pub(super) fn walkup_marks(g: &mut Geometry, c: &Ctx, no: u8) {
 
 /// The house on its footprint: the body on the left, the garage against its
 /// right side.
-const BODY: (f32, f32) = (-5.3, 1.6);
-const GARAGE: (f32, f32) = (1.6, 5.3);
+const BODY: (f32, f32) = (-4.8, 1.45);
+const GARAGE: (f32, f32) = (1.45, 4.8);
 const DEEP: f32 = 4.7;
+/// Where the garage's door is, m to the right of the house's middle.
+pub(super) const GARAGE_DOOR: f32 = (GARAGE.0 + GARAGE.1) * 0.5 - 0.15;
 
 pub(super) fn house_site(st: &Stand) -> Vec<Vec2> {
     st.rect((BODY.0 + BODY.1) * 0.5, 0.0, (BODY.1 - BODY.0) * 0.5, DEEP - 0.4, 0.0)
@@ -239,8 +241,8 @@ pub fn house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, extras: &Extras) {
     let stories = c.floors.clamp(1, 2);
     detached_house(g, c, rng, &R::of(&poly), stories, &look, true);
     // The garage: its roof leans on the house's side wall.
-    let (gu, gw) = ((GARAGE.0 + GARAGE.1) * 0.5, (GARAGE.1 - GARAGE.0) * 0.5 - 0.15);
-    let garage = st.rect(gu - 0.15, -0.7, gw, 3.1, 0.0);
+    let gw = (GARAGE.1 - GARAGE.0) * 0.5 - 0.15;
+    let garage = st.rect(GARAGE_DOOR, -0.7, gw, 3.1, 0.0);
     extrude(g, f, look.wall.0, &garage, 0.0, 2.75, look.wall.1);
     let side = Face::new(st.at(BODY.1, -0.7 - 3.1), st.at(BODY.1, -0.7 + 3.1), Vec2::new(1.0, 0.0));
     let roof = RoofLook { eave: 0.3, verge: 0.25, ..RoofLook::new(look.roof, look.wall, look.trim) };

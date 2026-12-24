@@ -170,19 +170,24 @@ impl<'a> Plot<'a> {
 // ── a finished block's plot ──────────────────────────────────────────────────
 
 pub(super) fn finished(g: &mut Geometry, p: &Plot, extras: &Extras, b: &BlockLook) {
+    let mut land = Geometry::default();
     if p.e.design.plan.is_house() {
-        yard_of_house(g, p, b);
+        yard_of_house(&mut land, p, b);
+        settle(&mut land, b);
+        g.append(&land);
         return;
     }
     let shops = if p.front_row() { b.plot.shops } else { 0 };
-    ground_of(g, p, shops > 0);
-    planting(g, p, shops > 0);
-    edges(g, p, shops > 0);
+    ground_of(&mut land, p, shops > 0);
+    planting(&mut land, p, shops > 0);
+    edges(&mut land, p, shops > 0);
+    settle(&mut land, b);
+    g.append(&land);
     if shops > 0 {
-        shop_row(g, p, extras, shops);
+        shop_row(g, p, extras, b, shops);
     }
     if p.keeps_gate() {
-        gate(g, p);
+        stand(g, b, p.c.frame.to_world(p.gate[0].x, p.gate[0].y), |g| gate(g, p));
     }
 }
 
@@ -390,9 +395,9 @@ fn gate(g: &mut Geometry, p: &Plot) {
     let stone = if fancy { mix(p.s.pale, [0.80, 0.77, 0.70], 0.5) } else { p.s.base };
     let (h, beam) = if fancy { (4.6, 1.3) } else { (4.2, 1.35) };
     for q in [-1.0f32, 1.0] {
-        line.bx(g, f, Stone, q * (GATE - 0.5), h * 0.5, 0.0, Vec3::new(1.0, h, 1.0), stone);
+        line.bx(g, f, Stone, q * (GATE - 0.5), (h - FOOTING) * 0.5, 0.0, Vec3::new(1.0, h + FOOTING, 1.0), stone);
         g.lod(Lod::Mid, |g| {
-            line.bx(g, f, Stone, q * (GATE - 0.5), 0.35, 0.0, Vec3::new(1.16, 0.7, 1.16), mul(stone, 0.8));
+            line.bx(g, f, Stone, q * (GATE - 0.5), (0.7 - FOOTING) * 0.5, 0.0, Vec3::new(1.16, 0.7 + FOOTING, 1.16), mul(stone, 0.8));
             line.bx(g, f, Stone, q * (GATE - 0.5), h - 0.1, 0.0, Vec3::new(1.14, 0.16, 1.14), mul(p.s.pale, 0.95));
         });
     }
@@ -438,11 +443,15 @@ fn gate(g: &mut Geometry, p: &Plot) {
     }
 }
 
+/// Shops whose doorsteps differ by less than this share one level, m.
+const STEP: f32 = 0.12;
+
 /// The shops at a block's foot: a row a floor high along the forecourt,
-/// open in the middle for the lobby. Each shop hangs its own sign.
-fn shop_row(g: &mut Geometry, p: &Plot, extras: &Extras, shops: u8) {
+/// open in the middle for the lobby. Each shop hangs its own sign. Along a
+/// street that climbs they step up with it, each level with its own doorstep.
+fn shop_row(g: &mut Geometry, p: &Plot, extras: &Extras, b: &BlockLook, shops: u8) {
     let c = &p.c;
-    let (f, pal) = (&c.frame, c.palette);
+    let f = &c.frame;
     let wall = p.at.y - p.half.y;
     let front = p.curb() + FORECOURT;
     let walkup = p.e.design.plan == BlockPlan::Walkup;
@@ -471,73 +480,95 @@ fn shop_row(g: &mut Geometry, p: &Plot, extras: &Extras, shops: u8) {
     let units: Vec<usize> = extras.units.iter().enumerate().filter(|(_, u)| u.shopfront).map(|(i, _)| i).collect();
     let each = (shops as usize).div_ceil(rows.len());
     let mut next = 0;
-    let body = mix(p.s.pale, p.s.wall, 0.5);
-    for (a, b) in rows {
-        if b - a < 3.0 {
-            next += each;
-            continue;
+    for (u0, u1) in rows {
+        let w = (u1 - u0) / each as f32;
+        let mut i = 0;
+        while i < each && u1 - u0 >= 3.0 {
+            let doorstep = |i: usize| f.to_world(u0 + (i as f32 + 0.5) * w, front);
+            let level = b.height_at(doorstep(i));
+            let n = (i..each).take_while(|&k| (b.height_at(doorstep(k)) - level).abs() < STEP).count().max(1);
+            let run = Shops { u: (u0 + i as f32 * w, u0 + (i + n) as f32 * w), v: (front, back), first: next + i, n, units: &units };
+            stand(g, b, doorstep(i), |g| run.draw(g, p, extras));
+            i += n;
         }
-        let mut row = Geometry::default();
-        let g_row = &mut row;
-        extrude(g_row, f, Plaster, &rect((a + b) * 0.5, (front + back) * 0.5, (b - a) * 0.5, (back - front) * 0.5), 0.0, SHOP_H, body);
+        next += each;
+    }
+    // Bollards keep cars off the forecourt.
+    let n = ((u1 - u0) / 2.4) as i32;
+    for i in 0..=n {
+        let q = Vec2::new(u0 + (u1 - u0) * i as f32 / n.max(1) as f32, p.curb() + 0.45);
+        if point_in_polygon(q, &c.lot_poly) {
+            let at = f.to_world(q.x, q.y);
+            stand(g, b, at, |g| g.lod(Lod::Mid, |g| bollard_world(g, at, [0.33, 0.33, 0.32])));
+        }
+    }
+}
+
+/// Shops side by side under one roof: where they stand (`u` along the
+/// street, `v` from their fronts to the wall behind), the number of the first
+/// and how many, and the units of the building that are shops.
+struct Shops<'a> {
+    u: (f32, f32),
+    v: (f32, f32),
+    first: usize,
+    n: usize,
+    units: &'a [usize],
+}
+
+impl Shops<'_> {
+    fn draw(&self, g: &mut Geometry, p: &Plot, extras: &Extras) {
+        let c = &p.c;
+        let (f, pal) = (&c.frame, c.palette);
+        let ((a, b), (front, back)) = (self.u, self.v);
+        let body = mix(p.s.pale, p.s.wall, 0.5);
+        extrude(g, f, Plaster, &rect((a + b) * 0.5, (front + back) * 0.5, (b - a) * 0.5, (back - front) * 0.5), -FOOTING, SHOP_H, body);
         let line = Face::new(Vec2::new(a, front), Vec2::new(b, front), Vec2::new(0.0, -1.0));
-        let w = line.len / each as f32;
+        let w = line.len / self.n as f32;
         let mut slots = Vec::new();
-        for i in 0..each {
+        for i in 0..self.n {
             // Numbered from the left, as one walks past.
-            let t = (i as f32 + 0.5 - each as f32 * 0.5) * w;
-            let unit = units.get(next + i).copied();
+            let t = (i as f32 + 0.5 - self.n as f32 * 0.5) * w;
+            let no = self.first + i;
+            let unit = self.units.get(no).copied();
             let open = unit.is_some_and(|u| !extras.units[u].vacant());
             let gh = 2.85;
-            line.glaze(g_row, c, t, gh * 0.5, 0.04, w - 0.4, gh, Pane::Dark);
+            line.glaze(g, c, t, gh * 0.5, 0.04, w - 0.4, gh, Pane::Dark);
             if open {
-                let col = mul(pal.glow_colors.get(i % pal.glow_colors.len().max(1)).copied().unwrap_or(pal.window_warm), 0.6);
-                line.glaze(g_row, c, t, gh * 0.5, 0.06, w - 0.5, gh * 0.94, Pane::Lit(mix(col, mul(pal.window_warm, 0.8), 0.5)));
+                let col = mul(pal.glow_colors.get(no % pal.glow_colors.len().max(1)).copied().unwrap_or(pal.window_warm), 0.6);
+                line.glaze(g, c, t, gh * 0.5, 0.06, w - 0.5, gh * 0.94, Pane::Lit(mix(col, mul(pal.window_warm, 0.8), 0.5)));
             } else {
-                line.decal(g_row, f, Metal, t, (gh - 0.33) * 0.5, 0.06, w - 0.5, gh - 0.33, [0.36, 0.37, 0.37]);
-                g_row.lod(Lod::Near, |g| {
+                line.decal(g, f, Metal, t, (gh - 0.33) * 0.5, 0.06, w - 0.5, gh - 0.33, [0.36, 0.37, 0.37]);
+                g.lod(Lod::Near, |g| {
                     for j in 1..((gh - 0.33) / 0.3) as i32 {
                         line.decal(g, f, Matte, t, j as f32 * 0.3, 0.062, w - 0.5, 0.03, [0.2, 0.2, 0.2]);
                     }
                 });
             }
-            shopfronts::bay_dress(g_row, c, &line, t, w - 0.1, gh, if open { shopfronts::Bay::Open } else { shopfronts::Bay::Shut }, None);
+            shopfronts::bay_dress(g, c, &line, t, w - 0.1, gh, if open { shopfronts::Bay::Open } else { shopfronts::Bay::Shut }, None);
             if let Some(u) = unit {
                 slots.push((u, t, (w * 0.84).min(8.0)));
             }
-            let h = mix_hash(p.e.design.seed ^ 0xA3, (p.no as u64) << 8 | (next + i) as u64);
+            let h = mix_hash(p.e.design.seed ^ 0xA3, (p.no as u64) << 8 | no as u64);
             if open && h % 5 < 2 {
-                g_row.lod(Lod::Mid, |g| shopfronts::shop_awning(g, c, &line, t, gh - 0.02, w - 0.5, h >> 8));
+                g.lod(Lod::Mid, |g| shopfronts::shop_awning(g, c, &line, t, gh - 0.02, w - 0.5, h >> 8));
             }
         }
-        line.bx(g_row, f, Panel, 0.0, 3.35, 0.05, Vec3::new(line.len, 0.95, 0.12), mul(p.s.accent, 0.75));
-        shopfronts::draw_signs(g_row, c, &line, &slots, extras.units, extras.shop_marks, mix_hash(p.e.design.seed, p.no as u64), 0.2);
-        // Its roof: a coping, condensers, a few pots the tenants put out.
-        line.bx(g_row, f, Concrete, 0.0, SHOP_H + 0.14, -0.1, Vec3::new(line.len + 0.1, 0.3, 0.5), mul(body, 0.9));
+        line.bx(g, f, Panel, 0.0, 3.35, 0.05, Vec3::new(line.len, 0.95, 0.12), mul(p.s.accent, 0.75));
+        shopfronts::draw_signs(g, c, &line, &slots, extras.units, extras.shop_marks, mix_hash(p.e.design.seed, p.no as u64), 0.2);
+        // Their roof: a coping, condensers.
+        line.bx(g, f, Concrete, 0.0, SHOP_H + 0.14, -0.1, Vec3::new(line.len + 0.1, 0.3, 0.5), mul(body, 0.9));
         for (u, q) in [(a, -1.0f32), (b, 1.0)] {
-            f.bx(g_row, Concrete, u - q * 0.12, SHOP_H + 0.12, (front + back) * 0.5, Vec3::new(0.24, 0.26, back - front), mul(body, 0.9));
+            f.bx(g, Concrete, u - q * 0.12, SHOP_H + 0.12, (front + back) * 0.5, Vec3::new(0.24, 0.26, back - front), mul(body, 0.9));
         }
-        if !walkup {
-            g_row.lod(Lod::Mid, |g| {
-                for i in 0..each {
+        if p.e.design.plan != BlockPlan::Walkup {
+            g.lod(Lod::Mid, |g| {
+                for i in 0..self.n {
                     let u = a + (i as f32 + 0.5) * w;
                     chiller(g, c, Vec2::new(u, back - 1.7), SHOP_H, 1.5, 0.9, 0.0, mul(pal.steel, 0.8));
                 }
             });
         }
-        next += each;
-        g.append(&row);
     }
-    // Bollards keep cars off the forecourt.
-    g.lod(Lod::Mid, |g| {
-        let n = ((u1 - u0) / 2.4) as i32;
-        for i in 0..=n {
-            let q = Vec2::new(u0 + (u1 - u0) * i as f32 / n.max(1) as f32, p.curb() + 0.45);
-            if point_in_polygon(q, &c.lot_poly) {
-                bollard_world(g, f.to_world(q.x, q.y), [0.33, 0.33, 0.32]);
-            }
-        }
-    });
 }
 
 // ── a house's plot ───────────────────────────────────────────────────────────
@@ -551,7 +582,7 @@ fn yard_of_house(g: &mut Geometry, p: &Plot, b: &BlockLook) {
     let q = if mirrored(b) { -1.0 } else { 1.0 };
     let curb = c.lot_poly.iter().map(|v| v.y).fold(f32::MAX, f32::min);
     // The drive, a car on some.
-    let gu = p.at.x + q * 3.3;
+    let gu = p.at.x + q * super::low::GARAGE_DOOR;
     let door = p.at.y - 3.8;
     let drive = p.part(gu - 1.55, gu + 1.55, curb - 1.0, door + 0.1);
     p.lay(g, Concrete, &drive, DRIVE_Y, mul(pal.paving, 0.95));
@@ -611,7 +642,7 @@ fn yard_of_house(g: &mut Geometry, p: &Plot, b: &BlockLook) {
         }
     }
     g.lod(Lod::Mid, |g| {
-        let at = Vec2::new(gu - q * 2.1, curb + 0.7);
+        let at = Vec2::new(gu - q * 2.0, curb + 0.7);
         if point_in_polygon(at, &c.lot_poly) {
             crate::props::mailbox(g, f.to_world(at.x, at.y), f.yaw(), [0.10, 0.10, 0.11]);
         }

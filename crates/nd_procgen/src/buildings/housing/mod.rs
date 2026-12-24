@@ -53,6 +53,11 @@ impl<'a> BlockLook<'a> {
     fn block(&self) -> Option<&'a Block> {
         self.estate.blocks.get((self.plot.no as usize).checked_sub(1)?)
     }
+
+    /// How far the ground at `p` lies over the level its building stands at.
+    fn height_at(&self, p: Vec2) -> f32 {
+        self.ground.map_or(0.0, |(grade, pad)| grade.at(p) - pad)
+    }
 }
 
 /// The style an estate of `plan` is drawn in.
@@ -74,6 +79,9 @@ const ROOM: f32 = 3.0;
 const KEPT: f32 = 0.06;
 /// From this wear on a block shows its own neglect.
 const NEGLECT: f32 = 0.55;
+/// How deep what stands on the ground goes into it, m: on a slope nothing
+/// hangs in the air.
+const FOOTING: f32 = 0.6;
 
 /// A block of an estate on `lot`: finished, going up or waiting for its
 /// turn. `None` when the record does not know it.
@@ -88,6 +96,10 @@ pub(super) fn draw(site: &Ctx, lot: &Lot, finish: Finish, rng: &mut nd_sim::SimR
     }
     let c = design(lot, finish, extras, b, site.wear);
     let mut one = body(&c, extras, b);
+    if !b.estate.design.plan.is_house() {
+        // Its foundation, seen where the garden falls away beside it.
+        extrude(&mut one, &c.frame, Concrete, &rect(0.0, 0.0, c.fw * 0.5 - 0.05, c.fd * 0.5 - 0.05), -FOOTING, -0.01, mul(c.palette.stone, 0.7));
+    }
     let mut own = Geometry::default();
     marks(&mut own, &c, b);
     if mirrored(b) {
@@ -96,26 +108,43 @@ pub(super) fn draw(site: &Ctx, lot: &Lot, finish: Finish, rng: &mut nd_sim::SimR
     let yaw = Frame::along_street(block.facing).yaw();
     set_down(&mut g, &one, &c, block.at, yaw);
     set_down(&mut g, &own, &c, block.at, yaw);
-    let mut land = Geometry::default();
-    plot::finished(&mut land, &p, extras, b);
-    settle(&mut land, b);
-    g.append(&land);
+    plot::finished(&mut g, &p, extras, b);
     Some(g)
 }
 
 /// Set what was laid out on level ground on the ground the estate's plots
 /// share: level where the building stands, falling to the streets and to the
-/// plots beside it.
+/// plots beside it. What lies flat follows it, what stands on it goes up and
+/// down with it.
 pub(super) fn settle(g: &mut Geometry, b: &BlockLook) {
     let Some((grade, pad)) = b.ground else { return };
     let floor = LotFloor { pad, step: None, grade: Some(Arc::clone(grade)) };
     for (_, m) in g.meshes_mut() {
         crate::lot_ground::set_on_floor(m, (0, 0), &floor, pad);
     }
-    let up = |p: &mut Vec3| p.y += grade.at(Vec2::new(p.x, p.z)) - pad;
-    g.lamps.iter_mut().for_each(up);
-    g.parked.iter_mut().for_each(|c| up(&mut c.at));
-    g.box_slots.iter_mut().for_each(|s| up(&mut s.at));
+    move_spots(g, |p| grade.at(p) - pad);
+}
+
+/// Stand something drawn on level ground (a gate, a shop) on that ground as
+/// level as it was drawn, at the height of the ground at `at`.
+fn stand(g: &mut Geometry, b: &BlockLook, at: Vec2, draw: impl FnOnce(&mut Geometry)) {
+    let mut one = Geometry::default();
+    draw(&mut one);
+    let up = b.height_at(at);
+    for (_, m) in one.meshes_mut() {
+        m.positions.iter_mut().for_each(|p| p[1] += up);
+    }
+    move_spots(&mut one, |_| up);
+    g.append(&one);
+}
+
+/// The places kept beside the meshes (lamps, parked cars, stacked boxes) go
+/// up by `up` where they are.
+fn move_spots(g: &mut Geometry, up: impl Fn(Vec2) -> f32) {
+    let raise = |p: &mut Vec3| p.y += up(Vec2::new(p.x, p.z));
+    g.lamps.iter_mut().for_each(raise);
+    g.parked.iter_mut().for_each(|c| raise(&mut c.at));
+    g.box_slots.iter_mut().for_each(|s| raise(&mut s.at));
 }
 
 impl Frame {

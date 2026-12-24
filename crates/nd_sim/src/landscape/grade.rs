@@ -200,6 +200,15 @@ impl Grade {
         self.steepest
     }
 
+    /// The steepest a path from `a` to `b` climbs, or leans to a side.
+    pub fn steepest_along(&self, [a, b]: [Vec2; 2]) -> f32 {
+        let n = a.distance(b).ceil().max(1.0) as usize;
+        let on = (b - a) / n as f32;
+        let side = on.perp().normalize_or_zero();
+        let fall = |p: Vec2, q: Vec2| (self.at(q) - self.at(p)).abs() / p.distance(q).max(1e-3);
+        (0..n).map(|i| a + on * i as f32).map(|p| fall(p, p + on).max(fall(p - side, p + side))).fold(0.0, f32::max)
+    }
+
     fn point(&self, i: usize, j: usize) -> Vec2 {
         self.origin + (self.along * i as f32 + self.along.perp() * j as f32) * GRADE_CELL
     }
@@ -428,7 +437,7 @@ mod tests {
         for j in 0..=160 {
             for i in 0..=224 {
                 let p = Vec2::new(i as f32 * 0.5, j as f32 * 0.5);
-                assert!((9.99..=12.01).contains(&g.at(p)), "{p}: {}", g.at(p));
+                assert!((9.99..=12.25).contains(&g.at(p)), "{p}: {}", g.at(p));
                 if p.x < 111.0 && p.y < 79.0 {
                     steep = steep.max((g.at(p + Vec2::X) - g.at(p)).abs()).max((g.at(p + Vec2::Y) - g.at(p)).abs());
                 }

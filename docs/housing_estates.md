@@ -14,6 +14,7 @@ Nobody asks the player: it happens in the districts that build so, within limits
 | --- | --- |
 | the limits, the plans, the record, the names, plots from a piece of a block | `nd_sim/src/housing.rs`, `housing/layout.rs`, `housing/names.rs` |
 | finding ground | `nd_sim/src/world/housing/ground.rs` |
+| one ground under all its plots | `nd_sim/src/landscape/grade.rs`, drawn by `nd_procgen/src/lot_ground.rs` |
 | signing, clearing, laying out, phases | `nd_sim/src/world/housing/build.rs` |
 | selling homes, the bank, sites that stop, the ways out | `nd_sim/src/world/housing/money.rs` |
 | the five buildings, the garden, the gate, the shop row, the hoardings | `nd_procgen/src/buildings/housing/` |
@@ -70,6 +71,16 @@ buildings face the way of the gate's street. Every plot has a street at its own 
 (`World::estate_lot`, the rules every lot follows). `replat` makes the plots lots and parcels like any
 others, painted in the master plan, so a rebuild of the zoning keeps them. Houses keep the plots there
 are: a run of 4 to 12 along one street.
+
+On a hillside every other lot is a flat floor at the height of its own street, held by walls. The plots of
+an estate share one ground instead (`nd_sim/src/landscape/grade.rs`, `Ground::graded`): level under each
+building, at the street's height along the streets, and stretched evenly between them like a skin, so the
+lawns and paths of two plots meet at one height and no wall stands in the garden. It is worked out from
+the plots and streets whenever the ground is rebuilt, never saved; a site where a bank between two
+buildings would fall more than 45 in 100, or the garden's path or the way in more than 1 in 5, is refused
+(`BANK`, `PATH`). `Ground::floor` answers how high a lot is at a point, for
+every kind of lot; `lot_ground::set_on_floor` cuts what is drawn flat (lawns, paths, drives) along the
+creases of that ground and sets it down, the building itself stays upright and level.
 
 ## Phases
 

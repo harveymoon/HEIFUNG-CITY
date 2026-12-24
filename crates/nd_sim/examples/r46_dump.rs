@@ -44,6 +44,13 @@ fn grid() -> World {
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let w = if a[1] == "grid" { grid() } else { World::read_save(&a[1]).expect("load") };
+    if a[2] == "sites" {
+        // The ground of every way to lay an estate out: `r46_dump <save> sites`.
+        for plan in nd_sim::housing::BlockPlan::ALL.into_iter().filter(|p| !p.is_house()) {
+            print!("{}", w.r46_sites(plan));
+        }
+        return;
+    }
     if a[2] == "ground" {
         // Where estates would fit: `r46_dump <save> ground`.
         for plan in nd_sim::housing::BlockPlan::ALL {

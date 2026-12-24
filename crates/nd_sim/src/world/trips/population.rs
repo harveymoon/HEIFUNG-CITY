@@ -314,6 +314,8 @@ impl World {
                 Some(h) if !self.takes_island_home(&people, h) => self.choose_home_near(income, None, family, near, &|w, b| w.island_of(b).is_none()).or(Some(h)),
                 h => h,
             };
+            // [r46-estates] Who bought in an estate off the plan moves in there.
+            let home = home.map(|h| self.bought_home(h, income).unwrap_or(h));
             let Some(home) = home else {
                 self.economy.priced_out_total += 1;
                 self.economy.waiting_immigrants = (self.economy.waiting_immigrants + 1).min(60);

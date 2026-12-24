@@ -260,7 +260,7 @@ fn every_stage_of_a_block_stays_on_its_plot() {
                         }
                     }
                 }
-                if worst.0 > 1.0 || low < -0.3 {
+                if worst.0 > 1.0 || low < -(FOOTING + 0.05) {
                     wrong.push(format!("{plan:?} {no} {what}: {:.1} m past its plot, lowest {low:.2}: {}", worst.0, worst.1));
                 }
                 let floors = w.buildings[*b].floors as usize;
