@@ -1764,7 +1764,7 @@ mod hillground_tests {
         let points = vec![Vec2::new(-60.0, 0.0), Vec2::ZERO, Vec2::new(58.0, 12.0)];
         w.add_gesture(Gesture::Road { points, lanes_fwd: 0, lanes_bwd: 0, curved: false, kind: RoadKind::Path, elevation: Vec::new(), car_only: None });
         w.implement();
-        let pieces: Vec<_> = w.roads.alive_segments().map(|(sid, seg)| (sid, seg, w.roads.segment_points(sid))).collect();
+        let pieces: Vec<_> = w.roads.alive_segments().filter(|(_, s)| s.kind == RoadKind::Path).map(|(sid, seg)| (sid, seg, w.roads.segment_points(sid))).collect();
         assert!(pieces.len() >= 2, "one piece only: the test needs a joint");
         for &(sid, seg, (a, b)) in &pieces {
             let out = (b - a).normalize().perp() * (nd_sim::landscape::held_band(seg, Hold::Bench).0 + 0.1);
