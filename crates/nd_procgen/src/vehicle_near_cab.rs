@@ -1578,6 +1578,8 @@ fn cabin(b: &mut B, bx: &Box5, o: &mut Out, p: &Plan, windows: &[Window]) {
     let zs = if one { 0.0 } else { s.hw * 0.50 };
     let hx = (x_wall + 0.46).max(x1 - feet - 0.42).min((l.side_front(p.screen) - 0.55).max(x_wall + 0.34));
     let ceiling = l.side_top(hx).max(s.roof.at(hx) - s.crown) - 0.05;
+    // Lower under a low roof, or the windshield ends at their chin.
+    let up_h = (ceiling - p.floor - 0.98).clamp(0.28, up_h);
     // Closer to the wheel and the dashboard where the cab is short.
     let ahead = ((l.side_front(p.screen) - 0.06 - hx) / 0.76).min(1.0);
     let feet = feet * ahead.max(0.8);
