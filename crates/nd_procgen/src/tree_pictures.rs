@@ -164,6 +164,17 @@ impl Model {
         self.tri.len()
     }
 
+    /// The mean of its leaves' own color (linear), without their texture.
+    pub fn leaf_color(&self) -> Vec3 {
+        let leaves = self.tri.iter().filter(|(_, part)| matches!(part, Part::Leaf | Part::Core));
+        let sum = leaves.fold(Vec4::ZERO, |sum, (t, _)| {
+            let [a, b, c] = t.map(|i| i as usize);
+            let area = (self.pos[b] - self.pos[a]).cross(self.pos[c] - self.pos[a]).length();
+            sum + ((self.color[a] + self.color[b] + self.color[c]) / 3.0).extend(1.0) * area
+        });
+        sum.truncate() / sum.w.max(1e-6)
+    }
+
     /// What a sample shows, without light: its color (linear; a leaf's own
     /// texture over its vertex color, as the foliage material has it) and
     /// its normal (the leaf's photo normal on the card's).

@@ -60,9 +60,11 @@ pub(super) struct Row {
     /// Its room (`tree_pictures::Body`): xyz the middle, w the radius.
     pub body: Vec4,
     /// x: half its height; y: its page (under 0: its pictures are not in
-    /// yet); z: 1 if its leaves turn in autumn; w: a picture's texels for a
-    /// meter of the model.
-    pub page: Vec4,
+    /// yet); z: a picture's texels for a meter of the model.
+    pub page: Vec3,
+    /// xyz: the color its leaves are drawn in (`Model::leaf_color`: a white,
+    /// which a plant's tint falls on); w: 1 if they turn in autumn.
+    pub leaf: Vec4,
     /// Its first picture on the page: xy its corner, zw its size (0..1).
     pub place: Vec4,
     /// The card's corners across and up a picture (0..1), two to a vector.
@@ -71,7 +73,7 @@ pub(super) struct Row {
 
 impl Default for Row {
     fn default() -> Self {
-        Self { body: Vec4::ZERO, page: Vec4::new(0.0, -1.0, 0.0, 1.0), place: Vec4::ZERO, rim: [Vec4::ZERO; CORNERS / 2] }
+        Self { body: Vec4::ZERO, page: Vec3::new(0.0, -1.0, 1.0), leaf: Vec4::ZERO, place: Vec4::ZERO, rim: [Vec4::ZERO; CORNERS / 2] }
     }
 }
 
@@ -142,7 +144,6 @@ struct Taken {
     cells: [u32; 2],
     /// Every level of every map.
     maps: [Vec<Vec<u8>>; MAPS],
-    turns: bool,
 }
 
 impl Taken {
@@ -194,7 +195,8 @@ fn draw(palette: &Palette, key: ModelKey) -> (Geometry, [Option<(Mesh, u32)>; 4]
 }
 
 fn take(geo: &Geometry, key: ModelKey, bc: bool) -> Taken {
-    let p = Pictures::take(&Model::of(geo), &atlas());
+    let model = Model::of(geo);
+    let p = Pictures::take(&model, &atlas());
     let [w, h] = p.size;
     let colors = |(l, rgba): (usize, &Vec<u8>)| if bc { nd_textures::encode_bc3(rgba, (w * GRID) >> l, (h * GRID) >> l) } else { rgba.clone() };
     let two = |c: [usize; 2]| {
@@ -205,11 +207,17 @@ fn take(geo: &Geometry, key: ModelKey, bc: bool) -> Taken {
     let high = (b.radius + b.half) * std::f32::consts::SQRT_2;
     let fine = ((w * h) as f32 / (2.0 * b.radius * high * BORDER * BORDER)).sqrt();
     let rim = std::array::from_fn(|i| Vec4::new(p.rim[2 * i][0], p.rim[2 * i][1], p.rim[2 * i + 1][0], p.rim[2 * i + 1][1]));
+    let turns = !nd_procgen::trees::LeafCell::of(key.species).evergreen();
     Taken {
-        row: Row { body: b.center.extend(b.radius), page: Vec4::new(b.half, -1.0, 0.0, fine), place: Vec4::new(0.0, 0.0, w as f32, h as f32) / PAGE as f32, rim },
+        row: Row {
+            body: b.center.extend(b.radius),
+            page: Vec3::new(b.half, -1.0, fine),
+            leaf: model.leaf_color().extend(turns as u8 as f32),
+            place: Vec4::new(0.0, 0.0, w as f32, h as f32) / PAGE as f32,
+            rim,
+        },
         cells: [(w / UNIT) as u32, (h / UNIT) as u32],
         maps: [p.color.iter().enumerate().map(colors).collect(), two([0, 1]), two([2, 3])],
-        turns: !nd_procgen::trees::LeafCell::of(key.species).evergreen(),
     }
 }
 
@@ -355,7 +363,6 @@ impl TreeBook {
         let r = &mut self.table.rows[row as usize];
         *r = t.row;
         r.page.y = page as f32;
-        r.page.z = t.turns as u8 as f32;
         r.place.x = (x * CELL) as f32 / PAGE as f32;
         r.place.y = (y * CELL) as f32 / PAGE as f32;
         self.edition += 1;
@@ -522,7 +529,8 @@ mod tests {
         let key = ModelKey { species: nd_procgen::trees::Species::Bush, variant: 0, shape: 0, burnt: false };
         for bc in [true, false] {
             let t = take(&draw(&Palette::default(), key).0, key, bc);
-            assert!(t.turns);
+            let leaf = t.row.leaf;
+            assert!(leaf.w == 1.0 && leaf.x > 0.2 && (leaf.x - leaf.y).abs().max((leaf.y - leaf.z).abs()) < 0.1 * leaf.y, "white leaves, which turn: {leaf}");
             for k in 0..MAPS {
                 assert_eq!(t.maps[k].len() as u32, LEVELS as u32 - halvings(k));
                 for (l, data) in t.maps[k].iter().enumerate() {

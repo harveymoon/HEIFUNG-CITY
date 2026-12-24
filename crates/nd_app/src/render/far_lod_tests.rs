@@ -243,6 +243,27 @@ fn far_lod_probe() {
     }
 }
 
+/// [r46-trees] A garden tree's small leaf cards cast shadows near the camera
+/// (a street tree's shadow is as full as its crown), at the reach of the
+/// tier, whatever the reach of a building's detail.
+#[test]
+fn a_plants_small_leaves_cast_shadows_near_the_camera() {
+    use super::super::look::Quality;
+    let casts = |tier: Quality, x: f32| {
+        let mut app = App::new();
+        let mut stats = super::super::RenderStats::default();
+        stats.graphics.tier = tier;
+        app.insert_resource(stats).add_systems(Update, detail_shadows);
+        app.world_mut().spawn((Camera3d::default(), GlobalTransform::IDENTITY));
+        let e = app.world_mut().spawn((NotShadowCaster, DetailShadow(Vec3::X * x), LeafDetail)).id();
+        app.update();
+        !app.world().entity(e).contains::<NotShadowCaster>()
+    };
+    assert!(casts(Quality::High, 100.0) && !casts(Quality::High, 200.0));
+    assert!(casts(Quality::Medium, 50.0) && !casts(Quality::Medium, 120.0));
+    assert!(!casts(Quality::Low, 5.0));
+}
+
 /// [r43-light] Balconies and roof units cast as far as they are drawn on High,
 /// and vehicles and people near the camera cast too: turned on and off by
 /// distance and tier, with nothing cast on Low.

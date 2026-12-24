@@ -16,6 +16,7 @@
 //! costs its plants nothing: a list of instances is made, and where it is the
 //! list of before, the grove stays as it is ([`replant`]).
 
+use super::far_lod::{DetailShadow, LeafDetail};
 use super::far_trees::{cards, over_at, stretch_of, tag_of, tagged, FarTreeMat};
 use super::foliage::{tint_tag, FoliageMaterial, FoliageMats, Lod};
 use super::mesh_util::par_slices;
@@ -230,9 +231,9 @@ pub(super) fn come_and_go(
                 let stand = commands.spawn((Transform::IDENTITY, Visibility::Inherited, ChildOf(e))).id();
                 let these = &plants[s.plants.clone()];
                 if *of == Of::Buildings {
-                    put_up(&mut commands, stand, these, &book, &fm, BuildingTag);
+                    put_up(&mut commands, stand, these, &book, &fm, *of, BuildingTag);
                 } else {
-                    put_up(&mut commands, stand, these, &book, &fm, ());
+                    put_up(&mut commands, stand, these, &book, &fm, *of, ());
                 }
                 (s.out, s.short) = (Some(stand), !made(these));
             }
@@ -259,9 +260,10 @@ pub struct PlantCount {
     pub triangles: usize,
 }
 
-/// Put `plants` up under `stand`, each as its model's leaves, bark and body,
-/// drawn once on the graphics card for all its instances.
-fn put_up<B: Bundle<Effect: NoBundleEffect> + Clone>(commands: &mut Commands, stand: Entity, plants: &[Instance], book: &TreeBook, fm: &FoliageMats, tag: B) {
+/// Put `plants` up under `stand`, each as its model's leaves, bark and body
+/// (`tag`: for every part), drawn once on the graphics card for all its
+/// instances.
+fn put_up<B: Bundle<Effect: NoBundleEffect> + Clone>(commands: &mut Commands, stand: Entity, plants: &[Instance], book: &TreeBook, fm: &FoliageMats, of: Of, tag: B) {
     let (mut large, mut small) = (Vec::with_capacity(plants.len() * 2), Vec::new());
     for p in plants {
         let Some(m) = book.near(p.key) else { continue };
@@ -274,13 +276,18 @@ fn put_up<B: Bundle<Effect: NoBundleEffect> + Clone>(commands: &mut Commands, st
         large.extend(m.leaves.as_ref().map(|h| part(h, &fm.leaves[Lod::Whole as usize], leaf)));
         large.extend(m.bark.as_ref().map(|h| part(h, &fm.bark[Lod::Whole as usize], plain)));
         large.extend(m.body.as_ref().map(|h| part(h, &fm.body, plain)));
-        // [r36-trees] No shadows from the small cards: the large ones and the
-        // crown's middle cast its (leafy) shadow, and every card was drawn
-        // again into each shadow cascade.
-        small.extend(m.small.as_ref().map(|h| (part(h, &fm.leaves[Lod::Whole as usize], leaf), NotShadowCaster)));
+        small.extend(m.small.as_ref().map(|h| (part(h, &fm.leaves[Lod::Whole as usize], leaf), NotShadowCaster, DetailShadow(p.at), LeafDetail)));
     }
     commands.spawn_batch(large);
-    commands.spawn_batch(small);
+    // [r36-trees] The small cards cast shadows near the camera only
+    // (`far_lod::detail_shadows`), and in a wood none: the large ones and the
+    // crowns' middles cast its (leafy) shadow, most of it on other crowns, and
+    // every card is drawn again into each shadow cascade.
+    if of == Of::Land {
+        commands.spawn_batch(small.into_iter().map(|(part, none, ..)| (part, none)));
+    } else {
+        commands.spawn_batch(small);
+    }
 }
 
 #[cfg(test)]
@@ -354,7 +361,7 @@ mod tests {
         let mut book = TreeBook::default();
         some().iter().for_each(|p| book.make_up(p.key));
         let fm = FoliageMats::for_test();
-        put_up(&mut w.commands(), stand, &some(), &book, &fm, BuildingTag);
+        put_up(&mut w.commands(), stand, &some(), &book, &fm, Of::Buildings, BuildingTag);
         w.flush();
         assert_eq!(w.query::<&Part>().iter(&w).count(), 240, "leaves and bark");
         let again = replant(&mut w.commands(), Some(first), some(), Of::Buildings).expect("plants");

@@ -276,7 +276,8 @@ fn cards_wgsl() -> String {
 const CARDS_SRC: &str = r#"
 struct PlantRow {
     body: vec4<f32>,
-    page: vec4<f32>,
+    page: vec3<f32>,
+    leaf: vec4<f32>,
     place: vec4<f32>,
     rim: array<vec4<f32>, 3>,
 }
@@ -323,12 +324,10 @@ struct CardOut {
     @location(9) @interpolate(flat) stand: vec4<f32>,
     // xyz: the leaves' tint; w: the scale across.
     @location(10) @interpolate(flat) tint: vec4<f32>,
-    // (`foliage`'s `autumn_of`)
-    @location(11) @interpolate(flat) autumn: vec4<f32>,
-    @location(12) @interpolate(flat) instance_index: u32,
+    @location(11) @interpolate(flat) instance_index: u32,
 #ifdef MOTION_VECTOR_PREPASS
     // How far the wind moved it since the last frame.
-    @location(13) moved: vec3<f32>,
+    @location(12) moved: vec3<f32>,
 #endif
 }
 
@@ -418,12 +417,15 @@ fn card(v: CardIn, time: f32, before: f32) -> CardOut {
     // Texels to a pixel. (Half a level sharper on the screen, where the
     // frames are blended.)
     let pixels = abs(view.clip_from_view[1][1]) * view.viewport.w * 0.5 / max(out.position.w, 0.001);
-    let level = log2(page.w / (pow(size.x * size.y * size.z, 1.0 / 3.0) * max(pixels, 0.000001))) - select(0.5, 0.0, parallel());
+    let level = log2(page.z / (pow(size.x * size.y * size.z, 1.0 / 3.0) * max(pixels, 0.000001))) - select(0.5, 0.0, parallel());
     let over = gone_over(v.who.y, foot, view.lod_view_world_position);
     out.step2 = vec4<f32>(d.step, clamp(level, 0.0, LAST_LEVEL), over);
     out.stand = vec4<f32>(t, size.xy);
-    out.tint = vec4<f32>(tint_of(v.who.y), size.z);
-    out.autumn = autumn_of(page.z > 0.5, foot.xz);
+    // (In autumn the tone goes on the color of the leaves, as on the near
+    // plant's; their texels keep what they differ by.)
+    let leaf = plants.rows[row].leaf;
+    let fresh = max(leaf.xyz, vec3<f32>(0.001));
+    out.tint = vec4<f32>(in_autumn(fresh * tint_of(v.who.y), autumn_of(leaf.w > 0.5, foot.xz)) / fresh, size.z);
     out.instance_index = v.instance_index;
 #ifdef MOTION_VECTOR_PREPASS
     out.moved = wind - wind_at(vec3<f32>(0.0), sway, foot.xz, size.y, vec3<f32>(0.0), before);
@@ -612,7 +614,7 @@ fn fragment(in: CardOut) -> FragmentOutput {
     let free = plants.rows[in.cells.w].body.w * max(in.stand.z, in.tint.w) * SHADE_FREE * s.leafy;
     v.world_position = vec4<f32>(world + lights.directional_lights[0].direction_to_light * free, 1.0);
     v.world_normal = s.normal;
-    let leaf = in_autumn(s.leaf * in.tint.xyz, in.autumn);
+    let leaf = s.leaf * in.tint.xyz;
     v.color = vec4<f32>(s.wood + leaf, 1.0);
 #ifdef VERTEX_OUTPUT_INSTANCE_INDEX
     v.instance_index = in.instance_index;
