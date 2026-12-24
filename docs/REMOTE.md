@@ -1449,7 +1449,7 @@ A citizen's `inspect` also carries `vehicles` {bike, car {id, body, class, price
 - citizen: name, personality, activity (label, destination, car/bus/train ids), home/work, mood,
   satiety, class, income, rent, savings, groceries, car/bike, thought, memories (newest first)
 - building: land use, tier, style (the style drawn, `nd_procgen::building_style`), floors, built day, construction (progress, days left,
-  deliveries, materials), land value, rent, wage, condition, homes/jobs and the people,
+  deliveries, materials), land value, rent, wage, condition, [r45-homes] `upkeep` (in words, who pays for repairs and how well: "its rents pay to keep it at 47%"; null for a site, a park and the city's own buildings), homes/jobs and the people,
   footfall, power (powered share, demand), parking, plant, depot, rail link, business (cash,
   takings, `industry`, `books`: the last 30 days' revenue and spend, oldest first, needs and sells
   with stock and prices; [r15-lots] `open` (built, standing and not shut), `opens_when_built` (a site), `staffing` 0 on a site and `site_crew` the building crew on its payroll), park

@@ -116,9 +116,15 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
         });
     }
     if b.is_derelict() {
-        // [r15-polish] Worn past use, not empty (F11): nobody new moves in or
-        // shops here, but those already living or working here stay.
-        card::alert(ui, "Dilapidated: nobody new moves in", WARN).on_hover_text("Worn past use (condition under 30%): nobody new moves in, opens up or shops here; people already living or working here stay until it is refitted or rebuilt.");
+        // [r15-polish] Worn past use, not empty (F11): those living or
+        // working here stay. [r45-homes] What keeps it so, from the sim.
+        let why = w.upkeep_note(id).map(|n| format!(" This one: {n}.")).unwrap_or_default();
+        let (what, more) = if b.land_use == nd_sim::zoning::LandUse::Residential {
+            ("Dilapidated: too little rent for repairs", "Worn past use (condition under 30%). An owner repairs homes out of their rents: more homes let, or better land, and it is mended a little every day. People still move in, because it is cheap.")
+        } else {
+            ("Dilapidated: takes no customers", "Worn past use (condition under 30%). It takes no customers and no new business opens here until it is repaired or rebuilt.")
+        };
+        card::alert(ui, what, WARN).on_hover_text(format!("{more}{why}"));
     }
     if b.plant.is_none() && b.powered < nd_sim::world::power_map::FULL_SHARE && b.construction.is_none() {
         card::alert(ui, &format!("Underpowered: {:.0}% of {:.1} MW, {} dark hours today", b.powered * 100.0, nd_sim::power::demand_mw(b), b.unpowered_hours_today), WARN);
@@ -193,7 +199,7 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     // ── Key facts ──
     // [r34-offroad] The base is drawn by its own layout, not a style.
     let style = style.filter(|_| !b.military);
-    card::facts(ui, "building", building_facts(b, style.map(|s| s.label()), style.and_then(|s| nd_procgen::drawn_storeys(s, b.floors))));
+    card::facts(ui, "building", building_facts(b, w.upkeep_note(id), style.map(|s| s.label()), style.and_then(|s| nd_procgen::drawn_storeys(s, b.floors))));
     ui.separator();
 
     // ── Sections ──
@@ -527,8 +533,8 @@ fn building_status(w: &nd_sim::World, id: nd_sim::BuildingId, b: &nd_sim::Buildi
 
 /// [r27-panes] A building's key facts in words: homes or the business,
 /// staff, the day's takings, what it is (style, floors, when built), its
-/// condition and its owner.
-fn building_facts(b: &nd_sim::Building, style: Option<&str>, drawn: Option<u8>) -> Vec<crate::ui::card::Fact> {
+/// condition (and who keeps it so: `World::upkeep_note`) and its owner.
+fn building_facts(b: &nd_sim::Building, upkeep: Option<String>, style: Option<&str>, drawn: Option<u8>) -> Vec<crate::ui::card::Fact> {
     use crate::ui::card::{condition_word, good_col, Fact};
     let mut rows = Vec::new();
     if let Some(bz) = &b.business() {
@@ -567,7 +573,7 @@ fn building_facts(b: &nd_sim::Building, style: Option<&str>, drawn: Option<u8>) 
     let fact = Fact::new("Building", built.join("  ·  "));
     rows.push(if shown != b.floors { fact.hover(format!("Counted as {} floor{} (its homes, rent and height go by that); its style draws {}", b.floors, crate::ui::fmt::s(b.floors), shown)) } else { fact });
     if b.construction.is_none() && b.demolition.is_none() {
-        rows.push(Fact::col("Condition", condition_word(b.condition), good_col(b.condition)).hover(format!("{:.0}%", b.condition * 100.0)));
+        rows.push(Fact::col("Condition", condition_word(b.condition), good_col(b.condition)).hover(format!("{:.0}%{}", b.condition * 100.0, upkeep.map(|n| format!(": {n}")).unwrap_or_default())));
     }
     rows
 }

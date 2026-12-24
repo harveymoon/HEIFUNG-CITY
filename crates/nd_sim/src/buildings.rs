@@ -1316,6 +1316,13 @@ impl Building {
         (done.homes, done.jobs)
     }
 
+    /// [r45-homes] The rent of a home here against its class's ordinary one,
+    /// by the land and the market (its condition and the size of its flats
+    /// come on top): about 0.6 on worthless land, 1.3 on the dearest.
+    pub fn rent_level(&self) -> f32 {
+        (0.6 + self.land_value) * (1.0 + self.rent_adj)
+    }
+
     pub fn update_rent(&mut self, land_value: f32) {
         self.land_value = land_value;
         self.rent = self.tier.base_rent() * (0.6 + land_value) * (0.7 + 0.3 * self.condition) * (1.0 + self.rent_adj) * self.split_rent_factor();
@@ -1512,10 +1519,11 @@ impl Building {
     /// Run down past use. Never a park: how a park is kept is its own
     /// measure (`ParkState::kept`), not the building's wear.
     /// [r15-polish] A condition, not emptiness: shown to the player and the
-    /// API as "dilapidated". Nobody new moves in, opens or shops here, but
-    /// households already living here stay (F11: 5,916 people lived in
-    /// Harvey's "derelict" towers); the cheap worn blocks are the homes the
-    /// poor can afford, so emptying them would only make them homeless.
+    /// API as "dilapidated". No business opens in its free units and nobody
+    /// shops here, but households stay and move in (F11: 5,916 people lived
+    /// in Harvey's "derelict" towers): it is the cheapest home there is.
+    /// [r45-homes] Its rents then mend it (`World::kept_at`), so a derelict
+    /// block is one that is mostly empty, or that a fire has gutted.
     pub fn is_derelict(&self) -> bool {
         self.land_use != LandUse::Park && self.condition < 0.3
     }

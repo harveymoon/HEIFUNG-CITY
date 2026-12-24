@@ -134,6 +134,9 @@ mod insight_tests;
 mod memory;
 mod copy;
 mod develop;
+mod upkeep;
+#[cfg(test)]
+mod upkeep_tests;
 // [r18-jobs] extensions while trading, the commute in job and home choice, locals first
 mod job_growth;
 pub use job_growth::JobGrowthStats;

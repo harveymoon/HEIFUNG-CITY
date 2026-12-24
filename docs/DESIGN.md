@@ -866,8 +866,22 @@ Citizens are rendered from their simulated positions every frame.
   the tier the land value supports (pulled down when people are waiting for something
   affordable). Full buildings on rising land upgrade; buildings on falling land decay.
   Cheap buildings wear out faster. Rent is tier base × land value × condition.
-  [r12-hunger] A building run down past use (condition under 0.3) takes no customers, so
-  a shop, café, eatery or place to go out that is still open and staffed repairs its
+- **Who keeps a building up** (`world/upkeep.rs`) [r45-homes]: every building wears (2% a day
+  cheap, 0.8% middle, 0.2% rich). *Homes* are kept up out of their rents, of which an owner
+  spends 30% on upkeep: that holds them at a level (`World::kept_at`) of 20% + 35% x (homes
+  let / homes) x (rent against the class's ordinary one) for a cheap building, 35% + 40% x ... for
+  a middle one, 50% + 40% x ... for a rich one, give or take a fifth by the landlord (the same
+  one does the same everywhere), and up to a quarter more with a heritage grant. A home over
+  that level wears down to it, one under it is mended 3% a day. So a full cheap block is
+  shabby (40 to 60%), a dear one like new, and only a block that is mostly or wholly empty,
+  or that a fire has gutted, is derelict. A house its household owns is kept up without rent.
+  Until this nothing ever repaired a home: every cheap block was derelict within 35 to 50 days,
+  full or not, and each derelict building took 0.12 off the land within 100 m with no limit, so
+  whole quarters sank to land worth nothing and stayed there. The pull of wrecks now saturates
+  like every other influence (`land_value::Channel::Wrecks`, at most 0.2).
+  *Businesses*: [r12-hunger] a building run down past use (condition under 0.3) takes no
+  customers, so a business that is still open and staffed ([r45-homes] every one: works and
+  offices too, not only those with customers) repairs its
   building when it falls under 0.35 (back to 0.8, 20 a job, paid from its money, or on
   credit against what its shelves are worth at half the base price); a tenant repairs the
   building its unit is in (a unit stands as its host does). With nothing to pay with it runs
@@ -2870,7 +2884,18 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   height held within the grade of both ends and its neighbours: it follows the hills between its
   ends. They are not road nodes (the highway's and track's are, `sample_heights`): a street's
   vertices cut its parcels, so parcel keys stay as they were. Decks, tunnels, cuttings, set levels
-  and ways in a grade crossing keep the straight line. The renderer draws the terrain from it, lifts flat-datum meshes
+  and ways in a grade crossing keep the straight line. [r45-raised] **Where a way leaves another it
+  keeps that one's surface until it is clear of it** (`world/water/way_ends.rs`, `settle`, the last
+  step of `rebuild_road_heights`): a ramp the highway's, until its edge line and a shoulder are
+  outside the highway's edge line; a street that parts from a greater one at less than 80 degrees
+  that one's; a footpath the street's, over the sidewalk too, so its steps begin behind it. From
+  there a ramp takes the shortest line past what is given (its far end, what it crosses), no
+  steeper than 16% off a highway and 10% off a street; a street goes back to its own heights within
+  about 60 m, 8 to 12% steeper than it was; a path at once, or evenly up to a deck. With less room
+  than that a way leaves the surface sooner. The heights go into the nodes and into `road_inner`
+  (every 4 m), which cars, walkers, lot pads, the built ground, street meshes and decks all read:
+  before, a ramp's height ran straight from the middle of the highway, and cars drove off it into
+  the air. The renderer draws the terrain from it, lifts flat-datum meshes
   onto it, raises buildings to their pad and movers to `surface_height` (decks over water). Water cuts
   parcels (`zoning::generate_parcels_with`); lots steeper than 0.2 are unusable. A one-way street of three
   or more lanes is a highway: 25 m/s, no frontage, grade-separated (crossings make no junction, only
@@ -3513,7 +3538,10 @@ trait MindProvider {
   carriageway (`roads::ease_ramp_ends`), so the ramp joins nearly tangent; the join is drawn as a
   taper filled to the carriageway edge with edge lines and a chevron-hatched gore (0.6 m bright
   strokes every 4 m between solid 0.3 m outlines, readable from the top-down camera), no junction pad,
-  crossings or stop lines (`street::ramp_gore`). Every one-way road (ramps, highways, one-way
+  crossings or stop lines (`street::ramp_gore`). [r45-raised] Within the gore each way's shoulder
+  stays level with that way and the wedge between them climbs from the one to the other
+  (`gore_areas`). The highway's barrier runs through on its far side and opens only where the ramp
+  leaves. Every one-way road (ramps, highways, one-way
   streets) has an arrow painted in each lane every 45 m (`street::travel_arrows`), in the
   holograms too. A ramp that has to stand 2.5 m or more above the land after easing (climbing to
   the highway's embankment or a deck) is made a viaduct, so it stands on columns, not earth.
@@ -4119,7 +4147,7 @@ Recording reads the world and pushes; it draws no random numbers, so determinism
 The inspector reads top down in order of what the player asks first. A building opens with its
 name, then coloured tags for what it is: the zone (in the zone's colour), the business kind and its
 industry, or the service, plant, depot or "Homes"; the tier and the district. The style, floors and
-build day follow in small print, then alarms (on fire, dilapidated (worn under 0.3 condition: nobody new moves in, residents stay), under construction with progress,
+build day follow in small print, then alarms (on fire, dilapidated (worn under 0.3 condition, with what would mend it), under construction with progress,
 underpowered). Sections appear only when they apply: a business shows cash, today's takings and
 spending, staff and a cash-flow sparkline (takings up in green, spending down in red, net as a gold
 line, the last 30 closed days from `Business::books` plus today) and its stock folded away, and no

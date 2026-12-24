@@ -298,14 +298,14 @@ fn a_trading_shop_keeps_its_building_up() {
     w.buildings[other].business_mut().unwrap().money = 5.0;
     w.buildings[other].business_mut().unwrap().stock.clear();
     let jobs = w.buildings[shop].jobs.max(1) as f32;
-    w.keep_up_shop(shop);
-    w.keep_up_shop(other);
+    w.keep_up_premises(shop);
+    w.keep_up_premises(other);
     assert!(w.buildings[shop].condition >= 0.8 && w.buildings[shop].takes_customers(), "repaired and open to customers");
     assert!((w.buildings[shop].business().unwrap().money - (1_000.0 - 20.0 * jobs)).abs() < 0.01, "paid for it");
     assert_eq!(w.buildings[other].condition, 0.25, "nothing to pay with: it runs down");
     // Full shelves pay for it when the till is empty.
     w.buildings[other].business_mut().unwrap().add(Resource::Groceries, 500.0);
-    w.keep_up_shop(other);
+    w.keep_up_premises(other);
     assert!(w.buildings[other].condition >= 0.8, "its stock pays");
 
     assert_eq!(w.economy.market.food.today.shops_repaired, 2);
@@ -314,13 +314,13 @@ fn a_trading_shop_keeps_its_building_up() {
     w.buildings[host].condition = 0.25;
     w.buildings[shop].unit_of = Some(host);
     w.buildings[shop].condition = 0.25;
-    w.keep_up_shop(shop);
+    w.keep_up_premises(shop);
     assert!(w.buildings[host].condition >= 0.8, "the host is repaired by its tenant");
     w.buildings[shop].unit_of = None;
     // Unstaffed, it is left to run down.
     w.buildings[shop].condition = 0.25;
     w.buildings[shop].workers.clear();
-    w.keep_up_shop(shop);
+    w.keep_up_premises(shop);
     assert_eq!(w.buildings[shop].condition, 0.25);
 }
 
