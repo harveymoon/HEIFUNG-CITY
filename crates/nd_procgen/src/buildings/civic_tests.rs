@@ -124,8 +124,13 @@ fn a_stadiums_crowd_sits_on_its_rows() {
     assert!(home * 100 > all * 30 && home * 100 < all * 60 && away > 0 && away * 3 < home, "{home} for the home side and {away} for the visitors of {all}");
     assert!(count(&rig.stands, &|s| s.key.stance == Stance::Bench) * 4 > all * 3);
     let middle = rig.stands.iter().map(|s| s.at).sum::<Vec3>() / all as f32;
+    // The floodlights reach everyone.
+    let (light, _, rim) = rig.light.expect("floodlights");
+    assert!(rig.stands.iter().chain(&rig.players).all(|s| (s.at - light).angle_between(Vec3::NEG_Y) < rim), "someone sits in the dark");
     for (i, a) in rig.stands.iter().enumerate() {
         assert!(rig.stands[..i].iter().all(|b| a.at.distance(b.at) > 0.42), "two on the seat at {}", a.at);
+        let double = |b: &crate::people::StandIn| crate::people::PersonKey { stance: a.key.stance, ..b.key } == a.key;
+        assert!(!rig.stands[..i].iter().any(|b| a.at.distance(b.at) < 0.9 && double(b)), "someone at {} beside their double", a.at);
         let to = (middle - a.at) * Vec3::new(1.0, 0.0, 1.0);
         assert!(to.normalize().dot(Vec3::new(a.yaw.cos(), 0.0, a.yaw.sin())) > 0.8, "someone at {} looks away from the pitch", a.at);
     }

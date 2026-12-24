@@ -20,7 +20,7 @@ pub(super) enum GamePart {
     Outside,
 }
 
-/// The pitch under its lights, its lamps and the ball.
+/// The pitch under its lights, its lamps and their light, the ball.
 #[derive(Component)]
 pub(super) struct GameDress {
     pub(super) building: BuildingId,
@@ -43,6 +43,9 @@ pub(super) struct Player(StandIn);
 
 /// A full bowl is a crowd from a long way off.
 const STANDS_REACH: f32 = 1500.0;
+/// The floodlights: lumens per square meter of their range, so that the crowd
+/// is as well lit as the sidewalk under a street lamp.
+const FLOOD_LUMENS: f32 = 2.4e4;
 /// People who come and go in a frame at most.
 const COME_PER_FRAME: usize = 250;
 
@@ -56,6 +59,10 @@ pub(super) fn spawn_game_rig(commands: &mut Commands, meshes: &mut Assets<Mesh>,
             e.insert(NotShadowReceiver);
         }
         out.push(e.id());
+    }
+    if let Some((at, high, rim)) = rig.light {
+        let light = SpotLight { color: Color::linear_rgb(1.0, 0.98, 0.93), intensity: 0.0, range: high * 1.35, radius: 0.5, shadow_maps_enabled: false, inner_angle: rim * 0.8, outer_angle: rim * 1.05, ..default() };
+        out.push(commands.spawn((light, Transform::from_translation(at).looking_to(Vec3::NEG_Y, Vec3::X), Visibility::Hidden, GameDress { building }, BuildingTag)).id());
     }
     let people = [(GamePart::Stands, rig.stands.clone(), Vec::new()), (GamePart::Pitch, rig.players.clone(), Vec::new()), (GamePart::Outside, rig.outside.clone(), Vec::new())];
     out.push(commands.spawn((Transform::IDENTITY, Visibility::Inherited, GameDay { building, slots: rig.slots.clone(), people }, BuildingTag)).id());
@@ -96,7 +103,9 @@ pub(super) fn sync_game_days(
     mut meshes: ResMut<Assets<Mesh>>,
     sim: Res<Sim>,
     mats: Res<Materials>,
-    mut dress: Query<(&GameDress, &mut Visibility)>,
+    look: Res<sky::SkyLook>,
+    lighting: Res<Lighting>,
+    mut dress: Query<(&GameDress, &mut Visibility, Option<&mut SpotLight>)>,
     mut days: Query<(Entity, &mut GameDay)>,
     mut players: Query<(&Player, &mut Someone, &mut Transform)>,
     mut cars: Local<HashMap<BuildingId, (u32, Entity)>>,
@@ -108,10 +117,17 @@ pub(super) fn sync_game_days(
             commands.entity(e).despawn();
         }
     }
-    for (d, mut v) in dress.iter_mut() {
+    let night = if lighting.heat { 0.0 } else { street_look::lamp_night(look.daylight) };
+    for (d, mut v, light) in dress.iter_mut() {
         let want = if shown(GamePart::Pitch, w.game_phase(d.building)) { Visibility::Inherited } else { Visibility::Hidden };
         if *v != want {
             *v = want;
+        }
+        if let Some(mut l) = light {
+            let k = FLOOD_LUMENS * l.range * l.range * night;
+            if (l.intensity - k).abs() > k * 0.01 + 1.0 {
+                l.intensity = k;
+            }
         }
     }
     let mut left = COME_PER_FRAME;

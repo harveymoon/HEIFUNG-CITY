@@ -537,10 +537,10 @@ pub(super) fn sync_citizens(
                 fresh = new;
                 let (k, s) = wheeled(c, people::figure_with(c, look));
                 // On the sand they sit on their towels, not on a bench seat
-                // in the air.
+                // in the air; [r45-people] or lie on a lounger.
                 let duty = duty_of(id, c, k.ride);
                 let stance = match stance_of(id, k.ride) {
-                    Stance::Bench if duty == Duty::Swim => Stance::Ground,
+                    Stance::Bench if duty == Duty::Swim => if crowd.floors.contains_key(&id) { Stance::Lie } else { Stance::Ground },
                     other => other,
                 };
                 (id, e, nd_procgen::people::PersonKey { stance, duty, ..k }, s, c.pos)

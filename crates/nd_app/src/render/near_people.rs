@@ -28,17 +28,22 @@
 //!   high game speeds; standing, talking, at a phone, on a bench, on a bike)
 //!   is kept here; every frame `person::pose` gives its bones and
 //!   `people_rig` takes them to the vertex shader.
+//! - [r45-people] One figure of each level is always at the eye, with no size
+//!   ([`warm_up`]): what the graphics card needs to draw people is ready with
+//!   the city. (Until it was, the first to come near were cut out of the
+//!   picture for a second or two.)
 //! - Off for the plain figures (`ND_PLAIN_PEOPLE=1`), the stand-in views
 //!   (heat, focus, ghost) and `ND_NEAR_PEOPLE=0` (for comparing frames).
 
 use super::people_rig::{self, BoneFrame, Pictures, RigMaterial, FIGURES, FIGURE_BYTES};
 use super::*;
 use bevy::camera::primitives::Aabb;
-use bevy::camera::visibility::{NoAutoAabb, VisibilityRange};
+use bevy::camera::visibility::{NoAutoAabb, NoFrustumCulling, VisibilityRange};
 use bevy::mesh::MeshTag;
 use bevy::render::renderer::RenderDevice;
 use bevy::tasks::{block_on, poll_once, AsyncComputeTaskPool, Task};
-use nd_procgen::people_near::NearKey;
+use nd_procgen::people::PersonKey;
+use nd_procgen::people_near::{Carry, NearExtras, NearKey};
 use nd_procgen::person::{self, Act, Doing, Level, Look, Rig};
 
 /// Orbit view: near figures fade out from 30 to 42 m.
@@ -62,9 +67,11 @@ const CLOSE_CAP: usize = 48;
 const NEAR_MESH_CAP: usize = 640;
 const CLOSE_MESH_CAP: usize = 96;
 /// Looks being put together at once, and new ones taken in a frame (each is
-/// 0.1 to 0.4 MB for the graphics card).
-const MAKING_CAP: usize = 24;
+/// 0.1 to 0.4 MB for the graphics card), more of them in a long frame: this
+/// many a second.
+const MAKING_CAP: usize = 48;
 const TAKEN_PER_FRAME: usize = 8;
+const TAKEN_PER_SECOND: f32 = 480.0;
 /// Those standing closer than this and facing each other talk.
 const TALK_GAP: f32 = 1.7;
 /// Seconds from one thing done to another.
@@ -172,8 +179,9 @@ impl Looks {
     }
 
     /// Take in those that are finished.
-    fn take(&mut self, meshes: &mut Assets<Mesh>) {
-        let done: Vec<(Level, NearKey)> = self.making.iter().filter(|(_, t)| t.is_finished()).map(|(k, _)| *k).take(TAKEN_PER_FRAME).collect();
+    fn take(&mut self, meshes: &mut Assets<Mesh>, dt: f32) {
+        let most = ((dt * TAKEN_PER_SECOND) as usize).clamp(TAKEN_PER_FRAME, MAKING_CAP);
+        let done: Vec<(Level, NearKey)> = self.making.iter().filter(|(_, t)| t.is_finished()).map(|(k, _)| *k).take(most).collect();
         for k in done {
             let Some((mesh, tris)) = self.making.remove(&k).and_then(|mut t| block_on(poll_once(&mut t))) else { continue };
             let _b = crate::frame_stats::span("near_build");
@@ -205,6 +213,7 @@ pub(super) struct NearPeople {
     free: Vec<Entity>,
     slots: Vec<u32>,
     lent: HashMap<Entity, Lent>,
+    warm: Option<[Entity; 2]>,
     band: Option<(f32, f32)>,
     /// Seconds the city has not stood still.
     clock: f64,
@@ -212,7 +221,7 @@ pub(super) struct NearPeople {
 
 impl Default for NearPeople {
     fn default() -> Self {
-        NearPeople { candidates: Vec::new(), mats: None, pictures: None, night: -1, looks: Looks::default(), free: Vec::new(), slots: (0..FIGURES as u32).rev().collect(), lent: HashMap::default(), band: None, clock: 0.0 }
+        NearPeople { candidates: Vec::new(), mats: None, pictures: None, night: -1, looks: Looks::default(), free: Vec::new(), slots: (0..FIGURES as u32).rev().collect(), lent: HashMap::default(), warm: None, band: None, clock: 0.0 }
     }
 }
 
@@ -227,6 +236,18 @@ impl NearPeople {
     pub(super) fn wanted(plain: bool) -> bool {
         !plain && !near_off()
     }
+}
+
+/// Someone at the eye at each level, all their corners in one spot: nothing to
+/// see, but drawn, so that the pipelines for people are made with the city's.
+fn warm_up(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &[Handle<RigMaterial>; 2]) -> [Entity; 2] {
+    let key = NearKey { base: PersonKey::default(), extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }, face: 0 };
+    [Level::Near, Level::Closest].map(|l| {
+        let mut data = person::mesh(&key, l);
+        data.indices = vec![0; 3];
+        let at_eye = (NotShadowCaster, bounds(), NoAutoAabb, NoFrustumCulling, proxy_range(NEAR_BAND, false));
+        commands.spawn((Mesh3d(meshes.add(to_mesh(&data, true))), MeshMaterial3d(mats[usize::from(l == Level::Closest)].clone()), Transform::IDENTITY, Visibility::Inherited, at_eye, MeshTag(0), NearProxy)).id()
+    })
 }
 
 /// From the eye out to `end`, or from where the closest level leaves off.
@@ -285,6 +306,13 @@ fn spread_umbrellas(by_src: &mut HashMap<Entity, NearCandidate>, candidates: &[N
             grid.entry((cx, cy)).or_default().push(p);
         }
     }
+}
+
+/// With all near figures lent (`lent`: the farthest last), whose goes to
+/// someone `away` meters off: the farthest one's, if they are some meters
+/// farther.
+fn gives_way(lent: &[(f32, Entity)], away: f32) -> Option<Entity> {
+    lent.last().filter(|(d, _)| *d > away + MAKE_ROOM).map(|(_, e)| *e)
 }
 
 /// Those standing face to face: they talk.
@@ -347,7 +375,7 @@ pub(super) fn sync_near_people(
         (stats.people_near, stats.people_near_tris, stats.people_closest) = (0, 0, 0);
         return;
     };
-    st.looks.take(&mut meshes);
+    st.looks.take(&mut meshes, time.delta_secs());
     let mats = materials(st, &device, &mut bones, &mut images, &std_mats, &mats, &mut rig_mats, night_strength(&sim, &lighting));
     let street = mode.street() || follow.target.is_some();
     let band = if street { STREET_BAND } else { NEAR_BAND };
@@ -355,6 +383,14 @@ pub(super) fn sync_near_people(
     let band_moved = st.band != Some(band);
     st.band = Some(band);
     let eye = camera.iter().next().map_or(Vec3::ZERO, |t| t.translation());
+    let warm = *st.warm.get_or_insert_with(|| warm_up(&mut commands, &mut meshes, &mats[0]));
+    for (e, m) in warm.into_iter().zip(&mats[0]) {
+        let Ok((mut t, _, _, _, mut mat)) = proxies.get_mut(e) else { continue };
+        t.translation = eye;
+        if mat.0 != *m {
+            mat.0 = m.clone();
+        }
+    }
     let dt = time.delta_secs().clamp(1e-4, 0.25);
     if !sim.paused {
         st.clock += f64::from(dt);
@@ -379,14 +415,19 @@ pub(super) fn sync_near_people(
         commands.spawn((Mesh3d(mesh), MeshMaterial3d(mats[0][0].clone()), Transform::IDENTITY, Visibility::Hidden, (NotShadowCaster, far_lod::MoverShadow::Person), (bounds(), NoAutoAabb), MeshTag(0), NearProxy)).id()
     };
     // Lend to the nearest not yet lent, up to the cap; then in place of those
-    // who are farther off by some meters (a full stadium has more).
-    if candidates.len() > NEAR_CAP {
+    // who are farther off by some meters (a full stadium has more). Whoever is
+    // right before the camera has the closest look on its way before the next
+    // ones' first.
+    if candidates.iter().any(|c| !st.lent.contains_key(&c.src)) {
         candidates.sort_by_cached_key(|c| sources.get(c.src).map_or(u32::MAX, |(t, _)| (t.translation.distance(eye) * 100.0) as u32));
     }
     let mut farthest: Option<Vec<(f32, Entity)>> = None;
-    for c in &candidates {
+    for (i, c) in candidates.iter().enumerate() {
         let Some(c) = by_src.get(&c.src) else { continue };
-        if st.lent.contains_key(&c.src) {
+        if let Some(l) = st.lent.get(&c.src) {
+            if i < CLOSE_CAP && l.away < close_band().1 {
+                st.looks.get(&c.key, Level::Closest);
+            }
             continue;
         }
         let Ok((t, _)) = sources.get(c.src) else { continue };
@@ -400,10 +441,14 @@ pub(super) fn sync_near_people(
                 v.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
                 v
             });
-            match far.pop() {
-                Some((d, e)) if d > away + MAKE_ROOM && st.looks.get(&c.key, Level::Near).is_some() => take_back(&mut commands, st, e, &mut proxies),
-                _ => break,
+            let Some(e) = gives_way(far, away) else { break };
+            // (A look not made yet is on its way now; the next one's may be
+            // there.)
+            if st.looks.get(&c.key, Level::Near).is_none() {
+                continue;
             }
+            far.pop();
+            take_back(&mut commands, st, e, &mut proxies);
         }
         let Some((mesh, _)) = st.looks.get(&c.key, Level::Near) else { continue };
         let Some(slot) = st.slots.pop() else { break };
@@ -629,8 +674,6 @@ fn go_on(l: &mut Lent, moved: f32, dt: Option<f32>, clock: f64, talking: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nd_procgen::people::PersonKey;
-    use nd_procgen::people_near::{Carry, NearExtras};
 
     fn someone(base: PersonKey) -> Lent {
         let key = NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }, face: 1 };
@@ -646,6 +689,23 @@ mod tests {
             assert_eq!(proxy_range(CLOSE_BAND, false).end_margin, proxy_range(band, true).start_margin, "and the closest where the near one does");
         }
         assert!(candidate_reach() > STREET_BAND.1 + KEEP_PAST);
+    }
+
+    /// With every near figure lent, those of the farthest go to whoever is
+    /// nearer by some meters, one after the other.
+    #[test]
+    fn the_farthest_gives_way() {
+        let someone = |i: u32| Entity::from_raw_u32(i).unwrap();
+        let mut lent: Vec<(f32, Entity)> = (0..5).map(|i| (20.0 + 8.0 * i as f32, someone(i))).collect();
+        let mut gave = Vec::new();
+        for away in [6.0, 12.0, 25.0, 31.0] {
+            if let Some(e) = gives_way(&lent, away) {
+                gave.push(e);
+                lent.pop();
+            }
+        }
+        assert_eq!(gave, [4, 3, 2].map(someone), "the last is not farther by enough");
+        assert_eq!(gives_way(&[], 1.0), None);
     }
 
     /// The feet go as far as the ground: over a stretch walked at any pace the

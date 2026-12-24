@@ -1048,6 +1048,9 @@ pub struct GameRig {
     /// The two teams; the pitch under its lights, the ball and the lamps.
     pub players: Vec<StandIn>,
     pub pitch: Geometry,
+    /// [r45-people] The floodlights' light as one: where it is over the middle
+    /// of the pitch, how high, and the angle from straight down to the rim.
+    pub light: Option<(Vec3, f32, f32)>,
     pub outside: Vec<StandIn>,
     /// Car bays on the plaza, nearest the gates first: center (world, at
     /// the ground) and heading.
@@ -1070,10 +1073,10 @@ fn stand_row(row: usize, rows: usize, h: f32) -> (f32, f32) {
 /// has a face of their own.
 const FAN_LOOKS: u64 = 72;
 
-/// Someone come to the game (`h`: their own number): about half in the shirt
-/// of the home side, a few in the visitors', the rest as they go out.
-fn fan(seed: u64, h: u64, at: Vec3, yaw: f32, stance: Stance) -> StandIn {
-    let look = nd_sim::hash::mix(seed, h) % FAN_LOOKS;
+/// Someone come to the game (`look` of the crowd's, `h`: their own number):
+/// about half in the shirt of the home side, a few in the visitors', the rest
+/// as they go out.
+fn fan(seed: u64, look: u64, h: u64, at: Vec3, yaw: f32, stance: Stance) -> StandIn {
     let l = nd_sim::hash::mix(seed ^ 0xFA4, look);
     let duty = match look * 100 / FAN_LOOKS {
         0..=44 => Duty::HomeFan,
@@ -1094,6 +1097,10 @@ fn game_rig(g: &mut Geometry, c: &Ctx, center: Vec2, r: f32, ax: f32, ay: f32, h
     let mut rig = GameRig::default();
     let toward = |from: Vec3, to: Vec3| (to.z - from.z).atan2(to.x - from.x);
     let middle = f.at2(center, 0.0);
+    // Everyone's looks in an order of the stadium's own, each row a stretch
+    // further along it, so that nobody sits beside their double.
+    let mut looks: Vec<u64> = (0..FAN_LOOKS).collect();
+    looks.sort_by_key(|l| nd_sim::hash::mix(seed ^ 0x100C, *l));
     // The stands: rows of spectators up the rake, from just above the
     // touchline to under the rim.
     let rows = stand_rows(h);
@@ -1117,7 +1124,8 @@ fn game_rig(g: &mut Geometry, c: &Ctx, center: Vec2, r: f32, ax: f32, ay: f32, h
                 let yaw = toward(p, middle);
                 let up = nd_sim::hash::mix(seed, key ^ 0xC4) % 8 == 0;
                 let ahead = Vec3::new(yaw.cos(), 0.0, yaw.sin());
-                rig.stands.push(if up { fan(seed, key, p + ahead * 0.42 - Vec3::Y * 0.34, yaw, Stance::Cheer) } else { fan(seed, key, p + ahead * 0.10 - Vec3::Y * BENCH_SEAT, yaw, Stance::Bench) });
+                let look = looks[(i * per_seg + col + row * 29) % looks.len()];
+                rig.stands.push(if up { fan(seed, look, key, p + ahead * 0.42 - Vec3::Y * 0.34, yaw, Stance::Cheer) } else { fan(seed, look, key, p + ahead * 0.10 - Vec3::Y * BENCH_SEAT, yaw, Stance::Bench) });
             }
         }
     }
@@ -1140,6 +1148,10 @@ fn game_rig(g: &mut Geometry, c: &Ctx, center: Vec2, r: f32, ax: f32, ay: f32, h
     let ball = f.at2(center + Vec2::new(r * 0.04, 0.0), 0.21);
     let round: Vec<(f32, f32)> = (0..=6).map(|k| (k as f32 / 6.0 * std::f32::consts::PI).sin_cos()).map(|(s, c)| (0.11 * s, ball.y - 0.11 * c)).collect();
     rig.pitch.part(Matte).lathe(Vec2::new(ball.x, ball.z), &round, 10, rgba([0.92, 0.92, 0.90]));
+    let wide = r * ax.max(ay);
+    // (High up, so that little of it falls outside the walls.)
+    let high = h + 3.0 * wide;
+    rig.light = Some((f.at2(center, high), high, (wide / (high - h)).atan()));
     // Brighter lamps on the masts while the game is on.
     for k in 0..4 {
         let a = (k as f32 + 0.5) / 4.0 * TAU;
@@ -1160,7 +1172,7 @@ fn game_rig(g: &mut Geometry, c: &Ctx, center: Vec2, r: f32, ax: f32, ay: f32, h
             let h = nd_sim::hash::mix(seed, 0xA300 + k);
             // By twos and threes, turned to someone near by, or to the gate.
             let near = rig.outside.iter().map(|o| o.at).filter(|o| o.distance(p) < 2.2).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)));
-            rig.outside.push(fan(seed, h, p, toward(p, near.unwrap_or(f.at2(gate, 0.0))), Stance::Up));
+            rig.outside.push(fan(seed, looks[rig.outside.len() % looks.len()], h, p, toward(p, near.unwrap_or(f.at2(gate, 0.0))), Stance::Up));
         }
     }
     // Car bays on the plaza clear of the bowl, nearest the gates first.

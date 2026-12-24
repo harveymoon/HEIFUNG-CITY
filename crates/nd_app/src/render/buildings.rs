@@ -123,8 +123,8 @@ pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world:
     nd_procgen::terrain::raise_geometry(&mut g, world.lot_pad(b.lot));
     // [r25-viewdeck] Its observatory domes and coin-op viewers as drawn.
     super::observatory::keep(id, &g.domes, &g.viewers);
-    // [r45-people] Where a site's crew stand on the slab as drawn.
-    crate::machine_select::keep_slab(id, std::mem::take(&mut g.footholds));
+    // [r45-people] Where a site's crew stand on it as drawn.
+    crate::machine_select::keep_slab(id, b.construction.is_some().then(|| std::mem::take(&mut g.footholds)));
     if g.has_detail() {
         let mut d = Geometry::default();
         d.detail = std::mem::take(&mut g.detail);

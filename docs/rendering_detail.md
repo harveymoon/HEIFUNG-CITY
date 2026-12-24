@@ -230,7 +230,8 @@ the normals of back faces: the surface shader does, but for hair.)
 citizen is drawn by `citizens.rs`, dressed for what they do there (`duty_of`,
 `Crowd::duties`: site and clean-up crews, crane operators, cooks, bathers), and
 stands where they work (`Crowd::spots`, `Crowd::floors`: a slab, a metro's
-platform in the Underground view). All others are an entity with a
+platform in the Underground view; whoever has the middle seat of a beach spot
+with a lounger lies on it, `shore::spread_at`). All others are an entity with a
 `stand_ins::Someone` (a key, a size, a seed, walking or not, hidden or not)
 placed by its `Transform`; `stand_ins::sync_stand_ins` gives them their far
 figures and puts them among the near figures' candidates. They are:
@@ -246,8 +247,12 @@ figures and puts them among the near figures' candidates. They are:
 | a jet ski's rider | `render/boats.rs`: whoever the simulation has aboard |
 
 They have 512 looks to themselves (`StandIns`), so a rush hour cannot leave a
-fire without its crew.
+fire without its crew. A stadium's crowd is lit at night by its floodlights
+(one spot light over the pitch while a game is on, `GameRig::light`).
 
+- The pipelines for people are made with the city's, behind the load card: one
+  figure of each level with no size is always at the eye (`near_people::warm_up`).
+  Without it the first to come near were holes in the picture for a second or two.
 - Far looks: a tick of a rush hour brings dozens of new ones. The nearest have
   first claim on the cache's 1,024 places (`FigureCache::claim`); those that got
   one and are missing are built together, side by side on the compute pool
@@ -261,7 +266,7 @@ fire without its crew.
 - Pictures without the game, as the game draws them (its material, lights and
   anti-aliasing): `cargo build -p nd_app --profile fast --features probes
   --example people_stage`, then from the worktree
-  `people_stage <out.png> crowd|faces|styles|ages|outfits|sits|duties|stances|walk|<one look> [hour] [near] [n= from= rain=1 outfit= style= woman= years= ...]`;
+  `people_stage <out.png> crowd|faces|styles|ages|outfits|sits|duties|stances|walk|<one look> [hour] [near] [n= from= rain=1 outfit= style= woman= years= carry= ...]`;
   hour + 100 is shade, + 200 overcast. It reads the shader from the source, so a
   change to it needs no build.
 - Plain shapes and poses: `cargo build -p nd_procgen --features probes

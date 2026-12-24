@@ -723,7 +723,7 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
         }
     }
     let seed = c.seed;
-    beach_crowd(g, benches, seed, state.night);
+    beach_crowd(g, benches, state.night);
     if let Some([x, y]) = state.fire {
         let at = Vec2::new(x as f32, y as f32) * 0.1;
         if nd_sim::zoning::point_in_polygon(at, &lot) {
@@ -752,6 +752,25 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
     }
 }
 
+/// [r45-people] What a beach has by day where someone may sit down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spread {
+    Umbrella,
+    Lounger,
+    Towel,
+}
+
+/// How high the top of a lounger is over the sand.
+pub const LOUNGER_TOP: f32 = 0.36;
+
+/// What lies on the spot at `p`, by where it is (so that whoever is on it can
+/// be drawn on it), and a number for its colors.
+pub fn spread_at(p: Vec2) -> (Spread, u64) {
+    let (x, y) = nd_sim::world::benches::seat_key(p);
+    let h = hash(x as u64, y as u64);
+    (if h % 5 < 2 { Spread::Umbrella } else if h % 5 == 2 { Spread::Lounger } else { Spread::Towel }, h)
+}
+
 /// A beach's towels, umbrellas and loungers. [beaches] (H2) After dark the
 /// umbrellas and towels are packed away: only the loungers stay out,
 /// stacked in pairs. [r31-island] (PT31-6) No figures: the bathers were
@@ -759,14 +778,14 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
 /// same towel sat inside one); the sim's people on the sand are drawn as
 /// themselves, and the rest of the hour's crowd by the renderer with
 /// today's figure on the towels nobody real holds (`render/beach_crowd.rs`).
-fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, night: bool) {
-    for (i, (p, yaw)) in benches.iter().enumerate() {
-        let h = hash(seed, i as u64);
+fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], night: bool) {
+    for (p, yaw) in benches {
+        let (spread, h) = spread_at(*p);
         let col = BRIGHT[(h % BRIGHT.len() as u64) as usize];
         let along = Vec2::new(yaw.cos(), yaw.sin());
         let towel_yaw = yaw + FRAC_PI_2;
         if night {
-            if h % 5 == 2 {
+            if spread == Spread::Lounger {
                 for k in 0..2 {
                     let y = 0.32 + k as f32 * 0.14;
                     g.part(Matte).boxed(Vec3::new(p.x, y, p.y), Vec3::new(0.65, 0.08, 1.9), towel_yaw, rgba(WHITE));
@@ -774,19 +793,23 @@ fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, night: bool
             }
             continue;
         }
-        match h % 5 {
-            0 | 1 => {
+        match spread {
+            Spread::Umbrella => {
                 // An umbrella over a towel.
                 g.part(Matte).boxed(Vec3::new(p.x - along.x * 0.4, 1.1, p.y - along.y * 0.4), Vec3::new(0.05, 2.2, 0.05), 0.0, rgba(WHITE));
                 g.part(Tarp).cylinder(*p - along * 0.4, 1.3, 0.08, 1.95, 2.35, 8, rgba(BRIGHT[((h >> 8) % BRIGHT.len() as u64) as usize]));
                 g.part(Matte).boxed(Vec3::new(p.x, 0.08, p.y), Vec3::new(0.9, 0.02, 1.9), towel_yaw, rgba(col));
             }
-            2 => {
-                // A lounger.
-                g.part(Matte).boxed(Vec3::new(p.x, 0.32, p.y), Vec3::new(0.65, 0.08, 1.9), towel_yaw, rgba(WHITE));
-                g.part(Matte).boxed(Vec3::new(p.x - along.x * 0.75, 0.5, p.y - along.y * 0.75), Vec3::new(0.65, 0.06, 0.45), towel_yaw, rgba(WHITE));
+            Spread::Lounger => {
+                // Folded flat, on four legs, a pad for the head.
+                g.part(Matte).boxed(Vec3::new(p.x, LOUNGER_TOP - 0.04, p.y), Vec3::new(0.65, 0.08, 1.9), towel_yaw, rgba(WHITE));
+                g.part(Matte).boxed(Vec3::new(p.x - along.x * 0.62, LOUNGER_TOP + 0.02, p.y - along.y * 0.62), Vec3::new(0.46, 0.05, 0.30), towel_yaw, rgba(col));
+                for (s, t) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+                    let leg = *p + along * (s * 0.80) + along.perp() * (t * 0.27);
+                    g.part(Matte).boxed(Vec3::new(leg.x, 0.16, leg.y), Vec3::new(0.05, 0.26, 0.05), towel_yaw, rgba(WHITE));
+                }
             }
-            _ => {
+            Spread::Towel => {
                 g.part(Matte).boxed(Vec3::new(p.x, 0.08, p.y), Vec3::new(0.9, 0.02, 1.9), towel_yaw, rgba(col));
             }
         }

@@ -62,8 +62,8 @@ pub(super) struct Crowd {
     /// [r45-people] Who is dressed for work: the crews on sites, clean-ups and
     /// in cabs, the cooks at open food trucks.
     pub(super) duties: FastMap<CitizenId, Duty>,
-    /// The height of what those stand on who are not on the ground: a site's
-    /// slab, a metro's platform.
+    /// The height of what those are on who are not on the ground: a site's
+    /// slab, a metro's platform, a lounger.
     pub(super) floors: FastMap<CitizenId, f32>,
     pub(super) down: HashSet<CitizenId>,
     /// [r11-adopt-frames] The households sleeping rough, gathered once (each
@@ -152,6 +152,8 @@ impl Crowd {
                 self.spots.insert(cook, (food_trucks::cook_spot(&pitch), to.y.atan2(to.x)));
             }
         }
+        // Someone with a lounger on the beach lies on it.
+        self.floors.extend(beach_crowd::on_loungers(w));
         // In the Underground view those waiting for a metro, on its platform.
         if key.2 {
             for (id, at, facing, floor) in subway::platform_spots(w) {

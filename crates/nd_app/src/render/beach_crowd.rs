@@ -14,7 +14,9 @@
 
 use super::stand_ins::{self, Someone};
 use super::*;
+use nd_procgen::buildings::shore::{shore_look, spread_at, Spread, LOUNGER_TOP};
 use nd_procgen::people::{person_key, Duty, PersonKey, Stance};
+use nd_sim::world::benches::seat_key;
 
 /// A towel spot this near a real sitter's seat is theirs.
 const TAKEN: f32 = 1.4;
@@ -29,6 +31,8 @@ pub(super) struct Bather {
     /// face (sitting).
     pub dir: SVec2,
     pub lying: bool,
+    /// How high what they lie on is: a lounger, or the sand.
+    pub up: f32,
     pub key: PersonKey,
     pub stature: f32,
     pub seed: u64,
@@ -53,13 +57,14 @@ pub(super) fn bathers_on(spots: &[(SVec2, f32)], taken: &[SVec2], n: usize, seed
         let age = 16 + (h % 50) as u8;
         let class = nd_sim::Tier::ALL[((h >> 8) % 3) as usize];
         let look = nd_sim::looks::Appearance::of_seed(h, age, class);
-        let lying = (h >> 16) % 5 < 3;
+        let lounger = spread_at(p).0 == Spread::Lounger;
+        let lying = lounger || (h >> 16) % 5 < 3;
         let key = PersonKey { duty: Duty::Swim, stance: if lying { Stance::Lie } else { Stance::Ground }, ..person_key(&look, age, class, false) };
         // The towel runs along `along`; the old figure's head lay at its
         // back end (`p - along`). Sitting up, they look out to sea.
         let along = SVec2::new(yaw.cos(), yaw.sin());
         let dir = if lying { -along } else if sea != SVec2::ZERO { sea } else { along };
-        out.push(Bather { at: p, dir, lying, key, stature: look.stature(age), seed: h });
+        out.push(Bather { at: p, dir, lying, up: if lounger { LOUNGER_TOP } else { 0.0 }, key, stature: look.stature(age), seed: h });
     }
     out
 }
@@ -69,7 +74,22 @@ pub(super) fn bathers_on(spots: &[(SVec2, f32)], taken: &[SVec2], n: usize, seed
 pub(super) fn bather_transform(b: &Bather, ground: f32) -> Transform {
     // The figures face local +X; one on their back has the feet that way.
     let ahead = if b.lying { -b.dir } else { b.dir };
-    Transform { translation: Vec3::new(b.at.x, ground + 0.03, b.at.y), rotation: Quat::from_rotation_y(-ahead.y.atan2(ahead.x)), scale: Vec3::splat(b.stature) }
+    Transform { translation: Vec3::new(b.at.x, ground + b.up + 0.03, b.at.y), rotation: Quat::from_rotation_y(-ahead.y.atan2(ahead.x)), scale: Vec3::splat(b.stature) }
+}
+
+/// [r45-people] Those of the sim's people whose seat on a beach by day is a
+/// lounger (the middle one of a spot's three seats), and how high its top is.
+pub(super) fn on_loungers(w: &nd_sim::World) -> Vec<(CitizenId, f32)> {
+    if nd_sim::shore::umbrellas_down(w.clock.minute_of_day() as f32 / 60.0) {
+        return Vec::new();
+    }
+    let on = |(key, seat): (&nd_sim::world::benches::SeatKey, &nd_sim::world::benches::Seat)| {
+        let nd_sim::Activity::Sitting { park, at } = w.citizens.get(seat.who)?.activity else { return None };
+        let lot = w.buildings.get(park)?.lot;
+        let there = seat.bench == *key && seat_key(at) == *key && w.lots.get(lot)?.shore.beach && spread_at(at).0 == Spread::Lounger;
+        there.then(|| (seat.who, w.lot_pad(lot) + LOUNGER_TOP + 0.02))
+    };
+    w.seats.taken.iter().filter_map(on).collect()
 }
 
 pub(super) fn sync_beach_crowd(mut commands: Commands, sim: Res<Sim>, time: Res<Time>, mut state: Local<(Option<u64>, f32, u64)>, mut pool: Local<Vec<Entity>>, mut q: Query<(&mut Someone, &mut Transform)>) {
@@ -123,7 +143,7 @@ pub(super) fn sync_beach_crowd(mut commands: Commands, sim: Res<Sim>, time: Res<
             if !lot.shore.beach {
                 continue;
             }
-            let Some(look) = nd_procgen::buildings::shore::shore_look(w, bid).and_then(|l| l.beach) else { continue };
+            let Some(look) = shore_look(w, bid).and_then(|l| l.beach) else { continue };
             if look.night || look.closed || look.bathers == 0 {
                 continue;
             }
@@ -161,6 +181,8 @@ mod tests {
         // Never more than the free towels.
         assert_eq!(bathers_on(&spots, &taken, 500, 9, SVec2::Y).len(), spots.len() - 2);
         assert!(a.iter().any(|b| b.lying) && a.iter().any(|b| !b.lying));
+        // Whoever has a lounger lies on it.
+        assert!(a.iter().any(|b| b.up > 0.0) && a.iter().all(|b| (b.up > 0.0) == (spread_at(b.at).0 == Spread::Lounger) && (b.lying || b.up == 0.0)));
     }
 
     /// Lying: on their back (the face up), the head toward `dir`, the middle of
@@ -168,7 +190,7 @@ mod tests {
     #[test]
     fn a_lying_bather_is_on_their_back_along_the_towel() {
         let spots = towels();
-        let b = bathers_on(&spots, &[], 40, 3, SVec2::Y).into_iter().find(|b| b.lying).expect("someone lying");
+        let b = bathers_on(&spots, &[], 40, 3, SVec2::Y).into_iter().find(|b| b.lying && b.up == 0.0).expect("someone lying");
         let t = bather_transform(&b, 2.0);
         let m = nd_procgen::people::person_mesh(&b.key);
         let p: Vec<Vec3> = m.positions.iter().map(|p| t.transform_point(Vec3::from(*p))).collect();

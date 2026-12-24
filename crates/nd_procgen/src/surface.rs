@@ -389,8 +389,9 @@ pub struct Geometry {
     /// (swimmers, the dealers of a park let go): the renderer draws them as
     /// it draws everyone.
     pub people: Vec<crate::people::StandIn>,
-    /// [r45-people] Where a building site's crew may stand on the slab being
-    /// worked. The renderer stands the site's own people there.
+    /// [r45-people] Where a building site's crew may stand, up on the deck
+    /// being worked and in the yard by turns. The renderer stands the site's
+    /// own people there.
     pub footholds: Vec<glam::Vec3>,
     /// Where [`Geometry::part`] sends what is drawn now.
     lod: Lod,

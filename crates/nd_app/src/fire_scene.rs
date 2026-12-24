@@ -309,7 +309,10 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
     // Never on the road side of the engine (in the traffic): at least
     // `CREW_OFF_ENGINE` towards the building from its middle.
     let back_off = |want: f32| want.min((dist - CREW_OFF_ENGINE).max(0.0));
-    let nozzle_at = face - to_b * back_off((dist * 0.45).clamp(5.0, 11.0)) + perp * 3.5;
+    // [r45-people] And on dry land: a canal may run between the two.
+    let stand = |back: f32, aside: f32| face - to_b * back_off(back) + perp * aside;
+    let usual = (dist * 0.45).clamp(5.0, 11.0);
+    let nozzle_at = [(usual, 3.5), (3.0, 3.5), (usual, -3.5), (3.0, -3.5), (dist, 3.5)].map(|(b, a)| stand(b, a)).into_iter().find(|q| w.landscape.is_flat() || !w.landscape.is_water(*q)).unwrap_or(stand(usual, 3.5));
     // Where the hand line's water lands: over a low roof, else the facade
     // a few floors up.
     let hand_goal = if height <= 16.0 { world(face + (centre - face).normalize_or_zero() * depth.min(3.0), face_ground + height + 0.3) } else { world(face, face_ground + height.min(13.0)) };

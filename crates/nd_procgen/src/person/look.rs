@@ -14,7 +14,7 @@
 //! color's alpha: at the closest level the shader leaves out the strands
 //! beyond that, one by one, which is what makes a hairline.
 
-use super::body::{add_part, packed, Body, Painted, Painter, Rig, Spot, Stuff};
+use super::body::{add_part, packed, unpack_aux, Body, Painted, Painter, Rig, Spot, Stuff};
 use super::cloth::{light, mix, mul, Rgb};
 use super::pose;
 use super::wardrobe::{dress, Dressed, Garment};
@@ -22,7 +22,7 @@ use crate::hash::hash2;
 use crate::people::{hair_rgb, PersonKey, Stance, SKIN_STEPS};
 use crate::people_near::NearKey;
 use crate::MeshData;
-use nd_people::{corner, part, Level, Part, INSIDE, SCALP};
+use nd_people::{bone, corner, part, Level, Part, INSIDE, SCALP};
 use nd_sim::looks::{HairStyle, CHILD_FIGURE_CROWN_M, FIGURE_CROWN_M};
 
 /// A part someone is made of or wears.
@@ -231,6 +231,16 @@ impl FaceMarks {
     }
 }
 
+/// What hangs over the hips, and what is on the legs under it.
+const TOPS: [&str; 8] = ["tee", "sweater", "shirt", "hoodie", "workjacket", "puffer", "jacket", "coat"];
+const LEGS: [&str; 4] = ["pants", "jeans", "shorts", "skirt"];
+
+/// Whether a corner goes with an arm.
+fn on_an_arm(aux: [f32; 2]) -> bool {
+    let (b, w, _) = unpack_aux(aux);
+    bone::SIDE.iter().any(|s| b.iter().zip(w).any(|(b, w)| w > 0.4 && (s + bone::UPPER_ARM..=s + bone::THUMB).contains(b)))
+}
+
 impl Look {
     /// The joints of a key's body in its clothes, without the rest of its
     /// look.
@@ -344,12 +354,37 @@ impl Look {
         Look { rig, stance: k.stance, apron: clothes.apron, accent: clothes.accent, mix: mix_, face: face_seed.map_or(Vec::new(), |s| face(s, k.child)), wears }
     }
 
-    /// The parts put together at a level, standing as they were drawn.
-    pub fn mesh(&self, level: Level) -> MeshData {
-        let mut m = MeshData::default();
+    /// The parts one after the other, and at which corner and which index each
+    /// of them begins.
+    fn put_together(&self, level: Level) -> (MeshData, Vec<[usize; 2]>) {
+        let (mut m, mut from) = (MeshData::default(), vec![[0; 2]]);
         for w in &self.wears {
             add_part(&mut m, w.part, level, &self.mix, &self.face, &self.rig, w.without, &w.paint);
+            from.push([m.positions.len(), m.indices.len()]);
         }
+        if level == Level::Far {
+            self.tuck_in(&mut m, &from);
+        }
+        (m, from)
+    }
+
+    /// At the far level's few corners a top fits so loosely that what is on
+    /// the legs came out through it, dark specks along a light shirt's hem:
+    /// what is under the top there is drawn in by a few centimeters.
+    fn tuck_in(&self, m: &mut MeshData, from: &[[usize; 2]]) {
+        let of = |list: &'static [&'static str]| self.wears.iter().enumerate().filter(move |(_, w)| list.contains(&w.part.name)).flat_map(move |(i, _)| from[i][0]..from[i + 1][0]);
+        let hem = of(&TOPS).filter(|i| !on_an_arm(m.aux[*i])).map(|i| m.positions[i][1]).fold(f32::MAX, f32::min);
+        let axis = self.rig.joint[bone::PELVIS].x;
+        for i in of(&LEGS).collect::<Vec<_>>() {
+            let p = &mut m.positions[i];
+            let k = 1.0 - 0.28 * ((p[1] - hem) / 0.02).clamp(0.0, 1.0);
+            (p[0], p[2]) = (axis + (p[0] - axis) * k, p[2] * k);
+        }
+    }
+
+    /// The parts put together at a level, standing as they were drawn.
+    pub fn mesh(&self, level: Level) -> MeshData {
+        let mut m = self.put_together(level).0;
         // What they wear lies flat on what they sit or lie on.
         if let Some((doing, on)) = pose::resting(self.stance) {
             pose::press(&mut m, &self.rig, doing, on);
@@ -369,21 +404,14 @@ mod tests {
     use super::*;
     use crate::people::{Duty, YEARS};
     use crate::people_near::{Carry, NearExtras};
-    use crate::person::body::unpack_aux;
     use glam::Vec3;
-    use nd_people::bone;
 
     impl Look {
         /// The faces of one of its parts, but those of the arms.
         fn faces(&self, name: &str, level: Level) -> Vec<[Vec3; 3]> {
-            let w = self.wears.iter().find(|w| w.part.name == name).expect("a part of it");
-            let mut m = MeshData::default();
-            add_part(&mut m, w.part, level, &self.mix, &self.face, &self.rig, w.without, &w.paint);
-            let arm = |i: &u32| {
-                let (b, w, _) = unpack_aux(m.aux[*i as usize]);
-                bone::SIDE.iter().any(|s| b.iter().zip(w).any(|(b, w)| w > 0.4 && (s + bone::UPPER_ARM..=s + bone::THUMB).contains(b)))
-            };
-            m.indices.chunks_exact(3).filter(|t| !t.iter().any(arm)).map(|t| [0, 1, 2].map(|i| m.positions[t[i] as usize].into())).collect()
+            let i = self.wears.iter().position(|w| w.part.name == name).expect("a part of it");
+            let (m, from) = self.put_together(level);
+            m.indices[from[i][1]..from[i + 1][1]].chunks_exact(3).filter(|t| !t.iter().any(|i| on_an_arm(m.aux[*i as usize]))).map(|t| [0, 1, 2].map(|i| m.positions[t[i] as usize].into())).collect()
         }
     }
 
@@ -406,19 +434,20 @@ mod tests {
     #[test]
     fn a_top_hangs_over_what_is_on_the_legs() {
         let mut seen = std::collections::BTreeMap::<_, usize>::new();
+        let mut afar = (0, 0);
         for i in 0..900u64 {
             let years = YEARS[(i % YEARS.len() as u64) as usize];
             let k = PersonKey { woman: i % 4 != 0, years, child: years < 13, build: (i / 5 % 3) as u8, outfit: [0, 4, 1, 2, 4, 0, 3][(i % 7) as usize], wear: (i * 37 % 256) as u8, fav: [(i % 22) as u8, 3], ..PersonKey::default() };
             let look = Look::of(&k, None);
             let one = |list: &[&'static str]| look.parts().into_iter().find(|p| list.contains(p));
-            let (Some(top), Some(legs)) = (one(&["tee", "sweater", "shirt", "hoodie", "workjacket", "puffer", "jacket"]), one(&["pants", "jeans", "shorts", "skirt"])) else { continue };
+            let (Some(top), Some(legs)) = (one(&TOPS[..7]), one(&LEGS)) else { continue };
             // (Some of each pair, on different bodies.)
             let n = seen.entry((top, legs)).or_default();
             *n += 1;
             if *n > 5 {
                 continue;
             }
-            for level in [Level::Near, Level::Closest] {
+            for level in [Level::Far, Level::Near, Level::Closest] {
                 let (over, under) = (look.faces(top, level), look.faces(legs, level));
                 let hem = over.iter().flatten().map(|p| p.y).fold(f32::MAX, f32::min);
                 let axis = look.rig.joint[bone::PELVIS];
@@ -432,9 +461,16 @@ mod tests {
                         out += usize::from(o > 0.0 && u > o);
                     }
                 }
+                // (From afar, on a dozen corners, here and there. What is open
+                // in front, or gathered at the hem, shows them as it should.)
+                if level == Level::Far {
+                    afar = if ["jacket", "sweater"].contains(&top) { afar } else { (afar.0 + out, afar.1 + met) };
+                    continue;
+                }
                 assert!(met > 90 && out * 40 <= met, "{legs} out of {top} at {out} of {met} places, {level:?}: {k:?}");
             }
         }
+        assert!(afar.0 * 9 <= afar.1, "what is on the legs comes out at {} of {} places from afar", afar.0, afar.1);
         assert!(seen.keys().filter(|(_, legs)| *legs == "skirt").count() >= 2 && seen.len() >= 12, "{seen:?}");
     }
 
