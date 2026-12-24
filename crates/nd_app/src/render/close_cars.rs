@@ -198,6 +198,8 @@ pub(super) struct CloseCars {
     jobs: HashMap<VehicleModel, Task<Option<Built>>>,
     lent: HashMap<Entity, Lent>,
     sitters: HashMap<SitterKey, (Handle<Mesh>, u64)>,
+    /// What the people in the cabins are drawn in ([`indoors`]).
+    skin: Option<Handle<StandardMaterial>>,
     /// The reach in use (m): [`reach`], or less where many cars stand.
     now: f32,
     frame: u64,
@@ -205,6 +207,13 @@ pub(super) struct CloseCars {
     /// For `status`: closest models out, their triangles.
     pub(super) out: usize,
     pub(super) triangles: usize,
+}
+
+/// The crowd's material as it looks in a cabin: less light comes in, and
+/// nobody's clothes shine after dark (behind a car's window they were the
+/// brightest thing in the street).
+fn indoors(crowd: &StandardMaterial) -> StandardMaterial {
+    StandardMaterial { base_color: Color::linear_rgb(0.62, 0.62, 0.62), emissive: LinearRgba::BLACK, emissive_texture: None, ..crowd.clone() }
 }
 
 fn close_visibility(r: f32) -> VisibilityRange {
@@ -274,7 +283,7 @@ pub(super) fn sync_close_cars(
     (vr, wr, people): (Res<VehicleRender>, Res<WheelRender>, Res<PeopleRender>),
     mut cc: ResMut<CloseCars>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut paints: ResMut<Assets<CarPaintMaterial>>,
+    (mut paints, mut std): (ResMut<Assets<CarPaintMaterial>>, ResMut<Assets<StandardMaterial>>),
     cams: Query<&GlobalTransform, With<OrbitCamera>>,
     cars: Query<(Entity, &GlobalTransform, &CloseUp, &InheritedVisibility, Option<&Driven>, Option<&Children>, Option<&Aboard>, Option<&Rolls>)>,
     near: Query<(), (With<CarDetail>, Without<CloseTag>, Without<WheelTag>)>,
@@ -417,7 +426,11 @@ pub(super) fn sync_close_cars(
     }
     // ── the turning wheels, and who is aboard ──
     let w = &sim.world;
-    let skin = people.material_handle();
+    if cc.skin.is_none() {
+        let m = people.material_handle().and_then(|h| std.get(&h).map(indoors));
+        cc.skin = m.map(|m| std.add(m));
+    }
+    let skin = cc.skin.clone();
     let mut fresh = SITTERS_A_FRAME;
     let frame = cc.frame;
     for (e, l) in cc.lent.iter_mut() {

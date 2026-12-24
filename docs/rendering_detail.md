@@ -203,7 +203,9 @@ wheel, then its passengers (a cab's rider while the meter runs, a bus's
 passengers, a unit's crew until it is out on scene), in the cabin's seats
 (`VehicleMesh::seats`) as the near figure in the pose
 `people_near::seated_person_mesh`; a driver nobody is named for is a plain
-person picked from the vehicle's id. Parked cars are empty.
+person picked from the vehicle's id. Parked cars are empty. They wear the
+crowd's material without its glow, a little darker (`close_cars::indoors`):
+the light strips on clothes outshone the street behind a car's window.
 
 **Switched lamps** (`render/switch_lamps.rs`): a body has its roof sign or
 warning lamps dark; their shining selves are meshes of their own
