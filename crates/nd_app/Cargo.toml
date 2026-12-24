@@ -15,6 +15,8 @@ bevy_egui = "0.42"
 nd_sim = { workspace = true }
 nd_procgen = { workspace = true }
 nd_textures = { path = "../nd_textures" }
+# [r45-people] The pictures of faces, hair and folds that people wear.
+nd_people = { path = "../nd_people" }
 nd_minds = { workspace = true }
 # [sound] The synthesised sound engine (cpal underneath, already in the tree via Bevy).
 nd_audio = { workspace = true }
@@ -58,3 +60,9 @@ heap-count = []
 # working directory; RUST_LOG=warn turns the spans off), for finding the
 # costly systems. Off in the game.
 trace = ["bevy/trace_chrome"]
+# [r45-people] The examples that are tools (`people_stage`).
+probes = []
+
+[[example]]
+name = "people_stage"
+required-features = ["probes"]

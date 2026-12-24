@@ -15,10 +15,13 @@
 //! time needs to keep a swinging arm sharp. The bones travel with the frame
 //! they belong to (extracted, then written in the render world).
 //!
-//! **The surface.** The fragment shader reads what a vertex is made of (cloth,
-//! skin, an eye, hair, leather, something lit, metal) and how much sky it
-//! sees (the color's alpha, baked in `assets/people`).
+//! **The surface** (`people_surface.wgsl`). The fragment shader reads what a
+//! vertex is made of (cloth, skin, an eye, hair, leather, something lit,
+//! metal), how much sky it sees (the color's alpha, baked in
+//! `assets/people`), and in the tangent, which nothing else here needs, the
+//! four numbers of its look (`nd_procgen::person::body::add_part`).
 
+use super::dds::dds_layers;
 use super::*;
 use bevy::asset::uuid_handle;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -49,6 +52,41 @@ pub(super) struct PeopleRig {
     pub params: Vec4,
     #[storage(101, read_only, buffer)]
     pub bones: Buffer,
+    /// What people wear, a layer a cloth ([`CLOTHS`]): its grain, and which
+    /// way its threads lean.
+    #[texture(102, dimension = "2d_array")]
+    #[sampler(103)]
+    pub cloth_color: Handle<Image>,
+    #[texture(104, dimension = "2d_array")]
+    pub cloth_normal: Handle<Image>,
+}
+
+/// The cloths by layer (`nd_procgen::person::body::Fabric`).
+const CLOTHS: [&str; 8] = ["cloth_jersey", "cloth_poplin", "cloth_sweat", "cloth_knit", "cloth_denim", "cloth_wool", "cloth_twill", "cloth_leather"];
+
+/// The pictures of [`PeopleRig`], once for all its materials.
+#[derive(Clone)]
+pub(super) struct Pictures {
+    cloth_color: Handle<Image>,
+    cloth_normal: Handle<Image>,
+}
+
+impl Pictures {
+    pub(super) fn new(images: &mut Assets<Image>, bc: bool) -> Self {
+        let sets = CLOTHS.map(|n| nd_textures::get(n).unwrap_or_else(|| panic!("no texture set {n}")));
+        let read = |b: &'static [u8]| nd_textures::parse(b).expect("an embedded texture reads");
+        let mut normals: Vec<_> = sets.iter().map(|s| read(s.normal)).collect();
+        normals.push(read(nd_people::WRINKLES));
+        Pictures {
+            cloth_color: images.add(dds_layers(&sets.map(|s| read(s.albedo)), bc)),
+            cloth_normal: images.add(dds_layers(&normals, bc)),
+        }
+    }
+
+    /// Everyone's material, glowing by `params`.
+    pub(super) fn material(&self, params: Vec4, bones: Buffer) -> RigMaterial {
+        RigMaterial { base: base(), extension: PeopleRig { params, bones, cloth_color: self.cloth_color.clone(), cloth_normal: self.cloth_normal.clone() } }
+    }
 }
 
 impl MaterialExtension for PeopleRig {
@@ -69,7 +107,7 @@ impl MaterialExtension for PeopleRig {
 
 /// What everyone's material starts from: the vertex colors are the looks;
 /// both sides of a cloth are drawn (one sees into collars and cuffs).
-pub(super) fn base() -> StandardMaterial {
+fn base() -> StandardMaterial {
     StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.9, reflectance: 0.35, double_sided: true, cull_mode: None, ..default() }
 }
 
@@ -155,8 +193,11 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.uv = vertex.uv;
 #endif
 #ifdef VERTEX_UVS_B
-    // On to the surface: what this is made of.
+    // On to the surface: what this is made of, and its look.
     out.uv_b = vec2<f32>(f32(u32(vertex.uv_b.x) >> 20u), 0.0);
+#endif
+#ifdef VERTEX_TANGENTS
+    out.world_tangent = vertex.tangent;
 #endif
 #ifdef VERTEX_COLORS
     out.color = vertex.color;
@@ -220,85 +261,8 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 }
 "#;
 
-const SURFACE_HEAD: &str = r#"
-#import bevy_pbr::{
-    pbr_fragment::pbr_input_from_standard_material,
-    forward_io::{VertexOutput, FragmentOutput},
-    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
-}
-#ifdef VISIBILITY_RANGE_DITHER
-#import bevy_pbr::pbr_functions::visibility_range_dither
-#endif
-
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> people: vec4<f32>;
-"#;
-
-/// The surface of what a vertex is made of (`person::Stuff`). Kept apart from
-/// the entry point so a test can validate it with naga.
-const SURFACE_FN: &str = r#"
-struct PersonSurface {
-    base: vec3<f32>,
-    rough: f32,
-    metal: f32,
-    refl: f32,
-    glow: f32,
-}
-
-// `ndv`: how squarely we look at it.
-fn person_surface(kind: u32, color: vec3<f32>, uv: vec2<f32>, ndv: f32) -> PersonSurface {
-    var s = PersonSurface(color, 0.92, 0.0, 0.30, 0.0);
-    let edge = pow(1.0 - ndv, 3.0);
-    switch kind {
-        case 0u: {
-            // Cloth: the light caught in its fuzz at the edges.
-            s.base = color + (color * 0.6 + vec3(0.012)) * edge * 0.55;
-        }
-        case 1u: { s.rough = 0.56; s.refl = 0.38; }
-        case 2u: {
-            // An eye from its rings: pupil, iris, its dark rim, the white.
-            let v = uv.y;
-            let ray = 0.86 + 0.14 * sin(uv.x * 157.0) * sin(uv.x * 88.0 + 1.3);
-            var c = mix(vec3(0.004), color * ray, smoothstep(0.16, 0.20, v));
-            c = mix(c, color * 0.30, smoothstep(0.38, 0.46, v));
-            s.base = mix(c, vec3(0.43, 0.40, 0.375), smoothstep(0.455, 0.53, v));
-            s.rough = 0.09;
-            s.refl = 0.55;
-        }
-        case 3u: { s.rough = 0.62; s.refl = 0.35; }
-        case 4u: { s.rough = 0.58; s.refl = 0.42; }
-        case 5u: { s.rough = 0.25; s.glow = 1.0; }
-        default: { s.rough = 0.34; s.metal = 1.0; }
-    }
-    return s;
-}
-"#;
-
-const SURFACE_MAIN: &str = r#"
-@fragment
-fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
-#ifdef VISIBILITY_RANGE_DITHER
-    visibility_range_dither(in.position, in.visibility_range_dither);
-#endif
-    var pbr_input = pbr_input_from_standard_material(in, is_front);
-    let ndv = clamp(dot(pbr_input.N, pbr_input.V), 0.0, 1.0);
-    let s = person_surface(u32(in.uv_b.x + 0.5), in.color.rgb, in.uv, ndv);
-    // The inside of a collar or a sleeve sees little sky.
-    let sky = in.color.a * select(0.35, 1.0, is_front);
-    pbr_input.material.base_color = vec4(s.base * mix(0.62, 1.0, sky), 1.0);
-    pbr_input.material.perceptual_roughness = s.rough;
-    pbr_input.material.metallic = s.metal;
-    pbr_input.material.reflectance = vec3(s.refl);
-    pbr_input.diffuse_occlusion *= sky;
-    pbr_input.specular_occlusion *= sky;
-    // Selected or spotlit: lit in their own colors, bright at the edges.
-    let marked = (s.base * 0.45 + 0.4 * pow(1.0 - ndv, 2.5)) * people.yzw;
-    pbr_input.material.emissive += vec4(in.color.rgb * s.glow * mix(0.7, 2.6, people.x) + marked, 0.0);
-    var out: FragmentOutput;
-    out.color = apply_pbr_lighting(pbr_input);
-    out.color = main_pass_post_lighting_processing(pbr_input, out.color);
-    return out;
-}
-"#;
+/// The surface of what a vertex is made of.
+const SURFACE: &str = include_str!("people_surface.wgsl");
 
 fn vertex_src(prepass: bool) -> String {
     let (head, vs) = if prepass { (PREPASS_HEAD, PREPASS_VS) } else { (MAIN_HEAD, MAIN_VS) };
@@ -308,7 +272,11 @@ fn vertex_src(prepass: bool) -> String {
 fn add_shaders(mut shaders: ResMut<Assets<Shader>>) {
     let _ = shaders.insert(RIG_SHADER.id(), Shader::from_wgsl(vertex_src(false), "nd_app/people_rig.wgsl"));
     let _ = shaders.insert(RIG_PREPASS_SHADER.id(), Shader::from_wgsl(vertex_src(true), "nd_app/people_rig_prepass.wgsl"));
-    let _ = shaders.insert(RIG_SURFACE_SHADER.id(), Shader::from_wgsl(format!("{SURFACE_HEAD}{SURFACE_FN}{SURFACE_MAIN}"), "nd_app/people_surface.wgsl"));
+    set_surface(&mut shaders, SURFACE);
+}
+
+pub(super) fn set_surface(shaders: &mut Assets<Shader>, source: &str) {
+    let _ = shaders.insert(RIG_SURFACE_SHADER.id(), Shader::from_wgsl(source.to_string(), "nd_app/people_surface.wgsl"));
 }
 
 // ── the bones' way to the GPU ────────────────────────────────────────────────
@@ -421,11 +389,12 @@ mod tests {
     return vec4(q.pos + q.nrm, 1.0);
 }}"
         ));
+        let surfaces = SURFACE.split("// ---- ").nth(1).and_then(|s| s.split_once('\n')).expect("its part").1;
         valid(&format!(
-            "{SURFACE_FN}
+            "{surfaces}
 @fragment fn main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
-    let s = person_surface(u32(p.x), p.xyz, p.xy, p.z);
-    return vec4(s.base * s.rough + vec3(s.metal + s.refl + s.glow), 1.0);
+    let s = person_surface(Spot(u32(p.x), p.xyz, p.xy, p, p.z));
+    return vec4(leaned(s.base, dpdx(p.xyz), dpdy(p.xyz), p.xy, p.yx, s.lean) * s.rough + vec3(s.metal + s.refl + s.glow), 1.0);
 }}"
         ));
     }

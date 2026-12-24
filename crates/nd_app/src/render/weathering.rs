@@ -313,9 +313,9 @@ impl GroundSets {
         let layers = |pick: fn(&nd_textures::Set) -> &'static [u8]| sets.iter().map(|s| nd_textures::parse(pick(s)).expect("a ground set reads")).collect::<Vec<_>>();
         let t = |k: usize| sets.get(k).map_or(1.0, |s| s.tile);
         Self {
-            albedo: images.add(super::materials::dds_layers(&layers(|s| s.albedo), bc)),
-            normal: images.add(super::materials::dds_layers(&layers(|s| s.normal), bc)),
-            orm: images.add(super::materials::dds_layers(&layers(|s| s.orm), bc)),
+            albedo: images.add(super::dds::dds_layers(&layers(|s| s.albedo), bc)),
+            normal: images.add(super::dds::dds_layers(&layers(|s| s.normal), bc)),
+            orm: images.add(super::dds::dds_layers(&layers(|s| s.orm), bc)),
             blank: images.add(land_picture(&[&[0, 0, 0, 0], &[0, 0, 0, 0]], 1, 1, false)),
             params: GroundParams { tiles_a: Vec4::new(t(0), t(1), t(2), t(3)), tiles_b: Vec4::new(t(4), t(5), t(6), t(7)), near: Vec4::new(ground_near(super::look::Quality::High), 0.0, 0.0, 0.0) },
         }

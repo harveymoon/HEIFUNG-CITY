@@ -31,7 +31,7 @@
 //! - Off for the plain figures (`ND_PLAIN_PEOPLE=1`), the stand-in views
 //!   (heat, focus, ghost) and `ND_NEAR_PEOPLE=0` (for comparing frames).
 
-use super::people_rig::{self, BoneFrame, PeopleRig, RigMaterial, FIGURES, FIGURE_BYTES};
+use super::people_rig::{self, BoneFrame, Pictures, RigMaterial, FIGURES, FIGURE_BYTES};
 use super::*;
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::{NoAutoAabb, VisibilityRange};
@@ -162,7 +162,7 @@ impl Looks {
             let task = AsyncComputeTaskPool::get().spawn(async move {
                 let data = person::mesh(&k.1, k.0);
                 // Nothing reads it back: its bounds are given (`BOUNDS`).
-                (to_mesh(&data, false), data.indices.len() / 3)
+                (to_mesh(&data, true), data.indices.len() / 3)
             });
             self.making.insert(k, task);
         }
@@ -195,6 +195,7 @@ pub(super) struct NearPeople {
     pub candidates: Vec<NearCandidate>,
     /// Everyone's material; [r18-motion] glowing: selected, spotlit.
     mats: Option<[Handle<RigMaterial>; 3]>,
+    pictures: Option<Pictures>,
     night: i32,
     looks: Looks,
     free: Vec<Entity>,
@@ -207,7 +208,7 @@ pub(super) struct NearPeople {
 
 impl Default for NearPeople {
     fn default() -> Self {
-        NearPeople { candidates: Vec::new(), mats: None, night: -1, looks: Looks::default(), free: Vec::new(), slots: (0..FIGURES as u32).rev().collect(), lent: HashMap::default(), band: None, clock: 0.0 }
+        NearPeople { candidates: Vec::new(), mats: None, pictures: None, night: -1, looks: Looks::default(), free: Vec::new(), slots: (0..FIGURES as u32).rev().collect(), lent: HashMap::default(), band: None, clock: 0.0 }
     }
 }
 
@@ -322,7 +323,7 @@ pub(super) fn sync_near_people(
     mut stats: ResMut<RenderStats>,
     mut meshes: ResMut<Assets<Mesh>>,
     (std_mats, mats, mut rig_mats): (Res<Assets<StandardMaterial>>, Res<Materials>, ResMut<Assets<RigMaterial>>),
-    (device, mut bones): (Option<Res<RenderDevice>>, ResMut<BoneFrame>),
+    (device, mut bones, mut images): (Option<Res<RenderDevice>>, ResMut<BoneFrame>, ResMut<Assets<Image>>),
     camera: Query<&GlobalTransform, With<Camera3d>>,
     (sources, below): (Query<(&Transform, &Visibility), Without<NearProxy>>, Query<(), With<PlatformTag>>),
     mut proxies: Query<(&mut Transform, &mut Visibility, &mut Mesh3d, &mut MeshTag, &mut MeshMaterial3d<RigMaterial>), With<NearProxy>>,
@@ -342,7 +343,7 @@ pub(super) fn sync_near_people(
         return;
     };
     st.looks.take(&mut meshes);
-    let mats = materials(st, &device, &mut bones, &std_mats, &mats, &mut rig_mats, night_strength(&sim, &lighting));
+    let mats = materials(st, &device, &mut bones, &mut images, &std_mats, &mats, &mut rig_mats, night_strength(&sim, &lighting));
     let street = mode.street() || follow.target.is_some();
     let band = if street { STREET_BAND } else { NEAR_BAND };
     let band = (band.0 * band_scale(), band.1 * band_scale());
@@ -538,14 +539,16 @@ fn take_back(commands: &mut Commands, st: &mut NearPeople, src: Entity, proxies:
 
 /// The three materials: everyone's, and [r18-motion] glowing over their look
 /// in the color the far figures have when selected or in the spotlight.
-fn materials(st: &mut NearPeople, device: &Res<RenderDevice>, bones: &mut BoneFrame, std_mats: &Assets<StandardMaterial>, mats: &Materials, rig_mats: &mut Assets<RigMaterial>, night: f32) -> [Handle<RigMaterial>; 3] {
+#[allow(clippy::too_many_arguments)]
+fn materials(st: &mut NearPeople, device: &Res<RenderDevice>, bones: &mut BoneFrame, images: &mut Assets<Image>, std_mats: &Assets<StandardMaterial>, mats: &Materials, rig_mats: &mut Assets<RigMaterial>, night: f32) -> [Handle<RigMaterial>; 3] {
     let lost = st.mats.is_some() && device.is_changed();
     let buffer = bones.buffer(device, lost);
     if st.mats.is_none() || lost {
+        let pictures = st.pictures.get_or_insert_with(|| Pictures::new(images, dds::bc_supported(Some(device))));
         let mut make = |glow: Option<&Handle<StandardMaterial>>| {
             let c = glow.and_then(|h| std_mats.get(h)).map_or(LinearRgba::BLACK, |m| m.base_color.to_linear());
             let k = 1.0 / c.red.max(c.green).max(c.blue).max(0.01);
-            rig_mats.add(RigMaterial { base: people_rig::base(), extension: PeopleRig { params: Vec4::new(0.0, c.red * k, c.green * k, c.blue * k), bones: buffer.clone() } })
+            rig_mats.add(pictures.material(Vec4::new(0.0, c.red * k, c.green * k, c.blue * k), buffer.clone()))
         };
         st.mats = Some([make(None), make(Some(&mats.citizen_selected)), make(Some(&mats.citizen_spotlight))]);
         st.night = -1;

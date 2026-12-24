@@ -174,6 +174,8 @@ mod beach_crowd;
 
 // [refactor/app] render.rs split into these modules (review 3.1).
 mod mesh_util;
+/// Embedded texture sets as GPU images.
+mod dds;
 mod chunk_jobs;
 /// [r21-lod] Building chunks' far version, merged per cell, by distance.
 mod far_lod;

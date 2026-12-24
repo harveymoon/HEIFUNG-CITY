@@ -220,6 +220,11 @@ macro_rules! parts {
 parts!["head", "eyes", "brows", "hair_short", "hair_buzz", "hands", "arms", "shins", "tee", "sweater", "pants", "shorts", "sneakers"];
 const BODY: &[u8] = include_bytes!("../../../assets/people/body.ndb");
 
+/// Pictures (DDS with all their mips, as `nd_textures::parse` reads them;
+/// made by `tools/people/pictures.py`): the folds of worn cloth, which way
+/// it leans over half a meter.
+pub const WRINKLES: &[u8] = include_bytes!("../../../assets/people/folds.dds");
+
 /// Every part, read once.
 pub fn parts() -> &'static [Part] {
     static PARTS: OnceLock<Vec<Part>> = OnceLock::new();
@@ -238,7 +243,7 @@ pub fn body() -> &'static Body {
 
 /// Bytes of all the files together.
 pub fn size() -> usize {
-    BODY.len() + FILES.iter().map(|f| f.1.len()).sum::<usize>()
+    BODY.len() + FILES.iter().map(|f| f.1.len()).sum::<usize>() + WRINKLES.len()
 }
 
 struct Reader<'a>(&'a [u8]);

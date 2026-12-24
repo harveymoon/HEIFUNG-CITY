@@ -195,23 +195,34 @@ class Cut:
     straight; `rim` the band of a border that runs on. `care(cut, p)`: how much
     each vertex counts when faces are thinned (a neckline must stay round)."""
 
-    def __init__(self, kit, name, field, ease, least=0.05, hang=None, folds=(), hem_of=None, smooth=(25, 6), lines=(), rim=0, care=None, over_legs=False):
+    def __init__(self, kit, name, field, ease, least=0.05, hang=None, folds=(), hem_of=None, smooth=(25, 6), lines=(), rim=0, care=None, over_legs=False, halves=False, trims=()):
         self.kit, self.name, self.hang = kit, name, hang or {}
         r = kit.ref
         self.mix, tris, _ = mo.clip(kit.cc_tris, field, len(r.cc))
         band, chart = np.zeros(len(tris), int), np.zeros(len(tris), int)
         # Each limb has cloth coordinates of its own, from where a vertex is
-        # more the limb's than the torso's.
-        for k, share in kit.share.items():
-            g = self.mix(share) - 0.5
-            if (g > 0).any() and not (over_legs and k >= LEG_L):
-                mix, tris, there, old = mo.cut_along(tris, g, len(self.mix.idx))
-                self.mix, band, chart = self.mix.then(mix), band[old], np.where(there, k, chart[old])
+        # more the limb's than the torso's; pants are two halves that meet in
+        # the middle, where their rise seam is.
+        if halves:
+            mix, tris, there, old = mo.cut_along(tris, self.mix(r.cc[:, 0]), len(self.mix.idx))
+            self.mix, band, chart = self.mix.then(mix), band[old], np.where(there, LEG_L, LEG_R)
+        else:
+            for k, share in kit.share.items():
+                g = self.mix(share) - 0.5
+                if (g > 0).any() and not (over_legs and k >= LEG_L):
+                    mix, tris, there, old = mo.cut_along(tris, g, len(self.mix.idx))
+                    self.mix, band, chart = self.mix.then(mix), band[old], np.where(there, k, chart[old])
         for number, g in lines:
             mix, tris, there, old = mo.cut_along(tris, self.mix(g), len(self.mix.idx))
             self.mix, band, chart = self.mix.then(mix), np.where(there, number, band[old]), chart[old]
         n0 = len(self.mix.idx)
         self.n0 = n0
+        # Where two cloths meet.
+        lo, hi = np.full(n0, 99), np.full(n0, -1)
+        for i in range(3):
+            np.minimum.at(lo, tris[:, i], band)
+            np.maximum.at(hi, tris[:, i], band)
+        self.edge = np.nonzero(lo < hi)[0]
         near = self.mix.idx[np.arange(n0), np.argmax(self.mix.w, 1)]
         part = kit.part[near]
         if over_legs:
@@ -253,10 +264,11 @@ class Cut:
             a, b = np.arange(n, n + len(last)), np.arange(n + len(last), n + 2 * len(last))
             n += 2 * len(last)
             faces += self._band(last, a) + self._band(a, b)
-            charts.append(np.full(4 * len(last), part[last[0]]))
+            at = np.concatenate(charts)[self._beside(last)] if halves else np.full(len(last), part[last[0]])
+            charts.append(np.concatenate([at, at, at, at]))
             self.turn.append((h, last, a, b))
         self.n, self.tris = n, np.concatenate(faces)
-        self.fold = np.zeros(self.n1)
+        self.fold, self.trims = np.zeros(self.n1), []
         base = self.shape(r, folds=False)[0]
         self._follow(base, w)
         self.uv = self._unwrap(base, np.concatenate(charts))
@@ -265,6 +277,37 @@ class Cut:
         # What is turned in shows only from close by.
         self.band = np.concatenate(bands + [np.full(len(self.tris) - len(self.cloth), INSIDE)])
         self.care = np.ones(self.n) if care is None else care(self, base)
+        self.tone = self._rims(base)
+        # Collars, a hood, a tie, buttons: cloth laid on this one.
+        for make in trims:
+            t = make(self, base)
+            t.at = self.n
+            self.trims.append(t)
+            self.tris = np.concatenate([self.tris, t.tris + self.n])
+            self.n += len(t.w)
+            self.uv, self.band = np.concatenate([self.uv, t.uv]), np.concatenate([self.band, t.band])
+            self.w = np.concatenate([self.w, t.w])
+            self.care, self.tone = np.concatenate([self.care, t.care]), np.concatenate([self.tone, t.tone])
+
+    def _beside(self, last):
+        """For each edge of a border: a face of the cloth it belongs to."""
+        of = {}
+        for i, t in enumerate(self.cloth.tolist()):
+            for k in range(3):
+                of[(t[k], t[(k + 1) % 3])] = i
+        l = last.tolist()
+        return np.array([of[(a, b)] if (a, b) in of else of[(b, a)] for a, b in zip(l, l[1:] + l[:1])])
+
+    def _rims(self, base):
+        """How far each vertex is from where the cloth ends (its neck, hems
+        and cuffs), 1 for five centimeters or more."""
+        p, d = base[: self.n1], np.full(self.n1, 9.0)
+        for h, last, _, _ in self.turn:
+            a, b = p[last], p[np.roll(last, -1)]
+            e = b - a
+            t = np.clip(((p[:, None] - a[None]) * e[None]).sum(2) / np.maximum((e * e).sum(1), 1e-12)[None], 0, 1)
+            d = np.minimum(d, np.linalg.norm(p[:, None] - (a[None] + t[..., None] * e[None]), axis=2).min(1))
+        return np.concatenate([np.clip(d / 0.5, 0, 1), np.zeros(self.n - self.n1)])
 
     @staticmethod
     def _band(last, ring):
@@ -393,7 +436,12 @@ class Cut:
         q, floor = self._run_on(s, q)
         low = np.minimum(self.least, self.ease[: self.n0]) * s.k
         for i in range(int(np.ceil(self.evens.max()))):
+            was = q
             q = self.relax.run(q, 1, 0.5, np.clip(1 + i - self.evens, 0, 1))
+            # The edge of a cuff or a stripe goes in and out, not along the
+            # cloth: it stays as straight as it was cut.
+            d = (q - was)[self.edge]
+            q[self.edge] = was[self.edge] + nr[self.edge] * (d * nr[self.edge]).sum(1, keepdims=True)
             d = ((q[: self.n0] - p) * nr).sum(1)
             q[: self.n0] += nr * np.maximum(low - d, 0)[:, None]
             for h, loop, _ in self.on:
@@ -417,25 +465,38 @@ class Cut:
             out[a] = q[last] - nq[last] * h.thick * s.k + off * 0.01
             # (Well inside: the thinned cloth before it is flatter than here.)
             out[b] = out[a] - (off + nq[last] * 0.35) * h.deep * s.k
+        if self.trims:
+            out = np.concatenate([out[: self.trims[0].at]] + [t.place(s, q, nq) for t in self.trims])
         return out, mo.vertex_normals(out, self.tris)
 
     def _unwrap(self, p, chart):
-        """Cloth coordinates in meters for every face corner: around the limb
-        and along it, one chart a limb, each slit along one line of edges:
-        down the back of the torso and the inside of a limb."""
+        """Cloth coordinates in meters for every face corner, one chart a limb,
+        each slit along one line of edges: down the back of the torso and the
+        inside of a limb.
+
+        The shader draws pockets and buttons by them, so they count from where
+        a tailor would: `u` from the number of the chart (0 the torso, 1 and 2
+        the left and right arm, 3 and 4 the legs), which is its middle (the
+        front of the torso, the outside of a limb), toward the person's left
+        on the torso and the left limbs and toward their right on the right
+        ones, i.e. to the front of every limb; `v` down from the joints of the
+        hips (torso), the shoulder or the hip."""
         uv = np.zeros((len(self.tris), 3, 2))
         for k in np.unique(chart):
             f = np.nonzero(chart == k)[0]
             t = self.tris[f]
+            sign = 1.0
             if k == TORSO:
                 o = p - [0, 0, 0.1]
-                ang, down, off, seam = np.arctan2(o[:, 0], o[:, 2]), -p[:, 1], np.hypot(o[:, 0], o[:, 2]), np.pi
+                ang, down, off, seam = np.arctan2(o[:, 0], o[:, 2]), self.kit.hip - p[:, 1], np.hypot(o[:, 0], o[:, 2]), np.pi
             else:
                 j = self.kit.ref.limb(*LIMB_OF[k])
                 x, ang = round_limb(p, j)
-                down, off, seam = x * np.linalg.norm(j[1] - j[0]), np.ones(len(p)), -np.pi / 2 if k in (ARM_L, LEG_L) else np.pi / 2
-            a = mo.unroll(t, ang, mo.slit(t, p, ang, seam, off), seam + np.pi)
-            uv[f] = np.stack([a * GIRTH[k] * 0.1, down[t] * 0.1], 2)
+                # (Toward -x: the inside of a left limb.)
+                sign = 1.0 if k in (ARM_L, LEG_L) else -1.0
+                down, off, seam = x * np.linalg.norm(j[1] - j[0]), np.ones(len(p)), np.pi / 2 * sign
+            a = mo.unroll(t, ang, mo.slit(t, p, ang, seam, off), seam + np.pi) - (seam + np.pi)
+            uv[f] = np.stack([sign * a * GIRTH[k] * 0.1 + k, down[t] * 0.1], 2)
         return uv
 
 
