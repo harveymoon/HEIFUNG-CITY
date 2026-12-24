@@ -40,6 +40,8 @@ const BEYOND: f32 = 16.5;
 const FAR_LOOK: f32 = 28.0;
 /// Most spots whose places are kept (they are found again when needed).
 const SPOTS_KEPT: usize = 6000;
+/// Most legs of walks, and of rides, whose room is kept.
+const LEGS_KEPT: usize = 1 << 16;
 
 /// Something to wait at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -308,14 +310,21 @@ impl World {
                 p.steps = self.walk.footbridges.iter().flat_map(|f| &f.stairs).filter_map(|s| s.footprint()).collect();
                 p.step_grid = Grid::new(24.0, p.steps.iter().map(|s| (s.1, s.1)));
             }
+            // (A ride keeps to the road, whatever is built beside it.)
+            if (p.key.0, p.key.1) != (key.0, key.1) {
+                p.rides.clear();
+            }
             p.key = key;
             p.tables.clear();
             p.rooms.clear();
-            p.rides.clear();
             p.well.clear();
         }
         if p.tables.len() > SPOTS_KEPT {
             p.tables.clear();
+        }
+        if p.rooms.len().max(p.rides.len()) > LEGS_KEPT {
+            p.rooms.clear();
+            p.rides.clear();
         }
         p
     }

@@ -271,13 +271,15 @@ pub struct Rider {
     pub over_at: Vec2,
     /// [r45-crowd] Wheeling the bike over a footbridge, one of its walkers: how
     /// far to the right of the line of their way they walk, meters (None:
-    /// riding, in a place abreast).
+    /// riding, in a place abreast). And how far they were a tick ago
+    /// (`World::wheels_beside`).
     pub on_foot: Option<f32>,
+    pub was_beside: f32,
 }
 
 impl Default for Rider {
     fn default() -> Self {
-        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, line_since: 0, lost: 0.0, box_wait: None, box_rank: 0, afoot: None, leg: RideLeg::default(), over: 0.0, leg_of: ([Vec2::NAN; 2], 0), over_at: Vec2::NAN, on_foot: None }
+        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, line_since: 0, lost: 0.0, box_wait: None, box_rank: 0, afoot: None, leg: RideLeg::default(), over: 0.0, leg_of: ([Vec2::NAN; 2], 0), over_at: Vec2::NAN, on_foot: None, was_beside: 0.0 }
     }
 }
 

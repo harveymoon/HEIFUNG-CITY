@@ -63,14 +63,24 @@ pub fn drawn_at(c: &Citizen, f: f32) -> DrawnAt {
     step.at(f)
 }
 
-/// [r45-crowd] `drawn_at`, those on foot around the cars that stand in their
-/// way (`Stepped::among`).
-pub fn drawn_among(c: &Citizen, cars: &CarCells, f: f32) -> DrawnAt {
+/// [r45-crowd] The step of whoever is on foot: a walker's, or of one who wheels
+/// a bike, beside the line of their way as they walk (`World::wheels_beside`).
+/// None: they ride it.
+pub fn on_foot<'a>(w: &World, id: CitizenId, c: &'a Citizen) -> Option<Stepped<'a>> {
+    let mut step = Stepped::of(c);
     if c.mode == TravelMode::Bike && c.activity.is_traveling() {
-        drawn_at(c, f)
-    } else {
-        Stepped::of(c).among(cars, f)
+        let (was, now) = w.wheels_beside(id)?;
+        step.from += SVec2::from_angle(c.prev_heading).perp() * was;
+        step.to += SVec2::from_angle(c.heading).perp() * now;
     }
+    Some(step)
+}
+
+/// [r45-crowd] Where citizen `id` is drawn, those on foot around the cars that
+/// stand in their way (`Stepped::among`), who ride as `drawn_at` has them (to
+/// which comes their place abreast, `lane_offset`).
+pub fn drawn_among(w: &World, id: CitizenId, c: &Citizen, cars: &CarCells, f: f32) -> DrawnAt {
+    on_foot(w, id, c).map_or_else(|| drawn_at(c, f), |step| step.among(cars, f))
 }
 
 /// `drawn_at`'s place and heading.
@@ -423,8 +433,7 @@ pub const ABREAST: f32 = 0.8;
 /// a street), the second to its right, so two riding side by side, and one
 /// going around another, are drawn beside each other and not through. Eased
 /// by `ease_spread`. [r45-crowd] Each half of `ABREAST` off the line: the
-/// second rode the curb's edge. And over a footbridge, where the bike is
-/// wheeled, where they walk (`World::rider_side`).
+/// second rode the curb's edge.
 pub fn lane_offset(w: &World, id: CitizenId, heading: f32) -> SVec2 {
     SVec2::from_angle(heading).perp() * w.rider_side(id)
 }
