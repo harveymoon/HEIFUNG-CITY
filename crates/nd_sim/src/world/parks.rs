@@ -441,8 +441,6 @@ impl World {
         if self.parks.parks.is_empty() {
             return;
         }
-        // [r31-people] Closing time: everyone in a park that has shut goes.
-        self.close_parks();
         let mut here: HashMap<BuildingId, (u32, u16)> = HashMap::new();
         for c in self.citizens.values() {
             let at = match &c.activity {
@@ -525,41 +523,6 @@ impl World {
         s.lit = lit;
         self.parks.version += 1;
         Ok(())
-    }
-
-    /// [r31-people] On the hour: people sitting or strolling in a park
-    /// that has shut leave for home.
-    fn close_parks(&mut self) {
-        let hour = self.clock.hour() as u8;
-        let mut shut: HashMap<BuildingId, bool> = HashMap::new();
-        let mut out: Vec<(CitizenId, BuildingId)> = Vec::new();
-        for (id, c) in self.citizens.iter() {
-            let at = match &c.activity {
-                Activity::Sitting { park, .. } => *park,
-                Activity::Visiting(b) => *b,
-                _ => continue,
-            };
-            if self.buildings.get(at).is_none_or(|b| b.land_use != LandUse::Park) {
-                continue;
-            }
-            let closed = *shut.entry(at).or_insert_with(|| !self.park_hours(at).contains(hour));
-            if closed {
-                out.push((id, at));
-            }
-        }
-        let tick = self.clock.tick;
-        for (id, park) in out {
-            let name = self.buildings[park].name.clone();
-            let home = self.citizens[id].home;
-            self.leave_building(id);
-            self.citizens[id].activity = Activity::Idle;
-            self.citizens[id].thought = format!("{name} is closing for the night.");
-            self.parks.closing_left_total += 1;
-            match home {
-                Some(h) => self.travel_to(id, Some(h), Purpose::Home),
-                None => self.citizens[id].next_decision_tick = tick,
-            }
-        }
     }
 
     /// Midnight: litter dropped and cleared, the campers by each park,

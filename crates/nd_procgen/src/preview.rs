@@ -236,7 +236,7 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
     let z = top;
     let mut lanes = LaneNetwork::default();
     lanes.rebuild(&mini);
-    let streets = StreetInput { roads: &mini, net: &lanes, land_value: &world.land_value, palette, seed: 1, heights: &z, inner: &inner, layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] };
+    let streets = StreetInput { roads: &mini, net: &lanes, land_value: &world.land_value, palette, seed: 1, heights: &z, inner: &inner, layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None };
     let mut geo = generate_street(&streets);
     // Decks and columns under the raised parts.
     geo.append(&street_decks(&streets));
@@ -246,7 +246,7 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
         let ([za, zb], between) = ([s.a, s.b].map(|n| z[n.0 as usize]), &inner[sid.0 as usize]);
         if s.kind == RoadKind::Path {
             let (line, heights): (Vec<Vec2>, Vec<f32>) = [(0.0, za)].iter().chain(between).chain(&[(1.0, zb)]).map(|&(t, z)| (a.lerp(b, t), z)).unzip();
-            crate::terrain::deck_run(&mut geo, &line, &heights, false, hw, &crate::terrain::VIADUCT_DECK, concrete, steel);
+            crate::terrain::deck_run(&mut geo, &line, &heights, false, hw, &crate::terrain::VIADUCT_DECK, &crate::terrain::unbroken, concrete, steel);
         }
         if pillars.is_none() {
             crate::terrain::span_columns(a, b, &|t| height_between(za, between, zb, t), hw, &ground).for_each(|c| c.draw(&mut geo, c.arms(), false, concrete));

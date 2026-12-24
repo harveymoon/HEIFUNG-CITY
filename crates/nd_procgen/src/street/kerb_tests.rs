@@ -1,5 +1,8 @@
 use super::*;
 
+/// Top of a dropped kerb at a crossing: just proud of the asphalt.
+const KERB_LOW: f32 = KERB_H - KERB_DROP;
+
 fn rich() -> LandValue {
     let mut lv = LandValue::new(600.0, 50.0);
     for v in &mut lv.values {
@@ -16,7 +19,7 @@ fn draw(roads: &RoadNetwork, net: &LaneNetwork, heights: &[f32]) -> Geometry {
 fn draw_with(roads: &RoadNetwork, net: &LaneNetwork, heights: &[f32], inner: &[Vec<(f32, f32)>]) -> Geometry {
     let lv = rich();
     let pal = Palette::default();
-    generate_street(&StreetInput { roads, net, land_value: &lv, palette: &pal, seed: 4, heights, inner, layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &nd_sim::walk::legacy_midblock_crossings(roads) })
+    generate_street(&StreetInput { roads, net, land_value: &lv, palette: &pal, seed: 4, heights, inner, layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &nd_sim::walk::legacy_midblock_crossings(roads), floors: None })
 }
 
 /// Junctions of every shape: a crossroads of a wide and a narrow street,
@@ -431,7 +434,7 @@ fn street_triangles_of_a_save() {
     let inner: &[Vec<(f32, f32)>] = if w.relief { &w.road_inner } else { &[] };
     let pal = Palette::default();
     let t = std::time::Instant::now();
-    let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras() });
+    let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras(), floors: None });
     let ms = t.elapsed().as_millis();
     let cuts: usize = crossing_cuts(&w.roads, &nd_sim::walk::legacy_midblock_crossings(&w.roads)).values().map(|v| v.len()).sum();
     let corners: usize = junction_corners(&w.roads, &w.traffic.net, &build_runs(&w.roads)).by_node.values().map(|v| v.len()).sum();
@@ -595,6 +598,36 @@ fn corners_of_a_save() {
                 println!("  trim run {} start {} side+ {} at {:.1}", k.0, k.1, k.2, v);
             }
         }
+    }
+}
+
+/// [r45-crowd] The far side of a junction, where no street joins, follows the
+/// street through it. (Its asphalt and sidewalk ran straight on from one arm
+/// to the other: at the foot of a climb up to half a meter too high.)
+#[test]
+fn the_far_side_of_a_junction_is_at_its_streets_height() {
+    for grade in [0.1f32, -0.1] {
+        let mut roads = RoadNetwork::default();
+        roads.add_polyline(&[Vec2::new(-120.0, 0.0), Vec2::ZERO, Vec2::new(120.0, 0.0)], 2, 2);
+        roads.add_polyline(&[Vec2::ZERO, Vec2::new(0.0, -120.0)], 1, 1);
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let height = |x: f32| 10.0 + grade * x.max(0.0);
+        let heights: Vec<f32> = roads.nodes.iter().map(|n| height(n.pos.x)).collect();
+        let tops = crate::terrain::StreetTops::new(&draw(&roads, &net, &heights));
+        let hw = 2.0 * LANE_WIDTH + SHOULDER;
+        let mut off = Vec::new();
+        for x in (-60..=60).map(|k| k as f32 * 0.5) {
+            // (The sidewalk behind the curb cuts of the crosswalks.)
+            let sidewalk = [hw + SIDEWALK * 0.6, hw + SIDEWALK - 0.2].map(|y| (y, KERB_H - 0.01));
+            for (y, up) in [1.0, hw - 2.0, hw - 0.4].map(|y| (y, ASPHALT_Y)).into_iter().chain(sidewalk) {
+                let near = tops.over(Vec2::new(x, y)).map(|h| h - height(x) - up).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+                if near.is_none_or(|d| d.abs() > 0.03) {
+                    off.push((x, y, near));
+                }
+            }
+        }
+        assert!(off.is_empty(), "grade {grade}: {} places off (along, across, by): {:?}", off.len(), &off[..off.len().min(8)]);
     }
 }
 

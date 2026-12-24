@@ -410,7 +410,7 @@ impl World {
         let exit_pos = self.leave_building(id);
         let start = exit_pos.unwrap_or(self.citizens[id].pos);
         // [r40-people] Not straight over open water to the stop.
-        let Some((path, nodes)) = self.walk_path(start, stop) else {
+        let Some((path, nodes)) = self.walk_path(id, start, stop) else {
             self.cut_off_by_water(id, start);
             return false;
         };

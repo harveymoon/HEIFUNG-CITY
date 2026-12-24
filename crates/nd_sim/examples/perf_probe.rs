@@ -384,7 +384,7 @@ fn main() {
             time("ground_height", &|id| w.ground_height(w.citizens[id].pos));
             time("is_water", &|id| w.landscape.is_water(w.citizens[id].pos) as u8 as f32);
             time("walker_level", &|id| w.walker_level(&w.citizens[id], w.citizens[id].pos));
-            time("wheeling_bike", &|id| w.wheeling_bike(&w.citizens[id]) as u8 as f32);
+            time("wheeling_bike", &|id| w.wheeling_bike(id) as u8 as f32);
             time("on_platform", &|id| w.citizens[id].on_platform() as u8 as f32);
             time("leg_is_plain", &|id| match &w.citizens[id].activity {
                 nd_sim::Activity::Traveling { path, idx, .. } if *idx > 0 && *idx < path.len() => w.leg_is_plain(path[*idx - 1], path[*idx], 40.0) as u8 as f32,

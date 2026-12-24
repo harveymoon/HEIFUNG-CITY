@@ -216,6 +216,11 @@ pub(crate) fn pad_outline_with(here: Vec2, m: &[Mouth], corner: &dyn Fn(SegmentI
         let (pa, pb) = (here + left * a.hw, here - lb * b.hw);
         let den = a.dir.perp_dot(b.dir);
         if den.abs() < 0.05 {
+            // [r45-crowd] Straight on: a point square to the junction, at its
+            // height (`kerb::across_from`).
+            if a.dir.dot(b.dir) < 0.0 {
+                out.push(PadPoint { p: here + left * a.hw.min(b.hw), arms: [i, j] });
+            }
             continue;
         }
         let w = pb - pa;
@@ -391,7 +396,7 @@ mod tests {
     fn draw(roads: &RoadNetwork, net: &LaneNetwork) -> Geometry {
         let lv = rich();
         let pal = Palette::default();
-        generate_street(&StreetInput { roads, net, land_value: &lv, palette: &pal, seed: 4, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] })
+        generate_street(&StreetInput { roads, net, land_value: &lv, palette: &pal, seed: 4, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None })
     }
 
     /// Junctions of the shapes the QA walk found wrong: a crossroads, a T,

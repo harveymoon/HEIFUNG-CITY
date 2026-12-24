@@ -1338,7 +1338,7 @@ mod tests {
             vehicle: None,
             parked_at: None,
             transit: None,
-            activity: Activity::AtHome, up: 0.0,
+            activity: Activity::AtHome, up: 0.0, passed: 0,
             memories: Vec::new(),
             places: Default::default(),
             thought: String::new(),

@@ -104,18 +104,22 @@ impl World {
         let bike_to_hand = self.bike_to_hand_for_car(id, from);
         let exit = self.leave_building(id);
         let start = exit.unwrap_or(from);
+        // [r18-motion] A bike owner rides to a car parked well off.
+        // [r19-follow] Only with the bike to hand (it was ridden from a diner
+        // with the bike locked at home, or from a shop with it left at work).
+        // [r45-crowd] Along the streets, as every ride goes (it was the
+        // walkers' way, on the sidewalks).
+        let ride = if bike_to_hand && start.distance(at) > RIDE_TO_CAR_OVER { self.ride_route(start, at) } else { None };
+        let mode = if ride.is_some() { TravelMode::Bike } else { TravelMode::Walk };
         // [r40-people] Not straight over open water to the car.
-        let Some((path, _)) = self.walk_path(start, at) else {
+        let Some(path) = ride.or_else(|| self.walk_path(id, start, at).map(|w| w.0)) else {
             self.cut_off_by_water(id, start);
             return false;
         };
         let c = &mut self.citizens[id];
         c.pos = start;
         c.prev_pos = start;
-        // [r18-motion] A bike owner rides to a car parked well off.
-        // [r19-follow] Only with the bike to hand (it was ridden from a diner
-        // with the bike locked at home, or from a shop with it left at work).
-        c.mode = if bike_to_hand && start.distance(at) > RIDE_TO_CAR_OVER { TravelMode::Bike } else { TravelMode::Walk };
+        c.mode = mode;
         c.to_car = Some(ToCar { car: vid, to: target, purpose });
         c.activity = Activity::Traveling { to: Some(target), purpose, path, idx: 0 };
         true

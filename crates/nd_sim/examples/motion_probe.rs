@@ -17,7 +17,7 @@
 //! `SAVE_AT=path` writes the world after the warm-up (to start again there).
 
 use nd_sim::citizens::TravelMode;
-use nd_sim::rider_pose::{drawn_height, drawn_pose, ease_spread, lane_offset, spread_target};
+use nd_sim::rider_pose::{drawn_at, ease_spread, feet_height, lane_offset, DrawnAt};
 use std::collections::HashMap;
 use nd_sim::{Activity, Vec2, World};
 use std::fmt::Write as _;
@@ -128,7 +128,7 @@ fn main() {
             };
             let rider = w.peds.riders.get(&id);
             let lvl = w.walker_level(c, c.pos);
-            let wheel = w.wheeling_bike(c);
+            let wheel = w.wheeling_bike(id);
             let (idx, plen) = match &c.activity {
                 Activity::Traveling { path, idx, .. } => (*idx, path.len()),
                 _ => (0, 0),
@@ -153,18 +153,14 @@ fn main() {
             if visible {
                 for k in 1..=frames {
                     let f = k as f32 / frames as f32;
-                    let (p, h) = drawn_pose(c, f);
-                    let p = if !wheel {
-                        let target = spread_target(id, c.prev_pos, c.pos, h) + lane_offset(&w, id, h);
-                        let now = (w.clock.tick as f64 + f as f64) * secs;
-                        let (cur, at) = spreads.get(&id).copied().unwrap_or((target, 0.0));
-                        let next = if at <= 0.0 || now - at > 60.0 { target } else { ease_spread(cur, target, (now - at) as f32) };
-                        spreads.insert(id, (next, now));
-                        p + next
-                    } else {
-                        p
-                    };
-                    let z = drawn_height(&w, c, p);
+                    let DrawnAt { pos: p, heading: h, leg } = drawn_at(c, f);
+                    let target = lane_offset(&w, id, h);
+                    let now = (w.clock.tick as f64 + f as f64) * secs;
+                    let (cur, at) = spreads.get(&id).copied().unwrap_or((target, 0.0));
+                    let next = if at <= 0.0 || now - at > 60.0 { target } else { ease_spread(cur, target, (now - at) as f32) };
+                    spreads.insert(id, (next, now));
+                    let p = p + next;
+                    let z = feet_height(&w, c, &DrawnAt { pos: p, heading: h, leg });
                     if k > 1 {
                         js.push(',');
                     }

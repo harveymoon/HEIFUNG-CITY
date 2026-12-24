@@ -244,7 +244,7 @@ fn buildings(out: &Out) {
         // The shore's looks with their water, and a beach's crowd.
         for (li, (name, lot)) in lots.iter().enumerate().filter(|(li, _)| [0usize, 3, 6].contains(li)) {
             let beach = shore::BeachLook::default();
-            let look = shore::ShoreLook { seaward: -lot.front_dir.perp(), drop: 1.8, bank: 0.0, beach: Some(beach), night: false };
+            let look = shore::ShoreLook { seaward: -lot.front_dir.perp(), drop: 1.8, bank: 0.0, beach: Some(beach), furled: false };
             let extras = Extras { shore: Some(look), dynamic_lights: li % 2 == 0, ..Extras::default() };
             gen(format!("b5 {style:?} {name} shore"), lot, LandUse::ALL[si % 6], 6, Tier::ALL[li % 3], 0.6, 50 + si as u64, &rules, &pal, &extras);
         }
@@ -349,8 +349,8 @@ fn buildings(out: &Out) {
     for (li, (name, lot)) in lots.iter().enumerate().filter(|(li, _)| [0usize, 3, 6].contains(li)) {
         let layout = nd_sim::shore::plan_beach(lot, Tier::ALL[li % 3]);
         for (k, (closed, night)) in [(false, false), (true, true)].into_iter().enumerate() {
-            let beach = shore::BeachLook { bathers: 40, swimmers: 25, closed, night, fire: None };
-            let look = shore::ShoreLook { seaward: -lot.front_dir.perp(), drop: 1.8, bank: 0.0, beach: Some(beach), night: false };
+            let beach = shore::BeachLook { bathers: 40, swimmers: 25, closed, night, packed: if night { 4 } else { 0 }, fire: None };
+            let look = shore::ShoreLook { seaward: -lot.front_dir.perp(), drop: 1.8, bank: 0.0, beach: Some(beach), furled: false };
             let extras = Extras { shore: Some(look), park: Some(&layout), ..Extras::default() };
             out.geo(format!("beach {name} {k}"), &generate_styled_extras(lot, LandUse::Park, 1, Tier::Mid, 0.8, 60 + li as u64, Style::Beach, &rules, &pal, &extras));
         }
@@ -445,7 +445,7 @@ fn world_meshes(out: &Out, tag: &str, w: &World, previews: &[Vec<Vec2>]) {
     let closed = [Vec2::new(-600.0, -550.0)];
     for (ln, layer) in [("surface", StreetLayer::Surface), ("underground", StreetLayer::Underground), ("all", StreetLayer::All)] {
         for (cn, closed) in [("", &[][..]), (" closed", &closed[..])] {
-            let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer, closed, joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras() });
+            let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer, closed, joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras(), floors: None });
             out.geo(format!("{tag} street {ln}{cn}"), &g);
         }
     }

@@ -49,6 +49,8 @@ impl World {
         // [pedestrians] Walkers keep right, keep their distance and mind the
         // crossings (`world/pedestrians.rs`).
         let mut feet = self.feet_begin();
+        // [r45-crowd] The visitors first: the rest keep clear of them.
+        crate::prof!("move_tourists", self.move_tourists());
         // [r19-staff] Drivers at the wheel of a firm's lorry stay at work
         // until it is back (`world/crews.rs`).
         let driving: std::collections::BTreeSet<CitizenId> = self.economy.crews.drivers.values().copied().collect();
@@ -72,6 +74,9 @@ impl World {
                 let c = &mut self.citizens[id];
                 c.prev_pos = c.pos;
                 c.prev_heading = c.heading;
+                if c.inside.is_none() {
+                    feet.may_stand.push(id);
+                }
                 let speed = if c.mode == TravelMode::Bike { self.config.bike_speed } else { self.config.walk_speed };
                 if let Activity::Traveling { path, idx, .. } = &mut c.activity {
                     let mut remaining = speed;
@@ -101,6 +106,7 @@ impl World {
                         feet.moved_to(id, c.pos);
                     }
                 }
+                feet.may_stand.push(id);
                 continue;
             }
 
@@ -128,6 +134,7 @@ impl World {
                 continue;
             }
             last_decided = Some(id);
+            feet.may_stand.push(id);
             // [r42-hkbugs] (B14) No way on from here but hours on foot: home.
             if self.home_for_want_of_a_way(id) {
                 continue;
@@ -207,6 +214,9 @@ impl World {
         }
         // [r18-motion] Riders put off until the one ahead had ridden.
         self.ride_deferred(&mut feet);
+        // [r45-crowd] Everybody has moved: those who stand, each in a place
+        // of their own.
+        self.step_standing(std::mem::take(&mut feet.may_stand));
         self.feet_end(feet);
         self.taxis.yards = None;
     }
@@ -428,13 +438,17 @@ impl World {
         let from = self.walk.nearest_within(here, 60.0);
         let comp = from.and_then(|k| self.walk.component(k));
         let r = Vec2::splat(WANDER_REACH);
+        // [r45-crowd] Not in somebody's yard: where the building fills its
+        // lot, that is inside its walls (they stood there until their next
+        // idea). Nor in a park or on a beach in the rain.
+        let keep_off = |l: LotId| self.lots.get(l).is_some_and(|l| if l.park.is_some() { self.too_wet_out(l.shore.beach) } else { l.building.is_some() });
         let near: Vec<u32> = self
             .walk
             .nodes_in_box(here - r, here + r)
             .into_iter()
             .filter(|&i| {
                 let n = &self.walk.nodes[i as usize];
-                n.level == 0.0 && !self.walk.adj[i as usize].is_empty() && n.pos.distance(here) <= WANDER_REACH && n.pos.distance(here) >= 40.0 && (comp.is_none() || self.walk.component(i) == comp) && !self.walk.node_closed(i)
+                n.level == 0.0 && !n.lot.is_some_and(keep_off) && !self.walk.adj[i as usize].is_empty() && n.pos.distance(here) <= WANDER_REACH && n.pos.distance(here) >= 40.0 && (comp.is_none() || self.walk.component(i) == comp) && !self.walk.node_closed(i)
             })
             .collect();
         if near.is_empty() {
@@ -465,7 +479,7 @@ impl World {
             let Some(lot) = self.lots.get(*l) else { continue };
             let open = lot.building.and_then(|b| self.buildings.get(b)).is_some_and(|b| b.operating());
             s += match (lot.land_use, open) {
-                (LandUse::Park, true) => 3.0,
+                (LandUse::Park, true) if !self.too_wet_out(lot.shore.beach) => 3.0,
                 (LandUse::Entertainment, true) => 1.5,
                 (LandUse::Commercial, true) => 1.2,
                 (LandUse::Civic, _) => 0.6,

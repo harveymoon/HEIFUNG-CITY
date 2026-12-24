@@ -48,10 +48,10 @@ pub(super) struct Crowd {
     pub(super) sorted_from: Option<SVec2>,
     protected: Vec<u32>,
     /// [r44-tick] What `spots`, `away`, `down`, `homeless` and `cars` were
-    /// read for: the city (as `key`) and the shop doors drawn.
-    placed: Option<((u64, u64, bool, bool), u64)>,
+    /// read for: the city (as `key`).
+    placed: Option<(u64, u64, bool, bool)>,
     /// Where those stand who are drawn elsewhere than the sim has them, and
-    /// which way they face (`citizens::lunch_spots` and the others).
+    /// which way they face (`citizens::viewer_spots` and the crews).
     pub(super) spots: FastMap<CitizenId, (SVec2, f32)>,
     /// Those of them shown though the sim has them indoors: at an
     /// observatory's viewers, on a site's crew, up in a cab.
@@ -95,32 +95,25 @@ pub(super) struct Outdoors {
 impl Crowd {
     /// [r44-tick] Where those are drawn that the sim has elsewhere, who is
     /// down, who sleeps rough and the cars on the road, read again when the
-    /// city changed (`key`), a shop door was drawn or a cab moved. True:
-    /// someone may stand elsewhere than before.
+    /// city changed (`key`) or a cab moved. True: someone may stand elsewhere
+    /// than before.
     pub(super) fn place(&mut self, w: &nd_sim::World, key: (u64, u64, bool, bool)) -> bool {
-        let now = (key, citizens::doors_drawn());
         let cabs = crate::machine_select::cab_seats();
-        if self.placed == Some(now) && self.cabs == cabs {
+        if self.placed == Some(key) && self.cabs == cabs {
             return false;
         }
-        if self.placed.is_none_or(|(k, _)| k != key) {
+        if self.placed != Some(key) {
             self.down = w.down_on_street();
             self.homeless = w.homeless_households();
             self.cars = crate::rider_pose::road_cars(w);
         }
-        self.placed = Some(now);
+        self.placed = Some(key);
         self.spots.clear();
         self.away.clear();
-        // [r19-feat2] Where each of them stands: at their shop's own door.
-        self.spots.extend(citizens::lunch_spots(w));
         // [r25-viewdeck] Observatory visitors out at its coin-op viewers.
         let viewing = citizens::viewer_spots(w);
         self.away.extend(viewing.keys());
         self.spots.extend(viewing);
-        // [r25-viewdeck] Ferry riders on the pier in a queue for the gangway
-        // (under the shelter in the rain).
-        self.spots.extend(citizens::ferry_queue_spots(w));
-        self.spots.extend(citizens::bus_stop_spots(w));
         // [r34-builders] Site and clean-up crews at work, on the job where
         // they work (`machine_select::crew_spots`), and the operators up in
         // the cabs of the cranes and excavators (at the cab floor's height).

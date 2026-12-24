@@ -134,9 +134,10 @@ fn build_streets(w: &World, palette: &nd_procgen::Palette, drawn: &HashMap<CellK
     // bins keep clear of them (racks change with the shops, hourly; the
     // streets take them in whenever they are drawn).
     let keep_clear = rack_strips(&w.vehicles.bikes);
+    let floors = nd_procgen::terrain::Floors::around_streets(w);
     let layer = |under: bool| {
         let layer = if under { nd_procgen::street::StreetLayer::Underground } else { nd_procgen::street::StreetLayer::Surface };
-        let inp = StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear, midblock: &midblock };
+        let inp = StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear, midblock: &midblock, floors: floors.as_ref() };
         // [r25-walled] The surface with the district stories' street kits.
         let on_screen = |(x, y): (i32, i32)| drawn.get(&(under, x, y));
         let known = |key, mark: CellMark| on_screen(key).is_some_and(|d| d.0 == mark || edit && d.0.ways == mark.ways);

@@ -72,9 +72,9 @@ pub(crate) struct Registry {
 pub(crate) static REGISTRY: std::sync::LazyLock<std::sync::Mutex<Registry>> = std::sync::LazyLock::new(Default::default);
 
 /// [r25-viewdeck fix] Counts the cities drawn: bumped by [`forget_city`]
-/// so the per-tick caches of who stands at a viewer or in a ferry queue
-/// (`citizens::viewer_spots`, `ferry_queue_spots`) start over with a new
-/// city whose tick and head count may match the old one's.
+/// so the per-tick cache of who stands at a viewer (`citizens::viewer_spots`)
+/// starts over with a new city whose tick and head count may match the old
+/// one's.
 pub(crate) static CITY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// [r25-viewdeck fix] A different city now runs (a load, a new game): the

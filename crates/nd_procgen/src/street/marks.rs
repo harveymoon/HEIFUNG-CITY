@@ -137,6 +137,9 @@ impl Marks {
         h.debug(&it.signs);
         let inside = |p: Vec2| p.cmpge(lo).all() && p.cmple(hi).all();
         cx.inp.closed.iter().filter(|p| inside(**p)).for_each(|p| h.points(&[*p]));
+        if let Some(f) = cx.inp.floors.filter(|_| !it.runs.is_empty() || !it.nodes.is_empty()) {
+            f.within(lo, hi).for_each(|v| h.floats(&[v]));
+        }
         for k in cx.inp.keep_clear.iter().filter(|k| inside(k.a) || inside(k.b)) {
             play.points(&[k.a, k.b]);
             play.floats(&[k.r]);

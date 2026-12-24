@@ -249,6 +249,21 @@ impl ParkLayout {
         !self.features.iter().any(|f| !matches!(f.kind, ParkFeature::Lawn | ParkFeature::DogRun) && f.pos.distance(p) < f.radius)
     }
 
+    /// [r45-crowd] The ground nobody walks onto or stands on: the ponds, the
+    /// flower beds, the courts, what is built there (centers and radii).
+    pub fn taken_ground(&self) -> impl Iterator<Item = (Vec2, f32)> + '_ {
+        self.features.iter().filter(|f| !matches!(f.kind, ParkFeature::Lawn | ParkFeature::DogRun)).map(|f| (f.pos, f.radius)).chain(self.nearby.iter().copied())
+    }
+
+    /// [r45-crowd] Where a visitor goes to see the park: the place on its
+    /// paths nearest to its middle `center`. (It was the middle itself, in a
+    /// pond or inside the café.)
+    pub fn heart(&self, center: Vec2) -> Vec2 {
+        let on = |s: &[Vec2]| crate::geom::project_on_segment(center, s[0], s[1]).1;
+        let clear = |p: &Vec2| self.taken_ground().all(|(c, r)| c.distance(*p) >= r);
+        self.paths.iter().flat_map(|path| path.windows(2).map(on)).filter(clear).min_by(|a, b| a.distance_squared(center).total_cmp(&b.distance_squared(center))).unwrap_or(center)
+    }
+
     pub fn has(&self, kind: ParkFeature) -> bool {
         self.features.iter().any(|f| f.kind == kind)
     }

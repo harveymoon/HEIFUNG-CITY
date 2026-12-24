@@ -215,7 +215,7 @@ fn walkers_cross_streets_only_at_crossings() {
     let (from, to) = (Vec2::new(-20.0, -62.0), Vec2::new(-20.0, -78.0));
     let lawful = g.route(from, to).unwrap().1;
     assert!(lawful.windows(2).all(|w| g.crossing_between(g.nodes[w[0] as usize].pos, g.nodes[w[1] as usize].pos).is_none_or(|c| g.crossings[c as usize].lawful())));
-    let bold = g.route_with(from, to, true).unwrap().1;
+    let bold = g.route_with(from, to, Manner { jaywalk: true, hand: None }).unwrap().1;
     assert!(bold.windows(2).any(|w| g.crossing_between(g.nodes[w[0] as usize].pos, g.nodes[w[1] as usize].pos).is_some_and(|c| !g.crossings[c as usize].lawful())), "straight over");
     assert!(bold.len() < lawful.len());
 }
@@ -356,13 +356,13 @@ fn landmark_routes_cost_the_same_and_search_less() {
         let p0 = route::POPS.with(|p| p.get());
         let got = g.route_nodes(a, b);
         let p1 = route::POPS.with(|p| p.get());
-        let want = g.search_reference(a, b, false);
+        let want = g.search_reference(a, b, Manner::default());
         let p2 = route::POPS.with(|p| p.get());
         fast += p1 - p0;
         plain += p2 - p1;
         assert_eq!(got.is_some(), want.is_some(), "{a} -> {b}");
         if let (Some(x), Some(y)) = (&got, &want) {
-            let (cx, cy) = (g.path_cost(x, false), g.path_cost(y, false));
+            let (cx, cy) = (g.path_cost(x, Manner::default()), g.path_cost(y, Manner::default()));
             assert!((cx - cy).abs() <= 1e-4 * cy.max(1.0), "{a} -> {b}: {cx} against {cy}");
             assert_eq!((x[0], *x.last().unwrap()), (a, b));
         }

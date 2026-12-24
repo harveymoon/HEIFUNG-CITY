@@ -42,7 +42,7 @@ impl Raised {
         net.rebuild(&roads);
         let heights: Vec<f32> = roads.nodes.iter().map(|n| z(n.pos)).collect();
         let (lv, pal) = (LandValue::new(400.0, 40.0), Palette::default());
-        let inp = StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 4, heights: &heights, inner: &[], layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] };
+        let inp = StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 4, heights: &heights, inner: &[], layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None };
         let (drawn, decks) = (generate_street(&inp), street_decks(&inp));
         // (Steep pieces too: a corner between two slopes has some.)
         let tops = |g: &Geometry, surfaces: &[Surface]| {

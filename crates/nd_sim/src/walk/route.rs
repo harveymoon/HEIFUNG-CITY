@@ -28,7 +28,7 @@ struct AstarScratch {
     touched: Vec<u32>,
 }
 
-/// [r6-perf] Walking routes already searched, by (from, to, jaywalk), for
+/// [r6-perf] Walking routes already searched, by (from, to, `Manner`), for
 /// as long as nothing a search reads has changed: commuters walk the same
 /// way every day (about half of a big city's searches repeat within six
 /// hours). Kept only while `WalkGraph::route_stamp` matches the graph (its
@@ -42,7 +42,7 @@ pub(super) struct RouteMemo(std::sync::Mutex<MemoInner>);
 struct MemoInner {
     stamp: u64,
     held: usize,
-    routes: HashMap<(u32, u32, bool), Option<std::sync::Arc<[u32]>>>,
+    routes: HashMap<(u32, u32, Manner), Option<std::sync::Arc<[u32]>>>,
     /// The packed graph, rebuilt when the version or size changes or an
     /// edit clears it.
     index: Option<std::sync::Arc<RouteIndex>>,
@@ -95,6 +95,21 @@ const LANDMARKS: usize = 8;
 /// about an edge long.
 const COST_BUCKET: f64 = 8.0;
 
+/// [r45-crowd] How someone walks: whether they jaywalk, and the side of the
+/// street they like to walk on. Where the other one is as short they are on
+/// their own, so a street's walkers are spread over both of its sidewalks (all
+/// went along the one the search happened to find: a parade on one side, the
+/// other nearly empty).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Manner {
+    pub jaywalk: bool,
+    pub hand: Option<Hand>,
+}
+
+/// [r45-crowd] What a meter on the other side of the street counts for: they
+/// go up to a twentieth further to be on their own.
+const OTHER_SIDE: f32 = 1.05;
+
 /// The cost factor of an edge, before any crossing's extra.
 fn edge_factor(e: &WalkEdge) -> f32 {
     if e.park {
@@ -137,6 +152,9 @@ struct RouteIndex {
     to: Vec<u32>,
     cost: Vec<f32>,
     cross: Vec<u32>,
+    /// [r45-crowd] The side of the street it is walked on
+    /// (`WalkGraph::walked_on`).
+    side: Vec<Option<Hand>>,
     /// A park walkway or grounds gate (`WalkGraph::shut` when its lot is).
     gated: Vec<bool>,
     pos: Vec<Vec2>,
@@ -198,11 +216,12 @@ impl RouteIndex {
         crate::prof_scope!("walk_route_index");
         let n = g.nodes.len();
         let mut offs = Vec::with_capacity(n + 1);
-        let (mut to, mut cost, mut cross, mut gated) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut to, mut cost, mut cross, mut gated, mut side) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         offs.push(0u32);
-        for es in &g.adj {
+        for (u, es) in g.adj.iter().enumerate() {
             for e in es {
                 to.push(e.to);
+                side.push(g.walked_on(u as u32, e));
                 cost.push(e.len * edge_factor(e));
                 cross.push(e.cross);
                 gated.push(e.park || e.gate);
@@ -216,7 +235,7 @@ impl RouteIndex {
                 lot_node.entry(l).or_insert(i as u32);
             }
         }
-        let mut x = RouteIndex { version: g.version, offs, to, cost, cross, gated, pos, lot_node, lm: Vec::new(), landmarks: 0, symmetric: false };
+        let mut x = RouteIndex { version: g.version, offs, to, cost, cross, side, gated, pos, lot_node, lm: Vec::new(), landmarks: 0, symmetric: false };
         x.symmetric = (0..n).all(|u| {
             (x.offs[u] as usize..x.offs[u + 1] as usize).all(|k| {
                 let v = x.to[k] as usize;
@@ -485,12 +504,22 @@ impl WalkGraph {
     /// scaled by the cheapest factor, so it never overestimates and the
     /// first time the goal pops it is optimal.
     pub fn route_nodes(&self, from: u32, to: u32) -> Option<Vec<u32>> {
-        self.route_nodes_with(from, to, false)
+        self.route_nodes_with(from, to, Manner::default())
     }
 
-    /// [`route_nodes`](Self::route_nodes), over `Jay` edges too when
-    /// `jaywalk` (each costs [`JAY_PENALTY`] metres more than its length).
-    pub fn route_nodes_with(&self, from: u32, to: u32, jaywalk: bool) -> Option<Vec<u32>> {
+    /// [r45-crowd] The side of the street the edge `e` from `u` is walked on
+    /// (None where it is not along one).
+    fn walked_on(&self, u: u32, e: &WalkEdge) -> Option<Hand> {
+        let (x, y) = (&self.nodes[u as usize], &self.nodes[e.to as usize]);
+        let ((s, t), (r, q)) = x.on.zip(y.on)?;
+        let side = x.side.filter(|_| s == r && x.side == y.side && e.cross == NO_CROSSING && !e.raised)?;
+        Some(if q >= t { side } else { side.other() })
+    }
+
+    /// [`route_nodes`](Self::route_nodes), over `Jay` edges too for a
+    /// jaywalker (each costs [`JAY_PENALTY`] metres more than its length), and
+    /// on their own side of the street where that is about as short.
+    pub fn route_nodes_with(&self, from: u32, to: u32, how: Manner) -> Option<Vec<u32>> {
         let n = self.nodes.len();
         // [pt-walk] Different components: no route, and no search of the
         // whole of the one we start in to find that out.
@@ -499,7 +528,7 @@ impl WalkGraph {
         }
         let stamp = self.route_stamp();
         let (index, costs) = {
-            let Ok(mut m) = self.routes.0.lock() else { return self.search_reference(from, to, jaywalk) };
+            let Ok(mut m) = self.routes.0.lock() else { return self.search_reference(from, to, how) };
             if m.stamp != stamp || m.costs.is_none() {
                 m.routes.clear();
                 m.held = 0;
@@ -509,22 +538,22 @@ impl WalkGraph {
             if m.index.as_ref().is_none_or(|x| x.version != self.version || x.offs.len() != n + 1) {
                 m.index = Some(std::sync::Arc::new(RouteIndex::build(self)));
             }
-            if let Some(hit) = m.routes.get(&(from, to, jaywalk)) {
+            if let Some(hit) = m.routes.get(&(from, to, how)) {
                 let hit = hit.as_ref().map(|r| r.to_vec());
                 let (m_index, m_costs) = (m.index.clone().expect("built above"), m.costs.clone().expect("built above"));
                 drop(m);
                 if verify_routes() {
                     let (index, costs) = (m_index, m_costs);
-                    assert_eq!(hit, self.search_indexed(&index, &costs[jaywalk as usize], from, to), "walk route memo is stale: {from} -> {to}");
-                    self.check_route(&hit, from, to, jaywalk);
+                    assert_eq!(hit, self.search_indexed(&index, &costs[how.jaywalk as usize], from, to, how.hand), "walk route memo is stale: {from} -> {to}");
+                    self.check_route(&hit, from, to, how);
                 }
                 return hit;
             }
             (m.index.clone().expect("built above"), m.costs.clone().expect("built above"))
         };
-        let found = self.search_indexed(&index, &costs[jaywalk as usize], from, to);
+        let found = self.search_indexed(&index, &costs[how.jaywalk as usize], from, to, how.hand);
         if verify_routes() {
-            self.check_route(&found, from, to, jaywalk);
+            self.check_route(&found, from, to, how);
         }
         if let Ok(mut m) = self.routes.0.lock() {
             let len = found.as_ref().map_or(1, |r| r.len());
@@ -533,7 +562,7 @@ impl WalkGraph {
                 m.held = 0;
             }
             m.held += len;
-            m.routes.insert((from, to, jaywalk), found.as_deref().map(std::sync::Arc::from));
+            m.routes.insert((from, to, how), found.as_deref().map(std::sync::Arc::from));
         }
         found
     }
@@ -610,7 +639,7 @@ impl WalkGraph {
     /// landmark bound. It finds a cheapest route, as the plain search does;
     /// the two could only part where two routes cost exactly the same, and
     /// `ND_VERIFY_ROUTES` checks that they do not.
-    fn search_indexed(&self, x: &RouteIndex, cross_cost: &[f32], from: u32, to: u32) -> Option<Vec<u32>> {
+    fn search_indexed(&self, x: &RouteIndex, cross_cost: &[f32], from: u32, to: u32, hand: Option<Hand>) -> Option<Vec<u32>> {
         crate::prof_scope!("walk_astar");
         crate::work!("walk_searches", 1);
         let n = self.nodes.len();
@@ -631,6 +660,7 @@ impl WalkGraph {
         // [under-construction] Park walkways and gates of a site are shut,
         // unless the walk starts in there (someone leaving).
         let keep_out = !self.closed.is_empty() && !self.node_closed(from);
+        let other = hand.map(Hand::other);
         ASTAR.with(|cell| {
             let mut guard = cell.borrow_mut();
             let s = &mut *guard;
@@ -662,6 +692,9 @@ impl WalkGraph {
                         continue;
                     }
                     let mut cost = x.cost[k];
+                    if other.is_some() && x.side[k] == other {
+                        cost *= OTHER_SIDE;
+                    }
                     let c = x.cross[k];
                     if c != NO_CROSSING {
                         let extra = cross_cost[c as usize];
@@ -695,12 +728,12 @@ impl WalkGraph {
     /// find a cheapest route; where several cost exactly the same the
     /// landmark bound may pick another of them, so routes must match in
     /// cost (and exactly with `ND_VERIFY_ROUTES=strict`, or `ND_LANDMARKS=0`).
-    fn check_route(&self, found: &Option<Vec<u32>>, from: u32, to: u32, jaywalk: bool) {
-        let want = self.search_reference(from, to, jaywalk);
+    fn check_route(&self, found: &Option<Vec<u32>>, from: u32, to: u32, how: Manner) {
+        let want = self.search_reference(from, to, how);
         if *found == want {
             return;
         }
-        let cost = |r: &Option<Vec<u32>>| r.as_ref().map(|r| self.path_cost(r, jaywalk));
+        let cost = |r: &Option<Vec<u32>>| r.as_ref().map(|r| self.path_cost(r, how));
         let (a, b) = (cost(found), cost(&want));
         let strict = std::env::var_os("ND_VERIFY_ROUTES").is_some_and(|v| v == "strict");
         let same_cost = match (a, b) {
@@ -708,21 +741,21 @@ impl WalkGraph {
             _ => false,
         };
         if strict || !same_cost {
-            panic!("walk route search differs from the plain A*: {from} -> {to} (jaywalk {jaywalk}): cost {a:?} ({} nodes) against {b:?} ({} nodes)", found.as_ref().map_or(0, |r| r.len()), want.as_ref().map_or(0, |r| r.len()));
+            panic!("walk route search differs from the plain A*: {from} -> {to} ({how:?}): cost {a:?} ({} nodes) against {b:?} ({} nodes)", found.as_ref().map_or(0, |r| r.len()), want.as_ref().map_or(0, |r| r.len()));
         }
     }
 
     /// What a route costs a search, edge by edge (the cheapest edge between
     /// each two nodes): for the verification's messages.
-    pub(super) fn path_cost(&self, r: &[u32], jaywalk: bool) -> f32 {
+    pub(super) fn path_cost(&self, r: &[u32], how: Manner) -> f32 {
         let mut total = 0.0;
         for w in r.windows(2) {
             let c = self.adj[w[0] as usize]
                 .iter()
                 .filter(|e| e.to == w[1])
                 .filter_map(|e| {
-                    let extra = if e.cross == NO_CROSSING { Some(0.0) } else { self.crossings[e.cross as usize].route_cost(jaywalk) };
-                    extra.map(|x| e.len * edge_factor(e) + x)
+                    let extra = if e.cross == NO_CROSSING { Some(0.0) } else { self.crossings[e.cross as usize].route_cost(how.jaywalk) };
+                    extra.map(|x| e.len * edge_factor(e) * self.hand_factor(w[0], e, how.hand) + x)
                 })
                 .fold(f32::INFINITY, f32::min);
             total += c;
@@ -730,10 +763,17 @@ impl WalkGraph {
         total
     }
 
+    /// [r45-crowd] What the edge `e` from `u` counts for by its side of the
+    /// street, for someone who likes to walk on their `hand` one.
+    fn hand_factor(&self, u: u32, e: &WalkEdge, hand: Option<Hand>) -> f32 {
+        let other = hand.map(Hand::other);
+        if other.is_some() && self.walked_on(u, e) == other { OTHER_SIDE } else { 1.0 }
+    }
+
     /// The plain A* over `adj` with the straight-line bound only: what
     /// [`route_nodes_with`](Self::route_nodes_with) answered before the
     /// index, kept to check it against (`ND_VERIFY_ROUTES`).
-    pub(super) fn search_reference(&self, from: u32, to: u32, jaywalk: bool) -> Option<Vec<u32>> {
+    pub(super) fn search_reference(&self, from: u32, to: u32, how: Manner) -> Option<Vec<u32>> {
         #[derive(PartialEq)]
         struct Item(f32, f32, u32);
         impl Eq for Item {}
@@ -769,9 +809,9 @@ impl WalkGraph {
                 if keep_out && self.shut(e) {
                     continue;
                 }
-                let mut cost = e.len * edge_factor(e);
+                let mut cost = e.len * edge_factor(e) * self.hand_factor(u, e, how.hand);
                 if e.cross != NO_CROSSING {
-                    match self.crossings[e.cross as usize].route_cost(jaywalk) {
+                    match self.crossings[e.cross as usize].route_cost(how.jaywalk) {
                         Some(extra) => cost += extra,
                         None => continue,
                     }
@@ -790,17 +830,17 @@ impl WalkGraph {
     /// Positions of a walking route between two points, snapping both ends
     /// to the network.
     pub fn route(&self, from: Vec2, to: Vec2) -> Option<(Vec<Vec2>, Vec<u32>)> {
-        self.route_with(from, to, false)
+        self.route_with(from, to, Manner::default())
     }
 
-    /// [`route`](Self::route), letting a jaywalker take `Jay` edges.
-    pub fn route_with(&self, from: Vec2, to: Vec2, jaywalk: bool) -> Option<(Vec<Vec2>, Vec<u32>)> {
+    /// [`route`](Self::route), the way they walk (`Manner`).
+    pub fn route_with(&self, from: Vec2, to: Vec2, how: Manner) -> Option<(Vec<Vec2>, Vec<u32>)> {
         let (a, b) = crate::prof!("walk_snap", (self.snap_end(from), self.snap_end(to)));
         let (a, b) = (a?, b?);
         // [under-construction] Not to a spot inside a shut park: the
         // nearest node outside it instead.
         let b = if self.node_closed(b) && !self.node_closed(a) { self.nearest_matching(to, 60.0, |n| !self.node_closed(n)).unwrap_or(b) } else { b };
-        let nodes = self.route_nodes_with(a, b, jaywalk)?;
+        let nodes = self.route_nodes_with(a, b, how)?;
         let pts = nodes.iter().map(|&i| self.nodes[i as usize].pos).collect();
         Some((pts, nodes))
     }
@@ -809,7 +849,7 @@ impl WalkGraph {
     /// not use crossing `avoid` (one a walker has stood at too long: a gap
     /// in the traffic that never comes). Not memoised: it is asked for
     /// rarely, by someone stuck.
-    pub fn route_avoiding(&self, from: Vec2, to: Vec2, avoid: u32) -> Option<(Vec<Vec2>, Vec<u32>)> {
+    pub fn route_avoiding(&self, from: Vec2, to: Vec2, avoid: u32, hand: Option<Hand>) -> Option<(Vec<Vec2>, Vec<u32>)> {
         let (a, b) = (self.snap_end(from)?, self.snap_end(to)?);
         let n = self.nodes.len();
         if self.comp.len() == n && self.comp[a as usize] != self.comp[b as usize] {
@@ -820,7 +860,7 @@ impl WalkGraph {
         if let Some(c) = costs.get_mut(avoid as usize) {
             *c = f32::INFINITY;
         }
-        let nodes = self.search_indexed(&index, &costs, a, b)?;
+        let nodes = self.search_indexed(&index, &costs, a, b, hand)?;
         let pts = nodes.iter().map(|&i| self.nodes[i as usize].pos).collect();
         Some((pts, nodes))
     }

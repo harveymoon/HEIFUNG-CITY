@@ -207,7 +207,7 @@ fn at(w: &World, p: SVec2, y: f32) -> Vec3 {
 fn walk_at(w: &World, from: Option<SVec2>, q: SVec2, y: f32) -> Vec3 {
     let ground = nd_procgen::drawn_ground::lie(w, q);
     let z = match from {
-        Some(a) if a.distance(q) > 1e-3 => w.way_height_on_leg(a, q, q).unwrap_or(ground) + w.walk.level_on_leg(a, q, q).max(0.0),
+        Some(a) if a.distance(q) > 1e-3 => w.footing_on(nd_sim::citizens::TravelMode::Walk, &[a, q], 1, q).height().unwrap_or(ground),
         _ => ground,
     };
     Vec3::new(q.x, y + z, q.y)
@@ -463,11 +463,13 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
     // [r18-bikes] Where the figure is drawn (a rider along the path it
     // rode), and the box at the height the figure stands (flag 3: up on a
     // footbridge, not on the ground under it).
-    // [r19-feat2] A lunch-goer in the knot at their shop's door.
-    let (here, heading) = crate::render::lunch_pose(w, id).unwrap_or_else(|| crate::rider_pose::drawn_pose(c, f));
+    let mut drawn = crate::rider_pose::drawn_at(c, f);
     // [r18-motion] In its place abreast.
-    let here = if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() && !w.wheeling_bike(c) { here + crate::rider_pose::lane_offset(w, id, heading) } else { here };
-    let feet = Vec3::new(here.x, crate::rider_pose::drawn_height(w, c, here), here.y);
+    if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() {
+        drawn.pos += crate::rider_pose::lane_offset(w, id, drawn.heading);
+    }
+    let here = drawn.pos;
+    let feet = Vec3::new(here.x, crate::rider_pose::feet_height(w, c, &drawn), here.y);
     // [r22-fix] Where the figure is drawn now, for the way behind.
     let outdoors = c.inside.is_none() && !matches!(c.activity, Activity::AtHome | Activity::Working | Activity::Visiting(_) | Activity::Arriving | Activity::Abroad { .. });
     if outdoors {

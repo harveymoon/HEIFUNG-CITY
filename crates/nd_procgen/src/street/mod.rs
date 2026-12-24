@@ -99,6 +99,10 @@ pub struct StreetInput<'a> {
     /// the player's (`World::midblock_zebras`). There are no automatic
     /// ones any more.
     pub midblock: &'a [(nd_sim::roads::SegmentId, f32)],
+    /// [r45-raised] The footpaths' decks, the footbridges and their stairs
+    /// (`terrain::Floors::around_streets`): no raised street's parapet stands
+    /// there. None: nothing is looked at.
+    pub floors: Option<&'a crate::terrain::Floors>,
 }
 
 /// [r19-feat3] A strip of pavement kept clear of street furniture (a row of

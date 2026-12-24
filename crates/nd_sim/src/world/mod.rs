@@ -84,6 +84,8 @@ mod nature_park;
 mod nature_park_tests;
 #[cfg(test)]
 mod stairs_tests;
+#[cfg(test)]
+mod both_sides_tests;
 mod cars;
 // [r33-traffic] What each vehicle is, and its end of route.
 mod vehicles;
@@ -228,6 +230,9 @@ mod parking;
 mod parking_market;
 pub use parking_market::ParkingDemand;
 mod pedestrians;
+pub(crate) mod standing;
+mod time_to_go;
+mod beside_cars;
 mod plan;
 /// [free-placement] City buildings on any usable parcel; their ground out of the zoning.
 mod placement;

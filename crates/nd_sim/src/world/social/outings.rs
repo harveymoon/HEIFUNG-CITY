@@ -255,11 +255,7 @@ impl World {
             }
             self.travel_to(o.caller, Some(o.place), Purpose::Visit(lu));
             self.travel_to(o.friend, Some(o.place), Purpose::Visit(lu));
-            let walking = |w: &World, c: CitizenId| w.citizens.get(c).is_some_and(|x| matches!(x.activity, Activity::Traveling { .. }) && x.mode == TravelMode::Walk);
-            if walking(self, o.caller) && walking(self, o.friend) {
-                self.social.walking_with.insert(o.caller, (o.friend, tick + WALK_TOGETHER));
-                self.social.walking_with.insert(o.friend, (o.caller, tick + WALK_TOGETHER));
-            }
+            self.walk_together(o.caller, o.friend);
         }
         self.social.outings = keep;
     }

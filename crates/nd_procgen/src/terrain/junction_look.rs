@@ -313,7 +313,8 @@ fn of_streets(w: &World, draw: impl Fn(&crate::street::StreetInput) -> crate::su
     let pal = crate::palette::Palette::default();
     let heights: &[f32] = if w.relief { &w.road_z } else { &[] };
     let inner: &[Vec<(f32, f32)>] = if w.relief { &w.road_inner } else { &[] };
-    draw(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras() })
+    let floors = super::Floors::around_streets(w);
+    draw(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras(), floors: floors.as_ref() })
 }
 
 /// The level pieces of the streets as drawn (carriageways, sidewalks, curb

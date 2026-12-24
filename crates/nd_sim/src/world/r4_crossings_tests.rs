@@ -197,11 +197,11 @@ fn a_cyclist_on_a_footbridge_walks_the_bike() {
     c.mode = TravelMode::Bike;
     c.pos = path[k - 1].lerp(path[k], 0.5);
     c.activity = Activity::Traveling { to: None, purpose: Purpose::Wander, path: path.clone(), idx: k };
-    assert!(w.wheeling_bike(&w.citizens[id]), "up the stairs on foot");
+    assert!(w.wheeling_bike(id), "up the stairs on foot");
     let c = &mut w.citizens[id];
     c.pos = path[1].lerp(path[0], 0.5);
     c.activity = Activity::Traveling { to: None, purpose: Purpose::Wander, path, idx: 1 };
-    assert!(!w.wheeling_bike(&w.citizens[id]), "riding along the path");
+    assert!(!w.wheeling_bike(id), "riding along the path");
 }
 
 /// An old save whose roads were laid by older rules (here: a stub the plan

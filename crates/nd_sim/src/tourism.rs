@@ -221,6 +221,12 @@ impl AttractionKind {
         self as usize
     }
 
+    /// [r45-crowd] Is it seen out in the open? (Not in the rain, then.)
+    pub fn in_the_open(self) -> bool {
+        use AttractionKind::*;
+        matches!(self, Monument | Park | District | Coast | Beach | Pier | GrandPark | Zoo | BotanicalGarden | AmusementPark | NationalPark)
+    }
+
     /// Open to sightseers at this hour: nightlife after dark, everything
     /// else by day, stadiums and the landmarks by their own hours.
     pub fn open_at(self, hour: u32) -> bool {
@@ -229,6 +235,8 @@ impl AttractionKind {
             // [r37-people] (audit #58) By the stadium's own hours.
             AttractionKind::Stadium => crate::services::ServiceKind::Stadium.hours().contains(hour as u8),
             AttractionKind::District => (9..24).contains(&hour),
+            // [r45-crowd] Until the sand empties.
+            AttractionKind::Beach => (8..crate::shore::BEACH_DUSK as u32).contains(&hour),
             // [attractions] By the landmark's own hours.
             k if k.landmark().is_some() => k.landmark().is_some_and(|s| s.hours().contains(hour as u8)),
             _ => (8..21).contains(&hour),
@@ -312,9 +320,22 @@ pub struct Tourist {
     /// night's bill); back to the boat when the shift is over.
     #[serde(default)]
     pub commuter: Option<BuildingId>,
+    /// [r45-crowd] As `Citizen::passed`.
+    #[serde(skip)]
+    pub passed: u8,
 }
 
 impl Tourist {
+    /// [r45-crowd] Where they are drawn `f` (0..1) of the way through the
+    /// tick.
+    pub fn drawn_at(&self, f: f32) -> crate::rider_pose::DrawnAt {
+        let (path, leg): (&[Vec2], usize) = match &self.state {
+            TouristState::Walking { path, step, .. } => (path, *step),
+            _ => (&[], 0),
+        };
+        crate::rider_pose::Stepped { path, leg, passed: self.passed, from: self.prev_pos, to: self.pos, headings: (self.prev_heading, self.heading) }.at(f)
+    }
+
     /// Out on the street where the renderer should draw them.
     pub fn is_visible(&self) -> bool {
         matches!(self.state, TouristState::Walking { .. } | TouristState::Sightseeing { .. })

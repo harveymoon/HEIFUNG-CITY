@@ -2,6 +2,7 @@
 //! pillars, underpasses, tunnel portals, abutments, bridges, piers, dams,
 //! tidal caissons and the hot spots' vents.
 
+use super::parapets::{unbroken, Floors, Run, Stands};
 use super::*;
 use crate::buildings::parts::rock_world;
 
@@ -29,25 +30,28 @@ pub(crate) fn deck_colors(palette: &Palette) -> [[f32; 3]; 2] {
     [mul(palette.concrete(0), 0.85), mul(palette.steel, 0.8)]
 }
 
-/// The rail along an edge of a deck, from `a` to `b` on its slab, and the
-/// parapet wall under it.
-pub(crate) fn parapet(g: &mut Geometry, a: glam::Vec3, b: glam::Vec3, d: &Deck, concrete: [f32; 3], steel: [f32; 3]) {
-    use glam::Vec3;
-    g.part(Surface::Metal).beam(a + Vec3::Y * d.rail_y, b + Vec3::Y * d.rail_y, d.rail, rgba(steel));
-    if d.walls {
-        g.part(Surface::Concrete).slab(a + Vec3::Y * d.wall_y, b + Vec3::Y * d.wall_y, d.wall_w, d.wall_h, rgba(mul(concrete, 0.9)));
-    }
-}
-
 /// A deck slab from `a3` to `b3`, `hw` either side, with a rail (and a
 /// parapet wall) at `side` and `-side` from the centreline.
 #[allow(clippy::too_many_arguments)]
-fn deck(g: &mut Geometry, a3: glam::Vec3, b3: glam::Vec3, hw: f32, side: Vec2, d: &Deck, concrete: [f32; 3], steel: [f32; 3]) {
+fn deck(g: &mut Geometry, a3: glam::Vec3, b3: glam::Vec3, hw: f32, side: Vec2, d: &Deck, stands: Stands, concrete: [f32; 3], steel: [f32; 3]) {
     use glam::Vec3;
     g.part(Surface::Concrete).slab(a3, b3, hw * 2.0, d.thick, rgba(concrete));
     for s in [1.0f32, -1.0] {
         let off = Vec3::new(side.x * s, 0.0, side.y * s);
-        parapet(g, a3 + off, b3 + off, d, concrete, steel);
+        parapet(g, a3 + off, b3 + off, d, stands, concrete, steel);
+    }
+}
+
+/// The rail (and the parapet wall) along a deck's edge from `a` to `b`,
+/// where it `stands`.
+pub(crate) fn parapet(g: &mut Geometry, a: glam::Vec3, b: glam::Vec3, d: &Deck, stands: Stands, concrete: [f32; 3], steel: [f32; 3]) {
+    use glam::Vec3;
+    for (from, to) in stands(a, b) {
+        let (p, q) = (a.lerp(b, from), a.lerp(b, to));
+        g.part(Surface::Metal).beam(p + Vec3::Y * d.rail_y, q + Vec3::Y * d.rail_y, d.rail, rgba(steel));
+        if d.walls {
+            g.part(Surface::Concrete).slab(p + Vec3::Y * d.wall_y, q + Vec3::Y * d.wall_y, d.wall_w, d.wall_h, rgba(mul(concrete, 0.9)));
+        }
     }
 }
 
@@ -79,7 +83,7 @@ pub(super) fn underpasses(world: &World, probe: &crate::lot_ground::TerrainProbe
         let spec = if motorway_over { Deck { rail_y: 0.88, walls: false, ..BRIDGE_DECK } } else { BRIDGE_DECK };
         let points = carried_line(world, u, reach);
         for p in points.windows(2) {
-            deck(g, p[0], p[1], hw, side, &spec, concrete, steel);
+            deck(g, p[0], p[1], hw, side, &spec, &unbroken, concrete, steel);
         }
     }
     underpass_walls(world, probe, g, concrete, ground, &|_| true);
@@ -277,8 +281,19 @@ pub fn viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f32
     // [walk-crossings] Raised footpaths are drawn a run at a time, so a
     // walkway turning a corner is one deck with unbroken parapets (G14)
     // rather than two slabs whose rails cross.
-    path_viaducts(world, g, concrete, steel);
     let (lanes, in_park) = (lanes_at(world), parks_at(world));
+    let runs = path_runs(world);
+    let floors = Floors::of(world, &runs);
+    for (k, r) in runs.iter().enumerate() {
+        if let ([a, b], true) = (&r.pts[..], r.stub) {
+            // Its own short deck, no parapets.
+            let [a, b] = [(a, r.zs[0]), (b, r.zs[1])].map(|(p, z)| glam::Vec3::new(p.x, z - 0.02, p.y));
+            g.part(Surface::Concrete).slab(a, b, r.hw * 2.0, VIADUCT_DECK.thick, rgba(concrete));
+            continue;
+        }
+        deck_run(g, &r.pts, &r.zs, r.closed, r.hw, &VIADUCT_DECK, &|a, b| floors.stands(k, a, b), concrete, steel);
+        r.columns.iter().for_each(|c| stand(g, c, false, &lanes, &in_park, concrete));
+    }
     street_columns(world, g, &lanes, &in_park, concrete);
     for p in &world.pillars {
         // The deck over it: the raised way it carries, nearest first.
@@ -344,9 +359,9 @@ const PATH_STUB: f32 = 3.0;
 /// [walk-crossings] The decks of the raised footpaths, joined into runs
 /// through every node where the walkway just carries on (two raised path
 /// pieces meet, short stubs aside): each run one mitred deck with its
-/// parapets and rails following it round the corners. Where three or more
+/// parapets and rails following it around the corners. Where three or more
 /// meet each run ends square, as before.
-fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f32; 3]) {
+pub(super) fn path_runs(world: &World) -> Vec<Run> {
     use nd_sim::roads::{NodeId, RoadKind, SegmentId};
     let roads = &world.roads;
     let raised_path = |s: SegmentId| roads.try_segment(s).is_some_and(|sg| sg.viaduct && sg.kind == RoadKind::Path);
@@ -357,8 +372,8 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f3
     // The raised path pieces at a node that count for the run (stubs not).
     let through = |n: NodeId| -> Vec<SegmentId> { roads.node(n).segments.iter().copied().filter(|&s| raised_path(s) && long(s)).collect() };
     let z_of = |n: NodeId| world.road_z.get(n.0 as usize).copied().unwrap_or(0.0);
+    let mut runs = Vec::new();
     let mut done: std::collections::HashSet<SegmentId> = std::collections::HashSet::new();
-    let (lanes, in_park) = (lanes_at(world), parks_at(world));
     let pieces: Vec<SegmentId> = roads.alive_segments().filter(|(s, _)| raised_path(*s)).map(|(s, _)| s).collect();
     for &first in &pieces {
         if done.contains(&first) {
@@ -367,11 +382,9 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f3
         let seg = roads.segment(first);
         let hw = seg.half_width() + 0.6;
         if !long(first) {
-            // A stub: its own short deck, no parapets.
             done.insert(first);
             let (a, b) = roads.segment_points(first);
-            let (za, zb) = (z_of(seg.a), z_of(seg.b));
-            g.part(Surface::Concrete).slab(glam::Vec3::new(a.x, za - 0.02, a.y), glam::Vec3::new(b.x, zb - 0.02, b.y), hw * 2.0, VIADUCT_DECK.thick, rgba(concrete));
+            runs.push(Run { pts: vec![a, b], zs: vec![z_of(seg.a), z_of(seg.b)], closed: false, hw, stub: true, columns: Vec::new() });
             continue;
         }
         // Grow the run both ways from `first` through nodes where exactly
@@ -426,7 +439,7 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f3
                 let (n, r) = (nodes[i], nodes[j]);
                 if let Some((f, k)) = world.walk.footbridges.iter().find_map(|f| f.path_join.filter(|pj| pj.1 == r && pj.2 == n).map(|pj| (f, pj.0))) {
                     pts[i] = f.top[k];
-                    zs[i] = world.node_base(f.top[0]).max(world.node_base(f.top[1])) + f.level;
+                    zs[i] = world.walk.floors.deck(f.top[k]);
                     joined_end[end] = true;
                 }
             }
@@ -472,13 +485,17 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f3
                 }
             }
         }
-        // The deck, with the heights between its nodes (but for a piece that runs
-        // to a footbridge's end now).
+        // The deck, with the heights between its nodes. (A piece that runs to a
+        // footbridge's end now is level over that and around the corner.)
         let joined = |i: usize| joined_end[0] && i == 0 || joined_end[1] && i + 2 == pts.len();
         let (mut line, mut heights) = (Vec::new(), Vec::new());
         for (i, (&p, &z)) in pts.iter().zip(&zs).enumerate() {
             line.push(p);
             heights.push(z);
+            if i + 1 < pts.len() && joined(i) {
+                line.extend(nd_sim::walk::level_ends(p, pts[i + 1]));
+                heights.extend([z, zs[i + 1]]);
+            }
             let Some(&sid) = pieces.get(i).filter(|_| !joined(i)) else { continue };
             let mut inner: Vec<(f32, f32)> = world.road_inner.get(sid.0 as usize).into_iter().flatten().map(|&(t, z)| (if forward(i) { t } else { 1.0 - t }, z)).collect();
             inner.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -488,23 +505,25 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f3
                 heights.push(z);
             }
         }
-        deck_run(g, &line, &heights, closed, hw, &VIADUCT_DECK, concrete, steel);
         let planned = nodes.iter().any(|&n| roads.node(n).level >= nd_sim::roads::VIADUCT_LEVEL) && !world.pillars.is_empty();
-        if !planned {
-            for i in 0..pts.len() - 1 {
-                let (from, to) = left[i];
-                let deck = |t: f32| if joined(i) { zs[i] + (zs[i + 1] - zs[i]) * t } else { along(i, from + (to - from) * t) };
-                span_columns(pts[i], pts[i + 1], &deck, hw, &|p| world.ground_height(p)).for_each(|c| stand(g, &c, false, &lanes, &in_park, concrete));
-            }
+        let mut columns = Vec::new();
+        for i in (0..pts.len() - 1).filter(|_| !planned) {
+            let (from, to) = left[i];
+            let level = nd_sim::walk::level_ends(pts[i], pts[i + 1]);
+            let joint = |t: f32| zs[i] + (zs[i + 1] - zs[i]) * nd_sim::geom::project_on_segment(pts[i].lerp(pts[i + 1], t), level[0], level[1]).0;
+            let deck = |t: f32| if joined(i) { joint(t) } else { along(i, from + (to - from) * t) };
+            columns.extend(span_columns(pts[i], pts[i + 1], &deck, hw, &|p| world.ground_height(p)));
         }
+        runs.push(Run { pts: line, zs: heights, closed, hw, stub: false, columns });
     }
+    runs
 }
 
 /// [walk-crossings] A deck along `pts` (heights `zs` at each point), `hw`
 /// either side, mitred at every corner, with parapet walls and rails along
-/// both edges. Its ends are square; a `closed` one has none.
+/// both edges where they `stand`. Its ends are square; a `closed` one has none.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn deck_run(g: &mut Geometry, pts: &[Vec2], zs: &[f32], closed: bool, hw: f32, d: &Deck, concrete: [f32; 3], steel: [f32; 3]) {
+pub(crate) fn deck_run(g: &mut Geometry, pts: &[Vec2], zs: &[f32], closed: bool, hw: f32, d: &Deck, stands: Stands, concrete: [f32; 3], steel: [f32; 3]) {
     use glam::Vec3;
     let n = pts.len();
     if n < 2 {
@@ -538,7 +557,7 @@ pub(crate) fn deck_run(g: &mut Geometry, pts: &[Vec2], zs: &[f32], closed: bool,
     for s in [-1.0f32, 1.0] {
         for w in edge(s * (hw - 0.2)).windows(2) {
             // Along the edge at its own side's corner heights.
-            parapet(g, w[0], w[1], d, concrete, steel);
+            parapet(g, w[0], w[1], d, stands, concrete, steel);
         }
     }
 }
@@ -1381,7 +1400,7 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                 // roof on posts over the middle of the pier, benches along
                 // the side away from the boat, a lamp under the roof; the
                 // queue for the gangway forms along the boat's side
-                // (`render/citizens.rs` `ferry_queue_spots`).
+                // (`nd_sim::standing::ferry_queue_spots`).
                 let [s0, s1] = nd_sim::ports::FERRY_SHELTER;
                 let (a, b) = (root + along * len * s0, root + along * len * s1);
                 let roof = deck + nd_sim::ports::FERRY_SHELTER_ROOF;
@@ -1597,7 +1616,7 @@ mod orientation_tests {
             // A raised footpath's deck, on the columns under a span.
             let mut g = Geometry::default();
             let a = Vec2::new(-20.0, 15.0);
-            deck_run(&mut g, &[a, a + dir * 60.0], &[12.0; 2], false, hw, &VIADUCT_DECK, c, c);
+            deck_run(&mut g, &[a, a + dir * 60.0], &[12.0; 2], false, hw, &VIADUCT_DECK, &unbroken, c, c);
             span_columns(a, a + dir * 60.0, &|_| 12.0, hw, &|_| 0.0).for_each(|column| column.draw(&mut g, column.arms(), false, c));
             faces_along_are(&upright_faces(g.get(Surface::Concrete), 0.7), dir, hw * 1.7).map_err(|e| format!("viaduct at {deg}: {e}")).unwrap();
             // A bridge abutment's seat spans the deck's width.

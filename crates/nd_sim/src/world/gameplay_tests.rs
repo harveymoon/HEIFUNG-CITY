@@ -203,6 +203,45 @@ fn a_household_rides_home_together_and_both_get_out() {
     assert!(w.rides.stats.fullest_car >= 2);
 }
 
+/// [r45-crowd] A driver and three passengers walk out to the car, each in a
+/// place of their own (the three walked on one point); and nobody comes along
+/// on foot beside a driver who rides a bike there.
+#[test]
+fn passengers_walk_to_the_car_beside_each_other() {
+    let mut w = town();
+    let (a, b, vid, shop, home) = pair_at_shop(&mut w);
+    let mut all = vec![a, b];
+    all.extend(w.citizens.iter().filter(|(x, c)| ![a, b].contains(x) && c.can_work()).map(|(x, _)| x).take(2));
+    for &x in &all[2..] {
+        let c = &mut w.citizens[x];
+        (c.activity, c.inside, c.next_decision_tick) = (Activity::Visiting(shop), Some(shop), u64::MAX);
+    }
+    w.vehicles.cars[vid].model.body = crate::vehicle::BodyType::Sedan;
+    set_off(&mut w, a, vid, shop, home, Purpose::Home);
+    let on = |w: &mut World, mode| w.citizens[a].mode = mode;
+    on(&mut w, TravelMode::Bike);
+    assert!(!w.join_ride(b, a, home, Purpose::Home, RideKind::Outing, true), "not beside a bike");
+    on(&mut w, TravelMode::Walk);
+    for &x in &all[1..] {
+        assert!(w.join_ride(x, a, home, Purpose::Home, RideKind::Outing, true), "there is a seat");
+    }
+    let mut walked = 0;
+    for _ in 0..20 {
+        run(&mut w, 1);
+        if !all[1..].iter().all(|&x| w.citizens[x].is_visible()) {
+            break;
+        }
+        walked += 1;
+        for (n, &x) in all.iter().enumerate() {
+            for &o in &all[..n] {
+                let apart = w.citizens[x].pos.distance(w.citizens[o].pos);
+                assert!(apart >= crate::standing::STAND_SPACE - 0.01, "minute {walked}: {apart:.2} m apart");
+            }
+        }
+    }
+    assert!(walked > 0, "a walk to the car");
+}
+
 #[test]
 fn a_full_car_takes_no_more_and_nobody_rides_without_a_driver_setting_off() {
     let mut w = town();
@@ -344,6 +383,7 @@ fn ferries_sail_out_over_the_edge_and_bring_visitors_and_commuters_back() {
         next_tick: w.clock.tick + crate::tourism::ABOARD_GIVE_UP,
         sights: 0,
         commuter: None,
+            passed: 0,
     });
     let mut out_run = false;
     for _ in 0..(36 * 60) {

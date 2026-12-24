@@ -40,9 +40,9 @@ pub struct ShoreLook {
     pub bank: f32,
     /// A public beach's crowd and state.
     pub beach: Option<BeachLook>,
-    /// [r31-island] (PT31-8) After sunset (`nd_sim::shore::umbrellas_down`):
-    /// the trades' umbrellas furled.
-    pub night: bool,
+    /// [r31-island] (PT31-8) The trades' umbrellas furled: after sunset, and
+    /// [r45-crowd] in the rain (`World::sand_packed`).
+    pub furled: bool,
 }
 
 /// A beach as the hour leaves it.
@@ -54,10 +54,12 @@ pub struct BeachLook {
     pub swimmers: u16,
     /// Fouled: a sign and tape across the way in.
     pub closed: bool,
-    /// After dark: the boardwalk lights and the tower lamp on.
-    /// [r31-island] (PT31-8) From half an hour after sunset
-    /// (`nd_sim::shore::umbrellas_down`): umbrellas furled and packed away.
+    /// After dark: the boardwalk lights and the tower lamp on (from half an
+    /// hour after sunset, `nd_sim::shore::umbrellas_down`).
     pub night: bool,
+    /// [r45-crowd] How many quarters of the towels and umbrellas are packed
+    /// away, for the night or the rain (`World::sand_packed`).
+    pub packed: u8,
     /// [r31-island] (PT31-8) Tonight's bonfire (world metres x 10), drawn
     /// on the lot it stands on.
     pub fire: Option<[i32; 2]>,
@@ -304,7 +306,7 @@ pub fn beach_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Option<
                 }
             }
             if i % 3 == 1 && on_lot(c, Vec2::new(u, pr.v0 - 2.6), 0.8) {
-                umbrella(g, f, Vec2::new(u, pr.v0 - 2.6), 0.1, BRIGHT[(i as usize) % BRIGHT.len()], look.is_some_and(|l| l.night));
+                umbrella(g, f, Vec2::new(u, pr.v0 - 2.6), 0.1, BRIGHT[(i as usize) % BRIGHT.len()], look.is_some_and(|l| l.furled));
             }
         }
         // String lights across the pool, palms at its corners.
@@ -328,7 +330,7 @@ pub fn beach_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Option<
                 cabana(g, f, p, 0.05, BRIGHT[(i as usize + t) % BRIGHT.len()]);
             }
         }
-        umbrella_rows(g, c, rng, &R::new(b.u0, b.u1, b.v0 + 3.5, b.v1), 0.05, 10, look.is_some_and(|l| l.night));
+        umbrella_rows(g, c, rng, &R::new(b.u0, b.u1, b.v0 + 3.5, b.v1), 0.05, 10, look.is_some_and(|l| l.furled));
         for k in 0..(b.w() / 6.0).floor() as i32 {
             let p = Vec2::new(b.u0 + 1.0 + k as f32 * 6.0, b.v0 + 0.4);
             if on_lot(c, p, 0.3) {
@@ -418,7 +420,7 @@ pub fn waterfront_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Opt
         }
     }
     if let Some(b) = beach {
-        umbrella_rows(g, c, rng, &b, 0.05, 8, look.is_some_and(|l| l.night));
+        umbrella_rows(g, c, rng, &b, 0.05, 8, look.is_some_and(|l| l.furled));
     }
 }
 
@@ -555,7 +557,7 @@ pub fn beach_bar(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Option<Sho
         }
         return;
     }
-    umbrella_rows(g, c, rng, &sand, 0.05, 8, look.is_some_and(|l| l.night));
+    umbrella_rows(g, c, rng, &sand, 0.05, 8, look.is_some_and(|l| l.furled));
     for _ in 0..2 {
         if let Some(p) = c.random_inside(rng, 1.5) {
             palm(g, c, p, rng.random_range(5.0..8.0));
@@ -724,7 +726,7 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
         }
     }
     let seed = c.seed;
-    beach_crowd(g, benches, seed, state.night);
+    beach_crowd(g, benches, seed, state.packed);
     if let Some([x, y]) = state.fire {
         let at = Vec2::new(x as f32, y as f32) * 0.1;
         if nd_sim::zoning::point_in_polygon(at, &lot) {
@@ -753,6 +755,14 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
     }
 }
 
+/// [r45-crowd] The towel spots of a beach in the order they are taken, and the
+/// last of them first packed away again: `n` spots, by the beach's seed.
+pub fn towel_order(n: usize, seed: u64) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|i| hash(seed ^ 0x7031, *i as u64));
+    order
+}
+
 /// A beach's towels, umbrellas and loungers. [beaches] (H2) After dark the
 /// umbrellas and towels are packed away: only the loungers stay out,
 /// stacked in pairs. [r31-island] (PT31-6) No figures: the bathers were
@@ -760,13 +770,17 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
 /// same towel sat inside one); the sim's people on the sand are drawn as
 /// themselves, and the rest of the hour's crowd by the renderer with
 /// today's figure on the towels nobody real holds (`render/beach_crowd.rs`).
-fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, night: bool) {
+fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, packed: u8) {
+    let order = towel_order(benches.len(), seed);
+    let gone = &order[benches.len() * (4 - packed.min(4) as usize) / 4..];
+    let mut away = vec![false; benches.len()];
+    gone.iter().for_each(|&i| away[i] = true);
     for (i, (p, yaw)) in benches.iter().enumerate() {
         let h = hash(seed, i as u64);
         let col = BRIGHT[(h % BRIGHT.len() as u64) as usize];
         let along = Vec2::new(yaw.cos(), yaw.sin());
         let towel_yaw = yaw + FRAC_PI_2;
-        if night {
+        if away[i] {
             if h % 5 == 2 {
                 for k in 0..2 {
                     let y = 0.32 + k as f32 * 0.14;
@@ -1122,10 +1136,11 @@ pub fn shore_look(world: &nd_sim::World, id: nd_sim::BuildingId) -> Option<Shore
             swimmers: swimmers.min(200) as u16,
             closed: s.is_some_and(|s| !s.open),
             night: nd_sim::shore::umbrellas_down(world.clock.minute_of_day() as f32 / 60.0),
+            packed: world.sand_packed(),
             fire: s.and_then(|s| s.fire).map(|f| [(f.x * 10.0).round() as i32, (f.y * 10.0).round() as i32]),
         }
     });
-    Some(ShoreLook { seaward: lot.shore.seaward, drop, bank: bank_width(world, lot), beach, night: nd_sim::shore::umbrellas_down(world.clock.minute_of_day() as f32 / 60.0) })
+    Some(ShoreLook { seaward: lot.shore.seaward, drop, bank: bank_width(world, lot), beach, furled: world.sand_packed() >= 2 })
 }
 
 /// [r14-photofix] Most bank a jetty is run out over to reach the water.
@@ -1344,7 +1359,7 @@ mod swimmer_tests {
     #[test]
     fn swimmers_are_not_boxes_on_the_water() {
         let mut g = Geometry::default();
-        let state = BeachLook { bathers: 0, swimmers: 12, closed: false, night: false, fire: None };
+        let state = BeachLook { bathers: 0, swimmers: 12, closed: false, night: false, packed: 0, fire: None };
         beach_water(&mut g, true, &state, 7, 1.0, Vec2::Y, Vec2::X, (0.0, 60.0), 10.0);
         let skin: Vec<[f32; 4]> = SKIN.iter().map(|c| rgba(*c)).collect();
         let m = g.get(Matte);

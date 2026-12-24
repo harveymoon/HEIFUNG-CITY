@@ -428,6 +428,9 @@ pub fn lot_cut_with(world: &World, probe: &TerrainProbe, id: LotId) -> bool {
         return false;
     }
     let Some(floor) = lot_floor(world, id) else { return false };
+    if world.beach_steps(id).is_some() {
+        return true;
+    }
     let (lo_f, hi_f) = match floor.1 {
         Some(s) => (floor.0.min(s.back), floor.0.max(s.back)),
         None => (floor.0, floor.0),
@@ -567,6 +570,11 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
         let face = wall_face(lot.center);
         let wall_col = rgba(wall_colour(face, palette));
         let dark = rgba(mul(wall_colour(face, palette), 0.3));
+        // [r45-crowd] A beach's steps, where the people in the sim climb them.
+        let steps = world.beach_steps(id);
+        if let Some(s) = &steps {
+            beach_steps(&mut walls, s, wall_col);
+        }
         for (a, b) in nd_sim::landscape::lot_edges(&lot.polygon, floor.1.as_ref()) {
             let len = a.distance(b);
             if len < 0.05 {
@@ -585,13 +593,14 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
             // [r19-beach left, r19-fix3] A public beach lies at the water,
             // under its street: along the street the drop is a straight
             // promenade wall from the pavement's height, with steps down
-            // to the sand at intervals. Read off the coarse ground mesh
+            // to the sand at its door. Read off the coarse ground mesh
             // beyond, it was an 8 m saw-tooth of earth.
             if lot.shore.beach {
-                let (s0, s1) = (pavement_beyond(world, a - inward * 0.3), pavement_beyond(world, b - inward * 0.3));
-                if let (Some(z0), Some(z1)) = (s0, s1) {
-                    if z0.min(z1) > f + 0.3 {
-                        promenade_wall(&mut walls, a, b, f - 0.03, z0, z1, inward, wall_col);
+                let door = steps.as_ref().filter(|s| nd_sim::geom::project_on_segment(s.a, a, b).1.distance(s.a) < 0.05).map(|s| (s.a, s.za));
+                let top = |p: Vec2| world.promenade_top(p - inward * 0.3).or(door.map(|d| d.1));
+                if let (Some(z0), Some(z1)) = (top(a), top(b)) {
+                    if z0.min(z1) > f + nd_sim::shore::PROMENADE_FROM || door.is_some() {
+                        promenade_wall(&mut walls, (a, z0), (b, z1), door, f - 0.03, inward, wall_col);
                         continue;
                     }
                 }
@@ -653,71 +662,54 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
     })
 }
 
-/// [r19-fix3] The top of the pavement at `p` when `p` is on a street's
-/// corridor at grade (its road's height and the kerb), else `None`.
-fn pavement_beyond(world: &World, p: Vec2) -> Option<f32> {
-    let r = Vec2::splat(30.0);
-    world
-        .roads
-        .segments_in_box(p - r, p + r)
-        .filter_map(|sid| {
-            let s = world.roads.segment(sid);
-            if !s.alive || !s.is_street() || s.bridge || s.tunnel || s.viaduct {
-                return None;
-            }
-            let (a, b) = world.roads.segment_points(sid);
-            let (t, q) = nd_sim::roads::project_on_segment(p, a, b);
-            let d = q.distance(p);
-            (d <= s.corridor_half_width() + 0.6).then(|| (d, world.road_height(sid, t) + crate::depth::KERB_H))
-        })
-        .min_by(|x, y| x.0.total_cmp(&y.0))
-        .map(|(_, z)| z)
-}
-
-/// Promenade steps every this many metres along a beach's wall.
-const PROMENADE_STEPS_EVERY: f32 = 24.0;
-
-/// [r19-fix3] A beach's promenade wall along its street edge `a`-`b`: a
-/// straight face from the sand `f` up to the pavement (`z0` at `a`, `z1`
-/// at `b`), a coping along its top, and a flight of steps down onto the
-/// sand every [`PROMENADE_STEPS_EVERY`] (one at least on a short edge).
-#[allow(clippy::too_many_arguments)]
-fn promenade_wall(walls: &mut MeshData, a: Vec2, b: Vec2, f: f32, z0: f32, z1: f32, inward: Vec2, col: [f32; 4]) {
+/// [r19-fix3] A beach's promenade wall along its street edge `a`-`b`, each
+/// with the top of the pavement there: a straight face from the sand `f` up
+/// to the pavement, and a coping along its top, open at the lot's `door`
+/// (with the pavement's height) if that is on this edge.
+fn promenade_wall(walls: &mut MeshData, a: (Vec2, f32), b: (Vec2, f32), door: Option<(Vec2, f32)>, f: f32, inward: Vec2, col: [f32; 4]) {
     let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
     let out = Vec3::new(inward.x, 0.0, inward.y);
-    let len = a.distance(b);
-    let dir = (b - a) / len.max(1e-3);
-    // The face, into the beach.
-    walls.quad_facing([v(a, f), v(b, f), v(b, z1), v(a, z0)], out, col);
-    // The coping: a lip a little proud of the pavement.
-    let (c0, c1) = (a + inward * 0.3, b + inward * 0.3);
-    walls.quad_facing([v(a, z0 + 0.1), v(b, z1 + 0.1), v(c1, z1 + 0.1), v(c0, z0 + 0.1)], Vec3::Y, col);
-    walls.quad_facing([v(c0, z0), v(c1, z1), v(c1, z1 + 0.1), v(c0, z0 + 0.1)], out, col);
-    // Steps: a flight down from the wall into the sand, 2.4 m wide.
-    if len < 6.0 {
-        return;
+    let dir = (b.0 - a.0).normalize_or_zero();
+    // [r45-crowd] Its ends, and the two sides of the door.
+    let mut line = vec![a];
+    if let Some((p, z)) = door {
+        line.extend([-1.0, 1.0].map(|k| (p + dir * k * nd_sim::walk::BEACH_STEPS_HALF, z)));
     }
-    let n = ((len / PROMENADE_STEPS_EVERY).floor() as usize).max(1);
-    let step = |walls: &mut MeshData, at: Vec2, top: f32| {
-        let drop = top - f;
-        let k = ((drop / 0.18).ceil() as usize).clamp(2, 40);
-        let (rise, run, half) = (drop / k as f32, 0.3, 1.2);
-        for i in 0..k {
-            // Step i: its tread at top - (i + 1) * rise, from the wall out.
-            let y = top - (i as f32 + 1.0) * rise;
-            let (n0, n1) = (i as f32 * run, (i as f32 + 1.0) * run);
-            let (l, r) = (at - dir * half, at + dir * half);
-            let (l0, r0, l1, r1) = (l + inward * n0, r + inward * n0, l + inward * n1, r + inward * n1);
-            walls.quad_facing([v(l0, y), v(r0, y), v(r1, y), v(l1, y)], Vec3::Y, col);
-            walls.quad_facing([v(l1, f), v(r1, f), v(r1, y), v(l1, y)], out, col);
-            // The flight's two sides.
-            walls.quad_facing([v(l0, f), v(l1, f), v(l1, y), v(l0, y)], -Vec3::new(dir.x, 0.0, dir.y), col);
-            walls.quad_facing([v(r0, f), v(r1, f), v(r1, y), v(r0, y)], Vec3::new(dir.x, 0.0, dir.y), col);
+    line.push(b);
+    for (k, w) in line.windows(2).enumerate() {
+        let ((p, y0), (q, y1)) = (w[0], w[1]);
+        // The face, into the beach.
+        walls.quad_facing([v(p, f), v(q, f), v(q, y1), v(p, y0)], out, col);
+        if door.is_some() && k == 1 {
+            continue;
         }
-    };
-    for k in 0..n {
-        let s = (k as f32 + 0.5) / n as f32;
-        step(walls, a.lerp(b, s), z0 + (z1 - z0) * s);
+        // The coping: a lip a little proud of the pavement.
+        let (c0, c1) = (p + inward * 0.3, q + inward * 0.3);
+        walls.quad_facing([v(p, y0 + 0.1), v(q, y1 + 0.1), v(c1, y1 + 0.1), v(c0, y0 + 0.1)], Vec3::Y, col);
+        walls.quad_facing([v(c0, y0), v(c1, y1), v(c1, y1 + 0.1), v(c0, y0 + 0.1)], out, col);
+    }
+}
+
+/// [r45-crowd] The steps down to a beach (`World::beach_steps`): each tread
+/// where a foot is set, the block of them closed at the front and the sides.
+fn beach_steps(walls: &mut MeshData, s: &nd_sim::walk::Flight, col: [f32; 4]) {
+    let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
+    let (n, rise, tread) = s.steps();
+    let inward = (s.b - s.a).normalize_or_zero();
+    let side = inward.perp();
+    let (out, right) = (Vec3::new(inward.x, 0.0, inward.y), Vec3::new(side.x, 0.0, side.y));
+    let foot = s.zb - 0.03;
+    // (The last step is down on to the sand.)
+    for i in 0..n.saturating_sub(1) {
+        let y = s.za - (i as f32 + 1.0) * rise;
+        let (near, far) = (s.a + inward * (i as f32 * tread), s.a + inward * ((i + 1) as f32 * tread));
+        let at = |p: Vec2, k: f32| p + side * k * nd_sim::walk::BEACH_STEPS_HALF;
+        walls.quad_facing([v(at(near, -1.0), y), v(at(near, 1.0), y), v(at(far, 1.0), y), v(at(far, -1.0), y)], Vec3::Y, col);
+        walls.quad_facing([v(at(far, -1.0), foot), v(at(far, 1.0), foot), v(at(far, 1.0), y), v(at(far, -1.0), y)], out, col);
+        // The flight's two sides.
+        for k in [-1.0, 1.0] {
+            walls.quad_facing([v(at(near, k), foot), v(at(far, k), foot), v(at(far, k), y), v(at(near, k), y)], right * k, col);
+        }
     }
 }
 
@@ -1085,24 +1077,34 @@ mod tests {
     }
 
     /// [r19-fix3] A beach's promenade wall is one straight face from the
-    /// sand to the pavement (no saw-tooth), with a flight of steps down
-    /// every 24 m, each step lower and further out onto the sand.
+    /// sand to the pavement (no saw-tooth), its coping open at the door.
+    /// [r45-crowd] The steps there are drawn where a foot is set on them.
     #[test]
-    fn a_beach_promenade_is_a_straight_wall_with_steps() {
+    fn a_beach_promenade_is_a_straight_wall_with_steps_at_its_door() {
         let (a, b, inward) = (Vec2::new(0.0, 0.0), Vec2::new(60.0, 0.0), Vec2::new(0.0, -1.0));
+        let door = Vec2::new(30.0, 0.0);
         let mut walls = MeshData::default();
-        promenade_wall(&mut walls, a, b, 1.2, 3.6, 3.8, inward, [0.5; 4]);
-        // The face: its four corners on the edge line, the sand to the pavement.
-        let face = &walls.positions[..4];
-        assert!(face.iter().all(|p| p[2].abs() < 1e-4), "{face:?}");
-        let tops: Vec<f32> = face.iter().map(|p| p[1]).collect();
-        assert!(tops.contains(&3.6) && tops.contains(&3.8) && tops.iter().filter(|&&y| (y - 1.2).abs() < 1e-4).count() == 2, "{tops:?}");
-        // Two flights on a 60 m edge, stepping down onto the sand.
-        let treads: Vec<[f32; 3]> = walls.positions.iter().copied().filter(|p| p[2] < -0.05 && p[1] > 1.2 + 1e-3 && p[1] < 3.55).collect();
-        let lowest = treads.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
-        let furthest = treads.iter().map(|p| -p[2]).fold(0.0, f32::max);
-        assert!(lowest < 1.5 && furthest > 3.0, "steps reach the sand: lowest {lowest} furthest {furthest}");
-        let near = |x: f32| treads.iter().any(|p| (p[0] - x).abs() < 1.3);
-        assert!(near(15.0) && near(45.0) && !near(30.0), "a flight every 24 m");
+        promenade_wall(&mut walls, (a, 3.6), (b, 3.8), Some((door, 3.7)), 1.2, inward, [0.5; 4]);
+        // The face, all along: on the edge line, from the sand to the pavement.
+        let along = |x: f32, y: f32| walls.positions.chunks_exact(4).any(|q| {
+            let (lo, hi) = (q.iter().map(|p| p[0]).fold(f32::MAX, f32::min), q.iter().map(|p| p[0]).fold(f32::MIN, f32::max));
+            let (y0, y1) = (q.iter().map(|p| p[1]).fold(f32::MAX, f32::min), q.iter().map(|p| p[1]).fold(f32::MIN, f32::max));
+            q.iter().all(|p| p[2].abs() < 1e-4) && lo <= x && hi >= x && y0 <= y && y1 >= y
+        });
+        assert!((0..=60).all(|x| along(x as f32, 1.25) && along(x as f32, 3.55)));
+        let coped = |x: f32| walls.positions.chunks_exact(4).any(|q| q.iter().all(|p| p[1] > 3.69 && p[1] < 3.91) && q.iter().any(|p| p[0] <= x) && q.iter().any(|p| p[0] >= x));
+        assert!(coped(10.0) && coped(50.0) && coped(28.0) && !coped(30.0), "a gap in the coping at the door");
+        // The steps: a tread wherever someone on them stands.
+        let s = nd_sim::walk::Flight { a: door, za: 3.7, b: door + inward * 4.2, zb: 1.23 };
+        let mut m = MeshData::default();
+        beach_steps(&mut m, &s, [0.5; 4]);
+        let (n, _, tread) = s.steps();
+        assert_eq!(n, 14);
+        for i in 0..n - 1 {
+            let p = door + inward * ((i as f32 + 0.5) * tread);
+            let z = s.height(p);
+            let on = m.positions.chunks_exact(4).zip(m.normals.chunks_exact(4)).any(|(q, up)| up[0][1] > 0.9 && (q[0][1] - z).abs() < 1e-3 && q.iter().any(|v| -v[2] <= (i as f32 + 0.1) * tread) && q.iter().any(|v| -v[2] >= (i as f32 + 0.9) * tread));
+            assert!(on, "no tread at {z:.2} where step {i} is");
+        }
     }
 }

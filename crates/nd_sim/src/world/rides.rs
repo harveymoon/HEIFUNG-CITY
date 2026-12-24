@@ -72,7 +72,10 @@ impl World {
         if p == driver || self.citizens.get(p).is_none_or(|c| c.activity.is_traveling()) {
             return false;
         }
-        let (Some(here), Some(dpos)) = (self.standing_at(p), self.citizens.get(driver).map(|d| d.pos)) else { return false };
+        // (Nobody walks along beside someone who rides a bike to a car left
+        // far off.)
+        let on_a_bike = |d: &Citizen| d.mode == TravelMode::Bike && matches!(d.activity, Activity::Traveling { .. });
+        let (Some(here), Some(dpos)) = (self.standing_at(p), self.citizens.get(driver).filter(|d| !on_a_bike(d)).map(|d| d.pos)) else { return false };
         // [r21-speed] The seats (a walk over every citizen) after the cheap
         // tests: all of them only refuse, so the order changes nothing.
         if here.distance(dpos) > rides::TOGETHER || self.seats_left(driver) == 0 {
@@ -118,7 +121,7 @@ impl World {
         for (p, driver, seated) in riders {
             enum Next {
                 Ride(CarId, Vec2, f32),
-                Walk(Vec2, f32),
+                Walk(Vec2, f32, f32),
                 GetOut(Vec2),
                 Alone,
             }
@@ -130,9 +133,12 @@ impl World {
                         None => Next::Alone,
                     },
                     Activity::Traveling { .. } if d.to_car.is_some() && !seated => {
-                        // Beside them, a step to the right.
-                        let side = Vec2::new(-d.heading.sin(), d.heading.cos()) * -0.7;
-                        Next::Walk(d.pos + side, d.heading)
+                        // Beside them, or behind the two where someone is there
+                        // already (four walked on one point).
+                        let (fwd, level) = (Vec2::from_angle(d.heading), self.peds.walkers.get(&driver).map_or(d.up, |w| w.over));
+                        let place = |k: usize| d.pos - fwd.perp() * (0.7 * ((k + 1) % 2) as f32) - fwd * (0.9 * ((k + 1) / 2) as f32);
+                        let at = (0..8).map(place).find(|q| self.peds.room.free(*q, level, crate::standing::who(p))).unwrap_or(place(0));
+                        Next::Walk(at, d.heading, level)
                     }
                     _ if seated => Next::GetOut(d.pos),
                     _ => Next::Alone,
@@ -159,7 +165,8 @@ impl World {
                         self.rides.stats.fullest_car = self.rides.stats.fullest_car.max(n);
                     }
                 }
-                Next::Walk(pos, heading) => {
+                Next::Walk(pos, heading, level) => {
+                    self.peds.room.go(p, self.citizens[p].pos, pos, level);
                     let c = &mut self.citizens[p];
                     c.prev_pos = c.pos;
                     c.prev_heading = c.heading;
@@ -190,7 +197,7 @@ impl World {
             vec![entrance]
         } else {
             // [r40-people] Not straight over open water from the car.
-            let Some((path, _)) = self.walk_path(at, entrance) else {
+            let Some((path, _)) = self.walk_path(p, at, entrance) else {
                 self.citizens[p].commute.mode = None;
                 self.cut_off_by_water(p, at);
                 return;

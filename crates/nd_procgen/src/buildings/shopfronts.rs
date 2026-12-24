@@ -62,10 +62,6 @@ pub fn draw_signs(g: &mut Geometry, c: &Ctx, front: &Face, slots: &[(usize, f32,
     for (i, &(ui, t, w)) in slots.iter().enumerate() {
         let Some(u) = units.get(ui) else { continue };
         let ui = &ui;
-        // [r19-feat2] Its door, for the renderer (lunch-goers stand there).
-        let foot = front.at(t, 0.0);
-        let out3 = f.dir3(front.out);
-        g.shop_doors.push(crate::surface::ShopDoor { unit: *ui, at: f.to_world(foot.x, foot.y), out: Vec2::new(out3.x, out3.z) });
         if u.vacant() {
             // [r22-signs] Lettered: TO LET or FOR LEASE; none of its own
             // when the style's board over the front says it already.

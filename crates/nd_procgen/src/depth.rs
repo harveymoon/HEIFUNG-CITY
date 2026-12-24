@@ -12,10 +12,10 @@
 pub const KERB_H: f32 = 0.16;
 /// [r37-app] (audit 96) Where the street scenes stand: the pavement as the
 /// street generator lays it, and a lot's ground.
-pub const PAVE_Y: f32 = 0.155;
+pub const PAVE_Y: f32 = nd_sim::walk::SIDEWALK_TOP;
 pub const LOT_Y: f32 = 0.04;
 /// The carriageway's surface.
-pub const ASPHALT_Y: f32 = 0.05;
+pub const ASPHALT_Y: f32 = nd_sim::walk::ASPHALT_TOP;
 /// [r42-transit] A bus lane's colored surfacing, over the asphalt and under
 /// every line and letter.
 pub const BUS_LANE_Y: f32 = 0.072;

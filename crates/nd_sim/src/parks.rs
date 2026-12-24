@@ -203,6 +203,9 @@ pub struct Parks {
     /// at a shut gate, all time.
     pub closing_left_total: u32,
     pub closed_turned_away_total: u32,
+    /// [r45-crowd] Who waits out the rain under a roof, and under which
+    /// (`world/time_to_go.rs`).
+    pub under_roofs: Vec<(crate::citizens::CitizenId, Vec2)>,
 }
 
 /// [r31-people] When most parks open and shut.

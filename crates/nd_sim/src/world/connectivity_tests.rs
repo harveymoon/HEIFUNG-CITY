@@ -166,6 +166,9 @@ fn strolls_stay_near_and_shun_the_industrial_estate() {
         let Some(t) = w.wander_target(id, here, draw * 7919) else { continue };
         n += 1;
         assert!(t.distance(here) <= super::trips::WANDER_REACH + 1.0, "within a stroll: {t}");
+        // [r45-crowd] On open ground, not inside of a building.
+        let end = w.walk.nodes.iter().find(|k| k.pos == t).unwrap();
+        assert!(end.lot.is_none_or(|l| w.lots[l].building.is_none() || w.lots[l].park.is_some()), "in somebody's yard: {t}");
         let lot = w.lots.values().min_by(|a, b| a.center.distance(t).total_cmp(&b.center.distance(t))).unwrap();
         if lot.land_use == LandUse::Industrial {
             industrial += 1;

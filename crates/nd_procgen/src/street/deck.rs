@@ -11,7 +11,7 @@
 use super::draw::*;
 use super::*;
 use crate::mesh::MeshData;
-use crate::terrain::{deck_colors, parapet, VIADUCT_DECK};
+use crate::terrain::{deck_colors, parapet, unbroken, STREET, VIADUCT_DECK};
 
 /// How far the slab lies under the height the street over it is drawn at.
 const DROP: f32 = 0.18;
@@ -85,10 +85,14 @@ fn plate(m: &mut MeshData, poly: &[Vec2], c: [f32; 4]) {
     m.normals[v..].fill([0.0, -1.0, 0.0]);
 }
 
-/// The parapet along `line`, and the rail over it.
-fn rail(g: &mut Geometry, line: &[Vec2], [concrete, steel]: Colors) {
+/// The parapet along `line` (`z`: how high the street is there), and the rail
+/// over it: not across a footpath's deck that comes in there, nor through a
+/// footbridge or its stairs on the sidewalk (`terrain::Floors`).
+fn rail(cx: &StreetCtx, g: &mut Geometry, line: &[Vec2], z: impl Fn(Vec2) -> f32, [concrete, steel]: Colors) {
+    let up = |p: Vec3| p + Vec3::Y * z(Vec2::new(p.x, p.z));
+    let stands = |a: Vec3, b: Vec3| cx.inp.floors.map_or_else(|| unbroken(a, b), |f| f.stands(STREET, up(a), up(b)));
     for w in line.windows(2).filter(|w| w[0].distance(w[1]) > 0.02) {
-        parapet(g, v3(w[0], -DROP), v3(w[1], -DROP), &VIADUCT_DECK, concrete, steel);
+        parapet(g, v3(w[0], -DROP), v3(w[1], -DROP), &VIADUCT_DECK, &stands, concrete, steel);
     }
 }
 
@@ -256,7 +260,7 @@ fn run_deck(cx: &StreetCtx, g: &mut Geometry, ri: usize, c: Colors) {
                 strip(e, across(hw, deck)).iter().for_each(|[l, r]| slab(g, [l, r], [side < 0.0, side > 0.0], c[0]));
             }
             for &e in &open {
-                strip(e, across(deck - PARAPET_IN, deck - PARAPET_IN)).iter().for_each(|[l, _]| rail(g, l, c));
+                strip(e, across(deck - PARAPET_IN, deck - PARAPET_IN)).iter().for_each(|[l, _]| rail(cx, g, l, |p| cx.run_z(ri, p), c));
             }
         }
     }
@@ -310,7 +314,7 @@ fn bare_edge(cx: &StreetCtx, g: &mut Geometry, n: NodeId, arms: [&Mouth; 2], c: 
         let (p, q) = (pa + da.perp() * (arms[0].hw + by), pb - db.perp() * (arms[1].hw + by));
         let den = da.perp_dot(db);
         if den.abs() < 0.05 {
-            return if da.dot(db) < 0.0 { vec![p, q] } else { Vec::new() };
+            return if da.dot(db) < 0.0 { across_from(here, p, q) } else { Vec::new() };
         }
         // Where the two arms' edges meet, if that is nearer than the mouths.
         let (u, v) = ((q - p).perp_dot(db) / den, (q - p).perp_dot(da) / den);
@@ -327,10 +331,10 @@ fn bare_edge(cx: &StreetCtx, g: &mut Geometry, n: NodeId, arms: [&Mouth; 2], c: 
         let m = g.part(Concrete);
         plate(m, &poly, rgba(c[0]));
         outer.windows(2).for_each(|w| face(m, w[0], w[1], (w[0] + w[1]) * 0.5 - here, rgba(c[0])));
-        rail(g, &line(edge - PARAPET_IN), c);
-    }
-    if let [Some(&a), Some(&b)] = arms.map(|m| cx.arm_run.get(&(n.0, m.seg.0))) {
-        lift_since(g, &from, |p| cx.between_arms(n, [a, b], p));
+        let runs = arms.map(|m| cx.arm_run.get(&(n.0, m.seg.0)).copied());
+        let z = |p: Vec2| if let [Some(a), Some(b)] = runs { cx.between_arms(n, [a, b], p) } else { 0.0 };
+        rail(cx, g, &line(edge - PARAPET_IN), z, c);
+        lift_since(g, &from, z);
     }
 }
 
@@ -353,7 +357,7 @@ fn exit_deck(cx: &StreetCtx, g: &mut Geometry, n: NodeId, ramp: SegmentId, clear
             let steps = ((b - a) / 2.0).ceil().max(1.0) as usize;
             let [lane, edge, wall] = [gl.hw_r, deck, deck - PARAPET_IN].map(|o| (0..=steps).map(|k| gl.at + gl.dr * (a + (b - a) * k as f32 / steps as f32) - gl.nr * o).collect::<Vec<_>>());
             slab(g, [&lane, &edge], [false, true], c[0]);
-            rail(g, &wall, c);
+            rail(cx, g, &wall, &z, c);
         }
     }
     lift_since(g, &from, z);
@@ -374,7 +378,7 @@ fn end_deck(cx: &StreetCtx, g: &mut Geometry, n: NodeId, c: Colors) {
     let corners = |w: f32, l: f32| [(-w, 0.0), (-w, l), (w, l), (w, 0.0)].map(|(x, y)| here + out.perp() * x + out * y);
     let [a, b, d, e] = corners(deck, SIDEWALK);
     slab(g, [&[a, b], &[e, d]], [true, true], c[0]);
-    rail(g, &corners(deck - PARAPET_IN, SIDEWALK - PARAPET_IN), c);
+    rail(cx, g, &corners(deck - PARAPET_IN, SIDEWALK - PARAPET_IN), |p| cx.run_z(ri, p), c);
     lift_since(g, &from, |p| cx.run_z(ri, p));
 }
 
@@ -411,7 +415,7 @@ fn corner_decks(cx: &StreetCtx, g: &mut Geometry, n: NodeId, c: Colors) {
                 face(m, p[0], p[1], *n, color);
             }
         }
-        [&corner.apron, &corner.fill].into_iter().filter(|p| p.len() >= 3).for_each(|p| plate(m, p, color));
+        corner.fill_parts().iter().chain([&corner.apron]).filter(|p| p.len() >= 3).for_each(|p| plate(m, p, color));
         // Its open side: along the back of the corner, from its second arm to
         // its first, the middle of the junction on the right.
         let open: Vec<Vec2> = back.last().into_iter().chain(&corner.rim).chain(back.first()).copied().collect();
@@ -431,7 +435,7 @@ fn corner_decks(cx: &StreetCtx, g: &mut Geometry, n: NodeId, c: Colors) {
                 }
             }
             for (a, b) in open_spans(cx, &line, 0.0, (0.0, path_length(&line)), cx.corner_z(n, corner), |_| false, &[]) {
-                rail(g, &part(&line, a, b), c);
+                rail(cx, g, &part(&line, a, b), cx.corner_z(n, corner), c);
             }
         }
         lift_since(g, &from, cx.corner_z(n, corner));

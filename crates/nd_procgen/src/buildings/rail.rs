@@ -6,6 +6,7 @@
 use super::parts::*;
 use super::{BuildingRules, Ctx, Face, Frame};
 use crate::palette::Palette;
+use nd_sim::rail::PLATFORM_TOP;
 use nd_sim::{rng_for, LandUse, Tier};
 use crate::surface::{Geometry, Surface::*};
 use glam::{Vec2, Vec3};
@@ -206,7 +207,7 @@ pub fn platform(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, from: Vec2) {
         let edge_a = pa - out * edge_in;
         let edge_b = pb - out * edge_in;
         let width = edge_in + 2.7;
-        g.part(Concrete).path_box(&[edge_a + out * width * 0.5, edge_b + out * width * 0.5], 0.0, width, 0.0, 0.95, rgba(concrete));
+        g.part(Concrete).path_box(&[edge_a + out * width * 0.5, edge_b + out * width * 0.5], 0.0, width, 0.0, PLATFORM_TOP, rgba(concrete));
         g.part(Glow).path_strip(&[edge_a + out * 0.5, edge_b + out * 0.5], 0.0, 0.15, 0.96, rgba(pal.platform_line));
         let posts = ((length / 7.0).floor() as i32).max(2);
         for k in 0..=posts {
@@ -242,7 +243,7 @@ pub fn platform(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, from: Vec2) {
     let exit_l = exit_l + (hc - exit_l).normalize_or_zero() * 1.6;
     let exit = f.to_world(exit_l.x, exit_l.y);
     g.part(Paving).path_strip(&[hw, exit, pc], 0.0, 3.0, 0.05, rgba(mul(pal.paving, 1.2)));
-    g.part(Concrete).slab(Vec3::new(exit.x, 0.05, exit.y), Vec3::new(pc.x, 0.95, pc.y), 3.0, 0.15, rgba(concrete));
+    g.part(Concrete).slab(Vec3::new(exit.x, 0.05, exit.y), Vec3::new(pc.x, PLATFORM_TOP, pc.y), 3.0, 0.15, rgba(concrete));
 }
 
 /// [r41-rail] (second pass) Where along an island station its footbridge
@@ -259,7 +260,7 @@ fn island_platform(g: &mut Geometry, pal: &Palette, rng: &mut impl Rng, link: &n
     let Some([ia, ib]) = link.island_line() else { return };
     let concrete = mul(pal.concrete(0), 1.2);
     let half = nd_sim::rail::ISLAND_HALF;
-    g.part(Concrete).path_box(&[ia, ib], 0.0, 2.0 * half, 0.0, 0.95, rgba(concrete));
+    g.part(Concrete).path_box(&[ia, ib], 0.0, 2.0 * half, 0.0, PLATFORM_TOP, rgba(concrete));
     for side in [-1.0f32, 1.0] {
         let o = out * side * (half - 0.5);
         g.part(Glow).path_strip(&[ia + o, ib + o], 0.0, 0.15, 0.96, rgba(pal.platform_line));
@@ -311,7 +312,7 @@ fn far_platform(g: &mut Geometry, pal: &Palette, rng: &mut impl Rng, link: &nd_s
     let width = 2.0 * nd_sim::rail::FAR_PLATFORM_HALF;
     // Its edge towards the far track (`out` points that way from here).
     let (ea, eb) = (fa + out * edge_in, fb + out * edge_in);
-    g.part(Concrete).path_box(&[ea - out * width * 0.5, eb - out * width * 0.5], 0.0, width, 0.0, 0.95, rgba(concrete));
+    g.part(Concrete).path_box(&[ea - out * width * 0.5, eb - out * width * 0.5], 0.0, width, 0.0, PLATFORM_TOP, rgba(concrete));
     g.part(Glow).path_strip(&[ea - out * 0.5, eb - out * 0.5], 0.0, 0.15, 0.96, rgba(pal.platform_line));
     let length = fa.distance(fb);
     let posts = ((length / 14.0).floor() as i32).max(2);

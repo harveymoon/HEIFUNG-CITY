@@ -261,11 +261,12 @@ pub(crate) fn ray_prism(o: Vec3, d: Vec3, poly: &[SVec2], base: f32, top: f32) -
 /// click on a figure's body from a low camera met the ground metres
 /// behind its feet (at a 20 degree pitch a click on the head lands 4.7 m
 /// back, past the reach of 2 m), so only a click at the feet picked.
-/// Where a standing rider is drawn spread aside of its sim point
-/// (`rider_spread`) the click looks there too.
 fn person_distance(w: &World, id: nd_sim::CitizenId, c: &nd_sim::Citizen, f: f32, p: SVec2, ray: Option<(Vec3, Vec3)>, reach: f32) -> Option<f32> {
-    let (at, heading) = crate::rider_pose::drawn_pose(c, f);
-    let at = if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() && !w.wheeling_bike(c) { at + crate::rider_pose::spread_target(id, c.prev_pos, c.pos, heading) + crate::rider_pose::lane_offset(w, id, heading) } else { at };
+    let mut drawn = crate::rider_pose::drawn_at(c, f);
+    if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() {
+        drawn.pos += crate::rider_pose::lane_offset(w, id, drawn.heading);
+    }
+    let at = drawn.pos;
     let Some((o, d)) = ray else { return Some(at.distance(p)) };
     let (o2, d2) = (SVec2::new(o.x, o.z), SVec2::new(d.x, d.z));
     // Off the ray's line on the map by more than the reach: not them,
@@ -281,7 +282,7 @@ fn person_distance(w: &World, id: nd_sim::CitizenId, c: &nd_sim::Citizen, f: f32
     if d.y.abs() < 1e-4 {
         return Some(at.distance(p));
     }
-    let feet = crate::rider_pose::drawn_height(w, c, at);
+    let feet = crate::rider_pose::feet_height(w, c, &drawn);
     Some(ray_to_figure(o, d, at, feet, feet + FIGURE_HEIGHT))
 }
 

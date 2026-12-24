@@ -1415,6 +1415,16 @@ fn the_ride_to_the_car_needs_the_bike_to_hand() {
     assert!(door.distance(at) > super::cars::RIDE_TO_CAR_OVER, "the car stands well off home");
     w.walk_to_car(id, vid, at, home, Purpose::Home, door);
     assert_eq!(w.citizens[id].mode, crate::citizens::TravelMode::Bike, "rides from home");
+    // [r45-crowd] By the street like every other ride, not along the
+    // sidewalks among the walkers.
+    let Activity::Traveling { path, .. } = &w.citizens[id].activity else { panic!("on the way") };
+    let (mut all, mut among_walkers) = (0.0, 0.0);
+    for l in path.windows(2) {
+        let m = l[0].distance(l[1]);
+        all += m;
+        among_walkers += if w.leg_on_walk_graph(l[0], l[1]) { m } else { 0.0 };
+    }
+    assert!(all > 100.0 && among_walkers < all * 0.25, "{among_walkers:.0} of {all:.0} m along the sidewalks");
 }
 
 /// [r39-people] (PT31-7, Harvey: "this person just rode their bike over the

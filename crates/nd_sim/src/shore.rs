@@ -273,6 +273,22 @@ pub fn groups_of<K: Copy + Ord>(ids: &[K], joined: impl Fn(K, K) -> bool) -> Vec
     out
 }
 
+/// [r45-crowd] A beach this much under the sidewalk has a wall along the
+/// street, and steps down it at its door, meters.
+pub const PROMENADE_FROM: f32 = 0.3;
+
+/// [r45-crowd] The door of a beach lot, the way in from it (straight across
+/// the lot's street edge), and how far in its steps down from the street may
+/// end (`World::beach_steps`), meters: in the upper part of the sand. The
+/// boardwalk goes straight on that far before it turns for the water.
+pub fn beach_door(lot: &Lot) -> (Vec2, Vec2, f32) {
+    let door = lot.entrance();
+    let across = (lot.front_edge[1] - lot.front_edge[0]).normalize_or_zero().perp();
+    let inward = if across.dot(lot.center - door) < 0.0 { -across } else { across };
+    let deep = (1..=27).take_while(|k| point_in_polygon(door + inward * *k as f32, &lot.polygon)).count();
+    (door, inward, (deep as f32 * 0.6).min(16.0))
+}
+
 /// [`plan_beach`] for a lot of a beach of several (H2): towel spots may
 /// come up to the `seams` it shares with the others (a metre off, so the
 /// sand reads as one beach, not lots fenced by bare strips).
@@ -280,11 +296,14 @@ pub fn plan_beach_with(lot: &Lot, tier: Tier, seams: &[(Vec2, Vec2)]) -> ParkLay
     let poly = &lot.polygon;
     let sea = if lot.shore.seaward != Vec2::ZERO { lot.shore.seaward } else { -lot.front_dir };
     let entrance = pull_inside(poly, lot.entrance() - lot.front_dir * 1.5, lot.center);
+    // [r45-crowd] Straight down the steps, and on from their foot.
+    let (door, inward, steps) = beach_door(lot);
+    let foot = pull_inside(poly, door + inward * steps, lot.center);
     // The waterline: the far end of the lot towards the water.
-    let reach = poly.iter().map(|p| (*p - entrance).dot(sea)).fold(0.0f32, f32::max);
-    let down = pull_inside(poly, entrance + sea * (reach - 6.0).max(2.0), lot.center);
-    let mid = entrance.lerp(down, 0.5);
-    let walk = vec![entrance, mid, down];
+    let reach = poly.iter().map(|p| (*p - foot).dot(sea)).fold(0.0f32, f32::max);
+    let down = pull_inside(poly, foot + sea * (reach - 6.0).max(2.0), lot.center);
+    let mid = foot.lerp(down, 0.5);
+    let walk = vec![entrance, foot, mid, down];
     let facing = sea.y.atan2(sea.x);
     let mut benches: Vec<(Vec2, f32)> = Vec::new();
     let along = Vec2::new(-sea.y, sea.x);

@@ -283,7 +283,7 @@ mod tests {
         assert!(signs.iter().all(|s| s.control == Control::Stop));
         // Drawn: real sizes, finite.
         let (lv, pal) = (LandValue::new(400.0, 50.0), Palette::default());
-        let g = generate_street(&StreetInput { roads: &roads, net: &t.net, land_value: &lv, palette: &pal, seed: 3, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] });
+        let g = generate_street(&StreetInput { roads: &roads, net: &t.net, land_value: &lv, palette: &pal, seed: 3, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None });
         assert!(g.get(Paint).positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
         assert!((STOP_SIGN_W - 0.75).abs() < 1e-6 && SIGN_CLEAR >= 2.1);
     }

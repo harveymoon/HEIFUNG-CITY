@@ -67,7 +67,7 @@ pub const FIRE_FROM: f32 = 19.0;
 
 impl OpenFire {
     /// Hours it burns from [`FIRE_FROM`]: campfires until 01:00, a beach's
-    /// bonfire until 23:30 (`shore::beach_nightfall` sends its group home).
+    /// bonfire until 23:30 (`World::pack_up` then sends its group home).
     pub fn burns_for(self) -> f32 {
         match self {
             OpenFire::Campfire => 6.0,

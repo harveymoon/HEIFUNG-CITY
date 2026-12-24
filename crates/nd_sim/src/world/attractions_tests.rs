@@ -436,6 +436,7 @@ fn tourists_come_to_see_a_landmark_and_are_counted() {
         next_tick: u64::MAX,
         sights: 0,
         commuter: None,
+            passed: 0,
     });
     w.tourist_leg(tid, Goal::Sight(AttractionKind::Zoo), sight.pos);
     let mut minds = IdleMind;
@@ -548,11 +549,11 @@ fn nobody_walks_on_over_open_water() {
     let out_at_sea = p - inland * 300.0 + along * 40.0;
     assert!(w.landscape.is_water(out_at_sea), "out at sea");
     let dry = mid + along * 100.0;
-    assert!(w.walk_path(mid, dry).is_some(), "a walk along the dry shore is fine");
-    assert_eq!(w.walk_path(mid, out_at_sea), None, "no walk out over the sea");
     let mut c = crate::citizens::Citizen::newcomer("Someone".into(), 7, 30, None, None, mid, 0);
     c.activity = Activity::Idle;
     let id = w.citizens.insert(c);
+    assert!(w.walk_path(id, mid, dry).is_some(), "a walk along the dry shore is fine");
+    assert_eq!(w.walk_path(id, mid, out_at_sea), None, "no walk out over the sea");
     let target = w.buildings.keys().next();
     let leg = crate::transit::TransitLeg::Air { from: BuildingId::default(), to: BuildingId::default() };
     w.walk_to_transit(id, out_at_sea, leg, target.unwrap_or_default(), crate::citizens::Purpose::Work, true);
@@ -572,15 +573,15 @@ fn someone_out_in_the_sea_wades_ashore() {
     let out_at_sea = p - inland * 300.0 + along * 40.0;
     assert!(w.open_water_at(out_at_sea), "out at sea");
     let dry = mid + along * 100.0;
-    let (path, _) = w.walk_path(out_at_sea, dry).expect("a walk ashore and on");
+    let mut c = crate::citizens::Citizen::newcomer("Someone".into(), 7, 30, None, None, out_at_sea, 0);
+    c.activity = Activity::Idle;
+    let id = w.citizens.insert(c);
+    let (path, _) = w.walk_path(id, out_at_sea, dry).expect("a walk ashore and on");
     assert!(w.walk.nearest(path[0], 0.5).is_some() && !w.open_water_at(path[0]), "first to the walkway on the shore: {:?}", path[0]);
     assert!(path.iter().all(|q| !w.open_water_at(*q)), "and on along the shore");
     assert!(w.round_the_water(out_at_sea, dry).is_some_and(|r| r.first() == Some(&path[0])), "a ride from there starts ashore too");
     assert_eq!(w.ashore_from(mid, Some(dry)), None, "nobody on the shore wades anywhere");
     // Cut off on the way somewhere, out there: ashore all the same.
-    let mut c = crate::citizens::Citizen::newcomer("Someone".into(), 7, 30, None, None, out_at_sea, 0);
-    c.activity = Activity::Idle;
-    let id = w.citizens.insert(c);
     w.cut_off_by_water(id, out_at_sea);
     assert!(matches!(&w.citizens[id].activity, Activity::Traveling { path: to, .. } if to.len() == 1 && to[0] == path[0]), "wading ashore: {:?}", w.citizens[id].activity);
 }

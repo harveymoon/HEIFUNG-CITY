@@ -5,95 +5,6 @@
 use super::*;
 use people::Outdoors;
 
-/// [r19-polish] (PH5) The straight flights of the footbridges' stairs,
-/// binned by `FLIGHT_BIN` metre cell: a walker at grade whose way runs
-/// along the pavement under a flight's low end (the walk graph's pavement
-/// line passes where the stairs stand) is drawn beside the flight, not
-/// through its steps with only the head showing.
-#[derive(Default)]
-pub(super) struct StairFlights {
-    key: Option<(u64, u64)>,
-    bins: HashMap<(i32, i32), Vec<Flight>>,
-}
-
-#[derive(Clone, Copy)]
-struct Flight {
-    /// Where the flight leaves the deck's edge, on its centre line.
-    a: SVec2,
-    along: SVec2,
-    run: f32,
-    half: f32,
-    /// The deck's height over the foot.
-    rise: f32,
-}
-
-const FLIGHT_BIN: f32 = 32.0;
-
-impl StairFlights {
-    fn refresh(&mut self, w: &nd_sim::World, generation: u64) {
-        let key = (generation, w.walk.version);
-        if self.key == Some(key) {
-            return;
-        }
-        self.key = Some(key);
-        self.bins.clear();
-        for fb in &w.walk.footbridges {
-            for i in 0..2 {
-                let st = &fb.stairs[i];
-                if st.kind != nd_sim::walk::StairKind::Straight {
-                    continue;
-                }
-                let (top, foot) = (fb.top[i], fb.foot[i]);
-                let run = top.distance(foot);
-                if run < 1.0 || fb.level <= 0.5 {
-                    continue;
-                }
-                let along = (foot - top) / run;
-                let head = nd_sim::walk::STRAIGHT_HEAD.min(run * 0.5);
-                let fl = Flight { a: top + along * head, along, run: run - head, half: fb.width * 0.5, rise: fb.level };
-                let reach = SVec2::splat(fb.width);
-                let (lo, hi) = (fl.a.min(foot) - reach, fl.a.max(foot) + reach);
-                let b = |v: f32| (v / FLIGHT_BIN).floor() as i32;
-                for y in b(lo.y)..=b(hi.y) {
-                    for x in b(lo.x)..=b(hi.x) {
-                        self.bins.entry((x, y)).or_default().push(fl);
-                    }
-                }
-            }
-        }
-    }
-
-    /// `p` moved out to the side of any flight whose steps it stands in
-    /// (where they are too low to walk under).
-    fn nudge(&self, p: SVec2) -> SVec2 {
-        let Some(fls) = self.bins.get(&((p.x / FLIGHT_BIN).floor() as i32, (p.y / FLIGHT_BIN).floor() as i32)) else { return p };
-        let mut p = p;
-        for fl in fls {
-            let rel = p - fl.a;
-            let s = rel.dot(fl.along);
-            if s < 0.0 || s > fl.run {
-                continue;
-            }
-            let side = fl.along.perp();
-            let x = rel.dot(side);
-            let clear = fl.half + 0.3;
-            if x.abs() >= clear {
-                continue;
-            }
-            // The flight's top over the pavement here: under 2.4 m a
-            // walker's head is in the steps; under 0.2 m they are at the
-            // foot, where they step onto it.
-            let h = fl.rise * (1.0 - s / fl.run);
-            if !(0.2..2.4).contains(&h) {
-                continue;
-            }
-            let sign = if x >= 0.0 { 1.0 } else { -1.0 };
-            p += side * (sign * (clear + 0.05) - x);
-        }
-        p
-    }
-}
-
 /// [r6-perf] What [`sync_citizens`] worked out for a figure: the heights
 /// and the tunnel test (world queries over the roads near it, the bulk of
 /// the system's time), kept while their inputs ([`height_key`]) stay the
@@ -109,13 +20,15 @@ pub(super) struct FigureCache {
     /// through a tick's frames while the figure is drawn moving along.
     below_key: Option<HeightKey>,
     way: Option<f32>,
-    raised: f32,
+    /// How far what they stand on is over that (`nd_sim`'s `Footing::top`).
+    top: f32,
     written: Option<Transform>,
     /// The leg last asked about (its ends and the world's stamp) and
     /// whether it is plain (`World::leg_is_plain`).
     leg: Option<(([u32; 4], u64), bool)>,
-    /// [r18-motion] A standing rider's spread as drawn now and the game
-    /// time (seconds) it was drawn at (`rider_pose::ease_spread`).
+    /// [r18-motion] How far to the side a rider in the second place abreast
+    /// is drawn now and the game time (seconds) it was drawn at
+    /// (`rider_pose::ease_spread`).
     spread: (SVec2, f64),
 }
 
@@ -151,24 +64,32 @@ fn par_filter_map<T: Sync, U: Send + 'static>(items: &[T], min_run: usize, f: im
 /// rise or drop of the way since it was last drawn.
 const FIGURE_VIEW_RADIUS: f32 = 25.0;
 
+/// How far over the ground the middle of someone lying on it is, meters.
+const LYING: f32 = 0.08;
+
 /// [r6-perf] How far round a leg `leg_is_plain` looks: anyone within
 /// this less the height queries' own 12 m of the leg is covered.
 const LEG_REACH: f32 = 40.0;
 
+/// [r45-crowd] Nearer than this a figure's feet are set on what is laid on
+/// the ground there (asphalt, a sidewalk, a lawn: 13 cm between them);
+/// further off all stand at a sidewalk's height, meters.
+const FEET_NEAR: f32 = 140.0;
+
 type HeightKey = ([u32; 8], u8, u64);
 
 /// Everything the heights of a figure at `pos` are read from: where it is
-/// (drawn and in the sim), the leg of its path, how it travels, and the
-/// versions of the ways, the ground and the city.
-fn height_key(c: &nd_sim::Citizen, pos: SVec2, stamp: u64) -> HeightKey {
+/// (drawn and in the sim), the leg of its path it is on there, how it
+/// travels, and the versions of the ways, the ground and the city.
+fn height_key(c: &nd_sim::Citizen, pos: SVec2, leg: usize, stamp: u64) -> HeightKey {
     let (mut from, mut to, mut flags) = (SVec2::ZERO, SVec2::ZERO, 0u8);
-    if let nd_sim::Activity::Traveling { path, idx, .. } = &c.activity {
+    if let nd_sim::Activity::Traveling { path, .. } = &c.activity {
         flags |= 1;
-        if *idx > 0 {
+        if leg > 0 {
             flags |= 2;
-            from = path.get(*idx - 1).copied().unwrap_or_default();
+            from = path.get(leg - 1).copied().unwrap_or_default();
         }
-        if let Some(&t) = path.get(*idx) {
+        if let Some(&t) = path.get(leg) {
             flags |= 4;
             to = t;
         }
@@ -228,7 +149,6 @@ struct Figures<'a, 'w, 's> {
     w: &'a World,
     q: &'a FigureQuery<'w, 's>,
     crowd: &'a people::Crowd,
-    flights: &'a StairFlights,
     frustum: Option<&'a bevy::camera::primitives::Frustum>,
     eye: Vec3,
     /// How far into the tick the frame is.
@@ -272,7 +192,11 @@ impl Figures<'_, '_, '_> {
         }
         // [r18-bikes] A rider along the path it rode this tick, facing
         // along it (not the chord, which cut corners and slid sideways).
-        let (pos, heading) = crowd.spots.get(&id).copied().unwrap_or_else(|| crate::rider_pose::drawn_pose(c, f));
+        let mut at = match crowd.spots.get(&id) {
+            Some(&(pos, heading)) => crate::rider_pose::DrawnAt { pos, heading, leg: 0 },
+            None => crate::rider_pose::drawn_at(c, f),
+        };
+        let (pos, heading, leg) = (at.pos, at.heading, at.leg);
         // [clarity] Benches and curbs sit; the hurt (and the homeless
         // sleeping rough) lie flat on the ground.
         let pose = w.pose_among(id, &crowd.down, &crowd.homeless);
@@ -280,32 +204,35 @@ impl Figures<'_, '_, '_> {
         let lying = pose == nd_sim::world::Pose::Lying;
         // Thrown clear of the wreck: beside it, not under it.
         let pos = if lying && crowd.down.contains(&id) { pos + SVec2::new(-c.heading.sin(), c.heading.cos()) * 2.6 } else { pos };
-        // [r18-motion] Eased in and out (it stepped sideways as the rider
-        // crept up a queue or set off), and in its place abreast.
-        let pos = if key.ride {
-            let target = crate::rider_pose::spread_target(id, c.prev_pos, c.pos, heading) + crate::rider_pose::lane_offset(w, id, heading);
+        // [r18-motion] In its place abreast, eased over as it changes places.
+        // [r45-crowd] Or where it walks, the bike wheeled over a footbridge.
+        let pos = if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() {
+            let target = crate::rider_pose::lane_offset(w, id, heading);
             let now = (w.clock.tick as f64 + f as f64) * w.config.traffic_seconds_per_tick as f64;
             let (cur, at) = cache.spread;
             let spread = if at <= 0.0 || now < at || now - at > 60.0 { target } else { crate::rider_pose::ease_spread(cur, target, (now - at) as f32) };
             cache.spread = (spread, now);
             // [r29-cycling] Clear of the cars beside it.
             let at = pos + spread;
-            at + crate::rider_pose::clear_of_cars(&crowd.cars, at, heading)
+            if key.ride { at + crate::rider_pose::clear_of_cars(&crowd.cars, at, heading, spread.dot(SVec2::from_angle(heading).perp())) } else { at }
         } else {
             pos
         };
         // [r6-perf] The heights, worked out again only when what they are
         // read from changed (`FigureCache`).
-        let hkey = height_key(c, pos, stamp);
-        let cached = (cache.key == Some(hkey)).then_some((cache.below, cache.way, cache.raised));
-        let bkey = height_key(c, c.pos, stamp);
+        at.pos = pos;
+        let close = pos.distance_squared(SVec2::new(eye.x, eye.z)) + eye.y * eye.y < FEET_NEAR * FEET_NEAR;
+        let mut hkey = height_key(c, pos, leg, stamp);
+        hkey.1 |= (close as u8) << 7;
+        let cached = (cache.key == Some(hkey)).then_some((cache.below, cache.way, cache.top));
+        let bkey = height_key(c, c.pos, if let nd_sim::Activity::Traveling { idx, .. } = &c.activity { *idx } else { 0 }, stamp);
         let below_known = (cache.below_key == Some(bkey)).then_some(cache.below);
         let mut below_found = false;
         // A walker on a plain leg (at grade, nothing raised or sunk near)
         // stands on the ground: no search of the roads around them.
         let plain_leg = match &c.activity {
-            nd_sim::Activity::Traveling { path, idx, .. } if *idx > 0 && *idx < path.len() && cached.is_none() => {
-                let (a, b) = (path[*idx - 1], path[*idx]);
+            nd_sim::Activity::Traveling { path, .. } if leg > 0 && leg < path.len() && cached.is_none() => {
+                let (a, b) = (path[leg - 1], path[leg]);
                 let lk = ([a.x.to_bits(), a.y.to_bits(), b.x.to_bits(), b.y.to_bits()], stamp);
                 let known = cache.leg.filter(|(k, _)| *k == lk).map(|(_, p)| p);
                 let is_plain = known.unwrap_or_else(|| w.leg_is_plain(a, b, LEG_REACH));
@@ -317,7 +244,11 @@ impl Figures<'_, '_, '_> {
             }
             _ => false,
         };
-        let (below, way_h, raised) = cached.or(plain_leg.then(|| (c.on_platform(), None, 0.0))).unwrap_or_else(|| {
+        let on_the_ground = || {
+            let near = close.then(|| w.ground_footing(pos));
+            (c.on_platform(), near.and_then(|foot| foot.way), near.map_or(nd_sim::walk::SIDEWALK_TOP, |foot| foot.top))
+        };
+        let (below, way_h, top) = cached.or_else(|| plain_leg.then(on_the_ground)).unwrap_or_else(|| {
             // [walk-networks] Down in a pedestrian tunnel too: shown in the
             // underground view with the platforms' people.
             // [r39-people] (PT31-16) Nobody else: whoever stood well under
@@ -329,36 +260,13 @@ impl Figures<'_, '_, '_> {
             // [tools] Up the stairs and over a footbridge (a raised
             // walkway); [footbridge] on an elevated path, a viaduct or a
             // bridge: on its deck.
-            (below, w.walker_way_height(c, pos), w.walker_level(c, pos))
+            let foot = w.footing(c, &at);
+            (below, foot.way, foot.top)
         });
         if cached.is_none() {
-            (cache.key, cache.below, cache.way, cache.raised) = (Some(hkey), below, way_h, raised);
+            (cache.key, cache.below, cache.way, cache.top) = (Some(hkey), below, way_h, top);
             cache.below_key = below_found.then_some(bkey);
         }
-        // [r19-polish] (PH5) Drawn between last tick's place and this
-        // one's, a walker who came off a flight of stairs this tick is
-        // still on the flight on screen, but its height was read from the
-        // leg it is on now (the sidewalk): it showed sunk to the head in
-        // the steps. Where the drawn place is off the leg it is on now, its
-        // level is that of the leg behind it that the place lies on (a few
-        // legs back at most; the same at the top, coming off the deck).
-        let raised = match &c.activity {
-            nd_sim::Activity::Traveling { path, idx, .. } if *idx >= 2 && *idx < path.len() && !w.walk.raised.is_empty() => {
-                let off = |a: SVec2, b: SVec2| pos.distance(nd_sim::roads::project_on_segment(pos, a, b).1);
-                let d_now = off(path[*idx - 1], path[*idx]);
-                if d_now > 0.05 {
-                    let back = (idx.saturating_sub(6).max(1)..*idx).map(|j| (j, off(path[j - 1], path[j]))).min_by(|x, y| x.1.total_cmp(&y.1));
-                    match back {
-                        Some((j, d)) if d < d_now => w.walk.level_on_leg(path[j - 1], path[j], pos).max(0.0),
-                        _ => raised,
-                    }
-                } else {
-                    raised
-                }
-            }
-            _ => raised,
-        };
-        let pos = if raised < 0.05 && !below && !self.flights.bins.is_empty() { self.flights.nudge(pos) } else { pos };
         // [K18] A bench's seat is on the park's ground; a curb sitter sits
         // on the sidewalk (its top, where walkers stand).
         let curb = pose == nd_sim::world::Pose::SittingKerb;
@@ -368,7 +276,9 @@ impl Figures<'_, '_, '_> {
         // ground as on a real bench (a scaled figure sat at 0.46 x stature:
         // a child half into the slats).
         let bench_lift = if key.sit == nd_procgen::people::SIT_BENCH { nd_procgen::people::BENCH_SEAT * (1.0 - stature) } else { 0.0 };
-        let mut t = Transform::from_translation(Vec3::new(pos.x, if lying { 0.12 } else if seated && !curb { 0.02 + bench_lift } else { 0.16 } + raised, pos.y));
+        // (A flat city is not lifted: `lift_movers`.)
+        let floor = if w.relief { 0.0 } else { way_h.unwrap_or(0.0) };
+        let mut t = Transform::from_translation(Vec3::new(pos.x, floor + if seated && !curb { 0.02 + bench_lift } else if lying { top + LYING } else { top }, pos.y));
         // [r34-builders] Up in a cab: its floor, over the ground the lift
         // stands it on.
         if let Some((cab, _)) = crowd.cabs.get(&id) {
@@ -439,7 +349,7 @@ pub(super) fn sync_citizens(
     selection: Res<Selection>,
     lighting: Res<Lighting>,
     mut state: ResMut<RenderState>,
-    (mut people, mut near, mut flights): (ResMut<people::PeopleRender>, ResMut<near_people::NearPeople>, Local<StairFlights>),
+    (mut people, mut near): (ResMut<people::PeopleRender>, ResMut<near_people::NearPeople>),
     mut stats: ResMut<RenderStats>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -454,9 +364,6 @@ pub(super) fn sync_citizens(
     // [pt-transit] Metro riders wait on the platform below the street:
     // drawn there in the Underground view only.
     let under = tools.depth == crate::tools::Depth::Underground;
-    // [r19-feat2] A worker out on a lunch break stands at the bakery's or
-    // cafe's door (`Visiting` with no building: only lunch leaves them
-    // outside), drawn there.
     let w = &sim.world;
     let plain = people::plain();
     // [r11-adopt-frames] Who is in the city, who is out and how they look
@@ -468,7 +375,6 @@ pub(super) fn sync_citizens(
     // is down and the cars on the road (the cabs move as they swing).
     let moved = people.crowd.place(w, scan_key);
     let f = sim.frac();
-    flights.refresh(w, sim.generation);
     // [looks] One lit material for every figure; its trim glows at night.
     let look_mat = people.material(&mut materials, &mut images);
     people.set_night(night_strength(&sim, &lighting), &mut materials);
@@ -498,7 +404,7 @@ pub(super) fn sync_citizens(
     let eye = camera.iter().next().map_or(Vec3::ZERO, |t| t.translation());
     let frustum = view.iter().next().flatten();
     let crowd = &people.crowd;
-    let shown = |id: CitizenId, c: &nd_sim::Citizen| c.is_visible() || (under && c.on_platform()) || (matches!(c.activity, nd_sim::citizens::Activity::Visiting(_)) && c.inside.is_none()) || crowd.away.contains(&id);
+    let shown = |id: CitizenId, c: &nd_sim::Citizen| c.is_visible() || (under && c.on_platform()) || crowd.away.contains(&id);
     // [K18] A seated figure of their own (on a bench, or on the kerb with
     // their knees up), not a standing one squashed into the ground.
     let sit_of = |id: CitizenId, ride: bool| match w.pose_among(id, &crowd.down, &crowd.homeless) {
@@ -509,7 +415,10 @@ pub(super) fn sync_citizens(
     };
     // [r4-crossings] A cyclist on a footbridge's stairs or deck walks the
     // bike over: drawn on foot there, not riding up the steps into the air.
-    let wheeled = |c: &nd_sim::Citizen, (k, s): (nd_procgen::people::PersonKey, f32)| (nd_procgen::people::PersonKey { ride: k.ride && !w.wheeling_bike(c), bike: if k.ride && !w.wheeling_bike(c) { k.bike } else { 0 }, ..k }, s);
+    let wheeled = |id: CitizenId, (k, s): (nd_procgen::people::PersonKey, f32)| match k.ride && w.wheeling_bike(id) {
+        true => (nd_procgen::people::PersonKey { ride: false, bike: 0, ..k }, s),
+        false => (k, s),
+    };
     // [r19-flagsR] (Harvey's flag FL11: "most people are fully dressed" on
     // the beach) Someone sitting out on a beach is in swimwear.
     let swim_outfit = |c: &nd_sim::Citizen, k: &nd_procgen::people::PersonKey| match c.activity {
@@ -532,7 +441,7 @@ pub(super) fn sync_citizens(
             let out = shown(id, c).then(|| {
                 let (look, new) = people::kept_look(c, kept.get(&id));
                 fresh = new;
-                let (k, s) = wheeled(c, people::figure_with(c, look));
+                let (k, s) = wheeled(id, people::figure_with(c, look));
                 // On the sand they sit on their towels, not on a bench seat
                 // in the air.
                 let outfit = swim_outfit(c, &k);
@@ -612,7 +521,7 @@ pub(super) fn sync_citizens(
     // [r44-tick] Each figure looked at on the compute pool (only read), then
     // those that change written here, in the order they were looked at.
     let seen: Vec<Seen> = {
-        let figures = Figures { w, q: &q, crowd: &people.crowd, flights: &flights, frustum, eye, f, stamp };
+        let figures = Figures { w, q: &q, crowd: &people.crowd, frustum, eye, f, stamp };
         par_filter_map(&people.crowd.order, 256, |&(_, k)| figures.look(&figures.crowd.outdoors[k as usize]))
     };
     // The figure of each look on screen, asked of the cache once.
@@ -707,40 +616,6 @@ pub(super) fn sync_citizens(
 mod crowd_tests {
     use super::*;
 
-    /// [r25-viewdeck] (review) A long wait at a big terminal (a 380-place
-    /// car ferry on a 12 m deck, a 30 m small pier) never stands two
-    /// riders on one spot: the files stop at the deck's far edge and the
-    /// rest queue back onto the forecourt.
-    #[test]
-    fn a_long_ferry_queue_never_stacks_people() {
-        for (len, width) in [(30.0f32, 6.0f32), (44.0, 12.0)] {
-            let head = len - 2.0;
-            let per_file = ((head - 1.0) / QUEUE_STEP) as usize;
-            let places: Vec<(f32, f32)> = (0..1200).map(|i| queue_place(i, head, per_file, width)).collect();
-            for (i, a) in places.iter().enumerate() {
-                assert!(a.1.abs() <= width * 0.5 - 0.9, "{i}: {:.2} across a {width} m deck", a.1);
-                assert!(a.0 <= head + 0.01, "{i}: past the head");
-                for b in &places[..i] {
-                    assert!((a.0 - b.0).abs() > 0.3 || (a.1 - b.1).abs() > 0.3, "{i} on another's spot: {a:?} {b:?}");
-                }
-            }
-            let on_deck = places.iter().filter(|p| p.0 >= 0.0).count();
-            assert_eq!(on_deck, per_file * 2 * queue_files(width));
-        }
-        assert_eq!(queue_files(6.0), 3);
-    }
-
-    /// [r42-transit] Riders at a bus stop stand on the sidewalk (1.4 to 4.6 m
-    /// out from the stop point), clear of the road and of each other.
-    #[test]
-    fn a_crowd_at_a_bus_stop_stands_on_the_sidewalk() {
-        let places: Vec<(f32, f32)> = (0..90).map(stop_place).collect();
-        for (i, a) in places.iter().enumerate() {
-            assert!(a.1 > 1.6 && a.1 < 1.4 + nd_sim::zoning::SIDEWALK - 0.4 && a.0 > 0.0 && a.0 < 20.0, "{i}: {a:?}");
-            assert!(places[..i].iter().all(|b| (a.0 - b.0).abs() > 0.5 || (a.1 - b.1).abs() > 0.5), "{i} on another's spot: {a:?}");
-        }
-    }
-
     /// [r11-adopt-frames] A look kept from an earlier scan is the look drawn
     /// afresh, until the citizen ages.
     #[test]
@@ -771,94 +646,6 @@ mod crowd_tests {
             assert_eq!(people::figure_with(c, older), people::figure_of(c));
         }
     }
-}
-
-/// [r19-feat2] The shop doors of each building as drawn (`append_building`
-/// keeps them as it meshes the building): by host building, the unit and
-/// the foot of its sign on the facade with the way out.
-static SHOP_DOORS: std::sync::LazyLock<std::sync::Mutex<HashMap<BuildingId, Vec<nd_procgen::surface::ShopDoor>>>> = std::sync::LazyLock::new(Default::default);
-
-/// [r44-tick] Counts the changes to [`SHOP_DOORS`]: who is out to lunch is
-/// placed anew when it moves.
-static DOORS_DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-pub(super) fn doors_drawn() -> u64 {
-    DOORS_DRAWN.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// [r19-feat2] Keep building `id`'s drawn shop doors (none: forget it).
-pub(super) fn keep_shop_doors(id: BuildingId, doors: &[nd_procgen::surface::ShopDoor]) {
-    let Ok(mut m) = SHOP_DOORS.lock() else { return };
-    DOORS_DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    if doors.is_empty() {
-        m.remove(&id);
-    } else {
-        m.insert(id, doors.to_vec());
-    }
-}
-
-/// [r19-feat2] Places round a shop door for those out to lunch there:
-/// across the door and out from it (m), so a few stand in a small knot,
-/// none on another's spot.
-const LUNCH_SLOTS: [(f32, f32); 8] = [(0.0, 0.9), (0.9, 0.8), (-0.9, 0.8), (0.45, 1.7), (-0.45, 1.7), (1.5, 1.5), (-1.5, 1.5), (0.0, 2.5)];
-
-/// [r19-feat2] Where the workers out on a lunch break are drawn, and which
-/// way they face: in a knot at the door of the shop they are at, facing
-/// it. A shop let in a bigger building (a tenant) stands under its own
-/// sign on the facade, not at the building's main door: the sim puts
-/// them at the lot's entrance, which a tenant shares with its host (a
-/// bakery in the ground floor of an office block drew its customers at
-/// the office door). A shop of its own: a few steps in from the lot's
-/// entrance, as before. Drawing only; the sim is untouched.
-pub(super) fn lunch_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
-    let _t = crate::frame_stats::span("lunch_spots");
-    let mut out = HashMap::new();
-    let lo = &w.economy.market.lunch_out;
-    if lo.is_empty() {
-        return out;
-    }
-    let mut by_shop: std::collections::BTreeMap<BuildingId, Vec<CitizenId>> = std::collections::BTreeMap::new();
-    for &(id, shop) in lo {
-        if w.citizens.get(id).is_some_and(|c| c.inside.is_none() && matches!(c.activity, nd_sim::Activity::Visiting(b) if b == shop)) {
-            by_shop.entry(shop).or_default().push(id);
-        }
-    }
-    let doors = SHOP_DOORS.lock().ok();
-    for (shop, mut ids) in by_shop {
-        let host = w.host_of(shop);
-        let me = if host == shop { nd_sim::buildings::Occupant::Main } else { nd_sim::buildings::Occupant::Tenant(shop) };
-        let unit = w.buildings.get(host).and_then(|b| b.units.iter().position(|u| u.shopfront && u.occupant == me));
-        let drawn = unit.and_then(|u| doors.as_ref()?.get(&host)?.iter().find(|d| d.unit == u).map(|d| (d.at, d.out)));
-        let Some((at, way_out)) = drawn.or_else(|| w.building_lot(shop).map(|l| {
-            let o = l.front_dir.normalize_or_zero();
-            (l.entrance() - o * 3.2, o)
-        })) else {
-            continue;
-        };
-        let side = SVec2::new(-way_out.y, way_out.x);
-        ids.sort();
-        let mut taken = [false; LUNCH_SLOTS.len()];
-        for (n, id) in ids.into_iter().enumerate() {
-            let Some(c) = w.citizens.get(id) else { continue };
-            let h = nd_sim::hash::mix(c.seed, 0x4C55_4E43);
-            let start = (h % LUNCH_SLOTS.len() as u64) as usize;
-            let k = (0..LUNCH_SLOTS.len()).map(|i| (start + i) % LUNCH_SLOTS.len()).find(|k| !taken[*k]);
-            let (s, d) = match k {
-                Some(k) => {
-                    taken[k] = true;
-                    LUNCH_SLOTS[k]
-                }
-                // More than the slots: a second ring further out.
-                None => (((n % 5) as f32 - 2.0) * 0.8, 3.2),
-            };
-            // A hand's width either way, so the knot is not a grid.
-            let jit = |b: u64| (((h >> b) & 0xFF) as f32 / 255.0 - 0.5) * 0.25;
-            let p = at + way_out * (d + jit(8)) + side * (s + jit(16));
-            let face = (at - p).normalize_or_zero();
-            out.insert(id, (p, face.y.atan2(face.x)));
-        }
-    }
-    out
 }
 
 /// [r25-viewdeck] (PT30-8, Harvey: "people can be seen using the little
@@ -910,213 +697,6 @@ pub(super) fn viewer_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
     out
 }
 
-/// [r25-viewdeck] (PT30-4, Harvey: "people waiting on the docks") Where
-/// the riders waiting on a ferry pier are drawn: in a queue for the
-/// gangway, in the order they came (the sim's `since`), two abreast along
-/// the boat's side of the deck from the pier head back towards the land
-/// (a second double file beside it when it reaches the root), facing the
-/// boat's end; in the rain the first of them stand under the shelter
-/// (`ports::FERRY_SHELTER`) and the queue starts behind it. How many wait
-/// and when they board are the sim's (they leave the deck when the boat
-/// is in); only the places on the deck are drawn here.
-pub(super) fn ferry_queue_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
-    // [r25-viewdeck fix] Keyed by the city too: a loaded city at the same
-    // tick with the same head count got the old one's places.
-    static CACHE: std::sync::LazyLock<std::sync::Mutex<((u64, u64, usize), HashMap<CitizenId, (SVec2, f32)>)>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(((u64::MAX, u64::MAX, 0), HashMap::new())));
-    let key = (super::observatory::CITY.load(std::sync::atomic::Ordering::Relaxed), w.clock.tick, w.citizens.len());
-    if let Ok(c) = CACHE.lock() {
-        if c.0 == key {
-            return c.1.clone();
-        }
-    }
-    let _t = crate::frame_stats::span("ferry_queue_spots");
-    let mut out = HashMap::new();
-    let mut by_pier: std::collections::BTreeMap<BuildingId, Vec<(u64, CitizenId)>> = std::collections::BTreeMap::new();
-    if w.ports.ports.values().any(|p| p.kind.is_ferry()) {
-        for (id, c) in w.citizens.iter() {
-            let (nd_sim::Activity::Waiting { at }, Some(t)) = (&c.activity, c.transit.as_ref()) else { continue };
-            let nd_sim::transit::TransitLeg::Ferry { board, .. } = t.leg else { continue };
-            // On the pier (an older save's riders in the water beside it are
-            // moved onto the deck by the sim on load: `riders_onto_the_deck`).
-            if w.ports.port_of(board).is_some_and(|p| p.on_pier(*at)) {
-                by_pier.entry(board).or_default().push((t.since, id));
-            }
-        }
-    }
-    let rain = w.weather.precip_intensity().is_some();
-    for (b, mut riders) in by_pier {
-        let Some(port) = w.ports.port_of(b) else { continue };
-        riders.sort();
-        let [root, tip] = port.pier;
-        let len = root.distance(tip);
-        let along = (tip - root).normalize_or_zero();
-        let across = SVec2::new(-along.y, along.x);
-        let width = port.kind.pier().1;
-        let boat = if (port.berth - root).dot(across) >= 0.0 { 1.0 } else { -1.0 };
-        let heading = along.y.atan2(along.x);
-        let mut k = 0usize;
-        // Under the shelter first, in the rain: rows across its width.
-        if rain {
-            let [s0, s1] = nd_sim::ports::FERRY_SHELTER;
-            let (rows, cols) = (((len * (s1 - s0)) / QUEUE_STEP) as usize, ((width - 1.6) / 0.6).max(1.0) as usize);
-            for r in 0..rows {
-                for col in 0..cols {
-                    let Some(&(_, id)) = riders.get(k) else { break };
-                    let p = root + along * (len * s1 - 0.4 - r as f32 * QUEUE_STEP) + across * ((col as f32 + 0.5) / cols as f32 - 0.5) * (width - 1.6);
-                    out.insert(id, (p, heading));
-                    k += 1;
-                }
-            }
-        }
-        // The queue: two abreast from the head back to the root.
-        let head = len - 2.0 - if rain { len * (1.0 - nd_sim::ports::FERRY_SHELTER[0]) - 2.0 } else { 0.0 };
-        let per_file = ((head - 1.0) / QUEUE_STEP).max(4.0) as usize;
-        for (n, &(since, id)) in riders.iter().enumerate().skip(k) {
-            let (at, lane) = queue_place(n - k, head, per_file, width);
-            let jit = ((nd_sim::hash::mix(since, n as u64) & 0xFF) as f32 / 255.0 - 0.5) * 0.12;
-            let p = root + along * (at + jit) + across * boat * lane;
-            out.insert(id, (p, heading));
-        }
-    }
-    if let Ok(mut c) = CACHE.lock() {
-        *c = (key, out.clone());
-    }
-    out
-}
-
-/// [r42-transit] Where the riders waiting for a bus are drawn: on the sidewalk
-/// at the stop, in the order they came, under the shelter and then in a line
-/// back along the curb behind it, facing where the bus comes from. (They all
-/// stood on the stop itself, which is the point at the curb a bus pulls up
-/// to: thirty people in the road, on top of each other.) Who waits and who
-/// boards is the sim's.
-pub(super) fn bus_stop_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
-    type Spots = ((u64, u64, usize), HashMap<CitizenId, (SVec2, f32)>);
-    static CACHE: std::sync::LazyLock<std::sync::Mutex<Spots>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(((u64::MAX, u64::MAX, 0), HashMap::new())));
-    let key = (super::observatory::CITY.load(std::sync::atomic::Ordering::Relaxed), w.clock.tick, w.citizens.len());
-    if let Ok(c) = CACHE.lock() {
-        if c.0 == key {
-            return c.1.clone();
-        }
-    }
-    let _t = crate::frame_stats::span("bus_stop_spots");
-    // By where the stop is: lines that share one share its line of people.
-    let mut by_stop: std::collections::BTreeMap<(u32, u32), (nd_sim::transit::BusStop, Vec<(u64, CitizenId)>)> = std::collections::BTreeMap::new();
-    if !w.transit.routes.is_empty() {
-        for (id, c) in w.citizens.iter() {
-            let (nd_sim::Activity::Waiting { .. }, Some(t)) = (&c.activity, c.transit.as_ref()) else { continue };
-            let nd_sim::transit::TransitLeg::Bus { route, board, .. } = t.leg else { continue };
-            let Some(stop) = w.transit.routes.get(route).and_then(|r| r.stops.get(board)) else { continue };
-            if c.pos.distance(stop.pos) < 6.0 {
-                by_stop.entry((stop.pos.x.to_bits(), stop.pos.y.to_bits())).or_insert_with(|| (*stop, Vec::new())).1.push((t.since, id));
-            }
-        }
-    }
-    let mut out = HashMap::new();
-    for (stop, mut riders) in by_stop.into_values() {
-        if w.roads.try_segment(stop.segment).is_none_or(|s| !s.alive) {
-            continue;
-        }
-        let (a, b) = w.roads.segment_points(stop.segment);
-        let (_, mid) = nd_sim::roads::project_on_segment(stop.pos, a, b);
-        let away = (stop.pos - mid).normalize_or_zero();
-        // The way the bus comes from: traffic keeps right.
-        let back = SVec2::new(-away.y, away.x);
-        riders.sort();
-        for (k, &(since, id)) in riders.iter().enumerate() {
-            let (along, off) = stop_place(k);
-            let jit = |salt: u64| (nd_sim::hash::mix(since ^ k as u64, salt) & 0xFF) as f32 / 255.0 - 0.5;
-            let p = stop.pos + back * (along + 0.22 * jit(1)) + away * (off + 0.16 * jit(2));
-            let look = back.rotate(SVec2::from_angle(1.1 * jit(3)));
-            out.insert(id, (p, look.y.atan2(look.x)));
-        }
-    }
-    if let Ok(mut c) = CACHE.lock() {
-        *c = (key, out.clone());
-    }
-    out
-}
-
-/// [r42-transit] The `k`th place at a bus stop: meters back from its pole
-/// along the curb, and out from the stop point at the curb (the sidewalk is
-/// 1.4 to 4.6 m out). Twelve in two files in front of the shelter's bench,
-/// the rest four abreast behind it.
-pub(super) fn stop_place(k: usize) -> (f32, f32) {
-    const STEP: f32 = 0.66;
-    if k < 12 {
-        return (0.1 + (k / 2) as f32 * STEP, 1.75 + (k % 2) as f32 * 0.62);
-    }
-    let k = k - 12;
-    (5.0 + (k / 4) as f32 * STEP, 1.8 + (k % 4) as f32 * 0.66)
-}
-
-/// [r25-viewdeck] The `i`th place in a ferry pier's queue (after any under
-/// the shelter): how far along the pier from its root (m; below zero is
-/// back on the land behind it) and how far across from its middle towards
-/// the boat's side. Two abreast from `head` back to the root, `per_file`
-/// rows a file, then a second double file beside it, as many files as fit
-/// across a `width` m deck ([`queue_files`]); past those the queue runs on
-/// back off the pier's root onto the forecourt in rows across the same
-/// files, so a long wait at a big terminal never stands two on one spot.
-pub(super) fn queue_place(i: usize, head: f32, per_file: usize, width: f32) -> (f32, f32) {
-    let files = queue_files(width);
-    let lane = |file: usize, side: usize| width * 0.5 - 1.33 - file as f32 * 1.4 - if side == 0 { 0.0 } else { 0.62 };
-    let on_deck = per_file * 2 * files;
-    if i < on_deck {
-        let (file, rest) = (i / (per_file * 2), i % (per_file * 2));
-        return (head - (rest / 2) as f32 * QUEUE_STEP, lane(file, rest % 2));
-    }
-    let j = i - on_deck;
-    let across = files * 2;
-    let (row, slot) = (j / across, j % across);
-    (-1.0 - row as f32 * QUEUE_STEP, lane(slot / 2, slot % 2))
-}
-
-/// [r25-viewdeck] How many double files of a queue fit across a pier's
-/// deck `width` m wide, a metre clear of each edge.
-pub(super) fn queue_files(width: f32) -> usize {
-    (((width - 2.95) / 1.4).floor() as i64 + 1).max(1) as usize
-}
-
-/// [r25-viewdeck] The drawn places of terminal `b`'s waiting riders, queue
-/// order (for the remote API).
-pub(crate) fn ferry_queue_of(w: &World, b: BuildingId) -> Vec<SVec2> {
-    let spots = ferry_queue_spots(w);
-    let mut v: Vec<(u64, SVec2)> = w
-        .citizens
-        .iter()
-        .filter_map(|(id, c)| {
-            let t = c.transit.as_ref()?;
-            matches!(t.leg, nd_sim::transit::TransitLeg::Ferry { board, .. } if board == b).then_some(())?;
-            spots.get(&id).map(|s| (t.since, s.0))
-        })
-        .collect();
-    v.sort_by_key(|x| x.0);
-    v.into_iter().map(|x| x.1).collect()
-}
-
-/// [r25-viewdeck] Metres between two people in a queue, front to back.
-pub(super) const QUEUE_STEP: f32 = 0.75;
-
 /// [r25-viewdeck] Game minutes a visitor spends at a viewer before another
 /// may take a turn.
 pub(super) const VIEWER_TURN: u64 = 12;
-
-/// [r19-feat2] Where lunch-goer `id` is drawn and faces, if out to lunch
-/// at a shop (`lunch_spots`).
-pub(crate) fn lunch_pose(w: &World, id: CitizenId) -> Option<(SVec2, f32)> {
-    if !w.economy.market.lunch_out.iter().any(|(c, _)| *c == id) {
-        return None;
-    }
-    lunch_spots(w).get(&id).copied()
-}
-
-/// [r19-feat2] The drawn door of `shop` if its building drew one (a
-/// shopfront), for the remote API.
-pub(crate) fn drawn_shop_door(w: &World, shop: BuildingId) -> Option<(SVec2, SVec2)> {
-    let host = w.host_of(shop);
-    let me = if host == shop { nd_sim::buildings::Occupant::Main } else { nd_sim::buildings::Occupant::Tenant(shop) };
-    let unit = w.buildings.get(host)?.units.iter().position(|u| u.shopfront && u.occupant == me)?;
-    let m = SHOP_DOORS.lock().ok()?;
-    m.get(&host)?.iter().find(|d| d.unit == unit).map(|d| (d.at, d.out))
-}

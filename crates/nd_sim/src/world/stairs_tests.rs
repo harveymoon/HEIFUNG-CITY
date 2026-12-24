@@ -235,3 +235,40 @@ fn walkers_keep_the_deck_level_to_a_straight_flight_head() {
     // The other way along the leg gives the same.
     assert!((w.walk.level_on_leg(foot, top, mid) - level(mid)).abs() < 1e-4);
 }
+
+/// [r45-crowd] The sidewalk goes around the lower steps of a footbridge's
+/// stairs, and so does the way back from their foot to the crossing: nobody
+/// walks through the steps.
+#[test]
+fn the_sidewalk_goes_around_the_stairs() {
+    let mut kinds: Vec<StairKind> = Vec::new();
+    for block in [26.0, 30.0, 31.0, 32.0, 34.0, 44.0, 60.0, 160.0] {
+        let w = bridged_block(block);
+        let f = &w.walk.footbridges[0];
+        let c = &w.walk.crossings[f.crossing as usize];
+        for i in 0..2 {
+            let st = &f.stairs[i];
+            kinds.push(st.kind);
+            let (from, to, half) = st.footprint().expect("steps on the sidewalk");
+            let end = [c.a, c.b].into_iter().min_by(|&a, &b| w.walk.nodes[a as usize].pos.distance(f.top[i]).total_cmp(&w.walk.nodes[b as usize].pos.distance(f.top[i]))).unwrap();
+            let past = w.walk.nearest(f.foot[i] + st.along * 6.0, 8.0).expect("sidewalk past the foot");
+            for (a, b) in [(end, past), (past, end), (end, f.nodes[i]), (f.nodes[i], end)] {
+                let way = w.walk.route_nodes(a, b).expect("a way along the sidewalk");
+                for leg in way.windows(2) {
+                    let (p, q) = (&w.walk.nodes[leg[0] as usize], &w.walk.nodes[leg[1] as usize]);
+                    if p.level > 0.0 || q.level > 0.0 {
+                        continue;
+                    }
+                    for k in 0..=20 {
+                        let at = p.pos.lerp(q.pos, k as f32 / 20.0);
+                        let on = if st.kind == StairKind::Spiral { st.centre } else { crate::geom::project_on_segment(at, from, to).1 };
+                        assert!(at.distance(f.foot[i]) < 1.25 || at.distance(on) > half + 0.02, "block {block}, {:?}: through the steps at {at}, {:.2} m from their middle", st.kind, at.distance(on));
+                    }
+                }
+            }
+        }
+    }
+    for k in [StairKind::Straight, StairKind::Switchback, StairKind::Spiral] {
+        assert!(kinds.contains(&k), "{k:?} not looked at: {kinds:?}");
+    }
+}
