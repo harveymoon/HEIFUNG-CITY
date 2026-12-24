@@ -180,14 +180,15 @@ pub(crate) struct PadPoint {
 /// else (arms straight on, or turned away) the straight edge between
 /// mouths.
 pub(crate) fn pad_outline(here: Vec2, m: &[Mouth]) -> Vec<PadPoint> {
-    pad_outline_with(here, m, &|_, _| None)
+    pad_outline_with(here, m, &|_, _| Vec::new())
 }
 
 /// `pad_outline`, taking the point where two neighbours' kerb lines meet
 /// from `corner` (the rounded corner's own apron starts there: drawn from
 /// the arms' paths it differs a little from the straight arms' on a curved
-/// street, and the two used to leave a sliver of bare ground between).
-pub(crate) fn pad_outline_with(here: Vec2, m: &[Mouth], corner: &dyn Fn(SegmentId, SegmentId) -> Option<Vec2>) -> Vec<PadPoint> {
+/// street, and the two used to leave a sliver of bare ground between), or,
+/// around the outside of a fork, the curb there from arm to arm (`pad_edge`).
+pub(crate) fn pad_outline_with(here: Vec2, m: &[Mouth], corner: &dyn Fn(SegmentId, SegmentId) -> Vec<Vec2>) -> Vec<PadPoint> {
     let mut out = Vec::new();
     let k = m.len();
     for i in 0..k {
@@ -208,8 +209,9 @@ pub(crate) fn pad_outline_with(here: Vec2, m: &[Mouth], corner: &dyn Fn(SegmentI
         }
         let left = Vec2::new(-a.dir.y, a.dir.x);
         let lb = Vec2::new(-b.dir.y, b.dir.x);
-        if let Some(x) = corner(a.seg, b.seg) {
-            out.push(PadPoint { p: x, arms: [i, j] });
+        let edge = corner(a.seg, b.seg);
+        if !edge.is_empty() {
+            out.extend(edge.into_iter().map(|p| PadPoint { p, arms: [i, j] }));
             continue;
         }
         // Kerb lines: a's counter-clockwise side, b's clockwise side.
