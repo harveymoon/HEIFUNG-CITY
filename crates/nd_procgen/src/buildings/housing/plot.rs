@@ -735,11 +735,12 @@ fn house_sign(g: &mut Geometry, p: &Plot) {
         line.bx(g, f, Stone, q * 1.9, 0.78, 0.0, Vec3::new(0.6, 1.56, 0.6), mul(stone, 0.9));
     }
     for side in [line, line.reversed()] {
-        super::super::eatout::face_words(g, c, &side, 0.0, 0.7, 0.225, 3.0, 0.42, &p.e.name.to_uppercase(), Matte, [0.80, 0.78, 0.70], 0.15, 0.0);
+        super::super::eatout::face_words(g, c, &side, 0.0, 0.93, 0.225, 3.0, 0.42, &p.e.name.to_uppercase(), Matte, [0.80, 0.78, 0.70], 0.15, 0.0);
     }
-    for u in [-1.4f32, -0.5, 0.4, 1.3] {
-        let w = line.at(u, 0.75);
-        crate::trees::shrub(g, f.to_world(w.x, w.y), 0.0, 0.38, 0.5, mul(c.palette.foliage, 0.9));
+    // Low plants at its foot, under the letters.
+    for u in [-1.35f32, -0.45, 0.45, 1.35] {
+        let w = line.at(u, 0.62);
+        crate::trees::shrub(g, f.to_world(w.x, w.y), 0.0, 0.34, 0.3, mul(c.palette.foliage, 0.9));
     }
 }
 

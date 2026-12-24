@@ -58,6 +58,37 @@ fn main() {
         }
         return;
     }
+    if a[2] == "life" {
+        // How life is at home in the estates and elsewhere: `r46_dump <save> life`.
+        use nd_sim::world::LiveFactor;
+        let e = &w.economy;
+        println!("left {}: by {:?}, unhappy {}, no work {}; unhappy by {:?}", e.emigrated_total, e.emigrated_by, e.emigrated_unhappy, e.emigrated_no_work, LiveFactor::ALL.iter().map(|f| (f.key(), w.liveability.left_by.get(f.index()).copied().unwrap_or(0))).collect::<Vec<_>>());
+        for tier in nd_sim::Tier::ALL {
+            for own in [true, false] {
+                let (mut n, mut parts, mut have, mut mood, mut people) = (0, [0.0f32; LiveFactor::COUNT], [0u32; LiveFactor::COUNT], 0.0, 0);
+                for (id, b) in w.buildings.iter().filter(|(id, b)| b.tier == tier && b.homes > 0 && b.operating() && w.housing_of(*id).is_some() == own) {
+                    for h in &b.households {
+                        for (k, p) in w.household_live_parts(*h, id).into_iter().enumerate() {
+                            if let Some(p) = p {
+                                parts[k] += p;
+                                have[k] += 1;
+                            }
+                        }
+                        n += 1;
+                    }
+                    for c in w.citizens.values().filter(|c| c.home == Some(id)) {
+                        mood += c.mood;
+                        people += 1;
+                    }
+                }
+                if n > 0 {
+                    let each: Vec<String> = LiveFactor::ALL.iter().map(|f| format!("{} {:.2}", f.key(), parts[f.index()] / have[f.index()].max(1) as f32)).collect();
+                    println!("{tier:?} {}: {n} households, {people} people, mood {:.3}; {}", if own { "estates" } else { "others " }, mood / people.max(1) as f32, each.join(", "));
+                }
+            }
+        }
+        return;
+    }
     if a[2] == "time" {
         // What one look for ground costs: `r46_dump <save> time`.
         for bar in [nd_sim::world::HousingBar::Empty, nd_sim::world::HousingBar::Old, nd_sim::world::HousingBar::Any] {

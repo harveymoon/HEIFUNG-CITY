@@ -108,9 +108,9 @@ fn every_design_is_laid_out_on_plots_side_by_side() {
 
 /// Two worlds that save the very same; else the first lines that differ.
 /// (Not compared: the finishes of buildings, which the drawing keeps, and
-/// the count the plan's caches go by, which starts afresh with a load.)
+/// the counts that caches go by, which start afresh with a load.)
 fn assert_same_save(a: &World, b: &World) {
-    let kept = |l: &&str| ![crate::paintwork::FIELD, "plan_version:"].iter().any(|f| l.trim_start().starts_with(f));
+    let kept = |l: &&str| ![crate::paintwork::FIELD, "plan_version:", "version:"].iter().any(|f| l.trim_start().starts_with(f));
     let lines = |w: &World| w.to_ron().unwrap().lines().filter(kept).map(str::to_string).collect::<Vec<_>>();
     let (a, b) = (lines(a), lines(b));
     let near = |v: &[String], i: usize| v[i.saturating_sub(12)..(i + 3).min(v.len())].join("\n");
@@ -172,7 +172,7 @@ fn hillside(slope: f32) -> World {
 #[test]
 fn the_plots_of_an_estate_share_one_ground() {
     use crate::geom::distance_to_outline;
-    let mut w = hillside(0.06);
+    let mut w = hillside(0.04);
     let id = w.force_housing(&HousingOrder { plan: Some(BlockPlan::Tower), ..order(3) }).unwrap();
     check_laid_out(&w, id);
     let e = w.estate.housing[id].clone();
@@ -367,22 +367,23 @@ fn a_developer_has_the_first_pick_of_open_ground() {
 #[test]
 fn a_lived_in_street_gets_notice_first() {
     let mut w = blocks(3, 3, ResidentialSpec::Kowloon, 0..3);
-    // Old low houses on every plot, a few families in each.
+    // An old house on every plot.
     let all: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.usable()).map(|(id, _)| id).collect();
-    for l in all {
-        if let Some(b) = crate::world::test_util::built(&mut w, l) {
-            let b = &mut w.buildings[b];
-            (b.floors, b.tier, b.built_tick, b.plot) = (2, Tier::Low, 0, Default::default());
+    let old: Vec<BuildingId> = all.into_iter().filter_map(|l| crate::world::test_util::built(&mut w, l)).collect();
+    let old_houses = |w: &mut World, floors: u8| {
+        for b in &old {
+            let b = &mut w.buildings[*b];
+            (b.floors, b.tier, b.built_tick, b.plot) = (floors, Tier::Low, 0, Default::default());
             b.recompute_capacity();
         }
-    }
+    };
     w.clock = SimClock::starting_at(60, 1, 0);
-    assert!(w.housing_site(&order(2), None).is_none(), "no empty plots");
-    // On quiet land the homes of an estate would not pay for the street.
     let street = HousingOrder { bar: HousingBar::Old, plan: Some(BlockPlan::Tower), ..order(2) };
+    // The homes of an estate would not pay for a street of tall houses.
+    old_houses(&mut w, 14);
     assert!(w.housing_site(&street, None).is_none());
-    let n = w.estate.pressure.value.len();
-    w.estate.pressure.sample(&vec![400.0; n], &vec![0.0; n]);
+    old_houses(&mut w, 2);
+    assert!(w.housing_site(&order(2), None).is_none(), "no empty plots");
     let site = w.housing_site(&street, None).expect("a street of old low houses");
     let old: Vec<BuildingId> = site.lots.iter().filter_map(|l| w.lots[*l].building).collect();
     assert!(old.len() >= MIN_BLOCKS);

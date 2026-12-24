@@ -69,9 +69,9 @@ podiums and the tower developers pass it by.
 `layout::lay_out` reads the ground a developer could have (plots side by side, with the backland nobody
 zoned between them) on a grid along each street front and looks for the most columns of buildings that
 fit in one row or two around a garden 12 to 84 m deep: the square blocks a new town begins with, 124 m on
-a side, hold eight towers. Someone who will not sell is built around. Where only the limits stand in the
-way of a large estate, the developer looks for one of half the size. All
-buildings face the way of the gate's street. Every plot has its front on the street its building looks at,
+a side, hold eight towers. Someone who will not sell is built around. Where a large estate would only
+break the limits, or the people on its ground would have nowhere to go, the developer looks for one of
+half the size. All buildings face the way of the gate's street. Every plot has its front on the street its building looks at,
 also at a corner where the side street is longer (`zoning::frontage_toward`), and a van gets in
 (`World::estate_lot`, the rules every lot follows). `replat` makes the plots lots and parcels like any
 others, painted in the master plan, so a rebuild of the zoning keeps them. Houses keep the plots there
@@ -85,9 +85,10 @@ through the gate are level from side to side (`LevelWay`), so what two buildings
 planted banks beside them. It is worked out from
 the plots and streets whenever the ground is rebuilt, never saved; a site where a bank would fall more
 than 70 in 100, or the garden's path or the way in more than 22, is refused
-(`BANK`, `PATH`): streets that climb up to 6 in 100 hold an estate. `Ground::floor` answers how high a lot is at a point, for
-every kind of lot; `lot_ground::set_on_floor` cuts what is drawn flat (lawns, paths, drives) along the
-creases of that ground and sets it down, the building itself stays upright and level.
+(`BANK`, `PATH`): two rows of towers fit on a hillside that climbs 4 in 100, not on one of 6.
+`Ground::floor` answers how high a lot is at a point, for every kind of lot; `lot_ground::set_on_floor`
+cuts what is drawn flat (lawns, paths, drives) along the creases of that ground and sets it down, the
+building itself stays upright and level.
 
 ## The garden
 

@@ -2,7 +2,9 @@
 //! same probe on main and on the branch (`// [housing]` lines are cut out for
 //! main). Not part of the game; goes when the round merges.
 //!
-//! r46_run <save.ron | new:<seed>[:<look>]> <days> [out.ron]
+//! r46_run <save.ron | new:<seed>[:<look>[:<rows>[:homes]]]> <days> [out.ron]
+//! (`rows`: how often the player adds a row of blocks to the town, 0 to 4;
+//! `homes`: the later rows are all homes and bring no work.)
 
 use nd_minds::RuleBasedMind;
 use nd_sim::{Gesture, LandUse, Vec2, World, WorldConfig};
@@ -46,7 +48,7 @@ fn town(seed: u64, look: &str) -> World {
 }
 
 /// The town grows by a row of four blocks to the east, homes but for one.
-fn grow(w: &mut World, k: i32) {
+fn grow(w: &mut World, k: i32, homes: bool) {
     let x = 280.0 + k as f32 * 140.0;
     w.start_project();
     for j in -2..=2 {
@@ -54,7 +56,7 @@ fn grow(w: &mut World, k: i32) {
         w.add_gesture(street(Vec2::new(x, y), Vec2::new(x + 140.0, y)));
     }
     w.add_gesture(street(Vec2::new(x + 140.0, -280.0), Vec2::new(x + 140.0, 280.0)));
-    for (j, lu) in [LandUse::Residential, LandUse::Residential, if k % 2 == 0 { LandUse::Commercial } else { LandUse::Industrial }, LandUse::Residential].into_iter().enumerate() {
+    for (j, lu) in [LandUse::Residential, LandUse::Residential, if homes { LandUse::Residential } else if k % 2 == 0 { LandUse::Commercial } else { LandUse::Industrial }, LandUse::Residential].into_iter().enumerate() {
         let (cx, cy) = (x + 70.0, -210.0 + j as f32 * 140.0);
         w.add_gesture(Gesture::Zone { polygon: vec![Vec2::new(cx - 65.0, cy - 65.0), Vec2::new(cx + 65.0, cy - 65.0), Vec2::new(cx + 65.0, cy + 65.0), Vec2::new(cx - 65.0, cy + 65.0)], land_use: lu });
     }
@@ -81,9 +83,10 @@ fn main() {
         let day = w.clock.day();
         // The player lays out more of the town as it fills.
         if args[1].starts_with("new:") {
-            for (k, on) in [8, 16, 24, 32].into_iter().enumerate() {
+            let rows: usize = args[1].split(':').nth(3).and_then(|s| s.parse().ok()).unwrap_or(4);
+            for (k, on) in [8, 16, 24, 32].into_iter().enumerate().take(rows) {
                 if day - first == on {
-                    grow(&mut w, k as i32);
+                    grow(&mut w, k as i32, args[1].ends_with(":homes"));
                 }
             }
         }

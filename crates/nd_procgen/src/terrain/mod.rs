@@ -227,7 +227,9 @@ pub fn raise_geometry(geo: &mut Geometry, dy: f32) {
             p[1] += dy;
         }
     }
-    for p in geo.pads.iter_mut() {
+    // [r46-estates] Its lamps too: left at the building's own zero, the light
+    // of every lamp post on a lot came from under the ground.
+    for p in geo.pads.iter_mut().chain(geo.lamps.iter_mut()) {
         p.y += dy;
     }
     for rig in geo.cranes.iter_mut() {
