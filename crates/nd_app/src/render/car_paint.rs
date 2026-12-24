@@ -665,6 +665,26 @@ fn street_light(p: vec3<f32>, r: vec3<f32>, rough: f32, night: f32, jitter: vec2
     return vec4(seen * m.hit, m.hit);
 }
 
+// What the street sends to `p` from `away` m off the eye. Where TAA follows,
+// each look goes off by up to half a map square, on a walk (the R2 sequence)
+// that fills the square evenly. Its two parts must step on by amounts of their
+// own: in step with each other they keep a pixel to one line for good, and a
+// net stays over the picture. TAA takes in only what the pixels around show at
+// the moment, so close by one look a frame is not enough.
+fn street_seen(p: vec3<f32>, r: vec3<f32>, rough: f32, night: f32, pixel: vec2<f32>, away: f32) -> vec4<f32> {
+    if !MELTS {
+        return street_light(p, r, rough, night, vec2(0.0));
+    }
+    let looks = select(select(1u, 2u, away < 20.0), 4u, away < 9.0);
+    let start = vec2(interleaved_gradient_noise(pixel, 0u), interleaved_gradient_noise(pixel.yx + 17.3, 0u));
+    var seen = vec4(0.0);
+    for (var k = 0u; k < looks; k++) {
+        let step = f32((globals.frame_count * looks + k) % 1024u);
+        seen += street_light(p, r, rough, night, fract(start + vec2(0.7548777, 0.5698403) * step) - vec2(0.5));
+    }
+    return seen / f32(looks);
+}
+
 // What a glossy part mirrors along `r`: `sharp` in a clear coat or glass,
 // `soft` in the paint under it.
 struct Mirrored {
@@ -672,20 +692,14 @@ struct Mirrored {
     soft: vec3<f32>,
 }
 
-fn mirrored(p: vec3<f32>, r: vec3<f32>, sharp_rough: f32, soft_rough: f32, detail: f32, night: f32, jitter: vec2<f32>, twice: bool) -> Mirrored {
+fn mirrored(p: vec3<f32>, r: vec3<f32>, sharp_rough: f32, soft_rough: f32, detail: f32, night: f32, pixel: vec2<f32>, away: f32) -> Mirrored {
     var o: Mirrored;
     o.sharp = sky(r, sharp_rough);
     o.soft = sky(r, soft_rough);
     if detail <= 0.0 {
         return o;
     }
-    var seen = street_light(p, r, sharp_rough, night, jitter);
-    if twice {
-        // Beside the camera the jitter's grain would show: a second look, off
-        // to the other side, takes most of it out.
-        seen = 0.5 * (seen + street_light(p, r, sharp_rough, night, -jitter));
-    }
-    seen *= detail;
+    let seen = street_seen(p, r, sharp_rough, night, pixel, away) * detail;
     o.sharp = o.sharp * (1.0 - seen.a) + seen.rgb;
     o.soft = o.soft * (1.0 - 0.85 * seen.a) + 0.85 * seen.rgb;
     return o;
@@ -831,11 +845,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let n = pbr_input.clearcoat_N;
             let cv = clamp(dot(n, v), 0.0, 1.0);
             var r = reflect(-v, n);
-            let jitter = select(vec2(0.0), vec2(interleaved_gradient_noise(in.position.xy, globals.frame_count), interleaved_gradient_noise(in.position.yx + 17.3, globals.frame_count)) - vec2(0.5), MELTS);
             let detail = 1.0 - smoothstep(55.0, 75.0, away);
             let grazing = pow(1.0 - cv, 5.0);
             let glass = kind == GLASS || kind == LENS;
-            let env = mirrored(world, r, select(s.coat_rough, s.rough, glass || kind == CHROME), s.rough, detail, night, jitter, MELTS && away < 20.0);
+            let env = mirrored(world, r, select(s.coat_rough, s.rough, glass || kind == CHROME), s.rough, detail, night, in.position.xy, away);
             // The neon of the street after dark.
             var neon = vec3(0.0);
             if night > 0.01 {
@@ -998,6 +1011,21 @@ mod tests {
             );
             let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
+        }
+    }
+
+    /// The look into the mirrored street wanders over all of a map square in
+    /// a second, wherever a pixel starts. (Its two parts used to step on
+    /// together, so each pixel kept to a line of its own, and a net lay over
+    /// windows and doors.)
+    #[test]
+    fn a_look_wanders_over_all_of_a_square() {
+        let steps = CAR_ENV_SRC.split("fract(start + vec2(").nth(1).and_then(|s| s.split(')').next()).expect("the jitter's steps");
+        let steps: Vec<f32> = steps.split(',').map(|s| s.trim().parse().unwrap()).collect();
+        for start in [(0.0, 0.0), (0.37, 0.81), (0.62, 0.13), (0.95, 0.5)] {
+            let part = |from: f32, step: f32, frame: u32| ((from + step * frame as f32).fract() * 4.0) as u32;
+            let seen: std::collections::HashSet<(u32, u32)> = (0..60).map(|f| (part(start.0, steps[0], f), part(start.1, steps[1], f))).collect();
+            assert_eq!(seen.len(), 16, "from {start:?}: {seen:?}");
         }
     }
 }

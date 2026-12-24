@@ -310,6 +310,19 @@ fn plain_driver(seed: u64) -> (NearKey, f32) {
     (NearKey { base, extras: near_extras(&base, seed, age, false) }, look.stature(age))
 }
 
+/// The panes' paint is in the picture from the start, on a triangle without
+/// area. Bevy builds a look's pipeline when something is first drawn in it and
+/// leaves that out of the picture until then: the first cars the eye came to
+/// stood without glass (more than 12 s, on a busy machine, the first time after
+/// the shader changed). Now the load card waits for it with everything else.
+pub(super) fn ready_the_glass(mut commands: Commands, vr: Res<VehicleRender>, mut meshes: ResMut<Assets<Mesh>>) {
+    let mut m = MeshData { positions: vec![[0.0; 3]], normals: vec![[0.0, 1.0, 0.0]], colors: vec![[0.0; 4]], uvs: vec![[0.0; 2]], indices: vec![0; 3], ..default() };
+    m.set_aux(0, [0.0; 2]);
+    // (Of any reach, but one that fades: the fade is part of the look.)
+    let range = VisibilityRange { end_margin: 1e8..2e8, ..close_visibility(0.0) };
+    commands.spawn((Mesh3d(meshes.add(super::mesh_util::vehicle_mesh(&m, RenderAssetUsages::RENDER_WORLD))), MeshMaterial3d(vr.glass.clone().unwrap_or_default()), Transform::IDENTITY, NotShadowCaster, bevy::camera::visibility::NoFrustumCulling, range));
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn sync_close_cars(
     mut commands: Commands,
@@ -631,5 +644,26 @@ mod tests {
             w.services.units[u].state = UnitState::OnScene;
             assert!(Aboard::Unit(u).people(&w).is_empty());
         }
+    }
+
+    /// The panes' pipeline is asked for from the start, by something alike in
+    /// all that makes one: the same paint, corners with the same attributes,
+    /// a range that fades. (It used to be asked for by the first closest car,
+    /// which stood without glass until it was built.)
+    #[test]
+    fn the_glass_is_ready_before_the_first_car() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_asset::<CarPaintMaterial>().init_asset::<Image>();
+        app.insert_resource(GameAssets::for_tests()).init_resource::<VehicleRender>();
+        app.add_systems(Startup, (super::super::car_paint::setup_car_paint, ready_the_glass).chain());
+        app.update();
+        let glass = app.world().resource::<VehicleRender>().glass.clone().expect("the panes' paint");
+        let mut q = app.world_mut().query_filtered::<(&Mesh3d, &MeshMaterial3d<CarPaintMaterial>, &VisibilityRange), With<bevy::camera::visibility::NoFrustumCulling>>();
+        let (mesh, paint, range) = q.single(app.world()).expect("one stand-in pane");
+        let attributes = |m: &Mesh| m.attributes().map(|(a, _)| a.id).collect::<Vec<_>>();
+        let car = build(&VehicleModel::default(), &app.world().resource::<GameAssets>().palette).expect("a car's closest model");
+        assert_eq!(attributes(app.world().resource::<Assets<Mesh>>().get(&mesh.0).expect("its mesh")), attributes(&car.meshes[2]));
+        assert_eq!(paint.0, glass);
+        assert!(!range.is_abrupt() && !close_visibility(20.0).is_abrupt() && range.end_margin.start > 1e6);
     }
 }
