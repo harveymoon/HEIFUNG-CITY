@@ -483,7 +483,7 @@ impl Body {
     /// plant as seen from halfway up the sky.
     pub fn size(&self) -> [usize; 2] {
         let fine = TEXELS_A_PIXEL * PIXELS / reach(2.0 * self.half);
-        let side = |m: f32| ((m * BORDER * fine / UNIT as f32).round() as usize).clamp(2, 8) * UNIT;
+        let side = |m: f32| ((m * BORDER * fine / UNIT as f32).round() as usize).clamp(1, 8) * UNIT;
         [side(2.0 * self.radius), side((self.radius + self.half) * std::f32::consts::SQRT_2)]
     }
 }
@@ -820,7 +820,7 @@ pub(crate) mod tests {
         use crate::tree_models::{draw_model, ModelKey};
         use crate::trees::Species;
         let mut wrong = String::new();
-        for (species, shape, most) in [(Species::Broadleaf, 2, 0.09), (Species::Conifer, 1, 0.095), (Species::Palm, 0, 0.14)] {
+        for (species, shape, most) in [(Species::Broadleaf, 1, 0.09), (Species::Conifer, 1, 0.095), (Species::Palm, 0, 0.14)] {
             let m = Model::of(&draw_model(&crate::palette::Palette::default(), ModelKey { species, variant: 0, shape, burnt: false }));
             let body = Body::of(&m);
             let p = Pictures::sized(&m, atlas(), body, body.size(), 1);

@@ -43,7 +43,7 @@ const CELL: u32 = (GRID * UNIT) as u32;
 const ACROSS: u32 = PAGE / CELL;
 
 /// The book grows by this many pages, up to [`MOST`] (4.7 MB each).
-const GROW: u32 = 8;
+const GROW: u32 = 4;
 const MOST: u32 = 32;
 
 /// The maps: the colors, and half as large the normals and the leaf shares
@@ -474,6 +474,45 @@ mod tests {
         }
         let cells: u32 = seen.iter().map(|(_, s)| s[0] * s[1]).sum();
         assert!(cells as f32 > 0.75 * (pages.len() as u32 * ACROSS * ACROSS) as f32, "{cells} cells on {} pages", pages.len());
+    }
+
+    /// The pages, and the table, hold every model a city can wear at once: all
+    /// shapes and builds of all its climate's species, and of those planted in
+    /// any climate.
+    #[test]
+    fn the_book_holds_any_climates_plants() {
+        use nd_procgen::terrain::forest::{species, Cover, Site};
+        use nd_procgen::tree_models::classes;
+        use nd_procgen::tree_pictures::Body;
+        use nd_procgen::trees::{pick, Role, Species};
+        use nd_procgen::climate::Flora;
+        let pal = Palette::default();
+        let mut most = 0;
+        for flora in [Flora::Dry, Flora::Leafy, Flora::Palms, Flora::Conifers, Flora::Moss] {
+            let mut wears: HashSet<Species> = [Species::Broadleaf, Species::Conifer, Species::Palm, Species::Dead, Species::Ball, Species::Bush, Species::Clipped, Species::Hedge].into();
+            let lands = [(5.0, 5.0), (5.0, 50.0), (5.0, 500.0), (90.0, 500.0)].map(|(height, water)| Site { height, water, slope: 0.1, relief: 0.0 });
+            for r in (0..500).map(|k| k as f32 / 500.0) {
+                wears.extend([Role::Street, Role::Garden, Role::Park].map(|role| pick(flora, role, r)));
+                for cover in [Cover::Open, Cover::Scrub, Cover::Scattered, Cover::Grove, Cover::Forest] {
+                    wears.extend(lands.iter().map(|site| species(flora, cover, site, r)));
+                }
+            }
+            let (mut pages, mut n) = (Vec::new(), 0);
+            for sp in wears {
+                for (shape, c) in classes(sp).iter().enumerate() {
+                    for (variant, burnt) in (0..c.builds).flat_map(|v| [(v, false), (v, true)]) {
+                        if !burnt || sp == Species::Dead {
+                            let size = Body::of(&Model::of(&draw_model(&pal, ModelKey { species: sp, variant, shape: shape as u8, burnt }))).size();
+                            assert!(field(&mut pages, size.map(|s| (s / UNIT) as u32)).is_some(), "{flora:?}: the book is full at {sp:?}");
+                            n += 1;
+                        }
+                    }
+                }
+            }
+            println!("{flora:?}: {n} models on {} pages", pages.len());
+            most = most.max(n);
+        }
+        assert!(most < ROWS, "{most} models");
     }
 
     /// A real plant's pictures fit their field level by level (what

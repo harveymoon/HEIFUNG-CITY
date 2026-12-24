@@ -60,21 +60,22 @@ const PALM_LEAN: [f32; 3] = [0.045, 0.085, 0.13];
 /// The models a species is drawn from.
 pub fn classes(sp: Species) -> &'static [Class] {
     use Species::*;
-    // (Two of a young tree's: a garden's, its leaves as large as a grown
-    // one's.)
-    const LOBED: [Class; 9] = [grown(18.0, 0.22, 3), grown(18.0, 0.3, 3), grown(18.0, 0.38, 3), grown(18.0, 0.48, 3), grown(6.0, 0.24, 2), grown(6.0, 0.4, 2), cut(11.0, 0.21, 0.55, 0.46, 3), cut(16.0, 0.3, 0.55, 0.0, 1), cut(16.0, 0.3, 0.72, 0.0, 1)];
+    // (Two of a grown tree's: the woods' crowns are 0.24 to 0.47 of the height
+    // in radius. Two of a young one's: a garden's, its leaves as large as a
+    // grown one's. One over a street, one over a roof.)
+    const LOBED: [Class; 6] = [grown(18.0, 0.29, 3), grown(18.0, 0.38, 3), grown(6.0, 0.22, 2), grown(6.0, 0.36, 2), cut(11.0, 0.21, 0.55, 0.46, 3), cut(16.0, 0.3, 0.65, 0.0, 1)];
     match sp {
         Broadleaf | Oak | Plane | Fig | Banyan => &LOBED,
-        Birch => &const { [grown(16.0, 0.17, 3), grown(16.0, 0.22, 3), cut(9.0, 0.17, 0.6, 0.2, 3), cut(16.0, 0.2, 0.72, 0.0, 1)] },
-        Pine => &const { [grown(22.0, 0.2, 3), grown(22.0, 0.26, 3)] },
-        Acacia => &const { [grown(8.0, 0.4, 3), grown(8.0, 0.65, 3), grown(8.0, 0.95, 3)] },
-        Conifer => &const { [grown(22.0, 0.15, 3), grown(22.0, 0.2, 3), grown(22.0, 0.25, 3), grown(5.0, 0.2, 2), grown(5.0, 0.25, 2)] },
+        Birch => &const { [grown(16.0, 0.2, 3), cut(9.0, 0.17, 0.6, 0.2, 3), cut(16.0, 0.2, 0.72, 0.0, 1)] },
+        Pine => &const { [grown(22.0, 0.235, 3)] },
+        Acacia => &const { [grown(8.0, 0.4, 2), grown(8.0, 0.6, 2), grown(8.0, 0.85, 2)] },
+        Conifer => &const { [grown(22.0, 0.165, 3), grown(22.0, 0.215, 3), grown(5.0, 0.2, 2)] },
         Palm => &const { [grown(16.0, 0.24, 3), grown(5.5, 0.4, 2), grown(2.6, 0.615, 1)] },
-        Yucca => &const { [grown(8.0, 0.25, 3), grown(8.0, 0.4, 3)] },
+        Yucca => &const { [grown(8.0, 0.25, 2), grown(8.0, 0.4, 2)] },
         Dead => &const { [grown(11.0, 0.0, 3)] },
         Cactus => &const { [grown(7.0, 0.03, 2), grown(7.0, 0.06, 2)] },
         Bush => &const { [grown(1.5, 0.35, 2), grown(1.5, 0.55, 3), grown(1.5, 0.8, 3), grown(0.8, 1.2, 2)] },
-        Ball => &const { [grown(4.5, 0.27, 2)] },
+        Ball => &const { [grown(4.5, 0.28, 1), grown(4.5, 0.4, 1), grown(4.5, 0.55, 1)] },
         Clipped => &const { [grown(0.55, 0.7, 1)] },
         // (The last a trough's planting.)
         Hedge => &const { [grown(1.1, 0.35, 2), grown(2.2, 0.25, 2), grown(0.45, 1.0, 1)] },
@@ -497,8 +498,8 @@ mod tests {
     }
 
     /// Every model there is can be drawn, stands on the ground at the origin
-    /// and is as tall as its class says; and no city needs more pictures than
-    /// the book holds (`nd_app` `tree_book`).
+    /// and is as tall as its class says. (That a city's fit in the book:
+    /// `nd_app`, `tree_book`.)
     #[test]
     fn every_model_draws_at_its_class() {
         let pal = Palette::default();
