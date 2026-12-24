@@ -26,8 +26,8 @@ pub const SKIN_STEPS: u8 = 10;
 /// Triangle budget for a figure on foot or seated.
 pub const MAX_TRIS: usize = 200;
 /// A rider's bike has round 16-sided wheels and a tube frame.
-pub const MAX_RIDER_TRIS: usize = 490;
-/// Segments round a bike wheel's tyre.
+pub const MAX_RIDER_TRIS: usize = 500;
+/// Segments around a bike wheel's tire.
 pub const WHEEL_SIDES: usize = 16;
 /// A visitor carries a backpack as well.
 pub const MAX_TOURIST_TRIS: usize = 220;
@@ -643,8 +643,8 @@ mod tests {
             assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
             for p in &m.positions {
                 assert!(p.iter().all(|v| v.is_finite()));
-                // (Someone on the ground sits on the hem of their sweater.)
-                assert!(p[1] >= if k.sit == SIT_GROUND { -0.07 } else { -0.02 } && p[1] < 2.2, "{k:?}: {p:?}");
+                // (Someone on the ground sits on the hem of their sweater or skirt.)
+                assert!(p[1] >= if k.sit == SIT_GROUND { -0.14 } else { -0.02 } && p[1] < 2.2, "{k:?}: {p:?}");
             }
             assert!(m.colors.iter().flatten().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
             for uv in &m.uvs {
@@ -661,7 +661,7 @@ mod tests {
             let m = person_mesh(&k);
             let ys: Vec<f32> = m.positions.iter().map(|p| p[1]).collect();
             let (lo, hi) = (ys.iter().cloned().fold(f32::MAX, f32::min), ys.iter().cloned().fold(f32::MIN, f32::max));
-            assert!(lo >= if k.sit == SIT_GROUND { -0.07 } else { -0.02 } && lo < 0.1, "{k:?}: feet at {lo}");
+            assert!(lo >= if k.sit == SIT_GROUND { -0.14 } else { -0.02 } && lo < 0.1, "{k:?}: feet at {lo}");
             let seat = if k.sit == SIT_BENCH { BENCH_SEAT } else { 0.0 };
             let want = seat + if k.child { 0.95 } else { 0.9 };
             assert!(hi > want * 0.85 && hi < want + 0.35, "{k:?}: head top {hi} (seat {seat})");

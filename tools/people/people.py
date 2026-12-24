@@ -114,18 +114,18 @@ def make(kit, only=None):
         "hoodie": (lambda: wd.hoodie(kit), (2000, 560, 40)),
         "workjacket": (lambda: wd.workjacket(kit), (2100, 560, 40)),
         "puffer": (lambda: wd.puffer(kit), (1900, 520, 40)),
-        "jacket": (lambda: wd.jacket(kit), (1750, 540, 38)),
+        "jacket": (lambda: wd.jacket(kit), (1750, 540, 36)),
         "coat": (lambda: wd.coat(kit), (2000, 560, 40)),
         "shirtfront": (lambda: wd.front(kit, "shirtfront", (0.66, 1.75), True), (600, 165, 8)),
         "crewfront": (lambda: wd.front(kit, "crewfront", (0.66, 1.75), False), (300, 80, 6)),
         "dress": (lambda: wd.dress(kit), (1800, 500, 42)),
         "pants": (lambda: wd.pants(kit, "pants", close=0.10, end=0.57, bell=0.13, longer=0.78, stack=0.45), (1150, 320, 30)),
         "jeans": (lambda: wd.pants(kit, "jeans", room=0.80, close=0.145, end=0.60, bell=0.06, longer=0.72, stack=0.8, seed=17), (1250, 330, 30)),
-        "shorts": (lambda: wd.pants(kit, "shorts", leg=0.86, longer=0, room=1.5), (860, 220, 24)),
-        "skirt": (lambda: wd.skirt(kit), (900, 250, 22)),
-        "sneakers": (lambda: pt.Shoes(kit), (700, 200, 22)),
-        "shoes": (lambda: pt.Shoes(kit, "shoes", collar=0.80, laces=3, sole=0.55, slim=0.92, toe=0.16), (620, 180, 22)),
-        "boots": (lambda: pt.Shoes(kit, "boots", collar=1.25, laces=5, sole=1.25), (740, 210, 22)),
+        "shorts": (lambda: wd.pants(kit, "shorts", leg=0.86, longer=0, room=1.5), (860, 220, 22)),
+        "skirt": (lambda: wd.skirt(kit), (900, 250, 20)),
+        "sneakers": (lambda: pt.Shoes(kit), (700, 200, 20)),
+        "shoes": (lambda: pt.Shoes(kit, "shoes", collar=0.80, laces=3, sole=0.55, slim=0.92, toe=0.16), (620, 180, 20)),
+        "boots": (lambda: pt.Shoes(kit, "boots", collar=1.25, laces=5, sole=1.25), (740, 210, 20)),
         "cap": (lambda: pt.Cap(kit, scalp()), (560, 150, 14)),
         "beanie": (lambda: pt.Beanie(kit, scalp()), (460, 130, 12)),
         "glasses": (lambda: pt.Glasses(kit, "glasses", lens=False), (500, 90, 0)),
@@ -209,7 +209,7 @@ FACES = [
 # What follows a face's sliders: all that sits on the head.
 FACE_PARTS = ("head", "eyes", "cap", "beanie", "glasses", "sunglasses", *hr.STYLES)
 # Far levels that are built, not thinned.
-FAR = {"head": far.head, **{n: lambda part, ref: part.far() for n in hr.STYLES}}
+FAR = {"head": far.head, "cap": far.cap, "hands": far.hands, **{n: lambda part, ref: part.far() for n in hr.STYLES}}
 
 # ── levels ───────────────────────────────────────────────────────────────────
 

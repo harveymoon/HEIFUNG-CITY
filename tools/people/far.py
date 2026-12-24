@@ -8,6 +8,7 @@ part's vertices, so it is there on every body the part is made for."""
 import numpy as np
 
 import meshops as mo
+import rig as rg
 from cuts import INSIDE, unit
 
 
@@ -96,6 +97,63 @@ class Rings:
         out = ((p[t].mean(1) - p.mean(0)) * [1, 0, 1] * n).sum(1)
         t[out < 0] = t[out < 0][:, ::-1]
         return m, t
+
+
+def hands(part, ref):
+    """Two mittens: from three places around the wrist to the tips of the
+    first and the last finger and the thumb. (Thinned, the fingers went first.)"""
+    q = part.shape(ref)[0]
+    rows, tris = [], []
+    for side, m in (("L", 1.0), ("R", -1.0)):
+        mine = q[:, 0] * m > 0
+        loop = max((l for l in mo.loops(part.tris) if mine[l].all()), key=len)
+        weight = lambda b: part.w[:, rg.INDEX[f"{b}.{side}"]] * mine
+        tips = np.nonzero(weight("tips") > 0.9)[0]
+        wrist = q[loop].mean(0)
+        along = unit(q[tips].mean(0) - wrist)
+        far = lambda ids, way: ids[int(np.argmax(q[ids] @ way))]
+        # Across the fingers, toward the thumb.
+        thumb = far(np.nonzero(weight("thumb") > 0.9)[0], along)
+        across = q[thumb] - wrist
+        across = unit(across - along * (across @ along))
+        ends = [far(tips, along + across * 0.8), thumb, far(tips, along - across * 0.8)]
+        # The same three ways around the wrist.
+        ring = [far(np.array(loop), q[e] - wrist - along * ((q[e] - wrist) @ along)) for e in ends[:1] + ends[2:]]
+        out = np.cross(along, across)
+        third = max((far(np.array(loop), out), far(np.array(loop), -out)), key=lambda i: abs((q[i] - q[ring].mean(0)) @ out))
+        a = len(rows)
+        rows += [np.eye(len(q))[i] for i in (ring[0], third, ring[1], *ends)]
+        t = [[a + i, a + (i + 1) % 3, a + 3 + (i + 1) % 3] for i in range(3)] + [[a + i, a + 3 + (i + 1) % 3, a + 3 + i] for i in range(3)]
+        p = np.array(rows) @ q
+        n = np.cross(p[[x[1] for x in t]] - p[[x[0] for x in t]], p[[x[2] for x in t]] - p[[x[0] for x in t]])
+        c = p[np.array(t)].mean(1)
+        if ((c - p[a:].mean(0)) * n).sum() < 0:
+            t = [x[::-1] for x in t]
+        tris += t
+    return np.array(rows), np.array(tris)
+
+
+def cap(part, ref):
+    """A round crown and the visor before it. (Thinned, the visor went first:
+    a thin sheet has no error in its own plane.)"""
+    q = part.shape(ref)[0]
+    five = (0, 72, 144, 216, 288)
+    r = Rings(q, part.tris[part.band == 0])
+    top = q[part.tris[part.band == 0], 1].max()
+    r.rim(five, 0.42, 1.08)
+    r.ring([(a, top - 0.34, 0.42) for a in five], 1.08)
+    r.tip(r.hit(np.array([0, 7.6, 0.42]), np.array([0, 1.0, 0])))
+    m, t = r.done()
+    # From the middle of the forehead out to its edge and back to both sides.
+    n, first = part.ACROSS, len(part.w) - 2 * part.ACROSS * part.OUT
+    spots = [first, first + n // 2, first + n - 1] + [first + n * (part.OUT - 1) + c for c in (n * 2 // 7, n - 1 - n * 2 // 7)]
+    a = len(m)
+    m = np.concatenate([m, np.eye(len(part.w))[spots]])
+    v = np.array([[a, a + 1, a + 3], [a + 1, a + 4, a + 3], [a + 1, a + 2, a + 4]])
+    p = m @ q
+    if np.cross(p[v[1, 1]] - p[v[1, 0]], p[v[1, 2]] - p[v[1, 0]])[1] < 0:
+        v = v[:, ::-1]
+    return m, np.concatenate([t, v])
 
 
 def head(part, ref):

@@ -126,36 +126,42 @@ impl Trunk {
         best.map(|(t, n, aux, share)| (from + dir * t, n, blend(aux, share)))
     }
 
-    /// A strap's two edges, `half` to either side of a ray; none where one
-    /// of them misses or lies on something else.
-    fn lay(&self, from: Vec3, dir: Vec3, half: Vec3) -> Option<[Place; 2]> {
-        let (a, b) = (self.hit(from - half, dir)?, self.hit(from + half, dir)?);
-        (a.0.distance(b.0) < half.length() * 3.4).then_some([a, b])
-    }
-
     /// A strap's way by the rays that meet its middle, each with half its
-    /// width there: square across the way it runs.
+    /// width there: its two edges, square across the way it runs. It is
+    /// stiff across and pulled tight: it lies on whatever stands out most
+    /// under it (the edge of a hood, a seam) and bridges what is hollow.
     fn along(&self, rays: &[(Vec3, Vec3, f32)]) -> Vec<[Place; 2]> {
         let mid: Vec<_> = rays.iter().filter_map(|&(from, dir, half)| Some((self.hit(from, dir)?.0, from, dir, half))).collect();
-        (0..mid.len())
+        let next = |i: usize| (i.saturating_sub(1), (i + 1).min(mid.len() - 1));
+        let mut way: Vec<_> = (0..mid.len())
             .filter_map(|i| {
-                let (_, from, dir, half) = mid[i];
-                let run = mid[(i + 1).min(mid.len() - 1)].0 - mid[i.saturating_sub(1)].0;
-                self.lay(from, dir, run.cross(dir).normalize_or(Vec3::Z) * half)
+                let ((_, from, dir, half), (a, b)) = (mid[i], next(i));
+                let across = (mid[b].0 - mid[a].0).cross(dir).normalize_or(Vec3::Z) * half;
+                let on = |u: f32| self.hit(from + across * u, dir);
+                let (a, b) = (on(-1.0)?, on(1.0)?);
+                let deep = [Some(a), on(-0.5), on(0.0), on(0.5), Some(b)].into_iter().flatten().map(|h| (h.0 - from).dot(dir)).fold(f32::MAX, f32::min);
+                Some((from, dir, across, deep, a.2, b.2))
             })
-            .collect()
+            .collect();
+        for _ in 0..4 {
+            for i in 1..way.len().saturating_sub(1) {
+                let at = |i: usize| way[i].0 + way[i].1 * way[i].3;
+                let chord = ((at(i - 1) + at(i + 1)) * 0.5 - way[i].0).dot(way[i].1);
+                way[i].3 = way[i].3.min(chord);
+            }
+        }
+        way.into_iter().map(|(from, dir, across, deep, a, b)| [(from - across + dir * deep, -dir, a), (from + across + dir * deep, -dir, b)]).collect()
     }
 
     /// A strap's way around: from outside toward `c` at each angle in the
     /// plane of `x` and `y`.
     fn around(&self, c: Vec3, x: Vec3, y: Vec3, width: f32, (from, to): (f32, f32), n: usize) -> Vec<[Place; 2]> {
-        (0..=n)
-            .filter_map(|i| {
-                let a = from + (to - from) * i as f32 / n as f32;
-                let d = x * a.cos() + y * a.sin();
-                self.lay(c + d * 1.2, -d, x.cross(y) * width * 0.5)
-            })
-            .collect()
+        let ray = |i: usize| {
+            let a = from + (to - from) * i as f32 / n as f32;
+            let d = x * a.cos() + y * a.sin();
+            (c + d * 1.2, -d, width * 0.5)
+        };
+        self.along(&(0..=n).map(ray).collect::<Vec<_>>())
     }
 }
 
@@ -230,6 +236,14 @@ impl Build<'_> {
     /// A flat strap laid by its two edges: its face and both sides, every
     /// corner with the cloth under it.
     fn strap(&mut self, trunk: &Trunk, way: &[[Place; 2]], thick: f32, c: Rgb) {
+        // Out: square to the strap itself.
+        let mid = |i: usize| (way[i][0].0 + way[i][1].0) * 0.5;
+        let out = |i: usize| {
+            let run = mid((i + 1).min(way.len() - 1)) - mid(i.saturating_sub(1));
+            let n = run.cross(way[i][1].0 - way[i][0].0).normalize_or(way[i][0].1);
+            n * n.dot(way[i][0].1).signum()
+        };
+        let way: Vec<[Place; 2]> = way.iter().enumerate().map(|(i, w)| w.map(|p| (p.0, out(i), p.2))).collect();
         for w in way.windows(2) {
             let [a, b, d, e] = [w[0][0], w[0][1], w[1][0], w[1][1]];
             let up = |p: Place| p.0 + p.1 * thick;
@@ -386,11 +400,9 @@ impl Build<'_> {
         let y = sh - 0.27;
         let Some((p, _, _)) = trunk.hit(Vec3::new(1.0, y, 0.0), Vec3::NEG_X) else { return };
         for s in [-1.0f32, 1.0] {
-            let way: Vec<_> = (0..=self.sides(4, 7)).filter_map(|i| {
-                let f = i as f32 / self.sides(4, 7) as f32;
-                trunk.lay(Vec3::new(1.0, y + 0.04 + (sh + 0.005 - y - 0.04) * f, s * (0.05 + 0.035 * f)), Vec3::NEG_X, Vec3::Z * 0.007)
-            }).collect();
-            self.strap(trunk, &way, 0.005, BLACK);
+            let n = self.sides(4, 7);
+            let rays: Vec<_> = (0..=n).map(|i| i as f32 / n as f32).map(|f| (Vec3::new(1.0, y + 0.04 + (sh + 0.005 - y - 0.04) * f, s * (0.05 + 0.035 * f)), Vec3::NEG_X, 0.007)).collect();
+            self.strap(trunk, &trunk.along(&rays), 0.005, BLACK);
         }
         let v0 = self.mark();
         let c = p + Vec3::X * 0.030;

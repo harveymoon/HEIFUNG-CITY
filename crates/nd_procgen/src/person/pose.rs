@@ -315,7 +315,7 @@ impl<'a> Poser<'a> {
         let [ahead, behind, side] = self.rig.girth.hips;
         let e = d.x / if d.x > 0.0 { ahead } else { behind };
         // (Two thighs side by side are squarer than an ellipse.)
-        side * (1.0 - e * e * e.abs()).max(0.0).cbrt() + 0.030 * self.rig.leg() / 0.85 - d.z * out(s)
+        side * (1.0 - e * e * e.abs()).max(0.0).cbrt() + 0.034 * self.rig.leg() / 0.85 - d.z * out(s)
     }
 
     /// An arm reaching for a wrist's place, the elbow toward `pole`; then the
@@ -612,7 +612,8 @@ fn arms_at_ease(p: &mut Poser, a: &Act, breath: f32) {
             p.fingers(s, 0.10 + 0.14 * s as f32, 0.12 + 0.10 * s as f32, -0.10);
         } else if how > 0.91 && !busy && s == (how * 1000.0) as usize % 2 {
             // A hand on the hip.
-            let grip = hip + p.q[bone::PELVIS] * Vec3::new(0.055, 0.085, out(s) * (rig.girth.waist[1] + 0.012));
+            let wide = (rig.girth.waist[1] + 0.012).max(rig.girth.hips[2] + 0.004);
+            let grip = hip + p.q[bone::PELVIS] * Vec3::new(0.055, 0.085, out(s) * wide);
             let fingers = Vec3::new(0.80, -0.50, out(s) * 0.04).normalize();
             let palm = Vec3::new(0.1, -0.35, -out(s)).normalize();
             let wrist = p.wrist_for(s, grip, fingers, palm);

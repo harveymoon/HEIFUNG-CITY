@@ -715,10 +715,18 @@ def mohawk(kit, faces):
     return g.done()
 
 
+def _under_hat(g, far):
+    """Nothing of it where a hat covers it."""
+    grid = g.grids[0]
+    grid.on, grid.top, grid.far = grid.on.copy(), None, far
+    grid.on[:3] = False
+
+
 def flat(kit, faces):
     """Short hair under a hat."""
     g = Grow(kit, "hair_flat", faces)
     shell(g, 24, lambda p, far: (0.026 + 0.03 * smoothstep(7.5, 7.1, p[:, 1])) * smoothstep(-0.03, 0.12, far), rough=0.20)
+    _under_hat(g, [5, 7])
     return g.done()
 
 
@@ -726,6 +734,7 @@ def flat_long(kit, faces):
     """Long hair under a hat."""
     g = Grow(kit, "hair_flatlong", faces)
     shell(g, -20, lambda p, far: 0.026 + 0.12 * smoothstep(7.60, 7.20, p[:, 1]), line=LONGER, aside=0, rough=0.10, hang=_long, straight=0.8)
+    _under_hat(g, [5, len(g.grids[0].ids) - 1])
     return g.done()
 
 
