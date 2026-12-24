@@ -5,6 +5,9 @@ use super::*;
 /// [trip-review] A piece of a route shorter than this beside a junction is
 /// ridden as part of it (`route_path`), up to `SHORT_RUN` metres of them.
 const SHORT_PIECE: f32 = 12.0;
+/// [r45-crowd] A sharp turn around the tip of a block starts and ends this far
+/// from the corner, meters.
+const TIP_EASE: f32 = 3.0;
 const SHORT_RUN: f32 = 30.0;
 /// [r18-bikes] Where cars park at the curb, the bike line runs this far from
 /// it, clear of the parked cars, meters. [r45-crowd] So far that the nearer
@@ -1130,8 +1133,8 @@ impl World {
     }
 
     /// Route along the right-hand side of each leg: walkers in the middle
-    /// of the pavement, bikes on the road shoulder; both down the middle of
-    /// a path (walkers keep right, bikes keep left).
+    /// of the pavement, bikes on the road shoulder; both a little right of the
+    /// middle of a path.
     ///
     /// [trip-review] Through a junction (a node of three or more ways) the
     /// ride is a curve: the way in ends level with the junction's radius
@@ -1150,6 +1153,12 @@ impl World {
     /// spun round for a frame. A plain bend of one street (two ways at the
     /// node) keeps its corner, unless that corner is out of order too.
     /// Short pieces beside a junction (`SHORT_PIECE`) are taken in with it.
+    ///
+    /// [r45-crowd] A sharp turn to the right, from one street into the next
+    /// around the tip of the block between them, goes around that tip, where
+    /// the two lines meet. On into the junction and back out it crossed its
+    /// own line, and once nobody rode through anybody the riders of the one
+    /// ride stood in each other's way for good (DC2's (183,25): a thousand).
     pub(in crate::world) fn route_path(&self, nodes: &[NodeId], mode: TravelMode) -> Vec<Vec2> {
         if nodes.len() < 2 {
             return nodes.iter().map(|&n| self.roads.node(n).pos).collect();
@@ -1212,7 +1221,8 @@ impl World {
             let cross = d.perp_dot(e);
             // The corner, unless the pieces run (nearly) straight on or back
             // the way they came, or it lies implausibly far off the junction.
-            let corner = (cross.abs() > 0.05).then(|| p1 + d * (q0 - p1).perp_dot(e) / cross).filter(|c| c.distance(centre) < reach);
+            let around_a_tip = cross > 0.0 && d.dot(e) < 0.0;
+            let corner = (cross.abs() > 0.05).then(|| p1 + d * (q0 - p1).perp_dot(e) / cross).filter(|c| c.distance(centre) < reach || around_a_tip);
             let last = *out.last().unwrap_or(&p0);
             // [trip-review] In order: ahead of where the ride got to on the
             // way in, and short of the way out's far end.
@@ -1250,7 +1260,11 @@ impl World {
             if (from - last).dot(d) <= 0.05 {
                 from = last;
             }
-            let to = q0 + e * r_out;
+            let mut to = q0 + e * r_out;
+            if let Some(c) = corner.filter(|&c| cross > 0.0 && ordered(c) && ((c - from).dot(d) <= 0.05 || (to - c).dot(e) <= 0.05)) {
+                from = c - d * TIP_EASE.min((c - last).dot(d) * 0.5).max((c - from).dot(d));
+                to = c + e * TIP_EASE.min((q1 - c).dot(e) * 0.5).max((to - c).dot(e));
+            }
             let turn = d.angle_to(e).abs();
             let control = corner.filter(|&c| (c - from).dot(d) > 0.05 && (to - c).dot(e) > 0.05);
             if from.distance(last) > 0.05 {

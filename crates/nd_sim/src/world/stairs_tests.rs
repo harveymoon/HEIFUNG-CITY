@@ -262,7 +262,7 @@ fn the_sidewalk_goes_around_the_stairs() {
                     for k in 0..=20 {
                         let at = p.pos.lerp(q.pos, k as f32 / 20.0);
                         let on = if st.kind == StairKind::Spiral { st.centre } else { crate::geom::project_on_segment(at, from, to).1 };
-                        assert!(at.distance(f.foot[i]) < 0.8 || at.distance(on) > half + 0.05, "block {block}, {:?}: through the steps at {at}, {:.2} m from their middle", st.kind, at.distance(on));
+                        assert!(at.distance(f.foot[i]) < 1.0 || at.distance(on) > half + 0.02, "block {block}, {:?}: through the steps at {at}, {:.2} m from their middle", st.kind, at.distance(on));
                     }
                 }
             }

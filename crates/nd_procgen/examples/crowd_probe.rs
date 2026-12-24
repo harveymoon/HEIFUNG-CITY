@@ -360,12 +360,13 @@ fn bodies(w: &World, d: &Drawn, f: f32) -> Vec<Body> {
         if ride {
             pos += nd_sim::rider_pose::lane_offset(w, id, heading);
         }
-        if ride && !wheeled && !BARE.load(std::sync::atomic::Ordering::Relaxed) {
+        let bare = BARE.load(std::sync::atomic::Ordering::Relaxed);
+        if ride && !wheeled && !bare {
             pos += nd_sim::rider_pose::clear_of_cars(&cars, pos, heading);
         }
         at.pos = pos;
         let foot = w.footing(c, &at);
-        if foot.way.is_none() {
+        if foot.way.is_none() && !bare {
             pos = d.flights.nudge(pos);
         }
         let feet = foot.way.unwrap_or_else(|| d.ground.lie(w, pos)) + if pose == Pose::Bench { 0.02 } else { foot.top };

@@ -730,7 +730,9 @@ Citizens are rendered from their simulated positions every frame.
   1.5 km going to their nearest open beach (8% of them at a perfect hour) plus a share of the
   visitors in town, times the beach weather (`beach_weather`: nothing under 12 °C or in a
   storm, little under a sky heavy enough to rain, building to a 12-16 h peak, nearly nobody
-  after dark; Arctic beaches stay empty), thinning past its capacity (16 m² a bather). Open
+  after dark; Arctic beaches stay empty), thinning past its capacity (16 m² a bather); rain and the
+  last light send those on the sand home by one rule ([r45-crowd] "time to go", "Room for everyone"
+  below). Open
   beaches lift the land (+0.16 over 240 m; less while shut or unreachable), are tourist sights
   (`AttractionKind::Beach`; visitors lay their towel on a spot of their own), draw citizens out
   to the park in the heat (`beach_pull`), and households within 700 m of one used that day gain
@@ -1348,6 +1350,10 @@ Citizens are rendered from their simulated positions every frame.
   except at crosswalk-less cores. [final pass] Held for room, it gets off only where the way to
   where it gets back on (and a bike's length on) is clear of riders standing there: else it would
   walk across only to stand in the queue that held it, past the junction instead of before it.
+  [r45-crowd] Held for room it looks for a way after 6 ticks (`ROOM_PATIENCE_TICKS`), at a core's
+  edge too; it gets back on 6 m past the junction (`DISMOUNT_OUT_M`), or, where a queue stands
+  there, walks the bike on past that queue along the sidewalk to the first free stretch within 150 m
+  (`walk_past_the_queue`).
   Red and room dismounts are counted apart (`peds.dismounts_total`, `dismounts_room_total`).
   `Rider::afoot` holds only while its point to get back on is still ahead on the ride: a ride
   replaced part way over (a closed way's reroute, a new trip) drops it, where it used to leave the
@@ -1360,7 +1366,8 @@ Citizens are rendered from their simulated positions every frame.
   `Feet::box_rank`): a rider that had waited for room and then stood at a red kept its place among
   the waiters, and the riders with the green stood behind riders waiting at a red. Route choice:
   each junction keeps the smoothed wait of the riders who stopped there (from when they came to a
-  stand in its queue: `Pedestrians::junction_wait`, fading by half in two game hours; [r29-cycling
+  stand in its queue; [r45-crowd] all the time they lost in it, moving up included, `Rider::lost`:
+  `Pedestrians::junction_wait`, fading by half in two game hours; [r29-cycling
   fix 4] saved, and cleared only when the roads' version changed since it was gathered),
   and a ride counts the wait beyond `JAM_FREE_TICKS` (10, about a light cycle) at each junction on
   the way as that much more riding (`World::bike_route`, `RoadNetwork::bike_path_with`), so a
@@ -1377,7 +1384,7 @@ Citizens are rendered from their simulated positions every frame.
   node, so not saved and forgotten when the roads change (`refresh_cores`). A bike box at a signalled
   stop line with car lanes (waiting riders take places across the approach's full width in front
   of the cars, two columns to a car lane, at most six, and two rows, 0.8 m apart side by side:
-  `queue_spot`; [r29-cycling] rows 2 m apart; the cars' stop line on a street stands
+  `queue_spot`; [r29-cycling] the box's rows 2 m apart; the cars' stop line on a street stands
   `BIKE_BOX_DEPTH_M`, 5 m, back from the crosswalk, behind the box: an advanced stop line, the top
   of the 3-5 m real boxes are painted at, the least that holds two rows; whether an approach has a
   box and how deep is decided in one place, `riders::bike_box`; [r29-cycling fix 2] riders do not
@@ -1386,11 +1393,13 @@ Citizens are rendered from their simulated positions every frame.
   any car beside it, `rider_pose::clear_of_cars`, drawing only: on a street with kerb parking the
   bike line runs inside the outer lane; [fix 3] the cars parked at the kerb too: the riders on car
   roofs in the queue shot at DC2 (-27,-588) stood on four kerb-parked cars, not traffic). [r29-cycling] A queue leaves the green one after another: the first rider
-  loses 1 s getting going, each one behind 0.5 s more than the one ahead (`START_UP_S`,
-  `FOLLOW_START_S`: about 1.2 riders a second per metre of width, the dense end of the Delft and
-  London counts, where the research proposed 0.8: kept because the game's queues stand dense,
-  two abreast across a full-width box, and denser queues leave faster (Wierbos 2021); 0.8 would
-  lengthen every bike trip for a city that is 56% bikes; not inside a junction, where it is rolling out of the way). A rider held behind
+  loses 0.5 s getting going, each one behind 0.1 s more than the one ahead (`START_UP_S`,
+  `FOLLOW_START_S`; not inside a junction, where it is rolling out of the way). [r45-crowd] With
+  1.8 m from bike to bike that is one every 0.5 s in each place abreast, twice the dense end of the
+  Delft and London counts (1.2 riders a second per meter of width): a minute of the day is 4 s on the
+  road, so 15 times a real street's riders come to each light, and since nobody rides through anybody
+  any more the line has to carry them all (it was 1 s, 0.5 s and 2.5 m, and the rest rode on to one
+  point at the stop line). A rider held behind
   one stopped inside a junction goes round it after `BOX_GAP_PATIENCE` (1) tick, not the 6 or
   30 it waits elsewhere: riders squeeze past to clear the box. The way in to a junction is the
   crosswalk best aligned with the ride among those into it (a ride straight through meets the
@@ -1461,14 +1470,15 @@ Citizens are rendered from their simulated positions every frame.
   behind another at that stop keeps its wait (so `ZEBRA_PATIENCE` is reached), and crossing a
   street they ignore a closed crosswalk lying within 4 m of an open one over the same street. The rebellious, drunk or
   late may run a red when the cross traffic leaves a gap (`red_lights_run_today`); the
-  cautious, old and young never do. [r14-photofix] A rider keeps 2.5 m behind the bike ahead on
-  the same line (within 0.9 m across it, heading the same way: `room_ahead`), so riders who set
+  cautious, old and young never do. [r14-photofix] A rider keeps `FOLLOW_GAP` (1.8 m; 2.5 m
+  until [r45-crowd]) behind the bike ahead on the same line (within 0.9 m across it, heading the same way: `room_ahead`), so riders who set
   off together or meet at a red queue a bike's length apart and leave one after another instead
   of riding inside each other on one point.
   [r18-bikes] Only riders on the street follow (none up a footbridge's stairs or deck, or in a
   walk tunnel: they wheel among the walkers). A rider queued behind one waiting at a stop
   (`Rider::queue`) waits its turn up to 30 ticks; one held by a bike stopped for no such reason
-  goes round after 6; a stack on one point strings out as it leaves. Bikes route by
+  goes round after 6 ([r45-crowd] in the other place abreast, or on through those whose way crosses
+  its own; never onto a queue of its own way: "Room for everyone" below). Bikes route by
   `RoadNetwork::bike_path` (one-way against its traffic 3x, footpaths 0.85x, avenues 1.15x; a
   rider against a one-way keeps to the pavement), ride just outside kerb-parked cars, take no
   footbridge over a slip road's mouth (`slip_mouth`), and are drawn along the path they rode
@@ -1476,19 +1486,18 @@ Citizens are rendered from their simulated positions every frame.
   on a deck with ramps, and a path tunnel keeps its ends at grade (`world/path_over.rs`).
   [r18-motion] Riders ride two abreast: each keeps to one of two places on its line (by its
   id, `bike_slot`; the other one for good once it has gone round a rider stopped ahead,
-  `Rider::lane`) and keeps the gap only behind a rider in its own place; the second place is
-  drawn 0.8 m to the rider's left (`rider_pose::lane_offset`). The gap is kept to where the
+  `Rider::lane`) and keeps the gap only behind a rider in its own place; the two places are 0.4 m
+  to either side of the line (`rider_pose::lane_offset`; beside parked cars there is one). The gap is kept to where the
   rider ahead will be: a rider whose leader has not ridden yet this tick is put off until it has
   (`Feet::deferred`, `ride_deferred`, front of each column first), so a column moves off
   together. Drawn: corners rounded (`rider_pose::round_corners`, up to 3 m), a rider off its path
-  faces the way it moves, and the standing spread and the place abreast are eased in and out
-  (`ease_spread`, 0.25 m a game second). `nd_sim` `rider_pose.rs` holds the drawn pose so the
+  faces the way it moves, and a change of places abreast is eased. `nd_sim` `rider_pose.rs` holds the drawn pose so the
   headless `motion_probe` (and `tools/motion/draw_motion.py`) see exactly what is drawn.
   Mode choice offers a car up to 1 km off (`CAR_WALK_REACH`, ridden to by bike owners past
   150 m) and adds 20 to every other way when their car stands here away from home
   (`LEAVE_CAR_COST`).
-  [trip-review] A rider's line (`route_path`) keeps the shoulder of each street (bikes keep
-  left on a footpath) and goes through a junction on a curve: the way in ends a junction radius
+  [trip-review] A rider's line (`route_path`) keeps the shoulder of each street (on a footpath
+  0.75 m right of its middle, so the two ways pass each other [r45-crowd]) and goes through a junction on a curve: the way in ends a junction radius
   out (the widest street's half width and a metre, inside the zebra, so the rider still stops at
   its line), the way out starts as far along, and between them a quadratic curve through the
   corner where the two kerb lines meet (a turn swings one way only), or a cubic leaving along

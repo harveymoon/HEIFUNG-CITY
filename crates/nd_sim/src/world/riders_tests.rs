@@ -8,7 +8,7 @@ fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
     vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
 }
 
-fn run(w: &mut World, ticks: usize) {
+pub(super) fn run(w: &mut World, ticks: usize) {
     let mut minds = IdleMind;
     for _ in 0..ticks {
         w.tick(&mut minds);
@@ -17,7 +17,7 @@ fn run(w: &mut World, ticks: usize) {
 
 /// A signalised crossroads with a few homes, everyone indoors and
 /// deciding nothing, so only the riders we set off move.
-fn town() -> World {
+pub(super) fn town() -> World {
     town_with(&[])
 }
 
@@ -70,7 +70,7 @@ fn seeds(f: impl Fn(f32, f32) -> bool, n: usize) -> Vec<u64> {
 /// A signalised crosswalk across an arm of the crossroads: crossing,
 /// intersection, approach, the junction's centre, and the unit vector
 /// from the junction out along the arm.
-fn arm(w: &World) -> (u32, usize, usize, Vec2, Vec2) {
+pub(super) fn arm(w: &World) -> (u32, usize, usize, Vec2, Vec2) {
     let (cr, info) = w.peds.crossings.iter().enumerate().find(|(_, i)| i.signal.is_some()).expect("a signalised crosswalk");
     let (k, ap) = info.signal.unwrap();
     let c = &w.walk.crossings[cr];
@@ -81,7 +81,7 @@ fn arm(w: &World) -> (u32, usize, usize, Vec2, Vec2) {
 
 /// A bike path on the shoulder along the arm: `from` metres out to
 /// `to` metres out (negative: past the junction), riding toward `to`.
-fn shoulder(w: &World, centre: Vec2, out: Vec2, from: f32, to: f32) -> Vec<Vec2> {
+pub(super) fn shoulder(w: &World, centre: Vec2, out: Vec2, from: f32, to: f32) -> Vec<Vec2> {
     let d = if to < from { -out } else { out };
     let right = Vec2::new(-d.y, d.x);
     let sid = w.walk.crossings.iter().find(|c| c.node.is_some_and(|n| w.roads.node(n).pos.distance(centre) < 1.0) && (c.mid - centre).normalize().dot(out) > 0.9).map(|c| c.segment).unwrap();
@@ -89,7 +89,7 @@ fn shoulder(w: &World, centre: Vec2, out: Vec2, from: f32, to: f32) -> Vec<Vec2>
     vec![centre + out * from + off, centre + out * to + off]
 }
 
-fn rider(w: &mut World, id: CitizenId, seed: u64, path: Vec<Vec2>) {
+pub(super) fn rider(w: &mut World, id: CitizenId, seed: u64, path: Vec<Vec2>) {
     w.peds.riders.remove(&id);
     let c = &mut w.citizens[id];
     c.seed = seed;
@@ -104,7 +104,7 @@ fn rider(w: &mut World, id: CitizenId, seed: u64, path: Vec<Vec2>) {
 }
 
 /// Run until the approach has just turned red.
-fn until_red(w: &mut World, k: usize, ap: usize) {
+pub(super) fn until_red(w: &mut World, k: usize, ap: usize) {
     let mut guard = 0;
     while !w.approach_green(k, ap) && guard < 400 {
         run(w, 1);
@@ -138,7 +138,7 @@ fn meets(w: &World, path: &[Vec2], cr: u32) -> Vec2 {
 }
 
 /// How far out along the arm a point is.
-fn out_of(p: Vec2, centre: Vec2, out: Vec2) -> f32 {
+pub(super) fn out_of(p: Vec2, centre: Vec2, out: Vec2) -> f32 {
     (p - centre).dot(out)
 }
 
@@ -655,14 +655,14 @@ fn riders_waiting_at_a_red_queue_a_bike_length_apart() {
 }
 
 /// The point `v` metres out along the arm on a straight shoulder `path`.
-fn on_path(path: &[Vec2], centre: Vec2, out: Vec2, v: f32) -> Vec2 {
+pub(super) fn on_path(path: &[Vec2], centre: Vec2, out: Vec2, v: f32) -> Vec2 {
     let d = (path[1] - path[0]).normalize();
     path[0] + d * ((out_of(path[0], centre, out) - v) / -d.dot(out))
 }
 
 /// Two riders standing at `at`, one in each place abreast (set back
 /// there before every tick, as a queue standing still would be).
-fn stand(w: &mut World, ids: &[CitizenId], at: Vec2, d: Vec2) {
+pub(super) fn stand(w: &mut World, ids: &[CitizenId], at: Vec2, d: Vec2) {
     for (n, &b) in ids.iter().enumerate() {
         rider(w, b, 7 + n as u64, vec![at, at + d * 200.0]);
         // Facing on along the way out, as a queue does.
@@ -1140,7 +1140,8 @@ fn a_cyclist_turns_across_a_big_junction_in_two_stages() {
 /// [r29-cycling] Review finding 4: a turn box that never empties holds a
 /// rider at its stop line no longer than a far side that never empties: it
 /// waits for room there (`Rider::box_wait`), never inside the junction, and
-/// goes in at the last resort (`BOX_STARVE_TICKS`), not never.
+/// goes in at the last resort (`BOX_STARVE_TICKS`), not never; [r45-crowd] or
+/// walks the bike over the crosswalks before that.
 #[test]
 fn a_turn_box_that_stays_full_holds_a_rider_at_its_line_only_so_long() {
     let mut w = town_of(&[(vec![Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 3, 3), (vec![Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 3, 3)]);
@@ -1176,7 +1177,7 @@ fn a_turn_box_that_stays_full_holds_a_rider_at_its_line_only_so_long() {
     assert_eq!(ids.len(), want, "people enough");
     rider(&mut w, ids[0], seeds(|c, _| c > 0.85, 1)[0], ride);
     let mut went = None;
-    let mut waited_for_room = false;
+    let (mut waited_for_room, mut walked) = (false, false);
     for t in 0..BOX_STARVE_TICKS + 60 {
         // The turn box full: riders standing on its spot and in a line back
         // from it, in both places abreast, as if they had just come.
@@ -1190,6 +1191,10 @@ fn a_turn_box_that_stays_full_holds_a_rider_at_its_line_only_so_long() {
         }
         run(&mut w, 1);
         let c = &w.citizens[ids[0]];
+        if w.peds.riders.get(&ids[0]).is_some_and(|r| r.afoot.is_some()) {
+            walked = true;
+            break;
+        }
         if !c.activity.is_traveling() || c.pos.distance(centre) < radius {
             went = Some(t);
             break;
@@ -1200,8 +1205,8 @@ fn a_turn_box_that_stays_full_holds_a_rider_at_its_line_only_so_long() {
         waited_for_room |= w.peds.riders.get(&ids[0]).is_some_and(|r| r.box_wait.is_some());
     }
     assert!(waited_for_room, "waited at its line for room in the turn box");
-    let t = went.expect("went in at last");
-    assert!(t + 2 >= BOX_RING_TICKS, "not at once: went after {t} ticks");
+    let t = went.or(walked.then_some(u64::MAX)).expect("went in at last, or walked across");
+    assert!(t >= BOX_RING_TICKS - 2, "not at once: went after {t} ticks");
 }
 
 /// [trip-review] Over a left turn at the crossroads a rider's heading
@@ -1235,7 +1240,7 @@ fn a_cyclist_rides_a_turn_with_a_heading_that_never_swings_back() {
 /// [r29-cycling] A ride in along `out`'s arm to the stop line and round the
 /// corner to the right, out along the next arm: (path, the right arm's
 /// unit vector out of the junction).
-fn right_turn(w: &World, centre: Vec2, out: Vec2, from: f32) -> (Vec<Vec2>, Vec2) {
+pub(super) fn right_turn(w: &World, centre: Vec2, out: Vec2, from: f32) -> (Vec<Vec2>, Vec2) {
     let d = -out;
     let right = Vec2::new(-d.y, d.x);
     let a = shoulder(w, centre, out, from, 2.0);
@@ -1502,7 +1507,7 @@ fn without_crosswalks(w: &mut World, centre: Vec2) {
 fn a_rider_waits_at_the_edge_of_a_signalled_junction_with_no_crosswalk() {
     let mut w = town();
     let (_, _, _, centre, out) = arm(&w);
-    let path = shoulder(&w, centre, out, 60.0, -80.0);
+    let path = shoulder(&w, centre, out, 20.0, -80.0);
     without_crosswalks(&mut w, centre);
     let n = w.peds.cores.iter().find(|c| c.1.distance(centre) < 1.0 && c.3).map(|c| c.0).expect("a core with no crosswalk");
     let radius = w.peds.cores.iter().find(|c| c.0 == n).unwrap().2;

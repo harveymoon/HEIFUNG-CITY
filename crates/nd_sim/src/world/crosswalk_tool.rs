@@ -112,6 +112,7 @@ impl World {
             let clash = self.crosswalk_at(at, 2.5).and_then(|k| self.footbridge_refusal(k));
             if let Some(e) = clash {
                 self.take_up_crosswalk(at, dir);
+                self.crosswalks_changed();
                 return Err(e);
             }
         }
@@ -345,13 +346,14 @@ mod tests {
         assert!((cash - w.economy.treasury - price).abs() < 1.0, "paid for");
         let b = w.place_crosswalk(Vec2::new(150.0, 0.0), CrossingUpgrade::Footbridge).expect("a second footbridge");
         assert_eq!(w.walk.footbridges.len(), 2);
-        // A street running beside the main one, 12 m off: a footbridge on
-        // it stands in the way of one on the main street close by (their
-        // stairs share the strip between), wherever its middle is.
-        w.add_road(&[Vec2::new(-300.0, 12.0), Vec2::new(-60.0, 12.0)], 1, 1);
+        // A street running beside the main one, 12 m off, as far as the
+        // footbridge there: one on it stands in the way of that (their stairs
+        // share the strip between), and near its end there is no room further
+        // on, clear of the other's.
+        w.add_road(&[Vec2::new(-300.0, 12.0), Vec2::new(-120.0, 12.0)], 1, 1);
         let first = a;
         let mut refused = 0;
-        for x in (-200..-100).step_by(5) {
+        for x in (-200..-125).step_by(5) {
             let to = Vec2::new(x as f32, 12.0);
             let Ok((spot, dir)) = w.crosswalk_spot(to) else { continue };
             if w.crossing_too_close(spot, dir, None) {
@@ -364,6 +366,7 @@ mod tests {
             if placed.is_ok() {
                 w.undo_crosswalk().expect("undo the trial");
             }
+            assert!(!w.crossing_too_close(spot, dir, None), "nothing left of it at {to}");
             let before = w.economy.treasury;
             let moved = w.move_crosswalk(b, to);
             assert_eq!(placed.is_err(), moved.is_err(), "at {to}: place {placed:?} move {moved:?}");
