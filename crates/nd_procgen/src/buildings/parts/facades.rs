@@ -725,8 +725,8 @@ pub fn facade_relief(g: &Geometry, f: &Frame, face: &Face, t: f32, y: f32, w: f3
     let (tan, out) = (f.dir3(face.tangent), f.dir3(face.out));
     let (t0, t1, y0, y1) = (t - w * 0.5 + 0.03, t + w * 0.5 - 0.03, y - h * 0.5 + 0.03, y + h * 0.5 - 0.03);
     let mut relief = 0.0f32;
-    let meshes = g.parts.iter().chain(g.detail.iter().flatten());
-    for m in meshes {
+    let plants = g.plants();
+    for m in g.parts.iter().chain(g.detail.iter().flatten()).chain([&plants]) {
         // (along, up, out) of each vertex.
         let local: Vec<[f32; 3]> = m
             .positions
@@ -756,7 +756,7 @@ pub fn roof_clutter_height(g: &Geometry, f: &Frame, face: &Face, y_base: f32, w:
     let origin = f.at2(face.mid(), 0.0);
     let (tan, out) = (f.dir3(face.tangent), f.dir3(face.out));
     let mut top = 0.0f32;
-    for m in g.parts.iter().chain(g.detail.iter().flatten()) {
+    for m in g.parts.iter().chain(g.detail.iter().flatten()).chain([&g.plants()]) {
         for tri in m.indices.chunks_exact(3) {
             let v = [0, 1, 2].map(|k| {
                 let d = Vec3::from_array(m.positions[tri[k] as usize]) - origin;

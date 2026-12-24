@@ -119,63 +119,9 @@ pub fn gate(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, h: f32) {
     face.bx(g, f, Matte, -face.len * 0.2, h * 0.5, 0.15, Vec3::new(face.len * 0.55, h * 0.9, 0.05), mul(c.palette.steel, 0.5));
 }
 
-///
-/// [r19-photo] Lofted through a rounded cross-section (bellied sides,
-/// rounded shoulders, a flat clipped top) every metre and a half or so, each station a
-/// little taller or fuller than the last by a hash of where it stands, with
-/// smooth shading: it was one sharp green box ("blocky close up").
+/// A clipped hedge along a lot-local line ([`crate::trees::hedge`]).
 pub fn hedge(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, h: f32, w: f32, color: [f32; 3]) {
-    let (wa, wb) = (c.frame.to_world(a.x, a.y), c.frame.to_world(b.x, b.y));
-    let len = wa.distance(wb);
-    if len < 0.3 {
-        return;
-    }
-    let d = (wb - wa) / len;
-    let side = Vec2::new(-d.y, d.x);
-    // [r36-houses] Each side of each ring pulled in on its own, so the
-    // hedge reads as grown and clipped, not extruded (never past its width:
-    // the same rings and triangles as before).
-    let n = (len / 1.6).ceil().max(1.0) as usize;
-    // (across share of the half width, up share of the height).
-    const PROFILE: [(f32, f32); 6] = [(-0.92, 0.0), (-1.0, 0.5), (-0.82, 0.93), (0.82, 0.93), (1.0, 0.5), (0.92, 0.0)];
-    let rings: Vec<Vec<Vec3>> = (0..=n)
-        .map(|k| {
-            let p = wa + d * (len * k as f32 / n as f32);
-            let q = ((p.x * 4.0).round() as i64 as u64, (p.y * 4.0).round() as i64 as u64);
-            let hq = crate::hash::hash2(q.0, q.1);
-            let hs = nd_sim::hash::mix01(hq, 1);
-            let ws = nd_sim::hash::mix01(hq, 2);
-            // The ends taper a touch, as clipped hedges do.
-            let end = if k == 0 || k == n { 0.9 } else { 1.0 };
-            let (hh, hw) = (h * (0.93 + 0.12 * hs) * end, w * 0.5 * (0.9 + 0.2 * ws) * end);
-            PROFILE
-                .iter()
-                .enumerate()
-                .map(|(i, &(x, y))| {
-                    let bulge = if (1..5).contains(&i) { 0.86 + 0.14 * nd_sim::hash::mix01(hq, 3 + i as u64) } else { 1.0 };
-                    let top = if (2..4).contains(&i) { 1.0 - 0.05 * nd_sim::hash::mix01(hq, 11 + i as u64) } else { 1.0 };
-                    // [r36-trees] Pulled in a little: the body is the dark core
-                    // under the leaf cards (`trees::hedge`).
-                    Vec3::new(p.x + side.x * x * hw * bulge * 0.88, hh * y * top * 0.94 - 0.02, p.y + side.y * x * hw * bulge * 0.88)
-                })
-                .collect()
-        })
-        .collect();
-    let m = g.part(Foliage);
-    let from = m.positions.len();
-    m.strip(&rings, rgba(color));
-    // Shade it from a dark, bare-ish foot to its top. [r36-trees] One
-    // darkening only: this gradient is the core's whole darkening (dark
-    // under the cards), where it used to be a flat half tone on top.
-    for i in from..m.positions.len() {
-        let y = ((m.positions[i][1] + 0.02) / h.max(0.1)).clamp(0.0, 1.1);
-        let k = 0.42 + 0.22 * y;
-        let col = &mut m.colors[i];
-        for ch in col.iter_mut().take(3) {
-            *ch = (*ch * k).min(1.0);
-        }
-    }
-    crate::trees::hedge(g, wa, wb, 0.0, h, w, color);
+    crate::trees::hedge(g, c.frame.to_world(a.x, a.y), c.frame.to_world(b.x, b.y), 0.0, h, w, color);
 }
 
 /// Height of a building site's hoarding.
@@ -269,14 +215,9 @@ pub(crate) fn fence_run(g: &mut Geometry, rng: &mut impl Rng, a: Vec2, b: Vec2, 
 
 /// Clipped hedge from `a` to `b`, `w` thick, standing on the inward side.
 pub(crate) fn hedge_run(g: &mut Geometry, a: Vec2, b: Vec2, inward: Vec2, h: f32, w: f32, col: [f32; 3]) {
-    let len = a.distance(b);
-    if len < 0.8 {
+    if a.distance(b) < 0.8 {
         return;
     }
-    let t = (b - a) / len;
-    let m = (a + b) * 0.5 + inward * (w * 0.5 + 0.1);
-    // [r36-trees] A dark core and leaf cards over it (`trees::hedge`).
-    world_bx(g, Foliage, m, h * 0.47, Vec3::new(len * 0.96, h * 0.92, w * 0.88), t.y.atan2(t.x), mul(col, 0.5));
     let off = inward * (w * 0.5 + 0.1);
     crate::trees::hedge(g, a + off, b + off, 0.0, h, w, col);
 }

@@ -299,6 +299,7 @@ pub fn collect(g: &Geometry, owner: Owner, out: &mut Sites) {
     let o = out.owners.len() as u16;
     out.owners.push(owner);
     let first = out.sites.len();
+    out.crowns.extend(g.trees.iter().flat_map(crown_cells));
     for (s, m) in g.iter() {
         let kind = match s {
             Surface::Lawn => Some(Ground::Lawn),
@@ -430,6 +431,15 @@ pub fn inward(a: Vec3, b: Vec3) -> Vec3 {
 
 fn qkey(p: Vec3) -> (i32, i32) {
     ((p.x * 50.0).round() as i32, (p.z * 50.0).round() as i32)
+}
+
+/// [r46-trees] The 2.5 m cells a plant's crown covers, with its lowest leaves.
+fn crown_cells(t: &crate::tree_models::Instance) -> impl Iterator<Item = (Vec2, f32)> + '_ {
+    let low = t.at.y + t.crown_base();
+    t.cover().flat_map(move |(c, r)| {
+        let cell = |v: f32| (v / 2.5).floor() as i32;
+        (cell(c.x - r)..=cell(c.x + r)).flat_map(move |i| (cell(c.y - r)..=cell(c.y + r)).map(move |j| (Vec2::new(i as f32 + 0.5, j as f32 + 0.5) * 2.5, low))).filter(move |(p, _)| p.distance(c) < r + 1.25)
+    })
 }
 
 /// Tree crowns in a foliage mesh: 2.5 m cells holding leaves, with the

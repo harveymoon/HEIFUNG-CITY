@@ -151,7 +151,6 @@ impl Model {
         for t in m.indices.chunks_exact(3) {
             let uvs = [t[0], t[1], t[2]].map(|i| m.uvs.get(i as usize).copied().unwrap_or([0.0; 2]));
             let part = match s {
-                Surface::Leaves if uvs.iter().all(|u| LeafCell::in_shell(*u)) => continue,
                 Surface::Leaves if uvs.iter().all(|u| LeafCell::in_core(*u)) => Part::Core,
                 Surface::Leaves => Part::Leaf,
                 Surface::Bark => Part::Bark,
@@ -818,7 +817,8 @@ pub(crate) mod tests {
     /// together; laid over each other flat they are 1.4 times as far off.)
     #[test]
     fn pictures_show_the_plant_from_any_side() {
-        use crate::terrain::forest::{draw_model, ModelKey, Species};
+        use crate::tree_models::{draw_model, ModelKey};
+        use crate::trees::Species;
         let mut wrong = String::new();
         for (species, shape, most) in [(Species::Broadleaf, 2, 0.09), (Species::Conifer, 1, 0.095), (Species::Palm, 0, 0.14)] {
             let m = Model::of(&draw_model(&crate::palette::Palette::default(), ModelKey { species, variant: 0, shape, burnt: false }));
@@ -856,7 +856,8 @@ pub(crate) mod tests {
     /// Nothing a card shows lies outside the outline it is cut to.
     #[test]
     fn a_card_holds_all_of_its_plant() {
-        use crate::terrain::forest::{draw_model, ModelKey, Species};
+        use crate::tree_models::{draw_model, ModelKey};
+        use crate::trees::Species;
         for (species, shape) in [(Species::Oak, 1), (Species::Conifer, 0), (Species::Palm, 0), (Species::Bush, 0)] {
             let m = Model::of(&draw_model(&crate::palette::Palette::default(), ModelKey { species, variant: 1, shape, burnt: false }));
             let p = Pictures::sized(&m, atlas(), Body::of(&m), Body::of(&m).size(), 1);

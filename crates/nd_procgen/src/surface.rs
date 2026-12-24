@@ -373,6 +373,12 @@ pub struct Geometry {
     /// [r18-detail] Whether `vehicles::draw_parked` leaves its vehicle in
     /// [`Geometry::parked`] instead of drawing it into the mesh.
     pub live_parked: bool,
+    /// [r46-trees] The plants of a drawing shown live
+    /// ([`Geometry::live_trees`]): instances of the tree models
+    /// (`tree_models`), which the renderer draws near and as pictures far
+    /// off. In any other drawing their meshes are among the parts.
+    pub trees: Vec<crate::tree_models::Instance>,
+    pub live_trees: bool,
     /// [r19-feat2] The shop doors drawn (`buildings::shopfronts::draw`):
     /// by unit, the foot of each shopfront's sign on the facade, world
     /// coordinates. The renderer stands lunch-goers there.
@@ -411,11 +417,31 @@ pub struct ShopDoor {
 
 impl Default for Geometry {
     fn default() -> Self {
-        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new(), Vec::new()], parked: Vec::new(), live_parked: false, shop_doors: Vec::new(), gutters: Vec::new(), domes: Vec::new(), viewers: Vec::new(), lod: Lod::Base }
+        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new(), Vec::new()], parked: Vec::new(), live_parked: false, trees: Vec::new(), live_trees: false, shop_doors: Vec::new(), gutters: Vec::new(), domes: Vec::new(), viewers: Vec::new(), lod: Lod::Base }
     }
 }
 
 impl Geometry {
+    /// [r46-trees] An empty one, its plants to be kept as instances or drawn
+    /// into its meshes ([`Geometry::live_trees`]).
+    pub fn with_live_trees(live_trees: bool) -> Geometry {
+        Geometry { live_trees, ..Default::default() }
+    }
+
+    /// [r46-trees] An empty one for a part of this drawing: its parked cars and
+    /// plants are kept the same way.
+    pub fn like(&self) -> Geometry {
+        Geometry { live_parked: self.live_parked, live_trees: self.live_trees, ..Default::default() }
+    }
+
+    /// [r46-trees] Its plants kept as instances, as rough bodies (a post and a
+    /// drum each): for whatever is put where nothing stands yet.
+    pub fn plants(&self) -> MeshData {
+        let mut m = MeshData::default();
+        self.trees.iter().for_each(|t| t.rough(&mut m));
+        m
+    }
+
     /// The mesh for surface `s` in the layer being drawn ([`Geometry::lod`]):
     /// every primitive a generator emits comes through here. Glow always
     /// goes to the base mesh.
@@ -507,7 +533,8 @@ impl Geometry {
     pub fn fingerprint(&self) -> u64 {
         let meshes = self.parts.iter().chain(self.detail.iter().flatten());
         let h = meshes.enumerate().filter(|(_, m)| !m.is_empty()).fold(self.lamps.len() as u64, |h, (k, m)| crate::hash::hash2_salted(h, m.fingerprint(), k as u64));
-        self.lamps.iter().flat_map(|l| l.to_array()).fold(h, |h, v| crate::hash::hash2(h, v.to_bits() as u64))
+        let h = self.lamps.iter().flat_map(|l| l.to_array()).fold(h, |h, v| crate::hash::hash2(h, v.to_bits() as u64));
+        self.trees.iter().fold(h, |h, t| t.hashed(h))
     }
 
     pub fn append(&mut self, other: &Geometry) {
@@ -532,6 +559,7 @@ impl Geometry {
         self.box_slots.extend_from_slice(&other.box_slots);
         self.washing.extend_from_slice(&other.washing);
         self.parked.extend_from_slice(&other.parked);
+        self.trees.extend_from_slice(&other.trees);
         self.shop_doors.extend_from_slice(&other.shop_doors);
         self.gutters.extend_from_slice(&other.gutters);
         self.domes.extend_from_slice(&other.domes);
@@ -542,7 +570,9 @@ impl Geometry {
     /// about the vertical (its +x along `(cos yaw, sin yaw)` in world x, z)
     /// and moved to `at`: a part drawn once in its own coordinates and
     /// stood somewhere (`MeshData::append_transformed` per surface).
+    /// [r46-trees] Its plants too.
     pub fn append_transformed(&mut self, other: &Geometry, at: glam::Vec3, yaw: f32) {
+        self.trees.extend(other.trees.iter().map(|t| t.moved(at, yaw)));
         for (a, b) in self.parts.iter_mut().zip(other.parts.iter()) {
             if !b.is_empty() {
                 a.append_transformed(b, at, yaw);

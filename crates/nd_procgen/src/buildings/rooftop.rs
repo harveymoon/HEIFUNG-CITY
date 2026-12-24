@@ -197,7 +197,7 @@ fn clutter(g: &Geometry, r: &Roof) -> usize {
             }
         }
     };
-    for (_, m) in g.iter() {
+    for m in g.iter().map(|(_, m)| m).chain([&g.plants()]) {
         visit(m);
     }
     for l in Lod::DETAIL {
@@ -211,7 +211,7 @@ fn clutter(g: &Geometry, r: &Roof) -> usize {
 /// Faces over a roof (not upright walls) within 15 m above it.
 fn cover(g: &Geometry, r: &Roof) -> Vec<[Vec2; 3]> {
     let mut out = Vec::new();
-    for (_, m) in g.iter() {
+    for m in g.iter().map(|(_, m)| m).chain([&g.plants()]) {
         for t in m.indices.chunks_exact(3) {
             let p = [t[0], t[1], t[2]].map(|i| Vec3::from_array(m.positions[i as usize]));
             let n = (p[1] - p[0]).cross(p[2] - p[0]);

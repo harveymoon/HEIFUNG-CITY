@@ -98,8 +98,10 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
     if let Some(mut shell) = shell {
         // [K39] The building's own shape up to the cut.
         if progress < LANDSCAPE_FROM {
-            *shell.part(Foliage) = Default::default();
-            *shell.part(Paving) = Default::default();
+            for s in [Foliage, Leaves, Paving] {
+                *shell.part(s) = Default::default();
+            }
+            shell.trees.clear();
         }
         let share = ((progress - 0.08) / 0.84).clamp(0.0, 1.0);
         if share < 1.0 {
@@ -117,6 +119,7 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
         for (k, m) in shell.parts.iter().enumerate() {
             g.parts[k].append(m);
         }
+        g.trees.append(&mut shell.trees);
         if height >= 18.0 && progress > 0.06 && progress < 0.98 {
             mobile = !tower_crane(g, c, &mut sub(c, 3), shafts.first().unwrap_or(poly), built, height);
         }
@@ -256,13 +259,9 @@ fn lifted(g: &mut Geometry, y: f32, draw: impl FnOnce(&mut Geometry)) {
         draw(g);
         return;
     }
-    let mut t = Geometry::default();
+    let mut t = g.like();
     draw(&mut t);
-    for (_, m) in t.meshes_mut() {
-        for p in m.positions.iter_mut() {
-            p[1] += y;
-        }
-    }
+    crate::terrain::raise_geometry(&mut t, y);
     g.append(&t);
 }
 
@@ -1464,6 +1463,8 @@ fn demolition_machine(g: &mut Geometry, c: &Ctx, s: f32, hull: &[Vec2], cut: f32
 /// Drop everything above `cut` from the geometry; triangles crossing it are
 /// clipped at it. Returns the world (x, z) points where walls were cut.
 pub fn clip_above(g: &mut Geometry, cut: f32) -> Vec<Vec2> {
+    // (A tree is felled, not cut off at that height.)
+    g.trees.retain(|t| t.at.y + t.height() <= cut);
     let mut points = Vec::new();
     for m in g.parts.iter_mut() {
         if m.is_empty() {

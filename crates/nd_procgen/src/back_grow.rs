@@ -74,12 +74,11 @@ fn picket_fence(g: &mut Geometry, rng: &mut impl Rng, edges: &[(Vec2, Vec2, Vec2
 
 /// [r26-backlots] A house's back yard: lawn, a white picket fence, and a
 /// playground (`pool` false) or a pool with its paving and loungers.
-pub fn back_yard(lot: &Lot, toward: Vec2, pool: bool, tier: Tier, seed: u64, pal: &Palette) -> Geometry {
-    let mut g = Geometry::default();
+pub fn back_yard(g: &mut Geometry, lot: &Lot, toward: Vec2, pool: bool, tier: Tier, seed: u64, pal: &Palette) {
     let mut rng = rng_for(seed, 41);
-    let Some((poly, inner, edges)) = outline(lot) else { return g };
+    let Some((poly, inner, edges)) = outline(lot) else { return };
     g.part(Lawn).ground_polygon(&inner, 0.04, rgba(mix_green(pal)));
-    picket_fence(&mut g, &mut rng, &edges);
+    picket_fence(g, &mut rng, &edges);
     let fit = nd_sim::estate::back_wing_rect(&poly, toward);
     if pool {
         if let Some((c, half, yaw)) = fit {
@@ -88,8 +87,8 @@ pub fn back_yard(lot: &Lot, toward: Vec2, pool: bool, tier: Tier, seed: u64, pal
             let (w, d) = ((half.x * 2.0 - 3.0).clamp(3.0, 12.0), (half.y * 2.0 - 3.0).clamp(2.5, 6.0));
             let along = Vec2::new(yaw.cos(), yaw.sin());
             let across = along.perp();
-            bx(&mut g, Paving, c, 0.08, Vec3::new(w + 2.4, 0.16, d + 2.4), yaw, mul(pal.paving, 1.25));
-            bx(&mut g, Glow, c, 0.17, Vec3::new(w, 0.04, d), yaw, POOL_WATER);
+            bx(g, Paving, c, 0.08, Vec3::new(w + 2.4, 0.16, d + 2.4), yaw, mul(pal.paving, 1.25));
+            bx(g, Glow, c, 0.17, Vec3::new(w, 0.04, d), yaw, POOL_WATER);
             g.lod(Lod::Mid, |g| {
                 let n = ((w / 2.2) as i32).clamp(1, 4);
                 for k in 0..n {
@@ -107,7 +106,7 @@ pub fn back_yard(lot: &Lot, toward: Vec2, pool: bool, tier: Tier, seed: u64, pal
                     g.part(Tarp).cylinder_capped(p, 1.2, 0.1, 2.0, 2.35, 8, false, true, rgba(col));
                 }
             });
-            return g;
+            return;
         }
     }
     // A playground in the largest circle that fits (or a sandpit and a
@@ -116,8 +115,7 @@ pub fn back_yard(lot: &Lot, toward: Vec2, pool: bool, tier: Tier, seed: u64, pal
         Some((c, half, yaw)) => (c, half.x.min(half.y).clamp(2.0, 6.0), yaw),
         None => (nd_sim::zoning::inner_center(&poly), 2.0, 0.0),
     };
-    crate::buildings::park_playground(&mut g, &mut rng, c, r, yaw, tier, pal);
-    g
+    crate::buildings::park_playground(g, &mut rng, c, r, yaw, tier, pal);
 }
 
 fn mix_green(pal: &Palette) -> [f32; 3] {
@@ -127,10 +125,9 @@ fn mix_green(pal: &Palette) -> [f32; 3] {
 /// [r26-backlots] A store's car park: asphalt, the sim's bays
 /// (`nd_sim::parking_layout::surface_bays`, as many as it counts) painted,
 /// cars in `occupancy` of them, a low kerb and lamps.
-pub fn back_car_park(lot: &Lot, occupancy: f32, seed: u64, pal: &Palette) -> Geometry {
-    let mut g = Geometry::default();
+pub fn back_car_park(g: &mut Geometry, lot: &Lot, occupancy: f32, seed: u64, pal: &Palette) {
     let mut rng = rng_for(seed, 43);
-    let Some((poly, inner, edges)) = outline(lot) else { return g };
+    let Some((poly, inner, edges)) = outline(lot) else { return };
     g.part(Asphalt).ground_polygon(&inner, 0.04, rgba(mul(pal.asphalt, 1.2)));
     let mut l = lot.clone();
     l.polygon = poly.clone();
@@ -140,14 +137,14 @@ pub fn back_car_park(lot: &Lot, occupancy: f32, seed: u64, pal: &Palette) -> Geo
         let (sn, cs) = yaw.sin_cos();
         for s in [-1.0f32, 1.0] {
             let q = *p + Vec2::new(-sn, cs) * (1.25 * s);
-            bx(&mut g, Glow, q, 0.055, Vec3::new(4.6, 0.01, 0.1), *yaw, line);
+            bx(g, Glow, q, 0.055, Vec3::new(4.6, 0.01, 0.1), *yaw, line);
         }
         // Cars in a share of the bays, picked by the seed.
         if nd_sim::hash::hash01(seed, i as u64, 0xCA5) < occupancy {
             let col = pick(&mut rng, &pal.car_colors);
-            bx(&mut g, Metal, *p, 0.6, Vec3::new(4.3, 0.8, 1.8), *yaw, col);
+            bx(g, Metal, *p, 0.6, Vec3::new(4.3, 0.8, 1.8), *yaw, col);
             let cab = *p - Vec2::new(cs, sn) * 0.3;
-            bx(&mut g, Glass, cab, 1.25, Vec3::new(2.2, 0.55, 1.6), *yaw, mul(pal.glass_dark, 0.9));
+            bx(g, Glass, cab, 1.25, Vec3::new(2.2, 0.55, 1.6), *yaw, mul(pal.glass_dark, 0.9));
         }
     }
     for (a, b, inward) in &edges {
@@ -155,15 +152,14 @@ pub fn back_car_park(lot: &Lot, occupancy: f32, seed: u64, pal: &Palette) -> Geo
         let len = a.distance(*b);
         if len > 2.0 {
             let m = (*a + *b) * 0.5 + *inward * 0.35;
-            bx(&mut g, Concrete, m, 0.12, Vec3::new(len - 0.8, 0.24, 0.25), d.y.atan2(d.x), mul(pal.paving, 0.9));
+            bx(g, Concrete, m, 0.12, Vec3::new(len - 0.8, 0.24, 0.25), d.y.atan2(d.x), mul(pal.paving, 0.9));
         }
         if len > 14.0 {
             let p = *a + d * (len * 0.5) + *inward * 0.8;
             g.part(Metal).cylinder(p, 0.08, 0.08, 0.0, 6.0, 4, rgba(pal.steel));
-            bx(&mut g, Glow, p + *inward * 0.4, 6.0, Vec3::new(0.9, 0.18, 0.4), d.y.atan2(d.x), pal.street_lamp);
+            bx(g, Glow, p + *inward * 0.4, 6.0, Vec3::new(0.9, 0.18, 0.4), d.y.atan2(d.x), pal.street_lamp);
         }
     }
-    g
 }
 
 /// [r26-backlots] A plot cut to a rectangle (centre `c`, half sizes
@@ -229,21 +225,20 @@ fn copyable(s: Style) -> bool {
 /// and for a block a link block to the first and a skybridge when both
 /// are tall. `extras` carry the look and story (no units, signs or pads).
 #[allow(clippy::too_many_arguments)]
-pub fn back_building(lot: &Lot, adu: bool, floors: u8, toward: Vec2, owner: &Owner, rules: &BuildingRules, pal: &Palette, extras: &Extras) -> Geometry {
-    let mut g = Geometry::default();
+pub fn back_building(g: &mut Geometry, lot: &Lot, adu: bool, floors: u8, toward: Vec2, owner: &Owner, rules: &BuildingRules, pal: &Palette, extras: &Extras) {
     let mut rng = rng_for(owner.seed, 47);
-    let Some((poly, inner, edges)) = outline(lot) else { return g };
-    let Some((c, half, yaw)) = nd_sim::estate::back_wing_rect(&poly, toward) else { return back_yard(lot, toward, false, owner.tier, owner.seed, pal) };
+    let Some((poly, inner, edges)) = outline(lot) else { return };
+    let Some((c, half, yaw)) = nd_sim::estate::back_wing_rect(&poly, toward) else { return back_yard(g, lot, toward, false, owner.tier, owner.seed, pal) };
     let to_owner = (toward - c).normalize_or(Vec2::Y);
     if adu {
         g.part(Lawn).ground_polygon(&inner, 0.04, rgba(mix_green(pal)));
-        picket_fence(&mut g, &mut rng, &edges);
+        picket_fence(g, &mut rng, &edges);
     } else {
         g.part(Paving).ground_polygon(&inner, 0.04, rgba(mul(pal.paving, 1.0)));
         for (a, b, inward) in &edges {
             let d = (*b - *a).normalize_or_zero();
             if a.distance(*b) > 2.0 {
-                hedge_run(&mut g, *a + d * 0.5 + *inward * 0.4, *b - d * 0.5 + *inward * 0.4, *inward, 0.8, 0.6, mul(pal.foliage, 0.85));
+                hedge_run(g, *a + d * 0.5 + *inward * 0.4, *b - d * 0.5 + *inward * 0.4, *inward, 0.8, 0.6, mul(pal.foliage, 0.85));
             }
         }
     }
@@ -256,6 +251,7 @@ pub fn back_building(lot: &Lot, adu: bool, floors: u8, toward: Vec2, owner: &Own
         Some(s) => s,
         None => crate::buildings::choose_style(&site, owner.land_use, floors, owner.tier, owner.seed ^ 0xA22E, rules, extras),
     };
+    let extras = &Extras { live_trees: g.live_trees, ..*extras };
     let mut building = generate_styled_extras(&site, owner.land_use, floors.max(1), owner.tier, owner.condition, owner.seed ^ 0xA22E, style, rules, pal, extras);
     // [r26-backlots] (re-review) Some house styles (the McMansion, the
     // mansion) set the house back behind a front garden: on a granny flat's
@@ -297,7 +293,7 @@ pub fn back_building(lot: &Lot, adu: bool, floors: u8, toward: Vec2, owner: &Own
     let link_yaw = to_owner.y.atan2(to_owner.x);
     if adu {
         g.part(Paving).ground_strip(&[face, edge], 1.1, 0.06, rgba(mul(pal.paving, 1.1)));
-        return g;
+        return;
     }
     if gap > 0.5 && gap < 40.0 {
         // A link block: two storeys, a third of the block's width, its
@@ -305,8 +301,8 @@ pub fn back_building(lot: &Lot, adu: bool, floors: u8, toward: Vec2, owner: &Own
         let w = (half.x * 2.0 * 0.35).clamp(4.0, 9.0);
         let h = top.min(7.0).max(3.5);
         let wall = pick(&mut rng, &pal.panel);
-        bx(&mut g, Panel, mid, h * 0.5, Vec3::new(gap, h, w), link_yaw, wall);
-        bx(&mut g, Concrete, mid, h + 0.15, Vec3::new(gap + 0.2, 0.3, w + 0.2), link_yaw, mul(pick(&mut rng, &pal.concrete), 0.85));
+        bx(g, Panel, mid, h * 0.5, Vec3::new(gap, h, w), link_yaw, wall);
+        bx(g, Concrete, mid, h + 0.15, Vec3::new(gap + 0.2, 0.3, w + 0.2), link_yaw, mul(pick(&mut rng, &pal.concrete), 0.85));
         g.lod(Lod::Near, |g| {
             for s in [-1.0f32, 1.0] {
                 let p = mid + to_owner.perp() * (w * 0.5 + 0.05) * s;
@@ -318,15 +314,14 @@ pub fn back_building(lot: &Lot, adu: bool, floors: u8, toward: Vec2, owner: &Own
         if low >= 18.0 {
             let y = (low * 0.6).max(12.0);
             let sw = 3.2;
-            bx(&mut g, Glass, mid, y, Vec3::new(gap, 3.2, sw), link_yaw, mul(pal.glass_dark, 1.1));
-            bx(&mut g, Metal, mid, y - 1.75, Vec3::new(gap + 0.2, 0.3, sw + 0.3), link_yaw, mul(pal.steel, 0.8));
-            bx(&mut g, Metal, mid, y + 1.75, Vec3::new(gap + 0.2, 0.3, sw + 0.3), link_yaw, mul(pal.steel, 0.8));
+            bx(g, Glass, mid, y, Vec3::new(gap, 3.2, sw), link_yaw, mul(pal.glass_dark, 1.1));
+            bx(g, Metal, mid, y - 1.75, Vec3::new(gap + 0.2, 0.3, sw + 0.3), link_yaw, mul(pal.steel, 0.8));
+            bx(g, Metal, mid, y + 1.75, Vec3::new(gap + 0.2, 0.3, sw + 0.3), link_yaw, mul(pal.steel, 0.8));
             g.lod(Lod::Mid, |g| {
                 bx(g, Glow, mid, y + 1.4, Vec3::new(gap * 0.9, 0.06, 0.3), link_yaw, mul(pal.street_lamp, 0.8));
             });
         }
     }
-    g
 }
 
 /// [r26-backlots] Granny flats drawn as a low variant of their style so
@@ -396,7 +391,7 @@ fn low_variant(g: &mut Geometry, floors: u8) {
             p[1] = map(p[1]);
         }
     }
-    for p in g.lamps.iter_mut().chain(g.pads.iter_mut()) {
+    for p in g.lamps.iter_mut().chain(g.pads.iter_mut()).chain(g.trees.iter_mut().map(|t| &mut t.at)) {
         p.y = map(p.y);
     }
     for w in &mut g.washing {
@@ -509,11 +504,13 @@ mod tests {
         for poly in [square, ell] {
             let lot = lot_of(poly.clone());
             for pool in [false, true] {
-                let g = back_yard(&lot, Vec2::new(12.0, -20.0), pool, Tier::Mid, 7, &pal);
+                let mut g = Geometry::default();
+                back_yard(&mut g, &lot, Vec2::new(12.0, -20.0), pool, Tier::Mid, 7, &pal);
                 assert!(g.triangle_count() > 100, "pool {pool} draws");
                 inside_all(&g, &poly, 1.0, if pool { "pool" } else { "playground" });
             }
-            let g = back_car_park(&lot, 0.6, 7, &pal);
+            let mut g = Geometry::default();
+            back_car_park(&mut g, &lot, 0.6, 7, &pal);
             assert!(g.triangle_count() > 0, "car park draws");
             inside_all(&g, &poly, 1.0, "car park");
         }
@@ -530,8 +527,10 @@ mod tests {
         let own = vec![Vec2::new(0.0, -30.0), Vec2::new(30.0, -30.0), Vec2::new(30.0, 0.0), Vec2::new(0.0, 0.0)];
         let lot = lot_of(back.clone());
         let mk = |floors: u8, top: f32| Owner { footprint: &own, top, style: None, land_use: LandUse::Residential, floors, tier: Tier::Mid, condition: 1.0, seed: 11 };
-        let tall = back_building(&lot, false, 10, Vec2::new(15.0, -15.0), &mk(10, 34.0), &rules, &pal, &Extras::default());
-        let low = back_building(&lot, false, 3, Vec2::new(15.0, -15.0), &mk(3, 10.0), &rules, &pal, &Extras::default());
+        let mut tall = Geometry::default();
+        back_building(&mut tall, &lot, false, 10, Vec2::new(15.0, -15.0), &mk(10, 34.0), &rules, &pal, &Extras::default());
+        let mut low = Geometry::default();
+        back_building(&mut low, &lot, false, 3, Vec2::new(15.0, -15.0), &mk(3, 10.0), &rules, &pal, &Extras::default());
         let top = top_of;
         assert!(top(&tall) > 25.0 && top(&low) < 20.0, "as tall as its floors: {} / {}", top(&tall), top(&low));
         // The link reaches into the owner's plot.
@@ -540,7 +539,8 @@ mod tests {
         // Skybridge: glass high over the gap only on the tall pair.
         let high_in_gap = |g: &Geometry| positions(g).any(|p| p[2] < -0.5 && p[1] > 12.0);
         assert!(high_in_gap(&tall) && !high_in_gap(&low), "a skybridge between tall blocks only");
-        let flat = back_building(&lot, true, 1, Vec2::new(15.0, -15.0), &mk(2, 7.0), &rules, &pal, &Extras::default());
+        let mut flat = Geometry::default();
+        back_building(&mut flat, &lot, true, 1, Vec2::new(15.0, -15.0), &mk(2, 7.0), &rules, &pal, &Extras::default());
         assert!(top(&flat) < 12.0 && flat.triangle_count() > 0, "a granny flat is a small house: {}", top(&flat));
     }
 }
@@ -567,7 +567,8 @@ mod adu_low_variant_tests {
         for s in Style::ALL.into_iter().filter(|s| copyable(*s)) {
             let owner = Owner { footprint: &own, top: 7.0, style: Some(s), land_use: LandUse::Residential, floors: 2, tier: Tier::Mid, condition: 1.0, seed: 11 };
             let before = LOW_VARIANTS.load(std::sync::atomic::Ordering::Relaxed);
-            let flat = back_building(&lot, true, 1, Vec2::new(15.0, -15.0), &owner, &rules, &pal, &Extras::default());
+            let mut flat = Geometry::default();
+            back_building(&mut flat, &lot, true, 1, Vec2::new(15.0, -15.0), &owner, &rules, &pal, &Extras::default());
             assert!(top_of(&flat) <= ADU_MAX_TOP_M + 0.01 && flat.triangle_count() > 0, "{s:?}: a granny flat is low: {}", top_of(&flat));
             // The house styles draw a house, not only their front garden
             // (the McMansion drew its gate and palms and no house).
@@ -607,7 +608,8 @@ mod adu_size_probe {
         let lot = super::tests::lot_of_pub(back);
         for s in Style::ALL.into_iter().filter(|s| copyable(*s)) {
             let owner = Owner { footprint: &own, top: 9.0, style: Some(s), land_use: LandUse::Residential, floors: 2, tier: Tier::High, condition: 1.0, seed: 11 };
-            let g = back_building(&lot, true, 1, Vec2::new(20.0, -15.0), &owner, &rules, &pal, &Extras::default());
+            let mut g = Geometry::default();
+            back_building(&mut g, &lot, true, 1, Vec2::new(20.0, -15.0), &owner, &rules, &pal, &Extras::default());
             println!("{s:?}: top {:.1} roof {:.0}", top_of(&g), roofed_area(&g));
         }
     }

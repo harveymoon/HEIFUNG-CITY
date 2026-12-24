@@ -204,11 +204,12 @@ fn no_street_trees_on_a_raised_road() {
     assert_eq!(foliage(8.0), 0, "a raised avenue has none");
 }
 
-/// [r36-trees] (fix 2) A street tree's detail (its outer leaf cards and
-/// limbs) is drawn: it goes in the dressing's cells (spawned in their
-/// bands), not the street mesh's own detail layers (never spawned).
+/// [r46-trees] In the city's own drawing a street's trees are instances: as
+/// many as its drawing in one mesh has, none of their leaves in the street's
+/// mesh, each with its foot on its run's profile and its crown over the
+/// traffic.
 #[test]
-fn street_trees_keep_their_detail() {
+fn a_citys_street_trees_are_instances_standing_on_their_street() {
     let mut roads = RoadNetwork::default();
     let pts: Vec<Vec2> = (0..=8).map(|k| Vec2::new(-200.0 + 50.0 * k as f32, 0.0)).collect();
     roads.add_polyline_levels(&pts, &[0.0; 9], 2, 2, RoadKind::Street);
@@ -219,17 +220,21 @@ fn street_trees_keep_their_detail() {
         *v = 0.9;
     }
     let pal = Palette::default();
-    let (g, dress) = super::draw::generate_street_dressed(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] }, None);
-    use crate::surface::{Lod, Surface::{Bark, Leaves}};
-    let base = g.get(Leaves).positions.len();
-    assert!(base > 0, "the avenue has trees");
-    for lod in [Lod::Mid, Lod::Near, Lod::Close] {
-        assert_eq!(g.detail_iter(lod).filter(|(s, _)| *s == Leaves || *s == Bark).count(), 0, "no tree detail left in the street mesh ({lod:?})");
+    // (Uphill, one in twenty.)
+    let heights: Vec<f32> = roads.nodes.iter().map(|n| 0.05 * (n.pos.x + 200.0)).collect();
+    let inp = StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &heights, inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] };
+    let cells = super::draw::street_cells(&inp, None, 128.0, true, None, &|| false, |c| c).unwrap();
+    let geos: Vec<Geometry> = cells.into_iter().filter_map(|c| c.done).map(|c| c.geo).collect();
+    let trees: Vec<_> = geos.iter().flat_map(|g| g.trees.iter()).collect();
+    assert!(trees.len() > 30, "the avenue has trees: {}", trees.len());
+    assert!(geos.iter().all(|g| g.get(crate::surface::Surface::Leaves).is_empty()), "and none of their leaves in its mesh");
+    let baked = generate_street(&inp);
+    let feet: std::collections::HashSet<[u32; 2]> = baked.get(crate::surface::Surface::Leaves).aux.iter().map(|a| a.map(f32::to_bits)).collect();
+    assert_eq!(feet.len(), trees.len(), "as many as in one mesh");
+    for t in trees {
+        assert!((t.at.y - 0.05 * (t.at.x + 200.0)).abs() < 0.1, "its foot on the street: {}", t.at);
+        assert!(t.crown_base() >= crate::trees::ROAD_HEADROOM - 0.05, "its crown over the traffic: {}", t.crown_base());
     }
-    let near: usize = dress.cells.iter().flat_map(|c| c.detail_iter(Lod::Near).filter(|(s, _)| *s == Leaves).map(|(_, m)| m.positions.len())).sum();
-    let limbs: usize = dress.cells.iter().flat_map(|c| c.detail_iter(Lod::Near).filter(|(s, _)| *s == Bark).map(|(_, m)| m.positions.len())).sum();
-    assert!(near > base, "the outer cards ({near} vertices) are drawn, more than the base's {base}");
-    assert!(limbs > 0, "and the limbs");
 }
 
 /// [r19-flags] Flag 34 (Alder Circus): round a ring on a hillside the

@@ -24,7 +24,7 @@ fn main() {
     let atlas = LeafAtlas::new(c.width as usize, c.height as usize, &nd_textures::decode_rgba8(&c), &nd_textures::decode_rgba8(&no));
     let pal = Palette::default();
     if a[2] == "bodies" {
-        use nd_procgen::terrain::forest::{draw_model, ModelKey};
+        use nd_procgen::tree_models::{draw_model, ModelKey};
         for sp in ["broadleaf", "oak", "plane", "birch", "fig", "banyan", "conifer", "pine", "palm", "acacia", "yucca", "bush", "ball", "dead", "cactus"] {
             for shape in 0..4u8 {
                 let g = draw_model(&pal, ModelKey { species: species(sp), variant: 1, shape, burnt: false });
@@ -94,7 +94,7 @@ fn main() {
 /// `tree_look_probe <out dir> pictures <species> <shape> <grid> <w> <h> <fine> <steps> <pixels high>`:
 /// a model beside its pictures, from the directions farthest from any picture.
 fn pictures(a: &[String], atlas: &LeafAtlas, pal: &Palette) {
-    use nd_procgen::terrain::forest::{draw_model, ModelKey};
+    use nd_procgen::tree_models::{draw_model, ModelKey};
     let f = |i: usize, d: usize| a.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);
     let (shape, grid, w, h, fine, steps, tall) = (f(4, 1), GRID.max(f(5, 0) * 0), f(6, 64), f(7, 128), f(8, 2), f(9, 1), f(10, 120));
     let g = draw_model(pal, ModelKey { species: species(&a[3]), variant: 0, shape: shape as u8, burnt: false });

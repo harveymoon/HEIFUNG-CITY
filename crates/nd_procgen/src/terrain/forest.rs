@@ -20,6 +20,7 @@ use crate::buildings::parts::{mix, mul};
 use crate::climate::Flora;
 use crate::palette::Palette;
 use crate::surface::Geometry;
+use crate::tree_models::{bark_of, Instance};
 use glam::Vec2;
 
 /// [r34-trees] The density field, the site and the preserves' density
@@ -429,7 +430,8 @@ fn size_of(flora: Flora, sp: Species, cover: Cover, a: f32, b: f32) -> (f32, f32
         // [r34-trees] Joshua trees 4.5-12 m, arms reaching 1.5-4 m (US
         // National Park Service, Joshua Tree NP).
         Species::Yucca => (4.5 + a * 7.5, 1.5 + b * 2.5),
-        Species::Bush => {
+        // (The last two only grow where a gardener put them.)
+        Species::Bush | Species::Clipped | Species::Hedge => {
             let h = 0.6 + a * 1.9;
             (h, h * (0.5 + b * 0.4))
         }
@@ -586,12 +588,12 @@ pub fn preserve_spots(poly: &[Vec2], seed: u64, flora: Flora, clear: &dyn Fn(Vec
     out
 }
 
-fn leaf_of(pal: &Palette, s: &TreeSpot) -> [f32; 3] {
-    let t = s.tint;
+/// A plant's leaves in the palette's colors, `t` (0..1) its own.
+pub(crate) fn leaf_of(pal: &Palette, sp: Species, t: f32) -> [f32; 3] {
     // [r43-land] Each tree's own green, drier or fresher as well as lighter
     // or darker than its neighbor's.
     let u = (t * 7.31 + 0.37).fract();
-    match s.species {
+    match sp {
         Species::Conifer => mul(pal.foliage, 0.55 + t * 0.3),
         Species::Birch => mul(mix(pal.foliage, [0.22, 0.26, 0.07], 0.35), 0.9 + t * 0.3),
         Species::Acacia => mul(mix(pal.foliage, pal.foliage_dry, 0.4), 0.85 + t * 0.3),
@@ -601,172 +603,20 @@ fn leaf_of(pal: &Palette, s: &TreeSpot) -> [f32; 3] {
     }
 }
 
-const BIRCH_BARK: [f32; 3] = [0.58, 0.56, 0.52];
-
-/// The bark a plant of the wild is drawn with.
-fn bark_of(pal: &Palette, s: &TreeSpot) -> [f32; 3] {
-    if s.burnt {
-        return [0.07, 0.06, 0.055];
-    }
-    match s.species {
-        Species::Birch => BIRCH_BARK,
-        Species::Palm => mul(pal.bark, 1.4),
-        Species::Dead => mul(pal.bark, 0.8),
-        _ => pal.bark,
-    }
-}
-
-/// [r36-trees] One of the instanced forest's tree models: a species drawn
-/// at its reference height (`model_height`) with one of a few crown shapes
-/// (crown radius over height, `shape_classes`), one of [`VARIANTS`] builds
-/// (a different place hashed: lobes, lean, limbs), burnt or not.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ModelKey {
-    pub species: Species,
-    pub variant: u8,
-    pub shape: u8,
-    pub burnt: bool,
-}
-
-/// How many builds of each species and shape the forest is drawn from.
-pub const VARIANTS: u8 = 3;
-
-/// [r36-trees] A forest plant as an instance of a model: which model, its
-/// foot, its turn about the vertical, its scale (round, up, round) and the
-/// leaf colour it is tinted to (the model's leaves are white).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Instance {
-    pub key: ModelKey,
-    pub at: glam::Vec3,
-    pub turn: f32,
-    pub scale: glam::Vec3,
-    pub leaf: [f32; 3],
-}
-
-/// The height a species' model is drawn at, metres.
-fn model_height(sp: Species) -> f32 {
-    match sp {
-        Species::Conifer | Species::Pine => 22.0,
-        Species::Birch | Species::Palm => 16.0,
-        Species::Acacia | Species::Yucca => 8.0,
-        Species::Dead => 11.0,
-        Species::Cactus => 7.0,
-        Species::Bush => 1.5,
-        Species::Ball => 6.0,
-        _ => 18.0,
-    }
-}
-
-/// The crown shapes (crown radius over height) a species' models are drawn
-/// with: a plant takes the nearest and is stretched round to its own.
-fn shape_classes(sp: Species) -> &'static [f32] {
-    match sp {
-        Species::Acacia => &[0.4, 0.65, 0.95],
-        Species::Conifer => &[0.15, 0.2, 0.25],
-        Species::Pine => &[0.2, 0.26],
-        Species::Birch => &[0.17, 0.22],
-        Species::Bush => &[0.55, 0.75],
-        Species::Yucca => &[0.25, 0.4],
-        Species::Cactus => &[0.03, 0.06],
-        Species::Palm | Species::Dead => &[0.0],
-        _ => &[0.22, 0.3, 0.38, 0.48],
-    }
-}
-
-/// [r36-trees] A forest plant as an instance ([`draw_model`] draws the
-/// model): the same species, height, crown and colours as [`draw_tree`].
+/// [r36-trees] A forest plant as an instance of a tree model.
 pub fn instance(pal: &Palette, s: &TreeSpot) -> Instance {
-    let sp = s.species;
-    let canopy = if matches!(sp, Species::Palm | Species::Dead) { 0.0 } else { s.canopy };
-    let a = canopy / s.h.max(0.1);
-    let classes = shape_classes(sp);
-    let shape = classes.iter().enumerate().min_by(|x, y| (x.1 - a).abs().total_cmp(&(y.1 - a).abs())).map_or(0, |(i, _)| i);
-    let class = classes[shape];
-    let h = crate::hash::hash01_sin(s.p * 1.37 + Vec2::splat(0.31));
-    let variant = ((h * VARIANTS as f32) as u8).min(VARIANTS - 1);
-    let sy = s.h / model_height(sp);
-    let sxz = if class > 0.0 { sy * (a / class) } else { sy };
-    let turn = crate::hash::hash01_sin(s.p * 0.73 + Vec2::new(5.1, 2.3)) * std::f32::consts::TAU;
-    Instance {
-        key: ModelKey { species: sp, variant, shape: shape as u8, burnt: s.burnt },
-        at: glam::Vec3::new(s.p.x, s.y - 0.1, s.p.y),
-        turn,
-        scale: glam::Vec3::new(sxz, sy, sxz),
-        leaf: crate::trees::leaf_tint(sp, leaf_of(pal, s)),
-    }
+    let leaf = crate::trees::leaf_tint(s.species, leaf_of(pal, s.species, s.tint));
+    Instance::grown(s.species, glam::Vec3::new(s.p.x, s.y - 0.1, s.p.y), s.h, s.canopy, s.burnt, leaf)
 }
 
-/// [r36-trees] Draw a model of the instanced forest at the origin: white
-/// leaves (each instance is tinted to its own), the species' bark, a solid
-/// core (a conifer's, a cactus's body) in the species' own leaf colour (it
-/// is not tinted), the palette's snow.
-pub fn draw_model(pal: &Palette, key: ModelKey) -> Geometry {
-    let sp = key.species;
-    let h = model_height(sp);
-    let class = shape_classes(sp)[key.shape as usize % shape_classes(sp).len()];
-    let canopy = match sp {
-        Species::Palm | Species::Dead => 0.0,
-        _ => class * h,
-    };
-    let w = Vec2::new(5000.0 + key.variant as f32 * 37.37 + key.shape as f32 * 11.13, 3000.0 + sp as u8 as f32 * 13.71);
-    let spot = TreeSpot { p: w, y: 0.0, species: sp, h, canopy, tint: 0.5, cover: Cover::Forest, burnt: key.burnt };
-    let mut g = Geometry::default();
-    crate::trees::tree_tinted(&mut g, w, 0.0, sp, h, canopy, bark_of(pal, &spot), [1.0; 3]);
-    let core = crate::trees::leaf_tint(sp, leaf_of(pal, &spot));
-    for (s, m) in g.meshes_mut() {
-        for p in m.positions.iter_mut() {
-            p[0] -= w.x;
-            p[2] -= w.y;
-        }
-        for a in m.aux.iter_mut() {
-            a[0] -= w.x;
-            a[1] -= w.y;
-        }
-        if s == crate::surface::Surface::Foliage {
-            for c in m.colors.iter_mut() {
-                for k in 0..3 {
-                    c[k] *= core[k];
-                }
-            }
-        }
-    }
-    crate::climate::snow_cover(&mut g, pal.snow);
-    g
-}
-
-/// Draw one plant in full (near) detail ([`crate::trees::tree`]).
+/// Draw one plant ([`crate::trees::tree`]).
 pub fn draw_tree(g: &mut Geometry, pal: &Palette, s: &TreeSpot) {
+    if g.live_trees {
+        g.trees.push(instance(pal, s));
+        return;
+    }
     let canopy = if matches!(s.species, Species::Palm | Species::Dead) { 0.0 } else { s.canopy };
-    crate::trees::tree(g, s.p, s.y - 0.1, s.species, s.h, canopy, bark_of(pal, s), leaf_of(pal, s));
-}
-
-/// Draw one plant as a far-away silhouette ([`crate::trees::far`]): a
-/// crown of a few triangles, no bushes.
-pub fn draw_tree_far(g: &mut Geometry, pal: &Palette, s: &TreeSpot) {
-    crate::trees::far(g, s.p, s.y - 0.1, s.species, s.h, s.canopy, bark_of(pal, s), leaf_of(pal, s));
-}
-
-/// Triangles of one plant of a species, (near, far): one sample drawn and
-/// counted (for the render stats).
-pub fn triangles_of(sp: Species) -> (usize, usize) {
-    use std::sync::OnceLock;
-    static TABLE: OnceLock<Vec<(Species, usize, usize)>> = OnceLock::new();
-    let table = TABLE.get_or_init(|| {
-        let pal = Palette::default();
-        [Species::Broadleaf, Species::Oak, Species::Plane, Species::Fig, Species::Banyan, Species::Pine, Species::Yucca, Species::Conifer, Species::Palm, Species::Birch, Species::Acacia, Species::Dead, Species::Cactus, Species::Bush]
-            .into_iter()
-            .map(|sp| {
-                let s = TreeSpot { p: Vec2::new(3.3, 7.1), y: 0.0, species: sp, h: 6.0, canopy: 3.0, tint: 0.5, cover: Cover::Grove, burnt: false };
-                let (mut n, mut f) = (Geometry::default(), Geometry::default());
-                draw_tree(&mut n, &pal, &s);
-                n.flatten_detail();
-                draw_tree_far(&mut f, &pal, &s);
-                let tris = |g: &Geometry| g.iter().map(|(_, m)| m.indices.len() / 3).sum::<usize>();
-                (sp, tris(&n), tris(&f))
-            })
-            .collect()
-    });
-    table.iter().find(|t| t.0 == sp).map_or((0, 0), |t| (t.1, t.2))
+    crate::trees::tree(g, s.p, s.y - 0.1, s.species, s.h, canopy, bark_of(pal, s.species, s.burnt), leaf_of(pal, s.species, s.tint));
 }
 
 // ── the trees a built lot keeps ─────────────────────────────────────────────
@@ -817,6 +667,8 @@ impl Occupancy {
         for lod in [crate::surface::Lod::Mid, crate::surface::Lod::Near, crate::surface::Lod::Close] {
             layers.extend(g.detail_iter(lod));
         }
+        let plants = g.plants();
+        layers.push((crate::surface::Surface::Leaves, &plants));
         for (s, m) in layers {
             let ground_ok = matches!(s.base(), crate::surface::Surface::Foliage | crate::surface::Surface::Lawn | crate::surface::Surface::Dirt | crate::surface::Surface::Soil | crate::surface::Surface::Mulch);
             for t in m.indices.chunks_exact(3) {
@@ -992,7 +844,7 @@ pub fn draw_kept(g: &mut Geometry, pal: &Palette, spots: &[TreeSpot], poly: &[Ve
                     let lift = roof + ROOF_CLEAR;
                     if s.h - lift >= (0.3 * s.h).max(2.5) {
                         // Lifted over the roof: the crown keeps its spread.
-                        crate::trees::pruned(g, s.p, 0.0, s.species, s.h, s.canopy, Vec2::ZERO, lift, bark_of(pal, &s), leaf_of(pal, &s));
+                        crate::trees::pruned(g, s.p, 0.0, s.species, s.h, s.canopy, Vec2::ZERO, lift, bark_of(pal, s.species, false), leaf_of(pal, s.species, s.tint));
                         n += 1;
                         continue;
                     }
@@ -1384,7 +1236,7 @@ mod tests {
                 let s = TreeSpot { p: Vec2::new(31.7 * k as f32 - 12.0, 8.3), y: 3.0, species: sp, h, canopy: c, tint: 0.4, cover: Cover::Grove, burnt: false };
                 let inst = instance(&pal, &s);
                 assert_eq!((inst.at.x, inst.at.z), (s.p.x, s.p.y));
-                let g = draw_model(&pal, inst.key);
+                let g = crate::tree_models::draw_model(&pal, inst.key);
                 let (mut top, mut wide) = (0.0f32, 0.0f32);
                 let mut g = g;
                 for (surf, m) in g.meshes_mut() {
@@ -1442,13 +1294,12 @@ mod survey {
             for s in &spots {
                 *covers.entry(s.cover).or_insert(0) += 1;
             }
-            let (mut gn, mut gf) = (Geometry::default(), Geometry::default());
+            let mut gn = Geometry::default();
             for s in &spots {
                 draw_tree(&mut gn, &pal, s);
-                draw_tree_far(&mut gf, &pal, s);
             }
             let tris = |g: &Geometry| g.iter().map(|(_, m)| m.indices.len() / 3).sum::<usize>();
-            println!("{fl:?}: before {} scatter pieces, ~{} trees | after {} plants, {} trees ({ms} ms) {covers:?}; near tris {} ({:.0}/plant), far tris {} ({:.1}/plant)", before.0, before.1, spots.len(), trees, tris(&gn), tris(&gn) as f32 / spots.len() as f32, tris(&gf), tris(&gf) as f32 / spots.len() as f32);
+            println!("{fl:?}: before {} scatter pieces, ~{} trees | after {} plants, {} trees ({ms} ms) {covers:?}; near tris {} ({:.0}/plant)", before.0, before.1, spots.len(), trees, tris(&gn), tris(&gn) as f32 / spots.len() as f32);
         }
     }
 }

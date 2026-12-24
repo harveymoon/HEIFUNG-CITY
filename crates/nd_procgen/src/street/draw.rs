@@ -397,7 +397,7 @@ pub fn generate_street_dressed(inp: &StreetInput, districts: Option<&nd_sim::dis
 /// None comes back as soon as it says stop (a player's edit waiting for the
 /// world the drawing reads). Not halted, the same geometry.
 pub fn generate_street_dressed_halting(inp: &StreetInput, districts: Option<&nd_sim::districts::Districts>, halt: &(dyn Fn() -> bool + Sync)) -> Option<(Geometry, super::kit::StreetDressing)> {
-    let all = street_cells(inp, districts, f32::INFINITY, None, halt, |c| c)?.pop();
+    let all = street_cells(inp, districts, f32::INFINITY, false, None, halt, |c| c)?.pop();
     Some(all.and_then(|c| c.done).map_or_else(Default::default, |c| (c.geo, c.dress)))
 }
 
@@ -426,8 +426,8 @@ pub struct CellDone<R> {
 /// the squares it does not touch as they were, to the bit: the renderer keeps
 /// those on the graphics card. A square whose mark is `known` is not drawn.
 /// Together the squares hold what one drawing of all the streets does. None:
-/// `halt`ed.
-pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::districts::Districts>, side: f32, known: Option<Known>, halt: &(dyn Fn() -> bool + Sync), done: impl Fn(StreetCell) -> R + Sync) -> Option<Vec<CellDone<R>>> {
+/// `halt`ed. `live`: their trees as instances ([`Geometry::live_trees`]).
+pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::districts::Districts>, side: f32, live: bool, known: Option<Known>, halt: &(dyn Fn() -> bool + Sync), done: impl Fn(StreetCell) -> R + Sync) -> Option<Vec<CellDone<R>>> {
     if halt() {
         return None;
     }
@@ -460,7 +460,7 @@ pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::distr
         if known.is_some_and(|k| k(*key, mark)) {
             return Some(CellDone { key: *key, mark, done: None });
         }
-        let mut c = StreetCell { key: *key, geo: Geometry::default(), dress: Default::default() };
+        let mut c = StreetCell { key: *key, geo: Geometry::with_live_trees(live), dress: Default::default() };
         draw_runs(cx, &it.runs, &mut c.geo, &mut c.dress);
         // [r23-roads] (GAP-6) The last: stop and give-way signs and markings.
         let passes: [fn(&StreetCtx, &CellItems, &mut Geometry); 7] = [draw_roundabout_aprons, draw_nodes, draw_corners, draw_midblock, draw_ped_signals, draw_signals, super::road_signs::draw_priority_signs];
@@ -1092,14 +1092,6 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super
     let tree_off = hw + TREE_KERB;
     let tree_facade = SIDEWALK + 0.3 - TREE_KERB;
     let mut tree_ts: Vec<(f32, f32)> = Vec::new();
-    // [r36-trees] (fix 2) The street trees' detail layers (their outer
-    // leaf cards, limbs and close lobes): the street mesh's own detail is
-    // never drawn (`render/streets.rs` spawns its base meshes), so a street
-    // tree was its trunk, core and inner cards alone, a few loose sprays
-    // on a dark lump. They go in a dressing cell of the run's own (drawn
-    // in its bands, as a kit's clutter), set on the run's profile here (the
-    // base mesh is, by `finish_run`).
-    let mut tree_detail = Geometry::default();
     if worth.trees && kit.is_none_or(|k| k.trees) {
         let mut s = 4.0;
         while s < len - 3.0 {
@@ -1126,25 +1118,13 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super
                 // across, cut back 1 m from the facades and lifted over the
                 // carriageway (`climate::street_tree`). Was 5-7 m with a
                 // 3 m crown at the lot line.
-                let marks = g.detail_marks();
                 crate::trees::street_tree(g, pal, p, right * side, rng.random_range(9.0..12.0), rng.random_range(2.0..STREET_CROWN_MAX), TREE_KERB, tree_facade, mul(pal.foliage, rng.random_range(0.85..1.15)));
-                g.take_detail_since(&marks, &mut tree_detail);
                 tree_ts.push((s, side));
             }
             // [r43-land] A crown's width and a half apart (it was 13-16 m):
             // the crowns of a street of trees nearly touch.
             s += 8.5 + rng.random_range(0.0..2.5);
         }
-    }
-    if tree_detail.has_detail() {
-        if let Some(Some(profile)) = cx.lifts.get(ri) {
-            for (_, m) in tree_detail.meshes_mut() {
-                for q in m.positions.iter_mut() {
-                    q[1] += profile.height(Vec2::new(q[0], q[2]));
-                }
-            }
-        }
-        dress.cells.push(tree_detail);
     }
     if worth.poles && kit.is_none_or(|k| k.plain_poles) {
         let mut prev: Option<Vec3> = None;

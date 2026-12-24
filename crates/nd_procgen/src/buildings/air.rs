@@ -23,7 +23,9 @@ const PAD_AMBER: [f32; 3] = [2.6, 1.3, 0.15];
 pub fn roof_site(g: &Geometry, on_lot: impl Fn(Vec2) -> bool) -> Option<(Vec2, f32, f32, f32)> {
     let mut lo = Vec2::splat(f32::MAX);
     let mut hi = Vec2::splat(f32::MIN);
-    for (_, m) in g.iter() {
+    let plants = g.plants();
+    let drawn = || g.iter().map(|(_, m)| m).chain([&plants]);
+    for m in drawn() {
         for q in &m.positions {
             lo = lo.min(Vec2::new(q[0], q[2]));
             hi = hi.max(Vec2::new(q[0], q[2]));
@@ -40,7 +42,7 @@ pub fn roof_site(g: &Geometry, on_lot: impl Fn(Vec2) -> bool) -> Option<(Vec2, f
     }
     let mut top = vec![0.0f32; nx * nz];
     let idx = |p: Vec2| -> (usize, usize) { (((p.x - lo.x) / cell).floor().clamp(0.0, (nx - 1) as f32) as usize, ((p.y - lo.y) / cell).floor().clamp(0.0, (nz - 1) as f32) as usize) };
-    for (_, m) in g.iter() {
+    for m in drawn() {
         for tri in m.indices.chunks_exact(3) {
             let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| Vec3::from_array(m.positions[i as usize]));
             let n = (b - a).cross(c - a);

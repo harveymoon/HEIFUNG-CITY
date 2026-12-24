@@ -130,7 +130,7 @@ fn the_streets_in_squares_are_all_of_them_and_an_edit_stays_local() {
     let squares = |roads: &RoadNetwork, net: &LaneNetwork| {
         let mut one = input(roads, net, &lv, &pal);
         one.keep_clear = &[];
-        street_cells(&one, Some(&d), 200.0, Some(&|_, _| false), &|| false, |c| c).unwrap().into_iter().map(|c| { marked.borrow_mut().insert((c.key, c.mark, c.done.as_ref().map(|c| c.geo.fingerprint()))); c.done.unwrap() }).collect::<Vec<_>>()
+        street_cells(&one, Some(&d), 200.0, false, Some(&|_, _| false), &|| false, |c| c).unwrap().into_iter().map(|c| { marked.borrow_mut().insert((c.key, c.mark, c.done.as_ref().map(|c| c.geo.fingerprint()))); c.done.unwrap() }).collect::<Vec<_>>()
     };
     let cells = squares(&roads, &net);
     assert!(cells.len() > 6, "{} squares", cells.len());
@@ -169,7 +169,7 @@ fn a_land_value_a_hair_off_draws_no_street_again() {
     let (roads, net) = city();
     let (pal, mut lv) = (Palette::default(), LandValue::new(400.0, 50.0));
     let squares = |lv: &LandValue| {
-        let cells = street_cells(&input(&roads, &net, lv, &pal), None, 200.0, Some(&|_, _| false), &|| false, |c| c.geo.fingerprint()).unwrap();
+        let cells = street_cells(&input(&roads, &net, lv, &pal), None, 200.0, false, Some(&|_, _| false), &|| false, |c| c.geo.fingerprint()).unwrap();
         cells.into_iter().map(|c| (c.key, (c.mark, c.done.unwrap()))).collect::<std::collections::BTreeMap<_, _>>()
     };
     lv.values.fill(0.62);

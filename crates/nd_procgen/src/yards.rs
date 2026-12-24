@@ -224,7 +224,7 @@ pub fn spots(g: &Geometry, lot: &Lot, block: bool, seed: u64) -> Spots {
         }
     }
     let dil = STANDOFF / CELL;
-    for m in solid_parts(g) {
+    for m in solid_parts(g).chain([&g.plants()]) {
         for tri in m.indices.chunks_exact(3) {
             let p = [0, 1, 2].map(|k| Vec3::from(m.positions[tri[k] as usize]));
             let (y0, y1) = (p[0].y.min(p[1].y).min(p[2].y), p[0].y.max(p[1].y).max(p[2].y));
