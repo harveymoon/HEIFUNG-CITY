@@ -113,15 +113,30 @@ fn point_in_tri(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
 /// triangles outside the outline and flip their normals; this never does.
 /// When no ear can be found (a degenerate or self-touching outline) the
 /// rest is fanned so the caller still gets a closed surface.
+/// [r45-homes] An outline that crosses itself by a hair where it runs out
+/// along a line and back is cut without that line.
 pub fn triangulate(poly: &[Vec2]) -> Vec<[usize; 3]> {
-    let n = poly.len();
+    // (From its first corner: far from the middle of the map the products of
+    // the coordinates have no centimeters left.)
+    let area = (2..poly.len()).map(|i| cross2(poly[0], poly[i - 1], poly[i])).sum::<f32>().abs() * 0.5;
+    let off = |tris: &[[usize; 3]]| (tris.iter().map(|t| cross2(poly[t[0]], poly[t[1]], poly[t[2]]).abs() * 0.5).sum::<f32>() - area).abs();
+    let whole = clip_ears(poly, (0..poly.len()).collect());
+    if off(&whole) <= area * 1e-3 + 0.01 {
+        return whole;
+    }
+    let cleaned = clip_ears(poly, nd_sim::geom::without_hairlines(poly));
+    if off(&cleaned) < off(&whole) { cleaned } else { whole }
+}
+
+/// The triangles of the outline through these corners of `poly`.
+fn clip_ears(poly: &[Vec2], mut idx: Vec<usize>) -> Vec<[usize; 3]> {
+    let n = idx.len();
     let mut out = Vec::with_capacity(n.saturating_sub(2));
     if n < 3 {
         return out;
     }
-    let area: f32 = (0..n).map(|i| poly[i].perp_dot(poly[(i + 1) % n])).sum();
+    let area: f32 = (0..n).map(|i| poly[idx[i]].perp_dot(poly[idx[(i + 1) % n]])).sum();
     let orient = if area >= 0.0 { 1.0 } else { -1.0 };
-    let mut idx: Vec<usize> = (0..n).collect();
     let mut guard = 0;
     while idx.len() > 3 && guard < n * n {
         guard += 1;
@@ -1140,6 +1155,28 @@ mod tests {
         m.cylinder(Vec2::ZERO, 1.0, 1.0, 0.0, 3.0, 12, w);
         assert_eq!(m.positions.len(), 48 + 24);
         assert_eq!(m.indices.len() / 3, 24 + 20);
+    }
+
+    /// [r45-homes] An outline that runs out along a line and straight back is
+    /// cut into triangles that lie in it. (Three lots of a saved city: their
+    /// floors, and the holes for them in the ground, lay over the land beside.)
+    #[test]
+    fn a_hairline_does_not_spread_the_triangles() {
+        let v = Vec2::new;
+        for outline in [
+            vec![v(1061.4042, 79.44487), v(1070.6509, 75.67453), v(1079.278, 70.18683), v(1082.4471, 67.20642), v(1082.7737, 67.452515), v(1099.9613, 80.405876), v(1106.3762, 125.13477), v(1103.7899, 107.10141), v(1066.1451, 112.500534), v(1062.7446, 88.791046)],
+            vec![v(1117.7877, 489.38623), v(1149.7184, 526.92395), v(1130.5731, 504.4168), v(1129.8353, 505.04434), v(1129.0702, 505.6952), v(1124.3503, 509.70993), v(1123.829, 510.1533), v(1140.0784, 533.17975), v(1135.8416, 536.16956), v(1126.904, 543.7718), v(1123.7856, 546.9517), v(1122.3995, 532.5313), v(1121.9326, 527.6737), v(1118.5626, 495.79968)],
+            vec![v(-761.691, 76.943665), v(-756.6996, 42.443027), v(-756.89795, 43.814125), v(-756.25543, 43.907085), v(-758.79395, 111.01251), v(-745.9032, 111.50015), v(-744.0936, 63.664207), v(-745.12, 90.79655), v(-748.29254, 174.66394), v(-761.691, 165.96054), v(-761.691, 140.46619), v(-756.07587, 140.1553), v(-756.9825, 123.78039), v(-761.691, 124.04107)],
+        ] {
+            let area = |p: &[Vec2]| (2..p.len()).map(|i| cross2(p[0], p[i - 1], p[i])).sum::<f32>().abs() * 0.5;
+            let tris: Vec<[Vec2; 3]> = triangulate(&outline).into_iter().map(|t| t.map(|k| outline[k])).collect();
+            let (own, all) = (area(&outline), tris.iter().map(|t| area(t)).sum::<f32>());
+            assert!((own - all).abs() < 0.01 * own, "the triangles of {own} m2 cover {all}");
+            for t in tris.iter().filter(|t| area(*t) > 1.0) {
+                let mid = (t[0] + t[1] + t[2]) / 3.0;
+                assert!(nd_sim::geom::point_in_polygon(mid, &outline), "{t:?} lies beside the outline");
+            }
+        }
     }
 
     #[test]

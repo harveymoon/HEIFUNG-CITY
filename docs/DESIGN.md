@@ -3521,6 +3521,11 @@ trait MindProvider {
   water's sand on low ground, unless two cuts leave less than `SAND_ROOM` of it), and draws it in
   `waterworks`: a stone quay wall with a wet dark band below the waterline and a coping where the bank stands
   over 1.4 m (`WALL_FROM`), else an earth bank shelving 1 m into the water, and the bed below.
+  [r45-shore] A quay stands only where a paved street or a lot comes within 15 m of the water
+  (`QUAY_FOR`), in unbroken stretches: gaps under 20 m are walled too and lone walls that short are
+  left out (`QUAY_RUN`), copings step by half a meter; so does the culvert where a stream begins. In
+  open country the bank is earth however high. On a stream narrower than a strip and its far bank the
+  strip ends 0.1 m before the far shore (`narrow`): it used to cut the land behind it away.
   `DrawnGround` gives the drawn height anywhere for probes and tests; `examples/water_probe`
   counts water points drawn under ground and river widths drawn against the sim's. The water
   surface is a shader on the sheet and far water (`render::water_look`): waves and chop as a
