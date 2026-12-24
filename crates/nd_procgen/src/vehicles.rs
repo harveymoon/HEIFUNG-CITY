@@ -477,13 +477,6 @@ pub fn vehicle_mesh_with(model: &VehicleModel, pal: &Palette) -> VehicleMesh {
     build(&m, paint, true, pal, None)
 }
 
-/// [r45-cars] The panels drawn since the last call whose outline crosses
-/// itself (probes and tests).
-#[cfg(any(test, feature = "probes"))]
-pub fn crossed_outlines() -> Vec<String> {
-    skin::crossed::FOUND.with_borrow_mut(std::mem::take)
-}
-
 /// [r17-cars] Whether a body has a near model (everything on wheels;
 /// robots and aircraft stay as they are).
 pub fn has_near(body: BodyType) -> bool {

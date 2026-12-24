@@ -129,7 +129,7 @@ pub fn look(c: Climate) -> ClimateLook {
             flora: Flora::Dry,
             snow: 0.0,
             steam: 1.0,
-            wild: WildLook { green: [0.125, 0.112, 0.060], dry: [0.205, 0.155, 0.098], earth: [0.200, 0.128, 0.078], bed: [0.074, 0.070, 0.038], scrub: [0.082, 0.078, 0.044], rock: [0.200, 0.150, 0.108], dryness: 0.62, scrubby: 0.30, bare_from: 0.42 },
+            wild: WildLook { green: [0.138, 0.112, 0.068], dry: [0.205, 0.155, 0.098], earth: [0.200, 0.128, 0.078], bed: [0.086, 0.073, 0.046], scrub: [0.094, 0.080, 0.052], rock: [0.200, 0.150, 0.108], dryness: 0.62, scrubby: 0.30, bare_from: 0.42 },
         },
         Climate::Temperate => ClimateLook {
             shore: Some([0.20, 0.19, 0.15]),

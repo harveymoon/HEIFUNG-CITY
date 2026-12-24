@@ -526,7 +526,7 @@ pub(super) fn hurt_markers(sim: Res<Sim>, time: Res<Time>, tools: Res<crate::too
         }
         // Where the figure lies: thrown clear beside the wreck.
         let p = c.pos + SVec2::new(-c.heading.sin(), c.heading.cos()) * 2.6;
-        let y = w.surface_height(p) + 2.6 + 0.15 * (t * 2.0).sin();
+        let y = nd_procgen::drawn_ground::surface(w, p) + 2.6 + 0.15 * (t * 2.0).sin();
         let centre = Vec3::new(p.x, y, p.y);
         let (h, v) = (Vec3::X * 0.55, Vec3::Y * 0.55);
         for k in [-0.08f32, 0.0, 0.08] {

@@ -131,8 +131,9 @@ pub(super) fn steel_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f3
 }
 
 /// A steel window `w` by `h` centred `t` along a face at height `y`: a
-/// steel frame, the glazing, and (detail) a soldier-course lintel, a stone
-/// sill and glazing bars making `nu` by `nv` small panes.
+/// steel frame, the glazing, and (detail) an arch or lintel over it (under a
+/// parapet: no eaves to keep below), a stone sill and glazing bars making
+/// `nu` by `nv` small panes.
 #[allow(clippy::too_many_arguments)]
 fn steel_window_deep(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, nu: u32, nv: u32, pane: Pane, pt: &Paint) {
     steel_window_under(g, c, face, t, y, w, h, nu, nv, pane, pt, f32::INFINITY);

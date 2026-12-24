@@ -113,7 +113,7 @@ pub fn stop_numbers(mut contexts: EguiContexts, sim: Res<Sim>, tools: Res<ToolSt
     let halo = egui::Color32::from_black_alpha(235);
     let mut placed: Vec<egui::Pos2> = Vec::with_capacity(stops.len());
     for (p, label) in &stops {
-        let top = Vec3::new(p.x, w.surface_height(*p) + BADGE_LIFT, p.y);
+        let top = Vec3::new(p.x, nd_procgen::drawn_ground::surface(w, *p) + BADGE_LIFT, p.y);
         let (Ok(a), Ok(b)) = (camera.world_to_viewport(gt, top), camera.world_to_viewport(gt, top + Vec3::Y * BADGE_WORLD)) else { continue };
         let mut pos = crate::ui::theme::to_points(ctx, a);
         let across = (crate::ui::theme::to_points(ctx, b) - pos).length().clamp(BADGE_MIN, BADGE_MAX);

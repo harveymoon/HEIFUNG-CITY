@@ -26,15 +26,12 @@ impl World {
 
     /// The crossings on route `poly`.
     pub(super) fn crossings_along(&self, poly: &[Vec2]) -> Vec<OnRoute> {
-        self.level_crossings
-            .list
-            .iter()
-            .enumerate()
-            .filter_map(|(k, c)| {
-                let (s, d) = project_on_poly(poly, c.pos)?;
-                (d < 3.0).then_some(OnRoute { k, s_in: s - c.reach - 1.0, s_out: s + c.reach + 1.0 })
-            })
-            .collect()
+        let list = &self.level_crossings.list;
+        if list.is_empty() {
+            return Vec::new();
+        }
+        let at = crate::rail::project_near(poly, list.iter().map(|c| c.pos), 3.0);
+        list.iter().zip(at).enumerate().filter_map(|(k, (c, at))| at.map(|(s, _)| OnRoute { k, s_in: s - c.reach - 1.0, s_out: s + c.reach + 1.0 })).collect()
     }
 
     /// No vehicle in the crossing's box: on its connector lanes, or with its

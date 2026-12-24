@@ -75,6 +75,23 @@ fn cells(ring: &Ring) -> impl Iterator<Item = (f32, f32)> + '_ {
     })
 }
 
+/// The cells of `ring` (lower corners) with any ground within `reach` of the
+/// line from `a` to `b`.
+fn cells_along(ring: &Ring, a: Vec2, b: Vec2, reach: f32) -> impl Iterator<Item = (f32, f32)> {
+    let (c, inner, outer) = (ring.cell, ring.inner, ring.outer);
+    let steps = move |u: f32, v: f32| {
+        let from = ((u.min(v) - reach).max(-outer) / c).floor() as i32;
+        let to = ((u.max(v) + reach).min(outer - c * 0.5) / c).floor() as i32;
+        (from..=to).map(move |k| k as f32 * c)
+    };
+    steps(a.y, b.y).flat_map(move |z0| steps(a.x, b.x).map(move |x0| (x0, z0))).filter(move |&(x0, z0)| {
+        let corners = [Vec2::new(x0, z0), Vec2::new(x0, z0 + c), Vec2::new(x0 + c, z0 + c), Vec2::new(x0 + c, z0)];
+        let past = corners.iter().any(|p| p.x.abs().max(p.y.abs()) > inner + 0.01);
+        let around = a.x >= x0 && a.x <= x0 + c && a.y >= z0 && a.y <= z0 + c;
+        past && (around || (0..4).any(|k| nd_sim::geom::segment_distance_between(corners[k], corners[(k + 1) % 4], a, b) < reach))
+    })
+}
+
 /// The polygon of a cell in winding order, with the midpoint of any edge
 /// lying on the inner square of a ring whose inner neighbour is finer.
 fn cell_polygon(x0: f32, z0: f32, c: f32, inner: f32, stitch: bool) -> Vec<Vec2> {
@@ -113,6 +130,7 @@ pub fn build(rings: &[Ring], sample: &(dyn Fn(Vec2, f32) -> Sample + Sync), keep
 
 /// The rings' cells and vertices, before anything is known of them.
 pub struct Grid {
+    rings: Vec<Ring>,
     /// Each cell's quadrant and polygon.
     polys: Vec<(usize, Vec<Vec2>)>,
     /// Each distinct vertex with the finest cell it is reached from (its
@@ -143,13 +161,34 @@ pub fn grid(rings: &[Ring], keep: &dyn Fn(Vec2, f32) -> bool) -> Grid {
             polys.push((quadrant(centre), poly));
         }
     }
-    Grid { polys, verts, index }
+    Grid { rings: rings.to_vec(), polys, verts, index }
 }
 
 impl Grid {
     /// The vertex at `p`, if one stands there and its cell is `cell`.
     pub fn at(&self, p: Vec2, cell: f32) -> Option<usize> {
         self.index.get(&key(p)).map(|&i| i as usize).filter(|&i| self.verts[i] == (p, cell))
+    }
+
+    /// [r44-bends] The vertices of every cell with ground within `reach` of
+    /// the line from `a` to `b`, to `visit` with the stretch of the line (0 at
+    /// `a` to 1 at `b`) beside that cell.
+    pub fn along(&self, a: Vec2, b: Vec2, reach: f32, mut visit: impl FnMut(usize, f32, f32)) {
+        for ring in &self.rings {
+            for (x0, z0) in cells_along(ring, a, b, reach) {
+                let half = ring.cell * 0.5;
+                let beside = |x: f32, z: f32| ((Vec2::new(x, z) - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+                let ends = [beside(x0, z0), beside(x0 + ring.cell, z0), beside(x0, z0 + ring.cell), beside(x0 + ring.cell, z0 + ring.cell)];
+                let (from, to) = ends.iter().fold((1.0f32, 0.0f32), |(lo, hi), &t| (lo.min(t), hi.max(t)));
+                // Its corners, and where it borders a finer ring the vertex
+                // halfway along that side.
+                for (i, j) in (0..3).flat_map(|i| (0..3).map(move |j| (i, j))) {
+                    if let Some(&k) = self.index.get(&key(Vec2::new(x0 + half * i as f32, z0 + half * j as f32))) {
+                        visit(k as usize, from, to);
+                    }
+                }
+            }
+        }
     }
 
     /// The four meshes, `samples` in the order of `verts`.

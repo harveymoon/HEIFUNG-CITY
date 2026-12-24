@@ -452,7 +452,7 @@ Citizens are rendered from their simulated positions every frame.
   a few seconds (`drop_dead_end_changes`): the highway's lanes used to funnel into one at the map
   edge and queue for minutes.
 - **Parcels and zones**: parcels are cut along every street and path as soon as it is
-  built, zoned or not (`zoning::generate_parcels`, the land within 60 m of the
+  built, zoned or not (`zoning`, the land within 60 m of the
   corridors), at a home's lot size; land behind the rows is backland. Zoning gives
   parcels a land use: a zone polygon (Residential, Commercial, Industrial,
   Entertainment, Civic, Park) zones every parcel whose centre it holds, and the zone
@@ -1903,9 +1903,10 @@ Citizens are rendered from their simulated positions every frame.
   childless choose as before. A school's land value lift follows its staffing (x0.8 empty to
   x1.2 full).
 - **Railway** (`RoadKind::Rail`, `nd_sim::rail`): track is a third kind of way in the road
-  network, single track 4.8 m wide. A trunk line crosses the map 480 m south of the
-  centre from the start, edge to edge and on out of sight; the player lays branches off it with the Road tool's Rail
-  preset. Track ends snap only to track and road ends never snap to track; a track
+  network: single track 4.8 m wide, or double track (`Segment::tracks`, one track each way 4 m apart, in
+  the same strip of land) [r41-rail]. A trunk line, double track in a new city, crosses the map 480 m south
+  of the center from the start, edge to edge and on out of sight; the player lays branches off it with the
+  Road tool's Rail preset. Track ends snap only to track and road ends never snap to track; a track
   crossing a street shares a node, which renders as a level crossing. Track cuts a
   corridor out of parcels but never fronts them, carries no lanes or pavements, and
   walkers' and drivers' searches ignore it. Stations and freight yards are pieces
@@ -1929,15 +1930,15 @@ Citizens are rendered from their simulated positions every frame.
   (`nd_app::stub_marks`), and the inspector, the Build tool's hover card and the alerts say so. Track drawn by the player is eased when built: ends joining existing
   track leave or arrive along it through a 60 m turnout, corners are rounded to a 120 m
   radius, long legs stay straight, so there are no right angles or square forks.
-  Trains run west to east from one end of the line to the other, calling at every
-  facility in order; a dead-end spur is run to the last platform and back. Branches
+  Trains run from one end of the line to the other, calling at every facility in order
+  (west to east on single track; on double track passenger trains run both ways, each on
+  its own track); a dead-end spur is run to the last platform and back. Single-track branches
   have no passing loops, so one train holds the branch at a time: others wait at the
   switch, and no new train is dispatched while one is waiting. Passenger trains come
   every two hours of clock from 05:00 to 23:00 when a station exists; freight trains
   every three hours when a yard has goods waiting, or six regardless (and an extra one 45
   minutes after the last when goods were left behind: more than a full train waiting, or an
-  order that already missed one). Trains are not
-  saved; they are back on the next headway. People take the train for trips over 500 m
+  order that already missed one). People take the train for trips over 500 m
   between two stations within 240 m of each end (`TransitLeg::Rail`), pay a fare, and
   newcomers mostly arrive by train when a station exists. With a freight yard, imports
   come by rail at 80% of the price; exports earn 20% more. [freight] The goods really ride the
@@ -1950,7 +1951,8 @@ Citizens are rendered from their simulated positions every frame.
   much as its wagons have room for. The train inspector's manifest is what is aboard: loads with
   their yard and buyer, wagons, units aboard of capacity. A train taken off by a rebuild, or run
   out of town with goods for a yard that went, puts them back in the queue (by road when the yard
-  no longer works); trains are not saved, but goods aboard are saved back into the queue. Orders
+  no longer works). Trains are saved where they are, with their riders and goods [r44-tidy] (a save
+  from before that puts the goods aboard back into the queue). Orders
   for a yard that stops working, when no freight has run for two headways, or after twelve hours
   waiting come by road from the edge instead. Older saves' orders waiting at yards move to the
   queue on load. Stations lift land value, yards lower it. [r23-trains] A train never turns round in its own
@@ -2032,7 +2034,7 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   never pulls the tunnel off a station; 22 per metre to bore, 90 per km a day to run. Tunnels are
   not in the road network on purpose: track there would join the railway's searches, become entry
   points for intercity trains and make every edit rebuild parcels and lanes. Trains are the
-  railway's own `Train` records (poses, stops, riders) in a map of their own, not saved: every
+  railway's own `Train` records (poses, stops, riders) in a map of their own, saved [r44-tidy]: every
   `headway` minutes (default 10, 4..60) from 05:00 to midnight a four-car set leaves each terminus,
   runs at 22 m/s, stands 16 s at every platform and is gone at the far end (each run costs 2.5). Riders: a
   trip of 420 m or more with an entrance within 500 m of each end (650 m for the Central Station)
@@ -2134,8 +2136,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   middle of a station sets down its riders for there (and everyone at a terminal) and takes on
   riders waiting there going its way, up to its seats; the rest wait for the next. A tramway's two
   cabins are half a cycle apart; arriving, everyone gets off; while it stands, riders board. Cabin
-  places are a pure function of the line and `phase` (saved), so nothing per cabin is saved; who is
-  aboard is not saved and after a load riders are set down at the nearest station of their line.
+  places are a pure function of the line and `phase` (saved); who is aboard which cabin is saved
+  too ([r44-tidy]; riders of an older save are set down at the nearest station of their line).
   Riders ride along (`Activity::OnCable`, hidden), waiting riders stand inside the station
   (`Citizen::in_cable_station`, not drawn), and a rider who gives up (three hours, or the line
   closed for 15 minutes) comes down to the entrance and goes another way.
@@ -2591,7 +2593,7 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   their cheaper prices, as before), else by road at 90% of the import price; the load is addressed
   to the hub. Road orders wait at the hub until 60 units fill a semi or the oldest has waited 30
   minutes, then one semi brings them all from the map edge: one long-haul trip through the city
-  instead of one per order (counted as `long_haul_trips_saved`). A freight yard or port within
+  instead of one per order (counted as `long_haul_saved_today`). A freight yard or port within
   500 m unloads straight into the hub (its siding or quay, no lorry); farther ones truck the loads
   over. From the shed the hub's own lorries (parcel livery) take each load to its buyer, and come
   back to park in its bays: the hub is a truck lot for the fleet code (`BusinessKind::is_truck_lot`),
@@ -3067,7 +3069,7 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   Newcomers need a way in: a street joined to the highway by ramps, a road off the map edge, or a
   working station; walkers arriving by road are set down at their door. Through traffic on the
   highway carries on across a road rebuild. The ground and water beyond the map are drawn out to
-  the horizon, graded to the ways that run out there. Docks
+  the horizon, graded to the ways that run out there and never over them (no walls hold it). Docks
   (`nd_sim::ports`) stand on the shore with a pier and a street stub, take over grown lots, and work
   once their street reaches the city. [dock-access] They need only the water's edge: one not set
   down by a street lays its own access road (`Port::stub`, a 1+1 street with pavements from its gate
@@ -3322,8 +3324,7 @@ trait MindProvider {
   (concrete, plaster, brick, stone, panel, metal, rust, glass, wood, tarp, asphalt,
   paving, dirt, foliage, matte, glow), plus seven weathered variants (worn concrete,
   plaster, brick, panel, metal, paving, asphalt) whose textures bake in stains, drip
-  streaks, cracks, worn-through paint and rust bleeding from fixings
-  (`textures::generate_wear`). Low-tier buildings, decayed ones and streets on cheap
+  streaks, cracks, worn-through paint and rust bleeding from fixings. Low-tier buildings, decayed ones and streets on cheap
   land are moved onto the worn materials wholesale (`Geometry::weather`), so grit costs
   no triangles. Each surface is a material with a procedurally
   generated, seamlessly tiling colour texture and normal map (`nd_procgen::textures`),
@@ -3464,10 +3465,12 @@ trait MindProvider {
   in a wall (stations where the coping would lie on another way) is walled over with a thin
   coping (`BRIDGE_GAP`), and a run still under 8 m (`SHORT_RUN`) not carried on by the next held
   way's wall is drawn as a skirt flush with the ground (no loose blocks with end faces at a
-  junction's corners). Ground vertices held under a street are held at its height abreast,
-  lowered by any sag of its profile below the straight grade within a cell's diagonal
-  (`street_hold_height`; a sag's chord stood over the asphalt; the first pass's lowest-within-
-  the-diagonal dug the ground out beside the footways of every steep street). An underpass's wing walls beyond the upper way's deck are a wall
+  junction's corners). Ground vertices held under a street are held at its height abreast, then
+  lowered by what a triangle around them still stands over a street [r44-bends]
+  (`TerrainProbe::pressed`: in a bend, a sag, at the foot of a ramp or where a street leaves its
+  bench the chord between two held vertices stood over the asphalt; lowering every vertex to the
+  street's lowest within a cell dug the ground out beside the footways of every steep street).
+  An underpass's wing walls beyond the upper way's deck are a wall
   with a coping and a grass bank (the land's colour) down to the ground at the cut's edge, not a
   flat concrete apron; under the deck they stay solid as the bridge seat. Probe
   `examples/junction_look_probe.rs` (`complex_junctions`, `junction_look_defects`: ground over a
@@ -3485,8 +3488,9 @@ trait MindProvider {
   bank vertex to a bed vertex metres into the water, so `nd_procgen::water_edge` cuts every piece
   of shore (6 m pieces along river banks, lake outlines and the sea's shores) whose strip, 12 m
   into the water or the whole of a narrow river, is drawn over the sheet anywhere, plus a piece
-  either side, out of the ground mesh (`holes::ground_holes`), and draws it in `waterworks`: a
-  stone quay wall with a wet dark band below the waterline and a coping where the bank stands
+  either side, out of the ground mesh (`holes::ground_holes`; not an open coast's beach nor calm
+  water's sand on low ground, unless two cuts leave less than `SAND_ROOM` of it), and draws it in
+  `waterworks`: a stone quay wall with a wet dark band below the waterline and a coping where the bank stands
   over 1.4 m (`WALL_FROM`), else an earth bank shelving 1 m into the water, and the bed below.
   `DrawnGround` gives the drawn height anywhere for probes and tests; `examples/water_probe`
   counts water points drawn under ground and river widths drawn against the sim's. The water
@@ -3504,7 +3508,7 @@ trait MindProvider {
   private boats; the 48 nearest the camera, `render::boats::wakes`) leaves a wake in the shader:
   the Kelvin wedge's arms with fine feathered lines and foam near the stern, transverse waves
   inside, a churned wash astern, a bow wave, fading behind. Low ground by the water is drawn darker (wet band).
-- Ramps (`roads::is_ramp_spec`: one-way streets narrower than a highway): an end dropped on a
+- Ramps (one-way streets narrower than a highway): an end dropped on a
   highway gets a lead point `RAMP_LEAD` (40 m) before a merge or after a diverge, beside the
   carriageway (`roads::ease_ramp_ends`), so the ramp joins nearly tangent; the join is drawn as a
   taper filled to the carriageway edge with edge lines and a chevron-hatched gore (0.6 m bright
@@ -3539,8 +3543,13 @@ trait MindProvider {
   change. Street meshes are set on their own run's height profile (`StreetInput::heights`), so a
   viaduct and the street under it are each drawn at their own height.
 - Streets (`nd_procgen::street`): roads are drawn as runs, chains of segments joined
-  at plain bends, with one continuous mitred carriageway and pavement per run so a
-  curved road is one road rather than a string of pieces; asphalt with lane markings, kerbs and paved
+  at plain bends, with one continuous mitered carriageway and sidewalk per run so a
+  curved road is one road rather than a string of pieces. On a run that climbs, the outer edge of
+  a bend has the points it needs to follow the run's heights all the way around
+  (`street::offset_bends`), so road, curb, sidewalk and a raised street's slab stay at the height
+  the ground beside them is held to. A junction's corner lies between its two streets: at the
+  higher of two that climb from it, the lower of two that fall (`StreetCtx::between_arms`).
+  Asphalt with lane markings, curbs and paved
   pavements, zebra crossings and stop lines at junctions, signal posts with an arm
   and one head per lane, lamps, bins, benches, bus shelters, vending kiosks, bollards
   at the corners, utility poles with sagging wires on cheap streets, trees in planters
@@ -3575,6 +3584,15 @@ trait MindProvider {
   mesh onto the ground (`lift_spawned`) run on up to 8 threads; the results are the same as one by
   one. Every `sync_*` render system has a `frame_stats` span. `clone_probe` (nd_sim) and
   `load_rebuild_probe` (nd_procgen) time the copy and the ground's rebuild on a save.
+- Tick speed [r44-tick]: the same day in less time (the same fingerprints). Riders and walkers read
+  each other from the tick's snapshots (`Feet`: `BikeSnap::now`, `WalkGrid`), not by looking each
+  neighbor up; a rail route is held against many points by its pieces near them (`rail::project_near`,
+  `Stretch`); `geom::Grid` keeps its cells in one list. Searches that only read the city run side by
+  side, their answers taken in order (`par::each`, `par::runs`): toll detours (`check_toll_avoiders`),
+  the half-hourly last train home (`catch_the_last_train`), the walks of everyone the last bus leaves
+  (`look_up_walks_on`). The shortcuts are held against the plain look-up by debug assertions: build the
+  `fingerprint` example with `CARGO_PROFILE_FAST_DEBUG_ASSERTIONS=true`, in a target folder of its own,
+  to check them over a city's day.
 - Taking in a batch [r11-adopt-frames]: the renderers react to each world the sim thread hands
   over by redrawing only what changed. Skid row and the trash (`render/society.rs`) and murals and
   gardens (`render/social.rs`) are merged per 512 m cell from pieces kept as built; a cell whose
@@ -3584,11 +3602,15 @@ trait MindProvider {
   and re-lifts its chunk, not the city. `sync_citizens` works out who is out and how they look only
   when the city changed (`SimCore::changes`, bumped by every batch taken in and every write), over
   the compute pool's threads, and sets visibility and materials only on figures whose state moved;
-  poses of a crowd use `World::pose_among` (the homeless households gathered once). Same drawing as
+  poses of a crowd use `World::pose_among` (the homeless households gathered once). [r44-tick] Every
+  frame each figure is looked at on the compute pool, read only (`citizens.rs` `Figures::look`), and
+  the main thread writes only those that changed (`write_figure`); where people stand who are drawn
+  elsewhere than the simulation has them (at a shop's door, in a line, up in a cab) is read again
+  when the city, a drawn shop door or a cab changed (`people.rs` `Crowd::place`). Same drawing as
   before; `ND_CHUNK_JOBS=0` or the in-frame sim keeps the cell work on the main thread.
   `frame_stats.systems` gives each named system's cost on the frames that took in a batch and the rest.
 - Look ("grounded neon", `render/look.rs`): realistic light under the neon. Surfaces carry a
-  metallic-roughness map beside their colour and normal maps (`textures::roughness_map`: grime
+  metallic-roughness map beside their color and normal maps (grime
   and cracks rougher, clean spots glossier, rust less metallic); expensive car paint has a
   clear coat. The dome's colours are painted, prefiltered on the CPU, into two small cubemaps
   (reflection levels and diffuse) for an environment light, repainted at most twice a second,
@@ -3737,7 +3759,7 @@ trait MindProvider {
   cabin and a fence; five status lights on each long face show fifths of charge, cyan charging,
   amber delivering, green holding, with a light line in the same colour. The sim raises
   `BuildingChanged` only when the lights would change (`Battery::status`).
-- Coal smoke (`render/haze.rs`): no geometry in the plant. Each stack (`coal_stacks`) emits
+- Coal smoke (`render/haze.rs`): no geometry in the plant. Each stack (`coal_vents`) emits
   18 camera-facing puffs with a soft generated texture that rise, drift downwind (the wind
   direction veers slowly over days, the distance grows with wind), swell and fade over 36 s;
   14 wide, flat puffs of brown smog lie downwind at 7 to 30 m, which is what the street sees.
@@ -3912,15 +3934,19 @@ trait MindProvider {
   (`World::after_load`) repairs what does not hold together (`repair`: dangling references, a
   household for everyone), runs the save fix-ups the file is missing once (`MIGRATIONS`, each a
   numbered row; `SAVE_VERSION` is the newest row's number, so a save written today runs none),
-  rebuilds what is not saved (`rebuild_derived`, then the tenants, economy figures and parcels),
+  rebuilds what is not saved (`rebuild_derived`, then what is on offer and the parcels),
   and lays the roads again and re-judges the lots only when `LAYING_RULES` is newer than the
   save's `laid_by` (the test `the_laying_rules_version_follows_the_laying` fails when the laying
   changes until the number is bumped). What a load changed is `World::load_report` (the remote
   `load` reply's `load_report`); `World::relay_dry_run` says on a copy what laying the roads
   again would demolish (`perf_probe dryrun <save>`). A new fix-up for an old format is a new row,
-  never new code in `after_load`; a fix for a state play can still make is a repair that runs on
-  every load (`repair`, or after the rebuild: ferry riders onto the pier deck, a car-only setting
-  its pieces never took). `perf_probe livecheck <save> <ticks>` plays a city on, then loads it as
+  never new code in `after_load`. [r44-tidy] A save of today's version comes back as it was saved:
+  play's own passes (birth days, staff roles, through cars, tenants, economy figures, riders onto
+  the pier deck) are run ahead of their time only for an older save (`catch_up`, `settle_older`);
+  otherwise a load moved shops and changed rents that play had left for its next pass. The test
+  `crates/nd_procgen/tests/save_load.rs` runs a town, saves, loads and lists every difference;
+  its ignored twin does the same for a folder of real saves (`ND_SAVES`, `ND_HOURS`).
+  `perf_probe livecheck <save> <ticks>` plays a city on, then loads it as
   each older version: a row that changes such a save is a repair, not a migration. Eras dropped
   (older than the 2026-10-08 `tests/fixtures/legacy_town.ron`): see the module notes.
 - **Save storage** [r28-saves] (`nd_app/src/saves.rs`): the files (slots, sidecars, autosave
@@ -4262,7 +4288,7 @@ Phase 1 of the district stories work (todo "District stories: work scope"), grou
   workshop row (Walled Quarter; the Stacks stay on its menu), the sign-covered venue tower, the
   karaoke tower and flats over bars (Afterglow Mile; homes included). These styles are on no look's
   menu (test `story_styles_are_their_storys_alone`). Afterglow's signs, LEDs, awnings and windows take a
-  warm palette whatever the look (`district::warm_afterglow`), set apart from Neo Tokyo Heights' cold.
+  warm palette whatever the look, set apart from Neo Tokyo Heights' cold.
 
 **Plan for Phase 3 (no rewrite needed).**
 1. *More kits*: add a `StreetKit` per story in `kit.rs` and a line in `kit_for` (Old Town cobbles and

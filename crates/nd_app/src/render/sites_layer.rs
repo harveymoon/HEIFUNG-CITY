@@ -59,7 +59,7 @@ fn site_lines(w: &World, bid: nd_sim::BuildingId, kind: SiteKind, progress: f32)
     {
         let lot = w.footprint(bid)?;
         let plan = w.site_plan(bid)?;
-        let ground = w.surface_height(lot.center);
+        let ground = nd_procgen::drawn_ground::surface(w, lot.center);
         let ring: Vec<Vec3> = lot
             .polygon
             .iter()
@@ -161,7 +161,7 @@ fn site_labels(mut contexts: EguiContexts, sim: Res<Sim>, overlays: Res<Overlays
     let mut shown = 0;
     for (bid, _, _) in w.construction_sites() {
         let Some(l) = w.building_lot(bid) else { continue };
-        let at3 = Vec3::new(l.center.x, w.surface_height(l.center) + 3.0, l.center.y);
+        let at3 = Vec3::new(l.center.x, nd_procgen::drawn_ground::surface(w, l.center) + 3.0, l.center.y);
         if at3.distance(cam) > 1400.0 || shown > 200 {
             continue;
         }

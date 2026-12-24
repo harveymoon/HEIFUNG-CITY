@@ -19,6 +19,17 @@ pub fn fit_business(b: &mut Building, z: Option<crate::market::Business>) {
     b.put_business(z);
 }
 
+#[cfg(test)]
+impl World {
+    /// The roads a test laid within `r` of the middle, each with its line:
+    /// not the highway and the railway the map came with, which are the
+    /// plan's first gestures.
+    pub(in crate::world) fn streets_within(&self, r: f32) -> Vec<(crate::plan::GestureId, Vec<Vec2>)> {
+        let roads = self.master.gestures.iter().filter(|(_, g)| matches!(g, crate::plan::Gesture::Road { .. }));
+        roads.map(|(id, g)| (*id, g.road_polyline())).filter(|(_, l)| l.iter().all(|p| p.length() < r)).collect()
+    }
+}
+
 #[derive(Clone)]
 pub struct TestCity {
     config: WorldConfig,
@@ -80,6 +91,15 @@ pub(super) fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
 /// A rectangle outline, corner (`x0`, `y0`), `w` by `h`.
 pub(super) fn rect(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
     vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
+}
+
+/// The save text as the version before today's wrote it: its load runs the
+/// repairs a save of today's version does not need (`loads_as_saved`).
+pub(super) fn as_an_older_save(w: &World) -> String {
+    let text = w.to_ron().unwrap();
+    let now = format!("version: {SAVE_VERSION},");
+    assert!(text.contains(&now));
+    text.replacen(&now, &format!("version: {},", SAVE_VERSION - 1), 1)
 }
 
 /// `ticks` ticks with the idle mind.

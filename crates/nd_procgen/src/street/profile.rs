@@ -45,15 +45,102 @@ pub fn profile_height(points: &[Vec2], z: &[f32], p: Vec2) -> f32 {
     if points.len() < 2 || z.len() != points.len() {
         return z.first().copied().unwrap_or(0.0);
     }
-    let mut best = (f32::INFINITY, 0.0f32);
-    for (i, w) in points.windows(2).enumerate() {
-        let (t, q) = nd_sim::roads::project_on_segment(p, w[0], w[1]);
-        let d = q.distance_squared(p);
-        if d < best.0 {
-            best = (d, z[i] + (z[i + 1] - z[i]) * t);
+    let mut best = Nearest::default();
+    for i in 0..points.len() - 1 {
+        best.leg(points, z, i, p);
+    }
+    best.height
+}
+
+/// The nearest leg to a point so far: how far off it is, and the height on it.
+struct Nearest {
+    distance: f32,
+    height: f32,
+}
+
+impl Default for Nearest {
+    fn default() -> Self {
+        Self { distance: f32::INFINITY, height: 0.0 }
+    }
+}
+
+impl Nearest {
+    /// Look at leg `i`. [r44-bends] A point as near one leg as the other (a
+    /// bend's inner corner, which both legs' strips share) stands midway
+    /// between them. By whichever leg came first, or by whichever the
+    /// rounding favored, the other one's edge began a whole step off.
+    fn leg(&mut self, points: &[Vec2], z: &[f32], i: usize, p: Vec2) {
+        let (t, q) = nd_sim::roads::project_on_segment(p, points[i], points[i + 1]);
+        let (d, h) = (q.distance(p), z[i] + (z[i + 1] - z[i]) * t);
+        if (d - self.distance).abs() < 0.005 {
+            *self = Self { distance: d.min(self.distance), height: (self.height + h) * 0.5 };
+        } else if d < self.distance {
+            *self = Self { distance: d, height: h };
         }
     }
-    best.1
+}
+
+/// [r44-bends] `offset_path`, for a line that is then set on a height
+/// profile. Each vertex takes the height of the way nearest it, so at a bend
+/// each leg's edge needs one square to the way besides the mitered corner.
+/// With the corner alone the edge ran at the wrong grade from the leg's last
+/// sample (up to 35 m back) to it, and a climbing street's lanes, curb and
+/// sidewalk lay up to half a meter off the way there, under the lawn or over
+/// it. On the outside the leg's own end is that place, and the wedge between
+/// the two legs lies level. On the inside, where the corner is midway between
+/// the legs' heights (`Nearest`), it is a little past the corner (`back_on`).
+///
+/// `wide` is how far the carriageway reaches from the way's middle, with the
+/// sign of the side the line is on: lines on one side match point by point.
+pub(crate) fn offset_bends(points: &[Vec2], offset: f32, wide: f32) -> Vec<Vec2> {
+    offset_corners(points, offset, wide).0
+}
+
+/// [`offset_bends`], and where in it the corner beside each of `points` is.
+pub(crate) fn offset_corners(points: &[Vec2], offset: f32, wide: f32) -> (Vec<Vec2>, Vec<usize>) {
+    let (mut out, mut corners) = (Vec::with_capacity(points.len() + 8), Vec::with_capacity(points.len()));
+    for (i, corner) in offset_path(points, offset).into_iter().enumerate() {
+        // The squares before and after the corner.
+        let (before, after) = match bend(points, i) {
+            None => (None, None),
+            Some((d0, d1)) => {
+                let square = |d: Vec2, along: f32| points[i] + d * along + d.perp() * offset;
+                if d0.perp_dot(d1) * wide < 0.0 {
+                    (Some(square(d0, 0.0)), Some(square(d1, 0.0)))
+                } else {
+                    (back_on(points, i, i - 1, wide).map(|s| square(d0, -s)), back_on(points, i, i + 1, wide).map(|s| square(d1, s)))
+                }
+            }
+        };
+        out.extend(before);
+        corners.push(out.len());
+        out.push(corner);
+        out.extend(after);
+    }
+    (out, corners)
+}
+
+/// How far from bend `i` toward the point `j` next to it the inside of a
+/// street is back at the way's own height: twice as far as the inner corner
+/// of its sidewalk. `None` where the leg ends before that.
+fn back_on(points: &[Vec2], i: usize, j: usize, wide: f32) -> Option<f32> {
+    let (d0, d1) = bend(points, i)?;
+    // (By the tangent of half the bend.)
+    let corner = (wide.abs() + SIDEWALK) * d0.perp_dot(d1).abs() / (1.0 + d0.dot(d1)).max(1e-3);
+    let leg = points[i].distance(points[j]);
+    // (Short of the leg's middle where it bends again at its other end.)
+    let on = if bend(points, j).is_some() { (corner * 2.0).min(leg * 0.45) } else { corner * 2.0 };
+    (on > corner * 1.1 && on < leg - 0.5).then_some(on)
+}
+
+/// The directions into and out of point `i`, if the way bends there by more
+/// than about three degrees.
+pub(super) fn bend(points: &[Vec2], i: usize) -> Option<(Vec2, Vec2)> {
+    if i == 0 || i + 1 >= points.len() {
+        return None;
+    }
+    let (d0, d1) = ((points[i] - points[i - 1]).normalize_or_zero(), (points[i + 1] - points[i]).normalize_or_zero());
+    (d0.perp_dot(d1).abs() > 0.05).then_some((d0, d1))
 }
 
 /// A run's height profile with its legs binned on a grid, so lifting every
@@ -66,8 +153,9 @@ pub fn profile_height(points: &[Vec2], z: &[f32], p: Vec2) -> f32 {
 /// Each leg is listed in every cell within `reach` of it, so for a vertex
 /// within `reach` of the run its nearest leg is among its cell's candidates
 /// and the answer is exactly [`profile_height`]'s (candidates are kept in
-/// leg order and ties go to the earlier leg, as the scan does). Anything
-/// farther out (nothing a street draws) falls back to the full scan.
+/// leg order, and both share a point between two legs out the same way:
+/// `Nearest`). Anything farther out (nothing a street draws) falls back to
+/// the full scan.
 pub struct RunProfile<'a> {
     pub(super) points: &'a [Vec2],
     pub(super) z: &'a [f32],
@@ -105,23 +193,24 @@ impl<'a> RunProfile<'a> {
         Self { points, z, cell, reach, cells }
     }
 
+    /// Does the run climb at all? (A level one is as true laid with mitered
+    /// corners alone.)
+    pub(super) fn climbs(&self) -> bool {
+        self.z.iter().any(|h| (h - self.z[0]).abs() > 0.05)
+    }
+
     /// The height at the point of the run nearest `p`.
     pub fn height(&self, p: Vec2) -> f32 {
         if self.cells.is_empty() {
             return profile_height(self.points, self.z, p);
         }
         let key = ((p.x / self.cell).floor() as i32, (p.y / self.cell).floor() as i32);
-        let mut best = (f32::INFINITY, 0.0f32);
+        let mut best = Nearest::default();
         for &i in self.cells.get(&key).map(|v| v.as_slice()).unwrap_or(&[]) {
-            let i = i as usize;
-            let (t, q) = nd_sim::roads::project_on_segment(p, self.points[i], self.points[i + 1]);
-            let d = q.distance_squared(p);
-            if d < best.0 {
-                best = (d, self.z[i] + (self.z[i + 1] - self.z[i]) * t);
-            }
+            best.leg(self.points, self.z, i as usize, p);
         }
-        if best.0 <= self.reach * self.reach {
-            best.1
+        if best.distance <= self.reach {
+            best.height
         } else {
             profile_height(self.points, self.z, p)
         }

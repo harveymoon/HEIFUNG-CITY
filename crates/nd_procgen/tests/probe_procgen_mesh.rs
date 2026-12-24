@@ -157,7 +157,7 @@ fn barriers_stand_over_a_tunnel() {
 fn tunnel_portals_are_arches() {
     let w = tunnel_under_the_highway();
     let mut g = nd_procgen::Geometry::default();
-    nd_procgen::terrain::tunnel_works(&w, &mut g, [0.5; 3], [0.4; 3]);
+    nd_procgen::terrain::tunnel_works(&w, &nd_procgen::lot_ground::TerrainProbe::new(&w), &mut g, [0.5; 3], [0.4; 3]);
     let m = g.get(Surface::Concrete);
     assert!(finite(m) && flipped(m) == 0);
     // Around the south portal of the crossing tunnel at (300, -150): a

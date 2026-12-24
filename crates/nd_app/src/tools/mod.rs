@@ -164,7 +164,7 @@ const WHITE: Color = Color::linear_rgb(3.0, 3.0, 3.0);
 
 /// A point of a preview, a little over the built surface.
 fn lift(sim: &Sim, p: SVec2) -> Vec3 {
-    Vec3::new(p.x, 0.8 + sim.world.surface_height(p), p.y)
+    Vec3::new(p.x, 0.8 + nd_procgen::drawn_ground::surface(&sim.world, p), p.y)
 }
 
 /// What a tool's preview reads.

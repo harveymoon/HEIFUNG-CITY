@@ -685,7 +685,7 @@ impl World {
     }
 
     /// Riders on a boat that is gone (pulled out of service, or a save
-    /// that does not keep ships): set down at the pier they were sailing to.
+    /// from before ships were kept): set down at the pier they were sailing to.
     pub(in crate::world) fn ferries_after_load(&mut self) {
         // [r18-ferries] (Drivers with their cars in the lanes or on a deck
         // are the car queue's: `car_queue_after_load`.)
@@ -809,24 +809,26 @@ impl World {
             return;
         }
         let tick = self.clock.tick;
-        let mut going: Vec<(CitizenId, BuildingId)> = Vec::new();
-        for (id, c) in &self.citizens {
+        let doors = self.metro_doors();
+        let last_ride = |(id, c): (CitizenId, &crate::citizens::Citizen)| -> Option<(CitizenId, BuildingId)> {
             if !matches!(c.activity, Activity::Visiting(_) | Activity::Sitting { .. } | Activity::Working | Activity::Idle) || c.asleep || c.home.is_none() || c.inside == c.home {
-                continue;
+                return None;
             }
             if matches!(c.activity, Activity::Working) && c.work.and_then(|w| self.buildings.get(w)?.service).is_some_and(|s| s.kind.emergency()) {
-                continue;
+                return None;
             }
-            let Some(home) = c.home.filter(|h| self.held(id).is_none() && self.island_of(*h).is_none()) else { continue };
-            let Some(door) = self.building_entrance(home) else { continue };
+            let home = c.home.filter(|h| self.held(id).is_none() && self.island_of(*h).is_none())?;
+            let door = self.building_entrance(home)?;
             let here = c.inside.and_then(|b| self.building_entrance(b)).unwrap_or(c.pos);
             if self.on_foot(here, door) <= trips::travel::WALK_FAR || self.car_ready(id, here).is_some() || self.bike_here(id, here) {
-                continue;
+                return None;
             }
-            if self.rides_at(here, door, tick) && !self.rides_at(here, door, tick + LAST_BOAT_LEAD as u64) {
-                going.push((id, home));
-            }
-        }
+            (self.rides_at(&doors, here, door, tick) && !self.rides_at(&doors, here, door, tick + LAST_BOAT_LEAD as u64)).then_some((id, home))
+        };
+        // [r44-tick] Side by side: two trips planned for everyone out far
+        // from home (215 ms every half hour with big82's metro).
+        let people: Vec<(CitizenId, &crate::citizens::Citizen)> = self.citizens.iter().collect();
+        let going: Vec<(CitizenId, BuildingId)> = crate::par::runs(&people, 4, 1024, |some| some.iter().filter_map(|&x| last_ride(x)).collect());
         for (id, home) in going {
             let c = &mut self.citizens[id];
             c.thought = if matches!(c.activity, Activity::Working) { "Off early for the last ride home.".to_string() } else { "Last ride home soon. Better go.".to_string() };
@@ -836,10 +838,10 @@ impl World {
     }
 
     /// [r42-hkbugs] Does the metro, a train or a bus take someone setting off
-    /// at tick `when` from `from` to `to`?
-    pub(in crate::world) fn rides_at(&self, from: Vec2, to: Vec2, when: u64) -> bool {
+    /// at tick `when` from `from` to `to`? (`doors`: `metro_doors`.)
+    pub(in crate::world) fn rides_at(&self, doors: &super::subway::MetroDoors, from: Vec2, to: Vec2, when: u64) -> bool {
         let m = (when % crate::clock::MINUTES_PER_DAY) as u32;
-        self.plan_subway_trip_at(from, to, when).is_some()
+        self.plan_subway_trip_by(doors, from, to, when).is_some()
             || (self.rail.headway_at(m).is_some() && self.plan_rail_trip(from, to).is_some())
             || (self.economy.transit.buses > 0 && self.transit.plan_trip_when(from, to, &|r, _| r.buses_at(m) > 0).is_some())
     }

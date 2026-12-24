@@ -276,6 +276,10 @@ pub struct TaxiStats {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Taxis {
     pub cabs: slotmap::SlotMap<CabId, Cab>,
+    /// [r44-tick] The working companies, only while people decide
+    /// (`World::step_citizens`): none opens or shuts in between.
+    #[serde(skip)]
+    pub yards: Option<Vec<BuildingId>>,
     #[serde(default)]
     pub requests: Vec<TaxiRequest>,
     #[serde(default)]

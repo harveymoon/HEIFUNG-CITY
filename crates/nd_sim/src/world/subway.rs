@@ -12,6 +12,10 @@ const MAX_METRO_TRAINS: usize = 80;
 /// whether a line still runs when a rider gets there.
 const METRO_STAIRS: u64 = 2;
 
+/// [r44-tick] Metro stations' entrances and how far people walk to each
+/// (`World::metro_doors`).
+pub(super) type MetroDoors = crate::hash::FastMap<BuildingId, (Vec2, f32)>;
+
 impl World {
     /// Put a metro entrance on a lot (whatever grew there is bought out):
     /// a kiosk on a small plaza at the street, the platform below. It
@@ -245,10 +249,22 @@ impl World {
         if self.subway.lines.is_empty() {
             return None;
         }
+        self.plan_subway_trip_by(&self.metro_doors(), from, to, now)
+    }
+
+    /// [r44-tick] The entrance of every station a line calls at, for many
+    /// trips planned at once (`metro_entrance`: each trip asked after every
+    /// station of every line up to three times).
+    pub(super) fn metro_doors(&self) -> MetroDoors {
+        self.subway.lines.values().flat_map(|l| &l.stations).filter_map(|&s| self.metro_entrance(s).map(|e| (s, e))).collect()
+    }
+
+    /// `plan_subway_trip_at` with the stations' `doors` at hand.
+    pub(super) fn plan_subway_trip_by(&self, doors: &MetroDoors, from: Vec2, to: Vec2, now: u64) -> Option<MetroPlan> {
         let far = self.station_reach_for(from, to);
         let (walk, secs) = (self.config.walk_speed.max(0.1), self.config.traffic_seconds_per_tick);
         let at = |d: f32| now + (d * 1.5 / walk).ceil() as u64 + METRO_STAIRS;
-        let gate = |s| self.metro_entrance(s).map(|(p, r)| (p, r.max(far)));
+        let gate = |s: BuildingId| doors.get(&s).map(|&(p, r)| (p, r.max(far)));
         let one = self.subway.plan_trip(from, to, secs, self.config.walk_speed, gate, |l, i, j, d| l.still_calls(now, at(d), i, j, secs));
         // [r42-transit] Or with a change of line, where that is quicker (the
         // second fare weighed with the rest by the traveller).
@@ -498,10 +514,12 @@ impl World {
         s.stations = self.buildings.values().filter(|b| b.metro).count() as u32;
     }
 
-    /// After a load: trains are not saved, so riders aboard are set down
-    /// at the nearest entrance of their line and go on from there.
+    /// After a load: riders of a train that is not there (a save from
+    /// before trains were saved) are set down at the nearest entrance of
+    /// their line and go on from there.
     pub(super) fn subway_after_load(&mut self) {
-        let riders: Vec<CitizenId> = self.citizens.iter().filter(|(_, c)| matches!(c.activity, Activity::OnMetro { .. })).map(|(id, _)| id).collect();
+        let trains = &self.subway.trains;
+        let riders: Vec<CitizenId> = self.citizens.iter().filter(|(id, c)| matches!(c.activity, Activity::OnMetro { train } if !trains.get(train).is_some_and(|t| t.run.passengers.contains(id)))).map(|(id, _)| id).collect();
         for id in riders {
             let pos = self.citizens[id].pos;
             let near = self.metro_stations().into_iter().filter_map(|s| self.building_entrance(s)).min_by(|a, b| a.distance(pos).total_cmp(&b.distance(pos))).unwrap_or(pos);
@@ -773,7 +791,7 @@ mod tests {
         let l = back.subway.lines.values().next().unwrap();
         assert_eq!((l.headway, l.stations.len()), (7, 2));
         assert!(back.buildings.values().filter(|b| b.metro).count() == 2);
-        assert!(!matches!(back.citizens[rider].activity, Activity::OnMetro { .. }), "nobody is left on a train that was not saved");
+        assert!(!matches!(back.citizens[rider].activity, Activity::OnMetro { .. }), "nobody is left on a train that is not there");
     }
 
     // [metro-ux] The line tool: clicking stations into a draft.

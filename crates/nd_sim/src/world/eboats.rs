@@ -1166,10 +1166,11 @@ impl World {
                     let exit = self.boat_exit(b);
                     let Some(&from) = exit.last() else { continue };
                     let exit_len = crate::geom::path_length(&exit);
-                    for l in &landings {
-                        let Some(route) = self.landscape.water_route(from, Some(l.at)) else { continue };
-                        let metres = exit_len + crate::geom::path_length(&self.taut(&route));
-                        take(slot, SCRAMBLE + self.boat_sail_minutes(kind, metres) + self.ashore_minutes(l.ashore), Via::Boat);
+                    let sails = self.landscape.sails(from, landings.iter().map(|l| l.at), |route| crate::geom::path_length(&self.taut(route)));
+                    for (l, sail) in landings.iter().zip(sails) {
+                        let Some(sail) = sail else { continue };
+                        let meters = exit_len + sail;
+                        take(slot, SCRAMBLE + self.boat_sail_minutes(kind, meters) + self.ashore_minutes(l.ashore), Via::Boat);
                     }
                 }
             }

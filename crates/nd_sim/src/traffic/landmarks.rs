@@ -140,24 +140,19 @@ impl Landmarks {
     pub(crate) fn bound(&self, v: LaneId, t: &GoalRow) -> f32 {
         let k = t.k;
         let row = &self.table[v as usize * 2 * k..(v as usize + 1) * 2 * k];
+        let (from, to) = row.split_at(k);
         let mut b = 0.0f32;
-        for i in 0..k {
-            let (lv, vl) = (row[i], row[k + i]);
-            let (lt, tl) = (t.from[i], t.to[i]);
-            if lv.is_finite() {
-                if !lt.is_finite() {
-                    // The landmark reaches v but not the goal.
-                    return f32::INFINITY;
-                }
-                b = b.max(lt - lv);
-            }
-            if tl.is_finite() {
-                if !vl.is_finite() {
-                    // The goal reaches the landmark but v does not.
-                    return f32::INFINITY;
-                }
-                b = b.max(vl - tl);
-            }
+        // (Straight through, no way out early: eight at a time. A cost is
+        // infinite where there is no way, so where the landmark reaches v
+        // but not the goal, or the goal reaches the landmark but v does
+        // not, the difference is infinite too: v cannot reach the goal.)
+        for (&lv, &lt) in from.iter().zip(&t.from) {
+            let x = if lv < f32::INFINITY { lt - lv } else { 0.0 };
+            b = if x > b { x } else { b };
+        }
+        for (&vl, &tl) in to.iter().zip(&t.to) {
+            let x = if tl < f32::INFINITY { vl - tl } else { 0.0 };
+            b = if x > b { x } else { b };
         }
         (b * SLACK - SLACK_ABS).max(0.0)
     }

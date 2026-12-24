@@ -185,7 +185,11 @@ impl World {
         );
         self.walk_networks = nets;
         self.connectivity.mark_dirty();
-        self.reroute_off_closed_ways(&old, off);
+        // [r44-tidy] (Not on a load of today's save: play judged them at the
+        // last change of the ways.)
+        if !(old.nodes.is_empty() && self.loads_as_saved()) {
+            self.reroute_off_closed_ways(&old, off);
+        }
         crate::par::drop_aside(old);
         let gone: Vec<PathLink> = self.path_links.links.iter().zip(&joined).filter(|(_, ok)| !**ok).map(|(l, _)| l.clone()).collect();
         for l in gone {

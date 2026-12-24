@@ -6,8 +6,7 @@
 //! are loaded onto the next freight train as it sets off from the edge of
 //! the map, ride in on it and come off at their yard; exports are picked
 //! up at the yards and leave on it. Wagons hold [`WAGON_CAPACITY`] each.
-//! Trains are not saved: they are back on the next headway after a load,
-//! and goods that were aboard go back to wait for it.
+//! [r44-tidy] Trains are saved where they are, with who and what is aboard.
 
 use crate::buildings::BuildingId;
 use crate::citizens::CitizenId;
@@ -203,11 +202,12 @@ pub struct Rail {
     pub runs: [Vec<BuildingId>; 2],
 }
 
-/// [freight] What a save keeps of the railway. Trains are not saved, but
-/// the imports aboard them are: they go back to wait out of town and ride
-/// in on the next train, so a save never loses an order.
+/// [freight] What a save keeps of the railway: [r44-tidy] the trains on the
+/// line too (a save from before has none, and its goods aboard in `orders`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct RailSave {
+    #[serde(default)]
+    trains: SlotMap<TrainId, Train>,
     #[serde(default)]
     stats: RailStats,
     #[serde(default)]
@@ -224,19 +224,13 @@ struct RailSave {
 
 impl From<RailSave> for Rail {
     fn from(s: RailSave) -> Self {
-        Rail { trains: SlotMap::with_key(), stats: s.stats, last_passenger_tick: s.last_passenger_tick, last_freight_tick: s.last_freight_tick, orders: s.orders, timetable: s.timetable, timeline: s.timeline, runs: Default::default() }
+        Rail { trains: s.trains, stats: s.stats, last_passenger_tick: s.last_passenger_tick, last_freight_tick: s.last_freight_tick, orders: s.orders, timetable: s.timetable, timeline: s.timeline, runs: Default::default() }
     }
 }
 
 impl From<Rail> for RailSave {
     fn from(r: Rail) -> Self {
-        let mut orders = r.orders;
-        // Aboard a train: back in the queue, ordered when that train left.
-        let since = r.last_freight_tick;
-        for t in r.trains.values() {
-            orders.extend(t.cargo.iter().map(|c| RailOrder { cargo: *c, since }));
-        }
-        RailSave { stats: r.stats, last_passenger_tick: r.last_passenger_tick, last_freight_tick: r.last_freight_tick, orders, timetable: r.timetable, timeline: r.timeline }
+        RailSave { trains: r.trains, stats: r.stats, last_passenger_tick: r.last_passenger_tick, last_freight_tick: r.last_freight_tick, orders: r.orders, timetable: r.timetable, timeline: r.timeline }
     }
 }
 
@@ -312,7 +306,8 @@ impl Rail {
             // pass already run (or still to come after a reversal) is not
             // what lies ahead now.
             let (lo, hi) = (me.s - me.length() - 5.0, me.s + 2000.0);
-            let on = |p: Vec2| project_on_poly_within(&me.poly, p, lo, hi).filter(|&(_, d)| d < 3.0).map(|(s, _)| s);
+            let line = Stretch::near(&me.poly, lo, hi, &[head, tail], 3.0);
+            let on = |p: Vec2| line.project(p).filter(|&(_, d)| d < 3.0).map(|(s, _)| s);
             let (sh, st) = (on(head), on(tail));
             let gap = match (sh, st) {
                 // Its body reaches over this train's head.
@@ -401,22 +396,102 @@ pub fn stand_clear_of(crossings: &[(f32, f32)], h: f32, length: f32, floor: f32)
 /// [r23-trains] The closest point to `p` on the part of polyline `pts`
 /// between arc lengths `lo` and `hi`: its arc length and distance.
 pub fn project_on_poly_within(pts: &[Vec2], p: Vec2, lo: f32, hi: f32) -> Option<(f32, f32)> {
-    let mut best: Option<(f32, f32)> = None;
+    closest_on(pts, pieces_within(pts, lo, hi), p, lo, hi)
+}
+
+/// [r44-tick] A straight piece of a polyline: the arc length it starts at,
+/// its length and its ends.
+#[derive(Clone, Copy)]
+struct Piece {
+    at: f32,
+    len: f32,
+    a: Vec2,
+    b: Vec2,
+}
+
+impl Piece {
+    /// Does its box touch the box `lo..hi`?
+    #[inline]
+    fn touches(&self, lo: Vec2, hi: Vec2) -> bool {
+        self.a.min(self.b).cmple(hi).all() && self.a.max(self.b).cmpge(lo).all()
+    }
+}
+
+/// [r44-tick] The pieces of `pts` that reach between arc lengths `lo` and
+/// `hi`, in order.
+fn pieces_within(pts: &[Vec2], lo: f32, hi: f32) -> impl Iterator<Item = Piece> + '_ {
     let mut acc = 0.0;
-    for w in pts.windows(2) {
-        let len = w[0].distance(w[1]);
-        if acc + len >= lo && acc <= hi {
-            let (t, q) = project_on_segment(p, w[0], w[1]);
-            let s = (acc + t * len).clamp(lo, hi);
-            let q = if (s - (acc + t * len)).abs() > 1e-3 { point_along(pts, s).0 } else { q };
-            let d = p.distance(q);
-            if best.is_none_or(|(_, bd)| d < bd) {
-                best = Some((s, d));
-            }
+    pts.windows(2)
+        .map(move |w| {
+            let x = Piece { at: acc, len: w[0].distance(w[1]), a: w[0], b: w[1] };
+            acc += x.len;
+            x
+        })
+        // (Arc lengths only grow: nothing past `hi` counts.)
+        .take_while(move |x| x.at <= hi)
+        .filter(move |x| x.at + x.len >= lo)
+}
+
+/// The closest point to `p` on `pieces` of `pts` (`project_on_poly_within`).
+fn closest_on(pts: &[Vec2], pieces: impl IntoIterator<Item = Piece>, p: Vec2, lo: f32, hi: f32) -> Option<(f32, f32)> {
+    let mut best: Option<(f32, f32)> = None;
+    for x in pieces {
+        let (t, q) = project_on_segment(p, x.a, x.b);
+        let s = (x.at + t * x.len).clamp(lo, hi);
+        let q = if (s - (x.at + t * x.len)).abs() > 1e-3 { point_along(pts, s).0 } else { q };
+        let d = p.distance(q);
+        if best.is_none_or(|(_, bd)| d < bd) {
+            best = Some((s, d));
         }
-        acc += len;
     }
     best
+}
+
+/// [r44-tick] `geom::project_on_poly` for many points on one long polyline:
+/// its arc length and distance where the polyline passes within `reach` of
+/// the point. The lengths along it are worked out once, and only the pieces
+/// near a point are looked at closely.
+pub fn project_near(pts: &[Vec2], points: impl IntoIterator<Item = Vec2>, reach: f32) -> Vec<Option<(f32, f32)>> {
+    let (lo, hi) = (f32::NEG_INFINITY, f32::INFINITY);
+    let pieces: Vec<Piece> = pieces_within(pts, lo, hi).collect();
+    points
+        .into_iter()
+        .map(|p| {
+            let r = Vec2::splat(reach + 0.1);
+            closest_on(pts, pieces.iter().copied().filter(|x| x.touches(p - r, p + r)), p, lo, hi).filter(|&(_, d)| d < reach)
+        })
+        .collect()
+}
+
+/// [r44-tick] A stretch of a polyline many points near one place are held
+/// against: its pieces that come within `reach` of a box, read off the
+/// polyline once. On a route of a few thousand pieces a shunt's every point
+/// went over all of them, for every train and every shunt held, twice a
+/// tick (20 ms of each tick on DC2's twelve trains).
+struct Stretch<'a> {
+    pts: &'a [Vec2],
+    pieces: Vec<Piece>,
+    lo: f32,
+    hi: f32,
+}
+
+impl<'a> Stretch<'a> {
+    /// The part of `pts` between arc lengths `lo` and `hi` that comes within
+    /// `reach` of the box around `about`.
+    fn near(pts: &'a [Vec2], lo: f32, hi: f32, about: &[Vec2], reach: f32) -> Self {
+        // (A little over, for the rounding in the distances.)
+        let r = Vec2::splat(reach + 0.1);
+        let (a, b) = about.iter().fold((Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)), |(a, b), &p| (a.min(p), b.max(p)));
+        let (a, b) = (a - r, b + r);
+        let pieces = pieces_within(pts, lo, hi).filter(|x| x.touches(a, b)).collect();
+        Stretch { pts, pieces, lo, hi }
+    }
+
+    /// `project_on_poly_within` for a point of the box: the same answer
+    /// where that is within `reach`, else none or one further off than that.
+    fn project(&self, p: Vec2) -> Option<(f32, f32)> {
+        closest_on(self.pts, self.pieces.iter().copied(), p, self.lo, self.hi)
+    }
 }
 
 impl Rail {
@@ -554,11 +629,14 @@ impl Rail {
     /// held there: the shunt was reserved with it clear, so it is leaving).
     pub fn shunt_hold(&self, id: TrainId, by: TrainId, sh: &Shunt) -> Option<f32> {
         let me = self.trains.get(id)?;
-        if self.train_on_track(id, sh) || self.leads_on_approach(id, by, sh) {
+        let (lo, hi) = (me.s, me.s + 2000.0);
+        let track = sh.points(4.0);
+        let line = Stretch::near(&me.poly, lo, hi, &track, 3.0);
+        // (Most shunts are nowhere on its way: known before the rest.)
+        if line.pieces.is_empty() || self.train_on_track(id, sh) || self.leads_on_approach(id, by, sh) {
             return None;
         }
-        let (lo, hi) = (me.s, me.s + 2000.0);
-        let near = sh.points(4.0).into_iter().filter_map(|p| project_on_poly_within(&me.poly, p, lo, hi).filter(|&(_, d)| d < 3.0).map(|(s, _)| s)).min_by(f32::total_cmp)?;
+        let near = track.iter().filter_map(|&p| line.project(p).filter(|&(_, d)| d < 3.0).map(|(s, _)| s)).min_by(f32::total_cmp)?;
         if me.s >= near - 1.0 {
             return None;
         }
@@ -566,7 +644,8 @@ impl Rail {
         // Clear of where the shunting train goes next (a branch beside the
         // line at a turnout).
         if let Some(o) = self.trains.get(by) {
-            let fouls = |s: f32| project_on_poly_within(&o.poly, point_along(&me.poly, s).0, sh.from, sh.to + 300.0).is_some_and(|(_, d)| d < SHUNT_FOUL);
+            let next: Vec<Piece> = pieces_within(&o.poly, sh.from, sh.to + 300.0).collect();
+            let fouls = |s: f32| closest_on(&o.poly, next.iter().copied(), point_along(&me.poly, s).0, sh.from, sh.to + 300.0).is_some_and(|(_, d)| d < SHUNT_FOUL);
             let mut k = 0;
             while fouls(at) && k < 40 && at > me.s {
                 at -= 4.0;
@@ -606,3 +685,71 @@ impl Rail {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod near_line_tests {
+    use super::*;
+
+    /// A line that bends, doubles back beside itself and has a zero-length
+    /// piece in it.
+    fn line() -> Vec<Vec2> {
+        let mut pts: Vec<Vec2> = (0..400).map(|k| Vec2::new(k as f32 * 11.0, (k as f32 * 0.21).sin() * 90.0)).collect();
+        pts.push(pts[399]);
+        pts.extend((0..400).rev().map(|k| Vec2::new(k as f32 * 11.0, (k as f32 * 0.21).sin() * 90.0 + 4.0)));
+        pts
+    }
+
+    fn points() -> impl Iterator<Item = Vec2> {
+        (0..600u64).map(|k| {
+            let r = |s: u64, m: f32| (crate::hash::mix(k, s) % 10_000) as f32 / 10_000.0 * m;
+            Vec2::new(r(1, 4500.0) - 50.0, r(2, 220.0) - 110.0)
+        })
+    }
+
+    /// [r44-tick] Many points held against one line at once find what each
+    /// alone finds against all of it, where the line passes within reach.
+    #[test]
+    fn points_near_a_line_are_placed_as_against_all_of_it() {
+        let pts = line();
+        let all: Vec<Vec2> = points().collect();
+        let found = project_near(&pts, all.iter().copied(), 3.0);
+        assert!(found.iter().flatten().count() > 20, "some lie on it");
+        for (p, f) in all.iter().zip(found) {
+            assert_eq!(f, crate::geom::project_on_poly(&pts, *p).filter(|&(_, d)| d < 3.0), "{p:?}");
+        }
+    }
+
+    /// [r44-tick] And on a stretch of it: a stretch read off once for the
+    /// points of a box answers as a look along the whole line for each.
+    #[test]
+    fn a_stretch_read_once_answers_as_the_line_does() {
+        let pts = line();
+        // The rule as it stood: every piece between the two arc lengths.
+        let plain = |p: Vec2, lo: f32, hi: f32| {
+            let (mut best, mut acc): (Option<(f32, f32)>, f32) = (None, 0.0);
+            for w in pts.windows(2) {
+                let len = w[0].distance(w[1]);
+                if acc + len >= lo && acc <= hi {
+                    let (t, q) = project_on_segment(p, w[0], w[1]);
+                    let s = (acc + t * len).clamp(lo, hi);
+                    let q = if (s - (acc + t * len)).abs() > 1e-3 { point_along(&pts, s).0 } else { q };
+                    let d = p.distance(q);
+                    if best.is_none_or(|(_, bd)| d < bd) {
+                        best = Some((s, d));
+                    }
+                }
+                acc += len;
+            }
+            best
+        };
+        let all: Vec<Vec2> = points().collect();
+        for (k, some) in all.chunks(20).enumerate() {
+            let (lo, hi) = (k as f32 * 300.0 - 100.0, k as f32 * 300.0 + 1900.0);
+            let near = Stretch::near(&pts, lo, hi, some, 3.0);
+            for &p in some {
+                assert_eq!(project_on_poly_within(&pts, p, lo, hi), plain(p, lo, hi), "{p:?}");
+                assert_eq!(near.project(p).filter(|x| x.1 < 3.0), plain(p, lo, hi).filter(|x| x.1 < 3.0), "{p:?} from {lo} to {hi}");
+            }
+        }
+    }
+}

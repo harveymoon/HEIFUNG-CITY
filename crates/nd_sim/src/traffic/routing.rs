@@ -404,7 +404,11 @@ impl LaneNetwork {
         let (found, _expansions, capped) = SEARCH.with(|cell| {
             let mut scratch = cell.borrow_mut();
             scratch.begin(self.lanes.len());
-            self.route_search_in(&mut scratch, start, s_start, goal, s_end, to, d, alt)
+            let mut open = std::mem::take(&mut scratch.open);
+            open.clear();
+            let found = self.route_search_in(&mut scratch, &mut open, start, s_start, goal, s_end, to, d, alt);
+            scratch.open = open;
+            found
         });
         #[cfg(test)]
         LAST_EXPANDED.with(|c| c.set(_expansions as u32));
@@ -442,13 +446,12 @@ impl LaneNetwork {
     /// The route and its cost, the lanes expanded, and whether it gave up
     /// at the cap.
     #[allow(clippy::too_many_arguments)]
-    fn route_search_in(&self, sc: &mut SearchScratch, start: LaneId, s_start: f32, goal: LaneId, s_end: f32, to: Vec2, d: &Detour, alt: bool) -> (Option<(Vec<LaneId>, f32)>, usize, bool) {
+    fn route_search_in(&self, sc: &mut SearchScratch, open: &mut BinaryHeap<Open>, start: LaneId, s_start: f32, goal: LaneId, s_end: f32, to: Vec2, d: &Detour, alt: bool) -> (Option<(Vec<LaneId>, f32)>, usize, bool) {
         let tolls = d.tolls;
         // [r34-offroad] Who may drive the tracks on this search.
         let tracks = self.track_rule(start, goal, d.offroad);
         // [r15-lots] (F10) Or the goal is in a pocket and the caller may go in.
         let start_trapped = self.trap.get(start as usize).copied().unwrap_or(false) || (d.into_traps && self.trap.get(goal as usize).copied().unwrap_or(false));
-        let mut open = BinaryHeap::new();
         probe_add!(SEARCHES, 1);
         let rooms = self.room.get(self);
         // [r24-routing] Goals no search can reach, known without one (the
@@ -470,7 +473,8 @@ impl LaneNetwork {
         let lm = lm_arc.as_deref().and_then(|l| l.as_ref());
         let goal_row = lm.map(|l| l.goal(goal));
         let bound = |n: LaneId| -> f32 {
-            let crow = h * self.lanes[n as usize].end().distance(to);
+            let end = rooms.ends.get(n as usize).copied().unwrap_or_else(|| self.lanes[n as usize].end());
+            let crow = h * end.distance(to);
             match (lm, &goal_row) {
                 (Some(l), Some(g)) => crow.max(l.bound(n, g)),
                 _ => crow,
@@ -551,9 +555,14 @@ impl LaneNetwork {
             }
             let gl = sc.g(lane).expect("a lane on the heap has a cost");
             let here = &self.lanes[lane as usize];
+            // The step onto lane `n` ahead, `fixed` its cost whatever the
+            // traffic; None: not to be taken.
             // [tolls] A toll counts as the detour a driver would take to avoid it.
-            let ahead = here.next.iter().filter(|&&n| self.lanes[n as usize].permitted && !(d.no_turnback && (self.lanes[n as usize].uturn || self.lanes[n as usize].turnaround))).map(|&n| {
+            let ahead = |n: LaneId, fixed: f32| {
                 let l = &self.lanes[n as usize];
+                if !l.permitted || (d.no_turnback && (l.uturn || l.turnaround)) {
+                    return None;
+                }
                 let back = if d.turnback_cost > 0.0 && (l.uturn || l.turnaround) { d.turnback_cost } else { 0.0 };
                 // [r2-traffic] A U-turn is slow and waits on the oncoming
                 // traffic: worth it only when it saves a real detour.
@@ -561,17 +570,8 @@ impl LaneNetwork {
                 // [r2-traffic] And a U-turn into a queue is worse than none:
                 // every vehicle on the lane it turns back into counts more.
                 let back = back + if l.uturn { l.next.first().map_or(0.0, |&e| self.lanes[e as usize].cars.len() as f32 * UTURN_QUEUE_COST) } else { 0.0 };
-                // [r23-roads] The drive and the junction's wait, worked
-                // out once per network (`Rooms::step`).
-                let fixed = match rooms.step.get(n as usize) {
-                    Some(&c) if !c.is_nan() => c,
-                    _ => self.step_cost(lane, n),
-                };
-                if verify {
-                    assert_eq!(fixed.to_bits(), self.step_cost(lane, n).to_bits(), "step cost cache is stale for lane {n}");
-                }
-                (n, fixed + rooms.ring_busy(self, n) + self.rings.penalty(n) + back + if tolls { self.toll_penalty(n) } else { 0.0 })
-            });
+                Some(fixed + rooms.ring_busy(self, n) + self.rings.penalty(n) + back + if tolls { self.toll_penalty(n) } else { 0.0 })
+            };
             // Room on this piece before the solid line of the junction
             // ahead (`change_cost`).
             let (ring, room) = rooms.lanes.get(lane as usize).copied().unwrap_or_else(|| self.lane_room(lane));
@@ -579,8 +579,36 @@ impl LaneNetwork {
                 assert_eq!((ring, room.to_bits()), { let (r, m) = self.lane_room(lane); (r, m.to_bits()) }, "lane room cache is stale for lane {lane}");
             }
             let (late, short) = change_cost(ring, room);
-            let beside = [here.left, here.right].into_iter().flatten().map(|n| (n, LANE_CHANGE_COST + short + CUT_IN_COST * late * self.lanes[n as usize].cars.len() as f32));
-            for (next, step) in ahead.chain(beside) {
+            let onward = here.next.len();
+            for k in 0..onward + 2 {
+                let beside = k >= onward;
+                let Some(next) = (if beside { [here.left, here.right][k - onward] } else { Some(here.next[k]) }) else { continue };
+                // [r23-roads] The drive and the junction's wait, worked
+                // out once per network (`Rooms::step`).
+                let fixed = if beside {
+                    LANE_CHANGE_COST + short
+                } else {
+                    let fixed = match rooms.step.get(next as usize) {
+                        Some(&c) if !c.is_nan() => c,
+                        _ => self.step_cost(lane, next),
+                    };
+                    if verify {
+                        assert_eq!(fixed.to_bits(), self.step_cost(lane, next).to_bits(), "step cost cache is stale for lane {next}");
+                    }
+                    fixed
+                };
+                // [r44-tick] Reached for no more than that already: nothing
+                // the traffic adds (never less than 0) makes this way better.
+                if sc.g(next).is_some_and(|old| old <= gl + fixed) {
+                    debug_assert!(beside || ahead(next, fixed).is_none_or(|step| step >= fixed), "a step cheaper than its fixed part");
+                    continue;
+                }
+                let step = if beside {
+                    fixed + CUT_IN_COST * late * self.lanes[next as usize].cars.len() as f32
+                } else {
+                    let Some(step) = ahead(next, fixed) else { continue };
+                    step
+                };
                 if next == start || d.lanes.contains(&next) || Some((lane, next)) == d.step {
                     continue;
                 }
@@ -951,6 +979,9 @@ pub(crate) struct RoomCache(std::sync::Mutex<Option<(RoomStamp, std::sync::Arc<R
 #[derive(Default)]
 pub(crate) struct Rooms {
     lanes: Vec<(bool, f32)>,
+    /// [r44-tick] Where each lane ends (`Lane::end`), side by side: every
+    /// lane a search reaches is weighed by how far that is from the goal.
+    ends: Vec<Vec2>,
     top: f32,
     /// [r23-roads] Each lane's `step_cost` from the one lane that leads
     /// into it (NaN where several do: worked out in the search).
@@ -1081,7 +1112,7 @@ impl RoomCache {
             }
             ring_lanes.push((lanes, len));
         }
-        let rooms = std::sync::Arc::new(Rooms { lanes, top, step, entry_ring, ring_lanes, alt: Default::default() });
+        let rooms = std::sync::Arc::new(Rooms { lanes, ends: net.lanes.iter().map(Lane::end).collect(), top, step, entry_ring, ring_lanes, alt: Default::default() });
         *m = Some((stamp, rooms.clone()));
         rooms
     }
@@ -1092,41 +1123,39 @@ impl RoomCache {
 #[derive(Default)]
 pub(super) struct SearchScratch {
     search: u32,
-    stamp: Vec<u32>,
-    cost: Vec<f32>,
-    parent: Vec<LaneId>,
+    /// By lane: the search that reached it last, its cost and its parent.
+    lanes: Vec<(u32, f32, LaneId)>,
+    /// The lanes to look at, kept for its room.
+    open: BinaryHeap<Open>,
 }
 
 impl SearchScratch {
     const NONE: LaneId = LaneId::MAX;
 
     fn begin(&mut self, lanes: usize) {
-        if self.stamp.len() < lanes {
-            self.stamp.resize(lanes, 0);
-            self.cost.resize(lanes, 0.0);
-            self.parent.resize(lanes, Self::NONE);
+        if self.lanes.len() < lanes {
+            self.lanes.resize(lanes, (0, 0.0, Self::NONE));
         }
         self.search = self.search.wrapping_add(1);
         if self.search == 0 {
             // Wrapped: forget every old stamp.
-            self.stamp.iter_mut().for_each(|s| *s = 0);
+            self.lanes.iter_mut().for_each(|s| s.0 = 0);
             self.search = 1;
         }
     }
 
     fn g(&self, lane: LaneId) -> Option<f32> {
-        (self.stamp[lane as usize] == self.search).then(|| self.cost[lane as usize])
+        let (search, cost, _) = self.lanes[lane as usize];
+        (search == self.search).then_some(cost)
     }
 
     fn came(&self, lane: LaneId) -> Option<LaneId> {
-        (self.stamp[lane as usize] == self.search && self.parent[lane as usize] != Self::NONE).then(|| self.parent[lane as usize])
+        let (search, _, parent) = self.lanes[lane as usize];
+        (search == self.search && parent != Self::NONE).then_some(parent)
     }
 
     fn set(&mut self, lane: LaneId, cost: f32, parent: Option<LaneId>) {
-        let i = lane as usize;
-        self.stamp[i] = self.search;
-        self.cost[i] = cost;
-        self.parent[i] = parent.unwrap_or(Self::NONE);
+        self.lanes[lane as usize] = (self.search, cost, parent.unwrap_or(Self::NONE));
     }
 }
 

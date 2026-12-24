@@ -122,7 +122,10 @@ pub fn ray_ground(w: &nd_sim::World, o: Vec3, dir: Vec3) -> Option<Vec2> {
     let t = -o.y / dir.y;
     let mut hit = o + dir * t;
     // On a landscape, walk the ray onto the ground.
+    // (The ground as drawn: the pointer is over what is seen.)
     if !w.landscape.is_flat() {
+        let drawn = nd_procgen::drawn_ground::current(w);
+        let surface = |p: Vec2| drawn.as_ref().map_or_else(|| w.surface_height(p), |d| d.surface(w, p));
         // [r25-flags] (PT30-1, Harvey: "still can't select this 'nature
         // park'" on a mountain top) From above, march from the eye to the
         // first ground the ray meets. It used to start where the ray meets
@@ -131,12 +134,12 @@ pub fn ray_ground(w: &nd_sim::World, o: Vec3, dir: Vec3) -> Option<Vec2> {
         // street beyond its top), so a click on a peak picked what lay
         // past it, or nothing.
         if o.y >= 0.0 {
-            if let Some(p) = ray_march(|p| w.surface_height(p), o, dir) {
+            if let Some(p) = ray_march(surface, o, dir) {
                 return Some(p);
             }
         }
         for _ in 0..6 {
-            let h = w.surface_height(Vec2::new(hit.x, hit.z));
+            let h = surface(Vec2::new(hit.x, hit.z));
             let t = (h - o.y) / dir.y;
             let next = o + dir * t;
             let settled = next.distance(hit) < 0.2;
@@ -1990,7 +1993,7 @@ mod r25_camwalk_tests {
             .map(|k| Vec2::new(-half + (k % 200) as f32 / 200.0 * 2.0 * half, -half + (k / 200) as f32 / 200.0 * 2.0 * half))
             .find(|p| coast.at(*p).is_some_and(|s| s.d < -3.0 && s.up() > 9.0))
             .expect("a wide beach");
-        nd_procgen::drawn_ground::install(nd_procgen::drawn_ground::DrawnGround::new(&w));
+        let _drawn = nd_procgen::drawn_ground::TestGround::of(&w);
         let sand = coast.floor(p).unwrap();
         let eye = walk_eye_at(&w, p);
         assert!(sand > 0.5 && (eye - EYE_HEIGHT - sand).abs() < 0.35, "eye {eye} over sand at {sand}");

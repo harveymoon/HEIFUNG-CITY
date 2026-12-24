@@ -448,6 +448,51 @@ fn a_moto_pack_rides_through_town_together_and_breaks_up() {
     assert_eq!((rec.ended, rec.people, spread.to_bits()), (rec2.ended, rec2.people, spread2.to_bits()));
 }
 
+/// [r44-gangs] Works while a pack gathers number every node and lane afresh:
+/// it waits at the same road end and rides from there; the ride is off when
+/// the works take that road end.
+#[test]
+fn a_moto_pack_keeps_its_meet_when_the_roads_are_laid_anew() {
+    let west = Vec2::new(-700.0, 0.0);
+    for meet_goes in [false, true] {
+        let mut w = town(21, false);
+        let folk: Vec<CitizenId> = w.citizens.keys().collect();
+        bikers(&mut w, &folk[8..11]);
+        w.start_moto_pack(Some(west)).expect("a pack rides");
+        let before = w.moto_pack().unwrap().clone();
+        for (id, line) in w.streets_within(800.0) {
+            if line[0] != west {
+                // (The pack still rides out by the avenue's other end.)
+                if !meet_goes {
+                    w.remove_gesture(id);
+                }
+            } else if meet_goes {
+                // The avenue starts at the first cross street now.
+                let mut avenue = w.gesture(id).unwrap().clone();
+                let Gesture::Road { points, .. } = &mut avenue else { unreachable!() };
+                points[0].x = -600.0;
+                w.set_gesture(id, avenue, true);
+            }
+        }
+        w.implement();
+        assert!(w.implement_refused.is_none(), "{:?}", w.implement_refused);
+        if meet_goes {
+            assert!(w.moto_pack().is_none(), "no road end to meet at");
+            assert!(w.traffic.cars.values().all(|c| !c.drive.gang.is_some_and(|g| g.pack)), "the bikers ride home");
+        } else {
+            let p = w.moto_pack().expect("still gathering").clone();
+            let net = &w.traffic.net;
+            assert_ne!(p.exit.0, before.exit.0, "the works numbered the lanes afresh");
+            assert_eq!(w.roads.node(p.entry).pos, west);
+            assert!(net.lanes[p.meet_lane as usize].point_at(p.meet_s).0.distance(before.meet) < 0.01, "the same place on the lane in");
+            assert!(net.lanes[p.exit.0 as usize].end().x.abs() > 690.0, "out by a road end");
+            assert!(run(&mut w, 200, |w| w.moto_pack().is_some_and(|p| p.stage == crate::street_events::MotoStage::Riding)), "the pack set off");
+        }
+        run(&mut w, 600, |w| w.moto_pack().is_none());
+        assert!(w.moto_pack().is_none(), "the ride ended");
+    }
+}
+
 #[test]
 fn a_moto_pack_runs_reds_and_weaves_through_traffic() {
     let mut reds = 0;

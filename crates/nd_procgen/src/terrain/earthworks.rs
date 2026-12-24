@@ -5,7 +5,7 @@
 //! ([`earthwork_walls`]), so probes and tests can count loose pieces and
 //! steps along a wall.
 
-use super::works::{in_other_band, on_other_way, BENCH_WALL_MIN};
+use super::works::{in_other_band, on_other_way, on_other_way_under, BENCH_WALL_MIN};
 use crate::buildings::parts::{mul, rgba};
 use crate::surface::{Geometry, Surface};
 use glam::{Vec2, Vec3};
@@ -67,8 +67,10 @@ pub fn earthwork_wall_pieces(world: &World) -> Vec<Vec<WallPiece>> {
         if seg.tunnel || !cut_out(world, &holds, sid) {
             continue;
         }
+        let Some(h) = earthwork_hole(world, &holds, sid) else { continue };
+        let floor = Floor::new(world, &holds, sid, &h);
         for sgn in [-1.0f32, 1.0] {
-            runs.extend(held_edge(world, &holds, &probe, sid, sgn).runs);
+            runs.extend(held_edge(world, &holds, &probe, &floor, sgn).runs);
         }
     }
     runs
@@ -87,6 +89,7 @@ pub fn earthwork_wall_pieces_4m(world: &World) -> Vec<Vec<WallPiece>> {
 /// (the walls before r27).
 fn bench_wall_runs(world: &World, holds: &[Option<Hold>], probe: &crate::lot_ground::TerrainProbe, every: bool) -> Vec<Vec<WallPiece>> {
     let roads = &world.roads;
+    let edge = world.landscape.land_half();
     let mut runs: Vec<Vec<WallPiece>> = Vec::new();
     for (sid, seg) in roads.alive_segments() {
         if seg.tunnel {
@@ -118,6 +121,12 @@ fn bench_wall_runs(world: &World, holds: &[Option<Hold>], probe: &crate::lot_gro
         for k in 0..steps {
             let (t0, t1) = (k as f32 / steps as f32, (k + 1) as f32 / steps as f32);
             let (p0, p1) = (a.lerp(b, t0), a.lerp(b, t1));
+            // [r44-bends] Past the map's edge the land is drawn up to the way
+            // (`horizon::far_ground`), not to the height the wall would hold:
+            // the walls stood free beside the highways out there.
+            if [p0, p1].iter().any(|p| p.x.abs().max(p.y.abs()) > edge) {
+                continue;
+            }
             let (r0, r1) = (world.road_height(sid, t0), world.road_height(sid, t1));
             for (si, sgn) in [-1.0f32, 1.0].into_iter().enumerate() {
                 let out2 = side * sgn;
@@ -209,8 +218,9 @@ fn cut_out(world: &World, holds: &[Option<Hold>], sid: SegmentId) -> bool {
 /// [r27-junctionlook] Where a held way's wall face stands at one of its ends
 /// on side `sgn`: the face's corner, mitred with the next held cutting or
 /// fill where the way just carries on through the node (two ways meet
-/// there), else square, `ext` metres past the node.
-fn face_corner(world: &World, holds: &[Option<Hold>], sid: SegmentId, sgn: f32, at_b: bool, ext: f32) -> (Vec2, bool) {
+/// there), else square, `ext` metres past the node. With the way it is mitered
+/// with.
+fn face_corner(world: &World, holds: &[Option<Hold>], sid: SegmentId, sgn: f32, at_b: bool, ext: f32) -> (Vec2, Option<SegmentId>) {
     let roads = &world.roads;
     let seg = roads.segment(sid);
     let (a, b) = roads.segment_points(sid);
@@ -223,20 +233,19 @@ fn face_corner(world: &World, holds: &[Option<Hold>], sid: SegmentId, sgn: f32, 
         if cut_out(world, holds, o) {
             let os = roads.segment(o);
             let (oa, ob) = roads.segment_points(o);
-            let od = (ob - oa).normalize_or_zero();
-            let mut oo = od.perp();
-            if oo.dot(out) < 0.0 {
-                oo = -oo;
-            }
+            // The same side of the other way, followed through the node (past a
+            // right angle that is no longer the one that points the same way).
+            let leaves = if os.a == n { ob - oa } else { oa - ob }.normalize_or_zero();
+            let oo = leaves.perp() * out.dot(away.perp()).signum();
             let (oface, _) = nd_sim::landscape::held_band(os, holds[o.0 as usize].unwrap_or(Hold::Cut));
             let m = (out + oo).normalize_or_zero();
             let c = m.dot(out);
             if c > 0.3 && (oface - face).abs() < 0.5 {
-                return (p + m * (face / c), true);
+                return (p + m * (face / c), Some(o));
             }
         }
     }
-    (p + out * face + away * ext, false)
+    (p + out * face + away * ext, None)
 }
 
 /// [r27-junctionlook] How far past a node the ground's hole runs where the
@@ -260,13 +269,282 @@ const BRIDGE_GAP: f32 = 6.0;
 /// (no sky seen through the ground at a junction's corner).
 const FLOOR_DROP: f32 = 0.04;
 
+/// [r44-bends] Another way at one end of a held way, for the height of the
+/// floor there.
+pub(super) struct Meet {
+    way: SegmentId,
+    /// Their node, the direction the other way leaves it in, and how much
+    /// that climbs per meter.
+    at: Vec2,
+    away: Vec2,
+    climb: f32,
+    /// How far from the node the two are drawn into each other.
+    reach: f32,
+    /// The held way bends into this one, toward this side of it. (None: they
+    /// meet in a junction.)
+    bend: Option<f32>,
+    /// Where they meet in a junction that has a pad, its corner between the
+    /// two: on which side of the held way, how far along it from the node, and
+    /// the height of the lower of the two there.
+    pad: Option<(f32, f32, f32)>,
+}
+
+/// The ways that held way `sid` meets at its end.
+pub(super) fn meets(world: &World, holds: &[Option<Hold>], sid: SegmentId, at_b: bool) -> Vec<Meet> {
+    let roads = &world.roads;
+    let seg = roads.segment(sid);
+    let half = |s: &nd_sim::roads::Segment| if s.is_street() { s.corridor_half_width() } else { s.half_width() };
+    let (a, b) = roads.segment_points(sid);
+    let (n, dir) = (if at_b { seg.b } else { seg.a }, (b - a).normalize_or_zero());
+    let away = if at_b { -dir } else { dir };
+    let others: Vec<SegmentId> = roads.node(n).segments.iter().copied().filter(|&o| o != sid && roads.segment(o).alive && !roads.segment(o).tunnel).collect();
+    let (face, _) = nd_sim::landscape::held_band(seg, holds[sid.0 as usize].unwrap_or(Hold::Cut));
+    let bends = others.len() == 1;
+    others
+        .into_iter()
+        .map(|way| {
+            let o = roads.segment(way);
+            let (oa, ob) = roads.segment_points(way);
+            let od = if o.a == n { ob - oa } else { oa - ob }.normalize_or_zero();
+            let (cos, sin) = (away.dot(od), away.perp_dot(od).abs());
+            // Twice as far as the inner corner of the two (as
+            // `street::profile` lays a bend); to the junction's mouth.
+            let reach = if bends { 2.0 * face * sin / (1.0 - cos).max(0.1) + 0.5 } else { ((half(o) + half(seg) * cos) / sin.max(0.35)).clamp(half(o), 25.0) + 6.0 };
+            let along = |id: SegmentId, from_b: bool, len: f32, s: f32| {
+                let t = (s / len.max(0.1)).clamp(0.0, 1.0);
+                world.road_height(id, if from_b { 1.0 - t } else { t })
+            };
+            let (long, side) = (oa.distance(ob), dir.perp().dot(od).signum());
+            let pad = (!bends && o.is_street() && crate::street::pad_node(roads, n)).then(|| {
+                let s = reach - 6.0;
+                let c = away * s + dir.perp() * side * half(seg);
+                (side, s, along(sid, at_b, a.distance(b), s).min(along(way, o.b == n, long, c.dot(od))))
+            });
+            let climb = (along(way, o.b == n, long, long) - along(way, o.b == n, long, 0.0)) / long.max(0.1);
+            Meet { way, at: roads.node(n).pos, away: od, climb, reach, bend: bends.then_some(side), pad }
+        })
+        .collect()
+}
+
+/// The height of what lies beside way `sid` at `p`, `s` meters along it on
+/// side `sgn`: the way's own, but never over the street as drawn, which
+/// leaves it where it meets others. At a bend's inner corner that lies
+/// between the two, and a junction's pad falls with the ways that fall from
+/// it (as steeply as their first piece: a ring's are short), toward its
+/// corners with the held way itself too.
+pub(super) fn height_beside(world: &World, sid: SegmentId, ends: &[Vec<Meet>; 2], sgn: f32, p: Vec2, s: f32) -> f32 {
+    let (a, b) = world.roads.segment_points(sid);
+    let len = a.distance(b).max(0.01);
+    let own = world.road_height(sid, (s / len).clamp(0.0, 1.0));
+    ends.iter().zip([s, len - s]).flat_map(|(meets, from)| meets.iter().filter(move |o| from < o.reach).map(move |o| (o, from))).fold(own, |y, (o, from)| {
+        match o.bend {
+            Some(side) if side == sgn => {
+                let (oa, ob) = world.roads.segment_points(o.way);
+                y.min(world.road_height(o.way, nd_sim::roads::project_on_segment(p, oa, ob).0))
+            }
+            Some(_) => y,
+            None => {
+                let y = y.min(own + o.climb.min(0.0) * (p - o.at).dot(o.away).max(0.0));
+                o.pad.filter(|(side, corner, _)| *side == sgn && from < *corner).map_or(y, |(.., low)| y.min(low))
+            }
+        }
+    })
+}
+
+/// [r44-bends] The floor under the hole of a held way: how high it lies, for
+/// what is drawn there (`held_floor`) and for the walls and skirts at the edge
+/// of the land, which reach down to it.
+pub(super) struct Floor<'w> {
+    world: &'w World,
+    sid: SegmentId,
+    a: Vec2,
+    dir: Vec2,
+    ends: [Vec<Meet>; 2],
+    /// Lower ways within the hole (a ramp falling away from its highway, a
+    /// street in the next cutting): the floor goes under them, in cells of
+    /// `CELL` meters. It covered their lanes. (The piece the way goes on into
+    /// is seen to by `height_beside`.)
+    lower: Vec<SegmentId>,
+    /// And the roads of tunnels: where one lies less than `ROOF` meters beneath
+    /// it, no roof fits between the two (a street coming down to meet one).
+    open: Vec<SegmentId>,
+}
+
+impl<'w> Floor<'w> {
+    const CELL: f32 = 2.0;
+    const ROOF: f32 = 5.0;
+
+    /// Under hole `h` of way `sid`.
+    pub(super) fn new(world: &'w World, holds: &[Option<Hold>], sid: SegmentId, h: &[Vec2]) -> Self {
+        let roads = &world.roads;
+        let (a, b) = roads.segment_points(sid);
+        let ends = [false, true].map(|at_b| meets(world, holds, sid, at_b));
+        let around = h.iter().map(|p| nd_sim::roads::project_on_segment(*p, a, b).1.distance(*p)).fold(0.0, f32::max);
+        let mut lower = super::works::lower_ways(world, &[], sid, around);
+        lower.retain(|o| !super::works::leads_on(roads, sid, *o));
+        let around = Vec2::splat(around + 20.0);
+        let open = roads.segments_in_box(a.min(b) - around, a.max(b) + around).filter(|&o| o != sid && roads.segment(o).alive && roads.segment(o).tunnel).collect();
+        Self { world, sid, a, dir: (b - a).normalize_or_zero(), ends, lower, open }
+    }
+
+    /// Its height at `p` as far as the way itself and those it meets go, and
+    /// under a lower way there.
+    fn at(&self, p: Vec2) -> (f32, Option<f32>) {
+        let off = p - self.a;
+        let y = height_beside(self.world, self.sid, &self.ends, off.dot(self.dir.perp()).signum(), p, off.dot(self.dir));
+        // (Any way lower than it: a verge may lie 10 cm over one.)
+        let drop = |ways: &[SegmentId]| super::works::verge_drop_in(self.world, ways, p, y + 0.1, Self::CELL);
+        let roads = self.open.iter().filter_map(|o| drop(&[*o])).filter(|h| y - h < Self::ROOF);
+        (y, drop(&self.lower).into_iter().chain(roads).reduce(f32::min))
+    }
+
+    fn height(&self, p: Vec2) -> f32 {
+        let (y, drop) = self.at(p);
+        drop.map_or(y, |d| d.min(y))
+    }
+
+    /// The lowest it lies within a cell of `p` along `d`.
+    fn low(&self, p: Vec2, d: Vec2) -> f32 {
+        [-Self::CELL, 0.0, Self::CELL].map(|s| self.height(p + d * s)).into_iter().fold(f32::MAX, f32::min)
+    }
+}
+
+/// The floor under the whole hole `h` of a way (its corners on side -1
+/// from `a` to `b`, then on side 1 back), `FLOOR_DROP` under the way there.
+/// [r44-bends] Each point of its two edges lies by its own place
+/// along the way. A strip across it had one height, that of its middle: with
+/// the ends of the hole mitered one way at one bend and the other way at the
+/// next, one edge of a climbing street's floor came out meters further up the
+/// climb and stood over the lanes the whole way between the bends
+/// ([`height_beside`]).
+pub(super) fn held_floor(floor: &Floor, h: &[Vec2], m: &mut crate::mesh::MeshData, color: [f32; 4]) {
+    let (world, sid, ends) = (floor.world, floor.sid, &floor.ends);
+    let (a, b) = world.roads.segment_points(sid);
+    let (len, dir) = (a.distance(b), floor.dir);
+    if !floor.lower.is_empty() || !floor.open.is_empty() {
+        let cells = |d: f32| (d / Floor::CELL).ceil().max(1.0) as usize;
+        let (n, c) = (cells(h[0].distance(h[1]).max(h[3].distance(h[2]))), cells(h[0].distance(h[3]).max(h[1].distance(h[2]))));
+        let at = |i: usize, j: usize| {
+            let (u, t) = (i as f32 / n as f32, j as f32 / c as f32);
+            let p = h[0].lerp(h[1], u).lerp(h[3].lerp(h[2], u), t);
+            let (y, drop) = floor.at(p);
+            (Vec3::new(p.x, y, p.y), drop)
+        };
+        let grid: Vec<Vec<(Vec3, Option<f32>)>> = (0..=n).map(|i| (0..=c).map(|j| at(i, j)).collect()).collect();
+        if grid.iter().flatten().any(|(_, drop)| drop.is_some()) {
+            let v = |i: usize, j: usize| {
+                let (p, drop) = grid[i][j];
+                Vec3::new(p.x, drop.map_or(p.y, |d| d.min(p.y)) - FLOOR_DROP, p.z)
+            };
+            for (i, j) in (0..n).flat_map(|i| (0..c).map(move |j| (i, j))) {
+                m.quad_facing([v(i, j), v(i + 1, j), v(i + 1, j + 1), v(i, j + 1)], Vec3::Y, color);
+            }
+            return;
+        }
+    }
+    // Each edge from end to end: a point every 2 m, and abreast of the nodes.
+    let edge = |sgn: f32, p0: Vec2, p1: Vec2| -> Vec<(f32, Vec3)> {
+        let (s0, s1) = ((p0 - a).dot(dir), (p1 - a).dot(dir));
+        let inside = |s: &f32| *s > s0 + 0.05 && *s < s1 - 0.05;
+        let mut at: Vec<f32> = (0..=(len / 2.0) as usize).map(|k| k as f32 * 2.0).chain([len]).filter(inside).collect();
+        at.insert(0, s0);
+        at.push(s1);
+        at.into_iter()
+            .map(|s| {
+                let p = if s1 - s0 > 1e-3 { p0.lerp(p1, (s - s0) / (s1 - s0)) } else if s == s0 { p0 } else { p1 };
+                (s, Vec3::new(p.x, height_beside(world, sid, ends, sgn, p, s) - FLOOR_DROP, p.y))
+            })
+            .collect()
+    };
+    let (l, r) = (edge(-1.0, h[0], h[1]), edge(1.0, h[3], h[2]));
+    // Triangles across, on to whichever edge's next point comes first.
+    let (mut i, mut j) = (0, 0);
+    while i + 1 < l.len() || j + 1 < r.len() {
+        let (p, q) = (l[i].1, r[j].1);
+        let next = if j + 1 >= r.len() || (i + 1 < l.len() && l[i + 1].0 <= r[j + 1].0) {
+            i += 1;
+            l[i].1
+        } else {
+            j += 1;
+            r[j].1
+        };
+        m.tri_facing(p, q, next, Vec3::Y, color);
+    }
+}
+
+/// (From, to, low/high at from, low/high at to): double-sided.
+type Skirt = (Vec2, Vec2, (f32, f32), (f32, f32));
+
+/// A point on the edge of a held way's hole: where, the drawn ground just
+/// beyond, and what a skirt there spans: from under the lower of floor and
+/// ground to over the higher.
+#[derive(Clone, Copy)]
+struct Rim {
+    p: Vec2,
+    g: f32,
+    span: (f32, f32),
+    /// Do the two part there?
+    parts: bool,
+}
+
+impl Rim {
+    /// The way (or its floor, where another way's paving lies) `r` high, its
+    /// floor `f`, `low` at the lowest within a cell.
+    fn new(p: Vec2, g: f32, r: f32, f: f32, low: f32) -> Self {
+        Self { p, g, span: (low.min(g) - 0.3, (r + 0.03).max(g + 0.05)), parts: (g - r).abs() > 0.1 || (g - f).abs() > 0.1 }
+    }
+
+    fn lerp(&self, o: &Self, t: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Self { p: self.p.lerp(o.p, t), g: mix(self.g, o.g), span: (mix(self.span.0, o.span.0), mix(self.span.1, o.span.1)), parts: self.parts || o.parts }
+    }
+}
+
+/// [r44-bends] The part of the edge of a hole from `p` to `q` (as shares of it)
+/// where the land beyond, by `out`, is not cut for another way too.
+pub(super) fn uncut(cuts: &crate::holes::HoleSet, p: Vec2, q: Vec2, out: Vec2) -> Option<(f32, f32)> {
+    let cut = |t: f32| cuts.contains(p.lerp(q, t) + out);
+    // To within a centimeter of where the other cut begins.
+    let clear = |mut whole: f32, mut gone: f32| {
+        for _ in 0..6 {
+            let mid = (whole + gone) * 0.5;
+            *if cut(mid) { &mut gone } else { &mut whole } = mid;
+        }
+        whole
+    };
+    match (cut(0.0), cut(1.0)) {
+        (false, false) => Some((0.0, 1.0)),
+        (false, true) => Some((0.0, clear(0.0, 1.0))),
+        (true, false) => Some((clear(1.0, 0.0), 1.0)),
+        (true, true) => None,
+    }
+}
+
+/// [r44-bends] The skirt from `p` to `q` on the edge of held way `sid`'s hole
+/// (`out`: away from it) where no wall stands. None where the land beyond is
+/// cut for another way too, or lies at the floor's height; under another way's
+/// paving it ends below that.
+fn land_edge(world: &World, probe: &crate::lot_ground::TerrainProbe, sid: SegmentId, p: Rim, q: Rim, out: Vec2) -> Option<Skirt> {
+    let beyond = |o: Rim| o.p + out * 0.05;
+    if !(p.parts || q.parts) {
+        return None;
+    }
+    let (t0, t1) = uncut(probe.cut_ways(), p.p, q.p, out * 0.05)?;
+    let (p, q) = (p.lerp(&q, t0), p.lerp(&q, t1));
+    let span = |o: Rim| {
+        let over = super::works::other_way_surface(world, sid, &[], beyond(o)).filter(|h| *h > o.g);
+        (o.span.0, over.map_or(o.span.1, |h| o.span.1.min(h - 0.02)))
+    };
+    let (a, b) = (span(p), span(q));
+    (a.1 - a.0 > 0.1 && b.1 - b.0 > 0.1).then_some((p.p, q.p, a, b))
+}
+
 /// [r27-junctionlook] One side of a held way: its wall runs, the skirts
 /// closing the ground's hole where no wall stands, and the verge from the
 /// paving to the face.
 struct HeldEdge {
     runs: Vec<Vec<WallPiece>>,
-    /// (from, to, low/high at from, low/high at to, out): double-sided.
-    skirts: Vec<(Vec2, Vec2, (f32, f32), (f32, f32))>,
+    skirts: Vec<Skirt>,
     /// The verge strip: (inner a, inner b, face a, face b, height a, b).
     verge: Vec<(Vec2, Vec2, Vec2, Vec2, f32, f32)>,
 }
@@ -283,7 +561,8 @@ pub const HELD_COPING: f32 = 0.5;
 /// way (0.6 m in a cutting, 0.9 m on a fill), with its back face down to the
 /// ground where that lies lower. It stops where another way's paving or
 /// wall band comes, with a skirt closing the ground's edge there.
-fn held_edge(world: &World, holds: &[Option<Hold>], probe: &crate::lot_ground::TerrainProbe, sid: SegmentId, sgn: f32) -> HeldEdge {
+fn held_edge(world: &World, holds: &[Option<Hold>], probe: &crate::lot_ground::TerrainProbe, floor: &Floor, sgn: f32) -> HeldEdge {
+    let sid = floor.sid;
     let roads = &world.roads;
     let seg = roads.segment(sid);
     let hold = holds[sid.0 as usize].unwrap_or(Hold::Cut);
@@ -307,6 +586,9 @@ fn held_edge(world: &World, holds: &[Option<Hold>], probe: &crate::lot_ground::T
     ts.extend((1..n).map(|k| k as f32 / n as f32));
     ts.sort_by(|x, y| x.total_cmp(y));
     ts.dedup_by(|x, y| (*x - *y).abs() * side_len < 0.25);
+    // (Always to the side's very end: where the ground bends close to it, the
+    // wall stopped up to 25 cm short of the corner.)
+    *ts.last_mut().expect("a side has its two ends") = 1.0;
     let parapet = if hold == Hold::Fill { 0.9 } else { 0.6 };
     #[derive(Clone, Copy, PartialEq)]
     enum St {
@@ -333,9 +615,14 @@ fn held_edge(world: &World, holds: &[Option<Hold>], probe: &crate::lot_ground::T
             let r = world.road_height(sid, (along / len).clamp(0.0, 1.0));
             let g = probe.height(q + out * 0.02);
             let gb = probe.height(q + out * (HELD_COPING + 0.05));
-            let st = if on_other_way(roads, sid, q) {
+            // (A way on a deck or a hillside far above is not in its way.)
+            let top = (g + 0.15).max(r + parapet);
+            // Nor is the way it bends into: its paving reaches the face at the
+            // corner, and the walls stopped 2 m short of it on both sides.
+            let covered = |p: Vec2| on_other_way_under(world, sid, p, top, &[mitre_a, mitre_b]);
+            let st = if covered(q) {
                 St::Covered
-            } else if on_other_way(roads, sid, q + out * HELD_COPING) || in_other_band(world, holds, sid, q) {
+            } else if covered(q + out * HELD_COPING) || in_other_band(world, holds, sid, q) {
                 St::Skirt
             } else {
                 St::Wall
@@ -376,7 +663,7 @@ fn held_edge(world: &World, holds: &[Option<Hold>], probe: &crate::lot_ground::T
     // A short run not carried on by the next held way's wall: a skirt.
     for (i, j) in wall_runs(&stations) {
         let length = stations[i].q.distance(stations[j].q);
-        let carried = (i == 0 && mitre_a) || (j == last && mitre_b);
+        let carried = (i == 0 && mitre_a.is_some()) || (j == last && mitre_b.is_some());
         if length < SHORT_RUN && !carried {
             for s in &mut stations[i..=j] {
                 s.st = St::Skirt;
@@ -392,17 +679,27 @@ fn held_edge(world: &World, holds: &[Option<Hold>], probe: &crate::lot_ground::T
             let top = |s: &Station| (s.g + 0.15).max(s.r + parapet);
             let (t0, t1) = (top(s0), top(s1));
             let back = if s0.thin || s1.thin { 0.2 } else { HELD_COPING };
-            run.push(WallPiece { sid, a: s0.q, b: s1.q, out, back, foot_a: s0.r - 0.5, foot_b: s1.r - 0.5, top_a: t0, top_b: t1, outer_foot: Some((s0.gb.min(t0) - 0.3, s1.gb.min(t1) - 0.3)), kind: if hold == Hold::Fill { WallKind::Fill } else { WallKind::Cut } });
+            let foot = |s: &Station| (s.r - 0.5).min(floor.low(s.q, dir) - 0.3);
+            run.push(WallPiece { sid, a: s0.q, b: s1.q, out, back, foot_a: foot(s0), foot_b: foot(s1), top_a: t0, top_b: t1, outer_foot: Some((s0.gb.min(t0) - 0.3, s1.gb.min(t1) - 0.3)), kind: if hold == Hold::Fill { WallKind::Fill } else { WallKind::Cut } });
             continue;
         }
         if !run.is_empty() {
             e.runs.push(std::mem::take(&mut run));
         }
-        if s0.st != St::Covered && s1.st != St::Covered {
-            let span = |s: &Station| (s.r.min(s.g) - 0.3, (s.r + 0.03).max(s.g + 0.05));
-            if (s0.g - s0.r).abs() > 0.1 || (s1.g - s1.r).abs() > 0.1 {
-                e.skirts.push((s0.q, s1.q, span(s0), span(s1)));
+        let bare = s0.st != St::Covered && s1.st != St::Covered;
+        let [p, q] = [s0, s1].map(|s| {
+            let f = floor.height(s.q);
+            Rim::new(s.q, s.g, if bare { s.r } else { f }, f, floor.low(s.q, dir))
+        });
+        if bare {
+            if p.parts || q.parts {
+                e.skirts.push((p.p, q.p, p.span, q.span));
             }
+        } else {
+            // Another way's line runs here, but the land may not be cut for
+            // it (beside a ramp's last meters before its highway): the sky
+            // showed under the land's edge.
+            e.skirts.extend((0..4).filter_map(|k| land_edge(world, probe, sid, p.lerp(&q, k as f32 / 4.0), p.lerp(&q, (k + 1) as f32 / 4.0), out)));
         }
     }
     if !run.is_empty() {
@@ -417,15 +714,18 @@ fn held_edge(world: &World, holds: &[Option<Hold>], probe: &crate::lot_ground::T
 /// verge and its walls are drawn there, and the coarse ground mesh never
 /// shows through the road or stands in steps along it.
 pub fn earthwork_holes(world: &World) -> Vec<Vec<Vec2>> {
+    earthwork_holes_of(world, &earthwork_holds(world))
+}
+
+pub(crate) fn earthwork_holes_of(world: &World, holds: &[Option<Hold>]) -> Vec<Vec<Vec2>> {
     if world.landscape.is_flat() {
         return Vec::new();
     }
-    let holds = earthwork_holds(world);
     let roads = &world.roads;
     roads
         .alive_segments()
-        .filter(|(sid, s)| !s.tunnel && cut_out(world, &holds, *sid))
-        .filter_map(|(sid, _)| earthwork_hole(world, &holds, sid))
+        .filter(|(sid, s)| !s.tunnel && cut_out(world, holds, *sid))
+        .filter_map(|(sid, _)| earthwork_hole(world, holds, sid))
         .collect()
 }
 
@@ -441,37 +741,40 @@ fn earthwork_hole(world: &World, holds: &[Option<Hold>], sid: SegmentId) -> Opti
 }
 
 /// Draw every held way's retaining walls ([`earthwork_wall_pieces`]).
-pub fn earthwork_walls(world: &World, g: &mut Geometry, concrete: [f32; 3]) {
+pub fn earthwork_walls(world: &World, probe: &crate::lot_ground::TerrainProbe, g: &mut Geometry, concrete: [f32; 3]) {
     let wall = rgba(mul(concrete, 0.75));
     let coping = rgba(mul(concrete, 0.6));
     let m = g.part(Surface::Concrete);
     let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
     let verge_c = rgba(mul(concrete, 0.7));
     let holds = earthwork_holds(world);
-    let probe = crate::lot_ground::TerrainProbe::new(world);
     {
         for (sid, seg) in world.roads.alive_segments() {
             if seg.tunnel || !cut_out(world, &holds, sid) {
                 continue;
             }
-            // The floor under the whole hole, in strips across it.
-            if let Some(h) = earthwork_hole(world, &holds, sid) {
-                let (a, b) = world.roads.segment_points(sid);
-                let (len, dir) = (a.distance(b), (b - a).normalize_or_zero());
-                let n = (h[0].distance(h[1]).max(h[3].distance(h[2])) / 2.0).ceil().max(1.0) as usize;
-                let at = |k: usize| {
-                    let t = k as f32 / n as f32;
-                    let (l, r) = (h[0].lerp(h[1], t), h[3].lerp(h[2], t));
-                    let y = world.road_height(sid, (((l + r) * 0.5 - a).dot(dir) / len).clamp(0.0, 1.0)) - FLOOR_DROP;
-                    (l, r, y)
+            let skirt = |m: &mut crate::mesh::MeshData, (q0, q1, (l0, h0), (l1, h1)): Skirt, out: Vec3| {
+                let quad = [v(q0, l0), v(q1, l1), v(q1, h1), v(q0, h0)];
+                m.quad_facing(quad, out, wall);
+                m.quad_facing(quad, -out, wall);
+            };
+            let Some(h) = earthwork_hole(world, &holds, sid) else { continue };
+            let floor = Floor::new(world, &holds, sid, &h);
+            held_floor(&floor, &h, m, verge_c);
+            // Across its ends, a meter at a time.
+            for (l, r, out) in [(h[0], h[3], -floor.dir), (h[1], h[2], floor.dir)] {
+                let n = l.distance(r).ceil().max(1.0) as usize;
+                let rim = |k: usize| {
+                    let p = l.lerp(r, k as f32 / n as f32);
+                    let f = floor.height(p);
+                    Rim::new(p, probe.height(p + out * 0.02), f, f, floor.low(p, (r - l).normalize_or_zero()))
                 };
-                for k in 0..n {
-                    let ((l0, r0, y0), (l1, r1, y1)) = (at(k), at(k + 1));
-                    m.quad_facing([v(l0, y0), v(l1, y1), v(r1, y1), v(r0, y0)], Vec3::Y, verge_c);
+                for s in (0..n).filter_map(|k| land_edge(world, probe, sid, rim(k), rim(k + 1), out)) {
+                    skirt(m, s, Vec3::new(out.x, 0.0, out.y));
                 }
             }
             for sgn in [-1.0f32, 1.0] {
-                let e = held_edge(world, &holds, &probe, sid, sgn);
+                let e = held_edge(world, &holds, probe, &floor, sgn);
                 let out = {
                     let (a, b) = world.roads.segment_points(sid);
                     let d = (b - a).normalize_or_zero().perp() * sgn;
@@ -480,10 +783,8 @@ pub fn earthwork_walls(world: &World, g: &mut Geometry, concrete: [f32; 3]) {
                 for (c0, c1, q0, q1, h0, h1) in e.verge {
                     m.quad_facing([v(c0, h0), v(c1, h1), v(q1, h1), v(q0, h0)], Vec3::Y, verge_c);
                 }
-                for (q0, q1, (l0, h0), (l1, h1)) in e.skirts {
-                    let quad = [v(q0, l0), v(q1, l1), v(q1, h1), v(q0, h0)];
-                    m.quad_facing(quad, out, wall);
-                    m.quad_facing(quad, -out, wall);
+                for s in e.skirts {
+                    skirt(m, s, out);
                 }
                 for run in &e.runs {
                     draw_run(m, run, wall, coping, true);
@@ -491,7 +792,7 @@ pub fn earthwork_walls(world: &World, g: &mut Geometry, concrete: [f32; 3]) {
             }
         }
     }
-    for run in bench_wall_runs(world, &holds, &probe, false) {
+    for run in bench_wall_runs(world, &holds, probe, false) {
         draw_run(m, &run, wall, coping, false);
     }
 }
@@ -527,5 +828,5 @@ fn draw_run(m: &mut crate::mesh::MeshData, run: &[WallPiece], wall: [f32; 4], co
 /// ways within `within` (m2): the copings of their wing walls past a
 /// metre deep.
 pub fn underpass_apron_area(world: &World, within: &dyn Fn(Vec2) -> bool) -> f32 {
-    super::works::underpass_walls(world, &mut Geometry::default(), [0.5; 3], [0.4; 3], within)
+    super::works::underpass_walls(world, &crate::lot_ground::TerrainProbe::new(world), &mut Geometry::default(), [0.5; 3], [0.4; 3], within)
 }

@@ -126,9 +126,9 @@ impl FarGround {
 /// The far ground round the playable ground: `near(p)` is the map's own
 /// ground under it (the built ground, graded to the ways running out, or
 /// the flat map's hills), and the far land adds its coast, rivers, islands
-/// and ranges past the seam. `seam` holds the playable ground's edge. None
-/// once `halt` says stop.
-pub fn far_ground(far: &FarLand, near: &(dyn Fn(Vec2) -> f32 + Sync), seam: &Seam, palette: &Palette, halt: &(dyn Fn() -> bool + Sync)) -> Option<FarGround> {
+/// and ranges past the seam. `ways` are the map's, some running on out there;
+/// `seam` holds the playable ground's edge. None once `halt` says stop.
+pub fn far_ground(far: &FarLand, near: &(dyn Fn(Vec2) -> f32 + Sync), ways: &[ways::WayPiece], seam: &Seam, palette: &Palette, halt: &(dyn Fn() -> bool + Sync)) -> Option<FarGround> {
     let land = far.landscape();
     let colours = LandColours::for_land(land, palette);
     let fine = Fbm::<Perlin>::new(land.params.seed as u32 ^ 99).set_octaves(3);
@@ -203,7 +203,16 @@ pub fn far_ground(far: &FarLand, near: &(dyn Fn(Vec2) -> f32 + Sync), seam: &Sea
         }
         now
     };
-    let heights = rings::par_map(&grid.verts, |&(p, cell)| if stop() { 0.0 } else { shore(p, cell) });
+    let mut heights = rings::par_map(&grid.verts, |&(p, cell)| if stop() { 0.0 } else { shore(p, cell) });
+    // [r44-bends] The cuttings the ways run out in are narrower than these
+    // cells: from one vertex to the next the ground ran over the highway, and
+    // it showed only in stretches. No corner of a cell a way crosses stands
+    // higher than the way does there.
+    for way in ways {
+        let at = |t: f32| way.a.y + (way.b.y - way.a.y) * t;
+        grid.along(Vec2::new(way.a.x, way.a.z), Vec2::new(way.b.x, way.b.z), way.half, |k, from, to| heights[k] = heights[k].min(at(from)).min(at(to)));
+    }
+    let heights = heights;
     let sample = |k: usize| -> Sample {
         let (p, cell) = grid.verts[k];
         if let Some(s) = seam.get(p) {

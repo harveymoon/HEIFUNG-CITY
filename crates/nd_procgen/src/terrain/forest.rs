@@ -1142,6 +1142,35 @@ mod tests {
         assert_eq!(plant_yard(&mut again, &pal, &poly, &streets), (0, 0), "a paved lot");
     }
 
+    /// [r44-tidy] A yard's own trees stand well off the house: no trunk
+    /// within 3 m of its walls (the rule is 3.2 m; a trunk is not a point),
+    /// and some near enough to show that the rule is what keeps them there.
+    #[test]
+    fn yard_trees_keep_off_the_house() {
+        use crate::color::rgba;
+        use crate::surface::Surface;
+        let pal = Palette { flora: Flora::Leafy, ..Palette::default() };
+        let mut nearest: Vec<f32> = Vec::new();
+        for k in 0..40 {
+            let lo = Vec2::new(k as f32 * 53.0, k as f32 * 31.0);
+            let poly = [lo, lo + Vec2::new(26.0, 0.0), lo + Vec2::new(26.0, 26.0), lo + Vec2::new(0.0, 26.0)];
+            let mut g = Geometry::default();
+            let v = |x: f32, z: f32| glam::Vec3::new(lo.x + x, 0.02, lo.y + z);
+            g.part(Surface::Lawn).quad_facing([v(0.0, 0.0), v(26.0, 0.0), v(26.0, 26.0), v(0.0, 26.0)], glam::Vec3::Y, rgba([0.2; 3]));
+            g.part(Surface::Brick).boxed(glam::Vec3::new(lo.x + 13.0, 3.0, lo.y + 13.0), glam::Vec3::new(8.0, 6.0, 8.0), 0.0, rgba([0.3; 3]));
+            let bark = g.get(Surface::Bark).positions.len();
+            plant_yard(&mut g, &pal, &poly, &[]);
+            g.flatten_detail();
+            for q in g.get(Surface::Bark).positions[bark..].iter().filter(|q| q[1] < 0.2) {
+                let d = (Vec2::new(q[0], q[2]) - lo - Vec2::splat(13.0)).abs() - Vec2::splat(4.0);
+                nearest.push(d.max(Vec2::ZERO).length());
+            }
+        }
+        let least = nearest.iter().copied().fold(f32::MAX, f32::min);
+        assert!(least > 3.0, "a trunk {least:.2} m from the house");
+        assert!(least < 4.5, "no tree near a house ({least:.2} m): no proof");
+    }
+
     /// [r43-land] Hill feet and hollows are wooded where the climate has
     /// woods; level ground and crests keep the sim's own field.
     #[test]

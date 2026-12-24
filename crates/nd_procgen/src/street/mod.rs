@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod arrows;
 mod draw;
+mod marks;
 mod gore;
 mod junction;
 mod kerb;
@@ -46,19 +47,22 @@ mod sweep_visual_tests;
 mod tests;
 
 pub use arrows::*;
-pub use draw::{generate_street, generate_street_dressed, generate_street_dressed_halting};
+pub use draw::{generate_street, generate_street_dressed, generate_street_dressed_halting, street_cells, CellDone, Known, StreetCell};
+pub use marks::CellMark;
 pub use road_signs::{priority_signs, PrioritySign};
 use gore::*;
 pub(crate) use kerb::*;
 pub use profile::*;
 use rail_path::*;
+pub(crate) use runs::bends_into;
 use runs::*;
 pub use signals::*;
 pub use tunnel::*;
 pub use track::track_colours;
 use track::track_run;
 use crate::depth::{ASPHALT_Y, KERB_H, MARK_Y};
-use junction::{cul_de_sac, gore_ramp, mouths, pad_node, Mouth};
+pub(crate) use junction::pad_node;
+use junction::{cul_de_sac, gore_ramp, mouths, Mouth};
 
 pub struct StreetInput<'a> {
     pub roads: &'a RoadNetwork,

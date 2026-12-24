@@ -15,7 +15,7 @@ const MAX_CELLS: i64 = 4096;
 /// (`RoadNetwork::push_node`); node positions never change once laid.
 #[derive(Clone, Debug, Default)]
 pub(super) struct NodeGrid {
-    cells: HashMap<(i32, i32), Vec<u32>>,
+    cells: crate::hash::FastMap<(i32, i32), Vec<u32>>,
     /// How many nodes it holds (the first `count` of the network's).
     count: usize,
 }

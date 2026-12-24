@@ -44,9 +44,9 @@ impl World {
     }
 
     /// Every workplace's roles, and nobody without a job holds one: on the
-    /// hour, and on every load ([r28-saves] a repair, not a one-time
-    /// migration: a save made between two hours holds people hired or let
-    /// go since the last pass).
+    /// hour, and when a save of an older version is loaded
+    /// (`World::catch_up`). A save made between two hours holds people hired
+    /// or let go since the last pass; the next hour sees to them.
     pub(super) fn staff_roles(&mut self) {
         for c in self.citizens.values_mut() {
             if c.work.is_none() && c.role.is_some() {

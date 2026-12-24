@@ -195,7 +195,7 @@ fn highlight_mesh(w: &World, site: &HoverSite, height: f32, line_w: f32) -> Mesh
     }
     let c = if site.verdict.is_ok() { GREEN } else { RED };
     let col = |a: f32| [c[0], c[1], c[2], a];
-    let y = |p: SVec2| w.ground_height(p) + 0.3;
+    let y = |p: SVec2| nd_procgen::drawn_ground::height(w, p) + 0.3;
     let centre = poly.iter().copied().sum::<SVec2>() / poly.len() as f32;
     m.ground_polygon(poly, poly.iter().map(|&p| y(p)).fold(y(centre), f32::max) + 0.02, col(0.08));
     let n = poly.len();

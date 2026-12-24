@@ -64,7 +64,7 @@ fn draw(mut gizmos: Gizmos, sim: Res<Sim>, flags: Res<UiFlags>, time: Res<Time>,
     let pulse = (time.elapsed_secs() * 2.4).sin() * 0.5 + 0.5;
     let gold = Color::linear_rgb(3.6 + pulse, 2.4 + pulse * 0.5, 0.4);
     for &a in &need.anchors {
-        let at = Vec3::new(a.x, w.surface_height(a) + 0.6, a.y);
+        let at = Vec3::new(a.x, nd_procgen::drawn_ground::surface(w, a) + 0.6, a.y);
         gizmos.line(at, at + Vec3::Y * (40.0 + 4.0 * pulse), gold);
         gizmos.circle(flat_at(at), 12.0 + 4.0 * pulse, gold);
         // The reach, or a soft ring where it would rather be.
@@ -77,7 +77,7 @@ fn draw(mut gizmos: Gizmos, sim: Res<Sim>, flags: Res<UiFlags>, time: Res<Time>,
     for (id, fit) in &shown.lots {
         let Some(lot) = w.lots.get(*id) else { continue };
         let col = fit_color(*fit);
-        let y = w.surface_height(lot.center) + 0.8;
+        let y = nd_procgen::drawn_ground::surface(w, lot.center) + 0.8;
         let pts: Vec<Vec3> = lot.polygon.iter().chain(lot.polygon.first()).map(|p| Vec3::new(p.x, y, p.y)).collect();
         gizmos.linestrip(pts, col);
         // A post on each, so they read from far up too.
@@ -113,7 +113,7 @@ fn banner(mut contexts: EguiContexts, sim: Res<Sim>, flags: Res<UiFlags>, shown:
                 continue;
             }
             labelled.push(a);
-            let Ok(v) = camera.world_to_viewport(gt, Vec3::new(a.x, w.surface_height(a) + 44.0, a.y)) else { continue };
+            let Ok(v) = camera.world_to_viewport(gt, Vec3::new(a.x, nd_procgen::drawn_ground::surface(w, a) + 44.0, a.y)) else { continue };
             let at = crate::ui::theme::to_points(ctx, v);
             if !screen.contains(at) {
                 continue;

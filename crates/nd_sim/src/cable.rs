@@ -298,7 +298,7 @@ impl Support {
 
 /// Someone in a cabin, getting off at station `alight` (an index into the
 /// line's stations).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Aboard {
     pub citizen: CitizenId,
     pub cabin: u32,
@@ -364,9 +364,8 @@ pub struct CableLine {
     pub built_tick: u64,
     #[serde(default)]
     pub timeline: Timeline,
-    /// Who is aboard. Not saved: after a load riders are set down at a
-    /// station and go on from there (`World::cable_after_load`).
-    #[serde(skip)]
+    /// Who is aboard.
+    #[serde(default)]
     pub aboard: Vec<Aboard>,
 }
 

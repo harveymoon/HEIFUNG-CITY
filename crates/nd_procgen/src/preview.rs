@@ -26,7 +26,18 @@ pub struct RoadPreview {
     pub flyovers: Vec<Vec2>,
     /// Height of the road at each point of the polyline it was made from.
     pub heights: Vec<f32>,
+    /// [r44-ground] Its pieces at grade as shown: points along each, every
+    /// [`HILL_STEP`] meters or so, with the height there (the road's, or
+    /// over the hill it will be cut into).
+    pub at_grade: Vec<Vec<(Vec2, f32)>>,
+    /// From its center line to its outer edge, sidewalk and all (m).
+    pub half: f32,
 }
+
+/// [r44-ground] A road shown on top of the hill it will be cut into has a
+/// height every so many meters, this far over the ground.
+const HILL_STEP: f32 = 4.0;
+const OVER_HILL: f32 = 0.3;
 
 /// Generate the hologram of a road along `points` (the built polyline: a
 /// curve already sampled) with a level per point. `steep` lists the legs
@@ -116,18 +127,19 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
     // that way's height.
     let ground = |p: Vec2| world.ground_height(p).max(if world.landscape.is_flat() { f32::MIN } else { nd_sim::landscape::WATER_LEVEL });
     let mut z: Vec<f32> = Vec::with_capacity(mini.nodes.len());
+    // Which of them stand on a way or a bridge that is there.
+    let mut met: Vec<bool> = Vec::with_capacity(mini.nodes.len());
     let on_bridge = |p: Vec2| spans.iter().enumerate().find_map(|(i, b)| b.line.iter().position(|q| q.distance(p) < 0.5).map(|k| (i, b.at[k])));
     for n in &mini.nodes {
         if let Some((i, s)) = on_bridge(n.pos) {
             z.push(spans[i].profile(s));
+            met.push(true);
             continue;
         }
         let on_road = world.roads.nearest_where(n.pos, |s| !s.is_rail()).filter(|(_, _, q)| q.distance(n.pos) < 1.0);
-        let h = match on_road {
-            Some((sid, t, _)) if !nd_sim::roads::separated(world.roads.segment(sid).class(), world.roads.segment_level(sid, t), class, n.level) => world.road_height(sid, t),
-            _ => ground(n.pos) + n.level,
-        };
-        z.push(h);
+        let way = on_road.filter(|&(sid, t, _)| !nd_sim::roads::separated(world.roads.segment(sid).class(), world.roads.segment_level(sid, t), class, n.level));
+        z.push(way.map_or(ground(n.pos) + n.level, |(sid, t, _)| world.road_height(sid, t)));
+        met.push(way.is_some());
     }
     let ids: Vec<nd_sim::SegmentId> = mini.alive_segments().map(|(id, _)| id).collect();
     // [r42-bridges] Its bridges' crests between their nodes.
@@ -149,6 +161,58 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
         s.bridge = s.viaduct;
     }
     out.heights = points.iter().enumerate().map(|(i, &p)| mini.node_near(p, 0.5).map_or(ground(p) + level(i), |n| z[n.0 as usize])).collect();
+    // [r44-ground] The hills it will be cut into still stand: there it is
+    // shown on top of them, across its whole width, not hidden inside. Only
+    // a bored tunnel leaves the hill as it is, and stays in it.
+    let drawn = crate::drawn_ground::current(world);
+    let hill = |p: Vec2| drawn.as_ref().map_or_else(|| world.ground_height(p), |d| d.height(world, p));
+    out.half = nd_sim::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, car_only).widths().deck;
+    // Each piece, and how far the hill stands over it every half step.
+    let legs: Vec<(nd_sim::SegmentId, [usize; 2], Vec<f32>)> = mini
+        .alive_segments()
+        .filter(|(id, s)| inner[id.0 as usize].is_empty() && !s.tunnel)
+        .map(|(id, s)| {
+            let ((a, b), ends) = (mini.segment_points(id), [s.a.0 as usize, s.b.0 as usize]);
+            let across = (b - a).normalize_or_zero().perp() * out.half;
+            let n = 2 * (a.distance(b) / HILL_STEP).ceil().max(1.0) as usize;
+            let over = (0..=n).map(|k| k as f32 / n as f32).map(|t| {
+                let (p, road) = (a.lerp(b, t), z[ends[0]] + (z[ends[1]] - z[ends[0]]) * t);
+                [-1.0, -0.5, 0.0, 0.5, 1.0].iter().map(|k| hill(p + across * *k) - road).fold(0.0, f32::max)
+            });
+            (id, ends, over.collect())
+        })
+        .collect();
+    // Clear of the ground a half step before and after as well.
+    let lifted = |road: f32, over: &[f32]| {
+        let over = over.iter().copied().fold(0.0, f32::max);
+        road + over + over.min(OVER_HILL)
+    };
+    let mut top = z.clone();
+    for (_, [na, nb], over) in &legs {
+        for (n, over) in [(*na, &over[..2]), (*nb, &over[over.len() - 2..])] {
+            if !met[n] {
+                top[n] = top[n].max(lifted(z[n], over));
+            }
+        }
+    }
+    for (id, [na, nb], over) in legs {
+        let ((a, b), n) = (mini.segment_points(id), over.len() / 2);
+        // (Where, the road's height there, the height shown.)
+        let line: Vec<(Vec2, f32, f32)> = (0..=n)
+            .map(|k| {
+                let t = k as f32 / n as f32;
+                let (p, road) = (a.lerp(b, t), z[na] + (z[nb] - z[na]) * t);
+                (p, road, if k == 0 { top[na] } else if k == n { top[nb] } else { lifted(road, &over[2 * k - 1..2 * k + 2]) })
+            })
+            .collect();
+        // Points between the ends only where the hill makes it bend.
+        let over = |k: usize| line[k].2 > line[k].1 + 0.02;
+        inner[id.0 as usize] = (1..n).filter(|&k| over(k - 1) || over(k) || over(k + 1)).map(|k| (k as f32 / n as f32, line[k].2)).collect();
+        if [na, nb].iter().all(|&n| mini.nodes[n].level.abs() <= 0.05) {
+            out.at_grade.push(line.iter().map(|l| (l.0, l.2)).collect());
+        }
+    }
+    let z = top;
     let mut lanes = LaneNetwork::default();
     lanes.rebuild(&mini);
     let mut geo = generate_street(&StreetInput { roads: &mini, net: &lanes, land_value: &world.land_value, palette, seed: 1, heights: &z, inner: &inner, layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] });
@@ -253,6 +317,7 @@ fn tint_hologram(geo: &Geometry, pads: &MeshData, points: &[Vec2], steep: &[usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Vec3;
     use nd_sim::{Gesture, WorldConfig};
 
     fn world() -> World {
@@ -287,6 +352,41 @@ mod tests {
         let pv = road_preview(&w, &[Vec2::new(-60.0, -100.0), Vec2::new(-60.0, 100.0)], &[], 1, 1, RoadKind::Street, &pal, &[0], [0.3, 0.6, 1.0], [1.0, 0.2, 0.2], 0.5);
         assert_eq!(pv.junctions.len(), 1);
         assert!(pv.mesh.colors.iter().any(|c| c[0] > c[2]), "the steep leg is tinted");
+    }
+
+    /// [r44-ground] A road is shown over the hills it will be cut into, not
+    /// inside them, and says where the road itself will lie; a tunnel stays
+    /// in the hill. Raised, it stands on columns, not on the ground.
+    #[test]
+    fn a_road_through_a_hill_is_shown_on_top_of_it() {
+        let w = World::new(WorldConfig { landscape: nd_sim::LandscapeParams { relief: 1.0, ..nd_sim::LandscapeParams::preset(nd_sim::LandscapePreset::RiverValley, 11) }, ..WorldConfig::default() });
+        let drawn = crate::drawn_ground::TestGround::of(&w);
+        let pts = [Vec2::new(1180.0, 1130.0), Vec2::new(1260.0, 1200.0), Vec2::new(1330.0, 1290.0)];
+        let show = |level: f32| road_preview(&w, &pts, &[level; 3], 1, 1, RoadKind::Street, &Palette::default(), &[], [0.3, 0.6, 1.0], [1.0, 0.2, 0.2], 0.5);
+        let pv = show(0.0);
+        let ground = |p: [f32; 3]| crate::drawn_ground::height(&w, Vec2::new(p[0], p[2]));
+        // Corners and middles of its triangles, and the share in the hill.
+        let spots = |pv: &RoadPreview| -> Vec<Vec3> {
+            let at = |i: u32| Vec3::from(pv.mesh.positions[i as usize]);
+            pv.mesh.indices.chunks_exact(3).flat_map(|t| [at(t[0]), (at(t[0]) + at(t[1]) + at(t[2])) / 3.0]).collect()
+        };
+        let hidden = |pv: &RoadPreview| spots(pv).iter().filter(|p| p.y < ground(p.to_array())).count();
+        assert_eq!([hidden(&pv), hidden(&show(-3.0)), hidden(&show(6.0))], [0; 3], "places in the hill, at grade, in a cut, raised");
+        assert!(spots(&pv).len() > 5000);
+        let tunnel = show(-9.0);
+        let lowest = |y: &mut dyn Iterator<Item = f32>| y.fold(f32::MAX, f32::min);
+        assert!(lowest(&mut spots(&tunnel).iter().map(|p| p.y)) < lowest(&mut tunnel.heights.iter().copied()) + 1.0, "a tunnel on the hill");
+        let off = |p: &Vec3| pts.windows(2).map(|l| nd_sim::roads::project_on_segment(Vec2::new(p.x, p.z), l[0], l[1]).1.distance(Vec2::new(p.x, p.z))).fold(f32::MAX, f32::min);
+        let widest = spots(&pv).iter().map(off).fold(0.0, f32::max);
+        assert!((pv.half..pv.half + 1.0).contains(&widest), "{widest} m wide, its edges at {}", pv.half);
+        let deepest = pts.windows(2).zip(pv.heights.windows(2)).flat_map(|(p, z)| (0..=20).map(move |k| (p[0].lerp(p[1], k as f32 / 20.0), z[0] + (z[1] - z[0]) * k as f32 / 20.0))).map(|(p, z)| ground([p.x, 0.0, p.y]) - z).fold(0.0, f32::max);
+        assert!(deepest > 2.0, "no hill in the way: {deepest}");
+        for (p, h) in pts.iter().zip(&pv.heights) {
+            assert!((h - w.ground_height(*p)).abs() < 0.01, "the road's own height");
+        }
+        assert_eq!(pv.at_grade.len(), 2);
+        assert!(show(6.0).at_grade.is_empty());
+        drop(drawn);
     }
 
     /// Timings for the review (§4.1): a hologram on a generated city, and

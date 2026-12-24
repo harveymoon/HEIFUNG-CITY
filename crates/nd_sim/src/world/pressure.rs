@@ -1051,7 +1051,7 @@ impl World {
                 .citizens
                 .iter()
                 .filter(|(_, c)| c.can_work() && c.class() >= Tier::Mid && c.home.and_then(|h| self.building_lot(h)).is_some_and(|l| l.center.distance(at) <= INVITE_REACH))
-                .map(|(id, c)| (mix(key64(id) ^ key64(g), day) + if c.class() == Tier::High || is_artist(c) { 0 } else { u64::MAX / 3 }, id))
+                .map(|(id, c)| (mix(key64(id) ^ key64(g), day).saturating_add(if c.class() == Tier::High || is_artist(c) { 0 } else { u64::MAX / 3 }), id))
                 .collect();
             guests.sort();
             let invited: Vec<CitizenId> = guests.into_iter().take(INVITES).map(|(_, id)| id).collect();
@@ -1118,8 +1118,7 @@ impl World {
             let (rich, mood, savings, artist, hh) = {
                 let c = &self.citizens[cid];
                 let hh = c.household.filter(|h| self.households.contains_key(*h));
-                let purse = hh.map_or(0.0, |h| self.households[h].money.max(0.0));
-                (c.class() == Tier::High, c.mood, c.savings.max(0.0) + purse, is_artist(c), hh)
+                (c.class() == Tier::High, c.mood, self.spendable(c), is_artist(c), hh)
             };
             if opening {
                 if let Some(o) = self.scene.openings.iter_mut().rev().find(|o| o.gallery == g && o.on_at(tick)) {

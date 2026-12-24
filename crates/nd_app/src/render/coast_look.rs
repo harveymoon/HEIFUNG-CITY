@@ -545,7 +545,7 @@ pub(super) fn sync_coast(
     let coast = land.tiles.as_ref().map(|t| t.coast()).filter(|_| !w.landscape.is_flat());
     let mut p = look.params;
     // The map: the drawn ground is what it goes with.
-    let key = (sim.generation, land.coast_version);
+    let key = (sim.generation, land.coast_moved);
     if *last != Some(key) || assets.palette_changed || sim.full_rebuild {
         *last = Some(key);
         p = CoastParams::default();
@@ -616,24 +616,24 @@ pub(super) fn sync_coast(
 #[derive(Component, Clone)]
 pub(super) struct ShorePropTag;
 
+fn tile_middle((i, j): (i32, i32)) -> Vec3 {
+    let side = nd_procgen::terrain::shore_props::TILE;
+    Vec3::new((i as f32 + 0.5) * side, 0.0, (j as f32 + 0.5) * side)
+}
+
 /// One tile's meshes, each with its origin in the middle of the tile: Bevy
 /// measures a detail layer's fade from there. With the world's as theirs
 /// they cast shadows and were not drawn a few hundred meters from the middle
 /// of the map.
-fn spawn_tile(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, g: &nd_procgen::Geometry, (i, j): (i32, i32)) -> Vec<Entity> {
-    let side = nd_procgen::terrain::shore_props::TILE;
-    let at = Vec3::new((i as f32 + 0.5) * side, 0.0, (j as f32 + 0.5) * side);
+fn tile_meshes(g: &nd_procgen::Geometry, k: (i32, i32)) -> Vec<super::cell_jobs::ReadyMesh> {
+    let at = tile_middle(k);
     super::mesh_util::geometry_layers(g)
         .map(|(lod, s, m)| {
             let mut m = m.clone();
             for p in &mut m.positions {
                 *p = [p[0] - at.x, p[1], p[2] - at.z];
             }
-            let mut e = commands.spawn((Mesh3d(meshes.add(super::to_mesh(&m, true))), MeshMaterial3d(mats.surface(s)), Transform::from_translation(at), ShorePropTag));
-            if lod != nd_procgen::Lod::Base {
-                e.insert(super::mesh_util::detail_range(lod));
-            }
-            e.id()
+            (s, super::to_mesh(&m, true), lod)
         })
         .collect()
 }
@@ -666,19 +666,60 @@ fn shore_taken_key(w: &nd_sim::World, coast: &nd_procgen::terrain::coast::Coast)
     h.finish()
 }
 
-/// Boulders, driftwood and dune grass, laid again when the ground or what is
-/// built by the shore changes; only the tiles that came out different are redrawn.
+/// [r44-ground] The shore's props of one world, laid beside those on screen.
+pub(super) struct ShoreLaid {
+    /// The roads and the taken ground they keep off.
+    roads: u64,
+    taken: u64,
+    /// Every tile with any: its fingerprint, and its meshes if it is not on
+    /// screen as it is.
+    tiles: Vec<((i32, i32), u64, Option<Vec<super::cell_jobs::ReadyMesh>>)>,
+}
+
+/// The shore's props on screen: each tile's fingerprint and entities.
+#[derive(Resource, Default)]
+pub(super) struct ShoreProps {
+    drawn: HashMap<(i32, i32), (u64, Vec<Entity>)>,
+}
+
+impl ShoreProps {
+    /// The tiles as they lie, for [`lay_shore`]; None with nature `off`.
+    pub(super) fn lie(&self, off: bool) -> Option<HashMap<(i32, i32), u64>> {
+        (!off).then(|| self.drawn.iter().map(|(k, d)| (*k, d.0)).collect())
+    }
+}
+
+/// Boulders, driftwood and dune grass on `w`'s shore, on the ground as
+/// `drawn`; meshes only for the tiles that do not lie so already.
+pub(super) fn lay_shore(w: &nd_sim::World, coast: &Coast, drawn: &nd_procgen::drawn_ground::DrawnGround, lie: &HashMap<(i32, i32), u64>) -> ShoreLaid {
+    let half = w.landscape.land_half();
+    let ways = super::ground::Corridors::new(&w.roads, 1.0, half);
+    let cleared = w.cleared_ground();
+    let taken: Vec<(SVec2, SVec2, &[SVec2])> = taken_ground(w, &cleared).collect();
+    let bins = super::ground::ZoneBins::new(&taken, half, 0.0);
+    let clear = |p: SVec2| !ways.inside(p) && !bins.at(p).iter().any(|&i| nd_sim::zoning::point_in_polygon(p, taken[i as usize].2) || nd_sim::geom::distance_to_outline(p, taken[i as usize].2) < 1.5);
+    let props = nd_procgen::terrain::shore_props::shore_props(coast, w.landscape.params.climate, w.config.seed, &clear, &|p| drawn.is_cut(p), &|p| drawn.height(w, p));
+    let props: Vec<_> = props.into_iter().collect();
+    let tiles = super::mesh_util::par_map(&props, 4, |(k, (g, _))| {
+        let made = g.fingerprint();
+        (*k, made, (lie.get(k) != Some(&made)).then(|| tile_meshes(g, *k)))
+    });
+    ShoreLaid { roads: w.roads.version, taken: shore_taken_key(w, coast), tiles }
+}
+
+/// Lay the shore's props again when the ground or what is built by the shore
+/// changes; only the tiles that came out different are redrawn.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn sync_shore_props(
     mut commands: Commands,
     sim: Res<Sim>,
-    land: Res<LandscapeRender>,
+    mut land: ResMut<LandscapeRender>,
     mats: Res<Materials>,
     lighting: Res<super::Lighting>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut last: Local<Option<(u64, u64, u64, bool)>>,
     mut laid: Local<Option<(u64, u64, u64, bool, u64)>>,
-    mut drawn: Local<HashMap<(i32, i32), (u64, Vec<Entity>)>>,
+    mut props: ResMut<ShoreProps>,
 ) {
     let w = &sim.world;
     let off = lighting.nature == super::NatureDetail::Off;
@@ -688,6 +729,8 @@ pub(super) fn sync_shore_props(
     }
     let _t = crate::frame_stats::span("sync_shore_props");
     *last = Some(key);
+    // [r44-ground] Those made with the ground, if they are this city's.
+    let ready = land.bypass_change_detection().shore_ready.take();
     let coast = land.tiles.as_ref().map(|t| t.coast()).filter(|_| !w.landscape.is_flat() && !off);
     // Something was built or cleared somewhere: by the shore?
     let now = (sim.generation, land.coast_version, w.roads.version, off, coast.map_or(0, |c| shore_taken_key(w, c)));
@@ -695,42 +738,34 @@ pub(super) fn sync_shore_props(
         return;
     }
     *laid = Some(now);
-    let mut tiles = match coast {
-        Some(c) => {
-            let half = w.landscape.land_half();
-            let ways = super::ground::Corridors::new(&w.roads, 1.0, half);
-            let cleared = w.cleared_ground();
-            let taken: Vec<(SVec2, SVec2, &[SVec2])> = taken_ground(w, &cleared).collect();
-            let bins = super::ground::ZoneBins::new(&taken, half, 0.0);
-            let clear = |p: SVec2| !ways.inside(p) && !bins.at(p).iter().any(|&i| nd_sim::zoning::point_in_polygon(p, taken[i as usize].2) || nd_sim::geom::distance_to_outline(p, taken[i as usize].2) < 1.5);
-            nd_procgen::terrain::shore_props::shore_props(c, w.landscape.params.climate, w.config.seed, &clear, &|p| land.tiles.as_ref().is_some_and(|t| t.is_cut(p)), &|p| nd_procgen::drawn_ground::height(w, p))
-        }
-        None => Default::default(),
-    };
-    let hash = |g: &nd_procgen::Geometry| {
-        let mut h = DefaultHasher::new();
-        for (_, s, m) in super::mesh_util::geometry_layers(g) {
-            s.index().hash(&mut h);
-            for p in &m.positions {
-                p.map(f32::to_bits).hash(&mut h);
-            }
-        }
-        h.finish()
-    };
-    let full = sim.full_rebuild;
-    drawn.retain(|k, (was, ents)| {
-        let keep = !full && tiles.get(k).is_some_and(|(g, _)| hash(g) == *was);
-        if keep {
-            tiles.remove(k);
-        } else {
-            ents.drain(..).for_each(|e| commands.entity(e).despawn());
-        }
-        keep
-    });
-    for (k, (g, _)) in tiles {
-        let h = hash(&g);
-        drawn.insert(k, (h, spawn_tile(&mut commands, &mut meshes, &mats, &g, k)));
+    let drawn = &mut props.drawn;
+    if sim.full_rebuild {
+        drawn.drain().flat_map(|(_, d)| d.1).for_each(|e| commands.entity(e).despawn());
     }
+    let tiles = match (coast, nd_procgen::drawn_ground::current(w)) {
+        (Some(c), ground) => {
+            let ready = ready.filter(|r| (r.roads, r.taken) == (now.2, now.4) && !sim.full_rebuild);
+            ready.unwrap_or_else(|| lay_shore(w, c, &ground.unwrap_or_else(|| nd_procgen::drawn_ground::DrawnGround::new(w).into()), &drawn.iter().map(|(k, d)| (*k, d.0)).collect())).tiles
+        }
+        _ => Vec::new(),
+    };
+    let mut old = std::mem::take(drawn);
+    for (k, made, parts) in tiles {
+        let ents = match (parts, old.remove(&k)) {
+            (None, was) => was.map_or_else(Vec::new, |w| w.1),
+            (Some(parts), was) => {
+                was.into_iter().flat_map(|w| w.1).for_each(|e| commands.entity(e).despawn());
+                let at = tile_middle(k);
+                let ents = super::cell_jobs::spawn_meshes(&mut commands, &mut meshes, &mats, parts, ShorePropTag);
+                ents.iter().for_each(|e| {
+                    commands.entity(*e).insert(Transform::from_translation(at));
+                });
+                ents
+            }
+        };
+        drawn.insert(k, (made, ents));
+    }
+    old.into_values().flat_map(|d| d.1).for_each(|e| commands.entity(e).despawn());
 }
 
 #[cfg(test)]

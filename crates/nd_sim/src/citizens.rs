@@ -224,14 +224,14 @@ pub enum Activity {
         until: u64,
     },
     /// [ferry-islands] Aboard a ferry between two terminals in town, from
-    /// `from`'s pier to `to`'s (out of sight on deck). Ships are not saved:
-    /// after a load the rider is set down at `to` (`ferries_after_load`).
+    /// `from`'s pier to `to`'s (out of sight on deck). A rider whose boat is
+    /// gone is set down at `to` (`ferries_after_load`).
     OnFerry {
         from: BuildingId,
         to: BuildingId,
     },
-    /// [cable] In cabin `cabin` of a cable line (`world/cable.rs`). Who is
-    /// aboard is not saved: after a load the rider is set down at a station.
+    /// [cable] In cabin `cabin` of a cable line (`world/cable.rs`). A rider
+    /// the line does not list is set down at a station after a load.
     OnCable {
         line: crate::cable::CableLineId,
         cabin: u32,

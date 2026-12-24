@@ -553,9 +553,9 @@ fn ears(poly: &[Vec2]) -> Vec<[usize; 3]> {
     out
 }
 
-/// Outlines that cross themselves, found while a test or a probe builds
+/// Outlines that cross themselves, found while a test builds
 /// (such a panel would come out torn): where each was drawn and crosses.
-#[cfg(any(test, feature = "probes"))]
+#[cfg(test)]
 pub(super) mod crossed {
     use super::*;
     thread_local! {
@@ -659,7 +659,7 @@ impl<'a> Sheet<'a> {
     /// seen from the inside.
     #[track_caller]
     pub fn panel(&self, m: &mut MeshData, out: &[Pt], c: [f32; 4], lift: f32, hem: Option<Hem>, back: bool) {
-        #[cfg(any(test, feature = "probes"))]
+        #[cfg(test)]
         crossed::look(out, std::panic::Location::caller());
         let pts = turned_to(out, true);
         let n = pts.len();
@@ -700,7 +700,7 @@ impl<'a> Sheet<'a> {
         let hi = inset.iter().copied().fold(Vec2::splat(f32::MIN), Vec2::max);
         let place = |(p, n): (Vec3, Vec3)| (p + n * lift, if back { -n } else { n });
         // ── the face, cell by cell ──
-        #[cfg(any(test, feature = "probes"))]
+        #[cfg(test)]
         let mut covered = 0.0f32;
         let nc = self.cols.len();
         let (mut column, mut cell, mut tmp) = (Vec::new(), Vec::new(), Vec::new());
@@ -735,7 +735,7 @@ impl<'a> Sheet<'a> {
                     if area(buf) < 1e-7 {
                         continue;
                     }
-                    #[cfg(any(test, feature = "probes"))]
+                    #[cfg(test)]
                     {
                         covered += ears(buf).iter().map(|t| area(&t.map(|i| buf[i])).abs()).sum::<f32>();
                     }
@@ -751,7 +751,7 @@ impl<'a> Sheet<'a> {
                 }
             }
         }
-        #[cfg(any(test, feature = "probes"))]
+        #[cfg(test)]
         crossed::covered(area(&inset), covered, std::panic::Location::caller());
         // ── its edges ──
         let (depth, wall, floor) = match hem {

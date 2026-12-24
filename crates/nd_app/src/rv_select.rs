@@ -55,5 +55,5 @@ pub fn owner_name(w: &World, r: &Rv) -> Option<String> {
 pub fn draw(gizmos: &mut Gizmos, w: &World, seed: u64) {
     let Some(r) = w.society.homeless.rv(seed) else { return };
     let (len, wid) = size(r);
-    vehicle_box(gizmos, r.pos, r.heading, len + 0.4, wid + 0.4, w.surface_height(r.pos) + 0.35, GOLD);
+    vehicle_box(gizmos, r.pos, r.heading, len + 0.4, wid + 0.4, nd_procgen::drawn_ground::surface(w, r.pos) + 0.35, GOLD);
 }

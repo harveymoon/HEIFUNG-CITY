@@ -159,6 +159,13 @@ impl Corridors {
         bin.iter().map(move |&(a, b, clear)| nd_sim::roads::project_on_segment(p, a, b).1.distance(p) - clear)
     }
 
+    /// The corridors in the squares over `lo`..`hi`, by square (some twice).
+    pub(super) fn near(&self, lo: SVec2, hi: SVec2) -> impl Iterator<Item = &(SVec2, SVec2, f32)> + '_ {
+        let ((c0, r0), (c1, r1)) = (self.cell_of(lo), self.cell_of(hi));
+        let on = move |v: std::ops::RangeInclusive<i32>| (*v.start()).max(0)..=(*v.end()).min(self.cols - 1);
+        on(r0..=r1).flat_map(move |r| on(c0..=c1).flat_map(move |c| &self.bins[(r * self.cols + c) as usize]))
+    }
+
     pub(super) fn inside(&self, p: SVec2) -> bool {
         self.edges(p).any(|d| d < 0.0)
     }

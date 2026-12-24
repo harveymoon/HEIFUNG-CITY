@@ -337,7 +337,7 @@ fn draw_shown_site(mut gizmos: Gizmos, sim: Res<Sim>, rt: Res<CommitteeRt>, time
     let w = &sim.world;
     let Some(site) = w.committee.project(id).and_then(|p| p.site()) else { return };
     let marks = site_marks(w, site);
-    let lift = |q: nd_sim::Vec2, up: f32| Vec3::new(q.x, w.surface_height(q) + up, q.y);
+    let lift = |q: nd_sim::Vec2, up: f32| Vec3::new(q.x, nd_procgen::drawn_ground::surface(w, q) + up, q.y);
     let pulse = 0.75 + 0.25 * (now as f32 * 4.0).sin();
     let magenta = Color::linear_rgb(3.0 * pulse, 0.4, 3.0 * pulse);
     let orange = Color::linear_rgb(3.2 * pulse, 1.2 * pulse, 0.2);

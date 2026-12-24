@@ -177,6 +177,10 @@ pub struct SimCore {
     /// [r16-crash] A tick on the thread panicked: what and on which tick,
     /// until the screen takes it ([`Self::take_fault`]).
     fault: Option<(u64, String)>,
+    /// [r44-ground] The renderer looks at each batch before it is taken in
+    /// ([`Self::look_ahead`]), and the last one it let in.
+    looks: bool,
+    let_in: u64,
 }
 
 /// [r10-chunk-hitch] The world lent to readers off the main thread
@@ -237,6 +241,8 @@ impl SimCore {
             leases: Arc::default(),
             changes: 0,
             fault: None,
+            looks: false,
+            let_in: 0,
         }
     }
 
@@ -351,7 +357,14 @@ impl SimCore {
         }
         // A save still holds it: this copy is the hitch the old autosave
         // paid every day, now only when an edit meets a save in progress.
-        Arc::make_mut(&mut self.world);
+        // [r44-ground] The exact copy: it is the same city going on. A plain
+        // clone gave every part of it a new version, and all that is drawn
+        // was drawn again in that frame (the ground alone 200 to 300 ms).
+        if Arc::get_mut(&mut self.world).is_none() {
+            let copy = Arc::new(self.world.exact_copy());
+            let old = std::mem::replace(&mut self.world, copy);
+            self.drop_later(Garbage::Shared(old));
+        }
     }
 
     fn receive(&mut self, msg: FromWorker) {
@@ -419,9 +432,47 @@ impl SimCore {
         self.ready.is_some()
     }
 
+    /// [r44-ground] From now on (`on`) a batch waits until the renderer has
+    /// seen it and [let it in](Self::let_in): it may have something to make
+    /// ready for that city first.
+    pub fn look_ahead(&mut self, on: bool) {
+        self.looks = on;
+    }
+
+    /// The batch waiting: its number, and its city.
+    pub fn waiting(&self) -> Option<(u64, &World)> {
+        // (No other batch comes in while one waits.)
+        self.ready.as_ref().map(|b| (self.stats.batches, &*b.world))
+    }
+
+    /// Its city lent to a reader on another thread (see [`Lease`]).
+    pub fn lend_waiting(&self) -> Option<Lease> {
+        let world = self.ready.as_ref()?.world.clone();
+        self.leases.out.fetch_add(1, Ordering::AcqRel);
+        Some(Lease { world: Some(world), book: self.leases.clone() })
+    }
+
+    /// Batch number `batch` may be shown.
+    pub fn let_in(&mut self, batch: u64) {
+        self.let_in = batch;
+    }
+
+    pub fn let_in_already(&self, batch: u64) -> bool {
+        self.let_in == batch
+    }
+
+    /// Is the batch waiting held for the renderer?
+    fn held(&self) -> bool {
+        self.looks && self.let_in != self.stats.batches
+    }
+
     /// Show the batch waiting: it becomes the screen's city. Returns what
     /// came with it: the minds, the events and the tick count.
+    /// None: there is none, or the renderer is not ready for it.
     pub fn adopt(&mut self) -> Option<Adopted> {
+        if self.held() {
+            return None;
+        }
         let b = self.ready.take()?;
         self.changes += 1;
         let old = std::mem::replace(&mut self.world, b.world);
@@ -775,6 +826,49 @@ mod tests {
         let seen_b = run_here(&mut b, 300);
         assert_eq!(seen_a, seen_b, "every event shown once");
         assert_eq!(fp(&a), fp(&b), "the same city");
+    }
+
+    /// [r44-ground] An edit made while a save still holds the city copies
+    /// it, and the copy is the same city going on: what the edit did not
+    /// touch keeps its version, so nothing of it is drawn again.
+    #[test]
+    fn an_edit_beside_a_save_leaves_the_rest_as_it_was() {
+        let (mut a, _) = twins();
+        let versions = |w: &nd_sim::World| (w.ground.version(), w.roads.version(), w.lots.version(), w.buildings.version(), w.landscape.version());
+        let was = versions(&a.world);
+        let held = a.world.share();
+        a.world.economy.treasury += 1.0;
+        assert_eq!(versions(&a.world), was);
+        assert!(held.economy.treasury < a.world.economy.treasury, "the save has the city as it was");
+    }
+
+    /// [r44-ground] A batch waits until the renderer let it in, and only
+    /// while it looks ahead; an edit throws away the one that waits.
+    #[test]
+    fn a_batch_waits_for_the_renderer() {
+        let (mut a, _) = twins();
+        a.world.look_ahead(true);
+        let start = a.world.clock.tick;
+        let wait = |a: &mut Sim| {
+            for _ in 0..50 {
+                a.advance(1.0);
+                a.world.wait_batch(Duration::from_secs(30));
+            }
+        };
+        wait(&mut a);
+        assert_eq!(a.world.clock.tick, start, "shown before it was let in");
+        let (batch, tick) = a.world.waiting().map(|(b, w)| (b, w.clock.tick)).expect("one waits");
+        assert!(tick > start);
+        a.world.let_in(batch);
+        a.advance(1.0);
+        assert_eq!(a.world.clock.tick, tick);
+        wait(&mut a);
+        assert_eq!(a.world.clock.tick, tick, "the next one waits too");
+        a.world.economy.treasury += 1.0;
+        assert!(a.world.waiting().is_none(), "an edit voids it");
+        a.world.look_ahead(false);
+        wait(&mut a);
+        assert!(a.world.clock.tick > tick, "nobody looks ahead: shown as it comes");
     }
 
     /// An edit lands between the ticks the screen showed, whatever the

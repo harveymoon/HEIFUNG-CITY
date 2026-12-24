@@ -684,6 +684,7 @@ impl World {
                     (night || long).then_some((id, night && !long))
                 })
                 .collect();
+            self.look_up_walks_on(&tired.iter().map(|t| t.0).collect::<Vec<_>>());
             for (id, night) in tired {
                 let Some(trip) = self.citizens[id].transit.take() else { continue };
                 if night {
@@ -691,21 +692,10 @@ impl World {
                         l.miss(minute as u32 / 60, 1);
                     }
                 }
-                // [pt-transit] Up from the metro platform to the street first.
-                if let TransitLeg::Subway { board, .. } = trip.leg {
-                    if let Some(p) = self.building_entrance(board) {
-                        let c = &mut self.citizens[id];
-                        c.pos = p;
-                        c.prev_pos = p;
-                    }
-                }
-                // [cable] Down from the cable station.
-                if let TransitLeg::Cable { board, .. } = trip.leg {
-                    if let Some(p) = self.cable.stations.get(board).map(|s| s.building.and_then(|b| self.building_entrance(b)).unwrap_or(s.entrance)) {
-                        let c = &mut self.citizens[id];
-                        c.pos = p;
-                        c.prev_pos = p;
-                    }
+                if let Some(p) = self.street_of_stop(&trip.leg) {
+                    let c = &mut self.citizens[id];
+                    c.pos = p;
+                    c.prev_pos = p;
                 }
                 if night {
                     self.citizens[id].thought = match trip.leg {
@@ -726,6 +716,32 @@ impl World {
                 self.travel_to_impl(id, Some(trip.target), trip.purpose, false, false);
             }
         }
+    }
+
+    /// Where someone waiting for `leg` comes out on the street: [pt-transit]
+    /// up from the metro's platform, [cable] down from the cable station.
+    /// None: they stand on it.
+    fn street_of_stop(&self, leg: &TransitLeg) -> Option<Vec2> {
+        match *leg {
+            TransitLeg::Subway { board, .. } => self.building_entrance(board),
+            TransitLeg::Cable { board, .. } => self.cable.stations.get(board).map(|s| s.building.and_then(|b| self.building_entrance(b)).unwrap_or(s.entrance)),
+            _ => None,
+        }
+    }
+
+    /// [r44-tick] The walks of everyone done waiting this tick, looked up
+    /// side by side before they set off one by one: the walk graph keeps
+    /// them (`WalkGraph::route_nodes_with`), and setting off finds them
+    /// there. The last bus of the night leaves some 200 people walking in
+    /// one tick: 180 ms of searches on Harvey's DC2.
+    pub(super) fn look_up_walks_on(&self, ids: &[CitizenId]) {
+        crate::par::each(ids, 4, |&id| {
+            let c = self.citizens.get(id)?;
+            let trip = c.transit.as_ref()?;
+            let from = self.kerbside(self.street_of_stop(&trip.leg).unwrap_or(c.pos));
+            let to = self.building_lot(trip.target)?.entrance();
+            self.walk_route_for(id, from, to, trip.purpose).map(|_| ())
+        });
     }
 
     /// [r18-transit] Put back into service a bus of `route` that is still

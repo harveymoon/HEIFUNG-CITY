@@ -456,13 +456,20 @@ impl RoadNetwork {
     /// Closest point on any alive segment that passes `keep`. Exact ties go
     /// to the lower segment id, as the linear scan this replaces did.
     pub fn nearest_where(&self, p: Vec2, keep: impl Fn(&Segment) -> bool) -> Option<(SegmentId, f32, Vec2)> {
-        let (i, _) = self.grid().nearest(p, |i| {
+        self.nearest_where_within(p, f32::INFINITY, keep)
+    }
+
+    /// [r44-tick] `nearest_where` no further off than `reach`: never searches
+    /// further out for want of one near by.
+    pub fn nearest_where_within(&self, p: Vec2, reach: f32, keep: impl Fn(&Segment) -> bool) -> Option<(SegmentId, f32, Vec2)> {
+        let (i, _) = self.grid().nearest_within(p, reach, |i| {
             let seg = &self.segments[i as usize];
             if !seg.alive || !keep(seg) {
                 return f32::INFINITY;
             }
             let (a, b) = (self.node(seg.a).pos, self.node(seg.b).pos);
-            p.distance(project_on_segment(p, a, b).1)
+            let d = p.distance(project_on_segment(p, a, b).1);
+            if d <= reach { d } else { f32::INFINITY }
         })?;
         let sid = SegmentId(i);
         let (a, b) = self.segment_points(sid);
@@ -505,10 +512,17 @@ impl RoadNetwork {
         self.asphalt_at(p, 0.0, |_| false).is_some()
     }
 
+    /// A node by id. An id kept from another network (ids are renumbered by
+    /// every rebuild) panics, naming the line that asked for it: a crash log
+    /// of a player's build has no other way to tell.
+    #[track_caller]
     pub fn node(&self, id: NodeId) -> &Node {
         &self.nodes[id.0 as usize]
     }
 
+    /// A segment by id, as [`node`](Self::node); `try_segment` for one that
+    /// may be gone.
+    #[track_caller]
     pub fn segment(&self, id: SegmentId) -> &Segment {
         &self.segments[id.0 as usize]
     }
@@ -519,6 +533,7 @@ impl RoadNetwork {
         self.segments.get(id.0 as usize).filter(|s| s.alive)
     }
 
+    #[track_caller]
     pub fn segment_points(&self, id: SegmentId) -> (Vec2, Vec2) {
         let s = self.segment(id);
         (self.node(s.a).pos, self.node(s.b).pos)

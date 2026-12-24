@@ -130,7 +130,12 @@ pub fn draw(gizmos: &mut Gizmos, sim: &Sim, sel: Selection, palette: &[[f32; 3]]
     let Some(glow) = glow_of(w, sel, palette) else { return };
     let is_metro = matches!(sel, Selection::Metro(_));
     let below = is_metro && under;
-    let ground = |p: SVec2| if below { (if w.relief { w.ground_height(p) } else { 0.0 }) - metro::DEPTH } else { w.surface_height(p) };
+    let ground = |p: SVec2| match (below, is_metro) {
+        (true, _) => (if w.relief { w.ground_height(p) } else { 0.0 }) - metro::DEPTH,
+        // Over its tunnel, on the land; a train is on its own track.
+        (false, true) => nd_procgen::drawn_ground::surface(w, p),
+        (false, false) => w.surface_height(p),
+    };
     let at = |p: SVec2, y: f32| Vec3::new(p.x, ground(p) + y, p.y);
     let col = |k: f32| Color::linear_rgb(glow[0] * k, glow[1] * k, glow[2] * k);
 

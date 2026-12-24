@@ -43,6 +43,9 @@ impl World {
             let k = ids.partition_point(|id| *id < first) % ids.len().max(1);
             ids.rotate_left(k);
         }
+        // [r44-tick] For everyone who would have taken a cab
+        // (`note_taxi_demand`).
+        self.taxis.yards = Some(self.taxi_companies());
         // [pedestrians] Walkers keep right, keep their distance and mind the
         // crossings (`world/pedestrians.rs`).
         let mut feet = self.feet_begin();
@@ -56,6 +59,7 @@ impl World {
         let set_off = |w: &World, id: Option<CitizenId>| id.and_then(|id| w.citizens.get(id)).is_some_and(|c| c.activity.is_traveling() || c.waiting_for_ride() || c.to_car.is_some());
 
         for id in ids {
+            self.see_sent_off(&mut feet);
             // Walking.
             let on_foot = self.citizens[id].mode == TravelMode::Walk && matches!(self.citizens[id].activity, Activity::Traveling { .. });
             // [cyclists] Bikes stop for red lights and people on crossings.
@@ -92,6 +96,11 @@ impl World {
             };
             if arrived {
                 self.arrive(id);
+                if riding {
+                    if let Some(c) = self.citizens.get(id) {
+                        feet.moved_to(id, c.pos);
+                    }
+                }
                 continue;
             }
 
@@ -199,6 +208,7 @@ impl World {
         // [r18-motion] Riders put off until the one ahead had ridden.
         self.ride_deferred(&mut feet);
         self.feet_end(feet);
+        self.taxis.yards = None;
     }
 
     /// A mind's late answer (`MindProvider::poll`, an LLM thinking it over

@@ -71,8 +71,13 @@ fn ad_hidden(x: f32) -> bool {
 // gray glint of glass (a pink or teal panel at noon was the loudest thing on
 // a street). A sign: deeper in its own color, the weak channels pulled down,
 // so the bright grade leaves a magenta sign magenta, not pale pink; a little
-// of that at night too, where the paint around it has grown quieter.
-fn glow_by_day(c: vec3<f32>, window: bool, day: f32) -> vec3<f32> {
+// of that at night too, where the paint around it has grown quieter, and
+// ([r44-tidy]) no more than that under an overcast (`gray`), which washes
+// nothing out: there it left the signs darker and redder than they are.
+const ND_SIGN_LIGHT: f32 = 0.75;
+const ND_SIGN_CONTRAST: f32 = 1.3;
+const ND_SIGN_LEAST: f32 = 0.6;
+fn glow_by_day(c: vec3<f32>, window: bool, day: f32, gray: f32) -> vec3<f32> {
     let l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     if window {
         return mix(c, mix(vec3(l), c, 0.3) * vec3(0.5, 0.53, 0.56), day);
@@ -80,8 +85,8 @@ fn glow_by_day(c: vec3<f32>, window: bool, day: f32) -> vec3<f32> {
     let top = max(c.r, max(c.g, c.b));
     // (Mostly by less light, a little by contrast: more contrast than this
     // turns magenta red in the rain.)
-    let deep = 0.75 * top * pow(clamp(c / max(top, 1e-4), vec3(0.0), vec3(1.0)), vec3(1.3));
-    return mix(c, deep, max(day, 0.6));
+    let deep = ND_SIGN_LIGHT * top * pow(clamp(c / max(top, 1e-4), vec3(0.0), vec3(1.0)), vec3(ND_SIGN_CONTRAST));
+    return mix(c, deep, max(day * (1.0 - gray), ND_SIGN_LEAST));
 }
 
 // uv.x: the building's slot, or -1 for glow that is always on, -2 for a
@@ -150,7 +155,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.base_color = vec4(pbr_input.material.base_color.rgb * k, pbr_input.material.base_color.a);
     }
     let c = pbr_input.material.base_color;
-    pbr_input.material.base_color = vec4(glow_by_day(c.rgb, in.uv.x >= 0.0, 1.0 - lights_clock.y), c.a);
+    pbr_input.material.base_color = vec4(glow_by_day(c.rgb, in.uv.x >= 0.0, 1.0 - lights_clock.y, lights_clock.w), c.a);
 #endif
     var out: FragmentOutput;
     out.color = main_pass_post_lighting_processing(pbr_input, pbr_input.material.base_color);
@@ -214,7 +219,8 @@ pub(super) struct WindowLights {
     #[texture(100)]
     pub lit: Handle<Image>,
     /// x: sim minutes, wrapped to keep f32 precision; y: night (0..1);
-    /// z: [r17-logos] real seconds, wrapped, in quarter steps (the ads).
+    /// z: [r17-logos] real seconds, wrapped, in quarter steps (the ads);
+    /// w: [r44-tidy] how overcast the sky is (0..1).
     #[uniform(101)]
     pub clock: Vec4,
     /// [chase-cam] What the chase camera cuts away (`cutaway`).
@@ -315,7 +321,8 @@ pub(super) fn update_window_lights(
     // The windows' own clock, at most once a sim minute (a material
     // write rebuilds its bind group).
     let night = ((1.0 - look.daylight) * 32.0).round() / 32.0;
-    let night_moved = materials.get(&mats.windows).is_some_and(|m| m.extension.clock.y != night);
+    let gray = (look.overcast * 16.0).round() / 16.0;
+    let night_moved = materials.get(&mats.windows).is_some_and(|m| m.extension.clock.y != night || m.extension.clock.w != gray);
     // [r17-logos] The ads' clock: real seconds in quarter steps (a write
     // four times a second at most), wrapped at a day.
     let ad_clock = ((time.elapsed_secs_f64() % 86_400.0) * 4.0).floor() as f32 * 0.25;
@@ -329,6 +336,7 @@ pub(super) fn update_window_lights(
         if let Some(mut m) = materials.get_mut(&mats.windows) {
             m.extension.clock.x = (w.clock.tick % 1_000_000) as f32 + sim.frac();
             m.extension.clock.y = night;
+            m.extension.clock.w = gray;
         }
     }
     let step = w.clock.tick / UPDATE_EVERY_TICKS;
@@ -443,6 +451,33 @@ mod tests {
         let line = WINDOW_COMMON_SRC.lines().find(|l| l.contains("let shown = ")).expect("the ad cycle");
         assert!(line.contains(&format!("lights_clock.z / {:.1}", nd_procgen::ads::FRAME_SECONDS)) && line.contains("phase * 0.37"), "{line}");
         assert!(WINDOW_COMMON_SRC.contains("return ad_hidden(uv.x);"));
+    }
+
+    /// [r44-tidy] What `glow_by_day` does to a sign and a window, with the
+    /// numbers read from the shader and fixed limits: at noon a magenta sign
+    /// is deeper and still magenta, under an overcast it keeps its light and
+    /// its hue, and a lit pane goes to a dim gray glint.
+    #[test]
+    fn signs_stay_their_color_and_panes_go_gray_by_day() {
+        let s = WINDOW_COMMON_SRC;
+        let num = |name: &str| -> f32 { s.split(&format!("const {name}: f32 = ")).nth(1).and_then(|t| t.split(';').next()).expect(name).parse().unwrap() };
+        let (light, contrast, least) = (num("ND_SIGN_LIGHT"), num("ND_SIGN_CONTRAST"), num("ND_SIGN_LEAST"));
+        assert!(s.contains("mix(c, deep, max(day * (1.0 - gray), ND_SIGN_LEAST))") && s.contains("mix(c, mix(vec3(l), c, 0.3) * vec3(0.5, 0.53, 0.56), day)"));
+        assert!(WINDOW_MAIN_SRC.contains("glow_by_day(c.rgb, in.uv.x >= 0.0, 1.0 - lights_clock.y, lights_clock.w)"));
+        let sign = |c: [f32; 3], day: f32, gray: f32| {
+            let top = c[0].max(c[1]).max(c[2]);
+            let k = (day * (1.0 - gray)).max(least);
+            c.map(|x| x + (light * top * (x / top).powf(contrast) - x) * k)
+        };
+        // PROVISIONS, magenta.
+        let c = [1.0f32, 0.12, 0.55];
+        let (noon, rain, night) = (sign(c, 1.0, 0.0), sign(c, 1.0, 1.0), sign(c, 0.0, 0.0));
+        let blue = |c: [f32; 3]| c[2] / c[0];
+        assert!((0.6..0.85).contains(&noon[0]), "deeper at noon: {noon:?}");
+        assert!(noon[1] / noon[0] < 0.1, "not washed to pink: {noon:?}");
+        assert!(blue(noon) > 0.8 * blue(c), "magenta, not red: {noon:?}");
+        assert!(rain[0] > noon[0] + 0.08 && blue(rain) > 0.88 * blue(c), "in the rain: {rain:?}");
+        assert_eq!(rain, night);
     }
 
     /// [K40] The per-window flicker is keyed on whole numbers (the slot,

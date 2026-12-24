@@ -190,7 +190,6 @@ pub struct Undercroft {
     pub last_visit: BTreeMap<CitizenId, u64>,
     /// Signature of the ground the bays were found on (found again when
     /// it changes).
-    #[serde(skip)]
     pub key: u64,
     pub visits_total: u64,
     pub takings_total: f64,

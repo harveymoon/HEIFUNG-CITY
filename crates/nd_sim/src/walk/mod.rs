@@ -317,7 +317,7 @@ pub struct WalkGraph {
     index: Grid,
     /// Crossing by the exact positions of its two ends, either way round,
     /// so a walker's path (a list of node positions) can find its crossings.
-    cross_at: HashMap<[u32; 4], u32>,
+    cross_at: crate::hash::PosMap<[u32; 4], u32>,
     /// Indices into `benches` by lot, built with them, so a park's seats
     /// are counted without a scan of every bench in town.
     bench_lots: HashMap<LotId, Vec<u32>>,
@@ -334,14 +334,14 @@ pub struct WalkGraph {
     /// kept and the crosswalk is open; the app tells the player.
     pub unbuilt_footbridges: Vec<Vec2>,
     /// [tools] Level of each raised node by its exact position.
-    raised_at: HashMap<(u32, u32), f32>,
+    raised_at: crate::hash::PosMap<(u32, u32), f32>,
     /// [r4-metroloop] The footprint of every deck (`WalkNode::deck`): the
     /// way's ends, their levels and how far out from its centre line the
     /// deck and its pavements reach. Under or on it, a point may be up on
     /// the deck; anywhere else it is on the ground.
     pub(super) decks: Vec<(Vec2, Vec2, f32, f32, f32)>,
     /// [r4-metroloop] Every node by its exact position: (`deck`, `lifted`).
-    on_deck_at: HashMap<(u32, u32), (bool, bool, Option<(SegmentId, f32)>)>,
+    on_deck_at: crate::hash::PosMap<(u32, u32), (bool, bool, Option<(SegmentId, f32)>)>,
     /// [park-paths] Where a player path may join the walkways of a park or
     /// other public grounds (`add_grounds`): the Path tool's snap points,
     /// and the ones a path is joined to.
