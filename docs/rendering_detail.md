@@ -196,7 +196,12 @@ starts where the closest one's ends, so Bevy dithers the swap, and the panes
 grow opaque toward it. Panes are a mesh of their own in a second copy of
 the paint (premultiplied, no depth written), one mesh for all of a car's
 glass drawn outer side only, so windows never sort against each other within
-a car. Status: `render.vehicles.close` and `close_triangles`.
+a car. In the sun's shadow maps a light body stands in for each: the near
+model with its windows and lamps open (`vehicles::shade_of`), on a layer only
+the sun looks at (`depth::sun_only`). A shadow map shows nothing finer, and
+every cascade draws its casters once more (test
+`a_light_body_throws_the_shadow_of_the_closest_model`). Status:
+`render.vehicles.close` and `close_triangles`.
 
 **People aboard** (`close_cars::Aboard`): the citizen the sim has at the
 wheel, then its passengers (a cab's rider while the meter runs, a bus's

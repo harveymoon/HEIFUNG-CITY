@@ -171,20 +171,15 @@ impl Gear {
     }
 }
 
-/// [r31-vehicles] Split a mesh in two by vertex: the triangles whose
-/// vertices lie in `ranges` and the rest, each with only its own vertices.
-pub fn split_mesh(m: &MeshData, ranges: &[std::ops::Range<u32>]) -> (MeshData, MeshData) {
-    let inside = |i: u32| ranges.iter().any(|r| r.contains(&i));
-    let mut out = (MeshData::default(), MeshData::default());
-    let mut map: Vec<(bool, u32)> = vec![(false, u32::MAX); m.positions.len()];
-    for tri in m.indices.chunks_exact(3) {
-        let back = inside(tri[0]);
-        let o = if back { &mut out.1 } else { &mut out.0 };
+/// The triangles of `m` that `keep` picks, with the vertices they use.
+fn only(m: &MeshData, keep: impl Fn(&[u32]) -> bool) -> MeshData {
+    let mut o = MeshData::default();
+    let mut map = vec![u32::MAX; m.positions.len()];
+    for tri in m.indices.chunks_exact(3).filter(|t| keep(t)) {
         for &i in tri {
-            let slot = &mut map[i as usize];
-            if slot.1 == u32::MAX || slot.0 != back {
-                let n = o.positions.len() as u32;
-                let i = i as usize;
+            let i = i as usize;
+            if map[i] == u32::MAX {
+                map[i] = o.positions.len() as u32;
                 o.positions.push(m.positions[i]);
                 o.normals.push(m.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]));
                 o.colors.push(m.colors.get(i).copied().unwrap_or([1.0; 4]));
@@ -197,10 +192,44 @@ pub fn split_mesh(m: &MeshData, ranges: &[std::ops::Range<u32>]) -> (MeshData, M
                 if !m.aux.is_empty() {
                     o.aux.push(m.aux.get(i).copied().unwrap_or([0.0; 2]));
                 }
-                *slot = (back, n);
             }
-            o.indices.push(slot.1);
+            o.indices.push(map[i]);
         }
+    }
+    o
+}
+
+/// [r31-vehicles] Split a mesh in two by vertex: the triangles whose
+/// vertices lie in `ranges` (the second) and the rest.
+pub fn split_mesh(m: &MeshData, ranges: &[std::ops::Range<u32>]) -> (MeshData, MeshData) {
+    let back = |t: &[u32]| ranges.iter().any(|r| r.contains(&t[0]));
+    (only(m, |t| !back(t)), only(m, back))
+}
+
+/// [r45-cars] What throws the shadow of a vehicle drawn as its closest
+/// model, made of the near one: the same walls, roof and wheels with the
+/// windows and lamps open, so that the sun shines into the cabin. A shadow
+/// map shows nothing finer, and the closest model has ten times the
+/// triangles, which each of the sun's cascades would draw once more. It lies
+/// a centimeter inside the paint, which it must not darken; it is to be drawn
+/// from both sides.
+pub fn shade_of(near: &MeshData) -> MeshData {
+    let kind = |t: &[u32]| near.uvs.get(t[0] as usize).map_or(kind::PAINT, |uv| uv[0].round() as u8);
+    let corners = |t: &[u32]| [0, 1, 2].map(|k| Vec3::from(near.positions[t[k] as usize]));
+    // Each pane, and the way it faces. (Some bodies run on behind them.)
+    let panes: Vec<([Vec3; 3], Vec3)> = near.indices.chunks_exact(3).filter(|t| kind(t) == kind::GLASS).map(|t| corners(t)).map(|c| (c, (c[1] - c[0]).cross(c[2] - c[0]).normalize_or_zero())).collect();
+    let behind_glass = |p: Vec3| {
+        panes.iter().any(|(c, n)| {
+            let deep = (c[0] - p).dot(*n);
+            (-0.01..0.08).contains(&deep) && (0..3).all(|k| (c[(k + 1) % 3] - c[k]).cross(p - c[k]).dot(*n) >= 0.0)
+        })
+    };
+    let mut out = only(near, |t| {
+        let c = corners(t);
+        !matches!(kind(t), kind::GLASS | kind::CHROME | kind::GLOSS_BLACK | kind::LENS) && !behind_glass((c[0] + c[1] + c[2]) / 3.0)
+    });
+    for (p, n) in out.positions.iter_mut().zip(&out.normals) {
+        *p = (Vec3::from(*p) - Vec3::from(*n) * 0.01).to_array();
     }
     out
 }
@@ -3547,6 +3576,51 @@ mod tests {
             (0..W * H).filter_map(|i| seen[i].filter(|_| all(i))).collect()
         };
         ([wide(&open), wide(&out)], through)
+    }
+
+    /// [r45-cars] In the sun's shadow maps a light body stands in for the
+    /// closest model ([`shade_of`]). With a fraction of the triangles it
+    /// holds the sun off where the model itself would: it lays no shadow on
+    /// sunlit paint, the sun shines into the cabin through every window it
+    /// shines through, and what the car shades is in the shade.
+    #[test]
+    fn a_light_body_throws_the_shadow_of_the_closest_model() {
+        let pal = Palette::default();
+        // (What the shadow maps forgive: the light's depth bias and a texel.)
+        const SLACK: f32 = 0.03;
+        // Places looked at, and those the stand-in gets wrong.
+        let (mut paint, mut cabin, mut shaded) = ([0, 0], [0, 0], [0, 0]);
+        for body in BodyType::ALL.into_iter().filter(|&b| has_near(b)) {
+            let m = VehicleModel { body, ..Default::default() };
+            let [near, close] = NearDetail::ALL.map(|d| vehicle_mesh_near(&m, &pal, d).unwrap().body_with_wheels());
+            let shade = shade_of(&near);
+            assert!(shade.indices.len() * 2 < close.indices.len(), "{body:?}: {} of {} triangles", shade.indices.len() / 3, close.indices.len() / 3);
+            let (own, light) = (triangles(&close, Vec3::ZERO), triangles(&shade, Vec3::ZERO));
+            let dark = |o: Vec3, d: Vec3, ts: &[[Vec3; 3]]| ts.iter().any(|t| ray_hits(o, d, t).is_some_and(|x| x > SLACK));
+            for sun in [Vec3::new(0.7, 0.5, 0.5), Vec3::new(-0.6, 0.6, -0.5)].map(Vec3::normalize) {
+                for i in (0..close.positions.len()).step_by(close.positions.len() / 300) {
+                    let n = Vec3::from(close.normals[i]);
+                    if n.dot(sun) < 0.1 {
+                        continue;
+                    }
+                    let o = Vec3::from(close.positions[i]) + n * 0.002;
+                    let now = dark(o, sun, &light);
+                    let (list, right) = match (dark(o, sun, &own), close.uvs[i][0].round() as u8) {
+                        (true, _) => (&mut shaded, now),
+                        (false, kind::PAINT) => (&mut paint, !now),
+                        (false, kind::FABRIC | kind::LEATHER) => (&mut cabin, !now),
+                        _ => continue,
+                    };
+                    list[0] += 1;
+                    list[1] += !right as usize;
+                }
+            }
+        }
+        let found = format!("sunlit paint {paint:?}, sunlit cabin {cabin:?}, in the shade {shaded:?}");
+        assert!(paint[0] > 1000 && cabin[0] > 30 && shaded[0] > 1000, "{found}");
+        // (Of what the car shades, a seat's shadow on the next one is not
+        // thrown: nobody sees it from the street.)
+        assert!(paint[1] * 200 <= paint[0] && cabin[1] * 10 <= cabin[0] && shaded[1] * 5 <= shaded[0], "{found}");
     }
 
     /// [r45-cars] A cabin is closed: whoever looks in through a window, from

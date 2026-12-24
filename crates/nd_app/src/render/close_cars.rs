@@ -9,6 +9,10 @@
 //! near model, whose own range then starts where the closest one's ends.
 //! They are taken back when the vehicle is out of reach again.
 //!
+//! In the sun's shadow maps a light body stands in for each
+//! (`nd_procgen::vehicles::shade_of`): they show nothing finer, and every
+//! cascade draws its casters once more.
+//!
 //! The closest models are heavy (some 45,000 triangles a car), so they are
 //! built beside the frame as cars come near, kept for a while, and never
 //! more than [`MOST`] are out at once: in a jam the reach shrinks smoothly
@@ -27,7 +31,7 @@ use crate::camera::OrbitCamera;
 use bevy::mesh::MeshTag;
 use bevy::tasks::{block_on, Task};
 use nd_procgen::people_near::{near_extras, seated_person_mesh, NearKey};
-use nd_procgen::vehicles::{vehicle_mesh_near, NearDetail, Seat};
+use nd_procgen::vehicles::{shade_of, vehicle_mesh_near, NearDetail, Seat};
 use nd_sim::{CitizenId, VehicleModel};
 
 /// How far from the eye the closest models are drawn (m), by quality.
@@ -132,6 +136,8 @@ struct CloseSet {
     /// Front body, trailer body, front lamps, trailer lamps, and the panes
     /// of the front and the trailer.
     halves: Option<[Piece; 6]>,
+    /// What throws its shadow; an articulated one's front and trailer.
+    shade: Vec<Handle<Mesh>>,
     /// Each wheel's mesh and place, as the near model lists them.
     wheels: Vec<(Handle<Mesh>, Transform, u32)>,
     seats: Vec<Seat>,
@@ -140,6 +146,7 @@ struct CloseSet {
 
 struct Built {
     meshes: Vec<Mesh>,
+    shade: Vec<Mesh>,
     tris: Vec<u32>,
     halves: bool,
     glass: bool,
@@ -149,9 +156,12 @@ struct Built {
 
 fn build(key: &VehicleModel, pal: &nd_procgen::Palette) -> Option<Built> {
     let v = vehicle_mesh_near(key, pal, NearDetail::Close)?;
-    let mut b = Built { meshes: Vec::new(), tris: Vec::new(), halves: false, glass: !v.glass.is_empty(), wheels: Vec::new(), seats: v.seats.clone() };
+    let near = vehicle_mesh_near(key, pal, NearDetail::Near)?;
+    let mesh = |m: &MeshData| super::mesh_util::mesh_with_usage(m, false, RenderAssetUsages::RENDER_WORLD);
+    let shade = std::iter::once(near.body_with_wheels()).chain(near.articulated().into_iter().flat_map(|h| h.into_iter().take(2))).map(|m| mesh(&shade_of(&m))).collect();
+    let mut b = Built { meshes: Vec::new(), shade, tris: Vec::new(), halves: false, glass: !v.glass.is_empty(), wheels: Vec::new(), seats: v.seats.clone() };
     let mut add = |m: &MeshData| {
-        b.meshes.push(super::mesh_util::mesh_with_usage(m, false, RenderAssetUsages::RENDER_WORLD));
+        b.meshes.push(mesh(m));
         b.tris.push((m.indices.len() / 3) as u32);
         b.meshes.len() - 1
     };
@@ -200,6 +210,10 @@ pub(super) struct CloseCars {
     sitters: HashMap<SitterKey, (Handle<Mesh>, u64)>,
     /// What the people in the cabins are drawn in ([`indoors`]).
     skin: Option<Handle<StandardMaterial>>,
+    /// What the bodies that throw their shadows are drawn in: from both
+    /// sides, or the sun that comes in at a window would leave through the
+    /// inside of the door across.
+    caster: Option<Handle<StandardMaterial>>,
     /// The reach in use (m): [`reach`], or less where many cars stand.
     now: f32,
     frame: u64,
@@ -304,7 +318,7 @@ pub(super) fn sync_close_cars(
             let tris = b.tris;
             let hs: Vec<Handle<Mesh>> = b.meshes.into_iter().map(|m| meshes.add(m)).collect();
             let p = |i: usize| (hs[i].clone(), tris[i]);
-            CloseSet { body: p(0), lights: p(1), glass: b.glass.then(|| p(2)), halves: b.halves.then(|| [p(3), p(4), p(5), p(6), p(7), p(8)]), wheels: b.wheels.iter().map(|(i, t)| (hs[*i].clone(), *t, tris[*i])).collect(), seats: b.seats, used: frame }
+            CloseSet { body: p(0), lights: p(1), glass: b.glass.then(|| p(2)), halves: b.halves.then(|| [p(3), p(4), p(5), p(6), p(7), p(8)]), shade: b.shade.into_iter().map(|m| meshes.add(m)).collect(), wheels: b.wheels.iter().map(|(i, t)| (hs[*i].clone(), *t, tris[*i])).collect(), seats: b.seats, used: frame }
         });
         cc.sets.insert(key, set);
     }
@@ -369,6 +383,7 @@ pub(super) fn sync_close_cars(
     // ── lent, nearest first; and the models of those coming closer built ──
     let paint = vr.paint();
     let (glass, glow) = (vr.glass.clone().unwrap_or_default(), mats.glow());
+    let caster = cc.caster.get_or_insert_with(|| std.add(StandardMaterial { cull_mode: None, double_sided: true, ..default() })).clone();
     for &(d, e) in &close {
         let Ok((_, _, up, _, driven, children, ..)) = cars.get(e) else { continue };
         let Some(set) = cc.sets.get_mut(&up.key) else {
@@ -389,8 +404,14 @@ pub(super) fn sync_close_cars(
         let tag = MeshTag(plate_of(owned, driven.map_or(e.to_bits(), |d| key_of(d.0))));
         let range = close_visibility(r);
         let mut solid = |commands: &mut Commands, p: &Piece, at: Transform| {
-            ents.push(commands.spawn((Mesh3d(p.0.clone()), MeshMaterial3d(paint.clone()), at, tag.clone(), NotShadowCaster, super::far_lod::MoverShadow::Vehicle, range.clone(), CarDetail(p.1), CloseTag, ChildOf(e))).id());
+            ents.push(commands.spawn((Mesh3d(p.0.clone()), MeshMaterial3d(paint.clone()), at, tag.clone(), NotShadowCaster, range.clone(), CarDetail(p.1), CloseTag, ChildOf(e))).id());
         };
+        let whole = match up.part {
+            Part::Standing | Part::Rolling => Some(0),
+            Part::Half(k @ (0 | 1)) => Some(1 + k as usize),
+            _ => None,
+        };
+        let shade = whole.and_then(|k| set.shade.get(k)).map(|m| commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(caster.clone()), Transform::IDENTITY, super::depth::sun_only(), range.clone(), CloseTag, ChildOf(e))).id());
         let pane = match up.part {
             Part::Standing | Part::Rolling => {
                 solid(&mut commands, &set.body, Transform::IDENTITY);
@@ -416,6 +437,7 @@ pub(super) fn sync_close_cars(
                 None
             }
         };
+        ents.extend(shade);
         if let Some(p) = pane.filter(|p| p.1 > 0) {
             ents.push(commands.spawn((Mesh3d(p.0.clone()), MeshMaterial3d(glass.clone()), Transform::IDENTITY, NotShadowCaster, range.clone(), CarDetail(p.1), CloseTag, ChildOf(e))).id());
         }
