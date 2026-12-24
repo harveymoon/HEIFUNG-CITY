@@ -2005,6 +2005,11 @@ one rule for every style:
   parts with it; accents keep their color. No vertex is added.
 - **Dirt**: `weathering::building_grime` (age, condition, tier, use) times the
   building's own upkeep darkens and browns the walls as a whole.
+- **A housing estate is one building to this rule** [r46-estates]: its blocks share
+  a style, a coat and a paintwork entry under the design's seed
+  (`World::looks_seed`), picked against everything outside the estate. Its styles
+  (`Style::EstateTower` and sisters) have a menu of pale tile and paint of their
+  own (`ESTATES`). See `housing_estates.md`.
 - **To add a finish**: a line in a menu. A style needs nothing. Services,
   landmarks, plants and previews (no coat in the `Extras`) keep the
   generator's colors.

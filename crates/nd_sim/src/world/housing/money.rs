@@ -197,7 +197,7 @@ impl World {
         }
         let due = self.housing_block_cost(&e.design) * (quarter - paid) as f64 / Construction::DELIVERIES as f64;
         let day = self.clock.day() as u32;
-        if e.sales.money < due {
+        if e.sales.money < due - 1.0 {
             let retry = self.clock.tick + 720;
             if let Some(c) = self.buildings[bid].construction.as_mut() {
                 c.retry_at = retry;
@@ -206,6 +206,7 @@ impl World {
             s.short_since = s.short_since.or(Some(day));
             return false;
         }
+        let due = due.min(e.sales.money);
         self.transfer64(Account::Housing(id), Account::Outside, due, Kind::Building);
         let e = &mut self.estate.housing[id];
         e.blocks[i].paid = quarter;

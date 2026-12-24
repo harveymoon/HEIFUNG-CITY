@@ -359,9 +359,9 @@ impl World {
     /// people and vans get to it from a street and it can be built on; else
     /// why not.
     pub(in crate::world) fn estate_lot(&self, plot: &[Vec2], land_use: LandUse) -> Result<Lot, &'static str> {
-        let l = make_lot(ZoneId::default(), land_use, plot.to_vec(), inner_center(plot), &self.roads).ok_or("no plot at all")?;
+        let l = crate::zoning::make_laid_lot(land_use, plot.to_vec(), inner_center(plot), &self.roads).ok_or("no plot at all")?;
         if !l.usable() {
-            return Err(crate::zoning::landlocked_why(land_use, &l.polygon, &self.roads).unwrap_or("no plot to build on"));
+            return Err("too little of a street in front");
         }
         if !l.car_access() {
             return Err("no way in for a van");
@@ -992,7 +992,7 @@ fn lot_on_roads(lot: &Lot, roads: &RoadNetwork, placed: bool) -> Option<Lot> {
         // whatever notches its plots left (a landmark over joined plots).
         crate::zoning::make_placed_lot(lot.zone, lot.polygon.clone(), lot.center, roads).filter(|f| !f.landlocked).or_else(|| crate::zoning::make_placed_lot_concave(lot.zone, lot.polygon.clone(), lot.center, roads))
     } else {
-        make_lot(lot.zone, lot.land_use, lot.polygon.clone(), lot.center, roads)
+        crate::zoning::make_lot_again(lot, roads)
     }
 }
 

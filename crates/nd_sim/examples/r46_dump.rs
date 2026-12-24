@@ -7,12 +7,45 @@ fn poly(p: &[nd_sim::Vec2]) -> String {
     format!("[{}]", v.join(","))
 }
 
+/// The town of the sim's own tests (`world/housing/tests.rs`).
+fn grid() -> World {
+    use nd_sim::{LandUse, Vec2, WorldConfig};
+    let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: nd_sim::landscape::LandscapeParams::flat(), ..WorldConfig::default() });
+    let (bw, bh, nx, ny) = (134.0, 94.0, 3, 3);
+    let (x0, y0) = (-(nx as f32) * bw * 0.5, -(ny as f32) * bh * 0.5);
+    for i in 0..=nx {
+        let x = x0 + i as f32 * bw;
+        w.add_road(&[Vec2::new(x, y0), Vec2::new(x, y0 + ny as f32 * bh)], 1, 1);
+    }
+    for j in 0..=ny {
+        let y = y0 + j as f32 * bh;
+        w.add_road(&[Vec2::new(x0, y), Vec2::new(x0 + nx as f32 * bw, y)], 1, 1);
+    }
+    let rect = |x: f32, y: f32, w: f32, h: f32| vec![Vec2::new(x, y), Vec2::new(x + w, y), Vec2::new(x + w, y + h), Vec2::new(x, y + h)];
+    for i in 0..nx {
+        for j in 0..ny {
+            w.add_zone(rect(x0 + i as f32 * bw + 7.0, y0 + j as f32 * bh + 7.0, bw - 14.0, bh - 14.0), LandUse::Residential);
+        }
+    }
+    let d = w.create_district(Some("Jade Bay".into())).unwrap();
+    w.paint_district_polygon(&rect(x0, y0, nx as f32 * bw, ny as f32 * bh), d).unwrap();
+    let spec = match std::env::var("SPEC").as_deref() {
+        Ok("lantern") => nd_sim::districts::ResidentialSpec::Lantern,
+        Ok("luxe") => nd_sim::districts::ResidentialSpec::SkylineLuxe,
+        Ok("suburban") => nd_sim::districts::ResidentialSpec::Suburban,
+        _ => nd_sim::districts::ResidentialSpec::Kowloon,
+    };
+    w.set_district_policy(d, nd_sim::world::PolicyChange { residential: Some(Some(spec)), ..Default::default() }).unwrap();
+    w.skyline.always = true;
+    w.land_value.fill(0.45);
+    w
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let mut w = World::read_save(&a[1]).expect("load");
+    let w = if a[1] == "grid" { grid() } else { World::read_save(&a[1]).expect("load") };
     if a[2] == "ground" {
         // Where estates would fit: `r46_dump <save> ground`.
-        w.skyline.always = false;
         for plan in nd_sim::housing::BlockPlan::ALL {
             for bar in [nd_sim::world::HousingBar::Any, nd_sim::world::HousingBar::Old, nd_sim::world::HousingBar::Empty] {
                 let (why, qs) = w.housing_ground_report(nd_sim::Vec2::ZERO, 1.0e5, plan, bar);
@@ -28,7 +61,7 @@ fn main() {
                 let mut big: Vec<_> = qs.iter().filter(|q| q.2 > 3000.0).collect();
                 big.sort_by(|a, b| b.2.total_cmp(&a.2));
                 if bar == nd_sim::world::HousingBar::Any {
-                    for q in big.iter().take(12) {
+                    for q in big.iter().take(16) {
                         println!("    ({:.0},{:.0}) {} plots {:.0} m2: {} ways {:?}", q.0.x, q.0.y, q.1, q.2, q.3, q.4);
                     }
                 }

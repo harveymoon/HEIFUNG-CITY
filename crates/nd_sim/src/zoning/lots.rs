@@ -109,6 +109,18 @@ pub fn make_lot(zone_id: ZoneId, lu: LandUse, poly: Vec<Vec2>, center: Vec2, roa
     make_lot_shaped(zone_id, lu, poly, center, roads, true)
 }
 
+/// [r46-estates] [`make_lot`] for a plot laid out for a building whose place
+/// on it is known: where it goes around a neighbor's corner is garden.
+pub fn make_laid_lot(lu: LandUse, poly: Vec<Vec2>, center: Vec2, roads: &RoadNetwork) -> Option<Lot> {
+    make_lot_shaped(ZoneId::default(), lu, poly, center, roads, false)
+}
+
+/// `lot` on today's roads. The shape of an outline that holds a building
+/// already is not judged again: only an empty one's is.
+pub fn make_lot_again(lot: &Lot, roads: &RoadNetwork) -> Option<Lot> {
+    make_lot_shaped(lot.zone, lot.land_use, lot.polygon.clone(), lot.center, roads, lot.building.is_none() || lot.landlocked)
+}
+
 /// [`make_lot`]; `strict_shape` false lets a notched or long site with a
 /// street front be a lot ([attractions] a landmark's joined plots).
 fn make_lot_shaped(zone_id: ZoneId, lu: LandUse, poly: Vec<Vec2>, center: Vec2, roads: &RoadNetwork, strict_shape: bool) -> Option<Lot> {

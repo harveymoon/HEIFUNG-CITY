@@ -391,15 +391,50 @@ fn untangle_into(ring: Vec<Vec2>, depth: u32, out: &mut Vec<Vec<Vec2>>) {
     }
 }
 
+/// [r46-estates] Neighbors' outlines made to share the edges they have in
+/// common: corners within `near` meters of each other become one, and a
+/// corner that lies on somebody's edge becomes a corner of that edge too.
+/// The corner of one plot on the long side of the next is a tenth of a
+/// millimeter off it by rounding, and the union of a whole block's plots
+/// fell apart along such hairs.
+pub fn weld(polys: &[Vec<Vec2>], near: f32) -> Vec<Vec<Vec2>> {
+    let mut corners: Vec<Vec2> = Vec::new();
+    let mut one = |p: &Vec2| match corners.iter().find(|c| c.distance(*p) <= near) {
+        Some(c) => *c,
+        None => {
+            corners.push(*p);
+            *p
+        }
+    };
+    let rings: Vec<Vec<Vec2>> = polys.iter().map(|p| p.iter().map(&mut one).collect()).collect();
+    rings
+        .into_iter()
+        .map(|r| {
+            let mut out: Vec<Vec2> = Vec::with_capacity(r.len() + 4);
+            for i in 0..r.len() {
+                let (a, b) = (r[i], r[(i + 1) % r.len()]);
+                if a == b {
+                    continue;
+                }
+                out.push(a);
+                let mut on: Vec<(f32, Vec2)> = corners.iter().filter(|c| **c != a && **c != b).map(|c| (geom::project_on_segment(*c, a, b), *c)).filter(|((t, q), c)| *t > 0.0 && *t < 1.0 && q.distance(*c) <= near).map(|((t, _), c)| (t, c)).collect();
+                on.sort_by(|x, y| x.0.total_cmp(&y.0));
+                out.extend(on.into_iter().map(|x| x.1));
+            }
+            out
+        })
+        .collect()
+}
+
 /// [r46-estates] Touching pieces of ground dealt out anew: the union of
 /// `polys` cut into `cells` (convex outlines that cover it between them).
 /// Each cell's share is its biggest piece; what else a cut leaves of a cell
-/// goes to the share it lies along the furthest. `None` when the ground is
-/// not one piece, has a hole in it (somebody else's plot inside) or leaves a
-/// cell with nothing.
-pub fn deal_ground(polys: &[Vec<Vec2>], cells: &[Vec<Vec2>]) -> Option<Vec<Vec<Vec2>>> {
+/// goes to the share it lies along the furthest. Returns the outline of it
+/// all and the shares; `None` when the ground is not one piece, has a hole
+/// in it (somebody else's plot inside) or leaves a cell with nothing.
+pub fn deal_ground(polys: &[Vec<Vec2>], cells: &[Vec<Vec2>]) -> Option<(Vec<Vec2>, Vec<Vec<Vec2>>)> {
     const CRUMB: f32 = 12.0;
-    let all = union_robust(polys.iter().map(|p| p.as_slice()));
+    let all = union_robust(weld(polys, WELD).iter().map(|p| p.as_slice()));
     let whole = all.0.iter().max_by(|a, b| area_f(a).total_cmp(&area_f(b)))?.clone();
     let rest: f32 = all.0.iter().map(area_f).sum::<f32>() - area_f(&whole);
     let hole = whole.interiors().iter().map(|h| area_f(&Polygon::new(h.clone(), vec![]))).fold(0.0, f32::max);
@@ -428,8 +463,12 @@ pub fn deal_ground(polys: &[Vec<Vec2>], cells: &[Vec<Vec2>]) -> Option<Vec<Vec<V
     }
     let out: Vec<Vec<Vec2>> = shares.iter().map(|p| simplify_collinear(&from_geo(p))).collect();
     let (sum, area) = (out.iter().map(|p| polygon_area(p).abs()).sum::<f32>(), area_f(&whole));
-    (out.iter().all(|p| p.len() >= 3) && (sum - area).abs() < area * 0.01 + CRUMB).then_some(out)
+    (out.iter().all(|p| p.len() >= 3) && (sum - area).abs() < area * 0.01 + CRUMB).then(|| (simplify_collinear(&from_geo(&whole)), out))
 }
+
+/// How far neighbors' outlines miss each other at most where they are meant
+/// to touch, m.
+pub const WELD: f32 = 0.05;
 
 /// How many outlines `union_many` joins at a time.
 const UNION_GROUP: usize = 16;

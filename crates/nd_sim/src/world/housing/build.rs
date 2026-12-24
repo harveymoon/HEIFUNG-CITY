@@ -127,6 +127,12 @@ impl World {
     pub(super) fn step_housing(&mut self, id: HousingId) {
         let day = self.clock.day() as u32;
         let Some(e) = self.estate.housing.get(id) else { return };
+        // The last block stands (one that burned down is nobody's any more).
+        let stands = |b: &Block| b.building.and_then(|b| self.buildings.get(b)).is_none_or(|b| b.construction.is_none());
+        if !matches!(e.state, HousingState::Clearing | HousingState::Finished) && e.blocks.iter().all(stands) {
+            self.housing_done(id);
+        }
+        let Some(e) = self.estate.housing.get(id) else { return };
         match e.state {
             HousingState::Clearing => {
                 if self.clear_housing_ground(id) && self.lay_out_housing(id) {
@@ -146,10 +152,7 @@ impl World {
             }
             HousingState::Building => {
                 let blocks: Vec<(u8, f32)> = e.blocks.iter().filter_map(|b| Some((b.phase, self.buildings.get(b.building?)?.construction.as_ref().map_or(1.0, |c| c.progress)))).collect();
-                let last = e.phases().saturating_sub(1);
-                if blocks.iter().all(|(_, p)| *p >= 1.0) {
-                    self.housing_done(id);
-                } else if e.phase < last && blocks.iter().filter(|(k, _)| *k <= e.phase).all(|(_, p)| *p >= TOPPED_OUT) {
+                if e.phase + 1 < e.phases() && blocks.iter().filter(|(k, _)| *k <= e.phase).all(|(_, p)| *p >= TOPPED_OUT) {
                     let e = &mut self.estate.housing[id];
                     e.phase += 1;
                     e.state = HousingState::Selling;

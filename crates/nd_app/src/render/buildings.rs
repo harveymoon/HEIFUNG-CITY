@@ -708,6 +708,9 @@ fn swap_in(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials,
             commands.entity(e).despawn();
         }
     }
+    if super::chunk_jobs::left_meanwhile(&sim.world, r) {
+        state.pending_chunks.insert(r.key);
+    }
     for mut d in r.drawn.drain(..) {
         let id = d.id;
         // [r16-tidy] The room its stacks hold is the sim's own now, from the

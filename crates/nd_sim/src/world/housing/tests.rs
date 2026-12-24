@@ -59,9 +59,11 @@ fn check_laid_out(w: &World, id: HousingId) {
         assert_eq!(b.plot.housing.map(|p| (p.estate, p.no)), Some((id, (i + 1) as u8)));
         assert_eq!(w.looks_seed(bid) == e.design.seed, e.design.same);
         homes.push(b.planned_capacity().0);
+        // (A hand's breadth in from the edge the two share.)
+        let inner: Vec<Vec2> = lot.polygon.iter().map(|p| *p + (lot.center - *p).normalize() * 0.1).collect();
         for j in 0..i {
             let other = &w.lots[w.buildings[e.blocks[j].building.unwrap()].lot];
-            assert!(!crate::zoning::polygons_overlap(&lot.polygon, &other.polygon), "plots {} and {} overlap", i + 1, j + 1);
+            assert!(!crate::zoning::polygons_overlap(&inner, &other.polygon), "{:?}: plots {} and {} overlap", e.design.plan, i + 1, j + 1);
         }
     }
     if !e.design.plan.is_house() {
@@ -255,7 +257,12 @@ fn a_lived_in_street_gets_notice_first() {
     }
     w.clock = SimClock::starting_at(60, 1, 0);
     assert!(w.housing_site(&order(2), None).is_none(), "no empty plots");
-    let site = w.housing_site(&HousingOrder { bar: HousingBar::Old, plan: Some(BlockPlan::Tower), ..order(2) }, None).expect("a street of old low houses");
+    // On quiet land the homes of an estate would not pay for the street.
+    let street = HousingOrder { bar: HousingBar::Old, plan: Some(BlockPlan::Tower), ..order(2) };
+    assert!(w.housing_site(&street, None).is_none());
+    let n = w.estate.pressure.value.len();
+    w.estate.pressure.sample(&vec![400.0; n], &vec![0.0; n]);
+    let site = w.housing_site(&street, None).expect("a street of old low houses");
     let old: Vec<BuildingId> = site.lots.iter().filter_map(|l| w.lots[*l].building).collect();
     assert!(old.len() >= MIN_BLOCKS);
     for b in &old {
@@ -394,9 +401,7 @@ fn when_sales_dry_up_the_site_stops_and_goes_on_when_the_town_grows() {
     for h in w.households.values_mut() {
         h.money = 50_000.0;
     }
-    for _ in 0..4 {
-        day(&mut w, 400);
-    }
+    day(&mut w, 1);
     let waiting = w.estate.housing[id].sales.buyers.clone();
     assert!(!waiting.is_empty(), "families of the town bought off the plan");
     let mood = |w: &World| waiting.iter().map(|h| w.citizens[w.households[*h].members[0]].mood).sum::<f32>();

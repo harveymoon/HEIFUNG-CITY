@@ -467,13 +467,11 @@ impl World {
         let Some(b) = self.buildings.get(bid) else { return Account::Outside };
         // [r19-civic] One of the city's own structures: the treasury paid
         // its price up front when it was placed; the builder is paid out of
-        // that, never from the treasury a second time.
-        if b.construction.as_ref().is_some_and(|c| c.civic.is_some()) {
+        // that, never from the treasury a second time. [r46-estates] Nor a
+        // block of an estate, which pays each quarter of its price up front
+        // (`World::housing_pays`).
+        if b.plot.housing.is_some() || b.construction.as_ref().is_some_and(|c| c.civic.is_some()) {
             return Account::Outside;
-        }
-        // [r46-estates] A block of an estate is paid out of the estate's books.
-        if let Some((id, ..)) = self.housing_of(bid) {
-            return Account::Housing(id);
         }
         match b.plot.owner.and_then(|o| self.estate.owners.get(o).map(|x| (o, &x.kind))) {
             Some((o, OwnerKind::Developer | OwnerKind::Company { .. } | OwnerKind::Builder { .. })) => Account::Owner(o),

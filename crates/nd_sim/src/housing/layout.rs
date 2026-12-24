@@ -53,16 +53,22 @@ pub struct Layout {
     /// In the order they are numbered: along the front street, back along
     /// the one behind.
     pub blocks: Vec<Laid>,
-    /// The pieces of ground it takes (indices into those given).
+    /// The pieces of ground it takes (indices into those given), and the
+    /// outline of it all.
     pub taken: Vec<usize>,
+    pub outline: Vec<Vec2>,
     /// The path through the garden, between its two ends.
     pub walk: [Vec2; 2],
     /// The gate: on the street's edge, and the end of its path in the garden.
     pub gate: [Vec2; 2],
 }
 
-/// Two rows leave at least this much garden between them, m.
+/// Two rows leave at least this much garden between them, m, and at most
+/// this much: on a deeper block a developer builds along one of its streets.
 const GARDEN: f32 = 12.0;
+const GARDEN_MOST: f32 = 48.0;
+/// Clear ground along the garden's walk and in through the gate, m each side.
+const WAY: f32 = 2.0;
 /// A street that runs out of line with the row moves a building at most
 /// this much further from it, m.
 const SKEW: f32 = 11.0;
@@ -205,6 +211,36 @@ struct Try {
     pitch: f32,
     /// How far in the far street's edge lies.
     far: f32,
+    /// The line between the rows' plots, which is the garden's walk.
+    split: f32,
+}
+
+impl Try {
+    fn col(&self, k: i32) -> f32 {
+        self.first + k as f32 * self.pitch
+    }
+
+    fn two_rows(&self) -> bool {
+        self.cells.iter().any(|c| c.1)
+    }
+
+    /// Lines the garden's walk could take, the best first: down the middle,
+    /// or a little to one side past a plot nobody would sell.
+    fn walks(&self, fit: &Fit) -> impl Iterator<Item = f32> {
+        let back = fit.setback + fit.half.y * 2.0;
+        let (mid, room) = if self.two_rows() { (self.far * 0.5, self.far * 0.5 - back - WAY) } else { (back + fit.rear * 0.55, 0.0) };
+        [0.0, -2.5, 2.5, -5.0, 5.0f32].into_iter().filter(move |d| d.abs() <= room.max(0.0)).map(move |d| mid + d)
+    }
+
+    /// Where along the street the gate is: between the two front buildings
+    /// nearest the middle.
+    fn gate(&self) -> Option<f32> {
+        let (k0, k1) = (self.cells.iter().map(|c| c.0).min()?, self.cells.iter().map(|c| c.0).max()?);
+        let fronts: Vec<i32> = self.cells.iter().filter(|c| !c.1).map(|c| c.0).collect();
+        let off = |k: i32| (k as f32 + 0.5 - (k0 + k1) as f32 * 0.5).abs();
+        let g = fronts.windows(2).filter(|w| w[1] == w[0] + 1).map(|w| w[0]).min_by(|a, b| off(*a).total_cmp(&off(*b)))?;
+        Some((self.col(g) + self.col(g + 1)) * 0.5)
+    }
 }
 
 /// The ways `pieces` (one block's ground, touching) could hold an estate of
@@ -289,7 +325,7 @@ fn tries_along(pieces: &[Piece], axes: &Axes, fit: &Fit, least: usize, most: usi
                     a[k as usize] = t0 > -SKEW && t1 < 1.5 && ground.full(Vec2::new(s0, t1.max(0.0) + CLEAR), Vec2::new(s1, fit.depth()));
                 }
                 if let Some((t0, t1)) = ends[k as usize] {
-                    let two = line - 2.0 * (fit.setback + fit.half.y * 2.0) >= GARDEN;
+                    let two = (GARDEN..=GARDEN_MOST).contains(&(line - 2.0 * (fit.setback + fit.half.y * 2.0)));
                     b[k as usize] = two && t1 - line < SKEW && t0 >= line - 0.01 && ground.full(Vec2::new(s0, line - fit.depth()), Vec2::new(s1, t0 - CLEAR));
                 }
             }
@@ -303,7 +339,16 @@ fn tries_along(pieces: &[Piece], axes: &Axes, fit: &Fit, least: usize, most: usi
                 // the ground it has.
                 let lean = ((col(c0) - lo.x) - (hi.x - col(c1))).abs();
                 let score = cells.len() as f32 * 10.0 - holes as f32 * 4.0 - (pitch - like).abs() * 0.35 - lean * 0.02;
-                best.push(Try { score, cells, first, pitch, far: line });
+                let t = Try { score, cells, first, pitch, far: line, split: 0.0 };
+                // The garden's walk and the way in through the gate run over
+                // its own ground, past nobody's house.
+                let walk = t.gate().and_then(|s| {
+                    let curb = edge_span(&near, s - 1.0, s + 1.0).map_or(0.0, |e| e.1.max(0.0)) + CLEAR;
+                    t.walks(fit).find(|v| ground.full(Vec2::new(col(c0) - fit.half.x, v - WAY), Vec2::new(col(c1) + fit.half.x, v + WAY)) && ground.full(Vec2::new(s - WAY, curb), Vec2::new(s + WAY, *v)))
+                });
+                if let Some(split) = walk {
+                    best.push(Try { split, ..t });
+                }
             }
             off += CELL;
         }
@@ -362,12 +407,10 @@ fn choose(a: &[bool], b: &[bool], least: usize, most: usize) -> Option<Vec<(i32,
 fn deal(pieces: &[Piece], axes: &Axes, fit: &Fit, t: &Try) -> Option<Layout> {
     let local: Vec<Vec<Vec2>> = pieces.iter().map(|p| p.poly.iter().map(|q| axes.local(*q)).collect()).collect();
     let ground = Ground::read(&local);
-    let col = |k: i32| t.first + k as f32 * t.pitch;
-    let two = t.cells.iter().any(|c| c.1);
-    let near_back = fit.setback + fit.half.y * 2.0;
+    let col = |k: i32| t.col(k);
+    let two = t.two_rows();
     let mid_t = |far: bool| if far { t.far - fit.setback - fit.half.y } else { fit.setback + fit.half.y };
-    // The line between the rows' plots, which is the garden's walk.
-    let split = if two { t.far * 0.5 } else { near_back + fit.rear * 0.55 };
+    let split = t.split;
     // What the buildings need, whole; and any piece mostly inside the plots.
     let mut must = vec![0u32; pieces.len()];
     let mut inside = vec![0u32; pieces.len()];
@@ -397,7 +440,7 @@ fn deal(pieces: &[Piece], axes: &Axes, fit: &Fit, t: &Try) -> Option<Layout> {
         })
         .collect();
     let polys: Vec<Vec<Vec2>> = taken.iter().map(|k| pieces[*k].poly.clone()).collect();
-    let shares = crate::zoning::deal_ground(&polys, &cells)?;
+    let (outline, shares) = crate::zoning::deal_ground(&polys, &cells)?;
     let facing = -axes.v;
     let mut blocks = Vec::new();
     for ((k, far), plot) in t.cells.iter().zip(shares) {
@@ -410,14 +453,10 @@ fn deal(pieces: &[Piece], axes: &Axes, fit: &Fit, t: &Try) -> Option<Layout> {
     let ks: Vec<i32> = t.cells.iter().map(|c| c.0).collect();
     let (k0, k1) = (ks.iter().copied().min()?, ks.iter().copied().max()?);
     let walk = [axes.world(col(k0) - fit.half.x, split), axes.world(col(k1) + fit.half.x, split)];
-    // The gate stands between the two front buildings nearest the middle.
-    let fronts: Vec<i32> = t.cells.iter().filter(|c| !c.1).map(|c| c.0).collect();
-    let middle = (k0 + k1) as f32 * 0.5;
-    let g = fronts.windows(2).filter(|w| w[1] == w[0] + 1).map(|w| w[0]).min_by(|a, b| (*a as f32 + 0.5 - middle).abs().total_cmp(&(*b as f32 + 0.5 - middle).abs()))?;
-    let s = (col(g) + col(g + 1)) * 0.5;
+    let s = t.gate()?;
     let near: Vec<Edge> = pieces.iter().flat_map(|p| p.streets.iter()).map(|e| Edge { a: axes.local(e[0]), b: axes.local(e[1]) }).filter(|e| e.b.x > e.a.x && e.a.y.abs() < SKEW).collect();
     let street = edge_span(&near, s - 1.0, s + 1.0).map_or(0.0, |(_, t1)| t1);
-    Some(Layout { facing, blocks, taken, walk, gate: [axes.world(s, street), axes.world(s, split)] })
+    Some(Layout { facing, blocks, taken, outline, walk, gate: [axes.world(s, street), axes.world(s, split)] })
 }
 
 /// Does `plot` hold a building of `half` at `at`, facing `facing`?
@@ -512,6 +551,51 @@ mod tests {
         assert!(l.blocks.len() >= 5 && l.blocks.len() < 8, "{}", l.blocks.len());
         for b in &l.blocks {
             assert!(holds(&b.plot, b.at, l.facing, tower().half));
+        }
+    }
+
+    /// The two rows of a real block are cut differently, so the corners of
+    /// one lie on the long edges of the other, a hair off them by rounding:
+    /// all the same one piece of ground. (Nearly every block of a grown city
+    /// was refused for it.)
+    #[test]
+    fn plots_that_miss_each_other_by_a_hair_are_one_piece_of_ground() {
+        for turn in [0.45, 2.0, -1.2, 0.8] {
+            let mut p: Vec<Piece> = block(120.0, 70.0, 14.0, &[], turn).into_iter().step_by(2).collect();
+            p.extend(block(120.0, 70.0, 11.0, &[], turn).into_iter().skip(1).step_by(2));
+            let l = lay_out(&p, &tower(), 4, 12).into_iter().next().unwrap_or_else(|| panic!("no layout at {turn}"));
+            assert_eq!(l.blocks.len(), 8, "{turn}");
+            assert!((polygon_area(&l.outline).abs() - 8400.0).abs() < 5.0, "{}", polygon_area(&l.outline));
+        }
+    }
+
+    /// Two streets far apart: a row along one of them, not two with a field
+    /// in between.
+    #[test]
+    fn a_deep_block_is_built_along_one_street() {
+        for depth in [70.0, 95.0, 130.0] {
+            let l = lay_out(&block(150.0, depth, 15.0, &[], 0.0), &tower(), 4, 12).into_iter().next().expect("a layout");
+            let gap = l.blocks.iter().map(|a| l.blocks.iter().map(|b| (a.at - b.at).dot(l.facing).abs()).fold(0.0, f32::max)).fold(0.0, f32::max) - tower().half.y * 2.0;
+            assert!(gap <= GARDEN_MOST, "{gap} m between the rows of a block {depth} m deep");
+            assert_eq!(l.blocks.iter().any(|b| b.far), depth < 100.0, "{depth}");
+        }
+    }
+
+    /// The garden's walk and the way in from the gate run over the estate's
+    /// own ground.
+    #[test]
+    fn nobody_elses_house_stands_on_the_walk() {
+        for skip in [vec![6], vec![7], vec![6, 7], vec![8, 11], vec![2, 13]] {
+            let p = block(120.0, 70.0, 12.0, &skip, 0.0);
+            let others = block(120.0, 70.0, 12.0, &(0..20).filter(|k| !skip.contains(k)).collect::<Vec<_>>(), 0.0);
+            for l in lay_out(&p, &tower(), 4, 12) {
+                for [a, b] in [l.walk, l.gate] {
+                    for i in 1..60 {
+                        let q = a.lerp(b, i as f32 / 60.0);
+                        assert!(others.iter().all(|o| !point_in_polygon(q, &o.poly)), "without {skip:?}: {q}");
+                    }
+                }
+            }
         }
     }
 

@@ -82,6 +82,29 @@ fn a_site_moving_on_redraws_only_the_live_layer_and_its_finish_both() {
     assert_eq!(marked, vec![((k.0, Layer::Settled), "changed_other"), (k, "left_layer")]);
 }
 
+/// [r46-estates] A site that is finished while a job draws it for the first
+/// time: no event names the layer the job is about to put on screen, so the
+/// layer itself says that it has to be drawn again.
+#[test]
+fn a_layer_whose_site_was_finished_meanwhile_is_drawn_again() {
+    let (mut w, _, sites) = city();
+    let (kit, site) = (kit(), sites[0]);
+    let draw = |w: &World, k: LayerKey| {
+        let mut styles = StyleBook::default();
+        styles.refresh(w, &kit.rules);
+        let ids: Vec<BuildingId> = w.buildings.keys().filter(|id| building_layer(w, *id) == Some(k)).collect();
+        ready(generate_layer(w, kit.kit(), &styles, k, &ids, &|| false).unwrap(), 0.0)
+    };
+    let live = building_layer(&w, site).unwrap();
+    let drawn = draw(&w, live);
+    assert!(!left_meanwhile(&w, &drawn));
+    w.finish_construction(site);
+    assert_eq!(changed_layers(&w, &HashMap::new(), &[SimEvent::BuildingChanged(site)]), vec![((live.0, Layer::Settled), "changed_other")]);
+    assert!(left_meanwhile(&w, &drawn), "the finished house would keep its hoarding");
+    let again = draw(&w, live);
+    assert!(!left_meanwhile(&w, &again));
+}
+
 /// The two layers of a chunk draw exactly what the one merged chunk drew:
 /// the same triangles per surface, the same detail, the same pads and
 /// lamps, the same rigs.

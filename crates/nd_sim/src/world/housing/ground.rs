@@ -193,19 +193,13 @@ impl World {
         for (lid, _) in self.lots.iter().filter(|(_, l)| l.center.distance(at) <= r) {
             *why.entry(self.housing_lot(lid, bar).map_or_else(|e| e, |_| "could be had".into())).or_default() += 1;
         }
-        let quarters = self.housing_quarters(bar, Some((at, r)));
-        let ways = |q: &Quarter| {
-            if plan.is_house() {
-                return (self.house_rows(q, plan, MAX_BLOCKS).len(), Vec::new());
-            }
-            let all = self.laid_blocks(q, plan, MAX_BLOCKS);
-            (all.iter().filter(|s| s.is_ok()).count(), all.into_iter().filter_map(|s| s.err()).collect())
-        };
+        let order = HousingOrder { near: Some((at, r)), plan: Some(plan), bar, ..Default::default() };
         let of = |q: &Quarter| {
-            let (n, wrong) = ways(q);
-            (self.lots[q.lots[0]].center, q.lots.len(), q.area, n, wrong)
+            let all = self.housing_sites(q, plan, &order, None);
+            let ways = all.iter().filter(|s| s.is_ok()).count();
+            (self.lots[q.lots[0]].center, q.lots.len(), q.area, ways, all.into_iter().filter_map(|s| s.err()).collect())
         };
-        (why, quarters.iter().map(of).collect())
+        (why, self.housing_quarters(bar, order.near).iter().map(of).collect())
     }
 
     /// The groups of plots a developer could take, each of one architecture.
@@ -303,7 +297,7 @@ impl World {
                 plans.rotate_left(1);
             }
             for plan in plans {
-                let Some(site) = self.fit_quarter(q, plan, order, room) else { continue };
+                let Some(site) = self.housing_sites(q, plan, order, room).into_iter().find_map(|s| s.ok()) else { continue };
                 let score = site.plots.len() as f32 - order.near.map_or(0.0, |(at, _)| site.center().distance(at) * 0.05);
                 if best.as_ref().is_none_or(|(s, _)| score > *s) {
                     best = Some((score, site));
@@ -319,20 +313,31 @@ impl World {
         best.map(|b| b.1)
     }
 
-    /// An estate of `plan` on the plots of `q`.
-    fn fit_quarter(&self, q: &Quarter, plan: BlockPlan, order: &HousingOrder, room: Option<&(HousingTally, BTreeMap<u16, HousingTally>)>) -> Option<HousingSite> {
+    /// The estates of `plan` the plots of `q` would hold, the best first, and
+    /// what is wrong with the other ways to lay them out.
+    fn housing_sites(&self, q: &Quarter, plan: BlockPlan, order: &HousingOrder, room: Option<&(HousingTally, BTreeMap<u16, HousingTally>)>) -> Vec<Result<HousingSite, &'static str>> {
         // No more of them than the city and the district have room for.
         let district = self.lots.get(q.lots[0]).and_then(|l| self.districts.story_at(l.center)).map_or(0, |d| d.id);
         let fits = |n: usize, m2: f32| room.is_none_or(|(city, by)| city.has_room(CITY_SHARE, n, m2) && by.get(&district).is_some_and(|t| t.has_room(q.custom.share, n, m2)));
-        let most = (MIN_BLOCKS..=order.most.unwrap_or(MAX_BLOCKS).clamp(MIN_BLOCKS, MAX_BLOCKS)).rev().find(|n| fits(*n, *n as f32 * plot_m2(plan)))?;
-        let sites = if plan.is_house() { self.house_rows(q, plan, most) } else { self.laid_blocks(q, plan, most).into_iter().flatten().collect() };
-        sites.into_iter().find(|s| {
-            let m2 = crate::geom::polygon_area(&s.outline).abs();
-            fits(s.plots.len(), m2 * 0.95)
-                && (order.bar == HousingBar::Any || self.ground_pays(s))
-                && order.near.is_none_or(|(at, r)| s.center().distance(at) <= r + 60.0)
-                && !self.estate.housing.values().any(|e| e.design.plan == plan && layout::apart(&e.site, &s.outline) < SAME_DESIGN_M)
-        })
+        let Some(most) = (MIN_BLOCKS..=order.most.unwrap_or(MAX_BLOCKS).clamp(MIN_BLOCKS, MAX_BLOCKS)).rev().find(|n| fits(*n, *n as f32 * plot_m2(plan))) else { return vec![Err("the district or the city has its share of estates")] };
+        let sites = if plan.is_house() { self.house_rows(q, plan, most) } else { self.laid_blocks(q, plan, most) };
+        if sites.is_empty() {
+            return vec![Err("no room for four of them in rows")];
+        }
+        let fine = |s: HousingSite| {
+            if !fits(s.plots.len(), crate::geom::polygon_area(&s.outline).abs() * 0.95) {
+                Err("the district or the city has its share of estates")
+            } else if order.bar != HousingBar::Any && !self.ground_pays(&s) {
+                Err("the homes would not pay for the ground")
+            } else if order.near.is_some_and(|(at, r)| s.center().distance(at) > r + 60.0) {
+                Err("too far off")
+            } else if self.estate.housing.values().any(|e| e.design.plan == plan && layout::apart(&e.site, &s.outline) < SAME_DESIGN_M) {
+                Err("too near another of the same design")
+            } else {
+                Ok(s)
+            }
+        };
+        sites.into_iter().map(|s| s.and_then(fine)).collect()
     }
 
     /// Do the homes on `s` pay for its ground and what stands there?
@@ -371,16 +376,15 @@ impl World {
                 for b in &l.blocks {
                     self.estate_lot(&b.plot, LandUse::Residential)?;
                 }
-                let outline = crate::zoning::joined_outline(&l.blocks.iter().map(|b| b.plot.clone()).collect::<Vec<_>>()).ok_or("its plots do not join up")?;
                 let plots = l.blocks.iter().map(|b| SitePlot { at: b.at, facing: l.facing, plot: b.plot.clone(), front: !b.far, lot: None }).collect();
-                Ok(HousingSite { plan, look: q.look, custom: q.custom, floors, tier, lots, outline, plots, walk: l.walk, gate: l.gate })
+                Ok(HousingSite { plan, look: q.look, custom: q.custom, floors, tier, lots, outline: l.outline, plots, walk: l.walk, gate: l.gate })
             })
             .collect()
     }
 
     /// Runs of plots along one street in `q` that take a house each, as they
     /// are.
-    fn house_rows(&self, q: &Quarter, plan: BlockPlan, most: usize) -> Vec<HousingSite> {
+    fn house_rows(&self, q: &Quarter, plan: BlockPlan, most: usize) -> Vec<Result<HousingSite, &'static str>> {
         let fit = plan.fit();
         // Where the house stands on each plot: square to its street, in the
         // middle of its front.
@@ -419,16 +423,17 @@ impl World {
         rows.sort_by(|a, b| b.len().cmp(&a.len()).then(a[0].cmp(&b[0])));
         rows.into_iter()
             .take(3)
-            .filter_map(|row| {
-                let (floors, tier) = self.housing_height(plan, q.look, &row)?;
-                let outline = crate::zoning::joined_outline(&row.iter().map(|l| self.lots[*l].polygon.clone()).collect::<Vec<_>>())?;
+            .map(|row| {
+                let (floors, tier) = self.housing_height(plan, q.look, &row).ok_or("nothing this tall may stand here")?;
+                let polys: Vec<Vec<Vec2>> = row.iter().map(|l| self.lots[*l].polygon.clone()).collect();
+                let outline = crate::zoning::joined_outline(&crate::zoning::weld(&polys, crate::zoning::WELD)).ok_or("its plots do not join up")?;
                 let plots: Vec<SitePlot> = row.iter().map(|l| SitePlot { at: can[l].0, facing: can[l].1, plot: self.lots[*l].polygon.clone(), front: true, lot: Some(*l) }).collect();
                 // The name stands at the first house's front corner.
                 let l = &self.lots[row[0]];
                 let away = (l.entrance() - plots[1].at).normalize_or_zero();
                 let corner = if (l.front_edge[0] - l.front_edge[1]).dot(away) > 0.0 { l.front_edge[0] } else { l.front_edge[1] };
                 let walk = [plots[0].at, plots[plots.len() - 1].at];
-                Some(HousingSite { plan, look: q.look, custom: q.custom, floors, tier, lots: row, outline, plots, walk, gate: [corner, corner - l.front_dir * 3.0] })
+                Ok(HousingSite { plan, look: q.look, custom: q.custom, floors, tier, lots: row, outline, plots, walk, gate: [corner, corner - l.front_dir * 3.0] })
             })
             .collect()
     }
