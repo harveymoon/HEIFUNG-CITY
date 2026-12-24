@@ -356,6 +356,15 @@ pub(super) const TOWN_TAPER_PER_M: f32 = 4.0;
 /// (`nd_sim::walk::CORNER_TANGENT_MAX`, which sets the crosswalks back by it).
 pub(super) const CORNER_TANGENT_MAX: f32 = nd_sim::walk::CORNER_TANGENT_MAX;
 
+/// The line `a`-`b` past a `node`, with the point of it square to the node:
+/// there the heights of the two arms it joins meet. [r45-crowd] The far side
+/// of a T was laid straight on from the one arm to the other, asphalt, curb
+/// and sidewalk: at the foot of a climb up to half a meter over the street,
+/// and over the feet of the people and the wheels of the cars on it.
+fn across_from(node: Vec2, a: Vec2, b: Vec2) -> Vec<Vec2> {
+    vec![a, nd_sim::roads::project_on_segment(node, a, b).1, b]
+}
+
 /// The corner between arm `a` and the next arm `b` counter-clockwise at a
 /// junction, their kerbs beginning no nearer than `base` to it. The kerb is
 /// rounded with a radius of 3 to 6 m by the size of the roads, and each
@@ -412,8 +421,10 @@ pub(super) fn corner_between(a: &ArmEnd, b: &ArmEnd, base: f32) -> Option<(Corne
                     let node = pa - ta * ea;
                     apron = if dw > 0.0 { vec![ka, node + na * a.hw, node + nb * b.hw, kb] } else { vec![kb, node + nb * b.hw, node + na * a.hw, ka] };
                 }
-                kerb = vec![ka, kb];
-                normals = vec![na, nb];
+                // [r45-crowd] With a point square to the junction, where the
+                // two arms' heights meet (`across_from`).
+                kerb = across_from(pa - ta * ea, ka, kb);
+                normals = vec![na, (na + nb).normalize_or(na), nb];
                 turn = 0.0;
             } else {
                 let w = kb - ka;
@@ -478,7 +489,7 @@ pub(super) fn corner_between(a: &ArmEnd, b: &ArmEnd, base: f32) -> Option<(Corne
             }
             let (oa, ob) = (pa + na * (a.hw + SIDEWALK), pb + nb * (b.hw + SIDEWALK));
             let back: Vec<Vec2> = kerb.iter().zip(&normals).map(|(p, n)| *p + *n * CORNER_RIBBON).collect();
-            let mut rim = vec![ob];
+            let mut rim = if den.abs() < 0.05 { across_from(pa - ta * ea, ob, oa) } else { vec![ob] };
             if den.abs() >= 0.05 {
                 let w = ob - oa;
                 let (sa, sb) = (w.perp_dot(tb) / den, w.perp_dot(ta) / den);
@@ -489,8 +500,8 @@ pub(super) fn corner_between(a: &ArmEnd, b: &ArmEnd, base: f32) -> Option<(Corne
                 if sa <= 6.0 && sb <= 6.0 {
                     rim.push(oa + ta * sa);
                 }
+                rim.push(oa);
             }
-            rim.push(oa);
             // The fill's far edge: the arms' back edges to where they meet;
             // where they cross before that (a sharp corner), just the point
             // they meet at; failing both, straight across.

@@ -331,8 +331,8 @@ pub fn ease_spread(cur: SVec2, target: SVec2, secs: f32) -> SVec2 {
 }
 
 /// [r29-cycling] The cars on the road (`World::traffic`), by 8 m cell:
-/// (front, unit heading, length), for `clear_of_cars`.
-pub type CarCells = crate::hash::FastMap<(i32, i32), Vec<(SVec2, SVec2, f32)>>;
+/// (front, unit heading, length, half the width), for `clear_of_cars`.
+pub type CarCells = crate::hash::FastMap<(i32, i32), Vec<(SVec2, SVec2, f32, f32)>>;
 
 /// [r29-cycling] The cars on the road, gathered once a frame.
 /// [third fix pass] And the cars parked at the kerb: the review's queue shot
@@ -341,56 +341,86 @@ pub type CarCells = crate::hash::FastMap<(i32, i32), Vec<(SVec2, SVec2, f32)>>;
 /// line runs over the parking strip.
 pub fn road_cars(w: &World) -> CarCells {
     let mut cells = CarCells::default();
-    let mut add = |front: SVec2, fwd: SVec2, len: f32| cells.entry(((front.x / 8.0).floor() as i32, (front.y / 8.0).floor() as i32)).or_default().push((front, fwd, len));
+    // (In every cell its middle line passes, a bus's rear too.)
+    let mut add = |front: SVec2, fwd: SVec2, len: f32, half: f32| {
+        let mut last = None;
+        for k in 0..=(len / 4.0).ceil() as i32 {
+            let cell = ((front - fwd * (k as f32 * 4.0).min(len)) / 8.0).floor().as_ivec2();
+            if last != Some(cell) {
+                cells.entry((cell.x, cell.y)).or_default().push((front, fwd, len, half));
+                last = Some(cell);
+            }
+        }
+    };
     for (_, car) in w.traffic.cars.iter() {
         if !car.entering {
-            add(car.pos, SVec2::from_angle(car.heading), car.length());
+            add(car.pos, SVec2::from_angle(car.heading), car.length(), crate::traffic::hazard_width(car) * 0.5);
         }
     }
     for (_, car) in w.vehicles.cars.iter() {
         if let Some(spot) = car.spot().filter(|s| s.kind.on_street()) {
             let fwd = SVec2::from_angle(spot.heading);
-            add(spot.pos + fwd * (PARKED_LEN * 0.5), fwd, PARKED_LEN);
+            add(spot.pos + fwd * (PARKED_LEN * 0.5), fwd, PARKED_LEN, PARKED_HALF);
         }
     }
     cells
 }
 
-/// [third fix pass] A parked car's length for `clear_of_cars` (a car or van
-/// at the kerb, about its middle), metres.
+/// [third fix pass] A parked car's length and half its width for
+/// `clear_of_cars` (a car or van at the kerb, about its middle), metres.
 const PARKED_LEN: f32 = 4.8;
+const PARKED_HALF: f32 = 0.95;
 
-/// [r29-cycling] Half a car's width and a rider's, metres: a rider drawn
-/// nearer a car's middle line than their sum stands on the car.
-const CAR_HALF: f32 = 0.95;
-const RIDER_HALF: f32 = 0.35;
+/// [r29-cycling] The handlebars: how far they reach to either side of a rider,
+/// with a hand's width of air, and how far ahead of them they are, meters.
+const BARS_HALF: f32 = 0.35;
+const BARS_AHEAD: f32 = 0.35;
+/// [r45-crowd] How far apart two riders are who go around a car side by side,
+/// and how far before its end they start to, meters.
+const AROUND_APART: f32 = 0.55;
+const AROUND_FROM: f32 = 4.0;
 
-/// [r29-cycling] Where a rider at `pos` is drawn clear of the cars beside
-/// it: on a street where cars park at the kerb the bike line runs inside
-/// the outer lane (`route_path`), and a queue of riders beside a queue of
-/// cars was drawn on the cars' roofs (review of r29-cycling, item 8). The offset to add: out of the car's side the rider
-/// is on, toward the kerb when on its middle line. Drawing only.
-pub fn clear_of_cars(cars: &CarCells, pos: SVec2, heading: f32) -> SVec2 {
+/// [r29-cycling] Where a rider at `pos`, `side` meters to the right of its
+/// line (`lane_offset`), is drawn clear of the cars beside it: the offset to
+/// add. Drawing only. [r45-crowd] Riders wait behind cars and pass them with
+/// room to spare by themselves (`world/beside_cars.rs`), and where cars may
+/// park their line runs outside them (`route_path`); this is for the cars
+/// left at the curb of streets where nobody may park, whole rows of them
+/// along some avenues. A line around those at half the width costs the
+/// riders' queues more than the streets have. They go by on the curb's side
+/// of such a car, the two abreast still beside each other (they were pushed
+/// into one), and start to in good time (they jumped).
+pub fn clear_of_cars(cars: &CarCells, pos: SVec2, heading: f32, side: f32) -> SVec2 {
     let (cx, cy) = ((pos.x / 8.0).floor() as i32, (pos.y / 8.0).floor() as i32);
-    // The kerb side (the riders' right: `riders::red_give_way`).
-    let kerb = SVec2::from_angle(heading).perp();
+    // The curb is on the riders' right.
+    let ahead = SVec2::from_angle(heading);
+    let right = ahead.perp();
+    let mut most = 0.0f32;
     let mut push = SVec2::ZERO;
     for dx in -1..=1 {
         for dy in -1..=1 {
-            for &(front, fwd, len) in cars.get(&(cx + dx, cy + dy)).into_iter().flatten() {
-                let rel = pos + push - front;
-                let along = rel.dot(fwd);
-                if along > RIDER_HALF || along < -len - RIDER_HALF {
+            for &(front, fwd, len, half) in cars.get(&(cx + dx, cy + dy)).into_iter().flatten() {
+                let across = if fwd.perp().dot(right) >= 0.0 { fwd.perp() } else { -fwd.perp() };
+                let rel = pos - front;
+                let (along, lat) = (rel.dot(fwd), rel.dot(across));
+                // (Half the car and the bars, across it and along it.)
+                let (a, b) = (ahead.dot(fwd).abs(), ahead.dot(across).abs());
+                let (wide, long) = (half + BARS_HALF * a + BARS_AHEAD * b, BARS_AHEAD * a + BARS_HALF * b);
+                let past = (along - long).max(-len - long - along).max(0.0) / AROUND_FROM;
+                if past >= 1.0 || lat.abs() >= wide + AROUND_APART {
                     continue;
                 }
-                let side = fwd.perp();
-                let lat = rel.dot(side);
-                let need = CAR_HALF + RIDER_HALF;
-                if lat.abs() >= need {
-                    continue;
+                // Where their line runs over the car, the other of two
+                // abreast goes by further out.
+                let line = lat - side;
+                let apart = if line.abs() < half * 0.75 { AROUND_APART } else { 0.0 };
+                let out = |to_the_right: f32| wide + apart * (0.5 + to_the_right * side / ABREAST).clamp(0.0, 1.0);
+                let to = if line > -0.1 { (out(1.0) - lat).max(0.0) } else { (-out(-1.0) - lat).min(0.0) };
+                let by = to * (1.0 - past * past * (3.0 - 2.0 * past));
+                if by.abs() > most {
+                    most = by.abs();
+                    push = across * by;
                 }
-                let dir = if lat.abs() < 0.05 { if kerb.dot(side) >= 0.0 { 1.0 } else { -1.0 } } else { lat.signum() };
-                push += side * (dir * need - lat);
             }
         }
     }
@@ -491,15 +521,32 @@ mod tests {
     }
 
     /// [r29-cycling] A rider standing on a car is drawn beside it; one
-    /// clear of every car is drawn where it is.
+    /// clear of every car is drawn where it is. [r45-crowd] Two abreast are
+    /// drawn beside each other there too, and nobody jumps: riding by, they
+    /// swing out and back.
     #[test]
-    fn a_standing_rider_is_drawn_beside_a_car_not_on_it() {
+    fn riders_are_drawn_around_a_car_not_on_it() {
         let mut cars = CarCells::default();
-        cars.entry((0, 0)).or_default().push((SVec2::new(5.0, 1.0), SVec2::X, 4.5));
-        let on = SVec2::new(3.0, 1.3);
-        let push = clear_of_cars(&cars, on, 0.0);
-        assert!(((on + push).y - 1.0).abs() >= CAR_HALF + RIDER_HALF - 1e-4, "clear of the car: {:?}", on + push);
-        assert_eq!(clear_of_cars(&cars, SVec2::new(3.0, 4.0), 0.0), SVec2::ZERO);
-        assert_eq!(clear_of_cars(&cars, SVec2::new(-2.0, 1.0), 0.0), SVec2::ZERO, "behind the car");
+        cars.entry((0, 0)).or_default().push((SVec2::new(5.0, 1.0), SVec2::X, 4.5, 0.95));
+        // (Their line is 0.4 m to the curb's side of the car's middle.)
+        let drawn = |x: f32, slot: u8| {
+            let on = SVec2::new(x, 1.4 + side_of(slot));
+            on + clear_of_cars(&cars, on, 0.0, side_of(slot))
+        };
+        let (left, right) = (drawn(3.0, 0), drawn(3.0, 1));
+        assert!(left.y - 1.0 >= 0.95 + BARS_HALF - 1e-4, "clear of the car: {left}");
+        assert!((right.y - left.y - AROUND_APART).abs() < 1e-4, "beside each other: {left} and {right}");
+        assert_eq!(clear_of_cars(&cars, SVec2::new(3.0, 4.0), 0.0, 0.4), SVec2::ZERO);
+        // With a meter of room between a parked car and one in the lane:
+        // straight on.
+        let mut both = CarCells::default();
+        both.entry((0, 0)).or_default().extend([(SVec2::new(5.0, 3.13), SVec2::X, 4.8, 0.95), (SVec2::new(5.0, 0.4), SVec2::X, 4.5, 0.95)]);
+        assert!(clear_of_cars(&both, SVec2::new(3.0, 1.8), 0.0, 0.4).length() < 0.04, "no pushing about in between");
+        assert!((drawn(-4.5, 0).y - 1.0).abs() < 1e-5, "well behind the car");
+        for slot in [0, 1] {
+            let way: Vec<SVec2> = (0..=400).map(|k| drawn(-6.0 + k as f32 * 0.05, slot)).collect();
+            let steepest = way.windows(2).map(|w| (w[1].y - w[0].y).abs() / 0.05).fold(0.0, f32::max);
+            assert!(steepest < 0.6, "place {slot} swerves by {steepest} m a meter");
+        }
     }
 }

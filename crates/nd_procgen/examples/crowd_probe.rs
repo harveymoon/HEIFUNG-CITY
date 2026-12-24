@@ -358,12 +358,11 @@ fn bodies(w: &World, d: &Drawn, f: f32) -> Vec<Body> {
         if pose == Pose::Lying && down.contains(&id) {
             pos += Vec2::new(-c.heading.sin(), c.heading.cos()) * 2.6;
         }
-        if ride {
-            pos += nd_sim::rider_pose::lane_offset(w, id, heading);
-        }
+        let side = if ride { w.rider_side(id) } else { 0.0 };
+        pos += Vec2::from_angle(heading).perp() * side;
         let bare = BARE.load(std::sync::atomic::Ordering::Relaxed);
         if ride && !wheeled && !bare {
-            pos += nd_sim::rider_pose::clear_of_cars(&cars, pos, heading);
+            pos += nd_sim::rider_pose::clear_of_cars(&cars, pos, heading, side);
         }
         at.pos = pos;
         let foot = w.footing(c, &at);
@@ -703,7 +702,9 @@ fn main() {
                             let edge = |s: f32| dist_seg(h0, h1, front + cf.perp() * s * half, front - cf * len + cf.perp() * s * half) < 1e-3;
                             if into(h0) || into(h1) || edge(1.0) || edge(-1.0) {
                                 *by_car.entry((what, if cf.dot(fwd) > 0.7 { "along" } else if cf.dot(fwd) < -0.7 { "head on" } else { "across" })).or_default() += 1;
-                                bikes.add(b.pos, b.doing, || format!("{} at ({:.1},{:.1}) in a {what} car {len:.1} m long at ({:.1},{:.1})", b.who, b.pos.x, b.pos.y, front.x, front.y));
+                                let rel = b.pos - front;
+                                let turned = cf.perp_dot(fwd).atan2(cf.dot(fwd)).to_degrees();
+                                bikes.add(b.pos, b.doing, || format!("{} at ({:.1},{:.1}) in a {what} car {len:.1} m long at ({:.1},{:.1}): {:.1} m behind its front, {:+.2} m right of its middle, turned {turned:.0} degrees", b.who, b.pos.x, b.pos.y, front.x, front.y, -rel.dot(cf), rel.dot(cf.perp())));
                                 break;
                             }
                         }

@@ -584,6 +584,36 @@ fn corners_of_a_save() {
     }
 }
 
+/// [r45-crowd] The far side of a junction, where no street joins, follows the
+/// street through it. (Its asphalt and sidewalk ran straight on from one arm
+/// to the other: at the foot of a climb up to half a meter too high.)
+#[test]
+fn the_far_side_of_a_junction_is_at_its_streets_height() {
+    for grade in [0.1f32, -0.1] {
+        let mut roads = RoadNetwork::default();
+        roads.add_polyline(&[Vec2::new(-120.0, 0.0), Vec2::ZERO, Vec2::new(120.0, 0.0)], 2, 2);
+        roads.add_polyline(&[Vec2::ZERO, Vec2::new(0.0, -120.0)], 1, 1);
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let height = |x: f32| 10.0 + grade * x.max(0.0);
+        let heights: Vec<f32> = roads.nodes.iter().map(|n| height(n.pos.x)).collect();
+        let tops = crate::terrain::StreetTops::new(&draw(&roads, &net, &heights));
+        let hw = 2.0 * LANE_WIDTH + SHOULDER;
+        let mut off = Vec::new();
+        for x in (-60..=60).map(|k| k as f32 * 0.5) {
+            // (The sidewalk behind the curb cuts of the crosswalks.)
+            let sidewalk = [hw + SIDEWALK * 0.6, hw + SIDEWALK - 0.2].map(|y| (y, KERB_H - 0.01));
+            for (y, up) in [1.0, hw - 2.0, hw - 0.4].map(|y| (y, ASPHALT_Y)).into_iter().chain(sidewalk) {
+                let near = tops.over(Vec2::new(x, y)).map(|h| h - height(x) - up).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+                if near.is_none_or(|d| d.abs() > 0.03) {
+                    off.push((x, y, near));
+                }
+            }
+        }
+        assert!(off.is_empty(), "grade {grade}: {} places off (along, across, by): {:?}", off.len(), &off[..off.len().min(8)]);
+    }
+}
+
 /// [r44-bends] Where streets climb (or fall) from a junction side by side,
 /// its asphalt and corners lie at their height: the streets' own all along
 /// them, and nothing over the highest or under the lowest of them. (Both

@@ -245,10 +245,8 @@ pub struct Rider {
     /// back on (None: riding).
     pub afoot: Option<Vec2>,
     /// [r45-crowd] As `Walker::plain` and `Walker::over`, and the street whose
-    /// parked cars the leg runs beside (`World::beside_parked_cars`: there
-    /// they ride one behind the other), with what the two were found for: the
-    /// leg, on the roads as they were.
-    pub leg: u64,
+    /// parked cars the leg they are on runs beside (`World::beside_parked_cars`:
+    /// there they ride one behind the other).
     pub plain: bool,
     pub parked: Option<crate::roads::SegmentId>,
     pub over: f32,
@@ -260,7 +258,7 @@ pub struct Rider {
 
 impl Default for Rider {
     fn default() -> Self {
-        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, line_since: 0, lost: 0.0, box_wait: None, box_rank: 0, afoot: None, leg: 0, plain: false, parked: None, over: 0.0, on_foot: None }
+        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, line_since: 0, lost: 0.0, box_wait: None, box_rank: 0, afoot: None, plain: false, parked: None, over: 0.0, on_foot: None }
     }
 }
 

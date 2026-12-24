@@ -77,6 +77,8 @@ pub(super) struct Feet {
     /// [r45-crowd] The way a rider rode this tick (`World::step_rider`), kept
     /// for its room.
     pub(super) trail: Vec<(Vec2, usize)>,
+    /// And what each leg of it is like (`World::ride_leg`).
+    pub(super) legs: Vec<super::standing::RideLeg>,
     /// [r45-crowd] The cars on the road, for the riders among them.
     pub(super) cars: super::beside_cars::CarBodies,
     /// [cyclists] Riders stopped at a light or for a walker.
@@ -392,7 +394,7 @@ impl World {
             self.peds.uses.clear();
             self.peds.uses_key = self.walk.version;
         }
-        Feet { beside: Default::default(), set_off: FastMap::default(), may_stand: Vec::new(), trail: Vec::new(), cars: super::beside_cars::CarBodies::of(&self.traffic), riders_waiting: 0, bikes, box_claims: FastMap::default(), box_waiters, box_rank, riders, deferred: Vec::new(), may_defer: true, occupied: Vec::new(), straight_on: Vec::new(), calls, bike_calls: FastMap::default(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
+        Feet { beside: Default::default(), set_off: FastMap::default(), may_stand: Vec::new(), trail: Vec::new(), legs: Vec::new(), cars: super::beside_cars::CarBodies::of(&self.traffic), riders_waiting: 0, bikes, box_claims: FastMap::default(), box_waiters, box_rank, riders, deferred: Vec::new(), may_defer: true, occupied: Vec::new(), straight_on: Vec::new(), calls, bike_calls: FastMap::default(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
     }
 
     /// After the walkers moved: the crossings in use become stop points for
@@ -1869,6 +1871,39 @@ mod tests {
         // (Six of them had the other light, and went.)
         assert!(most >= 18, "they waited there together: {most}");
         assert!(moved <= 6, "each keeps their place: {moved} changes of place");
+    }
+
+    /// [r45-crowd] On a path up on a deck whoever stops stands along its
+    /// railings, in a place of their own (at island city (-268,839) fifteen
+    /// people stood on one point).
+    #[test]
+    fn people_on_a_raised_path_stand_along_its_railings() {
+        let mut w = town();
+        quiet(&mut w);
+        let y = 400.0;
+        let points = [-90.0, -40.0, 40.0, 90.0].map(|x| Vec2::new(x, y)).to_vec();
+        w.project = None;
+        w.add_gesture(Gesture::Road { points, lanes_fwd: 0, lanes_bwd: 0, curved: false, kind: crate::roads::RoadKind::Path, elevation: vec![0.0, 7.0, 7.0, 0.0], car_only: None });
+        w.implement();
+        run(&mut w, 1);
+        let at = Vec2::new(3.0, y);
+        let (sid, t, _) = w.roads.nearest_where(at, |s| s.kind == crate::roads::RoadKind::Path).expect("the path");
+        let up = w.roads.segment_level(sid, t);
+        assert!(up > 6.0, "up on its deck: {up}");
+        let ids: Vec<CitizenId> = w.citizens.keys().take(15).collect();
+        for &id in &ids {
+            let c = &mut w.citizens[id];
+            (c.inside, c.pos, c.prev_pos, c.up, c.activity) = (None, at, at, up, Activity::Waiting { at });
+        }
+        run(&mut w, 2);
+        for (n, id) in ids.iter().enumerate() {
+            let p = w.citizens[*id].pos;
+            let off = (p.y - y).abs();
+            assert!((0.5 * crate::roads::PATH_HALF_WIDTH..crate::roads::PATH_HALF_WIDTH - 0.25).contains(&off), "beside a railing: {off} m off the middle");
+            for o in &ids[..n] {
+                assert!(p.distance(w.citizens[*o].pos) >= crate::standing::STAND_SPACE - 0.03, "one inside another at {p}");
+            }
+        }
     }
 }
 

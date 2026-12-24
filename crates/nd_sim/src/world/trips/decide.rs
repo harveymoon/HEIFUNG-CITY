@@ -437,13 +437,17 @@ impl World {
         let from = self.walk.nearest_within(here, 60.0);
         let comp = from.and_then(|k| self.walk.component(k));
         let r = Vec2::splat(WANDER_REACH);
+        // [r45-crowd] Not in somebody's yard: where the building fills its
+        // lot, that is inside its walls (they stood there until their next
+        // idea).
+        let private = |l: LotId| self.lots.get(l).is_some_and(|l| l.building.is_some() && l.park.is_none());
         let near: Vec<u32> = self
             .walk
             .nodes_in_box(here - r, here + r)
             .into_iter()
             .filter(|&i| {
                 let n = &self.walk.nodes[i as usize];
-                n.level == 0.0 && !self.walk.adj[i as usize].is_empty() && n.pos.distance(here) <= WANDER_REACH && n.pos.distance(here) >= 40.0 && (comp.is_none() || self.walk.component(i) == comp) && !self.walk.node_closed(i)
+                n.level == 0.0 && !n.lot.is_some_and(private) && !self.walk.adj[i as usize].is_empty() && n.pos.distance(here) <= WANDER_REACH && n.pos.distance(here) >= 40.0 && (comp.is_none() || self.walk.component(i) == comp) && !self.walk.node_closed(i)
             })
             .collect();
         if near.is_empty() {

@@ -1540,7 +1540,11 @@ pub(super) fn kerb_fraction(kerb: &[Vec2], p: Vec2) -> f32 {
 pub(super) fn corner_fill(g: &mut Geometry, corner: &Corner, centre: Vec2, paving_c: [f32; 4]) {
     // 3 mm over the pavements it overlaps (theirs at KERB_H -
     // 0.01, with other UVs): one surface wins, no flicker.
-    g.part(Paving).ground_polygon(&corner.fill, CORNER_FILL_Y, paving_c);
+    match (&corner.kerb[..], &corner.fill[..]) {
+        // Straight on: the two halves meet square to the junction.
+        ([_, _, _], &[a, m, b, b1, m1, a1]) if corner.turn == 0.0 => [[a, m, m1, a1], [m, b, b1, m1]].iter().for_each(|half| g.part(Paving).ground_polygon(half, CORNER_FILL_Y, paving_c)),
+        _ => g.part(Paving).ground_polygon(&corner.fill, CORNER_FILL_Y, paving_c),
+    }
     let mut edges: Vec<(Vec2, Vec2, Option<Vec2>)> = corner.rim.windows(2).map(|w| (w[0], w[1], None)).collect();
     if corner.stub && !corner.rim.is_empty() {
         // Where the paving stops beside a link with none: its

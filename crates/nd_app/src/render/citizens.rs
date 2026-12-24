@@ -214,7 +214,7 @@ impl Figures<'_, '_, '_> {
             cache.spread = (spread, now);
             // [r29-cycling] Clear of the cars beside it.
             let at = pos + spread;
-            if key.ride { at + crate::rider_pose::clear_of_cars(&crowd.cars, at, heading) } else { at }
+            if key.ride { at + crate::rider_pose::clear_of_cars(&crowd.cars, at, heading, spread.dot(SVec2::from_angle(heading).perp())) } else { at }
         } else {
             pos
         };

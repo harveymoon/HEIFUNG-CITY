@@ -95,8 +95,8 @@ fn a_ride_from_beside_a_viaduct_starts_on_the_ground() {
 
 /// [r45-crowd] On a street the feet are on its own asphalt and paving, at the
 /// street's height, not at that of the ground raster beside it; and a
-/// crosswalk's curb cut is only where one is drawn: not at the end of a dead
-/// end, where people cross without one.
+/// crosswalk's curb cut is only where one is drawn: not where two streets
+/// meet end to end, and people cross without one.
 #[test]
 fn feet_on_a_steep_street_are_at_its_own_height() {
     use crate::walk::{CrossingKind, ASPHALT_TOP, SIDEWALK_TOP};
@@ -106,6 +106,9 @@ fn feet_on_a_steep_street_are_at_its_own_height() {
     w.landscape.reshape_for_test(|p, h| if p.length() > 500.0 { h } else { 30.0 + 0.05 * u.dot(p) + 0.4 * v.dot(p) * ((u.dot(p) - 20.0) / 40.0).clamp(0.0, 1.0) });
     w.add_road(&[u * -150.0, u * 150.0], 1, 1);
     w.add_road(&[u * -60.0, u * -60.0 + v * 120.0], 1, 1);
+    let ring = u * -150.0;
+    w.add_road(&[ring, ring - v * 90.0], 1, 1);
+    w.add_roundabout(ring, 20.0, 1).expect("a ring");
     test_util::run(&mut w, 1);
     let (sid, _, _) = w.roads.nearest_street(u * 100.0).unwrap();
     let hw = w.roads.segment(sid).half_width();
@@ -124,11 +127,12 @@ fn feet_on_a_steep_street_are_at_its_own_height() {
     assert!(apart > 0.05, "the ground raster is off the street by {apart:.2} m at most: nothing tested");
     let mut kinds = [0; 2];
     for c in w.walk.crossings.iter().filter(|c| c.mid.length() < 400.0) {
-        let at = w.walk.nodes[c.a as usize].pos;
+        // (Not on the ring's island.)
+        let at = [c.a, c.b].map(|n| w.walk.nodes[n as usize].pos).into_iter().max_by(|p, q| p.distance(ring).total_cmp(&q.distance(ring))).unwrap();
         let cut = SIDEWALK_TOP - w.ground_footing(at).top;
         match c.kind {
             CrossingKind::Junction => assert!(cut > 0.03, "a curb cut at a crosswalk"),
-            CrossingKind::Informal => assert!(cut.abs() < 1e-3, "no cut at the end of a dead end, {cut:.2} m at {at}"),
+            CrossingKind::Informal => assert!(cut.abs() < 1e-3, "no cut where no crosswalk is, {cut:.2} m at {at}"),
             _ => continue,
         }
         kinds[(c.kind == CrossingKind::Informal) as usize] += 1;

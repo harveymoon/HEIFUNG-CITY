@@ -1390,9 +1390,8 @@ Citizens are rendered from their simulated positions every frame.
   box and how deep is decided in one place, `riders::bike_box`; [r29-cycling fix 2] riders do not
   take places in a box a car stands in, queued back from a jam past the junction: they queue on
   their line, `car_in_bike_box`, not on the car's roof; and a rider is drawn clear of the body of
-  any car beside it, `rider_pose::clear_of_cars`, drawing only: on a street with kerb parking the
-  bike line runs inside the outer lane; [fix 3] the cars parked at the kerb too: the riders on car
-  roofs in the queue shot at DC2 (-27,-588) stood on four kerb-parked cars, not traffic). [r29-cycling] A queue leaves the green one after another: the first rider
+  any car beside it, `rider_pose::clear_of_cars`, drawing only ([r45-crowd] now only for cars left
+  at the curb where nobody may park: "Room for everyone" below)). [r29-cycling] A queue leaves the green one after another: the first rider
   loses 0.5 s getting going, each one behind 0.1 s more than the one ahead (`START_UP_S`,
   `FOLLOW_START_S`; not inside a junction, where it is rolling out of the way). [r45-crowd] With
   1.8 m from bike to bike that is one every 0.5 s in each place abreast, twice the dense end of the
@@ -1532,16 +1531,25 @@ Citizens are rendered from their simulated positions every frame.
   through those whose way crosses theirs, never onto those ahead of them. A queue at a stop stands
   `FOLLOW_GAP` (1.8 m) apart, one place abreast each. They pass cars that stand in line only with a meter of
   room beside them (`world/beside_cars.rs`), else they wait behind the last one; drivers on a street
-  with parked cars leave them that meter (`room_for_bikes`). Wheeling the bike over a footbridge or
+  with parked cars leave them that meter (`room_for_bikes`). Around cars left at the curb of streets
+  where nobody may park (whole rows along some avenues) they are only drawn, on the curb's side
+  (`rider_pose::clear_of_cars`): a line outside of those cars has half the width, and the riders'
+  queues doubled with it. Wheeling the bike over a footbridge or
   across a junction they are walkers among walkers. A ride past a footbridge's stairs leaves the
   street beside the stairs' foot and joins it again beside the other's. A rider with no room past a
-  junction gets off and walks the bike on past the queue there (`walk_past_the_queue`). A ride keeps
+  junction gets off and walks the bike on past the queue there, to the first free place along the
+  sidewalk or to the end of the ride (`walk_past_the_queue`), and around a turn box that is full. A
+  sharp right turn goes around the tip of the block, not over it. A ride keeps
   to its line along the street up to the door (`with_front_streets`).
   *Floors* (`walk/floors.rs`, `walk/decks.rs`, `world/person_level.rs`): how high what is drawn
   stands over the ground (sidewalk, asphalt, curb cuts, decks, every step of a stair) is worked out
   in `nd_sim` once for the walk graph as laid. `nd_procgen::footbridge` draws from it and
   `World::footing` puts feet on it, a bike's too; `nd_procgen`'s test
-  `feet_are_on_the_decks_and_steps_as_drawn` holds the two together. Footbridges are planned clear
+  `feet_are_on_the_decks_and_steps_as_drawn` holds the two together. On a street they are at its own
+  height, not at the ground raster's beside it. The far side of a junction bends at the point square
+  to it, as the street does (`street::kerb::across_from`). A beach under the street has one flight of
+  steps, at its door (`World::beach_steps`), drawn and walked by the same rule: its boardwalk goes on
+  from their foot, and nobody gets on or off half way. Footbridges are planned clear
   of each other's stairs and decks (`footbridge_plan`, `trade_stairs`), stairs start past the deck's
   edge (`fit_stair_heads`), the sidewalk goes around them (`walk_around_stairs`), a sharp corner gets
   a spiral, and the parapet of a raised street opens where a stair or a path crosses it

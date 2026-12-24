@@ -356,7 +356,7 @@ fn a_rider_turning_onto_a_bridged_street_stays_on_the_road() {
 
 /// The avenue with a footbridge for a path that goes over it at x = 0 and on
 /// both ways, and people to ride there.
-fn bridged_path() -> World {
+pub(super) fn bridged_path() -> World {
     let mut w = flat();
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 2, 2);
     w.add_path(&[Vec2::new(0.0, 160.0), Vec2::new(0.0, 0.0)]);
@@ -369,7 +369,7 @@ fn bridged_path() -> World {
 }
 
 /// The ride from the road node at `a` to the one at `b`, over the bridge.
-fn ride_over(w: &World, a: Vec2, b: Vec2) -> Vec<Vec2> {
+pub(super) fn ride_over(w: &World, a: Vec2, b: Vec2) -> Vec<Vec2> {
     let nodes = w.roads.foot_path(node_at(w, a), node_at(w, b)).expect("a way there");
     let mut path = w.route_path(&nodes, TravelMode::Bike);
     w.bike_over_footbridges(&mut path);

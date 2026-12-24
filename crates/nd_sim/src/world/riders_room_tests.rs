@@ -5,6 +5,7 @@
 use super::tests::{arm, on_path, out_of, rider, right_turn, run, shoulder, stand, town, until_red};
 use super::*;
 use crate::junctions::CrossingUpgrade;
+use crate::world::bridge_riders_tests::{bridged_path, ride_over};
 use crate::world::test_util::{inside_each_other, more_people};
 
 /// Riders standing two abreast from `from` on along `d`, a row every two
@@ -170,6 +171,33 @@ fn who_finds_no_room_walks_the_bike_on_past_the_queue() {
     let (t, at) = back_on.expect("walked past, and got back on");
     let end = -(mid_out + CROSSWALK_HALF + 1.0 + 2.0 * 14.0);
     assert!(at < end, "back on {at:.0} m out after {t} minutes, past the queue's end at {end:.0} m");
+}
+
+/// Riders come down a footbridge's stairs beside an avenue whose bike lane is
+/// full, from before the foot to fifty meters on: they wheel their bikes on
+/// along the sidewalk and get on past the queue. (At DC2 (-179,-488) sixty of
+/// them stood on the last three meters of the stairs.)
+#[test]
+fn who_finds_no_room_beside_the_stairs_walks_on() {
+    let mut w = bridged_path();
+    let way = ride_over(&w, Vec2::new(0.0, -160.0), Vec2::new(300.0, 0.0));
+    let down = way.iter().rposition(|&p| w.walk.level_at_node(p) > 0.0).unwrap();
+    let k = (down + 1..way.len() - 1).find(|&k| way[k].distance(way[k + 1]) > 80.0).expect("on along the avenue");
+    let (on, d) = (way[k], (way[k + 1] - way[k]).normalize());
+    let mut ids = more_people(&mut w, 12 + 2 * 35);
+    let ahead = ids.split_off(12);
+    let mut most = 0;
+    for t in 0..90 {
+        if let Some(&id) = ids.get(t) {
+            rider(&mut w, id, 100 + t as u64, way.clone());
+        }
+        full(&mut w, &ahead, on - d * 20.0, d);
+        run(&mut w, 1);
+        most = most.max(inside_each_other(&w, &ids[..(t + 1).min(12)]));
+    }
+    let left: Vec<Vec2> = ids.iter().map(|&id| &w.citizens[id]).filter(|c| c.activity.is_traveling() && (c.pos - on).dot(d) < 48.0).map(|c| c.pos).collect();
+    assert!(left.is_empty(), "still this side of the queue's end: {left:?}, which starts by {on}");
+    assert!(most <= 1, "{most} pairs inside each other");
 }
 
 /// From a door in the middle of a block to another around the corner: along

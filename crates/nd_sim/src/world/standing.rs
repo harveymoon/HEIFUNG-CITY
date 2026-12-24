@@ -123,6 +123,9 @@ struct Ground {
     closed: Vec<(Vec2, f32)>,
     /// Up on a deck: only as wide as the street and its sidewalks there.
     deck: bool,
+    /// The paths up on a deck (middle line, half the width): along their
+    /// railings.
+    raised_paths: Vec<(Vec2, Vec2, f32)>,
 }
 
 impl Ground {
@@ -140,7 +143,8 @@ impl Ground {
                 return Look::No;
             }
         }
-        if self.deck && !on_the_way {
+        let by_the_rail = |&(a, b, half): &(Vec2, Vec2, f32)| (half * 0.5..half - CURB_CLEAR).contains(&project_on_segment(p, a, b).1.distance(p));
+        if self.deck && !on_the_way && !self.raised_paths.iter().any(by_the_rail) {
             return Look::No;
         }
         for &(i, j, r) in &self.corners {
@@ -251,6 +255,9 @@ impl Table {
     }
 }
 
+/// What a leg of a ride is like: `Rider::plain` and `Rider::parked`.
+pub(super) type RideLeg = (bool, Option<SegmentId>);
+
 /// The places of the spots in use, and what they are found from. Not saved,
 /// and worth nothing but time: found again from the city as it is.
 #[derive(Clone, Debug, Default)]
@@ -265,6 +272,8 @@ pub(crate) struct Places {
     /// The room either side of a leg of a walk (`World::walk_room`), by its
     /// ends.
     rooms: FastMap<[u32; 4], (f32, f32)>,
+    /// The legs ridden (`World::ride_leg`), by their ends and the plan.
+    rides: FastMap<u64, RideLeg>,
     /// Where each of those who stand was last found to stand well.
     well: slotmap::SecondaryMap<CitizenId, Vec2>,
 }
@@ -283,6 +292,7 @@ impl World {
             p.key = key;
             p.tables.clear();
             p.rooms.clear();
+            p.rides.clear();
             p.well.clear();
         }
         if p.tables.len() > SPOTS_KEPT {
@@ -308,7 +318,11 @@ impl World {
             }
             let d = q.distance(at) - reach;
             match s.kind {
-                crate::roads::RoadKind::Path => {}
+                crate::roads::RoadKind::Path => {
+                    if g.deck && d < s.half_width() {
+                        g.raised_paths.push((a, b, s.half_width()));
+                    }
+                }
                 crate::roads::RoadKind::Rail => {
                     if d < RAIL_CLEAR + crate::rail::TRACK_OFFSET {
                         let off = (b - a).normalize_or_zero().perp() * crate::rail::TRACK_OFFSET;
@@ -526,6 +540,15 @@ impl World {
         };
         self.peds.places = places;
         room
+    }
+
+    /// What the leg `a` to `b` of a ride is like, kept as `leg_room` is.
+    pub(super) fn ride_leg(&mut self, a: Vec2, b: Vec2) -> RideLeg {
+        let k = [a.x, a.y, b.x, b.y].into_iter().fold(self.plan_version, |h, v| crate::hash::mix(h, v.to_bits() as u64));
+        let mut places = self.take_places();
+        let leg = *places.rides.entry(k).or_insert_with(|| (self.leg_is_plain(a, b, super::pedestrians::PLAIN_REACH), self.beside_parked_cars(a, b)));
+        self.peds.places = places;
+        leg
     }
 
     /// `lo..hi` either side of the leg `a` to `b`, no further than the lots
