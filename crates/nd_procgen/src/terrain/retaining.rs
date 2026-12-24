@@ -34,7 +34,7 @@ pub fn retaining_walls_with(world: &World, palette: &Palette, probe: &crate::lot
     // the face runs down to it (or the wall up to it), so no gap opens
     // under a wall's straight foot where the coarse cells dip, and no hill
     // stands over a wall's top (the "saw-tooth skirts" under ParkHaus 8).
-    for r in &world.ground.retaining {
+    for r in crate::lot_ground::standing_walls(world) {
         let (a, b) = (r.a, r.b);
         let drawn: Vec<f32> = probe.breaks(a, b).into_iter().map(|t| probe.height(a.lerp(b, t))).collect();
         let (g_lo, g_hi) = drawn.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &g| (lo.min(g), hi.max(g)));
@@ -67,10 +67,10 @@ pub fn retaining_walls_with(world: &World, palette: &Palette, probe: &crate::lot
             let base = r.top - FOOTING;
             walls.quad_facing([v(a, base), v(b, base), v(b, tb), v(a, ta)], into, concrete);
             walls.quad_facing([v(a, ta), v(b, tb), v(bb, tb), v(ba, ta)], glam::Vec3::Y, concrete);
-            // [r45-homes] The hill can end before the lot does: its back shows
-            // over a lower lot next door.
-            if g_lo < base {
-                let foot = g_lo - FOOTING;
+            // [r45-homes] The hill can end before the lot does, or lie lower than
+            // the wall's level top: there its back shows.
+            if g_lo < level - COPING - 0.2 {
+                let foot = g_lo.min(base) - FOOTING;
                 walls.quad_facing([v(ba, foot), v(bb, foot), v(bb, tb), v(ba, ta)], -into, concrete);
                 ends(&mut walls, [a, b], [foot; 2], level, -r.inward * THICK);
             }

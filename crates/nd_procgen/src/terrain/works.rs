@@ -1022,13 +1022,38 @@ fn joint(roads: &nd_sim::roads::RoadNetwork, sid: nd_sim::roads::SegmentId, o: n
     [os.a, os.b].into_iter().find(|n| (*n == me.a || *n == me.b) && roads.node(*n).segments.iter().filter(|s| roads.segment(**s).alive).count() == 2)
 }
 
-/// [r44-bends] [`carries_on`], and not right back over it: the floor and the
-/// strips of a path climbing in hairpins stood over the lanes of the street it
-/// leaves.
+/// [r44-bends] Does way `sid` go on into way `o`, straight or around a bend
+/// ([`carries_on`]), and not right back over it: the floor and the strips of a
+/// path climbing in hairpins stood over the lanes of the street it leaves.
+/// [r45-pads] Or into it by way of the pieces between, as far as they all lead
+/// on: around a ring of 10 m pieces the one after the next counted as another,
+/// lower way, and the floor beside the ring dipped under that at every joint,
+/// its sides open to the sky.
 pub(super) fn leads_on(roads: &nd_sim::roads::RoadNetwork, sid: nd_sim::roads::SegmentId, o: nd_sim::roads::SegmentId) -> bool {
-    let away = |s: nd_sim::roads::SegmentId, n| roads.node(if roads.segment(s).a == n { roads.segment(s).b } else { roads.segment(s).a }).pos - roads.node(n).pos;
-    joint(roads, sid, o).is_some_and(|n| away(sid, n).dot(away(o, n)) <= 0.0)
+    let far = |s: nd_sim::roads::SegmentId, n| if roads.segment(s).a == n { roads.segment(s).b } else { roads.segment(s).a };
+    let pos = |n: nd_sim::roads::NodeId| roads.node(n).pos;
+    [roads.segment(sid).a, roads.segment(sid).b].into_iter().any(|end| {
+        let way = pos(end) - pos(far(sid, end));
+        let (mut n, mut from) = (end, sid);
+        for _ in 0..LEADS_ON {
+            let mut on = roads.node(n).segments.iter().copied().filter(|&s| s != from && roads.segment(s).alive);
+            let (Some(next), None) = (on.next(), on.next()) else { return false };
+            let to = far(next, n);
+            if (pos(to) - pos(n)).dot(way) < 0.0 {
+                return false;
+            }
+            if next == o {
+                return true;
+            }
+            (n, from) = (to, next);
+        }
+        false
+    })
 }
+
+/// How many pieces on from a way are looked at (those near enough to lie
+/// under its verge, however short).
+const LEADS_ON: usize = 12;
 
 /// [r19-hillground] (W2) The surface of the lowest way among `ways` whose
 /// paving (and the margin `on_other_way` keeps) covers `p`, `margin` m

@@ -243,8 +243,15 @@ impl<'a> StreetCtx<'a> {
     /// was a polygon, its outer sidewalk a run of straight facets and its
     /// inner edge cutting into the island: it has a vertex every 3 m or so.
     pub(super) fn path(&self, ri: usize) -> Vec<Vec2> {
-        let points = if self.heights.is_empty() { &self.runs[ri].points } else { &self.profiles[ri].0 };
-        self.ring(ri).map_or_else(|| points.clone(), |ring| arc_points(points, ring.center, ring.radius))
+        let nodes = &self.runs[ri].points;
+        let points = if self.heights.is_empty() { nodes } else { &self.profiles[ri].0 };
+        let Some(ring) = self.ring(ri) else { return points.clone() };
+        // [r45-pads] A sample between two of the ring's nodes lies on the chord
+        // between them, inside the circle by 40 cm and more: the ring swerved in
+        // at each, and beside a junction its asphalt began askew to the pad, a
+        // wedge of bare ground 5 m long between the two.
+        let round = |p: &Vec2| if nodes.contains(p) { *p } else { ring.center + (*p - ring.center).normalize_or_zero() * ring.radius };
+        arc_points(&points.iter().map(round).collect::<Vec<_>>(), ring.center, ring.radius)
     }
 
     /// The roundabout run `ri` is the ring of.
@@ -1372,46 +1379,23 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super
 /// of its lanes, metres) has a pavement round the inside of its ring.
 pub const BIG_RING_RADIUS: f32 = 40.0;
 
-/// Roundabouts: a mountable apron inside the ring lanes; the middle is
-/// open land. At the height of the ring's nodes.
+/// The inner edge of a roundabout: a low, mountable cobbled apron on the
+/// shoulder inside the ring lanes, for long vehicles to cut over; the middle is
+/// land like any other. [r45-pads] Along the ring's own line and at its height,
+/// piece by piece as its asphalt (flag 34, Alder Circus, 13 m around its ring on
+/// a hillside: at one height it floated over the low side and sank into the high
+/// side, and on a circle of its own it stood apart from the ring's pieces).
 pub(super) fn draw_roundabout_aprons(cx: &StreetCtx, it: &CellItems, g: &mut Geometry) {
-    let roads = cx.roads;
-    for ring in it.rings.iter().map(|&i| &roads.rings[i]).filter(|_| cx.inp.layer != StreetLayer::Underground) {
-        let from = marks(g);
-        roundabout_apron(g, cx.pal, ring);
-        if !cx.heights.is_empty() {
-            // [r19-flags] Flag 34 (Alder Circus, 13 m round its ring on a
-            // hillside): each piece of the apron at the height of the ring
-            // beside it, between the ring's nodes either side by angle. At
-            // their mean height it floated over the low side as a ring in
-            // the air and sank into the high side.
-            let on: Vec<(f32, f32)> = roads.nodes.iter().enumerate().filter(|(_, n)| ring.on_circle(n.pos)).map(|(i, n)| ((n.pos - ring.center).to_angle(), cx.node_z(NodeId(i as u32)))).collect();
-            lift_since(g, &from, |p| ring_height_at(&on, (p - ring.center).to_angle()));
+    for &k in it.rings.iter().filter(|_| cx.inp.layer != StreetLayer::Underground) {
+        let inside = nd_sim::roads::WaySpec::ring(cx.roads.rings[k].lanes).widths().lanes + SHOULDER * 0.5;
+        for ri in (0..cx.runs.len()).filter(|&ri| cx.roads.ring_of_segment(cx.runs[ri].first) == Some(k)) {
+            let (from, path) = (marks(g), cx.path(ri));
+            let Some(out) = cx.ring_out(ri, &path, inside) else { continue };
+            g.part(Paving).path_box(&path, -out * inside, SHOULDER - 0.2, 0.0, ASPHALT_Y + 0.06, rgba(mul(cx.pal.paving, 0.85)));
+            if !cx.heights.is_empty() {
+                lift_since(g, &from, |p| cx.run_z(ri, p));
+            }
         }
-    }
-}
-
-/// [r19-flags] The height round a ring at angle `a` (radians), from its
-/// nodes' `(angle, height)`: between the two either side, by angle (0 with
-/// none, the one height with one).
-pub(super) fn ring_height_at(nodes: &[(f32, f32)], a: f32) -> f32 {
-    use std::f32::consts::TAU;
-    let fwd = |from: f32, to: f32| (to - from).rem_euclid(TAU);
-    let (mut before, mut after) = (None::<(f32, f32)>, None::<(f32, f32)>);
-    for &(na, z) in nodes {
-        let back = fwd(na, a);
-        let ahead = fwd(a, na);
-        if before.is_none_or(|(d, _)| back < d) {
-            before = Some((back, z));
-        }
-        if after.is_none_or(|(d, _)| ahead < d) {
-            after = Some((ahead, z));
-        }
-    }
-    match (before, after) {
-        (Some((db, zb)), Some((da, za))) if db + da > 1e-6 => zb + (za - zb) * db / (db + da),
-        (Some((_, z)), _) => z,
-        _ => 0.0,
     }
 }
 
@@ -1533,15 +1517,23 @@ pub(super) fn gore_z<'c>(cx: &'c StreetCtx, node: NodeId, gl: &'c GoreLines, ram
     }
 }
 
+/// How far a junction's pad reaches toward `corner`: to the tip where the curb
+/// lines of its arms meet (the corner's own asphalt goes on from there), or
+/// around the outside of a fork to the curb. [r45-pads] There it ran straight
+/// from arm to arm, and the curb bows out past that: bare ground lay between
+/// them, and at a raised fork the sky showed.
+fn pad_edge(corner: &Corner) -> &[Vec2] {
+    if corner.turn > 0.0 { &corner.kerb } else if corner.turn < 0.0 { &corner.apron[..corner.apron.len().min(1)] } else { &[] }
+}
+
 /// The middle and the edge of a junction's pad: the polygon through the arms'
 /// mouths and the corners' curb lines (`junction::pad_outline`), each point at
 /// the height of the road beside it, over the node's own.
 pub(super) fn pad_ring(cx: &StreetCtx, nid: NodeId, node: &nd_sim::roads::Node, arms: &[Mouth]) -> Option<(Vec3, Vec<Vec3>)> {
     let i = nid.0;
     let node_corners = cx.corners.by_node.get(&i);
-    let corner_of = |sa: SegmentId, sb: SegmentId| node_corners.into_iter().flatten().find(|c| c.arms[0].2 == sa && c.arms[1].2 == sb && c.turn < 0.0 && !c.apron.is_empty());
-    let corner_x = |sa: SegmentId, sb: SegmentId| corner_of(sa, sb).map(|c| c.apron[0]);
-    let outline = junction::pad_outline_with(node.pos, arms, &corner_x);
+    let corner_of = |sa: SegmentId, sb: SegmentId| node_corners.into_iter().flatten().find(|c| c.arms[0].2 == sa && c.arms[1].2 == sb && !pad_edge(c).is_empty());
+    let outline = junction::pad_outline_with(node.pos, arms, &|sa, sb| corner_of(sa, sb).map_or_else(Vec::new, |c| pad_edge(c).to_vec()));
     if outline.len() < 3 {
         return None;
     }
@@ -1552,7 +1544,7 @@ pub(super) fn pad_ring(cx: &StreetCtx, nid: NodeId, node: &nd_sim::roads::Node, 
         }
         let [a, b] = pp.arms.map(|k| arms[k].seg);
         if let Some(c) = corner_of(a, b).filter(|_| a != b) {
-            // The corner's own apron starts here: at its height.
+            // The corner's own apron or its curb starts here: at its height.
             return cx.corner_z(nid, c)(pp.p) - z0;
         }
         // (Beside one arm, both are the same.)
@@ -1570,7 +1562,8 @@ pub(super) fn pad_ring(cx: &StreetCtx, nid: NodeId, node: &nd_sim::roads::Node, 
         // on a slope: straight between the mouths of a ring's pieces on a
         // crest, the asphalt dipped more than a meter under the road there.
         let arms = [p.arms[1], q.arms[0]];
-        if cx.lifts.is_empty() || arms[0] == arms[1] && p.arms == q.arms {
+        // (Not across a mouth, nor from point to point of one curb.)
+        if cx.lifts.is_empty() || p.arms == q.arms {
             continue;
         }
         let n = (p.p.distance(q.p) / 1.5).ceil() as usize;
@@ -1931,18 +1924,6 @@ pub(super) fn draw_signals(cx: &StreetCtx, it: &CellItems, g: &mut Geometry) {
             }
         });
     }
-}
-
-/// The inner edge of a roundabout: a low, mountable cobbled apron on the
-/// shoulder inside the ring lanes, for long vehicles to cut over. The
-/// ground inside the ring is left open, as land like any other.
-pub(super) fn roundabout_apron(g: &mut Geometry, pal: &Palette, ring: &nd_sim::roads::Ring) {
-    use std::f32::consts::TAU;
-    let r = ring.radius - nd_sim::roads::WaySpec::ring(ring.lanes).widths().lanes - SHOULDER * 0.5;
-    let n = ((TAU * r / 3.0) as usize).clamp(24, 256);
-    let mut edge: Vec<Vec2> = (0..n).map(|k| ring.center + Vec2::from_angle(k as f32 / n as f32 * TAU) * r).collect();
-    edge.push(edge[0]);
-    g.part(Paving).path_box(&edge, 0.0, SHOULDER - 0.2, 0.0, ASPHALT_Y + 0.06, rgba(mul(pal.paving, 0.85)));
 }
 
 /// Where an arm meets a roundabout: a splitter island down the middle of a

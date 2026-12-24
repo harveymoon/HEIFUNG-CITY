@@ -158,6 +158,52 @@ fn junction_corners_leave_no_bare_ground() {
     assert!(g.get(Asphalt).positions.iter().any(|p| Vec2::new(p[0], p[2]).distance(tip) < 1e-3), "asphalt out to the old corner");
 }
 
+/// [r45-pads] Around the outside of a fork, where two arms stand more than half
+/// a turn apart, the asphalt reaches the curb: it ran straight from arm to arm
+/// inside it. Level, and with the arms climbing and falling away.
+#[test]
+fn the_outside_of_a_fork_is_paved_to_its_curb() {
+    for degrees in [&[0.0f32, 95.0, 170.0][..], &[0.0, 50.0, 110.0], &[92.0, 59.0, 8.0, -52.0], &[10.0, 100.0, 172.0]] {
+        let mut roads = RoadNetwork::default();
+        for d in degrees {
+            roads.add_polyline(&[Vec2::ZERO, Vec2::from_angle(d.to_radians()) * 120.0], 1, 1);
+        }
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let here = (0..roads.nodes.len()).find(|&i| roads.nodes[i].pos.length() < 0.1).expect("the fork");
+        let corners = junction_corners(&roads, &net, &build_runs(&roads));
+        let outside: Vec<&Corner> = corners.by_node.get(&(here as u32)).into_iter().flatten().filter(|c| c.turn > 0.0).collect();
+        assert_eq!(outside.len(), 1, "one side of {degrees:?} wraps around");
+        let climbing: Vec<f32> = (0..roads.nodes.len()).map(|i| if i == here { 10.0 } else if i % 2 == 0 { 16.0 } else { 5.0 }).collect();
+        for heights in [&[][..], &climbing] {
+            let g = draw(&roads, &net, heights);
+            let m = g.get(Asphalt);
+            // Asphalt at `p`, at its height.
+            let asphalt = |p: Vec2| {
+                m.indices.chunks(3).filter_map(|t| {
+                    let v = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+                    let q = v.map(|v| Vec2::new(v.x, v.z));
+                    let area = (q[1] - q[0]).perp_dot(q[2] - q[0]);
+                    let w = [(q[1] - p).perp_dot(q[2] - p) / area, (q[2] - p).perp_dot(q[0] - p) / area, (q[0] - p).perp_dot(q[1] - p) / area];
+                    (area.abs() > 1e-4 && w.iter().all(|w| *w >= -1e-3)).then(|| w[0] * v[0].y + w[1] * v[1].y + w[2] * v[2].y)
+                }).fold(f32::MIN, f32::max)
+            };
+            for w in outside[0].kerb.windows(2) {
+                for k in 0..=6 {
+                    let curb = w[0].lerp(w[1], k as f32 / 6.0);
+                    for t in [0.3, 0.6, 0.85, 0.97] {
+                        assert!(asphalt(curb * t) > f32::MIN, "{degrees:?}, heights {heights:?}: no asphalt at {:?}, {t} of the way to the curb", curb * t);
+                    }
+                    // Its edge lies at the foot of the curb.
+                    let foot = g.get(Concrete).positions.iter().filter(|p| Vec2::new(p[0], p[2]).distance(w[0]) < 0.02).map(|p| p[1]).fold(f32::MAX, f32::min);
+                    let edge = asphalt(w[0] * 0.999);
+                    assert!((foot - edge).abs() < 0.35, "{degrees:?}, heights {heights:?}: the asphalt at {edge}, the curb's foot at {foot}");
+                }
+            }
+        }
+    }
+}
+
 /// The crosswalk ends in `g` that meet no kerb; panics where a kerb is
 /// met but not dropped, stands full height across the crosswalk, or has
 /// no tactile pad behind it.
@@ -420,6 +466,63 @@ fn a_big_circus_is_paved_round_the_inside_too() {
         d < inner + 0.5 && d > inner - 3.0
     }).count();
     assert!(kerb_inside > 50, "a pavement round the inside: {kerb_inside} vertices");
+}
+
+/// [r45-pads] A roundabout's cobbled inner edge lies on its asphalt all the way
+/// around, on a hillside and where the ring bows up or down between two joints,
+/// more than a bridge's deck does over 10 m (flag 34: at one height it hung in
+/// the air over the low side).
+#[test]
+fn a_roundabouts_inner_edge_lies_on_its_ring() {
+    use nd_sim::plan::{Gesture, GestureId, Plan};
+    let mut plan = Plan::default();
+    plan.gestures.insert(GestureId(1), Gesture::Road { points: vec![Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None });
+    plan.gestures.insert(GestureId(3), Gesture::Roundabout { center: Vec2::ZERO, radius: 32.0, lanes: 2, level: 0.0 });
+    let (built, rings) = plan.built_roads();
+    let mut roads = RoadNetwork::default();
+    roads.rings = rings;
+    for (_, pts, f, b, k) in built {
+        roads.add_polyline_kind(&pts, f, b, k);
+    }
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    let ring = roads.rings[0];
+    let heights: Vec<f32> = roads.nodes.iter().map(|n| 20.0 + 0.1 * n.pos.x).collect();
+    let bowed: Vec<Vec<(f32, f32)>> = (0..roads.segments.len())
+        .map(|s| {
+            let seg = &roads.segments[s];
+            let mid = (heights[seg.a.0 as usize] + heights[seg.b.0 as usize]) * 0.5;
+            if roads.ring_of_segment(SegmentId(s as u32)).is_some() { vec![(0.5, mid + if s % 2 == 0 { 0.1 } else { -0.1 })] } else { Vec::new() }
+        })
+        .collect();
+    let r = ring.radius - nd_sim::roads::WaySpec::ring(ring.lanes).widths().lanes - SHOULDER * 0.5;
+    for inner in [&[][..], &bowed] {
+        let g = draw_with(&roads, &net, &heights, inner);
+        // The highest of a surface at `p`, seen from above.
+        let top = |s: Surface, p: Vec2| {
+            let m = g.get(s);
+            m.indices.chunks(3).filter_map(|t| {
+                let v = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+                let q = v.map(|v| Vec2::new(v.x, v.z));
+                let area = (q[1] - q[0]).perp_dot(q[2] - q[0]);
+                let w = [(q[1] - p).perp_dot(q[2] - p) / area, (q[2] - p).perp_dot(q[0] - p) / area, (q[0] - p).perp_dot(q[1] - p) / area];
+                (area.abs() > 1e-4 && w.iter().all(|w| *w >= -1e-3)).then(|| w[0] * v[0].y + w[1] * v[1].y + w[2] * v[2].y)
+            }).fold(f32::MIN, f32::max)
+        };
+        for k in 0..180 {
+            let p = ring.center + Vec2::from_angle((k as f32 * 2.0).to_radians()) * r;
+            let (apron, asphalt) = (top(Paving, p), top(Asphalt, p));
+            assert!((0.0..0.25).contains(&(apron - asphalt)), "at {} degrees the apron lies at {apron}, the asphalt at {asphalt} ({} points between joints)", k * 2, inner.len());
+        }
+        // And the ring is paved from edge to edge, beside its junctions too
+        // (a wedge between the pad there and the ring's own strip lay open).
+        let wide = 2.0 * nd_sim::roads::WaySpec::ring(ring.lanes).widths().lanes;
+        let bare: Vec<(f32, f32)> = (0..720)
+            .flat_map(|k| (0..=(wide * 2.0) as usize).map(move |j| (k as f32 * 0.5, j as f32 * 0.5)))
+            .filter(|(a, off)| top(Asphalt, ring.center + Vec2::from_angle(a.to_radians()) * (r + off)) < -1e6)
+            .collect();
+        assert!(bare.is_empty(), "{} bare places in the ring ({} points between joints), (degrees, m from its inner edge) {:?}", bare.len(), inner.len(), &bare[..bare.len().min(8)]);
+    }
 }
 
 /// Prints the street triangles of a save, for comparing before and

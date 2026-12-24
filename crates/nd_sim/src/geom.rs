@@ -125,6 +125,25 @@ pub fn polygon_area(poly: &[Vec2]) -> f32 {
     a * 0.5
 }
 
+/// [r45-homes] The corners of an outline (as indices) without its hairlines:
+/// where it runs out along a line and straight back, less than a degree
+/// between. The union of parcels whose shared edge did not quite match leaves
+/// them. They hold no ground, but the two lines may cross by a hair, and an
+/// outline cut into triangles there spread over the land beside it.
+pub fn without_hairlines(poly: &[Vec2]) -> Vec<usize> {
+    let mut idx: Vec<usize> = (0..poly.len()).collect();
+    while idx.len() > 3 {
+        let n = idx.len();
+        let back = |i: usize| {
+            let [a, b, c] = [(i + n - 1) % n, i, (i + 1) % n].map(|k| poly[idx[k]]);
+            (b - a).normalize_or_zero().dot((c - b).normalize_or_zero()) < -(1f32.to_radians().cos())
+        };
+        let Some(i) = (0..n).find(|&i| back(i)) else { break };
+        idx.remove(i);
+    }
+    idx
+}
+
 /// Area centroid; the vertex mean for a degenerate (zero-area) polygon.
 pub fn polygon_centroid(poly: &[Vec2]) -> Vec2 {
     let a = polygon_area(poly);

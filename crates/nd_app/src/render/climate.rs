@@ -20,13 +20,26 @@ use super::look::Quality;
 use super::{haze, smoothstep, Lighting, RenderStats};
 use crate::sim::Sim;
 
-/// Side and height of one block of falling particles, metres.
-const TILE: f32 = 120.0;
-/// Particles per block.
-const RAIN_DROPS: usize = 3000;
-const SNOW_FLAKES: usize = 4000;
-/// Blocks: 2 x 2 round the camera, 3 high.
-const LAYERS: usize = 3;
+/// [r45-rain] What falls, in two sets of blocks, each 2 x 2 around the camera:
+/// many drops close by, thin as they are, and fewer all the way out.
+#[derive(Clone, Copy, Debug)]
+struct Fallout {
+    /// Side and height of a block, meters.
+    tile: f32,
+    /// How many blocks stand on each other.
+    layers: usize,
+    drops: usize,
+    flakes: usize,
+}
+
+const FAR: Fallout = Fallout { tile: 120.0, layers: 3, drops: 5000, flakes: 20000 };
+const NEAR: Fallout = Fallout { tile: 32.0, layers: 2, drops: 9000, flakes: 20000 };
+/// The near set gives way to the far one between these, meters from the eye
+/// (its blocks reach half a side at the least).
+const HANDOVER: (f32, f32) = (10.0, 16.0);
+/// How long a streak of rain is far out, meters. (Close by it is shorter: what
+/// falls past in the moment the eye sees as one.)
+const STREAK: f32 = 2.2;
 
 /// [scene-clock] The clock weather, smoke and rotors animate on: game
 /// time, not real time. It stands still while the game is paused and runs
@@ -85,23 +98,34 @@ pub fn precip_now(w: &World) -> Option<(&'static str, f32)> {
 
 // ── [r17-fixes] flakes and drops fade near the eye ──────────────────────────
 
-/// (photo 2026-11-24 F12) A flake passing a metre from the camera filled
-/// the view as a big white star: rain and snow fade out within
-/// [`NEAR_FADE`] metres of the eye (by the fragment's distance, in the
-/// material), so only the ones a few metres off and beyond are seen.
+/// (photo 2026-11-24 F12) A flake passing a meter from the camera filled the
+/// view as a big white star: rain and snow fade out within [`NEAR_FADE`]
+/// meters of the eye (by the fragment's distance, in the material).
+/// [r45-rain] And each is drawn as thin as it is, or a pixel and a half wide
+/// where that is more: a quad 7 cm wide and 2.2 m long, whole, was a white
+/// pole a few meters off. It faces the eye (the vertex shader spreads its
+/// corners from its middle): of the flakes turned every way half were seen from
+/// the side, as nothing.
 pub type PrecipMaterial = bevy::pbr::ExtendedMaterial<StandardMaterial, NearFade>;
 
-/// Gone nearer than the first, whole from the second (metres).
-pub const NEAR_FADE: (f32, f32) = (2.0, 6.0);
+/// Gone nearer than the first, whole from the second (meters).
+pub const NEAR_FADE: (f32, f32) = (0.5, 1.5);
 
 #[derive(Asset, bevy::render::render_resource::AsBindGroup, Reflect, Debug, Clone)]
 pub struct NearFade {
-    /// x, y: [`NEAR_FADE`].
+    /// x, y: [`NEAR_FADE`]; z, w: whole up to the first, gone from the second
+    /// (0: never).
     #[uniform(100)]
     pub fade: Vec4,
+    /// Which way it falls (xyz, one long); w: 1 for snow.
+    #[uniform(100)]
+    pub fall: Vec4,
 }
 
 impl bevy::pbr::MaterialExtension for NearFade {
+    fn vertex_shader() -> bevy::shader::ShaderRef {
+        NEAR_FADE_SHADER.into()
+    }
     fn fragment_shader() -> bevy::shader::ShaderRef {
         NEAR_FADE_SHADER.into()
     }
@@ -112,23 +136,72 @@ const NEAR_FADE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!
 const NEAR_FADE_SRC: &str = r#"
 #import bevy_pbr::{
     pbr_fragment::pbr_input_from_standard_material,
-    forward_io::{VertexOutput, FragmentOutput},
+    forward_io::{Vertex, VertexOutput, FragmentOutput},
+    mesh_functions,
     pbr_functions::main_pass_post_lighting_processing,
     mesh_view_bindings::view,
+    view_transformations::position_world_to_clip,
 }
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> near_fade: vec4<f32>;
+struct Falling {
+    fade: vec4<f32>,
+    fall: vec4<f32>,
+}
+
+@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> falling: Falling;
+
+// All four corners of a quad come in at its middle.
+@vertex
+fn vertex(v: Vertex) -> VertexOutput {
+    let at = (mesh_functions::get_world_from_local(v.instance_index) * vec4<f32>(v.position, 1.0)).xyz;
+    let to_eye = view.world_position - at;
+    let d = max(length(to_eye), 0.01);
+    // A pixel's side, at that distance.
+    let px = 2.0 * d / (view.clip_from_view[1][1] * view.viewport.w);
+    var spread: vec3<f32>;
+    if falling.fall.w > 0.5 {
+        // A flake: 3 cm or two pixels and a half across.
+        let r = max(0.015, 1.25 * px);
+        spread = (view.world_from_view[0].xyz * v.uv.x + view.world_from_view[1].xyz * v.uv.y) * r;
+    } else {
+        // A streak along its fall: 4 mm or a pixel and a half wide, and as long
+        // as the eye sees it (`STREAK`).
+        let side = cross(falling.fall.xyz, to_eye);
+        spread = side / max(length(side), 0.001) * v.uv.x * max(0.002, 0.75 * px) + falling.fall.xyz * v.uv.y * 1.1 * min(0.1 + 0.03 * d, 1.0);
+    }
+    var out: VertexOutput;
+    out.world_position = vec4<f32>(at + spread, 1.0);
+    out.position = position_world_to_clip(out.world_position.xyz);
+    out.world_normal = to_eye / d;
+    out.uv = v.uv;
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    out.instance_index = v.instance_index;
+#endif
+    return out;
+}
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
-    let d = distance(in.world_position.xyz, view.world_position);
-    let f = smoothstep(near_fade.x, near_fade.y, d);
-    if f <= 0.0 {
+    let to_eye = view.world_position - in.world_position.xyz;
+    let d = length(to_eye);
+    var f = smoothstep(falling.fade.x, falling.fade.y, d);
+    if falling.fade.w > 0.0 {
+        f *= 1.0 - smoothstep(falling.fade.z, falling.fade.w, d);
+    }
+    var color = pbr_input.material.base_color;
+    if falling.fall.w > 0.5 {
+        f *= 1.0 - smoothstep(0.4, 1.0, length(in.uv));
+        // Against the sky one sees a flake's shaded side: gray on white.
+        color = vec4<f32>(color.rgb * mix(1.0, 0.6, smoothstep(0.02, 0.3, -to_eye.y / d)), color.a);
+    } else {
+        f *= (1.0 - smoothstep(0.3, 1.0, abs(in.uv.x))) * (1.0 - smoothstep(0.3, 1.0, abs(in.uv.y)));
+    }
+    if f <= 0.004 {
         discard;
     }
     var out: FragmentOutput;
-    out.color = pbr_input.material.base_color;
+    out.color = color;
     out.color.a = out.color.a * f;
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
@@ -143,14 +216,21 @@ pub(super) fn add_precip_shader(mut shaders: ResMut<Assets<bevy::shader::Shader>
 #[derive(Component)]
 pub(super) struct Precipitation {
     block: usize,
+    near: bool,
+}
+
+/// One set of blocks (`Fallout`) as spawned.
+#[derive(Default)]
+struct Sheet {
+    rain: Handle<Mesh>,
+    snow: Handle<Mesh>,
+    material: Handle<PrecipMaterial>,
 }
 
 #[derive(Default)]
 pub(super) struct PrecipState {
-    rain: Option<Handle<Mesh>>,
-    snow: Option<Handle<Mesh>>,
-    material: Option<Handle<PrecipMaterial>>,
-    spawned: bool,
+    /// Far and near.
+    sheets: Option<[Sheet; 2]>,
     shown: Option<Fall>,
 }
 
@@ -159,35 +239,17 @@ fn hash(k: u32) -> f32 {
     top24_01(fin32(k.wrapping_mul(PHI32) ^ 0x85EB_CA6B))
 }
 
-/// One block of particles: `n` of them in a `TILE` cube (origin at a
-/// corner), each two crossed vertical quads (rain: long thin streaks;
-/// snow: small flakes with a flat one across).
-fn particle_block(snow: bool) -> Mesh {
-    let n = if snow { SNOW_FLAKES } else { RAIN_DROPS };
-    let mut pos: Vec<[f32; 3]> = Vec::new();
-    let mut idx: Vec<u32> = Vec::new();
-    let salt = if snow { 7_777 } else { 0 };
-    for i in 0..n as u32 {
-        let k = i * 4 + salt;
-        let c = Vec3::new(hash(k) * TILE, hash(k + 1) * TILE, hash(k + 2) * TILE);
-        let a = hash(k + 3) * std::f32::consts::PI;
-        let (w, h) = if snow { (0.09, 0.09) } else { (0.035, 2.2) };
-        let mut quad = |u: Vec3, v: Vec3| {
-            let b = pos.len() as u32;
-            for p in [c - u * w - v * h, c + u * w - v * h, c + u * w + v * h, c - u * w + v * h] {
-                pos.push(p.to_array());
-            }
-            idx.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
-        };
-        let u = Vec3::new(a.cos(), 0.0, a.sin());
-        quad(u, Vec3::Y * 0.5);
-        quad(Vec3::new(-u.z, 0.0, u.x), Vec3::Y * 0.5);
-        if snow {
-            quad(u, Vec3::new(-u.z, 0.0, u.x));
-        }
-    }
+/// One block of `n` particles in a cube (origin at a corner), a quad each: all
+/// four corners at its middle, for the material to spread, and which corner
+/// each is (-1 or 1 both ways).
+fn particle_block(n: usize, of: &Fallout, salt: u32) -> Mesh {
+    let middles = (0..n as u32).map(|i| (Vec3::new(hash(i * 3 + salt), hash(i * 3 + salt + 1), hash(i * 3 + salt + 2)) * of.tile).to_array());
+    let pos: Vec<[f32; 3]> = middles.flat_map(|c| [c; 4]).collect();
+    let idx: Vec<u32> = (0..n as u32).flat_map(|i| [0, 1, 2, 0, 2, 3].map(|k| i * 4 + k)).collect();
     let normals = vec![[0.0, 1.0, 0.0]; pos.len()];
+    let on_quad: Vec<[f32; 2]> = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].into_iter().cycle().take(pos.len()).collect();
     let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+    m.insert_attribute(Mesh::ATTRIBUTE_UV_0, on_quad);
     m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
     m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     m.insert_indices(Indices::U32(idx));
@@ -225,19 +287,18 @@ pub(super) fn sync_precipitation(
         return;
     };
     let snow = kind == "snow";
-    if !state.spawned {
-        state.spawned = true;
-        state.rain = Some(meshes.add(particle_block(false)));
-        state.snow = Some(meshes.add(particle_block(true)));
-        let base = StandardMaterial { base_color: Color::NONE, unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, fog_enabled: true, ..default() };
-        let mat = materials.add(PrecipMaterial { base, extension: NearFade { fade: Vec4::new(NEAR_FADE.0, NEAR_FADE.1, 0.0, 0.0) } });
-        state.material = Some(mat.clone());
-        let mesh = state.rain.clone().unwrap_or_default();
-        for block in 0..4 * LAYERS {
-            commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NotShadowReceiver, Precipitation { block }));
-        }
+    let Some(sheets) = &state.sheets else {
+        state.sheets = Some([(FAR, false), (NEAR, true)].map(|(of, near)| {
+            let base = StandardMaterial { base_color: Color::NONE, unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, fog_enabled: true, ..default() };
+            let material = materials.add(PrecipMaterial { base, extension: NearFade { fade: Vec4::ZERO, fall: Vec4::ZERO } });
+            let [rain, snow] = [(of.drops, 0), (of.flakes, 7_777)].map(|(n, salt)| meshes.add(particle_block(n, &of, salt)));
+            for block in 0..4 * of.layers {
+                commands.spawn((Mesh3d(rain.clone()), MeshMaterial3d(material.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NotShadowReceiver, Precipitation { block, near }));
+            }
+            Sheet { rain, snow, material }
+        }));
         return;
-    }
+    };
     let Some(cam) = cams.iter().next() else { return };
     let eye = cam.translation();
     // [r31-island] (Zoom out further) Above the rain: from high up the
@@ -248,42 +309,61 @@ pub(super) fn sync_precipitation(
         }
         return;
     }
-    let mesh = if snow { state.snow.clone() } else { state.rain.clone() }.unwrap_or_default();
-    state.shown = Some(if snow { Fall::Snow } else { Fall::Rain });
-    if let Some(mut m) = state.material.as_ref().and_then(|h| materials.get_mut(h)) {
-        let light = daylight(w, &lighting);
-        let (rgb, a) = if snow { ([0.86, 0.89, 0.95], 0.85) } else { ([0.62, 0.68, 0.78], 0.32) };
-        let a = a * (0.35 + 0.65 * intensity);
-        let want = Color::linear_rgba(rgb[0] * light, rgb[1] * light, rgb[2] * light, a);
-        if m.base.base_color != want {
-            m.base.base_color = want;
-        }
-        let (gone, whole) = near_fade(eye.y - w.surface_height(nd_sim::Vec2::new(eye.x, eye.z)));
-        let want = Vec4::new(gone, whole, 0.0, 0.0);
-        if m.extension.fade != want {
-            m.extension.fade = want;
+    let up = eye.y - w.surface_height(nd_sim::Vec2::new(eye.x, eye.z));
+    let light = daylight(w, &lighting);
+    let (rgb, a) = if snow { ([0.86, 0.89, 0.95], 0.85) } else { ([0.62, 0.68, 0.78], 0.32) };
+    let a = a * (0.35 + 0.65 * intensity);
+    let color = Color::linear_rgba(rgb[0] * light, rgb[1] * light, rgb[2] * light, a);
+    // Rain falls fast, slanting in the wind; snow slowly, drifting downwind.
+    let (fall, drift) = if snow { (1.6, 1.2 + 3.0 * w.weather.wind) } else { (18.0, 1.0 + 4.0 * w.weather.wind) };
+    let dir = haze::wind_dir(w.clock.tick);
+    let falls = Vec3::new(dir.x * drift, -fall, dir.y * drift);
+    let along = falls.normalize().extend(snow as u8 as f32);
+    for (sheet, near) in sheets.iter().zip([false, true]) {
+        if let Some(mut m) = materials.get_mut(&sheet.material) {
+            if m.base.base_color != color {
+                m.base.base_color = color;
+            }
+            let fade = fade_of(near, up);
+            if m.extension.fade != fade || m.extension.fall != along {
+                (m.extension.fade, m.extension.fall) = (fade, along);
+            }
         }
     }
     // [scene-clock] Game time: the snow hangs still while paused.
-    let t = clock.t;
-    // Rain falls fast and straight; snow slowly, drifting downwind.
-    let (fall, drift) = if snow { (1.6, 1.2 + 3.0 * w.weather.wind) } else { (18.0, 1.0 + 4.0 * w.weather.wind) };
-    let dir = haze::wind_dir(w.clock.tick);
-    let shift = Vec3::new(dir.x * drift * t, 0.0, dir.y * drift * t);
-    let shift = Vec3::new(shift.x.rem_euclid(TILE), 0.0, shift.z.rem_euclid(TILE));
-    let drop = (t * fall).rem_euclid(TILE);
-    let base = Vec3::new(((eye.x - shift.x) / TILE - 0.5).floor() * TILE + shift.x, (eye.y / TILE - 1.0).floor() * TILE - drop, ((eye.z - shift.z) / TILE - 0.5).floor() * TILE + shift.z);
+    let moved = falls * clock.t;
+    // (From high up nothing of the near set is seen.)
+    let near_seen = near_fade(up).0 < HANDOVER.1;
     for (p, mut tf, mut vis, mut m) in &mut blocks {
-        let (ix, iz, layer) = (p.block % 2, (p.block / 2) % 2, p.block / 4);
-        if m.0 != mesh {
+        let (of, sheet) = if p.near { (NEAR, &sheets[1]) } else { (FAR, &sheets[0]) };
+        vis.set_if_neq(if p.near && !near_seen { Visibility::Hidden } else { Visibility::Inherited });
+        let mesh = if snow { &sheet.snow } else { &sheet.rain };
+        if m.0 != *mesh {
             m.0 = mesh.clone();
         }
-        let corner = base + Vec3::new(ix as f32 * TILE, layer as f32 * TILE, iz as f32 * TILE);
-        // Each block turned a quarter differently so the repeat does not show.
-        let quarter = (p.block % 4) as f32 * std::f32::consts::FRAC_PI_2;
-        let centre = corner + Vec3::splat(TILE * 0.5);
-        *tf = Transform::from_translation(centre).with_rotation(Quat::from_rotation_y(quarter)) * Transform::from_translation(Vec3::splat(-TILE * 0.5));
-        *vis = Visibility::Inherited;
+        *tf = block_at(&of, p.block, eye, moved);
+    }
+    state.shown = Some(if snow { Fall::Snow } else { Fall::Rain });
+}
+
+/// Where block `k` of a set stands around `eye`, all of it `moved` that far.
+fn block_at(of: &Fallout, k: usize, eye: Vec3, moved: Vec3) -> Transform {
+    let first = ((eye - moved) / of.tile - Vec3::new(0.5, of.layers as f32 * 0.5 - 0.5, 0.5)).floor() * of.tile + moved;
+    let corner = first + Vec3::new((k % 2) as f32, (k / 4) as f32, (k / 2 % 2) as f32) * of.tile;
+    let half = Vec3::splat(of.tile * 0.5);
+    // Each block turned a quarter differently so the repeat does not show.
+    let quarter = (k % 4) as f32 * std::f32::consts::FRAC_PI_2;
+    Transform::from_translation(corner + half).with_rotation(Quat::from_rotation_y(quarter)) * Transform::from_translation(-half)
+}
+
+/// The fades of a set (`NearFade::fade`) with the eye `up` meters over the
+/// ground.
+fn fade_of(near: bool, up: f32) -> Vec4 {
+    let (gone, whole) = near_fade(up);
+    if near {
+        Vec4::new(gone, whole, HANDOVER.0, HANDOVER.1)
+    } else {
+        Vec4::new(gone.max(HANDOVER.0), whole.max(HANDOVER.1), 0.0, 0.0)
     }
 }
 
@@ -298,7 +378,7 @@ const PRECIP_CEILING: f32 = 1500.0;
 /// hundreds of meters tall, flakes like big white squares over the map. Only
 /// those nearest the eye go; the blocks reach well past the widest fade.
 fn near_fade(up: f32) -> (f32, f32) {
-    let gone = (up * 0.4).clamp(NEAR_FADE.0, NEAR_FADE_MOST);
+    let gone = (up * 0.1).clamp(NEAR_FADE.0, NEAR_FADE_MOST);
     (gone, (gone * 1.5).max(NEAR_FADE.1))
 }
 
@@ -467,11 +547,57 @@ mod tests {
         assert_eq!(near_fade(2.0), NEAR_FADE);
         for up in [20.0f32, 70.0, 150.0, 400.0, 1400.0] {
             let (gone, whole) = near_fade(up);
-            // A 2.2 m streak covers this much of the ground straight below.
-            assert!(2.2 * up / gone < up * 0.05 + 6.0, "{up} m up: {gone}");
-            let (most, all) = (4.0 / 3.0 * std::f32::consts::PI * whole.powi(3), 4.0 * LAYERS as f32 * TILE.powi(3));
+            // A streak covers this much of the ground straight below.
+            let streak = STREAK * (0.1 + 0.03 * gone).min(1.0);
+            assert!(streak * up / gone < up * 0.05 + 6.0, "{up} m up: {gone}");
+            let (most, all) = (4.0 / 3.0 * std::f32::consts::PI * whole.powi(3), 4.0 * FAR.layers as f32 * FAR.tile.powi(3));
             assert!(most < 0.1 * all, "{up} m up: whole from {whole} m");
         }
+    }
+
+    /// [r45-rain] Wherever the eye is and however far all has fallen, the near
+    /// drops are around it as far as they are seen, and one set starts where the
+    /// other ends.
+    #[test]
+    fn the_drops_are_all_around_the_eye() {
+        for of in [NEAR, FAR] {
+            for (eye, t) in [(Vec3::new(3.0, 2.0, -7.0), 0.0), (Vec3::new(-1203.7, 41.0, 655.2), 13.37), (Vec3::new(900.0, 260.0, -31.9), 777.7)] {
+                let moved = Vec3::new(2.1, -18.0, -1.3) * t;
+                let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+                for k in 0..4 * of.layers {
+                    let tf = block_at(&of, k, eye, moved);
+                    for c in [Vec3::ZERO, Vec3::splat(of.tile)] {
+                        let p = tf.transform_point(c);
+                        (lo, hi) = (lo.min(p), hi.max(p));
+                    }
+                }
+                let least = (eye - lo).min(hi - eye).min_element();
+                assert!(least >= of.tile * 0.5 - 0.1, "{of:?}, {eye}: {least} m to the end of the blocks");
+                assert!(((hi - lo) - Vec3::new(2.0, of.layers as f32, 2.0) * of.tile).abs().max_element() < 0.1);
+            }
+        }
+        assert!(HANDOVER.1 <= NEAR.tile * 0.5);
+        let (near, far) = (fade_of(true, 2.0), fade_of(false, 2.0));
+        assert_eq!((near.z, near.w), (far.x, far.y));
+    }
+
+    /// [r45-rain] A quad for each drop, its corners together at its middle and
+    /// told apart by where on it they are; and the shader draws a streak as long
+    /// as the tests here take it to be.
+    #[test]
+    fn a_drop_is_one_quad_around_its_middle() {
+        let m = particle_block(NEAR.drops, &NEAR, 0);
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) = m.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!("no positions") };
+        let Some(bevy::mesh::VertexAttributeValues::Float32x2(on)) = m.attribute(Mesh::ATTRIBUTE_UV_0) else { panic!("no corners") };
+        assert_eq!((pos.len(), on.len()), (NEAR.drops * 4, NEAR.drops * 4));
+        for (p, c) in pos.chunks(4).zip(on.chunks(4)) {
+            assert!(p.iter().all(|q| *q == p[0]) && p[0].iter().all(|x| (0.0..=NEAR.tile).contains(x)), "{p:?}");
+            assert_eq!(c, [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]);
+        }
+        // (No two at one place: all over the block.)
+        let near_a_corner = pos.chunks(4).filter(|p| p[0].iter().all(|x| *x < NEAR.tile * 0.5)).count() as f32;
+        assert!((near_a_corner / NEAR.drops as f32 - 0.125).abs() < 0.03, "{near_a_corner} of {} in an eighth of the block", NEAR.drops);
+        assert!(NEAR_FADE_SRC.contains(&format!("v.uv.y * {:?} * min(0.1 + 0.03 * d, 1.0)", STREAK * 0.5)));
     }
 
     /// [show-weather] Hidden weather is still the sim's weather.

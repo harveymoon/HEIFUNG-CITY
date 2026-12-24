@@ -958,7 +958,7 @@ fn inset_edges(poly: &[Vec2], inset: impl Fn(usize) -> f32) -> Vec<Vec2> {
         let d = (poly[(i + 1) % n] - poly[i]).normalize_or_zero();
         if ccw { d.perp() } else { -d.perp() }
     };
-    (0..n)
+    let moved: Vec<Vec2> = (0..n)
         .map(|i| {
             let prev = (i + n - 1) % n;
             let (d1, d2) = ((poly[i] - poly[prev]).normalize_or_zero(), (poly[(i + 1) % n] - poly[i]).normalize_or_zero());
@@ -969,7 +969,9 @@ fn inset_edges(poly: &[Vec2], inset: impl Fn(usize) -> f32) -> Vec<Vec2> {
             let off = q - poly[i];
             if off.length() > 1.5 { poly[i] + off.normalize_or_zero() * 1.5 } else { q }
         })
-        .collect()
+        .collect();
+    let least = (0..n).map(&inset).fold(0.0, f32::min) * 1.5 - 0.01;
+    if nd_sim::geom::self_intersects(&moved) { moved_in(poly, inset, least).unwrap_or(moved) } else { moved }
 }
 
 /// The stretches of a face (as offsets from its middle) that are not an
