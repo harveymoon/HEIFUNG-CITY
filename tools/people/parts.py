@@ -110,9 +110,12 @@ def fine(kit, faces, times):
 class Shell:
     """A smooth shell over the scalp from a line up, `high(p, far)` thick,
     `far` being the way to its edge; `turned`: how far up that a band of
-    another cloth ends."""
+    another cloth ends; `tall(p)`: how far it is drawn up and back."""
 
-    def __init__(self, kit, name, line, high, faces, evens=8, turned=0.0):
+    # Where a hat has room: over the crown, toward the back.
+    UP = unit(np.array([0.0, 0.90, -0.44]))
+
+    def __init__(self, kit, name, line, high, faces, evens=8, turned=0.0, tall=None):
         self.kit, self.name, self.evens = kit, name, evens
         # Not on the ears.
         self.mix, t = fine(kit, faces[~kit.ear[kit.body_tris[faces]].any(1)], 2)
@@ -128,6 +131,7 @@ class Shell:
             far = self._far(kit)
         t, p = self.tris, self.mix(kit.ref.v)
         self.thick = high(p, far)
+        self.tall = np.zeros(len(p)) if tall is None else tall(p)
         self.relax = mo.Smooth(t, len(p))
         self.w = np.zeros((len(p), len(rg.BONES)))
         self.w[:, rg.INDEX["head"]] = 1
@@ -141,7 +145,7 @@ class Shell:
         p = self.mix(s.v)
         n = unit(self.mix(mo.vertex_normals(s.v, self.kit.body_tris)))
         n = unit(self.relax.run(n, 4))
-        q = p + n * (self.thick * s.k ** 0.5)[:, None]
+        q = p + (n * self.thick[:, None] + self.UP * self.tall[:, None]) * s.k ** 0.5
         q = self.relax.run(q, self.evens, 0.5, self.relax.border.astype(float))
         return q, mo.vertex_normals(q, self.tris)
 
@@ -355,8 +359,8 @@ class Hat:
     """A shell over the skull that ends at a `line`, `high(p, far)` thick.
     (Hair under a hat is thin: hair.flat.)"""
 
-    def __init__(self, kit, name, faces, line, high, evens=30, turned=0.0):
-        self.shell = Shell(kit, name, line, high, faces, evens, turned)
+    def __init__(self, kit, name, faces, line, high, evens=30, turned=0.0, tall=None):
+        self.shell = Shell(kit, name, line, high, faces, evens, turned, tall)
         self.kit, self.name = kit, name
         self.tris, self.band, self.w = self.shell.tris, self.shell.band, self.shell.w
         q = self.shell.shape(kit.ref)[0]
@@ -458,7 +462,7 @@ class Beanie(Hat):
 
     def __init__(self, kit, faces):
         crown = kit.ref.v[kit.rig.crown, 1]
-        super().__init__(kit, "beanie", faces, BEANIE, lambda p, far: 0.035 + 0.045 * smoothstep(0.0, 0.14, far) + 0.030 * smoothstep(0.46, 0.38, far) + (0.24 + 0.14 * smoothstep(0.7, -0.4, p[:, 2])) * smoothstep(crown - 0.75, crown, p[:, 1]), evens=8, turned=0.42)
+        super().__init__(kit, "beanie", faces, BEANIE, lambda p, far: 0.040 + 0.020 * smoothstep(0.0, 0.14, far) + 0.028 * smoothstep(0.46, 0.38, far), evens=8, turned=0.42, tall=lambda p: 0.34 * smoothstep(crown - 0.60, crown, p[:, 1]) ** 1.5)
 
 
 class Glasses:

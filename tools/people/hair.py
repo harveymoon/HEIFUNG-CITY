@@ -610,7 +610,7 @@ def hawk(kit, faces):
     g = Grow(kit, "hair_hawk", faces)
     crest = lambda p: np.exp(-((p[:, 0] / 0.30) ** 2)) * smoothstep(7.55, 8.05, p[:, 1])
     at = shell(g, 30, lambda p, far: (0.045 + (0.22 + 0.10 * front(p)) * crest(p)) * smoothstep(-0.03, 0.20, far) + 0.008, rough=0.26, thin=0.22)
-    locks(g, at, (0.3, 5.6), 56, length=1.6, wide=0.17, lift=0.10, where=lambda p: abs(p[0]) < 0.34 and p[1] > 7.9, off=(0.08, -0.03), drift=0.9)
+    locks(g, at, (0.8, 5.6), 56, length=1.2, wide=0.18, lift=0.055, where=lambda p: abs(p[0]) < 0.30 and p[1] > 7.9, off=(0.05, -0.02), drift=0.7)
     return g.done()
 
 
@@ -638,30 +638,26 @@ def ring(kit, faces):
     return g.done()
 
 
-def _afro(kit, faces, name, big, line):
+def _coily(kit, faces, name, line, high, roll, rise):
+    """A head of coils `high(p)` thick; its edge rolls under over `roll`; what
+    stands out of it, `rise` at a time."""
     g = Grow(kit, name, faces)
-
-    def thick(p, far):
-        # Round as a whole: thicker where the skull is flatter.
-        r = np.linalg.norm(p - CENTER, axis=1)
-        whole = 0.92 + big + 0.045 * np.sin(p[:, 0] * 9 + p[:, 1] * 7) + 0.045 * np.sin(p[:, 2] * 8 - p[:, 1] * 6)
-        # Its edge rolls under.
-        f = np.clip(far / (0.26 + 0.32 * big), 0, 1)
-        side = 1 if big > 0.3 else 0.30 + 0.70 * smoothstep(7.35, 8.0, p[:, 1])
-        return np.maximum((whole - r) * side, 0.06) * np.sqrt(1 - (1 - f) ** 2) + 0.02
-
-    shell(g, 14, thick, line=line, rough=0.10, ragged=0.04, thin=0.10, u=1.0, rows=(0.12, 0.28, 0.44, 0.58, 0.70, 0.80, 0.89, 0.96, 1.0))
-    high = 0.055 if big > 0.3 else 0.035
-    fuzz(g, ((high, 0.58), (2 * high, 0.40), (3 * high, 0.24)))
+    # (A little uneven, but round as a whole.)
+    bumps = lambda p: 0.018 * (np.sin(p[:, 0] * 9 + p[:, 1] * 7) + np.sin(p[:, 2] * 8 - p[:, 1] * 6))
+    edge = lambda far: np.sqrt(1 - (1 - np.clip(far / roll, 0, 1)) ** 2)
+    shell(g, 14, lambda p, far: (high(p) + bumps(p)) * edge(far) + 0.02, line=line, rough=0.03, ragged=0.04, thin=0.10, u=1.0, rows=(0.12, 0.28, 0.44, 0.58, 0.70, 0.80, 0.89, 0.96, 1.0))
+    fuzz(g, ((rise, 0.58), (2 * rise, 0.40), (3 * rise, 0.24)))
     return g.done()
 
 
 def afro(kit, faces):
-    return _afro(kit, faces, "hair_afro", 0.58, ROUND)
+    """Grown out into a ball."""
+    return _coily(kit, faces, "hair_afro", ROUND, lambda p: np.maximum(1.46 - np.linalg.norm(p - CENTER, axis=1), 0.2), 0.42, 0.055)
 
 
 def coils(kit, faces):
-    return _afro(kit, faces, "hair_coils", 0.16, SHORT)
+    """Kept short: close at the sides, fuller on top."""
+    return _coily(kit, faces, "hair_coils", SHORT, lambda p: 0.11 + 0.13 * smoothstep(7.55, 8.10, p[:, 1]), 0.24, 0.032)
 
 
 def mohawk(kit, faces):

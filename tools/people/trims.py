@@ -169,9 +169,9 @@ def shirt_collar(cut, base, stand=0.30, fall=0.24, tip=0.62, gap=0.10, hug=(0.07
     sec = np.stack([
         np.stack([0 * o, 0.012 * o, 0 * o], 1), np.stack([lean, 0.02 * o, st], 1),
         np.stack([lean + 0.030, 0.034 * o, st + 0.03], 1), np.stack([lean * 0.75 + 0.075, 0.055 * o, st * 0.72], 1),
-        np.stack([0.5 * (f + lean * 0.75 + 0.075), 0.066 + 1.5 * over * front, st * 0.33], 1),
+        np.stack([0.5 * (f + lean * 0.75 + 0.075), 0.074 + 1.5 * over * front, st * 0.35], 1),
         np.stack([f, 0.052 + over * front, 0.0 * st], 1), np.stack([f - 0.03, 0.028 + over * front, -0.02 * o], 1),
-        np.stack([lean * 0.5 + 0.045, 0.034 * o, st * 0.5], 1),
+        np.stack([lean * 0.4 + 0.030, 0.022 * o, st * 0.4], 1),
     ], 1)
     return strip(cut, base, path, sec, _spread(a, gap, spread), band, (0, 6, 7), over=(5, 6, 4, 0.05), rim=5)
 
