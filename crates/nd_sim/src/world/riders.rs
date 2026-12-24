@@ -2438,7 +2438,8 @@ impl World {
             while s < len {
                 let p = a + d * s;
                 let half = Vec2::splat(FOLLOW_GAP);
-                let taken = self.bikes_in(p - half, p + half, feet).any(|o| o.id != id && o.level.abs() <= ON_WALKWAY && o.moved.length() <= STAND_INCH_M && o.pos.distance(p) < FOLLOW_GAP && self.rides_our_way(o.id, d));
+                let bikes = self.bikes_in(p - half, p + half, feet).any(|o| o.id != id && o.level.abs() <= ON_WALKWAY && o.moved.length() <= STAND_INCH_M && o.pos.distance(p) < FOLLOW_GAP && self.rides_our_way(o.id, d));
+                let taken = bikes || !self.peds.room.nobody_stands(p, 0.0, crate::standing::who(id));
                 clear = if taken || self.in_junction_box(p) { 0.0 } else { clear + FOLLOW_GAP };
                 if clear > 2.0 * FOLLOW_GAP {
                     let Some(pts) = self.walk_beside(pos, p, d) else { return false };
@@ -2487,6 +2488,11 @@ impl World {
         let at = pts[k - 1].lerp(pts[k], (-a / (b - a).max(1e-3)).clamp(0.0, 1.0));
         pts.truncate(k);
         pts.push(at);
+        // (Straight on from where they are, not back to the node before.)
+        let (t, q) = crate::geom::project_on_segment(pos, pts[0], pts[1]);
+        if t > 0.0 && q.distance(pos) < crate::zoning::SIDEWALK {
+            pts.remove(0);
+        }
         beside(at).then_some(pts)
     }
 
@@ -2936,12 +2942,13 @@ impl World {
             r.on_leg(self, legs[legs.len() - 1], path, *idx, pos);
         }
         if *idx < path.len() {
-            // (Off the bike to walk it somewhere: from where they stand, too.)
-            let to_the_walk = r.afoot.is_some() && *idx + 1 < path.len() && self.leg_on_walk_graph(path[*idx], path[*idx + 1]);
-            let on_foot = |k: usize| k > 0 && self.leg_on_walk_graph(path[k - 1], path[k]) || to_the_walk && k == *idx;
+            // (Off the bike to walk it somewhere: from where they stand all the
+            // way there, though neither end need be on the walkers' graph.)
+            let walks_to = r.afoot.and_then(|p| path.iter().rposition(|q| q.distance(p) < 1e-3));
+            let on_foot = |k: usize| walks_to.is_some_and(|e| k <= e) || k > 0 && self.leg_on_walk_graph(path[k - 1], path[k]);
             // The part of the way they rode: from where they got on the bike.
             let rides = !on_foot(*idx);
-            let got_on = if off_the_bike && rides { trail.iter().rposition(|&(p, k)| k > 1 && p == path[k - 1] && on_foot(k - 1)) } else { None };
+            let got_on = if off_the_bike && rides { trail.iter().rposition(|&(p, k)| k > 0 && p == path[k - 1] && on_foot(k - 1)) } else { None };
             let at_stop = stopped.is_some() || behind_car || rail_wait.is_some();
             // Off the sidewalk, into the lane: only to a place in it that is
             // free. Never in among those in line there (whose way theirs
@@ -2986,7 +2993,8 @@ impl World {
                     let leg = self.ride_leg(idx.checked_sub(1).map_or(pos, |k| path[k]), path[*idx]);
                     r.on_leg(self, leg, path, *idx, pos);
                 }
-                let (a, b) = (idx.checked_sub(1).filter(|_| !to_the_walk).map_or(trail[0].0, |k| path[k]), path[*idx]);
+                let before = idx.checked_sub(1).map(|k| path[k]).filter(|p| self.walk.lifted_at_node(*p).is_some());
+                let (a, b) = (before.unwrap_or(trail[0].0), path[*idx]);
                 let dir = (b - a).normalize_or(Vec2::from_angle(heading));
                 heading = dir.to_angle();
                 let (room, _) = self.walk_leg(a, b);

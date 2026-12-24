@@ -749,6 +749,22 @@ fn a_storm_clears_the_sand_and_people_come_back_little_by_little() {
     w.travel_to(late, Some(bid), Purpose::Visit(LandUse::Park));
     let on_the_way = |w: &World| matches!(w.citizens[late].activity, Activity::Traveling { to: Some(b), .. } if b == bid);
     assert!(on_the_way(&w));
+    // One stands about on the boardwalk, one strolls there.
+    let walkway = w.walk.nodes.iter().find(|n| n.lot == Some(beach)).expect("the boardwalk").pos;
+    let on_foot: Vec<CitizenId> = (0..2).map(|k| w.citizens.insert(Citizen::newcomer(format!("Stroller {k}"), 8100 + k, 30, None, None, if k == 0 { walkway } else { Vec2::new(-150.0, -8.0) }, 0))).collect();
+    w.citizens[on_foot[0]].activity = Activity::Idle;
+    w.citizens[on_foot[1]].activity = Activity::Traveling { to: None, purpose: Purpose::Wander, path: vec![Vec2::new(-150.0, -8.0), walkway], idx: 1 };
+    let strolls = |w: &World, id: CitizenId| match &w.citizens[id].activity {
+        Activity::Idle => w.citizens[id].pos == walkway,
+        Activity::Traveling { path, .. } => path.last() == Some(&walkway),
+        _ => false,
+    };
+    // Where a stroll from beside the beach would take them.
+    let beach_strolls = |w: &World| {
+        let on_the_sand = |p: Vec2| w.walk.nearest_within(p, 0.5).is_some_and(|n| w.walk.nodes[n as usize].lot.and_then(|l| w.lots.get(l)).is_some_and(|l| l.shore.beach));
+        (0..200).filter(|k| w.wander_target(on_foot[1], walkway, *k).is_some_and(on_the_sand)).count()
+    };
+    assert!(beach_strolls(&w) > 0, "people stroll there on a fine day");
     let mut rng = crate::rng_for(1, 2);
     let until = w.clock.tick + 500;
     let mut see = |w: &mut World, kind: AttractionKind, seed: u64| {
@@ -766,6 +782,7 @@ fn a_storm_clears_the_sand_and_people_come_back_little_by_little() {
     assert_eq!((crowd(&w), w.sand_packed()), (80, 0));
     minutes_of_packing(&mut w, &sitters, 10);
     assert!(on_the_sand(&w, &sitters).len() == sitters.len() && on_the_way(&w) && sunning.iter().all(|t| still_there(&w, *t)), "a fine afternoon");
+    assert!(on_foot.iter().all(|id| strolls(&w, *id)), "a fine afternoon for a stroll, too");
 
     w.weather.spell = crate::weather::Spell::Storm;
     w.weather.cloud = 0.95;
@@ -778,6 +795,8 @@ fn a_storm_clears_the_sand_and_people_come_back_little_by_little() {
     assert!(under >= 1 && under <= sitters.len() * 2 / 3, "{under} of {} wait under the footbridge", sitters.len());
     assert!(w.parks.under_roofs.iter().all(|(id, at)| at.y.abs() < 14.0 && matches!(w.citizens[*id].activity, Activity::Traveling { to: None, .. })), "on their way there");
     assert!(!on_the_way(&w), "the latecomer turned around");
+    assert!(!on_foot.iter().any(|id| strolls(&w, *id)), "so did the strollers");
+    assert_eq!(beach_strolls(&w), 0, "nobody strolls there in a storm");
     assert!(!sunning.iter().any(|t| still_there(&w, *t)) && still_there(&w, indoors), "visitors left the sand, not the museum");
     // (Nobody walks in this test: the visitors' next step takes them away.)
     w.tourism.tourists.clear();

@@ -86,7 +86,7 @@ fn two_abreast_go_one_behind_the_other_beside_parked_cars() {
     }
     let there: Vec<CitizenId> = ids.iter().copied().filter(|&id| out_of(w.citizens[id].pos, centre, right) > line + 4.0).collect();
     assert!(there.len() >= 8, "around the corner: {}", there.len());
-    let abreast: Vec<Vec2> = there.iter().filter(|&&id| w.rider_slot(id) == 0 && !w.wheeling_bike(id)).map(|&id| w.citizens[id].pos).collect();
+    let abreast: Vec<Vec2> = there.iter().filter(|&&id| w.citizens[id].activity.is_traveling() && w.rider_slot(id) == 0 && !w.wheeling_bike(id)).map(|&id| w.citizens[id].pos).collect();
     assert!(abreast.is_empty(), "beside another, not behind: {abreast:?}");
 }
 

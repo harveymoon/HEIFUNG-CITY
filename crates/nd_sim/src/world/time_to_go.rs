@@ -25,6 +25,8 @@ const WAIT_IT_OUT: (f32, f32) = (30.0, 50.0);
 /// minutes; and as often the crowd on the sand is reckoned again as it goes
 /// and comes back.
 const LATE_COMERS: u64 = 10;
+/// Someone this near to a park's walkways is in it, meters.
+const ON_ITS_WAYS: f32 = 8.0;
 const EASE_EVERY: u64 = 5;
 
 impl World {
@@ -90,15 +92,26 @@ impl World {
     fn send_them_home(&mut self) {
         let mut cues: FastMap<BuildingId, Option<(Cue, u64)>> = FastMap::default();
         let mut go: Vec<(CitizenId, BuildingId, Cue)> = Vec::new();
+        // In the rain those on their feet there too, and who strolls there:
+        // the park whose ground the walk's node nearest to `p` is on.
+        let wet = self.weather.rain.cue.is_some();
+        let park_at = |p: Vec2| {
+            let lot = self.walk.nodes[self.walk.nearest_within(p, ON_ITS_WAYS)? as usize].lot?;
+            self.lots.get(lot).filter(|l| l.park.is_some())?.building
+        };
         for (id, c) in self.citizens.iter() {
             let b = match &c.activity {
-                Activity::Sitting { park, .. } => *park,
-                Activity::Visiting(b) => *b,
-                Activity::Traveling { to: Some(b), purpose: Purpose::Sit | Purpose::Visit(LandUse::Park), .. } if c.transit.is_none() => *b,
-                _ => continue,
+                Activity::Sitting { park, .. } => Some(*park),
+                Activity::Visiting(b) => Some(*b),
+                Activity::Traveling { to: Some(b), purpose: Purpose::Sit | Purpose::Visit(LandUse::Park), .. } if c.transit.is_none() => Some(*b),
+                Activity::Idle if wet && c.inside.is_none() => park_at(c.pos),
+                Activity::Traveling { to: None, purpose: Purpose::Wander, path, .. } if wet && c.transit.is_none() => path.last().and_then(|p| park_at(*p)),
+                _ => None,
             };
+            let Some(b) = b else { continue };
             let cue = *cues.entry(b).or_insert_with(|| self.buildings.get(b).filter(|x| x.land_use == LandUse::Park).and_then(|_| self.cue_at(b)));
-            if let Some((cue, _)) = cue.filter(|&(cue, minutes)| self.their_moment(cue, minutes, c.seed)) {
+            // (Who waits it out under a roof there has gone already.)
+            if let Some((cue, _)) = cue.filter(|&(cue, minutes)| self.their_moment(cue, minutes, c.seed) && !self.parks.under_roofs.iter().any(|x| x.0 == id)) {
                 go.push((id, b, cue));
             }
         }
@@ -160,7 +173,7 @@ impl World {
         let tick = self.clock.tick;
         let (seed, home, pos, there) = {
             let c = &self.citizens[id];
-            (c.seed, c.home, c.pos, matches!(c.activity, Activity::Sitting { .. }))
+            (c.seed, c.home, c.pos, matches!(c.activity, Activity::Sitting { .. } | Activity::Idle))
         };
         if there && cue.wet() && hash01(seed, tick, 0x200F) < UNDER_ROOFS {
             let roofs = roofs.get_or_insert_with(|| self.roofs());
