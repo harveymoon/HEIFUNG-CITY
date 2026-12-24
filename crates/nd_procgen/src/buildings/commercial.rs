@@ -548,9 +548,6 @@ pub fn twist_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     aviation_light(g, pal, f.at2(poly_center(&prev), top + 0.3), 0.4);
     band(g, f, Glow, &offset_poly(&prev, -0.05), &offset_poly(&prev, -0.05), y - 0.6, y, mul(c.style.window_color(0), 0.9));
     let front = c.front_face(&c.poly);
-    // [r41-shops] The lobby takes the plain entrance's place (drawn into
-    // nothing, so the stream runs on as before).
-    entrance(&mut Geometry::default(), c, rng, &front, 0.0, 3.5, podium_h * 0.8);
     bollards(g, c, &front, 5, 1.6);
     for k in 0..3 {
         lamp_post_in(g, c, front.at(-front.len * 0.35 + k as f32 * front.len * 0.35, -1.5), 3.5, pal.lamp);

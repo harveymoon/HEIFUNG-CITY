@@ -400,41 +400,6 @@ pub fn lofted_curtain_lights(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, bott
     }
 }
 
-/// Glass shopfront with a lit interior, a fascia sign band and shutters where
-/// the building is run down.
-pub fn storefront(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, h: f32) {
-    let f = &c.frame;
-    let len = face.len * 0.9;
-    let units = (len / 6.0).floor().max(1.0) as i32;
-    let unit = len / units as f32;
-    for i in 0..units {
-        let t = -len * 0.5 + (i as f32 + 0.5) * unit;
-        let shuttered = coin(rng, c.wear * 0.7);
-        if shuttered {
-            face.decal(g, f, Metal, t, y0 + h * 0.45, 0.06, unit * 0.9, h * 0.9, mul(pick(rng, &c.palette.metal_paint), 0.8));
-            grime(g, c, rng, face, y0, y0 + h, 2.0);
-        } else {
-            face.glaze(g, c, t, y0 + h * 0.45, 0.04, unit * 0.9, h * 0.8, Pane::Dark);
-            // [r20-photo] Shopfront glass set back in its opening (near).
-            g.lod(Lod::Near, |g| face.reveal(g, c, t, y0 + h * 0.45, unit * 0.9, h * 0.8, 0.08, 0.157, mul(c.style.trim_color, 0.7)));
-            if coin(rng, 0.5 + 0.4 * c.lit_chance()) {
-                let wc = pick(rng, &c.palette.glow_colors);
-                face.glaze(g, c, t, y0 + h * 0.45, 0.06, unit * 0.86, h * 0.72, Pane::Lit(mul(wc, 0.6)));
-            }
-            // door
-            face.decal(g, f, Matte, t + unit * 0.3, y0 + 1.1, 0.08, 1.0, 2.2, DARK);
-        }
-        // fascia and sign
-        face.bx(g, f, Matte, t, y0 + h * 0.93, 0.12, Vec3::new(unit * 0.96, h * 0.14, 0.2), mul(c.style.trim_color, 0.8));
-        if coin(rng, c.rules.sign_chance) {
-            sign_board(g, c, rng, face, t, y0 + h * 0.93, unit * 0.7, h * 0.1);
-        }
-        if rng.random_bool(0.35) {
-            awning(g, c, rng, face, t, y0 + h * 0.78, unit * 0.8);
-        }
-    }
-}
-
 /// Roll-up door with a lit lamp above it.
 pub fn roller_door(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, h: f32, color: [f32; 3]) {
     let f = &c.frame;

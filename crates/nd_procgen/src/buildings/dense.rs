@@ -43,8 +43,7 @@ pub fn walled_city(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let cells = split_cells(rng, poly, nu, nv);
     let cages = if c.tier == Tier::Low { 0.07 } else { 0.03 };
     // [r4-style] The Hong Kong detail (buildings/hk.rs) draws from its own
-    // stream: `rng` runs as it always has, so the blocks, windows and signs
-    // stand where they did.
+    // stream.
     let mut d = hk::stream(c);
     let ledge_col = mul(pick(&mut d, &c.palette.concrete), 0.78 - 0.2 * c.wear);
     let ledge_depth = 1.4;
@@ -63,9 +62,6 @@ pub fn walled_city(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
             // Ground floor: shutters and shops on the street, blank elsewhere.
             if face.is_front {
-                // The plain shopfront is drawn into nothing so `rng` runs on
-                // as before; the Hong Kong shops take its place.
-                c.signs.dry(|| storefront(&mut Geometry::default(), c, rng, &face, 0.0, fh));
                 hk::shops(g, c, &mut d, &face, 0.0, fh);
             }
             let ledge = ledges.iter().find(|(i, _)| *i == fi).map(|(_, ext)| *ext);

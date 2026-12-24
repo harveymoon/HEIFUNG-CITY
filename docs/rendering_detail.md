@@ -298,8 +298,8 @@ frame was a decal a few centimetres proud of a flat wall. Now (report
   proud, in `Lod::Mid`, under every generic punched window (`windows`, the
   layout kit's `pane`) and on about a third of the Hong Kong flats; the styles
   with their own sills (harbour, brick, oldstone, garden, solarpunk) keep
-  theirs and gain the reveal. Ribbon windows (`band_windows`) and
-  shopfront glass (`storefront`) get a reveal too.
+  theirs and gain the reveal. Ribbon windows (`band_windows`) get a
+  reveal too.
 - **Dense rows** (`hk::flat_windows`, `kit::dense_windows`: hundreds of
   windows to a tower) set their windows in reveals only below
   `REVEAL_UP_TO` (12.5 m, about four floors): the street sees those, and
@@ -1403,8 +1403,8 @@ who uses them:
 - `shopfronts::bay_dress(face, t, w, h, Bay::{Open, Shut})`: one shop bay's frame. **Mid** has
   pilasters, the shutter box, a stall riser split round the door, a transom and glazing bars. **Near**
   has shutter guide rails, the door frame, glass, push bar and threshold, shelf lines and stock, a
-  sticker, and riser dirt (split round the door). `shop_row` replaces `parts::storefront` in this
-  lane's styles (same bay layout). `shop_awning` (**Mid**) is a sloped canvas awning with a valance,
+  sticker, and riser dirt (split round the door). `shop_row` is a row of such bays, a bay to
+  every six meters. `shop_awning` (**Mid**) is a sloped canvas awning with a valance,
   a roller box and folding arms.
 - `eatout::vestibule` (diner entry box) and `eatout::dress_block` (the back and sides of a small place).
   **Mid** has downpipes, coping, the back door, its canopy and night lamp, and the kitchen duct.

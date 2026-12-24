@@ -139,9 +139,6 @@ pub struct SignPlan<'a> {
     pub spare: Spare,
     /// Boards handed out so far.
     next: std::cell::Cell<u8>,
-    /// Set while a style draws into a throwaway mesh (to keep its random
-    /// stream): boards taken then are not used up.
-    dry: std::cell::Cell<bool>,
 }
 
 /// [r22-signs] What a building's spare sign boards carry.
@@ -211,9 +208,6 @@ impl<'a> SignPlan<'a> {
     /// The business the next board would name, without using it up (a
     /// hanging sign only takes a name it has room for).
     pub fn next_name(&self) -> Option<(&'a crate::logo::Mark, &'a str)> {
-        if self.dry.get() {
-            return None;
-        }
         self.names.get(self.next.get() as usize).copied()
     }
 
@@ -221,9 +215,6 @@ impl<'a> SignPlan<'a> {
     /// `Nothing`), without using it up: a style that is all signs (the
     /// neon tower) hangs plain neon where the plan has nothing to say.
     pub fn has_board(&self) -> bool {
-        if self.dry.get() {
-            return false;
-        }
         let k = self.next.get() as usize;
         if k < self.names.len() + self.to_let as usize {
             return true;
@@ -238,9 +229,6 @@ impl<'a> SignPlan<'a> {
 
     /// The next board's job.
     pub fn take(&self) -> Board<'a> {
-        if self.dry.get() {
-            return Board::Nothing;
-        }
         let k = self.next.get() as usize;
         self.next.set(self.next.get().saturating_add(1));
         if let Some((m, n)) = self.names.get(k) {
@@ -265,14 +253,6 @@ impl<'a> SignPlan<'a> {
         let n = self.let_shown.get();
         self.let_shown.set(n.saturating_sub(1));
         n > 0
-    }
-
-    /// Run `f` with boards not used up (a draw into a throwaway mesh).
-    pub fn dry<R>(&self, f: impl FnOnce() -> R) -> R {
-        let was = self.dry.replace(true);
-        let r = f();
-        self.dry.set(was);
-        r
     }
 }
 

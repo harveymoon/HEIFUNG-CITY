@@ -44,7 +44,7 @@ Before and after CSVs: `Q:/BUILD_CACHE/Heifung_District/runs/sc-buildings/scale_
 | Container homes (the Stacks) | ISO 668: 6.06 / 12.19 x 2.44 x 2.59 m | same | OK | `parts/plant.rs` |
 | Windows, homes | sill 0.8-1.1 m (Part K guarding 0.8 m), opening 1.0-1.5 x 1.2-1.5 m, head ~2.1-2.3 m | 1.1 x 1.4, sill 0.85, head 2.25 | OK | `rules.rs`, `parts/facades.rs` `WindowSpec` |
 | Windows, shops and offices | sill 0.8-0.9 m, head 2.6-3.0 m | 1.5 x 1.8, sill 0.85 | OK | same |
-| Shop door | 0.9-1.0 x 2.03-2.2 m (EN 14351-1 / ADA 2010 404.2.3 32 in clear) | 1.0 x 2.2 | OK | `parts/facades.rs` `storefront` |
+| Shop door | 0.9-1.0 x 2.03-2.2 m (EN 14351-1 / ADA 2010 404.2.3 32 in clear) | 1.1 x 2.35 with its frame | OK | `shopfronts.rs` `bay_dress` |
 | Garage door (houses) | single 2.44-2.74 x 2.13 m (8-9 x 7 ft), UK 2.13-2.44 x 1.98-2.13 | 2.5-2.8 x 2.2 | OK | `estates.rs` |
 | Single garage | 3.0-3.7 x 6.0-6.7 m (UK Manual for Streets 3.0 x 6.0; US 12 x 22 ft) | 3.8 x 6.0 x 2.8 | Outside: 0.1 m wider than the range [sc-cross review]; left (`todo.md`) | `estates.rs` `suburb` |
 | Loading / drive-in doors | dock doors 2.4-3.0 x 2.7-3.0 m; drive-in 3.6-4.3 x 4.3-4.9 m | 3.4-4.5 x 3.4-4.5 | Outside: up to 0.2 m wider than a 4.3 m drive-in door, and 3.4 m high sits between the dock and drive-in ranges [sc-cross review]; left (`todo.md`) | `industrial.rs`, `goods.rs`, `malls.rs` ... (`roller_door` calls) |
