@@ -1053,6 +1053,46 @@ mod tests {
         }
     }
 
+    /// [r45-pads] A street curving down through a cutting in short pieces: the
+    /// floor beside it runs on over every joint, on both sides of it. (It dipped
+    /// there under the piece after the next, and the dip's side stood open.)
+    #[test]
+    fn the_floor_beside_a_curving_street_has_no_steps() {
+        for (radius, fall) in [(32.0f32, 0.1f32), (45.0, 0.08), (32.0, 0.0)] {
+            // A half turn around (0, -120) and a straight piece at each end.
+            let at = |deg: f32, r: f32| Vec2::new(0.0, -120.0) + Vec2::from_angle(deg.to_radians()) * r;
+            let step = (10.0 / radius).to_degrees();
+            let n = (180.0 / step) as usize;
+            let joints: Vec<f32> = (0..=n).map(|k| k as f32 * step).collect();
+            let ends = [at(0.0, radius) - Vec2::Y * 40.0, at(joints[n], radius) + Vec2::from_angle((joints[n] + 90.0).to_radians()) * 40.0];
+            let line: Vec<Vec2> = [ends[0]].into_iter().chain(joints.iter().map(|d| at(*d, radius))).chain([ends[1]]).collect();
+            let mut s = 0.0;
+            let points: Vec<(f32, f32, f32)> = line.iter().enumerate().map(|(k, p)| {
+                s += if k > 0 { p.distance(line[k - 1]) } else { 0.0 };
+                (p.x, p.y, -6.0 - fall * s)
+            }).collect();
+            let w = laid(&[(&points, 2, 0)], true);
+            assert!(held(&w, nd_sim::landscape::Hold::Cut) >= n, "{} pieces in the cutting", held(&w, nd_sim::landscape::Hold::Cut));
+            let floors = works_tops(&w).into_iter().find(|(name, _)| *name == "cutting or tunnel").unwrap().1;
+            let half = w.roads.alive_segments().next().unwrap().1.corridor_half_width();
+            let (mut looked, mut steps) = (0, Vec::new());
+            for d in &joints[1..n] {
+                for off in [half + 0.3, half + 0.8] {
+                    for r in [radius - off, radius + off] {
+                        let by = (0.15 / r).to_degrees();
+                        let [Some(a), Some(b)] = [d - by, d + by].map(|d| floors.over(at(d, r)).reduce(f32::max)) else { continue };
+                        looked += 1;
+                        if (a - b).abs() > 0.1 {
+                            steps.push((*d, r, a - b));
+                        }
+                    }
+                }
+            }
+            assert!(looked > n * 2, "{looked} places at {n} joints");
+            assert!(steps.is_empty(), "radius {radius}, falling {fall}: {} steps in {looked} places, {:?}", steps.len(), &steps[..steps.len().min(5)]);
+        }
+    }
+
     /// [r44-bends] A sunken junction that one street leaves falling: the pad
     /// between them falls with it toward their corners, and no floor of the
     /// cuttings stands over it.

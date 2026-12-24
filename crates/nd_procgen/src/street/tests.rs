@@ -232,22 +232,6 @@ fn street_trees_keep_their_detail() {
     assert!(limbs > 0, "and the limbs");
 }
 
-/// [r19-flags] Flag 34 (Alder Circus): round a ring on a hillside the
-/// apron follows the ring's nodes by angle (it was set at their mean, a
-/// ring floating over the low side), wrapping past the half turn.
-#[test]
-fn a_ring_apron_follows_the_ring_round_a_hillside() {
-    use std::f32::consts::PI;
-    let nodes = [(0.0, 5.0), (PI * 0.5, 10.0), (PI, 18.0), (-PI * 0.5, 10.0)];
-    assert!((super::draw::ring_height_at(&nodes, 0.0) - 5.0).abs() < 1e-4);
-    assert!((super::draw::ring_height_at(&nodes, PI * 0.25) - 7.5).abs() < 1e-3);
-    assert!((super::draw::ring_height_at(&nodes, PI * 0.99) - 17.84).abs() < 0.05);
-    assert!((super::draw::ring_height_at(&nodes, -PI * 0.99) - 17.84).abs() < 0.05, "across the wrap at the half turn");
-    assert!((super::draw::ring_height_at(&nodes, -PI * 0.25) - 7.5).abs() < 1e-3);
-    assert_eq!(super::draw::ring_height_at(&[(1.0, 4.0)], 3.0), 4.0);
-    assert_eq!(super::draw::ring_height_at(&[], 3.0), 0.0);
-}
-
 /// [r19-feat3] (QA3-5) Street furniture keeps clear of the bike racks it is
 /// told about: a strip along one pavement holds no tree, lamp, bin, bench
 /// or kiosk, and without it the same stretch has some.

@@ -38,9 +38,10 @@ pub fn inradius(poly: &[Vec2]) -> f32 {
 /// Lots are concave and have sharp and near-straight corners, so the mitre at
 /// each vertex is limited to 2.5 times the offset (a bevel beyond that), and
 /// an inward offset drops any vertex that ends up outside the original polygon
-/// or closer to its boundary than half the offset (a pinched spike). When too
-/// little survives, or the offset is near the inradius, the polygon is scaled
-/// about its centroid instead.
+/// or closer to its boundary than half the offset (a pinched spike), or rather
+/// the loops such a spike turns into (`moved_in`). When too little
+/// survives, or the offset is near the inradius, the polygon is scaled about its
+/// centroid instead.
 pub fn offset_poly(poly: &[Vec2], inset: f32) -> Vec<Vec2> {
     let n = poly.len();
     if n < 3 {
@@ -91,7 +92,11 @@ pub fn offset_poly(poly: &[Vec2], inset: f32) -> Vec<Vec2> {
         out.push(q);
     }
     if inset > 0.0 {
+        let corners = out.len();
         out.retain(|q| point_in_polygon(*q, poly) && distance_to_boundary(*q, poly) >= inset * 0.5);
+        if out.len() < corners {
+            out = moved_in(poly, |_| inset, inset * 0.5).unwrap_or(out);
+        }
         if out.len() < 3 {
             return scaled();
         }
@@ -106,6 +111,61 @@ pub fn offset_poly(poly: &[Vec2], inset: f32) -> Vec<Vec2> {
     let ok = if inset > 0.0 { area > 1.0 && area < polygon_area(poly) } else { area >= polygon_area(poly) && area < polygon_area(poly) * 4.0 + 50.0 * limit };
     if !ok {
         return scaled();
+    }
+    out
+}
+
+/// [r45-homes] `poly` with each edge `i` moved in by `inset(i)`, where a strip of
+/// it is thinner than that: the moved edges run on until they meet, the loops
+/// that so turn inside out are dropped, and of the others the largest whose
+/// corners all lie at least `least` inside `poly` is kept. (Without the corners of
+/// such a strip the outline ran on from the one before it to the one after it,
+/// across half a lawn or over the street beside it.)
+pub fn moved_in(poly: &[Vec2], inset: impl Fn(usize) -> f32, least: f32) -> Option<Vec<Vec2>> {
+    let n = poly.len();
+    let way = polygon_area(poly).signum();
+    let mut moved = Vec::with_capacity(n + 4);
+    for i in 0..n {
+        let prev = (i + n - 1) % n;
+        let (p, d1, d2) = (poly[i], (poly[i] - poly[prev]).normalize_or_zero(), (poly[(i + 1) % n] - poly[i]).normalize_or_zero());
+        let (in1, in2) = (inset(prev), inset(i));
+        let (n1, n2, turn) = (d1.perp() * way * in1, d2.perp() * way * in2, d1.perp_dot(d2));
+        // Where the two moved edges meet, along the first from its end.
+        let meet = n1 + d1 * ((n2 - n1).perp_dot(d2) / turn);
+        if turn.abs() < 1e-4 && d1.dot(d2) > 0.0 {
+            moved.push(p + (n1 + n2) * 0.5);
+        } else if meet.is_finite() && meet.length() <= 2.5 * in1.abs().max(in2.abs()) {
+            moved.push(p + meet);
+        } else if turn * way > 0.0 || turn.abs() < 1e-4 {
+            // The tip of a spike: each edge to its end, across each other.
+            moved.extend([p + n1, p + n2]);
+        } else {
+            // Around the end of a slit.
+            moved.extend([p + n1, p + (d1 - d2).normalize_or_zero() * in1.max(in2), p + n2]);
+        }
+    }
+    let depth = |q: Vec2| distance_to_boundary(q, poly) * if point_in_polygon(q, poly) { 1.0 } else { -1.0 };
+    let area = |l: &Vec<Vec2>| polygon_area(l) * way;
+    let sound = |l: &Vec<Vec2>| l.len() >= 3 && area(l) > 1.0 && l.iter().all(|q| depth(*q) >= least);
+    loops(&moved).into_iter().filter(sound).max_by(|a, b| area(a).total_cmp(&area(b)))
+}
+
+/// The loops of an outline that crosses itself, none of which
+/// does; the outline alone if it does not either.
+fn loops(poly: &[Vec2]) -> Vec<Vec<Vec2>> {
+    let (mut todo, mut out) = (vec![poly.to_vec()], Vec::new());
+    while let Some(p) = todo.pop() {
+        let n = p.len();
+        let crossing = (0..n)
+            .flat_map(|i| (i + 2..n).map(move |j| (i, j)))
+            .find_map(|(i, j)| nd_sim::geom::segment_intersection(p[i], p[i + 1], p[j], p[(j + 1) % n]).map(|(t, _)| (i, j, p[i].lerp(p[i + 1], t))));
+        match crossing {
+            Some((i, j, x)) if todo.len() + out.len() < 32 => {
+                todo.push(std::iter::once(x).chain(p[i + 1..=j].iter().copied()).collect());
+                todo.push(std::iter::once(x).chain(p[j + 1..].iter().copied()).chain(p[..=i].iter().copied()).collect());
+            }
+            _ => out.push(p),
+        }
     }
     out
 }

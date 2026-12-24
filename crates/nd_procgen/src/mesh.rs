@@ -1176,6 +1176,22 @@ mod tests {
                 let mid = (t[0] + t[1] + t[2]) / 3.0;
                 assert!(nd_sim::geom::point_in_polygon(mid, &outline), "{t:?} lies beside the outline");
             }
+            // Nor does its lawn, set in from it, which is all of it but the edge.
+            let around = nd_sim::geom::perimeter(&outline);
+            for inset in [0.05, 0.3, 0.6, 1.0] {
+                let mut m = MeshData::default();
+                m.ground_polygon(&crate::buildings::parts::offset_poly(&outline, inset), 0.0, [1.0; 4]);
+                let mut lawn = 0.0;
+                for t in m.indices.chunks_exact(3) {
+                    let t = [0, 1, 2].map(|k| m.positions[t[k] as usize]).map(|p| Vec2::new(p[0], p[2]));
+                    lawn += area(&t);
+                    for (u, v) in (0..=6).flat_map(|i| (0..=6 - i).map(move |j| (i as f32 / 6.0, j as f32 / 6.0))) {
+                        let p = t[0] + (t[1] - t[0]) * u + (t[2] - t[0]) * v;
+                        assert!(nd_sim::geom::point_in_polygon(p, &outline) || nd_sim::geom::distance_to_outline(p, &outline) < inset + 0.1, "set in by {inset} m, the lawn reaches {p}");
+                    }
+                }
+                assert!(lawn > own - around * inset * 1.1 - 1.0, "set in by {inset} m, {lawn} of {own} m2 are lawn, {around} m around");
+            }
         }
     }
 

@@ -301,8 +301,10 @@ fn far_crown_budget(lot: &Lot) -> usize {
     600 + (polygon_area(&lot.polygon).abs() * 3.0) as usize
 }
 
+/// ([r45-homes] 4,600 and up, before the lots' outlines lost their hairlines:
+/// cut a little otherwise, three of the parks below came out 3% over.)
 fn budget(floors: u8, lot: &Lot) -> usize {
-    4600 + 300 * floors as usize + 2 * polygon_area(&lot.polygon).abs() as usize
+    4900 + 300 * floors as usize + 2 * polygon_area(&lot.polygon).abs() as usize
 }
 
 /// Building sites at every stage stay on their lot and are well formed.
