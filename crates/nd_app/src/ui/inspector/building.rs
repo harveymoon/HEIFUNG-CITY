@@ -118,13 +118,13 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     if b.is_derelict() {
         // [r15-polish] Worn past use, not empty (F11): those living or
         // working here stay. [r45-homes] What keeps it so, from the sim.
-        let why = w.upkeep_note(id).map(|n| format!(" This one: {n}.")).unwrap_or_default();
-        let (what, more) = if b.land_use == nd_sim::zoning::LandUse::Residential {
-            ("Dilapidated: too little rent for repairs", "Worn past use (condition under 30%). An owner repairs homes out of their rents: more homes let, or better land, and it is mended a little every day. People still move in, because it is cheap.")
+        let why = w.upkeep_note(id).map(|n| format!(": {n}")).unwrap_or_default();
+        let more = if b.homes > 0 {
+            "Worn past use (condition under 30%). An owner repairs homes out of their rents: more homes let, or better land, and it is mended a little every day. People still move in, because it is cheap."
         } else {
-            ("Dilapidated: takes no customers", "Worn past use (condition under 30%). It takes no customers and no new business opens here until it is repaired or rebuilt.")
+            "Worn past use (condition under 30%). It takes no customers and no new business opens here until it is repaired or rebuilt."
         };
-        card::alert(ui, what, WARN).on_hover_text(format!("{more}{why}"));
+        card::alert(ui, &format!("Dilapidated{why}"), WARN).on_hover_text(more);
     }
     if b.plant.is_none() && b.powered < nd_sim::world::power_map::FULL_SHARE && b.construction.is_none() {
         card::alert(ui, &format!("Underpowered: {:.0}% of {:.1} MW, {} dark hours today", b.powered * 100.0, nd_sim::power::demand_mw(b), b.unpowered_hours_today), WARN);

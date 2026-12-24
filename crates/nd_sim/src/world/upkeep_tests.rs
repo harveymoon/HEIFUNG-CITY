@@ -162,6 +162,33 @@ fn wrecks_pull_the_land_down_only_so_far() {
     assert!(forty <= Channel::Wrecks.cap().unwrap().0 + 1e-4, "{forty}");
 }
 
+/// A parking lot on residential land has no homes and no rents: its business
+/// repairs it. It counted as homes nobody lived in and went to ruin, staffed
+/// and with money in the bank.
+#[test]
+fn a_parking_lot_among_homes_is_kept_by_its_business() {
+    let (mut w, lot, _, _) = street();
+    let hand = w.citizens.insert(crate::citizens::Citizen::newcomer("Hand".into(), 900, 30, None, None, Vec2::ZERO, 0));
+    let b = &mut w.buildings[lot];
+    b.homes = 0;
+    b.jobs = 2;
+    b.put_business(Some(Business::new(BusinessKind::Parking, 2)));
+    b.business_mut().unwrap().money = 10.0;
+    b.workers = vec![hand];
+    b.condition = 0.34;
+    let note = |w: &World| w.upkeep_note(lot).unwrap();
+    assert_eq!(note(&w), "its business does not have the $40 for repairs");
+    days(&mut w, lot, 1);
+    assert!(w.buildings[lot].condition < 0.34, "no money, no repairs");
+    w.buildings[lot].business_mut().unwrap().money = 1_000.0;
+    assert_eq!(note(&w), "its business pays $40 for repairs tonight");
+    days(&mut w, lot, 1);
+    assert!(w.buildings[lot].condition >= 0.8, "{}", w.buildings[lot].condition);
+    assert_eq!(note(&w), "its business repairs it when it falls to 35%");
+    w.buildings[lot].workers.clear();
+    assert_eq!(note(&w), "nobody works here, so nobody pays for repairs");
+}
+
 /// A works has no customers to lose, but its staff and its machines need a
 /// roof: with money in the bank it repairs its premises, and pays for it.
 #[test]
