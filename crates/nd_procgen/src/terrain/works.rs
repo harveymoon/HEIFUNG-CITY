@@ -749,8 +749,6 @@ pub fn bench_verges(world: &World, probe: &crate::lot_ground::TerrainProbe, g: &
     // [r19-hillground] The skirts closing the hole's edge: the walls' face.
     let skirt = rgba(mul(concrete, 0.75));
     let mut benches: Option<crate::holes::HoleSet> = None;
-    let mut pits: Option<Vec<nd_sim::LotId>> = None;
-    let mut cut: std::collections::HashMap<nd_sim::LotId, bool> = std::collections::HashMap::new();
     let holds = super::earthwork_holds(world);
     let bench: Vec<bool> = holds.iter().map(|h| *h == Some(Hold::Bench)).collect();
     for (sid, seg) in roads.alive_segments() {
@@ -847,7 +845,6 @@ pub fn bench_verges(world: &World, probe: &crate::lot_ground::TerrainProbe, g: &
         // sheet hanging over the slope with the sky or the hill's inside
         // seen through the gap under it.
         let benches = benches.get_or_insert_with(|| crate::holes::HoleSet::new(crate::holes::bench_holes(world)));
-        let pits = pits.get_or_insert_with(|| crate::holes::holed_lots(world));
         let mut edges: Vec<(Vec2, Vec2, f32, f32, Vec2)> = Vec::new();
         for k in 0..steps {
             let (s0, s1) = (step(k), step(k + 1));
@@ -884,8 +881,8 @@ pub fn bench_verges(world: &World, probe: &crate::lot_ground::TerrainProbe, g: &
             // walls its back only up to the drawn ground, metres under the
             // verge), else the drawn mesh.
             let (m0, m1) = (
-                cut_lot(world, probe, pits, &mut cut, beyond(e0)).unwrap_or_else(|| probe.height(e0)),
-                cut_lot(world, probe, pits, &mut cut, beyond(e1)).unwrap_or_else(|| probe.height(e1)),
+                probe.lot_floor_at(beyond(e0), None).unwrap_or_else(|| probe.height(e0)),
+                probe.lot_floor_at(beyond(e1), None).unwrap_or_else(|| probe.height(e1)),
             );
             if (m0 - r0).abs() <= 0.1 && (m1 - r1).abs() <= 0.1 {
                 continue;
@@ -1043,22 +1040,6 @@ pub fn bench_verge_height(world: &World, bench: &[bool], sid: nd_sim::roads::Seg
     let roads = &world.roads;
     let ways: Vec<nd_sim::roads::SegmentId> = roads.segments_in_box(p - Vec2::splat(25.0), p + Vec2::splat(25.0)).filter(|&o| verge_drop_candidate(roads, bench, sid, o)).collect();
     verge_drop_in(world, &ways, p, r, 0.0).map_or(r, |h| h - 0.05)
-}
-
-/// [r19-hillground] The floor at `p` of the lot it is on when that lot is
-/// cut out of the ground mesh (it draws its own floor and sides:
-/// `lot_ground::cut_lots`); `None` off one (a strip mine's pit counts as on
-/// none: its hole is its own). `cut` remembers each lot's answer.
-fn cut_lot(world: &World, probe: &crate::lot_ground::TerrainProbe, pits: &[nd_sim::LotId], cut: &mut std::collections::HashMap<nd_sim::LotId, bool>, p: Vec2) -> Option<f32> {
-    let id = world.parcels.at(p).and_then(|i| world.parcels.parcels.get(i)).and_then(|q| q.lot)?;
-    if world.lots.get(id).is_none_or(|l| !nd_sim::geom::point_in_polygon(p, &l.polygon)) {
-        return None;
-    }
-    if !*cut.entry(id).or_insert_with(|| !pits.contains(&id) && crate::lot_ground::lot_cut_with(world, probe, id)) {
-        return None;
-    }
-    let (pad, step) = crate::lot_ground::lot_floor(world, id)?;
-    Some(step.map_or(pad, |s| s.pad_at(p, pad)))
 }
 
 /// [sweep-visual] Does `p` stand on a way other than `sid` (its lanes, its

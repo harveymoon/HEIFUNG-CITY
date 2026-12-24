@@ -69,6 +69,7 @@ pub struct TerrainProbe<'a> {
     uncut: OnceLock<crate::terrain::coast::Coast>,
     coast: OnceLock<crate::terrain::coast::Coast>,
     cut_lots: OnceLock<Vec<LotId>>,
+    lot_index: OnceLock<LotIndex>,
     cut_shore: OnceLock<Vec<crate::water_edge::ShorePiece>>,
 }
 
@@ -79,6 +80,8 @@ const BLOCK: usize = 64;
 /// the street's height), meters.
 const LOOKS: f32 = 2.0;
 const UNDER_STREET: f32 = 0.03;
+/// How far under a way the floor of its cut lies at the lowest.
+const UNDER_WAYS: f32 = 0.05;
 
 impl<'a> TerrainProbe<'a> {
     pub fn new(world: &'a World) -> Self {
@@ -117,7 +120,7 @@ impl<'a> TerrainProbe<'a> {
         let half = world.landscape.land_half();
         let blocks = ((half * 2.0 / cell).ceil() as usize + 1).div_ceil(BLOCK);
         let cache = (0..blocks * blocks).map(|_| OnceLock::new()).collect();
-        Self { world, cell, half, reach, paved, max_reach, holds, cache, blocks, cut_ways: OnceLock::new(), uncut: OnceLock::new(), coast: OnceLock::new(), cut_lots: OnceLock::new(), cut_shore: OnceLock::new() }
+        Self { world, cell, half, reach, paved, max_reach, holds, cache, blocks, cut_ways: OnceLock::new(), uncut: OnceLock::new(), coast: OnceLock::new(), cut_lots: OnceLock::new(), lot_index: OnceLock::new(), cut_shore: OnceLock::new() }
     }
 
     /// The ground cut out along the ways in benches, cuttings and fills.
@@ -143,6 +146,38 @@ impl<'a> TerrainProbe<'a> {
     /// The lots cut out of the ground mesh ([`cut_lots_with`]).
     pub fn cut_lots(&self) -> &[LotId] {
         self.cut_lots.get_or_init(|| cut_lots_with(self.world, self))
+    }
+
+    fn lot_index(&self) -> &LotIndex {
+        self.lot_index.get_or_init(|| LotIndex::new(self.world, self.cut_lots()))
+    }
+
+    /// The floor at `p` of the lot cut out of the ground there, other than
+    /// `but` (a strip mine's pit counts as none: its hole is its own).
+    pub(crate) fn lot_floor_at(&self, p: Vec2, but: Option<LotId>) -> Option<f32> {
+        let index = self.lot_index();
+        Some(floor_at(index.floors[&index.at(self.world, p, but)?], p))
+    }
+
+    /// [r45-homes] Where the ground is cut out for ways: the lowest that is
+    /// drawn there, the floor and the verges beside them lying at their height
+    /// or that of a lower one.
+    pub(crate) fn way_floor_at(&self, p: Vec2) -> Option<f32> {
+        /// More than any way's band is wide, and what it may be off at a corner.
+        const FAR: f32 = 40.0;
+        const SLACK: f32 = 2.0;
+        if !self.cut_ways().contains(p) {
+            return None;
+        }
+        let (w, r) = (self.world, Vec2::splat(FAR));
+        let beside = w.roads.segments_in_box(p - r, p + r).filter_map(|sid| {
+            let k = sid.0 as usize;
+            let reach = self.holds[k].map_or(self.paved[k], |h| nd_sim::landscape::held_band(w.roads.segment(sid), h).0);
+            let (a, b) = w.roads.segment_points(sid);
+            let (t, q) = nd_sim::roads::project_on_segment(p, a, b);
+            (q.distance(p) < reach + SLACK).then(|| w.road_height(sid, t))
+        });
+        beside.reduce(f32::min).map(|z| z - UNDER_WAYS)
     }
 
     /// The shore cut out of it (`water_edge::cut_pieces`).
@@ -430,14 +465,15 @@ pub fn lot_holes(world: &World, probe: &TerrainProbe) -> Vec<Vec<Vec2>> {
     out
 }
 
-/// Cut lots by square of 32 m, to find the one beyond an edge.
-struct LotIndex<'a> {
-    world: &'a World,
+/// Cut lots by square of 32 m, to find the one beyond an edge, and the floor
+/// of each.
+struct LotIndex {
     bins: HashMap<(i32, i32), Vec<LotId>>,
+    floors: HashMap<LotId, (f32, Option<nd_sim::landscape::PadStep>)>,
 }
 
-impl<'a> LotIndex<'a> {
-    fn new(world: &'a World, ids: &[LotId]) -> Self {
+impl LotIndex {
+    fn new(world: &World, ids: &[LotId]) -> Self {
         let mut bins: HashMap<(i32, i32), Vec<LotId>> = HashMap::new();
         let b = |v: f32| (v / 32.0).floor() as i32;
         for &id in ids {
@@ -449,12 +485,12 @@ impl<'a> LotIndex<'a> {
                 }
             }
         }
-        Self { world, bins }
+        Self { bins, floors: ids.iter().filter_map(|&id| lot_floor(world, id).map(|f| (id, f))).collect() }
     }
 
-    fn at(&self, p: Vec2, not: LotId) -> Option<LotId> {
+    fn at(&self, world: &World, p: Vec2, but: Option<LotId>) -> Option<LotId> {
         let key = ((p.x / 32.0).floor() as i32, (p.y / 32.0).floor() as i32);
-        self.bins.get(&key)?.iter().copied().find(|&o| o != not && self.world.lots.get(o).is_some_and(|l| l.contains(p)))
+        self.bins.get(&key)?.iter().copied().find(|&o| Some(o) != but && world.lots.get(o).is_some_and(|l| l.contains(p)))
     }
 }
 
@@ -497,8 +533,7 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
     let ids = probe.cut_lots();
     let ground = rgba(mul(palette.ground, 0.9));
     let bank = rgba(mul(palette.ground, 0.7));
-    let index = LotIndex::new(world, ids);
-    let floors: HashMap<LotId, (f32, Option<nd_sim::landscape::PadStep>)> = ids.iter().filter_map(|&id| lot_floor(world, id).map(|f| (id, f))).collect();
+    let index = probe.lot_index();
     let mut walls_of: HashMap<LotId, Vec<&nd_sim::landscape::Retaining>> = HashMap::new();
     for r in &world.ground.retaining {
         walls_of.entry(r.lot).or_default().push(r);
@@ -512,7 +547,7 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
     crate::par::par_map(&squares, 2, |ids| {
     let (mut earth, mut walls) = (MeshData::default(), MeshData::default());
     for &id in ids {
-        let (Some(lot), Some(&floor)) = (world.lots.get(id), floors.get(&id)) else { continue };
+        let (Some(lot), Some(&floor)) = (world.lots.get(id), index.floors.get(&id)) else { continue };
         // The floor: one cap at the pad, or a cap either side of the step.
         match floor.1 {
             Some(st) => {
@@ -568,21 +603,47 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
                 ts.push(k as f32 / (extra + 1) as f32);
             }
             ts.sort_by(|x, y| x.total_cmp(y));
+            // [r45-homes] And where another floor (the next lot's, or a step
+            // in it) or the cut for a way starts beyond.
+            let next_to = |t: f32| {
+                let q = a.lerp(b, t) - inward * 0.3;
+                (probe.lot_floor_at(q, Some(id)), probe.cut_ways().contains(q))
+            };
+            let starts: Vec<f32> = ts
+                .windows(2)
+                .filter(|w| next_to(w[0]) != next_to(w[1]))
+                .map(|w| {
+                    let (mut same, mut other) = (w[0], w[1]);
+                    for _ in 0..12 {
+                        let mid = (same + other) * 0.5;
+                        *if next_to(mid) == next_to(w[0]) { &mut same } else { &mut other } = mid;
+                    }
+                    other
+                })
+                .collect();
+            ts.extend(starts);
+            ts.sort_by(|x, y| x.total_cmp(y));
             ts.dedup_by(|x, y| (*x - *y).abs() < 1e-4);
             for w in ts.windows(2) {
                 let (p0, p1) = (a.lerp(b, w[0]), a.lerp(b, w[1]));
                 let beyond = p0.lerp(p1, 0.5) - inward * 0.3;
-                // What the side meets: a neighbouring cut lot's floor (the
-                // higher of the two draws the step), else the drawn ground.
-                let (g0, g1) = match index.at(beyond, id).and_then(|o| floors.get(&o)) {
-                    Some(&nf) => {
+                // What the side meets: a neighboring cut lot's floor (the
+                // higher of the two draws the step), the floor of a way's cut,
+                // else the drawn ground. ([r45-homes] The mesh is not drawn
+                // where it is cut out: a side that ended on it over a lower
+                // cut had the sky under it.)
+                let (g0, g1) = match index.at(world, beyond, Some(id)).map(|o| index.floors[&o]) {
+                    Some(nf) => {
                         let (n0, n1) = (floor_at(nf, p0 - inward * 0.3), floor_at(nf, p1 - inward * 0.3));
                         if n0.max(n1) >= f - 0.02 {
                             continue;
                         }
                         (n0 - 0.03, n1 - 0.03)
                     }
-                    None => (probe.height(p0), probe.height(p1)),
+                    None => match probe.way_floor_at(beyond) {
+                        Some(low) => [p0, p1].map(|p| probe.way_floor_at(p - inward * 0.3).unwrap_or(low)).into(),
+                        None => (probe.height(p0), probe.height(p1)),
+                    },
                 };
                 draw_side(&mut earth, &mut walls, p0, p1, f - 0.03, g0, g1, inward, bank, wall_col, dark, face);
             }
@@ -853,11 +914,95 @@ mod tests {
     fn built_demo() -> World {
         let mut w = World::new(nd_sim::WorldConfig::default());
         nd_sim::scenarios::demo_district(&mut w);
+        build_all(&mut w);
+        w
+    }
+
+    fn build_all(w: &mut World) {
         let empty: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.usable() && l.building.is_none() && l.park.is_none()).map(|(id, _)| id).collect();
         for l in empty {
             w.build_on(l);
         }
-        w
+    }
+
+    /// [r45-homes] Where the ground beyond a lot is cut out of the mesh, for
+    /// the lot next door or for a way, the lot's side or its wall goes down to
+    /// the floor there. (Both ended on the mesh, which is not drawn there:
+    /// long strips of sky under the walls over a lower lot, and a hole beside
+    /// a flight of stairs.)
+    #[test]
+    fn a_lots_side_goes_down_to_the_floor_of_the_cut_beyond_it() {
+        let landscape = nd_sim::landscape::LandscapeParams { relief: 1.0, ..Default::default() };
+        let mut w = World::new(nd_sim::WorldConfig { landscape, ..Default::default() });
+        w.economy.treasury = 1.0e9;
+        let wave = |y: f32| (0..16).map(|k| Vec2::new(k as f32 * 75.0 - 560.0, y + if k % 4 < 2 { 0.0 } else { 50.0 })).collect::<Vec<_>>();
+        use nd_sim::roads::RoadKind::{Path, Street};
+        for (points, kind) in [(wave(300.0), Street), (wave(210.0), Street), (wave(-420.0), Street), (wave(-330.0), Street), (wave(255.0), Path), (wave(-375.0), Path), (vec![Vec2::new(-200.0, 520.0), Vec2::new(-140.0, -520.0)], Street)] {
+            if points.len() > 2 && kind == Street {
+                let polygon = points.iter().map(|p| *p - Vec2::Y * 45.0).chain(points.iter().rev().map(|p| *p + Vec2::Y * 45.0)).collect();
+                w.add_gesture(nd_sim::Gesture::Zone { polygon, land_use: nd_sim::LandUse::Residential });
+            }
+            let lanes = (kind == Street) as u8;
+            w.add_gesture(nd_sim::Gesture::Road { points, lanes_fwd: lanes, lanes_bwd: lanes, curved: false, kind, elevation: Vec::new(), car_only: None });
+        }
+        w.implement();
+        build_all(&mut w);
+        let (pal, probe) = (Palette::default(), TerrainProbe::new(&w));
+        let (rw, lg) = (crate::terrain::retaining_walls(&w, &pal), lot_ground(&w, &pal));
+        let cell = |v: f32| (v / 8.0).floor() as i32;
+        let mut drawn: HashMap<(i32, i32), Vec<[Vec3; 3]>> = HashMap::new();
+        for m in [&rw.0, &rw.1, &lg.0, &lg.1] {
+            for t in m.indices.chunks_exact(3) {
+                let v = [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]));
+                let (lo, hi) = (v[0].min(v[1]).min(v[2]) - 1.0, v[0].max(v[1]).max(v[2]) + 1.0);
+                for c in (cell(lo.x)..=cell(hi.x)).flat_map(|x| (cell(lo.z)..=cell(hi.z)).map(move |z| (x, z))) {
+                    drawn.entry(c).or_default().push(v);
+                }
+            }
+        }
+        // Does anything drawn stand between `p` and `q`?
+        let stands = |p: Vec3, q: Vec3| {
+            drawn.get(&(cell(p.x), cell(p.z))).into_iter().flatten().any(|&[a, b, c]| {
+                let n = (b - a).cross(c - a);
+                let (hp, hq) = ((p - a).dot(n), (q - a).dot(n));
+                let at = p.lerp(q, hp / (hp - hq));
+                let inside = |u: Vec3, v: Vec3| (v - u).cross(at - u).dot(n) >= -1e-3 * n.length_squared();
+                hp * hq < 0.0 && inside(a, b) && inside(b, c) && inside(c, a)
+            })
+        };
+        // Along every side of a cut lot that stands over a lower cut, a
+        // little over the floor there.
+        let (mut looked, mut beside_lots, mut beside_ways, mut open) = (0, 0, 0, Vec::new());
+        for &id in probe.cut_lots() {
+            let (l, floor) = (&w.lots[id], lot_floor(&w, id).unwrap());
+            for k in 0..l.polygon.len() {
+                let (a, b) = (l.polygon[k], l.polygon[(k + 1) % l.polygon.len()]);
+                let mut out = (b - a).normalize_or_zero().perp();
+                if l.contains(a.lerp(b, 0.5) + out * 0.05) {
+                    out = -out;
+                }
+                for s in 1..(a.distance(b) as i32) {
+                    let p = a + (b - a).normalize() * s as f32;
+                    let beyond = p + out * 0.3;
+                    let lot = probe.lot_floor_at(beyond, Some(id));
+                    let Some(low) = lot.or_else(|| probe.way_floor_at(beyond)) else { continue };
+                    if floor_at(floor, p) - low < 0.5 {
+                        continue;
+                    }
+                    looked += 1;
+                    // The mesh ends over the floor of the cut.
+                    if probe.height(p) - low > 0.2 {
+                        *if lot.is_some() { &mut beside_lots } else { &mut beside_ways } += 1;
+                    }
+                    let v = |q: Vec2| Vec3::new(q.x, low + 0.15, q.y);
+                    if !stands(v(p + out * 0.6), v(p - out * 0.6)) {
+                        open.push((p, low, floor_at(floor, p), lot.is_some()));
+                    }
+                }
+            }
+        }
+        assert!(beside_lots > 20 && beside_ways > 5, "of {looked} m of sides over a lower cut only {beside_lots} m by lots and {beside_ways} m by ways, where the mesh ends over it: too tame a land");
+        assert!(open.is_empty(), "nothing goes down to the floor beyond at {} of {looked}: {:?}", open.len(), &open[..open.len().min(6)]);
     }
 
     /// [r15-hillside] Every lot whose drawn ground leaves its floor is cut
@@ -881,7 +1026,7 @@ mod tests {
                 continue;
             }
             // Well inside a cut lot (not a sliver along its edge).
-            if let Some(id) = index.at(c, LotId::default()) {
+            if let Some(id) = index.at(&w, c, None) {
                 let l = &w.lots[id];
                 let edge = (0..l.polygon.len()).map(|k| nd_sim::geom::project_on_segment(c, l.polygon[k], l.polygon[(k + 1) % l.polygon.len()]).1.distance(c)).fold(f32::MAX, f32::min);
                 if edge > 0.05 {

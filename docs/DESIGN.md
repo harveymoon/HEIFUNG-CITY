@@ -873,12 +873,16 @@ Citizens are rendered from their simulated positions every frame.
   a middle one, 50% + 40% x ... for a rich one, give or take a fifth by the landlord (the same
   one does the same everywhere), and up to a quarter more with a heritage grant. A home over
   that level wears down to it, one under it is mended 3% a day. So a full cheap block is
-  shabby (40 to 60%), a dear one like new, and only a block that is mostly or wholly empty,
+  shabby (40 to 60%), a rich one like new, and only a block that is mostly or wholly empty,
   or that a fire has gutted, is derelict. A house its household owns is kept up without rent.
   Until this nothing ever repaired a home: every cheap block was derelict within 35 to 50 days,
   full or not, and each derelict building took 0.12 off the land within 100 m with no limit, so
   whole quarters sank to land worth nothing and stayed there. The pull of wrecks now saturates
-  like every other influence (`land_value::Channel::Wrecks`, at most 0.2).
+  like every other influence (`land_value::Channel::Wrecks`, at most 0.2). Measured on saved
+  cities without and with it: derelict homes in island_d108 after 30 days 221 and 16 (205 and 1
+  lived in), in big82 111 and 28 (93 and 9), in dc2_d68 after 19 days 417 and 111 (383 and 79),
+  where land worth nothing went from 30% to 4% and businesses open in a ruin from 108 to 2.
+  The populations stayed within 2%.
   *Businesses*: [r12-hunger] a building run down past use (condition under 0.3) takes no
   customers, so a business that is still open and staffed ([r45-homes] every one: works and
   offices too, not only those with customers) repairs its
