@@ -17,7 +17,7 @@ use crate::surface::{Geometry, Lod, Surface};
 use glam::{Vec2, Vec3};
 use nd_sim::bridges::{BridgeKind, BridgeSpan};
 use nd_sim::landscape::WATER_LEVEL;
-use nd_sim::roads::{NodeId, RoadKind, RoadNetwork};
+use nd_sim::roads::{NodeId, RoadKind, RoadNetwork, SegmentId};
 use nd_sim::World;
 
 /// Length of bridge in one cell, meters.
@@ -45,6 +45,13 @@ const JOIN_REACH: f32 = 60.0;
 
 /// The same for a street that meets a bridge's end on the bank.
 const BANK_REACH: f32 = 24.0;
+
+/// [r45-raised] How far back from its end a deck may dip under a street that
+/// falls away there, how much at most, and how far apart its stations are
+/// there (`Drawer::dip`), m.
+const DIP_REACH: f32 = 16.0;
+const DIP_MOST: f32 = 1.2;
+const DIP_STEP: f32 = 2.0;
 
 fn rgba(c: [f32; 3]) -> [f32; 4] {
     [c[0], c[1], c[2], 1.0]
@@ -99,6 +106,9 @@ struct Drawer<'a> {
     /// width): no parapet stands on them.
     joins: Vec<(f32, f32)>,
     decks: Vec<(Vec2, Vec2, f32)>,
+    /// [r45-raised] The streets that fall away from one of its ends, and how
+    /// far along that end is: its deck's corner there keeps under their lanes.
+    falling: Vec<(f32, SegmentId)>,
 }
 
 /// Every bridge over water of the city, in cells along their lengths.
@@ -121,7 +131,8 @@ pub fn bridges(world: &World, palette: &Palette) -> Vec<Geometry> {
 pub fn bridge(world: &World, b: &BridgeSpan, roads: &RoadNetwork, road: &dyn Fn(f32) -> f32, palette: &Palette) -> Vec<Geometry> {
     let n = (b.len() / CELL).ceil().max(1.0) as usize;
     let (joins, decks) = joined_decks(b, roads);
-    let mut d = Drawer { b, world, roads, road, look: Look::of(palette, b), cells: (0..n).map(|_| Geometry::default()).collect(), joins, decks };
+    let falling = falling_streets(world, b, roads, road);
+    let mut d = Drawer { b, world, roads, road, look: Look::of(palette, b), cells: (0..n).map(|_| Geometry::default()).collect(), joins, decks, falling };
     d.deck();
     d.edges();
     d.piers();
@@ -183,6 +194,31 @@ fn joined_decks(b: &BridgeSpan, roads: &RoadNetwork) -> (Vec<(f32, f32)>, Vec<(V
     (joins, decks)
 }
 
+/// The streets that leave an end of bridge `b` downhill (`Drawer::falling`). A
+/// plan's have no heights of their own yet: none.
+fn falling_streets(world: &World, b: &BridgeSpan, roads: &RoadNetwork, road: &dyn Fn(f32) -> f32) -> Vec<(f32, SegmentId)> {
+    if !world.relief || !std::ptr::eq(roads, &*world.roads) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (node, s) in [(b.nodes[0], 0.0), (b.nodes[b.nodes.len() - 1], b.len())] {
+        let z = road(s);
+        for &o in &roads.node(node).segments {
+            let seg = roads.segment(o);
+            if !seg.alive || seg.tunnel || !seg.is_street() || b.pieces.iter().any(|p| p.0 == o) {
+                continue;
+            }
+            let (a, c) = roads.segment_points(o);
+            let len = a.distance(c).max(1e-3);
+            let lowest = (0..=4).map(|k| (BANK_REACH * k as f32 / 4.0 / len).min(1.0)).map(|t| world.road_height(o, if seg.a == node { t } else { 1.0 - t })).fold(f32::MAX, f32::min);
+            if lowest < z - 0.15 {
+                out.push((s, o));
+            }
+        }
+    }
+    out
+}
+
 impl Drawer<'_> {
     /// The ground at `p`, the bed under water.
     fn bed(&self, p: Vec2) -> f32 {
@@ -228,6 +264,34 @@ impl Drawer<'_> {
     /// over the road. At a bend it is on the miter of the two pieces, so
     /// what runs along an edge meets at the corner.
     fn at(&self, s: f32, side: f32, up: f32) -> Vec3 {
+        let q = self.plan(s, side);
+        Vec3::new(q.x, (self.road)(s) + up - self.dip(s, side), q.y)
+    }
+
+    /// [r45-raised] How far its deck is bent down at `s` and `side`: under the
+    /// lanes of a street that falls away beside its end there. (Square and
+    /// level to the end, its corner stood up to 70 cm over them.)
+    fn dip(&self, s: f32, side: f32) -> f32 {
+        let mut dip = 0.0f32;
+        for &(end, o) in self.falling.iter().filter(|(end, _)| (end - s).abs() < DIP_REACH) {
+            // (From a step before that street's edge on: a line between two
+            // stations stays under it too.)
+            for near in [s - DIP_STEP, s, s + DIP_STEP] {
+                let near = near.clamp(0.0, self.len());
+                let q = self.plan(near, side);
+                let (a, b) = self.roads.segment_points(o);
+                let (t, on) = nd_sim::roads::project_on_segment(q, a, b);
+                let seg = self.roads.segment(o);
+                if (near - end).abs() < DIP_REACH && on.distance(q) < seg.half_width() + if seg.fronts_nothing() { 0.6 } else { nd_sim::zoning::SIDEWALK } {
+                    dip = dip.max((self.road)(near) - self.world.road_height(o, t));
+                }
+            }
+        }
+        dip.min(DIP_MOST)
+    }
+
+    /// The place of [`Self::at`] in the plan.
+    fn plan(&self, s: f32, side: f32) -> Vec2 {
         let (p, d) = self.b.point(s);
         let mut across = d.perp();
         let bend = self.b.at.partition_point(|a| *a < s - 0.01);
@@ -237,8 +301,7 @@ impl Drawer<'_> {
             let m = (u + v).normalize_or_zero();
             across = m.perp() / m.dot(u).max(0.5);
         }
-        let q = p + across * side;
-        Vec3::new(q.x, (self.road)(s) + up, q.y)
+        p + across * side
     }
 
     fn dir(&self, s: f32) -> Vec2 {
@@ -255,6 +318,22 @@ impl Drawer<'_> {
     fn stations(&self, s0: f32, s1: f32, step: f32) -> Vec<f32> {
         let n = ((s1 - s0) / step).ceil().max(1.0) as usize;
         self.with_bends((0..=n).map(|k| s0 + (s1 - s0) * k as f32 / n as f32).collect(), s0, s1)
+    }
+
+    /// [`Self::stations`] for what runs along the deck: with one every
+    /// `DIP_STEP` where an end of it dips under a street (`dip`).
+    fn along(&self, s0: f32, s1: f32, step: f32) -> Vec<f32> {
+        let mut out = self.stations(s0, s1, step);
+        for &(end, _) in &self.falling {
+            let n = (DIP_REACH / DIP_STEP).ceil() as usize;
+            out.extend((0..=n).map(|k| if end == 0.0 { k as f32 * DIP_STEP } else { end - k as f32 * DIP_STEP }).filter(|s| *s > s0 && *s < s1));
+        }
+        if !self.falling.is_empty() {
+            out.sort_by(f32::total_cmp);
+            out.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+            out = self.with_bends(out, s0, s1);
+        }
+        out
     }
 
     /// `out` with a station right on every bend between `s0` and `s1` (the
@@ -297,10 +376,21 @@ impl Drawer<'_> {
         self.decks.iter().any(|(a, b, half)| nd_sim::roads::project_on_segment(p, *a, *b).1.distance(p) < half - 0.35)
     }
 
+    /// [r45-raised] Station `s`, or if it is an end of the bridge that other
+    /// streets meet, the first one past their paving: what stands over the deck
+    /// begins there. (A truss's end post and the steel comb across the road
+    /// stood in their junction.)
+    fn clear_of_streets(&self, s: f32) -> f32 {
+        let len = self.len();
+        let dir = if s < 0.01 { 1.0 } else if s > len - 0.01 { -1.0 } else { return s };
+        let out = self.hw() + FRAME_OUT;
+        (0..=(BANK_REACH * 2.0) as usize).map(|k| s + dir * k as f32 * 0.5).filter(|at| (0.0..=len).contains(at)).find(|&at| [-out, 0.0, out].iter().all(|&side| !self.open_at(at, side))).unwrap_or(s)
+    }
+
     /// A bar along the deck at a side and height over the road.
     #[allow(clippy::too_many_arguments)]
     fn bar_along(&mut self, s0: f32, s1: f32, side: f32, up: f32, w: f32, h: f32, surface: Surface, color: [f32; 3]) {
-        let st = self.stations(s0, s1, self.step());
+        let st = self.along(s0, s1, self.step());
         for w2 in st.windows(2) {
             // Corner to corner, so the pieces of a bent deck leave no wedge.
             let ring = |d: &Self, s: f32| [d.at(s, side - w * 0.5, up), d.at(s, side + w * 0.5, up), d.at(s, side + w * 0.5, up - h), d.at(s, side - w * 0.5, up - h)];
@@ -343,7 +433,7 @@ impl Drawer<'_> {
             BridgeKind::CableStayed | BridgeKind::CableStayedTwin | BridgeKind::Suspension => {
                 // A shallow steel box with raked edges.
                 let paint = mul(self.look.paint, 0.9);
-                let st = self.stations(0.0, len, self.step());
+                let st = self.along(0.0, len, self.step());
                 for w in st.windows(2) {
                     let ring = |d: &Self, s: f32| [d.at(s, -hw, under), d.at(s, hw, under), d.at(s, hw * 0.62, under - 1.0), d.at(s, -hw * 0.62, under - 1.0)];
                     let (a, b) = (ring(self, w[0]), ring(self, w[1]));
@@ -364,7 +454,7 @@ impl Drawer<'_> {
         let (hw, len) = (self.hw(), self.len());
         let under = -DECK_DROP - SLAB;
         let color = rgba(mul(self.look.concrete, 0.9));
-        let st = self.stations(0.0, len, 5.0);
+        let st = self.along(0.0, len, 5.0);
         let ring = |d: &Self, s: f32| {
             let low = -d.b.depth_at(s);
             let (top, bot) = (hw * 0.62, hw * 0.46);
@@ -435,7 +525,7 @@ impl Drawer<'_> {
         let len = self.len();
         let (hw, steel) = (self.hw() - 0.35, self.look.steel);
         let l = &self.b.layout;
-        let mut at = vec![0.6, len - 0.6];
+        let mut at = vec![self.clear_of_streets(0.0) + 0.6, self.clear_of_streets(len) - 0.6];
         at.extend(l.piers.iter().copied().step_by(4));
         if matches!(self.b.kind, BridgeKind::Truss | BridgeKind::DeckArch) {
             at.extend(l.mains.iter().skip(1).map(|m| m.0));
@@ -566,6 +656,7 @@ impl Drawer<'_> {
         let light = self.b.crossing.way == RoadKind::Path;
         let (chord, web, post) = if light { (0.24, 0.16, 0.12) } else { (0.56, 0.36, 0.28) };
         for (s0, s1) in self.b.layout.mains.clone() {
+            let (s0, s1) = (self.clear_of_streets(s0), self.clear_of_streets(s1));
             let n = (((s1 - s0) / (h * 1.05)).round() as usize).max(4) / 2 * 2;
             let s_at = |k: usize| s0 + (s1 - s0) * k as f32 / n as f32;
             let low = -0.55;
@@ -688,6 +779,7 @@ impl Drawer<'_> {
     /// Two steel arches over the deck, tied by its edges, hangers between.
     fn tied_arch(&mut self) {
         let Some(&(s0, s1)) = self.b.layout.mains.first() else { return };
+        let (s0, s1) = (self.clear_of_streets(s0), self.clear_of_streets(s1));
         let (hw, h) = (self.hw() + FRAME_OUT, self.b.layout.height);
         let span = s1 - s0;
         let look = self.look;
@@ -827,6 +919,7 @@ impl Drawer<'_> {
         let top = (hw * 0.28).max(w * 0.55);
         let towers = self.b.layout.towers.clone();
         let concrete = self.look.concrete;
+        let banks = [self.clear_of_streets(0.0) + 2.0, self.clear_of_streets(len) - 2.0];
         for &t in &towers {
             self.tower(t, top, w, &[0.52], true);
             // The head the stays are held in.
@@ -837,7 +930,7 @@ impl Drawer<'_> {
             for dir in [-1.0f32, 1.0] {
                 // Toward mid-span, or back to the bank.
                 let inward = towers.len() == 2 && (dir > 0.0) == (t < len * 0.5);
-                let reach = if inward { to_mid - 3.0 } else if dir < 0.0 { t - 2.0 } else { len - t - 2.0 };
+                let reach = if inward { to_mid - 3.0 } else if dir < 0.0 { t - banks[0] } else { banks[1] - t };
                 let n = (reach / 11.0).round().clamp(4.0, 40.0) as usize;
                 for k in 1..=n {
                     let f = k as f32 / n as f32;
@@ -976,7 +1069,7 @@ impl Drawer<'_> {
         let l = self.b.layout.clone();
         if !self.b.kind.simple() {
             for sgn in [-1.0f32, 1.0] {
-                let st = self.stations(0.0, len, self.step());
+                let st = self.along(0.0, len, self.step());
                 for w in st.windows(2) {
                     // (Outside the arch's tie or the outriggers where those
                     // cover the edge.)
@@ -1157,6 +1250,80 @@ mod tests {
         let node = span(&w).nodes[0];
         assert!(w.roads.node(node).pos.distance(bank) < 1.0 && w.roads.street_degree(node) == 3, "a junction at the bridge's end");
         assert_eq!(in_the_way(&w), 0, "corners of the bridge in the lanes of the street beside it");
+    }
+
+    /// [r45-raised] And where that street goes downhill from there, nothing of
+    /// the bridge's deck lies over its lanes (the deck's square corner stood up
+    /// to 70 cm out of them). At its far end and in the middle it stays level.
+    #[test]
+    fn a_street_that_falls_away_from_a_bridges_end_runs_over_its_deck() {
+        let mut tried = 0;
+        for kind in BridgeKind::ALL {
+            let (mut w, a, b) = nd_sim::testkit::strait(420.0, 900.0);
+            let road = |points: Vec<Vec2>| Gesture::Road { points, lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None };
+            let id = w.add_gesture(road(vec![a, b]));
+            w.set_way_bridge(id, kind).expect("picked");
+            w.implement();
+            let span = |w: &World| w.bridges.spans.iter().find(|s| s.way == Some(id.0)).expect("a bridge").clone();
+            let (bank, d) = span(&w).point(0.0);
+            let side = Vec2::from_angle(2.1).rotate(d);
+            w.add_gesture(road(vec![bank, bank + side * 160.0]));
+            w.implement();
+            let sp = span(&w);
+            if sp.kind != kind {
+                // (No bridge of this kind reaches across.)
+                continue;
+            }
+            tried += 1;
+            let node = sp.nodes[0];
+            let leaves = |o: SegmentId| {
+                let s = w.roads.segment(o);
+                (w.roads.node(if s.a == node { s.b } else { s.a }).pos - bank).normalize_or_zero()
+            };
+            let street = w.roads.node(node).segments.iter().copied().find(|&o| w.roads.segment(o).alive && leaves(o).dot(side) > 0.99).expect("the street beside it");
+            let (p, q) = w.roads.segment_points(street);
+            let len = p.distance(q);
+            let height = |at: Vec2| w.road_height(street, nd_sim::roads::project_on_segment(at, p, q).0);
+            let deck = sp.deck(0.0, &w.roads, &w.road_z, &w.road_inner);
+            assert!(height(bank + side * 8.0) < deck - 0.3, "it falls away from the deck at {deck:.2}: {:.2} after 8 m of {len:.0}", height(bank + side * 8.0));
+            let tris: Vec<[Vec3; 3]> = drawn(&w, &sp)
+                .iter()
+                .flat_map(|g| g.iter())
+                .flat_map(|(_, m)| m.indices.chunks_exact(3).map(|t| [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]))).collect::<Vec<_>>())
+                .filter(|t| [bank, sp.point(sp.len() * 0.5).0].iter().any(|at| t.iter().any(|v| Vec2::new(v.x, v.z).distance(*at) < 60.0)))
+                .collect();
+            // The highest of it over a place (what stands upright aside).
+            let over = |at: Vec2| {
+                let on = |t: &[Vec3; 3]| {
+                    let [u, v, w] = t.map(|c| Vec2::new(c.x, c.z) - at);
+                    let k = [v.perp_dot(w), w.perp_dot(u), u.perp_dot(v)];
+                    let sum: f32 = k.iter().sum();
+                    (sum.abs() > 1e-4 && k.iter().all(|x| x / sum >= 0.0)).then(|| (k[0] * t[0].y + k[1] * t[1].y + k[2] * t[2].y) / sum)
+                };
+                tris.iter().filter_map(on).filter(|y| *y < sp.top() + 0.5).fold(f32::MIN, f32::max)
+            };
+            let mut worst = (0.0f32, bank, 0);
+            for i in 0..=40 {
+                for j in -9..=9 {
+                    let at = bank + side * i as f32 * 0.5 + side.perp() * j as f32 * 0.5;
+                    let out = over(at) - (height(at) + ASPHALT_Y);
+                    if out > 0.0 {
+                        worst = (worst.0.max(out), if out > worst.0 { at } else { worst.1 }, worst.2 + 1);
+                    }
+                }
+            }
+            assert_eq!(worst.2, 0, "{kind:?}: the bridge stands up to {:.2} m out of the street's lanes, at {:?} (its end at {bank:?})", worst.0, worst.1);
+            // (And only that corner of it bends down.)
+            let across = Vec2::new(-d.y, d.x) * sp.crossing.hw * 0.8;
+            for s in [DIP_REACH + 4.0, sp.len() * 0.5] {
+                let (at, _) = sp.point(s);
+                for p in [at - across, at + across] {
+                    let gap = sp.deck(s, &w.roads, &w.road_z, &w.road_inner) - over(p);
+                    assert!((0.0..0.12).contains(&gap), "{kind:?}: its slab lies {gap:.2} m under its road, {s:.0} m along");
+                }
+            }
+        }
+        assert!(tried >= 5, "{tried} kinds of bridge reach across: else this proves little");
     }
 
     /// A suspension bridge over a strait, its approach streets on both banks.

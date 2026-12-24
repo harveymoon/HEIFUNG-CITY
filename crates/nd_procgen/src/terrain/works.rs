@@ -1802,6 +1802,19 @@ mod hillground_tests {
                 roads.segment(sid).alive && nd_sim::landscape::earthwork_hold(&w.landscape, roads, &w.road_z, &w.road_inner, sid) == Some(Hold::Bench)
             })
             .collect();
+        // What another way's own paving covers. (Not `other_way_surface`, whose
+        // reach is part of what this looks at: [r45-raised] a half meter beside
+        // the paving counted too, and where a footpath meets a street on a
+        // hillside the edge beside both stood open.)
+        let paved = |sid: nd_sim::roads::SegmentId, q: Vec2, under: f32| {
+            roads.segments_in_box(q - Vec2::splat(25.0), q + Vec2::splat(25.0)).any(|o| {
+                let os = roads.segment(o);
+                let (oa, ob) = roads.segment_points(o);
+                let (t, on) = nd_sim::roads::project_on_segment(q, oa, ob);
+                let wide = os.half_width() + if os.is_street() && !os.fronts_nothing() { nd_sim::zoning::SIDEWALK } else { 0.6 };
+                o != sid && !os.tunnel && !(bench[o.0 as usize] && carries_on(roads, sid, o)) && on.distance(q) < wide && w.road_height(o, t) < under
+            })
+        };
         let (mut seen, mut gapped, mut open) = (0, 0, Vec::new());
         for (sid, seg) in roads.alive_segments() {
             if nd_sim::landscape::earthwork_hold(&w.landscape, roads, &w.road_z, &w.road_inner, sid) != Some(Hold::Bench) {
@@ -1827,7 +1840,7 @@ mod hillground_tests {
                     // hillground]: under a way above it the skirt closes).
                     let left_out = (-2..=2).any(|s| {
                         let q = p + d * (s as f32 * 0.5) + o * 0.1;
-                        benches.contains(q) || shore.contains(q) || lots.contains(q) || other_way_surface(&w, sid, &bench, q).is_some_and(|h| h < r + 0.5)
+                        benches.contains(q) || shore.contains(q) || lots.contains(q) || paved(sid, q, r + 0.5)
                     });
                     if left_out {
                         continue;
