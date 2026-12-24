@@ -55,7 +55,7 @@ pub fn land_window(
         let w = &sim.world;
         for t in &tiles {
             let c = tile_center(t.tile());
-            let top = Vec3::new(c.x, w.ground_height(c).max(0.0) + 40.0, c.y);
+            let top = Vec3::new(c.x, nd_procgen::drawn_ground::surface(w, c) + 40.0, c.y);
             let Ok(at) = camera.world_to_viewport(gt, top) else { continue };
             let pos = crate::ui::theme::to_points(ctx, at);
             if !ctx.content_rect().contains(pos) {

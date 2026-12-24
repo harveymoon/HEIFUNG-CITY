@@ -310,10 +310,10 @@ pub(super) fn sync_raves(
     let party = w.race().filter(|r| r.stage == RaceStage::Party);
     let want: Option<(u32, Vec3, f32, usize)> = if let Some(r) = w.rave() {
         let floors = w.buildings.get(r.building).map_or(2, |b| b.floors.max(1)) as f32;
-        let ground = w.surface_height(r.centre);
+        let ground = nd_procgen::drawn_ground::surface(w, r.centre);
         Some((r.id, Vec3::new(r.centre.x, ground, r.centre.y), floors * 3.6 + 2.0, 4))
     } else {
-        party.map(|r| (r.id | 1 << 31, Vec3::new(r.finish.centre.x, w.surface_height(r.finish.centre), r.finish.centre.y), 1.0, 0))
+        party.map(|r| (r.id | 1 << 31, Vec3::new(r.finish.centre.x, nd_procgen::drawn_ground::surface(w, r.finish.centre), r.finish.centre.y), 1.0, 0))
     };
     if want.map(|x| x.0) != st.showing || sim.full_rebuild {
         let st = &mut *st;
@@ -394,14 +394,14 @@ pub(super) fn race_gizmos(sim: Res<Sim>, time: Res<Time>, mut gizmos: Gizmos) {
     let blue = Color::linear_rgb(0.3, 1.4, 3.0);
     let pink = Color::linear_rgb(3.0, 0.4, 2.0);
     let ring = |gizmos: &mut Gizmos, p: SVec2, col: Color, radius: f32| {
-        let y = w.surface_height(p) + 0.4;
+        let y = nd_procgen::drawn_ground::surface(w, p) + 0.4;
         let pulse = (t * 1.2).fract();
         let iso = Isometry3d::new(Vec3::new(p.x, y, p.y), Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
         gizmos.circle(iso, radius * (0.6 + 0.6 * pulse), col.with_alpha(1.0 - pulse));
         gizmos.circle(iso, radius * 0.55, col);
     };
     let gate = |gizmos: &mut Gizmos, p: SVec2, col: Color| {
-        let y = w.surface_height(p);
+        let y = nd_procgen::drawn_ground::surface(w, p);
         for k in 0..8 {
             let y0 = y + k as f32 * 0.8;
             let c = if k % 2 == 0 { Color::WHITE } else { col };
@@ -416,7 +416,7 @@ pub(super) fn race_gizmos(sim: Res<Sim>, time: Res<Time>, mut gizmos: Gizmos) {
             let flash = if (t * 4.0) as i64 % 2 == 0 { blue } else { Color::linear_rgb(0.8, 1.8, 3.0) };
             for &l in &r.route {
                 let Some(lane) = lanes.get(l as usize) else { continue };
-                let pts: Vec<Vec3> = lane.points.iter().map(|p| Vec3::new(p.x, w.surface_height(*p) + 0.6, p.y)).collect();
+                let pts: Vec<Vec3> = lane.points.iter().map(|p| Vec3::new(p.x, nd_procgen::drawn_ground::surface(w, *p) + 0.6, p.y)).collect();
                 gizmos.linestrip(pts, flash);
             }
             gate(&mut gizmos, r.meet.kerb, blue);

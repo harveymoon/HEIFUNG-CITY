@@ -207,24 +207,24 @@ fn cable_gizmos(sim: Res<Sim>, tools: Res<ToolState>, cursor: Res<Cursor>, time:
         }
     } else {
         // Not laid yet (one stop, or refused before any span): straight.
-        let pts: Vec<Vec3> = (0..d.stops.len()).filter_map(|k| d.point(w, k)).map(|p| Vec3::new(p.x, w.surface_height(p) + 12.0, p.y)).collect();
+        let pts: Vec<Vec3> = (0..d.stops.len()).filter_map(|k| d.point(w, k)).map(|p| Vec3::new(p.x, nd_procgen::drawn_ground::surface(w, p) + 12.0, p.y)).collect();
         if pts.len() >= 2 {
             g.linestrip(pts, colour);
         }
     }
     for k in 0..d.stops.len() {
         if let Some(p) = d.point(w, k) {
-            ring(&mut g, p, w.surface_height(p), 12.0, colour);
+            ring(&mut g, p, nd_procgen::drawn_ground::surface(w, p), 12.0, colour);
         }
     }
     // A lead from the last stop to the pointer, and the pointer's verdict.
     if let (Some(last), Some(c)) = (d.stops.len().checked_sub(1).and_then(|k| d.point(w, k)), cursor.ground) {
-        let (a, b) = (Vec3::new(last.x, w.surface_height(last) + 12.0, last.y), Vec3::new(c.x, w.surface_height(c) + 12.0, c.y));
+        let (a, b) = (Vec3::new(last.x, nd_procgen::drawn_ground::surface(w, last) + 12.0, last.y), Vec3::new(c.x, nd_procgen::drawn_ground::surface(w, c) + 12.0, c.y));
         g.line(a, b, Color::linear_rgb(1.2, 1.2, 1.2).with_alpha(0.5));
     }
     if let Some(c) = cursor.ground {
         let good = d.hover.as_ref().is_some_and(|(_, v)| v.is_ok());
-        ring(&mut g, c, w.surface_height(c), 9.0 + 3.0 * pulse, if good { Color::linear_rgb(0.4, 2.2, 0.8) } else { Color::linear_rgb(2.5, 0.4, 0.3) });
+        ring(&mut g, c, nd_procgen::drawn_ground::surface(w, c), 9.0 + 3.0 * pulse, if good { Color::linear_rgb(0.4, 2.2, 0.8) } else { Color::linear_rgb(2.5, 0.4, 0.3) });
     }
 }
 
