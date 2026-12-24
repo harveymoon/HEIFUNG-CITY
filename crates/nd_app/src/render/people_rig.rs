@@ -495,7 +495,7 @@ mod tests {
 
     #[test]
     fn the_buffer_holds_bones_as_the_shader_reads_them() {
-        let rig = nd_procgen::person::Look::rig_of(&nd_procgen::people::PersonKey::default());
+        let rig = nd_procgen::person::Look::rig_of(&nd_procgen::people::PersonKey::default(), false);
         let bones = nd_procgen::person::pose::bones(&rig, &nd_procgen::person::Act { pace: 1.0, phase: 0.3, ..default() });
         let b = bone_bytes(&bones);
         let f = |i: usize| f32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());

@@ -145,7 +145,7 @@ fn the_levels_keep_to_their_budgets() {
 #[test]
 fn no_joint_ever_opens() {
     for k in bodies() {
-        let rig = Look::rig_of(&k);
+        let rig = Look::rig_of(&k, false);
         for a in everything_done() {
             let b = pose::bones(&rig, &a);
             for i in 1..BONES {
@@ -162,7 +162,7 @@ fn no_joint_ever_opens() {
 #[test]
 fn feet_hold_the_ground() {
     for k in bodies() {
-        let rig = Look::rig_of(&k);
+        let rig = Look::rig_of(&k, false);
         for (old, pace) in [(false, 1.0), (false, 0.6), (true, 0.9)] {
             let long = pose::stride(&rig, old, pace);
             let at = |phase: f32| pose::bones(&rig, &Act { phase, pace, old, seed: 5, ..Act::default() });
@@ -200,7 +200,7 @@ fn feet_hold_the_ground() {
 #[test]
 fn who_stands_stands_still() {
     for k in bodies() {
-        let rig = Look::rig_of(&k);
+        let rig = Look::rig_of(&k, false);
         for seed in [1u32, 8, 77, 300] {
             let at = |time: f32| pose::bones(&rig, &Act { seed, time, ..Act::default() });
             let first = at(0.0);
@@ -222,7 +222,7 @@ fn who_stands_stands_still() {
 #[test]
 fn hands_and_feet_reach_what_they_hold() {
     for k in bodies() {
-        let rig = Look::rig_of(&k);
+        let rig = Look::rig_of(&k, false);
         let palm = |b: &Bones, s: usize| b[bone::SIDE[s] + bone::HAND].at(rig.side_point(s, point::PALM));
         for i in 0..12 {
             let a = Act { doing: Doing::Ride, phase: i as f32 / 12.0, seed: 3, ..Act::default() };
@@ -269,7 +269,7 @@ fn cloth_and_skin_hold_together_in_every_pose() {
     for k in bodies().into_iter().step_by(3) {
         let key = NearKey { base: k, extras: plain(), face: 1 };
         let rest = Look::of(&k, Some(1)).mesh(Level::Near);
-        let rig = Look::rig_of(&k);
+        let rig = Look::rig_of(&k, false);
         for a in everything_done().into_iter().step_by(3) {
             let mut m = rest.clone();
             pose::bake(&mut m, &pose::bones(&rig, &a));
@@ -294,7 +294,7 @@ fn cloth_and_skin_hold_together_in_every_pose() {
 /// rig channel holds what was put in.
 #[test]
 fn a_vertex_goes_with_its_bone() {
-    let rig = Look::rig_of(&PersonKey::default());
+    let rig = Look::rig_of(&PersonKey::default(), false);
     let b = pose::bones(&rig, &Act { pace: 1.0, phase: 0.2, ..Act::default() });
     let dual = b.map(|j| j.dual());
     for i in 0..BONES {

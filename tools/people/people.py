@@ -104,28 +104,28 @@ def make(kit, only=None):
         "head": (head, (2980, 500, 0)),
         "eyes": (lambda: pt.Eyes(kit), (252, 56, 0)),
         **{n: ((lambda f=f: f(kit, scalp())), None) for n, f in hr.STYLES.items()},
-        "hands": (lambda: skin("hands", near(arms & (t > 1.6)), np.where(arms, (t - 1.72) * 3, -1)), (1000, 240, 12)),
-        "arms": (lambda: skin("arms", near(arms & (t > 0.3)), np.where(arms, (t - 0.36) * 2.5, -1)), (1150, 340, 20)),
+        "hands": (lambda: skin("hands", near(arms & (t > 1.6)), np.where(arms, (t - 1.72) * 3, -1)), (900, 230, 12)),
+        "arms": (lambda: skin("arms", near(arms & (t > 0.3)), np.where(arms, (t - 0.36) * 2.5, -1)), (1100, 330, 18)),
         "shins": (lambda: skin("shins", near(legs & (t > 0.5) & (t < 2.2)), np.where(legs, np.minimum((t - 0.62) * 3.7, v[:, 1] - ankle - 0.02), -1)), (320, 120, 16)),
-        "tee": (lambda: wd.top(kit, "tee", 0.52, -0.25), (1600, 420, 40)),
-        "swimtop": (lambda: wd.top(kit, "swimtop", 0.42, 0.10, wide=0.72, front=0.80, room=0.45, sleeve_room=0.05, folded=0.4, seed=2), (1300, 360, 38)),
-        "sweater": (lambda: wd.top(kit, "sweater", 1.93, 0.0, room=1.25, cuffs=True, seed=3), (1800, 480, 42)),
-        "shirt": (lambda: wd.shirt(kit), (2000, 520, 44)),
-        "hoodie": (lambda: wd.hoodie(kit), (2200, 580, 46)),
-        "workjacket": (lambda: wd.workjacket(kit), (2400, 620, 46)),
-        "puffer": (lambda: wd.puffer(kit), (2100, 560, 46)),
-        "jacket": (lambda: wd.jacket(kit), (2100, 580, 42)),
-        "coat": (lambda: wd.coat(kit), (2300, 620, 46)),
-        "shirtfront": (lambda: wd.front(kit, "shirtfront", (0.66, 1.75), True), (640, 170, 8)),
+        "tee": (lambda: wd.top(kit, "tee", 0.52, -0.25), (1500, 400, 36)),
+        "swimtop": (lambda: wd.top(kit, "swimtop", 0.42, 0.10, wide=0.72, front=0.80, room=0.45, sleeve_room=0.05, folded=0.4, seed=2), (1300, 360, 36)),
+        "sweater": (lambda: wd.top(kit, "sweater", 1.93, 0.0, room=1.25, cuffs=True, seed=3), (1700, 460, 40)),
+        "shirt": (lambda: wd.shirt(kit), (1800, 500, 40)),
+        "hoodie": (lambda: wd.hoodie(kit), (2000, 560, 40)),
+        "workjacket": (lambda: wd.workjacket(kit), (2100, 560, 40)),
+        "puffer": (lambda: wd.puffer(kit), (1900, 520, 40)),
+        "jacket": (lambda: wd.jacket(kit), (1750, 540, 38)),
+        "coat": (lambda: wd.coat(kit), (2000, 560, 40)),
+        "shirtfront": (lambda: wd.front(kit, "shirtfront", (0.66, 1.75), True), (600, 165, 8)),
         "crewfront": (lambda: wd.front(kit, "crewfront", (0.66, 1.75), False), (300, 80, 6)),
-        "dress": (lambda: wd.dress(kit), (2000, 540, 46)),
-        "pants": (lambda: wd.pants(kit, "pants", close=0.10, end=0.57, bell=0.13, longer=0.78, stack=0.45), (1200, 330, 32)),
-        "jeans": (lambda: wd.pants(kit, "jeans", room=0.80, close=0.145, end=0.60, bell=0.06, longer=0.72, stack=0.8, seed=17), (1300, 340, 32)),
-        "shorts": (lambda: wd.pants(kit, "shorts", leg=0.86, longer=0, room=1.5), (860, 220, 26)),
+        "dress": (lambda: wd.dress(kit), (1800, 500, 42)),
+        "pants": (lambda: wd.pants(kit, "pants", close=0.10, end=0.57, bell=0.13, longer=0.78, stack=0.45), (1150, 320, 30)),
+        "jeans": (lambda: wd.pants(kit, "jeans", room=0.80, close=0.145, end=0.60, bell=0.06, longer=0.72, stack=0.8, seed=17), (1250, 330, 30)),
+        "shorts": (lambda: wd.pants(kit, "shorts", leg=0.86, longer=0, room=1.5), (860, 220, 24)),
         "skirt": (lambda: wd.skirt(kit), (900, 250, 24)),
         "sneakers": (lambda: pt.Shoes(kit), (700, 200, 16)),
-        "shoes": (lambda: pt.Shoes(kit, "shoes", collar=0.80, laces=3, sole=0.55, slim=0.92, toe=0.16), (660, 190, 16)),
-        "boots": (lambda: pt.Shoes(kit, "boots", collar=1.25, laces=5, sole=1.25), (820, 230, 20)),
+        "shoes": (lambda: pt.Shoes(kit, "shoes", collar=0.80, laces=3, sole=0.55, slim=0.92, toe=0.16), (620, 180, 16)),
+        "boots": (lambda: pt.Shoes(kit, "boots", collar=1.25, laces=5, sole=1.25), (740, 210, 18)),
         "cap": (lambda: pt.Cap(kit, scalp()), (560, 150, 14)),
         "beanie": (lambda: pt.Beanie(kit, scalp()), (460, 130, 12)),
         "glasses": (lambda: pt.Glasses(kit, "glasses", lens=False), (500, 90, 0)),
@@ -361,8 +361,8 @@ def write_part(path, lv, vp, uv, band, rows, of, ends, tolerance):
     for l in reversed(lv):
         b += l.astype("<u2").tobytes()
         n = count(l)[0]
-        for x in (of["sky"], of["tone"]):
-            b += np.round(np.clip(spread(x, base, lv[0], vp, band, n), 0, 1) * 255).astype("u1").tobytes()
+        for x, more in ((of["sky"], 3), (of["tone"], 0)):
+            b += np.round(np.clip(spread(x, base, lv[0], vp, band, n, more), 0, 1) * 255).astype("u1").tobytes()
         # What the thinned faces' own normals lack.
         if n:
             low = mo.vertex_normals(base[:n], vp[l])
@@ -381,10 +381,10 @@ def write_part(path, lv, vp, uv, band, rows, of, ends, tolerance):
     return len(b), len(dirs)
 
 
-def spread(x, p, closest, vp, band, n):
+def spread(x, p, closest, vp, band, n, more):
     """Values for a level's first `n` positions: all there are, or for a
     thinned level what the closest one has around each (a nostril's shade must
-    not become the whole nose's)."""
+    not become the whole nose's), as `raster.bright` counts."""
     if n in (0, len(p)):
         return x[:n]
     t = vp[closest[band[closest].max(1) < ct.INSIDE]]
@@ -392,9 +392,8 @@ def spread(x, p, closest, vp, band, n):
     w = sum(np.bincount(t[:, i], area, len(p)) for i in range(3))
     to = np.array([np.argmin(((p[:n] - q) ** 2).sum(1)) for q in p])
     w = np.maximum(w, 1e-9 * (np.arange(len(p)) < n))
-    near = np.bincount(to, w, n)
     # (One nobody is next to keeps its own.)
-    return np.where(near > 0, np.bincount(to, w * x, n) / np.maximum(near, 1e-30), x[:n])
+    return np.where(np.bincount(to, w, n) > 0, raster.bright(x, w, to, n, more), x[:n])
 
 
 CREDITS = """# The people of HEIFUNG://CITY
@@ -458,7 +457,7 @@ def build(only):
         a = raster.open_sky(np.concatenate(ps), np.concatenate(ns), np.concatenate(ts), dirs, 40)
         for n in o:
             if n not in sky:
-                sky[n] = mo.Smooth(made[n].tris, len(made[n].w)).run(a[where[n]], 2, 0.5)
+                sky[n] = mo.Smooth(made[n].tris, len(made[n].w)).run(a[where[n]], 2, 0.5)[getattr(made[n], "under", slice(None))]
         say("shade", o[-3:])
     looks = [ct.Shape(kit, v) for v in (src.average("female", "young"), src.average("male", "young"), src.average("male", "child"), src.average("female", "old") + src.build("female", "old", "average", "max"), src.average("male", "young") + src.build("male", "young", "max", "average"), src.average("female", "young") + src.build("female", "young", "average", "max"))]
     bodies = [ct.Shape(kit, corner(src, c)) for c in CORNERS]
@@ -678,7 +677,9 @@ def check():
             if len(t) and t.max() >= p.counts[level][1]:
                 bad.append(f"{n}: a {name} face beyond its vertices")
         for level in (0, 2):
-            holes = len(mo.loops(p.p[p.faces[level]])) - OPEN.get(n, 99) if len(p.faces[level]) else 0
+            t = p.faces[level]
+            t = t[p.band[t].max(1) != hr.LOCK] if n in hr.STYLES else t
+            holes = len(mo.loops(p.p[t])) - OPEN.get(n, 99) if len(t) else 0
             if holes > 0:
                 bad.append(f"{n}: {holes} holes at the {fl.LEVELS[level]} level")
         if len(p.sliders) not in (0, len(body.faces)):

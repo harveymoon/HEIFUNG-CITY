@@ -235,19 +235,24 @@ def smooth(e0, e1, x):
     return t * t * (3 - 2 * t)
 
 
+def brow(x):
+    """A brow's middle over the eye and half its height, by how far outward of
+    the eye's middle."""
+    return np.interp(x, [-0.20, -0.06, 0.08, 0.17, 0.27], [0.205, 0.232, 0.254, 0.250, 0.212]), np.interp(x, [-0.19, -0.12, 0.05, 0.27], [0.036, 0.050, 0.038, 0.010])
+
+
 def brows(f):
     """Brows hair by hair: up at the inner end, then along, the tail thin."""
     e, rng = f.eye, f.rng
     out, wide = [], []
     for m in (1, -1):
-        for _ in range(330):
+        for _ in range(520):
             u = rng.beta(1.05, 1.25)  # from the inner end to the tail
             x = -0.185 + 0.455 * u
-            mid = e[1] + np.interp(x, [-0.20, -0.06, 0.08, 0.17, 0.27], [0.215, 0.243, 0.266, 0.262, 0.222])
-            half = np.interp(x, [-0.19, -0.12, 0.05, 0.27], [0.026, 0.036, 0.027, 0.006])
-            y = mid + half * np.clip(rng.normal(0, 0.55), -1, 1)
+            mid, half = brow(x)
+            y = e[1] + mid + half * np.clip(rng.normal(0, 0.55), -1, 1)
             # The upper hairs lean down, the lower ones up.
-            lean = np.interp(u, [0, 0.18, 0.5, 1], [1.25, 0.62, 0.16, -0.38]) - (y - mid) / max(half, 1e-3) * 0.30 + rng.normal(0, 0.12)
+            lean = np.interp(u, [0, 0.18, 0.5, 1], [1.25, 0.62, 0.16, -0.38]) - (y - e[1] - mid) / max(half, 1e-3) * 0.30 + rng.normal(0, 0.12)
             long = np.interp(u, [0, 0.3, 1], [0.05, 0.075, 0.055]) * rng.uniform(0.7, 1.2)
             t = np.linspace(0, 1, 5)
             a = lean - 0.35 * t
@@ -257,10 +262,9 @@ def brows(f):
     a = f.hairs(out, wide)
     # Thin skin of shade between the hairs.
     x = np.abs(f.x) - e[0]
-    mid = e[1] + np.interp(x, [-0.20, -0.06, 0.08, 0.17, 0.27], [0.215, 0.243, 0.266, 0.262, 0.222])
-    half = np.interp(x, [-0.19, -0.12, 0.05, 0.27], [0.026, 0.036, 0.027, 0.006])
-    under = smooth(1.3, 0.3, np.abs(f.y - mid) / half) * smooth(-0.21, -0.13, x) * smooth(0.27, 0.19, x) * (f.z > 0.8)
-    return np.maximum(a, 0.42 * under)
+    mid, half = brow(x)
+    under = smooth(1.3, 0.3, np.abs(f.y - e[1] - mid) / half) * smooth(-0.21, -0.12, x) * smooth(0.27, 0.17, x) * (f.z > 0.8)
+    return np.maximum(a, 0.55 * under)
 
 
 def lashes(f):

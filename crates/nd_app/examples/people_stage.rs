@@ -101,7 +101,7 @@ fn whole(p: Person, d: f32) -> Cell {
 
 /// The face from `d` meters: `tall` meters of it.
 fn face(p: Person, d: f32, tall: f32) -> Cell {
-    let rig = Look::rig_of(&p.key.base);
+    let rig = Look::rig_of(&p.key.base, p.key.extras.hood_up);
     let bones = person::pose::bones(&rig, &p.act);
     let head = nd_people::bone::HEAD;
     let c = bones[head].at(rig.joint[head] + Vec3::new(0.03, 0.055, 0.0));
@@ -457,7 +457,7 @@ fn film(mut commands: Commands, mut stage: ResMut<Stage>, mut bones: ResMut<Bone
     bones.begin();
     bones.used = cell.people.len();
     for (i, p) in cell.people.iter().enumerate() {
-        let b = person::pose::bones(&Look::rig_of(&p.key.base), &p.act);
+        let b = person::pose::bones(&Look::rig_of(&p.key.base, p.key.extras.hood_up), &p.act);
         bones.at[i * FIGURE_BYTES..(i + 1) * FIGURE_BYTES].copy_from_slice(&people_rig::bone_bytes(&b));
         if s.frame == 0 {
             bones.fresh.push(i as u32);

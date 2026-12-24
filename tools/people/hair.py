@@ -20,7 +20,7 @@ LOCK, HOOD = 1, 2  # bands: loose locks (only from close by), a raised hood
 
 # Hairlines, in degrees from the face around to the nape, and their height over
 # the eyes: forehead, temple, sideburn, over the ear, behind it, nape.
-SHORT = [(0, 0.59), (18, 0.60), (34, 0.60), (47, 0.50), (56, 0.31), (63, 0.10), (69, -0.12), (75, -0.16), (80, 0.02), (87, 0.16), (101, 0.17), (112, -0.05), (124, -0.45), (145, -0.86), (180, -0.96)]
+SHORT = [(0, 0.59), (18, 0.60), (34, 0.60), (45, 0.50), (52, 0.31), (57, 0.10), (62, -0.14), (74, -0.20), (80, -0.02), (87, 0.11), (100, 0.12), (109, -0.08), (117, -0.48), (138, -0.88), (180, -0.96)]
 LONGER = [(0, 0.62), (20, 0.62), (36, 0.57), (48, 0.44), (58, 0.31), (75, 0.28), (100, 0.22), (125, -0.10), (150, -0.62), (180, -0.80)]
 ROUND = [(0, 0.60), (20, 0.61), (38, 0.57), (50, 0.40), (60, 0.14), (70, -0.10), (100, -0.16), (120, -0.42), (145, -0.80), (180, -0.90)]
 
@@ -115,7 +115,7 @@ class Grow:
         self.kit, self.name = kit, name
         self.scalp = Scalp(kit, faces)
         self.idx, self.w_, self.near, self.long, self.out, self.tone_ = [], [], [], [], [], []
-        self.grids, self.loose = [], []
+        self.grids, self.loose, self.sees = [], [], []
         self.n = 0
         self.rng = np.random.default_rng(sum(map(ord, name)))
 
@@ -140,6 +140,10 @@ class Grow:
         """`near`, `far`: every how many columns those levels keep."""
         mix, self.near, self.long, self.out, self.tone = self.all()
         self.mix = mix.pack()
+        # Whose sky each sees: its own, or that of what it grows out of.
+        self.under = np.arange(self.n)
+        for a, n, i in self.sees:
+            self.under[a : a + n] = i
         self.w = np.zeros((self.n, len(rg.BONES)))
         self.w[:, rg.INDEX["head"]] = 1
         q = self.place(self.kit.ref)
@@ -337,7 +341,7 @@ def shell(g, tilt, thick, line=SHORT, rows=ROWS, aside=0.0, rough=0.16, ragged=0
             tone = np.array([x[k][2] if x else 0.0 for x in spec])
             # The strands beside the face are fewer.
             edge = has & ~(np.roll(has, 1) & np.roll(has, -1))
-            tone = np.where(edge, np.minimum(tone, 0.55), tone)
+            tone = np.where(edge, np.minimum(tone, 0.36), tone)
             ids.append(g.add(mixes[-1], nears[-1], level * o[:, None] - np.outer(d, [0, 1.0, 0]), unit(level + [0, 0.12, 0]), tone) + np.arange(M))
             down.append(last + d * 0.1)
             on.append(has & np.roll(has, -1))
@@ -396,6 +400,33 @@ def locks(g, at, rows, many, length=3.0, wide=0.17, lift=0.05, where=None, off=(
         t = np.array([[2 * i, 2 * i + 1, 2 * i + 3] for i in range(n - 1)] + [[2 * i, 2 * i + 3, 2 * i + 2] for i in range(n - 1)])
         a = g.add(mo.Mix(two(0), two(1)).pack(), two(2) + np.repeat(more, 2, 0) + np.repeat(s, 2, 0) * hx, two(3), np.repeat(o, 2, 0), np.repeat([0.75, 1.0, 0.9, 0.62, tip], 2))
         g.loose.append((t + a, uv[t]))
+        made += 1
+
+
+def tufts(g, at, many, tall, wide=0.30, sink=0.08):
+    """Little tufts that stand out of a shell of coils, so its outline is
+    hair and not the shell's own."""
+    rng, M = g.rng, AROUND
+    mix, near, _, out, tone = g.all()
+    R, made = len(at), 0
+    # (More where the columns lie farther apart.)
+    share = np.sin(np.pi * np.linspace(0.08, 0.92, R))
+    while made < many:
+        r, c = rng.integers(0, R), rng.integers(0, M)
+        i = at[r][c]
+        if rng.uniform() > share[r] or tone[i] < 0.6:
+            continue
+        o = out[i]
+        s = unit(np.cross(o, rng.normal(size=3)))
+        lean = unit(o + 0.35 * rng.normal(size=3))
+        half, high = wide * rng.uniform(0.7, 1.2) / 2, tall * rng.uniform(0.6, 1.2)
+        x = np.array([[-half, -sink], [half, -sink], [half * 0.8, high], [-half * 0.8, high]])
+        off = near[i] + s * x[:, :1] + lean * x[:, 1:]
+        uv = rng.uniform(0, 0.4, 2) + x * 0.1
+        a = g.add(mo.Mix(np.repeat(mix.idx[i : i + 1], 4, 0), np.repeat(mix.w[i : i + 1], 4, 0)), off, 0, np.repeat(o[None], 4, 0), [1.0, 1.0, 0.0, 0.0])
+        t = np.array([[0, 1, 2], [0, 2, 3]])
+        g.loose.append((t + a, uv[t]))
+        g.sees.append((a, 4, i))
         made += 1
 
 
@@ -567,7 +598,7 @@ def buzz(kit, faces):
 def ring(kit, faces):
     """What is left around a bald head."""
     g = Grow(kit, "hair_ring", faces)
-    top = [(0, 9.0), (50, 0.80), (62, 0.42), (90, 0.46), (130, 0.50), (180, 0.56)]
+    top = [(0, 9.0), (46, 0.30), (62, 0.36), (90, 0.46), (130, 0.52), (180, 0.58)]
     at = shell(g, 24, lambda p, far: 0.075 * smoothstep(-0.02, 0.16, far), rough=0.3, ragged=0.03, rows=(0.10, 0.34, 0.46, 0.56, 0.66, 0.76, 0.86, 0.94, 1.0))
     # Bare above a line around the back of the head.
     v = g.kit.ref.v
@@ -576,7 +607,7 @@ def ring(kit, faces):
         a, h = np.array(top, float).T
         y = p[:, 1] - eyes(kit)
         ang = np.degrees(np.arctan2(np.abs(p[:, 0]), p[:, 2] - AXIS))
-        less = smoothstep(0.03, -0.16, y - np.interp(ang, a[1:], h[1:])) * (ang > 46)
+        less = smoothstep(0.10, -0.26, y - np.interp(ang, a[1:], h[1:])) * (ang > 46)
         g.tone_[1 + i] = g.tone_[1 + i] * less
         g.near[1 + i] = g.near[1 + i] * less[:, None]
     g.tone_[0] = np.zeros(1)
@@ -594,13 +625,14 @@ def _afro(kit, faces, name, big, line):
     def thick(p, far):
         # Round as a whole: thicker where the skull is flatter.
         r = np.linalg.norm(p - CENTER, axis=1)
-        whole = 0.92 + big + 0.03 * np.sin(p[:, 0] * 9 + p[:, 1] * 7) + 0.03 * np.sin(p[:, 2] * 8 - p[:, 1] * 6)
+        whole = 0.92 + big + 0.045 * np.sin(p[:, 0] * 9 + p[:, 1] * 7) + 0.045 * np.sin(p[:, 2] * 8 - p[:, 1] * 6)
         # Its edge rolls under.
         f = np.clip(far / (0.35 + 0.75 * big), 0, 1)
         side = 1 if big > 0.3 else 0.30 + 0.70 * smoothstep(7.35, 8.0, p[:, 1])
         return np.maximum((whole - r) * side, 0.06) * np.sqrt(1 - (1 - f) ** 2) + 0.02
 
-    shell(g, 14, thick, line=line, rough=0.10, ragged=0.04, thin=0.10, u=1.0, rows=(0.12, 0.28, 0.44, 0.58, 0.70, 0.80, 0.89, 0.96, 1.0))
+    at = shell(g, 14, thick, line=line, rough=0.10, ragged=0.04, thin=0.10, u=1.0, rows=(0.12, 0.28, 0.44, 0.58, 0.70, 0.80, 0.89, 0.96, 1.0))
+    tufts(g, at, 170 if big > 0.3 else 110, 0.14 if big > 0.3 else 0.08)
     return g.done()
 
 
@@ -623,18 +655,22 @@ def mohawk(kit, faces):
     m, p = g.scalp.hits(dirs)
     f = np.linspace(0, 1, n)
     tall = np.interp(f, [0, 0.08, 0.35, 0.75, 1.0], [0.14, 0.36, 0.52, 0.30, 0.08])
-    wide = np.interp(f, [0, 0.12, 0.8, 1.0], [0.12, 0.20, 0.17, 0.07])
-    sec = [(-1.0, -0.02, 0.45), (-0.95, 0.22, 1.0), (-0.62, 0.66, 0.9), (-0.10, 1.0, 0.35), (0.10, 1.0, 0.35), (0.62, 0.66, 0.9), (0.95, 0.22, 1.0), (1.0, -0.02, 0.45)]
+    wide = np.interp(f, [0, 0.12, 0.8, 1.0], [0.17, 0.24, 0.20, 0.07])
+    # (Its top is strands' ends: it thins out to a ridge.)
+    sec = [(-1.0, -0.02, 0.45), (-1.0, 0.30, 1.0), (-0.88, 0.66, 1.0), (-0.52, 0.94, 0.70), (0.0, 1.10, 0.0), (0.52, 0.94, 0.70), (0.88, 0.66, 1.0), (1.0, 0.30, 1.0), (1.0, -0.02, 0.45)]
     K = len(sec)
+    up = np.array(sec)[:, :2] * [np.mean(wide), np.mean(tall)]
+    up = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(up, axis=0), axis=1))])
+    up = np.minimum(up, up[-1] - up) * 0.1
     run = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]) * 0.1
     lock = noise(g.rng, n, 1.2)
     near, out, tone, uv = [], [], [], []
     for i in range(n):
-        for x, y, t in sec:
+        for (x, y, t), high in zip(sec, up):
             near.append(np.array([x * wide[i], 0, 0]) + dirs[i] * (y * tall[i] * (1 + 0.14 * lock[i] * y)))
             out.append(unit(np.array([x, 0, 0]) + dirs[i] * (0.25 + y)))
             tone.append(t * (1.0 if 0 < i < n - 1 else 0.3))
-            uv.append([run[i], y * tall[i] * 0.1])
+            uv.append([run[i], high])
     rows_grid(g, mo.Mix(np.repeat(m.idx, K, 0), np.repeat(m.w, K, 0)), np.array(near), 0, np.array(out), np.array(tone), uv, (n, K), list(range(0, n, 2)), [1, 6, n - 2])
     return g.done()
 
@@ -659,7 +695,7 @@ def beard(kit, faces):
     v, M = kit.ref.v, 33
     o = np.array([0.0, 6.85, 0.55])
     e = eyes(kit)
-    turn = np.radians(np.linspace(-84, 84, M))
+    turn = np.radians(np.linspace(-77, 77, M))
     a = np.abs(np.degrees(turn))
     # Its upper edge beside the ears, on the cheeks and under the nose; its
     # lower one under the jaw.
@@ -671,7 +707,7 @@ def beard(kit, faces):
         d = np.stack([np.sin(turn) * 0.95, y - o[1], np.cos(turn) * 0.95], 1)
         m, p = g.scalp.hits(unit(d), o)
         out = unit(p - o)
-        side = np.minimum(1.0, (84 - a) / 7)
+        side = np.minimum(1.0, (77 - a) / 7)
         lip = np.hypot(p[:, 0] / 0.27, (p[:, 1] - kit.mouth[1] - 0.03) / 0.145)
         tone = smoothstep(0, 0.12, f) * smoothstep(1.0, 0.80, f) * side * smoothstep(0.92, 1.25, lip)
         thick = (0.05 + 0.10 * smoothstep(0.25, 0.7, f) * smoothstep(60, 20, a)) * smoothstep(0, 0.5, tone) + 0.006

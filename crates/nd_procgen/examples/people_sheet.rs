@@ -117,7 +117,7 @@ fn main() {
             for i in 0..24u64 {
                 let age = [24u8, 41, 33, 68, 9, 52, 29, 77, 15, 38, 46, 21][(i % 12) as usize];
                 let (k, _) = someone(900 + i * 37, age, Tier::Mid);
-                let rig = Look::rig_of(&k.base);
+                let rig = Look::rig_of(&k.base, k.extras.hood_up);
                 let mut m = person::mesh(&k, level);
                 // Only the head's corner of the mesh is wanted: put the head
                 // at the origin.

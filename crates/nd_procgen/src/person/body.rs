@@ -58,50 +58,57 @@ pub struct Girth {
     pub hips: [f32; 3],
 }
 
+/// What clothes hang about the hips.
+const ABOUT_HIPS: [&str; 14] = ["tee", "swimtop", "sweater", "shirt", "hoodie", "workjacket", "puffer", "jacket", "coat", "dress", "pants", "jeans", "shorts", "skirt"];
+
 impl Girth {
-    /// Of a mix: the mix of the corner bodies' own, each measured once.
-    fn of(mix: &[f32; corner::COUNT], scale: f32) -> Girth {
-        static CORNERS: OnceLock<Vec<Girth>> = OnceLock::new();
-        let all = CORNERS.get_or_init(|| (0..corner::COUNT).map(Girth::measured).collect());
-        let mut g = Girth::default();
-        for (c, w) in shares(mix) {
-            let k = w * scale;
-            for (to, from) in g.waist.iter_mut().zip(all[c].waist).chain(g.hips.iter_mut().zip(all[c].hips)) {
-                *to += from * k;
+    /// Of a mix in these clothes: for each, the mix of what it is on the
+    /// corner bodies, measured once.
+    fn of(mix: &[f32; corner::COUNT], scale: f32, wears: &[&str]) -> Girth {
+        static ALL: [OnceLock<Vec<Girth>>; ABOUT_HIPS.len()] = [const { OnceLock::new() }; ABOUT_HIPS.len()];
+        let mut most = Girth::default();
+        for (name, all) in ABOUT_HIPS.iter().zip(&ALL).filter(|(n, _)| wears.contains(n)) {
+            let all = all.get_or_init(|| (0..corner::COUNT).map(|c| Girth::measured(nd_people::part(name), c)).collect());
+            let mut g = Girth::default();
+            for (c, w) in shares(mix) {
+                g.each(&all[c], |to, from| *to += from * w * scale);
             }
+            most.each(&g, |to, from| *to = to.max(from));
         }
-        g
+        most
     }
 
-    /// Of a top and long pants (the others lie closer) on a corner body, as
-    /// large as the source has it.
-    fn measured(c: usize) -> Girth {
+    fn each(&mut self, other: &Girth, f: impl Fn(&mut f32, f32)) {
+        self.waist.iter_mut().zip(other.waist).chain(self.hips.iter_mut().zip(other.hips)).for_each(|(to, from)| f(to, from));
+    }
+
+    /// Of a piece of clothing on a corner body, as large as the source has
+    /// it.
+    fn measured(part: &Part, c: usize) -> Girth {
         let mut mix = [0.0; corner::COUNT];
         mix[c] = 1.0;
         let points = &nd_people::body().points[c];
         let r = Rig::bones_only(&mix, points[point::CROWN][1] - points[point::SOLE][1]);
         let mut g = Girth::default();
         let size = r.leg() / 0.85;
-        for part in ["sweater", "pants"].map(nd_people::part) {
-            let on_arm = |i: usize| {
-                let arm = |b: &u8| bone::SIDE.iter().any(|s| (s + bone::UPPER_ARM..=s + bone::THUMB).contains(&(*b as usize)));
-                part.bones[i].iter().zip(part.weights[i]).filter(|(b, _)| arm(b)).map(|(_, w)| u32::from(w)).sum::<u32>() > 100
-            };
-            let n = part.levels[Level::Near as usize].positions;
-            for (_, p) in part.shape(&mix, &[], n).into_iter().enumerate().filter(|(i, _)| !on_arm(*i)) {
-                let d = (r.place(p) - r.joint[bone::PELVIS]) / size;
-                let most = |m: &mut f32, v: f32| *m = m.max(v * size);
-                if (0.0..0.12).contains(&d.y) {
-                    most(&mut g.waist[1], d.z.abs());
-                    if d.z.abs() < 0.08 {
-                        most(&mut g.waist[0], d.x);
-                    }
+        let on_arm = |i: usize| {
+            let arm = |b: &u8| bone::SIDE.iter().any(|s| (s + bone::UPPER_ARM..=s + bone::THUMB).contains(&(*b as usize)));
+            part.bones[i].iter().zip(part.weights[i]).filter(|(b, _)| arm(b)).map(|(_, w)| u32::from(w)).sum::<u32>() > 100
+        };
+        let n = part.levels[Level::Near as usize].positions;
+        for (_, p) in part.shape(&mix, &[], n).into_iter().enumerate().filter(|(i, _)| !on_arm(*i)) {
+            let d = (r.place(p) - r.joint[bone::PELVIS]) / size;
+            let most = |m: &mut f32, v: f32| *m = m.max(v * size);
+            if (0.0..0.12).contains(&d.y) {
+                most(&mut g.waist[1], d.z.abs());
+                if d.z.abs() < 0.08 {
+                    most(&mut g.waist[0], d.x);
                 }
-                if (-0.17..0.0).contains(&d.y) {
-                    most(&mut g.hips[0], d.x);
-                    most(&mut g.hips[1], -d.x);
-                    most(&mut g.hips[2], d.z.abs());
-                }
+            }
+            if (-0.17..0.0).contains(&d.y) {
+                most(&mut g.hips[0], d.x);
+                most(&mut g.hips[1], -d.x);
+                most(&mut g.hips[2], d.z.abs());
             }
         }
         g
@@ -121,9 +128,10 @@ pub struct Rig {
 }
 
 impl Rig {
-    pub fn new(mix: &[f32; corner::COUNT], crown_m: f32) -> Self {
+    /// Of a mix as tall as `crown_m`, in clothes of these parts.
+    pub fn new(mix: &[f32; corner::COUNT], crown_m: f32, wears: &[&str]) -> Self {
         let mut r = Rig::bones_only(mix, crown_m);
-        r.girth = Girth::of(mix, r.scale);
+        r.girth = Girth::of(mix, r.scale, wears);
         r
     }
 

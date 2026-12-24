@@ -16,7 +16,7 @@
 
 use super::body::{add_part, packed, Body, Painted, Painter, Rig, Spot, Stuff};
 use super::cloth::{light, mix, mul, Rgb};
-use super::wardrobe::{dress, Garment};
+use super::wardrobe::{dress, Dressed, Garment};
 use crate::hash::hash2;
 use crate::people::{hair_rgb, PersonKey, SKIN_STEPS};
 use crate::people_near::NearKey;
@@ -108,7 +108,7 @@ fn skin_of(step: u8) -> Rgb {
     let tone = (f32::from(step.min(SKIN_STEPS - 1)) + 0.5) / f32::from(SKIN_STEPS);
     let c = mul(linear(skin_srgb(tone)), 0.66 + 0.34 * smooth(0.30, 1.0, tone));
     let pale = smooth(0.30, 0.0, tone);
-    [c[0], c[1] * (1.0 - 0.10 * pale), c[2] * (1.0 - 0.12 * pale)]
+    [c[0], c[1] * (1.0 - 0.13 * pale), c[2] * (1.0 - 0.20 * pale)]
 }
 
 // ── hair ─────────────────────────────────────────────────────────────────────
@@ -205,9 +205,15 @@ impl FaceMarks {
 }
 
 impl Look {
-    /// The joints of a key's body, without the rest of its look.
-    pub fn rig_of(k: &PersonKey) -> Rig {
-        Rig::new(&body(k).mix(), if k.child { CHILD_FIGURE_CROWN_M } else { FIGURE_CROWN_M })
+    /// The joints of a key's body in its clothes, without the rest of its
+    /// look.
+    pub fn rig_of(k: &PersonKey, hood_up: bool) -> Rig {
+        Look::rig(k, &body(k).mix(), &dress(k, word(k), hood_up))
+    }
+
+    fn rig(k: &PersonKey, mix: &[f32; corner::COUNT], clothes: &Dressed) -> Rig {
+        let wears: Vec<_> = clothes.on.iter().map(|g| g.part).collect();
+        Rig::new(mix, if k.child { CHILD_FIGURE_CROWN_M } else { FIGURE_CROWN_M }, &wears)
     }
 
     /// Someone, with a face of their own if it can be seen.
@@ -224,9 +230,9 @@ impl Look {
         let h = word(k);
         let body = body(k);
         let mix_ = body.mix();
-        let rig = Rig::new(&mix_, if k.child { CHILD_FIGURE_CROWN_M } else { FIGURE_CROWN_M });
         let f = u64::from(face_seed.unwrap_or(0));
         let clothes = dress(k, h, hood_up);
+        let rig = Look::rig(k, &mix_, &clothes);
         let mut wears: Vec<Wear> = Vec::with_capacity(12);
         let mut wear = |name: &str, paint: Box<Painter>| wears.push(Wear { part: part(name), without: None, paint });
 
@@ -272,11 +278,12 @@ impl Look {
             p
         }));
 
-        // Eyes: brown for most, lighter ones only with light skin.
-        let e = chance(f, 31);
+        // Eyes: brown for most; lighter ones with light skin, and few of them
+        // with black hair.
+        let light_eyes = if k.skin > 3 || body.kinds[1] > 0.4 { 0.0 } else if k.hair == 0 { 0.12 } else { 0.50 };
         let pick = |list: &[Rgb], t: f32| list[((t * list.len() as f32) as usize).min(list.len() - 1)];
-        let iris: Rgb = if k.skin <= 3 && e < 0.45 {
-            pick(&[[0.055, 0.095, 0.150], [0.085, 0.115, 0.140], [0.060, 0.085, 0.050], [0.105, 0.070, 0.030]], chance(f, 32))
+        let iris: Rgb = if chance(f, 31) < light_eyes {
+            pick(&[[0.058, 0.086, 0.122], [0.082, 0.102, 0.118], [0.058, 0.076, 0.046], [0.098, 0.064, 0.030]], chance(f, 32))
         } else {
             pick(&[[0.055, 0.026, 0.012], [0.095, 0.045, 0.018], [0.030, 0.015, 0.009]], chance(f, 32))
         };

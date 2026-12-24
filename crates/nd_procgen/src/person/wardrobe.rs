@@ -637,6 +637,15 @@ mod tests {
         assert!(lit > 0 && lit * 100 < young * 12, "{lit} of {young}");
     }
 
+    /// Glasses, sunglasses and hats are on as many as one meets with them.
+    #[test]
+    fn few_wear_glasses_or_a_hat() {
+        let of = |what: &[&str]| crowd(6000).filter(|(k, d)| !k.child && d.on.iter().any(|g| what.contains(&g.part))).count() as f32 / crowd(6000).filter(|(k, _)| !k.child).count() as f32;
+        let (clear, dark, hats) = (of(&["glasses"]), of(&["sunglasses"]), of(&["cap", "beanie"]));
+        println!("{clear:.3} glasses, {dark:.3} sunglasses, {hats:.3} hats");
+        assert!((0.18..0.34).contains(&clear) && (0.02..0.06).contains(&dark) && (0.06..0.18).contains(&hats), "{clear} {dark} {hats}");
+    }
+
     /// Each of the sim's outfits comes in several cuts.
     #[test]
     fn an_outfit_has_several_cuts() {

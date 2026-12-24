@@ -64,13 +64,15 @@ def down_front(cut, base, x, top, bottom, m):
     return mo.Mix(np.array(idx), np.array(w))
 
 
-def strip(cut, base, path, section, side, band, closed=False, chart=5.5, over=None):
+def strip(cut, base, path, section, side, band, closed=False, chart=5.5, over=None, rim=None):
     """A closed tube along `path` (shares of the cut's vertices). `section`: (M,
     K, 3) for its M points: how far each of the K corners of the section there
     is along `side(s, p, n)` (away from the edge the path is), out of the
     cloth, and up the neck. `band`: a number, or one for each side of it.
     `over`: (edge, under, middle, least): its corners at the outer edge, on
-    the underside there and halfway to it stay `least` over the cloth."""
+    the underside there and halfway to it stay `least` over the cloth.
+    `rim`: the corner that is its outer edge, 10 cm down in cloth coordinates
+    whatever the trim is, so the shader finds where to stitch."""
     M, K, _ = section.shape
     rows = M if closed else M - 1
     i, k = np.meshgrid(np.arange(rows), np.arange(K), indexing="ij")
@@ -110,6 +112,8 @@ def strip(cut, base, path, section, side, band, closed=False, chart=5.5, over=No
     q = p.reshape(M, K, 3)
     u = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(q.mean(1), axis=0), axis=1))])
     v = np.concatenate([np.zeros((M, 1)), np.cumsum(np.linalg.norm(np.diff(q, axis=1), axis=2), 1)], 1).mean(0)
+    if rim is not None:
+        v = v - v[rim] + 1.0
     grid = np.stack(np.meshgrid(u, v, indexing="ij"), 2).reshape(-1, 2) * 0.1
     uv = grid[tris]
     uv[..., 0] += chart - 0.05 * u.max()
@@ -144,7 +148,7 @@ def _spread(a, gap, much):
     return side
 
 
-def shirt_collar(cut, base, stand=0.30, fall=0.24, tip=0.62, gap=0.10, hug=(0.06, 0.20, 0.13), spread=0.62, over=0.025, band=5, m=26):
+def shirt_collar(cut, base, stand=0.30, fall=0.24, tip=0.62, gap=0.10, hug=(0.07, 0.28, 0.17), spread=0.62, over=0.025, band=5, m=26):
     """A turned-down collar with two points, open a little at the throat.
     `hug`: how far its stand leans to the neck, in front, beside it and behind;
     `over`: how far its points lie over the cloth."""
@@ -168,7 +172,7 @@ def shirt_collar(cut, base, stand=0.30, fall=0.24, tip=0.62, gap=0.10, hug=(0.06
         np.stack([f, 0.052 + over * front, 0.0 * st], 1), np.stack([f - 0.03, 0.028 + over * front, -0.02 * o], 1),
         np.stack([lean * 0.5 + 0.045, 0.034 * o, st * 0.5], 1),
     ], 1)
-    return strip(cut, base, path, sec, _spread(a, gap, spread), band, over=(5, 6, 4, 0.05))
+    return strip(cut, base, path, sec, _spread(a, gap, spread), band, over=(5, 6, 4, 0.05), rim=5)
 
 
 def stand_collar(cut, base, high=0.42, thick=0.045, gap=0.05, band=5, m=28, lean=0.05):
@@ -184,7 +188,7 @@ def stand_collar(cut, base, high=0.42, thick=0.045, gap=0.05, band=5, m=28, lean
         np.stack([lean * o + thick, 0.03 * o, h + 0.02], 1), np.stack([lean * 1.2 * o + thick * 1.6, 0.03 * o, h * 0.5], 1),
         np.stack([thick * 2.2 * o, 0.035 * o, 0.0 * o], 1), np.stack([thick * 1.2 * o, 0.005 * o, 0.0 * o], 1),
     ], 1)
-    return strip(cut, base, path, sec, _neck_side, band)
+    return strip(cut, base, path, sec, _neck_side, band, rim=2)
 
 
 def lapels(cut, base, bottom, notch, wide=0.82, band=5, m=14):
@@ -212,7 +216,7 @@ def lapels(cut, base, bottom, notch, wide=0.82, band=5, m=14):
             a = np.cross(n, unit(q[-1] - q[0]))
             return unit(a * np.sign(a[:, :1] * s + 1e-9))
 
-        out.append(strip(cut, base, path, sec, side, band, chart=6.5 if s > 0 else 7.5))
+        out.append(strip(cut, base, path, sec, side, band, chart=6.5 if s > 0 else 7.5, rim=3))
     return out
 
 
@@ -234,7 +238,7 @@ def coat_collar(cut, base, notch, stand=0.34, fall=0.62, front=0.70, band=5, m=2
         np.stack([f, 0.085 * o, 0.0 * o], 1), np.stack([f - 0.03, 0.04 * o, -0.01 * o], 1),
         np.stack([0.10 * o, 0.04 * o, st * 0.4], 1),
     ], 1)
-    return strip(cut, base, path, sec, _neck_side, band, over=(4, 5, 3, 0.07))
+    return strip(cut, base, path, sec, _neck_side, band, over=(4, 5, 3, 0.07), rim=4)
 
 
 def hood_down(cut, base, band=6, m=30, big=1.0):

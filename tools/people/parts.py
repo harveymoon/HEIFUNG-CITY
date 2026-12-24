@@ -398,7 +398,8 @@ class Hat:
 
 # Heights over the eyes of a cap's edge and a beanie's, as `SHORT`.
 CAP = [(0, 0.60), (40, 0.56), (70, 0.36), (95, 0.24), (130, 0.10), (180, 0.02)]
-BEANIE = [(0, 0.44), (45, 0.37), (72, 0.20), (100, 0.10), (130, -0.20), (180, -0.27)]
+# (The beanie's is one level cut, tilted back.)
+BEANIE = [(0, 0.44), (45, 0.36), (72, 0.25), (100, 0.12), (130, 0.00), (155, -0.07), (180, -0.10)]
 
 
 class Cap(Hat):

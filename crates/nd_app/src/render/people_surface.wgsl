@@ -181,7 +181,7 @@ fn armhole(x: f32) -> f32 {
 }
 
 // How far down each garment's lower edge is (`Sewn` for the numbers).
-const HEM = array<f32, 24>(0.0, 0.0235, 0.0, 0.0, 0.037, 0.090, 0.0505, 0.370, 0.764, 0.771, 0.0, 0.3435, 0.0505, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.771, 0.343, 0.3045);
+const HEM = array<f32, 24>(0.0, 0.0235, 0.0, 0.0, 0.037, 0.090, 0.0505, 0.370, 0.781, 0.787, 0.0, 0.3435, 0.0505, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.787, 0.343, 0.3045);
 
 // `chart`: 0 the torso, 1 and 2 the arms, 3 and 4 the legs; `x`, `v`: meters
 // beside its middle and down it (`tools/people/cuts.py`, `_unwrap`); `rim`:
@@ -242,8 +242,8 @@ fn sew(kind: u32, chart: i32, x: f32, v: f32, rim: f32, phase: u32, wool: bool) 
                 }
                 if (back < 0.18) { seam(v + 0.470, vec2(0.0, 1.0), 0.0014, 0.7); stitches(v + 0.474, x); }
                 seam(side, out, 0.0014, 0.4);
+                stitches(low - 0.007, x);
             }
-            stitches(low - 0.007, x);
         }
         case 5u, 7u: { // a suit's jacket, a coat: the closing edge, buttons, flaps
             let long = kind == 7u;
@@ -408,7 +408,7 @@ fn sew(kind: u32, chart: i32, x: f32, v: f32, rim: f32, phase: u32, wool: bool) 
             }
         }
         case 13u: { // a collar, lapels: stitched along the fold's far edge
-            stitches(v - 0.076, x);
+            stitches(abs(v - 0.1) - 0.006, x);
         }
         case 14u: { // a cuff
             stitches(rim - 0.004, x);
@@ -551,7 +551,8 @@ fn patterned(which: u32, chart: i32, x: f32, v: f32, base: vec3<f32>, second: ve
             let b = (x + 0.137) / 0.075;
             let leg = exp(-f * f) * smoothstep(0.02, 0.14, v) * smoothstep(0.66, 0.42, v);
             let seat = exp(-b * b - (v - 0.07) * (v - 0.07) / 0.006);
-            let w = clamp((leg + 0.7 * seat) * (0.75 + 0.9 * fold) + 0.25 * max(fold, 0.0), 0.0, 1.0);
+            // (The folds only break it up: drawn any stronger they are wood.)
+            let w = clamp((leg + 0.7 * seat) * (0.90 + 0.28 * fold) + 0.06, 0.0, 1.0);
             let l = dot(base, vec3(0.3, 0.5, 0.2));
             return mix(base, vec3(l) * vec3(1.9, 2.0, 2.15) + 0.030 + base * 0.9, w * 0.62);
         }
@@ -684,8 +685,9 @@ fn skin(s: Spot) -> PersonSurface {
         // darker where one was shaved off.
         let beard = smoothstep(1.02 - some.x, 1.30 - some.x, hairs.y) * step(0.01, some.x);
         let luma = vec3(0.3, 0.5, 0.2);
-        let shaved = select(0.15, 0.42, dot(root, luma) < dot(s.color.rgb, luma));
-        o.base = mix(o.base, root * 0.8 + s.color.rgb * 0.10, max(beard * 0.80, min(hairs.y * some.x, 1.0) * shaved));
+        let dark = dot(root, luma) < dot(s.color.rgb, luma);
+        let grown = select(mix(root, s.color.rgb, 0.45), root * 0.8 + s.color.rgb * 0.10, dark);
+        o.base = mix(o.base, grown, max(beard * select(0.45, 0.80, dark), min(hairs.y * some.x, 1.0) * select(0.0, 0.42, dark)));
         // The scalp under hair.
         let scalp = clamp(s.look.y, 0.0, 1.0);
         o.base = mix(o.base, root * 0.75 + s.color.rgb * 0.04, scalp);
@@ -718,14 +720,16 @@ fn hair(s: Spot, layer: u32) -> PersonSurface {
     let strand = strands(layer, s.uv, s.dx, s.dy);
     // (From afar a lock is as dark as its strands and the gaps together.)
     let high = strand.y;
-    var c = s.color.rgb * mix(0.60, 1.40, high);
+    let coily = layer == 12u;
+    var c = s.color.rgb * select(mix(0.60, 1.40, high), mix(0.28, 1.72, high), coily);
     // Gray hair is white hair among dark.
     c = mix(c, mix(s.color.rgb * 0.42, s.color.rgb * 1.50, smoothstep(0.20, 0.80, high)), s.look.y);
     if (s.look.x > 0.5) {
         // Not cut strand by strand: it thins out to skin.
         c = mix(second_color(s.look.w), c, smoothstep(0.03, 0.55, s.color.a));
     }
-    return PersonSurface(c, 0.52, 0.0, 0.30, 0.0, vec2((strand.x * 2.0 - 1.0) * 0.8, 0.0));
+    // (Light gets lost between coils.)
+    return PersonSurface(c, select(0.52, 0.72, coily), 0.0, 0.30, 0.0, vec2((strand.x * 2.0 - 1.0) * select(0.8, 1.6, coily), 0.0));
 }
 
 fn person_surface(s: Spot) -> PersonSurface {
@@ -765,6 +769,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (strands_of > 0u && in.color.a < 0.85 && no_hair(strands(strands_of, in.uv, dx, dy).y, in.color.a)) { discard; }
 #endif
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+    // A lock has no wrong side: seen from its back it is lit as the head is.
+    if (strands_of > 0u && !is_front) { pbr_input.N = -pbr_input.N; pbr_input.world_normal = -pbr_input.world_normal; }
     let ndv = clamp(dot(pbr_input.N, pbr_input.V), 0.0, 1.0);
     var sun = 1.0;
     if (lights.n_directional_lights > 0u) { sun = dot(pbr_input.N, lights.directional_lights[0].direction_to_light); }

@@ -396,7 +396,7 @@ pub(super) fn sync_near_people(
         commands.entity(c.src).try_insert(far_range(band));
         let seed = c.rank ^ 0x5CA1_AB1E;
         let act = Act { phase: (seed % 997) as f32 / 997.0, pace: f32::from(u8::from(c.walking)), ..person::act_of(&c.key, seed) };
-        st.lent.insert(c.src, Lent { near, close: None, slot, key: c.key, close_key: None, rig: Box::new(Look::rig_of(&c.key.base)), act, before: None, stature: c.stature, last: None, glow: u8::MAX, below: false, away });
+        st.lent.insert(c.src, Lent { near, close: None, slot, key: c.key, close_key: None, rig: Box::new(Look::rig_of(&c.key.base, c.key.extras.hood_up)), act, before: None, stature: c.stature, last: None, glow: u8::MAX, below: false, away });
         // (A figure used before may still be marked for a tunnel.)
         commands.entity(near).try_remove::<depth::Shown>();
     }
@@ -425,7 +425,7 @@ pub(super) fn sync_near_people(
         let Some((mesh, n)) = looks.get(&c.key, Level::Near).map(|m| (Some(m.0), m.1)).or_else(|| looks.get(&l.key, Level::Near).map(|m| (None, m.1))) else { continue };
         if mesh.is_some() && l.key != c.key {
             if l.key.base != c.key.base {
-                l.rig = Box::new(Look::rig_of(&c.key.base));
+                l.rig = Box::new(Look::rig_of(&c.key.base, c.key.extras.hood_up));
             }
             l.key = c.key;
         }
@@ -619,7 +619,7 @@ mod tests {
 
     fn someone(base: PersonKey) -> Lent {
         let key = NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }, face: 1 };
-        Lent { near: Entity::PLACEHOLDER, close: None, slot: 0, key, close_key: None, rig: Box::new(Look::rig_of(&base)), act: person::act_of(&key, 9), before: None, stature: 0.94, last: None, glow: 0, below: false, away: 5.0 }
+        Lent { near: Entity::PLACEHOLDER, close: None, slot: 0, key, close_key: None, rig: Box::new(Look::rig_of(&base, false)), act: person::act_of(&key, 9), before: None, stature: 0.94, last: None, glow: 0, below: false, away: 5.0 }
     }
 
     #[test]

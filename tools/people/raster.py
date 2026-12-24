@@ -92,17 +92,33 @@ def seen_from(verts, tris, dirs, res):
 
 def open_sky(verts, normals, tris, dirs, res, bias=0.05):
     """How much of what each vertex faces is open (0 to 1), by a depth picture
-    from each of `dirs`."""
-    got, full = np.zeros(len(verts)), np.zeros(len(verts))
+    from each of `dirs`. Asked of every face around it, a little way in; where
+    they differ (the edge of a collar) the open ones count for more: the shade
+    under an edge stays under it."""
+    corner = verts[tris]
+    face = np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0])
+    size = np.linalg.norm(face, axis=1, keepdims=True)
+    face = face / np.maximum(size, 1e-12)
+    at = (corner + 0.25 * (corner.mean(1, keepdims=True) - corner)).reshape(-1, 3)
+    face, n = np.repeat(face, 3, 0), normals[tris].reshape(-1, 3)
+    # (A card of hair goes by the normals it was given.)
+    way = np.where(((face * n).sum(1) > 0.25)[:, None], face, 0) + 0.5 * n
+    got, full = np.zeros(len(at)), np.zeros(len(at))
     for d in dirs:
         b = basis(d)
-        p = verts @ b.T
+        p, a = verts @ b.T, at @ b.T
         lo = p[:, :2].min(0)
         wh = np.ceil((p[:, :2].max(0) - lo) * res).astype(int) + 3
-        xy = (p[:, :2] - lo) * res + 1
-        _, _, _, z = nearest(xy[tris], p[:, 2][tris], int(wh[0]), int(wh[1]))
-        i = np.floor(xy).astype(int)
-        w = np.maximum(normals @ d, 0)
-        got += w * (p[:, 2] + bias >= z[i[:, 1], i[:, 0]])
+        _, _, _, z = nearest(((p[:, :2] - lo) * res + 1)[tris], p[:, 2][tris], int(wh[0]), int(wh[1]))
+        i = np.floor((a[:, :2] - lo) * res + 1).astype(int)
+        w = np.maximum(way @ d, 0)
+        got += w * (a[:, 2] + bias >= z[i[:, 1], i[:, 0]])
         full += w
-    return got / np.maximum(full, 1e-9)
+    return bright(got / np.maximum(full, 1e-9), np.repeat(size[:, 0], 3), tris.ravel(), len(verts))
+
+
+def bright(x, w, to, n, more=3):
+    """The mean of `x` by weights `w` over what goes `to` each of `n`, the
+    greater ones counting for `more`."""
+    w = w * (x + 0.02) ** more
+    return np.bincount(to, w * x, n) / np.maximum(np.bincount(to, w, n), 1e-30)

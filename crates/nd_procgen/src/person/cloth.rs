@@ -185,7 +185,7 @@ const DYED: [[u8; 3]; COLORS.len()] = [
     [42, 98, 98],    // teal: a deep green-blue cotton
     [126, 48, 88],   // magenta: berry
     [100, 146, 162], // cyan: washed sky blue
-    [180, 124, 60],  // amber: ochre
+    [170, 120, 64],  // amber: ochre
     [84, 70, 116],   // violet: aubergine
     [126, 136, 78],  // acid green: moss
     [180, 116, 126], // hot pink: old rose
