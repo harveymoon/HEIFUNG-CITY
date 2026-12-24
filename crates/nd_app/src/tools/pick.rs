@@ -119,7 +119,7 @@ fn pick_on_ray(sim: &Sim, click: &Click) -> Option<Selection> {
     }
     let w = &sim.world;
     let d = d.normalize_or_zero();
-    let ground_t = click.ground.map_or(f32::INFINITY, |g| (Vec3::new(g.x, w.surface_height(g), g.y) - o).length());
+    let ground_t = click.ground.map_or(f32::INFINITY, |g| (Vec3::new(g.x, nd_procgen::drawn_ground::surface(w, g), g.y) - o).length());
     let air = crate::air_select::pick_ray(w, sim.frac(), o, d).filter(|(t, _)| *t < ground_t + 2.0);
     let bld = building_on_ray(w, &sim.building_tops, o, d).filter(|(t, _)| *t < ground_t - 0.5);
     // [K34] A shipping container in a depot's stacks or on a train, close up.
@@ -362,7 +362,7 @@ fn pick_any(sim: &Sim, p: SVec2, ray: Option<(Vec3, Vec3)>, depth: Depth, reach:
         let crew = crate::machine_select::crew_spots(w).into_iter().filter_map(|(id, (at, _))| {
             let d = match ray {
                 Some((o, dir)) if dir.y.abs() > 1e-4 => {
-                    let feet = w.surface_height(at);
+                    let feet = nd_procgen::drawn_ground::surface(w, at);
                     ray_to_figure(o, dir, at, feet, feet + FIGURE_HEIGHT)
                 }
                 _ => at.distance(p),

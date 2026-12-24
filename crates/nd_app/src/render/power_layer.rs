@@ -133,7 +133,7 @@ fn meters(w: &World) -> Vec<Meter> {
             continue;
         }
         let c = lots.iter().map(|l| l.center).fold(nd_sim::Vec2::ZERO, |a, b| a + b) / lots.len() as f32;
-        let at = Vec3::new(c.x, w.surface_height(c) + 1.0, c.y);
+        let at = Vec3::new(c.x, nd_procgen::drawn_ground::surface(w, c) + 1.0, c.y);
         let state = if r.pending { " (being built)" } else if r.derelict { " (derelict)" } else { "" };
         match r.asset {
             GridAsset::Battery(_) => {

@@ -873,12 +873,12 @@ fn rings(mut gizmos: Gizmos, hl: Res<BuildHighlight>, sim: Res<Sim>) {
     for (a, b, fam) in &v.outline {
         let [r, g, bb] = fam.linear();
         let col = Color::linear_rgb(r * 2.5, g * 2.5, bb * 2.5);
-        gizmos.line(Vec3::new(a.x, w.surface_height(*a) + 1.0, a.y), Vec3::new(b.x, w.surface_height(*b) + 1.0, b.y), col);
+        gizmos.line(Vec3::new(a.x, nd_procgen::drawn_ground::surface(w, *a) + 1.0, a.y), Vec3::new(b.x, nd_procgen::drawn_ground::surface(w, *b) + 1.0, b.y), col);
     }
     for (c, r, fam) in &v.rings {
         let [a, b, cc] = fam.linear();
         let col = Color::linear_rgb(a * 2.5, b * 2.5, cc * 2.5);
-        let at = Vec3::new(c.x, w.surface_height(*c) + 1.0, c.y);
+        let at = Vec3::new(c.x, nd_procgen::drawn_ground::surface(w, *c) + 1.0, c.y);
         gizmos.circle(flat_at(at), *r, col);
         if *r > 60.0 {
             gizmos.circle(flat_at(at), (*r - (*r * 0.2).min(COVERAGE_FADE)).max(1.0), col.with_alpha(0.4));
@@ -913,7 +913,7 @@ fn markers(mut contexts: bevy_egui::EguiContexts, hl: Res<BuildHighlight>, sim: 
         Level::Focus => 2,
     });
     for m in order {
-        let top = Vec3::new(m.at.x, w.surface_height(m.at) + m.roof + 6.0, m.at.y);
+        let top = Vec3::new(m.at.x, nd_procgen::drawn_ground::surface(w, m.at) + m.roof + 6.0, m.at.y);
         let Ok(p) = camera.world_to_viewport(gt, top) else { continue };
         let p = crate::ui::theme::to_points(ctx, p);
         if !clip.expand(20.0).contains(p) {

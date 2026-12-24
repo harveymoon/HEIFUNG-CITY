@@ -1476,7 +1476,7 @@ Citizens are rendered from their simulated positions every frame.
   [r18-bikes] Only riders on the street follow (none up a footbridge's stairs or deck, or in a
   walk tunnel: they wheel among the walkers). A rider queued behind one waiting at a stop
   (`Rider::queue`) waits its turn up to 30 ticks; one held by a bike stopped for no such reason
-  goes round after 6 ([r45-crowd] in the other place abreast, or on through those whose way crosses
+  goes around after 6 ([r45-crowd] in the other place abreast, or on through those whose way crosses
   its own; never onto a queue of its own way: "Room for everyone" below). Bikes route by
   `RoadNetwork::bike_path` (one-way against its traffic 3x, footpaths 0.85x, avenues 1.15x; a
   rider against a one-way keeps to the pavement), ride just outside kerb-parked cars, take no
@@ -3142,7 +3142,7 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   Newcomers need a way in: a street joined to the highway by ramps, a road off the map edge, or a
   working station; walkers arriving by road are set down at their door. Through traffic on the
   highway carries on across a road rebuild. The ground and water beyond the map are drawn out to
-  the horizon, graded to the ways that run out there. Docks
+  the horizon, graded to the ways that run out there and never over them (no walls hold it). Docks
   (`nd_sim::ports`) stand on the shore with a pier and a street stub, take over grown lots, and work
   once their street reaches the city. [dock-access] They need only the water's edge: one not set
   down by a street lays its own access road (`Port::stub`, a 1+1 street with pavements from its gate
@@ -3538,10 +3538,12 @@ trait MindProvider {
   in a wall (stations where the coping would lie on another way) is walled over with a thin
   coping (`BRIDGE_GAP`), and a run still under 8 m (`SHORT_RUN`) not carried on by the next held
   way's wall is drawn as a skirt flush with the ground (no loose blocks with end faces at a
-  junction's corners). Ground vertices held under a street are held at its height abreast,
-  lowered by any sag of its profile below the straight grade within a cell's diagonal
-  (`street_hold_height`; a sag's chord stood over the asphalt; the first pass's lowest-within-
-  the-diagonal dug the ground out beside the footways of every steep street). An underpass's wing walls beyond the upper way's deck are a wall
+  junction's corners). Ground vertices held under a street are held at its height abreast, then
+  lowered by what a triangle around them still stands over a street [r44-bends]
+  (`TerrainProbe::pressed`: in a bend, a sag, at the foot of a ramp or where a street leaves its
+  bench the chord between two held vertices stood over the asphalt; lowering every vertex to the
+  street's lowest within a cell dug the ground out beside the footways of every steep street).
+  An underpass's wing walls beyond the upper way's deck are a wall
   with a coping and a grass bank (the land's colour) down to the ground at the cut's edge, not a
   flat concrete apron; under the deck they stay solid as the bridge seat. Probe
   `examples/junction_look_probe.rs` (`complex_junctions`, `junction_look_defects`: ground over a
@@ -3559,8 +3561,9 @@ trait MindProvider {
   bank vertex to a bed vertex metres into the water, so `nd_procgen::water_edge` cuts every piece
   of shore (6 m pieces along river banks, lake outlines and the sea's shores) whose strip, 12 m
   into the water or the whole of a narrow river, is drawn over the sheet anywhere, plus a piece
-  either side, out of the ground mesh (`holes::ground_holes`), and draws it in `waterworks`: a
-  stone quay wall with a wet dark band below the waterline and a coping where the bank stands
+  either side, out of the ground mesh (`holes::ground_holes`; not an open coast's beach nor calm
+  water's sand on low ground, unless two cuts leave less than `SAND_ROOM` of it), and draws it in
+  `waterworks`: a stone quay wall with a wet dark band below the waterline and a coping where the bank stands
   over 1.4 m (`WALL_FROM`), else an earth bank shelving 1 m into the water, and the bed below.
   `DrawnGround` gives the drawn height anywhere for probes and tests; `examples/water_probe`
   counts water points drawn under ground and river widths drawn against the sim's. The water

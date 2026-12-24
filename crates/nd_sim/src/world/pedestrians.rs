@@ -290,6 +290,7 @@ impl World {
             list.sort_by_cached_key(|&(id, _)| (depth(id), id));
             feet.may_defer = pass < 2;
             for (id, _) in list {
+                self.see_sent_off(feet);
                 let riding = self.citizens.get(id).is_some_and(|c| c.mode == TravelMode::Bike && matches!(c.activity, Activity::Traveling { .. }));
                 if riding && self.step_rider(id, feet) {
                     self.arrive(id);
@@ -302,6 +303,16 @@ impl World {
             pass += 1;
         }
         feet.may_defer = true;
+    }
+
+    /// [r44-tick] Those who set off on the turn just over: a friend taken
+    /// along may have ridden in this tick already and stands elsewhere now.
+    pub(super) fn see_sent_off(&mut self, feet: &mut Feet) {
+        for id in std::mem::take(&mut self.peds.sent_off) {
+            if let Some(c) = self.citizens.get(id) {
+                feet.moved_to(id, c.pos);
+            }
+        }
     }
 
     /// Before the walkers move: the day's counts, crossings matched to the
@@ -1210,7 +1221,7 @@ impl World {
         self.citizens[id].activity = act;
 
         let pos = if let Some((cr, kerb, far, at)) = wait_at {
-            // At the kerb, in a place of their own, facing the street.
+            // At the curb, in a place of their own, facing the street.
             let u = (far - kerb).normalize_or_zero();
             feet.waiting += 1;
             heading = u.y.atan2(u.x);
@@ -2139,5 +2150,11 @@ mod ridden_tests {
         feet.moved_to(ids[0], Vec2::new(40.0, 7.0));
         assert_eq!(seen(&feet, ids[0]), (true, Vec2::new(40.0, 7.0)), "off again from elsewhere");
         assert_eq!(seen(&feet, ids[1]), (false, Vec2::new(3.0, 0.0)));
+        // Taken along on someone else's turn, from yet another spot.
+        w.citizens[ids[0]].pos = Vec2::new(60.0, 9.0);
+        let home = w.citizens[ids[1]].home;
+        w.travel_to(ids[0], home, crate::citizens::Purpose::Home);
+        w.see_sent_off(&mut feet);
+        assert_eq!(seen(&feet, ids[0]), (true, w.citizens[ids[0]].pos), "taken along by a friend");
     }
 }

@@ -89,6 +89,24 @@ fn main() {
     let drawn_at = |p: Vec2| if old { probe.height(p) } else { drawn_ground.height(p) };
     if !old {
         println!("shore pieces cut: {}", drawn_ground.cut_len());
+        // Short openings in the cut shore: a wall or a bank stops and goes on.
+        let cut: std::collections::HashSet<[u32; 4]> = probe.cut_shore().iter().map(|p| [p.a.x, p.a.y, p.b.x, p.b.y].map(f32::to_bits)).collect();
+        let mut open: Vec<(f32, Vec2, f32)> = Vec::new();
+        for line in &lines {
+            let own: Vec<usize> = (0..line.len()).filter(|&k| cut.contains(&[line[k].a.x, line[k].a.y, line[k].b.x, line[k].b.y].map(f32::to_bits))).collect();
+            for o in own.windows(2).filter(|o| o[1] > o[0] + 1) {
+                let gap = &line[o[0] + 1..o[1]];
+                let len: f32 = gap.iter().map(|p| p.a.distance(p.b)).sum();
+                if len < 36.0 {
+                    open.push((len, gap[gap.len() / 2].a, gap.iter().map(|p| probe.height(p.a)).fold(f32::MIN, f32::max)));
+                }
+            }
+        }
+        open.sort_by(|a, b| b.2.total_cmp(&a.2));
+        println!("openings under 36 m in the cut shore: {}", open.len());
+        for (len, p, h) in open.iter().take(worst_n) {
+            println!("  ({:.0},{:.0}): {len:.0} m, ground up to {h:.2} m", p.x, p.y);
+        }
     }
     let lots: Vec<(Vec2, Vec2, &Vec<Vec2>, nd_sim::LotId)> = w
         .lots

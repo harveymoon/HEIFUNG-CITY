@@ -689,7 +689,7 @@ impl World {
     /// [r45-crowd] The walkers' way over footbridge `f` from its crossing `c`'s
     /// end `i` to the other: along the sidewalk to the stairs and around their
     /// steps, up, over and down again, every point of the stairs on the way
-    /// (a switchback's landing, a spiral's turns); round a ring of decks where
+    /// (a switchback's landing, a spiral's turns); around a ring of decks where
     /// it joins one, never more than `most` meters.
     fn way_over(&self, f: &crate::walk::Footbridge, c: &crate::walk::Crossing, i: usize, most: f32) -> Option<Vec<Vec2>> {
         let ends = if i == 0 { [c.a, c.b] } else { [c.b, c.a] };

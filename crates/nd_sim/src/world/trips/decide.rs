@@ -61,6 +61,7 @@ impl World {
         let set_off = |w: &World, id: Option<CitizenId>| id.and_then(|id| w.citizens.get(id)).is_some_and(|c| c.activity.is_traveling() || c.waiting_for_ride() || c.to_car.is_some());
 
         for id in ids {
+            self.see_sent_off(&mut feet);
             // Walking.
             let on_foot = self.citizens[id].mode == TravelMode::Walk && matches!(self.citizens[id].activity, Activity::Traveling { .. });
             // [cyclists] Bikes stop for red lights and people on crossings.

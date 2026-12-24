@@ -517,7 +517,7 @@ impl WalkGraph {
     }
 
     /// [`route_nodes`](Self::route_nodes), over `Jay` edges too for a
-    /// jaywalker (each costs [`JAY_PENALTY`] metres more than its length), and
+    /// jaywalker (each costs [`JAY_PENALTY`] meters more than its length), and
     /// on their own side of the street where that is about as short.
     pub fn route_nodes_with(&self, from: u32, to: u32, how: Manner) -> Option<Vec<u32>> {
         let n = self.nodes.len();

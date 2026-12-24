@@ -303,7 +303,7 @@ fn spiral(g: &mut Geometry, down: &SpiralFlight, st: &Stair, palette: &Palette) 
 /// it, from the middle of the deck over its side to the first step, and the
 /// deck's height.
 ///
-/// The flights leave the deck through its side (they run along the pavement,
+/// The flights leave the deck through its side (they run along the sidewalk,
 /// the deck across the road), where the glass balustrade ran on unbroken:
 /// people walked through the glass, and the deck's end had no rail at all.
 #[derive(Clone, Copy, Debug)]
@@ -485,7 +485,7 @@ fn walkway(g: &mut Geometry, deck: &Deck, all: &[Deck], palette: &Palette, heads
         }
     }
     // [r19-photo] A free end is railed across (people stood at the open end
-    // of a deck six metres up).
+    // of a deck six meters up).
     for (i, [l, r]) in ends.iter().enumerate().filter(|(i, _)| deck.railed[*i]) {
         let (d, across) = (outward(i), (*r - *l).normalize_or_zero());
         let (a, b) = (*l + across * 0.06 - d * 0.06, *r - across * 0.06 - d * 0.06);

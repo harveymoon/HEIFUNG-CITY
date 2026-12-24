@@ -34,6 +34,9 @@ pub(super) struct Run {
     /// The way's height at each point.
     pub(super) zs: Vec<f32>,
     pub(super) closed: bool,
+    /// Where the way bends on past each end of its deck: the point and the
+    /// height it goes on to.
+    pub(super) on: [Option<(Vec2, f32)>; 2],
     /// Half the deck's width; of a street also its carriageway's.
     pub(super) hw: f32,
     pub(super) surface: Option<f32>,

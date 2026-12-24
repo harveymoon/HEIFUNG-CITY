@@ -120,7 +120,7 @@ pub fn draw_selection(gizmos: &mut Gizmos, pens: &mut Pens, cx: &SelectionCx) {
         Selection::Car(_) => {}
         Selection::Parked(vid) if outside => {
             let Some(spot) = w.vehicles.cars.get(vid).and_then(|c| c.spot()) else { return };
-            vehicle_box(gizmos, spot.pos, spot.heading, 5.2, 2.6, w.surface_height(spot.pos) + 0.35, GOLD);
+            vehicle_box(gizmos, spot.pos, spot.heading, 5.2, 2.6, nd_procgen::drawn_ground::surface(w, spot.pos) + 0.35, GOLD);
         }
         Selection::Parked(_) => {}
         Selection::Toll(id) if outside => crate::toll_select::draw(gizmos, w, id),
@@ -267,7 +267,7 @@ fn unit(gizmos: &mut Gizmos, pens: &mut Pens, w: &World, f: f32, uid: nd_sim::Un
             nd_sim::UnitKind::Ambulance => (6.3, 2.6, 2.7),
             nd_sim::UnitKind::PoliceCar => (5.0, 2.3, 1.9),
         };
-        vehicle_box(gizmos, p, h, len, wid, tall + w.surface_height(p), GOLD);
+        vehicle_box(gizmos, p, h, len, wid, tall + nd_procgen::drawn_ground::surface(w, p), GOLD);
     }
     if let Some(i) = crate::fire_scene::unit_incident(w, uid).filter(|i| w.buildings.contains_key(i.building)) {
         lot_outline(gizmos, w, i.building, 1.3, Color::linear_rgb(3.0, 0.9, 0.2));
@@ -303,7 +303,7 @@ const OWNER: Color = Color::linear_rgb(0.4, 2.6, 2.2);
 fn roof_point(sim: &Sim, b: BuildingId) -> Option<Vec3> {
     let w = &sim.world;
     let c = w.footprint(b)?.center;
-    let top = crate::tools::building_prism(w, &sim.building_tops, b).map_or(w.surface_height(c) + 2.0, |(_, _, top)| top);
+    let top = crate::tools::building_prism(w, &sim.building_tops, b).map_or(nd_procgen::drawn_ground::surface(w, c) + 2.0, |(_, _, top)| top);
     Some(Vec3::new(c.x, top + 1.5, c.y))
 }
 
@@ -665,7 +665,7 @@ fn places(gizmos: &mut Gizmos, sim: &Sim, id: CitizenId, t: f32) {
         let [r, g, bl] = crate::marks::holding_rgb(h);
         let col = Color::srgb_u8(r, g, bl).to_linear() * 3.0;
         let col = Color::LinearRgba(col);
-        let foot = Vec3::new(top.x, w.surface_height(SVec2::new(top.x, top.z)), top.z);
+        let foot = Vec3::new(top.x, nd_procgen::drawn_ground::surface(w, SVec2::new(top.x, top.z)), top.z);
         gizmos.line(foot, top - Vec3::Y * 4.0, col);
         gizmos.circle(flat_at(foot + Vec3::Y * 0.5), 4.0, col);
         lot_outline(gizmos, w, b, 1.0, col);

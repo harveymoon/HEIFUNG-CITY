@@ -537,7 +537,7 @@ impl WalkGraph {
             let n = ring.len();
             let verts: Vec<u32> = ring.iter().map(|p| g.add_node(*p, Some(lid))).collect();
             let mut mids = Vec::with_capacity(n);
-            // The front edge, whose midpoint goes to the pavement.
+            // The front edge, whose midpoint goes to the sidewalk.
             let front_i = (0..n)
                 .min_by(|&a, &b| {
                     let ma = (lot.polygon[a] + lot.polygon[(a + 1) % n]) * 0.5;

@@ -21,6 +21,7 @@ use crate::buildings::parts::{mix, mul, rgba};
 use crate::lot_ground::TerrainProbe;
 use crate::palette::Palette;
 use crate::surface::{Geometry, Surface};
+use crate::terrain::coast::{Coast, CoastSpot};
 use glam::{Vec2, Vec3};
 use nd_sim::landscape::{Landscape, WATER_LEVEL};
 use nd_sim::World;
@@ -33,6 +34,9 @@ pub const STRIP: f32 = 12.0;
 pub const PIECE: f32 = 6.0;
 /// A bank standing this far over the water gets a quay wall, not an earth bank.
 pub const WALL_FROM: f32 = 1.4;
+/// Less sand than this along the shore between two cut runs, meters, is none:
+/// it narrows from either side (`terrain::coast`'s `CUT_TAPER`).
+pub(crate) const SAND_ROOM: f32 = 36.0;
 /// [r19-beach] A beach's sand at the water (the beaches' own sand colour).
 const SHORE_SAND: [f32; 3] = [0.74, 0.66, 0.48];
 /// The bed along a cut shore, and a wall's foot.
@@ -50,6 +54,10 @@ pub struct ShorePiece {
 }
 
 impl ShorePiece {
+    pub(crate) fn len(&self) -> f32 {
+        self.a.distance(self.b)
+    }
+
     pub fn at(&self, s: f32, t: f32) -> Vec2 {
         self.a.lerp(self.b, s) + self.na.lerp(self.nb, s).normalize_or_zero() * t
     }
@@ -154,39 +162,90 @@ pub fn shore_lines(land: &Landscape) -> Vec<Vec<ShorePiece>> {
 /// The pieces of shore whose drawn ground stands over the water anywhere
 /// in their strip, with a piece either side so a cut run ends in water.
 pub fn cut_pieces(world: &World, probe: &TerrainProbe) -> Vec<ShorePiece> {
-    let land = &world.landscape;
-    if !world.relief || land.is_flat() {
+    if !world.relief || world.landscape.is_flat() {
         return Vec::new();
     }
-    let mut out = Vec::new();
     let coast = probe.uncut_coast();
-    for line in shore_lines(land) {
-        let covered: Vec<bool> = line
-            .iter()
-            .map(|pc| {
-                [0.1f32, 0.5, 0.9].iter().any(|&s| {
-                    [0.3f32, 1.5, 0.35 * pc.width, 0.7 * pc.width, pc.width - 0.2].iter().any(|&t| {
-                        let p = pc.at(s, t);
-                        probe.height(p) > WATER_LEVEL - 0.05 && land.is_water(p)
-                    })
-                })
-            })
-            .collect();
-        for k in 0..line.len() {
-            // [r43-surf] An open coast has its beach there, not a cut bank
-            // or a quay wall. [r44-ground] Nor has a sandy stretch of calm
-            // water: single pieces cut out of its sand were square notches.
-            let (a, b) = (line[k].a, line[k].b);
-            let low = || [0.0, 0.5, 1.0].iter().all(|&t| probe.height(a.lerp(b, t)) <= WALL_FROM);
-            if coast.at(line[k].at(0.5, 0.0)).is_some_and(|s| s.beach() || s.sandy() && low()) {
-                continue;
-            }
-            if covered[k] || (k > 0 && covered[k - 1]) || covered.get(k + 1).copied().unwrap_or(false) {
-                out.push(line[k]);
-            }
+    Coast::map_of(world).shore.iter().flat_map(|line| cut_of(world, probe, &|p| coast.at(p), line)).collect()
+}
+
+/// [r44-ground] Those of them within `r` of `p`, with only the ground there
+/// looked at. `coast`: as it is before the shore is cut.
+pub(crate) fn cut_near(world: &World, p: Vec2, r: f32, coast: &dyn Fn(Vec2) -> Option<CoastSpot>) -> Vec<ShorePiece> {
+    if !world.relief || world.landscape.is_flat() {
+        return Vec::new();
+    }
+    // The shore either side that has a say in what is cut (`cut_of`).
+    const SAY: f32 = SAND_ROOM + 2.0 * PIECE;
+    let within = |pc: &ShorePiece| nd_sim::roads::project_on_segment(p, pc.a, pc.b).1.distance(p) <= r;
+    let probe = TerrainProbe::near(world, p, r + SAY + PIECE + STRIP);
+    let mut out = Vec::new();
+    for line in &Coast::map_of(world).shore {
+        let mut k = 0;
+        while let Some(from) = (k..line.len()).find(|&i| within(&line[i])) {
+            k = (from..line.len()).find(|&i| !within(&line[i])).unwrap_or(line.len());
+            let say = |pcs: &mut dyn Iterator<Item = &ShorePiece>| pcs.scan(0.0, |d, pc| (*d < SAY).then(|| *d += pc.len())).count();
+            let (lo, hi) = (from - say(&mut line[..from].iter().rev()), k + say(&mut line[k..].iter()));
+            out.extend(cut_of(world, &probe, coast, &line[lo..hi]).into_iter().filter(within));
         }
     }
     out
+}
+
+/// What becomes of a piece of shore: cut for a wall or a bank; left to its
+/// sand (an open coast's beach, or calm water's where the ground is low);
+/// or neither (ground that ends in the water by itself).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shore {
+    Cut,
+    Sand,
+    Open,
+}
+
+/// Between two cut runs with no room for sand ([`SAND_ROOM`]) the shore is
+/// cut as well. Quay walls stopped for a piece or two where the ground dips
+/// behind them, and stood open to the bare earth.
+fn close_short_sand(shore: &mut [Shore], len: impl Fn(usize) -> f32) {
+    let mut last: Option<usize> = None;
+    for k in 0..shore.len() {
+        if shore[k] == Shore::Cut {
+            if let Some(from) = last.map(|j| j + 1).filter(|&j| shore[j..k].iter().all(|s| *s == Shore::Sand) && (j..k).map(&len).sum::<f32>() < SAND_ROOM) {
+                shore[from..k].fill(Shore::Cut);
+            }
+            last = Some(k);
+        }
+    }
+}
+
+/// The pieces of a stretch of shore that are cut.
+fn cut_of(world: &World, probe: &TerrainProbe, coast: &dyn Fn(Vec2) -> Option<CoastSpot>, line: &[ShorePiece]) -> Vec<ShorePiece> {
+    let covered: Vec<bool> = line
+        .iter()
+        .map(|pc| {
+            [0.1f32, 0.5, 0.9].iter().any(|&s| {
+                [0.3f32, 1.5, 0.35 * pc.width, 0.7 * pc.width, pc.width - 0.2].iter().any(|&t| {
+                    let p = pc.at(s, t);
+                    probe.height(p) > WATER_LEVEL - 0.05 && world.landscape.is_water(p)
+                })
+            })
+        })
+        .collect();
+    let mut shore: Vec<Shore> = (0..line.len())
+        .map(|k| {
+            // [r43-surf] An open coast has its beach there, not a cut bank
+            // or a quay wall. [r44-ground] Nor has a sandy stretch of calm
+            // water: single pieces cut out of its sand were square notches.
+            let pc = &line[k];
+            let low = || [0.0, 0.5, 1.0].iter().all(|&t| probe.height(pc.a.lerp(pc.b, t)) <= WALL_FROM);
+            match coast(pc.at(0.5, 0.0)) {
+                _ if !covered[k.saturating_sub(1)..(k + 2).min(line.len())].contains(&true) => Shore::Open,
+                Some(s) if s.beach() || s.sandy() && low() => Shore::Sand,
+                _ => Shore::Cut,
+            }
+        })
+        .collect();
+    close_short_sand(&mut shore, |k| line[k].len());
+    line.iter().zip(shore).filter(|(_, s)| *s == Shore::Cut).map(|(pc, _)| *pc).collect()
 }
 
 /// The holes the cut shore leaves in the ground mesh.
@@ -217,7 +276,7 @@ struct Edge {
 /// dips early, the banks hung a meter under the grass behind them.
 struct CutShore<'a> {
     probe: &'a TerrainProbe<'a>,
-    coast: &'a crate::terrain::coast::Coast,
+    coast: &'a Coast,
     edges: Vec<Edge>,
 }
 
@@ -496,6 +555,22 @@ fn culverts(land: &Landscape, probe: &TerrainProbe, stone: [f32; 3], wet: [f32; 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A wall goes on through a low stretch too short for a beach; a longer
+    /// one, one past ground that ends in the water, and one at a run's end
+    /// keep their sand.
+    #[test]
+    fn a_wall_goes_on_through_a_short_low_stretch() {
+        use Shore::*;
+        let of = |len: f32| {
+            let mut s = [vec![Sand, Cut, Sand, Sand, Cut, Open, Sand, Cut], vec![Sand; 6], vec![Cut, Sand]].concat();
+            close_short_sand(&mut s, |_| len);
+            s
+        };
+        let start = [Sand, Cut, Cut, Cut, Cut, Open, Sand, Cut];
+        assert_eq!(of(SAND_ROOM / 6.0 - 0.1), [&start[..], &[Cut; 6], &[Cut, Sand]].concat());
+        assert_eq!(of(SAND_ROOM / 6.0 + 0.1), [&start[..], &[Sand; 6], &[Cut, Sand]].concat());
+    }
 
     #[test]
     fn a_shore_piece_is_two_triangles_into_the_water() {

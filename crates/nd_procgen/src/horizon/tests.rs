@@ -2,7 +2,7 @@
 //! same seed, carries the coast and sea on, and keeps to its budget.
 
 use super::towns::{place, skyline};
-use super::ways::{lane_lights, lane_starts, lanes, way_ends, ways};
+use super::ways::{lane_lights, lane_starts, lanes, under_far_ground, way_ends, way_pieces, ways};
 use super::*;
 use crate::terrain::{build_water, LandscapeTiles};
 use nd_sim::landscape::{Climate, LandscapeParams, LandscapePreset, WAY_REACH};
@@ -19,7 +19,7 @@ fn seam_of(w: &World, pal: &Palette) -> Seam {
 
 fn build(w: &World, pal: &Palette) -> FarGround {
     let far = FarLand::new(&w.landscape);
-    far_ground(&far, &|p| w.ground_height(p), &seam_of(w, pal), pal, &|| false).expect("not halted")
+    far_ground(&far, &|p| w.ground_height(p), &way_pieces(w), &seam_of(w, pal), pal, &|| false).expect("not halted")
 }
 
 fn hash(meshes: &[MeshData]) -> u64 {
@@ -43,7 +43,8 @@ fn hash(meshes: &[MeshData]) -> u64 {
 
 /// The far ground's first row of vertices is the playable ground's last,
 /// height, normal and colour, all the way round; the next row out is only
-/// a hair lower (no step, no gap), and the far land adds nothing at the edge.
+/// a hair lower (no step, no gap; lower beside a way running out in its
+/// cutting), and the far land adds nothing at the edge.
 #[test]
 fn the_far_ground_meets_the_map_exactly() {
     let pal = Palette::default();
@@ -52,6 +53,8 @@ fn the_far_ground_meets_the_map_exactly() {
         let seam = seam_of(&w, &pal);
         assert_eq!(seam.len(), (LAND_HALF * 2.0 / 8.0) as usize * 4, "{preset:?}: the tiles' edge vertices");
         let far = build(&w, &pal);
+        let ways = way_pieces(&w);
+        let by_a_way = |q: Vec2| ways.iter().any(|s| nd_sim::roads::project_on_segment(q, Vec2::new(s.a.x, s.a.z), Vec2::new(s.b.x, s.b.z)).1.distance(q) < s.half + 24.0);
         let mut on_seam = 0;
         let mut next = 0;
         for m in &far.ground {
@@ -66,7 +69,7 @@ fn the_far_ground_meets_the_map_exactly() {
                     on_seam += 1;
                 } else if (r - LAND_HALF - 8.0).abs() < 0.01 {
                     let d = w.ground_height(q) - 0.5 - p[1];
-                    assert!(d.abs() < 0.6, "{preset:?}: a step of {d} m one cell out at {q}");
+                    assert!(d.abs() < 0.6 || d > 0.0 && by_a_way(q), "{preset:?}: a step of {d} m one cell out at {q}");
                     next += 1;
                 }
             }
@@ -115,6 +118,25 @@ fn the_far_landscape_is_deterministic_per_seed() {
     let fwd: Vec<u32> = pts.iter().map(|p| far.natural(*p).to_bits()).collect();
     let back: Vec<u32> = pts.iter().rev().map(|p| FarLand::new(&b.landscape).natural(*p).to_bits()).collect();
     assert_eq!(fwd, back.into_iter().rev().collect::<Vec<_>>());
+}
+
+/// [r44-bends] The highway and the roads out of town run on past the map in
+/// cuttings narrower than the far ground's cells, and none of that ground
+/// comes up through them: they were there only in stretches.
+#[test]
+fn no_far_ground_lies_over_the_ways_out() {
+    let pal = Palette::default();
+    for (preset, seed) in [(LandscapePreset::RiverValley, 3), (LandscapePreset::Coast, 11)] {
+        let w = world(preset, seed, Climate::Temperate);
+        let (far, seam, ways) = (FarLand::new(&w.landscape), seam_of(&w, &pal), way_pieces(&w));
+        let ground = |ways: &[super::ways::WayPiece]| far_ground(&far, &|p| w.ground_height(p), ways, &seam, &pal, &|| false).expect("not halted");
+        let (looked, over) = under_far_ground(&ground(&ways), &ways, LAND_HALF);
+        assert!(looked > 5000, "{preset:?}: {looked} points of the ways out");
+        assert!(over.is_empty(), "{preset:?}: {} of {looked} points of the ways out under the ground, e.g. {:?}", over.len(), &over[..over.len().min(4)]);
+        // (With nothing said of the ways, a good part of them was.)
+        let (_, over) = under_far_ground(&ground(&[]), &ways, LAND_HALF);
+        assert!(over.len() * 20 > looked, "{preset:?}: only {} of {looked} points: this proves nothing", over.len());
+    }
 }
 
 /// A coast runs on east and west past the generated square (no straight

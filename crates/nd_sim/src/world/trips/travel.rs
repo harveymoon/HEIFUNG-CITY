@@ -130,6 +130,7 @@ impl World {
     /// for the car), the next best is taken.
     pub(in crate::world) fn travel_with(&mut self, id: CitizenId, target: Option<BuildingId>, purpose: Purpose, allow_bus: bool, fresh: bool, allow_car: bool) {
         let Some(target) = target else { return };
+        self.peds.sent_off.push(id);
         // [under-construction] Nobody goes out to, shops at or sits in a
         // building that is not open yet: whatever chose it should not have.
         if fresh && matches!(purpose, Purpose::Visit(_) | Purpose::Shop(_) | Purpose::Sit) && self.buildings.get(target).is_some_and(|b| !b.operating()) && self.citizens[id].home != Some(target) {
@@ -199,7 +200,11 @@ impl World {
         if fresh && far > WALK_FAR && !matches!(purpose, Purpose::Home | Purpose::Work) {
             if let Some(door) = self.citizens[id].home.and_then(|h| self.building_entrance(h)).filter(|h| self.on_foot(entrance, *h) > WALK_FAR) {
                 let now = self.clock.tick;
-                ranked.retain(|o| !matches!(o.mode, TripMode::Bus | TripMode::Train | TripMode::Subway) || self.rides_at(&self.metro_doors(), entrance, door, now + o.minutes as u64 + super::super::islands::LAST_BOAT_LEAD as u64));
+                let rides = |o: &ModeOption| matches!(o.mode, TripMode::Bus | TripMode::Train | TripMode::Subway);
+                if ranked.iter().any(rides) {
+                    let metro = self.metro_doors();
+                    ranked.retain(|o| !rides(o) || self.rides_at(&metro, entrance, door, now + o.minutes as u64 + super::super::islands::LAST_BOAT_LEAD as u64));
+                }
             }
         }
         // [r26-traffic] (PT31-23) A long walk because there is no other way
@@ -1135,7 +1140,7 @@ impl World {
     }
 
     /// Route along the right-hand side of each leg: walkers in the middle
-    /// of the pavement, bikes on the road shoulder; both a little right of the
+    /// of the sidewalk, bikes on the road shoulder; both a little right of the
     /// middle of a path.
     ///
     /// [trip-review] Through a junction (a node of three or more ways) the

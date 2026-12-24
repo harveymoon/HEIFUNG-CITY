@@ -374,7 +374,7 @@ impl Stair {
 impl WalkGraph {
     /// [walk-crossings] The footbridges' decks joined end to end into runs:
     /// each a line of points (the tops of the bridges, in order) and whether
-    /// it closes on itself (a ring round a junction).
+    /// it closes on itself (a ring around a junction).
     pub fn deck_runs(&self) -> Vec<(Vec<Vec2>, bool)> {
         let mut pieces: Vec<[Vec2; 2]> = self.footbridges.iter().map(|f| f.top).collect();
         pieces.extend(self.footbridge_links.iter().copied());

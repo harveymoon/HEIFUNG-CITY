@@ -877,7 +877,7 @@ modelled geometry (no CC0 flower set added: the texture budget is left to the le
   all within the run-to-run spread (median differences -12% to +14%, a few +20-40% outliers when another
   lane's game held the GPU at 99%). `frame_stats` per system: no lighting system (`update_daylight`,
   `sync_grade`, `throttle`) shows among the costly ones; the frame is `sync_citizens` + `cit_figures`
-  (~12-20 ms on DC2; 1-2 ms paused and 2-3 running since [r44-tick]). Contact shadows, the sky and bloom stay where they are; Low keeps its 2048 shadow
+  (~12-20 ms on DC2; since [r44-tick] 1-2 ms paused, 2-3 running, and 9-14 in a frame that takes in a tick). Contact shadows, the sky and bloom stay where they are; Low keeps its 2048 shadow
   map (Low measured no slower than before round 36's 1024). Raw numbers:
   Q:/BUILD_CACHE/Heifung_District/shots/r36-light2/perf2.json and prof.json.
 
@@ -2046,11 +2046,11 @@ the parapets are base mesh (they read from the air), the rest Mid.
   (13 to 16 before), and woods gather at the foot of a slope (`foot_wood`).
 - **Rocks and low plants**: `terrain::rocks` adds outcrops on steep slopes in the
   painted rock's tones; `terrain::undergrowth` stands scrub and tussocks where the
-  ground is painted with brush. They hang on their forest tile, are
-  worked out on the task pool (2 ms a frame to put them out) and laid again only
-  where the ground, the ways or the trees near them changed (`undergrowth::Kept`)
-  [r44-ground]; a tile taken away takes them with it. The flat green disks of `scatter_nature` are
-  now drawn on a map without a landscape only.
+  ground is painted with brush. They hang on their forest tile; a tile taken away
+  takes them with it. One job on the task pool (`undergrowth::look_over`) both finds
+  the tiles whose ground, ways, lots or trees changed (`Kept::mark`) and lays those
+  again, up to 12 at a time, the nearest first [r44-ground]. The flat green disks of
+  `scatter_nature` are now drawn on a map without a landscape only.
 
 ### Redrawing the ground and the streets [r44-ground]
 
@@ -2059,13 +2059,21 @@ the parapets are base mesh (they read from the air), the rest Mid.
   walls, bridges, the shore's props) is made on the task pool from that batch's
   world and the batch waits for it (`SimCore::waiting`, `let_in`), so the ground,
   the streets and the lots change in the same frame. The key must be worked out by
-  the frame's own rule (`LandscapeRender::cleared_key`).
+  the frame's own rule (`LandscapeRender::cleared_key`). An edit throws the batch away
+  and calls its job off; the job holds the ground's tiles until it has stopped, so
+  whoever needs the tiles waits for it first (`Ahead::drop_all`).
 - **A player's edit** shows in the frame it is made: the same function runs there,
   its parts on up to 8 threads (`nd_procgen::par`), and only what differs gets a
   new mesh. Streets, markings and lamps are drawn by squares of 384 m; each has a
   mark (`street/marks.rs`), a hash of all it is drawn from, and a square whose
   mark stands is not drawn again. Whatever a street's drawing starts to read must
-  go into the mark: `kit_tests.rs` compares marks and drawings over edits.
+  go into the mark: `kit_tests.rs` compares marks and drawings over edits. A street
+  reads its land value through `Worth` only (worn or not, trees or not, grime in 32
+  steps): land values move a hair all the time, and the raw number in the mark had
+  half the city drawn again at the first edit after every update. The mark has two
+  parts (`CellMark`): the ways, and what play itself changes by them (`Worth`, the
+  bike racks). The frame of an edit draws only the squares whose ways changed; the
+  others that differ are drawn on the pool right after it.
 - **An edit while a save is being written** copies the world. The copy is exact
   (`World::exact_copy`, versions kept); a plain clone has the whole city drawn again.
 
@@ -2079,8 +2087,12 @@ the parapets are base mesh (they read from the air), the rest Mid.
 - Steep ground takes the rock texture from the side (`g_cliff`), in sizes that double
   with the distance, from 25 m to 2.2 km.
 - Low tropical hills keep soil and brush on steeper slopes (`LandColours::clings`).
-- Previews and overlays lie on `drawn_ground::surface`. A road's hologram stays at its
-  planned height and shows its fill down to a gully (`holo::fill_sides`).
+- Previews, marks, labels and what a click tests lie on `drawn_ground::surface`. Aircraft
+  and their boxes keep the sim's height, which is where they are drawn. A road's hologram
+  stays at its planned height and shows its fill down to a gully (`holo::fill_sides`);
+  where the ground stands over it (a hill it will be cut into, a planned cut) it is shown
+  on top of the ground, not hidden inside (`road_preview_laid`; `RoadPreview::heights`
+  stays the road's own). Only a bored tunnel stays in the hill.
 
 ## Paint gets old [r43-color]
 
@@ -2165,7 +2177,8 @@ the distance to a hard edge.
   Nature detail setting.
 - **Beside a cut shore** (a quay, a bank) [r44-ground] the sand narrows to nothing
   between 28 and 8 m from it (`CUT_TAPER`), and low sandy ground is never cut
-  (`CoastSpot::sandy`), so no square notches.
+  (`CoastSpot::sandy`), so no square notches. `Coast::spot` says the same of one
+  point, for how far a building's jetty has to run over the sand.
 
 A fading mesh needs its own origin: Bevy measures the dither fade from a mesh's origin,
 not from its box, so geometry in world coordinates under an identity transform

@@ -236,9 +236,8 @@ pub fn ground_holes_with(world: &nd_sim::World, probe: &crate::lot_ground::Terra
         .filter(|(_, b)| b.construction.is_none() && b.demolition.is_none() && b.business().is_some_and(|z| z.kind == nd_sim::BusinessKind::StripMine))
         .filter_map(|(id, _)| world.footprint(id).and_then(|lot| crate::buildings::strip_mine_hole(&lot)))
         .collect();
-    out.extend(bench_holes(world));
-    // [r27-junctionlook] The held cuttings and fills, out to their walls.
-    out.extend(crate::terrain::earthwork_holes(world));
+    // The ways in benches, held cuttings and fills, out to their walls.
+    out.extend(probe.cut_ways().holes.iter().cloned());
     // [r15-hillside] Every lot whose ground mesh leaves its floor (the
     // stepped lots among them): its floor and sides are drawn
     // (`lot_ground`).
@@ -248,32 +247,43 @@ pub fn ground_holes_with(world: &nd_sim::World, probe: &crate::lot_ground::Terra
     out
 }
 
+/// The ground cut out along the ways: under those in a bench, then under
+/// those in a held cutting or on a held fill (`terrain::earthwork_holes`).
+/// `holds`: `terrain::earthwork_holds`.
+pub(crate) fn way_holes(world: &nd_sim::World, holds: &[Option<nd_sim::landscape::Hold>]) -> Vec<Vec<Vec2>> {
+    let mut out = bench_holes_of(world, holds);
+    out.extend(crate::terrain::earthwork_holes_of(world, holds));
+    out
+}
+
 /// [r4-hillside] The ground cut out under every way standing in a bench on
 /// a hillside (`nd_sim::landscape::Hold::Bench`), out to its walls' faces:
 /// the way draws its own surface and verge there and the walls their faces,
 /// and the hill beside it keeps its own shape (held down to the way, the
 /// coarse cells dug a trench and fanned the slope into zig-zags).
 pub fn bench_holes(world: &nd_sim::World) -> Vec<Vec<Vec2>> {
-    let roads = &world.roads;
+    bench_holes_of(world, &crate::terrain::earthwork_holds(world))
+}
+
+fn bench_holes_of(world: &nd_sim::World, holds: &[Option<nd_sim::landscape::Hold>]) -> Vec<Vec<Vec2>> {
     if world.landscape.is_flat() {
         return Vec::new();
     }
-    roads
-        .alive_segments()
-        .filter(|(sid, _)| nd_sim::landscape::earthwork_hold(&world.landscape, roads, &world.road_z, &world.road_inner, *sid) == Some(nd_sim::landscape::Hold::Bench))
-        .filter_map(|(sid, seg)| {
-            let (a, b) = roads.segment_points(sid);
-            let len = a.distance(b);
-            if len < 0.5 {
-                return None;
-            }
-            let d = (b - a) / len;
-            let side = Vec2::new(-d.y, d.x);
-            let (face, _) = nd_sim::landscape::held_band(seg, nd_sim::landscape::Hold::Bench);
-            let (a, b) = (a - d * 0.3, b + d * 0.3);
-            Some(vec![a - side * face, b - side * face, b + side * face, a + side * face])
-        })
-        .collect()
+    world.roads.alive_segments().filter(|(sid, _)| holds[sid.0 as usize] == Some(nd_sim::landscape::Hold::Bench)).filter_map(|(sid, _)| bench_hole(world, sid)).collect()
+}
+
+/// The hole of way `sid`, which stands in a bench.
+pub(crate) fn bench_hole(world: &nd_sim::World, sid: nd_sim::SegmentId) -> Option<Vec<Vec2>> {
+    let (a, b) = world.roads.segment_points(sid);
+    let len = a.distance(b);
+    if len < 0.5 {
+        return None;
+    }
+    let d = (b - a) / len;
+    let side = Vec2::new(-d.y, d.x);
+    let (face, _) = nd_sim::landscape::held_band(world.roads.segment(sid), nd_sim::landscape::Hold::Bench);
+    let (a, b) = (a - d * 0.3, b + d * 0.3);
+    Some(vec![a - side * face, b - side * face, b + side * face, a + side * face])
 }
 
 /// The lots a hole is dug in: every plot of an open strip mine's site, so

@@ -3,6 +3,7 @@
 //! [refactor/app] Split out of `render.rs`.
 
 use super::*;
+use nd_procgen::street::CellMark;
 
 /// [footbridge] A key for the set of crosswalks footbridges replaced.
 pub(super) fn closed_hash(closed: &[SVec2]) -> u64 {
@@ -68,8 +69,8 @@ pub(super) struct StreetMeshes {
 /// One square of them.
 struct CellMeshes {
     key: CellKey,
-    /// What it is drawn from (`nd_procgen::street::CellDone::mark`).
-    mark: u64,
+    /// What it is drawn from.
+    mark: CellMark,
     /// None: known by its mark, so not drawn.
     made: Option<CellMade>,
 }
@@ -102,7 +103,7 @@ struct CellParts {
 
 /// [r44-ground] A square of streets on screen.
 struct DrawnCell {
-    mark: u64,
+    mark: CellMark,
     hash: u64,
     lights: CellLights,
     entities: Vec<Entity>,
@@ -111,12 +112,14 @@ struct DrawnCell {
 type DrawnCells = HashMap<CellKey, DrawnCell>;
 
 /// [r32-play] The street meshes for `w` (`StreetMeshes`), but for the squares
-/// that are, or come out, as `drawn` (their mark and hash) has them. [r33-play] On the
+/// that are, or come out, as `drawn` (their mark and hash) has them. For an
+/// `edit`, in its own frame, those that play alone changed are left out as
+/// well: right after a land value update they took 0.2 s. [r33-play] On the
 /// pool, `halt` is asked between the passes (and inside the street
 /// drawing, every few runs and nodes): a player's edit recalls the world
 /// and waits for the job to let go of it, so the job stops within a few ms
 /// (None) instead of making the edit wait ~250 ms and then copy the city.
-fn build_streets(w: &World, palette: &nd_procgen::Palette, drawn: &HashMap<CellKey, (u64, u64)>, halt: &(dyn Fn() -> bool + Sync)) -> Option<StreetMeshes> {
+fn build_streets(w: &World, palette: &nd_procgen::Palette, drawn: &HashMap<CellKey, (CellMark, u64)>, edit: bool, halt: &(dyn Fn() -> bool + Sync)) -> Option<StreetMeshes> {
     // [footbridge] A footbridge built (or its crosswalk kept) repaints the
     // streets: its zebra goes or comes back.
     let closed = w.closed_crosswalks();
@@ -136,7 +139,7 @@ fn build_streets(w: &World, palette: &nd_procgen::Palette, drawn: &HashMap<CellK
         let inp = StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear, midblock: &midblock };
         // [r25-walled] The surface with the district stories' street kits.
         let on_screen = |(x, y): (i32, i32)| drawn.get(&(under, x, y));
-        let known = |key, mark| on_screen(key).is_some_and(|d| d.0 == mark);
+        let known = |key, mark: CellMark| on_screen(key).is_some_and(|d| d.0 == mark || edit && d.0.ways == mark.ways);
         let cells = nd_procgen::street::street_cells(&inp, (!under).then_some(&w.districts), STREET_CELL, Some(&known), halt, |c| {
             let hash = cell_hash(&c);
             let parts = on_screen(c.key).is_none_or(|d| d.1 != hash).then(|| cell_parts(&c, under, w.config.seed));
@@ -302,7 +305,7 @@ pub(super) fn sync_roads(
     // changed): on the pool, the old streets shown until it is done.
     // [r38-load] And a new city's, under the loading card.
     let repaint = version == state.roads_version && pending.drawn.is_some() && !assets.palette_changed;
-    let known: HashMap<CellKey, (u64, u64)> = pending.drawn.iter().flatten().map(|(k, d)| (*k, (d.mark, d.hash))).collect();
+    let known: HashMap<CellKey, (CellMark, u64)> = pending.drawn.iter().flatten().map(|(k, d)| (*k, (d.mark, d.hash))).collect();
     if (repaint || sim.full_rebuild) && super::cell_jobs::off_thread(&sim) {
         if sim.full_rebuild {
             // (The old city's may have the same numbers.)
@@ -310,13 +313,15 @@ pub(super) fn sync_roads(
             state.closed_roads = !closed_key;
         }
         let palette = assets.palette.clone();
-        let job = super::cell_jobs::CellJob::start(sim.world.lend(), move |w, halt| build_streets(w, &palette, &known, halt));
+        let job = super::cell_jobs::CellJob::start(sim.world.lend(), move |w, halt| build_streets(w, &palette, &known, false, halt));
         pending.job = Some((job, version, closed_key));
         return;
     }
     state.roads_version = version;
-    state.closed_roads = closed_key;
-    let built = build_streets(&sim.world, &assets.palette, &known, &|| false).expect("never halted");
+    let built = build_streets(&sim.world, &assets.palette, &known, !repaint, &|| false).expect("never halted");
+    // [r44-ground] What play changed since is a repaint, from the next frame on.
+    let left = built.cells.iter().any(|c| c.made.is_none() && known[&c.key].0 != c.mark);
+    state.closed_roads = if left { !closed_key } else { closed_key };
     spawn_streets(&mut commands, &mut meshes, &mats, &mut stats, &mut lamps, &mut kits, &mut std_mats, pending.drawn.get_or_insert_default(), built);
 }
 
@@ -561,4 +566,72 @@ pub(super) fn sync_tolls(
 fn ghosts_underground(s: nd_procgen::Surface) -> bool {
     use nd_procgen::Surface as S;
     matches!(s, S::Asphalt | S::WornAsphalt | S::Paving | S::WornPaving | S::Concrete | S::WornConcrete | S::Dirt | S::Tactile)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::camera::primitives::MeshAabb;
+    use std::collections::HashSet;
+    use std::time::{Duration, Instant};
+
+    /// [r44-ground] The frame of an edit draws the squares the edit changed
+    /// and no others: where land values changed since, the pool finds and
+    /// draws them right after it, and then rests.
+    #[test]
+    fn an_edit_leaves_what_play_changed_to_the_pool() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_asset::<StandardMaterial>();
+        let mut sim = Sim::new();
+        *sim.world = nd_sim::testkit::TestCity::flat().quiet().build();
+        for x in [-900.0, 300.0] {
+            sim.world.add_road(&[SVec2::new(x, 0.0), SVec2::new(x + 600.0, 0.0)], 1, 1);
+        }
+        sim.world.land_value.values.fill(0.62);
+        let surfaces = nd_procgen::Surface::ALL.iter().map(|_| Handle::default()).collect();
+        app.insert_resource(sim).insert_resource(Materials { surfaces, ..Materials::for_test(default(), default()) }).insert_resource(GameAssets::for_tests());
+        app.init_resource::<RenderState>().init_resource::<RenderStats>().init_resource::<street_look::StreetLamps>().add_systems(Update, sync_roads);
+        // What is drawn in the west, and in the east.
+        let streets = |app: &mut App| {
+            let mut out = [HashSet::new(), HashSet::new()];
+            let mut q = app.world_mut().query_filtered::<(Entity, &Mesh3d), With<RoadsTag>>();
+            for (e, m) in q.iter(app.world()) {
+                let x = app.world().resource::<Assets<Mesh>>().get(&m.0).and_then(|m| m.compute_aabb()).unwrap().center.x;
+                out[usize::from(x > 0.0)].insert(e);
+            }
+            out
+        };
+        // Frames until the west is not as it `was`.
+        let redrawn = |app: &mut App, was: &HashSet<Entity>| {
+            let t0 = Instant::now();
+            while streets(app)[0] == *was {
+                assert!(t0.elapsed() < Duration::from_secs(60), "never drawn");
+                std::thread::sleep(Duration::from_millis(1));
+                app.update();
+            }
+            streets(app)
+        };
+        app.update();
+        app.world_mut().resource_mut::<Sim>().full_rebuild = false;
+        let was = redrawn(&mut app, &HashSet::new());
+
+        // The west turns cheap, and the player lays a street in the east.
+        let mut sim = app.world_mut().resource_mut::<Sim>();
+        let lv = &mut sim.world.land_value;
+        for k in 0..lv.values.len() {
+            lv.values[k] = if lv.cell_center(k % lv.n, k / lv.n).x < 0.0 { 0.2 } else { 0.62 };
+        }
+        sim.world.add_road(&[SVec2::new(700.0, 0.0), SVec2::new(700.0, 200.0)], 1, 1);
+        app.update();
+        let now = streets(&mut app);
+        assert!(now[1] != was[1], "the new street is not drawn in its frame");
+        assert!(now[0] == was[0], "streets the edit left alone are drawn in its frame");
+        let last = redrawn(&mut app, &was[0]);
+        assert!(last[1] == now[1], "the new street is drawn twice");
+        for _ in 0..20 {
+            app.update();
+            assert_eq!(app.world().resource::<Sim>().world.leases_out(), 0, "the pool is at it again");
+        }
+        assert!(streets(&mut app) == last);
+    }
 }

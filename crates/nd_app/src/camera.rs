@@ -1999,7 +1999,7 @@ mod r25_camwalk_tests {
             .map(|k| Vec2::new(-half + (k % 200) as f32 / 200.0 * 2.0 * half, -half + (k / 200) as f32 / 200.0 * 2.0 * half))
             .find(|p| coast.at(*p).is_some_and(|s| s.d < -3.0 && s.up() > 9.0))
             .expect("a wide beach");
-        nd_procgen::drawn_ground::install(nd_procgen::drawn_ground::DrawnGround::new(&w));
+        let _drawn = nd_procgen::drawn_ground::TestGround::of(&w);
         let sand = coast.floor(p).unwrap();
         let eye = walk_eye_at(&w, p);
         assert!(sand > 0.5 && (eye - EYE_HEIGHT - sand).abs() < 0.35, "eye {eye} over sand at {sand}");

@@ -310,7 +310,7 @@ pub(super) fn walk_network_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighti
         for &b in &net.buildings {
             let Some(lot) = w.building_lot(b) else { continue };
             let Some(lot_id) = w.buildings.get(b).map(|x| x.lot) else { continue };
-            let ground = w.surface_height(lot.center) + 1.0;
+            let ground = nd_procgen::drawn_ground::surface(w, lot.center) + 1.0;
             let ring: Vec<Vec3> = lot.polygon.iter().map(|p| Vec3::new(p.x, ground, p.y)).collect();
             if ring.len() < 3 {
                 continue;

@@ -111,7 +111,6 @@ pub use pt_layers::{availability_color as parking_color, site_label as waste_sit
 mod lights;
 /// [chase-cam] What stands between the chase camera and its subject, cut away.
 mod cutaway;
-// [review] retaining walls at corner lots over a lower side street
 // [pt-visual] moored boats and beach boardwalks
 mod waterside;
 /// [r18-water] The residents' private boats and their home docks.
@@ -623,7 +622,7 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, sync_lane_arrows.in_set(SimSet::Sync).after(sync_signals).before(lift_spawned));
         app.add_systems(Update, sync_tolls.in_set(SimSet::Sync).after(sync_roads).before(lift_spawned));
         app.add_systems(Update, sync_ring_preview.in_set(SimSet::Sync).after(sync_preview).before(lift_spawned));
-        app.add_systems(Update, (holo::sync_draw_hologram, (plan_check::sync_plan_check, holo::sync_plan_holograms).chain()).in_set(SimSet::Sync).after(sync_preview).before(lift_spawned));
+        app.add_systems(Update, (holo::sync_draw_hologram, (plan_check::sync_plan_check, holo::sync_plan_holograms).chain()).in_set(SimSet::Sync).after(sync_preview).after(sync_landscape).before(lift_spawned));
         // [r19-hills] The way up a hill for the road being drawn.
         app.add_systems(Update, holo::sync_hill_offer.in_set(SimSet::Sync).after(holo::sync_draw_hologram).before(lift_spawned));
         app.add_systems(Update, (holo::sync_tunnel_hints, holo::ghost_centre_lines).in_set(SimSet::Sync));

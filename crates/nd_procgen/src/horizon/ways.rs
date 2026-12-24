@@ -29,6 +29,80 @@ pub struct WayEnd {
     pub kind: FarWayKind,
 }
 
+/// [r44-bends] A piece of one of the map's streets, highways and railways:
+/// its ends at the height it is drawn at, and how far it reaches either side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WayPiece {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub half: f32,
+}
+
+/// The map's ways that no ground may lie over, piece by piece: all but the
+/// tunnels and the footpaths. (`far_ground` minds those that run on past
+/// the map's edge.)
+pub fn way_pieces(w: &nd_sim::World) -> Vec<WayPiece> {
+    let z = |n: nd_sim::NodeId| w.road_z.get(n.0 as usize).copied().unwrap_or(0.0);
+    let open = |s: &nd_sim::Segment| !s.tunnel && s.kind != nd_sim::roads::RoadKind::Path;
+    w.roads
+        .alive_segments()
+        .filter(|(_, s)| open(s))
+        .map(|(id, s)| {
+            let (a, b) = w.roads.segment_points(id);
+            let half = if s.is_street() && !s.is_motorway() { s.corridor_half_width() } else { s.half_width() };
+            WayPiece { a: Vec3::new(a.x, z(s.a), a.y), b: Vec3::new(b.x, z(s.b), b.y), half }
+        })
+        .collect()
+}
+
+/// [r44-bends] For the tests and the probe: how many points of `ways` lie out
+/// past `edge` (the map's half side; every 2 m along and across them), and
+/// those with the far ground over them: where, and by how much.
+pub fn under_far_ground(ground: &super::FarGround, ways: &[WayPiece], edge: f32) -> (usize, Vec<(Vec2, f32)>) {
+    const SQUARE: f32 = 32.0;
+    let key = |v: f32| (v / SQUARE).floor() as i32;
+    let out = |p: Vec2| p.x.abs().max(p.y.abs()) > edge;
+    let mut points: Vec<(Vec2, f32, f32)> = Vec::new();
+    for way in ways {
+        let (a, b) = (Vec2::new(way.a.x, way.a.z), Vec2::new(way.b.x, way.b.z));
+        let side = (b - a).perp().normalize_or_zero() * way.half;
+        let (n, m) = ((a.distance(b) / 2.0).ceil().max(1.0) as i32, way.half.ceil().max(1.0) as i32);
+        for (i, j) in (0..=n).flat_map(|i| (0..=m).map(move |j| (i, j))).filter(|_| out(a) || out(b)) {
+            let t = i as f32 / n as f32;
+            let p = a.lerp(b, t) + side * (j as f32 / m as f32 * 2.0 - 1.0);
+            if out(p) {
+                points.push((p, way.a.y + (way.b.y - way.a.y) * t, 0.0));
+            }
+        }
+    }
+    let mut squares: std::collections::HashMap<(i32, i32), Vec<usize>> = Default::default();
+    for (k, (p, ..)) in points.iter().enumerate() {
+        squares.entry((key(p.x), key(p.y))).or_default().push(k);
+    }
+    let reach = points.iter().map(|(p, ..)| p.x.abs().max(p.y.abs())).fold(0.0, f32::max);
+    for m in &ground.ground {
+        for t in m.indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]));
+            let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
+            if lo.x > reach || lo.z > reach || hi.x < -reach || hi.z < -reach {
+                continue;
+            }
+            for (x, z) in (key(lo.x)..=key(hi.x)).flat_map(|x| (key(lo.z)..=key(hi.z)).map(move |z| (x, z))) {
+                for &k in squares.get(&(x, z)).into_iter().flatten() {
+                    let (p, y, over) = &mut points[k];
+                    let [pa, pb, pc] = [a, b, c].map(|v| Vec2::new(v.x, v.z) - *p);
+                    let (u, v, w) = (pb.perp_dot(pc), pc.perp_dot(pa), pa.perp_dot(pb));
+                    let sum = u + v + w;
+                    if sum.abs() > 1e-6 && [u, v, w].iter().all(|x| x / sum > -1e-4) {
+                        *over = over.max((u * a.y + v * b.y + w * c.y) / sum - *y);
+                    }
+                }
+            }
+        }
+    }
+    (points.len(), points.iter().filter(|q| q.2 > 0.0).map(|q| (q.0, q.2)).collect())
+}
+
 /// A way end's line on to the town it leads to (the nearest town ahead of
 /// it), a gentle curve leaving in the way's own direction; or straight on
 /// to the horizon when no town lies ahead.

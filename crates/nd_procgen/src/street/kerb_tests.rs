@@ -1,6 +1,6 @@
 use super::*;
 
-/// Top of a dropped kerb at a crossing: just proud of the asphalt.
+/// Top of a dropped curb at a crossing: just proud of the asphalt.
 const KERB_LOW: f32 = KERB_H - KERB_DROP;
 
 fn rich() -> LandValue {
@@ -296,7 +296,10 @@ fn corners_follow_the_slope_of_their_streets() {
 /// the outside of it as well, carriageway and sidewalk, right up to the
 /// corner and in the wedge between its two legs. (With one vertex at each
 /// mitered corner the outer lane lay up to 0.6 m low before the bend, under
-/// the lawn, and that high past it.) So it is where the lanes change.
+/// the lawn, and that high past it.) So it is where the lanes change. On the
+/// inside, where its two legs meet at one corner, it is back at its own
+/// height within twice the way to its sidewalk's corner. (It was so only at
+/// the leg's other end.)
 #[test]
 fn a_climbing_street_keeps_its_height_around_a_bend() {
     let grade = 0.1;
@@ -332,6 +335,15 @@ fn a_climbing_street_keeps_its_height_around_a_bend() {
                     let near = tops.over(p).map(|h| h - want).min_by(|a, b| a.abs().total_cmp(&b.abs()));
                     if near.is_none_or(|d| d.abs() > 0.03) {
                         off.push((along, o, near));
+                    }
+                }
+                if along.abs() > (hw + SIDEWALK) * (bend.abs().to_radians() * 0.5).tan() * 2.0 + 0.1 {
+                    for (o, up) in [(1.0, ASPHALT_Y), (hw - 0.3, ASPHALT_Y), (hw + SIDEWALK - 0.2, KERB_H - 0.01)].into_iter().take(if lanes == 2 { 3 } else { 2 }) {
+                        let p = dir * along - dir.perp() * out * o;
+                        let near = tops.over(p).map(|h| h - height(along) - up).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+                        if near.is_none_or(|d| d.abs() > 0.03) {
+                            off.push((along, -o, near));
+                        }
                     }
                 }
             }
@@ -657,5 +669,175 @@ fn a_junction_lies_no_higher_than_its_streets() {
         assert!(seen > 2000, "{seen}");
         wrong.sort_by(|a, b| (b.1 - b.3 .1).abs().total_cmp(&(a.1 - a.3 .1).abs()));
         assert!(wrong.is_empty(), "grade {grade}: {} of {seen} points off (where, top, the street's height there, lowest and highest street): {:?}", wrong.len(), &wrong[..wrong.len().min(6)]);
+    }
+}
+
+/// [r44-bends] Where two streets leave a junction side by side, one climbing
+/// and one falling, its asphalt steps between them. From no side does one see
+/// through the step: its upright piece faced one way only and the corner had
+/// none, so the sky showed in the middle of the road.
+#[test]
+fn no_one_sees_through_a_junctions_step() {
+    let arms = [(107.0f32, 0.08f32), (184.0, -0.06), (287.0, 0.0), (357.0, 0.03)].map(|(deg, grade)| (Vec2::from_angle(deg.to_radians()), grade));
+    let mut roads = RoadNetwork::default();
+    for (d, _) in arms {
+        roads.add_polyline(&[Vec2::ZERO, d * 120.0], 2, 2);
+    }
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    let heights: Vec<f32> = roads.nodes.iter().map(|n| 20.0 + arms.iter().map(|(d, grade)| grade * n.pos.dot(*d).max(0.0) * (n.pos.normalize_or_zero().dot(*d) > 0.99) as u8 as f32).sum::<f32>()).collect();
+    let g = draw(&roads, &net, &heights);
+    let mut tris: Vec<[Vec3; 3]> = Vec::new();
+    let mut asphalt = 0;
+    for (k, m) in [Asphalt, Paving, Concrete, Tactile].map(|s| g.get(s)).into_iter().enumerate() {
+        let corners = |t: &[u32]| [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]));
+        tris.extend(m.indices.chunks_exact(3).map(corners).filter(|t| t.iter().any(|p| p.length_squared() < 460.0 + p.y * p.y)));
+        if k == 0 {
+            asphalt = tris.len();
+        }
+    }
+    // Where the ray from `o` along `d` meets a triangle, and whether its face.
+    let hit = |o: Vec3, d: Vec3, t: &[Vec3; 3]| {
+        let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+        let p = d.cross(e2);
+        let det = e1.dot(p);
+        let s = (o - t[0]) / det;
+        let q = s.cross(e1);
+        let (u, v) = (s.dot(p), d.dot(q));
+        (det.abs() > 1e-6 && u > -1e-4 && v > -1e-4 && u + v < 1.0002).then(|| (e2.dot(q), det > 0.0))
+    };
+    // Where its asphalt lies all around: a slanting look from there does not
+    // leave it before it meets it.
+    let drawn = |p: Vec2| {
+        tris[..asphalt].iter().any(|t| {
+            let [a, b, c] = t.map(|v| Vec2::new(v.x, v.z) - p);
+            let turns = [a.perp_dot(b), b.perp_dot(c), c.perp_dot(a)];
+            turns.iter().all(|s| *s > 0.0) || turns.iter().all(|s| *s < 0.0)
+        })
+    };
+    let (mut through, mut looked) = (Vec::new(), 0);
+    for (x, y) in (-22..=22).flat_map(|x| (-22..=22).map(move |y| (x, y))) {
+        let p = Vec2::new(x as f32, y as f32) * 0.6 + 0.07;
+        if !(0..8).all(|k| drawn(p + Vec2::from_angle(k as f32 * 0.7854) * 2.5)) {
+            continue;
+        }
+        for k in 0..12 {
+            let d = Vec3::new((k as f32 * 0.5236).cos(), -0.5, (k as f32 * 0.5236).sin()).normalize();
+            let o = Vec3::new(p.x, 20.0, p.y) - d * 60.0;
+            let (mut face, mut back) = (f32::MAX, f32::MAX);
+            for (at, front) in tris.iter().filter_map(|t| hit(o, d, t)) {
+                let nearest = if front { &mut face } else { &mut back };
+                *nearest = nearest.min(at);
+            }
+            looked += 1;
+            if face == f32::MAX || back < face - 0.05 {
+                through.push((p, k * 30));
+            }
+        }
+    }
+    assert!(looked > 4000, "{looked}");
+    assert!(through.is_empty(), "seen through from {} of {looked} sides (where, looking to): {:?}", through.len(), &through[..through.len().min(8)]);
+}
+
+/// [r44-bends] The crosswalks and stop lines of a junction on a hill lie on
+/// its streets as they climb and fall away from it: at the junction's own
+/// height they hung in the air over one and were buried in the other.
+#[test]
+fn a_junctions_paint_lies_on_its_streets() {
+    let arms = [(0.0f32, 0.09f32), (90.0, -0.07), (180.0, -0.09), (275.0, 0.05)].map(|(deg, grade)| (Vec2::from_angle(deg.to_radians()), grade));
+    let mut roads = RoadNetwork::default();
+    for (d, _) in arms {
+        roads.add_polyline(&[Vec2::ZERO, d * 120.0], 2, 2);
+    }
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    let heights: Vec<f32> = roads.nodes.iter().map(|n| 20.0 + arms.iter().map(|(d, grade)| grade * n.pos.dot(*d).max(0.0) * (n.pos.normalize_or_zero().dot(*d) > 0.99) as u8 as f32).sum::<f32>()).collect();
+    let g = draw(&roads, &net, &heights);
+    let tops = crate::terrain::StreetTops::new(&g);
+    let mut off: Vec<(Vec2, f32)> = Vec::new();
+    let mut looked = 0;
+    for v in g.get(Paint).positions.iter().filter(|v| Vec2::new(v[0], v[2]).length() < 24.0) {
+        let p = Vec2::new(v[0], v[2]);
+        let Some(top) = tops.over(p).max_by(f32::total_cmp) else { continue };
+        looked += 1;
+        if !(-0.01..0.08).contains(&(v[1] - top)) {
+            off.push((p, v[1] - top));
+        }
+    }
+    off.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+    assert!(looked > 200, "{looked}");
+    assert!(off.is_empty(), "{} of {looked} points of paint off the asphalt (where, how far above it): {:?}", off.len(), &off[..off.len().min(8)]);
+}
+
+/// [r44-bends] Where a ramp leaves a highway on a slope, the asphalt between
+/// them climbs with both: at the highway's height along its lanes, at the
+/// ramp's on the ramp's outer edge and all across it once it is clear, and
+/// between the two elsewhere. It lay level at the junction's height.
+#[test]
+fn a_ramps_join_climbs_with_both_roads() {
+    for (grade, ramp_grade) in [(0.05f32, 0.02f32), (0.03, 0.06), (-0.04, -0.07), (0.05, 0.05)] {
+        let d = Vec2::from_angle(-13f32.to_radians());
+        let mut roads = RoadNetwork::default();
+        roads.add_polyline(&[Vec2::new(-300.0, 0.0), Vec2::ZERO, Vec2::new(300.0, 0.0)], 3, 0);
+        roads.add_polyline(&[Vec2::ZERO, d * 150.0], 2, 0);
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let heights: Vec<f32> = roads.nodes.iter().map(|n| 20.0 + if n.pos.y == 0.0 { grade * n.pos.x } else { ramp_grade * 150.0 }).collect();
+        let tops = crate::terrain::StreetTops::new(&draw(&roads, &net, &heights));
+        // To the highway's edge line, the ramp's, and the ramp's asphalt edge.
+        let (to_line, ramp_line, ramp_edge) = (1.5 * LANE_WIDTH + SHOULDER * 0.5, LANE_WIDTH + SHOULDER * 0.5, LANE_WIDTH + SHOULDER);
+        let (mut wrong, mut join, mut clear) = (Vec::new(), 0, 0);
+        for (x, y) in (0..=180).flat_map(|x| (-70..=0).map(move |y| (x, y))) {
+            let p = Vec2::new(x as f32, y as f32) * 0.5;
+            let (on_highway, on_ramp) = (20.0 + grade * p.x, 20.0 + ramp_grade * p.dot(d));
+            // Out from the highway's middle; from the ramp's, away from it.
+            let (out, off) = (-p.y, -p.dot(d.perp()));
+            // How far apart the two edge lines are here.
+            let gap = out - to_line - (off + ramp_line);
+            let (lo, hi) = if out < to_line - 0.1 {
+                (on_highway, on_highway)
+            } else if out < to_line + SHOULDER || off.abs() > ramp_edge - 0.1 {
+                continue; // The highway's own shoulder, or beside the ramp.
+            } else if gap > SHOULDER + 0.6 && off > 0.1 - ramp_line {
+                clear += 1;
+                (on_ramp, on_ramp)
+            } else {
+                join += 1;
+                // (Its outer edge at the ramp's own height, or near it.)
+                let far = if off > ramp_edge - 0.4 { on_ramp + (on_highway - on_ramp) * 0.25 } else { on_highway };
+                (far.min(on_ramp), far.max(on_ramp))
+            };
+            let top = tops.over(p).max_by(f32::total_cmp).map(|t| t - ASPHALT_Y);
+            if top.is_none_or(|t| t < lo - 0.04 || t > hi + 0.04) {
+                wrong.push((p, top, lo, hi));
+            }
+        }
+        assert!(join > 50 && clear > 200, "{join} points on the join, {clear} on the ramp alone");
+        assert!(wrong.is_empty(), "grades {grade} and {ramp_grade}: {} points off (where, top, from, to): {:?}", wrong.len(), &wrong[..wrong.len().min(6)]);
+    }
+}
+
+/// [r44-bends] A junction on a crest, a side street meeting one that goes on
+/// over the hill: along the far side its asphalt follows that street. It ran
+/// straight from mouth to mouth there and cut a notch into the crest, more
+/// than a meter deep where a steep roundabout goes over one.
+#[test]
+fn a_junction_on_a_crest_follows_its_streets() {
+    for grade in [0.05f32, 0.12] {
+        let mut roads = RoadNetwork::default();
+        roads.add_polyline(&[Vec2::new(-120.0, 0.0), Vec2::ZERO, Vec2::new(120.0, 0.0)], 2, 2);
+        roads.add_polyline(&[Vec2::ZERO, Vec2::new(0.0, 120.0)], 2, 2);
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let heights: Vec<f32> = roads.nodes.iter().map(|n| 20.0 - grade * n.pos.x.abs()).collect();
+        let tops = crate::terrain::StreetTops::new(&draw(&roads, &net, &heights));
+        let y = 0.4 - roads.segments[0].half_width();
+        let off: Vec<(f32, f32)> = (-40..=40)
+            .map(|k| k as f32 * 0.5)
+            .filter_map(|x| tops.over(Vec2::new(x, y)).max_by(f32::total_cmp).map(|top| (x, top - 20.0 + grade * x.abs())))
+            .collect();
+        assert!(off.len() > 75, "{}", off.len());
+        let far: Vec<_> = off.iter().filter(|(_, d)| !(0.0..0.12).contains(d)).collect();
+        assert!(far.is_empty(), "climbing {grade}: {} of {} points off the street (how far along, how far over it): {:?}", far.len(), off.len(), &far[..far.len().min(8)]);
     }
 }

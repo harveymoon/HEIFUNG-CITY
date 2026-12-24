@@ -116,7 +116,7 @@ fn parking_view(w: &World) -> ParkingView {
         .iter()
         .map(|(_, _, l, u)| {
             let c = traffic_color(*u);
-            let pts: Vec<Vec3> = l.polygon.iter().chain(l.polygon.first()).map(|p| Vec3::new(p.x, w.surface_height(*p) + 1.0, p.y)).collect();
+            let pts: Vec<Vec3> = l.polygon.iter().chain(l.polygon.first()).map(|p| Vec3::new(p.x, nd_procgen::drawn_ground::surface(w, *p) + 1.0, p.y)).collect();
             (pts, Color::linear_rgb(c[0] * 2.2, c[1] * 2.2, c[2] * 2.2))
         })
         .collect();
@@ -176,7 +176,7 @@ fn parking_labels(mut contexts: EguiContexts, sim: Res<Sim>, overlays: Res<Overl
     let mut shown = 0;
     for (id, b) in w.buildings.iter().filter(|(id, b)| public_lot(w, *id, b)) {
         let Some(l) = w.lots.get(b.lot) else { continue };
-        let at3 = Vec3::new(l.center.x, w.surface_height(l.center) + 2.0, l.center.y);
+        let at3 = Vec3::new(l.center.x, nd_procgen::drawn_ground::surface(w, l.center) + 2.0, l.center.y);
         if at3.distance(cam) > 1400.0 || shown > 200 {
             continue;
         }
@@ -463,7 +463,7 @@ fn density_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<super::L
                 .chain(l.polygon.first())
                 .map(|p| {
                     let q = *p + (l.center - *p).normalize_or_zero() * 1.2;
-                    Vec3::new(q.x, w.surface_height(q) + 0.8, q.y)
+                    Vec3::new(q.x, nd_procgen::drawn_ground::surface(w, q) + 0.8, q.y)
                 })
                 .collect();
             out.push((pts, Color::linear_rgb(c[0] * 1.8, c[1] * 1.8, c[2] * 1.8)));
@@ -509,7 +509,7 @@ fn living_density_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<s
                     .chain(l.polygon.first())
                     .map(|p| {
                         let q = *p + (l.center - *p).normalize_or_zero() * inset;
-                        Vec3::new(q.x, w.surface_height(q) + 0.8, q.y)
+                        Vec3::new(q.x, nd_procgen::drawn_ground::surface(w, q) + 0.8, q.y)
                     })
                     .collect()
             };
@@ -770,7 +770,7 @@ fn trash_labels(mut contexts: EguiContexts, sim: Res<Sim>, overlays: Res<Overlay
         }
     }
     for (p, text) in items {
-        let at3 = Vec3::new(p.x, w.surface_height(p) + 4.0, p.y);
+        let at3 = Vec3::new(p.x, nd_procgen::drawn_ground::surface(w, p) + 4.0, p.y);
         if at3.distance(cam) > 2200.0 {
             continue;
         }

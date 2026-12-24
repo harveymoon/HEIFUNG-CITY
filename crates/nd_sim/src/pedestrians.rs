@@ -399,6 +399,10 @@ pub struct Pedestrians {
     #[serde(skip)]
     pub held_by: BTreeMap<CitizenId, CitizenId>,
     pub riders: BTreeMap<CitizenId, Rider>,
+    /// [r44-tick] Everyone who set off since the last citizen's turn, for
+    /// `World::see_sent_off`.
+    #[serde(skip)]
+    pub(crate) sent_off: Vec<CitizenId>,
     /// Grid over the walk graph's crossings (their two ends), rebuilt with
     /// `crossings`, for a cyclist to find the ones ahead.
     #[serde(skip)]
