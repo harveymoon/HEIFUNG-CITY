@@ -68,6 +68,10 @@ pub(super) fn sync_taxis(mut commands: Commands, sim: Res<Sim>, assets: Res<Game
         if tr.cabs.get(&id).is_some_and(|(k, _)| *k == at) {
             continue;
         }
+        if !vr.ready(&sim, &mut meshes, &model, &assets.palette) {
+            tr.key = None;
+            continue;
+        }
         if let Some((_, es)) = tr.cabs.remove(&id) {
             for e in es {
                 commands.entity(e).despawn();

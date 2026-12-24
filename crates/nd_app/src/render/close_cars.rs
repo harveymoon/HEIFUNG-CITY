@@ -25,7 +25,7 @@ use super::vehicles::{near_range, near_visibility, CarDetail, Rolls, VehicleRend
 use super::*;
 use crate::camera::OrbitCamera;
 use bevy::mesh::MeshTag;
-use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
+use bevy::tasks::{block_on, Task};
 use nd_procgen::people_near::{near_extras, seated_person_mesh, NearKey};
 use nd_procgen::vehicles::{vehicle_mesh_near, NearDetail, Seat};
 use nd_sim::{CitizenId, VehicleModel};
@@ -363,7 +363,7 @@ pub(super) fn sync_close_cars(
         let Some(set) = cc.sets.get_mut(&up.key) else {
             if cc.jobs.len() < JOBS && !cc.jobs.contains_key(&up.key) {
                 let (key, pal) = (up.key, assets.palette.clone());
-                cc.jobs.insert(key, AsyncComputeTaskPool::get().spawn(async move { build(&key, &pal) }));
+                cc.jobs.insert(key, super::first_build::pool().spawn(async move { build(&key, &pal) }));
             }
             continue;
         };

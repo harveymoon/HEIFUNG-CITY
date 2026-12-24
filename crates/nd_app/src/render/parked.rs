@@ -56,6 +56,10 @@ pub(super) fn sync_parked_cars(mut commands: Commands, sim: Res<Sim>, assets: Re
         if pr.cars.get(&vid).is_some_and(|(k, _, _)| *k == at) {
             continue;
         }
+        if !vr.ready(&sim, &mut meshes, &car.model, &assets.palette) {
+            pr.key = None;
+            continue;
+        }
         if let Some((_, e, clamp)) = pr.cars.remove(&vid) {
             commands.entity(e).despawn();
             if let Some(c) = clamp {

@@ -47,6 +47,10 @@ pub(super) fn sync_ferry_lanes(mut commands: Commands, sim: Res<Sim>, assets: Re
     if key == fr.key && !sim.full_rebuild {
         return;
     }
+    // (All are asked for: `all` would stop at the first.)
+    if lorries.iter().filter(|l| !vr.ready(&sim, &mut meshes, &l.2, &assets.palette)).count() > 0 {
+        return;
+    }
     for e in fr.ents.drain(..) {
         commands.entity(e).despawn();
     }

@@ -38,12 +38,16 @@ pub(super) fn sync_food_trucks(mut commands: Commands, sim: Res<Sim>, assets: Re
         if fr.trucks.get(&id).is_some_and(|(k, o, _)| *k == at && *o == open) && !sim.full_rebuild {
             continue;
         }
+        let model = nd_sim::VehicleModel { boxed: open as u8, ..model };
+        if !vr.ready(&sim, &mut meshes, &model, &assets.palette) {
+            fr.key = None;
+            continue;
+        }
         if let Some((_, _, es)) = fr.trucks.remove(&id) {
             for e in es {
                 commands.entity(e).despawn();
             }
         }
-        let model = nd_sim::VehicleModel { boxed: open as u8, ..model };
         let v = vr.variant(&mut meshes, &model, &assets.palette);
         let finish = vr.finish_of(model.class);
         let pose = Transform::from_translation(Vec3::new(p.x, 0.05, p.y)).with_rotation(Quat::from_rotation_y(-heading));

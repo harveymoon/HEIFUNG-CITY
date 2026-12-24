@@ -277,6 +277,8 @@ pub(super) fn vehicle_draw_stats(far: Query<(&CarFar, &ViewVisibility, &Mesh3d)>
 #[derive(Resource, Default)]
 pub(super) struct VehicleRender {
     pub(super) variants: HashMap<nd_sim::VehicleModel, VariantMeshes>,
+    /// [r45-cars] Variants being built beside the frame ([`VehicleRender::ready`]).
+    jobs: HashMap<nd_sim::VehicleModel, bevy::tasks::Task<NewVariant>>,
     /// [r17-cars] The one paint every vehicle body wears (`car_paint`).
     pub(super) paint: Option<Handle<super::car_paint::CarPaintMaterial>>,
     /// [r45-cars] Its clear copy, for the closest models' windows.
@@ -380,8 +382,40 @@ impl VehicleRender {
         self.fx = Some(materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, alpha_mode: AlphaMode::Add, ..default() }));
     }
 
+    /// [r45-cars] Whether `model`'s variant can be drawn this frame. One not
+    /// met before is built beside the frame where renderer work may run
+    /// there (its near model takes some 15 ms): its vehicle is drawn the
+    /// frame after it is done. (A job nobody waits for any more is taken by
+    /// the next of its kind.)
+    pub(super) fn ready(&mut self, sim: &Sim, meshes: &mut Assets<Mesh>, model: &nd_sim::VehicleModel, pal: &nd_procgen::Palette) -> bool {
+        let key = nd_procgen::vehicles::variant_key(model);
+        if self.variants.contains_key(&key) {
+            return true;
+        }
+        match self.jobs.get(&key) {
+            Some(j) if !j.is_finished() => false,
+            Some(_) => {
+                let built = self.jobs.remove(&key).map(bevy::tasks::block_on);
+                self.add_variants(meshes, built.into_iter().collect());
+                true
+            }
+            None if super::cell_jobs::off_thread(sim) => {
+                let (pal, handles, out) = (pal.clone(), meshes.get_handle_provider(), super::first_build::Out::new());
+                self.jobs.insert(
+                    key,
+                    super::first_build::pool().spawn(async move {
+                        let _out = out;
+                        new_variant(&key, &pal, &handles)
+                    }),
+                );
+                false
+            }
+            None => true,
+        }
+    }
+
     /// The meshes of a model's variant in the palette's paints, built once
-    /// per variant.
+    /// per variant (here and now, unless it is [`VehicleRender::ready`]).
     pub(super) fn variant(&mut self, meshes: &mut Assets<Mesh>, model: &nd_sim::VehicleModel, pal: &nd_procgen::Palette) -> VariantMeshes {
         let key = nd_procgen::vehicles::variant_key(model);
         self.variants.entry(key).or_insert_with(|| build_variant(&mut |m| meshes.add(m), &key, pal)).clone()
@@ -406,23 +440,28 @@ pub(super) struct NewVariant {
     meshes: Vec<(AssetId<Mesh>, Mesh)>,
 }
 
-/// [r38-load] The variants of every vehicle in the city not `known` yet, on
-/// a few threads (a first load built some 100 of them in one frame, 0.9 s).
+/// [r38-load] Build a variant off the frame.
+fn new_variant(key: &nd_sim::VehicleModel, pal: &nd_procgen::Palette, handles: &bevy::asset::AssetHandleProvider) -> NewVariant {
+    let mut meshes = Vec::new();
+    let mut add = |m: Mesh| {
+        let h: Handle<Mesh> = handles.reserve_handle().typed();
+        meshes.push((h.id(), m));
+        h
+    };
+    let drawn = build_variant(&mut add, key, pal);
+    NewVariant { key: *key, drawn, meshes }
+}
+
+/// [r38-load] The variants of every vehicle in the city not `known` yet (and
+/// of the emergency services'), on a few threads (a first load built some
+/// 100 of them in one frame, 0.9 s).
 pub(super) fn new_variants(w: &World, pal: &nd_procgen::Palette, known: &HashSet<nd_sim::VehicleModel>, handles: &bevy::asset::AssetHandleProvider) -> Vec<NewVariant> {
     let road = w.traffic.cars.iter().map(|(id, c)| car_model(w, id, c));
     let owned = w.vehicles.cars.iter().map(|(_, c)| c.model);
+    let units = nd_sim::UnitKind::ALL.into_iter().map(unit_model);
     let mut seen = HashSet::new();
-    let keys: Vec<nd_sim::VehicleModel> = road.chain(owned).map(|m| nd_procgen::vehicles::variant_key(&m)).filter(|k| !known.contains(k) && seen.insert(*k)).collect();
-    super::mesh_util::par_map(&keys, 2, |key| {
-        let mut meshes = Vec::new();
-        let mut add = |m: Mesh| {
-            let h: Handle<Mesh> = handles.reserve_handle().typed();
-            meshes.push((h.id(), m));
-            h
-        };
-        let drawn = build_variant(&mut add, key, pal);
-        NewVariant { key: *key, drawn, meshes }
-    })
+    let keys: Vec<nd_sim::VehicleModel> = road.chain(owned).chain(units).map(|m| nd_procgen::vehicles::variant_key(&m)).filter(|k| !known.contains(k) && seen.insert(*k)).collect();
+    super::mesh_util::par_map(&keys, 2, |key| new_variant(key, pal, handles))
 }
 
 /// A variant's meshes, each kept by `add`.
@@ -578,6 +617,12 @@ pub(super) fn sync_cars(
     let f = sim.frac();
     for (id, car) in traffic.cars.iter() {
         let model = car_model(&sim.world, id, car);
+        // [r45-cars] New, or it looks different: as it was until its
+        // variant is built.
+        let drawn = vr.models.get(&id) == Some(&model) && state.cars.contains_key(&id);
+        if !drawn && !vr.ready(&sim, &mut meshes, &model, &assets.palette) {
+            continue;
+        }
         // [K34] It looks different (a trailer's box, a load gone, a convoy
         // the police car has left): drawn again.
         if vr.models.get(&id).is_some_and(|m| *m != model) {
@@ -1265,5 +1310,41 @@ mod wheel_tests {
         assert!(steer_angle(2.6, 0.05, -1.0) < 0.0);
         assert_eq!(steer_angle(2.6, 0.05, 0.0), 0.0);
         assert!(steer_angle(2.6, 3.0, 0.1) <= LOCK);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [r45-cars] While the sim runs on its thread a variant the city has
+    /// not driven before is built beside the frame, once, and is whole when
+    /// it is ready; without the thread it is built in the frame.
+    #[test]
+    fn a_new_variant_is_built_beside_the_frame() {
+        let (mut vr, mut meshes, pal) = (VehicleRender::default(), Assets::<Mesh>::default(), nd_procgen::Palette::default());
+        let model = |body| nd_sim::VehicleModel { body, ..default() };
+        let mut sim = Sim::new();
+        assert!(vr.ready(&sim, &mut meshes, &model(nd_sim::BodyType::Sedan), &pal) && vr.jobs.is_empty());
+        sim.paused = false;
+        for _ in 0..1000 {
+            sim.advance(1.0);
+            if sim.world.threaded() {
+                break;
+            }
+        }
+        let suv = model(nd_sim::BodyType::Suv);
+        assert!(!vr.ready(&sim, &mut meshes, &suv, &pal), "built in the frame");
+        assert!(vr.variants.is_empty() && vr.jobs.len() == 1);
+        while !vr.ready(&sim, &mut meshes, &suv, &pal) {
+            assert_eq!(vr.jobs.len(), 1);
+            std::thread::yield_now();
+        }
+        assert!(vr.jobs.is_empty() && vr.variants.len() == 1);
+        let v = vr.variant(&mut meshes, &suv, &pal);
+        let near = v.near.expect("a near model");
+        for h in [&v.body, &v.lights, &near.body, &near.rolling, &near.lights] {
+            assert!(meshes.get(h).is_some_and(|m| m.count_vertices() > 0));
+        }
     }
 }
