@@ -8,12 +8,17 @@ use crate::junctions::CrossingUpgrade;
 use crate::world::bridge_riders_tests::{bridged_path, ride_over};
 use crate::world::test_util::{inside_each_other, more_people};
 
-/// Riders standing two abreast from `from` on along `d`, a row every two
-/// meters, set back there before every tick.
+/// Riders standing two abreast from `from` on along `d`, as close as in a
+/// queue, set back there before every tick.
 fn full(w: &mut World, ids: &[CitizenId], from: Vec2, d: Vec2) {
     for (row, two) in ids.chunks(2).enumerate() {
-        stand(w, two, from + d * (2.0 * row as f32), d);
+        stand(w, two, from + d * (FOLLOW_GAP * row as f32), d);
     }
+}
+
+/// How many riders it takes for `full` to be `length` long.
+fn to_fill(length: f32) -> usize {
+    2 * (length / FOLLOW_GAP).ceil() as usize
 }
 
 /// People standing in both places abreast from `from` on along `d`, a meter
@@ -38,8 +43,7 @@ fn a_queue_at_the_line_never_stacks_up() {
     let path = shoulder(&w, centre, out, mid_out + CROSSWALK_HALF + 60.0, -80.0);
     let d = (path[1] - path[0]).normalize();
     let far = on_path(&path, centre, out, -(mid_out + CROSSWALK_HALF + 1.0));
-    let rows = (path[1].distance(far) / 2.0) as usize + 1;
-    let mut ids = more_people(&mut w, 12 + rows * 2);
+    let mut ids = more_people(&mut w, 12 + to_fill(path[1].distance(far)));
     let ahead = ids.split_off(12);
     let mut most = 0;
     for t in 0..40 {
@@ -55,6 +59,37 @@ fn a_queue_at_the_line_never_stacks_up() {
     assert!(most >= 8, "a queue: {most} stood at once");
 }
 
+/// Riders come two abreast to a corner and turn into a street where cars park:
+/// there they ride one behind the other, each to a place of their own. (Both
+/// abreast took the one there was.)
+#[test]
+fn two_abreast_go_one_behind_the_other_beside_parked_cars() {
+    let mut w = town();
+    let (cr, _, _, centre, out) = arm(&w);
+    let line = out_of(w.walk.crossings[cr as usize].mid, centre, out) + CROSSWALK_HALF;
+    let (way, right) = right_turn(&w, centre, out, line + 60.0);
+    let sid = w.roads.nearest_street(centre + right * 80.0).expect("the street to the right").0;
+    assert!(w.kerb_parking(sid), "cars park along it");
+    let off = w.roads.segment(sid).half_width() - crate::world::trips::travel::BESIDE_PARKED;
+    let beside = |s: f32| centre + right * s + right.perp() * off;
+    let path = vec![way[0], way[1], beside(line + 2.0), beside(200.0)];
+    let mut ids = more_people(&mut w, 12 + 2 * 19);
+    let block = ids.split_off(12);
+    for t in 0..90 {
+        for &id in ids.iter().skip(2 * t).take(2) {
+            rider(&mut w, id, 100 + t as u64, path.clone());
+        }
+        crowd(&mut w, &block, beside(line + 45.0), right);
+        run(&mut w, 1);
+        let here = &ids[..(2 * t + 2).min(12)];
+        assert_eq!(inside_each_other(&w, here), 0, "minute {t}: one inside another");
+    }
+    let there: Vec<CitizenId> = ids.iter().copied().filter(|&id| out_of(w.citizens[id].pos, centre, right) > line + 4.0).collect();
+    assert!(there.len() >= 8, "around the corner: {}", there.len());
+    let abreast: Vec<Vec2> = there.iter().filter(|&&id| w.rider_slot(id) == 0 && !w.wheeling_bike(id)).map(|&id| w.citizens[id].pos).collect();
+    assert!(abreast.is_empty(), "beside another, not behind: {abreast:?}");
+}
+
 /// One rider waits at the line for room in the street to the right, which is
 /// full; the next one goes straight on, and is gone with the green.
 #[test]
@@ -66,8 +101,7 @@ fn who_waits_for_one_way_out_holds_up_nobody_going_out_by_another() {
     let corner = way[0] - out * (way[0] - way[2]).dot(out);
     let turn = vec![way[0], corner, way[3]];
     let from = way[2] + right * (line - 1.0);
-    let rows = (way[3].distance(from) / 2.0) as usize + 1;
-    let mut ids = more_people(&mut w, 2 + rows * 2);
+    let mut ids = more_people(&mut w, 2 + to_fill(way[3].distance(from)));
     let ahead = ids.split_off(2);
     let straight = shoulder(&w, centre, out, line + STOP_SHORT + 1.0 + FOLLOW_GAP, -80.0);
     // At the start of the green.
@@ -164,7 +198,7 @@ fn who_finds_no_room_walks_the_bike_on_past_the_queue() {
     let path = shoulder(&w, centre, out, mid_out + CROSSWALK_HALF + STOP_SHORT + 0.5, -120.0);
     let d = (path[1] - path[0]).normalize();
     let far = on_path(&path, centre, out, -(mid_out + CROSSWALK_HALF + 1.0));
-    let mut ids = more_people(&mut w, 1 + 15 * 2);
+    let mut ids = more_people(&mut w, 1 + to_fill(30.0));
     let ahead = ids.split_off(1);
     rider(&mut w, ids[0], 7, path.clone());
     let mut back_on = None;
@@ -180,7 +214,7 @@ fn who_finds_no_room_walks_the_bike_on_past_the_queue() {
         }
     }
     let (t, at) = back_on.expect("walked past, and got back on");
-    let end = -(mid_out + CROSSWALK_HALF + 1.0 + 2.0 * 14.0);
+    let end = -(mid_out + CROSSWALK_HALF + 1.0 + 28.0);
     assert!(at < end, "back on {at:.0} m out after {t} minutes, past the queue's end at {end:.0} m");
 }
 
@@ -195,9 +229,9 @@ fn who_can_go_nowhere_keeps_their_place() {
     let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
     let path = shoulder(&w, centre, out, mid_out + CROSSWALK_HALF + 90.0, mid_out + CROSSWALK_HALF + 5.0);
     let d = (path[1] - path[0]).normalize();
-    // Eighteen rows, me in the seventh, then a crowd in the way.
-    let mut ids = more_people(&mut w, 2 * 18 + 2 * 19);
-    let block = ids.split_off(2 * 18);
+    // A queue, me in its seventh row, then a crowd in the way.
+    let mut ids = more_people(&mut w, to_fill(36.0) + 2 * 19);
+    let block = ids.split_off(to_fill(36.0));
     let (from, me) = (path[0] + d * 10.0, ids[12]);
     let slot = |w: &World| w.peds.riders.get(&me).copied();
     let mut was = None;
@@ -259,13 +293,14 @@ fn who_comes_out_to_a_full_street_waits_by_the_door() {
     let d = (path[1] - path[0]).normalize();
     let on = path[0] + d * 40.0;
     let door = on + d.perp() * (crate::roads::SHOULDER * 0.5 + crate::zoning::SIDEWALK);
-    let mut ids = more_people(&mut w, 12 + 2 * 26 + 2 * 19);
-    let block = ids.split_off(12 + 2 * 26);
+    let mut ids = more_people(&mut w, 12 + to_fill(52.0) + 2 * 19);
+    let block = ids.split_off(12 + to_fill(52.0));
     let ahead = ids.split_off(12);
     let (mut most, mut by_the_door) = (0, 0);
     for t in 0..90 {
         if let Some(&id) = ids.get(t) {
-            rider(&mut w, id, 100 + t as u64, vec![door, on, path[1]]);
+            rider(&mut w, id, 100 + t as u64, vec![on, path[1]]);
+            (w.citizens[id].pos, w.citizens[id].prev_pos) = (door, door);
         }
         full(&mut w, &ahead, on - d * 12.0, d);
         crowd(&mut w, &block, on + d * 40.0, d);
@@ -287,12 +322,14 @@ fn who_comes_out_to_a_full_street_waits_by_the_door() {
 #[test]
 fn who_finds_no_room_beside_the_stairs_walks_on() {
     let mut w = bridged_path();
+    w.add_road(&[Vec2::new(150.0, -100.0), Vec2::new(150.0, 100.0)], 1, 1);
+    run(&mut w, 1);
     let way = ride_over(&w, Vec2::new(0.0, -160.0), Vec2::new(300.0, 0.0));
     let down = way.iter().rposition(|&p| w.walk.level_at_node(p) > 0.0).unwrap();
     let k = (down + 1..way.len() - 1).find(|&k| way[k].distance(way[k + 1]) > 80.0).expect("on along the avenue");
     let (on, d) = (way[k], (way[k + 1] - way[k]).normalize());
-    let mut ids = more_people(&mut w, 12 + 2 * 35 + 2 * 19);
-    let block = ids.split_off(12 + 2 * 35);
+    let mut ids = more_people(&mut w, 12 + to_fill(70.0) + 2 * 19);
+    let block = ids.split_off(12 + to_fill(70.0));
     let ahead = ids.split_off(12);
     let mut most = 0;
     for t in 0..90 {

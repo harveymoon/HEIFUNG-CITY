@@ -542,7 +542,7 @@ impl World {
                 let start = path[step.saturating_sub(1)];
                 (t.pos, t.seed, base, dir, (start, path[*step]), base.distance(start).min(speed))
             };
-            let room = self.leg_room(leg.0, leg.1);
+            let (room, _) = self.walk_leg(leg.0, leg.1);
             let keep = crate::pedestrians::KEEP_SPREAD;
             let side = (keep.0 + (keep.1 - keep.0) * crate::hash::hash01(seed, 0x5eed, 1)).clamp(room.0, room.1.max(room.0));
             let stride = crate::standing::Stride { me: crate::standing::visitor(id), level: 0.0, start: pos, base, dir, side, room, back: gone, space: crate::pedestrians::PERSONAL_SPACE };

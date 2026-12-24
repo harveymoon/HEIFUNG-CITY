@@ -337,7 +337,8 @@ impl World {
                 // At the stop itself, not the time it took to get there: in a
                 // long queue at a busy light everybody went on past the rest.
                 let tick = self.clock.tick;
-                let queue = self.peds.riders.get(&id).map_or(0, |r| match r.waiting {
+                let r = self.peds.riders.get(&id);
+                let queue = r.map_or(0, |r| match r.waiting {
                     Some((_, since)) if tick.saturating_sub(if r.line_since > 0 { r.line_since } else { since }) <= super::riders::QUEUE_HEAD_TICKS => 1,
                     Some(_) => 0,
                     None if r.queue > 0 => r.queue + 1,
@@ -345,10 +346,11 @@ impl World {
                 });
                 let moved = if queue == 1 { Vec2::ZERO } else { c.pos - c.prev_pos };
                 riders.insert(id, (false, bike_cell(c.pos)));
-                let (level, slot) = (self.rider_level(c), self.rider_slot(id));
+                let level = self.rider_level(c);
+                let (slot, side) = super::riders::place_of(id, r);
                 let fwd = Vec2::from_angle(c.heading);
-                let at = c.pos + crate::rider_pose::lane_offset(self, id, c.heading);
-                let (over, on_foot, waits) = self.peds.riders.get(&id).map_or((0.0, false, false), |r| (r.over, r.on_foot.is_some(), r.waiting.is_some()));
+                let at = c.pos + fwd.perp() * side;
+                let (over, on_foot, waits) = r.map_or((0.0, false, false), |r| (r.over, r.on_foot.is_some(), r.waiting.is_some()));
                 match (c.pos == c.prev_pos || on_foot && waits, on_foot) {
                     (true, true) => room.stand(id, at, over),
                     (true, false) => room.bike(id, at, fwd, at, fwd, over),
@@ -1176,8 +1178,7 @@ impl World {
         let (leg_idx, leg) = (*idx, (*idx < path.len()).then(|| (leg_start_of(path, *idx, w.base), path[*idx])));
         // [emergency] The width this leg offers.
         if let Some((a, b)) = leg.filter(|_| w.room_leg != leg_idx) {
-            w.room = self.leg_room(a, b);
-            w.plain = self.leg_is_plain(a, b, PLAIN_REACH);
+            (w.room, w.plain) = self.walk_leg(a, b);
             w.room_leg = leg_idx;
         }
         w.over = if w.plain || leg.is_none() { 0.0 } else { self.level_over_ground(TravelMode::Walk, path, leg_idx, w.base) };

@@ -197,16 +197,25 @@ impl Room {
 
     /// Room for a bike at `at` pointing `fwd`: no body within `space` of it.
     pub fn bike_free(&self, at: Vec2, fwd: Vec2, level: f32, me: u64, space: f32) -> bool {
-        self.bike_free_but(at, fwd, level, me, space, |_| false)
+        self.bike_back_off(at, fwd, level, me, space, |_| false) == 0.0
     }
 
-    /// The same, but for the citizens' bodies that are no matter (`but`).
-    pub fn bike_free_but(&self, at: Vec2, fwd: Vec2, level: f32, me: u64, space: f32, but: impl Fn(CitizenId) -> bool) -> bool {
-        [0.0, BIKE_REACH, -BIKE_REACH].into_iter().all(|k| {
-            let mut free = true;
-            self.each(When::End, at + fwd * k, level, me, space, |b, _| free = free && b.who >> 63 == 0 && but(slotmap::KeyData::from_ffi(b.who).into()));
-            free
-        })
+    /// How far a bike at `at` pointing `fwd` would have to back off from
+    /// everybody within `space` of it, meters: 0, there is room for it. But
+    /// for the citizens' bodies that are no matter (`but`).
+    pub fn bike_back_off(&self, at: Vec2, fwd: Vec2, level: f32, me: u64, space: f32, but: impl Fn(CitizenId) -> bool) -> f32 {
+        let mut off = 0.0f32;
+        self.each(When::End, at, level, me, BIKE_REACH + space, |b, _| {
+            let rel = b.at - at;
+            let (along, aside) = (rel.dot(fwd), rel.perp_dot(fwd));
+            // (From the nearest of the bike's three spots of ground.)
+            let near = along - BIKE_REACH * (along / BIKE_REACH).round().clamp(-1.0, 1.0);
+            let room = space * space - aside * aside;
+            if near * near < room && !(b.who >> 63 == 0 && but(slotmap::KeyData::from_ffi(b.who).into())) {
+                off = off.max(BIKE_REACH + room.sqrt() - along);
+            }
+        });
+        off
     }
 
     /// Everybody but `me` within `reach` of `p` at `when`.

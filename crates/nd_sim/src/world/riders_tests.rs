@@ -1890,6 +1890,10 @@ fn riders_each_in_the_way_of_the_next_all_get_away() {
         path.push(middle + (path[40] - middle) * 12.0);
         let at = path[0];
         rider(&mut w, id, 1 + k as u64, path);
+        // (Under way, not just out of a door.)
+        if let Activity::Traveling { idx, .. } = &mut w.citizens[id].activity {
+            *idx = 1;
+        }
         at
     }).collect();
     run(&mut w, 3);

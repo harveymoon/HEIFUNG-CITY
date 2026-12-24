@@ -258,6 +258,10 @@ impl Table {
 /// What a leg of a ride is like: `Rider::plain` and `Rider::parked`.
 pub(super) type RideLeg = (bool, Option<SegmentId>);
 
+/// What a leg of a walk is like: the room either side of it (`walk_room`), and
+/// `Walker::plain`.
+pub(super) type WalkLeg = ((f32, f32), bool);
+
 /// The places of the spots in use, and what they are found from. Not saved,
 /// and worth nothing but time: found again from the city as it is.
 #[derive(Clone, Debug, Default)]
@@ -271,7 +275,7 @@ pub(crate) struct Places {
     lot_grid: Grid,
     /// The room either side of a leg of a walk (`World::walk_room`), by its
     /// ends.
-    rooms: FastMap<[u32; 4], (f32, f32)>,
+    rooms: FastMap<[u32; 4], WalkLeg>,
     /// The legs ridden (`World::ride_leg`), by their ends and the plan.
     rides: FastMap<u64, RideLeg>,
     /// Where each of those who stand was last found to stand well.
@@ -279,11 +283,16 @@ pub(crate) struct Places {
 }
 
 impl World {
+    /// What the places kept were worked out for.
+    fn places_key(&self) -> (u64, u64, usize, usize) {
+        (self.walk.version, self.roads.version, self.lots.len(), self.buildings.len())
+    }
+
     /// The places kept, up to date with the city: taken out of the world to
     /// work with (`put_places` when done).
     fn take_places(&mut self) -> Places {
         let mut p = std::mem::take(&mut self.peds.places);
-        let key = (self.walk.version, self.roads.version, self.lots.len(), self.buildings.len());
+        let key = self.places_key();
         if p.key != key || (p.lots.is_empty() && !self.lots.is_empty()) {
             if (p.key.0, p.key.1, p.key.2) != (key.0, key.1, key.2) || p.lots.is_empty() {
                 p.lots = self.lots.keys().collect();
@@ -524,29 +533,30 @@ impl World {
         self.free_place(spot, me, from, reach).or_else(|| self.free_place(Spot::around(from, level), me, from, reach)).unwrap_or(from)
     }
 
-    /// The room either side of the leg `a` to `b` of a walk (`walk_room`),
-    /// kept: every walker of the day comes by.
-    pub(super) fn leg_room(&mut self, a: Vec2, b: Vec2) -> (f32, f32) {
+    /// What the leg `a` to `b` of a walk is like, kept: every walker of the
+    /// day comes by.
+    pub(super) fn walk_leg(&mut self, a: Vec2, b: Vec2) -> WalkLeg {
         let k = [a.x.to_bits(), a.y.to_bits(), b.x.to_bits(), b.y.to_bits()];
+        if let Some(leg) = self.peds.places.rooms.get(&k).filter(|_| self.peds.places.key == self.places_key()) {
+            return *leg;
+        }
         let mut places = self.take_places();
-        let room = *places.rooms.get(&k).unwrap_or(&(f32::NAN, 0.0));
-        let room = if room.0.is_nan() {
-            let (lo, hi) = self.walk_room(a, b);
-            let r = self.between_buildings(&places, a, b, lo, hi);
-            places.rooms.insert(k, r);
-            r
-        } else {
-            room
-        };
+        let (lo, hi) = self.walk_room(a, b);
+        let leg = (self.between_buildings(&places, a, b, lo, hi), self.leg_is_plain(a, b, super::pedestrians::PLAIN_REACH));
+        places.rooms.insert(k, leg);
         self.peds.places = places;
-        room
+        leg
     }
 
-    /// What the leg `a` to `b` of a ride is like, kept as `leg_room` is.
+    /// The same of a ride.
     pub(super) fn ride_leg(&mut self, a: Vec2, b: Vec2) -> RideLeg {
         let k = [a.x, a.y, b.x, b.y].into_iter().fold(self.plan_version, |h, v| crate::hash::mix(h, v.to_bits() as u64));
+        if let Some(leg) = self.peds.places.rides.get(&k).filter(|_| self.peds.places.key == self.places_key()) {
+            return *leg;
+        }
         let mut places = self.take_places();
-        let leg = *places.rides.entry(k).or_insert_with(|| (self.leg_is_plain(a, b, super::pedestrians::PLAIN_REACH), self.beside_parked_cars(a, b)));
+        let leg = (self.leg_is_plain(a, b, super::pedestrians::PLAIN_REACH), self.beside_parked_cars(a, b));
+        places.rides.insert(k, leg);
         self.peds.places = places;
         leg
     }
