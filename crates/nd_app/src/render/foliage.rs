@@ -527,7 +527,9 @@ fn leaf_colour(c: vec3<f32>, tag: u32, uv: vec2<f32>, plant: vec2<f32>) -> vec3<
     }
     if foliage.wind.w > 0.5 && foliage.lod.z > 0.0 {
         // The atlas cell: the tropical, conifer and frond cells stay green.
-        let cell = u32(clamp(floor(uv.x * 4.0), 0.0, 3.0)) + 4u * u32(clamp(floor((1.0 - uv.y) * 2.0), 0.0, 1.0));
+        // (A crown's middle has its u one atlas to the left:
+        // `LeafCell::in_core`.)
+        let cell = u32(clamp(floor(select(uv.x, uv.x + 1.0, uv.x < 0.0) * 4.0), 0.0, 3.0)) + 4u * u32(clamp(floor((1.0 - uv.y) * 2.0), 0.0, 1.0));
         if cell < 4u || cell == 7u {
             let h = f_hash(floor(plant * 2.0) + vec2<f32>(7.0, 3.0));
             let a = clamp(foliage.lod.z * 1.7 - h * 0.7, 0.0, 1.0);
