@@ -128,14 +128,14 @@ def vertex_normals(p, t):
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
 
 
-INSIDE = 9  # the band of linings
+INSIDE = 9  # the band of linings; from here on, those of trims
 
 
 def own_sides(p, vp, t, band):
     """The normals of places by the faces of each side they are on: where the
     outside of a hem and its lining meet, each has its own. (outside, lining,
     where there is an outside)"""
-    out, lining = (vertex_normals(p, vp[t[s]]) for s in (band[t[:, 0]] != INSIDE, band[t[:, 0]] == INSIDE))
+    out, lining = (vertex_normals(p, vp[t[s]]) for s in (band[t[:, 0]] < INSIDE, band[t[:, 0]] >= INSIDE))
     return out, lining, np.linalg.norm(out, axis=1) > 0.5
 
 
@@ -152,7 +152,7 @@ def dressed(parts, body, names, mix, level, face=None, turns=None, colors=None):
         p = part.shape(mix, face if face is not None else ())[: k[0]]
         outer, lining, there = own_sides(p, part.p, t, part.band)
         ids = part.p[: k[1]]
-        inner = (part.band[: k[1]] == INSIDE)[:, None]
+        inner = (part.band[: k[1]] >= INSIDE)[:, None]
         nr = np.where(inner, lining[ids], outer[ids]) + np.where(inner & there[ids][:, None], 0, part.lift[level][ids])
         nr /= np.maximum(np.linalg.norm(nr, axis=1, keepdims=True), 1e-9)
         at = p[ids]

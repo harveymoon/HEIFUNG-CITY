@@ -69,10 +69,10 @@ def top(kit, name, sleeve, hem, wide=0.74, front=0.88, room=1.0, sleeve_room=0.1
 
     def hem_of(at, part):
         if part in (ARM_L, ARM_R):
-            return Hem(0.035, 0.30)
+            return Hem(0.035)
         if at[1] > 3.5 or vee and at[1] > 1.5:
-            return Hem(0.05, 0.12)
-        return Hem(0.035, 0.22 if waistband else 0.35, longer=HIPS - hem, rings=rings, room=hem_room * room + bulk, close=0.25 if waistband else 0.02 - flare)
+            return Hem(0.05)
+        return Hem(0.035, longer=HIPS - hem, rings=rings, room=hem_room * room + bulk, close=0.25 if waistband else 0.02 - flare)
 
     # (Broader than the cloth's own faces are long, or they come out as dents.)
     w = [
@@ -187,7 +187,8 @@ def skirt(kit):
     f[(part == ARM_L) | (part == ARM_R)] = -1
 
     def hem_of(at, part):
-        return Hem(0.03, 0.12) if at[1] > 0.54 else Hem(0.035, 0.30, longer=HIPS + 3.05, rings=8, room=0.22, close=-0.06)
+        # (Close as far down as any top hangs over it.)
+        return Hem(0.03) if at[1] > 0.54 else Hem(0.035, longer=HIPS + 3.05, rings=8, room=lambda down: 0.05 + 0.17 * smoothstep(0.8, 2.2, down), close=-0.06)
 
     return Cut(kit, "skirt", f, np.full(len(p), 0.03), least=0.03, hang={TORSO: 0.05}, folds=folds(23, [(TORSO, 0.4, 0.0, 0.3, 3.0, 1.35, 1.4, 0.30, 0.05, 6)]), hem_of=hem_of, over_legs=True)
 
@@ -207,7 +208,7 @@ def pants(kit, name, waist=0.75, leg=1.80, room=1.0, close=0.10, longer=0.62, en
     e = np.where(legs, el, e) * room
 
     def hem_of(at, part):
-        return Hem(0.04, 0.35, longer=longer, rings=3, room=end * room, close=close * 0.5) if part >= LEG_L else Hem(0.03, 0.12)
+        return Hem(0.04, longer=longer, rings=3, room=end * room, close=close * 0.5) if part >= LEG_L else Hem(0.03)
 
     def fall(t):
         # Close to the thigh, then down from the calf.

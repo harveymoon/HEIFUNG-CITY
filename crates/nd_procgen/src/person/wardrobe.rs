@@ -63,9 +63,9 @@ impl Garment {
 
     pub fn painted(&self, s: &Spot) -> Painted {
         let band = (s.band as usize).min(self.bands.len() - 1);
-        let c = if s.band == INSIDE { self.bands[0].lining() } else { self.bands[band] };
+        let c = if s.band >= INSIDE { self.bands[0].lining() } else { self.bands[band] };
         let rgb = if s.level == Level::Far { c.from_afar(s.uv) } else { c.color };
-        let lit = s.band != INSIDE && self.lit == Some(band);
+        let lit = s.band < INSIDE && self.lit == Some(band);
         // (1: trim, which goes out by day; a phone's screen has 0.)
         let look = if lit { [1.0, 0.0, 0.0, 0.0] } else { c.look(s.tone, s.crease) };
         Painted { color: [rgb[0], rgb[1], rgb[2], s.sky], stuff: if lit { Stuff::Lit } else { self.stuff }, look }

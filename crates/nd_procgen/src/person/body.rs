@@ -268,7 +268,7 @@ fn crease(bones: &[u8; 4], weights: &[u8; 4]) -> f32 {
 
 /// Add a part of a person to a mesh, standing as the parts are drawn (pose it
 /// in the shader, or with [`super::pose::bake`]), but the cloth of band
-/// `without`.
+/// `without` and its lining.
 #[allow(clippy::too_many_arguments)]
 pub fn add_part(m: &mut MeshData, part: &Part, level: Level, mix: &[f32; corner::COUNT], face: &[f32], rig: &Rig, without: Option<u8>, paint: &Painter) {
     let l = &part.levels[level as usize];
@@ -283,10 +283,10 @@ pub fn add_part(m: &mut MeshData, part: &Part, level: Level, mix: &[f32; corner:
         let [a, b, c] = [0, 1, 2].map(|i| part.at[f[i] as usize] as usize);
         let k = (p[b] - p[a]).cross(p[c] - p[a]);
         for i in [a, b, c] {
-            n[i][usize::from(part.band[f[0] as usize] == INSIDE)] += k;
+            n[i][usize::from(part.band[f[0] as usize] >= INSIDE)] += k;
         }
     }
-    let kept = |f: &&[u16]| without.is_none_or(|b| f.iter().any(|&i| part.band[i as usize] != b));
+    let kept = |f: &&[u16]| without.is_none_or(|b| f.iter().any(|&i| ![b, INSIDE + b].contains(&part.band[i as usize])));
     let mut to = vec![u32::MAX; l.vertices];
     for f in l.indices.chunks_exact(3).filter(kept) {
         f.iter().for_each(|&v| to[v as usize] = 0);
@@ -294,7 +294,7 @@ pub fn add_part(m: &mut MeshData, part: &Part, level: Level, mix: &[f32; corner:
     for v in (0..l.vertices).filter(|v| to[*v] == 0).collect::<Vec<_>>() {
         to[v] = m.positions.len() as u32;
         let i = part.at[v] as usize;
-        let inside = part.band[v] == INSIDE;
+        let inside = part.band[v] >= INSIDE;
         let lift = if inside && n[i][0] != Vec3::ZERO { Vec3::ZERO } else { Vec3::from(l.lift[i]) };
         let lit = (n[i][usize::from(inside)].normalize_or(Vec3::Y) + lift).normalize_or(Vec3::Y);
         let spot = Spot { level, band: part.band[v], tone: l.tone[i] as f32 / 255.0, uv: part.uv[v], sky: l.sky[i] as f32 / 255.0, crease: crease(&part.bones[i], &part.weights[i]) };

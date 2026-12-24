@@ -123,7 +123,7 @@ def hands(part, ref):
         third = max((far(np.array(loop), out), far(np.array(loop), -out)), key=lambda i: abs((q[i] - q[ring].mean(0)) @ out))
         a = len(rows)
         rows += [np.eye(len(q))[i] for i in (ring[0], third, ring[1], *ends)]
-        t = [[a + i, a + (i + 1) % 3, a + 3 + (i + 1) % 3] for i in range(3)] + [[a + i, a + 3 + (i + 1) % 3, a + 3 + i] for i in range(3)]
+        t = [[a + i, a + (i + 1) % 3, a + 3 + (i + 1) % 3] for i in range(3)] + [[a + i, a + 3 + (i + 1) % 3, a + 3 + i] for i in range(3)] + [[a + 3, a + 4, a + 5]]
         p = np.array(rows) @ q
         n = np.cross(p[[x[1] for x in t]] - p[[x[0] for x in t]], p[[x[2] for x in t]] - p[[x[0] for x in t]])
         c = p[np.array(t)].mean(1)

@@ -170,6 +170,15 @@ def bend(v, w, heads, turns):
     return out
 
 
+def stride(heads):
+    """In the middle of a step, the arms half bent."""
+    H = {b: heads[i] for i, b in enumerate(BONES)}
+    t = {"thigh.L": rot([1, 0, 0], -0.45), "thigh.R": rot([1, 0, 0], 0.35), "shin.R": rot([1, 0, 0], 0.6)}
+    for s in "LR":
+        t[f"forearm.{s}"] = rot(np.cross(H[f"forearm.{s}"] - H[f"upperarm.{s}"], H[f"hand.{s}"] - H[f"forearm.{s}"]), 0.7)
+    return t
+
+
 def test_poses(heads):
     """A few hard bends for the decimation to watch."""
     H = {b: heads[i] for i, b in enumerate(BONES)}

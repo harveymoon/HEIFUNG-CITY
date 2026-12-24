@@ -94,11 +94,12 @@ impl Trunk {
     /// Of someone dressed and nothing else, as `bones` have them.
     fn of(m: &MeshData, bones: &Bones) -> Trunk {
         let bones = bones.map(|b| b.dual());
-        // All cloth but the sleeves.
+        // All cloth but the sleeves and what is on the head: a child's cap is
+        // as wide as the shoulders.
         let on = |i: u32| {
             let (b, w, stuff) = unpack_aux(m.aux[i as usize]);
-            let arm = |b: usize| bone::SIDE.iter().any(|s| (s + bone::UPPER_ARM..=s + bone::THUMB).contains(&b));
-            stuff == Stuff::Cloth as u32 && b.iter().zip(w).filter(|(b, _)| arm(**b)).map(|(_, w)| w).sum::<f32>() < 0.55
+            let off = |b: usize| b == bone::HEAD || bone::SIDE.iter().any(|s| (s + bone::UPPER_ARM..=s + bone::THUMB).contains(&b));
+            stuff == Stuff::Cloth as u32 && b.iter().zip(w).filter(|(b, _)| off(**b)).map(|(_, w)| w).sum::<f32>() < 0.55
         };
         let at = |i: u32| pose::pose_vertex(m.positions[i as usize].into(), Vec3::Y, m.aux[i as usize], &bones).0;
         let tris = m.indices.chunks_exact(3).filter(|t| t.iter().all(|i| on(*i))).map(|t| ([at(t[0]), at(t[1]), at(t[2])], [t[0], t[1], t[2]].map(|i| m.aux[i as usize]))).collect();
@@ -598,13 +599,17 @@ mod tests {
     use crate::people_near::NearExtras;
 
     /// [r45-people] A strap lies on the clothes all the way, whatever its
-    /// wearer does: it ran through the chest and the shoulders in places.
+    /// wearer does: it ran through the chest and the shoulders in places, and
+    /// over a child's cap.
     #[test]
     fn straps_lie_on_the_clothes() {
-        for (woman, build, years, outfit) in [(true, 0u8, 31u8, 0u8), (false, 1, 31, 1), (true, 2, 55, 0), (false, 2, 82, 2), (true, 1, 9, 0)] {
+        let of = |(woman, build, years, outfit)| PersonKey { woman, build, years, outfit, child: years < 12, ..PersonKey::default() };
+        let mut wearers = [(true, 0u8, 31u8, 0u8), (false, 1, 31, 1), (true, 2, 55, 0), (false, 2, 82, 2), (true, 1, 9, 0)].map(of).to_vec();
+        wearers.extend((0..=255).map(|wear| PersonKey { wear, ..of((true, 1, 9, 0)) }).find(|k| Look::of(k, Some(3)).parts().contains(&"cap")));
+        assert_eq!(wearers.len(), 6, "a child with a cap");
+        for base in wearers {
             for carry in [Carry::Backpack, Carry::ShoulderBag] {
-                let base = PersonKey { woman, build, years, outfit, child: years < 12, ..PersonKey::default() };
-                let old = years > 60;
+                let old = base.years > 60;
                 let key = NearKey { base, extras: NearExtras { carry, umbrella: false, hood_up: false, old }, face: 3 };
                 let look = Look::of(&base, Some(key.face));
                 let clothes = look.mesh(Level::Closest);
@@ -613,6 +618,8 @@ mod tests {
                 let strap = rgba(if carry == Carry::Backpack { webbing(dim(look.accent, 0.8)) } else { dim(LEATHER, 0.6) });
                 let faces: Vec<_> = m.indices[clothes.indices.len()..].chunks_exact(6).filter(|q| m.colors[q[0] as usize] == strap).collect();
                 assert!(faces.len() > 18, "{carry:?} {base:?}: {} pieces", faces.len());
+                let top = faces.iter().flat_map(|q| q.iter()).map(|&i| m.positions[i as usize][1]).fold(0.0, f32::max);
+                assert!(top < look.rig.joint[bone::HEAD].y, "{carry:?} {base:?}: a strap as high as the head");
                 for (what, act) in [("stands", Act::default()), ("walks", Act { pace: 1.0, phase: 0.15, ..Act::default() }), ("walks", Act { pace: 1.0, phase: 0.65, ..Act::default() }), ("looks at a phone", Act { doing: Doing::Phone, ..Act::default() }), ("sits", Act { doing: Doing::Bench, ..Act::default() })] {
                     let bones = pose::bones(&look.rig, &Act { old, ..act });
                     let trunk = Trunk::of(&clothes, &bones);

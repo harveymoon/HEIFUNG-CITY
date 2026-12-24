@@ -67,6 +67,9 @@ struct Spot {
 
 // How many meters of cloth a pixel covers: nothing finer is drawn.
 var<private> px: f32;
+// How long a meter of cloth is here, along u and v: cloth coordinates go
+// around the body evenly, but a coat stands off it.
+var<private> stretch: vec2<f32>;
 
 // The second color of a look: six bits a channel, square rooted.
 fn second_color(packed: f32) -> vec3<f32> {
@@ -139,7 +142,8 @@ fn two_stitches(d: f32, along: f32) {
     stitches(d - 0.005, along);
 }
 
-fn one_button(p: vec2<f32>, r: f32) {
+fn one_button(at: vec2<f32>, r: f32) {
+    let p = at * stretch;
     let l = length(p);
     let c = disc(p, r);
     button = max(button, c);
@@ -736,7 +740,7 @@ fn hair(s: Spot, layer: u32) -> PersonSurface {
     c = mix(c, mix(s.color.rgb * 0.42, s.color.rgb * 1.50, smoothstep(0.20, 0.80, high)), s.look.y);
     if (s.look.x > 0.5) {
         // Not cut strand by strand: it thins out to skin.
-        c = mix(second_color(s.look.w), c, smoothstep(0.03, 0.55, s.color.a));
+        c = mix(second_color(s.look.w), c, smoothstep(0.02, 0.32, s.color.a));
     }
     // (Light gets lost between coils.)
     return PersonSurface(c, select(0.52, 0.72, coily), 0.0, 0.30, 0.0, vec2((strand.x * 2.0 - 1.0) * select(0.8, 1.6, coily), 0.0));
@@ -802,12 +806,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let ndv = clamp(dot(pbr_input.N, pbr_input.V), 0.0, 1.0);
     var sun = 1.0;
     if (lights.n_directional_lights > 0u) { sun = dot(pbr_input.N, lights.directional_lights[0].direction_to_light); }
+    let wx = dpdx(in.world_position.xyz);
+    let wy = dpdy(in.world_position.xyz);
+    stretch = clamp(vec2(length(wx * dy.y - wy * dx.y), length(wy * dx.x - wx * dy.x)) / max(abs(dx.x * dy.y - dx.y * dy.x), 1e-12), vec2(0.5), vec2(2.5));
     let s = person_surface(Spot(kind, in.color, in.uv, dx, dy, in.world_tangent, ndv, sun));
     // How open to the sky it is; the inside of a collar or a sleeve hardly.
     let sky = select(in.color.a, in.world_tangent.z, strands_of > 0u) * select(0.35, 1.0, is_front || strands_of > 0u);
-    pbr_input.N = leaned(pbr_input.N, dpdx(in.world_position.xyz), dpdy(in.world_position.xyz), dx, dy, s.lean);
+    pbr_input.N = leaned(pbr_input.N, wx, wy, dx, dy, s.lean);
     if (strands_of > 0u && lights.n_directional_lights > 0u) {
-        pbr_input.N = combed(pbr_input.N, along_v(pbr_input.N, dpdx(in.world_position.xyz), dpdy(in.world_position.xyz), dx, dy), normalize(pbr_input.V + lights.directional_lights[0].direction_to_light));
+        pbr_input.N = combed(pbr_input.N, along_v(pbr_input.N, wx, wy, dx, dy), normalize(pbr_input.V + lights.directional_lights[0].direction_to_light));
     }
     // (In the hollows of skin the light between is red.)
     let shade_ = select(vec3(mix(0.62, 1.0, sky)), mix(vec3(0.78, 0.56, 0.52), vec3(1.0), sky), kind == 1u);

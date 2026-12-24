@@ -124,6 +124,7 @@ fn near_and_far_are_one_body() {
 #[test]
 fn the_levels_keep_to_their_budgets() {
     let mut most = [[0usize; 3]; 2];
+    let mut empty_handed = [(0usize, 0usize); 3];
     for k in everyone() {
         for (carry, umbrella) in [(Carry::None, false), (Carry::Backpack, true), (Carry::Tote, false)] {
             let x = if k.ride || k.sit != 0 { plain() } else { NearExtras { carry, umbrella, ..plain() } };
@@ -133,12 +134,18 @@ fn the_levels_keep_to_their_budgets() {
                 assert!(m.positions.len() == m.aux.len() && m.positions.iter().chain(&m.normals).flatten().all(|v| v.is_finite()));
                 let (i, j) = (level as usize, usize::from(k.ride));
                 most[j][i] = most[j][i].max(n);
-                let hi = [[0, 3000, 11_000], [0, 3600, 12_400]][j][i];
+                if x == plain() && !k.ride {
+                    empty_handed[i] = (empty_handed[i].0 + n, empty_handed[i].1 + 1);
+                }
+                let hi = [[0, 3000, 11_800], [0, 3600, 12_400]][j][i];
                 assert!(([0, 1400, 6000][i]..=hi).contains(&n), "{k:?} {x:?} {level:?}: {n} triangles");
             }
         }
     }
-    println!("most triangles: near {}, closest {}; on a bike {} and {}", most[0][1], most[0][2], most[1][1], most[1][2]);
+    let mean = empty_handed.map(|(sum, n)| sum / n.max(1));
+    println!("most triangles: near {}, closest {}; on a bike {} and {}; with nothing in hand {} and {} on average", most[0][1], most[0][2], most[1][1], most[1][2], mean[1], mean[2]);
+    // The average is what a crowd costs.
+    assert!(mean[1] <= 2500 && mean[2] <= 9500, "{mean:?}");
 }
 
 /// No joint comes apart in any pose, and no hand or foot is where a limb

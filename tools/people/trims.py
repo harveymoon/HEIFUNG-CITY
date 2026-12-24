@@ -69,7 +69,8 @@ def strip(cut, base, path, section, side, band, inner, closed=False, chart=5.5, 
     K, 3) for its M points: how far each of the K corners of the section there
     is along `side(s, p, n)` (away from the edge the path is), out of the
     cloth, and up the neck. `inner`: its sides (from that corner to the next)
-    that face the wearer or lie on the cloth: lining.
+    that face the wearer or lie on the cloth: its lining, which goes when it
+    does.
     `over`: (edge, under, middle, least): its corners at the outer edge, on
     the underside there and halfway to it stay `least` over the cloth.
     `rim`: the corner that is its outer edge, 10 cm down in cloth coordinates
@@ -80,7 +81,7 @@ def strip(cut, base, path, section, side, band, inner, closed=False, chart=5.5, 
     i, k = i.ravel(), k.ravel()
     at = lambda i, k: (i % M) * K + k % K
     tris = np.concatenate([np.stack([at(i, k), at(i, k + 1), at(i + 1, k + 1)], 1), np.stack([at(i, k), at(i + 1, k + 1), at(i + 1, k)], 1)])
-    bands = np.tile(np.where(np.isin(k, inner), INSIDE, band), 2)
+    bands = np.tile(np.where(np.isin(k, inner), INSIDE + band, band), 2)
     if not closed:
         for e, o in ((0, 1), (M - 1, -1)):
             cap = np.array([[at(e, 0), at(e, j + 1), at(e, j)][::o] for j in range(1, K - 1)])

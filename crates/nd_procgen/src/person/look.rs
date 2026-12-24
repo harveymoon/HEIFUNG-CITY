@@ -151,11 +151,12 @@ fn hair_cut(k: &PersonKey, h: u64, african: f32, hat: bool) -> (Option<&'static 
     };
     let of = |cuts: &[(f32, &'static str)]| cuts.iter().find(|c| t < c.0).unwrap_or(&cuts[cuts.len() - 1]).1;
     let cut = match style {
-        HairStyle::Bald if k.drawn_years() >= 40 && t < 0.55 => "hair_ring",
-        HairStyle::Bald => return (None, grows),
-        HairStyle::Buzz if hat || k.woman || coily => "hair_buzz",
+        HairStyle::Bald if k.drawn_years() < 40 || t >= 0.55 => return (None, grows),
+        HairStyle::Long | HairStyle::Bun if hat => "hair_flatlong",
+        _ if hat => "hair_flat",
+        HairStyle::Bald => "hair_ring",
+        HairStyle::Buzz if k.woman || coily => "hair_buzz",
         HairStyle::Buzz => of(&[(0.45, "hair_buzz"), (1.0, "hair_crew")]),
-        _ if hat => if matches!(style, HairStyle::Long | HairStyle::Bun) { "hair_flatlong" } else { "hair_flat" },
         HairStyle::Short if coily => of(&[(0.60, "hair_coils"), (1.0, "hair_buzz")]),
         HairStyle::Short if k.woman => of(&[(0.40, "hair_bob"), (0.68, "hair_curls"), (1.0, "hair_swept")]),
         HairStyle::Short => of(&[(0.48, "hair_short"), (0.80, "hair_swept"), (1.0, "hair_curls")]),
@@ -346,9 +347,133 @@ impl Look {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::people::YEARS;
+    use crate::people_near::{Carry, NearExtras};
+    use crate::person::body::unpack_aux;
+    use glam::Vec3;
+    use nd_people::bone;
+
+    impl Look {
+        /// The faces of one of its parts, but those of the arms.
+        fn faces(&self, name: &str, level: Level) -> Vec<[Vec3; 3]> {
+            let w = self.wears.iter().find(|w| w.part.name == name).expect("a part of it");
+            let mut m = MeshData::default();
+            add_part(&mut m, w.part, level, &self.mix, &self.face, &self.rig, w.without, &w.paint);
+            let arm = |i: &u32| {
+                let (b, w, _) = unpack_aux(m.aux[*i as usize]);
+                bone::SIDE.iter().any(|s| b.iter().zip(w).any(|(b, w)| w > 0.4 && (s + bone::UPPER_ARM..=s + bone::THUMB).contains(b)))
+            };
+            m.indices.chunks_exact(3).filter(|t| !t.iter().any(arm)).map(|t| [0, 1, 2].map(|i| m.positions[t[i] as usize].into())).collect()
+        }
+    }
+
+    /// How far out faces reach along a ray from inside of them (0: it meets
+    /// none).
+    fn reach(faces: &[[Vec3; 3]], from: Vec3, dir: Vec3) -> f32 {
+        let meets = |[a, b, c]: &[Vec3; 3]| {
+            let (e, f, s) = (*b - *a, *c - *a, from - *a);
+            let h = dir.cross(f);
+            let k = 1.0 / e.dot(h);
+            let q = s.cross(e);
+            let (u, v) = (s.dot(h) * k, dir.dot(q) * k);
+            (k.is_finite() && u >= 0.0 && v >= 0.0 && u + v <= 1.0).then_some(f.dot(q) * k)
+        };
+        faces.iter().filter_map(meets).fold(0.0, f32::max)
+    }
+
+    /// A top hangs over what is on the legs: just over its hem it is the top
+    /// that one sees, all around. (Skirts came out through it.)
+    #[test]
+    fn a_top_hangs_over_what_is_on_the_legs() {
+        let mut seen = std::collections::BTreeMap::<_, usize>::new();
+        for i in 0..900u64 {
+            let years = YEARS[(i % YEARS.len() as u64) as usize];
+            let k = PersonKey { woman: i % 4 != 0, years, child: years < 13, build: (i / 5 % 3) as u8, outfit: [0, 4, 1, 2, 4, 0, 3][(i % 7) as usize], wear: (i * 37 % 256) as u8, fav: [(i % 22) as u8, 3], ..PersonKey::default() };
+            let look = Look::of(&k, None);
+            let one = |list: &[&'static str]| look.parts().into_iter().find(|p| list.contains(p));
+            let (Some(top), Some(legs)) = (one(&["tee", "sweater", "shirt", "hoodie", "workjacket", "puffer", "jacket"]), one(&["pants", "jeans", "shorts", "skirt"])) else { continue };
+            // (Some of each pair, on different bodies.)
+            let n = seen.entry((top, legs)).or_default();
+            *n += 1;
+            if *n > 5 {
+                continue;
+            }
+            for level in [Level::Near, Level::Closest] {
+                let (over, under) = (look.faces(top, level), look.faces(legs, level));
+                let hem = over.iter().flatten().map(|p| p.y).fold(f32::MAX, f32::min);
+                let axis = look.rig.joint[bone::PELVIS];
+                let (mut met, mut out) = (0, 0);
+                for up in [0.012, 0.025, 0.04] {
+                    for a in 0..48 {
+                        let (s, c) = (a as f32 / 48.0 * std::f32::consts::TAU).sin_cos();
+                        let ray = |f: &[[Vec3; 3]]| reach(f, Vec3::new(axis.x, hem + up, 0.0), Vec3::new(c, 0.0, s));
+                        let (o, u) = (ray(&over), ray(&under));
+                        met += usize::from(o > 0.0 && u > 0.0);
+                        out += usize::from(o > 0.0 && u > o);
+                    }
+                }
+                assert!(met > 90 && out * 40 <= met, "{legs} out of {top} at {out} of {met} places, {level:?}: {k:?}");
+            }
+        }
+        assert!(seen.keys().filter(|(_, legs)| *legs == "skirt").count() >= 2 && seen.len() >= 12, "{seen:?}");
+    }
+
+    /// Hair and skin stay under a hat, on every kind of head.
+    #[test]
+    fn nothing_comes_out_through_a_hat() {
+        let mut hats = [0; 2];
+        for i in 0..1500u64 {
+            let years = YEARS[(i % YEARS.len() as u64) as usize];
+            let k = PersonKey { style: (i % 5) as u8, woman: i % 2 == 0, years, child: years < 13, build: (i / 3 % 3) as u8, outfit: [2, 5, 0][(i % 3) as usize], wear: (i * 37 % 256) as u8, skin: (i % 10) as u8, ..PersonKey::default() };
+            let look = Look::of(&k, Some(i as u32));
+            let Some(hat) = look.parts().into_iter().find(|p| ["cap", "beanie"].contains(p)) else { continue };
+            let n = &mut hats[usize::from(hat == "beanie")];
+            *n += 1;
+            if *n > 12 {
+                continue;
+            }
+            let under: Vec<_> = look.parts().into_iter().filter(|p| *p == "head" || p.starts_with("hair")).collect();
+            assert!(under.iter().all(|p| ["head", "hair_flat", "hair_flatlong"].contains(p)), "{under:?} under a hat");
+            for level in [Level::Near, Level::Closest] {
+                let (over, under) = (look.faces(hat, level), under.iter().flat_map(|p| look.faces(p, level)).collect::<Vec<_>>());
+                let top = over.iter().flatten().fold(Vec3::MIN, |a, p| a.max(*p)).y;
+                let from = Vec3::new(look.rig.joint[bone::HEAD].x, top - 0.10 * look.rig.joint[bone::HEAD].y / 1.55, 0.0);
+                let (mut met, mut out) = (0, 0);
+                for a in 0..40 {
+                    for up in [0.35f32, 0.6, 0.9, 1.2] {
+                        let (s, c) = (a as f32 / 40.0 * std::f32::consts::TAU).sin_cos();
+                        let dir = Vec3::new(c * up.cos(), up.sin(), s * up.cos());
+                        let (o, u) = (reach(&over, from, dir), reach(&under, from, dir));
+                        met += usize::from(o > 0.0);
+                        out += usize::from(o > 0.0 && u > o + 0.0005);
+                    }
+                }
+                assert!(met > 150 && out * 60 <= met, "{under_} out of a {hat} at {out} of {met} places, {level:?}: {k:?}", under_ = "hair or skin");
+            }
+        }
+        assert!(hats[0] > 12 && hats[1] > 12, "{hats:?} caps and beanies");
+    }
+
+    /// With its hood up a hoodie has none on its back: neither that cloth nor
+    /// its lining (which stayed, black, on the shoulders).
+    #[test]
+    fn a_raised_hood_is_off_the_back() {
+        let base = PersonKey { outfit: 1, ..PersonKey::default() };
+        let look = Look::near(&NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: true, old: false }, face: 3 });
+        let worn = look.wears.iter().find(|w| w.part.name == "hoodie").expect("a hoodie");
+        let hood = worn.without.expect("no hood on its back");
+        let l = &worn.part.levels[Level::Closest as usize];
+        let of_it = |f: &&[u16]| f.iter().all(|&i| worn.part.band[i as usize] % INSIDE == hood);
+        let all = l.indices.len() / 3;
+        let its = l.indices.chunks_exact(3).filter(of_it).count();
+        let mut m = MeshData::default();
+        add_part(&mut m, worn.part, Level::Closest, &look.mix, &look.face, &look.rig, worn.without, &worn.paint);
+        assert!(its > 200, "{its} faces of a hood");
+        assert_eq!(m.indices.len() / 3, all - its);
+    }
 
     /// The seven styles of the sim are more than seven heads of hair: each has
-    /// at least two cuts, and a hat flattens all but the shortest.
+    /// at least two cuts, and all of it lies flat under a hat.
     #[test]
     fn a_style_has_several_cuts() {
         let mut cuts: [std::collections::BTreeSet<Option<&str>>; 7] = Default::default();
@@ -357,7 +482,7 @@ mod tests {
             let (h, african) = (hash2(i, 9), [0.0, 0.8][(i / 14 % 2) as usize]);
             cuts[k.style as usize].insert(hair_cut(&k, h, african, false).0);
             let under = hair_cut(&k, h, african, true).0;
-            assert!(matches!(under, None | Some("hair_flat" | "hair_flatlong" | "hair_buzz" | "hair_ring")), "{under:?} under a hat");
+            assert!(matches!(under, None | Some("hair_flat" | "hair_flatlong")), "{under:?} under a hat");
         }
         for (style, c) in HairStyle::ALL.iter().zip(&cuts) {
             assert!(c.len() >= 2, "{style:?}: {c:?}");

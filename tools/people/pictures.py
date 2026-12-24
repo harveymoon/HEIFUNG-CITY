@@ -335,9 +335,12 @@ def lips(f):
 
 
 def lip_color(f):
-    """Lips with paler edges, up to 0.75; more is the line between them."""
+    """Lips with paler edges, up to 0.75; more is the line between them and
+    the shade in the corners, where one tucks under the other."""
     l = lips(f)
-    line = np.exp(-(((f.y - f.kit.mouth[1] - 0.05) / 0.012) ** 2)) * smooth(0.25, 0.21, np.abs(f.x)) * (f.z > 0.9)
+    y = f.y - f.kit.mouth[1] - 0.05
+    line = np.exp(-((y / 0.012) ** 2)) * smooth(0.25, 0.21, np.abs(f.x)) * (f.z > 0.9)
+    line = np.maximum(line, 0.94 * np.exp(-(((np.abs(f.x) - 0.222) / 0.034) ** 2) - (((y + 0.006) / 0.024) ** 2)) * (f.z > 0.9))
     fine = wave_noise(np.random.default_rng(8), f.n, 9 * OVER, 0.4, np.pi / 2, 0.35)
     return np.maximum(np.clip(l * (0.68 + 0.05 * fine), 0, 0.75), line)
 

@@ -23,7 +23,8 @@ LIMBS = {
 TORSO, ARM_L, ARM_R, LEG_L, LEG_R = range(5)
 LIMB_OF = {ARM_L: ("arm", "L"), ARM_R: ("arm", "R"), LEG_L: ("leg", "L"), LEG_R: ("leg", "R")}
 # The band of faces that only show from close by (a hem's inside, a mouth's,
-# a shoe's lining): the closest level alone has them.
+# a shoe's lining); the wrong side of a trim is this and the trim's own band.
+# The closest level alone has them.
 INSIDE = 9
 # About how thick each part is, for cloth coordinates.
 GIRTH = {TORSO: 1.35, ARM_L: 0.6, ARM_R: 0.6, LEG_L: 0.85, LEG_R: 0.85}
@@ -279,11 +280,14 @@ def hull(points, ang, n=48):
 
 
 class Hem:
-    """How a border ends: cloth of a `thick`ness turned `deep` inside, after
-    running on for `longer` in `rings` steps."""
+    """How a border ends: cloth of a `thick`ness turned `deep` inside (a little:
+    beyond that one sees the cloth's own other side), after running on for
+    `longer` in `rings` steps, each with `room` over what is under it (a
+    number, or by how far it has run on)."""
 
-    def __init__(self, thick=0.035, deep=0.3, longer=0.0, rings=3, room=0.1, close=0.05):
-        self.thick, self.deep, self.longer, self.rings, self.room, self.close = thick, deep, longer, rings, room, close
+    def __init__(self, thick=0.035, deep=0.12, longer=0.0, rings=3, room=0.1, close=0.05):
+        self.thick, self.deep, self.longer, self.rings, self.close = thick, deep, longer, rings, close
+        self.room = [room(longer * (i + 1) / rings) if callable(room) else room for i in range(rings)]
 
 
 class Cut:
@@ -349,7 +353,7 @@ class Cut:
                 self.on.append((h, loop, rings))
                 m = len(loop) * h.rings
                 part, t = np.concatenate([part, np.repeat(part[loop[0]], m)]), np.concatenate([t, np.repeat(t[loop].max(), m)])
-                ease = np.concatenate([ease, np.full(m, h.room)])
+                ease = np.concatenate([ease, np.repeat(h.room, len(loop))])
                 w = np.concatenate([w, np.tile(w[loop], (h.rings, 1))])
             self.hems.append((h, last))
         self.part, self.t, self.ease, self.n1 = part, t, ease, n
@@ -413,15 +417,16 @@ class Cut:
 
     def _follow(self, base, w):
         """Bone weights: the suit's own; where cloth runs on below the hips,
-        those of the body under it, evened out around the ring."""
+        those of the body under it, evened out around the ring: it spans from
+        one leg to the other, more of it the further down it is."""
         for h, loop, rings in self.on:
             if self.part[loop[0]] != TORSO:
                 continue
-            for ring in rings:
+            for i, ring in enumerate(rings):
                 d = ((base[ring][:, None] - self.kit.ref.cc[None, :, :]) ** 2).sum(2)
                 near = np.argsort(d, 1)[:, :12]
                 x = self.kit.w[near].mean(1)
-                for _ in range(12):
+                for _ in range(12 + round(12 * h.longer * (i + 1) / len(rings))):
                     x = (x + np.roll(x, 1, 0) + np.roll(x, -1, 0)) / 3
                 w[ring] = x
         self.w = np.concatenate([w] + [np.concatenate([w[last], w[last]]) for _, last, _, _ in self.turn])
@@ -509,12 +514,12 @@ class Cut:
                     under = (s.v_part <= TORSO) | (s.v_part >= LEG_L)
                     m = under & (np.abs(s.cc @ d - (c @ d + step)) < 0.22 * s.k)
                     if m.any():
-                        least = hull((s.cc[m] - c) @ np.stack([u, v], 1), ang) + h.room * s.k
+                        least = hull((s.cc[m] - c) @ np.stack([u, v], 1), ang) + h.room[i] * s.k
                         for _ in range(6):
                             least = (least + np.roll(least, 1) + np.roll(least, -1)) / 3
                         r = np.maximum(r, least)
                 else:
-                    least = np.full(len(r), h.room * s.k)
+                    least = np.full(len(r), h.room[i] * s.k)
                     r = np.maximum(r, least)
                 floor.append((ring, c + d * step, u, v, least))
                 q[ring] = c + d * step + d * (skew * (1 - (i + 1) / len(rings)))[:, None] + np.outer(np.cos(ang) * r, u) + np.outer(np.sin(ang) * r, v)
@@ -564,8 +569,9 @@ class Cut:
             off = np.cross(tan, nq[last])
             off = unit(off + np.roll(off, 1, 0) + np.roll(off, -1, 0))
             out[a] = q[last] - nq[last] * h.thick * s.k + off * 0.01
-            # (Well inside: the thinned cloth before it is flatter than here.)
-            out[b] = out[a] - (off + nq[last] * 0.35) * h.deep * s.k
+            # (Well inside: the thinned cloth before it is flatter than here,
+            # and in a step it is pulled flatter still.)
+            out[b] = out[a] - (off * 0.6 + nq[last] * 0.55) * h.deep * s.k
         if self.trims:
             out = np.concatenate([out[: self.trims[0].at]] + [t.place(s, q, nq) for t in self.trims])
         return out, mo.vertex_normals(out, self.tris)

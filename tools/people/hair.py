@@ -27,6 +27,9 @@ LOCK_AT, LOCK_HALF = 4.0, 0.009
 SHORT = [(0, 0.59), (18, 0.60), (34, 0.60), (45, 0.50), (52, 0.31), (57, 0.10), (62, -0.14), (74, -0.20), (80, -0.02), (87, 0.11), (100, 0.12), (109, -0.08), (117, -0.48), (138, -0.88), (180, -0.96)]
 LONGER = [(0, 0.62), (20, 0.62), (36, 0.57), (48, 0.44), (58, 0.31), (75, 0.28), (100, 0.22), (125, -0.10), (150, -0.62), (180, -0.80)]
 ROUND = [(0, 0.60), (20, 0.61), (38, 0.57), (50, 0.40), (60, 0.14), (70, -0.10), (100, -0.16), (120, -0.42), (145, -0.80), (180, -0.90)]
+# The edges of a cap and of a beanie: one level cut, tilted back, over the ears.
+CAP = [(0, 0.60), (40, 0.56), (70, 0.36), (95, 0.24), (130, 0.10), (180, 0.02)]
+BEANIE = [(0, 0.41), (45, 0.36), (72, 0.31), (100, 0.27), (125, 0.18), (150, 0.05), (180, -0.02)]
 
 
 def eyes(kit):
@@ -716,10 +719,13 @@ def mohawk(kit, faces):
 
 
 def _under_hat(g, far):
-    """Nothing of it where a hat covers it."""
-    grid = g.grids[0]
-    grid.on, grid.top, grid.far = grid.on.copy(), None, far
-    grid.on[:3] = False
+    """Nothing of it where any hat covers it."""
+    grid, n = g.grids[0], len(ROWS)
+    p = g.all()[0](g.kit.ref.v)
+    hid = (np.minimum(inside(g.kit, p, CAP), inside(g.kit, p, BEANIE)) > 0)[grid.ids]
+    grid.on = grid.on & ~(hid[:-1, :-1] & hid[1:, :-1] & hid[:-1, 1:] & hid[1:, 1:])
+    first = int(np.argmax(grid.on.any(1)))
+    grid.top, grid.near, grid.far = None, list(range(first, n)) + [r for r in grid.near if r >= n], far
 
 
 def flat(kit, faces):
@@ -730,10 +736,15 @@ def flat(kit, faces):
     return g.done()
 
 
+def _long_pressed(turn):
+    """As `_long`, closer to the neck and none of it before the ears."""
+    return None if turn < 62 else [(o - x, d, t) for (o, d, t), x in zip(_long(turn), (0.02, 0.06, 0.09, 0.08, 0.04, 0.02))]
+
+
 def flat_long(kit, faces):
     """Long hair under a hat."""
     g = Grow(kit, "hair_flatlong", faces)
-    shell(g, -20, lambda p, far: 0.026 + 0.12 * smoothstep(7.60, 7.20, p[:, 1]), line=LONGER, aside=0, rough=0.10, hang=_long, straight=0.8)
+    shell(g, -20, lambda p, far: 0.026 + 0.12 * smoothstep(7.60, 7.20, p[:, 1]), line=LONGER, aside=0, rough=0.10, hang=_long_pressed, straight=0.45)
     _under_hat(g, [5, len(g.grids[0].ids) - 1])
     return g.done()
 

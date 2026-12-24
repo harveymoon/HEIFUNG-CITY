@@ -401,7 +401,19 @@ def zip_shut(loop, p):
     return np.array(out, int).reshape(-1, 3)
 
 
-def decimate(shapes, tris, goals, weight=None, corner=None, lock=None, attr=None, attr_k=0.0, loose=None, quiet=True):
+def partners(p, near=2e-3):
+    """The vertex on the other side of the body from each: itself in the
+    middle, -1 where there is none."""
+    q = p * [-1.0, 1.0, 1.0]
+    out = np.empty(len(p), int)
+    for i in range(0, len(p), 400):
+        d = ((q[i : i + 400, None] - p[None]) ** 2).sum(2)
+        j = d.argmin(1)
+        out[i : i + 400] = np.where(d[np.arange(len(j)), j] < near**2, j, -1)
+    return out
+
+
+def decimate(shapes, tris, goals, weight=None, corner=None, lock=None, attr=None, attr_k=0.0, loose=None, mirror=None, quiet=True):
     """Halve edges until each of `goals` triangle counts is met.
 
     `shapes` is (K, N, 3): the same mesh in K shapes and poses; the error of a
@@ -411,7 +423,8 @@ def decimate(shapes, tris, goals, weight=None, corner=None, lock=None, attr=None
     them stays a seam. `weight`: how much a vertex's error counts. `attr`
     (N, d): values that should not be smeared (bone weights, masks). `loose`:
     for the few faces of far away, how far they may turn (a cosine) and no
-    care for needles.
+    care for needles. `mirror`: the `partners`: what is done on one side is
+    done on the other, or a face comes out crooked.
     Returns for each goal (triangles, corner ids)."""
     K, N, _ = shapes.shape
     H = np.concatenate([shapes, np.ones((K, N, 1))], 2).transpose(1, 0, 2)  # N K 4
@@ -489,31 +502,31 @@ def decimate(shapes, tris, goals, weight=None, corner=None, lock=None, attr=None
         if attr is not None:
             e = e + attr_k * K * va[v] * ((attr[cand] - attr[v]) ** 2).sum(1)
         e = e * weight[v]
-        fs = list(vf[v])
         for j in np.argsort(e):
-            u = cand[j]
-            nu = around(u)
-            shared = near & nu
-            both = [f for f in fs if u in faces[f]]
-            if len(shared) != len(both) or len(both) > 2 or not both:
-                continue
-            rest = [f for f in fs if u not in faces[f]]
-            if not rest:
-                continue
-            tr = np.array([[u if x == v else x for x in faces[f]] for f in rest])
-            p = H[tr][..., :3]  # F 3 K 3
-            n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
-            ln = np.linalg.norm(n, axis=2)
-            dot = (n * first[rest]).sum(2)
-            if (dot < (0.15 if loose is None else loose) * ln).any() or (ln < 1e-9).any():
-                continue
-            # No needles: the longest side against the height on it.
-            s = np.stack([p[:, 1] - p[:, 0], p[:, 2] - p[:, 1], p[:, 0] - p[:, 2]])
-            long2 = (s ** 2).sum(-1).max(0)
-            if loose is None and (ln.mean(1) < 0.035 * long2.mean(1)).any():
-                continue
-            return float(e[j]), u
+            if can(v, cand[j], near):
+                return float(e[j]), cand[j]
         return None
+
+    def can(v, u, near):
+        """Whether `v` can go to `u`, one of those `near` it."""
+        fs = list(vf[v])
+        both = [f for f in fs if u in faces[f]]
+        if len(near & around(u)) != len(both) or len(both) > 2 or not both:
+            return False
+        rest = [f for f in fs if u not in faces[f]]
+        if not rest:
+            return False
+        tr = np.array([[u if x == v else x for x in faces[f]] for f in rest])
+        p = H[tr][..., :3]  # F 3 K 3
+        n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+        ln = np.linalg.norm(n, axis=2)
+        dot = (n * first[rest]).sum(2)
+        if (dot < (0.15 if loose is None else loose) * ln).any() or (ln < 1e-9).any():
+            return False
+        # No needles: the longest side against the height on it.
+        s = np.stack([p[:, 1] - p[:, 0], p[:, 2] - p[:, 1], p[:, 0] - p[:, 2]])
+        long2 = (s ** 2).sum(-1).max(0)
+        return loose is not None or not (ln.mean(1) < 0.035 * long2.mean(1)).any()
 
     heap, ver = [], [0] * N
     for v in range(N):
@@ -572,6 +585,13 @@ def decimate(shapes, tris, goals, weight=None, corner=None, lock=None, attr=None
                 b = best(x)
                 if b:
                     heapq.heappush(heap, (b[0], x, b[1], ver[x]))
+            if mirror is not None:
+                # The same on the other side, next.
+                a, b = int(mirror[v]), int(mirror[u])
+                if min(a, b) >= 0 and a != v and not fixed[a] and vf[a] and (b in feat[a] or not feat[a]):
+                    near = around(a)
+                    if b in near and can(a, b, near):
+                        heapq.heappush(heap, (-1.0, a, b, ver[a]))
         if not quiet:
             print("  goal", goal, "got", left)
         out.append((np.array([faces[i] for i in range(len(faces)) if alive[i]]), np.array([cor[i] for i in range(len(faces)) if alive[i]])))

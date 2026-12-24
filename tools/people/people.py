@@ -231,7 +231,10 @@ def levels(kit, part, goals, looks):
         who, cor = corners_of(*(np.concatenate(x) for x in zip(*two)))
         n = len(two[0][0])
         return who, [cor[:n], cor[n:], np.zeros((0, 3), int)]
-    who, cor = corners_of(part.tris, part.uv, part.band)
+    # Faces a part has made for the near level itself, for those of some bands.
+    own = getattr(part, "near_faces", ((), np.zeros((0, 3), int), np.zeros((0, 3, 2)), np.zeros(0, int)))
+    who, cor = corners_of(*(np.concatenate(x) for x in zip((part.tris, part.uv, part.band), own[1:])))
+    cor, given = cor[: len(part.tris)], cor[len(part.tris) :]
     shapes = []
     for s in looks:
         p, _ = part.shape(s)
@@ -251,9 +254,11 @@ def levels(kit, part, goals, looks):
         w[v[:, 1] > kit.mouth[1] + 1.25] = 0.5
         w[v[:, 1] < kit.mouth[1] - 0.75] = 0.5
         w[kit.ear[np.maximum(part.mix.idx[:, 0], 0)]] = 1.6
-    _, closest = mo.decimate(shapes, part.tris, [min(goals[0], len(part.tris))], weight=w, corner=cor, attr=attr, attr_k=0.02)[0]
+    mirror = mo.partners(shapes[0])
+    _, closest = mo.decimate(shapes, part.tris, [min(goals[0], len(part.tris))], weight=w, corner=cor, attr=attr, attr_k=0.02, mirror=mirror)[0]
     # The near level: the closest without what only shows from close by.
     c = closest[who["band"][closest].max(1) < ct.INSIDE]
+    c = c[~np.isin(who["band"][c].max(1), own[0])]
     eye = [part.mix(kit.ref.v)] if part.name == "head" else []
 
     def shut(c):
@@ -270,11 +275,11 @@ def levels(kit, part, goals, looks):
         return c
 
     def thin(c, goal, seams, **k):
-        ids, t = mo.compact(who["p"][c])
-        if len(t) <= goal:
+        if len(c) <= goal:
             return c
+        ids, t = mo.compact(who["p"][c])
         # (Nobody sees a neckline from where a figure has forty faces.)
-        _, d = mo.decimate(shapes[:, ids], t, [goal], weight=w[ids] if seams else None, corner=c if seams else None, attr=attr[ids], attr_k=0.05, **k)[0]
+        _, d = mo.decimate(shapes[:, ids], t, [goal], weight=w[ids] if seams else None, corner=c if seams else None, attr=attr[ids], attr_k=0.05, mirror=mo.partners(shapes[0][ids]), **k)[0]
         if seams:
             return d
         some = {}
@@ -282,7 +287,7 @@ def levels(kit, part, goals, looks):
             some.setdefault(int(a), int(b))
         return np.vectorize(some.get)(d)
 
-    near = thin(shut(c), goals[1], True)
+    near = np.concatenate([thin(shut(c), goals[1] - len(given), True), given])
     # From far away there is no texture: seams may close.
     far = thin(near, goals[2], False, loose=-0.2) if goals[2] else np.zeros((0, 3), int)
     return who, [closest, near, far]
@@ -563,7 +568,7 @@ def paint(part, n, tone):
     if part.name in SKIN:
         scalp = tone[part.p[:n]][:, None] * (part.name == "head")
         c[:] = np.array(COLORS["skin"]) * (1 - 0.8 * scalp) + np.array(COLORS["hair"]) * 0.8 * scalp
-        c[band == ct.INSIDE] *= 0.5
+        c[band >= ct.INSIDE] *= 0.5
     elif part.name == "eyes":
         v = uv[:, 1]
         c[:] = np.where((v < 0.2)[:, None], [0.01, 0.01, 0.01], np.where((v < 0.47)[:, None], [0.10, 0.06, 0.03], [0.60, 0.56, 0.53]))
@@ -639,19 +644,26 @@ def sheet(out):
     s.save(out)
 
 
-def lining_seen(part, level):
+def lining_seen(part, body, level):
     """What is turned in at a border, or closes an opening, must not come out
     through the cloth before it: how much of it is seen from its back, walking
-    around some bodies of all ages (the most, in square centimeters)."""
+    around some bodies of all ages, as they stand and in the middle of a step
+    (the most of both, in square centimeters)."""
     t = part.faces[level]
-    inside = (part.band[t] == ct.INSIDE).all(1)
+    inside = (part.band[t] >= ct.INSIDE).all(1)
     t = part.p[t]
     if not inside.any():
-        return 0.0
-    most, per_m = 0.0, 300
+        return 0.0, 0.0
+    most, per_m = [0.0, 0.0], 300
+    weights = np.zeros((len(part.bones), len(rg.BONES)))
+    np.add.at(weights, (np.arange(len(weights))[:, None], part.bones.astype(int)), part.weights)
     for sex in ("female", "male"):
-        for age, weight in ((4, 0.0), (9, 0.4), (17, -0.4), (31, 0.0), (45, 0.7), (82, 0.0)):
-            p = part.shape(fl.mixing(CORNERS, sex, age, weight))
+        for age, weight, walks in ((4, 0.0, 0), (9, 0.4, 0), (17, -0.4, 0), (31, 0.0, 0), (45, 0.7, 0), (82, 0.0, 0), (9, 0.0, 1), (31, 0.0, 1), (45, 0.7, 1)):
+            mix = fl.mixing(CORNERS, sex, age, weight)
+            p = part.shape(mix)
+            if walks:
+                heads = np.tensordot(mix, body.heads, 1)
+                p = rg.bend(p, weights, heads, rg.stride(heads))
             lo, size = p.min(0), np.ptp(p, axis=0)
             w, h = int(max(size[0], size[2]) * 1.5 * per_m) + 4, int(size[1] * per_m) + 4
             for yaw in np.arange(10) / 10 * 2 * np.pi:
@@ -663,7 +675,7 @@ def lining_seen(part, level):
                 away = (b[:, 0] - a[:, 0]) * (d[:, 1] - a[:, 1]) - (d[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1]) >= 0
                 seen = raster.nearest(xy, z[t], w, h)[0]
                 seen = seen[seen >= 0]
-                most = max(most, (inside & away)[seen].sum() / per_m**2 * 1e4)
+                most[walks] = max(most[walks], (inside & away)[seen].sum() / per_m**2 * 1e4)
     return most
 
 
@@ -692,9 +704,11 @@ def check():
         if n in SKIN and not open_skin(p, body):
             bad.append(f"{n}: skin where clothes should be")
         for level in (1, 2):
-            # (A little is the rim itself, seen edge on.)
-            if n not in SKIN and n not in UNDER and lining_seen(p, level) > 1.2:
-                bad.append(f"{n}: its lining comes through at the {fl.LEVELS[level]} level")
+            # (A little is the rim itself, seen edge on; more of it in a step.
+            # Under a lifted heel one looks into a shoe, but for the foot.)
+            stands, walks = lining_seen(p, body, level) if n not in SKIN and n not in UNDER else (0.0, 0.0)
+            if stands > 1.2 or walks > 12 and n not in ("sneakers", "shoes", "boots"):
+                bad.append(f"{n}: its lining comes through at the {fl.LEVELS[level]} level: {stands:.1f} cm2 standing, {walks:.1f} walking")
     unknown = [n for n in parts if n not in SKIN and n not in NOT_SKIN]
     if unknown:
         bad.append(f"say whether these are skin: {unknown}")

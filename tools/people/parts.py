@@ -400,12 +400,6 @@ class Hat:
         return loop, np.maximum.accumulate(a)
 
 
-# Heights over the eyes of a cap's edge and a beanie's, as `SHORT`.
-CAP = [(0, 0.60), (40, 0.56), (70, 0.36), (95, 0.24), (130, 0.10), (180, 0.02)]
-# (The beanie's is one level cut, tilted back, over the ears.)
-BEANIE = [(0, 0.41), (45, 0.36), (72, 0.31), (100, 0.27), (125, 0.18), (150, 0.05), (180, -0.02)]
-
-
 class Cap(Hat):
     """A baseball cap: a round crown and a curved visor (band 1)."""
 
@@ -413,7 +407,7 @@ class Cap(Hat):
 
     def __init__(self, kit, faces):
         crown = kit.ref.v[kit.rig.crown, 1]
-        super().__init__(kit, "cap", faces, CAP, lambda p, far: 0.045 + 0.10 * smoothstep(0.0, 0.5, far) * smoothstep(crown - 1.5, crown - 0.4, p[:, 1]))
+        super().__init__(kit, "cap", faces, hair.CAP, lambda p, far: 0.045 + 0.10 * smoothstep(0.0, 0.5, far) * smoothstep(crown - 1.5, crown - 0.4, p[:, 1]))
         loop, a = self.rim(self.shell.shape(kit.ref)[0])
         side = np.radians(66)
         at = np.linspace(-side, side, self.ACROSS) % (2 * np.pi)
@@ -430,7 +424,8 @@ class Cap(Hat):
         for r in range(2 * m - 1):
             for c in range(n - 1):
                 x = n0 + r * n + c
-                t += [[x, x + 1, x + n + 1], [x, x + n + 1, x + n]]
+                # (Above and below cut along the same diagonal, or they cross.)
+                t += [[x, x + 1, x + n + 1], [x, x + n + 1, x + n]] if r < m else [[x, x + 1, x + n], [x + 1, x + n + 1, x + n]]
         t = np.array(t)
         self.g = g
         self.add(t, np.zeros((len(t), 3, 2)), np.full(len(t), 1), self._visor)
@@ -439,6 +434,15 @@ class Cap(Hat):
         if up < 0:
             self.tris[-len(t):] = t[:, ::-1]
         self.uv[-len(t):] = (q[self.tris[-len(t):]][..., [0, 2]] * 0.1)
+        # The near level's: over it, its edge and under it, each in one. (A
+        # sheet as thin as this crossed itself when it was thinned.)
+        cols, t = np.linspace(0, n - 1, 7).round().astype(int), []
+        for a, b, cut in ((0, m - 1, ([0, 1, 2], [0, 2, 3])), (m - 1, m, ([0, 1, 2], [0, 2, 3])), (m, 2 * m - 1, ([0, 1, 3], [1, 2, 3]))):
+            for c, d in zip(cols, cols[1:]):
+                x = n0 + np.array([a * n + c, a * n + d, b * n + d, b * n + c])
+                t += [x[i] for i in cut]
+        t = np.array(t)[:, :: 1 if up >= 0 else -1]
+        self.near_faces = ((1,), t, q[t][..., [0, 2]] * 0.1, np.full(len(t), 1))
 
     def _visor(self, s, q):
         e = self.on(q)
@@ -462,7 +466,7 @@ class Beanie(Hat):
 
     def __init__(self, kit, faces):
         crown = kit.ref.v[kit.rig.crown, 1]
-        super().__init__(kit, "beanie", faces, BEANIE, lambda p, far: 0.040 + 0.020 * smoothstep(0.0, 0.14, far) + 0.028 * smoothstep(0.46, 0.38, far), evens=8, turned=0.42, tall=lambda p: 0.34 * smoothstep(crown - 0.60, crown, p[:, 1]) ** 1.5)
+        super().__init__(kit, "beanie", faces, hair.BEANIE, lambda p, far: 0.040 + 0.020 * smoothstep(0.0, 0.14, far) + 0.028 * smoothstep(0.46, 0.38, far), evens=8, turned=0.42, tall=lambda p: 0.17 * smoothstep(crown - 0.60, crown, p[:, 1]) ** 1.5)
 
 
 class Glasses:
@@ -527,6 +531,21 @@ class Glasses:
             if np.cross(q[f[:, 1]] - q[f[:, 0]], q[f[:, 2]] - q[f[:, 0]])[:, 2].sum() < 0:
                 self.tris[self.band == 1] = f[:, ::-1]
         self.uv = np.stack([q[:, 0], q[:, 1]], 1)[self.tris] * 0.1
+        # The near level's: flat ribbons for tubes, half the corners. (Thinned,
+        # wire turned into blades across the lenses.)
+        ring = self.AROUND * self.SIDES
+        flat = [(i * ring + j * self.SIDES, i * ring + (j + 2) % self.AROUND * self.SIDES, 0, 2) for i in range(2) for j in range(0, self.AROUND, 2)]
+        flat += [(2 * ring + a * self.SIDES, 2 * ring + b * self.SIDES, 0, 2) for a, b in ((0, 2), (2, 4))]
+        flat += [(at + a * self.SIDES, at + b * self.SIDES, 1, 4) for at in (2 * ring + (5 + k * (len(self.ARMS) + 4)) * self.SIDES for k in range(2)) for a, b in ((0, 2), (2, 4), (4, 5))]
+        t = [f for a, b, x, y in flat for f in ([a + x, b + x, b + y], [a + x, b + y, a + y])]
+        band = [0] * len(t)
+        if lens:
+            fan = self.tris[self.band == 1]
+            at = [int(fan[k * self.AROUND].max()) for k in range(2)]
+            t += [[m, m - self.AROUND + j, m - self.AROUND + (j + 2) % self.AROUND] for m in at for j in range(0, self.AROUND, 2)]
+            band += [1] * self.AROUND
+        t = np.array(t)
+        self.near_faces = ((0, 1), t, np.stack([q[:, 0], q[:, 1]], 1)[t] * 0.1, np.array(band))
 
     def shape(self, s):
         c = np.array([s.v[e].mean(0) for e in self.eyes])
