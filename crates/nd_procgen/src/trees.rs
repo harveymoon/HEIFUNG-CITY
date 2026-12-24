@@ -306,6 +306,18 @@ impl LeafCell {
         [c / 4.0, 1.0 - (r + 1.0) / 2.0, (c + 1.0) / 4.0, 1.0 - r / 2.0]
     }
 
+    /// [r46-trees] The UV of a point of the cell (0..1 along u and up v),
+    /// half a texel inside its edges at the least: a corner on an edge is the
+    /// next cell's as well, and what tells a leaf's kind by its corners (the
+    /// foliage shader's `turns`) left the lower corners of oaks and maples
+    /// green in autumn, for the evergreen cells under theirs.
+    pub fn uv(self, [x, y]: [f32; 2]) -> [f32; 2] {
+        const IN: f32 = 0.5 / 512.0;
+        let [u0, v0, u1, v1] = self.rect();
+        let at = |a: f32, b: f32, t: f32| a + (b - a) * t.clamp(IN, 1.0 - IN);
+        [at(u0, u1, x), at(v0, v1, y)]
+    }
+
     /// The cell a species' crown is made of.
     pub fn of(sp: Species) -> Self {
         match sp {
@@ -456,7 +468,6 @@ impl Marks {
 /// square's four corners would have, laid out between them.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn card(m: &mut MeshData, foot: Vec3, reach: Vec3, across: Vec3, len: f32, wide: f32, cell: LeafCell, along_u: bool, col: [f32; 3], light: &dyn Fn(Vec3) -> f32, bend: f32, out_of: &dyn Fn(Vec3) -> Vec3) {
-    let [u0, v0, u1, v1] = cell.rect();
     let half = across * (wide * 0.5);
     let corners = [foot - half, foot + half, foot + half + reach * len, foot - half + reach * len];
     let mid = foot + reach * (len * 0.5);
@@ -486,7 +497,7 @@ pub(crate) fn card(m: &mut MeshData, foot: Vec3, reach: Vec3, across: Vec3, len:
         m.positions.push((foot + across * (wide * (s - 0.5)) + reach * (len * t)).to_array());
         m.normals.push(n.to_array());
         m.colors.push(rgba(mul(col, k)));
-        m.uvs.push([u0 + (u1 - u0) * x, v0 + (v1 - v0) * y]);
+        m.uvs.push(cell.uv([x, y]));
         m.tangents.push([tu.x, tu.y, tu.z, hand]);
     }
     // (The outline runs counterclockwise from u to v.)
@@ -1541,8 +1552,6 @@ fn frond(g: &mut Geometry, top: Vec3, a: f32, len: f32, rise: f32, droop: f32, c
             (p, t)
         })
         .collect();
-    let [u0, v0, u1, v1] = LeafCell::Frond.rect();
-    let vm = (v0 + v1) * 0.5;
     let half = len * 0.24;
     let m = g.part(Leaves);
     for s in [1.0f32, -1.0] {
@@ -1555,7 +1564,7 @@ fn frond(g: &mut Geometry, top: Vec3, a: f32, len: f32, rise: f32, droop: f32, c
             let i = ((t * 3.0) as usize).min(2);
             let p = st[i].0.lerp(st[i + 1].0, t * 3.0 - i as f32);
             let w = crate::leaf_outline::half_width(LeafCell::Frond, t, s > 0.0);
-            (p, p + (side * s + Vec3::Y * -0.35) * (half * w), vm + s * 0.5 * (v1 - v0) * w)
+            (p, p + (side * s + Vec3::Y * -0.35) * (half * w), 0.5 + s * 0.5 * w)
         };
         for k in 1..ts.len() {
             let (t0, t1) = (ts[k - 1], ts[k]);
@@ -1567,11 +1576,11 @@ fn frond(g: &mut Geometry, top: Vec3, a: f32, len: f32, rise: f32, droop: f32, c
             let base = m.positions.len() as u32;
             // [r42-look] Dark in the crown's heart, light toward the tips.
             let lit = |t: f32| 0.5 + 0.62 * nd_sim::geom::smoothstep(0.0, 0.55, t);
-            for (p, uv, k) in [(p0, [u0 + (u1 - u0) * t0, vm], lit(t0)), (p1, [u0 + (u1 - u0) * t1, vm], lit(t1)), (e1, [u0 + (u1 - u0) * t1, w1], lit(t1)), (e0, [u0 + (u1 - u0) * t0, w0], lit(t0))] {
+            for (p, at, k) in [(p0, [t0, 0.5], lit(t0)), (p1, [t1, 0.5], lit(t1)), (e1, [t1, w1], lit(t1)), (e0, [t0, w0], lit(t0))] {
                 m.positions.push(p.to_array());
                 m.normals.push(n.to_array());
                 m.colors.push(rgba(mul(c, k)));
-                m.uvs.push(uv);
+                m.uvs.push(LeafCell::Frond.uv(at));
                 m.tangents.push([along.x, along.y, along.z, 1.0]);
             }
             let (q0, q1, q2) = (p0, p1, e1);
@@ -2029,6 +2038,24 @@ mod tests {
         assert_eq!(Broadleaf.rect(), [0.0, 0.5, 0.25, 1.0]);
         assert_eq!(Shrub.rect(), [0.75, 0.0, 1.0, 0.5]);
         assert!(Conifer.evergreen() && !Oak.evergreen());
+    }
+
+    /// [r46-trees] Every corner of a leaf card or a crown's middle lies in the
+    /// atlas cell its leaves are of, read as the foliage shader reads it
+    /// (`turns`): else a part of a crown keeps its green in autumn.
+    #[test]
+    fn a_leafs_corners_are_in_its_cell() {
+        use crate::tree_models::{draw_model, ModelKey};
+        use Species::*;
+        for sp in [Broadleaf, Oak, Plane, Birch, Fig, Banyan, Conifer, Pine, Palm, Acacia, Yucca, Bush, Ball, Clipped, Hedge] {
+            let mut g = draw_model(&crate::Palette::default(), ModelKey { species: sp, variant: 0, shape: 0, burnt: false });
+            g.flatten_detail();
+            for &uv in &g.get(Leaves).uvs {
+                let u = if LeafCell::in_core(uv) { uv[0] + 1.0 } else { uv[0] };
+                let cell = (u * 4.0).floor().clamp(0.0, 3.0) as usize + 4 * ((1.0 - uv[1]) * 2.0).floor().clamp(0.0, 1.0) as usize;
+                assert_eq!(LeafCell::ALL[cell], LeafCell::of(sp), "{sp:?}: a corner at {uv:?}");
+            }
+        }
     }
 
     /// [r34-trees] Every species draws clean at many places and sizes: no
