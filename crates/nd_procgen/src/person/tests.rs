@@ -20,7 +20,7 @@ fn everyone() -> Vec<PersonKey> {
         for woman in [false, true] {
             for outfit in [0, 1, 2, 3, 4, 5, OUTFIT_SWIM] {
                 let n = i as u8 + outfit + u8::from(woman);
-                let k = PersonKey { style: n % 7, outfit, build: n % 3, child: years < 12, skin: n % 10, hair: n % 9, fav: [n % 22, (n * 5) % 22], wear: n % 3, woman, years, ..PersonKey::default() };
+                let k = PersonKey { style: n % 7, outfit, build: n % 3, child: years < 12, skin: n % 10, hair: n % 9, fav: [n % 22, n % 22 * 5 % 22], wear: n % 3, woman, years, ..PersonKey::default() };
                 out.push(k);
                 out.push(PersonKey { sit: if n % 2 == 0 { SIT_BENCH } else { SIT_GROUND }, ..k });
                 out.push(PersonKey { ride: true, bike: 38, ..k });

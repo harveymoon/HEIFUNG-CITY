@@ -379,7 +379,7 @@ pub fn person_mesh(k: &PersonKey) -> MeshData {
     m
 }
 
-/// The bike under a far rider: round wheels (a 16-sided tyre ring with three
+/// The bike under a far rider: round wheels (a 16-sided tire ring with three
 /// spokes across), a diamond frame of round tubes, a saddle, a stem and bars
 /// ([round-wheels], [sc-people]: a 1.06 m wheelbase and 0.68 m wheels at
 /// scale 1, both at the bike's own scale, [`bike_scale`]; the saddle, bars
