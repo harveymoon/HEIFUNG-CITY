@@ -290,7 +290,7 @@ fn extent(g: &Geometry, lot: &Lot, link: Option<&RailLink>) -> (f32, f32, f32, S
 /// [r17-logos] Signs spell real letters now (stroke font, about 12
 /// triangles a letter where a lit block was 2): 600 more for them.
 fn budget(floors: u8, lot: &Lot) -> usize {
-    4600 + 300 * floors as usize + 3 * polygon_area(&lot.polygon).abs() as usize
+    4600 + 300 * floors as usize + 2 * polygon_area(&lot.polygon).abs() as usize
 }
 
 /// Building sites at every stage stay on their lot and are well formed.
