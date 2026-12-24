@@ -57,6 +57,7 @@ use gore::*;
 pub(crate) use kerb::*;
 pub use profile::*;
 use rail_path::*;
+pub(crate) use rail_path::EDGE_STONE;
 use runs::*;
 pub use signals::*;
 pub use tunnel::*;

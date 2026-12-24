@@ -105,7 +105,7 @@ impl<'a> TerrainProbe<'a> {
         for (sid, s) in streets {
             let k = sid.0 as usize;
             holds[k] = nd_sim::landscape::earthwork_hold(&world.landscape, &world.roads, &world.road_z, &world.road_inner, sid);
-            if let Some(r) = crate::terrain::street_on_ground(world, s) {
+            if let Some(r) = crate::terrain::way_on_ground(world, s) {
                 paved[k] = r;
                 max_reach = max_reach.max(r);
             }
@@ -214,9 +214,11 @@ impl<'a> TerrainProbe<'a> {
     /// triangle around it comes up through a street. A piece holds down only
     /// what lies beside itself, so in a bend, at the foot of a ramp, or where
     /// a street leaves its bench, the grass between two vertices lay over the
-    /// asphalt. Each point of a street found covered asks the corners of the
-    /// triangle over it down, each by its share there; a vertex goes by the
-    /// most it is asked.
+    /// asphalt. ([r45-raised] A track or a footpath holds down nothing beside
+    /// itself, so it needs this all along: half the tracks of a hilly city
+    /// lay under the grass.) Each point of a way found covered asks the
+    /// corners of the triangle over it down, each by its share there; a
+    /// vertex goes by the most it is asked.
     fn pressed(&self, i: i32, j: i32) -> f32 {
         let (w, vertex) = (self.world, self.at(i, j));
         let around = self.cell * std::f32::consts::SQRT_2;
@@ -783,22 +785,60 @@ mod tests {
             w.add_gesture(nd_sim::Gesture::Road { points, lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: nd_sim::roads::RoadKind::Street, elevation: Vec::new(), car_only: None });
         }
         w.implement();
-        let probe = TerrainProbe::new(&w);
-        let holes = crate::holes::HoleSet::new(crate::holes::ground_holes_with(&w, &probe));
+        let (looked, covered, over, at) = ground_over_ways(&w);
+        assert!(looked > 10_000 && covered > 50, "{covered} of {looked} points covered with each piece alone: too tame a road");
+        assert!(over < 0.05, "the ground lies {over:.2} m over the street at {at}");
+    }
+
+    /// [r45-raised] Nor over a track or a footpath: half of the tracks in a
+    /// hilly city ran under the grass, and the odd flight of stairs. (The
+    /// grass runs straight between points 8 m apart, and the land beside a
+    /// way rises 2 m in 5.)
+    #[test]
+    fn no_grass_comes_up_through_a_track_or_a_footpath() {
+        let landscape = nd_sim::landscape::LandscapeParams { relief: 1.0, ..Default::default() };
+        let mut w = World::new(nd_sim::WorldConfig { landscape, ..Default::default() });
+        w.economy.treasury = 1.0e9;
+        let wave = |y: f32| (0..16).map(|k| Vec2::new(k as f32 * 75.0 - 560.0, y + if k % 4 < 2 { 0.0 } else { 40.0 })).collect::<Vec<_>>();
+        use nd_sim::roads::RoadKind::{Path, Rail};
+        for (kind, points) in [(Rail, wave(300.0)), (Rail, wave(-420.0)), (Path, wave(100.0)), (Path, wave(-200.0))] {
+            w.add_gesture(nd_sim::Gesture::Road { points, lanes_fwd: 0, lanes_bwd: 0, curved: false, kind, elevation: Vec::new(), car_only: None });
+        }
+        w.implement();
+        for rail in [true, false] {
+            let laid: f32 = w.roads.alive_segments().filter(|(_, s)| s.is_rail() == rail && !s.is_street()).map(|(s, _)| w.roads.segment_points(s)).map(|(a, b)| a.distance(b)).sum();
+            assert!(laid > 1500.0, "only {laid} m of {} laid", if rail { "track" } else { "path" });
+        }
+        let (looked, covered, over, at) = ground_over_ways(&w);
+        assert!(looked > 5_000 && covered > 500, "{covered} of {looked} points covered with no press: too tame a land");
+        assert!(over < 0.05, "the ground lies {over:.2} m over the track or path at {at}");
+    }
+
+    /// The ways of `w` on the ground, looked at every meter: how many points,
+    /// how many of them the ground would cover if each piece only held down
+    /// what lies beside itself, and the most it still covers, with where.
+    fn ground_over_ways(w: &World) -> (usize, usize, f32, Vec2) {
+        let probe = TerrainProbe::new(w);
+        let holes = crate::holes::HoleSet::new(crate::holes::ground_holes_with(w, &probe));
         let piece_by_piece = |i, j| {
             let (h, hold) = probe.beside_streets(i, j);
             h.min(hold)
         };
-        // Every meter of them, at the height of the piece nearest there.
+        // Every meter of them (not past the loose end of one, where nothing
+        // is drawn), at the height of the piece nearest there.
+        let loose = |n| w.roads.node(n).segments.iter().filter(|&&s| w.roads.segment(s).alive).count() < 2;
         let mut surface = std::collections::BTreeMap::<(i32, i32), (f32, f32, Vec2)>::new();
         for (sid, s) in w.roads.alive_segments() {
-            let Some(r) = crate::terrain::street_on_ground(&w, s) else { continue };
+            let Some(r) = crate::terrain::way_on_ground(w, s) else { continue };
             let (a, b) = w.roads.segment_points(sid);
             let (lo, hi) = ((a.min(b) - r).floor(), (a.max(b) + r).ceil());
             for (x, y) in (lo.y as i32..=hi.y as i32).flat_map(|y| (lo.x as i32..=hi.x as i32).map(move |x| (x, y))) {
                 let p = Vec2::new(x as f32 + 0.3, y as f32 + 0.7);
                 let (t, q) = nd_sim::roads::project_on_segment(p, a, b);
                 let off = q.distance(p);
+                if (t <= 0.0 && loose(s.a)) || (t >= 1.0 && loose(s.b)) {
+                    continue;
+                }
                 if off <= r && surface.get(&(x, y)).is_none_or(|&(least, ..)| off < least) {
                     surface.insert((x, y), (off, w.road_height(sid, t), p));
                 }
@@ -806,9 +846,8 @@ mod tests {
         }
         let shown: Vec<(f32, Vec2)> = surface.values().map(|&(_, z, p)| (z, p)).filter(|&(_, p)| !holes.contains(p)).collect();
         let covered = shown.iter().filter(|&&(z, p)| probe.height_by(p, &piece_by_piece) > z + 0.05).count();
-        assert!(shown.len() > 10_000 && covered > 50, "{covered} of {} points covered with each piece alone: too tame a road", shown.len());
         let (over, at) = shown.iter().map(|&(z, p)| (probe.height(p) - z, p)).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
-        assert!(over < 0.05, "the ground lies {over:.2} m over the street at {at}");
+        (shown.len(), covered, over, at)
     }
 
     fn built_demo() -> World {

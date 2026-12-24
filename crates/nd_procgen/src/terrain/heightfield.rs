@@ -907,13 +907,23 @@ impl LandscapeTiles {
     }
 }
 
-/// How far from its centre line street `s` has its lanes and pavements on
-/// the ground, or `None` when it has none there: decks and tunnels, sunken
-/// ways (their walls and portals meet the ground as built), rail, paths.
-pub(crate) fn street_on_ground(world: &World, s: &nd_sim::Segment) -> Option<f32> {
+/// How far from its center line way `s` lies on the ground: a street's lanes
+/// and sidewalks, a track's bed, a footpath's paving. `None` when it has none
+/// there: decks and tunnels, sunken ways (their walls and portals meet the
+/// ground as built).
+pub(crate) fn way_on_ground(world: &World, s: &nd_sim::Segment) -> Option<f32> {
     let sunken = |n| world.roads.node(n).level < 0.0;
-    let off = s.bridge || s.viaduct || s.tunnel || !s.is_street() || sunken(s.a) || sunken(s.b);
-    (!off).then(|| if s.is_motorway() { s.half_width() } else { s.corridor_half_width() })
+    let off = s.bridge || s.viaduct || s.tunnel || sunken(s.a) || sunken(s.b);
+    (!off).then(|| match s.kind {
+        _ if s.is_street() && !s.is_motorway() => s.corridor_half_width(),
+        nd_sim::roads::RoadKind::Path => s.half_width() + crate::street::EDGE_STONE,
+        _ => s.half_width(),
+    })
+}
+
+/// [`way_on_ground`] of a street.
+pub(crate) fn street_on_ground(world: &World, s: &nd_sim::Segment) -> Option<f32> {
+    way_on_ground(world, s).filter(|_| s.is_street())
 }
 
 /// How far from its centre line street `s`, in the earthwork `hold`, holds
