@@ -38,7 +38,9 @@ const NEAR: Fallout = Fallout { tile: 32.0, layers: 2, drops: 9000, flakes: 2000
 /// (its blocks reach half a side at the least).
 const HANDOVER: (f32, f32) = (10.0, 16.0);
 /// How long a streak of rain is far out, meters. (Close by it is shorter: what
-/// falls past in the moment the eye sees as one.)
+/// falls past in the moment the eye sees as one.) `NEAR_FADE_SRC` holds half of
+/// it; the tests go by this one.
+#[cfg(test)]
 const STREAK: f32 = 2.2;
 
 /// [scene-clock] The clock weather, smoke and rotors animate on: game
@@ -165,7 +167,7 @@ fn vertex(v: Vertex) -> VertexOutput {
         spread = (view.world_from_view[0].xyz * v.uv.x + view.world_from_view[1].xyz * v.uv.y) * r;
     } else {
         // A streak along its fall: 4 mm or a pixel and a half wide, and as long
-        // as the eye sees it (`STREAK`).
+        // as the eye sees it (2.2 m far out).
         let side = cross(falling.fall.xyz, to_eye);
         spread = side / max(length(side), 0.001) * v.uv.x * max(0.002, 0.75 * px) + falling.fall.xyz * v.uv.y * 1.1 * min(0.1 + 0.03 * d, 1.0);
     }
