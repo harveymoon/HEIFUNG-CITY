@@ -150,7 +150,7 @@ def _spread(a, gap, much):
     return side
 
 
-def shirt_collar(cut, base, stand=0.30, fall=0.24, tip=0.62, gap=0.10, hug=(0.07, 0.28, 0.17), spread=0.62, over=0.025, band=5, m=26):
+def shirt_collar(cut, base, stand=0.23, fall=0.17, tip=0.60, gap=0.10, hug=(0.07, 0.28, 0.17), spread=0.62, over=0.025, band=5, m=26):
     """A turned-down collar with two points, open a little at the throat.
     `hug`: how far its stand leans to the neck, in front, beside it and behind;
     `over`: how far its points lie over the cloth."""

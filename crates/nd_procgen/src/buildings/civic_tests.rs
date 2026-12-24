@@ -107,6 +107,31 @@ fn lot_for(style: Style, lu: LandUse) -> Lot {
     }
 }
 
+/// [r45-people] A stadium's crowd are people, each on a seat of their own up
+/// the rows and facing the pitch, about half in the home side's shirt and
+/// some in the visitors', most of them seated; the two teams are on the grass
+/// in their kits.
+#[test]
+fn a_stadiums_crowd_sits_on_its_rows() {
+    use crate::people::{Duty, Stance};
+    let lot = lot_for(Style::Stadium, LandUse::Civic);
+    let g = draw(&lot, Style::Stadium, LandUse::Civic, 3, Tier::Mid, 1.0, 5);
+    let rig = g.games.first().expect("a stadium has its game");
+    let count = |of: &[crate::people::StandIn], f: &dyn Fn(&crate::people::StandIn) -> bool| of.iter().filter(|s| f(s)).count();
+    let all = rig.stands.len();
+    assert!(all > 150, "{all} in the stands");
+    let (home, away) = (count(&rig.stands, &|s| s.key.duty == Duty::HomeFan), count(&rig.stands, &|s| s.key.duty == Duty::AwayFan));
+    assert!(home * 100 > all * 30 && home * 100 < all * 60 && away > 0 && away * 3 < home, "{home} for the home side and {away} for the visitors of {all}");
+    assert!(count(&rig.stands, &|s| s.key.stance == Stance::Bench) * 4 > all * 3);
+    let middle = rig.stands.iter().map(|s| s.at).sum::<Vec3>() / all as f32;
+    for (i, a) in rig.stands.iter().enumerate() {
+        assert!(rig.stands[..i].iter().all(|b| a.at.distance(b.at) > 0.42), "two on the seat at {}", a.at);
+        let to = (middle - a.at) * Vec3::new(1.0, 0.0, 1.0);
+        assert!(to.normalize().dot(Vec3::new(a.yaw.cos(), 0.0, a.yaw.sin())) > 0.8, "someone at {} looks away from the pitch", a.at);
+    }
+    assert_eq!((count(&rig.players, &|s| s.key.duty == Duty::Home), count(&rig.players, &|s| s.key.duty == Duty::Away)), (11, 11));
+}
+
 /// Not a check: the triangles of each dressed kind per band (base, mid,
 /// near, close) at each tier, for the round's before/after table
 /// (`cargo test -p nd_procgen civic_triangle_table -- --ignored --nocapture`).

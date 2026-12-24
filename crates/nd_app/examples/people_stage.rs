@@ -236,6 +236,7 @@ fn scene(what: &str, opt: &dyn Fn(&str, f32) -> f32) -> (Vec<Cell>, usize, UVec2
                 "ground" => Doing::Ground,
                 "talk" => Doing::Talk,
                 "phone" => Doing::Phone,
+                "kneel" => Doing::Kneel,
                 _ => Doing::Up,
             };
             let st = 1.0;

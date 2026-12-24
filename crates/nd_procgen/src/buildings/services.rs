@@ -1097,12 +1097,14 @@ fn game_rig(g: &mut Geometry, c: &Ctx, center: Vec2, r: f32, ax: f32, ay: f32, h
     // The stands: rows of spectators up the rake, from just above the
     // touchline to under the rim.
     let rows = stand_rows(h);
-    let per_seg = 7;
-    for i in 0..n {
-        for col in 0..per_seg {
-            let a = (i as f32 + (col as f32 + 0.5) / per_seg as f32) / n as f32 * TAU;
-            for row in 0..rows {
-                let (k, y) = stand_row(row, rows, h);
+    for row in 0..rows {
+        let (k, y) = stand_row(row, rows, h);
+        // Seven to a stretch of a real stadium's row; a seat's width each on
+        // a small one's.
+        let per_seg = ((r * k * ax.min(ay) * TAU / n as f32 / 0.62) as usize).clamp(1, 7);
+        for i in 0..n {
+            for col in 0..per_seg {
+                let a = (i as f32 + (col as f32 + 0.5) / per_seg as f32) / n as f32 * TAU;
                 let key = (i * 1000 + col * 50 + row) as u64;
                 // A few empty seats.
                 if nd_sim::hash::mix(seed, key ^ 0xE0) % 9 == 0 {

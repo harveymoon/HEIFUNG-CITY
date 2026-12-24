@@ -87,8 +87,6 @@ pub struct Palette {
     pub fence_mesh: [f32; 3],
     /// Site hi-vis orange: barriers, vests, hoarding stripes.
     pub hi_vis: [f32; 3],
-    /// Hard hats.
-    pub helmet: [f32; 3],
     /// Tower-crane yellow.
     pub crane: [f32; 3],
     /// Statue bronze.
@@ -265,7 +263,6 @@ impl Default for Palette {
             chalk: [0.82, 0.82, 0.76],
             fence_mesh: [0.28, 0.29, 0.30],
             hi_vis: [0.95, 0.42, 0.04],
-            helmet: [0.95, 0.80, 0.10],
             crane: [0.92, 0.70, 0.08],
             bronze: [0.35, 0.3, 0.2],
             warning_light: [2.2, 0.3, 0.2],

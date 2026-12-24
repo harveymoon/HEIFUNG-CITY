@@ -467,7 +467,7 @@ fn sew(kind: u32, chart: i32, x: f32, v: f32, rim: f32, phase: u32, wool: bool) 
         case 24u: { // a vest over it: its edges, its closing, what is on it
             if (chart == 0) {
                 let at = in_vest(0, x, v);
-                edge(at, select(vec2(sign(x) * 0.9, 0.42), vec2(0.0, 1.0), back < 0.2), 1.3);
+                edge(at, select(vec2(sign(x) * 0.9, 0.42), normalize(vec2(-sign(x) * back, max(v + 0.580, 0.0) + 1e-4)), back < 0.2), 1.3);
                 if (at > 0.0) {
                     stitches(at - 0.007, v);
                     if (back > 0.2) {
@@ -578,9 +578,10 @@ const SILVER = vec3<f32>(0.49, 0.50, 0.49);
 fn in_vest(chart: i32, x: f32, v: f32) -> f32 {
     if (chart != 0) { return 0.012 - v + armhole(x); }
     let a = abs(x);
-    // Open at the neck to a point in front, a little round behind.
+    // Open at the neck to a point in front, a little round behind, and over
+    // the shoulders between.
     if (a < 0.212) { return max((a - 0.075 * clamp((-0.300 - v) / 0.160, 0.0, 1.6)) * 0.905, (v + 0.300) * 0.42); }
-    return v + 0.462;
+    return (length(vec2((0.424 - a) / 0.095, max(v + 0.580, 0.0) / 0.070)) - 1.0) * 0.070;
 }
 
 // By fabric (`person::cloth::Fabric`): its layer in the pictures, the meters a

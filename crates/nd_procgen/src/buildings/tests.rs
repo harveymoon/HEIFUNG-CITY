@@ -310,6 +310,7 @@ fn budget(floors: u8, lot: &Lot) -> usize {
 fn construction_sites_stay_on_their_lot() {
     let rules = BuildingRules::default();
     let pal = Palette::default();
+    let mut stood = false;
     let mut worst: Vec<String> = Vec::new();
     for lu in LandUse::ALL {
         let lots = many_lots(lu);
@@ -321,6 +322,12 @@ fn construction_sites_stay_on_their_lot() {
                     assert!(g.triangle_count() > 0, "site at {progress} on {lu:?} lot {li} drew nothing");
                     check_mesh(&g, &format!("site at {progress} on {lu:?} lot {li}"));
                     let (over, top, low, culprit) = extent(&g, lot, None);
+                    // [r45-people] Wherever the crew may stand is a floor on the lot.
+                    for p in &g.footholds {
+                        let inside = nd_sim::geom::point_in_polygon(glam::Vec2::new(p.x, p.z), &lot.polygon);
+                        assert!(inside && p.y > 0.0 && p.y < top, "site at {progress} on {lu:?} lot {li}: nobody can stand at {p}");
+                        stood = true;
+                    }
                     // Scaffolding and hoarding are dense, and a site is temporary: it
                     // gets twice the finished building's budget.
                     let site_budget = budget(floors, lot) * 2;
@@ -334,6 +341,7 @@ fn construction_sites_stay_on_their_lot() {
         }
     }
     assert!(worst.is_empty(), "{} sites leave their lot or budget:\n{}", worst.len(), worst.join("\n"));
+    assert!(stood, "no site has a slab to stand on");
 }
 
 /// The site's small ground-level triangles (wholly under `y_max`, no

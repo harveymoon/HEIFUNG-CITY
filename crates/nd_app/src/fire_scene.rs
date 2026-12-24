@@ -295,7 +295,7 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
     let tip = along(ladder.length);
 
     // ── the crew ──
-    let crew = w.unit_crew(uid);
+    let crew = crew_out(w, uid);
     let n = u.kind.crew().max(crew.len()).max(3);
     let door = |i: usize| local(if i == 0 { 2.9 } else { 1.7 }, side * 1.5);
     let pump_at = local(-0.4, side * 1.85);
@@ -404,10 +404,7 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
         let at = world(pos2, y);
         let who = match citizen.and_then(|c| w.citizens.get(c)) {
             Some(c) => StandIn::of(c, at, yaw),
-            None => {
-                let seed = hash(i as u64 + u.number as u64 * 7);
-                StandIn::new(seed, 23 + (seed % 30) as u8, nd_sim::Tier::Mid, at, yaw)
-            }
+            None => unnamed(u, i, at, yaw),
         };
         let who = who.as_(Duty::Fire, stance);
         if role == Role::Nozzle && !aboard {
@@ -536,11 +533,23 @@ pub fn thrown_clear(c: &nd_sim::Citizen) -> SVec2 {
     SVec2::new(-c.heading.sin(), c.heading.cos()) * 2.6
 }
 
+/// Those of a unit's crew who are out with it: the list is the station's
+/// payroll, and some of it is at home. The other places aboard are taken by
+/// people the simulation has no name for ([`unnamed`]).
+fn crew_out(w: &World, uid: UnitId) -> Vec<CitizenId> {
+    w.unit_crew(uid).into_iter().filter(|c| w.crew_unit_of(*c) == Some(uid)).collect()
+}
+
+fn unnamed(u: &nd_sim::Unit, i: usize, at: Vec3, yaw: f32) -> StandIn {
+    let seed = hash(i as u64 + u.number as u64 * 7);
+    StandIn::new(seed, 23 + (seed % 30) as u8, nd_sim::Tier::Mid, at, yaw)
+}
+
 /// [r45-people] The crews of the police cars and ambulances on scene: medics on
 /// a knee to either side of whoever lies hurt on the street, the others beside
 /// their unit, off the asphalt where there is room, watching. (Medics called
 /// into a building are in it.)
-pub fn crews_on_foot(w: &World) -> Vec<(CitizenId, StandIn)> {
+pub fn crews_on_foot(w: &World) -> Vec<(Option<CitizenId>, StandIn)> {
     let mut out = Vec::new();
     for (uid, u) in w.services.units.iter().filter(|(_, u)| u.kind != UnitKind::FireEngine && u.state == UnitState::OnScene && u.car.is_none()) {
         let Some(inc) = u.incident.and_then(|i| w.services.incident(i)) else { continue };
@@ -552,8 +561,8 @@ pub fn crews_on_foot(w: &World) -> Vec<(CitizenId, StandIn)> {
         let (fwd, (long, wide)) = (SVec2::new(u.heading.cos(), u.heading.sin()), half_size(u.kind));
         let left = SVec2::new(-fwd.y, fwd.x);
         let toward = hurt.map_or(inc.pos, |c| c.pos + thrown_clear(c));
-        for (i, id) in w.unit_crew(uid).into_iter().enumerate() {
-            let Some(c) = w.citizens.get(id) else { continue };
+        let crew = crew_out(w, uid);
+        for i in 0..u.kind.crew() {
             let side = if i % 2 == 0 { 1.0 } else { -1.0 };
             let (p, to, duty, stance) = match hurt.filter(|_| medics) {
                 Some(h) => {
@@ -569,7 +578,10 @@ pub fn crews_on_foot(w: &World) -> Vec<(CitizenId, StandIn)> {
                     (p, toward - p, Duty::Police, Stance::Up)
                 }
             };
-            out.push((id, StandIn::of(c, Vec3::new(p.x, ground_at(w, p), p.y), heading_of(to.normalize_or(fwd))).as_(duty, stance)));
+            let (at, yaw) = (Vec3::new(p.x, ground_at(w, p), p.y), heading_of(to.normalize_or(fwd)));
+            let id = crew.get(i).copied();
+            let who = id.and_then(|c| w.citizens.get(c)).map_or_else(|| unnamed(u, i, at, yaw), |c| StandIn::of(c, at, yaw));
+            out.push((id, who.as_(duty, stance)));
         }
     }
     out
@@ -640,7 +652,7 @@ pub fn pick_crew(w: &World, tops: &BuildingTops, p: SVec2, frac: f32) -> Option<
         .flat_map(|s| s.figures.iter())
         .filter(|f| f.out && f.who.at.y < 2.5 + ground_at(w, SVec2::new(f.who.at.x, f.who.at.z)))
         .filter_map(|f| Some((f.citizen?, f.who)))
-        .chain(crews_on_foot(w))
+        .chain(crews_on_foot(w).into_iter().filter_map(|(c, s)| Some((c?, s))))
         .map(|(c, s)| (SVec2::new(s.at.x, s.at.z).distance(p), c))
         .filter(|(d, _)| *d < 1.6)
         .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -718,9 +730,72 @@ pub fn fire_progress(w: &World, i: &nd_sim::services::Incident) -> Option<f32> {
 pub fn crew_pose(w: &World, tops: &BuildingTops, c: CitizenId, frac: f32) -> Option<(SVec2, f32, f32)> {
     let uid = w.crew_unit_of(c)?;
     let at_a_fire = engine_scene(w, uid, frac, default_rules(), tops).and_then(|s| s.figures.into_iter().find(|f| f.citizen == Some(c) && f.out)).map(|f| f.who);
-    if let Some(s) = at_a_fire.or_else(|| crews_on_foot(w).into_iter().find(|x| x.0 == c).map(|x| x.1)) {
+    if let Some(s) = at_a_fire.or_else(|| crews_on_foot(w).into_iter().find(|x| x.0 == Some(c)).map(|x| x.1)) {
         return Some((SVec2::new(s.at.x, s.at.z), s.yaw, s.at.y + 1.65 * s.stature));
     }
     let (p, h) = unit_pose(w, uid, frac)?;
     Some((p, h, ground_at(w, p) + 2.2))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nd_sim::mind::IdleMind;
+    use nd_sim::Unit;
+
+    /// [r45-people] Medics are on a knee to either side of whoever lies hurt on
+    /// the street, within an arm's reach and facing them, and in the building
+    /// of a patient who is in one; police stand by their car, not in it. Whoever
+    /// is off duty is at home and somebody else is out.
+    #[test]
+    fn crews_are_out_where_they_work() {
+        let mut w = World::new(nd_sim::WorldConfig::default());
+        nd_sim::scenarios::demo_district(&mut w);
+        // Until people have moved in.
+        for _ in 0..30_000 {
+            if w.citizens.len() >= 20 {
+                break;
+            }
+            w.tick(&mut IdleMind);
+        }
+        let ids: Vec<CitizenId> = w.citizens.keys().take(3).collect();
+        let station = w.buildings.keys().next().expect("a building");
+        w.buildings[station].workers = ids[1..].to_vec();
+        for c in &ids[1..] {
+            (w.citizens[*c].work, w.citizens[*c].inside) = (Some(station), Some(station));
+        }
+        let hurt = ids[0];
+        w.citizens[hurt].inside = Some(station);
+        let (medical, drill) = (w.fall_ill(hurt).expect("a patient"), w.crime_drill(station).expect("a call"));
+        let mut out = |kind, incident, pos| w.services.units.insert(Unit { kind, station, number: 1, state: UnitState::OnScene, car: None, incident: Some(incident), pos, heading: 0.4, hospital: None, patrol_until: 0, leaving: false, packing_until: 0 });
+        let ambulance = out(UnitKind::Ambulance, medical, SVec2::new(8.0, 3.0));
+        assert!(crews_on_foot(&w).is_empty(), "the medics are in the building");
+        w.services.incident_mut(medical).unwrap().on_road = true;
+        let c = &mut w.citizens[hurt];
+        (c.inside, c.pos, c.heading) = (None, SVec2::new(12.0, 6.0), 1.1);
+        let (c, medics) = (&w.citizens[hurt], crews_on_foot(&w));
+        assert_eq!(medics.iter().map(|m| m.0).collect::<Vec<_>>(), [Some(ids[1]), Some(ids[2])]);
+        let (mid, along) = (c.pos + thrown_clear(c), SVec2::new(c.heading.cos(), c.heading.sin()));
+        let mut sides = Vec::new();
+        for (_, m) in &medics {
+            assert_eq!((m.key.duty, m.key.stance), (Duty::Medic, Stance::Kneel));
+            let d = SVec2::new(m.at.x, m.at.z) - mid;
+            assert!((0.5..1.0).contains(&d.perp_dot(along).abs()) && d.dot(along).abs() < 0.6, "a medic {d} from the patient");
+            assert!(SVec2::new(m.yaw.cos(), m.yaw.sin()).dot(-d) > 0.4, "a medic turned away");
+            sides.push(d.perp_dot(along) > 0.0);
+        }
+        assert_ne!(sides[0], sides[1], "one on either side");
+        w.services.units.remove(ambulance);
+        (w.citizens[ids[2]].inside, w.citizens[ids[2]].activity) = (None, nd_sim::Activity::AtHome);
+        w.services.units.insert(Unit { kind: UnitKind::PoliceCar, station, number: 1, state: UnitState::OnScene, car: None, incident: Some(drill), pos: SVec2::new(8.0, 3.0), heading: 0.4, hospital: None, patrol_until: 0, leaving: false, packing_until: 0 });
+        let (police, (long, wide)) = (crews_on_foot(&w), half_size(UnitKind::PoliceCar));
+        assert_eq!(police.iter().map(|p| p.0).collect::<Vec<_>>(), [Some(ids[1]), None]);
+        for (_, p) in &police {
+            assert_eq!(p.key.duty, Duty::Police);
+            let (d, fwd) = (SVec2::new(p.at.x, p.at.z) - SVec2::new(8.0, 3.0), SVec2::from_angle(0.4));
+            let across = d.perp_dot(fwd).abs();
+            assert!(across > wide + 0.4 && across < wide + 1.5 && d.dot(fwd).abs() < long, "an officer {d} from the car");
+        }
+        assert!(police[0].1.at.distance(police[1].1.at) > 0.8);
+    }
 }
