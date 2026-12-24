@@ -42,6 +42,9 @@ pub const SIDESTEP_MAX: f32 = 1.2;
 /// wide (wider than the old 0.35-0.75 m keep-right band) so a crowd walks
 /// abreast rather than in single file; scaled up on wide paths and plazas.
 pub const KEEP_SPREAD: (f32, f32) = (-0.2, 1.05);
+/// [r45-crowd] People who walk somewhere together go this far apart side by
+/// side, meters.
+pub const TOGETHER: f32 = 0.8;
 /// Walking pace as a share of the standard, by person.
 pub const PACE: (f32, f32) = (0.86, 1.14);
 
@@ -132,6 +135,9 @@ pub struct Walker {
     pub side: f32,
     /// Where they like to walk, right of the centre line.
     pub keep: f32,
+    /// [r45-crowd] Side by side with others (`World::walk_together`): their
+    /// place to the right of the group's middle, and half its width, meters.
+    pub abreast: (f32, f32),
     /// On the crossing of the leg that ends at this path index.
     pub crossing: Option<(u32, usize)>,
     /// Waiting at the kerb for that crossing since this tick.
@@ -162,7 +168,7 @@ impl Default for Walker {
     /// A walker with no state yet: the path key and the room are worked
     /// out afresh (`usize::MAX`), at the standard pace.
     fn default() -> Self {
-        Walker { key: (usize::MAX, 0, 0), base: Vec2::ZERO, side: 0.0, keep: 0.0, crossing: None, waiting: None, against: false, caution: 0.5, hedonism: 0.5, pace: 1.0, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX, plain: false, over: 0.0, tried: 0 }
+        Walker { key: (usize::MAX, 0, 0), base: Vec2::ZERO, side: 0.0, keep: 0.0, abreast: (0.0, 0.0), crossing: None, waiting: None, against: false, caution: 0.5, hedonism: 0.5, pace: 1.0, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX, plain: false, over: 0.0, tried: 0 }
     }
 }
 
@@ -216,6 +222,9 @@ pub struct Rider {
     /// just reached the line (and for riders far back, who could not use the
     /// room they were let into).
     pub line_since: u64,
+    /// [r45-crowd] Ticks lost in the queue they are in.
+    #[serde(default)]
+    pub lost: f32,
     /// [r29-cycling] Waiting at its own stop line for room past a junction
     /// (don't block the box): the junction's node and the street of the
     /// way out (`World::claim_room`). Riders waiting there go in before
@@ -251,7 +260,7 @@ pub struct Rider {
 
 impl Default for Rider {
     fn default() -> Self {
-        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, line_since: 0, box_wait: None, box_rank: 0, afoot: None, leg: 0, plain: false, parked: None, over: 0.0, on_foot: None }
+        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, line_since: 0, lost: 0.0, box_wait: None, box_rank: 0, afoot: None, leg: 0, plain: false, parked: None, over: 0.0, on_foot: None }
     }
 }
 

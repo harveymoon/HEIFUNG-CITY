@@ -678,7 +678,7 @@ impl World {
 
     /// A ride from `from` to `to` by the streets a bike may use, laid as a
     /// trip's ride is (`walk_or_ride`).
-    fn ride_route(&self, from: Vec2, to: Vec2) -> Option<Vec<Vec2>> {
+    pub(in crate::world) fn ride_route(&self, from: Vec2, to: Vec2) -> Option<Vec<Vec2>> {
         let open = |s: &crate::roads::Segment| s.is_street() && s.walkable();
         let a = self.roads.nearest_where(from, open).map(|(sid, t, _)| self.roads.nearest_endpoint(sid, t))?;
         let b = self.roads.nearest_where(to, open).map(|(sid, t, _)| self.roads.nearest_endpoint(sid, t))?;

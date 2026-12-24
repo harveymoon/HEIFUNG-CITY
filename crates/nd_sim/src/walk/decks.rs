@@ -4,7 +4,8 @@
 //! past its edge (`WalkGraph::fit_stair_heads`).
 
 use super::*;
-use crate::junctions::FOOTBRIDGE_WIDTH;
+use super::footbridge::{HEADROOM, STAIR_GRADE, STRAIGHT_HEAD};
+use crate::junctions::{FOOTBRIDGE_RUN, FOOTBRIDGE_WIDTH};
 
 /// Half a deck's width.
 const HALF: f32 = FOOTBRIDGE_WIDTH * 0.5;
@@ -13,9 +14,6 @@ const SHARPEST: f32 = -0.35;
 /// A deck that comes to the head of its stairs within this of straight across
 /// the sidewalk (the cosine) carries it; else they have a landing of their own.
 const STRAIGHT_ON: f32 = 0.99;
-/// A flight that starts less than this past a deck goes on under the next one:
-/// it starts past that one too, meters.
-const A_STEP: f32 = 0.3;
 
 /// A walkway in plan.
 #[derive(Clone, Debug)]
@@ -127,24 +125,27 @@ impl WalkGraph {
 
     /// Where each straight flight leaves the decks: past the edge of every one
     /// that lies over its way from the end of its own, whatever angle they come
-    /// in at. (It left half the deck's width on from the end: with decks at an
-    /// angle there was a hole before the first step, or a deck over it.)
+    /// in at, and of the next one, too, where nobody could walk down under that.
+    /// (It left half the deck's width on from the end: with decks at an angle
+    /// there was a hole before the first step, or a deck over it.)
     pub(super) fn fit_stair_heads(&mut self) {
         let legs: Vec<[Vec2; 4]> = self.deck_plans().iter().flat_map(|d| d.legs()).collect();
         for f in &mut self.footbridges {
             for (st, top) in f.stairs.iter_mut().zip(f.top).filter(|(st, _)| st.kind == StairKind::Straight) {
                 let (along, aside) = (st.along, st.along.perp() * (HALF - STRINGER));
+                let (from, to) = (top.min(top + along * FOOTBRIDGE_RUN), top.max(top + along * FOOTBRIDGE_RUN));
                 let mut over: Vec<(f32, f32)> = legs
                     .iter()
-                    .filter(|q| q.iter().any(|p| p.distance(top) < 30.0))
+                    .filter(|q| geom::boxes_overlap(geom::bounds(&q[..]), (from, to), HALF))
                     .filter_map(|q| {
                         let on = geom::clip_half_plane(&geom::clip_half_plane(q, top + aside, aside), top - aside, -aside);
                         (on.len() > 2).then(|| geom::extents(&on, along)).map(|(lo, hi)| (lo - top.dot(along), hi - top.dot(along)))
                     })
                     .collect();
                 over.sort_by(|a, b| a.0.total_cmp(&b.0));
-                let head = over.into_iter().fold(STRAIGHT_HEAD, |head, (lo, hi)| if lo < head + A_STEP { head.max(hi) } else { head });
-                st.head = head.min(crate::junctions::FOOTBRIDGE_RUN * 0.5);
+                let under = HEADROOM / STAIR_GRADE;
+                let head = over.into_iter().filter(|o| o.1 > 0.0).fold(STRAIGHT_HEAD, |head, (lo, hi)| if lo < head + under { head.max(hi) } else { head });
+                st.head = head.min(FOOTBRIDGE_RUN * 0.5);
             }
         }
     }

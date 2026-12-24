@@ -472,6 +472,7 @@ impl World {
             return;
         }
         self.travel_to(mate, Some(target), purpose);
+        self.walk_together(id, mate);
         if self.citizens.get(mate).is_some_and(|x| x.activity.is_traveling() || x.to_car.is_some()) {
             self.places.outings_together_total += 1;
             self.places.outings_together_today += 1;

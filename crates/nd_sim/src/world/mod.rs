@@ -84,6 +84,8 @@ mod nature_park;
 mod nature_park_tests;
 #[cfg(test)]
 mod stairs_tests;
+#[cfg(test)]
+mod both_sides_tests;
 mod cars;
 // [r33-traffic] What each vehicle is, and its end of route.
 mod vehicles;

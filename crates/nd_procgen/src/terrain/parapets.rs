@@ -9,10 +9,15 @@ use glam::Vec3;
 use nd_sim::geom;
 use nd_sim::walk::{StairKind, SPIRAL_OUTER, SWITCHBACK_FLIGHT};
 
-/// A floor this much higher or lower is another story, meters.
-const A_STORY: f32 = 0.9;
+/// A floor this much lower than the way's own, or this much higher (a parapet
+/// is 1.05 m, and the floor has its thickness), is another story, meters.
+const A_DROP: f32 = 0.9;
+const A_STORY: f32 = 1.5;
 /// How finely the end of a parapet is found, meters.
 const PIECE: f32 = 0.3;
+/// It ends this far from a footbridge and its stairs (half its own width, and
+/// half a piece), meters.
+const CLEAR: f32 = 0.35;
 
 /// The stretches of a deck's edge between two points where its parapet
 /// stands, as shares of the way.
@@ -75,10 +80,10 @@ impl Floors {
                 let (st, top, foot, gz) = (&fb.stairs[i], fb.top[i], fb.foot[i], walk.floors.foot(k, i));
                 if st.kind == StairKind::Spiral {
                     // (Its cage is all the parapet there is room for.)
-                    let around = (0..12).map(|n| st.centre + Vec2::from_angle(n as f32 * std::f32::consts::TAU / 12.0) * (SPIRAL_OUTER + 0.25)).collect();
+                    let around = (0..12).map(|n| st.centre + Vec2::from_angle(n as f32 * std::f32::consts::TAU / 12.0) * SPIRAL_OUTER).collect();
                     floors.push(Floor { plan: around, from: (st.centre, gz), to: (foot, gz), run });
                 }
-                let half = if st.kind == StairKind::Switchback { SWITCHBACK_FLIGHT } else { fb.width } * 0.5 + 0.1;
+                let half = if st.kind == StairKind::Switchback { SWITCHBACK_FLIGHT } else { fb.width } * 0.5;
                 for f in st.flights(top, foot, walk.floors.deck(top), gz) {
                     let aside = (f.b - f.a).normalize_or_zero().perp() * half;
                     floors.push(Floor { plan: vec![f.a - aside, f.b - aside, f.b + aside, f.a + aside], from: (f.a, f.za), to: (f.b, f.zb), run });
@@ -94,14 +99,16 @@ impl Floors {
     pub(super) fn stands(&self, run: usize, a: Vec3, b: Vec3) -> Vec<(f32, f32)> {
         let flat = |v: Vec3| Vec2::new(v.x, v.z);
         let (p, q) = (flat(a), flat(b));
-        let there: Vec<&Floor> = self.grid.in_box(p.min(q), p.max(q)).into_iter().map(|k| &self.floors[k as usize]).filter(|f| f.run != run).collect();
+        let around = Vec2::splat(CLEAR);
+        let there: Vec<&Floor> = self.grid.in_box(p.min(q) - around, p.max(q) + around).into_iter().map(|k| &self.floors[k as usize]).filter(|f| f.run != run).collect();
         if there.is_empty() {
             return unbroken(a, b);
         }
         let on_one = |v: Vec3| {
             there.iter().any(|f| {
                 let t = geom::project_on_segment(flat(v), f.from.0, f.to.0).0;
-                (f.from.1 + (f.to.1 - f.from.1) * t - v.y).abs() < A_STORY && geom::point_in_polygon(flat(v), &f.plan)
+                let near = || f.run == usize::MAX && geom::distance_to_outline(flat(v), &f.plan) < CLEAR;
+                (-A_DROP..A_STORY).contains(&(f.from.1 + (f.to.1 - f.from.1) * t - v.y)) && (geom::point_in_polygon(flat(v), &f.plan) || near())
             })
         };
         let n = (a.distance(b) / PIECE).ceil().max(1.0) as usize;

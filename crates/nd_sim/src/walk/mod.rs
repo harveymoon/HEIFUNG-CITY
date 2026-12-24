@@ -34,7 +34,7 @@ mod setbacks;
 pub use build::*;
 pub use decks::DeckPlan;
 pub(crate) use route::verify_routes;
-pub use route::{WaysFrom, USUAL_DETOUR};
+pub use route::{Manner, WaysFrom, USUAL_DETOUR};
 pub use flights::StairFlights;
 pub use floors::*;
 pub use footbridge::*;
@@ -189,6 +189,25 @@ pub struct WalkNode {
     /// stands on when that is not the ground (`World::node_base`). None for
     /// a lot's own walks and in a tunnel.
     pub on: Option<(SegmentId, f32)>,
+    /// [r45-crowd] On a street's sidewalk: which side of that street, from its
+    /// `a` end to its `b` end.
+    pub side: Option<Hand>,
+}
+
+/// [r45-crowd] A side of the street, for whoever walks along it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Hand {
+    Right,
+    Left,
+}
+
+impl Hand {
+    fn other(self) -> Self {
+        match self {
+            Hand::Right => Hand::Left,
+            Hand::Left => Hand::Right,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -944,7 +944,7 @@ fn a_bike_queue_leaves_the_green_one_after_another() {
     // A column on the shoulder just short of the line, two abreast, set down
     // at once as close as they stand.
     for (n, &id) in ids.iter().enumerate() {
-        let path = shoulder(&w, centre, out, line + STOP_SHORT + BIKE_ROW * (n / 2) as f32, -120.0);
+        let path = shoulder(&w, centre, out, line + STOP_SHORT + FOLLOW_GAP * (n / 2) as f32, -120.0);
         rider(&mut w, id, cautious[n], path);
         w.peds.riders.insert(id, Rider { lane: bike_slot(id, 0) ^ (n % 2) as u8, ..Default::default() });
     }
@@ -1707,12 +1707,12 @@ fn riders_choose_a_way_round_a_junction_that_keeps_them_waiting() {
     let straight = w.bike_route(a, b).expect("a way");
     assert!(straight.contains(&mid), "straight through the crossroads");
     // A wait of about a light cycle: no cost.
-    w.note_junction_wait(RIDER_CORE_STOP | mid.0, JAM_FREE_TICKS as u64 - 2);
+    w.note_junction_wait(RIDER_CORE_STOP | mid.0, JAM_FREE_TICKS - 2.0);
     assert_eq!(w.junction_delay_m(mid), 0.0);
     assert!(w.bike_route(a, b).unwrap().contains(&mid));
     // Riders there wait an hour: the way round.
     for _ in 0..20 {
-        w.note_junction_wait(RIDER_CORE_STOP | mid.0, 60);
+        w.note_junction_wait(RIDER_CORE_STOP | mid.0, 60.0);
     }
     assert!(w.junction_delay_m(mid) > 120.0, "worth more than the way round: {}", w.junction_delay_m(mid));
     assert!(!w.bike_route(a, b).unwrap().contains(&mid), "round the jam");
@@ -1735,7 +1735,7 @@ fn junction_waits_survive_a_save_and_go_with_a_road_change() {
     run(&mut w, 2);
     let mid = NodeId(w.roads.nodes.iter().position(|n| n.pos.distance(Vec2::ZERO) < 1.0 && !n.segments.is_empty()).expect("the crossroads") as u32);
     for _ in 0..20 {
-        w.note_junction_wait(RIDER_CORE_STOP | mid.0, 60);
+        w.note_junction_wait(RIDER_CORE_STOP | mid.0, 60.0);
     }
     let before = w.peds.junction_wait.clone();
     let mut back = World::from_ron(&w.to_ron().expect("saves")).expect("loads");
@@ -1860,7 +1860,7 @@ fn a_rider_held_for_room_does_not_walk_into_the_queue_that_held_it() {
 fn riders_each_in_the_way_of_the_next_all_get_away() {
     let mut w = town();
     let (middle, radius) = (Vec2::new(-150.0, 150.0), 16.0);
-    let rows = (std::f32::consts::TAU * radius / BIKE_ROW) as usize;
+    let rows = (std::f32::consts::TAU * radius / FOLLOW_GAP) as usize;
     let mut row = [0; 2];
     let mut ids = more_people(&mut w, rows * 3);
     ids.retain(|&id| {

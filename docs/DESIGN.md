@@ -1264,7 +1264,7 @@ Citizens are rendered from their simulated positions every frame.
   does. At a signalised junction
   the crosswalk across an arm shows walk while the traffic parallel to it has the green (not
   during a protected left arrow, and not in the last 4 s of a green that is about to end);
-  walkers wait at the kerb in a small cluster facing the street, call the walk phase (so it
+  walkers wait at the curb, each in a place of their own ("Room for everyone" below), call the walk phase (so it
   is never skipped or cut while someone is crossing) and step out after a look. Cars stop at
   the stop line before the zebra on red; turning cars give way to anyone on the crosswalk they
   turn over, and at a zebra drivers stop for anyone on it or about to step onto it, if they can
@@ -1502,6 +1502,49 @@ Citizens are rendered from their simulated positions every frame.
   (`rides_along_street`): they no longer climb a side street's footbridge and come back down, nor
   wait at its zebra as a walker. A ride starts and ends level with the door on its first and last
   leg (`trim_route_ends`), not at the front street's far node (up to 98 m past and back).
+- **Room for everyone** [r45-crowd]: people and bikes take up the ground they stand on. The probe
+  `nd_procgen/examples/crowd_probe.rs` counts, where they are drawn, who is inside whom, in a wall,
+  in a car or off the floor.
+  *Standing* (`nd_sim::standing`, `world/standing.rs`): one rule for everybody who stands and waits
+  outdoors, residents and visitors, whatever for. Each kind of spot (`Spot`: a curb, a stop, a pier,
+  a platform, around a point) has its places in the order they fill; a newcomer takes the first one
+  on good ground (`Ground::look`: not on the road, in a bike's way, in a wall, on a lot, in a
+  doorway, on a stair's foot, in the water) with nobody within `STAND_SPACE` (0.5 m), and keeps it
+  until they leave (closing up when room opens well nearer). At a full corner that is further back
+  along the sidewalk. `standing::Room` holds every body's place at the tick's end and half way
+  through it; walkers step aside or fall back for it (`Room::way_past`).
+  *Walkers* keep to their right of the leg's middle within the room beside it (`leg_room`: between
+  the lots built on and the lower steps of stairs). Where both sidewalks of a street cost about the
+  same (5%, `walk::route::OTHER_SIDE`) half of all households walk on the one and half on the other
+  (`walk::Hand`, `World::hand_of`), and those who go together walk side by side where there is room
+  (`Walker::abreast`, `World::place_abreast`).
+  *Riders* (`World::room_to_ride`) end a tick only where there is 1.8 m of road for the bike, in
+  either place abreast, or else further back along the way they rode. Out of patience they ride on
+  through those whose way crosses theirs, never onto those ahead of them. A queue at a stop stands
+  `FOLLOW_GAP` (1.8 m) apart, one place abreast each. They pass cars that stand in line only with a meter of
+  room beside them (`world/beside_cars.rs`), else they wait behind the last one; drivers on a street
+  with parked cars leave them that meter (`room_for_bikes`). Wheeling the bike over a footbridge or
+  across a junction they are walkers among walkers. A ride past a footbridge's stairs leaves the
+  street beside the stairs' foot and joins it again beside the other's. A rider with no room past a
+  junction gets off and walks the bike on past the queue there (`walk_past_the_queue`). A ride keeps
+  to its line along the street up to the door (`with_front_streets`).
+  *Floors* (`walk/floors.rs`, `walk/decks.rs`, `world/person_level.rs`): how high what is drawn
+  stands over the ground (sidewalk, asphalt, curb cuts, decks, every step of a stair) is worked out
+  in `nd_sim` once for the walk graph as laid. `nd_procgen::footbridge` draws from it and
+  `World::footing` puts feet on it, a bike's too; `nd_procgen`'s test
+  `feet_are_on_the_decks_and_steps_as_drawn` holds the two together. Footbridges are planned clear
+  of each other's stairs and decks (`footbridge_plan`, `trade_stairs`), stairs start past the deck's
+  edge (`fit_stair_heads`), the sidewalk goes around them (`walk_around_stairs`), a sharp corner gets
+  a spiral, and the parapet of a raised street opens where a stair or a path crosses it
+  (`nd_procgen/src/terrain/parapets.rs`).
+  *Time to go* (`nd_sim::time_to_go`, `world/time_to_go.rs`): one rule for what sends people home
+  from a beach or a park: a storm, rain, a drizzle, the last light on a beach, closing time (`Cue`).
+  Each leaves at a moment of their own, most within 10 to 20 minutes; about a third of those who
+  are near a roof wait under it; in a drizzle one in eight stays under an umbrella. Towels, parasols
+  and the crowd a beach is only reckoned to have go by the same share (`sand_packed`), nobody sets
+  out for the sand in the rain, and after it people are ready to go again little by little, half of
+  them in 40 minutes. A park with every seat taken lets people stand about for half an hour
+  (`World::stand_about`).
 - **Homes on paths**: in a residential zone a path counts as frontage, so houses and
   blocks line footpaths. Such lots have no car access: a resident's car trips start and
   end at the nearest street, the last stretch is walked over the pedestrian network,
@@ -3028,8 +3071,9 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
     snapped onto (their stairs reach them). A walker on the bridge crosses no street, so holds no
     one up; crossing at grade under a bridge costs `BRIDGED_GRADE_PENALTY` (30 m) more in the
     route search, so walkers take the bridge when it costs them only a little more. Walkers are
-    drawn at their level on the leg they walk (`World::walker_level`); the bridge itself is
-    `nd_procgen::footbridge` (deck on columns, glass balustrades, steel rails, neon strips, stairs).
+    drawn at their level on the leg they walk (`World::footing`); the bridge itself is
+    `nd_procgen::footbridge` (deck on columns, glass balustrades, steel rails, neon strips, stairs),
+    drawn from the same floors ([r45-crowd]: "Room for everyone").
     [r39-roads] Its ends and stairs stand off every street's lanes (`WalkGraph::footbridge_plan`):
     where the crossing itself ends on asphalt (an arm cut in short pieces, a sharp corner), the
     bridge stands at the first clear place further out along the street.

@@ -470,7 +470,8 @@ impl World {
         let Some(t) = self.tourism.tourists.get(id) else { return };
         let from = t.pos;
         let dist = from.distance(to);
-        let walked = if dist <= tm::WALK_MAX_M { self.walk.route(from, to) } else { None };
+        let how = crate::walk::Manner { jaywalk: false, hand: Some(super::pedestrians::hand_by(t.seed)) };
+        let walked = if dist <= tm::WALK_MAX_M { self.walk.route_with(from, to, how) } else { None };
         let t = &mut self.tourism.tourists[id];
         match walked {
             Some((pts, nodes)) => {

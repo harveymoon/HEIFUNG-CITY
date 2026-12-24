@@ -57,8 +57,6 @@ const STREET_CELL: f32 = 4.0;
 const PICKUP_REACH: f32 = 700.0;
 /// A planned outing is given up after this.
 const OUTING_TTL: u64 = 150;
-/// Walking together lasts at most this.
-const WALK_TOGETHER: u64 = 150;
 
 fn cell(p: Vec2, size: f32) -> u64 {
     let x = (p.x / size).floor() as i32 as u32 as u64;

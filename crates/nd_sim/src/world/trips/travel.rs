@@ -895,7 +895,7 @@ impl World {
     /// from the last to `to`) is over open water and no walkway goes round:
     /// it kept the straight line, and people walked across the sea.
     pub(in crate::world) fn street_path(&self, nodes: &[NodeId], mode: TravelMode, from: Vec2, to: Vec2) -> Option<Vec<Vec2>> {
-        let mut path = self.route_path(nodes, mode);
+        let mut path = self.route_path(&self.with_front_streets(nodes, from, to), mode);
         Self::trim_route_ends(&mut path, from, to);
         if let (Some(&first), Some(&last)) = (path.first(), path.last()) {
             path.splice(0..0, self.round_the_water(from, first)?);
@@ -906,6 +906,42 @@ impl World {
             self.bike_over_footbridges(&mut path);
         }
         Some(path)
+    }
+
+    /// [r45-crowd] The street nodes `nodes` of a way from the door at `from`
+    /// to the one at `to`, and at either end the far node of the street the
+    /// door is on when the route does not come along it: its line is kept to
+    /// the door. (From the last corner a rider went straight to the door, a
+    /// block on: slantwise through the lane, in the cars' way all along it.)
+    fn with_front_streets(&self, nodes: &[NodeId], from: Vec2, to: Vec2) -> Vec<NodeId> {
+        let front = |n: NodeId, next: Option<NodeId>, door: Vec2| {
+            let at = self.roads.node(n).pos;
+            let ways = self.roads.neighbors(n).filter(|(o, s)| Some(*o) != next && self.roads.segment(*s).is_street() && self.roads.segment(*s).walkable());
+            let abreast = ways.filter_map(|(o, _)| {
+                let line = self.roads.node(o).pos - at;
+                let t = (door - at).dot(line) / line.length_squared().max(1.0);
+                let off = (at + line * t).distance(door);
+                (t > 0.0 && t < 1.0 && off < ABREAST).then_some((off, o))
+            });
+            // (Not when it is the route's own first street that passes by.)
+            let own = next.map_or(f32::INFINITY, |o| {
+                let line = self.roads.node(o).pos - at;
+                let t = (door - at).dot(line) / line.length_squared().max(1.0);
+                if t > 0.0 && t < 1.0 { (at + line * t).distance(door) } else { f32::INFINITY }
+            });
+            abreast.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).filter(|x| x.0 < own).map(|x| x.1)
+        };
+        let (Some(&first), Some(&last)) = (nodes.first(), nodes.last()) else { return Vec::new() };
+        let k = nodes.len();
+        let start = front(first, nodes.get(1).copied(), from);
+        let end = front(last, k.checked_sub(2).map(|i| nodes[i]), to);
+        if k == 1 && start.is_some() && start == end {
+            // Both doors on one street: along it, whichever way that is.
+            let far = start.unwrap_or(first);
+            let line = self.roads.node(far).pos - self.roads.node(first).pos;
+            return if (to - from).dot(line) > 0.0 { vec![first, far] } else { vec![far, first] };
+        }
+        start.into_iter().chain(nodes.iter().copied()).chain(end).collect()
     }
 
     /// [r39-people] (PT31-7, Harvey: "this person just rode their bike over
@@ -1273,8 +1309,6 @@ impl World {
     /// lies abreast of the first leg (the last), the route starts (ends)
     /// level with it on that leg.
     pub(in crate::world) fn trim_route_ends(path: &mut [Vec2], start: Vec2, end: Vec2) {
-        // As far off the leg as a door at the back of the widest pavement.
-        const ABREAST: f32 = 25.0;
         let abreast = |p: Vec2, a: Vec2, b: Vec2| -> Option<Vec2> {
             let ab = b - a;
             let len2 = ab.length_squared();
@@ -1285,6 +1319,14 @@ impl World {
             let at = a + ab * t;
             (t > 0.0 && t < 1.0 && at.distance(p) < ABREAST).then_some(at)
         };
+        // [r45-crowd] Both doors along one leg.
+        if let [a, b] = *path {
+            if let (Some(p), Some(q)) = (abreast(start, a, b), abreast(end, a, b)) {
+                if (q - p).dot(b - a) > 0.0 {
+                    (path[0], path[1]) = (p, q);
+                }
+            }
+        }
         if path.len() >= 3 {
             if let Some(at) = abreast(start, path[0], path[1]) {
                 path[0] = at;
@@ -1298,6 +1340,10 @@ impl World {
         }
     }
 }
+
+/// As far off a street's line a door along it is at the most, at the back of
+/// the widest sidewalk, meters.
+const ABREAST: f32 = 25.0;
 
 /// [r26-traffic] A drive whose best case costs more than this times the
 /// best other way, and this many points on, is not planned (no route

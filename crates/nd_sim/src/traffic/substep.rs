@@ -31,14 +31,21 @@ pub(super) struct Step {
 /// `bikes`, the riders beside the parked cars at its right (`Traffic::bikes`):
 /// clear of their handlebars, and with that a meter from the parked cars to
 /// the car's side. (With riders on both sides of a street two cars that meet
-/// still pass each other.) One that stands stays where it stands.
+/// still pass each other.) Slowing down in line, for those who come up behind
+/// as well. One that stands stays where it stands.
 fn room_for_bikes(car: &Car, bikes: &[(f32, f32)]) -> f32 {
     if car.v < 0.5 {
         return car.drive.dodge;
     }
-    let beside = car.s - car.length() - 1.0..car.s + 3.0 + car.v * 1.5;
+    let back = if car.v < LINING_UP { COMING_UP } else { 1.0 };
+    let beside = car.s - car.length() - back..car.s + 3.0 + car.v * 1.5;
     if bikes.iter().any(|b| beside.contains(&b.0)) { 0.2 - super::hazard::body_width(car) * 0.5 } else { 0.0 }
 }
+
+/// Slower than this (m/s) a driver is about to stand in line, and makes room for
+/// riders this far behind, meters.
+const LINING_UP: f32 = 6.0;
+const COMING_UP: f32 = 120.0;
 
 /// Kerb spots claimed this substep, per lane: `(front at, length, car)`.
 pub(super) type Claims = crate::hash::FastMap<LaneId, Vec<(f32, f32, CarId)>>;

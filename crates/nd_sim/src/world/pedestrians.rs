@@ -15,7 +15,7 @@ use crate::crossing_rule::{self as rule, Control, Crosser};
 use crate::pedestrians::{ButtonLight, DangerMark, PedCause, hash01, jaywalk_chance, CrossingInfo, PedIncident, Walker, KEEP_INCIDENTS, KEEP_SPREAD, KERB_MARGIN, OPEN_ROOM, PACE, PERSONAL_SPACE, SIDESTEP_MAX, HURT_SPEED};
 use crate::standing::Stride;
 use crate::traffic::{Hold, LaneId};
-use crate::walk::{CrossingKind, CROSSWALK_HALF};
+use crate::walk::{CrossingKind, Hand, Manner, CROSSWALK_HALF};
 use std::collections::BTreeMap;
 use crate::hash::FastMap;
 
@@ -234,12 +234,21 @@ pub(super) fn keep_of(seed: u64) -> f32 {
 }
 
 /// ... and do, on a leg with `room` to the left (-) and right of it: further
-/// out where it is wide.
-pub(super) fn keep_right(keep: f32, (lo, hi): (f32, f32)) -> f32 {
+/// out where it is wide. ([r45-crowd] In their place in a group side by side,
+/// `Walker::abreast`: all of it where there is room, else as near as may be.)
+pub(super) fn keep_right(keep: f32, (place, half): (f32, f32), (lo, hi): (f32, f32)) -> f32 {
     if hi - lo < 0.4 {
         return (lo + hi) * 0.5;
     }
-    (if hi - lo > 4.0 { keep * 1.8 } else { keep }).clamp(lo + 0.2, hi - 0.2)
+    let (lo, hi) = (lo + 0.2, hi - 0.2);
+    let middle = if hi - lo > 2.0 * half { (if hi - lo > 3.6 { keep * 1.8 } else { keep }).clamp(lo + half, hi - half) } else { (lo + hi) * 0.5 };
+    (middle + place).clamp(lo, hi)
+}
+
+/// [r45-crowd] The side of the street someone (or some household) likes to
+/// walk on.
+pub(super) fn hand_by(key: u64) -> Hand {
+    if crate::hash::finish(key ^ 0x51DE_0F57) & 1 == 0 { Hand::Right } else { Hand::Left }
 }
 
 fn walking(c: &Citizen) -> bool {
@@ -828,8 +837,15 @@ impl World {
     pub(super) fn walk_route_for(&self, id: CitizenId, from: Vec2, to: Vec2, purpose: Purpose) -> Option<(Vec<Vec2>, Vec<u32>)> {
         crate::prof_scope!("walk_route_for");
         let p = self.jaywalk_chance_of(id, self.late_for_work(id, purpose));
-        let jay = p > 0.0 && hash01(self.citizens[id].seed, self.clock.tick, 0x7a17) < p;
-        self.walk.route_with(from, to, jay)
+        let jaywalk = p > 0.0 && hash01(self.citizens[id].seed, self.clock.tick, 0x7a17) < p;
+        self.walk.route_with(from, to, Manner { jaywalk, hand: Some(self.hand_of(id)) })
+    }
+
+    /// [r45-crowd] The side of the street a citizen likes to walk on: the whole
+    /// household the same one.
+    fn hand_of(&self, id: CitizenId) -> Hand {
+        let c = &self.citizens[id];
+        hand_by(c.household.map_or(c.seed, super::key64))
     }
 
     /// [walk-crossings] Plan the rest of a walk again, lawfully, from the
@@ -837,13 +853,13 @@ impl World {
     /// crossing ahead was closed under it (a footbridge or the player took
     /// it away) or a jaywalker tired of waiting for a gap. True when a new
     /// way was found; `path` then starts at that kerb (`idx` 0).
-    fn replan_walk(&self, path: &mut Vec<Vec2>, idx: &mut usize) -> bool {
+    fn replan_walk(&self, id: CitizenId, path: &mut Vec<Vec2>, idx: &mut usize) -> bool {
         if *idx == 0 {
             return false;
         }
         let from = path[*idx - 1];
         let Some(&dest) = path.last() else { return false };
-        let Some((mut pts, _)) = self.walk.route(from, dest) else { return false };
+        let Some((mut pts, _)) = self.walk.route_with(from, dest, Manner { jaywalk: false, hand: Some(self.hand_of(id)) }) else { return false };
         if pts.last().is_none_or(|p| p.distance(dest) > 1e-3) {
             pts.push(dest);
         }
@@ -856,13 +872,13 @@ impl World {
     /// stood at it `WALK_STUCK` ticks (or the corner is full). Taken only
     /// when the way around is not far longer than the rest of the walk
     /// (at most `factor` times it, and `extra` meters).
-    fn replan_walk_avoiding(&self, path: &mut Vec<Vec2>, idx: &mut usize, cr: u32, factor: f32, extra: f32) -> bool {
+    fn replan_walk_avoiding(&self, id: CitizenId, path: &mut Vec<Vec2>, idx: &mut usize, cr: u32, factor: f32, extra: f32) -> bool {
         if *idx == 0 || *idx >= path.len() {
             return false;
         }
         let from = path[*idx - 1];
         let Some(&dest) = path.last() else { return false };
-        let Some((mut pts, _)) = self.walk.route_avoiding(from, dest, cr) else { return false };
+        let Some((mut pts, _)) = self.walk.route_avoiding(from, dest, cr, Some(self.hand_of(id))) else { return false };
         if pts.last().is_none_or(|p| p.distance(dest) > 1e-3) {
             pts.push(dest);
         }
@@ -902,6 +918,16 @@ impl World {
     pub(super) fn foot_crossing(&self, cr: u32, who: &Crosser, since: u64) -> rule::Decision {
         let waited = self.clock.tick.saturating_sub(since);
         rule::crossing_decision(self.crossing_control(cr), who, waited, self.siren_at_crossing(cr), &AtCrossing { w: self, cr })
+    }
+
+    /// [r45-crowd] Would whoever walks with `id` and stands at crossing `cr` as
+    /// well step onto it now, too?
+    fn friend_may_cross(&self, id: CitizenId, cr: u32) -> bool {
+        let Some((f, w)) = self.social.walking_with.get(&id).and_then(|(f, _)| Some((*f, self.peds.walkers.get(f)?))) else { return true };
+        match w.waiting {
+            Some((c, _, since)) if c == cr => self.may_cross(f, w, cr, since, false).is_some(),
+            _ => true,
+        }
     }
 
     /// May this walker step onto crossing `cr` now? `Some(against)` to go
@@ -944,7 +970,7 @@ impl World {
                 let keep = keep_of(seed);
                 // [sc-people] Slower for small children and the old.
                 let pace = (PACE.0 + (PACE.1 - PACE.0) * hash01(seed, 0x9ace, 2)) * crate::pedestrians::age_pace(self.citizens[id].age);
-                Walker { key: (usize::MAX, 0, 0), base: start, side: 0.0, keep, crossing: None, waiting: None, against: false, caution, hedonism, pace, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX, plain: false, over: 0.0, tried: 0 }
+                Walker { key: (usize::MAX, 0, 0), base: start, side: 0.0, keep, abreast: (0.0, 0.0), crossing: None, waiting: None, against: false, caution, hedonism, pace, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX, plain: false, over: 0.0, tried: 0 }
             }
         };
         if w.key != key {
@@ -958,6 +984,7 @@ impl World {
                 self.citizens[id].prev_pos = start;
             }
             w.key = key;
+            w.abreast = self.place_abreast(id);
             (w.base, w.side) = self.set_off_from(start, path, idx);
             w.crossing = None;
             w.waiting = None;
@@ -970,10 +997,10 @@ impl World {
         // way is planned anew within the tick).
         let mut first = *idx;
         // [emergency] Everyone at their own pace.
-        // [social] Walking with a friend: the slower one sets the pace.
-        let speed = speed * self.social_pace(id, w.pace);
         let mut heading = self.citizens[id].heading;
         let mut dir = Vec2::from_angle(heading);
+        // [social] Walking with a friend: the slower one sets the pace.
+        let speed = speed * self.social_pace(id, w.pace, start, dir);
         let mut budget = speed;
         let mut hurried = false;
         let mut wait_at: Option<(u32, Vec2, Vec2, Vec2)> = None;
@@ -1013,11 +1040,11 @@ impl World {
                             if stuck {
                                 w.tried = cr + 1;
                             }
-                            let round = stuck && self.replan_walk_avoiding(path, idx, cr, crate::pedestrians::DETOUR_FACTOR, crate::pedestrians::DETOUR_EXTRA);
+                            let round = stuck && self.replan_walk_avoiding(id, path, idx, cr, crate::pedestrians::DETOUR_FACTOR, crate::pedestrians::DETOUR_EXTRA);
                             if stuck && !round {
                                 self.peds.stuck_steps_total += 1;
                             }
-                            if round || ((gone || tired) && self.replan_walk(path, idx)) {
+                            if round || ((gone || tired) && self.replan_walk(id, path, idx)) {
                                 if round {
                                     self.peds.stuck_replans_total += 1;
                                 } else if gone {
@@ -1042,7 +1069,8 @@ impl World {
                             let stood = matches!(w.waiting, Some((c, i, _)) if c == cr && i == *idx);
                             let (mouth, side, ahead) = if stood { to_the_mouth(start, kerb, far) } else { (0.0, w.side, 0.0) };
                             // Lights and sirens coming: everyone stays on the kerb.
-                            let cross = self.may_cross(id, &w, cr, since, late).filter(|_| mouth <= budget * MOVE_UP);
+                            // [r45-crowd] (Friends go over together.)
+                            let cross = self.may_cross(id, &w, cr, since, late).filter(|_| mouth <= budget * MOVE_UP && self.friend_may_cross(id, cr));
                             match cross {
                                 Some(against) => {
                                     if stood {
@@ -1068,7 +1096,7 @@ impl World {
                                     let back = at.distance(kerb);
                                     if !stood && back > FULL_CORNER && w.tried != cr + 1 {
                                         w.tried = cr + 1;
-                                        if self.replan_walk_avoiding(path, idx, cr, 1.0, back) {
+                                        if self.replan_walk_avoiding(id, path, idx, cr, 1.0, back) {
                                             self.peds.full_corner_total += 1;
                                             w.key = path_key(path);
                                             w.crossing = None;
@@ -1186,7 +1214,7 @@ impl World {
             // [emergency] Where in the width of the leg this walker likes to
             // be (further out on a wide path or a plaza).
             let (lo, hi) = w.room;
-            let keep = keep_right(w.keep, w.room);
+            let keep = keep_right(w.keep, w.abreast, w.room);
             // [r45-crowd] (Over a crossing they go beside each other as they
             // stood, not all to its right-hand side.)
             if w.crossing.is_none() {

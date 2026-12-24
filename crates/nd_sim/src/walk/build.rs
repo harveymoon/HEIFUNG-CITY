@@ -34,7 +34,7 @@ pub(super) type End = (u32, SegmentId, i8);
 
 impl WalkGraph {
     pub(crate) fn add_node(&mut self, pos: Vec2, lot: Option<LotId>) -> u32 {
-        self.nodes.push(WalkNode { pos, lot, near: Vec::new(), level: 0.0, deck: false, lifted: false, on: None });
+        self.nodes.push(WalkNode { pos, lot, near: Vec::new(), level: 0.0, deck: false, lifted: false, on: None, side: None });
         self.adj.push(Vec::new());
         (self.nodes.len() - 1) as u32
     }
@@ -360,8 +360,10 @@ impl WalkGraph {
             // viaduct) is not snapped up onto it.
             let (la, lb) = (roads.node(seg.a).level, roads.node(seg.b).level);
             if !seg.tunnel {
+                let right = (b - a).perp();
                 for n in &mut g.nodes[first_node..] {
                     n.on = Some((sid, geom::project_on_segment(n.pos, a, b).0));
+                    n.side = seg.is_street().then(|| if (n.pos - a).dot(right) > 0.0 { Hand::Right } else { Hand::Left });
                 }
             }
             if !seg.tunnel && (seg.bridge || seg.viaduct || la.abs() > 0.3 || lb.abs() > 0.3) {
@@ -874,19 +876,20 @@ impl WalkGraph {
     /// (standing as `u` does: its level, on a deck or not).
     fn split_pavement(&mut self, u: u32, v: u32, at: Vec2) -> u32 {
         let n = self.add_node(at, None);
-        let (level, deck, lifted, on) = {
+        let (level, deck, lifted, on, side) = {
             let (x, y) = (&self.nodes[u as usize], &self.nodes[v as usize]);
             let on = match (x.on, y.on) {
                 (Some((s, t)), Some((r, q))) if s == r => Some((s, t + (q - t) * geom::project_on_segment(at, x.pos, y.pos).0)),
                 _ => x.on,
             };
-            (x.level, x.deck, x.lifted, on)
+            (x.level, x.deck, x.lifted, on, x.side.filter(|_| x.side == y.side))
         };
         let m = &mut self.nodes[n as usize];
         m.level = level;
         m.deck = deck;
         m.lifted = lifted;
         m.on = on;
+        m.side = side;
         self.adj[u as usize].retain(|e| !(e.to == v && e.cross == NO_CROSSING));
         self.adj[v as usize].retain(|e| !(e.to == u && e.cross == NO_CROSSING));
         self.link(u, n, false);

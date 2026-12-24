@@ -137,6 +137,17 @@ impl Stair {
         }
     }
 
+    /// [r45-crowd] Does the deck `d` lie over them? (One from their own head
+    /// lies over a tower only where it goes off on that side.)
+    fn under(&self, d: &[Vec2; 2]) -> bool {
+        let Some((p, q, half)) = self.ground() else { return false };
+        let head = self.path[0].0;
+        if let Some(i) = (0..2).find(|&i| d[i].distance(head) < 0.01).filter(|_| self.kind != StairKind::Straight) {
+            return (d[1 - i] - head).normalize_or_zero().dot(self.along) > 0.3;
+        }
+        geom::segment_distance_between(d[0], d[1], p, q) < crate::junctions::FOOTBRIDGE_WIDTH * 0.5 + half - 0.1
+    }
+
     /// [r5-stairs] Lay out stairs from a deck end `top` at `level`, running
     /// along `along` (`out` across the pavement away from the road), in the
     /// `room` of pavement ahead: a straight flight where it fits, else a
@@ -209,7 +220,10 @@ pub const STAIR_GRADE: f32 = 0.6;
 const HEAD_ON: f32 = 0.6;
 /// [r45-crowd] Lower than this over the sidewalk a flight is in the way of
 /// whoever comes along under it (2.2 m clear, and the flight itself), meters.
-const HEADROOM: f32 = 2.5;
+pub(super) const HEADROOM: f32 = 2.5;
+/// [r45-crowd] A raised path's ramp is not everywhere as high as the line
+/// between its ends: it is looked at this far to either side of a place, meters.
+const RAMP_ABOUT: f32 = 6.0;
 /// [r45-crowd] The sidewalk goes past the stairs this far from their side (a
 /// spiral's is round, and takes the sidewalk to its curb), and back to its line
 /// this far before and behind them, meters.
@@ -346,43 +360,55 @@ impl WalkGraph {
         // slip road's mouth each stands on its own street.
         // [r45-crowd] And at the first place where it is in nobody's way, if
         // there is one.
-        let together = ways[0] == ways[1];
-        let places = |i: usize| (0..=BRIDGE_REACH as usize).filter_map(move |m| Some((m, end(i, m as f32).filter(|e| e.2)?)));
-        let free = |a: &(Vec2, Stair, bool), b: &(Vec2, Stair, bool)| !self.in_the_way(k, [a.0, b.0], [&a.1, &b.1], roads);
-        let found = if together {
-            let pairs = || places(0).filter_map(|(m, a)| Some([a, end(1, m as f32).filter(|b| b.2)?]));
-            pairs().find(|[a, b]| free(a, b)).or_else(|| pairs().next())
+        let steps = BRIDGE_REACH as usize;
+        let [near, far] = [0, 1].map(|i| (0..=steps).map(|m| end(i, m as f32).filter(|e| e.2)).collect::<Vec<_>>());
+        let pair = |m: usize, n: usize| Some([near.get(m)?.as_ref()?, far.get(n)?.as_ref()?]);
+        let pairs: Vec<_> = if ways[0] == ways[1] {
+            (0..=steps).filter_map(|m| pair(m, m)).collect()
         } else {
-            let (a, b) = (places(0).next()?.1, places(1).next()?.1);
-            let further = |i: usize, other: &(Vec2, Stair, bool)| places(i).map(|e| e.1).find(|e| if i == 0 { free(e, other) } else { free(other, e) });
-            Some(if let Some(b) = further(1, &a) {
-                [a, b]
-            } else if let Some(a) = further(0, &b) {
-                [a, b]
-            } else {
-                [a, b]
-            })
+            (0..=steps).flat_map(|sum| (0..=sum).map(move |m| (m, sum - m))).filter_map(|(m, n)| pair(m, n)).collect()
         };
+        let found = pairs.iter().find(|[a, b]| !self.in_the_way(k, [(a.0, &a.1), (b.0, &b.1)], roads)).or_else(|| if ways[0] == ways[1] { pairs.first() } else { None }).copied();
+        let found = found.or_else(|| Some([near.iter().flatten().next()?, far.iter().flatten().next()?]));
         // [r40-junction] (PT31-5) Nowhere with pavement under both ends (a
         // junction edit left the street too short between two junctions,
         // say): no bridge. It used to stand where its crossing was, with
         // stairs and columns on the asphalt.
         let [a, b] = found?;
-        Some(([a.0, b.0], [a.1, b.1]))
+        Some(([a.0, b.0], [a.1.clone(), b.1.clone()]))
     }
 
-    /// [r45-crowd] Would crossing `k`'s bridge, its `deck` with these `stairs`,
-    /// lie over another's stairs or have its own under another's deck, or would
-    /// a raised path run through it? (Where a flight only starts under a deck,
-    /// it is fitted to it: `fit_stair_heads`.)
-    fn in_the_way(&self, k: u32, deck: [Vec2; 2], stairs: [&Stair; 2], roads: &RoadNetwork) -> bool {
+    /// [pt-walk] Another footbridge's end (its place and node) at the corner
+    /// where one with an end at `top` would stand: a corner deck goes over to
+    /// it, and there are no stairs of our own. [r40-junction] Not where the
+    /// column in its middle would stand in the road.
+    fn end_at_corner(&self, top: Vec2, roads: &RoadNetwork) -> Option<(Vec2, u32)> {
+        self.footbridges
+            .iter()
+            .flat_map(|f| [(f.top[0], f.nodes[2]), (f.top[1], f.nodes[3])])
+            .map(|(q, n)| (q.distance(top), q, n))
+            .filter(|(d, q, _)| *d < CORNER_JOIN && !roads.on_asphalt((*q + top) * 0.5))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, q, n)| (q, n))
+    }
+
+    /// [r45-crowd] Would crossing `k`'s bridge with these `ends` (a deck's end
+    /// and its stairs) lie over another's stairs or have its own under
+    /// another's deck, or would a raised path run through it? (Where a flight
+    /// only starts under a deck, it is fitted to it: `fit_stair_heads`.)
+    fn in_the_way(&self, k: u32, ends: [(Vec2, &Stair); 2], roads: &RoadNetwork) -> bool {
         use crate::junctions::{FOOTBRIDGE_LEVEL, FOOTBRIDGE_WIDTH};
-        let over = |d: &[Vec2; 2], st: &Stair| st.ground().is_some_and(|(p, q, half)| geom::segment_distance_between(d[0], d[1], p, q) < FOOTBRIDGE_WIDTH * 0.5 + half - 0.1);
+        let deck = ends.map(|e| e.0);
+        // (An end that joins another's has a corner deck and no stairs.)
+        let joined = deck.map(|top| self.end_at_corner(top, roads));
+        let decks: Vec<[Vec2; 2]> = std::iter::once(deck).chain((0..2).filter_map(|i| Some([joined[i]?.0, deck[i]]))).collect();
+        let stairs: Vec<&Stair> = (0..2).filter(|&i| joined[i].is_none()).map(|i| ends[i].1).collect();
         let others = || self.footbridges.iter().filter(|f| f.crossing != k);
-        if others().any(|f| f.stairs.iter().any(|st| over(&deck, st)) || stairs.iter().any(|st| over(&f.top, st))) {
+        if others().any(|f| f.stairs.iter().any(|st| decks.iter().any(|d| st.under(d))) || stairs.iter().any(|st| st.under(&f.top)) || geom::segments_cross(deck[0], deck[1], f.top[0], f.top[1])) {
             return true;
         }
-        let node = self.crossings[k as usize].node;
+        let c = &self.crossings[k as usize];
+        let node = c.node.filter(|_| c.kind == CrossingKind::Zebra);
         let r = Vec2::splat(FOOTBRIDGE_WIDTH);
         roads.segments_in_box(deck[0].min(deck[1]) - r, deck[0].max(deck[1]) + r).any(|s| {
             let sg = roads.segment(s);
@@ -390,10 +416,15 @@ impl WalkGraph {
                 return false;
             }
             let (a, b) = roads.segment_points(s);
-            // How high the path is where it comes nearest the deck.
-            let (t, _) = (0..=8).map(|i| deck[0].lerp(deck[1], i as f32 / 8.0)).map(|p| (geom::project_on_segment(p, a, b), p)).map(|((t, q), p)| (t, q.distance(p))).min_by(|x, y| x.1.total_cmp(&y.1)).unwrap();
-            let level = roads.node(sg.a).level * (1.0 - t) + roads.node(sg.b).level * t;
-            (level - FOOTBRIDGE_LEVEL).abs() < HEADROOM && geom::segment_distance_between(deck[0], deck[1], a, b) < FOOTBRIDGE_WIDTH * 0.5 + sg.half_width() + 0.6
+            if geom::segment_distance_between(deck[0], deck[1], a, b) > FOOTBRIDGE_WIDTH * 0.5 + sg.half_width() + 0.6 {
+                return false;
+            }
+            // How high the path is about where it comes nearest the deck.
+            let near = (0..=8).map(|i| deck[0].lerp(deck[1], i as f32 / 8.0)).map(|p| (geom::project_on_segment(p, a, b), p)).min_by(|x, y| x.0.1.distance(x.1).total_cmp(&y.0.1.distance(y.1)));
+            let (t, about) = (near.map_or(0.0, |n| n.0.0), RAMP_ABOUT / a.distance(b).max(0.1));
+            let level = |t: f32| roads.node(sg.a).level * (1.0 - t.clamp(0.0, 1.0)) + roads.node(sg.b).level * t.clamp(0.0, 1.0) - FOOTBRIDGE_LEVEL;
+            let (l, m) = (level(t - about), level(t + about));
+            l.min(m) < HEADROOM && l.max(m) > -HEADROOM
         })
     }
 
@@ -567,19 +598,15 @@ impl WalkGraph {
                 feet[i] = top;
                 continue;
             }
-            // [pt-walk] Another footbridge's end at this corner: a corner
-            // deck over to it, and no stairs of our own here. [r40-junction]
-            // Not where the column in its middle would stand in the road.
-            let near = self
-                .footbridges
-                .iter()
-                .flat_map(|f| [(f.top[0], f.nodes[2]), (f.top[1], f.nodes[3])])
-                .map(|(q, n)| (q.distance(top), q, n))
-                .filter(|(d, q, _)| *d < CORNER_JOIN && !roads.on_asphalt((*q + top) * 0.5))
-                .min_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some((_, q, n)) = near {
+            // [r45-crowd] Unless its stairs would be under the new decks and
+            // ours are not under any: then ours are the corner's.
+            let deck = [plan_tops[0], plan_tops[1]];
+            let corner = self.end_at_corner(top, roads).map(|(q, n)| (q, n, self.trade_stairs(n, &[deck, [q, top]], &plans[i])));
+            if let Some((q, n, _)) = corner {
                 self.link_raised(t, n);
                 self.footbridge_links.push([q, top]);
+            }
+            if corner.is_some_and(|c| !c.2) {
                 joined[i] = true;
                 nodes[i * 2] = t;
                 nodes[i * 2 + 1] = t;
@@ -624,6 +651,31 @@ impl WalkGraph {
         self.link_raised(nodes[1], nodes[3]);
         self.crossings[k as usize].bridged = true;
         self.footbridges.push(Footbridge { crossing: k, top: tops, foot: feet, level: FOOTBRIDGE_LEVEL, width: FOOTBRIDGE_WIDTH, nodes: [nodes[0], nodes[2], nodes[1], nodes[3]], joined, path_join, stairs });
+        true
+    }
+
+    /// [r45-crowd] Take the stairs away from the footbridge's end at node `n`
+    /// when one of the new `decks` lies over them and the ones planned there,
+    /// `ours`, are clear of every deck. Whether it did.
+    fn trade_stairs(&mut self, n: u32, decks: &[[Vec2; 2]], ours: &Stair) -> bool {
+        let Some((k, i)) = self.footbridges.iter().enumerate().find_map(|(k, f)| Some((k, (0..2).find(|&i| f.nodes[2 + i] == n && !f.joined[i])?))) else { return false };
+        let theirs = &self.footbridges[k].stairs[i];
+        let under_any = |st: &Stair| self.footbridges.iter().any(|f| st.under(&f.top)) || self.footbridge_links.iter().chain(decks.iter().skip(1)).any(|d| st.under(d));
+        if !decks.iter().any(|d| theirs.under(d)) || under_any(ours) {
+            return false;
+        }
+        // (Their nodes come one after another from the deck's end; nobody is
+        // to be snapped onto the one at the foot.)
+        let gone = n + 1..n + theirs.path.len() as u32;
+        for m in gone.clone() {
+            for e in std::mem::take(&mut self.adj[m as usize]) {
+                self.adj[e.to as usize].retain(|b| b.to != m);
+            }
+            self.nodes[m as usize].level = crate::junctions::FOOTBRIDGE_LEVEL;
+        }
+        self.raised.retain(|(a, b)| !gone.contains(a) && !gone.contains(b));
+        let f = &mut self.footbridges[k];
+        (f.stairs[i], f.foot[i], f.nodes[i], f.joined[i]) = (Stair::default(), f.top[i], n, true);
         true
     }
 
