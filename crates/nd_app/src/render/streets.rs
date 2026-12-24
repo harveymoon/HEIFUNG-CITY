@@ -596,10 +596,10 @@ mod tests {
         // What is drawn in the west, and in the east.
         let streets = |app: &mut App| {
             let mut out = [HashSet::new(), HashSet::new()];
-            let mut q = app.world_mut().query_filtered::<(Entity, &Mesh3d), With<RoadsTag>>();
-            for (e, m) in q.iter(app.world()) {
+            let mut q = app.world_mut().query_filtered::<(Entity, &Mesh3d, &Transform), With<RoadsTag>>();
+            for (e, m, at) in q.iter(app.world()) {
                 let x = app.world().resource::<Assets<Mesh>>().get(&m.0).and_then(|m| m.compute_aabb()).unwrap().center.x;
-                out[usize::from(x > 0.0)].insert(e);
+                out[usize::from(at.translation.x + x > 0.0)].insert(e);
             }
             out
         };

@@ -33,12 +33,22 @@ pub struct WayHeight(pub Option<f32>);
 /// overlays, parks, vacant dressing, stops, scatter) on the built ground,
 /// and signal lamps with them. Buildings are raised to their pad when they
 /// are generated.
+///
+/// [r45-near] A piece of a detail layer stands about its own middle
+/// (`mesh_util::detail_pieces`): its vertices go up by the ground where they
+/// are, not where they would be about the middle of the map, and that middle,
+/// where its fade is measured from, by the ground there.
 #[allow(clippy::type_complexity)]
 pub(super) fn lift_spawned(
     sim: Res<Sim>,
     mut meshes: ResMut<Assets<Mesh>>,
-    q: Query<&Mesh3d, Or<(Added<LotsTag>, Added<PreviewTag>, Added<ParkTag>, Added<VacantTag>, Added<OverlayTag>, Added<PathsTag>, Added<WalkNetTag>, Added<TransitTag>, Added<ScatterTag>, Added<RingPreviewTag>)>>,
-    tolls: Query<&Mesh3d, Added<TollTag>>,
+    mut q: Query<
+        (&Mesh3d, &mut Transform, Has<TollTag>),
+        (
+            Or<(Added<LotsTag>, Added<PreviewTag>, Added<ParkTag>, Added<VacantTag>, Added<OverlayTag>, Added<PathsTag>, Added<WalkNetTag>, Added<TransitTag>, Added<ScatterTag>, Added<RingPreviewTag>, Added<TollTag>)>,
+            Without<SignalTag>,
+        ),
+    >,
     mut signals: Query<&mut Transform, Added<SignalTag>>,
 ) {
     let _t = crate::frame_stats::span("lift_spawned");
@@ -53,56 +63,52 @@ pub(super) fn lift_spawned(
         Some((sid, t, q)) if q.distance(p) < 25.0 => w.road_height(sid, t),
         _ => w.surface_height(p),
     };
-    for m in &tolls {
-        let Some(mut mesh) = meshes.get_mut(&m.0) else { continue };
-        if let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
-            for p in pos.iter_mut() {
-                p[1] += on_road(SVec2::new(p[0], p[2]));
-            }
-        }
-    }
+    let height = |toll: bool, p: SVec2| if toll { on_road(p) } else { lie_height(w, p) };
     // [r16-speed] A big mesh's vertices on several threads (each vertex is
     // lifted alone, so the result is the same): after a load every lot
     // fill, park and overlay comes through here at once (1.1 s on the
     // frame on Harvey's 17,000-person city).
     // The positions are taken out of the meshes, lifted together, and put
-    // back; a mesh two entities share is lifted twice, as before.
+    // back.
     use bevy::mesh::VertexAttributeValues as Vav;
-    let mut taken: Vec<(AssetId<Mesh>, Vec<[f32; 3]>, u32)> = Vec::new();
-    let mut at: HashMap<AssetId<Mesh>, usize> = HashMap::new();
-    for m in &q {
-        if let Some(&k) = at.get(&m.0.id()) {
-            taken[k].2 += 1;
-            continue;
-        }
+    struct Taken {
+        id: AssetId<Mesh>,
+        pos: Vec<[f32; 3]>,
+        toll: bool,
+        /// Where the mesh stands, and how far up that goes.
+        at: SVec2,
+        up: f32,
+    }
+    let mut taken: Vec<Taken> = Vec::new();
+    for (m, mut tf, toll) in &mut q {
+        let at = SVec2::new(tf.translation.x, tf.translation.z);
+        let up = if tf.translation == Vec3::ZERO { 0.0 } else { height(toll, at) };
         let Some(mut mesh) = meshes.get_mut(&m.0) else { continue };
         match mesh.remove_attribute(Mesh::ATTRIBUTE_POSITION) {
             Some(Vav::Float32x3(pos)) => {
-                at.insert(m.0.id(), taken.len());
-                taken.push((m.0.id(), pos, 1));
+                tf.translation.y += up;
+                taken.push(Taken { id: m.0.id(), pos, toll, at, up });
             }
             Some(other) => mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, other),
             None => {}
         }
     }
     // Work in slices of vertices, whichever mesh they belong to.
-    let mut jobs: Vec<(&mut [[f32; 3]], u32)> = Vec::new();
-    for (_, pos, times) in taken.iter_mut() {
-        for c in pos.chunks_mut(2048) {
-            jobs.push((c, *times));
+    let mut jobs: Vec<(&mut [[f32; 3]], bool, SVec2, f32)> = Vec::new();
+    for t in taken.iter_mut() {
+        for c in t.pos.chunks_mut(2048) {
+            jobs.push((c, t.toll, t.at, t.up));
         }
     }
-    super::mesh_util::par_slices(&mut jobs, 4, |(c, times)| {
+    super::mesh_util::par_slices(&mut jobs, 4, |(c, toll, at, up)| {
         for p in c.iter_mut() {
-            for _ in 0..*times {
-                p[1] += lie_height(w, SVec2::new(p[0], p[2]));
-            }
+            p[1] += height(*toll, *at + SVec2::new(p[0], p[2])) - *up;
         }
     });
     drop(jobs);
-    for (id, pos, _) in taken {
-        if let Some(mut mesh) = meshes.get_mut(id) {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    for t in taken {
+        if let Some(mut mesh) = meshes.get_mut(t.id) {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, t.pos);
         }
     }
     for mut tf in &mut signals {
@@ -172,5 +178,72 @@ pub(super) fn lift_movers(
                 commands.entity(e).insert(Lifted { after, lift });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::mesh_util::{geometry_layers, spawn_geometry};
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use nd_procgen::{Geometry, Lod, Surface};
+
+    /// Spawn `geo` as `tag` and lift it: every vertex must come to lie as far
+    /// over the ground as it was over none, `ground` high where it is.
+    fn lies_on<T: Component + Clone>(app: &mut App, geo: &Geometry, tag: T, ground: impl Fn(&World, SVec2) -> f32) {
+        let g = geo.clone();
+        let ents = app.world_mut().run_system_once(move |mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<Materials>| spawn_geometry(&mut commands, &mut meshes, &mats, &g, tag.clone())).unwrap();
+        app.world_mut().run_system_once(lift_spawned).unwrap();
+        let (sim, meshes) = (app.world().resource::<Sim>(), app.world().resource::<Assets<Mesh>>());
+        assert_eq!(ents.len(), 3, "one mesh a layer");
+        for (e, (lod, _, data)) in ents.into_iter().zip(geometry_layers(geo)) {
+            let e = app.world().entity(e);
+            let (at, mesh) = (e.get::<Transform>().unwrap().translation, meshes.get(&e.get::<Mesh3d>().unwrap().0).unwrap());
+            let lifted = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).unwrap();
+            assert_eq!(lifted.len(), data.positions.len());
+            for (p, was) in lifted.iter().zip(&data.positions) {
+                let (p, was) = (Vec3::from(*p) + at, Vec3::from(*was));
+                let want = was + Vec3::Y * ground(&sim.world, SVec2::new(was.x, was.z));
+                assert!(p.distance(want) < 0.01, "{lod:?}: a vertex at {p:?}, not {want:?}");
+            }
+            // Where the fade of a detail layer is measured from.
+            if lod != Lod::Base {
+                let over = at.y - ground(&sim.world, SVec2::new(at.x, at.z));
+                assert!((0.0..3.0).contains(&over), "{lod:?}: its middle is {over:.1} m over the ground");
+            }
+        }
+    }
+
+    /// [r45-near] The benches of a park and the lamps of a toll booth lie on
+    /// the ground where they are. (A detail layer stands about its own middle;
+    /// taken for map coordinates, it was lifted by the ground at the middle
+    /// of the map.)
+    #[test]
+    fn a_detail_layer_is_set_on_the_ground_where_it_stands() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_asset::<StandardMaterial>();
+        let mut sim = Sim::new();
+        *sim.world = World::new(nd_sim::WorldConfig::default());
+        let w = &sim.world;
+        assert!(w.relief, "a map with relief");
+        // The place, of a few, whose ground differs most from the middle's.
+        let off = |p: SVec2| (lie_height(w, p) - lie_height(w, SVec2::ZERO)).abs();
+        let at = (0..17 * 17).map(|k| SVec2::new((k % 17 - 8) as f32, (k / 17 - 8) as f32) * 100.0).max_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap();
+        assert!(off(at) > 5.0, "no hill in reach");
+        let surfaces = Surface::ALL.iter().map(|_| Handle::default()).collect();
+        app.insert_resource(sim).insert_resource(Materials { surfaces, ..Materials::for_test(default(), default()) });
+
+        let at = Vec3::new(at.x, 1.0, at.y);
+        let mut geo = Geometry::default();
+        geo.part(Surface::Concrete).boxed(at, Vec3::new(30.0, 2.0, 30.0), 0.0, [1.0; 4]);
+        for (lod, s) in [(Lod::Mid, Surface::Metal), (Lod::Near, Surface::Panel)] {
+            geo.lod(lod, |g| {
+                for x in [-20.0, 20.0] {
+                    g.part(s).boxed(at + Vec3::X * x, Vec3::ONE, 0.0, [1.0; 4]);
+                }
+            });
+        }
+        lies_on(&mut app, &geo, ParkTag, lie_height);
+        lies_on(&mut app, &geo, TollTag, |w, p| w.surface_height(p));
     }
 }
