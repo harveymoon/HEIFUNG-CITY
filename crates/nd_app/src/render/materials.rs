@@ -400,7 +400,7 @@ mod tests {
             let n = dds_image(set.normal, bc);
             assert_eq!(n.texture_descriptor.format, if bc { TextureFormat::Bc5RgUnorm } else { TextureFormat::Rg8Unorm });
         }
-        let arr = dds_layers(&nd_procgen::GROUND_SETS.map(|n| nd_textures::parse(nd_textures::get(n).unwrap().orm).unwrap()), true);
+        let arr = crate::render::dds::dds_layers(&nd_procgen::GROUND_SETS.map(|n| nd_textures::parse(nd_textures::get(n).unwrap().orm).unwrap()), true);
         assert_eq!(arr.texture_descriptor.size.depth_or_array_layers, nd_procgen::GROUND_SETS.len() as u32);
     }
 

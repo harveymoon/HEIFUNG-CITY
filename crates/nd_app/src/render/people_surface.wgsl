@@ -710,6 +710,10 @@ fn skin(s: Spot) -> PersonSurface {
     // Light goes a little way in: where the sun only grazes it comes out red.
     let graze = smoothstep(-0.15, 0.12, s.sun) * smoothstep(0.62, 0.12, s.sun);
     o.base *= mix(vec3(1.0), vec3(1.08, 0.94, 0.90), graze);
+    // Where it falls square on pale skin, the way to the screen washes the
+    // color out (china in a low sun): there it is deeper.
+    let full = smoothstep(0.30, 0.95, s.sun) * smoothstep(0.10, 0.45, s.color.r);
+    o.base *= mix(vec3(1.0), vec3(0.94, 0.82, 0.74), full);
     o.base += o.base * pow(1.0 - s.ndv, 4.0) * 0.35;
     return o;
 }
