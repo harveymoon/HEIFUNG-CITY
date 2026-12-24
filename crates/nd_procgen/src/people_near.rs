@@ -6,7 +6,7 @@
 //! [r45-people] The figure itself, at both its near levels, is
 //! [`crate::person`]'s ([`crate::person::mesh`]).
 
-use crate::people::PersonKey;
+use crate::people::{Duty, PersonKey, Stance};
 use nd_sim::looks::Outfit;
 
 /// What a near figure carries in their hand or on them.
@@ -58,10 +58,16 @@ pub const OLD_AGE: u8 = 72;
 /// The extras of a citizen with `seed`, age and the base key, in rain or
 /// not. Only hashes of the seed: no draw from any generator.
 pub fn near_extras(k: &PersonKey, seed: u64, age: u8, rain: bool) -> NearExtras {
+    let old = age >= OLD_AGE && !k.child;
+    // At work, at play or in the water nobody has a bag or an umbrella along.
+    if !matches!(k.duty, Duty::Own | Duty::Hooded | Duty::Swim) || !matches!(k.stance, Stance::Up | Stance::Bench | Stance::Ground) {
+        return NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old };
+    }
+    let up = k.stance == Stance::Up;
     let h = crate::hash::hash2(seed, 0x6E65_6172_5F66_6967);
     let roll = (h % 100) as u8;
     let outfit = Outfit::ALL[(k.outfit as usize).min(Outfit::ALL.len() - 1)];
-    let carry = if k.ride || k.sit != 0 && k.child {
+    let carry = if k.ride || !up && k.child {
         if k.ride && roll < 25 { Carry::Backpack } else { Carry::None }
     } else if k.tourist {
         if roll < 30 { Carry::Phone } else { Carry::None }
@@ -78,19 +84,19 @@ pub fn near_extras(k: &PersonKey, seed: u64, age: u8, rain: bool) -> NearExtras 
                     Carry::Tote
                 }
             }
-            37..=49 if k.sit == 0 => Carry::Phone,
+            37..=49 if up => Carry::Phone,
             37..=49 => Carry::None,
             _ if outfit == Outfit::Suit && roll < 70 => Carry::Briefcase,
             _ => Carry::None,
         }
     };
-    let wet = rain && !k.ride && k.sit == 0;
+    let wet = rain && !k.ride && up;
     let hood = outfit == Outfit::Hoodie;
     // Most put an umbrella up; a hoodie's hood does instead for most.
-    let up = (h >> 8) % 100;
-    let umbrella = wet && !k.tourist && if hood { up < 30 } else { up < 72 };
+    let t = (h >> 8) % 100;
+    let umbrella = wet && !k.tourist && k.duty != Duty::Hooded && if hood { t < 30 } else { t < 72 };
     let carry = if umbrella && carry == Carry::Phone { Carry::None } else { carry };
-    NearExtras { carry, umbrella, hood_up: wet && hood && !umbrella, old: age >= OLD_AGE && !k.child }
+    NearExtras { carry, umbrella, hood_up: wet && hood && !umbrella, old }
 }
 
 #[cfg(test)]
@@ -112,5 +118,19 @@ mod tests {
             assert!(!dry.umbrella && !dry.hood_up);
         }
         assert!(umbrellas > 100 && carried > 200, "{umbrellas} umbrellas, {carried} carrying");
+    }
+
+    /// [r45-people] Nobody fights a fire with a handbag, or holds an umbrella
+    /// up in a crane.
+    #[test]
+    fn hands_at_work_are_free() {
+        let k = PersonKey { outfit: 1, ..PersonKey::default() };
+        let free = |k: PersonKey| (0..400).all(|seed| near_extras(&k, seed, 30, true) == NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false });
+        for duty in [Duty::Site, Duty::Fire, Duty::Police, Duty::Medic, Duty::Cook, Duty::Guard, Duty::Home, Duty::Away] {
+            assert!(free(PersonKey { duty, ..k }), "{duty:?}");
+        }
+        for stance in [Stance::Hose, Stance::Panel, Stance::Levers, Stance::Swim, Stance::Cheer, Stance::Lie] {
+            assert!(free(PersonKey { stance, ..k }), "{stance:?}");
+        }
     }
 }

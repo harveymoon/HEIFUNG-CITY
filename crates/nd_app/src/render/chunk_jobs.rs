@@ -171,6 +171,8 @@ pub(super) struct ReadyLayer {
     pub games: Vec<nd_procgen::GameRig>,
     /// [r18-detail] The cars parked on its lots and decks.
     pub parked: Vec<nd_procgen::ParkedCar>,
+    /// [r45-people] The people its lots have about them (`stand_ins`).
+    pub people: Vec<nd_procgen::people::StandIn>,
     pub triangles: usize,
     pub drawn: Vec<Drawn>,
     /// [r36-ground] The ground detail sites (built near the camera only).
@@ -225,7 +227,7 @@ pub(super) fn ready(mut l: LayerGeo, gen_ms: f32) -> ReadyLayer {
         }
     }
     let triangles = l.geo.triangle_count() + detail.iter().map(|d| d.triangles).sum::<usize>();
-    ReadyLayer { key: l.key, base, far, far_meshes, near_at, detail, cranes: l.geo.cranes, games: l.geo.games, parked: l.geo.parked, triangles, drawn: l.drawn, sites: l.sites, ms: gen_ms + t.elapsed().as_secs_f32() * 1000.0 }
+    ReadyLayer { key: l.key, base, far, far_meshes, near_at, detail, cranes: l.geo.cranes, games: l.geo.games, parked: l.geo.parked, people: l.geo.people, triangles, drawn: l.drawn, sites: l.sites, ms: gen_ms + t.elapsed().as_secs_f32() * 1000.0 }
 }
 
 /// Generate a chunk's layers and turn them into meshes, building by
@@ -363,6 +365,9 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
     // [r18-detail] Each parked car a vehicle of its own (`lot_cars`).
     for c in r.parked.drain(..) {
         entities.push(super::lot_cars::spawn_lot_car(commands, &c));
+    }
+    for s in &r.people {
+        entities.push(commands.spawn(super::stand_ins::standing(s)).id());
     }
     ChunkMeshes { entities, triangles: r.triangles, detail }
 }

@@ -145,8 +145,8 @@ def cap(part, ref):
     r.tip(r.hit(np.array([0, 7.6, 0.42]), np.array([0, 1.0, 0])))
     m, t = r.done()
     # From the middle of the forehead out to its edge and back to both sides.
-    n, first = part.ACROSS, len(part.w) - 2 * part.ACROSS * part.OUT
-    spots = [first, first + n // 2, first + n - 1] + [first + n * (part.OUT - 1) + c for c in (n * 2 // 7, n - 1 - n * 2 // 7)]
+    n, first = part.across, len(part.w) - 2 * part.across * part.rows
+    spots = [first, first + n // 2, first + n - 1] + [first + n * (part.rows - 1) + c for c in (n * 2 // 7, n - 1 - n * 2 // 7)]
     a = len(m)
     m = np.concatenate([m, np.eye(len(part.w))[spots]])
     v = np.array([[a, a + 1, a + 3], [a + 1, a + 4, a + 3], [a + 1, a + 2, a + 4]])
@@ -154,6 +154,20 @@ def cap(part, ref):
     if np.cross(p[v[1, 1]] - p[v[1, 0]], p[v[1, 2]] - p[v[1, 0]])[1] < 0:
         v = v[:, ::-1]
     return m, np.concatenate([t, v])
+
+
+def helmet(part, ref):
+    """From the edge of its brim, further out in front and behind, up to a
+    round crown."""
+    q = part.shape(ref)[0]
+    r = Rings(q, part.tris[part.band == 0])
+    edge = len(part.w) - part.across * (part.rows + 1)
+    six = (0, 60, 120, 180, 240, 300)
+    top = q[part.tris[part.band == 0], 1].max()
+    r._add(six, [r._row([edge + round((((a + 180) % 360) / 360) * (part.across - 1))], [1.0]) for a in six], 1.04)
+    r.ring([(a, top - 0.42, 0.42) for a in six], 1.06)
+    r.tip(r.hit(np.array([0, 7.6, 0.42]), np.array([0, 1.0, 0])))
+    return r.done()
 
 
 def head(part, ref):

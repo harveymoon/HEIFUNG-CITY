@@ -358,10 +358,10 @@ fn pick_any(sim: &Sim, p: SVec2, ray: Option<(Vec3, Vec3)>, depth: Depth, reach:
     // [r34-builders] A site's or a clean-up's crew at work, where they are
     // drawn (inside the job to the sim).
     let person = if reach.small {
-        let crew = crate::machine_select::crew_spots(w).into_iter().filter_map(|(id, (at, _))| {
+        let crew = crate::machine_select::crew_spots(w).into_iter().filter_map(|(id, crate::machine_select::CrewSpot { at, floor, .. })| {
             let d = match ray {
                 Some((o, dir)) if dir.y.abs() > 1e-4 => {
-                    let feet = w.surface_height(at);
+                    let feet = floor.unwrap_or_else(|| w.surface_height(at));
                     ray_to_figure(o, dir, at, feet, feet + FIGURE_HEIGHT)
                 }
                 _ => at.distance(p),

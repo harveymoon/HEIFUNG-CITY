@@ -1,5 +1,6 @@
 //! [r45-people] What people have with them: bags, a phone, an umbrella, a
-//! visitor's pack and camera, a rider's bike. Each piece moves with one bone:
+//! visitor's pack and camera, a rider's bike, a firefighter's air and hose, a
+//! cook's apron. Each piece moves with one bone:
 //! a pack with the chest, a phone with the hand; an umbrella and a bag in the
 //! hand have one of their own that keeps them upright ([`pose::UMBRELLA`],
 //! [`pose::HANDBAG`]); a bike's wheels and cranks turn.
@@ -9,7 +10,7 @@ use super::cloth::{Cloth, Fabric};
 use super::pose::{self, Act, Bones, Doing, Duals, Joint};
 use super::{Level, Look};
 use crate::color::rgba;
-use crate::people::PersonKey;
+use crate::people::{Duty, PersonKey, Stance};
 use crate::people_near::{Carry, NearKey};
 use crate::MeshData;
 use glam::Vec3;
@@ -22,6 +23,9 @@ const BLACK: Rgb = [0.020, 0.020, 0.022];
 const STEEL: Rgb = [0.40, 0.41, 0.44];
 const RUBBER: Rgb = [0.022, 0.022, 0.024];
 const LEATHER: Rgb = [0.075, 0.042, 0.024];
+/// A firefighter's cylinder, and the branch pipe of their hose.
+pub(crate) const AIR_YELLOW: Rgb = [0.62, 0.42, 0.05];
+pub(crate) const PIPE: Rgb = [0.30, 0.055, 0.035];
 
 fn dim(c: Rgb, k: f32) -> Rgb {
     c.map(|v| v * k)
@@ -47,7 +51,7 @@ pub(super) fn add(m: &mut MeshData, key: &NearKey, look: &Look, level: Level) {
     match x.carry {
         Carry::None => {}
         Carry::Backpack => b.pack(&trunk, k, dim(look.accent, 0.8), if k.child { 1.12 } else { 1.0 }, k.child),
-        Carry::ShoulderBag => b.shoulder_bag(&trunk, if k.wear == 2 { LEATHER } else { dim(look.accent, 0.75) }, k.sit == crate::people::SIT_GROUND),
+        Carry::ShoulderBag => b.shoulder_bag(&trunk, if k.wear == 2 { LEATHER } else { dim(look.accent, 0.75) }, k.stance == Stance::Ground),
         Carry::Tote => b.tote(if (k.skin + k.fav[0]) % 2 == 0 { [0.46, 0.41, 0.32] } else { dim(look.accent, 0.85) }),
         Carry::Briefcase => b.briefcase(),
         Carry::Phone => b.phone(),
@@ -55,6 +59,14 @@ pub(super) fn add(m: &mut MeshData, key: &NearKey, look: &Look, level: Level) {
     if x.umbrella {
         let c = if key.face % 10 < 6 { [BLACK, [0.022, 0.028, 0.055], [0.10, 0.10, 0.11]][key.face as usize % 3] } else { look.accent };
         b.umbrella(c);
+    }
+    match k.duty {
+        Duty::Fire => b.air(&trunk),
+        Duty::Cook => b.apron(&trunk, look.apron.unwrap_or(BLACK)),
+        _ => {}
+    }
+    if k.stance == Stance::Hose {
+        b.branch_pipe();
     }
     if k.ride {
         b.bike(k, look.accent);
@@ -271,7 +283,10 @@ impl Build<'_> {
 
     /// A backpack: on the back, or put down by who sits.
     fn pack(&mut self, trunk: &Trunk, k: &PersonKey, c: Rgb, big: f32, band: bool) {
-        if k.sit == 0 { self.backpack(trunk, c, big, band) } else { self.put_down(k, c, big) }
+        match pose::resting(k.stance) {
+            None => self.backpack(trunk, c, big, band),
+            Some((doing, _)) => self.put_down(doing, !k.stance.seated(), c, big),
+        }
     }
 
     fn backpack(&mut self, trunk: &Trunk, c: Rgb, big: f32, band: bool) {
@@ -293,6 +308,13 @@ impl Build<'_> {
             self.m.quad_facing([Vec3::new(x - d * 2.08, y, -w * 0.8), Vec3::new(x - d * 2.08, y, w * 0.8), Vec3::new(x - d * 2.08, y + 0.022, w * 0.8), Vec3::new(x - d * 2.08, y + 0.022, -w * 0.8)], Vec3::NEG_X, [0.42, 0.43, 0.42, 1.0]);
         }
         self.done(v0, bone::CHEST, Stuff::Cloth);
+        self.straps(trunk, mid - h * 0.38, webbing(c));
+    }
+
+    /// Two straps for what is on the back, down to its lower corners at
+    /// `low`.
+    fn straps(&mut self, trunk: &Trunk, low: f32, c: Rgb) {
+        let sh = (self.rig.side(0, bone::UPPER_ARM) + self.rig.side(1, bone::UPPER_ARM)) * 0.5;
         for s in [-1.0f32, 1.0] {
             // Over the shoulder and down the chest, then, narrower, in a
             // bow back under the arm to the pack's lower corner.
@@ -307,7 +329,7 @@ impl Build<'_> {
                 .collect();
             // (Down first, back at last: a quarter of an oval around them.)
             let from = trunk.hit(rays[over].0, rays[over].1).map_or(c0, |p| p.0);
-            let (t0, low) = ((from.z * s).atan2(from.x), mid - h * 0.38);
+            let t0 = (from.z * s).atan2(from.x);
             rays.extend((1..=under).map(|i| {
                 let f = i as f32 / under as f32;
                 let (b, a) = (f * TAU / 4.0).sin_cos();
@@ -316,15 +338,108 @@ impl Build<'_> {
                 (Vec3::Y * (from.y + (low - from.y) * b) + d * 1.2, -d, 0.017 - 0.008 * (f * 1.7).min(1.0))
             }));
             let way = trunk.along(&rays);
-            self.strap(trunk, &way, 0.010, webbing(c));
+            self.strap(trunk, &way, 0.010, c);
         }
+    }
+
+    /// A firefighter's air: a cylinder on its frame, valve down.
+    fn air(&mut self, trunk: &Trunk) {
+        let sh = self.rig.side(0, bone::UPPER_ARM).y;
+        let (h, r) = (0.50, 0.078);
+        let mid = sh - 0.05 - h * 0.5;
+        let back = [0.4f32, 0.0, -0.4].iter().filter_map(|f| trunk.hit(Vec3::new(-1.0, mid + h * f, 0.0), Vec3::X)).map(|p| p.0.x).fold(f32::MAX, f32::min);
+        let x = if back < 1.0 { back } else { -0.12 } - 0.004;
+        let n = self.sides(8, 18);
+        let v0 = self.mark();
+        let frame: Vec<Vec<Vec3>> = [(-0.52, 0.9f32), (-0.50, 1.0), (0.34, 1.0), (0.40, 0.7)].iter().map(|&(y, k)| ring(Vec3::new(x - 0.012, mid + h * y, 0.0), Vec3::X * 0.012, Vec3::Z * 0.105 * k, 8, 0.7)).collect();
+        self.m.strip(&frame, rgba(BLACK));
+        // The band that holds it, and the valve.
+        let c = Vec3::new(x - 0.022 - r, mid, 0.0);
+        let band: Vec<Vec<Vec3>> = [0.14f32, 0.19].iter().map(|&y| ring(c + Vec3::Y * (h * y), Vec3::X * (r + 0.004), Vec3::Z * (r + 0.004), n, 0.0)).collect();
+        self.m.strip(&band, rgba(BLACK));
+        self.bar(&[c - Vec3::Y * (h * 0.60), c - Vec3::Y * (h * 0.46)], 0.022, self.sides(6, 10), BLACK);
+        self.done_in(v0, bone::CHEST, Stuff::Cloth, Fabric::Rubber);
+        let v0 = self.mark();
+        let shell: Vec<Vec<Vec3>> = [(-0.50, 0.36f32), (-0.475, 0.70), (-0.42, 0.95), (-0.36, 1.0), (0.38, 1.0), (0.44, 0.93), (0.485, 0.66), (0.50, 0.30)].iter().map(|&(y, k)| ring(c + Vec3::Y * (h * y), Vec3::X * r * k, Vec3::Z * r * k, n, 0.0)).collect();
+        self.m.strip(&shell, rgba(AIR_YELLOW));
+        self.done_in(v0, bone::CHEST, Stuff::Cloth, Fabric::Rubber);
+        self.straps(trunk, mid - h * 0.44, BLACK);
+    }
+
+    /// The branch pipe of a hose where [`pose::hose`] has it, in the right
+    /// hand, and the hose from it down behind them to the ground.
+    fn branch_pipe(&mut self) {
+        let bones = pose::bones(self.rig, &Act { doing: Doing::Hose, ..Act::default() });
+        let (from, to) = pose::hose(self.rig);
+        let (along, s) = (to - from, self.sides(6, 12));
+        let hand = bone::SIDE[1] + bone::HAND;
+        let v0 = self.mark();
+        let pipe = |k: f32, r: f32| (from + along * k, r);
+        for (part, c) in [([pipe(0.0, 0.034), pipe(0.10, 0.034)], STEEL), ([pipe(0.10, 0.026), pipe(0.78, 0.026)], PIPE), ([pipe(0.78, 0.040), pipe(1.0, 0.046)], BLACK)] {
+            let u = Vec3::Z.cross(along).normalize_or(Vec3::Y);
+            let w = along.cross(u).normalize_or(Vec3::Z);
+            let rings: Vec<Vec<Vec3>> = part.iter().map(|&(p, r)| ring(p, u * r, w * r, s, 0.0)).collect();
+            self.m.strip(&rings, rgba(c));
+        }
+        // The bail over it, to shut it with.
+        let up = Vec3::Z.cross(along).normalize_or(Vec3::Y);
+        let up = up * up.y.signum();
+        let bail: Vec<Vec3> = [(0.40f32, 0.02f32, -1.0f32), (0.44, 0.085, -1.0), (0.44, 0.085, 1.0), (0.40, 0.02, 1.0)].iter().map(|&(k, h, z)| from + along * k + up * h + Vec3::Z * (0.026 * z)).collect();
+        self.bar(&bail, 0.007, self.sides(4, 6), STEEL);
+        self.done_in(v0, hand, Stuff::Cloth, Fabric::Rubber);
+        self.back(v0, &bones[hand]);
+        let v0 = self.mark();
+        let (n, end) = (self.sides(5, 12), pose::hose_end(self.rig));
+        let hose: Vec<Vec3> = (0..=n)
+            .map(|i| {
+                let f = i as f32 / n as f32;
+                // Out behind them in one bow, flat on the ground at its end.
+                let fall = 1.0 - (1.0 - f).powi(2);
+                Vec3::new(from.x + (end.x - from.x) * f, from.y + (end.y - from.y) * fall, from.z + (end.z - from.z) * f + 0.10 * (f * std::f32::consts::PI).sin())
+            })
+            .collect();
+        self.bar(&hose, 0.031, s, [0.42, 0.36, 0.22]);
+        self.done(v0, hand, Stuff::Cloth);
+        self.back(v0, &bones[hand]);
+    }
+
+    /// A cook's apron from the hem of the shirt it is drawn on
+    /// (`Pattern::Apron`) down over the thighs.
+    fn apron(&mut self, trunk: &Trunk, c: Rgb) {
+        let hip = self.rig.side(0, bone::THIGH).y;
+        let (wide, top, low) = (0.185, hip + 0.035, hip - 0.40);
+        let (rows, cols) = (self.sides(3, 6), self.sides(6, 12));
+        // As far out as the front of them is, and hanging from there.
+        let front = |y: f32, z: f32| trunk.hit(Vec3::new(1.0, y, z), Vec3::NEG_X).map(|p| p.0.x);
+        let edge: Vec<Vec3> = (0..=cols)
+            .map(|i| {
+                let z = wide * (i as f32 / cols as f32 * 2.0 - 1.0);
+                Vec3::new(front(top, z * 0.86).unwrap_or(0.02) + 0.006, top, z)
+            })
+            .collect();
+        let most = edge.iter().map(|p| p.x).fold(0.0, f32::max);
+        let at = |r: usize, i: usize| {
+            let f = r as f32 / rows as f32;
+            let p = edge[i];
+            // It stands off the thighs and hangs in shallow folds.
+            let off = (p.x + (most - p.x) * 0.55 * f) + 0.030 * f + 0.007 * f * (p.z * 42.0).sin();
+            Vec3::new(off, top + (low - top) * f, p.z * (1.0 + 0.05 * f))
+        };
+        let v0 = self.mark();
+        for r in 0..rows {
+            for i in 0..cols {
+                let q = [at(r, i), at(r, i + 1), at(r + 1, i + 1), at(r + 1, i)];
+                self.m.quad_facing(q, Vec3::X, rgba(c));
+                self.m.quad_facing(q.map(|p| p - Vec3::X * 0.004), Vec3::NEG_X, rgba(dim(c, 0.6)));
+            }
+        }
+        self.done_in(v0, bone::PELVIS, Stuff::Cloth, Fabric::Canvas);
     }
 
     /// A pack its owner has put down: under the bench behind their feet, or
     /// on the ground beside them.
-    fn put_down(&mut self, k: &PersonKey, c: Rgb, big: f32) {
-        let on_ground = k.sit == crate::people::SIT_GROUND;
-        let bones = pose::bones(self.rig, &Act { doing: if on_ground { Doing::Ground } else { Doing::Bench }, ..Act::default() });
+    fn put_down(&mut self, doing: Doing, on_ground: bool, c: Rgb, big: f32) {
+        let bones = pose::bones(self.rig, &Act { doing, ..Act::default() });
         let (w, h, d) = (0.145 * big, 0.43 * big, 0.085 * big);
         // Its foot, the way up and the way its back faces.
         let (at, up, back) = if on_ground { (Vec3::new(-0.06, 0.0, 0.44), Vec3::new(-0.12, 0.99, 0.0), Vec3::X) } else { (Vec3::new(0.24, d, 0.0), Vec3::NEG_X, Vec3::Y) };
@@ -587,11 +702,12 @@ impl Build<'_> {
             self.done(v0, foot, Stuff::Leather);
             self.back(v0, &bones[foot]);
         }
-        // White ahead, red behind.
+        // White ahead, red behind; by day a gray lens and a red one.
         let v0 = self.mark();
-        self.bar(&[light, light + Vec3::X * 0.038], 0.024, 8, [0.80, 0.78, 0.70]);
+        self.bar(&[light, light + Vec3::X * 0.038], 0.024, 8, [0.26, 0.26, 0.25]);
         self.bar(&[seat + Vec3::new(-0.05, 0.02, 0.0), seat + Vec3::new(-0.022, 0.02, 0.0)], 0.016, 6, [0.55, 0.015, 0.012]);
         self.done(v0, bone::PELVIS, Stuff::Lit);
+        self.m.tangents[v0..].fill([1.0, 4.0, 0.0, 0.0]);
         self.back(v0, &bones[bone::PELVIS]);
         if let Some(c) = basket {
             let v0 = self.mark();

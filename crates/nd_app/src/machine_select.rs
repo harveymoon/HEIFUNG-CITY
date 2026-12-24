@@ -12,12 +12,12 @@
 //!   sim has a site's or a clean-up's crew inside the job while at work
 //!   (real citizens of a contractor, or labourers a firm from out of town
 //!   hired at the gate); here each gets a spot on the ground round the
-//!   footprint, or by an excavator on the dig front, which the people
-//!   renderer draws them at with their own figure and the click picks them
-//!   at. The hybrid rule: the sim decides who is there; the drawing only
-//!   places them.
+//!   footprint, up on the slab being worked, or by an excavator on the dig
+//!   front, which the people renderer draws them at with their own figure
+//!   and the click picks them at. The hybrid rule: the sim decides who is
+//!   there; the drawing only places them.
 //! - **The operators in their cabs** ([`cab_seats`]): the crane's operator
-//!   (`World::crane_operator`), up in the cab while at work on the site,
+//!   (`World::crane_operator`), up in its seat while at work on the site,
 //!   and each excavator's driver (one of the clean-up's crew), placed in
 //!   the cab as the crane slews and the excavator swings (the animation
 //!   systems write where the cabs are each frame).
@@ -58,7 +58,7 @@ pub struct CraneSeen {
 /// The tower cranes drawn this frame.
 pub static CRANES: Mutex<Vec<CraneSeen>> = Mutex::new(Vec::new());
 
-/// Where each operator stands in a cab this frame: the cab floor (world)
+/// Where each operator sits in a cab this frame: the cab floor (world)
 /// and the way they face. Cranes and excavators write their own halves.
 pub static CRANE_CABS: Mutex<Vec<(CitizenId, Vec3, f32)>> = Mutex::new(Vec::new());
 pub static DIGGER_CABS: Mutex<Vec<(CitizenId, Vec3, f32)>> = Mutex::new(Vec::new());
@@ -72,6 +72,29 @@ pub fn cab_seats() -> HashMap<CitizenId, (Vec3, f32)> {
         }
     }
     out
+}
+
+/// [r45-people] Where one can stand on each site's top slab as last drawn
+/// (`nd_procgen`'s `Geometry::footholds`, raised onto the lot).
+static SLABS: Mutex<Option<HashMap<BuildingId, Vec<Vec3>>>> = Mutex::new(None);
+
+/// Keep site `id`'s footholds (none: forget it).
+pub fn keep_slab(id: BuildingId, spots: Vec<Vec3>) {
+    if let Ok(mut m) = SLABS.lock() {
+        let m = m.get_or_insert_default();
+        if spots.is_empty() {
+            m.remove(&id);
+        } else {
+            m.insert(id, spots);
+        }
+    }
+}
+
+/// Another city runs now: its buildings have the old one's ids.
+pub fn forget_slabs() {
+    if let Ok(mut m) = SLABS.lock() {
+        *m = None;
+    }
 }
 
 /// Excavators a clean-up brings: one per 40 m of radius, one to five.
@@ -122,13 +145,24 @@ pub fn digger_driver(w: &World, j: &CleanupJob, k: usize) -> Option<CitizenId> {
     digger_drivers(w, j).into_iter().find(|(x, _)| *x == k).map(|(_, c)| c)
 }
 
+/// Where one of a crew stands at work.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CrewSpot {
+    pub at: SVec2,
+    /// Radians from +x toward +z.
+    pub facing: f32,
+    /// [r45-people] Up on the slab: its height. None: on the ground.
+    pub floor: Option<f32>,
+}
+
 /// [r34-builders] The crews at work on building sites and clean-ups, each
 /// at a spot of their own (and facing their work): round the footprint
-/// between it and the fence, or by an excavator on the dig front.
+/// between it and the fence, one of two up on the slab being worked where
+/// there is one, or by an excavator on the dig front.
 /// Operators up in a cab are not here (`cab_seats`). Worked out once a
 /// sim minute.
-pub fn crew_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
-    type Cache = ((u64, u64, usize), HashMap<CitizenId, (SVec2, f32)>);
+pub fn crew_spots(w: &World) -> HashMap<CitizenId, CrewSpot> {
+    type Cache = ((u64, u64, usize), HashMap<CitizenId, CrewSpot>);
     static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
     let key = (w.clock.tick, w.buildings.len() as u64 ^ (w.cleanups.len() as u64) << 32, w.citizens.len());
     if let Ok(c) = CACHE.lock() {
@@ -141,6 +175,7 @@ pub fn crew_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
     let _t = crate::frame_stats::span("crew_spots");
     let mut out = HashMap::new();
     let turn = w.clock.tick / 25;
+    let slabs = SLABS.lock().ok();
     for (id, b) in w.buildings.iter() {
         if b.construction.is_none() || b.demolition.is_some() {
             continue;
@@ -157,8 +192,15 @@ pub fn crew_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
         let Some(lot) = w.building_lot(id) else { continue };
         let foot = w.footprint(id).map(|l| l.polygon.clone()).unwrap_or_else(|| lot.polygon.clone());
         let c = lot.center;
-        for cid in here {
+        let slab = slabs.as_ref().and_then(|m| m.as_ref()?.get(&id));
+        for (i, cid) in here.into_iter().enumerate() {
             let seed = w.citizens.get(cid).map_or(0, |x| x.seed);
+            // (Each foothold is one person's; they change them with the turn.)
+            if let Some(p) = slab.filter(|v| i % 2 == 0 && i / 2 < v.len()).map(|v| v[(i / 2 + turn as usize) % v.len()]) {
+                let facing = nd_sim::pedestrians::hash01(seed, turn, 0x520) * TAU;
+                out.insert(cid, CrewSpot { at: SVec2::new(p.x, p.z), facing, floor: Some(p.y) });
+                continue;
+            }
             let a = nd_sim::pedestrians::hash01(seed, turn, 0x51E) * TAU;
             let dir = SVec2::from_angle(a);
             let reach = |poly: &[SVec2]| poly.iter().map(|p| (*p - c).dot(dir)).fold(0.0f32, f32::max);
@@ -169,7 +211,7 @@ pub fn crew_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
                 p = lot.entrance() - lot.front_dir.normalize_or_zero() * 3.0;
             }
             let to = c - p;
-            out.insert(cid, (p, to.y.atan2(to.x)));
+            out.insert(cid, CrewSpot { at: p, facing: to.y.atan2(to.x), floor: None });
         }
     }
     for j in &w.cleanups {
@@ -191,7 +233,7 @@ pub fn crew_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
             let a = -yaw + 0.5 + nd_sim::pedestrians::hash01(seed, turn, 0xD16) * 1.2;
             let q = p + SVec2::from_angle(a) * (6.5 + nd_sim::pedestrians::hash01(seed, turn, 0xD17) * 2.5);
             let to = p - q;
-            out.insert(cid, (q, to.y.atan2(to.x)));
+            out.insert(cid, CrewSpot { at: q, facing: to.y.atan2(to.x), floor: None });
         }
     }
     if let Ok(mut c) = CACHE.lock() {

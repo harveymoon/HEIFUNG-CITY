@@ -8,6 +8,7 @@
 //! Everything is in the figure's space ([`Rig`]).
 
 use super::body::{unpack_aux, Rig};
+use crate::people::{Stance, BENCH_SEAT};
 use crate::MeshData;
 use glam::{Mat3, Quat, Vec3};
 use nd_people::{bone, point, BONES, PARENT};
@@ -42,6 +43,30 @@ pub enum Doing {
     Ride,
     /// At a steering wheel.
     Drive(Wheel),
+    /// On their back on the ground, the feet ahead.
+    Lie,
+    /// Braced against a hose, both hands on its branch pipe ([`hose`]).
+    Hose,
+    /// Standing, a hand on the levers of a panel before them.
+    Panel,
+    /// On a seat as on a bench, a hand on the lever to either side of it.
+    Levers,
+    /// In the water, whose surface is at height 0, head and shoulders out.
+    Swim,
+    /// Standing with their arms up.
+    Cheer,
+    /// On one knee over whoever lies before them.
+    Kneel,
+    /// On a saddle, a leg to either side.
+    Astride(Saddle),
+}
+
+impl Doing {
+    /// On their feet, going or standing: one of these turns into another
+    /// without a step.
+    pub fn on_foot(self) -> bool {
+        matches!(self, Doing::Up | Doing::Phone | Doing::Talk | Doing::Panel | Doing::Cheer)
+    }
 }
 
 /// A steering wheel, in the space of a figure whose hips are at the origin.
@@ -64,6 +89,25 @@ impl Default for Wheel {
     }
 }
 
+/// What someone rides astride but a bike, in the space of a figure whose hips
+/// are at the origin: a jet ski, a motorcycle, a scooter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Saddle {
+    /// The right grip: ahead, up, and out from the middle.
+    pub grip: Vec3,
+    /// The ball of the right foot on its peg or footboard, likewise.
+    pub peg: Vec3,
+    /// How far the trunk leans ahead.
+    pub lean: f32,
+}
+
+impl Default for Saddle {
+    /// A jet ski's: the bars well up, the feet in the wells beside the seat.
+    fn default() -> Self {
+        Saddle { grip: Vec3::new(0.62, 0.12, 0.36), peg: Vec3::new(0.10, -0.39, 0.38), lean: 0.24 }
+    }
+}
+
 /// Everything a pose depends on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Act {
@@ -82,7 +126,7 @@ pub struct Act {
     /// A bag hangs from the left hand.
     pub bag: bool,
     pub old: bool,
-    /// Height of the seat for [`Doing::Bench`].
+    /// Height of the seat for [`Doing::Bench`] and [`Doing::Levers`].
     pub seat: f32,
     /// A rider's bike against the figure (`people::bike_scale`).
     pub bike: f32,
@@ -90,7 +134,7 @@ pub struct Act {
 
 impl Default for Act {
     fn default() -> Self {
-        Act { doing: Doing::Up, phase: 0.0, pace: 0.0, time: 0.0, seed: 0, umbrella: false, bag: false, old: false, seat: crate::people::BENCH_SEAT, bike: 1.0 }
+        Act { doing: Doing::Up, phase: 0.0, pace: 0.0, time: 0.0, seed: 0, umbrella: false, bag: false, old: false, seat: BENCH_SEAT, bike: 1.0 }
     }
 }
 
@@ -699,11 +743,13 @@ fn umbrella_grip(rig: &Rig, chest: Vec3) -> (Vec3, Vec3, Vec3) {
     (chest + Vec3::new(0.215, 0.055, 0.105) * size, Vec3::new(0.80, 0.10, -0.59).normalize(), Vec3::new(-0.59, 0.0, -0.80).normalize())
 }
 
-fn on_a_bench(rig: &Rig, a: &Act) -> Pose {
+/// On a bench, the hands on the thighs; or in a machine's seat, upright, the
+/// hands on its `levers`.
+fn on_a_seat(rig: &Rig, a: &Act, levers: bool) -> Pose {
     let mut p = Poser::new(rig);
     let hips = (rig.side(1, bone::THIGH).z - rig.side(0, bone::THIGH).z) * 0.5;
     let up = rig.joint[bone::PELVIS] - (rig.side(0, bone::THIGH) + rig.side(1, bone::THIGH)) * 0.5;
-    let back = -0.10 - 0.12 * chance(a.seed, 41) + if a.old { 0.16 } else { 0.0 };
+    let back = if levers { -0.06 } else { -0.10 - 0.12 * chance(a.seed, 41) + if a.old { 0.16 } else { 0.0 } };
     let breath = (a.time * 1.4 + chance(a.seed, 7) * TAU).sin() * 0.006;
     let look = wander(a.seed, 4, a.time, 4.6, 0.6);
     let pelvis = lean(back - 0.08);
@@ -721,6 +767,16 @@ fn on_a_bench(rig: &Rig, a: &Act) -> Pose {
         knees[s] = p.at[bone::SIDE[s] + bone::SHIN];
     }
     for (s, knee) in knees.iter().enumerate() {
+        if levers {
+            // To and fro a little: something moves at the end of the boom.
+            let push = wander(a.seed, 46 + s as u32, a.time, 2.1, 1.0) * 0.045;
+            let grip = Vec3::new(0.31 + push, a.seat + 0.27, out(s) * 0.27);
+            let (fingers, palm) = (Vec3::new(0.70, -0.62, -out(s) * 0.35).normalize(), Vec3::new(0.25, -0.40, -out(s) * 0.88).normalize());
+            let wrist = p.wrist_for(s, grip, fingers, palm);
+            p.reach(s, wrist, Vec3::new(-0.6, -0.8, out(s) * 0.35), Some((fingers, palm)));
+            p.fingers(s, 1.05, 1.10, 0.45);
+            continue;
+        }
         // Hands on the thighs, or on the cloth that spans them.
         let hip = p.at[bone::SIDE[s] + bone::THIGH];
         let on = hip.lerp(*knee, 0.56 + 0.12 * chance(a.seed, 45 + s as u32)) + Vec3::new(0.0, rig.girth.thigh, 0.0) - Vec3::new(0.0, 0.017, out(s) * 0.02) * (rig.leg() / 0.85);
@@ -759,6 +815,206 @@ fn on_the_ground(rig: &Rig, a: &Act) -> Pose {
         let palm = Vec3::new(-0.60, -0.75, 0.0).normalize();
         p.reach(s, wrist, Vec3::new(-0.35, -0.45, out(s) * 0.85), Some((fingers, palm)));
         p.fingers(s, 0.35, 0.45, 0.05);
+    }
+    p.done()
+}
+
+/// On the back on a towel or a blanket: one knee up or neither, an arm under
+/// the head or on the belly.
+fn on_the_back(rig: &Rig, a: &Act) -> Pose {
+    let mut p = Poser::new(rig);
+    let size = rig.leg() / 0.85;
+    let hips = (rig.side(1, bone::THIGH).z - rig.side(0, bone::THIGH).z) * 0.5;
+    let up = rig.joint[bone::PELVIS] - (rig.side(0, bone::THIGH) + rig.side(1, bone::THIGH)) * 0.5;
+    let breath = (a.time * 1.2 + chance(a.seed, 7) * TAU).sin() * 0.008;
+    let look = wander(a.seed, 4, a.time, 9.0, 1.2);
+    // The trunk back until it is level; what lies under the head lifts it.
+    let (pelvis, chest) = (lean(-1.53), lean(-1.50 + breath));
+    let head = yaw(look * 0.35) * lean(-1.28);
+    let [ahead, behind, _] = rig.girth.hips;
+    p.trunk(Vec3::new(0.0, behind * 0.86, 0.0) + pelvis * up, pelvis, chest, head);
+    let bent = chance(a.seed, 91);
+    for s in 0..2 {
+        let long = rig.leg();
+        // (The foot stands on its heel, the toes up and out; or flat, the
+        // knee over it.)
+        let f = if bent < 0.55 && s == (bent * 100.0) as usize % 2 { p.foot(s, long * 0.60, out(s) * hips * 1.2, 0.10, 0.0, 0.0) } else { p.foot(s, long * 0.985, out(s) * hips * 1.5, 0.22, 1.28, 0.0) };
+        p.leg(s, f.0, Vec3::new(0.25, 1.0, out(s) * 0.22), f.1, f.1);
+        let arm = chance(a.seed, 93 + s as u32);
+        let (grip, fingers, palm, pole) = if arm < 0.34 {
+            // Under the head.
+            (p.at[bone::HEAD] + Vec3::new(-0.09, -0.035, out(s) * 0.055) * size, Vec3::new(-0.35, 0.0, -out(s) * 0.93), Vec3::Y, Vec3::new(-0.35, 0.05, out(s)))
+        } else if arm < 0.62 {
+            // On the belly.
+            (p.at[bone::SPINE] + Vec3::new(0.02, 0.0, out(s) * 0.055) * size + Vec3::Y * (ahead + 0.012), Vec3::new(0.25, -0.05, -out(s) * 0.96), Vec3::NEG_Y, Vec3::new(0.0, 0.15, out(s)))
+        } else {
+            // Beside them.
+            (Vec3::new(0.02 * size, 0.018, out(s) * (hips * 2.0 + 0.20 * size)), Vec3::new(0.97, 0.0, out(s) * 0.22), Vec3::NEG_Y, Vec3::new(-0.2, 0.25, out(s)))
+        };
+        let fingers = fingers.normalize();
+        let wrist = p.wrist_for(s, grip, fingers, palm);
+        p.reach(s, wrist, pole, Some((fingers, palm)));
+        p.fingers(s, 0.22, 0.30, 0.0);
+    }
+    p.done()
+}
+
+/// Where the branch pipe of someone behind a hose is: from the hose's
+/// coupling at their side to its tip, which the water leaves.
+pub fn hose(rig: &Rig) -> (Vec3, Vec3) {
+    let size = rig.leg() / 0.85;
+    (Vec3::new(0.05, 0.99, 0.165) * size, Vec3::new(0.76, 1.15, 0.085) * size)
+}
+
+/// Where the hose behind that pipe is down on the ground: the line it is the
+/// end of comes from there.
+pub fn hose_end(rig: &Rig) -> Vec3 {
+    hose(rig).0 * Vec3::new(1.0, 0.0, 1.0) + Vec3::new(-0.95, 0.035, 0.014)
+}
+
+/// Behind a hose that pushes back: one foot ahead, leaning into it.
+fn braced(rig: &Rig, a: &Act) -> Pose {
+    let mut p = Poser::new(rig);
+    let size = rig.leg() / 0.85;
+    let hips = (rig.side(1, bone::THIGH).z - rig.side(0, bone::THIGH).z) * 0.5;
+    let up = rig.joint[bone::PELVIS] - (rig.side(0, bone::THIGH) + rig.side(1, bone::THIGH)) * 0.5;
+    let sway = wander(a.seed, 71, a.time, 1.7, 1.4) * 0.012;
+    let feet = [p.foot(0, 0.27 * size, -hips * 1.15, 0.12, 0.0, 0.0), p.foot(1, -0.25 * size, hips * 1.30, 0.55, 0.0, 0.0)];
+    let pelvis = yaw(-0.30) * lean(0.10);
+    let chest = yaw(-0.20) * lean(0.18 + sway);
+    let head = yaw(wander(a.seed, 4, a.time, 4.0, 0.6) * 0.15) * lean(0.02);
+    let at = Vec3::new(0.02 * size, rig.side(0, bone::FOOT).y + rig.leg() * 0.95, 0.0) + pelvis * up;
+    let at = p.within_reach(at, pelvis, feet.map(|f| f.0));
+    p.trunk(at, pelvis, chest, head);
+    for (s, f) in feet.iter().enumerate() {
+        p.leg(s, f.0, Vec3::new(1.0, 0.0, out(s) * 0.32), f.1, f.2);
+    }
+    let (from, to) = hose(rig);
+    // The right hand over it by the valve, the left one under it further on.
+    for (s, k, fingers, palm) in [(1, 0.16, Vec3::new(0.38, -0.30, -0.87), Vec3::new(-0.05, -0.93, 0.36)), (0, 0.55, Vec3::new(0.40, 0.18, 0.90), Vec3::new(-0.15, 0.96, 0.20))] {
+        let (fingers, palm) = (fingers.normalize(), palm.normalize());
+        let wrist = p.wrist_for(s, from.lerp(to, k) - palm * 0.030, fingers, palm);
+        p.reach(s, wrist, Vec3::new(-0.45, -0.75, out(s) * 0.65), Some((fingers, palm)));
+        p.fingers(s, 1.15, 1.25, 0.50);
+    }
+    p.done()
+}
+
+/// The right hand on a lever of the panel before them, the eyes on its
+/// gauges; now and then it goes to the next one.
+fn at_the_panel(p: &mut Poser, a: &Act) {
+    let size = p.rig.leg() / 0.85;
+    let q = p.q[bone::CHEST];
+    let to = wander(a.seed, 72, a.time, 5.0, 0.8);
+    let grip = p.at[bone::CHEST] + q * (Vec3::new(0.41, 0.045 + 0.05 * wander(a.seed, 73, a.time, 5.0, 0.8), 0.10 + 0.09 * to) * size);
+    let down = yaw(-0.10 * to) * lean(0.30);
+    p.set(bone::NECK, q.slerp(down, 0.5));
+    p.set(bone::HEAD, down);
+    let (fingers, palm) = (q * Vec3::new(0.86, 0.10, -0.32).normalize(), q * Vec3::new(0.10, -0.97, -0.10).normalize());
+    let wrist = p.wrist_for(1, grip, fingers, palm);
+    p.reach(1, wrist, Vec3::new(-0.35, -0.85, 0.45), Some((fingers, palm)));
+    p.fingers(1, 0.95, 1.05, 0.40);
+}
+
+/// Arms up at a game: both and open, or one with a fist, waving in time.
+fn cheering(p: &mut Poser, a: &Act) {
+    let size = p.rig.leg() / 0.85;
+    let (c, q) = (p.at[bone::CHEST], p.q[bone::CHEST]);
+    let t = a.time * (4.6 + 1.8 * chance(a.seed, 81)) + chance(a.seed, 82) * TAU;
+    let fist = chance(a.seed, 83);
+    for s in 0..2 {
+        if fist < 0.34 && s == (fist * 1000.0) as usize % 2 {
+            continue;
+        }
+        let f = (t + 0.5 * s as f32).sin();
+        let at = Vec3::new(0.10 + 0.05 * f, 0.58 + 0.06 * chance(a.seed, 84 + s as u32) + 0.035 * f, out(s) * (0.25 + 0.08 * chance(a.seed, 86 + s as u32))) * size;
+        let fingers = q * Vec3::new(0.12 + 0.10 * f, 0.98, out(s) * 0.15).normalize();
+        let palm = q * Vec3::new(0.95, -0.12, -out(s) * 0.30).normalize();
+        p.reach(s, c + q * at, Vec3::new(-0.10, -0.35, out(s)), Some((fingers, palm)));
+        let shut = if fist < 0.34 { 1.35 } else { 0.10 };
+        p.fingers(s, shut, shut, shut * 0.4);
+    }
+}
+
+/// Treading water: upright, a little ahead, the arms sculling just under
+/// the surface.
+fn swimming(rig: &Rig, a: &Act) -> Pose {
+    let mut p = Poser::new(rig);
+    let size = rig.leg() / 0.85;
+    let hips = (rig.side(1, bone::THIGH).z - rig.side(0, bone::THIGH).z) * 0.5;
+    let up = rig.joint[bone::PELVIS] - (rig.side(0, bone::THIGH) + rig.side(1, bone::THIGH)) * 0.5;
+    let t = a.time * 2.2 + chance(a.seed, 95) * TAU;
+    let (pelvis, chest) = (lean(0.42), lean(0.34));
+    let head = yaw(wander(a.seed, 4, a.time, 4.5, 0.7) * 0.6) * lean(0.02);
+    // The shoulders a hand's width under the surface.
+    let high = (rig.side(0, bone::UPPER_ARM).y - rig.joint[bone::PELVIS].y) * 0.93;
+    let at = Vec3::new(-0.12 * size, -high - 0.075 * size + 0.022 * t.sin(), 0.0);
+    p.trunk(at + pelvis * up, pelvis, chest, head);
+    for s in 0..2 {
+        // Legs kick by turns, feet pointed.
+        let k = (t + PI * s as f32).sin();
+        let hip = p.at[bone::PELVIS] + pelvis * (rig.side(s, bone::THIGH) - rig.joint[bone::PELVIS]);
+        let ankle = hip + Vec3::new(-0.16 - 0.16 * k, -0.90 + 0.05 * k, out(s) * hips * 0.4) * rig.leg();
+        let foot = lean(0.75);
+        p.leg(s, ankle, Vec3::new(1.0, 0.1, out(s) * 0.25), foot, foot);
+        let w = (t * 0.8).sin();
+        let wrist = p.at[bone::CHEST] + Vec3::new(0.24 + 0.09 * w, 0.115 - 0.02 * w, out(s) * (0.40 + 0.12 * w)) * size;
+        let fingers = Vec3::new(0.62, 0.05, out(s) * 0.78).normalize();
+        p.reach(s, wrist, Vec3::new(-0.35, -0.65, out(s) * 0.6), Some((fingers, Vec3::new(0.0, -0.96, -out(s) * 0.25 * w).normalize())));
+        p.fingers(s, 0.12, 0.18, 0.0);
+    }
+    p.done()
+}
+
+/// One knee and that foot's toes on the ground, the other foot flat ahead with
+/// a forearm across its knee; the free hand sees to someone on the ground.
+fn kneeling(rig: &Rig, a: &Act) -> Pose {
+    let mut p = Poser::new(rig);
+    let size = rig.leg() / 0.85;
+    let hips = (rig.side(1, bone::THIGH).z - rig.side(0, bone::THIGH).z) * 0.5;
+    let up = rig.joint[bone::PELVIS] - (rig.side(0, bone::THIGH) + rig.side(1, bone::THIGH)) * 0.5;
+    let (thigh, shin) = (rig.side(1, bone::THIGH).distance(rig.side(1, bone::SHIN)), rig.side(1, bone::SHIN).distance(rig.side(1, bone::FOOT)));
+    let busy = wander(a.seed, 75, a.time, 2.4, 0.9);
+    let (pelvis, chest) = (lean(0.14), yaw(-0.16) * lean(0.46 + 0.03 * busy));
+    let head = yaw(-0.10 + 0.10 * busy) * lean(0.74);
+    let knee = 0.062 * size;
+    p.trunk(Vec3::new(0.0, knee + thigh * 0.985, 0.0) + pelvis * up, pelvis, chest, head);
+    let ahead = p.foot(0, thigh * 0.94, -hips * 1.45, 0.16, 0.0, 0.0);
+    p.leg(0, ahead.0, Vec3::new(0.6, 1.0, -0.20), ahead.1, ahead.2);
+    // (On its toes: the ball of the foot comes up as much as they are thick.)
+    let steep = 1.20f32;
+    let behind = p.foot(1, -shin * 0.94 - 0.09 * size, hips * 1.15, 0.05, -steep, rig.side(1, bone::TOES).y * (1.0 - steep.cos()));
+    p.leg(1, behind.0, Vec3::new(1.0, -0.55, 0.05), behind.1, behind.2);
+    let over = p.at[bone::SIDE[0] + bone::SHIN] + Vec3::new(0.050, 0.060, 0.035) * size;
+    let fingers = Vec3::new(0.62, -0.62, 0.45).normalize();
+    p.reach(0, over, Vec3::new(-0.35, -0.45, -0.85), Some((fingers, Vec3::new(-0.60, -0.75, 0.0).normalize())));
+    p.fingers(0, 0.35, 0.45, 0.05);
+    let at = Vec3::new(0.52 + 0.04 * busy, 0.25 + 0.025 * wander(a.seed, 76, a.time, 1.7, 0.6), 0.10) * size;
+    let (fingers, palm) = (Vec3::new(0.72, -0.62, -0.30).normalize(), Vec3::new(-0.52, -0.80, -0.20).normalize());
+    let wrist = p.wrist_for(1, at, fingers, palm);
+    p.reach(1, wrist, Vec3::new(-0.45, -0.35, 0.85), Some((fingers, palm)));
+    p.fingers(1, 0.40, 0.50, 0.15);
+    p.done()
+}
+
+fn astride(rig: &Rig, a: &Act, on: &Saddle) -> Pose {
+    let mut p = Poser::new(rig);
+    let up = rig.joint[bone::PELVIS] - (rig.side(0, bone::THIGH) + rig.side(1, bone::THIGH)) * 0.5;
+    let look = wander(a.seed, 4, a.time, 4.0, 0.5);
+    let pelvis = lean(on.lean * 0.5 - 0.06);
+    p.trunk(pelvis * up, pelvis, lean(on.lean), yaw(look * 0.35) * lean(0.03 + on.lean * 0.10));
+    for s in 0..2 {
+        let side = Vec3::new(1.0, 1.0, out(s));
+        let peg = on.peg * side;
+        // The ball of the foot on it, the heel a little lower.
+        let f = p.foot(s, 0.0, 0.0, 0.10, 0.10, 0.0);
+        let ball = f.0 + f.1 * (rig.side(s, bone::TOES) * Vec3::new(1.0, 0.0, 1.0) - rig.side(s, bone::FOOT));
+        p.leg(s, f.0 + peg - ball, Vec3::new(0.8, 0.8, out(s) * 0.55), f.1, f.1);
+        let fingers = Vec3::new(0.93, -0.30, -out(s) * 0.14).normalize();
+        let palm = Vec3::new(-0.30, -0.93, 0.0).normalize();
+        let wrist = p.wrist_for(s, on.grip * side, fingers, palm);
+        p.reach(s, wrist, Vec3::new(-0.35, -0.7, out(s) * 0.75), Some((fingers, palm)));
+        p.fingers(s, 1.20, 1.25, 0.60);
     }
     p.done()
 }
@@ -862,11 +1118,16 @@ pub fn between(rig: &Rig, from: &Act, to: &Act, k: f32) -> Bones {
 
 fn pose(rig: &Rig, a: &Act) -> Pose {
     match a.doing {
-        Doing::Bench => on_a_bench(rig, a),
+        Doing::Bench | Doing::Levers => on_a_seat(rig, a, a.doing == Doing::Levers),
         Doing::Ground => on_the_ground(rig, a),
+        Doing::Lie => on_the_back(rig, a),
         Doing::Ride => on_a_bike(rig, a),
         Doing::Drive(w) => at_the_wheel(rig, a, &w),
-        Doing::Up | Doing::Phone | Doing::Talk => {
+        Doing::Hose => braced(rig, a),
+        Doing::Swim => swimming(rig, a),
+        Doing::Kneel => kneeling(rig, a),
+        Doing::Astride(on) => astride(rig, a, &on),
+        Doing::Up | Doing::Phone | Doing::Talk | Doing::Panel | Doing::Cheer => {
             let going = smooth(0.0, 0.22, a.pace);
             let legs = if going >= 1.0 {
                 walk(rig, a)
@@ -884,6 +1145,8 @@ fn pose(rig: &Rig, a: &Act) -> Pose {
             match a.doing {
                 Doing::Phone => on_the_phone(&mut p, a, !a.umbrella && a.pace < 0.2 && chance(a.seed, 24) < 0.6),
                 Doing::Talk => telling(&mut p, a),
+                Doing::Panel => at_the_panel(&mut p, a),
+                Doing::Cheer => cheering(&mut p, a),
                 _ => {}
             }
             if a.umbrella {
@@ -954,11 +1217,22 @@ pub fn unpose_vertex(p: Vec3, n: Vec3, aux: [f32; 2], bones: &Duals) -> (Vec3, V
     (q * (p - t), q * n)
 }
 
-/// Whatever of someone who sits would hang below the seat, or in the ground,
-/// lies pressed flat on it: the backs of tops, a coat, a skirt.
-pub fn press(m: &mut MeshData, rig: &Rig, doing: Doing) {
+/// What someone rests on who does not stand: what they do there, and how high
+/// it is.
+pub fn resting(s: Stance) -> Option<(Doing, f32)> {
+    match s {
+        Stance::Bench => Some((Doing::Bench, BENCH_SEAT)),
+        Stance::Levers => Some((Doing::Levers, BENCH_SEAT)),
+        Stance::Ground => Some((Doing::Ground, 0.0)),
+        Stance::Lie => Some((Doing::Lie, 0.0)),
+        Stance::Up | Stance::Hose | Stance::Panel | Stance::Swim | Stance::Cheer | Stance::Kneel | Stance::Astride => None,
+    }
+}
+
+/// Whatever of someone who sits or lies would hang below where they rest
+/// (`on`) lies pressed flat on it: the backs of tops, a coat, a skirt.
+pub fn press(m: &mut MeshData, rig: &Rig, doing: Doing, on: f32) {
     let act = Act { doing, ..Act::default() };
-    let on = if doing == Doing::Bench { act.seat } else { 0.0 };
     let dual = bones(rig, &act).map(|b| b.dual());
     // (Shins and feet are before the seat.)
     let before = |b: usize| bone::SIDE.iter().any(|s| (s + bone::SHIN..=s + bone::TOES).contains(&b));

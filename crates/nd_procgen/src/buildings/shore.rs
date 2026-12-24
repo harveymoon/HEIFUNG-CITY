@@ -20,6 +20,7 @@ use super::parts::*;
 use super::kit::clip_box;
 use super::kit::{block, fit, flagpole, pane_row, table, R};
 use super::{Ctx, Face, Frame};
+use crate::people::{Duty, StandIn, Stance};
 use crate::surface::{Geometry, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::shore::{Jetty, JettyKind};
@@ -70,8 +71,6 @@ const WARM: [f32; 3] = [1.6, 1.1, 0.55];
 const TORCH: [f32; 3] = [2.2, 0.9, 0.25];
 /// Umbrella and towel colours: bright stripes against the sand.
 const BRIGHT: [[f32; 3]; 8] = [[0.95, 0.25, 0.3], [0.98, 0.75, 0.15], [0.15, 0.6, 0.9], [0.95, 0.95, 0.9], [0.2, 0.75, 0.55], [0.9, 0.4, 0.75], [0.98, 0.5, 0.15], [0.3, 0.35, 0.85]];
-/// Swimwear and skin for the bathers.
-const SKIN: [[f32; 3]; 4] = [[0.85, 0.65, 0.5], [0.6, 0.42, 0.3], [0.38, 0.25, 0.18], [0.9, 0.75, 0.62]];
 
 /// Seaward in the lot frame (unit; +v, the back, when unknown).
 pub fn sea_local(c: &Ctx, look: Option<ShoreLook>) -> Vec2 {
@@ -824,22 +823,16 @@ fn beach_water(g: &mut Geometry, shore: bool, state: &BeachLook, seed: u64, drop
         let s = ((h % 1000) as f32 / 1000.0) * (u1 - u0 - 6.0) + u0 + 3.0;
         let out = 3.0 + ((h >> 10) % 1000) as f32 / 1000.0 * 22.0;
         let p = across * s + sea * (v1 + out);
-        let skin = SKIN[((h >> 24) % 4) as usize];
         let y = -drop;
         // [r19-flagsR] (Harvey's flag FL11: "trash or some boxes out at sea")
-        // A swimmer was a skin-coloured cube on the water. Now a round head
-        // with dark hair over the shoulders, a ripple of foam round them,
-        // and a float ring an open torus, not a solid disc.
-        let m = g.part(Matte);
-        m.cylinder_capped(p, 0.2, 0.14, y - 0.04, y + 0.06, 6, false, true, rgba(skin));
-        // [sc-people] A head 0.16 m across (was 0.22: Bodyspace head
-        // breadth 145-155 mm, length 180-195).
-        m.cylinder_capped(p, 0.085, 0.078, y + 0.06, y + 0.24, 6, false, true, rgba(skin));
-        // Close up: their hair, and the foam they kick up.
-        let hair = [[0.05, 0.04, 0.03], [0.25, 0.15, 0.07], [0.55, 0.42, 0.22], [0.1, 0.08, 0.06]][((h >> 40) % 4) as usize];
+        // [r45-people] Head and shoulders out of the water, the same people
+        // as on the sand; a ripple of foam around them, and a float ring on
+        // some.
+        let age = 9 + ((h >> 24) % 56) as u8;
+        let yaw = ((h >> 40) % 1000) as f32 / 1000.0 * std::f32::consts::TAU;
+        g.people.push(StandIn::new(h, age, nd_sim::Tier::ALL[((h >> 34) % 3) as usize], Vec3::new(p.x, y, p.y), yaw).as_(Duty::Swim, Stance::Swim));
         g.lod(crate::surface::Lod::Near, |g| {
             let m = g.part(Matte);
-            m.cylinder_capped(p, 0.09, 0.06, y + 0.19, y + 0.27, 6, false, true, rgba(hair));
             let foam = rgba([0.85, 0.88, 0.9]);
             for k in 0..6 {
                 let a = k as f32 / 6.0 * std::f32::consts::TAU + (h % 7) as f32;
@@ -1338,22 +1331,24 @@ pub fn boardwalks(world: &nd_sim::World, palette: &crate::palette::Palette) -> G
 mod swimmer_tests {
     use super::*;
 
-    /// [r19-flagsR] (FL11) Swimmers are round heads over shoulders, not
-    /// cubes floating on the sea: no swimmer vertex sits at a cube's corner
-    /// (the old 0.32 m box), and each has a head above the water.
+    /// [r19-flagsR] (FL11) Swimmers were cubes floating on the sea, then
+    /// lumps with a hat of hair. [r45-people] They are people, up to the
+    /// shoulders in the water off the sand, and nothing of them is baked into
+    /// the beach.
     #[test]
-    fn swimmers_are_not_boxes_on_the_water() {
-        let mut g = Geometry::default();
-        let state = BeachLook { bathers: 0, swimmers: 12, closed: false, night: false, fire: None };
-        beach_water(&mut g, true, &state, 7, 1.0, Vec2::Y, Vec2::X, (0.0, 60.0), 10.0);
-        let skin: Vec<[f32; 4]> = SKIN.iter().map(|c| rgba(*c)).collect();
-        let m = g.get(Matte);
-        let pts: Vec<[f32; 3]> = m.positions.iter().zip(&m.colors).filter(|(_, c)| skin.contains(c)).map(|(p, _)| *p).collect();
-        assert!(!pts.is_empty());
-        let top = pts.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
-        assert!(top > -1.0 + 0.2, "a head above the water: {top}");
-        // The old cube's top was 0.17 m over the water, its corners square.
-        let cube_tops = pts.iter().filter(|p| (p[1] - (-1.0 + 0.17)).abs() < 1e-3).count();
-        assert_eq!(cube_tops, 0, "no cube tops");
+    fn swimmers_are_people_in_the_water() {
+        let state = |swimmers| BeachLook { bathers: 0, swimmers, closed: false, night: false, fire: None };
+        let of = |n| {
+            let mut g = Geometry::default();
+            beach_water(&mut g, true, &state(n), 7, 1.0, Vec2::Y, Vec2::X, (0.0, 60.0), 10.0);
+            g
+        };
+        let g = of(12);
+        assert_eq!(g.people.len(), 12);
+        assert!(g.people.iter().all(|p| p.key.duty == Duty::Swim && p.key.stance == Stance::Swim && p.at.y == -1.0 && p.at.z > 10.0));
+        assert!(g.people.iter().any(|p| p.key.child) || g.people.iter().any(|p| p.key.years < 30), "of all ages");
+        // Rings around some, and the buoys: nothing else.
+        let tops = |g: &Geometry| g.get(Matte).positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+        assert!(tops(&g) <= tops(&of(0)).max(-1.0 + 0.14), "something stands out of the water");
     }
 }

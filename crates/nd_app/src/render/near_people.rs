@@ -1,5 +1,5 @@
 //! [r17-people] Near figures: within a few dozen meters of the camera a
-//! citizen (or a visitor) is drawn as the detailed figure of
+//! citizen (or anyone else drawn) is drawn as the detailed figure of
 //! `nd_procgen::person` instead of the far one, and moves.
 //!
 //! How it fits the far figures:
@@ -50,6 +50,8 @@ const CLOSE_BAND: (f32, f32) = (10.0, 12.0);
 /// Lent this far before the band's end, kept this far past it.
 const LEND_BEFORE: f32 = 3.0;
 const KEEP_PAST: f32 = 10.0;
+/// With all lent, one goes to someone this much nearer.
+const MAKE_ROOM: f32 = 6.0;
 /// The same for the closest level.
 const CLOSE_LEND_BEFORE: f32 = 2.0;
 const CLOSE_KEEP_PAST: f32 = 4.0;
@@ -86,7 +88,7 @@ pub(super) fn candidate_reach() -> f32 {
 pub(super) struct NearProxy;
 
 /// Someone close enough for a near figure this frame, as the far
-/// renderers (citizens, visitors) found them.
+/// renderers (`citizens`, `stand_ins`) found them.
 #[derive(Clone, Copy)]
 pub(super) struct NearCandidate {
     /// The far figure's entity.
@@ -191,7 +193,7 @@ impl Looks {
 
 #[derive(Resource)]
 pub(super) struct NearPeople {
-    /// Filled by `sync_citizens` and `sync_tourists` each frame.
+    /// Filled by `sync_citizens` and `sync_stand_ins` each frame.
     pub candidates: Vec<NearCandidate>,
     /// Everyone's material; [r18-motion] glowing: selected, spotlit. Each
     /// for the near level and for the closest, whose hair is cut strand by
@@ -241,10 +243,11 @@ fn far_range(band: (f32, f32)) -> VisibilityRange {
     VisibilityRange { start_margin: band.0..band.1, end_margin: 1.0e6..1.0e6 + 1.0, use_aabb: false }
 }
 
-/// Everything a figure may reach in any pose, on a bike or under an
-/// umbrella (its mesh is posed on the graphics card).
+/// Everything a figure may reach in any pose: on a bike, under an umbrella, on
+/// their back, arms in the air, in the water to the shoulders (its mesh is
+/// posed on the graphics card).
 fn bounds() -> Aabb {
-    Aabb::from_min_max(Vec3::new(-1.0, -0.5, -0.9), Vec3::new(1.2, 2.3, 0.9))
+    Aabb::from_min_max(Vec3::new(-1.15, -1.6, -0.95), Vec3::new(1.25, 2.45, 0.95))
 }
 
 /// Umbrellas closer than this to another one: only one of them stays up.
@@ -334,7 +337,7 @@ pub(super) fn sync_near_people(
     let st = &mut *near_state;
     st.looks.frame += 1;
     bones.begin();
-    let candidates = std::mem::take(&mut st.candidates);
+    let mut candidates = std::mem::take(&mut st.candidates);
     let normal = swap::View::wanted(&overlays, &lighting, swap::Ghost::wanted(&tools)) == swap::View::Normal;
     let Some(device) = device.filter(|_| normal && NearPeople::wanted(people::plain())) else {
         let all: Vec<Entity> = st.lent.keys().copied().collect();
@@ -375,12 +378,14 @@ pub(super) fn sync_near_people(
     let spawn = |commands: &mut Commands, mesh: Handle<Mesh>| {
         commands.spawn((Mesh3d(mesh), MeshMaterial3d(mats[0][0].clone()), Transform::IDENTITY, Visibility::Hidden, (NotShadowCaster, far_lod::MoverShadow::Person), (bounds(), NoAutoAabb), MeshTag(0), NearProxy)).id()
     };
-    // Lend to the nearest not yet lent, up to the cap.
+    // Lend to the nearest not yet lent, up to the cap; then in place of those
+    // who are farther off by some meters (a full stadium has more).
+    if candidates.len() > NEAR_CAP {
+        candidates.sort_by_cached_key(|c| sources.get(c.src).map_or(u32::MAX, |(t, _)| (t.translation.distance(eye) * 100.0) as u32));
+    }
+    let mut farthest: Option<Vec<(f32, Entity)>> = None;
     for c in &candidates {
         let Some(c) = by_src.get(&c.src) else { continue };
-        if st.lent.len() >= NEAR_CAP {
-            break;
-        }
         if st.lent.contains_key(&c.src) {
             continue;
         }
@@ -388,6 +393,17 @@ pub(super) fn sync_near_people(
         let away = t.translation.distance(eye);
         if away > band.1 + LEND_BEFORE {
             continue;
+        }
+        if st.lent.len() >= NEAR_CAP {
+            let far = farthest.get_or_insert_with(|| {
+                let mut v: Vec<(f32, Entity)> = st.lent.iter().map(|(e, l)| (l.away, *e)).collect();
+                v.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                v
+            });
+            match far.pop() {
+                Some((d, e)) if d > away + MAKE_ROOM && st.looks.get(&c.key, Level::Near).is_some() => take_back(&mut commands, st, e, &mut proxies),
+                _ => break,
+            }
         }
         let Some((mesh, _)) = st.looks.get(&c.key, Level::Near) else { continue };
         let Some(slot) = st.slots.pop() else { break };
@@ -581,9 +597,8 @@ fn go_on(l: &mut Lent, moved: f32, dt: Option<f32>, clock: f64, talking: bool) {
     if talking && a.doing == Doing::Up {
         a.doing = Doing::Talk;
     }
-    let up = |d: Doing| matches!(d, Doing::Up | Doing::Phone | Doing::Talk);
     let Some(dt) = dt else {
-        if !up(a.doing) {
+        if !a.doing.on_foot() {
             a.pace = 0.0;
         }
         l.before = None;
@@ -592,7 +607,7 @@ fn go_on(l: &mut Lent, moved: f32, dt: Option<f32>, clock: f64, talking: bool) {
     match a.doing {
         // A turn of the cranks carries a city bike about 4 m.
         Doing::Ride => a.phase = (a.phase + (moved / 4.0).min(1.6 * dt)).fract(),
-        Doing::Up | Doing::Phone | Doing::Talk => {
+        d if d.on_foot() => {
             let speed = moved / dt / l.stature.max(0.3);
             let want = ((speed - 0.08) / 1.1).clamp(0.0, 1.0);
             a.pace += (want - a.pace) * (dt * 6.0).min(1.0);
@@ -605,10 +620,10 @@ fn go_on(l: &mut Lent, moved: f32, dt: Option<f32>, clock: f64, talking: bool) {
     }
     // Over to something else in a moment, not at once; onto a bench or a
     // bike with the place, which changes at once too.
-    if (was.doing != a.doing || was.umbrella != a.umbrella) && up(was.doing) && up(a.doing) {
+    if (was.doing != a.doing || was.umbrella != a.umbrella) && was.doing.on_foot() && a.doing.on_foot() {
         l.before = Some((was, 0.0));
     }
-    l.before = l.before.map(|(b, k)| (Act { phase: a.phase, pace: a.pace, time: a.time, ..b }, k + dt / CHANGE_S)).filter(|b| b.1 < 1.0 && up(a.doing));
+    l.before = l.before.map(|(b, k)| (Act { phase: a.phase, pace: a.pace, time: a.time, ..b }, k + dt / CHANGE_S)).filter(|b| b.1 < 1.0 && a.doing.on_foot());
 }
 
 #[cfg(test)]

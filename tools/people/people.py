@@ -129,13 +129,17 @@ def make(kit, only=None):
         "sneakers": (lambda: pt.Shoes(kit), (700, 200, 20)),
         "shoes": (lambda: pt.Shoes(kit, "shoes", collar=0.80, laces=3, sole=0.55, slim=0.92, toe=0.16), (620, 180, 20)),
         "boots": (lambda: pt.Shoes(kit, "boots", collar=1.25, laces=5, sole=1.25), (740, 210, 20)),
-        "cap": (lambda: pt.Cap(kit, scalp()), (560, 150, 14)),
+        "cap": (lambda: pt.cap(kit, scalp()), (560, 150, 14)),
+        "hardhat": (lambda: pt.hardhat(kit, scalp()), (760, 190, 18)),
+        "firehelmet": (lambda: pt.firehelmet(kit, scalp()), (820, 200, 18)),
         "beanie": (lambda: pt.Beanie(kit, scalp()), (460, 130, 12)),
         "glasses": (lambda: pt.Glasses(kit, "glasses", lens=False), (500, 90, 0)),
         "sunglasses": (lambda: pt.Glasses(kit, "sunglasses", lens=True), (540, 110, 0)),
     }
     return {n: x for n, x in all_.items() if not only or n in only}
 
+
+HATS = ("cap", "beanie", "hardhat", "firehelmet")
 
 # Who wears what together: for the shade each part's neighbors put on it, in
 # the first line it is in. (The head without hair: under it a scalp sees no
@@ -154,7 +158,7 @@ OUTFITS = [
     ("head", "arms", "dress", "shins", "shoes"),
     ("head", "arms", "tee", "skirt", "shins", "shoes"),
     ("head", "hood", "hoodie"),
-] + [("head", "tee", n) for n in (*hr.STYLES, "cap", "beanie", "glasses", "sunglasses") if n != "hood"]
+] + [("head", "tee", n) for n in (*hr.STYLES, *HATS, "glasses", "sunglasses") if n != "hood"]
 
 # ── the corner bodies ────────────────────────────────────────────────────────
 
@@ -210,9 +214,9 @@ FACES = [
     ("smile", [], ["expression/units/caucasian/mouth-corner-puller"]),
 ]
 # What follows a face's sliders: all that sits on the head.
-FACE_PARTS = ("head", "eyes", "cap", "beanie", "glasses", "sunglasses", *hr.STYLES)
+FACE_PARTS = ("head", "eyes", *HATS, "glasses", "sunglasses", *hr.STYLES)
 # Far levels that are built, not thinned.
-FAR = {"head": far.head, "cap": far.cap, "hands": far.hands, **{n: lambda part, ref: part.far() for n in hr.STYLES}}
+FAR = {"head": far.head, "cap": far.cap, "hardhat": far.helmet, "firehelmet": far.helmet, "hands": far.hands, **{n: lambda part, ref: part.far() for n in hr.STYLES}}
 
 # ── levels ───────────────────────────────────────────────────────────────────
 
@@ -755,7 +759,7 @@ OPEN = {"head": 1, "hands": 2, "arms": 2, "shins": 4, "tee": 4, "swimtop": 4, "s
 UNDER = ("shirtfront", "crewfront")
 # Every part is one or the other; skin has a rule for where it may be.
 SKIN = ("head", "hands", "arms", "shins")
-NOT_SKIN = ("eyes", "tee", "swimtop", "sweater", "shirt", "hoodie", "workjacket", "puffer", "jacket", "coat", "shirtfront", "crewfront", "dress", "pants", "jeans", "shorts", "skirt", "sneakers", "shoes", "boots", "cap", "beanie", "glasses", "sunglasses", *hr.STYLES)
+NOT_SKIN = ("eyes", "tee", "swimtop", "sweater", "shirt", "hoodie", "workjacket", "puffer", "jacket", "coat", "shirtfront", "crewfront", "dress", "pants", "jeans", "shorts", "skirt", "sneakers", "shoes", "boots", *HATS, "glasses", "sunglasses", *hr.STYLES)
 
 
 def inside_out(part, body, level):

@@ -30,6 +30,9 @@ ROUND = [(0, 0.60), (20, 0.61), (38, 0.57), (50, 0.40), (60, 0.14), (70, -0.10),
 # The edges of a cap and of a beanie: one level cut, tilted back, over the ears.
 CAP = [(0, 0.60), (40, 0.56), (70, 0.36), (95, 0.24), (130, 0.10), (180, 0.02)]
 BEANIE = [(0, 0.41), (45, 0.36), (72, 0.31), (100, 0.27), (125, 0.18), (150, 0.05), (180, -0.02)]
+# And of a helmet, which sits level. (Nowhere higher than both of those: hair
+# is cut away under them.)
+HARDHAT = [(0, 0.44), (45, 0.38), (75, 0.29), (100, 0.22), (130, 0.10), (180, 0.02)]
 
 
 def eyes(kit):

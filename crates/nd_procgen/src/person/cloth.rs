@@ -77,7 +77,24 @@ pub enum Pattern {
     Floral = 12,
     /// Across, as ties have them.
     Slanted = 13,
+    /// A vest over it, one of `VEST_*` by the phase: the second color is that
+    /// of the top under it, on the sleeves and in the V at the neck.
+    Vest = 14,
+    /// Reflective tape around the body, the sleeves and the legs, its edges
+    /// in the second color.
+    Taped = 15,
+    /// An apron over it, in the second color.
+    Apron = 16,
+    /// A player's number on the back and the chest, by the phase.
+    Number = 17,
 }
+
+/// [`Pattern::Vest`]s: hi-vis with tape; the police's and the medics' with
+/// their word on the back and the chest; a life vest with its straps.
+pub const VEST_SITE: u8 = 0;
+pub const VEST_POLICE: u8 = 1;
+pub const VEST_MEDIC: u8 = 2;
+pub const VEST_LIFE: u8 = 3;
 
 /// What is sewn on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +124,10 @@ pub enum Sewn {
     WorkPants = 21,
     Shorts = 22,
     Skirt = 23,
+    /// A vest's edges, its closing and pockets.
+    Vest = 24,
+    /// A helmet's shield in front, and its band of tape.
+    Helmet = 25,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -151,14 +172,19 @@ impl Cloth {
 
     /// The four numbers the shader draws it by.
     pub fn look(&self, tone: f32, crease: f32) -> [f32; 4] {
-        let code = self.fabric as u32 | (self.pattern as u32) << 4 | (self.sewn as u32) << 8 | u32::from(self.phase & 7) << 13;
+        let code = self.fabric as u32 | (self.pattern as u32) << 4 | (self.sewn as u32) << 9 | u32::from(self.phase & 7) << 14;
         [code as f32, tone, crease, packed(self.second)]
     }
 
     /// Its color where the pattern can no longer be told, at a place on it.
     pub fn from_afar(&self, uv: [f32; 2]) -> Rgb {
+        let torso = uv[0].abs() < 0.5;
         let share = match self.pattern {
-            Pattern::Plain | Pattern::Print => 0.0,
+            Pattern::Plain | Pattern::Print | Pattern::Number => 0.0,
+            Pattern::Vest => f32::from(u8::from(!torso)),
+            // (In front: a corner beside the chest is half cook.)
+            Pattern::Apron => f32::from(u8::from(torso && uv[0].abs() < 0.20 && uv[1] > -0.40)),
+            Pattern::Taped => 0.10,
             Pattern::Heather => 0.35,
             Pattern::Stripes => 0.45,
             Pattern::FineStripes | Pattern::Slanted => 0.35,
@@ -168,7 +194,7 @@ impl Cloth {
             Pattern::Gingham => 0.50,
             Pattern::Herringbone => 0.40,
             Pattern::Floral => 0.28,
-            Pattern::Block => f32::from(u8::from(uv[1] < BLOCK_AT && uv[0].abs() < 0.5)),
+            Pattern::Block => f32::from(u8::from(uv[1] < BLOCK_AT && torso)),
             Pattern::Faded => return mul(self.color, 1.25),
         };
         mix(self.color, self.second, share)
@@ -259,7 +285,9 @@ mod tests {
         let c = Cloth::new(Fabric::Tape, [0.2, 0.3, 0.4]).with(Pattern::Slanted, [1.0, 0.0, 0.25]).sewn(Sewn::WorkPants).phase(7);
         let l = c.look(0.5, 0.25);
         let code = l[0] as u32;
-        assert_eq!((code & 15, (code >> 4) & 15, (code >> 8) & 31, code >> 13), (13, 13, 21, 7));
+        assert_eq!((code & 15, (code >> 4) & 31, (code >> 9) & 31, code >> 14), (13, 13, 21, 7));
+        // (The most a code can be is still a whole number of a float's.)
+        assert!((1u32 << 17) - 1 < 1 << 24);
         assert_eq!((l[1], l[2]), (0.5, 0.25));
         let n = l[3] as u32;
         assert_eq!([n >> 12, (n >> 6) & 63, n & 63], [63, 0, 32]);

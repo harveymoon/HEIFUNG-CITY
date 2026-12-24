@@ -737,19 +737,23 @@ pub fn private_boat_variants(kind: nd_sim::boats::BoatKind) -> u8 {
     }
 }
 
+/// [r45-people] Where a jet ski's rider sits (their hips): over its seat, the
+/// bars where `person::Saddle::default` has them.
+pub const JET_SKI_SEAT: glam::Vec3 = glam::Vec3::new(-0.05, 0.84, 0.0);
+
 /// [r23-islands] Deck height of the works barge (its cargo stands on it).
 pub const WORKS_BARGE_DECK_Y: f32 = 1.2;
 
 /// A private boat's meshes, bow along +x, waterline at 0: the lit body,
-/// its glow (navigation lights) and, for a jet ski, its rider apart (drawn
-/// only out on the water). [r18-eboats] For an emergency boat the third is
-/// its light bar (shown, flashing, on a call).
+/// its glow (navigation lights) and what is not always there:
+/// [r18-eboats] an emergency boat's light bar (shown, flashing, on a call),
+/// a laden barge's cargo.
 pub fn private_boat_mesh(kind: nd_sim::boats::BoatKind, variant: u8, palette: &Palette) -> (MeshData, MeshData, MeshData) {
     use glam::Vec3;
     use nd_sim::boats::BoatKind;
     let mut m = MeshData::default();
     let mut glow = MeshData::default();
-    let mut rider = MeshData::default();
+    let mut extra = MeshData::default();
     let white = [0.92, 0.92, 0.9];
     let glass = palette.glass_dark;
     const HULLS: [[f32; 3]; 3] = [[0.92, 0.92, 0.9], [0.1, 0.16, 0.3], [0.55, 0.1, 0.12]];
@@ -799,14 +803,6 @@ pub fn private_boat_mesh(kind: nd_sim::boats::BoatKind, variant: u8, palette: &P
             m.boxed(Vec3::new(-0.4, 0.62, 0.0), Vec3::new(1.5, 0.3, 0.5), 0.0, rgba([0.12, 0.12, 0.14]));
             m.boxed(Vec3::new(0.55, 0.75, 0.0), Vec3::new(0.35, 0.35, 0.8), 0.0, rgba(body));
             m.boxed(Vec3::new(0.6, 0.95, 0.0), Vec3::new(0.08, 0.08, 0.9), 0.0, rgba([0.1, 0.1, 0.1]));
-            // A rider in a life vest, leaning on the bars.
-            let vest = [[1.0, 0.45, 0.05], [0.95, 0.85, 0.1], [0.9, 0.15, 0.15]][variant as usize % 3];
-            rider.boxed(Vec3::new(-0.35, 0.95, 0.0), Vec3::new(0.35, 0.5, 0.4), 0.0, rgba([0.15, 0.2, 0.35]));
-            rider.boxed(Vec3::new(-0.15, 1.45, 0.0), Vec3::new(0.32, 0.55, 0.45), -0.35, rgba(vest));
-            rider.boxed(Vec3::new(0.05, 1.88, 0.0), Vec3::new(0.24, 0.26, 0.24), 0.0, rgba([0.75, 0.55, 0.42]));
-            for s in [-0.28f32, 0.28] {
-                rider.beam(Vec3::new(-0.05, 1.6, s), Vec3::new(0.55, 1.0, s * 1.3), 0.07, rgba(vest));
-            }
             glow.boxed(Vec3::new(len * 0.45, 0.55, 0.0), Vec3::new(0.08, 0.08, 0.08), 0.0, rgba([2.0, 2.0, 1.8]));
         }
         BoatKind::FishingBoat => {
@@ -854,8 +850,8 @@ pub fn private_boat_mesh(kind: nd_sim::boats::BoatKind, variant: u8, palette: &P
             lights(&mut glow, len, beam, 1.0);
             glow.boxed(Vec3::new(0.0, 3.85, 0.0), Vec3::new(0.12, 0.12, 0.12), 0.0, rgba([2.0, 2.0, 1.8]));
             glow.boxed(Vec3::new(2.1, 2.8, 0.0), Vec3::new(0.06, 0.2, 0.2), 0.0, rgba([2.4, 2.4, 2.2]));
-            rider.boxed(Vec3::new(0.9, 2.75, -beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([0.2, 0.45, 3.2]));
-            rider.boxed(Vec3::new(0.9, 2.75, beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([0.25, 0.5, 3.0]));
+            extra.boxed(Vec3::new(0.9, 2.75, -beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([0.2, 0.45, 3.2]));
+            extra.boxed(Vec3::new(0.9, 2.75, beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([0.25, 0.5, 3.0]));
         }
         BoatKind::Fireboat => {
             // A red fireboat: a white deckhouse, a tower with a monitor at
@@ -885,8 +881,8 @@ pub fn private_boat_mesh(kind: nd_sim::boats::BoatKind, variant: u8, palette: &P
             }
             lights(&mut glow, len, beam, 1.7);
             glow.boxed(Vec3::new(-2.2, 9.5, 0.0), Vec3::new(0.15, 0.15, 0.15), 0.0, rgba([2.0, 2.0, 1.8]));
-            rider.boxed(Vec3::new(0.2, 4.45, -beam * 0.2), Vec3::new(0.4, 0.2, beam * 0.3), 0.0, rgba([3.2, 0.2, 0.15]));
-            rider.boxed(Vec3::new(0.2, 4.45, beam * 0.2), Vec3::new(0.4, 0.2, beam * 0.3), 0.0, rgba([3.0, 0.35, 0.1]));
+            extra.boxed(Vec3::new(0.2, 4.45, -beam * 0.2), Vec3::new(0.4, 0.2, beam * 0.3), 0.0, rgba([3.2, 0.2, 0.15]));
+            extra.boxed(Vec3::new(0.2, 4.45, beam * 0.2), Vec3::new(0.4, 0.2, beam * 0.3), 0.0, rgba([3.0, 0.35, 0.1]));
         }
         BoatKind::WaterAmbulance => {
             // A white rescue boat: a yellow and green chequered band, a
@@ -910,8 +906,8 @@ pub fn private_boat_mesh(kind: nd_sim::boats::BoatKind, variant: u8, palette: &P
                 m.boxed(Vec3::new(-len * 0.5 - 0.3, 0.45, s), Vec3::new(0.6, 1.1, 0.45), 0.0, rgba([0.12, 0.12, 0.14]));
             }
             lights(&mut glow, len, beam, 1.0);
-            rider.boxed(Vec3::new(1.2, 2.9, -beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([0.2, 0.45, 3.2]));
-            rider.boxed(Vec3::new(1.2, 2.9, beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([3.2, 0.2, 0.15]));
+            extra.boxed(Vec3::new(1.2, 2.9, -beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([0.2, 0.45, 3.2]));
+            extra.boxed(Vec3::new(1.2, 2.9, beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([3.2, 0.2, 0.15]));
         }
         BoatKind::WorksBarge => {
             // [r22-islands] A self-propelled deck barge (a landing craft):
@@ -955,28 +951,28 @@ pub fn private_boat_mesh(kind: nd_sim::boats::BoatKind, variant: u8, palette: &P
             let wood = rgba([0.55, 0.42, 0.26]);
             for (i, x) in [-4.5f32, -1.8, 0.9].into_iter().enumerate() {
                 for z in [-1.6f32, 1.6] {
-                    rider.boxed(Vec3::new(x, deck_y + 0.12, z), Vec3::new(2.2, 0.24, 2.2), 0.0, wood);
+                    extra.boxed(Vec3::new(x, deck_y + 0.12, z), Vec3::new(2.2, 0.24, 2.2), 0.0, wood);
                     let blocks = if i == 1 { [0.82, 0.8, 0.74] } else { [0.6, 0.6, 0.62] };
-                    rider.boxed(Vec3::new(x, deck_y + 0.85, z), Vec3::new(2.0, 1.2, 2.0), 0.0, rgba(blocks));
+                    extra.boxed(Vec3::new(x, deck_y + 0.85, z), Vec3::new(2.0, 1.2, 2.0), 0.0, rgba(blocks));
                 }
             }
             // Rebar bundles, rust red.
             for z in [-2.4f32, -1.6, 1.6, 2.4] {
-                rider.boxed(Vec3::new(4.6, deck_y + 0.3, z), Vec3::new(6.0, 0.35, 0.5), 0.0, rgba([0.45, 0.2, 0.1]));
+                extra.boxed(Vec3::new(4.6, deck_y + 0.3, z), Vec3::new(6.0, 0.35, 0.5), 0.0, rgba([0.45, 0.2, 0.1]));
             }
             // A gravel skip.
-            rider.boxed(Vec3::new(4.4, deck_y + 0.75, 0.0), Vec3::new(3.0, 1.5, 2.0), 0.0, rgba([0.85, 0.65, 0.1]));
-            rider.boxed(Vec3::new(4.4, deck_y + 1.55, 0.0), Vec3::new(2.6, 0.3, 1.7), 0.0, rgba([0.55, 0.52, 0.48]));
+            extra.boxed(Vec3::new(4.4, deck_y + 0.75, 0.0), Vec3::new(3.0, 1.5, 2.0), 0.0, rgba([0.85, 0.65, 0.1]));
+            extra.boxed(Vec3::new(4.4, deck_y + 1.55, 0.0), Vec3::new(2.6, 0.3, 1.7), 0.0, rgba([0.55, 0.52, 0.48]));
             // A small excavator by the ramp.
             let yellow = rgba([0.95, 0.72, 0.08]);
-            rider.boxed(Vec3::new(8.6, deck_y + 0.35, 0.0), Vec3::new(2.4, 0.7, 2.2), 0.0, rgba([0.12, 0.12, 0.12]));
-            rider.boxed(Vec3::new(8.4, deck_y + 1.3, 0.0), Vec3::new(2.0, 1.2, 1.9), 0.0, yellow);
-            rider.boxed(Vec3::new(8.0, deck_y + 2.3, -0.45), Vec3::new(1.0, 1.0, 0.9), 0.0, rgba(glass));
-            rider.beam(Vec3::new(9.2, deck_y + 1.8, 0.4), Vec3::new(10.6, deck_y + 3.2, 0.4), 0.18, yellow);
-            rider.beam(Vec3::new(10.6, deck_y + 3.2, 0.4), Vec3::new(11.4, deck_y + 0.9, 0.4), 0.14, yellow);
+            extra.boxed(Vec3::new(8.6, deck_y + 0.35, 0.0), Vec3::new(2.4, 0.7, 2.2), 0.0, rgba([0.12, 0.12, 0.12]));
+            extra.boxed(Vec3::new(8.4, deck_y + 1.3, 0.0), Vec3::new(2.0, 1.2, 1.9), 0.0, yellow);
+            extra.boxed(Vec3::new(8.0, deck_y + 2.3, -0.45), Vec3::new(1.0, 1.0, 0.9), 0.0, rgba(glass));
+            extra.beam(Vec3::new(9.2, deck_y + 1.8, 0.4), Vec3::new(10.6, deck_y + 3.2, 0.4), 0.18, yellow);
+            extra.beam(Vec3::new(10.6, deck_y + 3.2, 0.4), Vec3::new(11.4, deck_y + 0.9, 0.4), 0.14, yellow);
         }
     }
-    (m, glow, rider)
+    (m, glow, extra)
 }
 
 /// The residents' own small docks off their waterfront homes: a timber

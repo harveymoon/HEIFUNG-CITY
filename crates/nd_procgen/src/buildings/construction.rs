@@ -2,11 +2,13 @@
 //! `Construction` is in progress: hoarding around the lot with a gate, a
 //! concrete raft, the footprint rising floor by floor in bare concrete with
 //! scaffolding climbing beside it, a tower crane on the taller jobs, and the
-//! clutter of pallets, a site cabin, a mixer truck and the crew.
+//! clutter of pallets, a site cabin and a mixer truck. The crew are the
+//! site's own people, drawn by the renderer (`Geometry::footholds`).
 
 use super::kit::hoarding;
 use super::parts::*;
 use super::{Ctx, Face};
+use crate::people::{Duty, StandIn, Stance};
 use crate::surface::{Geometry, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::zoning::{point_in_polygon, polygon_area};
@@ -226,25 +228,14 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
         crawler_site_crane(g, c, &clear, poly, built, deck_y);
     }
 
-    // The crew: on the ground around the yard, and up on the top slab.
-    // [r23-islands] Also while the site waits for materials with its crew
-    // hired (an island site waits for the barge a good while).
-    if (0.05..=0.95).contains(&progress) || (c.crew > 0 && progress < 0.99) {
-        let n = if c.crew > 0 { (c.crew as usize).clamp(2, 6) } else { 3 + (c.floors as usize / 6).min(3) };
-        for k in 0..n {
-            let rng = &mut sub(c, 300 + k as u64);
-            if k % 2 == 0 && floors_done > 0 && poly.len() >= 3 && shell_top.is_none() {
-                if let Some(p) = random_in_poly(rng, poly, 0.0) {
-                    worker(g, c, rng, p, slab_top + 0.35);
-                    continue;
-                }
-            }
-            if let Some(p) = c.random_inside(rng, 1.5) {
-                if clear(p) {
-                    worker(g, c, rng, p, 0.04);
-                } else if let Some(q) = on_deck(rng) {
-                    worker(g, c, rng, q, deck_y);
-                }
+    // [r45-people] Where the crew can stand on the slab being worked: the
+    // renderer stands the site's own people there, and around the footprint
+    // (`machine_select::crew_spots`). (It was a crew of boxes, there day and
+    // night whoever was at work.)
+    if poly.len() >= 3 && !landscaping && shell_top.is_none() && (floors_done > 0 || decked) {
+        for k in 0..6 {
+            if let Some(p) = random_in_poly(&mut sub(c, 300 + k), poly, 1.2) {
+                g.footholds.push(f.at2(p, deck_y));
             }
         }
     }
@@ -1081,16 +1072,6 @@ fn spoil_heap(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32) {
     loft(g, f, Dirt, &bottom, &top, 0.0, r * 0.55, mul(col, 0.9));
 }
 
-/// A labourer: hi-vis body, head, helmet.
-fn worker(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, y: f32) {
-    let f = &c.frame;
-    let yaw = rng.random_range(0.0..std::f32::consts::TAU);
-    f.bx_yaw(g, Matte, p.x, y + 0.45, p.y, Vec3::new(0.3, 0.9, 0.42), [0.18, 0.18, 0.22], yaw);
-    f.bx_yaw(g, Matte, p.x, y + 1.15, p.y, Vec3::new(0.34, 0.5, 0.5), c.palette.hi_vis, yaw);
-    f.bx_yaw(g, Matte, p.x, y + 1.52, p.y, Vec3::new(0.24, 0.24, 0.24), c.palette.citizen, yaw);
-    f.bx_yaw(g, Matte, p.x, y + 1.7, p.y, Vec3::new(0.3, 0.14, 0.32), c.palette.helmet, yaw);
-}
-
 /// [fix/buildings-ui] Paint of the X on a condemned roof.
 const CONDEMNED_X: [f32; 3] = [0.85, 0.08, 0.06];
 
@@ -1344,15 +1325,15 @@ pub fn demolition_site(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress: 
         site_cabin(g, c, &mut sub(c, 4), cabin_at, front.yaw());
     }
 
-    // The crew, one of them on a hose keeping the dust down.
+    // [r45-people] The wreckers' crew: a firm from out of town's, whom the sim
+    // does not know by name.
     if (0.03..=0.97).contains(&s) {
         let n = 2 + (c.floors as usize / 8).min(3);
-        for k in 0..n {
-            let rng = &mut sub(c, 300 + k as u64);
-            if let Some(p) = c.random_inside(rng, 1.5) {
-                if clear(p) {
-                    worker(g, c, rng, p, 0.04);
-                }
+        for k in 0..n as u64 {
+            let rng = &mut sub(c, 300 + k);
+            if let Some(p) = c.random_inside(rng, 1.5).filter(|p| clear(*p)) {
+                let (seed, yaw) = (rng.random::<u64>(), rng.random_range(0.0..std::f32::consts::TAU));
+                g.people.push(StandIn::new(seed, 21 + (seed % 40) as u8, nd_sim::Tier::Low, f.at2(p, 0.04), yaw).as_(Duty::Site, Stance::Up));
             }
         }
     }

@@ -4,7 +4,9 @@
 //! on foot round a billionaire walking about, or standing at the kerb where
 //! the convoy dropped them off.
 
+use super::stand_ins::{self, Someone};
 use super::*;
+use nd_procgen::people::{Duty, StandIn, Stance};
 
 #[derive(Component)]
 pub(super) struct ConvoyTag;
@@ -13,7 +15,6 @@ pub(super) struct ConvoyTag;
 pub(super) struct ConvoyRender {
     /// Light bar meshes: red side lit, blue side lit.
     bars: Option<[Handle<Mesh>; 2]>,
-    guard: Option<Handle<Mesh>>,
     lit: HashMap<CarId, Entity>,
     guards: Vec<Entity>,
 }
@@ -31,23 +32,8 @@ fn bar_mesh(red_on: bool) -> MeshData {
     m
 }
 
-/// A bodyguard: black suit, white shirt at the collar, dark glasses.
-fn guard_mesh() -> MeshData {
-    let mut m = MeshData::default();
-    let suit = [0.02, 0.02, 0.025, 1.0];
-    m.boxed(Vec3::new(-0.11, 0.45, 0.0), Vec3::new(0.16, 0.9, 0.18), 0.0, suit);
-    m.boxed(Vec3::new(0.11, 0.45, 0.0), Vec3::new(0.16, 0.9, 0.18), 0.0, suit);
-    m.boxed(Vec3::new(0.0, 1.25, 0.0), Vec3::new(0.5, 0.7, 0.28), 0.0, suit);
-    m.boxed(Vec3::new(0.0, 1.55, 0.13), Vec3::new(0.14, 0.12, 0.04), 0.0, [0.9, 0.9, 0.9, 1.0]);
-    m.boxed(Vec3::new(-0.3, 1.2, 0.0), Vec3::new(0.11, 0.62, 0.14), 0.0, suit);
-    m.boxed(Vec3::new(0.3, 1.2, 0.0), Vec3::new(0.11, 0.62, 0.14), 0.0, suit);
-    m.boxed(Vec3::new(0.0, 1.78, 0.0), Vec3::new(0.22, 0.26, 0.24), 0.0, [0.42, 0.30, 0.22, 1.0]);
-    m.boxed(Vec3::new(0.0, 1.8, 0.12), Vec3::new(0.2, 0.05, 0.03), 0.0, [0.01, 0.01, 0.01, 1.0]);
-    m
-}
-
 #[allow(clippy::too_many_arguments)]
-pub(super) fn sync_convoys(mut commands: Commands, sim: Res<Sim>, mats: Res<Materials>, mut cr: ResMut<ConvoyRender>, mut meshes: ResMut<Assets<Mesh>>, time: Res<Time>, mut q: Query<(&mut Transform, &mut Mesh3d), With<ConvoyTag>>) {
+pub(super) fn sync_convoys(mut commands: Commands, sim: Res<Sim>, mats: Res<Materials>, mut cr: ResMut<ConvoyRender>, mut meshes: ResMut<Assets<Mesh>>, time: Res<Time>, mut q: Query<(&mut Transform, &mut Mesh3d), With<ConvoyTag>>, mut guards: Query<(&mut Someone, &mut Transform), Without<ConvoyTag>>) {
     let _t = crate::frame_stats::span("sync_convoys");
     let w = &sim.world;
     if w.estate.convoys.is_empty() && w.estate.elites.is_empty() && cr.lit.is_empty() && cr.guards.is_empty() {
@@ -55,10 +41,8 @@ pub(super) fn sync_convoys(mut commands: Commands, sim: Res<Sim>, mats: Res<Mate
     }
     if cr.bars.is_none() {
         cr.bars = Some([meshes.add(to_mesh(&bar_mesh(true), false)), meshes.add(to_mesh(&bar_mesh(false), false))]);
-        cr.guard = Some(meshes.add(to_mesh(&guard_mesh(), false)));
     }
     let [red, blue] = cr.bars.clone().unwrap();
-    let guard_mesh = cr.guard.clone().unwrap();
     let f = sim.frac();
     let t = time.elapsed_secs();
     // Light bars on the police cars leading a convoy.
@@ -90,7 +74,7 @@ pub(super) fn sync_convoys(mut commands: Commands, sim: Res<Sim>, mats: Res<Mate
     // Bodyguards: round a billionaire on foot, or at the kerb where the
     // convoy left them, for the hour after.
     let tick = w.clock.tick;
-    let mut spots: Vec<(SVec2, f32)> = Vec::new();
+    let mut round: Vec<(Someone, Transform)> = Vec::new();
     for e in &w.estate.elites {
         let Some(c) = w.citizens.get(e.citizen) else { continue };
         let walking = matches!(c.activity, nd_sim::Activity::Traveling { .. });
@@ -105,7 +89,12 @@ pub(super) fn sync_convoys(mut commands: Commands, sim: Res<Sim>, mats: Res<Mate
         let n = e.guards().max(2) as usize;
         for k in 0..n {
             let a = heading + std::f32::consts::FRAC_PI_4 + k as f32 / n as f32 * std::f32::consts::TAU;
-            spots.push((here + SVec2::new(a.cos(), a.sin()) * 1.8, heading));
+            let p = here + SVec2::new(a.cos(), a.sin()) * 1.8;
+            // On the way they look where they go, standing they look out.
+            let seed = nd_sim::hash::mix2(c.seed, 0x6775_6172 + k as u64);
+            let s = StandIn::new(seed, 27 + (seed % 21) as u8, nd_sim::Tier::Mid, Vec3::new(p.x, 0.16, p.y), if walking { heading } else { a }).as_(Duty::Guard, Stance::Up);
+            let who = Someone { walking, ..Someone::from(&s) };
+            round.push((who, who.stand(s.at, s.yaw)));
         }
     }
     if sim.full_rebuild {
@@ -113,19 +102,5 @@ pub(super) fn sync_convoys(mut commands: Commands, sim: Res<Sim>, mats: Res<Mate
             commands.entity(e).despawn();
         }
     }
-    while cr.guards.len() < spots.len() {
-        let e = commands.spawn((Mesh3d(guard_mesh.clone()), MeshMaterial3d(mats.glow()), Transform::from_xyz(0.0, -100.0, 0.0), Visibility::Hidden, ConvoyTag, Grounded)).id();
-        cr.guards.push(e);
-    }
-    for (k, e) in cr.guards.iter().enumerate() {
-        match spots.get(k) {
-            Some((p, heading)) => {
-                let tf = Transform::from_translation(Vec3::new(p.x, 0.0, p.y)).with_rotation(Quat::from_rotation_y(-heading + std::f32::consts::FRAC_PI_2));
-                commands.entity(*e).insert((tf, Visibility::Inherited));
-            }
-            None => {
-                commands.entity(*e).insert(Visibility::Hidden);
-            }
-        }
-    }
+    stand_ins::keep(&mut commands, &mut cr.guards, &mut guards, &round, || Grounded);
 }

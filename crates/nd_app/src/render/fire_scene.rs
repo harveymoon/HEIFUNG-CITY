@@ -2,22 +2,24 @@
 //! at their places (`crate::fire_scene` says where and doing what), the
 //! hose line on the ground, and water arcing from the nozzles onto the
 //! fire, with a cloud of spray where it lands. The ladder and outriggers
-//! are the engine's own rig (`emergency`).
+//! are the engine's own rig (`emergency`). [r45-people] And the crews of
+//! police cars and ambulances out on foot. All of them are drawn by
+//! `stand_ins`.
 //!
 //! The water is instanced droplets streaming along each arc (fewer at the
 //! Medium tier, a thin few at Low), each stretched along its path so the
 //! stream reads as one jet.
 
+use super::stand_ins::{self, Someone};
 use super::*;
-use crate::fire_scene::{engine_scenes, fireboat_scenes, Stream};
-use nd_procgen::people::{firefighter_mesh, FirePose};
+use crate::fire_scene::{crews_on_foot, engine_scenes, fireboat_scenes, Stream};
+use nd_procgen::people::StandIn;
 use nd_sim::UnitId;
 
 #[derive(Component)]
 pub(super) struct FireSceneTag;
 
 pub(super) struct SceneAssets {
-    figures: HashMap<(u8, FirePose), Handle<Mesh>>,
     cube: Handle<Mesh>,
     drop: Handle<Mesh>,
     hose_mat: Handle<StandardMaterial>,
@@ -42,6 +44,8 @@ pub(super) struct FireSceneState {
     scenes: HashMap<UnitId, SceneEnts>,
     /// [r18-eboats] Fireboats' monitors.
     boats: HashMap<nd_sim::boats::BoatId, SceneEnts>,
+    /// [r45-people] Police and medics out of their units.
+    on_foot: Vec<Entity>,
 }
 
 /// Droplets in one stream by graphics tier.
@@ -54,6 +58,8 @@ fn drops_per_stream(tier: look::Quality) -> usize {
 }
 
 const MIST_PUFFS: usize = 4;
+/// Feet on the asphalt as drawn, over the ground under it.
+const STEP: f32 = 0.04;
 
 fn spawn(commands: &mut Commands, mesh: &Handle<Mesh>, mat: &Handle<StandardMaterial>) -> Entity {
     commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), super::offstage(), Visibility::Hidden, NotShadowCaster, NotShadowReceiver, FireSceneTag)).id()
@@ -80,8 +86,6 @@ pub(super) fn sync_fire_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut people: ResMut<people::PeopleRender>,
     sim: Res<Sim>,
     game: Res<GameAssets>,
     stats: Res<RenderStats>,
@@ -89,9 +93,16 @@ pub(super) fn sync_fire_scene(
     mut assets: Local<Option<SceneAssets>>,
     mut st: Local<FireSceneState>,
     mut q: Query<(&mut Transform, &mut Visibility, &mut Mesh3d), With<FireSceneTag>>,
+    mut crews: Query<(&mut Someone, &mut Transform), Without<FireSceneTag>>,
 ) {
     let _t = crate::frame_stats::span("sync_fire_scene");
     let w = &sim.world;
+    let drawn = |s: &StandIn, at: Vec3| {
+        let who = Someone::from(s);
+        (who, who.stand(at, s.yaw))
+    };
+    let on_foot: Vec<_> = crews_on_foot(w).iter().map(|(_, s)| drawn(s, s.at + Vec3::Y * STEP)).collect();
+    stand_ins::keep(&mut commands, &mut st.on_foot, &mut crews, &on_foot, || ());
     if sim.full_rebuild {
         let mut all: Vec<SceneEnts> = st.scenes.drain().map(|x| x.1).collect();
         all.extend(st.boats.drain().map(|x| x.1));
@@ -132,7 +143,7 @@ pub(super) fn sync_fire_scene(
             meshes.add(super::shared_mesh(&m, false))
         };
         let flame_mat = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() });
-        SceneAssets { figures: HashMap::new(), cube, drop, hose_mat, water_mat, mist_mat, flame, flame_mat }
+        SceneAssets { cube, drop, hose_mat, water_mat, mist_mat, flame, flame_mat }
     });
     let gone: Vec<UnitId> = st.scenes.keys().copied().filter(|u| !scenes.iter().any(|s| s.unit == *u)).collect();
     for u in gone {
@@ -142,7 +153,6 @@ pub(super) fn sync_fire_scene(
             }
         }
     }
-    let people_mat = people.material(&mut materials, &mut images);
     let t = time.elapsed_secs();
     let n_drops = drops_per_stream(stats.graphics.tier);
     // [r18-eboats] Fireboats' monitors: the water alone (no crew, no hose).
@@ -173,21 +183,15 @@ pub(super) fn sync_fire_scene(
     for scene in &scenes {
         let ents = st.scenes.entry(scene.unit).or_default();
         // ── the crew ──
-        pool(&mut commands, &mut ents.figures, scene.figures.len(), &a.cube, &people_mat);
-        for (i, fig) in scene.figures.iter().enumerate() {
-            let mesh = a.figures.entry((fig.skin, fig.pose)).or_insert_with(|| meshes.add(super::shared_mesh(&firefighter_mesh(fig.skin, fig.pose), false))).clone();
-            let Ok((mut tf, mut vis, mut m)) = q.get_mut(ents.figures[i]) else { continue };
-            if m.0 != mesh {
-                m.0 = mesh;
-            }
-            *vis = if fig.out { Visibility::Inherited } else { Visibility::Hidden };
-            let bob = if fig.walking { (t * 9.0 + i as f32).sin().abs() * 0.06 } else { 0.0 };
-            // Braced on the hose: leaning into the nozzle's kick.
-            let lean = if fig.pose == FirePose::Nozzle { Quat::from_rotation_z(-0.12) } else { Quat::IDENTITY };
-            tf.translation = fig.pos + Vec3::new(0.0, 0.04 + bob, 0.0);
-            tf.rotation = Quat::from_rotation_y(-fig.yaw) * lean;
-            tf.scale = Vec3::splat(fig.stature);
-        }
+        let crew: Vec<_> = scene
+            .figures
+            .iter()
+            .map(|f| {
+                let (who, at) = drawn(&f.who, f.who.at + Vec3::Y * STEP);
+                (Someone { hidden: !f.out, walking: f.walking, ..who }, at)
+            })
+            .collect();
+        stand_ins::keep(&mut commands, &mut ents.figures, &mut crews, &crew, || ());
         // ── hoses: a run of short tubes along each line ──
         let segs: Vec<(Vec3, Vec3)> = scene.hoses.iter().flat_map(|h| h.windows(2).map(|p| (p[0], p[1]))).collect();
         pool(&mut commands, &mut ents.hose, segs.len(), &a.cube, &a.hose_mat);

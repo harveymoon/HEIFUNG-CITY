@@ -9,17 +9,16 @@
 //! [r45-people] The figure itself is [`crate::person`]'s, at its far level
 //! and posed for good: the same body in the same clothes as close by.
 //!
-//! Every vertex's UV points at one cell of a small palette texture
-//! ([`emissive_palette`]) that the renderer uses as the emissive map of the
-//! one shared material. People point at black (at night clothes are as dark
-//! as the street light leaves them); a firefighter's stripes shine.
+//! [r45-people] **Everyone drawn is this figure**: citizens, visitors, crews
+//! at work ([`Duty`]), and those a building or a lot has about it whom the
+//! sim does not know by name ([`StandIn`]).
 
 use crate::MeshData;
 use glam::Vec3;
 use nd_sim::buildings::Tier;
 use nd_sim::citizens::ADULT_AGE;
-use nd_sim::looks::{linear, skin_srgb, Appearance, Build, HairColor, HairStyle, Outfit, ShownHair, COLORS};
-use crate::person::{self, Act, Doing, Level, Look};
+use nd_sim::looks::{linear, Appearance, Build, HairColor, HairStyle, Outfit, ShownHair, COLORS};
+use crate::person::{self, Act, Level, Look};
 
 /// Skin tones a figure is quantised to.
 pub const SKIN_STEPS: u8 = 10;
@@ -29,8 +28,82 @@ pub const MAX_TRIS: usize = 200;
 pub const MAX_RIDER_TRIS: usize = 500;
 /// Segments around a bike wheel's tire.
 pub const WHEEL_SIDES: usize = 16;
-/// A visitor carries a backpack as well.
-pub const MAX_TOURIST_TRIS: usize = 220;
+/// A visitor carries a backpack as well, a firefighter their air and a hose.
+pub const MAX_LADEN_TRIS: usize = 230;
+
+/// [r45-people] What someone is dressed for, over the outfit of their own
+/// (`person::wardrobe::dress`). Their body, face and hair stay theirs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Duty {
+    /// Their own day, in their own clothes.
+    #[default]
+    Own,
+    /// [r19-flagsR] A beach (Harvey's flag FL11: people on the beach fully
+    /// dressed).
+    Swim,
+    /// A building site, a wreck, a machine's cab: a hi-vis vest and a hard
+    /// hat.
+    Site,
+    /// A fire: turnout gear with reflective tape, a helmet, air on the back.
+    Fire,
+    Police,
+    Medic,
+    /// A kitchen: an apron and a cap.
+    Cook,
+    /// A bodyguard's black suit and dark glasses.
+    Guard,
+    /// Their own clothes under a hood, whatever the weather.
+    Hooded,
+    /// The two teams on a pitch, each in its color with a number.
+    Home,
+    Away,
+    /// Their team's shirt over their own pants.
+    HomeFan,
+    AwayFan,
+    /// Out on the water on something small: swimwear under a life vest.
+    Afloat,
+}
+
+impl Duty {
+    pub const ALL: [Duty; 14] = [Duty::Own, Duty::Swim, Duty::Site, Duty::Fire, Duty::Police, Duty::Medic, Duty::Cook, Duty::Guard, Duty::Hooded, Duty::Home, Duty::Away, Duty::HomeFan, Duty::AwayFan, Duty::Afloat];
+}
+
+/// [r45-people] How someone holds themselves who is not up and about; what
+/// the renderer knows of nobody else (`person::doing`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Stance {
+    #[default]
+    Up,
+    /// [K18] On a bench or a seat, [`BENCH_SEAT`] up.
+    Bench,
+    /// [K18] On the sidewalk, the sand or the curb, knees up.
+    Ground,
+    /// On their back, the feet ahead.
+    Lie,
+    /// Braced behind a hose's branch pipe.
+    Hose,
+    /// At a pump's panel, a hand on its levers.
+    Panel,
+    /// In a machine's seat, a hand on the lever to either side.
+    Levers,
+    /// In the water up to the shoulders; the surface is where others stand.
+    Swim,
+    /// On their feet, arms up.
+    Cheer,
+    /// On one knee, a hand at work on whoever lies before them.
+    Kneel,
+    /// Astride a saddle, the hands on its grips (`person::Saddle::default`).
+    Astride,
+}
+
+impl Stance {
+    pub const ALL: [Stance; 11] = [Stance::Up, Stance::Bench, Stance::Ground, Stance::Lie, Stance::Hose, Stance::Panel, Stance::Levers, Stance::Swim, Stance::Cheer, Stance::Kneel, Stance::Astride];
+
+    /// Whether the figure is on a seat [`BENCH_SEAT`] up.
+    pub fn seated(self) -> bool {
+        matches!(self, Stance::Bench | Stance::Levers)
+    }
+}
 
 /// Everything a figure's mesh depends on, quantised. Ordered, so the
 /// figure cache evicts and lends in the same order every run.
@@ -51,9 +124,8 @@ pub struct PersonKey {
     pub ride: bool,
     /// [tourism] A visitor: a backpack and a camera on the strap.
     pub tourist: bool,
-    /// [K18] Sitting: 0 standing (or riding), [`SIT_BENCH`] on a bench or
-    /// a seat, [`SIT_GROUND`] on the sidewalk or the curb, knees up.
-    pub sit: u8,
+    pub stance: Stance,
+    pub duty: Duty,
     /// [sc-people] A rider's bike: its scale inside the figure in 1/40ths
     /// ([`bike_fit`]), so it is drawn at its real size whatever the
     /// rider's stature; 0 (not riding, and old keys) is 1.
@@ -144,22 +216,20 @@ pub fn bike_scale(k: &PersonKey) -> f32 {
     }
 }
 
-/// [r19-flagsR] (Harvey's flag FL11: people on the beach fully dressed)
-/// [`PersonKey::outfit`] for swimwear: bare arms and legs, the torso in a
-/// swimsuit of their favorite color. Not one of the sim's outfits (the
-/// renderer sets it for people on a beach).
-pub const OUTFIT_SWIM: u8 = 64;
-
-/// [`PersonKey::sit`]: on a bench, the seat 0.46 m up.
-pub const SIT_BENCH: u8 = 1;
-/// [`PersonKey::sit`]: on the ground (the curb, the sidewalk), knees up.
-pub const SIT_GROUND: u8 = 2;
 /// Seat height of a bench figure, metres.
 pub const BENCH_SEAT: f32 = 0.46;
 
+/// How far a seated figure is lifted for its seat to stay at that height at a
+/// stature under 1.
+pub fn seat_lift(k: &PersonKey, stature: f32) -> f32 {
+    if k.stance.seated() { BENCH_SEAT * (1.0 - stature) } else { 0.0 }
+}
+
 /// The silhouette part of a key: the same shape in other colors.
-pub fn shape_of(k: &PersonKey) -> (u8, u8, u8, bool, bool, u8) {
-    (k.style, k.outfit, k.build, k.child, k.ride, k.sit)
+pub type Shape = (u8, u8, u8, bool, bool, Stance, Duty);
+
+pub fn shape_of(k: &PersonKey) -> Shape {
+    (k.style, k.outfit, k.build, k.child, k.ride, k.stance, k.duty)
 }
 
 pub fn person_key(look: &Appearance, age: u8, class: Tier, ride: bool) -> PersonKey {
@@ -192,7 +262,8 @@ pub fn person_key(look: &Appearance, age: u8, class: Tier, ride: bool) -> Person
         },
         ride,
         tourist: false,
-        sit: 0,
+        stance: Stance::Up,
+        duty: Duty::Own,
         bike: if ride { bike_fit(look.height_m(age), age, look.stature(age)) } else { 0 },
         woman: womanly(look, age),
         years: YEARS.iter().copied().min_by_key(|y| y.abs_diff(age)).unwrap_or(0),
@@ -204,43 +275,45 @@ pub fn tourist_key(look: &Appearance, age: u8, class: Tier) -> PersonKey {
     PersonKey { tourist: true, ..person_key(look, age, class, false) }
 }
 
-// ── the emissive palette ───────────────────────────────────────────────────
-
-/// Cells in the emissive palette: black, each color bright, each dim.
-pub const EMISSIVE_CELLS: usize = 1 + 2 * COLORS.len();
-const DIM: f32 = 0.11;
-
-pub(crate) fn bright_cell(i: u8) -> usize {
-    1 + i as usize
+/// [r45-people] Someone a building or a lot has about it, or an event brings,
+/// whom the sim does not know by name: fans at a game, swimmers, the dealers
+/// of a park let go. The renderer draws them as it draws everyone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StandIn {
+    /// Where their feet are (or the seat's floor, or the water's surface).
+    pub at: Vec3,
+    /// The way they face: radians from +X toward +Z.
+    pub yaw: f32,
+    pub key: PersonKey,
+    pub stature: f32,
+    /// Theirs alone: a face, how they stand and look about.
+    pub seed: u64,
 }
 
-pub(crate) fn dim_cell(i: u8) -> usize {
-    1 + COLORS.len() + i as usize
-}
-
-pub(crate) fn cell_uv(cell: usize) -> [f32; 2] {
-    [(cell as f32 + 0.5) / EMISSIVE_CELLS as f32, 0.5]
-}
-
-/// The emissive palette, linear RGB, one entry per cell: what each cell
-/// glows at full night strength. Bright cells are the color pushed to full
-/// intensity (black and grays become a soft white), so even a navy trim
-/// reads after dark.
-pub fn emissive_palette() -> Vec<[f32; 3]> {
-    let mut out = vec![[0.0; 3]; EMISSIVE_CELLS];
-    for (i, sw) in COLORS.iter().enumerate() {
-        let c = linear(sw.srgb);
-        let m = c[0].max(c[1]).max(c[2]);
-        let bright = if m < 0.05 {
-            [0.55, 0.57, 0.6]
-        } else {
-            let k = 1.0 / m;
-            [c[0] * k, c[1] * k, c[2] * k]
-        };
-        out[bright_cell(i as u8)] = bright;
-        out[dim_cell(i as u8)] = bright.map(|v| v * DIM);
+impl StandIn {
+    /// Someone drawn from a seed, as citizens are.
+    pub fn new(seed: u64, age: u8, class: Tier, at: Vec3, yaw: f32) -> StandIn {
+        let look = Appearance::of_seed(seed, age, class);
+        StandIn { at, yaw, key: person_key(&look, age, class, false), stature: look.stature(age), seed }
     }
-    out
+
+    /// A citizen, where the sim has them only aboard or indoors.
+    pub fn of(c: &nd_sim::Citizen, at: Vec3, yaw: f32) -> StandIn {
+        let look = c.appearance();
+        StandIn { at, yaw, key: person_key(&look, c.age, c.class(), false), stature: look.stature(c.age), seed: c.seed }
+    }
+
+    /// Dressed for something, and holding themselves some way.
+    pub fn as_(mut self, duty: Duty, stance: Stance) -> StandIn {
+        (self.key.duty, self.key.stance) = (duty, stance);
+        self
+    }
+
+    /// The same person with another's face and habits: a crowd needs fewer
+    /// looks than heads.
+    pub fn faced(self, seed: u64) -> StandIn {
+        StandIn { seed, ..self }
+    }
 }
 
 // ── the figure ─────────────────────────────────────────────────────────────
@@ -274,25 +347,15 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
-    /// An axis-aligned box from `lo` to `hi`, its UVs on `cell`. `bottom`
-    /// keeps the underside (things seen from below: arms, hair, a hood).
-    fn part(&mut self, lo: Vec3, hi: Vec3, color: [f32; 3], cell: usize, bottom: bool) {
-        let v0 = self.m.positions.len();
-        let (c, s) = ((lo + hi) * 0.5, hi - lo);
-        if bottom {
-            self.m.boxed(c, s, 0.0, rgba(color));
-        } else {
-            self.m.boxed_open(c, s, 0.0, rgba(color));
-        }
-        self.paint(v0, cell);
+    /// An axis-aligned box from `lo` to `hi`.
+    fn part(&mut self, lo: Vec3, hi: Vec3, color: [f32; 3]) {
+        self.m.boxed((lo + hi) * 0.5, hi - lo, 0.0, rgba(color));
     }
 
     /// A round tube from `a` to `b` (four sides, open ends: too thin for
-    /// anyone to see in), its UVs on `cell`.
-    fn tube(&mut self, a: Vec3, b: Vec3, r: f32, color: [f32; 3], cell: usize) {
-        let v0 = self.m.positions.len();
+    /// anyone to see in).
+    fn tube(&mut self, a: Vec3, b: Vec3, r: f32, color: [f32; 3]) {
         self.m.tube_capped(a, b, r, 4, false, false, rgba(color));
-        self.paint(v0, cell);
     }
 
     /// A bike wheel in the XY plane centered on `c`: a tire ring of
@@ -300,7 +363,6 @@ impl Builder<'_> {
     /// `inner` to `outer`, `half_w` either side of z = `c.z`, and three
     /// thin spokes across the hub, seen from both sides.
     fn wheel(&mut self, c: Vec3, outer: f32, inner: f32, half_w: f32, color: [f32; 3]) {
-        let v0 = self.m.positions.len();
         let col = rgba(color);
         let at = |i: usize, r: f32, z: f32| {
             let t = i as f32 / WHEEL_SIDES as f32 * std::f32::consts::TAU;
@@ -324,20 +386,12 @@ impl Builder<'_> {
                 self.m.quad_facing([c - d - w + z, c + d - w + z, c + d + w + z, c - d + w + z], Vec3::Z * s, col);
             }
         }
-        self.paint(v0, 0);
-    }
-
-    fn paint(&mut self, from: usize, cell: usize) {
-        let uv = cell_uv(cell);
-        for u in &mut self.m.uvs[from..] {
-            *u = uv;
-        }
     }
 }
 
-/// The far figure for `k`, standing, sitting or riding at the origin facing
-/// +X: its crown as high as `nd_sim::looks` has it, scaled by the citizen's
-/// stature.
+/// The far figure for `k`, holding itself as its [`Stance`] says at the
+/// origin facing +X: its crown as high as `nd_sim::looks` has it, scaled by
+/// the citizen's stature.
 pub fn person_mesh(k: &PersonKey) -> MeshData {
     let look = Look::of(k, None);
     let mut m = look.mesh(Level::Far);
@@ -351,27 +405,32 @@ pub fn person_mesh(k: &PersonKey) -> MeshData {
     // right, which reads as standing and as walking.
     let h = crate::hash::hash2(u64::from(k.skin) << 24 | u64::from(k.hair) << 16 | u64::from(k.fav[0]) << 8 | u64::from(k.fav[1]), 0x6661_725F);
     let act = Act {
-        doing: match k {
-            k if k.ride => Doing::Ride,
-            k if k.sit == SIT_BENCH => Doing::Bench,
-            k if k.sit == SIT_GROUND => Doing::Ground,
-            _ => Doing::Up,
-        },
+        doing: person::held(k),
         pace: 0.35,
         phase: [0.10, 0.60, 0.16, 0.66][(h % 4) as usize],
         seed: (h >> 8) as u32,
         bike: bike_scale(k),
         ..Act::default()
     };
-    person::pose::bake(&mut m, &person::pose::bones(&look.rig, &act));
+    let bones = person::pose::bones(&look.rig, &act);
+    person::pose::bake(&mut m, &bones);
     let mut b = Builder { m: &mut m };
-    b.paint(0, 0);
     if k.tourist {
         // A visitor's pack in a loud outdoor color: what marks them from
         // above.
         const PACKS: [[f32; 3]; 5] = [[0.50, 0.14, 0.03], [0.50, 0.33, 0.04], [0.03, 0.20, 0.32], [0.36, 0.04, 0.05], [0.09, 0.27, 0.12]];
         let pack = PACKS[(k.fav[0] as usize + k.skin as usize) % PACKS.len()];
-        b.part(Vec3::new(-0.31, 0.94, -0.165), Vec3::new(-0.12, 1.42, 0.165), pack, 0, true);
+        b.part(Vec3::new(-0.31, 0.94, -0.165), Vec3::new(-0.12, 1.42, 0.165), pack);
+    }
+    if k.duty == Duty::Fire {
+        // The air on their back, and the pipe in their hands.
+        let c = bones[nd_people::bone::CHEST];
+        let sh = look.rig.side(0, nd_people::bone::UPPER_ARM).y;
+        b.tube(c.at(Vec3::new(-0.20, sh - 0.52, 0.0)), c.at(Vec3::new(-0.20, sh - 0.02, 0.0)), 0.085, person::props::AIR_YELLOW);
+        if k.stance == Stance::Hose {
+            let (from, to) = person::pose::hose(&look.rig);
+            b.tube(from, to, 0.032, person::props::PIPE);
+        }
     }
     if k.ride {
         far_bike(&mut b, k, look.accent);
@@ -397,107 +456,14 @@ fn far_bike(b: &mut Builder, k: &PersonKey, paint: [f32; 3]) {
     let head_top = Vec3::new(0.36, 0.98, 0.0);
     let head_low = Vec3::new(0.41, 0.8, 0.0);
     for (a, c) in [(bb, seat), (seat, head_top), (bb, head_low), (head_top, head_low), (bb, rear), (seat - Vec3::new(0.0, 0.05, 0.0), rear)] {
-        b.tube(a, c, 0.022, paint, 0);
+        b.tube(a, c, 0.022, paint);
     }
     // Fork, stem and the bars across.
     let g = person::pose::BIKE_GRIP;
-    b.tube(head_low, front, 0.018, steel, 0);
-    b.tube(head_top, Vec3::new(0.37, g.y, 0.0), 0.02, steel, 0);
-    b.tube(Vec3::new(g.x + 0.03, g.y, -g.z - 0.03), Vec3::new(g.x + 0.03, g.y, g.z + 0.03), 0.018, dark, 0);
-    b.part(Vec3::new(-0.28, 0.90, -0.06), Vec3::new(-0.04, 0.95, 0.06), dark, 0, true);
-}
-
-// ── [fire-scene] firefighters ──────────────────────────────────────────────
-
-/// What a firefighter on scene is doing with their arms.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum FirePose {
-    /// Walking or standing by: arms at the sides.
-    Stand,
-    /// On a hose line or the ladder's nozzle: both hands forward on the
-    /// branch pipe, braced.
-    Nozzle,
-    /// At the pump panel: one hand on the levers.
-    Pump,
-}
-
-impl FirePose {
-    pub const ALL: [FirePose; 3] = [FirePose::Stand, FirePose::Nozzle, FirePose::Pump];
-}
-
-/// Most triangles a firefighter takes (a few on screen at a time, so
-/// richer than a passer-by).
-pub const MAX_FIREFIGHTER_TRIS: usize = 280;
-
-/// A firefighter in turnout gear: a dark coat and pants banded with
-/// reflective stripes (lit at night, on the acid-green trim cell), boots, a
-/// breathing-air cylinder on the back and a yellow helmet with a brim. At
-/// the origin facing +X, about 1.85 m tall: scale it by stature. `skin` is
-/// a step of `SKIN_STEPS`.
-pub fn firefighter_mesh(skin: u8, pose: FirePose) -> MeshData {
-    let mut m = MeshData::default();
-    let mut b = Builder { m: &mut m };
-    let skin = linear(skin_srgb((skin.min(SKIN_STEPS - 1) as f32 + 0.5) / SKIN_STEPS as f32));
-    let coat = [0.03, 0.032, 0.036];
-    let coat_cell = dim_cell(9);
-    let stripe = [0.75, 0.95, 0.08];
-    // Acid green: the stripes glow at night like the real retroreflectors.
-    let stripe_cell = bright_cell(5);
-    let silver = [0.6, 0.62, 0.65];
-    let boots = [0.012, 0.012, 0.014];
-    let helmet = [0.95, 0.68, 0.04];
-    let (tw, td) = (0.5, 0.3);
-    let hip = 0.84;
-    let top = 1.46;
-    // Legs, boots and the trouser stripe.
-    for s in [-1.0f32, 1.0] {
-        let z = s * 0.1;
-        let lean = if pose == FirePose::Nozzle { s * 0.06 } else { 0.0 };
-        b.part(Vec3::new(-0.09 + lean, 0.16, z - 0.085), Vec3::new(0.09 + lean, hip, z + 0.085), coat, coat_cell, false);
-        b.part(Vec3::new(-0.1 + lean, 0.0, z - 0.09), Vec3::new(0.13 + lean, 0.18, z + 0.09), boots, 0, false);
-        b.part(Vec3::new(-0.095 + lean, 0.3, z - 0.09), Vec3::new(0.095 + lean, 0.36, z + 0.09), stripe, stripe_cell, false);
-    }
-    // The coat: long, over the hips.
-    b.part(Vec3::new(-td / 2.0, 0.62, -tw / 2.0), Vec3::new(td / 2.0, top, tw / 2.0), coat, coat_cell, true);
-    // Stripes round the hem and the chest, silver between yellow.
-    let band = |b: &mut Builder, y0: f32, y1: f32, c: [f32; 3], cell: usize| b.part(Vec3::new(-td / 2.0 - 0.012, y0, -tw / 2.0 - 0.012), Vec3::new(td / 2.0 + 0.012, y1, tw / 2.0 + 0.012), c, cell, false);
-    band(&mut b, 0.68, 0.75, stripe, stripe_cell);
-    band(&mut b, 0.75, 0.78, silver, stripe_cell);
-    band(&mut b, 1.17, 1.24, stripe, stripe_cell);
-    // The air cylinder on the back.
-    b.part(Vec3::new(-td / 2.0 - 0.17, 0.92, -0.09), Vec3::new(-td / 2.0, 1.42, 0.09), silver, 0, true);
-    // Arms, by what they are doing; cuffs striped.
-    for s in [-1.0f32, 1.0] {
-        let z = s * (tw / 2.0 + 0.06);
-        let forward = match pose {
-            FirePose::Stand => false,
-            FirePose::Nozzle => true,
-            FirePose::Pump => s > 0.0,
-        };
-        if forward {
-            // Upper arm down, forearm out in front at chest height.
-            b.part(Vec3::new(-0.06, 1.1, z - 0.06), Vec3::new(0.08, top - 0.02, z + 0.06), coat, coat_cell, true);
-            let zf = if pose == FirePose::Nozzle { z * 0.55 } else { z };
-            b.part(Vec3::new(0.0, 1.06, zf - 0.06), Vec3::new(0.52, 1.18, zf + 0.06), coat, coat_cell, true);
-            b.part(Vec3::new(0.4, 1.05, zf - 0.065), Vec3::new(0.46, 1.19, zf + 0.065), stripe, stripe_cell, false);
-        } else {
-            b.part(Vec3::new(-0.065, 0.78, z - 0.06), Vec3::new(0.065, top - 0.02, z + 0.06), coat, coat_cell, true);
-            b.part(Vec3::new(-0.07, 0.84, z - 0.065), Vec3::new(0.07, 0.9, z + 0.065), stripe, stripe_cell, false);
-        }
-    }
-    if pose == FirePose::Nozzle {
-        // The branch pipe in the hands, and the hose falling away behind.
-        b.part(Vec3::new(0.3, 1.08, -0.045), Vec3::new(0.95, 1.17, 0.045), silver, 0, true);
-        b.part(Vec3::new(-0.1, 1.06, -0.06), Vec3::new(0.32, 1.16, 0.06), [0.75, 0.55, 0.12], 0, true);
-    }
-    // Collar up, head, then the helmet with its brim and a reflective band.
-    b.part(Vec3::new(-td / 2.0, top - 0.04, -0.17), Vec3::new(td / 2.0 - 0.04, top + 0.08, 0.17), coat, coat_cell, false);
-    let hb = top + 0.03;
-    b.part(Vec3::new(-0.12, hb, -0.11), Vec3::new(0.12, hb + 0.25, 0.11), skin, 0, false);
-    b.part(Vec3::new(-0.2, hb + 0.17, -0.18), Vec3::new(0.22, hb + 0.2, 0.18), helmet, 0, true);
-    b.part(Vec3::new(-0.15, hb + 0.2, -0.14), Vec3::new(0.15, hb + 0.37, 0.14), helmet, 0, true);
-    b.part(Vec3::new(-0.155, hb + 0.24, -0.145), Vec3::new(0.155, hb + 0.28, 0.145), silver, stripe_cell, false);
-    m
+    b.tube(head_low, front, 0.018, steel);
+    b.tube(head_top, Vec3::new(0.37, g.y, 0.0), 0.02, steel);
+    b.tube(Vec3::new(g.x + 0.03, g.y, -g.z - 0.03), Vec3::new(g.x + 0.03, g.y, g.z + 0.03), 0.018, dark);
+    b.part(Vec3::new(-0.28, 0.90, -0.06), Vec3::new(-0.04, 0.95, 0.06), dark);
 }
 
 // ── the figure cache ───────────────────────────────────────────────────────
@@ -514,7 +480,7 @@ pub struct FigureCache<H> {
     entries: std::collections::BTreeMap<PersonKey, (H, u64)>,
     frame: u64,
     /// What each silhouette borrowed this frame, so borrowers agree.
-    lent: std::collections::BTreeMap<(u8, u8, u8, bool, bool, u8), Option<H>>,
+    lent: std::collections::BTreeMap<Shape, Option<H>>,
     /// Figures built over the run.
     pub built: usize,
     /// Figures borrowed this frame.
@@ -609,6 +575,7 @@ impl<H: Clone> FigureCache<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Vec4;
 
     fn every_key() -> impl Iterator<Item = PersonKey> {
         let mut out = Vec::new();
@@ -618,10 +585,12 @@ mod tests {
                     for (child, ride, tourist) in [(false, false, false), (true, false, false), (false, true, false), (true, true, false), (false, false, true)] {
                         for (hair, fav, wear) in [(0u8, [0u8, 8u8], 0u8), (7, [10, 11], 1), (8 + 4, [5, 3], 2)] {
                             let years = if child { YEARS[(style as usize + build as usize) % 5] } else { YEARS[5 + (style + outfit + build * 3 + wear) as usize % 9] };
-                            let k = PersonKey { style, outfit, build, child, skin: (style * 3 + outfit) % SKIN_STEPS, hair, fav, wear, ride, tourist, sit: 0, bike: 0, woman: (style + outfit + build) % 2 == 0, years };
+                            let k = PersonKey { style, outfit, build, child, skin: (style * 3 + outfit) % SKIN_STEPS, hair, fav, wear, ride, tourist, stance: Stance::Up, duty: Duty::Own, bike: 0, woman: (style + outfit + build) % 2 == 0, years };
                             out.push(k);
                             if !ride && !tourist {
-                                out.extend([SIT_BENCH, SIT_GROUND].map(|sit| PersonKey { sit, ..k }));
+                                out.extend([Stance::Bench, Stance::Ground].map(|stance| PersonKey { stance, ..k }));
+                                let (duty, stance) = (Duty::ALL[(style + build * 3 + outfit) as usize % Duty::ALL.len()], Stance::ALL[(style * 2 + outfit + build) as usize % Stance::ALL.len()]);
+                                out.push(PersonKey { duty, stance, ..k });
                             }
                         }
                     }
@@ -636,20 +605,27 @@ mod tests {
         for k in every_key() {
             let m = person_mesh(&k);
             let tris = m.indices.len() / 3;
-            let budget = if k.ride { MAX_RIDER_TRIS } else if k.tourist { MAX_TOURIST_TRIS } else { MAX_TRIS };
+            let budget = if k.ride { MAX_RIDER_TRIS } else if k.tourist || k.duty == Duty::Fire { MAX_LADEN_TRIS } else { MAX_TRIS };
             assert!(tris > 20 && tris <= budget, "{k:?}: {tris} triangles");
             assert_eq!(m.uvs.len(), m.positions.len());
             assert_eq!(m.colors.len(), m.positions.len());
             assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
             for p in &m.positions {
                 assert!(p.iter().all(|v| v.is_finite()));
-                // (Someone on the ground sits on the hem of their sweater or skirt.)
-                assert!(p[1] >= if k.sit == SIT_GROUND { -0.14 } else { -0.02 } && p[1] < 2.2, "{k:?}: {p:?}");
+                // (Someone on the ground sits on the hem of their sweater or
+                // skirt; a swimmer's feet are deep down.)
+                let low = match k.stance {
+                    Stance::Swim => -1.6,
+                    // (On the air on their back.)
+                    Stance::Lie if k.duty == Duty::Fire => -0.25,
+                    // (The hips are the origin.)
+                    Stance::Astride => -0.75,
+                    Stance::Ground | Stance::Lie => -0.14,
+                    _ => -0.02,
+                };
+                assert!(p[1] >= low && p[1] < 2.35, "{k:?}: {p:?}");
             }
             assert!(m.colors.iter().flatten().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
-            for uv in &m.uvs {
-                assert!(uv[0] > 0.0 && uv[0] < 1.0);
-            }
         }
     }
 
@@ -657,12 +633,12 @@ mod tests {
     /// ground, full size (not a standing figure squashed into the ground).
     #[test]
     fn seated_figures_sit_on_their_seat_above_the_ground() {
-        for k in every_key().filter(|k| k.sit != 0) {
+        for k in every_key().filter(|k| k.stance == Stance::Ground || k.stance.seated()) {
             let m = person_mesh(&k);
             let ys: Vec<f32> = m.positions.iter().map(|p| p[1]).collect();
             let (lo, hi) = (ys.iter().cloned().fold(f32::MAX, f32::min), ys.iter().cloned().fold(f32::MIN, f32::max));
-            assert!(lo >= if k.sit == SIT_GROUND { -0.14 } else { -0.02 } && lo < 0.1, "{k:?}: feet at {lo}");
-            let seat = if k.sit == SIT_BENCH { BENCH_SEAT } else { 0.0 };
+            assert!(lo >= if k.stance == Stance::Ground { -0.14 } else { -0.02 } && lo < 0.1, "{k:?}: feet at {lo}");
+            let seat = if k.stance.seated() { BENCH_SEAT } else { 0.0 };
             let want = seat + if k.child { 0.95 } else { 0.9 };
             assert!(hi > want * 0.85 && hi < want + 0.35, "{k:?}: head top {hi} (seat {seat})");
         }
@@ -683,21 +659,46 @@ mod tests {
         }
     }
 
+    /// [r45-people] What someone is at shows from a street away: a crew's
+    /// vests are loud, a fire crew's coats dark with a helmet of another
+    /// color, two teams are of two colors; and they are the same people.
     #[test]
-    fn firefighters_are_finite_lit_and_within_budget() {
-        for skin in 0..SKIN_STEPS {
-            for pose in FirePose::ALL {
-                let m = firefighter_mesh(skin, pose);
-                let tris = m.indices.len() / 3;
-                assert!(tris > 40 && tris <= MAX_FIREFIGHTER_TRIS, "{pose:?}: {tris} triangles");
-                assert_eq!(m.uvs.len(), m.positions.len());
-                assert!(m.positions.iter().flatten().all(|v| v.is_finite()));
-                let top = m.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
-                assert!((1.8..2.0).contains(&top), "{top}");
-                let lit = m.uvs.iter().filter(|uv| (uv[0] * EMISSIVE_CELLS as f32) as usize == bright_cell(5)).count();
-                assert!(lit > 0, "the stripes glow");
+    fn everyone_on_duty_is_told_apart() {
+        let own = PersonKey { skin: 3, build: 1, years: 31, wear: 1, ..PersonKey::default() };
+        // The mean color between hip and shoulder, seen from the front.
+        let chest = |duty: Duty| {
+            let m = person_mesh(&PersonKey { duty, ..own });
+            let (mut sum, mut all) = (Vec3::ZERO, 0.0);
+            for t in m.indices.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(m.positions[t[i] as usize]));
+                let (mid, seen) = ((a + b + c) / 3.0, (b - a).cross(c - a).x.max(0.0));
+                if (1.0..1.5).contains(&mid.y) && mid.x > -0.05 {
+                    sum += t.iter().map(|v| Vec4::from(m.colors[*v as usize]).truncate()).sum::<Vec3>() / 3.0 * seen;
+                    all += seen;
+                }
             }
+            assert!(all > 0.05, "{duty:?}");
+            (sum / all).to_array()
+        };
+        let far = |a: Duty, b: Duty| (0..3).map(|i| (chest(a)[i] - chest(b)[i]).powi(2)).sum::<f32>().sqrt();
+        for (a, b, least) in [(Duty::Site, Duty::Police, 0.25), (Duty::Site, Duty::Fire, 0.25), (Duty::Medic, Duty::Police, 0.15), (Duty::Home, Duty::Away, 0.25), (Duty::Medic, Duty::Site, 0.15)] {
+            assert!(far(a, b) > least, "{a:?} {:?} and {b:?} {:?}", chest(a), chest(b));
         }
+        for duty in Duty::ALL {
+            let k = PersonKey { duty, ..own };
+            assert_eq!(person::look::body(&k), person::look::body(&own), "{duty:?} is someone else");
+        }
+    }
+
+    /// [r45-people] A stand-in is someone a citizen of that age could be, and
+    /// the same one every time.
+    #[test]
+    fn a_stand_in_is_drawn_from_a_seed() {
+        let a = StandIn::new(77, 34, Tier::Mid, Vec3::ZERO, 0.0);
+        assert_eq!(a, StandIn::new(77, 34, Tier::Mid, Vec3::ZERO, 0.0));
+        let b = a.as_(Duty::Home, Stance::Cheer).faced(9);
+        assert_eq!((b.key.style, b.key.skin, b.key.duty, b.seed), (a.key.style, a.key.skin, Duty::Home, 9));
+        assert!((0.8..1.2).contains(&a.stature));
     }
 
     /// [sc-people] The figures' crown (a bald head's top) is where
@@ -794,19 +795,6 @@ mod tests {
         let top = m.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
         // The old box figure stood 1.75 m (plus the 0.16 m lift).
         assert!((1.7..1.9).contains(&top), "{top}");
-    }
-
-    /// [r45-people] At night clothes are as dark as the street light leaves
-    /// them: nothing anyone wears gives light of its own.
-    #[test]
-    fn nobody_glows_in_the_dark() {
-        let pal = emissive_palette();
-        assert_eq!(pal.len(), EMISSIVE_CELLS);
-        assert_eq!(pal[0], [0.0; 3]);
-        assert!(pal.iter().flatten().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
-        for k in every_key().step_by(7) {
-            assert!(person_mesh(&k).uvs.iter().all(|uv| (uv[0] * EMISSIVE_CELLS as f32) as usize == 0), "{k:?}");
-        }
     }
 
     /// [r45-people] About half are drawn on each kind of shape, and their

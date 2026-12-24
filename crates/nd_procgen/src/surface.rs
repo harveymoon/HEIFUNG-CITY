@@ -385,6 +385,13 @@ pub struct Geometry {
     pub domes: Vec<DomeRig>,
     /// [r25-viewdeck] Coin-op viewers drawn: where their users stand.
     pub viewers: Vec<ViewerSpot>,
+    /// [r45-people] People about it whom the sim does not know by name
+    /// (swimmers, the dealers of a park let go): the renderer draws them as
+    /// it draws everyone.
+    pub people: Vec<crate::people::StandIn>,
+    /// [r45-people] Where a building site's crew may stand on the slab being
+    /// worked. The renderer stands the site's own people there.
+    pub footholds: Vec<glam::Vec3>,
     /// Where [`Geometry::part`] sends what is drawn now.
     lod: Lod,
 }
@@ -411,7 +418,7 @@ pub struct ShopDoor {
 
 impl Default for Geometry {
     fn default() -> Self {
-        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new(), Vec::new()], parked: Vec::new(), live_parked: false, shop_doors: Vec::new(), gutters: Vec::new(), domes: Vec::new(), viewers: Vec::new(), lod: Lod::Base }
+        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new(), Vec::new()], parked: Vec::new(), live_parked: false, shop_doors: Vec::new(), gutters: Vec::new(), domes: Vec::new(), viewers: Vec::new(), people: Vec::new(), footholds: Vec::new(), lod: Lod::Base }
     }
 }
 
@@ -528,6 +535,8 @@ impl Geometry {
         self.gutters.extend_from_slice(&other.gutters);
         self.domes.extend_from_slice(&other.domes);
         self.viewers.extend_from_slice(&other.viewers);
+        self.people.extend_from_slice(&other.people);
+        self.footholds.extend_from_slice(&other.footholds);
     }
 
     /// [r25-art] The meshes of `other` (base and detail), turned by `yaw`

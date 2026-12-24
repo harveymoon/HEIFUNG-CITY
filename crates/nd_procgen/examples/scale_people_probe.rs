@@ -4,7 +4,7 @@
 //! `Appearance::stature`). `cargo run -p nd_procgen --example scale_people_probe`.
 
 use nd_procgen::mesh::MeshData;
-use nd_procgen::people::{person_mesh, PersonKey, SIT_BENCH, SIT_GROUND};
+use nd_procgen::people::{person_mesh, PersonKey, Stance};
 use nd_procgen::people_near::{Carry, NearExtras, NearKey};
 use nd_procgen::person::{act_of, posed, Level};
 use nd_sim::looks::Appearance;
@@ -28,23 +28,23 @@ fn band_width(m: &MeshData, y0: f32, y1: f32) -> f32 {
     zs.iter().cloned().fold(f32::MIN, f32::max) - zs.iter().cloned().fold(f32::MAX, f32::min)
 }
 
-fn key(build: u8, child: bool, ride: bool, sit: u8, style: u8) -> PersonKey {
-    PersonKey { style, outfit: 0, build, child, skin: 3, hair: 0, fav: [0, 9], wear: 1, ride, sit, ..PersonKey::default() }
+fn key(build: u8, child: bool, ride: bool, stance: Stance, style: u8) -> PersonKey {
+    PersonKey { style, outfit: 0, build, child, skin: 3, hair: 0, fav: [0, 9], wear: 1, ride, stance, ..PersonKey::default() }
 }
 
 fn main() {
     println!("== meshes (unscaled; stature 1.0) ==");
     println!("{:<34} {:>6} {:>6} {:>6} {:>7} {:>7}", "figure", "top", "len_x", "wid_z", "shldr", "hip");
     for (name, k) in [
-        ("far adult slim", key(0, false, false, 0, 0)),
-        ("far adult avg", key(1, false, false, 0, 0)),
-        ("far adult broad", key(2, false, false, 0, 0)),
-        ("far adult avg bald", key(1, false, false, 0, 4)),
-        ("far child bald", key(1, true, false, 0, 4)),
-        ("far child avg", key(1, true, false, 0, 0)),
-        ("far bench sitter", key(1, false, false, SIT_BENCH, 0)),
-        ("far ground sitter", key(1, false, false, SIT_GROUND, 0)),
-        ("far rider", key(1, false, true, 0, 0)),
+        ("far adult slim", key(0, false, false, Stance::Up, 0)),
+        ("far adult avg", key(1, false, false, Stance::Up, 0)),
+        ("far adult broad", key(2, false, false, Stance::Up, 0)),
+        ("far adult avg bald", key(1, false, false, Stance::Up, 4)),
+        ("far child bald", key(1, true, false, Stance::Up, 4)),
+        ("far child avg", key(1, true, false, Stance::Up, 0)),
+        ("far bench sitter", key(1, false, false, Stance::Bench, 0)),
+        ("far ground sitter", key(1, false, false, Stance::Ground, 0)),
+        ("far rider", key(1, false, true, Stance::Up, 0)),
     ] {
         let m = person_mesh(&k);
         let (lo, hi) = bbox(&m);
@@ -57,8 +57,8 @@ fn main() {
     }
     // Bike parts (far rider): wheels and bars come from the code constants;
     // the lowest/highest points of the bike are the bbox.
-    let base_top = bbox(&person_mesh(&key(1, false, false, 0, 4))).1[1];
-    let child_top = bbox(&person_mesh(&key(1, true, false, 0, 4))).1[1];
+    let base_top = bbox(&person_mesh(&key(1, false, false, Stance::Up, 4))).1[1];
+    let child_top = bbox(&person_mesh(&key(1, true, false, Stance::Up, 4))).1[1];
     println!("\n== shown standing height by age (m), over 4000 seeds ==");
     println!("{:>4} {:>6} {:>6} {:>6} {:>6} {:>6}", "age", "min", "p5", "mean", "p95", "max");
     for age in [0u8, 1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 14, 15, 16, 17, 18, 25, 40, 60, 70, 75, 80, 90] {

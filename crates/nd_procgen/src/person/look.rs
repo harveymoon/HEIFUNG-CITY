@@ -16,10 +16,10 @@
 
 use super::body::{add_part, packed, Body, Painted, Painter, Rig, Spot, Stuff};
 use super::cloth::{light, mix, mul, Rgb};
-use super::pose::{self, Doing};
+use super::pose;
 use super::wardrobe::{dress, Dressed, Garment};
 use crate::hash::hash2;
-use crate::people::{hair_rgb, PersonKey, SIT_BENCH, SIT_GROUND, SKIN_STEPS};
+use crate::people::{hair_rgb, PersonKey, Stance, SKIN_STEPS};
 use crate::people_near::NearKey;
 use crate::MeshData;
 use nd_people::{corner, part, Level, Part, INSIDE, SCALP};
@@ -36,8 +36,8 @@ pub struct Look {
     pub rig: Rig,
     /// What a bag or an umbrella may match.
     pub accent: Rgb,
-    /// On a bench or on the ground, what they wear lies flat on it.
-    sits: Option<Doing>,
+    pub(super) apron: Option<Rgb>,
+    stance: Stance,
     mix: [f32; corner::COUNT],
     face: Vec<f32>,
     wears: Vec<Wear>,
@@ -54,10 +54,11 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 }
 
 /// A word from everything in a key that is the same standing, sitting and
-/// riding: what someone wears does not change when they sit down.
+/// riding, on duty and off: neither what someone is made of nor what they
+/// wear changes when they sit down.
 pub(super) fn word(k: &PersonKey) -> u64 {
     let a = u64::from_le_bytes([k.style, k.build, k.skin, k.hair, k.fav[0], k.fav[1], k.wear, k.woman as u8]);
-    hash2(a, u64::from(k.years) | u64::from(k.outfit.min(8)) << 8)
+    hash2(a, u64::from(k.years) | u64::from(k.outfit) << 8)
 }
 
 /// The body of a key.
@@ -166,7 +167,8 @@ fn hair_cut(k: &PersonKey, h: u64, african: f32, hat: bool) -> (Option<&'static 
         HairStyle::Short if k.woman => of(&[(0.40, "hair_bob"), (0.68, "hair_curls"), (1.0, "hair_swept")]),
         HairStyle::Short => of(&[(0.48, "hair_short"), (0.80, "hair_swept"), (1.0, "hair_curls")]),
         HairStyle::Long if k.woman => of(&[(0.55, "hair_long"), (0.82, "hair_tail"), (1.0, "hair_bob")]),
-        HairStyle::Long => of(&[(0.45, "hair_bob"), (0.75, "hair_long"), (1.0, "hair_tail")]),
+        // (A bob is rare on a man: he looks out of it as out of a helmet.)
+        HairStyle::Long => of(&[(0.10, "hair_bob"), (0.50, "hair_long"), (1.0, "hair_tail")]),
         HairStyle::Bun => of(&[(0.50, "hair_bun"), (0.80, "hair_knot"), (1.0, "hair_tail")]),
         HairStyle::Mohawk => of(&[(0.50, "hair_mohawk"), (1.0, "hair_hawk")]),
         HairStyle::Afro => of(&[(0.62, "hair_afro"), (1.0, "hair_coils")]),
@@ -336,12 +338,7 @@ impl Look {
             wear("shins", None, Box::new(bare));
         }
         wears.extend(clothes.on.into_iter().map(|g: Garment| Wear { part: part(g.part), without: g.without, paint: Box::new(move |s| g.painted(s)) }));
-        let sits = match k.sit {
-            SIT_BENCH => Some(Doing::Bench),
-            SIT_GROUND => Some(Doing::Ground),
-            _ => None,
-        };
-        Look { rig, sits, accent: clothes.accent, mix: mix_, face: face_seed.map_or(Vec::new(), |s| face(s, k.child)), wears }
+        Look { rig, stance: k.stance, apron: clothes.apron, accent: clothes.accent, mix: mix_, face: face_seed.map_or(Vec::new(), |s| face(s, k.child)), wears }
     }
 
     /// The parts put together at a level, standing as they were drawn.
@@ -350,8 +347,9 @@ impl Look {
         for w in &self.wears {
             add_part(&mut m, w.part, level, &self.mix, &self.face, &self.rig, w.without, &w.paint);
         }
-        if let Some(doing) = self.sits {
-            pose::press(&mut m, &self.rig, doing);
+        // What they wear lies flat on what they sit or lie on.
+        if let Some((doing, on)) = pose::resting(self.stance) {
+            pose::press(&mut m, &self.rig, doing, on);
         }
         m
     }
@@ -366,7 +364,7 @@ impl Look {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::people::YEARS;
+    use crate::people::{Duty, YEARS};
     use crate::people_near::{Carry, NearExtras};
     use crate::person::body::unpack_aux;
     use glam::Vec3;
@@ -440,13 +438,15 @@ mod tests {
     /// Hair and skin stay under a hat, on every kind of head.
     #[test]
     fn nothing_comes_out_through_a_hat() {
-        let mut hats = [0; 2];
+        const HATS: [&str; 4] = ["cap", "beanie", "hardhat", "firehelmet"];
+        let mut hats = [0; 4];
         for i in 0..1500u64 {
             let years = YEARS[(i % YEARS.len() as u64) as usize];
             let k = PersonKey { style: (i % 5) as u8, woman: i % 2 == 0, years, child: years < 13, build: (i / 3 % 3) as u8, outfit: [2, 5, 0][(i % 3) as usize], wear: (i * 37 % 256) as u8, skin: (i % 10) as u8, ..PersonKey::default() };
+            let k = PersonKey { duty: [Duty::Own, Duty::Own, Duty::Site, Duty::Own, Duty::Own, Duty::Fire][(i % 6) as usize], ..k };
             let look = Look::of(&k, Some(i as u32));
-            let Some(hat) = look.parts().into_iter().find(|p| ["cap", "beanie"].contains(p)) else { continue };
-            let n = &mut hats[usize::from(hat == "beanie")];
+            let Some((n, hat)) = HATS.iter().enumerate().find(|(_, h)| look.parts().contains(h)) else { continue };
+            let n = &mut hats[n];
             *n += 1;
             if *n > 12 {
                 continue;
@@ -470,7 +470,7 @@ mod tests {
                 assert!(met > 150 && out * 60 <= met, "{under_} out of a {hat} at {out} of {met} places, {level:?}: {k:?}", under_ = "hair or skin");
             }
         }
-        assert!(hats[0] > 12 && hats[1] > 12, "{hats:?} caps and beanies");
+        assert!(hats.iter().all(|n| *n > 12), "{hats:?} {HATS:?}");
     }
 
     /// With its hood up a hoodie has none on its back: neither that cloth nor

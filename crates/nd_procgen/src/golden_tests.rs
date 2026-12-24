@@ -550,9 +550,10 @@ fn misc(out: &Out) {
             }
         }
     }
-    for skin in 0..4u8 {
-        for pose in crate::people::FirePose::ALL {
-            out.mesh(format!("firefighter {skin} {pose:?}"), &crate::people::firefighter_mesh(skin, pose));
+    for (i, duty) in crate::people::Duty::ALL.into_iter().enumerate() {
+        for stance in crate::people::Stance::ALL {
+            let k = crate::people::PersonKey { duty, stance, outfit: (i % 6) as u8, build: (i % 3) as u8, skin: i as u8, woman: i % 2 == 0, wear: 1, ..Default::default() };
+            out.mesh(format!("person {duty:?} {stance:?}"), &crate::people::person_mesh(&k));
         }
     }
     for c in 0..8u8 {

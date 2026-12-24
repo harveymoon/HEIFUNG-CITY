@@ -487,8 +487,8 @@ mod tests {
         let between = |from: &str, to: &str| surfaces.split_once(from).unwrap().1.split_once(to).unwrap().0;
         let (sewn, patterns) = (between("fn sew(", "\n}\n"), between("fn patterned(", "\n}\n"));
         let knows = |part: &str, n: u32| part.contains(&format!("case {n}u")) || part.contains(&format!(", {n}u: ")) || part.contains(&format!(", {n}u, "));
-        assert!((1..=Sewn::Skirt as u32).all(|n| knows(sewn, n)) && !knows(sewn, Sewn::Skirt as u32 + 1));
-        assert!((1..=Pattern::Slanted as u32).all(|n| knows(patterns, n)) && !knows(patterns, Pattern::Slanted as u32 + 1));
+        assert!((1..=Sewn::Helmet as u32).all(|n| knows(sewn, n)) && !knows(sewn, Sewn::Helmet as u32 + 1));
+        assert!((1..=Pattern::Number as u32).all(|n| knows(patterns, n)) && !knows(patterns, Pattern::Number as u32 + 1));
         for (k, layer) in [(Stuff::Hair, 10), (Stuff::WavyHair, 11), (Stuff::CoilyHair, 12)] {
             assert!(section(SURFACE, "hair").contains(&format!("select(0u, {layer}u, kind == {}u)", k as u32)));
         }

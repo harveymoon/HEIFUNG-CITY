@@ -3,8 +3,8 @@
 //! into one sheet without starting the game.
 //!
 //! `cargo run -p nd_app --features probes --example people_stage -- <out.png> <what> [hour] [near|closest] [from=N] [n=N] [w=N] [h=N] [turn=x]`
-//! `what`: crowd, faces, styles, ages, outfits, sits, walk, or one of the
-//! names in `scene`.
+//! `what`: crowd, faces, styles, ages, outfits, sits, duties, stances, walk,
+//! or one of the names in `scene`.
 //! The surface shader is read from the source folder at the start, so it can
 //! be worked on without building anything.
 
@@ -24,7 +24,7 @@ use bevy::render::renderer::RenderDevice;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use bevy::render::{Render, RenderApp};
-use nd_procgen::people::{person_key, PersonKey, SIT_BENCH, SIT_GROUND};
+use nd_procgen::people::{person_key, Duty, PersonKey, Stance};
 use nd_procgen::people_near::{face_of, near_extras, Carry, NearExtras, NearKey, OLD_AGE};
 use nd_procgen::person::{self, Act, Doing, Level, Look};
 use nd_procgen::MeshData;
@@ -172,21 +172,57 @@ fn scene(what: &str, opt: &dyn Fn(&str, f32) -> f32) -> (Vec<Cell>, usize, UVec2
         // and from the side.
         "sits" => {
             let mut cells = Vec::new();
-            for (sit, ride) in [(SIT_BENCH, false), (SIT_GROUND, false), (0, true)] {
+            for (stance, ride) in [(Stance::Bench, false), (Stance::Ground, false), (Stance::Up, true)] {
                 for outfit in 0..6u8 {
                     let woman = opt("woman", f32::from(outfit % 2)) == 1.0;
                     let age = if opt("child", 0.0) > 0.0 { 6 } else { AGES[outfit as usize % 3] };
                     let (mut k, st) = (0..).map(|s| someone(from * 1000 + 77 + s * 13, age, Tier::Mid)).find(|(k, _)| k.base.woman == woman && k.base.outfit == outfit).unwrap();
                     k.extras = plain();
-                    (k.base.sit, k.base.ride) = (sit, ride);
+                    (k.base.stance, k.base.ride) = (stance, ride);
                     for turn in [0.5, 1.6] {
                         let p = stand(k, st, 5, turn);
-                        let (mid, half) = if ride { (0.98, 1.12f32) } else if sit == SIT_GROUND { (0.42, 0.92) } else { (0.72, 0.92) };
+                        let (mid, half) = if ride { (0.98, 1.12f32) } else if stance == Stance::Ground { (0.42, 0.92) } else { (0.72, 0.92) };
                         cells.push(Cell { people: vec![p], eye: Vec3::new(3.0, 1.25, 0.0), look: Vec3::new(0.0, mid * st, 0.0), fov: 2.0 * (half / 3.0).atan() });
                     }
                 }
             }
             (cells, 12, UVec2::new(330, 400))
+        }
+        // Everyone at work, on the beach, in a team's shirt: from ahead and
+        // from behind.
+        "duties" => {
+            let mut cells = Vec::new();
+            for turn in [opt("turn", 0.45), 2.75] {
+                for (i, duty) in Duty::ALL.into_iter().enumerate().skip(1) {
+                    let (mut k, st) = someone(from * 1000 + 311 + i as u64 * 71, AGES[i % 3], Tier::Mid);
+                    (k.extras, k.base.duty) = (plain(), duty);
+                    cells.push(whole(stand(k, st, i as u32 * 7, turn), 3.0));
+                }
+            }
+            (cells, Duty::ALL.len() - 1, UVec2::new(260, 620))
+        }
+        // Every way someone holds themselves, dressed for it, from ahead and
+        // from the side.
+        "stances" => {
+            let mut cells = Vec::new();
+            for turn in [opt("turn", 0.55), 1.45, -2.4] {
+                for (i, (stance, duty)) in [(Stance::Bench, Duty::HomeFan), (Stance::Cheer, Duty::AwayFan), (Stance::Lie, Duty::Swim), (Stance::Swim, Duty::Swim), (Stance::Ground, Duty::Swim), (Stance::Hose, Duty::Fire), (Stance::Panel, Duty::Fire), (Stance::Levers, Duty::Site), (Stance::Kneel, Duty::Medic), (Stance::Astride, Duty::Afloat)].into_iter().enumerate() {
+                    let (mut k, st) = someone(from * 1000 + 57 + i as u64 * 83, AGES[(i + 1) % 3], Tier::Mid);
+                    (k.extras, k.base.duty, k.base.stance) = (plain(), duty, stance);
+                    let (mid, half) = match stance {
+                        Stance::Lie => (0.15, 1.0f32),
+                        Stance::Swim => (-0.35, 1.15),
+                        Stance::Ground | Stance::Kneel => (0.45, 0.85),
+                        Stance::Bench | Stance::Levers => (0.72, 0.92),
+                        Stance::Astride => (0.20, 0.95),
+                        Stance::Cheer => (1.08, 1.2),
+                        _ => (0.95, 1.1),
+                    };
+                    let eye = Vec3::new(3.0, if stance == Stance::Lie { 2.0 } else { mid * st + 0.45 }, 0.0);
+                    cells.push(Cell { people: vec![stand(k, st, 5 + i as u32, turn)], eye, look: Vec3::new(0.0, mid * st, 0.0), fov: 2.0 * (half / 3.0).atan() });
+                }
+            }
+            (cells, 10, UVec2::new(380, 400))
         }
         // One key, all around and close up: style, outfit, woman, years,
         // skin, hair, fav, fav2, build, wear and face from the options.

@@ -245,10 +245,14 @@ pub fn raise_geometry(geo: &mut Geometry, dy: f32) {
     for d in geo.domes.iter_mut() {
         d.at.y += dy;
     }
+    for p in geo.people.iter_mut().map(|s| &mut s.at).chain(geo.footholds.iter_mut()) {
+        p.y += dy;
+    }
     for rig in geo.games.iter_mut() {
-        raise_geometry(&mut rig.stands, dy);
         raise_geometry(&mut rig.pitch, dy);
-        raise_geometry(&mut rig.outside, dy);
+        for s in rig.stands.iter_mut().chain(rig.players.iter_mut()).chain(rig.outside.iter_mut()) {
+            s.at.y += dy;
+        }
         for s in rig.slots.iter_mut() {
             s.0.y += dy;
         }

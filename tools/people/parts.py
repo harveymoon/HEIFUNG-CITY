@@ -403,24 +403,25 @@ class Hat:
         return loop, np.maximum.accumulate(a)
 
 
-class Cap(Hat):
-    """A baseball cap: a round crown and a curved visor (band 1)."""
+class Brimmed(Hat):
+    """A crown and a stiff edge that stands out from it (band 1), from the
+    front to `side` degrees on either side: `out(g)` far at -1..1 of that and
+    `bow(g)` lower at its edge. A visor goes ahead all along, a brim (`away`)
+    out from the head."""
 
-    ACROSS, OUT = 18, 5
-
-    def __init__(self, kit, faces):
-        crown = kit.ref.v[kit.rig.crown, 1]
-        super().__init__(kit, "cap", faces, hair.CAP, lambda p, far: 0.045 + 0.10 * smoothstep(0.0, 0.5, far) * smoothstep(crown - 1.5, crown - 0.4, p[:, 1]))
+    def __init__(self, kit, name, faces, line, high, out, bow, side=66, across=18, rows=5, columns=7, away=False, thick=0.030, **k):
+        super().__init__(kit, name, faces, line, high, **k)
+        self.across, self.rows, self.out, self.bow, self.away, self.thick = across, rows, out, bow, away, thick
         loop, a = self.rim(self.shell.shape(kit.ref)[0])
-        side = np.radians(66)
-        at = np.linspace(-side, side, self.ACROSS) % (2 * np.pi)
+        self.side = np.radians(side)
+        at = np.linspace(-self.side, self.side, across) % (2 * np.pi)
         # On the edge at each angle.
         aa, ids = np.concatenate([a, [2 * np.pi]]), np.append(loop, loop[0])
         i = np.clip(np.searchsorted(aa, at, side="right") - 1, 0, len(loop) - 1)
         f = (at - aa[i]) / np.maximum(aa[i + 1] - aa[i], 1e-9)
         self.on = mo.Mix(np.stack([ids[i], ids[i + 1]], 1), np.stack([1 - f, f], 1))
-        g = np.linspace(-1, 1, self.ACROSS)
-        n, m = self.ACROSS, self.OUT
+        self.g = np.linspace(-1, 1, across)
+        n, m = across, rows
         n0 = len(self.w)
         # The upper and the lower face, joined along the edge.
         t = []
@@ -430,16 +431,17 @@ class Cap(Hat):
                 # (Above and below cut along the same diagonal, or they cross.)
                 t += [[x, x + 1, x + n + 1], [x, x + n + 1, x + n]] if r < m else [[x, x + 1, x + n], [x + 1, x + n + 1, x + n]]
         t = np.array(t)
-        self.g = g
-        self.add(t, np.zeros((len(t), 3, 2)), np.full(len(t), 1), self._visor)
+        self.add(t, np.zeros((len(t), 3, 2)), np.full(len(t), 1), self._brim)
         q = self.shape(kit.ref)[0]
-        up = np.cross(q[t[:, 1]] - q[t[:, 0]], q[t[:, 2]] - q[t[:, 0]])[: 2 * (n - 1), 1].sum()
+        # (Its upper face looks up where it goes ahead.)
+        front = (n - 1) // 2 * 2
+        up = np.cross(q[t[:, 1]] - q[t[:, 0]], q[t[:, 2]] - q[t[:, 0]])[front : front + 2, 1].sum()
         if up < 0:
             self.tris[-len(t):] = t[:, ::-1]
         self.uv[-len(t):] = (q[self.tris[-len(t):]][..., [0, 2]] * 0.1)
         # The near level's: over it, its edge and under it, each in one. (A
         # sheet as thin as this crossed itself when it was thinned.)
-        cols, t = np.linspace(0, n - 1, 7).round().astype(int), []
+        cols, t = np.linspace(0, n - 1, columns).round().astype(int), []
         for a, b, cut in ((0, m - 1, ([0, 1, 2], [0, 2, 3])), (m - 1, m, ([0, 1, 2], [0, 2, 3])), (m, 2 * m - 1, ([0, 1, 3], [1, 2, 3]))):
             for c, d in zip(cols, cols[1:]):
                 x = n0 + np.array([a * n + c, a * n + d, b * n + d, b * n + c])
@@ -447,21 +449,55 @@ class Cap(Hat):
         t = np.array(t)[:, :: 1 if up >= 0 else -1]
         self.near_faces = ((1,), t, q[t][..., [0, 2]] * 0.1, np.full(len(t), 1))
 
-    def _visor(self, s, q):
+    def _brim(self, s, q):
         e = self.on(q)
         k = s.k ** 0.5
         axis = unit(s.h("head") - s.h("neck"))
-        ahead = unit(np.array([0, 0, 1.0]) - axis * axis[2])
+        level = lambda d: unit(d - np.outer(d @ axis, axis))
         g = self.g[:, None]
+        ahead = level(np.array([[0, 0, 1.0]]))
+        if self.away:
+            ahead = level(np.stack([np.sin(self.g * self.side), np.zeros(len(self.g)), np.cos(self.g * self.side)], 1))
         rows = []
         for top in (True, False):
-            for r in range(self.OUT):
-                f = r / (self.OUT - 1) if top else 1 - r / (self.OUT - 1)
-                # Out ahead, further in the middle; bent down at the sides.
-                out = 0.72 * (1 - np.abs(g) ** 2.6) ** 0.55 * f
-                bow = -0.30 * f * (0.16 + 0.62 * np.abs(g) ** 2.0)
-                rows.append(e + ahead * (out * k) + np.array([0, 1.0, 0]) * ((bow + (0.0 if top else -0.030)) * k) - np.array([[0.10, 0, 0]]) * g * f * k * 0.3)
+            for r in range(self.rows):
+                f = r / (self.rows - 1) if top else 1 - r / (self.rows - 1)
+                low = np.array([0, 1.0, 0]) * ((-self.bow(np.abs(g)) * f + (0.0 if top else -self.thick)) * k)
+                rows.append(e + ahead * (self.out(np.abs(g)) * f * k) + low - (0 if self.away else np.array([[0.10, 0, 0]]) * g * f * k * 0.3))
         return np.concatenate(rows)
+
+
+def cap(kit, faces):
+    """A baseball cap: a round crown and a curved visor, further out in the
+    middle and bent down at the sides."""
+    crown = kit.ref.v[kit.rig.crown, 1]
+    high = lambda p, far: 0.045 + 0.10 * smoothstep(0.0, 0.5, far) * smoothstep(crown - 1.5, crown - 0.4, p[:, 1])
+    return Brimmed(kit, "cap", faces, hair.CAP, high, lambda g: 0.72 * (1 - g**2.6) ** 0.55, lambda g: 0.30 * (0.16 + 0.62 * g**2.0))
+
+
+def hardhat(kit, faces):
+    """A site worker's helmet: a round shell well off the head, three ribs
+    along the top, a gutter around it and a short peak."""
+    crown = kit.ref.v[kit.rig.crown, 1]
+
+    def high(p, far):
+        top = smoothstep(crown - 0.95, crown - 0.45, p[:, 1])
+        rib = lambda x: np.exp(-(((np.abs(p[:, 0]) - x) / 0.055) ** 2))
+        return 0.155 + 0.085 * smoothstep(0.0, 0.6, far) + top * (0.050 * rib(0.0) + 0.036 * rib(0.26))
+
+    return Brimmed(kit, "hardhat", faces, hair.HARDHAT, high, lambda g: 0.075 + 0.36 * smoothstep(0.42, 0.10, g), lambda g: 0.03 + 0.05 * smoothstep(0.42, 0.10, g), side=179.9, across=41, rows=3, columns=13, away=True, thick=0.035, evens=6)
+
+
+def firehelmet(kit, faces):
+    """A firefighter's: a high crown with a comb, a brim all around that runs
+    down over the neck behind."""
+    crown = kit.ref.v[kit.rig.crown, 1]
+
+    def high(p, far):
+        top = smoothstep(crown - 1.2, crown - 0.5, p[:, 1])
+        return 0.17 + 0.13 * smoothstep(0.0, 0.6, far) + top * 0.085 * np.exp(-((p[:, 0] / 0.075) ** 2))
+
+    return Brimmed(kit, "firehelmet", faces, hair.HARDHAT, high, lambda g: 0.30 - 0.06 * smoothstep(0.1, 0.45, g) + 0.52 * smoothstep(0.62, 0.95, g), lambda g: 0.05 + 0.04 * smoothstep(0.1, 0.4, g) + 0.26 * smoothstep(0.6, 0.95, g), side=179.9, across=41, rows=4, columns=13, away=True, thick=0.035, evens=6)
 
 
 class Beanie(Hat):

@@ -7,7 +7,7 @@
 //! long a look takes to put together at each level, and its triangles.
 
 use glam::Vec3;
-use nd_procgen::people::{person_key, person_mesh, tourist_key, PersonKey, OUTFIT_SWIM, SIT_BENCH, SIT_GROUND};
+use nd_procgen::people::{person_key, person_mesh, tourist_key, Duty, PersonKey, Stance};
 use nd_procgen::people_near::{face_of, near_extras, Carry, NearExtras, NearKey};
 use nd_procgen::person::{self, Act, Doing, Level, Look, Wheel};
 use nd_procgen::MeshData;
@@ -84,7 +84,7 @@ fn main() {
                 let (seed, (k, st)) = find(woman, 7, 33);
                 let with = |carry: Carry, umbrella: bool| NearKey { extras: NearExtras { carry, umbrella, ..plain() }, ..k };
                 let act = |k: &NearKey, t: f32| Act { time: t, ..person::act_of(k, seed as u32) };
-                let sat = |sit: u8| NearKey { base: PersonKey { sit, ..k.base }, ..k };
+                let sat = |stance: Stance| NearKey { base: PersonKey { stance, ..k.base }, ..k };
                 let ride = { let base = PersonKey { ride: true, bike: nd_procgen::people::bike_fit(1.7, 33, st), ..k.base }; NearKey { base, ..k } };
                 let list: Vec<(&str, NearKey, Act)> = vec![
                     ("stand", k, act(&k, 3.0)),
@@ -96,8 +96,8 @@ fn main() {
                     ("briefcase", with(Carry::Briefcase, false), act(&with(Carry::Briefcase, false), 2.0)),
                     ("backpack", with(Carry::Backpack, false), act(&with(Carry::Backpack, false), 2.0)),
                     ("shoulder bag", with(Carry::ShoulderBag, false), act(&with(Carry::ShoulderBag, false), 2.0)),
-                    ("bench", sat(SIT_BENCH), act(&sat(SIT_BENCH), 2.0)),
-                    ("ground", sat(SIT_GROUND), act(&sat(SIT_GROUND), 2.0)),
+                    ("bench", sat(Stance::Bench), act(&sat(Stance::Bench), 2.0)),
+                    ("ground", sat(Stance::Ground), act(&sat(Stance::Ground), 2.0)),
                     ("ride", ride, Act { phase: 0.1, ..act(&ride, 2.0) }),
                     ("wheel", k, Act { doing: Doing::Drive(Wheel::default()), ..act(&k, 2.0) }),
                 ];
@@ -144,10 +144,10 @@ fn main() {
                 let look = Appearance::of_seed(900 + i * 37, age, Tier::Mid);
                 let mut k = if i % 9 == 8 { tourist_key(&look, age, Tier::Mid) } else { person_key(&look, age, Tier::Mid, i % 8 == 5) };
                 if !k.ride {
-                    k.sit = [0, 0, 0, SIT_BENCH, 0, 0, SIT_GROUND, 0][(i % 8) as usize];
+                    k.stance = [Stance::Up, Stance::Up, Stance::Up, Stance::Bench, Stance::Up, Stance::Up, Stance::Ground, Stance::Up][(i % 8) as usize];
                 }
                 if i == 22 {
-                    k.outfit = OUTFIT_SWIM;
+                    k.duty = Duty::Swim;
                 }
                 o.put((i / 12) as u32, &format!("{age}"), &person_mesh(&k), look.stature(age));
             }

@@ -155,7 +155,7 @@ pub(super) struct SwapState {
 }
 
 /// What an entity is, for heat (how hot) and the focus views (what lights up).
-type HeatTags = (Has<CarTag>, Has<CitizenTag>, Has<BotTag>, Has<TrainTag>, Has<ParkedTag>, Has<ShipTag>, Has<super::emergency::EmergencyTag>, Has<super::stunts::StuntTag>, Has<super::air::AirTag>, Has<super::haze::Puff>);
+type HeatTags = (Has<CarTag>, Has<CitizenTag>, Has<BotTag>, Has<TrainTag>, Has<ParkedTag>, Has<ShipTag>, Has<super::emergency::EmergencyTag>, Has<super::stunts::StuntTag>, Has<super::air::AirTag>, Has<super::haze::Puff>, Has<super::stand_ins::Someone>);
 type GhostTags = (Has<super::BuildingTag>, Has<super::air::AirTag>, Has<TrainTag>);
 type FocusTags = (Has<CarTag>, Has<focus::UnitTag>, Has<focus::PoliceTag>, Has<focus::FocusKeep>, Has<super::emergency::EmergencyTag>);
 
@@ -323,7 +323,7 @@ pub(super) fn swap_materials(
 
 /// How the stand-in for an entity's material is derived in a view (`None`:
 /// it wears its original).
-type HeatFlags = (bool, bool, bool, bool, bool, bool, bool, bool, bool, bool);
+type HeatFlags = (bool, bool, bool, bool, bool, bool, bool, bool, bool, bool, bool);
 fn key_for(want: View, o: &StandardMaterial, heat_tags: HeatFlags, focus_tags: (bool, bool, bool, bool, bool), ghost_tags: (bool, bool, bool), overlay: bool) -> Option<Key> {
     match want {
         View::Normal => None,

@@ -23,8 +23,9 @@ pub mod wardrobe;
 pub use body::{Rig, Stuff};
 pub use look::Look;
 pub use nd_people::Level;
-pub use pose::{Act, Bones, Doing, Wheel, SLOTS};
+pub use pose::{Act, Bones, Doing, Saddle, Wheel, SLOTS};
 
+use crate::people::{PersonKey, Stance};
 use crate::people_near::NearKey;
 use crate::MeshData;
 
@@ -43,22 +44,38 @@ fn dressed(key: &NearKey, level: Level) -> (MeshData, Look) {
 /// A figure posed for good: no bones to work out later, its rig channel
 /// dropped. For someone who holds still behind glass or far off, a driver
 /// above all: `posed(&key, Level::Near, &Act { doing: Doing::Drive(wheel), ..Act::default() })`
-/// has the hips at the origin and the hands on that wheel.
+/// has the hips at the origin and the hands on that wheel;
+/// [`Doing::Astride`] with its own [`Saddle`] the same for a motorcycle's or a
+/// scooter's rider.
 pub fn posed(key: &NearKey, level: Level, act: &Act) -> MeshData {
     let (mut m, look) = dressed(key, level);
     pose::bake(&mut m, &pose::bones(&look.rig, act));
     m
 }
 
+/// How a key says someone holds themselves.
+pub fn held(k: &PersonKey) -> Doing {
+    match k.stance {
+        _ if k.ride => Doing::Ride,
+        Stance::Up => Doing::Up,
+        Stance::Bench => Doing::Bench,
+        Stance::Ground => Doing::Ground,
+        Stance::Lie => Doing::Lie,
+        Stance::Hose => Doing::Hose,
+        Stance::Panel => Doing::Panel,
+        Stance::Levers => Doing::Levers,
+        Stance::Swim => Doing::Swim,
+        Stance::Cheer => Doing::Cheer,
+        Stance::Kneel => Doing::Kneel,
+        Stance::Astride => Doing::Astride(Saddle::default()),
+    }
+}
+
 /// What someone with this key does when nothing else is known of them.
 pub fn doing(key: &NearKey) -> Doing {
-    use crate::people::{SIT_BENCH, SIT_GROUND};
-    match key.base {
-        k if k.ride => Doing::Ride,
-        k if k.sit == SIT_BENCH => Doing::Bench,
-        k if k.sit == SIT_GROUND => Doing::Ground,
-        _ if key.extras.carry == crate::people_near::Carry::Phone => Doing::Phone,
-        _ => Doing::Up,
+    match held(&key.base) {
+        Doing::Up if key.extras.carry == crate::people_near::Carry::Phone => Doing::Phone,
+        d => d,
     }
 }
 

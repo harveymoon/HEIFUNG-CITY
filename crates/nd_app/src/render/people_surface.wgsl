@@ -191,7 +191,7 @@ fn armhole(x: f32) -> f32 {
 }
 
 // How far down each garment's lower edge is (`Sewn` for the numbers).
-const HEM = array<f32, 24>(0.0, 0.0235, 0.0, 0.0, 0.037, 0.090, 0.0505, 0.370, 0.781, 0.787, 0.0, 0.3435, 0.0505, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.787, 0.343, 0.3045);
+const HEM = array<f32, 26>(0.0, 0.0235, 0.0, 0.0, 0.037, 0.090, 0.0505, 0.370, 0.781, 0.787, 0.0, 0.3435, 0.0505, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.787, 0.343, 0.3045, 0.0, 0.0);
 
 // `chart`: 0 the torso, 1 and 2 the arms, 3 and 4 the legs; `x`, `v`: meters
 // beside its middle and down it (`tools/people/cuts.py`, `_unwrap`); `rim`:
@@ -203,8 +203,8 @@ fn sew(kind: u32, chart: i32, x: f32, v: f32, rim: f32, phase: u32, wool: bool) 
     let arm = chart == 1 || chart == 2;
     let left = vec2(x, v);
     // How far it is to the lower edge.
-    let low = select(HEM[min(kind, 23u)], 0.128, arm && kind == 1u) - v;
-    if (arm && kind < 13u || arm && kind == 20u) {
+    let low = select(HEM[min(kind, 25u)], 0.128, arm && kind == 1u) - v;
+    if (arm && (kind < 13u || kind == 20u)) {
         let a = v - armhole(x);
         seam(a, vec2(0.0, 1.0), 0.0016, 0.8);
         if (kind == 6u || kind == 12u) { stitches(a + 0.004, x); }
@@ -464,11 +464,124 @@ fn sew(kind: u32, chart: i32, x: f32, v: f32, rim: f32, phase: u32, wool: bool) 
             seam(v + 0.012, vec2(0.0, 1.0), 0.0016, 0.7);
             shade *= 1.0 - 0.45 * stripes(x, 0.0075, 0.4) * step(v, -0.0185);
         }
+        case 24u: { // a vest over it: its edges, its closing, what is on it
+            if (chart == 0) {
+                let at = in_vest(0, x, v);
+                edge(at, select(vec2(sign(x) * 0.9, 0.42), vec2(0.0, 1.0), back < 0.2), 1.3);
+                if (at > 0.0) {
+                    stitches(at - 0.007, v);
+                    if (back > 0.2) {
+                        zipper(x, v);
+                        if (phase == 1u) {
+                            // Pouches along the waist, a radio at the shoulder.
+                            if (abs(x) > 0.030) { pocket(vec2((fract((abs(x) - 0.030) / 0.062) - 0.5) * 0.062, v + 0.115), vec2(0.026, 0.045), 1.6); }
+                            pocket(vec2(x - 0.095, v + 0.385), vec2(0.020, 0.040), 1.6);
+                        } else {
+                            pocket(vec2(abs(x) - 0.100, v + 0.100), vec2(0.050, 0.055), 0.9);
+                            pocket(vec2(x - 0.095, v + 0.375), vec2(0.032, 0.036), 0.9);
+                        }
+                    }
+                }
+            } else if (arm) {
+                edge(in_vest(chart, x, v), vec2(0.0, -1.0), 1.3);
+            }
+        }
+        case 25u: { // a helmet: a shield in front, tape around it
+            let p = vec2(x, v + 0.795);
+            let tall = select(0.017, 0.030, phase == 1u);
+            cord = max(cord, clamp((tall - max(abs(p.y), abs(p.x) * 1.15 + max(p.y, 0.0) * 0.6)) / px + 0.5, 0.0, 1.0));
+            if (phase == 1u) { tape = max(tape, line(v + 0.752, 0.0055) * step(0.040, abs(x))); }
+        }
         default: {}
     }
 }
 
+// ── words and numbers ───────────────────────────────────────────────────────
+
+// How far a place is from a box (inside negative).
+fn beside(p: vec2<f32>, at: vec2<f32>, half: vec2<f32>) -> f32 {
+    let q = abs(p - at) - half;
+    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0);
+}
+
+// How far it is from a stroke between two places.
+fn stroke(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, half: f32) -> f32 {
+    let q = b - a;
+    return length(p - a - q * clamp(dot(p - a, q) / dot(q, q), 0.0, 1.0)) - half;
+}
+
+// How far it is from a letter 1 high and 0.6 wide around the origin, v down:
+// P O L I C E M D by number.
+fn letter(which: u32, p: vec2<f32>) -> f32 {
+    let post = beside(p, vec2(-0.215, 0.0), vec2(0.085, 0.5));
+    let ring = abs(beside(p, vec2(0.0), vec2(0.075, 0.275)) - 0.14) - 0.085;
+    switch which {
+        case 0u: { // P: a post and a bow
+            let bow = abs(beside(p, vec2(0.02, -0.20), vec2(0.05, 0.06)) - 0.155) - 0.085;
+            return min(post, max(bow, -0.20 - p.x));
+        }
+        case 1u: { return ring; }
+        case 2u: { return min(post, beside(p, vec2(0.0, 0.415), vec2(0.30, 0.085))); }
+        case 3u: { return beside(p, vec2(0.0), vec2(0.085, 0.5)); }
+        case 4u: { return max(ring, min(p.x - 0.03, 0.17 - abs(p.y))); }
+        case 5u: { return min(post, min(beside(p, vec2(0.0, 0.0), vec2(0.26, 0.080)), beside(vec2(p.x, abs(p.y)), vec2(0.0, 0.415), vec2(0.30, 0.085)))); }
+        case 6u: { return min(beside(vec2(abs(p.x), p.y), vec2(0.225, 0.0), vec2(0.078, 0.5)), stroke(vec2(abs(p.x), p.y), vec2(0.20, -0.42), vec2(0.0, 0.10), 0.075)); }
+        default: { // D: a post and a wide bow
+            let bow = abs(beside(p, vec2(-0.06, 0.0), vec2(0.10, 0.235)) - 0.18) - 0.085;
+            return min(post, max(bow, -0.20 - p.x));
+        }
+    }
+}
+
+// A numeral of straight strokes, as on a player's back. By number which
+// strokes it has: top, upper right, lower right, foot, lower left, upper
+// left, middle.
+const STROKES = array<u32, 10>(63u, 6u, 91u, 79u, 102u, 109u, 125u, 7u, 127u, 111u);
+fn numeral(n: u32, p: vec2<f32>) -> f32 {
+    if (n == 1u) { return min(beside(p, vec2(0.0), vec2(0.095, 0.5)), stroke(p, vec2(-0.13, -0.32), vec2(0.0, -0.42), 0.075)); }
+    let has = STROKES[min(n, 9u)];
+    var d = 1.0;
+    if ((has & 1u) != 0u) { d = min(d, beside(p, vec2(0.0, -0.41), vec2(0.30, 0.09))); }
+    if ((has & 2u) != 0u) { d = min(d, beside(p, vec2(0.21, -0.24), vec2(0.09, 0.26))); }
+    if ((has & 4u) != 0u) { d = min(d, beside(p, vec2(0.21, 0.24), vec2(0.09, 0.26))); }
+    if ((has & 8u) != 0u) { d = min(d, beside(p, vec2(0.0, 0.41), vec2(0.30, 0.09))); }
+    if ((has & 16u) != 0u) { d = min(d, beside(p, vec2(-0.21, 0.24), vec2(0.09, 0.26))); }
+    if ((has & 32u) != 0u) { d = min(d, beside(p, vec2(-0.21, -0.24), vec2(0.09, 0.26))); }
+    if ((has & 64u) != 0u) { d = min(d, beside(p, vec2(0.0, 0.0), vec2(0.30, 0.085))); }
+    return d;
+}
+
+// A word `high` meters high around `p`: POLICE or MEDIC.
+const LETTERS = array<u32, 11>(0u, 1u, 2u, 3u, 4u, 5u, 6u, 5u, 7u, 3u, 4u);
+fn word(p: vec2<f32>, high: f32, medic: bool) -> f32 {
+    let q = p / high;
+    if (abs(q.y) > 0.6) { return 0.0; }
+    let n = select(6.0, 5.0, medic);
+    let at = q.x / 0.74 + 0.5 * n;
+    let i = floor(at);
+    if (i < 0.0 || i >= n) { return 0.0; }
+    let d = letter(LETTERS[u32(i) + select(0u, 6u, medic)], vec2((at - i - 0.5) * 0.74, q.y));
+    // (Too small to read it is a gray bar.)
+    return mix(clamp(0.5 - d * high / px, 0.0, 1.0), 0.45, smoothstep(0.10, 0.30, px / high));
+}
+
+// The players' numbers.
+const NUMBERS = array<u32, 8>(1u, 2u, 3u, 4u, 5u, 7u, 9u, 10u);
+
 // ── cloth ───────────────────────────────────────────────────────────────────
+
+// Of what is silver by what reflects light: tape, a badge.
+var<private> tape: f32;
+const SILVER = vec3<f32>(0.49, 0.50, 0.49);
+
+// How far inside a vest's edge a place on the clothes under it is.
+fn in_vest(chart: i32, x: f32, v: f32) -> f32 {
+    if (chart != 0) { return 0.012 - v + armhole(x); }
+    let a = abs(x);
+    // Open at the neck to a point in front, a little round behind.
+    if (a < 0.212) { return max((a - 0.075 * clamp((-0.300 - v) / 0.160, 0.0, 1.6)) * 0.905, (v + 0.300) * 0.42); }
+    return v + 0.462;
+}
 
 // By fabric (`person::cloth::Fabric`): its layer in the pictures, the meters a
 // repeat covers, how rough it is, how much it mirrors.
@@ -590,6 +703,64 @@ fn patterned(which: u32, chart: i32, x: f32, v: f32, base: vec3<f32>, second: ve
             return mix(c, second, 0.24 * (1.0 - near));
         }
         case 13u: { t = max(stripes(x + v * 0.8, 0.021, 0.26), stripes(x + v * 0.8 + 0.007, 0.021, 0.05)); }
+        case 14u: {
+            // A vest: the top under it shows at the neck and on the arms.
+            let on = clamp(in_vest(chart, x, v) / px + 0.5, 0.0, 1.0);
+            if (chart == 0 && on > 0.0) {
+                let a = abs(x);
+                let xb = x - 0.424 * sign(x);
+                if (phase == 0u) {
+                    let up = min(a, 0.424 - a);
+                    let brace = line(up - 0.112, 0.024) * step(v, -0.200);
+                    tape = on * max(max(line(v + 0.200, 0.024), line(v + 0.055, 0.024)), brace);
+                } else if (phase == 3u) {
+                    // Foam in panels, two black straps around it.
+                    let strap = max(line(v + 0.235, 0.012), line(v + 0.105, 0.012));
+                    return mix(second, mix(base, vec3(0.022), strap), on);
+                } else {
+                    let medic = phase == 2u;
+                    var w = word(vec2(xb, v + 0.335), select(0.062, 0.068, medic), medic);
+                    w = max(w, word(vec2(x + 0.092, v + 0.372), select(0.0185, 0.021, medic), medic));
+                    if (medic) { tape = on * max(line(v + 0.230, 0.022), line(v + 0.055, 0.022)); }
+                    return mix(second, mix(base, vec3(0.62, 0.63, 0.61), w), on);
+                }
+            }
+            t = 1.0 - on;
+        }
+        case 15u: {
+            // Tape between two edges of a loud color, all around.
+            var d = 1.0;
+            if (chart == 0) { d = min(abs(v + 0.235), abs(v - 0.015)); }
+            else if (chart < 3) { d = min(abs(v - 0.140), abs(v - 0.385)); }
+            else { d = abs(v - 0.610); }
+            tape = line(d, 0.0165);
+            t = line(d, 0.033);
+        }
+        case 16u: {
+            // An apron: a bib on two straps, wide from the waist down.
+            if (chart == 0) {
+                let a = abs(x);
+                let wide = mix(0.088, 0.198, smoothstep(-0.250, -0.130, v));
+                let bib = min(wide - a, v + 0.345);
+                let strap = 0.0085 - abs(a - 0.078 + 0.35 * (v + 0.345));
+                let tie = 0.007 - abs(v + 0.120);
+                t = clamp(max(bib, max(select(-1.0, strap, v < -0.340 && a < 0.2), tie)) / px + 0.5, 0.0, 1.0);
+            }
+        }
+        case 17u: {
+            // A number, large on the back and small in front; a stripe at the
+            // sleeves' hems.
+            if (chart == 0) {
+                let n = NUMBERS[phase & 7u];
+                let behind = abs(x) > 0.212;
+                let q = select(vec2(x - 0.085, v + 0.375) / 0.062, vec2(x - 0.424 * sign(x), v + 0.285) / 0.215, behind);
+                var d = 1.0;
+                if (n < 10u) { d = numeral(n, q); } else { d = min(numeral(1u, q + vec2(0.30, 0.0)), numeral(0u, q - vec2(0.20, 0.0))); }
+                t = clamp(0.5 - d * select(0.062, 0.215, behind) / px, 0.0, 1.0);
+            } else if (chart < 3) {
+                t = line(v - 0.095, 0.007);
+            }
+        }
         default: {}
     }
     return mix(base, second, t);
@@ -598,9 +769,9 @@ fn patterned(which: u32, chart: i32, x: f32, v: f32, base: vec3<f32>, second: ve
 fn cloth(s: Spot) -> PersonSurface {
     let code = u32(s.look.x + 0.5);
     let fabric = min(code & 15u, 14u);
-    let which = (code >> 4u) & 15u;
-    let sewn = (code >> 8u) & 31u;
-    let phase = code >> 13u;
+    let which = (code >> 4u) & 31u;
+    let sewn = (code >> 9u) & 31u;
+    let phase = code >> 14u;
     let weave = WEAVE[fabric];
     let feel = FEEL[fabric];
     let chart = floor(s.uv.x + 0.5);
@@ -614,6 +785,7 @@ fn cloth(s: Spot) -> PersonSurface {
     cord = 0.0;
     button = 0.0;
     metal = 0.0;
+    tape = 0.0;
 
     // The weave.
     let at = s.uv / weave.y;
@@ -634,12 +806,13 @@ fn cloth(s: Spot) -> PersonSurface {
     var o = PersonSurface(base * grain * shade, weave.z, 0.0, weave.w, 0.0, vec2(0.0));
     if (fabric == 13u) {
         // Tape: silver between two edges of a loud color.
-        let beside = v - select(-0.220, 0.119, chart > 0.5);
-        let silver = line(beside, select(0.0205, 0.0105, chart > 0.5));
-        o.base = mix(second, s.color.rgb * (0.85 + 0.15 * grain), silver);
-        o.metal = 0.45 * silver;
-        o.rough = mix(0.8, 0.36, silver);
+        tape = line(v - select(-0.220, 0.119, chart > 0.5), select(0.0205, 0.0105, chart > 0.5));
+        o.base = second;
+        o.rough = 0.8;
     }
+    o.base = mix(o.base, SILVER * (0.85 + 0.15 * grain) * shade, tape);
+    o.metal = 0.45 * tape;
+    o.rough = mix(o.rough, 0.36, tape);
     if (which == 0u || sewn == 16u) {
         o.base = mix(o.base, second, thread * 0.85);
         o.base = mix(o.base, second * mix(vec3(1.0), grain, 0.5) * shade, cord);
@@ -762,8 +935,9 @@ fn person_surface(s: Spot) -> PersonSurface {
     switch s.kind {
         case 1u: { return skin(s); }
         case 2u: { return eye(s); }
-        // What gives light: a screen, and by night some trim.
-        case 5u: { return PersonSurface(s.color.rgb, 0.25, 0.0, 0.30, select(mix(0.7, 2.6, people.x), 1.7 * people.x, s.look.x > 0.5), vec2(0.0)); }
+        // What gives light: a screen, and by night some trim and a bike's lamp
+        // (brighter by `look.y`).
+        case 5u: { return PersonSurface(s.color.rgb, 0.25, 0.0, 0.30, select(mix(0.7, 2.6, people.x), 1.7 * people.x * (1.0 + s.look.y), s.look.x > 0.5), vec2(0.0)); }
         case 6u: { return PersonSurface(s.color.rgb, 0.34, 1.0, 0.30, 0.0, vec2(0.0)); }
         default: { return cloth(s); }
     }

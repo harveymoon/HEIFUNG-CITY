@@ -27,7 +27,7 @@ def neckline(kit, p, wide, front):
     return np.hypot(np.hypot(x, z), 1.15 * np.minimum(h, 0)) - (wide + (front - wide) * smoothstep(1.5, 0.3, ang) - 0.25 * smoothstep(1.9, 3.0, ang))
 
 
-def top(kit, name, sleeve, hem, wide=0.74, front=0.88, room=1.0, sleeve_room=0.13, cuffs=False, waistband=None, vee=None, bulk=0.0, pad=0.0, hang=0.16, rings=4, hem_room=0.17, flare=0.0, stripes=(), trims=(), folded=1.0, seed=1):
+def top(kit, name, sleeve, hem, wide=0.74, front=0.88, room=1.0, sleeve_room=0.085, cuffs=False, waistband=None, vee=None, bulk=0.0, pad=0.0, hang=0.16, rings=4, hem_room=0.17, flare=0.0, stripes=(), trims=(), folded=1.0, seed=1):
     """A top with sleeves to `sleeve` (1 the elbow, 2 the wrist) and its hem
     at height `hem`.
 
@@ -54,11 +54,12 @@ def top(kit, name, sleeve, hem, wide=0.74, front=0.88, room=1.0, sleeve_room=0.1
     f = np.where(arm, (sleeve - t) * 2.2, f)
     e = 0.06 + 0.07 * smoothstep(4.6, 3.4, y) + 0.10 * smoothstep(3.2, 1.6, y) - 0.03 * smoothstep(0.9, 0.0, y)
     # A sleeve: room from under the arm on, less of it down the forearm, a
-    # little gathered over a cuff.
-    ea = 0.07 + sleeve_room * smoothstep(0.05, 0.45, t)
+    # little gathered over a cuff. (A coat's is hardly wider than a shirt's:
+    # with the room a chest needs, shoulders are a player's pads.)
+    ea = 0.055 + sleeve_room * smoothstep(0.05, 0.45, t)
     if sleeve > 1.5:
         ea = ea - 0.35 * sleeve_room * smoothstep(1.05, 1.6, t) - (0.6 * sleeve_room if cuffs else 0.2 * sleeve_room) * smoothstep(1.68, 1.84, t)
-    e = np.where(arm, ea, e) * room
+    e = np.where(arm, ea * (0.6 + 0.4 * room), e * room)
     # Shoulder seams stand on their pads, a filled jacket stands off everywhere
     # but at the neck and the wrists.
     e = e + pad * smoothstep(0.55, 1.1, np.abs(p[:, 0])) * smoothstep(3.9, 4.6, y) * np.where(arm, smoothstep(0.35, 0.05, t), 1.0)
@@ -116,32 +117,32 @@ def top(kit, name, sleeve, hem, wide=0.74, front=0.88, room=1.0, sleeve_room=0.1
 
 
 def shirt(kit):
-    return top(kit, "shirt", 1.93, -0.40, wide=0.66, front=0.72, room=1.1, sleeve_room=0.11, cuffs=True, waistband=False, seed=11, trims=[tr.shirt_collar])
+    return top(kit, "shirt", 1.93, -0.40, wide=0.66, front=0.72, room=1.1, sleeve_room=0.085, cuffs=True, waistband=False, seed=11, trims=[tr.shirt_collar])
 
 
 def hoodie(kit):
-    return top(kit, "hoodie", 1.93, -0.10, wide=0.76, front=0.84, room=1.45, sleeve_room=0.17, cuffs=True, seed=5, trims=[tr.hood_down])
+    return top(kit, "hoodie", 1.93, -0.10, wide=0.76, front=0.84, room=1.45, sleeve_room=0.12, cuffs=True, seed=5, trims=[tr.hood_down])
 
 
 def workjacket(kit):
     """A working person's jacket, a bomber or one of denim: they differ in
     cloth, color and what is drawn on them."""
-    return top(kit, "workjacket", 1.94, -0.55, wide=0.72, front=0.80, room=1.6, sleeve_room=0.17, cuffs=True, waistband=False, hem_room=0.22, seed=8, stripes=[(1.95, 2.50)], trims=[lambda c, b: tr.shirt_collar(c, b, stand=0.30, fall=0.30, tip=0.70, gap=0.14, hug=(0.12, 0.21, 0.12), spread=0.5, over=0.10)])
+    return top(kit, "workjacket", 1.94, -0.55, wide=0.72, front=0.80, room=1.45, sleeve_room=0.13, cuffs=True, waistband=False, hem_room=0.22, seed=8, stripes=[(1.95, 2.50)], trims=[lambda c, b: tr.shirt_collar(c, b, stand=0.30, fall=0.30, tip=0.70, gap=0.14, hug=(0.12, 0.21, 0.12), spread=0.5, over=0.10)])
 
 
 def puffer(kit):
-    return top(kit, "puffer", 1.92, -0.15, wide=0.76, front=0.84, room=1.0, bulk=0.20, sleeve_room=0.12, cuffs=True, folded=0.4, seed=9, trims=[lambda c, b: tr.stand_collar(c, b, high=0.50, thick=0.07, lean=-0.10)])
+    return top(kit, "puffer", 1.92, -0.15, wide=0.76, front=0.84, room=1.0, bulk=0.18, sleeve_room=0.08, cuffs=True, folded=0.4, seed=9, trims=[lambda c, b: tr.stand_collar(c, b, high=0.50, thick=0.07, lean=-0.10)])
 
 
 NOTCH = 4.62  # where a jacket's collar and lapels meet, over the hips
 
 
 def jacket(kit):
-    return top(kit, "jacket", 1.90, -0.95, wide=0.86, front=0.98, vee=(0.66, 1.75), room=1.5, sleeve_room=0.09, pad=0.07, hang=0.08, rings=4, hem_room=0.24, folded=0.75, seed=13, trims=[lambda c, b: tr.coat_collar(c, b, NOTCH), *lapel_pair(1.75, NOTCH, 0.80)])
+    return top(kit, "jacket", 1.90, -0.95, wide=0.86, front=0.98, vee=(0.66, 1.75), room=1.5, sleeve_room=0.075, pad=0.05, hang=0.08, rings=4, hem_room=0.24, folded=0.75, seed=13, trims=[lambda c, b: tr.coat_collar(c, b, NOTCH), *lapel_pair(1.75, NOTCH, 0.80)])
 
 
 def coat(kit):
-    return top(kit, "coat", 1.96, -3.75, wide=0.90, front=1.02, vee=(0.62, 2.55), room=2.0, sleeve_room=0.12, pad=0.07, hang=0.05, rings=9, hem_room=0.20, folded=0.8, seed=15, trims=[lambda c, b: tr.coat_collar(c, b, NOTCH, stand=0.38, fall=0.80, front=0.86), *lapel_pair(2.55, NOTCH, 0.95)])
+    return top(kit, "coat", 1.96, -3.75, wide=0.90, front=1.02, vee=(0.62, 2.55), room=2.0, sleeve_room=0.11, pad=0.05, hang=0.05, rings=9, hem_room=0.20, folded=0.8, seed=15, trims=[lambda c, b: tr.coat_collar(c, b, NOTCH, stand=0.38, fall=0.80, front=0.86), *lapel_pair(2.55, NOTCH, 0.95)])
 
 
 def lapel_pair(low, notch, wide):
@@ -177,7 +178,7 @@ def front(kit, name, vee, collar):
 
 
 def dress(kit):
-    return top(kit, "dress", 0.46, -3.45, wide=0.84, front=1.00, room=0.75, sleeve_room=0.10, hang=0.28, rings=9, hem_room=0.30, flare=0.07, folded=0.7, seed=21)
+    return top(kit, "dress", 0.46, -3.45, wide=0.84, front=1.00, room=0.75, sleeve_room=0.08, hang=0.28, rings=9, hem_room=0.30, flare=0.07, folded=0.7, seed=21)
 
 
 def skirt(kit):

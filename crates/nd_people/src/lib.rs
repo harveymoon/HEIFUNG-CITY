@@ -227,7 +227,7 @@ parts![
     "head", "eyes", "hands", "arms", "shins", // skin
     "tee", "swimtop", "sweater", "shirt", "hoodie", "workjacket", "puffer", "jacket", "coat", "shirtfront", "crewfront", "dress", // tops
     "pants", "jeans", "shorts", "skirt", // on the legs
-    "sneakers", "shoes", "boots", "cap", "beanie", "glasses", "sunglasses", "hood", // on feet and heads
+    "sneakers", "shoes", "boots", "cap", "beanie", "hardhat", "firehelmet", "glasses", "sunglasses", "hood", // on feet and heads
     "hair_short", "hair_swept", "hair_curls", "hair_bob", "hair_long", "hair_tail", "hair_bun", "hair_knot", "hair_buzz", "hair_ring", "hair_afro", "hair_coils", "hair_mohawk", "hair_crew", "hair_hawk", "hair_flat", "hair_flatlong", "beard", // hair
 ];
 const BODY: &[u8] = include_bytes!("../../../assets/people/body.ndb");

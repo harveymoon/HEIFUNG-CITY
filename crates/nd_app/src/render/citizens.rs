@@ -3,6 +3,7 @@
 //! [refactor/app] Split out of `render.rs`.
 
 use super::*;
+use nd_procgen::people::{Duty, Stance};
 use people::Outdoors;
 
 /// [r19-polish] (PH5) The straight flights of the footbridges' stairs,
@@ -279,7 +280,7 @@ impl Figures<'_, '_, '_> {
         let seated = matches!(pose, nd_sim::world::Pose::Bench | nd_sim::world::Pose::SittingKerb);
         let lying = pose == nd_sim::world::Pose::Lying;
         // Thrown clear of the wreck: beside it, not under it.
-        let pos = if lying && crowd.down.contains(&id) { pos + SVec2::new(-c.heading.sin(), c.heading.cos()) * 2.6 } else { pos };
+        let pos = if lying && crowd.down.contains(&id) { pos + crate::fire_scene::thrown_clear(c) } else { pos };
         // [r18-motion] Eased in and out (it stepped sideways as the rider
         // crept up a queue or set off), and in its place abreast.
         let pos = if key.ride {
@@ -367,18 +368,17 @@ impl Figures<'_, '_, '_> {
         // seat is the bench's whatever their size, a child's feet off the
         // ground as on a real bench (a scaled figure sat at 0.46 x stature:
         // a child half into the slats).
-        let bench_lift = if key.sit == nd_procgen::people::SIT_BENCH { nd_procgen::people::BENCH_SEAT * (1.0 - stature) } else { 0.0 };
+        let bench_lift = nd_procgen::people::seat_lift(&key, stature);
         let mut t = Transform::from_translation(Vec3::new(pos.x, if lying { 0.12 } else if seated && !curb { 0.02 + bench_lift } else { 0.16 } + raised, pos.y));
-        // [r34-builders] Up in a cab: its floor, over the ground the lift
-        // stands it on.
-        if let Some((cab, _)) = crowd.cabs.get(&id) {
-            t.translation.y = cab.y - super::lift::lie_height(w, pos);
-        }
-        if c.on_platform() {
-            t.translation.y = 0.16 - nd_sim::subway::DEPTH;
+        // [r34-builders] Up in a cab (or [r45-people] on the slab, or down on a
+        // metro's platform): its floor, over the ground the lift stands it on.
+        let floor = crowd.cabs.get(&id).map(|(cab, _)| cab.y + bench_lift).or_else(|| crowd.floors.get(&id).copied());
+        if let Some(floor) = floor {
+            t.translation.y = floor - super::lift::lie_height(w, pos);
         }
         t.rotation = Quat::from_rotation_y(-heading);
-        if lying {
+        // (Someone lying is modeled so; the plain stand-in is laid down.)
+        if lying && people::plain() {
             t.rotation *= Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
         }
         // (The plain stand-in is squashed to sit: `write_figure`.)
@@ -392,7 +392,7 @@ impl Figures<'_, '_, '_> {
 /// (none: the plain stand-in). A figure drawn so already is not touched.
 fn write_figure(commands: &mut Commands, q: &mut FigureQuery, d: Drawn, figure: Option<&Handle<Mesh>>, mats: &Materials, ride: bool, plain: bool) {
     let mut t = d.pose;
-    // The seated figures are modeled sitting (`PersonKey::sit`); only
+    // The seated figures are modeled sitting (`PersonKey::stance`); only
     // the plain stand-in is squashed.
     if plain {
         t.scale = if d.seated { Vec3::new(1.0, 0.62, 1.15) } else { Vec3::ONE };
@@ -443,7 +443,6 @@ pub(super) fn sync_citizens(
     mut stats: ResMut<RenderStats>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
     camera: Query<&GlobalTransform, With<Camera3d>>,
     view: Query<Option<&bevy::camera::primitives::Frustum>, With<crate::camera::OrbitCamera>>,
     tools: Res<crate::tools::ToolState>,
@@ -469,9 +468,8 @@ pub(super) fn sync_citizens(
     let moved = people.crowd.place(w, scan_key);
     let f = sim.frac();
     flights.refresh(w, sim.generation);
-    // [looks] One lit material for every figure; its trim glows at night.
-    let look_mat = people.material(&mut materials, &mut images);
-    people.set_night(night_strength(&sim, &lighting), &mut materials);
+    // [looks] One lit material for every figure.
+    let look_mat = people.material(&mut materials);
     people.cache.begin_frame();
     let sp = crate::frame_stats::span("cit_scan");
     if rescan {
@@ -500,21 +498,26 @@ pub(super) fn sync_citizens(
     let crowd = &people.crowd;
     let shown = |id: CitizenId, c: &nd_sim::Citizen| c.is_visible() || (under && c.on_platform()) || (matches!(c.activity, nd_sim::citizens::Activity::Visiting(_)) && c.inside.is_none()) || crowd.away.contains(&id);
     // [K18] A seated figure of their own (on a bench, or on the kerb with
-    // their knees up), not a standing one squashed into the ground.
-    let sit_of = |id: CitizenId, ride: bool| match w.pose_among(id, &crowd.down, &crowd.homeless) {
-        _ if ride || plain => 0,
-        nd_sim::world::Pose::Bench => nd_procgen::people::SIT_BENCH,
-        nd_sim::world::Pose::SittingKerb => nd_procgen::people::SIT_GROUND,
-        _ => 0,
+    // their knees up), not a standing one squashed into the ground; [r45-people]
+    // on their back, or at a machine's levers.
+    let stance_of = |id: CitizenId, ride: bool| match w.pose_among(id, &crowd.down, &crowd.homeless) {
+        _ if ride || plain => Stance::Up,
+        _ if crowd.cabs.contains_key(&id) => Stance::Levers,
+        nd_sim::world::Pose::Bench => Stance::Bench,
+        nd_sim::world::Pose::SittingKerb => Stance::Ground,
+        nd_sim::world::Pose::Lying => Stance::Lie,
+        _ => Stance::Up,
     };
     // [r4-crossings] A cyclist on a footbridge's stairs or deck walks the
     // bike over: drawn on foot there, not riding up the steps into the air.
     let wheeled = |c: &nd_sim::Citizen, (k, s): (nd_procgen::people::PersonKey, f32)| (nd_procgen::people::PersonKey { ride: k.ride && !w.wheeling_bike(c), bike: if k.ride && !w.wheeling_bike(c) { k.bike } else { 0 }, ..k }, s);
     // [r19-flagsR] (Harvey's flag FL11: "most people are fully dressed" on
-    // the beach) Someone sitting out on a beach is in swimwear.
-    let swim_outfit = |c: &nd_sim::Citizen, k: &nd_procgen::people::PersonKey| match c.activity {
-        nd_sim::Activity::Sitting { park, .. } if !k.ride && w.buildings.get(park).and_then(|b| w.lots.get(b.lot)).is_some_and(|l| l.shore.beach) => nd_procgen::people::OUTFIT_SWIM,
-        _ => k.outfit,
+    // the beach) Someone sitting out on a beach is in swimwear; [r45-people] a
+    // crew at work and a cook are dressed for it.
+    let duty_of = |id: CitizenId, c: &nd_sim::Citizen, ride: bool| match c.activity {
+        _ if crowd.duties.contains_key(&id) => crowd.duties[&id],
+        nd_sim::Activity::Sitting { park, .. } if !ride && w.buildings.get(park).and_then(|b| w.lots.get(b.lot)).is_some_and(|l| l.shore.beach) => Duty::Swim,
+        _ => Duty::Own,
     };
     if rescan {
         // Everyone's looks pass flags (shown, in the spotlight) and, for
@@ -535,12 +538,12 @@ pub(super) fn sync_citizens(
                 let (k, s) = wheeled(c, people::figure_with(c, look));
                 // On the sand they sit on their towels, not on a bench seat
                 // in the air.
-                let outfit = swim_outfit(c, &k);
-                let sit = match sit_of(id, k.ride) {
-                    nd_procgen::people::SIT_BENCH if outfit == nd_procgen::people::OUTFIT_SWIM => nd_procgen::people::SIT_GROUND,
+                let duty = duty_of(id, c, k.ride);
+                let stance = match stance_of(id, k.ride) {
+                    Stance::Bench if duty == Duty::Swim => Stance::Ground,
                     other => other,
                 };
-                (id, e, nd_procgen::people::PersonKey { sit, outfit, ..k }, s, c.pos)
+                (id, e, nd_procgen::people::PersonKey { stance, duty, ..k }, s, c.pos)
             });
             Some(((id, e, flags), out, fresh))
         };

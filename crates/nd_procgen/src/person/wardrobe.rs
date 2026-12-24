@@ -1,5 +1,6 @@
 //! [r45-people] Who wears what: the sim's six outfits, each in several cuts,
-//! cloths and colors, picked by the person's own word alone.
+//! cloths and colors, picked by the person's own word alone; and over them
+//! what their work or the beach asks for ([`Duty`]).
 //!
 //! **Everyone is dressed, always.** [`dress`] is the one place that says who
 //! wears what, and whatever it picks has a top, something on the legs and
@@ -12,9 +13,9 @@
 //! of the young. At night clothes are as dark as the street lamps leave them.
 
 use super::body::{Painted, Spot, Stuff};
-use super::cloth::{accent, dyed, light, mix, mul, Cloth, Fabric, Pattern, Rgb, Sewn};
+use super::cloth::{accent, dyed, light, mix, mul, Cloth, Fabric, Pattern, Rgb, Sewn, VEST_LIFE, VEST_MEDIC, VEST_POLICE, VEST_SITE};
 use super::look::chance;
-use crate::people::{worn, PersonKey, OUTFIT_SWIM};
+use crate::people::{worn, Duty, PersonKey};
 use nd_people::{Level, INSIDE};
 use nd_sim::looks::{linear, HairStyle, Outfit, COLORS};
 
@@ -80,6 +81,23 @@ pub struct Dressed {
     pub hat: bool,
     /// What a bag, an umbrella or a bike may match.
     pub accent: Rgb,
+    /// An apron over it: the part of it that hangs free.
+    pub apron: Option<Rgb>,
+}
+
+/// What someone has on from the neck to the feet, and whether the arms and
+/// the shins show.
+struct Clothes {
+    on: Vec<Garment>,
+    short_sleeves: bool,
+    bare_shins: bool,
+}
+
+impl Clothes {
+    /// Covered to the wrists and the ankles.
+    fn long(on: Vec<Garment>) -> Self {
+        Clothes { on, short_sleeves: false, bare_shins: false }
+    }
 }
 
 // ── palettes, sRGB ───────────────────────────────────────────────────────────
@@ -103,6 +121,10 @@ const WORKWEAR: [[u8; 3]; 7] = [NAVY, NAVY, [50, 52, 56], BLACK, OLIVE, [122, 88
 const SHIRTS: [[u8; 3]; 7] = [WHITE, WHITE, WHITE, [186, 200, 218], [186, 200, 218], [218, 196, 198], [196, 198, 200]];
 const LEATHERS: [[u8; 3]; 6] = [[32, 29, 28], [32, 29, 28], [32, 29, 28], [70, 47, 35], [128, 88, 56], [76, 36, 35]];
 const SNEAKERS: [[u8; 3]; 8] = [[222, 220, 214], [222, 220, 214], [222, 220, 214], [38, 38, 40], [38, 38, 40], [130, 131, 133], [40, 50, 76], [190, 176, 152]];
+
+/// The two teams on a stadium's pitch: the shirt, and what is on it.
+const HOME: [[u8; 3]; 2] = [[176, 34, 38], WHITE];
+const AWAY: [[u8; 3]; 2] = [[222, 220, 212], [34, 52, 104]];
 
 fn pick<T: Copy>(list: &[T], t: f32) -> T {
     list[((t * list.len() as f32) as usize).min(list.len() - 1)]
@@ -454,16 +476,23 @@ impl Who<'_> {
             _ => 0.45,
         };
         let t = self.t(160);
-        let horn = Cloth::new(Fabric::Rubber, self.one(161, &[[24, 23, 24], [24, 23, 24], [62, 40, 26], [92, 94, 98]]));
         if t < some {
-            let mut g = Garment::hard("glasses", horn);
+            let mut g = Garment::hard("glasses", self.horn());
             if self.t(162) < 0.35 {
                 // Wire, thin and dark against a face.
                 g.bands = [Cloth::new(Fabric::Gloss, if self.t(163) < 0.5 { [0.105, 0.108, 0.115] } else { [0.135, 0.088, 0.036] }); 8];
             }
             return Some(g);
         }
-        (self.years >= 14 && t > 0.965).then(|| Garment::hard("sunglasses", horn).band(TRIM, Cloth::new(Fabric::Gloss, [0.012, 0.012, 0.014])))
+        (self.years >= 14 && t > 0.965).then(|| self.sunglasses())
+    }
+
+    fn horn(&self) -> Cloth {
+        Cloth::new(Fabric::Rubber, self.one(161, &[[24, 23, 24], [24, 23, 24], [62, 40, 26], [92, 94, 98]]))
+    }
+
+    fn sunglasses(&self) -> Garment {
+        Garment::hard("sunglasses", self.horn()).band(TRIM, Cloth::new(Fabric::Gloss, [0.012, 0.012, 0.014]))
     }
 
     /// Whether they are one of the few with something lit on them, and what
@@ -476,105 +505,242 @@ impl Who<'_> {
         let f = self.k.fav.iter().copied().find(|f| COLORS[(*f as usize).min(COLORS.len() - 1)].neon);
         f.unwrap_or((self.t(170) * 8.0) as u8)
     }
+
+    // ── the sim's outfits, the beach, and work ───────────────────────────────
+
+    /// Their own clothes.
+    fn own(&self, o: Outfit, hood_up: bool) -> Clothes {
+        let (k, t) = (self.k, self.t(2));
+        let mut c = Clothes::long(Vec::with_capacity(8));
+        match o {
+            Outfit::Tee => {
+                c.short_sleeves = t < 0.76;
+                c.on.push(if c.short_sleeves { self.tee() } else { self.shirt(false) });
+                let t = self.t(3);
+                if t < if k.child { 0.5 } else { 0.18 } {
+                    c.bare_shins = true;
+                    c.on.push(self.shorts(false));
+                } else if k.woman && t > 0.80 {
+                    c.bare_shins = true;
+                    c.on.push(self.skirt());
+                } else {
+                    c.on.push(self.long_legs(4));
+                }
+                c.on.push(if self.t(5) < 0.90 { self.sneakers() } else { self.boots() });
+            }
+            Outfit::Hoodie => {
+                // (Someone with the hood up in the rain has one.)
+                if hood_up || t < 0.68 { c.on.extend(self.hoodie(hood_up)) } else { c.on.push(self.sweater()) }
+                c.on.extend([self.long_legs(4), if self.t(5) < 0.88 { self.sneakers() } else { self.boots() }]);
+            }
+            Outfit::WorkJacket => {
+                let jacket = if t < 0.82 { self.work_jacket() } else { self.puffer() };
+                let heavy = jacket.main().fabric == Fabric::Canvas;
+                c.on.push(jacket);
+                c.on.push(if heavy && self.t(4) < 0.7 { self.work_pants() } else { self.long_legs(4) });
+                c.on.push(if self.t(5) < if heavy { 0.85 } else { 0.35 } { self.boots() } else { self.sneakers() });
+            }
+            Outfit::Suit if k.child => c.on.extend([self.shirt(true), self.chinos(), self.shoes()]),
+            Outfit::Suit => {
+                let cloth = self.suiting();
+                if k.woman && t < 0.38 {
+                    // A blouse, a skirt or pants with it.
+                    c.on.push(self.shirt(true));
+                } else {
+                    let tie = !k.woman && self.t(3) < 0.62;
+                    c.on.extend([self.suit_jacket(cloth), if k.woman && self.t(4) < 0.55 { self.crew_front() } else { self.shirt_front(tie) }]);
+                }
+                if k.woman && self.t(6) < 0.40 {
+                    c.bare_shins = true;
+                    c.on.push(Garment::of("skirt", cloth.sewn(Sewn::Skirt)));
+                } else {
+                    c.on.push(Garment::of("pants", cloth.sewn(Sewn::Chinos)));
+                }
+                c.on.push(self.shoes());
+            }
+            Outfit::Dress if k.woman && t < if k.child { 0.55 } else { 0.68 } => {
+                (c.short_sleeves, c.bare_shins) = (true, true);
+                c.on.extend([self.dress(), if self.t(5) < 0.45 { self.sneakers() } else { self.shoes() }]);
+            }
+            Outfit::Dress if k.woman => {
+                (c.short_sleeves, c.bare_shins) = (self.t(3) < 0.6, true);
+                c.on.push(if c.short_sleeves { self.tee() } else { self.shirt(false) });
+                c.on.extend([self.skirt(), if self.t(5) < 0.55 { self.sneakers() } else { self.shoes() }]);
+            }
+            Outfit::Dress => c.on.extend([self.shirt(false), self.chinos(), if self.t(5) < 0.5 { self.sneakers() } else { self.shoes() }]),
+            Outfit::Coat => {
+                if t < 0.36 || k.child {
+                    c.on.push(self.puffer());
+                } else {
+                    let tie = !k.woman && k.wear == 2 && self.t(3) < 0.5;
+                    c.on.extend([self.coat(), if tie || self.t(4) < 0.35 { self.shirt_front(tie) } else { self.crew_front() }]);
+                }
+                c.on.push(self.long_legs(6));
+                c.on.push(match self.t(5) {
+                    t if t < 0.40 => self.boots(),
+                    t if t < 0.70 && !k.child => self.shoes(),
+                    _ => self.sneakers(),
+                });
+            }
+        }
+        c
+    }
+
+    /// Grown-ups in swimwear, a close swim shirt and swim shorts; children in
+    /// a T-shirt and shorts.
+    fn for_the_beach(&self) -> Clothes {
+        let top = if self.k.child {
+            self.tee()
+        } else {
+            let c = if self.t(3) < 0.4 { self.one(4, &[BLACK, NAVY, [58, 92, 104], CHARCOAL]) } else { dyed(self.k.fav[0]) };
+            let made = Cloth::new(Fabric::Satin, c).phase(self.phase());
+            Garment::of("swimtop", if self.t(5) < 0.4 { made.with(Pattern::Block, self.over(c, 6)) } else { made })
+        };
+        Clothes { on: vec![top, self.shorts(!self.k.child), self.sneakers()], short_sleeves: true, bare_shins: true }
+    }
+
+    /// The same under a life vest.
+    fn for_the_water(&self) -> Clothes {
+        let mut c = self.for_the_beach();
+        let vest = self.one(205, &[[214, 92, 30], [206, 178, 44], [176, 38, 38]]);
+        let top = c.on.remove(0);
+        c.on.insert(0, Who::vested(top, vest, VEST_LIFE));
+        c
+    }
+
+    /// A top of one color, for what goes over it.
+    fn plain_top(&self, c: Rgb) -> (Garment, bool) {
+        let rib = Cloth::new(Fabric::Rib, mul(c, 0.92));
+        match self.t(200) {
+            t if t < 0.42 => (Garment::of("tee", Cloth::new(Fabric::Jersey, c).sewn(Sewn::Tee)).band(TRIM, rib), true),
+            t if t < 0.72 => (Garment::of("sweater", Cloth::new(Fabric::Sweat, c).sewn(Sewn::Sweater)).band(TRIM, rib).band(CUFFS, rib), false),
+            _ => {
+                let made = Cloth::new(Fabric::Sweat, c);
+                (Garment::of("hoodie", made.sewn(Sewn::Hoodie)).band(TRIM, rib).band(CUFFS, rib).band(HOOD, made), false)
+            }
+        }
+    }
+
+    /// A vest over a top.
+    fn vested(top: Garment, vest: Rgb, kind: u8) -> Garment {
+        let under = *top.main();
+        top.band(0, Cloth { color: vest, ..under.with(Pattern::Vest, under.color).sewn(Sewn::Vest).phase(kind) })
+    }
+
+    /// A building site's, a clean-up's: orange or yellow over whatever is
+    /// warm enough, heavy pants, boots.
+    fn for_a_site(&self) -> Clothes {
+        let (top, short_sleeves) = self.plain_top(self.one(201, &[CHARCOAL, CHARCOAL, NAVY, GRAY, BLACK, OLIVE, [150, 148, 142]]));
+        let vest = linear(if self.t(202) < 0.62 { [206, 214, 52] } else { [226, 104, 34] });
+        let legs = if self.t(4) < 0.65 { self.work_pants() } else { self.jeans() };
+        Clothes { on: vec![Who::vested(top, vest, VEST_SITE), legs, self.boots()], short_sleeves, bare_shins: false }
+    }
+
+    /// Turnout gear: a heavy dark coat and pants with lime and silver tape.
+    fn for_a_fire(&self) -> Clothes {
+        let shell = Cloth::new(Fabric::Canvas, linear([52, 50, 48])).with(Pattern::Taped, linear([198, 214, 48])).phase(self.phase());
+        let collar = Cloth { pattern: Pattern::Plain, ..shell };
+        Clothes::long(vec![
+            Garment::of("workjacket", shell.sewn(Sewn::ZipJacket)).band(CUFFS, collar.sewn(Sewn::Cuff)).band(TRIM, collar).band(COLLAR, collar.sewn(Sewn::Collar)),
+            Garment::of("pants", shell.sewn(Sewn::WorkPants)),
+            self.leather("boots", &[[34, 31, 30]]),
+        ])
+    }
+
+    /// A uniform shirt under a vest with its word on it.
+    fn in_uniform(&self, shirt: Rgb, vest: Rgb, legs: Rgb, kind: u8) -> Clothes {
+        let made = Cloth::new(Fabric::Twill, shirt);
+        let top = Garment::of("shirt", made.sewn(Sewn::Shirt)).band(TRIM, made).band(CUFFS, made.sewn(Sewn::Cuff)).band(COLLAR, made.sewn(Sewn::Collar));
+        Clothes::long(vec![Who::vested(top, vest, kind), Garment::of("pants", Cloth::new(Fabric::Twill, legs).phase(self.phase()).sewn(Sewn::WorkPants)), self.leather("boots", &[[30, 28, 28]])])
+    }
+
+    fn for_a_kitchen(&self) -> Clothes {
+        let c = self.one(203, &[WHITE, WHITE, BLACK, CHARCOAL, [172, 173, 174]]);
+        let apron = if light(c) > 0.2 { self.one(204, &[BLACK, CHARCOAL, NAVY, [92, 36, 46]]) } else { self.one(204, &[[150, 122, 92], [172, 173, 174], [92, 36, 46]]) };
+        let top = Garment::of("tee", Cloth::new(Fabric::Jersey, c).with(Pattern::Apron, apron).sewn(Sewn::Tee)).band(TRIM, Cloth::new(Fabric::Rib, mul(c, 0.94)));
+        Clothes { on: vec![top, self.long_legs(4), self.sneakers()], short_sleeves: true, bare_shins: false }
+    }
+
+    /// A black suit, a black tie.
+    fn as_a_guard(&self) -> Clothes {
+        let cloth = Cloth::new(Fabric::Wool, linear([24, 24, 27])).phase(self.phase());
+        let white = Cloth::new(Fabric::Poplin, linear(WHITE));
+        let front = Garment::of("shirtfront", white.sewn(Sewn::Shirt)).band(TRIM, white).band(COLLAR, white.sewn(Sewn::Collar)).band(TIE, Cloth::new(Fabric::Satin, linear([20, 20, 23])));
+        Clothes::long(vec![self.suit_jacket(cloth), front, Garment::of("pants", cloth.sewn(Sewn::Chinos)), self.leather("shoes", &[[32, 29, 28]])])
+    }
+
+    /// A team's shirt with a player's number, in its colors.
+    fn team_shirt(&self, [shirt, other]: [Rgb; 2]) -> Garment {
+        Garment::of("tee", Cloth::new(Fabric::Jersey, shirt).with(Pattern::Number, other).sewn(Sewn::Tee).phase(self.phase())).band(TRIM, Cloth::new(Fabric::Rib, other))
+    }
+
+    /// With its shorts.
+    fn on_a_team(&self, team: [Rgb; 2]) -> Clothes {
+        let shorts = Garment::of("shorts", Cloth::new(Fabric::Nylon, mul(team[0], 0.92)).with(Pattern::Plain, team[1]).sewn(Sewn::Shorts));
+        Clothes { on: vec![self.team_shirt(team), shorts, self.sneakers()], short_sleeves: true, bare_shins: true }
+    }
+
+    /// Over their own pants.
+    fn for_a_team(&self, team: [Rgb; 2]) -> Clothes {
+        Clothes { on: vec![self.team_shirt(team), self.long_legs(4), self.sneakers()], short_sleeves: true, bare_shins: false }
+    }
+
+    /// What goes on the head with it, whatever hair is under it.
+    fn duty_hat(&self) -> Option<Garment> {
+        let cap = |c: Rgb, mark: Rgb| {
+            let made = Cloth::new(Fabric::Twill, c).with(Pattern::Plain, mark).phase(1);
+            Garment::of("cap", made.sewn(Sewn::Cap)).band(TRIM, made)
+        };
+        let helmet = |part, c: Rgb, shield: Rgb| Garment::hard(part, Cloth::new(Fabric::Rubber, c).with(Pattern::Plain, shield).sewn(Sewn::Helmet).phase(u8::from(part == "firehelmet"))).band(TRIM, Cloth::new(Fabric::Rubber, c));
+        Some(match self.k.duty {
+            Duty::Site => {
+                let c = self.one(210, &[[224, 186, 40], [224, 186, 40], [214, 212, 204], [214, 212, 204], [210, 100, 34], [52, 92, 150]]);
+                helmet("hardhat", c, mul(c, 0.55))
+            }
+            Duty::Fire => helmet("firehelmet", linear([216, 170, 34]), linear([196, 40, 34])),
+            Duty::Police => cap(linear([26, 32, 50]), linear([206, 202, 188])),
+            Duty::Cook if self.t(211) < 0.75 => {
+                let c = self.one(212, &[BLACK, WHITE, CHARCOAL, [92, 36, 46]]);
+                cap(c, c)
+            }
+            _ => return None,
+        })
+    }
 }
 
 /// Everything `k` has on. `h`: their own word; `hood_up`: against the rain.
 pub fn dress(k: &PersonKey, h: u64, hood_up: bool) -> Dressed {
     let w = Who { k, h, years: k.drawn_years() };
-    let beach = k.outfit == OUTFIT_SWIM;
     let o = Outfit::ALL[(k.outfit as usize).min(Outfit::ALL.len() - 1)];
-    let mut on: Vec<Garment> = Vec::with_capacity(8);
-    let (mut short_sleeves, mut bare_shins) = (false, false);
-    let t = w.t(2);
-    if beach {
-        // Grown-ups in swimwear, a close swim shirt and swim shorts; children
-        // in a T-shirt and shorts.
-        (short_sleeves, bare_shins) = (true, true);
-        if k.child {
-            on.push(w.tee());
-        } else {
-            let c = if w.t(3) < 0.4 { w.one(4, &[BLACK, NAVY, [58, 92, 104], CHARCOAL]) } else { dyed(k.fav[0]) };
-            let made = Cloth::new(Fabric::Satin, c).phase(w.phase());
-            on.push(Garment::of("swimtop", if w.t(5) < 0.4 { made.with(Pattern::Block, w.over(c, 6)) } else { made }));
-        }
-        on.extend([w.shorts(!k.child), w.sneakers()]);
-    } else {
-        match o {
-            Outfit::Tee => {
-                short_sleeves = t < 0.76;
-                on.push(if short_sleeves { w.tee() } else { w.shirt(false) });
-                let t = w.t(3);
-                if t < if k.child { 0.5 } else { 0.18 } {
-                    bare_shins = true;
-                    on.push(w.shorts(false));
-                } else if k.woman && t > 0.80 {
-                    bare_shins = true;
-                    on.push(w.skirt());
-                } else {
-                    on.push(w.long_legs(4));
-                }
-                on.push(if w.t(5) < 0.90 { w.sneakers() } else { w.boots() });
-            }
-            Outfit::Hoodie => {
-                // (Someone with the hood up in the rain has one.)
-                if hood_up || t < 0.68 { on.extend(w.hoodie(hood_up)) } else { on.push(w.sweater()) }
-                on.extend([w.long_legs(4), if w.t(5) < 0.88 { w.sneakers() } else { w.boots() }]);
-            }
-            Outfit::WorkJacket => {
-                let jacket = if t < 0.82 { w.work_jacket() } else { w.puffer() };
-                let heavy = jacket.main().fabric == Fabric::Canvas;
-                on.push(jacket);
-                on.push(if heavy && w.t(4) < 0.7 { w.work_pants() } else { w.long_legs(4) });
-                on.push(if w.t(5) < if heavy { 0.85 } else { 0.35 } { w.boots() } else { w.sneakers() });
-            }
-            Outfit::Suit if k.child => on.extend([w.shirt(true), w.chinos(), w.shoes()]),
-            Outfit::Suit => {
-                let cloth = w.suiting();
-                if k.woman && t < 0.38 {
-                    // A blouse, a skirt or pants with it.
-                    on.push(w.shirt(true));
-                } else {
-                    let tie = !k.woman && w.t(3) < 0.62;
-                    on.extend([w.suit_jacket(cloth), if k.woman && w.t(4) < 0.55 { w.crew_front() } else { w.shirt_front(tie) }]);
-                }
-                if k.woman && w.t(6) < 0.40 {
-                    bare_shins = true;
-                    on.push(Garment::of("skirt", cloth.sewn(Sewn::Skirt)));
-                } else {
-                    on.push(Garment::of("pants", cloth.sewn(Sewn::Chinos)));
-                }
-                on.push(w.shoes());
-            }
-            Outfit::Dress if k.woman && t < if k.child { 0.55 } else { 0.68 } => {
-                (short_sleeves, bare_shins) = (true, true);
-                on.extend([w.dress(), if w.t(5) < 0.45 { w.sneakers() } else { w.shoes() }]);
-            }
-            Outfit::Dress if k.woman => {
-                (short_sleeves, bare_shins) = (w.t(3) < 0.6, true);
-                on.push(if short_sleeves { w.tee() } else { w.shirt(false) });
-                on.extend([w.skirt(), if w.t(5) < 0.55 { w.sneakers() } else { w.shoes() }]);
-            }
-            Outfit::Dress => on.extend([w.shirt(false), w.chinos(), if w.t(5) < 0.5 { w.sneakers() } else { w.shoes() }]),
-            Outfit::Coat => {
-                if t < 0.36 || k.child {
-                    on.push(w.puffer());
-                } else {
-                    let tie = !k.woman && k.wear == 2 && w.t(3) < 0.5;
-                    on.extend([w.coat(), if tie || w.t(4) < 0.35 { w.shirt_front(tie) } else { w.crew_front() }]);
-                }
-                on.push(w.long_legs(6));
-                on.push(match w.t(5) {
-                    t if t < 0.40 => w.boots(),
-                    t if t < 0.70 && !k.child => w.shoes(),
-                    _ => w.sneakers(),
-                });
-            }
-        }
-    }
-    let hat = if hood_up || beach { None } else { w.hat(o) };
+    let hood_up = k.duty == Duty::Hooded || hood_up && k.duty == Duty::Own;
+    let Clothes { mut on, short_sleeves, bare_shins } = match k.duty {
+        Duty::Own => w.own(o, hood_up),
+        Duty::Hooded => w.own(Outfit::Hoodie, true),
+        Duty::Swim => w.for_the_beach(),
+        Duty::Site => w.for_a_site(),
+        Duty::Fire => w.for_a_fire(),
+        Duty::Police => w.in_uniform(linear([42, 50, 74]), linear([24, 25, 29]), linear([30, 35, 52]), VEST_POLICE),
+        Duty::Medic => w.in_uniform(linear([206, 206, 202]), linear([186, 40, 34]), linear([36, 42, 60]), VEST_MEDIC),
+        Duty::Cook => w.for_a_kitchen(),
+        Duty::Guard => w.as_a_guard(),
+        Duty::Home => w.on_a_team(HOME.map(linear)),
+        Duty::Away => w.on_a_team(AWAY.map(linear)),
+        Duty::HomeFan => w.for_a_team(HOME.map(linear)),
+        Duty::AwayFan => w.for_a_team(AWAY.map(linear)),
+        Duty::Afloat => w.for_the_water(),
+    };
+    let hat = match k.duty {
+        Duty::Own if !hood_up => w.hat(o),
+        _ => w.duty_hat(),
+    };
     let has_hat = hood_up || hat.is_some();
     on.extend(hat);
-    on.extend(w.glasses());
+    on.extend(match k.duty {
+        Duty::Guard => Some(w.sunglasses()),
+        // (Nobody swims or plays in their glasses.)
+        Duty::Swim | Duty::Afloat | Duty::Home | Duty::Away => None,
+        _ => w.glasses(),
+    });
     // Clothes are washed out and scuffed, or not, by what their owner has.
     for g in &mut on {
         for c in &mut g.bands {
@@ -582,7 +748,8 @@ pub fn dress(k: &PersonKey, h: u64, hood_up: bool) -> Dressed {
         }
     }
     let bag = if w.t(180) < 0.25 { accent(k.fav[1]) } else if w.t(180) < 0.60 { dyed(k.fav[1]) } else { w.one(181, &[BLACK, BLACK, NAVY, CHARCOAL, OLIVE, [120, 92, 66]]) };
-    Dressed { on, short_sleeves, bare_shins, hat: has_hat, accent: worn(bag, k.wear) }
+    let apron = on.iter().map(Garment::main).find(|c| c.pattern == Pattern::Apron).map(|c| c.second);
+    Dressed { on, short_sleeves, bare_shins, hat: has_hat, accent: worn(bag, k.wear), apron }
 }
 
 #[cfg(test)]
