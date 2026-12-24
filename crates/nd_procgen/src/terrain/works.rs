@@ -926,6 +926,7 @@ pub fn bench_verges(world: &World, probe: &crate::lot_ground::TerrainProbe, g: &
 /// street on a hillside, its next piece counted as another way, and the edge of
 /// the land beside both stood open.
 pub(crate) fn other_way_surface(world: &World, sid: nd_sim::roads::SegmentId, skip: &[bool], p: Vec2) -> Option<f32> {
+    use nd_sim::roads::RoadKind;
     let roads = &world.roads;
     roads
         .segments_in_box(p - Vec2::splat(25.0), p + Vec2::splat(25.0))
@@ -935,7 +936,13 @@ pub(crate) fn other_way_surface(world: &World, sid: nd_sim::roads::SegmentId, sk
                 return None;
             }
             let (oa, ob) = roads.segment_points(o);
-            let reach = os.half_width() + if os.is_street() && !os.fronts_nothing() { nd_sim::zoning::SIDEWALK } else { 0.6 };
+            let reach = os.half_width()
+                + match os.kind {
+                    RoadKind::Path => crate::street::EDGE_STONE,
+                    RoadKind::Rail => 0.0,
+                    RoadKind::Street if os.fronts_nothing() => 0.6,
+                    RoadKind::Street => nd_sim::zoning::SIDEWALK,
+                };
             let (t, q) = nd_sim::roads::project_on_segment(p, oa, ob);
             // Where it just stops it goes no further than the sidewalk across
             // its end: a hole in the land behind the sidewalk lay open all
@@ -1813,7 +1820,7 @@ mod hillground_tests {
             // How far out from its middle something lies there.
             let reach = |there: &dyn Fn(Vec2) -> bool| (0..400).map(|k| k as f32 * 0.05).take_while(|d| there(Vec2::new(37.0, y + side * d))).last().unwrap_or(0.0);
             let (seen, said) = (reach(&|p| drawn.over(p).next().is_some()), reach(&|p| other_way_surface(&w, nd_sim::roads::SegmentId(u32::MAX), &[], p).is_some()));
-            assert!(seen > 1.0 && (-0.1..0.45).contains(&(said - seen)), "the way at y {y}, side {side}: drawn {seen} m out, taken for {said}");
+            assert!(seen > 1.0 && (-0.1..0.15).contains(&(said - seen)), "the way at y {y}, side {side}: drawn {seen} m out, taken for {said}");
         }
         // And past the end of each.
         for (y, ..) in ways {
