@@ -919,7 +919,8 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   "thin wisps" of the round-2 review, and Bevy's fixed 4 x 4 pattern sat on the Mid cards as a still
   checkerboard). The foliage shader measures the level from each vertex (the CPU still culls a layer
   by its box, `use_aabb`) and dithers with noise that moves every frame (`range_drop`), so TAA
-  resolves the fade. The other materials have the same origin rule (filed in todo.md). Street trees'
+  resolves the fade. The other materials measure from the mesh's origin, so since r45 every detail
+  layer stands about its own middle (`mesh_util::detail_pieces`, below). Street trees'
   detail layers go in a dressing cell of their run (`street::draw_furniture`; the street mesh's own
   detail layers are never spawned), so a street tree has its outer cards and limbs.
 - **Alpha cut** (fix 2, `foliage::leaf_cut`): 0.5 where a leaf is drawn as large as its texels, easing
@@ -2183,4 +2184,12 @@ the distance to a hard edge.
 A fading mesh needs its own origin: Bevy measures the dither fade from a mesh's origin,
 not from its box, so geometry in world coordinates under an identity transform
 disappears a few hundred meters from the middle of the map while its shadow stays.
-`coast_look::spawn_tile` gives each tile its own.
+`mesh_util::detail_pieces` gives every detail layer one: each surface's layer is
+moved about its own middle, and one wider than 128 m (a street run, a park) is cut
+into squares of that size first. Spawn detail through it (`spawn_geometry`,
+`cell_jobs::spawn_meshes`, `chunk_jobs::spawn_layer`), never by hand with a
+`band_range` on world coordinates. The culling measures from the same point
+(`use_aabb: false`), so a layer is never culled while its dither still shows it.
+[r45-homes] Until then only the shore's rocks had their own origin: window frames,
+sills, rails, AC units and cables were missing on every building and street more
+than about 300 m from the middle of the map, and the Mid layer past 700 m.
