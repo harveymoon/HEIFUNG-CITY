@@ -803,7 +803,7 @@ fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], night: bool) {
             Spread::Lounger => {
                 // Folded flat, on four legs, a pad for the head.
                 g.part(Matte).boxed(Vec3::new(p.x, LOUNGER_TOP - 0.04, p.y), Vec3::new(0.65, 0.08, 1.9), towel_yaw, rgba(WHITE));
-                g.part(Matte).boxed(Vec3::new(p.x - along.x * 0.62, LOUNGER_TOP + 0.02, p.y - along.y * 0.62), Vec3::new(0.46, 0.05, 0.30), towel_yaw, rgba(col));
+                g.part(Matte).boxed(Vec3::new(p.x - along.x * 0.56, LOUNGER_TOP + 0.02, p.y - along.y * 0.56), Vec3::new(0.46, 0.05, 0.30), towel_yaw, rgba(col));
                 for (s, t) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
                     let leg = *p + along * (s * 0.80) + along.perp() * (t * 0.27);
                     g.part(Matte).boxed(Vec3::new(leg.x, 0.16, leg.y), Vec3::new(0.05, 0.26, 0.05), towel_yaw, rgba(WHITE));
@@ -846,43 +846,44 @@ fn beach_water(g: &mut Geometry, shore: bool, state: &BeachLook, seed: u64, drop
         let s = ((h % 1000) as f32 / 1000.0) * (u1 - u0 - 6.0) + u0 + 3.0;
         let out = 3.0 + ((h >> 10) % 1000) as f32 / 1000.0 * 22.0;
         let p = across * s + sea * (v1 + out);
-        let y = -drop;
         // [r19-flagsR] (Harvey's flag FL11: "trash or some boxes out at sea")
-        // [r45-people] Head and shoulders out of the water, the same people
-        // as on the sand; a ripple of foam around them, and a float ring on
-        // some.
+        // [r45-people] The same people as on the sand, the head out of the
+        // water, and the chest too on those held up by a float ring. (The
+        // water draws its own foam around them.)
         let age = 9 + ((h >> 24) % 56) as u8;
         let yaw = ((h >> 40) % 1000) as f32 / 1000.0 * std::f32::consts::TAU;
+        let ring = h % 3 == 0;
+        let y = if ring { 0.26 } else { 0.0 } - drop;
         g.people.push(StandIn::new(h, age, nd_sim::Tier::ALL[((h >> 34) % 3) as usize], Vec3::new(p.x, y, p.y), yaw).as_(Duty::Swim, Stance::Swim));
-        g.lod(crate::surface::Lod::Near, |g| {
-            let m = g.part(Matte);
-            let foam = rgba([0.85, 0.88, 0.9]);
-            for k in 0..6 {
-                let a = k as f32 / 6.0 * std::f32::consts::TAU + (h % 7) as f32;
-                let (q0, q1) = (p + Vec2::from_angle(a) * 0.36, p + Vec2::from_angle(a + 0.6) * 0.36);
-                m.tube_capped(Vec3::new(q0.x, y + 0.005, q0.y), Vec3::new(q1.x, y + 0.005, q1.y), 0.025, 3, false, false, foam);
-            }
-        });
-        if h % 3 == 0 {
-            // A float ring round them.
-            let col = rgba(BRIGHT[((h >> 30) % BRIGHT.len() as u64) as usize]);
-            let r = 0.42;
-            for k in 0..8 {
-                let a0 = k as f32 / 8.0 * std::f32::consts::TAU;
-                let a1 = (k + 1) as f32 / 8.0 * std::f32::consts::TAU;
-                let (q0, q1) = (p + Vec2::from_angle(a0) * r, p + Vec2::from_angle(a1) * r);
-                g.part(Matte).tube_capped(Vec3::new(q0.x, y + 0.04, q0.y), Vec3::new(q1.x, y + 0.04, q1.y), 0.09, 3, false, false, col);
-            }
+        if ring {
+            let chest = p + Vec2::from_angle(yaw) * 0.04;
+            float_ring(g.part(Matte), Vec3::new(chest.x, 0.02 - drop, chest.y), yaw, rgba(BRIGHT[((h >> 30) % BRIGHT.len() as u64) as usize]));
         }
     }
     // Buoys marking the swimming area.
     let buoys = if shore { ((u1 - u0) / 9.0).floor() as i32 } else { -1 };
     for i in 0..=buoys {
         let p = across * (u0 + i as f32 * (u1 - u0) / buoys.max(1) as f32) + sea * (v1 + 30.0);
-        g.part(Matte).cylinder(p, 0.3, 0.3, -drop - 0.1, -drop + 0.35, 8, rgba([0.95, 0.75, 0.1]));
+        // (Round, or they are boxes out at sea.)
+        let round = [(0.1, -0.2), (0.27, -0.08), (0.3, 0.05), (0.25, 0.2), (0.1, 0.33)].map(|(r, y)| crate::mesh::MeshData::ngon(p, r, 10, 0.0, y - drop));
+        g.part(Matte).strip(&round, rgba([0.95, 0.75, 0.1]));
         if state.night {
             g.part(Glow).boxed(Vec3::new(p.x, -drop + 0.45, p.y), Vec3::splat(0.12), 0.0, rgba([1.6, 1.0, 0.2]));
         }
+    }
+}
+
+/// A blown-up ring on the water, six broad stripes, big enough for whoever
+/// hangs in it by the arms.
+fn float_ring(m: &mut crate::mesh::MeshData, at: Vec3, turn: f32, color: [f32; 4]) {
+    use std::f32::consts::TAU;
+    let cut = |a: f32| -> Vec<Vec3> {
+        let out = Vec3::new(a.cos(), 0.0, a.sin());
+        (0..6).map(|k| (k as f32 / 6.0 * TAU).sin_cos()).map(|(s, c)| at + out * (0.34 + 0.1 * c) + Vec3::Y * (0.1 * s)).collect()
+    };
+    for k in 0..6 {
+        let a = turn + k as f32 / 6.0 * TAU;
+        m.strip(&[cut(a), cut(a + TAU / 12.0), cut(a + TAU / 6.0)], if k % 2 == 0 { color } else { rgba(WHITE) });
     }
 }
 
@@ -1368,7 +1369,7 @@ mod swimmer_tests {
         };
         let g = of(12);
         assert_eq!(g.people.len(), 12);
-        assert!(g.people.iter().all(|p| p.key.duty == Duty::Swim && p.key.stance == Stance::Swim && p.at.y == -1.0 && p.at.z > 10.0));
+        assert!(g.people.iter().all(|p| p.key.duty == Duty::Swim && p.key.stance == Stance::Swim && (-1.0..-0.7).contains(&p.at.y) && p.at.z > 10.0));
         assert!(g.people.iter().any(|p| p.key.child) || g.people.iter().any(|p| p.key.years < 30), "of all ages");
         // Rings around some, and the buoys: nothing else.
         let tops = |g: &Geometry| g.get(Matte).positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);

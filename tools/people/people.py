@@ -53,6 +53,7 @@ import pictures  # noqa: E402
 import raster  # noqa: E402
 import rig as rg  # noqa: E402
 import source as so  # noqa: E402
+import trims as tr  # noqa: E402
 import wardrobe as wd  # noqa: E402
 
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
@@ -487,7 +488,9 @@ def build(only):
             ps.append(p)
             ns.append(nr)
             ts.append(made[n].tris + at)
-            solid.append((made[n].band != hr.LOCK) | (n not in hr.STYLES))
+            # (A hood that is up does not lie on the back as well.)
+            down = n == "hoodie" and "hood" in o
+            solid.append(((made[n].band != hr.LOCK) | (n not in hr.STYLES)) & ((made[n].band % ct.INSIDE != tr.HOOD_DOWN) | (not down)))
             at += len(p)
         a = raster.open_sky(np.concatenate(ps), np.concatenate(ns), np.concatenate(ts), np.concatenate(solid), dirs, 40)
         for n in o:

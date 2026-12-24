@@ -243,7 +243,10 @@ def coat_collar(cut, base, notch, stand=0.34, fall=0.62, front=0.70, band=5, m=2
     return strip(cut, base, path, sec, _neck_side, band, (0, 5, 6), over=(4, 5, 3, 0.07), rim=4)
 
 
-def hood_down(cut, base, band=6, m=30, big=1.0):
+HOOD_DOWN = 6  # its band
+
+
+def hood_down(cut, base, band=HOOD_DOWN, m=30, big=1.0):
     """A hood lying on the back and the shoulders, open to the front."""
     loop, a = neck(cut, base)
     path, t = evenly(loop, base, m, closed=True)

@@ -10,6 +10,9 @@ from cuts import ARM_L, ARM_R, LEG_L, LEG_R, TORSO, Cut, Hem, folds, from_edge, 
 # Heights count from the hip joints. Where a top's own cloth leaves the suit
 # and hangs on by itself: over the hips, above where the legs part.
 HIPS = 0.42
+# How wide a hoodie's neck is at the sides and at the throat: its hood hangs
+# from there, up or down.
+HOODIE_NECK = (0.76, 0.84)
 
 
 def neckline(kit, p, wide, front):
@@ -121,7 +124,7 @@ def shirt(kit):
 
 
 def hoodie(kit):
-    return top(kit, "hoodie", 1.93, -0.10, wide=0.76, front=0.84, room=1.45, sleeve_room=0.12, cuffs=True, seed=5, trims=[tr.hood_down])
+    return top(kit, "hoodie", 1.93, -0.10, *HOODIE_NECK, room=1.45, sleeve_room=0.12, cuffs=True, seed=5, trims=[tr.hood_down])
 
 
 def workjacket(kit):

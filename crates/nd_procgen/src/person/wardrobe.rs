@@ -76,12 +76,20 @@ impl Garment {
 /// Whoever has none of these on is barefoot.
 pub const SHOES: [&str; 3] = ["sneakers", "shoes", "boots"];
 
+/// What is over the hair: it lies flat under a hat, long hair comes out below
+/// it; a raised hood has all of it inside.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OverHead {
+    Nothing,
+    Hat,
+    Hood,
+}
+
 pub struct Dressed {
     pub on: Vec<Garment>,
     pub short_sleeves: bool,
     pub bare_shins: bool,
-    /// Something is on the head that hair lies flat under.
-    pub hat: bool,
+    pub over_head: OverHead,
     /// What a bag, an umbrella or a bike may match.
     pub accent: Rgb,
     /// An apron over it: the part of it that hangs free.
@@ -742,7 +750,7 @@ pub fn dress(k: &PersonKey, h: u64, hood_up: bool) -> Dressed {
         Duty::Own if !hood_up => w.hat(o),
         _ => w.duty_hat(),
     };
-    let has_hat = hood_up || hat.is_some();
+    let over_head = if hood_up { OverHead::Hood } else if hat.is_some() { OverHead::Hat } else { OverHead::Nothing };
     on.extend(hat);
     on.extend(match k.duty {
         Duty::Guard => Some(w.sunglasses()),
@@ -758,7 +766,7 @@ pub fn dress(k: &PersonKey, h: u64, hood_up: bool) -> Dressed {
     }
     let bag = if w.t(180) < 0.25 { accent(k.fav[1]) } else if w.t(180) < 0.60 { dyed(k.fav[1]) } else { w.one(181, &[BLACK, BLACK, NAVY, CHARCOAL, OLIVE, [120, 92, 66]]) };
     let apron = on.iter().map(Garment::main).find(|c| c.pattern == Pattern::Apron).map(|c| c.second);
-    Dressed { on, short_sleeves, bare_shins, hat: has_hat, accent: worn(bag, k.wear), apron }
+    Dressed { on, short_sleeves, bare_shins, over_head, accent: worn(bag, k.wear), apron }
 }
 
 #[cfg(test)]

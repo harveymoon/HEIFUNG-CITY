@@ -780,7 +780,7 @@ fn weather_color(base: vec3<f32>, world: vec3<f32>, n: vec3<f32>, aux: vec2<f32>
 }
 "#;
 
-const WEATHER_MAIN_SRC: &str = r#"
+pub(super) const WEATHER_MAIN_SRC: &str = r#"
 #ifdef DISTANCE_FOG
 // The sun's glow in the haze in front of a far slope that lies in shade. The
 // haze takes the glow away wherever its last point is shaded, right close up

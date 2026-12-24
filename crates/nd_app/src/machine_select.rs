@@ -11,9 +11,9 @@
 //! - **The crews at work, drawn where they work** ([`crew_spots`]): the
 //!   sim has a site's or a clean-up's crew inside the job while at work
 //!   (real citizens of a contractor, or labourers a firm from out of town
-//!   hired at the gate); here each gets a spot on the ground round the
-//!   footprint, up on the slab being worked, or by an excavator on the dig
-//!   front, which the people renderer draws them at with their own figure
+//!   hired at the gate); here each gets a spot where the site as drawn
+//!   has room, in the yard or up on the deck being worked, or by an
+//!   excavator on the dig front, which the people renderer draws them at with their own figure
 //!   and the click picks them at. The hybrid rule: the sim decides who is
 //!   there; the drawing only places them.
 //! - **The operators in their cabs** ([`cab_seats`]): the crane's operator
@@ -24,6 +24,7 @@
 
 use std::collections::HashMap;
 use std::f32::consts::TAU;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use bevy::math::Vec3;
@@ -79,14 +80,22 @@ pub fn cab_seats() -> HashMap<CitizenId, (Vec3, f32)> {
 /// onto the lot).
 static SLABS: Mutex<Option<HashMap<BuildingId, Vec<Vec3>>>> = Mutex::new(None);
 
+/// Counts the changes to [`SLABS`]: the crews are placed anew when it moves.
+static SLABS_DRAWN: AtomicU64 = AtomicU64::new(0);
+
+pub fn slabs_drawn() -> u64 {
+    SLABS_DRAWN.load(Ordering::Relaxed)
+}
+
 /// Keep site `id`'s footholds (None: it is no site, or no longer).
 pub fn keep_slab(id: BuildingId, spots: Option<Vec<Vec3>>) {
     if let Ok(mut m) = SLABS.lock() {
         let m = m.get_or_insert_default();
-        match spots {
-            Some(v) => m.insert(id, v),
-            None => m.remove(&id),
-        };
+        let (now, before) = (spots.is_some(), m.remove(&id).is_some());
+        m.extend(spots.map(|v| (id, v)));
+        if now || before {
+            SLABS_DRAWN.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -157,15 +166,14 @@ pub struct CrewSpot {
 
 /// [r34-builders] The crews at work on building sites and clean-ups, each
 /// at a spot of their own (and facing their work): where the site as drawn has
-/// room, one of two up on the deck being worked (the rest are at work inside; a
-/// site not drawn yet: around the footprint, between it and the fence), or by
-/// an excavator on the dig front.
+/// room, one of two up on the deck being worked (the rest are at work inside),
+/// or by an excavator on the dig front.
 /// Operators up in a cab are not here (`cab_seats`). Worked out once a
 /// sim minute.
 pub fn crew_spots(w: &World) -> HashMap<CitizenId, CrewSpot> {
-    type Cache = ((u64, u64, usize), HashMap<CitizenId, CrewSpot>);
+    type Cache = ((u64, u64, usize, u64), HashMap<CitizenId, CrewSpot>);
     static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
-    let key = (w.clock.tick, w.buildings.len() as u64 ^ (w.cleanups.len() as u64) << 32, w.citizens.len());
+    let key = (w.clock.tick, w.buildings.len() as u64 ^ (w.cleanups.len() as u64) << 32, w.citizens.len(), slabs_drawn());
     if let Ok(c) = CACHE.lock() {
         if let Some((k, v)) = c.as_ref() {
             if *k == key {
@@ -177,50 +185,21 @@ pub fn crew_spots(w: &World) -> HashMap<CitizenId, CrewSpot> {
     let mut out = HashMap::new();
     let turn = w.clock.tick / 25;
     let slabs = SLABS.lock().ok();
-    for (id, b) in w.buildings.iter() {
-        if b.construction.is_none() || b.demolition.is_some() {
-            continue;
-        }
-        let crew = w.site_crew(id);
-        if crew.is_empty() {
-            continue;
-        }
-        let op = w.crane_operator(id);
-        let here: Vec<CitizenId> = crew.into_iter().filter(|c| w.at_work_on(*c, id) && Some(*c) != op).collect();
-        if here.is_empty() {
-            continue;
-        }
-        let Some(lot) = w.building_lot(id) else { continue };
-        let foot = w.footprint(id).map(|l| l.polygon.clone()).unwrap_or_else(|| lot.polygon.clone());
-        let c = lot.center;
-        let slab = slabs.as_ref().and_then(|m| m.as_ref()?.get(&id));
-        for (i, cid) in here.into_iter().enumerate() {
+    for (id, spots) in slabs.iter().filter_map(|m| m.as_ref()).flatten() {
+        let site = w.buildings.get(*id).is_some_and(|b| b.construction.is_some() && b.demolition.is_none());
+        let Some(lot) = w.building_lot(*id).filter(|_| site) else { continue };
+        let op = w.crane_operator(*id);
+        let here = w.site_crew(*id).into_iter().filter(|c| w.at_work_on(*c, *id) && Some(*c) != op);
+        // (Each foothold is one person's; they change them with the turn.)
+        for (i, cid) in here.take(spots.len()).enumerate() {
             let seed = w.citizens.get(cid).map_or(0, |x| x.seed);
-            // (Each foothold is one person's; they change them with the turn.)
-            if let Some(v) = slab {
-                if i >= v.len() {
-                    break;
-                }
-                let p = v[(i + turn as usize) % v.len()];
-                let at = SVec2::new(p.x, p.z);
-                let facing = (c - at).to_angle() + (nd_sim::pedestrians::hash01(seed, turn, 0x520) - 0.5) * 2.4;
-                out.insert(cid, CrewSpot { at, facing, floor: Some(p.y) });
-                continue;
-            }
-            let a = nd_sim::pedestrians::hash01(seed, turn, 0x51E) * TAU;
-            let dir = SVec2::from_angle(a);
-            let reach = |poly: &[SVec2]| poly.iter().map(|p| (*p - c).dot(dir)).fold(0.0f32, f32::max);
-            let (f, l) = (reach(&foot), reach(&lot.polygon) * 0.92);
-            let d = if l > f + 2.5 { f + 1.2 + (l - f - 2.2) * nd_sim::pedestrians::hash01(seed, turn, 0x51F) } else { f + 0.8 };
-            let mut p = c + dir * d;
-            if !nd_sim::zoning::point_in_polygon(p, &lot.polygon) {
-                let front = lot.front_dir.normalize_or_zero();
-                p = lot.entrance() - front * 3.0 + front.perp() * (i as f32 * 1.1);
-            }
-            let to = c - p;
-            out.insert(cid, CrewSpot { at: p, facing: to.y.atan2(to.x), floor: None });
+            let p = spots[(i + turn as usize) % spots.len()];
+            let at = SVec2::new(p.x, p.z);
+            let facing = (lot.center - at).to_angle() + (nd_sim::pedestrians::hash01(seed, turn, 0x520) - 0.5) * 2.4;
+            out.insert(cid, CrewSpot { at, facing, floor: Some(p.y) });
         }
     }
+    drop(slabs);
     for j in &w.cleanups {
         let Some(anchor) = j.anchor else { continue };
         let crew = w.cleanup_crew(j.id);

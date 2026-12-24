@@ -142,11 +142,13 @@ only cut where clothes leave it open: no file holds an unclothed body.
   leaves a band out (`Garment::without`) leaves out its lining too.
 - **Hair** (`hair.py`): a shell that follows the strands from where they part
   to the hairline, loose locks over it, and balls and tails. 15 heads of hair
-  and a beard for the sim's seven styles, and two flat cuts (short and long)
-  for under any hat or hood, with nothing inside the hats' lines (`CAP`,
-  `BEANIE`). The part of a
-  head that lies well under any hair is a band of its own (`SCALP`), left out
-  where there is some.
+  and a beard for the sim's seven styles, and two flat cuts for under a hat
+  (long hair comes out below it; a raised hood has all of it inside), with
+  nothing inside the hats' lines (`CAP`, `BEANIE`). The part of a head that lies
+  well under any hair is a band of its own (`SCALP`), left out where there is
+  some. A hoodie's hood when it is up is here as well: a dome that goes with the
+  head, and cloth from there to the hoodie's neckline that goes more and more
+  with the hoodie, or a bowed head left a gap at the nape.
 - **Levels.** The near level is thinned out of the closest one, both halves of
   a face alike (`meshops.decimate(mirror=)`), and lit by the mean normal of all
   that each of its vertices stands for (`write_part`), or a face became a
@@ -229,9 +231,12 @@ the normals of back faces: the surface shader does, but for hair.)
 **Everyone else.** Nobody drawn is another kind of figure. Who is out as a
 citizen is drawn by `citizens.rs`, dressed for what they do there (`duty_of`,
 `Crowd::duties`: site and clean-up crews, crane operators, cooks, bathers), and
-stands where they work (`Crowd::spots`, `Crowd::floors`: a slab, a metro's
-platform in the Underground view; whoever has the middle seat of a beach spot
-with a lounger lies on it, `shore::spread_at`). All others are an entity with a
+stands where they work (`Crowd::spots`, `Crowd::floors`: a metro's platform in
+the Underground view; whoever has the middle seat of a beach spot with a lounger
+lies on it, `shore::spread_at`). A building site's crew has footholds measured on
+the site as it is drawn (`construction.rs` `foothold`: level ground or the deck
+being worked, open sky, room all around), one for each; whoever is left over is
+at work inside, and before a site is drawn all are. All others are an entity with a
 `stand_ins::Someone` (a key, a size, a seed, walking or not, hidden or not)
 placed by its `Transform`; `stand_ins::sync_stand_ins` gives them their far
 figures and puts them among the near figures' candidates. They are:
@@ -1052,7 +1057,10 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
   "thin wisps" of the round-2 review, and Bevy's fixed 4 x 4 pattern sat on the Mid cards as a still
   checkerboard). The foliage shader measures the level from each vertex (the CPU still culls a layer
   by its box, `use_aabb`) and dithers with noise that moves every frame (`range_drop`), so TAA
-  resolves the fade. The other materials have the same origin rule (filed in todo.md). Street trees'
+  resolves the fade. The other materials have the same origin rule (filed in todo.md), but for the
+  weathered surfaces and those with the chase camera's cut: they do not dither a fade, in no pass
+  ([r45-people]: their prepass did, so a chunk's detail was missing from it and took the light of
+  whatever lay behind it, a bench that of the person sitting on it). Street trees'
   detail layers go in a dressing cell of their run (`street::draw_furniture`; the street mesh's own
   detail layers are never spawned), so a street tree has its outer cards and limbs.
 - **Alpha cut** (fix 2, `foliage::leaf_cut`): 0.5 where a leaf is drawn as large as its texels, easing

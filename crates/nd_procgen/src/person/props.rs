@@ -15,6 +15,7 @@ use crate::people_near::{Carry, NearKey};
 use crate::MeshData;
 use glam::Vec3;
 use nd_people::{bone, point};
+use nd_sim::geom::smoothstep;
 use std::f32::consts::TAU;
 
 type Rgb = [f32; 3];
@@ -409,22 +410,25 @@ impl Build<'_> {
         let hip = self.rig.side(0, bone::THIGH).y;
         let (wide, top, low) = (0.185, hip + 0.035, hip - 0.40);
         let (rows, cols) = (self.sides(3, 6), self.sides(6, 12));
-        // As far out as the front of them is, and hanging from there.
+        let down = |r: f32| r / rows as f32;
+        let (y, z) = (|r: f32| top + (low - top) * down(r), |r: f32, i: usize| wide * (i as f32 / cols as f32 * 2.0 - 1.0) * (1.0 + 0.05 * down(r)));
         let front = |y: f32, z: f32| trunk.hit(Vec3::new(1.0, y, z), Vec3::NEG_X).map(|p| p.0.x);
-        let edge: Vec<Vec3> = (0..=cols)
-            .map(|i| {
-                let z = wide * (i as f32 / cols as f32 * 2.0 - 1.0);
-                Vec3::new(front(top, z * 0.86).unwrap_or(0.02) + 0.006, top, z)
-            })
-            .collect();
-        let most = edge.iter().map(|p| p.x).fold(0.0, f32::max);
-        let at = |r: usize, i: usize| {
-            let f = r as f32 / rows as f32;
-            let p = edge[i];
-            // It stands off the thighs and hangs in shallow folds.
-            let off = (p.x + (most - p.x) * 0.55 * f) + 0.030 * f + 0.007 * f * (p.z * 42.0).sin();
-            Vec3::new(off, top + (low - top) * f, p.z * (1.0 + 0.05 * f))
-        };
+        // As far out as the front of them is, and hanging from there in
+        // shallow folds, or from wherever the thighs hold it off below.
+        let edge: Vec<f32> = (0..=cols).map(|i| front(top, z(0.0, i) * 0.86).unwrap_or(0.02) + 0.006).collect();
+        let most = edge.iter().copied().fold(0.0, f32::max);
+        let mut hang = vec![edge.clone()];
+        for r in (1..=rows).map(|r| r as f32) {
+            let over = &hang[hang.len() - 1];
+            let x = |i: usize| {
+                let folds = 0.030 + 0.007 * (z(r, i) * 42.0).sin();
+                let held = [r - 0.5, r].into_iter().filter_map(|r| front(y(r), z(r, i))).fold(0.0, f32::max) + 0.012;
+                (edge[i] + ((most - edge[i]) * 0.55 + folds) * down(r)).max(held).max(over[i])
+            };
+            let row = (0..=cols).map(x).collect();
+            hang.push(row);
+        }
+        let at = |r: usize, i: usize| Vec3::new(hang[r][i], y(r as f32), z(r as f32, i));
         let v0 = self.mark();
         for r in 0..rows {
             for i in 0..cols {
@@ -434,11 +438,11 @@ impl Build<'_> {
             }
         }
         self.done_in(v0, bone::PELVIS, Stuff::Cloth, Fabric::Canvas);
-        // The further down, the more each half goes with the thigh behind it.
+        // Below the hips each half goes with the thigh behind it.
         let thigh = [0, 1].map(|s| (bone::SIDE[s] + bone::THIGH) as u8);
         for i in v0..self.m.positions.len() {
             let [_, y, z] = self.m.positions[i];
-            let (down, right) = (((top - y) / (top - low)).clamp(0.0, 1.0) * 0.85, (0.5 + 0.5 * z / wide).clamp(0.0, 1.0));
+            let (down, right) = (smoothstep(0.0, 0.16, top - y) * 0.94, smoothstep(-0.075, 0.075, z));
             let w = [(1.0 - down) * 255.0, down * (1.0 - right) * 255.0].map(|w| w.round() as u8);
             self.m.aux[i] = rig_aux([bone::PELVIS as u8, thigh[0], thigh[1], 0], [w[0], w[1], 255 - w[0] - w[1], 0], Stuff::Cloth);
         }
@@ -768,6 +772,34 @@ mod tests {
                         sunk += trunk.hit(p + n * 0.05, -n).is_some_and(|h| (h.0 - p).dot(n) > 0.002) as usize;
                     }
                     assert!(sunk * 12 <= faces.len(), "{carry:?} {base:?} {what}: {sunk} of {} pieces under the cloth", faces.len());
+                }
+            }
+        }
+    }
+
+    /// A cook's thighs stay behind the apron, whichever leg they stand on (one
+    /// came out through its edge).
+    #[test]
+    fn an_apron_hangs_over_the_thighs() {
+        for (woman, build, years) in [(true, 0u8, 24u8), (true, 1, 31), (true, 2, 55), (false, 0, 24), (false, 1, 31), (false, 2, 60)] {
+            let base = PersonKey { woman, build, years, duty: Duty::Cook, ..PersonKey::default() };
+            let look = Look::of(&base, Some(3));
+            for level in [Level::Near, Level::Closest] {
+                let mut m = look.mesh(level);
+                let trousers = m.clone();
+                add(&mut m, &NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }, face: 3 }, &look, level);
+                let apron = rgba(look.apron.expect("a cook's apron"));
+                let faces: Vec<_> = m.indices[trousers.indices.len()..].chunks_exact(6).filter(|q| m.colors[q[0] as usize] == apron).collect();
+                assert!(faces.len() >= 18, "{base:?}: {} pieces", faces.len());
+                for seed in 0..24u32 {
+                    let bones = pose::bones(&look.rig, &Act { seed, time: seed as f32 * 3.7, ..Act::default() });
+                    let trunk = Trunk::of(&trousers, &bones);
+                    let through = faces.iter().filter(|q| {
+                        let p = [q[0], q[1], q[2], q[5]].map(|i| pose::pose_vertex(m.positions[i as usize].into(), Vec3::Y, m.aux[i as usize], &trunk.bones).0).iter().sum::<Vec3>() / 4.0;
+                        trunk.hit(p + Vec3::X * 0.5, Vec3::NEG_X).is_some_and(|h| h.0.x > p.x)
+                    });
+                    let through = through.count();
+                    assert!(through == 0, "{base:?} {level:?} seed {seed}: a leg through {through} of {} pieces", faces.len());
                 }
             }
         }

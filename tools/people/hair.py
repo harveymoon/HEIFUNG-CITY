@@ -11,7 +11,8 @@ import numpy as np
 
 import meshops as mo
 import rig as rg
-from cuts import INSIDE, smoothstep, unit
+import wardrobe as wd
+from cuts import INSIDE, piece, smoothstep, unit
 
 CENTER = np.array([0.0, 7.55, 0.40])  # the middle of the skull on the reference
 AXIS = 0.42  # and how far ahead its axis is
@@ -791,68 +792,101 @@ def beard(kit, faces):
     return g.done()
 
 
+def sewn_on(kit, off, turn):
+    """Places on the cloth of the hoodie, `off` outside its neckline and `turn`
+    degrees around the neck (0 in front): shares of the source's vertices, the
+    way the cloth faces, and the weights of the bones it goes with."""
+    suit = kit.ref.cc
+    m, tris = piece(kit, wd.neckline(kit, suit, *wd.HOODIE_NECK) - off)
+    p = m(suit)
+    loop = np.array(max(mo.loops(tris), key=lambda l: p[l, 1].mean()))
+    c = kit.ref.h("neck") + [0, 0, 0.10]
+    a = np.degrees(np.arctan2(p[loop, 0] - c[0], p[loop, 2] - c[2]))
+    order = np.argsort(a)
+    a, loop = a[order], loop[order]
+    a, loop = np.concatenate([a[-1:] - 360, a, a[:1] + 360]), np.concatenate([loop[-1:], loop, loop[:1]])
+    i = np.clip(np.searchsorted(a, turn) - 1, 0, len(a) - 2)
+    f = (turn - a[i]) / np.maximum(a[i + 1] - a[i], 1e-9)
+    on = m.then(mo.Mix(np.stack([loop[i], loop[i + 1]], 1), np.stack([1 - f, f], 1)))
+    return kit.cc.then(on), unit(on(kit.ref.nc)), on(kit.w)
+
+
 def hood(kit, faces):
-    """The hood of a hoodie, up: a dome over the head that runs down beside
-    the cheeks to the collar, its edge turned in."""
+    """The hood of a hoodie, up: a dome over the head, its cloth falling from
+    there onto the neckline it is sewn to, open around the face."""
     g = Grow(kit, "hood", faces)
     M, e = AROUND, eyes(kit)
     mid = np.array([0.0, 7.45, 0.34])
     az = np.linspace(180, -180, M + 1)[:-1]  # From behind, around by the left.
     a = np.abs(az)
-    FACE = 62.0  # Columns nearer to the front end over the forehead.
+    # Columns nearer to the front end over the forehead. (The last that does
+    # not is an even one: the near level has every other.)
+    FACE = 50.0
     face = a < FACE
     # How far the dome reaches: ahead over the forehead, aside, behind.
     ahead = np.where(a < 90, 1.27, 1.20)
     wide = lambda rad: np.stack([np.sin(rad) * 1.0, np.cos(rad) * ahead], 1)
     brow = e + np.interp(a, [0, 20, 40, FACE], [0.66, 0.64, 0.46, 0.09])
-    collar = np.interp(a, [FACE, 100, 180], [5.62, 5.86, 5.98])
-    rows, ups = [], (0.16, 0.34, 0.52, 0.70, 0.86, 1.0)
+    rows, ups = [], (0.10, 0.22, 0.34, 0.46, 0.58, 0.70, 0.81, 0.91, 1.0)
     for f in ups:
         # Down the dome to the brow line (or to its middle, beside and behind).
         low = np.arccos(np.clip((np.where(face, brow, mid[1]) - mid[1]) / 1.20, -1, 1))
         phi = low * f
         flat = wide(np.radians(az)) * np.sin(phi)[:, None]
         rows.append(np.stack([flat[:, 0], mid[1] + np.cos(phi) * 1.20 + 0.0 * a, mid[2] + flat[:, 1]], 1))
-    downs = (0.22, 0.46, 0.70, 0.88, 1.0)
+    # From there down to the seam, where its two edges nearly meet; over the
+    # neck band, and into the cloth beyond it, so that no gap opens in any body
+    # or pose.
+    GAP, v = 13.0, kit.ref.v
+    turn = np.sign(az) * (180 - (180 - a) * (180 - GAP) / (180 - FACE))
+    turn = np.where(face, np.sign(az + 1e-9) * GAP, turn)
+    seams = [(sewn_on(kit, off, turn), lift) for off, lift in ((0.03, 0.27), (0.22, 0.17), (0.32, -0.04))]
+    seat = [m(v) + n * lift for (m, n, _), lift in seams]
+    d, s = rows[-1], seat[0]
+    far = np.linalg.norm(s - d, axis=1, keepdims=True)
+    fall = np.array([0, -1.0, 0]) * far
+    # (It lands on the shoulders; in front it hangs.)
+    lands = unit(np.array([0, -1.0, 0]) + unit((s - kit.ref.h("neck")) * [1, 0, 1]) * (0.75 * smoothstep(40, 110, a))[:, None]) * far * 0.75
+    downs = (0.14, 0.29, 0.45, 0.61, 0.76, 0.89, 1.0)
     for f in downs:
-        y = mid[1] * (1 - f) + collar * f
-        # The opening closes toward the chin; what is behind it spreads out.
-        edge = np.interp(f, [0, 0.45, 0.8, 1.0], [FACE, 57, 42, 30])
-        turn = np.sign(az) * (180 - (180 - a) * (180 - edge) / (180 - FACE))
-        narrow = np.interp(f, [0, 0.3, 0.7, 1.0], [1.0, 1.01, 0.90, 0.80])
-        flat = wide(np.radians(turn)) * narrow
-        flat[:, 1] = np.where(flat[:, 1] > 0, flat[:, 1] * np.interp(f, [0, 1], [1.0, 0.80]), flat[:, 1] * np.interp(f, [0, 0.5, 1], [1.0, 0.96, 0.92]))
-        rows.append(np.stack([flat[:, 0], y, mid[2] + flat[:, 1]], 1))
-    v = kit.ref.v
-    skin = np.unique(kit.body_tris[faces])
-    low_skin = skin[v[skin, 1] < 6.1]
+        rows.append(d * (1 + 2 * f) * (1 - f) ** 2 + fall * f * (1 - f) ** 2 + s * f * f * (3 - 2 * f) + lands * f * f * (f - 1))
+    rows += seat[1:]
+    # Where each row goes with the head, and where with the neckline.
+    sewn = np.concatenate([np.zeros(len(ups)), smoothstep(0.0, 1.0, np.array(downs)), [1.0, 1.0]])
+    follows = np.concatenate([np.zeros(len(ups)), smoothstep(0.10, 0.95, np.array(downs)), [1.0, 1.0]])
+    at_seam = lambda r: seams[max(r - (len(rows) - 3), 0)][0]
+    weights = []
 
-    def hold(p):
-        """Each place as an offset from the head, the lowest from the neck."""
+    def hold(p, r, cols):
+        """Each place of row `r` as an offset from the head's surface, the
+        lower ones more and more from the seam's."""
         up = p.copy()
         up[:, 1] = np.maximum(p[:, 1], 6.75)
-        m, q = g.scalp.hits(unit(up - CENTER))
-        near = np.array([low_skin[np.argmin(((v[low_skin] - x) ** 2).sum(1))] for x in p])
-        b = smoothstep(6.9, 5.9, p[:, 1])
-        mix = mo.Mix(np.concatenate([m.idx, near[:, None]], 1), np.concatenate([m.w * (1 - b)[:, None], b[:, None]], 1))
+        m, _ = g.scalp.hits(unit(up - CENTER))
+        to, _, w = at_seam(r)
+        mix = mo.Mix(np.concatenate([m.idx, to.idx[cols]], 1), np.concatenate([m.w * (1 - sewn[r]), to.w[cols] * sewn[r]], 1))
+        w = w[cols] * follows[r]
+        w[:, rg.INDEX["head"]] += 1 - follows[r]
+        weights.append(w)
         return mix, p - mix(v)
 
     top = np.array([mid + [0, 1.20, 0]])
-    mix, off = hold(top)
+    mix, off = hold(top, 0, np.array([0]))
     top_id = g.add(mix, off, 0, np.array([[0, 1.0, 0]]), 1.0)
-    ids, uv = [], []
+    ids, uv, run = [], [], 0.0
     for r, p in enumerate(rows):
-        mix, off = hold(p)
+        mix, off = hold(p, r, np.arange(M))
         out = unit((p - mid) * [1, 0.25 if r >= len(ups) else 1.0, 1])
         ids.append(g.add(mix, off, 0, out, 1.0) + np.arange(M))
-        run = (r + 1) * 0.028
+        run += np.linalg.norm(p - (rows[r - 1] if r else top), axis=1)[~face].mean() * 0.1
         uv.append(np.stack([np.arange(M + 1) * 0.62 / M, np.full(M + 1, run)], 1))
     I = np.array([np.append(x, x[0]) for x in ids])
     has = ~face
-    on = np.array([np.ones(M, bool)] * (len(ups) - 1) + [has & np.roll(has, -1)] * len(downs))
-    whole = np.array([False] * (len(ups) - 1) + [True] * len(downs))
+    below = len(rows) - len(ups)
+    on = np.array([np.ones(M, bool)] * (len(ups) - 1) + [has & np.roll(has, -1)] * below)
+    whole = np.array([False] * (len(ups) - 1) + [True] * below)
     grid = Grid(I, np.array(uv), on, top_id, HOOD, whole)
-    grid.near, grid.far = [0, 2, 3, 5, 7, 9, 10], None  # (Only near figures put it up.)
+    grid.near, grid.far = [1, 3, 5, 8, 11, 13, 15, 17], None  # (Only near figures put it up.)
     g.grids.append(grid)
     # The edge around the face, turned in.
     c = np.nonzero(face)[0]
@@ -860,17 +894,22 @@ def hood(kit, faces):
     n0 = len(ups) - 1
     path = [(r, first) for r in range(len(rows) - 1, n0, -1)] + [(n0, x) for x in range(first, last + 1)] + [(r, last) for r in range(n0 + 1, len(rows))]
     q = np.array([rows[r][x] for r, x in path])
-    inward = unit((mid + [0, -0.3, 0.0] - q) * [1, 1, 0])
+    inward = unit(np.stack([-q[:, 0], np.clip(q[:, 1], 6.1, mid[1] - 0.3) - q[:, 1], 0 * q[:, 0]], 1))
     n = len(path)
     ring = []
     run = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]) * 0.1
     for r, (into, back) in enumerate(((0.0, 0.0), (0.03, 0.035), (0.075, 0.01), (0.075, -0.20))):
-        mix, off = hold(q + inward * into + np.array([0, 0, 1.0]) * back)
-        ring.append(g.add(mix, off, 0, unit(np.array([0, 0, 1.0]) + inward * (0.6 if r > 1 else -0.5)), 1.0) + np.arange(n))
+        x = q + inward * into + np.array([0, 0, 1.0]) * back
+        held = [hold(x[i : i + 1], row, np.array([col])) for i, (row, col) in enumerate(path)]
+        mix = mo.Mix(np.concatenate([m.idx for m, _ in held]), np.concatenate([m.w for m, _ in held]))
+        ring.append(g.add(mix, x - mix(v), 0, unit(np.array([0, 0, 1.0]) + inward * (0.6 if r > 1 else -0.5)), 1.0) + np.arange(n))
     edge = Grid(np.array(ring), np.array([np.stack([run, np.full(n, x)], 1) for x in (0, 0.006, 0.012, 0.03)]), np.ones((3, n - 1), bool), None, HOOD)
     edge.near, edge.far = [0, 2, 3], None
     g.grids.append(edge)
-    return g.done()
+    g.done()
+    g.w = np.concatenate(weights)
+    g.w /= g.w.sum(1, keepdims=True)
+    return g
 
 
 # Name -> how it is made. The levels come with it.

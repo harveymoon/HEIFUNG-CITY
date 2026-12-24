@@ -960,7 +960,8 @@ fn swimming(rig: &Rig, a: &Act) -> Pose {
         let w = (t * 0.8).sin();
         let wrist = p.at[bone::CHEST] + Vec3::new(0.24 + 0.09 * w, 0.115 - 0.02 * w, out(s) * (0.40 + 0.12 * w)) * size;
         let fingers = Vec3::new(0.62, 0.05, out(s) * 0.78).normalize();
-        p.reach(s, wrist, Vec3::new(-0.35, -0.65, out(s) * 0.6), Some((fingers, Vec3::new(0.0, -0.96, -out(s) * 0.25 * w).normalize())));
+        // (The elbows out to the sides: over a float ring, if one holds them.)
+        p.reach(s, wrist, Vec3::new(-0.35, -0.2, out(s) * 0.9), Some((fingers, Vec3::new(0.0, -0.96, -out(s) * 0.25 * w).normalize())));
         p.fingers(s, 0.12, 0.18, 0.0);
     }
     p.done()

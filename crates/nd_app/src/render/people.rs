@@ -102,10 +102,10 @@ pub(super) struct Outdoors {
 impl Crowd {
     /// [r44-tick] Where those are drawn that the sim has elsewhere, who is
     /// down, who sleeps rough and the cars on the road, read again when the
-    /// city changed (`key`), a shop door was drawn or a cab moved. True:
+    /// city changed (`key`), a shop door or a site was drawn or a cab moved. True:
     /// someone may stand elsewhere than before.
     pub(super) fn place(&mut self, w: &nd_sim::World, key: (u64, u64, bool, bool)) -> bool {
-        let now = (key, citizens::doors_drawn());
+        let now = (key, citizens::doors_drawn() + crate::machine_select::slabs_drawn());
         let cabs = crate::machine_select::cab_seats();
         if self.placed == Some(now) && self.cabs == cabs {
             return false;
