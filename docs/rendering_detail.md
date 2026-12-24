@@ -176,7 +176,11 @@ a wall behind it, `clear_wells` for whatever of the cabin would stand in it
 body and they look at it from the sidewalk). Closest, the gaps have rolled edges, lamps are bowls
 with lenses under a cover, and the windows are holes with clear panes over
 a cabin (`vehicle_near_cabin.rs`: seats, dashboard, wheel, door panels, trim
-by class). The other files: `form` (a car's shape), `car`, `face` (four
+by class). Faces are drawn from one side only, so whatever a window lets you
+look at needs a face toward you: a cabin has to be lined all around, and its
+parts have to end inside the metal and the glass (test
+`a_cabin_is_closed_and_stays_inside` looks into every body from nine places).
+The other files: `form` (a car's shape), `car`, `face` (four
 fronts and four backs, picked from the variant), `cab` (vans, trucks' cabs,
 box bodies: `Shell`), `bus`, `heavy` (chassis, box, tank), `works`, `loads`,
 `kitchen`, `service` (police car, ambulance, fire engine), `wedge` (the
