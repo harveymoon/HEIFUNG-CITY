@@ -115,21 +115,24 @@ def _neck_side(s, p, n):
     return unit(a)
 
 
-def shirt_collar(cut, base, stand=0.32, fall=0.30, tip=0.62, gap=0.17, band=5, m=26):
+def shirt_collar(cut, base, stand=0.31, fall=0.17, tip=0.56, gap=0.11, band=5, m=26):
     """A turned-down collar with two points, open a little at the throat."""
     loop, a = neck(cut, base)
     keep = (a > gap) & (a < 2 * np.pi - gap)
     path, t = evenly(loop[keep], base, m)
     a = np.interp(t, np.linspace(0, 1, keep.sum()), a[keep])
-    front = np.exp(-(((np.minimum(a, 2 * np.pi - a) - gap) / 0.32) ** 2))
+    front = np.exp(-(((np.minimum(a, 2 * np.pi - a) - gap) / 0.42) ** 2))
     f = fall + (tip - fall) * front
     st = stand * (1 - 0.35 * front)
     o = np.ones(m)
+    # The stand follows the neck in, the fall lies close over it and its
+    # points on the chest.
+    lean = -0.075
     sec = np.stack([
-        np.stack([0 * o, 0.012 * o, 0 * o], 1), np.stack([-0.02 * o, 0.02 * o, st], 1),
-        np.stack([0.02 * o, 0.045 * o, st + 0.04], 1), np.stack([0.10 * o, 0.09 * o, st * 0.8], 1),
-        np.stack([f, 0.075 * o, 0.03 * st], 1), np.stack([f - 0.03, 0.045 * o, 0 * o], 1),
-        np.stack([0.06 * o, 0.045 * o, st * 0.6], 1),
+        np.stack([0 * o, 0.012 * o, 0 * o], 1), np.stack([lean * o, 0.02 * o, st], 1),
+        np.stack([(lean + 0.035) * o, 0.040 * o, st + 0.035], 1), np.stack([(lean + 0.11) * o, 0.065 * o, st * 0.75], 1),
+        np.stack([f, 0.060 * o, 0.0 * st], 1), np.stack([f - 0.03, 0.035 * o, -0.02 * o], 1),
+        np.stack([0.04 * o, 0.035 * o, st * 0.5], 1),
     ], 1)
     return strip(cut, base, path, sec, _neck_side, band)
 
@@ -206,7 +209,7 @@ def hood_down(cut, base, band=6, m=30, big=1.0):
     path, t = evenly(loop, base, m, closed=True)
     a = np.interp(t, np.linspace(0, 1, len(loop), endpoint=False), a)
     b = 0.5 - 0.5 * np.cos(a)  # 0 in front, 1 behind
-    h = (0.22 + 0.78 * b ** 1.4) * big
+    h = (0.13 + 0.87 * b ** 1.3) * big
     o = np.ones(m)
     sec = np.stack([
         np.stack([0.0 * o, 0.01 * o, 0.0 * o], 1), np.stack([0.02 * o, 0.05 * o, 0.26 * h + 0.08], 1),

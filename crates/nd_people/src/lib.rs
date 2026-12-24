@@ -23,8 +23,9 @@
 //! and step; u16 x V the position of each vertex; u16 x 2 x V texture
 //! coordinates; u8 x V band (which cloth of the part, [`INSIDE`] for what is
 //! turned in); then per level: u16 x 3 faces, u8 per position how open to
-//! the sky it is, u8 its tone (skin: how much it is lips), i8 x 3 (of 64)
-//! what its faces' own normal lacks; last u32 sliders, each two ends: u32
+//! the sky it is, u8 its tone (a head: how much it is scalp; cloth: how far
+//! from its border, all of 5 cm or more; hair: how much of it is there), i8 x
+//! 3 (of 64) what its faces' own normal lacks; last u32 sliders, each two ends: u32
 //! count, f32 scale, u16 positions, i8 x 3 (of 127) offsets.
 //!
 //! **`body.ndb`**: `NDB1`; u32 corners, bones, points, sliders; per corner
@@ -136,7 +137,8 @@ pub struct Faces {
     pub indices: Vec<u16>,
     /// How open to the sky each position is, of 255.
     pub sky: Vec<u8>,
-    /// Skin: how much it is lips, of 255.
+    /// Of 255. A head: how much it is scalp; cloth: how far from its border
+    /// (all of 5 cm or more); hair: how much of it is there.
     pub tone: Vec<u8>,
     /// What the faces' own normals lack.
     pub lift: Vec<[f32; 3]>,
@@ -217,13 +219,34 @@ macro_rules! parts {
         const FILES: &[(&str, &[u8])] = &[$(($name, include_bytes!(concat!("../../../assets/people/", $name, ".ndp")))),*];
     };
 }
-parts!["head", "eyes", "brows", "hair_short", "hair_buzz", "hands", "arms", "shins", "tee", "sweater", "pants", "shorts", "sneakers"];
+parts![
+    "head", "eyes", "hands", "arms", "shins", // skin
+    "tee", "swimtop", "sweater", "shirt", "hoodie", "workjacket", "puffer", "jacket", "coat", "shirtfront", "crewfront", "dress", // tops
+    "pants", "jeans", "shorts", "skirt", // on the legs
+    "sneakers", "shoes", "boots", "cap", "beanie", "glasses", "sunglasses", "hood", // on feet and heads
+    "hair_short", "hair_swept", "hair_curls", "hair_bob", "hair_long", "hair_tail", "hair_bun", "hair_knot", "hair_buzz", "hair_ring", "hair_afro", "hair_coils", "hair_mohawk", "hair_flat", "hair_flatlong", "beard", // hair
+];
 const BODY: &[u8] = include_bytes!("../../../assets/people/body.ndb");
 
-/// Pictures (DDS with all their mips, as `nd_textures::parse` reads them;
-/// made by `tools/people/pictures.py`): the folds of worn cloth, which way
-/// it leans over half a meter.
-pub const WRINKLES: &[u8] = include_bytes!("../../../assets/people/folds.dds");
+/// Pictures, two values a texel (DDS with all their mips, as
+/// `nd_textures::parse` reads them), drawn by `tools/people/pictures.py`.
+pub mod picture {
+    /// Folds of worn cloth, which way it leans: half a meter that repeats.
+    pub const FOLDS: &[u8] = include_bytes!("../../../assets/people/folds.dds");
+    /// Pores, which way skin leans: six centimeters.
+    pub const PORES: &[u8] = include_bytes!("../../../assets/people/pores.dds");
+    /// Ten centimeters of hair, straight, wavy and coily: how its strands lean
+    /// to the side, and how high each lies (every height as common).
+    pub const HAIR: [&[u8]; 3] = [include_bytes!("../../../assets/people/hair_straight.dds"), include_bytes!("../../../assets/people/hair_wavy.dds"), include_bytes!("../../../assets/people/hair_coily.dds")];
+    /// A face unrolled, as the texture coordinates of "head" have it: brows
+    /// and lashes, beard; blood, lips; the lines of age (their lean); shade
+    /// under the eyes, freckles.
+    pub const FACE: [&[u8]; 4] = [include_bytes!("../../../assets/people/face_hair.dds"), include_bytes!("../../../assets/people/face_blood.dds"), include_bytes!("../../../assets/people/face_lines.dds"), include_bytes!("../../../assets/people/face_marks.dds")];
+
+    pub fn all() -> impl Iterator<Item = &'static [u8]> {
+        [FOLDS, PORES].into_iter().chain(HAIR).chain(FACE)
+    }
+}
 
 /// Every part, read once.
 pub fn parts() -> &'static [Part] {
@@ -243,7 +266,7 @@ pub fn body() -> &'static Body {
 
 /// Bytes of all the files together.
 pub fn size() -> usize {
-    BODY.len() + FILES.iter().map(|f| f.1.len()).sum::<usize>() + WRINKLES.len()
+    BODY.len() + FILES.iter().map(|f| f.1.len()).sum::<usize>() + picture::all().map(|p| p.len()).sum::<usize>()
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -373,6 +396,16 @@ mod tests {
     /// openings are the most anyone shows.
     const SKIN: [&str; 4] = ["head", "hands", "arms", "shins"];
 
+    /// Whole outfits, the lightest and the heaviest ones.
+    const OUTFITS: [&[&str]; 6] = [
+        &["head", "eyes", "hair_short", "arms", "tee", "jeans", "sneakers"],
+        &["head", "eyes", "hair_ring", "arms", "shins", "tee", "shorts", "sneakers"],
+        &["head", "eyes", "hair_bun", "hands", "jacket", "shirtfront", "pants", "shoes"],
+        &["head", "eyes", "hair_long", "hands", "coat", "crewfront", "pants", "boots"],
+        &["head", "eyes", "hair_flat", "cap", "hands", "workjacket", "jeans", "boots"],
+        &["head", "eyes", "hair_tail", "arms", "shins", "dress", "shoes"],
+    ];
+
     fn mix(c: usize) -> [f32; corner::COUNT] {
         let mut m = [0.0; corner::COUNT];
         m[c] = 1.0;
@@ -407,7 +440,7 @@ mod tests {
             assert!(j[bone::HEAD][1] > j[bone::CHEST][1] && j[bone::CHEST][1] > j[bone::PELVIS][1]);
             for part in parts() {
                 for q in part.shape(&mix(c), &[], part.mean.len()) {
-                    assert!(q.iter().all(|x| x.is_finite()) && q[1] > p[point::SOLE][1] - 0.02 && q[1] < p[point::CROWN][1] + 0.12, "corner {c} {}: {q:?}", part.name);
+                    assert!(q.iter().all(|x| x.is_finite()) && q[1] > p[point::SOLE][1] - 0.02 && q[1] < p[point::CROWN][1] + 0.16, "corner {c} {}: {q:?}", part.name);
                 }
             }
         }
@@ -456,17 +489,18 @@ mod tests {
 
     #[test]
     fn the_triangle_budgets_hold() {
-        let sum = |l: Level, names: &[&str]| names.iter().map(|n| part(n).levels[l as usize].indices.len() / 3).sum::<usize>();
-        for outfit in [["head", "eyes", "brows", "hair_short", "arms", "tee", "pants", "sneakers"], ["head", "eyes", "brows", "hair_short", "hands", "sweater", "pants", "sneakers"]] {
-            assert!((6000..=9000).contains(&sum(Level::Closest, &outfit)), "closest {}", sum(Level::Closest, &outfit));
-            assert!((1500..=2500).contains(&sum(Level::Near, &outfit)), "near {}", sum(Level::Near, &outfit));
-            assert!(sum(Level::Far, &outfit) <= 190, "far {}", sum(Level::Far, &outfit));
+        for outfit in OUTFITS {
+            let sum = |l: Level| outfit.iter().map(|n| part(n).levels[l as usize].indices.len() / 3).sum::<usize>();
+            let (far, near, closest) = (sum(Level::Far), sum(Level::Near), sum(Level::Closest));
+            println!("{far} {near} {closest} {outfit:?}");
+            assert!((6000..=9500).contains(&closest) && (1500..=2500).contains(&near) && far <= 200, "closest {closest}, near {near}, far {far}: {outfit:?}");
         }
     }
 
-    /// Every part is open only where another one begins (a neck, a cuff, a
-    /// hem). A hole anywhere else shows right through someone: the back of
-    /// every bald head was one once.
+    /// Skin and clothes are open only where another part begins (a neck, a
+    /// cuff, a hem). A hole anywhere else shows right through someone: the
+    /// back of every bald head was one once. (Collars and lapels lie on the
+    /// cloth as strips of their own, hair in loose locks.)
     #[test]
     fn no_part_has_a_hole() {
         // The edges only one face has, joined up into loops.
@@ -493,7 +527,7 @@ mod tests {
             }
             of.iter().filter(|(a, b)| a == b).count()
         };
-        for (name, want) in [("head", 1), ("hair_short", 1), ("hair_buzz", 1), ("hands", 2), ("arms", 2), ("shins", 4), ("tee", 4), ("sweater", 4), ("pants", 3), ("shorts", 3)] {
+        for (name, want) in [("head", 1), ("hands", 2), ("arms", 2), ("shins", 4), ("tee", 4), ("swimtop", 4), ("sweater", 4), ("dress", 4), ("skirt", 2), ("pants", 3), ("jeans", 3), ("shorts", 3), ("beanie", 1)] {
             let p = part(name);
             for level in [Level::Far, Level::Near, Level::Closest] {
                 // (The near head's eye sockets are open too, behind the eyes.)

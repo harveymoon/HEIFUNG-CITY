@@ -7,6 +7,8 @@ What it writes to assets/people/ (Git LFS, embedded by crates/nd_people):
                 then the near one's, then the closest one's), its shape on
                 every corner body, bone weights, texture coordinates;
   body.ndb      the corner bodies' joints, and the names of a face's sliders;
+  *.dds         pictures: a face's hair, blood, lines and marks, folds of cloth,
+                strands of hair, pores (pictures.py);
   CREDITS.md    where the data comes from.
 The layouts are written down where they are read: crates/nd_people/src/lib.rs.
 
@@ -21,7 +23,8 @@ Everyone is always clothed: skin is only cut where clothes leave it open
 ever does.
 
 Run isolated, numpy and Pillow only:  python -I tools/people/people.py build
-  build [parts]   make the files (all, or only the named parts)
+  build [parts]   make the files (all, in some processes, or only the named
+                  parts here; `pictures` for those)
   check           read them back: sizes, budgets, no bare skin, the source's hashes
   sheet <out.png> a picture of dressed people from the game's files alone
 The source (read only, never run) is ND_PEOPLE_SRC, else
@@ -32,6 +35,7 @@ its version and the hash of every file read; a build never needs it.
 import json
 import os
 import struct
+import subprocess
 import sys
 import time
 
@@ -42,8 +46,10 @@ sys.path.insert(0, HERE)  # -I leaves the script's own folder off the path.
 import cuts as ct  # noqa: E402
 import far  # noqa: E402
 import files as fl  # noqa: E402
+import hair as hr  # noqa: E402
 import meshops as mo  # noqa: E402
 import parts as pt  # noqa: E402
+import pictures  # noqa: E402
 import raster  # noqa: E402
 import rig as rg  # noqa: E402
 import source as so  # noqa: E402
@@ -74,35 +80,49 @@ def make(kit, only=None):
         # (A collar's line says nothing about the back of the skull.)
         f[(part == ct.TORSO) & (v[:, 1] > kit.ref.h("neck")[1] + 0.3)] = 1.0
         seen, inner = pt.shown(kit)
-        return pt.Skin(kit, "head", np.nonzero(seen & (f[tris] > 0).any(1))[0], f, shut=1.0, inner=inner)
+        h = pt.Skin(kit, "head", np.nonzero(seen & (f[tris] > 0).any(1))[0], f, shut=1.0, inner=inner)
+        # Unrolled around its axis, as the pictures of a face are drawn; where
+        # that closes behind, a face's corners stay together.
+        at = h.mix(v)
+        h.uv = pictures.chart(at)[h.tris]
+        whole = 360 / (2 * pictures.HALF)
+        h.uv[..., 0] = h.uv[:, :1, 0] + (h.uv[..., 0] - h.uv[:, :1, 0] + whole / 2) % whole - whole / 2
+        # How much of it is scalp, under whatever hair there is.
+        h.tone = ct.smoothstep(0.0, 0.10, hr.inside(kit, at, hr.SHORT))
+        return h
 
-    hair = lambda name, line, high: lambda: pt.Hair(kit, name, line, high, scalp())
-    top_of = lambda p: ct.smoothstep(7.7, 8.3, p[:, 1])
+    def skin(name, faces, f):
+        # Texture coordinates in meters, near enough.
+        p = pt.Skin(kit, name, faces, f)
+        a, b = p.mix(v)[p.tris], p.uv
+        size = lambda q, r: np.abs(q[:, 0] * r[:, 1] - q[:, 1] * r[:, 0])
+        flat = size(b[:, 1] - b[:, 0], b[:, 2] - b[:, 0]).sum()
+        p.uv = b * np.sqrt(np.linalg.norm(np.cross(a[:, 1] - a[:, 0], a[:, 2] - a[:, 0]), axis=1).sum() / flat) * METER
+        return p
+
     all_ = {
         "head": (head, (2980, 500, 0)),
         "eyes": (lambda: pt.Eyes(kit), (252, 56, 0)),
-        "brows": (lambda: pt.Brows(kit, scalp()), (110, 20, 0)),
-        "hair_short": (hair("hair_short", pt.SHORT, lambda p, far: (0.10 + 0.17 * top_of(p)) * ct.smoothstep(-0.02, 0.30, far)), (1000, 200, 0)),
-        "hair_buzz": (hair("hair_buzz", pt.SHORT, lambda p, far: 0.035 * ct.smoothstep(-0.02, 0.06, far)), (860, 160, 0)),
-        "hands": (lambda: pt.Skin(kit, "hands", near(arms & (t > 1.6)), np.where(arms, (t - 1.72) * 3, -1)), (1000, 240, 12)),
-        "arms": (lambda: pt.Skin(kit, "arms", near(arms & (t > 0.3)), np.where(arms, (t - 0.36) * 2.5, -1)), (1150, 340, 20)),
-        "shins": (lambda: pt.Skin(kit, "shins", near(legs & (t > 0.5) & (t < 2.2)), np.where(legs, np.minimum((t - 0.62) * 3.7, v[:, 1] - ankle - 0.02), -1)), (320, 120, 16)),
-        "tee": (lambda: wd.top(kit, "tee", 0.52, -0.25), (1600, 420, 44)),
-        "swimtop": (lambda: wd.top(kit, "swimtop", 0.42, 0.10, wide=0.72, front=0.80, room=0.45, sleeve_room=0.05, folded=0.4, seed=2), (1300, 360, 40)),
-        "sweater": (lambda: wd.top(kit, "sweater", 1.93, 0.0, room=1.25, cuffs=True, seed=3), (1800, 480, 48)),
-        "shirt": (lambda: wd.shirt(kit), (2000, 520, 50)),
-        "hoodie": (lambda: wd.hoodie(kit), (2200, 580, 54)),
-        "workjacket": (lambda: wd.workjacket(kit), (2400, 620, 56)),
-        "puffer": (lambda: wd.puffer(kit), (2100, 560, 54)),
-        "jacket": (lambda: wd.jacket(kit), (2100, 580, 56)),
-        "coat": (lambda: wd.coat(kit), (2300, 620, 58)),
-        "shirtfront": (lambda: wd.front(kit, "shirtfront", (0.66, 1.75), True), (640, 170, 10)),
-        "crewfront": (lambda: wd.front(kit, "crewfront", (0.66, 1.75), False), (300, 80, 8)),
-        "dress": (lambda: wd.dress(kit), (2000, 540, 52)),
-        "pants": (lambda: wd.pants(kit, "pants", close=0.15, end=0.45), (1200, 330, 36)),
-        "jeans": (lambda: wd.pants(kit, "jeans", room=0.80, close=0.19, end=0.40, bell=0.03, longer=0.55, seed=17), (1300, 340, 36)),
+        **{n: ((lambda f=f: f(kit, scalp())), None) for n, f in hr.STYLES.items()},
+        "hands": (lambda: skin("hands", near(arms & (t > 1.6)), np.where(arms, (t - 1.72) * 3, -1)), (1000, 240, 12)),
+        "arms": (lambda: skin("arms", near(arms & (t > 0.3)), np.where(arms, (t - 0.36) * 2.5, -1)), (1150, 340, 20)),
+        "shins": (lambda: skin("shins", near(legs & (t > 0.5) & (t < 2.2)), np.where(legs, np.minimum((t - 0.62) * 3.7, v[:, 1] - ankle - 0.02), -1)), (320, 120, 16)),
+        "tee": (lambda: wd.top(kit, "tee", 0.52, -0.25), (1600, 420, 40)),
+        "swimtop": (lambda: wd.top(kit, "swimtop", 0.42, 0.10, wide=0.72, front=0.80, room=0.45, sleeve_room=0.05, folded=0.4, seed=2), (1300, 360, 38)),
+        "sweater": (lambda: wd.top(kit, "sweater", 1.93, 0.0, room=1.25, cuffs=True, seed=3), (1800, 480, 42)),
+        "shirt": (lambda: wd.shirt(kit), (2000, 520, 44)),
+        "hoodie": (lambda: wd.hoodie(kit), (2200, 580, 46)),
+        "workjacket": (lambda: wd.workjacket(kit), (2400, 620, 46)),
+        "puffer": (lambda: wd.puffer(kit), (2100, 560, 46)),
+        "jacket": (lambda: wd.jacket(kit), (2100, 580, 42)),
+        "coat": (lambda: wd.coat(kit), (2300, 620, 46)),
+        "shirtfront": (lambda: wd.front(kit, "shirtfront", (0.66, 1.75), True), (640, 170, 8)),
+        "crewfront": (lambda: wd.front(kit, "crewfront", (0.66, 1.75), False), (300, 80, 6)),
+        "dress": (lambda: wd.dress(kit), (2000, 540, 46)),
+        "pants": (lambda: wd.pants(kit, "pants", close=0.15, end=0.45), (1200, 330, 32)),
+        "jeans": (lambda: wd.pants(kit, "jeans", room=0.80, close=0.19, end=0.40, bell=0.03, longer=0.55, seed=17), (1300, 340, 32)),
         "shorts": (lambda: wd.pants(kit, "shorts", leg=0.86, longer=0, room=1.5), (860, 220, 26)),
-        "skirt": (lambda: wd.skirt(kit), (900, 250, 28)),
+        "skirt": (lambda: wd.skirt(kit), (900, 250, 24)),
         "sneakers": (lambda: pt.Shoes(kit), (700, 200, 16)),
         "shoes": (lambda: pt.Shoes(kit, "shoes", collar=0.80, laces=3, sole=0.55, slim=0.92, toe=0.16), (660, 190, 16)),
         "boots": (lambda: pt.Shoes(kit, "boots", collar=1.25, laces=5, sole=1.25), (820, 230, 20)),
@@ -119,10 +139,19 @@ def make(kit, only=None):
 # sky, and bald heads were black in the shade.)
 OUTFITS = [
     ("head", "tee"),
-    ("head", "eyes", "brows", "hair_short", "arms", "tee", "pants", "sneakers"),
-    ("head", "eyes", "brows", "hair_short", "hands", "sweater", "pants", "sneakers"),
-    ("head", "eyes", "brows", "hair_buzz", "arms", "shins", "tee", "shorts", "sneakers"),
-]
+    ("head", "eyes", "arms", "tee", "jeans", "sneakers"),
+    ("head", "hands", "sweater", "pants", "sneakers"),
+    ("head", "arms", "shins", "swimtop", "shorts", "sneakers"),
+    ("head", "hands", "shirt", "pants", "shoes"),
+    ("head", "hands", "hoodie", "jeans", "sneakers"),
+    ("head", "hands", "workjacket", "pants", "boots"),
+    ("head", "hands", "puffer", "jeans", "sneakers"),
+    ("head", "hands", "jacket", "shirtfront", "pants", "shoes"),
+    ("head", "hands", "coat", "crewfront", "pants", "shoes"),
+    ("head", "arms", "dress", "shins", "shoes"),
+    ("head", "arms", "tee", "skirt", "shins", "shoes"),
+    ("head", "hood", "hoodie"),
+] + [("head", "tee", n) for n in (*hr.STYLES, "cap", "beanie", "glasses", "sunglasses") if n != "hood"]
 
 # ── the corner bodies ────────────────────────────────────────────────────────
 
@@ -177,26 +206,32 @@ FACES = [
     ("calm", [], ["expression/units/caucasian/mouth-compression"]),
     ("smile", [], ["expression/units/caucasian/mouth-corner-puller"]),
 ]
-FACE_PARTS = ("head", "eyes", "brows", "hair_short", "hair_buzz")
+# What follows a face's sliders: all that sits on the head.
+FACE_PARTS = ("head", "eyes", "cap", "beanie", "glasses", "sunglasses", *hr.STYLES)
 # Far levels that are built, not thinned.
-FAR = {"head": far.head, "hair_short": far.hair, "hair_buzz": far.hair}
+FAR = {"head": far.head, **{n: lambda part, ref: part.far() for n in hr.STYLES}}
 
 # ── levels ───────────────────────────────────────────────────────────────────
 
 
-def corners_of(part):
+def corners_of(t, uv, band):
     """An id for each face corner: a vertex, its texture coordinates and the
     cloth it is of. (ids of (vertex, uv, band), corner ids of the faces)."""
-    t = part.tris
-    key = np.concatenate([t.reshape(-1, 1), np.round(part.uv.reshape(-1, 2) * 4096).astype(int), np.repeat(part.band, 3)[:, None]], 1)
+    key = np.concatenate([t.reshape(-1, 1), np.round(uv.reshape(-1, 2) * 4096).astype(int), np.repeat(band, 3)[:, None]], 1)
     # The unwrapped angle runs on past the seam: one corner is enough.
     u, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
-    return dict(p=u[:, 0], uv=part.uv.reshape(-1, 2)[first], band=u[:, 3]), inv.reshape(t.shape)
+    return dict(p=u[:, 0], uv=uv.reshape(-1, 2)[first], band=u[:, 3]), inv.reshape(t.shape)
 
 
 def levels(kit, part, goals, looks):
     """The part thinned to each level: faces of corner ids, level by level."""
-    who, cor = corners_of(part)
+    if goals is None:
+        # Made at both levels (its far one is built below).
+        two = part.levels
+        who, cor = corners_of(*(np.concatenate(x) for x in zip(*two)))
+        n = len(two[0][0])
+        return who, [cor[:n], cor[n:], np.zeros((0, 3), int)]
+    who, cor = corners_of(part.tris, part.uv, part.band)
     shapes = []
     for s in looks:
         p, _ = part.shape(s)
@@ -209,7 +244,7 @@ def levels(kit, part, goals, looks):
     w, attr = getattr(part, "care", np.ones(shapes.shape[1])).copy(), part.w
     if part.name == "head":
         v = part.mix(kit.ref.v)
-        attr = np.concatenate([part.w, tones(part, kit)[:, None] * 0.8], 1)
+        attr = np.concatenate([part.w, pt.lips(kit, v)[:, None] * 0.8, tones(part)[:, None] * 0.3], 1)
         for c, r, k in ((kit.mouth, 0.34, 8.0), (kit.ref.v[np.unique(kit.src.quads["helper-l-eye"])].mean(0) + [0, 0.02, 0.12], 0.30, 70.0), (kit.ref.v[np.unique(kit.src.quads["helper-r-eye"])].mean(0) + [0, 0.02, 0.12], 0.30, 70.0), (kit.mouth + [0, 0.24, 0.05], 0.26, 3.0)):
             w = np.maximum(w, k * np.exp(-((np.linalg.norm(v - c, axis=1) / r) ** 4)))
         # The scalp is under hair, or bald and round; the neck is plain.
@@ -374,22 +409,34 @@ Only that data was used (the base mesh, its shape targets, the default rig and
 its weights), nothing of the MakeHuman program. `tools/people/people.py` makes
 the files here from it; `tools/people/sources.lock.json` lists every source
 file with its hash. The clothes' cuts, hair, eyes, shoes and the movement are
-this game's own. No file here holds an unclothed body: skin is only kept where
-clothes leave it open.
+this game's own, and so are the pictures (`*.dds`: a face's brows, beard, blood,
+lines and marks, folds of cloth, strands of hair, pores): `tools/people/pictures.py`
+draws them, no photo of anyone went into them. No file here holds an unclothed
+body: skin is only kept where clothes leave it open.
 """
 
 
-def tones(part, kit):
-    """How much a vertex of skin is lips (head) - 0 elsewhere."""
-    return pt.lips(kit, part.mix(kit.ref.v)) if part.name == "head" else np.zeros(len(part.w))
+def tones(part):
+    """What a part's vertices say of themselves: a head how much of it is
+    scalp, cloth how near its border is, hair how much of it is there."""
+    return getattr(part, "tone", np.zeros(len(part.w)))
 
 
 def build(only):
+    """All the files, the parts in some processes side by side; or the named
+    ones, here."""
     t0 = time.time()
     say = lambda *a: print(f"[{time.time() - t0:5.0f}s]", *a, flush=True)
     src = so.Source(SRC)
     kit = ct.Kit(src, rg.Rig(src))
     os.makedirs(OUT, exist_ok=True)
+    if not only:
+        return build_all(kit, say)
+    if "pictures" in only:
+        say("pictures", pictures.build(OUT, kit) // 1024, "KB")
+        only = [n for n in only if n != "pictures"]
+        if not only:
+            return
     wanted = make(kit, only)
     need = set(wanted) | {n for o in OUTFITS if set(o) & set(wanted) for n in o}
     made = {n: f() for n, (f, _) in make(kit, need).items()}
@@ -437,16 +484,39 @@ def build(only):
             take = lambda x: np.concatenate([m @ x, x[ps]])
         rows = np.array([take(part.shape(s)[0]).ravel() for s in [kit.ref] + bodies])
         ends = [None if s is None else take(part.shape(s)[0]) - rows[0].reshape(-1, 3) for s in slid] if n in FACE_PARTS else []
-        of = dict(weights=take(part.w), normals=take(part.shape(kit.ref)[1]), sky=take(sky[n]), tone=take(tones(part, kit)))
-        size, dirs_ = write_part(os.path.join(OUT, n + ".ndp"), lv, vp, uv, band, rows, of, ends, 0.02 if n in ("head", "eyes", "brows") else 0.035)
+        of = dict(weights=take(part.w), normals=take(part.shape(kit.ref)[1]), sky=take(sky[n]), tone=take(tones(part)))
+        size, dirs_ = write_part(os.path.join(OUT, n + ".ndp"), lv, vp, uv, band, rows, of, ends, 0.02 if n in ("head", "eyes") else 0.035)
         say(f"{n}: {[len(l) for l in lv]} faces, {rows.shape[1] // 3} positions, {len(vp)} vertices, {dirs_} directions, {size // 1024} KB")
-    if not only:
-        write_body(kit, bodies)
-        with open(os.path.join(OUT, "CREDITS.md"), "w", encoding="utf-8", newline="\n") as f:
-            f.write(CREDITS.format(version=VERSION))
-        with open(LOCK, "w", encoding="utf-8", newline="\n") as f:
-            json.dump({"version": VERSION, "files": dict(sorted(src.used.items()))}, f, indent=1)
-            f.write("\n")
+
+
+HANDS = 4  # processes at once
+
+
+def build_all(kit, say):
+    src = kit.src
+    names = list(make(kit))
+    # The slow ones apart from each other.
+    lots = [names[i::HANDS] for i in range(HANDS)]
+    lots[-1].append("pictures")
+    jobs = [subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "build", *lot]) for lot in lots]
+    write_body(kit, [ct.Shape(kit, corner(src, c)) for c in CORNERS])
+    # (Everything the parts read, for the lock file.)
+    for _, lo, hi in FACES:
+        for x in (*lo, *hi):
+            src.target(x)
+    for sex, age, a, b in (("female", "old", "average", "max"), ("male", "young", "max", "average"), ("female", "young", "average", "max")):
+        src.build(sex, age, a, b)
+    with open(os.path.join(OUT, "CREDITS.md"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(CREDITS.format(version=VERSION))
+    with open(LOCK, "w", encoding="utf-8", newline="\n") as f:
+        json.dump({"version": VERSION, "files": dict(sorted(src.used.items()))}, f, indent=1)
+        f.write("\n")
+    if any([j.wait() for j in jobs]):
+        sys.exit("a part was not made")
+    known = {n + ".ndp" for n in names}
+    for f in sorted(os.listdir(OUT)):
+        if f.endswith(".ndp") and f not in known:
+            say("not made any more:", f)
     say("total", sum(os.path.getsize(os.path.join(OUT, f)) for f in os.listdir(OUT)) // 1024, "KB")
 
 
@@ -472,7 +542,11 @@ def load():
     return {n: fl.Part(OUT, n) for n in names}, fl.Body(OUT)
 
 
-COLORS = {"hair": [0.030, 0.020, 0.015], "skin": [0.50, 0.31, 0.22], "top": [0.30, 0.33, 0.36], "pants": [0.06, 0.08, 0.13]}
+# Simple colors for the pictures here (the game has its own).
+COLORS = {
+    "hair": [0.030, 0.020, 0.015], "skin": [0.50, 0.31, 0.22], "cloth": [0.30, 0.33, 0.36], "pants": [0.06, 0.08, 0.13], "jeans": [0.05, 0.09, 0.17], "shorts": [0.25, 0.20, 0.13], "skirt": [0.12, 0.06, 0.08],
+    "sneakers": [0.55, 0.55, 0.53], "shoes": [0.04, 0.025, 0.018], "boots": [0.09, 0.055, 0.03], "jacket": [0.07, 0.08, 0.11], "coat": [0.16, 0.12, 0.08], "shirtfront": [0.6, 0.6, 0.62], "glasses": [0.02, 0.02, 0.02], "sunglasses": [0.02, 0.02, 0.02],
+}
 
 
 # A face at rest.
@@ -480,23 +554,22 @@ REST = {"lids": 0.1, "calm": 0.2, "smile": 0.2}
 
 
 def paint(part, n, tone):
-    """Simple colors for the pictures here (the game has its own)."""
     c = np.zeros((n, 3))
     band, uv = part.band[:n], part.uv[:n]
-    if part.name in ("head", "hands", "arms", "shins"):
-        lip = tone[part.p[:n]][:, None]
-        c[:] = np.array(COLORS["skin"]) * (1 - lip) + np.array([0.42, 0.16, 0.14]) * lip
+    if part.name in SKIN:
+        scalp = tone[part.p[:n]][:, None] * (part.name == "head")
+        c[:] = np.array(COLORS["skin"]) * (1 - 0.8 * scalp) + np.array(COLORS["hair"]) * 0.8 * scalp
         c[band == ct.INSIDE] *= 0.5
     elif part.name == "eyes":
         v = uv[:, 1]
         c[:] = np.where((v < 0.2)[:, None], [0.01, 0.01, 0.01], np.where((v < 0.47)[:, None], [0.10, 0.06, 0.03], [0.60, 0.56, 0.53]))
-    elif part.name == "brows" or part.name.startswith("hair"):
+    elif part.name in hr.STYLES and part.name != "hood":
         c[:] = COLORS["hair"]
-    elif part.name == "sneakers":
-        c[:] = np.array([[0.6, 0.6, 0.58], [0.10, 0.10, 0.11], [0.05, 0.05, 0.05], [0.6, 0.6, 0.6]])[np.minimum(band, 9) % 7]
     else:
-        c[:] = COLORS["pants" if part.name in ("pants", "shorts") else "top"]
-        c[(band > 0) & (band < ct.INSIDE)] *= 0.85
+        c[:] = COLORS.get(part.name, COLORS["cloth"])
+        c[(band > 0) & (band < ct.INSIDE)] *= 0.8
+        if part.name == "jacket":
+            c[band == 7] = [0.25, 0.02, 0.03]
     return c
 
 
@@ -516,12 +589,16 @@ def sheet(out):
 
         return f
 
-    A = ("head", "eyes", "brows", "hair_short", "arms", "tee", "pants", "sneakers")
-    B = ("head", "eyes", "brows", "hair_short", "hands", "sweater", "pants", "sneakers")
-    C = ("head", "eyes", "brows", "hair_buzz", "arms", "shins", "tee", "shorts", "sneakers")
+    A = ("head", "eyes", "hair_long", "arms", "shins", "dress", "shoes")
+    B = ("head", "eyes", "hair_short", "beard", "hands", "jacket", "shirtfront", "pants", "shoes")
+    C = ("head", "eyes", "hair_curls", "arms", "shins", "tee", "shorts", "sneakers")
+    D = ("head", "eyes", "hair_knot", "glasses", "hands", "coat", "crewfront", "pants", "shoes")
+    E = ("head", "eyes", "hair_flat", "cap", "hands", "workjacket", "pants", "boots")
+    F = ("head", "eyes", "hair_tail", "hands", "hoodie", "jeans", "sneakers")
+    G = ("head", "eyes", "hair_buzz", "hands", "puffer", "jeans", "sneakers")
     rng = np.random.default_rng(3)
     rows = []
-    who = [("female", 27, A, 0.0, 0.1), ("male", 34, B, 0.1, 0.4), ("female", 68, B, 0.4, -0.2), ("male", 9, C, 0.0, 0.0), ("male", 52, A, 0.7, 0.2), ("female", 41, B, -0.4, 0.0), ("male", 5, C, 0.2, 0.0)]
+    who = [("female", 27, A, 0.0, 0.1), ("male", 34, B, 0.1, 0.4), ("female", 68, D, 0.4, -0.2), ("male", 9, C, 0.0, 0.0), ("male", 52, E, 0.7, 0.2), ("female", 31, F, -0.2, 0.0), ("male", 24, G, 0.1, 0.0)]
     people = []
     for sex, age, wear, weight, muscle in who:
         kinds = rng.dirichlet([0.6] * 3)
@@ -609,7 +686,8 @@ def check():
         if n in SKIN and not open_skin(p, body):
             bad.append(f"{n}: skin where clothes should be")
         for level in (1, 2):
-            if n not in SKIN and lining_seen(p, level) > 0.8:
+            # (A little is the rim itself, seen edge on.)
+            if n not in SKIN and n not in UNDER and lining_seen(p, level) > 1.2:
                 bad.append(f"{n}: its lining comes through at the {fl.LEVELS[level]} level")
     unknown = [n for n in parts if n not in SKIN and n not in NOT_SKIN]
     if unknown:
@@ -627,10 +705,13 @@ def check():
 
 # Where a part is open, another one begins: a neck, cuffs, hems. More would be
 # a hole to look through someone by.
-OPEN = {"head": 1, "hair_short": 1, "hair_buzz": 1, "hands": 2, "arms": 2, "shins": 4, "tee": 4, "sweater": 4, "pants": 3, "shorts": 3}
+# (Hair is loose locks, collars and lapels are laid on; they are not listed.)
+OPEN = {"head": 1, "hands": 2, "arms": 2, "shins": 4, "tee": 4, "swimtop": 4, "sweater": 4, "dress": 4, "skirt": 2, "pants": 3, "jeans": 3, "shorts": 3, "beanie": 1}
+# Worn under something that is open only in front.
+UNDER = ("shirtfront", "crewfront")
 # Every part is one or the other; skin has a rule for where it may be.
 SKIN = ("head", "hands", "arms", "shins")
-NOT_SKIN = ("eyes", "brows", "hair_short", "hair_buzz", "tee", "sweater", "pants", "shorts", "sneakers")
+NOT_SKIN = ("eyes", "tee", "swimtop", "sweater", "shirt", "hoodie", "workjacket", "puffer", "jacket", "coat", "shirtfront", "crewfront", "dress", "pants", "jeans", "shorts", "skirt", "sneakers", "shoes", "boots", "cap", "beanie", "glasses", "sunglasses", *hr.STYLES)
 
 
 def open_skin(part, body):

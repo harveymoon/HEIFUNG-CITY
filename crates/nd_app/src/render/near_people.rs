@@ -193,8 +193,10 @@ impl Looks {
 pub(super) struct NearPeople {
     /// Filled by `sync_citizens` and `sync_tourists` each frame.
     pub candidates: Vec<NearCandidate>,
-    /// Everyone's material; [r18-motion] glowing: selected, spotlit.
-    mats: Option<[Handle<RigMaterial>; 3]>,
+    /// Everyone's material; [r18-motion] glowing: selected, spotlit. Each
+    /// for the near level and for the closest, whose hair is cut strand by
+    /// strand.
+    mats: Option<[[Handle<RigMaterial>; 2]; 3]>,
     pictures: Option<Pictures>,
     night: i32,
     looks: Looks,
@@ -371,7 +373,7 @@ pub(super) fn sync_near_people(
         }
     }
     let spawn = |commands: &mut Commands, mesh: Handle<Mesh>| {
-        commands.spawn((Mesh3d(mesh), MeshMaterial3d(mats[0].clone()), Transform::IDENTITY, Visibility::Hidden, (NotShadowCaster, far_lod::MoverShadow::Person), (bounds(), NoAutoAabb), MeshTag(0), NearProxy)).id()
+        commands.spawn((Mesh3d(mesh), MeshMaterial3d(mats[0][0].clone()), Transform::IDENTITY, Visibility::Hidden, (NotShadowCaster, far_lod::MoverShadow::Person), (bounds(), NoAutoAabb), MeshTag(0), NearProxy)).id()
     };
     // Lend to the nearest not yet lent, up to the cap.
     for c in &candidates {
@@ -458,7 +460,7 @@ pub(super) fn sync_near_people(
         }
         l.stature = c.stature;
         let at = Transform { translation: t.translation, rotation: t.rotation, scale: Vec3::splat(l.stature) };
-        for (e, m) in [(Some(l.near), mesh), (l.close, want.as_ref().map(|w| w.0.clone()))] {
+        for (closest, (e, m)) in [(Some(l.near), mesh), (l.close, want.as_ref().map(|w| w.0.clone()))].into_iter().enumerate() {
             let (Some(e), Some(m)) = (e, m) else { continue };
             // (One spawned this frame has its place from the next.)
             let Ok((mut pt, mut pv, mut pm, mut tag, mut mat)) = proxies.get_mut(e) else { continue };
@@ -469,7 +471,7 @@ pub(super) fn sync_near_people(
             if tag.0 != l.slot {
                 tag.0 = l.slot;
             }
-            let glow = &mats[usize::from(c.glow).min(2)];
+            let glow = &mats[usize::from(c.glow).min(2)][closest];
             if mat.0 != *glow {
                 mat.0 = glow.clone();
             }
@@ -537,10 +539,11 @@ fn take_back(commands: &mut Commands, st: &mut NearPeople, src: Entity, proxies:
     }
 }
 
-/// The three materials: everyone's, and [r18-motion] glowing over their look
-/// in the color the far figures have when selected or in the spotlight.
+/// The materials: everyone's, and [r18-motion] glowing over their look in the
+/// color the far figures have when selected or in the spotlight; each for the
+/// near and the closest level.
 #[allow(clippy::too_many_arguments)]
-fn materials(st: &mut NearPeople, device: &Res<RenderDevice>, bones: &mut BoneFrame, images: &mut Assets<Image>, std_mats: &Assets<StandardMaterial>, mats: &Materials, rig_mats: &mut Assets<RigMaterial>, night: f32) -> [Handle<RigMaterial>; 3] {
+fn materials(st: &mut NearPeople, device: &Res<RenderDevice>, bones: &mut BoneFrame, images: &mut Assets<Image>, std_mats: &Assets<StandardMaterial>, mats: &Materials, rig_mats: &mut Assets<RigMaterial>, night: f32) -> [[Handle<RigMaterial>; 2]; 3] {
     let lost = st.mats.is_some() && device.is_changed();
     let buffer = bones.buffer(device, lost);
     if st.mats.is_none() || lost {
@@ -548,7 +551,8 @@ fn materials(st: &mut NearPeople, device: &Res<RenderDevice>, bones: &mut BoneFr
         let mut make = |glow: Option<&Handle<StandardMaterial>>| {
             let c = glow.and_then(|h| std_mats.get(h)).map_or(LinearRgba::BLACK, |m| m.base_color.to_linear());
             let k = 1.0 / c.red.max(c.green).max(c.blue).max(0.01);
-            rig_mats.add(pictures.material(Vec4::new(0.0, c.red * k, c.green * k, c.blue * k), buffer.clone()))
+            let params = Vec4::new(0.0, c.red * k, c.green * k, c.blue * k);
+            [Level::Near, Level::Closest].map(|l| rig_mats.add(pictures.material(params, buffer.clone(), l)))
         };
         st.mats = Some([make(None), make(Some(&mats.citizen_selected)), make(Some(&mats.citizen_spotlight))]);
         st.night = -1;
@@ -558,7 +562,7 @@ fn materials(st: &mut NearPeople, device: &Res<RenderDevice>, bones: &mut BoneFr
     let step = (night * 32.0).round() as i32;
     if st.night != step {
         st.night = step;
-        for h in &all {
+        for h in all.iter().flatten() {
             if let Some(mut m) = rig_mats.get_mut(h) {
                 m.extension.params.x = step as f32 / 32.0;
             }

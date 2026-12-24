@@ -1,5 +1,5 @@
 """[r45-people] Everything of a person that is not cloth cut from the suit:
-the skin that shows, eyes, brows, hair, shoes. Each part has faces, texture
+the skin that shows, eyes, shoes, hats, glasses. Each part has faces, texture
 coordinates per corner, bone weights, and `shape(body)` -> positions and
 normals, so it follows every body as the clothes do.
 
@@ -8,6 +8,7 @@ collar, hands and arms to under a sleeve, shins between shorts and shoes."""
 
 import numpy as np
 
+import hair
 import meshops as mo
 import raster
 import rig as rg
@@ -99,22 +100,6 @@ def shown(kit):
     return seen, seen & ~first
 
 
-# The hairline of short hair, in degrees from the face around to the nape, and
-# its height over the eyes: forehead, temple, sideburn, over the ear, behind
-# it, nape.
-SHORT = [(0, 0.66), (18, 0.67), (34, 0.68), (47, 0.58), (56, 0.36), (63, 0.10), (69, -0.12), (75, -0.16), (80, 0.02), (87, 0.16), (101, 0.17), (112, -0.05), (124, -0.45), (145, -0.86), (180, -0.96)]
-
-
-def hairline(kit, p, line):
-    """How far above the hairline each point is, on the reference."""
-    e = (kit.ref.v[kit.src.quads["helper-l-eye"]].mean((0, 1)) + kit.ref.v[kit.src.quads["helper-r-eye"]].mean((0, 1))) / 2
-    ang = np.degrees(np.arctan2(np.abs(p[:, 0]), p[:, 2] - 0.42))
-    a, y = np.array(line).T
-    # Rounded corners: the line's average over a few degrees.
-    h = np.mean([np.interp(180 - np.abs(180 - np.abs(ang + d)), a, y) for d in (-5, -2.5, 0, 2.5, 5)], 0)
-    return p[:, 1] - e[1] - h
-
-
 def fine(kit, faces, times):
     """Faces of the body, each in 4 ** times."""
     ids, t = mo.compact(kit.body_tris[faces])
@@ -122,31 +107,24 @@ def fine(kit, faces, times):
     return mo.Mix.of(ids).then(mix), t
 
 
-class Hair:
-    """A shell over the scalp from the hairline up, `high(p, far)` thick, `far`
-    being the way to its edge."""
+class Shell:
+    """A smooth shell over the scalp from a line up, `high(p, far)` thick,
+    `far` being the way to its edge."""
 
     def __init__(self, kit, name, line, high, faces, evens=8):
         self.kit, self.name, self.evens = kit, name, evens
         # Not on the ears.
         self.mix, t = fine(kit, faces[~kit.ear[kit.body_tris[faces]].any(1)], 2)
         p = self.mix(kit.ref.v)
-        mix, t, _ = mo.clip(t, hairline(kit, p, line), len(p))
+        mix, t, _ = mo.clip(t, hair.inside(kit, p, line), len(p))
         ids, self.tris = mo.compact(t[mo.largest(t, len(mix.idx))])
         self.mix = self.mix.then(mix.take(ids))
         t, p = self.tris, self.mix(kit.ref.v)
         rim = p[np.unique(np.concatenate(mo.loops(t)))]
-        far = np.sqrt(((p[:, None] - rim[None]) ** 2).sum(2)).min(1)
-        self.thick = high(p, far)
+        self.thick = high(p, np.sqrt(((p[:, None] - rim[None]) ** 2).sum(2)).min(1))
         self.relax = mo.Smooth(t, len(p))
-        w = np.zeros((len(p), len(rg.BONES)))
-        w[:, rg.INDEX["head"]] = 1
-        self.w = w
-        # Along the strands: from the crown out.
-        q = p - kit.ref.h("head") - [0, 0.3, 0]
-        a = np.arctan2(q[:, 0], q[:, 2])
-        self.uv = np.stack([a / (2 * np.pi), np.arccos(np.clip(unit(q)[:, 1], -1, 1)) / np.pi], 1)[t]
-        self.uv[..., 0] = self.uv[:, :1, 0] + (self.uv[..., 0] - self.uv[:, :1, 0] + 0.5) % 1.0 - 0.5
+        self.w = np.zeros((len(p), len(rg.BONES)))
+        self.w[:, rg.INDEX["head"]] = 1
         self.band = np.zeros(len(t), int)
 
     def shape(self, s):
@@ -156,35 +134,6 @@ class Hair:
         q = p + n * (self.thick * s.k ** 0.5)[:, None]
         q = self.relax.run(q, self.evens, 0.5, self.relax.border.astype(float))
         return q, mo.vertex_normals(q, self.tris)
-
-
-class Brows:
-    """Two thin patches on the brow ridge."""
-
-    def __init__(self, kit, faces):
-        self.kit, self.name = kit, "brows"
-        self.mix, t = fine(kit, faces, 3)
-        p = self.mix(kit.ref.v)
-        e = kit.src.quads["helper-l-eye"]
-        eye = kit.ref.v[e].mean((0, 1))
-        x = np.abs(p[:, 0]) - eye[0]
-        # Inner end thick, outer end thin, the arch past the middle.
-        mid = eye[1] + np.interp(x, [-0.20, -0.06, 0.08, 0.17, 0.27], [0.222, 0.248, 0.268, 0.262, 0.222])
-        half = np.interp(x, [-0.19, -0.13, 0.05, 0.26], [0.020, 0.031, 0.026, 0.010])
-        f = half - np.abs(p[:, 1] - mid)
-        f = np.minimum(f, np.minimum(x + 0.180, 0.262 - x) * 0.35)
-        f = np.where(p[:, 2] > 0.8, f, -1)
-        mix, self.tris, _ = mo.clip(t, f, len(p))
-        self.mix = self.mix.then(mix)
-        self.w = np.zeros((len(self.mix.idx), len(rg.BONES)))
-        self.w[:, rg.INDEX["head"]] = 1
-        q = self.mix(kit.ref.v)
-        self.uv = np.stack([(np.abs(q[:, 0]) - eye[0]) / 0.46 + 0.4, (q[:, 1] - eye[1] - 0.2) / 0.2], 1)[self.tris]
-        self.band = np.zeros(len(self.tris), int)
-
-    def shape(self, s):
-        n = unit(self.mix(mo.vertex_normals(s.v, self.kit.body_tris)))
-        return self.mix(s.v) + n * 0.012, n
 
 
 class Eyes:
@@ -251,7 +200,11 @@ class Shoes:
         self.kit, self.name, self.collar, self.sole, self.slim, self.toe = kit, name, collar, sole, slim, toe
         n = self.AROUND
         rings = len(self.WALL) + len(self.UP) + 1
-        faces, band = [], []
+        faces, band, uv = [], [], []
+        # Its chart in meters: u around from the toe, to its outer side, v up
+        # from where the upper meets the sole.
+        up = [h * 0.1 - 0.023 for h in self.WALL] + [h * 0.12 for h in self.UP] + [0.10, 0.0]
+        at = lambda r, k, half: ((k - n * half) / n * 0.66, up[r])
         # 0 the sole's wall, 1 the upper, 3 laces; the lining and the
         # underside are inside.
         for r in range(rings - 1):
@@ -259,11 +212,14 @@ class Shoes:
                 a, b, c, d = r * n + k, r * n + (k + 1) % n, (r + 1) * n + (k + 1) % n, (r + 1) * n + k
                 faces += [[a, b, c], [a, c, d]]
                 band += [0 if r < len(self.WALL) - 1 else 1 if r < rings - 2 else INSIDE] * 2
+                q = [at(r, k, k >= n // 2), at(r, k + 1, k >= n // 2), at(r + 1, k + 1, k >= n // 2), at(r + 1, k, k >= n // 2)]
+                uv += [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]
         # The sole's underside.
         m = rings * n
         for k in range(1, n - 1):
             faces.append([m, m + k + 1, m + k])
             band.append(INSIDE)
+            uv.append([(0.0, 0.0)] * 3)
         m += n
         self.per = m + laces * 8
         self.laces = laces
@@ -272,13 +228,15 @@ class Shoes:
             for q in ([0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6]):
                 faces += [[o + q[0], o + q[1], o + q[2]], [o + q[0], o + q[2], o + q[3]]]
                 band += [3, 3]
+                w = [((i % 4 - 1.5) * 0.013, 0.006 * (i // 4)) for i in q]
+                uv += [[w[0], w[1], w[2]], [w[0], w[2], w[3]]]
         t = np.array(faces)
         # The left foot's as built, the right mirrored.
         self.tris = np.concatenate([t, t[:, [0, 2, 1]] + self.per])
         self.band = np.array(band + band)
         base, _ = self.shape(kit.ref)
-        uv = np.stack([base[:, 0] * 0.1, base[:, 2] * 0.1 + base[:, 1] * 0.1], 1)
-        self.uv = uv[self.tris]
+        uv = np.array(uv)
+        self.uv = np.concatenate([uv, uv[:, [0, 2, 1]]])
         self.w = np.zeros((2 * self.per, len(rg.BONES)))
         for i, s in enumerate("LR"):
             sl = slice(i * self.per, (i + 1) * self.per)
@@ -331,10 +289,11 @@ class Shoes:
                 r[:, 0] = length * 0.5 + (w0[:, 0] - length * 0.5) * 0.985
                 rings.append(r)
                 continue
-            # Up the wall first, then in over the foot; the toe box low.
+            # Up the wall first, then in over the foot; the toe box low and
+            # round.
             toe = smoothstep(-0.2, 0.9, np.cos(ang))
-            rise = (1 - (1 - u) ** 2.1) * (1 - toe) + toe * (0.36 * (1 - (1 - min(u / 0.5, 1)) ** 2.5) + 0.64 * u ** 1.5)
-            go = u ** 1.15 * (1 - toe) + toe * u ** 0.95
+            rise = (1 - (1 - u) ** 2.1) * (1 - toe) + toe * (0.46 * (1 - (1 - min(u / 0.36, 1)) ** 2.5) + 0.54 * u ** 1.6)
+            go = u ** 1.15 * (1 - toe) + toe * u ** 1.22
             swell = 0.035 * k * np.sin(np.pi * u) * (1 - toe)
             p = np.stack([
                 w0[:, 0] * 0.985 + length * 0.0075 + (cx - w0[:, 0]) * go,
@@ -383,11 +342,11 @@ class Shoes:
 
 
 class Hat:
-    """A shell over the skull that ends `line` above the eyes, like hair, but
-    smooth: `high(p, far)` thick. (Hair under a hat is thin: `look.rs`.)"""
+    """A shell over the skull that ends at a `line`, `high(p, far)` thick.
+    (Hair under a hat is thin: hair.flat.)"""
 
     def __init__(self, kit, name, faces, line, high, evens=30):
-        self.shell = Hair(kit, name, line, high, faces, evens)
+        self.shell = Shell(kit, name, line, high, faces, evens)
         self.kit, self.name = kit, name
         self.tris, self.band, self.w = self.shell.tris, self.shell.band, self.shell.w
         q = self.shell.shape(kit.ref)[0]

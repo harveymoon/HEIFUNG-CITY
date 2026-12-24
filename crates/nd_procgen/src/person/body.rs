@@ -3,7 +3,7 @@
 
 use crate::MeshData;
 use glam::Vec3;
-use nd_people::{bone, corner, point, shares, Level, Part, BONES, POINTS};
+use nd_people::{bone, corner, point, shares, Level, Part, BONES, PARENT, POINTS};
 use std::sync::OnceLock;
 
 /// Who is drawn, as the source's shapes are mixed. The game itself knows
@@ -165,19 +165,28 @@ impl Rig {
 }
 
 /// What a vertex is made of, for the near material's shader
-/// (`nd_app` `render/near_people.rs`).
+/// (`nd_app` `render/people_surface.wgsl`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Stuff {
     Cloth = 0,
     Skin = 1,
     Eye = 2,
+    /// Straight hair.
     Hair = 3,
     /// Shoes, belts, bags, a saddle.
     Leather = 4,
     /// Gives light of its own: a phone's screen, lit trim.
     Lit = 5,
     Metal = 6,
+    WavyHair = 7,
+    CoilyHair = 8,
+}
+
+impl Stuff {
+    pub fn is_hair(self) -> bool {
+        matches!(self, Stuff::Hair | Stuff::WavyHair | Stuff::CoilyHair)
+    }
 }
 
 /// The rig channel of a vertex (the second UV set): four bones and what it is
@@ -201,18 +210,59 @@ pub fn unpack_aux(aux: [f32; 2]) -> ([usize; 4], [f32; 4], u32) {
 /// What a part's painter is told of a vertex.
 #[derive(Clone, Copy, Debug)]
 pub struct Spot {
+    pub level: Level,
     /// Which cloth of the part (0 its main one).
     pub band: u8,
-    /// Skin: how much it is lips, 0 to 1.
+    /// A head: how much it is scalp; cloth: how far from its border, 1 for
+    /// 5 cm and more; hair: how much of it is there.
     pub tone: f32,
     pub uv: [f32; 2],
+    /// How open to the sky it is.
+    pub sky: f32,
+    /// How much it is where a limb bends and cloth creases.
+    pub crease: f32,
+}
+
+/// What it gives back: a color (linear; the alpha is how open to the sky it
+/// is, or for hair how much of it is there), what it is made of and the four
+/// numbers of its look, which go to the shader as the tangent.
+#[derive(Clone, Copy, Debug)]
+pub struct Painted {
+    pub color: [f32; 4],
+    pub stuff: Stuff,
+    pub look: [f32; 4],
+}
+
+pub type Painter = dyn Fn(&Spot) -> Painted + Send + Sync;
+
+/// A color as one number for a look: six bits a channel, square rooted
+/// (`second_color` in the shader reads it).
+pub fn packed(c: [f32; 3]) -> f32 {
+    c.iter().fold(0u32, |a, v| a << 6 | (v.clamp(0.0, 1.0).sqrt() * 63.0).round() as u32) as f32
+}
+
+/// How much a vertex is where a limb bends: shared evenly between the bones
+/// on both sides of a joint, 1.
+fn crease(bones: &[u8; 4], weights: &[u8; 4]) -> f32 {
+    let mut sum = 0.0;
+    for i in 0..4 {
+        for j in 0..i {
+            let (a, b) = (bones[i] as usize, bones[j] as usize);
+            if weights[i] > 0 && weights[j] > 0 && a != b && (PARENT[a] == b || PARENT[b] == a) {
+                // (The back bends little.)
+                let much = if a < bone::SIDE[0] && b < bone::SIDE[0] { 1.6 } else { 4.0 };
+                sum += much * f32::from(weights[i]) * f32::from(weights[j]) / (255.0 * 255.0);
+            }
+        }
+    }
+    sum.min(1.0)
 }
 
 /// Add a part of a person to a mesh, standing as the parts are drawn (pose it
-/// in the shader, or with [`super::pose::bake`]). `paint`: its color, linear.
-/// The colors' alpha is how open to the sky the vertex is.
+/// in the shader, or with [`super::pose::bake`]), but the cloth of band
+/// `without`.
 #[allow(clippy::too_many_arguments)]
-pub fn add_part(m: &mut MeshData, part: &Part, level: Level, mix: &[f32; corner::COUNT], face: &[f32], rig: &Rig, stuff: Stuff, paint: &dyn Fn(Spot) -> [f32; 3]) {
+pub fn add_part(m: &mut MeshData, part: &Part, level: Level, mix: &[f32; corner::COUNT], face: &[f32], rig: &Rig, without: Option<u8>, paint: &Painter) {
     let l = &part.levels[level as usize];
     if l.indices.is_empty() {
         return;
@@ -226,17 +276,23 @@ pub fn add_part(m: &mut MeshData, part: &Part, level: Level, mix: &[f32; corner:
             n[i] += k;
         }
     }
-    let v0 = m.positions.len() as u32;
-    for v in 0..l.vertices {
+    let kept = |f: &&[u16]| without.is_none_or(|b| f.iter().any(|&i| part.band[i as usize] != b));
+    let mut to = vec![u32::MAX; l.vertices];
+    for f in l.indices.chunks_exact(3).filter(kept) {
+        f.iter().for_each(|&v| to[v as usize] = 0);
+    }
+    for v in (0..l.vertices).filter(|v| to[*v] == 0).collect::<Vec<_>>() {
+        to[v] = m.positions.len() as u32;
         let i = part.at[v] as usize;
         let lit = (n[i].normalize_or(Vec3::Y) + Vec3::from(l.lift[i])).normalize_or(Vec3::Y);
-        let c = paint(Spot { band: part.band[v], tone: l.tone[i] as f32 / 255.0, uv: part.uv[v] });
+        let spot = Spot { level, band: part.band[v], tone: l.tone[i] as f32 / 255.0, uv: part.uv[v], sky: l.sky[i] as f32 / 255.0, crease: crease(&part.bones[i], &part.weights[i]) };
+        let c = paint(&spot);
         m.positions.push(rig.place(p[i].into()).into());
         m.normals.push([lit.z, lit.y, -lit.x]);
-        m.colors.push([c[0], c[1], c[2], l.sky[i] as f32 / 255.0]);
+        m.colors.push(c.color);
         m.uvs.push(part.uv[v]);
-        m.tangents.push([1.0, 0.0, 0.0, 1.0]);
-        m.aux.push(rig_aux(part.bones[i], part.weights[i], stuff));
+        m.tangents.push(c.look);
+        m.aux.push(rig_aux(part.bones[i], part.weights[i], c.stuff));
     }
-    m.indices.extend(l.indices.iter().map(|&i| v0 + i as u32));
+    m.indices.extend(l.indices.chunks_exact(3).filter(kept).flatten().map(|&i| to[i as usize]));
 }

@@ -1,29 +1,34 @@
-//! [r45-people] Who a key is: a body, a face, clothes and their colors.
+//! [r45-people] Who a key is: a body, a face, skin and hair.
 //!
 //! Everything that shapes someone comes from the [`PersonKey`] alone, so the
 //! far, near and closest figure are one body in the same clothes; only the
 //! face takes a seed of its own ([`crate::people_near::NearKey::face`]), and
-//! only close by.
+//! only close by. What they wear is [`super::wardrobe`]'s.
 //!
-//! **Everyone is dressed, always.** [`outfit`] is the one place that says who
-//! wears what, and every outfit has a top, something on the legs and shoes;
-//! skin parts are cut to what those leave open.
+//! **What the shader is told.** The mesh carries a color for every vertex and
+//! four numbers of its look. On a head the first is a code of small amounts
+//! ([`FaceMarks`]) that says how much of the pictures of a face
+//! (`tools/people/pictures.py`) shows: stubble, lips, blood, freckles, tired
+//! eyes, the lines of age, brows; then how much its scalp is tinted, and the
+//! color of brows and beard. Hair carries how much of it is there in its
+//! color's alpha: at the closest level the shader leaves out the strands
+//! beyond that, one by one, which is what makes a hairline.
 
-use super::body::{add_part, Body, Rig, Spot, Stuff};
+use super::body::{add_part, packed, Body, Painted, Painter, Rig, Spot, Stuff};
+use super::cloth::{light, mix, mul, Rgb};
+use super::wardrobe::{dress, Garment};
 use crate::hash::hash2;
-use crate::people::{hair_rgb, worn, PersonKey, OUTFIT_SWIM, SKIN_STEPS};
+use crate::people::{hair_rgb, PersonKey, SKIN_STEPS};
+use crate::people_near::NearKey;
 use crate::MeshData;
 use nd_people::{corner, part, Level, Part, INSIDE};
-use nd_sim::looks::{linear, skin_srgb, HairStyle, Outfit, CHILD_FIGURE_CROWN_M, COLORS, FIGURE_CROWN_M};
-
-type Rgb = [f32; 3];
-type Paint = Box<dyn Fn(Spot) -> Rgb + Send + Sync>;
+use nd_sim::looks::{linear, skin_srgb, HairStyle, CHILD_FIGURE_CROWN_M, FIGURE_CROWN_M};
 
 /// A part someone is made of or wears.
 struct Wear {
     part: &'static Part,
-    stuff: Stuff,
-    paint: Paint,
+    without: Option<u8>,
+    paint: Box<Painter>,
 }
 
 pub struct Look {
@@ -36,7 +41,7 @@ pub struct Look {
 }
 
 /// 0..1 from a word and a number.
-fn chance(h: u64, n: u64) -> f32 {
+pub(super) fn chance(h: u64, n: u64) -> f32 {
     (hash2(h, 0x6C6F_6F6B ^ n) % 65_536) as f32 / 65_536.0
 }
 
@@ -45,17 +50,9 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
-    crate::color::mix(a, b, t)
-}
-
-fn mul(c: Rgb, k: f32) -> Rgb {
-    c.map(|v| (v * k).clamp(0.0, 1.0))
-}
-
 /// A word from everything in a key that is the same standing, sitting and
 /// riding: what someone wears does not change when they sit down.
-fn word(k: &PersonKey) -> u64 {
+pub(super) fn word(k: &PersonKey) -> u64 {
     let a = u64::from_le_bytes([k.style, k.build, k.skin, k.hair, k.fav[0], k.fav[1], k.wear, k.woman as u8]);
     hash2(a, u64::from(k.years) | u64::from(k.outfit.min(8)) << 8)
 }
@@ -114,53 +111,97 @@ fn skin_of(step: u8) -> Rgb {
     [c[0], c[1] * (1.0 - 0.10 * pale), c[2] * (1.0 - 0.12 * pale)]
 }
 
+// ── hair ─────────────────────────────────────────────────────────────────────
+
 /// A hair color as a head of hair shows it: between the strands it is dark,
 /// so all of it is deeper and duller than one lock; a dye sits on dark hair.
 fn strands(c: Rgb, dyed: bool) -> Rgb {
-    let l = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
-    let (dull, light) = if dyed { (0.35, 0.42) } else { (0.25, 0.60) };
-    mul(mix(c, [l; 3], dull), light)
+    let (dull, much) = if dyed { (0.35, 0.42) } else { (0.25, 0.60) };
+    mul(mix(c, [light(c); 3], dull), much)
 }
 
-// ── clothes ──────────────────────────────────────────────────────────────────
-
-/// A favorite color as cloth takes it: dyed and washed, never paint.
-pub fn cloth(i: u8) -> Rgb {
-    let sw = &COLORS[(i as usize).min(COLORS.len() - 1)];
-    let c = linear(sw.srgb);
-    let l = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
-    // The neons lose most of their pull, and half their light.
-    let (keep, light) = if sw.neon { (0.42, 0.42) } else { (0.75, 0.80) };
-    mul(c.map(|v| l + (v - l) * keep), light)
+/// The cut someone wears of the sim's seven styles, two or three of each, and
+/// how their hair grows. Under a hat or a hood it lies flat.
+fn hair_cut(k: &PersonKey, h: u64, african: f32, hat: bool) -> (Option<&'static str>, Stuff) {
+    let style = HairStyle::ALL[(k.style as usize).min(HairStyle::ALL.len() - 1)];
+    let t = chance(h, 40);
+    let coily = african > 0.55;
+    let grows = match chance(h, 41) {
+        _ if coily => Stuff::CoilyHair,
+        t if t < 0.55 => Stuff::Hair,
+        _ => Stuff::WavyHair,
+    };
+    let of = |cuts: &[(f32, &'static str)]| cuts.iter().find(|c| t < c.0).unwrap_or(&cuts[cuts.len() - 1]).1;
+    let cut = match style {
+        HairStyle::Bald if k.drawn_years() >= 40 && t < 0.55 => "hair_ring",
+        HairStyle::Bald => return (None, grows),
+        HairStyle::Buzz => "hair_buzz",
+        _ if hat => if matches!(style, HairStyle::Long | HairStyle::Bun) { "hair_flatlong" } else { "hair_flat" },
+        HairStyle::Short if coily => of(&[(0.60, "hair_coils"), (1.0, "hair_buzz")]),
+        HairStyle::Short if k.woman => of(&[(0.40, "hair_bob"), (0.68, "hair_curls"), (1.0, "hair_swept")]),
+        HairStyle::Short => of(&[(0.48, "hair_short"), (0.80, "hair_swept"), (1.0, "hair_curls")]),
+        HairStyle::Long if k.woman => of(&[(0.55, "hair_long"), (0.82, "hair_tail"), (1.0, "hair_bob")]),
+        HairStyle::Long => of(&[(0.45, "hair_bob"), (0.75, "hair_long"), (1.0, "hair_tail")]),
+        HairStyle::Bun => of(&[(0.50, "hair_bun"), (0.80, "hair_knot"), (1.0, "hair_tail")]),
+        HairStyle::Mohawk => "hair_mohawk",
+        HairStyle::Afro => of(&[(0.62, "hair_afro"), (1.0, "hair_coils")]),
+    };
+    let grows = match cut {
+        "hair_afro" | "hair_coils" => Stuff::CoilyHair,
+        "hair_curls" => Stuff::WavyHair,
+        _ => grows,
+    };
+    (Some(cut), grows)
 }
 
-/// Neutral tops, pants and shoes, linear.
-const PLAIN: [Rgb; 10] = [[0.55, 0.54, 0.51], [0.32, 0.32, 0.33], [0.16, 0.165, 0.17], [0.045, 0.047, 0.052], [0.016, 0.016, 0.018], [0.020, 0.028, 0.066], [0.085, 0.090, 0.045], [0.38, 0.31, 0.22], [0.095, 0.022, 0.032], [0.13, 0.19, 0.28]];
-const LEGS: [Rgb; 10] = [[0.018, 0.030, 0.068], [0.018, 0.030, 0.068], [0.045, 0.080, 0.150], [0.115, 0.175, 0.265], [0.013, 0.013, 0.015], [0.013, 0.013, 0.015], [0.040, 0.041, 0.045], [0.27, 0.21, 0.135], [0.070, 0.074, 0.038], [0.070, 0.044, 0.028]];
-const SHOES: [Rgb; 6] = [[0.52, 0.52, 0.50], [0.016, 0.016, 0.018], [0.17, 0.17, 0.175], [0.022, 0.030, 0.062], [0.095, 0.052, 0.030], [0.45, 0.44, 0.41]];
-
-fn pick(list: &[Rgb], t: f32) -> Rgb {
-    list[((t * list.len() as f32) as usize).min(list.len() - 1)]
+/// Hair as the shader takes it. `gray`: how far its strands go apart between
+/// dark and white; `skin`: what it thins out to where strands are not cut one
+/// by one.
+fn hair_paint(color: Rgb, grows: Stuff, gray: f32, skin: Rgb) -> impl Fn(&Spot) -> Painted {
+    move |s| {
+        let near = f32::from(u8::from(s.level != Level::Closest));
+        let alpha = if s.level == Level::Far { s.sky } else { s.tone };
+        Painted { color: [color[0], color[1], color[2], alpha], stuff: grows, look: [near, gray, s.sky, packed(skin)] }
+    }
 }
 
-/// Who wears what: the parts of a top and of what is on the legs.
-struct Outfitted {
-    top: &'static str,
-    short_sleeves: bool,
-    legs: &'static str,
-    short_legs: bool,
+// ── the face ─────────────────────────────────────────────────────────────────
+
+/// How much of each picture of a face shows on someone, 0 to 1.
+#[derive(Clone, Copy, Debug, Default)]
+struct FaceMarks {
+    stubble: f32,
+    lips: f32,
+    blood: f32,
+    freckles: f32,
+    tired: f32,
+    lines: f32,
+    brows: f32,
 }
 
-/// The cuts there are so far stand in for the sim's six outfits: a T-shirt,
-/// or a sweater for everything warmer, over pants. On a beach grown-ups and
-/// children alike wear a T-shirt and shorts (a child never less than that).
-fn outfit(k: &PersonKey) -> Outfitted {
-    let h = word(k);
-    let beach = k.outfit == OUTFIT_SWIM;
-    let o = Outfit::ALL[(k.outfit as usize).min(Outfit::ALL.len() - 1)];
-    let tee = beach || o == Outfit::Tee || (k.child && o == Outfit::Dress);
-    let shorts = beach || (tee && !k.ride && chance(h, 20) < if k.child { 0.6 } else { 0.18 });
-    Outfitted { top: if tee { "tee" } else { "sweater" }, short_sleeves: tee, legs: if shorts { "shorts" } else { "pants" }, short_legs: shorts }
+impl FaceMarks {
+    /// As one number the shader takes apart (`face_marks` there). Never 0: 0
+    /// is skin without a face.
+    fn code(&self) -> f32 {
+        let q = |v: f32, bits: u32| (v.clamp(0.0, 1.0) * ((1 << bits) - 1) as f32).round() as u32;
+        (q(self.stubble, 4) | q(self.lips, 3) << 4 | q(self.blood, 3) << 7 | q(self.freckles, 3) << 10 | q(self.tired, 3) << 13 | q(self.lines, 4) << 16 | q(self.brows, 3).max(1) << 20) as f32
+    }
+
+    fn of(k: &PersonKey, f: u64) -> FaceMarks {
+        let years = f32::from(k.drawn_years());
+        let t = |n: u64| chance(f, n);
+        let pale = smooth(4.0, 0.0, f32::from(k.skin));
+        FaceMarks {
+            stubble: if k.woman || years < 16.5 { 0.0 } else { smooth(15.0, 23.0, years) * match t(50) { t if t < 0.34 => 0.12, t if t < 0.66 => 0.32, t if t < 0.88 => 0.62, _ => 0.90 } },
+            // (Some women's are made up a little.)
+            lips: if k.woman && !k.child { if t(51) < 0.35 { 0.75 + 0.25 * t(52) } else { 0.52 } } else { 0.36 },
+            blood: (0.30 + 0.45 * pale) * (0.6 + 0.8 * t(53)),
+            freckles: if k.skin <= 3 && t(54) < 0.22 { 0.5 + 0.5 * t(55) } else { 0.10 + 0.35 * smooth(55.0, 80.0, years) },
+            tired: (0.12 + 0.35 * t(56) + 0.25 * smooth(35.0, 70.0, years)) * if k.child { 0.4 } else { 1.0 },
+            lines: smooth(32.0, 82.0, years) * (0.75 + 0.25 * t(57)),
+            brows: if k.child { 0.55 } else if k.woman { 0.75 } else { 1.0 },
+        }
+    }
 }
 
 impl Look {
@@ -171,72 +212,100 @@ impl Look {
 
     /// Someone, with a face of their own if it can be seen.
     pub fn of(k: &PersonKey, face_seed: Option<u32>) -> Look {
+        Look::dressed(k, face_seed, false)
+    }
+
+    /// Someone near, in the rain perhaps with the hood up.
+    pub fn near(key: &NearKey) -> Look {
+        Look::dressed(&key.base, Some(key.face), key.extras.hood_up)
+    }
+
+    fn dressed(k: &PersonKey, face_seed: Option<u32>, hood_up: bool) -> Look {
         let h = word(k);
-        let mix_ = body(k).mix();
+        let body = body(k);
+        let mix_ = body.mix();
         let rig = Rig::new(&mix_, if k.child { CHILD_FIGURE_CROWN_M } else { FIGURE_CROWN_M });
         let f = u64::from(face_seed.unwrap_or(0));
-        let mut wears = Vec::with_capacity(9);
-        let mut wear = |name: &str, stuff: Stuff, paint: Paint| wears.push(Wear { part: part(name), stuff, paint });
+        let clothes = dress(k, h, hood_up);
+        let mut wears: Vec<Wear> = Vec::with_capacity(12);
+        let mut wear = |name: &str, paint: Box<Painter>| wears.push(Wear { part: part(name), without: None, paint });
 
-        // Skin: redder at the lips, dark inside the mouth.
+        // Hair as it is, and as it grows (brows, beards and roots stay
+        // undyed).
+        let shown = strands(hair_rgb(k), k.hair >= 8);
+        let root = match k.hair {
+            8.. => [0.030, 0.019, 0.013],
+            6 | 7 => mix(shown, [0.05, 0.045, 0.04], 0.45),
+            _ => shown,
+        };
+        let gray = if k.hair == 6 { 1.0 } else if k.hair == 7 { 0.35 } else { 0.0 };
         let skin = skin_of(k.skin);
-        let lips = [skin[0] * 0.86, skin[1] * 0.52, skin[2] * 0.54];
-        let bare = move |s: Spot| if s.band == INSIDE { [skin[0] * 0.30, skin[1] * 0.12, skin[2] * 0.11] } else { mix(skin, lips, s.tone) };
-        wear("head", Stuff::Skin, Box::new(bare));
+        let (cut, grows) = hair_cut(k, h, body.kinds[0], clothes.hat);
+        let bearded = !k.woman && k.years >= 23 && chance(h, 42) < 0.15;
+
+        // Skin: redder at the lips, dark inside the mouth. A scalp has the
+        // color of the hair on it, or its shadow where it is shaved.
+        let mut marks = FaceMarks::of(k, f);
+        if bearded {
+            marks.stubble = 1.0;
+        }
+        let code = marks.code();
+        let cover = match cut {
+            None => if k.woman || k.drawn_years() < 20 { 0.10 } else { 0.22 },
+            Some("hair_ring") => 0.10,
+            Some(_) => 0.92,
+        };
+        let bare = move |s: &Spot| {
+            let c = if s.band == INSIDE { [skin[0] * 0.30, skin[1] * 0.12, skin[2] * 0.11] } else { skin };
+            Painted { color: [c[0], c[1], c[2], s.sky], stuff: Stuff::Skin, look: [0.0, 0.0, 0.0, 0.0] }
+        };
+        wear("head", Box::new(move |s| {
+            let mut p = bare(s);
+            if s.band == INSIDE {
+                return p;
+            }
+            if s.level == Level::Far {
+                let c = mix(skin, root, s.tone * cover);
+                p.color = [c[0], c[1], c[2], s.sky];
+            }
+            p.look = [code, s.tone * cover, 0.0, packed(root)];
+            p
+        }));
 
         // Eyes: brown for most, lighter ones only with light skin.
         let e = chance(f, 31);
+        let pick = |list: &[Rgb], t: f32| list[((t * list.len() as f32) as usize).min(list.len() - 1)];
         let iris: Rgb = if k.skin <= 3 && e < 0.45 {
             pick(&[[0.055, 0.095, 0.150], [0.085, 0.115, 0.140], [0.060, 0.085, 0.050], [0.105, 0.070, 0.030]], chance(f, 32))
         } else {
             pick(&[[0.055, 0.026, 0.012], [0.095, 0.045, 0.018], [0.030, 0.015, 0.009]], chance(f, 32))
         };
         // (The shader draws pupil, iris and white from the texture
-        // coordinates; from further off the vertex colors have to do.)
-        wear("eyes", Stuff::Eye, Box::new(move |s| if s.uv[1] < 0.47 { iris } else { [0.52, 0.49, 0.46] }));
-
-        // Hair, and brows a shade nearer the skin.
-        let hair = strands(hair_rgb(k), k.hair >= 8);
-        let brow = if k.hair >= 8 { [0.035, 0.022, 0.015] } else { mul(hair, 0.8) };
-        let brow = mix(brow, skin, if k.child { 0.55 } else { 0.38 });
-        wear("brows", Stuff::Hair, Box::new(move |_| brow));
-        let style = HairStyle::ALL[(k.style as usize).min(HairStyle::ALL.len() - 1)];
-        match style {
-            HairStyle::Bald => {}
-            HairStyle::Buzz | HairStyle::Mohawk => wear("hair_buzz", Stuff::Hair, Box::new(move |_| mix(hair, skin, 0.18))),
-            _ => wear("hair_short", Stuff::Hair, Box::new(move |_| hair)),
-        }
-
-        // Clothes: muted, most of them plain; a favorite now and then.
-        let o = outfit(k);
-        let fav = k.fav.map(cloth);
-        let top = worn(if chance(h, 21) < 0.55 { pick(&PLAIN, chance(h, 22)) } else { fav[0] }, k.wear);
-        let suit = !k.child && k.outfit as usize == Outfit::Suit.index() as usize;
-        let legs = worn(if suit { pick(&PLAIN[2..6], chance(h, 23)) } else { pick(&LEGS, chance(h, 23)) }, k.wear);
-        let shoe = if chance(h, 24) < 0.14 { fav[1] } else { pick(&SHOES, chance(h, 25)) };
-        let hem = |c: Rgb, ribbed: f32| -> Paint { Box::new(move |s: Spot| if s.band == INSIDE { mul(c, 0.55) } else if s.band > 0 { mul(c, ribbed) } else { c }) };
-        wear(o.top, Stuff::Cloth, hem(top, 0.88));
-        wear(o.legs, Stuff::Cloth, hem(legs, 0.92));
-        wear(if o.short_sleeves { "arms" } else { "hands" }, Stuff::Skin, Box::new(bare));
-        if o.short_legs {
-            wear("shins", Stuff::Skin, Box::new(bare));
-        }
-        let sole = if chance(h, 26) < 0.7 { [0.50, 0.49, 0.46] } else { mul(shoe, 0.6) };
-        let lace = if shoe[1] > 0.3 { [0.40, 0.40, 0.39] } else { [0.45, 0.45, 0.44] };
-        wear("sneakers", Stuff::Leather, Box::new(move |s| match s.band {
-            0 => sole,
-            3 => lace,
-            INSIDE => mul(shoe, 0.35),
-            _ => shoe,
+        // coordinates.)
+        wear("eyes", Box::new(move |s| {
+            let c = if s.uv[1] < 0.47 { iris } else { [0.52, 0.49, 0.46] };
+            Painted { color: [c[0], c[1], c[2], s.sky], stuff: Stuff::Eye, look: [0.0; 4] }
         }));
-        Look { rig, accent: worn(fav[1], k.wear), mix: mix_, face: face_seed.map_or(Vec::new(), |s| face(s, k.child)), wears }
+
+        if let Some(cut) = cut {
+            wear(cut, Box::new(hair_paint(shown, grows, gray, skin)));
+        }
+        if bearded {
+            wear("beard", Box::new(hair_paint(root, if grows == Stuff::Hair { Stuff::WavyHair } else { grows }, gray, skin)));
+        }
+        wear(if clothes.short_sleeves { "arms" } else { "hands" }, Box::new(bare));
+        if clothes.bare_shins {
+            wear("shins", Box::new(bare));
+        }
+        wears.extend(clothes.on.into_iter().map(|g: Garment| Wear { part: part(g.part), without: g.without, paint: Box::new(move |s| g.painted(s)) }));
+        Look { rig, accent: clothes.accent, mix: mix_, face: face_seed.map_or(Vec::new(), |s| face(s, k.child)), wears }
     }
 
     /// The parts put together at a level, standing as they were drawn.
     pub fn mesh(&self, level: Level) -> MeshData {
         let mut m = MeshData::default();
         for w in &self.wears {
-            add_part(&mut m, w.part, level, &self.mix, &self.face, &self.rig, w.stuff, &w.paint);
+            add_part(&mut m, w.part, level, &self.mix, &self.face, &self.rig, w.without, &w.paint);
         }
         m
     }

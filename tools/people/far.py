@@ -1,6 +1,6 @@
-"""[r45-people] The far level of a head and its hair, built instead of thinned:
-at some forty triangles thinning leaves wedges, while a few rings around the
-skull keep a chin, a brow and a round crown.
+"""[r45-people] The far level of a head, built instead of thinned: at some
+forty triangles thinning leaves wedges, while a few rings around the skull keep
+a chin, a brow and a round crown.
 
 Every corner is a place on the part's own surface, written as shares of the
 part's vertices, so it is there on every body the part is made for."""
@@ -107,17 +107,5 @@ def head(part, ref):
     r.ring([(a, y, 0.50) for a, y in zip(six, (6.38, 6.52, 6.74, 6.90, 6.74, 6.52))], 1.06)
     r.ring([(a, y, 0.45) for a, y in zip(six, (7.52, 7.56, 7.62, 7.66, 7.62, 7.56))], 1.08)
     r.ring([(a, 8.10, 0.40) for a in (0, 90, 180, 270)], 1.04)
-    r.tip(r.hit(np.array([0, 7.5, 0.42]), np.array([0, 1.0, 0])))
-    return r.done()
-
-
-def hair(part, ref):
-    """The hairline, the fullest part, the top."""
-    p = part.shape(ref)[0]
-    r = Rings(p, part.tris)
-    six = (0, 60, 120, 180, 240, 300)
-    r.rim(six, 0.45, 1.09)
-    up = [np.array([np.sin(np.radians(a)) * 0.68, 0.73, np.cos(np.radians(a)) * 0.68]) for a in six]
-    r._add(six, [r.hit(np.array([0, 7.45, 0.42]), unit(d)) for d in up], 1.05)
     r.tip(r.hit(np.array([0, 7.5, 0.42]), np.array([0, 1.0, 0])))
     return r.done()

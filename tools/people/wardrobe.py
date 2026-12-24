@@ -126,7 +126,7 @@ def hoodie(kit):
 def workjacket(kit):
     """A working person's jacket, a bomber or one of denim: they differ in
     cloth, color and what is drawn on them."""
-    return top(kit, "workjacket", 1.94, -0.55, wide=0.72, front=0.80, room=1.6, sleeve_room=0.17, cuffs=True, waistband=False, hem_room=0.22, seed=8, stripes=[(1.95, 2.50)], trims=[lambda c, b: tr.shirt_collar(c, b, stand=0.22, fall=0.46, tip=0.60, gap=0.24)])
+    return top(kit, "workjacket", 1.94, -0.55, wide=0.72, front=0.80, room=1.6, sleeve_room=0.17, cuffs=True, waistband=False, hem_room=0.22, seed=8, stripes=[(1.95, 2.50)], trims=[lambda c, b: tr.shirt_collar(c, b, stand=0.26, fall=0.34, tip=0.62, gap=0.18)])
 
 
 def puffer(kit):

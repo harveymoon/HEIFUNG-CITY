@@ -59,22 +59,42 @@ fn everything_done() -> Vec<Act> {
 
 /// Rule (a) of the round: nobody is ever without clothes. Everyone has a top,
 /// something on the legs and shoes; skin shows only where those leave it
-/// open; children on a beach wear a T-shirt and shorts.
+/// open; on a beach grown-ups wear swimwear and children a T-shirt and
+/// shorts.
 #[test]
 fn everyone_is_dressed() {
+    const TOPS: [&str; 7] = ["tee", "swimtop", "sweater", "shirt", "hoodie", "workjacket", "puffer"];
+    const OPEN_TOPS: [&str; 2] = ["jacket", "coat"];
+    const FRONTS: [&str; 2] = ["shirtfront", "crewfront"];
+    const LEGS: [&str; 4] = ["pants", "jeans", "shorts", "skirt"];
+    const SHOES: [&str; 3] = ["sneakers", "shoes", "boots"];
+    // What leaves arms or shins open.
+    const SHORT_SLEEVES: [&str; 3] = ["tee", "swimtop", "dress"];
+    const SHORT_LEGS: [&str; 3] = ["shorts", "skirt", "dress"];
+    const ON_THE_HEAD: [&str; 5] = ["cap", "beanie", "glasses", "sunglasses", "hood"];
     for k in everyone() {
-        for face in [None, Some(7)] {
-            let on = Look::of(&k, face).parts();
-            let has = |n: &str| on.iter().filter(|p| **p == n).count();
-            assert_eq!(has("tee") + has("sweater"), 1, "{k:?}: one top of {on:?}");
-            assert_eq!(has("pants") + has("shorts"), 1, "{k:?}: one thing on the legs of {on:?}");
-            assert_eq!(has("sneakers"), 1, "{k:?}: shoes");
-            assert!(has("arms") <= has("tee") && has("shins") == has("shorts"), "{k:?}: bare only where the clothes are short: {on:?}");
-            assert_eq!(has("hands") + has("arms"), 1);
-            let known = ["head", "eyes", "brows", "hair_short", "hair_buzz", "hands", "arms", "shins", "tee", "sweater", "pants", "shorts", "sneakers"];
-            assert!(on.iter().all(|p| known.contains(p)), "a new part? say above what covers it: {on:?}");
+        for (face, hood_up) in [(None, false), (Some(7), false), (Some(7), true)] {
+            let look = match face {
+                Some(face) if hood_up => Look::near(&NearKey { base: k, extras: NearExtras { hood_up, ..plain() }, face }),
+                f => Look::of(&k, f),
+            };
+            let on = look.parts();
+            let has = |list: &[&str]| on.iter().filter(|p| list.contains(p)).count();
+            let dress = has(&["dress"]);
+            assert_eq!(has(&TOPS) + has(&OPEN_TOPS) + dress, 1, "{k:?}: one top of {on:?}");
+            assert_eq!(has(&FRONTS), has(&OPEN_TOPS), "{k:?}: something under what is open in front: {on:?}");
+            assert_eq!(has(&LEGS) + dress, 1, "{k:?}: one thing on the legs of {on:?}");
+            assert_eq!(has(&SHOES), 1, "{k:?}: shoes");
+            assert_eq!(has(&["arms"]), has(&SHORT_SLEEVES), "{k:?}: bare arms only from short sleeves: {on:?}");
+            assert_eq!(has(&["shins"]), has(&SHORT_LEGS), "{k:?}: bare shins only under short legs: {on:?}");
+            assert_eq!(has(&["hands"]) + has(&["arms"]), 1);
+            assert!(has(&["hood"]) <= usize::from(hood_up));
+            for p in &on {
+                let body = ["head", "eyes", "hands", "arms", "shins", "beard"].contains(p) || p.starts_with("hair_");
+                assert!(body || dress == 1 && *p == "dress" || [&TOPS[..], &OPEN_TOPS, &FRONTS, &LEGS, &SHOES, &ON_THE_HEAD].concat().contains(p), "a new part, {p}? say above what covers it");
+            }
             if k.outfit == OUTFIT_SWIM {
-                assert!(has("tee") == 1 && has("shorts") == 1, "{k:?} on a beach");
+                assert_eq!(has(&[if k.child { "tee" } else { "swimtop" }, "shorts"]), 2, "{k:?} on a beach: {on:?}");
             }
         }
     }

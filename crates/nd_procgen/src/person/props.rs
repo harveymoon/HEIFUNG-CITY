@@ -5,6 +5,7 @@
 //! [`pose::HANDBAG`]); a bike's wheels and cranks turn.
 
 use super::body::{rig_aux, unpack_aux, Rig, Stuff};
+use super::cloth::{Cloth, Fabric};
 use super::pose::{self, Act, Bones, Doing, Duals, Joint};
 use super::{Level, Look};
 use crate::color::rgba;
@@ -169,7 +170,18 @@ impl Build<'_> {
     /// Everything since `v0` moves with `bone`, and is made of `stuff`. The
     /// alpha of a color is how much sky there is.
     fn done(&mut self, v0: usize, bone: usize, stuff: Stuff) {
+        self.done_in(v0, bone, stuff, match stuff {
+            Stuff::Cloth => Fabric::Canvas,
+            Stuff::Leather => Fabric::Leather,
+            _ => Fabric::Gloss,
+        });
+    }
+
+    /// The same, of a certain fabric.
+    fn done_in(&mut self, v0: usize, bone: usize, stuff: Stuff, fabric: Fabric) {
         self.m.set_aux(v0, rig_aux([bone as u8, 0, 0, 0], [255, 0, 0, 0], stuff));
+        self.m.tangents.resize(v0, [0.0; 4]);
+        self.m.tangents.resize(self.m.positions.len(), if stuff == Stuff::Lit { [0.0; 4] } else { Cloth::new(fabric, [0.0; 3]).look(1.0, 0.0) });
     }
 
     /// Everything since `v0` was built where the pose has it: back to where
@@ -210,6 +222,8 @@ impl Build<'_> {
             self.m.quad_facing([a.0, d.0, up(d), up(a)], -side, rgba(dim(c, 0.8)));
             self.m.quad_facing([b.0, e.0, up(e), up(b)], side, rgba(dim(c, 0.8)));
             self.m.set_aux(v0, a.2);
+            self.m.tangents.resize(v0, [0.0; 4]);
+            self.m.tangents.resize(self.m.positions.len(), Cloth::new(Fabric::Canvas, c).look(1.0, 0.0));
             for i in v0..self.mark() {
                 let p = Vec3::from(self.m.positions[i]);
                 let on = [a, b, d, e].into_iter().min_by(|x, y| x.0.distance_squared(p).total_cmp(&y.0.distance_squared(p))).unwrap();
@@ -394,7 +408,6 @@ impl Build<'_> {
                     self.m.normals.push(nr.into());
                     self.m.colors.push([col[0], col[1], col[2], if under { 0.45 } else { 1.0 }]);
                     self.m.uvs.push([p.x, p.z]);
-                    self.m.tangents.push([1.0, 0.0, 0.0, 1.0]);
                 }
             }
             for j in 0..radii.len() - 1 {

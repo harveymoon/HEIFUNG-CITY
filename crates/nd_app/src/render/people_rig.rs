@@ -19,7 +19,14 @@
 //! vertex is made of (cloth, skin, an eye, hair, leather, something lit,
 //! metal), how much sky it sees (the color's alpha, baked in
 //! `assets/people`), and in the tangent, which nothing else here needs, the
-//! four numbers of its look (`nd_procgen::person::body::add_part`).
+//! four numbers of its look (`nd_procgen::person::body::add_part`). Weave,
+//! patterns, seams, pockets, buttons, brows and stubble are drawn there, none
+//! of them finer than a pixel.
+//!
+//! **Hair.** At the closest level hair is left out strand by strand where it
+//! thins: that material may discard ([`Pictures::material`]), and the prepass
+//! leaves out the same strands. The near level's thins out to skin instead,
+//! so only the few closest cost a fragment in the shadow maps.
 
 use super::dds::dds_layers;
 use super::*;
@@ -29,7 +36,7 @@ use bevy::render::render_resource::{AsBindGroup, Buffer, BufferDescriptor, Buffe
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
 use bevy::shader::{Shader, ShaderRef};
-use nd_procgen::person::{Bones, SLOTS};
+use nd_procgen::person::{Bones, Level, SLOTS};
 
 /// Figures the buffer has room for.
 pub(super) const FIGURES: usize = 384;
@@ -40,6 +47,7 @@ const HALF_BYTES: usize = FIGURES * FIGURE_BYTES;
 
 const RIG_SHADER: Handle<Shader> = uuid_handle!("6b1f2d0e-93c4-4a57-8e21-5d0c7a9e4f36");
 const RIG_PREPASS_SHADER: Handle<Shader> = uuid_handle!("0c4e8a71-2f5b-4d93-a6e8-91b7d3c5f024");
+const RIG_PREPASS_SURFACE_SHADER: Handle<Shader> = uuid_handle!("5a7d3c19-e8b2-4f06-8d41-c2f96b0a7e58");
 const RIG_SURFACE_SHADER: Handle<Shader> = uuid_handle!("e2a94c15-7d38-4b60-9f1c-3a86d5b7c042");
 
 pub(super) type RigMaterial = ExtendedMaterial<StandardMaterial, PeopleRig>;
@@ -53,15 +61,18 @@ pub(super) struct PeopleRig {
     #[storage(101, read_only, buffer)]
     pub bones: Buffer,
     /// What people wear, a layer a cloth ([`CLOTHS`]): its grain, and which
-    /// way its threads lean.
+    /// way its threads lean; there also folds, pores and hair.
     #[texture(102, dimension = "2d_array")]
     #[sampler(103)]
     pub cloth_color: Handle<Image>,
     #[texture(104, dimension = "2d_array")]
     pub cloth_normal: Handle<Image>,
+    /// A face unrolled (`nd_people::picture::FACE`).
+    #[texture(105, dimension = "2d_array")]
+    pub face_marks: Handle<Image>,
 }
 
-/// The cloths by layer (`nd_procgen::person::body::Fabric`).
+/// The cloths by layer (`nd_procgen::person::cloth::Fabric`).
 const CLOTHS: [&str; 8] = ["cloth_jersey", "cloth_poplin", "cloth_sweat", "cloth_knit", "cloth_denim", "cloth_wool", "cloth_twill", "cloth_leather"];
 
 /// The pictures of [`PeopleRig`], once for all its materials.
@@ -69,23 +80,27 @@ const CLOTHS: [&str; 8] = ["cloth_jersey", "cloth_poplin", "cloth_sweat", "cloth
 pub(super) struct Pictures {
     cloth_color: Handle<Image>,
     cloth_normal: Handle<Image>,
+    face_marks: Handle<Image>,
 }
 
 impl Pictures {
     pub(super) fn new(images: &mut Assets<Image>, bc: bool) -> Self {
         let sets = CLOTHS.map(|n| nd_textures::get(n).unwrap_or_else(|| panic!("no texture set {n}")));
         let read = |b: &'static [u8]| nd_textures::parse(b).expect("an embedded texture reads");
-        let mut normals: Vec<_> = sets.iter().map(|s| read(s.normal)).collect();
-        normals.push(read(nd_people::WRINKLES));
+        // Layers 8, 9 and 10 to 12 are folds, pores and the three kinds of
+        // hair.
+        use nd_people::picture::{FACE, FOLDS, HAIR, PORES};
+        let normals: Vec<_> = sets.iter().map(|s| s.normal).chain([FOLDS, PORES]).chain(HAIR).map(read).collect();
         Pictures {
             cloth_color: images.add(dds_layers(&sets.map(|s| read(s.albedo)), bc)),
             cloth_normal: images.add(dds_layers(&normals, bc)),
+            face_marks: images.add(dds_layers(&FACE.map(read), bc)),
         }
     }
 
-    /// Everyone's material, glowing by `params`.
-    pub(super) fn material(&self, params: Vec4, bones: Buffer) -> RigMaterial {
-        RigMaterial { base: base(), extension: PeopleRig { params, bones, cloth_color: self.cloth_color.clone(), cloth_normal: self.cloth_normal.clone() } }
+    /// Everyone's material at a level, glowing by `params`.
+    pub(super) fn material(&self, params: Vec4, bones: Buffer, level: Level) -> RigMaterial {
+        RigMaterial { base: base(level), extension: PeopleRig { params, bones, cloth_color: self.cloth_color.clone(), cloth_normal: self.cloth_normal.clone(), face_marks: self.face_marks.clone() } }
     }
 }
 
@@ -100,15 +115,20 @@ impl MaterialExtension for PeopleRig {
     fn prepass_vertex_shader() -> ShaderRef {
         RIG_PREPASS_SHADER.into()
     }
+    fn prepass_fragment_shader() -> ShaderRef {
+        RIG_PREPASS_SURFACE_SHADER.into()
+    }
     fn fragment_shader() -> ShaderRef {
         RIG_SURFACE_SHADER.into()
     }
 }
 
 /// What everyone's material starts from: the vertex colors are the looks;
-/// both sides of a cloth are drawn (one sees into collars and cuffs).
-fn base() -> StandardMaterial {
-    StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.9, reflectance: 0.35, double_sided: true, cull_mode: None, ..default() }
+/// both sides of a cloth are drawn (one sees into collars and cuffs). (The
+/// mask itself is not read: it says that fragments may be left out.)
+fn base(level: Level) -> StandardMaterial {
+    let alpha_mode = if level == Level::Closest { AlphaMode::Mask(0.5) } else { AlphaMode::Opaque };
+    StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.9, reflectance: 0.35, double_sided: true, cull_mode: None, alpha_mode, ..default() }
 }
 
 /// Posing a vertex: `uv_b` as `rig_aux` packs it, `at` where the figure's
@@ -235,7 +255,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.uv = vertex.uv;
 #endif
 #ifdef VERTEX_UVS_B
-    out.uv_b = vertex.uv_b;
+    out.uv_b = vec2<f32>(f32(u32(vertex.uv_b.x) >> 20u), 0.0);
 #endif
 #ifdef NORMAL_PREPASS_OR_DEFERRED_PREPASS
 #ifdef VERTEX_NORMALS
@@ -264,6 +284,55 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 /// The surface of what a vertex is made of.
 const SURFACE: &str = include_str!("people_surface.wgsl");
 
+/// The prepass has the engine's own fragment but for hair, which it leaves
+/// out where the surface does (`people_surface.wgsl`, its part on hair goes
+/// between these two).
+const PREPASS_FS_HEAD: &str = r#"
+#import bevy_pbr::{prepass_io, pbr_prepass_functions, pbr_functions}
+"#;
+const PREPASS_FS: &str = r#"
+fn thin_out(in: prepass_io::VertexOutput) {
+#ifdef MAY_DISCARD
+    let dx = dpdx(in.uv);
+    let dy = dpdy(in.uv);
+    let layer = hair_layer(u32(in.uv_b.x + 0.5));
+    if (layer > 0u && in.color.a < 0.85 && no_hair(strands(layer, in.uv, dx, dy).y, in.color.a)) { discard; }
+#endif
+}
+
+#ifdef PREPASS_FRAGMENT
+@fragment
+fn fragment(in: prepass_io::VertexOutput, @builtin(front_facing) is_front: bool) -> prepass_io::FragmentOutput {
+#ifdef VISIBILITY_RANGE_DITHER
+    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
+#endif
+    thin_out(in);
+    var out: prepass_io::FragmentOutput;
+#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    out.frag_depth = in.unclipped_depth;
+#endif
+#ifdef NORMAL_PREPASS
+    out.normal = vec4(pbr_functions::prepare_world_normal(in.world_normal, true, is_front) * 0.5 + vec3(0.5), 1.0);
+#endif
+#ifdef MOTION_VECTOR_PREPASS
+    out.motion_vector = pbr_prepass_functions::calculate_motion_vector(in.world_position, in.previous_world_position);
+#endif
+    return out;
+}
+#else
+@fragment
+fn fragment(in: prepass_io::VertexOutput) {
+    thin_out(in);
+}
+#endif
+"#;
+
+/// A part of the surface shader, by its line of marks.
+fn section<'a>(source: &'a str, name: &str) -> &'a str {
+    let from = source.split("// ---- ").find_map(|s| s.strip_prefix(name)?.strip_prefix(" ----"));
+    from.expect("a part of the surface shader")
+}
+
 fn vertex_src(prepass: bool) -> String {
     let (head, vs) = if prepass { (PREPASS_HEAD, PREPASS_VS) } else { (MAIN_HEAD, MAIN_VS) };
     format!("{head}{}{vs}", POSE_FN.replace("FIGURES", &FIGURES.to_string()).replace("SLOTS", &SLOTS.to_string()))
@@ -276,6 +345,8 @@ fn add_shaders(mut shaders: ResMut<Assets<Shader>>) {
 }
 
 pub(super) fn set_surface(shaders: &mut Assets<Shader>, source: &str) {
+    let prepass = format!("{PREPASS_FS_HEAD}{}{PREPASS_FS}", section(source, "hair"));
+    let _ = shaders.insert(RIG_PREPASS_SURFACE_SHADER.id(), Shader::from_wgsl(prepass, "nd_app/people_rig_prepass_surface.wgsl"));
     let _ = shaders.insert(RIG_SURFACE_SHADER.id(), Shader::from_wgsl(source.to_string(), "nd_app/people_surface.wgsl"));
 }
 
@@ -389,14 +460,37 @@ mod tests {
     return vec4(q.pos + q.nrm, 1.0);
 }}"
         ));
-        let surfaces = SURFACE.split("// ---- ").nth(1).and_then(|s| s.split_once('\n')).expect("its part").1;
         valid(&format!(
-            "{surfaces}
+            "{}{}
 @fragment fn main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
-    let s = person_surface(Spot(u32(p.x), p.xyz, p.xy, p, p.z));
+    let s = person_surface(Spot(u32(p.x), p, p.xy, p.xy, p.yx, p, p.z, p.w));
+    if (no_hair(p.x, p.y)) {{ discard; }}
     return vec4(leaned(s.base, dpdx(p.xyz), dpdy(p.xyz), p.xy, p.yx, s.lean) * s.rough + vec3(s.metal + s.refl + s.glow), 1.0);
-}}"
+}}",
+            section(SURFACE, "hair"),
+            section(SURFACE, "surfaces")
         ));
+    }
+
+    /// The numbers the looks are told by are those the shader goes by.
+    #[test]
+    fn the_shader_knows_every_cloth_and_kind_of_hair() {
+        use nd_procgen::person::cloth::{Fabric, Pattern, Sewn};
+        use nd_procgen::person::Stuff;
+        let surfaces = section(SURFACE, "surfaces");
+        for table in ["WEAVE", "FEEL"] {
+            assert!(surfaces.contains(&format!("const {table} = array<vec4<f32>, {}>", Fabric::Gloss as u32 + 1)), "{table}");
+        }
+        let between = |from: &str, to: &str| surfaces.split_once(from).unwrap().1.split_once(to).unwrap().0;
+        let (sewn, patterns) = (between("fn sew(", "\n}\n"), between("fn patterned(", "\n}\n"));
+        let knows = |part: &str, n: u32| part.contains(&format!("case {n}u")) || part.contains(&format!(", {n}u: ")) || part.contains(&format!(", {n}u, "));
+        assert!((1..=Sewn::Skirt as u32).all(|n| knows(sewn, n)) && !knows(sewn, Sewn::Skirt as u32 + 1));
+        assert!((1..=Pattern::Slanted as u32).all(|n| knows(patterns, n)) && !knows(patterns, Pattern::Slanted as u32 + 1));
+        for (k, layer) in [(Stuff::Hair, 10), (Stuff::WavyHair, 11), (Stuff::CoilyHair, 12)] {
+            assert!(section(SURFACE, "hair").contains(&format!("select(0u, {layer}u, kind == {}u)", k as u32)));
+        }
+        assert!(CLOTHS.iter().zip([Fabric::Jersey, Fabric::Poplin, Fabric::Sweat, Fabric::Knit, Fabric::Denim, Fabric::Wool, Fabric::Twill, Fabric::Leather]).enumerate().all(|(i, (name, f))| f as usize == i && name.contains(&format!("{f:?}").to_lowercase())));
+        assert!(surfaces.contains(&format!("(-0.335 - v)")) && nd_procgen::person::cloth::BLOCK_AT == -0.335);
     }
 
     #[test]

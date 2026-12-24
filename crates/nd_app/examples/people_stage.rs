@@ -177,6 +177,14 @@ fn scene(what: &str, opt: &dyn Fn(&str, f32) -> f32) -> (Vec<Cell>, usize, UVec2
                 return (cells, 8, UVec2::new(360, 620));
             }
             let act = Act { doing, time: 3.0, ..person::act_of(&k, 3) };
+            // Bit by bit from 1.2 m: chest, hips and shoes, front and back.
+            if opt("detail", 0.0) > 0.0 {
+                for (t, y, tall) in [(0.25f32, 1.28f32, 0.62), (1.45, 1.20, 0.62), (3.3, 1.28, 0.62), (0.35, 0.80, 0.62), (3.4, 0.80, 0.62), (0.9, 0.12, 0.42)] {
+                    let c = Vec3::Y * y;
+                    cells.push(Cell { people: vec![Person { key: k, act, stature: st, at: Vec3::ZERO, turn: t }], eye: c + Vec3::new(1.35, 0.12, 0.0), look: c, fov: 2.0 * (tall * 0.5f32 / 1.2).atan() });
+                }
+                return (cells, 6, UVec2::new(420, 560));
+            }
             for t in [0.3f32, 1.57, 3.14] {
                 cells.push(whole(Person { key: k, act, stature: st, at: Vec3::ZERO, turn: t }, 3.0));
             }
@@ -392,7 +400,7 @@ fn setup(mut commands: Commands, mut stage: ResMut<Stage>, mut images: ResMut<As
     ));
     let buffer = bones.buffer(&device, false);
     let night = 1.0 - l.day;
-    commands.insert_resource(Mat(rig.add(people_rig::Pictures::new(&mut images, true).material(Vec4::new(night, 0.0, 0.0, 0.0), buffer))));
+    commands.insert_resource(Mat(rig.add(people_rig::Pictures::new(&mut images, true).material(Vec4::new(night, 0.0, 0.0, 0.0), buffer, stage.level))));
 }
 
 fn mesh_of(data: &MeshData) -> Mesh {

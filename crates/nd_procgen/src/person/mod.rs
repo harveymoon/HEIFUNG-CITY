@@ -3,8 +3,8 @@
 //! cut to fit it.
 //!
 //! - [`body`]: the mix, its joints, and a part put into a mesh.
-//! - [`look`]: who a [`crate::people::PersonKey`] is: body, face, clothes and
-//!   their colors.
+//! - [`look`]: who a [`crate::people::PersonKey`] is: body, face, skin, hair.
+//! - [`wardrobe`]: who wears what; [`cloth`]: what it is made of.
 //! - [`pose`]: how they hold themselves and move, bone by bone.
 //! - [`props`]: what they carry, and a rider's bike.
 //!
@@ -14,9 +14,11 @@
 //! mesh; for good, [`pose::bake`] does it here ([`posed`]).
 
 pub mod body;
+pub mod cloth;
 pub mod look;
 pub mod pose;
 pub mod props;
+pub mod wardrobe;
 
 pub use body::{Rig, Stuff};
 pub use look::Look;
@@ -32,7 +34,7 @@ pub fn mesh(key: &NearKey, level: Level) -> MeshData {
 }
 
 fn dressed(key: &NearKey, level: Level) -> (MeshData, Look) {
-    let look = Look::of(&key.base, Some(key.face));
+    let look = Look::near(key);
     let mut m = look.mesh(level);
     props::add(&mut m, key, &look, level);
     (m, look)
