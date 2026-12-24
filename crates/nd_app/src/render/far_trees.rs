@@ -323,10 +323,12 @@ struct CardOut {
     @location(9) @interpolate(flat) stand: vec4<f32>,
     // xyz: the leaves' tint; w: the scale across.
     @location(10) @interpolate(flat) tint: vec4<f32>,
-    @location(11) @interpolate(flat) instance_index: u32,
+    // (`foliage`'s `autumn_of`)
+    @location(11) @interpolate(flat) autumn: vec4<f32>,
+    @location(12) @interpolate(flat) instance_index: u32,
 #ifdef MOTION_VECTOR_PREPASS
     // How far the wind moved it since the last frame.
-    @location(12) moved: vec3<f32>,
+    @location(13) moved: vec3<f32>,
 #endif
 }
 
@@ -420,7 +422,8 @@ fn card(v: CardIn, time: f32, before: f32) -> CardOut {
     let over = gone_over(v.who.y, foot, view.lod_view_world_position);
     out.step2 = vec4<f32>(d.step, clamp(level, 0.0, LAST_LEVEL), over);
     out.stand = vec4<f32>(t, size.xy);
-    out.tint = vec4<f32>(leaf_colour(vec3<f32>(1.0), v.who.y, page.z > 0.5, foot.xz), size.z);
+    out.tint = vec4<f32>(tint_of(v.who.y), size.z);
+    out.autumn = autumn_of(page.z > 0.5, foot.xz);
     out.instance_index = v.instance_index;
 #ifdef MOTION_VECTOR_PREPASS
     out.moved = wind - wind_at(vec3<f32>(0.0), sway, foot.xz, size.y, vec3<f32>(0.0), before);
@@ -609,7 +612,7 @@ fn fragment(in: CardOut) -> FragmentOutput {
     let free = plants.rows[in.cells.w].body.w * max(in.stand.z, in.tint.w) * SHADE_FREE * s.leafy;
     v.world_position = vec4<f32>(world + lights.directional_lights[0].direction_to_light * free, 1.0);
     v.world_normal = s.normal;
-    let leaf = s.leaf * in.tint.xyz;
+    let leaf = in_autumn(s.leaf * in.tint.xyz, in.autumn);
     v.color = vec4<f32>(s.wood + leaf, 1.0);
 #ifdef VERTEX_OUTPUT_INSTANCE_INDEX
     v.instance_index = in.instance_index;

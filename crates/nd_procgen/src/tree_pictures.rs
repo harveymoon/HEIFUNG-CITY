@@ -423,6 +423,18 @@ pub fn reach(h: f32) -> f32 {
 /// light of a crown's outside passes 1).
 pub const BRIGHTEST: f32 = 1.6;
 
+/// How far a texel's lightness and its normal are set apart from the ones
+/// around it, beyond what they are: this far in the largest level of their
+/// map, which is drawn larger than it was taken, and half as far in the
+/// others. A card blends three pictures, and each of them between its texels:
+/// a quarter of the difference between one spray and the next is lost there,
+/// and a crown looks out of focus without this.
+const CRISP: [f32; 2] = [1.0, 1.5];
+
+/// How much darker a spray is for each meter it lies behind the ones around
+/// it. A near crown shades its own hollows; a flat card cannot.
+const HOLLOW: f32 = 0.15;
+
 /// Levels of the color map, each half the one before; the second map, half as
 /// large, has one less.
 pub const LEVELS: usize = 5;
@@ -593,6 +605,67 @@ fn filled(d: &mut [Dab], size: [usize; 2]) {
     }
 }
 
+impl Dab {
+    /// The same texel as if all of it were plant.
+    fn whole(&self) -> Dab {
+        let mut t = Dab::default();
+        t.add(self, 1.0 / self.share.max(1e-12));
+        t
+    }
+}
+
+/// The mean of the texels up to `r` around each one, the nearer the more.
+fn mean_around(d: &[Dab], [w, h]: [usize; 2], r: usize) -> Vec<Dab> {
+    let k = 1.0 / ((r + 1) * (r + 1)) as f32;
+    // Along a row of `n` texels, each `step` from the next.
+    let pass = |d: &[Dab], step: usize, n: usize| -> Vec<Dab> {
+        let mean = |i: usize| {
+            let x = i / step % n;
+            let mut m = Dab::default();
+            for e in 0..=2 * r {
+                let to = (x + e).clamp(r, r + n - 1) - r;
+                m.add(&d[i - x * step + to * step], (r + 1 - e.abs_diff(r)) as f32 * k);
+            }
+            m
+        };
+        (0..d.len()).map(mean).collect()
+    };
+    pass(&pass(d, 1, w), w, h)
+}
+
+/// The hollows between the sprays darkened ([`HOLLOW`]); a depth of 1 is
+/// `deep` meters.
+fn hollowed(d: &mut [Dab], size: [usize; 2], deep: f32) {
+    let mut whole = d.to_vec();
+    filled(&mut whole, size);
+    whole.iter_mut().for_each(|t| *t = t.whole());
+    for (t, (own, mean)) in d.iter_mut().zip(whole.iter().zip(mean_around(&whole, size, 2))) {
+        // (Before them hardly lighter: a limb in front of its crown is not
+        // brighter for it.)
+        let k = (1.0 + HOLLOW * (own.depth - mean.depth) * deep).clamp(0.5, 1.12);
+        t.color *= k;
+        t.leaf *= k;
+    }
+}
+
+/// Each texel of level `l` set apart from the ones around it ([`CRISP`]):
+/// lighter or darker, never of another hue, and its normal turned farther
+/// from theirs, but not away from the viewer.
+fn crisp(d: &mut [Dab], size: [usize; 2], l: usize) {
+    // (The normals' largest level is the color's second.)
+    let [light, turn] = [0, 1].map(|first| CRISP[first] * if l <= first { 1.0 } else { 0.5 });
+    let whole: Vec<Dab> = d.iter().map(Dab::whole).collect();
+    for (t, (own, mean)) in d.iter_mut().zip(whole.iter().zip(mean_around(&whole, size, 1))) {
+        let lighter = 1.0 - mean.color.element_sum() / own.color.element_sum().max(1e-6);
+        let k = (1.0 + light * lighter).clamp(0.5, 1.5);
+        t.color *= k;
+        t.leaf *= k;
+        let mut n = own.normal + (own.normal - mean.normal) * turn;
+        n.z = n.z.max(own.normal.z.min(0.2));
+        t.normal = n * t.share;
+    }
+}
+
 impl Pictures {
     /// Take them.
     pub fn take(m: &Model, atlas: &LeafAtlas) -> Self {
@@ -629,12 +702,14 @@ impl Pictures {
                 }
             }
             let mut size = size;
+            hollowed(&mut d, size, view.deep);
             for l in 0..LEVELS {
                 if l > 0 {
                     (d, size) = halved(&d, size);
                 }
                 let mut f = d.clone();
                 filled(&mut f, size);
+                crisp(&mut f, size, l);
                 let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
                 put(&mut me.color[l], at, size, &f, &|t| {
                     let c = t.color / (t.share * BRIGHTEST);
@@ -848,6 +923,51 @@ pub(crate) mod tests {
             }
             if (shown / plant - 1.0).abs() > 0.03 || off / n > most || off_flat < off * 1.35 {
                 wrong += &format!("{species:?}: {:.3} of the plant is shown, off by {:.3}, {:.3} without moving by depth\n", shown / plant, off / n, off_flat / n);
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong}");
+    }
+
+    /// One spray stands out from the next on a card as it does on the plant:
+    /// the light steps from pixel to pixel as much, whether the pictures are
+    /// drawn larger than they were taken or smaller.
+    #[test]
+    fn a_far_crown_is_in_focus() {
+        use crate::tree_models::{draw_model, ModelKey};
+        use crate::trees::Species;
+        let mut wrong = String::new();
+        for (species, shape) in [(Species::Broadleaf, 1), (Species::Oak, 0), (Species::Conifer, 1)] {
+            let m = Model::of(&draw_model(&crate::palette::Palette::default(), ModelKey { species, variant: 0, shape, burnt: false }));
+            let body = Body::of(&m);
+            let p = Pictures::take(&m, atlas());
+            let to = (direction([9, 6]) + direction([9, 7]) + direction([10, 7])).normalize();
+            let sun = Vec3::new(0.35, 0.8, 0.48).normalize();
+            let light = |color: Vec3, n: Vec3| color.element_sum() * (0.35 + n.dot(sun).max(0.0));
+            for finer in [1.2f32, 0.6, 0.3] {
+                let q = p.size[1] as f32 / (body.view(to).half.y * 2.0) * finer;
+                let side = (body.half.max(body.radius) * 2.2 * q) as usize;
+                let film = shoot(&m, &View::from(to, body.center, side as f32 * 0.5 / q), [side * 3, side * 3], atlas(), Lens::Far(3.0));
+                let near = |x: usize, y: usize| {
+                    let on = (0..9).map(|k| (y * 3 + k / 3) * side * 3 + x * 3 + k % 3).filter(|&s| film.tri[s] != Film::NONE);
+                    let (n, sum) = on.fold((0.0, 0.0), |(n, sum), s| { let (c, normal) = m.look(&film, s, atlas()); (n + 1.0, sum + light(c, normal)) });
+                    (n / 9.0, sum / f32::max(n, 1.0))
+                };
+                let far = |x: usize, y: usize| {
+                    let s = p.seen(to, (Vec2::new(x as f32, y as f32) + 0.5 - side as f32 * 0.5) / q, -finer.log2() - 0.5, 2);
+                    (s.share, light(s.wood + s.leaf, s.normal))
+                };
+                // Between two pixels the plant fills in both.
+                let steps = |at: &dyn Fn(usize, usize) -> (f32, f32)| {
+                    let all: Vec<(f32, f32)> = (0..side * side).map(|i| at(i % side, i / side)).collect();
+                    let pairs = (0..side * side).filter(|i| i % side > 0).map(|i| (all[i - 1], all[i])).filter(|(a, b)| a.0 > 0.9 && b.0 > 0.9);
+                    let (n, sum) = pairs.fold((0.0f32, 0.0f32), |(n, sum), (a, b)| (n + 1.0, sum + (a.1 - b.1).abs()));
+                    sum / n
+                };
+                let share = steps(&far) / steps(&near);
+                println!("{species:?}, {finer} pixels a texel: {share:.2} of the plant's own steps of light");
+                if !(0.75..1.25).contains(&share) {
+                    wrong += &format!("{species:?}, {finer} pixels a texel: {share:.2} of the plant's own steps of light\n");
+                }
             }
         }
         assert!(wrong.is_empty(), "{wrong}");

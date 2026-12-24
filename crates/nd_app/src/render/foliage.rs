@@ -492,21 +492,25 @@ fn turns(uv: vec2<f32>) -> bool {
     return (TURNING & (1u << cell)) != 0u;
 }
 
-// An instanced tree's tint (its mesh tag), the autumn, on a leaf colour
-// (`turning`: of a kind that turns).
-fn leaf_colour(c: vec3<f32>, tag: u32, turning: bool, plant: vec2<f32>) -> vec3<f32> {
-    var col = c;
-    if tag != 0u {
-        col = col * vec3<f32>(f32(tag & 255u), f32((tag >> 8u) & 255u), f32((tag >> 16u) & 255u)) / 128.0;
+// An instanced plant's tint (its mesh tag; none: as it is).
+fn tint_of(tag: u32) -> vec3<f32> {
+    return select(vec3<f32>(f32(tag & 255u), f32((tag >> 8u) & 255u), f32((tag >> 16u) & 255u)) / 128.0, vec3<f32>(1.0), tag == 0u);
+}
+
+// The autumn of a plant (`turning`: of a kind that turns): the tone its leaves
+// turn to, at a lightness of 1, and how far they have (w).
+fn autumn_of(turning: bool, plant: vec2<f32>) -> vec4<f32> {
+    if !turning || foliage.wind.w < 0.5 || foliage.lod.z <= 0.0 {
+        return vec4<f32>(0.0);
     }
-    if turning && foliage.wind.w > 0.5 && foliage.lod.z > 0.0 {
-        let h = f_hash(floor(plant * 2.0) + vec2<f32>(7.0, 3.0));
-        let a = clamp(foliage.lod.z * 1.7 - h * 0.7, 0.0, 1.0);
-        let l = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let tone = mix(vec3<f32>(0.85, 0.55, 0.12), vec3<f32>(0.7, 0.2, 0.06), f_hash(plant + vec2<f32>(1.0, 9.0)));
-        col = mix(col, tone * l * 2.2, a);
-    }
-    return col;
+    let h = f_hash(floor(plant * 2.0) + vec2<f32>(7.0, 3.0));
+    let tone = mix(vec3<f32>(0.85, 0.55, 0.12), vec3<f32>(0.7, 0.2, 0.06), f_hash(plant + vec2<f32>(1.0, 9.0)));
+    return vec4<f32>(tone * 2.2, clamp(foliage.lod.z * 1.7 - h * 0.7, 0.0, 1.0));
+}
+
+// A leaf's color in autumn: the tone in place of its hue, as light as it was.
+fn in_autumn(c: vec3<f32>, a: vec4<f32>) -> vec3<f32> {
+    return mix(c, a.xyz * dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), a.w);
 }
 "#
     )
@@ -580,7 +584,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex.tangent, vertex.instance_index);
 #endif
 #ifdef VERTEX_COLORS
-    out.color = vec4<f32>(leaf_colour(col.rgb, mesh_functions::get_tag(vertex.instance_index), turns(uv), plant), mark);
+    out.color = vec4<f32>(in_autumn(col.rgb * tint_of(mesh_functions::get_tag(vertex.instance_index)), autumn_of(turns(uv), plant)), mark);
 #endif
 #ifdef VERTEX_OUTPUT_INSTANCE_INDEX
     out.instance_index = vertex.instance_index;
@@ -1008,7 +1012,7 @@ mod tests {
     if lod_drop(p.xy, p.xy, 3u) || lod_gone(p.zw) || range_drop(p.xy, 5, 3u) || c < 0.2 {{ discard; }}
     let w = wind_at(vec3(0.0, 1.0, 0.0), 0.3, p.xy, 1.0, p.xyz, 1.0);
     if over_drop(gone_over(3u, p.xyz, p.xyz), p.xy, 3u) {{ discard; }}
-    return vec4(leaf_colour(w, 16843009u, turns(p.xy), p.zw), 1.0);
+    return vec4(in_autumn(w * tint_of(16843009u), autumn_of(turns(p.xy), p.zw)), 1.0);
 }}",
             common_wgsl().replace("#{MATERIAL_BIND_GROUP}", "2")
         );

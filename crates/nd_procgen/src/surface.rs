@@ -478,28 +478,9 @@ impl Geometry {
     }
 
     /// [r36-trees] (fix 2) Where every detail layer's meshes stand now
-    /// (vertices, indices), for [`Geometry::take_detail_since`].
+    /// (vertices, indices).
     pub fn detail_marks(&self) -> [Vec<(usize, usize)>; 3] {
         self.detail.each_ref().map(|l| l.iter().map(|m| (m.positions.len(), m.indices.len())).collect())
-    }
-
-    /// [r36-trees] (fix 2) Move what the detail layers gained since
-    /// `marks` into `into`'s detail layers (same layer, same surface).
-    pub fn take_detail_since(&mut self, marks: &[Vec<(usize, usize)>; 3], into: &mut Geometry) {
-        for k in 0..3 {
-            for (si, m) in self.detail[k].iter_mut().enumerate() {
-                let (v, i) = marks[k].get(si).copied().unwrap_or((0, 0));
-                if m.positions.len() <= v {
-                    continue;
-                }
-                let tail = m.take_from(v, i);
-                let dst = &mut into.detail[k];
-                if dst.len() <= si {
-                    dst.resize_with(si + 1, MeshData::default);
-                }
-                dst[si].append(&tail);
-            }
-        }
     }
 
     /// Fold the detail layers into the base mesh (a building coming down is
