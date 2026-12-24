@@ -38,7 +38,21 @@ pub fn retaining_walls_with(world: &World, palette: &Palette, probe: &crate::lot
         let (a, b) = (r.a, r.b);
         let drawn: Vec<f32> = probe.breaks(a, b).into_iter().map(|t| probe.height(a.lerp(b, t))).collect();
         let (g_lo, g_hi) = drawn.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &g| (lo.min(g), hi.max(g)));
+        // [r45-homes] The mesh is not drawn where the ground in front is cut
+        // out, for the lot next door or a way: down to the floor there. (Long
+        // strips of sky showed under the walls over a lower lot.)
+        let n = (a.distance(b) / 2.0).ceil().max(1.0) as usize;
+        let in_front = (0..=n).map(|k| a.lerp(b, k as f32 / n as f32) - r.inward * 0.3);
+        let g_lo = in_front.filter_map(|p| probe.lot_floor_at(p, Some(r.lot)).or_else(|| probe.way_floor_at(p))).fold(g_lo, f32::min);
         let v = |p: Vec2, y: f32| glam::Vec3::new(p.x, y, p.y);
+        let along = (b - a).normalize_or_zero();
+        let along3 = glam::Vec3::new(along.x, 0.0, along.y);
+        // The ends, where the wall meets the next lot or the corner.
+        let ends = |walls: &mut MeshData, [p, q]: [Vec2; 2], [foot_p, foot_q]: [f32; 2], top: f32, thick: Vec2| {
+            for (e, foot, face) in [(p, foot_p, -along3), (q, foot_q, along3)] {
+                walls.quad_facing([v(e, foot), v(e + thick, foot), v(e + thick, top), v(e, top)], face, concrete);
+            }
+        };
         if r.holds_back {
             // [r4-hillside] The hill held back above a terrace cut into the
             // slope: the face looks into the lot from its pad up to the
@@ -53,8 +67,15 @@ pub fn retaining_walls_with(world: &World, palette: &Palette, probe: &crate::lot
             let base = r.top - FOOTING;
             walls.quad_facing([v(a, base), v(b, base), v(b, tb), v(a, ta)], into, concrete);
             walls.quad_facing([v(a, ta), v(b, tb), v(bb, tb), v(ba, ta)], glam::Vec3::Y, concrete);
+            // [r45-homes] The hill can end before the lot does: its back shows
+            // over a lower lot next door.
+            if g_lo < base {
+                let foot = g_lo - FOOTING;
+                walls.quad_facing([v(ba, foot), v(bb, foot), v(bb, tb), v(ba, ta)], -into, concrete);
+                ends(&mut walls, [a, b], [foot; 2], level, -r.inward * THICK);
+            }
             let len = a.distance(b);
-            let d = (b - a).normalize_or_zero();
+            let d = along;
             let n = (len / 4.0).floor() as i32;
             for k in 1..n {
                 let p = a + d * (k as f32 * len / n as f32);
@@ -79,11 +100,7 @@ pub fn retaining_walls_with(world: &World, palette: &Palette, probe: &crate::lot
         walls.quad_facing([v(a, fa), v(b, fb), v(b, top), v(a, top)], out, concrete);
         walls.quad_facing([v(a, top), v(b, top), v(ib, top), v(ia, top)], glam::Vec3::Y, concrete);
         walls.quad_facing([v(ia, r.top - 0.05), v(ib, r.top - 0.05), v(ib, top), v(ia, top)], -out, concrete);
-        // The ends, where the wall meets the next lot or the corner.
-        let along = (b - a).normalize_or_zero();
-        let along3 = glam::Vec3::new(along.x, 0.0, along.y);
-        walls.quad_facing([v(a, fa), v(ia, fa), v(ia, top), v(a, top)], -along3, concrete);
-        walls.quad_facing([v(b, fb), v(ib, fb), v(ib, top), v(b, top)], along3, concrete);
+        ends(&mut walls, [a, b], [fa, fb], top, r.inward * THICK);
         // [r4-hillside] A podium standing high over the drop (Hong Kong's
         // Mid-Levels): piers down its face every 4 m with dark bays between
         // them (the car park and stores under the lot), and a slab edge at

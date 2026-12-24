@@ -21,7 +21,9 @@ it gave the device up, and the game died with
 whenever the graphics card was busy for longer than that: while a big city is
 loaded and other programs share the card (seen five times and more since
 round 25). Now the picture is kept and waited for again at the next frame;
-Bevy logs `Couldn't get swap chain texture: Timeout` and goes on.
+Bevy logs `Couldn't get swap chain texture: Timeout` and goes on. (Tried in
+the game on 2026-12-24: twelve loads of big cities in a row beside three or
+four other games on a full card, 93 pictures late, and it went on after each.)
 
 The change is wgpu's own, https://github.com/gfx-rs/wgpu/pull/11000 (merged
 on 2026-12-06, not in 31.0.1), carried over to 29.0.4, with the check of the

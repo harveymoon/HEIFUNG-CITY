@@ -614,7 +614,8 @@ fn held_edge(world: &World, holds: &[Option<Hold>], probe: &crate::lot_ground::T
             let along = (q - a).dot(dir);
             let r = world.road_height(sid, (along / len).clamp(0.0, 1.0));
             let g = probe.height(q + out * 0.02);
-            let gb = probe.height(q + out * (HELD_COPING + 0.05));
+            let back = q + out * (HELD_COPING + 0.05);
+            let gb = probe.lot_floor_at(back, None).unwrap_or(f32::MAX).min(probe.height(back));
             // (A way on a deck or a hillside far above is not in its way.)
             let top = (g + 0.15).max(r + parapet);
             // Nor is the way it bends into: its paving reaches the face at the
