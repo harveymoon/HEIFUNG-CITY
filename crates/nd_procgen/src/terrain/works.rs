@@ -1753,6 +1753,30 @@ mod hillground_tests {
             .fold(f32::MAX, f32::min)
     }
 
+    /// [r45-raised] Beside the joint of two pieces of a way, the edge of the
+    /// ground cut out for the one is not under the other: with half a meter
+    /// more to each, the wall that closes it was left out there, and one saw
+    /// under the land beside a footpath's stairs.
+    #[test]
+    fn the_lands_edge_beside_a_joint_belongs_to_neither_piece() {
+        let mut w = World::new(WorldConfig::default());
+        w.economy.treasury = 1.0e9;
+        let points = vec![Vec2::new(-60.0, 0.0), Vec2::ZERO, Vec2::new(58.0, 12.0)];
+        w.add_gesture(Gesture::Road { points, lanes_fwd: 0, lanes_bwd: 0, curved: false, kind: RoadKind::Path, elevation: Vec::new(), car_only: None });
+        w.implement();
+        let pieces: Vec<_> = w.roads.alive_segments().map(|(sid, seg)| (sid, seg, w.roads.segment_points(sid))).collect();
+        assert!(pieces.len() >= 2, "one piece only: the test needs a joint");
+        for &(sid, seg, (a, b)) in &pieces {
+            let out = (b - a).normalize().perp() * (nd_sim::landscape::held_band(seg, Hold::Bench).0 + 0.1);
+            for p in (0..=200).flat_map(|k| [1.0, -1.0].map(|side| a.lerp(b, k as f32 / 200.0) + out * side)) {
+                assert_eq!(other_way_surface(&w, sid, &[], p), None, "beside {sid:?} at {p}");
+            }
+            for &(other, _, (c, d)) in pieces.iter().filter(|o| o.0 != sid) {
+                assert!(other_way_surface(&w, sid, &[], c.lerp(d, 0.5)).is_some(), "{other:?} lies on its own paving");
+            }
+        }
+    }
+
     /// [r19-hillground] (W2, PF8) Wherever the ground mesh is cut out for a
     /// way in a bench on a hillside, the gap between the way's verge and
     /// the cut edge of the drawn ground is closed by a wall or a skirt:
