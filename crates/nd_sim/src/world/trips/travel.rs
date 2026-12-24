@@ -835,7 +835,7 @@ impl World {
     /// pavement's footfall counted as on any leg of a trip
     /// (`add_footfall`). The one last stretch on foot.
     pub(in crate::world) fn walk_last_stretch(&mut self, id: CitizenId, at: Vec2, entrance: Vec2, target: BuildingId, purpose: Purpose) {
-        let path = if at.distance(entrance) > 3.0 { self.walk_path(at, entrance) } else { Some((vec![entrance], Vec::new())) };
+        let path = if at.distance(entrance) > 3.0 { self.walk_path(id, at, entrance) } else { Some((vec![entrance], Vec::new())) };
         let Some((path, nodes)) = path else {
             self.cut_off_by_water(id, at);
             return;
@@ -1084,9 +1084,11 @@ impl World {
     /// else the straight line where it is dry. None where that line is over
     /// open water: nobody walks across the sea.
     /// Someone stranded (`ashore_from`) makes for the walkways first, and
-    /// walks on from there.
-    pub(in crate::world) fn walk_path(&self, from: Vec2, to: Vec2) -> Option<(Vec<Vec2>, Vec<u32>)> {
-        if let Some((mut pts, nodes)) = self.walk.route(from, to) {
+    /// walks on from there. [r45-crowd] On their own side of the street
+    /// (`hand_of`) to a stop and from a car as on any walk.
+    pub(in crate::world) fn walk_path(&self, id: CitizenId, from: Vec2, to: Vec2) -> Option<(Vec<Vec2>, Vec<u32>)> {
+        let how = crate::walk::Manner { jaywalk: false, hand: Some(self.hand_of(id)) };
+        if let Some((mut pts, nodes)) = self.walk.route_with(from, to, how) {
             pts.push(to);
             return Some((pts, nodes));
         }
@@ -1094,7 +1096,7 @@ impl World {
             return Some((vec![to], Vec::new()));
         }
         let shore = self.ashore_from(from, Some(to))?;
-        let (mut pts, nodes) = self.walk_path(shore, to)?;
+        let (mut pts, nodes) = self.walk_path(id, shore, to)?;
         pts.insert(0, shore);
         Some((pts, nodes))
     }

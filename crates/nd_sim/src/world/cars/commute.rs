@@ -112,7 +112,7 @@ impl World {
         let ride = if bike_to_hand && start.distance(at) > RIDE_TO_CAR_OVER { self.ride_route(start, at) } else { None };
         let mode = if ride.is_some() { TravelMode::Bike } else { TravelMode::Walk };
         // [r40-people] Not straight over open water to the car.
-        let Some(path) = ride.or_else(|| self.walk_path(start, at).map(|w| w.0)) else {
+        let Some(path) = ride.or_else(|| self.walk_path(id, start, at).map(|w| w.0)) else {
             self.cut_off_by_water(id, start);
             return false;
         };

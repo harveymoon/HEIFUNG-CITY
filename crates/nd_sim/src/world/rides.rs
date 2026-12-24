@@ -197,7 +197,7 @@ impl World {
             vec![entrance]
         } else {
             // [r40-people] Not straight over open water from the car.
-            let Some((path, _)) = self.walk_path(at, entrance) else {
+            let Some((path, _)) = self.walk_path(p, at, entrance) else {
                 self.citizens[p].commute.mode = None;
                 self.cut_off_by_water(p, at);
                 return;

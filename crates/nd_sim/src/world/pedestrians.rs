@@ -850,7 +850,7 @@ impl World {
 
     /// [r45-crowd] The side of the street a citizen likes to walk on: the whole
     /// household the same one.
-    fn hand_of(&self, id: CitizenId) -> Hand {
+    pub(super) fn hand_of(&self, id: CitizenId) -> Hand {
         let c = &self.citizens[id];
         hand_by(c.household.map_or(c.seed, super::key64))
     }

@@ -1543,7 +1543,9 @@ Citizens are rendered from their simulated positions every frame.
   junction gets off and walks the bike on past the queue there, to the first free place along the
   sidewalk or to the end of the ride (`walk_past_the_queue`), and around a turn box that is full. So
   does who comes down a footbridge's stairs to a full lane, and who comes out of a door to one: they
-  wait beside it first, the bike at their side, each in a place of their own (`wait_at_the_door`). A
+  wait beside it first, the bike at their side, each in a place of their own (`wait_at_the_door`).
+  From the sidewalk a rider gets into a lane only where there is a free place in it, never in among
+  those in line there. A
   sharp right turn goes around the tip of the block, not over it. A ride keeps
   to its line along the street up to the door (`with_front_streets`).
   *Floors* (`walk/floors.rs`, `walk/decks.rs`, `world/person_level.rs`): how high what is drawn
@@ -1562,10 +1564,11 @@ Citizens are rendered from their simulated positions every frame.
   *Time to go* (`nd_sim::time_to_go`, `world/time_to_go.rs`): one rule for what sends people home
   from a beach or a park: a storm, rain, a drizzle, the last light on a beach, closing time (`Cue`).
   Each leaves at a moment of their own, most within 10 to 20 minutes; about a third of those who
-  are near a roof wait under it; in a drizzle one in eight stays under an umbrella. Towels, parasols
+  are near a roof wait under it; in a drizzle one in eight stays under an umbrella. In the rain that
+  goes for who stands about there and who strolls there, too. Towels, parasols
   and the crowd a beach is only reckoned to have go by the same share (`sand_packed`), nobody sets
-  out for the sand in the rain, and after it people are ready to go again little by little, half of
-  them in 40 minutes. A park with every seat taken lets people stand about for half an hour
+  out for the sand in the rain, not for a stroll either (`wander_target`), and after it people are
+  ready to go again little by little, half of them in 40 minutes. A park with every seat taken lets people stand about for half an hour
   (`World::stand_about`).
 - **Homes on paths**: in a residential zone a path counts as frontage, so houses and
   blocks line footpaths. Such lots have no car access: a resident's car trips start and

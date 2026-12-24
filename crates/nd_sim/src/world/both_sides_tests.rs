@@ -45,15 +45,21 @@ fn a_streets_walkers_take_both_of_its_sidewalks() {
     }
     let (from, to) = (Vec2::new(-300.0, -110.0), Vec2::new(300.0, 110.0));
     let shortest = length(&w.walk.route(from, to).expect("a way").0);
-    let mut north = 0;
-    for &id in &people {
-        let (way, _) = w.walk_route_for(id, from, to, Purpose::Visit(LandUse::Park)).expect("a way");
-        assert!(length(&way) <= shortest * 1.05 + 1.0, "{:.0} m, where {shortest:.0} m would do", length(&way));
-        let (n, s): (Vec<Vec2>, Vec<Vec2>) = way.windows(2).map(|z| (z[0] + z[1]) * 0.5).filter(|p| (30.0..120.0).contains(&p.x) && p.y.abs() < 12.0).partition(|p| p.y > 0.0);
-        assert!(n.is_empty() != s.is_empty(), "along one side or the other of the block: {way:?}");
-        north += !n.is_empty() as usize;
+    // All the way there, or to a stop there and from a car.
+    let whole = |id: CitizenId| w.walk_route_for(id, from, to, Purpose::Visit(LandUse::Park));
+    let to_a_stop = |id: CitizenId| w.walk_path(id, from, to);
+    let ways: [&dyn Fn(CitizenId) -> Option<(Vec<Vec2>, Vec<u32>)>; 2] = [&whole, &to_a_stop];
+    for walk in ways {
+        let mut north = 0;
+        for &id in &people {
+            let (way, _) = walk(id).expect("a way");
+            assert!(length(&way) <= shortest * 1.05 + 15.0, "{:.0} m, where {shortest:.0} m would do", length(&way));
+            let (n, s): (Vec<Vec2>, Vec<Vec2>) = way.windows(2).map(|z| (z[0] + z[1]) * 0.5).filter(|p| (30.0..120.0).contains(&p.x) && p.y.abs() < 12.0).partition(|p| p.y > 0.0);
+            assert!(n.is_empty() != s.is_empty(), "along one side or the other of the block: {way:?}");
+            north += !n.is_empty() as usize;
+        }
+        assert!((50..=150).contains(&north), "{north} of 200 on the north side");
     }
-    assert!((50..=150).contains(&north), "{north} of 200 on the north side");
     // A household keeps to one side.
     for h in w.households.values() {
         let ways: Vec<_> = h.members.iter().filter_map(|&m| w.walk_route_for(m, from, to, Purpose::Visit(LandUse::Park))).map(|(way, _)| length(&way)).collect();

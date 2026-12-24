@@ -616,7 +616,7 @@ impl World {
             return;
         }
         // [r40-people] Not straight over open water from the car.
-        let Some((path, _)) = self.walk_path(from, entrance) else {
+        let Some((path, _)) = self.walk_path(id, from, entrance) else {
             self.cut_off_by_water(id, from);
             return;
         };
