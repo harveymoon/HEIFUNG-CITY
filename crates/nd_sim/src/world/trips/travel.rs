@@ -120,6 +120,7 @@ impl World {
     /// for the car), the next best is taken.
     pub(in crate::world) fn travel_with(&mut self, id: CitizenId, target: Option<BuildingId>, purpose: Purpose, allow_bus: bool, fresh: bool, allow_car: bool) {
         let Some(target) = target else { return };
+        self.peds.sent_off.push(id);
         // [under-construction] Nobody goes out to, shops at or sits in a
         // building that is not open yet: whatever chose it should not have.
         if fresh && matches!(purpose, Purpose::Visit(_) | Purpose::Shop(_) | Purpose::Sit) && self.buildings.get(target).is_some_and(|b| !b.operating()) && self.citizens[id].home != Some(target) {
