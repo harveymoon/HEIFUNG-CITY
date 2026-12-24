@@ -28,8 +28,6 @@ pub(super) struct GoreLines {
     pub(super) clear: f32,
     /// Where the gore between them ends.
     pub(super) end: f32,
-    /// [interchange] Length of the ramp's first piece (its straight lead).
-    pub(super) len: f32,
     /// The carriageway's piece on the ramp's side of the node.
     pub(super) carriageway: SegmentId,
 }
@@ -104,7 +102,7 @@ pub(super) fn gore_lines(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> 
     let nh = { let n = Vec2::new(-dh.y, dh.x); if n.dot(dr) >= 0.0 { n } else { -n } };
     let nr = { let n = Vec2::new(-dr.y, dr.x); if n.dot(dh) >= 0.0 { n } else { -n } };
     let len = { let (a, b) = roads.segment_points(ramp); a.distance(b) };
-    let mut g = GoreLines { at, dh, dr, nh, nr, hh, hr, hw_r, parted: f32::INFINITY, clear: f32::INFINITY, end: 0.0, len, carriageway: hw_seg };
+    let mut g = GoreLines { at, dh, dr, nh, nr, hh, hr, hw_r, parted: f32::INFINITY, clear: f32::INFINITY, end: 0.0, carriageway: hw_seg };
     let mut s = 0.0f32;
     while s <= len.min(150.0) {
         let gap = g.out(s, g.er(s));
