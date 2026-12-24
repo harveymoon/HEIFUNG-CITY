@@ -628,7 +628,16 @@ pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, dress: &mut super::kit:
             }
         }
         if path_length(&pts) >= 0.5 {
-            footpath(g, pal, roads, run, &pts, &mut rng, cx.lifts.get(ri).and_then(Option::as_ref));
+            // How high the streets at one of its ends lie by `p`.
+            let street = |n: NodeId, p: Vec2| {
+                let by = roads.streets_at(n).map(|s| {
+                    let (a, b) = roads.segment_points(s);
+                    let (t, q) = nd_sim::roads::project_on_segment(p, a, b);
+                    (q.distance(p), nd_sim::landscape::way_height(roads, cx.heights, cx.inp.inner, s, t))
+                });
+                by.min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0.0, |x| x.1)
+            };
+            footpath(g, pal, roads, run, &pts, &mut rng, cx.lifts.get(ri).and_then(Option::as_ref), street);
         }
         return;
     }
@@ -948,6 +957,15 @@ pub(super) fn draw_hard_shoulders(cx: &StreetCtx, g: &mut Geometry, ri: usize, r
             gl.widening(p, ramps) || !ramps && gl.in_gore(p) && gore_z(cx, *n, gl, *ramp)(p + gl.nh * 0.2) > cx.run_z(ri, p) + 0.2
         })
     };
+    // On the outside of an exit the two barriers are one line: the highway's
+    // runs until the ramp's asphalt has it, and there the ramp's begins (each
+    // stopped a meter short of the other's road, 5 m of open edge).
+    let outside = |p: Vec2, o: SegmentId| {
+        joins.iter().any(|(n, ramp, gl)| {
+            let theirs = if seg.is_highway() { o == *ramp } else { roads.segment(o).is_highway() && [roads.segment(o).a, roads.segment(o).b].contains(n) };
+            theirs && (p - gl.at).dot(gl.nr) < 0.0
+        })
+    };
     let blocked = |p: Vec2| {
         in_taper(p) || in_join(p) || roads.segments_in_box(p - Vec2::splat(30.0), p + Vec2::splat(30.0)).any(|o| {
             let os = roads.segment(o);
@@ -957,7 +975,7 @@ pub(super) fn draw_hard_shoulders(cx: &StreetCtx, g: &mut Geometry, ri: usize, r
             let (a, b) = roads.segment_points(o);
             let (t, q) = nd_sim::roads::project_on_segment(p, a, b);
             let oz = nd_sim::landscape::way_height(roads, cx.heights, cx.inp.inner, o, t);
-            q.distance(p) < os.half_width() + 1.2 && (oz - cx.run_z(ri, p)).abs() < 2.5
+            q.distance(p) < os.half_width() + if outside(p, o) { 0.2 } else { 1.2 } && (oz - cx.run_z(ri, p)).abs() < 2.5
         })
     };
     for side in [-1.0f32, 1.0] {
@@ -965,20 +983,35 @@ pub(super) fn draw_hard_shoulders(cx: &StreetCtx, g: &mut Geometry, ri: usize, r
         let along = Polyline::new(&line);
         let len = path_length(&line);
         let steps = (len / 2.0).ceil().max(1.0) as usize;
-        let mut piece: Vec<Vec2> = Vec::new();
+        let at = |s: f32| along.at(s).0;
+        // Where it ends between a free spot and a blocked one, to 3 cm.
+        let end = |free: f32, shut: f32| {
+            let (free, _) = (0..6).fold((free, shut), |(free, shut), _| {
+                let mid = (free + shut) * 0.5;
+                if blocked(at(mid)) { (free, mid) } else { (mid, shut) }
+            });
+            at(free)
+        };
+        let mut pieces: Vec<Vec<Vec2>> = vec![Vec::new()];
+        let mut last: Option<(f32, bool)> = None;
         for k in 0..=steps {
-            let q = along.at(len * k as f32 / steps as f32).0;
-            if blocked(q) {
-                if piece.len() >= 2 {
-                    g.part(Concrete).path_box(&piece, 0.0, 0.4, 0.0, 0.8, barrier);
-                }
-                piece.clear();
-            } else {
-                piece.push(q);
+            let s = len * k as f32 / steps as f32;
+            let free = !blocked(at(s));
+            match last {
+                Some((before, false)) if free => pieces.push(vec![end(s, before)]),
+                Some((before, true)) if !free => pieces.last_mut().into_iter().for_each(|p| p.push(end(before, s))),
+                _ => {}
             }
+            if free {
+                pieces.last_mut().into_iter().for_each(|p| p.push(at(s)));
+            }
+            last = Some((s, free));
         }
-        if piece.len() >= 2 {
-            g.part(Concrete).path_box(&piece, 0.0, 0.4, 0.0, 0.8, barrier);
+        for mut piece in pieces {
+            piece.dedup_by(|b, a| b.distance(*a) < 0.05);
+            if piece.len() >= 2 {
+                g.part(Concrete).path_box(&piece, 0.0, 0.4, 0.0, 0.8, barrier);
+            }
         }
     }
     let walk_line = Polyline::new(walk);

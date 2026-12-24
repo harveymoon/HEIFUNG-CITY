@@ -937,7 +937,13 @@ pub(crate) fn other_way_surface(world: &World, sid: nd_sim::roads::SegmentId, sk
             let (oa, ob) = roads.segment_points(o);
             let reach = os.half_width() + if os.is_street() && !os.fronts_nothing() { nd_sim::zoning::SIDEWALK } else { 0.6 };
             let (t, q) = nd_sim::roads::project_on_segment(p, oa, ob);
-            (q.distance(p) < reach).then(|| world.road_height(o, t))
+            // Where it just stops it goes no further than the sidewalk across
+            // its end: a hole in the land behind the sidewalk lay open all
+            // around the end of a footpath that stopped there.
+            let across = if os.is_street() { reach - os.half_width() } else { 0.0 };
+            let stops = |n: nd_sim::roads::NodeId| roads.node(n).segments.iter().filter(|s| roads.segment(**s).alive).count() == 1;
+            let past = [(t <= 0.0, os.a, oa - ob), (t >= 1.0, os.b, ob - oa)].into_iter().any(|(end, n, on)| end && stops(n) && (p - q).dot(on.normalize_or_zero()) > across);
+            (q.distance(p) < reach && !past).then(|| world.road_height(o, t))
         })
         .reduce(f32::min)
 }
@@ -1808,6 +1814,12 @@ mod hillground_tests {
             let reach = |there: &dyn Fn(Vec2) -> bool| (0..400).map(|k| k as f32 * 0.05).take_while(|d| there(Vec2::new(37.0, y + side * d))).last().unwrap_or(0.0);
             let (seen, said) = (reach(&|p| drawn.over(p).next().is_some()), reach(&|p| other_way_surface(&w, nd_sim::roads::SegmentId(u32::MAX), &[], p).is_some()));
             assert!(seen > 1.0 && (-0.1..0.45).contains(&(said - seen)), "the way at y {y}, side {side}: drawn {seen} m out, taken for {said}");
+        }
+        // And past the end of each.
+        for (y, ..) in ways {
+            let reach = |there: &dyn Fn(Vec2) -> bool| (0..400).map(|k| k as f32 * 0.05).take_while(|d| there(Vec2::new(145.0 + d, y + 0.3))).last().unwrap_or(0.0);
+            let (seen, said) = (reach(&|p| drawn.over(p).next().is_some()), reach(&|p| other_way_surface(&w, nd_sim::roads::SegmentId(u32::MAX), &[], p).is_some()));
+            assert!(seen > 4.0 && (-0.1..0.7).contains(&(said - seen)), "the end of the way at y {y}: drawn {seen} m along, taken for {said}");
         }
     }
 

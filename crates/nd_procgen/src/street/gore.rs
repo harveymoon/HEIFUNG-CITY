@@ -135,6 +135,29 @@ impl GoreLines {
     }
 }
 
+/// How far the ramp runs straight on from `node`: its first piece, and those
+/// drawn as one road with it (`continuation`) as far as they carry straight on.
+/// [r45-raised] A footpath that meets a ramp cuts it in two. Where that was
+/// before the ramp had left the carriageway, the join had no gore at all: the
+/// ramp was drawn from the middle of the highway, its edge lines across the
+/// lanes.
+fn straight(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> f32 {
+    let (at, dir) = (roads.node(node).pos, roads.away_dir(ramp, node));
+    let (mut here, mut piece, mut len) = (node, ramp, 0.0);
+    loop {
+        let (far, fwd, bwd) = oriented(roads, piece, here);
+        let to = roads.node(far).pos - at;
+        if to.perp_dot(dir).abs() > 0.1 || to.dot(dir) <= len {
+            return len;
+        }
+        len = to.dot(dir);
+        match continuation(roads, far, piece, fwd, bwd) {
+            Some(next) => (here, piece) = (far, next),
+            None => return len,
+        }
+    }
+}
+
 pub(super) fn gore_lines(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> Option<GoreLines> {
     let at = roads.node(node).pos;
     let away = |s: SegmentId| {
@@ -151,7 +174,7 @@ pub(super) fn gore_lines(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> 
     let (hh, hr) = (roads.segment(hw_seg).half_width() - SHOULDER * 0.5, hw_r - SHOULDER * 0.5);
     let nh = { let n = Vec2::new(-dh.y, dh.x); if n.dot(dr) >= 0.0 { n } else { -n } };
     let nr = { let n = Vec2::new(-dr.y, dr.x); if n.dot(dh) >= 0.0 { n } else { -n } };
-    let len = { let (a, b) = roads.segment_points(ramp); a.distance(b) };
+    let len = straight(roads, node, ramp);
     let mut g = GoreLines { at, dh, dr, nh, nr, hh, hr, hw_r, parted: f32::INFINITY, clear: f32::INFINITY, end: 0.0, carriageway: hw_seg };
     let mut s = 0.0f32;
     while s <= len.min(150.0) {
@@ -165,10 +188,9 @@ pub(super) fn gore_lines(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> 
         }
         s += 0.5;
     }
-    // [interchange] No further than the ramp's first piece runs straight: past
-    // its bend the gore's lines ran on over the grass (a short ramp's lead piece
-    // is 20 m, the hatching 40 m), a big chevron triangle beside a ramp already
-    // turning away.
+    // [interchange] No further than the ramp runs straight: past its bend the
+    // gore's lines ran on over the grass (a short ramp's lead piece is 20 m, the
+    // hatching 40 m), a big chevron triangle beside a ramp already turning away.
     g.end = (g.parted + 40.0).min(len);
     // [r45-raised] Beside a raised road no further than where the two part, and
     // the parapets begin: past that it lay between two decks over nothing, or

@@ -892,6 +892,28 @@ fn a_ramps_join_shows_all_its_lines() {
     assert!(wrong.is_empty(), "{wrong}");
 }
 
+/// [r45-raised] A footpath that meets a ramp cuts it in two, and its join with
+/// the highway stays the same: with the first piece too short to be clear of the
+/// highway there was no gore, and the ramp's edge lines ran across the lanes.
+#[test]
+fn a_footpath_across_a_ramp_leaves_its_join_as_it_was() {
+    let whole = exit(EXITS[0]);
+    let d = whole.gl.dr;
+    let mut cut = RoadNetwork::default();
+    cut.add_polyline(&[Vec2::new(-300.0, 0.0), Vec2::ZERO, Vec2::new(300.0, 0.0)], 3, 0);
+    cut.add_polyline(&[Vec2::ZERO, d * 150.0], 1, 0);
+    let at = d * 20.0;
+    cut.add_polyline_kind(&[at, at + d.perp() * -60.0], 0, 0, RoadKind::Path);
+    let node = cut.node_near(Vec2::ZERO, 0.5).expect("the exit");
+    let ramp = gore_ramp(&cut, node).expect("a ramp");
+    let (a, b) = cut.segment_points(ramp);
+    assert!(a.distance(b) < 21.0 && whole.gl.parted > 21.0, "the footpath cuts it short of the gore: {:.1} m, {:.1} m", a.distance(b), whole.gl.parted);
+    let gl = gore_lines(&cut, node, ramp).expect("its join, all the same");
+    for (what, was, is) in [("parted", whole.gl.parted, gl.parted), ("clear", whole.gl.clear, gl.clear), ("end", whole.gl.end, gl.end)] {
+        assert!((was - is).abs() < 0.01, "{what}: {was} in one piece, {is} in two");
+    }
+}
+
 /// [r45-raised] No barrier of either road stands on the lanes where a ramp
 /// leaves a highway, and none in the paved gore up to its top: with the ramp
 /// already more than 2.5 m higher its own ran on above the highway's lanes. The
@@ -934,6 +956,14 @@ fn no_barrier_stands_across_an_exit() {
             let far = Vec2::new(x as f32, gl.hh + SHOULDER * 0.5 + 0.2);
             assert!(stands(far, e.highway(far.x)), "{what}: a gap in the highway's far barrier at {far:?}");
         }
+        // On the outside one line: along the highway until the ramp's edge
+        // comes out from under it, and from there along the ramp's.
+        let edge = gl.hh + SHOULDER * 0.5;
+        let out = (0..400).map(|i| i as f32 * 0.1).find(|&s| -gl.eo(s).y > edge).expect("the ramp leaves");
+        let highway = (-160..).map(|i| i as f32 * 0.5).take_while(|&x| x < gl.eo(out).x - 0.6).map(|x| (Vec2::new(x, -edge - 0.2), e.highway(x)));
+        let ramp = (0..120).map(|i| out + 0.6 + i as f32 * 0.5).map(|s| (gl.eo(s) - gl.nr * 0.2, e.ramp(s)));
+        let gaps: Vec<Vec2> = highway.chain(ramp).filter(|&(p, z)| !stands(p, z)).map(|(p, _)| p).collect();
+        assert!(gaps.is_empty(), "{what}: the outer barrier is open at {} places, by {:?} (the ramp leaves at {:?})", gaps.len(), &gaps[..gaps.len().min(8)], gl.eo(out));
         for s in 3..60 {
             for side in [-1.0, 1.0] {
                 let along = gl.clear + s as f32;
