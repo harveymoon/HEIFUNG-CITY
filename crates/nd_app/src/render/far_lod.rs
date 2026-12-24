@@ -308,7 +308,7 @@ pub(super) fn simplify(geo: &Geometry) -> (Vec<(Surface, MeshData)>, FarCount) {
     (out, count)
 }
 
-/// Move a mesh by `-at` (a chunk's base mesh placed at its cell's centre).
+/// Move a mesh by `-at` (a chunk's base mesh placed at its cell's center).
 pub(super) fn offset(m: &mut MeshData, at: Vec3) {
     for p in m.positions.iter_mut() {
         p[0] -= at.x;

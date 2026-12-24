@@ -270,12 +270,22 @@ fn draw(g: &mut Geometry, w: Vec2, y: f32, kind: Species, h: f32, canopy: f32, b
             let ax = Axis::vertical(&Frame::world(), w, y);
             let stem = 1.2 * trunk_radius(h);
             revolve(g.part(Bark), &ax, &[(stem, 0.0), (stem * 0.7, h - canopy * 0.5)], 6, None, rgba(bark));
-            // (A short ball's crown sits on the ground, never in it.)
-            let cy = (y + h - canopy * 0.92).max(y + canopy * 0.92 + (0.55 * canopy).clamp(0.3, 1.2) * 0.6);
-            clipped(g, Vec3::new(w.x, cy, w.y), canopy, canopy * 0.92, leaf, seed_of(w), y);
+            clipped(g, Vec3::new(w.x, y + ball_middle(h, canopy), w.y), canopy, canopy * BALL_FLAT, leaf, seed_of(w), y);
         }
         _ => {}
     }
+}
+
+/// A clipped ball's height over its width, and its middle over its foot (a
+/// short one sits on the ground, never in it).
+const BALL_FLAT: f32 = 0.92;
+fn ball_middle(h: f32, canopy: f32) -> f32 {
+    (h - canopy * BALL_FLAT).max(canopy * BALL_FLAT + (0.55 * canopy).clamp(0.3, 1.2) * 0.6)
+}
+
+/// The lowest point of a clipped ball's crown over its foot.
+pub(crate) fn ball_base(h: f32, canopy: f32) -> f32 {
+    ball_middle(h, canopy) - canopy * BALL_FLAT
 }
 
 // ── leaf cards [r36-trees] ──────────────────────────────────────────────────
@@ -671,8 +681,8 @@ fn crown_cards(g: &mut Geometry, lobes: &[Lobe], crown: (Vec3, f32, f32), cell: 
 }
 
 /// [r36-trees] (fix pass) A crown's closed middle drawn as leaves: the strip
-/// of `rings` in the leaves' mesh, its normals the crown's (centre, radius
-/// round, half-height). In the foliage material it sways with the crown, takes
+/// of `rings` in the leaves' mesh, its normals the crown's (center, radius
+/// across, half-height). In the foliage material it sways with the crown, takes
 /// an instanced tree's tint and turns autumnal with its leaves (review
 /// r36-trees #7: a standard-material core stood still and green while
 /// its leaves moved and turned).
@@ -702,7 +712,7 @@ fn leafy(g: &mut Geometry, s: &MeshData, cell: LeafCell, across: f32, light: &dy
             continue;
         }
         let ey = n.cross(ex);
-        // The triangle laid flat round its own middle, in texels, turned.
+        // The triangle laid flat around its own middle, in texels, turned.
         let mid = (p[0] + p[1] + p[2]) / 3.0;
         let seed = crate::hash::hash2((mid.x * 32.0).round() as i64 as u64 ^ (mid.y * 32.0).round() as i64 as u64 * 7919, (mid.z * 32.0).round() as i64 as u64);
         let turn = Vec2::from_angle(h01(seed, 1) * TAU);
@@ -847,7 +857,7 @@ fn clipped_leaves(g: &mut Geometry, c: Vec3, rx: f32, ry: f32, leaf: [f32; 3], s
 }
 
 /// [r36-trees] A clipped shrub (a planter's ball): leaf cards over an
-/// ellipsoid `rx` round and `ry` half-height standing on `y` at `w`, its foot
+/// ellipsoid `rx` across and `ry` half-height standing on `y` at `w`, its foot
 /// in the tub. [r46-trees] Its middle too (its callers drew one each).
 pub fn shrub(g: &mut Geometry, w: Vec2, y: f32, rx: f32, ry: f32, leaf: [f32; 3]) {
     if g.live_trees {
@@ -956,8 +966,8 @@ pub fn hedge(g: &mut Geometry, a: Vec2, b: Vec2, y: f32, h: f32, w: f32, leaf: [
 }
 
 /// How far up a spruce or fir its lowest boughs are, and how far apart its
-/// whorls of boughs, metres. A spruce puts out one whorl a year: a young one's
-/// stand a forearm apart, an old one's a little over a metre (the shoots of a
+/// whorls of boughs, meters. A spruce puts out one whorl a year: a young one's
+/// stand a forearm apart, an old one's a little over a meter (the shoots of a
 /// year grow longer up to middle age, and the oldest whorls shed).
 pub(crate) fn whorl_gap(h: f32) -> (f32, f32) {
     (h * (0.05 + 0.005 * h.min(20.0)), (0.16 + 0.055 * h).min(1.25))
@@ -1025,7 +1035,7 @@ fn conifer(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3
             let hang = if b % 2 == 0 { 1.25 } else { -1.25 } + 0.3 * (r(kb + 3) - 0.5);
             g.lod(Lod::Near, |g| card(g.part(Leaves), foot - Vec3::Y * 0.12 * gap, reach, across(hang), len * 0.92, wide * 0.8, LeafCell::Conifer, true, mul(col, 0.92), &light, 0.55, &out_of));
         }
-        // The dark middle: short boughs hung round the stem from this whorl
+        // The dark middle: short boughs hung around the stem from this whorl
         // to the next, their needles facing out.
         for b in 0..3 {
             let a = rot + 0.5 + b as f32 * TAU / 3.0;
@@ -1990,7 +2000,7 @@ mod tests {
     }
 
     /// [r46-trees] A crown's closed middle wears its leaves at the size the
-    /// cards round it do (one patch 80 texels wide was drawn out over it: a
+    /// cards around it do (one patch 80 texels wide was drawn out over it: a
     /// smooth ball), and the piece of the cell it wears is mostly leaf.
     #[test]
     fn a_crowns_middle_wears_leaves_as_big_as_its_cards() {

@@ -265,7 +265,7 @@ impl Instance {
                 Species::Palm => class.h * (1.0 - 0.5 * class.crown),
                 Species::Yucca => 0.5 * class.h,
                 Species::Dead => class.h,
-                Species::Ball => class.h * (1.0 - 2.0 * class.crown),
+                Species::Ball => trees::ball_base(class.h, class.crown * class.h),
                 _ => 0.0,
             }
         };
@@ -513,6 +513,12 @@ mod tests {
                     let (reach, _, top) = measures(g, Vec3::ZERO);
                     assert!(top > 0.9 * c.h && top < 1.25 * c.h + 0.5, "{key:?}: {top}");
                     assert!(reach < 15.0, "{key:?}: {reach}");
+                    // Its rough body stands on the ground too (a ball wider
+                    // than tall reached half a meter under it).
+                    let mut rough = MeshData::default();
+                    Instance { key, at: Vec3::ZERO, turn: 0.0, scale: Vec3::ONE, leaf: [1.0; 3] }.rough(&mut rough);
+                    let low = rough.positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+                    assert!(low > -0.01, "{key:?}: its rough body from {low}");
                 }
             }
         }

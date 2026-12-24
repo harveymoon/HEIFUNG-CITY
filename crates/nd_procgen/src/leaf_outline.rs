@@ -4,7 +4,7 @@
 //! A spray of leaves fills a quarter to a half of its square cell; the rest
 //! of a square card is drawn, looked up and thrown away, in the prepass, in
 //! the main pass and in every shadow cascade. So a card is not the cell's
-//! square but the smallest polygon of [`CORNERS`] corners round everything
+//! square but the smallest polygon of [`CORNERS`] corners around everything
 //! the leaves can show there, in any mip in use ([`LAST_MIP`]) at the lowest
 //! alpha they are ever cut at ([`LOWEST_CUT`]).
 //!
@@ -109,7 +109,7 @@ fn area(p: &[P]) -> f64 {
 }
 
 /// The corners a polygon of these sides (each a line through two points, in
-/// order round a hull) has; none if it is open or leaves the square.
+/// order around a hull) has; none if it is open or leaves the square.
 fn corners(sides: &[(P, P)]) -> Option<Vec<P>> {
     (0..sides.len())
         .map(|i| {
@@ -170,7 +170,7 @@ mod tests {
     use crate::tree_pictures::{tests::atlas, LeafAtlas};
 
     /// The squares (in the cell's own, 0..1) of everything a cell can show:
-    /// round every texel cut in at [`LOWEST_CUT`] in a mip in use, as far as
+    /// around every texel cut in at [`LOWEST_CUT`] in a mip in use, as far as
     /// it is blended into its neighbors (half a texel past its own edge).
     fn shown(atlas: &LeafAtlas, cell: LeafCell) -> Vec<[f64; 4]> {
         let [u0, v0, u1, v1] = cell.rect();

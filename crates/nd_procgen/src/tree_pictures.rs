@@ -222,7 +222,7 @@ fn srgb(v: f32) -> u8 {
 }
 
 /// Where a picture is taken from: far off along `to`, orthographic, `half`
-/// its half width and height round `center`, in meters; depth is counted in
+/// its half width and height around `center`, in meters; depth is counted in
 /// `deep` toward the viewer.
 #[derive(Clone, Copy, Debug)]
 pub struct View {
@@ -424,10 +424,14 @@ const TEXELS_A_PIXEL: f32 = 0.75;
 /// (the city camera's lens).
 pub const PIXELS: f32 = 1303.0;
 
+/// How far from the camera a plant is handed over to its pictures for each
+/// meter of its height ([`reach`]).
+pub const REACH_A_METER: f32 = 12.0;
+
 /// How far from the camera a plant `h` meters tall is handed over to its
 /// pictures, on that screen: where a grown tree is a tenth of its height.
 pub fn reach(h: f32) -> f32 {
-    (h * 12.0).clamp(110.0, 250.0)
+    (h * REACH_A_METER).clamp(110.0, 250.0)
 }
 
 /// The brightest color a picture can hold (a leaf's own texture over the
@@ -472,7 +476,7 @@ pub fn nearest(to: Vec3) -> [([usize; 2], f32); 3] {
     [([i, j], 1.0 - f.max_element()), (side, (f.x - f.y).abs()), ([i + 1, j + 1], f.min_element())]
 }
 
-/// The room a plant takes: an upright cylinder round it.
+/// The room a plant takes: an upright cylinder around it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Body {
     pub center: Vec3,
@@ -482,7 +486,7 @@ pub struct Body {
 }
 
 /// How much larger than the plant's room a picture is: a strip of sky all
-/// round, so nothing of the next picture is blended in.
+/// around, so nothing of the next picture is blended in.
 pub const BORDER: f32 = 1.05;
 
 impl Body {
@@ -596,7 +600,7 @@ fn halved(d: &[Dab], [w, h]: [usize; 2]) -> (Vec<Dab>, [usize; 2]) {
     (out, [w2, h2])
 }
 
-/// The empty texels filled from the ones round them (at a share of nothing),
+/// The empty texels filled from the ones around them (at a share of nothing),
 /// so a picture's edge is blended with its own color, not with black.
 fn filled(d: &mut [Dab], size: [usize; 2]) {
     if d.iter().all(|t| t.share > 0.0) || size == [1, 1] {
@@ -734,7 +738,7 @@ impl Pictures {
                 }
             }
         }
-        // (Two texels more all round: a view between two pictures shows a
+        // (Two texels more all around: a view between two pictures shows a
         // little past both, and a texel is blended into the next.)
         let shown = rows.iter().enumerate().filter(|(_, r)| r[1] > r[0]).flat_map(|(y, r)| {
             let (x0, x1) = ((r[0] as f64 - 2.0) / w as f64, (r[1] as f64 + 2.0) / w as f64);

@@ -349,7 +349,9 @@ const SWAY_A_METER: f32 = {SWAY_A_METER:?};
 const SWAY_MOST: f32 = {SWAY_MOST:?};
 const OVER_STEP: f32 = {STEP:?};
 const OVER_HALF: f32 = {HALF:?};
-", nd_procgen::leaf_outline::LOWEST_CUT),
+const REACH_A_METER: f32 = {:?};
+const CUT_EDGE: f32 = {:?};
+", nd_procgen::leaf_outline::LOWEST_CUT, nd_procgen::tree_pictures::REACH_A_METER, crate::chase::CUT_SOFT),
         own = r#"
 struct FoliageParams {
     wind: vec4<f32>,
@@ -475,7 +477,27 @@ fn gone_over(tag: u32, foot: vec3<f32>, eye: vec3<f32>) -> f32 {
     return clamp((far - 1.0) / (2.0 * OVER_HALF) + 0.5, 0.0, 1.0);
 }
 
-// What a vertex passes on of it in its color's alpha (which the leaves never
+// [r46-trees] How far the chase camera's cut (`cutaway`) takes an instanced
+// plant away: 0 not .. 1 wholly. `cut_away` takes what its cone holds; where
+// the line of sight passes a plant no higher than it is tall (by its reach),
+// within a crown's width, the rest of it goes as well: a crown cut alone left
+// a bare trunk standing in the view.
+fn plant_cut(tag: u32, foot: vec3<f32>, view_pos: vec3<f32>) -> f32 {
+    if tag == 0u || cut_params.eye.w < 0.5 || distance(view_pos, cut_params.eye.xyz) > 1.0 {
+        return 0.0;
+    }
+    let axis = cut_params.aim.xyz - cut_params.eye.xyz;
+    let t = dot(foot.xz - cut_params.eye.xz, axis.xz) / max(dot(axis.xz, axis.xz), 0.0001);
+    let end = 1.0 - cut_params.aim.w / max(length(axis), 0.01);
+    let p = cut_params.eye.xyz + axis * t;
+    if t <= 0.0 || t >= end || p.y - foot.y > f32(tag >> 24u) * OVER_STEP / REACH_A_METER {
+        return 0.0;
+    }
+    let edge = mix(cut_params.shape.x, cut_params.shape.y, t) + 2.5 - distance(p.xz, foot.xz);
+    return clamp(edge / CUT_EDGE, 0.0, 1.0);
+}
+
+// What a vertex passes on of both in its color's alpha (which the leaves never
 // use: their sway is taken out before; 1: none), and whether a fragment of the
 // near plant is dropped: where its card is drawn.
 const OVER_MARK: f32 = 4.0;
@@ -568,9 +590,10 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     uv = vertex.uv;
     out.uv = uv;
 #endif
-    // [r46-trees] An instanced plant goes over to its pictures whole; wholly
-    // over, all of it is in one point.
-    let over = gone_over(mesh_functions::get_tag(vertex.instance_index), world_from_local[3].xyz, view.lod_view_world_position);
+    // [r46-trees] An instanced plant goes over to its pictures whole, and out
+    // of the chase camera's way; wholly gone, all of it is in one point.
+    let tag = mesh_functions::get_tag(vertex.instance_index);
+    let over = max(gone_over(tag, world_from_local[3].xyz, view.lod_view_world_position), plant_cut(tag, world_from_local[3].xyz, view.world_position));
     if over > 0.0 {
         mark = OVER_MARK + over;
         if over >= 1.0 {
@@ -763,9 +786,10 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 #ifdef VERTEX_UVS_A
     out.uv = vertex.uv;
 #endif
-    // [r46-trees] An instanced plant goes over to its pictures whole; wholly
-    // over, all of it is in one point.
-    let over = gone_over(mesh_functions::get_tag(vertex.instance_index), world_from_local[3].xyz, view.lod_view_world_position);
+    // [r46-trees] An instanced plant goes over to its pictures whole, and out
+    // of the chase camera's way; wholly gone, all of it is in one point.
+    let tag = mesh_functions::get_tag(vertex.instance_index);
+    let over = max(gone_over(tag, world_from_local[3].xyz, view.lod_view_world_position), plant_cut(tag, world_from_local[3].xyz, view.world_position));
     if over > 0.0 {
         mark = OVER_MARK + over;
         if over >= 1.0 {

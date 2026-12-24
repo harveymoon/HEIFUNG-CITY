@@ -694,7 +694,7 @@ mod tests {
     use super::*;
 
     /// The cards' mesh: six corners and four triangles a plant, each corner
-    /// knowing its plant, and a box round them all.
+    /// knowing its plant, and a box around them all.
     #[test]
     fn a_plant_is_one_card() {
         use nd_procgen::trees::Species;
