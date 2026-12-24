@@ -1835,12 +1835,13 @@ mod hillground_tests {
                     let p = a.lerp(b, t) + o * face;
                     // The verge as drawn (dropped to a lower way it reaches over).
                     let r = bench_verge_height(&w, &bench, sid, p, rr);
-                    // Within a metre of ground beyond that is another's, or
-                    // of a way's paving at or under the verge ([r19-
-                    // hillground]: under a way above it the skirt closes).
-                    let left_out = (-2..=2).any(|s| {
+                    // Within a meter of ground beyond that is another's, or
+                    // half a meter (one piece of the edge) of a way's paving
+                    // at or under the verge ([r19-hillground]: under a way
+                    // above it the skirt closes).
+                    let left_out = (-2..=2).any(|s: i32| {
                         let q = p + d * (s as f32 * 0.5) + o * 0.1;
-                        benches.contains(q) || shore.contains(q) || lots.contains(q) || paved(sid, q, r + 0.5)
+                        benches.contains(q) || shore.contains(q) || lots.contains(q) || s.abs() < 2 && paved(sid, q, r + 0.5)
                     });
                     if left_out {
                         continue;
