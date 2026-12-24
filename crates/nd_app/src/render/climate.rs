@@ -32,8 +32,8 @@ struct Fallout {
     flakes: usize,
 }
 
-const FAR: Fallout = Fallout { tile: 120.0, layers: 3, drops: 3000, flakes: 4000 };
-const NEAR: Fallout = Fallout { tile: 32.0, layers: 2, drops: 6000, flakes: 5000 };
+const FAR: Fallout = Fallout { tile: 120.0, layers: 3, drops: 3000, flakes: 12000 };
+const NEAR: Fallout = Fallout { tile: 32.0, layers: 2, drops: 6000, flakes: 15000 };
 /// The near set gives way to the far one between these, meters from the eye
 /// (its blocks reach half a side at the least).
 const HANDOVER: (f32, f32) = (10.0, 16.0);
@@ -146,8 +146,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         f *= 1.0 - smoothstep(near_fade.z, near_fade.w, d);
     }
     if in.uv_b.x > 0.5 {
-        // A flake: a soft round speck, 2.4 cm or a pixel and a half across.
-        let r = clamp(max(vec2<f32>(0.2), 0.8 * px), vec2<f32>(0.0), vec2<f32>(1.0));
+        // A flake: a soft round speck, 3 cm or two pixels and a half across.
+        let r = clamp(max(vec2<f32>(0.25), 1.25 * px), vec2<f32>(0.0), vec2<f32>(1.0));
         f *= 1.0 - smoothstep(0.4, 1.0, length(in.uv / r));
     } else {
         // A streak: 4 mm or a pixel and a half wide, soft at both ends, and as
@@ -199,10 +199,10 @@ fn hash(k: u32) -> f32 {
     top24_01(fin32(k.wrapping_mul(PHI32) ^ 0x85EB_CA6B))
 }
 
-/// One block of particles in a cube (origin at a corner), each two crossed
-/// vertical quads (rain: long thin streaks; snow: small flakes with a flat
-/// one across). The quads only make room: the material draws the streak or
-/// the flake in them, by where on its quad a pixel is (-1 to 1 both ways).
+/// One block of particles in a cube (origin at a corner): rain two crossed
+/// upright quads each, long thin streaks; snow small flakes, one quad each,
+/// turned every way. The quads only make room: the material draws the streak
+/// or the flake in them, by where on its quad a pixel is (-1 to 1 both ways).
 fn particle_block(snow: bool, of: &Fallout) -> Mesh {
     let n = if snow { of.flakes } else { of.drops };
     let mut pos: Vec<[f32; 3]> = Vec::new();
@@ -221,10 +221,12 @@ fn particle_block(snow: bool, of: &Fallout) -> Mesh {
             idx.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
         };
         let u = Vec3::new(a.cos(), 0.0, a.sin());
-        quad(u, Vec3::Y);
-        quad(Vec3::new(-u.z, 0.0, u.x), Vec3::Y);
         if snow {
-            quad(u, Vec3::new(-u.z, 0.0, u.x));
+            let lean = hash(k ^ 0x5A5A_0000) * std::f32::consts::PI;
+            quad(u, Vec3::new(-u.z, 0.0, u.x) * lean.cos() + Vec3::Y * lean.sin());
+        } else {
+            quad(u, Vec3::Y);
+            quad(Vec3::new(-u.z, 0.0, u.x), Vec3::Y);
         }
     }
     let normals = vec![[0.0, 1.0, 0.0]; pos.len()];
