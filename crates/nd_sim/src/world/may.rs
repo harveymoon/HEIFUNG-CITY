@@ -38,6 +38,12 @@ pub enum MarketRefusal {
     Assembling,
     LeagueTower,
     Megablock,
+    /// [r46-estates] A block of a housing estate: they stand or fall
+    /// together.
+    EstateBlock,
+    /// [r46-estates] Its plot is sold: an estate's developer clears the
+    /// ground.
+    SoldForEstate,
     /// Held by an owner who does not sell (a billionaire, a family, a corp,
     /// a university).
     HeldBy(&'static str),
@@ -60,6 +66,8 @@ impl MarketRefusal {
             MarketRefusal::Assembling => "its owner is still buying the plots for it".into(),
             MarketRefusal::LeagueTower => "a league tower".into(),
             MarketRefusal::Megablock => "a corp's mega-block".into(),
+            MarketRefusal::EstateBlock => "a block of a housing estate, built and kept as one".into(),
+            MarketRefusal::SoldForEstate => "sold already: a developer is clearing the ground for an estate".into(),
             MarketRefusal::HeldBy(who) => format!("{who} does not sell"),
             MarketRefusal::Frozen => "the historic district holds it as it is".into(),
             MarketRefusal::WorksBarred => "a works the district bars: its owner is turning it into shops".into(),
@@ -77,6 +85,12 @@ impl World {
             Some(z) if z.kind.market_role().kept() => Err(MarketRefusal::Kept(z.kind)),
             _ => Ok(()),
         };
+        if b.plot.housing.is_some() {
+            return Err(MarketRefusal::EstateBlock);
+        }
+        if !self.estate.housing.is_empty() && self.lots.get(b.lot).is_some_and(|l| self.sold_for_housing(l.center)) {
+            return Err(MarketRefusal::SoldForEstate);
+        }
         match action {
             MarketAction::Retier => {
                 if !b.is_grown() {

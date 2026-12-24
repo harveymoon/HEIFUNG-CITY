@@ -103,7 +103,7 @@ impl World {
         self.step_demolition(slot, working);
         // A site still clearing what stood before waits for the wrecking
         // crew; its materials are ordered when the lot is clear.
-        let mut ids: Vec<BuildingId> = self.buildings.iter().filter(|(id, b)| b.construction.as_ref().is_some_and(|c| !c.follows_park) && b.demolition.is_none() && site_slot(*id) == slot).map(|(id, _)| id).collect();
+        let mut ids: Vec<BuildingId> = self.buildings.iter().filter(|(id, b)| b.construction.as_ref().is_some_and(|c| !c.follows_park && !c.held) && b.demolition.is_none() && site_slot(*id) == slot).map(|(id, _)| id).collect();
         // [r19-flags] Flag 28: a dock or station over several lots also
         // waits for the buildings it bought out on the lots round it.
         ids.retain(|&id| !self.site_waits_for_neighbours(id));
@@ -324,7 +324,12 @@ impl World {
     pub fn site_bill(&self, bid: BuildingId) -> Vec<crate::catalogue::BillLine> {
         let Some(build) = self.build_type(bid) else { return Vec::new() };
         let Some(b) = self.buildings.get(bid) else { return Vec::new() };
-        let area = self.lots.get(b.lot).map_or(crate::catalogue::MIX_LOT_AREA, |l| l.area());
+        // [r46-estates] An estate's block goes by what it covers, not by its
+        // share of the garden.
+        let area = match b.plot.form {
+            Some(crate::estate::Form::EstateBlock) => b.ground_m2() / crate::posts::BUILT_COVER,
+            _ => self.lots.get(b.lot).map_or(crate::catalogue::MIX_LOT_AREA, |l| l.area()),
+        };
         crate::catalogue::site_bill(build, b.floors, area, b.tier)
     }
 
@@ -419,6 +424,11 @@ impl World {
         let stage = crate::catalogue::Stage::ALL.iter().find(|s| s.index() == c.stage()).map_or("work", |s| s.label());
         if b.demolition.is_some() {
             return Some(("clearing", "Waiting for the wrecking crew: what stood here comes down first, then the materials are ordered.".into()));
+        }
+        // [r46-estates] A block of an estate waiting for its phase, or for
+        // its developer's money.
+        if c.held {
+            return Some(self.housing_holdup(bid));
         }
         if let Some(k) = c.blocked {
             // [r25-flags] (PT30-12) No road, and the barge could not take it.

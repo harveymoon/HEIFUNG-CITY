@@ -1,0 +1,70 @@
+//! [r46-estates] Housing estates on the `World`: one developer puts up the
+//! same building four to twelve times (`crate::housing` has the limits, the
+//! plans and the record). `ground.rs` finds the plots, `build.rs` buys and
+//! lays them out and builds phase by phase.
+//!
+//! Costs: one pass over the estates a night; the search for ground runs only
+//! on a night one may start. Draws come from hashes, never the world's own
+//! stream.
+
+use super::may::MarketAction;
+use super::*;
+use crate::estate::Form;
+use crate::hash::hash01;
+use crate::housing::*;
+
+mod build;
+mod ground;
+#[cfg(test)]
+mod tests;
+pub use build::HousingOrder;
+pub use ground::{HousingBar, HousingSite, HousingTally};
+
+impl World {
+    /// The estate `bid` is a block of, and its number there.
+    pub fn housing_of(&self, bid: BuildingId) -> Option<(HousingId, &HousingEstate, HousingPlot)> {
+        let p = self.buildings.get(bid)?.plot.housing?;
+        Some((p.estate, self.estate.housing.get(p.estate)?, p))
+    }
+
+    /// The estate on whose ground `p` lies.
+    pub fn housing_at(&self, p: Vec2) -> Option<HousingId> {
+        self.estate.housing.iter().find(|(_, e)| point_in_polygon(p, &e.site)).map(|(id, _)| id)
+    }
+
+    /// Is the ground at `p` being bought for an estate? Nobody else builds
+    /// on it meanwhile ([`World::site_clear`]).
+    pub(in crate::world) fn sold_for_housing(&self, p: Vec2) -> bool {
+        self.estate.housing.values().any(|e| e.state == HousingState::Clearing && point_in_polygon(p, &e.site))
+    }
+
+    /// Once a day: every estate takes its next step, and a developer may
+    /// start another.
+    pub(in crate::world) fn daily_housing(&mut self) {
+        crate::prof_scope!("daily_housing");
+        self.prune_housing();
+        for id in self.estate.housing.keys().collect::<Vec<_>>() {
+            self.step_housing(id);
+        }
+        self.plan_housing();
+    }
+
+    /// Blocks that burned down or were bulldozed are off the books; an
+    /// estate with none left is forgotten.
+    fn prune_housing(&mut self) {
+        if self.estate.housing.is_empty() {
+            return;
+        }
+        let buildings = &self.buildings;
+        self.estate.housing.retain(|id, e| {
+            for b in &mut e.blocks {
+                b.building = b.building.filter(|x| buildings.get(*x).is_some_and(|x| !x.being_demolished() && x.plot.housing.is_some_and(|p| p.estate == id)));
+            }
+            e.state == HousingState::Clearing || e.blocks.iter().any(|b| b.building.is_some())
+        });
+        let housing = &self.estate.housing;
+        for b in self.buildings.values_mut().filter(|b| b.demolition.is_none() && b.plot.housing.is_some_and(|p| !housing.contains_key(p.estate))) {
+            b.plot.housing = None;
+        }
+    }
+}

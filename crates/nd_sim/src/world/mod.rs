@@ -109,6 +109,9 @@ pub use construction::{SiteStage, SiteStageState};
 pub mod sites;
 /// [land] Pressure, prices, owners, merged plots and the super-elite.
 mod estate;
+/// [r46-estates] Housing estates: one developer, one design, many buildings.
+mod housing;
+pub use housing::{HousingBar, HousingOrder, HousingSite, HousingTally};
 #[cfg(test)]
 mod estate_tests;
 #[cfg(test)]

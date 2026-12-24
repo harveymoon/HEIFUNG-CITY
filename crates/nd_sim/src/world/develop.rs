@@ -103,7 +103,8 @@ impl World {
             if b.parking_used > b.parking_peak {
                 b.parking_peak = b.parking_used;
             }
-            if b.construction.is_some() {
+            // [r46-estates] (Not the blocks of an estate nobody is building.)
+            if b.construction.as_ref().is_some_and(|c| !c.held) {
                 sites += 1;
                 let (homes, jobs) = b.planned_capacity();
                 homes_building += homes as u32;

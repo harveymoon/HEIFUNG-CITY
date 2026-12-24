@@ -286,7 +286,7 @@ impl World {
 
     /// [`World::site_pace`] with the town's trade known (`has_local_trade`).
     pub(in crate::world) fn site_pace_with(&self, bid: BuildingId, local_trade: bool) -> f32 {
-        if !self.buildings.get(bid).is_some_and(|b| b.construction.is_some()) {
+        if !self.buildings.get(bid).is_some_and(|b| b.construction.as_ref().is_some_and(|c| !c.held)) {
             return 0.0;
         }
         bld::hands_pace(self.site_hands(bid)) * self.site_factor(bid, local_trade)
@@ -375,7 +375,7 @@ impl World {
     /// or shut?
     pub(super) fn needs_tender(&self, bid: BuildingId) -> bool {
         let Some(c) = self.buildings.get(bid).and_then(|b| b.construction.as_ref()) else { return false };
-        if c.follows_park {
+        if c.follows_park || c.held {
             return false;
         }
         match c.contract.as_ref().map(|k| &k.builder) {

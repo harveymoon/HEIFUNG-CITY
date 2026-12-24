@@ -37,6 +37,8 @@ pub const MAX_BLOCKS: usize = 12;
 /// Estates hold at most this share of a city's plots, finished or not
 /// (Harvey: "make sure it doesn't overwhelm all parcels on the city").
 pub const CITY_SHARE: f32 = 0.10;
+/// Floor area of a shop in the row at a block's foot, m2.
+pub const SHOP_M2: f32 = 48.0;
 /// None within this many meters of another of the same plan.
 pub const SAME_DESIGN_M: f32 = 300.0;
 
@@ -147,6 +149,16 @@ impl BlockPlan {
         }
     }
 
+    /// Shops in the row at the foot of a building on the gate's street.
+    pub fn shops(self) -> u8 {
+        match self {
+            BlockPlan::Tower | BlockPlan::Luxe => 3,
+            BlockPlan::Walkup => 4,
+            BlockPlan::Slab => 5,
+            BlockPlan::House => 0,
+        }
+    }
+
     /// One household's own.
     pub fn is_house(self) -> bool {
         self == BlockPlan::House
@@ -184,14 +196,16 @@ impl Design {
 
     /// Homes in one of its buildings.
     pub fn homes(&self) -> u16 {
-        if self.plan.is_house() {
-            return 1;
-        }
-        // The ground floor is the lobby, the mail boxes and the bike room.
-        let up = self.floors.saturating_sub(1).max(1) as f32;
-        let each = (self.storey_m2() / crate::posts::apartment_m2(self.tier)).floor().max(2.0);
-        (each * up) as u16
+        if self.plan.is_house() { self.floors as u16 * crate::buildings::split_homes(self.tier, 0) } else { block_homes(self.storey_m2(), self.floors, self.tier) }
     }
+}
+
+/// Homes in an estate's block of `floors` floors of `storey_m2` each: whole
+/// apartments, as many on every floor but the ground floor (the lobby, the
+/// mail boxes, the bike room).
+pub fn block_homes(storey_m2: f32, floors: u8, tier: Tier) -> u16 {
+    let each = (storey_m2 / crate::posts::apartment_m2(tier)).floor().max(2.0);
+    (each * floors.saturating_sub(1).max(1) as f32) as u16
 }
 
 // ── the record ───────────────────────────────────────────────────────────────
@@ -235,9 +249,6 @@ pub struct Block {
     pub plot: Vec<Vec2>,
     /// The phase it goes up in, from 0.
     pub phase: u8,
-    /// A row of shops stands at the street in front of it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub shops: bool,
 }
 
 /// A housing estate.
@@ -282,13 +293,47 @@ impl HousingEstate {
     pub fn homes(&self) -> u32 {
         self.design.homes() as u32 * self.blocks.len() as u32
     }
+
+    /// The middle of its buildings.
+    pub fn center(&self) -> Vec2 {
+        self.blocks.iter().map(|b| b.at).sum::<Vec2>() / self.blocks.len().max(1) as f32
+    }
 }
 
-/// Which estate a building is a block of, and its number there, from 1.
+/// Which estate a building is a block of (`estate::Plot::housing`), its
+/// number there, from 1, and how many shops stand in the row at its foot, on
+/// the street the gate is on.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HousingPlot {
     pub estate: HousingId,
     pub no: u8,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub shops: u8,
+}
+
+fn is_zero(n: &u8) -> bool {
+    *n == 0
+}
+
+/// What became of the city's estates, since the first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HousingLog {
+    pub started: u32,
+    pub finished: u32,
+    /// Sites that ran out of money, and those that went on after all.
+    pub stopped: u32,
+    pub resumed: u32,
+    /// Taken over by another developer, finished by the city, pulled down.
+    pub taken_over: u32,
+    pub city_finished: u32,
+    pub pulled_down: u32,
+}
+
+impl HousingLog {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// The phase each of `n` blocks goes up in: two to four at a time, so
@@ -342,7 +387,8 @@ mod tests {
         let d = Design { seed: 1, plan: BlockPlan::Tower, look: Some(Look::Kowloon), tier: Tier::Low, floors: 21, half: BlockPlan::Tower.fit().half, same: true };
         // 340 m2 a floor: seven small apartments, as in Hong Kong.
         assert_eq!(d.homes(), 140);
+        // A house holds what any house of its size does.
         let h = Design { plan: BlockPlan::House, floors: 2, tier: Tier::Mid, half: BlockPlan::House.fit().half, ..d };
-        assert_eq!(h.homes(), 1);
+        assert_eq!(h.homes(), 2 * crate::buildings::split_homes(Tier::Mid, 0));
     }
 }

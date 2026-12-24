@@ -86,6 +86,9 @@ impl World {
         self.redevelopment_pressure();
         // [r25-stories] Old works in the Empire District become shops.
         self.convert_empire_works();
+        // [r46-estates] Housing estates take their next step, and a developer
+        // may start one, before the others look for plots.
+        self.daily_housing();
         // [r25-dense] Holdouts whose day has come sell to their tower.
         self.settle_holdouts();
         self.densify();
