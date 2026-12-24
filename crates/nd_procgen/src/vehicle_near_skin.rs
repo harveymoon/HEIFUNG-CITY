@@ -764,9 +764,11 @@ impl<'a> Sheet<'a> {
                     }
                     let (a, b) = (pts[i].q, pts[(i + 1) % n].q);
                     let inn = (b - a).normalize_or_zero().perp() * w;
+                    // (Clear of the coarse faces beside it, whose bulge would
+                    // cut the line into dashes.)
                     let v = [a, b, b + inn, a + inn].map(|q| {
                         let (p, n) = place(self.at(q));
-                        (p + n * 0.002, n)
+                        (p + n * 0.007, n)
                     });
                     strip4(m, v, GAP);
                 }

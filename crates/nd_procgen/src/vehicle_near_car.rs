@@ -387,7 +387,7 @@ pub(super) fn car(b: &mut B, col: [f32; 3], d: NearDetail) {
     };
     tail.draw(&mut k, paint, tfoot, &behind);
     // ── the lower body's top: hood, cowl, trunk lid ──
-    tops(&mut k, &m, paint, black);
+    tops(&mut k, &m, doors, paint, black);
     greenhouse(&mut k, &m, col, doors);
     // ── under and inside the arches ──
     for ax in [ax_f, ax_r] {
@@ -499,7 +499,7 @@ impl Doors {
 }
 
 /// The hood, the strip of fender beside it, the cowl, the trunk lid.
-fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
+fn tops(k: &mut Kit, m: &VehicleModel, doors: Doors, paint: [f32; 4], black: [f32; 4]) {
     let f = k.f;
     let CarDims { rx, hw, cab_f, cab_r, .. } = f.d;
     let g = k.g;
@@ -513,7 +513,6 @@ fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
     // a corner their two outlines bow apart.)
     const LAP: f32 = -0.006;
     let n = if k.close { 34 } else { 14 };
-    let edge: Vec<Vec2> = (0..=n).map(|i| k.brow_in(lerp(0.0, a_end, i as f32 / n as f32), LAP)).collect();
     let side_from = hw * 0.62;
     let cut_in = |a: f32| gap_in * step(side_from - 0.1, side_from + 0.12, a);
     let cut: Vec<Vec2> = (0..=n).map(|i| lerp(0.0, a_end, i as f32 / n as f32)).map(|a| k.brow_in(a, cut_in(a))).collect();
@@ -531,17 +530,31 @@ fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
     p[l - 1].hem = false;
     let out = dense(&p, k.seg);
     k.top.panel(&mut k.body, &out, paint, 0.0, k.hem, false);
-    // The strip of the fender's top beside it.
-    let i0 = (0..=n).position(|i| cut_in(lerp(0.0, a_end, i as f32 / n as f32)) > 0.002).unwrap_or(0);
-    let mut p: Vec<Pt> = edge[i0..].iter().map(|q| open(q.x, q.y)).collect();
-    let l = p.len();
-    p[l - 1].hem = false;
-    for q in cut[i0..].iter().rev() {
-        p.push(pt(q.x, q.y));
+    // The strip of the fender's top beside it. Past the hood's corner its
+    // inner edge bends in to the pillar's foot; behind the gap the door's
+    // top runs on under the window.
+    // (Where the pillar comes out of the metal.)
+    let foot = (0..4).fold(f.a_post(f.belt.at(cab_f - 0.1)), |p, _| f.a_post(f.deck(p.x, p.z))).x.min(rear(zc) - 0.05);
+    let inner = |a: f32| {
+        let b = along(&k.brow, a);
+        let under = (b.z - f.glass_half(b.x, f.belt.at(b.x)) + 0.03).max(gap_in);
+        k.brow_in(a, lerp(cut_in(a), under, step(rear(zc), foot, b.x)))
+    };
+    let a_fd = g.along(doors.fd);
+    let first = (0..=n).map(|i| lerp(0.0, a_end, i as f32 / n as f32)).find(|&a| cut_in(a) > 0.002).unwrap_or(0.0);
+    let ns = if k.close { 30 } else { 13 };
+    let strips = [(first, a_fd, ns), (a_fd, g.along(k.house.x0 - 0.06), 4)].map(|(a, b, m)| {
+        let at = |i: usize| lerp(a, b, i as f32 / m as f32);
+        let mut p: Vec<Pt> = (0..=m).map(|i| k.brow_in(at(i), LAP)).map(|q| open(q.x, q.y)).collect();
+        p[m].hem = b == a_fd;
+        p.extend((0..=m).rev().map(|i| inner(at(i))).map(|q| pt(q.x, q.y)));
+        let l = p.len();
+        p[l - 1].hem = a == a_fd;
+        p
+    });
+    for p in &strips {
+        k.top.panel(&mut k.body, p, paint, 0.0, k.hem, false);
     }
-    let l = p.len();
-    p[l - 1].hem = false;
-    k.top.panel(&mut k.body, &p, paint, 0.0, k.hem, false);
     // The cowl: black, from the hood's edge in under the windshield, and on
     // back under the side glass as the sill's top.
     let mut p = Vec::new();
@@ -554,7 +567,9 @@ fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
     let xo = (cab_f - 0.02).max(rear(zc)) + 0.02;
     p.push(open(xo, zc));
     p.push(open(xo, zo));
-    p.push(open(cab_f - 0.5, zo));
+    let x1 = (k.house.x0 - 0.04).max(cab_f - 0.48);
+    p.push(open(x1, zo));
+    p.extend([x1, cab_f - 0.5].map(|x| open(x, f.glass_half(x, f.belt.at(x)) - 0.03)));
     p.push(open(cab_f - 0.5, 0.0));
     k.top.panel(&mut k.body, &p, black, -0.004, None, false);
     // The sills under the side windows, and behind the back glass.
@@ -567,13 +582,13 @@ fn tops(k: &mut Kit, m: &VehicleModel, paint: [f32; 4], black: [f32; 4]) {
         rx + 0.10
     };
     // (The shoulder rises to the foot of the glass, and falls again behind
-    // the last window and before the first.)
-    let (w1, w0) = (k.house.x0, k.house.xe);
-    let ledge: Vec<[(Vec3, Vec3); 2]> = lines(cab_f - 0.05, back_end, k.seg * 2.0)
+    // the last window and before the first. It begins behind the door's gap.)
+    let (w1, w0, front) = (k.house.x0, k.house.xe, doors.fd - 0.010);
+    let ledge: Vec<[(Vec3, Vec3); 2]> = lines(front, back_end, k.seg * 2.0)
         .into_iter()
         .map(|x| {
             let a = xs(x);
-            let up = step(back_end, w0 - 0.02, x) * step(cab_f - 0.05, w1 - 0.02, x);
+            let up = step(back_end, w0 - 0.02, x) * step(front, w1 - 0.02, x);
             let y = lerp(a.y - 0.001, f.belt.at(x) + 0.006, up);
             let c = Vec3::new(a.x, y, lerp(f.glass_half(x, f.belt.at(x)) - 0.015, k.side.at(Vec2::new(x, y)).0.z - 0.003, up));
             let n = Vec3::new(0.0, a.z - c.z, c.y - a.y).normalize_or(Vec3::Y);
