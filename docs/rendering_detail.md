@@ -170,8 +170,9 @@ bones for the motion vectors: without those TAA blended the street through
 people. The pose rules are in Rust only, so tests, far figures, drivers and the
 game cannot drift apart.
 
-- Far looks: a tick of a rush hour brings dozens of new ones. The frame's
-  missing ones are built together, side by side on the compute pool
+- Far looks: a tick of a rush hour brings dozens of new ones. The nearest have
+  first claim on the cache's 1,024 places (`FigureCache::claim`); those that got
+  one and are missing are built together, side by side on the compute pool
   (`PeopleRender::prepare`), 24 µs of work each.
 - Someone selected or in the spotlight keeps their look and is lit from within
   in the far figures' glow color, brightest at the edges (`PeopleRig::params`).

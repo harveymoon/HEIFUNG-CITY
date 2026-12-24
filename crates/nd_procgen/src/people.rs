@@ -550,10 +550,23 @@ impl<H: Clone> FigureCache<H> {
         self.entries.contains_key(key)
     }
 
-    /// How many more looks this frame has room for: free places, and those
-    /// of looks not used this frame.
-    pub fn room(&self) -> usize {
-        self.cap - self.entries.values().filter(|e| e.1 >= self.frame).count().min(self.cap)
+    /// Give the looks on screen (each once, the nearest first) their places,
+    /// as many as there are: those cached keep theirs, and those returned are
+    /// to be built, each with a place waiting for it in `get_or_build`.
+    pub fn claim(&mut self, looks: &[PersonKey]) -> Vec<PersonKey> {
+        let frame = self.frame;
+        let mut room = self.cap.saturating_sub(self.entries.values().filter(|e| e.1 >= frame).count());
+        let mut missing = Vec::new();
+        for k in looks {
+            match self.entries.get_mut(k) {
+                Some(e) if e.1 >= frame => continue,
+                _ if room == 0 => break,
+                Some(e) => e.1 = frame,
+                None => missing.push(*k),
+            }
+            room -= 1;
+        }
+        missing
     }
 
     /// Mark a look as on screen this frame.
@@ -860,5 +873,38 @@ mod tests {
         c.begin_frame();
         assert_eq!(c.get_or_build(key(100_000), |_| 7), Some(7));
         assert_eq!(c.len(), cap);
+    }
+
+    /// [r45-people] More looks on screen than places: the nearest have them,
+    /// what is claimed is what gets built, and a street that stands still
+    /// builds nothing.
+    #[test]
+    fn only_looks_that_get_a_place_are_built() {
+        let key = |i: u32| PersonKey { hair: (i % 14) as u8, fav: [(i / 14 % 22) as u8, 3], ..PersonKey::default() };
+        let mut c: FigureCache<u32> = FigureCache::new(64);
+        let mut frame = |looks: &[PersonKey], held: &[PersonKey]| {
+            c.begin_frame();
+            held.iter().for_each(|k| c.touch(k));
+            let claimed = c.claim(looks);
+            let mut built = Vec::new();
+            for k in looks {
+                c.get_or_build(*k, |k| {
+                    built.push(*k);
+                    0
+                });
+            }
+            assert_eq!(built, claimed, "built what was not claimed");
+            assert!(c.len() <= 64 && looks.iter().take(64 - held.len()).all(|k| c.contains(k)));
+            built.len()
+        };
+        let street: Vec<PersonKey> = (0..200).map(key).collect();
+        assert_eq!(frame(&street, &[]), 64);
+        assert_eq!(frame(&street, &[]), 0, "the same street again");
+        // The other way around (the camera went to its far end), and there
+        // looking at a part of it while those nearest keep their places.
+        let back: Vec<PersonKey> = street.iter().rev().copied().collect();
+        assert_eq!(frame(&back, &[]), 64);
+        assert_eq!(frame(&back[100..], &back[..40]), 24);
+        assert_eq!(frame(&back[100..], &back[..40]), 0);
     }
 }

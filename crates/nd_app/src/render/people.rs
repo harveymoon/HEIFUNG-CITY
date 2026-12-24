@@ -218,17 +218,17 @@ impl PeopleRender {
         }
     }
 
-    /// [r45-people] Build those of these looks the cache has none of and room
-    /// for, side by side (a rush hour brings fifty with a tick, and one after
-    /// another they held up the frame): [`Self::mesh_for`] takes them in.
+    /// [r45-people] Build the looks on screen (the nearest first) the cache
+    /// lacks and has a place for, side by side (a rush hour brings fifty with
+    /// a tick, and one after another they held up the frame):
+    /// [`Self::mesh_for`] takes them in.
     pub(super) fn prepare(&mut self, looks: &[PersonKey]) {
         self.ready.clear();
-        let mut missing: Vec<PersonKey> = looks.iter().filter(|k| !self.cache.contains(k)).copied().collect();
+        let missing = self.cache.claim(looks);
         if missing.is_empty() {
             return;
         }
         let _b = crate::frame_stats::span("fig_build");
-        missing.truncate(self.cache.room());
         self.ready.extend(citizens::par_filter_map(&missing, 4, |k| Some((*k, figure(k)))));
     }
 
