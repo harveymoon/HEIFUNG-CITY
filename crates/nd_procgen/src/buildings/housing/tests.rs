@@ -237,7 +237,7 @@ fn a_garden_is_one_lawn() {
             let lot = &w.lots[w.buildings[b].lot].polygon;
             let mid = |b: &(Vec3, Vec3, u16)| Vec2::new((b.0.x + b.1.x) * 0.5, (b.0.z + b.1.z) * 0.5);
             let astray: Vec<Vec2> = sites.borders.iter().map(mid).filter(|m| distance_to_boundary(*m, lot) > 0.1).collect();
-            assert!(astray.is_empty(), "{plan:?}: {} edges of the lawn inside it, one at {}", astray.len(), astray[0]);
+            assert!(astray.is_empty(), "{plan:?}: {} edges of the lawn inside it: {astray:?}", astray.len());
             one_lawn(&mut sites, e);
             assert!(sites.borders.iter().map(mid).all(|m| distance_to_boundary(m, &e.site) < 0.8), "{plan:?}: an edge along a lot line inside the estate");
             let out = generate(&sites, Look { climate: nd_sim::Climate::Temperate, density: 1.0 });

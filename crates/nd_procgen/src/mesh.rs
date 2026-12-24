@@ -219,15 +219,14 @@ impl MeshData {
     }
 
     /// [r46-estates] Cut `piece` (the corners of a flat convex piece of this
-    /// mesh, in order) along the line through `a` across `dir` (x, z): what
-    /// lies on that side of the line, and what on the other. The corners on
-    /// the line are made twice, one for each side, `gap` off it, or once for
-    /// both when there is none. (A corner a millimeter from the line is on it.)
-    pub fn cut_piece(&mut self, piece: &[u32], a: glam::Vec2, dir: glam::Vec2, gap: f32) -> [Vec<u32>; 2] {
+    /// mesh, in order) along `line`: what lies past it, and what before it. The
+    /// corners on the line are made twice, one for each side, its gap off it,
+    /// or once for both when it has none.
+    pub fn cut_piece(&mut self, piece: &[u32], line: &nd_sim::landscape::Crease) -> [Vec<u32>; 2] {
+        let gap = line.gap;
         let off = |i: &u32| {
             let p = self.positions[*i as usize];
-            let d = (glam::Vec2::new(p[0], p[2]) - a).dot(dir);
-            if d.abs() < 1e-3 { 0.0 } else { d }
+            line.off(Vec2::new(p[0], p[2]))
         };
         let d: Vec<f32> = piece.iter().map(off).collect();
         let mut sides = [Vec::with_capacity(piece.len() + 1), Vec::with_capacity(piece.len() + 1)];
@@ -248,8 +247,8 @@ impl MeshData {
                     both[1] = self.lerp_vertex(piece[k], piece[n], f);
                     for (v, by) in both.into_iter().zip([gap, -gap]) {
                         let p = &mut self.positions[v as usize];
-                        p[0] += dir.x * by;
-                        p[2] += dir.y * by;
+                        p[0] += line.across.x * by;
+                        p[2] += line.across.y * by;
                     }
                 }
                 sides[0].push(both[0]);

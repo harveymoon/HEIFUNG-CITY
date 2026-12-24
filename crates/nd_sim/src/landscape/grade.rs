@@ -24,8 +24,6 @@ pub const APRON: f32 = 1.2;
 /// The lines of the grid run across these: its two axes, and the diagonals
 /// that part its cells in two.
 const ACROSS: [Vec2; 3] = [Vec2::X, Vec2::Y, Vec2::ONE];
-/// A piece of ground that reaches no farther over a line is not cut there, m.
-const INSIDE: f32 = 1.2e-3;
 
 /// The skin is stretched until no point moves by this much in a pass (m), in
 /// this many passes at most, each overshooting by this factor.
@@ -107,6 +105,11 @@ fn key_of(plots: &[GradedPlot], ways: &[LevelWay], streets: &[StreetEdge]) -> u6
 }
 
 impl Grade {
+    /// The first corner of its grid: one point for all its plots.
+    pub fn corner(&self) -> Vec2 {
+        self.origin
+    }
+
     /// The ground of `plots` between `streets`, with `ways` over it;
     /// `before`, when it was worked out from the very same.
     pub fn of(plots: &[GradedPlot], ways: &[LevelWay], streets: &[StreetEdge], before: Option<&Arc<Grade>>) -> Arc<Grade> {
@@ -334,31 +337,34 @@ impl Grade {
     }
 
     /// A line this ground bends along that crosses `piece` (a convex
-    /// outline), the one nearest its middle: a point on it and the way across
-    /// it. `None` where there is none left. What is laid on this ground is cut
-    /// there, and each part again, until it lies on it exactly. (By the line
-    /// alone, whether it bends just there or not, so two pieces side by side
-    /// are cut at the same points of the edge between them.)
-    pub fn crease(&self, piece: &[Vec2]) -> Option<(Vec2, Vec2)> {
-        let mut nearest: Option<(f32, usize, usize)> = None;
+    /// outline), the one nearest its middle, or `None` where there is none
+    /// left. What is laid on this ground is cut there, and each part again,
+    /// until it lies on it exactly. (By the line alone, whether it bends just
+    /// there or not, so two pieces side by side are cut at the same points of
+    /// the edge between them.)
+    pub fn crease(&self, piece: &[Vec2]) -> Option<Crease> {
+        let mut nearest: Option<(f32, Crease)> = None;
         for (way, across) in ACROSS.into_iter().enumerate() {
             let (lo, hi) = piece.iter().map(|p| self.on_grid(*p).dot(across)).fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
-            let (mid, inside) = ((lo + hi) * 0.5, INSIDE / GRADE_CELL * across.length());
-            let first = (lo + inside).ceil().max(0.0) as usize;
-            for k in (first..self.bent[way].len()).take_while(|k| *k as f32 + inside < hi).filter(|k| self.bent[way][*k]) {
-                let off = (k as f32 - mid).abs() / across.length();
-                if nearest.is_none_or(|n| off < n.0) {
-                    nearest = Some((off, way, k));
+            for k in (lo.ceil().max(0.0) as usize..self.bent[way].len()).take_while(|k| *k as f32 <= hi).filter(|k| self.bent[way][*k]) {
+                let off = (k as f32 - (lo + hi) * 0.5).abs() / across.length();
+                if nearest.as_ref().is_none_or(|n| off < n.0) {
+                    nearest = Some((off, self.line(way, k))).filter(|n| n.1.parts(piece)).or(nearest);
                 }
             }
         }
-        let (_, way, k) = nearest?;
+        Some(nearest?.1)
+    }
+
+    /// Line `k` of its grid of those that run across `ACROSS[way]`.
+    fn line(&self, way: usize, k: usize) -> Crease {
         let v = self.along.perp();
-        Some(match way {
+        let (at, across) = match way {
             0 => (self.point(k, 0), self.along),
             1 => (self.point(0, k), v),
             _ => (self.point(k, 0), (self.along + v).normalize_or_zero()),
-        })
+        };
+        Crease { at, across, gap: 0.0 }
     }
 
     /// The lines of its grid that the way from `a` to `b` crosses, as parts
@@ -368,7 +374,8 @@ impl Grade {
         let mut out: Vec<f32> = Vec::new();
         for across in ACROSS {
             let (from, by) = (p.dot(across), (q - p).dot(across));
-            if by.abs() > INSIDE {
+            // (A way along the lines crosses none of them.)
+            if by.abs() > 1e-3 {
                 let (lo, hi) = (from.min(from + by), from.max(from + by));
                 out.extend((lo.ceil() as i32..=hi.floor() as i32).map(|k| (k as f32 - from) / by));
             }
@@ -376,6 +383,31 @@ impl Grade {
         out.retain(|s| *s > 1e-4 && *s < 1.0 - 1e-4);
         out.sort_by(f32::total_cmp);
         out
+    }
+}
+
+/// A line a floor bends or steps along: a point on it, the way across it, and
+/// how far off it on either side a mesh cut there stands (each side of a step
+/// takes its own height).
+#[derive(Clone, Copy, Debug)]
+pub struct Crease {
+    pub at: Vec2,
+    pub across: Vec2,
+    pub gap: f32,
+}
+
+impl Crease {
+    /// How far `p` lies past this line, below zero on its near side. A point
+    /// within a millimeter of the line is on it, for whoever asks: two pieces
+    /// that share a corner cut at the same points only if they agree on that.
+    pub fn off(&self, p: Vec2) -> f32 {
+        let d = (p - self.at).dot(self.across);
+        if d.abs() < 1e-3 { 0.0 } else { d }
+    }
+
+    /// Does `piece` have corners on both sides of it?
+    pub fn parts(&self, piece: &[Vec2]) -> bool {
+        piece.iter().any(|p| self.off(*p) > 0.0) && piece.iter().any(|p| self.off(*p) < 0.0)
     }
 }
 
@@ -402,16 +434,11 @@ impl LotFloor {
         }
     }
 
-    /// A line it bends or steps along inside `piece` ([`Grade::crease`]): a
-    /// point on it, the way across it, and how far off it on either side a
-    /// mesh cut there stands (each side of a step takes its own height).
-    pub fn crease(&self, piece: &[Vec2]) -> Option<(Vec2, Vec2, f32)> {
+    /// A line it bends or steps along inside `piece` ([`Grade::crease`]).
+    pub fn crease(&self, piece: &[Vec2]) -> Option<Crease> {
         match (&self.grade, &self.step) {
-            (Some(g), _) => g.crease(piece).map(|(a, d)| (a, d, 0.0)),
-            (_, Some(st)) => {
-                let off = |p: &Vec2| (*p - st.a).dot(st.back_dir);
-                (piece.iter().any(|p| off(p) > 1e-3) && piece.iter().any(|p| off(p) < -1e-3)).then_some((st.a, st.back_dir, 0.002))
-            }
+            (Some(g), _) => g.crease(piece),
+            (_, Some(st)) => Some(Crease { at: st.a, across: st.back_dir, gap: 0.002 }).filter(|c| c.parts(piece)),
             _ => None,
         }
     }
@@ -583,7 +610,7 @@ mod tests {
         let (mut todo, mut flat) = (vec![whole.clone()], Vec::new());
         while let Some(piece) = todo.pop() {
             match g.crease(&piece) {
-                Some((a, across)) => todo.extend([across, -across].map(|d| crate::zoning::clip_halfplane(&piece, a, d))),
+                Some(c) => todo.extend([c.across, -c.across].map(|d| crate::zoning::clip_halfplane(&piece, c.at, d))),
                 None => flat.push(piece),
             }
         }

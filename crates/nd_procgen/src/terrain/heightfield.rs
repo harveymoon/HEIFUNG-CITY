@@ -909,10 +909,12 @@ impl LandscapeTiles {
 
 /// How far from its centre line street `s` has its lanes and pavements on
 /// the ground, or `None` when it has none there: decks and tunnels, sunken
-/// ways (their walls and portals meet the ground as built), rail, paths.
+/// ways (their walls and portals meet the ground as built), paths.
+/// [r46-estates] A railway its bed: the grass of a bank beside it, a lot's
+/// say that is built up over it, lay over the tracks.
 pub(crate) fn street_on_ground(world: &World, s: &nd_sim::Segment) -> Option<f32> {
     let sunken = |n| world.roads.node(n).level < 0.0;
-    let off = s.bridge || s.viaduct || s.tunnel || !s.is_street() || sunken(s.a) || sunken(s.b);
+    let off = s.bridge || s.viaduct || s.tunnel || !(s.is_street() || s.is_rail()) || sunken(s.a) || sunken(s.b);
     (!off).then(|| if s.is_motorway() { s.half_width() } else { s.corridor_half_width() })
 }
 

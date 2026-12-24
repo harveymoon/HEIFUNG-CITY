@@ -331,7 +331,9 @@ pub fn collect(g: &Geometry, owner: Owner, out: &mut Sites) {
             let tri = [Vec3::from(m.positions[ia]), Vec3::from(m.positions[ib]), Vec3::from(m.positions[ic])];
             let n = (tri[1] - tri[0]).cross(tri[2] - tri[0]);
             let area = n.length() * 0.5;
-            if n.y.abs() < 0.92 * n.length() {
+            // Level ground, and the planted banks of a garden on a slope.
+            let level = if kind == Some(Ground::Lawn) { 0.8 } else { 0.92 };
+            if n.y.abs() < level * n.length() {
                 continue;
             }
             // A lawn's outline counts every piece of it, however thin (a

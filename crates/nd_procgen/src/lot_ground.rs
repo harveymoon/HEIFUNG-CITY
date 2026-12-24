@@ -410,7 +410,7 @@ fn lay(m: &mut MeshData, piece: Vec<u32>, floor: &LotFloor) {
     let mut todo = vec![piece];
     while let Some(piece) = todo.pop() {
         let outline: Vec<Vec2> = piece.iter().map(|i| on(m.positions[*i as usize])).collect();
-        match floor.crease(&outline).map(|(a, across, gap)| m.cut_piece(&piece, a, across, gap)) {
+        match floor.crease(&outline).map(|line| m.cut_piece(&piece, &line)) {
             Some(sides) if sides.iter().all(|p| p.len() > 2) => todo.extend(sides),
             _ => (1..piece.len() - 1).for_each(|k| m.indices.extend_from_slice(&[piece[0], piece[k], piece[k + 1]])),
         }
@@ -620,7 +620,8 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
             let n = lot.polygon.len();
             (0..n).map(|k| lot.polygon[k].perp_dot(lot.polygon[(k + 1) % n])).sum::<f32>() > 0.0
         };
-        let face = wall_face(lot.center);
+        // (One wall around plots graded as one, an estate's.)
+        let face = wall_face(floor.grade.as_ref().map_or(lot.center, |g| g.corner()));
         let wall_col = rgba(wall_colour(face, palette));
         let dark = rgba(mul(wall_colour(face, palette), 0.3));
         for (a, b) in nd_sim::landscape::lot_edges(&lot.polygon, floor.step.as_ref()) {
@@ -907,6 +908,45 @@ mod tests {
         assert!(over < 0.05, "the ground lies {over:.2} m over the street at {at}");
     }
 
+    /// [r46-estates] Nor over a railway: through the hills in its shallow
+    /// cuttings, and along the foot of plots built up a few meters over it.
+    #[test]
+    fn no_grass_lies_over_a_railway() {
+        use nd_sim::roads::{RoadKind, RAIL_HALF_WIDTH};
+        let landscape = nd_sim::landscape::LandscapeParams { relief: 1.0, ..Default::default() };
+        let mut w = World::new(nd_sim::WorldConfig { landscape, ..Default::default() });
+        w.economy.treasury = 1.0e9;
+        let lay = |w: &mut World, kind, lanes: u8, points: [(f32, f32); 2]| {
+            w.add_gesture(nd_sim::Gesture::Road { points: points.map(Vec2::from).to_vec(), lanes_fwd: lanes, lanes_bwd: lanes, curved: false, kind, elevation: Vec::new(), car_only: None });
+        };
+        lay(&mut w, RoadKind::Rail, 1, [(-600.0, 300.0), (600.0, 420.0)]);
+        lay(&mut w, RoadKind::Street, 1, [(-500.0, 360.0), (500.0, 460.0)]);
+        w.implement();
+        let probe = TerrainProbe::new(&w);
+        let holes = crate::holes::HoleSet::new(crate::holes::ground_holes_with(&w, &probe));
+        // The bed under the ground as drawn, and by the ground as built alone.
+        let mut over: [Vec<(f32, Vec2)>; 2] = Default::default();
+        for (sid, s) in w.roads.alive_segments().filter(|(_, s)| s.is_rail() && !s.bridge && !s.viaduct && !s.tunnel) {
+            let (a, b) = w.roads.segment_points(sid);
+            let side = (b - a).normalize_or_zero().perp();
+            let n = (a.distance(b) / 2.0).ceil() as usize;
+            for (k, x) in (0..=n).flat_map(|k| [-1.0, -0.5, 0.0, 0.5, 1.0].map(|x| (k, x * RAIL_HALF_WIDTH))) {
+                let t = k as f32 / n as f32;
+                let p = a.lerp(b, t) + side * x;
+                if p.abs().max_element() < 700.0 && !holes.contains(p) {
+                    for (over, z) in over.iter_mut().zip([probe.height(p), probe.height_by(p, &|i, j| probe.graded(i, j).0)]) {
+                        over.push((z - w.road_height(sid, t), p));
+                    }
+                }
+            }
+        }
+        let [drawn, built] = over;
+        let covered = |over: &[(f32, Vec2)]| over.iter().filter(|x| x.0 > 0.05).count();
+        assert!(drawn.len() > 1000 && covered(&built) > 50, "{} of {} points under the ground as built: too tame a railway", covered(&built), built.len());
+        let (most, at) = drawn.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        assert!(most < 0.05, "of {} points {} lie under the grass, by {most:.2} m at {at}", drawn.len(), covered(&drawn));
+    }
+
     /// The area of the triangles of `m` in plan, m2.
     fn area(m: &MeshData) -> f32 {
         let tri = |t: &[u32]| [t[0], t[1], t[2]].map(|i| on(m.positions[i as usize]));
@@ -986,6 +1026,44 @@ mod tests {
             // It stands upright, all of one piece.
             assert!((p[1] - p[0]).cross(p[2] - p[0]).normalize_or(Vec3::Z).z > 0.999, "{p:?}");
         }
+    }
+
+    /// [r46-estates] Two pieces side by side are cut at the same points of the
+    /// edge between them, also where a corner of it lies a hair past a crease
+    /// that the edge crosses at a slant.
+    #[test]
+    fn pieces_side_by_side_are_cut_at_the_same_points() {
+        use nd_sim::landscape::{Footing, Grade, GradedPlot};
+        let corners = |x: f32| vec![Vec2::new(x, 0.0), Vec2::new(x + 30.0, 0.0), Vec2::new(x + 30.0, 40.0), Vec2::new(x, 40.0)];
+        let plots: Vec<(Vec<Vec2>, f32)> = [(0.0, 10.0), (30.0, 12.0)].map(|(x, z)| (corners(x), z)).into();
+        let graded: Vec<GradedPlot> = plots.iter().map(|(p, level)| GradedPlot { outline: p, footing: Footing { lot: LotId::default(), at: p[0] + Vec2::new(15.0, 14.0), facing: Vec2::NEG_Y, half: Vec2::new(9.0, 7.0) }, level: *level }).collect();
+        let floor = LotFloor { grade: Some(Grade::of(&graded, &[], &[], None)), ..LotFloor::level(11.0) };
+        let around = Vec2::new(30.0, 30.0);
+        let mut slanted = 0;
+        for turn in 0..3 {
+            let r = Vec2::from_angle(turn as f32 * 1.1) * 3.0;
+            let line = floor.crease(&[around - r, around + r.perp(), around + r]).unwrap();
+            let on_line = around - line.across * (around - line.at).dot(line.across);
+            for (past, slant) in (1..=30).flat_map(|k| [0.01f32, 0.05, 0.2, 1.0].map(|s| (k as f32 * 1e-4, s))) {
+                let a = on_line + line.across * past;
+                let b = a + (line.across.perp() - line.across * slant).normalize() * 5.0;
+                let cut = |c: Vec2| {
+                    let mut m = MeshData::default();
+                    m.ground_polygon(&[a, b, c], 0.03, [0.2, 0.5, 0.2, 1.0]);
+                    set_on_floor(&mut m, (0, 0), &floor, 11.0);
+                    let along = |p: Vec2| ((p - a).perp_dot((b - a) / 5.0).abs() < 1e-4).then(|| (p - a).dot(b - a) / 25.0);
+                    let mut at: Vec<f32> = m.indices.iter().filter_map(|i| along(on(m.positions[*i as usize]))).collect();
+                    at.sort_by(f32::total_cmp);
+                    at.dedup_by(|x, y| (*x - *y).abs() < 1e-3);
+                    at
+                };
+                let mid = a.lerp(b, 0.5);
+                let (before, beyond) = (cut(mid - line.across * 1.5), cut(mid + line.across * 1.5));
+                assert!(before.len() == beyond.len() && before.iter().zip(&beyond).all(|(x, y)| (x - y).abs() < 2e-3), "{past} past the line, falling {slant}: {before:?} and {beyond:?}");
+                slanted += usize::from(before.len() > 2);
+            }
+        }
+        assert!(slanted > 100, "{slanted} edges cut");
     }
 
     fn built_demo() -> World {
