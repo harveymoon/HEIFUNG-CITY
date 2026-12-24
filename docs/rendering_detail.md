@@ -877,7 +877,7 @@ modelled geometry (no CC0 flower set added: the texture budget is left to the le
   all within the run-to-run spread (median differences -12% to +14%, a few +20-40% outliers when another
   lane's game held the GPU at 99%). `frame_stats` per system: no lighting system (`update_daylight`,
   `sync_grade`, `throttle`) shows among the costly ones; the frame is `sync_citizens` + `cit_figures`
-  (~12-20 ms on DC2; 1-2 ms paused and 2-3 running since [r44-tick]). Contact shadows, the sky and bloom stay where they are; Low keeps its 2048 shadow
+  (~12-20 ms on DC2; since [r44-tick] 1-2 ms paused, 2-3 running, and 9-14 in a frame that takes in a tick). Contact shadows, the sky and bloom stay where they are; Low keeps its 2048 shadow
   map (Low measured no slower than before round 36's 1024). Raw numbers:
   Q:/BUILD_CACHE/Heifung_District/shots/r36-light2/perf2.json and prof.json.
 

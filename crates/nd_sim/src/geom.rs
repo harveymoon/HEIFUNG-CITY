@@ -594,10 +594,11 @@ impl Grid {
     }
 
     /// Items whose box touches `(lo, hi)`, each once, in ascending index
-    /// order (the order a linear scan would visit them).
+    /// order (the order a linear scan would visit them). None for a box with
+    /// no inside (its corners the wrong way around, or not finite).
     pub fn in_box(&self, lo: Vec2, hi: Vec2) -> Vec<u32> {
         let mut out = Vec::new();
-        if self.is_empty() || !(lo.is_finite() && hi.is_finite()) {
+        if self.is_empty() || !box_valid(&(lo, hi)) {
             return out;
         }
         // A box entirely off the grid touches nothing.
@@ -1003,6 +1004,12 @@ mod packed_grid_tests {
                 let hi = lo + Vec2::splat([0.0, 12.0, 300.0][q as usize % 3]);
                 let want: Vec<u32> = (0..boxes.len() as u32).filter(|&i| box_valid(&boxes[i as usize]) && boxes_overlap(boxes[i as usize], (lo, hi), 0.0)).collect();
                 assert_eq!(grid.in_box(lo, hi), want, "step {step}, {lo:?} to {hi:?}");
+                // A box the wrong way around, in one direction or both.
+                if hi != lo {
+                    for (a, b) in [(hi, lo), (Vec2::new(hi.x, lo.y), Vec2::new(lo.x, hi.y)), (Vec2::new(lo.x, hi.y), Vec2::new(hi.x, lo.y))] {
+                        assert!(grid.in_box(a, b).is_empty(), "step {step}, {a:?} to {b:?}");
+                    }
+                }
                 let dist = |i: u32| {
                     let b = boxes[i as usize];
                     if box_valid(&b) { lo.distance(lo.clamp(b.0, b.1)) } else { f32::INFINITY }
