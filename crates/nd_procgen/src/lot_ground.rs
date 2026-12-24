@@ -25,6 +25,7 @@ use crate::buildings::parts::{mul, rgba};
 use crate::mesh::MeshData;
 use crate::palette::Palette;
 use glam::{Vec2, Vec3};
+use nd_sim::landscape::LotFloor;
 use nd_sim::{LotId, World};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -351,18 +352,73 @@ impl<'a> TerrainProbe<'a> {
 }
 
 /// The floor of lot `id`: the pad it is levelled to (its building's, for
-/// every plot of a merged site, as its gravel is laid) and its step onto a
-/// second pad, if it has one.
-pub fn lot_floor(world: &World, id: LotId) -> Option<(f32, Option<nd_sim::landscape::PadStep>)> {
+/// every plot of a merged site, as its gravel is laid), with its step onto a
+/// second pad or the ground it shares with the plots beside it, if any.
+pub fn lot_floor(world: &World, id: LotId) -> Option<LotFloor> {
     let lot = world.lots.get(id)?;
     let own = lot.building.and_then(|b| world.buildings.get(b)).map_or(id, |b| b.lot);
-    let pad = *world.ground.pads.get(&own)?;
-    let step = if own == id { world.ground.steps.get(&id).copied() } else { None };
-    Some((pad, step))
+    if own == id { world.ground.floor(id) } else { Some(LotFloor::level(*world.ground.pads.get(&own)?)) }
 }
 
-fn floor_at(floor: (f32, Option<nd_sim::landscape::PadStep>), p: Vec2) -> f32 {
-    floor.1.map_or(floor.0, |s| s.pad_at(p, floor.0))
+/// [r46-estates] Up to this height over the ground a thing goes up and down
+/// with the ground under each of its corners, and from this one on none of it
+/// does: a crane's foot follows a slope, its jib stays level.
+const FOOT: f32 = 3.0;
+const RIGID: f32 = 12.0;
+/// A thing that stands on the ground is cut where it bends only when it
+/// would leave the ground by this much otherwise, m.
+const GAP: f32 = 0.02;
+
+/// [r46-estates] What was added to `m` since it held `from` (vertices,
+/// indices), drawn as if the ground were level at height 0, set on `floor`,
+/// with heights counted from `base`: what lies flat is cut along the lines
+/// the floor bends or steps along and lies on it exactly, so layers a hair
+/// apart stay in their order; what stands on it goes up and down with it.
+pub fn set_on_floor(m: &mut MeshData, from: (usize, usize), floor: &LotFloor, base: f32) {
+    let on = |p: [f32; 3]| Vec2::new(p[0], p[2]);
+    let (verts, first) = from;
+    let (lo, hi) = m.positions[verts..].iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(on(*p)), hi.max(on(*p))));
+    if lo.x > hi.x {
+        return;
+    }
+    if !floor.creases(lo, hi).is_empty() {
+        // Does triangle `t` leave the ground if it is not cut?
+        let leaves = |t: &[u32; 3]| {
+            let p = t.map(|i| m.positions[i as usize]);
+            if p.iter().all(|p| p[1] > FOOT) {
+                return false;
+            }
+            if p.iter().all(|q| (q[1] - p[0][1]).abs() < 1e-3) {
+                return true;
+            }
+            (0..3).any(|k| {
+                let (a, b) = (on(p[k]), on(p[(k + 1) % 3]));
+                let n = (a.distance(b) / 1.5).ceil() as usize;
+                (1..n).map(|i| i as f32 / n as f32).any(|s| (floor.at(a.lerp(b, s)) - floor.at(a) - (floor.at(b) - floor.at(a)) * s).abs() > GAP)
+            })
+        };
+        let all: Vec<[u32; 3]> = m.indices[first..].chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
+        let cut: Vec<bool> = all.iter().map(leaves).collect();
+        m.indices.truncate(first);
+        for (t, cut) in all.iter().zip(cut) {
+            let at = m.indices.len();
+            m.indices.extend_from_slice(t);
+            if cut {
+                let p = t.map(|i| on(m.positions[i as usize]));
+                for (a, across, gap) in floor.creases(p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2])) {
+                    m.split_by_line(at, a, across, gap);
+                }
+            }
+        }
+    }
+    for k in verts..m.positions.len() {
+        let p = m.positions[k];
+        let foot = 1.0 - ((p[1] - FOOT) / (RIGID - FOOT)).clamp(0.0, 1.0);
+        m.positions[k][1] += floor.pad - base + (floor.at(on(p)) - floor.pad) * foot;
+        if let (Some(g), Some(n)) = (&floor.grade, m.normals.get_mut(k).filter(|n| n[1] > 0.999)) {
+            *n = g.up(on(p));
+        }
+    }
 }
 
 /// The lots cut out of the ground mesh: on a landscape with relief, every
@@ -391,10 +447,11 @@ pub fn lot_cut_with(world: &World, probe: &TerrainProbe, id: LotId) -> bool {
         return false;
     }
     let Some(floor) = lot_floor(world, id) else { return false };
-    let (lo_f, hi_f) = match floor.1 {
-        Some(s) => (floor.0.min(s.back), floor.0.max(s.back)),
-        None => (floor.0, floor.0),
-    };
+    // The mesh's coarse cells do not follow a ground of its own.
+    if floor.grade.is_some() {
+        return true;
+    }
+    let (lo_f, hi_f) = floor.step.map_or((floor.pad, floor.pad), |s| (floor.pad.min(s.back), floor.pad.max(s.back)));
     let (lo, hi) = nd_sim::geom::bounds(&l.polygon);
     let c = probe.cell;
     let i0 = ((lo.x + probe.half) / c).floor() as i32;
@@ -496,7 +553,7 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
     let ground = rgba(mul(palette.ground, 0.9));
     let bank = rgba(mul(palette.ground, 0.7));
     let index = LotIndex::new(world, ids);
-    let floors: HashMap<LotId, (f32, Option<nd_sim::landscape::PadStep>)> = ids.iter().filter_map(|&id| lot_floor(world, id).map(|f| (id, f))).collect();
+    let floors: HashMap<LotId, LotFloor> = ids.iter().filter_map(|&id| lot_floor(world, id).map(|f| (id, f))).collect();
     let mut walls_of: HashMap<LotId, Vec<&nd_sim::landscape::Retaining>> = HashMap::new();
     for r in &world.ground.retaining {
         walls_of.entry(r.lot).or_default().push(r);
@@ -510,18 +567,12 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
     crate::par::par_map(&squares, 2, |ids| {
     let (mut earth, mut walls) = (MeshData::default(), MeshData::default());
     for &id in ids {
-        let (Some(lot), Some(&floor)) = (world.lots.get(id), floors.get(&id)) else { continue };
-        // The floor: one cap at the pad, or a cap either side of the step.
-        match floor.1 {
-            Some(st) => {
-                for (poly, z) in [(nd_sim::geom::clip_half_plane(&lot.polygon, st.a, st.back_dir), floor.0), (nd_sim::geom::clip_half_plane(&lot.polygon, st.a, -st.back_dir), st.back)] {
-                    if poly.len() >= 3 {
-                        earth.ground_polygon(&poly, z - 0.03, ground);
-                    }
-                }
-            }
-            None => earth.ground_polygon(&lot.polygon, floor.0 - 0.03, ground),
-        }
+        let (Some(lot), Some(floor)) = (world.lots.get(id), floors.get(&id)) else { continue };
+        // The floor: a cap over the lot, either side of its step or along its
+        // grade.
+        let from = (earth.positions.len(), earth.indices.len());
+        earth.ground_polygon(&lot.polygon, -0.03, ground);
+        set_on_floor(&mut earth, from, floor, 0.0);
         // Into the lot: left of each edge on a counter-clockwise outline.
         let ccw = {
             let n = lot.polygon.len();
@@ -530,13 +581,15 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
         let face = wall_face(lot.center);
         let wall_col = rgba(wall_colour(face, palette));
         let dark = rgba(mul(wall_colour(face, palette), 0.3));
-        for (a, b) in nd_sim::landscape::lot_edges(&lot.polygon, floor.1.as_ref()) {
+        for (a, b) in nd_sim::landscape::lot_edges(&lot.polygon, floor.step.as_ref()) {
             let len = a.distance(b);
             if len < 0.05 {
                 continue;
             }
             let mid = a.lerp(b, 0.5);
-            let f = floor_at(floor, mid);
+            // (Beside a step the edge lies on one side of it.)
+            let floor_by = |p: Vec2| floor.at(if floor.step.is_some() { mid } else { p });
+            let f = floor_by(mid);
             // The sim's own walls along this edge are drawn by
             // `terrain::retaining_walls`.
             let walled = walls_of.get(&id).is_some_and(|v| v.iter().any(|r| nd_sim::geom::project_on_segment(mid, r.a, r.b).1.distance(mid) < 0.05));
@@ -570,19 +623,20 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
             for w in ts.windows(2) {
                 let (p0, p1) = (a.lerp(b, w[0]), a.lerp(b, w[1]));
                 let beyond = p0.lerp(p1, 0.5) - inward * 0.3;
+                let (f0, f1) = (floor_by(p0), floor_by(p1));
                 // What the side meets: a neighbouring cut lot's floor (the
                 // higher of the two draws the step), else the drawn ground.
                 let (g0, g1) = match index.at(beyond, id).and_then(|o| floors.get(&o)) {
-                    Some(&nf) => {
-                        let (n0, n1) = (floor_at(nf, p0 - inward * 0.3), floor_at(nf, p1 - inward * 0.3));
-                        if n0.max(n1) >= f - 0.02 {
+                    Some(next) => {
+                        let (n0, n1) = (next.at(p0 - inward * 0.3), next.at(p1 - inward * 0.3));
+                        if n0 >= f0 - 0.02 && n1 >= f1 - 0.02 {
                             continue;
                         }
-                        (n0 - 0.03, n1 - 0.03)
+                        (n0.min(f0) - 0.03, n1.min(f1) - 0.03)
                     }
                     None => (probe.height(p0), probe.height(p1)),
                 };
-                draw_side(&mut earth, &mut walls, p0, p1, f - 0.03, g0, g1, inward, bank, wall_col, dark, face);
+                draw_side(&mut earth, &mut walls, (p0, p1), (f0 - 0.03, f1 - 0.03), (g0, g1), inward, bank, wall_col, dark, face);
             }
         }
     }
@@ -659,12 +713,12 @@ fn promenade_wall(walls: &mut MeshData, a: Vec2, b: Vec2, f: f32, z0: f32, z1: f
 }
 
 /// One piece of a lot's side from `p0` to `p1` on its edge: between the
-/// floor `f` and the ground beyond (`g0`, `g1` at its ends), split where
-/// they cross; faced into the lot where the ground stands over the floor
+/// floor (`f0`, `f1` at its ends) and the ground beyond (`g0`, `g1`), split
+/// where they cross; faced into the lot where the ground stands over the floor
 /// (a cut bank), out where it lies under it (the lot's fill held up).
 #[allow(clippy::too_many_arguments)]
-fn draw_side(earth: &mut MeshData, walls: &mut MeshData, p0: Vec2, p1: Vec2, f: f32, g0: f32, g1: f32, inward: Vec2, bank: [f32; 4], wall: [f32; 4], dark: [f32; 4], face: WallFace) {
-    let (d0, d1) = (g0 - f, g1 - f);
+fn draw_side(earth: &mut MeshData, walls: &mut MeshData, (p0, p1): (Vec2, Vec2), (f0, f1): (f32, f32), (g0, g1): (f32, f32), inward: Vec2, bank: [f32; 4], wall: [f32; 4], dark: [f32; 4], face: WallFace) {
+    let (d0, d1) = (g0 - f0, g1 - f1);
     if d0.abs() < 0.02 && d1.abs() < 0.02 {
         return;
     }
@@ -672,9 +726,9 @@ fn draw_side(earth: &mut MeshData, walls: &mut MeshData, p0: Vec2, p1: Vec2, f: 
     let into = Vec3::new(inward.x, 0.0, inward.y);
     if d0 * d1 < 0.0 {
         let s = d0 / (d0 - d1);
-        let x = p0.lerp(p1, s);
-        draw_side(earth, walls, p0, x, f, g0, f, inward, bank, wall, dark, face);
-        draw_side(earth, walls, x, p1, f, f, g1, inward, bank, wall, dark, face);
+        let (x, fx) = (p0.lerp(p1, s), f0 + (f1 - f0) * s);
+        draw_side(earth, walls, (p0, x), (f0, fx), (g0, fx), inward, bank, wall, dark, face);
+        draw_side(earth, walls, (x, p1), (fx, f1), (fx, g1), inward, bank, wall, dark, face);
         return;
     }
     // Facing into the lot where the ground beyond stands over the floor.
@@ -701,19 +755,19 @@ fn draw_side(earth: &mut MeshData, walls: &mut MeshData, p0: Vec2, p1: Vec2, f: 
         // a few centimetres apart (the photographer's pastel-terrace backs).
         if d0.abs().max(d1.abs()) >= 0.05 {
             let kerb = [(wall[0] * 1.12).min(1.0), (wall[1] * 1.12).min(1.0), (wall[2] * 1.1).min(1.0), wall[3]];
-            let (t0, t1) = (f.max(e0) + 0.04, f.max(e1) + 0.04);
-            walls.quad_facing([v(p0, f.min(e0) - 0.02), v(p1, f.min(e1) - 0.02), v(p1, t1), v(p0, t0)], out, kerb);
+            let (t0, t1) = (f0.max(e0) + 0.04, f1.max(e1) + 0.04);
+            walls.quad_facing([v(p0, f0.min(e0) - 0.02), v(p1, f1.min(e1) - 0.02), v(p1, t1), v(p0, t0)], out, kerb);
             let (c0, c1) = (p0 - out2 * 0.22, p1 - out2 * 0.22);
             walls.quad_facing([v(p0, t0), v(p1, t1), v(c1, t1), v(c0, t0)], Vec3::Y, kerb);
             return;
         }
-        m.quad_facing([v(p0, f), v(p1, f), v(p1, e1), v(p0, e0)], out, col);
+        m.quad_facing([v(p0, f0), v(p1, f1), v(p1, e1), v(p0, e0)], out, col);
         return;
     }
-    m.quad_facing([v(p0, f), v(p1, f), v(p1, e1), v(p0, e0)], out, col);
+    m.quad_facing([v(p0, f0), v(p1, f1), v(p1, e1), v(p0, e0)], out, col);
     // The coping along the wall's top, the wall's thickness behind its
     // face: over the hill side, or as a lip on the lot's edge.
-    let (top0, top1) = if hill { (e0, e1) } else { (f, f) };
+    let (top0, top1) = if hill { (e0, e1) } else { (f0, f1) };
     let (c0, c1) = (p0 - out2 * 0.35, p1 - out2 * 0.35);
     m.quad_facing([v(p0, top0 + 0.12), v(p1, top1 + 0.12), v(c1, top1 + 0.12), v(c0, top0 + 0.12)], Vec3::Y, col);
     m.quad_facing([v(p0, top0), v(p1, top1), v(p1, top1 + 0.12), v(p0, top0 + 0.12)], out, col);
@@ -726,7 +780,7 @@ fn draw_side(earth: &mut MeshData, walls: &mut MeshData, p0: Vec2, p1: Vec2, f: 
         for k in 0..n {
             let s = (k as f32 + 0.5) / n as f32;
             let p = p0.lerp(p1, s) + out2 * 0.02;
-            let g = e0 + (e1 - e0) * s;
+            let (g, f) = (e0 + (e1 - e0) * s, f0 + (f1 - f0) * s);
             let (lo, hi) = (f.min(g), f.max(g));
             let mut y = lo + 1.0;
             while y < hi - 0.6 {
@@ -854,7 +908,7 @@ mod tests {
         // A lot not cut: its ground stands within `CUT_FROM` of its floor.
         let cut: std::collections::HashSet<LotId> = cut.into_iter().collect();
         for (id, l) in w.lots.iter() {
-            let Some((pad, step)) = lot_floor(&w, id) else { continue };
+            let Some(LotFloor { pad, step, .. }) = lot_floor(&w, id) else { continue };
             if cut.contains(&id) || l.polygon.len() < 3 || l.park.is_some() || step.is_some() {
                 continue;
             }
@@ -873,7 +927,7 @@ mod tests {
         let (mut earth, mut walls) = (MeshData::default(), MeshData::default());
         let (p0, p1) = (Vec2::new(0.0, 0.0), Vec2::new(8.0, 0.0));
         let inward = Vec2::new(0.0, 1.0);
-        draw_side(&mut earth, &mut walls, p0, p1, 10.0, 14.0, 6.0, inward, [1.0; 4], [0.5, 0.5, 0.5, 1.0], [0.1, 0.1, 0.1, 1.0], WallFace::Concrete);
+        draw_side(&mut earth, &mut walls, (p0, p1), (10.0, 10.0), (14.0, 6.0), inward, [1.0; 4], [0.5, 0.5, 0.5, 1.0], [0.1, 0.1, 0.1, 1.0], WallFace::Concrete);
         assert!(earth.positions.is_empty(), "a 4 m side is a wall");
         let span = |x: f32| {
             walls.positions.iter().filter(|p| (p[0] - x).abs() < 1e-3 && p[2].abs() < 1e-3).fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])))
@@ -890,13 +944,13 @@ mod tests {
         // higher side (it was an earth face, read as a dark trench); a
         // step of a few centimetres stays an earth face.
         let (mut earth, mut walls) = (MeshData::default(), MeshData::default());
-        draw_side(&mut earth, &mut walls, p0, p1, 10.0, 10.4, 10.6, inward, [1.0; 4], [0.5; 4], [0.1; 4], WallFace::Stone);
+        draw_side(&mut earth, &mut walls, (p0, p1), (10.0, 10.0), (10.4, 10.6), inward, [1.0; 4], [0.5; 4], [0.1; 4], WallFace::Stone);
         assert!(earth.positions.is_empty() && !walls.positions.is_empty(), "a 0.4-0.6 m step is a kerb");
         let top = walls.positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
         assert!((top - 10.64).abs() < 1e-3, "the coping stands 4 cm over the higher side: {top}");
         assert!(walls.positions.iter().any(|p| p[2] < -0.2), "the coping lies on the higher ground beyond the lot");
         let (mut earth, mut walls) = (MeshData::default(), MeshData::default());
-        draw_side(&mut earth, &mut walls, p0, p1, 10.0, 10.03, 10.04, inward, [1.0; 4], [0.5; 4], [0.1; 4], WallFace::Stone);
+        draw_side(&mut earth, &mut walls, (p0, p1), (10.0, 10.0), (10.03, 10.04), inward, [1.0; 4], [0.5; 4], [0.1; 4], WallFace::Stone);
         assert!(walls.positions.is_empty() && !earth.positions.is_empty(), "a 3 cm step stays earth");
     }
 

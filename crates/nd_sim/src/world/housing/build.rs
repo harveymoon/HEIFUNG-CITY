@@ -256,6 +256,7 @@ impl World {
         for (i, lot) in lots.into_iter().enumerate() {
             self.stake_block(id, i, lot, if trade && front[i] { shops } else { 0 });
         }
+        self.level_housing();
         true
     }
 

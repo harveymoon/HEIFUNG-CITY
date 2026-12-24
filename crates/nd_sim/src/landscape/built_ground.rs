@@ -217,6 +217,9 @@ pub struct Ground {
     /// [r5-hillside] Lots stepped down (or up) the hill onto a second pad
     /// behind the first (`PadStep`), by lot.
     pub steps: std::collections::HashMap<LotId, PadStep>,
+    /// [r46-estates] The plots of housing estates, each with the one ground
+    /// it shares with the others ([`Grade`]).
+    pub graded: std::collections::HashMap<LotId, std::sync::Arc<Grade>>,
     /// Bridge decks: ends, half width (with the pavement), end heights.
     /// Underpass decks are among them, so what drives over one stays up.
     pub decks: Vec<(Vec2, Vec2, f32, f32, f32)>,
@@ -960,7 +963,7 @@ impl Ground {
     /// at the waterside, not at the height of the street it is reached by).
     #[allow(clippy::too_many_arguments)]
     pub fn build_with(land: &Landscape, roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>, half: f32, last: &[LotId], pad_at: &std::collections::HashMap<LotId, f32>) -> Ground {
-        Self::build_from(None, 0, land, roads, node_z, inner, lots, half, last, pad_at)
+        Self::build_from(None, 0, land, roads, node_z, inner, lots, half, last, pad_at, &[])
     }
 
     /// [r33-edit] (refactor Step 6.3) [`Ground::build_with`], regrading
@@ -970,8 +973,11 @@ impl Ground {
     /// keeps its height. The whole raster is graded when there is no
     /// `prev`, or it was graded on another landscape or raster, or the
     /// ways out past the raster changed.
+    ///
+    /// [r46-estates] `estates`: plots graded as one piece of ground, each
+    /// list the buildings on one.
     #[allow(clippy::too_many_arguments)]
-    pub fn build_from(prev: Option<&Ground>, land_version: u64, land: &Landscape, roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>, half: f32, last: &[LotId], pad_at: &std::collections::HashMap<LotId, f32>) -> Ground {
+    pub fn build_from(prev: Option<&Ground>, land_version: u64, land: &Landscape, roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>, half: f32, last: &[LotId], pad_at: &std::collections::HashMap<LotId, f32>, estates: &[Vec<Footing>]) -> Ground {
         #[cfg(feature = "profile")]
         let _g_pads = crate::prof::Guard::new("gb.pads");
         let mut pads = std::collections::HashMap::new();
@@ -994,6 +1000,11 @@ impl Ground {
                 steps.insert(id, st);
             }
         }
+        let mut floors = Ground { pads, steps, ..Default::default() };
+        if !land.is_flat() {
+            floors.grade_estates(estates, prev, roads, node_z, inner, lots);
+        }
+        let Ground { pads, steps, graded, .. } = floors;
         #[cfg(feature = "profile")]
         let _g_decks = crate::prof::Guard::new("gb.decks");
         let mut decks: Vec<(Vec2, Vec2, f32, f32, f32)> = roads
@@ -1044,7 +1055,7 @@ impl Ground {
         if land.is_flat() {
             // No raster: the flat map's ground is level, and a way below
             // it runs out of sight.
-            return Ground { half, n: 0, h: Vec::new(), fix: Vec::new(), pads, steps, decks, underpasses, bridge_decks, outer: Vec::new(), outer_index: Vec::new(), retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
+            return Ground { half, n: 0, h: Vec::new(), fix: Vec::new(), pads, steps, graded, decks, underpasses, bridge_decks, outer: Vec::new(), outer_index: Vec::new(), retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
         }
         let n = (half * 2.0 / GROUND_CELL) as usize + 1;
         let at = |i: usize, j: usize| Vec2::new(-half + i as f32 * GROUND_CELL, -half + j as f32 * GROUND_CELL);
@@ -1052,10 +1063,10 @@ impl Ground {
         let before = prev.and_then(|g| g.grade.as_deref()).filter(|st| prev.is_some_and(|g| g.h.len() == n * n && g.fix.len() == n * n) && land_version != 0 && st.landscape == land_version && st.n == n && st.half == half.to_bits());
         // [r33-edit] The retaining walls (from the pads and the streets, not
         // the graded raster) are found on a thread beside the grading.
-        let (wall_pads, wall_steps) = (pads.clone(), steps.clone());
+        let (wall_pads, wall_steps, wall_graded) = (pads.clone(), steps.clone(), graded.clone());
         std::thread::scope(|sc| {
         let walls = std::thread::Builder::new().name("nd-walls".into()).stack_size(16 << 20).spawn_scoped(sc, crate::par::survivable(move || {
-            let mut w = Ground { pads: wall_pads, steps: wall_steps, ..Default::default() };
+            let mut w = Ground { pads: wall_pads, steps: wall_steps, graded: wall_graded, ..Default::default() };
             w.find_retaining(roads, node_z, inner, lots);
             (w.retaining, w.terraces, w.terrace_index)
         }));
@@ -1219,11 +1230,10 @@ impl Ground {
         let way_fix = &fix;
         let lot_cells = |&(id, lot): &(LotId, &Lot)| {
             let mut cells: Vec<(usize, Option<f32>, (f32, f32))> = Vec::new();
-            let pad = pads[&id];
-            let terraced = walled_terrace(land, lot, pad);
             // [r5-hillside] A stepped lot's back part stands on its own pad.
-            let step = steps.get(&id).copied();
-            let pad_of = |p: Vec2| step.map_or(pad, |st| st.pad_at(p, pad));
+            let floor = LotFloor { pad: pads[&id], step: steps.get(&id).copied(), grade: graded.get(&id).cloned() };
+            let terraced = floor.grade.is_none() && walled_terrace(land, lot, floor.pad);
+            let pad_of = |p: Vec2| floor.at(p);
             let (lo_b, hi_b) = crate::geom::bounds(&lot.polygon);
             // [r4-hillside] Round a walled terrace its walls stand at most
             // `BENCH_WALL_MAX` high: past that the hill above is cut back,
@@ -1329,7 +1339,7 @@ impl Ground {
                     h[k] = smoothed_height(n, k, &fix, raw);
                     gfix[k] = fix[k];
                 }
-                let mut g = Ground { half, n, h, fix: gfix, pads, steps, decks, underpasses, bridge_decks, outer, outer_index, retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
+                let mut g = Ground { half, n, h, fix: gfix, pads, steps, graded, decks, underpasses, bridge_decks, outer, outer_index, retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
                 if KEEP_WATER_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
                     for &k in &cells {
                         keep_water_open_at(land, n, half, k, &mut g.fix, &natural, &mut g.h);
@@ -1347,7 +1357,7 @@ impl Ground {
                 #[cfg(feature = "profile")]
                 let _g_finish = crate::prof::Guard::new("gb.finish");
                 keep_water_open(land, n, half, &mut fix, &natural, &mut h);
-                let mut g = Ground { half, n, h, fix, pads, steps, decks, underpasses, bridge_decks, outer, outer_index, retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
+                let mut g = Ground { half, n, h, fix, pads, steps, graded, decks, underpasses, bridge_decks, outer, outer_index, retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
                 crate::prof!("gb.blend", g.blend_into_outer(land));
                 g.grade = Some(std::sync::Arc::new(GradeState { landscape: land_version, half: half.to_bits(), n, natural, seeds, lo: glo, hi: ghi, outer: g.outer.clone(), reach: f32::INFINITY }));
                 g
@@ -1378,7 +1388,7 @@ impl Ground {
         const OUT: f32 = 2.5;
         let mut ids: Vec<LotId> = lots.keys().collect();
         ids.sort();
-        let terraced: std::collections::HashSet<LotId> = ids.iter().copied().filter(|id| self.pads.get(id).is_some_and(|&pad| walled_terrace(land, &lots[*id], pad))).collect();
+        let terraced: std::collections::HashSet<LotId> = ids.iter().copied().filter(|id| !self.graded.contains_key(id) && self.pads.get(id).is_some_and(|&pad| walled_terrace(land, &lots[*id], pad))).collect();
         if terraced.is_empty() {
             return;
         }
@@ -1506,8 +1516,9 @@ impl Ground {
         const SAMPLES: [f32; 5] = [0.1, 0.3, 0.5, 0.7, 0.9];
         for (id, lot) in lots.iter() {
             let Some(&front_pad) = self.pads.get(&id) else { continue };
-            // [r19-nature] No walls round a nature park.
-            if lot.shore.nature {
+            // [r19-nature] No walls round a nature park, nor where the ground
+            // runs down to every street.
+            if lot.shore.nature || self.graded.contains_key(&id) {
                 continue;
             }
             let m = lot.polygon.len();
@@ -1523,23 +1534,7 @@ impl Ground {
                 }
                 // The nearest street beside a point of the edge, if one is
                 // (a side street may be cut into several segments along it).
-                let street_at = |x: Vec2| {
-                    let reach = Vec2::splat(20.0);
-                    roads
-                        .segments_in_box(x - reach, x + reach)
-                        .filter(|&sid| {
-                            let sg = roads.segment(sid);
-                            sid != lot.front_segment && sg.alive && sg.is_street() && !sg.bridge && !sg.tunnel && !sg.viaduct && roads.node(sg.a).level >= 0.0 && roads.node(sg.b).level >= 0.0
-                        })
-                        .filter_map(|sid| {
-                            let (p, q) = roads.segment_points(sid);
-                            let (t, on) = project_on_segment(x, p, q);
-                            let d = on.distance(x);
-                            (d <= roads.segment(sid).corridor_half_width() + 1.0).then_some((d, sid, t, on))
-                        })
-                        .min_by(|u, v| u.0.total_cmp(&v.0))
-                };
-                let found: Vec<(Vec2, f32, Vec2)> = SAMPLES.iter().filter_map(|&f| street_at(a.lerp(b, f)).map(|(_, sid, t, on)| (a.lerp(b, f), way_height(roads, node_z, inner, sid, t), on))).collect();
+                let found: Vec<(Vec2, f32, Vec2)> = SAMPLES.iter().filter_map(|&f| grade::street_beside(roads, a.lerp(b, f), Some(lot.front_segment)).map(|(sid, t, on)| (a.lerp(b, f), way_height(roads, node_z, inner, sid, t), on))).collect();
                 if found.len() < 4 {
                     continue;
                 }
@@ -1578,8 +1573,7 @@ impl Ground {
     /// its step, if it has one); at or beyond its outline, the pad of the
     /// part nearest.
     pub fn pad_near(&self, lot: LotId, p: Vec2) -> Option<f32> {
-        let pad = *self.pads.get(&lot)?;
-        Some(self.steps.get(&lot).map_or(pad, |st| st.pad_at(p, pad)))
+        Some(self.floor(lot)?.at(p))
     }
 
     /// The pad of a lot behind a retaining wall that `p` lies in (or on one
@@ -2189,7 +2183,8 @@ impl Ground {
         }
         let fixes = self.fix.iter().zip(&other.fix).filter(|(a, b)| a != b).count();
         let walls = |g: &Ground| g.retaining.iter().map(|r| (r.lot, r.a.x.to_bits(), r.a.y.to_bits(), r.b.x.to_bits(), r.b.y.to_bits(), r.top.to_bits())).collect::<Vec<_>>();
-        let same = self.pads == other.pads && self.steps.len() == other.steps.len() && self.decks == other.decks && walls(self) == walls(other) && self.terraces.len() == other.terraces.len();
+        let keys = |g: &Ground| g.graded.iter().map(|(l, g)| (*l, g.key())).collect::<std::collections::BTreeMap<_, _>>();
+        let same = self.pads == other.pads && self.steps.len() == other.steps.len() && keys(self) == keys(other) && self.decks == other.decks && walls(self) == walls(other) && self.terraces.len() == other.terraces.len();
         Some((worst, over, fixes, same))
     }
 }

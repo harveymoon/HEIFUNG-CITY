@@ -313,6 +313,9 @@ pub fn holes_key(world: &nd_sim::World) -> u64 {
     let mut pads: Vec<(nd_sim::LotId, u32)> = world.ground.pads.iter().map(|(id, p)| (*id, p.to_bits())).collect();
     pads.sort();
     pads.hash(&mut h);
+    let mut graded: Vec<(nd_sim::LotId, u64)> = world.ground.graded.iter().map(|(id, g)| (*id, g.key())).collect();
+    graded.sort();
+    graded.hash(&mut h);
     // [r43-surf] The shore is cut only where no beach is drawn.
     crate::terrain::coast::built_key(world).hash(&mut h);
     for (id, b) in world.buildings.iter() {

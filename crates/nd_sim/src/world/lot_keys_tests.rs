@@ -61,6 +61,8 @@ const LOT_KEY_FIELDS: &[(&str, OnRemoval, &str)] = &[
     ("homeless.rs Spot.lot", Transient, "camp_spots"),
     ("landscape/built_ground.rs Ground.pads", Rebuilt, "rebuild_ground"),
     ("landscape/built_ground.rs Ground.steps", Rebuilt, "rebuild_ground"),
+    ("landscape/built_ground.rs Ground.graded", Rebuilt, "rebuild_ground"),
+    ("landscape/grade.rs Footing.lot", Transient, "a building of an estate, gathered for each rebuild_ground"),
     ("landscape/built_ground.rs Retaining.lot", Rebuilt, "rebuild_ground"),
     ("park.rs ParkLayout.cluster", Rebuilt, "a park's lots are planned again with their layout"),
     ("parks.rs ParkState.lots", Rebuilt, "the parks pass groups the park lots afresh"),

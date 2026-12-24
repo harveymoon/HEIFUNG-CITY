@@ -2,7 +2,7 @@
 //! a world with one in it, through the style book.
 
 use super::super::coplanar_tests::clash_list;
-use super::super::{generate_building, style_extras, BuildingRules, StyleBook};
+use super::super::{construction, generate_building, style_extras, BuildingRules, StyleBook};
 use super::*;
 use crate::palette::Palette;
 use crate::surface::Lod;
@@ -59,10 +59,30 @@ fn blocks(w: &World, id: HousingId) -> Vec<BuildingId> {
 
 /// A building as the city's renderer asks for it.
 fn drawn(w: &World, styles: &StyleBook, id: BuildingId) -> Geometry {
+    drawn_on(w, styles, id, None)
+}
+
+/// The ground estate `id` would share on a hillside: along the rows it climbs
+/// 2 in 100, and the street behind lies some two meters over the one in front.
+fn hill(w: &World, id: HousingId) -> (Arc<Grade>, impl Fn(BuildingId) -> f32) {
+    use nd_sim::landscape::{Footing, GradedPlot, StreetEdge};
+    let e = &w.estate.housing[id];
+    let f = Frame::along_street(e.blocks[0].facing);
+    let z = move |p: Vec2| 10.0 + f.to_local(p).dot(Vec2::new(0.02, 0.03));
+    let lots: Vec<(&Lot, &Block)> = e.blocks.iter().map(|b| (&w.lots[w.buildings[b.building.unwrap()].lot], b)).collect();
+    let plots: Vec<GradedPlot> = lots.iter().map(|(l, b)| GradedPlot { outline: &l.polygon, footing: Footing { lot: nd_sim::LotId::default(), at: b.at, facing: b.facing, half: e.design.half }, level: z(l.entrance()) }).collect();
+    let streets: Vec<StreetEdge> = lots.iter().flat_map(|(l, _)| nd_sim::zoning::street_edges(&l.polygon, &w.roads)).map(|e| e.map(|p| (p, z(p)))).collect();
+    let doors: std::collections::BTreeMap<BuildingId, f32> = lots.iter().map(|(l, b)| (b.building.unwrap(), z(l.entrance()))).collect();
+    (Grade::of(&plots, &streets, None), move |b| doors[&b])
+}
+
+/// [`drawn`], on a ground the estate's plots share.
+fn drawn_on(w: &World, styles: &StyleBook, id: BuildingId, ground: Option<(&Arc<Grade>, f32)>) -> Geometry {
     let b = &w.buildings[id];
     let lot = w.footprint(id).unwrap();
     let edges = nd_sim::zoning::street_edges(&lot.polygon, &w.roads);
     let extras = Extras { construction: b.construction.as_ref().map(|c| c.progress), dynamic_lights: true, coat: styles.coat(id), street_edges: &edges, ..style_extras(w, id, styles.neighbours(id)) };
+    let extras = Extras { housing: extras.housing.map(|h| BlockLook { ground, ..h }), ..extras };
     generate_building(&lot, b.land_use, b.floors, b.tier, b.condition, b.seed, &BuildingRules::default(), &Palette::default(), &extras)
 }
 
@@ -140,6 +160,50 @@ fn every_block_of_an_estate_is_the_same_building() {
     }
 }
 
+/// On a hillside the garden follows the ground: every lawn, path and drive
+/// lies on it, over it by its own few centimeters wherever it runs, the plots
+/// of an estate meet at one height, and the buildings stand as they do on
+/// level ground.
+#[test]
+fn a_garden_lies_on_the_ground_its_plots_share() {
+    for (spec, plan) in PLANS.into_iter().filter(|p| !p.1.is_house()) {
+        let (mut w, id) = town(spec, plan, 3);
+        w.finish_housing(id, u8::MAX);
+        let mut styles = StyleBook::default();
+        styles.refresh(&w, &BuildingRules::default());
+        let (grade, level) = hill(&w, id);
+        assert!(grade.steepest() > 0.03 && grade.steepest() < 0.25, "{plan:?}: steepest {}", grade.steepest());
+        let e = w.estate.housing[id].clone();
+        for b in blocks(&w, id) {
+            let pad = level(b);
+            let (flat, g) = (drawn(&w, &styles, b), drawn_on(&w, &styles, b, Some((&grade, pad))));
+            let block = &e.blocks[w.buildings[b].plot.housing.unwrap().no as usize - 1];
+            let f = Frame::along_street(block.facing);
+            let mut laid = 0;
+            for (_, s, m) in meshes(&g).into_iter().filter(|x| matches!(x.1, Lawn | Pavers | Asphalt)) {
+                for t in m.indices.chunks_exact(3) {
+                    let p = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+                    let up = (p[1] - p[0]).cross(p[2] - p[0]);
+                    let c = (p[0] + p[1] + p[2]) / 3.0;
+                    let q = Vec2::new(c.x, c.z);
+                    let from = f.to_local(q - block.at + f.center).abs();
+                    let by = c.y - (grade.at(q) - pad);
+                    // (Not the roofs, nor the paving on the shops' roofs.)
+                    if up.y < up.length() * 0.9 || by > 1.0 || (from.x < e.design.half.x && from.y < e.design.half.y) {
+                        continue;
+                    }
+                    assert!(by > 0.02 && by < 0.12, "{plan:?}: {s:?} at {q} lies {by:.3} m over the ground");
+                    laid += 1;
+                }
+            }
+            assert!(laid > 100, "{plan:?}: {laid} pieces laid");
+            // The building stands at its own level, up to its roof.
+            let top = |g: &Geometry| construction::mass_top(g);
+            assert!((top(&flat) - top(&g)).abs() < 1e-3, "{plan:?}: {} and {}", top(&flat), top(&g));
+        }
+    }
+}
+
 /// A suburb's houses are one plan with small changes: some built the other
 /// way around, their own color, their own porch.
 #[test]
@@ -150,7 +214,7 @@ fn a_suburbs_houses_are_one_plan_with_small_changes() {
     styles.refresh(&w, &BuildingRules::default());
     let e = &w.estate.housing[id];
     let ids = blocks(&w, id);
-    let around = (1..=ids.len() as u8).filter(|no| mirrored(&BlockLook { estate: e, plot: HousingPlot { estate: id, no: *no, shops: 0 }, floors: 2, held: false })).count();
+    let around = (1..=ids.len() as u8).filter(|no| mirrored(&BlockLook { estate: e, plot: HousingPlot { estate: id, no: *no, shops: 0 }, floors: 2, held: false, ground: None })).count();
     assert!(around > 0 && around < ids.len(), "{around} of {} the other way around", ids.len());
     let coats: std::collections::BTreeSet<String> = ids.iter().map(|b| format!("{:?}", styles.coat(*b))).collect();
     assert!(coats.len() > 1, "each picks its own color");
@@ -171,11 +235,14 @@ fn every_stage_of_a_block_stays_on_its_plot() {
     for (spec, plan) in PLANS {
         let (mut w, id) = town(spec, plan, 3);
         let ids = blocks(&w, id);
-        let mut check = |w: &World, what: &str| {
+        let mut check_on = |w: &World, what: &str, hilly: bool| {
             let mut styles = StyleBook::default();
             styles.refresh(w, &BuildingRules::default());
+            let (grade, level) = hill(w, id);
             for b in &ids {
-                let g = drawn(w, &styles, *b);
+                let ground = hilly.then(|| (&grade, level(*b)));
+                let what = if hilly { format!("{what} on a hill") } else { what.to_string() };
+                let g = drawn_on(w, &styles, *b, ground);
                 let lot = &w.lots[w.buildings[*b].lot];
                 let no = w.buildings[*b].plot.housing.unwrap().no;
                 let mut worst = (0.0f32, String::new());
@@ -183,7 +250,7 @@ fn every_stage_of_a_block_stays_on_its_plot() {
                 for (_, s, m) in meshes(&g) {
                     for p in &m.positions {
                         let q = Vec2::new(p[0], p[2]);
-                        low = low.min(p[1]);
+                        low = low.min(p[1] - ground.map_or(0.0, |(g, pad)| g.at(q) - pad));
                         if !p.iter().all(|v| v.is_finite()) {
                             wrong.push(format!("{plan:?} {no} {what}: {s:?} is not finite"));
                         }
@@ -197,7 +264,7 @@ fn every_stage_of_a_block_stays_on_its_plot() {
                     wrong.push(format!("{plan:?} {no} {what}: {:.1} m past its plot, lowest {low:.2}: {}", worst.0, worst.1));
                 }
                 let floors = w.buildings[*b].floors as usize;
-                let most = (4600 + 300 * floors + 2 * lot.area() as usize) * if what == "finished" { 1 } else { 2 };
+                let most = (4600 + 300 * floors + if hilly { 5 } else { 2 } * lot.area() as usize) * if what.starts_with("finished") { 1 } else { 2 };
                 if g.triangle_count() > most {
                     wrong.push(format!("{plan:?} {no} {what}: {} triangles, {most} at most", g.triangle_count()));
                 }
@@ -205,6 +272,12 @@ fn every_stage_of_a_block_stays_on_its_plot() {
                 if !clashes.is_empty() {
                     wrong.push(format!("{plan:?} {no} {what}: {} faces fight, {}", clashes.len(), clashes[0].what));
                 }
+            }
+        };
+        let mut check = |w: &World, what: &str| {
+            check_on(w, what, false);
+            if !plan.is_house() {
+                check_on(w, what, true);
             }
         };
         check(&w, "waiting");

@@ -339,16 +339,21 @@ fn edges(g: &mut Geometry, p: &Plot, shops: bool) {
             }
         }
         for (a, b) in runs(face.len, &gaps) {
-            let (t, len) = ((a + b) * 0.5, b - a);
+            let len = b - a;
             let n = (len / 3.4).ceil().max(1.0) as i32;
+            // In bays between its posts, each at the height of the ground.
+            let bay = len / n as f32;
+            let bays: Vec<f32> = (0..n).map(|i| a + (i as f32 + 0.5) * bay).collect();
             if side == Side::Street {
-                face.bx(g, f, Stone, t, 0.32, -0.3, Vec3::new(len, 0.64, 0.3), p.s.base);
+                for t in &bays {
+                    face.bx(g, f, Stone, *t, 0.32, -0.3, Vec3::new(bay, 0.64, 0.3), p.s.base);
+                }
                 for i in 0..=n {
-                    face.bx(g, f, Stone, a + len * i as f32 / n as f32, 0.95, -0.3, Vec3::new(0.42, 1.9, 0.42), p.s.base);
+                    face.bx(g, f, Stone, a + bay * i as f32, 0.95, -0.3, Vec3::new(0.42, 1.9, 0.42), p.s.base);
                 }
                 g.lod(Lod::Mid, |g| {
-                    for y in [0.86f32, 1.66] {
-                        face.bx(g, f, Matte, t, y, -0.3, Vec3::new(len, 0.05, 0.05), CHARCOAL);
+                    for (t, y) in bays.iter().flat_map(|t| [(t, 0.86f32), (t, 1.66)]) {
+                        face.bx(g, f, Matte, *t, y, -0.3, Vec3::new(bay, 0.05, 0.05), CHARCOAL);
                     }
                 });
                 g.lod(Lod::Near, |g| {
@@ -357,11 +362,15 @@ fn edges(g: &mut Geometry, p: &Plot, shops: bool) {
                     }
                 });
             } else {
-                face.bx(g, f, Plaster, t, 1.05, -0.2, Vec3::new(len, 2.1, 0.2), wall);
+                for t in &bays {
+                    face.bx(g, f, Plaster, *t, 1.05, -0.2, Vec3::new(bay, 2.1, 0.2), wall);
+                }
                 g.lod(Lod::Mid, |g| {
-                    face.bx(g, f, Concrete, t, 2.13, -0.2, Vec3::new(len, 0.09, 0.32), mul(wall, 0.85));
+                    for t in &bays {
+                        face.bx(g, f, Concrete, *t, 2.13, -0.2, Vec3::new(bay, 0.09, 0.32), mul(wall, 0.85));
+                    }
                     for i in 0..=n {
-                        face.bx(g, f, Plaster, a + len * i as f32 / n as f32, 1.08, -0.2, Vec3::new(0.34, 2.16, 0.3), mul(wall, 0.95));
+                        face.bx(g, f, Plaster, a + bay * i as f32, 1.08, -0.2, Vec3::new(0.34, 2.16, 0.3), mul(wall, 0.95));
                     }
                 });
             }

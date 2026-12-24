@@ -1073,8 +1073,7 @@ fn cut_lot(world: &World, probe: &crate::lot_ground::TerrainProbe, pits: &[nd_si
     if !*cut.entry(id).or_insert_with(|| !pits.contains(&id) && crate::lot_ground::lot_cut_with(world, probe, id)) {
         return None;
     }
-    let (pad, step) = crate::lot_ground::lot_floor(world, id)?;
-    Some(step.map_or(pad, |s| s.pad_at(p, pad)))
+    Some(crate::lot_ground::lot_floor(world, id)?.at(p))
 }
 
 /// [sweep-visual] Does `p` stand on a way other than `sid` (its lanes, its

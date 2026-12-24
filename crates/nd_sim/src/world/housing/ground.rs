@@ -6,6 +6,7 @@
 use super::*;
 use crate::districts::Look;
 use crate::housing::layout::{self, Piece};
+use crate::landscape::{Footing, Grade, GradedPlot};
 
 /// What may stand on the ground a developer takes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,6 +27,9 @@ const OLD_DAYS: u64 = 20;
 const GROUND_SHARE: f64 = 0.22;
 /// Blocks of plots measured for one estate, the most promising first.
 const TRIES: usize = 6;
+/// The steepest its garden may fall anywhere, m per m: past that its rows
+/// would stand on terraces.
+const STEEPEST: f32 = 0.25;
 
 /// One plot of a site.
 #[derive(Clone, Debug)]
@@ -338,11 +342,42 @@ impl World {
                 Err("too far off")
             } else if self.estate.housing.values().any(|e| e.design.plan == plan && layout::apart(&e.site, &s.outline) < SAME_DESIGN_M) {
                 Err("too near another of the same design")
+            } else if !plan.is_house() && !self.landscape.is_flat() && self.housing_grade(&s).steepest() > STEEPEST {
+                Err("too steep for one garden")
             } else {
                 Ok(s)
             }
         };
         sites.into_iter().map(|s| s.and_then(fine)).collect()
+    }
+
+    /// The buildings of each estate that shares one ground, which is graded
+    /// as one (`crate::landscape::Grade`); a suburb's houses keep their own
+    /// plots.
+    pub(in crate::world) fn housing_footings(&self) -> Vec<Vec<Footing>> {
+        let mut by: BTreeMap<HousingId, Vec<Footing>> = BTreeMap::new();
+        for (bid, b) in self.buildings.iter().filter(|(_, b)| b.plot.housing.is_some()) {
+            let Some((id, e, p)) = self.housing_of(bid).filter(|(_, e, _)| !e.design.plan.is_house()) else { continue };
+            if let Some(block) = e.blocks.get((p.no as usize).wrapping_sub(1)) {
+                by.entry(id).or_default().push(Footing { lot: b.lot, at: block.at, facing: block.facing, half: e.design.half });
+            }
+        }
+        by.into_values()
+            .map(|mut v| {
+                v.sort_by_key(|f| f.lot);
+                v
+            })
+            .collect()
+    }
+
+    /// The ground `s` would have.
+    fn housing_grade(&self, s: &HousingSite) -> std::sync::Arc<Grade> {
+        let half = s.plan.fit().half;
+        let lots: Vec<(Lot, &SitePlot)> = s.plots.iter().filter_map(|p| Some((self.estate_lot(&p.plot, LandUse::Residential).ok()?, p))).collect();
+        let level = |l: &Lot| crate::landscape::lot_pad(&self.roads, &self.road_z, &self.road_inner, l, &self.landscape);
+        let plots: Vec<GradedPlot> = lots.iter().map(|(l, p)| GradedPlot { outline: &l.polygon, footing: Footing { lot: LotId::default(), at: p.at, facing: p.facing, half }, level: level(l) }).collect();
+        let streets: Vec<_> = plots.iter().flat_map(|p| crate::landscape::street_edges_with(&self.roads, &self.road_z, &self.road_inner, p.outline)).collect();
+        Grade::of(&plots, &streets, None)
     }
 
     /// Do the homes on `s` pay for its ground and what stands there?

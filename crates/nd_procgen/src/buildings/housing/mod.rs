@@ -21,8 +21,10 @@ use crate::surface::{Geometry, Surface, Surface::*, WashLine};
 use glam::{Vec2, Vec3};
 use nd_sim::hash::mix as mix_hash;
 use nd_sim::housing::{Block, BlockPlan, HousingEstate, HousingPlot};
+use nd_sim::landscape::{Grade, LotFloor};
 use nd_sim::{LandUse, Lot, Tier};
 use rand::Rng;
+use std::sync::Arc;
 
 mod low;
 mod plot;
@@ -42,6 +44,9 @@ pub struct BlockLook<'a> {
     pub floors: u8,
     /// Its site stands still: its phase has not come, or the money ran out.
     pub held: bool,
+    /// The ground the estate's plots share and the level its building stands
+    /// at there; `None` where the lots are level.
+    pub ground: Option<(&'a Arc<Grade>, f32)>,
 }
 
 impl<'a> BlockLook<'a> {
@@ -78,6 +83,7 @@ pub(super) fn draw(site: &Ctx, lot: &Lot, finish: Finish, rng: &mut nd_sim::SimR
     let p = plot::Plot::new(lot, finish, extras, b, block);
     if let Some(progress) = extras.construction {
         plot::going_up(&mut g, &p, site, rng, extras, b, progress);
+        settle(&mut g, b);
         return Some(g);
     }
     let c = design(lot, finish, extras, b, site.wear);
@@ -90,8 +96,26 @@ pub(super) fn draw(site: &Ctx, lot: &Lot, finish: Finish, rng: &mut nd_sim::SimR
     let yaw = Frame::along_street(block.facing).yaw();
     set_down(&mut g, &one, &c, block.at, yaw);
     set_down(&mut g, &own, &c, block.at, yaw);
-    plot::finished(&mut g, &p, extras, b);
+    let mut land = Geometry::default();
+    plot::finished(&mut land, &p, extras, b);
+    settle(&mut land, b);
+    g.append(&land);
     Some(g)
+}
+
+/// Set what was laid out on level ground on the ground the estate's plots
+/// share: level where the building stands, falling to the streets and to the
+/// plots beside it.
+pub(super) fn settle(g: &mut Geometry, b: &BlockLook) {
+    let Some((grade, pad)) = b.ground else { return };
+    let floor = LotFloor { pad, step: None, grade: Some(Arc::clone(grade)) };
+    for (_, m) in g.meshes_mut() {
+        crate::lot_ground::set_on_floor(m, (0, 0), &floor, pad);
+    }
+    let up = |p: &mut Vec3| p.y += grade.at(Vec2::new(p.x, p.z)) - pad;
+    g.lamps.iter_mut().for_each(up);
+    g.parked.iter_mut().for_each(|c| up(&mut c.at));
+    g.box_slots.iter_mut().for_each(|s| up(&mut s.at));
 }
 
 impl Frame {

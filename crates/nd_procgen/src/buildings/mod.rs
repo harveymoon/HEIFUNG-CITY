@@ -264,7 +264,9 @@ pub fn generate_styled_extras(
     let ctx = Ctx::new(lot, style, land_use, drawn, tier, condition, seed, finish, extras);
     if let Some(progress) = extras.demolition {
         // What stood there, cut down to what is left, in its site.
-        let mut g = generate_styled_extras(lot, land_use, floors, tier, condition, seed, style, rules, palette, &Extras { demolition: None, construction: None, live_parked: false, ..*extras });
+        // (An estate's block and its site are set on their ground together.)
+        let level = extras.housing.map(|b| housing::BlockLook { ground: None, ..b });
+        let mut g = generate_styled_extras(lot, land_use, floors, tier, condition, seed, style, rules, palette, &Extras { demolition: None, construction: None, live_parked: false, housing: level, ..*extras });
         // [r4-style] Cut down as one: no AC unit left hanging in the air.
         // [r20-arch] The close layer's fine trim (reveals up a tower) goes
         // with the glazing; the rest folds into the base.
@@ -273,6 +275,9 @@ pub fn generate_styled_extras(
         // [fix/buildings-ui] Stripped out first: the power is off.
         construction::lights_out(&mut g);
         construction::demolition_site(&mut g, &ctx, &mut rng, progress);
+        if let Some(b) = &extras.housing {
+            housing::settle(&mut g, b);
+        }
         return g;
     }
     if let Some(g) = extras.housing.and_then(|b| housing::draw(&ctx, lot, finish, &mut rng, extras, &b)) {
