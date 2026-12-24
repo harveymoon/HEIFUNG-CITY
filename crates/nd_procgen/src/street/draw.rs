@@ -1426,11 +1426,41 @@ pub(super) fn draw_pad(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_
             _ => 0.0,
         }
     };
-    let ring: Vec<Vec3> = outline.iter().map(|pp| Vec3::new(pp.p.x, ASPHALT_Y + 0.01 + local(pp), pp.p.y)).collect();
+    let at = |pp: &junction::PadPoint| Vec3::new(pp.p.x, ASPHALT_Y + 0.01 + local(pp), pp.p.y);
+    let mut ring: Vec<Vec3> = Vec::with_capacity(outline.len());
+    for (p, q) in outline.iter().zip(outline.iter().cycle().skip(1)) {
+        let (a, b) = (at(p), at(q));
+        ring.push(a);
+        // [r44-bends] From one arm to the next the pad's edge follows the two
+        // on a slope: straight between the mouths of a ring's pieces on a
+        // crest, the asphalt dipped more than a meter under the road there.
+        let arms = [p.arms[1], q.arms[0]];
+        if cx.lifts.is_empty() || arms[0] == arms[1] && p.arms == q.arms {
+            continue;
+        }
+        let n = (p.p.distance(q.p) / 1.5).ceil() as usize;
+        let between: Vec<Vec3> = (1..n).map(|k| at(&junction::PadPoint { p: p.p.lerp(q.p, k as f32 / n as f32), arms })).collect();
+        if between.iter().enumerate().any(|(k, c)| (c.y - a.y - (b.y - a.y) * (k + 1) as f32 / n as f32).abs() > 0.03) {
+            ring.extend(between);
+        }
+    }
     let worn = cx.node_worn(i);
     let (v, ix) = (g.get(Asphalt).positions.len(), g.get(Asphalt).indices.len());
     let asphalt_c = cx.asphalt_node(i);
-    g.part(Asphalt).ground_fan(Vec3::new(node.pos.x, ASPHALT_Y + 0.01, node.pos.y), &ring, asphalt_c);
+    let center = Vec3::new(node.pos.x, ASPHALT_Y + 0.01, node.pos.y);
+    g.part(Asphalt).ground_fan(center, &ring, asphalt_c);
+    // [r44-bends] Where the curbs of two arms meet at different heights the
+    // asphalt steps between them, along the line from the node to that corner.
+    // The fan has the upright piece face one way only: from the other side
+    // one looked through it at the sky.
+    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        if (a.y - b.y).abs() > (a.x - b.x).hypot(a.z - b.z).max(0.02) {
+            let across = (*a - center).cross(Vec3::Y);
+            for side in [across, -across] {
+                g.part(Asphalt).tri_facing(center, *a, *b, side, asphalt_c);
+            }
+        }
+    }
     // [pt-visual] On a slope the pad's edge runs straight between a few
     // points while the corners' aprons beside it follow their arms' profiles,
     // so at a steep junction the two part by a vertical sliver and the
@@ -1456,58 +1486,73 @@ pub(super) fn draw_pad(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_
 /// stop line behind it, or on a roundabout the arm's splitter island and
 /// give-way line.
 pub(super) fn draw_arm_marks(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_sim::roads::Node, arms: &[Mouth]) {
+    let z0 = cx.node_z(nid);
+    for m in arms {
+        let from = marks(g);
+        arm_marks(cx, g, nid, node, m);
+        // [r44-bends] On the arm as it climbs or falls from the node (the
+        // node pass adds the node's own height): all at that height, a
+        // crosswalk hung over a street that falls away from its junction and
+        // lay buried in one that climbs.
+        if let Some(&ri) = cx.arm_run.get(&(nid.0, m.seg.0)).filter(|&&ri| cx.climbs(ri)) {
+            lift_since(g, &from, |p| cx.run_z(ri, p) - z0);
+        }
+    }
+}
+
+/// One arm's crosswalk and stop line, or its splitter island and give-way
+/// line, as if it lay level with the node.
+fn arm_marks(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_sim::roads::Node, m: &Mouth) {
     let (pal, roads) = (cx.pal, cx.roads);
     let i = nid.0 as usize;
     let on_ring = roads.ring_of_node(nid).is_some();
     let r = cx.net.node_radius.get(i).copied().unwrap_or(4.0) + 0.3;
-    for m in arms {
-        let sid = m.seg;
-        let seg = roads.segment(sid);
-        let d = m.dir;
-        let right = Vec2::new(-d.y, d.x);
-        let hw = seg.half_width();
-        if on_ring {
-            // No crossing on the ring itself; arms get theirs set back
-            // past a splitter island, and a give-way line at the mouth.
-            if roads.ring_of_segment(sid).is_none() {
-                // [r1-roads] (K48) No zebra where the walk graph closed the
-                // arm's crossing (a footbridge, a dead-end stub walked round).
-                let mid = nd_sim::walk::crosswalk_setback(roads, nid, sid);
-                let paint = !arm_crosswalk_closed(cx.inp.closed, node.pos, d, mid);
-                roundabout_arm(g, pal, node.pos, d, r, mid, seg, seg.a.0 as usize == i, paint);
-            }
-            continue;
-        }
-        // The zebra where the walk graph's crosswalk is (and the kerbs
-        // drop): it used to be painted at the junction's radius whatever
-        // the set-back, so at a sharp corner the paint and the curb cut
-        // were metres apart and two arms' zebras overlapped.
-        // [footbridge] None where a footbridge replaced the crosswalk:
-        // the stop line moves up to the junction's mouth.
-        // [w1-roads] A lit off-ramp mouth is a marked crossing too.
-        let marked = junction::has_crosswalk(roads, nid, sid) || junction::lit_ramp_mouth(roads, cx.net, nid, sid);
-        let stop = if marked && !arm_crosswalk_closed(cx.inp.closed, node.pos, d, nd_sim::walk::crosswalk_setback(roads, nid, sid)) {
+    let sid = m.seg;
+    let seg = roads.segment(sid);
+    let d = m.dir;
+    let right = Vec2::new(-d.y, d.x);
+    let hw = seg.half_width();
+    if on_ring {
+        // No crossing on the ring itself; arms get theirs set back
+        // past a splitter island, and a give-way line at the mouth.
+        if roads.ring_of_segment(sid).is_none() {
+            // [r1-roads] (K48) No zebra where the walk graph closed the
+            // arm's crossing (a footbridge, a dead-end stub walked round).
             let mid = nd_sim::walk::crosswalk_setback(roads, nid, sid);
-            let half = nd_sim::walk::CROSSWALK_HALF;
-            zebra(g, pal, node.pos + d * (mid - half), node.pos + d * (mid + half), right, hw, |_| false);
-            mid + half + 0.5
-        } else {
-            m.at + 0.5
-        };
-        let incoming = if seg.a.0 as usize == i { seg.lanes_bwd } else { seg.lanes_fwd } as f32;
-        // [r23-roads] (GAP-6) No line across a main road at a junction
-        // without signals; a side road's give-way or stop line is drawn
-        // with its sign (`road_signs`).
-        let unsignalised = cx.net.node_intersection.get(i).and_then(|&k| cx.net.intersections.get(k)).is_some_and(|it| !it.signalized && it.approaches >= 3);
-        let control = cx.controls.get(&(nid.0, sid.0)).copied();
-        if unsignalised && control.is_some_and(|c| c != nd_sim::traffic::Control::Open) {
-            continue;
+            let paint = !arm_crosswalk_closed(cx.inp.closed, node.pos, d, mid);
+            roundabout_arm(g, pal, node.pos, d, r, mid, seg, seg.a.0 as usize == i, paint);
         }
-        if incoming > 0.0 {
-            let w = incoming * LANE_WIDTH;
-            let centre = node.pos + d * stop - right * (w * 0.5);
-            g.part(Paint).ground_strip(&[centre - right * w * 0.5, centre + right * w * 0.5], 0.4, MARK_Y + 0.002, rgba(mul(pal.lane_marker, 1.1)));
-        }
+        return;
+    }
+    // The zebra where the walk graph's crosswalk is (and the kerbs
+    // drop): it used to be painted at the junction's radius whatever
+    // the set-back, so at a sharp corner the paint and the curb cut
+    // were metres apart and two arms' zebras overlapped.
+    // [footbridge] None where a footbridge replaced the crosswalk:
+    // the stop line moves up to the junction's mouth.
+    // [w1-roads] A lit off-ramp mouth is a marked crossing too.
+    let marked = junction::has_crosswalk(roads, nid, sid) || junction::lit_ramp_mouth(roads, cx.net, nid, sid);
+    let stop = if marked && !arm_crosswalk_closed(cx.inp.closed, node.pos, d, nd_sim::walk::crosswalk_setback(roads, nid, sid)) {
+        let mid = nd_sim::walk::crosswalk_setback(roads, nid, sid);
+        let half = nd_sim::walk::CROSSWALK_HALF;
+        zebra(g, pal, node.pos + d * (mid - half), node.pos + d * (mid + half), right, hw, |_| false);
+        mid + half + 0.5
+    } else {
+        m.at + 0.5
+    };
+    let incoming = if seg.a.0 as usize == i { seg.lanes_bwd } else { seg.lanes_fwd } as f32;
+    // [r23-roads] (GAP-6) No line across a main road at a junction
+    // without signals; a side road's give-way or stop line is drawn
+    // with its sign (`road_signs`).
+    let unsignalised = cx.net.node_intersection.get(i).and_then(|&k| cx.net.intersections.get(k)).is_some_and(|it| !it.signalized && it.approaches >= 3);
+    let control = cx.controls.get(&(nid.0, sid.0)).copied();
+    if unsignalised && control.is_some_and(|c| c != nd_sim::traffic::Control::Open) {
+        return;
+    }
+    if incoming > 0.0 {
+        let w = incoming * LANE_WIDTH;
+        let centre = node.pos + d * stop - right * (w * 0.5);
+        g.part(Paint).ground_strip(&[centre - right * w * 0.5, centre + right * w * 0.5], 0.4, MARK_Y + 0.002, rgba(mul(pal.lane_marker, 1.1)));
     }
 }
 
@@ -1548,10 +1593,54 @@ pub(super) fn draw_corners(cx: &StreetCtx, it: &CellItems, g: &mut Geometry) {
             if !cx.lifts.is_empty() {
                 // Between the two arms' profiles.
                 lift_since(g, &from, cx.corner_z(nid, corner));
+                close_apron(cx, g, nid, corner);
             }
         }
         if cx.node_worn(node) {
             weather_tail(g, worn);
+        }
+    }
+}
+
+/// [r44-bends] A corner's asphalt runs straight from its tip, where the curb
+/// lines of its two arms meet, to the two ends of its curb: beside the pad's
+/// edge as far as an arm's mouth, beside that arm's own asphalt from there on.
+/// Where it lies higher or lower than they do (between two streets that climb
+/// and fall apart) the step is closed, to be seen from both sides.
+fn close_apron(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, corner: &Corner) {
+    if corner.turn >= 0.0 || corner.apron.len() < 3 {
+        return;
+    }
+    let (z, here, color) = (cx.corner_z(nid, corner), cx.roads.node(nid).pos, cx.asphalt_node(nid.0));
+    let tip = corner.apron[0];
+    for (&(run, _, seg), end) in corner.arms.iter().zip([corner.kerb[0], corner.kerb[corner.kerb.len() - 1]]) {
+        let Some(m) = cx.pad_mouths.get(&nid.0).and_then(|v| v.iter().find(|m| m.seg == seg)) else { continue };
+        let along = |p: Vec2| (p - here).dot(m.dir);
+        // (Past 1 where the curb ends before the mouth.)
+        let mouth = ((m.at - along(tip)) / (along(end) - along(tip)).max(0.01)).max(0.0);
+        let [z_tip, z_end] = [tip, end].map(&z);
+        let z_mouth = cx.run_z(run, tip.lerp(end, mouth));
+        // The two edges at `t` of the way from tip to curb, the corner's first.
+        let edges = |t: f32| {
+            let p = tip.lerp(end, t);
+            let beside = if t < mouth { z_tip + (z_mouth - z_tip) * t / mouth } else { cx.run_z(run, p) };
+            [z_tip + (z_end - z_tip) * t, beside].map(|y| Vec3::new(p.x, ASPHALT_Y + 0.01 + y, p.y))
+        };
+        let from = mouth.min(1.0);
+        let at = std::iter::once(0.0).chain((0..=4).map(|k| from + (1.0 - from) * k as f32 * 0.25).filter(|t| *t > 0.001)).collect::<Vec<f32>>();
+        for w in at.windows(2) {
+            let ([a, a1], [b, b1]) = (edges(w[0]), edges(w[1]));
+            if (a.y - a1.y).abs().max((b.y - b1.y).abs()) > 0.01 {
+                // A little into the lower one (an arm's asphalt lies 1 cm
+                // under the pad's).
+                let into = Vec3::Y * 0.03;
+                let [a, a1] = if a.y < a1.y { [a - into, a1] } else { [a, a1 - into] };
+                let [b, b1] = if b.y < b1.y { [b - into, b1] } else { [b, b1 - into] };
+                let across = Vec3::new(-m.dir.y, 0.0, m.dir.x);
+                for side in [across, -across] {
+                    g.part(Asphalt).quad_facing([a, b, b1, a1], side, color);
+                }
+            }
         }
     }
 }

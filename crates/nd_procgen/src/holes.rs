@@ -266,26 +266,24 @@ pub fn bench_holes(world: &nd_sim::World) -> Vec<Vec<Vec2>> {
 }
 
 fn bench_holes_of(world: &nd_sim::World, holds: &[Option<nd_sim::landscape::Hold>]) -> Vec<Vec<Vec2>> {
-    let roads = &world.roads;
     if world.landscape.is_flat() {
         return Vec::new();
     }
-    roads
-        .alive_segments()
-        .filter(|(sid, _)| holds[sid.0 as usize] == Some(nd_sim::landscape::Hold::Bench))
-        .filter_map(|(sid, seg)| {
-            let (a, b) = roads.segment_points(sid);
-            let len = a.distance(b);
-            if len < 0.5 {
-                return None;
-            }
-            let d = (b - a) / len;
-            let side = Vec2::new(-d.y, d.x);
-            let (face, _) = nd_sim::landscape::held_band(seg, nd_sim::landscape::Hold::Bench);
-            let (a, b) = (a - d * 0.3, b + d * 0.3);
-            Some(vec![a - side * face, b - side * face, b + side * face, a + side * face])
-        })
-        .collect()
+    world.roads.alive_segments().filter(|(sid, _)| holds[sid.0 as usize] == Some(nd_sim::landscape::Hold::Bench)).filter_map(|(sid, _)| bench_hole(world, sid)).collect()
+}
+
+/// The hole of way `sid`, which stands in a bench.
+pub(crate) fn bench_hole(world: &nd_sim::World, sid: nd_sim::SegmentId) -> Option<Vec<Vec2>> {
+    let (a, b) = world.roads.segment_points(sid);
+    let len = a.distance(b);
+    if len < 0.5 {
+        return None;
+    }
+    let d = (b - a) / len;
+    let side = Vec2::new(-d.y, d.x);
+    let (face, _) = nd_sim::landscape::held_band(world.roads.segment(sid), nd_sim::landscape::Hold::Bench);
+    let (a, b) = (a - d * 0.3, b + d * 0.3);
+    Some(vec![a - side * face, b - side * face, b + side * face, a + side * face])
 }
 
 /// The lots a hole is dug in: every plot of an open strip mine's site, so

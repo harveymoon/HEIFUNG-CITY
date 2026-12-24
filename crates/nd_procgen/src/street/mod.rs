@@ -61,7 +61,8 @@ pub use tunnel::*;
 pub use track::track_colours;
 use track::track_run;
 use crate::depth::{ASPHALT_Y, KERB_H, MARK_Y};
-use junction::{cul_de_sac, gore_ramp, mouths, pad_node, Mouth};
+pub(crate) use junction::pad_node;
+use junction::{cul_de_sac, gore_ramp, mouths, Mouth};
 
 pub struct StreetInput<'a> {
     pub roads: &'a RoadNetwork,
