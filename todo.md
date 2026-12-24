@@ -1243,6 +1243,9 @@ Looked at and not bugs: the many people "Traveling" 10 h and more (they walk at 
 
 ### Round 43 (Harvey 2026-12-21: "yes next round do 1-6, do it when 42 mergers")
 
+### Round 44 (cleanup round; Harvey 2026-12-23: "Yes")
+- [x] **Round 44 is in** (2026-12-24): r44-ground (no freezes while the ground is drawn again, quicker road edits), r44-tick (a faster simulation), r44-tidy (saves keep what loading used to lose; this file tidied), and streets that nothing lies over. Longest freeze in 100 s at top speed against round 43 (measured by turns): island_d108 101 and 107 ms, before 191 and 301; hk_d40 side by side at the same moment 244 to 252, before 420 to 492, with the same average frame and 14% more city time in the same minutes. A new road's longest frame on hk_d40 about 1,100 ms, before 2,600 (camera over the whole town). Whole test run green: fast 34 of 34, dev profile 27 of 27, eight real cities 8 of 8. One-day fingerprints from now on (`fingerprint --hours 24`, headless): jt 52f81331d939e393, hk_d10 d57b5e466bf6790f, blas62 07b28d4e1a8bff01, hk_d40 7694a17c465d0e39, big82 9f63144a6a181d21, island_d108 8a6c0ede7c88839d, dc2_d68 363e9efa3a3bf129, dc2_camp cf1f1d234e73db1c. They differ from round 43's on purpose: loading used to drop trains, move parked cars, wipe the lanes drivers had learned and round what people carry; now it keeps them, so a loaded city's day goes a little differently.
+
 ### Round 45 (Harvey 2026-12-23: "yes next round for people and cars to look better up close")
 
 - [ ] **Round 45: people and cars up close** (step 7 of "Make ours look this good", and findings 1, 3, 4, 9, 11 and 12 of the photographer's report of 2026-12-23). Three lanes. The car lane starts at once: no lane of round 44 touches the car files. The two people lanes start when r44-tick is merged, because it is changing how people are drawn.
