@@ -22,7 +22,7 @@
 //! their own entities so they can work every frame.
 
 use super::*;
-use crate::machine_select::cleanup_diggers;
+use crate::machine_select::{cleanup_diggers, on_street, DigGround};
 use std::f32::consts::TAU;
 
 #[derive(Component, Clone)]
@@ -357,7 +357,6 @@ pub(super) fn sync_cleanup(mut commands: Commands, mut meshes: ResMut<Assets<Mes
     let mut g = Geometry::default();
     let parts = [(Part::House, house()), (Part::Boom, boom()), (Part::Stick, stick()), (Part::Bucket, bucket())];
     let tracks = undercarriage();
-    let on_street = |q: SVec2| w.roads.nearest_where(q, |s| !s.tunnel).is_some_and(|(sid, _, at)| at.distance(q) < w.roads.segments[sid.0 as usize].half_width() + 3.0);
     for j in &w.cleanups {
         let c = j.center;
         let seed = j.id as u64 ^ 0xC1EA;
@@ -372,7 +371,7 @@ pub(super) fn sync_cleanup(mut commands: Commands, mut meshes: ResMut<Assets<Mes
                 let lo = c + SVec2::new(gx as f32, gy as f32) * cell;
                 let mid = lo + SVec2::splat(cell * 0.5);
                 let r = mid.distance(c);
-                if r > dug || on_street(mid) {
+                if r > dug || on_street(w, mid) {
                     continue;
                 }
                 // When this ring was dug (the dig grows evenly in area),
@@ -401,11 +400,16 @@ pub(super) fn sync_cleanup(mut commands: Commands, mut meshes: ResMut<Assets<Mes
                 g.part(Surface::Matte).quad_facing([b, a, a + Vec3::Y * 0.08, b + Vec3::Y * 0.08], -nrm, col);
             }
         }
-        // Spoil heaps along the front, more as the dig goes on.
+        // Spoil heaps along the front, more as the dig goes on, where the
+        // ground is open.
+        let ground = DigGround::of(w, j);
         let heaps = 3 + (j.progress() * 8.0) as usize;
         for k in 0..heaps {
             let a = (k as f32 + nd_sim::pedestrians::hash01(seed, k as u64, 1)) / heaps as f32 * TAU;
             let p = c + SVec2::from_angle(a) * (dug + 4.0).min(j.radius - 3.0).max(3.0);
+            if !ground.open(p) {
+                continue;
+            }
             let r = 2.2 + 1.5 * nd_sim::pedestrians::hash01(seed, k as u64, 2);
             g.part(Surface::Dirt).cylinder(p, r, r * 0.25, y(p), y(p) + r * 0.7, 9, SPOIL);
         }
