@@ -51,6 +51,28 @@ fn main() {
         }
         return;
     }
+    if a[2] == "price" {
+        // What stands where estates would go: `r46_dump <save> price`.
+        for bar in [nd_sim::world::HousingBar::Old, nd_sim::world::HousingBar::Any] {
+            println!("== {bar:?}\n{}", w.r46_prices(bar));
+        }
+        return;
+    }
+    if a[2] == "time" {
+        // What one look for ground costs: `r46_dump <save> time`.
+        for bar in [nd_sim::world::HousingBar::Empty, nd_sim::world::HousingBar::Old, nd_sim::world::HousingBar::Any] {
+            let mut ms: Vec<f32> = Vec::new();
+            let mut found = 0;
+            for seed in 0..9 {
+                let t = std::time::Instant::now();
+                found += w.housing_site(&nd_sim::world::HousingOrder { bar, seed, ..Default::default() }, None).is_some() as u32;
+                ms.push(t.elapsed().as_secs_f32() * 1000.0);
+            }
+            ms.sort_by(f32::total_cmp);
+            println!("{bar:?}: median {:.2} ms, worst {:.2} ms, {found} of 9 found one", ms[4], ms[8]);
+        }
+        return;
+    }
     if a[2] == "ground" {
         // Where estates would fit: `r46_dump <save> ground`.
         for plan in nd_sim::housing::BlockPlan::ALL {

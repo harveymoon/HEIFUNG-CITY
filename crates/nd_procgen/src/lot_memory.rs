@@ -386,7 +386,9 @@ pub fn wall_ghosts(g: &Geometry, traces: &[&Trace], tick: u64) -> Geometry {
 }
 
 /// Traces near building `id` whose ghosts it may carry: buildings gone from
-/// the ground around it, not from under it.
+/// the ground around it, not from under it, and only since it stands
+/// ([r46-estates] a new tower beside a cleared plot wore the old house's
+/// plaster and tiles).
 pub fn ghost_traces<'a>(world: &'a nd_sim::world::World, id: BuildingId) -> Vec<&'a Trace> {
     let Some(b) = world.buildings.get(id) else { return Vec::new() };
     if world.lot_memory.is_empty() || b.construction.is_some() || b.demolition.is_some() || b.is_tenant() {
@@ -395,7 +397,7 @@ pub fn ghost_traces<'a>(world: &'a nd_sim::world::World, id: BuildingId) -> Vec<
     let Some(fp) = world.footprint(id) else { return Vec::new() };
     let (lo, hi) = fp.polygon.iter().fold((fp.center, fp.center), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
     let r = Vec2::splat(ABUT + 0.5);
-    world.lot_memory.near(lo - r, hi + r).into_iter().filter(|t| t.kind == TraceKind::Demolished && t.floors > 0 && t.outline.len() >= 3 && !fp.contains(t.at)).collect()
+    world.lot_memory.near(lo - r, hi + r).into_iter().filter(|t| t.kind == TraceKind::Demolished && t.floors > 0 && t.tick > b.built_tick && t.outline.len() >= 3 && !fp.contains(t.at)).collect()
 }
 
 /// The old slab of trace `t` on vacant lot `lot_poly`, at fade `stage`

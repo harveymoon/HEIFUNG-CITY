@@ -66,7 +66,7 @@ pub struct Layout {
 /// Two rows leave at least this much garden between them, m, and at most
 /// this much: on a deeper block a developer builds along one of its streets.
 const GARDEN: f32 = 12.0;
-const GARDEN_MOST: f32 = 48.0;
+const GARDEN_MOST: f32 = 84.0;
 /// Clear ground along the garden's walk and in through the gate, m each side.
 const WAY: f32 = 2.0;
 /// A street that runs out of line with the row moves a building at most
@@ -580,11 +580,25 @@ mod tests {
     /// in between.
     #[test]
     fn a_deep_block_is_built_along_one_street() {
-        for depth in [70.0, 95.0, 130.0] {
+        for depth in [70.0, 95.0, 130.0, 170.0] {
             let l = lay_out(&block(150.0, depth, 15.0, &[], 0.0), &tower(), 4, 12).into_iter().next().expect("a layout");
             let gap = l.blocks.iter().map(|a| l.blocks.iter().map(|b| (a.at - b.at).dot(l.facing).abs()).fold(0.0, f32::max)).fold(0.0, f32::max) - tower().half.y * 2.0;
             assert!(gap <= GARDEN_MOST, "{gap} m between the rows of a block {depth} m deep");
-            assert_eq!(l.blocks.iter().any(|b| b.far), depth < 100.0, "{depth}");
+            assert_eq!(l.blocks.iter().any(|b| b.far), depth < 150.0, "{depth}");
+        }
+    }
+
+    /// The square blocks a new town begins with, 124 m on a side, hold an
+    /// estate of any design.
+    #[test]
+    fn a_new_towns_block_holds_every_design() {
+        use crate::housing::BlockPlan;
+        for plan in BlockPlan::ALL.into_iter().filter(|p| !p.is_house()) {
+            for turn in [0.0, 0.8] {
+                let l = lay_out(&block(123.6, 123.6, 15.45, &[], turn), &plan.fit(), 4, 12);
+                let n = l.first().map_or(0, |l| l.blocks.len());
+                assert!(n >= 4, "{plan:?}: {n}");
+            }
         }
     }
 

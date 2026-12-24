@@ -22,9 +22,10 @@ pub enum HousingBar {
 
 /// Days a house stands before anyone buys it for its plot.
 const OLD_DAYS: u64 = 20;
-/// The ground, with what stands on it, costs at most this share of what the
-/// estate's homes sell for: empty land, or a street of few and cheap homes.
-const GROUND_SHARE: f64 = 0.22;
+/// What stands on the ground, bought to be pulled down, costs at most this
+/// share of what the new homes are worth: empty land, or a street of few and
+/// cheap homes. (The ground itself is paid for by whoever buys a home on it.)
+const OLD_SHARE: f64 = 0.15;
 /// Blocks of plots measured for one estate, the most promising first.
 const TRIES: usize = 6;
 /// The steepest its garden may fall, m per m: a planted bank between two
@@ -344,16 +345,13 @@ impl World {
         // No more of them than the city and the district have room for.
         let district = self.lots.get(q.lots[0]).and_then(|l| self.districts.story_at(l.center)).map_or(0, |d| d.id);
         let fits = |n: usize, m2: f32| room.is_none_or(|(city, by)| city.has_room(CITY_SHARE, n, m2) && by.get(&district).is_some_and(|t| t.has_room(q.custom.share, n, m2)));
-        let Some(most) = (MIN_BLOCKS..=order.most.unwrap_or(MAX_BLOCKS).clamp(MIN_BLOCKS, MAX_BLOCKS)).rev().find(|n| fits(*n, *n as f32 * plot_m2(plan))) else { return vec![Err("the district or the city has its share of estates")] };
-        let sites = if plan.is_house() { self.house_rows(q, plan, most) } else { self.laid_blocks(q, plan, most) };
-        if sites.is_empty() {
-            return vec![Err("no room for four of them in rows")];
-        }
+        const SHARE: &str = "the district or the city has its share of estates";
+        let Some(mut most) = (MIN_BLOCKS..=order.most.unwrap_or(MAX_BLOCKS).clamp(MIN_BLOCKS, MAX_BLOCKS)).rev().find(|n| fits(*n, *n as f32 * plot_m2(plan))) else { return vec![Err(SHARE)] };
         let fine = |s: HousingSite| {
             if !fits(s.plots.len(), crate::geom::polygon_area(&s.outline).abs() * 0.95) {
-                Err("the district or the city has its share of estates")
+                Err(SHARE)
             } else if order.bar != HousingBar::Any && !self.ground_pays(&s) {
-                Err("the homes would not pay for the ground")
+                Err("the homes would not pay for what stands there")
             } else if order.near.is_some_and(|(at, r)| s.center().distance(at) > r + 60.0) {
                 Err("too far off")
             } else if self.estate.housing.values().any(|e| e.design.plan == plan && layout::apart(&e.site, &s.outline) < SAME_DESIGN_M) {
@@ -364,7 +362,19 @@ impl World {
                 Ok(s)
             }
         };
-        sites.into_iter().map(|s| s.and_then(fine)).collect()
+        loop {
+            let sites = if plan.is_house() { self.house_rows(q, plan, most) } else { self.laid_blocks(q, plan, most) };
+            if sites.is_empty() {
+                return vec![Err("no room for four of them in rows")];
+            }
+            let sites: Vec<_> = sites.into_iter().map(|s| s.and_then(fine)).collect();
+            // On a deep block they take more ground than it seemed: fewer, in
+            // one row, take less.
+            if most == MIN_BLOCKS || sites.iter().any(|s| s.is_ok()) || !sites.iter().any(|s| s.as_ref().is_err_and(|e| *e == SHARE)) {
+                return sites;
+            }
+            most = (most / 2).max(MIN_BLOCKS);
+        }
     }
 
     /// The buildings of each estate that shares one ground, which is graded
@@ -401,6 +411,29 @@ impl World {
         Grade::of(&plots, &streets, None)
     }
 
+    /// PROBE (r46): what stands on every estate the plots under `bar` would
+    /// hold, and what the estate is worth.
+    pub fn r46_prices(&self, bar: HousingBar) -> String {
+        let mut out = String::new();
+        for q in self.housing_quarters(bar, None) {
+            for plan in q.custom.plans {
+                for s in self.laid_blocks(&q, *plan, MAX_BLOCKS).into_iter().flatten() {
+                    let d = s.design(0, true);
+                    let homes = d.homes() as f64 * s.plots.len() as f64;
+                    let ground: f64 = s.lots.iter().map(|l| self.land_price(*l)).sum();
+                    let old = self.plots_price(&s.lots) - ground;
+                    let worth = homes * crate::world::estate::price::unit_worth(s.tier);
+                    let b = |f: fn(&Building) -> f64| s.lots.iter().filter_map(|l| self.buildings.get(self.lots[*l].building?)).map(f).sum::<f64>();
+                    out += &format!(
+                        "{plan:?} {}x{} {:?} at ({:.0},{:.0}): {} plots, homes {homes} for {}, floors now {:.1}, jobs {}, households {}, old {:.2}M / new {:.2}M = {:.2}; ground {:.2}M, value {:.2}, steep {}\n",
+                        s.plots.len(), s.floors, s.tier, s.center().x, s.center().y, s.lots.len(), b(|b| b.homes as f64), b(|b| b.floors as f64) / s.lots.len() as f64, b(|b| b.jobs as f64), self.living_on(&s), old / 1e6, worth / 1e6, old / worth, ground / 1e6, self.lot_value(s.lots[0]), !self.landscape.is_flat() && self.too_steep(&s),
+                    );
+                }
+            }
+        }
+        out
+    }
+
     /// PROBE (r46): every way to lay out an estate of `plan` anywhere, with
     /// what its ground would be graded from, as JSON lines.
     pub fn r46_sites(&self, plan: BlockPlan) -> String {
@@ -429,10 +462,11 @@ impl World {
         out
     }
 
-    /// Do the homes on `s` pay for its ground and what stands there?
+    /// Do the homes on `s` pay for what stands there today?
     fn ground_pays(&self, s: &HousingSite) -> bool {
         let homes = s.design(0, true).homes() as f64 * s.plots.len() as f64;
-        self.plots_price(&s.lots) <= homes * crate::world::estate::price::unit_worth(s.tier) * GROUND_SHARE
+        let ground: f64 = s.lots.iter().map(|l| self.land_price(*l)).sum();
+        self.plots_price(&s.lots) - ground <= homes * crate::world::estate::price::unit_worth(s.tier) * OLD_SHARE
     }
 
     /// What `plan` would be on `lots`: its floors and its tier; `None` where

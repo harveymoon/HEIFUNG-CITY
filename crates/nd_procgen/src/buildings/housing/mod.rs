@@ -125,6 +125,15 @@ pub(super) fn settle(g: &mut Geometry, b: &BlockLook) {
     move_spots(g, |p| grade.at(p) - pad);
 }
 
+/// The lawn of an estate's garden runs on from plot to plot: long grass and
+/// flower borders (`ground_detail`) along its outside only, not along the
+/// lot lines inside it. A row of houses keeps its fences and theirs.
+pub fn one_lawn(sites: &mut crate::ground_detail::Sites, e: &HousingEstate) {
+    if !e.design.plan.is_house() {
+        sites.keep_borders(|p| plot::outside(e, p));
+    }
+}
+
 /// Stand something drawn on level ground (a gate, a shop) on that ground as
 /// level as it was drawn, at the height of the ground at `at`.
 fn stand(g: &mut Geometry, b: &BlockLook, at: Vec2, draw: impl FnOnce(&mut Geometry)) {

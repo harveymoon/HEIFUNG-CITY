@@ -818,6 +818,21 @@ mod lot_fill_tests {
         assert!(off_pad > 0, "some lot vertices sit off the pad (else this proves nothing)");
     }
 
+    /// [r46-estates] A block of a housing estate lies in the garden its own
+    /// drawing lays over the whole plot: no gravel under the lawns.
+    #[test]
+    fn a_plot_of_an_estate_takes_no_gravel() {
+        let mut w = World::new(nd_sim::WorldConfig::default());
+        nd_sim::scenarios::demo_district(&mut w);
+        let lot = w.lots.iter().filter(|(_, l)| l.usable() && l.building.is_none() && l.park.is_none()).map(|(id, _)| id).min().expect("an empty lot");
+        w.build_on(lot);
+        let fill = |w: &World| fill_of(w, &w.dense_ground(), lot, &w.lots[lot], &[]);
+        assert!(matches!(fill(&w), LotFill::Gravel | LotFill::Apron), "{:?}", fill(&w));
+        let b = w.lots[lot].building.unwrap();
+        w.buildings[b].plot.housing = Some(nd_sim::housing::HousingPlot { estate: Default::default(), no: 1, shops: 0 });
+        assert_eq!(fill(&w), LotFill::None);
+    }
+
     /// [r15-lots] (F8) A wedge of a lot fanning out behind a curve, built
     /// on: its gravel is the apron by the street, not the whole fan.
     #[test]

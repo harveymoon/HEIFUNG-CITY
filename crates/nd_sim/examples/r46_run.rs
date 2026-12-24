@@ -124,7 +124,7 @@ fn main() {
         let l = &w.estate.housing_log; // [housing]
         put("share", city.share() as f64); // [housing]
         line.push(format!("\"by_district\": {{{}}}", by.iter().map(|(d, t)| format!("\"{d:?}\": {:.3}", t.share())).collect::<Vec<_>>().join(", "))); // [housing]
-        line.push(format!("\"log\": {{\"started\": {}, \"finished\": {}, \"stopped\": {}, \"resumed\": {}, \"taken_over\": {}}}", l.started, l.finished, l.stopped, l.resumed, l.taken_over)); // [housing]
+        line.push(format!("\"log\": {{\"started\": {}, \"finished\": {}, \"stopped\": {}, \"resumed\": {}, \"taken_over\": {}, \"empty\": {}}}", l.started, l.finished, l.stopped, l.resumed, l.taken_over, l.empty)); // [housing]
         let es: Vec<String> = w.estate.housing.values().map(|e| { let (stand, lived) = w.housing_lived_in(e); format!("{{\"name\": \"{}\", \"plan\": \"{:?}\", \"blocks\": {}, \"floors\": {}, \"state\": \"{}\", \"phase\": \"{}/{}\", \"homes\": {}, \"sold\": {}, \"stand\": {stand}, \"lived\": {lived}, \"price\": {:.0}, \"money\": {:.0}, \"loan\": {:.0}, \"wait\": {}, \"started\": {}, \"stops\": {}}}", e.name, e.design.plan, e.blocks.len(), e.design.floors, if w.housing_stands_empty(e) { "empty" } else { e.state.key() }, e.phase + 1, e.phases(), e.homes(), e.sales.sold, e.sales.price, e.sales.money, e.sales.loan, e.sales.buyers.len(), e.started_day, e.sales.stops) }).collect(); // [housing]
         line.push(format!("\"estates\": [{}]", es.join(", "))); // [housing]
         println!("{{{}}}", line.join(", "));

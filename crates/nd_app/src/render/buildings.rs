@@ -131,6 +131,10 @@ pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world:
     // [r36-ground] Its lawns, beds and yards for the near ground detail.
     let mut sites = nd_procgen::ground_detail::Sites::default();
     nd_procgen::ground_detail::collect(&g, nd_procgen::ground_detail::Owner { land_use: Some(b.land_use), wear: building_wear(world, styles, id), seed: b.seed }, &mut sites);
+    // [r46-estates] The garden of an estate is one lawn over many plots.
+    if let Some((_, e, _)) = world.housing_of(id) {
+        nd_procgen::buildings::housing::one_lawn(&mut sites, e);
+    }
     geo.append(&g);
     Some((top, ghost_tris, yard, sites))
 }

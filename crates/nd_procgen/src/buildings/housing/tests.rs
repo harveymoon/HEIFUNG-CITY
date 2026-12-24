@@ -172,7 +172,7 @@ fn a_garden_lies_on_the_ground_its_plots_share() {
         let mut styles = StyleBook::default();
         styles.refresh(&w, &BuildingRules::default());
         let (grade, level) = hill(&w, id);
-        assert!(grade.steepest() > 0.03 && grade.steepest() < 0.25, "{plan:?}: steepest {}", grade.steepest());
+        assert!(grade.steepest() > 0.03 && grade.steepest() < 0.45, "{plan:?}: steepest {}", grade.steepest());
         let e = w.estate.housing[id].clone();
         for b in blocks(&w, id) {
             let pad = level(b);
@@ -202,6 +202,81 @@ fn a_garden_lies_on_the_ground_its_plots_share() {
             assert!((top(&flat) - top(&g)).abs() < 1e-3, "{plan:?}: {} and {}", top(&flat), top(&g));
         }
     }
+}
+
+/// The garden is one lawn: no long grass and no flowers along the lot lines
+/// that cross it, nothing on its path, flowers in its beds.
+#[test]
+fn a_garden_is_one_lawn() {
+    use crate::ground_detail::{collect, generate, Ground, Look, Owner, Sites};
+    for (spec, plan) in PLANS.into_iter().filter(|p| !p.1.is_house()) {
+        let (mut w, id) = town(spec, plan, 3);
+        w.finish_housing(id, u8::MAX);
+        let mut styles = StyleBook::default();
+        styles.refresh(&w, &BuildingRules::default());
+        let (grade, level) = hill(&w, id);
+        let e = &w.estate.housing[id];
+        let (from, len) = (e.walk[0], e.walk[0].distance(e.walk[1]));
+        let along = (e.walk[1] - from) / len;
+        let on_path = |p: &[f32; 3]| {
+            let q = Vec2::new(p[0], p[2]) - from;
+            q.dot(along) > 0.5 && q.dot(along) < len - 0.5 && q.perp_dot(along).abs() < 1.2
+        };
+        let (mut beds, mut plants) = (0, 0);
+        for b in blocks(&w, id) {
+            let g = drawn_on(&w, &styles, b, Some((&grade, level(b))));
+            let mut sites = Sites::default();
+            collect(&g, Owner { land_use: Some(LandUse::Residential), wear: 0.2, seed: 5 }, &mut sites);
+            let lot = &w.lots[w.buildings[b].lot].polygon;
+            let mid = |b: &(Vec3, Vec3, u16)| Vec2::new((b.0.x + b.1.x) * 0.5, (b.0.z + b.1.z) * 0.5);
+            let astray: Vec<Vec2> = sites.borders.iter().map(mid).filter(|m| distance_to_boundary(*m, lot) > 0.1).collect();
+            assert!(astray.is_empty(), "{plan:?}: {} edges of the lawn inside it, one at {}", astray.len(), astray[0]);
+            one_lawn(&mut sites, e);
+            assert!(sites.borders.iter().map(mid).all(|m| distance_to_boundary(m, &e.site) < 0.8), "{plan:?}: an edge along a lot line inside the estate");
+            let out = generate(&sites, Look { climate: nd_sim::Climate::Temperate, density: 1.0 });
+            let on: Vec<&[f32; 3]> = out.positions.iter().zip(&out.aux).filter(|(p, x)| x[0] == 0.0 && on_path(p)).map(|x| x.0).collect();
+            assert!(on.is_empty(), "{plan:?}: {} roots on the path, one at {:?}", on.len(), on[0]);
+            beds += sites.sites.iter().filter(|s| s.ground == Ground::Bed).count();
+            plants += out.indices.len() / 3;
+        }
+        assert!(beds > 0 && plants > 2000, "{plan:?}: {beds} pieces of bed, {plants} triangles of plants");
+    }
+}
+
+/// What was pulled down before an estate was built leaves no mark on its
+/// walls; what goes afterwards does.
+#[test]
+fn new_walls_carry_no_ghosts() {
+    use nd_sim::lot_memory::{Trace, TraceKind};
+    let (mut w, id) = town(ResidentialSpec::Kowloon, BlockPlan::Tower, 3);
+    w.clock.tick = 4000;
+    w.finish_housing(id, u8::MAX);
+    let b = blocks(&w, id)[0];
+    let lot = w.footprint(b).unwrap().into_owned();
+    // A house on the ground beside its plot.
+    let (edge, out) = (lot.polygon[0], (lot.polygon[0] - lot.center).normalize());
+    let at = edge + out * 6.0;
+    let house = |tick: u64| Trace {
+        id: 0,
+        kind: TraceKind::Demolished,
+        tick,
+        built: 0,
+        at,
+        outline: block_of(at.x - 5.0, at.y - 5.0, 10.0, 10.0),
+        floors: 3,
+        land_use: LandUse::Residential,
+        business: None,
+        name: "Rust Row".into(),
+        seed: 4,
+        reason: nd_sim::buildings::DemolitionReason::Bulldozed,
+        unit: None,
+        now: None,
+        building: BuildingId::default(),
+    };
+    w.lot_memory.record(house(3000), None);
+    assert_eq!(crate::lot_memory::ghost_traces(&w, b).len(), 0, "gone before it was built");
+    w.lot_memory.record(house(5000), None);
+    assert_eq!(crate::lot_memory::ghost_traces(&w, b).len(), 1, "gone since");
 }
 
 /// A suburb's houses are one plan with small changes: some built the other

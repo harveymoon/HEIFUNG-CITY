@@ -76,7 +76,7 @@ impl World {
     }
 
     /// Households living on the plots of `s`.
-    fn living_on(&self, s: &HousingSite) -> usize {
+    pub(super) fn living_on(&self, s: &HousingSite) -> usize {
         s.lots.iter().filter_map(|l| self.lots.get(*l).and_then(|l| l.building)).filter_map(|b| self.buildings.get(b)).map(|b| b.households.len()).sum()
     }
 

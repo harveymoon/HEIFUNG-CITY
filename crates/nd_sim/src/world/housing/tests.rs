@@ -334,13 +334,14 @@ fn estates_never_take_over_the_town() {
     }
 }
 
-/// New ground in a district that builds estates: a developer signs for a part
-/// of it before ordinary builders have filled its blocks, while the town
-/// wants homes; where homes stand open nobody does.
+/// New ground in a district that builds estates, of towers or of houses: a
+/// developer signs for a part of it before ordinary builders have filled its
+/// blocks, while the town wants homes; where homes stand open nobody does.
 #[test]
 fn a_developer_has_the_first_pick_of_open_ground() {
-    for (homes, some) in [(900, true), (0, false)] {
-        let mut w = blocks(4, 3, ResidentialSpec::Kowloon, 0..4);
+    use ResidentialSpec::*;
+    for (spec, homes, some) in [(Kowloon, 900, true), (Lantern, 900, true), (SkylineLuxe, 900, true), (Suburban, 900, true), (Garden, 900, true), (Kowloon, 0, false), (Suburban, 0, false)] {
+        let mut w = blocks(4, 3, spec, 0..4);
         w.config.max_builds_per_interval = 4;
         for k in 0..12 {
             w.clock.tick += 60;
@@ -352,7 +353,7 @@ fn a_developer_has_the_first_pick_of_open_ground() {
                 break;
             }
         }
-        assert_eq!(!w.estate.housing.is_empty(), some, "{homes} homes wanted");
+        assert_eq!(!w.estate.housing.is_empty(), some, "{spec:?}, {homes} homes wanted");
         assert!(w.buildings.values().filter(|b| b.plot.housing.is_none()).count() < w.lots.len() / 2);
     }
 }

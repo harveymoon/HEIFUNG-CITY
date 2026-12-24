@@ -43,8 +43,9 @@ every building wants to be noticed.
 - None within 300 m of another of the same plan (`SAME_DESIGN_M`).
 - Open ground first: where plots are zoned for homes in such a district, a developer looks at them
   before the day's next houses go up there (`World::housing_first_pick`). A street of old houses only on
-  one night in ten while the town is short of homes, when the new homes pay for the old ones
-  (`ground_pays`) and the people there have somewhere to go (`can_rehouse`); they get notice like
+  one night in ten while the town is short of homes, when the new homes pay for the old ones (what is
+  pulled down costs at most 15% of what goes up, `ground_pays`; the ground itself is paid for by whoever
+  buys a home on it) and the people there have somewhere to go (`can_rehouse`); they get notice like
   everybody who is bought out.
 
 ## The same building, exactly
@@ -66,7 +67,9 @@ podiums and the tower developers pass it by.
 
 `layout::lay_out` reads the ground a developer could have (plots side by side, with the backland nobody
 zoned between them) on a grid along each street front and looks for the most columns of buildings that
-fit in one row or two around a garden of at least 12 m. Someone who will not sell is built around. All
+fit in one row or two around a garden 12 to 84 m deep: the square blocks a new town begins with, 124 m on
+a side, hold eight towers. Someone who will not sell is built around. Where only the limits stand in the
+way of a large estate, the developer looks for one of half the size. All
 buildings face the way of the gate's street. Every plot has a street at its own front, and a van gets in
 (`World::estate_lot`, the rules every lot follows). `replat` makes the plots lots and parcels like any
 others, painted in the master plan, so a rebuild of the zoning keeps them. Houses keep the plots there
@@ -81,6 +84,18 @@ buildings would fall more than 45 in 100, or the garden's path or the way in mor
 (`BANK`, `PATH`). `Ground::floor` answers how high a lot is at a point, for
 every kind of lot; `lot_ground::set_on_floor` cuts what is drawn flat (lawns, paths, drives) along the
 creases of that ground and sets it down, the building itself stays upright and level.
+
+## The garden
+
+One lawn for the whole estate, without a border along the inner lot lines (`housing::one_lawn`), a path
+from the gate and around, trees along it, benches with a flower bed behind them, lamps. A garden with
+room for it has a ball court beside the path (`Plot::court`), a deep one a grove. Every plot draws its own
+part of all this, and what stands across a lot line is drawn by the plot its middle is on, so an estate
+half built has half a garden. Lamp posts on any lot light the ground and the walls around them like the
+street's own (`street_look::LotLamps`).
+
+New walls are clean: they do not wear the marks of the houses that stood there before
+(`lot_memory::ghost_traces`), and grime comes with the years like on any other building.
 
 ## Phases
 
@@ -102,10 +117,15 @@ city's own (`world/builders.rs`).
    free in town and what the estates offer, a new home counting three times an old one, more when it is
    cheap, less when the first blocks stand dark, the site has stood still before or there is a ruin in
    town. The price moves with the sales, between 70% and 115% of what the home is worth.
+   Three in ten homes go to families of the town, who wait for theirs and move in when their block is
+   finished; the others to people who are still on their way: a newcomer who can pay for one goes to a
+   home that was bought (`bought_home`).
 5. **Stopping.** A load that cannot be paid for three days, or a phase that finds no money in twelve,
    and the crews go home: bare frames, cranes that stand still, torn netting, weeds. Families of the town
-   who bought off the plan wait; it wears on their mood and they say so.
-6. **Or it is finished and stands empty**: under 35% lived in ten days after the last block.
+   who bought off the plan wait; it wears on their mood and they say so. People without a home put their
+   tents up behind the hoarding.
+6. **Or it is finished and stands empty**: under 35% lived in ten days after the last block, and the
+   news says so.
 7. **Ways out.** Homes sell again as the town grows into it and the cranes turn; another tower developer
    buys it after ten days for 35% of what was sunk into it, once the town wants the homes; the player pays
    to have it finished (a tenth down, as in every buy-out, and the treasury is paid back first from what

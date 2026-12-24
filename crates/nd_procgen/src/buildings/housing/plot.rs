@@ -19,6 +19,12 @@ const DRIVE: f32 = 2.3;
 const DOOR: f32 = 1.2;
 /// Half the gap the gate needs in the street's wall and between the shops.
 const GATE: f32 = 3.6;
+/// The ball court of a deep garden, m along its hoops and across.
+const COURT: Vec2 = Vec2::new(18.0, 9.4);
+/// How far down that is set from where a vacant lot's lies, m.
+const COURT_SINK: f32 = 0.11;
+/// Trees off the paths stand about this far apart, m.
+const GROVE: f32 = 11.5;
 /// The forecourt between the shops and the street, m, and the room left in
 /// front of a lobby.
 const FORECOURT: f32 = 2.5;
@@ -42,6 +48,11 @@ enum Side {
     Outer,
     /// Another plot of the estate.
     Inner,
+}
+
+/// Does `p` (world), on the edge of a plot, lie on the estate's own outline?
+pub(super) fn outside(e: &HousingEstate, p: Vec2) -> bool {
+    distance_to_boundary(p, &e.site) < 0.7
 }
 
 /// One plot in the frame the whole estate shares: the origin where the
@@ -93,7 +104,6 @@ impl<'a> Plot<'a> {
 
     /// Its edges and what each runs along.
     fn sides(&self) -> Vec<(Face, Side)> {
-        let site: Vec<Vec2> = self.e.site.iter().map(|p| self.c.frame.to_local(*p)).collect();
         self.c
             .faces(&self.c.lot_poly)
             .into_iter()
@@ -102,7 +112,7 @@ impl<'a> Plot<'a> {
                 let street = self.c.street_edges.iter().any(|[a, b]| (*b - *a).normalize_or_zero().dot(f.tangent).abs() > 0.94 && nd_sim::geom::project_on_segment(f.mid(), *a, *b).1.distance(f.mid()) < 0.8);
                 let side = if street {
                     Side::Street
-                } else if distance_to_boundary(f.mid(), &site) < 0.7 {
+                } else if outside(self.e, self.c.frame.to_world(f.mid().x, f.mid().y)) {
                     Side::Outer
                 } else {
                     Side::Inner
@@ -122,9 +132,37 @@ impl<'a> Plot<'a> {
         if self.front_row() { (self.at.y - self.half.y, self.at.y + self.half.y) } else { (self.at.y + self.half.y, self.at.y - self.half.y) }
     }
 
-    /// Is `p` on this plot, `r` m clear of every building, path and drive?
+    /// The playground: in the gap across from the gate, its middle and its
+    /// radius.
+    fn playground(&self) -> Option<(Vec2, f32)> {
+        let gap = self.all.iter().filter(|b| b.y > 0.0).map(|b| (b.x - self.gate[0].x).abs() - self.half.x).fold(f32::MAX, f32::min);
+        let r = if gap == f32::MAX { 4.2 } else { (gap - 0.8).min(4.6) };
+        let at = Vec2::new(self.gate[0].x, WALK + 1.0 + r);
+        (r >= 2.6 && ngon(at.x, at.y, r, 8, 0.0).iter().all(|q| point_in_polygon(*q, &self.ground()))).then_some((at, r))
+    }
+
+    /// The ball court, where the garden is deep enough for one: behind the
+    /// building of the front row farthest from the gate, on its outer side,
+    /// this side of the path or across it. Its middle; its hoops stand along
+    /// `v`.
+    fn court(&self) -> Option<Vec2> {
+        let away = |b: &Vec2| (b.x - self.gate[0].x).abs();
+        let b = self.all.iter().filter(|b| b.y < 0.0).max_by(|a, b| away(a).total_cmp(&away(b)))?;
+        let u = b.x + (b.x - self.gate[0].x).signum() * (DOOR + 2.0 + COURT.y * 0.5);
+        let half = Vec2::new(COURT.y, COURT.x) * 0.5;
+        let ground = self.ground();
+        [-1.0f32, 1.0].into_iter().map(|q| Vec2::new(u, q * (WALK + 5.0 + half.y))).find(|at| {
+            let clear = |b: &Vec2| (*at - *b).abs().cmpgt(self.half + half + Vec2::new(2.0, 3.0)).any();
+            self.all.iter().all(clear) && rect(at.x, at.y, half.x + 1.2, half.y + 1.2).iter().all(|q| point_in_polygon(*q, &ground))
+        })
+    }
+
+    /// Is `p` on this plot, `r` m clear of every building, path and drive,
+    /// off the playground and the court?
     fn free(&self, p: Vec2, r: f32) -> bool {
-        point_in_polygon(p, &self.c.lot_poly)
+        let played_on = self.playground().is_some_and(|(q, rq)| p.distance(q) < rq + r.min(0.9)) || self.court().is_some_and(|q| (p - q).abs().cmplt(Vec2::new(COURT.y, COURT.x) * 0.5 + Vec2::splat(1.0 + r.min(1.5))).all());
+        !played_on
+            && point_in_polygon(p, &self.c.lot_poly)
             && self.all.iter().all(|b| {
                 let q = (p - *b).abs();
                 let clear = q.x > self.half.x + r || q.y > self.half.y + r;
@@ -253,8 +291,30 @@ fn planting(g: &mut Geometry, p: &Plot, shops: bool) {
             let w = f.to_world(by.x, by.y);
             match (i + (q > 0.0) as i32) % 3 {
                 0 => lamp_post_in(g, c, by, 3.6, mul(pal.lamp, 1.1)),
-                1 => bench_world(g, w, along_street + if q > 0.0 { 0.0 } else { std::f32::consts::PI }, pal.wood, mul(pal.steel, 0.5)),
+                1 => {
+                    bench_world(g, w, along_street + if q > 0.0 { 0.0 } else { std::f32::consts::PI }, pal.wood, mul(pal.steel, 0.5));
+                    // A flower bed behind it, between the two trees.
+                    let (u0, u1) = (by.x - step * 0.5 + 1.1, by.x + step * 0.5 - 1.1);
+                    let (v0, v1) = (q * (WALK + 1.35), q * (WALK + 2.45));
+                    let bed = p.part(u0, u1, v0, v1);
+                    if bed.len() >= 3 && [(u0, v0), (u1, v0), (u1, v1), (u0, v1)].iter().all(|(u, v)| p.free(Vec2::new(*u, *v), 0.25)) {
+                        p.lay(g, Mulch, &bed, YARD_Y, mul(pal.dirt, 0.75));
+                    }
+                }
                 _ => g.lod(Lod::Mid, |g| bin_world(g, w, [0.16, 0.24, 0.19])),
+            }
+        }
+    }
+    // A deep garden has more of them, farther apart, off the paths.
+    let n = (p.walk / GROVE).round().max(1.0) as i32;
+    for k in 1..4i32 {
+        for i in 0..=n {
+            for q in [-1.0f32, 1.0] {
+                let h = |s: u64| p.s.u(0x6E0 + (((k * 64 + i) as u64) << 3 | (q > 0.0) as u64) * 7 + s) - 0.5;
+                let at = Vec2::new((i as f32 + 0.25 * (k & 1) as f32) * p.walk / n as f32, q * (WALK + 2.0 + k as f32 * GROVE)) + Vec2::new(h(0), h(1)) * 4.0;
+                if h(2) < 0.3 && p.free(at, 4.0) && distance_to_boundary(at, &p.ground()) > 3.0 {
+                    tree_in(g, f, pal, at, 5.0 + 2.0 * h(3), 6.0, leaf(k * 31 + i));
+                }
             }
         }
     }
@@ -286,12 +346,19 @@ fn planting(g: &mut Geometry, p: &Plot, shops: bool) {
             }
         }
     }
-    // The playground lies in the gap across from the gate.
-    let gap = p.all.iter().filter(|b| b.y > 0.0).map(|b| (b.x - p.gate[0].x).abs() - p.half.x).fold(f32::MAX, f32::min);
-    let r = if gap == f32::MAX { 4.2 } else { (gap - 0.8).min(4.6) };
-    let at = Vec2::new(p.gate[0].x, WALK + 1.0 + r);
-    if r >= 2.6 && ngon(at.x, at.y, r, 8, 0.0).iter().all(|q| point_in_polygon(*q, &p.ground())) && point_in_polygon(at + Vec2::new(-0.01, 0.0), &c.lot_poly) {
+    // What lies on two plots is drawn by the one its middle is on.
+    let mine = |at: Vec2| point_in_polygon(at + Vec2::new(-0.01, 0.0), &c.lot_poly);
+    if let Some((at, r)) = p.playground().filter(|x| mine(x.0)) {
         super::super::park_playground(g, &mut nd_sim::rng_for(p.e.design.seed, 0x91A), f.to_world(at.x, at.y), r, f.yaw() - std::f32::consts::FRAC_PI_2, c.tier, pal);
+    }
+    if let Some(at) = p.court().filter(|at| mine(*at)) {
+        let mut one = Geometry::default();
+        crate::vacant::ball_court(&mut one, f.to_world(at.x, at.y), f.inward, COURT.x, COURT.y, pal, p.e.design.seed);
+        // (Drawn for a vacant lot, over its paving.)
+        for (_, m) in one.meshes_mut() {
+            m.positions.iter_mut().for_each(|p| p[1] -= COURT_SINK);
+        }
+        g.append(&one);
     }
 }
 

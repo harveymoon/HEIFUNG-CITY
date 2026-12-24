@@ -254,7 +254,7 @@ fn planter(g: &mut Geometry, p: Vec2, yaw: f32, side: f32, pal: &Palette) {
 
 /// A painted ball court `l` by `w`: the playing ground, its lines, a hoop
 /// at each end, a mesh fence along the long sides.
-fn ball_court(g: &mut Geometry, mid: Vec2, along: Vec2, l: f32, w: f32, pal: &Palette, seed: u64) {
+pub(crate) fn ball_court(g: &mut Geometry, mid: Vec2, along: Vec2, l: f32, w: f32, pal: &Palette, seed: u64) {
     let across = along.perp();
     let yaw = along.y.atan2(along.x);
     let at = |a: f32, b: f32| mid + along * a + across * b;

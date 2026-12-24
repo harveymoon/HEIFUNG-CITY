@@ -121,7 +121,7 @@ impl BlockPlan {
         match self {
             BlockPlan::Tower => f(23.0, 17.0, 8.5, (6.0, 16.0), 6.0),
             BlockPlan::Slab => f(36.0, 13.0, 8.5, (6.0, 16.0), 6.0),
-            BlockPlan::Walkup => f(27.0, 10.5, 4.5, (4.5, 12.0), 4.5),
+            BlockPlan::Walkup => f(27.0, 10.5, 4.5, (3.6, 12.0), 4.5),
             BlockPlan::Luxe => f(24.0, 22.0, 9.5, (9.0, 22.0), 7.0),
             BlockPlan::House => f(9.6, 9.4, 6.0, (2.4, 9.0), 6.0),
         }

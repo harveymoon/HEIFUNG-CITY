@@ -118,6 +118,15 @@ impl Sites {
         }
     }
 
+    /// Keep only the lawns' borders for which `keep` says so of their middle:
+    /// where a lawn runs on over the lot line the mower misses nothing.
+    pub fn keep_borders(&mut self, keep: impl Fn(Vec2) -> bool) {
+        self.borders.retain(|(a, b, _)| {
+            let m = (*a + *b) * 0.5;
+            keep(Vec2::new(m.x, m.z))
+        });
+    }
+
     /// The middle of their bounds.
     pub fn centre(&self) -> Vec3 {
         (self.lo + self.hi) * 0.5
@@ -321,7 +330,19 @@ pub fn collect(g: &Geometry, owner: Owner, out: &mut Sites) {
             let tri = [Vec3::from(m.positions[ia]), Vec3::from(m.positions[ib]), Vec3::from(m.positions[ic])];
             let n = (tri[1] - tri[0]).cross(tri[2] - tri[0]);
             let area = n.length() * 0.5;
-            if area < 0.05 || n.y.abs() < 0.92 * n.length() {
+            if n.y.abs() < 0.92 * n.length() {
+                continue;
+            }
+            // A lawn's outline counts every piece of it, however thin (a
+            // lawn bent over a slope is cut into many).
+            if kind == Some(Ground::Lawn) {
+                for (p, q, third) in [(tri[0], tri[1], tri[2]), (tri[1], tri[2], tri[0]), (tri[2], tri[0], tri[1])] {
+                    let (kp, kq) = (qkey(p), qkey(q));
+                    let k = if kp < kq { (kp, kq) } else { (kq, kp) };
+                    lawn_edges.entry(k).or_insert((p, q, 0, third)).2 += 1;
+                }
+            }
+            if area < 0.05 {
                 continue;
             }
             let col = |i: usize| m.colors.get(i).map_or([0.3, 0.3, 0.25], |c| [c[0], c[1], c[2]]);
@@ -358,13 +379,6 @@ pub fn collect(g: &Geometry, owner: Owner, out: &mut Sites) {
                 let near_kerb = sa > 0.05 && da.max(db).max(dc) > sa - 0.4;
                 if !near_back && !near_kerb {
                     continue;
-                }
-            }
-            if ground == Ground::Lawn {
-                for (p, q, third) in [(tri[0], tri[1], tri[2]), (tri[1], tri[2], tri[0]), (tri[2], tri[0], tri[1])] {
-                    let (kp, kq) = (qkey(p), qkey(q));
-                    let k = if kp < kq { (kp, kq) } else { (kq, kp) };
-                    lawn_edges.entry(k).or_insert((p, q, 0, third)).2 += 1;
                 }
             }
             out.sites.push(site);
@@ -669,10 +683,11 @@ pub fn generate(sites: &Sites, look: Look) -> MeshData {
         let per_m = (1.6 + 3.0 * owner.wear) * growth * look.density * if snow { 0.4 } else { 1.0 };
         let n = (len * per_m) as usize;
         for _ in 0..n.min(600) {
-            let t = pk.f();
-            // Hugging the line, a clump spilling a little over it.
-            let p = a.lerp(b, t) + side * pk.range(-0.05, 0.18);
-            if covers.over(p) {
+            let on = a.lerp(b, pk.f());
+            // Hugging the line, a clump spilling a little over it, but not
+            // where a path runs out over the lawn's edge.
+            let p = on + side * pk.range(-0.05, 0.18);
+            if covers.over(p) || covers.over(on + side * 0.1) {
                 continue;
             }
             let mut r = Pick::at(owner.seed, p, 0x77);
