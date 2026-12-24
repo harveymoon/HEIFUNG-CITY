@@ -1417,7 +1417,7 @@ impl Ground {
                     continue;
                 }
                 let d = (b - a) / len;
-                // Into the lot. ([r45-homes] Not simply toward its centre: in an
+                // Into the lot. ([r45-homes] Not simply toward its center: in an
                 // outline that turns in on itself an edge may have that behind
                 // it, and its wall was turned inside out.)
                 let inward = if crate::geom::polygon_area(&lot.polygon) > 0.0 { d.perp() } else { -d.perp() };
