@@ -1,6 +1,10 @@
 //! HEIFUNG://CITY: Bevy front end. The simulation lives in `nd_sim`; this
 //! crate renders it, drives it, and gives the player tools.
 
+// The remote's longest replies (a building's card) are one `json!` each, and
+// it takes a step of recursion a field.
+#![recursion_limit = "256"]
+
 mod air_select;
 mod rider_pose;
 mod assets;
