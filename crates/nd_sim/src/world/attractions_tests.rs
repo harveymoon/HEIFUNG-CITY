@@ -436,6 +436,7 @@ fn tourists_come_to_see_a_landmark_and_are_counted() {
         next_tick: u64::MAX,
         sights: 0,
         commuter: None,
+            passed: 0,
     });
     w.tourist_leg(tid, Goal::Sight(AttractionKind::Zoo), sight.pos);
     let mut minds = IdleMind;

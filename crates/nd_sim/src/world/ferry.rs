@@ -208,6 +208,7 @@ impl World {
                 next_tick: u64::MAX,
                 sights: 0,
                 commuter: Some(work),
+                passed: 0,
             });
             *self.ports.commuters_today.entry(terminal).or_insert(0) += 1;
             if via == Arrival::Rail {

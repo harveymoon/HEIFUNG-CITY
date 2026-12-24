@@ -6,10 +6,18 @@ use super::*;
 /// ridden as part of it (`route_path`), up to `SHORT_RUN` metres of them.
 const SHORT_PIECE: f32 = 12.0;
 const SHORT_RUN: f32 = 30.0;
-/// [r18-bikes] Where cars park at the kerb, the bike line runs this far
-/// inside the lane's outer edge (clear of the parked cars), metres.
-pub(in crate::world) const KERB_BIKE_INSET: f32 = 0.5;
-
+/// [r18-bikes] Where cars park at the curb, the bike line runs this far from
+/// it, clear of the parked cars, meters. [r45-crowd] So far that the nearer
+/// of two abreast has a hand's width between the handlebars and the cars
+/// (they stand 2.1 m out, `World::kerb_pose`): in the lane, with the traffic
+/// (`world/beside_cars.rs`). It ran along their doors, 2 m out.
+pub(in crate::world) const BESIDE_PARKED: f32 = 2.9;
+pub(in crate::world) const BESIDE_PARKED_ONCE: f32 = 2.0;
+/// [r45-crowd] The bike line on a footpath, right of its middle: whoever
+/// comes the other way, two abreast, has the other half. It ran 0.5 m left of
+/// it (`PATH_LINE_ONCE`), so the two ways rode at each other.
+pub(in crate::world) const PATH_LINE: f32 = 0.75;
+pub(in crate::world) const PATH_LINE_ONCE: f32 = 0.5;
 
 /// [r40-people] Ticks before someone cut off by water (`cut_off_by_water`)
 /// thinks again: as long as when the last boat has gone.
@@ -50,8 +58,8 @@ impl World {
         self.building_entrance(inside)
     }
 
-    /// [r4-metroloop] Someone waiting on a metro platform who goes
-    /// anywhere else comes up to the station's street entrance first: a
+    /// [r4-metroloop] Someone waiting on a station's platform who goes
+    /// anywhere else comes out to its street entrance first: a
     /// trip planned from the platform (under the middle of the lot) set off
     /// from underground and was snapped onto whatever walkway was nearest,
     /// a viaduct's overhead in Harvey's city. The give-up and line-closed
@@ -63,10 +71,9 @@ impl World {
             self.out_of_cable_station(id);
             return;
         }
-        if !c.on_platform() {
-            return;
-        }
-        let Some(TransitLeg::Subway { board, .. }) = c.transit.map(|t| t.leg) else { return };
+        // [r45-crowd] And from a train's platform, behind the station.
+        let waits = matches!(c.activity, Activity::Waiting { .. });
+        let Some(TransitLeg::Subway { board, .. } | TransitLeg::Rail { board, .. }) = c.transit.map(|t| t.leg).filter(|_| waits) else { return };
         if let Some(p) = self.building_entrance(board) {
             let c = &mut self.citizens[id];
             c.pos = p;
@@ -1122,23 +1129,19 @@ impl World {
             let b = self.roads.node(w[1]).pos;
             let d = (b - a).normalize_or_zero();
             let right = Vec2::new(-d.y, d.x);
-            let seg = self.roads.neighbors(w[0]).find(|(n, _)| *n == w[1]).map(|(_, sid)| self.roads.segment(sid));
-            let offset = match (seg.map(|s| s.kind).unwrap_or(RoadKind::Street), mode) {
-                (RoadKind::Street, TravelMode::Walk) => seg.map_or(5.0, |s| s.half_width()) + crate::zoning::SIDEWALK * 0.55,
+            let sid = self.roads.neighbors(w[0]).find(|(n, _)| *n == w[1]).map(|(_, sid)| sid);
+            let seg = sid.map(|sid| self.roads.segment(sid));
+            let hw = seg.map_or(5.0, |s| s.half_width());
+            let offset = match (seg.map_or(RoadKind::Street, |s| s.kind), mode) {
+                (RoadKind::Street, TravelMode::Walk) => hw + crate::zoning::SIDEWALK * 0.55,
                 // [r18-bikes] Against a one-way street's traffic the rider
                 // keeps to the pavement (it used to ride the wrong way up
                 // the far kerb).
-                (RoadKind::Street, TravelMode::Bike) if seg.is_some_and(|s| crate::roads::RoadNetwork::against_one_way(s, w[0])) => seg.map_or(5.0, |s| s.half_width()) + crate::zoning::SIDEWALK * 0.35,
-                // [r18-bikes] Where cars park at the kerb the bike line runs
-                // just outside them, at the edge of the lane: the line down
-                // the middle of the shoulder rode through the parked cars
-                // and the taxis waiting there (trip-review).
-                (RoadKind::Street, TravelMode::Bike) if seg.is_some() && self.roads.neighbors(w[0]).find(|(n, _)| *n == w[1]).is_some_and(|(_, sid)| self.kerb_parking(sid)) => {
-                    seg.map_or(5.0, |s| s.half_width()) - crate::roads::SHOULDER - KERB_BIKE_INSET
-                }
-                (RoadKind::Street, TravelMode::Bike) => seg.map_or(5.0, |s| s.half_width()) - crate::roads::SHOULDER * 0.5,
+                (RoadKind::Street, TravelMode::Bike) if seg.is_some_and(|s| crate::roads::RoadNetwork::against_one_way(s, w[0])) => hw + crate::zoning::SIDEWALK * 0.35,
+                (RoadKind::Street, TravelMode::Bike) if sid.is_some_and(|sid| self.kerb_parking(sid)) => hw - BESIDE_PARKED,
+                (RoadKind::Street, TravelMode::Bike) => hw - crate::roads::SHOULDER * 0.5,
                 (RoadKind::Path, TravelMode::Walk) => 0.6,
-                (RoadKind::Path, TravelMode::Bike) => -0.5,
+                (RoadKind::Path, TravelMode::Bike) => PATH_LINE,
                 (RoadKind::Rail, _) => 0.0,
             };
             let off = right * offset;

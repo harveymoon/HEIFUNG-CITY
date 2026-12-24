@@ -49,6 +49,8 @@ impl World {
         // [pedestrians] Walkers keep right, keep their distance and mind the
         // crossings (`world/pedestrians.rs`).
         let mut feet = self.feet_begin();
+        // [r45-crowd] The visitors first: the rest keep clear of them.
+        crate::prof!("move_tourists", self.move_tourists());
         // [r19-staff] Drivers at the wheel of a firm's lorry stay at work
         // until it is back (`world/crews.rs`).
         let driving: std::collections::BTreeSet<CitizenId> = self.economy.crews.drivers.values().copied().collect();
@@ -71,6 +73,9 @@ impl World {
                 let c = &mut self.citizens[id];
                 c.prev_pos = c.pos;
                 c.prev_heading = c.heading;
+                if c.inside.is_none() {
+                    feet.may_stand.push(id);
+                }
                 let speed = if c.mode == TravelMode::Bike { self.config.bike_speed } else { self.config.walk_speed };
                 if let Activity::Traveling { path, idx, .. } = &mut c.activity {
                     let mut remaining = speed;
@@ -100,6 +105,7 @@ impl World {
                         feet.moved_to(id, c.pos);
                     }
                 }
+                feet.may_stand.push(id);
                 continue;
             }
 
@@ -127,6 +133,7 @@ impl World {
                 continue;
             }
             last_decided = Some(id);
+            feet.may_stand.push(id);
             // [r42-hkbugs] (B14) No way on from here but hours on foot: home.
             if self.home_for_want_of_a_way(id) {
                 continue;
@@ -206,6 +213,9 @@ impl World {
         }
         // [r18-motion] Riders put off until the one ahead had ridden.
         self.ride_deferred(&mut feet);
+        // [r45-crowd] Everybody has moved: those who stand, each in a place
+        // of their own.
+        self.step_standing(std::mem::take(&mut feet.may_stand));
         self.feet_end(feet);
         self.taxis.yards = None;
     }

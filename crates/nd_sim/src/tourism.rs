@@ -312,9 +312,22 @@ pub struct Tourist {
     /// night's bill); back to the boat when the shift is over.
     #[serde(default)]
     pub commuter: Option<BuildingId>,
+    /// [r45-crowd] As `Citizen::passed`.
+    #[serde(skip)]
+    pub passed: u8,
 }
 
 impl Tourist {
+    /// [r45-crowd] Where they are drawn `f` (0..1) of the way through the
+    /// tick.
+    pub fn drawn_at(&self, f: f32) -> crate::rider_pose::DrawnAt {
+        let (path, leg): (&[Vec2], usize) = match &self.state {
+            TouristState::Walking { path, step, .. } => (path, *step),
+            _ => (&[], 0),
+        };
+        crate::rider_pose::Stepped { path, leg, passed: self.passed, from: self.prev_pos, to: self.pos, headings: (self.prev_heading, self.heading) }.at(f)
+    }
+
     /// Out on the street where the renderer should draw them.
     pub fn is_visible(&self) -> bool {
         matches!(self.state, TouristState::Walking { .. } | TouristState::Sightseeing { .. })

@@ -213,21 +213,9 @@ impl World {
     /// queue at the door (drawn there, not inside), for 10-15 minutes.
     pub(in crate::world) fn sit_down_to_lunch(&mut self, id: CitizenId, shop: BuildingId) {
         let tick = self.clock.tick;
-        let at = self.building_entrance(shop);
-        let mid = self.buildings.get(shop).and_then(|b| self.lots.get(b.lot)).map(|l| l.center);
+        // (Where at the door they stand: `World::step_standing`.)
         let c = &mut self.citizens[id];
         let h = crate::hash::mix(c.seed, tick);
-        if let (Some(e), Some(m)) = (at, mid) {
-            let d = (m - e).normalize_or_zero();
-            let side = Vec2::new(-d.y, d.x);
-            let p = e + d * (1.2 + (h % 5) as f32 * 0.4) + side * (((h >> 8) % 9) as f32 - 4.0) * 0.6;
-            c.pos = p;
-            c.prev_pos = p;
-            if d != Vec2::ZERO {
-                c.heading = d.y.atan2(d.x);
-                c.prev_heading = c.heading;
-            }
-        }
         c.activity = Activity::Visiting(shop);
         c.inside = None;
         c.next_decision_tick = tick + 10 + (h >> 16) % 6;

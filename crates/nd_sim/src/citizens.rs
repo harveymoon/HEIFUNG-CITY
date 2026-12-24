@@ -609,6 +609,10 @@ pub struct Citizen {
     /// set as a walk or ride ends (`World::keep_level`), 0 on the ground.
     #[serde(default, skip_serializing_if = "on_the_ground")]
     pub up: f32,
+    /// [r45-crowd] How many points of their path they passed on foot this
+    /// tick: the corners the figure goes around (`rider_pose::drawn_at`).
+    #[serde(skip)]
+    pub passed: u8,
     pub memories: Vec<Memory>,
     /// [places] The venues, shops and parks this citizen knows, how each
     /// went, and the people met at their regular haunts.
@@ -846,7 +850,7 @@ impl Citizen {
             vehicle: None,
             parked_at: None,
             transit: None,
-            activity: Activity::Idle, up: 0.0,
+            activity: Activity::Idle, up: 0.0, passed: 0,
             memories: Vec::new(),
             places: Default::default(),
             thought: String::new(),
@@ -996,7 +1000,19 @@ impl Citizen {
     }
 
     pub fn is_visible(&self) -> bool {
-        matches!(self.activity, Activity::Traveling { .. } | Activity::Idle | Activity::Sitting { .. } | Activity::Waiting { .. } | Activity::Passenger { seated: false, .. }) && !self.on_platform() && !self.in_cable_station()
+        matches!(self.activity, Activity::Traveling { .. } | Activity::Passenger { seated: false, .. }) || self.stands_outdoors()
+    }
+
+    /// [r45-crowd] Standing or sitting outdoors, in sight and on the way
+    /// nowhere: a place of ground is theirs. (`Visiting` outside a building
+    /// is someone out for lunch at a shop's door.)
+    pub fn stands_outdoors(&self) -> bool {
+        match self.activity {
+            Activity::Idle | Activity::Sitting { .. } => true,
+            Activity::Waiting { .. } => !self.on_platform() && !self.in_cable_station(),
+            Activity::Visiting(_) => self.inside.is_none(),
+            _ => false,
+        }
     }
 
     /// [cable] Waiting in a cable car station's hall for a cabin (not
@@ -1052,7 +1068,7 @@ mod tests {
             vehicle: None,
             parked_at: None,
             transit: None,
-            activity: Activity::Idle, up: 0.0,
+            activity: Activity::Idle, up: 0.0, passed: 0,
             memories: Vec::new(),
             places: Default::default(),
             thought: String::new(),

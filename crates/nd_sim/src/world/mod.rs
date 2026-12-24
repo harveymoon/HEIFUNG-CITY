@@ -225,6 +225,8 @@ mod parking;
 mod parking_market;
 pub use parking_market::ParkingDemand;
 mod pedestrians;
+pub(crate) mod standing;
+mod beside_cars;
 mod plan;
 /// [free-placement] City buildings on any usable parcel; their ground out of the zoning.
 mod placement;

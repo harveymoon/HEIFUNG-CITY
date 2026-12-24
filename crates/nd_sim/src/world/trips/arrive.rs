@@ -248,12 +248,14 @@ impl World {
         let mut covers: Vec<(BuildingId, f32)> = Vec::new();
         match (purpose, to) {
             (Purpose::ToStop, Some(_)) => {
+                // (Down to a platform out of sight; at any other stop their
+                // place is found once everybody has moved: `step_standing`.)
                 if let Some(p) = platform {
                     c.pos = p;
+                    c.prev_pos = p;
                 }
                 c.activity = Activity::Waiting { at: c.pos };
                 c.inside = None;
-                c.prev_pos = c.pos;
                 if let Some(t) = c.transit.as_mut() {
                     t.since = tick;
                 }

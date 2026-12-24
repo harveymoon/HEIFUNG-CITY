@@ -112,7 +112,7 @@ pub(super) fn sync_tourists(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    mut q: Query<(&mut Transform, &mut Visibility, &mut Mesh3d), With<TouristTag>>,
+    mut q: Query<(&mut Transform, &mut Visibility, &mut Mesh3d, &mut WayHeight), With<TouristTag>>,
     (mut near, camera, lighting): (ResMut<near_people::NearPeople>, Query<&GlobalTransform, With<Camera3d>>, Res<Lighting>),
 ) {
     let _t = crate::frame_stats::span("sync_tourists");
@@ -138,11 +138,11 @@ pub(super) fn sync_tourists(
     let rain = near_on && super::climate::umbrella_weather(w, &lighting);
     for (id, t) in w.tourism.tourists.iter() {
         let Some(&e) = state.tourists.get(&id) else {
-            let e = commands.spawn((Mesh3d(mats.citizen_mesh.clone()), MeshMaterial3d(look_mat.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, super::far_lod::MoverShadow::Person, Grounded, TouristTag)).id();
+            let e = commands.spawn((Mesh3d(mats.citizen_mesh.clone()), MeshMaterial3d(look_mat.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, super::far_lod::MoverShadow::Person, Grounded, WayHeight::default(), TouristTag)).id();
             state.tourists.insert(id, e);
             continue;
         };
-        let Ok((mut tf, mut vis, mut mesh)) = q.get_mut(e) else { continue };
+        let Ok((mut tf, mut vis, mut mesh, mut way)) = q.get_mut(e) else { continue };
         if !t.is_visible() {
             *vis = Visibility::Hidden;
             if mesh.0 != mats.citizen_mesh {
@@ -153,9 +153,16 @@ pub(super) fn sync_tourists(
         *vis = Visibility::Visible;
         let look = nd_sim::looks::Appearance::of_seed(t.seed, t.age, t.class);
         let key = tourist_key(&look, t.age, t.class);
-        let pos = if t.prev_pos.distance(t.pos) < 30.0 { t.prev_pos.lerp(t.pos, f) } else { t.pos };
-        tf.translation = Vec3::new(pos.x, 0.16, pos.y);
-        tf.rotation = Quat::from_rotation_y(-lerp_angle(t.prev_heading, t.heading, f));
+        // [r45-crowd] As the residents: around the corners, and on a deck, a
+        // step or whatever is laid on the ground.
+        let drawn = t.drawn_at(f);
+        let pos = drawn.pos;
+        let foot = w.visitor_footing(t, &drawn);
+        if way.0 != foot.way {
+            way.0 = foot.way;
+        }
+        tf.translation = Vec3::new(pos.x, foot.top + if w.relief { 0.0 } else { foot.way.unwrap_or(0.0) }, pos.y);
+        tf.rotation = Quat::from_rotation_y(-drawn.heading);
         tf.scale = Vec3::splat(look.stature(t.age));
         if near_on && SVec2::new(pos.x - eye.x, pos.y - eye.z).length() < near_people::candidate_reach() {
             let extras = nd_procgen::people_near::near_extras(&key, t.seed, t.age, rain);

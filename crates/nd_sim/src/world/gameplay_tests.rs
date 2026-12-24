@@ -344,6 +344,7 @@ fn ferries_sail_out_over_the_edge_and_bring_visitors_and_commuters_back() {
         next_tick: w.clock.tick + crate::tourism::ABOARD_GIVE_UP,
         sights: 0,
         commuter: None,
+            passed: 0,
     });
     let mut out_run = false;
     for _ in 0..(36 * 60) {

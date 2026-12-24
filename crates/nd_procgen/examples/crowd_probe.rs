@@ -334,41 +334,19 @@ impl Drawn {
     }
 }
 
-/// The door drawn for a building's unit, as the game keeps them.
-fn shop_door(w: &World, host: BuildingId, unit: usize) -> Option<(Vec2, Vec2)> {
-    type Doors = HashMap<BuildingId, Vec<nd_procgen::surface::ShopDoor>>;
-    thread_local!(static DRAWN: std::cell::RefCell<(u64, Doors)> = Default::default());
-    DRAWN.with(|d| {
-        let mut d = d.borrow_mut();
-        let city = w.config.seed ^ (w.citizens.len() as u64).rotate_left(40) ^ w.clock.tick / 30;
-        if d.0 != city {
-            *d = (city, HashMap::new());
-        }
-        let doors = d.1.entry(host).or_insert_with(|| {
-            let (Some(b), Some(lot)) = (w.buildings.get(host), w.footprint(host)) else { return Vec::new() };
-            let g = generate_building(&lot, b.land_use, b.floors, b.tier, b.condition, b.seed, &BuildingRules::default(), &Palette::default(), &style_extras(w, host, &[]));
-            g.shop_doors.clone()
-        });
-        doors.iter().find(|d| d.unit == unit).map(|d| (d.at, d.out))
-    })
-}
-
 /// Everyone outdoors as drawn `f` of the way through the tick.
 fn bodies(w: &World, d: &Drawn, f: f32) -> Vec<Body> {
     let down = w.down_on_street();
     let homeless = w.homeless_households();
-    let mut spots = nd_sim::standing::ferry_queue_spots(w);
-    spots.extend(nd_sim::standing::bus_stop_spots(w));
-    spots.extend(nd_sim::standing::lunch_spots(w, &|host, unit| shop_door(w, host, unit)));
     let cars = nd_sim::rider_pose::road_cars(w);
     let doors: Vec<Vec2> = w.buildings.iter().filter(|(_, b)| b.metro || b.rail.is_some()).filter_map(|(id, _)| w.building_entrance(id)).collect();
     let mut out = Vec::new();
     for (id, c) in w.citizens.iter() {
-        let lunch = matches!(c.activity, Activity::Visiting(_)) && c.inside.is_none();
-        if !(c.is_visible() || lunch) || w.citizen_in_tunnel(c) {
+        if !c.is_visible() || w.citizen_in_tunnel(c) {
             continue;
         }
-        let (pos, heading) = spots.get(&id).copied().unwrap_or_else(|| nd_sim::rider_pose::drawn_pose(c, f));
+        let mut at = nd_sim::rider_pose::drawn_at(c, f);
+        let (pos, heading) = (at.pos, at.heading);
         let pose = w.pose_among(id, &down, &homeless);
         let ride = c.mode == TravelMode::Bike && c.activity.is_traveling();
         let wheeled = ride && w.wheeling_bike(c);
@@ -377,20 +355,15 @@ fn bodies(w: &World, d: &Drawn, f: f32) -> Vec<Body> {
             pos += Vec2::new(-c.heading.sin(), c.heading.cos()) * 2.6;
         }
         if ride && !wheeled {
-            pos += nd_sim::rider_pose::spread_target(id, c.prev_pos, c.pos, heading) + nd_sim::rider_pose::lane_offset(w, id, heading);
+            pos += nd_sim::rider_pose::lane_offset(w, id, heading);
             pos += nd_sim::rider_pose::clear_of_cars(&cars, pos, heading);
         }
-        let climb = nd_sim::rider_pose::drawn_climb(w, c, pos);
-        let way = w.walker_way_height(c, pos);
-        if climb < 0.05 {
+        at.pos = pos;
+        let foot = w.footing(c, &at);
+        if foot.way.is_none() {
             pos = d.flights.nudge(pos);
         }
-        let base = match pose {
-            Pose::Lying => 0.12,
-            Pose::Bench => 0.02,
-            _ => 0.16,
-        };
-        let feet = base + climb + way.unwrap_or_else(|| d.ground.lie(w, pos));
+        let feet = foot.way.unwrap_or_else(|| d.ground.lie(w, pos)) + if pose == Pose::Bench { 0.02 } else { foot.top };
         let (walker, rider) = (w.peds.walkers.get(&id), w.peds.riders.get(&id));
         let doing = match &c.activity {
             Activity::Sitting { .. } => Doing::Sit,
@@ -406,15 +379,16 @@ fn bodies(w: &World, d: &Drawn, f: f32) -> Vec<Body> {
             }
             _ => Doing::Stand,
         };
-        out.push(Body { who: format!("{id:?}"), pos, heading, feet, doing, bike: ride && !wheeled, up: climb > 0.0, still: c.pos.distance(c.prev_pos) < 0.3 });
+        out.push(Body { who: format!("{id:?}"), pos, heading, feet, doing, bike: ride && !wheeled, up: foot.way.is_some(), still: c.pos.distance(c.prev_pos) < 0.3 });
     }
     for (id, t) in w.tourism.tourists.iter() {
         if !t.is_visible() {
             continue;
         }
-        let pos = if t.prev_pos.distance(t.pos) < 30.0 { t.prev_pos.lerp(t.pos, f) } else { t.pos };
+        let at = t.drawn_at(f);
+        let foot = w.visitor_footing(t, &at);
         let doing = if matches!(t.state, nd_sim::tourism::TouristState::Walking { .. }) { Doing::Walk } else { Doing::Stand };
-        out.push(Body { who: format!("{id:?}"), pos, heading: t.heading, feet: 0.16 + d.ground.lie(w, pos), doing, bike: false, up: false, still: t.pos.distance(t.prev_pos) < 0.3 });
+        out.push(Body { who: format!("{id:?}"), pos: at.pos, heading: at.heading, feet: foot.top + foot.way.unwrap_or_else(|| d.ground.lie(w, at.pos)), doing, bike: false, up: foot.way.is_some(), still: t.pos.distance(t.prev_pos) < 0.3 });
     }
     out
 }

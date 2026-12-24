@@ -373,10 +373,6 @@ pub struct Geometry {
     /// [r18-detail] Whether `vehicles::draw_parked` leaves its vehicle in
     /// [`Geometry::parked`] instead of drawing it into the mesh.
     pub live_parked: bool,
-    /// [r19-feat2] The shop doors drawn (`buildings::shopfronts::draw`):
-    /// by unit, the foot of each shopfront's sign on the facade, world
-    /// coordinates. The renderer stands lunch-goers there.
-    pub shop_doors: Vec<ShopDoor>,
     /// [r21-detail] Gutters drawn along eaves (world coordinates): the
     /// finishing pass (`buildings::footing::dress`) runs a downpipe from
     /// their ends down the wall it finds under them, and empties this.
@@ -399,19 +395,9 @@ pub struct Gutter {
     pub out: glam::Vec2,
 }
 
-/// [r19-feat2] A shopfront's door as drawn: the unit (index into the
-/// building's `units`), the point on the facade under its sign and the
-/// facade's outward direction (world x/z).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ShopDoor {
-    pub unit: usize,
-    pub at: glam::Vec2,
-    pub out: glam::Vec2,
-}
-
 impl Default for Geometry {
     fn default() -> Self {
-        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new(), Vec::new()], parked: Vec::new(), live_parked: false, shop_doors: Vec::new(), gutters: Vec::new(), domes: Vec::new(), viewers: Vec::new(), lod: Lod::Base }
+        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new(), Vec::new()], parked: Vec::new(), live_parked: false, gutters: Vec::new(), domes: Vec::new(), viewers: Vec::new(), lod: Lod::Base }
     }
 }
 
@@ -532,7 +518,6 @@ impl Geometry {
         self.box_slots.extend_from_slice(&other.box_slots);
         self.washing.extend_from_slice(&other.washing);
         self.parked.extend_from_slice(&other.parked);
-        self.shop_doors.extend_from_slice(&other.shop_doors);
         self.gutters.extend_from_slice(&other.gutters);
         self.domes.extend_from_slice(&other.domes);
         self.viewers.extend_from_slice(&other.viewers);

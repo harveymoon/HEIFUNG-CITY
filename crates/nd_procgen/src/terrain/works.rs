@@ -430,7 +430,7 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f3
                 let (n, r) = (nodes[i], nodes[j]);
                 if let Some((f, k)) = world.walk.footbridges.iter().find_map(|f| f.path_join.filter(|pj| pj.1 == r && pj.2 == n).map(|pj| (f, pj.0))) {
                     pts[i] = f.top[k];
-                    zs[i] = world.node_base(f.top[0]).max(world.node_base(f.top[1])) + f.level;
+                    zs[i] = world.walk.floors.deck(f.top[k]);
                     joined_end[end] = true;
                 }
             }

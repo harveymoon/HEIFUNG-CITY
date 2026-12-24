@@ -293,6 +293,25 @@ impl World {
     }
 }
 
+/// [r45-crowd] No nearer than this to anybody a rider ends a tick (either
+/// wheel or the saddle, `standing::BIKE_REACH`): 1.8 m of line for each bike.
+const BIKE_SPACE: f32 = 0.55;
+/// [r45-crowd] From one bike to the next in a queue that stands, meters.
+const BIKE_ROW: f32 = 1.8;
+/// [r45-crowd] How finely a free place back along the ride is looked for, and
+/// what going over to the other place abreast is worth in meters of it.
+const BACK_STEP: f32 = 0.45;
+const CHANGE_WORTH: f32 = 1.35;
+
+/// [r45-crowd] Where a rider ends the tick (`World::room_to_ride`).
+struct Berth {
+    back: f32,
+    pos: Vec2,
+    idx: usize,
+    heading: f32,
+    slot: u8,
+}
+
 /// What a rider found ahead: stop `at` metres along the ride, waiting at
 /// crossing `cr`.
 struct Stop {
@@ -816,7 +835,7 @@ impl World {
         // on one spot (flag 19: "drawn on top of each other").
         best.map(|s| {
             let box_cols = if s.box_cols > 0 && self.car_in_bike_box(s.cr) { 0 } else { s.box_cols };
-            let (at, side) = self.queue_spot(id, pos, dir, s.at, box_cols, feet);
+            let (at, side) = self.queue_spot(id, pos, dir, s.at, (box_cols, self.box_side(s.cr, pos)), feet);
             // [r29-cycling] Never inside another junction: a stop (or the
             // place in its queue) that would stand inside a junction the
             // rider has not yet entered is that junction's edge instead.
@@ -1851,13 +1870,14 @@ impl World {
     }
 
     /// [r27-crossings] Where a rider at `pos` heading `dir` stops for a stop
-    /// `at` metres on: `FOLLOW_GAP` behind the last rider in its place
+    /// `at` metres on: `BIKE_ROW` behind the last rider in its place
     /// abreast already standing at or just short of that point.
     ///
-    /// [r27-crossings] With a bike box (`box_cols` columns), a rider still
+    /// [r27-crossings] With a bike box (its columns, and how far toward the
+    /// road's middle the one at the curb is: `box_side`), a rider still
     /// coming up to the stop takes the front-most free place in it instead
     /// when that is further on: (metres on, metres toward the road's middle).
-    fn queue_spot(&self, id: CitizenId, pos: Vec2, dir: Vec2, at: f32, box_cols: u8, feet: &Feet) -> (f32, f32) {
+    fn queue_spot(&self, id: CitizenId, pos: Vec2, dir: Vec2, at: f32, (box_cols, curb): (u8, f32), feet: &Feet) -> (f32, f32) {
         let line = self.line_spot(id, pos, dir, at, feet);
         if box_cols == 0 || at < 0.5 || line >= at - 0.05 {
             return (line, 0.0);
@@ -1883,8 +1903,11 @@ impl World {
             if ahead <= line + 0.05 {
                 break;
             }
-            for col in 1..=box_cols {
-                let side = col as f32 * BIKE_BOX_COLUMN_M;
+            for col in 0..=box_cols {
+                let side = curb + col as f32 * BIKE_BOX_COLUMN_M;
+                if side.abs() < 0.1 {
+                    continue;
+                }
                 let spot = stop - dir * (row as f32 * BIKE_BOX_ROW_M) + centre * side;
                 if standing.iter().all(|p| p.distance(spot) > BIKE_BOX_ROW_M * 0.8) {
                     return (ahead, side);
@@ -1892,6 +1915,16 @@ impl World {
             }
         }
         (line, 0.0)
+    }
+
+    /// [r45-crowd] How far toward the road's middle from the line of a rider
+    /// at `pos` the bike box's column at the curb is, at crosswalk `cr`: that
+    /// column is the shoulder, wherever the rider's own line runs (out in the
+    /// lane where cars park).
+    fn box_side(&self, cr: u32, pos: Vec2) -> f32 {
+        let Some(s) = self.walk.crossings.get(cr as usize).map(|c| c.segment).filter(|s| self.roads.try_segment(*s).is_some()) else { return 0.0 };
+        let (a, b) = self.roads.segment_points(s);
+        crate::geom::project_on_segment(pos, a, b).1.distance(pos) - (self.roads.segment(s).half_width() - crate::roads::SHOULDER * 0.5)
     }
 
     /// [r29-cycling] A car standing in (or reaching into) the bike box
@@ -1924,7 +1957,7 @@ impl World {
                     let rel = snap.pos - pos;
                     let along = rel.dot(dir);
                     if along > 0.05 && along <= at + 0.5 && rel.perp_dot(dir).abs() <= FOLLOW_LANE {
-                        spot = spot.min(along - FOLLOW_GAP);
+                        spot = spot.min(along - BIKE_ROW);
                     }
                 }
             }
@@ -2150,7 +2183,10 @@ impl World {
                     // so the stack strings out into a line in a tick or two.
                     // Held a bike's length back each, a stack of thirty at
                     // a light left it one a tick and never cleared.
-                    let here = if rel.dot(dir) < NEAR && place != 1 { budget * (0.25 + 0.6 * crate::hash::hash01(my_seed, 0, 0x57AC)) } else { (along - FOLLOW_GAP).max(0.0) };
+                    // [r45-crowd] Behind one who stands in a queue, up to its
+                    // rear wheel; behind one who rides, a gap.
+                    let gap = if place > 0 && snap.moved == Vec2::ZERO { BIKE_ROW } else { FOLLOW_GAP };
+                    let here = if rel.dot(dir) < NEAR && place != 1 { budget * (0.25 + 0.6 * crate::hash::hash01(my_seed, 0, 0x57AC)) } else { (along - gap).max(0.0) };
                     if here < room {
                         room = here;
                         queue = place;
@@ -2233,6 +2269,64 @@ impl World {
         r.waiting = None;
         r.box_wait = None;
         true
+    }
+
+    /// [r45-crowd] The furthest place along the way ridden this tick
+    /// (`trail`, its points with the path's place at each) with room for the
+    /// bike: at its end, or else back along it, in the rider's place abreast
+    /// or the other one where that is further on. None: there is no room
+    /// anywhere, so they stay where the ride got them; at worst (back at its
+    /// start) they stand where they stood.
+    fn room_to_ride(&self, id: CitizenId, r: &Rider, trail: &[(Vec2, usize)], heading: f32, level: f32, cars: &super::beside_cars::CarBodies) -> Option<Berth> {
+        let me = crate::standing::who(id);
+        let room = &self.peds.room;
+        let free = |p: Vec2, fwd: Vec2, slot: u8| {
+            let at = p + crate::rider_pose::abreast(slot, fwd);
+            room.bike_free(at, fwd, level, me, BIKE_SPACE) && !cars.touches(at, fwd, |c| self.car_at_level(c, level))
+        };
+        let mine = bike_slot(id, r.lane);
+        let (&(end, idx), &(start, idx0)) = (trail.last()?, trail.first()?);
+        if free(end, Vec2::from_angle(heading), mine) {
+            return Some(Berth { back: 0.0, pos: end, idx, heading, slot: mine });
+        }
+        // The place of the path `s` meters back from the end.
+        let at = |s: f32| {
+            let mut left = s;
+            for k in (1..trail.len()).rev() {
+                let ((a, i), (b, _)) = (trail[k - 1], trail[k]);
+                let l = a.distance(b);
+                if l > 1e-3 && left < l {
+                    let d = (b - a) / l;
+                    // (Over to a place beside the line, in a bike box, a
+                    // rider faces the way the line goes.)
+                    let h = if k + 1 == trail.len() && d.dot(Vec2::from_angle(heading)) < 0.5 { heading } else { d.y.atan2(d.x) };
+                    return Some((b - d * left, i, h));
+                }
+                left -= l;
+            }
+            None
+        };
+        let mut other: Option<Berth> = None;
+        let mut s = 0.0;
+        loop {
+            let spot = if s == 0.0 { Some((end, idx, heading)) } else { at(s) };
+            let Some((pos, i, h)) = spot else { break };
+            let fwd = Vec2::from_angle(h);
+            if s > 0.0 && free(pos, fwd, mine) {
+                if let Some(o) = other.filter(|o| o.back + CHANGE_WORTH < s) {
+                    return Some(o);
+                }
+                return Some(Berth { back: s, pos, idx: i, heading: h, slot: mine });
+            }
+            if other.is_none() && free(pos, fwd, 1 - mine) {
+                other = Some(Berth { back: s, pos, idx: i, heading: h, slot: 1 - mine });
+            }
+            if other.as_ref().is_some_and(|o| o.back + CHANGE_WORTH < s) {
+                break;
+            }
+            s += BACK_STEP;
+        }
+        other.or(Some(Berth { back: trail.windows(2).map(|z| z[0].0.distance(z[1].0)).sum(), pos: start, idx: idx0, heading: trail.windows(2).find(|z| z[0].0.distance(z[1].0) > 1e-3).map_or(heading, |z| (z[1].0 - z[0].0).to_angle()), slot: mine }))
     }
 
     /// [r29-cycling] Did rider `id` stand still through the last tick (or
@@ -2400,6 +2494,14 @@ impl World {
         }
         // Crossings matter only once the walk graph and lanes are matched.
         let rules = !self.peds.cross_grid.is_empty() && self.peds.crossings.len() == self.walk.crossings.len();
+        // [r45-crowd] The way ridden this tick: each point where it turned,
+        // with the path's place there.
+        let mut trail = std::mem::take(&mut feet.trail);
+        trail.clear();
+        trail.push((pos, *idx));
+        // ... and in line behind a car that leaves no room to pass.
+        let mut behind_car = false;
+        let slot = bike_slot(id, r.lane);
         while budget > 1e-4 && *idx < path.len() && guard < 64 {
             guard += 1;
             let target = path[*idx];
@@ -2423,12 +2525,21 @@ impl World {
                 // that crosswalk ("everyone is taking the footpath").
                 let below = self.leg_in_tunnel(from, target, pos, true);
                 let off_street = below || self.leg_raised(from, target);
+                // [r45-crowd] Cars in line at a light: past them only where
+                // there is a meter of room beside them.
+                let car = if off_street || r.afoot.is_some() {
+                    None
+                } else {
+                    let over = r.over;
+                    feet.cars.line_ahead(pos + crate::rider_pose::abreast(slot, dir), dir, d.min(budget), |c| self.car_at_level(c, over)).map(|x| x.0)
+                };
                 if rules && !off_street {
                     let reach = d.min(budget + LOOK_AHEAD);
                     if let Some(s) = crate::prof!("sr_stop", self.rider_stop(id, &mut r, pos, dir, reach, late, path, *idx, feet)) {
-                        if s.at <= budget {
+                        if s.at <= budget && car.is_none_or(|c| s.at <= c) {
                             // [r27-crossings] A place in the bike box is
                             // beside the bike line, toward the road's middle.
+                            trail.push((pos + dir * s.at.min(d), *idx));
                             pos += dir * s.at.min(d) + Vec2::new(dir.y, -dir.x) * s.side;
                             stopped = Some(s.cr);
                             why = Some(s.why);
@@ -2437,9 +2548,14 @@ impl World {
                     }
                 }
                 // [rail-crossing] A level crossing with its lights on.
-                if let Some((k, stop)) = self.rail_stop(pos, pos + dir * d.min(budget)).filter(|_| !off_street) {
+                if let Some((k, stop)) = self.rail_stop(pos, pos + dir * d.min(budget)).filter(|(_, stop)| !off_street && car.is_none_or(|c| pos.distance(*stop) <= c)) {
                     pos = stop;
                     rail_wait = Some(k);
+                    break;
+                }
+                if let Some(c) = car.filter(|c| *c < d.min(budget)) {
+                    pos += dir * c;
+                    behind_car = true;
                     break;
                 }
                 if d <= budget {
@@ -2449,6 +2565,7 @@ impl World {
                     pos = target;
                     *idx += 1;
                     budget -= d;
+                    trail.push((pos, *idx));
                 } else {
                     pos += dir * budget;
                     budget = 0.0;
@@ -2456,8 +2573,33 @@ impl World {
             } else {
                 pos = target;
                 *idx += 1;
+                trail.push((pos, *idx));
             }
         }
+        trail.push((pos, *idx));
+        // [r45-crowd] Never inside anybody: 1.8 m of road for each bike, one
+        // behind the other or two abreast.
+        if *idx < path.len() {
+            let (a, b) = (idx.checked_sub(1).map_or(pos, |k| path[k]), path[*idx]);
+            let leg = [a.x, a.y, b.x, b.y].into_iter().fold(1, |h, v| crate::hash::mix(h, v.to_bits() as u64));
+            if r.leg != leg {
+                (r.leg, r.plain) = (leg, self.leg_is_plain(a, b, super::pedestrians::PLAIN_REACH));
+            }
+            r.over = if r.plain { 0.0 } else { self.level_over_ground(TravelMode::Bike, path, *idx, pos) };
+        }
+        let level = r.over;
+        if *idx < path.len() {
+            if let Some(b) = self.room_to_ride(id, &r, &trail, heading, level, &feet.cars) {
+                if b.back > 0.0 {
+                    (pos, *idx, heading) = (b.pos, b.idx, b.heading);
+                    self.peds.bikes_kept_back_total += 1;
+                }
+                if b.slot != bike_slot(id, r.lane) {
+                    r.lane ^= 1;
+                }
+            }
+        }
+        feet.trail = trail;
         // [fourth fix pass] Back on the bike where the walk across ends; or
         // off it, held at a junction's stop line two cycles.
         if r.afoot.is_some_and(|p| *idx > 0 && path[*idx - 1].distance(p) < 1e-3) {
@@ -2488,15 +2630,29 @@ impl World {
         }
         feet.rode(id, pos);
         self.citizens[id].activity = act;
-        {
+        let from = {
             let c = &mut self.citizens[id];
             c.pos = pos;
             c.heading = heading;
+            (c.prev_pos, c.prev_heading)
+        };
+        if arrived {
+            self.peds.room.leave(id);
+        } else {
+            let slot = bike_slot(id, r.lane);
+            let (fwd, was) = (Vec2::from_angle(heading), Vec2::from_angle(from.1));
+            let at = pos + crate::rider_pose::abreast(slot, fwd);
+            self.peds.room.bike(id, at, fwd, (at + from.0 + crate::rider_pose::abreast(slot, was)) * 0.5, (fwd + was).normalize_or(fwd), level);
         }
         if let Some(k) = rail_wait {
             self.note_rail_wait(k);
             feet.riders_waiting += 1;
             // [r18-bikes] At the front of a queue at the level crossing.
+            r.queue = 1;
+        }
+        // [r45-crowd] In line behind a car: those behind wait their turn.
+        if behind_car {
+            feet.riders_waiting += 1;
             r.queue = 1;
         }
         if stopped.is_some() {

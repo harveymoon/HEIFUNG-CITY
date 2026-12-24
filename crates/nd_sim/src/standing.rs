@@ -1,181 +1,262 @@
-//! [r45-crowd] Where those stand who wait for a boat or a bus or are out at a
-//! shop's door for lunch: places the sim leaves to the drawing (it keeps who
-//! waits, for what and since when), read by the renderer and by the crowd
-//! probe alike.
+//! [r45-crowd] Room for everyone: who takes up which spot of ground this
+//! tick (`Room`), and the shapes of a crowd that stands and waits: around a
+//! spot (`knot`), behind a curb (`behind_a_curb`), along a bus stop
+//! (`stop_place`), down a ferry pier (`queue_place`), on a station's platform
+//! (`along_a_platform`). Which of those places are good ground, and who takes
+//! which, is `world/standing.rs`.
 
 use crate::citizens::CitizenId;
-use crate::hash::FastMap;
-use crate::{Activity, BuildingId, Vec2, World};
+use crate::Vec2;
+use std::sync::OnceLock;
 
-/// Where each of some people stands, and which way they face.
-pub type Spots = FastMap<CitizenId, (Vec2, f32)>;
+/// Nearest two people who stand wait beside each other, middle to middle,
+/// meters.
+pub const STAND_SPACE: f32 = 0.5;
+/// Meters between two places in a knot, along a row and between rows: a
+/// little more than `STAND_SPACE`, for the shuffle (`shuffled`).
+const PLACE_STEP: f32 = 0.62;
+const ROW_STEP: f32 = 0.54;
+/// Each place is this much off its row at the most: people, not soldiers.
+const SHUFFLE: f32 = 0.05;
 
-/// [r25-viewdeck] (PT30-4, Harvey: "people waiting on the docks") Where
-/// the riders waiting on a ferry pier are drawn: in a queue for the
-/// gangway, in the order they came (the sim's `since`), two abreast along
-/// the boat's side of the deck from the pier head back towards the land
-/// (a second double file beside it when it reaches the root), facing the
-/// boat's end; in the rain the first of them stand under the shelter
-/// (`ports::FERRY_SHELTER`) and the queue starts behind it. How many wait
-/// and when they board are the sim's (they leave the deck when the boat
-/// is in); only the places on the deck are drawn here.
-pub fn ferry_queue_spots(w: &World) -> Spots {
-    let mut out = Spots::default();
-    let mut by_pier: std::collections::BTreeMap<BuildingId, Vec<(u64, CitizenId)>> = std::collections::BTreeMap::new();
-    if w.ports.ports.values().any(|p| p.kind.is_ferry()) {
-        for (id, c) in w.citizens.iter() {
-            let (Activity::Waiting { at }, Some(t)) = (&c.activity, c.transit.as_ref()) else { continue };
-            let crate::transit::TransitLeg::Ferry { board, .. } = t.leg else { continue };
-            // On the pier (an older save's riders in the water beside it are
-            // moved onto the deck by the sim on load: `riders_onto_the_deck`).
-            if w.ports.port_of(board).is_some_and(|p| p.on_pier(*at)) {
-                by_pier.entry(board).or_default().push((t.since, id));
+/// Side of the cells `Room` finds bodies by, meters.
+const CELL: f32 = 2.0;
+/// Lists the cells share (a power of two).
+const LISTS: usize = 1 << 14;
+const NONE: u32 = u32::MAX;
+/// Bodies further apart in height than this (one up on a footbridge, one in
+/// the street under it) are nothing to each other, meters.
+const LEVELS_APART: f32 = 2.0;
+/// A bike stands on three spots of ground, this far before and behind its
+/// middle: 1.8 m long with its rider.
+pub const BIKE_REACH: f32 = 0.6;
+
+/// When in the tick: where people are at its end, and half way through it
+/// (drawn between two ticks everybody is on the straight line from one end
+/// to the other, and two whose lines cross walk through each other there).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum When {
+    End = 0,
+    Mid = 1,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Body {
+    /// Not a number once they have left it.
+    at: Vec2,
+    level: f32,
+    /// Standing there (and staying), not passing.
+    stands: bool,
+    who: u64,
+    next: u32,
+}
+
+/// Everybody outdoors whose place this tick is settled: those who stand,
+/// from its start, and those who move, once they have. Not saved: filled
+/// afresh each tick from where people are (`World::fill_room`).
+#[derive(Clone, Debug, Default)]
+pub struct Room {
+    lists: [Vec<u32>; 2],
+    bodies: Vec<Body>,
+    /// Each citizen's bodies in `bodies`: the first, and how many.
+    of: slotmap::SecondaryMap<CitizenId, (u32, u8)>,
+}
+
+/// Who a body is: a citizen, or (`visitor`) someone from out of town.
+pub fn who(id: CitizenId) -> u64 {
+    slotmap::Key::data(&id).as_ffi()
+}
+
+pub fn visitor(id: crate::tourism::TouristId) -> u64 {
+    slotmap::Key::data(&id).as_ffi() | 1 << 63
+}
+
+fn cell(p: Vec2) -> (i32, i32) {
+    ((p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32)
+}
+
+fn list(x: i32, y: i32) -> usize {
+    let h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
+    ((h ^ h >> 15) as usize) & (LISTS - 1)
+}
+
+impl Room {
+    pub fn clear(&mut self) {
+        for l in &mut self.lists {
+            l.clear();
+            l.resize(LISTS, NONE);
+        }
+        self.bodies.clear();
+        self.of.clear();
+    }
+
+    fn push(&mut self, when: When, who: u64, at: Vec2, level: f32, stands: bool) {
+        if self.lists[0].is_empty() {
+            self.lists = [vec![NONE; LISTS], vec![NONE; LISTS]];
+        }
+        let (x, y) = cell(at);
+        let head = &mut self.lists[when as usize][list(x, y)];
+        let next = std::mem::replace(head, self.bodies.len() as u32);
+        self.bodies.push(Body { at, level, stands, who, next });
+    }
+
+    /// Citizen `id` takes up nothing any more.
+    pub fn leave(&mut self, id: CitizenId) {
+        if let Some((first, n)) = self.of.remove(id) {
+            for b in &mut self.bodies[first as usize..first as usize + n as usize] {
+                b.at = Vec2::NAN;
             }
         }
     }
-    let rain = w.weather.precip_intensity().is_some();
-    for (b, mut riders) in by_pier {
-        let Some(port) = w.ports.port_of(b) else { continue };
-        riders.sort();
-        let [root, tip] = port.pier;
-        let len = root.distance(tip);
-        let along = (tip - root).normalize_or_zero();
-        let across = Vec2::new(-along.y, along.x);
-        let width = port.kind.pier().1;
-        let boat = if (port.berth - root).dot(across) >= 0.0 { 1.0 } else { -1.0 };
-        let heading = along.y.atan2(along.x);
-        let mut k = 0usize;
-        // Under the shelter first, in the rain: rows across its width.
-        if rain {
-            let [s0, s1] = crate::ports::FERRY_SHELTER;
-            let (rows, cols) = (((len * (s1 - s0)) / QUEUE_STEP) as usize, ((width - 1.6) / 0.6).max(1.0) as usize);
-            for r in 0..rows {
-                for col in 0..cols {
-                    let Some(&(_, id)) = riders.get(k) else { break };
-                    let p = root + along * (len * s1 - 0.4 - r as f32 * QUEUE_STEP) + across * ((col as f32 + 0.5) / cols as f32 - 0.5) * (width - 1.6);
-                    out.insert(id, (p, heading));
-                    k += 1;
+
+    /// Citizen `id` stands at `at`.
+    pub fn stand(&mut self, id: CitizenId, at: Vec2, level: f32) {
+        self.go(id, at, at, level);
+    }
+
+    /// Citizen `id` goes from `from` to `to` this tick, on foot.
+    pub fn go(&mut self, id: CitizenId, from: Vec2, to: Vec2, level: f32) {
+        self.leave(id);
+        self.of.insert(id, (self.bodies.len() as u32, 2));
+        self.anyone(who(id), from, to, level);
+    }
+
+    /// Whoever `who` is goes from `from` to `to` this tick (or stands there).
+    pub fn anyone(&mut self, who: u64, from: Vec2, to: Vec2, level: f32) {
+        self.push(When::End, who, to, level, from == to);
+        self.push(When::Mid, who, (from + to) * 0.5, level, from == to);
+    }
+
+    /// Citizen `id`'s bike, drawn at `at` and pointing `fwd` at the tick's
+    /// end and at `mid`, pointing `mid_fwd`, half way.
+    pub fn bike(&mut self, id: CitizenId, at: Vec2, fwd: Vec2, mid: Vec2, mid_fwd: Vec2, level: f32) {
+        self.leave(id);
+        self.of.insert(id, (self.bodies.len() as u32, 6));
+        for k in [-BIKE_REACH, 0.0, BIKE_REACH] {
+            self.push(When::End, who(id), at + fwd * k, level, false);
+            self.push(When::Mid, who(id), mid + mid_fwd * k, level, false);
+        }
+    }
+
+    /// Every body but `me`'s within `reach` of `p` at `when`, and how far off
+    /// it is (squared).
+    fn each(&self, when: When, p: Vec2, level: f32, me: u64, reach: f32, mut f: impl FnMut(&Body, f32)) {
+        let lists = &self.lists[when as usize];
+        if lists.is_empty() {
+            return;
+        }
+        let ((x0, y0), (x1, y1)) = (cell(p - Vec2::splat(reach)), cell(p + Vec2::splat(reach)));
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                let mut k = lists[list(x, y)];
+                while let Some(b) = self.bodies.get(k as usize) {
+                    let d = b.at.distance_squared(p);
+                    if d < reach * reach && b.who != me && (b.level - level).abs() < LEVELS_APART {
+                        f(b, d);
+                    }
+                    k = b.next;
                 }
             }
         }
-        // The queue: two abreast from the head back to the root.
-        let head = len - 2.0 - if rain { len * (1.0 - crate::ports::FERRY_SHELTER[0]) - 2.0 } else { 0.0 };
-        let per_file = ((head - 1.0) / QUEUE_STEP).max(4.0) as usize;
-        for (n, &(since, id)) in riders.iter().enumerate().skip(k) {
-            let (at, lane) = queue_place(n - k, head, per_file, width);
-            let jit = ((crate::hash::mix(since, n as u64) & 0xFF) as f32 / 255.0 - 0.5) * 0.12;
-            let p = root + along * (at + jit) + across * boat * lane;
-            out.insert(id, (p, heading));
-        }
     }
-    out
+
+    /// How far the nearest body but `me` is from `p` at `when`: `reach` when
+    /// nobody is nearer.
+    pub fn clearance(&self, when: When, p: Vec2, level: f32, me: u64, reach: f32) -> f32 {
+        let mut best = reach * reach;
+        self.each(when, p, level, me, reach, |_, d| best = best.min(d));
+        best.sqrt()
+    }
+
+    /// Nobody but `me` stands within `STAND_SPACE` of `p`, or ends the tick
+    /// there.
+    pub fn free(&self, p: Vec2, level: f32, me: u64) -> bool {
+        self.clearance(When::End, p, level, me, STAND_SPACE) >= STAND_SPACE
+    }
+
+    /// The same of those who stand only: someone who passes close by moves
+    /// nobody from their place.
+    pub fn nobody_stands(&self, p: Vec2, level: f32, me: u64) -> bool {
+        let mut clear = true;
+        self.each(When::End, p, level, me, STAND_SPACE - 0.02, |b, _| clear &= !b.stands);
+        clear
+    }
+
+    /// Room for a bike at `at` pointing `fwd`: no body within `space` of it.
+    pub fn bike_free(&self, at: Vec2, fwd: Vec2, level: f32, me: u64, space: f32) -> bool {
+        [0.0, BIKE_REACH, -BIKE_REACH].into_iter().all(|k| self.clearance(When::End, at + fwd * k, level, me, space) >= space)
+    }
+
+    /// Everybody but `me` within `reach` of `p` at `when`.
+    pub fn near(&self, when: When, p: Vec2, level: f32, me: u64, reach: f32, out: &mut Vec<Vec2>) {
+        out.clear();
+        self.each(when, p, level, me, reach, |b, _| out.push(b.at));
+    }
 }
 
-/// [r42-transit] Where the riders waiting for a bus are drawn: on the sidewalk
-/// at the stop, in the order they came, under the shelter and then in a line
-/// back along the curb behind it, facing where the bus comes from. (They all
-/// stood on the stop itself, which is the point at the curb a bus pulls up
-/// to: thirty people in the road, on top of each other.) Who waits and who
-/// boards is the sim's.
-pub fn bus_stop_spots(w: &World) -> Spots {
-    // By where the stop is: lines that share one share its line of people.
-    let mut by_stop: std::collections::BTreeMap<(u32, u32), (crate::transit::BusStop, Vec<(u64, CitizenId)>)> = std::collections::BTreeMap::new();
-    if !w.transit.routes.is_empty() {
-        for (id, c) in w.citizens.iter() {
-            let (Activity::Waiting { .. }, Some(t)) = (&c.activity, c.transit.as_ref()) else { continue };
-            let crate::transit::TransitLeg::Bus { route, board, .. } = t.leg else { continue };
-            let Some(stop) = w.transit.routes.get(route).and_then(|r| r.stops.get(board)) else { continue };
-            if c.pos.distance(stop.pos) < 6.0 {
-                by_stop.entry((stop.pos.x.to_bits(), stop.pos.y.to_bits())).or_insert_with(|| (*stop, Vec::new())).1.push((t.since, id));
+/// `p` a little off its row, the same way every time.
+fn shuffled(p: Vec2, k: u64) -> Vec2 {
+    let j = |salt: u64| (crate::hash::hash01(k, salt, 0x5AFE) - 0.5) * 2.0 * SHUFFLE;
+    p + Vec2::new(j(1), j(2))
+}
+
+/// Places around a spot, the nearest first: a loose honeycomb out to 6 m.
+pub fn knot() -> &'static [Vec2] {
+    static AT: OnceLock<Vec<Vec2>> = OnceLock::new();
+    AT.get_or_init(|| {
+        let mut at: Vec<Vec2> = Vec::new();
+        for j in -11..=11i32 {
+            for i in -10..=10i32 {
+                at.push(Vec2::new((i as f32 + 0.5 * j.rem_euclid(2) as f32) * PLACE_STEP, j as f32 * ROW_STEP));
             }
         }
-    }
-    let mut out = Spots::default();
-    for (stop, mut riders) in by_stop.into_values() {
-        if w.roads.try_segment(stop.segment).is_none_or(|s| !s.alive) {
-            continue;
-        }
-        let (a, b) = w.roads.segment_points(stop.segment);
-        let (_, mid) = crate::roads::project_on_segment(stop.pos, a, b);
-        let away = (stop.pos - mid).normalize_or_zero();
-        // The way the bus comes from: traffic keeps right.
-        let back = Vec2::new(-away.y, away.x);
-        riders.sort();
-        for (k, &(since, id)) in riders.iter().enumerate() {
-            let (along, off) = stop_place(k);
-            let jit = |salt: u64| (crate::hash::mix(since ^ k as u64, salt) & 0xFF) as f32 / 255.0 - 0.5;
-            let p = stop.pos + back * (along + 0.22 * jit(1)) + away * (off + 0.16 * jit(2));
-            let look = back.rotate(Vec2::from_angle(1.1 * jit(3)));
-            out.insert(id, (p, look.y.atan2(look.x)));
-        }
-    }
-    out
+        at.retain(|p| p.length() <= 6.0);
+        at.sort_by(|a, b| a.length().total_cmp(&b.length()));
+        at.iter().enumerate().map(|(k, p)| shuffled(*p, k as u64)).collect()
+    })
 }
 
-/// [r19-feat2] Places round a shop door for those out to lunch there:
-/// across the door and out from it (m), so a few stand in a small knot,
-/// none on another's spot.
-const LUNCH_SLOTS: [(f32, f32); 8] = [(0.0, 0.9), (0.9, 0.8), (-0.9, 0.8), (0.45, 1.7), (-0.45, 1.7), (1.5, 1.5), (-1.5, 1.5), (0.0, 2.5)];
+/// Places for those who wait to step off a curb, from the point of the walk
+/// line the crossing starts at: (along the curb, toward the street), meters,
+/// in the order they fill. A crowd wider than it is deep, as everyone wants
+/// to see the road: rows along the curb, the first a hand's width from it.
+pub fn behind_a_curb() -> &'static [Vec2] {
+    static AT: OnceLock<Vec<Vec2>> = OnceLock::new();
+    AT.get_or_init(|| {
+        let front = 0.55 * crate::zoning::SIDEWALK - CURB_CLEAR - SHUFFLE;
+        let mut at: Vec<Vec2> = Vec::new();
+        for j in 0..14i32 {
+            for i in -15..=15i32 {
+                at.push(Vec2::new((i as f32 + 0.5 * (j % 2) as f32) * PLACE_STEP, front - j as f32 * ROW_STEP));
+            }
+        }
+        let cost = |p: &Vec2| p.x.abs() + 1.3 * (front - p.y);
+        at.sort_by(|a, b| cost(a).total_cmp(&cost(b)));
+        at.iter().enumerate().map(|(k, p)| shuffled(*p, k as u64 ^ 0xC0B)).collect()
+    })
+}
 
-/// [r19-feat2] Where the workers out on a lunch break are drawn, and which
-/// way they face: in a knot at the door of the shop they are at, facing
-/// it. A shop let in a bigger building (a tenant) stands under its own
-/// sign on the facade, not at the building's main door: the sim puts
-/// them at the lot's entrance, which a tenant shares with its host (a
-/// bakery in the ground floor of an office block drew its customers at
-/// the office door). A shop of its own: a few steps in from the lot's
-/// entrance, as before. Drawing only; the sim is untouched.
-///
-/// `door`: the door drawn for a building's unit (where it is, the way out),
-/// if it is drawn.
-pub fn lunch_spots(w: &World, door: &dyn Fn(BuildingId, usize) -> Option<(Vec2, Vec2)>) -> Spots {
-    let mut out = Spots::default();
-    let lo = &w.economy.market.lunch_out;
-    if lo.is_empty() {
-        return out;
-    }
-    let mut by_shop: std::collections::BTreeMap<BuildingId, Vec<CitizenId>> = std::collections::BTreeMap::new();
-    for &(id, shop) in lo {
-        if w.citizens.get(id).is_some_and(|c| c.inside.is_none() && matches!(c.activity, Activity::Visiting(b) if b == shop)) {
-            by_shop.entry(shop).or_default().push(id);
+/// Nobody stands nearer the curb than this, meters.
+pub const CURB_CLEAR: f32 = 0.3;
+
+/// Places on a platform `len` meters long, for people to spread out over as
+/// they come: (along it from its middle, across it from `lo` to `hi`),
+/// meters. Rows `ROW_STEP` apart; whoever comes first has most of it to
+/// choose from, so they fill it loosely from the middle out, not in ranks.
+pub fn along_a_platform(len: f32, lo: f32, hi: f32) -> Vec<Vec2> {
+    const STEP: f32 = 0.8;
+    let rows = ((hi - lo) / ROW_STEP).floor().max(0.0) as usize;
+    let half = ((len * 0.5 - 1.5) / STEP).floor().max(0.0) as i32;
+    let mut at: Vec<(f32, Vec2)> = Vec::new();
+    for j in 0..=rows {
+        for i in -half..=half {
+            let p = Vec2::new((i as f32 + 0.5 * (j % 2) as f32) * STEP, lo + j as f32 * ROW_STEP);
+            let loose = crate::hash::hash01(i as u64, j as u64, 0x91A7);
+            at.push((p.x.abs() * 0.6 + loose * len * 0.5, p));
         }
     }
-    for (shop, mut ids) in by_shop {
-        let host = w.host_of(shop);
-        let me = if host == shop { crate::buildings::Occupant::Main } else { crate::buildings::Occupant::Tenant(shop) };
-        let unit = w.buildings.get(host).and_then(|b| b.units.iter().position(|u| u.shopfront && u.occupant == me));
-        let Some((at, way_out)) = unit.and_then(|u| door(host, u)).or_else(|| {
-            w.building_lot(shop).map(|l| {
-                let o = l.front_dir.normalize_or_zero();
-                (l.entrance() - o * 3.2, o)
-            })
-        }) else {
-            continue;
-        };
-        let side = Vec2::new(-way_out.y, way_out.x);
-        ids.sort();
-        let mut taken = [false; LUNCH_SLOTS.len()];
-        for (n, id) in ids.into_iter().enumerate() {
-            let Some(c) = w.citizens.get(id) else { continue };
-            let h = crate::hash::mix(c.seed, 0x4C55_4E43);
-            let start = (h % LUNCH_SLOTS.len() as u64) as usize;
-            let k = (0..LUNCH_SLOTS.len()).map(|i| (start + i) % LUNCH_SLOTS.len()).find(|k| !taken[*k]);
-            let (s, d) = match k {
-                Some(k) => {
-                    taken[k] = true;
-                    LUNCH_SLOTS[k]
-                }
-                // More than the slots: a second ring further out.
-                None => (((n % 5) as f32 - 2.0) * 0.8, 3.2),
-            };
-            // A hand's width either way, so the knot is not a grid.
-            let jit = |b: u64| (((h >> b) & 0xFF) as f32 / 255.0 - 0.5) * 0.25;
-            let p = at + way_out * (d + jit(8)) + side * (s + jit(16));
-            let face = (at - p).normalize_or_zero();
-            out.insert(id, (p, face.y.atan2(face.x)));
-        }
-    }
-    out
+    at.sort_by(|a, b| a.0.total_cmp(&b.0));
+    at.iter().enumerate().map(|(k, p)| shuffled(p.1, k as u64 ^ 0x91A7)).collect()
 }
 
 /// [r42-transit] The `k`th place at a bus stop: meters back from its pole
@@ -193,7 +274,7 @@ pub fn stop_place(k: usize) -> (f32, f32) {
 
 /// [r25-viewdeck] The `i`th place in a ferry pier's queue (after any under
 /// the shelter): how far along the pier from its root (m; below zero is
-/// back on the land behind it) and how far across from its middle towards
+/// back on the land behind it) and how far across from its middle toward
 /// the boat's side. Two abreast from `head` back to the root, `per_file`
 /// rows a file, then a second double file beside it, as many files as fit
 /// across a `width` m deck ([`queue_files`]); past those the queue runs on
@@ -214,13 +295,121 @@ pub fn queue_place(i: usize, head: f32, per_file: usize, width: f32) -> (f32, f3
 }
 
 /// [r25-viewdeck] How many double files of a queue fit across a pier's
-/// deck `width` m wide, a metre clear of each edge.
+/// deck `width` m wide, a meter clear of each edge.
 pub fn queue_files(width: f32) -> usize {
     (((width - 2.95) / 1.4).floor() as i64 + 1).max(1) as usize
 }
 
-/// [r25-viewdeck] Metres between two people in a queue, front to back.
+/// [r25-viewdeck] Meters between two people in a queue, front to back.
 pub const QUEUE_STEP: f32 = 0.75;
+
+/// How much rather a walker steps aside than falls back than walks close to
+/// someone (`Room::way_past`): per meter aside, per meter back, and per
+/// meter nearer than they like.
+const ASIDE: f32 = 0.5;
+const BACK: f32 = 0.9;
+const CLOSE: f32 = 4.0;
+/// Standing inside someone is worse than any step there is room for.
+const INSIDE: f32 = 10.0;
+/// Two passing each other half way through a tick come this near.
+const PASSING: f32 = 0.5;
+/// The steps tried: aside by up to this, back by up to this, meters.
+const ASIDE_MAX: f32 = 3.0;
+const BACK_MAX: f32 = 3.6;
+
+/// Steps aside and back, the least bother first: (aside, back, cost).
+fn steps() -> &'static [(f32, f32, f32)] {
+    static AT: OnceLock<Vec<(f32, f32, f32)>> = OnceLock::new();
+    AT.get_or_init(|| {
+        let mut at = Vec::new();
+        for i in -10..=10i32 {
+            for j in 0..=8i32 {
+                let (aside, back) = (i as f32 * ASIDE_MAX / 10.0, j as f32 * BACK_MAX / 8.0);
+                at.push((aside, back, ASIDE * aside.abs() + BACK * back));
+            }
+        }
+        // (Aside to the right first where both are as good: keep right.)
+        at.sort_by(|a, b| a.2.total_cmp(&b.2).then(b.0.total_cmp(&a.0)));
+        at
+    })
+}
+
+/// A walker's step this tick, for `Room::way_past`.
+#[derive(Clone, Copy, Debug)]
+pub struct Stride {
+    pub me: u64,
+    pub level: f32,
+    /// Where they stood at the tick's start.
+    pub start: Vec2,
+    /// Where on the line of their way they get to, the way they go there,
+    /// and how far to its right they would walk.
+    pub base: Vec2,
+    pub dir: Vec2,
+    pub side: f32,
+    /// The room there is to the left (-) and right of the line.
+    pub room: (f32, f32),
+    /// How far back along the line they may fall.
+    pub back: f32,
+    /// How near they come to anyone, if they can help it.
+    pub space: f32,
+}
+
+/// Those near a walker, kept between walkers for its room.
+#[derive(Clone, Debug, Default)]
+pub struct Beside {
+    end: Vec<Vec2>,
+    mid: Vec<Vec2>,
+}
+
+impl Room {
+    /// Where a walker ends the tick: at the place wished for when nobody is
+    /// near it (nor half way there), else at the one that takes the least
+    /// stepping aside, falling back and squeezing past. Their side of the
+    /// line there, how far they fell back, and whether it is inside someone
+    /// (nowhere else to go).
+    pub fn way_past(&self, s: &Stride, beside: &mut Beside) -> (f32, f32, bool) {
+        let right = Vec2::new(-s.dir.y, s.dir.x);
+        let place = |side: f32, back: f32| s.base + right * side - s.dir * back;
+        let wish = place(s.side, 0.0);
+        if self.clearance(When::End, wish, s.level, s.me, s.space) >= s.space && self.clearance(When::Mid, (s.start + wish) * 0.5, s.level, s.me, PASSING) >= PASSING {
+            return (s.side, 0.0, false);
+        }
+        // Everyone about the steps that may be tried.
+        let (lo, hi) = (s.room.0.min(s.side).max(s.side - ASIDE_MAX), s.room.1.max(s.side).min(s.side + ASIDE_MAX));
+        let back = s.back.clamp(0.0, BACK_MAX);
+        let middle = place((lo + hi) * 0.5, back * 0.5);
+        let reach = ((hi - lo) * 0.5).hypot(back * 0.5);
+        self.near(When::End, middle, s.level, s.me, reach + s.space, &mut beside.end);
+        self.near(When::Mid, (s.start + middle) * 0.5, s.level, s.me, reach * 0.5 + PASSING, &mut beside.mid);
+        let nearest = |v: &[Vec2], p: Vec2, most: f32| v.iter().map(|q| q.distance_squared(p)).fold(most * most, f32::min).sqrt();
+        let mut best = (f32::INFINITY, s.side, 0.0, true);
+        for &(aside, b, cost) in steps() {
+            if cost >= best.0 {
+                break;
+            }
+            let side = s.side + aside;
+            if b > back + 1e-3 || (aside != 0.0 && (side < s.room.0 || side > s.room.1)) {
+                continue;
+            }
+            let p = place(side, b);
+            let d = nearest(&beside.end, p, s.space);
+            let mut c = cost + CLOSE * (s.space - d);
+            let inside = d < STAND_SPACE;
+            if inside {
+                c += INSIDE + 2.0 * INSIDE * (STAND_SPACE - d);
+            }
+            if c >= best.0 {
+                continue;
+            }
+            let m = nearest(&beside.mid, (s.start + p) * 0.5, PASSING);
+            c += 3.0 * (PASSING - m) + if m < 0.4 { CLOSE } else { 0.0 };
+            if c < best.0 {
+                best = (c, side, b, inside);
+            }
+        }
+        (best.1, best.2, best.3)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -240,7 +429,7 @@ mod tests {
                 assert!(a.1.abs() <= width * 0.5 - 0.9, "{i}: {:.2} across a {width} m deck", a.1);
                 assert!(a.0 <= head + 0.01, "{i}: past the head");
                 for b in &places[..i] {
-                    assert!((a.0 - b.0).abs() > 0.3 || (a.1 - b.1).abs() > 0.3, "{i} on another's spot: {a:?} {b:?}");
+                    assert!((a.0 - b.0).hypot(a.1 - b.1) >= STAND_SPACE, "{i} on another's spot: {a:?} {b:?}");
                 }
             }
             let on_deck = places.iter().filter(|p| p.0 >= 0.0).count();
@@ -256,7 +445,64 @@ mod tests {
         let places: Vec<(f32, f32)> = (0..90).map(stop_place).collect();
         for (i, a) in places.iter().enumerate() {
             assert!(a.1 > 1.6 && a.1 < 1.4 + crate::zoning::SIDEWALK - 0.4 && a.0 > 0.0 && a.0 < 20.0, "{i}: {a:?}");
-            assert!(places[..i].iter().all(|b| (a.0 - b.0).abs() > 0.5 || (a.1 - b.1).abs() > 0.5), "{i} on another's spot: {a:?}");
+            assert!(places[..i].iter().all(|b| (a.0 - b.0).hypot(a.1 - b.1) >= STAND_SPACE), "{i} on another's spot: {a:?}");
         }
+    }
+
+    /// Every shape a crowd takes keeps its people half a meter apart, and
+    /// the crowd at a curb a hand's width off it.
+    #[test]
+    fn no_two_places_of_a_crowd_are_on_one_spot() {
+        let apart = |name: &str, v: &[Vec2]| {
+            for (i, a) in v.iter().enumerate() {
+                assert!(v[..i].iter().all(|b| a.distance(*b) >= STAND_SPACE), "{name} {i}: {a:?}");
+            }
+        };
+        apart("knot", knot());
+        apart("curb", behind_a_curb());
+        apart("platform", &along_a_platform(60.0, -1.2, 1.0));
+        assert!(knot()[0].length() < 0.1 && knot().len() > 250);
+        let curb = 0.55 * crate::zoning::SIDEWALK - CURB_CLEAR;
+        assert!(behind_a_curb().iter().all(|p| p.y <= curb + 1e-3));
+        // The first of them right at the crossing, the next beside them.
+        assert!(behind_a_curb()[..5].iter().all(|p| p.x.abs() < 1.5 && p.y > 0.0), "{:?}", &behind_a_curb()[..5]);
+    }
+
+    /// Whoever comes to a place that is taken steps aside, or falls back
+    /// where there is no room to: never through a wall, never into anyone
+    /// while there is a free place.
+    #[test]
+    fn a_walker_steps_aside_or_falls_back() {
+        let mut room = Room::default();
+        room.clear();
+        let who = visitor(crate::tourism::TouristId::default());
+        room.anyone(7, Vec2::new(5.0, 0.0), Vec2::new(5.0, 0.0), 0.0);
+        let mut beside = Beside::default();
+        let s = Stride { me: who, level: 0.0, start: Vec2::ZERO, base: Vec2::new(5.0, 0.0), dir: Vec2::X, side: 0.0, room: (-1.4, 1.4), back: 5.0, space: 0.75 };
+        let (side, back, inside) = room.way_past(&s, &mut beside);
+        assert!(!inside && back == 0.0 && (0.7..=1.0).contains(&side), "aside, to the right: {side} {back}");
+        let (side, back, inside) = room.way_past(&Stride { room: (-0.2, 0.2), ..s }, &mut beside);
+        assert!(!inside && side.abs() <= 0.2 && (0.4..=1.4).contains(&back), "back: {side} {back}");
+        // On another level: nobody in the way.
+        assert_eq!(room.way_past(&Stride { level: 6.0, ..s }, &mut beside), (0.0, 0.0, false));
+        // No room at all: through them.
+        assert!(room.way_past(&Stride { room: (0.0, 0.0), back: 0.0, ..s }, &mut beside).2);
+    }
+
+    /// A body leaves its spot when it goes, and a bike takes up 1.8 m.
+    #[test]
+    fn a_body_takes_up_the_ground_it_stands_on() {
+        let mut ids: slotmap::SlotMap<CitizenId, ()> = slotmap::SlotMap::with_key();
+        let (a, b) = (ids.insert(()), ids.insert(()));
+        let mut room = Room::default();
+        room.stand(a, Vec2::ZERO, 0.0);
+        assert!(!room.free(Vec2::new(0.3, 0.0), 0.0, who(b)) && room.free(Vec2::new(0.3, 0.0), 0.0, who(a)) && room.free(Vec2::new(0.6, 0.0), 0.0, who(b)));
+        room.go(a, Vec2::ZERO, Vec2::new(5.0, 0.0), 0.0);
+        assert!(room.free(Vec2::ZERO, 0.0, who(b)) && !room.free(Vec2::new(5.0, 0.2), 0.0, who(b)));
+        assert_eq!(room.clearance(When::Mid, Vec2::new(2.5, 0.0), 0.0, who(b), 1.0), 0.0);
+        room.bike(a, Vec2::ZERO, Vec2::X, Vec2::ZERO, Vec2::X, 0.0);
+        assert!(!room.bike_free(Vec2::new(1.6, 0.0), Vec2::X, 0.0, who(b), 0.55) && room.bike_free(Vec2::new(1.8, 0.0), Vec2::X, 0.0, who(b), 0.55) && room.bike_free(Vec2::new(0.0, 0.8), Vec2::X, 0.0, who(b), 0.55));
+        room.leave(a);
+        assert!(room.free(Vec2::ZERO, 0.0, who(b)));
     }
 }

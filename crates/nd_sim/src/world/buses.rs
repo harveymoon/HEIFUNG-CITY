@@ -719,11 +719,11 @@ impl World {
     }
 
     /// Where someone waiting for `leg` comes out on the street: [pt-transit]
-    /// up from the metro's platform, [cable] down from the cable station.
-    /// None: they stand on it.
+    /// up from the metro's platform, [cable] down from the cable station,
+    /// [r45-crowd] off a train's platform. None: they stand on it.
     fn street_of_stop(&self, leg: &TransitLeg) -> Option<Vec2> {
         match *leg {
-            TransitLeg::Subway { board, .. } => self.building_entrance(board),
+            TransitLeg::Subway { board, .. } | TransitLeg::Rail { board, .. } => self.building_entrance(board),
             TransitLeg::Cable { board, .. } => self.cable.stations.get(board).map(|s| s.building.and_then(|b| self.building_entrance(b)).unwrap_or(s.entrance)),
             _ => None,
         }

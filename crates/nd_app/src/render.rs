@@ -199,8 +199,6 @@ mod airlift;
 mod foliage;
 mod reset;
 mod citizens;
-// [r19-feat2] Where a lunch-goer is drawn (the selection box and clicks follow).
-pub(crate) use citizens::{drawn_shop_door, ferry_queue_of, lunch_pose};
 pub(crate) use observatory::forget_city as forget_drawn_city;
 mod vehicles;
 // [r31-vehicles] (PT31-4) The steering model that poses road vehicles.

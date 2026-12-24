@@ -383,10 +383,9 @@ pub fn citizen_detail(w: &World, id: CitizenId, c: &Citizen, favourite: bool) ->
         "memories": c.memories.iter().rev().map(|m| { let mut t = tick_time(m.tick); t["text"] = json!(&*m.text); t }).collect::<Vec<_>>(),
     });
     v["stress"] = stress_json;
-    // [r19-feat2] Out to lunch: the shop, where the figure is drawn and the
-    // shop's drawn door (null: a shop with no shopfront drawn).
+    // [r19-feat2] Out to lunch: the shop and where they stand at its door.
     if let Some(shop) = w.lunch_place(id) {
-        v["lunch"] = json!({ "shop": key_str(shop), "drawn_at": crate::render::lunch_pose(w, id).map(|p| v2(p.0)), "door": crate::render::drawn_shop_door(w, shop).map(|d| v2(d.0)) });
+        v["lunch"] = json!({ "shop": key_str(shop), "drawn_at": v2(c.pos) });
     }
     // [tools] On a raised walkway (a footbridge), how high (outside the
     // literal above: it is at the json! macro's recursion limit).
@@ -394,6 +393,8 @@ pub fn citizen_detail(w: &World, id: CitizenId, c: &Citizen, favourite: bool) ->
     // [footbridge] On an elevated path, viaduct or bridge: the deck's height
     // they are drawn at (null at grade).
     v["way_height"] = json!(w.walker_way_height(c, c.pos).map(round));
+    // [r45-crowd] The height of their feet as drawn.
+    v["feet_height"] = json!(round(nd_sim::rider_pose::drawn_height(w, c, c.pos)));
     // [bike-parking] where the bike is now
     v["bike_at"] = json!(w.bike_whereabouts(id));
     v["bike_pos"] = json!(w.vehicles.bikes.parked_pos(id).map(v2));
@@ -687,11 +688,12 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
     }
     if let Some(p) = w.ports.port_of(id) {
         v["dock"] = json!({ "kind": p.kind.label(), "road_connected": p.road_connected, "walk_connected": p.walk_connected, "reaches_elsewhere": p.reaches_elsewhere, "works": p.works(), "ferries_sail": p.sails(), "berth": v2(p.berth), "stub": points(&p.road_line()), "pier": points(&p.pier), "pier_width": p.kind.pier().1 });
-        // [r25-viewdeck] How its riders are drawn on the pier (queue or shelter).
+        // [r25-viewdeck] Its riders on the pier, the first of them first.
         if p.kind.is_ferry() {
-            let q = crate::render::ferry_queue_of(w, id);
+            let mut q: Vec<(u64, nd_sim::Vec2)> = w.citizens.values().filter(|c| p.on_pier(c.pos)).filter_map(|c| c.transit.as_ref().filter(|t| matches!(t.leg, nd_sim::transit::TransitLeg::Ferry { board, .. } if board == id)).map(|t| (t.since, c.pos))).collect();
+            q.sort_by_key(|x| x.0);
             v["dock"]["queue_drawn"] = json!(q.len());
-            v["dock"]["queue_head"] = json!(q.first().map(|p| v2(*p)));
+            v["dock"]["queue_head"] = json!(q.first().map(|p| v2(p.1)));
         }
     }
     v["dirt"] = dirt_json(w, id);
