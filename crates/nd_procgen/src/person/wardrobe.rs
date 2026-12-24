@@ -385,7 +385,7 @@ impl Who<'_> {
     // ── on the feet, on the head ─────────────────────────────────────────────
 
     fn sneakers(&self) -> Garment {
-        let loud = self.young() && self.t(130) < 0.16;
+        let loud = self.young() && self.t(130) < 0.11;
         let c = if loud { accent(self.k.fav[1]) } else { self.one(131, &SNEAKERS) };
         let fabric = pick(&[Fabric::Leather, Fabric::Canvas, Fabric::Jersey], self.t(132));
         let stripe = match self.t(133) {
@@ -394,9 +394,10 @@ impl Who<'_> {
             t if t < 0.90 => dyed(self.k.fav[1]),
             _ => accent(self.k.fav[1]),
         };
-        let white = linear([214, 212, 204]);
+        // (A white shoe has a sole that yellowed, or it would be one lump.)
+        let white = linear(if light(c) > 0.35 { [178, 170, 152] } else { [204, 201, 192] });
         let sole = Cloth::new(Fabric::Rubber, if self.t(134) < 0.75 { white } else { mul(c, 0.55) }).with(Pattern::Plain, mul(c, 0.6)).sewn(Sewn::Sole);
-        let lace = Cloth::new(Fabric::Rib, if self.t(135) < 0.7 { white } else { mul(c, 0.8) });
+        let lace = Cloth::new(Fabric::Rib, if self.t(135) < 0.7 && light(c) < 0.35 { white } else { mul(c, 0.62) });
         let mut g = Garment::hard("sneakers", Cloth::new(fabric, c).with(Pattern::Plain, stripe).sewn(Sewn::Sneaker).phase(self.phase())).band(BAND, lace);
         // (Its upper is the band after the sole's.)
         g = g.clone().band(TRIM, g.bands[0]).band(0, sole);

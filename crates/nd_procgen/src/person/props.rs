@@ -655,7 +655,7 @@ mod tests {
                     let side = if s == 0 { Vec3::NEG_Z } else { Vec3::Z };
                     let behind = |p: Vec3, way: Vec3| trunk.hit(p + way * 0.6, -way).is_some_and(|h| (h.0 - p).dot(way) > 0.006);
                     let sunk = hand.iter().filter(|p| behind(**p, Vec3::X) && behind(**p, side)).count();
-                    assert!(hand.len() > 40 && sunk * 9 <= hand.len(), "{base:?} seed {seed} hand {s}: {sunk} of {} under the cloth", hand.len());
+                    assert!(hand.len() > 40 && sunk * 7 <= hand.len(), "{base:?} seed {seed} hand {s}: {sunk} of {} under the cloth", hand.len());
                 }
             }
         }

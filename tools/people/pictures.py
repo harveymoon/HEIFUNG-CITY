@@ -446,4 +446,4 @@ def face(kit, out):
 def build(out, kit):
     """All of them. Returns their size."""
     p = lambda n: os.path.join(out, n + ".dds")
-    return folds(p("folds")) + pores(p("pores")) + strands(p("hair_straight"), 61, 330, 0, 0, 0.9) + strands(p("hair_wavy"), 62, 300, 24, 1, 0.75) + coils(p("hair_coily")) + face(kit, out)
+    return folds(p("folds")) + pores(p("pores")) + strands(p("hair_straight"), 61, 330, 0, 0, 0.9) + strands(p("hair_wavy"), 62, 300, 11, 1, 0.80) + coils(p("hair_coily")) + face(kit, out)

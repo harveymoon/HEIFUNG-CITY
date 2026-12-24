@@ -694,7 +694,7 @@ fn skin(s: Spot) -> PersonSurface {
         let luma = vec3(0.3, 0.5, 0.2);
         let dark = dot(root, luma) < dot(s.color.rgb, luma);
         let grown = select(mix(root, s.color.rgb, 0.45), root * 0.8 + s.color.rgb * 0.10, dark);
-        o.base = mix(o.base, grown, max(beard * select(0.45, 0.80, dark), min(hairs.y * some.x, 1.0) * select(0.0, 0.42, dark)));
+        o.base = mix(o.base, grown, max(beard * select(0.26, 0.80, dark), min(hairs.y * some.x, 1.0) * select(0.0, 0.42, dark)));
         // The scalp under hair.
         let scalp = clamp(s.look.y, 0.0, 1.0);
         o.base = mix(o.base, root * 0.75 + s.color.rgb * 0.04, scalp);

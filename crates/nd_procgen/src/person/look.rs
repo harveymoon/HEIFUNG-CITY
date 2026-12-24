@@ -22,7 +22,7 @@ use crate::people::{hair_rgb, PersonKey, SKIN_STEPS};
 use crate::people_near::NearKey;
 use crate::MeshData;
 use nd_people::{corner, part, Level, Part, INSIDE};
-use nd_sim::looks::{linear, skin_srgb, HairStyle, CHILD_FIGURE_CROWN_M, FIGURE_CROWN_M};
+use nd_sim::looks::{HairStyle, CHILD_FIGURE_CROWN_M, FIGURE_CROWN_M};
 
 /// A part someone is made of or wears.
 struct Wear {
@@ -100,25 +100,42 @@ fn face(seed: u32, child: bool) -> Vec<f32> {
         .collect()
 }
 
-/// The sim's skin tone (a step of `SKIN_STEPS`) as skin gives light back.
-/// The sim's tones are drawn for portraits on a screen; under a sun the
-/// palest of them would be porcelain. Real skin gives back about 0.58, 0.36
-/// and 0.26 of the red, green and blue light where it is palest, and a tenth
-/// of that where it is deepest.
+/// The sim's skin tone (a step of `SKIN_STEPS`) as skin gives light back: how
+/// much of the red, green and blue. The sim's own colors are drawn for
+/// portraits on a screen: under a sun the palest of them would be porcelain
+/// and the middle ones orange.
 fn skin_of(step: u8) -> Rgb {
+    const STOPS: [(f32, Rgb); 7] = [
+        (0.0, [0.60, 0.385, 0.285]),
+        (0.18, [0.54, 0.330, 0.230]),
+        (0.36, [0.46, 0.265, 0.168]),
+        (0.52, [0.37, 0.200, 0.120]),
+        (0.68, [0.265, 0.137, 0.082]),
+        (0.84, [0.165, 0.084, 0.052]),
+        (1.0, [0.085, 0.045, 0.031]),
+    ];
     let tone = (f32::from(step.min(SKIN_STEPS - 1)) + 0.5) / f32::from(SKIN_STEPS);
-    let c = mul(linear(skin_srgb(tone)), 0.66 + 0.34 * smooth(0.30, 1.0, tone));
-    let pale = smooth(0.30, 0.0, tone);
-    [c[0] * (1.0 - 0.07 * pale), c[1] * (1.0 - 0.26 * pale), c[2] * (1.0 - 0.35 * pale)]
+    let i = STOPS.iter().position(|s| s.0 >= tone).unwrap_or(STOPS.len() - 1).max(1);
+    let (a, b) = (STOPS[i - 1], STOPS[i]);
+    mix(a.1, b.1, (tone - a.0) / (b.0 - a.0))
 }
 
 // ── hair ─────────────────────────────────────────────────────────────────────
 
-/// A hair color as a head of hair shows it: between the strands it is dark,
-/// so all of it is deeper and duller than one lock; a dye sits on dark hair.
-fn strands(c: Rgb, dyed: bool) -> Rgb {
-    let (dull, much) = if dyed { (0.35, 0.42) } else { (0.25, 0.60) };
-    mul(mix(c, [light(c); 3], dull), much)
+/// A key's hair as a head of it shows: between the strands it is dark, so all
+/// of it is deeper and duller than one lock; fair hair is warmer in there; a
+/// dye sits on dark hair.
+fn strands(k: &PersonKey) -> Rgb {
+    let c = hair_rgb(k);
+    let l = light(c);
+    let (dull, much) = match k.hair {
+        8.. => (0.35, 0.42),
+        6 | 7 => (0.0, 0.50),
+        _ => (0.25, 0.60),
+    };
+    let fair = if k.hair < 6 { smooth(0.10, 0.45, l) } else { 0.0 };
+    let c = mul(mix(c, [l; 3], dull), much);
+    [c[0], c[1] * (1.0 - 0.14 * fair), c[2] * (1.0 - 0.22 * fair)]
 }
 
 /// The cut someone wears of the sim's seven styles, two or three of each, and
@@ -240,7 +257,7 @@ impl Look {
 
         // Hair as it is, and as it grows (brows, beards and roots stay
         // undyed).
-        let shown = strands(hair_rgb(k), k.hair >= 8);
+        let shown = strands(k);
         let root = match k.hair {
             8.. => [0.030, 0.019, 0.013],
             6 | 7 => mix(shown, [0.050, 0.041, 0.034], 0.60),

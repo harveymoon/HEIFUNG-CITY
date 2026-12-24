@@ -119,11 +119,11 @@ fn near_and_far_are_one_body() {
     }
 }
 
-/// Triangles of a figure at a level: the most are a rider in an outfit of
-/// many pieces.
+/// Triangles of a figure at a level: the most is someone in an outfit of many
+/// pieces with a pack and an umbrella, or on a bike.
 #[test]
 fn the_levels_keep_to_their_budgets() {
-    let mut most = [0usize; 3];
+    let mut most = [[0usize; 3]; 2];
     for k in everyone() {
         for (carry, umbrella) in [(Carry::None, false), (Carry::Backpack, true), (Carry::Tote, false)] {
             let x = if k.ride || k.sit != 0 { plain() } else { NearExtras { carry, umbrella, ..plain() } };
@@ -131,14 +131,14 @@ fn the_levels_keep_to_their_budgets() {
                 let m = mesh(&NearKey { base: k, extras: x, face: 5 }, level);
                 let n = m.indices.len() / 3;
                 assert!(m.positions.len() == m.aux.len() && m.positions.iter().chain(&m.normals).flatten().all(|v| v.is_finite()));
-                let i = level as usize;
-                most[i] = most[i].max(n);
-                let (lo, hi) = [(0, 0), (1400, 3400), (6000, 11_800)][i];
-                assert!((lo..=hi).contains(&n), "{k:?} {x:?} {level:?}: {n} triangles");
+                let (i, j) = (level as usize, usize::from(k.ride));
+                most[j][i] = most[j][i].max(n);
+                let hi = [[0, 3000, 11_000], [0, 3600, 12_400]][j][i];
+                assert!(([0, 1400, 6000][i]..=hi).contains(&n), "{k:?} {x:?} {level:?}: {n} triangles");
             }
         }
     }
-    println!("most triangles: near {}, closest {}", most[1], most[2]);
+    println!("most triangles: near {}, closest {}; on a bike {} and {}", most[0][1], most[0][2], most[1][1], most[1][2]);
 }
 
 /// No joint comes apart in any pose, and no hand or foot is where a limb
