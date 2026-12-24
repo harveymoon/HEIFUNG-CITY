@@ -104,11 +104,11 @@ pub fn womanly(look: &Appearance, age: u8) -> bool {
 }
 
 /// [sc-people] Outside diameter of the modelled bike wheel at scale 1,
-/// metres (a 0.34 m tire radius).
+/// meters (a 0.34 m tire radius).
 pub const MODEL_WHEEL_M: f32 = 0.68;
 
 /// [sc-people] Outside diameter of the wheels under a rider this tall,
-/// metres: the ISO 5775 bead-seat diameter plus twice the tire. Grown-ups'
+/// meters: the ISO 5775 bead-seat diameter plus twice the tire. Grown-ups'
 /// bikes (every grown-up's, and children grown out of 24"): 622 mm (700C) with a 28-35 mm
 /// tire 0.68-0.69 m, 584 (27.5") or 559 (26") with a 2" MTB tire 0.66-0.68,
 /// so 0.66-0.70 m. Children ride smaller wheels by height (makers' size

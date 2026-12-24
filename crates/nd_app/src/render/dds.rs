@@ -25,7 +25,7 @@ pub(super) fn dds_layers(layers: &[nd_textures::Dds], bc: bool) -> Image {
         (Format::Bc1Srgb, true) => TextureFormat::Bc1RgbaUnormSrgb,
         (Format::Bc1, true) => TextureFormat::Bc1RgbaUnorm,
         (Format::Bc5, true) => TextureFormat::Bc5RgUnorm,
-        // [r36-trees] The foliage atlas: colour and alpha.
+        // [r36-trees] The foliage atlas: color and alpha.
         (Format::Bc3Srgb, true) => TextureFormat::Bc3RgbaUnormSrgb,
         (Format::Bc1Srgb | Format::Bc3Srgb, false) => TextureFormat::Rgba8UnormSrgb,
         (Format::Bc1, false) => TextureFormat::Rgba8Unorm,
