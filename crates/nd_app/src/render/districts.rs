@@ -88,7 +88,7 @@ pub(super) fn sync_district_layer(mut commands: Commands, mut meshes: ResMut<Ass
     commands.spawn((Mesh3d(meshes.add(to_mesh(&m, false))), MeshMaterial3d(mats.overlay.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, DistrictLayerTag));
 }
 
-pub(super) fn sync_tourists(mut commands: Commands, sim: Res<Sim>, mut state: ResMut<DistrictRender>, mut q: Query<(&mut Someone, &mut Transform, &mut WayHeight), With<TouristTag>>) {
+pub(super) fn sync_tourists(mut commands: Commands, sim: Res<Sim>, people: Res<super::people::PeopleRender>, mut state: ResMut<DistrictRender>, mut q: Query<(&mut Someone, &mut Transform, &mut WayHeight), With<TouristTag>>) {
     let _t = crate::frame_stats::span("sync_tourists");
     let w = &sim.world;
     if sim.full_rebuild {
@@ -108,7 +108,7 @@ pub(super) fn sync_tourists(mut commands: Commands, sim: Res<Sim>, mut state: Re
         let known = state.tourists.get(&id).copied();
         // [r45-crowd] As the residents: around the corners, and on a deck, a
         // step or whatever is laid on the ground.
-        let drawn = t.drawn_at(f);
+        let drawn = t.drawn_among(&people.crowd.cars, f);
         let foot = w.visitor_footing(t, &drawn);
         let at = Vec3::new(drawn.pos.x, foot.top + if w.relief { 0.0 } else { foot.way.unwrap_or(0.0) }, drawn.pos.y);
         if let Some((mut who, mut tf, mut way)) = known.and_then(|e| q.get_mut(e).ok()) {

@@ -9,7 +9,7 @@
 //! umbrellas go, and come back, by the same rule (`World::sand_packed`).
 
 use super::*;
-use crate::hash::{hash01, FastMap};
+use crate::hash::{hash01, FastMap, FastSet};
 use crate::time_to_go::Cue;
 use crate::tourism::{AttractionKind, TouristState};
 
@@ -25,8 +25,10 @@ const WAIT_IT_OUT: (f32, f32) = (30.0, 50.0);
 /// minutes; and as often the crowd on the sand is reckoned again as it goes
 /// and comes back.
 const LATE_COMERS: u64 = 10;
-/// Someone this near to a park's walkways is in it, meters.
+/// Someone this near to a park's walkways is in it, meters; and the side of
+/// the squares of the map a park is found by.
 const ON_ITS_WAYS: f32 = 8.0;
+const PARK_SQUARE: f32 = 32.0;
 const EASE_EVERY: u64 = 5;
 
 impl World {
@@ -93,10 +95,19 @@ impl World {
         let mut cues: FastMap<BuildingId, Option<(Cue, u64)>> = FastMap::default();
         let mut go: Vec<(CitizenId, BuildingId, Cue)> = Vec::new();
         // In the rain those on their feet there too, and who strolls there:
-        // the park whose ground the walk's node nearest to `p` is on.
-        let wet = self.weather.rain.cue.is_some();
-        let park_at = |p: Vec2| {
-            let lot = self.walk.nodes[self.walk.nearest_within(p, ON_ITS_WAYS)? as usize].lot?;
+        // the park whose ground the walk's node nearest to `p` is on. (Looked
+        // up for those whose moment has come, and only near a park.)
+        let rain = self.weather.rain;
+        let square = |p: Vec2| ((p.x / PARK_SQUARE).floor() as i32, (p.y / PARK_SQUARE).floor() as i32);
+        let mut near_a_park: FastSet<(i32, i32)> = FastSet::default();
+        for l in self.lots.values().filter(|l| rain.cue.is_some() && l.park.is_some()) {
+            let (lo, hi) = crate::geom::bounds(&l.polygon);
+            let (a, b) = (square(lo - 2.0 * ON_ITS_WAYS), square(hi + 2.0 * ON_ITS_WAYS));
+            near_a_park.extend((a.0..=b.0).flat_map(|x| (a.1..=b.1).map(move |y| (x, y))));
+        }
+        let park_at = |p: Vec2, seed: u64| {
+            let cue = rain.cue.filter(|&c| near_a_park.contains(&square(p)) && self.their_moment(c, self.clock.tick.saturating_sub(rain.since), seed));
+            let lot = self.walk.nodes[cue.and_then(|_| self.walk.nearest_within(p, ON_ITS_WAYS))? as usize].lot?;
             self.lots.get(lot).filter(|l| l.park.is_some())?.building
         };
         for (id, c) in self.citizens.iter() {
@@ -104,8 +115,8 @@ impl World {
                 Activity::Sitting { park, .. } => Some(*park),
                 Activity::Visiting(b) => Some(*b),
                 Activity::Traveling { to: Some(b), purpose: Purpose::Sit | Purpose::Visit(LandUse::Park), .. } if c.transit.is_none() => Some(*b),
-                Activity::Idle if wet && c.inside.is_none() => park_at(c.pos),
-                Activity::Traveling { to: None, purpose: Purpose::Wander, path, .. } if wet && c.transit.is_none() => path.last().and_then(|p| park_at(*p)),
+                Activity::Idle if c.inside.is_none() => park_at(c.pos, c.seed),
+                Activity::Traveling { to: None, purpose: Purpose::Wander, path, .. } if c.transit.is_none() => path.last().and_then(|p| park_at(*p, c.seed)),
                 _ => None,
             };
             let Some(b) = b else { continue };
@@ -124,7 +135,6 @@ impl World {
         }
         // Visitors out in the open.
         let beach_dusk = crate::shore::beach_dark(self.clock.minute_of_day() as f32 / 60.0);
-        let rain = self.weather.rain;
         let tick = self.clock.tick;
         let wet = rain.cue.map(|c| (c, tick - rain.since));
         let dusk = (Cue::Dusk, (self.clock.minute_of_day() + 1440 - (crate::shore::BEACH_DUSK * 60.0) as u64) % 1440);

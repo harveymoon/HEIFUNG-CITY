@@ -5,7 +5,6 @@
 //! car (`CarBodies::touches`).
 
 use super::*;
-use crate::hash::FastMap;
 use crate::traffic::{hazard_width, LaneKind};
 
 /// Side of the cells the cars are found by, and how far apart the points of a
@@ -41,11 +40,16 @@ struct CarBody {
     in_line: bool,
 }
 
-/// Every vehicle on the road at the end of its tick, by where it stands.
+/// Every vehicle on the road at the end of its tick, by where it stands: in
+/// the list of each cell it reaches into, the first of them and, with each,
+/// the next.
 #[derive(Clone, Debug, Default)]
 pub(super) struct CarBodies {
-    cells: FastMap<(i32, i32), Vec<CarBody>>,
+    first: Vec<u32>,
+    cars: Vec<(CarBody, u32)>,
 }
+
+const LISTS: usize = 1 << 12;
 
 fn cell(p: Vec2) -> (i32, i32) {
     ((p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32)
@@ -53,27 +57,30 @@ fn cell(p: Vec2) -> (i32, i32) {
 
 impl CarBodies {
     pub(super) fn of(t: &crate::traffic::Traffic) -> Self {
-        let mut cells: FastMap<(i32, i32), Vec<CarBody>> = FastMap::default();
+        let mut b = CarBodies { first: vec![u32::MAX; LISTS], cars: Vec::with_capacity(2 * t.cars.len()) };
         for (id, c) in t.cars.iter().filter(|(_, c)| !c.entering && !c.bay) {
             let fwd = Vec2::from_angle(c.heading);
             let in_line = c.v < CRAWL && c.hold <= 0.0 && !c.stranded && !c.crashed() && !c.in_stunt() && c.stalled < JAM_S;
-            let b = CarBody { id, front: c.pos, fwd, len: c.length(), half: hazard_width(c) * 0.5, in_line };
+            let car = CarBody { id, front: c.pos, fwd, len: c.length(), half: hazard_width(c) * 0.5, in_line };
             let mut last = None;
-            let n = (b.len / POINT_STEP).ceil().max(1.0);
+            let n = (car.len / POINT_STEP).ceil().max(1.0);
             for k in 0..=n as i32 {
-                let at = cell(b.front - fwd * (b.len * k as f32 / n));
+                let at = cell(car.front - fwd * (car.len * k as f32 / n));
                 if last != Some(at) {
-                    cells.entry(at).or_default().push(b);
+                    let next = std::mem::replace(&mut b.first[crate::standing::list_of(at.0, at.1, LISTS)], b.cars.len() as u32);
+                    b.cars.push((car, next));
                     last = Some(at);
                 }
             }
         }
-        CarBodies { cells }
+        b
     }
 
     fn in_box(&self, a: Vec2, b: Vec2) -> impl Iterator<Item = &CarBody> {
         let ((x0, y0), (x1, y1)) = (cell(a.min(b) - Vec2::splat(2.0)), cell(a.max(b) + Vec2::splat(2.0)));
-        (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y))).filter_map(|k| self.cells.get(&k)).flatten()
+        let car = |k: u32| self.cars.get(k as usize);
+        let lists = (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| crate::standing::list_of(x, y, LISTS)));
+        lists.filter_map(move |l| car(*self.first.get(l)?)).flat_map(move |c| std::iter::successors(Some(c), move |c| car(c.1))).map(|c| &c.0)
     }
 
     /// How far a rider at `from` may go along `dir` (within `reach`) before
@@ -94,6 +101,22 @@ impl CarBodies {
             best = Some(((along - BEHIND).max(0.0), c.id));
         }
         best
+    }
+
+    /// [emergency] Someone on foot on a crossing at `p`: stepped around any
+    /// car standing (or crawling) there, out past its nearer end, rather than
+    /// through it. [r45-crowd] Whichever lane its front is in: a car that
+    /// waits in the junction with its back over the crosswalk too.
+    pub(super) fn step_around(&self, mut p: Vec2, level: impl Fn(crate::traffic::CarId) -> bool) -> Vec2 {
+        for c in self.in_box(p, p) {
+            let half = c.len * 0.5;
+            let rel = p - (c.front - c.fwd * half);
+            let along = rel.dot(c.fwd);
+            if along.abs() < half + 0.45 && rel.perp_dot(c.fwd).abs() < c.half + 0.45 && level(c.id) {
+                p += c.fwd * if along >= 0.0 { half + 0.5 - along } else { -(half + 0.5 + along) };
+            }
+        }
+        p
     }
 
     /// Would a bike at `at` pointing `fwd` stand with its handlebars or a
@@ -134,7 +157,7 @@ impl World {
         bikes.clear();
         let s = self.config.traffic_seconds_per_tick.max(0.1);
         for (id, r) in &self.peds.riders {
-            let Some(seg) = r.parked else { continue };
+            let Some(seg) = r.leg.parked else { continue };
             let Some(c) = self.citizens.get(*id).filter(|c| c.mode == TravelMode::Bike && c.activity.is_traveling()) else { continue };
             if let Some((lane, at, _)) = self.traffic.net.nearest_lane_on(seg, c.pos) {
                 bikes.entry(lane).or_default().push((at, c.pos.distance(c.prev_pos) / s));

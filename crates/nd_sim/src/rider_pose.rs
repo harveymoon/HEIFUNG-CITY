@@ -51,19 +51,26 @@ pub fn drawn_at(c: &Citizen, f: f32) -> DrawnAt {
     if let Some(d) = ride_pose(c, f) {
         return d;
     }
-    let (path, leg): (&[SVec2], usize) = match &c.activity {
-        Activity::Traveling { path, idx, .. } => (path, *idx),
-        _ => (&[], 0),
-    };
+    let step = Stepped::of(c);
     let moved = c.prev_pos.distance(c.pos);
     // [r18-motion] A rider on the chord (just set off from a door, its
     // path changed under it) faces the way it goes: eased from the heading
     // it had on foot, it rode a tick sideways (the motion probe's arrows).
     if c.mode == TravelMode::Bike && c.activity.is_traveling() && (0.05..JUMP).contains(&moved) {
         let d = c.pos - c.prev_pos;
-        return DrawnAt { pos: c.prev_pos.lerp(c.pos, f), heading: d.y.atan2(d.x), leg };
+        return DrawnAt { pos: c.prev_pos.lerp(c.pos, f), heading: d.y.atan2(d.x), leg: step.leg };
     }
-    Stepped { path, leg, passed: c.passed, from: c.prev_pos, to: c.pos, headings: (c.prev_heading, c.heading) }.at(f)
+    step.at(f)
+}
+
+/// [r45-crowd] `drawn_at`, those on foot around the cars that stand in their
+/// way (`Stepped::among`).
+pub fn drawn_among(c: &Citizen, cars: &CarCells, f: f32) -> DrawnAt {
+    if c.mode == TravelMode::Bike && c.activity.is_traveling() {
+        drawn_at(c, f)
+    } else {
+        Stepped::of(c).among(cars, f)
+    }
 }
 
 /// `drawn_at`'s place and heading.
@@ -84,7 +91,32 @@ pub struct Stepped<'a> {
     pub headings: (f32, f32),
 }
 
-impl Stepped<'_> {
+impl<'a> Stepped<'a> {
+    pub fn of(c: &'a Citizen) -> Self {
+        let (path, leg): (&[SVec2], usize) = match &c.activity {
+            Activity::Traveling { path, idx, .. } => (path, *idx),
+            _ => (&[], 0),
+        };
+        Stepped { path, leg, passed: c.passed, from: c.prev_pos, to: c.pos, headings: (c.prev_heading, c.heading) }
+    }
+
+    /// `at`, but around the cars that stand in the way (the sim has nobody
+    /// end a tick in one, `CarBodies::step_around`): a jam's on a crosswalk, one
+    /// at the curb. They walked through them from one tick to the next.
+    pub fn among(&self, cars: &CarCells, f: f32) -> DrawnAt {
+        if !(0.05..JUMP).contains(&self.from.distance(self.to)) {
+            return self.at(f);
+        }
+        let standing: Vec<RoadCar> = near(cars, self.from, self.to).filter(|c| c.stands).copied().collect();
+        if standing.is_empty() {
+            return self.at(f);
+        }
+        let mut way = (self.passed > 0).then(|| self.around()).flatten().unwrap_or_else(|| vec![(self.from, self.leg), (self.to, self.leg)]);
+        // (Side by side past a bumper, not all on one line.)
+        let out = crate::hash::hash01(self.from.x.to_bits() as u64, self.from.y.to_bits() as u64, 0xCA5) * PAST_A_CAR;
+        if around_cars(&mut way, &standing, out) { along(&way, f, self.headings.1) } else { self.at(f) }
+    }
+
     /// Where they are drawn `f` (0..1) of the way through the tick: around
     /// the corners of their path they passed in it, not through the building
     /// there (or a spiral stair's column); else straight on, the heading
@@ -130,6 +162,95 @@ impl Stepped<'_> {
         }
         way.push((self.to, last));
         Some(way)
+    }
+}
+
+/// How near the middle of someone on foot comes to a car they go around, and
+/// how much further out than that they go at most, meters.
+const BODY: f32 = 0.35;
+const PAST_A_CAR: f32 = 1.0;
+
+/// Bend `way` around the `cars` it goes through, `out` further from their
+/// ends than need be. True: it went through one.
+fn around_cars(way: &mut Vec<(SVec2, usize)>, cars: &[RoadCar], out: f32) -> bool {
+    let (mut bent, mut k) = (false, 1);
+    while k < way.len() && way.len() < MAX_PASSED {
+        let (a, (b, leg)) = (way[k - 1].0, way[k]);
+        // The first one met; and its corners on the way around it.
+        let met = cars.iter().filter_map(|c| c.met(a, b).map(|m| (m, c))).min_by(|x, y| x.0 .0.total_cmp(&y.0 .0));
+        let Some(((_, end), car)) = met else {
+            k += 1;
+            continue;
+        };
+        let taken = |p: &(SVec2, usize)| cars.iter().any(|c| c.has(p.0, 0.2));
+        let corners = |end: f32| -> Vec<(SVec2, usize)> { car.corners(a, b, end, out).into_iter().flatten().filter(|p| p.distance(a) > 1e-2).map(|p| (p, leg)).collect() };
+        let mut by = corners(end);
+        if by.iter().any(taken) {
+            // (Bumper to bumper there: by the other end, if that is free.)
+            let other = corners(-end);
+            by = if other.iter().any(taken) { by } else { other };
+        }
+        if by.is_empty() {
+            k += 1;
+            continue;
+        }
+        way.splice(k..k, by);
+        bent = true;
+    }
+    bent
+}
+
+impl RoadCar {
+    /// `p` as the car has it: to the right of its middle, and ahead of it.
+    fn sees(&self, p: SVec2) -> SVec2 {
+        let rel = p - (self.front - self.fwd * (self.len * 0.5));
+        SVec2::new(rel.dot(self.fwd.perp()), rel.dot(self.fwd))
+    }
+
+    /// Is `p` in it, or within `room` of it?
+    fn has(&self, p: SVec2, room: f32) -> bool {
+        let q = self.sees(p);
+        q.x.abs() < self.half + room && q.y.abs() < self.len * 0.5 + room
+    }
+
+    /// How far on (0..1) the way from `a` to `b` first comes into the car,
+    /// and by which end it goes around it soonest (1 the front, -1 the back).
+    /// (Whoever is in it, getting in or out, goes straight.)
+    fn met(&self, a: SVec2, b: SVec2) -> Option<(f32, f32)> {
+        let (p, q) = (self.sees(a), self.sees(b));
+        let body = SVec2::new(self.half, self.len * 0.5);
+        let room = (p.abs() - body).max_element().min((q.abs() - body).max_element());
+        if room <= 0.0 {
+            return None;
+        }
+        let box_ = body + room.min(BODY - 0.05) - 1e-3;
+        let (mut t0, mut t1) = (0.0f32, 1.0f32);
+        for i in 0..2 {
+            let d = q[i] - p[i];
+            if d.abs() < 1e-6 {
+                if p[i].abs() >= box_[i] {
+                    return None;
+                }
+                continue;
+            }
+            let (x, y) = ((-box_[i] - p[i]) / d, (box_[i] - p[i]) / d);
+            (t0, t1) = (t0.max(x.min(y)), t1.min(x.max(y)));
+        }
+        let through = p.lerp(q, (t0 + t1) * 0.5).y;
+        ((t1 - t0) * a.distance(b) > 0.05).then_some((t0, if through >= 0.0 { 1.0 } else { -1.0 }))
+    }
+
+    /// The corners of it from `a` around its `end` to `b`: on `a`'s side,
+    /// then on `b`'s, each if it is on the way.
+    fn corners(&self, a: SVec2, b: SVec2, end: f32, out: f32) -> [Option<SVec2>; 2] {
+        let (p, q) = (self.sees(a), self.sees(b));
+        let long = self.len * 0.5 + BODY;
+        let side = |x: f32| if x >= 0.0 { 1.0 } else { -1.0 };
+        let at = |s: f32| self.front - self.fwd * (self.len * 0.5) + self.fwd * (end * (long + out)) + self.fwd.perp() * (s * (self.half + BODY));
+        let past = |v: SVec2| v.y * end >= long - 0.06;
+        let first = (!past(p)).then(|| at(side(p.x)));
+        let then = (!past(q) && (first.is_none() || side(q.x) != side(p.x))).then(|| at(side(q.x)));
+        [first, then]
     }
 }
 
@@ -330,9 +451,29 @@ pub fn ease_spread(cur: SVec2, target: SVec2, secs: f32) -> SVec2 {
     }
 }
 
-/// [r29-cycling] The cars on the road (`World::traffic`), by 8 m cell:
-/// (front, unit heading, length, half the width), for `clear_of_cars`.
-pub type CarCells = crate::hash::FastMap<(i32, i32), Vec<(SVec2, SVec2, f32, f32)>>;
+/// [r29-cycling] A car on the road or at the curb, as the people drawn beside
+/// it meet it.
+#[derive(Clone, Copy, Debug)]
+pub struct RoadCar {
+    /// The middle of its front, its unit heading, its length and half its
+    /// width.
+    pub front: SVec2,
+    pub fwd: SVec2,
+    pub len: f32,
+    pub half: f32,
+    /// Parked, or standing in the traffic.
+    pub stands: bool,
+}
+
+/// [r29-cycling] The cars on the road (`World::traffic`), by 8 m cell.
+pub type CarCells = crate::hash::FastMap<(i32, i32), Vec<RoadCar>>;
+
+/// Those that may reach to the way from `a` to `b` (some more than once).
+fn near(cars: &CarCells, a: SVec2, b: SVec2) -> impl Iterator<Item = &RoadCar> {
+    let cell = |p: SVec2| (p / 8.0).floor().as_ivec2();
+    let (lo, hi) = (cell(a.min(b) - 1.5), cell(a.max(b) + 1.5));
+    (lo.x..=hi.x).flat_map(move |x| (lo.y..=hi.y).map(move |y| (x, y))).filter_map(|k| cars.get(&k)).flatten()
+}
 
 /// [r29-cycling] The cars on the road, gathered once a frame.
 /// [third fix pass] And the cars parked at the kerb: the review's queue shot
@@ -342,25 +483,25 @@ pub type CarCells = crate::hash::FastMap<(i32, i32), Vec<(SVec2, SVec2, f32, f32
 pub fn road_cars(w: &World) -> CarCells {
     let mut cells = CarCells::default();
     // (In every cell its middle line passes, a bus's rear too.)
-    let mut add = |front: SVec2, fwd: SVec2, len: f32, half: f32| {
+    let mut add = |car: RoadCar| {
         let mut last = None;
-        for k in 0..=(len / 4.0).ceil() as i32 {
-            let cell = ((front - fwd * (k as f32 * 4.0).min(len)) / 8.0).floor().as_ivec2();
+        for k in 0..=(car.len / 4.0).ceil() as i32 {
+            let cell = ((car.front - car.fwd * (k as f32 * 4.0).min(car.len)) / 8.0).floor().as_ivec2();
             if last != Some(cell) {
-                cells.entry((cell.x, cell.y)).or_default().push((front, fwd, len, half));
+                cells.entry((cell.x, cell.y)).or_default().push(car);
                 last = Some(cell);
             }
         }
     };
     for (_, car) in w.traffic.cars.iter() {
         if !car.entering {
-            add(car.pos, SVec2::from_angle(car.heading), car.length(), crate::traffic::hazard_width(car) * 0.5);
+            add(RoadCar { front: car.pos, fwd: SVec2::from_angle(car.heading), len: car.length(), half: crate::traffic::hazard_width(car) * 0.5, stands: car.v < 0.3 });
         }
     }
     for (_, car) in w.vehicles.cars.iter() {
         if let Some(spot) = car.spot().filter(|s| s.kind.on_street()) {
             let fwd = SVec2::from_angle(spot.heading);
-            add(spot.pos + fwd * (PARKED_LEN * 0.5), fwd, PARKED_LEN, PARKED_HALF);
+            add(RoadCar { front: spot.pos + fwd * (PARKED_LEN * 0.5), fwd, len: PARKED_LEN, half: PARKED_HALF, stands: true });
         }
     }
     cells
@@ -399,7 +540,7 @@ pub fn clear_of_cars(cars: &CarCells, pos: SVec2, heading: f32, side: f32) -> SV
     let mut push = SVec2::ZERO;
     for dx in -1..=1 {
         for dy in -1..=1 {
-            for &(front, fwd, len, half) in cars.get(&(cx + dx, cy + dy)).into_iter().flatten() {
+            for &RoadCar { front, fwd, len, half, .. } in cars.get(&(cx + dx, cy + dy)).into_iter().flatten() {
                 let across = if fwd.perp().dot(right) >= 0.0 { fwd.perp() } else { -fwd.perp() };
                 let rel = pos - front;
                 let (along, lat) = (rel.dot(fwd), rel.dot(across));
@@ -511,6 +652,41 @@ mod tests {
         }
     }
 
+    /// [r45-crowd] Someone who crosses a street where a car stands walks
+    /// around it from one tick to the next, by its nearer end, or by the
+    /// other where another car stands bumper to bumper with it; past two cars
+    /// side by side, around both. Never through one (the photographer's f11).
+    #[test]
+    fn a_walker_goes_around_a_car_standing_in_the_way() {
+        let car = |x: f32, y: f32| RoadCar { front: SVec2::new(x, y), fwd: SVec2::X, len: 4.5, half: 0.9, stands: true };
+        let run = |cars: &[RoadCar], from: SVec2, to: SVec2| {
+            let mut cells = CarCells::default();
+            for x in -2..=2 {
+                for y in -2..=2 {
+                    cells.insert((x, y), cars.to_vec());
+                }
+            }
+            let step = Stepped { path: &[], leg: 0, passed: 0, from, to, headings: (0.0, 0.0) };
+            let way: Vec<SVec2> = (0..=200).map(|k| step.among(&cells, k as f32 / 200.0).pos).collect();
+            for p in &way {
+                assert!(!cars.iter().any(|c| c.has(*p, 0.2)), "in a car at {p}, on the way from {from} to {to}");
+            }
+            assert!(way[0].distance(from) < 1e-3 && way[200].distance(to) < 1e-3);
+            assert!(way.windows(2).all(|w| w[0].distance(w[1]) < 0.12), "no jumps");
+            way.iter().map(|p| p.x).fold((f32::MAX, f32::MIN), |m, x| (m.0.min(x), m.1.max(x)))
+        };
+        // By the front, by the back, from in front of it to beside it.
+        assert!(run(&[car(5.0, 0.0)], SVec2::new(4.0, -3.0), SVec2::new(4.0, 2.6)).1 > 5.3);
+        assert!(run(&[car(5.0, 0.0)], SVec2::new(1.5, 3.0), SVec2::new(1.5, -2.6)).0 < 0.2);
+        run(&[car(5.0, 0.0)], SVec2::new(6.0, 0.3), SVec2::new(3.5, -2.0));
+        // Bumper to bumper in front of it: by the back.
+        assert!(run(&[car(5.0, 0.0), car(9.9, 0.0)], SVec2::new(4.0, -3.0), SVec2::new(4.0, 2.6)).0 < 0.2);
+        // Two side by side.
+        run(&[car(5.0, 0.0), car(6.0, 2.6)], SVec2::new(4.0, -2.0), SVec2::new(4.0, 4.6));
+        // Nothing in the way: straight on.
+        assert_eq!(run(&[car(5.0, 0.0)], SVec2::new(8.0, -3.0), SVec2::new(8.0, 2.6)), (8.0, 8.0));
+    }
+
     /// [r18-motion] The place abreast is taken and left at `SPREAD_RATE`.
     #[test]
     fn a_change_of_places_eases() {
@@ -527,7 +703,8 @@ mod tests {
     #[test]
     fn riders_are_drawn_around_a_car_not_on_it() {
         let mut cars = CarCells::default();
-        cars.entry((0, 0)).or_default().push((SVec2::new(5.0, 1.0), SVec2::X, 4.5, 0.95));
+        let car = |x: f32, y: f32, len: f32| RoadCar { front: SVec2::new(x, y), fwd: SVec2::X, len, half: 0.95, stands: true };
+        cars.entry((0, 0)).or_default().push(car(5.0, 1.0, 4.5));
         // (Their line is 0.4 m to the curb's side of the car's middle.)
         let drawn = |x: f32, slot: u8| {
             let on = SVec2::new(x, 1.4 + side_of(slot));
@@ -540,7 +717,7 @@ mod tests {
         // With a meter of room between a parked car and one in the lane:
         // straight on.
         let mut both = CarCells::default();
-        both.entry((0, 0)).or_default().extend([(SVec2::new(5.0, 3.13), SVec2::X, 4.8, 0.95), (SVec2::new(5.0, 0.4), SVec2::X, 4.5, 0.95)]);
+        both.entry((0, 0)).or_default().extend([car(5.0, 3.13, 4.8), car(5.0, 0.4, 4.5)]);
         assert!(clear_of_cars(&both, SVec2::new(3.0, 1.8), 0.0, 0.4).length() < 0.04, "no pushing about in between");
         assert!((drawn(-4.5, 0).y - 1.0).abs() < 1e-5, "well behind the car");
         for slot in [0, 1] {

@@ -81,7 +81,10 @@ pub(super) struct Feet {
     /// for its room.
     pub(super) trail: Vec<(Vec2, usize)>,
     /// And what each leg of it is like (`World::ride_leg`).
-    pub(super) legs: Vec<super::standing::RideLeg>,
+    pub(super) legs: Vec<crate::pedestrians::RideLeg>,
+    /// The city as the legs are looked up in it (`Rider::leg_of`): the walk
+    /// graph, the streets and what is parked in them.
+    pub(super) city: u64,
     /// [r45-crowd] The places in the road kept for riders who wait beside it
     /// to get in (`World::places_to_get_in`).
     pub(super) let_in: FastMap<CitizenId, (Vec2, Vec2)>,
@@ -420,7 +423,7 @@ impl World {
             self.peds.uses.clear();
             self.peds.uses_key = self.walk.version;
         }
-        Feet { beside: Default::default(), set_off: FastMap::default(), may_stand: Vec::new(), trail: Vec::new(), legs: Vec::new(), let_in, cars: super::beside_cars::CarBodies::of(&self.traffic), riders_waiting: 0, bikes, box_claims: FastMap::default(), box_waiters, box_rank, riders, deferred: Vec::new(), may_defer: true, occupied: Vec::new(), straight_on: Vec::new(), calls, bike_calls: FastMap::default(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
+        Feet { beside: Default::default(), set_off: FastMap::default(), may_stand: Vec::new(), trail: Vec::new(), legs: Vec::new(), city: self.city_ridden(), let_in, cars: super::beside_cars::CarBodies::of(&self.traffic), riders_waiting: 0, bikes, box_claims: FastMap::default(), box_waiters, box_rank, riders, deferred: Vec::new(), may_defer: true, occupied: Vec::new(), straight_on: Vec::new(), calls, bike_calls: FastMap::default(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
     }
 
     /// After the walkers moved: the crossings in use become stop points for
@@ -811,31 +814,6 @@ impl World {
         open
     }
 
-    /// [emergency] On a crossing: step round any car standing (or crawling)
-    /// on it, out past its nearer end, rather than through it.
-    fn weave_cars(&self, cr: u32, p: Vec2) -> Vec2 {
-        let Some(info) = self.peds.crossings.get(cr as usize) else { return p };
-        let mut p = p;
-        for &(lane, s) in &info.lanes {
-            let Some(l) = self.traffic.net.lanes.get(lane as usize) else { continue };
-            for &cid in &l.cars {
-                let c = &self.traffic.cars[cid];
-                let len = c.length();
-                if c.s < s - 1.0 || c.s - len > s + HOLD_DEPTH + 1.0 {
-                    continue;
-                }
-                let fwd = Vec2::from_angle(c.heading);
-                let rel = p - (c.pos - fwd * len * 0.5);
-                let (along, across) = (rel.dot(fwd), rel.dot(Vec2::new(-fwd.y, fwd.x)));
-                if along.abs() < len * 0.5 + 0.45 && across.abs() < 1.35 {
-                    let push = if along >= 0.0 { len * 0.5 + 0.5 - along } else { -(len * 0.5 + 0.5 + along) };
-                    p += fwd * push;
-                }
-            }
-        }
-        p
-    }
-
     /// [r27-walkjam] What a walker at crossing `cr` sees, for probes and
     /// the inspector: the gap in moving traffic (s), a driver standing at it
     /// `GREEN_WAIT` or more, and one the crossing itself holds.
@@ -998,7 +976,7 @@ impl World {
                 let keep = keep_of(seed);
                 // [sc-people] Slower for small children and the old.
                 let pace = (PACE.0 + (PACE.1 - PACE.0) * hash01(seed, 0x9ace, 2)) * crate::pedestrians::age_pace(self.citizens[id].age);
-                Walker { key: (usize::MAX, 0, 0), base: start, side: 0.0, keep, abreast: (0.0, 0.0), crossing: None, waiting: None, against: false, caution, hedonism, pace, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX, plain: false, over: 0.0, tried: 0 }
+                Walker { key: (usize::MAX, 0, 0), base: start, side: 0.0, keep, abreast: (0.0, 0.0), crossing: None, waiting: None, against: false, caution, hedonism, pace, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX, level: false, over: 0.0, tried: 0 }
             }
         };
         if w.key != key {
@@ -1213,10 +1191,10 @@ impl World {
         let (leg_idx, leg) = (*idx, (*idx < path.len()).then(|| (leg_start_of(path, *idx, w.base), path[*idx])));
         // [emergency] The width this leg offers.
         if let Some((a, b)) = leg.filter(|_| w.room_leg != leg_idx) {
-            (w.room, w.plain) = self.walk_leg(a, b);
+            (w.room, w.level) = self.walk_leg(a, b);
             w.room_leg = leg_idx;
         }
-        w.over = if w.plain || leg.is_none() { 0.0 } else { self.level_over_ground(TravelMode::Walk, path, leg_idx, w.base) };
+        w.over = if w.level || leg.is_none() { 0.0 } else { self.level_over_ground(TravelMode::Walk, path, leg_idx, w.base) };
         let level = w.over;
         self.citizens[id].activity = act;
 
@@ -1276,8 +1254,8 @@ impl World {
             let mut inside = !arrived && past(&mut w, (lo, hi));
             let mut p = w.base + right * w.side;
             // [emergency] Between the cars of a jam standing on the crossing.
-            if let Some((cr, _)) = w.crossing {
-                let q = self.weave_cars(cr, p);
+            if w.crossing.is_some() {
+                let q = feet.cars.step_around(p, |c| self.car_at_level(c, level));
                 if q != p {
                     let by = (q - p).dot(right);
                     w.side += by;
@@ -1854,7 +1832,8 @@ mod tests {
         let c = &w.traffic.cars[car];
         let fwd = Vec2::from_angle(c.heading);
         let middle = c.pos - fwd * c.length() * 0.5;
-        let q = w.weave_cars(cr, middle + Vec2::new(-fwd.y, fwd.x) * 0.3);
+        let cars = super::beside_cars::CarBodies::of(&w.traffic);
+        let q = cars.step_around(middle + Vec2::new(-fwd.y, fwd.x) * 0.3, |_| true);
         assert!((q - middle).dot(fwd).abs() >= c.length() * 0.5 + 0.4, "stepped out past the car's end: {q} from {middle}");
     }
 
@@ -1884,7 +1863,15 @@ mod tests {
             let here: Vec<CitizenId> = ids.iter().filter(around).copied().collect();
             wove += here.len();
             stacked += crate::world::test_util::inside_each_other(&w, &here);
-            eprintln!("minute {guard}: {} around, {stacked} pairs: {:?}", here.len(), here.iter().map(|&id| w.citizens[id].pos).collect::<Vec<_>>());
+            // Nor do they walk through it from one tick to the next.
+            let cars = crate::rider_pose::road_cars(&w);
+            let c = &w.traffic.cars[car];
+            let (fwd, half) = (Vec2::from_angle(c.heading), c.length() * 0.5);
+            for (id, k) in ids.iter().flat_map(|id| (0..=20).map(move |k| (id, k))) {
+                let p = crate::rider_pose::drawn_among(&w.citizens[*id], &cars, k as f32 / 20.0).pos;
+                let rel = p - (c.pos - fwd * half);
+                assert!(rel.dot(fwd).abs() > half || rel.dot(fwd.perp()).abs() > 0.8, "minute {guard}: {id:?} is drawn in the car at {p}");
+            }
         }
         assert!(guard < 200, "everybody got over");
         assert!(wove >= 6, "around the car: {wove}");
