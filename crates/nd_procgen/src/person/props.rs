@@ -786,14 +786,14 @@ mod tests {
             let look = Look::of(&base, Some(3));
             for level in [Level::Near, Level::Closest] {
                 let mut m = look.mesh(level);
-                let trousers = m.clone();
+                let pants = m.clone();
                 add(&mut m, &NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }, face: 3 }, &look, level);
                 let apron = rgba(look.apron.expect("a cook's apron"));
-                let faces: Vec<_> = m.indices[trousers.indices.len()..].chunks_exact(6).filter(|q| m.colors[q[0] as usize] == apron).collect();
+                let faces: Vec<_> = m.indices[pants.indices.len()..].chunks_exact(6).filter(|q| m.colors[q[0] as usize] == apron).collect();
                 assert!(faces.len() >= 18, "{base:?}: {} pieces", faces.len());
                 for seed in 0..24u32 {
                     let bones = pose::bones(&look.rig, &Act { seed, time: seed as f32 * 3.7, ..Act::default() });
-                    let trunk = Trunk::of(&trousers, &bones);
+                    let trunk = Trunk::of(&pants, &bones);
                     let through = faces.iter().filter(|q| {
                         let p = [q[0], q[1], q[2], q[5]].map(|i| pose::pose_vertex(m.positions[i as usize].into(), Vec3::Y, m.aux[i as usize], &trunk.bones).0).iter().sum::<Vec3>() / 4.0;
                         trunk.hit(p + Vec3::X * 0.5, Vec3::NEG_X).is_some_and(|h| h.0.x > p.x)
