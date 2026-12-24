@@ -533,7 +533,7 @@ fn print(p: vec2<f32>, which: u32) -> f32 {
 fn patterned(which: u32, chart: i32, x: f32, v: f32, base: vec3<f32>, second: vec3<f32>, fabric: u32, phase: u32, grain: f32, fold: f32) -> vec3<f32> {
     var t = 0.0;
     switch which {
-        case 1u: { t = clamp((grain - 0.5) * 2.6 + 0.35 + fold * 0.3, 0.0, 1.0); }
+        case 1u: { t = clamp((grain - 0.5) * 1.9 + 0.37 + fold * 0.12, 0.0, 1.0); }
         case 2u: { t = stripes(v, 0.024 + 0.006 * f32(phase & 3u), 0.44); }
         case 3u: { t = stripes(select(v, x, fabric == 1u), 0.0075, 0.36); }
         case 4u: {
