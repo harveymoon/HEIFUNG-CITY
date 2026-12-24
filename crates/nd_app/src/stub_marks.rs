@@ -49,7 +49,7 @@ fn stub_rings(mut gizmos: Gizmos, sim: Res<Sim>, time: Res<Time>, mut stubs: Res
     // a post, like a road end waiting for its road (K6).
     let red = Color::linear_rgb(3.4 + pulse, 0.35, 0.2);
     for &(_, c, _) in &stubs.sites {
-        let at = Vec3::new(c.x, w.surface_height(c) + 0.4, c.y);
+        let at = Vec3::new(c.x, nd_procgen::drawn_ground::surface(w, c) + 0.4, c.y);
         gizmos.circle(flat_at(at), 9.0, red);
         gizmos.circle(flat_at(at), 9.0 + 3.0 * pulse, red.with_alpha(0.5));
         gizmos.line(at, at + Vec3::Y * (18.0 + 2.0 * pulse), red);
@@ -57,7 +57,7 @@ fn stub_rings(mut gizmos: Gizmos, sim: Res<Sim>, time: Res<Time>, mut stubs: Res
     for (b, ends) in &stubs.list {
         let gate = w.building_entrance(*b);
         for &e in ends {
-            let y = w.surface_height(e) + 0.4;
+            let y = nd_procgen::drawn_ground::surface(w, e) + 0.4;
             let at = Vec3::new(e.x, y, e.y);
             // A steady ring the size of a road end, and one that swells
             // out from it like a sonar ping.
@@ -71,7 +71,7 @@ fn stub_rings(mut gizmos: Gizmos, sim: Res<Sim>, time: Res<Time>, mut stubs: Res
                 let n = (g.distance(e) / 4.0).ceil().max(1.0) as usize;
                 for i in (0..n).step_by(2) {
                     let (a, c) = (g.lerp(e, i as f32 / n as f32), g.lerp(e, ((i + 1) as f32 / n as f32).min(1.0)));
-                    gizmos.line(Vec3::new(a.x, w.surface_height(a) + 0.5, a.y), Vec3::new(c.x, w.surface_height(c) + 0.5, c.y), col.with_alpha(0.6));
+                    gizmos.line(Vec3::new(a.x, nd_procgen::drawn_ground::surface(w, a) + 0.5, a.y), Vec3::new(c.x, nd_procgen::drawn_ground::surface(w, c) + 0.5, c.y), col.with_alpha(0.6));
                 }
             }
         }
@@ -96,7 +96,7 @@ fn stub_labels(mut contexts: EguiContexts, sim: Res<Sim>, flags: Res<UiFlags>, c
     let screen = flags.map_rect(ctx.viewport_rect());
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("stub_labels"))).with_clip_rect(screen);
     let to_screen = |p: SVec2, up: f32| -> Option<egui::Pos2> {
-        let v = camera.world_to_viewport(gt, Vec3::new(p.x, w.surface_height(p) + up, p.y)).ok()?;
+        let v = camera.world_to_viewport(gt, Vec3::new(p.x, nd_procgen::drawn_ground::surface(w, p) + up, p.y)).ok()?;
         Some(crate::ui::theme::to_points(ctx, v))
     };
     let text_col = egui::Color32::from_rgb(255, 196, 90);

@@ -122,7 +122,7 @@ fn hologram_line(w: &World, pal: &nd_procgen::Palette, laid: &nd_sim::LaidPrevie
         road_preview_laid(w, net, &laid.spans, made, pts, levels, f, b, kind, car_only, pal, &steep, pal.preview, WARN_TINT, alpha, raised.then_some(&plan))
     };
     let mut mesh = pv.mesh;
-    fill_sides(&mut mesh, &|p| nd_procgen::drawn_ground::surface(w, p), pts, levels, &pv.heights, nd_sim::roads::WaySpec::new(kind, f, b, car_only).widths().deck * 0.5, alpha, pal.preview);
+    fill_sides(&mut mesh, &|p| nd_procgen::drawn_ground::surface(w, p), &pv.at_grade, pv.half, alpha, pal.preview);
     let mut red = MeshData::default();
     // [r30-roads] (r25-keep follow-up) The corridor's estimate of what comes
     // down, only while no trial says (a project checked shows the trial's
@@ -177,30 +177,17 @@ fn hologram_line(w: &World, pal: &nd_procgen::Palette, laid: &nd_sim::LaidPrevie
 /// [r44-ground] The fill a road at grade will lie on where open country is
 /// drawn lower than the ground the city builds on (a gully, up to 5 m): its
 /// two sides, from the road's edges down to the ground as drawn, so the road
-/// shown does not hang over it. `heights`: the road's, at its points
-/// (`RoadPreview::heights`; it runs straight between them).
-#[allow(clippy::too_many_arguments)]
-fn fill_sides(m: &mut MeshData, ground: &dyn Fn(SVec2) -> f32, pts: &[SVec2], levels: &[f32], heights: &[f32], half: f32, alpha: f32, tint: [f32; 3]) {
+/// shown does not hang over it. `pieces`: the road's, each straight, with the
+/// heights shown along it (`RoadPreview::at_grade`).
+fn fill_sides(m: &mut MeshData, ground: &dyn Fn(SVec2) -> f32, pieces: &[Vec<(SVec2, f32)>], half: f32, alpha: f32, tint: [f32; 3]) {
     let color = [tint[0] * 0.55, tint[1] * 0.55, tint[2] * 0.55, alpha];
-    for (i, leg) in pts.windows(2).enumerate() {
-        let level = |k: usize| levels.get(k).copied().unwrap_or(0.0);
-        let (la, lb) = (level(i), level(i + 1));
-        let (Some(&za), Some(&zb)) = (heights.get(i), heights.get(i + 1)) else { return };
-        if la.abs() > 0.05 || lb.abs() > 0.05 {
-            continue;
-        }
-        let d = (leg[1] - leg[0]).normalize_or_zero();
+    for piece in pieces {
+        let (Some(a), Some(b)) = (piece.first(), piece.last()) else { continue };
+        let d = (b.0 - a.0).normalize_or_zero();
         let across = SVec2::new(-d.y, d.x) * half;
-        let n = (leg[0].distance(leg[1]) / 4.0).ceil().max(1.0) as usize;
         for side in [across, -across] {
             // (top, foot) at each step along the edge.
-            let edge: Vec<(SVec2, f32, f32)> = (0..=n)
-                .map(|k| {
-                    let t = k as f32 / n as f32;
-                    let (c, top) = (leg[0].lerp(leg[1], t), za + (zb - za) * t);
-                    (c + side, top, ground(c + side).min(top))
-                })
-                .collect();
+            let edge: Vec<(SVec2, f32, f32)> = piece.iter().map(|&(c, top)| (c + side, top, ground(c + side).min(top))).collect();
             for e in edge.windows(2).filter(|e| e.iter().any(|x| x.1 - x.2 > 0.3)) {
                 let at = |p: SVec2, y: f32| Vec3::new(p.x, y, p.y);
                 let out = Vec3::new(side.x, 0.0, side.y).normalize_or_zero();
@@ -666,13 +653,14 @@ pub fn sync_plan_holograms(
     assets: Res<GameAssets>,
     mats: Res<Materials>,
     overlays: Res<Overlays>,
-    mut last: Local<Option<(u64, u64, bool, u64)>>,
+    mut last: Local<Option<(u64, u64, bool, u64, bool)>>,
     existing: Query<Entity, With<PlanHoloTag>>,
     tools: Res<ToolState>,
 ) {
     let _t = crate::frame_stats::span("sync_plan_holograms");
     let w = &sim.world;
-    let key = Some((w.plan_version, w.roads.version, overlays.projects, tools.plan.generation));
+    // (Laid on the drawn ground, once there is one.)
+    let key = Some((w.plan_version, w.roads.version, overlays.projects, tools.plan.generation, nd_procgen::drawn_ground::current(w).is_some()));
     if key == *last && !assets.palette_changed && !sim.full_rebuild {
         return;
     }
@@ -834,8 +822,9 @@ mod tests {
         assert!(gap(deep) > 1.0, "no gully: {}", gap(deep));
         let pts = [deep - SVec2::X * 20.0, deep + SVec2::X * 20.0];
         let z = pts.map(|p| w.ground_height(p).max(w.ground_height(deep)));
+        let road: Vec<(SVec2, f32)> = (0..=10).map(|k| k as f32 / 10.0).map(|t| (pts[0].lerp(pts[1], t), z[0] + (z[1] - z[0]) * t)).collect();
         let mut m = MeshData::default();
-        fill_sides(&mut m, &drawn, &pts, &[0.0; 2], &z, 5.0, 0.5, [1.0; 3]);
+        fill_sides(&mut m, &drawn, &[road], 5.0, 0.5, [1.0; 3]);
         assert!(m.positions.len() >= 8, "nothing under the road");
         for q in m.positions.chunks_exact(4) {
             for (top, foot) in [(q[0], q[3]), (q[1], q[2])] {
@@ -845,9 +834,5 @@ mod tests {
                 assert!((foot[1] - ground.min(road)).abs() < 0.05, "its foot at {}, the ground at {ground}", foot[1]);
             }
         }
-        // Raised, it stands on columns, not on fill.
-        let mut up = MeshData::default();
-        fill_sides(&mut up, &drawn, &pts, &[6.0; 2], &z.map(|z| z + 6.0), 5.0, 0.5, [1.0; 3]);
-        assert!(up.positions.is_empty());
     }
 }

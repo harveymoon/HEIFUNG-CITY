@@ -28,8 +28,8 @@ pub(super) struct StreetCtx<'a> {
     /// The profiles binned for lifting (`None` for a run on the datum).
     pub(super) lifts: Vec<Option<RunProfile<'a>>>,
     pub(super) corners: Corners,
-    /// Whether each run is drawn worn (as the run pass decides it).
-    pub(super) run_worn: Vec<bool>,
+    /// What the land value halfway along each run makes of its look.
+    pub(super) worth: Vec<Worth>,
     /// The run arriving at each node on each segment.
     pub(super) arm_run: HashMap<(u32, u32), usize>,
     /// Where a road carries on with fewer or more lanes: (node, narrower
@@ -58,6 +58,34 @@ pub(super) struct StreetCtx<'a> {
     pub(super) halt: Option<&'a (dyn Fn() -> bool + Sync)>,
 }
 
+/// [r44-ground] What the land value along a street makes of its look, for its
+/// drawing and its mark (`marks.rs`): the values move a hair with every car
+/// that parks, and a street is drawn again only when something of this does.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct Worth {
+    /// Neglected: faded paint, potholes, cracked slabs, litter.
+    pub(super) worn: bool,
+    trees: bool,
+    /// Wooden poles and wires.
+    poles: bool,
+    benches: bool,
+    kiosks: bool,
+    /// The pavements' grime, in steps too small to see.
+    grime: u8,
+}
+
+impl Worth {
+    const GRIME_STEPS: f32 = 32.0;
+
+    pub(super) fn of(v: f32) -> Self {
+        Self { worn: v < 0.35, trees: v > 0.42, poles: v < 0.4, benches: v > 0.35, kiosks: v < 0.55, grime: (crate::weathering::street_grime(v) * Self::GRIME_STEPS).round() as u8 }
+    }
+
+    fn grime(self) -> f32 {
+        self.grime as f32 / Self::GRIME_STEPS
+    }
+}
+
 impl<'a> StreetCtx<'a> {
     /// [r33-play] Whether the drawing was called off (the result is thrown away).
     pub(super) fn halted(&self) -> bool {
@@ -70,7 +98,7 @@ impl<'a> StreetCtx<'a> {
         // (or a ramp's gore): well inside this reach.
         let lifts: Vec<Option<RunProfile>> = profiles.iter().map(|(p, z)| z.iter().any(|h| *h != 0.0).then(|| RunProfile::new(p, z, 40.0))).collect();
         let corners = junction_corners(roads, net, runs);
-        let run_worn: Vec<bool> = runs.iter().map(|r| inp.land_value.at(point_along(&r.points, path_length(&r.points) * 0.5).0) < 0.35).collect();
+        let worth = runs.iter().map(|r| Worth::of(inp.land_value.at(point_along(&r.points, path_length(&r.points) * 0.5).0))).collect();
         let arm_run = arm_runs(runs);
         let tapers: Vec<(NodeId, usize, Vec<Vec2>, f32, f32)> = (0..roads.nodes.len())
             .filter_map(|i| {
@@ -123,7 +151,7 @@ impl<'a> StreetCtx<'a> {
             profiles,
             lifts,
             corners,
-            run_worn,
+            worth,
             arm_run,
             tapers,
             cuts,
@@ -145,6 +173,11 @@ impl<'a> StreetCtx<'a> {
     /// [r25-walled] The street kit of junction `n` (`None`: plain).
     pub(super) fn node_kit(&self, n: u32) -> Option<&'static super::kit::StreetKit> {
         self.node_story.get(&n).copied().and_then(super::kit::kit_for)
+    }
+
+    /// Is junction `n` drawn worn (a cheap one, or in a worn kit)?
+    pub(super) fn node_worn(&self, n: u32) -> bool {
+        Worth::of(self.inp.land_value.at(self.roads.node(NodeId(n)).pos)).worn || self.node_kit(n).is_some_and(|k| k.worn)
     }
 
     /// [r25-walled] Run `ri`'s asphalt (its kit's tint).
@@ -378,13 +411,13 @@ pub struct StreetCell {
 }
 
 /// Whether the square at a corner with that mark is drawn already.
-pub type Known<'a> = &'a (dyn Fn((i32, i32), u64) -> bool + Sync);
+pub type Known<'a> = &'a (dyn Fn((i32, i32), CellMark) -> bool + Sync);
 
 /// A square of [`street_cells`]: what `done` made of it (None: `known`) and
-/// the mark it has (`marks.rs`; 0 when nothing was asked).
+/// the mark it has (empty when nothing was asked).
 pub struct CellDone<R> {
     pub key: (i32, i32),
-    pub mark: u64,
+    pub mark: CellMark,
     pub done: Option<R>,
 }
 
@@ -411,7 +444,7 @@ pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::distr
         cx.node_story = super::kit::node_stories(inp.roads, &cx.arm_run, &cx.run_story);
         for (ri, k) in cx.run_story.iter().enumerate() {
             if k.is_some_and(|s| super::kit::kit_for(s).is_some_and(|k| k.worn)) {
-                cx.run_worn[ri] = true;
+                cx.worth[ri].worn = true;
             }
         }
     }
@@ -423,7 +456,7 @@ pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::distr
     let cx = &cx;
     let marks = known.map(|_| super::marks::Marks::new(cx));
     let cells = crate::par::par_map(&items, 2, |(key, it)| {
-        let mark = marks.as_ref().map_or(0, |m| m.cell(cx, it));
+        let mark = marks.as_ref().map(|m| m.cell(cx, it)).unwrap_or_default();
         if known.is_some_and(|k| k(*key, mark)) {
             return Some(CellDone { key: *key, mark, done: None });
         }
@@ -579,9 +612,7 @@ pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, dress: &mut super::kit:
     }
     // Cheap streets are neglected: faded markings, potholes, cracked
     // slabs and litter. The land value in the middle of the run decides.
-    let lv_mid = cx.inp.land_value.at(point_along(pts, path_length(pts) * 0.5).0);
-    let kit = cx.kit(ri);
-    let grit = lv_mid < 0.35 || kit.is_some_and(|k| k.worn);
+    let grit = cx.worth[ri].worn;
     if grit {
         *worn_from = Some(worn_marks(g));
     }
@@ -646,7 +677,7 @@ pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, dress: &mut super::kit:
         }
         return;
     }
-    draw_furniture(cx, g, dress, ri, run, pts, &walk, hw, lv_mid, (t0, t1), kerb_ends, &mut rng);
+    draw_furniture(cx, g, dress, ri, run, pts, &walk, hw, (t0, t1), kerb_ends, &mut rng);
     if grit {
         street_grit(g, pal, &walk, hw, path_length(&walk), &mut rng);
     }
@@ -895,7 +926,7 @@ pub(super) fn draw_kerbs(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run,
     let big_ring = ring_out.is_some() && roads.ring_of_segment(run.first).and_then(|k| roads.rings.get(k)).is_some_and(|r| r.radius >= BIG_RING_RADIUS);
     // [r12-grime] The pavements wear with the street's land value.
     let base = cx.kerb_cols_kit(cx.kit(ri));
-    let cols = KerbColours { grime: crate::weathering::street_grime(cx.inp.land_value.at(point_along(pts, path_length(pts) * 0.5).0)).max(cx.kit(ri).map_or(0.0, |k| k.grime)), ..base };
+    let cols = KerbColours { grime: cx.worth[ri].grime().max(cx.kit(ri).map_or(0.0, |k| k.grime)), ..base };
     for side in [-1.0f32, 1.0] {
         if ring_out.is_some_and(|o| o != side) {
             if big_ring {
@@ -969,7 +1000,7 @@ pub(super) const STREET_CROWN_MAX: f32 = 2.5;
 /// streets, wooden poles and wires on cheap ones, bins, benches, kiosks and
 /// phone boxes.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super::kit::StreetDressing, ri: usize, run: &Run, pts: &[Vec2], walk: &[Vec2], hw: f32, lv_mid: f32, (t0, _t1): (f32, f32), kerb_ends: [(f32, f32); 2], rng: &mut impl Rng) {
+pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super::kit::StreetDressing, ri: usize, run: &Run, pts: &[Vec2], walk: &[Vec2], hw: f32, (t0, _t1): (f32, f32), kerb_ends: [(f32, f32); 2], rng: &mut impl Rng) {
     let (pal, roads) = (cx.pal, cx.roads);
     let walk_line = Polyline::new(walk);
     let len = path_length(walk);
@@ -1003,7 +1034,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super
     let kerbed = |s: f32, side: f32| kerbed_by(s, side, 0.8);
     let mut lamp_ts: Vec<(f32, f32)> = Vec::new();
     // [r25-walled] A street kit's own lamps, wires, clutter and puddles.
-    let kit = cx.kit(ri);
+    let (kit, worth) = (cx.kit(ri), cx.worth[ri]);
     if let Some(kit) = kit {
         let at_dyn = |s: f32, side: f32, off: f32| at(s, side, off);
         let ok_lamp = |p: Vec2, s: f32, side: f32| free(p) && kerbed(s, side) && clear(p, 0.4) && !cx.under_deck(ri, p, 0.8, 9.0);
@@ -1069,7 +1100,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super
     // in its bands, as a kit's clutter), set on the run's profile here (the
     // base mesh is, by `finish_run`).
     let mut tree_detail = Geometry::default();
-    if lv_mid > 0.42 && kit.is_none_or(|k| k.trees) {
+    if worth.trees && kit.is_none_or(|k| k.trees) {
         let mut s = 4.0;
         while s < len - 3.0 {
             for side in [-1.0f32, 1.0] {
@@ -1115,7 +1146,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super
         }
         dress.cells.push(tree_detail);
     }
-    if lv_mid < 0.4 && kit.is_none_or(|k| k.plain_poles) {
+    if worth.poles && kit.is_none_or(|k| k.plain_poles) {
         let mut prev: Option<Vec3> = None;
         let mut s = 2.0;
         while s < len - 1.0 {
@@ -1171,7 +1202,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super
         }
         match pick {
             0 | 1 => bin_world(g, p, mul(pal.metal_paint(0), 0.9)),
-            2 if lv_mid > 0.35 => {
+            2 if worth.benches => {
                 let (bp, _, _) = at(s, side, back_off);
                 bench_world(g, bp, d.y.atan2(d.x) + if side > 0.0 { std::f32::consts::PI } else { 0.0 }, pal.wood, CHARCOAL);
             }
@@ -1181,7 +1212,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super
             // read as an upright corrugated panel in the way (Pylon
             // Boulevard). Now 0.35-1.15 m in, clear of the lamps: painted
             // panel with a roof, its lit hatch and counter facing the walkers.
-            3 if lv_mid < 0.55 && !near_lamp(s, side) => {
+            3 if worth.kiosks && !near_lamp(s, side) => {
                 let (kp, _, _) = at(s, side, kerb_strip);
                 let yaw = d.y.atan2(d.x);
                 let body = pal.metal_paint(2);
@@ -1356,7 +1387,7 @@ pub(super) fn draw_node(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd
         }
         // In the same asphalt as the carriageway it widens out of (a
         // highway out of town is worn; the gore was a pale patch on it).
-        if along.is_some_and(|ri| cx.run_worn[ri]) {
+        if along.is_some_and(|ri| cx.worth[ri].worn) {
             weather_tail(g, vec![(Asphalt, v, ix)]);
         }
         return;
@@ -1396,7 +1427,7 @@ pub(super) fn draw_pad(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_
         }
     };
     let ring: Vec<Vec3> = outline.iter().map(|pp| Vec3::new(pp.p.x, ASPHALT_Y + 0.01 + local(pp), pp.p.y)).collect();
-    let worn = cx.inp.land_value.at(node.pos) < 0.35 || cx.node_kit(i).is_some_and(|k| k.worn);
+    let worn = cx.node_worn(i);
     let (v, ix) = (g.get(Asphalt).positions.len(), g.get(Asphalt).indices.len());
     let asphalt_c = cx.asphalt_node(i);
     g.part(Asphalt).ground_fan(Vec3::new(node.pos.x, ASPHALT_Y + 0.01, node.pos.y), &ring, asphalt_c);
@@ -1519,7 +1550,7 @@ pub(super) fn draw_corners(cx: &StreetCtx, it: &CellItems, g: &mut Geometry) {
                 lift_since(g, &from, cx.corner_z(nid, corner));
             }
         }
-        if cx.inp.land_value.at(centre) < 0.35 || cx.node_kit(node).is_some_and(|k| k.worn) {
+        if cx.node_worn(node) {
             weather_tail(g, worn);
         }
     }

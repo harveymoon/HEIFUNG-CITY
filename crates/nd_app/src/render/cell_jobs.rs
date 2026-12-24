@@ -17,7 +17,7 @@ use super::*;
 use super::first_build::{pool, Out};
 use bevy::tasks::{block_on, Task};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// One surface's mesh, made off the main thread, ready to add.
 pub(super) type ReadyMesh = (Surface, Mesh, nd_procgen::Lod);
@@ -57,37 +57,53 @@ pub(super) fn off_thread(sim: &Sim) -> bool {
 /// it was recalled (an edit) or dropped.
 pub(super) struct CellJob<T: Send + 'static> {
     stop: Arc<AtomicBool>,
+    unbegun: Unbegun<T>,
     task: Task<Option<T>>,
     _out: Out,
+}
+
+/// [r44-ground] The work until a thread of the pool takes it up, with all it
+/// holds (the world, the ground's tiles): called off before that, it is taken
+/// back here and now, however long the pool is busy with something else.
+type Unbegun<T> = Arc<Mutex<Option<Box<dyn FnOnce() -> Option<T> + Send>>>>;
+
+fn take_up<T>(work: &Unbegun<T>) -> Option<Box<dyn FnOnce() -> Option<T> + Send>> {
+    work.lock().expect("nothing runs under it").take()
 }
 
 impl<T: Send + 'static> CellJob<T> {
     /// Run `work` on the pool with the world lent; `work` asks its `halt`
     /// between pieces and gives up (None) when it says stop.
     pub(super) fn start(lease: crate::sim_thread::Lease, work: impl FnOnce(&World, &(dyn Fn() -> bool + Sync)) -> Option<T> + Send + 'static) -> Self {
-        let stop = Arc::new(AtomicBool::new(false));
-        let flag = stop.clone();
-        let task = pool().spawn(async move {
-            let halt = || flag.load(Ordering::Relaxed) || lease.recalled();
-            let out = work(lease.world(), &halt);
-            drop(lease);
-            out
-        });
-        Self { stop, task, _out: Out::new() }
+        Self::spawn(move |stop| work(lease.world(), &|| stop.load(Ordering::Relaxed) || lease.recalled()))
     }
 
     /// Run `work` on the pool without the world (it has all it needs).
     pub(super) fn detached(work: impl FnOnce(&dyn Fn() -> bool) -> Option<T> + Send + 'static) -> Self {
+        Self::spawn(move |stop| work(&|| stop.load(Ordering::Relaxed)))
+    }
+
+    fn spawn(work: impl FnOnce(&AtomicBool) -> Option<T> + Send + 'static) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
-        let task = pool().spawn(async move { work(&|| flag.load(Ordering::Relaxed)) });
-        Self { stop, task, _out: Out::new() }
+        let unbegun: Unbegun<T> = Arc::new(Mutex::new(Some(Box::new(move || work(&flag)))));
+        let mine = unbegun.clone();
+        let task = pool().spawn(async move { take_up(&mine)?() });
+        Self { stop, unbegun, task, _out: Out::new() }
+    }
+
+    /// Call it off, without waiting. True: no thread was at it, and all it
+    /// held is let go; false: one is, and lets go at its next `halt`.
+    pub(super) fn call_off(&self) -> bool {
+        self.stop.store(true, Ordering::Relaxed);
+        take_up(&self.unbegun).is_some()
     }
 
     /// Call it off and wait until it is out of whatever it holds.
     pub(super) fn stop_and_wait(mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        block_on(&mut self.task);
+        if !self.call_off() {
+            block_on(&mut self.task);
+        }
     }
 
     pub(super) fn finished(&self) -> bool {
@@ -102,6 +118,6 @@ impl<T: Send + 'static> CellJob<T> {
 
 impl<T: Send + 'static> Drop for CellJob<T> {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.call_off();
     }
 }

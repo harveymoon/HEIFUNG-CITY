@@ -207,7 +207,7 @@ fn metro_gizmos(sim: Res<Sim>, tools: Res<ToolState>, overlays: Res<Overlays>, t
         return;
     }
     let w = &sim.world;
-    let lift = |p: SVec2, dy: f32| Vec3::new(p.x, w.surface_height(p) + dy, p.y);
+    let lift = |p: SVec2, dy: f32| Vec3::new(p.x, nd_procgen::drawn_ground::surface(w, p) + dy, p.y);
     let pulse = (time.elapsed_secs() * 2.2).sin() * 0.5 + 0.5;
     let draft = &tools.metro_draft;
     for s in w.metro_stations() {
@@ -346,7 +346,7 @@ fn station_labels(mut contexts: EguiContexts, sim: Res<Sim>, tools: Res<ToolStat
     let screen = flags.map_rect(full);
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("metro_labels"))).with_clip_rect(screen);
     let to_screen = |p: SVec2| -> Option<egui::Pos2> {
-        let v = camera.world_to_viewport(gt, Vec3::new(p.x, w.surface_height(p) + 3.0, p.y)).ok()?;
+        let v = camera.world_to_viewport(gt, Vec3::new(p.x, nd_procgen::drawn_ground::surface(w, p) + 3.0, p.y)).ok()?;
         Some(crate::ui::theme::to_points(ctx, v))
     };
     let pulse = (time.elapsed_secs() * 2.2).sin() * 0.5 + 0.5;
@@ -355,7 +355,7 @@ fn station_labels(mut contexts: EguiContexts, sim: Res<Sim>, tools: Res<ToolStat
     let cyan = egui::Color32::from_rgb(120, 235, 255);
     for s in w.metro_stations() {
         let Some(p) = w.metro_platform(s) else { continue };
-        let Ok(v) = camera.world_to_viewport(gt, Vec3::new(p.x, w.surface_height(p) + 3.2, p.y)) else { continue };
+        let Ok(v) = camera.world_to_viewport(gt, Vec3::new(p.x, nd_procgen::drawn_ground::surface(w, p) + 3.2, p.y)) else { continue };
         let at = crate::ui::theme::to_points(ctx, v);
         if !screen.contains(at) {
             continue;

@@ -39,7 +39,7 @@ pub fn pin_top(w: &World, b: BuildingId) -> Option<Vec3> {
     let bl = w.buildings.get(b)?;
     let c = w.lots.get(bl.lot)?.center;
     let roof = bl.floors as f32 * 3.6 + 6.0;
-    Some(Vec3::new(c.x, w.surface_height(c) + roof + 14.0, c.y))
+    Some(Vec3::new(c.x, nd_procgen::drawn_ground::surface(w, c) + roof + 14.0, c.y))
 }
 
 fn draw_marks(mut gizmos: Gizmos, sim: Res<Sim>, tools: Res<ToolState>, time: Res<Time>, (mode, follow): (Res<crate::camera::CameraMode>, Res<crate::camera::CameraFollow>)) {
@@ -79,7 +79,7 @@ fn draw_marks(mut gizmos: Gizmos, sim: Res<Sim>, tools: Res<ToolState>, time: Re
             diamond(&mut gizmos, at(here, 3.0), 0.55, gold);
         }
         if let Some(spot) = c.car.and_then(|v| w.vehicles.cars.get(v)).and_then(|v| v.spot()) {
-            vehicle_box(&mut gizmos, spot.pos, spot.heading, 5.4, 2.8, w.surface_height(spot.pos) + 0.2, gold);
+            vehicle_box(&mut gizmos, spot.pos, spot.heading, 5.4, 2.8, nd_procgen::drawn_ground::surface(w, spot.pos) + 0.2, gold);
         }
     }
 }

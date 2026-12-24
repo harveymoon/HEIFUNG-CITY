@@ -21,6 +21,7 @@ use crate::buildings::parts::{mix, mul, rgba};
 use crate::lot_ground::TerrainProbe;
 use crate::palette::Palette;
 use crate::surface::{Geometry, Surface};
+use crate::terrain::coast::{Coast, CoastSpot};
 use glam::{Vec2, Vec3};
 use nd_sim::landscape::{Landscape, WATER_LEVEL};
 use nd_sim::World;
@@ -154,39 +155,57 @@ pub fn shore_lines(land: &Landscape) -> Vec<Vec<ShorePiece>> {
 /// The pieces of shore whose drawn ground stands over the water anywhere
 /// in their strip, with a piece either side so a cut run ends in water.
 pub fn cut_pieces(world: &World, probe: &TerrainProbe) -> Vec<ShorePiece> {
-    let land = &world.landscape;
-    if !world.relief || land.is_flat() {
+    if !world.relief || world.landscape.is_flat() {
         return Vec::new();
     }
-    let mut out = Vec::new();
     let coast = probe.uncut_coast();
-    for line in shore_lines(land) {
-        let covered: Vec<bool> = line
-            .iter()
-            .map(|pc| {
-                [0.1f32, 0.5, 0.9].iter().any(|&s| {
-                    [0.3f32, 1.5, 0.35 * pc.width, 0.7 * pc.width, pc.width - 0.2].iter().any(|&t| {
-                        let p = pc.at(s, t);
-                        probe.height(p) > WATER_LEVEL - 0.05 && land.is_water(p)
-                    })
-                })
-            })
-            .collect();
-        for k in 0..line.len() {
-            // [r43-surf] An open coast has its beach there, not a cut bank
-            // or a quay wall. [r44-ground] Nor has a sandy stretch of calm
-            // water: single pieces cut out of its sand were square notches.
-            let (a, b) = (line[k].a, line[k].b);
-            let low = || [0.0, 0.5, 1.0].iter().all(|&t| probe.height(a.lerp(b, t)) <= WALL_FROM);
-            if coast.at(line[k].at(0.5, 0.0)).is_some_and(|s| s.beach() || s.sandy() && low()) {
-                continue;
-            }
-            if covered[k] || (k > 0 && covered[k - 1]) || covered.get(k + 1).copied().unwrap_or(false) {
-                out.push(line[k]);
-            }
+    Coast::map_of(world).shore.iter().flat_map(|line| cut_of(world, probe, &|p| coast.at(p), line)).collect()
+}
+
+/// [r44-ground] Those of them within `r` of `p`, with only the ground there
+/// looked at. `coast`: as it is before the shore is cut.
+pub(crate) fn cut_near(world: &World, p: Vec2, r: f32, coast: &dyn Fn(Vec2) -> Option<CoastSpot>) -> Vec<ShorePiece> {
+    if !world.relief || world.landscape.is_flat() {
+        return Vec::new();
+    }
+    let within = |pc: &ShorePiece| nd_sim::roads::project_on_segment(p, pc.a, pc.b).1.distance(p) <= r;
+    let probe = TerrainProbe::near(world, p, r + PIECE + STRIP);
+    let mut out = Vec::new();
+    for line in &Coast::map_of(world).shore {
+        let mut k = 0;
+        while let Some(from) = (k..line.len()).find(|&i| within(&line[i])) {
+            k = (from..line.len()).find(|&i| !within(&line[i])).unwrap_or(line.len());
+            // (With the piece either side, which has a say in the end ones.)
+            out.extend(cut_of(world, &probe, coast, &line[from.saturating_sub(1)..(k + 1).min(line.len())]).into_iter().filter(within));
         }
     }
     out
+}
+
+/// The pieces of a stretch of shore that are cut.
+fn cut_of(world: &World, probe: &TerrainProbe, coast: &dyn Fn(Vec2) -> Option<CoastSpot>, line: &[ShorePiece]) -> Vec<ShorePiece> {
+    let covered: Vec<bool> = line
+        .iter()
+        .map(|pc| {
+            [0.1f32, 0.5, 0.9].iter().any(|&s| {
+                [0.3f32, 1.5, 0.35 * pc.width, 0.7 * pc.width, pc.width - 0.2].iter().any(|&t| {
+                    let p = pc.at(s, t);
+                    probe.height(p) > WATER_LEVEL - 0.05 && world.landscape.is_water(p)
+                })
+            })
+        })
+        .collect();
+    (0..line.len())
+        .filter(|&k| covered[k] || (k > 0 && covered[k - 1]) || covered.get(k + 1).copied().unwrap_or(false))
+        .map(|k| line[k])
+        .filter(|pc| {
+            // [r43-surf] An open coast has its beach there, not a cut bank
+            // or a quay wall. [r44-ground] Nor has a sandy stretch of calm
+            // water: single pieces cut out of its sand were square notches.
+            let low = || [0.0, 0.5, 1.0].iter().all(|&t| probe.height(pc.a.lerp(pc.b, t)) <= WALL_FROM);
+            !coast(pc.at(0.5, 0.0)).is_some_and(|s| s.beach() || s.sandy() && low())
+        })
+        .collect()
 }
 
 /// The holes the cut shore leaves in the ground mesh.
@@ -217,7 +236,7 @@ struct Edge {
 /// dips early, the banks hung a meter under the grass behind them.
 struct CutShore<'a> {
     probe: &'a TerrainProbe<'a>,
-    coast: &'a crate::terrain::coast::Coast,
+    coast: &'a Coast,
     edges: Vec<Edge>,
 }
 

@@ -321,7 +321,7 @@ pub fn bubbles(mut contexts: EguiContexts, sim: Res<Sim>, voices: Res<crate::com
     // Over the map only, never over the bars.
     let screen = flags.map_rect(ctx.content_rect()).shrink(4.0);
     let mut items: Vec<(f32, egui::Pos2, String, egui::Color32, f32)> = Vec::new();
-    let at3 = |p: nd_sim::Vec2, h: f32| Vec3::new(p.x, w.surface_height(p) + h, p.y);
+    let at3 = |p: nd_sim::Vec2, h: f32| Vec3::new(p.x, nd_procgen::drawn_ground::surface(w, p) + h, p.y);
     for t in w.social.recent.iter().rev() {
         let Some(&first) = seen.get(&t.serial) else { continue };
         let age = now - first;

@@ -468,11 +468,11 @@ fn aim_point(cmd: &Value, w: &nd_sim::World) -> Result<Option<bevy::math::Vec3>,
         let n = |i: usize| a.get(i).and_then(|v| v.as_f64()).map(|v| v as f32);
         let (Some(x), Some(y)) = (n(0), n(1)) else { return Err("aim: [x, y, height]".into()) };
         let p = nd_sim::Vec2::new(x, y);
-        return Ok(Some(bevy::math::Vec3::new(x, w.surface_height(p) + n(2).unwrap_or(0.0), y)));
+        return Ok(Some(bevy::math::Vec3::new(x, nd_procgen::drawn_ground::surface(w, p) + n(2).unwrap_or(0.0), y)));
     }
     if cmd.get("click").and_then(|v| v.as_bool()) == Some(true) {
         if let Some(p) = opt_vec2(cmd, "at")? {
-            return Ok(Some(bevy::math::Vec3::new(p.x, w.surface_height(p), p.y)));
+            return Ok(Some(bevy::math::Vec3::new(p.x, nd_procgen::drawn_ground::surface(w, p), p.y)));
         }
     }
     Ok(None)
@@ -492,7 +492,7 @@ pub(super) fn select(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         // Above the horizon the ray meets no ground: only what is in the air
         // (or a tower) can be hit.
         let ground = crate::camera::ray_ground(w, eye, dir);
-        let view_dist = ground.map_or(f32::INFINITY, |g| eye.distance(bevy::math::Vec3::new(g.x, w.surface_height(g), g.y)));
+        let view_dist = ground.map_or(f32::INFINITY, |g| eye.distance(bevy::math::Vec3::new(g.x, nd_procgen::drawn_ground::surface(w, g), g.y)));
         crate::tools::pick_click(&ctx.sim, &crate::tools::Click { ground, depth: ctx.tools.depth, ray: Some((eye, dir)), view_dist })
     } else if let Some(p) = opt_vec2(cmd, "at")? {
         // Pick at the spot as a click there from close by does.

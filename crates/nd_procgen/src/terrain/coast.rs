@@ -95,6 +95,14 @@ impl CoastSpot {
     }
 }
 
+/// [r44-ground] What the map alone says of a coast, kept between calls: the
+/// coast with nothing built, and its shore in pieces
+/// (`water_edge::shore_lines`).
+pub(crate) struct Map {
+    coast: Coast,
+    pub(crate) shore: Vec<Vec<crate::water_edge::ShorePiece>>,
+}
+
 /// The coast of one landscape. The distances and the openness depend on the
 /// map alone; the beach's width gives way to what is built on the water.
 #[derive(Clone)]
@@ -232,7 +240,7 @@ impl Coast {
     /// The coast before the shore is cut: what says where it may be
     /// (`water_edge::cut_pieces`).
     pub(crate) fn uncut(world: &World) -> Coast {
-        let mut c = (*Self::map_of(world)).clone();
+        let mut c = Self::map_of(world).coast.clone();
         c.update(world);
         c
     }
@@ -257,25 +265,51 @@ impl Coast {
         c
     }
 
-    /// The coast of `world` at one point (what [`Coast::of`] says there, for
-    /// a building's own few questions).
+    /// The coast of `world` at one point: what [`Coast::of`] says there, for
+    /// a building's own few questions, with only the map around it looked at.
     pub fn spot(world: &World, p: Vec2) -> Option<CoastSpot> {
-        let c = Self::map_of(world);
-        let s = c.at(p)?;
-        let hard = hard_edges(world).into_iter().map(|(a, b, r)| (project_on_segment(p, a, b).1.distance(p) - r).max(0.0)).fold(HARD_REACH, f32::min);
-        let beach = public_beaches(world).into_iter().map(|(c, r)| c.distance(p) - r).fold(f32::MAX, f32::min);
-        Some(CoastSpot { reach: built_reach(s.reach, s.surf, beach, hard), hard, ..s })
+        let map = Self::map_of(world);
+        let (edges, beaches) = (hard_edges(world), public_beaches(world));
+        // (reach, hard) at a grid point, as `update` has them.
+        let uncut = |q: Vec2| {
+            let s = map.coast.at(q).unwrap_or_default();
+            let hard = edges.iter().map(|&(a, b, r)| (project_on_segment(q, a, b).1.distance(q) - r).max(0.0)).fold(HARD_REACH, f32::min);
+            let beach = beaches.iter().map(|(c, r)| c.distance(q) - r).fold(f32::MAX, f32::min);
+            [built_reach(s.reach, s.surf, beach, hard), hard]
+        };
+        let s = map.coast.between(p, &uncut)?;
+        if s.reach <= 0.0 {
+            return Some(s);
+        }
+        // [r44-ground] And narrowed beside the cut shore (`beside_cuts`).
+        let [from, to] = CUT_TAPER;
+        let cut = crate::water_edge::cut_near(world, p, to + COAST_CELL * std::f32::consts::SQRT_2, &|q| map.coast.between(q, &uncut));
+        map.coast.between(p, &|q| {
+            let d = cut.iter().map(|pc| project_on_segment(q, pc.a, pc.b).1.distance(q)).fold(f32::MAX, f32::min);
+            let [reach, hard] = uncut(q);
+            [reach * smoothstep(from, to, d), hard]
+        })
+    }
+
+    /// The coast at `p` with the sand's width and the nearest hard edge read
+    /// between what `of` says of the four grid points around it.
+    fn between(&self, p: Vec2, of: &dyn Fn(Vec2) -> [f32; 2]) -> Option<CoastSpot> {
+        let s = self.at(p)?;
+        let o = ((p + Vec2::splat(self.half)) / COAST_CELL).floor() * COAST_CELL - Vec2::splat(self.half);
+        let v = [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE].map(|c| of(o + c * COAST_CELL));
+        let read = |k: usize| bilinear(&v.map(|v| v[k]), 2, 0.0, COAST_CELL, p - o);
+        Some(CoastSpot { reach: read(0), hard: read(1), ..s })
     }
 
     /// The part that depends on the map alone, worked out once per landscape.
-    fn map_of(world: &World) -> Arc<Coast> {
+    pub(crate) fn map_of(world: &World) -> Arc<Map> {
         let land: &Landscape = &world.landscape;
-        static KEPT: Mutex<Vec<((u64, u32, u64), Arc<Coast>)>> = Mutex::new(Vec::new());
+        static KEPT: Mutex<Vec<((u64, u32, u64), Arc<Map>)>> = Mutex::new(Vec::new());
         let key = (world.landscape.version(), land.land_half().to_bits(), land.params.seed);
         if let Some((_, c)) = KEPT.lock().expect("coast maps").iter().find(|(k, _)| *k == key) {
             return c.clone();
         }
-        let c = Arc::new(Self::new(land));
+        let c = Arc::new(Map { coast: Self::new(land), shore: crate::water_edge::shore_lines(land) });
         let mut kept = KEPT.lock().expect("coast maps");
         if kept.len() >= 4 {
             kept.remove(0);
@@ -661,7 +695,8 @@ mod tests {
         let before = built_key(&mill);
         mill.lots[id].land_use = LandUse::Industrial;
         assert!(built_key(&mill) != before);
-        assert!(Coast::spot(&mill, mill.lots[id].polygon[0]).unwrap().hard < 0.01);
+        // (Within a cell of the coast's grid, which the drawn sand is read from.)
+        assert!(Coast::spot(&mill, mill.lots[id].polygon[0]).unwrap().hard < COAST_CELL);
         // A jetty on an island's beach.
         let (p, s) = shallows(&isle, 12.0).into_iter().find(|(_, s)| s.reach > 14.0).expect("a beach");
         let sea = Vec2::X;
@@ -713,6 +748,17 @@ mod tests {
         for pc in cut {
             let s = wide.at(pc.at(0.5, 0.0)).unwrap();
             assert!(!s.sandy() || [0.0, 0.5, 1.0].iter().any(|&t| probe.height(pc.a.lerp(pc.b, t)) > crate::water_edge::WALL_FROM), "a notch in {} m of sand", s.reach);
+        }
+        // One point asked for alone (how far a building's jetty has to run
+        // over the sand) has the same answer, beside the cuts and away.
+        for narrowed in [true, false] {
+            let sandy = grid(c.n, c.half).enumerate().filter(|(k, p)| wide.reach[*k] > 1.0 && p.abs().max_element() < c.half - 20.0);
+            let at: Vec<Vec2> = sandy.filter(|(k, _)| (wide.reach[*k] > c.reach[*k] + 0.5) == narrowed).map(|(_, p)| p + Vec2::new(2.5, 1.0)).collect();
+            assert!(at.len() > 40, "{} places", at.len());
+            for p in at.iter().step_by(at.len() / 40) {
+                let (one, all) = (Coast::spot(&w, *p).unwrap(), c.at(*p).unwrap());
+                assert!((one.reach - all.reach).abs() < 0.02 && (one.hard - all.hard).abs() < 0.02, "at {p}: {one:?}, drawn {all:?}");
+            }
         }
     }
 }
