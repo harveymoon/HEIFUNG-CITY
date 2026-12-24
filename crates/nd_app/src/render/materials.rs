@@ -94,6 +94,11 @@ pub(super) fn surface_code(s: Surface) -> u32 {
     0xA5 << 24 | surface_marks(s) << 16 | q(warp) << 8 | q(mac)
 }
 
+/// [r45-people] The code of a wash that floats a little over the ground, in
+/// the same place: the city's `pbr_fragment` keeps it to what faces up there
+/// (where the normals are drawn first: with ambient occlusion on).
+pub(super) const WASH_CODE: u32 = 0xA6 << 24;
+
 /// [r36-ground] Marks the city's `pbr_fragment` draws over a surface's set
 /// (byte 2 of [`surface_code`]): bits 0-1 the pattern ([`MARK_MULLIONS`]: a
 /// curtain wall's frame grid in metres; [`MARK_JOINTS`]: the slab set's own
@@ -412,6 +417,9 @@ mod tests {
         for part in ["fn nd_macro(", "fn nd_code_of(", "let nd_warp", "let nd_k"] {
             assert!(PBR_FRAGMENT_CITY.contains(part), "{part}");
         }
+        // [r45-people] The wash's own code: no surface has it.
+        assert!(PBR_FRAGMENT_CITY.contains(&format!("if (nd_raw >> 24u) == {:#X}u", WASH_CODE >> 24)));
+        assert!(Surface::ALL.iter().all(|s| surface_code(*s) >> 24 != WASH_CODE >> 24));
     }
 
     /// [r36-ground] The marks' WGSL (the noise, `nd_lines`, `nd_blob`,

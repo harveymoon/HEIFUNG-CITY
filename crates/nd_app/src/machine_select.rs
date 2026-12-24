@@ -149,10 +149,12 @@ impl<'a> DigGround<'a> {
     }
 
     /// Places on the dig front and the way out from it, all around from
-    /// `from` (0 to 1) of the way on.
+    /// `from` (0 to 1) of the way on; then further out to the fence (the
+    /// front may lie on a street).
     fn front(&self, from: f32) -> impl Iterator<Item = (SVec2, f32)> {
-        let (c, r) = (self.j.center, (self.j.dug_radius().max(6.0) - 2.0).max(2.0));
-        (0..16).map(move |t| (from + t as f32 / 16.0) * TAU).map(move |a| (c + SVec2::from_angle(a) * r, a))
+        let (c, r, fence) = (self.j.center, self.j.dug_radius().max(6.0) - 2.0, self.j.radius - 2.0);
+        let rings = (0..).map(move |k| r + 3.0 * k as f32).take_while(move |x| *x == r || *x < fence);
+        rings.flat_map(move |r| (0..16).map(move |t| (from + t as f32 / 16.0) * TAU).map(move |a| (c + SVec2::from_angle(a) * r, a)))
     }
 
     /// Where one of the crew digs by hand, where no machine gets in.
@@ -411,6 +413,9 @@ mod tests {
     fn a_dig_keeps_to_open_ground_and_has_its_crew() {
         let mut w = World::new(nd_sim::WorldConfig::default());
         nd_sim::scenarios::demo_district(&mut w);
+        // (The demo has no park: the biggest lot is one here.)
+        let big = w.buildings.iter().max_by(|a, b| w.lots[a.1.lot].area().total_cmp(&w.lots[b.1.lot].area())).expect("a building").0;
+        w.buildings[big].land_use = LandUse::Park;
         let dig = |center, radius| CleanupJob { id: 1, center, radius, start_tick: 0, hours: 10, done: 5, cost: 0.0, amount: 1.0, contractor: None, firm: String::new(), anchor: None, part: 0.0, crew: None };
         let mut parks = 0;
         for b in w.buildings.values() {
@@ -426,8 +431,20 @@ mod tests {
             }
         }
         assert!(parks > 0, "no park to dig in");
-        let corner = w.roads.nodes[w.roads.segments.iter().find(|s| s.alive && !s.tunnel).expect("a street").a.0 as usize].pos;
-        assert!(!DigGround::of(&w, &dig(corner, 14.0)).open(corner));
+        // In the middle of a street: beside it, not on it, and somebody is.
+        let mid = |s: &nd_sim::roads::Segment| (w.roads.nodes[s.a.0 as usize].pos + w.roads.nodes[s.b.0 as usize].pos) * 0.5;
+        let mut beside = 0;
+        for s in w.roads.segments.iter().filter(|s| s.alive && !s.tunnel) {
+            let j = CleanupJob { done: 0, ..dig(mid(s), 30.0) };
+            let ground = DigGround::of(&w, &j);
+            let near = |r: f32| (0..16).any(|t| ground.on_foot(j.center + SVec2::from_angle(t as f32 / 16.0 * TAU) * r));
+            if on_street(&w, j.center) && !near(j.dug_radius().max(6.0) - 2.0) && near(16.0) {
+                let s = ground.by_hand(0.0).expect("open ground beside the street");
+                assert!(!on_street(&w, s.at) && s.at.distance(j.center) < j.radius, "{s:?}");
+                beside += 1;
+            }
+        }
+        assert!(beside > 0, "no street wide enough");
     }
 
     #[test]

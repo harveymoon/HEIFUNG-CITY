@@ -848,7 +848,10 @@ top). One place for each step:
   organic sets, macro light/dark and warm/cool patches for all) drawn by the
   city's copy of Bevy's `pbr_fragment` (`render/pbr_fragment_city.wgsl`,
   registered like `pbr_functions_city.wgsl`), read from a code in the
-  material's parallax step count (only read with a depth map).
+  material's parallax step count (only read with a depth map). A wash that
+  floats over the ground (the stain of poisoned ground, `render/grime.rs`)
+  has a code of its own there, `materials::WASH_CODE`: it takes on what faces
+  up, not on the legs and posts seen through it.
 - **The ground**: terrain and lot ground (Dirt) wear the weathering twin,
   whose shader blends `nd_procgen::GROUND_SETS` (wild grass, earth, gravel,
   rock, sand, lawn) from three texture arrays: green ground grass and lawn
