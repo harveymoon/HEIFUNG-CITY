@@ -1183,7 +1183,7 @@ impl World {
                 // keeps to the pavement (it used to ride the wrong way up
                 // the far kerb).
                 (RoadKind::Street, TravelMode::Bike) if seg.is_some_and(|s| crate::roads::RoadNetwork::against_one_way(s, w[0])) => hw + crate::zoning::SIDEWALK * 0.35,
-                (RoadKind::Street, TravelMode::Bike) if sid.is_some_and(|sid| self.kerb_parking(sid)) => hw - BESIDE_PARKED,
+                (RoadKind::Street, TravelMode::Bike) if sid.is_some_and(|sid| self.cars_at_curb(sid, w[0])) => hw - BESIDE_PARKED,
                 (RoadKind::Street, TravelMode::Bike) => hw - crate::roads::SHOULDER * 0.5,
                 (RoadKind::Path, TravelMode::Walk) => 0.6,
                 (RoadKind::Path, TravelMode::Bike) => PATH_LINE,

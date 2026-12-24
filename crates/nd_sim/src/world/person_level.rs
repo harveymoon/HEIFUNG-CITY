@@ -39,7 +39,8 @@ impl PersonLevel {
 /// [r45-crowd] What someone stands on.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Footing {
-    /// The height of the way (or of the step itself); None: on the ground.
+    /// The height of the street or the way there (or of the step itself);
+    /// None: on open ground.
     pub way: Option<f32>,
     /// How far what is laid there (a sidewalk, asphalt, a lawn) stands over
     /// that.
@@ -117,16 +118,24 @@ impl World {
         self.path_level(mode, path, idx, pos).height().map_or(0.0, |z| z - self.ground_height(pos))
     }
 
-    /// How far what is laid on the ground at `pos` stands over it.
-    pub fn ground_top(&self, pos: Vec2) -> f32 {
-        self.footing_at(PersonLevel::Ground, pos).top
+    /// What someone at `pos` stands on who is up or down on nothing: the
+    /// street there, or open ground.
+    pub fn ground_footing(&self, pos: Vec2) -> Footing {
+        self.footing_at(PersonLevel::Ground, pos)
     }
 
     /// The same of someone at `pos` on `level`.
     fn footing_at(&self, level: PersonLevel, pos: Vec2) -> Footing {
         let way = level.height();
-        let top = self.paved_at(pos, way.unwrap_or_else(|| self.ground_height(pos))).map(|x| x.1);
-        Footing { way, top: top.unwrap_or(if way.is_some() { 0.0 } else { crate::walk::GROUND_TOP }) }
+        if let Some(z) = self.walk.steps.at(pos).filter(|_| way.is_none()) {
+            return Footing { way: Some(z), top: 0.0 };
+        }
+        // (A street is drawn at its own height, not at that of the ground
+        // graded to it every 4 m: up to a meter apart beside a steep one.)
+        match self.paved_at(pos, way.unwrap_or_else(|| self.ground_height(pos))) {
+            Some((z, top)) => Footing { way: way.or(Some(z)), top },
+            None => Footing { way, top: if way.is_some() { 0.0 } else { crate::walk::GROUND_TOP } },
+        }
     }
 
     /// The level person `c` is at, outdoors at `pos` (where they are, or
@@ -367,13 +376,15 @@ impl World {
     }
 
     /// [r45-crowd] How high the footbridges' decks and steps are, on the
-    /// streets and the ground as they are now (`walk::BridgeFloors`).
-    pub fn lay_bridge_floors(&mut self) {
+    /// streets and the ground as they are now (`walk::BridgeFloors`), and the
+    /// steps down to the beaches (`walk::GroundSteps`).
+    pub fn lay_walk_floors(&mut self) {
         let sidewalk = |p: Vec2| {
             let base = self.node_base(p);
             self.paved_at(p, base).map_or(base, |(z, top)| z + top)
         };
         self.walk.floors = crate::walk::BridgeFloors::of(&self.walk, |p| self.node_base(p), sidewalk);
+        self.walk.steps = crate::walk::GroundSteps::of(self.lots.keys().filter_map(|id| self.beach_steps(id)));
     }
 
     /// [r45-crowd] The street or footpath `p` is on, about as high as
@@ -390,7 +401,9 @@ impl World {
             let (a, b) = self.roads.segment_points(sid);
             let (t, q) = crate::geom::project_on_segment(p, a, b);
             let off = q.distance(p) - s.half_width();
-            if off > if s.is_street() && !s.fronts_nothing() { crate::zoning::SIDEWALK } else { 0.0 } {
+            // (A small roundabout has no sidewalk around its island.)
+            let island = || s.ring && self.roads.is_compact_ring(s) && self.roads.ring_of_segment(sid).is_some_and(|k| p.distance(self.roads.rings[k].center) < self.roads.rings[k].radius);
+            if off > if s.is_street() && !s.fronts_nothing() && !island() { crate::zoning::SIDEWALK } else { 0.0 } {
                 continue;
             }
             let z = self.road_height(sid, t);
@@ -409,7 +422,8 @@ impl World {
     fn curb_cut_at(&self, p: Vec2) -> f32 {
         let r = Vec2::splat(crate::walk::CURB_WIDTH + crate::walk::CUT_LANDING + crate::walk::CUT_RAMP);
         let cuts = self.peds.cross_grid.in_box(p - r, p + r).into_iter().filter_map(|k| {
-            let c = self.walk.crossings.get(k as usize).filter(|c| c.kind != crate::walk::CrossingKind::Jay)?;
+            use crate::walk::CrossingKind::{Junction, Zebra};
+            let c = self.walk.crossings.get(k as usize).filter(|c| matches!(c.kind, Junction | Zebra))?;
             let half = self.roads.try_segment(c.segment)?.half_width();
             let (a, b) = self.roads.segment_points(c.segment);
             let (along, d) = ((b - a).normalize_or_zero(), p - c.mid);

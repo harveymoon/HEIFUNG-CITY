@@ -22,8 +22,49 @@ use crate::shore::{self, BeachState, Jetty, JettyKind};
 /// How far a tourist's visit to a beach may land from its boardwalk.
 const BEACH_SPOT_REACH: f32 = 400.0;
 
+/// How deep a step down to a beach is, meters.
+const BEACH_TREAD: f32 = 0.3;
+
 impl World {
     // ── lots on the water ──────────────────────────────────────────────
+
+    /// [r19-fix3] The top of the sidewalk at `p` when `p` is on a street's
+    /// corridor at grade, else `None`.
+    pub fn promenade_top(&self, p: Vec2) -> Option<f32> {
+        let r = Vec2::splat(30.0);
+        self.roads
+            .segments_in_box(p - r, p + r)
+            .filter_map(|sid| {
+                let s = self.roads.segment(sid);
+                if !s.alive || !s.is_street() || s.bridge || s.tunnel || s.viaduct {
+                    return None;
+                }
+                let (a, b) = self.roads.segment_points(sid);
+                let (t, q) = crate::roads::project_on_segment(p, a, b);
+                let d = q.distance(p);
+                (d <= s.corridor_half_width() + 0.6).then(|| (d, self.road_height(sid, t) + crate::walk::SIDEWALK_TOP))
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0))
+            .map(|(_, z)| z)
+    }
+
+    /// [r45-crowd] The steps at the door of the beach lot `id`, from the
+    /// sidewalk down the promenade's wall to the sand. None: the sand lies
+    /// at the sidewalk's height there, or no street passes the door. The
+    /// wall and the steps are drawn from them (`nd_procgen::lot_ground`), and
+    /// whoever comes and goes walks on them (`WalkGraph::steps`). (Only the
+    /// drawing knew of its steps, one flight every 24 m of wall: people
+    /// walked along the sand under them, up to the chest in concrete, and
+    /// sat on towels in the others.)
+    pub fn beach_steps(&self, id: LotId) -> Option<crate::walk::Flight> {
+        let lot = self.lots.get(id).filter(|l| self.relief && l.shore.beach && l.polygon.len() >= 3)?;
+        let (door, inward, room) = shore::beach_door(lot);
+        let sand = self.ground.steps.get(&id).map_or(self.lot_pad(id), |s| s.pad_at(door + inward * 0.3, self.lot_pad(id)));
+        let top = self.promenade_top(door - inward * 0.3)?;
+        let flight = crate::walk::Flight { a: door, za: top, b: door + inward, zb: sand };
+        let run = (flight.steps().0 as f32 * BEACH_TREAD).min(room - 0.5);
+        (top > sand + shore::PROMENADE_FROM && run > 0.5).then_some(crate::walk::Flight { b: door + inward * run, ..flight })
+    }
 
     /// Which parcels the plan paints as beach: the newest stroke over a
     /// parcel wins (a later zone or stroke of anything else clears it).

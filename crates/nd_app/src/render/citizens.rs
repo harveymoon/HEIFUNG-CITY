@@ -149,7 +149,6 @@ struct Figures<'a, 'w, 's> {
     w: &'a World,
     q: &'a FigureQuery<'w, 's>,
     crowd: &'a people::Crowd,
-    flights: &'a nd_sim::walk::StairFlights,
     frustum: Option<&'a bevy::camera::primitives::Frustum>,
     eye: Vec3,
     /// How far into the tick the frame is.
@@ -245,8 +244,11 @@ impl Figures<'_, '_, '_> {
             }
             _ => false,
         };
-        let laid = || if close { w.ground_top(pos) } else { nd_sim::walk::SIDEWALK_TOP };
-        let (below, way_h, top) = cached.or_else(|| plain_leg.then(|| (c.on_platform(), None, laid()))).unwrap_or_else(|| {
+        let on_the_ground = || {
+            let near = close.then(|| w.ground_footing(pos));
+            (c.on_platform(), near.and_then(|foot| foot.way), near.map_or(nd_sim::walk::SIDEWALK_TOP, |foot| foot.top))
+        };
+        let (below, way_h, top) = cached.or_else(|| plain_leg.then(on_the_ground)).unwrap_or_else(|| {
             // [walk-networks] Down in a pedestrian tunnel too: shown in the
             // underground view with the platforms' people.
             // [r39-people] (PT31-16) Nobody else: whoever stood well under
@@ -265,7 +267,6 @@ impl Figures<'_, '_, '_> {
             (cache.key, cache.below, cache.way, cache.top) = (Some(hkey), below, way_h, top);
             cache.below_key = below_found.then_some(bkey);
         }
-        let pos = if way_h.is_none() && !below && !self.flights.is_empty() { self.flights.nudge(pos) } else { pos };
         // [K18] A bench's seat is on the park's ground; a curb sitter sits
         // on the sidewalk (its top, where walkers stand).
         let curb = pose == nd_sim::world::Pose::SittingKerb;
@@ -348,7 +349,7 @@ pub(super) fn sync_citizens(
     selection: Res<Selection>,
     lighting: Res<Lighting>,
     mut state: ResMut<RenderState>,
-    (mut people, mut near, mut flights): (ResMut<people::PeopleRender>, ResMut<near_people::NearPeople>, Local<Option<((u64, u64), nd_sim::walk::StairFlights)>>),
+    (mut people, mut near): (ResMut<people::PeopleRender>, ResMut<near_people::NearPeople>),
     mut stats: ResMut<RenderStats>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -374,11 +375,6 @@ pub(super) fn sync_citizens(
     // is down and the cars on the road (the cabs move as they swing).
     let moved = people.crowd.place(w, scan_key);
     let f = sim.frac();
-    let flights_key = (sim.generation, w.walk.version);
-    if flights.as_ref().is_none_or(|(k, _)| *k != flights_key) {
-        *flights = Some((flights_key, nd_sim::walk::StairFlights::of(&w.walk)));
-    }
-    let Some((_, flights)) = flights.as_ref() else { return };
     // [looks] One lit material for every figure; its trim glows at night.
     let look_mat = people.material(&mut materials, &mut images);
     people.set_night(night_strength(&sim, &lighting), &mut materials);
@@ -522,7 +518,7 @@ pub(super) fn sync_citizens(
     // [r44-tick] Each figure looked at on the compute pool (only read), then
     // those that change written here, in the order they were looked at.
     let seen: Vec<Seen> = {
-        let figures = Figures { w, q: &q, crowd: &people.crowd, flights, frustum, eye, f, stamp };
+        let figures = Figures { w, q: &q, crowd: &people.crowd, frustum, eye, f, stamp };
         par_filter_map(&people.crowd.order, 256, |&(_, k)| figures.look(&figures.crowd.outdoors[k as usize]))
     };
     // The figure of each look on screen, asked of the cache once.

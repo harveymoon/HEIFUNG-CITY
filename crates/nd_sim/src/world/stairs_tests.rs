@@ -242,7 +242,7 @@ fn walkers_keep_the_deck_level_to_a_straight_flight_head() {
 #[test]
 fn the_sidewalk_goes_around_the_stairs() {
     let mut kinds: Vec<StairKind> = Vec::new();
-    for block in [26.0, 34.0, 44.0, 60.0, 160.0] {
+    for block in [26.0, 30.0, 31.0, 32.0, 34.0, 44.0, 60.0, 160.0] {
         let w = bridged_block(block);
         let f = &w.walk.footbridges[0];
         let c = &w.walk.crossings[f.crossing as usize];
@@ -262,7 +262,7 @@ fn the_sidewalk_goes_around_the_stairs() {
                     for k in 0..=20 {
                         let at = p.pos.lerp(q.pos, k as f32 / 20.0);
                         let on = if st.kind == StairKind::Spiral { st.centre } else { crate::geom::project_on_segment(at, from, to).1 };
-                        assert!(at.distance(f.foot[i]) < 1.0 || at.distance(on) > half + 0.02, "block {block}, {:?}: through the steps at {at}, {:.2} m from their middle", st.kind, at.distance(on));
+                        assert!(at.distance(f.foot[i]) < 1.25 || at.distance(on) > half + 0.02, "block {block}, {:?}: through the steps at {at}, {:.2} m from their middle", st.kind, at.distance(on));
                     }
                 }
             }

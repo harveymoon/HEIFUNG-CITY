@@ -40,6 +40,8 @@ use std::collections::{BTreeMap, HashMap};
 const PAIR: f32 = 0.4;
 /// Feet further off their surface than this float or sink.
 const FEET: f32 = 0.05;
+/// Feet this far over the ground are up on a deck or a stair.
+const WELL_UP: f32 = 1.0;
 /// A body's middle nearer a wall's face than this is in the wall.
 const IN_WALL: f32 = 0.15;
 
@@ -212,7 +214,6 @@ struct Drawn {
     houses: Tris,
     /// Their windows (single sheets, so no part of what shuts a house in).
     panes: Tris,
-    flights: nd_sim::walk::StairFlights,
     built: std::collections::HashSet<BuildingId>,
 }
 
@@ -258,7 +259,7 @@ fn drawn(w: &World, at: &[Vec2]) -> Drawn {
             }
         }
     }
-    Drawn { ground: nd_procgen::drawn_ground::DrawnGround::new(w), floors, walls, houses: Tris::new(), panes: Tris::new(), flights: nd_sim::walk::StairFlights::of(&w.walk), built: Default::default() }
+    Drawn { ground: nd_procgen::drawn_ground::DrawnGround::new(w), floors, walls, houses: Tris::new(), panes: Tris::new(), built: Default::default() }
 }
 
 impl Drawn {
@@ -366,10 +367,8 @@ fn bodies(w: &World, d: &Drawn, f: f32) -> Vec<Body> {
         }
         at.pos = pos;
         let foot = w.footing(c, &at);
-        if foot.way.is_none() && !bare {
-            pos = d.flights.nudge(pos);
-        }
-        let feet = foot.way.unwrap_or_else(|| d.ground.lie(w, pos)) + if pose == Pose::Bench { 0.02 } else { foot.top };
+        let ground = d.ground.lie(w, pos);
+        let feet = foot.way.unwrap_or(ground) + if pose == Pose::Bench { 0.02 } else { foot.top };
         let (walker, rider) = (w.peds.walkers.get(&id), w.peds.riders.get(&id));
         let doing = match &c.activity {
             Activity::Sitting { .. } => Doing::Sit,
@@ -385,7 +384,7 @@ fn bodies(w: &World, d: &Drawn, f: f32) -> Vec<Body> {
             }
             _ => Doing::Stand,
         };
-        out.push(Body { who: format!("{id:?}"), pos, heading, feet, doing, bike: ride && !wheeled, up: foot.way.is_some(), still: c.pos.distance(c.prev_pos) < 0.3 });
+        out.push(Body { who: format!("{id:?}"), pos, heading, feet, doing, bike: ride && !wheeled, up: feet > ground + WELL_UP, still: c.pos.distance(c.prev_pos) < 0.3 });
     }
     for (id, t) in w.tourism.tourists.iter() {
         if !t.is_visible() {
@@ -393,8 +392,10 @@ fn bodies(w: &World, d: &Drawn, f: f32) -> Vec<Body> {
         }
         let at = t.drawn_at(f);
         let foot = w.visitor_footing(t, &at);
+        let ground = d.ground.lie(w, at.pos);
+        let feet = foot.top + foot.way.unwrap_or(ground);
         let doing = if matches!(t.state, nd_sim::tourism::TouristState::Walking { .. }) { Doing::Walk } else { Doing::Stand };
-        out.push(Body { who: format!("{id:?}"), pos: at.pos, heading: at.heading, feet: foot.top + foot.way.unwrap_or_else(|| d.ground.lie(w, at.pos)), doing, bike: false, up: foot.way.is_some(), still: t.pos.distance(t.prev_pos) < 0.3 });
+        out.push(Body { who: format!("{id:?}"), pos: at.pos, heading: at.heading, feet, doing, bike: false, up: feet > ground + WELL_UP, still: t.pos.distance(t.prev_pos) < 0.3 });
     }
     out
 }
@@ -711,7 +712,7 @@ fn main() {
                     let floor = dr.floor(&w, b.pos, b.feet, &mut buf);
                     let off = b.feet - floor;
                     if off.abs() > FEET {
-                        feet.add(b.pos, b.doing, || format!("{} {off:+.2} m{}", b.who, if b.up { " on a footbridge" } else { "" }));
+                        feet.add(b.pos, b.doing, || format!("{} {off:+.2} m{}", b.who, if b.up { " up on something" } else { "" }));
                     }
                 }
                 for (k, (p, r)) in near.iter().enumerate() {

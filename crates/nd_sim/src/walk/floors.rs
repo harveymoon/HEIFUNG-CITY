@@ -10,11 +10,12 @@
 use super::*;
 
 /// The top of a sidewalk's paving, of the asphalt and of a footpath over
-/// their street's height, and of what is laid on open ground (a lawn, a
-/// yard), meters (`nd_procgen::depth` draws them so).
+/// their street's height, meters (`nd_procgen::depth` draws them so); and of
+/// open ground, between a leveled lot's bare earth (3 cm under it) and its
+/// lawns and yards (4 cm over it).
 pub const SIDEWALK_TOP: f32 = 0.155;
 pub const ASPHALT_TOP: f32 = 0.05;
-pub const GROUND_TOP: f32 = 0.03;
+pub const GROUND_TOP: f32 = 0.005;
 
 /// The curb: how wide it is, and how far it is dropped where a crosswalk
 /// meets it, with a sloped flare either side, a landing behind it and a ramp
@@ -86,6 +87,44 @@ impl Flight {
         let (n, r, t) = self.steps();
         let along = (self.b - self.a).normalize_or_zero();
         self.za - stepped((p - self.a).dot(along), t.max(1e-3), r, n)
+    }
+}
+
+/// Half as wide as the steps down to a beach, meters.
+pub const BEACH_STEPS_HALF: f32 = 1.2;
+
+/// The flights of steps down from the street to the beaches
+/// (`World::beach_steps`), by the cells of `STEPS_CELL` meters they are in.
+#[derive(Clone, Debug, Default)]
+pub struct GroundSteps(crate::hash::FastMap<(i32, i32), Vec<Flight>>);
+
+const STEPS_CELL: f32 = 16.0;
+
+impl GroundSteps {
+    pub fn of(flights: impl Iterator<Item = Flight>) -> Self {
+        let mut cells: crate::hash::FastMap<(i32, i32), Vec<Flight>> = Default::default();
+        let c = |v: f32| (v / STEPS_CELL).floor() as i32;
+        for f in flights {
+            let (lo, hi) = (f.a.min(f.b) - Vec2::splat(BEACH_STEPS_HALF), f.a.max(f.b) + Vec2::splat(BEACH_STEPS_HALF));
+            for x in c(lo.x)..=c(hi.x) {
+                for y in c(lo.y)..=c(hi.y) {
+                    cells.entry((x, y)).or_default().push(f);
+                }
+            }
+        }
+        GroundSteps(cells)
+    }
+
+    /// How high someone at `p` stands who is on one of them.
+    pub fn at(&self, p: Vec2) -> Option<f32> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let on = |f: &&Flight| {
+            let (d, rel) = ((f.b - f.a).normalize_or_zero(), p - f.a);
+            (0.0..=f.run()).contains(&rel.dot(d)) && rel.perp_dot(d).abs() <= BEACH_STEPS_HALF
+        };
+        self.0.get(&((p.x / STEPS_CELL).floor() as i32, (p.y / STEPS_CELL).floor() as i32))?.iter().find(on).map(|f| f.height(p))
     }
 }
 

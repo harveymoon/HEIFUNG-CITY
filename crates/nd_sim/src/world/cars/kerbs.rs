@@ -38,6 +38,14 @@ impl World {
         self.kerb_allowed(sid)
     }
 
+    /// [r45-crowd] Do cars stand along the curb that a ride along `sid` from
+    /// its end `from` keeps to: where they may, or where drivers have left
+    /// theirs although they may not (whole rows along some avenues)?
+    pub(in crate::world) fn cars_at_curb(&self, sid: SegmentId, from: NodeId) -> bool {
+        let side = (self.roads.segment(sid).a != from) as u8;
+        self.kerb_parking(sid) || self.vehicles.kerbs.get(&sid).is_some_and(|t| t.keys().any(|k| k.0 == side))
+    }
+
     /// Is this segment part of a roundabout's ring? Rings are one-way and
     /// often one lane, which the street rule above would otherwise let
     /// cars park along: parked cars then sat in the ring itself.

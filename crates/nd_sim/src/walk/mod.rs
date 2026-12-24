@@ -24,7 +24,6 @@ use std::collections::{BinaryHeap, HashMap};
 
 mod build;
 mod decks;
-mod flights;
 mod floors;
 mod footbridge;
 mod grounds;
@@ -35,7 +34,6 @@ pub use build::*;
 pub use decks::DeckPlan;
 pub(crate) use route::verify_routes;
 pub use route::{Manner, WaysFrom, USUAL_DETOUR};
-pub use flights::StairFlights;
 pub use floors::*;
 pub use footbridge::*;
 pub use grounds::*;
@@ -361,8 +359,10 @@ pub struct WalkGraph {
     /// [tools] Level of each raised node by its exact position.
     raised_at: crate::hash::PosMap<(u32, u32), f32>,
     /// [r45-crowd] How high the footbridges' decks and steps are
-    /// (`World::lay_bridge_floors`, once the graph is the city's).
+    /// (`World::lay_walk_floors`, once the graph is the city's).
     pub floors: BridgeFloors,
+    /// And the steps down to the beaches.
+    pub steps: GroundSteps,
     /// [r4-metroloop] The footprint of every deck (`WalkNode::deck`): the
     /// way's ends, their levels and how far out from its centre line the
     /// deck and its pavements reach. Under or on it, a point may be up on

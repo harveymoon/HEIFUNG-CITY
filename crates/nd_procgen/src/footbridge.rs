@@ -713,7 +713,7 @@ mod tests {
             let (t0, t1) = (Vec2::new(10.0, 10.0), Vec2::new(10.0, 10.0) + across * 16.0);
             let width = 3.0;
             w.walk.footbridges.push(nd_sim::walk::Footbridge { crossing: 0, top: [t0, t1], foot: [t0 + along * 9.0, t1 + along * 9.0], level: 5.4, width, nodes: [0; 4], joined: [false; 2], path_join: None, stairs: Default::default() });
-            w.lay_bridge_floors();
+            w.lay_walk_floors();
             let g = footbridges(&w, &Palette::default());
             // [r19-photo] The steps' risers (solid steps, each its own
             // height down to the soffit): every upright concrete face

@@ -92,3 +92,46 @@ fn a_ride_from_beside_a_viaduct_starts_on_the_ground() {
         assert!(w.path_height(TravelMode::Bike, &path, k, mid).is_some_and(|z| z < 1.0), "never up on the deck: leg {k} {:?}", &path[k - 1..=k]);
     }
 }
+
+/// [r45-crowd] On a street the feet are on its own asphalt and paving, at the
+/// street's height, not at that of the ground raster beside it; and a
+/// crosswalk's curb cut is only where one is drawn: not at the end of a dead
+/// end, where people cross without one.
+#[test]
+fn feet_on_a_steep_street_are_at_its_own_height() {
+    use crate::walk::{CrossingKind, ASPHALT_TOP, SIDEWALK_TOP};
+    let mut w = test_util::TestCity::new().quiet().build();
+    // Along `u` past 60 m the street runs across a slope of 0.4.
+    let (u, v) = (Vec2::new(0.8, 0.6), Vec2::new(-0.6, 0.8));
+    w.landscape.reshape_for_test(|p, h| if p.length() > 500.0 { h } else { 30.0 + 0.05 * u.dot(p) + 0.4 * v.dot(p) * ((u.dot(p) - 20.0) / 40.0).clamp(0.0, 1.0) });
+    w.add_road(&[u * -150.0, u * 150.0], 1, 1);
+    w.add_road(&[u * -60.0, u * -60.0 + v * 120.0], 1, 1);
+    test_util::run(&mut w, 1);
+    let (sid, _, _) = w.roads.nearest_street(u * 100.0).unwrap();
+    let hw = w.roads.segment(sid).half_width();
+    let (a, b) = w.roads.segment_points(sid);
+    let side = (b - a).normalize().perp();
+    let mut apart = 0.0f32;
+    for k in 4..=34 {
+        let t = k as f32 / 40.0;
+        for (off, top) in [(0.0, ASPHALT_TOP), (hw - 0.5, ASPHALT_TOP), (hw + 1.8, SIDEWALK_TOP), (-hw - 1.8, SIDEWALK_TOP), (hw + 3.0, SIDEWALK_TOP), (-hw - 3.0, SIDEWALK_TOP)] {
+            let p = a.lerp(b, t) + side * off;
+            let foot = w.ground_footing(p);
+            assert!(foot.way.is_some_and(|z| (z - w.road_height(sid, t)).abs() < 0.01) && foot.top == top, "{off} m off the middle: {foot:?} on a street at {}", w.road_height(sid, t));
+            apart = apart.max((w.ground_height(p) - w.road_height(sid, t)).abs());
+        }
+    }
+    assert!(apart > 0.05, "the ground raster is off the street by {apart:.2} m at most: nothing tested");
+    let mut kinds = [0; 2];
+    for c in w.walk.crossings.iter().filter(|c| c.mid.length() < 400.0) {
+        let at = w.walk.nodes[c.a as usize].pos;
+        let cut = SIDEWALK_TOP - w.ground_footing(at).top;
+        match c.kind {
+            CrossingKind::Junction => assert!(cut > 0.03, "a curb cut at a crosswalk"),
+            CrossingKind::Informal => assert!(cut.abs() < 1e-3, "no cut at the end of a dead end, {cut:.2} m at {at}"),
+            _ => continue,
+        }
+        kinds[(c.kind == CrossingKind::Informal) as usize] += 1;
+    }
+    assert!(kinds[0] >= 3 && kinds[1] >= 1, "{kinds:?}");
+}

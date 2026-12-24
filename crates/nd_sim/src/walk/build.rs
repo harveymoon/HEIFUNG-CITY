@@ -521,6 +521,9 @@ impl WalkGraph {
             /// Node at each edge midpoint, by edge index.
             mids: Vec<u32>,
             through: bool,
+            /// [r45-crowd] A beach's corners by its steps down from the
+            /// street: joined to their foot, not to the top.
+            by_steps: Option<[u32; 2]>,
         }
         let mut loops: Vec<LoopInfo> = Vec::new();
         for (lid, lot) in lots.iter() {
@@ -534,13 +537,7 @@ impl WalkGraph {
             let n = ring.len();
             let verts: Vec<u32> = ring.iter().map(|p| g.add_node(*p, Some(lid))).collect();
             let mut mids = Vec::with_capacity(n);
-            for i in 0..n {
-                let m = g.add_node(ring[i].lerp(ring[(i + 1) % n], 0.5), Some(lid));
-                g.link(verts[i], m, true);
-                g.link(m, verts[(i + 1) % n], true);
-                mids.push(m);
-            }
-            // Front edge midpoint to the pavement.
+            // The front edge, whose midpoint goes to the pavement.
             let front_i = (0..n)
                 .min_by(|&a, &b| {
                     let ma = (lot.polygon[a] + lot.polygon[(a + 1) % n]) * 0.5;
@@ -548,6 +545,15 @@ impl WalkGraph {
                     ma.distance(lot.entrance()).total_cmp(&mb.distance(lot.entrance()))
                 })
                 .unwrap_or(0);
+            let by_steps = (lot.shore.beach && lot.park.is_some()).then(|| [verts[front_i], verts[(front_i + 1) % n]]);
+            for i in 0..n {
+                let m = g.add_node(ring[i].lerp(ring[(i + 1) % n], 0.5), Some(lid));
+                if i != front_i || by_steps.is_none() {
+                    g.link(verts[i], m, true);
+                    g.link(m, verts[(i + 1) % n], true);
+                }
+                mids.push(m);
+            }
             let front = mids[front_i];
             let fp = g.nodes[front as usize].pos;
             match front_nodes.get(&lid) {
@@ -576,7 +582,7 @@ impl WalkGraph {
                     g.link(c, m, true);
                 }
             }
-            loops.push(LoopInfo { lot: lid, mids, through: walkable_through(lot, land_value) });
+            loops.push(LoopInfo { lot: lid, mids, through: walkable_through(lot, land_value), by_steps });
         }
 
         #[cfg(feature = "profile")]
@@ -718,6 +724,7 @@ impl WalkGraph {
         // first point (an entrance) joins the lot loop, and benches hang
         // off the nearest path node so people can walk to them and sit.
         let loop_mids: HashMap<LotId, Vec<u32>> = loops.iter().map(|l| (l.lot, l.mids.clone())).collect();
+        let by_steps: HashMap<LotId, [u32; 2]> = loops.iter().filter_map(|l| Some((l.lot, l.by_steps?))).collect();
         // [K10] Each grounds' ways in, to join those of grounds beside it.
         let mut gates_in: Vec<(LotId, u32)> = Vec::new();
         for (lid, lot) in lots.iter() {
@@ -751,9 +758,17 @@ impl WalkGraph {
                     }
                 }
             }
+            // [r45-crowd] Nobody gets on or off a beach's steps half way:
+            // its corners and its towels are reached from their foot on.
+            let below = &path_nodes[(lot.shore.beach && path_nodes.len() > 1) as usize..];
+            for &corner in by_steps.get(&lid).into_iter().flatten() {
+                if let Some(&foot) = below.first() {
+                    g.link_kind(corner, foot, true, true);
+                }
+            }
             for (pos, facing) in &park.benches {
                 let n = g.add_node(*pos, Some(lid));
-                if let Some(&near) = path_nodes.iter().min_by(|&&a, &&b| g.nodes[a as usize].pos.distance(*pos).total_cmp(&g.nodes[b as usize].pos.distance(*pos))) {
+                if let Some(&near) = below.iter().min_by(|&&a, &&b| g.nodes[a as usize].pos.distance(*pos).total_cmp(&g.nodes[b as usize].pos.distance(*pos))) {
                     g.link_kind(n, near, true, true);
                 }
                 g.benches.push((n, lid, *facing));

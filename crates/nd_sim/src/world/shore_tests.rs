@@ -523,10 +523,8 @@ fn a_sliver_between_two_beaches_may_be_a_beach() {
     assert!(w3.beach_refusal(mid).is_some(), "one beach beside it is not enough");
 }
 
-/// [r19-beach] (BF4, Harvey 2026-11-26) A public beach lies at the water,
-/// not at its street's height over a quay wall: its pad is the bank's.
-#[test]
-fn a_beach_lies_at_the_water_not_at_its_streets_height() {
+/// Beach lots, and park lots by the water, under a raised shore road.
+fn beaches_under_a_street() -> (World, Vec<LotId>, Vec<LotId>) {
     let (mut w, p, inland, along, _) = coast_town(7, SHORE_GAP, true);
     // The shore land raised well over the water, as on a raised shore road.
     w.landscape.reshape_for_test(move |q, h| if (q - p).length() > 600.0 { h } else { 4.5 + 0.01 * (q - p).dot(inland).max(0.0) });
@@ -538,6 +536,55 @@ fn a_beach_lies_at_the_water_not_at_its_streets_height() {
     let beach: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.shore.beach).map(|(id, _)| id).collect();
     let park: Vec<LotId> = w.lots.iter().filter(|(_, l)| !l.shore.beach && l.land_use == LandUse::Park && l.shore.is_waterfront()).map(|(id, _)| id).collect();
     assert!(!beach.is_empty() && !park.is_empty());
+    (w, beach, park)
+}
+
+/// [r45-crowd] The way down to a beach under its street is on the steps at
+/// its door: no walk between the street and a towel goes through the wall or
+/// the side of the steps, and the feet are on the step there. (The steps
+/// were in the drawing alone; people walked in along the sand under them.)
+#[test]
+fn the_way_down_to_a_beach_is_on_its_steps() {
+    use crate::walk::BEACH_STEPS_HALF;
+    let (w, beach, _) = beaches_under_a_street();
+    let mut walked = 0;
+    for l in &beach {
+        let steps = w.beach_steps(*l).expect("a wall along the street, and steps down it");
+        assert!((steps.zb - w.lot_pad(*l)).abs() < 1e-3 && steps.za > steps.zb + 2.0, "from the sidewalk to the sand: {steps:?}");
+        let inward = (steps.b - steps.a).normalize();
+        let lot = &w.lots[*l];
+        let street = steps.a - inward * 1.5;
+        assert!((w.ground_footing(street).way.unwrap() + crate::walk::SIDEWALK_TOP - steps.za).abs() < 0.05, "their top is the sidewalk");
+        for (towel, _) in lot.park.as_ref().unwrap().benches.iter().step_by(7) {
+            assert!((*towel - steps.a).dot(inward) > steps.run() || (*towel - steps.a).perp_dot(inward).abs() > BEACH_STEPS_HALF + 0.5, "a towel in the steps");
+            for (from, to) in [(street, *towel), (*towel, street)] {
+                let (path, _) = w.walk.route(from, to).expect("a way");
+                for leg in path.windows(2) {
+                    for k in 0..=40 {
+                        let at = leg[0].lerp(leg[1], k as f32 / 40.0);
+                        let (s, x) = ((at - steps.a).dot(inward), (at - steps.a).perp_dot(inward).abs());
+                        // Along the street, or on the sand past the foot or
+                        // clear of the sides.
+                        if s < -0.05 || s > steps.run() || (s > 0.5 && x > BEACH_STEPS_HALF + 0.25) {
+                            continue;
+                        }
+                        assert!(x < BEACH_STEPS_HALF - 0.25, "through the wall or the side of the steps, {s:.1} m in and {x:.1} m aside");
+                        let foot = w.ground_footing(at);
+                        assert!(s < 0.05 || foot.top == 0.0 && (foot.way.unwrap() - steps.height(at)).abs() < 1e-3, "off the step at {s:.1} m: {foot:?}");
+                        walked += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(walked > 200, "{walked} places on steps looked at");
+}
+
+/// [r19-beach] (BF4, Harvey 2026-11-26) A public beach lies at the water,
+/// not at its street's height over a quay wall: its pad is the bank's.
+#[test]
+fn a_beach_lies_at_the_water_not_at_its_streets_height() {
+    let (w, beach, park) = beaches_under_a_street();
     for l in &beach {
         let pad = w.lot_pad(*l);
         assert!(pad < crate::landscape::BANK_HEIGHT + 0.01, "the sand at the bank's height ({pad:.2} m), not the street's");

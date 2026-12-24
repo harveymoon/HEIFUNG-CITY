@@ -171,7 +171,7 @@ impl World {
         let joined = crate::prof!("wg.add_grounds", self.walk.add_grounds(&self.roads, &grounds, &links));
         // [pt-walk] The graph is complete: label its components.
         crate::prof!("wg.components", self.walk.compute_components());
-        crate::prof!("wg.floors", self.lay_bridge_floors());
+        crate::prof!("wg.floors", self.lay_walk_floors());
         self.refresh_closed_grounds();
         // [r26-movebugs] (PT31-22) Walkers and riders on a way closed to
         // them now (a tunnel set to Cars only) go on by an open one.

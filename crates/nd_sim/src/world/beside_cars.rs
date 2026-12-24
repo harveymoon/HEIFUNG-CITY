@@ -118,7 +118,7 @@ impl World {
         let (mid, dir) = ((a + b) * 0.5, (b - a).normalize_or_zero());
         self.roads.segments_near(mid, 10.0).into_iter().find(|&sid| {
             let s = self.roads.segment(sid);
-            if !s.is_street() || !self.kerb_parking(sid) {
+            if !s.is_street() {
                 return false;
             }
             let (p, q) = self.roads.segment_points(sid);

@@ -1851,9 +1851,15 @@ fn a_rider_held_for_room_does_not_walk_into_the_queue_that_held_it() {
     let mut p = path.clone();
     assert!(!w.dismount_across(ids[0], &mut r, cr, pos, &mut p, 1, true, &feet), "no walk across into the queue");
     assert!(r.afoot.is_none() && p == path);
-    // Held by its red as long, it does walk across (and would at the room's
-    // hold once the queue had cleared off the way).
-    assert!(w.dismount_across(ids[0], &mut r, cr, pos, &mut p, 1, false, &feet), "walks across at a red");
+    // [r45-crowd] Nor at a red: it is the same queue. Once that has cleared
+    // off the way it does walk across.
+    assert!(!w.dismount_across(ids[0], &mut r, cr, pos, &mut p, 1, false, &feet), "nor at a red");
+    for &id in &ids[1..] {
+        w.citizens[id].activity = Activity::Idle;
+        w.peds.riders.remove(&id);
+    }
+    let feet = w.feet_begin();
+    assert!(w.dismount_across(ids[0], &mut r, cr, pos, &mut p, 1, false, &feet), "walks across once it is clear");
     assert!(r.afoot.is_some());
 }
 
