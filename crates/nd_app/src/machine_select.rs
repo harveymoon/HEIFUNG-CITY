@@ -137,10 +137,11 @@ impl<'a> DigGround<'a> {
         DigGround { w, j, built: lots.filter_map(|(l, park)| Some((w.lots.get(l)?, park))).filter(|(l, _)| near(l)).collect() }
     }
 
-    /// Can a machine or a heap of earth stand at `q`? On land, off the
-    /// streets, clear of buildings and of a park's paths and benches.
-    pub fn open(&self, q: SVec2) -> bool {
-        self.on_foot(q) && !self.built.iter().any(|(l, _)| l.contains(q))
+    /// Can a machine or a heap of earth of radius `r` stand at `q`? On land,
+    /// off the streets, clear of buildings and of a park's paths and benches.
+    pub fn open(&self, q: SVec2, r: f32) -> bool {
+        let free = |q: SVec2| self.on_foot(q) && !self.built.iter().any(|(l, _)| l.contains(q));
+        free(q) && (0..8).all(|k| free(q + SVec2::from_angle(k as f32 / 8.0 * TAU) * r))
     }
 
     /// Can one of the crew? A park is open to them.
@@ -157,6 +158,14 @@ impl<'a> DigGround<'a> {
         rings.flat_map(move |r| (0..16).map(move |t| (from + t as f32 / 16.0) * TAU).map(move |a| (c + SVec2::from_angle(a) * r, a)))
     }
 
+    /// Where one of the crew stands by an excavator (and its heading), facing
+    /// it: `turn` and `far` (0 to 1) of the way around and off, or on around
+    /// it to where one can stand.
+    fn by_rig(&self, (p, yaw): (SVec2, f32), turn: f32, far: f32) -> Option<CrewSpot> {
+        let at = |k: i32| p + SVec2::from_angle(-yaw + 0.5 + turn * 1.2 + k as f32 / 8.0 * TAU) * (6.5 + far * 2.5);
+        (0..8).map(at).find(|q| self.on_foot(*q)).map(|at| CrewSpot { at, facing: (p - at).to_angle(), floor: None })
+    }
+
     /// Where one of the crew digs by hand, where no machine gets in.
     fn by_hand(&self, from: f32) -> Option<CrewSpot> {
         self.front(from).find(|(q, _)| self.on_foot(*q)).map(|(at, facing)| CrewSpot { at, facing, floor: None })
@@ -164,12 +173,24 @@ impl<'a> DigGround<'a> {
 }
 
 /// Where a clean-up's excavators stand on the dig front, and their tracks'
-/// heading: on open ground, none where there is no such ground. Indexed by
-/// excavator.
+/// heading: with open ground around them, none where there is no such ground.
+/// Indexed by excavator. Kept for the tick: every frame asks.
 pub fn cleanup_diggers(w: &World, j: &CleanupJob) -> Vec<Option<(SVec2, f32)>> {
-    let m = diggers(j.radius);
-    let ground = DigGround::of(w, j);
-    (0..m).map(|k| ground.front((k as f32 + 0.5) / m as f32 + j.progress() * 2.0 / TAU).find(|(q, _)| ground.open(*q)).map(|(q, a)| (q, -a))).collect()
+    type Kept = ((u64, usize), HashMap<(u32, [u32; 4]), Vec<Option<(SVec2, f32)>>>);
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+    let now = (w.clock.tick, w.buildings.len());
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let (when, places) = kept.get_or_insert_with(Default::default);
+    if *when != now {
+        *when = now;
+        places.clear();
+    }
+    let place = || {
+        let m = diggers(j.radius);
+        let ground = DigGround::of(w, j);
+        (0..m).map(|k| ground.front((k as f32 + 0.5) / m as f32 + j.progress() * 2.0 / TAU).find(|(q, _)| ground.open(*q, 4.0)).map(|(q, a)| (q, -a))).collect()
+    };
+    places.entry((j.id, [j.center.x.to_bits(), j.center.y.to_bits(), j.radius.to_bits(), j.done])).or_insert_with(place).clone()
 }
 
 /// Who drives a clean-up's excavators now: the crew at work on it take the
@@ -247,15 +268,9 @@ pub fn crew_spots(w: &World) -> HashMap<CitizenId, CrewSpot> {
                 continue;
             }
             let seed = w.citizens.get(cid).map_or(0, |x| x.seed);
-            let Some(&(p, yaw)) = stands.get(i % stands.len().max(1)) else {
-                let from = i as f32 / crew.len() as f32 + 0.15 * nd_sim::pedestrians::hash01(seed, turn, 0xD16);
-                out.extend(ground.by_hand(from).map(|s| (cid, s)));
-                continue;
-            };
-            let a = -yaw + 0.5 + nd_sim::pedestrians::hash01(seed, turn, 0xD16) * 1.2;
-            let q = p + SVec2::from_angle(a) * (6.5 + nd_sim::pedestrians::hash01(seed, turn, 0xD17) * 2.5);
-            let to = p - q;
-            out.insert(cid, CrewSpot { at: q, facing: to.y.atan2(to.x), floor: None });
+            let (a, b) = (nd_sim::pedestrians::hash01(seed, turn, 0xD16), nd_sim::pedestrians::hash01(seed, turn, 0xD17));
+            let by_rig = stands.get(i % stands.len().max(1)).and_then(|rig| ground.by_rig(*rig, a, b));
+            out.extend(by_rig.or_else(|| ground.by_hand(i as f32 / crew.len() as f32 + 0.15 * a)).map(|s| (cid, s)));
         }
     }
     if let Ok(mut c) = CACHE.lock() {
@@ -417,20 +432,26 @@ mod tests {
         let big = w.buildings.iter().max_by(|a, b| w.lots[a.1.lot].area().total_cmp(&w.lots[b.1.lot].area())).expect("a building").0;
         w.buildings[big].land_use = LandUse::Park;
         let dig = |center, radius| CleanupJob { id: 1, center, radius, start_tick: 0, hours: 10, done: 5, cost: 0.0, amount: 1.0, contractor: None, firm: String::new(), anchor: None, part: 0.0, crew: None };
-        let mut parks = 0;
+        let (mut parks, mut rigs) = (0, 0);
         for b in w.buildings.values() {
             let l = &w.lots[b.lot];
             let j = dig(l.center, 14.0);
             let ground = DigGround::of(&w, &j);
-            assert!(!l.contains(l.center) || !ground.open(l.center), "a heap on the lot of {:?}", b.land_use);
-            assert!(cleanup_diggers(&w, &j).iter().flatten().all(|(q, _)| !on_street(&w, *q) && !w.landscape.is_water(*q)));
+            assert!(!l.contains(l.center) || !ground.open(l.center, 0.0), "a heap on the lot of {:?}", b.land_use);
+            for rig in cleanup_diggers(&w, &j).into_iter().flatten() {
+                // (Room for its tracks; and whoever stands by it is off the street.)
+                assert!((0..8).all(|k| !on_street(&w, rig.0 + SVec2::from_angle(k as f32 / 8.0 * TAU) * 4.0)), "{rig:?}");
+                let by: Vec<SVec2> = (0..4).filter_map(|k| ground.by_rig(rig, k as f32 / 4.0, 0.5)).map(|s| s.at).collect();
+                assert!(by.iter().all(|q| !on_street(&w, *q) && (6.0..10.0).contains(&q.distance(rig.0))), "{by:?}");
+                rigs += 1;
+            }
             if b.land_use == LandUse::Park && ground.on_foot(l.center) {
                 parks += 1;
                 let at: Vec<SVec2> = (0..4).filter_map(|k| ground.by_hand(k as f32 / 4.0)).map(|s| s.at).collect();
                 assert!(at.len() == 4 && at.iter().all(|q| q.distance(j.center) < j.radius && !on_street(&w, *q)), "{at:?}");
             }
         }
-        assert!(parks > 0, "no park to dig in");
+        assert!(parks > 0 && rigs > 0, "{parks} parks, {rigs} excavators");
         // In the middle of a street: beside it, not on it, and somebody is.
         let mid = |s: &nd_sim::roads::Segment| (w.roads.nodes[s.a.0 as usize].pos + w.roads.nodes[s.b.0 as usize].pos) * 0.5;
         let mut beside = 0;
