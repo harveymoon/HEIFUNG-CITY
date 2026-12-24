@@ -841,7 +841,7 @@ fn hazards(lights: &MeshData, trailer: &[std::ops::Range<u32>], bike: bool) -> M
         let lit = lights.positions.iter().zip(&lights.colors).enumerate().filter(|(i, (_, c))| lamp(c) && !trailer.iter().any(|r| r.contains(&(*i as u32)))).map(|(_, (p, _))| Vec3::from(*p));
         let corner = lit.filter(|p| (0.35..1.45).contains(&p.y) && p.x * end > 0.0 && p.z * side >= 0.0).max_by(|a, b| out(a).total_cmp(&out(b)));
         if let Some(p) = corner {
-            skin::puff(&mut m, p + Vec3::new(end * 0.012, 0.0, side * 0.004), glam::Quat::IDENTITY, Vec3::new(0.018, 0.022, 0.032), 0.014, 1, c4(mul(AMBER, 2.2)));
+            skin::puff(&mut m, p + Vec3::new(end * 0.012, 0.0, side * 0.004), glam::Quat::IDENTITY, Vec3::new(0.024, 0.034, 0.052), 0.018, 1, c4(mul(AMBER, 5.0)));
         }
     }
     m
@@ -2706,6 +2706,7 @@ mod tests {
                     assert!(hi > low - 1e-3 || low < top.y - 0.42, "{kind:?} {step:?}: nothing between {low} and {hi} m, crown at {}", top.y);
                     low = low.min(lo);
                 }
+                assert_eq!(v.body.uvs.iter().filter(|uv| uv[0].round() as u8 == kind::PLATE).count(), 4, "{kind:?} {step:?}: its number");
                 for w in &v.wheels {
                     let mesh = &v.wheel_meshes[w.mesh];
                     let rim = w.radius - mesh.positions.iter().map(|p| p[2]).fold(0.0f32, f32::max) - 0.025;

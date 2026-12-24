@@ -316,6 +316,21 @@ fn hugger(m: &mut MeshData, at: Vec2, r: f32, w: f32, a: (f32, f32), n: usize, c
     m.strip(&rings, c4(col));
 }
 
+/// The plate behind a bike's tail (near models): `c` its middle in the side
+/// view, held by a bracket from `tail`, with a small lamp over it.
+fn number_plate(b: &mut B, c: Vec2, tail: Vec2) {
+    let out = Vec3::new(-0.94, 0.34, 0.0).normalize();
+    let up = Vec3::new(out.y, -out.x, 0.0);
+    let (c, tail) = (c.extend(0.0), tail.extend(0.0));
+    let (w, h) = (0.21, 0.078);
+    face::plate_at(&mut b.body, c, out, (w, h), near::look_hash(b.m));
+    for z in [-0.035f32, 0.035].map(|z| Vec3::Z * z) {
+        let back = c - out * 0.012;
+        hose(&mut b.body, &[(tail + z * 0.7, 0.010), (back + up * (h * 0.5 + 0.02) + z, 0.009), (back - up * h * 0.2 + z, 0.008)], 6, true, c4(TRIM));
+    }
+    puff(&mut b.body, c + up * (h * 0.5 + 0.022) + out * 0.006, glam::Quat::IDENTITY, Vec3::new(0.018, 0.010, 0.036), 0.006, 1, c4(TRIM));
+}
+
 /// A round headlamp of radius `r` at `c`, looking ahead.
 fn round_lamp(b: &mut B, c: Vec3, r: f32) {
     let Some(d) = b.near else {
@@ -637,7 +652,7 @@ fn sport(b: &mut B, d: &Dims, col: [f32; 3], neon: [f32; 3]) {
             hose(&mut b.body, &[(Vec3::new(0.48, 0.80, s * 0.10), 0.011), (mirror - Vec3::Z * s * 0.02, 0.008)], 6, false, c4(TRIM));
             blob(&mut b.body, mirror, Vec3::new(0.026, 0.032, 0.062), pick(b.near, 4, 8), col);
         }
-        b.body.decal(Vec3::new(-0.92, 0.68, 0.0), Vec3::Z, Vec3::Y, 0.16, 0.1, -Vec3::X, c4(near::PLATE));
+        number_plate(b, Vec2::new(-0.985, 0.70), Vec2::new(-0.90, 0.86));
     }
 }
 
@@ -683,7 +698,7 @@ fn cruiser(b: &mut B, d: &Dims, col: [f32; 3], neon: [f32; 3]) {
         for s in [-1.0f32, 1.0] {
             b.body.decal(Vec3::new(0.15, 0.84, s * 0.162), Vec3::X, Vec3::Y, 0.35, 0.02, Vec3::Z * s, c4(mul(neon, 0.3)));
         }
-        b.body.decal(Vec3::new(d.xr - d.rr - 0.05, 0.5, 0.0), Vec3::Z, Vec3::Y, 0.16, 0.1, -Vec3::X, c4(near::PLATE));
+        number_plate(b, Vec2::new(d.xr - d.rr - 0.060, 0.495), Vec2::new(d.xr - d.rr - 0.02, 0.555));
     }
 }
 
@@ -722,8 +737,7 @@ fn naked(b: &mut B, d: &Dims, col: [f32; 3], neon: [f32; 3]) {
     if b.near.is_some() {
         // Radiator in front of the engine, a hugger over the back wheel, the plate.
         b.bx((0.3, 0.5, 0.0), (0.05, 0.28, 0.3), near::GRILLE);
-        b.body.decal(Vec3::new(-0.72, 0.62, 0.0), Vec3::Z, Vec3::Y, 0.16, 0.1, -Vec3::X, c4(near::PLATE));
-        b.body.tube(Vec3::new(-0.72, 0.86, 0.0), Vec3::new(-0.72, 0.64, 0.0), 0.012, 4, c4(TRIM));
+        number_plate(b, Vec2::new(-0.82, 0.67), Vec2::new(-0.73, 0.85));
     }
 }
 
@@ -756,7 +770,7 @@ fn adventure(b: &mut B, d: &Dims, col: [f32; 3]) {
     b.body.tube(Vec3::new(-0.15, 0.4, 0.15), Vec3::new(-0.58, 0.68, 0.18), 0.05, pick(b.near, 4, 8), c4(near::ALLOY));
     if b.near.is_some() {
         b.bx((d.xr - 0.02, 0.98, 0.0), (0.36, 0.03, 0.26), TRIM);
-        b.body.decal(Vec3::new(-0.86, 0.7, 0.0), Vec3::Z, Vec3::Y, 0.16, 0.1, -Vec3::X, c4(near::PLATE));
+        number_plate(b, Vec2::new(-0.905, 0.73), Vec2::new(-0.82, 0.92));
         // A pair of aux spot lamps on the crash bars.
         for s in [-1.0f32, 1.0] {
             blob(&mut b.body, Vec3::new(0.3, 0.5, s * 0.24), Vec3::splat(0.035), 6, TRIM);
@@ -803,7 +817,7 @@ fn delivery(b: &mut B, d: &Dims, col: [f32; 3], fleet: Option<([f32; 3], [f32; 3
         let ph = Vec3::new(d.bar.0 - 0.02, d.bar.1 + 0.08, 0.0);
         b.bx((ph.x, ph.y, ph.z), (0.02, 0.15, 0.08), TRIM);
         b.lights.decal(ph + Vec3::new(-0.012, 0.0, 0.0), Vec3::Z, Vec3::Y, 0.065, 0.13, -Vec3::X, c4([0.5, 0.8, 1.2]));
-        b.body.decal(Vec3::new(-0.84, 0.42, 0.0), Vec3::Z, Vec3::Y, 0.14, 0.09, -Vec3::X, c4(near::PLATE));
+        number_plate(b, Vec2::new(-0.935, 0.48), Vec2::new(-0.84, 0.55));
     }
 }
 
@@ -828,7 +842,7 @@ fn vespa(b: &mut B, d: &Dims, col: [f32; 3]) {
         for s in [-1.0f32, 1.0] {
             b.body.decal(Vec3::new(-0.42, 0.42, s * 0.245), Vec3::X, Vec3::Y, 0.55, 0.02, Vec3::Z * s, c4(CHROME));
         }
-        b.body.decal(Vec3::new(-0.88, 0.4, 0.0), Vec3::Z, Vec3::Y, 0.14, 0.09, -Vec3::X, c4(near::PLATE));
+        number_plate(b, Vec2::new(-0.93, 0.43), Vec2::new(-0.86, 0.49));
         // A chrome rail around the back of the seat.
         let rail: Vec<(Vec3, f32)> = [(-0.50, 0.70, -0.13), (-0.66, 0.79, -0.12), (-0.70, 0.80, 0.0), (-0.66, 0.79, 0.12), (-0.50, 0.70, 0.13)].iter().map(|&(x, y, z)| (Vec3::new(x, y, z), 0.009)).collect();
         hose(&mut b.body, &rail, 6, true, c4(CHROME));
@@ -858,7 +872,7 @@ fn emoped(b: &mut B, d: &Dims, col: [f32; 3], neon: [f32; 3]) {
     if b.near.is_some() {
         // Charging port cap and the plate.
         b.body.decal(Vec3::new(-0.2, 0.6, 0.175), Vec3::X, Vec3::Y, 0.06, 0.06, Vec3::Z, c4(near::GRILLE));
-        b.body.decal(Vec3::new(-0.86, 0.42, 0.0), Vec3::Z, Vec3::Y, 0.14, 0.09, -Vec3::X, c4(near::PLATE));
+        number_plate(b, Vec2::new(-0.91, 0.44), Vec2::new(-0.84, 0.52));
     }
 }
 
@@ -930,6 +944,6 @@ fn low_rider(b: &mut B, d: &Dims, col: [f32; 3]) {
             let x = -0.34 + k as f32 * 0.075;
             b.bx((x, 0.36, 0.0), (0.018, 0.33, 0.37), near::DARK_ALLOY);
         }
-        b.body.decal(Vec3::new(-1.405, 0.74, 0.0), Vec3::Z, Vec3::Y, 0.16, 0.1, -Vec3::X, c4(near::PLATE));
+        number_plate(b, Vec2::new(-1.43, 0.73), Vec2::new(-1.35, 0.85));
     }
 }

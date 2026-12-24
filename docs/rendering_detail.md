@@ -185,8 +185,8 @@ worn car wears). `Service` liveries exist for drawing only: no car in the
 sim has one.
 
 **The closest models** (`render/close_cars.rs`) are lent to the vehicles
-within reach of the eye (34 m at High, 20 m at Medium, none at Low), built on
-the async pool as a car comes near, at most 28 at once (in a jam the reach
+within reach of the eye (34 m at High, 20 m at Medium, none at Low), built
+beside the frame as a car comes near, at most 28 at once (in a jam the reach
 shrinks to that many) and taken back behind you. The near model's own range
 starts where the closest one's ends, so Bevy dithers the swap, and the panes
 grow opaque toward it. Panes are a mesh of their own in a second copy of
@@ -219,11 +219,16 @@ All models carry per-vertex part tags for the **car paint**
 (`render/car_paint.rs`): paint finishes (solid, gloss, metallic flakes,
 pearl, matte wrap, worn), glass, chrome, tires, trim, alloy, cloth, leather,
 lens covers, license plates; dirt low on the body by wear and class; a water
-film and beads in rain (and on melting snow). Glossy parts also
+film and beads in rain (and on melting snow). Rust is a patch of the body's
+own paint that the shader eats out from the middle, so it has to lie on that
+paint: `kit::rust` puts it on a car's arches and door bottoms, and
+`B::wear_marks` asks for it on a wall, where `kit::weather` finds metal in the
+wall's color once the body stands (test
+`rust_lies_on_paint_of_its_own_color`). Glossy parts also
 **mirror the street**: the shader follows the mirrored ray through a map of
 the ground around the eye (`render/street_mirror.rs`: 256 x 256 cells of 1 m,
 each with the height of its top and the color of the wall under it, read from
-the far cells' simplified houses and repainted on the async pool as the eye
+the far cells' simplified houses and repainted beside the frame as the eye
 moves), so a car shows the houses beside it with rows of windows, the road
 low on its doors and the strip of sky over the roofs. After dark the windows
 in those walls are lit, the lamps' pools lie on the mirrored road, and neon

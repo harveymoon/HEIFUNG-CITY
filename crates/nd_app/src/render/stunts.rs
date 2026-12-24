@@ -44,7 +44,7 @@ const ASKEW: f32 = 0.5;
 /// [r45-cars] What smokes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Smoke {
-    /// The hood of a written-off car: a thin dark plume.
+    /// The hood of a written-off car: a gray plume, steam and smoke.
     Hood,
     /// The back tires of a car spinning a donut: a low, wide, pale bank.
     Tires,
@@ -62,7 +62,7 @@ impl Smoke {
     /// Puffs in flight, and the seconds one takes from the foot to gone.
     fn puffs(self) -> (usize, f32) {
         match self {
-            Smoke::Hood => (11, 4.5),
+            Smoke::Hood => (14, 5.0),
             Smoke::Tires => (18, 3.2),
         }
     }
@@ -73,7 +73,7 @@ impl Smoke {
         let (n, life) = self.puffs();
         let age = (t / life + k as f32 / n as f32).fract();
         let (rise, spread, from, to) = match self {
-            Smoke::Hood => (3.0, 0.40, 0.55, 2.3),
+            Smoke::Hood => (4.2, 0.35, 0.50, 2.4),
             Smoke::Tires => (1.5, 2.4, 0.9, 3.2),
         };
         let (s, c) = (k as f32 * 2.4).sin_cos();
@@ -92,7 +92,7 @@ impl Smoke {
     /// Its color where the light for smoke is `light` (`haze::smoke_light`).
     fn color(self, light: f32) -> Color {
         let ([r, g, b], a) = match self {
-            Smoke::Hood => ([0.10, 0.10, 0.11], 0.42),
+            Smoke::Hood => ([0.30, 0.30, 0.32], 0.62),
             Smoke::Tires => ([0.62, 0.62, 0.65], 0.42),
         };
         // (Close to the ground, so out of the sky's glow: darker by night

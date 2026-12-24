@@ -303,21 +303,25 @@ pub(super) fn plate(s: &Sheet, m: &mut MeshData, q: Vec2, back: bool, look: u64)
         let at = p + right * (u * w) + up * (v * h);
         lift = lift.max((skin(at, out) - at).dot(out));
     }
-    let c = p + out * (lift + if back { 0.006 } else { 0.012 });
+    plate_at(m, p + out * (lift + if back { 0.006 } else { 0.012 }), out, (w, h), look);
+}
+
+/// A plate by itself, `size` wide and high around `c`, looking `out`: its
+/// frame, and the face the shader writes on.
+pub(super) fn plate_at(m: &mut MeshData, c: Vec3, out: Vec3, (w, h): (f32, f32), look: u64) {
+    let up = (Vec3::Y - out * out.y).normalize();
+    let right = up.cross(out);
     let rot = glam::Quat::from_mat3(&glam::Mat3::from_cols(out, up, -right));
     puff(m, c - out * 0.004, rot, Vec3::new(0.007, h * 0.5 + 0.008, w * 0.5 + 0.008), 0.004, 1, plastic(0.9));
     let face = c + out * 0.0045;
-    let style = (look % 3) as f32;
-    let corner = |u: f32, v: f32| (face + right * ((u - 0.5) * w) + up * ((v - 0.5) * h), out);
     // Its own drawing coordinates, for the shader.
     let base = m.positions.len() as u32;
     for (u, v) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
-        let (p, n) = corner(u, v);
-        push(m, p, n, part([u, v, style], kind::PLATE, 1.0));
+        let p = face + right * ((u - 0.5) * w) + up * ((v - 0.5) * h);
+        push(m, p, out, part([u, v, (look % 3) as f32], kind::PLATE, 1.0));
     }
-    let i = [(corner(0.0, 0.0).0, corner(1.0, 0.0).0, corner(1.0, 1.0).0)];
-    let flip = (i[0].1 - i[0].0).cross(i[0].2 - i[0].0).dot(out) < 0.0;
-    m.indices.extend(if flip { [0, 2, 1, 0, 3, 2] } else { [0, 1, 2, 0, 2, 3] }.map(|j| base + j));
+    // (`right`, `up` and `out` are a right-handed set: this side faces out.)
+    m.indices.extend([0, 1, 2, 0, 2, 3].map(|j| base + j));
 }
 
 /// A small invented badge: one of five shapes in a ring.
