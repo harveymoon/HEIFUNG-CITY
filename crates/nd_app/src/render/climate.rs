@@ -162,8 +162,9 @@ fn vertex(v: Vertex) -> VertexOutput {
     let px = 2.0 * d / (view.clip_from_view[1][1] * view.viewport.w);
     var spread: vec3<f32>;
     if falling.fall.w > 0.5 {
-        // A flake: 3 cm or two pixels and a half across.
-        let r = max(0.015, 1.25 * px);
+        // A few flakes (the fragment shader sets them on it), as far apart as
+        // there is room for them: farther out more of them, wider spread.
+        let r = max(select(0.6, 0.25, falling.fade.w > 0.0), 2.0 * px);
         spread = (view.world_from_view[0].xyz * v.uv.x + view.world_from_view[1].xyz * v.uv.y) * r;
     } else {
         // A streak along its fall: 4 mm or a pixel and a half wide, and as long
@@ -174,7 +175,8 @@ fn vertex(v: Vertex) -> VertexOutput {
     var out: VertexOutput;
     out.world_position = vec4<f32>(at + spread, 1.0);
     out.position = position_world_to_clip(out.world_position.xyz);
-    out.world_normal = to_eye / d;
+    // (Nothing is lit here: this quad's numbers for the fragment shader.)
+    out.world_normal = v.normal;
     out.uv = v.uv;
 #ifdef VERTEX_OUTPUT_INSTANCE_INDEX
     out.instance_index = v.instance_index;
@@ -192,8 +194,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         f *= 1.0 - smoothstep(falling.fade.z, falling.fade.w, d);
     }
     var color = pbr_input.material.base_color;
+    let px = abs(dpdx(in.uv.x));
     if falling.fall.w > 0.5 {
-        f *= 1.0 - smoothstep(0.4, 1.0, length(in.uv));
+        // Flakes 3 cm or two pixels and a half across: a quad each would be five
+        // times the quads for the same snow. Far out they are smaller than they
+        // can be drawn, so they are fainter there instead.
+        let near = falling.fade.w > 0.0;
+        let r = max(0.015 / select(0.6, 0.25, near), 1.25 * px);
+        var on = 0.0;
+        for (var k = 0u; k < select(5u, 3u, near); k = k + 1u) {
+            let at = fract(in.world_normal.xy * f32(k * 7u + 1u) + in.world_normal.yz * f32(k * 3u + 2u)) * 2.0 - 1.0;
+            on = max(on, 1.0 - smoothstep(0.4, 1.0, length(in.uv - at * max(1.0 - r, 0.0)) / r));
+        }
+        f *= on * min(1.0, 2025.0 / (d * d));
         // Against the sky one sees a flake's shaded side: gray on white.
         color = vec4<f32>(color.rgb * mix(1.0, 0.6, smoothstep(0.02, 0.3, -to_eye.y / d)), color.a);
     } else {
@@ -243,17 +256,19 @@ fn hash(k: u32) -> f32 {
 
 /// One block of `n` particles in a cube (origin at a corner), a quad each: all
 /// four corners at its middle, for the material to spread, and which corner
-/// each is (-1 or 1 both ways).
+/// each is (-1 or 1 both ways). Instead of a normal three numbers from 0 to 1,
+/// the quad's own: where on it its flakes are (a quad of snow is a few of them).
 fn particle_block(n: usize, of: &Fallout, salt: u32) -> Mesh {
     let middles = (0..n as u32).map(|i| (Vec3::new(hash(i * 3 + salt), hash(i * 3 + salt + 1), hash(i * 3 + salt + 2)) * of.tile).to_array());
     let pos: Vec<[f32; 3]> = middles.flat_map(|c| [c; 4]).collect();
     let idx: Vec<u32> = (0..n as u32).flat_map(|i| [0, 1, 2, 0, 2, 3].map(|k| i * 4 + k)).collect();
-    let normals = vec![[0.0, 1.0, 0.0]; pos.len()];
+    let own = (0..n as u32).flat_map(|i| [[1, 2, 3].map(|k| hash(i * 3 + salt + 100_000 * k)); 4]);
+    let numbers: Vec<[f32; 3]> = own.collect();
     let on_quad: Vec<[f32; 2]> = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].into_iter().cycle().take(pos.len()).collect();
     let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
     m.insert_attribute(Mesh::ATTRIBUTE_UV_0, on_quad);
     m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
-    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, numbers);
     m.insert_indices(Indices::U32(idx));
     m
 }
@@ -596,6 +611,10 @@ mod tests {
             assert!(p.iter().all(|q| *q == p[0]) && p[0].iter().all(|x| (0.0..=NEAR.tile).contains(x)), "{p:?}");
             assert_eq!(c, [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]);
         }
+        // (Its flakes lie elsewhere on it than its neighbors'.)
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(own)) = m.attribute(Mesh::ATTRIBUTE_NORMAL) else { panic!("no numbers") };
+        assert!(own.chunks(4).all(|p| p.iter().all(|q| *q == p[0] && q.iter().all(|x| (0.0..=1.0).contains(x)))));
+        assert!(own.chunks(4).zip(own.chunks(4).skip(1)).all(|(p, q)| p[0] != q[0]));
         // (No two at one place: all over the block.)
         let near_a_corner = pos.chunks(4).filter(|p| p[0].iter().all(|x| *x < NEAR.tile * 0.5)).count() as f32;
         assert!((near_a_corner / NEAR.drops as f32 - 0.125).abs() < 0.03, "{near_a_corner} of {} in an eighth of the block", NEAR.drops);

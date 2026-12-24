@@ -69,6 +69,7 @@ pub struct TerrainProbe<'a> {
     uncut: OnceLock<crate::terrain::coast::Coast>,
     coast: OnceLock<crate::terrain::coast::Coast>,
     cut_lots: OnceLock<Vec<LotId>>,
+    on_mesh: OnceLock<Vec<LotId>>,
     lot_index: OnceLock<LotIndex>,
     cut_shore: OnceLock<Vec<crate::water_edge::ShorePiece>>,
 }
@@ -120,7 +121,7 @@ impl<'a> TerrainProbe<'a> {
         let half = world.landscape.land_half();
         let blocks = ((half * 2.0 / cell).ceil() as usize + 1).div_ceil(BLOCK);
         let cache = (0..blocks * blocks).map(|_| OnceLock::new()).collect();
-        Self { world, cell, half, reach, paved, max_reach, holds, cache, blocks, cut_ways: OnceLock::new(), uncut: OnceLock::new(), coast: OnceLock::new(), cut_lots: OnceLock::new(), lot_index: OnceLock::new(), cut_shore: OnceLock::new() }
+        Self { world, cell, half, reach, paved, max_reach, holds, cache, blocks, cut_ways: OnceLock::new(), uncut: OnceLock::new(), coast: OnceLock::new(), cut_lots: OnceLock::new(), on_mesh: OnceLock::new(), lot_index: OnceLock::new(), cut_shore: OnceLock::new() }
     }
 
     /// The ground cut out along the ways in benches, cuttings and fills.
@@ -241,7 +242,48 @@ impl<'a> TerrainProbe<'a> {
                     hold = hold.min(w.road_height(sid, t) - 0.08);
                 }
             }
-            (w.ground_height(p) - 0.08, hold)
+            (self.hill(p).unwrap_or_else(|| w.ground_height(p)) - 0.08, hold)
+        })
+    }
+
+    /// [r45-homes] How high the hill lies at grid vertex `p`, where the ground
+    /// is held at the floor of a lot walled into it. The lot is cut out of the
+    /// mesh, its floor and walls drawn by themselves; with a corner of a cell
+    /// at that floor, the land outside rose and fell along the walls from cell
+    /// to cell, and their tops with it. None within a cell of a way, or of
+    /// what lies on the mesh itself.
+    fn hill(&self, p: Vec2) -> Option<f32> {
+        /// More than any way's band is wide.
+        const FAR: f32 = 40.0;
+        let w = self.world;
+        let (lot, z) = w.ground.hill_at_terrace(&w.landscape, p)?;
+        let around = self.cell * std::f32::consts::SQRT_2;
+        let beside = |id: &LotId| {
+            w.lots.get(*id).is_some_and(|l| {
+                let (lo, hi) = nd_sim::geom::bounds(&l.polygon);
+                p.cmpge(lo - around).all() && p.cmple(hi + around).all() && (l.contains(p) || nd_sim::geom::distance_to_outline(p, &l.polygon) < around)
+            })
+        };
+        if self.on_mesh().iter().any(|id| *id == lot || beside(id)) {
+            return None;
+        }
+        let r = Vec2::splat(around + FAR);
+        let by_way = w.roads.segments_in_box(p - r, p + r).any(|sid| {
+            let k = sid.0 as usize;
+            let out = self.holds[k].map_or(self.paved[k], |h| nd_sim::landscape::held_band(w.roads.segment(sid), h).0);
+            let (a, b) = w.roads.segment_points(sid);
+            nd_sim::roads::project_on_segment(p, a, b).1.distance(p) < out + around
+        });
+        (!by_way).then_some(z)
+    }
+
+    /// The lots that are never cut out of the mesh and lie on it as it is: the
+    /// parks, and the plots of strip mines (`crate::holes`). Nature parks have
+    /// no floor the ground is held at.
+    fn on_mesh(&self) -> &[LotId] {
+        self.on_mesh.get_or_init(|| {
+            let parks = self.world.lots.iter().filter(|(_, l)| is_park(l) && !l.shore.nature).map(|(id, _)| id);
+            parks.chain(crate::holes::holed_lots(self.world)).collect()
         })
     }
 
@@ -414,6 +456,11 @@ fn floor_at(floor: (f32, Option<nd_sim::landscape::PadStep>), p: Vec2) -> f32 {
     floor.1.map_or(floor.0, |s| s.pad_at(p, floor.0))
 }
 
+/// A lot that is a park through and through.
+fn is_park(l: &nd_sim::Lot) -> bool {
+    l.building.is_none() && l.park.is_some()
+}
+
 /// The lots cut out of the ground mesh: on a landscape with relief, every
 /// lot with a pad (not a park, which lies on the ground, nor a nature park
 /// [r19-nature], nor a strip mine's pit) whose drawn ground near it stands `CUT_FROM` or more off its floor.
@@ -436,7 +483,7 @@ pub fn cut_lots_with(world: &World, probe: &TerrainProbe) -> Vec<LotId> {
 pub fn lot_cut_with(world: &World, probe: &TerrainProbe, id: LotId) -> bool {
     let Some(l) = world.lots.get(id) else { return false };
     // [r19 merge] A nature park keeps its ground: never cut out (r19-nature).
-    if l.polygon.len() < 3 || (l.building.is_none() && l.park.is_some()) || l.shore.nature {
+    if l.polygon.len() < 3 || is_park(l) || l.shore.nature {
         return false;
     }
     let Some(floor) = lot_floor(world, id) else { return false };
@@ -933,14 +980,8 @@ mod tests {
         }
     }
 
-    /// [r45-homes] Where a lot cut out of the ground and what lies beside it
-    /// are not level, a wall or a bank closes the step, turned to whoever sees
-    /// it. (The sky showed under the walls over a lower lot or a way's cut, where
-    /// the mesh they ended on is not drawn; over the wall under a lot where the
-    /// hill beyond stands higher still; and through the walls of an outline that
-    /// turns in on itself, which stood inside out.)
-    #[test]
-    fn every_step_beside_a_cut_lot_is_closed() {
+    /// Streets, tracks and footpaths over steep land, homes along them.
+    fn town_on_hills() -> World {
         let landscape = nd_sim::landscape::LandscapeParams { relief: 1.0, ..Default::default() };
         let mut w = World::new(nd_sim::WorldConfig { landscape, ..Default::default() });
         w.economy.treasury = 1.0e9;
@@ -956,6 +997,65 @@ mod tests {
         }
         w.implement();
         build_all(&mut w);
+        w
+    }
+
+    /// [r45-homes] The hill beside a lot walled into it is drawn as it lies,
+    /// right up to the wall. (The ground's mesh took the lot's floor at every
+    /// corner of a cell in the lot: the land outside dipped down to it and rose
+    /// again from cell to cell, and the tops of the walls with it.)
+    #[test]
+    fn the_hill_beside_a_walled_lot_is_whole() {
+        let w = town_on_hills();
+        let probe = TerrainProbe::new(&w);
+        let as_it_was = |i, j| w.ground_height(probe.at(i, j));
+        // The same mesh over the land with nothing built on it.
+        let as_it_lies = |i, j| w.landscape.height(probe.at(i, j)) - 0.08;
+        let (mut n, mut worst, mut was) = (0, (0.0f32, Vec2::ZERO), 0.0f32);
+        for &id in probe.cut_lots() {
+            let l = &w.lots[id];
+            if !w.ground.retaining.iter().any(|r| r.lot == id && r.holds_back) {
+                continue;
+            }
+            let out = if nd_sim::geom::polygon_area(&l.polygon) > 0.0 { -1.0 } else { 1.0 };
+            for k in 0..l.polygon.len() {
+                let (a, b) = (l.polygon[k], l.polygon[(k + 1) % l.polygon.len()]);
+                for s in 0..a.distance(b) as i32 {
+                    let p = a + (b - a).normalize() * s as f32 + (b - a).normalize().perp() * out * 0.3;
+                    // (Where nothing else is near that has a height of its own.)
+                    let near = Vec2::splat(12.0);
+                    let alone = !w.lots.iter().any(|(o, l)| o != id && (l.contains(p) || nd_sim::geom::distance_to_outline(p, &l.polygon) < 14.0));
+                    if !alone || w.roads.segments_near(p, 30.0).len() > 0 || w.landscape.is_water(p) {
+                        continue;
+                    }
+                    let floor = w.ground.pad_near(id, p).unwrap();
+                    let (lo, hi) = (w.landscape.height(p - near).min(w.landscape.height(p + near)), w.landscape.height(p - near).max(w.landscape.height(p + near)));
+                    if lo < floor - 11.0 || hi > floor + 11.0 {
+                        continue;
+                    }
+                    n += 1;
+                    let off = |h: f32| (h - probe.height_by(p, &as_it_lies)).abs();
+                    was = was.max(off(probe.height_by(p, &as_it_was)));
+                    if off(probe.height(p)) > worst.0 {
+                        worst = (off(probe.height(p)), p);
+                    }
+                }
+            }
+        }
+        println!("{n} meters of hill beside walled lots, off by up to {worst:?}, before {was:.1}");
+        assert!(n > 60 && was > 2.5, "{n} meters looked at, off by {was:.1} the old way: too tame a land");
+        assert!(worst.0 < 0.5, "the hill is drawn {:.1} m off the land at {}", worst.0, worst.1);
+    }
+
+    /// [r45-homes] Where a lot cut out of the ground and what lies beside it
+    /// are not level, a wall or a bank closes the step, turned to whoever sees
+    /// it. (The sky showed under the walls over a lower lot or a way's cut, where
+    /// the mesh they ended on is not drawn; over the wall under a lot where the
+    /// hill beyond stands higher still; and through the walls of an outline that
+    /// turns in on itself, which stood inside out.)
+    #[test]
+    fn every_step_beside_a_cut_lot_is_closed() {
+        let w = town_on_hills();
         let (pal, probe) = (Palette::default(), TerrainProbe::new(&w));
         let (rw, lg) = (crate::terrain::retaining_walls(&w, &pal), lot_ground(&w, &pal));
         let (mesh, works) = (crate::terrain::build_landscape_terrain(&w, &pal, LAND_CELL), crate::terrain::waterworks(&w, &pal));

@@ -227,6 +227,9 @@ fn terraces_on_a_steep_hillside_are_walled_not_graded() {
         // [r5-hillside] (its back pad behind a step)
         let pad = w.ground.pad_near(*id, l.center).unwrap();
         assert!((w.ground_height(l.center) - pad).abs() < 0.3, "the lot's ground is its pad");
+        // [r45-homes] And the hill it is walled into is known there still.
+        let hill = w.ground.hill_at_terrace(&w.landscape, l.center).filter(|h| h.0 == *id).expect("a walled terrace");
+        assert!((hill.1 - natural(&w, l.center).clamp(pad - crate::landscape::BENCH_WALL_MAX, pad + crate::landscape::BENCH_WALL_MAX)).abs() < 0.01, "the hill at {} is {}", l.center, hill.1);
         // The hillside 10 m past the lot's back edge (away from the street)
         // is the land, unless another lot or way is there.
         let back = l.center + (l.center - w.roads.nearest_where(l.center, |s| s.is_street()).unwrap().2).normalize_or_zero() * 10.0;
