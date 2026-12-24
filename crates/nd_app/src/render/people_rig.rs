@@ -495,7 +495,8 @@ mod tests {
     fn the_shader_knows_every_cloth_and_kind_of_hair() {
         use nd_procgen::person::cloth::{Fabric, Pattern, Sewn};
         use nd_procgen::person::Stuff;
-        let surfaces = section(SURFACE, "surfaces");
+        // (A checkout on Windows has CRLF.)
+        let surfaces = section(SURFACE, "surfaces").replace("\r\n", "\n");
         for table in ["WEAVE", "FEEL"] {
             assert!(surfaces.contains(&format!("const {table} = array<vec4<f32>, {}>", Fabric::Gloss as u32 + 1)), "{table}");
         }

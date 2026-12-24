@@ -432,32 +432,39 @@ mod tests {
         let big = w.buildings.iter().max_by(|a, b| w.lots[a.1.lot].area().total_cmp(&w.lots[b.1.lot].area())).expect("a building").0;
         w.buildings[big].land_use = LandUse::Park;
         let dig = |center, radius| CleanupJob { id: 1, center, radius, start_tick: 0, hours: 10, done: 5, cost: 0.0, amount: 1.0, contractor: None, firm: String::new(), anchor: None, part: 0.0, crew: None };
-        let (mut parks, mut rigs) = (0, 0);
+        // How many excavators get in. Each has room for its tracks, and whoever
+        // stands by it is off the street.
+        let rigs = |j: &CleanupJob| {
+            let ground = DigGround::of(&w, j);
+            let stands: Vec<(SVec2, f32)> = cleanup_diggers(&w, j).into_iter().flatten().collect();
+            for rig in &stands {
+                assert!((0..8).all(|k| !on_street(&w, rig.0 + SVec2::from_angle(k as f32 / 8.0 * TAU) * 4.0)), "{rig:?}");
+                let by: Vec<SVec2> = (0..4).filter_map(|k| ground.by_rig(*rig, k as f32 / 4.0, 0.5)).map(|s| s.at).collect();
+                assert!(by.iter().all(|q| !on_street(&w, *q) && (6.0..10.0).contains(&q.distance(rig.0))), "{by:?}");
+            }
+            stands.len()
+        };
+        let (mut parks, mut machines) = (0, 0);
         for b in w.buildings.values() {
             let l = &w.lots[b.lot];
             let j = dig(l.center, 14.0);
             let ground = DigGround::of(&w, &j);
             assert!(!l.contains(l.center) || !ground.open(l.center, 0.0), "a heap on the lot of {:?}", b.land_use);
-            for rig in cleanup_diggers(&w, &j).into_iter().flatten() {
-                // (Room for its tracks; and whoever stands by it is off the street.)
-                assert!((0..8).all(|k| !on_street(&w, rig.0 + SVec2::from_angle(k as f32 / 8.0 * TAU) * 4.0)), "{rig:?}");
-                let by: Vec<SVec2> = (0..4).filter_map(|k| ground.by_rig(rig, k as f32 / 4.0, 0.5)).map(|s| s.at).collect();
-                assert!(by.iter().all(|q| !on_street(&w, *q) && (6.0..10.0).contains(&q.distance(rig.0))), "{by:?}");
-                rigs += 1;
-            }
+            machines += rigs(&j);
             if b.land_use == LandUse::Park && ground.on_foot(l.center) {
                 parks += 1;
                 let at: Vec<SVec2> = (0..4).filter_map(|k| ground.by_hand(k as f32 / 4.0)).map(|s| s.at).collect();
                 assert!(at.len() == 4 && at.iter().all(|q| q.distance(j.center) < j.radius && !on_street(&w, *q)), "{at:?}");
             }
         }
-        assert!(parks > 0 && rigs > 0, "{parks} parks, {rigs} excavators");
+        assert!(parks > 0);
         // In the middle of a street: beside it, not on it, and somebody is.
         let mid = |s: &nd_sim::roads::Segment| (w.roads.nodes[s.a.0 as usize].pos + w.roads.nodes[s.b.0 as usize].pos) * 0.5;
         let mut beside = 0;
         for s in w.roads.segments.iter().filter(|s| s.alive && !s.tunnel) {
             let j = CleanupJob { done: 0, ..dig(mid(s), 30.0) };
             let ground = DigGround::of(&w, &j);
+            machines += rigs(&j);
             let near = |r: f32| (0..16).any(|t| ground.on_foot(j.center + SVec2::from_angle(t as f32 / 16.0 * TAU) * r));
             if on_street(&w, j.center) && !near(j.dug_radius().max(6.0) - 2.0) && near(16.0) {
                 let s = ground.by_hand(0.0).expect("open ground beside the street");
@@ -465,7 +472,7 @@ mod tests {
                 beside += 1;
             }
         }
-        assert!(beside > 0, "no street wide enough");
+        assert!(beside > 0 && machines > 0, "{beside} crews beside a street, {machines} excavators");
     }
 
     #[test]
