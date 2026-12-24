@@ -115,45 +115,91 @@ body, so nobody changes shape at a handover:
 
 | Level | Where | Triangles | Moves |
 |---|---|---|---|
-| closest | to 10-12 m, the 48 nearest | 6,000-9,000 (a face, separate fingers) | yes |
-| near | to 30-42 m (orbit), 44-58 m (walk, drive, follow), 360 at most | 1,500-2,500 | yes |
-| far | everywhere else, one mesh per `PersonKey` | 150-190, a rider with the bike up to 490 | no: stands, sits or rides |
+| closest | to 10-12 m, the 48 nearest | 8,000-10,000, about 8,800 on average (a face, separate fingers, loose locks, linings) | yes |
+| near | to 30-42 m (orbit), 44-58 m (walk, drive, follow), 360 at most | 1,700-2,600, about 2,100 on average | yes |
+| far | everywhere else, one mesh per `PersonKey` | about 180, a rider with the bike up to 500 | no: stands, sits or rides |
 
 **Where a body comes from.** `tools/people/people.py` (run with `python -I`,
-numpy) reads MakeHuman's public-domain body data and writes `assets/people/`
-(Git LFS, about 1.1 MB, embedded by the `nd_people` crate; the layouts are in
-`crates/nd_people/src/lib.rs`). A build never needs the source folder;
-`sources.lock.json` pins its version and every file's hash. Everyone is a mix
-of 52 corner bodies (woman or man, baby to old, thin to heavy, slight to
-strong, three kinds of face), and each *part* (`<part>.ndp`: head, eyes, brows,
-hands, arms, shins, two heads of hair, T-shirt, sweater, pants, shorts,
-sneakers) holds its shape on all of them, so clothes fit whoever is mixed.
-Skin is only cut where clothes leave it open: no file holds an unclothed body.
-`people.py build [parts]`, `check` (sizes, budgets, bare skin, linings that
-show, the source's hashes) and `sheet` are the commands. A new cut is a
-function in `wardrobe.py`, a line in `make()` and in `OUTFITS`, and its name in
-`nd_people`'s `parts!` list.
+numpy and Pillow) reads MakeHuman's public-domain body data and writes
+`assets/people/` (Git LFS, about 9.3 MB, embedded by the `nd_people` crate; the
+layouts are in `crates/nd_people/src/lib.rs`). A build never needs the source
+folder; `sources.lock.json` pins its version and every file's hash. Everyone is
+a mix of 52 corner bodies (woman or man, baby to old, thin to heavy, slight to
+strong, three kinds of face), and each *part* (`<part>.ndp`, 47 of them) holds
+its shape on all of them, so clothes and hair fit whoever is mixed. Skin is
+only cut where clothes leave it open: no file holds an unclothed body.
+
+- `build [parts | pictures]` (all: 6 minutes), `check` (sizes, budgets, bare
+  skin, holes, linings that show on people who stand or walk, the source's
+  hashes) and `sheet` are the commands. The files are embedded, so do not
+  compile `nd_people` while a build writes them.
+- **Clothes** (`wardrobe.py`, by `cuts.py`): a cut is a field on the source's
+  close suit (sleeve, hem, neck), a `room` that says how far it stands off, how
+  it hangs and folds, and `Hem`s, which turn in and have a thickness and a
+  lining. What is sewn on is in `trims.py`: collars, lapels, a tie, a hood. A
+  face's *band* says what it is of (1 trim, 2 cuffs, 3 a stripe or laces, 5
+  collar, 6 hood, 7 tie); 9 and up is a lining, of the band above 9. Whoever
+  leaves a band out (`Garment::without`) leaves out its lining too.
+- **Hair** (`hair.py`): a shell that follows the strands from where they part
+  to the hairline, loose locks over it, and balls and tails. 19 heads of hair
+  and a beard for the sim's seven styles. Under any hat or hood lies one flat
+  cut that has nothing inside the hats' lines (`CAP`, `BEANIE`). The part of a
+  head that lies well under any hair is a band of its own (`SCALP`), left out
+  where there is some.
+- **Levels.** The near level is thinned out of the closest one, both halves of
+  a face alike (`meshops.decimate(mirror=)`), and lit by the mean normal of all
+  that each of its vertices stands for (`write_part`), or a face became a
+  grimace at the handover; what thinning would spoil has faces of its own
+  (`near_faces`: a cap's visor, glasses). The far level of head, hands, hats
+  and hair is built, not thinned (`far.py`).
+- **Pictures** (`pictures.py`, all drawn by code): a face unrolled, with brows,
+  lashes, beard, blood, lips, lines of age, spots and freckles in twelve
+  channels; folds of cloth, strands, coils and pores.
+- A new cut: a function in `wardrobe.py`, a line in `make()` and in `OUTFITS`
+  (`people.py`), its name in `nd_people`'s `parts!` list, and someone who wears
+  it in `person/wardrobe.rs`.
 
 **How a look is put together** (`nd_procgen::person`, no Bevy):
 
 - `body.rs`: a key's mix and its joints (`Rig`), and one part made into mesh
-  data on it (`add_part`: color with the open sky in its alpha, and each
-  vertex's bones, weights, stuff and lip tone packed into UV1, `rig_aux`).
+  data on it (`add_part`: color with the open sky, or how much hair there is,
+  in its alpha; each vertex's bones, weights and stuff packed into UV1; four
+  numbers of its look in the tangent).
 - `look.rs`: `Look::of(key, face)`: body by age, build and height, sex picked
   from the seed to go with hair and outfit (for the drawing only, shown
-  nowhere), face sliders from the seed, colors (`cloth` is the one place that
-  turns a favorite color into cloth), and `outfit`, the one place that says who
-  wears what.
+  nowhere), face sliders and marks from the seed, ten skins, hair as it grows
+  and as it is dyed, and which cut of the sim's style someone has (`hair_cut`).
+- `wardrobe.rs`: `dress` is the one place that says who wears what: the sim's
+  six outfits, each in several cuts, cloths and colors by the person's own
+  word. `cloth.rs`: fabric, pattern, what is sewn on, and the one place that
+  turns the 22 favorite colors into dyed cloth (`dyed`; `accent` for what is
+  small and may be loud). Tests keep a crowd from being confetti.
 - `props.rs`: bags, phone, umbrella and bike, made on the same bones; straps
-  are laid on the clothes as they are worn.
+  are laid on the clothes as they are worn, pulled tight, and never over what
+  is on the head.
 - `pose.rs`: 29 bones and everything a body does (`Doing`: walk or stand with
   the weight on one leg and look about, phone, talk, bench, ground, ride,
   steering wheel; plus an umbrella or a bag in hand). `bones(rig, act)` gives
-  dual quaternions, `between` blends from one thing to the next.
-  `person::posed(key, level, act)` bakes a pose into a plain mesh: a driver is
+  dual quaternions, `between` blends from one thing to the next. Hands keep
+  clear of the clothes by how far they stand out (`Girth`); in a skirt one sits
+  with the knees together, and what a sitter wears lies flat on the seat
+  (`press`). `person::posed(key, level, act)` bakes a pose into a plain mesh: a
+  driver is
   `posed(&key, Level::Near, &Act { doing: Doing::Drive(wheel), ..default() })`
   with the hips at the origin. The far figure is the same thing at `Level::Far`
   (`people::person_mesh`).
+
+**The surface** (`render/people_surface.wgsl`). Weave, knit, denim, twill,
+wool, sweatshirt cloth and leather are eight CC0 sets (`tools/textures`,
+`cloth_*`), one texture array for everyone; patterns, prints, seams, pockets,
+buttons and zippers are drawn by the shader, none finer than a pixel. Cloth has
+a soft edge light and no shine of its own but on leather, satin and down
+jackets. Skin is redder in its hollows and where light wanes; pores, brows and
+stubble are in the pictures. Eyes are drawn from texture coordinates. Hair
+shines in a band across its strands; at the closest level it is left out strand
+by strand toward its edge (that material may discard, and the prepass leaves
+out the same strands), at the near level it thins out to skin. Only real lights
+glow: a phone, lit trim on a few of the young, both by night.
 
 **In the game.** `render/near_people.rs` lends pooled entities to whoever is
 close, copies the far figure's place, turn and visibility after the lift, and
@@ -168,19 +214,26 @@ figure each), a figure's `MeshTag` says which are its own, and one vertex
 function blends them in the main pass and in the prepass, with last frame's
 bones for the motion vectors: without those TAA blended the street through
 people. The pose rules are in Rust only, so tests, far figures, drivers and the
-game cannot drift apart.
+game cannot drift apart. (The meshes have tangents, so the engine does not turn
+the normals of back faces: the surface shader does, but for hair.)
 
 - Far looks: a tick of a rush hour brings dozens of new ones. The nearest have
   first claim on the cache's 1,024 places (`FigureCache::claim`); those that got
   one and are missing are built together, side by side on the compute pool
-  (`PeopleRender::prepare`), 24 µs of work each.
+  (`PeopleRender::prepare`), about 40 µs of work each.
 - Someone selected or in the spotlight keeps their look and is lit from within
   in the far figures' glow color, brightest at the edges (`PeopleRig::params`).
 - In a tight crowd only one umbrella in 0.8 m stays up (by seed rank, with hysteresis): `spread_umbrellas`.
 - Off with `ND_NEAR_PEOPLE=0`, `ND_PLAIN_PEOPLE=1`, and in the stand-in views
   (heat, focus, ghost).
 - `status.render.people.near`: drawn, closest, triangles, lent, meshes cached, built.
-- Pictures without the game: `cargo build -p nd_procgen --features probes
+- Pictures without the game, as the game draws them (its material, lights and
+  anti-aliasing): `cargo build -p nd_app --profile fast --features probes
+  --example people_stage`, then from the worktree
+  `people_stage <out.png> crowd|faces|styles|ages|outfits|sits|walk|<one look> [hour] [near] [n= from= rain=1 outfit= style= woman= years= ...]`;
+  hour + 100 is shade, + 200 overcast. It reads the shader from the source, so a
+  change to it needs no build.
+- Plain shapes and poses: `cargo build -p nd_procgen --features probes
   --example people_sheet`, `people_sheet <out.bin> walk|doing|crowd|ages|faces|far|bike`,
   then `python -I tools/people/sheet.py <out.bin> <out.png>`.
 

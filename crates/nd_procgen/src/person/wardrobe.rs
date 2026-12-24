@@ -458,7 +458,8 @@ impl Who<'_> {
         if t < some {
             let mut g = Garment::hard("glasses", horn);
             if self.t(162) < 0.35 {
-                (g.stuff, g.bands) = (Stuff::Metal, [Cloth::new(Fabric::Gloss, if self.t(163) < 0.5 { [0.55, 0.56, 0.58] } else { [0.62, 0.46, 0.22] }); 8]);
+                // Wire, thin and dark against a face.
+                g.bands = [Cloth::new(Fabric::Gloss, if self.t(163) < 0.5 { [0.105, 0.108, 0.115] } else { [0.135, 0.088, 0.036] }); 8];
             }
             return Some(g);
         }

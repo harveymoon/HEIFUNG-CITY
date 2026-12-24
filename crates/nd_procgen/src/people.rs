@@ -42,7 +42,7 @@ pub struct PersonKey {
     /// A child's proportions (bigger head).
     pub child: bool,
     pub skin: u8,
-    /// `0..6` natural (`HairColor::ALL`), 6 grey, 7 white, `8 + i` dyed `COLORS[i]`.
+    /// `0..6` natural (`HairColor::ALL`), 6 gray, 7 white, `8 + i` dyed `COLORS[i]`.
     pub hair: u8,
     pub fav: [u8; 2],
     /// Wear of the clothes by class: 0 worn, 1 everyday, 2 crisp.
@@ -52,7 +52,7 @@ pub struct PersonKey {
     /// [tourism] A visitor: a backpack and a camera on the strap.
     pub tourist: bool,
     /// [K18] Sitting: 0 standing (or riding), [`SIT_BENCH`] on a bench or
-    /// a seat, [`SIT_GROUND`] on the pavement or the kerb, knees up.
+    /// a seat, [`SIT_GROUND`] on the sidewalk or the curb, knees up.
     pub sit: u8,
     /// [sc-people] A rider's bike: its scale inside the figure in 1/40ths
     /// ([`bike_fit`]), so it is drawn at its real size whatever the
@@ -104,16 +104,16 @@ pub fn womanly(look: &Appearance, age: u8) -> bool {
 }
 
 /// [sc-people] Outside diameter of the modelled bike wheel at scale 1,
-/// metres (a 0.34 m tyre radius).
+/// metres (a 0.34 m tire radius).
 pub const MODEL_WHEEL_M: f32 = 0.68;
 
 /// [sc-people] Outside diameter of the wheels under a rider this tall,
-/// metres: the ISO 5775 bead-seat diameter plus twice the tyre. Grown-ups'
+/// metres: the ISO 5775 bead-seat diameter plus twice the tire. Grown-ups'
 /// bikes (every grown-up's, and children grown out of 24"): 622 mm (700C) with a 28-35 mm
-/// tyre 0.68-0.69 m, 584 (27.5") or 559 (26") with a 2" MTB tyre 0.66-0.68,
+/// tire 0.68-0.69 m, 584 (27.5") or 559 (26") with a 2" MTB tire 0.66-0.68,
 /// so 0.66-0.70 m. Children ride smaller wheels by height (makers' size
 /// charts: Halfords 127-135 cm 20"-24", 136-144 cm 24"-26"; Tredz 112-125
-/// cm 16", 125-136 cm 20", 136+ cm 24"): 24" is BSD 507 + 2 x 1.95" tyre
+/// cm 16", 125-136 cm 20", 136+ cm 24"): 24" is BSD 507 + 2 x 1.95" tire
 /// = 0.61 m, 20" 406 + 2 x 1.95" = 0.51 m, 16" 305 + 2 x 2.125" = 0.41 m.
 pub fn bike_wheel_m(height_m: f32, age: u8) -> f32 {
     if age >= ADULT_AGE || height_m >= 1.45 {
@@ -146,18 +146,18 @@ pub fn bike_scale(k: &PersonKey) -> f32 {
 
 /// [r19-flagsR] (Harvey's flag FL11: people on the beach fully dressed)
 /// [`PersonKey::outfit`] for swimwear: bare arms and legs, the torso in a
-/// swimsuit of their favourite colour. Not one of the sim's outfits (the
+/// swimsuit of their favorite color. Not one of the sim's outfits (the
 /// renderer sets it for people on a beach).
 pub const OUTFIT_SWIM: u8 = 64;
 
 /// [`PersonKey::sit`]: on a bench, the seat 0.46 m up.
 pub const SIT_BENCH: u8 = 1;
-/// [`PersonKey::sit`]: on the ground (the kerb, the pavement), knees up.
+/// [`PersonKey::sit`]: on the ground (the curb, the sidewalk), knees up.
 pub const SIT_GROUND: u8 = 2;
 /// Seat height of a bench figure, metres.
 pub const BENCH_SEAT: f32 = 0.46;
 
-/// The silhouette part of a key: the same shape in other colours.
+/// The silhouette part of a key: the same shape in other colors.
 pub fn shape_of(k: &PersonKey) -> (u8, u8, u8, bool, bool, u8) {
     (k.style, k.outfit, k.build, k.child, k.ride, k.sit)
 }
@@ -206,7 +206,7 @@ pub fn tourist_key(look: &Appearance, age: u8, class: Tier) -> PersonKey {
 
 // ── the emissive palette ───────────────────────────────────────────────────
 
-/// Cells in the emissive palette: black, each colour bright, each dim.
+/// Cells in the emissive palette: black, each color bright, each dim.
 pub const EMISSIVE_CELLS: usize = 1 + 2 * COLORS.len();
 const DIM: f32 = 0.11;
 
@@ -223,8 +223,8 @@ pub(crate) fn cell_uv(cell: usize) -> [f32; 2] {
 }
 
 /// The emissive palette, linear RGB, one entry per cell: what each cell
-/// glows at full night strength. Bright cells are the colour pushed to full
-/// intensity (black and greys become a soft white), so even a navy trim
+/// glows at full night strength. Bright cells are the color pushed to full
+/// intensity (black and grays become a soft white), so even a navy trim
 /// reads after dark.
 pub fn emissive_palette() -> Vec<[f32; 3]> {
     let mut out = vec![[0.0; 3]; EMISSIVE_CELLS];
@@ -247,7 +247,7 @@ pub fn emissive_palette() -> Vec<[f32; 3]> {
 
 use crate::color::rgba;
 
-/// A key's hair colour, linear: natural shades 0..=5, grey 6, white 7,
+/// A key's hair color, linear: natural shades 0..=5, gray 6, white 7,
 /// 8 and up dyed in `COLORS` (the near figure's too).
 pub(crate) fn hair_rgb(k: &PersonKey) -> [f32; 3] {
     match k.hair {
@@ -295,7 +295,7 @@ impl Builder<'_> {
         self.paint(v0, cell);
     }
 
-    /// A bike wheel in the XY plane centred on `c`: a tyre ring of
+    /// A bike wheel in the XY plane centered on `c`: a tire ring of
     /// `WHEEL_SIDES` segments (both flat faces and the tread) from radius
     /// `inner` to `outer`, `half_w` either side of z = `c.z`, and three
     /// thin spokes across the hub, seen from both sides.
@@ -429,7 +429,7 @@ impl FirePose {
 /// richer than a passer-by).
 pub const MAX_FIREFIGHTER_TRIS: usize = 280;
 
-/// A firefighter in turnout gear: a dark coat and trousers banded with
+/// A firefighter in turnout gear: a dark coat and pants banded with
 /// reflective stripes (lit at night, on the acid-green trim cell), boots, a
 /// breathing-air cylinder on the back and a yellow helmet with a brim. At
 /// the origin facing +X, about 1.85 m tall: scale it by stature. `skin` is

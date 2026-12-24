@@ -3,7 +3,8 @@
 //! without starting the game.
 //!
 //! `cargo run -p nd_procgen --features probes --example people_sheet -- <out> <what>`,
-//! `what` one of: walk, doing, crowd, ages, faces, far, bike.
+//! `what` one of: walk, doing, crowd, ages, faces, far, bike; or `time`: how
+//! long a look takes to put together at each level, and its triangles.
 
 use glam::Vec3;
 use nd_procgen::people::{person_key, person_mesh, tourist_key, PersonKey, OUTFIT_SWIM, SIT_BENCH, SIT_GROUND};
@@ -60,6 +61,15 @@ fn main() {
     let level = if args.iter().any(|a| a == "near") { Level::Near } else { Level::Closest };
     let find = |woman: bool, from: u64, age: u8| (from..).map(|s| (s, someone(s, age, Tier::Mid))).find(|(_, (k, _))| k.base.woman == woman && k.base.style != 4).unwrap();
     match what {
+        "time" => {
+            let keys: Vec<NearKey> = (0..400u64).map(|i| someone(i * 37 + 5, 6 + (i * 29 % 80) as u8, Tier::Mid).0).collect();
+            // (Twice: what is worked out once and kept is not counted.)
+            for level in [Level::Far, Level::Near, Level::Closest].repeat(2) {
+                let t = std::time::Instant::now();
+                let faces: usize = keys.iter().map(|k| if level == Level::Far { person_mesh(&k.base) } else { person::mesh(k, level) }.indices.len() / 3).sum();
+                println!("{level:?}: {:.0} µs, {} triangles each", t.elapsed().as_secs_f64() * 1e6 / keys.len() as f64, faces / keys.len());
+            }
+        }
         "walk" => {
             for (row, (woman, age)) in [(true, 28), (false, 36), (false, 80), (true, 7)].into_iter().enumerate() {
                 let (seed, (k, st)) = find(woman, 40, age);

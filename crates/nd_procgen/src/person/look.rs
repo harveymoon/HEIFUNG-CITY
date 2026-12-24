@@ -22,7 +22,7 @@ use crate::hash::hash2;
 use crate::people::{hair_rgb, PersonKey, SIT_BENCH, SIT_GROUND, SKIN_STEPS};
 use crate::people_near::NearKey;
 use crate::MeshData;
-use nd_people::{corner, part, Level, Part, INSIDE};
+use nd_people::{corner, part, Level, Part, INSIDE, SCALP};
 use nd_sim::looks::{HairStyle, CHILD_FIGURE_CROWN_M, FIGURE_CROWN_M};
 
 /// A part someone is made of or wears.
@@ -257,7 +257,7 @@ impl Look {
         let clothes = dress(k, h, hood_up);
         let rig = Look::rig(k, &mix_, &clothes);
         let mut wears: Vec<Wear> = Vec::with_capacity(12);
-        let mut wear = |name: &str, paint: Box<Painter>| wears.push(Wear { part: part(name), without: None, paint });
+        let mut wear = |name: &str, without: Option<u8>, paint: Box<Painter>| wears.push(Wear { part: part(name), without, paint });
 
         // Hair as it is, and as it grows (brows, beards and roots stay
         // undyed).
@@ -289,16 +289,21 @@ impl Look {
             let c = if s.band == INSIDE { [skin[0] * 0.30, skin[1] * 0.12, skin[2] * 0.11] } else { skin };
             Painted { color: [c[0], c[1], c[2], s.sky], stuff: Stuff::Skin, look: [0.0, 0.0, 0.0, 0.0] }
         };
-        wear("head", Box::new(move |s| {
+        // (What lies under a full head of hair came through a close crop.)
+        let under = cut.is_some_and(|c| c != "hair_ring").then_some(SCALP);
+        wear("head", under, Box::new(move |s| {
             let mut p = bare(s);
             if s.band == INSIDE {
                 return p;
             }
-            if s.level == Level::Far {
-                let c = mix(skin, root, s.tone * cover);
+            // From further off it is as the hair over it, which it comes
+            // through here and there.
+            let full = s.level == Level::Near && cover > 0.5;
+            if full || s.level == Level::Far {
+                let c = mix(skin, if cover > 0.5 { shown } else { root }, s.tone * cover);
                 p.color = [c[0], c[1], c[2], s.sky];
             }
-            p.look = [code, s.tone * cover, 0.0, packed(root)];
+            p.look = [code, if full { 0.0 } else { s.tone * cover }, 0.0, packed(root)];
             p
         }));
 
@@ -313,20 +318,20 @@ impl Look {
         };
         // (The shader draws pupil, iris and white from the texture
         // coordinates.)
-        wear("eyes", Box::new(move |s| {
+        wear("eyes", None, Box::new(move |s| {
             let c = if s.uv[1] < 0.47 { iris } else { [0.52, 0.49, 0.46] };
             Painted { color: [c[0], c[1], c[2], s.sky], stuff: Stuff::Eye, look: [0.0; 4] }
         }));
 
         if let Some(cut) = cut {
-            wear(cut, Box::new(hair_paint(shown, grows, gray, skin)));
+            wear(cut, None, Box::new(hair_paint(shown, grows, gray, skin)));
         }
         if bearded {
-            wear("beard", Box::new(hair_paint(root, if grows == Stuff::Hair { Stuff::WavyHair } else { grows }, gray, skin)));
+            wear("beard", None, Box::new(hair_paint(root, if grows == Stuff::Hair { Stuff::WavyHair } else { grows }, gray, skin)));
         }
-        wear(if clothes.short_sleeves { "arms" } else { "hands" }, Box::new(bare));
+        wear(if clothes.short_sleeves { "arms" } else { "hands" }, None, Box::new(bare));
         if clothes.bare_shins {
-            wear("shins", Box::new(bare));
+            wear("shins", None, Box::new(bare));
         }
         wears.extend(clothes.on.into_iter().map(|g: Garment| Wear { part: part(g.part), without: g.without, paint: Box::new(move |s| g.painted(s)) }));
         let sits = match k.sit {

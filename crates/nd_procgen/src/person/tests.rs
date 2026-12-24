@@ -137,7 +137,7 @@ fn the_levels_keep_to_their_budgets() {
                 if x == plain() && !k.ride {
                     empty_handed[i] = (empty_handed[i].0 + n, empty_handed[i].1 + 1);
                 }
-                let hi = [[0, 3000, 11_800], [0, 3600, 12_400]][j][i];
+                let hi = [[0, 3100, 12_000], [0, 3700, 12_400]][j][i];
                 assert!(([0, 1400, 6000][i]..=hi).contains(&n), "{k:?} {x:?} {level:?}: {n} triangles");
             }
         }

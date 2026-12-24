@@ -87,8 +87,11 @@ def make(kit, only=None):
         h.uv = pictures.chart(at)[h.tris]
         whole = 360 / (2 * pictures.HALF)
         h.uv[..., 0] = h.uv[:, :1, 0] + (h.uv[..., 0] - h.uv[:, :1, 0] + whole / 2) % whole - whole / 2
-        # How much of it is scalp, under whatever hair there is.
+        # How much of it is scalp, under whatever hair there is; what is well
+        # under any head of hair, which goes where there is one.
         h.tone = ct.smoothstep(0.0, 0.10, hr.inside(kit, at, hr.SHORT))
+        deep = np.min([hr.inside(kit, at, x) for x in (hr.SHORT, hr.LONGER, hr.ROUND)], 0) > 0.36
+        h.band[(h.band < ct.INSIDE) & deep[h.tris].all(1)] = pt.SCALP
         return h
 
     def skin(name, faces, f):
@@ -101,7 +104,7 @@ def make(kit, only=None):
         return p
 
     all_ = {
-        "head": (head, (2980, 500, 0)),
+        "head": (head, (2980, 620, 0)),
         "eyes": (lambda: pt.Eyes(kit), (252, 56, 0)),
         **{n: ((lambda f=f: f(kit, scalp())), None) for n, f in hr.STYLES.items()},
         "hands": (lambda: skin("hands", near(arms & (t > 1.6)), np.where(arms, (t - 1.72) * 3, -1)), (900, 230, 12)),
@@ -366,15 +369,24 @@ def write_part(path, lv, vp, uv, band, rows, of, ends, tolerance):
     for l in reversed(lv):
         b += l.astype("<u2").tobytes()
         n = count(l)[0]
+        stands = stands_for(base, lv[0], vp, band, n)
         for x, more in ((of["sky"], 3), (of["tone"], 0)):
-            b += np.round(np.clip(spread(x, base, lv[0], vp, band, n, more), 0, 1) * 255).astype("u1").tobytes()
+            b += np.round(np.clip(spread(x, stands, n, more), 0, 1) * 255).astype("u1").tobytes()
         # What the thinned faces' own normals lack. (Not where they are far
         # apart, on the edge of a hem: a collar that is lit as its lining is
         # black.)
         if n:
             out, lining, there = fl.own_sides(base[:n], vp, l, band)
             low, own = np.where(there[:, None], out, lining), ct.unit(of["normals"][:n])
-            lift = np.where((((own * low).sum(1) > 0.70) | of["built"])[:, None], own - low, 0)
+            near = 0.70
+            if stands is not None and len(l) > 60:
+                # Lit as what each stands for is on the whole: the one vertex
+                # left of a nostril or a lip made a grimace of a face.
+                to, w = stands
+                mean = np.stack([np.bincount(to, w * x, n) for x in ct.unit(of["normals"]).T], 1)
+                sure = np.linalg.norm(mean, axis=1) > 0.35 * np.bincount(to, w, n)
+                own, near = np.where(sure[:, None], ct.unit(mean), own), 0.35
+            lift = np.where((((own * low).sum(1) > near) | of["built"])[:, None], own - low, 0)
             b += np.round(np.clip(lift, -1.98, 1.98) * 64).astype("i1").tobytes()
     # The sliders of a face, for what sits on the head: two ends each, the
     # offsets of the positions they move.
@@ -390,17 +402,25 @@ def write_part(path, lv, vp, uv, band, rows, of, ends, tolerance):
     return len(b), len(dirs)
 
 
-def spread(x, p, closest, vp, band, n, more):
-    """Values for a level's first `n` positions: all there are, or for a
-    thinned level what the closest one has around each (a nostril's shade must
-    not become the whole nose's), as `raster.bright` counts."""
+def stands_for(p, closest, vp, band, n):
+    """Which of a thinned level's first `n` positions stands for each of the
+    closest one's, and by how much it counts; None for a level that has all."""
     if n in (0, len(p)):
-        return x[:n]
+        return None
     t = vp[closest[band[closest].max(1) < ct.INSIDE]]
     area = np.linalg.norm(mo.face_normals(p, t), axis=1)
     w = sum(np.bincount(t[:, i], area, len(p)) for i in range(3))
     to = np.array([np.argmin(((p[:n] - q) ** 2).sum(1)) for q in p])
-    w = np.maximum(w, 1e-9 * (np.arange(len(p)) < n))
+    return to, np.maximum(w, 1e-9 * (np.arange(len(p)) < n))
+
+
+def spread(x, stands, n, more):
+    """Values for a level's first `n` positions: all there are, or for a
+    thinned level what the closest one has around each (a nostril's shade must
+    not become the whole nose's), as `raster.bright` counts."""
+    if stands is None:
+        return x[:n]
+    to, w = stands
     # (One nobody is next to keeps its own.)
     return np.where(np.bincount(to, w, n) > 0, raster.bright(x, w, to, n, more), x[:n])
 

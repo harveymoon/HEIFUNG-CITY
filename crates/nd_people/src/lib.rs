@@ -81,6 +81,9 @@ pub const POINTS: usize = 14;
 /// The band of what only shows from close by: a hem's inside, a mouth's. The
 /// wrong side of a trim is this and the trim's own band.
 pub const INSIDE: u8 = 9;
+/// The band of a head that lies well under any head of hair: only drawn where
+/// there is none.
+pub const SCALP: u8 = 1;
 
 /// Levels of detail, as the files order them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

@@ -244,10 +244,14 @@ class Grow:
 
     def shape(self, s):
         q = self.place(s)
-        # Lit as a rounded whole, a little by each lock.
+        # Lit as a rounded whole, a little by each lock; a loose one hardly by
+        # itself, or it shows as a leaf laid on the hair.
         n = mo.vertex_normals(q, self.tris)
         n = np.where((n * self.out).sum(1, keepdims=True) < 0, -n, n)
-        return q, unit(n * 0.55 + self.out * 0.75)
+        own = np.full((self.n, 1), 0.55)
+        for f, _ in self.loose:
+            own[f] = 0.12
+        return q, unit(n * own + self.out * (1.30 - own))
 
 
 def noise(rng, n, about, spread=1.0):
@@ -497,7 +501,7 @@ def short(kit, faces):
     g = Grow(kit, "hair_short", faces)
     rise = lambda far: smoothstep(-0.04, 0.26, far)
     at = shell(g, 24, lambda p, far: (0.055 + 0.10 * smoothstep(7.45, 8.0, p[:, 1]) + (0.09 + 0.10 * front(p)) * high(p)) * rise(far), rough=0.26)
-    locks(g, at, (0.5, 5.6), 46, length=2.6, wide=0.20, lift=0.055, where=lambda p: p[1] > 7.95, off=(0.05, -0.02))
+    locks(g, at, (0.5, 5.4), 58, length=3.1, wide=0.125, lift=0.055, where=lambda p: p[1] > 7.90, off=(0.05, -0.02), drift=0.28)
     return g.done()
 
 
@@ -506,7 +510,7 @@ def swept(kit, faces):
     g = Grow(kit, "hair_swept", faces)
     rise = lambda far: smoothstep(-0.03, 0.22, far)
     at = shell(g, 8, lambda p, far: (0.07 + 0.09 * smoothstep(7.4, 7.9, p[:, 1]) + (0.12 + 0.16 * front(p) + 0.06 * smoothstep(0.5, -0.6, p[:, 0])) * high(p)) * rise(far), aside=27, rough=0.30)
-    locks(g, at, (0.3, 6.0), 48, length=3.2, wide=0.24, lift=0.05, where=lambda p: p[1] > 7.85, off=(0.05, 0.03))
+    locks(g, at, (0.3, 5.8), 58, length=3.5, wide=0.15, lift=0.05, where=lambda p: p[1] > 7.80, off=(0.05, 0.03), drift=0.30)
     return g.done()
 
 
@@ -515,7 +519,7 @@ def curls(kit, faces):
     g = Grow(kit, "hair_curls", faces)
     rise = lambda far: smoothstep(-0.05, 0.24, far)
     at = shell(g, 18, lambda p, far: (0.13 + 0.10 * smoothstep(7.5, 8.1, p[:, 1]) + 0.07 * high(p) * front(p)) * rise(far), rough=0.55, u=0.8)
-    locks(g, at, (0.5, 7.0), 60, length=1.3, wide=0.30, lift=0.09, where=lambda p: p[1] > 7.6, off=(0.10, 0.02), drift=1.6)
+    locks(g, at, (0.5, 6.6), 92, length=2.1, wide=0.15, lift=0.085, where=lambda p: p[1] > 7.6, off=(0.09, 0.02), drift=0.9)
     return g.done()
 
 

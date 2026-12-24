@@ -739,8 +739,9 @@ fn hair(s: Spot, layer: u32) -> PersonSurface {
     // Gray hair is white hair among dark.
     c = mix(c, mix(s.color.rgb * 0.42, s.color.rgb * 1.50, smoothstep(0.20, 0.80, high)), s.look.y);
     if (s.look.x > 0.5) {
-        // Not cut strand by strand: it thins out to skin.
-        c = mix(second_color(s.look.w), c, smoothstep(0.02, 0.32, s.color.a));
+        // Not cut strand by strand: it thins out to skin (coils do not, they
+        // end in a round edge).
+        c = mix(second_color(s.look.w), c, smoothstep(0.02, select(0.32, 0.08, coily), s.color.a));
     }
     // (Light gets lost between coils.)
     return PersonSurface(c, select(0.52, 0.72, coily), 0.0, 0.30, 0.0, vec2((strand.x * 2.0 - 1.0) * select(0.8, 1.6, coily), 0.0));

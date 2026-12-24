@@ -1,6 +1,6 @@
 //! [looks] Citizens drawn with their own look.
 //!
-//! Every figure is a small vertex-coloured mesh (`nd_procgen::people`),
+//! Every figure is a small vertex-colored mesh (`nd_procgen::people`),
 //! built once per quantised look (`PersonKey`) and shared by everyone who
 //! looks alike; size is the entity's scale. All of them use one lit
 //! material whose emissive map is the trim palette, so the whole crowd is a

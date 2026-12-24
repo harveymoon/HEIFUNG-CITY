@@ -18,6 +18,9 @@ from wardrobe import neckline
 EYE_SPOKES = 14
 
 
+SCALP = 1  # the band of a head that lies well under any hair
+
+
 class Skin:
     """A piece of the body's own surface, cut along a field on the reference."""
 
