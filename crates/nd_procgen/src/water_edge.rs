@@ -451,18 +451,22 @@ impl<'a> CutShore<'a> {
     }
 
     /// The bed's height at a strip's far edge, at `s` along the piece: that of
-    /// the ground drawn beyond it, or deep where that ground stands over the
-    /// water. It was always deep, and the step up to the floor beyond (3 to 4
-    /// m) showed through the clear water as a dark border along every quay.
-    /// [r45-shore] On a narrow stream it comes up to the far bank too, unless
-    /// that is cut as well and has a bed of its own. (Looked for in the water
-    /// left between the strip and the far shore: on the land behind there is no
-    /// strip, and every bed came up over the water.)
+    /// the ground drawn beyond it, but under water. (It was always deep, and the
+    /// step up to the floor beyond, 3 to 4 m, showed through the clear water as a
+    /// dark border along every quay.) [r45-shore] Where the far bank of a stream
+    /// is cut too, no ground is left to meet: there each bed ends a little under
+    /// the foot of the other's bank, and the two make one even bed about as deep
+    /// as the ground up and down the stream. (They came up as high as the ground
+    /// cut away, or were 5 m deep where that stood over the water: plates at all
+    /// depths lay on the bed of every stream.)
     fn strip_end(&self, pc: &ShorePiece, s: f32) -> f32 {
         let end = Self::point(pc, s, pc.width);
-        let ground = self.ground(end);
-        let across = || pc.share(s) < 0.999 && !self.strips.contains(end + pc.na.lerp(pc.nb, s).normalize_or_zero() * (SHORT_OF_IT * 0.5));
-        if ground < WATER_LEVEL - 0.3 || across() { ground } else { bed_at(STRIP) }
+        // (Looked for in the water left between the strip and the far shore: on
+        // the land behind there is no strip.)
+        if self.strips.contains(end + pc.na.lerp(pc.nb, s).normalize_or_zero() * (SHORT_OF_IT * 0.5)) {
+            return self.ground(end).clamp(EDGE_BED - 1.5, EDGE_BED - 0.3);
+        }
+        self.ground(end).min(WATER_LEVEL - 0.3)
     }
 
     /// The point `s` (0..1) along a piece and `t` meters out over its strip.
@@ -492,7 +496,16 @@ impl<'a> CutShore<'a> {
             EDGE_BED + (end - EDGE_BED) * ((t - e.foot) / (e.pc.width - e.foot).max(0.01)).min(1.0)
         };
         let k = Self::opening(e, s);
-        if k > 0.0 { own + (self.ground(Self::point(&e.pc, s, t)) - own) * k } else { own }
+        let end = if e.beside[0].is_none() && (e.beside[1].is_some() || s < 0.5) { 0 } else { 1 };
+        if k > 0.0 && !self.goes_on(e, end, t) { own + (self.ground(Self::point(&e.pc, s, t)) - own) * k } else { own }
+    }
+
+    /// Does another strip lie beyond the open end 0 or 1 of a piece, `t` meters
+    /// out? No ground is left there to come up to. (A bed did in the middle of a
+    /// stream where only the far bank's cut went on.)
+    fn goes_on(&self, e: &Edge, end: usize, t: f32) -> bool {
+        let along = (e.pc.b - e.pc.a).normalize_or_zero() * [-0.05, 0.05][end];
+        self.strips.contains(Self::point(&e.pc, end as f32, t.clamp(0.05, e.pc.width - 0.05)) + along)
     }
 
     /// Where a piece's surface bends, along it (0..1) and out over the strip
@@ -503,8 +516,21 @@ impl<'a> CutShore<'a> {
         let mut ss = self.probe.breaks(pc.a, pc.b);
         ss.extend(self.probe.breaks(far(pc.a, pc.na), far(pc.b, pc.nb)));
         let mut ts = vec![0.0, e.foot, pc.width];
-        for (p, n, _) in [(pc.a, pc.na, e.beside[0]), (pc.b, pc.nb, e.beside[1])].into_iter().filter(|x| x.2.is_none()) {
+        for (end, p, n) in [(0, pc.a, pc.na), (1, pc.b, pc.nb)].into_iter().filter(|x| e.beside[x.0].is_none()) {
             ts.extend(self.probe.breaks(p, far(p, n)).into_iter().map(|t| t * pc.width));
+            // And on both sides of where the ground beyond that end stops.
+            let steps = pc.width.ceil() as usize;
+            for k in 0..steps {
+                let (mut u, mut v) = (pc.width * k as f32 / steps as f32, pc.width * (k + 1) as f32 / steps as f32);
+                let was = self.goes_on(e, end, u);
+                if was != self.goes_on(e, end, v) {
+                    while v - u > 0.02 {
+                        let mid = (u + v) * 0.5;
+                        *if self.goes_on(e, end, mid) == was { &mut u } else { &mut v } = mid;
+                    }
+                    ts.extend([u, v]);
+                }
+            }
         }
         for v in [&mut ss, &mut ts] {
             v.sort_by(f32::total_cmp);
@@ -559,12 +585,6 @@ impl<'a> DrawnGround<'a> {
     }
 }
 
-/// The natural bed `t` meters out from the shore (as the landscape carves
-/// it), at least [`EDGE_BED`] deep.
-fn bed_at(t: f32) -> f32 {
-    (WATER_LEVEL - 1.2 - t.min(10.0) * 0.35).min(EDGE_BED)
-}
-
 /// The cut shore drawn: quay walls, earth banks and the bed (absolute
 /// heights), into `g`.
 pub fn water_edges(world: &World, palette: &Palette, g: &mut Geometry) {
@@ -606,6 +626,17 @@ pub fn water_edges_cells(world: &World, palette: &Palette, probe: &TerrainProbe,
                 let at = |s: f32, t: f32| v(CutShore::point(pc, s, t), shore.height(e, s, t));
                 let k = CutShore::opening(e, (s[0] + s[1]) * 0.5);
                 ground.quad_facing([at(s[0], t[0]), at(s[1], t[0]), at(s[1], t[1]), at(s[0], t[1])], Vec3::Y, rgba(mix(own, sand, k)));
+            }
+        }
+        // [r45-shore] The side of ground that goes on beyond the strip higher
+        // than the bed (a shoal, a far bank that is not cut).
+        for s in ss.windows(2) {
+            let far = [s[0], s[1]].map(|s| CutShore::point(pc, s, pc.width));
+            let bed = [s[0], s[1]].map(|s| shore.height(e, s, pc.width));
+            let top = far.map(|p| shore.ground(p));
+            let open = !shore.strips.contains(far[0].lerp(far[1], 0.5) + into * (SHORT_OF_IT * 0.5));
+            if open && (0..2).any(|k| top[k] > bed[k] + 0.01) {
+                ground.quad_facing([v(far[0], bed[0]), v(far[1], bed[1]), v(far[1], top[1].max(bed[1])), v(far[0], top[0].max(bed[0]))], -into3, rgba(earth));
             }
         }
         // The side of a bank that reaches further out than its neighbor.
@@ -854,7 +885,8 @@ mod tests {
                     continue;
                 }
                 n += 1;
-                was = was.max(floor - probe.height(p).min(bed_at(pc.width)));
+                // (As it was: always this deep.)
+                was = was.max(floor - probe.height(p).min(WATER_LEVEL - 4.7));
                 let end = shore.strip_end(&pc, s);
                 assert!((end - floor).abs() < 0.12, "at {p}: the bed ends at {end}, the floor is at {floor}");
             }
@@ -895,7 +927,8 @@ mod tests {
                     for t in probe.breaks(a, b) {
                         let p = a.lerp(b, t);
                         let h = shore.ground(p);
-                        assert!(met(p, h), "{preset:?}: the cut is open at {p}, the ground at {h}");
+                        // (Where the next strip lies right beyond, no ground is left.)
+                        assert!(shore.strips.contains(p + off * 2.5) || met(p, h), "{preset:?}: the cut is open at {p}, the ground at {h}");
                         let q = p + off;
                         // (On a street or a lot that is what is drawn.)
                         if !holes.contains(q) && !built(q) {
@@ -919,11 +952,5 @@ mod tests {
             println!("{preset:?}: {banks} places along banks, {sides} along sides, {raised} on raised ground");
             assert!(banks > 100 && sides > 5 && (raised > 20 || preset != crate::citygen::CityPreset::CoastalRiver), "{banks} {sides} {raised}");
         }
-    }
-
-    #[test]
-    fn the_bed_deepens_out_from_the_shore() {
-        assert!(bed_at(0.0) <= EDGE_BED);
-        assert!(bed_at(10.0) < bed_at(2.0));
     }
 }
