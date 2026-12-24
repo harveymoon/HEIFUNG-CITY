@@ -390,13 +390,13 @@ pub struct StreetCell {
 }
 
 /// Whether the square at a corner with that mark is drawn already.
-pub type Known<'a> = &'a (dyn Fn((i32, i32), u64) -> bool + Sync);
+pub type Known<'a> = &'a (dyn Fn((i32, i32), CellMark) -> bool + Sync);
 
 /// A square of [`street_cells`]: what `done` made of it (None: `known`) and
-/// the mark it has (`marks.rs`; 0 when nothing was asked).
+/// the mark it has (empty when nothing was asked).
 pub struct CellDone<R> {
     pub key: (i32, i32),
-    pub mark: u64,
+    pub mark: CellMark,
     pub done: Option<R>,
 }
 
@@ -435,7 +435,7 @@ pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::distr
     let cx = &cx;
     let marks = known.map(|_| super::marks::Marks::new(cx));
     let cells = crate::par::par_map(&items, 2, |(key, it)| {
-        let mark = marks.as_ref().map_or(0, |m| m.cell(cx, it));
+        let mark = marks.as_ref().map(|m| m.cell(cx, it)).unwrap_or_default();
         if known.is_some_and(|k| k(*key, mark)) {
             return Some(CellDone { key: *key, mark, done: None });
         }

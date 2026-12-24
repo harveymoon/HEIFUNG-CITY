@@ -187,5 +187,6 @@ fn a_land_value_a_hair_off_draws_no_street_again() {
     let marked = now.iter().filter(|(k, v)| v.0 != was[*k].0).count();
     assert!(now.iter().any(|(k, v)| v.1 != was[k].1), "the cheap corner looks the same");
     assert!(now.iter().all(|(k, v)| v.1 == was[k].1 || v.0 != was[k].0), "drawn otherwise, but marked the same");
+    assert!(now.iter().all(|(k, v)| v.0.ways == was[k].0.ways), "no way changed");
     assert!(marked * 2 < now.len(), "{marked} of {} squares marked anew", now.len());
 }

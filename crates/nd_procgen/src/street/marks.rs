@@ -1,8 +1,8 @@
 //! [r44-ground] What one square of the streets ([`super::street_cells`]) is
-//! drawn from, as a number: while it is the same the square comes out the
-//! same, and need not be drawn to find that out.
+//! drawn from, as two numbers: while both are the same the square comes out
+//! the same, and need not be drawn to find that out.
 
-use super::draw::{CellItems, StreetCtx};
+use super::draw::{CellItems, StreetCtx, Worth};
 use super::*;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeSet;
@@ -13,6 +13,16 @@ use std::hash::{Hash, Hasher};
 /// prop looks for a deck over it, `junction::under_deck`, and how far from
 /// its own street it stands).
 const NEAR: f32 = 60.0;
+
+/// What a square is drawn from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CellMark {
+    /// The ways, the ground they lie on and what the player set on them.
+    pub ways: u64,
+    /// What play itself changes by them: the land values (`Worth`) and the
+    /// bike racks.
+    pub play: u64,
+}
 
 #[derive(Default)]
 struct Mark(DefaultHasher);
@@ -65,8 +75,8 @@ impl Marks {
     }
 
     /// The square with `it` in it.
-    pub(super) fn cell(&self, cx: &StreetCtx, it: &CellItems) -> u64 {
-        let mut h = Mark::default();
+    pub(super) fn cell(&self, cx: &StreetCtx, it: &CellItems) -> CellMark {
+        let (mut h, mut play) = (Mark::default(), Mark::default());
         h.of(self.all);
         // The runs and junctions drawn here, and the junctions they reach.
         let posts = it.peds.iter().filter_map(|p| cx.net.intersections.get(p.inter).map(|i| i.node.0));
@@ -95,16 +105,22 @@ impl Marks {
         h.of(it.runs.len());
         it.runs.iter().for_each(|&r| h.of(self.runs[r]));
         // (By mark: a run's index moves when another is laid.)
-        let mut others: Vec<u64> = runs.iter().map(|&r| self.runs[r]).collect();
-        others.sort_unstable();
-        h.of(others);
+        let mut others: Vec<(u64, Worth)> = runs.iter().map(|&r| (self.runs[r], cx.worth[r])).collect();
+        others.sort_unstable_by_key(|o| o.0);
+        for (run, worth) in others {
+            h.of(run);
+            play.of(worth);
+        }
         h.of((&it.nodes, &it.corners));
         for s in near {
             h.of(self.segments[s as usize]);
             let g = cx.roads.segment(SegmentId(s));
             nodes.extend([g.a.0, g.b.0]);
         }
-        nodes.iter().for_each(|&n| h.of(self.nodes[n as usize]));
+        for &n in &nodes {
+            h.of(self.nodes[n as usize]);
+            play.of(cx.node_worn(n));
+        }
         for &(s, t) in it.midblock.iter().map(|&i| &cx.inp.midblock[i]) {
             h.of((s, t.to_bits()));
         }
@@ -122,10 +138,10 @@ impl Marks {
         let inside = |p: Vec2| p.cmpge(lo).all() && p.cmple(hi).all();
         cx.inp.closed.iter().filter(|p| inside(**p)).for_each(|p| h.points(&[*p]));
         for k in cx.inp.keep_clear.iter().filter(|k| inside(k.a) || inside(k.b)) {
-            h.points(&[k.a, k.b]);
-            h.floats(&[k.r]);
+            play.points(&[k.a, k.b]);
+            play.floats(&[k.r]);
         }
-        h.0.finish()
+        CellMark { ways: h.0.finish(), play: play.0.finish() }
     }
 }
 
@@ -151,7 +167,6 @@ fn run_mark(cx: &StreetCtx, ri: usize) -> u64 {
         h.points(p);
         h.floats(z);
     }
-    h.of(cx.worth[ri]);
     for (start, side) in [(false, false), (false, true), (true, false), (true, true)] {
         h.debug(cx.corners.trims.get(&(ri, start, side)));
     }
@@ -168,7 +183,6 @@ fn node_mark(cx: &StreetCtx, n: NodeId) -> u64 {
     h.of((n, &live));
     h.points(&[node.pos]);
     h.floats(&[cx.node_z(n), cx.node_r(n)]);
-    h.of(cx.node_worn(n.0));
     h.debug((cx.pad_mouths.get(&n.0), cx.gores.get(&n.0), cx.node_story.get(&n.0)));
     h.debug(cx.net.node_intersection.get(n.0 as usize).and_then(|&k| cx.net.intersections.get(k)).map(|i| (i.signalized, i.approaches)));
     h.debug(cx.roads.ring_of_node(n).map(|k| cx.roads.rings[k]));

@@ -48,6 +48,7 @@ mod tests;
 
 pub use arrows::*;
 pub use draw::{generate_street, generate_street_dressed, generate_street_dressed_halting, street_cells, CellDone, Known, StreetCell};
+pub use marks::CellMark;
 pub use road_signs::{priority_signs, PrioritySign};
 use gore::*;
 pub(crate) use kerb::*;
