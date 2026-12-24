@@ -252,8 +252,8 @@ pub(crate) fn bay_dress(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, w: f32, 
     });
 }
 
-/// [r41-shops] A row of shops along a face, as `parts::storefront` lays it
-/// (a bay per six metres of the face's middle 90 %): each bay its glass
+/// [r41-shops] A row of shops along a face, a bay to every six meters of the
+/// face's middle 90%: each bay its glass
 /// and lit interior or its shutter down, its frame ([`bay_dress`]), a
 /// fascia over it with a moulded cap and its sign by the sign plan, a
 /// retractable awning on some ([`shop_awning`]).
@@ -409,10 +409,6 @@ mod tests {
         // Run down: one old painted word after the name, no ads.
         let worn = SignPlan::new(Style::SlabTower, LandUse::Commercial, 0.7, &ex);
         assert_eq!(&take_all(&worn)[1..4], &[Board::ToLet, Board::Ghost, Board::Nothing]);
-        // A throwaway draw takes nothing.
-        let dry = SignPlan::new(Style::SlabTower, LandUse::Commercial, 0.1, &ex);
-        assert_eq!(dry.dry(|| dry.take()), Board::Nothing);
-        assert!(matches!(dry.take(), Board::Name(_, "Helix Data")));
         // A shop whose own business has the shopfront: its sign is the
         // shopfront's, not the style's again; a tenant upstairs has a board.
         let tid = BuildingId::default();

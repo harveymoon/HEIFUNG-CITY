@@ -100,7 +100,6 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
                 if trade {
                     workshop_fronts(g, c, &mut d, &face, fh);
                 } else {
-                    c.signs.dry(|| storefront(&mut Geometry::default(), c, rng, &face, 0.0, fh));
                     hk::shops(g, c, &mut d, &face, 0.0, fh);
                 }
                 boards(g, c, &mut d, &face, fh, *floors);
