@@ -510,8 +510,14 @@ fn tops(k: &mut Kit, m: &VehicleModel, doors: Doors, paint: [f32; 4], black: [f3
     let a_end = g.along(cab_f - 0.02);
     // Along the nose and the fender, a little in from the brow. (A strip
     // beside the hood or the lid runs a little over the side's edge: around
-    // a corner their two outlines bow apart.)
+    // a corner their two outlines bow apart. Not where the side falls
+    // straight from the brow: seen from above, the next metal lies far down
+    // the flank there, before the wheel.)
     const LAP: f32 = -0.006;
+    let lapped = |k: &Kit, a: f32, by: f32| {
+        let over = [a - by, a, a + by].iter().all(|&a| k.top.at(k.brow_in(a, LAP * 1.5)).0.y > k.brow(a).y - 0.03);
+        k.brow_in(a, if over { LAP } else { 0.0 })
+    };
     let n = if k.close { 34 } else { 14 };
     let side_from = hw * 0.62;
     let cut_in = |a: f32| gap_in * step(side_from - 0.1, side_from + 0.12, a);
@@ -545,7 +551,7 @@ fn tops(k: &mut Kit, m: &VehicleModel, doors: Doors, paint: [f32; 4], black: [f3
     let ns = if k.close { 30 } else { 13 };
     let strips = [(first, a_fd, ns), (a_fd, g.along(k.house.x0 - 0.06), 4)].map(|(a, b, m)| {
         let at = |i: usize| lerp(a, b, i as f32 / m as f32);
-        let mut p: Vec<Pt> = (0..=m).map(|i| k.brow_in(at(i), LAP)).map(|q| open(q.x, q.y)).collect();
+        let mut p: Vec<Pt> = (0..=m).map(|i| lapped(k, at(i), (b - a) / m as f32)).map(|q| open(q.x, q.y)).collect();
         p[m].hem = b == a_fd;
         p.extend((0..=m).rev().map(|i| inner(at(i))).map(|q| pt(q.x, q.y)));
         let l = p.len();
@@ -645,7 +651,7 @@ fn tops(k: &mut Kit, m: &VehicleModel, doors: Doors, paint: [f32; 4], black: [f3
         let mut p: Vec<Pt> = Vec::new();
         let i1 = (0..=n).rev().find(|&i| cut_in(lerp(a0, a1, i as f32 / n as f32)) > 0.002).unwrap_or(n);
         for i in 0..=i1 {
-            let q = k.brow_in(lerp(a0, a1, i as f32 / n as f32), LAP);
+            let q = lapped(k, lerp(a0, a1, i as f32 / n as f32), (a1 - a0) / n as f32);
             p.push(open(q.x, q.y));
         }
         for i in (0..=i1).rev() {

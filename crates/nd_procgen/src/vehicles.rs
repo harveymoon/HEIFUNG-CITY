@@ -3336,6 +3336,42 @@ mod tests {
         assert!(hits.is_empty(), "stands in a wheel: {hits:#.2?}");
     }
 
+    /// [r45-cars] Nothing hangs before a wheel: whoever looks at it square
+    /// from the side sees the tire and the rim, in every class and with every
+    /// front and tail a car comes with. (A strip of an expensive coupe's
+    /// fender hung over its front wheel, and no other test looked at one.)
+    #[test]
+    fn nothing_hangs_before_a_wheel() {
+        use BodyType::*;
+        let pal = Palette::default();
+        let mut hung: std::collections::BTreeMap<String, (usize, Vec3, Vec3)> = std::collections::BTreeMap::new();
+        let mut looks = 0;
+        for body in BodyType::ALL.into_iter().filter(|b| !b.flies()) {
+            let paints = if matches!(body, Hatchback | Sedan | Coupe | Suv | Pickup) { 8 } else { 2 };
+            for (class, paint) in [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive].into_iter().flat_map(|c| (0..paints).map(move |p| (c, p))) {
+                for d in [NearDetail::Near, NearDetail::Close] {
+                    let Some(v) = vehicle_mesh_near(&VehicleModel { body, class, paint, ..VehicleModel::default() }, &pal, d) else { continue };
+                    let all = triangles(&v.body, Vec3::ZERO);
+                    for w in v.wheels.iter().filter(|w| w.centre.z.abs() > 0.3) {
+                        let (c, r, side) = (w.centre, w.radius, w.centre.z.signum());
+                        let face = v.wheel_meshes[w.mesh].positions.iter().map(|p| (c.z + p[2]) * side).fold(f32::MIN, f32::max);
+                        let near: Vec<[Vec3; 3]> = all.iter().filter(|t| t.iter().any(|p| p.z * side > face - 0.02) && t.iter().any(|p| (p.x - c.x).abs() < r + 0.4)).copied().collect();
+                        for (turn, out) in (0..16).flat_map(|k| [0.35f32, 0.6, 0.85].map(|q| (k as f32 * std::f32::consts::TAU / 16.0, q * r))) {
+                            looks += 1;
+                            let at = Vec3::new(c.x + turn.cos() * out, c.y + turn.sin() * out, face * side);
+                            let Some((h, _)) = first_seen(at + Vec3::Z * side * 2.0, -Vec3::Z * side, &near).filter(|h| h.0 < 2.0) else { continue };
+                            let q = at + Vec3::Z * side * (2.0 - h);
+                            let e = hung.entry(format!("{body:?} {class:?} {d:?} wheel at {:.1} {:.1}, from paint {paint}", c.x, c.z)).or_insert((0, q, q));
+                            *e = (e.0 + 1, e.1.min(q), e.2.max(q));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(looks > 20_000, "{looks}");
+        assert!(hung.is_empty(), "hangs before a wheel: {hung:#.2?}");
+    }
+
     /// [r45-cars] Nobody sees the street through a vehicle beside its
     /// wheels, nor its seats: a look into an arch from the sidewalk, past the
     /// wheel, ends in the wheel well, and one at the tread ends on the tire.
