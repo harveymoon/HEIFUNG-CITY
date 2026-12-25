@@ -430,8 +430,10 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
         None if height <= 16.0 => world(onto(face, centre, 3.0), face_ground + height + 0.3),
         None => world(face, face_ground + height.min(13.0)),
     };
-    // The ladder's: down on that roof, or into a tower's facade before it.
-    let ladder_goal = if low { world(onto(edge, middle, 6.0), up + 0.2) } else { world(face, tip.y + 0.5) };
+    // The ladder's: straight on from it (whoever stands at its top looks along
+    // it) and down on that roof, or into a tower's facade before it.
+    let ahead = edge + to_face * (middle - edge).dot(to_face).clamp(0.5, 6.0);
+    let ladder_goal = if low { world(burns.map_or(ahead, |(r, _)| r.nearest(ahead)), up + 0.2) } else { world(face, tip.y + 0.5) };
     // The hose crew stands off the building, to the front of the ladder's line.
     let dist = face.distance(p);
     let to_b = (face - p).normalize_or(left * side);
