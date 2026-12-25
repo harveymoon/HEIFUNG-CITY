@@ -85,8 +85,8 @@ impl DrawKit {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Drawn {
     pub id: BuildingId,
-    /// [fire-scene] Its drawn height (None: nothing could be drawn).
-    pub top: Option<f32>,
+    /// [fire-scene] Its drawn top (None: nothing could be drawn).
+    pub top: Option<crate::fire_scene::Top>,
     /// [r8] A depot's painted lorry bays; [K34] its box stacks.
     pub bays: Vec<(Vec3, f32)>,
     /// [r19-port2] (F15) Its depot bays for its own parked lorries, and

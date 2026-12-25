@@ -71,9 +71,9 @@ impl<'a> Kit<'a> {
 
 /// Generate one building's geometry into the chunk's merged geometry, its
 /// detail layers into the chunk's detail cell for it.
-/// Returns its drawn height, the triangles of ghosts on its walls and,
+/// Returns its drawn top, the triangles of ghosts on its walls and,
 /// for a home, [r12-yards] the free ground and windows round it.
-pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world: &World, kit: Kit, styles: &StyleBook, id: BuildingId) -> Option<(f32, u32, Option<nd_procgen::yards::Spots>, nd_procgen::ground_detail::Sites)> {
+pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world: &World, kit: Kit, styles: &StyleBook, id: BuildingId) -> Option<(crate::fire_scene::Top, u32, Option<nd_procgen::yards::Spots>, nd_procgen::ground_detail::Sites)> {
     let b = world.buildings.get(id)?;
     let mut g = building_geometry(world, kit, styles, id)?;
     // [r5-hillside] On a lot stepped down the hill, storeys under its back
@@ -116,7 +116,7 @@ pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world:
         }
         None => nd_procgen::weathering::mark_building(&mut g, building_wear(world, styles, id), world.lot_pad(b.lot)),
     }
-    let top = mass_top(&g);
+    let top = crate::fire_scene::Top { height: mass_top(&g), roof: crate::fire_scene::Roof::of(&g) };
     // Every building stands on its lot's levelled pad.
     nd_procgen::terrain::raise_geometry(&mut g, world.lot_pad(b.lot));
     // [r25-viewdeck] Its observatory domes and coin-op viewers as drawn.

@@ -86,14 +86,20 @@ pub(super) struct Stage {
 }
 
 impl Stage {
-    /// Something `size` meters across on fire at its top, as hard as `force`
-    /// (0 to 1); `fought`: under the hoses, where there is less black smoke and
-    /// more steam, the more so the weaker it gets.
-    pub fn blaze(&mut self, at: Vec3, size: f32, force: f32, fought: bool, seed: u32) {
+    /// A roof (or a deck) on fire, `over` meters along and across `yaw`, as hard
+    /// as `force` (0 to 1); `fought`: under the hoses, where there is less black
+    /// smoke and more steam, the more so the weaker it gets.
+    pub fn blaze(&mut self, at: Vec3, over: Vec2, yaw: f32, force: f32, fought: bool, seed: u32) {
         let k = force.clamp(0.1, 1.0);
-        let (wide, most) = (size * (0.6 + 0.5 * k), 1.2 * (3.5 + 0.45 * size));
+        let over = over.clamp(Vec2::splat(3.0), Vec2::splat(36.0));
+        let size = (over.x * over.y).sqrt().min(30.0);
+        let most = 1.2 * (3.0 + 0.45 * size);
         let tall = most * (0.38 + 0.62 * k);
-        self.flames.push(Flames { at, bed: Vec2::splat(wide), yaw: own(seed) * std::f32::consts::TAU, tall, most, force: 0.4 + 0.6 * k, seed });
+        // (The tongues stand inside its edges: one is a good deal wider than
+        // the spot it stands on.)
+        let bed = (over * (0.55 + 0.45 * k) - 0.35 * tall).max(over * 0.25);
+        let wide = (bed.x * bed.y).sqrt() + 0.2 * tall;
+        self.flames.push(Flames { at, bed, yaw, tall, most, force: 0.4 + 0.6 * k, seed });
         let black = if fought { 0.45 + 0.45 * k } else { 1.0 };
         let rise = (30.0 + 3.0 * size) * (0.5 + 0.6 * k);
         self.smoke.push(Smoke { at, foot: 0.9 * wide, rise, wide: 10.0 + 1.4 * size, thick: (0.6 + 0.4 * k) * black, white: 0.08, lit: 0.9, seed });
@@ -480,9 +486,19 @@ fn main_pass_post_lighting_processing(p: PbrInput, c: vec4<f32>) -> vec4<f32> { 
         let kit = Kit { mat: Handle::default(), tongues: [5, 10, 20, 36].map(|n| (n, meshes.add(tongues(n)))), puffs: [9, 17, 28].map(|n| meshes.add(puffs(n))), jet: meshes.add(jet()) };
         let camp = Flames { at: Vec3::ZERO, bed: Vec2::splat(0.55), yaw: 0.0, tall: 1.5, most: 1.5, force: 0.8, seed: 7 };
         let mut stage = Stage::default();
-        stage.blaze(Vec3::Y * 40.0, 30.0, 1.0, true, 7);
+        stage.blaze(Vec3::Y * 40.0, Vec2::new(40.0, 26.0), 0.3, 1.0, true, 7);
         let block = stage.flames[0];
         assert_eq!(stage.smoke.len(), 2, "black smoke, and steam under the hoses");
+        // Its tongues stand on the roof with all they are wide, or nearly.
+        for over in [Vec2::new(40.0, 26.0), Vec2::new(8.0, 9.0), Vec2::new(5.0, 12.0)] {
+            for k in [0.1, 0.5, 1.0] {
+                let mut s = Stage::default();
+                s.blaze(Vec3::ZERO, over, 0.0, k, false, 3);
+                let f = s.flames[0];
+                let out = f.bed * 0.5 + 0.2 * f.tall - over * 0.5;
+                assert!(out.max_element() < 0.9, "{out} m past the edge of {over} at {k}");
+            }
+        }
         let cards = |f: &Flames| meshes.get(&kit.flames(f).0).unwrap().count_vertices();
         assert!(cards(&camp) < cards(&block), "{} and {}", cards(&camp), cards(&block));
         assert!(light_of(&camp).0 < 1.5e6 && light_of(&block).0 > 2.0e7 && light_of(&block).1 <= 130.0);
@@ -490,7 +506,7 @@ fn main_pass_post_lighting_processing(p: PbrInput, c: vec4<f32>) -> vec4<f32> { 
         assert!(t[2] > 230 && t[0] > 60, "steam is white: {t:?}");
         // It keeps its pace while it dies down: only its size and strength go.
         let mut later = Stage::default();
-        later.blaze(Vec3::Y * 40.0, 30.0, 0.3, true, 7);
+        later.blaze(Vec3::Y * 40.0, Vec2::new(40.0, 26.0), 0.3, 0.3, true, 7);
         let [now, then] = [block, later.flames[0]].map(|f| (kit.flames(&f).2 .0.to_le_bytes(), f.tall));
         assert!(now.0[1..3] == then.0[1..3] && now.0[0] > then.0[0] && now.1 > 1.5 * then.1, "{now:?} {then:?}");
         assert_eq!(stage.smoke.iter().map(|s| s.wide).collect::<Vec<_>>(), later.smoke.iter().map(|s| s.wide).collect::<Vec<_>>());

@@ -408,6 +408,10 @@ buildings and boats (`emergency.rs`, `Stage::blaze`), a tower's floors, the
 hoses' water and the mist where it lands (`fire_scene.rs`), campfires and
 brush fires (`wild.rs`). `play` draws what is on it with one material on cards
 that turn to the eye, and gives up to ten of them a light.
+A building burns on its highest roof as it is drawn, all of it at the worst
+(`fire_scene::Roof`: the smallest box around that roof, found in the building's
+mesh when it is made), and the ladder and the hoses reach for the nearest edge
+of it. Until it has been drawn, the middle of its lot stands in.
 
 - *Flames* play a film of burning gas: 64 pictures of a small fluid simulation
   (`tools/fire/flames.py`; the file keeps how hot the gas is and how much it

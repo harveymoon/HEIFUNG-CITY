@@ -295,14 +295,18 @@ pub(super) fn sync_emergency(
     let on_scene = |i: &nd_sim::services::Incident| i.stage == nd_sim::services::Stage::OnScene;
     for i in s.active().filter(|i| i.kind == nd_sim::services::IncidentKind::Fire && i.intensity > 0.0 && i.afloat.is_none() && !i.wildfire) {
         let Some(lot) = w.buildings.get(i.building).and_then(|b| w.lots.get(b.lot)) else { continue };
-        let at = Vec3::new(lot.center.x, lie_height(w, lot.center) + sim.building_tops.height(w, i.building, &game.rules), lot.center.y);
-        stage.blaze(at, (lot.area().sqrt() * 0.55).clamp(5.0, 30.0), i.intensity, on_scene(i), i.id);
+        // [r45-fire] (Over that roof, not the middle of the lot.)
+        let (at, over, yaw) = match sim.building_tops.roof(w, i.building) {
+            Some((r, up)) => (Vec3::new(r.at.x, up, r.at.y), r.size, -r.turn.to_angle()),
+            None => (Vec3::new(lot.center.x, lie_height(w, lot.center) + sim.building_tops.height(w, i.building, &game.rules), lot.center.y), SVec2::splat(lot.area().sqrt() * 0.6), 0.0),
+        };
+        stage.blaze(at, over, yaw, i.intensity, on_scene(i), i.id);
     }
     // [r18-eboats] Fires aboard the residents' boats, where they lie.
     for (bt, iid, k) in s.boat_fires() {
         let Some(b) = w.boats.boats.get(bt) else { continue };
-        let at = b.drawn(f).0;
-        stage.blaze(Vec3::new(at.x, nd_sim::landscape::WATER_LEVEL + 1.0, at.y), (b.kind.size().0 * 0.55).clamp(3.0, 12.0), k, s.incident(iid).is_some_and(on_scene), iid);
+        let ((at, dir), (long, wide)) = (b.drawn(f), (b.kind.size().0, b.kind.size().1));
+        stage.blaze(Vec3::new(at.x, nd_sim::landscape::WATER_LEVEL + 1.0, at.y), SVec2::new(long * 0.8, wide), -dir.to_angle(), k, s.incident(iid).is_some_and(on_scene), iid);
     }
 
     // Rubble on burned lots that nothing has replaced yet.

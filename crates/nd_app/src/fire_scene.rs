@@ -191,16 +191,108 @@ fn ground_at(w: &World, p: SVec2) -> f32 {
 /// towers rise well above floors x storey height. Missing (the picker, a
 /// building not drawn yet), the storey count stands in.
 #[derive(Default)]
-pub struct BuildingTops(pub std::collections::HashMap<BuildingId, f32>);
+pub struct BuildingTops(pub std::collections::HashMap<BuildingId, Top>);
+
+/// How a building ends as drawn, above its pad.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Top {
+    /// Its highest wall, glass or roof.
+    pub height: f32,
+    /// [r45-fire] And the roof a fire stands on.
+    pub roof: Option<Roof>,
+}
+
+/// [r45-fire] A roof: the smallest box around it on the map.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Roof {
+    pub at: SVec2,
+    /// Above its building's pad.
+    pub level: f32,
+    /// How far it goes along `turn` and across it, in meters.
+    pub size: SVec2,
+    pub turn: SVec2,
+}
+
+impl Roof {
+    /// Room for a fire, in square meters, and in shares of the largest roof (a
+    /// stair head on it is less).
+    const ROOM: f32 = 9.0;
+    const SHARE: f32 = 0.12;
+    /// How far apart in height the faces of one roof are.
+    const DEEP: f32 = 1.5;
+
+    /// The highest roof there is room for a fire on: faces that look up.
+    pub fn of(g: &nd_procgen::Geometry) -> Option<Roof> {
+        use nd_procgen::Surface as S;
+        let soft = [S::Foliage, S::Matte, S::Glow, S::Paint, S::Tactile, S::Lawn, S::Tarp].map(S::index);
+        let mut faces: Vec<(f32, f32, [SVec2; 3])> = Vec::new();
+        for m in g.parts.iter().enumerate().filter(|(k, _)| !soft.contains(k)).map(|(_, m)| m) {
+            for t in m.indices.chunks_exact(3) {
+                let p = [0, 1, 2].map(|k| m.positions[t[k] as usize]);
+                let high = (p[0][1] + p[1][1] + p[2][1]) / 3.0;
+                if high < 2.0 || m.normals[t[0] as usize][1] < 0.5 {
+                    continue;
+                }
+                let q = p.map(|p| SVec2::new(p[0], p[2]));
+                faces.push((high, (q[1] - q[0]).perp_dot(q[2] - q[0]).abs() * 0.5, q));
+            }
+        }
+        faces.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // From each face down: what lies that near below it.
+        let (mut end, mut area) = (0, 0.0);
+        let levels: Vec<(usize, f32)> = (0..faces.len())
+            .map(|k| {
+                while end < faces.len() && faces[end].0 >= faces[k].0 - Roof::DEEP {
+                    area += faces[end].1;
+                    end += 1;
+                }
+                let of = (end, area);
+                area -= faces[k].1;
+                of
+            })
+            .collect();
+        let largest = levels.iter().map(|l| l.1).fold(0.0, f32::max);
+        let first = levels.iter().position(|l| l.1 >= Roof::ROOM.max(Roof::SHARE * largest))?;
+        let roof = &mut faces[first..levels[first].0];
+        let level = roof.iter().map(|f| f.0 * f.1).sum::<f32>() / roof.iter().map(|f| f.1).sum::<f32>();
+        // Its sides run along those of one of its large faces.
+        roof.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let ways = roof.iter().take(12).flat_map(|f| [f.2[1] - f.2[0], f.2[2] - f.2[1], f.2[0] - f.2[2]]).filter(|d| d.length() > 0.5).map(|d| d.normalize());
+        let boxed = |u: SVec2| {
+            let (mut lo, mut hi) = (SVec2::INFINITY, SVec2::NEG_INFINITY);
+            for q in roof.iter().flat_map(|f| f.2) {
+                let d = SVec2::new(q.dot(u), u.perp_dot(q));
+                (lo, hi) = (lo.min(d), hi.max(d));
+            }
+            let mid = (lo + hi) * 0.5;
+            Roof { at: u * mid.x + u.perp() * mid.y, level, size: hi - lo, turn: u }
+        };
+        ways.map(boxed).min_by(|a, b| (a.size.x * a.size.y).total_cmp(&(b.size.x * b.size.y)))
+    }
+
+    /// The point of it nearest `p`.
+    pub fn nearest(&self, p: SVec2) -> SVec2 {
+        let (d, half) = (p - self.at, self.size * 0.5);
+        let q = SVec2::new(d.dot(self.turn), self.turn.perp_dot(d)).clamp(-half, half);
+        self.at + self.turn * q.x + self.turn.perp() * q.y
+    }
+}
 
 impl BuildingTops {
     /// The building's drawn height, else floors at the storey height.
     pub fn height(&self, w: &World, b: BuildingId, rules: &BuildingRules) -> f32 {
         match (self.0.get(&b), w.buildings.get(b)) {
-            (Some(t), _) if *t > 1.0 => t.min(400.0),
+            (Some(t), _) if t.height > 1.0 => t.height.min(400.0),
             (_, Some(bld)) => (bld.floors.max(1) as f32 * rules.for_land_use(bld.land_use).floor_height).min(160.0),
             _ => 3.0,
         }
+    }
+
+    /// [r45-fire] Its roof as drawn, once it is, and how high that is on the
+    /// map.
+    pub fn roof(&self, w: &World, b: BuildingId) -> Option<(Roof, f32)> {
+        let roof = self.0.get(&b)?.roof?;
+        Some((roof, w.lot_pad(w.buildings.get(b)?.lot) + roof.level))
     }
 }
 
@@ -266,15 +358,21 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
     // ── the ladder ──
     let pivot2 = local(LADDER_PIVOT[0], LADDER_PIVOT[2]);
     let pivot = world(pivot2, ground + LADDER_PIVOT[1]);
-    let to_face = (face - pivot2).normalize_or(fwd);
-    let depth = face.distance(centre);
     // Over the roof line of anything it can reach; a tower's facade as high
     // up as it goes.
-    let stand_off = pivot2.distance(face - to_face * 1.8);
-    let can_rise = (LADDER_REACH * LADDER_REACH - stand_off * stand_off).max(0.0).sqrt().min(LADDER_REACH * LADDER_MAX_PITCH.sin()) * 0.97;
-    let low = face_ground + height + 1.5 - pivot.y < can_rise;
+    let reach = |edge: SVec2, up: f32| {
+        let to = (edge - pivot2).normalize_or(fwd);
+        let stand_off = pivot2.distance(edge - to * 1.8);
+        let can_rise = (LADDER_REACH * LADDER_REACH - stand_off * stand_off).max(0.0).sqrt().min(LADDER_REACH * LADDER_MAX_PITCH.sin()) * 0.97;
+        (to, can_rise, up + 1.5 - pivot.y < can_rise)
+    };
+    // [r45-fire] The roof that burns, as drawn: it can stand well back from the
+    // front of its lot. (Else the lot's outline, and the building's height.)
+    let burns = building.and_then(|b| tops.roof(w, b)).filter(|(r, up)| reach(r.nearest(pivot2), *up).2);
+    let (edge, middle, up) = burns.map_or((face, centre, face_ground + height), |(r, up)| (r.nearest(pivot2), r.at, up));
+    let (to_face, can_rise, low) = reach(edge, up);
     // A tower: the highest floor it can reach from where it stands.
-    let tip_goal = if low { world(face - to_face * 1.2, face_ground + height + 1.5) } else { world(face - to_face * 1.8, (face_ground + height - 2.0).min(pivot.y + can_rise)) };
+    let tip_goal = if low { world(edge - to_face * 1.2, up + 1.5) } else { world(edge - to_face * 1.8, (up - 2.0).min(pivot.y + can_rise)) };
     let v = tip_goal - pivot;
     let horiz = SVec2::new(v.x, v.z).length();
     let pitch_goal = v.y.atan2(horiz).clamp(0.05, LADDER_MAX_PITCH);
@@ -320,7 +418,12 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
     let nozzle_at = [(usual, 3.5), (3.0, 3.5), (usual, -3.5), (3.0, -3.5), (dist, 3.5)].map(|(b, a)| stand(b, a)).into_iter().find(|q| w.landscape.is_flat() || !w.landscape.is_water(*q)).unwrap_or(stand(usual, 3.5));
     // Where the hand line's water lands: over a low roof, else the facade
     // a few floors up.
-    let hand_goal = if height <= 16.0 { world(face + (centre - face).normalize_or_zero() * depth.min(3.0), face_ground + height + 0.3) } else { world(face, face_ground + height.min(13.0)) };
+    let onto = |from: SVec2, middle: SVec2, far: f32| from + (middle - from).clamp_length_max(far);
+    let hand_goal = match burns.filter(|(_, up)| up - face_ground <= 16.0) {
+        Some((r, up)) => world(onto(r.nearest(p), r.at, 3.0), up + 0.3),
+        None if height <= 16.0 => world(onto(face, centre, 3.0), face_ground + height + 0.3),
+        None => world(face, face_ground + height.min(13.0)),
+    };
     let aim = (SVec2::new(hand_goal.x, hand_goal.z) - nozzle_at).normalize_or(to_b);
     let rear = local(STEPS.0, side * STEPS.1);
     let mut figures = Vec::new();
@@ -471,7 +574,7 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
         streams.push(Stream { from, to: hand_goal, arc: flat * 0.16 + 1.0, flow: nozzle_on });
     }
     if let Some(n) = aloft.filter(|_| ladder_on > 0.0) {
-        let ladder_goal = if low { world(face + (centre - face).normalize_or_zero() * depth.min(6.0), face_ground + height + 0.2) } else { world(face, tip.y + 0.5) };
+        let ladder_goal = if low { world(onto(edge, middle, 6.0), up + 0.2) } else { world(face, tip.y + 0.5) };
         let from = on(&n, &|rig| person::pose::hose(rig).1);
         let flat = SVec2::new(ladder_goal.x - from.x, ladder_goal.z - from.z).length();
         streams.push(Stream { from, to: ladder_goal, arc: flat * 0.12 + 0.5, flow: ladder_on });
@@ -492,7 +595,7 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
         packing,
         secs,
         litres,
-        aim: if low { world(face, face_ground + height) } else { world(face, tip_goal.y) },
+        aim: if low { world(edge, up) } else { world(face, tip_goal.y) },
         tower: !low,
         intensity: if inc.active() { inc.intensity } else { 0.0 },
         facing: -to_face,
@@ -736,6 +839,33 @@ mod tests {
     use super::*;
     use nd_sim::mind::IdleMind;
     use nd_sim::Unit;
+
+    /// [r45-fire] A fire stands on the tower of a building with a base, turned
+    /// as it is, not on its stair head, its base or the terrace on the ground.
+    #[test]
+    fn a_fire_stands_on_the_roof() {
+        use nd_procgen::Surface;
+        let mut g = nd_procgen::Geometry::default();
+        assert_eq!(Roof::of(&g), None);
+        let (at, yaw, white) = (Vec3::new(40.0, 0.0, -20.0), 0.4f32, [1.0; 4]);
+        let mut boxed = |s: Surface, off: Vec3, size: Vec3| {
+            let q = at + bevy::prelude::Quat::from_rotation_y(-yaw) * off;
+            g.part(s).boxed(Vec3::new(q.x, off.y + size.y * 0.5, q.z), size, yaw, white);
+        };
+        boxed(Surface::Paving, Vec3::ZERO, Vec3::new(60.0, 0.2, 40.0));
+        boxed(Surface::Brick, Vec3::ZERO, Vec3::new(30.0, 8.0, 20.0));
+        boxed(Surface::Panel, Vec3::new(6.0, 8.0, 2.0), Vec3::new(14.0, 30.0, 9.0));
+        boxed(Surface::Concrete, Vec3::new(9.0, 38.0, 3.0), Vec3::new(3.0, 2.6, 2.8));
+        let r = Roof::of(&g).expect("a roof");
+        let middle = at + bevy::prelude::Quat::from_rotation_y(-yaw) * Vec3::new(6.0, 0.0, 2.0);
+        assert!((r.level - 38.0).abs() < 0.05 && r.at.distance(SVec2::new(middle.x, middle.z)) < 0.05, "{r:?}, not over {middle}");
+        let along = r.turn.dot(SVec2::new(yaw.cos(), yaw.sin())).abs();
+        let long = if along > 0.5 { r.size } else { SVec2::new(r.size.y, r.size.x) };
+        assert!(long.distance(SVec2::new(14.0, 9.0)) < 0.05 && !(0.01..0.99).contains(&along), "{r:?}");
+        // Its nearest point to someone in the street is on its edge.
+        let edge = r.nearest(r.at + r.turn * 50.0);
+        assert!((edge.distance(r.at) - r.size.x * 0.5).abs() < 0.01 && r.nearest(r.at) == r.at);
+    }
 
     /// [r45-people] Medics are on a knee to either side of whoever lies hurt on
     /// the street, within an arm's reach and facing them, and in the building
