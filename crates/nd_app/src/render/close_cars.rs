@@ -7,7 +7,8 @@
 //! reach of the eye are lent a closest model (`NearDetail::Close`): its
 //! body, panes, lamps and standing wheels as children, cross-faded with the
 //! near model, whose own range then starts where the closest one's ends.
-//! They are taken back when the vehicle is out of reach again.
+//! They are taken back when the vehicle is out of reach again. How far a
+//! vehicle is, is how far its nearest end is ([`beyond`]).
 //!
 //! In the sun's shadow maps a light body stands in for each
 //! (`nd_procgen::vehicles::shade_of`): they show nothing finer, and every
@@ -48,6 +49,17 @@ pub(super) fn reach(q: Quality) -> f32 {
         Quality::Low => 14.0,
     }
 }
+
+/// How much farther from the eye the middle of a vehicle `long` meters long
+/// may be than a car's, for the nearest of it to be as near: every distance to
+/// a vehicle in here is that to its middle, less this. (By its middle alone a
+/// bus's windows were still open at its near end, 9 m closer, where the near
+/// model with its dark ones came in: dots ran over them, and they went dark.)
+fn beyond(long: f32) -> f32 {
+    ((long - CAR) * 0.5).max(0.0)
+}
+/// The length of a long car (m).
+const CAR: f32 = 5.4;
 
 /// Most vehicles drawn as the closest model at once.
 const MOST: usize = 28;
@@ -264,6 +276,10 @@ struct Lent {
 }
 
 impl Lent {
+    fn beyond(&self) -> f32 {
+        beyond(nd_procgen::vehicles::model_length(&self.key))
+    }
+
     /// All that was spawned for it.
     fn all(&self) -> impl Iterator<Item = Entity> + '_ {
         self.ents.iter().copied().chain(self.sitters.iter().map(|s| s.1)).chain(self.line.iter().map(|l| l.1))
@@ -294,13 +310,21 @@ pub(super) struct CloseCars {
     pub(super) triangles: usize,
 }
 
-fn close_visibility(r: f32) -> VisibilityRange {
-    VisibilityRange { start_margin: 0.0..0.0, end_margin: r * FADE..r, use_aabb: false }
+/// The closest model's range at a reach of `r` for a vehicle `x` [`beyond`]
+/// a car.
+fn close_visibility(r: f32, x: f32) -> VisibilityRange {
+    VisibilityRange { start_margin: 0.0..0.0, end_margin: r * FADE + x..r + x, use_aabb: false }
 }
 
 /// The near model's range while the closest one is out in front of it.
-fn behind_visibility(r: f32) -> VisibilityRange {
-    VisibilityRange { start_margin: r * FADE..r, end_margin: near_range(), use_aabb: false }
+fn behind_visibility(r: f32, x: f32) -> VisibilityRange {
+    VisibilityRange { start_margin: r * FADE + x..r + x, end_margin: near_range(), use_aabb: false }
+}
+
+/// Where the panes grow opaque, before the near model, whose glass is dark,
+/// takes over (`car_paint`'s `closing`).
+fn panes_close(r: f32) -> std::ops::Range<f32> {
+    r * 0.58..r * FADE
 }
 
 /// A slot map's key as a number.
@@ -407,8 +431,8 @@ fn in_sight(view: &Frustum, eye: Vec3, at: Vec3, long: f32) -> bool {
 fn near_eye(eye: Vec3, view: &Frustum, looks_at: Option<&RenderLayers>, reach: f32, cars: impl Iterator<Item = (Entity, Vec3, f32, Option<RenderLayers>)>) -> Vec<(f32, bool, Entity)> {
     let looks_at = looks_at.cloned().unwrap_or_default();
     let mut near: Vec<(f32, bool, Entity)> = cars
-        .filter(|(_, at, _, its)| at.distance_squared(eye) < reach * reach && looks_at.intersects(&its.clone().unwrap_or_default()))
-        .map(|(e, at, long, _)| (at.distance(eye), in_sight(view, eye, at, long), e))
+        .filter(|(_, at, long, its)| at.distance_squared(eye) < (reach + beyond(*long)).powi(2) && looks_at.intersects(&its.clone().unwrap_or_default()))
+        .map(|(e, at, long, _)| (at.distance(eye) - beyond(long), in_sight(view, eye, at, long), e))
         .collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     near
@@ -474,7 +498,7 @@ pub(super) fn ready_the_glass(mut commands: Commands, vr: Res<VehicleRender>, mu
     let mut m = MeshData { positions: vec![[0.0; 3]], normals: vec![[0.0, 1.0, 0.0]], colors: vec![[0.0; 4]], uvs: vec![[0.0; 2]], indices: vec![0; 3], ..default() };
     m.set_aux(0, [0.0; 2]);
     // (Of any reach, but one that fades: the fade is part of the look.)
-    let range = VisibilityRange { end_margin: 1e8..2e8, ..close_visibility(0.0) };
+    let range = VisibilityRange { end_margin: 1e8..2e8, ..close_visibility(0.0, 0.0) };
     commands.spawn((Mesh3d(meshes.add(super::mesh_util::vehicle_mesh(&m, RenderAssetUsages::RENDER_WORLD))), MeshMaterial3d(vr.glass.clone().unwrap_or_default()), Transform::IDENTITY, NotShadowCaster, bevy::camera::visibility::NoFrustumCulling, range));
 }
 
@@ -533,18 +557,16 @@ pub(super) fn sync_close_cars(
         for l in cc.lent.values() {
             for e in l.all() {
                 if let Ok(mut v) = ranges.get_mut(e) {
-                    *v = close_visibility(r);
+                    *v = close_visibility(r, l.beyond());
                 }
             }
             if let Some(mut v) = l.near.and_then(|e| ranges.get_mut(e).ok()) {
-                *v = behind_visibility(r);
+                *v = behind_visibility(r, l.beyond());
             }
         }
-        // The panes grow opaque before the near model, whose glass is dark,
-        // takes over.
         if let Some(mut m) = vr.glass.as_ref().and_then(|h| paints.get_mut(h)) {
-            m.extension.params.mode.z = r * 0.58;
-            m.extension.params.mode.w = r * FADE;
+            m.extension.params.mode.z = panes_close(r).start;
+            m.extension.params.mode.w = panes_close(r).end;
         }
     }
     // ── taken back: gone, redrawn, out of reach or of sight ──
@@ -607,7 +629,8 @@ pub(super) fn sync_close_cars(
         let mut ents = Vec::new();
         let number = number.copied().or(driven.map(|d| Number::on_the_road(&sim.world, d.0))).unwrap_or(Number::new(e.to_bits()));
         let tag = MeshTag(number.0);
-        let range = close_visibility(r);
+        let x = beyond(nd_procgen::vehicles::model_length(&up.key));
+        let range = close_visibility(r, x);
         let mut solid = |commands: &mut Commands, p: &Piece, at: Transform| {
             ents.push(commands.spawn((Mesh3d(p.0.clone()), MeshMaterial3d(paint.clone()), at, tag.clone(), NotShadowCaster, range.clone(), CarDetail(p.1), CloseTag, ChildOf(e))).id());
         };
@@ -644,10 +667,11 @@ pub(super) fn sync_close_cars(
         };
         ents.extend(shade);
         if let Some(p) = pane.filter(|p| p.1 > 0) {
-            ents.push(commands.spawn((Mesh3d(p.0.clone()), MeshMaterial3d(glass.clone()), Transform::IDENTITY, NotShadowCaster, range.clone(), CarDetail(p.1), CloseTag, ChildOf(e))).id());
+            let tag = MeshTag((x * 100.0).round() as u32);
+            ents.push(commands.spawn((Mesh3d(p.0.clone()), MeshMaterial3d(glass.clone()), Transform::IDENTITY, tag, NotShadowCaster, range.clone(), CarDetail(p.1), CloseTag, ChildOf(e))).id());
         }
         if let Some(mut v) = near.and_then(|n| ranges.get_mut(n).ok()) {
-            *v = behind_visibility(r);
+            *v = behind_visibility(r, x);
         }
         cc.lent.insert(e, Lent { part: up.part, key: up.key, ents, near, sitters: Vec::new(), line: None, looked: 1e9 });
     }
@@ -658,6 +682,7 @@ pub(super) fn sync_close_cars(
         }
         let Ok((driven, aboard, trailer)) = cars.get(*e).map(|c| (c.4, c.6, c.7.and_then(|r| r.trailer))) else { continue };
         let Some(Some(set)) = cc.sets.get(&l.key) else { continue };
+        let x = l.beyond();
         if let Some((ents, _)) = wr.wheels_of(*e) {
             for (on, (m, ..)) in ents.iter().zip(set.wheels.iter()) {
                 if let Ok(mut have) = wheel_meshes.get_mut(*on) {
@@ -685,7 +710,7 @@ pub(super) fn sync_close_cars(
                 }
                 l.line = line.map(|text| {
                     let m = meshes.add(shared_mesh(&board.says(&text), false));
-                    let s = commands.spawn((Mesh3d(m), MeshMaterial3d(glow.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, close_visibility(r), CloseTag, ChildOf(*e))).id();
+                    let s = commands.spawn((Mesh3d(m), MeshMaterial3d(glow.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, close_visibility(r, x), CloseTag, ChildOf(*e))).id();
                     (text, s)
                 });
             }
@@ -711,7 +736,7 @@ pub(super) fn sync_close_cars(
             let Some(mesh) = mesh else { continue };
             // (In the back half of a bendy bus they turn with it.)
             let on = trailer.filter(|_| set.places[k.3 as usize].aft()).unwrap_or(*e);
-            let mut s = commands.spawn((Mesh3d(mesh), MeshMaterial3d(skin.clone()), Transform::IDENTITY, close_visibility(r), CloseTag, ChildOf(on)));
+            let mut s = commands.spawn((Mesh3d(mesh), MeshMaterial3d(skin.clone()), Transform::IDENTITY, close_visibility(r, x), CloseTag, ChildOf(on)));
             if !ridden {
                 s.insert(NotShadowCaster);
             }
@@ -857,6 +882,41 @@ mod tests {
         assert_eq!(near(Some(&below), Vec3::new(20.0, 0.0, 0.0), None), None, "on the street over it");
     }
 
+    /// A bus is as near as its nearest end: it has its closest model where a
+    /// car beside that end would, no vehicle gives way to its near model while
+    /// one of its windows is open, and a car's reach is what it was.
+    #[test]
+    fn a_long_vehicle_is_as_near_as_its_nearest_end() {
+        use super::super::street_mirror::tests::{empty_land, worked_out};
+        let (eye, r) = (Vec3::new(0.0, 1.7, 0.0), 20.0 / FADE);
+        let all = nd_procgen::vehicles::catalogue();
+        let mut long: Vec<f32> = all.iter().map(|m| nd_procgen::vehicles::model_length(m)).collect();
+        long.sort_by(f32::total_cmp);
+        long.dedup();
+        assert!(long.len() > 10 && long[long.len() - 1] > 16.0);
+        for l in &long {
+            let x = beyond(*l);
+            assert!(l * 0.5 - x <= CAR * 0.5 + 1e-4 && (*l > CAR || x == 0.0), "{l} m long: {x}");
+            assert_eq!(close_visibility(r, x).end_margin, behind_visibility(r, x).start_margin);
+        }
+        // (The shader of the test closes panes from 10 to 20 m: as they do at
+        // a reach whose fade begins at 20.)
+        assert!((panes_close(r).end - 20.0).abs() < 1e-3);
+        let at = |l: f32, k: f32| close_visibility(r, beyond(l)).end_margin.start * k;
+        let given: Vec<Vec4> = long.iter().flat_map(|l| [Vec4::new(at(*l, 1.0), 0.0, 0.0, beyond(*l)), Vec4::new(9.9 + beyond(*l), 0.0, 0.0, beyond(*l))]).collect();
+        let shut = worked_out(&empty_land(), true, "found[i] = vec4(closing(vec3(0.0), given[i].xyz, u32(round(given[i].w * 100.0))));", &given, given.len(), 1);
+        for (l, s) in long.iter().zip(shut.chunks_exact(8)) {
+            assert!(s[0] > 0.999 && s[4] == 0.0, "{l} m long: {s:?}");
+        }
+        // Ahead of the camera: an 18 m bus whose near end is where a car's is.
+        let camera = GlobalTransform::from(Transform::from_translation(eye).looking_to(Vec3::X, Vec3::Y));
+        let lens = PerspectiveProjection { fov: 0.8, aspect_ratio: 1.8, ..default() };
+        let view = bevy::camera::CameraProjection::compute_frustum(&lens, &camera);
+        let cars = [(1, 31.0, 4.6), (2, 36.0, 18.0), (3, 36.0, 4.6)].map(|(k, x, l)| (Entity::from_raw_u32(k).unwrap(), Vec3::new(x, 0.0, 0.0), l, None));
+        let near: Vec<u32> = near_eye(eye, &view, None, 34.0, cars.into_iter()).iter().map(|n| n.2.index_u32()).collect();
+        assert_eq!(near, [2, 1], "the bus first, and no car past the reach");
+    }
+
     /// A unit has a crew aboard on the road and on its beat; on scene they
     /// are out at work.
     #[test]
@@ -890,6 +950,6 @@ mod tests {
         let car = build(&VehicleModel::default(), &app.world().resource::<GameAssets>().palette).expect("a car's closest model");
         assert_eq!(attributes(app.world().resource::<Assets<Mesh>>().get(&mesh.0).expect("its mesh")), attributes(&car.meshes[2]));
         assert_eq!(paint.0, glass);
-        assert!(!range.is_abrupt() && !close_visibility(20.0).is_abrupt() && range.end_margin.start > 1e6);
+        assert!(!range.is_abrupt() && !close_visibility(20.0, 0.0).is_abrupt() && range.end_margin.start > 1e6);
     }
 }

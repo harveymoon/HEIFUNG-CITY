@@ -275,6 +275,15 @@ fn far_range(band: (f32, f32)) -> VisibilityRange {
     VisibilityRange { start_margin: band.0..band.1, end_margin: 1.0e6..1.0e6 + 1.0, use_aabb: false }
 }
 
+/// A far figure alone again: drawn from anywhere, by a range that fades like
+/// the one it had. (Never take a range away from something on screen: Bevy
+/// goes on drawing it with the fade in its look, now by the first range there
+/// is, until its mesh or its material changes. In a paused city nothing does,
+/// and whoever had been near was gone but for their shadow.)
+fn alone_range() -> VisibilityRange {
+    far_range((-2.0, -1.0))
+}
+
 /// Everything a figure may reach in any pose: on a bike, under an umbrella, on
 /// their back, arms in the air, in the water to the shoulders (its mesh is
 /// posed on the graphics card).
@@ -614,7 +623,7 @@ fn take_back(commands: &mut Commands, st: &mut NearPeople, src: Entity, proxies:
     }
     st.slots.push(l.slot);
     if let Ok(mut e) = commands.get_entity(src) {
-        e.try_remove::<VisibilityRange>();
+        e.try_insert(alone_range());
     }
 }
 
@@ -697,6 +706,26 @@ mod tests {
     fn someone(base: PersonKey) -> Lent {
         let key = NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }, face: 1 };
         Lent { near: Entity::PLACEHOLDER, close: None, slot: 0, key, close_key: None, rig: Box::new(Look::rig_of(&base, false)), act: person::act_of(&key, 9), before: None, stature: 0.94, last: None, glow: 0, below: false, away: 5.0 }
+    }
+
+    /// Whoever's near figure is taken back is drawn at any distance by their
+    /// far one: its range is changed, not taken away, and still one that
+    /// fades (its look on the graphics card has the fade in it).
+    #[test]
+    fn a_far_figure_alone_again_is_seen_from_anywhere() {
+        type Proxies<'a> = (&'a mut Transform, &'a mut Visibility, &'a mut Mesh3d, &'a mut MeshTag, &'a mut MeshMaterial3d<RigMaterial>);
+        let mut w = bevy::ecs::world::World::new();
+        let src = w.spawn(far_range(NEAR_BAND)).id();
+        let near = w.spawn((Transform::IDENTITY, Visibility::Inherited, Mesh3d::default(), MeshTag(0), MeshMaterial3d::<RigMaterial>::default(), NearProxy)).id();
+        let mut st = NearPeople::default();
+        st.lent.insert(src, Lent { near, ..someone(PersonKey::default()) });
+        let mut s = bevy::ecs::system::SystemState::<(Commands, Query<Proxies, With<NearProxy>>)>::new(&mut w);
+        let (mut commands, mut proxies) = s.get_mut(&mut w).unwrap();
+        take_back(&mut commands, &mut st, src, &mut proxies);
+        s.apply(&mut w);
+        assert_eq!(w.get::<Visibility>(near), Some(&Visibility::Hidden));
+        let r = w.get::<VisibilityRange>(src).expect("a range changed, not taken away");
+        assert!(!r.is_abrupt() && [0.0, 5.0, 36.0, 60.0, 5000.0].iter().all(|d| r.is_visible_at_all(*d)));
     }
 
     #[test]

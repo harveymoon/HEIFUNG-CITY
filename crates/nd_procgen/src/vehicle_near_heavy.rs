@@ -157,7 +157,7 @@ pub(super) fn chassis(b: &mut B, ahead: Ahead, rears: &[f32], r: f32, hw: f32, r
             turned(&mut m, Vec3::new(x - 0.24, r + 0.06, 0.40), Vec3::Y, &[(0.0, 0.085, true), (0.05, 0.105, false), (0.10, 0.085, false), (0.15, 0.105, false), (0.20, 0.085, true)], 12, black(0.4));
         }
         // The inner tire of a doubled wheel.
-        turned(&mut m, Vec3::new(x, r, hw - 0.62), Vec3::Z, &[(0.0, r * 0.6, false), (0.0, r - 0.02, false), (0.03, r - 0.006, false), (0.24, r - 0.006, false), (0.27, r - 0.02, false)], if close { 26 } else { 10 }, part([0.017, 0.017, 0.018], kind::TYRE, 0.35));
+        turned(&mut m, Vec3::new(x, r, hw - 0.62), Vec3::Z, &[(0.0, r * 0.6, false), (0.0, r - 0.02, false), (0.03, r - 0.006, false), (0.24, r - 0.006, false), (0.27, r - 0.02, false)], if close { 26 } else { 10 }, part([0.017, 0.017, 0.018], kind::TIRE, 0.35));
     }
     if truck {
         hose(&mut one, &[(Vec3::new(fa, r - 0.06, -hw + 0.34), 0.055), (Vec3::new(fa, r - 0.10, 0.0), 0.055), (Vec3::new(fa, r - 0.06, hw - 0.34), 0.055)], if close { 8 } else { 4 }, false, black(0.4));
@@ -370,7 +370,7 @@ pub(super) fn box_body(b: &mut B, x: (f32, f32), y: (f32, f32), hw: f32, col: [f
 /// A curtain between `x` and `y` at `hw`: canvas in soft folds, the straps
 /// that hold it with their ratchets.
 fn curtain(m: &mut MeshData, x: (f32, f32), y: (f32, f32), hw: f32, col: [f32; 3], close: bool) {
-    let c = part(col, kind::PAINT, 1.0);
+    let c = part(col, kind::FABRIC, 1.0);
     // Folds: two lengths of wave over each other, drawn tight at the foot.
     let wave = |v: f32, k: f32| k * (0.0075 * (v * 11.0).sin() + 0.0045 * (v * 27.0 + 1.3).sin());
     let xs = lines(x.0, x.1, if close { 0.055 } else { 0.6 });

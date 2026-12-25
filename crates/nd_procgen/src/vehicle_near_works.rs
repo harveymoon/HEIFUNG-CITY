@@ -1,6 +1,6 @@
 //! [r45-cars] What working trucks carry behind the cab, near and up close:
-//! the refuse packer with its hopper, the tipper's bed and its heap, the
-//! recovery truck's deck, boom and hook, the drinks truck's bays, the cap
+//! the garbage truck's packer with its hopper, the tipper's bed and its heap, the
+//! tow truck's deck, boom and hook, the drinks truck's bays, the cap
 //! over a tractor's cab. Drawn with the cabs' tools ([`super::cab`]).
 
 use super::cab::{half_rect, notched, Box5, Lines, Out, Shell};
@@ -58,7 +58,7 @@ pub(super) fn fairing(b: &mut B, x: (f32, f32), y: (f32, f32), hw: f32, col: [f3
     });
 }
 
-/// A refuse truck's packer behind the cab: the ribbed body from `x1` back
+/// A garbage truck's packer behind the cab: the ribbed body from `x1` back
 /// to the tailgate, its floor at `y0`, the hopper, the lift for the bins.
 pub(super) fn packer(b: &mut B, rx: f32, (x1, y0): (f32, f32), hw: f32, col: [f32; 3]) {
     let Some(d) = b.near else { return };
@@ -241,7 +241,7 @@ fn locker(b: &mut B, c: Vec3, h: Vec3, n: usize, col: [f32; 3], close: bool) {
     }
 }
 
-/// A recovery truck's back: a plated deck with its edges, lockers, the boom
+/// A tow truck's back: a plated deck with its edges, lockers, the boom
 /// with its cable and hook, the lift for a wheel pair, warning boards.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn tow_deck(b: &mut B, rx: f32, cr: f32, hw: f32, deck: f32, col: [f32; 3], lockers: f32, tip: (f32, f32), heavy: bool) {

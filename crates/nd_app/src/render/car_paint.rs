@@ -67,13 +67,15 @@ pub(crate) struct CarPaintParams {
 pub(crate) struct CarPaint {
     #[uniform(100)]
     pub params: CarPaintParams,
-    /// [r45-cars] What stands around the camera (`street_mirror`), and the
-    /// walls of it.
+    /// [r45-cars] What stands around the camera (`street_mirror`), the
+    /// walls of it, and how much of a neon street it is around each place.
     #[texture(101)]
     #[sampler(102)]
     pub street: Option<Handle<Image>>,
     #[texture(103, filterable = false)]
     pub walls: Option<Handle<Image>>,
+    #[texture(104)]
+    pub signs: Option<Handle<Image>>,
 }
 
 impl MaterialExtension for CarPaint {
@@ -124,6 +126,7 @@ struct CarPaintParams {
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var street_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var street_between: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var street_walls: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(104) var street_signs: texture_2d<f32>;
 
 const PI: f32 = 3.14159265;
 const PAINT: u32 = 0u;
@@ -272,6 +275,46 @@ fn trickle(q: vec2<f32>) -> vec3<f32> {
     let w = mix(0.05, 0.10, drop);
     let on = (1.0 - smoothstep(0.55 * w, w, abs(x))) * smoothstep(0.0, 0.02, f) * (1.0 - smoothstep(0.6, 0.95, f));
     return vec3(x / w * on, -0.6 * drop * on, on);
+}
+
+// Where drops lie on a body at `p` (from its middle), on a side of it that
+// faces `n`: the place in meters on the body as it is seen from above, from the
+// side or from its end, whichever shows this side of it best, and the ways the
+// two axes of that run in the world. (By the body's one drawing, `uv_b`, which
+// is seen aslant, the drops on whatever stood along the look were smeared into
+// slanted bars: the ribs of a garbage truck, the crease of a hood.)
+struct Laid {
+    at: vec2<f32>,
+    u: vec3<f32>,
+    v: vec3<f32>,
+}
+fn laid(p: vec3<f32>, n: vec3<f32>, body: mat3x3<f32>) -> Laid {
+    let q = p * body;
+    let a = abs(n * body);
+    if a.y > max(a.x, a.z) {
+        return Laid(q.xz, body[0], body[2]);
+    }
+    if a.z > a.x {
+        return Laid(q.xy, body[0], body[1]);
+    }
+    return Laid(q.zy, body[2], body[1]);
+}
+
+// How far the panes of a vehicle have closed, its middle at `middle`: all of
+// them at once, by how far off the nearest of it is (its middle is `beyond` cm
+// farther than a car's would be: `close_cars::beyond`). They are closed where
+// the near model, whose glass is dark, begins to show behind them.
+fn closing(eye: vec3<f32>, middle: vec3<f32>, beyond: u32) -> f32 {
+    return smoothstep(car.mode.z, car.mode.w, distance(eye, middle) - f32(beyond) * 0.01);
+}
+
+// How much of a neon street it is around `p`: 0 where no lit sign is near, 1
+// among them (and as long as there is no map).
+fn signs_near(p: vec3<f32>) -> f32 {
+    if car.street.w < 1.0 {
+        return 1.0;
+    }
+    return textureSampleLevel(street_signs, street_between, (p.xz - car.street.xy) / (car.street.z * car.street.w), 0.0).r;
 }
 
 // The light of the street's neon in the road (often wet), as seen along `r`
@@ -721,7 +764,7 @@ fn street_light(p: vec3<f32>, r: vec3<f32>, rough: f32, night: f32, jitter: vec2
         seen += sky(normalize(vec3(-r.x, abs(r.y) + 0.25, -r.z)), 0.3) * f.glass * 0.16;
         seen += f.glow * 0.35 / max(view.exposure, 1e-9);
         if night > 0.01 {
-            seen += signs(m, ground, rough) * (night / max(view.exposure, 1e-9));
+            seen += signs(m, ground, rough) * (signs_near(m.at) * night / max(view.exposure, 1e-9));
         }
     } else {
         seen *= m.color;
@@ -781,17 +824,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // there, too coarse for a mirror, and leaves the coat's at zero.
     pbr_input.clearcoat_N = normalize(in.world_normal);
 #ifdef VERTEX_UVS_B
-    // Which way the body's own drawing (`uv_b`, meters) runs in the world
-    // here, for the water on it.
-    let p_x = dpdx(in.world_position.xyz);
-    let p_y = dpdy(in.world_position.xyz);
+    // How far the body's own drawing (`uv_b`, meters) goes on in a pixel.
     let q_x = dpdx(in.uv_b);
     let q_y = dpdy(in.uv_b);
-    let det = q_x.x * q_y.y - q_x.y * q_y.x;
-    let scale = sign(det) / max(abs(det), 1e-12);
-    let along_u = (p_x * q_y.y - p_y * q_x.y) * scale;
-    let along_v = (p_y * q_x.x - p_x * q_y.x) * scale;
 #endif
+    // The body as it stands: the ways it has ahead, up and to its right, and
+    // its middle.
+    let stands = mesh_functions::get_world_from_local(in.instance_index);
     var add = vec3(0.0);
     var alpha = pbr_input.material.base_color.a;
     let unlit = (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u;
@@ -877,17 +916,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // Rain: beads on what lies flat, fewer and with threads running
             // down between them on what stands.
             let flat = smoothstep(0.3, 0.7, abs(pbr_input.clearcoat_N.y));
-            var w = beads(in.uv_b, 90.0, mix(0.22, 0.55, flat));
-            let big = beads(in.uv_b + vec2(3.7, 1.9), 34.0, mix(0.04, 0.12, flat));
+            let on = laid(world - stands[3].xyz, pbr_input.clearcoat_N, mat3x3<f32>(stands[0].xyz, stands[1].xyz, stands[2].xyz));
+            var w = beads(on.at, 90.0, mix(0.22, 0.55, flat));
+            let big = beads(on.at + vec2(3.7, 1.9), 34.0, mix(0.04, 0.12, flat));
             w = mix(w, big, big.z);
-            let run = trickle(in.uv_b);
+            let run = trickle(on.at);
             w = mix(w, run, run.z * (1.0 - flat));
             bead = w.z * drops;
             s.base = s.base * (1.0 - bead * 0.12);
             s.rough = mix(s.rough, 0.05, bead);
             s.coat = max(s.coat, bead);
             s.coat_rough = mix(s.coat_rough, 0.02, bead);
-            let bump = (along_u * w.x + along_v * w.y) * drops;
+            let bump = (on.u * w.x + on.v * w.y) * drops;
             pbr_input.N = normalize(pbr_input.N + bump);
             pbr_input.clearcoat_N = normalize(pbr_input.clearcoat_N + bump);
         }
@@ -913,18 +953,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let grazing = pow(1.0 - cv, 5.0);
             let glass = kind == GLASS || kind == LENS;
             let env = mirrored(world, r, select(s.coat_rough, s.rough, glass || kind == CHROME), s.rough, detail, night, in.position.xy, away);
-            // The neon of the street after dark.
+            // The neon of the street after dark. (Something flat shows the
+            // streaks in the road as they are, so on a dry road there is
+            // little of them: a pane, the glass of a mirror.)
             var neon = vec3(0.0);
             if night > 0.01 {
-                neon = neon_env(r, world) * night;
+                neon = neon_env(r, world) * (night * signs_near(world));
             }
+            let on_flat = mix(0.25, 1.0, car.look.y);
             if glass {
-                // Both faces of the pane. (A flat one shows the streaks in the
-                // road as they are, so on a dry road there is little of them.)
+                // Both faces of the pane.
                 let f = min(0.15 + 0.85 * grazing, 1.0);
-                add = env.sharp * f * view.exposure + neon * f * select(mix(0.25, 1.0, car.look.y), 0.35, kind == LENS);
+                add = env.sharp * f * view.exposure + neon * f * select(on_flat, 0.35, kind == LENS);
                 if clear_part {
-                    let closed = select(0.0, smoothstep(car.mode.z, car.mode.w, away), kind == GLASS);
+                    let closed = select(0.0, closing(view.world_position.xyz, stands[3].xyz, mesh_functions::get_tag(in.instance_index)), kind == GLASS);
                     var hold = mix(reach, 1.0, closed);
                     // Dust, thicker low down and in the corners the wipers miss.
                     let dust = select(0.0, dirt * 0.30, kind == GLASS);
@@ -943,7 +985,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let f0 = mix(vec3(0.16 * s.refl * s.refl), s.base, s.metal);
                 let gloss = max(s.coat * (1.0 - s.coat_rough * 4.0), (1.0 - s.rough) * 0.5);
                 add = (env.soft * (f0 * ab.x + ab.y) * (1.0 - fc) * (1.0 - fc) + env.sharp * fc) * view.exposure;
-                add += neon * select((0.04 + 0.96 * grazing) * gloss, 1.0, kind == CHROME);
+                add += neon * select((0.04 + 0.96 * grazing) * gloss, on_flat, kind == CHROME);
             }
             add *= reach;
             // (Said above, so the standard sky reflection is not added again.)
@@ -1009,9 +1051,9 @@ pub(super) fn setup_car_paint(mut vr: ResMut<super::VehicleRender>, assets: Res<
     }
     let [a, b, c] = neons(&assets.palette);
     let params = CarPaintParams { look: Vec4::new(0.0, 0.0, 0.0, neon_strength()), neon_a: a, neon_b: b, neon_c: c, ..default() };
-    vr.paint = Some(mats.add(CarPaintMaterial { base: base_paint(), extension: CarPaint { params, street: None, walls: None } }));
+    vr.paint = Some(mats.add(CarPaintMaterial { base: base_paint(), extension: CarPaint { params, street: None, walls: None, signs: None } }));
     let clear = CarPaintParams { mode: Vec4::new(1.0, 0.0, 1e6, 2e6), ..params };
-    vr.glass = Some(mats.add(CarPaintMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Premultiplied, ..base_paint() }, extension: CarPaint { params: clear, street: None, walls: None } }));
+    vr.glass = Some(mats.add(CarPaintMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Premultiplied, ..base_paint() }, extension: CarPaint { params: clear, street: None, walls: None, signs: None } }));
 }
 
 /// `ND_CAR_NEON` scales the night reflections (dev, for judging the look).
@@ -1065,7 +1107,8 @@ mod tests {
         acc += s.base * s.rough + vec3(s.metal + s.refl + s.coat + s.coat_rough);
     }}
     acc += neon_env(normalize(vec3(1.0, 0.1, 0.3)), p.xyz);
-    acc += beads(p.xy, 90.0, 0.5) + trickle(p.xy);
+    let on = laid(p.xyz, normalize(p.zyx), mat3x3<f32>(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0));
+    acc += beads(on.at, 90.0, 0.5) + trickle(on.at) + on.u * on.v + vec3(closing(p.xyz, p.zyx, 120u) * signs_near(p.xyz));
     let m = street_ray(p.xyz, normalize(vec3(0.3, 0.1, 0.8)), vec2(0.2, -0.3));
     let f = facade(m, 0.0, 0.05, 0.5);
     acc += f.albedo + f.glow + signs(m, 0.0, 0.05) + plate(p.x, p.y, 1.0, 4711u) + select(0.0, 1.0, has_windows(m, 0.0));
@@ -1075,6 +1118,49 @@ mod tests {
             );
             let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
+        }
+    }
+
+    /// Rain lies on every side of a body as it does on a flat hood: whichever
+    /// way a side faces and the body stands, a step over it is more than half
+    /// that step in the drawing the drops are laid by, in any direction. (In
+    /// the body's one drawing a step along the look at it was none.)
+    #[test]
+    fn drops_are_drops_on_every_side_of_a_body() {
+        use super::super::street_mirror::tests::{empty_land, worked_out};
+        let stands = Mat3::from_quat(Quat::from_rotation_y(0.7) * Quat::from_rotation_x(0.06));
+        // Ways to face, evenly all around, and the one the drawing is seen from.
+        let mut faces: Vec<Vec3> = (0..400).map(|k| (1.0 - (k as f32 + 0.5) / 200.0, k as f32 * 2.399_963)).map(|(y, a)| Vec3::new(a.cos() * (1.0 - y * y).sqrt(), y, a.sin() * (1.0 - y * y).sqrt())).collect();
+        faces.push(Vec3::new(0.0, 1.0, 0.53).normalize());
+        let at = Vec3::new(1.2, 0.8, -0.9);
+        let ways = |n: Vec3| [n.any_orthonormal_vector(), n.any_orthonormal_vector().cross(n)];
+        let given: Vec<Vec4> = faces.iter().flat_map(|n| {
+            let n = stands * *n;
+            let [a, b] = ways(n);
+            [n, at, at + a * 0.01, at + b * 0.01].map(|v| v.extend(0.0))
+        }).collect();
+        let [x, y, z] = [stands.x_axis, stands.y_axis, stands.z_axis];
+        let main = format!(
+            "let body = mat3x3<f32>({:?}, {:?}, {:?}, {:?}, {:?}, {:?}, {:?}, {:?}, {:?});
+    let n = given[i * 4u].xyz;
+    let a = laid(given[i * 4u + 1u].xyz, n, body);
+    let b = laid(given[i * 4u + 2u].xyz, n, body);
+    let c = laid(given[i * 4u + 3u].xyz, n, body);
+    found[i * 3u] = vec4(b.at - a.at, c.at - a.at) * 100.0;
+    found[i * 3u + 1u] = vec4(a.u, 0.0);
+    found[i * 3u + 2u] = vec4(a.v, 0.0);",
+            x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z
+        );
+        let r = worked_out(&empty_land(), true, &main, &given, faces.len(), 3);
+        for (n, f) in faces.iter().zip(r.chunks_exact(12)) {
+            let steps = Mat2::from_cols(Vec2::new(f[0], f[1]), Vec2::new(f[2], f[3]));
+            let least = (0..180).map(|d| (steps * Vec2::from_angle((d as f32).to_radians())).length()).fold(f32::MAX, f32::min);
+            assert!(least > 0.55, "facing {n}: {least} of a step");
+            // And the drawing's axes run in the world as it says.
+            let (u, v) = (Vec3::new(f[4], f[5], f[6]), Vec3::new(f[8], f[9], f[10]));
+            for (w, d) in ways(stands * *n).into_iter().zip([steps.x_axis, steps.y_axis]) {
+                assert!((Vec2::new(w.dot(u), w.dot(v)) - d).length() < 1e-2, "facing {n}");
+            }
         }
     }
 

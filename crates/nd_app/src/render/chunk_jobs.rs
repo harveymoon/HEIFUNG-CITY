@@ -202,7 +202,7 @@ pub(super) fn ready(mut l: LayerGeo, gen_ms: f32) -> ReadyLayer {
     // [r21-lod] The layer's far version, and its base meshes placed at its
     // far cell's centre (the switch is measured from there).
     let near_at = super::far_lod::far_on().then(|| super::far_lod::cell_centre(super::far_lod::cell_of(l.key.0)));
-    let mut far = near_at.map(|_| std::sync::Arc::new(super::far_lod::simplify(&l.geo).0));
+    let mut far = near_at.map(|_| std::sync::Arc::new(super::far_lod::FarChunk::of(&l.geo)));
     let mut far_meshes = Vec::new();
     if let (Layer::Live, Some(at)) = (l.key.1, near_at) {
         let parts = far.take().unwrap_or_default();

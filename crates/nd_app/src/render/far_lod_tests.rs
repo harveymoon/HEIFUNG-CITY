@@ -85,7 +85,7 @@ fn a_cell_merges_its_chunks_per_surface_around_its_centre() {
     quad(part(&mut g, Surface::Brick), 130.0, 5.0, 0.0, 10.0, 10.0);
     let (b, _) = simplify(&g);
     let at = cell_centre((0, 0));
-    let merged = merge(&[Arc::new(a), Arc::new(b)], at);
+    let merged = merge(&[Arc::new(a.into()), Arc::new(b.into())], at);
     let brick = merged.iter().find(|(s, _, _)| *s == Surface::Brick).expect("brick");
     assert_eq!(brick.2, 4, "both chunks' walls in one mesh");
     let Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) = brick.1.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!("positions") };

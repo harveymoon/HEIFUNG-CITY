@@ -91,7 +91,7 @@ fn wheel(d: NearDetail, r: f32, w: f32, s: f32, m: &VehicleModel, truck: Option<
     };
     let ratio = if truck.is_some() { 0.60 } else { 0.665 + if m.class == VehicleClass::Cheap { -0.045 } else { 0.02 } };
     let rr = r * ratio;
-    let tire = |ao: f32| part(RUBBER_BLACK, kind::TYRE, ao);
+    let tire = |ao: f32| part(RUBBER_BLACK, kind::TIRE, ao);
     // ── the tire: inner shoulder, tread, outer shoulder, sidewall ──
     let side = r - rr;
     if close {
@@ -115,7 +115,7 @@ fn wheel(d: NearDetail, r: f32, w: f32, s: f32, m: &VehicleModel, truck: Option<
                 // Each a few strokes: an upright, and bars at its ends.
                 let mut stroke = |a0: f32, a1: f32, t0: f32, t1: f32| {
                     let p = |a: f32, t: f32| (Vec3::new(a.cos(), a.sin(), 0.0) * at(t) + out * (h + 0.0052), out);
-                    strip4(&mut o, [p(a + a0, t0), p(a + a1, t0), p(a + a1, t1), p(a + a0, t1)], part([0.050, 0.050, 0.052], kind::TYRE, 1.0));
+                    strip4(&mut o, [p(a + a0, t0), p(a + a1, t0), p(a + a1, t1), p(a + a0, t1)], part([0.050, 0.050, 0.052], kind::TIRE, 1.0));
                 };
                 stroke(0.0, 0.016, 0.42, 0.60);
                 if k & 1 != 0 { stroke(0.0, 0.056, 0.57, 0.60) }

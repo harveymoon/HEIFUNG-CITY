@@ -439,7 +439,7 @@ pub(super) fn fire_engine(b: &mut B) {
     puff(&mut one.body, Vec3::new(rx - 0.02, 0.38, 0.0), ID, Vec3::new(0.05, 0.085, hw - 0.10), 0.02, 1, plastic(1.0));
     let gold = [0.62, 0.42, 0.10];
     for side in [-1.0f32, 1.0] {
-        marks::letters(&mut one.body, Vec3::new((rx + x1) * 0.5, 2.61, side * (hw + 0.002)), Vec3::Z * side, 4.6, 0.20, "CITY FIRE BRIGADE", gold);
+        marks::letters(&mut one.body, Vec3::new((rx + x1) * 0.5, 2.61, side * (hw + 0.002)), Vec3::Z * side, 4.6, 0.20, "CITY FIRE DEPARTMENT", gold);
         marks::letters(&mut one.body, Vec3::new(fx - 0.82, 1.50, side * (hw - 0.02 + 0.002)), Vec3::Z * side, 0.62, 0.20, "FIRE", gold);
     }
     marks::letters(&mut one.body, Vec3::new(rx - 0.002, 2.52, 0.0), -Vec3::X, 1.2, 0.17, "LADDER 7", gold);

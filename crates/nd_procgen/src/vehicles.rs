@@ -325,7 +325,7 @@ pub const NEON: [[f32; 3]; PAINTS as usize] = [
 ];
 
 const GLASS: [f32; 3] = [0.05, 0.07, 0.10];
-const TYRE: [f32; 3] = [0.035, 0.035, 0.04];
+const TIRE: [f32; 3] = [0.035, 0.035, 0.04];
 const TRIM: [f32; 3] = [0.06, 0.06, 0.07];
 const CHROME: [f32; 3] = [0.85, 0.86, 0.9];
 const RUST: [f32; 3] = [0.30, 0.12, 0.05];
@@ -627,6 +627,14 @@ impl B<'_> {
         ext_into(&mut self.body, pts, hw, col);
     }
 
+    /// [r45-polish] What `draw` adds to the body is canvas: it shines no more
+    /// than cloth does, whatever its color.
+    fn canvas(&mut self, draw: impl FnOnce(&mut Self)) {
+        let from = self.body.colors.len();
+        draw(self);
+        self.body.colors[from..].iter_mut().for_each(|c| *c = skin::part([c[0], c[1], c[2]], near::kind::FABRIC, 1.0));
+    }
+
     fn bx(&mut self, c: (f32, f32, f32), s: (f32, f32, f32), col: [f32; 3]) {
         if self.near.is_some_and(|d| d.close()) {
             // [r45-cars] Up close no edge is a knife's.
@@ -674,12 +682,12 @@ impl B<'_> {
         self.lamp(x, y, -z, w, h, dir, col);
     }
 
-    /// A pair of wheels on an axle at `x`, tyre outer faces at `|z| = hw`.
+    /// A pair of wheels on an axle at `x`, tire outer faces at `|z| = hw`.
     fn axle(&mut self, x: f32, hw: f32, r: f32, w: f32) {
         self.note_axle(x);
         if !self.detail {
             // Parked at low detail: one dark block per axle.
-            self.body.boxed(Vec3::new(x, r * 0.9, 0.0), Vec3::new(r * 1.8, r * 1.8, hw * 2.0), 0.0, c4(TYRE));
+            self.body.boxed(Vec3::new(x, r * 0.9, 0.0), Vec3::new(r * 1.8, r * 1.8, hw * 2.0), 0.0, c4(TIRE));
             return;
         }
         if let Some(d) = self.near {
@@ -696,7 +704,7 @@ impl B<'_> {
         let sides = 8;
         for s in [-1.0f32, 1.0] {
             let z = s * (hw - w * 0.5);
-            self.body.pipe(Vec2::new(x, z), Vec2::Y, w, r, r, sides, c4(TYRE));
+            self.body.pipe(Vec2::new(x, z), Vec2::Y, w, r, r, sides, c4(TIRE));
             let hub = if self.m.class == VehicleClass::Cheap && self.m.wear >= 2 { mul(TRIM, 1.5) } else if self.m.class == VehicleClass::Expensive || self.m.tuned { CHROME } else { [0.4, 0.4, 0.42] };
             self.body.decal(Vec3::new(x, r, s * (hw + 0.006)), Vec3::X, Vec3::Y, r * 1.1, r * 1.1, Vec3::Z * s, c4(hub));
         }
@@ -908,7 +916,7 @@ struct CarDims {
     cab_r: f32,
     roof_r: f32,
     rear_top: f32,
-    /// Wheel radius, tyre width, the tyres' outer faces, the axles.
+    /// Wheel radius, tire width, the tires' outer faces, the axles.
     r: f32,
     ww: f32,
     whw: f32,
@@ -1609,7 +1617,7 @@ fn curtainsider(b: &mut B, col: [f32; 3]) {
         mix(col, [0.2, 0.2, 0.22], 0.3)
     };
     if b.near.is_none() {
-        b.ext(&[(rx, 1.03), (cr - 0.1, 1.03), (cr - 0.1, top), (rx, top)], hw, tarp);
+        b.canvas(|b| b.ext(&[(rx, 1.03), (cr - 0.1, 1.03), (cr - 0.1, top), (rx, top)], hw, tarp));
         // Roof rail and floor rail in steel.
         b.bx(((rx + cr) * 0.5, top - 0.05, 0.0), (cr - rx - 0.1, 0.12, hw * 2.04), if military { mul(tarp, 0.8) } else { [0.6, 0.6, 0.62] });
         b.bx(((rx + cr) * 0.5, 1.08, 0.0), (cr - rx - 0.1, 0.15, hw * 2.04), [0.4, 0.4, 0.42]);
@@ -1681,7 +1689,7 @@ pub fn straddle_carrier_mesh() -> MeshData {
     for x in [-hl, hl] {
         for z in [-hw, hw] {
             m.boxed(Vec3::new(x, h * 0.5 + 0.4, z), Vec3::new(0.55, h - 0.8, 0.55), 0.0, c4(paint));
-            m.boxed(Vec3::new(x, 0.5, z), Vec3::new(1.1, 1.0, 0.5), 0.0, c4(TYRE));
+            m.boxed(Vec3::new(x, 0.5, z), Vec3::new(1.1, 1.0, 0.5), 0.0, c4(TIRE));
         }
         // Cross beam over each pair of legs.
         m.boxed(Vec3::new(x, h - 0.2, 0.0), Vec3::new(0.7, 0.7, hw * 2.0 + 0.5), 0.0, c4(paint));
@@ -1888,7 +1896,7 @@ fn curtain_trailer(b: &mut B, rx: f32, front: f32, drive: f32, col: [f32; 3]) {
     // was a container's height, 3.74 m.
     let (cb, ct) = (1.15, 4.0);
     if b.near.is_none() {
-        b.ext(&[(rx, cb), (front, cb), (front, ct), (rx, ct)], crate::CONTAINER_W * 0.5, curtain);
+        b.canvas(|b| b.ext(&[(rx, cb), (front, cb), (front, ct), (rx, ct)], crate::CONTAINER_W * 0.5, curtain));
     }
     if b.detail && b.near.is_none() {
         for i in 1..6 {
@@ -2064,7 +2072,7 @@ fn bot(b: &mut B, col: [f32; 3]) {
     b.ext(&[(-0.34, 0.56), (0.24, 0.56), (0.2, 0.6), (-0.3, 0.6)], hw - 0.04, mul(shell, 0.85));
     for x in [-0.28f32, 0.0, 0.28] {
         for s in [-1.0f32, 1.0] {
-            b.body.pipe(Vec2::new(x, s * (hw - 0.01)), Vec2::Y, 0.07, 0.1, 0.1, 6, c4(TYRE));
+            b.body.pipe(Vec2::new(x, s * (hw - 0.01)), Vec2::Y, 0.07, 0.1, 0.1, 6, c4(TIRE));
         }
     }
     // Flag on a whip.
@@ -2247,7 +2255,7 @@ fn food_truck(b: &mut B, col: [f32; 3]) {
         b.axle(-1.05, 0.80, r, 0.18);
         match b.near {
             Some(d) => rims::single(b, d, fx - 0.42, r, 0.15),
-            None => b.body.pipe(Vec2::new(fx - 0.42, 0.0), Vec2::Y, 0.15, r, r, 8, c4(TYRE)),
+            None => b.body.pipe(Vec2::new(fx - 0.42, 0.0), Vec2::Y, 0.15, r, r, 8, c4(TIRE)),
         }
         b.lamps(-1.62, 0.66, 0.62, 0.15, 0.09, -1.0, TAIL);
         b.wear_marks(-1.5, 0.6, 0.55, 0.9, 0.78, col);
@@ -2996,7 +3004,7 @@ mod tests {
         assert!(dirs.len() > fd.len() * 3, "near {} normal directions, far {}", dirs.len(), fd.len());
         let whole = v.body_with_wheels();
         let kinds: Vec<u8> = whole.uvs.iter().map(|uv| uv[0].round() as u8).collect();
-        for k in [kind::PAINT, kind::GLASS, kind::TYRE, kind::TRIM] {
+        for k in [kind::PAINT, kind::GLASS, kind::TIRE, kind::TRIM] {
             assert!(kinds.contains(&k), "kind {k} missing");
         }
         let fin = paint_finish(&m) as f32;
