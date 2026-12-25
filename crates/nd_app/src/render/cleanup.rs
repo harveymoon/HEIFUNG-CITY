@@ -248,7 +248,7 @@ mod tests {
     fn the_tape_stops_at_a_street() {
         let mut w = nd_sim::World::new(nd_sim::WorldConfig::default());
         w.roads.add_polyline(&[SVec2::new(-200.0, 0.0), SVec2::new(200.0, 0.0)], 1, 1);
-        for off in [0.0, 12.0, 25.0] {
+        for off in [0.0, 6.0, 12.0] {
             let j = nd_sim::world::CleanupJob { id: 1, center: SVec2::new(0.0, off), radius: 30.0, start_tick: 0, hours: 10, done: 5, cost: 0.0, amount: 1.0, contractor: None, firm: String::new(), anchor: None, part: 0.0, crew: None };
             let mut g = Geometry::default();
             fence(&w, &j, |_| 0.0, &mut g);

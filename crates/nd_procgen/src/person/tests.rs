@@ -409,6 +409,48 @@ fn hands_and_feet_reach_what_they_hold() {
     assert!(hose.iter().flatten().all(|off| *off < 0.05), "hands off the hose at {:?}: {hose:?}", Tilt::ALL);
 }
 
+/// Whoever is under an umbrella has its shaft beside the face, not in it,
+/// whichever way they look and whatever they wear on the head, and their head
+/// under the canopy.
+#[test]
+fn an_umbrellas_shaft_goes_up_beside_the_face() {
+    let mut near = (f32::MAX, String::new());
+    for (n, k) in bodies().into_iter().enumerate() {
+        // (Hair styles with and without a cap or a beanie.)
+        let k = PersonKey { style: n as u8 % 7, hair: n as u8 % 9, ..k };
+        for hood_up in [false, true] {
+            let key = NearKey { base: k, extras: NearExtras { hood_up, ..plain() }, face: 1 };
+            let (rest, rig) = (Look::near(&key).mesh(Level::Near), Look::rig_of(&k, hood_up));
+            let head: Vec<usize> = (0..rest.positions.len()).filter(|i| body::unpack_aux(rest.aux[*i]).0[0] == bone::HEAD).collect();
+            for i in 0..24u32 {
+                let a = Act { umbrella: true, pace: (i % 3) as f32 * 0.5, phase: i as f32 / 24.0, time: i as f32 * 1.7, seed: 7 + i, old: k.years > 70, ..Act::default() };
+                let b = pose::bones(&rig, &a);
+                let mut m = rest.clone();
+                pose::bake(&mut m, &b);
+                let (from, to) = (b[pose::UMBRELLA].at(Vec3::ZERO), b[pose::UMBRELLA].at(Vec3::Y * 0.80));
+                for v in &head {
+                    let p = Vec3::from(m.positions[*v]);
+                    let along = ((p - from).dot(to - from) / (to - from).length_squared()).clamp(0.0, 1.0);
+                    let d = p.distance(from.lerp(to, along));
+                    if d < near.0 {
+                        near = (d, format!("{k:?} hood {hood_up} act {i}: {p} by the shaft"));
+                    }
+                    let off = glam::Vec2::new(p.x - to.x, p.z - to.z).length();
+                    assert!(off < 0.52, "{k:?}: {p} out in the rain");
+                }
+                for t in m.indices.chunks(3).filter(|t| t.iter().all(|v| body::unpack_aux(rest.aux[*v as usize]).0[0] == bone::HEAD)) {
+                    let [p, q, r] = [0, 1, 2].map(|j| Vec3::from(m.positions[t[j] as usize]));
+                    let side = |p: Vec3, q: Vec3, r: Vec3, s: Vec3| (q - p).cross(r - p).dot(s - p).signum();
+                    let through = side(p, q, r, from) != side(p, q, r, to) && side(from, to, p, q) == side(from, to, q, r) && side(from, to, q, r) == side(from, to, r, p);
+                    assert!(!through, "{k:?} hood {hood_up} act {i}: the shaft goes through the head at {p}");
+                }
+            }
+        }
+    }
+    println!("nearest: {} m, {}", near.0, near.1);
+    assert!(near.0 > 0.015, "{} m: {}", near.0, near.1);
+}
+
 /// Nothing tears or balloons: the near mesh's edges keep their length within
 /// reason in every pose (skin and cloth stretch over a bent joint, most of all
 /// the seat of someone who sits on the ground, but a limb that came off or

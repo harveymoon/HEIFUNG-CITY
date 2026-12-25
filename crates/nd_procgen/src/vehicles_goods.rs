@@ -117,11 +117,16 @@ pub(super) fn flask_carrier(b: &mut B, col: [f32; 3]) {
         super::loads::cask(b, c0, c1, deck, r, hw);
     } else {
         b.bx(((rx + cr) * 0.5 - 0.2, deck, 0.0), (cr - rx - 0.6, 0.25, hw * 2.0), [0.18, 0.18, 0.2]);
-        b.bx((cr - 0.4, 1.1, 0.0), (0.5, 0.5, hw * 1.6), [0.18, 0.18, 0.2]);
+        // (Blocks open below, where the deck hides it, and under the cask.)
+        let mut block = |x: f32, (y0, y1): (f32, f32), (l, w): (f32, f32), top: bool, c: [f32; 3]| {
+            let ring = |y: f32| [(0.5f32, -0.5f32), (-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map(|(u, v)| Vec3::new(x + u * l, y, v * w));
+            b.body.frustum_capped(&ring(y0), &ring(y1), false, top, c4(c));
+        };
+        block(cr - 0.4, (0.85, 1.35), (0.5, hw * 1.6), true, [0.18, 0.18, 0.2]);
         // The cradle and the cask: gray steel between two white shock
         // absorbers, yellow bands.
         for x in [c0 + 0.72, c1 - 0.72] {
-            b.bx((x, deck + 0.40, 0.0), (0.35, 0.6, hw * 1.7), [0.25, 0.25, 0.28]);
+            block(x, (deck + 0.10, deck + 0.70), (0.35, hw * 1.7), false, [0.25, 0.25, 0.28]);
         }
         let mid = (c0 + c1) * 0.5;
         let at = |x: f32| Vec3::new(x, deck + 0.25 + r, 0.0);

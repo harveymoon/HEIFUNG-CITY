@@ -782,17 +782,28 @@ fn telling(p: &mut Poser, a: &Act) {
 
 /// The right hand holds an umbrella upright before the shoulder.
 fn holding_up(p: &mut Poser) {
-    let (grip, fingers, palm) = umbrella_grip(p.rig, p.at[bone::CHEST]);
+    let (grip, fingers, palm) = umbrella_grip(p.rig, p.at[bone::CHEST], p.at[bone::HEAD]);
     let wrist = p.wrist_for(1, grip, fingers, palm);
     p.reach(1, wrist, Vec3::new(-0.30, -1.0, 0.25), Some((fingers, palm)));
     p.fingers(1, 1.25, 1.35, 0.55);
 }
 
-/// Where an umbrella's grip is, the fingers around it and the palm's way: its
-/// shaft runs straight up through it.
-fn umbrella_grip(rig: &Rig, chest: Vec3) -> (Vec3, Vec3, Vec3) {
+/// Where an umbrella's grip is, the fingers around it and the palm's way: at
+/// the shoulder's height, its shaft ([`umbrella_turn`]) going up past the
+/// right eye, a hand's breadth before it and beside it. [r45-polish] Measured
+/// from the head: a child's is nearly as big as a grown-up's, and by the
+/// length of its legs the shaft went in at the chin and out at the forehead.
+fn umbrella_grip(rig: &Rig, chest: Vec3, head: Vec3) -> (Vec3, Vec3, Vec3) {
     let size = rig.leg() / 0.85;
-    (chest + Vec3::new(0.215, 0.055, 0.105) * size, Vec3::new(0.80, 0.10, -0.59).normalize(), Vec3::new(-0.59, 0.0, -0.80).normalize())
+    let by = head + rig.point[point::EYE[1]] - rig.joint[bone::HEAD] + Vec3::new(0.13, 0.0, 0.09);
+    let up = umbrella_turn(0.0) * Vec3::Y;
+    let y = chest.y + 0.055 * size;
+    (by + up * ((y - by.y) / up.y), Vec3::new(0.80, 0.10, -0.59).normalize(), Vec3::new(-0.59, 0.0, -0.80).normalize())
+}
+
+/// How an umbrella leans: back over the head and in over the other shoulder.
+fn umbrella_turn(sway: f32) -> Quat {
+    lean(-0.10 + 0.02 * sway) * tilt(-0.10)
 }
 
 /// On a bench, the hands on the thighs; or in a machine's seat, upright, the
@@ -1287,7 +1298,7 @@ fn finish(rig: &Rig, a: &Act, pose: Pose) -> Bones {
         let palm = |s: usize| out[bone::SIDE[s] + bone::HAND].at(rig.side_point(s, point::PALM));
         let swing = (a.phase * TAU + 0.4).sin() * 0.13 * a.pace;
         (out[UMBRELLA], out[HANDBAG]) = (
-            Joint { q: lean(-0.10 + 0.02 * wander(a.seed, 61, a.time, 3.0, 1.5)) * tilt(-0.10), t: palm(1) },
+            Joint { q: umbrella_turn(wander(a.seed, 61, a.time, 3.0, 1.5)), t: palm(1) },
             Joint { q: lean(swing), t: palm(0) },
         );
         return out;

@@ -141,7 +141,7 @@ fn main() {
             ..default()
         }))
         .add_plugins((gamepad::SafeGamepadPlugin, swapchain::SwapchainGuardPlugin))
-        .add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default())
+        .add_plugins((bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(), bevy::render::diagnostic::MeshAllocatorDiagnosticPlugin))
         .add_plugins(frame_stats::FrameStatsPlugin)
         // [r20-photo] `ND_GPU_TIMING=1`: Bevy's render diagnostics (GPU timestamp
         // queries per render pass, DX12/Vulkan); `frame_stats` reports them as `gpu`.

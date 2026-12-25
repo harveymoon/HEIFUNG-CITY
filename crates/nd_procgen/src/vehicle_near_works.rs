@@ -11,6 +11,17 @@ use super::*;
 use glam::Quat;
 use std::f32::consts::FRAC_PI_2;
 
+/// What moves on a working truck is this yellow.
+pub(super) const YELLOW: [f32; 3] = [0.72, 0.42, 0.02];
+/// A tow truck's deck, plated.
+pub(super) const TOW_DECK: [f32; 3] = [0.24, 0.245, 0.25];
+/// Between which heights a garbage truck's hopper is open.
+pub(super) const MOUTH: (f32, f32) = (0.98, 1.98);
+
+/// The bottom of the hopper: worn steel in the dark.
+pub(super) fn trough() -> [f32; 4] {
+    part([0.10, 0.095, 0.085], kind::ROUGH, 0.16)
+}
 
 fn flat(v: f32) -> Curve {
     Curve::new(&[(0.0, v), (9.0, v)])
@@ -118,7 +129,7 @@ pub(super) fn packer(b: &mut B, rx: f32, (x1, y0): (f32, f32), hw: f32, col: [f3
     let gc = paint(mul(col, 0.78));
     on(&gate, close, step, |bx| {
         let (mut o, mut one) = (Out::default(), Out::default());
-        let mouth = half_rect(hw - 0.24, hw - 0.24, (0.98, 1.98), 0.05);
+        let mouth = half_rect(hw - 0.24, hw - 0.24, MOUTH, 0.05);
         let end = bx.l.end(gate.y0, false);
         bx.side.panel(&mut o.body, &dense(&bx.l.side(gate.y0, &[], close), bx.seg), gc, 0.0, None, false);
         bx.front.panel(&mut o.body, &dense(&bx.l.end(gate.y0, true), bx.seg), gc, 0.0, None, false);
@@ -129,7 +140,7 @@ pub(super) fn packer(b: &mut B, rx: f32, (x1, y0): (f32, f32), hw: f32, col: [f3
         let ring = dense(&mouth, bx.seg);
         let q: Vec<Vec2> = ring.iter().map(|p| p.q).collect();
         let small: Vec<Pt> = inset(&q, 0.03).iter().map(|q| open(q.x.max(0.0), q.y)).collect();
-        bx.back.panel(&mut o.body, &small, part([0.10, 0.095, 0.085], kind::ROUGH, 0.16), -0.55, None, false);
+        bx.back.panel(&mut o.body, &small, trough(), -0.55, None, false);
         walls(&bx.back, &mut o.body, &ring, 0.0, 0.56, part([0.16, 0.155, 0.145], kind::ALLOY, 0.35));
         o.both(b);
         // The blade, half way down, on its two rams.
@@ -141,7 +152,7 @@ pub(super) fn packer(b: &mut B, rx: f32, (x1, y0): (f32, f32), hw: f32, col: [f3
         one.once(b);
     });
     // ── the lip, the lift with its comb, grab rails and steps ──
-    let yellow = part([0.72, 0.42, 0.02], kind::PAINT, 1.0);
+    let yellow = part(YELLOW, kind::PAINT, 1.0);
     puff(&mut b.body, Vec3::new(rx - 0.03, 0.95, 0.0), ID, Vec3::new(0.050, 0.055, hw - 0.14), 0.018, 1, steel(0.9));
     puff(&mut b.body, Vec3::new(rx - 0.11, 1.06, 0.0), ID, Vec3::new(0.030, 0.045, hw - 0.26), 0.012, 1, yellow);
     if close {
@@ -155,6 +166,11 @@ pub(super) fn packer(b: &mut B, rx: f32, (x1, y0): (f32, f32), hw: f32, col: [f3
         puff(&mut b.body, Vec3::new(rx + 0.02, 0.40, s * (hw - 0.22)), ID, Vec3::new(0.16, 0.018, 0.20), 0.010, 1, steel(0.9));
         hose(&mut b.body, &[(Vec3::new(rx + 0.10, 0.40, s * (hw - 0.22)), 0.022), (Vec3::new(rx + 0.14, 0.70, s * (hw - 0.22)), 0.022)], 6, false, plastic(0.8));
     }
+    packer_warning(b, rx, hw);
+}
+
+/// The stripes under a garbage truck's hopper.
+pub(super) fn packer_warning(b: &mut B, rx: f32, hw: f32) {
     super::marks::chevrons(b, rx + 0.004, 0.78, hw * 1.3, 0.26, [0.55, 0.03, 0.02], [0.70, 0.70, 0.68]);
 }
 
@@ -251,7 +267,7 @@ pub(super) fn tow_deck(b: &mut B, rx: f32, cr: f32, hw: f32, deck: f32, col: [f3
     let (x0, x1) = (rx + 0.02, cr - 0.12);
     let mid = (x0 + x1) * 0.5;
     let half = (x1 - x0) * 0.5;
-    let plate = part([0.24, 0.245, 0.25], kind::ALLOY, 1.0);
+    let plate = part(TOW_DECK, kind::ALLOY, 1.0);
     puff(&mut b.body, Vec3::new(mid, deck, 0.0), ID, Vec3::new(half, 0.045, hw - 0.06), 0.012, 1, plate);
     if close {
         // Tread bars across it: ridges of two slopes.
@@ -297,7 +313,7 @@ pub(super) fn tow_deck(b: &mut B, rx: f32, cr: f32, hw: f32, deck: f32, col: [f3
     turned(&mut b.body, end + Vec3::new(0.0, -0.02, -0.035), Vec3::Z, &[(0.0, 0.0, false), (0.0, 0.115, true), (0.02, 0.115, true), (0.030, 0.092, false), (0.040, 0.092, false), (0.050, 0.115, true), (0.070, 0.115, true), (0.070, 0.0, false)], round + 6, steel(1.0));
     let drop = Vec3::new(end.x - 0.10, deck + 0.52, 0.0);
     hose(&mut b.body, &[(foot + Vec3::new(0.05, 0.52, 0.0), 0.007), (end + Vec3::new(0.05, 0.10, 0.0), 0.007), (end + Vec3::new(-0.10, 0.0, 0.0), 0.007), (drop, 0.007)], 5, false, steel(1.0));
-    let yellow = part([0.72, 0.42, 0.02], kind::PAINT, 1.0);
+    let yellow = part(YELLOW, kind::PAINT, 1.0);
     puff(&mut b.body, drop - Vec3::Y * 0.07, ID, Vec3::new(0.055, 0.085, 0.035), 0.02, 1, yellow);
     let hook: Vec<(Vec3, f32)> = (0..=10).map(|i| i as f32 / 10.0 * 4.1).map(|t| (drop + Vec3::new(0.055 * (t - 0.3).sin(), -0.235 + 0.060 * (t - 0.3).cos(), 0.0), 0.017 - 0.0009 * t)).collect();
     hose(&mut b.body, &hook, 7, true, steel(1.0));
@@ -314,6 +330,11 @@ pub(super) fn tow_deck(b: &mut B, rx: f32, cr: f32, hw: f32, deck: f32, col: [f3
             puff(&mut b.body, Vec3::new(rx + 0.42, deck - 0.64, s * (hw - 0.13)), ID, Vec3::new(0.19, 0.022, 0.13), 0.010, 1, plastic(0.9));
         }
     }
+    tow_warning(b, rx, deck, hw);
+}
+
+/// The stripes along the back edge of a tow truck's deck.
+pub(super) fn tow_warning(b: &mut B, rx: f32, deck: f32, hw: f32) {
     super::marks::chevrons(b, rx + 0.010, deck - 0.01, hw * 1.75, 0.14, [0.55, 0.03, 0.02], [0.72, 0.60, 0.05]);
 }
 
