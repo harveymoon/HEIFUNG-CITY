@@ -98,7 +98,7 @@ pub(super) fn stain_share(s: Surface) -> f32 {
 
 /// [r42-look] (B21) The street's light at the foot of a wall at night:
 /// sodium lamps, shop fronts, headlights.
-const STREET_RGB: [f32; 3] = [0.56, 0.36, 0.205];
+pub(super) const STREET_RGB: [f32; 3] = [0.56, 0.36, 0.205];
 
 /// [r42-look] The street's light on the walls at `daylight`: with the lamps
 /// (`street_look::lamp_night`), in 24 steps (each a write of every

@@ -762,6 +762,11 @@ impl MeshData {
     pub fn append_transformed(&mut self, src: &MeshData, at: Vec3, yaw: f32) {
         let (s, c) = yaw.sin_cos();
         let rot = |p: [f32; 3]| -> [f32; 3] { [p[0] * c - p[2] * s, p[1], p[0] * s + p[2] * c] };
+        self.append_turned(src, at, rot);
+    }
+
+    /// Copy `src` in turned by `rot` and moved to `at`.
+    pub fn append_turned(&mut self, src: &MeshData, at: Vec3, rot: impl Fn([f32; 3]) -> [f32; 3]) {
         let base = self.positions.len() as u32;
         for (i, p) in src.positions.iter().enumerate() {
             let r = rot(*p);

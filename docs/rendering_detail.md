@@ -47,11 +47,16 @@ prop from the library. Don't add a private fade or a private bike.
    The bicycle, the tree family, the bench, the bin, planters and pots, the
    garments and washing runs are built there once. Look differences are
    parameters, not copies:
-   - `bicycle(g, Pose, Bike { frame, scale, fine, cargo })`: the household
-     layer's fine bike (tyre rings, spokes), a rack's coarse one (solid
-     wheels), a child's (scale 0.58), a cargo bike (box in front). Used by
+   - `bicycle(g, Pose, Bike { frame, cargo })`: a rack's coarse bike (open
+     rings, thin tubes), or a cargo bike with a box in front. Used by
      solarpunk racks and the cargo-bike depot, the bike shop, glass-campus
-     racks and the yards.
+     racks. [r45-polish] In the city it goes to `Geometry::bikes` and stands
+     as an entity like those at the sim's racks (`render/bike_racks.rs`).
+     `bicycle_close` is the one riders ride (`person::props::bicycle`), for
+     whatever stands beside someone: parked bikes near the eye and a
+     household's by its door.
+   - `bench`: room for three between the armrests, which stand 0.87 m from
+     the middle (test `the_armrests_leave_room_for_those_beside_them`).
    - `tree(g, w, y, TreeKind, h, canopy, bark, leaf)`: Round, Conifer, Palm,
      Dead, Ball (the dome and capsule looks' clipped tree). `climate_tree`
      picks the kind by climate; parks, grounds, vacant lots, megablock
@@ -100,12 +105,13 @@ prop from the library. Don't add a private fade or a private bike.
 | Parks | `buildings/park.rs` via `render/lots.rs sync_parks` | lawns, paths, features, trees; benches, bins and litter | benches, bins, litter Near; trees their own ([r46-trees]); the rest base | one set of meshes per park |
 | Vacant lots | `nd_procgen::vacant` via `render/lots.rs sync_vacant` | dirt, weeds, fences, tagged walls; rubbish, tyres, scrap, the parklet bench and bin | junk, bench, bin Near; the rest base | merged per chunk |
 | Murals and gardens | `nd_procgen::social`, `render/social.rs` | murals (base), garden beds (base), plants and water butt | plants Near | merged per 4-chunk cell |
-| Undercroft | `nd_procgen::undercroft`, `render/undercroft.rs` | market bays under the decks | their Mid/Near layers | one set |
+| Undercroft | `nd_procgen::undercroft`, `render/undercroft.rs` | market bays under the decks, none on a building site (`on_a_site`) | their Mid/Near layers | one set |
 | Skid row | `nd_procgen::society`, `render/society.rs` | camps, RVs, trash | base (see todo) | merged per cell |
 | Street look | `render/street_look.rs` | real lamp lights (nearest the view, 320 m reach; [r46-estates] the lamp posts on lots too, dimmer; [r46-boats] the docks' lanterns and the boats' own lamps), ground light pools, wet roads | lights: own pool by count, not a detail band | |
 | Worn paths | `render/foot_wear.rs` | worn-ground masks on soft ground and paving | none (a texture) | a sheet per tile |
-| Vehicles [r17-cars] [r45-cars] | `nd_procgen::vehicles` (far), `vehicle_near*.rs` (near and closest); `render/vehicles.rs`, `render/close_cars.rs`, `render/car_paint.rs` | every moving, parked, waiting and towed vehicle | its own ranges: the closest model within about 34 m (`close_cars::reach`), the near model to 90 m (`near_range`), the far one beyond, cross-faded | one mesh per variant and model, one paint material for all bodies and one for all panes: Bevy batches each variant |
+| Vehicles [r17-cars] [r45-cars] | `nd_procgen::vehicles` (far), `vehicle_near*.rs` (near and closest); `render/vehicles.rs`, `render/close_cars.rs`, `render/car_paint.rs` | every moving, parked, waiting and towed vehicle | its own ranges: the closest model within about 34 m (`close_cars::reach`), the near model to 90 m (`near_range`), the far one beyond, cross-faded | one mesh per variant and model, one paint material for all bodies and one for all panes: Bevy batches each variant. Near models are made when the eye comes near one and let go again (`render/near_cars.rs`) |
 | Boats [r46-boats] | `nd_procgen::terrain::boats` (the models), `render/fleet.rs` (one way to draw a boat, its light and who is aboard), `render/ships.rs`, `render/fishing.rs`, `render/boats.rs` | ferries, car ferries, fishing boats and sampans, freighters, private and emergency boats | the whole boat in the base; rails, ropes, seats' slats, small fittings Mid, Near and Close | one set of meshes per look, shared by every boat of that look; an entity per layer |
+| Parked bikes [r45-polish] | `render/bike_racks.rs`; `Geometry::bikes` (those a building has about it) | the racks, the bikes at them, at poles and by doors | the bike its rider rides to about 20 m (`CLOSE`), a coarse one beyond, within the near band | an entity each, one mesh per frame color |
 | Bridges over water [r42-bridges] | `nd_procgen::bridges`, `render/landscape.rs works_geometry` | decks, beams, piers and footings, trusses, arches, towers, cables, hangers, bulbs and neon in the base; middle rails, gussets, cross bracing Mid; rail posts, joints, bearings, fenders, ladders, cable clamps Near | base, Mid, Near | cells of about 110 m along each bridge (a band is measured to a mesh's middle) |
 | Rail stations and yards [r41-rail] | `buildings/rail.rs` (r41-industry's file); `street/rail_path.rs` | the island platform (two edges, posts, benches, a glass shelter, name boards, a footbridge with stair towers) where a double line has no room across; yard sidings from `RailLink::yard_siding`; the near track bent around an island (`RoadNetwork.rail_bends`) | base (no detail band: the same as the station's near platform) | in the building's chunk mesh; the track in the street mesh |
 | Forest floor [r42-look] | `nd_procgen::terrain::undergrowth`, `render/undergrowth.rs` | only where crowns close over the ground (`Woods::dense`, by crown size), off the ways and the railway by the trees' own rule (`ground::Corridors`): dark leaf litter; ferns, low shrubs, saplings, fallen leaves | litter to 1,500 m (`LITTER_REACH`); undergrowth to `foliage::fade_at` (150 m at High), dissolving | litter one blended mesh per 240 m forest tile; undergrowth instances of six shared clump meshes by 60 m cells, no shadows |
@@ -119,7 +125,7 @@ body, so nobody changes shape at a handover:
 |---|---|---|---|
 | closest | to 10-12 m, the 48 nearest | 8,000-11,500, about 8,900 on average, on a bike up to 12,000 (a face, separate fingers, loose locks, linings) | yes |
 | near | to 30-42 m (orbit), 44-58 m (walk, drive, follow), 360 at most | 1,700-3,050, about 2,150 on average, on a bike up to 3,700 | yes |
-| far | everywhere else, one mesh per `PersonKey` | about 180, a rider with the bike up to 500 | no: stands, sits or rides |
+| far | everywhere else, one mesh per `PersonKey` | about 180, a rider with the bike up to 500 | walks, pedals and stands in poses all share |
 
 **Where a body comes from.** `tools/people/people.py` (run with `python -I`,
 numpy and Pillow) reads MakeHuman's public-domain body data and writes
@@ -143,14 +149,17 @@ only cut where clothes leave it open: no file holds an unclothed body.
   collar, 6 hood, 7 tie); 9 and up is a lining, of the band above 9. Whoever
   leaves a band out (`Garment::without`) leaves out its lining too.
 - **Hair** (`hair.py`): a shell that follows the strands from where they part
-  to the hairline, loose locks over it, and balls and tails. 15 heads of hair
+  to the hairline, loose locks over it, and balls and tails. [r45-polish] Its edge at the
+  forehead is uneven and thins out to skin, its crown is laid in locks, and clipped
+  hair is a shade on the scalp in the picture, not a cap. 15 heads of hair
   and a beard for the sim's seven styles, and two flat cuts for under a hat
   (long hair comes out below it; a raised hood has all of it inside), with
   nothing inside the hats' lines (`CAP`, `BEANIE`). The part of a head that lies
   well under any hair is a band of its own (`SCALP`), left out where there is
   some. A hoodie's hood when it is up is here as well: a dome that goes with the
   head, and cloth from there to the hoodie's neckline that goes more and more
-  with the hoodie, or a bowed head left a gap at the nape.
+  with the hoodie, or a bowed head left a gap at the nape. The shade a lowered hood
+  throws on the back is the hood's own band: up, it is gone with it.
 - **Levels.** The near level is thinned out of the closest one, both halves of
   a face alike (`meshops.decimate(mirror=)`), and lit by the mean normal of all
   that each of its vertices stands for (`write_part`), or a face became a
@@ -184,7 +193,7 @@ only cut where clothes leave it open: no file holds an unclothed body.
 - `props.rs`: bags, phone, umbrella and bike, made on the same bones; straps
   are laid on the clothes as they are worn, pulled tight, and never over what
   is on the head.
-- `pose.rs`: 29 bones and everything a body does (`Doing`: walk or stand with
+- `pose.rs`: 29 bones, seven more for what is carried or ridden, and everything a body does (`Doing`: walk or stand with
   the weight on one leg and look about, phone, talk, bench, ground, ride,
   steering wheel, a hose, a panel, a cab's levers, lying, swimming, cheering, on
   one knee, astride a saddle; plus an umbrella or a bag in hand). A `Stance` in
@@ -192,7 +201,11 @@ only cut where clothes leave it open: no file holds an unclothed body.
   dual quaternions, `between` blends from one thing to the next. Hands keep
   clear of the clothes by how far they stand out (`Girth`); in a skirt one sits
   with the knees together, and what a sitter wears lies flat on the seat
-  (`press`). `person::posed(key, level, act)` bakes a pose into a plain mesh: a
+  (`press`). What hangs around both legs (a coat, a dress, a skirt) goes with neither
+  thigh alone: `look.rs hang` gives its front to the one that leads and its back to the
+  one that trails (`pose::LEAD`, `pose::TAIL`), at every step anew, so no leg comes out
+  through a back hem (test `a_hem_goes_with_both_legs`).
+  `person::posed(key, level, act)` bakes a pose into a plain mesh: a
   driver is
   `posed(&key, Level::Near, &Act { doing: Doing::Drive(wheel), ..default() })`
   with the hips at the origin, and whoever rides astride (a motorcycle, a
@@ -208,7 +221,11 @@ a soft edge light and no shine of its own but on leather, satin and down
 jackets. Skin is redder in its hollows and where light wanes, and pale skin is
 deeper where the sun falls square on it, or it washes out; lips are redder than
 pale skin and more of a plum on deep skin. Pores, brows and stubble are in the
-pictures. Eyes are drawn from texture coordinates. Hair
+pictures. What a face has of them comes as numbers of a few bits each in its vertices'
+tangents: keep them small (test `a_look_is_told_in_small_numbers`), because a
+triangle's corners are run together in 32 bits and a number of 23 bits came out one
+off here and there, which put another face's beard in single pixels.
+Eyes are drawn from texture coordinates. Hair
 shines in a band across its strands; at the closest level it is left out strand
 by strand toward its edge (that material may discard, and the prepass leaves
 out the same strands), at the near level it thins out to skin. Only real lights
@@ -244,6 +261,17 @@ figures' vertex shader over the table instead of a frame's bones, on a plain
 so nobody whirls at 16x; a paused city holds its step) or its way to stand. A near
 figure starts in the far one's step and hands it back (`Gait::phase`). In heat
 vision and the focus views they walk on (`swap.rs`).
+[r45-polish] Riders share a table of their own: one turn of the pedals in 32
+(`gait::TURNS`), and the far bike's cranks turn with the feet (tests
+`a_far_rider_pedals`, `a_far_riders_feet_go_around`). The far figure wears
+the same dyed cloths as the near one and gives no light of its own, so from above
+people are not bright dots.
+
+**In the rain** [r45-polish] (`people_near::near_extras`). Three in four on foot put
+an umbrella up (a dozen cloths, `props::umbrella_cloth`), most in a hoodie its hood,
+on a bike too, and whoever has neither hunches and hurries (`Act::wet`). A walker far
+off has the same umbrella (`people.rs far_umbrella`): it is over the head, or in the
+poses without one drawn to nothing (test `a_far_umbrella_is_over_the_head_or_gone`).
 
 **Everyone else.** Nobody drawn is another kind of figure. Who is out as a
 citizen is drawn by `citizens.rs`, dressed for what they do there (`duty_of`,
@@ -315,8 +343,8 @@ Before/after numbers for the unification are in the r13-detail report
 Every vehicle variant (`vehicles::variant_key`) has three models, built
 once and shared:
 
-- **far** (`vehicles.rs`): the side silhouette extruded across the width,
-  at most `TRI_BUDGET` (600) triangles; drawn beyond 90 m
+- **far** (`vehicles.rs`): the side silhouette extruded across the width, on
+  round wheels, at most `TRI_BUDGET` (600) triangles; drawn beyond 90 m
   (`near_range`; `ND_CAR_NEAR_M` overrides it);
 - **near** (`NearDetail::Near`): 5,000 to 12,000 triangles, from about 34 m
   to the far model;
@@ -341,13 +369,15 @@ parts have to end inside the metal and the glass (test
 The other files: `form` (a car's shape), `car`, `face` (four
 fronts and four backs, picked from the variant), `cab` (vans, trucks' cabs,
 box bodies: `Shell`), `bus`, `heavy` (chassis, box, tank), `works`, `loads`,
-`kitchen`, `service` (police car, ambulance, fire engine), `wedge` (the
+`kitchen`, `service` (police car, ambulance, fire engine), `air` (the sidewalk
+robot, the police and rescue helicopters, the air taxi), `wedge` (the
 angular pickup), `rims`, `marks` (signs, light bars), `kit` (what a tuned or
 worn car wears). `Service` liveries exist for drawing only: no car in the
 sim has one.
 
 **The closest models** (`render/close_cars.rs`) are lent to the vehicles
-within reach of the eye (34 m at High, 20 m at Medium, 14 m at Low), built
+within reach of the eye (34 m at High, 20 m at Medium, 14 m at Low, measured to the
+nearest end of the body, so an 18 m bus is not half dark when its tail is beside you), built
 beside the frame as a car comes near, at most 28 at once (in a jam the reach
 shrinks to that many). Only what is in the picture or just beside it gets one,
 and nothing in a tunnel under the street (`near_eye`); behind you they are
@@ -447,6 +477,15 @@ of it. Until it has been drawn, the middle of its lot stands in.
   crew stands (`CREW_OFF_ENGINE` and more), so the pipe need not point
   straight up; the hose falls out of the engine's panel and lies clear of it
   in one flat bend.
+- *The outriggers* [r45-polish] go out as far as there is room on each side
+  (`fire_scene::outrigger_slides`): all the way over the road, on the curb side
+  to the edge of the street and no farther, as crews do there. So nobody walks
+  through one and none stands in a tree's planter (test
+  `an_engine_short_jacks_at_the_curb`).
+- *Whoever lies hurt* on the street lies to the curb side of where it
+  happened, as far out as it takes to be clear of every vehicle that stands
+  there (`fire_scene::thrown_clear`): a wreck is pushed to the road's edge, and
+  used to stand on them (test `nobody_lies_under_a_wreck`).
 - All of it hangs still while the game is paused, takes fog, and gives way
   softly where it meets something solid (not on Low: no depth picture).
 - The pictures are in `assets/fire` (5.6 MB, Git LFS): a `.reel` is one DDS
@@ -459,7 +498,8 @@ focus, ghost) they count as that car (`swap.rs`).
 All models carry per-vertex part tags for the **car paint**
 (`render/car_paint.rs`): paint finishes (solid, gloss, metallic flakes, pearl,
 matte wrap, worn), glass, chrome, tires, trim, alloy, cloth, leather, lens
-covers, license plates; dirt low on the body by wear and class; a water film
+covers, license plates (each vehicle's own number, `close_cars::Number`, on its near
+model too); dirt low on the body by wear and class; a water film
 and beads in rain (and on melting snow). Rust is a patch of the body's own
 paint that the shader eats out from the middle, so it has to lie on that
 paint: `kit::rust` puts it on a car's arches and door bottoms, and
@@ -490,8 +530,24 @@ is read between its cells (`MELTS` in the shader). After dark the windows in
 those walls are lit, the lamps' pools lie on the mirrored road, and neon signs
 stand on the walls where the city has neon (letters in a frame, their color by
 the place; `ND_CAR_NEON` scales them); a wet road adds a soft light of the
-same colors. The heat, focus and ghost views swap the paint for a stand-in
+same colors. [r45-polish] Only as far as lit signs are really near: the coarse map of
+the street's light (below) says how much of a neon street it is, for panels, glass and
+door mirrors alike, and an empty highway has none (test
+`neon_lies_in_the_road_only_by_lit_signs`). Rain drops are laid on a body as seen
+from above, from the side or from its end, whichever shows that side of it best
+(`laid`; test `drops_are_drops_on_every_side_of_a_body`). The heat, focus and ghost views swap the paint for a stand-in
 copy with the effects off.
+
+**Near models on demand** [r45-polish] (`render/near_cars.rs`). A near model is
+about a megabyte on the graphics card, and a big city has some 500 looks. A vehicle is
+spawned as its far meshes, each knowing what it is up close (`close_cars::CloseUp`);
+the near meshes are hung on it when the eye is within 1.3 times the near range and
+taken off past 1.5 times, and a look nobody has been near for 150 s goes
+(`HANG`, `KEEP`, `LET_GO`). `render.vehicles.looks` in the status counts those
+held. A far mesh alone is drawn at any distance by a visibility range as well: change a
+range, never take one away. Bevy decides whether a mesh dithers when it is given its
+pipeline, and one whose range goes while it is in the picture may stay invisible with
+only its shadow left (people did after a pause, `near_people::alone_range`).
 
 **Built beside the frame.** A variant nobody has seen yet takes 15 ms to
 build near and about 90 ms closest. `VehicleRender::ready` starts that on
@@ -522,6 +578,15 @@ child, for the whole game; keep it until the engine compares the generation.
   0.5 rad (`vehicle_pose::LOCK`). Everything that stands still (curb
   parking, cab ranks, food trucks, lot cars, stunts) wears the body with its
   wheels on.
+- **Machines at work** [r45-polish]. The excavator of the clean-ups and the
+  one that takes a building down are one drawing (`nd_procgen::excavator`):
+  undercarriage, cab, boom and arm. At a clean-up it digs (`dig_pose`), at a
+  demolition it stands (`excavator::stand`) with its bucket on the ground or its
+  jaws at the wall (`Arm`; tests `the_bucket_rests_on_the_ground`,
+  `the_jaws_reach_the_wall_and_stop_there`).
+- **Underglow** shines on the road at two fifths of what the palette's neon
+  gives (`nd_procgen::vehicles`, `underglow`): at full strength it was a searchlight under
+  the car.
 - **Lot cars.** `draw_parked` leaves a car in `Geometry::parked` (not the
   mesh) when the geometry is `live_parked` (the city sets
   `Extras::live_parked`); the chunk spawns each as a `LotCar` entity
@@ -1203,6 +1268,11 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
   (`sky.rs` `overcast_over`). The direct sun falls to under a tenth under a full deck (shadows fade
   rather than switch off); the sun's glare dims with it; broken cloud's moving shadows are `clouds.rs`.
   Before, greying began at 0.72 and light rain fell from a clear blue sky in full sun.
+- **Snow** [r45-polish] (`climate.rs` `Fallout`, `FLAKE_SRC`): the air falls as squares that face the eye,
+  each divided into cells with one flake in each, at a place, of a size and at a drift of its own. So flakes
+  never clump (one of them used to be one square of the mesh, and squares came to lie on each other), and
+  one too small for a pixel gets fainter instead of flickering (tests `snow_does_not_clump`,
+  `a_flake_is_small_and_whole`). Near and far sets hand over between 10 and 16 m.
 - **Sun and moon** [r36-light2]: one directional light does both; the sun fades out over its last few
   degrees (elevation sine 0.08 to 0.02) and the moon in below (0.02 to -0.06), so the swap happens at
   nothing; the dome's glare goes from the sun's colour to an afterglow orange as it sets, and the moon's
@@ -2470,7 +2540,10 @@ the parapets are base mesh (they read from the air), the rest Mid.
   with the distance, from 25 m to 2.2 km.
 - Low tropical hills keep soil and brush on steeper slopes (`LandColours::clings`).
 - Previews, marks, labels and what a click tests lie on `drawn_ground::surface`. Aircraft
-  and their boxes keep the sim's height, which is where they are drawn. A road's hologram
+  and their boxes keep the sim's height, which is where they are drawn. [r45-polish] One that stands on
+  a pad is drawn on the pad's painted deck (`render/air.rs pad_shift`), and `drawn_ground` knows the street
+  that is laid on a bank, so whoever queues at a van there stands on the sidewalk, not in the slope
+  (test `a_street_on_a_bank_carries_who_is_on_it`). A road's hologram
   stays at its planned height and shows its fill down to a gully (`holo::fill_sides`);
   where the ground stands over it (a hill it will be cut into, a planned cut) it is shown
   on top of the ground, not hidden inside (`road_preview_laid`; `RoadPreview::heights`
@@ -2511,6 +2584,15 @@ weathering channel with no grime in it (`weathering::stands_in_street`).
   (`weathering::street_light`, `street_on_wall`): strongest at the foot, on every
   building at any distance. The 40 real lamps nearest the view and every lamp's
   pool on the ground come on top.
+- **People and vehicles by night** [r45-polish] take their share of that same light
+  (`render/street_lit.rs`, one function for all of them in `street_lit_src.rs`:
+  `street_on_body`): people near and far, those behind a car's windows, and the paint.
+  A map of 64 x 64 tiles around the eye, painted with the one the cars mirror, says how
+  much of it there is (strong by a road or before a house, weak in the middle of a
+  park), which way it comes from, and what color the lit signs on the walls near by
+  throw from there. Whoever walked by a lit wall used to be black before it. By day it
+  is off (tests `a_street_lights_those_beside_it`, `a_sign_colors_who_walks_by_it`,
+  `a_house_lights_the_yard_before_it`, `by_day_the_street_gives_none`).
 - **A wide night view** is exposed longer (`look::wide_night_ev`, by the orbit
   distance, up to 1.35 stops); the street and the day are not, nor a map layer
   or heat vision, whose colors are read off a scale.

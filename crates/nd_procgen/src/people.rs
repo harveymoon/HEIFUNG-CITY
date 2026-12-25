@@ -415,9 +415,10 @@ pub fn person_mesh(k: &PersonKey) -> MeshData {
     far(k, true)
 }
 
-/// [r45-walk] The far figure as the city draws it: someone on their feet as
-/// their body was made, each vertex with its bones, to walk and stand by the
-/// poses of [`person::gait`]; anyone else as [`person_mesh`] has them.
+/// [r45-walk] The far figure as the city draws it: someone on their feet or
+/// on a bike as their body was made, each vertex with its bones, to walk,
+/// stand and pedal by the poses of [`person::gait`]; anyone else as
+/// [`person_mesh`] has them.
 pub fn far_figure(k: &PersonKey) -> MeshData {
     far(k, person::gait::Walker::of(k).is_none())
 }
@@ -464,15 +465,50 @@ fn far(k: &PersonKey, for_good: bool) -> MeshData {
             b.tube(from, to, 0.032, person::props::PIPE);
         }
     }
+    let worn = b.m.positions.len();
     if k.ride {
         far_bike(&mut b, k, look.accent);
+    } else if !for_good {
+        far_umbrella(&mut b, person::props::umbrella_cloth(k));
     }
     if !for_good {
-        // What is on their back goes with it.
-        let chest = nd_people::bone::CHEST as u8;
-        m.aux.resize(m.positions.len(), person::body::rig_aux([chest; 4], [255, 0, 0, 0], person::Stuff::Leather));
+        // What is on their back goes with it; a bike holds still, and an
+        // umbrella is there in the poses that have one.
+        for (end, bone) in [(worn, nd_people::bone::CHEST), (m.positions.len(), person::gait::BIKE)] {
+            m.aux.resize(end, person::body::rig_aux([bone as u8; 4], [255, 0, 0, 0], person::Stuff::Leather));
+        }
     }
     m
+}
+
+/// [r45-polish] The umbrella over a far walker, its grip at the origin: a
+/// canopy seen from both sides, and its shaft (the near one's:
+/// [`person::props`]).
+fn far_umbrella(b: &mut Builder, cloth: [f32; 3]) {
+    const PANELS: u32 = 8;
+    let from = b.m.positions.len() as u32;
+    let top = Vec3::new(0.0, 0.82, 0.0);
+    let rim = |i: u32| {
+        let (s, c) = (i as f32 / PANELS as f32 * std::f32::consts::TAU).sin_cos();
+        Vec3::new(c * 0.52, 0.59, s * 0.52)
+    };
+    // (Lit as the round it is.)
+    for (side, k) in [(1.0f32, 1.0f32), (-1.0, 0.45)] {
+        let c = rgba(cloth.map(|v| v * k));
+        for i in 0..=PANELS {
+            let (p, n) = if i == PANELS { (top, Vec3::Y) } else { (rim(i), Vec3::new(rim(i).x, 0.62, rim(i).z).normalize()) };
+            b.m.positions.push(p.into());
+            b.m.normals.push((n * side).into());
+            b.m.colors.push(c);
+            b.m.uvs.push([0.0; 2]);
+        }
+    }
+    let under = from + PANELS + 1;
+    for i in 0..PANELS {
+        let j = (i + 1) % PANELS;
+        b.m.indices.extend([from + PANELS, from + j, from + i, under + PANELS, under + i, under + j]);
+    }
+    b.tube(Vec3::new(0.0, -0.05, 0.0), top, 0.008, [0.10, 0.10, 0.11]);
 }
 
 /// The bike under a far rider: round wheels (a 16-sided tire ring with three
@@ -644,9 +680,14 @@ mod tests {
             let tris = m.indices.len() / 3;
             let budget = if k.ride { MAX_RIDER_TRIS } else if k.tourist || k.duty == Duty::Fire { MAX_LADEN_TRIS } else { MAX_TRIS };
             assert!(tris > 20 && tris <= budget, "{k:?}: {tris} triangles");
-            assert_eq!(m.uvs.len(), m.positions.len());
-            assert_eq!(m.colors.len(), m.positions.len());
-            assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
+            // (As the city draws them, too: the engine cuts all of a mesh to
+            // the shortest of its lists.)
+            for m in [&m, &far_figure(&k)] {
+                for list in [m.normals.len(), m.colors.len(), m.uvs.len()] {
+                    assert_eq!(list, m.positions.len(), "{k:?}");
+                }
+                assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
+            }
             for p in &m.positions {
                 assert!(p.iter().all(|v| v.is_finite()));
                 // (Someone on the ground sits on the hem of their sweater or
@@ -750,7 +791,10 @@ mod tests {
         let bald = HairStyle::ALL.iter().position(|s| *s == HairStyle::Bald).unwrap() as u8;
         for (child, want) in [(false, FIGURE_CROWN_M), (true, CHILD_FIGURE_CROWN_M)] {
             for (build, woman) in [(0, false), (1, false), (2, false), (0, true), (1, true), (2, true)] {
+                // (Most of those the sim calls bald have some hair left.)
                 let k = PersonKey { style: bald, build, child, woman, skin: 3, fav: [0, 1], wear: 1, ..PersonKey::default() };
+                let bare = |k: &PersonKey| !Look::of(k, None).parts().iter().any(|p| p.starts_with("hair") || matches!(*p, "cap" | "beanie"));
+                let k = (0..200u8).map(|i| PersonKey { fav: [i / 14, i % 14], ..k }).find(bare).expect("some shave their heads");
                 let look = Look::of(&k, None);
                 let m = look.mesh(Level::Far);
                 let top = m.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
@@ -772,7 +816,7 @@ mod tests {
     /// knees bend on the way.
     #[test]
     fn the_drawn_crown_is_the_citizens_height() {
-        use crate::people_near::{Carry, NearExtras, NearKey};
+        use crate::people_near::{NearExtras, NearKey};
         let top = |m: &MeshData| m.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
         let mut seen = 0;
         for seed in [1u64, 77, 4242, 0x9E37_79B9] {
@@ -788,7 +832,7 @@ mod tests {
                 let want = look.height_m(age);
                 let far = top(&person_mesh(&k)) * look.stature(age);
                 assert!((-0.05..0.015).contains(&(far - want)), "seed {seed} age {age}: far crown {far:.3} m, height {want:.3} m");
-                let plain = NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false };
+                let plain = NearExtras::NONE;
                 let near = top(&person::posed(&NearKey { base: k, extras: plain, face: 0 }, Level::Near, &Act::default())) * look.stature(age);
                 assert!((-0.035..0.015).contains(&(near - want)), "seed {seed} age {age}: near crown {near:.3} m, height {want:.3} m");
             }
@@ -801,7 +845,7 @@ mod tests {
     /// the size for their height (`bike_wheel_m`), far and near.
     #[test]
     fn a_riders_wheels_are_real_whatever_their_height() {
-        use crate::people_near::{Carry, NearExtras, NearKey};
+        use crate::people_near::{NearExtras, NearKey};
         let mut seen_adult = (f32::MAX, f32::MIN);
         for seed in 0..60u64 {
             for age in [7u8, 10, 13, 16, 18, 30, 50, 70, 85] {
@@ -810,7 +854,7 @@ mod tests {
                 let f = bike_scale(&k);
                 let s = look.stature(age);
                 let want = bike_wheel_m(look.height_m(age), age);
-                let plain = NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false };
+                let plain = NearExtras::NONE;
                 let near = NearKey { base: k, extras: plain, face: 0 };
                 for (which, m) in [("far", person_mesh(&k)), ("near", person::posed(&near, Level::Near, &Act { phase: 0.0, ..person::act_of(&near, 1) }))] {
                     // The rear wheel's top, straight over its axle.

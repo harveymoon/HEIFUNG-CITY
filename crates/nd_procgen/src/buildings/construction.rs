@@ -8,6 +8,7 @@
 use super::kit::hoarding;
 use super::parts::*;
 use super::{Ctx, Extras, Face, Frame};
+use crate::excavator::{Arm, AHEAD};
 use crate::people::{Duty, StandIn, Stance};
 use crate::surface::{Geometry, Surface::*};
 use glam::{Vec2, Vec3};
@@ -1495,7 +1496,7 @@ fn demolition_machine(g: &mut Geometry, c: &Ctx, s: f32, hull: &[Vec2], cut: f32
             let yaw0 = rng_angle(rng);
             let on_slab = |yaw: f32| {
                 let (d, n) = (Vec2::new(yaw.cos(), yaw.sin()), Vec2::new(-yaw.sin(), yaw.cos()));
-                [d * 5.6, d * -2.6, n * 1.8, n * -1.8, d * 2.6 + n * 1.8, d * 2.6 - n * 1.8, d * -2.6 + n * 1.8, d * -2.6 - n * 1.8].iter().all(|o| point_in_polygon(p + *o, &inner))
+                [d * AHEAD, d * -2.6, n * 1.8, n * -1.8, d * 2.6 + n * 1.8, d * 2.6 - n * 1.8, d * -2.6 + n * 1.8, d * -2.6 - n * 1.8].iter().all(|o| point_in_polygon(p + *o, &inner))
             };
             match (0..8).map(|k| yaw0 + k as f32 * std::f32::consts::FRAC_PI_4).find(|&y| on_slab(y)) {
                 Some(yaw) => {
@@ -1536,7 +1537,7 @@ fn demolition_machine(g: &mut Geometry, c: &Ctx, s: f32, hull: &[Vec2], cut: f32
         } else if let Some(p) = random_in_poly(rng, poly, 3.0) {
             // Loading out the last heaps from where the building was.
             let yaw = rng_angle(rng);
-            let tip = p + Vec2::new(yaw.cos(), yaw.sin()) * 5.6;
+            let tip = p + Vec2::new(yaw.cos(), yaw.sin()) * AHEAD;
             if fits(c, p, yaw, clear) && clear(tip) && distance_to_boundary(tip, &c.lot_poly) > 0.6 {
                 excavator(g, c, rng, p, 0.0, yaw, None);
             }
@@ -1659,52 +1660,16 @@ fn fits(c: &Ctx, p: Vec2, yaw: f32, clear: &impl Fn(Vec2) -> bool) -> bool {
     clear(p) && pts.iter().all(|o| c.inside_local(p + *o) && distance_to_boundary(p + *o, &c.lot_poly) > 0.4)
 }
 
-/// A tracked excavator at `p`, standing at height `y`, facing `yaw`
-/// (lot-local). With `reach`, a long demolition arm runs from the cab to
-/// that point and height, ending in a crusher; without, a short digging arm.
-fn excavator(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, y: f32, yaw: f32, reach: Option<(Vec2, f32)>) {
+/// The wreckers' excavator at `p`, standing at height `y`, facing `yaw`
+/// (lot-local): its long arm at `bite` (a point and its height), or loading.
+fn excavator(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, y: f32, yaw: f32, bite: Option<(Vec2, f32)>) {
     let f = &c.frame;
-    let body = c.palette.crane;
-    let dark = mul(c.palette.steel, 0.4);
-    let d = Vec2::new(yaw.cos(), yaw.sin());
-    let n = Vec2::new(-d.y, d.x);
-    // Tracks, turntable, house with counterweight, cab.
-    for side in [-1.0f32, 1.0] {
-        let q = p + n * side * 1.15;
-        f.bx_yaw(g, Matte, q.x, y + 0.45, q.y, Vec3::new(4.4, 0.9, 0.7), dark, yaw);
-    }
-    f.bx_yaw(g, Metal, p.x, y + 1.0, p.y, Vec3::new(1.6, 0.25, 1.6), dark, yaw);
-    f.bx_yaw(g, Matte, p.x, y + 1.7, p.y, Vec3::new(3.0, 1.2, 2.5), body, yaw);
-    let back = p - d * 1.6;
-    f.bx_yaw(g, Matte, back.x, y + 1.6, back.y, Vec3::new(0.6, 1.0, 2.4), mul(body, 0.8), yaw);
-    let cab = p + d * 0.7 + n * 0.75;
-    f.bx_yaw(g, Matte, cab.x, y + 2.9, cab.y, Vec3::new(1.2, 1.4, 0.95), body, yaw);
-    f.bx_yaw(g, Glass, cab.x + d.x * 0.4, y + 3.0, cab.y + d.y * 0.4, Vec3::new(0.5, 1.0, 0.9), c.palette.glass_dark, yaw);
-    let pivot = f.at2(p + d * 1.2 - n * 0.4, y + 2.1);
-    let steel = rgba(mul(body, 0.95));
-    match reach {
-        Some((target, ty)) => {
-            // Stop the crusher just short of the wall.
-            let to = target - (target - p).normalize_or_zero() * 0.8;
-            let tip = f.at2(to, ty);
-            let span = (tip - pivot).length();
-            let elbow = pivot.lerp(tip, 0.45) + Vec3::Y * (span * 0.28).max(1.5);
-            g.part(Matte).tube(pivot, elbow, 0.32, 6, steel);
-            g.part(Matte).tube(elbow, tip, 0.24, 6, steel);
-            g.part(Matte).tube(pivot + Vec3::Y * 0.3, elbow - (elbow - pivot).normalize_or_zero() * 2.0, 0.09, 5, rgba(c.palette.steel));
-            // Crusher jaws.
-            g.part(Metal).boxed(tip - Vec3::Y * 0.4, Vec3::new(0.7, 1.1, 0.5), f.yaw() + yaw, rgba(dark));
-            g.part(Metal).boxed(tip - Vec3::Y * 0.9 + f.dir3(d) * 0.2, Vec3::new(0.25, 0.6, 0.45), f.yaw() + yaw + 0.4, rgba(dark));
-        }
-        None => {
-            let elbow = pivot + f.dir3(d) * 2.6 + Vec3::Y * 1.6;
-            let tip = pivot + f.dir3(d) * 4.0 - Vec3::Y * 1.2;
-            g.part(Matte).tube(pivot, elbow, 0.2, 6, steel);
-            g.part(Matte).tube(elbow, tip, 0.16, 6, steel);
-            let bucket = if rng.random_bool(0.5) { 0.5 } else { 0.7 };
-            g.part(Metal).boxed(tip, Vec3::new(0.7, bucket, 0.8), f.yaw() + yaw, rgba(dark));
-        }
-    }
+    let arm = match bite {
+        // Just short of the wall.
+        Some((target, up)) => Arm::Biting(Vec3::new(target.distance(p) - 0.45, up - y, 0.0)),
+        None => Arm::Loading(rng.random_range(0.0..1.0)),
+    };
+    crate::excavator::stand(g, f.at2(p, y), f.yaw() + yaw, arm);
 }
 
 /// A heap of broken concrete, brick and bent steel.

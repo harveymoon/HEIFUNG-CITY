@@ -46,7 +46,7 @@ impl Out {
 }
 
 fn plain() -> NearExtras {
-    NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }
+    NearExtras::NONE
 }
 
 fn someone(seed: u64, age: u8, class: Tier) -> (NearKey, f32) {
@@ -160,7 +160,7 @@ fn main() {
             let pal = nd_procgen::Palette::default();
             for (i, kind) in BikeKind::ALL.into_iter().enumerate() {
                 let (_, (who, st)) = find(i % 3 == 1, 60 + i as u64 * 211, [24u8, 33, 45, 29, 38, 52, 22, 27][i]);
-                let v = vehicle_mesh_near(&bike_model(kind), &pal, if what == "motorbike" { NearDetail::Close } else { NearDetail::Near }).unwrap();
+                let v = vehicle_mesh_near(&bike_model(kind), &pal, if what == "motorbike" { NearDetail::Close } else { NearDetail::Near });
                 let mut m = v.body_with_wheels();
                 m.append(&v.lights);
                 if let Some(on) = &v.astride {
@@ -179,7 +179,7 @@ fn main() {
             use nd_procgen::vehicles::{bike_model, vehicle_mesh_near, BikeKind, NearDetail};
             let pal = nd_procgen::Palette::default();
             for i in 0..16u64 {
-                let on = vehicle_mesh_near(&bike_model(BikeKind::ALL[(i % 8) as usize]), &pal, NearDetail::Close).unwrap().astride.unwrap();
+                let on = vehicle_mesh_near(&bike_model(BikeKind::ALL[(i % 8) as usize]), &pal, NearDetail::Close).astride.unwrap();
                 let (mut k, st) = someone(700 + i * 53, 18 + (i * 5) as u8, Tier::ALL[(i % 3) as usize]);
                 k.face = (i as u32 % 4) * 7;
                 let mut m = person::astride(&k, st, &on);

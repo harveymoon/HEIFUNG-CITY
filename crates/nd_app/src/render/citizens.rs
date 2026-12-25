@@ -6,6 +6,7 @@ use super::*;
 use bevy::mesh::MeshTag;
 use far_walk::{FarPeople, FarPeopleMaterial, Gait, Wardrobe};
 use nd_procgen::people::{Duty, Stance};
+use nd_procgen::people_near::near_extras;
 use nd_procgen::person::gait::Walker;
 use people::Outdoors;
 
@@ -163,6 +164,8 @@ struct Figures<'a, 'w, 's> {
     f: f32,
     /// Everything a height is read from but the citizen (`height_key`).
     stamp: u64,
+    /// Umbrellas are up (`climate::umbrella_weather`).
+    rain: bool,
 }
 
 impl Figures<'_, '_, '_> {
@@ -218,7 +221,7 @@ impl Figures<'_, '_, '_> {
         let seated = matches!(pose, nd_sim::world::Pose::Bench | nd_sim::world::Pose::SittingKerb);
         let lying = pose == nd_sim::world::Pose::Lying;
         // Thrown clear of the wreck: beside it, not under it.
-        let pos = if lying && crowd.down.contains(&id) { pos + crate::fire_scene::thrown_clear(c) } else { pos };
+        let pos = if lying && crowd.down.contains(&id) { pos + crate::fire_scene::thrown_clear(w, c.pos, c.heading) } else { pos };
         // [r18-motion] In its place abreast, eased over as it changes places
         // (from beside the bike, too).
         let pos = if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() {
@@ -308,7 +311,8 @@ impl Figures<'_, '_, '_> {
         // (The plain stand-in is squashed to sit: `write_figure`.)
         t.scale = Vec3::splat(stature);
         // [r45-walk] Whose steps they take, and whether they are at it.
-        let goes = (Walker::of(&key).filter(|_| !people::plain()), c.prev_pos.distance_squared(c.pos) > 1e-4 && !crowd.spots.contains_key(&id));
+        // (With an umbrella up where their near figure has one.)
+        let goes = (Walker::of(&key).filter(|_| !people::plain()).map(|w| w.under(self.rain && near_extras(&key, c.seed, c.age, true).umbrella)), c.prev_pos.distance_squared(c.pos) > 1e-4 && !crowd.spots.contains_key(&id));
         let settled = *vis == Visibility::Visible && platform == below && way.is_none_or(|x| x.0 == way_h) && kept == Some(&cache) && gait.is_some_and(|g| (g.walker, g.walking) == goes);
         Some(Seen::Drawn(Box::new(Drawn { e, look, seated, stature, pose: t, settled, written, mesh: mesh.0.id(), way: way_h, below, cache, goes })))
     }
@@ -507,8 +511,8 @@ pub(super) fn sync_citizens(
     // [r17-people] Those close enough for a near figure (the nearest
     // first), with their extras: what they carry, umbrellas and hoods
     // up in heavy rain or snow.
+    let rain = climate::umbrella_weather(w, &lighting);
     if near_people::NearPeople::wanted(plain) {
-        let rain = climate::umbrella_weather(w, &lighting);
         let reach2 = near_people::candidate_reach() * near_people::candidate_reach();
         for &(d2, k) in &people.crowd.order {
             if d2 > reach2 {
@@ -526,7 +530,7 @@ pub(super) fn sync_citizens(
             } else {
                 0
             };
-            let extras = nd_procgen::people_near::near_extras(&key, c.seed, c.age, rain);
+            let extras = near_extras(&key, c.seed, c.age, rain);
             near.candidates.push(near_people::NearCandidate { src: e, rank: nd_procgen::hash::hash2(c.seed, 0x756D_6272) as u32, key: nd_procgen::people_near::NearKey { base: key, extras, face: nd_procgen::people_near::face_of(c.seed) }, stature, glow, walking: c.prev_pos.distance_squared(c.pos) > 1e-4, carried: false });
         }
     }
@@ -541,7 +545,7 @@ pub(super) fn sync_citizens(
     // [r44-tick] Each figure looked at on the compute pool (only read), then
     // those that change written here, in the order they were looked at.
     let seen: Vec<Seen> = {
-        let figures = Figures { w, q: &q, crowd: &people.crowd, frustum, eye, f, stamp };
+        let figures = Figures { w, q: &q, crowd: &people.crowd, frustum, eye, f, stamp, rain };
         par_filter_map(&people.crowd.order, 256, |&(_, k)| figures.look(&figures.crowd.outdoors[k as usize]))
     };
     // The figure of each look on screen, asked of the cache once.

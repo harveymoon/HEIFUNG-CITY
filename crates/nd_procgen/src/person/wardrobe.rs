@@ -71,11 +71,12 @@ impl Garment {
             // (A body has a handful of corners from afar: a dark waistband ran
             // down over half a hoodie. There it is what it is sewn to; below a
             // vest it is seen, and stays.)
-            Level::Far if band == CUFFS && main.pattern != Pattern::Vest => main.from_afar(s.uv),
+            Level::Far if (band == CUFFS || self.lit == Some(band)) && main.pattern != Pattern::Vest => main.from_afar(s.uv),
             Level::Far => c.from_afar(s.uv),
             _ => c.color,
         };
-        let lit = s.band < INSIDE && self.lit == Some(band);
+        // (Trim that gives light is seen from close by only.)
+        let lit = s.band < INSIDE && self.lit == Some(band) && s.level != Level::Far;
         // (1: trim, which goes out by day; a phone's screen has 0.)
         let look = if lit { [1.0, 0.0, 0.0, 0.0] } else { c.look(s.tone, s.crease) };
         Painted { color: [rgb[0], rgb[1], rgb[2], s.sky], stuff: if lit { Stuff::Lit } else { self.stuff }, look }
@@ -806,7 +807,7 @@ pub fn dress(k: &PersonKey, h: u64, hood_up: bool) -> Dressed {
         }
     }
     w.covered(&mut on);
-    let bag = if w.t(180) < 0.25 { accent(k.fav[1]) } else if w.t(180) < 0.60 { dyed(k.fav[1]) } else { w.one(181, &[BLACK, BLACK, NAVY, CHARCOAL, OLIVE, [120, 92, 66]]) };
+    let bag = if w.t(180) < 0.08 { accent(k.fav[1]) } else if w.t(180) < 0.45 { dyed(k.fav[1]) } else { w.one(181, &[BLACK, BLACK, NAVY, CHARCOAL, OLIVE, [120, 92, 66]]) };
     let apron = on.iter().map(Garment::main).find(|c| c.pattern == Pattern::Apron).map(|c| c.second);
     Dressed { on, short_sleeves, bare_shins, over_head, accent: worn(bag, k.wear), apron, gloves: None }
 }

@@ -508,7 +508,7 @@ class Beanie(Hat):
 
     def __init__(self, kit, faces):
         crown = kit.ref.v[kit.rig.crown, 1]
-        super().__init__(kit, "beanie", faces, hair.BEANIE, lambda p, far: 0.040 + 0.020 * smoothstep(0.0, 0.14, far) + 0.028 * smoothstep(0.46, 0.38, far), evens=8, turned=0.42, tall=lambda p: 0.17 * smoothstep(crown - 0.60, crown, p[:, 1]) ** 1.5)
+        super().__init__(kit, "beanie", faces, hair.BEANIE, lambda p, far: 0.040 + 0.020 * smoothstep(0.0, 0.14, far) + 0.028 * smoothstep(0.46, 0.38, far), evens=8, turned=0.42, tall=lambda p: 0.05 * smoothstep(crown - 0.60, crown, p[:, 1]) ** 1.5)
 
 
 class Glasses:

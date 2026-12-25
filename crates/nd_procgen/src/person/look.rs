@@ -14,7 +14,7 @@
 //! color's alpha: at the closest level the shader leaves out the strands
 //! beyond that, one by one, which is what makes a hairline.
 
-use super::body::{add_part, packed, unpack_aux, Body, Painted, Painter, Rig, Spot, Stuff};
+use super::body::{add_part, packed, rig_aux_of, unpack_aux, Body, Painted, Painter, Rig, Spot, Stuff};
 use super::cloth::{light, mix, mul, Rgb};
 use super::pose;
 use super::wardrobe::{dress, dress_rider, Dressed, Garment, OverHead};
@@ -156,12 +156,13 @@ fn hair_cut(k: &PersonKey, h: u64, african: f32, over: OverHead) -> (Option<&'st
     };
     let of = |cuts: &[(f32, &'static str)]| cuts.iter().find(|c| t < c.0).unwrap_or(&cuts[cuts.len() - 1]).1;
     let cut = match style {
-        HairStyle::Bald if k.drawn_years() < 40 || t >= 0.55 => return (None, grows),
+        // (Few shave their heads. The rest of those the sim calls bald keep it
+        // clipped, or older men what grows around a bare crown.)
+        HairStyle::Bald if t < if k.woman { 0.12 } else { 0.30 } => return (None, grows),
         HairStyle::Long | HairStyle::Bun if over == OverHead::Hat => "hair_flatlong",
         _ if over != OverHead::Nothing => "hair_flat",
-        // (Hair around a bare crown is how men go bald.)
-        HairStyle::Bald if k.woman => "hair_buzz",
-        HairStyle::Bald => "hair_ring",
+        HairStyle::Bald if k.woman || k.drawn_years() < 45 => of(&[(0.70, "hair_buzz"), (1.0, "hair_crew")]),
+        HairStyle::Bald => of(&[(0.72, "hair_ring"), (1.0, "hair_buzz")]),
         HairStyle::Buzz if k.woman || coily => "hair_buzz",
         HairStyle::Buzz => of(&[(0.45, "hair_buzz"), (1.0, "hair_crew")]),
         HairStyle::Short if coily => of(&[(0.60, "hair_coils"), (1.0, "hair_buzz")]),
@@ -182,16 +183,21 @@ fn hair_cut(k: &PersonKey, h: u64, african: f32, over: OverHead) -> (Option<&'st
     (Some(cut), grows)
 }
 
-/// Hair as the shader takes it. `gray`: how far its strands go apart between
-/// dark and white; `skin`: what it thins out to where strands are not cut one
-/// by one.
-fn hair_paint(color: Rgb, grows: Stuff, gray: f32, skin: Rgb) -> impl Fn(&Spot) -> Painted {
+/// Hair as the shader takes it. `clipped`: too short to lie in locks; `gray`:
+/// how far its strands go apart between dark and white; `skin`: what it thins
+/// out to where strands are not cut one by one.
+fn hair_paint(color: Rgb, grows: Stuff, clipped: bool, gray: f32, skin: Rgb) -> impl Fn(&Spot) -> Painted {
     move |s| {
-        let near = f32::from(u8::from(s.level != Level::Closest));
-        let alpha = if s.level == Level::Far { s.sky } else { s.tone };
-        Painted { color: [color[0], color[1], color[2], alpha], stuff: grows, look: [near, gray, s.sky, packed(skin)] }
+        let how = u8::from(s.level != Level::Closest) + 2 * u8::from(clipped);
+        // (From afar as dark as its locks and what is between them together.)
+        let (alpha, k) = if s.level == Level::Far { (s.sky, if clipped || grows == Stuff::CoilyHair { 1.0 } else { BETWEEN_LOCKS }) } else { (s.tone, 1.0) };
+        Painted { color: [color[0] * k, color[1] * k, color[2] * k, alpha], stuff: grows, look: [f32::from(how), gray, s.sky, packed(skin)] }
     }
 }
+
+/// How dark the locks of a head of hair make it on the whole (`hair` in
+/// `people_surface.wgsl`).
+const BETWEEN_LOCKS: f32 = 0.86;
 
 // ── the face ─────────────────────────────────────────────────────────────────
 
@@ -208,11 +214,13 @@ struct FaceMarks {
 }
 
 impl FaceMarks {
-    /// As one number the shader takes apart (`face_marks` there). Never 0: 0
-    /// is skin without a face.
-    fn code(&self) -> f32 {
+    /// As two numbers the shader takes apart (`skin` there), the first never
+    /// 0: 0 is skin without a face. [r45-polish] Both small: one of 23 bits
+    /// came out of the triangles a unit off in some pixels, and a boy had a
+    /// full beard in those (black specks, where nothing blends the frames).
+    fn codes(&self) -> [f32; 2] {
         let q = |v: f32, bits: u32| (v.clamp(0.0, 1.0) * ((1 << bits) - 1) as f32).round() as u32;
-        (q(self.stubble, 4) | q(self.lips, 3) << 4 | q(self.blood, 3) << 7 | q(self.freckles, 3) << 10 | q(self.tired, 3) << 13 | q(self.lines, 4) << 16 | q(self.brows, 3).max(1) << 20) as f32
+        [q(self.stubble, 4) | q(self.lips, 3) << 4 | q(self.blood, 3) << 7 | 1 << 10, q(self.freckles, 3) | q(self.tired, 3) << 3 | q(self.lines, 4) << 6 | q(self.brows, 3) << 10].map(|n| n as f32)
     }
 
     fn of(k: &PersonKey, f: u64) -> FaceMarks {
@@ -220,7 +228,7 @@ impl FaceMarks {
         let t = |n: u64| chance(f, n);
         let pale = smooth(4.0, 0.0, f32::from(k.skin));
         FaceMarks {
-            stubble: if k.woman || years < 16.5 { 0.0 } else { smooth(15.0, 23.0, years) * match t(50) { t if t < 0.34 => 0.12, t if t < 0.66 => 0.32, t if t < 0.88 => 0.62, _ => 0.90 } },
+            stubble: if k.woman || years < 16.5 { 0.0 } else { smooth(15.0, 23.0, years) * match t(50) { t if t < 0.36 => 0.12, t if t < 0.68 => 0.30, t if t < 0.90 => 0.52, _ => 0.80 } },
             // (Some women's are made up a little.)
             lips: if k.child { 0.28 } else if !k.woman { 0.14 } else if t(51) < 0.35 { 0.72 + 0.28 * t(52) } else { 0.43 },
             blood: (0.30 + 0.45 * pale) * (0.6 + 0.8 * t(53)),
@@ -235,6 +243,8 @@ impl FaceMarks {
 /// What hangs over the hips, and what is on the legs under it.
 const TOPS: [&str; 8] = ["tee", "sweater", "shirt", "hoodie", "workjacket", "puffer", "jacket", "coat"];
 const LEGS: [&str; 4] = ["pants", "jeans", "shorts", "skirt"];
+/// What hangs around both legs.
+const AROUND: [&str; 3] = ["coat", "dress", "skirt"];
 
 /// Whether a corner goes with an arm.
 fn on_an_arm(aux: [f32; 2]) -> bool {
@@ -303,7 +313,7 @@ impl Look {
         if bearded {
             marks.stubble = 1.0;
         }
-        let code = marks.code();
+        let [code, more] = marks.codes();
         let cover = match cut {
             None => if k.woman || k.drawn_years() < 20 { 0.10 } else { 0.22 },
             Some("hair_ring") => 0.10,
@@ -327,7 +337,7 @@ impl Look {
                 let c = mix(skin, if cover > 0.5 { shown } else { root }, s.tone * cover);
                 p.color = [c[0], c[1], c[2], s.sky];
             }
-            p.look = [code, if full { 0.0 } else { s.tone * cover }, 0.0, packed(root)];
+            p.look = [code, if full { 0.0 } else { s.tone * cover }, more, packed(root)];
             p
         }));
 
@@ -348,10 +358,10 @@ impl Look {
         }));
 
         if let Some(cut) = cut {
-            wear(cut, None, Box::new(hair_paint(shown, grows, gray, skin)));
+            wear(cut, None, Box::new(hair_paint(shown, grows, ["hair_buzz", "hair_mohawk", "hair_ring"].contains(&cut), gray, skin)));
         }
         if bearded {
-            wear("beard", None, Box::new(hair_paint(root, if grows == Stuff::Hair { Stuff::WavyHair } else { grows }, gray, skin)));
+            wear("beard", None, Box::new(hair_paint(root, if grows == Stuff::Hair { Stuff::WavyHair } else { grows }, true, gray, skin)));
         }
         match clothes.gloves {
             Some(c) => wear("hands", None, Box::new(move |s| Painted { color: [c.color[0], c.color[1], c.color[2], s.sky], stuff: Stuff::Leather, look: c.look(s.tone, s.crease) })),
@@ -378,17 +388,49 @@ impl Look {
         if level == Level::Far {
             self.tuck_in(&mut m, &from);
         }
+        self.hang(&mut m, &from);
         (m, from)
+    }
+
+    /// The corners of some of the parts.
+    fn corners<'a>(&'a self, from: &'a [[usize; 2]], list: &'a [&str]) -> impl Iterator<Item = usize> + 'a {
+        self.wears.iter().enumerate().filter(move |(_, w)| list.contains(&w.part.name)).flat_map(move |(i, _)| from[i][0]..from[i + 1][0])
+    }
+
+    /// [r45-polish] What hangs around both legs goes ahead with the leading
+    /// thigh and back with the trailing one ([`pose::LEAD`], [`pose::TAIL`]);
+    /// at the sides with its own. (Shared out between the two its front and back
+    /// stood still, and at every step the legs came out.)
+    fn hang(&self, m: &mut MeshData, from: &[[usize; 2]]) {
+        let axis = self.rig.joint[bone::PELVIS].x;
+        let deep = 0.24 * self.rig.side(0, bone::THIGH).distance(self.rig.side(0, bone::SHIN));
+        let thigh = bone::SIDE.map(|s| s + bone::THIGH);
+        for i in self.corners(from, &AROUND).collect::<Vec<_>>() {
+            let (b, w, stuff) = unpack_aux(m.aux[i]);
+            let out = (m.positions[i][0] - axis) / deep;
+            let share = smooth(0.15, 0.85, out.abs());
+            if share == 0.0 || !b.iter().zip(w).any(|(b, w)| thigh.contains(b) && w > 0.0) {
+                continue;
+            }
+            let mut all = [0.0; super::SLOTS];
+            for (b, w) in b.into_iter().zip(w) {
+                let side = thigh.iter().position(|t| *t == b);
+                let goes = if side.is_some() { w * share } else { 0.0 };
+                all[b] += w - goes;
+                all[if out > 0.0 { pose::LEAD } else { pose::TAIL }[side.unwrap_or(0)]] += goes;
+            }
+            debug_assert_eq!(stuff, Stuff::Cloth as u32);
+            m.aux[i] = rig_aux_of(&all, Stuff::Cloth);
+        }
     }
 
     /// At the far level's few corners a top fits so loosely that what is on
     /// the legs came out through it, dark specks along a light shirt's hem:
     /// what is under the top there is drawn in by a few centimeters.
     fn tuck_in(&self, m: &mut MeshData, from: &[[usize; 2]]) {
-        let of = |list: &'static [&'static str]| self.wears.iter().enumerate().filter(move |(_, w)| list.contains(&w.part.name)).flat_map(move |(i, _)| from[i][0]..from[i + 1][0]);
-        let hem = of(&TOPS).filter(|i| !on_an_arm(m.aux[*i])).map(|i| m.positions[i][1]).fold(f32::MAX, f32::min);
+        let hem = self.corners(from, &TOPS).filter(|i| !on_an_arm(m.aux[*i])).map(|i| m.positions[i][1]).fold(f32::MAX, f32::min);
         let axis = self.rig.joint[bone::PELVIS].x;
-        for i in of(&LEGS).collect::<Vec<_>>() {
+        for i in self.corners(from, &LEGS).collect::<Vec<_>>() {
             let p = &mut m.positions[i];
             let k = 1.0 - 0.28 * ((p[1] - hem) / 0.02).clamp(0.0, 1.0);
             (p[0], p[2]) = (axis + (p[0] - axis) * k, p[2] * k);
@@ -417,7 +459,7 @@ mod tests {
     use super::pose::{Act, Doing};
     use super::*;
     use crate::people::{Duty, YEARS};
-    use crate::people_near::{Carry, NearExtras};
+    use crate::people_near::NearExtras;
     use glam::Vec3;
 
     impl Look {
@@ -428,7 +470,7 @@ mod tests {
             m.indices[from[i][1]..from[i + 1][1]].chunks_exact(3).filter(|t| !t.iter().any(|i| on_an_arm(m.aux[*i as usize]))).map(|t| [0, 1, 2].map(|i| m.positions[t[i] as usize].into())).collect()
         }
 
-        /// The same of a few of them, while they are doing something.
+        /// The same of a few of its parts, while they are doing something.
         fn faces_of(&self, names: &[&str], level: Level, bones: &pose::Bones) -> Vec<[Vec3; 3]> {
             let (m, from) = self.put_together(level);
             let duals = bones.map(|b| b.dual());
@@ -497,6 +539,46 @@ mod tests {
         assert!(seen.keys().filter(|(_, legs)| *legs == "skirt").count() >= 2 && seen.len() >= 12, "{seen:?}");
     }
 
+    /// [r45-polish] And it does at every step and however they stand: neither
+    /// the leading leg comes out through the front of a coat, a dress or a skirt
+    /// nor the trailing one through its back, nor a foot set apart at the side.
+    #[test]
+    fn a_hem_goes_with_both_legs() {
+        let mut worn = std::collections::BTreeMap::<&str, (usize, usize, usize)>::new();
+        for i in 0..400u64 {
+            let years = YEARS[(i % YEARS.len() as u64) as usize];
+            let k = PersonKey { woman: i % 3 != 0, years, child: years < 13, build: (i / 5 % 3) as u8, outfit: (i % 7) as u8, wear: (i * 37 % 256) as u8, ..PersonKey::default() };
+            let look = Look::of(&k, None);
+            let Some(over) = look.parts().into_iter().find(|p| ["coat", "dress", "skirt"].contains(p)) else { continue };
+            let n = worn.entry(over).or_default();
+            if n.0 >= 5 {
+                continue;
+            }
+            n.0 += 1;
+            let legs = ["pants", "jeans", "shorts", "shins", "skirt"].into_iter().filter(|p| *p != over).collect::<Vec<_>>();
+            let steps = (0..8).map(|i| Act { pace: 1.0, phase: i as f32 / 8.0, ..Act::default() });
+            let stands = (0..10u32).map(|i| Act { seed: i * 7 + n.0 as u32, time: i as f32 * 3.1, doing: if i % 4 == 3 { Doing::Talk } else { Doing::Up }, ..Act::default() });
+            for act in steps.chain(stands) {
+                let bones = pose::bones(&look.rig, &act);
+                let (cloth, under) = (look.faces_of(&[over], Level::Closest, &bones), look.faces_of(&legs, Level::Closest, &bones));
+                let hips = bones[bone::PELVIS].at(look.rig.joint[bone::PELVIS]);
+                let hem = cloth.iter().flatten().map(|p| p.y).fold(f32::MAX, f32::min);
+                for up in [0.03, 0.07, 0.12] {
+                    for a in 0..40 {
+                        let (s, c) = (a as f32 / 40.0 * std::f32::consts::TAU).sin_cos();
+                        let ray = |f: &[[Vec3; 3]]| reach(f, Vec3::new(hips.x, hem + up, 0.0), Vec3::new(c, 0.0, s));
+                        let (o, u) = (ray(&cloth), ray(&under));
+                        n.1 += usize::from(o > 0.0 && u > 0.0);
+                        n.2 += usize::from(o > 0.0 && u > o + 0.002);
+                    }
+                }
+            }
+        }
+        println!("{worn:?}");
+        assert_eq!(worn.len(), 3, "{worn:?}");
+        assert!(worn.values().all(|(_, met, out)| *met > 300 && out * 100 <= *met), "(seen, met, come out) {worn:?}");
+    }
+
     /// Hair and skin stay under a hat, on every kind of head.
     #[test]
     fn nothing_comes_out_through_a_hat() {
@@ -540,7 +622,7 @@ mod tests {
     #[test]
     fn a_raised_hood_is_off_the_back() {
         let base = PersonKey { outfit: 1, ..PersonKey::default() };
-        let look = Look::near(&NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: true, old: false }, face: 3 });
+        let look = Look::near(&NearKey { base, extras: NearExtras { hood_up: true, ..NearExtras::NONE }, face: 3 });
         let worn = look.wears.iter().find(|w| w.part.name == "hoodie").expect("a hoodie");
         let hood = worn.without.expect("no hood on its back");
         let l = &worn.part.levels[Level::Closest as usize];
@@ -560,7 +642,7 @@ mod tests {
         for i in 0..18u64 {
             let years = YEARS[(i % YEARS.len() as u64) as usize];
             let base = PersonKey { outfit: 1, style: (i % 7) as u8, woman: i % 2 == 0, years, child: years < 13, build: (i / 3 % 3) as u8, ..PersonKey::default() };
-            let look = Look::near(&NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: true, old: false }, face: i as u32 });
+            let look = Look::near(&NearKey { base, extras: NearExtras { hood_up: true, ..NearExtras::NONE }, face: i as u32 });
             for (n, doing) in [Doing::Up, Doing::Phone, Doing::Talk, Doing::Bench].into_iter().enumerate() {
                 let bones = pose::bones(&look.rig, &Act { doing, time: 3.0 + 5.3 * (n as f32 + i as f32), seed: i as u32, ..Act::default() });
                 let neck = bones[bone::NECK].at(look.rig.joint[bone::NECK].lerp(look.rig.joint[bone::HEAD], 0.4));
@@ -600,6 +682,21 @@ mod tests {
         }
         for (style, c) in HairStyle::ALL.iter().zip(&cuts) {
             assert!(c.len() >= 2, "{style:?}: {c:?}");
+        }
+    }
+
+    /// [r45-polish] The numbers a look is told by are small enough for a
+    /// triangle to bring them to its pixels as they are, give or take some
+    /// steps of a float.
+    #[test]
+    fn a_look_is_told_in_small_numbers() {
+        for i in 0..60u64 {
+            let years = 6 + (i * 7 % 75) as u8;
+            let k = PersonKey { woman: i % 2 == 0, years, child: years < 13, style: (i % 7) as u8, skin: (i % 10) as u8, outfit: (i % 5) as u8, ..PersonKey::default() };
+            let (m, _) = Look::of(&k, Some(i as u32)).put_together(Level::Closest);
+            for n in m.tangents.iter().flat_map(|t| [t[0], t[2], t[3]]) {
+                assert!(n.fract() != 0.0 || [1.0 - 1e-6, 1.0 + 1e-6].iter().all(|off| (n * off + 0.5) as u32 == n as u32), "{n}: {k:?}");
+            }
         }
     }
 

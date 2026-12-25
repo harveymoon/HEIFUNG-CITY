@@ -190,17 +190,17 @@ impl DrawnGround {
         // raster, which runs its slope down to a lower lot's pad over the
         // pavement's last cell: walkers on a pavement beside a car park
         // 0.8 m below the street stood waist-deep in it.
-        if tri.iter().any(|&k| self.kept[k] < self.raw[k] - 1e-4) {
-            if let Some((z, _)) = street_surface(w, p) {
-                return z;
-            }
-        }
+        let held = tri.iter().any(|&k| self.kept[k] < self.raw[k] - 1e-4);
         let h = |k: usize| self.kept[k] + DRAWN_UNDER;
-        if u + v <= 1.0 {
+        let mesh = if u + v <= 1.0 {
             h(ka) + (h(kb) - h(ka)) * u + (h(kc) - h(ka)) * v
         } else {
             h(kd) + (h(kc) - h(kd)) * (1.0 - u) + (h(kb) - h(kd)) * (1.0 - v)
-        }
+        };
+        // [r45-polish] And where a street runs on a bank over a mesh that
+        // needed no holding down: beside a beach a taco van stood in the road
+        // to its roof, and the people in its queue to the knees.
+        street_surface(w, p).filter(|(z, _)| held || *z > mesh).map_or(mesh, |(z, _)| z)
     }
 
     /// The drawn ground, or the water's surface over it.
@@ -392,6 +392,37 @@ mod tests {
             w.build_on(l);
         }
         w
+    }
+
+    /// [r45-polish] Nobody stands lower in a street than its surface is drawn,
+    /// on a bank over the ground beside it either.
+    #[test]
+    fn a_street_on_a_bank_carries_who_is_on_it() {
+        let mut w = World::new(nd_sim::WorldConfig { landscape: nd_sim::LandscapeParams { relief: 1.0, ..nd_sim::LandscapeParams::preset(nd_sim::LandscapePreset::RiverValley, 11) }, ..Default::default() });
+        nd_sim::scenarios::demo_district(&mut w);
+        let d = DrawnGround::new(&w);
+        let (mut tried, mut banks) = (0, 0);
+        for (sid, s) in w.roads.alive_segments() {
+            if s.is_rail() || s.bridge || s.viaduct || s.tunnel {
+                continue;
+            }
+            let (a, b) = w.roads.segment_points(sid);
+            let across = (b - a).normalize_or_zero().perp();
+            for k in 1..20 {
+                for off in [-1.0f32, -0.6, 0.0, 0.6, 1.0] {
+                    let p = a.lerp(b, k as f32 / 20.0) + across * (off * (s.half_width() + nd_sim::zoning::SIDEWALK - 0.4));
+                    let Some((z, _)) = street_surface(&w, p) else { continue };
+                    if d.lot_floor(p).is_some() || d.holes.contains(p) || d.strips.floor_at(p).is_some() {
+                        continue;
+                    }
+                    let h = d.height(&w, p);
+                    assert!(h > z - 0.02, "at {p}: {:.2} m under the street", z - h);
+                    tried += 1;
+                    banks += (w.landscape.height(p) < z - 0.5) as u32;
+                }
+            }
+        }
+        assert!(tried > 500 && banks > 20, "{tried} places, {banks} on a bank");
     }
 
     /// [r16-ground] Wherever the ground mesh is what shows (no lot, hole or

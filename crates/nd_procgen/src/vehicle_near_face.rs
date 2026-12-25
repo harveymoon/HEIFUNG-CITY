@@ -350,7 +350,7 @@ pub(super) fn badge(s: &Sheet, m: &mut MeshData, q: Vec2, r: f32, look: u64) {
 /// the metal.
 fn script(k: &mut Kit, a: f32, y: f32) {
     use crate::logo::{sign_line, Ink, Paint};
-    const NAMES: [&str; 12] = ["VELA", "ORBIT S", "KITE 2", "MARO", "TAZU", "SOLEN", "NIMO XE", "HARU", "ARDEN", "LYRA GT", "PICO", "TOVAR"];
+    const NAMES: [&str; 12] = ["VELA", "ORBIT S", "KITE 2", "MARO", "TAZU", "SOLEN", "NIMO XE", "HARU", "ELVANE", "LYRA GT", "PICO", "TOVAR"];
     let mut text = MeshData::default();
     let ink = Paint { brand: CHROME, deep: CHROME, accent: CHROME, light: CHROME, dark: CHROME };
     sign_line(&mut text, Vec3::ZERO, Vec3::X, Vec3::Z, 0.16, 0.026, None, NAMES[(k.look / 11 % 12) as usize], &ink, Ink::Brand);

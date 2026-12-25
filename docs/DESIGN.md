@@ -996,7 +996,7 @@ Citizens are rendered from their simulated positions every frame.
   outwards over 2 to 6 days (1 + amount/20 + radius/150, rounded up), clearing everything
   inside the radius it has reached each hour, what seeped back in too. The site shows a
   taped fence, fresh earth to the dig front, spoil heaps, workers in hi-vis and swinging
-  excavators (`render/cleanup.rs`; heaps and machines only on open ground: on land, off the
+  excavators (`nd_procgen::excavator`, `render/cleanup.rs`; heaps and machines only on open ground: on land, off the
   streets, on no lot with something built on it, `machine_select::DigGround`; the crew also in
   a park). The remote API's `cleanup` (with `quote`) does the same;
   `remediate` still cleans at once. Grain farms yield 0.6 + 0.8 x fertility and lose
@@ -1805,7 +1805,7 @@ Citizens are rendered from their simulated positions every frame.
   drawn as the real building (one that never opened: as the bare frame it had got to) cut down
   from the top (triangles above the working level are
   dropped, those across it clipped), a raw broken slab with rebar on what is left,
-  hoarding, a high-reach excavator with a crusher at the cut (a small machine on the roof
+  hoarding, a high-reach excavator with a crusher at the cut (the clean-ups' machine; a small one on the roof
   and a tower crane above 26 m), rubble heaps that grow and are carted away, a dump truck
   at the gate and the crew; the last fifth is bare earth and the last heaps.
 - **Eminent domain** [r25-keep, PT30-13]: a rebuild holds the lot under every standing

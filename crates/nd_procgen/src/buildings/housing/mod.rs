@@ -235,6 +235,9 @@ fn mirror(g: &mut Geometry) {
     for t in &mut g.trees {
         (t.at, t.turn) = (flip(t.at), std::f32::consts::PI - t.turn);
     }
+    for b in &mut g.bikes {
+        (b.at, b.yaw) = (flip(b.at), std::f32::consts::PI - b.yaw);
+    }
 }
 
 /// Stand `one`, drawn about the origin, at `at` turned by `yaw`. Which of

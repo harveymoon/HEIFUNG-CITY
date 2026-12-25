@@ -23,6 +23,22 @@ pub(super) struct UndercroftRender {
     ents: Vec<Entity>,
     /// Every lamp under the decks, world positions, for the real lights.
     lamps: Vec<Vec3>,
+    /// [r45-polish] The lot each bay on a park's ground lies on.
+    lots: HashMap<u64, Option<nd_sim::LotId>>,
+}
+
+impl UndercroftRender {
+    /// Is the ground under this deck a building site just now? The builders'
+    /// then: a market's stalls stood in the middle of one.
+    fn on_a_site(&mut self, w: &World, b: &Bay) -> bool {
+        if !b.park {
+            return false;
+        }
+        let known = self.lots.get(&b.id).copied().filter(|l| l.is_none_or(|l| w.lots.contains_key(l)));
+        let lot = known.unwrap_or_else(|| w.lots.iter().find(|(_, l)| l.contains(b.pos)).map(|(id, _)| id));
+        self.lots.insert(b.id, lot);
+        lot.and_then(|l| w.buildings.get(w.lots.get(l)?.building?)).is_some_and(|b| !b.operating())
+    }
 }
 
 /// Light of one soffit lamp: a sodium fitting a few metres over the ground.
@@ -78,7 +94,12 @@ pub(super) fn sync_undercroft(mut commands: Commands, mut meshes: ResMut<Assets<
     let w = &sim.world;
     let hour = w.clock.hour() as u8;
     let mut h = DefaultHasher::new();
+    if sim.full_rebuild {
+        state.lots.clear();
+    }
+    let sites: std::collections::HashSet<u64> = w.undercroft.bays.iter().filter(|b| state.on_a_site(w, b)).map(|b| b.id).collect();
     for b in &w.undercroft.bays {
+        sites.contains(&b.id).hash(&mut h);
         // [AR6] And whether it is drawn tidy (the land value can cross the line).
         (b.id, b.use_, b.park, b.use_.open_at(hour), b.holders.is_empty(), w.land_value.at(b.pos) > TIDY_LAND_VALUE).hash(&mut h);
         hash_f32s(&mut h, [b.pos, b.dir, SVec2::new(b.len, b.width), SVec2::new(b.clearance, 0.0)]);
@@ -97,7 +118,7 @@ pub(super) fn sync_undercroft(mut commands: Commands, mut meshes: ResMut<Assets<
     let pal = &assets.palette;
     let flat = w.landscape.is_flat();
     let mut geo = Geometry::default();
-    for b in &w.undercroft.bays {
+    for b in w.undercroft.bays.iter().filter(|b| !sites.contains(&b.id)) {
         let l = look(w, b, hour);
         let mut g = bay(&l, pal);
         // On the ground under the deck (the deck's own height is what

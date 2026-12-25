@@ -219,10 +219,13 @@ mod lot_cars;
 // [r17-cars] One paint material for every vehicle body.
 mod car_paint;
 mod close_cars;
+mod near_cars;
 mod fresh_children;
 pub(crate) mod show_cars;
 mod switch_lamps;
 mod street_mirror;
+mod street_lit;
+mod street_lit_src;
 /// [r5-drive] The player's car in Drive mode.
 mod drive_car;
 mod parked;
@@ -717,7 +720,7 @@ impl Plugin for RenderPlugin {
         app.init_resource::<vehicles::WheelRender>().add_systems(Update, vehicles::roll_wheels.after(sync_cars).in_set(SimSet::Sync));
         app.init_resource::<ParkedRender>().add_systems(Update, sync_parked_cars.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [bike-parking] Bikes at their racks and loops.
-        app.init_resource::<BikeRackRender>().add_systems(Update, sync_bike_racks.in_set(SimSet::Sync));
+        app.init_resource::<BikeRackRender>().add_systems(Update, (sync_bike_racks, dress_bikes, close_bikes).chain().after(sync_buildings).in_set(SimSet::Sync));
         // [r18-ferries] Lorries waiting in the lanes for the car ferry.
         app.init_resource::<ferry_lanes::FerryLaneRender>().add_systems(Update, ferry_lanes::sync_ferry_lanes.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [taxis] Cabs standing in yards, at ranks and kerbs.
@@ -800,6 +803,7 @@ impl Plugin for RenderPlugin {
         app.init_resource::<show_cars::VehicleShow>().add_systems(Update, show_cars::sync_vehicle_show.before(lift_movers).in_set(SimSet::Sync));
         app.add_observer(fresh_children::mark_parents);
         app.add_systems(Startup, close_cars::ready_the_glass.after(car_paint::setup_car_paint));
+        app.init_resource::<near_cars::NearCars>().add_systems(Update, near_cars::sync_near_cars.after(sync_cars).before(vehicles::roll_wheels).in_set(SimSet::Sync));
         app.init_resource::<close_cars::CloseCars>().add_systems(Update, close_cars::sync_close_cars.after(vehicles::roll_wheels).in_set(SimSet::Sync));
         app.add_systems(Update, games::sync_game_days.after(sync_buildings).in_set(SimSet::Sync));
         app.add_systems(Update, airlift::sync_airlifts.in_set(SimSet::Sync));
@@ -835,7 +839,7 @@ impl Plugin for RenderPlugin {
         // lifted.
         app.add_plugins((people_rig::PeopleRigPlugin, far_walk::FarPeoplePlugin))
             .init_resource::<near_people::NearPeople>()
-            .add_systems(Update, (far_walk::walk_on.after(stand_ins::sync_stand_ins), near_people::sync_near_people).chain().in_set(SimSet::Sync).after(lift_movers));
+            .add_systems(Update, (far_walk::walk_on.after(stand_ins::sync_stand_ins), near_people::sync_near_people, street_lit::sync_street_lit.after(street_mirror::sync_street_mirror)).chain().in_set(SimSet::Sync).after(lift_movers));
         // [r45-people] Whoever is not a citizen on the street, once all who
         // place them have.
         app.init_resource::<stand_ins::StandIns>().add_systems(

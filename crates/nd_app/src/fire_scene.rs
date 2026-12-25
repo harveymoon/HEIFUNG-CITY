@@ -26,7 +26,7 @@ use nd_procgen::people::{Duty, Stance, StandIn, Tilt};
 use nd_procgen::vehicles::{ENGINE_DECK, TURNTABLE_X};
 use nd_procgen::{person, BuildingRules};
 use nd_sim::services::{IncidentKind, Outcome, UnitKind, UnitState};
-use nd_sim::{BuildingId, CitizenId, UnitId, Vec2 as SVec2, World};
+use nd_sim::{BuildingId, CitizenId, SegmentId, UnitId, Vec2 as SVec2, World};
 
 /// The roof ladder: its pivot on the turntable (truck frame: x forward from
 /// the body's middle, y up, z to the side the sim calls left), one section's
@@ -38,6 +38,15 @@ pub const LADDER_SECTIONS: usize = 4;
 pub const LADDER_REACH: f32 = 26.0;
 /// Steepest the ladder goes (radians).
 pub const LADDER_MAX_PITCH: f32 = 1.3;
+/// [r45-polish] The outriggers in the truck's frame: where along it they are
+/// (between the pump and the rear wheels, and right behind those), how far
+/// from its middle line a jack stands when they are stowed, how far they slide
+/// out from there at most, and half the width of a jack's foot.
+pub const OUTRIGGER_X: [f32; 2] = [0.55, -3.45];
+pub const OUTRIGGER_SIDES: [f32; 4] = [1.0, -1.0, 1.0, -1.0];
+pub const OUTRIGGER_JACK: f32 = 1.03;
+const OUTRIGGER_REACH: f32 = 1.3;
+const JACK_FOOT: f32 = 0.25;
 /// Litres a minute through a hand line and through the ladder's monitor.
 pub const HOSE_FLOW: f32 = 950.0;
 pub const LADDER_FLOW: f32 = 1900.0;
@@ -115,12 +124,15 @@ pub struct LadderPose {
     pub length: f32,
     /// Outriggers out, 0 stowed to 1 down.
     pub outriggers: f32,
+    /// How far each of them slides out for that (m): front left, front right,
+    /// back left, back right.
+    pub slides: [f32; 4],
 }
 
 impl LadderPose {
     /// Stowed on the roof, pointing forward over the cab.
     pub fn stowed() -> Self {
-        LadderPose { yaw_rel: 0.0, pitch: 0.0, length: LADDER_SECTION, outriggers: 0.0 }
+        LadderPose { yaw_rel: 0.0, pitch: 0.0, length: LADDER_SECTION, outriggers: 0.0, slides: [0.0; 4] }
     }
 
     /// How far each fly section slides out past the one below it.
@@ -349,6 +361,30 @@ fn throw(tip: impl Fn(Tilt) -> Vec3, goal: Vec3) -> (Tilt, Vec3, f32) {
     out
 }
 
+/// [r45-polish] How far each outrigger of an engine slides out: all the way
+/// over the road, and at the curb as far as its foot stays off the sidewalk,
+/// where people walk and trees stand (crews call it short-jacking). `local`:
+/// from the truck's frame to the city's.
+fn outrigger_slides(w: &World, local: impl Fn(f32, f32) -> SVec2) -> [f32; 4] {
+    const STEPS: u32 = 13;
+    let on = |sid: SegmentId, p: SVec2| {
+        let (a, b) = w.roads.segment_points(sid);
+        p.distance(nd_sim::geom::project_on_segment(p, a, b).1) < w.roads.segment(sid).half_width()
+    };
+    // The roads it stands on, a highway too. (In a yard or a field there is no
+    // curb.)
+    let truck = local(0.0, 0.0);
+    let mut under = w.roads.segments_near(truck, 16.0);
+    under.retain(|s| !w.roads.segment(*s).is_rail() && on(*s, truck));
+    std::array::from_fn(|i| {
+        let stands = |slide: f32| {
+            let foot = local(OUTRIGGER_X[i / 2], OUTRIGGER_SIDES[i] * (OUTRIGGER_JACK + slide + JACK_FOOT));
+            under.is_empty() || under.iter().any(|s| on(*s, foot)) || w.roads.on_asphalt(foot)
+        };
+        (1..=STEPS).rev().map(|k| OUTRIGGER_REACH * k as f32 / STEPS as f32).find(|s| stands(*s)).unwrap_or(0.0)
+    })
+}
+
 /// The scene of fire engine `uid`, if it is on scene at a fire (fighting
 /// it, or packing up after).
 pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, tops: &BuildingTops) -> Option<EngineScene> {
@@ -424,7 +460,7 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
         raise = raise.min(1.0 - smooth((pack - 7.0) / 2.2));
         out = out.min(1.0 - smooth((pack - 9.4) / 1.5));
     }
-    let ladder = LadderPose { yaw_rel: yaw_goal * turn, pitch: pitch_goal * raise, length: LADDER_SECTION + (length_goal - LADDER_SECTION) * extend, outriggers: out };
+    let ladder = LadderPose { yaw_rel: yaw_goal * turn, pitch: pitch_goal * raise, length: LADDER_SECTION + (length_goal - LADDER_SECTION) * extend, outriggers: out, slides: outrigger_slides(w, local) };
     let ldir = {
         let yaw = h + ladder.yaw_rel;
         Vec3::new(yaw.cos() * ladder.pitch.cos(), ladder.pitch.sin(), yaw.sin() * ladder.pitch.cos())
@@ -690,10 +726,23 @@ pub fn fireboat_scenes(w: &World, frac: f32, rules: &BuildingRules, tops: &Build
     out
 }
 
-/// Where someone hurt on the street lies: thrown clear of the wreck, not under
-/// it.
-pub fn thrown_clear(c: &nd_sim::Citizen) -> SVec2 {
-    SVec2::new(-c.heading.sin(), c.heading.cos()) * 2.6
+/// Where someone hurt on the street at `at`, facing `heading`, lies from
+/// there: to the side away from the traffic, clear of the wreck and of whatever
+/// else stands there. (A wreck is pushed to the road's edge, and lay on them.)
+pub fn thrown_clear(w: &World, at: SVec2, heading: f32) -> SVec2 {
+    const CLEAR: f32 = 0.45;
+    let along = SVec2::from_angle(heading);
+    let across = along.perp();
+    let stands = |x: &&nd_sim::Car| x.v < 0.3 && x.pos.distance(at) < 30.0;
+    let bodies: Vec<_> = w.traffic.cars.values().filter(stands).map(|x| (x.body_pose_at(1.0), SVec2::new(x.length(), nd_sim::traffic::hazard_width(x)) * 0.5 + CLEAR)).collect();
+    let free = |off: f32| {
+        // (Feet, hips and head.)
+        [-0.85, 0.0, 0.85].iter().all(|s| {
+            let p = at + across * off + along * *s;
+            bodies.iter().all(|((mid, h), half)| SVec2::from_angle(-h).rotate(p - *mid).abs().cmpgt(*half).any())
+        })
+    };
+    across * (0..20).map(|i| 2.6 + i as f32 * 0.2).find(|o| free(*o)).unwrap_or(2.6)
 }
 
 /// Those of a unit's crew who are out with it: the list is the station's
@@ -723,7 +772,7 @@ pub fn crews_on_foot(w: &World) -> Vec<(Option<CitizenId>, StandIn)> {
         }
         let (fwd, (long, wide)) = (SVec2::new(u.heading.cos(), u.heading.sin()), half_size(u.kind));
         let left = SVec2::new(-fwd.y, fwd.x);
-        let toward = hurt.map_or(inc.pos, |c| c.pos + thrown_clear(c));
+        let toward = hurt.map_or(inc.pos, |c| c.pos + thrown_clear(w, c.pos, c.heading));
         let crew = crew_out(w, uid);
         for i in 0..u.kind.crew() {
             let side = if i % 2 == 0 { 1.0 } else { -1.0 };
@@ -982,6 +1031,48 @@ mod tests {
         assert!(steep < 12, "{steep} throws steeper than any pipe");
     }
 
+    /// [r45-polish] An engine at the curb has its outriggers out over the road
+    /// and short on the other side: no foot of one stands on the sidewalk, among
+    /// those who walk there and in the trees' planters.
+    #[test]
+    fn an_engine_short_jacks_at_the_curb() {
+        let mut w = World::new(nd_sim::WorldConfig::default());
+        nd_sim::scenarios::demo_district(&mut w);
+        let mut n = 0;
+        for (id, s) in w.roads.alive_segments() {
+            let (a, b) = w.roads.segment_points(id);
+            if s.is_rail() || s.half_width() < 4.5 || a.distance(b) < 60.0 {
+                continue;
+            }
+            for side in [1.0f32, -1.0] {
+                let fwd = (b - a).normalize() * side;
+                let (left, middle) = (SVec2::new(-fwd.y, fwd.x), (a + b) * 0.5);
+                // Its wheels a foot off the curb on the left.
+                let pos = middle + left * (s.half_width() - 1.25 - 0.3);
+                let local = |x: f32, z: f32| pos + fwd * x + left * z;
+                // (Not where another street's asphalt goes on past the curb.)
+                if OUTRIGGER_X.iter().any(|x| w.roads.on_asphalt(local(*x, 2.6))) {
+                    continue;
+                }
+                let slides = outrigger_slides(&w, local);
+                for (i, slide) in slides.into_iter().enumerate() {
+                    let foot = local(OUTRIGGER_X[i / 2], OUTRIGGER_SIDES[i] * (OUTRIGGER_JACK + slide));
+                    let away = foot.distance(nd_sim::geom::project_on_segment(foot, a, b).1);
+                    if OUTRIGGER_SIDES[i] > 0.0 {
+                        assert!(slide < 0.35 && away + JACK_FOOT < s.half_width() + 0.05, "a foot {away} m from the middle of a street {} m wide", s.half_width() * 2.0);
+                    } else {
+                        assert_eq!(slide, OUTRIGGER_REACH, "short over the road");
+                    }
+                }
+                n += 1;
+            }
+        }
+        assert!(n >= 4, "{n} places tried");
+        // In a field there is no curb.
+        let field = SVec2::new(9_000.0, 9_000.0);
+        assert_eq!(outrigger_slides(&w, |x, z| field + SVec2::new(x, z)), [OUTRIGGER_REACH; 4]);
+    }
+
     /// [r45-people] Medics are on a knee to either side of whoever lies hurt on
     /// the street, within an arm's reach and facing them, and in the building
     /// of a patient who is in one; police stand by their car, not in it. Whoever
@@ -1014,7 +1105,7 @@ mod tests {
         (c.inside, c.pos, c.heading) = (None, SVec2::new(12.0, 6.0), 1.1);
         let (c, medics) = (&w.citizens[hurt], crews_on_foot(&w));
         assert_eq!(medics.iter().map(|m| m.0).collect::<Vec<_>>(), [Some(ids[1]), Some(ids[2])]);
-        let (mid, along) = (c.pos + thrown_clear(c), SVec2::new(c.heading.cos(), c.heading.sin()));
+        let (mid, along) = (c.pos + thrown_clear(&w, c.pos, c.heading), SVec2::new(c.heading.cos(), c.heading.sin()));
         let mut sides = Vec::new();
         for (_, m) in &medics {
             assert_eq!((m.key.duty, m.key.stance), (Duty::Medic, Stance::Kneel));
@@ -1036,5 +1127,29 @@ mod tests {
             assert!(across > wide + 0.4 && across < wide + 1.5 && d.dot(fwd).abs() < long, "an officer {d} from the car");
         }
         assert!(police[0].1.at.distance(police[1].1.at) > 0.8);
+    }
+
+    /// [r45-polish] A wreck is pushed to the road's edge, and whoever was
+    /// thrown out of it lies beside it there, not under it.
+    #[test]
+    fn nobody_lies_under_a_wreck() {
+        let mut w = World::new(nd_sim::WorldConfig { landscape: nd_sim::landscape::LandscapeParams::flat(), ..Default::default() });
+        w.add_road(&[SVec2::new(-400.0, 0.0), SVec2::new(400.0, 0.0)], 1, 1);
+        w.implement();
+        let lane = w.traffic.net.lanes.iter().position(|l| matches!(l.kind, nd_sim::traffic::LaneKind::Road { .. }) && l.length > 200.0).expect("a lane");
+        let end = w.traffic.net.lanes[lane].length;
+        let car = w.traffic.spawn_car(Default::default(), None, vec![lane as nd_sim::LaneId], 60.0, end, 0);
+        let lane_at = w.traffic.cars[car].pos;
+        for (pushed, along) in [(0.0, 0.0), (2.2, 0.0), (2.2, 1.5), (1.1, -2.0)] {
+            let x = &mut w.traffic.cars[car];
+            let (fwd, right) = (SVec2::from_angle(x.heading), SVec2::from_angle(x.heading).perp());
+            (x.v, x.pos, x.prev_pos) = (0.0, lane_at + right * pushed, lane_at + right * pushed);
+            let (half, (mid, h)) = (SVec2::new(x.length(), nd_sim::traffic::hazard_width(x)) * 0.5, x.body_pose_at(1.0));
+            let at = mid - right * pushed + fwd * along;
+            let d = SVec2::from_angle(-h).rotate(at + thrown_clear(&w, at, h) - mid);
+            assert!(d.y > half.y + 0.4 && d.y < half.y + 2.2, "{d} from the middle of a wreck {pushed} m off its lane");
+        }
+        // With nothing there, no farther than ever.
+        assert!((thrown_clear(&w, SVec2::new(0.0, 90.0), 1.0).length() - 2.6).abs() < 1e-3);
     }
 }

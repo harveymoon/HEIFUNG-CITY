@@ -95,7 +95,7 @@ pub(super) const RUBBER: [f32; 3] = [0.016, 0.016, 0.017];
 pub mod kind {
     pub const PAINT: u8 = 0;
     pub const GLASS: u8 = 1;
-    pub const TYRE: u8 = 2;
+    pub const TIRE: u8 = 2;
     pub const CHROME: u8 = 3;
     pub const TRIM: u8 = 4;
     pub const ALLOY: u8 = 5;
@@ -132,8 +132,8 @@ fn same(a: [f32; 4], b: [f32; 3]) -> bool {
 pub fn part_kind(c: [f32; 4], pal: &Palette) -> u8 {
     if same(c, GLASS) || same(c, pal.car_glass) {
         kind::GLASS
-    } else if same(c, TYRE) {
-        kind::TYRE
+    } else if same(c, TIRE) {
+        kind::TIRE
     } else if same(c, CHROME) || same(c, MIRROR) {
         kind::CHROME
     } else if same(c, TRIM) || same(c, GRILLE) || same(c, UNDER) || same(c, mul(TRIM, 1.5)) || same(c, mul(TRIM, 1.6)) {
@@ -280,7 +280,7 @@ impl B<'_> {
     /// [r31-vehicles] A road wheel built elsewhere (a bike's), its mesh
     /// round its own axle (along z) at the origin, standing at `centre`.
     pub(super) fn own_wheel(&mut self, centre: Vec3, radius: f32, mesh: MeshData) {
-        self.note_axle(centre.x);
+        self.note_axle(centre);
         let trailer = self.in_trailer.is_some();
         self.wheels.push(WheelPart { centre, radius, mesh, trailer });
     }

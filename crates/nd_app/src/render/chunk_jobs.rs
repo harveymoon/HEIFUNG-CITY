@@ -180,6 +180,8 @@ pub(super) struct ReadyLayer {
     pub games: Vec<nd_procgen::GameRig>,
     /// [r18-detail] The cars parked on its lots and decks.
     pub parked: Vec<nd_procgen::ParkedCar>,
+    /// [r45-polish] And the bikes left about them (`bike_racks`).
+    pub bikes: Vec<nd_procgen::LeftBike>,
     /// [r45-people] The people its lots have about them (`stand_ins`).
     pub people: Vec<nd_procgen::people::StandIn>,
     /// [r46-trees] Its plants (`plants`).
@@ -202,7 +204,7 @@ pub(super) fn ready(mut l: LayerGeo, gen_ms: f32) -> ReadyLayer {
     // [r21-lod] The layer's far version, and its base meshes placed at its
     // far cell's centre (the switch is measured from there).
     let near_at = super::far_lod::far_on().then(|| super::far_lod::cell_centre(super::far_lod::cell_of(l.key.0)));
-    let mut far = near_at.map(|_| std::sync::Arc::new(super::far_lod::simplify(&l.geo).0));
+    let mut far = near_at.map(|_| std::sync::Arc::new(super::far_lod::FarChunk::of(&l.geo)));
     let mut far_meshes = Vec::new();
     if let (Layer::Live, Some(at)) = (l.key.1, near_at) {
         let parts = far.take().unwrap_or_default();
@@ -230,7 +232,7 @@ pub(super) fn ready(mut l: LayerGeo, gen_ms: f32) -> ReadyLayer {
         }
     }
     let triangles = l.geo.triangle_count() + detail.iter().map(|d| d.triangles).sum::<usize>();
-    ReadyLayer { key: l.key, base, far, far_meshes, near_at, detail, cranes: l.geo.cranes, games: l.geo.games, parked: l.geo.parked, people: l.geo.people, trees: l.geo.trees, lamps: l.geo.lamps, triangles, drawn: l.drawn, sites: l.sites, ms: gen_ms + t.elapsed().as_secs_f32() * 1000.0 }
+    ReadyLayer { key: l.key, base, far, far_meshes, near_at, detail, cranes: l.geo.cranes, games: l.geo.games, parked: l.geo.parked, bikes: l.geo.bikes, people: l.geo.people, trees: l.geo.trees, lamps: l.geo.lamps, triangles, drawn: l.drawn, sites: l.sites, ms: gen_ms + t.elapsed().as_secs_f32() * 1000.0 }
 }
 
 /// Generate a chunk's layers and turn them into meshes, building by
@@ -368,6 +370,7 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
     for c in r.parked.drain(..) {
         entities.push(super::lot_cars::spawn_lot_car(commands, &c));
     }
+    entities.extend(r.bikes.drain(..).map(|b| commands.spawn(super::bike_racks::left(&b)).id()));
     for s in &r.people {
         entities.push(commands.spawn(super::stand_ins::standing(s)).id());
     }

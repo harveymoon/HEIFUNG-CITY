@@ -99,9 +99,10 @@ pub(super) fn status(ctx: &Ctx) -> Value {
     v["render"]["building_drawn"] = json!({ "near_base": k[0], "far": k[1], "glow": k[2], "detail": k[3], "other": k[4] });
     // [r17-cars] Vehicle models drawn last frame (far and near entities,
     // their triangles, distinct meshes; [r45-cars] vehicles beside the
-    // camera drawn as the closest model, and their bodies' triangles).
+    // camera drawn as the closest model, and their bodies' triangles;
+    // [r45-polish] looks with their near model on the graphics card).
     let vs = ctx.stats.vehicles;
-    v["render"]["vehicles"] = json!({ "close": vs.close, "close_triangles": vs.close_triangles, "far": vs.far, "near": vs.near, "far_triangles": vs.far_triangles, "near_triangles": vs.near_triangles, "triangles": vs.far_triangles + vs.near_triangles, "meshes": vs.meshes });
+    v["render"]["vehicles"] = json!({ "close": vs.close, "close_triangles": vs.close_triangles, "far": vs.far, "near": vs.near, "far_triangles": vs.far_triangles, "near_triangles": vs.near_triangles, "triangles": vs.far_triangles + vs.near_triangles, "meshes": vs.meshes, "looks": vs.looks });
     // [r7-sim-thread] The sim thread.
     {
         let c = &sim.world;

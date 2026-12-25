@@ -192,6 +192,11 @@ impl PeopleRender {
         self.worn.get_or_insert_with(|| wardrobe.made(mats)).clone()
     }
 
+    /// All that anybody far off is drawn in.
+    pub(super) fn all_materials(&self) -> impl Iterator<Item = &Handle<far_walk::FarPeopleMaterial>> {
+        self.worn.iter().flat_map(far_walk::Worn::all)
+    }
+
     /// The looks nearest the camera are on screen this frame: none of them
     /// makes room for another.
     pub(super) fn touch_protected(&mut self) {

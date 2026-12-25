@@ -35,23 +35,20 @@ fn main() {
             let m = VehicleModel { body, class, ..Default::default() };
             let far = vehicle_mesh(&m);
             line(&format!("{body:?}/{class:?} far (len {})", body_length(body)), &[&far.body]);
-            if let Some(near) = vehicle_mesh_near(&m, pal, NearDetail::Near) {
-                let bw = near.body_with_wheels();
-                line(&format!("{body:?}/{class:?} near"), &[&bw]);
-                let r: Vec<String> = near.wheels.iter().map(|w| format!("{:.2}@{:.2}", w.centre.y, w.centre.x)).collect();
-                if let Some(w) = near.wheel_meshes.first() {
-                    let (_, hi) = bbox(&[w]);
-                    println!("{:<34} wheel r {:.3} (axle y/x: {})", "", hi[1], r.join(" "));
-                }
+            let near = vehicle_mesh_near(&m, pal, NearDetail::Near);
+            let bw = near.body_with_wheels();
+            line(&format!("{body:?}/{class:?} near"), &[&bw]);
+            let r: Vec<String> = near.wheels.iter().map(|w| format!("{:.2}@{:.2}", w.centre.y, w.centre.x)).collect();
+            if let Some(w) = near.wheel_meshes.first() {
+                let (_, hi) = bbox(&[w]);
+                println!("{:<34} wheel r {:.3} (axle y/x: {})", "", hi[1], r.join(" "));
             }
         }
     }
     for (boxed, n) in [(nd_sim::vehicle::CHASSIS_20, "semi 20ft"), (nd_sim::vehicle::CHASSIS_40, "semi 40ft")] {
         let m = VehicleModel { body: BodyType::Semi, boxed, ..Default::default() };
         line(&format!("{n} far (sim {})", nd_sim::vehicle::semi_length(boxed)), &[&vehicle_mesh(&m).body]);
-        if let Some(near) = vehicle_mesh_near(&m, pal, NearDetail::Near) {
-            line(&format!("{n} near"), &[&near.body_with_wheels()]);
-        }
+        line(&format!("{n} near"), &[&vehicle_mesh_near(&m, pal, NearDetail::Near).body_with_wheels()]);
     }
     println!("== port and yard ==");
     line("straddle carrier", &[&nd_procgen::vehicles::straddle_carrier_mesh()]);

@@ -550,10 +550,10 @@ fn lifted(g: &mut Geometry, dy: f32, body: impl FnOnce(&mut Geometry)) {
         }
     }
     let before: Vec<usize> = g.meshes_mut().map(|(_, m)| m.positions.len()).collect();
-    let trees = g.trees.len();
+    let (trees, bikes) = (g.trees.len(), g.bikes.len());
     body(g);
-    for t in &mut g.trees[trees..] {
-        t.at.y += dy;
+    for at in g.trees[trees..].iter_mut().map(|t| &mut t.at).chain(g.bikes[bikes..].iter_mut().map(|b| &mut b.at)) {
+        at.y += dy;
     }
     for ((_, m), b) in g.meshes_mut().zip(before) {
         for p in m.positions[b..].iter_mut() {
@@ -1583,7 +1583,7 @@ fn statue(g: &mut Geometry, park: &Park, w: Vec2, r: f32, yaw: f32, pal: &Palett
     let arm = w + Vec2::from_angle(yaw) * 0.5;
     g.part(Metal).beam(Vec3::new(w.x, 3.0, w.y), Vec3::new(arm.x, 3.4, arm.y), 0.16, rgba(bronze));
     let up = w - Vec2::from_angle(yaw) * 1.0;
-    g.part(Glow).boxed(Vec3::new(up.x, 0.08, up.y), Vec3::new(0.4, 0.06, 0.4), 0.0, rgba(mul(pal.lamp, 0.8)));
+    crate::props::uplight(g, up, mul(pal.lamp, 0.8));
 }
 
 fn dog_run(g: &mut Geometry, w: Vec2, r: f32, yaw: f32, pal: &Palette) {
@@ -2158,6 +2158,12 @@ fn spot(park: &Park, clear: &mut super::civic_kit::Clearance, p: Vec2, rr: f32) 
     }
 }
 
+/// [r45-polish] The same for a plate on a post: not at a bench either (one
+/// hung over the back of those who sat there).
+fn plate_spot(park: &Park, clear: &mut super::civic_kit::Clearance, p: Vec2) -> bool {
+    park.clear_of_benches(p, 1.9) && spot(park, clear, p, 0.3)
+}
+
 fn path_len(p: &[Vec2]) -> f32 {
     p.windows(2).map(|s| s[0].distance(s[1])).sum()
 }
@@ -2231,7 +2237,7 @@ fn feature_grain(g: &mut Geometry, c: &Ctx, park: &Park, s: &ParkFeatureSlot, cl
                 g.part(Dirt).decal(Vec3::new(foot.x, 0.064, foot.y), Vec3::new(d.x, 0.0, d.y), Vec3::new(n.x, 0.0, n.y), 1.2, 0.9, Vec3::Y, rgba(mul(pal.dirt, 0.6)));
             });
             let sp = w + Vec2::from_angle(yaw) * (r + 0.6) + n * 1.6;
-            if spot(park, clear, sp, 0.3) {
+            if plate_spot(park, clear, sp) {
                 crate::props::sign_post(g, sp, heading(n), 1.8, 0.6, 0.45, [0.95, 0.85, 0.2], mul(pal.steel, 0.6));
             }
         }
@@ -2261,7 +2267,7 @@ fn feature_grain(g: &mut Geometry, c: &Ctx, park: &Park, s: &ParkFeatureSlot, cl
                 crate::props::life_ring(g, p, a + PI);
             }
             let q = w + Vec2::from_angle(a + 1.3) * (r + 0.8);
-            if spot(park, clear, q, 0.3) {
+            if plate_spot(park, clear, q) {
                 crate::props::sign_post(g, q, a + 1.3 + FRAC_PI_2, 1.6, 0.5, 0.35, [0.88, 0.88, 0.85], mul(pal.steel, 0.6));
             }
             // Ducks on the water (near).
@@ -2334,7 +2340,7 @@ fn feature_grain(g: &mut Geometry, c: &Ctx, park: &Park, s: &ParkFeatureSlot, cl
             let depth = (r * 0.9).min(2.4);
             let width = (r * 1.3).min(3.4);
             let sp = w + d * (depth * 0.5 + 1.8) + n * (width * 0.5 + 0.4);
-            if spot(park, clear, sp, 0.3) {
+            if plate_spot(park, clear, sp) {
                 crate::props::sign_post(g, sp, heading(n), 2.2, 0.8, 0.3, [0.1, 0.25, 0.5], mul(pal.steel, 0.6));
             }
             g.lod(crate::surface::Lod::Near, |g| {

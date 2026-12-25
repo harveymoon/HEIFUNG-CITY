@@ -137,15 +137,45 @@ pub fn solar_array(g: &mut Geometry, f: &Frame, p: Vec2, y: f32, w: f32, d: f32,
     f.bx_yaw(g, Matte, p.x, y + 0.3, p.y, Vec3::new(w * 0.8, 0.6, 0.1), CHARCOAL, yaw);
 }
 
+/// The paint of a landing pad, its ring and its H, and the lamps on its rim.
+const PAD_DECK: [f32; 3] = [0.062, 0.078, 0.072];
+const PAD_LINE: [f32; 3] = [0.60, 0.59, 0.54];
+const PAD_LAMP: [f32; 3] = [0.4, 2.0, 0.6];
+
+/// A landing pad of radius `r`, its deck `y + 0.36` up: dark paint with a
+/// white ring and an H on it, and small lamps around the rim that are lit
+/// after dark. [r45-polish] Paint, not light: a deck that glowed took no
+/// shadow, and what stood on it seemed to float.
 pub fn helipad(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, r: f32) {
+    const SIDES: usize = 24;
     let f = &c.frame;
     let w = f.to_world(p.x, p.y);
-    g.part(Concrete).cylinder(w, r, r, y, y + 0.3, 16, rgba(mul(c.palette.concrete(0), 0.8)));
-    g.part(Glow).frustum(&MeshData::ngon(w, r * 0.92, 16, 0.0, y + 0.31), &MeshData::ngon(w, r * 0.92, 16, 0.0, y + 0.36), rgba(mul(c.palette.lamp, 0.4)));
-    f.bx(g, Glow, p.x, y + 0.4, p.y, Vec3::new(r * 0.9, 0.08, 0.3), mul(c.palette.lamp, 0.9));
-    f.bx(g, Glow, p.x - r * 0.35, y + 0.4, p.y, Vec3::new(0.3, 0.08, r * 0.8), mul(c.palette.lamp, 0.9));
-    f.bx(g, Glow, p.x + r * 0.35, y + 0.4, p.y, Vec3::new(0.3, 0.08, r * 0.8), mul(c.palette.lamp, 0.9));
-    g.pads.push(Vec3::new(w.x, y + 0.36, w.y));
+    let top = y + 0.36;
+    g.part(Concrete).cylinder(w, r, r, y, y + 0.3, SIDES, rgba(mul(c.palette.concrete(0), 0.8)));
+    let m = g.part(Matte);
+    m.cylinder_capped(w, r * 0.92, r * 0.92, y + 0.3, top, SIDES, false, false, rgba(PAD_DECK));
+    // The paint lies side by side at one height, no sheet over another.
+    let ring = |k: f32| MeshData::ngon(w, r * k, SIDES, 0.0, top);
+    for (out, inn, col) in [(ring(0.92), ring(0.80), PAD_DECK), (ring(0.80), ring(0.74), PAD_LINE)] {
+        for i in 0..SIDES {
+            let j = (i + 1) % SIDES;
+            m.quad_facing([out[i], out[j], inn[j], inn[i]], Vec3::Y, rgba(col));
+        }
+    }
+    m.cap(&ring(0.74), Vec3::Y, rgba(PAD_DECK));
+    let stroke = r * 0.09;
+    f.bx(g, Matte, p.x, top + 0.01, p.y, Vec3::new(r * 0.7 - stroke, 0.04, stroke), PAD_LINE);
+    for side in [-0.35, 0.35] {
+        f.bx(g, Matte, p.x + r * side, top + 0.01, p.y, Vec3::new(stroke, 0.04, r * 0.8), PAD_LINE);
+    }
+    let from = g.part(Glow).positions.len();
+    for k in 0..12 {
+        let a = (k as f32 + 0.5) * std::f32::consts::TAU / 12.0;
+        let q = p + Vec2::new(a.cos(), a.sin()) * (r * 0.96);
+        f.bx(g, Glow, q.x, y + 0.36, q.y, Vec3::new(0.18, 0.12, 0.18), PAD_LAMP);
+    }
+    mark_glow(g, from, NIGHT_MARK);
+    g.pads.push(Vec3::new(w.x, top, w.y));
 }
 
 /// Big HVAC / chiller unit with fan rings on top.

@@ -10,7 +10,7 @@ use glam::Vec3;
 use nd_people::{bone, point, BONES, PARENT};
 
 fn plain() -> NearExtras {
-    NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }
+    NearExtras::NONE
 }
 
 /// Every outfit, hair style and build on both shapes at every age, standing,

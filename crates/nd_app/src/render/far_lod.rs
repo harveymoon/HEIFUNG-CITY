@@ -170,7 +170,68 @@ pub(super) fn mover_shadow_reach(tier: super::look::Quality, m: MoverShadow) -> 
 }
 
 /// A chunk's far mesh: per surface, world positions.
-pub(super) type FarParts = Arc<Vec<(Surface, MeshData)>>;
+pub(super) type FarParts = Arc<FarChunk>;
+
+#[derive(Default)]
+pub(super) struct FarChunk {
+    parts: Vec<(Surface, MeshData)>,
+    /// [r45-polish] Its lit signs ([`signs_of`]).
+    pub signs: Vec<Sign>,
+}
+
+/// Lit signs that hang together: where, how many square meters of them, and
+/// their color, its strongest part 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Sign {
+    pub at: Vec3,
+    pub area: f32,
+    pub color: Vec3,
+}
+
+impl std::ops::Deref for FarChunk {
+    type Target = Vec<(Surface, MeshData)>;
+    fn deref(&self) -> &Self::Target {
+        &self.parts
+    }
+}
+
+impl From<Vec<(Surface, MeshData)>> for FarChunk {
+    fn from(parts: Vec<(Surface, MeshData)>) -> Self {
+        FarChunk { parts, signs: Vec::new() }
+    }
+}
+
+impl FarChunk {
+    pub(super) fn of(geo: &Geometry) -> Self {
+        FarChunk { parts: simplify(geo).0, signs: signs_of(geo) }
+    }
+}
+
+/// [r45-polish] The lit signs of a layer, run together over a few meters.
+/// Full colors only: a lamp or a lit window is white or amber, and there is
+/// one in every street.
+fn signs_of(geo: &Geometry) -> Vec<Sign> {
+    let mut cells: std::collections::BTreeMap<(i32, i32, i32), Sign> = Default::default();
+    for (_, m) in geo.iter().filter(|p| p.0.is_glow()) {
+        for t in m.indices.chunks_exact(3) {
+            let i = t[0] as usize;
+            // (`lights::tag_windows`: 0 and up is a window, -3 a room lit
+            // only after dark.)
+            let code = m.uvs.get(i).map_or(-1.0, |u| u[0]);
+            let c = m.colors[i];
+            let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+            if code >= 0.0 || code == -3.0 || hi < 0.4 || hi - lo < 0.6 * hi {
+                continue;
+            }
+            let [a, b, d] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+            let area = (b - a).cross(d - a).length() * 0.5;
+            let mid = (a + b + d) / 3.0;
+            let e = cells.entry(cell3(mid / 3.0)).or_default();
+            *e = Sign { at: e.at + mid * area, area: e.area + area, color: e.color + Vec3::new(c[0], c[1], c[2]) * (area / hi) };
+        }
+    }
+    cells.into_values().filter(|e| e.area > 1e-3).map(|e| Sign { at: e.at / e.area, area: e.area, color: e.color / e.color.max_element().max(1e-6) }).collect()
+}
 
 /// The panes (Glass, Glow, boarded Wood) of a geometry, by 2 m cell of
 /// their triangles' centroids, for finding the frames behind them.

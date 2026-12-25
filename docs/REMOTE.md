@@ -2511,7 +2511,8 @@ incident, building, seconds on scene (sim time at 1x), water_litres (950 L/min o
 
 What is drawn: when an engine stops at a fire its crew climbs out and walks to their places (pump
 operator at the panel on the building side, the nozzle crew to a hose line in front of the
-building, the ladder crew up the turntable); the outriggers go down, the roof ladder raises, turns
+building, the ladder crew up the turntable); the outriggers go down (short on the curb side, where
+people walk), the roof ladder raises, turns
 and extends towards the fire (the roof line, or on a tower too tall to reach, the highest floors it
 reaches, where flames show in the windows) and the ladder crew climbs it to spray from the tip.
 Water arcs from both nozzles; a fire under

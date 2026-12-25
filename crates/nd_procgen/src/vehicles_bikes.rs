@@ -11,7 +11,7 @@
 //! adventure bike; a `Scooter` is a delivery scooter (any fleet livery), a
 //! Vespa-style classic or an electric moped.
 //!
-//! Sizes (tyre outside diameter, wheelbase, seat height): sport 0.60/0.62
+//! Sizes (tire outside diameter, wheelbase, seat height): sport 0.60/0.62
 //! m, 1.40 m, 0.83 m (Yamaha R6, Ninja 650); cruiser 0.66/0.64 m, 1.62 m,
 //! 0.68 m (Harley Softail, Indian Scout); naked 0.60/0.62 m, 1.42 m, 0.82 m
 //! (MT-07, Duke 790); adventure 0.74/0.68 m (21/18 inch), 1.52 m, 0.87 m
@@ -141,7 +141,7 @@ pub struct RiderWear {
 
 /// A kind's running gear and riding position (body frame).
 struct Dims {
-    /// Axles' x, tyre radii and widths.
+    /// Axles' x, tire radii and widths.
     xf: f32,
     xr: f32,
     rf: f32,
@@ -157,7 +157,7 @@ struct Dims {
 }
 
 fn dims(kind: BikeKind) -> Dims {
-    // Wheelbase, radii, tyre widths, then the rider; the wheelbase sits a
+    // Wheelbase, radii, tire widths, then the rider; the wheelbase sits a
     // little behind the middle so the front's fork and lamp fit.
     let (wb, rf, rr, wf, wr, seat, bar, foot, lean) = match kind {
         BikeKind::Sport => (1.40, 0.30, 0.31, 0.12, 0.18, (-0.28, 0.83), (0.36, 0.86, 0.30), (-0.32, 0.40, 0.17), 0.9),
@@ -290,7 +290,7 @@ fn near_wheel_mesh(r: f32, w: f32, close: bool, spokes: usize, wire: bool, rim_c
                 .collect()
         })
         .collect();
-    m.strip(&rings, c4(TYRE));
+    m.strip(&rings, c4(TIRE));
     // The rim: a lip on either side and the band between them, seen from
     // within, through the spokes.
     let z = a * 0.66;
@@ -382,7 +382,7 @@ fn round_lamp(b: &mut B, c: Vec3, r: f32) {
 }
 
 impl B<'_> {
-    /// A wheel at `x` (radius `r`, tyre `w` wide): the near model's turns
+    /// A wheel at `x` (radius `r`, tire `w` wide): the near model's turns
     /// on its own, the far one is in the body.
     fn bike_wheel(&mut self, x: f32, r: f32, w: f32, spokes: usize, wire: bool, rim_col: [f32; 3], knobbly: bool) {
         match self.near {
@@ -391,8 +391,8 @@ impl B<'_> {
                 self.own_wheel(Vec3::new(x, r, 0.0), r, mesh);
             }
             None => {
-                self.note_axle(x);
-                self.body.pipe(Vec2::new(x, 0.0), Vec2::Y, w, r, r, 10, c4(TYRE));
+                self.note_axle(Vec3::new(x, r, 0.0));
+                self.body.pipe(Vec2::new(x, 0.0), Vec2::Y, w, r, r, 10, c4(TIRE));
                 for s in [-1.0f32, 1.0] {
                     let ring: Vec<Vec3> = MeshData::ngon(Vec2::new(x, r), r * 0.66, 8, 0.0, 0.0).into_iter().map(|p| Vec3::new(p.x, p.z, s * (w * 0.5 + 0.004))).collect();
                     self.body.cap(&ring, Vec3::Z * s, c4(rim_col));
@@ -841,7 +841,7 @@ fn naked(b: &mut B, d: &Dims, col: [f32; 3], neon: [f32; 3]) {
 }
 
 /// An adventure bike: tall, a beak over the front wheel, a tall screen,
-/// aluminium panniers and crash bars; spoked wheels and knobbly tyres.
+/// aluminium panniers and crash bars; spoked wheels and knobbly tires.
 fn adventure(b: &mut B, d: &Dims, col: [f32; 3]) {
     let n = pick(b.near, 5, 12);
     engine(b, d, (0.0, 0.48), (0.46, 0.36, 0.28), [0.2, 0.2, 0.21]);

@@ -32,6 +32,8 @@ pub mod depth;
 pub mod footbridge;
 /// [r42-bridges] Bridges over water, every kind.
 pub mod bridges;
+/// A tracked excavator, in its moving parts.
+pub mod excavator;
 /// Stateless hashes and their salts.
 pub mod hash;
 // [r5-hillside] storeys stepping down the hill under a building
@@ -141,7 +143,7 @@ pub fn install_sim_hooks() {
     nd_sim::world::set_park_layout(yard_parks);
 }
 pub use palette::Palette;
-pub use surface::{Geometry, Lod, ParkedCar, Surface, WashLine};
+pub use surface::{Geometry, LeftBike, Lod, ParkedCar, Surface, WashLine};
 pub use detail::DetailBand;
 pub use terrain::{build_far_ground, build_terrain, flat_height, scatter_nature, terrain_height, TerrainConfig};
 pub use textures::{anti_tiling, mip_chain, texture_set, GROUND_SETS};

@@ -428,7 +428,7 @@ impl World {
         }
         let bname = self.buildings.get(bid).map(|b| b.name.clone()).unwrap_or_default();
         let note = match kind {
-            IncidentKind::Fire => format!("The fire brigade arrived at {bname}, sirens going."),
+            IncidentKind::Fire => format!("The fire department arrived at {bname}, sirens going."),
             IncidentKind::Crime => format!("The police showed up at {bname}."),
             IncidentKind::Medical => format!("Paramedics came for me at {bname}."),
             IncidentKind::Crash => format!("The police came to the crash by {bname}."),
@@ -441,7 +441,7 @@ impl World {
         // [concerns] Help that took this long is a grievance.
         let slow = response.filter(|r| *r >= crate::concerns::SLOW_RESPONSE_TICKS).map(|r| {
             let unit = match kind {
-                IncidentKind::Fire => "the fire brigade",
+                IncidentKind::Fire => "the fire department",
                 IncidentKind::Medical => "the ambulance",
                 _ => "the police",
             };

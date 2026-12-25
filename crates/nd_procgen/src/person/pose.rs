@@ -14,8 +14,9 @@ use glam::{Mat3, Quat, Vec3};
 use nd_people::{bone, point, BONES, PARENT};
 use std::f32::consts::{PI, TAU};
 
-/// Bones a figure has room for: the body's, then what turns on a bike.
-pub const SLOTS: usize = 32;
+/// Bones a figure has room for: the body's, then what turns on a bike, then
+/// what hangs around both legs.
+pub const SLOTS: usize = 36;
 pub const FRONT_WHEEL: usize = BONES;
 pub const BACK_WHEEL: usize = BONES + 1;
 pub const CRANK: usize = BONES + 2;
@@ -23,6 +24,11 @@ pub const CRANK: usize = BONES + 2;
 /// whatever the hand does: an umbrella from the right, a bag from the left.
 pub const UMBRELLA: usize = BONES;
 pub const HANDBAG: usize = BONES + 1;
+/// [r45-polish] A skirt or a coat below the hips is held off by whichever leg
+/// is there: all its width goes ahead with the leading thigh and back with the
+/// trailing one, and each side of it out with its own (`Look::hang`).
+pub const LEAD: [usize; 2] = [BONES + 3, BONES + 4];
+pub const TAIL: [usize; 2] = [BONES + 5, BONES + 6];
 
 /// What someone is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -159,6 +165,8 @@ pub struct Act {
     pub seed: u32,
     /// An umbrella up in the right hand.
     pub umbrella: bool,
+    /// Out in the rain with nothing over the head: hunched and quick.
+    pub wet: bool,
     /// A bag hangs from the left hand.
     pub bag: bool,
     pub old: bool,
@@ -170,7 +178,7 @@ pub struct Act {
 
 impl Default for Act {
     fn default() -> Self {
-        Act { doing: Doing::Up, phase: 0.0, pace: 0.0, time: 0.0, seed: 0, umbrella: false, bag: false, old: false, seat: BENCH_SEAT, bike: 1.0 }
+        Act { doing: Doing::Up, phase: 0.0, pace: 0.0, time: 0.0, seed: 0, umbrella: false, wet: false, bag: false, old: false, seat: BENCH_SEAT, bike: 1.0 }
     }
 }
 
@@ -602,9 +610,10 @@ fn walk(rig: &Rig, a: &Act) -> Pose {
     // The pelvis joint over the hip joints.
     let up = rig.joint[bone::PELVIS] - (rig.side(0, bone::THIGH) + rig.side(1, bone::THIGH)) * 0.5;
     let pelvis = yaw(-0.085 * phi.cos() * k) * tilt(-0.06 * (phi - 0.7).sin() * k) * lean(0.03 + if a.old { 0.09 } else { 0.0 });
-    let chest = yaw(0.10 * phi.cos() * swingy) * tilt(0.03 * (phi - 0.7).sin() * k) * lean(0.045 + if a.old { 0.26 } else { 0.02 * a.pace });
-    let look = wander(a.seed, 3, a.time, 5.0, 0.9) * 0.18;
-    let head = yaw(look) * lean(0.03 + if a.old { 0.12 } else { 0.0 });
+    let (hunch, bow) = if a.wet { HUNCHED } else { (0.0, 0.0) };
+    let chest = yaw(0.10 * phi.cos() * swingy) * tilt(0.03 * (phi - 0.7).sin() * k) * lean(0.045 + if a.old { 0.26 } else { 0.02 * a.pace } + hunch);
+    let look = wander(a.seed, 3, a.time, 5.0, 0.9) * if a.wet { 0.05 } else { 0.18 };
+    let head = yaw(look) * lean(0.03 + if a.old { 0.12 } else { 0.0 } + bow);
     let at = p.within_reach(Vec3::new(0.0, y, -sway) + pelvis * up, pelvis, feet.map(|f| f.0));
     p.trunk(at, pelvis, chest, head);
     for (s, f) in feet.iter().enumerate() {
@@ -615,15 +624,20 @@ fn walk(rig: &Rig, a: &Act) -> Pose {
         let hand = if a.bag && s == 0 { 0.3 } else { 1.0 };
         let ahead = (-0.36 * w - 0.03) * swingy * hand;
         let bend = 0.20 + (0.16 + 0.24 * (0.5 - 0.5 * (phi + PI * s as f32 - 0.55).cos())) * swingy * hand;
+        // (Close to the body and bent, out of the rain.)
+        let (bend, inward) = if a.wet { (bend + 1.05, 0.75) } else { (bend, 0.20) };
         if a.bag && s == 0 {
             carrying(&mut p, ahead);
             continue;
         }
-        p.swing(s, ahead, 0.11, bend, 0.20, 0.0);
+        p.swing(s, ahead, 0.11, bend, inward, 0.0);
         p.fingers(s, 0.32, 0.40, 0.06);
     }
     p.done()
 }
+
+/// How much further the chest and the head lean of someone caught in the rain.
+const HUNCHED: (f32, f32) = (0.12, 0.42);
 
 /// The left arm with a bag's weight on it: straight, a little out from the
 /// leg, the hand closed.
@@ -649,10 +663,11 @@ fn stand(rig: &Rig, a: &Act) -> Pose {
     let list = 0.085 * w * if a.old { 0.5 } else { 1.0 };
     let turned = wander(a.seed, 2, a.time, 9.0, 1.6) * 0.12;
     let pelvis = yaw(turned * 0.4) * tilt(-list) * lean(0.02 + if a.old { 0.08 } else { 0.0 });
-    let chest = yaw(turned) * tilt(list * 0.75) * lean(if a.old { 0.24 } else { -0.01 } + breath * 0.006);
+    let (hunch, bow) = if a.wet { HUNCHED } else { (0.0, 0.0) };
+    let chest = yaw(turned) * tilt(list * 0.75) * lean(if a.old { 0.24 } else { -0.01 } + breath * 0.006 + hunch);
     let look = wander(a.seed, 4, a.time, 4.2, 0.55);
     let nod = wander(a.seed, 5, a.time, 5.3, 0.6);
-    let head = yaw(turned + look * 0.75) * tilt(look * 0.06) * lean(0.04 + nod * 0.10 + if a.old { 0.08 } else { 0.0 });
+    let head = yaw(turned + look * 0.75) * tilt(look * 0.06) * lean(0.04 + nod * 0.10 + if a.old { 0.08 } else { 0.0 } + bow);
     let up = rig.joint[bone::PELVIS] - (rig.side(0, bone::THIGH) + rig.side(1, bone::THIGH)) * 0.5;
     let wide = hips * (0.95 + 0.5 * chance(a.seed, 8));
     // The feet stay where they were put, one a little ahead and turned out;
@@ -716,11 +731,12 @@ fn on_the_phone(p: &mut Poser, a: &Act, both: bool) {
     let down = yaw(-0.10) * lean(0.46 + 0.03 * wander(a.seed, 22, a.time, 6.0, 0.5));
     p.set(bone::NECK, p.q[bone::CHEST].slerp(down, 0.5));
     p.set(bone::HEAD, head.slerp(down, 0.9));
-    let fingers = q * Vec3::new(0.62, 0.55, 0.55).normalize();
-    let palm = q * Vec3::new(-0.62, 0.78, 0.0).normalize();
+    // (It lies aslant in the palm, the fingers around its far edge.)
+    let fingers = q * Vec3::new(0.50, 0.44, 0.74).normalize();
+    let palm = q * Vec3::new(-0.65, 0.76, 0.0).normalize();
     let wrist = p.wrist_for(0, grip, fingers, palm);
     p.reach(0, wrist, Vec3::new(-0.30, -1.0, -0.35), Some((fingers, palm)));
-    p.fingers(0, 0.62, 0.55, 0.30);
+    p.fingers(0, 0.26, 0.95, 0.18);
     if both {
         // The other hand's thumb types.
         let tap = (a.time * 7.0).sin().max(0.0) * smooth(0.0, 0.3, (a.time * 0.23 + chance(a.seed, 23)).fract() - 0.45) * 0.012;
@@ -1266,6 +1282,7 @@ fn pose(rig: &Rig, a: &Act) -> Pose {
 fn finish(rig: &Rig, a: &Act, pose: Pose) -> Bones {
     let mut out = [Joint::REST; SLOTS];
     out[..BONES].copy_from_slice(&pose.joints(rig));
+    around_the_legs(rig, &mut out);
     if a.doing != Doing::Ride {
         let palm = |s: usize| out[bone::SIDE[s] + bone::HAND].at(rig.side_point(s, point::PALM));
         let swing = (a.phase * TAU + 0.4).sin() * 0.13 * a.pace;
@@ -1285,6 +1302,25 @@ fn finish(rig: &Rig, a: &Act, pose: Pose) -> Bones {
     out[BACK_WHEEL] = spin(Vec3::new(-BIKE_AXLE.0 * f, BIKE_AXLE.1 * f, 0.0), a.phase * TAU * 2.0);
     out[CRANK] = spin(BIKE_BRACKET, a.phase * TAU);
     out
+}
+
+/// How [`LEAD`] and [`TAIL`] go in a pose: as the thigh of their side does,
+/// but as far ahead as the leading one, as far back as the trailing one (less
+/// on the other side, where the cloth hangs over from it).
+fn around_the_legs(rig: &Rig, pose: &mut Bones) {
+    let legs = [0, 1].map(|s| {
+        let (hip, thigh) = (rig.side(s, bone::THIGH), pose[bone::SIDE[s] + bone::THIGH]);
+        let along = rig.side(s, bone::SHIN) - hip;
+        let swung = |d: Vec3| (d.x.atan2(-d.y), d.z.atan2(d.truncate().length()));
+        let (was, is) = (swung(along), swung(thigh.q * along));
+        (hip, thigh.at(hip), is.0 - was.0, is.1 - was.1)
+    });
+    for (s, (hip, at, own, out)) in legs.into_iter().enumerate() {
+        for (slot, far) in [(LEAD[s], legs[0].2.max(legs[1].2)), (TAIL[s], legs[0].2.min(legs[1].2))] {
+            let q = Quat::from_rotation_z(own + (far - own) * 0.75) * Quat::from_rotation_x(-out);
+            pose[slot] = Joint { q, t: at - q * hip };
+        }
+    }
 }
 
 /// The turn and the move a rig channel makes of the bones, as the shader

@@ -181,7 +181,7 @@ pub(super) fn sync_stunts(
     mut st: Local<StuntState>,
     mut q: Query<&mut Transform, With<StuntTag>>,
     mut cars: Query<&mut Transform, (With<CarTag>, Without<StuntTag>)>,
-    mut vr: ResMut<VehicleRender>,
+    (mut vr, mut near): (ResMut<VehicleRender>, ResMut<super::near_cars::NearCars>),
     game: Res<GameAssets>,
 ) {
     let _t = crate::frame_stats::span("sync_stunts");
@@ -260,11 +260,11 @@ pub(super) fn sync_stunts(
     });
     for (&id, &body) in &bodies {
         let model = super::vehicles::car_model(w, id, &traffic.cars[id]);
-        if st.hazards.contains_key(&id) || !vr.ready(&sim, &mut meshes, &model, &game.palette) {
+        if st.hazards.contains_key(&id) {
             continue;
         }
-        let v = vr.variant(&mut meshes, &model, &game.palette);
-        st.hazards.insert(id, (body, v.spawn_hazards(&mut commands, mats.glow(), body, id)));
+        let Some(look) = near.look(&nd_procgen::vehicles::variant_key(&model), &game.palette, &meshes) else { continue };
+        st.hazards.insert(id, (body, look.hazards.as_ref().map(|h| super::vehicles::spawn_hazards(&mut commands, h, mats.glow(), body, id))));
     }
     // [driving] Wrecks on their side or roof, rolling back onto their
     // wheels while the recovery crew rights them: (roll, lift).

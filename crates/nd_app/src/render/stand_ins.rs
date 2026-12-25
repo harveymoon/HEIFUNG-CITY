@@ -106,13 +106,15 @@ pub(super) struct StandIns {
     close: Vec<Entity>,
     from: Vec3,
     age: f32,
+    /// Umbrellas were up.
+    rain: bool,
     /// Somebody is still without the figure of their look.
     behind: bool,
 }
 
 impl Default for StandIns {
     fn default() -> Self {
-        StandIns { figures: FigureCache::new(LOOKS), close: Vec::new(), from: Vec3::MAX, age: 0.0, behind: false }
+        StandIns { figures: FigureCache::new(LOOKS), close: Vec::new(), from: Vec3::MAX, age: 0.0, rain: false, behind: false }
     }
 }
 
@@ -133,8 +135,9 @@ pub(super) fn sync_stand_ins(
     let eye = camera.iter().next().map_or(Vec3::ZERO, |t| t.translation());
     st.age += time.delta_secs();
     let left = gone.read().count() > 0;
-    if left || st.behind || st.age > LOOK_AGAIN_S || st.from.distance(eye) > LOOK_AGAIN_M || !changed.is_empty() {
-        (st.from, st.age) = (eye, 0.0);
+    let rain = climate::umbrella_weather(&sim.world, &lighting);
+    if left || st.behind || st.rain != rain || st.age > LOOK_AGAIN_S || st.from.distance(eye) > LOOK_AGAIN_M || !changed.is_empty() {
+        (st.from, st.age, st.rain) = (eye, 0.0, rain);
         st.figures.begin_frame();
         let mut out: Vec<(f32, Entity, PersonKey)> = Vec::new();
         for (e, s, t, mut vis, _) in &mut q {
@@ -171,7 +174,7 @@ pub(super) fn sync_stand_ins(
                 continue;
             };
             vis.set_if_neq(Visibility::Inherited);
-            let goes = (Walker::of(&key), s.walking);
+            let goes = (Walker::of(&key).map(|w| w.under(rain && near_extras(&key, s.seed, key.drawn_years(), true).umbrella)), s.walking);
             match mesh {
                 Some((mut m, mut gait)) => {
                     if m.0 != figure {
@@ -189,7 +192,6 @@ pub(super) fn sync_stand_ins(
     if !near_people::NearPeople::wanted(people::plain()) {
         return;
     }
-    let rain = climate::umbrella_weather(&sim.world, &lighting);
     let reach = near_people::candidate_reach();
     for e in &st.close {
         let Ok((_, s, t, vis, _)) = q.get(*e) else { continue };

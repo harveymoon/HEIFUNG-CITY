@@ -9,7 +9,9 @@
 //! real houses beside it in their own colors; the windows in them are
 //! drawn by the shader. Beside it lies a second map with the wall that
 //! stands in each cell of a house ([`Wall`]): the windows run along the
-//! wall as it is built, and there are none where no wall is.
+//! wall as it is built, and there are none where no wall is. A third, coarse
+//! map is painted with them: the street's light at night on whatever stands
+//! in it, and how much of a neon street it is (`street_lit`).
 //!
 //! The map is painted beside the frame when the eye has moved
 //! [`MOVE`] meters from its middle, or a building in it changed, and only
@@ -36,11 +38,11 @@ const GROUND_SIDE: usize = (SIDE as f32 * CELL / GROUND_STEP) as usize + 1;
 
 /// A piece of road: its ends with their heights, half the carriageway and
 /// half the corridor.
-struct Way {
-    a: Vec3,
-    b: Vec3,
-    road: f32,
-    corridor: f32,
+pub(super) struct Way {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub road: f32,
+    pub corridor: f32,
 }
 
 /// What a map is painted from.
@@ -98,12 +100,14 @@ impl Standing {
     }
 }
 
-struct Painted {
+pub(super) struct Painted {
     corner: Vec2,
     /// Color and top height per cell, row by row (z).
     cells: Vec<[f32; 4]>,
     /// The wall in each cell.
     walls: Vec<Wall>,
+    /// The street's light at night (`street_lit::paint`).
+    lit: Vec<[f32; 4]>,
     top: f32,
 }
 
@@ -115,13 +119,47 @@ pub(super) struct StreetMirror {
     roads: u64,
     job: Option<Task<Painted>>,
     since: f32,
-    /// The map and its walls.
-    images: Option<[Handle<Image>; 2]>,
+    /// The map of the street's light and where it lies (`StreetLit::map`).
+    lit: Option<(Handle<Image>, Vec4)>,
+}
+
+impl StreetMirror {
+    pub(super) fn lit_map(&self) -> Option<&Handle<Image>> {
+        self.lit.as_ref().map(|l| &l.0)
+    }
+
+    pub(super) fn lit_at(&self) -> Vec4 {
+        self.lit.as_ref().map_or(Vec4::ZERO, |l| l.1)
+    }
 }
 
 /// A color bright enough to be a material (a few parts carry HDR colors).
 fn albedo(c: [f32; 4]) -> Vec3 {
     Vec3::new(c[0], c[1], c[2]).clamp(Vec3::splat(0.012), Vec3::splat(0.8))
+}
+
+/// From each cell the way to the nearest house's (in cells), found in two
+/// sweeps, over the map and back; none where there is no house on it.
+fn to_houses(house: impl Fn(usize) -> bool) -> Vec<Option<IVec2>> {
+    let n = SIDE as i32;
+    let mut to: Vec<Option<IVec2>> = (0..SIDE * SIDE).map(|k| house(k).then_some(IVec2::ZERO)).collect();
+    let long = |v: Option<IVec2>| v.map_or(i32::MAX, |v| v.length_squared());
+    for (d, back) in [(-1, false), (1, true)] {
+        for s in 0..n * n {
+            let k = if back { n * n - 1 - s } else { s };
+            for step in [IVec2::new(d, 0), IVec2::new(0, d), IVec2::new(d, d), IVec2::new(-d, d)] {
+                let at = IVec2::new(k % n, k / n) + step;
+                if at.min_element() < 0 || at.max_element() >= n {
+                    continue;
+                }
+                let by_it = to[(at.y * n + at.x) as usize].map(|v| v + step);
+                if long(by_it) < long(to[k as usize]) {
+                    to[k as usize] = by_it;
+                }
+            }
+        }
+    }
+    to
 }
 
 fn paint(s: &Scene) -> Painted {
@@ -266,16 +304,30 @@ fn paint(s: &Scene) -> Painted {
         })
         .collect();
     let walls = (0..SIDE * SIDE).map(|k| if house(k) { standing[k].wall } else { Wall::default() }).collect();
-    Painted { corner: s.corner, cells, walls, top: highest }
+    // ── the street's light at night ──
+    let to = to_houses(house);
+    let lit = street_lit::paint(&street_lit::Around {
+        corner: s.corner,
+        wide: SIDE as f32 * CELL,
+        ways: &s.ways,
+        signs: s.parts.iter().flat_map(|p| p.signs.iter().copied()).collect(),
+        house: |p| cell(p.x, p.y).and_then(|k| to[k]).map(|v| v.as_vec2() * CELL),
+        // (A sign may hang over the map's edge.)
+        ground: |p| {
+            let k = ((p - s.corner) / CELL).as_ivec2().clamp(IVec2::ZERO, IVec2::splat(n - 1));
+            ground[(k.y * n + k.x) as usize]
+        },
+    });
+    Painted { corner: s.corner, cells, walls, lit, top: highest }
 }
 
-/// The map (color and height), and its walls.
-fn images_of(p: &Painted) -> [Image; 2] {
-    let size = Extent3d { width: SIDE as u32, height: SIDE as u32, depth_or_array_layers: 1 };
-    let image = |bytes: Vec<u8>, format: TextureFormat| Image::new(size, TextureDimension::D2, bytes, format, RenderAssetUsages::RENDER_WORLD);
-    let mut map = image(p.cells.iter().flatten().flat_map(|v| super::coast_look::f16_bits(*v).to_le_bytes()).collect(), TextureFormat::Rgba16Float);
+/// The map (color and height), its walls and the street's light.
+fn images_of(p: &Painted) -> [Image; 3] {
+    let image = |side: usize, bytes: Vec<u8>, format: TextureFormat| Image::new(Extent3d { width: side as u32, height: side as u32, depth_or_array_layers: 1 }, TextureDimension::D2, bytes, format, RenderAssetUsages::RENDER_WORLD);
+    let mut map = image(SIDE, p.cells.iter().flatten().flat_map(|v| super::coast_look::f16_bits(*v).to_le_bytes()).collect(), TextureFormat::Rgba16Float);
     map.sampler = ImageSampler::linear();
-    [map, image(p.walls.iter().flatten().flat_map(|v| v.to_le_bytes()).collect(), TextureFormat::Rgba32Float)]
+    let walls = image(SIDE, p.walls.iter().flatten().flat_map(|v| v.to_le_bytes()).collect(), TextureFormat::Rgba32Float);
+    [map, walls, street_lit::image(&p.lit)]
 }
 
 /// Keep the map around the eye, and the car paints looking in it.
@@ -296,15 +348,9 @@ pub(super) fn sync_street_mirror(
     sm.since += time.delta_secs();
     if let Some(job) = sm.job.take_if(|j| j.is_finished()) {
         let p = block_on(job);
-        let [map, walls] = images_of(&p);
-        let [map, walls] = match &sm.images {
-            Some([m, w]) => {
-                let _ = images.insert(m.id(), map);
-                let _ = images.insert(w.id(), walls);
-                [m.clone(), w.clone()]
-            }
-            None => sm.images.insert([images.add(map), images.add(walls)]).clone(),
-        };
+        let [map, walls, lit] = images_of(&p).map(|i| images.add(i));
+        // (`street_lit::sync_street_lit` lays this one on.)
+        sm.lit = Some((lit, Vec4::new(p.corner.x, p.corner.y, SIDE as f32 * CELL, 0.0)));
         for m in vr.paints() {
             if let Some(mut m) = mats.get_mut(m) {
                 m.extension.street = Some(map.clone());
@@ -359,7 +405,8 @@ pub(super) fn sync_street_mirror(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+    use super::far_lod::Sign;
     use super::*;
 
     fn quad(m: &mut MeshData, p: [Vec3; 4], c: [f32; 4]) {
@@ -385,7 +432,7 @@ mod tests {
         quad(&mut roof, [v(x0, h, z0), v(x0, h, z1), v(x1, h, z1), v(x1, h, z0)], [0.1, 0.1, 0.1, 1.0]);
         let scene = Scene {
             corner: Vec2::ZERO,
-            parts: vec![std::sync::Arc::new(vec![(Surface::Brick, walls), (Surface::RoofFelt, roof)])],
+            parts: vec![std::sync::Arc::new(vec![(Surface::Brick, walls), (Surface::RoofFelt, roof)].into())],
             ways: vec![Way { a: v(0.0, 0.0, 4.0), b: v(60.0, 0.0, 4.0), road: 3.0, corridor: 5.5 }],
             ground: vec![(0.0, false); GROUND_SIDE * GROUND_SIDE],
             asphalt: [0.05; 3],
@@ -428,7 +475,7 @@ mod tests {
         let corner = at - Vec2::splat(SIDE as f32 * CELL * 0.5);
         // The ground climbs 30 m from 64 to 80 m east of the middle.
         let ground = (0..GROUND_SIDE * GROUND_SIDE).map(|k| (if k % GROUND_SIDE > 12 { 30.0 } else { 0.0 }, false)).collect();
-        let scene = Scene { corner, parts: vec![std::sync::Arc::new(vec![(Surface::Brick, walls)])], ways: Vec::new(), ground, asphalt: [0.05; 3], paving: [0.25; 3], lot: [0.1; 3] };
+        let scene = Scene { corner, parts: vec![std::sync::Arc::new(vec![(Surface::Brick, walls)].into())], ways: Vec::new(), ground, asphalt: [0.05; 3], paving: [0.25; 3], lot: [0.1; 3] };
         (paint(&scene), [across * -1.0, along, across, along * -1.0])
     }
 
@@ -462,64 +509,126 @@ mod tests {
     /// how far along a wall, the wall's number, how much of it is window,
     /// whether it has windows, the way it faces, whether anything was met,
     /// and the red in its color.
-    /// Worked out by the software renderer ([`SOFT`]), so it is the same on
-    /// any card and does not need one.
     fn mirrored(p: &Painted, rays: &[(Vec3, Vec3)], jitter: Vec2, melts: bool) -> Vec<[f32; 8]> {
+        let main = format!(
+            "let m = street_ray(given[i * 2u].xyz, given[i * 2u + 1u].xyz, vec2({:?}, {:?}));
+    let f = facade(m, 0.0, 0.03, 1.0);
+    found[i * 2u] = vec4(m.along, m.wall, f.glass, select(0.0, 1.0, has_windows(m, 0.0)));
+    found[i * 2u + 1u] = vec4(m.normal.xz, m.hit, m.color.r);",
+            jitter.x, jitter.y
+        );
+        let given: Vec<Vec4> = rays.iter().flat_map(|(a, b)| [a.extend(0.0), b.extend(0.0)]).collect();
+        worked_out(p, melts, &main, &given, rays.len(), 2).chunks_exact(8).map(|c| c.try_into().unwrap()).collect()
+    }
+
+    /// What `main`, a few lines over the paint's functions, answers for each
+    /// of `n` numbers `i`: it reads `given` and writes `each` lots of four to
+    /// `found`. Worked out by the software renderer ([`SOFT`]), so it is the
+    /// same on any card and does not need one.
+    pub(in crate::render) fn worked_out(p: &Painted, melts: bool, main: &str, given: &[Vec4], n: usize, each: usize) -> Vec<f32> {
+        worked_out_with("", p, melts, main, given, n, each)
+    }
+
+    /// The same with functions of `more` to call.
+    pub(in crate::render) fn worked_out_with(more: &str, p: &Painted, melts: bool, main: &str, given: &[Vec4], n: usize, each: usize) -> Vec<f32> {
         use bevy::render::render_resource::encase::UniformBuffer;
         use bevy::render::render_resource::*;
         let r = SOFT.lock().unwrap_or_else(|e| e.into_inner());
         let (device, queue) = (&r.0, &r.1);
         let src = format!(
             "const MELTS: bool = {melts};
-{}
-@group(1) @binding(0) var<storage, read> rays: array<vec4<f32>>;
+{more}{}{}
+@group(1) @binding(0) var<storage, read> given: array<vec4<f32>>;
 @group(1) @binding(1) var<storage, read_write> found: array<vec4<f32>>;
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
-    if id.x * 2u >= arrayLength(&rays) {{
+    let i = id.x;
+    // (All that is bound has to be used.)
+    _ = textureSampleLevel(street_map, street_between, vec2(0.0), 0.0) + textureLoad(street_walls, vec2(0), 0) + textureLoad(street_lit, vec2(0), 0, 0) + car.look;
+    if i >= {n}u {{
         return;
     }}
-    let m = street_ray(rays[id.x * 2u].xyz, rays[id.x * 2u + 1u].xyz, vec2({:?}, {:?}));
-    let f = facade(m, 0.0, 0.03, 1.0);
-    found[id.x * 2u] = vec4(m.along, m.wall, f.glass, select(0.0, 1.0, has_windows(m, 0.0)));
-    found[id.x * 2u + 1u] = vec4(m.normal.xz, m.hit, m.color.r);
+    {main}
 }}",
+            street_lit::LIT_SRC,
             super::super::car_paint::CAR_FN_SRC.replace("#{MATERIAL_BIND_GROUP}", "0"),
-            jitter.x,
-            jitter.y
         );
         let module = device.create_and_validate_shader_module(ShaderModuleDescriptor { label: None, source: ShaderSource::Wgsl(src.into()) });
         let pipeline = device.create_compute_pipeline(&RawComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("main"), compilation_options: default(), cache: None });
         let neon = Vec4::new(1.0, 0.3, 0.8, 1.0);
-        let params = super::super::car_paint::CarPaintParams { street: Vec4::new(p.corner.x, p.corner.y, CELL, SIDE as f32), mode: Vec4::new(0.0, p.top, 0.0, 0.0), neon_a: neon, neon_b: neon, neon_c: neon, ..default() };
+        // (Panes close from 10 to 20 m; it is night, the lamps a plain white.)
+        let lit = street_lit::StreetLit { map: Vec4::new(p.corner.x, p.corner.y, SIDE as f32 * CELL, 0.0), lamp: Vec4::ONE };
+        let params = super::super::car_paint::CarPaintParams { street: Vec4::new(p.corner.x, p.corner.y, CELL, SIDE as f32), mode: Vec4::new(0.0, p.top, 10.0, 20.0), neon_a: neon, neon_b: neon, neon_c: neon, lit, ..default() };
         let mut uniform = UniformBuffer::new(Vec::<u8>::new());
         uniform.write(&params).unwrap();
         let buffer = |contents: &[u8], usage: BufferUsages| device.create_buffer_with_data(&BufferInitDescriptor { label: None, contents, usage });
         let uniform = buffer(&uniform.into_inner(), BufferUsages::UNIFORM);
         let views = images_of(p).map(|i| device.create_texture_with_data(queue, &i.texture_descriptor, TextureDataOrder::default(), &i.data.unwrap()).create_view(&default()));
         let sampler = device.create_sampler(&SamplerDescriptor { mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, ..default() });
-        let flat: Vec<u8> = rays.iter().flat_map(|(a, b)| [a.extend(0.0), b.extend(0.0)]).flat_map(|v| v.to_array()).flat_map(f32::to_le_bytes).collect();
-        let size = (rays.len() * 32) as u64;
-        let rays_in = buffer(&flat, BufferUsages::STORAGE);
+        let flat: Vec<u8> = given.iter().flat_map(|v| v.to_array()).flat_map(f32::to_le_bytes).collect();
+        let size = (n * each * 16) as u64;
+        let given = buffer(&flat, BufferUsages::STORAGE);
         let found = device.create_buffer(&BufferDescriptor { label: None, size, usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC, mapped_at_creation: false });
         let out = device.create_buffer(&BufferDescriptor { label: None, size, usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST, mapped_at_creation: false });
         let entry = |binding, resource| BindGroupEntry { binding, resource };
-        let scene = device.create_bind_group(None, &pipeline.get_bind_group_layout(0).into(), &[entry(100, uniform.as_entire_binding()), entry(101, BindingResource::TextureView(&views[0])), entry(102, BindingResource::Sampler(&sampler)), entry(103, BindingResource::TextureView(&views[1]))]);
-        let work = device.create_bind_group(None, &pipeline.get_bind_group_layout(1).into(), &[entry(0, rays_in.as_entire_binding()), entry(1, found.as_entire_binding())]);
+        let scene = device.create_bind_group(None, &pipeline.get_bind_group_layout(0).into(), &[entry(100, uniform.as_entire_binding()), entry(101, BindingResource::TextureView(&views[0])), entry(102, BindingResource::Sampler(&sampler)), entry(103, BindingResource::TextureView(&views[1])), entry(104, BindingResource::TextureView(&views[2]))]);
+        let work = device.create_bind_group(None, &pipeline.get_bind_group_layout(1).into(), &[entry(0, given.as_entire_binding()), entry(1, found.as_entire_binding())]);
         let mut e = device.create_command_encoder(&default());
         {
             let mut pass = e.begin_compute_pass(&default());
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &scene, &[]);
             pass.set_bind_group(1, &work, &[]);
-            pass.dispatch_workgroups(rays.len().div_ceil(64) as u32, 1, 1);
+            pass.dispatch_workgroups(n.div_ceil(64) as u32, 1, 1);
         }
         e.copy_buffer_to_buffer(&found, 0, &out, 0, size);
         queue.submit([e.finish()]);
         out.slice(..).map_async(MapMode::Read, |r| r.unwrap());
         device.poll(PollType::wait_indefinitely()).unwrap();
         let bytes = out.slice(..).get_mapped_range().to_vec();
-        let floats: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
-        floats.chunks_exact(8).map(|c| c.try_into().unwrap()).collect()
+        bytes.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect()
+    }
+
+    /// The map of flat land with these streets, houses (gray walls 12 m high
+    /// around these boxes) and lit signs on it, its corner at the origin.
+    pub(in crate::render) fn land(ways: Vec<Way>, houses: &[(Vec2, Vec2)], signs: Vec<Sign>) -> Painted {
+        let mut walls = MeshData::default();
+        for &(lo, hi) in houses {
+            let c = [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)];
+            let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
+            for i in 0..4 {
+                let (a, b) = (c[i], c[(i + 1) % 4]);
+                quad(&mut walls, [v(a, 0.0), v(a, 12.0), v(b, 12.0), v(b, 0.0)], [0.4, 0.4, 0.4, 1.0]);
+            }
+            quad(&mut walls, [c[0], c[3], c[2], c[1]].map(|p| v(p, 12.0)), [0.2, 0.2, 0.2, 1.0]);
+        }
+        let mut chunk = super::super::far_lod::FarChunk::from(vec![(Surface::Brick, walls)]);
+        chunk.signs = signs;
+        paint(&Scene { corner: Vec2::ZERO, parts: vec![std::sync::Arc::new(chunk)], ways, ground: vec![(0.0, false); GROUND_SIDE * GROUND_SIDE], asphalt: [0.05; 3], paving: [0.25; 3], lot: [0.1; 3] })
+    }
+
+    /// A map of nothing at all, for what does not look at one.
+    pub(in crate::render) fn empty_land() -> Painted {
+        land(Vec::new(), &[], Vec::new())
+    }
+
+    /// Neon lies in the road where lit signs hang over it, and only there:
+    /// not on the empty highway past the houses, nor under a sign on the
+    /// twentieth floor. (It lay on every road, and a car's doors shone pink
+    /// and cyan with no sign for a mile.)
+    #[test]
+    fn neon_lies_in_the_road_only_by_lit_signs() {
+        // Signs of 3 m² over 60 m of street, the road going on past them;
+        // as many again high up on a tower.
+        let along = |x: f32, y: f32| Sign { at: Vec3::new(x, y, 20.0), area: 3.0, color: Vec3::X };
+        let signs: Vec<Sign> = (0..12).map(|k| along(20.0 + 5.0 * k as f32, 4.0)).chain((0..12).map(|k| along(200.0 + 2.0 * k as f32, 60.0))).collect();
+        let p = land(Vec::new(), &[], signs);
+        let at: Vec<Vec4> = [50.0, 110.0, 150.0, 212.0].map(|x| Vec4::new(x, 1.0, 26.0, 0.0)).to_vec();
+        let r = worked_out(&p, true, "found[i] = vec4(signs_near(given[i].xyz), dot(neon_env(normalize(vec3(0.4, -0.2, 0.9)), given[i].xyz), vec3(1.0)), 0.0, 0.0);", &at, at.len(), 1);
+        let near: Vec<f32> = r.chunks_exact(4).map(|c| c[0]).collect();
+        assert!(near[0] > 0.9 && near[1] > 0.02 && near[1] < near[0] && near[2] == 0.0 && near[3] == 0.0, "{near:?}");
+        assert!(r.chunks_exact(4).all(|c| c[1] > 0.0), "there is neon to lay: {r:?}");
+        // (And before there is a map, and in every shot that takes it off.)
+        assert!(super::super::car_paint::CAR_FN_SRC.contains("if car.street.w < 1.0 {\n        return 1.0;"));
     }
 
     /// The houses in a door hold still, 2.5 km out as in the middle of the

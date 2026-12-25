@@ -3,9 +3,18 @@
 //! kind and size), and the shared coarse bicycle in each place the sim
 //! fills, plus bikes locked to poles. Both within the near detail bands, so
 //! a city of thousands of parked bikes costs only what is close.
+//!
+//! [r45-polish] A bike that found no rack stands beside others like it, along
+//! the curb or on open ground ([`Ground`]); those a building has about it stand
+//! here too ([`left`]); and one within [`CLOSE`] of the eye is the bike its
+//! rider rides (`close_bikes`).
 
 use super::*;
+use crate::camera::OrbitCamera;
+use nd_procgen::street::{clear_of, KeepClear};
 use nd_sim::bike_parking::{BikeRack, RackKind, SLOT};
+use nd_sim::geom::{point_in_polygon, project_on_segment, Grid};
+use nd_sim::zoning::SIDEWALK;
 
 /// Bikes drawn at one rack at most (a big bike park shows its first rows).
 const MAX_DRAWN: u16 = 240;
@@ -17,9 +26,9 @@ pub(super) struct BikeRackRender {
     /// Tick and rack refresh last drawn for.
     key: Option<(u64, u64)>,
     racks: HashMap<u64, Drawn>,
-    poles: HashMap<nd_sim::CitizenId, ((i32, i32), Entity)>,
+    poles: HashMap<nd_sim::CitizenId, Left>,
+    ground: Ground,
     stands: HashMap<(u8, u16, u16), Handle<Mesh>>,
-    bikes: Vec<Handle<Mesh>>,
     /// [AR2] Pole bikes seen this tick (kept to save an allocation a tick).
     seen: std::collections::HashSet<nd_sim::CitizenId>,
     /// [r19-feat3] Racks drawn slid clear of another (`rack_shifts`), and
@@ -38,8 +47,150 @@ struct Drawn {
     bikes: Vec<Entity>,
 }
 
+/// A bike without a rack: where the sim has it, where it is drawn, and which
+/// way it stands there. (None: no room anywhere near.)
+struct Left {
+    at: (i32, i32),
+    spot: Option<([SVec2; 2], Entity)>,
+}
+
+/// [r45-polish] A parked bike, of one of the [`FRAMES`], to be given its mesh
+/// ([`dress_bikes`]).
 #[derive(Component)]
-pub(super) struct BikeRackTag;
+pub(super) struct Parked(u8);
+
+/// The bike `b` that a building has about it: its frame the one of [`FRAMES`]
+/// most like its own.
+pub(super) fn left(b: &nd_procgen::LeftBike) -> impl Bundle {
+    let off = |f: &[f32; 3]| (0..3).map(|i| (f[i] - b.frame[i]).powi(2)).sum::<f32>();
+    let frame = (0..FRAMES.len()).min_by(|i, j| off(&FRAMES[*i]).total_cmp(&off(&FRAMES[*j]))).unwrap_or(0);
+    (Transform::from_translation(b.at).with_rotation(yaw_to(SVec2::from_angle(b.yaw))), Visibility::default(), Parked(frame as u8))
+}
+
+/// Where the coarse bike takes over from the one its rider rides, m; the close
+/// one is hung on bikes within the first of the next two and taken off past the
+/// second, looked at again when the eye has moved the third.
+const CLOSE: std::ops::Range<f32> = 18.0..22.0;
+const HANG: f32 = 28.0;
+const KEEP: f32 = 34.0;
+const MOVED: f32 = 3.0;
+
+fn coarse_range() -> bevy::camera::visibility::VisibilityRange {
+    bevy::camera::visibility::VisibilityRange { start_margin: CLOSE, ..band_range(nd_procgen::DetailBand::Near) }
+}
+
+/// A bike's length and its handlebar's width, with a hand's width of air, m.
+const BIKE: [f32; 2] = [1.85, 0.62];
+/// How far off the curb a row of them stands.
+const OFF_CURB: f32 = 0.42;
+
+/// [r45-polish] What there is around the places where bikes are left without a
+/// rack. The sim has each a step from where its rider went in or sat down: a
+/// dozen of them lay in one heap at a beach's stairs, others stood in people on
+/// their towels and hung in the air on the wall behind them.
+#[derive(Default)]
+struct Ground {
+    key: Option<(u64, u64, usize)>,
+    /// The built lots.
+    lots: Vec<nd_sim::LotId>,
+    grid: Grid,
+    /// Seats of benches and on towels by [`CELL`], with the lot they are on.
+    seats: HashMap<(i32, i32), Vec<(SVec2, nd_sim::LotId)>>,
+    /// Racks and gates.
+    keep: Vec<KeepClear>,
+}
+
+const CELL: f32 = 8.0;
+
+fn cell_of(p: SVec2) -> (i32, i32) {
+    ((p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32)
+}
+
+/// Do two bikes stand in each other? (Each: its middle and its heading.)
+fn clash([p, a]: [SVec2; 2], [q, b]: [SVec2; 2]) -> bool {
+    let d = p - q;
+    [a, b].iter().all(|u| d.dot(*u).abs() < BIKE[0] - 0.05 && d.dot(u.perp()).abs() < BIKE[1] - 0.05)
+}
+
+impl Ground {
+    fn refresh(&mut self, w: &nd_sim::World, generation: u64) {
+        let bp = &w.vehicles.bikes;
+        let key = (generation, bp.refreshed, w.lots.len());
+        if self.key == Some(key) {
+            return;
+        }
+        let built = |l: &nd_sim::Lot| l.building.and_then(|b| w.buildings.get(b)).is_some_and(|b| b.land_use != nd_sim::LandUse::Park);
+        self.key = Some(key);
+        self.lots = w.lots.iter().filter(|(_, l)| l.polygon.len() > 2 && built(l)).map(|(id, _)| id).collect();
+        self.grid = Grid::new(24.0, self.lots.iter().map(|id| nd_sim::geom::bounds(&w.lots[*id].polygon)));
+        self.seats.clear();
+        for &(node, lot, facing) in &w.walk.benches {
+            for s in nd_sim::world::benches::seat_positions(w.walk.nodes[node as usize].pos, facing) {
+                self.seats.entry(cell_of(s)).or_default().push((s, lot));
+            }
+        }
+        let gates = super::streets::gate_strips(w);
+        self.keep = super::streets::rack_strips(bp, &gates);
+        self.keep.extend(gates);
+    }
+
+    /// Where a bike left at `p` stands, its middle and its heading, among those
+    /// that stand there already: in a row along the curb of the street it is
+    /// on, on open ground side by side around where it was left; on level
+    /// ground, clear of the road, of crossings, racks, gates and buildings, of
+    /// park paths and of whoever sits near.
+    fn stand(&self, w: &nd_sim::World, p: SVec2, others: &[[SVec2; 2]]) -> Option<[SVec2; 2]> {
+        let on_ground = |s: &nd_sim::roads::Segment| s.is_street() && !s.bridge && !s.viaduct && !s.tunnel;
+        let curb = w.roads.nearest_where_within(p, 24.0, on_ground).and_then(|(sid, _, q)| {
+            let (a, b) = w.roads.segment_points(sid);
+            let along = (b - a).normalize_or(SVec2::X);
+            let half = w.roads.segment(sid).half_width();
+            let out = if (p - q).dot(along.perp()) < 0.0 { -along.perp() } else { along.perp() };
+            ((p - q).dot(out) < half + SIDEWALK + 2.0).then(|| (a + along * (p - a).dot(along) + out * (half + OFF_CURB), along, out))
+        });
+        // The seats near, and the paths of the park they are in.
+        let (cx, cy) = cell_of(p);
+        let seats: Vec<(SVec2, nd_sim::LotId)> = (cx - 1..=cx + 1).flat_map(|x| (cy - 1..=cy + 1).map(move |y| (x, y))).filter_map(|k| self.seats.get(&k)).flatten().copied().collect();
+        let mut parks: Vec<nd_sim::LotId> = seats.iter().map(|s| s.1).collect();
+        parks.sort_unstable();
+        parks.dedup();
+        let plans: Vec<&nd_sim::park::ParkLayout> = parks.iter().filter_map(|l| w.lots.get(*l)?.park.as_ref()).collect();
+        let paths = || plans.iter().flat_map(|l| l.paths.iter().flat_map(|path| path.windows(2).map(|s| (s[0], s[1], nd_sim::park::path_width(l.tier) * 0.5))));
+        let (from, along, spots) = match curb {
+            Some((at, along, out)) => (at, along, (-9..=9).flat_map(|i| (0..2).map(move |j| (i as f32 * BIKE[0], j as f32 * BIKE[1]))).map(|(a, c)| (a.abs() + c * 8.0, along * a + out * c)).collect::<Vec<_>>()),
+            None => {
+                // As the nearest path runs, else as the first one here chose.
+                let near = paths().min_by(|a, b| project_on_segment(p, a.0, a.1).1.distance_squared(p).total_cmp(&project_on_segment(p, b.0, b.1).1.distance_squared(p)));
+                let along = near.map_or_else(|| SVec2::from_angle(nd_sim::hash::mix01(cx as u64, cy as u64) * std::f32::consts::PI), |s| (s.1 - s.0).normalize_or(SVec2::X));
+                (p, along, (-4..=4).flat_map(|i| (-8..=8).map(move |j| (i as f32 * BIKE[0], j as f32 * BIKE[1]))).map(|(a, c)| (a.hypot(c), along * a + along.perp() * c)).collect())
+            }
+        };
+        let keep: Vec<KeepClear> = self.keep.iter().filter(|k| k.gap(from) < 20.0).copied().collect();
+        let others: Vec<[SVec2; 2]> = others.iter().filter(|o| o[0].distance_squared(from) < 24.0 * 24.0).copied().collect();
+        let crossings: Vec<SVec2> = w.walk.crossings.iter().filter(|c| !c.closed && c.mid.distance_squared(from) < 45.0 * 45.0).flat_map(|c| [c.a, c.b]).map(|n| w.walk.nodes[n as usize].pos).collect();
+        let free = |q: SVec2| {
+            let ends = [q - along * 0.8, q, q + along * 0.8];
+            ends.iter().all(|e| !w.roads.on_asphalt(*e) && clear_of(&keep, *e, 0.35))
+                && !others.iter().any(|o| clash([q, along], *o))
+                && crossings.iter().all(|c| c.distance_squared(q) > 9.0)
+                && seats.iter().all(|(s, _)| (s - q).dot(along).abs() > 1.8 || (s - q).dot(along.perp()).abs() > 1.1)
+                && paths().all(|(a, b, half)| ends.iter().all(|e| project_on_segment(*e, a, b).1.distance(*e) > half + 0.4))
+                && !self.grid.in_box(q, q).into_iter().any(|k| w.lots.get(self.lots[k as usize]).is_some_and(|l| ends.iter().any(|e| point_in_polygon(*e, &l.polygon))))
+        };
+        stand_near(from, along, spots, |q| rack_ground(w, q), free).map(|q| [q, along])
+    }
+}
+
+/// The first of the `spots` around `from` (each with how much it is worth to
+/// go there) that is free and level.
+fn stand_near(from: SVec2, along: SVec2, mut spots: Vec<(f32, SVec2)>, height: impl Fn(SVec2) -> f32, free: impl Fn(SVec2) -> bool) -> Option<SVec2> {
+    spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let under = [along * 0.55, along * -0.55, along.perp() * 0.45, along.perp() * -0.45];
+    spots.into_iter().map(|(_, by)| from + by).find(|q| {
+        let y = height(*q);
+        free(*q) && under.iter().all(|d| (height(*q + *d) - y).abs() < 0.12)
+    })
+}
 
 fn kind_tag(k: RackKind) -> u8 {
     match k {
@@ -223,7 +374,7 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
                 commands.entity(e).despawn();
             }
         }
-        for (_, (_, e)) in st.poles.drain() {
+        for (_, e) in st.poles.drain().filter_map(|(_, l)| l.spot) {
             commands.entity(e).despawn();
         }
     }
@@ -233,16 +384,12 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
         st.shifts_for = Some(bp.refreshed);
         st.shifts = rack_shifts(bp, &super::streets::gate_strips(w));
     }
-    if st.bikes.is_empty() {
-        st.bikes = FRAMES.iter().map(|f| meshes.add(bike_mesh(*f))).collect();
-    }
     let mat = mats.surface(Surface::Matte);
     // [QA3-3] The level a rack stands on: the ground (or a deck at the
     // ground's height), never a raised road over it. `surface_height` gave
     // the deck over the point, so a drive-thru's loops under a viaduct
     // stood in its traffic lane 12 m up.
     let ground = |p: SVec2| rack_ground(w, p);
-    let near = band_range(nd_procgen::DetailBand::Near);
     let mid = band_range(nd_procgen::DetailBand::Mid);
     // Racks gone.
     let gone: Vec<u64> = st.racks.keys().copied().filter(|k| !bp.racks.contains_key(k)).collect();
@@ -284,7 +431,7 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
             // A bike park's rails are its building's mesh.
             let stand = (!matches!(r.kind, RackKind::Park(_))).then(|| {
                 let mesh = st.stands.entry((sig.4, r.capacity, r.row)).or_insert_with(|| meshes.add(mesh_with_usage(&stand_mesh(r), false, RenderAssetUsages::default()))).clone();
-                commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat.clone()), Transform::from_translation(Vec3::new(r.pos.x, y, r.pos.y)).with_rotation(turn), NotShadowCaster, mid.clone(), BikeRackTag)).id()
+                commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat.clone()), Transform::from_translation(Vec3::new(r.pos.x, y, r.pos.y)).with_rotation(turn), NotShadowCaster, mid.clone())).id()
             });
             st.racks.insert(*k, Drawn { sig, y, stand, bikes: Vec::new() });
         }
@@ -305,7 +452,7 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
                 // A hand's width either way, so a row is not a parade.
                 let skew = (nd_sim::hash::mix01(*k, i as u64 + 99) - 0.5) * 0.25;
                 let rot = yaw_to(out) * Quat::from_rotation_y(skew);
-                let e = commands.spawn((Mesh3d(st.bikes[colour].clone()), MeshMaterial3d(mat.clone()), Transform::from_translation(Vec3::new(p.x, rack_slot_ground(w, p, y), p.y)).with_rotation(rot), NotShadowCaster, near.clone(), BikeRackTag)).id();
+                let e = commands.spawn((Transform::from_translation(Vec3::new(p.x, rack_slot_ground(w, p, y), p.y)).with_rotation(rot), Visibility::default(), Parked(colour as u8))).id();
                 add.push(e);
             }
             st.racks.get_mut(k).unwrap().bikes.extend(add);
@@ -318,30 +465,78 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
     for (id, p) in bp.poles() {
         seen.insert(id);
         let at = ((p.x * 10.0) as i32, (p.y * 10.0) as i32);
-        if st.poles.get(&id).is_some_and(|(a, _)| *a == at) {
+        if st.poles.get(&id).is_some_and(|l| l.at == at) {
             continue;
         }
-        if let Some((_, e)) = st.poles.remove(&id) {
+        if let Some((_, e)) = st.poles.remove(&id).and_then(|l| l.spot) {
             commands.entity(e).despawn();
         }
         let p = pole_spot(w, p);
         let h = slotmap::Key::data(&id).as_ffi();
-        let yaw = nd_sim::hash::mix01(h, 11) * std::f32::consts::TAU;
-        let rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(0.12);
-        let colour = (h % FRAMES.len() as u64) as usize;
-        let e = commands.spawn((Mesh3d(st.bikes[colour].clone()), MeshMaterial3d(mat.clone()), Transform::from_translation(Vec3::new(p.x, ground(p), p.y)).with_rotation(rot), NotShadowCaster, near.clone(), BikeRackTag)).id();
-        st.poles.insert(id, (at, e));
+        st.ground.refresh(w, sim.generation);
+        let others: Vec<[SVec2; 2]> = st.poles.values().filter_map(|l| l.spot).map(|s| s.0).filter(|s| s[0].distance_squared(p) < 60.0 * 60.0).collect();
+        let spot = st.ground.stand(w, p, &others).map(|[q, along]| {
+            let ahead = if h & 1 == 0 { along } else { -along };
+            let rot = yaw_to(ahead) * Quat::from_rotation_y((nd_sim::hash::mix01(h, 11) - 0.5) * 0.12) * Quat::from_rotation_z(0.12);
+            let colour = (h / 2 % FRAMES.len() as u64) as usize;
+            ([q, along], commands.spawn((Transform::from_translation(Vec3::new(q.x, ground(q), q.y)).with_rotation(rot), Visibility::default(), Parked(colour as u8))).id())
+        });
+        st.poles.insert(id, Left { at, spot });
     }
     if st.poles.len() > seen.len() {
         let stale: Vec<nd_sim::CitizenId> = st.poles.keys().copied().filter(|id| !seen.contains(id)).collect();
         for id in stale {
-            if let Some((_, e)) = st.poles.remove(&id) {
+            if let Some((_, e)) = st.poles.remove(&id).and_then(|l| l.spot) {
                 commands.entity(e).despawn();
             }
         }
     }
     st.seen = seen;
-    let _ = SLOT;
+}
+
+/// Give the bikes that are new their coarse mesh.
+pub(super) fn dress_bikes(mut commands: Commands, mats: Res<Materials>, mut meshes: ResMut<Assets<Mesh>>, mut looks: Local<Vec<Handle<Mesh>>>, fresh: Query<(Entity, &Parked), Without<Mesh3d>>) {
+    if fresh.is_empty() {
+        return;
+    }
+    if looks.is_empty() {
+        *looks = FRAMES.iter().map(|f| meshes.add(bike_mesh(*f))).collect();
+    }
+    for (e, bike) in &fresh {
+        commands.entity(e).try_insert((Mesh3d(looks[bike.0 as usize].clone()), MeshMaterial3d(mats.surface(Surface::Matte)), NotShadowCaster, coarse_range()));
+    }
+}
+
+/// [r45-polish] Near the eye a parked bike is the one its rider rides, hung on
+/// the coarse one, and casts a shadow.
+pub(super) fn close_bikes(
+    mut commands: Commands,
+    mats: Res<Materials>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut looks: Local<Vec<Handle<Mesh>>>,
+    mut last: Local<Option<Vec3>>,
+    cams: Query<&GlobalTransform, With<OrbitCamera>>,
+    fresh: Query<(), Added<Parked>>,
+    bikes: Query<(Entity, &Transform, &Parked, Has<Children>)>,
+) {
+    let _t = crate::frame_stats::span("close_bikes");
+    let Ok(eye) = cams.single().map(|t| t.translation()) else { return };
+    if fresh.is_empty() && last.is_some_and(|l| l.distance(eye) < MOVED) {
+        return;
+    }
+    *last = Some(eye);
+    for (e, at, bike, hung) in &bikes {
+        let d = at.translation.distance_squared(eye);
+        if !hung && d < HANG * HANG {
+            if looks.is_empty() {
+                looks.extend(FRAMES.iter().enumerate().map(|(i, f)| meshes.add(mesh_with_usage(&nd_procgen::props::bicycle_close(*f, i % 3 == 0), false, RenderAssetUsages::default()))));
+            }
+            let range = bevy::camera::visibility::VisibilityRange { start_margin: 0.0..0.0, end_margin: CLOSE, use_aabb: false };
+            commands.spawn((Mesh3d(looks[bike.0 as usize].clone()), MeshMaterial3d(mats.surface(Surface::Matte)), Transform::IDENTITY, range, ChildOf(e)));
+        } else if hung && d > KEEP * KEEP {
+            commands.entity(e).despawn_related::<Children>();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -376,6 +571,82 @@ mod tests {
         assert!(rack_shifts(&bp2, &[]).contains_key(&2));
         // Bikes in one rack stand a place apart.
         assert!(a.windows(2).all(|w| (w[0].distance(w[1]) - SLOT).abs() < 1e-4));
+    }
+
+    /// [r45-polish] Bikes left without a rack stand side by side, none in
+    /// another, in whoever sits there or on a wall: here a dozen of them all
+    /// left on one point, a towel beside it and a terrace's edge behind it.
+    #[test]
+    fn a_heap_of_bikes_stands_in_rows_on_level_ground() {
+        let terrace = |p: SVec2| if p.x > 2.0 { 4.0 } else if p.x > 1.4 { (p.x - 1.4) / 0.6 * 4.0 } else { 0.0 };
+        let towel = SVec2::new(-1.6, 0.4);
+        for along in [SVec2::X, SVec2::from_angle(1.1), SVec2::Y] {
+            let mut there: Vec<[SVec2; 2]> = Vec::new();
+            for _ in 0..12 {
+                let spots = (-4..=4).flat_map(|i| (-8..=8).map(move |j| (i as f32 * BIKE[0], j as f32 * BIKE[1]))).map(|(a, c)| (a.hypot(c), along * a + along.perp() * c)).collect();
+                let q = stand_near(SVec2::new(1.7, 0.0), along, spots, terrace, |q| q.distance(towel) > 1.5 && !there.iter().any(|o| clash([q, along], *o))).expect("room for one more");
+                assert!([0.0, 4.0].contains(&terrace(q)), "in the air at {q}");
+                there.push([q, along]);
+            }
+            for (i, a) in there.iter().enumerate() {
+                assert!(there[i + 1..].iter().all(|b| a[0].distance(b[0]) > 0.6), "two in one another: {there:?}");
+            }
+        }
+    }
+
+    /// In a city: bikes left at a door stand along the curb before it, clear of
+    /// the road, the houses, the racks and each other.
+    #[test]
+    fn bikes_left_at_a_door_stand_along_the_curb() {
+        let mut w = nd_sim::World::new(nd_sim::WorldConfig::default());
+        nd_sim::scenarios::demo_district(&mut w);
+        let empty: Vec<nd_sim::LotId> = w.lots.iter().filter(|(_, l)| l.usable() && l.building.is_none() && l.park.is_none()).map(|(id, _)| id).collect();
+        for l in empty {
+            w.build_on(l);
+        }
+        w.refresh_bike_racks();
+        let mut ground = Ground::default();
+        ground.refresh(&w, 0);
+        let (mut stood, mut left) = (0, 0);
+        for l in ground.lots.clone().into_iter().step_by(5).take(30) {
+            let door = w.lots[l].entrance();
+            let mut there: Vec<[SVec2; 2]> = Vec::new();
+            for k in 0..8 {
+                left += 1;
+                let Some(s) = ground.stand(&w, door + SVec2::from_angle(k as f32) * 1.3, &there) else { continue };
+                assert!(!there.iter().any(|o| clash(s, *o)), "in another");
+                assert!(!w.roads.on_asphalt(s[0]) && s[0].distance(door) < 22.0, "{} from the door", s[0].distance(door));
+                assert!(!ground.lots.iter().any(|o| point_in_polygon(s[0], &w.lots[*o].polygon)), "in a house");
+                assert!(clear_of(&ground.keep, s[0], 0.3), "in a rack");
+                there.push(s);
+                stood += 1;
+            }
+        }
+        assert!(stood * 10 > left * 7, "{stood} of {left} found room");
+    }
+
+    /// [r45-polish] A building's own bike is one like those at the racks: the
+    /// coarse mesh of the color nearest its own, and the rider's hung on it
+    /// beside the eye. (They were in the building's mesh, coarse from a pace
+    /// away.)
+    #[test]
+    fn a_buildings_bikes_are_like_the_others() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_asset::<Image>().init_asset::<StandardMaterial>().init_asset::<super::super::lights::WindowMaterial>();
+        app.insert_resource(Materials { surfaces: vec![default(); Surface::ALL.len()], ..Materials::for_test(default(), default()) });
+        app.add_systems(Update, (dress_bikes, close_bikes).chain());
+        app.world_mut().spawn((OrbitCamera { target: Vec3::ZERO, yaw: 0.0, pitch: 0.5, distance: 10.0, lift: 0.0 }, GlobalTransform::from_xyz(0.0, 1.7, 0.0)));
+        let bikes = [5.0f32, 60.0].map(|x| app.world_mut().spawn(left(&nd_procgen::LeftBike { at: Vec3::new(x, 0.0, 0.0), yaw: 0.7, frame: [0.55, 0.1, 0.08] })).id());
+        app.update();
+        app.update();
+        let w = app.world();
+        for (e, near) in bikes.into_iter().zip([true, false]) {
+            assert!(w.get::<Mesh3d>(e).is_some() && w.get::<bevy::camera::visibility::VisibilityRange>(e) == Some(&coarse_range()));
+            assert_eq!(w.get::<Children>(e).map_or(0, |c| c.len()), usize::from(near));
+            assert_eq!(w.get::<Parked>(e).map(|p| p.0), Some(0), "red as it was");
+            let ahead = w.get::<Transform>(e).unwrap().rotation * Vec3::Z;
+            assert!(ahead.distance(Vec3::new(0.7f32.cos(), 0.0, 0.7f32.sin())) < 1e-4);
+        }
     }
 
     /// [r46-estates] Of two racks on one spot beside an estate's gate the

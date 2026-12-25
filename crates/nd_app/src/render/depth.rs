@@ -362,7 +362,7 @@ mod tests {
         let mut app = app();
         app.init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<super::super::car_paint::CarPaintMaterial>();
         app.insert_resource(sim).insert_resource(Materials::for_test(default(), default())).insert_resource(GameAssets::for_tests());
-        app.init_resource::<RenderState>().init_resource::<VehicleRender>().init_resource::<Lighting>();
+        app.init_resource::<RenderState>().init_resource::<VehicleRender>().init_resource::<near_cars::NearCars>().init_resource::<Lighting>();
         app.add_systems(Update, stunts::sync_stunts);
         let trail = thing(&mut app);
         app.world_mut().entity_mut(trail).insert(OfCar(wreck));

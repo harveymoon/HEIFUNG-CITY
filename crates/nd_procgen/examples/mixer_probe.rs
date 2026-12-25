@@ -25,7 +25,7 @@ fn main() {
         let far = vehicle_mesh(&m);
         println!("{name} far: {} triangles", far.triangles());
         std::fs::write(format!("{out}/mixer_{name}_far.obj"), obj(&far.body)).unwrap();
-        let near = vehicle_mesh_near(&m, pal, NearDetail::Near).unwrap();
+        let near = vehicle_mesh_near(&m, pal, NearDetail::Near);
         println!("{name} near: {} triangles", near.triangles());
         std::fs::write(format!("{out}/mixer_{name}_near.obj"), obj(&near.body_with_wheels())).unwrap();
     }

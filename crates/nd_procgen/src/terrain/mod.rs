@@ -249,6 +249,7 @@ pub fn move_places(geo: &mut Geometry, up: impl Fn(Vec2) -> f32) {
     }
     geo.box_slots.iter_mut().for_each(|s| raise(&mut s.at));
     geo.parked.iter_mut().for_each(|c| raise(&mut c.at));
+    geo.bikes.iter_mut().for_each(|b| raise(&mut b.at));
     geo.trees.iter_mut().for_each(|t| raise(&mut t.at));
     geo.domes.iter_mut().for_each(|d| raise(&mut d.at));
     geo.people.iter_mut().map(|s| &mut s.at).chain(geo.footholds.iter_mut()).for_each(raise);

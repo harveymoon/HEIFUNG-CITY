@@ -249,6 +249,20 @@ fn every_thing_is_drawn_small_and_believable() {
     let ys: Vec<f32> = g.iter().flat_map(|(_, m)| m.positions.iter().map(|p| p[1])).collect();
     let top = ys.iter().copied().fold(0.0, f32::max);
     assert!((0.9..1.15).contains(&top), "bike height {top}");
+    // [r45-polish] It is the one its rider rides (its tires round), and it
+    // leans on the wall by its handlebar, not through it.
+    for v in 0..variants(PropKind::Bike) {
+        let g = prop_geometry(PropKind::Bike, v);
+        let ps: Vec<Vec3> = g.iter().flat_map(|(_, m)| m.positions.iter().map(|p| Vec3::from(*p))).collect();
+        let wall = ps.iter().fold(f32::MAX, |x, p| x.min(p.x));
+        assert!((0.0..0.03).contains(&wall), "{v}: {wall} m from the wall");
+        let upright: Vec<Vec3> = ps.iter().map(|p| Mat3::from_rotation_z(-0.16) * *p).collect();
+        let foot = upright.iter().fold(f32::MAX, |y, p| y.min(p.y));
+        let mut turns: Vec<i32> = upright.iter().map(|p| (p.z - 0.53, p.y - foot - 0.34)).filter(|(z, y)| (z.hypot(*y) - 0.34).abs() < 1.5e-3).map(|(z, y)| (y.atan2(z) * 100.0).round() as i32).collect();
+        turns.sort_unstable();
+        turns.dedup();
+        assert!(turns.len() >= 20, "{v}: a tire of {} corners", turns.len());
+    }
 }
 
 /// [r13-detail] A household's washing goes on the building style's own

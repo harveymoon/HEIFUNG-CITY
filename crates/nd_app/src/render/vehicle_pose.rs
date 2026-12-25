@@ -210,7 +210,7 @@ mod tests {
     use nd_procgen::vehicles::Joint;
 
     fn car() -> Gear {
-        Gear { front: 1.4, rear: -1.3, joint: None }
+        Gear { front: 1.4, rear: -1.3, ..Gear::default() }
     }
 
     /// Drive the front of the path round a quarter circle of radius `r`
@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn a_trailer_follows_its_kingpin_and_cuts_inside() {
-        let g = Gear { front: 7.5, rear: 3.5, joint: Some(Joint { pivot: 3.8, axle: -6.0 }) };
+        let g = Gear { front: 7.5, rear: 3.5, joint: Some(Joint { pivot: 3.8, axle: -6.0 }), ..Gear::default() };
         let poses = round(&g, 15.0, 0.4, 20.0);
         // Turning left, the trailer lags to the right of the tractor.
         let most = poses.iter().map(|p| -p.hitch).fold(0.0f32, f32::max);
@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn a_bike_leans_into_the_turn() {
-        let g = Gear { front: 0.7, rear: -0.7, joint: None };
+        let g = Gear { front: 0.7, rear: -0.7, ..Gear::default() };
         let mut last: Option<Follow> = None;
         for k in 0..80 {
             let a = k as f32 * 0.03;
@@ -342,7 +342,7 @@ mod tests {
     /// same half second it leans as far at 30 fps as at 144 fps.
     #[test]
     fn a_bikes_lean_settles_by_time_not_frames() {
-        let g = Gear { front: 0.7, rear: -0.7, joint: None };
+        let g = Gear { front: 0.7, rear: -0.7, ..Gear::default() };
         let lean_after = |fps: f32| {
             let dt = 1.0 / fps;
             let mut last: Option<Follow> = None;

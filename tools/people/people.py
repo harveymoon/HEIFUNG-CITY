@@ -392,7 +392,7 @@ def write_part(path, lv, vp, uv, band, rows, of, ends, tolerance):
                 mean = np.stack([np.bincount(to, w * x, n) for x in ct.unit(of["normals"]).T], 1)
                 sure = np.linalg.norm(mean, axis=1) > 0.35 * np.bincount(to, w, n)
                 own, near = np.where(sure[:, None], ct.unit(mean), own), 0.35
-            lift = np.where((((own * low).sum(1) > near) | of["built"])[:, None], own - low, 0)
+            lift = np.where((((own * low).sum(1) > near) | of["sure"][:n])[:, None], own - low, 0)
             b += np.round(np.clip(lift, -1.98, 1.98) * 64).astype("i1").tobytes()
     # The sliders of a face, for what sits on the head: two ends each, the
     # offsets of the positions they move.
@@ -450,6 +450,30 @@ body: skin is only kept where clothes leave it open.
 """
 
 
+def at_mouth_corners(kit, part):
+    """A head's normals, those at the corners of the mouth evened out, and which
+    those are. (The lips tuck in there over a crease finer than the mesh: its
+    faces went every way, a light one beside a black one, and most mouths had
+    small fangs.)"""
+    p, n = part.shape(kit.ref)
+    rim = kit.ref.v[kit.lips.ring]
+    ends = rim[[np.argmax(rim[:, 0]), np.argmin(rim[:, 0])]]
+    skin = part.tris[part.band < ct.INSIDE]
+    area = np.linalg.norm(mo.face_normals(p, skin), axis=1)
+    much = sum(np.bincount(skin[:, i], area, len(p)) for i in range(3))
+    k = np.zeros(len(p))
+    out = n.copy()
+    for e in ends:
+        d = np.linalg.norm(p - e, axis=1)
+        # The skin around it, not what turns in between the lips.
+        around = (d > 0.05) & (d < 0.32) & (much > 0) & (n[:, 2] > 0.15)
+        for i in np.nonzero(d < 0.17)[0]:
+            w = much[around] * np.exp(-((np.linalg.norm(p[around] - p[i], axis=1) / 0.09) ** 2))
+            k[i] = ct.smoothstep(0.17, 0.08, d[i])
+            out[i] = n[i] * (1 - k[i]) + ct.unit((w[:, None] * n[around]).sum(0)[None])[0] * k[i]
+    return ct.unit(out), k > 0
+
+
 def tones(part):
     """What a part's vertices say of themselves: a head how much of it is
     scalp, cloth how near its border is, hair how much of it is there."""
@@ -479,7 +503,8 @@ def build(only):
     sky = {}
     dirs = raster.directions(110)
     for o in OUTFITS:
-        if not (set(o) & set(wanted)) - set(sky):
+        raised = "hood" in o and "hoodie" in wanted
+        if not (set(o) & set(wanted)) - set(sky) and not raised:
             continue
         ps, ns, ts, solid, at, where = [], [], [], [], 0, {}
         for n in o:
@@ -494,8 +519,15 @@ def build(only):
             at += len(p)
         a = raster.open_sky(np.concatenate(ps), np.concatenate(ns), np.concatenate(ts), np.concatenate(solid), dirs, 40)
         for n in o:
+            mine = mo.Smooth(made[n].tris, len(made[n].w)).run(a[where[n]], 2, 0.5)
             if n not in sky:
-                sky[n] = mo.Smooth(made[n].tris, len(made[n].w)).run(a[where[n]], 2, 0.5)
+                sky[n] = mine
+            elif n == "hoodie" and raised:
+                # The same back is seen under a hood that is up: what lay under
+                # the lowered one is as open as it is then, or its shade stayed
+                # there, a black blot. (That one keeps its own.)
+                own = np.unique(made[n].tris[made[n].band % ct.INSIDE == tr.HOOD_DOWN])
+                sky[n] = np.where(np.isin(np.arange(len(mine)), own), sky[n], np.maximum(sky[n], mine))
         say("shade", o[-3:])
     looks = [ct.Shape(kit, v) for v in (src.average("female", "young"), src.average("male", "young"), src.average("male", "child"), src.average("female", "old") + src.build("female", "old", "average", "max"), src.average("male", "young") + src.build("male", "young", "max", "average"), src.average("female", "young") + src.build("female", "young", "average", "max"))]
     bodies = [ct.Shape(kit, corner(src, c)) for c in CORNERS]
@@ -521,7 +553,9 @@ def build(only):
             take = lambda x: np.concatenate([m @ x, x[ps]])
         rows = np.array([take(part.shape(s)[0]).ravel() for s in [kit.ref] + bodies])
         ends = [None if s is None else take(part.shape(s)[0]) - rows[0].reshape(-1, 3) for s in slid] if n in FACE_PARTS else []
-        of = dict(weights=take(part.w), normals=take(part.shape(kit.ref)[1]), sky=take(sky[n]), tone=take(tones(part)), built=goals is None)
+        normals, sure = at_mouth_corners(kit, part) if n == "head" else (part.shape(kit.ref)[1], np.zeros(len(part.w), bool))
+        # `sure`: normals that hold however far the faces' own are from them.
+        of = dict(weights=take(part.w), normals=take(normals), sky=take(sky[n]), tone=take(tones(part)), sure=take(1.0 * (sure | (goals is None))) > 0.5)
         size, dirs_ = write_part(os.path.join(OUT, n + ".ndp"), lv, vp, uv, band, rows, of, ends, 0.02 if n in ("head", "eyes") else 0.035)
         say(f"{n}: {[len(l) for l in lv]} faces, {rows.shape[1] // 3} positions, {len(vp)} vertices, {dirs_} directions, {size // 1024} KB")
 

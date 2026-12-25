@@ -81,9 +81,7 @@ pub(super) fn sync_parked_cars(mut commands: Commands, sim: Res<Sim>, assets: Re
             let side = if middle.is_none_or(|m| (m - p).dot(left) >= 0.0) { 1.0 } else { -1.0 };
             // [r45-cars] Where the model has that wheel, its jaw behind it.
             let two = car.model.body.two_wheeler();
-            let wheels = v.near.iter().flat_map(|n| n.wheels.iter()).map(|w| w.1);
-            let wheel = wheels.filter(|w| two || w.centre.z * side > 0.0).max_by(|a, b| a.centre.x.total_cmp(&b.centre.x));
-            let hub = wheel.map_or(Vec3::new(v.gear.front, 0.32, side * 0.80), |w| w.centre);
+            let hub = v.gear.hub * Vec3::new(1.0, 1.0, side);
             let turn = if side > 0.0 { 0.0 } else { std::f32::consts::PI };
             let t = pose * Transform::from_translation(hub.with_z(hub.z + side * if two { 0.10 } else { 0.15 })).with_rotation(Quat::from_rotation_y(turn));
             commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat), t, NotShadowCaster, ParkedTag, Grounded)).id()

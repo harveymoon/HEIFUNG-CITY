@@ -127,11 +127,13 @@ pub(super) fn ambulance(b: &mut B) {
     let red = [0.52, 0.022, 0.020];
     truck_cab(b, &CabShape::light(fx, cr, 1.0, 0.50, AMBULANCE_CAB, (af, r)), WHITE);
     let (x1, y0, top) = (cr - 0.04, 0.52, 2.85);
+    if b.near.is_none() {
+        b.ext(&[(rx, y0), (x1, y0), (x1, top), (rx, top)], hw, WHITE);
+    }
     b.axle(af, hw - 0.05, r, 0.3);
     b.axle(ar, hw - 0.01, r, 0.3);
     dark_lamps(b, Service::Ambulance);
     let Some(d) = b.near else {
-        b.ext(&[(rx, y0), (x1, y0), (x1, top), (rx, top)], hw, WHITE);
         let (mid, len) = ((rx + x1) * 0.5, x1 - rx);
         b.sides(mid, 1.27, hw, len, 0.30, red);
         b.sides(mid, 1.05, hw, len, 0.10, LIME);
@@ -329,6 +331,9 @@ pub(super) fn fire_engine(b: &mut B) {
     };
     truck_cab(b, &shape, red);
     let (x1, y0, top) = (cr - 0.07, 0.56, ENGINE_DECK);
+    if b.near.is_none() {
+        b.ext(&[(rx, y0), (x1, y0), (x1, top), (rx, top)], hw, red);
+    }
     b.axle(af, hw, r, 0.3);
     b.axle(ar, hw, r, 0.3);
     dark_lamps(b, Service::Fire);
@@ -336,7 +341,6 @@ pub(super) fn fire_engine(b: &mut B) {
     let bays: [(f32, f32, f32); 5] = [(x1 - 1.14, x1 - 0.12, 0.74), (ar + 0.70, x1 - 1.26, 0.74), (ar - 0.60, ar + 0.60, 1.26), (ar - 1.90, ar - 0.70, 0.74), (rx + 0.13, ar - 2.02, 0.74)];
     let lid = 2.38;
     let Some(d) = b.near else {
-        b.ext(&[(rx, y0), (x1, y0), (x1, top), (rx, top)], hw, red);
         for (a, z, lo) in bays {
             b.sides((a + z) * 0.5, (lo + lid) * 0.5, hw, z - a, lid - lo, [0.55, 0.555, 0.56]);
         }
@@ -439,7 +443,7 @@ pub(super) fn fire_engine(b: &mut B) {
     puff(&mut one.body, Vec3::new(rx - 0.02, 0.38, 0.0), ID, Vec3::new(0.05, 0.085, hw - 0.10), 0.02, 1, plastic(1.0));
     let gold = [0.62, 0.42, 0.10];
     for side in [-1.0f32, 1.0] {
-        marks::letters(&mut one.body, Vec3::new((rx + x1) * 0.5, 2.61, side * (hw + 0.002)), Vec3::Z * side, 4.6, 0.20, "CITY FIRE BRIGADE", gold);
+        marks::letters(&mut one.body, Vec3::new((rx + x1) * 0.5, 2.61, side * (hw + 0.002)), Vec3::Z * side, 4.6, 0.20, "CITY FIRE DEPARTMENT", gold);
         marks::letters(&mut one.body, Vec3::new(fx - 0.82, 1.50, side * (hw - 0.02 + 0.002)), Vec3::Z * side, 0.62, 0.20, "FIRE", gold);
     }
     marks::letters(&mut one.body, Vec3::new(rx - 0.002, 2.52, 0.0), -Vec3::X, 1.2, 0.17, "LADDER 7", gold);

@@ -41,6 +41,10 @@ use people_rig::{BoneFrame, RigMaterial, FIGURE_BYTES};
 #[allow(dead_code)]
 mod dds;
 
+#[path = "../src/render/street_lit_src.rs"]
+#[allow(dead_code)]
+mod street_lit;
+
 static WAITING: AtomicU32 = AtomicU32::new(1);
 
 struct Person {
@@ -78,7 +82,7 @@ struct Stage {
 }
 
 fn plain() -> NearExtras {
-    NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }
+    NearExtras::NONE
 }
 
 fn someone(seed: u64, age: u8, class: Tier) -> (NearKey, f32) {
@@ -483,7 +487,10 @@ fn setup(mut commands: Commands, mut stage: ResMut<Stage>, mut images: ResMut<As
     ));
     let buffer = bones.buffer(&device, false);
     let night = 1.0 - l.day;
-    commands.insert_resource(Mat(rig.add(people_rig::Pictures::new(&mut images, true).material(Vec4::new(night, 0.0, 0.0, 0.0), buffer, stage.level))));
+    let mut everyone = people_rig::Pictures::new(&mut images, true).material(Vec4::new(night, 0.0, 0.0, 0.0), buffer, stage.level);
+    // (The street's light as on its walls: `weathering::STREET_RGB`.)
+    everyone.extension.params.lit.lamp = Vec4::new(0.56, 0.36, 0.205, 1.0) * l.lamp;
+    commands.insert_resource(Mat(rig.add(everyone)));
 }
 
 fn mesh_of(data: &MeshData) -> Mesh {
