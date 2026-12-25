@@ -14,9 +14,12 @@
 
 use crate::trees::LeafCell;
 
-/// Corners an outline has. Over the eight cells the smallest polygon is, of
-/// the square: 75 % with four corners, 65 % with six, 63 % with eight; each
-/// corner past the fourth is a triangle and a vertex more on every card.
+/// Corners an outline has. Over the eight cells the smallest polygon is 79 %
+/// of the square with four corners and 67 % with six; each corner past the
+/// fourth is a triangle and a vertex more on every card. (Prepass and main
+/// pass at 4K with the whole square, four corners and six, in one run: in a
+/// wood 15.4, 13.1 and 13.5 ms, on a street 9.3, 9.0 and 9.1. At 1080p no
+/// difference showed.)
 pub const CORNERS: usize = 6;
 
 /// The smallest mip the leaves are drawn from (the leaf atlas's sampler
