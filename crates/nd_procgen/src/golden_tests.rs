@@ -520,15 +520,22 @@ fn misc(out: &Out) {
     out.mesh("terrain build_terrain", &crate::terrain::build_terrain(&cfg, &pal));
     out.geo("terrain scatter", &crate::terrain::scatter_nature(&cfg, &pal, 5, &|p| p.x.abs() > 40.0));
     out.mesh("terrain far ground flat", &crate::terrain::build_far_ground(1200.0, 2000.0, 25.0, &crate::terrain::flat_height(&cfg), &|_| false, &pal));
-    for k in [nd_sim::ShipKind::Freighter, nd_sim::ShipKind::Ferry, nd_sim::ShipKind::FishingBoat, nd_sim::ShipKind::Yacht, nd_sim::ShipKind::Sailboat] {
-        out.mesh(format!("boat {k:?}"), &crate::terrain::boat_mesh(k, &pal));
-        out.debug(format!("boat size {k:?}"), &crate::terrain::boat_size(k));
-    }
-    for nets in [false, true] {
-        out.mesh(format!("trawler {nets}"), &crate::terrain::trawler_mesh(nets, &pal));
-    }
-    for f in [false, true] {
-        out.mesh(format!("ship {f}"), &crate::terrain::ship_mesh(f, &pal));
+    {
+        use crate::terrain::boats;
+        out.mesh("boat coaster", &boats::coaster(&pal));
+        out.mesh("boat freighter", &boats::freighter_hull(&pal));
+        out.mesh("boat freighter close", &boats::freighter_detail(&pal));
+        for look in [boats::BoatLook::Sailboat, boats::BoatLook::Speedboat, boats::BoatLook::Yacht, boats::BoatLook::Catamaran, boats::BoatLook::Superyacht] {
+            let (m, glow) = boats::boat_look_mesh(look, &pal);
+            out.mesh(format!("boat {look:?}"), &m);
+            out.mesh(format!("boat {look:?} glow"), &glow);
+        }
+        for l in nd_sim::livery::Livery::ALL {
+            for (what, b) in [("ferry", boats::ferry(l)), ("car ferry", boats::car_ferry(l))] {
+                out.geo(format!("boat {what} {}", l.key()), &b.geo);
+                out.debug(format!("boat {what} {} aboard", l.key()), &(&b.places, &b.lamps, &b.lanes));
+            }
+        }
     }
     for (i, m) in crate::vehicles::catalogue().iter().enumerate() {
         let v = crate::vehicles::vehicle_mesh(m);

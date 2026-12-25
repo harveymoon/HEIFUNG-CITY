@@ -67,27 +67,39 @@ impl World {
         out
     }
 
+    /// [r46-boats] The visitors and commuters on the next boat in at
+    /// `terminal` from a town off the map.
+    pub fn ferry_visitors(&self, terminal: BuildingId) -> impl Iterator<Item = TouristId> + '_ {
+        self.tourism.tourists.iter().filter(move |(_, t)| matches!(t.state, TouristState::Aboard { terminal: x, .. } if x == terminal)).map(|(id, _)| id)
+    }
+
+    /// [r46-boats] The residents who come home to `terminal` on it from a day
+    /// out.
+    pub fn ferry_coming_home(&self, terminal: BuildingId) -> impl Iterator<Item = CitizenId> + '_ {
+        let tick = self.clock.tick;
+        self.citizens.iter().filter(move |(_, c)| matches!(c.activity, Activity::Abroad { terminal: x, until, .. } if x == terminal && until <= tick)).map(|(id, _)| id)
+    }
+
     /// A ferry back at `terminal` from remote town `town`: everyone aboard
     /// steps off.
     pub(super) fn ferry_returned(&mut self, terminal: BuildingId, town: u8) {
-        let tick = self.clock.tick;
         // [dock-access] A terminal off the roads (never joined, or cut off
         // since): nobody can walk away from its pier. Visitors on board
         // stay on and go home with the boat, no commuters come, and
         // residents back from a day out are set down at home.
         if !self.ports.port_of(terminal).is_some_and(|p| p.works()) {
-            let aboard: Vec<TouristId> = self.tourism.tourists.iter().filter(|(_, t)| matches!(t.state, TouristState::Aboard { terminal: x, .. } if x == terminal)).map(|(id, _)| id).collect();
+            let aboard: Vec<TouristId> = self.ferry_visitors(terminal).collect();
             for id in aboard {
                 self.tourism.tourists.remove(id);
                 self.tourism.stats.departures_today += 1;
             }
-            let back: Vec<CitizenId> = self.citizens.iter().filter(|(_, c)| matches!(c.activity, Activity::Abroad { terminal: x, until, .. } if x == terminal && until <= tick)).map(|(id, _)| id).collect();
+            let back: Vec<CitizenId> = self.ferry_coming_home(terminal).collect();
             for id in back {
                 self.home_from_day_trip(id);
             }
             return;
         }
-        let aboard: Vec<TouristId> = self.tourism.tourists.iter().filter(|(_, t)| matches!(t.state, TouristState::Aboard { terminal: x, .. } if x == terminal)).map(|(id, _)| id).collect();
+        let aboard: Vec<TouristId> = self.ferry_visitors(terminal).collect();
         // [ferry-routes] Everyone off the boat rode the route in.
         let n = aboard.len() as u32;
         for id in aboard {
@@ -96,7 +108,7 @@ impl World {
         let before = self.ports.commuters_today.get(&terminal).copied().unwrap_or(0);
         self.commuters_arriving(terminal, Arrival::Ferry, ports::FERRY_CATCHMENT);
         let n = n + self.ports.commuters_today.get(&terminal).copied().unwrap_or(0).saturating_sub(before);
-        let back: Vec<CitizenId> = self.citizens.iter().filter(|(_, c)| matches!(c.activity, Activity::Abroad { terminal: x, until, .. } if x == terminal && until <= tick)).map(|(id, _)| id).collect();
+        let back: Vec<CitizenId> = self.ferry_coming_home(terminal).collect();
         let n = n + back.len() as u32;
         for id in back {
             self.home_from_day_trip(id);

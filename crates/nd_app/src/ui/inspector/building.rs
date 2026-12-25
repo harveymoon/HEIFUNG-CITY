@@ -37,6 +37,8 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     }
     // [r46-estates] What the player asked for on an estate's section.
     super::housing::answer(ui, sim, id);
+    // [r46-boats] The look picked for a dock's boats.
+    crate::ui::ferry::answer(ui, sim, id);
     // [r34-offroad] The military base's Upgrade, clicked last frame.
     let up = super::military::upgrade_key(sim.generation, id);
     if ui.ctx().data_mut(|d| d.remove_temp::<bool>(up)).unwrap_or(false) {
@@ -332,7 +334,7 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     if does {
         let what = b.service.map(|s| capitalise(s.kind.label())).or(b.plant.map(|k| capitalise(k.label()))).unwrap_or_default();
         card::section(ui, "building", "does", "What it does", &what, true, |ui| {
-            service_and_transit(ui, w, id, b);
+            service_and_transit(ui, w, sim.generation, id, b);
             // [r34-wild] Pitches, guests tonight, takings; the campfire ban.
             if let Some(r) = &camp {
                 card::sub(ui, "CAMPGROUND");
@@ -744,7 +746,7 @@ fn attraction_lines(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::BuildingId
     }
 }
 
-pub(super) fn service_and_transit(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::BuildingId, b: &nd_sim::Building) {
+pub(super) fn service_and_transit(ui: &mut egui::Ui, w: &nd_sim::World, generation: u64, id: nd_sim::BuildingId, b: &nd_sim::Building) {
     // [airport]
     if b.airport.is_some() {
         super::airport::airport_section(ui, w, id);
@@ -937,6 +939,7 @@ pub(super) fn service_and_transit(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_s
     }
     // [ferries] [ferry-routes] Its routes: where to, the boats, the next one.
     crate::ui::ferry::dock_routes(ui, w, id);
+    crate::ui::ferry::dock_boats(ui, w, generation, id);
     // [waterfront] its edge on the water, a beach, a private jetty
     crate::ui::shore::lines(ui, w, id);
     if let Some(link) = &b.rail {

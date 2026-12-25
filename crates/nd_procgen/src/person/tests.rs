@@ -57,7 +57,7 @@ fn everything_done() -> Vec<Act> {
     for seed in [3u32, 17, 40, 95, 211] {
         for time in [0.0, 7.3, 31.0] {
             let a = Act { seed, time, ..Act::default() };
-            for doing in [Doing::Up, Doing::Phone, Doing::Talk, Doing::Bench, Doing::Ground, Doing::Drive(Wheel::default()), Doing::Ride, Doing::Lie, Doing::Hose, Doing::Panel, Doing::Levers, Doing::Swim, Doing::Cheer, Doing::Kneel, Doing::Astride(Saddle::default())] {
+            for doing in [Doing::Up, Doing::Phone, Doing::Talk, Doing::Bench, Doing::Ground, Doing::Drive(Wheel::default()), Doing::Ride, Doing::Lie, Doing::Hose, Doing::Panel, Doing::Levers, Doing::Swim, Doing::Cheer, Doing::Kneel, Doing::Astride(Saddle::default()), Doing::Haul] {
                 out.push(Act { doing, phase: seed as f32 / 13.0 % 1.0, ..a });
             }
             for (umbrella, bag, old, pace) in [(true, false, false, 0.0), (false, true, false, 1.0), (true, true, true, 0.6), (false, false, true, 1.0), (false, false, false, 0.12)] {
@@ -374,6 +374,13 @@ fn hands_and_feet_reach_what_they_hold() {
                 let far = p.distance(from.lerp(to, along));
                 assert!(far < 0.05, "{k:?}: a hand {far} m off the hose");
             }
+            // Hauling: both feet on the deck, the hands before the belt, and
+            // not both at one place.
+            let b = pose::bones(&rig, &Act { doing: Doing::Haul, ..a });
+            let soles = [0, 1].map(|s| b[bone::SIDE[s] + bone::TOES].at(rig.side(s, bone::TOES) * Vec3::new(1.0, 0.0, 1.0)).y.abs());
+            let hands = [0, 1].map(|s| palm(&b, s) / (rig.leg() / 0.85));
+            assert!(soles[0].max(soles[1]) < 0.02 && hands.iter().all(|h| (0.24..0.66).contains(&h.x) && (0.76..1.08).contains(&h.y)), "{k:?}: soles at {soles:?}, hands at {hands:?}");
+            assert!(hands[0].distance(hands[1]) > 0.10, "{k:?}: hands at {hands:?}");
             // A swimmer's face is out of the water, the shoulders are in it;
             // who lies is on the ground from the head to the heels.
             let b = pose::bones(&rig, &Act { doing: Doing::Swim, ..a });

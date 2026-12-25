@@ -1401,12 +1401,9 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                 let q = p + across * width * s;
                 g.part(Surface::Wood).cylinder(q, DOCK_PILE_R, DOCK_PILE_R, WATER_LEVEL - 3.0, deck - 0.6, 6, rgba(mul(palette.wood, 0.6)));
             }
-            if k % 2 == 0 {
-                for s in [-0.5f32, 0.5] {
-                    let q = p + across * (width * s - s.signum() * 0.5);
-                    g.part(Surface::Metal).cylinder(q, 0.25, 0.3, deck, deck + 0.6, 6, rgba(mul(palette.steel, 0.4)));
-                }
-            }
+        }
+        for q in bollards(port) {
+            g.part(Surface::Metal).cylinder(Vec2::new(q.x, q.z), 0.25, 0.3, deck, q.y, 6, rgba(mul(palette.steel, 0.4)));
         }
         match port.kind {
             PortKind::ShippingPort => {

@@ -5,10 +5,12 @@
 
 use bevy::math::Vec2;
 use bevy_egui::egui;
+use nd_sim::livery::Livery;
 use nd_sim::world::ferry_routes::{LineEnd, LineKind};
 use nd_sim::{BuildingId, World};
 
 use super::{hint, section, WARN};
+use crate::sim::Sim;
 use crate::tools::Selection;
 
 const FLY_KEY: &str = "ferry_route_fly";
@@ -156,6 +158,54 @@ pub fn dock_routes(ui: &mut egui::Ui, w: &World, id: BuildingId) {
         ui.label(egui::RichText::new(line).small());
     }
     hint(ui, "the routes are drawn on the map; others in the city are dimmed");
+}
+
+fn boats_key(generation: u64, id: BuildingId) -> egui::Id {
+    egui::Id::new(("dock_boats", generation, id))
+}
+
+/// [r46-boats] Do what the player picked last frame in the BOATS section.
+pub fn answer(ui: &egui::Ui, sim: &mut Sim, id: BuildingId) {
+    if let Some(pick) = ui.ctx().data_mut(|d| d.remove_temp::<Option<Livery>>(boats_key(sim.generation, id))) {
+        // (Only a dock that has boats of its own shows the picker.)
+        let _ = sim.world.set_dock_livery(id, pick);
+    }
+}
+
+/// The terminals placed before `id` with a line to it, whose look that line's
+/// boats wear: name and look.
+fn dressed_elsewhere(w: &World, id: BuildingId) -> Vec<(String, Livery)> {
+    let (_, net) = crate::ferry_select::net(w);
+    let first = net.lines.iter().filter(|l| l.to == LineEnd::Terminal(id)).map(|l| l.from);
+    let mut out: Vec<(String, Livery)> = first.filter_map(|t| Some((w.buildings.get(t)?.name.clone(), w.dock_livery(t)))).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// [r46-boats] The BOATS section of a ferry terminal's or fishing port's
+/// inspector: they look like its district, or as picked here.
+pub fn dock_boats(ui: &mut egui::Ui, w: &World, generation: u64, id: BuildingId) {
+    let Some(p) = w.ports.port_of(id).filter(|p| p.kind.is_ferry() || p.kind.is_fishing()) else { return };
+    section(ui, "BOATS");
+    let like = format!("like the district ({})", w.districts.livery_at(p.center).label());
+    ui.horizontal(|ui| {
+        ui.label("Boats");
+        let mut pick = p.livery;
+        egui::ComboBox::from_id_salt(("dock_boats", id)).width(190.0).selected_text(pick.map_or(like.clone(), |l| l.label().to_string())).show_ui(ui, |ui| {
+            ui.selectable_value(&mut pick, None, &like);
+            for l in Livery::ALL {
+                ui.selectable_value(&mut pick, Some(l), l.label());
+            }
+        });
+        if pick != p.livery {
+            ui.ctx().data_mut(|d| d.insert_temp(boats_key(generation, id), pick));
+        }
+    });
+    hint(ui, if p.kind.is_ferry() { "how its ferries are built and painted; a boat out on the water changes at its next call at a pier" } else { "how its fishing boats are built and painted; a boat out at sea changes once it is back" });
+    for (name, l) in dressed_elsewhere(w, id) {
+        hint(ui, &format!("the boats to {name} wear that terminal's look ({}): it was there first", l.label()));
+    }
 }
 
 /// The card for a selected ferry or freighter.

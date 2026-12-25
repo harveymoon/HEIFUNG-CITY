@@ -2,8 +2,9 @@
 //! where the sim has it, at its berth (a marina's, or its owner's own dock
 //! off a waterfront home) or out on a trip, rolling a little on the water,
 //! a planing boat's bow up at speed, a sailing boat heeled; its navigation
-//! lights on in the dark, a jet ski's rider aboard only out on the water
-//! ([r45-people] whoever the sim has on it, `stand_ins`).
+//! lights on in the dark. [r46-boats] Out on the water its owner is at the
+//! wheel, or astride a jet ski, and whoever the sim has with them (`stand_ins`)
+//! on the seats and at the rail (`boats::private_boat_places`).
 //! The home docks are drawn here too, rebuilt when the set of them changes.
 //!
 //! [`wakes`] lists every boat under way (ferries, freighters, trawlers and
@@ -12,6 +13,7 @@
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use nd_procgen::people::{Duty, StandIn, Stance};
+use nd_procgen::terrain::boats::{self, Post};
 use nd_procgen::Surface;
 use nd_sim::boats::{BoatId, BoatKind, Leg};
 use nd_sim::landscape::WATER_LEVEL;
@@ -47,7 +49,7 @@ pub(super) struct BoatsRender {
 }
 
 fn look(kind: BoatKind, seed: u64) -> (BoatKind, u8) {
-    (kind, (nd_sim::hash::mix2(seed, 0x100C) % nd_procgen::terrain::private_boat_variants(kind) as u64) as u8)
+    (kind, (nd_sim::hash::mix2(seed, 0x100C) % boats::private_boat_variants(kind) as u64) as u8)
 }
 
 fn yaw_rot(dir: SVec2) -> Quat {
@@ -99,7 +101,7 @@ pub(super) fn sync_private_boats(
             .meshes
             .entry(lk)
             .or_insert_with(|| {
-                let (m, g, r) = nd_procgen::terrain::private_boat_mesh(lk.0, lk.1, &assets.palette);
+                let (m, g, r) = boats::private_boat_mesh(lk.0, lk.1, &assets.palette);
                 (meshes.add(shared_mesh(&m, true)), meshes.add(shared_mesh(&g, false)), meshes.add(shared_mesh(&r, true)))
             })
             .clone();
@@ -163,14 +165,22 @@ pub(super) fn sync_private_boats(
             // down as they are carried ashore.
             if let Some(k) = b.barge.as_ref().and_then(|r| barge_unload_left(w, r, f)) {
                 if let Ok((mut x, _)) = q.get_mut(e.extra) {
-                    let deck = nd_procgen::terrain::WORKS_BARGE_DECK_Y;
+                    let deck = boats::WORKS_BARGE_DECK_Y;
                     x.scale = Vec3::new(1.0, k, 1.0);
                     x.translation.y += deck * (1.0 - k);
                 }
             }
-        } else if let Some(c) = b.aboard.first().and_then(|c| w.citizens.get(*c)).filter(|_| out && b.kind == BoatKind::JetSki) {
-            let who = Someone::from(&StandIn::of(c, Vec3::ZERO, 0.0).as_(Duty::Afloat, Stance::Astride));
-            riding.push((who, tf * who.stand(nd_procgen::terrain::JET_SKI_SEAT, 0.0)));
+        } else if out {
+            for (c, place) in b.aboard.iter().filter_map(|c| w.citizens.get(*c)).zip(boats::private_boat_places(e.look.0, e.look.1)) {
+                let (duty, stance) = match place.post {
+                    _ if b.kind == BoatKind::JetSki => (Duty::Afloat, Stance::Astride),
+                    Post::Helm => (Duty::Own, Stance::Panel),
+                    Post::Seat => (Duty::Own, Stance::Bench),
+                    _ => (Duty::Own, Stance::Up),
+                };
+                let who = Someone { carried: true, reach: super::fleet::PEOPLE_REACH, ..Someone::from(&StandIn::of(c, Vec3::ZERO, 0.0).as_(duty, stance)) };
+                riding.push((who, tf * who.stand(place.at, place.yaw)));
+            }
         }
     }
     stand_ins::keep(&mut commands, &mut st.riders, &mut riders, &riding, || ());

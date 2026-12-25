@@ -841,6 +841,11 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("kind", "ferry_terminal (default) or ferry_terminal_large (car ferries)"),
         ("returns", "[ferries] residents within 500 m, towns off the map, terminals linked, sailings, riders and cars a day, fares against upkeep, or why it cannot go"),
     ] },
+    Cmd { name: "dock_boats", aliases: &[], effect: Game, run: ferry::dock_boats, help: &[
+        ("building", "a ferry terminal or fishing port"),
+        ("look", "how its boats are built: district (as its district is), plain, kowloon, harbor, steam, empire, glass, solar, neon or patchwork; left out, only reports"),
+        ("returns", "[r46-boats] boats {look: what they wear, district: what the district gives them, picked: the pick or null}, looks; a boat changes at its next call, and a line between two terminals wears the one's that was there first"),
+    ] },
     Cmd { name: "dams", aliases: &[], effect: Read, run: dams::dams, help: &[
         ("returns", "[dams] every hydro plant: output, nameplate and its dam (wall: ends, length, crest footpath; awaiting_wall: placed with the tool, makes nothing yet; automatic: the old arch), and the wall rules"),
     ] },

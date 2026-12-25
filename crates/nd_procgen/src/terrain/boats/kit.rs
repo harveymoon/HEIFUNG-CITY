@@ -1,0 +1,558 @@
+//! The parts boats are fitted out with: rails and posts, benches, windows,
+//! lamps, life rings, tires, funnels, awnings, gangways. A part goes into the
+//! layer it can be seen in: what holds the boat's shape is always drawn, the
+//! fittings within `Lod::Near`, the smallest within `Lod::Close`.
+
+use super::model::*;
+use super::sheet::*;
+use crate::color::{mix, mul, rgba};
+use crate::mesh::MeshData;
+use crate::people::BENCH_SEAT;
+use crate::surface::{Geometry, Lod, Surface};
+use glam::Vec3;
+use std::f32::consts::{PI, TAU};
+
+pub(super) const RUBBER: Rgb = [0.028, 0.028, 0.030];
+pub(super) const ROPE: Rgb = [0.44, 0.36, 0.23];
+pub(super) const STEEL: Rgb = [0.30, 0.31, 0.32];
+pub(super) const SOOT: Rgb = [0.018, 0.018, 0.019];
+const ORANGE: Rgb = [0.78, 0.13, 0.025];
+pub(super) const WHITISH: Rgb = [0.82, 0.82, 0.78];
+/// `vehicle_near::kind::GLASS`, as the shader reads it.
+const PANE: f32 = 1.0;
+const BRASS: Rgb = [0.52, 0.36, 0.12];
+
+/// Side lights and the rest, over 1 as all light.
+const RED: Rgb = [3.2, 0.10, 0.06];
+const GREEN: Rgb = [0.08, 2.6, 0.55];
+const MAST: Rgb = [2.6, 2.5, 2.2];
+
+/// The way `yaw` faces, and the way to the right hand of it.
+pub(super) fn ahead(yaw: f32) -> (Vec3, Vec3) {
+    let (s, c) = yaw.sin_cos();
+    (Vec3::new(c, 0.0, s), Vec3::new(-s, 0.0, c))
+}
+
+/// Glow that is out by day.
+fn night(c: Rgb) -> [f32; 4] {
+    [c[0], c[1], c[2], crate::NIGHT_MARK]
+}
+
+/// A round bar swept through points, `r` thick at each.
+pub(super) fn swept(m: &mut MeshData, path: &[(Vec3, f32)], sides: usize, color: Rgb) {
+    let n = path.len();
+    let dir = |k: usize| (path[(k + 1).min(n - 1)].0 - path[k.saturating_sub(1)].0).normalize_or(Vec3::Y);
+    let across = if dir(0).y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
+    let mut side = dir(0).cross(across).normalize_or(Vec3::Z);
+    let mut rows = Vec::with_capacity(n);
+    let mut out = Vec::with_capacity(n);
+    for (k, (p, r)) in path.iter().enumerate() {
+        let d = dir(k);
+        side = (side - d * side.dot(d)).normalize_or(side);
+        let up = side.cross(d);
+        let round: Vec<Vec3> = (0..=sides).map(|i| (i as f32 / sides as f32 * TAU).sin_cos()).map(|(s, c)| side * c + up * s).collect();
+        rows.push(round.iter().map(|o| *p + *o * *r).collect::<Vec<_>>());
+        out.push(round);
+    }
+    curved(m, &rows, Grain::Up, |r, c| out[r][c], |_, _, _| color);
+}
+
+/// A bar between two points, open at its ends.
+pub(super) fn rod(m: &mut MeshData, a: Vec3, b: Vec3, r: f32, sides: usize, color: Rgb) {
+    m.tube_capped(a, b, r, sides, false, false, rgba(color));
+}
+
+/// Railings along a line on the deck: round posts and bars, `h` high.
+pub(super) fn rail(g: &mut Geometry, line: &[Vec3], h: f32, bars: usize, step: f32, paint: Rgb, grip: Rgb) {
+    g.lod(Lod::Near, |g| {
+        let m = g.part(Surface::Matte);
+        for (p, _) in paces(line, step) {
+            rod(m, p, p + Vec3::Y * h, 0.018, 5, paint);
+        }
+        for k in 1..bars {
+            let up = Vec3::Y * h * k as f32 / bars as f32;
+            line.windows(2).for_each(|w| rod(m, w[0] + up, w[1] + up, 0.011, 4, paint));
+        }
+        line.windows(2).for_each(|w| rod(m, w[0] + Vec3::Y * h, w[1] + Vec3::Y * h, 0.026, 6, grip));
+    });
+}
+
+/// Square posts along a line, from `y0` to `y1` over it. Returns where.
+pub(super) fn posts(g: &mut Geometry, line: &[Vec3], step: f32, y: [f32; 2], w: f32, color: Rgb) -> Vec<Vec3> {
+    let m = g.part(Surface::Trim);
+    paces(line, step)
+        .into_iter()
+        .map(|(p, d)| {
+            let c = p + Vec3::Y * (y[0] + y[1]) * 0.5;
+            m.boxed_open(c, Vec3::new(w, y[1] - y[0], w), d.z.atan2(d.x), rgba(color));
+            p
+        })
+        .collect()
+}
+
+/// A slatted bench: its seat's middle over `at`, sat on facing `yaw`, `len`
+/// long, with room for `seats`.
+pub(super) fn bench(b: &mut BoatModel, at: Vec3, yaw: f32, len: f32, seats: usize, wood: Rgb, iron: Rgb) {
+    let (f, s) = ahead(yaw);
+    b.geo.lod(Lod::Near, |g| {
+        let m = g.part(Surface::Trim);
+        for (k, off) in [-0.17f32, -0.055, 0.06, 0.175].into_iter().enumerate() {
+            let tone = mul(wood, 0.92 + 0.05 * k as f32);
+            m.boxed(at + f * off + Vec3::Y * (BENCH_SEAT - 0.016), Vec3::new(0.095, 0.032, len), yaw, rgba(tone));
+        }
+        for (k, up) in [0.60f32, 0.73, 0.86].into_iter().enumerate() {
+            m.boxed(at - f * (0.235 + 0.025 * k as f32) + Vec3::Y * up, Vec3::new(0.026, 0.095, len), yaw, rgba(mul(wood, 1.0 - 0.05 * k as f32)));
+        }
+        let m = g.part(Surface::Matte);
+        for e in [-0.46f32, 0.0, 0.46] {
+            let q = at + s * (e * len);
+            m.boxed(q - f * 0.20 + Vec3::Y * 0.44, Vec3::new(0.035, 0.88, 0.05), yaw, rgba(iron));
+            m.boxed(q + f * 0.17 + Vec3::Y * 0.215, Vec3::new(0.035, 0.43, 0.05), yaw, rgba(iron));
+        }
+    });
+    for k in 0..seats {
+        let off = ((k as f32 + 0.5) / seats as f32 - 0.5) * len;
+        b.places.push(Place { at: at + s * off, yaw, post: Post::Seat });
+    }
+}
+
+/// A life ring hung flat against what faces `out`.
+pub(super) fn life_ring(g: &mut Geometry, at: Vec3, out: Vec3) {
+    g.lod(Lod::Near, |g| ring(g.part(Surface::Matte), at + out * 0.06, out, 0.275, 0.062, 0.75, [16, 6], |t| if (t * 4.0 + 0.12).fract() < 0.24 { WHITISH } else { ORANGE }));
+}
+
+/// A tire hung on two ropes from `up` meters over it, against the hull.
+pub(super) fn tire(g: &mut Geometry, at: Vec3, out: Vec3, up: f32) {
+    g.lod(Lod::Near, |g| ring(g.part(Surface::Matte), at + out * 0.10, out, 0.27, 0.115, 0.9, [12, 6], |_| RUBBER));
+    g.lod(Lod::Close, |g| {
+        let along = Vec3::Y.cross(out);
+        for s in [-0.12f32, 0.12] {
+            rod(g.part(Surface::Matte), at + out * 0.10 + along * s + Vec3::Y * 0.30, at + along * s * 1.6 + Vec3::Y * up, 0.014, 4, ROPE);
+        }
+    });
+}
+
+/// A lamp under a ceiling or on a post, lit after dark; `k` its light
+/// against a street lamp's.
+pub(super) fn lamp(b: &mut BoatModel, at: Vec3, rgb: Rgb, k: f32) {
+    b.geo.part(Surface::Glow).boxed(at, Vec3::new(0.17, 0.07, 0.17), 0.0, night(rgb));
+    b.geo.lod(Lod::Close, |g| g.part(Surface::Matte).boxed_open(at + Vec3::Y * 0.055, Vec3::new(0.24, 0.05, 0.24), 0.0, rgba(STEEL)));
+    let top = rgb[0].max(rgb[1]).max(rgb[2]).max(1e-3);
+    b.lamps.push(DeckLamp { at: at - Vec3::Y * 0.1, rgb: mul(rgb, 1.0 / top), k, real: false });
+}
+
+/// The light of a room's lamps as one real light ([`DeckLamp::real`]).
+pub(super) fn glimmer(b: &mut BoatModel, at: Vec3, rgb: Rgb, k: f32) {
+    let top = rgb[0].max(rgb[1]).max(rgb[2]).max(1e-3);
+    b.lamps.push(DeckLamp { at, rgb: mul(rgb, 1.0 / top), k, real: true });
+}
+
+/// Red to port, green to starboard, each in its box, on a house `z` wide.
+pub(super) fn side_lights(g: &mut Geometry, x: f32, y: f32, z: f32) {
+    for (s, c) in [(-1.0f32, RED), (1.0, GREEN)] {
+        let at = Vec3::new(x, y, z * s);
+        g.part(Surface::Matte).boxed(at + Vec3::Z * s * 0.05 - Vec3::X * 0.07, Vec3::new(0.05, 0.26, 0.20), 0.0, rgba(SOOT));
+        g.part(Surface::Matte).boxed(at + Vec3::Z * s * 0.10 - Vec3::Y * 0.12, Vec3::new(0.22, 0.03, 0.20), 0.0, rgba(SOOT));
+        g.part(Surface::Glow).boxed(at + Vec3::Z * s * 0.10, Vec3::new(0.10, 0.15, 0.11), 0.0, night(c));
+    }
+}
+
+/// A tube along `path` that glows after dark.
+pub(super) fn neon(g: &mut Geometry, path: &[Vec3], r: f32, rgb: Rgb) {
+    let m = g.part(Surface::Glow);
+    let from = m.colors.len();
+    // (Light has no shape: three sides do.)
+    swept(m, &path.iter().map(|p| (*p, r)).collect::<Vec<_>>(), 3, rgb);
+    m.colors[from..].iter_mut().for_each(|c| c[3] = crate::NIGHT_MARK);
+    // By day the dead tube, pale with a little of its color in it.
+    let top = rgb[0].max(rgb[1]).max(rgb[2]).max(1e-3);
+    g.lod(Lod::Near, |g| swept(g.part(Surface::Matte), &path.iter().map(|p| (*p, r * 0.8)).collect::<Vec<_>>(), 5, mix([0.55; 3], mul(rgb, 0.6 / top), 0.45)));
+}
+
+/// A string of bare bulbs hung from `a` to `z`, `step` apart.
+pub(super) fn bulbs(g: &mut Geometry, a: Vec3, z: Vec3, sag: f32, step: f32, rgb: Rgb) {
+    let n = (a.distance(z) / step).ceil().max(2.0) as usize;
+    g.lod(Lod::Near, |g| g.part(Surface::Matte).wire(a, z, sag, 0.012, rgba(SOOT)));
+    for k in 1..n {
+        let t = k as f32 / n as f32;
+        let q = a.lerp(z, t) - Vec3::Y * (sag * 4.0 * t * (1.0 - t) + 0.05);
+        let m = g.part(Surface::Glow);
+        let from = m.colors.len();
+        swept(m, &[(q - Vec3::Y * 0.05, 0.0), (q, 0.045), (q + Vec3::Y * 0.05, 0.0)], 4, rgb);
+        m.colors[from..].iter_mut().for_each(|c| c[3] = crate::NIGHT_MARK);
+        g.lod(Lod::Near, |g| g.part(Surface::Matte).boxed(q, Vec3::splat(0.050), 0.6, rgba([0.62, 0.58, 0.48])));
+    }
+}
+
+/// A paper lantern hung from `top`, `s` across.
+pub(super) fn paper_lantern(g: &mut Geometry, top: Vec3, s: f32, paper: Rgb, light: Rgb) {
+    let ball = |k: f32, of: &[(f32, f32)]| -> Vec<(Vec3, f32)> { of.iter().map(|(y, r)| (top - Vec3::Y * (0.06 + y * s), r * s * 0.5 * k)).collect() };
+    let m = g.part(Surface::Glow);
+    let from = m.colors.len();
+    swept(m, &ball(1.10, &[(0.0, 0.50), (0.30, 0.98), (0.76, 0.96), (1.06, 0.48)]), 6, light);
+    m.colors[from..].iter_mut().for_each(|c| c[3] = crate::NIGHT_MARK);
+    g.lod(Lod::Near, |g| {
+        swept(g.part(Surface::Tarp), &ball(1.0, &[(0.0, 0.42), (0.16, 0.80), (0.42, 1.0), (0.72, 0.96), (0.95, 0.66), (1.06, 0.42)]), 8, paper);
+        let m = g.part(Surface::Matte);
+        m.boxed(top - Vec3::Y * 0.04, Vec3::new(s * 0.45, 0.05, s * 0.45), 0.0, rgba(SOOT));
+        m.boxed(top - Vec3::Y * (0.10 + 1.18 * s), Vec3::new(0.05, 0.16, 0.05), 0.0, rgba([0.72, 0.52, 0.14]));
+    });
+}
+
+/// A mast with its white light on top.
+pub(super) fn mast(g: &mut Geometry, foot: Vec3, h: f32, r: f32, color: Rgb) {
+    swept(g.part(Surface::Matte), &[(foot, r), (foot + Vec3::Y * h, r * 0.6)], 6, color);
+    g.part(Surface::Glow).boxed(foot + Vec3::Y * (h - 0.05), Vec3::splat(0.12), 0.0, night(MAST));
+}
+
+/// The light lamps throw on a flat piece of a room, floor or ceiling (`up`:
+/// facing up), into the layer that is added after dark.
+pub(super) fn lit(b: &mut BoatModel, x: [f32; 2], z: [f32; 2], y: f32, up: bool, albedo: Rgb) {
+    let (nx, nz) = ((((x[1] - x[0]) / 1.2).ceil() as usize).max(2), (((z[1] - z[0]) / 0.9).ceil() as usize).max(2));
+    let face = if up { Vec3::Y } else { -Vec3::Y };
+    let lamps = b.lamps.clone();
+    let light = |p: Vec3| -> Rgb {
+        let mut sum = [0.0f32; 3];
+        for l in lamps.iter().filter(|l| !l.real) {
+            let to = l.at - p;
+            // (A ceiling takes what the room sends back, not the lamp under it.)
+            let rise = if up { to.y } else { 1.2 };
+            if (up && to.y < 0.0) || to.y.abs() > 3.4 {
+                continue;
+            }
+            let d2 = to.x * to.x + to.z * to.z + rise * rise;
+            let e = l.k * rise / (d2 * d2.sqrt()) * if up { 1.0 } else { 0.45 };
+            (0..3).for_each(|k| sum[k] += l.rgb[k] * e);
+        }
+        std::array::from_fn(|k| sum[k] * albedo[k])
+    };
+    let rows: Vec<Vec<Vec3>> = (0..=nz).map(|r| (0..=nx).map(|c| Vec3::new(x[0] + (x[1] - x[0]) * c as f32 / nx as f32, y + face.y * 0.012, z[0] + (z[1] - z[0]) * r as f32 / nz as f32)).collect()).collect();
+    sheet(&mut b.lit, &rows, Grain::Up, |_| face, |p, r, c| if r == 0 || c == 0 || r == nz || c == nx { mul(light(p), 0.35) } else { light(p) });
+}
+
+/// A band of windows along a wall at `line`, `sill` to `head` over it, with
+/// posts every `step`: clear panes near by, dark ones farther off, lit after
+/// dark with `lamp`.
+pub(super) fn windows(b: &mut BoatModel, line: &[Vec3], sill: f32, head: f32, step: f32, frame: Rgb, lamp: Rgb) {
+    let set = moved(line, -0.035, 0.0);
+    panes(b, &moved(&set, 0.0, sill), &moved(&set, 0.0, head), step, 0.065, frame, lamp);
+    b.geo.lod(Lod::Near, |g| {
+        let m = g.part(Surface::Trim);
+        bar(m, &moved(line, 0.012, 0.0), 0.05, sill - 0.035, 0.05, frame);
+        bar(m, &moved(line, 0.012, 0.0), 0.05, head - 0.015, 0.05, frame);
+    });
+}
+
+/// Glass from one line up to another with as many points, with bars `thick`
+/// about every `step`.
+pub(super) fn panes(b: &mut BoatModel, lo: &[Vec3], hi: &[Vec3], step: f32, thick: f32, frame: Rgb, lamp: Rgb) {
+    let away = outward(lo);
+    let rows = |o: f32| -> [Vec<Vec3>; 2] { [lo, hi].map(|l| l.iter().zip(&away).map(|(p, a)| *p + *a * o).collect()) };
+    let start = b.glass.positions.len();
+    sheet(&mut b.glass, &rows(0.0), Grain::Up, |c| away[c], |_, _, _| [0.055, 0.075, 0.080]);
+    glass_marks(&mut b.glass, start);
+    sheet(b.afar.part(Surface::Glass), &rows(0.0), Grain::Up, |c| away[c], |_, _, _| [0.035, 0.050, 0.058]);
+    let glow = b.afar.part(Surface::Glow);
+    let from = glow.positions.len();
+    sheet(glow, &rows(0.006), Grain::Up, |c| away[c], |p, _, _| mul(lamp, 0.30 + 0.14 * (p.x * 1.7).sin().abs()));
+    glow.colors[from..].iter_mut().for_each(|c| c[3] = crate::NIGHT_MARK);
+    let m = b.geo.part(Surface::Trim);
+    let n = lo.len() - 1;
+    let mut since = f32::MAX;
+    for k in 0..=n {
+        // (The line's own points, so that a bar stands on both lines.)
+        let last = k == n && lo[0].distance_squared(lo[n]) < 1e-6;
+        if since >= step * 0.72 && !last {
+            m.beam(lo[k], hi[k], thick, rgba(frame));
+            since = 0.0;
+        }
+        if k < n {
+            since += lo[k].distance(lo[k + 1]);
+        }
+    }
+}
+
+/// The panes from `start` on, marked as the vehicles' clear glass is (their
+/// kind, and how dusty they are), with how much light they hold back.
+fn glass_marks(m: &mut MeshData, start: usize) {
+    m.set_aux_with(start, |p| [p[0], p[1]]);
+    m.uvs[start..].iter_mut().for_each(|uv| *uv = [PANE, 0.22]);
+    m.colors[start..].iter_mut().for_each(|c| c[3] = 0.24);
+}
+
+/// A plan with a round front: a house `len` long and `wide` across about
+/// (`x`, 0), its front to `face` (+1 the bow) and bulging `bulge`, as a
+/// closed line at height `y`.
+pub(super) fn round_house(x: f32, len: f32, wide: f32, face: f32, bulge: f32, y: f32) -> Vec<Vec3> {
+    let (h, w) = (len * 0.5, wide * 0.5);
+    let r = 0.18f32.min(w * 0.4);
+    let mut half: Vec<(f32, f32)> = vec![(-h, 0.0), (-h, w - r), (-h + r * 0.3, w - r * 0.3), (-h + r, w)];
+    half.push((h - bulge - r, w));
+    for k in 0..=5 {
+        let a = k as f32 / 5.0;
+        // From the side around to the middle of the front.
+        half.push((h - bulge * (1.0 - (a * PI * 0.5).sin()).powf(1.2), (w - r * 0.4 * a) * (1.0 - a)));
+    }
+    let star: Vec<Vec3> = half.iter().map(|(px, pz)| Vec3::new(x + px * face, y, *pz)).collect();
+    let mut line: Vec<Vec3> = if face > 0.0 { star.clone() } else { star.iter().rev().copied().collect() };
+    let port: Vec<Vec3> = line.iter().rev().map(|p| Vec3::new(p.x, p.y, -p.z)).collect();
+    line.extend(port);
+    line.dedup_by(|a, b| a.distance_squared(*b) < 1e-6);
+    if line[0].distance_squared(line[line.len() - 1]) > 1e-6 {
+        line.push(line[0]);
+    }
+    line
+}
+
+/// A closed line around a rectangle with round corners.
+pub(super) fn round_rect(x: [f32; 2], wide: f32, r: f32, y: f32) -> Vec<Vec3> {
+    let w = wide * 0.5;
+    let mut line = Vec::new();
+    for (cx, cz, a0) in [(x[1] - r, w - r, 1.0f32), (x[1] - r, -w + r, 0.0), (x[0] + r, -w + r, -1.0), (x[0] + r, w - r, -2.0)] {
+        for k in 0..=4 {
+            let a = (a0 - k as f32 / 4.0) * PI * 0.5;
+            line.push(Vec3::new(cx + a.cos() * r, y, cz + a.sin() * r));
+        }
+    }
+    line.push(line[0]);
+    line
+}
+
+/// A roof or an upper deck over a closed line: a plate `thick` with an edge
+/// of its own color and `camber`, `over` hanging out over the line.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn roof(g: &mut Geometry, surface: Surface, line: &[Vec3], over: f32, thick: f32, camber: f32, top: Rgb, edge: Rgb, under: Rgb) {
+    let foot = moved(line, over, 0.0);
+    let head = moved(&foot, 0.0, thick);
+    let away = outward(line);
+    sheet(g.part(Surface::Trim), &[foot.clone(), head.clone()], Grain::Up, |c| away[c], |_, _, _| edge);
+    let mid = foot[..foot.len() - 1].iter().sum::<Vec3>() / (foot.len() - 1) as f32;
+    // Rings in toward the middle line, up by the camber.
+    let half = head.iter().map(|p| p.z.abs()).fold(0.1, f32::max);
+    let ring = |l: &[Vec3], t: f32, up: f32| -> Vec<Vec3> { l.iter().map(|p| { let z = p.z * (1.0 - t); Vec3::new(p.x + (mid.x - p.x) * t * 0.35, p.y + up * (1.0 - (z / half).powi(2)) , z) }).collect() };
+    let rows: Vec<Vec<Vec3>> = [0.0f32, 0.35, 0.7, 1.0].iter().map(|t| ring(&head, *t, camber)).collect();
+    sheet(g.part(surface), &rows, Grain::Up, |_| Vec3::Y, |_, _, _| top);
+    sheet(g.part(Surface::Trim), &[foot.clone(), ring(&foot, 1.0, 0.0)], Grain::Up, |_| -Vec3::Y, |_, _, _| under);
+}
+
+/// Steps from `a` up to `b`, `wide` across, with their stringers and grips.
+pub(super) fn stairs(g: &mut Geometry, a: Vec3, b: Vec3, wide: f32, tread: Rgb, paint: Rgb) {
+    let run = Vec3::new(b.x - a.x, 0.0, b.z - a.z);
+    let (yaw, len) = (run.z.atan2(run.x), run.length());
+    let side = Vec3::new(-run.z, 0.0, run.x).normalize_or(Vec3::Z) * wide * 0.5;
+    g.lod(Lod::Near, |g| {
+        let n = ((b.y - a.y) / 0.21).round().max(2.0) as usize;
+        let m = g.part(Surface::Trim);
+        for k in 1..n {
+            let p = a.lerp(b, k as f32 / n as f32);
+            m.boxed(p, Vec3::new(len / n as f32 + 0.05, 0.04, wide), yaw, rgba(tread));
+        }
+        for s in [-1.0f32, 1.0] {
+            m.beam(a + side * s, b + side * s, 0.12, rgba(paint));
+        }
+        let m = g.part(Surface::Matte);
+        let up = Vec3::Y * 0.9;
+        for (a, b) in [-1.0f32, 1.0].map(|s| (a + side * s, b + side * s)) {
+            rod(m, a + up, b + up, 0.022, 5, paint);
+            rod(m, a, a + up, 0.02, 5, paint);
+            rod(m, b, b + up, 0.02, 5, paint);
+        }
+    });
+}
+
+/// A pair of bitts on the deck, and a place for a mooring line.
+pub(super) fn bitts(b: &mut BoatModel, at: Vec3, yaw: f32) {
+    let (f, _) = ahead(yaw);
+    b.geo.lod(Lod::Near, |g| {
+        let m = g.part(Surface::Matte);
+        m.boxed(at + Vec3::Y * 0.03, Vec3::new(0.62, 0.06, 0.22), yaw, rgba(SOOT));
+        for s in [-0.18f32, 0.18] {
+            swept(m, &[(at + f * s, 0.075), (at + f * s + Vec3::Y * 0.30, 0.075), (at + f * s + Vec3::Y * 0.31, 0.105), (at + f * s + Vec3::Y * 0.36, 0.105), (at + f * s + Vec3::Y * 0.37, 0.0)], 8, SOOT);
+        }
+    });
+    b.cleats.push(at + Vec3::Y * 0.2);
+}
+
+/// A ventilator: a trunk and a wide mouth turned to `yaw`.
+pub(super) fn cowl(g: &mut Geometry, at: Vec3, h: f32, r: f32, yaw: f32, paint: Rgb, mouth: Rgb) {
+    let (f, _) = ahead(yaw);
+    g.lod(Lod::Near, |g| {
+        let m = g.part(Surface::Matte);
+        let top = at + Vec3::Y * h;
+        swept(m, &[(at, r), (top - Vec3::Y * r * 1.4, r), (top - Vec3::Y * r * 0.4 + f * r * 0.25, r * 1.15), (top + f * r * 1.0, r * 1.55), (top + f * r * 1.6, r * 1.75)], 9, paint);
+        let mut face: Vec<Vec3> = Vec::new();
+        let (s, u) = (Vec3::Y.cross(f), Vec3::Y);
+        for k in 0..9 {
+            let (sn, cs) = (k as f32 / 9.0 * TAU).sin_cos();
+            face.push(top + f * r * 1.45 + (s * cs + u * sn) * r * 1.62);
+        }
+        m.cap(&face, f, rgba(mouth));
+    });
+}
+
+/// A life raft in its white canister on a cradle, lying along `yaw`.
+pub(super) fn raft(g: &mut Geometry, at: Vec3, yaw: f32) {
+    let (f, _) = ahead(yaw);
+    g.lod(Lod::Near, |g| {
+        let m = g.part(Surface::Matte);
+        let c = at + Vec3::Y * 0.36;
+        let r = 0.27;
+        swept(m, &[(c - f * 0.60, 0.0), (c - f * 0.59, r * 0.82), (c - f * 0.50, r), (c - f * 0.03, r), (c - f * 0.02, r * 1.05), (c + f * 0.02, r * 1.05), (c + f * 0.03, r), (c + f * 0.50, r), (c + f * 0.59, r * 0.82), (c + f * 0.60, 0.0)], 10, WHITISH);
+        for e in [-0.32f32, 0.32] {
+            m.boxed(at + f * e + Vec3::Y * 0.07, Vec3::new(0.06, 0.14, 0.50), yaw, rgba(STEEL));
+        }
+    });
+}
+
+/// A canvas awning between two lines (its long edges), in stripes across
+/// it, with a scalloped edge hanging from both.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn awning(g: &mut Geometry, a: &[Vec3], b: &[Vec3], crown: f32, stripe: f32, colors: [Rgb; 2], hem: f32) {
+    let len: f32 = a.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let n = (len / stripe).round().max(1.0) as usize;
+    let away = Vec3::Z * (a[0].z - b[0].z).signum();
+    let m = g.part(Surface::Tarp);
+    for k in 0..n {
+        let (t0, t1) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
+        let (pa, pb) = (part(a, t0, t1), part(b, t0, t1));
+        let c = colors[k % 2];
+        let rows: Vec<Vec<Vec3>> = (0..=6)
+            .map(|r| {
+                let t = r as f32 / 6.0;
+                let up = crown * (1.0 - (2.0 * t - 1.0).abs().powf(2.2));
+                [(&pa[0], &pb[0]), (&pa[pa.len() - 1], &pb[pb.len() - 1])].iter().map(|(p, q)| p.lerp(**q, t) + Vec3::Y * up).collect()
+            })
+            .collect();
+        sheet(m, &rows, Grain::Up, |_| Vec3::Y, |_, _, _| c);
+        let below: Vec<Vec<Vec3>> = rows.iter().map(|r| r.iter().map(|p| *p - Vec3::Y * 0.015).collect()).collect();
+        sheet(m, &below, Grain::Up, |_| -Vec3::Y, |_, _, _| mul(c, 0.72));
+        for (edge, o) in [(&pa, away), (&pb, -away)] {
+            let (p, q) = (edge[0], edge[edge.len() - 1]);
+            let d = q - p;
+            let hang: [Vec3; 5] = [p, p - Vec3::Y * hem * 0.72, p + d * 0.5 - Vec3::Y * hem, q - Vec3::Y * hem * 0.72, q];
+            for (face, off) in [(o, 0.004f32), (-o, -0.004)] {
+                m.cap(&hang.map(|h| h + o * off), face, rgba(if off > 0.0 { c } else { mul(c, 0.72) }));
+            }
+        }
+    }
+}
+
+/// Canvas in the opening between two posts: rolled up under the header and
+/// tied, or let down `drop` of the way.
+pub(super) fn blind(g: &mut Geometry, a: Vec3, b: Vec3, out: Vec3, drop: f32, color: Rgb) {
+    let d = b - a;
+    let l = d.length();
+    if drop < 0.05 {
+        g.lod(Lod::Near, |g| {
+            let m = g.part(Surface::Tarp);
+            let at = |t: f32, sag: f32| a + d * t - Vec3::Y * (0.075 + sag);
+            swept(m, &[(at(0.03, 0.0), 0.03), (at(0.05, 0.0), 0.062), (at(0.35, 0.012), 0.066), (at(0.65, 0.012), 0.062), (at(0.95, 0.0), 0.064), (at(0.97, 0.0), 0.03)], 7, color);
+            let m = g.part(Surface::Matte);
+            for t in [0.22f32, 0.78] {
+                ring(m, at(t, 0.008), d, 0.066, 0.009, 1.0, [8, 3], |_| ROPE);
+            }
+        });
+        return;
+    }
+    let m = g.part(Surface::Tarp);
+    let n = (l / 0.16).ceil() as usize;
+    let fold = |k: usize| (k as f32 * 1.9).sin() * 0.5 + (k as f32 * 0.83).cos() * 0.5;
+    for (face, off) in [(out, 0.006f32), (-out, -0.006)] {
+        let rows: Vec<Vec<Vec3>> = (0..=3)
+            .map(|r| {
+                let t = r as f32 / 3.0;
+                (0..=n).map(|k| a + d * (k as f32 / n as f32) - Vec3::Y * drop * (1.0 - t) + out * (off + 0.022 * fold(k) * (1.0 - t))).collect()
+            })
+            .collect();
+        sheet(m, &rows, Grain::Up, |_| face, |_, _, k| mul(color, (0.86 + 0.10 * fold(k + 1)) * if off > 0.0 { 1.0 } else { 0.75 }));
+    }
+    rod(g.part(Surface::Matte), a + d * 0.02 - Vec3::Y * drop, a + d * 0.98 - Vec3::Y * drop, 0.018, 5, mul(ROPE, 0.6));
+}
+
+/// A flag on its staff at the stern.
+pub(super) fn ensign(g: &mut Geometry, foot: Vec3, h: f32, color: Rgb, staff: Rgb) {
+    g.lod(Lod::Near, |g| {
+        let top = foot + Vec3::new(-0.28 * h, h, 0.0);
+        rod(g.part(Surface::Matte), foot, top, 0.016, 5, staff);
+        let m = g.part(Surface::Tarp);
+        let hoist = (foot - top).normalize_or(Vec3::NEG_Y);
+        for (face, off) in [(Vec3::Z, 0.004f32), (Vec3::NEG_Z, -0.004)] {
+            let rows: Vec<Vec<Vec3>> = [0.52f32, 0.26, 0.0]
+                .iter()
+                .map(|dn| (0..=6).map(|k| { let t = k as f32 / 6.0; top + hoist * (0.04 + dn) - Vec3::X * 0.78 * t - Vec3::Y * 0.16 * t * t + Vec3::Z * (off + 0.07 * (t * 5.2 + dn * 2.0).sin() * t) }).collect())
+                .collect();
+            sheet(m, &rows, Grain::Up, |_| face, |_, _, _| color);
+        }
+    });
+}
+
+/// A gangway from the deck's edge at `rim` to a pier whose edge is `quay` off
+/// the boat's middle and whose deck is `pier` over the water.
+pub(super) fn gangway(b: &mut BoatModel, rim: Vec3, quay: f32, pier: f32, wood: Rgb, paint: Rgb) {
+    let side = Side::of(rim.z);
+    let s = side.sign();
+    let g = b.when(When::Alongside(side));
+    let a = Vec3::new(rim.x, rim.y + 0.05, rim.z - s * 0.45);
+    let e = Vec3::new(rim.x, pier + 0.06, s * (quay + 0.75));
+    let w = 0.56;
+    let m = g.part(Surface::Wood);
+    m.slab(a, e, w * 2.0, 0.06, rgba(wood));
+    let m = g.part(Surface::Trim);
+    let n = (a.distance(e) / 0.42) as usize;
+    for k in 1..n {
+        let p = a.lerp(e, k as f32 / n as f32);
+        m.boxed(p + Vec3::Y * 0.012, Vec3::new(w * 1.9, 0.028, 0.045), 0.0, rgba(mul(wood, 0.7)));
+    }
+    let m = g.part(Surface::Matte);
+    for q in [-w, w] {
+        let o = Vec3::X * q;
+        for t in [0.02f32, 0.5, 0.98] {
+            let p = a.lerp(e, t) + o;
+            rod(m, p, p + Vec3::Y * 1.0, 0.02, 5, paint);
+        }
+        for up in [0.5f32, 1.0] {
+            rod(m, a.lerp(e, 0.02) + o + Vec3::Y * up, a.lerp(e, 0.98) + o + Vec3::Y * up, if up > 0.9 { 0.024 } else { 0.014 }, 5, paint);
+        }
+    }
+    // Under way two chains close the gate.
+    let q = Vec3::new(rim.x, rim.y, rim.z - s * 0.05);
+    b.when(When::Closed(side)).lod(Lod::Near, |g| {
+        for up in [0.45f32, 0.86] {
+            g.part(Surface::Matte).wire(q + Vec3::new(-0.76, up, 0.0), q + Vec3::new(0.76, up, 0.0), 0.09, 0.02, rgba(STEEL));
+        }
+    });
+    b.places.push(Place { at: Vec3::new(rim.x + 0.95, rim.y, rim.z - s * 0.7), yaw: s * PI * 0.5, post: Post::Gangway(side) });
+}
+
+/// Someone's place at the rail, looking out over it.
+pub(super) fn stand(b: &mut BoatModel, at: Vec3, out: Vec3) {
+    b.places.push(Place { at, yaw: out.z.atan2(out.x), post: Post::Rail });
+}
+
+/// A wheel and its console before whoever stands at `at` facing `yaw`, and
+/// their place.
+pub(super) fn helm(b: &mut BoatModel, at: Vec3, yaw: f32, wood: Rgb, paint: Rgb) {
+    let (f, s) = ahead(yaw);
+    b.geo.lod(Lod::Close, |g| {
+        g.part(Surface::Trim).boxed(at + f * 0.78 + Vec3::Y * 0.50, Vec3::new(0.34, 1.0, 1.5), yaw, rgba(paint));
+        g.part(Surface::Trim).boxed(at + f * 0.76 + Vec3::Y * 1.015, Vec3::new(0.42, 0.03, 1.56), yaw, rgba(wood));
+        g.part(Surface::Glow).boxed(at + f * 0.70 + s * 0.45 + Vec3::Y * 1.09, Vec3::new(0.03, 0.12, 0.30), yaw, night([0.10, 0.55, 0.30]));
+        let hub = at + f * 0.52 + Vec3::Y * 1.0;
+        ring(g.part(Surface::Trim), hub, f, 0.33, 0.020, 1.0, [16, 5], |_| wood);
+        for k in 0..3 {
+            let (sn, cs) = (k as f32 / 3.0 * PI).sin_cos();
+            let d = s * cs + Vec3::Y * sn;
+            rod(g.part(Surface::Trim), hub - d * 0.44, hub + d * 0.44, 0.014, 4, wood);
+        }
+        rod(g.part(Surface::Matte), hub, hub + f * 0.12, 0.05, 6, BRASS);
+    });
+    b.places.push(Place { at, yaw, post: Post::Helm });
+}
+
+/// Rust, soot or damp run down a wall from `top`: a streak `len` long that
+/// fades into the paint `on`.
+pub(super) fn run(m: &mut MeshData, top: Vec3, down: Vec3, out: Vec3, wide: f32, dirt: Rgb, on: Rgb) {
+    let along = Vec3::Y.cross(out).normalize_or(Vec3::X);
+    let rows: Vec<Vec<Vec3>> = [1.0f32, 0.45, 0.0].iter().map(|t| [-1.0f32, 0.0, 1.0].iter().map(|k| top.lerp(down, *t) + along * wide * *k * (1.0 - 0.55 * t) + out * 0.007).collect()).collect();
+    sheet(m, &rows, Grain::Up, |_| out, |_, r, c| if c == 1 { mix(on, dirt, [0.0, 0.55, 0.85][r]) } else { on });
+}

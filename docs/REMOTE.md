@@ -718,6 +718,21 @@ square to it, never over a road (and no road may later be built over the dam).
 500 m with no other terminal nearer, towns off the map it would reach, terminals it would link to, sailings, riders and cars a
 day, fares against upkeep, or why it cannot go there.
 
+#### How a dock's boats are built: `dock_boats` [r46-boats]
+
+`dock_boats {building, look?}`: the ferries of a terminal and the boats of a fishing port are built
+like the district they stand in (`nd_sim::livery`). `look` picks another: `plain`, `kowloon`,
+`harbor`, `steam`, `empire`, `glass`, `solar`, `neon`, `patchwork`, or `district` to go back to the
+district's; without it the command only reports. Reply: `boats` {look (what they wear), district
+(what the district gives them), picked (or null)} and `looks`. `inspect {building}`'s `dock` has the
+same `boats`, and `inspect {ship}` a ferry's `look`. A boat changes at its next call at a pier, none
+out on the water; a line between two terminals wears the look of the one that was there first.
+
+```json
+{"cmd": "dock_boats", "building": "779:1", "look": "steam"}
+{"cmd": "dock_boats", "building": "779:1", "look": "district"}
+```
+
 #### What is already on the map: `build_highlight` [build-highlight]
 
 Picking a Build window section that puts down buildings (Power, Services and its sub-sections
