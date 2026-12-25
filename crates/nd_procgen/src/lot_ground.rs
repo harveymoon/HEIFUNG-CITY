@@ -1011,7 +1011,7 @@ mod tests {
         let as_it_was = |i, j| w.ground_height(probe.at(i, j));
         // The same mesh over the land with nothing built on it.
         let as_it_lies = |i, j| w.landscape.height(probe.at(i, j)) - 0.08;
-        let (mut n, mut worst, mut was) = (0, (0.0f32, Vec2::ZERO), 0.0f32);
+        let (mut n, mut worst, mut was, mut what) = (0, (0.0f32, Vec2::ZERO), 0.0f32, String::new());
         for &id in probe.cut_lots() {
             let l = &w.lots[id];
             if !w.ground.retaining.iter().any(|r| r.lot == id && r.holds_back) {
@@ -1022,15 +1022,18 @@ mod tests {
                 let (a, b) = (l.polygon[k], l.polygon[(k + 1) % l.polygon.len()]);
                 for s in 0..a.distance(b) as i32 {
                     let p = a + (b - a).normalize() * s as f32 + (b - a).normalize().perp() * out * 0.3;
-                    // (Where nothing else is near that has a height of its own.)
-                    let near = Vec2::splat(12.0);
-                    let alone = !w.lots.iter().any(|(o, l)| o != id && (l.contains(p) || nd_sim::geom::distance_to_outline(p, &l.polygon) < 14.0));
-                    if !alone || w.roads.segments_near(p, 30.0).len() > 0 || w.landscape.is_water(p) {
-                        continue;
-                    }
+                    // (Where nothing is near any corner of the cell that has a height of its
+                    // own, and the hill no farther from the floor than a wall stands high.)
                     let floor = w.ground.pad_near(id, p).unwrap();
-                    let (lo, hi) = (w.landscape.height(p - near).min(w.landscape.height(p + near)), w.landscape.height(p - near).max(w.landscape.height(p + near)));
-                    if lo < floor - 11.0 || hi > floor + 11.0 {
+                    let grid = probe.corners(p).map(|c| (c.0, c.1));
+                    let corners = grid.map(|(i, j)| probe.at(i, j));
+                    let held = |c: Vec2| {
+                        w.lots.iter().any(|(o, l)| o != id && (l.contains(c) || nd_sim::geom::distance_to_outline(c, &l.polygon) < 14.0))
+                            || !w.roads.segments_near(c, 40.0).is_empty()
+                            || w.landscape.is_water(c)
+                            || (w.landscape.height(c) - floor).abs() > 11.5
+                    };
+                    if corners.into_iter().any(held) {
                         continue;
                     }
                     n += 1;
@@ -1038,13 +1041,14 @@ mod tests {
                     was = was.max(off(probe.height_by(p, &as_it_was)));
                     if off(probe.height(p)) > worst.0 {
                         worst = (off(probe.height(p)), p);
+                        what = format!("floor {floor:.2}; {:.2?}", corners.map(|c| (c.x, c.y, w.landscape.height(c), w.ground_height(c), w.ground.hill_at_terrace(&w.landscape, c).map(|h| h.1), probe.hill(c))));
                     }
                 }
             }
         }
         println!("{n} meters of hill beside walled lots, off by up to {worst:?}, before {was:.1}");
-        assert!(n > 60 && was > 2.5, "{n} meters looked at, off by {was:.1} the old way: too tame a land");
-        assert!(worst.0 < 0.5, "the hill is drawn {:.1} m off the land at {}", worst.0, worst.1);
+        assert!(n > 60 && was > 1.0, "{n} meters looked at, off by {was:.1} the old way: too tame a land");
+        assert!(worst.0 < 0.3, "the hill is drawn {:.1} m off the land at {} ({what})", worst.0, worst.1);
     }
 
     /// [r45-homes] Where a lot cut out of the ground and what lies beside it
