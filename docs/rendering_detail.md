@@ -1110,6 +1110,13 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
   most 1.5 stops, fading out as the twilight ends (night keeps its tuned look). A clear day is unchanged;
   sunset and dusk come out about as bright as the old palette dusk (they had gone much darker with
   r36-light), a grey day a little brighter than the light it lost.
+- **The street at night** [r45-crew]: between two lamps a street lay a hundred times darker than under
+  them, and the people in it were black. For a camera in the street the light off the sky and the haze
+  counts `STREET_FILL` (4) times by night (`look.rs` `night_fill`); a view over the city keeps its own, and
+  the exposure is the same. Road paint is lit like the road and a little bright of itself
+  (`PAINT_BY_NIGHT` 0.015, `daylight.rs`), so that lanes can be told where no lamp reaches.
+- **Dry streets are dull** [r45-crew]: the photo of cracked asphalt is far glossier than the one of new
+  asphalt, so `Surface::roughness_scale` brings it to the same; rain (`sync_wet_roads`) makes both shine alike.
 - **Ambient**: the environment light painted from the dome (`look.rs`, blue from above, the sunlit
   ground from below, `SkyLook::ground`) plus a small warm flat bounce (`DAY_BOUNCE` 110, was 420).
 - **Day light and shade** [r43-light]: the sun is stronger (`SUN_TOP` 18,100) and up to a third more so when

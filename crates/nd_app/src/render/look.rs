@@ -793,7 +793,7 @@ const NIGHT_ENV: f32 = 0.55;
 /// times what it does in a view over the city. A street lay a hundred times
 /// darker there than under its lamps, and the people in it were black; under a
 /// lamp it changes next to nothing.
-const STREET_FILL: f32 = 3.0;
+const STREET_FILL: f32 = 4.0;
 /// Seconds between repaints at most: the sky changes slowly, and a repaint
 /// is a couple of milliseconds on the main thread.
 const REPAINT_EVERY: f32 = 0.5;
@@ -976,8 +976,7 @@ fn cube_image(size: u32, levels: u32, data: Vec<u8>) -> Image {
 /// How many times the fill light counts at `daylight` for the camera, in the
 /// `street` or over the city ([`STREET_FILL`]).
 fn night_fill(daylight: f32, street: bool) -> f32 {
-    let k = std::env::var("ND_STREET_FILL").ok().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|v| v.split_whitespace().next()?.parse().ok()).unwrap_or(STREET_FILL);
-    if street { k + (1.0 - k) * smoothstep(0.05, 0.4, daylight) } else { 1.0 }
+    if street { STREET_FILL + (1.0 - STREET_FILL) * smoothstep(0.05, 0.4, daylight) } else { 1.0 }
 }
 
 /// Keep the sky's reflection and diffuse cubemaps painted like the dome
