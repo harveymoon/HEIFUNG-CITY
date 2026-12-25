@@ -4,62 +4,58 @@
 use super::*;
 use crate::foot_wear::{SIT_PER_TICK, STAND_PER_TICK};
 
-impl World {
-    /// Every step on foot at grade this tick (from `prev_pos` to `pos`)
-    /// into the field; a little under people waiting at a stop or sitting
-    /// on a bench. Someone up on a raised walkway or a deck leaves nothing
-    /// on the ground below; a jump further than a few ticks' walk (a door,
-    /// a ferry, a reload) only marks where they stand.
-    pub(super) fn step_foot_wear(&mut self) {
-        let reach = self.config.walk_speed * 3.0 + crate::foot_wear::CELL;
-        let raised = !self.walk.raised.is_empty();
-        let walk = &self.walk;
-        let field = &mut self.foot_wear;
-        for c in self.citizens.values() {
-            if c.inside.is_some() {
-                continue;
-            }
-            let on_foot = match &c.activity {
-                Activity::Traveling { path, idx, .. } if c.mode == TravelMode::Walk => {
-                    if let Some(&to) = path.get(*idx) {
-                        if walk.deck_at_node(to) == Some(true) {
-                            continue;
-                        }
-                        if raised && *idx > 0 && walk.level_on_leg(path[*idx - 1], to, c.pos) > 0.05 {
-                            continue;
-                        }
-                        // [r26-movebugs] (PT31-22) Down in a tunnel: nothing
-                        // on the ground above (a trail wore along a street
-                        // tunnel's line over Harvey's DC2).
-                        if walk.level_at_node(to) < 0.0 || (*idx > 0 && walk.level_at_node(path[*idx - 1]) < 0.0) {
-                            continue;
-                        }
+/// Every step on foot at grade in a tick (from `prev_pos` to `pos`) into the
+/// field; a little under people waiting at a stop or sitting on a bench.
+/// Someone up on a raised walkway or a deck leaves nothing on the ground
+/// below; a jump further than a few ticks' walk (a door, a ferry, a reload)
+/// only marks where they stand.
+pub(super) struct Wear<'a> {
+    walk: &'a crate::walk::WalkGraph,
+    field: &'a mut crate::foot_wear::FootWear,
+    reach: f32,
+    raised: bool,
+}
+
+impl<'a> Wear<'a> {
+    pub(super) fn new(walk: &'a crate::walk::WalkGraph, walk_speed: f32, field: &'a mut crate::foot_wear::FootWear) -> Self {
+        Wear { walk, field, reach: walk_speed * 3.0 + crate::foot_wear::CELL, raised: !walk.raised.is_empty() }
+    }
+
+    /// The step of `c`, once they have moved.
+    pub(super) fn step(&mut self, c: &Citizen) {
+        if c.inside.is_some() {
+            return;
+        }
+        match &c.activity {
+            Activity::Traveling { path, idx, .. } if c.mode == TravelMode::Walk => {
+                if let Some(&to) = path.get(*idx) {
+                    if self.walk.deck_at_node(to) == Some(true) {
+                        return;
                     }
-                    true
+                    if self.raised && *idx > 0 && self.walk.level_on_leg(path[*idx - 1], to, c.pos) > 0.05 {
+                        return;
+                    }
+                    // [r26-movebugs] (PT31-22) Down in a tunnel: nothing
+                    // on the ground above (a trail wore along a street
+                    // tunnel's line over Harvey's DC2).
+                    if self.walk.level_at_node(to) < 0.0 || (*idx > 0 && self.walk.level_at_node(path[*idx - 1]) < 0.0) {
+                        return;
+                    }
                 }
-                Activity::Passenger { seated: false, .. } => true,
-                Activity::Waiting { .. } => {
-                    field.add(c.pos, STAND_PER_TICK);
-                    false
-                }
-                Activity::Sitting { .. } => {
-                    field.add(c.pos, SIT_PER_TICK);
-                    false
-                }
-                _ => false,
-            };
-            if !on_foot {
-                continue;
             }
-            let d = c.prev_pos.distance(c.pos);
-            if d < 0.05 {
-                continue;
-            }
-            if d > reach {
-                field.add(c.pos, 1.0);
-            } else {
-                field.walk(c.prev_pos, c.pos, 1.0);
-            }
+            Activity::Passenger { seated: false, .. } => {}
+            Activity::Waiting { .. } => return self.field.add(c.pos, STAND_PER_TICK),
+            Activity::Sitting { .. } => return self.field.add(c.pos, SIT_PER_TICK),
+            _ => return,
+        }
+        let d = c.prev_pos.distance(c.pos);
+        if d < 0.05 {
+            return;
+        }
+        if d > self.reach {
+            self.field.add(c.pos, 1.0);
+        } else {
+            self.field.walk(c.prev_pos, c.pos, 1.0);
         }
     }
 }

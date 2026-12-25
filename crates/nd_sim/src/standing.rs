@@ -131,6 +131,16 @@ impl<T, const M: i32> Lists<T, M> {
         self.all.reserve(more);
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.all.len()
+    }
+
+    /// Those put in cell `at`, the last one first (and some of other cells).
+    pub(crate) fn list(&self, at: (i32, i32)) -> impl Iterator<Item = &T> {
+        let it = |k: u32| self.all.get(k as usize);
+        std::iter::successors(it(self.first[list_of(at.0, at.1, THINGS)]), move |x| it(x.1)).map(|x| &x.0)
+    }
+
     /// `it` is in cell `at`: its place, for `get`, `get_mut` and `moved`.
     pub(crate) fn put(&mut self, at: (i32, i32), it: T) -> u32 {
         let k = self.all.len() as u32;
@@ -227,10 +237,21 @@ impl Room {
 
     /// Citizen `id` takes up nothing any more.
     pub fn leave(&mut self, id: CitizenId) {
-        if let Some((first, n)) = self.of.remove(id) {
-            for b in &mut self.places[first as usize..first as usize + n as usize] {
-                b.at = Vec2::NAN;
-            }
+        if let Some(was) = self.of.remove(id) {
+            self.clear_away(was);
+        }
+    }
+
+    fn clear_away(&mut self, (first, n): (u32, u8)) {
+        for b in &mut self.places[first as usize..first as usize + n as usize] {
+            b.at = Vec2::NAN;
+        }
+    }
+
+    /// The next `n` bodies are what citizen `id` takes up, and nothing else.
+    fn takes(&mut self, id: CitizenId, n: u8) {
+        if let Some(was) = self.of.insert(id, (self.bodies.len() as u32, n)) {
+            self.clear_away(was);
         }
     }
 
@@ -241,8 +262,7 @@ impl Room {
 
     /// Citizen `id` goes from `from` to `to` this tick, on foot.
     pub fn go(&mut self, id: CitizenId, from: Vec2, to: Vec2, level: f32) {
-        self.leave(id);
-        self.of.insert(id, (self.bodies.len() as u32, 2));
+        self.takes(id, 2);
         self.anyone(who(id), from, to, level);
     }
 
@@ -267,8 +287,7 @@ impl Room {
     /// Citizen `id`'s bike, drawn at `at` and pointing `fwd` at the tick's
     /// end and at `mid`, pointing `mid_fwd`, half way.
     pub fn bike(&mut self, id: CitizenId, at: Vec2, fwd: Vec2, mid: Vec2, mid_fwd: Vec2, level: f32) {
-        self.leave(id);
-        self.of.insert(id, (self.bodies.len() as u32, 6));
+        self.takes(id, 6);
         for k in [-BIKE_REACH, 0.0, BIKE_REACH] {
             self.push(When::End, who(id), at + fwd * k, level, false, false);
             self.push(When::Mid, who(id), mid + mid_fwd * k, level, false, false);
@@ -283,8 +302,7 @@ impl Room {
     /// Citizen `id`'s bike where the tick finds it, on the move: until it has
     /// ridden, no other bike takes its place (it may have to stay there).
     pub fn bike_yet(&mut self, id: CitizenId, at: Vec2, fwd: Vec2, level: f32) {
-        self.leave(id);
-        self.of.insert(id, (self.bodies.len() as u32, 3));
+        self.takes(id, 3);
         for k in [-BIKE_REACH, 0.0, BIKE_REACH] {
             self.push(When::End, who(id), at + fwd * k, level, false, true);
         }

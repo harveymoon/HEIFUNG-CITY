@@ -3,7 +3,7 @@
 //!
 //! - Every tick each walker on foot at grade lays its step (from where it
 //!   stood to where it stands) into a raster of 2 m cells, one count per
-//!   cell it passes (`World::step_foot_wear`); someone waiting at a stop or
+//!   cell it passes (`world::foot_wear::Wear`); someone waiting at a stop or
 //!   sitting on a park bench adds a little where they are. Raised walkways
 //!   and decks lay nothing on the ground below.
 //! - Every hour the whole field fades a little ([`HALF_LIFE_HOURS`]), so a

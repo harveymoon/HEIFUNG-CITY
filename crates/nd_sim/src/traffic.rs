@@ -610,9 +610,10 @@ impl Traffic {
         }
         let mut arrived = Vec::new();
         self.player_clock = 0.0;
+        let mut demand = Vec::new();
         for _ in 0..substeps {
             self.player_held.clear();
-            let mut demand = crate::prof!("tr_signal_demand", self.signal_demand());
+            crate::prof!("tr_signal_demand", self.signal_demand(&mut demand));
             crate::prof!("tr_ped_demand", self.ped_demand(&mut demand));
             // [r29-cycling] Crosswalks with someone on foot at them start
             // each green with a leading walk interval (`Intersection::lpi`).

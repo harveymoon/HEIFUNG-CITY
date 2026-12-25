@@ -879,7 +879,8 @@ impl World {
         // meets it (riding along) or runs down it (riding across) comes
         // within a few metres of the box.
         let pad = Vec2::splat(3.5);
-        let mut near = self.peds.cross_grid.in_box(pos.min(end) - pad, pos.max(end) + pad);
+        let mut near = std::mem::take(&mut feet.crossings);
+        self.peds.cross_grid.in_box_into(pos.min(end) - pad, pos.max(end) + pad, &mut near);
         if !near.is_empty() && !r.leg.plain {
             // (Where the last tick left them it is known.)
             let over = match r.over_at == pos {
@@ -918,7 +919,7 @@ impl World {
         let mut inside: Option<bool> = None;
         let look = Look { id, pos, dir, reach, late, rest };
         let mut best: Option<Stop> = None;
-        for cr in near {
+        for &cr in &near {
             let Some(crossing) = self.walk.crossings.get(cr as usize) else { continue };
             if crossing.kind == CrossingKind::Jay || self.roads.segments.len() <= crossing.segment.0 as usize {
                 continue;
@@ -940,6 +941,7 @@ impl World {
                 }
             }
         }
+        feet.crossings = near;
         if !afoot {
             if let Some(s) = self.core_stop(&look, r, best.as_ref().map(|b| b.at), feet) {
                 best = Some(s);
@@ -1734,7 +1736,7 @@ impl World {
     /// inside the junction; no room, but bounded as any wait for room.
     #[allow(clippy::too_many_arguments)]
     fn room_past_junction(&self, id: CitizenId, r: &mut Rider, node: NodeId, pos: Vec2, enter_m: f32, line_m: f32, rest: &[Vec2], waited: u64, held: bool, feet: &mut Feet) -> bool {
-        if rest.is_empty() || feet.bikes.is_empty() {
+        if rest.is_empty() || feet.bikes.len() == 0 {
             return true;
         }
         let Some((centre, radius)) = self.junction_box(node) else { return true };
@@ -1985,7 +1987,7 @@ impl World {
     /// the box `lo..hi`.
     fn bikes_in<'f>(&self, lo: Vec2, hi: Vec2, feet: &'f Feet) -> impl Iterator<Item = &'f super::pedestrians::BikeSnap> {
         let ((x0, y0), (x1, y1)) = (super::pedestrians::bike_cell(lo), super::pedestrians::bike_cell(hi));
-        (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y))).filter_map(move |k| feet.bikes.get(&k)).flatten()
+        (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y))).flat_map(move |k| feet.bikes_at(k))
     }
 
     /// [r29-cycling] Does rider `o` face along `way` (within about 60
@@ -2055,8 +2057,7 @@ impl World {
         let mut standing: Vec<Vec2> = Vec::new();
         for x in cx - r..=cx + r {
             for y in cy - r..=cy + r {
-                let Some(ids) = feet.bikes.get(&(x, y)) else { continue };
-                for snap in ids {
+                for snap in feet.bikes_at((x, y)) {
                     if snap.id != id && snap.level.abs() <= ON_WALKWAY && snap.moved.length() <= 0.05 && self.rider_slot(snap.id) == slot {
                         standing.push(snap.pos);
                     }
@@ -2114,8 +2115,7 @@ impl World {
         let (cx, cy) = super::pedestrians::bike_cell(pos);
         for x in cx - r..=cx + r {
             for y in cy - r..=cy + r {
-                let Some(ids) = feet.bikes.get(&(x, y)) else { continue };
-                for snap in ids {
+                for snap in feet.bikes_at((x, y)) {
                     if snap.id == id || snap.place != 1 || snap.level.abs() > ON_WALKWAY || self.rider_slot(snap.id) != slot {
                         continue;
                     }
@@ -2278,7 +2278,7 @@ impl World {
     pub(super) fn room_ahead(&self, id: CitizenId, my_slot: u8, pos: Vec2, rest: &[Vec2], budget: f32, feet: &Feet) -> (f32, u16, Option<CitizenId>) {
         let Some(&target) = rest.first() else { return (budget, 0, None) };
         let d = pos.distance(target);
-        if d < 1e-3 || feet.bikes.is_empty() {
+        if d < 1e-3 {
             return (budget, 0, None);
         }
         let (my_level, my_seed) = self.citizens.get(id).map_or((0.0, 0), |c| (self.rider_level(c), c.seed));

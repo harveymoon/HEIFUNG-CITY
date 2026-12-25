@@ -105,7 +105,10 @@ pub(super) struct Feet {
     /// [r18-motion] And where it stood at the start of the tick and how far
     /// it rode the tick before (`BikeSnap`), for the gap to be kept to
     /// where the rider ahead will be, whichever of the two moves first.
-    pub(super) bikes: FastMap<(i32, i32), Vec<BikeSnap>>,
+    pub(super) bikes: crate::standing::Lists<BikeSnap, { BIKE_CELL as i32 }>,
+    /// The crossings about the way ridden (`World::rider_stop`), kept for
+    /// their room.
+    pub(super) crossings: Vec<u32>,
     /// [r45-crowd] The same riders by where each is now. (On the way ridden
     /// this tick, 20 m by 2, `World::room_ahead` looks for the next one: it
     /// went through the riders in 60 by 60 m.)
@@ -164,7 +167,19 @@ pub(super) struct Feet {
     pub(super) presses: Vec<u32>,
 }
 
+/// What `all` has under `id`, asked for by one id after another, the lowest
+/// first: `all` goes along with them.
+fn going_along<'a, T>(all: &mut std::iter::Peekable<std::collections::btree_map::Iter<'a, CitizenId, T>>, id: CitizenId) -> Option<&'a T> {
+    while all.next_if(|x| *x.0 < id).is_some() {}
+    all.next_if(|x| *x.0 == id).map(|x| x.1)
+}
+
 impl Feet {
+    /// The riders who were in cell `at` (`bike_cell`) at the tick's start.
+    pub(super) fn bikes_at(&self, at: (i32, i32)) -> impl Iterator<Item = &BikeSnap> {
+        self.bikes.list(at).filter(move |s| bike_cell(s.pos) == at)
+    }
+
     /// [r44-tick] Rider `id` has ridden this tick, to `to`, and is in place
     /// `slot` abreast.
     pub(super) fn rode(&mut self, id: CitizenId, to: Vec2, slot: Option<u8>) {
@@ -358,15 +373,17 @@ impl World {
         let mut room = std::mem::take(&mut self.peds.room);
         room.clear();
         let let_in = self.places_to_get_in();
-        let mut bikes: FastMap<(i32, i32), Vec<BikeSnap>> = FastMap::default();
+        let mut snaps: Vec<BikeSnap> = Vec::with_capacity(self.peds.riders.len());
         let mut riding = crate::standing::Lists::<RiderNow, 10>::default();
         riding.reserve(self.peds.riders.len());
         let mut riders = slotmap::SecondaryMap::with_capacity(self.citizens.capacity());
+        // (All three by id. Looked up one by one they were half of this.)
+        let (mut walkers, mut on_bikes) = (self.peds.walkers.iter().peekable(), self.peds.riders.iter().peekable());
         for (id, c) in self.citizens.iter() {
             if walking(c) {
                 // (Who came to a curb last tick has a place there: the next to
                 // come took it.)
-                let w = self.peds.walkers.get(&id);
+                let w = going_along(&mut walkers, id);
                 if c.pos == c.prev_pos || w.is_some_and(|w| w.waiting.is_some()) {
                     room.stand(id, c.pos, w.map_or(c.up, |w| w.over));
                 }
@@ -377,7 +394,7 @@ impl World {
                 // At the stop itself, not the time it took to get there: in a
                 // long queue at a busy light everybody went on past the rest.
                 let tick = self.clock.tick;
-                let r = self.peds.riders.get(&id);
+                let r = going_along(&mut on_bikes, id);
                 let queue = r.map_or(0, |r| match r.waiting {
                     Some((_, since)) if tick.saturating_sub(if r.line_since > 0 { r.line_since } else { since }) <= super::riders::QUEUE_HEAD_TICKS => 1,
                     Some(_) => 0,
@@ -402,7 +419,7 @@ impl World {
                 let was = BikeSnap { id, level, place: queue, pos: c.pos, moved };
                 let k = riding.put(crate::standing::Lists::<RiderNow, 10>::cell(c.pos), RiderNow { was, ridden: false, now: c.pos, slot: Some(slot) });
                 riders.insert(id, (false, k));
-                bikes.entry(bike_cell(c.pos)).or_default().push(was);
+                snaps.push(was);
             } else if c.stands_outdoors() {
                 room.stand(id, c.pos, c.up);
             }
@@ -413,7 +430,13 @@ impl World {
             }
         }
         self.peds.room = room;
-        crate::work!("riders_out", bikes.values().map(Vec::len).sum::<usize>());
+        crate::work!("riders_out", snaps.len());
+        // (The last first: each cell has them by id then.)
+        let mut bikes = crate::standing::Lists::default();
+        bikes.reserve(snaps.len());
+        for s in snaps.iter().rev() {
+            bikes.put(bike_cell(s.pos), *s);
+        }
         // [r29-cycling] Only riders still riding wait for room: one whose
         // ride was cut while it waited (off the bike, arrested, rerouted
         // on foot) keeps its `Rider` until the day's sweep, and its stale
@@ -444,7 +467,7 @@ impl World {
             self.peds.uses.clear();
             self.peds.uses_key = self.walk.version;
         }
-        Feet { beside: Default::default(), set_off: FastMap::default(), may_stand: Vec::new(), trail: Vec::new(), legs: Vec::new(), city: self.city_ridden(), let_in, cars: super::beside_cars::CarBodies::of(&self.traffic), riders_waiting: 0, bikes, riding, box_claims: FastMap::default(), box_waiters, box_rank, riders, deferred: Vec::new(), may_defer: true, occupied: Vec::new(), straight_on: Vec::new(), calls, bike_calls: FastMap::default(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
+        Feet { beside: Default::default(), set_off: FastMap::default(), may_stand: Vec::new(), trail: Vec::new(), legs: Vec::new(), city: self.city_ridden(), let_in, cars: super::beside_cars::CarBodies::of(&self.traffic), riders_waiting: 0, bikes, crossings: Vec::new(), riding, box_claims: FastMap::default(), box_waiters, box_rank, riders, deferred: Vec::new(), may_defer: true, occupied: Vec::new(), straight_on: Vec::new(), calls, bike_calls: FastMap::default(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
     }
 
     /// After the walkers moved: the crossings in use become stop points for
