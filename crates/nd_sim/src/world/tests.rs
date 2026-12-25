@@ -183,15 +183,15 @@ fn a_turning_cyclist_keeps_to_the_kerb_and_never_crosses_the_lanes() {
             let nodes = w.roads.path(near(from), near(to)).expect("the L is one street");
             let path = w.route_path(&nodes, TravelMode::Bike);
             // (Beside the cars parked along it, where they may be.)
-            let from_the_kerb = |sid| if w.kerb_parking(sid) { super::trips::travel::BESIDE_PARKED } else { crate::roads::SHOULDER * 0.5 };
-            let kerb_line = w.roads.alive_segments().map(|(sid, s)| s.half_width() - from_the_kerb(sid)).fold(f32::MAX, f32::min);
+            let from_the_curb = |sid| if w.kerb_parking(sid) { super::trips::travel::BESIDE_PARKED } else { crate::roads::SHOULDER * 0.5 };
+            let curb_line = w.roads.alive_segments().map(|(sid, s)| s.half_width() - from_the_curb(sid)).fold(f32::MAX, f32::min);
             let centre = |p: Vec2| pts.windows(2).map(|s| {
                 let (a, b) = (s[0], s[1]);
                 let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
                 p.distance(a + (b - a) * t)
             }).fold(f32::MAX, f32::min);
             for p in &path {
-                assert!(centre(*p) > kerb_line - 0.2, "flip {flip}: the rider's path passes {p} only {:.2} m off the centre line (kerb line {kerb_line:.2})", centre(*p));
+                assert!(centre(*p) > curb_line - 0.2, "flip {flip}: the rider's path passes {p} only {:.2} m off the center line (curb line {curb_line:.2})", centre(*p));
             }
         }
     }

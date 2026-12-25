@@ -542,13 +542,18 @@ const AROUND_FROM: f32 = 4.0;
 /// along some avenues. A line around those at half the width costs the
 /// riders' queues more than the streets have. They go by on the curb's side
 /// of such a car, the two abreast still beside each other (they were pushed
-/// into one), and start to in good time (they jumped).
+/// into one), and start to in good time (they jumped). Between a parked car
+/// and one that stands next to it in the lane, with less room than a bike
+/// takes, they are midway (off the one, they were in the middle of the other).
 pub fn clear_of_cars(cars: &CarCells, pos: SVec2, heading: f32, side: f32) -> SVec2 {
     let (cx, cy) = ((pos.x / 8.0).floor() as i32, (pos.y / 8.0).floor() as i32);
     // The curb is on the riders' right.
     let ahead = SVec2::from_angle(heading);
     let right = ahead.perp();
-    let mut most = 0.0f32;
+    // How far to the right they go: at least, for the cars on their left, at
+    // most, for those on their right, and how much that car counts.
+    let (mut least, mut most) = ((f32::NEG_INFINITY, 0.0f32), (f32::INFINITY, 0.0f32));
+    // Off a car that stands across their way.
     let mut push = SVec2::ZERO;
     for dx in -1..=1 {
         for dy in -1..=1 {
@@ -560,24 +565,37 @@ pub fn clear_of_cars(cars: &CarCells, pos: SVec2, heading: f32, side: f32) -> SV
                 let (a, b) = (ahead.dot(fwd).abs(), ahead.dot(across).abs());
                 let (wide, long) = (half + BARS_HALF * a + BARS_AHEAD * b, BARS_AHEAD * a + BARS_HALF * b);
                 let past = (along - long).max(-len - long - along).max(0.0) / AROUND_FROM;
-                if past >= 1.0 || lat.abs() >= wide + AROUND_APART {
+                if past >= 1.0 {
                     continue;
                 }
+                let counts = 1.0 - past * past * (3.0 - 2.0 * past);
                 // Where their line runs over the car, the other of two
                 // abreast goes by further out.
                 let line = lat - side;
                 let apart = if line.abs() < half * 0.75 { AROUND_APART } else { 0.0 };
                 let out = |to_the_right: f32| wide + apart * (0.5 + to_the_right * side / ABREAST).clamp(0.0, 1.0);
-                let to = if line > -0.1 { (out(1.0) - lat).max(0.0) } else { (-out(-1.0) - lat).min(0.0) };
-                let by = to * (1.0 - past * past * (3.0 - 2.0 * past));
-                if by.abs() > most {
-                    most = by.abs();
-                    push = across * by;
+                let on_their_left = line > -0.1;
+                let to = if on_their_left { out(1.0) - lat } else { -out(-1.0) - lat };
+                let in_the_way = (to > 0.0) == on_their_left;
+                let turned = across.dot(right);
+                if turned < 0.7 {
+                    if in_the_way && lat.abs() < wide + AROUND_APART && to.abs() * counts > push.length() {
+                        push = across * to * counts;
+                    }
+                    continue;
+                }
+                let to = if in_the_way { to * counts } else { to / counts.max(1e-3) } / turned;
+                if on_their_left && to > least.0 {
+                    least = (to, counts);
+                } else if !on_their_left && to < most.0 {
+                    most = (to, counts);
                 }
             }
         }
     }
-    push
+    let ((lo, a), (hi, b)) = (least, most);
+    let by = if lo > hi { (lo * a + hi * b) / (a + b) } else { 0.0f32.max(lo).min(hi) };
+    if by.abs() > push.length() { right * by } else { push }
 }
 
 #[cfg(test)]
@@ -733,10 +751,21 @@ mod tests {
         both.entry((0, 0)).or_default().extend([car(5.0, 3.13, 4.8), car(5.0, 0.4, 4.5)]);
         assert!(clear_of_cars(&both, SVec2::new(3.0, 1.8), 0.0, 0.4).length() < 0.04, "no pushing about in between");
         assert!((drawn(-4.5, 0).y - 1.0).abs() < 1e-5, "well behind the car");
+        // 20 cm between the two: midway, not in the middle of either.
+        let mut tight = CarCells::default();
+        tight.entry((0, 0)).or_default().extend([car(5.0, 3.1, 4.8), car(5.0, 1.0, 4.5)]);
+        let between = |x: f32, slot: u8| {
+            let on = SVec2::new(x, 1.35 + side_of(slot));
+            on + clear_of_cars(&tight, on, 0.0, side_of(slot))
+        };
         for slot in [0, 1] {
-            let way: Vec<SVec2> = (0..=400).map(|k| drawn(-6.0 + k as f32 * 0.05, slot)).collect();
-            let steepest = way.windows(2).map(|w| (w[1].y - w[0].y).abs() / 0.05).fold(0.0, f32::max);
-            assert!(steepest < 0.6, "place {slot} swerves by {steepest} m a meter");
+            let at = between(3.0, slot);
+            assert!((at.y - 2.05).abs() < 0.3, "place {slot} between two cars: {at}");
+            for ride in [&drawn as &dyn Fn(f32, u8) -> SVec2, &between] {
+                let way: Vec<SVec2> = (0..=400).map(|k| ride(-6.0 + k as f32 * 0.05, slot)).collect();
+                let steepest = way.windows(2).map(|w| (w[1].y - w[0].y).abs() / 0.05).fold(0.0, f32::max);
+                assert!(steepest < 0.6, "place {slot} swerves by {steepest} m a meter");
+            }
         }
     }
 }

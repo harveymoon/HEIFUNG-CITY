@@ -1688,8 +1688,8 @@ pub(super) fn corner_fill(g: &mut Geometry, corner: &Corner, center: Vec2, pavin
     }
     for (p, q, facing) in edges {
         let n = Vec2::new(-(q - p).y, (q - p).x);
-        let towards = facing.unwrap_or((p + q) * 0.5 - center);
-        let n = if n.dot(towards) < 0.0 { -n } else { n };
+        let toward = facing.unwrap_or((p + q) * 0.5 - center);
+        let n = if n.dot(toward) < 0.0 { -n } else { n };
         let y = CORNER_FILL_Y;
         g.part(Paving).quad_facing([Vec3::new(p.x, 0.0, p.y), Vec3::new(q.x, 0.0, q.y), Vec3::new(q.x, y, q.y), Vec3::new(p.x, y, p.y)], Vec3::new(n.x, 0.0, n.y), paving_c);
     }

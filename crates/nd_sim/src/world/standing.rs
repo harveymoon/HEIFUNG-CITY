@@ -510,11 +510,11 @@ impl World {
                 let link = self.buildings.get(b)?.rail.as_ref()?;
                 let along = link.along();
                 let out = link.out();
-                let (mid, len, lo, hi) = match link.island_line() {
-                    Some([a, b]) => ((a + b) * 0.5, a.distance(b), 0.9 - crate::rail::ISLAND_HALF, crate::rail::ISLAND_HALF - 0.9),
-                    // From a step back from the edge to the benches at the back.
-                    None => (link.centre(), link.platform[0].distance(link.platform[1]), -1.2, 1.0),
-                };
+                let [a, b] = link.waiting_line();
+                let (mid, len) = ((a + b) * 0.5, a.distance(b));
+                // (Beside a station: from a step back from the edge to the
+                // benches at the back.)
+                let (lo, hi) = if link.island() { (0.9 - crate::rail::ISLAND_HALF, crate::rail::ISLAND_HALF - 0.9) } else { (-1.2, 1.0) };
                 (mid, 0.0, Shape::Own(standing::along_a_platform(len, lo, hi).into_iter().map(|p| mid + along * p.x + out * p.y).collect()))
             }
         };
@@ -632,19 +632,36 @@ impl World {
 
     /// The same of a ride.
     pub(super) fn ride_leg(&mut self, a: Vec2, b: Vec2, own: bool) -> RideLeg {
-        let k = [a.x, a.y, b.x, b.y].into_iter().fold(self.plan_version, |h, v| crate::hash::mix(h, v.to_bits() as u64));
-        let kept = &self.peds.places;
-        if let Some(leg) = kept.rides.get(&k).filter(|_| !own && kept.key == self.places_key()) {
-            return *leg;
+        let k = self.ride_key(a, b);
+        if let Some(leg) = self.known_leg(k).filter(|_| !own) {
+            return leg;
         }
-        let plain = self.leg_is_plain(a, b, super::pedestrians::PLAIN_REACH);
-        let leg = RideLeg { plain, level: plain || self.leg_at_grade(TravelMode::Bike, a, b), walked: self.leg_on_walk_graph(a, b), parked: self.beside_parked_cars(a, b) };
+        let leg = self.look_at_leg(a, b);
         if !own {
             let mut places = self.take_places();
             places.rides.insert(k, leg);
             self.peds.places = places;
         }
         leg
+    }
+
+    /// The same, for one look at it: not kept.
+    pub(super) fn ride_leg_once(&self, a: Vec2, b: Vec2) -> RideLeg {
+        self.known_leg(self.ride_key(a, b)).unwrap_or_else(|| self.look_at_leg(a, b))
+    }
+
+    fn ride_key(&self, a: Vec2, b: Vec2) -> u64 {
+        [a.x, a.y, b.x, b.y].into_iter().fold(self.plan_version, |h, v| crate::hash::mix(h, v.to_bits() as u64))
+    }
+
+    fn known_leg(&self, k: u64) -> Option<RideLeg> {
+        let kept = &self.peds.places;
+        kept.rides.get(&k).filter(|_| kept.key == self.places_key()).copied()
+    }
+
+    fn look_at_leg(&self, a: Vec2, b: Vec2) -> RideLeg {
+        let plain = self.leg_is_plain(a, b, super::pedestrians::PLAIN_REACH);
+        RideLeg { plain, level: plain || self.leg_at_grade(TravelMode::Bike, a, b), walked: self.leg_on_walk_graph(a, b), parked: self.beside_parked_cars(a, b) }
     }
 
     /// `lo..hi` either side of the leg `a` to `b`, no further than the lots

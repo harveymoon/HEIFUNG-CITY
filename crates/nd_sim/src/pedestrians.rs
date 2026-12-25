@@ -187,7 +187,9 @@ pub struct RideLeg {
     pub plain: bool,
     /// Along the ground, whatever else there is near (`World::leg_at_grade`).
     pub level: bool,
-    /// Along the walkers' way, the bike wheeled (`World::leg_on_walk_graph`).
+    /// Along the walkers' way (`World::leg_on_walk_graph`): one of them, and
+    /// the bike walked where it goes up a footbridge or over a crosswalk
+    /// (`World::wheels_over`).
     pub walked: bool,
     /// The street whose parked cars it runs beside
     /// (`World::beside_parked_cars`): there they ride one behind the other.
@@ -269,10 +271,10 @@ pub struct Rider {
     pub leg_of: ([Vec2; 2], u64),
     #[serde(skip)]
     pub over_at: Vec2,
-    /// [r45-crowd] Wheeling the bike over a footbridge, one of its walkers: how
-    /// far to the right of the line of their way they walk, meters (None:
-    /// riding, in a place abreast). And how far they were a tick ago
-    /// (`World::wheels_beside`).
+    /// [r45-crowd] On the walkers' way, over a footbridge or beside a road
+    /// with no room in it, as one of them: how far to the right of the line of
+    /// their way, meters (None: in the road, in a place abreast). And how far
+    /// they were a tick ago (`World::wheels_beside`).
     pub on_foot: Option<f32>,
     pub was_beside: f32,
 }

@@ -1,8 +1,9 @@
 //! [r45-crowd] Riders and the cars on the road with them. A rider passes cars
 //! that stand in line only where there is a meter of room beside them; else
 //! they wait their turn behind the last one, as another car would
-//! (`CarBodies::line_ahead`). And nobody ends a tick with the handlebars in a
-//! car (`CarBodies::touches`), nor on foot in one (`past_its_end`).
+//! (`CarBodies::line_ahead`), but not for ever (`CAR_PATIENCE`). And nobody
+//! else ends a tick with the handlebars in a car (`CarBodies::touches`), nor
+//! on foot in one (`past_its_end`).
 
 use super::*;
 use crate::standing::Lists;

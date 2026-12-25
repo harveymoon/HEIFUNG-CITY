@@ -57,6 +57,8 @@ struct Body {
     /// A bike where the tick found it, its rider still to ride: in the way of
     /// the bikes that ride before it only.
     yet: bool,
+    /// Somebody on foot, or the middle of a bike.
+    middle: bool,
     who: u64,
 }
 
@@ -224,7 +226,7 @@ impl Room {
         self.of.clear();
     }
 
-    fn push(&mut self, when: When, who: u64, at: Vec2, level: f32, stands: bool, yet: bool) {
+    fn push(&mut self, when: When, at: Vec2, body: Body) {
         if self.lists[0].is_empty() {
             self.lists = [vec![NONE; LISTS], vec![NONE; LISTS]];
         }
@@ -232,7 +234,7 @@ impl Room {
         let head = &mut self.lists[when as usize][list(x, y)];
         let next = std::mem::replace(head, self.bodies.len() as u32);
         self.places.push(Place { at, next });
-        self.bodies.push(Body { level, stands, yet, who });
+        self.bodies.push(body);
     }
 
     /// Citizen `id` takes up nothing any more.
@@ -268,20 +270,9 @@ impl Room {
 
     /// Whoever `who` is goes from `from` to `to` this tick (or stands there).
     pub fn anyone(&mut self, who: u64, from: Vec2, to: Vec2, level: f32) {
-        self.push(When::End, who, to, level, from == to, false);
-        self.push(When::Mid, who, (from + to) * 0.5, level, from == to, false);
-    }
-
-    /// The same of someone who waits to get in among the riders in the road: a
-    /// place for their bike is kept there, at `kept` along `fwd`. Bikes ride
-    /// up to it, or past it, but end no tick in it.
-    pub fn go_and_keep(&mut self, id: CitizenId, from: Vec2, to: Vec2, level: f32, (kept, fwd): (Vec2, Vec2)) {
-        let first = self.bodies.len() as u32;
-        self.go(id, from, to, level);
-        for k in [-1.5, -1.0, 0.0, 1.0, 1.5] {
-            self.push(When::End, who(id), kept + fwd * (BIKE_REACH * k), level, false, true);
-        }
-        self.of.insert(id, (first, 7));
+        let body = Body { level, stands: from == to, yet: false, middle: true, who };
+        self.push(When::End, to, body);
+        self.push(When::Mid, (from + to) * 0.5, body);
     }
 
     /// Citizen `id`'s bike, drawn at `at` and pointing `fwd` at the tick's
@@ -289,8 +280,9 @@ impl Room {
     pub fn bike(&mut self, id: CitizenId, at: Vec2, fwd: Vec2, mid: Vec2, mid_fwd: Vec2, level: f32) {
         self.takes(id, 6);
         for k in [-BIKE_REACH, 0.0, BIKE_REACH] {
-            self.push(When::End, who(id), at + fwd * k, level, false, false);
-            self.push(When::Mid, who(id), mid + mid_fwd * k, level, false, false);
+            let body = Body { level, stands: false, yet: false, middle: k == 0.0, who: who(id) };
+            self.push(When::End, at + fwd * k, body);
+            self.push(When::Mid, mid + mid_fwd * k, body);
         }
     }
 
@@ -304,7 +296,7 @@ impl Room {
     pub fn bike_yet(&mut self, id: CitizenId, at: Vec2, fwd: Vec2, level: f32) {
         self.takes(id, 3);
         for k in [-BIKE_REACH, 0.0, BIKE_REACH] {
-            self.push(When::End, who(id), at + fwd * k, level, false, true);
+            self.push(When::End, at + fwd * k, Body { level, stands: false, yet: true, middle: k == 0.0, who: who(id) });
         }
     }
 
@@ -375,16 +367,14 @@ impl Room {
         off
     }
 
-    /// How far the nearest body but `me` is from a bike at `at` pointing `fwd`
-    /// at the tick's end: `reach` when nobody is nearer.
-    pub fn bike_clearance(&self, at: Vec2, fwd: Vec2, level: f32, me: u64, reach: f32) -> f32 {
+    /// Among others, with no room for it, how far the middle of a bike at `at`
+    /// is from the nearest of theirs (or from somebody on foot) at the tick's
+    /// end, or from where one is that has still to ride: `reach` when nobody is
+    /// nearer. (By the room beside it every place in a full queue was as good as
+    /// the next, and a dozen stood on one point.)
+    pub fn among(&self, at: Vec2, level: f32, me: u64, reach: f32) -> f32 {
         let mut best = reach * reach;
-        self.each(When::End, at, level, me, BIKE_REACH + reach, |there, b, _| {
-            if !b.yet {
-                let (_, near, aside) = from_bike(there, at, fwd);
-                best = best.min(near * near + aside * aside);
-            }
-        });
+        self.each(When::End, at, level, me, reach, |_, b, d| best = if b.middle { best.min(d) } else { best });
         best.sqrt()
     }
 

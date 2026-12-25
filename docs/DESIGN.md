@@ -1534,25 +1534,32 @@ Citizens are rendered from their simulated positions every frame.
   (`walk::Hand`, `World::hand_of`), and those who go together walk side by side where there is room
   (`Walker::abreast`, `World::place_abreast`). Those who get a lift walk to the car beside the driver
   or behind the two (`step_passengers`); nobody walks along with a driver who rides a bike to it.
-  *Riders* (`World::room_to_ride`) end a tick only where there is 1.8 m of road for the bike, in
-  either place abreast, or else further back along the way they rode; with no room at all they keep
-  the place they stood in. Out of patience they ride on
-  through those whose way crosses theirs, never onto those ahead of them. A queue at a stop stands
-  `FOLLOW_GAP` (1.8 m) apart, one place abreast each; beside parked cars there is room for one. They pass cars that stand in line only with a meter of
-  room beside them (`world/beside_cars.rs`), else they wait behind the last one; drivers on a street
+  *Riders* (`World::room_to_ride`) take up 1.8 m of road each (`FOLLOW_GAP`), one behind the other or
+  two abreast; beside parked cars there is room for one. Who stands or comes to a stop takes a free
+  place or none: where the way they rode ends, or else further back along it; crowded in where they
+  stand they back off to one, 9 m at the most. Who rolls along, with nobody standing ahead of them or
+  out of patience behind those who do, looks for one no further back than two bikes (`GIVE_WAY`) and
+  else rides on among the others, to where they are furthest from the nearest of them, 0.4 m at least
+  (`CLOSE`): where more come than fit the queue closes up, but nobody stands on somebody's place.
+  (With every place that was taken closed to them no column followed its head, and a ride in DC2 took
+  a fifth longer.) They pass cars that stand in line only with a meter of
+  room beside them (`world/beside_cars.rs`), else they wait behind the last one, six minutes at the
+  most (`CAR_PATIENCE`); drivers on a street
   with parked cars leave them that meter (`room_for_bikes`). Around cars left at the curb of streets
   where nobody may park (whole rows along some avenues) they are only drawn, on the curb's side
-  (`rider_pose::clear_of_cars`): a line outside of those cars has half the width, and the riders'
-  queues doubled with it. Wheeling the bike over a footbridge or
-  across a junction they are walkers among walkers, with places at the curb like theirs. A ride past a footbridge's stairs leaves the
+  (`rider_pose::clear_of_cars`; midway between such a car and one that stands beside it in the
+  lane, where there is less room than a bike takes): a line outside of those cars has half the width,
+  and the riders' queues doubled with it. Wheeling the bike up a footbridge's stairs, over its deck, over a
+  crosswalk or across a junction they are walkers among walkers, with places at the curb like theirs;
+  along the sidewalk from there to the stairs they ride at their own pace (`World::wheels_over`). A ride past a footbridge's stairs leaves the
   street beside the stairs' foot and joins it again beside the other's. A rider with no room past a
   junction gets off and walks the bike on past the queue there, to the first free place along the
   sidewalk or to the end of the ride (`walk_past_the_queue`), and around a turn box that is full. So
-  does who comes down a footbridge's stairs to a full lane, and who comes out of a door to one: they
-  wait beside it first, the bike at their side, each in a place of their own (`wait_at_the_door`).
-  From the sidewalk a rider gets into a lane only where there is a free place in it, never in among
-  those in line there. After three minutes of that a place is kept free for the one who has waited
-  longest beside it (`places_to_get_in`), so a queue that moves lets them in one at a time. A
+  does who comes down a footbridge's stairs to a full lane, and who comes out of a door a minute's
+  ride from one at the most: they wait beside it first, the bike at their side, each in a place of their own (`wait_at_the_door`).
+  From the sidewalk a rider gets into a lane where there is a free place in it; after four minutes
+  beside it (`SQUEEZE_IN_AFTER`) they squeeze in where there is most room. (Places kept free in the
+  road for them held up everybody else there, and crowds of 50 to 150 stood by the road for hours.) A
   sharp right turn goes around the tip of the block, not over it. A ride keeps
   to its line along the street up to the door (`with_front_streets`).
   *Floors* (`walk/floors.rs`, `walk/decks.rs`, `world/person_level.rs`): how high what is drawn
@@ -1576,9 +1583,14 @@ Citizens are rendered from their simulated positions every frame.
   *Time to go* (`nd_sim::time_to_go`, `world/time_to_go.rs`): one rule for what sends people home
   from a beach or a park: a storm, rain, a drizzle, the last light on a beach, closing time (`Cue`).
   Each leaves at a moment of their own, most within 10 to 20 minutes; about a third of those who
-  are near a roof wait under it; in a drizzle one in eight stays under an umbrella. In the rain that
-  goes for who stands about there and who strolls there, too. Towels, parasols
-  and the crowd a beach is only reckoned to have go by the same share (`sand_packed`), a bike goes
+  are near a roof wait under it; in a drizzle one in eight stays, on a towel that is still out, under
+  its parasol. A rain counts as it falls now: when it eases to a drizzle those few come out again. In
+  the rain that goes for who stands about there and who strolls there, too, and for a landmark in the
+  open (a zoo, an observatory: `ServiceKind::in_the_open`): nobody sets out for one, who is on the
+  way to one turns around, and a day out is somewhere indoors no further off than a park would be.
+  Towels, parasols
+  and the crowd a beach is only reckoned to have go by the same share (`sand_packed`, towels in an
+  order of their own, `shore::towel_order`, whoever sits on one with it), a bike goes
   with its owner (wheeled, when they leave on foot), nobody sets
   out for the sand in the rain, not for a stroll either (`wander_target`), and after it people are
   ready to go again little by little, half of them in 40 minutes. A park with every seat taken lets people stand about for half an hour

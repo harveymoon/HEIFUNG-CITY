@@ -90,9 +90,6 @@ pub(super) struct Feet {
     /// The city as the legs are looked up in it (`Rider::leg_of`): the walk
     /// graph, the streets and what is parked in them.
     pub(super) city: u64,
-    /// [r45-crowd] The places in the road kept for riders who wait beside it
-    /// to get in (`World::places_to_get_in`).
-    pub(super) let_in: FastMap<CitizenId, (Vec2, Vec2)>,
     /// [r45-crowd] The cars on the road, for the riders among them.
     pub(super) cars: super::beside_cars::CarBodies,
     /// [cyclists] Riders stopped at a light or for a walker.
@@ -372,7 +369,6 @@ impl World {
         // who stand (`standing::Room`); the rest once they have moved.
         let mut room = std::mem::take(&mut self.peds.room);
         room.clear();
-        let let_in = self.places_to_get_in();
         let mut snaps: Vec<BikeSnap> = Vec::with_capacity(self.peds.riders.len());
         let mut riding = crate::standing::Lists::<RiderNow, 10>::default();
         riding.reserve(self.peds.riders.len());
@@ -408,10 +404,7 @@ impl World {
                 let at = c.pos + fwd.perp() * side;
                 let (over, on_foot, waits) = r.map_or((0.0, false, false), |r| (r.over, r.on_foot.is_some(), r.waiting.is_some()));
                 match (c.pos == c.prev_pos || on_foot && waits, on_foot) {
-                    (true, true) => match let_in.get(&id) {
-                        Some(kept) => room.go_and_keep(id, at, at, over, *kept),
-                        None => room.stand(id, at, over),
-                    },
+                    (true, true) => room.stand(id, at, over),
                     (true, false) => room.bike(id, at, fwd, at, fwd, over),
                     (false, true) => {}
                     (false, false) => room.bike_yet(id, at, fwd, over),
@@ -467,7 +460,7 @@ impl World {
             self.peds.uses.clear();
             self.peds.uses_key = self.walk.version;
         }
-        Feet { beside: Default::default(), set_off: FastMap::default(), may_stand: Vec::new(), trail: Vec::new(), legs: Vec::new(), city: self.city_ridden(), let_in, cars: super::beside_cars::CarBodies::of(&self.traffic), riders_waiting: 0, bikes, crossings: Vec::new(), riding, box_claims: FastMap::default(), box_waiters, box_rank, riders, deferred: Vec::new(), may_defer: true, occupied: Vec::new(), straight_on: Vec::new(), calls, bike_calls: FastMap::default(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
+        Feet { beside: Default::default(), set_off: FastMap::default(), may_stand: Vec::new(), trail: Vec::new(), legs: Vec::new(), city: self.city_ridden(), cars: super::beside_cars::CarBodies::of(&self.traffic), riders_waiting: 0, bikes, crossings: Vec::new(), riding, box_claims: FastMap::default(), box_waiters, box_rank, riders, deferred: Vec::new(), may_defer: true, occupied: Vec::new(), straight_on: Vec::new(), calls, bike_calls: FastMap::default(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
     }
 
     /// After the walkers moved: the crossings in use become stop points for
