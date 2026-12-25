@@ -15,7 +15,7 @@
 //! drawn at any distance, by a range too: a range is changed, never taken
 //! away (`near_people::alone_range` says why).
 
-use super::close_cars::{CloseUp, Part};
+use super::close_cars::{CloseUp, Driven, Number, Part};
 use super::vehicles::{alone_visibility, far_visibility, near_range, near_visibility, CarDetail, Drum, Piece, VehicleRender};
 use super::*;
 use crate::camera::OrbitCamera;
@@ -170,13 +170,13 @@ impl NearCars {
 #[allow(clippy::type_complexity)]
 pub(super) fn sync_near_cars(
     mut commands: Commands,
-    time: Res<Time<Real>>,
+    (sim, time): (Res<Sim>, Res<Time<Real>>),
     (assets, mats, vr): (Res<GameAssets>, Res<Materials>, Res<VehicleRender>),
     mut nc: ResMut<NearCars>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut stats: ResMut<RenderStats>,
     cams: Query<&GlobalTransform, With<OrbitCamera>>,
-    mut cars: Query<(Entity, &GlobalTransform, &CloseUp, &mut VisibilityRange)>,
+    mut cars: Query<(Entity, &GlobalTransform, &CloseUp, &mut VisibilityRange, Option<&Number>, Option<&Driven>)>,
 ) {
     let _t = crate::frame_stats::span("sync_near_cars");
     let nc = &mut *nc;
@@ -191,7 +191,7 @@ pub(super) fn sync_near_cars(
     let (hang, keep) = (near_range().end * HANG, near_range().end * KEEP);
     let mut near: Vec<(f32, Entity, CloseUp)> = cars
         .iter()
-        .filter_map(|(e, at, up, _)| {
+        .filter_map(|(e, at, up, ..)| {
             let d = at.translation().distance_squared(eye);
             (d < hang * hang || d < keep * keep && nc.hung.contains_key(&e)).then_some((d, e, *up))
         })
@@ -202,7 +202,7 @@ pub(super) fn sync_near_cars(
         let stays = who.get(e).is_some_and(|up| (up.key, up.part) == (h.key, h.part));
         if !stays {
             commands.entity(h.near).try_despawn();
-            if let Ok((.., mut r)) = cars.get_mut(*e) {
+            if let Ok((_, _, _, mut r, ..)) = cars.get_mut(*e) {
                 *r = alone_visibility();
             }
         }
@@ -216,14 +216,14 @@ pub(super) fn sync_near_cars(
         if nc.hung.contains_key(&e) {
             continue;
         }
-        let what = (Mesh3d(mesh), Transform::IDENTITY, NotShadowCaster, near_visibility(), CarDetail(tris), ChildOf(e));
+        let Ok((_, _, _, mut range, number, driven)) = cars.get_mut(e) else { continue };
+        *range = far_visibility();
+        let number = Number::of_drawn(&sim.world, e, number, driven);
+        let what = (Mesh3d(mesh), number.tag(), Transform::IDENTITY, NotShadowCaster, near_visibility(), CarDetail(tris), ChildOf(e));
         let near = match up.part {
             Part::Lights | Part::Half(2..) | Part::Lamp(_) => commands.spawn((what, MeshMaterial3d(mats.glow()), NotShadowReceiver)).id(),
             _ => commands.spawn((what, MeshMaterial3d(vr.paint()), super::far_lod::MoverShadow::Vehicle)).id(),
         };
-        if let Ok((.., mut r)) = cars.get_mut(e) {
-            *r = far_visibility();
-        }
         nc.hung.insert(e, Hung { near, key: up.key, part: up.part });
     }
     let clock = nc.clock;
@@ -245,7 +245,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_asset::<Image>().init_asset::<StandardMaterial>().init_asset::<super::super::car_paint::CarPaintMaterial>().init_asset::<super::super::lights::WindowMaterial>();
         app.insert_resource(Materials { surfaces: vec![default(); nd_procgen::Surface::ALL.len()], ..Materials::for_test(default(), default()) });
-        app.insert_resource(GameAssets::for_tests()).init_resource::<VehicleRender>().init_resource::<NearCars>().init_resource::<RenderStats>();
+        app.insert_resource(Sim::new()).insert_resource(GameAssets::for_tests()).init_resource::<VehicleRender>().init_resource::<NearCars>().init_resource::<RenderStats>();
         app.add_systems(Update, sync_near_cars);
         let eye = app.world_mut().spawn((OrbitCamera { target: Vec3::ZERO, yaw: 0.0, pitch: 0.5, distance: 10.0, lift: 0.0 }, GlobalTransform::from_translation(Vec3::new(0.0, 2.0, 0.0)))).id();
         let model = VehicleModel { body: BodyType::Suv, ..Default::default() };
@@ -253,7 +253,7 @@ mod tests {
         let car = app.world_mut().run_system_once(move |mut commands: Commands, mut vr: ResMut<VehicleRender>, assets: Res<GameAssets>, mut meshes: ResMut<Assets<Mesh>>| {
             let v = vr.variant(&mut meshes, &model, &assets.palette);
             let body = v.spawn_body(&mut commands, vr.paint(), Transform::from_xyz(30.0, 0.0, 0.0));
-            commands.entity(body).insert(GlobalTransform::from_xyz(30.0, 0.0, 0.0));
+            commands.entity(body).insert((GlobalTransform::from_xyz(30.0, 0.0, 0.0), Number::of_vehicle(default())));
             body
         }).unwrap();
         let own = app.world().resource::<Assets<Mesh>>().len();
@@ -272,6 +272,9 @@ mod tests {
         assert!([1.0, 50.0, 1000.0].iter().all(|d| range(&app).is_visible_at_all(*d)), "alone it is drawn from anywhere");
         turn(&mut app, &|a| near(a) == 1);
         assert!(range(&app) == far_visibility() && app.world().resource::<NearCars>().count() == 1);
+        // (Every car had one number, AAA 0000, from 34 m on, at Low from 14.)
+        let plate = app.world().get::<Children>(car).and_then(|c| app.world().get::<bevy::mesh::MeshTag>(c[0]));
+        assert_eq!(plate.map(|t| t.0), Some(Number::of_vehicle(default()).tag().0), "its own plates");
         // Off to the other end of the city.
         *app.world_mut().get_mut::<GlobalTransform>(eye).unwrap() = GlobalTransform::from_xyz(900.0, 2.0, 0.0);
         turn(&mut app, &|a| near(a) == 0);

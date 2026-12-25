@@ -703,10 +703,23 @@ pub fn fireboat_scenes(w: &World, frac: f32, rules: &BuildingRules, tops: &Build
     out
 }
 
-/// Where someone hurt on the street lies: thrown clear of the wreck, not under
-/// it.
-pub fn thrown_clear(c: &nd_sim::Citizen) -> SVec2 {
-    SVec2::new(-c.heading.sin(), c.heading.cos()) * 2.6
+/// Where someone hurt on the street at `at`, facing `heading`, lies from
+/// there: to the side away from the traffic, clear of the wreck and of whatever
+/// else stands there. (A wreck is pushed to the road's edge, and lay on them.)
+pub fn thrown_clear(w: &World, at: SVec2, heading: f32) -> SVec2 {
+    const CLEAR: f32 = 0.45;
+    let along = SVec2::from_angle(heading);
+    let across = along.perp();
+    let stands = |x: &&nd_sim::Car| x.v < 0.3 && x.pos.distance(at) < 30.0;
+    let bodies: Vec<_> = w.traffic.cars.values().filter(stands).map(|x| (x.body_pose_at(1.0), SVec2::new(x.length(), nd_sim::traffic::hazard_width(x)) * 0.5 + CLEAR)).collect();
+    let free = |off: f32| {
+        // (Feet, hips and head.)
+        [-0.85, 0.0, 0.85].iter().all(|s| {
+            let p = at + across * off + along * *s;
+            bodies.iter().all(|((mid, h), half)| SVec2::from_angle(-h).rotate(p - *mid).abs().cmpgt(*half).any())
+        })
+    };
+    across * (0..20).map(|i| 2.6 + i as f32 * 0.2).find(|o| free(*o)).unwrap_or(2.6)
 }
 
 /// Those of a unit's crew who are out with it: the list is the station's
@@ -736,7 +749,7 @@ pub fn crews_on_foot(w: &World) -> Vec<(Option<CitizenId>, StandIn)> {
         }
         let (fwd, (long, wide)) = (SVec2::new(u.heading.cos(), u.heading.sin()), half_size(u.kind));
         let left = SVec2::new(-fwd.y, fwd.x);
-        let toward = hurt.map_or(inc.pos, |c| c.pos + thrown_clear(c));
+        let toward = hurt.map_or(inc.pos, |c| c.pos + thrown_clear(w, c.pos, c.heading));
         let crew = crew_out(w, uid);
         for i in 0..u.kind.crew() {
             let side = if i % 2 == 0 { 1.0 } else { -1.0 };
@@ -1062,7 +1075,7 @@ mod tests {
         (c.inside, c.pos, c.heading) = (None, SVec2::new(12.0, 6.0), 1.1);
         let (c, medics) = (&w.citizens[hurt], crews_on_foot(&w));
         assert_eq!(medics.iter().map(|m| m.0).collect::<Vec<_>>(), [Some(ids[1]), Some(ids[2])]);
-        let (mid, along) = (c.pos + thrown_clear(c), SVec2::new(c.heading.cos(), c.heading.sin()));
+        let (mid, along) = (c.pos + thrown_clear(&w, c.pos, c.heading), SVec2::new(c.heading.cos(), c.heading.sin()));
         let mut sides = Vec::new();
         for (_, m) in &medics {
             assert_eq!((m.key.duty, m.key.stance), (Duty::Medic, Stance::Kneel));
@@ -1084,5 +1097,29 @@ mod tests {
             assert!(across > wide + 0.4 && across < wide + 1.5 && d.dot(fwd).abs() < long, "an officer {d} from the car");
         }
         assert!(police[0].1.at.distance(police[1].1.at) > 0.8);
+    }
+
+    /// [r45-polish] A wreck is pushed to the road's edge, and whoever was
+    /// thrown out of it lies beside it there, not under it.
+    #[test]
+    fn nobody_lies_under_a_wreck() {
+        let mut w = World::new(nd_sim::WorldConfig { landscape: nd_sim::landscape::LandscapeParams::flat(), ..Default::default() });
+        w.add_road(&[SVec2::new(-400.0, 0.0), SVec2::new(400.0, 0.0)], 1, 1);
+        w.implement();
+        let lane = w.traffic.net.lanes.iter().position(|l| matches!(l.kind, nd_sim::traffic::LaneKind::Road { .. }) && l.length > 200.0).expect("a lane");
+        let end = w.traffic.net.lanes[lane].length;
+        let car = w.traffic.spawn_car(Default::default(), None, vec![lane as nd_sim::LaneId], 60.0, end, 0);
+        let lane_at = w.traffic.cars[car].pos;
+        for (pushed, along) in [(0.0, 0.0), (2.2, 0.0), (2.2, 1.5), (1.1, -2.0)] {
+            let x = &mut w.traffic.cars[car];
+            let (fwd, right) = (SVec2::from_angle(x.heading), SVec2::from_angle(x.heading).perp());
+            (x.v, x.pos, x.prev_pos) = (0.0, lane_at + right * pushed, lane_at + right * pushed);
+            let (half, (mid, h)) = (SVec2::new(x.length(), nd_sim::traffic::hazard_width(x)) * 0.5, x.body_pose_at(1.0));
+            let at = mid - right * pushed + fwd * along;
+            let d = SVec2::from_angle(-h).rotate(at + thrown_clear(&w, at, h) - mid);
+            assert!(d.y > half.y + 0.4 && d.y < half.y + 2.2, "{d} from the middle of a wreck {pushed} m off its lane");
+        }
+        // With nothing there, no farther than ever.
+        assert!((thrown_clear(&w, SVec2::new(0.0, 90.0), 1.0).length() - 2.6).abs() < 1e-3);
     }
 }

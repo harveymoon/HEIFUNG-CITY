@@ -160,20 +160,7 @@ pub(super) fn sync_cleanup(mut commands: Commands, mut meshes: ResMut<Assets<Mes
                 g.part(Surface::Dirt).quad_facing([p(a), p(b), p(cc), p(d)], Vec3::Y, col);
             }
         }
-        // Posts and tape round the whole site.
-        let posts = ((TAU * j.radius / 9.0) as usize).clamp(12, 120);
-        let at = |k: usize| c + SVec2::from_angle(k as f32 / posts as f32 * TAU) * j.radius;
-        for k in 0..posts {
-            let (p, q) = (at(k), at(k + 1));
-            g.part(Surface::Matte).cylinder(p, 0.05, 0.05, y(p), y(p) + 1.1, 5, [0.9, 0.9, 0.85, 1.0]);
-            let d = (q - p).normalize_or_zero();
-            let nrm = Vec3::new(d.y, 0.0, -d.x);
-            for (hgt, col) in [(1.0, [0.95, 0.1, 0.08, 1.0]), (0.6, [0.95, 0.95, 0.95, 1.0])] {
-                let (a, b) = (Vec3::new(p.x, y(p) + hgt, p.y), Vec3::new(q.x, y(q) + hgt, q.y));
-                g.part(Surface::Matte).quad_facing([a, b, b + Vec3::Y * 0.08, a + Vec3::Y * 0.08], nrm, col);
-                g.part(Surface::Matte).quad_facing([b, a, a + Vec3::Y * 0.08, b + Vec3::Y * 0.08], -nrm, col);
-            }
-        }
+        fence(w, j, y, &mut g);
         // Spoil heaps along the front, more as the dig goes on, where the
         // ground is open.
         let ground = DigGround::of(w, j);
@@ -215,6 +202,31 @@ pub(super) fn sync_cleanup(mut commands: Commands, mut meshes: ResMut<Assets<Mes
     }
 }
 
+/// Posts and tape around the whole site, [r45-polish] open where a street or
+/// a highway runs through it (the tape hung across the lanes, and the traffic
+/// drove through it).
+fn fence(w: &nd_sim::World, j: &nd_sim::world::CleanupJob, y: impl Fn(SVec2) -> f32, g: &mut Geometry) {
+    let posts = ((TAU * j.radius / 9.0) as usize).clamp(12, 120);
+    let at = |k: usize| j.center + SVec2::from_angle(k as f32 / posts as f32 * TAU) * j.radius;
+    for k in 0..posts {
+        let (p, q) = (at(k), at(k + 1));
+        if on_street(w, p) {
+            continue;
+        }
+        g.part(Surface::Matte).cylinder(p, 0.05, 0.05, y(p), y(p) + 1.1, 5, [0.9, 0.9, 0.85, 1.0]);
+        if (1..=6).any(|i| on_street(w, p.lerp(q, i as f32 / 6.0))) {
+            continue;
+        }
+        let d = (q - p).normalize_or_zero();
+        let nrm = Vec3::new(d.y, 0.0, -d.x);
+        for (hgt, col) in [(1.0, [0.95, 0.1, 0.08, 1.0]), (0.6, [0.95, 0.95, 0.95, 1.0])] {
+            let (a, b) = (Vec3::new(p.x, y(p) + hgt, p.y), Vec3::new(q.x, y(q) + hgt, q.y));
+            g.part(Surface::Matte).quad_facing([a, b, b + Vec3::Y * 0.08, a + Vec3::Y * 0.08], nrm, col);
+            g.part(Surface::Matte).quad_facing([b, a, a + Vec3::Y * 0.08, b + Vec3::Y * 0.08], -nrm, col);
+        }
+    }
+}
+
 /// One mesh per surface of `g`, children of `parent`.
 fn spawn_parts(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, g: &Geometry, parent: Entity) {
     for (s, data) in g.iter() {
@@ -223,5 +235,36 @@ fn spawn_parts(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materi
         }
         let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(data, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, ChildOf(parent)));
         shadows_of(&mut e, s);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [r45-polish] The tape around a clean-up beside a road ends at the road,
+    /// on both sides of it.
+    #[test]
+    fn the_tape_stops_at_a_street() {
+        let mut w = nd_sim::World::new(nd_sim::WorldConfig::default());
+        w.roads.add_polyline(&[SVec2::new(-200.0, 0.0), SVec2::new(200.0, 0.0)], 1, 1);
+        for off in [0.0, 12.0, 25.0] {
+            let j = nd_sim::world::CleanupJob { id: 1, center: SVec2::new(0.0, off), radius: 30.0, start_tick: 0, hours: 10, done: 5, cost: 0.0, amount: 1.0, contractor: None, firm: String::new(), anchor: None, part: 0.0, crew: None };
+            let mut g = Geometry::default();
+            fence(&w, &j, |_| 0.0, &mut g);
+            let (mut sides, mut n) = ([0; 2], 0);
+            for (_, m) in g.iter() {
+                for t in m.indices.chunks(3) {
+                    let at = |i: u32| SVec2::new(m.positions[i as usize][0], m.positions[i as usize][2]);
+                    let (a, b, c) = (at(t[0]), at(t[1]), at(t[2]));
+                    for q in [a, b, c, (a + b) * 0.5, (b + c) * 0.5, (c + a) * 0.5] {
+                        assert!(!on_street(&w, q), "tape or a post on the street at {q}");
+                    }
+                    sides[(a.y > 0.0) as usize] += 1;
+                    n += 1;
+                }
+            }
+            assert!(n > 150 && sides[0] > 20 && sides[1] > 20, "{off}: {n} triangles, {sides:?}");
+        }
     }
 }

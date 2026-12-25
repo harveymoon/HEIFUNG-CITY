@@ -30,7 +30,7 @@
 //! bicycle, the pots, the garments), as the styles' do.
 
 use crate::color::{mix, mul, rgba, DARK};
-use crate::props::{self, append_xf, bicycle_local, garment, washing_run, wheel, Bike, Planter, CLOTH};
+use crate::props::{self, append_xf, bicycle_close, garment, washing_run, wheel, Planter, CLOTH};
 use crate::mesh::MeshData;
 use crate::surface::{Geometry, Surface, WashLine};
 use glam::{Mat3, Vec2, Vec3};
@@ -723,17 +723,21 @@ pub fn prop_geometry(kind: PropKind, variant: u8) -> Geometry {
     match kind {
         PropKind::Bike => {
             const FRAMES: [[f32; 3]; 4] = [[0.42, 0.07, 0.05], [0.09, 0.18, 0.30], [0.11, 0.11, 0.12], [0.30, 0.34, 0.28]];
+            // [r45-polish] The one its rider rides, leaning on the wall behind
+            // it by the end of its handlebar.
             let mut b = Geometry::default();
-            bicycle_local(&mut b, Bike { fine: true, ..Bike::plain(FRAMES[v as usize % 4]) });
-            // Leaning on the wall behind it.
+            b.part(Matte).append(&bicycle_close(FRAMES[v as usize % 4], v % 2 == 1));
             let lean = Mat3::from_rotation_z(0.16);
-            append_xf(&mut g, &b, lean, Vec3::new(0.32, 0.0, 0.0));
+            let into = b.iter().flat_map(|(_, m)| m.positions.iter()).map(|p| (lean * Vec3::from(*p)).x).fold(0.0, f32::min);
+            append_xf(&mut g, &b, lean, Vec3::new(0.01 - into, 0.0, 0.0));
         }
         PropKind::KidBike => {
             const FRAMES: [[f32; 3]; 3] = [[0.62, 0.12, 0.30], [0.12, 0.42, 0.62], [0.70, 0.55, 0.08]];
+            let mut grown = Geometry::default();
+            grown.part(Matte).append(&bicycle_close(FRAMES[v as usize % 3], false));
             let mut b = Geometry::default();
-            bicycle_local(&mut b, Bike { scale: 0.58, fine: true, ..Bike::plain(FRAMES[v as usize % 3]) });
-            // Stabilisers.
+            append_xf(&mut b, &grown, Mat3::from_diagonal(Vec3::splat(0.58)), Vec3::ZERO);
+            // Training wheels.
             let m = b.part(Matte);
             for s in [-1.0f32, 1.0] {
                 m.tube(Vec3::new(0.0, 0.2, -0.3), Vec3::new(s * 0.17, 0.08, -0.32), 0.008, 3, rgba([0.4, 0.4, 0.42]));

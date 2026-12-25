@@ -214,11 +214,13 @@ struct FaceMarks {
 }
 
 impl FaceMarks {
-    /// As one number the shader takes apart (`face_marks` there). Never 0: 0
-    /// is skin without a face.
-    fn code(&self) -> f32 {
+    /// As two numbers the shader takes apart (`skin` there), the first never
+    /// 0: 0 is skin without a face. [r45-polish] Both small: one of 23 bits
+    /// came out of the triangles a unit off in some pixels, and a boy had a
+    /// full beard in those (black specks, where nothing blends the frames).
+    fn codes(&self) -> [f32; 2] {
         let q = |v: f32, bits: u32| (v.clamp(0.0, 1.0) * ((1 << bits) - 1) as f32).round() as u32;
-        (q(self.stubble, 4) | q(self.lips, 3) << 4 | q(self.blood, 3) << 7 | q(self.freckles, 3) << 10 | q(self.tired, 3) << 13 | q(self.lines, 4) << 16 | q(self.brows, 3).max(1) << 20) as f32
+        [q(self.stubble, 4) | q(self.lips, 3) << 4 | q(self.blood, 3) << 7 | 1 << 10, q(self.freckles, 3) | q(self.tired, 3) << 3 | q(self.lines, 4) << 6 | q(self.brows, 3) << 10].map(|n| n as f32)
     }
 
     fn of(k: &PersonKey, f: u64) -> FaceMarks {
@@ -311,7 +313,7 @@ impl Look {
         if bearded {
             marks.stubble = 1.0;
         }
-        let code = marks.code();
+        let [code, more] = marks.codes();
         let cover = match cut {
             None => if k.woman || k.drawn_years() < 20 { 0.10 } else { 0.22 },
             Some("hair_ring") => 0.10,
@@ -335,7 +337,7 @@ impl Look {
                 let c = mix(skin, if cover > 0.5 { shown } else { root }, s.tone * cover);
                 p.color = [c[0], c[1], c[2], s.sky];
             }
-            p.look = [code, if full { 0.0 } else { s.tone * cover }, 0.0, packed(root)];
+            p.look = [code, if full { 0.0 } else { s.tone * cover }, more, packed(root)];
             p
         }));
 
@@ -680,6 +682,21 @@ mod tests {
         }
         for (style, c) in HairStyle::ALL.iter().zip(&cuts) {
             assert!(c.len() >= 2, "{style:?}: {c:?}");
+        }
+    }
+
+    /// [r45-polish] The numbers a look is told by are small enough for a
+    /// triangle to bring them to its pixels as they are, give or take some
+    /// steps of a float.
+    #[test]
+    fn a_look_is_told_in_small_numbers() {
+        for i in 0..60u64 {
+            let years = 6 + (i * 7 % 75) as u8;
+            let k = PersonKey { woman: i % 2 == 0, years, child: years < 13, style: (i % 7) as u8, skin: (i % 10) as u8, outfit: (i % 5) as u8, ..PersonKey::default() };
+            let (m, _) = Look::of(&k, Some(i as u32)).put_together(Level::Closest);
+            for n in m.tangents.iter().flat_map(|t| [t[0], t[2], t[3]]) {
+                assert!(n.fract() != 0.0 || [1.0 - 1e-6, 1.0 + 1e-6].iter().all(|off| (n * off + 0.5) as u32 == n as u32), "{n}: {k:?}");
+            }
         }
     }
 

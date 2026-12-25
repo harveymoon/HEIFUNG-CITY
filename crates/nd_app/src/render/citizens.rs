@@ -221,7 +221,7 @@ impl Figures<'_, '_, '_> {
         let seated = matches!(pose, nd_sim::world::Pose::Bench | nd_sim::world::Pose::SittingKerb);
         let lying = pose == nd_sim::world::Pose::Lying;
         // Thrown clear of the wreck: beside it, not under it.
-        let pos = if lying && crowd.down.contains(&id) { pos + crate::fire_scene::thrown_clear(c) } else { pos };
+        let pos = if lying && crowd.down.contains(&id) { pos + crate::fire_scene::thrown_clear(w, c.pos, c.heading) } else { pos };
         // [r18-motion] In its place abreast, eased over as it changes places
         // (from beside the bike, too).
         let pos = if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() {

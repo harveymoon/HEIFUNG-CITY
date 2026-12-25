@@ -371,6 +371,17 @@ impl Number {
         Number::new(nd_sim::hash::mix2(key_of(c), 0xCAB))
     }
 
+    /// Of a vehicle as it is drawn: its own if it stands somewhere, else its
+    /// driver's.
+    pub(super) fn of_drawn(w: &World, e: Entity, own: Option<&Number>, driven: Option<&Driven>) -> Number {
+        own.copied().or(driven.map(|d| Number::on_the_road(w, d.0))).unwrap_or(Number::new(e.to_bits()))
+    }
+
+    /// As the plates of a mesh are told it.
+    pub(super) fn tag(self) -> MeshTag {
+        MeshTag(self.0)
+    }
+
     /// Of a vehicle on the road: somebody's car, a cab, or any other for as
     /// long as its trip lasts.
     fn on_the_road(w: &World, id: CarId) -> Number {
@@ -630,8 +641,7 @@ pub(super) fn sync_close_cars(
             continue;
         }
         let mut ents = Vec::new();
-        let number = number.copied().or(driven.map(|d| Number::on_the_road(&sim.world, d.0))).unwrap_or(Number::new(e.to_bits()));
-        let tag = MeshTag(number.0);
+        let tag = Number::of_drawn(w, e, number, driven).tag();
         let x = beyond(nd_procgen::vehicles::model_length(&up.key));
         let range = close_visibility(r, x);
         let mut solid = |commands: &mut Commands, p: &Piece, at: Transform| {

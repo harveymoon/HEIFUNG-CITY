@@ -70,6 +70,8 @@ pub(super) fn vehicle_mesh(data: &MeshData, usage: RenderAssetUsages) -> Mesh {
 }
 
 pub(super) fn mesh_with_usage(data: &MeshData, tangents: bool, usage: RenderAssetUsages) -> Mesh {
+    // (The engine cuts all of a mesh to the shortest of its lists.)
+    debug_assert!([data.normals.len(), data.colors.len(), data.uvs.len()].iter().all(|n| *n == data.positions.len()), "a mesh with corners that lack something");
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, usage)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, data.positions.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, data.normals.clone())

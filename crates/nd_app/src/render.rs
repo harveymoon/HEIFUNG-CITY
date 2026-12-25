@@ -712,7 +712,7 @@ impl Plugin for RenderPlugin {
         app.init_resource::<vehicles::WheelRender>().add_systems(Update, vehicles::roll_wheels.after(sync_cars).in_set(SimSet::Sync));
         app.init_resource::<ParkedRender>().add_systems(Update, sync_parked_cars.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [bike-parking] Bikes at their racks and loops.
-        app.init_resource::<BikeRackRender>().add_systems(Update, (sync_bike_racks, close_bikes).chain().in_set(SimSet::Sync));
+        app.init_resource::<BikeRackRender>().add_systems(Update, (sync_bike_racks, dress_bikes, close_bikes).chain().after(sync_buildings).in_set(SimSet::Sync));
         // [r18-ferries] Lorries waiting in the lanes for the car ferry.
         app.init_resource::<ferry_lanes::FerryLaneRender>().add_systems(Update, ferry_lanes::sync_ferry_lanes.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [taxis] Cabs standing in yards, at ranks and kerbs.

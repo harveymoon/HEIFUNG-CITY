@@ -324,6 +324,24 @@ pub struct ParkedCar {
     pub model: nd_sim::VehicleModel,
 }
 
+/// [r45-polish] A bicycle left out of the mesh like a [`ParkedCar`]: where it
+/// stands, which way on the map it points, its frame's color.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LeftBike {
+    pub at: glam::Vec3,
+    pub yaw: f32,
+    pub frame: [f32; 3],
+}
+
+impl LeftBike {
+    /// The same bike in a drawing turned by `yaw` and moved to `at`
+    /// ([`Geometry::append_transformed`]).
+    fn moved(&self, at: glam::Vec3, yaw: f32) -> Self {
+        let p = glam::Vec2::from_angle(yaw).rotate(glam::Vec2::new(self.at.x, self.at.z));
+        Self { at: at + glam::Vec3::new(p.x, self.at.y, p.y), yaw: self.yaw + yaw, ..*self }
+    }
+}
+
 /// [r25-viewdeck] An observatory dome whose shutter, slit and telescope
 /// are left out of the mesh for the renderer to open and turn
 /// (`Ctx::animated_rotors`): the centre of its springing (world x/z, the
@@ -379,6 +397,8 @@ pub struct Geometry {
     /// [r18-detail] Parked vehicles left out of the mesh (only while
     /// [`Geometry::live_parked`]; otherwise they are drawn in).
     pub parked: Vec<ParkedCar>,
+    /// [r45-polish] And the bicycles (`props::bicycle`).
+    pub bikes: Vec<LeftBike>,
     /// [r18-detail] Whether `vehicles::draw_parked` leaves its vehicle in
     /// [`Geometry::parked`] instead of drawing it into the mesh.
     pub live_parked: bool,
@@ -420,7 +440,7 @@ pub struct Gutter {
 
 impl Default for Geometry {
     fn default() -> Self {
-        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new(), Vec::new()], parked: Vec::new(), live_parked: false, trees: Vec::new(), live_trees: false, gutters: Vec::new(), domes: Vec::new(), viewers: Vec::new(), people: Vec::new(), footholds: Vec::new(), lod: Lod::Base }
+        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new(), Vec::new()], parked: Vec::new(), bikes: Vec::new(), live_parked: false, trees: Vec::new(), live_trees: false, gutters: Vec::new(), domes: Vec::new(), viewers: Vec::new(), people: Vec::new(), footholds: Vec::new(), lod: Lod::Base }
     }
 }
 
@@ -543,6 +563,7 @@ impl Geometry {
         self.box_slots.extend_from_slice(&other.box_slots);
         self.washing.extend_from_slice(&other.washing);
         self.parked.extend_from_slice(&other.parked);
+        self.bikes.extend_from_slice(&other.bikes);
         self.trees.extend_from_slice(&other.trees);
         self.gutters.extend_from_slice(&other.gutters);
         self.domes.extend_from_slice(&other.domes);
@@ -558,6 +579,7 @@ impl Geometry {
     /// [r46-trees] Its plants too.
     pub fn append_transformed(&mut self, other: &Geometry, at: glam::Vec3, yaw: f32) {
         self.trees.extend(other.trees.iter().map(|t| t.moved(at, yaw)));
+        self.bikes.extend(other.bikes.iter().map(|b| b.moved(at, yaw)));
         for (a, b) in self.parts.iter_mut().zip(other.parts.iter()) {
             if !b.is_empty() {
                 a.append_transformed(b, at, yaw);

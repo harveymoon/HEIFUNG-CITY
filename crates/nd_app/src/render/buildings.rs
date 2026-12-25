@@ -354,8 +354,8 @@ pub(crate) fn fit_under(g: &mut Geometry, room: f32) {
         l.a.y *= k;
         l.b.y *= k;
     }
-    for c in g.parked.iter_mut() {
-        c.at.y *= k;
+    for at in g.parked.iter_mut().map(|c| &mut c.at).chain(g.bikes.iter_mut().map(|b| &mut b.at)) {
+        at.y *= k;
     }
     for t in g.trees.iter_mut() {
         t.at.y *= k;

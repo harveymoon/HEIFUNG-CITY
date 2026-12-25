@@ -865,8 +865,11 @@ fn skin(s: Spot) -> PersonSurface {
         let blood = textureSampleGrad(face_marks, cloth_sampler, at, 1, s.dx, s.dy).xy;
         let lines = textureSampleGrad(face_marks, cloth_sampler, at, 2, s.dx, s.dy).xy * 2.0 - 1.0;
         let spots = textureSampleGrad(face_marks, cloth_sampler, at, 3, s.dx, s.dy).xy;
-        let some = vec4(f32(marks & 15u) / 15.0, f32((marks >> 4u) & 7u) / 7.0, f32((marks >> 7u) & 7u) / 7.0, f32((marks >> 10u) & 7u) / 7.0);
-        let more = vec3(f32((marks >> 13u) & 7u) / 7.0, f32((marks >> 16u) & 15u) / 15.0, f32((marks >> 20u) & 7u) / 7.0);
+        // (`FaceMarks::codes`: two numbers, as a large one does not come
+        // through a triangle whole.)
+        let rest = u32(s.look.z + 0.5);
+        let some = vec4(f32(marks & 15u) / 15.0, f32((marks >> 4u) & 7u) / 7.0, f32((marks >> 7u) & 7u) / 7.0, f32(rest & 7u) / 7.0);
+        let more = vec3(f32((rest >> 3u) & 7u) / 7.0, f32((rest >> 6u) & 15u) / 15.0, f32((rest >> 10u) & 7u) / 7.0);
         let root = second_color(s.look.w);
         o.base *= mix(vec3(1.0), vec3(1.06, 0.72, 0.70), blood.x * some.z);
         o.base *= mix(vec3(1.0), vec3(0.72, 0.62, 0.68), spots.x * more.x);
@@ -1026,11 +1029,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     // (In the hollows of skin the light between is red.)
     let shade_ = select(vec3(mix(0.62, 1.0, sky)), mix(vec3(0.78, 0.56, 0.52), vec3(1.0), sky), kind == 1u);
-    // (Less light comes into a cabin, after dark next to none: the lamps'
-    // lights know no roof.)
+    // (Less light comes into a cabin, by its windows; after dark hardly any of
+    // the lamps', whose lights know no roof.)
     let cabin = people.look.x < 0.0;
     let night = people.lit.lamp.w;
-    pbr_input.material.base_color = vec4(s.base * shade_ * select(1.0, mix(0.62, 0.20, night), cabin), 1.0);
+    let shown = s.base * shade_ * select(1.0, 0.62, cabin);
+    pbr_input.material.base_color = vec4(shown * select(1.0, mix(1.0, 0.32, night), cabin), 1.0);
     pbr_input.material.perceptual_roughness = s.rough;
     pbr_input.material.metallic = s.metal;
     pbr_input.material.reflectance = vec3(s.refl);
@@ -1045,7 +1049,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // The street's light after dark, as on the walls behind them. (Metal has
     // it from around and not from ahead: half as much.)
     let street = street_on_body(in.world_position.xyz, pbr_input.N, people.lit, street_lit, street_between);
-    out.color = vec4(out.color.rgb + pbr_input.material.base_color.rgb * pbr_input.diffuse_occlusion * street * (1.0 - 0.5 * s.metal), out.color.a);
+    out.color = vec4(out.color.rgb + shown * pbr_input.diffuse_occlusion * street * (1.0 - 0.5 * s.metal), out.color.a);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }

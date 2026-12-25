@@ -143,7 +143,7 @@ pub fn install_sim_hooks() {
     nd_sim::world::set_park_layout(yard_parks);
 }
 pub use palette::Palette;
-pub use surface::{Geometry, Lod, ParkedCar, Surface, WashLine};
+pub use surface::{Geometry, LeftBike, Lod, ParkedCar, Surface, WashLine};
 pub use detail::DetailBand;
 pub use terrain::{build_far_ground, build_terrain, flat_height, scatter_nature, terrain_height, TerrainConfig};
 pub use textures::{anti_tiling, mip_chain, texture_set, GROUND_SETS};

@@ -5,8 +5,9 @@
 //! a city of thousands of parked bikes costs only what is close.
 //!
 //! [r45-polish] A bike that found no rack stands beside others like it, along
-//! the curb or on open ground ([`Ground`]), and one within [`CLOSE`] of the
-//! eye is the bike its rider rides (`close_bikes`).
+//! the curb or on open ground ([`Ground`]); those a building has about it stand
+//! here too ([`left`]); and one within [`CLOSE`] of the eye is the bike its
+//! rider rides (`close_bikes`).
 
 use super::*;
 use crate::camera::OrbitCamera;
@@ -28,7 +29,6 @@ pub(super) struct BikeRackRender {
     poles: HashMap<nd_sim::CitizenId, Left>,
     ground: Ground,
     stands: HashMap<(u8, u16, u16), Handle<Mesh>>,
-    bikes: Vec<Handle<Mesh>>,
     /// [AR2] Pole bikes seen this tick (kept to save an allocation a tick).
     seen: std::collections::HashSet<nd_sim::CitizenId>,
     /// [r19-feat3] Racks drawn slid clear of another (`rack_shifts`), and
@@ -54,12 +54,18 @@ struct Left {
     spot: Option<([SVec2; 2], Entity)>,
 }
 
-#[derive(Component)]
-pub(super) struct BikeRackTag;
-
-/// [r45-polish] A parked bike, of one of the [`FRAMES`].
+/// [r45-polish] A parked bike, of one of the [`FRAMES`], to be given its mesh
+/// ([`dress_bikes`]).
 #[derive(Component)]
 pub(super) struct Parked(u8);
+
+/// The bike `b` that a building has about it: its frame the one of [`FRAMES`]
+/// most like its own.
+pub(super) fn left(b: &nd_procgen::LeftBike) -> impl Bundle {
+    let off = |f: &[f32; 3]| (0..3).map(|i| (f[i] - b.frame[i]).powi(2)).sum::<f32>();
+    let frame = (0..FRAMES.len()).min_by(|i, j| off(&FRAMES[*i]).total_cmp(&off(&FRAMES[*j]))).unwrap_or(0);
+    (Transform::from_translation(b.at).with_rotation(yaw_to(SVec2::from_angle(b.yaw))), Visibility::default(), Parked(frame as u8))
+}
 
 /// Where the coarse bike takes over from the one its rider rides, m; the close
 /// one is hung on bikes within the first of the next two and taken off past the
@@ -348,16 +354,12 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
         st.shifts_for = Some(bp.refreshed);
         st.shifts = rack_shifts(bp, &super::streets::gate_strips(w));
     }
-    if st.bikes.is_empty() {
-        st.bikes = FRAMES.iter().map(|f| meshes.add(bike_mesh(*f))).collect();
-    }
     let mat = mats.surface(Surface::Matte);
     // [QA3-3] The level a rack stands on: the ground (or a deck at the
     // ground's height), never a raised road over it. `surface_height` gave
     // the deck over the point, so a drive-thru's loops under a viaduct
     // stood in its traffic lane 12 m up.
     let ground = |p: SVec2| rack_ground(w, p);
-    let near = coarse_range();
     let mid = band_range(nd_procgen::DetailBand::Mid);
     // Racks gone.
     let gone: Vec<u64> = st.racks.keys().copied().filter(|k| !bp.racks.contains_key(k)).collect();
@@ -399,7 +401,7 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
             // A bike park's rails are its building's mesh.
             let stand = (!matches!(r.kind, RackKind::Park(_))).then(|| {
                 let mesh = st.stands.entry((sig.4, r.capacity, r.row)).or_insert_with(|| meshes.add(mesh_with_usage(&stand_mesh(r), false, RenderAssetUsages::default()))).clone();
-                commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat.clone()), Transform::from_translation(Vec3::new(r.pos.x, y, r.pos.y)).with_rotation(turn), NotShadowCaster, mid.clone(), BikeRackTag)).id()
+                commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat.clone()), Transform::from_translation(Vec3::new(r.pos.x, y, r.pos.y)).with_rotation(turn), NotShadowCaster, mid.clone())).id()
             });
             st.racks.insert(*k, Drawn { sig, y, stand, bikes: Vec::new() });
         }
@@ -420,7 +422,7 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
                 // A hand's width either way, so a row is not a parade.
                 let skew = (nd_sim::hash::mix01(*k, i as u64 + 99) - 0.5) * 0.25;
                 let rot = yaw_to(out) * Quat::from_rotation_y(skew);
-                let e = commands.spawn((Mesh3d(st.bikes[colour].clone()), MeshMaterial3d(mat.clone()), Transform::from_translation(Vec3::new(p.x, rack_slot_ground(w, p, y), p.y)).with_rotation(rot), NotShadowCaster, near.clone(), BikeRackTag, Parked(colour as u8))).id();
+                let e = commands.spawn((Transform::from_translation(Vec3::new(p.x, rack_slot_ground(w, p, y), p.y)).with_rotation(rot), Visibility::default(), Parked(colour as u8))).id();
                 add.push(e);
             }
             st.racks.get_mut(k).unwrap().bikes.extend(add);
@@ -446,8 +448,7 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
             let ahead = if h & 1 == 0 { along } else { -along };
             let rot = yaw_to(ahead) * Quat::from_rotation_y((nd_sim::hash::mix01(h, 11) - 0.5) * 0.12) * Quat::from_rotation_z(0.12);
             let colour = (h / 2 % FRAMES.len() as u64) as usize;
-            let what = (Mesh3d(st.bikes[colour].clone()), MeshMaterial3d(mat.clone()), Transform::from_translation(Vec3::new(q.x, ground(q), q.y)).with_rotation(rot));
-            ([q, along], commands.spawn((what, NotShadowCaster, near.clone(), BikeRackTag, Parked(colour as u8))).id())
+            ([q, along], commands.spawn((Transform::from_translation(Vec3::new(q.x, ground(q), q.y)).with_rotation(rot), Visibility::default(), Parked(colour as u8))).id())
         });
         st.poles.insert(id, Left { at, spot });
     }
@@ -460,6 +461,19 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
         }
     }
     st.seen = seen;
+}
+
+/// Give the bikes that are new their coarse mesh.
+pub(super) fn dress_bikes(mut commands: Commands, mats: Res<Materials>, mut meshes: ResMut<Assets<Mesh>>, mut looks: Local<Vec<Handle<Mesh>>>, fresh: Query<(Entity, &Parked), Without<Mesh3d>>) {
+    if fresh.is_empty() {
+        return;
+    }
+    if looks.is_empty() {
+        *looks = FRAMES.iter().map(|f| meshes.add(bike_mesh(*f))).collect();
+    }
+    for (e, bike) in &fresh {
+        commands.entity(e).try_insert((Mesh3d(looks[bike.0 as usize].clone()), MeshMaterial3d(mats.surface(Surface::Matte)), NotShadowCaster, coarse_range()));
+    }
 }
 
 /// [r45-polish] Near the eye a parked bike is the one its rider rides, hung on
@@ -578,6 +592,30 @@ mod tests {
             }
         }
         assert!(stood * 10 > left * 7, "{stood} of {left} found room");
+    }
+
+    /// [r45-polish] A building's own bike is one like those at the racks: the
+    /// coarse mesh of the color nearest its own, and the rider's hung on it
+    /// beside the eye. (They were in the building's mesh, coarse from a pace
+    /// away.)
+    #[test]
+    fn a_buildings_bikes_are_like_the_others() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_asset::<Image>().init_asset::<StandardMaterial>().init_asset::<super::super::lights::WindowMaterial>();
+        app.insert_resource(Materials { surfaces: vec![default(); Surface::ALL.len()], ..Materials::for_test(default(), default()) });
+        app.add_systems(Update, (dress_bikes, close_bikes).chain());
+        app.world_mut().spawn((OrbitCamera { target: Vec3::ZERO, yaw: 0.0, pitch: 0.5, distance: 10.0, lift: 0.0 }, GlobalTransform::from_xyz(0.0, 1.7, 0.0)));
+        let bikes = [5.0f32, 60.0].map(|x| app.world_mut().spawn(left(&nd_procgen::LeftBike { at: Vec3::new(x, 0.0, 0.0), yaw: 0.7, frame: [0.55, 0.1, 0.08] })).id());
+        app.update();
+        app.update();
+        let w = app.world();
+        for (e, near) in bikes.into_iter().zip([true, false]) {
+            assert!(w.get::<Mesh3d>(e).is_some() && w.get::<bevy::camera::visibility::VisibilityRange>(e) == Some(&coarse_range()));
+            assert_eq!(w.get::<Children>(e).map_or(0, |c| c.len()), usize::from(near));
+            assert_eq!(w.get::<Parked>(e).map(|p| p.0), Some(0), "red as it was");
+            let ahead = w.get::<Transform>(e).unwrap().rotation * Vec3::Z;
+            assert!(ahead.distance(Vec3::new(0.7f32.cos(), 0.0, 0.7f32.sin())) < 1e-4);
+        }
     }
 
     /// [r46-estates] Of two racks on one spot beside an estate's gate the

@@ -498,6 +498,7 @@ fn far_umbrella(b: &mut Builder, cloth: [f32; 3]) {
             b.m.positions.push(p.into());
             b.m.normals.push((n * side).into());
             b.m.colors.push(c);
+            b.m.uvs.push([0.0; 2]);
         }
     }
     let under = from + PANELS + 1;
@@ -677,9 +678,14 @@ mod tests {
             let tris = m.indices.len() / 3;
             let budget = if k.ride { MAX_RIDER_TRIS } else if k.tourist || k.duty == Duty::Fire { MAX_LADEN_TRIS } else { MAX_TRIS };
             assert!(tris > 20 && tris <= budget, "{k:?}: {tris} triangles");
-            assert_eq!(m.uvs.len(), m.positions.len());
-            assert_eq!(m.colors.len(), m.positions.len());
-            assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
+            // (As the city draws them, too: the engine cuts all of a mesh to
+            // the shortest of its lists.)
+            for m in [&m, &far_figure(&k)] {
+                for list in [m.normals.len(), m.colors.len(), m.uvs.len()] {
+                    assert_eq!(list, m.positions.len(), "{k:?}");
+                }
+                assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
+            }
             for p in &m.positions {
                 assert!(p.iter().all(|v| v.is_finite()));
                 // (Someone on the ground sits on the hem of their sweater or

@@ -373,7 +373,7 @@ fn pose_rig(rig: &Rig, pose: &LadderPose, parts: &mut Query<&mut Transform, (Wit
 
 /// [walk-crossings] Someone lying hurt in the street, waiting for the
 /// paramedics (`World::down_on_street`): a pulsing red cross over them, so
-/// a casualty is told at a glance from someone asleep on the pavement
+/// a casualty is told at a glance from someone asleep on the sidewalk
 /// (Harvey's flag: "is this guy hurt? he should have some indicator").
 pub(super) fn hurt_markers(sim: Res<Sim>, time: Res<Time>, tools: Res<crate::tools::ToolState>, mut gizmos: Gizmos) {
     if tools.depth == crate::tools::Depth::Underground {
@@ -392,8 +392,7 @@ pub(super) fn hurt_markers(sim: Res<Sim>, time: Res<Time>, tools: Res<crate::too
         if c.inside.is_some() || c.activity.is_traveling() {
             continue;
         }
-        // Where the figure lies: thrown clear beside the wreck.
-        let p = c.pos + SVec2::new(-c.heading.sin(), c.heading.cos()) * 2.6;
+        let p = c.pos + crate::fire_scene::thrown_clear(w, c.pos, c.heading);
         let y = nd_procgen::drawn_ground::surface(w, p) + 2.6 + 0.15 * (t * 2.0).sin();
         let centre = Vec3::new(p.x, y, p.y);
         let (h, v) = (Vec3::X * 0.55, Vec3::Y * 0.55);
