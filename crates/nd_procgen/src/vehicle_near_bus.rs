@@ -352,13 +352,45 @@ pub struct Board {
 }
 
 impl Board {
+    /// Room for writing on it: across, and up its height.
+    fn room(&self) -> (f32, f32) {
+        (self.wide - 0.08, self.high * 0.80)
+    }
+
     /// `text` on it in lamps.
     pub fn says(&self, text: &str) -> MeshData {
         let led = [1.9, 0.95, 0.12];
         let ink = crate::logo::Paint { brand: led, deep: led, accent: led, light: led, dark: led };
-        let mut m = MeshData::default();
-        crate::logo::sign_line(&mut m, self.at, -Vec3::Z, Vec3::X, self.wide - 0.08, self.high * 0.80, None, text, &ink, crate::logo::Ink::Light);
+        let (mut m, (w, h)) = (MeshData::default(), self.room());
+        crate::logo::sign_line(&mut m, self.at, -Vec3::Z, Vec3::X, w, h, None, text, &ink, crate::logo::Ink::Light);
         m
+    }
+
+    /// The name of a line in the parts the board shows one after the other:
+    /// each as many words as go on it in letters one can read from across the
+    /// street, and a part of its own for each end of "Old Town - Harbor".
+    pub fn pages(&self, name: &str) -> Vec<String> {
+        let (w, h) = self.room();
+        let fits = |text: &str| crate::logo::text_w(text, h * 0.55, crate::logo::Type { slant: 0.0, weight: 0.14, underline: false }) <= w;
+        // (Nobody has to be told by a bus that it is one.)
+        let name = name.to_uppercase();
+        let name = name.trim_end_matches(" BUS LINE");
+        let (mut pages, mut on): (Vec<String>, bool) = (Vec::new(), false);
+        for word in name.split_whitespace() {
+            if !word.contains(char::is_alphanumeric) {
+                on = false;
+                continue;
+            }
+            match pages.last_mut() {
+                Some(p) if on && fits(&format!("{p} {word}")) => *p = format!("{p} {word}"),
+                _ => pages.push(word.to_string()),
+            }
+            on = true;
+        }
+        if pages.is_empty() {
+            pages.push(name.to_string());
+        }
+        pages
     }
 }
 

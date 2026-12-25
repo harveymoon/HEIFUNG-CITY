@@ -3332,15 +3332,48 @@ mod tests {
             let Some(b) = v.board else { continue };
             let on = |p: &[f32; 3]| (p[0] - b.at.x).abs() < 0.05 && (p[1] - b.at.y).abs() < b.high * 0.5 && p[2].abs() < b.wide * 0.5;
             assert!(!v.lights.positions.iter().any(on), "{body:?}: something is written on it already");
-            for text in ["LINE 4", "NOT IN SERVICE", "OLD TOWN AND HARBOR EXPRESS"] {
-                let says = b.says(text);
-                assert!(!says.is_empty() && says.positions.iter().all(on), "{body:?}: {text} does not fit");
-                assert!(says.normals.iter().all(|n| n[0] > 0.9), "{body:?}: it is read from the front");
+            for (name, pages) in [
+                ("Line 4", &["LINE 4"][..]),
+                ("Not in service", &["NOT IN SERVICE"]),
+                ("Static Gardens \u{2013} Jade Terraces", &["STATIC GARDENS", "JADE TERRACES"]),
+                ("Westside to Static Gardens bus line", &["WESTSIDE TO", "STATIC GARDENS"]),
+                ("", &[""]),
+            ] {
+                assert_eq!(b.pages(name), pages, "{body:?}");
+                for text in pages.iter().filter(|p| !p.is_empty()) {
+                    let says = b.says(text);
+                    let (lo, hi) = says.positions.iter().fold((f32::MAX, f32::MIN), |r, p| (r.0.min(p[1]), r.1.max(p[1])));
+                    assert!(says.positions.iter().all(on) && hi - lo > 0.1, "{body:?}: {text} is {} m high", hi - lo);
+                    assert!(says.normals.iter().all(|n| n[0] > 0.9), "{body:?}: it is read from the front");
+                }
             }
             // Behind the windshield, before the driver.
             let glass = v.glass.positions.iter().filter(|p| (p[1] - b.at.y).abs() < 0.2 && p[2].abs() < 0.6).map(|p| p[0]).fold(f32::MIN, f32::max);
             assert!(b.at.x < glass && b.at.x > v.seats[0].hip.x, "{body:?}: the board is at {}, the glass at {glass}", b.at.x);
         }
+    }
+
+    /// [r45-cars] A windshield is one pane: its black edge does not run down
+    /// its middle too, where the two halves it is built from meet.
+    #[test]
+    fn a_windshield_has_no_bar_down_its_middle() {
+        let pal = Palette::default();
+        let mut seen = 0;
+        for body in BodyType::ALL.into_iter().filter(|&b| has_near(b)) {
+            let v = vehicle_mesh_near(&VehicleModel { body, ..Default::default() }, &pal, NearDetail::Close).unwrap();
+            let Some(driver) = v.seats.first() else { continue };
+            let tris = |m: &MeshData| -> Vec<[Vec3; 3]> { m.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]))).collect() };
+            // Ahead from between the front seats, through the middle of it.
+            let glass = tris(&v.glass);
+            let at = |x: f32, y: f32| Vec3::new(x, y, 0.015);
+            let pane = |y: f32| (0..300).map(|i| driver.hip.x + 0.3 + i as f32 * 0.02).find(|&x| glass.iter().any(|t| crosses(at(x, y), at(x + 0.02, y), t))).map(|x| (x, y));
+            let clear: Vec<(f32, f32)> = (0..70).filter_map(|i| pane(driver.hip.y + i as f32 * 0.03)).collect();
+            assert!(clear.len() > 8, "{body:?}: no windshield");
+            let (x, y) = clear[clear.len() / 2];
+            assert!(!tris(&v.body).iter().any(|t| crosses(at(x - 0.05, y), at(x + 0.07, y), t)), "{body:?}: a bar in the middle of the windshield at ({x}, {y})");
+            seen += 1;
+        }
+        assert!(seen >= 20, "only {seen} windshields looked at");
     }
 
     /// Whether the way from `a` to `b` goes through a triangle.

@@ -449,6 +449,32 @@ fn turned_to(pts: &[Pt], ccw: bool) -> Vec<Pt> {
     (0..n).map(|i| Pt { q: pts[(n - i) % n].q, hem: pts[(2 * n - i - 1) % n].hem }).collect()
 }
 
+/// An outline drawn in by `d` along its cut edges (it runs counter-clockwise).
+/// The ends of an edge that is no cut stay on that edge.
+fn drawn_in(pts: &[Pt], d: f32) -> Vec<Vec2> {
+    let n = pts.len();
+    (0..n)
+        .map(|i| {
+            if d <= 0.0 {
+                return pts[i].q;
+            }
+            let (a, b, c) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
+            let (e0, e1) = ((b.q - a.q).normalize_or_zero(), (c.q - b.q).normalize_or_zero());
+            let (n0, n1) = (e0.perp(), e1.perp());
+            match (a.hem, b.hem) {
+                (true, true) => {
+                    let s = n0 + n1;
+                    let l = s.length();
+                    if l < 0.3 { b.q + n0 * d } else { b.q + s / l * (d / (l * 0.5)).min(d * 2.2) }
+                }
+                (true, false) => b.q + e1 * (d / n0.dot(e1).abs().max(0.45)),
+                (false, true) => b.q - e0 * (d / n1.dot(-e0).abs().max(0.45)),
+                (false, false) => b.q,
+            }
+        })
+        .collect()
+}
+
 /// An outline with holes in it as outlines without: cut apart through the
 /// middle of each hole (the cuts are not edges of the panel).
 pub(super) fn carve(outer: &[Pt], holes: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
@@ -670,32 +696,9 @@ impl<'a> Sheet<'a> {
             Some(Hem::Cut { half, roll, .. }) => (half, roll),
             _ => (0.0, 0.0),
         };
-        // The outline drawn in by `d` along its cut edges.
-        let drawn_in = |d: f32| -> Vec<Vec2> {
-            (0..n)
-                .map(|i| {
-                    if d <= 0.0 {
-                        return pts[i].q;
-                    }
-                    let (a, b, c) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
-                    let (e0, e1) = ((b.q - a.q).normalize_or_zero(), (c.q - b.q).normalize_or_zero());
-                    let (n0, n1) = (e0.perp(), e1.perp());
-                    match (a.hem, b.hem) {
-                        (true, true) => {
-                            let s = n0 + n1;
-                            let l = s.length();
-                            if l < 0.3 { b.q + n0 * d } else { b.q + s / l * (d / (l * 0.5)).min(d * 2.2) }
-                        }
-                        (true, false) => b.q + e1 * (d / n0.dot(e1).abs().max(0.45)),
-                        (false, true) => b.q - e0 * (d / n1.dot(-e0).abs().max(0.45)),
-                        (false, false) => b.q,
-                    }
-                })
-                .collect()
-        };
-        let edge = drawn_in(half);
+        let edge = drawn_in(&pts, half);
         // The face's own outline: rolled in from the cut.
-        let inset = drawn_in(half + roll);
+        let inset = drawn_in(&pts, half + roll);
         let lo = inset.iter().copied().fold(Vec2::splat(f32::MAX), Vec2::min);
         let hi = inset.iter().copied().fold(Vec2::splat(f32::MIN), Vec2::max);
         let place = |(p, n): (Vec3, Vec3)| (p + n * lift, if back { -n } else { n });
@@ -839,26 +842,16 @@ impl<'a> Sheet<'a> {
     }
 
     /// A band `w` wide around the inside of an outline (a window's black
-    /// edge), `lift` off the solid.
+    /// edge), `lift` off the solid: along its cut edges, and not down the
+    /// middle of a windshield, where its two halves meet.
     pub fn band(&self, m: &mut MeshData, out: &[Pt], w: f32, c: [f32; 4], lift: f32) {
-        let mut q: Vec<Vec2> = out.iter().map(|p| p.q).collect();
-        if area(&q) < 0.0 {
-            q.reverse();
-        }
-        let n = q.len();
-        let inner: Vec<Vec2> = (0..n)
-            .map(|i| {
-                let (a, b, c) = (q[(i + n - 1) % n], q[i], q[(i + 1) % n]);
-                let s = (b - a).normalize_or_zero().perp() + (c - b).normalize_or_zero().perp();
-                let l = s.length();
-                if l < 0.3 { b } else { b + s / l * (w / (l * 0.5)).min(w * 2.0) }
-            })
-            .collect();
-        for i in 0..n {
+        let p = turned_to(out, true);
+        let (n, inner) = (p.len(), drawn_in(&p, w));
+        for i in (0..n).filter(|&i| p[i].hem) {
             let j = (i + 1) % n;
-            let v = [q[i], q[j], inner[j], inner[i]].map(|p| {
-                let (p, n) = self.at(p);
-                (p + n * lift, n)
+            let v = [p[i].q, p[j].q, inner[j], inner[i]].map(|q| {
+                let (q, n) = self.at(q);
+                (q + n * lift, n)
             });
             strip4(m, v, c);
         }

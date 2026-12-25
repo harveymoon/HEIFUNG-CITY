@@ -450,8 +450,9 @@ mod tests {
     const ROW: usize = 240;
 
     /// What the car paint's shader finds in a map for each ray (from, along):
-    /// how far along a wall, the wall's number, how much of it is window, the
-    /// way it faces, whether it has windows, and the light of its signs.
+    /// how far along a wall, the wall's number, how much of it is window,
+    /// whether it has windows, the way it faces, whether anything was met,
+    /// and the red in its color.
     /// Worked out by the computer's own software renderer (part of Windows),
     /// so it is the same on any card and does not need one.
     fn mirrored(p: &Painted, rays: &[(Vec3, Vec3)], jitter: Vec2, melts: bool) -> Vec<[f32; 8]> {
@@ -473,7 +474,7 @@ mod tests {
     let m = street_ray(rays[id.x * 2u].xyz, rays[id.x * 2u + 1u].xyz, vec2({:?}, {:?}));
     let f = facade(m, 0.0, 0.03, 1.0);
     found[id.x * 2u] = vec4(m.along, m.wall, f.glass, select(0.0, 1.0, has_windows(m, 0.0)));
-    found[id.x * 2u + 1u] = vec4(m.normal.xz, m.hit, dot(signs(m, 0.0, 0.03), vec3(1.0)));
+    found[id.x * 2u + 1u] = vec4(m.normal.xz, m.hit, m.color.r);
 }}",
             super::super::car_paint::CAR_FN_SRC.replace("#{MATERIAL_BIND_GROUP}", "0"),
             jitter.x,
@@ -546,6 +547,23 @@ mod tests {
             assert!(wander < 12, "melts {melts}: {wander} % see something else a look later");
             assert!(jump < 2.0, "melts {melts}: the wall jumps {jump} m from one point of the door to the next");
             assert!(edges(&out) < edges(&home) * 3 / 2, "melts {melts}: stripes: {} edges of windows over the door, {} in the middle", edges(&out), edges(&home));
+        }
+    }
+
+    /// A wall's color holds still while the look wanders, where the map's
+    /// squares of it differ: it used to be the color of the one square each
+    /// look came down in, and a grain lay over the houses in every window.
+    #[test]
+    fn a_walls_color_holds_still() {
+        let (mut map, _) = aslant(Vec2::ZERO);
+        for (k, c) in map.cells.iter_mut().enumerate().filter(|(_, c)| c[3] > 5.0) {
+            c[0] = if (k % SIDE + k / SIDE) % 2 == 0 { 0.6 } else { 0.1 };
+        }
+        for melts in [true, false] {
+            let [a, b] = [Vec2::ZERO, Vec2::new(0.4, -0.3)].map(|j| mirrored(&map, &door(Vec2::ZERO), j, melts));
+            let same: Vec<f32> = a.iter().zip(&b).filter(|(a, b)| a[1] >= 0.0 && a[1] == b[1] && a[4..6] == b[4..6]).map(|(a, b)| (a[7] - b[7]).abs()).collect();
+            let moved = same.iter().filter(|d| **d > 0.02).count();
+            assert!(same.len() * 2 > a.len() && moved * 100 < same.len(), "melts {melts}: {moved} of {} points of a wall change color", same.len());
         }
     }
 

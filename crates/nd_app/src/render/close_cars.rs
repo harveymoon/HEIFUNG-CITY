@@ -59,6 +59,8 @@ const AHEAD: f32 = 1.7;
 /// looks, and one this far beside the picture (m): it may turn.
 const ALWAYS: f32 = 7.0;
 const BESIDE: f32 = 4.0;
+/// How long the board of a bus shows each part of a long name (s).
+const PAGE: f32 = 3.0;
 /// Models being built at once, and kept built.
 const JOBS: usize = 3;
 const KEPT: usize = 48;
@@ -312,9 +314,10 @@ fn key_of<K: slotmap::Key>(k: K) -> u64 {
 pub(super) struct Number(u32);
 
 /// The letters on a plate, as `car_paint`'s `plate` takes them from a number
-/// (no I, O or Q), and three of them that no office gives out.
+/// (no I, O or Q), and those three together that no office gives out: a rude
+/// word, or one a driver would not want to be read by.
 const LETTERS: &[u8; 23] = b"ABCDEFGHJKLMNPRSTUVWXYZ";
-const RUDE: [&[u8; 3]; 36] = [
+const NOT_ISSUED: [&[u8; 3]; 36] = [
     b"ANL", b"ANS", b"ARS", b"ASS", b"AZZ", b"BCH", b"CKS", b"CNT", b"CUK", b"CUM", b"DCK", b"DYK", b"FAG", b"FAP", b"FCK", b"FKU", b"FUC", b"FUK", b"FUX", b"GAY", b"JAP", b"JEW", b"KKK", b"KUM", b"KYS", b"NAZ", b"NGR", b"PNS", b"RAP", b"SEX", b"SHT", b"SLT", b"SUK", b"TWT", b"VAG", b"WTF",
 ];
 /// How many numbers there are: three letters and four digits.
@@ -323,7 +326,7 @@ const NUMBERS: u32 = 23 * 23 * 23 * 10_000;
 impl Number {
     fn new(k: u64) -> Number {
         let mut n = Number((nd_sim::hash::mix2(k, 0x9_1A7E) % NUMBERS as u64) as u32);
-        while RUDE.contains(&&n.letters()) {
+        while NOT_ISSUED.contains(&&n.letters()) {
             n.0 = (n.0 + 1) % NUMBERS;
         }
         n
@@ -386,9 +389,9 @@ fn in_car(w: &World, id: CarId, car: &nd_sim::Car) -> Vec<Option<CitizenId>> {
 fn line_of(w: &World, id: CarId) -> Option<String> {
     let bus = w.traffic.cars.get(id)?.bus.as_ref()?;
     if bus.next_stop == usize::MAX {
-        return Some("NOT IN SERVICE".into());
+        return Some("Not in service".into());
     }
-    w.transit.routes.get(bus.route).map(|r| r.name.to_uppercase())
+    w.transit.routes.get(bus.route).map(|r| r.name.clone())
 }
 
 /// Whether a vehicle `long` meters long at `at` is in the picture or beside
@@ -672,7 +675,10 @@ pub(super) fn sync_close_cars(
         }
         l.looked = 0.0;
         if let (Some(board), Some(d)) = (&set.board, driven) {
-            let line = line_of(w, d.0);
+            let line = line_of(w, d.0).map(|name| {
+                let mut pages = board.pages(&name);
+                pages.swap_remove((time.elapsed_secs() / PAGE) as usize % pages.len())
+            });
             if line.as_ref() != l.line.as_ref().map(|l| &l.0) {
                 if let Some((_, old)) = l.line.take() {
                     commands.entity(old).try_despawn();
@@ -788,13 +794,13 @@ mod tests {
     #[test]
     fn no_plate_spells_a_rude_word() {
         let number = |word: &[u8; 3]| Number(word.iter().rev().fold(0, |n, c| n * 23 + LETTERS.iter().position(|l| l == c).expect("a letter on plates") as u32));
-        for word in RUDE {
+        for word in NOT_ISSUED {
             assert_eq!(number(word).letters(), *word);
         }
         // (One in 338 would spell one.)
-        let rude = (0..40_000).map(|k| (nd_sim::hash::mix2(k, 0x9_1A7E) % NUMBERS as u64) as u32).filter(|n| RUDE.contains(&&Number(*n).letters())).count();
+        let rude = (0..40_000).map(|k| (nd_sim::hash::mix2(k, 0x9_1A7E) % NUMBERS as u64) as u32).filter(|n| NOT_ISSUED.contains(&&Number(*n).letters())).count();
         assert!(rude > 50, "{rude}");
-        assert!((0..40_000).all(|k| !RUDE.contains(&&Number::new(k).letters())));
+        assert!((0..40_000).all(|k| !NOT_ISSUED.contains(&&Number::new(k).letters())));
         // The shader's font: digits, then letters, five dots to a row from
         // the lowest bits on. Three that nothing else looks like.
         let font = super::super::car_paint::CAR_FN_SRC.split("const GLYPHS").nth(1).unwrap().split(";").next().unwrap();
@@ -821,9 +827,9 @@ mod tests {
         w.transit.routes[route].name = "Harbor Loop".into();
         let bus = nd_sim::traffic::Bus { route, next_stop: 0, passengers: vec![], to_depot: false, retiring: false, depot: Default::default() };
         w.traffic.cars[cars[0]].bus = Some(bus);
-        assert_eq!(line_of(&w, cars[0]).as_deref(), Some("HARBOR LOOP"));
+        assert_eq!(line_of(&w, cars[0]).as_deref(), Some("Harbor Loop"));
         w.traffic.cars[cars[0]].bus.as_mut().unwrap().next_stop = usize::MAX;
-        assert_eq!(line_of(&w, cars[0]).as_deref(), Some("NOT IN SERVICE"));
+        assert_eq!(line_of(&w, cars[0]).as_deref(), Some("Not in service"));
         assert_eq!(line_of(&w, cars[1]), None);
     }
 
