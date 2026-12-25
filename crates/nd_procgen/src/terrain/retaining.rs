@@ -119,24 +119,31 @@ impl<'a> HeldHill<'a> {
         Self { probe, lot: run[0].lot, pieces }
     }
 
-    /// What the wall holds back at `p` on its face: the ground right behind
-    /// it, or the floor there where that is cut out.
-    fn behind(&self, p: Vec2, into: Vec2) -> f32 {
+    /// The highest and the lowest it has behind it at `p` on its face: the
+    /// ground, or the floor there where that is cut out.
+    fn behind(&self, p: Vec2, into: Vec2) -> (f32, f32) {
         let at = |out: f32| {
             let q = p - into * out;
             self.probe.lot_floor_at(q, Some(self.lot)).or_else(|| self.probe.way_floor_at(q)).unwrap_or_else(|| self.probe.height(q))
         };
-        at(0.02).max(at(THICK + 0.05))
+        let (face, back) = (at(0.02), at(THICK + 0.05));
+        (face.max(back), face.min(back))
     }
 
-    /// The ground behind it all along: wherever it bends, and on both sides of
-    /// where it steps.
-    fn ground(&self) -> Vec<(f32, f32)> {
+    /// How high it has to stand all along (wherever the ground behind it
+    /// bends, and on both sides of where it steps), and the lowest ground
+    /// behind each of its pieces.
+    fn ground(&self) -> (Vec<(f32, f32)>, Vec<f32>) {
         const STEP: f32 = 0.5;
-        let mut out: Vec<(f32, f32)> = Vec::new();
+        let (mut out, mut lowest) = (Vec::<(f32, f32)>::new(), Vec::new());
         for &(a, b, into, floor, from) in &self.pieces {
             let len = a.distance(b);
-            let at = |t: f32| (from + t * len, self.behind(a.lerp(b, t), into).max(floor) + COPING);
+            let low = std::cell::Cell::new(floor);
+            let at = |t: f32| {
+                let (high, least) = self.behind(a.lerp(b, t), into);
+                low.set(low.get().min(least));
+                (from + t * len, high.max(floor) + COPING)
+            };
             let mut ts = self.probe.breaks(a, b);
             // (The ends a hair in: beside a corner lies the ground of the next.)
             let hair = (0.03 / len.max(0.1)).min(0.4);
@@ -158,14 +165,15 @@ impl<'a> HeldHill<'a> {
                 }
             }
             out.push(at(ts[ts.len() - 1]));
+            lowest.push(low.get());
         }
-        out
+        (out, lowest)
     }
 
     fn draw(&self, walls: &mut MeshData, concrete: [f32; 4]) {
         let v = |p: Vec2, y: f32| glam::Vec3::new(p.x, y, p.y);
         let flat = |d: Vec2| glam::Vec3::new(d.x, 0.0, d.y);
-        let ground = self.ground();
+        let (ground, low) = self.ground();
         let line = coping_line(&ground);
         let top = |s: f32| {
             let k = line.partition_point(|&(x, _)| x < s).clamp(1, line.len() - 1);
@@ -187,8 +195,7 @@ impl<'a> HeldHill<'a> {
             let after = if k + 1 < n { corner(k, k + 1) } else if round { corner(n - 1, 0) } else { None };
             let (out_a, out_b) = (before.unwrap_or(plain), after.unwrap_or(plain));
             // The hill can lie lower than the lot in places: down to it there.
-            let lowest = ground.iter().filter(|g| g.0 >= from - 0.01 && g.0 <= from + len + 0.01).map(|g| g.1 - COPING).fold(floor, f32::min);
-            let base = floor - FOOTING;
+            let (lowest, base) = (low[k], floor - FOOTING);
             let mut cuts: Vec<f32> = line.iter().map(|&(s, _)| s - from).filter(|s| *s > 0.05 && *s < len - 0.05).collect();
             cuts.insert(0, 0.0);
             cuts.push(len);
