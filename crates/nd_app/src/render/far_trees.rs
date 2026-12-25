@@ -16,7 +16,7 @@
 //!
 //! The hand-over ([`reach`]) is one fade for a whole plant: the near parts
 //! (`plants`, `foliage`) are dropped where the card is drawn, by the same
-//! moving noise. The card sits on the plant's front, so what is hidden behind a
+//! noise (`dither_at`). The card sits on the plant's front, so what is hidden behind a
 //! house is thrown away before the shader runs; what shows is decided in
 //! the prepass, and the main pass draws only what the prepass left. (In a
 //! view where they are see-through, `swap`, they are not in the prepass, and
