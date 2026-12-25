@@ -6,6 +6,7 @@
 //! - [`look`]: who a [`crate::people::PersonKey`] is: body, face, skin, hair.
 //! - [`wardrobe`]: who wears what; [`cloth`]: what it is made of.
 //! - [`pose`]: how they hold themselves and move, bone by bone.
+//! - [`gait`]: the poses those far off share.
 //! - [`props`]: what they carry, and a rider's bike.
 //! - [`aboard`]: in the seats of a car, a truck or a bus, or astride a bike.
 //!
@@ -17,6 +18,7 @@
 pub mod aboard;
 pub mod body;
 pub mod cloth;
+pub mod gait;
 pub mod look;
 pub mod pose;
 pub mod props;

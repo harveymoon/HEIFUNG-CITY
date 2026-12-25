@@ -27,6 +27,7 @@ use std::collections::{HashMap, HashSet};
 use super::focus::{self, Focus};
 use super::car_paint::{CarPaint, CarPaintMaterial};
 use super::far_trees::{FarTree, FarTreeMaterial};
+use super::far_walk::{FarPeople, FarPeopleMaterial};
 use super::foliage::{Foliage, FoliageMaterial};
 use super::{heat, lights::WindowMaterial, BotTag, CarTag, CitizenTag, Lighting, Materials, Overlays, ParkedTag, ShipTag, TrainTag};
 
@@ -155,6 +156,8 @@ pub(super) struct SwapState {
     foliage: ExtSwap<Foliage>,
     /// [r46-trees] The far trees'.
     far_trees: ExtSwap<FarTree>,
+    /// [r45-walk] The far people's.
+    people: ExtSwap<FarPeople>,
 }
 
 impl SwapState {
@@ -194,9 +197,10 @@ pub(super) fn swap_materials(
     mut fol_mats: ResMut<Assets<FoliageMaterial>>,
     mut fols: Query<(Entity, &mut MeshMaterial3d<FoliageMaterial>, Option<&SwapOriginalExt<Foliage>>, HeatTags, FocusTags, GhostTags)>,
     // (One parameter: a system has sixteen.)
-    ((tags, hung), (mut far_mats, mut fars)): (
+    ((tags, hung), (mut far_mats, mut fars), (mut people_mats, mut people)): (
         (Query<(HeatTags, FocusTags, GhostTags)>, Query<&ChildOf, OnVehicle>),
         (ResMut<Assets<FarTreeMaterial>>, Query<(Entity, &mut MeshMaterial3d<FarTreeMaterial>, Option<&SwapOriginalExt<FarTree>>, HeatTags, FocusTags, GhostTags)>),
+        (ResMut<Assets<FarPeopleMaterial>>, Query<(Entity, &mut MeshMaterial3d<FarPeopleMaterial>, Option<&SwapOriginalExt<FarPeople>>, HeatTags, FocusTags, GhostTags)>),
     ),
 ) {
     // What an entity counts as.
@@ -294,6 +298,14 @@ pub(super) fn swap_materials(
         }
         let key_of = |o: &StandardMaterial| key_for(want, o, heat_tags, focus_tags, ghost_tags, false);
         swap_ext(&mut commands, e, &mut mat, orig, key_of, &mut state.far_trees, &mut far_mats, |_| ());
+    }
+    // [r45-walk] Far people walk on in their stand-ins.
+    for (e, mut mat, orig, heat_tags, focus_tags, ghost_tags) in &mut people {
+        if !changed && !mat.is_changed() {
+            continue;
+        }
+        let key_of = |o: &StandardMaterial| key_for(want, o, heat_tags, focus_tags, ghost_tags, false);
+        swap_ext(&mut commands, e, &mut mat, orig, key_of, &mut state.people, &mut people_mats, |_| ());
     }
     let window_k = match want {
         View::Normal => None,
@@ -456,7 +468,7 @@ mod tests {
     fn views_restore_the_originals() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).add_plugins(AssetPlugin::default());
-        app.init_asset::<StandardMaterial>().init_asset::<WindowMaterial>().init_asset::<CarPaintMaterial>().init_asset::<FoliageMaterial>().init_asset::<FarTreeMaterial>().init_asset::<Image>();
+        app.init_asset::<StandardMaterial>().init_asset::<WindowMaterial>().init_asset::<CarPaintMaterial>().init_asset::<FoliageMaterial>().init_asset::<FarTreeMaterial>().init_asset::<FarPeopleMaterial>().init_asset::<Image>();
         app.init_resource::<Lighting>().init_resource::<Overlays>().init_resource::<SwapState>();
         let (red, car_paint, overlay) = {
             let mut m = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
@@ -519,7 +531,7 @@ mod tests {
         use super::super::{switch_lamps, vehicles::CarDetail};
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).add_plugins(AssetPlugin::default());
-        app.init_asset::<StandardMaterial>().init_asset::<WindowMaterial>().init_asset::<CarPaintMaterial>().init_asset::<FoliageMaterial>().init_asset::<FarTreeMaterial>().init_asset::<Image>();
+        app.init_asset::<StandardMaterial>().init_asset::<WindowMaterial>().init_asset::<CarPaintMaterial>().init_asset::<FoliageMaterial>().init_asset::<FarTreeMaterial>().init_asset::<FarPeopleMaterial>().init_asset::<Image>();
         app.init_resource::<Lighting>().init_resource::<Overlays>().init_resource::<SwapState>();
         app.insert_resource(Materials::for_test(default(), default()));
         app.add_systems(Update, swap_materials);

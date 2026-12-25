@@ -137,6 +137,7 @@ mod street_look;
 /// [looks] Citizens drawn with their own look.
 mod people;
 /// [r17-people] Near figures: the detailed, walking person close to the camera.
+mod far_walk;
 mod near_people;
 mod people_rig;
 /// [r45-people] Everyone else drawn: visitors, fans, bathers, crews.
@@ -824,9 +825,9 @@ impl Plugin for RenderPlugin {
         app.add_plugins(mapview::MapViewPlugin);
         // [r17-people] Near figures, posed on the far ones once those are
         // lifted.
-        app.add_plugins(people_rig::PeopleRigPlugin)
+        app.add_plugins((people_rig::PeopleRigPlugin, far_walk::FarPeoplePlugin))
             .init_resource::<near_people::NearPeople>()
-            .add_systems(Update, near_people::sync_near_people.in_set(SimSet::Sync).after(lift_movers));
+            .add_systems(Update, (far_walk::walk_on.after(stand_ins::sync_stand_ins), near_people::sync_near_people).chain().in_set(SimSet::Sync).after(lift_movers));
         // [r45-people] Whoever is not a citizen on the street, once all who
         // place them have.
         app.init_resource::<stand_ins::StandIns>().add_systems(

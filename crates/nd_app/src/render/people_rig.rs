@@ -46,7 +46,7 @@ pub(super) const FIGURES: usize = 384;
 pub(super) const STILL: u32 = 0;
 /// Bytes of one figure's bones: a dual quaternion each.
 pub(super) const FIGURE_BYTES: usize = SLOTS * 32;
-const HEAD_BYTES: usize = 16;
+pub(super) const HEAD_BYTES: usize = 16;
 const HALF_BYTES: usize = FIGURES * FIGURE_BYTES;
 
 const RIG_SHADER: Handle<Shader> = uuid_handle!("6b1f2d0e-93c4-4a57-8e21-5d0c7a9e4f36");
@@ -217,8 +217,13 @@ const MAIN_VS: &str = r#"
 @vertex
 fn vertex(vertex: Vertex) -> VertexOutput {
     var out: VertexOutput;
+#ifdef VERTEX_UVS_B
     let at = bones_of(mesh_functions::get_tag(vertex.instance_index), false);
     let q = posed(vertex.position, vertex.normal, vertex.uv_b, at);
+#else
+    // (Posed for good.)
+    let q = Posed(vertex.position, vertex.normal);
+#endif
     let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
     out.world_normal = mesh_functions::mesh_normal_local_to_world(q.nrm, vertex.instance_index);
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(q.pos, 1.0));
@@ -256,8 +261,12 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     nrm = vertex.normal;
 #endif
 #endif
+#ifdef VERTEX_UVS_B
     let slot = mesh_functions::get_tag(vertex.instance_index);
     let q = posed(vertex.position, nrm, vertex.uv_b, bones_of(slot, false));
+#else
+    let q = Posed(vertex.position, nrm);
+#endif
     let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(q.pos, 1.0));
     out.position = position_world_to_clip(out.world_position.xyz);
@@ -281,7 +290,11 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 #endif
 #ifdef MOTION_VECTOR_PREPASS
     // Where this vertex was last frame, by last frame's bones.
+#ifdef VERTEX_UVS_B
     let was = posed(vertex.position, nrm, vertex.uv_b, bones_of(slot, true));
+#else
+    let was = q;
+#endif
     let world_before = mesh_functions::get_previous_world_from_local(vertex.instance_index);
     out.previous_world_position = mesh_functions::mesh_position_local_to_world(world_before, vec4<f32>(was.pos, 1.0));
 #endif
@@ -349,14 +362,16 @@ fn section<'a>(source: &'a str, name: &str) -> &'a str {
     from.expect("a part of the surface shader")
 }
 
-fn vertex_src(prepass: bool) -> String {
+/// The vertex shader for a buffer whose halves hold `figures` each (0: one
+/// table for good, [`super::far_walk`]).
+pub(super) fn vertex_src(prepass: bool, figures: usize) -> String {
     let (head, vs) = if prepass { (PREPASS_HEAD, PREPASS_VS) } else { (MAIN_HEAD, MAIN_VS) };
-    format!("{head}{}{vs}", POSE_FN.replace("FIGURES", &FIGURES.to_string()).replace("SLOTS", &SLOTS.to_string()))
+    format!("{head}{}{vs}", POSE_FN.replace("FIGURES", &figures.to_string()).replace("SLOTS", &SLOTS.to_string()))
 }
 
 fn add_shaders(mut shaders: ResMut<Assets<Shader>>) {
-    let _ = shaders.insert(RIG_SHADER.id(), Shader::from_wgsl(vertex_src(false), "nd_app/people_rig.wgsl"));
-    let _ = shaders.insert(RIG_PREPASS_SHADER.id(), Shader::from_wgsl(vertex_src(true), "nd_app/people_rig_prepass.wgsl"));
+    let _ = shaders.insert(RIG_SHADER.id(), Shader::from_wgsl(vertex_src(false, FIGURES), "nd_app/people_rig.wgsl"));
+    let _ = shaders.insert(RIG_PREPASS_SHADER.id(), Shader::from_wgsl(vertex_src(true, FIGURES), "nd_app/people_rig_prepass.wgsl"));
     set_surface(&mut shaders, SURFACE);
 }
 

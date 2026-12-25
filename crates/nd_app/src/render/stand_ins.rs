@@ -16,8 +16,11 @@
 //! crew.
 
 use super::*;
+use bevy::mesh::MeshTag;
+use far_walk::{Gait, Wardrobe};
 use nd_procgen::people::{seat_lift, FigureCache, PersonKey, StandIn};
 use nd_procgen::people_near::{face_of, near_extras, NearKey};
+use nd_procgen::person::gait::Walker;
 
 /// Looks kept at most, and built in a frame.
 const LOOKS: usize = 512;
@@ -116,11 +119,11 @@ pub(super) fn sync_stand_ins(
     (sim, lighting, time): (Res<Sim>, Res<Lighting>, Res<Time>),
     mut st: ResMut<StandIns>,
     (mut people, mut near): (ResMut<people::PeopleRender>, ResMut<near_people::NearPeople>),
-    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
+    (mut meshes, mats, mut wardrobe): (ResMut<Assets<Mesh>>, Res<Materials>, Wardrobe),
     camera: Query<&GlobalTransform, With<Camera3d>>,
     changed: Query<(), Changed<Someone>>,
     mut gone: RemovedComponents<Someone>,
-    mut q: Query<(Entity, &Someone, &Transform, &mut Visibility, Option<&mut Mesh3d>)>,
+    mut q: Query<(Entity, &Someone, &Transform, &mut Visibility, Option<(&mut Mesh3d, &mut Gait)>)>,
 ) {
     let _t = crate::frame_stats::span("sync_stand_ins");
     let st = &mut *st;
@@ -150,9 +153,9 @@ pub(super) fn sync_stand_ins(
         st.behind = missing.len() > BUILT_PER_FRAME;
         missing.truncate(BUILT_PER_FRAME);
         let mut built: HashMap<PersonKey, Mesh> = citizens::par_filter_map(&missing, 4, |k| Some((*k, people::figure(k)))).into_iter().collect();
-        let mat = people.material(&mut materials);
+        let worn = people.worn(&mats, &mut wardrobe);
         for (_, e, key) in out {
-            let Ok((_, _, _, mut vis, mesh)) = q.get_mut(e) else { continue };
+            let Ok((_, s, _, mut vis, mesh)) = q.get_mut(e) else { continue };
             if st.behind && !built.contains_key(&key) && !st.figures.contains(&key) {
                 if mesh.is_none() {
                     vis.set_if_neq(Visibility::Hidden);
@@ -165,11 +168,17 @@ pub(super) fn sync_stand_ins(
                 continue;
             };
             vis.set_if_neq(Visibility::Inherited);
+            let goes = (Walker::of(&key), s.walking);
             match mesh {
-                Some(mut m) if m.0 != figure => m.0 = figure,
-                Some(_) => {}
+                Some((mut m, mut gait)) => {
+                    if m.0 != figure {
+                        m.0 = figure;
+                    }
+                    (gait.walker, gait.walking) = goes;
+                }
                 None => {
-                    commands.entity(e).try_insert((Mesh3d(figure), MeshMaterial3d(mat.clone())));
+                    let gait = Gait::new(s.seed as u32).going(goes.0, goes.1);
+                    commands.entity(e).try_insert((Mesh3d(figure), MeshMaterial3d(worn.own.clone()), gait, MeshTag(0)));
                 }
             }
         }
@@ -192,6 +201,7 @@ pub(super) fn sync_stand_ins(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use far_walk::FarPeopleMaterial;
     use nd_procgen::people::{Duty, Stance, BENCH_SEAT};
     use nd_sim::Tier;
 
@@ -199,7 +209,8 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(Sim::new());
         app.init_resource::<Lighting>().init_resource::<Time>().init_resource::<StandIns>().init_resource::<people::PeopleRender>().init_resource::<near_people::NearPeople>();
-        app.init_resource::<Assets<Mesh>>().init_resource::<Assets<StandardMaterial>>();
+        app.init_resource::<Assets<Mesh>>().init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FarPeopleMaterial>>().init_resource::<Assets<bevy::render::storage::ShaderBuffer>>();
+        app.insert_resource(Materials::for_test(default(), default()));
         app.world_mut().spawn((Camera3d::default(), GlobalTransform::from_xyz(0.0, 1.7, 0.0)));
         app.add_systems(Update, sync_stand_ins);
         app
@@ -222,7 +233,9 @@ mod tests {
             assert_eq!(drawn, i < 3, "{i}");
         }
         assert_eq!(w.resource::<near_people::NearPeople>().candidates.iter().map(|c| c.src).collect::<Vec<_>>(), e[..2]);
-        assert!(w.get::<MeshMaterial3d<StandardMaterial>>(e[0]).is_some());
+        assert!(w.get::<MeshMaterial3d<FarPeopleMaterial>>(e[0]).is_some());
+        // [r45-walk] On their feet, and not on their way.
+        assert!(w.get::<Gait>(e[0]).is_some_and(|g| g.walker.is_some() && !g.walking));
     }
 
     /// More looks than are built in a frame: the nearest first, and everyone a
