@@ -47,7 +47,7 @@ every building wants to be noticed.
   (`ground_pays`: building takes 72% of what a home is worth, the other 28% at most buys what is pulled
   down; the ground itself is paid for by whoever buys a home on it) and the people there have somewhere
   to go (`can_rehouse`); they get notice like everybody who is bought out. In hk_d40 that is four of the
-  18 groups of old plots: some 15 to 21 tenements of 7 floors for 4 to 8 towers of 22 to 26.
+  18 groups of old plots: some 15 to 21 tenements of 7 floors for 4 to 8 towers of 22 to 29.
 
 ## The same building, exactly
 

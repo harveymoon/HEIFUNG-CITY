@@ -168,6 +168,11 @@ impl BlockPlan {
     pub fn unit(self) -> &'static str {
         if self.is_house() { "house" } else { "block" }
     }
+
+    /// "7 blocks", "1 house".
+    pub fn count(self, n: usize) -> String {
+        format!("{n} {}{}", self.unit(), if n == 1 { "" } else { "s" })
+    }
 }
 
 /// The one design every block of an estate is built to. Everything about how
