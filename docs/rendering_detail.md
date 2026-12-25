@@ -1026,6 +1026,9 @@ round is against such a picture (a test build that draws each plant whole howeve
   sharper. Bevy tells a main pass that its picture is multisampled, but not a prepass, which Low has in
   heat vision (`foliage::say_multisampled` does). Auto goes down to Low in ordinary views: look at
   anything that moves by the frame there too. Test: `far_trees_stand_still_where_no_frames_are_blended`.
+  Measured on dc2_d68, paused, at 1080p, the share of land pixels that jump by more than 12 of 255
+  from one picture to the next: over the park 0.92 % before the pictures, 3.49 with the noise moving,
+  0.08 now; over a wood 2.01, 3.46 and 0.36; over city blocks 0.23, 3.19 and 0.12.
 - **Shaders under the loading card** (`plants::keep_samples`): a shader is built when something that
   wears it comes into view, and the loading card waits for those in view (`load_card`). The near
   plants come out only when the camera goes down among them, so a part of every kind and one card
@@ -1058,9 +1061,10 @@ round is against such a picture (a test build that draws each plant whole howeve
     view, a street. dc2_d68 at 1x 37.8 -> 32.9, 38.9 -> 36.1, 37.6 -> 33.6 ms, at 16x 42.2 -> 33.6,
     44.3 -> 35.9, 51.0 -> 39.1; big82 at 1x 30.0 -> 28.9, 28.4 -> 24.3, 29.3 -> 27.8, at 16x 36.6 -> 33.1,
     40.3 -> 31.5, 32.0 -> 32.8. The slow frames (p95) at 16x: 69 -> 61, 92 -> 74, 113 -> 72 and 62 -> 51,
-    59 -> 48, 46 -> 50. **At 16x read these as "no slower"**, not as gains: they are a few turns on a
-    busy machine, and four later turns had the street of dc2_d68 at 43.0 -> 42.7 ms and its chunks at
-    11.7 -> 11.4. The shorter loading of dc2_d68 and the smaller meshes below did repeat.
+    59 -> 48, 46 -> 50. **Read these as "no slower"**, not as gains, above all at 16x: they are a few
+    turns on a busy machine. Eight later turns had the street of dc2_d68 at 16x at 43.0 -> 42.7 and
+    39.5 -> 42.0 ms, its chunks at 11.7 -> 11.4 and 12.1 -> 13.2. What did repeat: the shorter loading of
+    dc2_d68 and the smaller meshes below, and the graphics card's time (street at 1x 8.7 -> 8.2 ms).
   - **A chunk at 16x** (`chunks.gen_ms` / `rebuilt`), the same views and turns: 11.0 -> 9.9, 14.4 -> 12.1,
     14.0 -> 11.4 and 10.3 -> 9.4, 11.0 -> 9.5, 8.8 -> 8.7 ms.
   - **At 4K**, paused, where the card holds the frame, big82: park from 150 m 32.7 -> 31.8, from 450 m
