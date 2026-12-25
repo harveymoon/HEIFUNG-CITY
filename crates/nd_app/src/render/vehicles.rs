@@ -272,8 +272,6 @@ pub(super) struct VehicleRender {
     /// bike: trail meshes are never removed from `Assets<Mesh>`.
     pub(super) spare_trails: Vec<(Entity, Handle<Mesh>)>,
     pub(super) bots: HashMap<nd_sim::BotId, Vec<Entity>>,
-    /// [camera] Each shop's robot fleet in its own paint (`bots::fleet_colour`).
-    pub(super) fleet_paint: HashMap<nd_sim::BuildingId, Handle<StandardMaterial>>,
     /// [K34] The look each car was drawn with: a lorry whose trailer box
     /// comes or goes is drawn again.
     pub(super) models: HashMap<CarId, nd_sim::VehicleModel>,
@@ -1039,7 +1037,6 @@ pub(super) fn sync_bots(
     vr.ensure_materials(&mut materials);
     if sim.full_rebuild {
         // Bot ids are reused by a loaded world; the livery would be stale.
-        vr.fleet_paint.clear();
         for (_, ents) in vr.bots.drain() {
             for e in ents {
                 commands.entity(e).despawn();
@@ -1051,21 +1048,18 @@ pub(super) fn sync_bots(
         if vr.bots.contains_key(&id) {
             continue;
         }
-        // [camera] A plain light shell painted in the company's colour, so
-        // each shop's fleet reads as its own (all grocers' robots used to
-        // share the grocery livery).
-        let paint = (slotmap::Key::data(&bot.shop).as_ffi() % nd_sim::vehicle::PAINTS as u64) as u8;
-        let model = nd_sim::VehicleModel { body: nd_sim::BodyType::DeliveryBot, livery: nd_sim::Livery::None, paint, ..Default::default() };
+        // [camera] Its hull in the company's color, so each shop's fleet
+        // reads as its own (all grocers' robots used to share the grocery
+        // livery).
+        let model = nd_procgen::vehicles::robot_model(nd_sim::bots::fleet_colour(bot.shop));
         let v = vr.variant(&mut meshes, &model, &assets.palette);
-        let finish = vr.fleet_paint.entry(bot.shop).or_insert_with(|| {
-            let [r, g, b] = nd_sim::bots::fleet_colour(bot.shop);
-            materials.add(StandardMaterial { base_color: Color::srgb(r, g, b), perceptual_roughness: 0.45, metallic: 0.2, reflectance: 0.5, ..default() })
-        }).clone();
         // [carlife] Spawned where it is, not at the origin (see `sync_cars`).
         let pose = Transform::from_translation(Vec3::new(bot.pos.x, 0.16, bot.pos.y)).with_rotation(Quat::from_rotation_y(-bot.heading));
+        // [r45-polish] (It turns by its wheels' speeds: none of them steers.)
+        let rolls = Rolls { trailer: None, steer: Some(0.0) };
         let mut ents = vec![
-            commands.spawn((Mesh3d(v.body), MeshMaterial3d(finish), pose, NotShadowCaster, super::far_lod::MoverShadow::Vehicle, BotTag, Grounded)).id(),
-            commands.spawn((Mesh3d(v.lights), MeshMaterial3d(mats.glow()), pose, NotShadowCaster, NotShadowReceiver, BotTag, Grounded)).id(),
+            v.spawn_body_rolling(&mut commands, vr.paint(), (pose, NotShadowCaster, BotTag, Grounded, super::lift::OnWheels(v.gear), rolls)),
+            v.spawn_lights(&mut commands, mats.glow(), (pose, NotShadowCaster, NotShadowReceiver, BotTag, Grounded)),
         ];
         if let (Some(fx), Some(mat)) = (v.fx, vr.fx.clone()) {
             ents.push(commands.spawn((Mesh3d(fx), MeshMaterial3d(mat), pose, NotShadowCaster, NotShadowReceiver, BotTag, Grounded)).id());

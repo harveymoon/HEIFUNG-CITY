@@ -43,16 +43,16 @@ const DOOR: f32 = 0.63;
 
 /// Draws a section of a bus in color `col`.
 pub(super) fn section(b: &mut B, s: &Section, col: [f32; 3]) {
-    for &x in s.axles {
-        b.axle(x, HW - 0.04, TIRE, 0.3);
-    }
     let m = *b.m;
     // The color of its route.
     let accent = livery_colors(Livery::Transit, m.paint, b.pal).map_or(at(&b.pal.vehicle_neon, 0), |l| l.2);
-    let Some(d) = b.near else {
+    if b.near.is_none() {
         far(b, s, col, accent);
-        return;
-    };
+    }
+    for &x in s.axles {
+        b.axle(x, HW - 0.04, TIRE, 0.3);
+    }
+    let Some(d) = b.near else { return };
     let close = d.close();
     let nose: Vec<(f32, f32)> = if s.front { NOSE.iter().map(|v| (v.0, s.x1 - v.1)).collect() } else { vec![(SILL, s.x1), (ROOF, s.x1)] };
     let tail: Vec<(f32, f32)> = if s.back { REAR.iter().map(|v| (v.0, s.x0 + v.1)).collect() } else { vec![(SILL, s.x0), (ROOF, s.x0)] };

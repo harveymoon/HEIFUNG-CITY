@@ -231,10 +231,10 @@ struct Built {
     board: Option<Board>,
 }
 
-fn build(key: &VehicleModel, pal: &nd_procgen::Palette) -> Option<Built> {
-    let v = vehicle_mesh_near(key, pal, NearDetail::Close)?;
+fn build(key: &VehicleModel, pal: &nd_procgen::Palette) -> Built {
+    let v = vehicle_mesh_near(key, pal, NearDetail::Close);
     // (Whoever rides it throws their own shadow, and it that of its empty twin.)
-    let near = vehicle_mesh_near(&VehicleModel { boxed: if v.astride.is_some() { 1 } else { key.boxed }, ..*key }, pal, NearDetail::Near)?;
+    let near = vehicle_mesh_near(&VehicleModel { boxed: if v.astride.is_some() { 1 } else { key.boxed }, ..*key }, pal, NearDetail::Near);
     let mesh = |m: &MeshData| super::mesh_util::vehicle_mesh(m, RenderAssetUsages::RENDER_WORLD);
     let shade = std::iter::once(near.body_with_wheels()).chain(near.articulated().into_iter().flat_map(|h| h.into_iter().take(2))).map(|m| mesh(&shade_of(&m))).collect();
     let mut b = Built { meshes: Vec::new(), shade, tris: Vec::new(), halves: false, glass: !v.glass.is_empty(), wheels: Vec::new(), places: Place::of(&v), board: v.board };
@@ -262,7 +262,7 @@ fn build(key: &VehicleModel, pal: &nd_procgen::Palette) -> Option<Built> {
     }
     b.wheels = wheels;
     b.halves = halves.is_some();
-    Some(b)
+    b
 }
 
 /// A vehicle lent its closest model.
@@ -295,8 +295,8 @@ type SitterKey = (NearKey, u8, VehicleModel, u8);
 
 #[derive(Resource, Default)]
 pub(super) struct CloseCars {
-    sets: HashMap<VehicleModel, Option<CloseSet>>,
-    jobs: HashMap<VehicleModel, Task<Option<Built>>>,
+    sets: HashMap<VehicleModel, CloseSet>,
+    jobs: HashMap<VehicleModel, Task<Built>>,
     lent: HashMap<Entity, Lent>,
     sitters: HashMap<SitterKey, (Handle<Mesh>, u64)>,
     making: HashMap<SitterKey, Task<Mesh>>,
@@ -530,14 +530,11 @@ pub(super) fn sync_close_cars(
     // ── the models built since ──
     let done: Vec<VehicleModel> = cc.jobs.iter().filter(|(_, j)| j.is_finished()).map(|(k, _)| *k).collect();
     for key in done {
-        let built = block_on(cc.jobs.remove(&key).expect("a finished job"));
-        let frame = cc.frame;
-        let set = built.map(|b| {
-            let tris = b.tris;
-            let hs: Vec<Handle<Mesh>> = b.meshes.into_iter().map(|m| meshes.add(m)).collect();
-            let p = |i: usize| (hs[i].clone(), tris[i]);
-            CloseSet { body: p(0), lights: p(1), glass: b.glass.then(|| p(2)), halves: b.halves.then(|| [p(3), p(4), p(5), p(6), p(7), p(8)]), shade: b.shade.into_iter().map(|m| meshes.add(m)).collect(), wheels: b.wheels.iter().map(|(i, t)| (hs[*i].clone(), *t, tris[*i])).collect(), places: b.places, board: b.board, used: frame }
-        });
+        let (b, frame) = (block_on(cc.jobs.remove(&key).expect("a finished job")), cc.frame);
+        let tris = b.tris;
+        let hs: Vec<Handle<Mesh>> = b.meshes.into_iter().map(|m| meshes.add(m)).collect();
+        let p = |i: usize| (hs[i].clone(), tris[i]);
+        let set = CloseSet { body: p(0), lights: p(1), glass: b.glass.then(|| p(2)), halves: b.halves.then(|| [p(3), p(4), p(5), p(6), p(7), p(8)]), shade: b.shade.into_iter().map(|m| meshes.add(m)).collect(), wheels: b.wheels.iter().map(|(i, t)| (hs[*i].clone(), *t, tris[*i])).collect(), places: b.places, board: b.board, used: frame };
         cc.sets.insert(key, set);
     }
     // ── who is near ──
@@ -612,7 +609,6 @@ pub(super) fn sync_close_cars(
             }
             continue;
         };
-        let Some(set) = set.as_mut() else { continue };
         set.used = cc.frame;
         if cc.lent.contains_key(&e) {
             continue;
@@ -688,7 +684,7 @@ pub(super) fn sync_close_cars(
             continue;
         }
         let Ok((driven, aboard, trailer)) = cars.get(*e).map(|c| (c.4, c.6, c.7.and_then(|r| r.trailer))) else { continue };
-        let Some(Some(set)) = cc.sets.get(&l.key) else { continue };
+        let Some(set) = cc.sets.get(&l.key) else { continue };
         let x = l.beyond();
         if let Some((ents, _)) = wr.wheels_of(*e) {
             for (on, (m, ..)) in ents.iter().zip(set.wheels.iter()) {
@@ -755,7 +751,7 @@ pub(super) fn sync_close_cars(
     }
     // ── what has not been used the longest goes ──
     while cc.sets.len() > KEPT {
-        let old = cc.sets.iter().filter(|(_, s)| s.as_ref().is_none_or(|s| s.used < frame)).min_by_key(|(_, s)| s.as_ref().map_or(0, |s| s.used)).map(|(k, _)| *k);
+        let old = cc.sets.iter().filter(|(_, s)| s.used < frame).min_by_key(|(_, s)| s.used).map(|(k, _)| *k);
         let Some(k) = old else { break };
         cc.sets.remove(&k);
     }
@@ -768,7 +764,7 @@ pub(super) fn sync_close_cars(
         cc.looks.retain(|c, _| aboard.contains(c));
     }
     cc.out = cc.lent.values().filter(|l| !matches!(l.part, Part::Lights | Part::Half(2 | 3))).count();
-    cc.triangles = cc.lent.values().filter_map(|l| cc.sets.get(&l.key)).flatten().map(|s| s.body.1 as usize).sum();
+    cc.triangles = cc.lent.values().filter_map(|l| cc.sets.get(&l.key)).map(|s| s.body.1 as usize).sum();
 }
 
 #[cfg(test)]
@@ -954,7 +950,7 @@ mod tests {
         let mut q = app.world_mut().query_filtered::<(&Mesh3d, &MeshMaterial3d<CarPaintMaterial>, &VisibilityRange), With<bevy::camera::visibility::NoFrustumCulling>>();
         let (mesh, paint, range) = q.single(app.world()).expect("one stand-in pane");
         let attributes = |m: &Mesh| m.attributes().map(|(a, _)| a.id).collect::<Vec<_>>();
-        let car = build(&VehicleModel::default(), &app.world().resource::<GameAssets>().palette).expect("a car's closest model");
+        let car = build(&VehicleModel::default(), &app.world().resource::<GameAssets>().palette);
         assert_eq!(attributes(app.world().resource::<Assets<Mesh>>().get(&mesh.0).expect("its mesh")), attributes(&car.meshes[2]));
         assert_eq!(paint.0, glass);
         assert!(!range.is_abrupt() && !close_visibility(20.0, 0.0).is_abrupt() && range.end_margin.start > 1e6);

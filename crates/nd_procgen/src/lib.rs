@@ -32,6 +32,8 @@ pub mod depth;
 pub mod footbridge;
 /// [r42-bridges] Bridges over water, every kind.
 pub mod bridges;
+/// A tracked excavator, in its moving parts.
+pub mod excavator;
 /// Stateless hashes and their salts.
 pub mod hash;
 // [r5-hillside] storeys stepping down the hill under a building

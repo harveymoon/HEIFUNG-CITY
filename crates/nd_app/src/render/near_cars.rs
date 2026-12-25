@@ -73,12 +73,12 @@ impl NearLook {
         p.filter(|p| p.1 > 0)
     }
 
-    /// Build it, each mesh kept by `add`; `None` for what has no near model.
-    fn build(key: &VehicleModel, pal: &nd_procgen::Palette, add: &mut dyn FnMut(Mesh) -> Handle<Mesh>) -> Option<NearLook> {
-        let n = vehicle_mesh_near(key, pal, NearDetail::Near)?;
+    /// Build it, each mesh kept by `add`.
+    fn build(key: &VehicleModel, pal: &nd_procgen::Palette, add: &mut dyn FnMut(Mesh) -> Handle<Mesh>) -> NearLook {
+        let n = vehicle_mesh_near(key, pal, NearDetail::Near);
         let mut put = |m: &MeshData| -> Piece { (add(super::mesh_util::vehicle_mesh(m, RenderAssetUsages::RENDER_WORLD)), (m.indices.len() / 3) as u32) };
         let meshes: Vec<Piece> = n.wheel_meshes.iter().map(&mut put).collect();
-        Some(NearLook {
+        NearLook {
             standing: put(&n.body_with_wheels()),
             rolling: put(&n.body),
             lights: put(&n.lights),
@@ -90,12 +90,12 @@ impl NearLook {
                 let (mesh, tris) = put(&s.mesh);
                 Drum { mesh, centre: s.centre, axis: s.axis.normalize_or(Vec3::X), tris }
             }),
-        })
+        }
     }
 }
 
 /// A look built beside the frame, its meshes under the handles it is drawn by.
-type Built = (Option<NearLook>, Vec<(AssetId<Mesh>, Mesh)>);
+type Built = (NearLook, Vec<(AssetId<Mesh>, Mesh)>);
 
 /// A near mesh hung on a part of a vehicle.
 struct Hung {
@@ -107,7 +107,7 @@ struct Hung {
 #[derive(Resource, Default)]
 pub(super) struct NearCars {
     /// The looks there are, and when each was last wanted.
-    looks: HashMap<VehicleModel, (Option<NearLook>, f32)>,
+    looks: HashMap<VehicleModel, (NearLook, f32)>,
     jobs: HashMap<VehicleModel, Task<Built>>,
     hung: HashMap<Entity, Hung>,
     /// Real seconds.
@@ -124,11 +124,10 @@ impl NearCars {
 
     /// A look that is there already.
     pub(super) fn have(&self, key: &VehicleModel) -> Option<&NearLook> {
-        self.looks.get(key)?.0.as_ref()
+        self.looks.get(key).map(|l| &l.0)
     }
 
-    /// A look, wanted now; `None` until it is built (it is on its way then),
-    /// and for what has no near model.
+    /// A look, wanted now; `None` until it is built (it is on its way then).
     pub(super) fn look(&mut self, key: &VehicleModel, pal: &nd_procgen::Palette, meshes: &Assets<Mesh>) -> Option<&NearLook> {
         if !self.looks.contains_key(key) {
             if self.jobs.len() < JOBS && !self.jobs.contains_key(key) {
@@ -150,7 +149,7 @@ impl NearCars {
         }
         let l = self.looks.get_mut(key)?;
         l.1 = self.clock;
-        l.0.as_ref()
+        Some(&l.0)
     }
 
     /// Take in looks that are built.

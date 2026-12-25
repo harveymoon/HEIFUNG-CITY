@@ -1007,6 +1007,10 @@ mod tests {
                 // Its wheels a foot off the curb on the left.
                 let pos = middle + left * (s.half_width() - 1.25 - 0.3);
                 let local = |x: f32, z: f32| pos + fwd * x + left * z;
+                // (Not where another street's asphalt goes on past the curb.)
+                if OUTRIGGER_X.iter().any(|x| w.roads.on_asphalt(local(*x, 2.6))) {
+                    continue;
+                }
                 let slides = outrigger_slides(&w, local);
                 for (i, slide) in slides.into_iter().enumerate() {
                     let foot = local(OUTRIGGER_X[i / 2], OUTRIGGER_SIDES[i] * (OUTRIGGER_JACK + slide));

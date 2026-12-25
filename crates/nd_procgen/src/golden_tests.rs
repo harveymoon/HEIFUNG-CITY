@@ -660,11 +660,10 @@ fn extra(out: &Out) {
             out.mesh(format!("corp vehicle {i} lights"), &v.lights);
         }
         for d in crate::vehicles::NearDetail::ALL {
-            if let Some(v) = crate::vehicles::vehicle_mesh_near(m, &pal, d) {
-                out.mesh(format!("near vehicle {i} {d:?} body"), &v.body);
-                out.mesh(format!("near vehicle {i} {d:?} lights"), &v.lights);
-                out.mesh(format!("near vehicle {i} {d:?} fx"), &v.fx);
-            }
+            let v = crate::vehicles::vehicle_mesh_near(m, &pal, d);
+            out.mesh(format!("near vehicle {i} {d:?} body"), &v.body);
+            out.mesh(format!("near vehicle {i} {d:?} lights"), &v.lights);
+            out.mesh(format!("near vehicle {i} {d:?} fx"), &v.fx);
         }
     }
     use crate::people_near::{Carry, NearExtras, NearKey};
