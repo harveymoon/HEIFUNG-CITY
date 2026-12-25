@@ -707,11 +707,17 @@ impl Style {
         matches!(self, Style::StripMall | Style::Mall | Style::MegaMall)
     }
 
-    /// [p2-look] A look dug below the ground (a strip mine's pit: the
-    /// renderer cuts its hole out of the ground, `holes`); the only styles
-    /// the tests let reach under it.
-    pub fn digs(self) -> bool {
-        self == Style::StripMine
+    /// How far under the ground a look may reach (what the tests hold every
+    /// style to), m: its footings. [r46-estates] An estate's blocks stand in a
+    /// garden that may fall away beside them, on deeper ones; [p2-look] a
+    /// strip mine is dug down (the renderer cuts its hole out of the ground,
+    /// `holes`).
+    pub fn reaches_down(self) -> f32 {
+        match self {
+            Style::StripMine => f32::INFINITY,
+            Style::EstateTower | Style::EstateSlab | Style::EstateWalkup | Style::EstateLuxe => 0.65,
+            _ => 0.3,
+        }
     }
 
     /// [r4-brick] The Brick & Steel look's styles (Foundry Row).

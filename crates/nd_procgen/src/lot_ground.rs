@@ -926,7 +926,7 @@ mod tests {
         let holes = crate::holes::HoleSet::new(crate::holes::ground_holes_with(&w, &probe));
         // The bed under the ground as drawn, and by the ground as built alone.
         let mut over: [Vec<(f32, Vec2)>; 2] = Default::default();
-        for (sid, s) in w.roads.alive_segments().filter(|(_, s)| s.is_rail() && !s.bridge && !s.viaduct && !s.tunnel) {
+        for (sid, _) in w.roads.alive_segments().filter(|(_, s)| s.is_rail() && !s.bridge && !s.viaduct && !s.tunnel) {
             let (a, b) = w.roads.segment_points(sid);
             let side = (b - a).normalize_or_zero().perp();
             let n = (a.distance(b) / 2.0).ceil() as usize;

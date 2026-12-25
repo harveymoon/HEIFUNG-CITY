@@ -585,8 +585,6 @@ fn geometry_stays_near_its_lot() {
                     // `Style::CivicTower`, came to 2.53 times). The
                     // allowance is the same for every family, not only
                     // the civic one.
-                    // [p2-look] A strip mine's pit is dug down by design.
-                    let low = if style.digs() { 0.0 } else { low };
                     // [r41-districts] The detail layers (mid and near together) get
                     // three and a half times the budget (two and a half before
                     // round 41), the close layer keeps two and a half. The styles that wear the wall finish
@@ -599,7 +597,7 @@ fn geometry_stays_near_its_lot() {
                     // reveal casts on its glass (four triangles a window; the fused
                     // blocks went just past six) (docs/rendering_detail.md).
                     let (dk, ck) = if style.finished_walls() { (14, 8) } else { (7, 5) };
-                    if over > allow || top > (60.0 + floors as f32 * 5.0).max(90.0) || low < -0.3 || tris > budget(floors, lot) || detail * 2 > dk * budget(floors, lot) || close * 2 > ck * budget(floors, lot) {
+                    if over > allow || top > (60.0 + floors as f32 * 5.0).max(90.0) || low < -style.reaches_down() || tris > budget(floors, lot) || detail * 2 > dk * budget(floors, lot) || close * 2 > ck * budget(floors, lot) {
                         let frame = Frame::from_lot(lot);
                         let (plo, phi) = parts::bounds(&frame_poly(&frame, lot));
                         worst.push((over.max(-low).max((tris as f32 - budget(floors, lot) as f32) / 1000.0), format!("{style:?} {lu:?} lot {li} ({} verts, span {span:.0}, local {:.0}..{:.0} x {:.0}..{:.0}) overshoots {over:.1} m, top {top:.0} m, low {low:.1}, {tris} tris (+{detail} detail, +{close} close) of {}, floors {floors}: {culprit}", lot.polygon.len(), plo.x, phi.x, plo.y, phi.y, budget(floors, lot))));
