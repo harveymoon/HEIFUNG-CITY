@@ -22,7 +22,7 @@
 //! ([`crews_on_foot`]).
 
 use bevy::prelude::Vec3;
-use nd_procgen::people::{Duty, Stance, StandIn};
+use nd_procgen::people::{Duty, Stance, StandIn, Tilt};
 use nd_procgen::vehicles::{ENGINE_DECK, TURNTABLE_X};
 use nd_procgen::{person, BuildingRules};
 use nd_sim::services::{IncidentKind, Outcome, UnitKind, UnitState};
@@ -56,9 +56,9 @@ const DOORS: [f32; 2] = [3.9, 2.75];
 const PUMP_X: f32 = 1.25;
 const STEPS: (f32, f32) = (-5.32, 0.84);
 /// [fire-scene] The hose crew stands at least this far (m) from the
-/// engine's middle towards the building: on the pavement side, never out in
-/// the traffic lanes (the engine stands at the kerb).
-const CREW_OFF_ENGINE: f32 = 2.4;
+/// engine's middle toward the building: on the sidewalk, never out in the
+/// traffic lanes (the engine stands at the curb), its wheels or its outriggers.
+const CREW_OFF_ENGINE: f32 = 3.1;
 
 /// What a crew member is there for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -326,6 +326,26 @@ fn facade(w: &World, b: BuildingId, p: SVec2, rules: &BuildingRules, tops: &Buil
     Some((f, lot.center, tops.height(w, b, rules)))
 }
 
+/// [r45-crew] How water gets to `goal` from a pipe whose tip is at `tip` for a
+/// tilt: that tilt, the tip, and how far the middle of its arc stands over the
+/// straight line, so that it leaves the way the pipe points. (At some 18 m a
+/// second gravity bends it no less than `least`. Too steep a throw for anyone
+/// leaves the steepest pipe a little steeper than that.)
+fn throw(tip: impl Fn(Tilt) -> Vec3, goal: Vec3) -> (Tilt, Vec3, f32) {
+    let mut out = (Tilt::LEVEL, tip(Tilt::LEVEL), 0.0);
+    for tilt in Tilt::ALL {
+        let from = tip(tilt);
+        let to = goal - from;
+        let least = 9.8 / 8.0 * to.length_squared() / (18.0 * 18.0);
+        let arc = 0.25 * (to.x.hypot(to.z) * tilt.angle().tan() - to.y);
+        out = (tilt, from, arc.max(least));
+        if arc >= least {
+            break;
+        }
+    }
+    out
+}
+
 /// The scene of fire engine `uid`, if it is on scene at a fire (fighting
 /// it, or packing up after).
 pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, tops: &BuildingTops) -> Option<EngineScene> {
@@ -402,6 +422,16 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
     let n = u.kind.crew().max(crew.len()).max(3);
     let door = |i: usize| local(DOORS[i], side * 1.5);
     let pump_at = local(PUMP_X, side * 1.85);
+    let onto = |from: SVec2, middle: SVec2, far: f32| from + (middle - from).clamp_length_max(far);
+    // Where the hand line's water lands: over a low roof, else the facade
+    // a few floors up.
+    let hand_goal = match burns.filter(|(_, up)| up - face_ground <= 16.0) {
+        Some((r, up)) => world(onto(r.nearest(p), r.at, 3.0), up + 0.3),
+        None if height <= 16.0 => world(onto(face, centre, 3.0), face_ground + height + 0.3),
+        None => world(face, face_ground + height.min(13.0)),
+    };
+    // The ladder's: down on that roof, or into a tower's facade before it.
+    let ladder_goal = if low { world(onto(edge, middle, 6.0), up + 0.2) } else { world(face, tip.y + 0.5) };
     // The hose crew stands off the building, to the front of the ladder's line.
     let dist = face.distance(p);
     let to_b = (face - p).normalize_or(left * side);
@@ -411,25 +441,28 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
     }
     // Never on the road side of the engine (in the traffic): at least
     // `CREW_OFF_ENGINE` towards the building from its middle.
-    let back_off = |want: f32| want.min((dist - CREW_OFF_ENGINE).max(0.0));
-    // [r45-people] And on dry land: a canal may run between the two.
+    let back_off = |want: f32| want.min((dist - CREW_OFF_ENGINE).max(dist.min(0.8)));
     let stand = |back: f32, aside: f32| face - to_b * back_off(back) + perp * aside;
     let usual = (dist * 0.45).clamp(5.0, 11.0);
-    let nozzle_at = [(usual, 3.5), (3.0, 3.5), (usual, -3.5), (3.0, -3.5), (dist, 3.5)].map(|(b, a)| stand(b, a)).into_iter().find(|q| w.landscape.is_flat() || !w.landscape.is_water(*q)).unwrap_or(stand(usual, 3.5));
-    // Where the hand line's water lands: over a low roof, else the facade
-    // a few floors up.
-    let onto = |from: SVec2, middle: SVec2, far: f32| from + (middle - from).clamp_length_max(far);
-    let hand_goal = match burns.filter(|(_, up)| up - face_ground <= 16.0) {
-        Some((r, up)) => world(onto(r.nearest(p), r.at, 3.0), up + 0.3),
-        None if height <= 16.0 => world(onto(face, centre, 3.0), face_ground + height + 0.3),
-        None => world(face, face_ground + height.min(13.0)),
-    };
-    let aim = (SVec2::new(hand_goal.x, hand_goal.z) - nozzle_at).normalize_or(to_b);
+    // [r45-crew] As far along the street as water needs that leaves a pipe
+    // pointed up at 60 degrees: right under the wall it rose beside the pipe.
+    let goal = SVec2::new(hand_goal.x, hand_goal.z);
+    let need = (hand_goal.y - face_ground + 2.5) / 1.6;
+    let aside = (need * need - stand(usual, 0.0).distance_squared(goal)).max(0.0).sqrt().clamp(3.5, 9.5);
+    // [r45-people] And on dry land (a canal may run between the two), off the
+    // lanes of a street around the corner too.
+    let dry = |q: &SVec2| w.landscape.is_flat() || !w.landscape.is_water(*q);
+    let places = [(usual, aside), (usual, -aside), (usual, 3.5), (3.0, 3.5), (usual, -3.5), (3.0, -3.5), (dist, 3.5)].map(|(b, a)| stand(b, a));
+    let nozzle_at = places.into_iter().find(|q| dry(q) && !w.roads.on_asphalt(*q)).or_else(|| places.into_iter().find(dry)).unwrap_or(places[0]);
+    let aim = (goal - nozzle_at).normalize_or(to_b);
     let rear = local(STEPS.0, side * STEPS.1);
     let mut figures = Vec::new();
-    // Whoever has the hand line, once out, and whoever is at the ladder's top.
+    // A place on whoever holds it.
+    let on = |s: &StandIn, of: &dyn Fn(&person::Rig) -> Vec3| s.at + bevy::prelude::Quat::from_rotation_y(-s.yaw) * of(&person::Look::rig_of(&s.key, false)) * s.stature;
+    // Whoever has the hand line, once out; and the water, from there and from
+    // the ladder's top: where it leaves the pipe, and its arc.
     let mut nozzle: Option<StandIn> = None;
-    let mut aloft: Option<StandIn> = None;
+    let mut thrown: [Option<(Vec3, f32)>; 2] = [None; 2];
     let mut nozzle_on = 0.0f32;
     let mut ladder_on = 0.0f32;
     let mut pump_on = false;
@@ -478,9 +511,8 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
                 pump_on = true;
             }
             Role::Nozzle | Role::Backup if arrived => {
-                stance = if role == Role::Nozzle { Stance::Hose } else { Stance::Panel };
-                let g = SVec2::new(hand_goal.x, hand_goal.z);
-                yaw = heading_of(g - pos2);
+                stance = if role == Role::Nozzle { Stance::Hose(Tilt::LEVEL) } else { Stance::Panel };
+                yaw = heading_of(goal - pos2);
                 if role == Role::Nozzle {
                     let reached = start + walk_secs;
                     nozzle_on = smooth((secs - reached - 0.8) / 0.8);
@@ -512,7 +544,7 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
                     y = at.y;
                     yaw = h + ladder.yaw_rel;
                     if on_ladder >= ladder.length - 0.85 && extend >= 0.98 {
-                        stance = Stance::Hose;
+                        stance = Stance::Hose(Tilt::LEVEL);
                         ladder_on = smooth((secs - set_off - (ladder.length - 0.8) / CLIMB - 0.6) / 0.8);
                     }
                 }
@@ -524,12 +556,16 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
             Some(c) => StandIn::of(c, at, yaw),
             None => unnamed(u, i, at, yaw),
         };
-        let who = who.as_(Duty::Fire, stance);
+        let mut who = who.as_(Duty::Fire, stance);
+        if matches!(stance, Stance::Hose(_)) {
+            // The pipe points the way its water leaves it.
+            let (line, to) = if role == Role::Ladder { (1, ladder_goal) } else { (0, hand_goal) };
+            let (tilt, from, arc) = throw(|t| on(&who, &|rig| person::pose::hose(rig, t).1), to);
+            who.key.stance = Stance::Hose(tilt);
+            thrown[line] = Some((from, arc));
+        }
         if role == Role::Nozzle && !aboard {
             nozzle = Some(who);
-        }
-        if role == Role::Ladder && ladder_on > 0.0 {
-            aloft = Some(who);
         }
         figures.push(Figure { citizen, role, who, walking: moving, out: !aboard });
     }
@@ -545,40 +581,33 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
     // ── hoses and water ──
     let mut hoses = Vec::new();
     let outlet = world(local(PUMP_X, side * 1.28), ground + 0.9);
-    // A place on whoever holds it.
-    let on = |s: &StandIn, of: &dyn Fn(&person::Rig) -> Vec3| s.at + bevy::prelude::Quat::from_rotation_y(-s.yaw) * of(&person::Look::rig_of(&s.key, false)) * s.stature;
     if let Some(n) = &nozzle {
-        // Down from the panel, out in a lazy S along the ground to the end of
-        // the hose in their hands.
-        let a = SVec2::new(outlet.x, outlet.z) + left * side * 1.0;
-        let end = on(n, &person::pose::hose_end);
+        // Out of the panel and over down to the ground, then in a lazy S along
+        // it to the end of the hose in their hands, off to the building's side
+        // first: clear of the wheels.
+        let out = left * side;
+        let a = SVec2::new(outlet.x, outlet.z) + out * 0.95;
+        let tilt = if let Stance::Hose(t) = n.key.stance { t } else { Tilt::LEVEL };
+        let end = on(n, &|rig| person::pose::hose_end(rig, tilt));
         let b = SVec2::new(end.x, end.z);
-        let mut pts = vec![outlet];
-        let bend = (b - a).perp().normalize_or_zero() * (a.distance(b) * 0.12).min(2.5);
-        let segs = 8;
+        let fall = ground_at(w, a) + 0.07 - outlet.y;
+        let mut pts: Vec<Vec3> = [0.0, 0.3, 0.55, 0.8].map(|t: f32| outlet + world(out * 0.95 * t, fall * t * t)).to_vec();
+        let across = (b - a).perp().normalize_or_zero();
+        let bend = across * (a.distance(b) * 0.07).min(1.2) * if across.dot(out) < 0.0 { -1.0 } else { 1.0 };
+        let segs = 10;
         for k in 0..=segs {
             let t = k as f32 / segs as f32;
-            let q = a + (b - a) * t + bend * (std::f32::consts::PI * 2.0 * t).sin() * (1.0 - t * 0.3);
+            let q = a + (b - a) * t + bend * (std::f32::consts::PI * 2.0 * t).sin() * (1.0 - t * 0.5);
             pts.push(world(q, ground_at(w, q) + 0.07));
         }
-        if n.key.stance != Stance::Hose {
+        if !matches!(n.key.stance, Stance::Hose(_)) {
             // (Under an arm on the way there and back.)
             pts.push(n.at + Vec3::Y * 0.95 * n.stature);
         }
         hoses.push(pts);
     }
-    let mut streams = Vec::new();
-    if let Some(n) = nozzle.filter(|_| nozzle_on > 0.0) {
-        let from = on(&n, &|rig| person::pose::hose(rig).1);
-        let flat = SVec2::new(hand_goal.x - from.x, hand_goal.z - from.z).length();
-        streams.push(Stream { from, to: hand_goal, arc: flat * 0.16 + 1.0, flow: nozzle_on });
-    }
-    if let Some(n) = aloft.filter(|_| ladder_on > 0.0) {
-        let ladder_goal = if low { world(onto(edge, middle, 6.0), up + 0.2) } else { world(face, tip.y + 0.5) };
-        let from = on(&n, &|rig| person::pose::hose(rig).1);
-        let flat = SVec2::new(ladder_goal.x - from.x, ladder_goal.z - from.z).length();
-        streams.push(Stream { from, to: ladder_goal, arc: flat * 0.12 + 0.5, flow: ladder_on });
-    }
+    let lines = thrown.into_iter().zip([(hand_goal, nozzle_on), (ladder_goal, ladder_on)]);
+    let streams = lines.filter_map(|(t, (to, flow))| t.filter(|_| flow > 0.0).map(|(from, arc)| Stream { from, to, arc, flow })).collect();
     // Water so far: each line's minutes at full flow, roughly.
     let end = inc.resolved.unwrap_or(tick).min(tick);
     let mins = end.saturating_sub(arrived) as f32;
@@ -865,6 +894,62 @@ mod tests {
         // Its nearest point to someone in the street is on its edge.
         let edge = r.nearest(r.at + r.turn * 50.0);
         assert!((edge.distance(r.at) - r.size.x * 0.5).abs() < 0.01 && r.nearest(r.at) == r.at);
+    }
+
+    /// [r45-crew] Water leaves a pipe the way it points, whatever burns: a shed
+    /// or a tower, right at the curb or far back from it. The crew with the hand
+    /// line stands clear of the engine, and so does its hose.
+    #[test]
+    fn water_leaves_the_way_its_pipe_points() {
+        let mut w = World::new(nd_sim::WorldConfig::default());
+        nd_sim::scenarios::demo_district(&mut w);
+        for _ in 0..30_000 {
+            if !w.buildings.is_empty() {
+                break;
+            }
+            w.tick(&mut IdleMind);
+        }
+        let b = w.buildings.keys().next().expect("a building");
+        let fire = w.start_fire(b).expect("a fire");
+        w.services.incident_mut(fire).unwrap().arrived = Some(0);
+        w.clock.tick = w.clock.tick.max(2_000);
+        let (rules, lot) = (default_rules(), w.footprint(b).unwrap());
+        let (polygon, center) = (lot.polygon.to_vec(), lot.center);
+        let mut steep = 0;
+        for height in [3.0f32, 7.0, 13.0, 15.5, 24.0, 90.0] {
+            let mut tops = BuildingTops::default();
+            tops.0.insert(b, Top { height, roof: Some(Roof { at: center, level: height, size: SVec2::new(9.0, 7.0), turn: SVec2::X }) });
+            for (k, far) in [3.6f32, 5.0, 8.0, 14.0, 22.0].into_iter().enumerate() {
+                for turned in [0.0, std::f32::consts::PI] {
+                    let (p0, p1) = (polygon[k % polygon.len()], polygon[(k + 1) % polygon.len()]);
+                    let (mid, along) = ((p0 + p1) * 0.5, (p1 - p0).normalize());
+                    let out = if along.perp().dot(mid - center) > 0.0 { along.perp() } else { -along.perp() };
+                    let pos = mid + out * far;
+                    let heading = along.to_angle() + turned;
+                    let id = w.services.units.insert(Unit { kind: UnitKind::FireEngine, station: b, number: 1, state: UnitState::OnScene, car: None, incident: Some(fire), pos, heading, hospital: None, patrol_until: 0, leaving: false, packing_until: 0 });
+                    let s = engine_scene(&w, id, 0.0, rules, &tops).expect("a scene");
+                    let what = format!("{height} m high, {far} m off, turned {turned}");
+                    assert_eq!(s.streams.len(), 2, "{what}: at {} s", s.secs);
+                    for (role, water) in [Role::Nozzle, Role::Ladder].into_iter().zip(&s.streams) {
+                        let f = s.figures.iter().find(|f| f.role == role).unwrap();
+                        let Stance::Hose(tilt) = f.who.key.stance else { panic!("{what}: {:?}", f.who.key.stance) };
+                        let pipe = Vec3::new(f.who.yaw.cos() * tilt.angle().cos(), tilt.angle().sin(), f.who.yaw.sin() * tilt.angle().cos());
+                        let leaves = (water.to - water.from + Vec3::Y * 4.0 * water.arc).normalize();
+                        let off = pipe.angle_between(leaves).to_degrees();
+                        steep += u32::from(off > 12.0);
+                        assert!(off < if tilt == Tilt::ALL[7] { 22.0 } else { 12.0 }, "{what}, {role:?}: water {off} degrees off its pipe, {tilt:?}, {water:?}");
+                    }
+                    // How far from the engine's middle line toward the building.
+                    let off = |q: Vec3| (pos - SVec2::new(q.x, q.z)).dot(out);
+                    let crew = off(s.figures.iter().find(|f| f.role == Role::Nozzle).unwrap().who.at);
+                    assert!(crew > (far - 1.6).min(CREW_OFF_ENGINE - 0.2), "{what}: the crew {crew} m from the engine's middle");
+                    let line: Vec<f32> = s.hoses[0][1..].iter().map(|q| off(*q)).collect();
+                    assert!(line.iter().all(|q| *q > 1.3), "{what}: a hose under the engine, {line:?}");
+                    w.services.units.remove(id);
+                }
+            }
+        }
+        assert!(steep < 12, "{steep} throws steeper than any pipe");
     }
 
     /// [r45-people] Medics are on a knee to either side of whoever lies hurt on

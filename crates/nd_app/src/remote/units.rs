@@ -30,7 +30,7 @@ pub fn unit_detail(sim: &crate::sim::Sim, uid: UnitId, rules: &BuildingRules) ->
             json!({
                 "citizen": key_str(c), "name": w.citizens.get(c).map(|x| x.name.as_str()),
                 "role": fig.map(|f| f.role.label()), "out": fig.map(|f| f.out), "pos": fig.filter(|f| f.out).map(|f| p3(f.who.at)),
-                "pose": fig.filter(|f| f.out).map(|f| format!("{:?}", f.who.key.stance).to_lowercase()),
+                "pose": fig.filter(|f| f.out).map(|f| format!("{:?}", f.who.key.stance).to_lowercase().split('(').next().unwrap_or_default().to_string()),
             })
         })
         .collect();

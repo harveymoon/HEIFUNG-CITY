@@ -11,7 +11,7 @@ use super::pose::{self, Act, Bones, Doing, Duals, Joint};
 use super::wardrobe::painted;
 use super::{Level, Look};
 use crate::color::rgba;
-use crate::people::{Duty, PersonKey, Stance};
+use crate::people::{Duty, PersonKey, Stance, Tilt};
 use crate::people_near::{Carry, NearKey};
 use crate::vehicles::RiderWear;
 use crate::MeshData;
@@ -68,8 +68,8 @@ pub(super) fn add(m: &mut MeshData, key: &NearKey, look: &Look, level: Level) {
         Duty::Cook => b.apron(&trunk, look.apron.unwrap_or(BLACK)),
         _ => {}
     }
-    if k.stance == Stance::Hose {
-        b.branch_pipe();
+    if let Stance::Hose(tilt) = k.stance {
+        b.branch_pipe(tilt);
     }
     if k.ride {
         b.bike(k, look.accent);
@@ -598,9 +598,9 @@ impl Build<'_> {
 
     /// The branch pipe of a hose where [`pose::hose`] has it, in the right
     /// hand, and the hose from it down behind them to the ground.
-    fn branch_pipe(&mut self) {
-        let bones = pose::bones(self.rig, &Act { doing: Doing::Hose, ..Act::default() });
-        let (from, to) = pose::hose(self.rig);
+    fn branch_pipe(&mut self, tilt: Tilt) {
+        let bones = pose::bones(self.rig, &Act { doing: Doing::Hose(tilt), ..Act::default() });
+        let (from, to) = pose::hose(self.rig, tilt);
         let (along, s) = (to - from, self.sides(6, 12));
         let hand = bone::SIDE[1] + bone::HAND;
         let v0 = self.mark();
@@ -619,7 +619,7 @@ impl Build<'_> {
         self.done_in(v0, hand, Stuff::Cloth, Fabric::Rubber);
         self.back(v0, &bones[hand]);
         let v0 = self.mark();
-        let (n, end) = (self.sides(5, 12), pose::hose_end(self.rig));
+        let (n, end) = (self.sides(5, 12), pose::hose_end(self.rig, tilt));
         let hose: Vec<Vec3> = (0..=n)
             .map(|i| {
                 let f = i as f32 / n as f32;

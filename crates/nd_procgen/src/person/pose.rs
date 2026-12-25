@@ -8,7 +8,7 @@
 //! Everything is in the figure's space ([`Rig`]).
 
 use super::body::{unpack_aux, Rig};
-use crate::people::{Stance, BENCH_SEAT};
+use crate::people::{Stance, Tilt, BENCH_SEAT};
 use crate::MeshData;
 use glam::{Mat3, Quat, Vec3};
 use nd_people::{bone, point, BONES, PARENT};
@@ -48,7 +48,7 @@ pub enum Doing {
     /// On their back on the ground, the feet ahead.
     Lie,
     /// Braced against a hose, both hands on its branch pipe ([`hose`]).
-    Hose,
+    Hose(Tilt),
     /// Standing, a hand on the levers of a panel before them.
     Panel,
     /// On a seat as on a bench, a hand on the lever to either side of it.
@@ -898,20 +898,26 @@ fn on_the_back(rig: &Rig, a: &Act) -> Pose {
 }
 
 /// Where the branch pipe of someone behind a hose is: from the hose's
-/// coupling at their side to its tip, which the water leaves.
-pub fn hose(rig: &Rig) -> (Vec3, Vec3) {
-    let size = rig.leg() / 0.85;
-    (Vec3::new(0.05, 0.99, 0.165) * size, Vec3::new(0.76, 1.15, 0.085) * size)
+/// coupling at their side to its tip, which the water leaves. [r45-crew] The
+/// steeper it points up, the lower its foot is held and the further ahead.
+pub fn hose(rig: &Rig, tilt: Tilt) -> (Vec3, Vec3) {
+    let (size, up) = (rig.leg() / 0.85, tilt.angle());
+    // (Pointed down it is held higher and closer: the left arm does not reach
+    // it else.)
+    let down = up.min(0.0);
+    let from = Vec3::new(0.05 + 0.09 * up.max(0.0) + 0.05 * down, 0.99 - 0.07 * up - 0.09 * down, 0.165 + 0.06 * down);
+    (from * size, (from + Vec3::new(0.728 * up.cos(), 0.728 * up.sin(), -0.08)) * size)
 }
 
 /// Where the hose behind that pipe is down on the ground: the line it is the
 /// end of comes from there.
-pub fn hose_end(rig: &Rig) -> Vec3 {
-    hose(rig).0 * Vec3::new(1.0, 0.0, 1.0) + Vec3::new(-0.95, 0.035, 0.014)
+pub fn hose_end(rig: &Rig, tilt: Tilt) -> Vec3 {
+    hose(rig, tilt).0 * Vec3::new(1.0, 0.0, 1.0) + Vec3::new(-0.95, 0.035, 0.014)
 }
 
-/// Behind a hose that pushes back: one foot ahead, leaning into it.
-fn braced(rig: &Rig, a: &Act) -> Pose {
+/// Behind a hose that pushes back: one foot ahead, leaning into it, the eyes
+/// on where its water goes.
+fn braced(rig: &Rig, a: &Act, tilt: Tilt) -> Pose {
     let mut p = Poser::new(rig);
     let size = rig.leg() / 0.85;
     let hips = (rig.side(1, bone::THIGH).z - rig.side(0, bone::THIGH).z) * 0.5;
@@ -919,18 +925,22 @@ fn braced(rig: &Rig, a: &Act) -> Pose {
     let sway = wander(a.seed, 71, a.time, 1.7, 1.4) * 0.012;
     let feet = [p.foot(0, 0.27 * size, -hips * 1.15, 0.12, 0.0, 0.0), p.foot(1, -0.25 * size, hips * 1.30, 0.55, 0.0, 0.0)];
     let pelvis = yaw(-0.30) * lean(0.10);
-    let chest = yaw(-0.20) * lean(0.18 + sway);
-    let head = yaw(wander(a.seed, 4, a.time, 4.0, 0.6) * 0.15) * lean(0.02);
+    let steep = tilt.angle();
+    // (Bent over it where the water goes down.)
+    let chest = yaw(-0.20) * lean(0.21 - 0.12 * steep.max(0.0) - 0.28 * steep.min(0.0) + sway);
+    let head = yaw(wander(a.seed, 4, a.time, 4.0, 0.6) * 0.15) * lean(0.12 - 0.45 * steep);
     let at = Vec3::new(0.02 * size, rig.side(0, bone::FOOT).y + rig.leg() * 0.95, 0.0) + pelvis * up;
     let at = p.within_reach(at, pelvis, feet.map(|f| f.0));
     p.trunk(at, pelvis, chest, head);
     for (s, f) in feet.iter().enumerate() {
         p.leg(s, f.0, Vec3::new(1.0, 0.0, out(s) * 0.32), f.1, f.2);
     }
-    let (from, to) = hose(rig);
-    // The right hand over it by the valve, the left one under it further on.
-    for (s, k, fingers, palm) in [(1, 0.16, Vec3::new(0.38, -0.30, -0.87), Vec3::new(-0.05, -0.93, 0.36)), (0, 0.55, Vec3::new(0.40, 0.18, 0.90), Vec3::new(-0.15, 0.96, 0.20))] {
-        let (fingers, palm) = (fingers.normalize(), palm.normalize());
+    let (from, to) = hose(rig, tilt);
+    // The right hand over it by the valve, the left one under it further on:
+    // as on a pipe that is nearly level, turned with it.
+    let with = Quat::from_rotation_z(steep - 0.22);
+    for (s, k, fingers, palm) in [(1, 0.16, Vec3::new(0.38, -0.30, -0.87), Vec3::new(-0.05, -0.93, 0.36)), (0, 0.55 + 0.09 * steep.min(0.0), Vec3::new(0.40, 0.18, 0.90), Vec3::new(-0.15, 0.96, 0.20))] {
+        let (fingers, palm) = (with * fingers.normalize(), with * palm.normalize());
         let wrist = p.wrist_for(s, from.lerp(to, k) - palm * 0.030, fingers, palm);
         p.reach(s, wrist, Vec3::new(-0.45, -0.75, out(s) * 0.65), Some((fingers, palm)));
         p.fingers(s, 1.15, 1.25, 0.50);
@@ -1181,7 +1191,7 @@ fn pose(rig: &Rig, a: &Act) -> Pose {
         Doing::Ride => on_a_bike(rig, a),
         Doing::Drive(w) => aboard(rig, a, &w.seat, Some(&w)),
         Doing::RideAlong(seat) => aboard(rig, a, &seat, None),
-        Doing::Hose => braced(rig, a),
+        Doing::Hose(tilt) => braced(rig, a, tilt),
         Doing::Swim => swimming(rig, a),
         Doing::Kneel => kneeling(rig, a),
         Doing::Astride(on) => astride(rig, a, &on),
@@ -1283,7 +1293,7 @@ pub fn resting(s: Stance) -> Option<(Doing, f32)> {
         Stance::Levers => Some((Doing::Levers, BENCH_SEAT)),
         Stance::Ground => Some((Doing::Ground, 0.0)),
         Stance::Lie => Some((Doing::Lie, 0.0)),
-        Stance::Up | Stance::Hose | Stance::Panel | Stance::Swim | Stance::Cheer | Stance::Kneel | Stance::Astride => None,
+        Stance::Up | Stance::Hose(_) | Stance::Panel | Stance::Swim | Stance::Cheer | Stance::Kneel | Stance::Astride => None,
     }
 }
 

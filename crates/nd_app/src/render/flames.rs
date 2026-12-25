@@ -331,9 +331,11 @@ pub(super) struct Firelight;
 const LIGHTS: usize = 10;
 
 /// What a fire gives, in lumens as this game counts them (a street lamp has
-/// 2.6 million), and how far that is followed.
+/// 2.6 million), and how far that is followed. (Less than a big one's size in
+/// both directions has it: it all comes from one point here, and the wall
+/// beside a burning roof was as bright as a lamp.)
 fn light_of(f: &Flames) -> (f32, f32) {
-    (0.4e6 * f.tall * f.tall * (0.3 + 0.7 * f.force), (14.0 + 9.0 * f.tall).min(130.0))
+    (0.55e6 * f.tall.powf(1.6) * (0.3 + 0.7 * f.force), (14.0 + 9.0 * f.tall).min(130.0))
 }
 
 /// Seconds of a fire to a second of the scene: smoke may go by in fast motion,

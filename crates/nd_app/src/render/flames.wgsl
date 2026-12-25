@@ -133,8 +133,9 @@ fn vertex(v: Vertex) -> Seen {
         let d = max(length(to_eye), 0.01);
         let side = cross(going, to_eye / d);
         let px = 2.0 * d / (view.clip_from_view[1][1] * view.viewport.w);
-        // It opens as it breaks up, and the drops fall out of it.
-        let open = mix(0.10, 1.05, sheet) * (0.25 + 0.75 * far / 30.0) * u * u + mix(0.028, 0.05, sheet);
+        // Two fingers thick where it leaves the pipe, it opens as it breaks up,
+        // and the drops fall out of it.
+        let open = mix(0.10, 1.05, sheet) * (0.25 + 0.75 * far / 30.0) * u * u + mix(0.005, 0.012, sheet) * min(u * far, 6.0) + mix(0.011, 0.017, sheet);
         let half_width = max(open, 0.7 * px);
         out.world = here + side * v.uv.x * half_width - vec3<f32>(0.0, sheet * u * u * 0.05 * far, 0.0);
         out.at = vec4<f32>(v.uv.x, u * far, u, f32(kind) + 0.1 * floor(sheet * 2.0 + 0.5));
@@ -219,10 +220,14 @@ fn fragment(in: Seen) -> FragmentOutput {
         let torn = ripple(vec2<f32>(past * 0.8, in.at.x * 2.0 + sheet * 7.0)) * 0.55 + ripple(vec2<f32>(past * 3.1, in.at.x * 5.0 + sheet * 13.0)) * 0.45;
         let breaks = smoothstep(0.05, 0.75, in.at.z) * select(1.0, 0.75, one == 0u);
         let middle = 1.0 - in.at.x * in.at.x;
-        cover *= middle * mix(1.0, smoothstep(0.38, 0.85, torn), breaks) * mix(0.85, select(0.42, 0.7, one == 0u), breaks);
-        // Drops light up against the sun.
+        // Before it breaks up it is a rope of threads, clear in between, its
+        // skin ragged from the first meter on.
+        let threads = ripple(vec2<f32>(past * 0.6, in.at.x * 3.5 + sheet * 5.0)) * 0.6 + ripple(vec2<f32>(past * 2.3, in.at.x * 8.0 + sheet * 11.0)) * 0.4;
+        let rope = mix(0.45, 1.0, smoothstep(0.25, 0.70, threads)) * smoothstep(0.0, 0.35, middle - 0.55 * (1.0 - threads) * smoothstep(0.2, 2.5, in.at.y));
+        cover *= mix(rope, middle * smoothstep(0.38, 0.85, torn), breaks) * mix(0.85, select(0.42, 0.7, one == 0u), breaks);
+        // Drops light up against the sun; a thread is darker than its edge.
         let against = pow(max(-dot(in.sun, in.up), 0.0), 6.0);
-        color = air.skylight.rgb * 0.95 + air.sunlight.rgb * (0.45 + 1.6 * against) + vec3<f32>(1.2, 0.35, 0.05) * in.own.z;
+        color = (air.skylight.rgb * 0.95 + air.sunlight.rgb * (0.45 + 1.6 * against)) * mix(mix(0.55, 1.15, threads), 1.0, breaks) + vec3<f32>(1.2, 0.35, 0.05) * in.own.z;
     }
 #ifdef DEPTH_PREPASS
     // Where it stands in something solid it gives way instead of being cut.
