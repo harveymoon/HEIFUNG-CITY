@@ -738,17 +738,32 @@ pub fn clear_is_zero(c: &[Vec2; 2]) -> bool {
     c[0] == Vec2::ZERO && c[1] == Vec2::ZERO
 }
 
-/// [berthing] Where a freighter lies at the berth: its centre and the
-/// way its bow points (along the shore).
+/// [berthing] Where a ship lies at the berth: its middle and the way its
+/// bow points (a freighter's along the shore, a ferry's out to sea).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Quay {
     pub at: Vec2,
     pub dir: Vec2,
+    /// [r46-fix] How far straight ahead of there the water is its own: a
+    /// ferry turns out there, clear of the pier's head, and backs in along
+    /// the pier. 0: it turns as it comes to lie (a freighter).
+    #[serde(default)]
+    pub lane: f32,
 }
 
-/// [berthing] Metres before (and after) the berth over which a freighter
-/// turns broadside to the quay.
+impl Quay {
+    /// How far along its path a ship is taken off it to lie here.
+    pub fn reach(&self) -> f32 {
+        self.lane + BERTH_TURN
+    }
+}
+
+/// [berthing] Metres before (and after) its place, or the end of the lane to
+/// it, over which a ship turns the way it will lie.
 pub const BERTH_TURN: f32 = 90.0;
+/// [r46-boats] The floating pontoon off a ferry pier's head: its length out
+/// to sea and its width.
+pub const FERRY_PONTOON: [f32; 2] = [8.0, 5.0];
 /// [berthing] Minutes of the dwell the crane works (the rest is mooring
 /// and casting off). [r19-port] Before Harvey's F12 ("it seems like its
 /// moving way too fast") every call's moves were squeezed into these 50
@@ -850,14 +865,15 @@ impl Port {
     /// come on both sides of its dock not just the top"): a ferry of
     /// length `len` lying alongside the pier on `side` (+1 the `along`
     /// side, -1 the other), bow out, its stern no further in than most of
-    /// the pier's length.
+    /// the pier's length; its lane out as long as it takes to swing round
+    /// clear of the pontoon.
     pub fn ferry_quay(&self, len: f32, side: f32) -> Quay {
         let [root, tip] = self.pier;
         let (_, pier_w) = self.kind.pier();
         let beam = len * 0.28;
         let overlap = (root.distance(tip) * 0.8).min(len);
         let at = tip - self.seaward * overlap + self.seaward * (len * 0.5) + self.along * side.signum() * (pier_w * 0.5 + beam * 0.5 + 2.5);
-        Quay { at, dir: self.seaward }
+        Quay { at, dir: self.seaward, lane: overlap + FERRY_PONTOON[0] + beam * 0.4 }
     }
 
     /// [berthing] A freighter's place alongside the pier head, arriving
@@ -866,7 +882,7 @@ impl Port {
     pub fn quay_for(&self, from: Vec2) -> Quay {
         let side = (self.berth - from).dot(self.along);
         let dir = if side >= 0.0 { self.along } else { -self.along };
-        Quay { at: self.berth, dir }
+        Quay { at: self.berth, dir, lane: 0.0 }
     }
 }
 
@@ -974,18 +990,15 @@ impl Ship {
         let (p, d) = match self.home_quay {
             Some(h) => {
                 let total = crate::geom::path_length(&self.path);
-                let off = s.min(total - s).max(0.0);
-                if off < BERTH_TURN { ease_to_quay(p, d, h, off) } else { (p, d) }
+                ease_to_quay(p, d, h, s.min(total - s).max(0.0))
             }
             None => (p, d),
         };
         // [berthing] Turning broadside to the quay near the berth.
-        let Some(q) = self.quay else { return (p, d) };
-        let off = (s - self.berth_s).abs();
-        if off >= BERTH_TURN {
-            return (p, d);
+        match self.quay {
+            Some(q) => ease_to_quay(p, d, q, (s - self.berth_s).abs()),
+            None => (p, d),
         }
-        ease_to_quay(p, d, q, off)
     }
 
     pub fn pose(&self) -> (Vec2, Vec2) {
@@ -1014,9 +1027,18 @@ impl Ship {
 }
 
 /// [berthing] A ship `off` metres along its path from a berth, eased from
-/// its path (`p`, heading `d`) to lie at quay `q`.
+/// its path (`p`, heading `d`) to lie at quay `q`: turned by the end of its
+/// lane, then straight down it. [r46-fix] Until there were lanes a ferry slid
+/// across to its side of the pier through the pier's head, from wherever it
+/// came.
 fn ease_to_quay(p: Vec2, d: Vec2, q: Quay, off: f32) -> (Vec2, Vec2) {
-    let x = 1.0 - off / BERTH_TURN;
+    if off <= q.lane {
+        return (q.at + q.dir * off, q.dir);
+    }
+    if off >= q.reach() {
+        return (p, d);
+    }
+    let x = 1.0 - (off - q.lane) / BERTH_TURN;
     let t = x * x * (3.0 - 2.0 * x);
     let (a0, a1) = (d.y.atan2(d.x), q.dir.y.atan2(q.dir.x));
     let mut delta = a1 - a0;
@@ -1027,7 +1049,11 @@ fn ease_to_quay(p: Vec2, d: Vec2, q: Quay, off: f32) -> (Vec2, Vec2) {
         delta += std::f32::consts::TAU;
     }
     let a = a0 + delta * t;
-    (p.lerp(q.at, t), Vec2::new(a.cos(), a.sin()))
+    // To a lane it goes out to sea first and across after, round the head.
+    let to = q.at + q.dir * q.lane - p;
+    let out = q.dir * to.dot(q.dir);
+    let sooner = if q.lane > 0.0 { 1.0 - (1.0 - t) * (1.0 - t) } else { t };
+    (p + out * sooner + (to - out) * t, Vec2::new(a.cos(), a.sin()))
 }
 
 /// Port figures for the panel and the report.

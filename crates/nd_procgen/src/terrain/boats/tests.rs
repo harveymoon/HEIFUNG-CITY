@@ -99,6 +99,29 @@ impl Plan {
     }
 }
 
+impl Plan {
+    /// How near something comes to whoever stands at `at`, between their knees
+    /// and their chest.
+    fn room_about(&self, at: Vec3) -> f32 {
+        let p = Vec2::new(at.x, at.z);
+        let mut near = f32::MAX;
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (at.x.floor() as i32 + x, at.z.floor() as i32 + z))) {
+            for t in self.cells.get(&(x, z)).into_iter().flatten() {
+                for y in [0.45f32, 0.7, 0.95, 1.2].map(|up| at.y + up) {
+                    // Where it goes through that height.
+                    let cut = [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])].into_iter().filter(|(a, b)| (a.y < y) != (b.y < y)).map(|(a, b)| a.lerp(b, (y - a.y) / (b.y - a.y)));
+                    let ends: Vec<Vec2> = cut.map(|q| Vec2::new(q.x, q.z)).collect();
+                    if let [a, b] = ends[..] {
+                        let along = ((p - a).dot(b - a) / a.distance_squared(b).max(1e-9)).clamp(0.0, 1.0);
+                        near = near.min(p.distance(a.lerp(b, along)));
+                    }
+                }
+            }
+        }
+        near
+    }
+}
+
 /// How far what is drawn reaches: along, across, up.
 fn reach(ms: &[&MeshData]) -> Vec3 {
     ms.iter().flat_map(|m| &m.positions).fold(Vec3::splat(f32::MIN), |r, p| r.max(Vec3::new(p[0].abs(), p[2].abs(), p[1])))
@@ -196,6 +219,10 @@ fn people_aboard_stand_on_the_deck() {
             }
             // Up from over the seat, or from the ankles.
             let sits = matches!(p.post, Post::Seat | Post::Mend);
+            let room = plan.room_about(p.at);
+            if !sits && room < 0.17 {
+                wrong.push(format!("{name}, {:?} at {:.2}: only {room:.2} m to what is beside them", p.post, p.at));
+            }
             let (from, room) = if sits { (BENCH_SEAT + 0.12, 1.30) } else { (0.25, 1.72) };
             let over = hits.iter().map(|y| y - p.at.y).filter(|y| *y > from).fold(f32::MAX, f32::min);
             if over <= room {

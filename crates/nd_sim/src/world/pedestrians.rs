@@ -849,7 +849,7 @@ impl World {
             }
         }
         // (Further off than this it is no street's sidewalk.)
-        let Some((sid, _, q)) = self.roads.nearest_where_within(mid, STREET_REACH, crate::roads::Segment::is_street) else { return open };
+        let Some((sid, t, q)) = self.roads.nearest_where_within(mid, STREET_REACH, crate::roads::Segment::is_street) else { return open };
         debug_assert_eq!(self.roads.nearest_street(mid).map(|x| x.0), Some(sid));
         let hw = self.roads.segment(sid).half_width();
         let to = q - mid;
@@ -859,6 +859,18 @@ impl World {
             let kerb = (d - hw - KERB_MARGIN).max(0.2);
             let wall = (hw + crate::zoning::SIDEWALK - d - KERB_MARGIN).max(0.2);
             return if to.dot(right) > 0.0 { (-wall, kerb) } else { (-kerb, wall) };
+        }
+        // [r46-fix] On a lot beside a street that runs higher or lower than it a
+        // wall stands between the two (`landscape::held_band`): they keep off
+        // it, on their own side. (They walked along inside it.)
+        if self.relief && (to / d.max(1e-3)).dot(dir).abs() < 0.5 && (self.road_height(sid, t) - self.ground_height(mid)).abs() > 0.5 {
+            let (pa, pb) = self.roads.segment_points(sid);
+            let near = [a, b].into_iter().map(|p| crate::geom::project_on_segment(p, pa, pb).1.distance(p)).fold(d, f32::min);
+            let (face, back) = crate::landscape::held_band(self.roads.segment(sid), crate::landscape::Hold::Bench);
+            if near > face {
+                let clear = (near - back - crate::walk::HALF_BODY).min(OPEN_ROOM);
+                return if to.dot(right) > 0.0 { (-OPEN_ROOM, clear) } else { (-clear, OPEN_ROOM) };
+            }
         }
         open
     }

@@ -461,19 +461,26 @@ impl World {
                     }
                     // [r19-flags] Flag 29: alongside the pier, one side or the
                     // other by turns at home (two boats in lie either side);
-                    // at a terminal in town on the side it comes in on.
+                    // at a terminal in town on the side it comes in on. [r46-fix]
+                    // Where the far bank is too near to swing round the
+                    // pier's head, at home too.
                     let len = Ship::length_of(kind);
                     // A side another ferry lies at (or is bound for) is taken:
                     // the other one, if that is free.
                     let side_taken = |o: &Port, side: f32| {
                         self.ports.ships.values().filter(|sh| sh.kind.is_ferry()).flat_map(|sh| [sh.home_quay, sh.quay]).flatten().any(|q| q.at.distance(o.berth) < 120.0 && (q.at - o.pier[0]).dot(o.along).signum() == side)
                     };
-                    let pick = |o: &Port, want: f32| if side_taken(o, want) && !side_taken(o, -want) { -want } else { want };
-                    let home_quay = Some(port.ferry_quay(len, pick(port, if port.sailings % 2 == 0 { 1.0 } else { -1.0 })));
-                    let quay = to.and_then(|ob| ports_now.iter().find(|(_, o)| o.building == Some(ob))).map(|(_, o)| {
-                        let from = crate::geom::point_along(&path, (berth_s - ports::BERTH_TURN).max(0.0)).0;
-                        o.ferry_quay(len, pick(o, if (from - o.berth).dot(o.along) >= 0.0 { 1.0 } else { -1.0 }))
+                    let lies = |o: &Port, want: f32| {
+                        let full = o.ferry_quay(len, if side_taken(o, want) && !side_taken(o, -want) { -want } else { want });
+                        let quay = self.lane_in_water(full, len);
+                        (quay, quay == full)
+                    };
+                    let comes_in = |o: &Port, s: f32| if (crate::geom::point_along(&path, (s - ports::BERTH_TURN).max(0.0)).0 - o.berth).dot(o.along) >= 0.0 { 1.0 } else { -1.0 };
+                    let home_quay = Some(match lies(port, if port.sailings % 2 == 0 { 1.0 } else { -1.0 }) {
+                        (quay, true) => quay,
+                        _ => lies(port, comes_in(port, crate::geom::path_length(&path))).0,
                     });
+                    let quay = to.and_then(|ob| ports_now.iter().find(|(_, o)| o.building == Some(ob))).map(|(_, o)| lies(o, comes_in(o, berth_s)).0);
                     let sid = self.ports.ships.insert(Ship { kind, path, s: 0.0, prev_s: 0.0, speed, dwell: kind.ferry_dwell(), port: b, to, cargo: Vec::new(), passengers: riders, docked: false, berth_s, color: 0, remote, home: false, quay, boxes_in: 0, boxes_out: 0, cars, riders: Vec::new(), home_quay, clear: Default::default() });
                     let p = &mut self.ports.ports[*pid];
                     p.last_sailing = tick;
@@ -494,6 +501,16 @@ impl World {
                 }
             }
         }
+    }
+
+    /// [r46-fix] `q` with its lane no longer than the water ahead of a ship of
+    /// length `len` lets it be: across a narrow river there is no room to swing
+    /// round the pier's head.
+    pub(in crate::world) fn lane_in_water(&self, q: ports::Quay, len: f32) -> ports::Quay {
+        let wet = |lane: f32| self.landscape.is_water(q.at + q.dir * (lane + len * 0.5 + 4.0));
+        let steps = (q.lane / 2.0).ceil() as i32;
+        let free = (0..=steps).map(|k| (k as f32 * 2.0).min(q.lane)).take_while(|d| wet(*d)).last();
+        ports::Quay { lane: free.unwrap_or(0.0), ..q }
     }
 
     /// [r4-flags-sim] `route` kept `side` metres to the right of the way

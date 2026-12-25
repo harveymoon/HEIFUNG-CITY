@@ -138,8 +138,19 @@ impl World {
         // graded to it every 4 m: up to a meter apart beside a steep one.)
         match self.paved_at(pos, way.unwrap_or_else(|| self.ground_height(pos))) {
             Some((z, top)) => Footing { way: way.or(Some(z)), top },
-            None => Footing { way, top: if way.is_some() { 0.0 } else { crate::walk::GROUND_TOP } },
+            None if way.is_some() => Footing { way, top: 0.0 },
+            None => Footing { way: self.sand_at(pos), top: crate::walk::GROUND_TOP },
         }
+    }
+
+    /// [r46-fix] The sand at `pos` of a beach that lies under its street: its
+    /// own floor right up to the wall, as it is drawn. (The ground is graded
+    /// to the street every 4 m: whoever walked by the wall or lay near it was
+    /// up to a meter over the sand.)
+    fn sand_at(&self, pos: Vec2) -> Option<f32> {
+        let id = self.parcels.at(pos).and_then(|i| self.parcels.parcels.get(i))?.lot?;
+        let beach = self.lots.get(id).is_some_and(|l| l.shore.beach) && self.walk.steps.all().iter().any(|(l, _)| *l == id);
+        beach.then(|| self.ground.steps.get(&id).map_or(self.lot_pad(id), |s| s.pad_at(pos, self.lot_pad(id))))
     }
 
     /// The level person `c` is at, outdoors at `pos` (where they are, or

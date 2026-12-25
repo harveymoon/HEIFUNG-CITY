@@ -572,6 +572,10 @@ fn the_way_down_to_a_beach_is_on_its_steps() {
     ways_down_are_on_the_steps(&w);
 }
 
+/// How far in from the street edge of a lot the guard wall of a street on a
+/// slope stands, meters.
+const GUARD_WALL: f32 = crate::landscape::BENCH_WALL + 0.05;
+
 fn ways_down_are_on_the_steps(w: &World) {
     use crate::walk::BEACH_STEPS_HALF;
     let beach: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.shore.beach).map(|(id, _)| id).collect();
@@ -595,7 +599,7 @@ fn ways_down_are_on_the_steps(w: &World) {
                         let at = leg[0].lerp(leg[1], k as f32 / 40.0);
                         // Along the street, or on the sand past the foot or
                         // clear of the sides.
-                        let Some((steps, s, x)) = on_a_beach(w, at).filter(|(f, s, x)| *s < f.run() && (*s < 0.5 || *x < BEACH_STEPS_HALF + 0.25)) else { continue };
+                        let Some((steps, s, x)) = on_a_beach(w, at).filter(|(f, s, x)| *s < f.run() && (*s < GUARD_WALL || *x < BEACH_STEPS_HALF + 0.25)) else { continue };
                         let inward = (steps.b - steps.a).normalize();
                         assert!(x < BEACH_STEPS_HALF - 0.25, "through the wall or the side of the steps, {s:.1} m in and {x:.1} m aside");
                         if dir.dot(inward).abs() > 0.7 {
@@ -635,7 +639,7 @@ fn a_ride_from_the_beach_goes_up_its_steps() {
                         let Some((_, s, x)) = on_a_beach(&w, at).filter(|(f, s, _)| (0.1..f.run()).contains(s)) else { continue };
                         // Near the wall only on the steps; and never over
                         // the sand or the step there.
-                        assert!(s > 0.5 || x < BEACH_STEPS_HALF, "through the wall, {x:.1} m beside the steps at {at}: from {towel} by {path:?}");
+                        assert!(s > GUARD_WALL || x < BEACH_STEPS_HALF, "through the wall, {x:.1} m beside the steps at {at}: from {towel} by {path:?}");
                         let z = |f: super::person_level::Footing| f.height().unwrap_or(w.ground_height(at) + f.top);
                         let (feet, floor) = (z(w.footing_on(TravelMode::Bike, &path, k, at)), z(w.ground_footing(at)));
                         assert!((feet - floor).abs() < 0.05, "{:.2} m off the ground {s:.1} m in and {x:.1} m aside", feet - floor);
@@ -646,6 +650,77 @@ fn a_ride_from_the_beach_goes_up_its_steps() {
         }
     }
     assert!(rides > 5 && up > 50, "{rides} rides, {up} places on steps looked at");
+}
+
+/// [r46-fix] (Harvey, 2026-12-25: "a biker halfway thru a wall") Whoever comes
+/// out of a beach or a house has their back to it, and goes the shortest way
+/// to the street's line: riders sat on their bikes at the top of the steps
+/// facing the sea, the front half in the guard wall, and some rode back to the
+/// start of the block first, along the wall.
+#[test]
+fn whoever_sets_off_faces_the_way_they_go() {
+    let (mut w, beach, _) = beaches_under_a_street();
+    let doors: Vec<BuildingId> = w.lots.iter().filter(|(_, l)| l.building.is_some()).filter_map(|(_, l)| l.building).collect();
+    assert!(beach.iter().filter(|l| w.lots[**l].building.is_some()).count() >= 3 && doors.len() >= 4);
+    let mut n = 0;
+    for (k, &from) in doors.iter().enumerate() {
+        let to = doors[(k + doors.len() / 2) % doors.len()];
+        let (Some(at), Some(entrance)) = (w.building_entrance(from), w.building_entrance(to)) else { continue };
+        for mode in [TravelMode::Walk, TravelMode::Bike] {
+            let mut c = Citizen::newcomer("Ann Example".into(), k as u64, 30, None, None, at, 0);
+            c.inside = Some(from);
+            c.heading = w.building_lot(from).map_or(0.0, |l| (l.center - at).to_angle());
+            c.prev_heading = c.heading;
+            let id = w.citizens.insert(c);
+            let node = |w: &World, p: Vec2| w.roads.nearest_street(p).map(|(s, t, _)| w.roads.nearest_endpoint(s, t)).expect("a street");
+            let (a, b) = (node(&w, at), node(&w, entrance));
+            if !w.walk_or_ride(id, to, Purpose::Wander, mode, a, b, at, entrance, true) {
+                continue;
+            }
+            let c = &w.citizens[id];
+            let Activity::Traveling { path, .. } = &c.activity else { panic!("on the way") };
+            let ahead = path.iter().map(|p| *p - at).find(|d| d.length() > 0.5).expect("somewhere to go").normalize();
+            for h in [c.heading, c.prev_heading] {
+                assert!(Vec2::from_angle(h).dot(ahead) > 0.99, "{mode:?} from {from:?}: faces {h:.2}, goes {:.2}", ahead.to_angle());
+            }
+            if mode == TravelMode::Bike {
+                let out = w.building_lot(from).map_or(Vec2::ZERO, |l| l.front_dir);
+                assert!(ahead.dot(out) > 0.3, "along the wall, not out to the street: {ahead} at {at}, by {path:?}");
+            }
+            n += 1;
+        }
+    }
+    assert!(n >= 8, "{n} set off");
+}
+
+/// [r46-fix] Nobody walks along inside the wall between a street and the lots
+/// that lie higher or lower beside it, however far aside of their way they go.
+#[test]
+fn walkers_keep_off_the_wall_beside_their_way() {
+    let (w, beach, park) = beaches_under_a_street();
+    let mut legs = 0;
+    for (k, n) in w.walk.nodes.iter().enumerate() {
+        for e in &w.walk.adj[k] {
+            let (a, b) = (n.pos, w.walk.nodes[e.to as usize].pos);
+            let on = |p: Vec2| beach.iter().chain(&park).copied().find(|l| crate::zoning::point_in_polygon(p, &w.lots[*l].polygon));
+            let Some(lot) = on(a).filter(|l| on(b) == Some(*l) && a.distance(b) > 0.5) else { continue };
+            let (inward, front) = (-w.lots[lot].front_dir, w.lots[lot].entrance());
+            let dir = (b - a).normalize();
+            if dir.dot(inward).abs() > 0.4 || (w.ground_height((a + b) * 0.5) - w.roads.nearest_street(a).map_or(0.0, |(s, t, _)| w.road_height(s, t))).abs() < 1.0 {
+                continue;
+            }
+            let right = Vec2::new(-dir.y, dir.x);
+            let (lo, hi) = w.walk_room(a, b);
+            for p in [a, a.lerp(b, 0.5), b] {
+                for side in [lo, hi] {
+                    let s = (p + right * side - front).dot(inward);
+                    assert!(s > crate::landscape::BENCH_WALL + 0.2, "{s:.2} m in from the street's edge on the leg {a} to {b}, room {lo:.2} to {hi:.2}");
+                }
+            }
+            legs += 1;
+        }
+    }
+    assert!(legs > 20, "{legs} legs looked at");
 }
 
 /// [r19-beach] (BF4, Harvey 2026-11-26) A public beach lies at the water,

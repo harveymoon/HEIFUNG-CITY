@@ -49,7 +49,7 @@ pub const STRINGER: f32 = 0.12;
 /// other, meters.
 const STEP_OVER: f32 = 0.03;
 /// Half a walker's width: how far they keep from a stringer or a rail.
-const HALF_BODY: f32 = 0.25;
+pub(crate) const HALF_BODY: f32 = 0.25;
 
 /// How far below its top someone `s` meters down a stair stands, of `n`
 /// steps `r` high and `t` deep (the last of them the floor at its foot).

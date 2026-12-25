@@ -387,7 +387,7 @@ impl World {
 
     /// On foot or by bike along the streets (walkers through the blocks).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn walk_or_ride(&mut self, id: CitizenId, target: BuildingId, purpose: Purpose, mode: TravelMode, from_node: NodeId, to_node: NodeId, walk_from: Vec2, entrance: Vec2, fresh: bool) -> bool {
+    pub(in crate::world) fn walk_or_ride(&mut self, id: CitizenId, target: BuildingId, purpose: Purpose, mode: TravelMode, from_node: NodeId, to_node: NodeId, walk_from: Vec2, entrance: Vec2, fresh: bool) -> bool {
         crate::prof_scope!("walk_or_ride");
         // A walker's way through the blocks first: the street path (an A*)
         // is only searched when there is none, or for a bike.
@@ -431,6 +431,17 @@ impl World {
         if let Some(p) = exit_pos {
             c.pos = p;
             c.prev_pos = p;
+        }
+        // [r46-fix] They face the way they go: at once when they come out of a
+        // door, else they turn to it as they stand. (For a minute they stood,
+        // or sat on the bike, with their back to the street as they had gone
+        // in. Harvey: "a biker halfway thru a wall", at the top of the steps
+        // to a beach, facing the sea.)
+        if let Some(d) = path.iter().map(|q| *q - c.pos).find(|d| d.length() > 0.5) {
+            c.heading = d.to_angle();
+            if exit_pos.is_some() {
+                c.prev_heading = c.heading;
+            }
         }
         c.mode = mode;
         c.activity = Activity::Traveling { to: Some(target), purpose, path, idx: 0 };
@@ -928,8 +939,15 @@ impl World {
             let (a, down) = (x.1.a, (x.1.b - x.1.a).normalize_or_zero());
             (from - a).dot(down) > 1.0 && self.lots.get(x.0).is_some_and(|l| crate::zoning::point_in_polygon(from, &l.polygon))
         };
-        let top = self.walk.steps.all().iter().find(on_the_sand)?.1.a;
-        self.walk.route(from, top).map(|r| r.0)
+        let (_, steps) = self.walk.steps.all().iter().find(on_the_sand)?;
+        // To the sidewalk before them, not to the top step: from there the
+        // ride went aslant through the wall beside it.
+        let out = (steps.a - steps.b).normalize_or_zero();
+        let mut way = self.walk.route(from, steps.a + out)?.0;
+        if way.last().is_none_or(|p| (*p - steps.a).dot(out) < 0.0) {
+            way.push(steps.a + out);
+        }
+        Some(way)
     }
 
     /// [r45-crowd] The street nodes `nodes` of a way from the door at `from`
@@ -1344,8 +1362,17 @@ impl World {
     /// of its front street, up to half a block on) and back to the door.
     /// Harvey's cyclists rode up to 98 m past and back. Where the door
     /// lies abreast of the first leg (the last), the route starts (ends)
-    /// level with it on that leg.
-    pub(in crate::world) fn trim_route_ends(path: &mut [Vec2], start: Vec2, end: Vec2) {
+    /// level with it on that leg. [r46-fix] And where it lies past that leg,
+    /// beside the corner the route turns at next, it goes on from there. (It
+    /// went back to the start of the block and came by the door again.)
+    pub(in crate::world) fn trim_route_ends(path: &mut Vec<Vec2>, start: Vec2, end: Vec2) {
+        let past = |p: Vec2, a: Vec2, b: Vec2| (p - b).dot(b - a) >= 0.0 && p.distance(b) < ABREAST;
+        while path.len() >= 2 && past(start, path[0], path[1]) {
+            path.remove(0);
+        }
+        while path.len() >= 2 && past(end, path[path.len() - 1], path[path.len() - 2]) {
+            path.pop();
+        }
         let abreast = |p: Vec2, a: Vec2, b: Vec2| -> Option<Vec2> {
             let ab = b - a;
             let len2 = ab.length_squared();
@@ -1357,7 +1384,7 @@ impl World {
             (t > 0.0 && t < 1.0 && at.distance(p) < ABREAST).then_some(at)
         };
         // [r45-crowd] A route of one leg: both doors along it, or one.
-        if let [a, b] = *path {
+        if let [a, b] = path[..] {
             match (abreast(start, a, b), abreast(end, a, b)) {
                 (Some(p), Some(q)) if (q - p).dot(b - a) > 0.0 => (path[0], path[1]) = (p, q),
                 (Some(p), None) => path[0] = p,

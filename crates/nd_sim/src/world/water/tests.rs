@@ -679,6 +679,61 @@ fn ferries_lie_alongside_either_side_of_the_pier() {
     assert!(ship.pose_at(200.0).0.distance(port.berth + port.seaward * 200.0) < 0.01, "on its path out in the river");
 }
 
+/// [r46-fix] From wherever a ferry comes, it goes round the head of its pier and
+/// down the side it lies at, and out again the same way: at no moment is it in
+/// the pier or the pontoon before it. It slid across through both.
+#[test]
+fn a_ferry_goes_round_the_head_of_its_pier() {
+    use super::hulls::{Hull, HullId};
+    for (kind, boat) in [(PortKind::FerryTerminal, ShipKind::Ferry), (PortKind::FerryTerminalLarge, ShipKind::CarFerry)] {
+        let mut w = valley(8);
+        let (p, _, n, width) = river_spot(&w);
+        let id = w.place_port(kind, p + n * (width * 0.5 + 18.0)).expect("terminal");
+        // As on open water: the pier at its full length.
+        let mut port = w.ports.port_of(id).unwrap().clone();
+        let (long, wide) = kind.pier();
+        port.pier[1] = port.pier[0] + port.seaward * long;
+        port.berth = port.pier[1] + port.seaward * 5.0;
+        let body = |at: Vec2, dir: Vec2, len: f32, beam: f32| Hull { id: HullId::Ship(Default::default()), at, dir, len, beam, moving: false, what: "" };
+        let [out, across] = crate::ports::FERRY_PONTOON;
+        let stands = [body((port.pier[0] + port.pier[1]) * 0.5, port.seaward, long, wide), body(port.pier[1] + port.seaward * out * 0.5, port.seaward, out, across)];
+        let len = Ship::length_of(boat);
+        for side in [1.0f32, -1.0] {
+            let quay = port.ferry_quay(len, side);
+            for deg in (-100i32..=100).step_by(10) {
+                let from = port.berth + Vec2::from_angle((deg as f32).to_radians()).rotate(port.seaward) * 400.0;
+                let ship = Ship { kind: boat, berth_s: 400.0, path: vec![from, port.berth], s: 0.0, prev_s: 0.0, speed: 1.0, dwell: 0, port: id, to: Some(id), cargo: Vec::new(), passengers: 0, docked: false, color: 0, remote: None, home: false, quay: Some(quay), boxes_in: 0, boxes_out: 0, cars: 0, riders: Vec::new(), home_quay: None, clear: Default::default() };
+                let mut last = ship.pose_at(150.0).0;
+                for m in 150..=400 {
+                    let (at, dir) = ship.pose_at(m as f32);
+                    let hull = body(at, dir, len, Ship::beam_of(boat));
+                    assert!(!stands.iter().any(|s| hull.overlaps(s, 0.0)), "a {} from {deg} degrees to side {side} is in its pier {} m before it lies", boat.label(), 400 - m);
+                    assert!(at.distance(last) < 4.0, "no jump: {} m from {deg} degrees", at.distance(last));
+                    last = at;
+                }
+                assert!(last.distance(quay.at) < 0.01);
+            }
+        }
+    }
+}
+
+/// [r46-fix] Its lane out ends before the far bank.
+#[test]
+fn a_ferrys_lane_ends_in_the_water() {
+    let mut w = valley(8);
+    let (p, _, n, width) = river_spot(&w);
+    let id = w.place_port(PortKind::FerryTerminal, p + n * (width * 0.5 + 18.0)).expect("terminal");
+    let port = w.ports.port_of(id).unwrap().clone();
+    let len = Ship::length_of(ShipKind::Ferry);
+    let mut quay = port.ferry_quay(len, 1.0);
+    // Far longer than any river is wide.
+    quay.lane = 3000.0;
+    let cut = w.lane_in_water(quay, len);
+    let bow = |lane: f32| quay.at + quay.dir * (lane + len * 0.5);
+    assert!(cut.lane < width && w.landscape.is_water(bow(cut.lane)), "{} m of lane over a river {width} m wide", cut.lane);
+    assert!(!w.landscape.is_water(bow(cut.lane + 8.0)), "as long as the water lets it be");
+}
+
 /// [r19-port2] (Harvey F10/F11) A lorry given a loading bay at the port
 /// drives the truck road round to it first: for `QUAY_DRIVE_MINUTES` it is
 /// "driving the truck road" and the carrier leaves it alone; then the box

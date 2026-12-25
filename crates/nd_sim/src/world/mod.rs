@@ -1200,7 +1200,7 @@ pub struct World {
     pub social: crate::social::Social,
     /// [social] The city's concern of the week, for small talk (hourly).
     /// [review] Saved: skipped, a loaded game talked of nothing else until
-    /// the next :25. A save from before it reads it in `after_load`.
+    /// the next :25. (None: nothing bothers anybody; a load leaves it so.)
     #[serde(default)]
     social_concern: Option<crate::concerns::Concern>,
     /// [committee] The mayor's committee: the pool, the seats, alerts,

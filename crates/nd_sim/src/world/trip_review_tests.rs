@@ -216,8 +216,19 @@ fn a_ride_starts_and_ends_level_with_the_door() {
     // [r45-crowd] A route of one leg, one door or both abreast of it.
     let (a, b) = (Vec2::new(-60.0, 4.0), Vec2::new(100.0, 4.0));
     for (start, end, want) in [(0.0, 120.0, [0.0, 100.0]), (-80.0, 20.0, [-60.0, 20.0]), (0.0, 20.0, [0.0, 20.0]), (20.0, 0.0, [-60.0, 100.0]), (-80.0, 120.0, [-60.0, 100.0])] {
-        let mut path = [a, b];
+        let mut path = vec![a, b];
         World::trim_route_ends(&mut path, Vec2::new(start, -10.0), Vec2::new(end, 12.0));
-        assert_eq!(path.map(|p| p.x), want, "from {start} to {end}");
+        assert_eq!(path.iter().map(|p| p.x).collect::<Vec<_>>(), want, "from {start} to {end}");
+    }
+    // [r46-fix] A door beside the corner the route turns at: on from there, not
+    // back to the start of the block first. The same the other way round.
+    let block = [(-60.0, 4.0), (0.0, 4.0), (6.0, 6.0), (8.0, 12.0), (8.0, 90.0), (30.0, 110.0)].map(|(x, y)| Vec2::new(x, y));
+    let far = Vec2::new(30.0, 120.0);
+    for door in [Vec2::new(3.0, -10.0), Vec2::new(9.0, -8.0), Vec2::new(20.0, 2.0)] {
+        let (mut there, mut back) = (block.to_vec(), block.iter().rev().copied().collect::<Vec<_>>());
+        World::trim_route_ends(&mut there, door, far);
+        World::trim_route_ends(&mut back, far, door);
+        assert!(there[0].x >= 0.0 && there[0].distance(door) < 25.0 && there.contains(&block[4]), "from {door}: {there:?}");
+        assert!(back.last().is_some_and(|p| p.x >= 0.0 && p.distance(door) < 25.0) && back.contains(&block[4]), "to {door}: {back:?}");
     }
 }

@@ -90,7 +90,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         for x in [-7.0f32, -3.0] {
             life_ring(&mut b.geo, Vec3::new(x, ROOF + 0.55, (top.half(x) - 0.10) * s), Vec3::Z * s);
         }
-        for x in [-9.1f32, -4.2, 0.6] {
+        for x in [-9.1f32, -4.6, 0.6] {
             stand(&mut b, Vec3::new(x, ROOF, (top.half(x) - 0.5) * s), Vec3::Z * s);
         }
         stand(&mut b, Vec3::new(8.6, h.sheer(8.6) + 0.04, 1.5 * s), Vec3::new(0.6, 0.0, s));

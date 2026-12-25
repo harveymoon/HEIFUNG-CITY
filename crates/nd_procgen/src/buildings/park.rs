@@ -10,7 +10,7 @@
 use crate::trees::Species;
 use super::parts::*;
 use super::{Ctx, Face, Frame};
-use crate::mesh::MeshData;
+use crate::mesh::{offset_path, MeshData};
 use crate::palette::Palette;
 use crate::people::{Duty, StandIn, Stance};
 use crate::surface::{Geometry, Surface::*};
@@ -112,6 +112,30 @@ impl Park<'_> {
 
     fn clear_of_benches(&self, w: Vec2, margin: f32) -> bool {
         self.layout.benches.iter().all(|(b, _)| b.distance(w) >= margin)
+    }
+
+    /// The paving round a feature, as far as the park's edge allows: how far
+    /// from its middle, and how light. None round most of them.
+    fn paving_round(&self, s: &ParkFeatureSlot) -> Option<(f32, f32)> {
+        let (more, light) = match s.kind {
+            ParkFeature::Fountain => (1.6, 1.2),
+            ParkFeature::Carousel => (1.2, 1.1),
+            ParkFeature::Statue => (1.0, 1.15),
+            ParkFeature::Kiosk | ParkFeature::CommunityCentre | ParkFeature::Cafe => (1.0, 1.05),
+            _ => return None,
+        };
+        let r = (s.radius + more).min(self.room(s.pos) - 0.2);
+        (r > s.radius * 0.6).then_some((r, light))
+    }
+
+    /// Where the paths meet (`nd_sim::park` runs them all to one point), if it
+    /// is well inside the park.
+    fn hub(&self) -> Option<Vec2> {
+        let paths = &self.layout.paths;
+        let hub = *paths.first()?.last()?;
+        let here = |p: &Vec2| p.distance(hub) < 0.05;
+        let shared = paths[1..].iter().any(|p| p.first().is_some_and(here) || p.last().is_some_and(here));
+        (shared && self.inside_world(hub, self.path_width * 0.5) && self.yard.is_none_or(|y| y.distance(hub) >= self.path_width)).then_some(hub)
     }
 }
 
@@ -642,6 +666,91 @@ impl Walk {
     }
 }
 
+/// Where the line from `p` to `q` runs within `half` of the one from `a` to `b`,
+/// between its ends (0 to 1 along it).
+fn over_strip(p: Vec2, q: Vec2, a: Vec2, b: Vec2, half: f32) -> Option<(f32, f32)> {
+    let (len, d) = (a.distance(b), (b - a).normalize_or_zero());
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for (axis, from, to) in [(d, 0.0, len), (d.perp(), -half, half)] {
+        let (s, e) = ((p - a).dot(axis), (q - a).dot(axis));
+        if (e - s).abs() < 1e-5 {
+            if s < from || s > to {
+                return None;
+            }
+            continue;
+        }
+        let (t0, t1) = ((from - s) / (e - s), (to - s) / (e - s));
+        (lo, hi) = (lo.max(t0.min(t1)), hi.min(t0.max(t1)));
+    }
+    (lo < hi).then_some((lo, hi))
+}
+
+/// The same for a round of paving.
+fn over_round(p: Vec2, q: Vec2, at: Vec2, r: f32) -> Option<(f32, f32)> {
+    let (d, l2) = (q - p, p.distance_squared(q).max(1e-9));
+    let t = (at - p).dot(d) / l2;
+    let half = ((r * r - (p + d * t).distance_squared(at)) / l2).max(0.0).sqrt();
+    let (lo, hi) = ((t - half).max(0.0), (t + half).min(1.0));
+    (lo < hi).then_some((lo, hi))
+}
+
+/// The stretches of a line that are not covered: `covers` gives where its
+/// `k`th piece, from `p` to `q`, is (0 to 1 along it).
+fn uncovered(line: &[Vec2], covers: impl Fn(usize, Vec2, Vec2) -> Vec<(f32, f32)>) -> Vec<Vec<Vec2>> {
+    let mut out: Vec<Vec<Vec2>> = Vec::new();
+    let mut run: Vec<Vec2> = Vec::new();
+    let mut end = |run: &mut Vec<Vec2>| {
+        let run = std::mem::take(run);
+        if run.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() > 0.1 {
+            out.push(run);
+        }
+    };
+    for (k, w) in line.windows(2).enumerate() {
+        let mut cut = covers(k, w[0], w[1]);
+        cut.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Free from here on, up to the next cover or the piece's end.
+        let mut at = 0.0f32;
+        for (lo, hi) in cut.into_iter().map(|(lo, hi)| (lo, Some(hi))).chain([(1.0, None)]) {
+            if lo > at {
+                if run.is_empty() {
+                    run.push(w[0].lerp(w[1], at));
+                }
+                run.push(w[0].lerp(w[1], lo));
+            }
+            let Some(hi) = hi else { break };
+            end(&mut run);
+            at = at.max(hi);
+        }
+    }
+    end(&mut run);
+    out
+}
+
+/// The lines of the edging along the paths, `off` from their middles: everywhere
+/// but where the paving goes on, in another path, round the place they meet or
+/// round a feature. (They ran on across one another wherever paths met, and lay
+/// there like beams thrown on a heap.)
+fn edgings(park: &Park, walks: &[Vec<Vec2>], off: f32) -> Vec<Vec<Vec2>> {
+    let half = park.path_width * 0.5;
+    let rounds: Vec<(Vec2, f32)> = park.layout.features.iter().filter_map(|f| park.paving_round(f).map(|p| (f.pos, p.0))).collect();
+    let strips: Vec<(usize, usize, Vec2, Vec2)> = walks.iter().enumerate().flat_map(|(i, w)| w.windows(2).enumerate().map(move |(k, s)| (i, k, s[0], s[1]))).collect();
+    // (Not by the piece of a path the edging runs along, nor the next to it.)
+    let covers = |i: usize, k: usize, p: Vec2, q: Vec2| -> Vec<(f32, f32)> {
+        let others = strips.iter().filter(|s| s.0 != i || s.1.abs_diff(k) > 1);
+        let bends = |s: &(usize, usize, Vec2, Vec2)| [over_strip(p, q, s.2, s.3, half), over_round(p, q, s.2, half), over_round(p, q, s.3, half)];
+        others.flat_map(bends).flatten().chain(rounds.iter().filter_map(|(at, r)| over_round(p, q, *at, *r))).collect()
+    };
+    let along = walks.iter().enumerate().flat_map(|(i, path)| [-off, off].map(|side| (i, offset_path(path, side))));
+    let mut out: Vec<Vec<Vec2>> = along.flat_map(|(i, line)| uncovered(&line, |k, p, q| covers(i, k, p, q))).collect();
+    // Round the outer corner of the place they meet.
+    if let Some(hub) = park.hub() {
+        let mut ring = circle(hub, off, 24, 0.0);
+        ring.push(ring[0]);
+        out.extend(uncovered(&ring, |_, p, q| strips.iter().filter_map(|s| over_strip(p, q, s.2, s.3, off)).chain(rounds.iter().filter_map(|(at, r)| over_round(p, q, *at, *r))).collect()));
+    }
+    out
+}
+
 fn park_paths(g: &mut Geometry, c: &Ctx, park: &Park) {
     let (pal, layout, tier) = (c.palette, park.layout, park.tier);
     let walk = Walk::of(park);
@@ -653,27 +762,24 @@ fn park_paths(g: &mut Geometry, c: &Ctx, park: &Park) {
         None => layout.paths.clone(),
     };
     for path in &walks {
-        if path.len() < 2 {
-            continue;
-        }
         g.part(surface).path_strip(path, 0.0, park.path_width, y, rgba(color));
-        if walk == Walk::Gravel {
-            // A steel edge holding the gravel, a finger proud of the lawn.
-            for side in [-1.0f32, 1.0] {
-                g.part(Metal).path_box(path, side * (park.path_width * 0.5 + 0.01), 0.02, y - 0.03, y + 0.025, rgba(mul(pal.steel, 0.45)));
-            }
-        } else if tier == Tier::High {
-            // [r41-civic] Granite edging, a curb proud of the flags (a flat
-            // strip lay level with them).
-            for side in [-1.0f32, 1.0] {
-                g.part(Stone).path_box(path, side * (park.path_width * 0.5 + 0.1), 0.2, y - 0.02, y + 0.07, rgba(mul(pal.stone, 1.3)));
-            }
-        } else if tier == Tier::Mid {
-            // [r19-photo] A low concrete edging each side: the paving lay
-            // on the lawn as a flat ribbon with nothing at its edge.
-            for side in [-1.0f32, 1.0] {
-                g.part(Concrete).path_box(path, side * (park.path_width * 0.5 + 0.06), 0.12, y - 0.02, y + 0.05, rgba(mul(pal.curb, 1.05)));
-            }
+    }
+    if let Some(hub) = park.hub() {
+        g.part(surface).ground_polygon(&circle(hub, park.path_width * 0.5, 24, 0.0), y, rgba(color));
+    }
+    // What holds the walks, how wide and high, and its color: a steel edge a
+    // finger proud of the lawn round gravel; [r41-civic] granite, a curb proud of
+    // the flags; [r19-photo] low concrete (the paving lay on the lawn as a flat
+    // ribbon with nothing at its edge). Trodden earth has none.
+    let edge = match (walk, tier) {
+        (Walk::Gravel, _) => Some((Metal, 0.02, -0.03, 0.025, mul(pal.steel, 0.45))),
+        (_, Tier::High) => Some((Stone, 0.2, -0.02, 0.07, mul(pal.stone, 1.3))),
+        (_, Tier::Mid) => Some((Concrete, 0.12, -0.02, 0.05, mul(pal.curb, 1.05))),
+        _ => None,
+    };
+    if let Some((of, wide, from, to, color)) = edge {
+        for line in edgings(park, &walks, (park.path_width + wide) * 0.5) {
+            g.part(of).path_box(&line, 0.0, wide, y + from, y + to, rgba(color));
         }
     }
     // Lamps and bins along the paths.
@@ -1134,19 +1240,22 @@ fn trees(g: &mut Geometry, rng: &mut impl Rng, park: &Park, pal: &Palette) {
 /// against the lot here so nothing lands on the neighbours.
 fn feature(g: &mut Geometry, rng: &mut impl Rng, park: &Park, s: &ParkFeatureSlot, pal: &Palette) {
     let (w, r, yaw) = (s.pos, s.radius, s.heading);
+    if let Some((round, light)) = park.paving_round(s) {
+        g.part(Paving).ground_polygon(&circle(w, round, 20, 0.0), 0.045, rgba(mul(pal.paving, light)));
+    }
     match s.kind {
         ParkFeature::Court => court(g, rng, park, w, r, yaw, park.tier, pal),
         ParkFeature::Skatepark => skatepark(g, w, r, yaw, pal),
         ParkFeature::Playground => playground(g, rng, w, r, yaw, park.tier, pal),
         ParkFeature::Pond => water(g, rng, w, r, park.tier, pal, false),
         ParkFeature::Lake => water(g, rng, w, r, park.tier, pal, true),
-        ParkFeature::Fountain => fountain(g, park, w, r, pal),
+        ParkFeature::Fountain => fountain(g, w, r, pal),
         ParkFeature::Bandstand => bandstand(g, park, w, r, yaw, pal),
-        ParkFeature::Carousel => carousel(g, rng, park, w, r, pal),
+        ParkFeature::Carousel => carousel(g, rng, w, r, pal),
         ParkFeature::FerrisWheel => ferris_wheel(g, park, w, r, yaw, pal),
         ParkFeature::Kiosk => kiosk(g, rng, park, w, r, yaw, pal),
         ParkFeature::FlowerBed => flower_bed(g, rng, w, r, pal),
-        ParkFeature::Statue => statue(g, park, w, r, yaw, pal),
+        ParkFeature::Statue => statue(g, w, yaw, pal),
         ParkFeature::DogRun => dog_run(g, w, r, yaw, pal),
         ParkFeature::Lawn => g.part(Lawn).ground_polygon(&circle(w, r, 16, 0.0), 0.045, rgba(super::parts::lot_lawn(mul(pal.foliage, 1.15), w))),
         ParkFeature::CommunityCentre => community_centre(g, rng, park, w, r, yaw, pal),
@@ -1383,12 +1492,8 @@ fn water(g: &mut Geometry, rng: &mut impl Rng, w: Vec2, r: f32, tier: Tier, pal:
     }
 }
 
-fn fountain(g: &mut Geometry, park: &Park, w: Vec2, r: f32, pal: &Palette) {
+fn fountain(g: &mut Geometry, w: Vec2, r: f32, pal: &Palette) {
     let stone = mul(pal.stone, 1.4);
-    let apron = (r + 1.6).min(park.room(w) - 0.2);
-    if apron > r {
-        g.part(Paving).ground_polygon(&circle(w, apron, 20, 0.0), 0.045, rgba(mul(pal.paving, 1.2)));
-    }
     // [r19-photo] A basin with a rim and water standing in it below the
     // rim (lit like the ground, not glowing), not a solid stone drum with a glowing
     // lid: by day the "water" glowed flat cyan.
@@ -1439,13 +1544,9 @@ fn bandstand(g: &mut Geometry, park: &Park, w: Vec2, r: f32, yaw: f32, pal: &Pal
     g.part(Glow).boxed(Vec3::new(w.x, 6.5, w.y), Vec3::new(0.3, 0.6, 0.3), 0.0, rgba(mul(pal.lamp, 0.9)));
 }
 
-fn carousel(g: &mut Geometry, rng: &mut impl Rng, park: &Park, w: Vec2, r: f32, pal: &Palette) {
+fn carousel(g: &mut Geometry, rng: &mut impl Rng, w: Vec2, r: f32, pal: &Palette) {
     let a = pick(rng, &pal.awning_colors);
     let b = pick(rng, &pal.awning_colors);
-    let apron = (r + 1.2).min(park.room(w) - 0.2);
-    if apron > r {
-        g.part(Paving).ground_polygon(&circle(w, apron, 16, 0.0), 0.045, rgba(mul(pal.paving, 1.1)));
-    }
     g.part(Wood).cylinder(w, r, r, 0.0, 0.5, 16, rgba(mul(pal.wood, 1.1)));
     g.part(Metal).cylinder(w, 0.45, 0.45, 0.5, 4.6, 10, rgba(pal.metal_paint(0)));
     // Striped canopy from alternating wedges.
@@ -1515,10 +1616,6 @@ fn ferris_wheel(g: &mut Geometry, park: &Park, w: Vec2, r: f32, yaw: f32, pal: &
 fn kiosk(g: &mut Geometry, rng: &mut impl Rng, park: &Park, w: Vec2, r: f32, yaw: f32, pal: &Palette) {
     let d = Vec2::from_angle(yaw);
     let n = d.perp();
-    let apron = (r + 1.0).min(park.room(w) - 0.2);
-    if apron > r * 0.5 {
-        g.part(Paving).ground_polygon(&circle(w, apron, 14, 0.0), 0.045, rgba(mul(pal.paving, 1.05)));
-    }
     let k = w - d * (r * 0.35);
     g.part(Glass).boxed(Vec3::new(k.x, 1.4, k.y), Vec3::new(3.0, 2.8, 2.4), yaw, rgba(pick(rng, &pal.glass)));
     g.part(Glow).boxed(Vec3::new(k.x, 1.5, k.y), Vec3::new(2.4, 1.3, 1.9), yaw, rgba(mul(pal.window_warm, 0.6)));
@@ -1569,12 +1666,8 @@ fn flower_bed(g: &mut Geometry, rng: &mut impl Rng, w: Vec2, r: f32, pal: &Palet
     }
 }
 
-fn statue(g: &mut Geometry, park: &Park, w: Vec2, r: f32, yaw: f32, pal: &Palette) {
+fn statue(g: &mut Geometry, w: Vec2, yaw: f32, pal: &Palette) {
     let stone = mul(pal.stone, 1.5);
-    let apron = (r + 1.0).min(park.room(w) - 0.2);
-    if apron > r * 0.5 {
-        g.part(Paving).ground_polygon(&circle(w, apron, 12, 0.0), 0.045, rgba(mul(pal.paving, 1.15)));
-    }
     g.part(Stone).boxed(Vec3::new(w.x, 0.7, w.y), Vec3::new(1.6, 1.4, 1.6), yaw, rgba(stone));
     g.part(Stone).boxed(Vec3::new(w.x, 1.5, w.y), Vec3::new(1.2, 0.2, 1.2), yaw, rgba(mul(stone, 1.05)));
     let bronze = pal.bronze;
@@ -1621,19 +1714,10 @@ fn dog_run(g: &mut Geometry, w: Vec2, r: f32, yaw: f32, pal: &Palette) {
 
 // ── [r8-parks] a big park's own buildings and grounds ────────────────────────
 
-/// A paved apron round a building, as far as the park's edge allows.
-fn apron(g: &mut Geometry, park: &Park, w: Vec2, r: f32, pal: &Palette) {
-    let a = (r + 1.0).min(park.room(w) - 0.3);
-    if a > r * 0.6 {
-        g.part(Paving).ground_polygon(&circle(w, a, 18, 0.0), 0.046, rgba(mul(pal.paving, 1.05)));
-    }
-}
-
 /// The community centre: a low hall facing the path, its front lit, a
 /// canopy over the door, plant on the roof. On cheap land it is bare
 /// concrete with its shutters tagged; dearer, brick or panels and glass.
 fn community_centre(g: &mut Geometry, rng: &mut impl Rng, park: &Park, w: Vec2, r: f32, yaw: f32, pal: &Palette) {
-    apron(g, park, w, r, pal);
     let d = Vec2::from_angle(yaw);
     let n = d.perp();
     let (d3, n3) = (Vec3::new(d.x, 0.0, d.y), Vec3::new(n.x, 0.0, n.y));
@@ -1692,7 +1776,6 @@ fn community_centre(g: &mut Geometry, rng: &mut impl Rng, park: &Park, w: Vec2, 
 /// A café: a glass pavilion under a flat roof with a striped awning to
 /// the path, tables and parasols out front.
 fn cafe(g: &mut Geometry, rng: &mut impl Rng, park: &Park, w: Vec2, r: f32, yaw: f32, pal: &Palette) {
-    apron(g, park, w, r, pal);
     let d = Vec2::from_angle(yaw);
     let n = d.perp();
     let (d3, n3) = (Vec3::new(d.x, 0.0, d.y), Vec3::new(n.x, 0.0, n.y));
@@ -2493,5 +2576,72 @@ fn feature_grain(g: &mut Geometry, c: &Ctx, park: &Park, s: &ParkFeatureSlot, cl
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A park with ways in from three sides, a path of its own across the others
+    /// and a fountain by one of them.
+    fn layout(tier: Tier) -> ParkLayout {
+        let entrances = vec![Vec2::new(-40.0, 5.0), Vec2::new(40.0, -12.0), Vec2::new(8.0, 30.0)];
+        let hub = Vec2::new(2.0, 3.0);
+        let mut l = ParkLayout::bare(tier, entrances.clone(), 4800.0);
+        l.paths = entrances.iter().map(|e| vec![*e, hub]).collect();
+        l.paths.push(vec![Vec2::new(-30.0, -20.0), Vec2::new(-12.0, 8.0), Vec2::new(-20.0, 25.0)]);
+        l.features.push(ParkFeatureSlot { kind: ParkFeature::Fountain, pos: Vec2::new(24.0, -7.0), radius: 3.0, heading: 0.0 });
+        l
+    }
+
+    fn park(layout: &ParkLayout) -> Park<'_> {
+        let lot = vec![Vec2::new(-40.0, -30.0), Vec2::new(40.0, -30.0), Vec2::new(40.0, 30.0), Vec2::new(-40.0, 30.0)];
+        let open_edges = open_stretches(&lot, &[]);
+        Park { layout, tier: layout.tier, lot, open_edges, path_width: nd_sim::park::path_width(layout.tier), overhead: &[], yard: None }
+    }
+
+    /// Where paths meet or cross, and at the paving round a fountain, their edging
+    /// stops; everywhere else both sides of every path keep theirs.
+    #[test]
+    fn no_edging_lies_across_a_path() {
+        for tier in [Tier::Mid, Tier::High] {
+            let l = layout(tier);
+            let p = park(&l);
+            let half = p.path_width * 0.5;
+            let lines = edgings(&p, &l.paths, half + 0.06);
+            let (round, _) = p.paving_round(&l.features[0]).expect("a fountain stands on paving");
+            for q in lines.iter().flat_map(|l| l.windows(2)).flat_map(|w| (0..=40).map(|i| w[0].lerp(w[1], i as f32 / 40.0))) {
+                assert!(p.path_distance(q) > half - 0.01, "{tier:?}: edging on a path at {q}");
+                assert!(q.distance(l.features[0].pos) > round - 0.01, "{tier:?}: edging on the paving round the fountain at {q}");
+            }
+            let long = |l: &[Vec2]| l.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+            let (all, kept) = (2.0 * l.paths.iter().map(|p| long(p)).sum::<f32>(), lines.iter().map(|l| long(l)).sum::<f32>());
+            assert!(kept > all * 0.8 && kept < all * 0.97, "{tier:?}: {kept:.1} m of edging along {all:.1} m of sides");
+        }
+    }
+
+    /// Two paths that meet at a corner have it rounded, and the edging goes round
+    /// it without a gap.
+    #[test]
+    fn a_corner_is_rounded_and_edged() {
+        let mut l = layout(Tier::High);
+        let hub = Vec2::new(0.0, 0.0);
+        l.paths = vec![vec![Vec2::new(-40.0, 0.0), hub], vec![Vec2::new(0.0, 30.0), hub]];
+        l.features.clear();
+        let p = park(&l);
+        assert_eq!(p.hub(), Some(hub));
+        let half = p.path_width * 0.5;
+        let lines = edgings(&p, &l.paths, half + 0.1);
+        // Two outer sides, two inner ones and the round between the outer ones.
+        assert_eq!(lines.len(), 5, "{lines:?}");
+        let gap = |q: Vec2| lines.iter().flat_map(|l| l.windows(2)).map(|w| q.distance(project(q, w[0], w[1]))).fold(f32::MAX, f32::min);
+        for i in 0..=20 {
+            let a = -FRAC_PI_2 + i as f32 / 20.0 * FRAC_PI_2;
+            assert!(gap(hub + Vec2::from_angle(a) * (half + 0.1)) < 0.03, "no edging at {:.0} degrees", a.to_degrees());
+        }
+        // One that ends at a gate of its own is no place to meet at.
+        l.paths.pop();
+        assert_eq!(park(&l).hub(), None);
     }
 }

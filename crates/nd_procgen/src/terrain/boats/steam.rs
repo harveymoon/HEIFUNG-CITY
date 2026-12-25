@@ -121,7 +121,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
 
     for s in [-1.0f32, 1.0] {
         for x in [-7.2f32, -4.8, 4.4, 9.2] {
-            stand(&mut b, Vec3::new(x, PROMENADE, (over(x) - 0.42).min(1.6 + (10.2 - x) * 0.5) * s), Vec3::Z * s);
+            stand(&mut b, Vec3::new(x, PROMENADE, (deck.half(x) - 0.42) * s), Vec3::Z * s);
         }
         stand(&mut b, Vec3::new(11.8, h.sheer(11.8) + 0.05, 0.55 * s), Vec3::new(0.8, 0.0, s));
         life_ring(&mut b.geo, Vec3::new(-5.8, PROMENADE + 0.55, (over(-5.8) - 0.06) * s), Vec3::Z * s);

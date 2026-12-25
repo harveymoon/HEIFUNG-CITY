@@ -1266,6 +1266,54 @@ mod tests {
         }
     }
 
+    /// [r46-fix] (Harvey, 2026-12-25: "a biker halfway thru a wall") Where steps
+    /// go down to a beach from a street on a slope its guard wall is open, as
+    /// wide as they are, and closed at both sides of the opening.
+    #[test]
+    fn a_guard_wall_is_open_where_steps_go_down_to_a_beach() {
+        use nd_sim::walk::{Flight, GroundSteps, BEACH_STEPS_HALF};
+        for turn in [0.0f32, 12.0, -12.0] {
+            let mut w = laid(&[(&[(-90.0, -120.0, 7.0), (0.0, -120.0, 7.0), (90.0, -120.0, 7.0)], 2, 2)], false);
+            assert!(held(&w, nd_sim::landscape::Hold::Bench) >= 1);
+            let whole = crate::terrain::earthwork_wall_pieces(&w);
+            // (The street's own: a new city has highways on fills as well.)
+            let near = |r: &&Vec<crate::terrain::WallPiece>| r.iter().all(|p| p.a.distance(Vec2::new(0.0, -120.0)) < 110.0);
+            let run = whole.iter().filter(near).filter(|r| r[0].outer_foot.is_some()).max_by_key(|r| r.len()).expect("a wall over a drop");
+            assert!(run.len() >= 5, "a long one");
+            // From the edge of the sidewalk, not at the end of a piece; straight
+            // down, or a little aslant.
+            let p = run[run.len() / 2].clone();
+            let (along, line) = ((p.b - p.a).normalize(), p.a.lerp(p.b, 0.2) - p.out * 0.3);
+            let down = Vec2::from_angle(turn.to_radians()).rotate(p.out);
+            w.walk.steps = GroundSteps::of([(nd_sim::zoning::LotId::default(), Flight { a: line, za: p.top_a - 0.74, b: line + down * 5.0, zb: p.top_a - 4.0 })].into_iter());
+            let open = crate::terrain::earthwork_wall_pieces(&w);
+            let length = |runs: &[Vec<crate::terrain::WallPiece>]| runs.iter().flatten().map(|p| p.a.distance(p.b)).sum::<f32>();
+            let gone = length(&whole) - length(&open);
+            assert!(gone > 2.0 * BEACH_STEPS_HALF - 0.01 && gone < 2.0 * BEACH_STEPS_HALF + 0.4, "{turn}: {gone:.2} m of wall left out");
+            assert_eq!(open.len(), whole.len() + 1, "{turn}: it goes on past the steps");
+            // Whoever comes down them touches no wall.
+            for q in open.iter().flatten().flat_map(|p| (0..=40).flat_map(move |k| [0.0, 0.5, 1.0].map(|d| p.a.lerp(p.b, k as f32 / 40.0) + p.out * p.back * d))) {
+                let rel = q - line;
+                assert!(!(-0.5..3.0).contains(&rel.dot(down)) || rel.perp_dot(down).abs() > BEACH_STEPS_HALF - 0.02, "{turn}: wall {:.2} m beside the middle of the steps", rel.perp_dot(down).abs());
+            }
+            // Its ends there are closed, from the top to the ground outside.
+            let mut g = crate::surface::Geometry::default();
+            crate::terrain::earthwork_walls(&w, &crate::lot_ground::TerrainProbe::new(&w), &mut g, [0.5; 3]);
+            let ends: Vec<&crate::terrain::WallPiece> = open.iter().flatten().filter(|q| [q.a, q.b].iter().any(|e| (*e - p.a).dot(along).abs() < 6.0 && whole.iter().flatten().all(|o| o.a.distance(*e) > 0.01 && o.b.distance(*e) > 0.01))).collect();
+            assert_eq!(ends.len(), 2, "{turn}");
+            for q in ends {
+                let (e, top, foot, n) = if q.a.distance(line) < q.b.distance(line) { (q.a, q.top_a, q.outer_foot.unwrap().0, -along) } else { (q.b, q.top_b, q.outer_foot.unwrap().1, along) };
+                let middle = e + q.out * (q.back * 0.5);
+                let closed = g.iter().flat_map(|(_, m)| m.positions.chunks_exact(4).zip(m.normals.chunks_exact(4))).any(|(c, up)| {
+                    let (lo, hi) = (c.iter().map(|v| v[1]).fold(f32::MAX, f32::min), c.iter().map(|v| v[1]).fold(f32::MIN, f32::max));
+                    let mid = c.iter().map(|v| Vec2::new(v[0], v[2])).sum::<Vec2>() * 0.25;
+                    mid.distance(middle) < 0.05 && Vec2::new(up[0][0], up[0][2]).dot(n) > 0.99 && lo <= foot + 0.01 && hi >= top - 0.01
+                });
+                assert!(closed, "{turn}: the wall stands open at {e}");
+            }
+        }
+    }
+
     /// [r44-bends] A narrow street that turns right back over a wide one as it
     /// climbs: its bench's floor and strips stay under the wide one's lanes on
     /// both of its sides.

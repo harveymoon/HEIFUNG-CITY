@@ -56,7 +56,8 @@ pub(super) fn swept(m: &mut MeshData, path: &[(Vec3, f32)], sides: usize, color:
         rows.push(round.iter().map(|o| *p + *o * *r).collect::<Vec<_>>());
         out.push(round);
     }
-    curved(m, &rows, Grain::Up, |r, c| out[r][c], |_, _, _| color);
+    // (The grain of painted timber lies across its texture.)
+    curved(m, &rows, Grain::Along, |r, c| out[r][c], |_, _, _| color);
 }
 
 /// A mast or a pole, thinner toward its closed head: each end and how thick
@@ -185,7 +186,7 @@ pub(super) fn tire(g: &mut Geometry, at: Vec3, out: Vec3, up: f32) {
 /// `k` its light against a street lamp's.
 pub(super) fn lamp(b: &mut BoatModel, at: Vec3, rgb: Rgb, k: f32) {
     let stem = meets(&b.geo, at + Vec3::Y * 0.02, Vec3::Y, 1.6).filter(|d| *d > 0.08);
-    b.geo.part(Surface::Glow).boxed(at, Vec3::new(0.17, 0.07, 0.17), 0.0, night(rgb));
+    b.geo.part(Surface::Glow).tube_capped(at - Vec3::Y * 0.035, at + Vec3::Y * 0.035, 0.092, 8, true, false, night(rgb));
     b.geo.lod(Lod::Close, |g| {
         let m = g.part(Surface::Matte);
         let turned = |m: &mut MeshData, rings: [(f32, f32); 3], c: Rgb| swept(m, &rings.map(|(y, r)| (at + Vec3::Y * y, r)), 8, c);
@@ -641,7 +642,9 @@ pub(super) fn helm(b: &mut BoatModel, at: Vec3, yaw: f32, wood: Rgb, paint: Rgb)
     b.geo.lod(Lod::Close, |g| {
         g.part(Surface::Trim).boxed(at + f * 0.78 + Vec3::Y * 0.50, Vec3::new(0.34, 1.0, 1.5), yaw, rgba(paint));
         g.part(Surface::Trim).boxed(at + f * 0.76 + Vec3::Y * 1.015, Vec3::new(0.42, 0.03, 1.56), yaw, rgba(wood));
-        g.part(Surface::Glow).boxed(at + f * 0.70 + s * 0.45 + Vec3::Y * 1.09, Vec3::new(0.03, 0.12, 0.30), yaw, night([0.10, 0.55, 0.30]));
+        let screen = at + f * 0.72 + s * 0.45 + Vec3::Y * 1.115;
+        g.part(Surface::Matte).boxed(screen, Vec3::new(0.07, 0.17, 0.35), yaw, rgba(SOOT));
+        g.part(Surface::Glow).boxed(screen - f * 0.036, Vec3::new(0.006, 0.12, 0.30), yaw, night([0.10, 0.55, 0.30]));
         let hub = at + f * 0.52 + Vec3::Y * 1.0;
         ring(g.part(Surface::Trim), hub, f, 0.33, 0.020, 1.0, [16, 5], |_| wood);
         for k in 0..3 {

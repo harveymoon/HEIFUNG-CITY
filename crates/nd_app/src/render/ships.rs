@@ -64,11 +64,20 @@ fn look(kind: ShipKind, l: Livery) -> BoatLook {
 fn passengers(w: &World, s: &Ship) -> Vec<Who> {
     let mut named: Vec<Who> = s.riders.iter().map(|c| Who::Citizen(*c)).collect();
     // Coming back from a town off the map: they get off at this pier.
-    if s.remote.is_some() && s.s > s.berth_s {
+    if next_in(&w.ports.ships, s) {
         named.extend(w.ferry_coming_home(s.port).map(Who::Citizen));
         named.extend(w.ferry_visitors(s.port).map(Who::Visitor));
     }
     aboard(named, s.passengers)
+}
+
+/// `s` is the next boat in at its terminal from a town off the map: all the
+/// sim knows to be on their way there are aboard it, and nobody on the one
+/// behind it (they sat in both).
+fn next_in(ships: &slotmap::SlotMap<ShipId, Ship>, s: &Ship) -> bool {
+    let back = |o: &Ship| o.port == s.port && o.remote.is_some() && !o.home && o.s > o.berth_s;
+    let to_go = |o: &Ship| nd_sim::geom::path_length(&o.path) - o.s;
+    back(s) && !ships.values().any(|o| back(o) && to_go(o) < to_go(s))
 }
 
 /// `counted` people, those known by name among them.

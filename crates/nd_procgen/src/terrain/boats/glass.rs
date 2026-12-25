@@ -92,8 +92,8 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         let gate = super::gates(Livery::Glass)[0];
         gangway(&mut b, Vec3::new(gate, y0, wide(gate) * s), 0.95, QUAY, super::PIER, p.trim, p.trim);
         life_ring(&mut b.geo, Vec3::new(-12.51, y0 + 0.55, 2.2 * s), -Vec3::X);
-        for x in [-11.6f32, -10.2, 0.0, 4.4, 6.9] {
-            stand(&mut b, Vec3::new(x, y0, if x < -9.0 { 3.35 } else { deck.half(x) - 0.30 } * s), Vec3::Z * s);
+        for (x, z) in [(-11.6f32, 3.35), (-10.2, 3.35), (0.0, 3.57), (8.5, 2.80)] {
+            stand(&mut b, Vec3::new(x, y0, z * s), Vec3::Z * s);
         }
         stand(&mut b, Vec3::new(9.55, y0, 0.7 * s), Vec3::X);
         stand(&mut b, Vec3::new(-12.2, y0, 1.2 * s), -Vec3::X);
@@ -128,6 +128,34 @@ pub(super) struct Shell {
 }
 
 impl Shell {
+    /// The door aft: two leaves of glass that slide apart, in a portal as deep
+    /// as the wall leans in.
+    fn door(&self, b: &mut BoatModel, p: &Paint) {
+        let at = |x: f32, y: f32, z: f32| Vec3::new(self.x[0] + x, self.foot + y, z);
+        let leaf = mix(p.accent, p.trim, 0.3);
+        let m = b.geo.part(Surface::Trim);
+        m.boxed(at(0.19, 2.09, 0.0), Vec3::new(0.52, 0.09, 1.70), 0.0, rgba(p.trim));
+        for s in [-1.0f32, 1.0] {
+            m.boxed(at(0.19, 1.035, 0.80 * s), Vec3::new(0.52, 2.02, 0.10), 0.0, rgba(p.trim));
+        }
+        b.geo.part(Surface::Glass).boxed(at(0.0, 1.035, 0.0), Vec3::new(0.02, 1.98, 1.46), 0.0, rgba([0.045, 0.065, 0.075]));
+        b.geo.lod(Lod::Near, |g| {
+            let m = g.part(Surface::Matte);
+            for s in [-1.0f32, 1.0] {
+                for (z, wide) in [(0.035f32, 0.066f32), (0.715, 0.07)] {
+                    m.boxed(at(-0.01, 1.035, z * s), Vec3::new(0.05, 2.0, wide), 0.0, rgba(leaf));
+                }
+                for (y, high) in [(0.115f32, 0.16f32), (1.995, 0.08)] {
+                    m.boxed(at(-0.01, y, 0.374 * s), Vec3::new(0.05, high, 0.612), 0.0, rgba(leaf));
+                }
+                rod(m, at(-0.075, 0.80, 0.045 * s), at(-0.075, 1.35, 0.045 * s), 0.013, 5, STEEL);
+                for y in [0.84f32, 1.31] {
+                    rod(m, at(-0.03, y, 0.045 * s), at(-0.075, y, 0.045 * s), 0.009, 4, STEEL);
+                }
+            }
+        });
+    }
+
     /// Builds it, and says how high its roof lies.
     pub fn build(&self, b: &mut BoatModel, p: &Paint) -> f32 {
         let white = p.upper;
@@ -144,7 +172,7 @@ impl Shell {
         sheet(b.geo.part(Surface::Trim), &[moved(&base, -0.05, 0.0), moved(&sill, -0.05, 0.0)], Grain::Along, |c| -away[c], |_, _, _| mul(white, 0.8));
         b.geo.part(Surface::Matte).cap(&moved(&base, -0.05, 0.02)[..base.len() - 1], Vec3::Y, rgba(mul(p.trim, 0.7)));
         panes(b, &sill, &head, 2.2, 0.055, p.trim, mul(p.lamp, 0.55));
-        b.geo.part(Surface::Matte).boxed(Vec3::new(x0 - 0.02, self.foot + 1.05, 0.0), Vec3::new(0.06, 2.0, 1.5), 0.0, rgba(mix(p.accent, p.trim, 0.3)));
+        self.door(b, p);
         let y = self.foot + self.pane[1];
         let line = Plan { x: [x0 - self.wing, x1 - self.rake + 0.45], ends: [(1.6, 0.72), (self.nose - 0.4, 0.26)], wide: &w }.line(y);
         roof(&mut b.geo, Surface::Matte, &line, 0.10, 0.13, CROWN - 0.13, white, p.trim, mul(white, 0.9));

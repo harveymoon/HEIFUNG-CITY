@@ -409,9 +409,10 @@ fn junk(p: &Paint, paint: u8) -> BoatModel {
     }
     mast(&mut b.geo, Vec3::new(0.85, main - 0.05, 0.0), 0.22, 0.03, STEEL);
     Gear { at: Vec3::new(0.9, 2.5, 0.0), top: main, boom: if sails { 3.4 } else { 4.6 }, stern: Vec3::new(-7.3, poop + 0.5, 0.0), deck, heap: (Vec3::new(0.55, deck, 1.30), 0.50), wood: mul(teak, 1.15), net: NETS[paint as usize % 4] }.fit(&mut b);
-    // The net on the booms is worked from the waist here, not over the poop.
+    // The net on the booms is worked from the waist here, not over the poop,
+    // forward of the ladder.
     for s in [1.0f32, -1.0] {
-        b.places.push(Place { at: Vec3::new(-1.9, deck, 1.35 * s), yaw: PI * 0.5 * s, post: Post::Haul });
+        b.places.push(Place { at: Vec3::new(-1.35, deck, 1.35 * s), yaw: PI * 0.5 * s, post: Post::Haul });
     }
     mender(&mut b, Vec3::new(4.35, deck + 0.02, 1.15), PI * 0.9, teak);
     mender(&mut b, Vec3::new(3.9, deck + 0.02, -1.25), PI * 0.55, teak);
