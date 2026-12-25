@@ -107,14 +107,13 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         for (x, z) in [(-1.9f32, 1.9f32), (-1.9, -1.9), (1.7, 1.7), (1.7, -1.7)] {
             rod(m, foot + Vec3::new(-0.12 + 0.2 * x.signum(), tall * 0.80, 0.24 * z.signum()), foot + Vec3::new(x, 0.03, z), 0.014, 4, STEEL);
         }
-        rod(m, foot + Vec3::new(0.47, 0.1, 0.0), foot + Vec3::new(0.32, tall * 0.78, 0.0), 0.040, 6, GOLD);
-        rod(m, foot + Vec3::new(0.32, tall * 0.78, 0.0), foot + Vec3::new(0.32, tall * 0.88, 0.0), 0.070, 8, GOLD);
+        whistle(m, foot + Vec3::new(0.60, 0.02, 0.0), foot + Vec3::new(0.32, tall * 0.78, 0.0), 0.040, GOLD);
     });
     cowl(&mut b.geo, Vec3::new(-0.2, PROMENADE, 1.1), 1.0, 0.16, 0.0, cream, p.accent);
     cowl(&mut b.geo, Vec3::new(-0.2, PROMENADE, -1.1), 1.0, 0.16, 0.0, cream, p.accent);
     // Pole masts fore and aft, raked with the funnel.
     let m = b.geo.part(Surface::Trim);
-    swept(m, &[(Vec3::new(10.6, h.sheer(10.6), 0.0), 0.09), (Vec3::new(10.2, 6.6, 0.0), 0.045)], 7, mul(p.wood, 1.2));
+    pole(m, (Vec3::new(10.6, h.sheer(10.6), 0.0), 0.09), (Vec3::new(10.2, 6.6, 0.0), 0.045), 7, mul(p.wood, 1.2));
     mast(&mut b.geo, Vec3::new(10.2, 6.55, 0.0), 0.34, 0.03, GOLD);
     ensign(&mut b.geo, Vec3::new(-13.0, h.sheer(-13.0) + 0.7, 0.0), 1.8, p.accent, p.wood);
     side_lights(&mut b.geo, 1.75, PROMENADE + 1.35, 3.62);
@@ -176,6 +175,7 @@ pub(super) fn paddle_box(b: &mut BoatModel, s: f32, w: &Wheel, p: &Paint) {
     sheet(m, &[arc(w.r * 0.90, w.out[1] + 0.02), arc(w.r + 0.03, w.out[1] + 0.02)], Grain::Along, |_| Vec3::Z * s, |_, _, _| GOLD);
     m.cap(&arc(w.r, w.out[1]), Vec3::Z * s, rgba(p.trim));
     // The boss, and the louvers fanning out of it.
+    sheet(m, &[arc(w.r * 0.25, w.out[1]), arc(w.r * 0.25, w.out[1] + 0.045)], Grain::Up, away, |_, _, _| GOLD);
     m.cap(&arc(w.r * 0.25, w.out[1] + 0.045), Vec3::Z * s, rgba(GOLD));
     m.cap(&arc(w.r * 0.20, w.out[1] + 0.06), Vec3::Z * s, rgba(p.accent));
     b.geo.lod(Lod::Near, |g| {

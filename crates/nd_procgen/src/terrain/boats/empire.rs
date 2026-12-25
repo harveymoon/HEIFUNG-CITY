@@ -122,15 +122,14 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     stack(b.geo.part(Surface::Rust), base, 0.0, &[(0.0, 1.12, 1.12, SOOT), (0.22, 0.98, 0.98, p.body), (tall * 0.42, 0.95, 0.95, p.trim), (tall * 0.47, 0.95, 0.95, p.accent), (tall * 0.70, 0.94, 0.94, p.trim), (tall * 0.75, 0.94, 0.94, SOOT), (tall - 0.14, 0.93, 0.93, SOOT), (tall - 0.13, 1.0, 1.0, SOOT), (tall, 1.0, 1.0, SOOT)], 0.09, 22);
     b.geo.lod(Lod::Near, |g| {
         let m = g.part(Surface::Matte);
-        rod(m, base + Vec3::new(1.15, 0.0, 0.0), base + Vec3::new(1.12, tall * 0.92, 0.0), 0.05, 6, [0.52, 0.36, 0.12]);
-        rod(m, base + Vec3::new(1.12, tall * 0.92, 0.0), base + Vec3::new(1.12, tall * 0.99, 0.0), 0.085, 8, [0.52, 0.36, 0.12]);
+        whistle(m, base + Vec3::new(1.15, 0.0, 0.0), base + Vec3::new(1.12, tall * 0.90, 0.0), 0.05, [0.52, 0.36, 0.12]);
     });
     for (x, z) in [(3.0f32, 2.1f32), (-3.0, -2.1), (3.0, -2.1), (-3.0, 2.1)] {
         cowl(&mut b.geo, Vec3::new(x, HURRICANE, z * 0.25), 0.95, 0.17, if x > 0.0 { 0.0 } else { std::f32::consts::PI }, mix(ochre, p.trim, 0.3), p.accent);
         stand(&mut b, Vec3::new(x * 2.95, HURRICANE, z), Vec3::Z * z.signum());
     }
     mast(&mut b.geo, Vec3::new(5.6, HURRICANE, 0.0), 7.05 - HURRICANE, 0.05, p.trim);
-    side_lights(&mut b.geo, 7.3, HURRICANE + 1.95, 1.20);
+    side_lights(&mut b.geo, 7.2, HURRICANE + 2.75, 1.19);
     lamps(&mut b, &[-8.4, -5.2, 5.2, 8.4], &[-1.9, 1.9], HURRICANE - 0.18, h.deck + 0.06, 3.3, [mul(p.wood, 0.75), ochre], p.lamp, 0.051, &[-6.8, 6.8]);
     for x in [-3.6f32, 3.6] {
         for z in [-2.6f32, 2.6] {
@@ -156,11 +155,15 @@ fn wall(b: &mut BoatModel, line: &[Vec3], p: &Paint) {
     for (y0, y1) in [(0.02, sill), (head, top)] {
         sheet(m, &[moved(line, -0.07, y0), moved(line, -0.07, y1)], Grain::Along, |c| -away[c], |_, _, _| mul(p.wood, 1.2));
     }
-    windows(b, line, sill, head, 0.92, p.trim, mul(p.lamp, 0.5));
+    let mut posts = windows(b, line, sill, head, 0.92, p.trim, mul(p.lamp, 0.5));
+    let last = line[line.len() - 1] + Vec3::Y * head;
+    if posts.last().is_some_and(|q| q.distance(last) > 0.2) {
+        posts.push(last);
+    }
     b.geo.lod(Lod::Near, |g| {
         // The corners over each pane, cut to an arch.
-        for w in paces(line, 0.92).windows(2) {
-            let (a, z) = (w[0].0 + Vec3::Y * head, w[1].0 + Vec3::Y * head);
+        for w in posts.windows(2) {
+            let (a, z) = (w[0], w[1]);
             let out = Vec3::Z * a.z.signum();
             let d = z - a;
             for (c, e) in [(a, 1.0f32), (z, -1.0)] {

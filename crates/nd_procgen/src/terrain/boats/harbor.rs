@@ -107,7 +107,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
 
     // ── mast, bunting, flag ──
     let (foot_of_mast, head) = (Vec3::new(4.55, h.sheer(4.5), 0.0), Vec3::new(4.35, 6.98, 0.0));
-    swept(b.geo.part(Surface::Trim), &[(foot_of_mast, 0.10), (head, 0.055)], 7, mul(p.wood, 1.15));
+    pole(b.geo.part(Surface::Trim), (foot_of_mast, 0.10), (head, 0.055), 7, mul(p.wood, 1.15));
     mast(&mut b.geo, head - Vec3::Y * 0.05, 0.10, 0.03, p.trim);
     let bow = h.skin(1.0, h.sheer(13.3), 1.0).with_z(0.0) + Vec3::Y * 0.9;
     let stern = h.skin(-1.0, h.sheer(-13.3), 1.0).with_z(0.0) + Vec3::Y * 0.5;

@@ -139,10 +139,15 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     b
 }
 
-/// Solar panels in their frames: `nu` rows between two `x`, one column at each
-/// of `zs`, on a flat roof at `y`.
+/// Solar panels in their frames on rails: `nu` rows between two `x`, one
+/// column at each of `zs`, on a flat roof at `y`.
 pub(super) fn cells(b: &mut BoatModel, x: [f32; 2], zs: &[f32], y: f32, nu: usize) {
     let step = (x[1] - x[0] - 0.7) / nu as f32;
+    b.geo.lod(Lod::Near, |g| {
+        for z in zs.iter().flat_map(|z| [z - 0.5, z + 0.5]) {
+            g.part(Surface::Matte).boxed_open(Vec3::new((x[0] + x[1]) * 0.5, y + 0.022, z), Vec3::new(x[1] - x[0] - 0.5, 0.044, 0.05), 0.0, rgba([0.34, 0.35, 0.36]));
+        }
+    });
     for u in 0..nu {
         for (v, z) in zs.iter().enumerate() {
             let tone = 0.85 + (hash2(0x501A, (u * 7 + v) as u64) % 40) as f32 * 0.01;

@@ -8,6 +8,7 @@
 
 use crate::color::rgba;
 use crate::mesh::MeshData;
+use crate::surface::{Geometry, Surface};
 use glam::Vec3;
 
 pub(super) type Rgb = [f32; 3];
@@ -189,18 +190,21 @@ pub(super) fn paces(line: &[Vec3], step: f32) -> Vec<(Vec3, Vec3)> {
 }
 
 /// A plate standing on a line, `h` high and `thick` through: its face
-/// outward, the one inward, and the edge on top.
-pub(super) fn plate(m: &mut MeshData, line: &[Vec3], h: f32, thick: f32, grain: Grain, [out, inn]: [Rgb; 2]) {
+/// outward, the one inward, and the edge on top. (What the weather wears on
+/// a steel side is whole paint on the inside.)
+pub(super) fn plate(g: &mut Geometry, side: Surface, line: &[Vec3], h: f32, thick: f32, grain: Grain, [out, inn]: [Rgb; 2]) {
     if line.len() < 2 {
         return;
     }
     let away = outward(line);
     let (o1, i0) = (moved(line, 0.0, h), moved(line, -thick, 0.0));
     let i1 = moved(line, -thick, h);
+    let m = g.part(side);
     ends(m, line, [line, &o1, &i1, &i0], out);
     sheet(m, &[line.to_vec(), o1.clone()], grain, |c| away[c], |_, _, _| out);
-    sheet(m, &[i0, i1.clone()], grain, |c| -away[c], |_, _, _| inn);
-    sheet(m, &[o1, i1], Grain::Along, |_| Vec3::Y, |_, _, _| out);
+    sheet(m, &[o1, i1.clone()], Grain::Along, |_| Vec3::Y, |_, _, _| out);
+    let lining = if side == Surface::Rust { Surface::Matte } else { side };
+    sheet(g.part(lining), &[i0, i1], grain, |c| -away[c], |_, _, _| inn);
 }
 
 /// The two ends of what runs along an open line, its edges in a ring.

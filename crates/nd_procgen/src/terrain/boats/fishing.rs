@@ -63,6 +63,8 @@ struct Gear {
     /// The rail the nets go over, and the deck there.
     stern: Vec3,
     deck: f32,
+    /// Where the net that is not hung up lies in a heap, and how big.
+    heap: (Vec3, f32),
     wood: Rgb,
     net: Rgb,
 }
@@ -97,8 +99,9 @@ fn heap(g: &mut Geometry, at: Vec3, r: f32, color: Rgb, seed: u64) {
     g.lod(Lod::Near, |g| {
         for k in 0..5u64 {
             let n = hash2(seed ^ 0xF1, k);
-            let a = n as f32 % 6.0;
-            buoy(g, at + Vec3::new(a.cos() * r * 0.7, r * 0.30 + (n >> 9 & 15) as f32 * 0.012, a.sin() * r * 0.7), 0.075, [0.70, 0.20, 0.03]);
+            let (z, x) = (k as f32 * 1.26 + (n % 100) as f32 * 0.008).sin_cos();
+            let on = stood(g, at + Vec3::new(x, 0.0, z) * r * (0.25 + (n >> 8 & 63) as f32 * 0.008) + Vec3::Y * r, 0.0);
+            buoy(g, on + Vec3::Y * 0.045, 0.075, [0.70, 0.20, 0.03]);
         }
     });
 }
@@ -115,7 +118,7 @@ impl Gear {
         let g = b.when(When::NetsOut);
         for s in [-1.0f32, 1.0] {
             let tip = at + Vec3::new(-0.5, 1.5, s * self.boom);
-            swept(g.part(Surface::Trim), &[(at + Vec3::Z * 0.15 * s, 0.085), (tip, 0.05)], 6, wood);
+            pole(g.part(Surface::Trim), (at + Vec3::Z * 0.05 * s, 0.085), (tip, 0.05), 6, wood);
             let sea = Vec3::new(self.stern.x - 9.0, -0.05, s * (self.boom + 1.0));
             let m = g.part(Surface::Matte);
             m.wire(tip, sea, 0.5, 0.022, rgba(STEEL));
@@ -135,13 +138,13 @@ impl Gear {
         let g = b.when(When::NetsIn);
         let peak = |s: f32| Vec3::new(at.x - self.boom * 0.55, (at.y + self.boom * 0.80).min(self.top - 0.2), s * 0.85);
         for s in [-1.0f32, 1.0] {
-            swept(g.part(Surface::Trim), &[(at + Vec3::Z * 0.15 * s, 0.085), (peak(s), 0.05)], 6, wood);
+            pole(g.part(Surface::Trim), (at + Vec3::Z * 0.05 * s, 0.085), (peak(s), 0.05), 6, wood);
             g.part(Surface::Matte).wire(Vec3::new(at.x, self.top - 0.3, 0.0), peak(s), 0.03, 0.016, rgba(STEEL));
         }
         let hang: Vec<Vec3> = (0..=8).map(|k| (at + Vec3::Y * 0.7).lerp(peak(1.0), 0.25 + 0.75 * k as f32 / 8.0)).collect();
         let low: Vec<Vec3> = hang.iter().map(|q| Vec3::new(q.x - 0.25, self.deck + 0.95 + 0.10 * (q.x * 3.0).sin(), q.z + 0.45)).collect();
         net(g, &hang, &low, 8, self.net);
-        heap(g, Vec3::new(self.stern.x + 1.5, self.deck, 0.75), 0.72, self.net, 5);
+        heap(g, self.heap.0, self.heap.1, self.net, 5);
     }
 }
 
@@ -229,16 +232,14 @@ fn winch(b: &mut BoatModel, at: Vec3, wide: f32, paint: Rgb) {
     b.geo.lod(Lod::Near, |g| {
         let m = g.part(Surface::Matte);
         for s in [-1.0f32, 0.0, 1.0] {
-            ring(m, at + Vec3::new(0.0, 0.46, wide * 0.46 * s), Vec3::Z, 0.30, 0.03, 1.0, [16, 5], |_| paint);
+            ring(m, at + Vec3::new(0.0, 0.46, wide * 0.46 * s), Vec3::Z, 0.285, 0.05, 0.7, [16, 6], |_| paint);
         }
         rod(m, at + Vec3::new(0.0, 0.46, -wide * 0.5 - 0.35), at + Vec3::new(0.0, 0.46, wide * 0.5 + 0.35), 0.05, 7, STEEL);
     });
 }
 
-/// A deck lamp to work by, on its bracket.
-fn worklight(b: &mut BoatModel, at: Vec3, rgb: Rgb) {
-    lamp(b, at, rgb, 0.080);
-}
+/// How bright a lamp to work by is.
+const WORK: f32 = 0.080;
 
 /// One battened sail about a mast at `x`: its throat and peak, foot and size
 /// told by `high` (the peak) and `chord`. Set, and rolled up along its boom.
@@ -324,7 +325,7 @@ fn junk(p: &Paint, paint: u8) -> BoatModel {
     // A low bulwark, higher forward; the bow's beam with its anchor.
     for s in [1.0f32, -1.0] {
         let line = h.side(s, -2.6, 6.7, 0.04, 0.0, 0.7);
-        plate(b.geo.part(Surface::Siding), &line, 0.42, 0.05, Grain::Up, [teak, mul(teak, 0.8)]);
+        plate(&mut b.geo, Surface::Siding, &line, 0.42, 0.05, Grain::Up, [teak, mul(teak, 0.8)]);
         fitted(&mut b.geo, Surface::Trim, |m| bar(m, &moved(&line, -0.025, 0.0), 0.12, 0.42, 0.05, edge));
         for x in [-4.6f32, -1.2, 2.2] {
             tire(&mut b.geo, h.side(s, x - 0.01, x + 0.01, 0.0, 0.0, 1.0)[0] + Vec3::new(0.0, -0.28, 0.08 * s), Vec3::Z * s, 0.30);
@@ -397,15 +398,15 @@ fn junk(p: &Paint, paint: u8) -> BoatModel {
     heap(&mut b.geo, Vec3::new(5.0, h.sheer(5.0) + 0.02, 0.1), 0.62, NETS[paint as usize % 4], paint as u64);
     let sails = paint % 4 < 2;
     let main = 8.55f32;
-    swept(b.geo.part(Surface::Trim), &[(Vec3::new(1.0, deck, 0.0), 0.15), (Vec3::new(0.85, main, 0.0), 0.07)], 8, mul(teak, 1.25));
+    pole(b.geo.part(Surface::Trim), (Vec3::new(1.0, deck, 0.0), 0.15), (Vec3::new(0.85, main, 0.0), 0.07), 8, mul(teak, 1.25));
     if sails {
         let cloth = if paint % 4 == 0 { [0.44, 0.250, 0.095] } else { [0.40, 0.080, 0.045] };
-        swept(b.geo.part(Surface::Trim), &[(Vec3::new(5.6, h.sheer(5.6), 0.0), 0.10), (Vec3::new(6.1, 6.6, 0.0), 0.05)], 7, mul(teak, 1.25));
+        pole(b.geo.part(Surface::Trim), (Vec3::new(5.6, h.sheer(5.6), 0.0), 0.10), (Vec3::new(6.1, 6.6, 0.0), 0.05), 7, mul(teak, 1.25));
         battens(&mut b, 0.95, 3.0, 8.40, 4.3, cloth, 3 + paint as u64);
         battens(&mut b, 5.85, 3.0, 6.55, 2.5, cloth, 9 + paint as u64);
     }
     mast(&mut b.geo, Vec3::new(0.85, main - 0.05, 0.0), 0.22, 0.03, STEEL);
-    Gear { at: Vec3::new(0.9, 2.5, 0.0), top: main, boom: if sails { 3.4 } else { 4.6 }, stern: Vec3::new(-7.3, poop + 0.5, 0.0), deck, wood: mul(teak, 1.15), net: NETS[paint as usize % 4] }.fit(&mut b);
+    Gear { at: Vec3::new(0.9, 2.5, 0.0), top: main, boom: if sails { 3.4 } else { 4.6 }, stern: Vec3::new(-7.3, poop + 0.5, 0.0), deck, heap: (Vec3::new(0.55, deck, 1.30), 0.50), wood: mul(teak, 1.15), net: NETS[paint as usize % 4] }.fit(&mut b);
     // The net on the booms is worked from the waist here, not over the poop.
     for s in [1.0f32, -1.0] {
         b.places.push(Place { at: Vec3::new(-1.9, deck, 1.35 * s), yaw: PI * 0.5 * s, post: Post::Haul });
@@ -413,8 +414,9 @@ fn junk(p: &Paint, paint: u8) -> BoatModel {
     mender(&mut b, Vec3::new(4.35, deck + 0.02, 1.15), PI * 0.9, teak);
     mender(&mut b, Vec3::new(3.9, deck + 0.02, -1.25), PI * 0.55, teak);
     side_lights(&mut b.geo, -3.35, 3.75, 1.86);
-    worklight(&mut b, Vec3::new(-3.0, 4.15, 0.0), p.lamp);
-    worklight(&mut b, Vec3::new(0.7, 4.0, 0.0), p.lamp);
+    lamp(&mut b, Vec3::new(-3.25, 4.45, 0.0), p.lamp, WORK);
+    // (Clear of the sail.)
+    arm_lamp(&mut b, Vec3::new(0.93, 4.20, 0.0), Vec3::new(0.93, 4.0, 0.48), p.lamp, WORK);
     lit(&mut b, [-2.6, 4.6], [-1.9, 1.9], deck, true, mul(teak, 0.9));
     glimmer(&mut b, Vec3::new(-1.0, 3.6, 0.0), p.lamp, 0.120);
     b
@@ -458,8 +460,8 @@ pub fn sampan(paint: u8) -> BoatModel {
         // The oar on its pin, a pole, a bucket, a stove, baskets.
         let m = g.part(Surface::Trim);
         rod(m, Vec3::new(-2.0, 1.45, 0.35), Vec3::new(-4.3, 0.05, -0.25), 0.03, 5, mul(teak, 1.2));
-        rod(m, Vec3::new(1.6, 0.62, 0.62), Vec3::new(-2.6, 0.70, 0.72), 0.022, 5, mul(teak, 1.3));
-        m.boxed(Vec3::new(-2.75, h.sheer(-2.75) + 0.12, 0.05), Vec3::new(0.06, 0.24, 0.06), 0.0, rgba(edge));
+        rod(m, Vec3::new(1.2, 1.555, 0.25), Vec3::new(-2.9, 1.555, 0.25), 0.022, 5, mul(teak, 1.3));
+        m.beam(Vec3::new(-2.75, h.sheer(-2.75) - 0.16, 0.13), Vec3::new(-2.75, 0.98, 0.155), 0.05, rgba(edge));
         let m = g.part(Surface::Matte);
         swept(m, &[(Vec3::new(2.0, y, -0.35), 0.13), (Vec3::new(2.0, y + 0.28, -0.35), 0.16), (Vec3::new(2.0, y + 0.28, -0.35), 0.13), (Vec3::new(2.0, y + 0.10, -0.35), 0.10)], 10, [0.42, 0.07, 0.05]);
         for (x, z, r) in [(1.85f32, 0.30f32, 0.24f32), (2.35, 0.12, 0.20)] {
@@ -515,7 +517,7 @@ fn wooden(l: Livery, p: &Paint, paint: u8) -> BoatModel {
     let line = h.end_line(1.0, 0.0, 0.03, 0.0, 14);
     let rear = h.end_line(-1.0, 0.0, 0.03, 0.0, 12);
     for (line, high) in [(line, 0.52f32), (rear, 0.46)] {
-        plate(b.geo.part(Surface::Siding), &line, high, 0.05, Grain::Up, [cream, mix(body, cream, 0.5)]);
+        plate(&mut b.geo, Surface::Siding, &line, high, 0.05, Grain::Up, [cream, mix(body, cream, 0.5)]);
         fitted(&mut b.geo, Surface::Trim, |m| bar(m, &moved(&line, -0.025, 0.0), 0.12, high, 0.05, p.wood));
     }
     let stem: Vec<Vec3> = [-0.3f32, 0.3, 1.0].iter().map(|k| h.skin(1.0, h.sheer(7.3) * k, 1.0).with_z(0.0)).collect();
@@ -568,19 +570,19 @@ fn wooden(l: Livery, p: &Paint, paint: u8) -> BoatModel {
         let pipe = Vec3::new(-4.55, deck, -0.75);
         swept(b.geo.part(Surface::Rust), &[(pipe, 0.07), (pipe + Vec3::Y * 3.4, 0.07)], 7, [0.10, 0.06, 0.045]);
     }
-    side_lights(&mut b.geo, -2.7, deck + 1.98, 1.20);
+    side_lights(&mut b.geo, -2.7, deck + 2.12, 1.20);
 
     // ── mast, gear, deck ──
     let top = 7.2f32;
     let foot = Vec3::new(-0.9, deck, 0.0);
-    swept(b.geo.part(Surface::Trim), &[(foot, 0.12), (foot.with_y(top), 0.06)], 7, mul(p.wood, 1.2));
+    pole(b.geo.part(Surface::Trim), (foot, 0.12), (foot.with_y(top), 0.06), 7, mul(p.wood, 1.2));
     mast(&mut b.geo, foot.with_y(top - 0.05), 0.24, 0.03, STEEL);
     b.geo.lod(Lod::Near, |g| {
         for (x, z) in [(1.6f32, 2.05f32), (1.6, -2.05), (6.6, 0.0)] {
             g.part(Surface::Matte).wire(foot.with_y(top - 0.3), Vec3::new(x, h.sheer(x) + 0.5, z * if x > 6.0 { 1.0 } else { h.half(x) / 2.1 }), 0.02, 0.014, rgba(STEEL));
         }
     });
-    Gear { at: foot + Vec3::Y * 1.5, top, boom: 3.9, stern: Vec3::new(-6.9, h.sheer(-6.9) + 0.45, 0.0), deck, wood: mul(p.wood, 1.1), net: NETS[k] }.fit(&mut b);
+    Gear { at: foot + Vec3::Y * 1.5, top, boom: 3.9, stern: Vec3::new(-6.9, h.sheer(-6.9) + 0.45, 0.0), deck, heap: (Vec3::new(-5.4, h.sheer(-5.4) + 0.02, 0.75), 0.72), wood: mul(p.wood, 1.1), net: NETS[k] }.fit(&mut b);
     winch(&mut b, Vec3::new(0.65, deck, 0.0), 1.2, accent);
     b.geo.part(Surface::Wood).boxed(Vec3::new(2.6, deck + 0.20, 0.0), Vec3::new(1.5, 0.40, 1.5), 0.0, rgba(mul(p.wood, 1.1)));
     stow(&mut b, Vec3::new(1.55, deck, 1.30), [3, 2, 2], paint as u64);
@@ -602,7 +604,12 @@ fn wooden(l: Livery, p: &Paint, paint: u8) -> BoatModel {
             }
         }
     }
-    worklight(&mut b, Vec3::new(-1.0, 3.9, 0.0), p.lamp);
+    match l {
+        // Under its roof, or its tarp.
+        Livery::Solar => lamp(&mut b, Vec3::new(0.3, crown - 0.12, 0.0), p.lamp, WORK),
+        Livery::Patchwork => lamp(&mut b, Vec3::new(0.8, 3.0, 0.0), p.lamp, WORK),
+        _ => arm_lamp(&mut b, foot.with_y(4.05), Vec3::new(-0.45, 3.9, 0.0), p.lamp, WORK),
+    }
     lit(&mut b, [-1.6, 4.4], [-1.8, 1.8], deck, true, mul(p.wood, 0.95));
     glimmer(&mut b, Vec3::new(0.4, 3.6, 0.0), p.lamp, 0.120);
     b
@@ -630,7 +637,7 @@ fn drifter(l: Livery, p: &Paint, paint: u8) -> BoatModel {
     h.floor(b.geo.part(Surface::Wood), 28, 0.0, 0.03, mul(p.wood, 0.8));
     for (e, high) in [(1.0f32, 0.66f32), (-1.0, 0.58)] {
         let line = h.end_line(e, 0.0, 0.03, 0.0, 14);
-        plate(b.geo.part(plating(l)), &line, high, 0.05, Grain::Up, [body, mix(body, p.upper, 0.7)]);
+        plate(&mut b.geo, plating(l), &line, high, 0.05, Grain::Up, [body, mix(body, p.upper, 0.7)]);
         fitted(&mut b.geo, Surface::Trim, |m| bar(m, &moved(&line, -0.025, 0.0), 0.12, high, 0.05, mul(p.wood, 0.8)));
     }
     for s in [1.0f32, -1.0] {
@@ -654,18 +661,18 @@ fn drifter(l: Livery, p: &Paint, paint: u8) -> BoatModel {
     let (r, paint_of) = if l == Livery::Empire { (0.46, p.body) } else { (0.36, [0.62, 0.36, 0.10]) };
     stack(b.geo.part(Surface::Matte), foot, 0.04, &[(0.0, r + 0.12, r + 0.12, SOOT), (0.22, r, r, paint_of), (tall * 0.50, r, r, band), (tall * 0.68, r, r, SOOT), (tall - 0.12, r, r, SOOT), (tall - 0.11, r + 0.07, r + 0.07, SOOT), (tall, r + 0.07, r + 0.07, SOOT)], 0.05, 14);
     cowl(&mut b.geo, Vec3::new(-4.3, low, 0.55), 0.7, 0.13, 0.0, trim, p.accent);
-    side_lights(&mut b.geo, -2.2, low + 1.35, 0.98);
+    side_lights(&mut b.geo, -2.3, low + 2.28, 0.92);
 
     // Masts: a tall one forward with the derrick, a short one aft with its sail.
     let fore = Vec3::new(3.6, deck, 0.0);
     let top = 8.3f32;
     let m = b.geo.part(Surface::Trim);
-    swept(m, &[(fore, 0.13), (fore + Vec3::new(-0.1, top - deck, 0.0), 0.06)], 7, mul(p.wood, 1.2));
+    pole(m, (fore, 0.13), (fore + Vec3::new(-0.1, top - deck, 0.0), 0.06), 7, mul(p.wood, 1.2));
     let aft = Vec3::new(-6.0, h.sheer(-6.0), 0.0);
-    swept(m, &[(aft, 0.09), (aft + Vec3::new(-0.15, 5.6, 0.0), 0.045)], 7, mul(p.wood, 1.2));
+    pole(m, (aft, 0.09), (aft + Vec3::new(-0.15, 5.6, 0.0), 0.045), 7, mul(p.wood, 1.2));
     mast(&mut b.geo, fore + Vec3::new(-0.1, top - deck - 0.05, 0.0), 0.24, 0.03, STEEL);
     let cloth: Rgb = [0.27, 0.085, 0.040];
-    let (tack, throat, peak, clew) = (aft + Vec3::new(-0.15, 1.5, 0.0), aft + Vec3::new(-0.22, 4.0, 0.0), aft + Vec3::new(-1.15, 5.1, 0.12), aft + Vec3::new(-1.55, 1.7, 0.22));
+    let (tack, throat, peak, clew) = (aft + Vec3::new(-0.115, 1.5, 0.0), aft + Vec3::new(-0.16, 4.0, 0.0), aft + Vec3::new(-1.15, 5.1, 0.12), aft + Vec3::new(-1.55, 1.7, 0.22));
     let m = b.geo.part(Surface::Tarp);
     for (f, o) in [(1.0f32, 0.008f32), (-1.0, -0.008)] {
         let rows: Vec<Vec<Vec3>> = (0..=4).map(|r| r as f32 / 4.0).map(|t| (0..=4).map(|c| c as f32 / 4.0).map(|u| tack.lerp(throat, t).lerp(clew.lerp(peak, t), u) + Vec3::Z * (0.13 * (t * PI).sin() * (u * PI).sin() + o)).collect()).collect();
@@ -680,15 +687,15 @@ fn drifter(l: Livery, p: &Paint, paint: u8) -> BoatModel {
         }
         g.part(Surface::Matte).wire(fore + Vec3::new(-0.1, top - deck - 0.4, 0.0), aft + Vec3::new(-0.15, 5.4, 0.0), 0.15, 0.010, rgba(STEEL));
     });
-    Gear { at: fore + Vec3::Y * 1.4, top, boom: 4.2, stern: Vec3::new(-7.4, h.sheer(-7.3) + 0.6, 0.0), deck, wood: mul(p.wood, 1.1), net: NETS[(k + 2) % 4] }.fit(&mut b);
+    Gear { at: fore + Vec3::Y * 1.4, top, boom: 4.2, stern: Vec3::new(-7.4, h.sheer(-7.3) + 0.6, 0.0), deck, heap: (Vec3::new(-5.9, h.sheer(-5.9) + 0.02, 0.75), 0.60), wood: mul(p.wood, 1.1), net: NETS[(k + 2) % 4] }.fit(&mut b);
     winch(&mut b, Vec3::new(4.8, h.sheer(4.8) + 0.02, 0.0), 1.1, p.trim);
     b.geo.part(Surface::Wood).boxed(Vec3::new(2.0, deck + 0.20, 0.0), Vec3::new(1.7, 0.40, 1.6), 0.0, rgba(mul(p.wood, 1.1)));
     stow(&mut b, Vec3::new(1.0, deck, -1.40), [3, 2, 2], paint as u64);
     haulers(&mut b, -6.35, h.sheer(-6.3) + 0.03, 0.85);
     mender(&mut b, Vec3::new(3.0, h.sheer(3.0) + 0.02, 1.35), PI * 0.8, p.wood);
     mender(&mut b, Vec3::new(5.6, h.sheer(5.6) + 0.02, -0.05), PI, p.wood);
-    worklight(&mut b, Vec3::new(3.25, 4.0, 0.0), p.lamp);
-    worklight(&mut b, Vec3::new(-5.2, 3.0, 0.0), p.lamp);
+    arm_lamp(&mut b, Vec3::new(3.56, 4.15, 0.0), Vec3::new(3.15, 4.0, 0.0), p.lamp, WORK);
+    arm_lamp(&mut b, Vec3::new(-6.05, 3.15, 0.0), Vec3::new(-5.68, 3.0, 0.0), p.lamp, WORK);
     lit(&mut b, [0.6, 5.4], [-1.8, 1.8], deck, true, mul(p.wood, 0.8));
     glimmer(&mut b, Vec3::new(2.6, 3.6, 0.0), p.lamp, 0.120);
     b
@@ -724,11 +731,11 @@ fn steel(l: Livery, p: &Paint, paint: u8) -> BoatModel {
     let plate_gray: Rgb = [0.130, 0.165, 0.140];
     h.floor(b.geo.part(Surface::RoofFelt), 28, 0.0, 0.03, plate_gray);
     let line = h.end_line(1.0, -1.2, 0.03, 0.0, 16);
-    plate(b.geo.part(plating(l)), &line, 0.72, 0.05, Grain::Up, [body, mix(body, white, 0.6)]);
+    plate(&mut b.geo, plating(l), &line, 0.72, 0.05, Grain::Up, [body, mix(body, white, 0.6)]);
     fitted(&mut b.geo, Surface::Matte, |m| bar(m, &moved(&line, -0.025, 0.0), 0.10, 0.72, 0.04, white));
     for s in [1.0f32, -1.0] {
         let line = h.side(s, -7.3, -1.2, 0.03, 0.0, 0.8);
-        plate(b.geo.part(plating(l)), &line, 0.62, 0.05, Grain::Up, [body, mix(body, white, 0.6)]);
+        plate(&mut b.geo, plating(l), &line, 0.62, 0.05, Grain::Up, [body, mix(body, white, 0.6)]);
         fitted(&mut b.geo, Surface::Matte, |m| bar(m, &moved(&line, -0.025, 0.0), 0.10, 0.62, 0.04, white));
         bitts(&mut b, Vec3::new(5.6, h.sheer(5.6) + 0.03, 0.6 * s), 0.0);
         bitts(&mut b, Vec3::new(-7.0, h.sheer(-7.0) + 0.03, 1.25 * s), 0.0);
@@ -762,10 +769,10 @@ fn steel(l: Livery, p: &Paint, paint: u8) -> BoatModel {
         g.part(Surface::Matte).boxed(Vec3::new(3.0, crown + 0.58, 0.0), Vec3::new(0.14, 0.12, 1.4), 0.0, rgba(WHITISH));
     });
     raft(&mut b.geo, Vec3::new(1.15, deck + low + 0.06, 0.0), 0.0);
-    side_lights(&mut b.geo, 2.8, deck + low + 1.62, 1.33);
+    side_lights(&mut b.geo, 2.8, deck + low + 1.70, 1.33);
     let top = 8.35f32;
     let foot = Vec3::new(1.75, crown - 0.02, 0.0);
-    swept(b.geo.part(Surface::Matte), &[(foot, 0.08), (foot.with_y(top), 0.05)], 7, white);
+    pole(b.geo.part(Surface::Matte), (foot, 0.08), (foot.with_y(top), 0.05), 7, white);
     mast(&mut b.geo, foot.with_y(top - 0.05), 0.24, 0.03, STEEL);
 
     // ── the gantry aft and the drum under it ──
@@ -787,7 +794,7 @@ fn steel(l: Livery, p: &Paint, paint: u8) -> BoatModel {
     });
     b.geo.part(Surface::Matte).boxed(Vec3::new(-1.6, deck + 0.22, 0.0), Vec3::new(1.6, 0.44, 1.6), 0.0, rgba(mix(plate_gray, white, 0.3)));
     stow(&mut b, Vec3::new(-4.0, deck, 1.35), [3, 2, 2], paint as u64);
-    Gear { at: Vec3::new(0.35, 3.4, 0.0), top: 6.6, boom: 4.4, stern: Vec3::new(-7.45, deck + 0.62, 0.0), deck, wood: gantry, net: NETS[k] }.fit(&mut b);
+    Gear { at: Vec3::new(0.35, 3.4, 0.0), top: 6.6, boom: 4.4, stern: Vec3::new(-7.45, deck + 0.62, 0.0), deck, heap: (Vec3::new(-3.9, deck, -0.55), 0.62), wood: gantry, net: NETS[k] }.fit(&mut b);
     b.geo.part(Surface::Matte).beam(Vec3::new(0.35, deck, 0.0), Vec3::new(0.35, 6.6, 0.0), 0.15, rgba(white));
     if l == Livery::Neon {
         // Lamps the squid come up to, in rows along both sides.
@@ -795,11 +802,11 @@ fn steel(l: Livery, p: &Paint, paint: u8) -> BoatModel {
             let m = b.geo.part(Surface::Matte);
             m.beam(Vec3::new(-5.2, 4.05, 1.75 * s), Vec3::new(0.4, 4.05, 1.75 * s), 0.06, rgba(STEEL));
             for x in [-4.9f32, -2.2, 0.3] {
-                m.beam(Vec3::new(x, deck + 0.6, 2.1 * s), Vec3::new(x, 4.05, 1.75 * s), 0.06, rgba(STEEL));
+                m.beam(Vec3::new(x, deck - 0.01, 2.1 * s), Vec3::new(x, 4.05, 1.75 * s), 0.06, rgba(STEEL));
             }
             for i in 0..8 {
                 let q = Vec3::new(-4.8 + 0.68 * i as f32, 3.82, 1.75 * s);
-                let ball = [(q + Vec3::Y * 0.16, 0.04), (q + Vec3::Y * 0.06, 0.13), (q - Vec3::Y * 0.08, 0.15), (q - Vec3::Y * 0.20, 0.0)];
+                let ball = [(q + Vec3::Y * 0.21, 0.035), (q + Vec3::Y * 0.06, 0.13), (q - Vec3::Y * 0.08, 0.15), (q - Vec3::Y * 0.20, 0.0)];
                 b.geo.lod(Lod::Near, |g| swept(g.part(Surface::Matte), &ball, 8, [0.72, 0.74, 0.72]));
                 let m = b.geo.part(Surface::Glow);
                 let from = m.colors.len();
@@ -813,8 +820,8 @@ fn steel(l: Livery, p: &Paint, paint: u8) -> BoatModel {
     haulers(&mut b, -4.7, deck, 0.95);
     mender(&mut b, Vec3::new(-0.3, deck, 1.30), PI * 0.9, p.wood);
     mender(&mut b, Vec3::new(-2.9, deck, -1.15), PI * 0.35, p.wood);
-    worklight(&mut b, Vec3::new(-6.6, 4.5, 0.0), p.lamp);
-    worklight(&mut b, Vec3::new(0.30, 3.2, 0.0), p.lamp);
+    lamp(&mut b, Vec3::new(-6.9, 4.45, 0.0), p.lamp, WORK);
+    arm_lamp(&mut b, Vec3::new(0.35, 3.35, 0.0), Vec3::new(-0.05, 3.2, 0.0), p.lamp, WORK);
     lit(&mut b, [-6.8, 0.4], [-2.0, 2.0], deck, true, plate_gray);
     glimmer(&mut b, Vec3::new(-3.0, 3.6, 0.0), p.lamp, 0.120);
     b

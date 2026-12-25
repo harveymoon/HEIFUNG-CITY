@@ -10,7 +10,7 @@ use super::sheet::*;
 use super::QUAY;
 use crate::color::{mul, rgba};
 use crate::hash::hash2;
-use crate::surface::Surface;
+use crate::surface::{Lod, Surface};
 use glam::{Vec2, Vec3};
 use nd_sim::livery::{Livery, Paint};
 use std::f32::consts::{PI, TAU};
@@ -72,7 +72,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     h.floor(b.geo.part(Surface::Wood), 38, 0.0, 0.04, mul(p.wood, 0.9));
     for s in [1.0f32, -1.0] {
         // A tube along the sheer, under the rail.
-        neon(&mut b.geo, &moved(&h.side(s, -9.6, 12.9, 0.0, 0.0, 1.1), 0.05, 0.40), 0.026, p.signs[0]);
+        neon(&mut b.geo, &moved(&h.side(s, -9.6, 12.9, 0.0, 0.0, 0.7), 0.012, 0.40), 0.026, p.signs[0]);
         bitts(&mut b, Vec3::new(10.9, h.sheer(10.9) + 0.04, 0.95 * s), 0.0);
         bitts(&mut b, Vec3::new(-12.4, h.sheer(-12.4) + 0.04, 1.4 * s), 0.0);
         for x in [-6.4f32, -2.2, 2.0, 6.2] {
@@ -121,7 +121,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
 
     // ── nets of bulbs from the mast ──
     let head = Vec3::new(3.35, 7.0, 0.0);
-    swept(b.geo.part(Surface::Matte), &[(Vec3::new(3.35, UPPER, 0.0), 0.07), (head, 0.045)], 6, steel);
+    pole(b.geo.part(Surface::Matte), (Vec3::new(3.35, UPPER, 0.0), 0.07), (head, 0.045), 6, steel);
     mast(&mut b.geo, head - Vec3::Y * 0.05, 0.10, 0.03, p.trim);
     let bow = Vec3::new(13.1, h.sheer(13.1) + 0.7, 0.0);
     bulbs(&mut b.geo, head, bow, 0.5, 0.42, [2.4, 1.6, 0.7]);
@@ -133,7 +133,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
             bulbs(&mut b.geo, Vec3::new(x, hi + 0.03, 0.18 * s), Vec3::new(x, UPPER + 1.05, (eave(x) - 0.14) * s), 0.30, 0.42, [2.4, 1.6, 0.7]);
         }
     }
-    side_lights(&mut b.geo, 5.6, UPPER + 1.40, 1.46);
+    side_lights(&mut b.geo, 5.6, UPPER + 2.15, 1.48);
 
     for s in [1.0f32, -1.0] {
         for x in [-9.4f32, 2.9, 6.9] {
@@ -142,9 +142,11 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         stand(&mut b, Vec3::new(9.4, h.sheer(9.4) + 0.04, 1.2 * s), Vec3::new(0.6, 0.0, s));
     }
     lamps(&mut b, &[-7.6, -4.2, -0.8, 2.6], &[-1.4, 1.4], UPPER - 0.16, foot + 0.04, 3.0, [mul(p.wood, 0.7), p.upper], p.lamp, 0.048, &[-5.8, 2.4]);
-    for x in [-6.6f32, -2.4, 1.6] {
-        for z in [-2.0f32, 2.0] {
-            // Lanterns over the benches, from the sign's stays.
+    for z in [-2.0f32, 2.0] {
+        // Lanterns over the benches, on cables from stay to stay of the sign.
+        let cable = |x: f32| Vec3::new(x, UPPER + 2.06, z);
+        b.geo.lod(Lod::Near, |g| rod(g.part(Surface::Matte), cable(from + 0.5), cable(to - 0.5), 0.010, 4, SOOT));
+        for x in [-6.6f32, -2.4, 1.6] {
             let light = PAPER[1];
             paper_lantern(&mut b.geo, Vec3::new(x, UPPER + 2.05, z), 0.36, light.0, light.1);
             b.lamps.push(DeckLamp { at: Vec3::new(x, UPPER + 1.7, z), rgb: [1.0, 0.62, 0.30], k: 0.048, real: false });

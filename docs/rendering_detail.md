@@ -101,7 +101,7 @@ prop from the library. Don't add a private fade or a private bike.
 | Murals and gardens | `nd_procgen::social`, `render/social.rs` | murals (base), garden beds (base), plants and water butt | plants Near | merged per 4-chunk cell |
 | Undercroft | `nd_procgen::undercroft`, `render/undercroft.rs` | market bays under the decks | their Mid/Near layers | one set |
 | Skid row | `nd_procgen::society`, `render/society.rs` | camps, RVs, trash | base (see todo) | merged per cell |
-| Street look | `render/street_look.rs` | real lamp lights (nearest the view, 320 m reach; [r46-estates] the lamp posts on lots too, dimmer), ground light pools, wet roads | lights: own pool by count, not a detail band | |
+| Street look | `render/street_look.rs` | real lamp lights (nearest the view, 320 m reach; [r46-estates] the lamp posts on lots too, dimmer; [r46-boats] the docks' lanterns and the boats' own lamps), ground light pools, wet roads | lights: own pool by count, not a detail band | |
 | Worn paths | `render/foot_wear.rs` | worn-ground masks on soft ground and paving | none (a texture) | a sheet per tile |
 | Vehicles [r17-cars] [r45-cars] | `nd_procgen::vehicles` (far), `vehicle_near*.rs` (near and closest); `render/vehicles.rs`, `render/close_cars.rs`, `render/car_paint.rs` | every moving, parked, waiting and towed vehicle | its own ranges: the closest model within about 34 m (`close_cars::reach`), the near model to 90 m (`near_range`), the far one beyond, cross-faded | one mesh per variant and model, one paint material for all bodies and one for all panes: Bevy batches each variant |
 | Boats [r46-boats] | `nd_procgen::terrain::boats` (the models), `render/fleet.rs` (one way to draw a boat, its light and who is aboard), `render/ships.rs`, `render/fishing.rs`, `render/boats.rs` | ferries, car ferries, fishing boats and sampans, freighters, private and emergency boats | the whole boat in the base; rails, ropes, seats' slats, small fittings Mid, Near and Close | one set of meshes per look, shared by every boat of that look; an entity per layer |
@@ -544,16 +544,23 @@ hull is lofted (`hull.rs`: sheer, flare, two kinds of end), decks and cabins
 are outlines at a height (`decks.rs`), small parts are in `kit.rs`. Boats wear
 copies of the city's materials, because those vary with the place in the world
 and would crawl over a moving hull (`fleet.rs` `Fleet::ready`). Their `Matte`
-is whole paint, without the scratches the city's has for poles and grilles;
-steel decks are `RoofFelt`, paint with grit in it; plants keep the city's own
-leaves, which the foliage shader knows by their material. Rust runs down from
+is whole paint, without the scratches the city's has for poles and grilles
+(`Fleet::paint`: private boats, launches and the boats moored at the marinas
+wear it all over); steel decks are `RoofFelt`, paint with grit in it; plants
+keep the city's own leaves, which the foliage shader knows by their material.
+Panes are the vehicles' clear glass, in a copy that turns opaque where the
+rooms behind it end (`VehicleRender::cabin_glass`, over `DetailBand::Close`)
+and not where the closest cars do. Rust runs down from
 the scuppers on the skin as it is drawn (`kit::run`, `sheet::spot`): place,
 texture and color are the hull's, only the middle of the streak is dirt.
 
 **The pier** knows where every look has its gates (`boats::gates`). The posts
 and benches of its shelter (`docks::shelter`) and its bollards stand clear of
 them all, so whatever ferry calls, its gangway comes down on an empty deck
-(test `a_gangway_comes_down_on_a_clear_pier`).
+(test `a_gangway_comes_down_on_a_clear_pier`). A dock's lanterns (two under a
+ferry pier's shelter, one on its pontoon, one at the head of a marina's or a
+fishing port's pier) are recorded as every lamp post's are (`Geometry::lamps`)
+and light it after dark (`street_look::LotLamps`).
 
 Its layers are the city's (`Lod`): always the hull, decks, roofs, stacks and
 lamps; to 700 m the thin fittings (`kit::fitted`: strakes, caps, posts,
@@ -568,7 +575,7 @@ small gear). Triangles, beyond 700 m / near, with every layer:
 | Harbor | 3,700 / 11,200 | 6,200 / 24,400 | 2,100 / 5,600 |
 | Steam | 4,300 / 26,400 | 7,400 / 33,400 | 2,600 / 6,800 |
 | Empire | 5,600 / 23,800 | 6,800 / 32,300 | as Steam |
-| Glass | 6,300 / 16,900 | 6,400 / 26,700 | as Plain |
+| Glass | 6,400 / 17,000 | 6,800 / 27,100 | as Plain |
 | Solar | 6,200 / 24,900 | 11,200 / 45,200 | 2,300 / 6,300 |
 | Neon | 10,200 / 37,900 | 12,600 / 47,100 | 3,000 / 9,500 |
 | Patchwork | 3,600 / 14,100 | 5,500 / 29,900 | 2,300 / 6,400 |

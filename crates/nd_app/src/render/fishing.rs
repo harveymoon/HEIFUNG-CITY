@@ -214,7 +214,7 @@ fn scrap(yard: &mut Yard, mut b: Boat) {
 #[allow(clippy::too_many_arguments)]
 fn man(yard: &mut Yard, a: &mut Aboard, places: &[boats::Place], seed: u64, at: Transform, eye: Vec3, crew: impl FnOnce() -> Vec<Who>, key: impl std::hash::Hash) {
     if at.translation.distance(eye) < PEOPLE_REACH + 30.0 {
-        yard.seat(a, places, seed, super::ships::hash_of(&key) | 1, crew, |_| Vec::new());
+        yard.seat(a, places, seed, super::ships::hash_of(&key), crew, |_| Vec::new());
         yard.carry(a, places, at);
     } else {
         yard.clear(a);

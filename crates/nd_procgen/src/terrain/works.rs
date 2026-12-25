@@ -1402,11 +1402,11 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                 g.part(Surface::Wood).cylinder(q, DOCK_PILE_R, DOCK_PILE_R, WATER_LEVEL - 3.0, deck - 0.6, 6, rgba(mul(palette.wood, 0.6)));
             }
         }
-        for q in bollards(port) {
-            // Cast iron: a foot, a waist for the lines and a head to hold them.
-            let turned = [(0.34, 0.0), (0.33, 0.05), (0.21, 0.09), (0.17, 0.32), (0.19, 0.40), (0.29, 0.47), (0.29, 0.53), (0.17, 0.60)].map(|(r, y)| (r, deck + y));
-            g.part(Surface::Matte).lathe(Vec2::new(q.x, q.z), &turned, 10, rgba(mul(palette.steel, 0.22)));
-        }
+        g.lod(crate::surface::Lod::Mid, |g| {
+            for q in bollards(port) {
+                boats::bollard(g.part(Surface::Matte), q.with_y(deck), mul(palette.steel, 0.22));
+            }
+        });
         match port.kind {
             PortKind::ShippingPort => {
                 // [r15-freight] (photo 2026-11-20 F6) The crane's boom from

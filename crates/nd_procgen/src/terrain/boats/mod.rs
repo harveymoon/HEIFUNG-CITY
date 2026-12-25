@@ -30,6 +30,7 @@ mod steam;
 mod tests;
 
 pub use fishing::{fishing_boat, fishing_build, landed_boxes, sampan, Build, FISHING_PAINTS};
+pub(super) use kit::bollard;
 pub use freighter::{coaster, deck_slots as freighter_deck_slots, freighter_detail, freighter_hull};
 pub use model::*;
 pub use private::{boat_look_mesh, private_boat_mesh, private_boat_places, private_boat_variants, BoatLook, SUPERYACHT, WORKS_BARGE_DECK_Y};

@@ -26,6 +26,8 @@ const BRASS: Rgb = [0.52, 0.36, 0.12];
 const RED: Rgb = [3.2, 0.10, 0.06];
 const GREEN: Rgb = [0.08, 2.6, 0.55];
 const MAST: Rgb = [2.6, 2.5, 2.2];
+/// Glass with no light behind it.
+const DULL: Rgb = [0.60, 0.58, 0.52];
 
 /// The way `yaw` faces, and the way to the right hand of it.
 pub(super) fn ahead(yaw: f32) -> (Vec3, Vec3) {
@@ -57,9 +59,45 @@ pub(super) fn swept(m: &mut MeshData, path: &[(Vec3, f32)], sides: usize, color:
     curved(m, &rows, Grain::Up, |r, c| out[r][c], |_, _, _| color);
 }
 
+/// A mast or a pole, thinner toward its closed head: each end and how thick
+/// it is there.
+pub(super) fn pole(m: &mut MeshData, foot: (Vec3, f32), head: (Vec3, f32), sides: usize, color: Rgb) {
+    swept(m, &[foot, head, (head.0 + (head.0 - foot.0).normalize_or(Vec3::Y) * 0.01, 0.0)], sides, color);
+}
+
 /// A bar between two points, open at its ends.
 pub(super) fn rod(m: &mut MeshData, a: Vec3, b: Vec3, r: f32, sides: usize, color: Rgb) {
     m.tube_capped(a, b, r, sides, false, false, rgba(color));
+}
+
+/// How far from `from`, the way `dir` points, the first thing stands that is
+/// drawn so far, if nearer than `within`: what a fitting is set against, hung
+/// from or stood on, so that none hangs in the air.
+pub(super) fn meets(g: &Geometry, from: Vec3, dir: Vec3, within: f32) -> Option<f32> {
+    let mut near = None;
+    for (_, m) in g.iter().chain([Lod::Mid, Lod::Near].into_iter().flat_map(|l| g.detail_iter(l))).filter(|(s, _)| !s.is_glow()) {
+        for t in m.indices.chunks_exact(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+            let (u, v) = (b - a, c - a);
+            let across = dir.cross(v);
+            let turn = u.dot(across);
+            if turn.abs() < 1e-9 {
+                continue;
+            }
+            let to = (from - a) / turn;
+            let q = to.cross(u);
+            let (y, z, d) = (to.dot(across), dir.dot(q), v.dot(q));
+            if y > -1e-4 && z > -1e-4 && y + z < 1.0001 && d > 1e-4 && d < near.unwrap_or(within) {
+                near = Some(d);
+            }
+        }
+    }
+    near
+}
+
+/// `at` lowered (or raised, by up to `up`) onto what it stands on.
+pub(super) fn stood(g: &Geometry, at: Vec3, up: f32) -> Vec3 {
+    meets(g, at + Vec3::Y * up, -Vec3::Y, up + 2.4).map_or(at, |d| at + Vec3::Y * (up - d))
 }
 
 /// Railings along a line on the deck: round posts and bars, `h` high.
@@ -110,11 +148,14 @@ pub(super) fn bench(b: &mut BoatModel, at: Vec3, yaw: f32, len: f32, seats: usiz
         for (k, up) in [0.60f32, 0.73, 0.86].into_iter().enumerate() {
             m.boxed(at - f * (0.235 + 0.025 * k as f32) + Vec3::Y * up, Vec3::new(0.026, 0.095, len), yaw, rgba(mul(wood, 1.0 - 0.05 * k as f32)));
         }
+        // Irons that carry the slats: one leaning back behind those of the
+        // back, a leg, and a bar under those of the seat.
         let m = g.part(Surface::Matte);
         for e in [-0.46f32, 0.0, 0.46] {
             let q = at + s * (e * len);
-            m.boxed(q - f * 0.20 + Vec3::Y * 0.44, Vec3::new(0.035, 0.88, 0.05), yaw, rgba(iron));
-            m.boxed(q + f * 0.17 + Vec3::Y * 0.215, Vec3::new(0.035, 0.43, 0.05), yaw, rgba(iron));
+            m.beam(q - f * 0.147, q - f * 0.320 + Vec3::Y * 0.90, 0.035, rgba(iron));
+            m.boxed_open(q + f * 0.17 + Vec3::Y * 0.21, Vec3::new(0.035, 0.42, 0.045), yaw, rgba(iron));
+            m.boxed(q - f * 0.02 + Vec3::Y * (BENCH_SEAT - 0.046), Vec3::new(0.40, 0.028, 0.045), yaw, rgba(iron));
         }
     });
     for k in 0..seats {
@@ -123,29 +164,45 @@ pub(super) fn bench(b: &mut BoatModel, at: Vec3, yaw: f32, len: f32, seats: usiz
     }
 }
 
-/// A life ring hung flat against what faces `out`.
+/// A life ring hung flat against what faces `out` at `at`.
 pub(super) fn life_ring(g: &mut Geometry, at: Vec3, out: Vec3) {
-    g.lod(Lod::Near, |g| ring(g.part(Surface::Matte), at + out * 0.06, out, 0.275, 0.062, 0.75, [16, 6], |t| if (t * 4.0 + 0.12).fract() < 0.24 { WHITISH } else { ORANGE }));
+    g.lod(Lod::Near, |g| ring(g.part(Surface::Matte), at + out * 0.042, out, 0.275, 0.062, 0.75, [16, 6], |t| if (t * 4.0 + 0.12).fract() < 0.24 { WHITISH } else { ORANGE }));
 }
 
-/// A tire hung on two ropes from `up` meters over it, against the hull.
+/// A tire against the hull at about `at`, hung on two ropes from what stands
+/// there `up` meters over it.
 pub(super) fn tire(g: &mut Geometry, at: Vec3, out: Vec3, up: f32) {
-    g.lod(Lod::Near, |g| ring(g.part(Surface::Matte), at + out * 0.10, out, 0.27, 0.115, 0.9, [12, 6], |_| RUBBER));
-    g.lod(Lod::Close, |g| {
-        let along = Vec3::Y.cross(out);
-        for s in [-0.12f32, 0.12] {
-            rod(g.part(Surface::Matte), at + out * 0.10 + along * s + Vec3::Y * 0.30, at + along * s * 1.6 + Vec3::Y * up, 0.014, 4, ROPE);
+    let along = Vec3::Y.cross(out);
+    let face = |q: Vec3| meets(g, q + out * 0.6, -out, 1.0).map(|d| 0.6 - d);
+    let hull = [(0.234f32, 0.135f32), (-0.234, 0.135), (0.0, -0.27)].into_iter().filter_map(|(x, y)| face(at + along * x + Vec3::Y * y)).reduce(f32::max).unwrap_or(0.0);
+    let knots = [-0.19f32, 0.19].map(|x| { let q = at + along * x + Vec3::Y * up; q + out * face(q).unwrap_or(0.0) });
+    let at = at + out * (hull + 0.088);
+    g.lod(Lod::Near, |g| ring(g.part(Surface::Matte), at, out, 0.27, 0.115, 0.9, [16, 6], |_| RUBBER));
+    g.lod(Lod::Close, |g| knots.into_iter().zip([-0.12f32, 0.12]).for_each(|(knot, x)| rod(g.part(Surface::Matte), at + along * x + Vec3::Y * 0.26, knot, 0.014, 4, ROPE)));
+}
+
+/// A lamp hung from what is over it, a dull glass by day and lit after dark;
+/// `k` its light against a street lamp's.
+pub(super) fn lamp(b: &mut BoatModel, at: Vec3, rgb: Rgb, k: f32) {
+    let stem = meets(&b.geo, at + Vec3::Y * 0.02, Vec3::Y, 1.6).filter(|d| *d > 0.08);
+    b.geo.part(Surface::Glow).boxed(at, Vec3::new(0.17, 0.07, 0.17), 0.0, night(rgb));
+    b.geo.lod(Lod::Close, |g| {
+        let m = g.part(Surface::Matte);
+        let turned = |m: &mut MeshData, rings: [(f32, f32); 3], c: Rgb| swept(m, &rings.map(|(y, r)| (at + Vec3::Y * y, r)), 8, c);
+        turned(m, [(0.03, 0.125), (0.075, 0.125), (0.095, 0.0)], STEEL);
+        turned(m, [(-0.028, 0.0), (-0.010, 0.075), (0.032, 0.118)], DULL);
+        if let Some(d) = stem {
+            rod(m, at + Vec3::Y * 0.08, at + Vec3::Y * (d + 0.03), 0.014, 5, STEEL);
         }
     });
-}
-
-/// A lamp under a ceiling or on a post, lit after dark; `k` its light
-/// against a street lamp's.
-pub(super) fn lamp(b: &mut BoatModel, at: Vec3, rgb: Rgb, k: f32) {
-    b.geo.part(Surface::Glow).boxed(at, Vec3::new(0.17, 0.07, 0.17), 0.0, night(rgb));
-    b.geo.lod(Lod::Close, |g| g.part(Surface::Matte).boxed_open(at + Vec3::Y * 0.055, Vec3::new(0.24, 0.05, 0.24), 0.0, rgba(STEEL)));
     let top = rgb[0].max(rgb[1]).max(rgb[2]).max(1e-3);
     b.lamps.push(DeckLamp { at: at - Vec3::Y * 0.1, rgb: mul(rgb, 1.0 / top), k, real: false });
+}
+
+/// A lamp held out from `from` (a mast) by an arm.
+pub(super) fn arm_lamp(b: &mut BoatModel, from: Vec3, at: Vec3, rgb: Rgb, k: f32) {
+    b.geo.lod(Lod::Near, |g| rod(g.part(Surface::Matte), from, at + Vec3::Y * 0.085, 0.020, 5, STEEL));
+    lamp(b, at, rgb, k);
 }
 
 /// The light of a room's lamps as one real light ([`DeckLamp::real`]).
@@ -154,17 +211,24 @@ pub(super) fn glimmer(b: &mut BoatModel, at: Vec3, rgb: Rgb, k: f32) {
     b.lamps.push(DeckLamp { at, rgb: mul(rgb, 1.0 / top), k, real: true });
 }
 
-/// Red to port, green to starboard, each in its box, on a house `z` wide.
+/// Red to port, green to starboard, each in its box about `z` off the boat's
+/// middle: against the wall that stands there, or on the roof under it.
 pub(super) fn side_lights(g: &mut Geometry, x: f32, y: f32, z: f32) {
-    for (s, c) in [(-1.0f32, RED), (1.0, GREEN)] {
-        let at = Vec3::new(x, y, z * s);
+    for (s, c, glass) in [(-1.0f32, RED, [0.30, 0.020, 0.016]), (1.0, GREEN, [0.016, 0.17, 0.075])] {
+        let wall = meets(g, Vec3::new(x, y, (z + 0.6) * s), Vec3::NEG_Z * s, 1.5).map(|d| z + 0.6 - d);
+        let at = match wall {
+            Some(z) => Vec3::new(x, y, (z + 0.040) * s),
+            None => stood(g, Vec3::new(x, y, z * s), 0.0) + Vec3::Y * 0.135,
+        };
         fitted(g, Surface::Matte, |m| {
             m.boxed(at + Vec3::Z * s * 0.05 - Vec3::X * 0.07, Vec3::new(0.05, 0.26, 0.20), 0.0, rgba(SOOT));
             m.boxed(at + Vec3::Z * s * 0.10 - Vec3::Y * 0.12, Vec3::new(0.22, 0.03, 0.20), 0.0, rgba(SOOT));
             // (Not to be seen from the other side.)
             m.boxed(at - Vec3::Z * s * 0.03, Vec3::new(0.30, 0.28, 0.025), 0.0, rgba(SOOT));
         });
-        g.part(Surface::Glow).boxed(at + Vec3::Z * s * 0.10, Vec3::new(0.10, 0.15, 0.11), 0.0, night(c));
+        let lamp = at + Vec3::Z * s * 0.10;
+        g.part(Surface::Glow).boxed(lamp, Vec3::new(0.10, 0.15, 0.11), 0.0, night(c));
+        g.lod(Lod::Close, |g| swept(g.part(Surface::Matte), &[(-0.108f32, 0.046f32), (0.060, 0.046), (0.072, 0.0)].map(|(y, r)| (lamp + Vec3::Y * y, r)), 8, glass));
     }
 }
 
@@ -172,12 +236,12 @@ pub(super) fn side_lights(g: &mut Geometry, x: f32, y: f32, z: f32) {
 pub(super) fn neon(g: &mut Geometry, path: &[Vec3], r: f32, rgb: Rgb) {
     let m = g.part(Surface::Glow);
     let from = m.colors.len();
-    // (Light has no shape: three sides do.)
-    swept(m, &path.iter().map(|p| (*p, r)).collect::<Vec<_>>(), 3, rgb);
+    // (Light has no shape: three sides do, all around the tube.)
+    swept(m, &path.iter().map(|p| (*p, r * 1.15)).collect::<Vec<_>>(), 3, rgb);
     m.colors[from..].iter_mut().for_each(|c| c[3] = crate::NIGHT_MARK);
     // By day the dead tube, pale with a little of its color in it.
     let top = rgb[0].max(rgb[1]).max(rgb[2]).max(1e-3);
-    g.lod(Lod::Near, |g| swept(g.part(Surface::Matte), &path.iter().map(|p| (*p, r * 0.8)).collect::<Vec<_>>(), 5, mix([0.55; 3], mul(rgb, 0.6 / top), 0.45)));
+    g.lod(Lod::Near, |g| swept(g.part(Surface::Matte), &path.iter().map(|p| (*p, r * 0.55)).collect::<Vec<_>>(), 5, mix([0.55; 3], mul(rgb, 0.6 / top), 0.45)));
 }
 
 /// A string of bare bulbs hung from `a` to `z`, `step` apart.
@@ -187,34 +251,50 @@ pub(super) fn bulbs(g: &mut Geometry, a: Vec3, z: Vec3, sag: f32, step: f32, rgb
     for k in 1..n {
         let t = k as f32 / n as f32;
         let q = a.lerp(z, t) - Vec3::Y * (sag * 4.0 * t * (1.0 - t) + 0.05);
-        fitted(g, Surface::Glow, |m| {
-            let from = m.colors.len();
-            swept(m, &[(q - Vec3::Y * 0.05, 0.0), (q, 0.045), (q + Vec3::Y * 0.05, 0.0)], 4, rgb);
-            m.colors[from..].iter_mut().for_each(|c| c[3] = crate::NIGHT_MARK);
-        });
+        // (Light has no shape: two corners on four.)
+        let (m, r) = (g.part(Surface::Glow), 0.052);
+        let round = [Vec3::X, Vec3::Z, -Vec3::X, -Vec3::Z];
+        for i in 0..4 {
+            for tip in [Vec3::Y, -Vec3::Y] {
+                let (a, b) = (round[i], round[(i + 1) % 4]);
+                m.tri_facing(q + a * r, q + b * r, q + tip * r, a + b + tip, night(rgb));
+            }
+        }
         g.lod(Lod::Near, |g| g.part(Surface::Matte).boxed(q, Vec3::splat(0.050), 0.6, rgba([0.62, 0.58, 0.48])));
     }
 }
 
-/// A paper lantern hung from `top`, `s` across.
+/// A paper lantern hung from `top`, `s` across, on a cord from what is over it.
 pub(super) fn paper_lantern(g: &mut Geometry, top: Vec3, s: f32, paper: Rgb, light: Rgb) {
+    let cord = meets(g, top - Vec3::Y * 0.02, Vec3::Y, 1.6);
     let ball = |k: f32, of: &[(f32, f32)]| -> Vec<(Vec3, f32)> { of.iter().map(|(y, r)| (top - Vec3::Y * (0.06 + y * s), r * s * 0.5 * k)).collect() };
     let m = g.part(Surface::Glow);
     let from = m.colors.len();
-    swept(m, &ball(1.10, &[(0.0, 0.50), (0.30, 0.98), (0.76, 0.96), (1.06, 0.48)]), 6, light);
-    m.colors[from..].iter_mut().for_each(|c| c[3] = crate::NIGHT_MARK);
+    // Its light, all around the paper, fainter where that is gathered.
+    let sides = 9;
+    swept(m, &ball(1.0, &[(-0.02, 0.50), (0.22, 1.0), (0.53, 1.075), (0.84, 1.0), (1.08, 0.50)]), sides, light);
+    for (k, c) in m.colors[from..].iter_mut().enumerate() {
+        *c = night(mul(light, [0.35, 0.8, 1.05, 1.1, 0.6][k / (sides + 1)]));
+    }
     g.lod(Lod::Near, |g| {
-        swept(g.part(Surface::Tarp), &ball(1.0, &[(0.0, 0.42), (0.16, 0.80), (0.42, 1.0), (0.72, 0.96), (0.95, 0.66), (1.06, 0.42)]), 8, paper);
+        swept(g.part(Surface::Tarp), &ball(1.0, &[(0.0, 0.42), (0.12, 0.74), (0.30, 0.95), (0.53, 1.0), (0.77, 0.93), (0.95, 0.70), (1.06, 0.42)]), 11, paper);
         let m = g.part(Surface::Matte);
-        m.boxed(top - Vec3::Y * 0.04, Vec3::new(s * 0.45, 0.05, s * 0.45), 0.0, rgba(SOOT));
-        m.boxed(top - Vec3::Y * (0.10 + 1.18 * s), Vec3::new(0.05, 0.16, 0.05), 0.0, rgba([0.72, 0.52, 0.14]));
+        for y in [0.04, 0.06 + 1.07 * s] {
+            m.boxed(top - Vec3::Y * y, Vec3::new(s * 0.40, 0.05, s * 0.40), 0.0, rgba(SOOT));
+        }
+        m.boxed(top - Vec3::Y * (0.14 + 1.07 * s), Vec3::new(0.05, 0.16, 0.05), 0.0, rgba([0.72, 0.52, 0.14]));
+        if let Some(d) = cord {
+            rod(m, top - Vec3::Y * 0.04, top + Vec3::Y * d, 0.008, 3, SOOT);
+        }
     });
 }
 
-/// A mast with its white light on top.
+/// A mast `h` high on what stands at `foot`, its white light on top.
 pub(super) fn mast(g: &mut Geometry, foot: Vec3, h: f32, r: f32, color: Rgb) {
-    swept(g.part(Surface::Matte), &[(foot, r), (foot + Vec3::Y * h, r * 0.6)], 6, color);
-    g.part(Surface::Glow).boxed(foot + Vec3::Y * (h - 0.05), Vec3::splat(0.12), 0.0, night(MAST));
+    let (top, foot) = (foot + Vec3::Y * h, stood(g, foot, 0.5));
+    pole(g.part(Surface::Matte), (foot, r), (top, r * 0.6), 6, color);
+    g.part(Surface::Glow).boxed(top - Vec3::Y * 0.05, Vec3::splat(0.12), 0.0, night(MAST));
+    g.lod(Lod::Close, |g| swept(g.part(Surface::Matte), &[(-0.105f32, 0.0f32), (-0.095, 0.054), (0.0, 0.054), (0.008, 0.0)].map(|(y, r)| (top + Vec3::Y * y, r)), 8, DULL));
 }
 
 /// The light lamps throw on a flat piece of a room, floor or ceiling (`up`:
@@ -244,20 +324,22 @@ pub(super) fn lit(b: &mut BoatModel, x: [f32; 2], z: [f32; 2], y: f32, up: bool,
 
 /// A band of windows along a wall at `line`, `sill` to `head` over it, with
 /// posts every `step`: clear panes near by, dark ones farther off, lit after
-/// dark with `lamp`.
-pub(super) fn windows(b: &mut BoatModel, line: &[Vec3], sill: f32, head: f32, step: f32, frame: Rgb, lamp: Rgb) {
+/// dark with `lamp`. Returns the heads of the posts.
+pub(super) fn windows(b: &mut BoatModel, line: &[Vec3], sill: f32, head: f32, step: f32, frame: Rgb, lamp: Rgb) -> Vec<Vec3> {
     let set = moved(line, -0.035, 0.0);
-    panes(b, &moved(&set, 0.0, sill), &moved(&set, 0.0, head), step, 0.065, frame, lamp);
+    let heads = panes(b, &moved(&set, 0.0, sill), &moved(&set, 0.0, head), step, 0.065, frame, lamp);
     b.geo.lod(Lod::Near, |g| {
         let m = g.part(Surface::Trim);
-        bar(m, &moved(line, 0.012, 0.0), 0.05, sill - 0.035, 0.05, frame);
-        bar(m, &moved(line, 0.012, 0.0), 0.05, head - 0.015, 0.05, frame);
+        // (From before the wall to its inner face.)
+        bar(m, &moved(line, -0.018, 0.0), 0.11, sill - 0.035, 0.05, frame);
+        bar(m, &moved(line, -0.018, 0.0), 0.11, head - 0.015, 0.05, frame);
     });
+    heads
 }
 
 /// Glass from one line up to another with as many points, with bars `thick`
-/// about every `step`.
-pub(super) fn panes(b: &mut BoatModel, lo: &[Vec3], hi: &[Vec3], step: f32, thick: f32, frame: Rgb, lamp: Rgb) {
+/// about every `step`. Returns the heads of the bars.
+pub(super) fn panes(b: &mut BoatModel, lo: &[Vec3], hi: &[Vec3], step: f32, thick: f32, frame: Rgb, lamp: Rgb) -> Vec<Vec3> {
     let away = outward(lo);
     let rows = |o: f32| -> [Vec<Vec3>; 2] { [lo, hi].map(|l| l.iter().zip(&away).map(|(p, a)| *p + *a * o).collect()) };
     let start = b.glass.positions.len();
@@ -273,18 +355,21 @@ pub(super) fn panes(b: &mut BoatModel, lo: &[Vec3], hi: &[Vec3], step: f32, thic
     fitted(&mut b.geo, Surface::Trim, |m| {
         let n = lo.len() - 1;
         let mut since = f32::MAX;
+        let mut heads = Vec::new();
         for k in 0..=n {
             // (The line's own points, so that a bar stands on both lines.)
             let last = k == n && lo[0].distance_squared(lo[n]) < 1e-6;
             if since >= step * 0.72 && !last {
                 m.beam(lo[k], hi[k], thick, rgba(frame));
+                heads.push(hi[k]);
                 since = 0.0;
             }
             if k < n {
                 since += lo[k].distance(lo[k + 1]);
             }
         }
-    });
+        heads
+    })
 }
 
 /// The panes from `start` on, marked as the vehicles' clear glass is (their
@@ -375,6 +460,12 @@ pub(super) fn stairs(g: &mut Geometry, a: Vec3, b: Vec3, wide: f32, tread: Rgb, 
     });
 }
 
+/// A dock's bollard of cast iron: a foot, a waist for the lines and a head to
+/// hold them.
+pub fn bollard(m: &mut MeshData, at: Vec3, iron: Rgb) {
+    swept(m, &[(0.34, 0.0), (0.33, 0.05), (0.21, 0.09), (0.17, 0.32), (0.19, 0.40), (0.29, 0.47), (0.29, 0.53), (0.17, 0.60), (0.0, 0.615)].map(|(r, y)| (at + Vec3::Y * y, r)), 14, iron);
+}
+
 /// A pair of bitts on the deck, and a place for a mooring line.
 pub(super) fn bitts(b: &mut BoatModel, at: Vec3, yaw: f32) {
     let (f, _) = ahead(yaw);
@@ -386,6 +477,13 @@ pub(super) fn bitts(b: &mut BoatModel, at: Vec3, yaw: f32) {
         }
     });
     b.cleats.push(at + Vec3::Y * 0.2);
+}
+
+/// A steam pipe from `a` up to the whistle at its end, `z`.
+pub(super) fn whistle(m: &mut MeshData, a: Vec3, z: Vec3, r: f32, color: Rgb) {
+    let up = (z - a).normalize_or(Vec3::Y);
+    rod(m, a, z, r, 6, color);
+    swept(m, &[(z, r), (z + up * 0.02, r * 1.7), (z + up * 0.24, r * 1.7), (z + up * 0.27, 0.0)], 8, color);
 }
 
 /// A ventilator: a trunk and a wide mouth turned to `yaw`.
@@ -484,13 +582,15 @@ pub(super) fn blind(g: &mut Geometry, a: Vec3, b: Vec3, out: Vec3, drop: f32, co
     rod(g.part(Surface::Matte), a + d * 0.02 - Vec3::Y * drop, a + d * 0.98 - Vec3::Y * drop, 0.018, 5, mul(ROPE, 0.6));
 }
 
-/// A flag on its staff at the stern.
+/// A flag at the stern, its staff leaning aft from what stands under `foot`
+/// to `h` over that.
 pub(super) fn ensign(g: &mut Geometry, foot: Vec3, h: f32, color: Rgb, staff: Rgb) {
+    let low = stood(g, foot, 0.3);
     g.lod(Lod::Near, |g| {
         let top = foot + Vec3::new(-0.28 * h, h, 0.0);
-        rod(g.part(Surface::Matte), foot, top, 0.016, 5, staff);
+        rod(g.part(Surface::Matte), low, top, 0.016, 5, staff);
         let m = g.part(Surface::Tarp);
-        let hoist = (foot - top).normalize_or(Vec3::NEG_Y);
+        let hoist = (low - top).normalize_or(Vec3::NEG_Y);
         for (face, off) in [(Vec3::Z, 0.004f32), (Vec3::NEG_Z, -0.004)] {
             let rows: Vec<Vec<Vec3>> = [0.52f32, 0.26, 0.0]
                 .iter()
@@ -502,46 +602,54 @@ pub(super) fn ensign(g: &mut Geometry, foot: Vec3, h: f32, color: Rgb, staff: Rg
 }
 
 /// A gangway from the deck's edge at `rim` to a pier whose edge is `quay` off
-/// the boat's middle and whose deck is `pier` over the water.
+/// the boat's middle and whose deck is `pier` over the water. Over the pier it
+/// lies clear of the deck: the boat rides a little, and from a deck lower than
+/// the pier's a straight plank would go through its edge.
 pub(super) fn gangway(b: &mut BoatModel, rim: Vec3, hand: f32, quay: f32, pier: f32, wood: Rgb, paint: Rgb) {
     let side = Side::of(rim.z);
     let s = side.sign();
     let g = b.when(When::Alongside(side));
-    let a = Vec3::new(rim.x, rim.y + 0.05, rim.z - s * 0.45);
-    let e = Vec3::new(rim.x, pier + 0.06, s * (quay + 0.75));
+    let (a, e) = (Vec3::new(rim.x, rim.y + 0.05, rim.z - s * 0.45), Vec3::new(rim.x, pier + 0.10, s * (quay + 0.75)));
+    let edge = a.lerp(e, (quay - 0.12 - a.z.abs()) / (e.z.abs() - a.z.abs()));
+    let edge = edge.with_y(edge.y.max(e.y));
     let w = super::GANGWAY;
-    let m = g.part(Surface::Wood);
-    m.slab(a, e, w * 2.0, 0.06, rgba(wood));
-    let m = g.part(Surface::Trim);
-    let n = (a.distance(e) / 0.42) as usize;
-    for k in 1..n {
-        let p = a.lerp(e, k as f32 / n as f32);
-        m.boxed(p + Vec3::Y * 0.012, Vec3::new(w * 1.9, 0.028, 0.045), 0.0, rgba(mul(wood, 0.7)));
+    for (p, q) in [(a, edge), (edge, e)] {
+        g.part(Surface::Wood).slab(p, q, w * 2.0, 0.06, rgba(wood));
+        let n = (p.distance(q) / 0.42).round().max(1.0) as usize;
+        for k in 0..n {
+            let at = p.lerp(q, (k as f32 + 0.5) / n as f32);
+            g.part(Surface::Trim).boxed(at + Vec3::Y * 0.012, Vec3::new(w * 1.9, 0.028, 0.045), 0.0, rgba(mul(wood, 0.7)));
+        }
     }
     let m = g.part(Surface::Matte);
     for q in [-w, w] {
-        let o = Vec3::X * q;
-        for t in [0.02f32, 0.5, 0.98] {
-            let p = a.lerp(e, t) + o;
+        // Its rails, a post at either end and one or two between.
+        let way = [a.lerp(edge, 0.03), edge, e.lerp(edge, 0.05)].map(|p| p + Vec3::X * q);
+        let mid = (way[0].distance(way[1]) > 2.0).then(|| way[0].lerp(way[1], 0.5));
+        for p in way.into_iter().chain(mid) {
             rod(m, p, p + Vec3::Y * 1.0, 0.02, 5, paint);
         }
-        for up in [0.5f32, 1.0] {
-            rod(m, a.lerp(e, 0.02) + o + Vec3::Y * up, a.lerp(e, 0.98) + o + Vec3::Y * up, if up > 0.9 { 0.024 } else { 0.014 }, 5, paint);
+        for (up, r) in [(0.5f32, 0.014), (1.0, 0.024)] {
+            way.windows(2).for_each(|w| rod(m, w[0] + Vec3::Y * up, w[1] + Vec3::Y * up, r, 5, paint));
         }
     }
-    // Under way chains close the gate.
-    chains(b.when(When::Closed(side)), rim);
+    gate(b, rim, Some(When::Closed(side)));
     b.places.push(Place { at: Vec3::new(rim.x + hand, rim.y, rim.z - s * 0.7), yaw: s * PI * 0.5, post: Post::Gangway(side) });
 }
 
-/// Two chains across a gate in the rail at `rim`.
-pub(super) fn chains(g: &mut Geometry, rim: Vec3) {
-    let q = Vec3::new(rim.x, rim.y, rim.z - rim.z.signum() * 0.05);
-    g.lod(Lod::Near, |g| {
-        for up in [0.45f32, 0.86] {
-            g.part(Surface::Matte).wire(q + Vec3::new(-0.76, up, 0.0), q + Vec3::new(0.76, up, 0.0), 0.09, 0.02, rgba(STEEL));
-        }
-    });
+/// A gate in the rail at `rim`: two posts, and two chains between them, for
+/// good or only `when` no gangway lies in it.
+pub(super) fn gate(b: &mut BoatModel, rim: Vec3, when: Option<When>) {
+    // As far out as there is deck to stand on.
+    let foot = |x: f32| (1..8).map(|k| rim + Vec3::new(x, 0.2, rim.z.signum() * -0.05 * k as f32)).find_map(|q| meets(&b.geo, q, -Vec3::Y, 0.45).map(|d| q - Vec3::Y * d)).unwrap_or(rim + Vec3::X * x);
+    let feet = [-0.76f32, 0.76].map(foot);
+    let post = |k: usize, up: f32| feet[k] + Vec3::Y * up;
+    b.geo.lod(Lod::Near, |g| [0, 1].into_iter().for_each(|k| rod(g.part(Surface::Matte), post(k, 0.0), post(k, 0.93), 0.022, 5, STEEL)));
+    let g = match when {
+        Some(w) => b.when(w),
+        None => &mut b.geo,
+    };
+    g.lod(Lod::Near, |g| [0.45f32, 0.86].into_iter().for_each(|up| g.part(Surface::Matte).wire(post(0, up), post(1, up), 0.09, 0.02, rgba(STEEL))));
 }
 
 /// Someone's place at the rail, looking out over it.

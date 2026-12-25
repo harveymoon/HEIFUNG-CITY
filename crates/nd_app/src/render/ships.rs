@@ -146,7 +146,7 @@ pub(super) fn sync_ferries(mut yard: Yard, mut st: ResMut<ShipRender>) {
         let was = drawn.get(&id).map(|b| b.look);
         let now = wears(was, pier.is_some(), || look(s.kind, w.ship_livery(s)));
         let (kind, passengers_now, dwell) = (s.kind, s.passengers, pier.is_some());
-        let key = hash_of(&(passengers_now, &s.riders, dwell, side, s.s > s.berth_s)) | 1;
+        let key = hash_of(&(passengers_now, &s.riders, dwell, side, s.s > s.berth_s));
         let d = yard.fleet.look(&mut yard.meshes, now);
         if was != Some(now) {
             if let Some(mut b) = drawn.remove(&id) {
@@ -159,7 +159,7 @@ pub(super) fn sync_ferries(mut yard: Yard, mut st: ResMut<ShipRender>) {
         let Some(b) = drawn.get_mut(&id) else { continue };
         // It rides a little on the water, less at its pier.
         let big = if kind == ShipKind::CarFerry { 0.35 } else { 1.0 };
-        let sway = big * if dwell { 0.35 } else { 1.0 };
+        let sway = big * if dwell { 0.2 } else { 1.0 };
         let ph = (seed(id) % 61) as f32;
         let ride = Quat::from_rotation_x(0.013 * sway * (air.time * 0.62 + ph).sin()) * Quat::from_rotation_z(0.005 * sway * (air.time * 0.47 + ph).cos());
         let at = Transform::from_xyz(p.x, nd_sim::landscape::WATER_LEVEL + 0.03 * sway * (air.time * 0.55 + ph).sin(), p.y).with_rotation(heading(dir) * ride);

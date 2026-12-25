@@ -316,3 +316,114 @@ fn a_fishing_boat_shows_its_catch_and_its_nets() {
     }
     assert!((1..=4).all(|k| count(&landed_boxes(), When::Laden(k)) > 0));
 }
+
+/// The square of how far `p` is from a triangle.
+fn away(p: Vec3, [a, b, c]: [Vec3; 3]) -> f32 {
+    let (u, v) = (b - a, c - a);
+    let n = u.cross(v);
+    let inside = [(a, b), (b, c), (c, a)].iter().all(|(q, r)| (*r - *q).cross(p - *q).dot(n) >= 0.0);
+    if inside && n.length_squared() > 1e-12 {
+        return (p - a).dot(n).powi(2) / n.length_squared();
+    }
+    let edge = |q: Vec3, r: Vec3| p.distance_squared(q + (r - q) * ((p - q).dot(r - q) / (r - q).length_squared().max(1e-12)).clamp(0.0, 1.0));
+    edge(a, b).min(edge(b, c)).min(edge(c, a))
+}
+
+/// What of a boat hangs in the air: the pieces (triangles that share corners)
+/// that touch nothing the hull holds, to within [`TOUCH`].
+fn loose(tris: &[[Vec3; 3]]) -> Vec<String> {
+    const TOUCH: f32 = 0.025;
+    const CELL: f32 = 0.25;
+    fn root(up: &mut [usize], mut k: usize) -> usize {
+        while up[k] != k {
+            up[k] = up[up[k]];
+            k = up[k];
+        }
+        k
+    }
+    let mut corners: HashMap<[i32; 3], usize> = HashMap::new();
+    let mut at = Vec::new();
+    let mut up: Vec<usize> = Vec::new();
+    let ids: Vec<[usize; 3]> = tris.iter().map(|t| t.map(|p| *corners.entry((p * 1000.0).round().as_ivec3().to_array()).or_insert_with(|| { up.push(up.len()); at.push(p); at.len() - 1 }))).collect();
+    for [a, b, c] in &ids {
+        for q in [b, c] {
+            let (x, y) = (root(&mut up, *a), root(&mut up, *q));
+            up[x] = y;
+        }
+    }
+    let cell = |p: Vec3| (p / CELL).floor().as_ivec3();
+    let mut near: HashMap<glam::IVec3, Vec<usize>> = HashMap::new();
+    for (k, t) in tris.iter().enumerate() {
+        let (lo, hi) = (cell(t[0].min(t[1]).min(t[2]) - TOUCH), cell(t[0].max(t[1]).max(t[2]) + TOUCH));
+        for x in lo.x..=hi.x {
+            for y in lo.y..=hi.y {
+                for z in lo.z..=hi.z {
+                    near.entry(glam::IVec3::new(x, y, z)).or_default().push(k);
+                }
+            }
+        }
+    }
+    let touch = |up: &mut [usize], p: Vec3, own: usize| {
+        for &k in near.get(&cell(p)).into_iter().flatten() {
+            let (x, y) = (root(up, own), root(up, ids[k][0]));
+            if x != y && away(p, tris[k]) < TOUCH * TOUCH {
+                up[x] = y;
+            }
+        }
+    };
+    for (own, p) in at.iter().enumerate() {
+        touch(&mut up, *p, own);
+    }
+    // Of what no corner holds, all along its edges.
+    let hull = |up: &mut [usize]| -> usize {
+        let mut size: HashMap<usize, usize> = HashMap::new();
+        ids.iter().for_each(|t| *size.entry(root(up, t[0])).or_default() += 1);
+        size.into_iter().max_by_key(|(_, n)| *n).map_or(0, |(k, _)| k)
+    };
+    let main = hull(&mut up);
+    for (t, id) in tris.iter().zip(&ids) {
+        if root(&mut up, id[0]) == root(&mut up, main) {
+            continue;
+        }
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            let n = (a.distance(b) / (TOUCH * 1.6)).ceil() as usize;
+            (1..n).for_each(|k| touch(&mut up, a.lerp(b, k as f32 / n as f32), id[0]));
+        }
+    }
+    let main = hull(&mut up);
+    let mut parts: HashMap<usize, (Vec3, Vec3, usize)> = HashMap::new();
+    for (t, id) in tris.iter().zip(&ids) {
+        let e = parts.entry(root(&mut up, id[0])).or_insert((Vec3::MAX, Vec3::MIN, 0));
+        t.iter().for_each(|p| (e.0, e.1) = (e.0.min(*p), e.1.max(*p)));
+        e.2 += 1;
+    }
+    parts.remove(&main);
+    parts.into_values().map(|(lo, hi, n)| format!("{n} triangles at {:.2}, {:.2} big", (lo + hi) * 0.5, hi - lo)).collect()
+}
+
+/// Every lamp has something it hangs from, every step a stair, every rope an
+/// end made fast.
+#[test]
+fn nothing_aboard_hangs_in_the_air() {
+    use nd_sim::boats::BoatKind;
+    // (A leaf hangs where it likes; nets that are out swim.)
+    fn stiff(g: &Geometry) -> impl Iterator<Item = &MeshData> {
+        g.iter().chain(Lod::DETAIL.into_iter().flat_map(|l| g.detail_iter(l))).filter(|(s, _)| !matches!(s, Surface::Foliage | Surface::Leaves)).map(|(_, m)| m)
+    }
+    let held = |b: &BoatModel| triangles(std::iter::once(&b.geo).chain(b.at_times.iter().filter(|(w, _)| *w != When::NetsOut).map(|(_, g)| g)).flat_map(stiff).chain([&b.glass]));
+    let mut all: Vec<(String, Vec<[Vec3; 3]>)> = FLEET.iter().filter(|c| !c.name.ends_with(['2', '3'])).map(|c| (c.name.clone(), held(&c.boat))).collect();
+    all.push(("sampan".into(), held(&sampan(0))));
+    let pal = crate::palette::Palette::default();
+    for kind in [BoatKind::Runabout, BoatKind::Sailboat, BoatKind::JetSki, BoatKind::Yacht, BoatKind::FishingBoat, BoatKind::PoliceBoat, BoatKind::Fireboat, BoatKind::WaterAmbulance, BoatKind::WorksBarge] {
+        for v in 0..private_boat_variants(kind) {
+            let (body, glow, _) = private_boat_mesh(kind, v, &pal);
+            all.push((format!("{kind:?} {v}"), triangles([&body, &glow])));
+        }
+    }
+    for look in [BoatLook::Sailboat, BoatLook::Speedboat, BoatLook::Yacht, BoatLook::Catamaran, BoatLook::Superyacht] {
+        let (body, glow) = boat_look_mesh(look, &pal);
+        all.push((format!("berthed {look:?}"), triangles([&body, &glow])));
+    }
+    let adrift: Vec<String> = all.iter().flat_map(|(name, t)| loose(t).into_iter().map(move |l| format!("{name}: {l}"))).collect();
+    assert!(adrift.is_empty(), "{} pieces hang in the air: {adrift:#?}", adrift.len());
+}

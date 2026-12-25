@@ -77,7 +77,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
             if r % 4 == 0 {
                 continue;
             }
-            let line = moved(&h.side(s, x0, x1, 0.0, 0.10, 0.8), 0.03, 0.0);
+            let line = h.side(s, x0, x1, 0.0, 0.10, 0.35);
             let up = moved(&line, 0.0, 0.62 + (r >> 9 & 31) as f32 * 0.008);
             sheet(b.geo.part(Surface::Metal), &[line, up], Grain::Up, |_| Vec3::Z * s, |_, _, _| scrap(p, r >> 3));
         }
@@ -128,8 +128,9 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
             let y = h.sheer(x) + 0.03;
             swept(g.part(Surface::Rust), &[(Vec3::new(x, y, z), 0.28), (Vec3::new(x, y + 0.84, z), 0.28), (Vec3::new(x, y + 0.84, z), 0.02)], 12, c);
         }
-        // The washing, out to dry.
-        let (a, z) = (Vec3::new(-8.6, 5.55, 0.9), Vec3::new(-1.3, 4.95, 2.4));
+        // The washing, out to dry between the wheel's box and a pole.
+        let (a, z) = (Vec3::new(-8.72, 5.77, 0.9), Vec3::new(-1.35, 4.95, 2.4));
+        g.part(Surface::Trim).beam(Vec3::new(-1.5, y0, 2.65), z + Vec3::Y * 0.10, 0.075, rgba(mul(p.wood, 0.9)));
         g.part(Surface::Matte).wire(a, z, 0.35, 0.010, rgba(ROPE));
         for k in 0..7 {
             let t = 0.14 + 0.12 * k as f32;
@@ -143,7 +144,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
             }
         }
     });
-    life_ring(&mut b.geo, Vec3::new(-8.72, 2.5, 1.9), Vec3::X);
+    life_ring(&mut b.geo, Vec3::new(-8.774, 2.5, 1.9), Vec3::X);
     for (x, z) in [(10.2f32, 2.55f32), (10.4, -2.6), (12.4, 0.7), (12.4, -0.8), (-8.4, 2.4), (-8.4, -2.4), (9.3, -2.9)] {
         stand(&mut b, Vec3::new(x, h.sheer(x) + 0.03, z), if x > 12.0 { Vec3::X } else { Vec3::Z * z.signum() });
     }
@@ -172,12 +173,19 @@ fn bus(b: &mut BoatModel, h: &Hull, p: &Paint) {
     sheet(b.geo.part(Surface::Trim), &[ring(0.12, 0.06), ring(sill, 0.06)], Grain::Along, |c| -away[c], |_, _, _| mul(cream, 0.6));
     let n = away.len() - 1;
     b.geo.part(Surface::Matte).cap(&ring(0.12, 0.06)[..n], Vec3::Y, rgba([0.16, 0.16, 0.16]));
-    b.geo.part(Surface::Trim).cap(&ring(2.18, 0.12)[..n], -Vec3::Y, rgba(mul(cream, 0.75)));
+    let m = b.geo.part(Surface::Trim);
+    m.cap(&ring(2.18, 0.12)[..n], -Vec3::Y, rgba(mul(cream, 0.75)));
+    // The windows' sill, and the wall over them, inside.
+    sheet(m, &[ring(sill, 0.0), ring(sill, 0.06)], Grain::Along, |_| Vec3::Y, |_, _, _| mul(cream, 0.7));
+    sheet(m, &[ring(head, 0.05), ring(2.18, 0.12)], Grain::Along, |c| -away[c], |_, _, _| mul(cream, 0.6));
     panes(b, &ring(sill, 0.0), &ring(head, 0.05), 1.15, 0.07, mul(cream, 0.85), mul(p.lamp, 0.5));
     let floor = y + 0.13;
     let m = b.geo.part(Surface::Wood);
     for k in 0..5 {
-        m.boxed(Vec3::new(x0 + 0.6 + 2.2 * k as f32, y - 0.10, off), Vec3::new(0.22, 0.22, 2.7), 0.0, rgba(mul(p.wood, 0.6)));
+        // (The deck rises toward the bow, the bus stands level.)
+        let x = x0 + 0.6 + 2.2 * k as f32;
+        let (lo, hi) = (h.sheer(x) + 0.01, y + 0.02);
+        m.boxed(Vec3::new(x, (lo + hi) * 0.5, off), Vec3::new(0.22, hi - lo, 2.7), 0.0, rgba(mul(p.wood, 0.6)));
     }
     // Seats in pairs either side of the way through.
     for k in 0..10 {
@@ -197,12 +205,20 @@ fn bus(b: &mut BoatModel, h: &Hull, p: &Paint) {
         // The door, folded back, by the way aboard.
         m.boxed(Vec3::new(x0 - 0.02, y + 1.02, off + 0.45), Vec3::new(0.05, 1.8, 0.8), 0.0, rgba(SOOT));
         // A roof rack with what does not fit inside.
-        for s in [-1.0f32, 1.0] {
-            rod(m, Vec3::new(x0 + 1.0, y + 2.62, off + 0.72 * s), Vec3::new(x1 - 2.2, y + 2.62, off + 0.72 * s), 0.02, 5, STEEL);
+        let rack = |x: f32, z: f32| Vec3::new(x, y + 2.56, off + z);
+        for s in [-0.72f32, 0.72] {
+            rod(m, rack(x0 + 1.0, s), rack(x1 - 2.2, s), 0.02, 5, STEEL);
+        }
+        for k in 0..9 {
+            let x = x0 + 1.1 + 0.8 * k as f32;
+            rod(m, rack(x, -0.72), rack(x, 0.72), 0.014, 4, STEEL);
+            if k % 2 == 0 {
+                [-0.72f32, 0.72].into_iter().for_each(|s| rod(m, rack(x, s) - Vec3::Y * 0.17, rack(x, s), 0.016, 4, STEEL));
+            }
         }
         for (k, (x, w)) in [(0.9f32, 0.9f32), (2.2, 0.7), (3.3, 1.1), (5.2, 0.8)].into_iter().enumerate() {
             let c = [p.canvas, mul(p.wood, 1.1), [0.30, 0.31, 0.24], [0.42, 0.10, 0.06]][k];
-            g.part(if k % 2 == 0 { Surface::Tarp } else { Surface::Wood }).boxed(Vec3::new(x, y + 2.74, off + 0.1 * k as f32 - 0.15), Vec3::new(w, 0.42, 0.95), 0.12 * k as f32, rgba(c));
+            g.part(if k % 2 == 0 { Surface::Tarp } else { Surface::Wood }).boxed(Vec3::new(x, y + 2.78, off + 0.1 * k as f32 - 0.15), Vec3::new(w, 0.42, 0.95), 0.12 * k as f32, rgba(c));
         }
     });
     // One headlamp still works, and a lamp hangs inside.
@@ -230,7 +246,8 @@ fn shack(b: &mut BoatModel, h: &Hull, p: &Paint) {
     }
     b.geo.lod(Lod::Near, |g| {
         for (x, z) in [(-12.2f32, 1.9f32), (-9.0, 2.2), (-12.1, -2.1), (-8.9, -1.8)] {
-            g.part(Surface::Stone).boxed(Vec3::new(x, y0 + tall + 0.17, z), Vec3::new(0.26, 0.16, 0.20), x, rgba([0.30, 0.30, 0.29]));
+            let on = stood(g, Vec3::new(x, y0 + tall + 0.3, z), 0.0);
+            g.part(Surface::Stone).boxed(on + Vec3::Y * 0.07, Vec3::new(0.26, 0.16, 0.20), x, rgba([0.30, 0.30, 0.29]));
         }
         // A window that came from a house.
         for s in [-1.0f32, 1.0] {
@@ -256,7 +273,9 @@ fn shack(b: &mut BoatModel, h: &Hull, p: &Paint) {
         let m = b.geo.part(if k % 2 == 0 { Surface::Wood } else { Surface::Metal });
         let back = k == 2;
         let up = if back { 1.95 } else { 0.95 };
-        m.quad_facing([a, z, z + Vec3::Y * up, a + Vec3::Y * up], d, rgba(c));
+        // (Down to the sheets of the roof it stands on.)
+        let low = Vec3::Y * 0.11;
+        m.quad_facing([a - low, z - low, z + Vec3::Y * up, a + Vec3::Y * up], d, rgba(c));
         m.quad_facing([a - d * 0.03, z - d * 0.03, z - d * 0.03 + Vec3::Y * up, a - d * 0.03 + Vec3::Y * up], -d, rgba(mul(c, 0.8)));
         if !back {
             panes(b, &[a + Vec3::Y * 0.95, a.lerp(z, 0.5) + Vec3::Y * 0.95, z + Vec3::Y * 0.95], &[a + Vec3::Y * 1.78, a.lerp(z, 0.5) + Vec3::Y * 1.80, z + Vec3::Y * 1.78], 0.9, 0.08, p.upper, mul(p.lamp, 0.35));
@@ -277,7 +296,7 @@ fn shack(b: &mut BoatModel, h: &Hull, p: &Paint) {
         let m = g.part(Surface::Matte);
         for k in 0..3 {
             let (s, c) = (k as f32 * 2.1).sin_cos();
-            rod(m, hat - Vec3::new(c * 0.11, 0.16, s * 0.11), hat + Vec3::new(c * 0.11, 0.02, s * 0.11), 0.012, 4, SOOT);
+            rod(m, hat - Vec3::new(c * 0.13, 0.18, s * 0.13), hat + Vec3::new(c * 0.13, 0.12, s * 0.13), 0.012, 4, SOOT);
         }
         let pole = Vec3::new(cx - 0.9, crown, cz - 0.8);
         for (y, w) in [(0.55f32, 0.62f32), (0.72, 0.48), (0.88, 0.36)] {
@@ -289,5 +308,5 @@ fn shack(b: &mut BoatModel, h: &Hull, p: &Paint) {
         rod(m, Vec3::new(dish.x, crown, dish.z), dish, 0.02, 5, STEEL);
     });
     mast(&mut b.geo, Vec3::new(cx - 0.9, crown - 0.02, cz - 0.8), 7.05 - crown, 0.03, STEEL);
-    lamp(b, Vec3::new(-8.45, y0 + tall - 0.05, 0.35), p.lamp, 0.042);
+    lamp(b, Vec3::new(-8.64, y0 + tall - 0.05, 0.35), p.lamp, 0.042);
 }

@@ -1488,7 +1488,7 @@ mod dispatch_tests {
         let flow = r.flow(r.nearest(p).0);
         let bank = glam::Vec2::new(-flow.y, flow.x) * (r.width * 0.5 + 20.0);
         let dock = (-9..10).find_map(|k| w.place_port(nd_sim::PortKind::FerryTerminal, p + flow * (k as f32 * 60.0) + bank).ok()).expect("a place for a terminal");
-        app.world_mut().resource_mut::<Sim>().world = w;
+        app.world_mut().resource_mut::<Sim>().world.replace(w);
         let dock = super::view::key_str(dock);
         let boats = |app: &mut App, look: Option<&str>| {
             let mut cmd = json!({ "cmd": "dock_boats", "building": dock });

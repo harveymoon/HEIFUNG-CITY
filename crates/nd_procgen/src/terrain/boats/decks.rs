@@ -158,7 +158,7 @@ pub(super) struct Bulwark<'a> {
 pub(super) fn bulwark(b: &mut BoatModel, h: &Hull, w: &Bulwark) {
     let (Some(first), Some(last)) = (w.gates.first(), w.gates.last()) else { return };
     let mut put = |line: Vec<Vec3>| {
-        plate(b.geo.part(w.surface), &line, w.high, 0.07, w.grain, w.paint);
+        plate(&mut b.geo, w.surface, &line, w.high, 0.07, w.grain, w.paint);
         fitted(&mut b.geo, Surface::Trim, |m| bar(m, &moved(&line, -0.035, 0.0), 0.15, w.high, 0.05, w.cap));
     };
     put(h.end_line(1.0, last + w.gate, 0.02, 0.0, 14));
@@ -299,9 +299,11 @@ pub(super) fn wheelhouse(b: &mut BoatModel, c: &Cab, wood: Rgb) {
     b.geo.lod(Lod::Near, |g| {
         let back = c.x - c.face * (len * 0.5 + 0.01);
         g.part(Surface::Matte).boxed(Vec3::new(back, c.floor + 0.93, 0.0), Vec3::new(0.03, 1.82, 0.72), 0.0, rgba(mul(wood, 0.75)));
-        let n = ((c.floor - c.foot) / 0.26).round() as i32;
-        for k in 0..n {
-            g.part(Surface::Trim).boxed(Vec3::new(back - c.face * (0.12 + 0.24 * (n - 1 - k) as f32), c.foot + 0.13 + (c.floor - c.foot) * k as f32 / n as f32, 0.0), Vec3::new(0.26, 0.04, 0.8), 0.0, rgba(mul(wood, 0.8)));
+        let rise = c.floor - c.foot;
+        if (0.16..0.42).contains(&rise) {
+            g.part(Surface::Trim).boxed_open(Vec3::new(back - c.face * 0.15, c.foot + rise * 0.25, 0.0), Vec3::new(0.30, rise * 0.5, 0.8), 0.0, rgba(mul(wood, 0.8)));
+        } else if rise >= 0.42 {
+            stairs(g, Vec3::new(back - c.face * (0.10 + (rise * 0.8).min(1.35)), c.foot, 0.0), Vec3::new(back - c.face * 0.05, c.floor, 0.0), 0.74, mul(wood, 0.8), w.frame);
         }
     });
 }

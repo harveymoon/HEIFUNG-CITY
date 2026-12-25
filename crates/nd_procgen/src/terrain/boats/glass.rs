@@ -64,7 +64,12 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     // ── the deck across both ──
     let wide = |x: f32| SPLIT + h.half(x) - 0.01;
     let deck = Plan { x: [-12.5, 10.0], ends: [(0.3, 0.96), (0.9, 0.80)], wide: &wide };
-    deck.deck(&mut b, DECK + 0.05, 0.62, &[], (Surface::RoofFelt, mul(p.trim, 0.8)), white, mul(white, 0.6));
+    deck.deck(&mut b, DECK + 0.05, 0.05, &[], (Surface::RoofFelt, mul(p.trim, 0.8)), white, mul(white, 0.6));
+    // The bridge that carries it from one hull to the other.
+    let box_ = |x: f32, y: f32| [SPLIT, -SPLIT].map(|z| Vec3::new(x, y, z)).to_vec();
+    let m = b.geo.part(Surface::Matte);
+    let (under, over) = (DECK - 0.55, DECK + 0.01);
+    sheet(m, &[box_(-12.2, over), box_(-12.0, under), box_(8.9, under), box_(9.6, over)], Grain::Up, |_| -Vec3::Y, |_, _, _| mul(white, 0.8));
 
     // ── the cabin, its roof out over the after deck like a wing ──
     let foot = DECK + 0.07;
@@ -86,7 +91,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         rail(&mut b.geo, &aft, 1.02, 3, 1.5, p.trim, p.trim);
         let gate = super::gates(Livery::Glass)[0];
         gangway(&mut b, Vec3::new(gate, y0, wide(gate) * s), 0.95, QUAY, super::PIER, p.trim, p.trim);
-        life_ring(&mut b.geo, Vec3::new(-7.72, foot + 1.0, 2.3 * s), -Vec3::X);
+        life_ring(&mut b.geo, Vec3::new(-12.51, y0 + 0.55, 2.2 * s), -Vec3::X);
         for x in [-11.6f32, -10.2, 0.0, 4.4, 6.9] {
             stand(&mut b, Vec3::new(x, y0, if x < -9.0 { 3.35 } else { deck.half(x) - 0.30 } * s), Vec3::Z * s);
         }

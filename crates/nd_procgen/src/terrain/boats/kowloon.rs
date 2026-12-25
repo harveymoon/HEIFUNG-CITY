@@ -79,7 +79,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     // Open over the stairs.
     plan.deck(&mut b, UPPER, 0.16, &[[-4.55, -1.95], [1.95, 4.55]], (Surface::Wood, mul(p.wood, 0.70)), green, ceiling);
     // White panels around it, the rings on them, posts to the roof, canvas.
-    plate(b.geo.part(Surface::Trim), &moved(&outline, -0.03, 0.0), 0.86, 0.06, Grain::Along, [white, mul(white, 0.95)]);
+    plate(&mut b.geo, Surface::Trim, &moved(&outline, -0.03, 0.0), 0.86, 0.06, Grain::Along, [white, mul(white, 0.95)]);
     fitted(&mut b.geo, Surface::Trim, |m| bar(m, &moved(&outline, -0.06, 0.0), 0.14, 0.86, 0.05, mul(p.wood, 1.05)));
     for s in [1.0f32, -1.0] {
         let line = plan.side(s, [-7.75, 7.75], 0.10, UPPER);
@@ -135,7 +135,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     // ── lamps ──
     lamps(&mut b, &[-7.75, -3.9, 3.9, 7.75], &[-1.75, 1.75], UPPER - 0.17, h.deck + 0.06, 3.4, [p.wood, ceiling], p.lamp, 0.048, &[-5.6, 5.6]);
     lamps(&mut b, &[-5.4, 0.0, 5.4], &[-1.75, 1.75], CEILING, UPPER, 3.3, [p.wood, ceiling], p.lamp, 0.048, &[-5.0, 5.0]);
-    side_lights(&mut b.geo, 9.6, CEILING + 0.42, 1.62);
+    side_lights(&mut b.geo, 9.6, CEILING + 1.30, 1.54);
     b
 }
 

@@ -413,6 +413,7 @@ mod tests {
             let at = |t: i32| p + flow * ((k as f32 * 2.0 + t as f32 * 0.5 - 4.0) * 110.0) + n * bank;
             out.push((0..8).find_map(|t| w.place_port(*kind, at(t)).ok()).unwrap_or_else(|| panic!("no place for a {kind:?}")));
         }
+        w.open_civic_sites();
         (w, out)
     }
 

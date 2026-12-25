@@ -190,10 +190,7 @@ impl Fleet {
 
     fn draw(&self, meshes: &mut Assets<Mesh>, mut m: BoatModel) -> Drawn {
         let mut parts = |g: &mut Geometry, afar: bool| -> Vec<Part> {
-            // (Its bulbs are fittings: too small to show from far off.)
-            for lod in [nd_procgen::Lod::Base, nd_procgen::Lod::Mid] {
-                g.lod(lod, |g| lights::tag_windows(g, None));
-            }
+            lights::tag_windows(g, None);
             mesh_util::geometry_layers(g)
                 .map(|(lod, s, mesh)| {
                     let range = if afar {
@@ -446,8 +443,8 @@ pub(super) struct Aboard {
     taken: HashSet<usize>,
     /// The places for passengers in the order they are taken.
     order: Vec<usize>,
-    /// Whom the last [`Yard::seat`] was for.
-    key: u64,
+    /// Whom the last [`Yard::seat`] was for (None: nobody is drawn).
+    key: Option<u64>,
 }
 
 /// The passengers' places in the order they fill: all over the boat, some at
@@ -463,11 +460,10 @@ impl Yard<'_, '_> {
     /// `crew` at their posts, `passengers` where there is room. `key`: changes
     /// when either does.
     pub fn seat(&mut self, a: &mut Aboard, places: &[Place], boat: u64, key: u64, crew: impl FnOnce() -> Vec<Who>, passengers: impl FnOnce(&World) -> Vec<Who>) {
-        if a.key == key && !a.order.is_empty() {
+        if a.key == Some(key) {
             return;
         }
-        a.key = key;
-        if a.order.is_empty() {
+        if a.key.replace(key).is_none() {
             a.order = seating(places, boat);
         }
         let mut want = crew();
@@ -508,7 +504,7 @@ impl Yard<'_, '_> {
             self.commands.entity(e).despawn();
         }
         a.taken.clear();
-        a.key = 0;
+        a.key = None;
     }
 
     /// Those aboard stand and sit on the deck where it is now.
@@ -549,6 +545,24 @@ mod tests {
         }
         assert!(at_pier.is(When::AtRest, false) && !at_pier.is(When::UnderWay, false));
         assert!(at_pier.is(When::Rain, true) && !at_pier.is(When::Rain, false));
+    }
+
+    /// What burns after dark only is out by day, on every boat: the window
+    /// shader knows it by its mark (`lights::window_dark`).
+    #[test]
+    fn a_boats_lights_are_out_by_day() {
+        let fleet = Fleet::default();
+        let looks = Livery::ALL.into_iter().flat_map(|l| [BoatLook::Ferry(l), BoatLook::CarFerry(l), BoatLook::Fishing(l, 0)]);
+        for look in looks {
+            let m = look.model();
+            let marked = |g: &Geometry| g.iter().filter(|(s, _)| s.is_glow()).flat_map(|(_, m)| &m.colors).filter(|c| (c[3] - nd_procgen::NIGHT_MARK).abs() < 0.01).count();
+            let night = marked(&m.geo) + marked(&m.afar);
+            let mut meshes = Assets::<Mesh>::default();
+            let d = fleet.draw(&mut meshes, m);
+            let glow = d.hull.iter().filter(|p| matches!(p.skin, Skin::Glow)).filter_map(|p| meshes.get(&p.mesh)?.attribute(Mesh::ATTRIBUTE_UV_0));
+            let out = glow.map(|uv| if let bevy::mesh::VertexAttributeValues::Float32x2(uv) = uv { uv.iter().filter(|uv| uv[0] == -3.0).count() } else { 0 }).sum::<usize>();
+            assert!(night > 0 && out == night, "{look:?}: {out} of {night} night lights are out by day");
+        }
     }
 
     /// The same boat fills the same way each time, each place once.
