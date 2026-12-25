@@ -98,7 +98,7 @@ pub fn is_convex(poly: &[Vec2]) -> bool {
     true
 }
 
-fn point_in_tri(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
+pub(crate) fn point_in_tri(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
     let d1 = cross2(a, b, p);
     let d2 = cross2(b, c, p);
     let d3 = cross2(c, a, p);

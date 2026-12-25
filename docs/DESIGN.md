@@ -3445,7 +3445,8 @@ trait MindProvider {
   (`TerrainProbe`: the drawn heights, the mesh's own diagonals, split at every cell edge) or down
   to a lower cut neighbour's floor (the higher lot draws the step). A side under 1 m is an earth
   face; taller it is a retaining wall with a coping, faced by lot in board-formed concrete, stone or
-  Hong Kong's shotcrete "chunam" with rows of weep holes. The sim's own retaining walls
+  Hong Kong's shotcrete "chunam" with rows of weep holes (the plots of an estate are one lot to
+  this rule [r46-estates]). The sim's own retaining walls
   (`Ground::retaining`) run their face down to the lowest drawn ground in front of them (a wall
   holding the hill back up to the highest), so none hangs over a gap. A lot's earth or gravel fill
   lies on its pad (the back pad behind a step). Cutting walls: a lone 4 m piece between gaps is not drawn, nor a
@@ -3470,7 +3471,7 @@ trait MindProvider {
   in a wall (stations where the coping would lie on another way) is walled over with a thin
   coping (`BRIDGE_GAP`), and a run still under 8 m (`SHORT_RUN`) not carried on by the next held
   way's wall is drawn as a skirt flush with the ground (no loose blocks with end faces at a
-  junction's corners). Ground vertices held under a street are held at its height abreast, then
+  junction's corners). Ground vertices held under a street (or a railway's bed [r46-estates]) are held at its height abreast, then
   lowered by what a triangle around them still stands over a street [r44-bends]
   (`TerrainProbe::pressed`: in a bend, a sag, at the foot of a ramp or where a street leaves its
   bench the chord between two held vertices stood over the asphalt; lowering every vertex to the

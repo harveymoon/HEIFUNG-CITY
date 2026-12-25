@@ -622,7 +622,10 @@ fn construction_lines(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Building
     }
     // [r19-qa2] The bar says only how far; when and why on the line under it.
     ui.add(egui::ProgressBar::new(c.progress).desired_height(18.0).fill(egui::Color32::from_rgb(200, 150, 60)).text(format!("UNDER CONSTRUCTION {:.0}%", c.progress * 100.0)));
-    card::line(ui, &format!("{}{status}", capitalise(&left)));
+    // (A site that stands still has no such day.)
+    if !c.held {
+        card::line(ui, &format!("{}{status}", capitalise(&left)));
+    }
     // [r25-flags] (PT30-6) What it is doing or waiting for, in one line.
     let (holdup, barge_note) = site_lines_cached(w, id);
     if let Some((key, text)) = holdup {

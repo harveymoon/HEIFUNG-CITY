@@ -419,57 +419,6 @@ impl World {
         Grade::of(&plots, &garden_ways(s.walk, s.gate), &streets, None)
     }
 
-    /// PROBE (r46): what stands on every estate the plots under `bar` would
-    /// hold, and what the estate is worth.
-    pub fn r46_prices(&self, bar: HousingBar) -> String {
-        let mut out = String::new();
-        for q in self.housing_quarters(bar, None) {
-            for plan in q.custom.plans {
-                for s in self.laid_blocks(&q, *plan, MAX_BLOCKS).into_iter().flatten() {
-                    let d = s.design(0, true);
-                    let homes = d.homes() as f64 * s.plots.len() as f64;
-                    let ground: f64 = s.lots.iter().map(|l| self.land_price(*l)).sum();
-                    let old = self.plots_price(&s.lots) - ground;
-                    let worth = homes * crate::world::estate::price::unit_worth(s.tier);
-                    let b = |f: fn(&Building) -> f64| s.lots.iter().filter_map(|l| self.buildings.get(self.lots[*l].building?)).map(f).sum::<f64>();
-                    out += &format!(
-                        "{plan:?} {}x{} {:?} at ({:.0},{:.0}): {} plots, homes {homes} for {}, floors now {:.1}, jobs {}, households {}, old {:.2}M / new {:.2}M = {:.2}; ground {:.2}M, value {:.2}, steep {}\n",
-                        s.plots.len(), s.floors, s.tier, s.center().x, s.center().y, s.lots.len(), b(|b| b.homes as f64), b(|b| b.floors as f64) / s.lots.len() as f64, b(|b| b.jobs as f64), self.living_on(&s), old / 1e6, worth / 1e6, old / worth, ground / 1e6, self.lot_value(s.lots[0]), !self.landscape.is_flat() && self.too_steep(&s),
-                    );
-                }
-            }
-        }
-        out
-    }
-
-    /// PROBE (r46): every way to lay out an estate of `plan` anywhere, with
-    /// what its ground would be graded from, as JSON lines.
-    pub fn r46_sites(&self, plan: BlockPlan) -> String {
-        let mut out = String::new();
-        let v = |p: Vec2| format!("[{:.3},{:.3}]", p.x, p.y);
-        let vs = |p: &[Vec2]| format!("[{}]", p.iter().map(|p| v(*p)).collect::<Vec<_>>().join(","));
-        for q in self.housing_quarters(HousingBar::Any, None) {
-            if !q.custom.plans.contains(&plan) {
-                continue;
-            }
-            for s in self.laid_blocks(&q, plan, MAX_BLOCKS).into_iter().flatten() {
-                let half = s.plan.fit().half;
-                let mut plots = Vec::new();
-                let mut streets = Vec::new();
-                for p in &s.plots {
-                    let Ok(l) = self.estate_lot(&p.plot, LandUse::Residential, p.outlook()) else { continue };
-                    let z = crate::landscape::lot_pad(&self.roads, &self.road_z, &self.road_inner, &l, &self.landscape);
-                    plots.push(format!("{{\"o\":{},\"at\":{},\"f\":{},\"h\":{},\"z\":{z:.3},\"front\":{}}}", vs(&l.polygon), v(p.at), v(p.facing), v(half), p.front));
-                    for [(a, za), (b, zb)] in crate::landscape::street_edges_with(&self.roads, &self.road_z, &self.road_inner, &l.polygon) {
-                        streets.push(format!("[{},{za:.3},{},{zb:.3}]", v(a), v(b)));
-                    }
-                }
-                out += &format!("{{\"plan\":\"{plan:?}\",\"walk\":{},\"gate\":{},\"plots\":[{}],\"streets\":[{}]}}\n", vs(&s.walk), vs(&s.gate), plots.join(","), streets.join(","));
-            }
-        }
-        out
-    }
-
     /// Do the homes on `s` pay for what stands there today? Sold for what
     /// they are worth they pay for building them, and what is left buys the
     /// old houses: empty land, or a street of few and cheap homes. Nothing
