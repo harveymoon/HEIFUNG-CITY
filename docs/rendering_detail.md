@@ -906,7 +906,10 @@ plant is drawn near and far is the next section.
   `trees::sway`; `aux` = the plant's place) and `Surface::Bark` (trunks and limbs). `Surface::Foliage`
   is what stays solid: cacti, the soil of a pot. The crowns' cores are drawn in the leaves' mesh, on the
   dense middle of their cell (`LeafCell::dense`, one atlas to the left: `LeafCell::in_core`), so they
-  sway, tint and turn autumnal with their leaves and read as leaves.
+  sway, tint and turn autumnal with their leaves and read as leaves. An instanced plant is tinted
+  whole; a leaf that keeps the color it is drawn in (a dead frond under a palm's or a yucca's crown)
+  has its UV one atlas to the right (`trees::in_their_own_color`, `LeafCell::own_color`), near and on the
+  pictures alike (test `a_colored_leaf_keeps_its_color`).
 - **Crowns** (`trees::crown_cards`): cards spread evenly over each lobe's shell, normals bent out of
   the crown, darker low and deep inside. Each spray lies across the lobe's surface with its leaves
   facing out, tipped out from it (the outer ones more, so the outline stays ragged) and a little up.
@@ -916,7 +919,8 @@ plant is drawn near and far is the next section.
   the camera only (`far_lod::leaf_shadow_reach`: 150 m at High, 90 at Medium, none at Low) and none in
   a wood.
   Palms and yuccas: frond cards; bushes, hedges and planters: shrub cards over a dark body
-  (`trees::hedge`, `trees::shrub`, `Species::Bush` for every scrub bush).
+  (`trees::hedge`, `trees::shrub`, `Species::Bush` for every scrub bush). A hedge's body is a closed
+  box from the ground up, a few centimeters inside the hedge whatever its length.
 - **Alpha cut** (`foliage::leaf_cut`): 0.5 where a leaf is drawn as large as its texels, easing to
   0.22 (`leaf_outline::LOWEST_CUT`) as the cards shrink into the atlas's small mips, in the main pass
   and the prepass alike: a spray is a third leaves, and past that the blurred mip fills out into the
@@ -930,7 +934,7 @@ plant is drawn near and far is the next section.
   place): their detail layers are one mesh at the world's origin, and Bevy's crossfade measures its
   dither level from there. The foliage shader measures it from each vertex and dithers with noise that
   moves every frame (`range_drop`), so TAA resolves the fade; in a sun's shadow cascade (an
-  orthographic view, `dither_frame`) the noise stands still. The other materials have the same origin
+  orthographic view, `dither_frame`) and on Low, which has no TAA, the noise stands still. The other materials have the same origin
   rule (filed in todo.md).
 - **A leaf mesh's second UV set** is its plants' place, not grime: it gets no weathering twin
   (`weathering::wants_twin`), and whoever moves such a mesh moves the place with it, or the plant
@@ -1004,16 +1008,24 @@ round is against such a picture (a test build that draws each plant whole howeve
   pictures, turned to the viewer in the vertex shader. The fragment shader blends the three
   nearest pictures, each moved by its own depth (two steps; without it half as much again of the
   outline is wrong), and writes the depth of the point of the crown it shows, in the prepass and in
-  the shadow maps: a far tree takes sun, shadows, lamps, haze and fog as a solid thing. Its edge is
-  cut by a noise that moves each frame and that the blending of frames makes soft; in a shadow map,
-  which nothing blends, at half. A shadow map takes no more than an outline and a depth, so there
+  the shadow maps: a far tree takes sun, shadows, lamps, haze and fog as a solid thing. Its edge
+  (`hole`) is cut by a noise that moves each frame on High and Medium, where the blending of frames
+  makes it soft, and at half where nothing blends them: in a shadow map, and on Low (see "Low"
+  below). A shadow map takes no more than an outline and a depth, so there
   the card reads the nearest picture alone, moved once: a quarter of the reading for the same
   shadow. The sun's shadow is looked up a little way out of the crown (`SHADE_FREE`), or a crown
   would lie in its own card's shadow. A card less than 0.4 pixels high is not drawn.
 - **The hand-over** (`far_trees::reach`): one fade for a whole plant, by its height: 110 m for a
   bush, 12 x its height, 250 m at most, farther on a screen of more lines (by the root of them)
-  and through a long lens. The near parts are dropped where the card is drawn, by the same moving
+  and through a long lens. The near parts are dropped where the card is drawn, by the same
   noise, over a tenth of the distance to either side.
+- **Low blends no frames**: it multisamples each one instead (`MULTISAMPLED` in a shader). A noise
+  that moves each frame is made for the blending; without it, it is flicker, on a paused city with
+  the camera at rest. So on Low the plants' noise stands still (`foliage::common_wgsl` `dither_at`), a
+  card's edge is cut at half, and its pictures are read at their natural level, not half a level
+  sharper. Bevy tells a main pass that its picture is multisampled, but not a prepass, which Low has in
+  heat vision (`foliage::say_multisampled` does). Auto goes down to Low in ordinary views: look at
+  anything that moves by the frame there too. Test: `far_trees_stand_still_where_no_frames_are_blended`.
 - **Shaders under the loading card** (`plants::keep_samples`): a shader is built when something that
   wears it comes into view, and the loading card waits for those in view (`load_card`). The near
   plants come out only when the camera goes down among them, so a part of every kind and one card
@@ -1046,8 +1058,10 @@ round is against such a picture (a test build that draws each plant whole howeve
     view, a street. dc2_d68 at 1x 37.8 -> 32.9, 38.9 -> 36.1, 37.6 -> 33.6 ms, at 16x 42.2 -> 33.6,
     44.3 -> 35.9, 51.0 -> 39.1; big82 at 1x 30.0 -> 28.9, 28.4 -> 24.3, 29.3 -> 27.8, at 16x 36.6 -> 33.1,
     40.3 -> 31.5, 32.0 -> 32.8. The slow frames (p95) at 16x: 69 -> 61, 92 -> 74, 113 -> 72 and 62 -> 51,
-    59 -> 48, 46 -> 50.
-  - **A chunk at 16x** (`chunks.gen_ms` / `rebuilt`), the same views: 11.0 -> 9.9, 14.4 -> 12.1,
+    59 -> 48, 46 -> 50. **At 16x read these as "no slower"**, not as gains: they are a few turns on a
+    busy machine, and four later turns had the street of dc2_d68 at 43.0 -> 42.7 ms and its chunks at
+    11.7 -> 11.4. The shorter loading of dc2_d68 and the smaller meshes below did repeat.
+  - **A chunk at 16x** (`chunks.gen_ms` / `rebuilt`), the same views and turns: 11.0 -> 9.9, 14.4 -> 12.1,
     14.0 -> 11.4 and 10.3 -> 9.4, 11.0 -> 9.5, 8.8 -> 8.7 ms.
   - **At 4K**, paused, where the card holds the frame, big82: park from 150 m 32.7 -> 31.8, from 450 m
     35.7 -> 35.1, wide 30.6 -> 30.9, street 26.1 -> 25.6, avenue from 90 m 31.1 -> 30.0 ms. The card is

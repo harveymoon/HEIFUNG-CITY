@@ -478,6 +478,46 @@ mod tests {
         }
     }
 
+    /// The leaves of a model are white, for the plant's tint, but for those
+    /// with a color of their own, which say so: the tint made the dry fronds
+    /// under a palm's and a yucca's crowns dark green.
+    #[test]
+    fn a_colored_leaf_keeps_its_color() {
+        let pal = Palette::default();
+        for sp in ALL {
+            for shape in 0..classes(sp).len() as u8 {
+                let mut g = draw_model(&pal, ModelKey { species: sp, variant: 0, shape, burnt: false });
+                g.flatten_detail();
+                let m = g.get(Surface::Leaves);
+                let own = |i: usize| trees::LeafCell::own_color(m.uvs[i]);
+                for (i, c) in m.colors.iter().enumerate() {
+                    let (lo, hi) = (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
+                    assert_eq!(hi - lo > 0.05 * hi, own(i), "{sp:?} {shape}: a leaf of {c:?}");
+                }
+                assert_eq!((0..m.uvs.len()).any(own), matches!(sp, Species::Palm | Species::Yucca), "{sp:?} {shape}");
+            }
+        }
+    }
+
+    /// A palm's head, over the end of its trunk, is of its bark and a green of
+    /// its own, never of the model's white leaves: it was a pale gray knob in
+    /// the middle of every crown.
+    #[test]
+    fn a_palms_head_is_darker_and_greener_than_its_trunk() {
+        let pal = Palette::default();
+        for (shape, class) in classes(Species::Palm).iter().enumerate() {
+            let g = draw_model(&pal, ModelKey { species: Species::Palm, variant: 0, shape: shape as u8, burnt: false });
+            let m = g.get(Surface::Bark);
+            let mean = |of: &dyn Fn(f32) -> bool| {
+                let of: Vec<Vec3> = m.positions.iter().zip(&m.colors).filter(|(p, _)| of(p[1] / class.h)).map(|(_, c)| Vec3::new(c[0], c[1], c[2])).collect();
+                of.iter().sum::<Vec3>() / of.len() as f32
+            };
+            let (head, trunk) = (mean(&|up| up > 1.001), mean(&|up| up < 0.9));
+            assert!(head.max_element() < 0.9 * trunk.max_element(), "{shape}: head {head}, trunk {trunk}");
+            assert!(head.y > head.x && head.y > 1.3 * head.z, "{shape}: head {head}");
+        }
+    }
+
     /// Moving a drawing moves its plants with it.
     #[test]
     fn a_plant_moves_with_its_drawing() {

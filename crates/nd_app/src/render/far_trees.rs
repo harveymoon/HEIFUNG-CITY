@@ -27,7 +27,7 @@
 //! (`swap`).
 
 use super::cutaway::CutParams;
-use super::foliage::{common_wgsl, FoliageParams, LEAF_GLOW_SRC};
+use super::foliage::{common_wgsl, say_multisampled, FoliageParams, LEAF_GLOW_SRC};
 use super::tree_book::{Table, TreeBook, PAGE, ROWS};
 use super::*;
 use bevy::asset::uuid_handle;
@@ -109,6 +109,7 @@ impl MaterialExtension for FarTree {
                 }
             }
         }
+        say_multisampled(d, key.mesh_key);
         Ok(())
     }
 }
@@ -421,10 +422,14 @@ fn card(v: CardIn, time: f32, before: f32) -> CardOut {
     out.step01 = vec4<f32>(a.step, b.step);
     out.near1 = vec4<f32>(a.near.y, b.near.y, d.near.y, length(to * size));
     out.cells = vec4<u32>(cell_code(c), cell_code(c + side), cell_code(c + vec2<f32>(1.0)), row);
-    // Texels to a pixel. (Half a level sharper on the screen, where the
-    // frames are blended.)
+    // Texels to a pixel. (Half a level sharper where the frames are blended.)
+#ifdef MULTISAMPLED
+    let sharper = 0.0;
+#else
+    let sharper = select(0.5, 0.0, parallel());
+#endif
     let pixels = abs(view.clip_from_view[1][1]) * view.viewport.w * 0.5 / max(out.position.w, 0.001);
-    let level = log2(page.z / (pow(size.x * size.y * size.z, 1.0 / 3.0) * max(pixels, 0.000001))) - select(0.5, 0.0, parallel());
+    let level = log2(page.z / (pow(size.x * size.y * size.z, 1.0 / 3.0) * max(pixels, 0.000001))) - sharper;
     let over = gone_over(v.who.y, foot, view.lod_view_world_position);
     out.step2 = vec4<f32>(d.step, clamp(level, 0.0, LAST_LEVEL), over);
     out.stand = vec4<f32>(t, size.xy);
@@ -555,14 +560,20 @@ fn not_yet(in: CardOut, frame: u32) -> bool {
     return dither_at(in.position.xy, frame) >= in.step2.w;
 }
 
-// Whether the sky shows at a fragment that is `share` plant. On the screen by
-// a moving noise of its own, which the blending of frames makes a soft edge;
-// in a shadow map (nothing blends it) at half.
+// Whether the sky shows at a fragment that is `share` plant. Where the frames
+// are blended (High and Medium) by a moving noise of its own, which the
+// blending makes a soft edge; at half where nothing blends it: in a shadow map,
+// and in a multisampled picture (Low), whose every far tree the noise made
+// flicker.
 fn hole(share: f32, frag: vec2<f32>, frame: u32) -> bool {
     if parallel() {
         return share < 0.5;
     }
+#ifdef MULTISAMPLED
+    return share < 0.5;
+#else
     return share < 0.5 + (dither_at(frag.yx + vec2<f32>(17.0, 61.0), frame) - 0.5) * SOFT;
+#endif
 }
 const SOFT: f32 = 0.8;
 "#;
@@ -732,11 +743,10 @@ mod tests {
         assert!((1.35..1.5).contains(&large), "{large}");
     }
 
-    /// The cards' WGSL parses and validates in every pass it is drawn in
+    /// The cards' WGSL as a pass with these defs has it, parsed and validated
     /// (Bevy's own functions stubbed; what the main pass adds is Bevy's
     /// lighting and `leaf_glow`, run by the game).
-    #[test]
-    fn the_cards_wgsl_parses_and_validates() {
+    fn compiled(defs: &[&str]) -> (naga::Module, naga::valid::ModuleInfo) {
         let bevy = r#"
 struct View { clip_from_view: mat4x4<f32>, world_from_view: mat4x4<f32>, clip_from_world: mat4x4<f32>, lod_view_world_position: vec3<f32>, world_position: vec3<f32>, viewport: vec4<f32> }
 struct Globals { time: f32, delta_time: f32, frame_count: u32 }
@@ -749,10 +759,33 @@ fn calculate_motion_vector(a: vec4<f32>, b: vec4<f32>) -> vec2<f32> { return a.x
 "#;
         let own = PREPASS_SRC.split_once("var<uniform> globals: Globals;").expect("after the imports").1;
         let src = format!("{bevy}{own}{}", cards_wgsl()).replace("#{MATERIAL_BIND_GROUP}", "2").replace("mesh_functions::", "").replace("pbr_prepass_functions::", "");
-        for defs in [&["NORMAL_PREPASS", "MOTION_VECTOR_PREPASS"][..], &["NORMAL_PREPASS"], &[]] {
-            let src = foliage::preprocess(&src, defs);
-            let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{defs:?}: {}", e.emit_to_string(&src)));
-            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e| panic!("{defs:?}: {e:?}"));
+        let src = foliage::preprocess(&src, defs);
+        let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{defs:?}: {}", e.emit_to_string(&src)));
+        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e| panic!("{defs:?}: {e:?}"));
+        (module, info)
+    }
+
+    #[test]
+    fn the_cards_wgsl_parses_and_validates() {
+        for defs in [&["NORMAL_PREPASS", "MOTION_VECTOR_PREPASS"][..], &["NORMAL_PREPASS"], &["MOTION_VECTOR_PREPASS", "MULTISAMPLED"], &[]] {
+            compiled(defs);
+        }
+    }
+
+    /// A card's edge, and the noise by which a plant goes over to its card,
+    /// change with the frame's number only where the frames are blended: in a
+    /// multisampled picture (Low) they stand still. (They moved there too, and
+    /// every far tree flickered with the camera at rest.)
+    #[test]
+    fn far_trees_stand_still_where_no_frames_are_blended() {
+        for (defs, moves) in [(&["MULTISAMPLED"][..], false), (&[], true)] {
+            let (module, info) = compiled(defs);
+            for name in ["hole", "dither_at"] {
+                let (at, f) = module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(name)).expect(name);
+                let frame = f.arguments.iter().position(|a| a.name.as_deref() == Some("frame")).expect("the frame") as u32;
+                let read = f.expressions.iter().any(|(e, x)| matches!(x, naga::Expression::FunctionArgument(i) if *i == frame) && info[at][e].ref_count > 0);
+                assert_eq!(read, moves, "{name} {defs:?}");
+            }
         }
     }
 }

@@ -11,7 +11,7 @@
 //! depth, and how much of it is leaf.
 //!
 //! They are taken of the near tree's own model
-//! ([`crate::terrain::forest::draw_model`]), in software, on whatever thread
+//! ([`crate::tree_models::draw_model`]), in software, on whatever thread
 //! asks: nothing here knows a graphics card, so a test can hold a picture
 //! against the model it was taken of. [`shoot`] draws a model's triangles
 //! seen from one direction, orthographic, every leaf card cut out by the
@@ -106,14 +106,27 @@ pub enum Part {
     Leaf,
     /// A crown's closed middle, cut out as a card is.
     Core,
+    /// A dead frond: cut out as a card is, but the tree's tint is not for it.
+    Dead,
     /// Trunk and limbs.
     Bark,
     /// Anything else a plant is made of (a cactus's body).
     Body,
 }
 
-/// A plant's near model as one list of triangles: every layer of it, the far
-/// crown left out.
+impl Part {
+    /// Whether the atlas cuts it out, and both its faces are drawn.
+    fn cut_out(self) -> bool {
+        self.tinted() || self == Part::Dead
+    }
+
+    /// Whether the tree's tint falls on it.
+    fn tinted(self) -> bool {
+        matches!(self, Part::Leaf | Part::Core)
+    }
+}
+
+/// A plant's near model as one list of triangles: every layer of it.
 #[derive(Default)]
 pub struct Model {
     pos: Vec<Vec3>,
@@ -144,14 +157,14 @@ impl Model {
         self.normal.extend(m.normals.iter().map(|n| Vec3::from(*n)));
         self.color.extend(m.colors.iter().map(|c| Vec3::new(c[0], c[1], c[2])));
         for i in 0..m.positions.len() {
-            // (A crown's middle has its u one atlas over: `LeafCell::in_core`.)
-            self.uv.push(m.uvs.get(i).map_or(Vec2::ZERO, |u| Vec2::from(*u) + if s == Surface::Leaves && LeafCell::in_core(*u) { Vec2::X } else { Vec2::ZERO }));
+            self.uv.push(m.uvs.get(i).map_or(Vec2::ZERO, |u| Vec2::from(if s == Surface::Leaves { LeafCell::unmarked(*u) } else { *u })));
             self.tangent.push(m.tangents.get(i).map_or(Vec4::new(1.0, 0.0, 0.0, 1.0), |t| Vec4::from(*t)));
         }
         for t in m.indices.chunks_exact(3) {
             let uvs = [t[0], t[1], t[2]].map(|i| m.uvs.get(i as usize).copied().unwrap_or([0.0; 2]));
             let part = match s {
                 Surface::Leaves if uvs.iter().all(|u| LeafCell::in_core(*u)) => Part::Core,
+                Surface::Leaves if uvs.iter().all(|u| LeafCell::own_color(*u)) => Part::Dead,
                 Surface::Leaves => Part::Leaf,
                 Surface::Bark => Part::Bark,
                 _ => Part::Body,
@@ -164,9 +177,10 @@ impl Model {
         self.tri.len()
     }
 
-    /// The mean of its leaves' own color (linear), without their texture.
+    /// The mean color (linear) of its leaves, before their tint and without
+    /// their texture.
     pub fn leaf_color(&self) -> Vec3 {
-        let leaves = self.tri.iter().filter(|(_, part)| matches!(part, Part::Leaf | Part::Core));
+        let leaves = self.tri.iter().filter(|(_, part)| part.tinted());
         let sum = leaves.fold(Vec4::ZERO, |sum, (t, _)| {
             let [a, b, c] = t.map(|i| i as usize);
             let area = (self.pos[b] - self.pos[a]).cross(self.pos[c] - self.pos[a]).length();
@@ -186,7 +200,7 @@ impl Model {
         let [a, b, c] = t.map(|k| k as usize);
         let color = self.color[a] * u + self.color[b] * v + self.color[c] * w;
         let normal = (self.normal[a] * u + self.normal[b] * v + self.normal[c] * w).normalize_or(Vec3::Y);
-        if !matches!(part, Part::Leaf | Part::Core) {
+        if !part.cut_out() {
             return (color, normal);
         }
         let uv = self.uv[a] * u + self.uv[b] * v + self.uv[c] * w;
@@ -319,7 +333,7 @@ pub fn shoot(m: &Model, view: &View, size: [usize; 2], atlas: &LeafAtlas, lens: 
         let area = ab.x * ac.y - ab.y * ac.x;
         // (Bark is seen from outside only, as the game draws it: a root's thin
         // fin is two faces back to back.)
-        if area.abs() < 1e-7 || area < 0.0 && !matches!(part, Part::Leaf | Part::Core) {
+        if area.abs() < 1e-7 || area < 0.0 && !part.cut_out() {
             continue;
         }
         // How the two shares (of b and of c), the depth and the UV change
@@ -327,7 +341,7 @@ pub fn shoot(m: &Model, view: &View, size: [usize; 2], atlas: &LeafAtlas, lens: 
         let (vx, vy) = (ac.y / area, -ac.x / area);
         let (wx, wy) = (-ab.y / area, ab.x / area);
         let (zx, zy) = (ab.z * vx + ac.z * wx, ab.z * vy + ac.z * wy);
-        let leaf = matches!(part, Part::Leaf | Part::Core).then(|| {
+        let leaf = part.cut_out().then(|| {
             let [ua, ub, uc] = t.map(|v| m.uv[v as usize]);
             let (du, dw) = (ub - ua, uc - ua);
             let (ux, uy) = (du * vx + dw * wx, du * vy + dw * wy);
@@ -705,7 +719,7 @@ impl Pictures {
             for (s, &t) in film.tri.iter().enumerate() {
                 if t != Film::NONE {
                     let (color, n) = m.look(&film, s, atlas);
-                    let leaf = if matches!(m.tri[t as usize].1, Part::Leaf | Part::Core) { color.element_sum() } else { 0.0 };
+                    let leaf = if m.tri[t as usize].1.tinted() { color.element_sum() } else { 0.0 };
                     let normal = Vec3::new(n.dot(view.right), n.dot(view.up), n.dot(view.to));
                     d[(s / (w * fine) / fine) * w + (s % (w * fine)) / fine].add(&Dab { share: 1.0, color, normal, leaf, depth: film.depth[s] }, k);
                 }
@@ -941,6 +955,36 @@ pub(crate) mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong}");
+    }
+
+    /// A palm's dead fronds keep their color far off as well: what of its
+    /// pictures the tree's tint does not fall on is the bark and them. (They
+    /// were counted as leaves, and hung dark green under every crown.)
+    #[test]
+    fn a_dead_frond_takes_no_tint_far_off() {
+        use crate::tree_models::{draw_model, ModelKey};
+        use crate::trees::Species;
+        for shape in 0..2 {
+            let m = Model::of(&draw_model(&crate::palette::Palette::default(), ModelKey { species: Species::Palm, variant: 0, shape, burnt: false }));
+            let body = Body::of(&m);
+            let p = Pictures::sized(&m, atlas(), body, body.size(), 2);
+            let to = direction([11, 5]);
+            let (n, half) = (200, body.half.max(body.radius) * 1.1);
+            let film = shoot(&m, &View::from(to, body.center, half), [n, n], atlas(), Lens::Far(1.0));
+            let (mut bark, mut dead, mut own) = (0.0, 0.0, 0.0);
+            for i in 0..n * n {
+                match film.part(&m, i) {
+                    Some(Part::Dead) => dead += m.look(&film, i, atlas()).0.element_sum(),
+                    Some(Part::Bark) => bark += m.look(&film, i, atlas()).0.element_sum(),
+                    _ => {}
+                }
+                let s = p.seen(to, ((Vec2::new((i % n) as f32, (i / n) as f32) + 0.5) / n as f32 * 2.0 - 1.0) * half, 0.0, 2);
+                own += s.wood.element_sum() * s.share;
+            }
+            println!("palm {shape}: bark {bark:.0}, dead fronds {dead:.0}, untinted on the card {own:.0}");
+            assert!(dead > 0.2 * bark, "palm {shape}: no dead fronds");
+            assert!((own / (bark + dead) - 1.0).abs() < 0.2, "palm {shape}: {own:.0} of {:.0} keeps its color", bark + dead);
+        }
     }
 
     /// One spray stands out from the next on a card as it does on the plant:
