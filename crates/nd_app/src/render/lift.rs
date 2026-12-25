@@ -54,10 +54,11 @@ pub(super) struct Settled;
 #[derive(Component, Default)]
 pub struct WayHeight(pub Option<f32>);
 
-/// Set freshly spawned flat-datum meshes (streets, lot fills, previews,
-/// overlays, parks, vacant dressing, stops, scatter) on the built ground,
-/// and signal lamps with them. Buildings are raised to their pad when they
-/// are generated.
+/// Set freshly spawned flat-datum meshes (the zoning layer, previews,
+/// overlays, parks, vacant dressing, paths, stops, scatter, toll booths) on
+/// the built ground, and signal lamps with them. Streets and lot fills are
+/// made at their height, and buildings are raised to their pad when they are
+/// generated.
 ///
 /// [r45-near] A piece of a detail layer stands about its own middle
 /// (`mesh_util::detail_pieces`): its vertices go up by the ground where they
@@ -91,9 +92,9 @@ pub(super) fn lift_spawned(
     };
     let height = |toll: bool, p: SVec2| if toll { on_road(p) } else { lie_height(w, p) };
     // [r16-speed] A big mesh's vertices on several threads (each vertex is
-    // lifted alone, so the result is the same): after a load every lot
-    // fill, park and overlay comes through here at once (1.1 s on the
-    // frame on Harvey's 17,000-person city).
+    // lifted alone, so the result is the same): after a load every park and
+    // overlay comes through here at once (1.1 s on the frame on Harvey's
+    // 17,000-person city, the lot fills with them then).
     // The positions are taken out of the meshes, lifted together, and put
     // back.
     use bevy::mesh::VertexAttributeValues as Vav;
