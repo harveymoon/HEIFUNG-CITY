@@ -393,6 +393,17 @@ impl Builder<'_> {
 /// origin facing +X: its crown as high as `nd_sim::looks` has it, scaled by
 /// the citizen's stature.
 pub fn person_mesh(k: &PersonKey) -> MeshData {
+    far(k, true)
+}
+
+/// [r45-walk] The far figure as the city draws it: someone on their feet as
+/// their body was made, each vertex with its bones, to walk and stand by the
+/// poses of [`person::gait`]; anyone else as [`person_mesh`] has them.
+pub fn far_figure(k: &PersonKey) -> MeshData {
+    far(k, person::gait::Walker::of(k).is_none())
+}
+
+fn far(k: &PersonKey, for_good: bool) -> MeshData {
     let look = Look::of(k, None);
     let mut m = look.mesh(Level::Far);
     // The material here knows nothing of the sky each vertex sees: half of
@@ -412,8 +423,10 @@ pub fn person_mesh(k: &PersonKey) -> MeshData {
         bike: bike_scale(k),
         ..Act::default()
     };
-    let bones = person::pose::bones(&look.rig, &act);
-    person::pose::bake(&mut m, &bones);
+    let bones = if for_good { person::pose::bones(&look.rig, &act) } else { [person::pose::Joint::REST; person::SLOTS] };
+    if for_good {
+        person::pose::bake(&mut m, &bones);
+    }
     let mut b = Builder { m: &mut m };
     if k.tourist {
         // A visitor's pack in a loud outdoor color: what marks them from
@@ -434,6 +447,11 @@ pub fn person_mesh(k: &PersonKey) -> MeshData {
     }
     if k.ride {
         far_bike(&mut b, k, look.accent);
+    }
+    if !for_good {
+        // What is on their back goes with it.
+        let chest = nd_people::bone::CHEST as u8;
+        m.aux.resize(m.positions.len(), person::body::rig_aux([chest; 4], [255, 0, 0, 0], person::Stuff::Leather));
     }
     m
 }

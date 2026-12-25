@@ -371,6 +371,7 @@ pub(super) fn sync_near_people(
     camera: Query<&GlobalTransform, With<Camera3d>>,
     (sources, below): (Query<(&Transform, &Visibility), Without<NearProxy>>, Query<(), With<PlatformTag>>),
     mut proxies: Query<(&mut Transform, &mut Visibility, &mut Mesh3d, &mut MeshTag, &mut MeshMaterial3d<RigMaterial>), With<NearProxy>>,
+    mut gaits: Query<&mut far_walk::Gait>,
 ) {
     let _t = crate::frame_stats::span("sync_near_people");
     let st = &mut *near_state;
@@ -467,7 +468,9 @@ pub(super) fn sync_near_people(
         commands.entity(near).insert(proxy_range(band, false));
         commands.entity(c.src).try_insert(far_range(band));
         let seed = c.rank ^ 0x5CA1_AB1E;
-        let act = Act { phase: (seed % 997) as f32 / 997.0, pace: f32::from(u8::from(c.walking)), ..person::act_of(&c.key, seed) };
+        // [r45-walk] In step with the far figure.
+        let phase = gaits.get(c.src).map_or((seed % 997) as f32 / 997.0, |g| g.phase);
+        let act = Act { phase, pace: f32::from(u8::from(c.walking)), ..person::act_of(&c.key, seed) };
         st.lent.insert(c.src, Lent { near, close: None, slot, key: c.key, close_key: None, rig: Box::new(Look::rig_of(&c.key.base, c.key.extras.hood_up)), act, before: None, stature: c.stature, last: None, glow: u8::MAX, below: false, away });
         // (A figure used before may still be marked for a tunnel.)
         commands.entity(near).try_remove::<depth::Shown>();
@@ -565,6 +568,10 @@ pub(super) fn sync_near_people(
         let moved = l.last.map_or(0.0, |p| SVec2::new(at.translation.x - p.x, at.translation.z - p.z).length());
         l.last = Some(at.translation);
         go_on(l, if moved > 6.0 { 0.0 } else { moved }, if sim.paused { None } else { Some(dt) }, *clock, talk.contains(&src));
+        // [r45-walk] The far figure keeps step, for when it is alone again.
+        if let Ok(mut g) = gaits.get_mut(src) {
+            g.phase = l.act.phase;
+        }
         bones.used = bones.used.max(l.slot as usize + 1);
         posing.push((l.slot, l.act, l.before, src));
     }

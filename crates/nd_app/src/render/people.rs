@@ -4,7 +4,7 @@
 //! built once per quantised look (`PersonKey`) and shared by everyone who
 //! looks alike; size is the entity's scale. All of them use one lit
 //! material, so the whole crowd is batched across meshes however varied it
-//! is.
+//! is; it also moves their legs ([r45-walk], `far_walk`).
 //!
 //! The mesh cache is bounded (`FigureCache`): only people outdoors hold a
 //! figure (indoors they drop back to the plain stand-in, releasing it), and
@@ -15,14 +15,14 @@
 
 use super::*;
 use nd_sim::hash::{FastMap, FastSet};
-use nd_procgen::people::{person_key, person_mesh, Duty, FigureCache, PersonKey};
+use nd_procgen::people::{far_figure, person_key, Duty, FigureCache, PersonKey};
 
 /// Figures kept at most.
 pub const MESH_CAP: usize = 1024;
 
 #[derive(Resource)]
 pub(super) struct PeopleRender {
-    material: Option<Handle<StandardMaterial>>,
+    worn: Option<far_walk::Worn>,
     pub(super) cache: FigureCache<Handle<Mesh>>,
     /// [r45-people] Figures built for this frame, on their way to the cache.
     ready: HashMap<PersonKey, Mesh>,
@@ -78,7 +78,7 @@ pub(super) struct Crowd {
     /// What the materials were last chosen for (generation, Underground
     /// view, plain figures, the selected citizen, the figures' material):
     /// when it moves, everyone is set again.
-    pub(super) looks_key: Option<(u64, bool, bool, Option<CitizenId>, AssetId<StandardMaterial>)>,
+    pub(super) looks_key: Option<(u64, bool, bool, Option<CitizenId>, AssetId<far_walk::FarPeopleMaterial>)>,
     /// The city change count the looks pass last ran for, the flags each
     /// figure was last set by (only those whose flags moved are set
     /// again), and whether some figure was not reachable yet (spawned that
@@ -182,14 +182,14 @@ impl Crowd {
 
 impl Default for PeopleRender {
     fn default() -> Self {
-        Self { material: None, cache: FigureCache::new(MESH_CAP), ready: HashMap::default(), crowd: Crowd::default() }
+        Self { worn: None, cache: FigureCache::new(MESH_CAP), ready: HashMap::default(), crowd: Crowd::default() }
     }
 }
 
 impl PeopleRender {
-    /// The one material every figure uses.
-    pub(super) fn material(&mut self, materials: &mut Assets<StandardMaterial>) -> Handle<StandardMaterial> {
-        self.material.get_or_insert_with(|| materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.85, reflectance: 0.3, ..default() })).clone()
+    /// The one material every figure uses, and those that mark one out.
+    pub(super) fn worn(&mut self, mats: &Materials, wardrobe: &mut far_walk::Wardrobe) -> far_walk::Worn {
+        self.worn.get_or_insert_with(|| wardrobe.made(mats)).clone()
     }
 
     /// The looks nearest the camera are on screen this frame: none of them
@@ -221,7 +221,7 @@ impl PeopleRender {
 }
 
 pub(super) fn figure(k: &PersonKey) -> Mesh {
-    shared_mesh(&person_mesh(k), false)
+    shared_mesh(&far_figure(k), false)
 }
 
 /// `ND_PLAIN_PEOPLE=1`: draw everyone as the old plain figure, for

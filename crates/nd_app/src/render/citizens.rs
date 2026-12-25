@@ -3,7 +3,10 @@
 //! [refactor/app] Split out of `render.rs`.
 
 use super::*;
+use bevy::mesh::MeshTag;
+use far_walk::{FarPeople, FarPeopleMaterial, Gait, Wardrobe};
 use nd_procgen::people::{Duty, Stance};
+use nd_procgen::person::gait::Walker;
 use people::Outdoors;
 
 /// [r6-perf] What [`sync_citizens`] worked out for a figure: the heights
@@ -143,9 +146,11 @@ struct Drawn {
     way: Option<f32>,
     below: bool,
     cache: FigureCache,
+    /// [r45-walk] For its [`Gait`]: whose steps, and whether on their way.
+    goes: (Option<Walker>, bool),
 }
 
-type FigureQuery<'w, 's> = Query<'w, 's, (&'static mut Transform, &'static mut Visibility, &'static mut MeshMaterial3d<StandardMaterial>, &'static mut Mesh3d, Option<&'static swap::SwapOriginal>, Option<&'static mut WayHeight>, Has<PlatformTag>, Option<&'static mut FigureCache>), With<CitizenTag>>;
+type FigureQuery<'w, 's> = Query<'w, 's, (&'static mut Transform, &'static mut Visibility, &'static mut MeshMaterial3d<FarPeopleMaterial>, &'static mut Mesh3d, Option<&'static swap::SwapOriginalExt<FarPeople>>, Option<&'static mut WayHeight>, Has<PlatformTag>, Option<(&'static mut FigureCache, &'static mut Gait)>), With<CitizenTag>>;
 
 /// [r44-tick] What the figures are drawn from this frame, read only.
 struct Figures<'a, 'w, 's> {
@@ -169,6 +174,7 @@ impl Figures<'_, '_, '_> {
         let key = crowd.looks_out[look as usize];
         let c = w.citizens.get(id)?;
         let (tf, vis, _, mesh, _, way, platform, kept) = self.q.get(e).ok()?;
+        let (kept, gait) = kept.unzip();
         let written = kept.and_then(|k| k.written);
         let hide = (*vis != Visibility::Hidden).then_some(Seen::Hide(e));
         let mut cache = kept.cloned().unwrap_or_default();
@@ -301,8 +307,10 @@ impl Figures<'_, '_, '_> {
         }
         // (The plain stand-in is squashed to sit: `write_figure`.)
         t.scale = Vec3::splat(stature);
-        let settled = *vis == Visibility::Visible && platform == below && way.is_none_or(|x| x.0 == way_h) && kept == Some(&cache);
-        Some(Seen::Drawn(Box::new(Drawn { e, look, seated, stature, pose: t, settled, written, mesh: mesh.0.id(), way: way_h, below, cache })))
+        // [r45-walk] Whose steps they take, and whether they are at it.
+        let goes = (Walker::of(&key).filter(|_| !people::plain()), c.prev_pos.distance_squared(c.pos) > 1e-4 && !crowd.spots.contains_key(&id));
+        let settled = *vis == Visibility::Visible && platform == below && way.is_none_or(|x| x.0 == way_h) && kept == Some(&cache) && gait.is_some_and(|g| (g.walker, g.walking) == goes);
+        Some(Seen::Drawn(Box::new(Drawn { e, look, seated, stature, pose: t, settled, written, mesh: mesh.0.id(), way: way_h, below, cache, goes })))
     }
 }
 
@@ -341,8 +349,9 @@ fn write_figure(commands: &mut Commands, q: &mut FigureQuery, d: Drawn, figure: 
     if d.written != Some(t) {
         *tf = t;
     }
-    if let Some(mut k) = cache {
+    if let Some((mut k, mut gait)) = cache {
         *k = FigureCache { written: Some(t), ..d.cache };
+        (gait.walker, gait.walking) = d.goes;
     }
     if mesh.0 != *wanted {
         mesh.0 = wanted.clone();
@@ -360,7 +369,7 @@ pub(super) fn sync_citizens(
     (mut people, mut near): (ResMut<people::PeopleRender>, ResMut<near_people::NearPeople>),
     mut stats: ResMut<RenderStats>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut wardrobe: Wardrobe,
     camera: Query<&GlobalTransform, With<Camera3d>>,
     view: Query<Option<&bevy::camera::primitives::Frustum>, With<crate::camera::OrbitCamera>>,
     tools: Res<crate::tools::ToolState>,
@@ -383,14 +392,14 @@ pub(super) fn sync_citizens(
     let moved = people.crowd.place(w, scan_key);
     let f = sim.frac();
     // [looks] One lit material for every figure.
-    let look_mat = people.material(&mut materials);
+    let worn = people.worn(&mats, &mut wardrobe);
     people.cache.begin_frame();
     let sp = crate::frame_stats::span("cit_scan");
     if rescan {
-        for (id, _) in w.citizens.iter() {
+        for (id, c) in w.citizens.iter() {
             if !state.citizens.contains_key(&id) {
                 let e = commands
-                    .spawn((Mesh3d(mats.citizen_mesh.clone()), MeshMaterial3d(look_mat.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, super::far_lod::MoverShadow::Person, CitizenTag, WayHeight::default(), FigureCache::default()))
+                    .spawn((Mesh3d(mats.citizen_mesh.clone()), MeshMaterial3d(worn.own.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, super::far_lod::MoverShadow::Person, CitizenTag, WayHeight::default(), (FigureCache::default(), Gait::new(c.seed as u32), MeshTag(0))))
                     .id();
                 state.citizens.insert(id, e);
             }
@@ -580,7 +589,7 @@ pub(super) fn sync_citizens(
     // [r11-adopt-frames] Hidden indoors and the material: they change only
     // with the city, the selection or the look (and once more for figures
     // spawned since, which the query could not reach yet).
-    let looks_key = (scan_key.1, scan_key.2, scan_key.3, lifted.citizen, look_mat.id());
+    let looks_key = (scan_key.1, scan_key.2, scan_key.3, lifted.citizen, worn.own.id());
     let crowd = &mut people.crowd;
     if crowd.looks_key != Some(looks_key) {
         crowd.looks_key = Some(looks_key);
@@ -608,13 +617,13 @@ pub(super) fn sync_citizens(
                 }
             }
             let wanted = if lifted.citizen == Some(id) {
-                &mats.citizen_selected
+                &worn.selected
             } else if flags & 2 != 0 {
-                &mats.citizen_spotlight
+                &worn.spotlight
             } else if plain {
-                &mats.citizen
+                &worn.plain
             } else {
-                &look_mat
+                &worn.own
             };
             // Under heat vision the entity shows a stand-in; what it stands in
             // for is what counts.

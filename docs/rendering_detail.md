@@ -196,7 +196,7 @@ only cut where clothes leave it open: no file holds an unclothed body.
   with the hips at the origin, and whoever rides astride (a motorcycle, a
   scooter, a jet ski) `Doing::Astride(Saddle)`: where grips and pegs are. The far
   figure is the same thing at `Level::Far`
-  (`people::person_mesh`).
+  (`people::person_mesh`; on their feet `people::far_figure`, see "Far off").
 
 **The surface** (`render/people_surface.wgsl`). Weave, knit, denim, twill,
 wool, sweatshirt cloth and leather are eight CC0 sets (`tools/textures`,
@@ -227,6 +227,21 @@ bones for the motion vectors: without those TAA blended the street through
 people. The pose rules are in Rust only, so tests, far figures, drivers and the
 game cannot drift apart. (The meshes have tangents, so the engine does not turn
 the normals of back faces: the surface shader does, but for hair.)
+
+**Far off** [r45-walk]. Past the near figures nobody has bones of their own:
+who sits, lies or rides is posed for good, and those on their feet, who used to
+slide along in half a step, share ready-made poses. `person::gait` makes a
+table once: a stride in 64 (one every 2 cm) and 8 ways to stand for each of 16
+bodies (a man's and a woman's at six ages of children, grown up and old); the
+trunk, legs and feet of everyone are within 3.5 cm of their own pose, about a
+pixel where near figures end. The far mesh of someone on their feet keeps its rig
+channel (`people::far_figure`), and `render/far_walk.rs` draws it with the near
+figures' vertex shader over the table instead of a frame's bones, on a plain
+`StandardMaterial` surface. All the CPU does per figure and frame is one number, the
+`MeshTag`: the pose for the way it has come (`walk_on`, at most two strides a second,
+so nobody whirls at 16x; a paused city holds its step) or its way to stand. A near
+figure starts in the far one's step and hands it back (`Gait::phase`). In heat
+vision and the focus views they walk on (`swap.rs`).
 
 **Everyone else.** Nobody drawn is another kind of figure. Who is out as a
 citizen is drawn by `citizens.rs`, dressed for what they do there (`duty_of`,
