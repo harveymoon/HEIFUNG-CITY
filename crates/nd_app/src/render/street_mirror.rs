@@ -449,18 +449,25 @@ mod tests {
     }
     const ROW: usize = 240;
 
+    /// The computer's own software renderer (part of Windows), one for all
+    /// tests and one look at a time: each used to set up and take down its
+    /// own, up to three at once, and `d3d10warp.dll` crashed in that once.
+    static SOFT: std::sync::LazyLock<std::sync::Mutex<bevy::render::settings::RenderResources>> = std::sync::LazyLock::new(|| {
+        use bevy::render::settings::{Backends, WgpuSettings};
+        let options = WgpuSettings { backends: Some(Backends::DX12), force_fallback_adapter: true, ..default() };
+        std::sync::Mutex::new(block_on(bevy::render::renderer::initialize_renderer(Backends::DX12, None, &options)))
+    });
+
     /// What the car paint's shader finds in a map for each ray (from, along):
     /// how far along a wall, the wall's number, how much of it is window,
     /// whether it has windows, the way it faces, whether anything was met,
     /// and the red in its color.
-    /// Worked out by the computer's own software renderer (part of Windows),
-    /// so it is the same on any card and does not need one.
+    /// Worked out by the software renderer ([`SOFT`]), so it is the same on
+    /// any card and does not need one.
     fn mirrored(p: &Painted, rays: &[(Vec3, Vec3)], jitter: Vec2, melts: bool) -> Vec<[f32; 8]> {
         use bevy::render::render_resource::encase::UniformBuffer;
         use bevy::render::render_resource::*;
-        use bevy::render::settings::{Backends, WgpuSettings};
-        let options = WgpuSettings { backends: Some(Backends::DX12), force_fallback_adapter: true, ..default() };
-        let r = block_on(bevy::render::renderer::initialize_renderer(Backends::DX12, None, &options));
+        let r = SOFT.lock().unwrap_or_else(|e| e.into_inner());
         let (device, queue) = (&r.0, &r.1);
         let src = format!(
             "const MELTS: bool = {melts};
