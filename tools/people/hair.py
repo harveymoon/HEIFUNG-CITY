@@ -272,7 +272,7 @@ def noise(rng, n, about, spread=1.0):
 ROWS = (0.10, 0.24, 0.38, 0.52, 0.66, 0.78, 0.88, 0.95, 1.0)
 
 
-def shell(g, tilt, thick, line=SHORT, rows=ROWS, aside=0.0, parted=0.0, rough=0.16, ragged=0.03, thin=0.16, hang=None, straight=0.0, u=0.62, band=0, near=(1, 3, 5, 7, 8), far=(3, 7), below=2):
+def shell(g, tilt, thick, line=SHORT, rows=ROWS, aside=0.0, parted=0.0, rough=0.16, ragged=0.03, thin=0.16, hang=None, straight=0.0, ends=0.10, u=0.62, band=0, near=(1, 3, 5, 7, 8), far=(3, 7), below=2):
     """The hair on the skull. `tilt`: how far behind the top the strands start
     (degrees; `aside` to the left); `parted`: how far ahead of and behind that
     place they do, along a parting; `thick(p, far)`: at places on the skull,
@@ -280,8 +280,9 @@ def shell(g, tilt, thick, line=SHORT, rows=ROWS, aside=0.0, parted=0.0, rough=0.
     far in the edge is less than all hair. `hang(turn)`: for the columns by
     their angle from the face (0 to 180): None, or rows of (out, down, tone)
     that go on below the hairline; `straight`: how far such hair falls from the
-    widest place of the head instead of following the skull in. `near`, `far`:
-    the rows of those levels (with every `below`th of what hangs)."""
+    widest place of the head instead of following the skull in; `ends`: how
+    uneven its ends are. `near`, `far`: the rows of those levels (with every
+    `below`th of what hangs)."""
     kit, rng, M = g.kit, g.rng, AROUND
     t, a = np.radians(tilt), np.radians(aside)
     pole = unit(np.array([np.sin(a), np.cos(t) * np.cos(a), -np.sin(t) * np.cos(a)]))
@@ -355,8 +356,8 @@ def shell(g, tilt, thick, line=SHORT, rows=ROWS, aside=0.0, parted=0.0, rough=0.
         wave = noise(rng, M, 1.4)
         last = down[-1]
         for k in range(K):
-            o = np.array([x[k][0] if x else 0.0 for x in spec]) + 0.035 * wave * np.sin(k * 1.1 + 1)
-            d = np.array([x[k][1] if x else 0.0 for x in spec]) + (0.10 * noise(rng, M, 1.2) if k == K - 1 else 0.0)
+            o = np.array([x[k][0] if x else 0.0 for x in spec]) + 0.055 * wave * np.sin(k * 1.1 + 1)
+            d = np.array([x[k][1] if x else 0.0 for x in spec]) + (ends * noise(rng, M, 1.2) if k == K - 1 else 0.0)
             tone = np.array([x[k][2] if x else 0.0 for x in spec])
             # The strands beside the face are fewer.
             edge = has & ~(np.roll(has, 1) & np.roll(has, -1))
@@ -374,7 +375,7 @@ def shell(g, tilt, thick, line=SHORT, rows=ROWS, aside=0.0, parted=0.0, rough=0.
     grid = Grid(I, U, np.array(on), top_id, band, np.array(whole))
     grid.near, grid.far = keep_near, keep_far
     g.grids.append(grid)
-    return ids[: len(rows)]
+    return ids
 
 
 def locks(g, at, rows, many, length=3.0, wide=0.17, lift=0.05, where=None, off=(0.0, 0.0), drift=0.6, tip=0.0):
@@ -504,7 +505,7 @@ def short(kit, faces):
     """Cropped at the sides, a little longer on top, brushed forward and up."""
     g = Grow(kit, "hair_short", faces)
     rise = lambda far: smoothstep(-0.04, 0.26, far)
-    at = shell(g, 24, lambda p, far: (0.055 + 0.10 * smoothstep(7.45, 8.0, p[:, 1]) + (0.09 + 0.10 * front(p)) * high(p)) * rise(far), rough=0.26)
+    at = shell(g, 24, thin=0.22, thick=lambda p, far: (0.055 + 0.10 * smoothstep(7.45, 8.0, p[:, 1]) + (0.09 + 0.10 * front(p)) * high(p)) * rise(far), rough=0.26)
     locks(g, at, (0.5, 5.4), 58, length=3.1, wide=0.125, lift=0.055, where=lambda p: p[1] > 7.90, off=(0.05, -0.02), drift=0.28)
     return g.done()
 
@@ -513,7 +514,7 @@ def swept(kit, faces):
     """Parted on the left and combed over, longer on top."""
     g = Grow(kit, "hair_swept", faces)
     rise = lambda far: smoothstep(-0.03, 0.22, far)
-    at = shell(g, 8, lambda p, far: (0.07 + 0.09 * smoothstep(7.4, 7.9, p[:, 1]) + (0.12 + 0.16 * front(p) + 0.06 * smoothstep(0.5, -0.6, p[:, 0])) * high(p)) * rise(far), aside=27, rough=0.30)
+    at = shell(g, 8, thin=0.24, thick=lambda p, far: (0.07 + 0.09 * smoothstep(7.4, 7.9, p[:, 1]) + (0.12 + 0.16 * front(p) + 0.06 * smoothstep(0.5, -0.6, p[:, 0])) * high(p)) * rise(far), aside=27, rough=0.30)
     locks(g, at, (0.3, 5.8), 58, length=3.5, wide=0.15, lift=0.05, where=lambda p: p[1] > 7.80, off=(0.05, 0.03), drift=0.30)
     return g.done()
 
@@ -549,8 +550,9 @@ def bob(kit, faces):
         low = 1.05 - 0.35 * back + 0.05 * smoothstep(75, 55, turn)
         return [(0.03, 0.30 * low, 1.0), (0.02 - 0.02 * back, 0.58 * low, 1.0), (-0.03 - 0.05 * back, 0.84 * low, 0.92), (-0.13 - 0.09 * back, 1.06 * low, 0.0)]
 
-    at = shell(g, 6, _fringed, line=LONGER, aside=6, rough=0.14, hang=ends, straight=0.92)
-    locks(g, at, (0.6, 5.0), 26, length=3.0, wide=0.20, lift=0.030, where=lambda p: p[1] > 7.95, off=(0.02, 0.14))
+    at = shell(g, 6, _fringed, line=LONGER, aside=6, rough=0.20, thin=0.24, hang=ends, straight=0.92)
+    locks(g, at, (0.6, 5.0), 30, length=3.4, wide=0.19, lift=0.034, where=lambda p: p[1] > 7.95)
+    locks(g, at, (6.0, 9.0), 24, length=2.8, wide=0.20, lift=0.030, where=lambda p: p[2] < 0.9)
     return g.done()
 
 
@@ -568,8 +570,9 @@ def long(kit, faces):
     """Past the shoulders behind, to the collar bones in front."""
     g = Grow(kit, "hair_long", faces)
     # Parted from the hairline to the crown, a little to one side.
-    at = shell(g, -20, _full, line=LONGER, aside=7, parted=34, rough=0.14, hang=_long, straight=1.0)
-    locks(g, at, (0.6, 5.0), 26, length=3.0, wide=0.20, lift=0.030, where=lambda p: p[1] > 7.95, off=(0.02, 0.16))
+    at = shell(g, -20, _full, line=LONGER, aside=7, parted=34, rough=0.20, thin=0.24, hang=_long, straight=1.0, ends=0.30)
+    locks(g, at, (0.6, 5.0), 30, length=3.6, wide=0.19, lift=0.034, where=lambda p: p[1] > 7.95)
+    locks(g, at, (6.5, 11.0), 34, length=3.6, wide=0.24, lift=0.038, where=lambda p: p[2] < 0.9)
     return g.done()
 
 
@@ -578,7 +581,7 @@ SLICK = lambda p, far: (0.055 + 0.03 * high(p)) * smoothstep(-0.03, 0.14, far)
 
 def ponytail(kit, faces):
     g = Grow(kit, "hair_tail", faces)
-    at = shell(g, 72, SLICK, rough=0.35)
+    at = shell(g, 72, SLICK, rough=0.35, ragged=0.05, thin=0.30)
     locks(g, at, (3.0, 6.5), 12, length=2.6, wide=0.13, lift=0.03, off=(0.03, 0.10))
     way = [(0, 0.0, 0.0), (0, 0.06, -0.16), (0, 0.0, -0.32), (0, -0.25, -0.44), (0, -0.60, -0.47), (0, -1.00, -0.45), (0, -1.40, -0.43), (0, -1.75, -0.42)]
     tail(g, ([0, 0.30, -0.95], 0.06), way, [0.11, 0.17, 0.24, 0.28, 0.29, 0.26, 0.20, 0.09])
@@ -587,7 +590,7 @@ def ponytail(kit, faces):
 
 def bun(kit, faces):
     g = Grow(kit, "hair_bun", faces)
-    at = shell(g, 40, SLICK, rough=0.35)
+    at = shell(g, 40, SLICK, rough=0.35, ragged=0.05, thin=0.30)
     locks(g, at, (4.0, 6.8), 14, length=2.4, wide=0.12, lift=0.03, off=(0.03, 0.12))
     ball(g, ([0, 0.76, -0.64], 0.20), 0.33, (1.0, 0.92, 1.0))
     return g.done()
@@ -595,7 +598,7 @@ def bun(kit, faces):
 
 def low_bun(kit, faces):
     g = Grow(kit, "hair_knot", faces)
-    at = shell(g, 98, SLICK, rough=0.35)
+    at = shell(g, 98, SLICK, rough=0.35, ragged=0.05, thin=0.30)
     locks(g, at, (4.0, 6.8), 14, length=2.4, wide=0.12, lift=0.03, off=(0.03, 0.12))
     ball(g, ([0, -0.14, -0.99], 0.17), 0.29, (1.1, 0.95, 0.85))
     return g.done()
