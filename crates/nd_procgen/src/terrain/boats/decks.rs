@@ -166,7 +166,7 @@ pub(super) fn bulwark(b: &mut BoatModel, h: &Hull, w: &Bulwark) {
     }
     for s in [1.0f32, -1.0] {
         for x in w.gates {
-            gangway(b, Vec3::new(*x, h.sheer(*x), h.half(*x) * s), w.quay, super::PIER, w.wood, w.iron);
+            gangway(b, Vec3::new(*x, h.sheer(*x), h.half(*x) * s), 0.95, w.quay, super::PIER, w.wood, w.iron);
         }
     }
 }

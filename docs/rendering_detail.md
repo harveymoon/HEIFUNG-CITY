@@ -104,6 +104,7 @@ prop from the library. Don't add a private fade or a private bike.
 | Street look | `render/street_look.rs` | real lamp lights (nearest the view, 320 m reach; [r46-estates] the lamp posts on lots too, dimmer), ground light pools, wet roads | lights: own pool by count, not a detail band | |
 | Worn paths | `render/foot_wear.rs` | worn-ground masks on soft ground and paving | none (a texture) | a sheet per tile |
 | Vehicles [r17-cars] [r45-cars] | `nd_procgen::vehicles` (far), `vehicle_near*.rs` (near and closest); `render/vehicles.rs`, `render/close_cars.rs`, `render/car_paint.rs` | every moving, parked, waiting and towed vehicle | its own ranges: the closest model within about 34 m (`close_cars::reach`), the near model to 90 m (`near_range`), the far one beyond, cross-faded | one mesh per variant and model, one paint material for all bodies and one for all panes: Bevy batches each variant |
+| Boats [r46-boats] | `nd_procgen::terrain::boats` (the models), `render/fleet.rs` (one way to draw a boat, its light and who is aboard), `render/ships.rs`, `render/fishing.rs`, `render/boats.rs` | ferries, car ferries, fishing boats and sampans, freighters, private and emergency boats | the whole boat in the base; rails, ropes, seats' slats, small fittings Mid, Near and Close | one set of meshes per look, shared by every boat of that look; an entity per layer |
 | Bridges over water [r42-bridges] | `nd_procgen::bridges`, `render/landscape.rs works_geometry` | decks, beams, piers and footings, trusses, arches, towers, cables, hangers, bulbs and neon in the base; middle rails, gussets, cross bracing Mid; rail posts, joints, bearings, fenders, ladders, cable clamps Near | base, Mid, Near | cells of about 110 m along each bridge (a band is measured to a mesh's middle) |
 | Rail stations and yards [r41-rail] | `buildings/rail.rs` (r41-industry's file); `street/rail_path.rs` | the island platform (two edges, posts, benches, a glass shelter, name boards, a footbridge with stair towers) where a double line has no room across; yard sidings from `RailLink::yard_siding`; the near track bent around an island (`RoadNetwork.rail_bends`) | base (no detail band: the same as the station's near platform) | in the building's chunk mesh; the track in the street mesh |
 | Forest floor [r42-look] | `nd_procgen::terrain::undergrowth`, `render/undergrowth.rs` | only where crowns close over the ground (`Woods::dense`, by crown size), off the ways and the railway by the trees' own rule (`ground::Corridors`): dark leaf litter; ferns, low shrubs, saplings, fallen leaves | litter to 1,500 m (`LITTER_REACH`); undergrowth to the trees' crossfade (`foliage::fade_at`, 150 m at High), dissolving | litter one blended mesh per 240 m forest tile; undergrowth instances of six shared clump meshes by 60 m cells, no shadows |
@@ -249,7 +250,8 @@ figures and puts them among the near figures' candidates. They are:
 | firefighters | `fire_scene::EngineScene::figures`: the hose line ends in their hands (`pose::hose`) |
 | police and medics out of their units | `fire_scene::crews_on_foot`: medics kneel by whoever lies hurt on the street, police stand by their car |
 | bodyguards | `render/convoys.rs` |
-| a jet ski's rider | `render/boats.rs`: whoever the simulation has aboard |
+| passengers, crews and deckhands on ferries and fishing boats | `render/fleet.rs` `Who`: residents and visitors by name, the rest by their number on this sailing |
+| whoever is out in their own boat | `render/boats.rs`: the owner at the wheel, family on the seats |
 
 They have 512 looks to themselves (`StandIns`), so a rush hour cannot leave a
 fire without its crew. A stadium's crowd is lit at night by its floodlights
@@ -500,6 +502,62 @@ child, for the whole game; keep it until the engine compares the generation.
   the renderer leans the bike into turns (`vehicle_pose`). Parked, a bike has nobody in the
   saddle and stands on its center stand (`vehicles::standing`: 1 in the
   model's `boxed`, as for a food truck's open hatch).
+
+## Boats [r46-boats]
+
+**Which look.** A ferry looks like the district the first terminal of its
+line stands in, a fishing boat like its port's. The rule is in the simulation
+and knows nothing of boats: `nd_sim::livery::Livery::of_look` turns a
+district's `Look` into one of nine families, `Livery::paint` holds the
+family's colors, and `Districts::livery_at` asks for a place (a dock within
+100 m of a district's cells stands in it). Whatever else is to be dressed by
+the district of its depot asks there too. A player can pick another look on
+the dock's card or with `dock_boats` (`Port::livery`; none: like the
+district). A boat's look is read again only while it lies at a quay
+(`fleet::wears`), so nothing changes out on the water.
+
+| Family | Districts | Ferry | Fishing boat |
+|---|---|---|---|
+| Kowloon | Kowloon, Lantern | double-ended, two open decks, a wheelhouse at each end, one funnel, green under white, let-down canvas | a wooden junk with a high stern, and sampans about the quay |
+| Harbor | Harbor pastel, Tourist, Suburban, Garden | small, planked, pointed at both ends, everyone on one open deck under a striped awning | wooden |
+| Steam | Historic, Brick and steel | a narrow riveted hull, paddle boxes, a long saloon under a promenade deck, a tall thin funnel | steam drifter |
+| Empire | Empire | broad and blunt at both ends, heavy guards and rope fenders, a pilothouse over each end, one fat stack | steam drifter |
+| Glass | Tech campus, Glass campus, Capsule, Skyline luxe | a catamaran, one long glass cabin with a swept nose, the bridge a pod on its roof | steel |
+| Solar | Solarpunk, Eco | a broad timber punt under one flat roof of solar cells, planters along the rails, two small windmills | wooden |
+| Neon | Night market, Neon strip | dark, hung with paper lanterns, tubes along every edge, a sign over the upper deck, nets of bulbs from the mast | steel |
+| Patchwork | Patchwork | an old hull under odd plates and many tires, the body of a bus for a saloon, a tarp on poles, the wheel in a box | wooden |
+| Plain | outside any district | a steel boat with a high bow and a square stern, one closed saloon under an open deck | steel |
+
+Size, seats, speed and routes are the kind's (`boat_size`); every look keeps
+inside it and under its `air_draft` (test
+`every_look_keeps_to_the_size_of_its_kind`), and the looks differ by outline,
+not only by color (`a_look_is_told_by_its_shape`). Yachts are the same
+everywhere.
+
+**A model** (`boats/model.rs` `BoatModel`) is more than its meshes: `geo`
+with the shared detail layers, `glass`, `afar` (what stands for the glass from
+far off), `lit` (glows at night), `at_times` (parts for a time: the gangway
+and the chain on either side, canvas in the rain, nets in or out, the catch by
+quarters, sails), `places` (where somebody can be: seat, rail, helm, gangway,
+haul, mend), `lamps`, `lanes` for cars and `cleats` for the mooring lines. The
+hull is lofted (`hull.rs`: sheer, flare, two kinds of end), decks and cabins
+are outlines at a height (`decks.rs`), small parts are in `kit.rs`. Boats wear
+copies of the city's materials, because those vary with the place in the world
+and would crawl over a moving hull.
+
+**People aboard** (`fleet.rs` `Yard::seat`): the seats fill by a hash of the
+boat, so the same person has the same place each time you look; there are as
+many as the sim has aboard, up to the places there are; nobody past
+`PEOPLE_REACH`. Two hands haul nets while the nets are out and mend them on
+the way and by day at the quay; no one is aboard a fishing boat laid up at
+night. A test drops a plumb line from everyone's feet to the deck
+(`people_aboard_stand_on_the_deck`), so a new boat with a badly placed bench
+fails there.
+
+**At night**: `lamps` light the deck by an additive glow over it, and up to
+the pool's share of them are real lights of `street_look.rs`
+(`StreetLamps::afloat`), so the water and the pier take them; side lights are
+red to port and green to starboard, the masthead light is white.
 
 ## Close-up realism, round 19 [r19-photo]
 

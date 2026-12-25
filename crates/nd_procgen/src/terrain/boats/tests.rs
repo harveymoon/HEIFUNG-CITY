@@ -1,0 +1,314 @@
+//! What a boat must be whatever its look: within its kind's size, sound, with
+//! a deck under everyone aboard, a way ashore on both sides, and told from the
+//! other looks by its shape.
+
+use super::*;
+use crate::mesh::MeshData;
+use crate::people::BENCH_SEAT;
+use crate::surface::{Geometry, Lod};
+use glam::{Vec2, Vec3};
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+struct Case {
+    name: String,
+    kind: ShipKind,
+    boat: BoatModel,
+}
+
+/// Every boat with a crew there is.
+static FLEET: LazyLock<Vec<Case>> = LazyLock::new(|| {
+    let mut out = Vec::new();
+    for l in Livery::ALL {
+        out.push(Case { name: format!("{} ferry", l.key()), kind: ShipKind::Ferry, boat: ferry(l) });
+        out.push(Case { name: format!("{} car ferry", l.key()), kind: ShipKind::CarFerry, boat: car_ferry(l) });
+        out.extend((0..FISHING_PAINTS).map(|k| Case { name: format!("{} fishing boat {k}", l.key()), kind: ShipKind::FishingBoat, boat: fishing_boat(l, k) }));
+    }
+    out
+});
+
+/// All that is drawn of it, near and far.
+fn meshes(g: &Geometry) -> impl Iterator<Item = &MeshData> {
+    g.iter().chain(Lod::DETAIL.into_iter().flat_map(|l| g.detail_iter(l))).map(|(_, m)| m)
+}
+
+/// The boat itself, without what is over its side only at times.
+fn body(b: &BoatModel) -> Vec<&MeshData> {
+    let aboard = b.at_times.iter().filter(|(w, _)| !matches!(w, When::Alongside(_) | When::NetsOut)).map(|(_, g)| g);
+    std::iter::once(&b.geo).chain([&b.afar]).chain(aboard).flat_map(meshes).chain([&b.glass, &b.lit]).collect()
+}
+
+fn triangles<'a>(ms: impl IntoIterator<Item = &'a MeshData>) -> Vec<[Vec3; 3]> {
+    ms.into_iter().flat_map(|m| m.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize])))).collect()
+}
+
+/// Triangles by the square meters of the deck plan they are over.
+struct Plan {
+    cells: HashMap<(i32, i32), Vec<[Vec3; 3]>>,
+}
+
+impl Plan {
+    fn new(tris: Vec<[Vec3; 3]>) -> Plan {
+        let mut cells: HashMap<(i32, i32), Vec<[Vec3; 3]>> = HashMap::new();
+        for t in tris {
+            let (lo, hi) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+            for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
+                for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
+                    cells.entry((x, z)).or_default().push(t);
+                }
+            }
+        }
+        Plan { cells }
+    }
+
+    /// Where the plumb line at (x, z) goes through something.
+    fn plumb(&self, x: f32, z: f32) -> Vec<f32> {
+        let p = Vec2::new(x, z);
+        let near = self.cells.get(&(x.floor() as i32, z.floor() as i32));
+        near.into_iter()
+            .flatten()
+            .filter_map(|t| {
+                let [a, b, c] = t.map(|v| Vec2::new(v.x, v.z));
+                let d = (b - a).perp_dot(c - a);
+                if d.abs() < 1e-7 {
+                    return None;
+                }
+                let (u, v) = ((p - a).perp_dot(c - a) / d, (b - a).perp_dot(p - a) / d);
+                (u >= 0.0 && v >= 0.0 && u + v <= 1.0).then(|| t[0].y + u * (t[1].y - t[0].y) + v * (t[2].y - t[0].y))
+            })
+            .collect()
+    }
+}
+
+/// How far what is drawn reaches: along, across, up.
+fn reach(ms: &[&MeshData]) -> Vec3 {
+    ms.iter().flat_map(|m| &m.positions).fold(Vec3::splat(f32::MIN), |r, p| r.max(Vec3::new(p[0].abs(), p[2].abs(), p[1])))
+}
+
+/// A look changes a boat's shape, never the ship kind's size: a berth, a
+/// bridge and a ferry's place at its pier are laid out for it. (A flag may
+/// hang over the stern, a tire over the side.)
+#[test]
+fn every_look_keeps_to_the_size_of_its_kind() {
+    for c in FLEET.iter() {
+        let (len, beam) = boat_size(c.kind);
+        let r = reach(&body(&c.boat));
+        assert!(r.x <= len * 0.5 + 0.6 && r.y <= beam * 0.5 + 0.25, "the {} reaches {:.2} m by {:.2} m from its middle, {len} m by {beam} m long and wide", c.name, r.x, r.y);
+        assert!(r.x >= len * 0.5 - 1.0, "the {} is only {:.1} m long", c.name, r.x * 2.0);
+        assert!(r.z <= c.kind.air_draft(), "the {} is {:.2} m tall: a bridge counts on {}", c.name, r.z, c.kind.air_draft());
+    }
+}
+
+#[test]
+fn every_boat_is_sound() {
+    let whole = |b: &BoatModel| -> Vec<MeshData> { std::iter::once(&b.geo).chain([&b.afar]).chain(b.at_times.iter().map(|(_, g)| g)).flat_map(meshes).chain([&b.glass, &b.lit]).cloned().collect() };
+    let others = (0..3).map(|k| (format!("sampan {k}"), sampan(k))).chain([("landed boxes".to_string(), landed_boxes())]);
+    let all = FLEET.iter().map(|c| (c.name.clone(), whole(&c.boat))).chain(others.map(|(n, b)| (n, whole(&b))));
+    for (name, ms) in all {
+        let (mut flat, mut count) = (0, 0);
+        for m in &ms {
+            assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()), "{name}");
+            assert!(m.positions.iter().chain(&m.normals).flatten().all(|v| v.is_finite()), "{name}: not a number");
+            assert!(m.colors.iter().flatten().all(|v| v.is_finite() && *v >= 0.0), "{name}: a color below nothing");
+            assert!(m.normals.iter().all(|n| (Vec3::from(*n).length() - 1.0).abs() < 0.02), "{name}: a normal not of length one");
+            for t in triangles([m]) {
+                count += 1;
+                flat += ((t[1] - t[0]).cross(t[2] - t[0]).length() < 1e-7) as usize;
+            }
+        }
+        assert!(count > 100, "{name} is empty");
+        assert!(flat * 50 <= count, "{name}: {flat} of {count} triangles have no area");
+    }
+}
+
+/// Everyone aboard has a deck under them and room for their head, and nobody
+/// else's place in theirs.
+#[test]
+fn people_aboard_stand_on_the_deck() {
+    let mut wrong = Vec::new();
+    let mut look = |name: &str, places: &[Place], ms: Vec<&MeshData>| {
+        let plan = Plan::new(triangles(ms));
+        for (k, p) in places.iter().enumerate() {
+            let hits = plan.plumb(p.at.x, p.at.z);
+            let deck = hits.iter().copied().filter(|y| (y - p.at.y).abs() < 0.2).fold(f32::MIN, f32::max);
+            if (deck - p.at.y).abs() >= 0.07 {
+                wrong.push(format!("{name}, {:?} at {:.2}: the deck is at {deck:.2}", p.post, p.at));
+            }
+            // Up from over the seat, or from the ankles.
+            let sits = matches!(p.post, Post::Seat | Post::Mend);
+            let (from, room) = if sits { (BENCH_SEAT + 0.12, 1.30) } else { (0.25, 1.72) };
+            let over = hits.iter().map(|y| y - p.at.y).filter(|y| *y > from).fold(f32::MAX, f32::min);
+            if over <= room {
+                wrong.push(format!("{name}, {:?} at {:.2}: something {over:.2} m over the deck", p.post, p.at));
+            }
+            for q in &places[..k] {
+                if (q.at.y - p.at.y).abs() < 1.5 && Vec2::new(q.at.x - p.at.x, q.at.z - p.at.z).length() < 0.42 {
+                    wrong.push(format!("{name}: {:?} at {:.2} in the place of {:?} at {:.2}", p.post, p.at, q.post, q.at));
+                }
+            }
+        }
+    };
+    for c in FLEET.iter() {
+        look(&c.name, &c.boat.places, std::iter::once(&c.boat.geo).flat_map(meshes).collect());
+        assert!(c.boat.places_for(Post::Helm).count() >= 1, "nobody steers the {}", c.name);
+    }
+    for k in 0..3 {
+        let b = sampan(k);
+        look("sampan", &b.places, meshes(&b.geo).collect());
+    }
+    assert!(wrong.is_empty(), "{} are out of place: {:#?}", wrong.len(), wrong);
+}
+
+/// Whoever owns a boat has a place at its wheel, and stands on its deck.
+#[test]
+fn a_private_boat_has_a_deck_under_its_people() {
+    use nd_sim::boats::BoatKind;
+    let pal = crate::palette::Palette::default();
+    for kind in [BoatKind::Runabout, BoatKind::Sailboat, BoatKind::Yacht, BoatKind::FishingBoat] {
+        for variant in 0..private_boat_variants(kind) {
+            let (m, _, _) = private_boat_mesh(kind, variant, &pal);
+            let plan = Plan::new(triangles([&m]));
+            let places = private_boat_places(kind, variant);
+            assert!(places.iter().any(|p| p.post == Post::Helm) || kind == BoatKind::Sailboat, "nobody steers the {kind:?} {variant}");
+            for p in places {
+                let hits = plan.plumb(p.at.x, p.at.z);
+                // Under the feet of whoever stands, under the seat of who sits.
+                let want = p.at.y + if p.post == Post::Seat { BENCH_SEAT } else { 0.0 };
+                let under = hits.iter().copied().filter(|y| (y - want).abs() < 0.3).fold(f32::MIN, f32::max);
+                assert!((under - want).abs() < 0.12, "{kind:?} {variant}, {:?} at {:.2}: on {under:.2}, not {want:.2}", p.post, p.at);
+            }
+        }
+    }
+    assert!(private_boat_places(BoatKind::JetSki, 0).len() == 1);
+}
+
+/// A gangway on either side comes down on the pier's deck, short of its end,
+/// a hand beside it.
+#[test]
+fn the_gangway_reaches_the_pier() {
+    use nd_sim::PortKind;
+    for c in FLEET.iter().filter(|c| c.kind.is_ferry()) {
+        let (quay, dock) = if c.kind == ShipKind::Ferry { (QUAY, PortKind::FerryTerminal) } else { (CAR_QUAY, PortKind::FerryTerminalLarge) };
+        // The pier's end off the middle of a boat beside it (`Port::ferry_quay`).
+        let len = boat_size(c.kind).0;
+        let tip = (dock.pier().0 * 0.8).min(len) - len * 0.5;
+        for side in Side::BOTH {
+            let Some((_, g)) = c.boat.at_times.iter().find(|(w, _)| *w == When::Alongside(side)) else { panic!("the {} has no gangway to {side:?}", c.name) };
+            let foot = meshes(g).flat_map(|m| &m.positions).map(|p| Vec3::from(*p)).filter(|p| p.z * side.sign() > quay + 0.3).map(|p| p.y).fold(f32::MAX, f32::min);
+            assert!((foot - PIER).abs() < 0.1, "the {}'s gangway to {side:?} ends at {foot:.2} m, the pier's deck is at {PIER}", c.name);
+            let x = meshes(g).flat_map(|m| &m.positions).map(|p| p[0]).fold(f32::MIN, f32::max);
+            assert!(x < tip - 0.5, "the {}'s gangway is {x:.1} m out, the pier ends at {tip:.1}", c.name);
+            assert!(c.boat.places_for(Post::Gangway(side)).count() >= 1, "nobody at the {}'s gangway to {side:?}", c.name);
+        }
+    }
+}
+
+/// Lines go ashore from both ends of either side, and the side lights are on
+/// their sides: red to port, green to starboard.
+#[test]
+fn both_sides_have_their_cleats_and_their_light() {
+    for c in FLEET.iter() {
+        for side in Side::BOTH {
+            let xs: Vec<f32> = c.boat.cleats.iter().filter(|p| p.z * side.sign() >= 0.0).map(|p| p.x).collect();
+            assert!(xs.iter().any(|x| *x > 1.0) && xs.iter().any(|x| *x < -1.0), "the {} has cleats to {side:?} at {xs:?}", c.name);
+            let hue = if side == Side::Port { 0 } else { 1 };
+            let lit = c.boat.geo.iter().filter(|(s, _)| s.is_glow()).flat_map(|(_, m)| m.positions.iter().zip(&m.colors)).any(|(p, c)| p[2] * side.sign() > 0.5 && c[hue] > 1.0 && c[1 - hue] < c[hue] * 0.4 && c[2] < c[hue] * 0.4);
+            assert!(lit, "the {} has no light of its own to {side:?}", c.name);
+        }
+    }
+}
+
+/// The side view of a boat over `from` as cells a quarter of a meter wide:
+/// what shows of it at 100 m, whatever its colors.
+fn outline(b: &BoatModel, kind: ShipKind, from: f32) -> Vec<bool> {
+    const CELL: f32 = 0.25;
+    let (len, _) = boat_size(kind);
+    let (w, h) = ((len / CELL) as usize + 8, (kind.air_draft() / CELL) as usize + 2);
+    let mut out = vec![false; w * h];
+    for t in triangles(b.geo.iter().chain(b.afar.iter()).map(|(_, m)| m)) {
+        let t = t.map(|v| Vec2::new((v.x + len * 0.5) / CELL + 4.0, v.y / CELL));
+        let (lo, hi) = (t[0].min(t[1]).min(t[2]).max(Vec2::ZERO), t[0].max(t[1]).max(t[2]));
+        let area = (t[1] - t[0]).perp_dot(t[2] - t[0]);
+        if area.abs() < 1e-6 {
+            continue;
+        }
+        for y in lo.y as usize..=(hi.y.max(0.0) as usize).min(h - 1) {
+            for x in lo.x as usize..=(hi.x.max(0.0) as usize).min(w - 1) {
+                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let inside = (0..3).all(|k| (t[(k + 1) % 3] - t[k]).perp_dot(p - t[k]) * area.signum() >= 0.0);
+                out[y * w + x] |= inside && p.y * CELL > from;
+            }
+        }
+    }
+    out
+}
+
+/// Harvey: "in hongkong they have really specific looking ferries". No two
+/// looks have the same outline: of what either covers at least a fifth is not
+/// in the other. (Of a car ferry, over the cars: they need the same deck
+/// everywhere.)
+#[test]
+fn a_look_is_told_by_its_shape() {
+    let apart = |a: &[bool], b: &[bool]| {
+        let (both, either) = a.iter().zip(b).fold((0, 0), |(n, u), (x, y)| (n + (*x && *y) as usize, u + (*x || *y) as usize));
+        1.0 - both as f32 / either as f32
+    };
+    let mut close = Vec::new();
+    for (kind, from) in [(ShipKind::Ferry, 0.0f32), (ShipKind::CarFerry, 6.55)] {
+        let looks: Vec<(&str, Vec<bool>)> = FLEET.iter().filter(|c| c.kind == kind).map(|c| (c.name.as_str(), outline(&c.boat, kind, from))).collect();
+        for (k, (a, x)) in looks.iter().enumerate() {
+            for (b, y) in &looks[..k] {
+                let d = apart(x, y);
+                if d < 0.2 {
+                    close.push(format!("{a} and {b}: {d:.3}"));
+                }
+            }
+        }
+    }
+    // Of the fishing boats, the builds.
+    let builds = [Livery::Kowloon, Livery::Harbor, Livery::Steam, Livery::Plain].map(|l| (fishing_build(l), outline(&fishing_boat(l, 0), ShipKind::FishingBoat, 0.0)));
+    for (k, (a, x)) in builds.iter().enumerate() {
+        for (b, y) in &builds[..k] {
+            assert_ne!(a, b);
+            let d = apart(x, y);
+            if d < 0.2 {
+                close.push(format!("{a:?} and {b:?}: {d:.3}"));
+            }
+        }
+    }
+    assert!(close.is_empty(), "too alike: {close:#?}");
+}
+
+/// Cars stand on the car deck, under it nothing, over it room for a lorry.
+#[test]
+fn the_car_deck_is_flat_and_clear() {
+    for c in FLEET.iter().filter(|c| c.kind == ShipKind::CarFerry) {
+        let plan = Plan::new(triangles(meshes(&c.boat.geo)));
+        assert!(c.boat.lanes.len() >= 3, "the {} has {} lanes", c.name, c.boat.lanes.len());
+        for [head, tail] in &c.boat.lanes {
+            assert!(head.x > tail.x + 20.0, "{}: a lane from {head} to {tail}", c.name);
+            for k in 1..20 {
+                let p = tail.lerp(*head, k as f32 / 20.0);
+                for z in [-0.9f32, 0.0, 0.9] {
+                    let hits = plan.plumb(p.x, p.z + z);
+                    let deck = hits.iter().copied().filter(|y| (y - p.y).abs() < 0.3).fold(f32::MIN, f32::max);
+                    let over = hits.iter().map(|y| y - p.y).filter(|y| *y > 0.3).fold(f32::MAX, f32::min);
+                    assert!((deck - p.y).abs() < 0.05, "{} at {p:.1}: the deck is at {deck:.2}", c.name);
+                    assert!(over > 3.6, "{} at {p:.1}: something {over:.2} m over the car deck", c.name);
+                }
+            }
+        }
+    }
+}
+
+/// A day's catch goes from the deck to the quay a quarter at a time, and the
+/// nets are either aboard or over the side.
+#[test]
+fn a_fishing_boat_shows_its_catch_and_its_nets() {
+    let count = |b: &BoatModel, w: When| b.at_times.iter().find(|(x, _)| *x == w).map_or(0, |(_, g)| g.triangle_count());
+    for c in FLEET.iter().filter(|c| c.kind == ShipKind::FishingBoat) {
+        assert!(count(&c.boat, When::NetsOut) > 60 && count(&c.boat, When::NetsIn) > 60, "the {} has no nets", c.name);
+        assert!((1..=4).all(|k| count(&c.boat, When::Laden(k)) > 0), "the {} shows no catch", c.name);
+    }
+    assert!((1..=4).all(|k| count(&landed_boxes(), When::Laden(k)) > 0));
+}

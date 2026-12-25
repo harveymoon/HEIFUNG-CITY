@@ -17,6 +17,8 @@ use nd_sim::livery::Paint;
 const DECK: f32 = 1.42;
 /// The middle of each hull from the boat's.
 const SPLIT: f32 = 2.80;
+/// How far a cabin's roof rises over its panes.
+const CROWN: f32 = 0.35;
 /// The glass, from the deck: its sill and its head.
 const PANE: [f32; 2] = [0.55, 2.30];
 
@@ -83,7 +85,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         rail(&mut b.geo, &fore, 1.02, 3, 1.9, p.trim, p.trim);
         let aft = deck.side(s, [-12.5, -9.6], 0.10, y0);
         rail(&mut b.geo, &aft, 1.02, 3, 1.5, p.trim, p.trim);
-        gangway(&mut b, Vec3::new(-8.75, y0, wide(-8.75) * s), QUAY, super::PIER, p.trim, p.trim);
+        gangway(&mut b, Vec3::new(-8.75, y0, wide(-8.75) * s), 0.95, QUAY, super::PIER, p.trim, p.trim);
         life_ring(&mut b.geo, Vec3::new(-7.72, foot + 1.0, 2.3 * s), -Vec3::X);
         for x in [-11.6f32, -10.2, 0.0, 4.4, 6.9] {
             stand(&mut b, Vec3::new(x, y0, if x < -9.0 { 3.35 } else { deck.half(x) - 0.30 } * s), Vec3::Z * s);
@@ -138,7 +140,7 @@ impl Shell {
         b.geo.part(Surface::Matte).boxed(Vec3::new(x0 - 0.02, self.foot + 1.05, 0.0), Vec3::new(0.06, 2.0, 1.5), 0.0, rgba(mix(p.accent, p.trim, 0.3)));
         let y = self.foot + self.pane[1];
         let line = Plan { x: [x0 - self.wing, x1 - self.rake + 0.45], ends: [(1.6, 0.72), (self.nose - 0.4, 0.26)], wide: &w }.line(y);
-        roof(&mut b.geo, Surface::Matte, &line, 0.10, 0.13, 0.22, white, p.trim, mul(white, 0.9));
+        roof(&mut b.geo, Surface::Matte, &line, 0.10, 0.13, CROWN - 0.13, white, p.trim, mul(white, 0.9));
         neon(&mut b.geo, &moved(&line, 0.125, 0.055), 0.026, p.signs[0]);
         // Dark cells let into it.
         b.geo.lod(Lod::Near, |g| {
@@ -152,18 +154,19 @@ impl Shell {
     }
 }
 
-/// The bridge: a pod about `x` on a roof at `y`, its floor let into it.
+/// The bridge: a pod about `x` on a roof at `y`, its floor on the roof's
+/// crown.
 pub(super) fn pod(b: &mut BoatModel, x: f32, y: f32, p: &Paint) {
     let white = p.upper;
-    let floor = y - 0.42;
+    let floor = y + CROWN + 0.02;
     let line = round_house(x, 3.4, 2.7, 1.0, 1.1, y + 0.08);
     let up = |h: f32, back: f32| -> Vec<Vec3> { line.iter().map(|q| Vec3::new(q.x - back * ease((q.x - x + 0.4) / 2.0) + 0.35 * back * ease((x - 1.1 - q.x) / 0.6), q.y + h, q.z * (1.0 - 0.10 * back))).collect() };
     let away = outward(&line);
-    sheet(b.geo.part(Surface::Matte), &[up(0.0, 0.0), up(0.55, 0.25)], Grain::Along, |c| away[c], |_, _, _| white);
-    panes(b, &up(0.55, 0.25), &up(1.36, 0.95), 1.1, 0.05, p.trim, mul(p.lamp, 0.35));
-    roof(&mut b.geo, Surface::Matte, &up(1.36, 0.95), 0.12, 0.08, 0.08, white, p.accent, mul(white, 0.8));
-    b.geo.part(Surface::Trim).boxed(Vec3::new(x - 0.1, floor + 0.17, 0.0), Vec3::new(3.0, 0.40, 2.3), 0.0, rgba(mul(white, 0.8)));
-    helm(b, Vec3::new(x + 0.05, floor + 0.38, 0.0), 0.0, p.trim, mul(p.trim, 0.6));
+    sheet(b.geo.part(Surface::Matte), &[up(0.0, 0.0), up(1.05, 0.25)], Grain::Along, |c| away[c], |_, _, _| white);
+    panes(b, &up(1.05, 0.25), &up(2.14, 0.95), 1.1, 0.05, p.trim, mul(p.lamp, 0.35));
+    roof(&mut b.geo, Surface::Matte, &up(2.14, 0.95), 0.12, 0.08, 0.08, white, p.accent, mul(white, 0.8));
+    b.geo.part(Surface::Wood).cap(&line[..line.len() - 1].iter().map(|q| Vec3::new(q.x, floor, q.z * 0.97)).collect::<Vec<_>>(), Vec3::Y, rgba(mul(p.trim, 0.7)));
+    helm(b, Vec3::new(x + 0.05, floor + 0.01, 0.0), 0.0, p.trim, mul(p.trim, 0.6));
 }
 
 /// An arch raked aft over a roof from its foot to starboard, `tall`, a radome

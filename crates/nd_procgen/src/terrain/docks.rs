@@ -319,3 +319,109 @@ pub fn home_jetties(world: &nd_sim::World, palette: &Palette) -> Geometry {
     }
     g
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nd_sim::landscape::{LandscapeParams, LandscapePreset};
+    use nd_sim::{BuildingId, PortKind, World, WorldConfig};
+
+    /// A river town with a dock of each of these kinds on its bank.
+    fn river(kinds: &[PortKind]) -> (World, Vec<BuildingId>) {
+        let mut w = World::new(WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::RiverValley, 8), ..WorldConfig::default() });
+        w.economy.treasury = 1_000_000.0;
+        let r = &w.landscape.rivers[0];
+        let p = *r.points.iter().min_by(|a, b| a.y.abs().total_cmp(&b.y.abs())).unwrap();
+        let flow = r.flow(r.nearest(p).0);
+        let bank = r.width * 0.5 + 20.0;
+        let n = Vec2::new(-flow.y, flow.x) * if Vec2::new(-flow.y, flow.x).dot(-p) < 0.0 { -1.0 } else { 1.0 };
+        let mut out = Vec::new();
+        for (k, kind) in kinds.iter().enumerate() {
+            let at = |t: i32| p + flow * ((k as f32 * 2.0 + t as f32 * 0.5 - 4.0) * 110.0) + n * bank;
+            out.push((0..8).find_map(|t| w.place_port(*kind, at(t)).ok()).unwrap_or_else(|| panic!("no place for a {kind:?}")));
+        }
+        (w, out)
+    }
+
+    /// The ferries' gangways are made for where the sim has them lie: so far
+    /// off the pier, and its deck so high.
+    #[test]
+    fn a_ferry_lies_where_its_gangway_reaches() {
+        use crate::terrain::boats::{boat_size, CAR_QUAY, PIER, QUAY};
+        let (w, ids) = river(&[PortKind::FerryTerminal, PortKind::FerryTerminalLarge]);
+        for (id, kind, off) in [(ids[0], ShipKind::Ferry, QUAY), (ids[1], ShipKind::CarFerry, CAR_QUAY)] {
+            let port = w.ports.port_of(id).unwrap();
+            assert!((port.deck_height() - PIER).abs() < 1e-3);
+            for side in [1.0f32, -1.0] {
+                let lies = port.ferry_quay(boat_size(kind).0, side);
+                let axis = nd_sim::geom::project_on_segment(lies.at, port.pier[0], port.pier[1]).1;
+                let edge = axis.distance(lies.at) - port.kind.pier().1 * 0.5;
+                assert!((edge - off).abs() < 0.02, "a {kind:?} lies {edge:.2} m off its pier, its gangway is made for {off:.2}");
+            }
+        }
+    }
+
+    /// Whether the boxes (middle, bow's way, half length and half beam) meet.
+    fn meet(a: (Vec2, f32, Vec2), b: (Vec2, f32, Vec2)) -> bool {
+        let axes = [a.1, b.1].map(Vec2::from_angle);
+        axes.iter().flat_map(|d| [*d, d.perp()]).all(|axis| {
+            let half = |(_, yaw, h): (Vec2, f32, Vec2)| { let d = Vec2::from_angle(yaw); (d.dot(axis) * h.x).abs() + (d.perp().dot(axis) * h.y).abs() };
+            (a.0 - b.0).dot(axis).abs() < half(a) + half(b)
+        })
+    }
+
+    /// Sampans lie beside a fishing port's quay: afloat, not under its decks,
+    /// clear of the fishing boats and of each other.
+    #[test]
+    fn sampans_have_water_of_their_own() {
+        let (w, ids) = river(&[PortKind::FishingPortSmall, PortKind::FishingPortLarge]);
+        for id in ids {
+            let port = w.ports.port_of(id).unwrap();
+            let all = sampan_berths(port, &w.landscape, 6);
+            assert!(all.len() >= 2, "{:?} has room for {} sampans", port.kind, all.len());
+            let hull = |(p, yaw): (Vec2, f32)| (p, yaw, Vec2::new(3.2, 0.92));
+            let (l, b) = nd_sim::fishing::TRAWLER_SIZE;
+            let layout = dock_layout(port, &w.landscape);
+            let pier = (port.pier[0], port.pier[1], port.kind.pier().1);
+            for (k, s) in all.iter().enumerate() {
+                let d = Vec2::from_angle(s.1);
+                assert!([-3.2f32, 0.0, 3.2].iter().all(|t| w.landscape.is_water(s.0 + d * *t)), "a sampan aground at {}", s.0);
+                for (a, z, wide) in layout.decks.iter().copied().chain([pier]) {
+                    let deck = ((a + z) * 0.5, (z - a).y.atan2((z - a).x), Vec2::new(a.distance(z) * 0.5, wide * 0.5));
+                    assert!(!meet(hull(*s), deck), "{:?}: the sampan at {} is under a deck", port.kind, s.0);
+                }
+                for m in &layout.boats {
+                    assert!(!meet(hull(*s), (m.pos, m.yaw, Vec2::new(l, b) * 0.5)), "{:?}: the sampan at {} is in a fishing boat's berth", port.kind, s.0);
+                }
+                assert!(all[..k].iter().all(|o| !meet(hull(*s), hull(*o))), "two sampans at {}", s.0);
+            }
+        }
+    }
+
+    /// Beside every berth there is a quay to land the catch on, and bollards
+    /// near enough for a line from either end.
+    #[test]
+    fn a_berth_has_its_quay_and_its_bollards() {
+        let (w, ids) = river(&[PortKind::FishingPortSmall, PortKind::FishingPortLarge]);
+        for id in ids {
+            let port = w.ports.port_of(id).unwrap();
+            let layout = dock_layout(port, &w.landscape);
+            let decks: Vec<(Vec2, Vec2, f32)> = layout.decks.iter().copied().chain([(port.pier[0], port.pier[1], port.kind.pier().1)]).collect();
+            let on_deck = |p: Vec2| decks.iter().any(|(a, z, wide)| nd_sim::geom::project_on_segment(p, *a, *z).1.distance(p) < wide * 0.5 + 0.01);
+            let bollards = bollards(port);
+            assert!(bollards.iter().all(|b| on_deck(Vec2::new(b.x, b.z))), "a bollard off the deck");
+            assert!(!layout.boats.is_empty());
+            for m in &layout.boats {
+                let (edge, into) = quay_beside(port, &w.landscape, m.pos).unwrap();
+                assert!((into.length() - 1.0).abs() < 1e-3 && on_deck(edge + into) && !on_deck(edge - into * 0.3), "{:?}: no edge at {edge}", port.kind);
+                let off = edge.distance(m.pos);
+                assert!((2.5..6.0).contains(&off), "{:?}: the quay is {off:.1} m off the boat at {}", port.kind, m.pos);
+                for end in [-6.0f32, 6.0] {
+                    let q = m.pos + Vec2::from_angle(m.yaw) * end;
+                    let near = bollards.iter().map(|b| Vec2::new(b.x, b.z).distance(q)).fold(f32::MAX, f32::min);
+                    assert!(near < 14.0, "{:?}: the nearest bollard is {near:.1} m off", port.kind);
+                }
+            }
+        }
+    }
+}

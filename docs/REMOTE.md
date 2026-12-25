@@ -688,7 +688,7 @@ Reply: `building` id, `message`, `row`, `treasury`; or the sim's reason as `erro
 station or yard the reply adds [dock-access] `road_access` {`connected`, `stub_ends` ([[x, y]]: the
 free ends of its street stub to draw a road to; empty once joined), `problem` (what is held up,
 or null)}; `inspect {building}` carries the same `road_access`, and for a dock `dock` {kind,
-road_connected, reaches_elsewhere, works, ferries_sail, berth, stub, [r25-viewdeck] pier [root, tip], pier_width; a ferry terminal also queue_drawn and queue_head (its waiting riders on the pier: how many, and where the first stands)}. `report`'s alerts add
+road_connected, reaches_elsewhere, works, ferries_sail, berth, stub, [r25-viewdeck] pier [root, tip], pier_width; a ferry terminal also queue_drawn and queue_head (its waiting riders on the pier: how many, and where the first stands); a ferry terminal or a fishing port also boats (`dock_boats`, below)}. `report`'s alerts add
 `dock_not_connected`.
 
 ```json

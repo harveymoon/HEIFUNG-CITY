@@ -10,7 +10,7 @@
 //! which go over to the quay while it unloads; gulls wheel over a boat that
 //! hauls or lands. Sampans lie about the quay of a port of junks.
 
-use super::fleet::{Aboard, BoatLook, BoatPart, Hull, Now, Who, Yard, PEOPLE_REACH};
+use super::fleet::{wears, Aboard, BoatLook, BoatPart, Hull, Now, Who, Yard, PEOPLE_REACH};
 use super::*;
 use nd_procgen::hash::hash2;
 use nd_procgen::terrain::boats::{Build, Post, Side, FISHING_PAINTS};
@@ -138,10 +138,7 @@ pub(super) fn sync_trawlers(mut yard: Yard, mut st: Local<FishingRender>) {
         let (p, dir) = f.boat_drawn(key.1, frac);
         let (phase, at_sea) = (t.phase, t.phase.at_sea());
         let was = st.boats.get(&key).map(|b| b.look);
-        let look = match was {
-            Some(l) if at_sea => l,
-            _ => BoatLook::Fishing(w.dock_livery(key.0), (seed(key.0, t.slot as u64) % FISHING_PAINTS as u64) as u8),
-        };
+        let look = wears(was, !at_sea, || BoatLook::Fishing(w.dock_livery(key.0), (seed(key.0, t.slot as u64) % FISHING_PAINTS as u64) as u8));
         let (deck, landed) = catch(t);
         let d = yard.fleet.look(&mut yard.meshes, look);
         if was != Some(look) {

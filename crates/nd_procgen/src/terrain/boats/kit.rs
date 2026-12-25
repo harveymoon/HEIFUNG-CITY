@@ -488,7 +488,7 @@ pub(super) fn ensign(g: &mut Geometry, foot: Vec3, h: f32, color: Rgb, staff: Rg
 
 /// A gangway from the deck's edge at `rim` to a pier whose edge is `quay` off
 /// the boat's middle and whose deck is `pier` over the water.
-pub(super) fn gangway(b: &mut BoatModel, rim: Vec3, quay: f32, pier: f32, wood: Rgb, paint: Rgb) {
+pub(super) fn gangway(b: &mut BoatModel, rim: Vec3, hand: f32, quay: f32, pier: f32, wood: Rgb, paint: Rgb) {
     let side = Side::of(rim.z);
     let s = side.sign();
     let g = b.when(When::Alongside(side));
@@ -514,14 +514,19 @@ pub(super) fn gangway(b: &mut BoatModel, rim: Vec3, quay: f32, pier: f32, wood: 
             rod(m, a.lerp(e, 0.02) + o + Vec3::Y * up, a.lerp(e, 0.98) + o + Vec3::Y * up, if up > 0.9 { 0.024 } else { 0.014 }, 5, paint);
         }
     }
-    // Under way two chains close the gate.
-    let q = Vec3::new(rim.x, rim.y, rim.z - s * 0.05);
-    b.when(When::Closed(side)).lod(Lod::Near, |g| {
+    // Under way chains close the gate.
+    chains(b.when(When::Closed(side)), rim);
+    b.places.push(Place { at: Vec3::new(rim.x + hand, rim.y, rim.z - s * 0.7), yaw: s * PI * 0.5, post: Post::Gangway(side) });
+}
+
+/// Two chains across a gate in the rail at `rim`.
+pub(super) fn chains(g: &mut Geometry, rim: Vec3) {
+    let q = Vec3::new(rim.x, rim.y, rim.z - rim.z.signum() * 0.05);
+    g.lod(Lod::Near, |g| {
         for up in [0.45f32, 0.86] {
             g.part(Surface::Matte).wire(q + Vec3::new(-0.76, up, 0.0), q + Vec3::new(0.76, up, 0.0), 0.09, 0.02, rgba(STEEL));
         }
     });
-    b.places.push(Place { at: Vec3::new(rim.x + 0.95, rim.y, rim.z - s * 0.7), yaw: s * PI * 0.5, post: Post::Gangway(side) });
 }
 
 /// Someone's place at the rail, looking out over it.

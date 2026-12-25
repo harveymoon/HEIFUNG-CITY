@@ -1403,7 +1403,9 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
             }
         }
         for q in bollards(port) {
-            g.part(Surface::Metal).cylinder(Vec2::new(q.x, q.z), 0.25, 0.3, deck, q.y, 6, rgba(mul(palette.steel, 0.4)));
+            // Cast iron: a foot, a waist for the lines and a head to hold them.
+            let turned = [(0.34, 0.0), (0.33, 0.05), (0.21, 0.09), (0.17, 0.32), (0.19, 0.40), (0.29, 0.47), (0.29, 0.53), (0.17, 0.60)].map(|(r, y)| (r, deck + y));
+            g.part(Surface::Matte).lathe(Vec2::new(q.x, q.z), &turned, 10, rgba(mul(palette.steel, 0.22)));
         }
         match port.kind {
             PortKind::ShippingPort => {

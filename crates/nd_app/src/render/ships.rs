@@ -8,7 +8,7 @@
 //! (`Ship::riders`), those coming back from a day out and the visitors on
 //! their way in, and as many more as it counts.
 
-use super::fleet::{Aboard, BoatLook, Hull, Now, Who, Yard, PEOPLE_REACH};
+use super::fleet::{wears, Aboard, BoatLook, Hull, Now, Who, Yard, PEOPLE_REACH};
 use super::*;
 use nd_procgen::terrain::boats::{self, Post, Side};
 use nd_sim::livery::Livery;
@@ -74,15 +74,19 @@ fn look(kind: ShipKind, l: Livery) -> BoatLook {
 
 /// Who is aboard: by name whom the sim knows, then the rest it counts.
 fn passengers(w: &World, s: &Ship) -> Vec<Who> {
-    let mut out: Vec<Who> = s.riders.iter().map(|c| Who::Citizen(*c)).collect();
+    let mut named: Vec<Who> = s.riders.iter().map(|c| Who::Citizen(*c)).collect();
     // Coming back from a town off the map: they get off at this pier.
     if s.remote.is_some() && s.s > s.berth_s {
-        out.extend(w.ferry_coming_home(s.port).map(Who::Citizen));
-        out.extend(w.ferry_visitors(s.port).map(Who::Visitor));
+        named.extend(w.ferry_coming_home(s.port).map(Who::Citizen));
+        named.extend(w.ferry_visitors(s.port).map(Who::Visitor));
     }
-    let n = s.passengers as usize;
-    out.extend((0..n.saturating_sub(out.len()) as u32).map(Who::Passenger));
-    out
+    aboard(named, s.passengers)
+}
+
+/// `counted` people, those known by name among them.
+fn aboard(named: Vec<Who>, counted: u32) -> Vec<Who> {
+    let strangers = (counted as usize).saturating_sub(named.len()) as u32;
+    named.into_iter().chain((0..strangers).map(Who::Passenger)).collect()
 }
 
 /// What stands on its car deck: first those the sim knows (emergency units
@@ -152,10 +156,7 @@ pub(super) fn sync_ferries(mut yard: Yard, mut st: ResMut<ShipRender>) {
         let (p, dir) = s.drawn(f);
         let side = pier.and_then(|b| w.ports.port_of(b)).map(|port| pier_side(port, p, dir));
         let was = drawn.get(&id).map(|b| b.look);
-        let now = match was {
-            Some(l) if pier.is_none() => l,
-            _ => look(s.kind, w.ship_livery(s)),
-        };
+        let now = wears(was, pier.is_some(), || look(s.kind, w.ship_livery(s)));
         let (kind, passengers_now, dwell) = (s.kind, s.passengers, pier.is_some());
         let key = hash_of(&(passengers_now, &s.riders, dwell, side, s.s > s.berth_s)) | 1;
         let d = yard.fleet.look(&mut yard.meshes, now);
@@ -312,6 +313,16 @@ mod tests {
                 assert!((a.z - b.z).abs() > 1.0 || (a.x - b.x).abs() >= (lengths(*k) + lengths(*j)) * 0.5 + 0.5, "cars {k} and {j} touch");
             }
         }
+    }
+
+    /// As many are drawn as the sim has aboard, and on an empty boat nobody.
+    #[test]
+    fn an_empty_boat_carries_nobody() {
+        assert!(aboard(Vec::new(), 0).is_empty());
+        let known = vec![Who::Citizen(default()), Who::Visitor(default())];
+        assert_eq!(aboard(known.clone(), 5).len(), 5);
+        assert_eq!(aboard(known.clone(), 5)[..2], known[..]);
+        assert_eq!(aboard(known.clone(), 1), known);
     }
 
     fn e(n: u32) -> Entity {

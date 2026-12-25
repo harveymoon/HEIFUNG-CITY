@@ -59,7 +59,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         }
         for e in [-1.0f32, 1.0] {
             let x = 0.28 * reach * e;
-            gangway(&mut b, Vec3::new(x, foot, wide(x) * s), QUAY, super::PIER, p.wood, p.trim);
+            gangway(&mut b, Vec3::new(x, foot, wide(x) * s), -0.95 * e, QUAY, super::PIER, p.wood, p.trim);
         }
         // Panels under the windows, a lifeboat's worth of rings.
         for x in [-8.6f32, -5.0, 0.0, 5.0, 8.6] {
@@ -99,7 +99,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
             }
         });
     }
-    let long = Rows { x: [-9.4, 9.4], pitch: 1.24, aisles: &[0.0], aisle: 2.2, clear: &[(0.0, 1.9), (2.94, 0.95), (-2.94, 0.95)] };
+    let long = Rows { x: [-9.4, 9.4], pitch: 1.24, aisles: &[0.0], aisle: 2.2, clear: &[(0.0, 2.3), (2.94, 0.95), (-2.94, 0.95)] };
     benches(&mut b, &long, &|x| h.sheer(x) + 0.04, &|x| wide(x) - 0.22, mul(p.wood, 1.2), SOOT);
     // The boiler casing in the middle of it.
     b.geo.part(Surface::Trim).boxed_open(Vec3::new(0.0, (foot + HURRICANE) * 0.5 - 0.05, 0.0), Vec3::new(2.9, HURRICANE - 0.1 - foot, 1.9), 0.0, rgba(mix(ochre, p.body, 0.25)));

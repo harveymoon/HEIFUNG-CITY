@@ -1475,6 +1475,42 @@ mod dispatch_tests {
         assert!(app.world().resource::<Sim>().world.economy.treasury.is_finite());
     }
 
+    /// [r46-boats] The look of a terminal's boats through the API: read,
+    /// picked, given back to the district; nonsense changes nothing.
+    #[test]
+    fn a_dock_takes_the_look_picked_for_its_boats() {
+        use nd_sim::landscape::{LandscapeParams, LandscapePreset};
+        let mut app = app();
+        let mut w = nd_sim::World::new(nd_sim::WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::RiverValley, 8), ..default() });
+        w.economy.treasury = 1_000_000.0;
+        let r = &w.landscape.rivers[0];
+        let p = r.points[r.points.len() / 2];
+        let flow = r.flow(r.nearest(p).0);
+        let bank = glam::Vec2::new(-flow.y, flow.x) * (r.width * 0.5 + 20.0);
+        let dock = (-9..10).find_map(|k| w.place_port(nd_sim::PortKind::FerryTerminal, p + flow * (k as f32 * 60.0) + bank).ok()).expect("a place for a terminal");
+        app.world_mut().resource_mut::<Sim>().world = w;
+        let dock = super::view::key_str(dock);
+        let boats = |app: &mut App, look: Option<&str>| {
+            let mut cmd = json!({ "cmd": "dock_boats", "building": dock });
+            if let Some(l) = look {
+                cmd["look"] = json!(l);
+            }
+            let (status, body) = send(app, cmd);
+            (status, body["boats"].clone())
+        };
+        let own = json!({ "look": "plain", "district": "plain", "picked": null });
+        assert_eq!(boats(&mut app, None), (200, own.clone()));
+        let steam = json!({ "look": "steam", "district": "plain", "picked": "steam" });
+        assert_eq!(boats(&mut app, Some("steam")), (200, steam.clone()));
+        let (_, body) = send(&mut app, json!({ "cmd": "inspect", "building": dock }));
+        assert_eq!(body["building"]["dock"]["boats"], steam, "{body}");
+        assert_eq!(boats(&mut app, Some("viking")).0, 400);
+        assert_eq!(boats(&mut app, None), (200, steam));
+        assert_eq!(boats(&mut app, Some("district")), (200, own));
+        let (status, _) = send(&mut app, json!({ "cmd": "dock_boats", "building": "1:1" }));
+        assert_eq!(status, 400);
+    }
+
     /// [fix/review-app] `new_game` and `generate_city` need `confirm` when
     /// the city has play time no save holds, and a city that was replaced
     /// leaves no selection or tool ids behind.

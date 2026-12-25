@@ -248,13 +248,8 @@ pub(super) fn wakes(w: &World, f: f32, eye: SVec2, max: usize) -> Vec<Wake> {
             continue;
         }
         let (p, d) = s.drawn(f);
-        let beam = match s.kind {
-            nd_sim::ShipKind::Freighter => 12.0,
-            nd_sim::ShipKind::CarFerry => 14.0,
-            nd_sim::ShipKind::Ferry => 8.0,
-            _ => 4.0,
-        };
-        out.push(Wake { at: p, dir: d, speed: ds / tps, len: s.length(), beam });
+        let (len, beam) = nd_procgen::terrain::boats::boat_size(s.kind);
+        out.push(Wake { at: p, dir: d, speed: ds / tps, len, beam });
     }
     for fl in w.fishing.fleets.values() {
         for (k, boat) in fl.boats.iter().enumerate() {

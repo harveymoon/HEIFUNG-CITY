@@ -22,8 +22,13 @@ const SALOON: f32 = 6.55;
 const CEILING: f32 = 8.95;
 /// Half the length of the deck over the cars, and of its roof.
 const REACH: f32 = 16.0;
-/// The casings, from the lanes out.
+/// The casings, from the lanes out, and their pieces along the boat: the way
+/// aboard is between two of them, with the stairs up.
 const CASING: [f32; 2] = [5.62, 6.72];
+const PIECES: [[f32; 2]; 3] = [[-14.4, -12.2], [-7.0, 7.0], [12.2, 14.4]];
+/// Where people come aboard: by the gate toward the shore. The other end's is
+/// past the end of the pier.
+const GATE: f32 = 10.9;
 /// The middles of the lanes from the boat's.
 const LANES: [f32; 4] = [-4.15, -1.40, 1.40, 4.15];
 
@@ -43,18 +48,20 @@ pub(super) fn car_ferry(l: Livery, p: &Paint) -> BoatModel {
 
     // ── the car deck ──
     let plate_gray = [0.145, 0.150, 0.150];
-    h.floor(b.geo.part(Surface::Matte), -26.3, 26.3, 0.06, 0.0, 0.04, plate_gray);
+    // (Flat from end to end, whatever the rail does.)
+    let edge = |s: f32| -> Vec<Vec3> { (0..=44).map(|k| -26.3 + 52.6 * k as f32 / 44.0).map(|x| Vec3::new(x, DECK + 0.02, (h.half(x) - 0.06) * s)).collect() };
+    span(b.geo.part(Surface::Matte), &edge(1.0), &edge(-1.0), 4, 0.03, Vec3::Y, plate_gray);
     b.geo.lod(Lod::Near, |g| {
         let m = g.part(Surface::Matte);
         // The lanes' lines, dashed; a yellow edge before the ramps.
         for z in [-2.78f32, 0.0, 2.78] {
             for k in 0..17 {
                 let x = -24.0 + 3.0 * k as f32;
-                m.decal(Vec3::new(x, DECK + 0.055, z), Vec3::X, Vec3::Z, 1.7, 0.11, Vec3::Y, rgba([0.62, 0.62, 0.58]));
+                m.decal(Vec3::new(x, DECK + 0.058, z), Vec3::X, Vec3::Z, 1.7, 0.11, Vec3::Y, rgba([0.62, 0.62, 0.58]));
             }
         }
         for e in [-1.0f32, 1.0] {
-            m.decal(Vec3::new(25.3 * e, DECK + 0.11, 0.0), Vec3::Z, Vec3::X, 8.4, 0.22, Vec3::Y, rgba([0.62, 0.44, 0.05]));
+            m.decal(Vec3::new(25.3 * e, DECK + 0.058, 0.0), Vec3::Z, Vec3::X, 8.4, 0.22, Vec3::Y, rgba([0.62, 0.44, 0.05]));
         }
     });
     for z in LANES {
@@ -62,14 +69,14 @@ pub(super) fn car_ferry(l: Livery, p: &Paint) -> BoatModel {
     }
     for s in [1.0f32, -1.0] {
         // The side, open where people come aboard.
-        for (x0, x1) in [(-24.6f32, -11.2f32), (-9.6, 9.6), (11.2, 24.6)] {
+        for (x0, x1) in [(-24.6f32, -GATE - 0.8), (-GATE + 0.8, GATE - 0.8), (GATE + 0.8, 24.6)] {
             let line = h.side(s, x0, x1, 0.03, 0.0, 1.1);
             plate(b.geo.part(Surface::Rust), &line, 1.05, 0.09, Grain::Up, [p.body, mix(p.body, [0.5; 3], 0.5)]);
             bar(b.geo.part(Surface::Trim), &moved(&line, -0.045, 0.0), 0.17, 1.05, 0.05, dark);
         }
-        for x in [-10.4f32, 10.4] {
-            gangway(&mut b, Vec3::new(x, h.sheer(x) + 0.03, h.half(x) * s), CAR_QUAY, PIER, p.wood, p.trim);
-        }
+        let gate = Vec3::new(GATE, DECK + 0.03, h.half(GATE) * s);
+        gangway(&mut b, gate.with_x(-GATE), -0.9, CAR_QUAY, PIER, p.wood, p.trim);
+        chains(&mut b.geo, gate);
         casing(&mut b, s, p, pale);
     }
     scuppers(&mut b, &h, [-23.0, 25.0], 3.3, 0.44, RUST, p.body, 0x5C0);
@@ -190,7 +197,7 @@ impl Over<'_> {
         self.rows(b, HOUSE - 1.6, 6.3, p);
         roof(&mut b.geo, Surface::Matte, &moved(&self.plan(HOUSE + 0.9, -0.02), 0.0, CEILING - SALOON), 0.10, 0.14, 0.16, [0.56, 0.58, 0.56], p.body, mul(self.pale, 0.95));
         for f in [1.0f32, -1.0] {
-            wheelhouse_at(b, 9.6 * f, f, CROWN - 0.10, p);
+            wheelhouse_at(b, 9.6 * f, f, p);
         }
         for s in [-1.0f32, 1.0] {
             funnel(b, Vec3::new(0.0, CROWN - 0.16, 3.3 * s), [0.62 * 1.55, 0.62], 2.2, 0.0, [p.body, p.upper]);
@@ -204,7 +211,7 @@ impl Over<'_> {
     fn house(&self, b: &mut BoatModel, p: &Paint) -> f32 {
         self.rails(b, p);
         let half = self.saloon(b, self.walls(Surface::Matte, p), p);
-        wheelhouse_at(b, 9.6, 1.0, CROWN - 0.10, p);
+        wheelhouse_at(b, 9.6, 1.0, p);
         for s in [-1.0f32, 1.0] {
             funnel(b, Vec3::new(-5.2, CROWN - 0.16, 3.3 * s), [0.62, 0.45], 1.9, 0.0, [p.accent, p.accent]);
         }
@@ -243,22 +250,34 @@ impl Over<'_> {
         6.3
     }
 
-    /// Steam: paddle boxes at the sides, two tall thin funnels, a promenade
-    /// on the saloon's roof.
+    /// Steam: paddle boxes at the sides, the beam of the engine over the
+    /// roof, two tall thin funnels, a promenade about them.
     fn steam(&self, b: &mut BoatModel, p: &Paint) -> f32 {
         self.rails(b, p);
         let half = self.saloon(b, self.walls(Surface::Siding, p), p);
         for s in [-1.0f32, 1.0] {
             super::steam::paddle_box(b, s, &super::steam::Wheel { axle: Vec3::new(0.0, 1.75, 0.0), r: 4.0, out: [6.30, 6.93] }, p);
-            funnel(b, Vec3::new(-1.6, CROWN - 0.16, 2.6 * s), [0.50, 0.50], 4.5, 0.10, [p.accent, [0.62, 0.36, 0.10]]);
-            cowl(&mut b.geo, Vec3::new(1.2, CROWN - 0.10, 2.0 * s), 1.4, 0.24, 0.0, p.upper, p.accent);
+            funnel(b, Vec3::new(-5.6, CROWN - 0.16, 2.75 * s), [0.50, 0.50], 4.5, 0.10, [p.accent, [0.62, 0.36, 0.10]]);
+            cowl(&mut b.geo, Vec3::new(-8.6, CROWN - 0.10, 2.9 * s), 1.4, 0.24, 0.0, p.upper, p.accent);
         }
         let top = moved(&self.plan(HOUSE + 0.4, 1.2), 0.0, CEILING - SALOON + 0.16);
         rail(&mut b.geo, &top, 1.0, 3, 1.9, p.upper, p.wood);
+        // A raised roof with small lights down the middle of the saloon, the
+        // engine's beam over it, people walking about it.
+        let lantern = Wall { sill: 0.42, head: 0.82, top: 1.0, pane: 0.85, surface: Surface::Siding, grain: Grain::Along, paint: p.upper, frame: p.trim, inside: p.upper, lamp: mul(p.lamp, 0.5) };
+        let line = round_rect([-11.6, 6.6], 3.3, 0.25, CROWN - 0.10);
+        house(b, &line, &lantern, mul(self.pale, 0.9));
+        roof(&mut b.geo, Surface::Matte, &moved(&line, 0.0, 1.0), 0.22, 0.08, 0.14, [0.42, 0.40, 0.35], p.trim, mul(self.pale, 0.9));
+        super::steam::walking_beam(b, Vec3::new(0.9, CROWN + 1.05, 0.0), 2.6, 3.7, p);
+        for s in [-1.0f32, 1.0] {
+            for x in [-10.6f32, -2.6, 2.8, 10.9] {
+                stand(b, Vec3::new(x, CEILING + 0.17, 5.05 * s), Vec3::Z * s);
+            }
+        }
         let wall = Wall { sill: 0.95, head: 1.95, top: 2.18, pane: 0.62, surface: Surface::Siding, grain: Grain::Up, paint: mul(p.wood, 1.35), frame: mul(p.wood, 1.7), inside: p.wood, lamp: mul(p.lamp, 0.4) };
         wheelhouse(b, &Cab { x: 8.6, face: 1.0, size: [3.0, 3.2, 0.7], foot: CROWN - 0.10, floor: CROWN + 0.30, wall, over: 0.26, roof: [[0.42, 0.40, 0.35], p.trim], helm: true }, p.wood);
-        swept(b.geo.part(Surface::Trim), &[(Vec3::new(5.4, CROWN - 0.1, 0.0), 0.12), (Vec3::new(5.1, 13.9, 0.0), 0.06)], 7, mul(p.wood, 1.2));
-        mast(&mut b.geo, Vec3::new(5.1, 13.85, 0.0), 0.2, 0.03, p.trim);
+        swept(b.geo.part(Surface::Trim), &[(Vec3::new(6.3, CROWN + 0.9, 0.0), 0.12), (Vec3::new(6.0, 13.9, 0.0), 0.06)], 7, mul(p.wood, 1.2));
+        mast(&mut b.geo, Vec3::new(6.0, 13.85, 0.0), 0.2, 0.03, p.trim);
         side_lights(&mut b.geo, 8.8, CROWN + 1.7, 1.66);
         half
     }
@@ -347,8 +366,8 @@ impl Over<'_> {
         let eave = moved(&self.plan(HOUSE + 0.9, 0.6), 0.04, CEILING - SALOON - 0.02);
         super::neon::lanterns(b, &eave, 1.7, 0x4E1);
         neon(&mut b.geo, &moved(&eave, 0.10, 0.10), 0.036, p.signs[0]);
-        wheelhouse_at(b, 9.6, 1.0, CROWN - 0.10, p);
-        neon(&mut b.geo, &moved(&round_house(9.6, 3.2, 3.7, 1.0, 0.55, CROWN + 2.27), 0.28, 0.0), 0.030, p.signs[2]);
+        wheelhouse_at(b, 9.6, 1.0, p);
+        neon(&mut b.geo, &moved(&round_house(9.6, 3.2, 3.7, 1.0, 0.55, CROWN + 2.43), 0.28, 0.0), 0.030, p.signs[2]);
         let (from, to, lo, hi) = (-9.4f32, 6.2f32, 11.5f32, 13.3f32);
         for x in [from + 0.8, -4.2, 1.0, to - 0.8] {
             for s in [-1.0f32, 1.0] {
@@ -384,7 +403,7 @@ impl Over<'_> {
         }
         // The tarp between them, held down at their edges.
         let y = SALOON + tall + 0.05;
-        let row = |z: f32, up: f32| -> Vec<Vec3> { (0..=16).map(|k| -12.6 + 24.6 * k as f32 / 16.0).map(|x| Vec3::new(x, y + up - 0.10 * (x * 0.9).sin().powi(2), z)).collect() };
+        let row = |z: f32, up: f32| -> Vec<Vec3> { (0..=14).map(|k| -12.6 + 20.8 * k as f32 / 14.0).map(|x| Vec3::new(x, y + up - 0.10 * (x * 0.9).sin().powi(2), z)).collect() };
         let cloth: Vec<Vec<Vec3>> = [(-3.5f32, 0.0f32), (-1.8, 0.42), (0.0, 0.62), (1.8, 0.42), (3.5, 0.0)].iter().map(|(z, up)| row(*z, *up)).collect();
         sheet(b.geo.part(Surface::Tarp), &cloth, Grain::Along, |_| Vec3::Y, |_, _, _| p.canvas);
         let under: Vec<Vec<Vec3>> = cloth.iter().map(|r| moved(r, 0.0, -0.02)).collect();
@@ -444,8 +463,8 @@ fn casing(b: &mut BoatModel, s: f32, p: &Paint, pale: Rgb) {
     let (y0, y1) = (DECK + 0.04, SALOON - 0.34);
     let mid = (CASING[0] + CASING[1]) * 0.5 * s;
     let w = CASING[1] - CASING[0];
-    for (x0, x1) in [(-14.4f32, -11.6f32), (-9.2, 9.2), (11.6, 14.4)] {
-        let line = round_rect([x0, x1], w, 0.22, y0);
+    for x in PIECES {
+        let line = round_rect(x, w, 0.22, y0);
         let line: Vec<Vec3> = line.iter().map(|q| Vec3::new(q.x, q.y, q.z + mid)).collect();
         let away = outward(&line);
         let up = |y: f32| moved(&line, 0.0, y - y0);
@@ -454,7 +473,7 @@ fn casing(b: &mut BoatModel, s: f32, p: &Paint, pale: Rgb) {
         sheet(b.geo.part(Surface::Matte), &[up(y0 + 1.25), up(y1)], Grain::Up, |c| away[c], |_, _, _| pale);
     }
     b.geo.lod(Lod::Near, |g| {
-        for (k, x) in [-13.0f32, -7.4, -2.6, 2.6, 7.4, 13.0].into_iter().enumerate() {
+        for (k, x) in [-13.3f32, -5.9, -2.6, 2.6, 5.9, 13.3].into_iter().enumerate() {
             for f in [-1.0f32, 1.0] {
                 let z = mid + f * (w * 0.5 + 0.012);
                 if k % 2 == 0 {
@@ -467,12 +486,12 @@ fn casing(b: &mut BoatModel, s: f32, p: &Paint, pale: Rgb) {
             }
         }
         // Hoses, a red locker, pipes.
-        g.part(Surface::Matte).boxed(Vec3::new(5.0, y0 + 0.9, mid - s * (w * 0.5 + 0.12)), Vec3::new(0.7, 0.8, 0.24), 0.0, rgba([0.55, 0.05, 0.03]));
-        rod(g.part(Surface::Matte), Vec3::new(-9.0, y1 - 0.4, mid - s * (w * 0.5 + 0.07)), Vec3::new(9.0, y1 - 0.4, mid - s * (w * 0.5 + 0.07)), 0.05, 6, mul(pale, 0.8));
+        g.part(Surface::Matte).boxed(Vec3::new(4.2, y0 + 0.9, mid - s * (w * 0.5 + 0.12)), Vec3::new(0.7, 0.8, 0.24), 0.0, rgba([0.55, 0.05, 0.03]));
+        rod(g.part(Surface::Matte), Vec3::new(-6.8, y1 - 0.4, mid - s * (w * 0.5 + 0.07)), Vec3::new(6.8, y1 - 0.4, mid - s * (w * 0.5 + 0.07)), 0.05, 6, mul(pale, 0.8));
     });
-    // Up to the deck over it, in the gap by the way aboard.
+    // Up to the deck over it, beside the way aboard.
     for e in [-1.0f32, 1.0] {
-        stairs(&mut b.geo, Vec3::new(e * 11.55, DECK + 0.05, mid), Vec3::new(e * 9.25, SALOON - 0.3, mid), 0.8, mul(p.wood, 0.7), p.trim);
+        stairs(&mut b.geo, Vec3::new(e * 9.55, DECK + 0.05, mid), Vec3::new(e * 7.1, SALOON - 0.3, mid), 0.8, mul(p.wood, 0.7), p.trim);
     }
 }
 
@@ -516,14 +535,15 @@ fn ramp(b: &mut BoatModel, h: &Hull, e: f32, p: &Paint, dark: Rgb) {
     });
 }
 
-fn wheelhouse_at(b: &mut BoatModel, x: f32, f: f32, floor: f32, p: &Paint) {
+/// A wheelhouse on the roof about `x`, facing `f`.
+fn wheelhouse_at(b: &mut BoatModel, x: f32, f: f32, p: &Paint) {
     let wall = Wall { sill: 0.98, head: 2.12, top: 2.32, pane: 0.9, surface: Surface::Trim, grain: Grain::Along, paint: p.upper, frame: p.trim, inside: mul(p.wood, 0.9), lamp: mul(p.lamp, 0.4) };
-    wheelhouse(b, &Cab { x, face: f, size: [3.2, 3.7, 0.55], foot: floor, floor, wall, over: 0.24, roof: [[0.56, 0.58, 0.56], p.body], helm: f > 0.0 }, p.wood);
+    wheelhouse(b, &Cab { x, face: f, size: [3.2, 3.7, 0.55], foot: CROWN - 0.10, floor: CROWN + 0.06, wall, over: 0.24, roof: [[0.56, 0.58, 0.56], p.body], helm: f > 0.0 }, p.wood);
 }
 
 /// The mast, the radar and the side lights about a wheelhouse at `x`.
 fn masthead(b: &mut BoatModel, x: f32, half: f32, p: &Paint) {
-    mast(&mut b.geo, Vec3::new(x, 11.75, 0.0), 14.05 - 11.75, 0.07, p.trim);
+    mast(&mut b.geo, Vec3::new(x, 11.80, 0.0), 14.05 - 11.80, 0.07, p.trim);
     b.geo.lod(Lod::Near, |g| {
         let m = g.part(Surface::Matte);
         rod(m, Vec3::new(x, 13.1, -1.1), Vec3::new(x, 13.1, 1.1), 0.03, 5, p.trim);

@@ -26,6 +26,8 @@ mod private;
 mod sheet;
 mod solar;
 mod steam;
+#[cfg(test)]
+mod tests;
 
 pub use fishing::{fishing_boat, fishing_build, landed_boxes, sampan, Build, FISHING_PAINTS};
 pub use freighter::{coaster, deck_slots as freighter_deck_slots, freighter_detail, freighter_hull};
@@ -50,9 +52,9 @@ pub fn boat_size(kind: ShipKind) -> (f32, f32) {
 /// The pier's deck over the water (`nd_sim::ports::Port::deck_height`), and
 /// how far off the middle of a ferry that lies there its edge is
 /// (`Port::ferry_quay`), for the 28 m and the 54 m one.
-const PIER: f32 = nd_sim::landscape::BANK_HEIGHT + nd_sim::ports::PIER_DECK;
-const QUAY: f32 = 28.0 * 0.14 + 2.5;
-const CAR_QUAY: f32 = 54.0 * 0.14 + 2.5;
+pub(super) const PIER: f32 = nd_sim::landscape::BANK_HEIGHT + nd_sim::ports::PIER_DECK;
+pub(super) const QUAY: f32 = 28.0 * 0.14 + 2.5;
+pub(super) const CAR_QUAY: f32 = 54.0 * 0.14 + 2.5;
 
 /// The passenger ferry.
 pub fn ferry(l: Livery) -> BoatModel {

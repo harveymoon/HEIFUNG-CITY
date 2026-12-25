@@ -65,7 +65,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     let saloon = Plan { x: [-7.4, 9.0], ends: [(0.9, 0.55); 2], wide: &wide };
     let wall = Wall { sill: 0.86, head: 1.70, top: PROMENADE - 0.14 - foot, pane: 0.82, surface: Surface::Siding, grain: Grain::Along, paint: cream, frame: p.trim, inside: mul(p.wood, 1.2), lamp: mul(p.lamp, 0.55) };
     house(&mut b, &saloon.line(foot), &wall, mul(p.wood, 0.55));
-    benches(&mut b, &Rows { x: [-6.0, 7.2], pitch: 1.2, aisles: &[0.0], aisle: 0.95, clear: &[(WHEEL.axle.x, 1.5)] }, &|_| foot + 0.02, &|x| wide(x) - 0.12, mul(p.accent, 0.6), GOLD);
+    benches(&mut b, &Rows { x: [-6.0, 7.2], pitch: 1.2, aisles: &[0.0], aisle: 0.95, clear: &[(WHEEL.axle.x, 1.5)] }, &|x| (h.sheer(x) + 0.06).max(foot + 0.02), &|x| wide(x) - 0.12, mul(p.accent, 0.6), GOLD);
     let over = |x: f32| (h.half(x) + 0.02).min(2.95);
     let deck = Plan { x: [-8.0, 10.2], ends: [(1.6, 0.25); 2], wide: &over };
     deck.deck(&mut b, PROMENADE, 0.14, &[], mul(p.wood, 0.9), GOLD, cream);
@@ -120,7 +120,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         for x in [-7.2f32, -4.8, 4.4, 9.2] {
             stand(&mut b, Vec3::new(x, PROMENADE, (over(x) - 0.42).min(1.6 + (10.2 - x) * 0.5) * s), Vec3::Z * s);
         }
-        stand(&mut b, Vec3::new(10.0, h.sheer(10.0) + 0.05, 1.05 * s), Vec3::new(0.5, 0.0, s));
+        stand(&mut b, Vec3::new(11.8, h.sheer(11.8) + 0.05, 0.55 * s), Vec3::new(0.8, 0.0, s));
         life_ring(&mut b.geo, Vec3::new(-5.8, PROMENADE + 0.55, (over(-5.8) - 0.06) * s), Vec3::Z * s);
         life_ring(&mut b.geo, Vec3::new(6.0, PROMENADE + 0.55, (over(6.0) - 0.06) * s), Vec3::Z * s);
     }
@@ -228,4 +228,47 @@ fn sponsons(b: &mut BoatModel, s: f32, p: &Paint) {
         }
         rail(&mut b.geo, &[tri[1], tri[2], tri[3]], 0.95, 3, 1.0, p.upper, p.wood);
     }
+}
+
+/// The walking beam of a side-wheeler's engine, `half` long to either side: an
+/// iron diamond on a gallows frame `tall` over the roof at `foot`, and the
+/// rods from its ends down to the engine and the paddles' crank.
+pub(super) fn walking_beam(b: &mut BoatModel, foot: Vec3, tall: f32, half: f32, p: &Paint) {
+    let pin = foot + Vec3::Y * tall;
+    let frame = mul(p.upper, 0.95);
+    let iron = p.body;
+    let m = b.geo.part(Surface::Trim);
+    for s in [-1.0f32, 1.0] {
+        let z = Vec3::Z * 0.62 * s;
+        for e in [-1.0f32, 1.0] {
+            m.beam(foot + z * 1.5 + Vec3::X * 1.75 * e, pin + z + Vec3::new(0.10 * e, 0.12, 0.0), 0.26, rgba(frame));
+        }
+        let cross = |t: f32| [-1.0f32, 1.0].map(|e| (foot + z * 1.5 + Vec3::X * 1.75 * e).lerp(pin + z, t));
+        for t in [0.32f32, 0.64] {
+            let [a, c] = cross(t);
+            m.beam(a, c, 0.16, rgba(frame));
+        }
+    }
+    // Caught halfway down its stroke.
+    let (d, up) = (Vec3::new(0.97, 0.243, 0.0), Vec3::new(-0.243, 0.97, 0.0));
+    let [fore, aft, top, low] = [pin + d * half, pin - d * half, pin + up * half * 0.25, pin - up * half * 0.25];
+    let m = b.geo.part(Surface::Matte);
+    for (a, c) in [(fore, top), (top, aft), (aft, low), (low, fore)] {
+        m.beam(a, c, 0.22, rgba(iron));
+    }
+    m.beam(aft, fore, 0.13, rgba(iron));
+    m.beam(top, low, 0.17, rgba(iron));
+    for t in [-0.5f32, 0.5] {
+        m.beam(pin + d * half * t + up * half * 0.125, pin + d * half * t - up * half * 0.125, 0.10, rgba(iron));
+    }
+    for (q, x) in [(fore, 0.0f32), (aft, 0.7)] {
+        rod(m, q, Vec3::new(q.x + x, foot.y, 0.0), 0.075, 7, GOLD);
+    }
+    b.geo.lod(Lod::Near, |g| {
+        let m = g.part(Surface::Matte);
+        rod(m, pin - Vec3::Z * 0.85, pin + Vec3::Z * 0.85, 0.11, 9, GOLD);
+        for q in [fore, aft] {
+            rod(m, q - Vec3::Z * 0.24, q + Vec3::Z * 0.24, 0.10, 8, GOLD);
+        }
+    });
 }

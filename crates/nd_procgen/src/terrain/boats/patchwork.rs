@@ -260,6 +260,7 @@ fn shack(b: &mut BoatModel, h: &Hull, p: &Paint) {
         }
     }
     b.geo.part(Surface::Metal).slab(Vec3::new(cx - 1.45, floor + 1.90, cz), Vec3::new(cx + 1.55, floor + 2.04, cz), 2.8, 0.04, rgba(scrap(p, 1)));
+    b.geo.part(Surface::Wood).cap(&box_line[..4], Vec3::Y, rgba(mul(p.wood, 0.7)));
     helm(b, Vec3::new(cx - 0.1, floor + 0.01, cz), 0.0, p.wood, mul(p.wood, 0.8));
     let crown = floor + 1.97;
     side_lights(&mut b.geo, cx + 0.6, floor + 0.80, 1.55);

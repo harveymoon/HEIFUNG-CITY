@@ -65,7 +65,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         fence(h.side(s, gate + 0.8, 10.2, 0.10, 0.0, 0.8));
     }
     for s in [1.0f32, -1.0] {
-        gangway(&mut b, Vec3::new(gate, h.sheer(gate), h.half(gate) * s), QUAY, super::PIER, timber, timber);
+        gangway(&mut b, Vec3::new(gate, h.sheer(gate), h.half(gate) * s), 0.95, QUAY, super::PIER, timber, timber);
         bitts(&mut b, Vec3::new(11.9, h.sheer(11.9) + 0.03, 1.7 * s), 0.0);
         bitts(&mut b, Vec3::new(-12.2, h.sheer(-12.2) + 0.03, 1.9 * s), 0.0);
     }

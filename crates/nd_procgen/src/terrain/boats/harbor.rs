@@ -91,8 +91,10 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
             swept(g.part(Surface::Matte), &hoop, 5, cream);
         });
     }
-    let sit = Rows { x: [-9.6, 2.4], pitch: 1.2, aisles: &[0.0], aisle: 1.1, clear: &[(-7.0, 1.0)] };
-    benches(&mut b, &sit, &|x| h.sheer(x) + 0.04, &|x| h.half(x) - 0.35, p.wood, mix(p.body, [0.1; 3], 0.4));
+    for x in [[-9.6f32, -8.4], [-5.3, 3.1]] {
+        let sit = Rows { x, pitch: 1.2, aisles: &[0.0], aisle: 1.1, clear: &[] };
+        benches(&mut b, &sit, &|x| h.sheer(x) + 0.04, &|x| h.half(x) - 0.35, p.wood, mix(p.body, [0.1; 3], 0.4));
+    }
 
     // ── the varnished wheelhouse forward ──
     let foot = h.sheer(6.2) + 0.02;

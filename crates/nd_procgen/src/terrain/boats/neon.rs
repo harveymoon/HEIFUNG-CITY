@@ -86,7 +86,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     let saloon = Plan { x: [-9.4, 7.6], ends: [(0.5, 0.86), (1.4, 0.50)], wide: &wide };
     let wall = Wall { sill: 0.66, head: 2.00, top: UPPER - 0.15 - foot, pane: 1.0, surface: Surface::Trim, grain: Grain::Along, paint: p.upper, frame: p.canvas, inside: mul(p.wood, 1.1), lamp: mul(p.lamp, 0.75) };
     house(&mut b, &saloon.line(foot), &wall, mul(p.wood, 0.7));
-    benches(&mut b, &Rows { x: [-7.8, 5.4], pitch: 1.2, aisles: &[0.0], aisle: 1.0, clear: &[] }, &|_| foot + 0.02, &|x| wide(x) - 0.2, p.canvas, SOOT);
+    benches(&mut b, &Rows { x: [-7.8, 5.4], pitch: 1.2, aisles: &[0.0], aisle: 1.0, clear: &[] }, &|x| (h.sheer(x) + 0.06).max(foot + 0.02), &|x| wide(x) - 0.2, p.canvas, SOOT);
 
     // ── the upper deck, wide over it, lanterns under its eaves ──
     let eave = |x: f32| (h.half(x) + 0.06).min(3.72);

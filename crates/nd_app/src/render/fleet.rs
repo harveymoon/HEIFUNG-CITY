@@ -54,6 +54,13 @@ impl BoatLook {
     }
 }
 
+/// The look a boat has now: its port's (`now`) is read again only while it
+/// lies at a quay. A district painted over, or another look picked for the
+/// port, changes no boat out on the water.
+pub(super) fn wears(was: Option<BoatLook>, moored: bool, now: impl FnOnce() -> BoatLook) -> BoatLook {
+    was.filter(|_| !moored).unwrap_or_else(now)
+}
+
 /// What a part wears.
 #[derive(Clone)]
 enum Skin {
@@ -274,10 +281,10 @@ impl Yard<'_, '_> {
 
     /// Put a boat where it is, with what shows of it while it does `now`.
     pub fn place(&mut self, h: &mut Hull, d: &Drawn, at: Transform, w: Weather, now: Now) {
-        if let Ok((mut tf, mut vis)) = self.parts.get_mut(h.root) {
-            tf.set_if_neq(at);
-            vis.set_if_neq(Visibility::Inherited);
-        }
+        // (Launched this frame: its entities are there from the next one on.)
+        let Ok((mut tf, mut vis)) = self.parts.get_mut(h.root) else { return };
+        tf.set_if_neq(at);
+        vis.set_if_neq(Visibility::Inherited);
         let shows = (w.dark, w.rain, now);
         if h.shows != Some(shows) {
             if h.shows.is_none_or(|(_, _, n)| n.quay != now.quay) {
@@ -493,6 +500,32 @@ impl Yard<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The district is painted over while a boat is out: it keeps its look
+    /// until its next call.
+    #[test]
+    fn a_boat_changes_its_look_at_the_quay_only() {
+        let (old, new) = (BoatLook::Ferry(Livery::Kowloon), BoatLook::Ferry(Livery::Steam));
+        assert_eq!(wears(Some(old), false, || new), old);
+        assert_eq!(wears(Some(old), true, || new), new);
+        // One seen for the first time, wherever it is.
+        assert_eq!(wears(None, false, || new), new);
+    }
+
+    /// The gangway is out on the pier's side while the boat lies there, and
+    /// chains close every other gate.
+    #[test]
+    fn a_gate_is_open_or_chained() {
+        let at_pier = Now { quay: Some((nd_sim::BuildingId::default(), Side::Port)), ..default() };
+        for (now, port, starboard) in [(at_pier, true, false), (Now { under_way: true, ..default() }, false, false)] {
+            for (side, open) in [(Side::Port, port), (Side::Starboard, starboard)] {
+                assert_eq!(now.is(When::Alongside(side), false), open);
+                assert_eq!(now.is(When::Closed(side), false), !open);
+            }
+        }
+        assert!(at_pier.is(When::AtRest, false) && !at_pier.is(When::UnderWay, false));
+        assert!(at_pier.is(When::Rain, true) && !at_pier.is(When::Rain, false));
+    }
 
     /// The same boat fills the same way each time, each place once.
     #[test]
