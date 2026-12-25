@@ -36,6 +36,7 @@ use crate::surface::{Geometry, Surface, WashLine};
 use glam::{Mat3, Vec2, Vec3};
 use nd_sim::citizens::{CitizenId, HouseholdId};
 use nd_sim::hash::mix as hmix;
+use nd_sim::landscape::LevelWay;
 use nd_sim::yards::{Place, PropKind, Wish};
 use nd_sim::zoning::point_in_polygon;
 use nd_sim::Lot;
@@ -127,7 +128,7 @@ struct Grid {
     solid: Vec<bool>,
     /// Something is overhead (a roof, a floor, a canopy).
     covered: Vec<bool>,
-    /// Inside the lot, clear of its edge.
+    /// Inside the lot, clear of its edge and of the ways over it.
     inside: Vec<bool>,
 }
 
@@ -183,6 +184,11 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     p.distance(a + ab * t)
 }
 
+/// Is `p` on one of the ways, or within `margin` m of its edge?
+fn on_way(p: Vec2, ways: &[LevelWay], margin: f32) -> bool {
+    ways.iter().any(|w| seg_dist(p, w.ends[0], w.ends[1]) < w.half + margin)
+}
+
 fn dist_to_outline(p: Vec2, poly: &[Vec2]) -> f32 {
     (0..poly.len()).map(|i| seg_dist(p, poly[i], poly[(i + 1) % poly.len()])).fold(f32::MAX, f32::min)
 }
@@ -199,8 +205,10 @@ fn solid_parts(g: &Geometry) -> impl Iterator<Item = &MeshData> {
 
 /// The free places round a home drawn as `g` (world x/z, heights from its
 /// pad) on `lot` (the building's footprint lot). `block`: a block of flats,
-/// whose windows are wanted too. `seed` scatters the garden spots.
-pub fn spots(g: &Geometry, lot: &Lot, block: bool, seed: u64) -> Spots {
+/// whose windows are wanted too. `seed` scatters the garden spots. `ways`:
+/// the ways over an estate's ground, its drive in from the gate among them,
+/// where nothing stands.
+pub fn spots(g: &Geometry, lot: &Lot, block: bool, seed: u64, ways: &[LevelWay]) -> Spots {
     let mut out = Spots::default();
     let (c0, c1, c3) = (lot.corners[0], lot.corners[1], lot.corners[3]);
     let (w, d) = (c0.distance(c1), c0.distance(c3));
@@ -220,7 +228,7 @@ pub fn spots(g: &Geometry, lot: &Lot, block: bool, seed: u64) -> Spots {
         for i in 0..nu {
             let p = grid.world(i as f32 + 0.5, j as f32 + 0.5);
             let k = grid.idx(i, j);
-            grid.inside[k] = point_in_polygon(p, &lot.polygon) && dist_to_outline(p, &lot.polygon) > 0.35;
+            grid.inside[k] = point_in_polygon(p, &lot.polygon) && dist_to_outline(p, &lot.polygon) > 0.35 && !on_way(p, ways, 0.5);
         }
     }
     let dil = STANDOFF / CELL;
@@ -359,6 +367,9 @@ pub fn spots(g: &Geometry, lot: &Lot, block: bool, seed: u64) -> Spots {
         let mut pav: Vec<Spot> = Vec::new();
         for (_, i) in along {
             let p = grid.world(i as f32 + 0.5, -0.9);
+            if on_way(p, ways, 1.0) {
+                continue;
+            }
             let s = Spot { at: Vec3::new(p.x, 0.0, p.y), yaw: facing, room: 0.4, pavement: true };
             if pav.len() < 3 && pav.iter().all(|o| o.at.distance(s.at) >= 1.2) {
                 pav.push(s);

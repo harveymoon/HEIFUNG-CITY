@@ -19,10 +19,10 @@ pub(super) fn closed_hash(closed: &[SVec2]) -> u64 {
 /// [r19-feat3] (QA3-5) The ground every bike rack (but a bike park's, inside
 /// its plot) takes with its bikes: the row of stands, half a bike's length
 /// either side and its rows behind, for the street furniture to keep clear of.
-pub(crate) fn rack_strips(bp: &nd_sim::bike_parking::BikeParking) -> Vec<nd_procgen::street::KeepClear> {
+pub(crate) fn rack_strips(bp: &nd_sim::bike_parking::BikeParking, gates: &[nd_procgen::street::KeepClear]) -> Vec<nd_procgen::street::KeepClear> {
     use nd_sim::bike_parking::{RackKind, ROW, SLOT};
     // Where the racks are drawn (slid clear of each other).
-    let shifts = super::bike_racks::rack_shifts(bp);
+    let shifts = super::bike_racks::rack_shifts(bp, gates);
     bp.racks.iter().filter(|(_, r)| !matches!(r.kind, RackKind::Park(_)) && r.capacity > 0).map(|(k, r)| {
         let pos = r.pos + shifts.get(k).copied().unwrap_or_default();
         let per_row = r.per_row().min(r.capacity.max(1)) as f32;
@@ -41,6 +41,12 @@ pub(crate) fn racks_key(bp: &nd_sim::bike_parking::BikeParking) -> u64 {
         (k, r.pos.x.to_bits(), r.pos.y.to_bits(), r.capacity).hash(&mut h);
     }
     h.finish()
+}
+
+/// [r46-estates] The sidewalk before the gates of the housing estates, 3 m
+/// past the opening to either side: no lamp, pole, tree or bin stands there.
+pub(crate) fn gate_strips(w: &nd_sim::World) -> Vec<nd_procgen::street::KeepClear> {
+    w.housing_gates().map(|g| g.apron()).map(|[a, b]| nd_procgen::street::KeepClear { a, b, r: 3.0 }).collect()
 }
 
 /// [fix/roads-tools] The crosswalk key with the signal switches folded in:
@@ -136,7 +142,8 @@ fn build_streets(w: &World, palette: &nd_procgen::Palette, drawn: &HashMap<CellK
     // [r19-feat3] (QA3-5) The bike racks as they are now: trees, lamps and
     // bins keep clear of them (racks change with the shops, hourly; the
     // streets take them in whenever they are drawn).
-    let keep_clear = rack_strips(&w.vehicles.bikes);
+    let gates = gate_strips(w);
+    let keep_clear = [rack_strips(&w.vehicles.bikes, &gates), gates].concat();
     let floors = nd_procgen::terrain::Floors::around_streets(w);
     let layer = |under: bool| {
         let layer = if under { nd_procgen::street::StreetLayer::Underground } else { nd_procgen::street::StreetLayer::Surface };
@@ -284,9 +291,11 @@ pub(super) fn sync_roads(
     let version = sim.world.roads.version;
     let closed = sim.world.closed_crosswalks();
     let midblock_key = closed_hash(&sim.world.crosswalks.placed.iter().map(|p| p.at).collect::<Vec<_>>());
+    // [r46-estates] And so does an estate's gate, put up or gone.
+    let gates_key = closed_hash(&sim.world.housing_gates().map(|g| g.at).collect::<Vec<_>>());
     // [fix/roads-tools] Signals switched on in the Intersection editor
     // repaint them too: their poles are part of the street mesh.
-    let closed_key = signals_key(closed_hash(&closed), sim.world.traffic.net.signals_version) ^ racks.1.rotate_left(17) ^ kits.key(&sim.world.districts, sim.generation).rotate_left(29) ^ midblock_key.rotate_left(41);
+    let closed_key = signals_key(closed_hash(&closed), sim.world.traffic.net.signals_version) ^ racks.1.rotate_left(17) ^ kits.key(&sim.world.districts, sim.generation).rotate_left(29) ^ midblock_key.rotate_left(41) ^ gates_key.rotate_left(53);
     let current = version == state.roads_version && closed_key == state.closed_roads && pending.drawn.is_some() && !assets.palette_changed && !sim.full_rebuild;
     // [r32-play] A redraw on the pool: drawn when done, if still what the
     // city wants (else dropped); a recalled one (an edit) is drawn again.

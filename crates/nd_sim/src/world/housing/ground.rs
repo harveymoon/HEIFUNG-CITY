@@ -392,7 +392,7 @@ impl World {
         for (bid, b) in self.buildings.iter().filter(|(_, b)| b.plot.housing.is_some()) {
             let Some((id, e, p)) = self.housing_of(bid).filter(|(_, e, _)| !e.design.plan.is_house()) else { continue };
             if let Some(block) = e.blocks.get((p.no as usize).wrapping_sub(1)) {
-                let g = by.entry(id).or_insert_with(|| Garden { ways: garden_ways(e.walk, e.gate), ..Garden::default() });
+                let g = by.entry(id).or_insert_with(|| Garden { ways: e.ways(), ..Garden::default() });
                 g.footings.push(Footing { lot: b.lot, at: block.at, facing: block.facing, half: e.design.half });
             }
         }

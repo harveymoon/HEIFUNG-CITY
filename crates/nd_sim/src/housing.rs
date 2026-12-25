@@ -381,6 +381,14 @@ impl HousingEstate {
         let keeper = &self.blocks[self.gatekeeper().filter(|_| first && !self.design.plan.is_house())?];
         keeper.building.map(|_| Gate { at: self.gate[0], out: keeper.facing })
     }
+
+    /// The ways over its garden ([`garden_ways`]). A row of houses has none.
+    pub fn ways(&self) -> Vec<crate::landscape::LevelWay> {
+        if self.design.plan.is_house() {
+            return Vec::new();
+        }
+        garden_ways(self.walk, self.gate)
+    }
 }
 
 /// The gate of an estate: the middle of its opening ([`layout::GATE`] to
