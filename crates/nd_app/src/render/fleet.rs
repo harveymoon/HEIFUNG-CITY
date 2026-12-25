@@ -24,7 +24,7 @@ use bevy::camera::visibility::VisibilityRange;
 use nd_procgen::hash::hash2;
 use nd_procgen::people::{tourist_key, Duty, StandIn, Stance};
 use nd_procgen::terrain::boats::{self, BoatModel, Place, Post, Side, When};
-use nd_procgen::DetailBand;
+use nd_procgen::{DetailBand, Lod};
 use nd_sim::livery::Livery;
 use std::sync::Arc;
 
@@ -99,15 +99,19 @@ impl Drawn<Mesh> {
         let mut m = look.model();
         let parts = |g: &mut Geometry, afar: bool| -> Vec<Part<Mesh>> {
             lights::tag_windows(g, None);
-            mesh_util::geometry_layers(g)
+            let g = &*g;
+            let near = Lod::DETAIL.into_iter().flat_map(|l| g.detail_iter(l).map(move |(s, m)| (l, s, m)));
+            g.iter()
+                .map(|(s, m)| (Lod::Base, s, m))
+                .chain(near)
                 .map(|(lod, s, mesh)| {
                     let range = if afar {
                         // From where the clear panes end.
                         Some(VisibilityRange { start_margin: DetailBand::Close.fade(), end_margin: f32::MAX..f32::MAX, use_aabb: false })
                     } else {
-                        (lod != nd_procgen::Lod::Base).then(|| detail_range(lod))
+                        (lod != Lod::Base).then(|| detail_range(lod))
                     };
-                    Part { mesh: shared_mesh(mesh, !s.is_glow()), shadow: !s.is_glow() && !afar && matches!(lod, nd_procgen::Lod::Base | nd_procgen::Lod::Mid), skin: if s.is_glow() { Skin::Glow } else { Skin::Lit(s) }, range }
+                    Part { mesh: shared_mesh(mesh, !s.is_glow()), shadow: !s.is_glow() && !afar && matches!(lod, Lod::Base | Lod::Mid), skin: if s.is_glow() { Skin::Glow } else { Skin::Lit(s) }, range }
                 })
                 .collect()
         };
