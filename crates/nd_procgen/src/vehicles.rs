@@ -760,6 +760,9 @@ impl B<'_> {
 
     /// Underglow (fx): light on the road under a body `len` long and `hw`
     /// half as wide, brightest along its edge, gone an arm's length out.
+    /// [r45-polish] What lies on the road is a good deal less than the tubes
+    /// shine themselves: as bright as they are, one car lit a dark street like
+    /// a searchlight.
     fn underglow(&mut self, len: f32, hw: f32, col: [f32; 3]) {
         use std::f32::consts::FRAC_PI_2;
         let (round, k) = ((hw * 0.5).min(0.45), (hw / 0.9).clamp(0.35, 1.0));
@@ -776,7 +779,7 @@ impl B<'_> {
                 })
                 .collect()
         };
-        let rings: Vec<(Vec<Vec3>, [f32; 4])> = steps.iter().map(|&(out, k)| (ring(out), c4(mul(col, k)))).collect();
+        let rings: Vec<(Vec<Vec3>, [f32; 4])> = steps.iter().map(|&(out, k)| (ring(out), c4(mul(col, k * 0.4)))).collect();
         self.fx.cap(&rings[0].0, Vec3::Y, rings[0].1);
         for w in rings.windows(2) {
             let ((a, ca), (b, cb)) = ((&w[0].0, w[0].1), (&w[1].0, w[1].1));

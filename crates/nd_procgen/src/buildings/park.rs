@@ -1583,7 +1583,7 @@ fn statue(g: &mut Geometry, park: &Park, w: Vec2, r: f32, yaw: f32, pal: &Palett
     let arm = w + Vec2::from_angle(yaw) * 0.5;
     g.part(Metal).beam(Vec3::new(w.x, 3.0, w.y), Vec3::new(arm.x, 3.4, arm.y), 0.16, rgba(bronze));
     let up = w - Vec2::from_angle(yaw) * 1.0;
-    g.part(Glow).boxed(Vec3::new(up.x, 0.08, up.y), Vec3::new(0.4, 0.06, 0.4), 0.0, rgba(mul(pal.lamp, 0.8)));
+    crate::props::uplight(g, up, mul(pal.lamp, 0.8));
 }
 
 fn dog_run(g: &mut Geometry, w: Vec2, r: f32, yaw: f32, pal: &Palette) {
