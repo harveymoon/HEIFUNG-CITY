@@ -37,8 +37,16 @@ fn no_hair(high: f32, there: f32) -> bool {
     return high < 1.0 - smoothstep(0.02, 0.85, there);
 }
 // ---- surfaces ----
-// x: night (0..1), or below 0 for those in a cabin; yzw: what someone marked glows in.
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> people: vec4<f32>;
+struct People {
+    // x: night (0..1), or below 0 for those in a cabin; yzw: what someone
+    // marked glows in.
+    look: vec4<f32>,
+    // The street's light at night (`street_lit.rs`).
+    lit: StreetLit,
+}
+@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> people: People;
+@group(#{MATERIAL_BIND_GROUP}) @binding(106) var street_lit: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(107) var street_between: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var cloth_color: texture_2d_array<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(105) var face_marks: texture_2d_array<f32>;
 
@@ -872,13 +880,16 @@ fn skin(s: Spot) -> PersonSurface {
         let on_lips = min(blood.y * 1.4, 1.0);
         o.base = mix(o.base, lip, on_lips * 0.85) * (1.0 - 0.72 * smoothstep(0.76, 0.98, blood.y));
         o.rough = mix(o.rough, mix(0.50, 0.36, some.y), on_lips);
-        // A beard's hairs come in their own order; under them the skin is
-        // darker where one was shaved off.
-        let beard = smoothstep(1.02 - some.x, 1.30 - some.x, hairs.y) * step(0.01, some.x);
+        // A beard's hairs come in their own order, each by itself (only under
+        // a full one is there no skin left between them); the roots of dark
+        // ones show through as a gray shade.
+        let first = max(1.02 - some.x, select(0.40, 0.02, some.x > 0.95));
+        let beard = smoothstep(first, first + 0.28, hairs.y) * step(0.01, some.x);
         let luma = vec3(0.3, 0.5, 0.2);
         let dark = dot(root, luma) < dot(s.color.rgb, luma);
         let grown = select(mix(root, s.color.rgb, 0.45), root * 0.8 + s.color.rgb * 0.10, dark);
-        o.base = mix(o.base, grown, max(beard * select(0.26, 0.80, dark), min(hairs.y * some.x, 1.0) * select(0.0, 0.42, dark)));
+        o.base *= mix(vec3(1.0), vec3(0.55, 0.60, 0.68), min(hairs.y / 0.30, 1.0) * some.x * select(0.0, 0.62, dark));
+        o.base = mix(o.base, grown, beard * select(0.26, 0.66, dark));
         // The scalp under hair.
         let scalp = clamp(s.look.y, 0.0, 1.0);
         o.base = mix(o.base, root * 0.75 + s.color.rgb * 0.04, scalp);
@@ -920,17 +931,24 @@ fn hair(s: Spot, layer: u32) -> PersonSurface {
     // (Light goes through fair hair: less shade between its strands.)
     let deep = mix(0.42, 0.24, smoothstep(0.03, 0.22, dot(s.color.rgb, vec3(0.3, 0.5, 0.2))));
     var c = s.color.rgb * select(mix(1.0 - deep, 1.0 + deep, high), mix(0.28, 1.72, high), coily);
+    // Strands lie in locks one to three centimeters wide, with shade between
+    // them; without those a head of hair is a smooth cap.
+    // (`look.x`: 1 not cut strand by strand, 2 clipped close, which has none.)
+    let how = u32(s.look.x + 0.5);
+    let wide = vec2(0.17, 0.055);
+    let lock = select(strands(layer, s.uv * wide + 0.37, s.dx * wide, s.dy * wide), vec2(0.5, 0.7), coily || (how & 2u) != 0u);
+    c *= mix(1.0 - 1.15 * deep, 1.12, smoothstep(0.0, 0.62, lock.y));
     // Gray hair is white hair among dark. (Less so from so close that a pixel
     // is thinner than a strand: they were stripes.)
     let close = 1.0 - smoothstep(0.0003, 0.0009, max(length(s.dx), length(s.dy)));
     c = mix(c, mix(s.color.rgb * mix(0.42, 0.74, close), s.color.rgb * mix(1.50, 1.20, close), smoothstep(0.20, 0.80, high)), s.look.y);
-    if (s.look.x > 0.5) {
-        // Not cut strand by strand: it thins out to skin (coils do not, they
-        // end in a round edge).
+    if ((how & 1u) != 0u) {
+        // It thins out to skin (coils do not, they end in a round edge).
         c = mix(second_color(s.look.w), c, smoothstep(0.02, select(0.32, 0.08, coily), s.color.a));
     }
     // (Light gets lost between coils.)
-    return PersonSurface(c, select(0.52, 0.72, coily), 0.0, 0.30, 0.0, vec2((strand.x * 2.0 - 1.0) * select(0.8, 1.6, coily), 0.0));
+    let lean = (strand.x * 2.0 - 1.0) * select(0.8, 1.6, coily) + (lock.x * 2.0 - 1.0) * 0.55;
+    return PersonSurface(c, select(0.56, 0.72, coily), 0.0, select(mix(0.08, 0.27, lock.y), 0.30, coily), 0.0, vec2(lean, 0.0));
 }
 
 fn person_surface(s: Spot) -> PersonSurface {
@@ -941,7 +959,7 @@ fn person_surface(s: Spot) -> PersonSurface {
         case 2u: { return eye(s); }
         // What gives light: a screen, and by night some trim and a bike's lamp
         // (brighter by `look.y`).
-        case 5u: { return PersonSurface(s.color.rgb, 0.25, 0.0, 0.30, select(mix(0.7, 2.6, people.x), 1.7 * people.x * (1.0 + s.look.y), s.look.x > 0.5) * step(0.0, people.x), vec2(0.0)); }
+        case 5u: { return PersonSurface(s.color.rgb, 0.25, 0.0, 0.30, select(mix(0.7, 2.6, people.look.x), 1.7 * people.look.x * (1.0 + s.look.y), s.look.x > 0.5) * step(0.0, people.look.x), vec2(0.0)); }
         case 6u: { return PersonSurface(s.color.rgb, 0.34, 1.0, 0.30, 0.0, vec2(0.0)); }
         default: { return cloth(s); }
     }
@@ -1008,18 +1026,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     // (In the hollows of skin the light between is red.)
     let shade_ = select(vec3(mix(0.62, 1.0, sky)), mix(vec3(0.78, 0.56, 0.52), vec3(1.0), sky), kind == 1u);
-    // (Less light comes into a cabin.)
-    pbr_input.material.base_color = vec4(s.base * shade_ * select(1.0, 0.62, people.x < 0.0), 1.0);
+    // (Less light comes into a cabin, after dark next to none: the lamps'
+    // lights know no roof.)
+    let cabin = people.look.x < 0.0;
+    let night = people.lit.lamp.w;
+    pbr_input.material.base_color = vec4(s.base * shade_ * select(1.0, mix(0.62, 0.20, night), cabin), 1.0);
     pbr_input.material.perceptual_roughness = s.rough;
     pbr_input.material.metallic = s.metal;
     pbr_input.material.reflectance = vec3(s.refl);
     pbr_input.diffuse_occlusion *= sky;
-    pbr_input.specular_occlusion *= sky;
+    // (Between houses there is little of the night sky to mirror.)
+    pbr_input.specular_occlusion *= sky * mix(1.0, 0.3, night);
     // Selected or spotlit: lit in their own colors, bright at the edges.
-    let marked = (s.base * 0.45 + 0.4 * pow(1.0 - ndv, 2.5)) * people.yzw;
+    let marked = (s.base * 0.45 + 0.4 * pow(1.0 - ndv, 2.5)) * people.look.yzw;
     pbr_input.material.emissive += vec4(in.color.rgb * s.glow + marked, 0.0);
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
+    // The street's light after dark, as on the walls behind them. (Metal has
+    // it from around and not from ahead: half as much.)
+    let street = street_on_body(in.world_position.xyz, pbr_input.N, people.lit, street_lit, street_between);
+    out.color = vec4(out.color.rgb + pbr_input.material.base_color.rgb * pbr_input.diffuse_occlusion * street * (1.0 - 0.5 * s.metal), out.color.a);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }

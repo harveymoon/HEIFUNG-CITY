@@ -25,7 +25,7 @@ pub(super) struct EmergencyAssets {
     steel: Handle<StandardMaterial>,
 }
 
-use crate::fire_scene::{engine_scene, LadderPose, LADDER_PIVOT, LADDER_SECTION, LADDER_SECTIONS};
+use crate::fire_scene::{engine_scene, LadderPose, LADDER_PIVOT, LADDER_SECTION, LADDER_SECTIONS, OUTRIGGER_JACK, OUTRIGGER_SIDES, OUTRIGGER_X};
 use nd_procgen::vehicles::ENGINE_DECK;
 
 /// [fire-scene] A part of an engine's ladder rig.
@@ -46,13 +46,11 @@ struct Rig {
     jacks: [Entity; 4],
 }
 
-/// Where the outriggers sit along the truck (between the pump and the rear
-/// wheels, and right behind those), and how far each slides out.
-const OUTRIGGER_X: [f32; 2] = [0.55, -3.45];
-const OUTRIGGER_SIDES: [f32; 4] = [1.0, -1.0, 1.0, -1.0];
-const OUTRIGGER_REACH: f32 = 1.3;
-/// Their height over the road.
+/// The outriggers' height over the road, how far from the truck's middle line
+/// a beam begins, and how far its end sticks out past its jack.
 const OUTRIGGER_Y: f32 = 0.56;
+const BEAM_FROM: f32 = 0.9;
+const BEAM_END: f32 = 0.12;
 
 #[derive(Default)]
 pub(super) struct EmergencyState {
@@ -339,7 +337,7 @@ fn spawn_rig(commands: &mut Commands, a: &EmergencyAssets, body: Entity) -> Rig 
     for i in 0..4 {
         let (x, side) = (OUTRIGGER_X[i / 2], OUTRIGGER_SIDES[i]);
         let rot = if side > 0.0 { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::PI) };
-        beams[i] = part(commands, &a.beam, body, Transform::from_xyz(x, OUTRIGGER_Y, side * 0.9).with_rotation(rot));
+        beams[i] = part(commands, &a.beam, body, Transform::from_xyz(x, OUTRIGGER_Y, side * BEAM_FROM).with_rotation(rot));
         jacks[i] = part(commands, &a.jack, body, Transform::from_xyz(x, OUTRIGGER_Y, side * 1.0));
     }
     Rig { on: body, turntable, boom, sections, beams, jacks }
@@ -361,14 +359,13 @@ fn pose_rig(rig: &Rig, pose: &LadderPose, parts: &mut Query<&mut Transform, (Wit
             tf.translation = Vec3::new(off * k as f32, 0.07 * k as f32, 0.0);
         }
     }
-    let reach = 0.25 + OUTRIGGER_REACH * pose.outriggers;
     for i in 0..4 {
-        let side = OUTRIGGER_SIDES[i];
+        let jack = OUTRIGGER_JACK + pose.slides[i] * pose.outriggers;
         if let Ok(mut tf) = parts.get_mut(rig.beams[i]) {
-            tf.scale = Vec3::new(1.0, 1.0, reach);
+            tf.scale = Vec3::new(1.0, 1.0, jack + BEAM_END - BEAM_FROM);
         }
         if let Ok(mut tf) = parts.get_mut(rig.jacks[i]) {
-            tf.translation.z = side * (0.9 + reach - 0.12);
+            tf.translation.z = OUTRIGGER_SIDES[i] * jack;
             tf.scale = Vec3::new(1.0, 0.12 + (OUTRIGGER_Y - 0.12) * pose.outriggers, 1.0);
         }
     }

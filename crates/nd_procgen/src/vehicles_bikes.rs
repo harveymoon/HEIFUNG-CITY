@@ -391,7 +391,7 @@ impl B<'_> {
                 self.own_wheel(Vec3::new(x, r, 0.0), r, mesh);
             }
             None => {
-                self.note_axle(x);
+                self.note_axle(Vec3::new(x, r, 0.0));
                 self.body.pipe(Vec2::new(x, 0.0), Vec2::Y, w, r, r, 10, c4(TIRE));
                 for s in [-1.0f32, 1.0] {
                     let ring: Vec<Vec3> = MeshData::ngon(Vec2::new(x, r), r * 0.66, 8, 0.0, 0.0).into_iter().map(|p| Vec3::new(p.x, p.z, s * (w * 0.5 + 0.004))).collect();

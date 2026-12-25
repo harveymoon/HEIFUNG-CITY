@@ -286,7 +286,7 @@ mod tests {
         lies_on(&mut app, &geo, TollTag, |w, p| w.surface_height(p));
     }
 
-    const GEAR: Gear = Gear { front: 1.32, rear: -1.38, joint: None };
+    const GEAR: Gear = Gear { front: 1.32, rear: -1.38, hub: Vec3::ZERO, joint: None };
 
     /// Where a vehicle's tires touch, front and rear, and where it stands.
     fn axles(tf: &Transform) -> [(SVec2, f32); 2] {

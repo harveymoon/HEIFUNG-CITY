@@ -220,7 +220,6 @@ pub(super) fn truck_axle(b: &mut B, d: NearDetail, x: f32, r: f32, z: f32, w: f3
 /// The one wheel under the nose of a three-wheeler.
 pub(super) fn single(b: &mut B, d: NearDetail, x: f32, r: f32, w: f32) {
     let m = *b.m;
-    b.note_axle(x);
     let mesh = wheel(d, r, w, 1.0, &m, None);
     b.own_wheel(Vec3::new(x, r - SINK, 0.0), r, mesh);
 }

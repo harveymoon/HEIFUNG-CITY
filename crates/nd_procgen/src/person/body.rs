@@ -1,6 +1,7 @@
 //! [r45-people] A body to draw: a mix of the corner bodies of `nd_people`,
 //! its joints in the figure's space, and its parts put into a mesh.
 
+use super::pose::SLOTS;
 use crate::MeshData;
 use glam::Vec3;
 use nd_people::{bone, corner, point, shares, Level, Part, BONES, INSIDE, PARENT, POINTS};
@@ -211,22 +212,40 @@ impl Stuff {
     }
 }
 
-/// The rig channel of a vertex (the second UV set): four bones and what it is
-/// made of in the first number, three of the four weights (of 255) in the
-/// second; both whole numbers a float holds exactly.
+/// The rig channel of a vertex (the second UV set): four bones, each a digit
+/// to the base [`SLOTS`], and what it is made of over them in the first
+/// number, three of the four weights (of 255) in the second; both whole
+/// numbers a float holds exactly.
 pub fn rig_aux(bones: [u8; 4], weights: [u8; 4], stuff: Stuff) -> [f32; 2] {
-    let b = bones.iter().enumerate().fold(0u32, |a, (i, b)| a | (*b as u32) << (5 * i));
+    let b = bones.iter().rev().fold(stuff as u32, |a, b| a * SLOTS as u32 + u32::from(*b));
     let w = weights[..3].iter().enumerate().fold(0u32, |a, (i, w)| a | (*w as u32) << (8 * i));
-    [(b | (stuff as u32) << 20) as f32, w as f32]
+    [b as f32, w as f32]
+}
+
+/// (Up to the last of [`Stuff`].)
+const _: () = assert!((SLOTS as u64).pow(4) * (Stuff::CoilyHair as u64 + 1) <= 1 << 24);
+
+/// The rig channel of the strongest four of all bones' weights.
+pub fn rig_aux_of(all: &[f32; SLOTS], stuff: Stuff) -> [f32; 2] {
+    let mut top: [usize; SLOTS] = std::array::from_fn(|i| i);
+    top.sort_by(|a, b| all[*b].total_cmp(&all[*a]));
+    let sum: f32 = top[..4].iter().map(|b| all[*b]).sum();
+    let mut w: [u8; 4] = std::array::from_fn(|i| (all[top[i]] / sum.max(1e-6) * 255.0).round() as u8);
+    w[0] = 255 - w[1..].iter().sum::<u8>();
+    rig_aux(std::array::from_fn(|i| if w[i] > 0 { top[i] as u8 } else { 0 }), w, stuff)
 }
 
 /// [`rig_aux`] read back: bones, weights (adding up to 1), what it is.
 pub fn unpack_aux(aux: [f32; 2]) -> ([usize; 4], [f32; 4], u32) {
-    let (b, w) = (aux[0] as u32, aux[1] as u32);
-    let bones = std::array::from_fn(|i| ((b >> (5 * i)) & 31) as usize);
+    let (mut b, w) = (aux[0] as u32, aux[1] as u32);
+    let bones = std::array::from_fn(|_| {
+        let bone = b as usize % SLOTS;
+        b /= SLOTS as u32;
+        bone
+    });
     let mut weights: [f32; 4] = std::array::from_fn(|i| if i < 3 { ((w >> (8 * i)) & 255) as f32 / 255.0 } else { 0.0 });
     weights[3] = (1.0 - weights[0] - weights[1] - weights[2]).max(0.0);
-    (bones, weights, b >> 20)
+    (bones, weights, b)
 }
 
 /// What a part's painter is told of a vertex.

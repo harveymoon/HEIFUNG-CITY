@@ -42,6 +42,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::{Shader, ShaderRef};
 
+use super::street_lit::{StreetLit, LIT_SRC};
 use super::Lighting;
 use crate::sim::Sim;
 
@@ -61,6 +62,8 @@ pub(crate) struct CarPaintParams {
     /// [r45-cars] x: 1 for the clear parts, y: the highest top on the street
     /// map, zw: the distances from the eye over which clear glass closes.
     pub mode: Vec4,
+    /// [r45-polish] The street's light at night.
+    pub lit: StreetLit,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -68,14 +71,14 @@ pub(crate) struct CarPaint {
     #[uniform(100)]
     pub params: CarPaintParams,
     /// [r45-cars] What stands around the camera (`street_mirror`), the
-    /// walls of it, and how much of a neon street it is around each place.
+    /// walls of it, and the map of the street's light (`street_lit`).
     #[texture(101)]
     #[sampler(102)]
     pub street: Option<Handle<Image>>,
     #[texture(103, filterable = false)]
     pub walls: Option<Handle<Image>>,
-    #[texture(104)]
-    pub signs: Option<Handle<Image>>,
+    #[texture(104, dimension = "2d_array")]
+    pub lit: Option<Handle<Image>>,
 }
 
 impl MaterialExtension for CarPaint {
@@ -121,12 +124,13 @@ struct CarPaintParams {
     neon_c: vec4<f32>,
     street: vec4<f32>,
     mode: vec4<f32>,
+    lit: StreetLit,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> car: CarPaintParams;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var street_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var street_between: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var street_walls: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(104) var street_signs: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(104) var street_lit: texture_2d_array<f32>;
 
 const PI: f32 = 3.14159265;
 const PAINT: u32 = 0u;
@@ -314,7 +318,7 @@ fn signs_near(p: vec3<f32>) -> f32 {
     if car.street.w < 1.0 {
         return 1.0;
     }
-    return textureSampleLevel(street_signs, street_between, (p.xz - car.street.xy) / (car.street.z * car.street.w), 0.0).r;
+    return street_around(p, car.lit, street_lit, street_between, 0).w;
 }
 
 // The light of the street's neon in the road (often wet), as seen along `r`
@@ -757,6 +761,13 @@ fn street_light(p: vec3<f32>, r: vec3<f32>, rough: f32, night: f32, jitter: vec2
     var seen = daylight(m.at, m.normal);
     // (The street, not a roof the car stands under.)
     let ground = min(street_cell(p.xz).a, p.y);
+    if car.lit.lamp.w > 0.0 {
+        // After dark the street's own light is on it, as it is on the walls
+        // themselves (`weathering::street_on_wall`).
+        let h = max(m.at.y - ground, 0.0);
+        let up = select(0.84 * exp(-h / 15.0) + 0.16 * exp(-h / 90.0), 0.4, m.normal.y > 0.5);
+        seen += car.lit.lamp.rgb * (up * street_around(m.at, car.lit, street_lit, street_between, 0).x / max(view.exposure, 1e-9));
+    }
     if has_windows(m, ground) {
         let f = facade(m, ground, rough, car.look.x);
         seen *= f.albedo;
@@ -997,6 +1008,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.base_color = vec4(s.base, 1.0);
         if !clear_part {
             alpha = 1.0;
+            // The street's light on it after dark, as on whoever stands by.
+            add += s.base * (1.0 - s.metal) * pbr_input.diffuse_occlusion * street_on_body(world, pbr_input.N, car.lit, street_lit, street_between);
         }
     }
 #endif
@@ -1022,7 +1035,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 "#;
 
 pub(crate) fn add_shader(mut shaders: ResMut<Assets<Shader>>) {
-    let main = format!("{CAR_HEAD_SRC}{CAR_FN_SRC}{CAR_ENV_SRC}{CAR_MAIN_SRC}");
+    let main = format!("{CAR_HEAD_SRC}{LIT_SRC}{CAR_FN_SRC}{CAR_ENV_SRC}{CAR_MAIN_SRC}");
     let _ = shaders.insert(CAR_SHADER.id(), Shader::from_wgsl(main, "nd_app/car_paint.wgsl"));
 }
 
@@ -1051,9 +1064,9 @@ pub(super) fn setup_car_paint(mut vr: ResMut<super::VehicleRender>, assets: Res<
     }
     let [a, b, c] = neons(&assets.palette);
     let params = CarPaintParams { look: Vec4::new(0.0, 0.0, 0.0, neon_strength()), neon_a: a, neon_b: b, neon_c: c, ..default() };
-    vr.paint = Some(mats.add(CarPaintMaterial { base: base_paint(), extension: CarPaint { params, street: None, walls: None, signs: None } }));
+    vr.paint = Some(mats.add(CarPaintMaterial { base: base_paint(), extension: CarPaint { params, street: None, walls: None, lit: None } }));
     let clear = CarPaintParams { mode: Vec4::new(1.0, 0.0, 1e6, 2e6), ..params };
-    vr.glass = Some(mats.add(CarPaintMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Premultiplied, ..base_paint() }, extension: CarPaint { params: clear, street: None, walls: None, signs: None } }));
+    vr.glass = Some(mats.add(CarPaintMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Premultiplied, ..base_paint() }, extension: CarPaint { params: clear, street: None, walls: None, lit: None } }));
 }
 
 /// `ND_CAR_NEON` scales the night reflections (dev, for judging the look).
@@ -1099,7 +1112,7 @@ mod tests {
         for melts in [true, false] {
             let src = format!(
                 "const MELTS: bool = {melts};
-{}
+{LIT_SRC}{}
 @fragment fn main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
     var acc = vec3(0.0);
     for (var k = 0u; k < 12u; k++) {{
@@ -1109,6 +1122,7 @@ mod tests {
     acc += neon_env(normalize(vec3(1.0, 0.1, 0.3)), p.xyz);
     let on = laid(p.xyz, normalize(p.zyx), mat3x3<f32>(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0));
     acc += beads(on.at, 90.0, 0.5) + trickle(on.at) + on.u * on.v + vec3(closing(p.xyz, p.zyx, 120u) * signs_near(p.xyz));
+    acc += street_on_body(p.xyz, normalize(p.zyx), car.lit, street_lit, street_between);
     let m = street_ray(p.xyz, normalize(vec3(0.3, 0.1, 0.8)), vec2(0.2, -0.3));
     let f = facade(m, 0.0, 0.05, 0.5);
     acc += f.albedo + f.glow + signs(m, 0.0, 0.05) + plate(p.x, p.y, 1.0, 4711u) + select(0.0, 1.0, has_windows(m, 0.0));

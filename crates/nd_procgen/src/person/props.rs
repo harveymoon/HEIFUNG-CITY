@@ -5,7 +5,7 @@
 //! hand have one of their own that keeps them upright ([`pose::UMBRELLA`],
 //! [`pose::HANDBAG`]); a bike's wheels and cranks turn.
 
-use super::body::{rig_aux, unpack_aux, Rig, Stuff};
+use super::body::{rig_aux, rig_aux_of, unpack_aux, Rig, Stuff};
 use super::cloth::{light, Cloth, Fabric};
 use super::pose::{self, Act, Bones, Doing, Duals, Joint};
 use super::wardrobe::painted;
@@ -39,6 +39,17 @@ fn webbing(pack: Rgb) -> Rgb {
     std::array::from_fn(|i| pack[i] * 0.18 + BLACK[i] * 0.8)
 }
 
+/// The cloth of someone's umbrella: dark for about half.
+pub(crate) fn umbrella_cloth(k: &PersonKey) -> Rgb {
+    const NAVY: Rgb = [0.022, 0.030, 0.062];
+    const CLOTHS: [Rgb; 14] = [
+        BLACK, BLACK, BLACK, NAVY, NAVY, [0.060, 0.062, 0.068],
+        [0.150, 0.155, 0.165], [0.016, 0.052, 0.036], [0.105, 0.016, 0.026], [0.240, 0.026, 0.022],
+        [0.330, 0.265, 0.180], [0.080, 0.140, 0.215], [0.340, 0.200, 0.035], [0.500, 0.500, 0.480],
+    ];
+    CLOTHS[(super::look::chance(super::look::word(k), 180) * CLOTHS.len() as f32) as usize]
+}
+
 /// Everything a key says someone has with them.
 pub(super) fn add(m: &mut MeshData, key: &NearKey, look: &Look, level: Level) {
     let fine = level == Level::Closest;
@@ -60,8 +71,7 @@ pub(super) fn add(m: &mut MeshData, key: &NearKey, look: &Look, level: Level) {
         Carry::Phone => b.phone(),
     }
     if x.umbrella {
-        let c = if key.face % 10 < 6 { [BLACK, [0.022, 0.028, 0.055], [0.10, 0.10, 0.11]][key.face as usize % 3] } else { look.accent };
-        b.umbrella(c);
+        b.umbrella(umbrella_cloth(k));
     }
     match k.duty {
         Duty::Fire => b.air(&trunk),
@@ -193,20 +203,14 @@ struct Trunk {
 /// A place on it: where, the way out, the rig of the cloth there.
 type Place = (Vec3, Vec3, [f32; 2]);
 
-/// The rig of a place between three vertices: their bones by their shares,
-/// the strongest four.
+/// The rig of a place between three vertices: their bones by their shares.
 fn blend(aux: &[[f32; 2]; 3], share: [f32; 3]) -> [f32; 2] {
     let mut all = [0.0f32; super::SLOTS];
     for (a, s) in aux.iter().zip(share) {
         let (b, w, _) = unpack_aux(*a);
         b.iter().zip(w).for_each(|(b, w)| all[*b] += w * s);
     }
-    let mut top: [usize; super::SLOTS] = std::array::from_fn(|i| i);
-    top.sort_by(|a, b| all[*b].total_cmp(&all[*a]));
-    let sum: f32 = top[..4].iter().map(|b| all[*b]).sum();
-    let mut w: [u8; 4] = std::array::from_fn(|i| (all[top[i]] / sum.max(1e-6) * 255.0).round() as u8);
-    w[0] = 255 - w[1..].iter().sum::<u8>();
-    rig_aux(std::array::from_fn(|i| if w[i] > 0 { top[i] as u8 } else { 0 }), w, Stuff::Cloth)
+    rig_aux_of(&all, Stuff::Cloth)
 }
 
 impl Trunk {
@@ -667,13 +671,14 @@ impl Build<'_> {
             }
         }
         self.done_in(v0, bone::PELVIS, Stuff::Cloth, Fabric::Canvas);
-        // Below the hips each half goes with the thigh behind it.
-        let thigh = [0, 1].map(|s| (bone::SIDE[s] + bone::THIGH) as u8);
+        // Below the hips it hangs before the leading thigh.
         for i in v0..self.m.positions.len() {
+            let mut all = [0.0; super::SLOTS];
             let [_, y, z] = self.m.positions[i];
-            let (down, right) = (smoothstep(0.0, 0.16, top - y) * 0.94, smoothstep(-0.075, 0.075, z));
-            let w = [(1.0 - down) * 255.0, down * (1.0 - right) * 255.0].map(|w| w.round() as u8);
-            self.m.aux[i] = rig_aux([bone::PELVIS as u8, thigh[0], thigh[1], 0], [w[0], w[1], 255 - w[0] - w[1], 0], Stuff::Cloth);
+            let (hung, right) = (smoothstep(0.0, 0.16, top - y) * 0.94, smoothstep(-0.10, 0.10, z));
+            [all[pose::LEAD[0]], all[pose::LEAD[1]]] = [hung * (1.0 - right), hung * right];
+            all[bone::PELVIS] = 1.0 - hung;
+            self.m.aux[i] = rig_aux_of(&all, Stuff::Cloth);
         }
     }
 
@@ -740,7 +745,14 @@ impl Build<'_> {
         let along = (k - w).normalize_or(Vec3::NEG_Y);
         let side = along.cross(p - w).normalize_or(Vec3::Z);
         let face = side.cross(along).normalize_or(Vec3::X);
-        let c = p + along * 0.030 + face * 0.004;
+        // [r45-polish] It lies in the palm: on the ball of the thumb and the
+        // roots of the fingers, aslant, so that they close around its far edge.
+        let (sin, cos) = 0.84f32.sin_cos();
+        let face = (face + along * 0.20).normalize();
+        let along = along * cos - side * sin;
+        let along = (along - face * along.dot(face)).normalize();
+        let side = face.cross(along) * face.cross(along).dot(side).signum();
+        let c = p + along * 0.012 - side * 0.010 + face * 0.001;
         let v0 = self.mark();
         let rings: Vec<Vec<Vec3>> = [(-0.0045f32, 0.97f32), (0.0045, 1.0)].iter().map(|&(h, s)| ring(c + face * h, along * 0.077 * s, side * 0.037 * s, self.sides(8, 16), 0.8)).collect();
         self.m.strip(&rings, rgba(BLACK));
@@ -978,7 +990,7 @@ mod tests {
         for base in wearers {
             for carry in [Carry::Backpack, Carry::ShoulderBag] {
                 let old = base.years > 60;
-                let key = NearKey { base, extras: NearExtras { carry, umbrella: false, hood_up: false, old }, face: 3 };
+                let key = NearKey { base, extras: NearExtras { carry, old, ..NearExtras::NONE }, face: 3 };
                 let look = Look::of(&base, Some(key.face));
                 let clothes = look.mesh(Level::Closest);
                 let mut m = clothes.clone();
@@ -1027,7 +1039,7 @@ mod tests {
             for level in [Level::Near, Level::Closest] {
                 let mut m = look.mesh(level);
                 let pants = m.clone();
-                add(&mut m, &NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }, face: 3 }, &look, level);
+                add(&mut m, &NearKey { base, extras: NearExtras::NONE, face: 3 }, &look, level);
                 let apron = rgba(look.apron.expect("a cook's apron"));
                 let faces: Vec<_> = m.indices[pants.indices.len()..].chunks_exact(6).filter(|q| m.colors[q[0] as usize] == apron).collect();
                 assert!(faces.len() >= 18, "{base:?}: {} pieces", faces.len());

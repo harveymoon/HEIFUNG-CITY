@@ -299,13 +299,14 @@ pub(super) fn swap_materials(
         let key_of = |o: &StandardMaterial| key_for(want, o, heat_tags, focus_tags, ghost_tags, false);
         swap_ext(&mut commands, e, &mut mat, orig, key_of, &mut state.far_trees, &mut far_mats, |_| ());
     }
-    // [r45-walk] Far people walk on in their stand-ins.
+    // [r45-walk] Far people walk on in their stand-ins (no street light on
+    // them there).
     for (e, mut mat, orig, heat_tags, focus_tags, ghost_tags) in &mut people {
         if !changed && !mat.is_changed() {
             continue;
         }
         let key_of = |o: &StandardMaterial| key_for(want, o, heat_tags, focus_tags, ghost_tags, false);
-        swap_ext(&mut commands, e, &mut mat, orig, key_of, &mut state.people, &mut people_mats, |_| ());
+        swap_ext(&mut commands, e, &mut mat, orig, key_of, &mut state.people, &mut people_mats, |p| p.params = default());
     }
     let window_k = match want {
         View::Normal => None,
@@ -536,7 +537,7 @@ mod tests {
         app.insert_resource(Materials::for_test(default(), default()));
         app.add_systems(Update, swap_materials);
         app.world_mut().resource_mut::<Overlays>().crime = true;
-        let paint = app.world_mut().resource_mut::<Assets<CarPaintMaterial>>().add(CarPaintMaterial { base: default(), extension: super::super::car_paint::CarPaint { params: default(), street: None, walls: None, signs: None } });
+        let paint = app.world_mut().resource_mut::<Assets<CarPaintMaterial>>().add(CarPaintMaterial { base: default(), extension: super::super::car_paint::CarPaint { params: default(), street: None, walls: None, lit: None } });
         let lamp = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
         let mut vehicle = |unit: bool| {
             let w = app.world_mut();

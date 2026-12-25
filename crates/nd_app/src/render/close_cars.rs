@@ -102,6 +102,9 @@ pub(super) enum Part {
     /// An articulated one's front body, trailer body, front lamps and
     /// trailer lamps (`VehicleMesh::articulated`).
     Half(u8),
+    /// [r45-polish] A lamp the sim switches (`VehicleMesh::switched`): the
+    /// near model's serves beside the camera too.
+    Lamp(u8),
 }
 
 /// The road vehicle a body belongs to.
@@ -540,7 +543,7 @@ pub(super) fn sync_close_cars(
     // ── who is near ──
     let close = match cams.single() {
         Ok((eye, view, looks_at)) if most > 0.0 => {
-            let shown = cars.iter().filter(|c| c.3 .0.get()).map(|(e, at, up, (_, its), ..)| (e, at.translation(), nd_procgen::vehicles::model_length(&up.key), its.cloned()));
+            let shown = cars.iter().filter(|c| c.3 .0.get() && !matches!(c.2.part, Part::Lamp(_))).map(|(e, at, up, (_, its), ..)| (e, at.translation(), nd_procgen::vehicles::model_length(&up.key), its.cloned()));
             near_eye(eye.translation(), view, looks_at, most * AHEAD, shown)
         }
         _ => Vec::new(),
@@ -625,7 +628,11 @@ pub(super) fn sync_close_cars(
         if !seen || d > r {
             continue;
         }
+        // (Its near model hangs on it first: that is what it fades into.)
         let near = children.and_then(|c| c.iter().find(|c| near.contains(*c)));
+        if near.is_none() {
+            continue;
+        }
         let mut ents = Vec::new();
         let number = number.copied().or(driven.map(|d| Number::on_the_road(&sim.world, d.0))).unwrap_or(Number::new(e.to_bits()));
         let tag = MeshTag(number.0);
@@ -654,7 +661,7 @@ pub(super) fn sync_close_cars(
                 solid(&mut commands, &h[k as usize], Transform::IDENTITY);
                 &h[4 + k as usize]
             }),
-            Part::Lights | Part::Half(_) => {
+            Part::Lights | Part::Half(_) | Part::Lamp(_) => {
                 let p = match up.part {
                     Part::Half(k) => set.halves.as_ref().map(|h| &h[k as usize]),
                     _ => Some(&set.lights),

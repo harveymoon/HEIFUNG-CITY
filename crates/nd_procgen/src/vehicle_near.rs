@@ -280,7 +280,7 @@ impl B<'_> {
     /// [r31-vehicles] A road wheel built elsewhere (a bike's), its mesh
     /// round its own axle (along z) at the origin, standing at `centre`.
     pub(super) fn own_wheel(&mut self, centre: Vec3, radius: f32, mesh: MeshData) {
-        self.note_axle(centre.x);
+        self.note_axle(centre);
         let trailer = self.in_trailer.is_some();
         self.wheels.push(WheelPart { centre, radius, mesh, trailer });
     }

@@ -46,7 +46,7 @@ impl Out {
 }
 
 fn plain() -> NearExtras {
-    NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }
+    NearExtras::NONE
 }
 
 fn someone(seed: u64, age: u8, class: Tier) -> (NearKey, f32) {

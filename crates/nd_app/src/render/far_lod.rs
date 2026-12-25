@@ -176,7 +176,16 @@ pub(super) type FarParts = Arc<FarChunk>;
 pub(super) struct FarChunk {
     parts: Vec<(Surface, MeshData)>,
     /// [r45-polish] Its lit signs ([`signs_of`]).
-    pub signs: Vec<(Vec3, f32)>,
+    pub signs: Vec<Sign>,
+}
+
+/// Lit signs that hang together: where, how many square meters of them, and
+/// their color, its strongest part 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Sign {
+    pub at: Vec3,
+    pub area: f32,
+    pub color: Vec3,
 }
 
 impl std::ops::Deref for FarChunk {
@@ -198,11 +207,11 @@ impl FarChunk {
     }
 }
 
-/// [r45-polish] The lit signs of a layer, run together over a few meters:
-/// where they hang, and how many square meters of them. Full colors only: a
-/// lamp or a lit window is white or amber, and there is one in every street.
-fn signs_of(geo: &Geometry) -> Vec<(Vec3, f32)> {
-    let mut cells: std::collections::BTreeMap<(i32, i32, i32), (Vec3, f32)> = Default::default();
+/// [r45-polish] The lit signs of a layer, run together over a few meters.
+/// Full colors only: a lamp or a lit window is white or amber, and there is
+/// one in every street.
+fn signs_of(geo: &Geometry) -> Vec<Sign> {
+    let mut cells: std::collections::BTreeMap<(i32, i32, i32), Sign> = Default::default();
     for (_, m) in geo.iter().filter(|p| p.0.is_glow()) {
         for t in m.indices.chunks_exact(3) {
             let i = t[0] as usize;
@@ -218,10 +227,10 @@ fn signs_of(geo: &Geometry) -> Vec<(Vec3, f32)> {
             let area = (b - a).cross(d - a).length() * 0.5;
             let mid = (a + b + d) / 3.0;
             let e = cells.entry(cell3(mid / 3.0)).or_default();
-            *e = (e.0 + mid * area, e.1 + area);
+            *e = Sign { at: e.at + mid * area, area: e.area + area, color: e.color + Vec3::new(c[0], c[1], c[2]) * (area / hi) };
         }
     }
-    cells.into_values().filter(|e| e.1 > 1e-3).map(|(at, area)| (at / area, area)).collect()
+    cells.into_values().filter(|e| e.area > 1e-3).map(|e| Sign { at: e.at / e.area, area: e.area, color: e.color / e.color.max_element().max(1e-6) }).collect()
 }
 
 /// The panes (Glass, Glow, boarded Wood) of a geometry, by 2 m cell of

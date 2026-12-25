@@ -32,12 +32,13 @@ use super::dds::dds_layers;
 use super::*;
 use bevy::asset::uuid_handle;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
-use bevy::render::render_resource::{AsBindGroup, Buffer, BufferDescriptor, BufferUsages};
+use bevy::render::render_resource::{AsBindGroup, Buffer, BufferDescriptor, BufferUsages, ShaderType};
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
 use bevy::shader::{Shader, ShaderRef};
 use nd_procgen::person::pose::Joint;
 use nd_procgen::person::{Bones, Level, SLOTS};
+use super::street_lit::{StreetLit, LIT_SRC};
 
 /// Figures the buffer has room for.
 pub(super) const FIGURES: usize = 384;
@@ -56,12 +57,19 @@ const RIG_SURFACE_SHADER: Handle<Shader> = uuid_handle!("e2a94c15-7d38-4b60-9f1c
 
 pub(super) type RigMaterial = ExtendedMaterial<StandardMaterial, PeopleRig>;
 
-#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
-pub(super) struct PeopleRig {
+#[derive(ShaderType, Clone, Copy, Debug, Default)]
+pub(super) struct PeopleParams {
     /// x: night (0..1), for what gives light of its own, or [`INDOORS`]; yzw:
     /// the color someone selected or in the spotlight glows in, else 0.
+    pub look: Vec4,
+    /// [r45-polish] The street's light at night.
+    pub lit: StreetLit,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub(super) struct PeopleRig {
     #[uniform(100)]
-    pub params: Vec4,
+    pub params: PeopleParams,
     #[storage(101, read_only, buffer)]
     pub bones: Buffer,
     /// What people wear, a layer a cloth ([`CLOTHS`]): its grain, and which
@@ -74,6 +82,10 @@ pub(super) struct PeopleRig {
     /// A face unrolled (`nd_people::picture::FACE`).
     #[texture(105, dimension = "2d_array")]
     pub face_marks: Handle<Image>,
+    /// The map of the street's light (`street_lit`).
+    #[texture(106, dimension = "2d_array")]
+    #[sampler(107)]
+    pub lit: Option<Handle<Image>>,
 }
 
 /// Instead of the night: someone in a cabin ([`Pictures::indoors`]).
@@ -105,16 +117,18 @@ impl Pictures {
         }
     }
 
-    /// For those in a cabin, posed for good: less light comes in, and nothing
-    /// on them shines after dark (behind a car's window it was the brightest
-    /// thing in the street).
+    /// For those in a cabin, posed for good: less light comes in, after dark
+    /// next to none (the lamps' lights know no roof), and nothing on them
+    /// shines then (behind a car's window it was the brightest thing in the
+    /// street).
     pub(super) fn indoors(&self, bones: Buffer) -> RigMaterial {
         self.material(Vec4::new(INDOORS, 0.0, 0.0, 0.0), bones, Level::Near)
     }
 
-    /// Everyone's material at a level, glowing by `params`.
-    pub(super) fn material(&self, params: Vec4, bones: Buffer, level: Level) -> RigMaterial {
-        RigMaterial { base: base(level), extension: PeopleRig { params, bones, cloth_color: self.cloth_color.clone(), cloth_normal: self.cloth_normal.clone(), face_marks: self.face_marks.clone() } }
+    /// Everyone's material at a level, glowing by `look`.
+    pub(super) fn material(&self, look: Vec4, bones: Buffer, level: Level) -> RigMaterial {
+        let params = PeopleParams { look, ..default() };
+        RigMaterial { base: base(level), extension: PeopleRig { params, bones, cloth_color: self.cloth_color.clone(), cloth_normal: self.cloth_normal.clone(), face_marks: self.face_marks.clone(), lit: None } }
     }
 }
 
@@ -165,18 +179,19 @@ fn rig_turn(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
 }
 
 fn posed(p: vec3<f32>, n: vec3<f32>, uv_b: vec2<f32>, at: u32) -> Posed {
-    let b = u32(uv_b.x);
+    var b = u32(uv_b.x);
     let w = u32(uv_b.y);
     var weight = vec4<f32>(f32(w & 255u), f32((w >> 8u) & 255u), f32((w >> 16u) & 255u), 0.0) / 255.0;
     weight.w = max(1.0 - weight.x - weight.y - weight.z, 0.0);
-    let i0 = at + (b & 31u) * 2u;
+    let i0 = at + (b % SLOTSu) * 2u;
     let first = people_bones.at[i0];
     var r = first * weight.x;
     var d = people_bones.at[i0 + 1u] * weight.x;
     for (var k = 1u; k < 4u; k = k + 1u) {
         let wk = weight[k];
+        b = b / SLOTSu;
         if (wk > 0.002) {
-            let i = at + ((b >> (5u * k)) & 31u) * 2u;
+            let i = at + (b % SLOTSu) * 2u;
             let q = people_bones.at[i];
             let s = select(wk, -wk, dot(q, first) < 0.0);
             r = r + q * s;
@@ -188,6 +203,11 @@ fn posed(p: vec3<f32>, n: vec3<f32>, uv_b: vec2<f32>, at: u32) -> Posed {
     d = d * l;
     let move_ = 2.0 * (r.w * d.xyz - d.w * r.xyz + cross(r.xyz, d.xyz));
     return Posed(rig_turn(r, p) + move_, rig_turn(r, n));
+}
+
+// What a vertex is made of (`Stuff`).
+fn made_of(uv_b: vec2<f32>) -> f32 {
+    return f32(u32(uv_b.x) / (SLOTSu * SLOTSu * SLOTSu * SLOTSu));
 }
 
 // Where a figure's bones start in this frame's half, or (`last`) the other.
@@ -233,7 +253,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 #endif
 #ifdef VERTEX_UVS_B
     // On to the surface: what this is made of, and its look.
-    out.uv_b = vec2<f32>(f32(u32(vertex.uv_b.x) >> 20u), 0.0);
+    out.uv_b = vec2<f32>(made_of(vertex.uv_b), 0.0);
 #endif
 #ifdef VERTEX_TANGENTS
     out.world_tangent = vertex.tangent;
@@ -278,7 +298,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.uv = vertex.uv;
 #endif
 #ifdef VERTEX_UVS_B
-    out.uv_b = vec2<f32>(f32(u32(vertex.uv_b.x) >> 20u), 0.0);
+    out.uv_b = vec2<f32>(made_of(vertex.uv_b), 0.0);
 #endif
 #ifdef NORMAL_PREPASS_OR_DEFERRED_PREPASS
 #ifdef VERTEX_NORMALS
@@ -378,7 +398,7 @@ fn add_shaders(mut shaders: ResMut<Assets<Shader>>) {
 pub(super) fn set_surface(shaders: &mut Assets<Shader>, source: &str) {
     let prepass = format!("{PREPASS_FS_HEAD}{}{PREPASS_FS}", section(source, "hair"));
     let _ = shaders.insert(RIG_PREPASS_SURFACE_SHADER.id(), Shader::from_wgsl(prepass, "nd_app/people_rig_prepass_surface.wgsl"));
-    let _ = shaders.insert(RIG_SURFACE_SHADER.id(), Shader::from_wgsl(source.to_string(), "nd_app/people_surface.wgsl"));
+    let _ = shaders.insert(RIG_SURFACE_SHADER.id(), Shader::from_wgsl(format!("{source}{LIT_SRC}"), "nd_app/people_surface.wgsl"));
 }
 
 // ── the bones' way to the GPU ────────────────────────────────────────────────
@@ -493,12 +513,12 @@ mod tests {
 }}"
         ));
         valid(&format!(
-            "{}{}
+            "{LIT_SRC}{}{}
 @fragment fn main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
     let s = person_surface(Spot(u32(p.x), p, p.xy, p.xy, p.yx, p, p.z, p.w));
     if (no_hair(p.x, hair_there(p.x, p.y))) {{ discard; }}
     let n = combed(leaned(s.base, dpdx(p.xyz), dpdy(p.xyz), p.xy, p.yx, s.lean), along_v(s.base, p.xyz, p.yzx, p.xy, p.yx), p.xyz);
-    return vec4(n * s.rough + vec3(s.metal + s.refl + s.glow), 1.0);
+    return vec4(n * s.rough + vec3(s.metal + s.refl + s.glow) + street_on_body(p.xyz, n, people.lit, street_lit, street_between), 1.0);
 }}",
             section(SURFACE, "hair"),
             section(SURFACE, "surfaces")

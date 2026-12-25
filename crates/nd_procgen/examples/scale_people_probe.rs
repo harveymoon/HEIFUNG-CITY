@@ -49,7 +49,7 @@ fn main() {
         let m = person_mesh(&k);
         let (lo, hi) = bbox(&m);
         println!("{:<34} {:>6.3} {:>6.3} {:>6.3} {:>7.3} {:>7.3}", name, hi[1], hi[0] - lo[0], hi[2] - lo[2], band_width(&m, 1.30, 1.42), band_width(&m, 0.80, 0.92));
-        let none = NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false };
+        let none = NearExtras::NONE;
         let near = NearKey { base: k, extras: none, face: 0 };
         let nm = posed(&near, Level::Near, &act_of(&near, 0));
         let (lo, hi) = bbox(&nm);

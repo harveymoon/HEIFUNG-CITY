@@ -33,8 +33,15 @@ pub struct NearExtras {
     pub umbrella: bool,
     /// A hoodie's hood up (heavy rain or snow, no umbrella).
     pub hood_up: bool,
+    /// [r45-polish] On foot in it with neither.
+    pub wet: bool,
     /// Older: a stoop and a shorter stride.
     pub old: bool,
+}
+
+impl NearExtras {
+    /// Nothing with them, and it is dry.
+    pub const NONE: NearExtras = NearExtras { carry: Carry::None, umbrella: false, hood_up: false, wet: false, old: false };
 }
 
 /// A near figure's whole look.
@@ -61,7 +68,7 @@ pub fn near_extras(k: &PersonKey, seed: u64, age: u8, rain: bool) -> NearExtras 
     let old = age >= OLD_AGE && !k.child;
     // At work, at play or in the water nobody has a bag or an umbrella along.
     if !matches!(k.duty, Duty::Own | Duty::Hooded | Duty::Swim) || !matches!(k.stance, Stance::Up | Stance::Bench | Stance::Ground) {
-        return NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old };
+        return NearExtras { old, ..NearExtras::NONE };
     }
     let up = k.stance == Stance::Up;
     let h = crate::hash::hash2(seed, 0x6E65_6172_5F66_6967);
@@ -90,13 +97,15 @@ pub fn near_extras(k: &PersonKey, seed: u64, age: u8, rain: bool) -> NearExtras 
             _ => Carry::None,
         }
     };
-    let wet = rain && !k.ride && up;
     let hood = outfit == Outfit::Hoodie;
-    // Most put an umbrella up; a hoodie's hood does instead for most.
+    // Most put an umbrella up; a hoodie's hood does instead for most, on a
+    // bike too. Whoever has neither hurries, and nobody stands reading.
     let t = (h >> 8) % 100;
-    let umbrella = wet && !k.tourist && k.duty != Duty::Hooded && if hood { t < 30 } else { t < 72 };
-    let carry = if umbrella && carry == Carry::Phone { Carry::None } else { carry };
-    NearExtras { carry, umbrella, hood_up: wet && hood && !umbrella, old }
+    let umbrella = rain && up && !k.ride && k.duty != Duty::Hooded && if hood { t < 30 } else { t < 76 };
+    let hood_up = rain && up && hood && !umbrella;
+    let wet = rain && up && !k.ride && !umbrella && !hood_up;
+    let carry = if (umbrella || wet) && carry == Carry::Phone { Carry::None } else { carry };
+    NearExtras { carry, umbrella, hood_up, wet, old }
 }
 
 #[cfg(test)]
@@ -125,7 +134,7 @@ mod tests {
     #[test]
     fn hands_at_work_are_free() {
         let k = PersonKey { outfit: 1, ..PersonKey::default() };
-        let free = |k: PersonKey| (0..400).all(|seed| near_extras(&k, seed, 30, true) == NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false });
+        let free = |k: PersonKey| (0..400).all(|seed| near_extras(&k, seed, 30, true) == NearExtras::NONE);
         for duty in [Duty::Site, Duty::Fire, Duty::Police, Duty::Medic, Duty::Cook, Duty::Guard, Duty::Home, Duty::Away] {
             assert!(free(PersonKey { duty, ..k }), "{duty:?}");
         }

@@ -90,6 +90,7 @@ pub fn act_of(key: &NearKey, seed: u32) -> Act {
         doing: doing(key),
         seed,
         umbrella: key.extras.umbrella,
+        wet: key.extras.wet,
         bag: matches!(key.extras.carry, Carry::Tote | Carry::Briefcase),
         old: key.extras.old,
         bike: crate::people::bike_scale(&key.base),

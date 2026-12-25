@@ -43,8 +43,8 @@ use bevy::mesh::MeshTag;
 use bevy::render::renderer::RenderDevice;
 use bevy::tasks::{block_on, poll_once, AsyncComputeTaskPool, Task};
 use nd_procgen::people::PersonKey;
-use nd_procgen::people_near::{Carry, NearExtras, NearKey};
-use nd_procgen::person::{self, Act, Doing, Level, Look, Rig};
+use nd_procgen::people_near::{NearExtras, NearKey};
+use nd_procgen::person::{self, gait, Act, Doing, Level, Look, Rig};
 
 /// Orbit view: near figures fade out from 30 to 42 m.
 pub(super) const NEAR_BAND: (f32, f32) = (30.0, 42.0);
@@ -234,6 +234,11 @@ impl NearPeople {
     pub(super) fn outdoors(&self) -> Option<&Handle<RigMaterial>> {
         self.mats.as_ref().map(|m| &m[0][0])
     }
+
+    /// All that anybody near is drawn in.
+    pub(super) fn all_materials(&self) -> impl Iterator<Item = &Handle<RigMaterial>> {
+        self.mats.iter().flatten().flatten().chain(&self.indoors)
+    }
 }
 
 /// `ND_NEAR_PEOPLE=0`: no near figures (for comparing frames).
@@ -252,7 +257,7 @@ impl NearPeople {
 /// Someone at the eye at each level, all their corners in one spot: nothing to
 /// see, but drawn, so that the pipelines for people are made with the city's.
 fn warm_up(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &[Handle<RigMaterial>; 2]) -> [Entity; 2] {
-    let key = NearKey { base: PersonKey::default(), extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }, face: 0 };
+    let key = NearKey { base: PersonKey::default(), extras: NearExtras::NONE, face: 0 };
     [Level::Near, Level::Closest].map(|l| {
         let mut data = person::mesh(&key, l);
         data.indices = vec![0; 3];
@@ -653,7 +658,7 @@ fn materials(st: &mut NearPeople, device: &Res<RenderDevice>, bones: &mut BoneFr
         st.night = step;
         for h in all.iter().flatten() {
             if let Some(mut m) = rig_mats.get_mut(h) {
-                m.extension.params.x = step as f32 / 32.0;
+                m.extension.params.look.x = step as f32 / 32.0;
             }
         }
     }
@@ -678,8 +683,7 @@ fn go_on(l: &mut Lent, moved: f32, dt: Option<f32>, clock: f64, talking: bool) {
         return;
     };
     match a.doing {
-        // A turn of the cranks carries a city bike about 4 m.
-        Doing::Ride => a.phase = (a.phase + (moved / 4.0).min(1.6 * dt)).fract(),
+        Doing::Ride => a.phase = (a.phase + (moved / gait::TURN_GOES).min(gait::TURNS_MOST * dt)).fract(),
         d if d.on_foot() => {
             let speed = moved / dt / l.stature.max(0.3);
             let want = ((speed - 0.08) / 1.1).clamp(0.0, 1.0);
@@ -687,7 +691,7 @@ fn go_on(l: &mut Lent, moved: f32, dt: Option<f32>, clock: f64, talking: bool) {
             // The feet hold the ground: a stride is as long as the pose makes
             // it, up to a hurried two a second.
             let stride = person::pose::stride(&l.rig, a.old, a.pace) * l.stature;
-            a.phase = (a.phase + (moved / stride.max(0.2)).min(2.0 * dt)).fract();
+            a.phase = (a.phase + (moved / stride.max(0.2)).min(gait::STRIDES_MOST * dt)).fract();
         }
         _ => a.pace = 0.0,
     }
@@ -704,7 +708,7 @@ mod tests {
     use super::*;
 
     fn someone(base: PersonKey) -> Lent {
-        let key = NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }, face: 1 };
+        let key = NearKey { base, extras: NearExtras::NONE, face: 1 };
         Lent { near: Entity::PLACEHOLDER, close: None, slot: 0, key, close_key: None, rig: Box::new(Look::rig_of(&base, false)), act: person::act_of(&key, 9), before: None, stature: 0.94, last: None, glow: 0, below: false, away: 5.0 }
     }
 

@@ -673,7 +673,7 @@ fn extra(out: &Out) {
             for hair in [0u8, 3, 6, 7, 9, 13] {
                 let base = crate::people::PersonKey { style, outfit, build: hair % 3, child: (style + outfit) % 5 == 0, skin: (style * 3 + outfit) % 8, hair, fav: [outfit, style + 2], wear: hair % 3, ride: outfit == 2, tourist: style == 3, woman: outfit % 2 == 0, ..Default::default() };
                 let carry = [Carry::None, Carry::ShoulderBag, Carry::Backpack, Carry::Tote, Carry::Briefcase][(style as usize + hair as usize) % 5];
-                let extras = NearExtras { carry, umbrella: hair == 9, hood_up: hair == 13, old: style == 1 };
+                let extras = NearExtras { carry, umbrella: hair == 9, hood_up: hair == 13, wet: false, old: style == 1 };
                 let key = NearKey { base, extras, face: hair as u32 };
                 for level in [crate::person::Level::Near, crate::person::Level::Closest] {
                     out.mesh(format!("person {level:?} {style} {outfit} {hair}"), &crate::person::posed(&key, level, &crate::person::act_of(&key, hair as u32)));

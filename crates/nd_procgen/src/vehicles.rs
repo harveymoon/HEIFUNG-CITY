@@ -140,6 +140,9 @@ pub struct VehicleMesh {
 pub struct Gear {
     pub front: f32,
     pub rear: f32,
+    /// [r45-polish] The middle of the foremost wheel, the left one of a pair
+    /// (a bike's is in the middle).
+    pub hub: Vec3,
     pub joint: Option<Joint>,
 }
 
@@ -159,11 +162,14 @@ impl Gear {
         (self.front - self.rear).max(0.5)
     }
 
-    /// The gear of axles at `xs` (front group: those within 1.6 m of the
-    /// foremost axle, and in its half of the wheelbase), or a third of the length each side when there are
-    /// fewer than two groups (robots, aircraft).
-    fn from_axles(xs: &[f32], len: f32) -> Gear {
-        let fallback = Gear { front: len * 0.3, rear: -len * 0.3, joint: None };
+    /// The gear of axles with their left wheels at `hubs` (front group: those
+    /// within 1.6 m of the foremost axle, and in its half of the wheelbase), or
+    /// a third of the length each side when there are fewer than two groups
+    /// (robots, aircraft).
+    fn from_axles(hubs: &[Vec3], len: f32) -> Gear {
+        let xs: Vec<f32> = hubs.iter().map(|h| h.x).collect();
+        let hub = hubs.iter().copied().reduce(|a, b| if b.x > a.x { b } else { a }).unwrap_or(Vec3::X * len * 0.3);
+        let fallback = Gear { front: len * 0.3, rear: -len * 0.3, hub, joint: None };
         let Some(top) = xs.iter().copied().reduce(f32::max) else { return fallback };
         let bottom = xs.iter().copied().fold(top, f32::min);
         // A twin-steer lorry's two front axles are one group; a bike's two
@@ -174,7 +180,7 @@ impl Gear {
             return fallback;
         }
         let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
-        Gear { front: mean(&f), rear: mean(&r), joint: None }
+        Gear { front: mean(&f), rear: mean(&r), hub, joint: None }
     }
 }
 
@@ -585,11 +591,11 @@ struct B<'a> {
     /// [r23-fix] A near model's turning part: centre, axis and its mesh
     /// (in the body's frame until `build` centres it).
     spinner: Option<(Vec3, Vec3, MeshData)>,
-    /// [r31-vehicles] (PT31-4) The axles drawn so far (x), the tractor's
-    /// and the trailer's apart, whether a trailer is being drawn, its
-    /// vertex ranges, and the joint's pivot.
-    axles: Vec<f32>,
-    trailer_axles: Vec<f32>,
+    /// [r31-vehicles] (PT31-4) The axles drawn so far (the middle of the left
+    /// wheel of each), the tractor's and the trailer's apart, whether a
+    /// trailer is being drawn, its vertex ranges, and the joint's pivot.
+    axles: Vec<Vec3>,
+    trailer_axles: Vec<Vec3>,
     in_trailer: Option<(u32, u32, u32, u32)>,
     trailer_body: Vec<std::ops::Range<u32>>,
     trailer_lights: Vec<std::ops::Range<u32>>,
@@ -598,11 +604,12 @@ struct B<'a> {
 }
 
 impl B<'_> {
-    /// [r31-vehicles] An axle at `x` (once, however many wheels it has).
-    fn note_axle(&mut self, x: f32) {
+    /// [r31-vehicles] The axle of a wheel around `hub` (once, however many
+    /// wheels it has: the left one first).
+    fn note_axle(&mut self, hub: Vec3) {
         let v = if self.in_trailer.is_some() { &mut self.trailer_axles } else { &mut self.axles };
-        if !v.iter().any(|a| (a - x).abs() < 0.05) {
-            v.push(x);
+        if !v.iter().any(|a| (a.x - hub.x).abs() < 0.05) {
+            v.push(hub);
         }
     }
 
@@ -684,7 +691,7 @@ impl B<'_> {
 
     /// A pair of wheels on an axle at `x`, tire outer faces at `|z| = hw`.
     fn axle(&mut self, x: f32, hw: f32, r: f32, w: f32) {
-        self.note_axle(x);
+        self.note_axle(Vec3::new(x, r, hw - w * 0.5));
         if !self.detail {
             // Parked at low detail: one dark block per axle.
             self.body.boxed(Vec3::new(x, r * 0.9, 0.0), Vec3::new(r * 1.8, r * 1.8, hw * 2.0), 0.0, c4(TIRE));
@@ -696,7 +703,7 @@ impl B<'_> {
             if matches!(self.m.body, BodyType::DeliveryVan | BodyType::FoodTruck | BodyType::CyberTruck) {
                 rims::axle(self, d, x, r, hw, w);
             } else {
-                let deep = self.in_trailer.is_some() || self.axles.iter().any(|a| *a > x + 0.05);
+                let deep = self.in_trailer.is_some() || self.axles.iter().any(|a| a.x > x + 0.05);
                 rims::truck_axle(self, d, x, r, hw, w, deep);
             }
             return;
@@ -869,7 +876,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
     // [r31-vehicles] (PT31-4) The running gear the renderer steers by.
     let mut gear = Gear::from_axles(&b.axles, drawn_length(m));
     if let (Some(pivot), false) = (b.pivot, b.trailer_axles.is_empty()) {
-        gear.joint = Some(Joint { pivot, axle: b.trailer_axles.iter().sum::<f32>() / b.trailer_axles.len() as f32 });
+        gear.joint = Some(Joint { pivot, axle: b.trailer_axles.iter().map(|a| a.x).sum::<f32>() / b.trailer_axles.len() as f32 });
     }
     let hazards = if near == Some(NearDetail::Near) { hazards(&b.lights, &b.trailer_lights, m.body.two_wheeler()) } else { MeshData::default() };
     VehicleMesh { body, lights: b.lights, fx: b.fx, glass, seats: b.seats, astride: b.astride, board: b.board, switched: b.switched, hazards, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights, trailer_glass: b.trailer_glass }
@@ -2255,7 +2262,10 @@ fn food_truck(b: &mut B, col: [f32; 3]) {
         b.axle(-1.05, 0.80, r, 0.18);
         match b.near {
             Some(d) => rims::single(b, d, fx - 0.42, r, 0.15),
-            None => b.body.pipe(Vec2::new(fx - 0.42, 0.0), Vec2::Y, 0.15, r, r, 8, c4(TIRE)),
+            None => {
+                b.note_axle(Vec3::new(fx - 0.42, r, 0.0));
+                b.body.pipe(Vec2::new(fx - 0.42, 0.0), Vec2::Y, 0.15, r, r, 8, c4(TIRE));
+            }
         }
         b.lamps(-1.62, 0.66, 0.62, 0.15, 0.09, -1.0, TAIL);
         b.wear_marks(-1.5, 0.6, 0.55, 0.9, 0.78, col);
@@ -2628,6 +2638,26 @@ mod tests {
             }
         }
         assert!(vehicle_mesh(&VehicleModel { body: BodyType::Sedan, ..Default::default() }).articulated().is_none());
+    }
+
+    /// [r45-polish] Every model's gear says where its foremost wheel is, the
+    /// far model's as the near one's: a wheel boot is hung there when the car
+    /// is still far off. (It waited for the near model, and went on beside the
+    /// wheel of a car that had none yet.)
+    #[test]
+    fn the_gear_knows_the_foremost_wheel() {
+        let pal = crate::palette::default_palette();
+        let mut n = 0;
+        for m in catalogue() {
+            let Some(near) = vehicle_mesh_near(&m, pal, NearDetail::Near).filter(|v| !v.wheels.is_empty()) else { continue };
+            let wheel = near.wheels.iter().filter(|w| w.centre.z >= 0.0).max_by(|a, b| a.centre.x.total_cmp(&b.centre.x)).unwrap();
+            for hub in [vehicle_mesh(&m).gear.hub, near.gear.hub] {
+                assert!((hub - wheel.centre).abs().max_element() < 0.08, "{m:?}: {hub} for a wheel at {}", wheel.centre);
+            }
+            assert_eq!(wheel.centre.z == 0.0, m.body.two_wheeler() || near.wheels.len() == 3, "{m:?}");
+            n += 1;
+        }
+        assert!(n > 60, "{n}");
     }
 
     /// [r31-fix] A near lorry's wheels ride on the body they were drawn
@@ -3181,12 +3211,12 @@ mod tests {
     /// Every build, height and hair a sitter can have.
     fn sitters() -> Vec<(crate::people_near::NearKey, f32)> {
         use crate::people::{PersonKey, SKIN_STEPS};
-        use crate::people_near::{Carry, NearExtras, NearKey};
+        use crate::people_near::{NearExtras, NearKey};
         let mut out = Vec::new();
         for (build, stature, child) in [(0u8, 0.88, false), (1, 1.0, false), (2, 1.12, false), (2, 0.9, false), (0, 1.12, false), (1, 0.62, true)] {
             for style in 0..7u8 {
                 let base = PersonKey { style, outfit: style % 7, build, child, skin: 3 % SKIN_STEPS, hair: 2, fav: [1, 4], wear: 1, woman: style % 2 == 0, ..PersonKey::default() };
-                out.push((NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false }, face: style as u32 }, stature));
+                out.push((NearKey { base, extras: NearExtras::NONE, face: style as u32 }, stature));
             }
         }
         out
@@ -3942,6 +3972,32 @@ mod tests {
         assert!(patches > 2_000, "{patches}");
         off.retain(|_, e| e.0 > 0);
         assert!(off.is_empty(), "of each vehicle's rust, off its paint: {off:#?}");
+    }
+
+    /// A curtain-side box is cloth on both sides at every level. (In the
+    /// paint's kind its canvas mirrored the sky like foil.)
+    #[test]
+    fn a_curtain_side_is_cloth() {
+        let pal = Palette::default();
+        for (body, least) in [(BodyType::Curtainsider, 8.0), (BodyType::Semi, 25.0)] {
+            let m = VehicleModel { body, ..Default::default() };
+            for d in [None, Some(NearDetail::Near), Some(NearDetail::Close)] {
+                let v = d.map_or_else(|| vehicle_mesh(&m), |d| vehicle_mesh_near(&m, &pal, d).unwrap());
+                for side in [1.0f32, -1.0] {
+                    let area: f32 = v
+                        .body
+                        .indices
+                        .chunks(3)
+                        .filter(|t| t.iter().all(|&i| (v.body.uvs[i as usize][0] + 0.5) as u8 == kind::FABRIC && v.body.normals[i as usize][2] * side > 0.8))
+                        .map(|t| {
+                            let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(v.body.positions[i as usize]));
+                            (b - a).cross(c - a).length() * 0.5
+                        })
+                        .sum();
+                    assert!(area > least, "{body:?} {d:?}: {area} m\u{b2} of canvas on side {side}");
+                }
+            }
+        }
     }
 
     /// [r45-cars] A cab's roof sign reads TAXI on both faces, lit or not, and

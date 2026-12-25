@@ -17,6 +17,7 @@ use nd_sim::weather::Fall;
 use nd_sim::World;
 
 use super::look::Quality;
+use super::street_lit::{StreetLit, LIT_SRC};
 use super::{haze, smoothstep, Lighting, RenderStats};
 use crate::sim::Sim;
 
@@ -29,11 +30,16 @@ struct Fallout {
     /// How many blocks stand on each other.
     layers: usize,
     drops: usize,
-    flakes: usize,
+    /// [r45-polish] Snow comes in squares of air that face the eye: how many of
+    /// them in a block, half a square's side (m), and how many cells a side it
+    /// has, with a flake in each.
+    airs: usize,
+    half: f32,
+    cells: f32,
 }
 
-const FAR: Fallout = Fallout { tile: 120.0, layers: 3, drops: 5000, flakes: 20000 };
-const NEAR: Fallout = Fallout { tile: 32.0, layers: 2, drops: 9000, flakes: 20000 };
+const FAR: Fallout = Fallout { tile: 120.0, layers: 3, drops: 5000, airs: 20000, half: 1.25, cells: 5.0 };
+const NEAR: Fallout = Fallout { tile: 32.0, layers: 2, drops: 9000, airs: 20000, half: 0.35, cells: 6.0 };
 /// The near set gives way to the far one between these, meters from the eye
 /// (its blocks reach half a side at the least).
 const HANDOVER: (f32, f32) = (10.0, 16.0);
@@ -122,6 +128,17 @@ pub struct NearFade {
     /// Which way it falls (xyz, one long); w: 1 for snow.
     #[uniform(100)]
     pub fall: Vec4,
+    /// [r45-polish] Of a square of snowy air: half its side (m), its cells a
+    /// side, and how many of them have a flake (0 to 1); w: how high the
+    /// ground is where the eye is.
+    #[uniform(100)]
+    pub air: Vec4,
+    /// [r45-polish] The street's light, for what falls through it at night.
+    #[uniform(100)]
+    pub lit: StreetLit,
+    #[texture(101, dimension = "2d_array")]
+    #[sampler(102)]
+    pub lit_map: Option<Handle<Image>>,
 }
 
 impl bevy::pbr::MaterialExtension for NearFade {
@@ -148,9 +165,13 @@ const NEAR_FADE_SRC: &str = r#"
 struct Falling {
     fade: vec4<f32>,
     fall: vec4<f32>,
+    air: vec4<f32>,
+    lit: StreetLit,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> falling: Falling;
+@group(#{MATERIAL_BIND_GROUP}) @binding(101) var street_lit: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var street_between: sampler;
 
 // All four corners of a quad come in at its middle.
 @vertex
@@ -162,10 +183,8 @@ fn vertex(v: Vertex) -> VertexOutput {
     let px = 2.0 * d / (view.clip_from_view[1][1] * view.viewport.w);
     var spread: vec3<f32>;
     if falling.fall.w > 0.5 {
-        // A few flakes (the fragment shader sets them on it), as far apart as
-        // there is room for them: farther out more of them, wider spread.
-        let r = max(select(0.6, 0.25, falling.fade.w > 0.0), 2.0 * px);
-        spread = (view.world_from_view[0].xyz * v.uv.x + view.world_from_view[1].xyz * v.uv.y) * r;
+        // A square of air (the fragment shader sets its flakes on it).
+        spread = (view.world_from_view[0].xyz * v.uv.x + view.world_from_view[1].xyz * v.uv.y) * falling.air.x;
     } else {
         // A streak along its fall: 4 mm or a pixel and a half wide, and as long
         // as the eye sees it (2.2 m far out).
@@ -186,35 +205,31 @@ fn vertex(v: Vertex) -> VertexOutput {
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
-    var pbr_input = pbr_input_from_standard_material(in, is_front);
     let to_eye = view.world_position - in.world_position.xyz;
     let d = length(to_eye);
     var f = smoothstep(falling.fade.x, falling.fade.y, d);
     if falling.fade.w > 0.0 {
         f *= 1.0 - smoothstep(falling.fade.z, falling.fade.w, d);
     }
-    var color = pbr_input.material.base_color;
-    let px = abs(dpdx(in.uv.x));
+    var shade = 1.0;
     if falling.fall.w > 0.5 {
-        // Flakes 3 cm or two pixels and a half across: a quad each would be five
-        // times the quads for the same snow. Far out they are smaller than they
-        // can be drawn, so they are fainter there instead.
-        let near = falling.fade.w > 0.0;
-        let r = max(0.015 / select(0.6, 0.25, near), 1.25 * px);
-        var on = 0.0;
-        for (var k = 0u; k < select(5u, 3u, near); k = k + 1u) {
-            let at = fract(in.world_normal.xy * f32(k * 7u + 1u) + in.world_normal.yz * f32(k * 3u + 2u)) * 2.0 - 1.0;
-            on = max(on, 1.0 - smoothstep(0.4, 1.0, length(in.uv - at * max(1.0 - r, 0.0)) / r));
-        }
-        f *= on * min(1.0, 2025.0 / (d * d));
+        let goes = vec2(dot(falling.fall.xyz, view.world_from_view[0].xyz), dot(falling.fall.xyz, view.world_from_view[1].xyz)) * 0.006;
+        f *= flake(in.uv, in.world_normal, falling.air, 2.0 * d / (view.clip_from_view[1][1] * view.viewport.w), goes);
         // Against the sky one sees a flake's shaded side: gray on white.
-        color = vec4<f32>(color.rgb * mix(1.0, 0.6, smoothstep(0.02, 0.3, -to_eye.y / d)), color.a);
+        shade = mix(1.0, 0.6, smoothstep(0.02, 0.3, -to_eye.y / d));
     } else {
         f *= (1.0 - smoothstep(0.3, 1.0, abs(in.uv.x))) * (1.0 - smoothstep(0.3, 1.0, abs(in.uv.y)));
     }
     if f <= 0.004 {
         discard;
     }
+    var pbr_input = pbr_input_from_standard_material(in, is_front);
+    let base = pbr_input.material.base_color;
+    // At night it shines where it falls through the street's light, up to the
+    // lamps, and is hardly seen over the roofs.
+    let lamps = falling.lit.lamp.rgb * street_around(in.world_position.xyz, falling.lit, street_lit, street_between, 0).x;
+    let under = 1.0 - smoothstep(6.0, 20.0, in.world_position.y - falling.air.w);
+    let color = vec4<f32>(base.rgb * shade + lamps * under, base.a);
     var out: FragmentOutput;
     out.color = color;
     out.color.a = out.color.a * f;
@@ -223,9 +238,44 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 }
 "#;
 
+/// [r45-polish] The flakes of a square of snowy air.
+const FLAKE_SRC: &str = r#"
+// Three numbers from 0 to 1 for cell `k` of the square whose own numbers these
+// are.
+fn numbers(own: vec3<f32>, k: f32) -> vec3<f32> {
+    // (`particle_block` gives out whole 1024ths: the same for every pixel.)
+    var h = vec3<u32>(round(own * 1024.0)) * vec3(1597334677u, 3812015801u, 2798796415u) + u32(k + 1.0) * vec3(2654435769u, 2246822507u, 3266489909u);
+    h = (h ^ (h.yzx >> vec3(15u))) * 2146121005u;
+    h = (h ^ (h.zxy >> vec3(13u))) * 2221713035u;
+    return vec3<f32>(h >> vec3(8u)) / 16777216.0;
+}
+
+// How much of a flake there is at `uv` (-1 to 1 both ways) of a square of
+// snowy air. `air`: as `Falling`'s; `px`: a pixel's side there (m); `goes`: half
+// the way, on the square, that a flake falls while the eye sees it as one (m).
+// A flake is 5 to 14 mm across, and no smaller than a pixel and a half: where it
+// would be, it is as much fainter.
+fn flake(uv: vec2<f32>, own: vec3<f32>, air: vec4<f32>, px: f32, goes: vec2<f32>) -> f32 {
+    let wide = 2.0 * air.x / air.y;
+    let q = (uv * 0.5 + 0.5) * air.y;
+    let cell = clamp(floor(q), vec2(0.0), vec2(air.y - 1.0));
+    let n = numbers(own, cell.x + cell.y * air.y);
+    if fract(n.x * 13.0 + n.y * 7.0) > air.z {
+        return 0.0;
+    }
+    let size = mix(0.0025, 0.007, n.z * n.z);
+    let r = max(size, 0.75 * px);
+    // (All of it in its cell.)
+    let room = max(1.0 - 2.0 * (r + length(goes)) / wide, 0.0);
+    let rel = (q - cell - 0.5 - (n.xy - 0.5) * room) * wide;
+    let off = rel - goes * clamp(dot(rel, goes) / max(dot(goes, goes), 1e-9), -1.0, 1.0);
+    return (1.0 - smoothstep(0.35, 1.0, length(off) / r)) * min(size / r, 1.0);
+}
+"#;
+
 /// Put the near-fade shader in the shader store (at start-up).
 pub(super) fn add_precip_shader(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
-    let _ = shaders.insert(NEAR_FADE_SHADER.id(), bevy::shader::Shader::from_wgsl(NEAR_FADE_SRC, "nd_app/precip_near_fade.wgsl"));
+    let _ = shaders.insert(NEAR_FADE_SHADER.id(), bevy::shader::Shader::from_wgsl([NEAR_FADE_SRC, FLAKE_SRC, LIT_SRC].concat(), "nd_app/precip_near_fade.wgsl"));
 }
 
 #[derive(Component)]
@@ -254,15 +304,20 @@ fn hash(k: u32) -> f32 {
     top24_01(fin32(k.wrapping_mul(PHI32) ^ 0x85EB_CA6B))
 }
 
-/// One block of `n` particles in a cube (origin at a corner), a quad each: all
-/// four corners at its middle, for the material to spread, and which corner
-/// each is (-1 or 1 both ways). Instead of a normal three numbers from 0 to 1,
-/// the quad's own: where on it its flakes are (a quad of snow is a few of them).
+/// One block of about `n` particles in a cube (origin at a corner), a quad
+/// each: all four corners at its middle, for the material to spread, and which
+/// corner each is (-1 or 1 both ways). Instead of a normal three numbers from 0
+/// to 1, the quad's own: which flakes a square of snow has.
+/// [r45-polish] Each stands somewhere in a cell of its own, so they are as thick
+/// everywhere: thrown down anywhere, they stood in clumps.
 fn particle_block(n: usize, of: &Fallout, salt: u32) -> Mesh {
-    let middles = (0..n as u32).map(|i| (Vec3::new(hash(i * 3 + salt), hash(i * 3 + salt + 1), hash(i * 3 + salt + 2)) * of.tile).to_array());
+    let side = (n as f32).cbrt().round() as u32;
+    let n = side.pow(3);
+    let cell = |i: u32| Vec3::new((i % side) as f32, (i / side % side) as f32, (i / side / side) as f32);
+    let middles = (0..n).map(|i| ((cell(i) + Vec3::new(hash(i * 3 + salt), hash(i * 3 + salt + 1), hash(i * 3 + salt + 2))) * of.tile / side as f32).to_array());
     let pos: Vec<[f32; 3]> = middles.flat_map(|c| [c; 4]).collect();
-    let idx: Vec<u32> = (0..n as u32).flat_map(|i| [0, 1, 2, 0, 2, 3].map(|k| i * 4 + k)).collect();
-    let own = (0..n as u32).flat_map(|i| [[1, 2, 3].map(|k| hash(i * 3 + salt + 100_000 * k)); 4]);
+    let idx: Vec<u32> = (0..n).flat_map(|i| [0, 1, 2, 0, 2, 3].map(|k| i * 4 + k)).collect();
+    let own = (0..n).flat_map(|i| [[1, 2, 3].map(|k| (hash(i * 3 + salt + 100_000 * k) * 1024.0).floor() / 1024.0); 4]);
     let numbers: Vec<[f32; 3]> = own.collect();
     let on_quad: Vec<[f32; 2]> = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].into_iter().cycle().take(pos.len()).collect();
     let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
@@ -274,9 +329,9 @@ fn particle_block(n: usize, of: &Fallout, salt: u32) -> Mesh {
 }
 
 /// Daylight on unlit particles: full by day, dim at night (the city's
-/// glow still catches them a little).
+/// glow still catches them a little; the lamps' light is the shader's).
 fn daylight(w: &World, lighting: &Lighting) -> f32 {
-    0.22 + 0.78 * super::daylight::day_share(w, lighting)
+    0.07 + 0.93 * super::daylight::day_share(w, lighting)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -288,6 +343,7 @@ pub(super) fn sync_precipitation(
     lighting: Res<Lighting>,
     stats: Res<RenderStats>,
     clock: Res<SceneClock>,
+    (street, look): (Res<super::street_mirror::StreetMirror>, Res<super::sky::SkyLook>),
     mut state: Local<PrecipState>,
     cams: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>,
     mut blocks: Query<(&Precipitation, &mut Transform, &mut Visibility, &mut Mesh3d)>,
@@ -307,8 +363,8 @@ pub(super) fn sync_precipitation(
     let Some(sheets) = &state.sheets else {
         state.sheets = Some([(FAR, false), (NEAR, true)].map(|(of, near)| {
             let base = StandardMaterial { base_color: Color::NONE, unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, fog_enabled: true, ..default() };
-            let material = materials.add(PrecipMaterial { base, extension: NearFade { fade: Vec4::ZERO, fall: Vec4::ZERO } });
-            let [rain, snow] = [(of.drops, 0), (of.flakes, 7_777)].map(|(n, salt)| meshes.add(particle_block(n, &of, salt)));
+            let material = materials.add(PrecipMaterial { base, extension: NearFade { fade: Vec4::ZERO, fall: Vec4::ZERO, air: Vec4::ZERO, lit: StreetLit::default(), lit_map: None } });
+            let [rain, snow] = [(of.drops, 0), (of.airs, 7_777)].map(|(n, salt)| meshes.add(particle_block(n, &of, salt)));
             for block in 0..4 * of.layers {
                 commands.spawn((Mesh3d(rain.clone()), MeshMaterial3d(material.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NotShadowReceiver, Precipitation { block, near }));
             }
@@ -329,21 +385,28 @@ pub(super) fn sync_precipitation(
     let up = eye.y - w.surface_height(nd_sim::Vec2::new(eye.x, eye.z));
     let light = daylight(w, &lighting);
     let (rgb, a) = if snow { ([0.86, 0.89, 0.95], 0.85) } else { ([0.62, 0.68, 0.78], 0.32) };
-    let a = a * (0.35 + 0.65 * intensity);
+    // (The harder it snows the more flakes there are, not the whiter ones.)
+    let thick = 0.35 + 0.65 * intensity;
+    let a = if snow { a } else { a * thick };
     let color = Color::linear_rgba(rgb[0] * light, rgb[1] * light, rgb[2] * light, a);
     // Rain falls fast, slanting in the wind; snow slowly, drifting downwind.
     let (fall, drift) = if snow { (1.6, 1.2 + 3.0 * w.weather.wind) } else { (18.0, 1.0 + 4.0 * w.weather.wind) };
     let dir = haze::wind_dir(w.clock.tick);
     let falls = Vec3::new(dir.x * drift, -fall, dir.y * drift);
     let along = falls.normalize().extend(snow as u8 as f32);
-    for (sheet, near) in sheets.iter().zip([false, true]) {
+    let (lit, lit_map) = super::street_lit::now(&street, &look);
+    let ground = (eye.y - up).round();
+    for (sheet, (near, of)) in sheets.iter().zip([(false, FAR), (true, NEAR)]) {
         if let Some(mut m) = materials.get_mut(&sheet.material) {
             if m.base.base_color != color {
                 m.base.base_color = color;
             }
-            let fade = fade_of(near, up);
-            if m.extension.fade != fade || m.extension.fall != along {
-                (m.extension.fade, m.extension.fall) = (fade, along);
+            let (fade, air) = (fade_of(near, up), Vec4::new(of.half, of.cells, thick, ground));
+            if (m.extension.fade, m.extension.fall, m.extension.air) != (fade, along, air) {
+                (m.extension.fade, m.extension.fall, m.extension.air) = (fade, along, air);
+            }
+            if m.extension.lit != lit || m.extension.lit_map.as_ref() != lit_map {
+                (m.extension.lit, m.extension.lit_map) = (lit, lit_map.cloned());
             }
         }
     }
@@ -606,7 +669,8 @@ mod tests {
         let m = particle_block(NEAR.drops, &NEAR, 0);
         let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) = m.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!("no positions") };
         let Some(bevy::mesh::VertexAttributeValues::Float32x2(on)) = m.attribute(Mesh::ATTRIBUTE_UV_0) else { panic!("no corners") };
-        assert_eq!((pos.len(), on.len()), (NEAR.drops * 4, NEAR.drops * 4));
+        let n = pos.len() / 4;
+        assert!(on.len() == n * 4 && n.abs_diff(NEAR.drops) * 20 < NEAR.drops, "{n} drops");
         for (p, c) in pos.chunks(4).zip(on.chunks(4)) {
             assert!(p.iter().all(|q| *q == p[0]) && p[0].iter().all(|x| (0.0..=NEAR.tile).contains(x)), "{p:?}");
             assert_eq!(c, [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]);
@@ -617,8 +681,69 @@ mod tests {
         assert!(own.chunks(4).zip(own.chunks(4).skip(1)).all(|(p, q)| p[0] != q[0]));
         // (No two at one place: all over the block.)
         let near_a_corner = pos.chunks(4).filter(|p| p[0].iter().all(|x| *x < NEAR.tile * 0.5)).count() as f32;
-        assert!((near_a_corner / NEAR.drops as f32 - 0.125).abs() < 0.03, "{near_a_corner} of {} in an eighth of the block", NEAR.drops);
+        assert!((near_a_corner / n as f32 - 0.125).abs() < 0.03, "{near_a_corner} of {n} in an eighth of the block");
         assert!(NEAR_FADE_SRC.contains(&format!("v.uv.y * {:?} * min(0.1 + 0.03 * d, 1.0)", STREAK * 0.5)));
+    }
+
+    /// [r45-polish] Snow is as thick in one place as in the next. (Its squares
+    /// lay anywhere in a block: here three on each other, there a hole.)
+    #[test]
+    fn snow_does_not_clump() {
+        for of in [NEAR, FAR] {
+            let m = particle_block(of.airs, &of, 7_777);
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) = m.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!("no positions") };
+            const N: usize = 6;
+            let mut thick = [0u32; N * N * N];
+            for p in pos.chunks(4) {
+                let [x, y, z] = p[0].map(|v| ((v / of.tile * N as f32) as usize).min(N - 1));
+                thick[(z * N + y) * N + x] += 1;
+            }
+            let mean = pos.len() as f32 / 4.0 / thick.len() as f32;
+            let (lo, hi) = (*thick.iter().min().unwrap() as f32, *thick.iter().max().unwrap() as f32);
+            assert!(lo > mean * 0.75 && hi < mean * 1.25, "{of:?}: {lo} to {hi} squares in a cell, {mean} on average");
+        }
+    }
+
+    /// [r45-polish] Each flake of a square is whole, inside its own cell, a few
+    /// millimeters across from close by; from farther off it is a pixel and a
+    /// half wide and only as much fainter as it is smaller than that. (They were
+    /// 3 cm across, a few white balls, and as white 40 m off.)
+    #[test]
+    fn a_flake_is_small_and_whole() {
+        use crate::render::street_mirror::tests::{empty_land, worked_out_with};
+        // One square of the near set, every 1.75 mm.
+        const N: usize = 396;
+        let own = [381.0, 77.0, 940.0].map(|v| v / 1024.0);
+        let spots: Vec<Vec4> = (0..N * N).map(|k| Vec4::new((k % N) as f32 + 0.5, (k / N) as f32 + 0.5, 0.0, 0.0) * (2.0 / N as f32) - Vec4::new(1.0, 1.0, 0.0, 0.0)).collect();
+        let seen = |away: f32, share: f32| {
+            let px = 2.0 * away * (0.4f32).tan() / 900.0;
+            let main = format!("found[i] = vec4(flake(given[i].xy, vec3({:?}, {:?}, {:?}), vec4({:?}, {:?}, {share:?}, 0.0), {px:?}, vec2(0.002, -0.005)), 0.0, 0.0, 0.0);", own[0], own[1], own[2], NEAR.half, NEAR.cells);
+            let f = worked_out_with(FLAKE_SRC, &empty_land(), true, &main, &spots, N * N, 1);
+            f.chunks_exact(4).map(|c| c[0]).collect::<Vec<f32>>()
+        };
+        let step = 2.0 * NEAR.half / N as f32;
+        let per = N / NEAR.cells as usize;
+        for away in [1.5f32, 6.0, 12.0] {
+            let f = seen(away, 1.0);
+            let (mut flakes, mut white) = (0, 0.0f32);
+            for c in 0..(NEAR.cells * NEAR.cells) as usize {
+                let (cx, cy) = (c % NEAR.cells as usize, c / NEAR.cells as usize);
+                let of = |x: usize, y: usize| f[(cy * per + y) * N + cx * per + x];
+                let on: Vec<(usize, usize)> = (0..per * per).map(|k| (k % per, k / per)).filter(|&(x, y)| of(x, y) > 0.02).collect();
+                let most = on.iter().map(|&(x, y)| of(x, y)).fold(0.0, f32::max);
+                let wide = (on.iter().map(|p| p.0).max().unwrap_or(0) - on.iter().map(|p| p.0).min().unwrap_or(0)) as f32 * step;
+                flakes += (most > 0.05) as u32;
+                white = white.max(most);
+                assert!(wide > 0.002 && wide < 0.022 + 0.0028 * away, "{away} m off a flake is {wide} m wide");
+                assert!((0..per).all(|k| of(k, 0) + of(0, k) < 0.05), "{away} m off a flake is cut off");
+            }
+            assert_eq!(flakes, 36, "{away} m off");
+            assert!(if away < 7.0 { white > 0.99 } else { white < 0.9 }, "{away} m off: {white}");
+        }
+        // Half as heavy a snowfall has about half the flakes.
+        let sum = |share: f32| seen(1.5, share).iter().sum::<f32>();
+        let half = sum(0.5) / sum(1.0);
+        assert!((0.3..0.7).contains(&half), "{half}");
     }
 
     /// [show-weather] Hidden weather is still the sim's weather.
