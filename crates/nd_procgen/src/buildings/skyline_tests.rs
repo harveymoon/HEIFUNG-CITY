@@ -249,6 +249,42 @@ fn skyline_luxe_pads_bridges_and_pools() {
     assert!(pool >= 8, "a pool lit after dark on the roof: {pool} vertices");
 }
 
+/// [r45-crew] Nothing stands in a pool on a roof: its rim passed for a bare
+/// roof of its own, and a chiller was set in the middle of the water.
+#[test]
+fn nothing_stands_in_a_roof_pool() {
+    let rules = BuildingRules::default();
+    let pal = Palette::default();
+    let mut water_area = 0.0;
+    for (li, lot) in test_lots(LandUse::Commercial).iter().take(6).enumerate() {
+        for seed in 0..12u64 {
+            let g = generate_styled_extras(lot, LandUse::Residential, 14, Tier::High, 0.9, 40 + seed * 7 + li as u64, Style::PoolTower, &rules, &pal, &luxe(true));
+            // The water: the flat tops lit only after dark, high up.
+            let m = g.get(Surface::Glow);
+            let water: Vec<[Vec3; 3]> = m
+                .indices
+                .chunks_exact(3)
+                .filter(|t| t.iter().all(|&i| (m.colors[i as usize][3] - NIGHT_MARK).abs() < 0.01))
+                .map(|t| [t[0], t[1], t[2]].map(|i| Vec3::from_array(m.positions[i as usize])))
+                .filter(|p| p[0].y > 30.0 && (p[1] - p[0]).cross(p[2] - p[0]).y > 4.0)
+                .collect();
+            water_area += water.iter().map(|p| (p[1] - p[0]).cross(p[2] - p[0]).y * 0.5).sum::<f32>();
+            let in_water = |p: Vec3| {
+                water.iter().any(|t| {
+                    let q = t.map(|v| Vec2::new(v.x, v.z));
+                    let s = [(0, 1), (1, 2), (2, 0)].map(|(a, b)| (q[b] - q[a]).perp_dot(Vec2::new(p.x, p.z) - q[a]) / (q[b] - q[a]).length());
+                    (0.2..1.5).contains(&(p.y - t[0].y)) && (s.iter().all(|d| *d > 0.3) || s.iter().all(|d| *d < -0.3))
+                })
+            };
+            for (_, d) in g.detail_iter(crate::surface::Lod::Mid) {
+                if let Some(p) = d.positions.iter().map(|p| Vec3::from_array(*p)).find(|p| in_water(*p)) {
+                    panic!("lot {li}, seed {seed}: something stands in the pool at {p}");
+                }
+            }
+        }
+    }
+    assert!(water_area > 500.0, "{water_area:.0} m2 of water");
+}
 
 /// [r22-fix] Harvey's flag 2 of 2026-11-29: a tower on a lot narrowing
 /// from 13 m at the street to 7 m at the back (Habitat 19-E's wedge on a
