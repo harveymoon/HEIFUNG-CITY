@@ -125,15 +125,16 @@ pub fn make_lot_again(lot: &Lot, roads: &RoadNetwork) -> Option<Lot> {
 }
 
 /// [`make_lot`]; `strict_shape` false lets a notched or long site with a
-/// street front be a lot ([attractions] a landmark's joined plots); `toward`:
-/// the side its front is on, if there is a street (`frontage_toward`).
+/// street front be a lot ([attractions] a landmark's joined plots; its
+/// hairline spikes go all the same); `toward`: the side its front is on, if
+/// there is a street (`frontage_toward`).
 fn make_lot_shaped(zone_id: ZoneId, lu: LandUse, poly: Vec<Vec2>, center: Vec2, roads: &RoadNetwork, strict_shape: bool, toward: Option<Vec2>) -> Option<Lot> {
     let poly: Vec<Vec2> = geom::without_hairlines(&poly).into_iter().map(|i| poly[i]).collect();
     // [r15-lots] (F1) A zoned lot the raw outline would kill loses its
     // hairline spikes (a lot that was fine keeps its outline as it was).
     let raw_dead = reflex_vertex(&poly, 0.6).is_some() || polygon_area(&poly) / perimeter(&poly).powi(2) < MIN_COMPACTNESS;
     // (A park is walked into whatever its shape: judged as it always was.)
-    let poly = if strict_shape && raw_dead && lu != LandUse::Park { cut_spikes(&poly) } else { poly };
+    let poly = if raw_dead && lu != LandUse::Park { cut_spikes(&poly) } else { poly };
     #[cfg(test)]
     let area = polygon_area(&poly);
     let (fi, road) = frontage_toward(&poly, roads, lu.fronts_paths(), toward);
