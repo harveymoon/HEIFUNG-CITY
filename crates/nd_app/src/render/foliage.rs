@@ -1071,7 +1071,7 @@ mod tests {
     use super::*;
 
     /// The shared WGSL (wind, plant, crossfade, tint) parses and
-    /// validates on its own.
+    /// validates on its own, in a multisampled picture and in any other.
     #[test]
     fn the_foliage_wgsl_parses_and_validates() {
         let src = format!(
@@ -1085,8 +1085,11 @@ mod tests {
 }}",
             common_wgsl().replace("#{MATERIAL_BIND_GROUP}", "2")
         );
-        let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
+        for defs in [&["MULTISAMPLED"][..], &[]] {
+            let src = preprocess(&src, defs);
+            let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
+        }
     }
 
     /// [r36-trees] (fix pass) Every leaf cell's solid patch
