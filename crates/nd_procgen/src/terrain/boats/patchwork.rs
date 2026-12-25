@@ -6,6 +6,7 @@
 use super::decks::*;
 use super::hull::*;
 use super::kit::*;
+use super::light::lit;
 use super::model::*;
 use super::sheet::*;
 use super::QUAY;
@@ -149,7 +150,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         stand(&mut b, Vec3::new(x, h.sheer(x) + 0.03, z), if x > 12.0 { Vec3::X } else { Vec3::Z * z.signum() });
     }
     // Bare bulbs under the tarp and on a line forward.
-    lamps(&mut b, &[-7.0, -3.4], &[-1.0, 1.0], 3.66, y0 + 0.02, 2.9, [mul(p.wood, 0.85), p.canvas], p.lamp, 0.048, &[-5.2]);
+    lamps(&mut b, &[-7.0, -3.4], &[-1.0, 1.0], 3.66, y0 + 0.02, [-2.9, 2.9], [mul(p.wood, 0.85), p.canvas], p.lamp, 0.048, &[-5.2]);
     bulbs(&mut b.geo, Vec3::new(9.0, 3.95, -0.6), Vec3::new(12.7, 3.0, 0.0), 0.25, 0.7, p.lamp);
     let m = b.geo.part(Surface::Trim);
     m.beam(Vec3::new(12.7, h.sheer(12.7), 0.0), Vec3::new(12.75, 3.05, 0.0), 0.08, rgba(p.wood));

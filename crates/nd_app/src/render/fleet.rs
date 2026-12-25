@@ -211,8 +211,8 @@ impl Fleet {
             hull.push(Part { mesh: meshes.add(shared_mesh(&m.glass, false)), skin: Skin::Glass, range: Some(band_range(DetailBand::Close)), shadow: false });
         }
         let light = if m.lit.is_empty() { Vec::new() } else { vec![Part { mesh: meshes.add(shared_mesh(&m.lit, false)), skin: Skin::Light, range: None, shadow: false }] };
-        let model = BoatModel { geo: default(), glass: default(), afar: default(), lit: default(), ..m };
-        Drawn { hull, light, at_times, model }
+        (m.geo, m.glass, m.afar, m.lit) = default();
+        Drawn { hull, light, at_times, model: m }
     }
 
     fn part(&self, commands: &mut Commands, mats: &Materials, p: &Part, of: Entity) -> Entity {

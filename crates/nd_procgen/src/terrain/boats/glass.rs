@@ -103,7 +103,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     ensign(&mut b.geo, Vec3::new(-12.5, y0 + 0.9, 0.0), 1.3, p.accent, p.trim);
 
     // Cool light from strips along the ceiling.
-    lamps(&mut b, &[-9.6, -5.4, -2.2, 1.0, 4.2], &[-1.7, 1.7], y - 0.01, foot + 0.04, 3.0, [mul(p.trim, 0.7), white], p.lamp, 0.042, &[-9.4, 0.0]);
+    lamps(&mut b, &[-9.6, -5.4, -2.2, 1.0, 4.2], &[-1.7, 1.7], y - 0.01, foot + 0.04, [-3.0, 3.0], [mul(p.trim, 0.7), white], p.lamp, 0.042, &[-9.4, 0.0]);
     b
 }
 

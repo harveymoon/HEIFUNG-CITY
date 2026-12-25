@@ -298,31 +298,6 @@ pub(super) fn mast(g: &mut Geometry, foot: Vec3, h: f32, r: f32, color: Rgb) {
     g.lod(Lod::Close, |g| swept(g.part(Surface::Matte), &[(-0.105f32, 0.0f32), (-0.095, 0.054), (0.0, 0.054), (0.008, 0.0)].map(|(y, r)| (top + Vec3::Y * y, r)), 8, DULL));
 }
 
-/// The light lamps throw on a flat piece of a room, floor or ceiling (`up`:
-/// facing up), into the layer that is added after dark.
-pub(super) fn lit(b: &mut BoatModel, x: [f32; 2], z: [f32; 2], y: f32, up: bool, albedo: Rgb) {
-    let (nx, nz) = ((((x[1] - x[0]) / 1.2).ceil() as usize).max(2), (((z[1] - z[0]) / 0.9).ceil() as usize).max(2));
-    let face = if up { Vec3::Y } else { -Vec3::Y };
-    let lamps = b.lamps.clone();
-    let light = |p: Vec3| -> Rgb {
-        let mut sum = [0.0f32; 3];
-        for l in lamps.iter().filter(|l| !l.real) {
-            let to = l.at - p;
-            // (A ceiling takes what the room sends back, not the lamp under it.)
-            let rise = if up { to.y } else { 1.2 };
-            if (up && to.y < 0.0) || to.y.abs() > 3.4 {
-                continue;
-            }
-            let d2 = to.x * to.x + to.z * to.z + rise * rise;
-            let e = l.k * rise / (d2 * d2.sqrt()) * if up { 1.0 } else { 0.45 };
-            (0..3).for_each(|k| sum[k] += l.rgb[k] * e);
-        }
-        std::array::from_fn(|k| sum[k] * albedo[k])
-    };
-    let rows: Vec<Vec<Vec3>> = (0..=nz).map(|r| (0..=nx).map(|c| Vec3::new(x[0] + (x[1] - x[0]) * c as f32 / nx as f32, y + face.y * 0.012, z[0] + (z[1] - z[0]) * r as f32 / nz as f32)).collect()).collect();
-    sheet(&mut b.lit, &rows, Grain::Up, |_| face, |p, r, c| if r == 0 || c == 0 || r == nz || c == nx { mul(light(p), 0.35) } else { light(p) });
-}
-
 /// A band of windows along a wall at `line`, `sill` to `head` over it, with
 /// posts every `step`: clear panes near by, dark ones farther off, lit after
 /// dark with `lamp`. Returns the heads of the posts.

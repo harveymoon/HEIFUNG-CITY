@@ -18,6 +18,7 @@ mod harbor;
 mod hull;
 mod kit;
 mod kowloon;
+mod light;
 mod model;
 mod neon;
 mod patchwork;
@@ -92,7 +93,7 @@ pub(super) const GANGWAY: f32 = 0.56;
 /// The passenger ferry.
 pub fn ferry(l: Livery) -> BoatModel {
     let p = &l.paint();
-    match l {
+    light::shine(match l {
         Livery::Kowloon => kowloon::ferry(p),
         Livery::Harbor => harbor::ferry(p),
         Livery::Steam => steam::ferry(p),
@@ -102,10 +103,10 @@ pub fn ferry(l: Livery) -> BoatModel {
         Livery::Neon => neon::ferry(p),
         Livery::Patchwork => patchwork::ferry(p),
         Livery::Plain => plain::ferry(p),
-    }
+    })
 }
 
 /// The car ferry.
 pub fn car_ferry(l: Livery) -> BoatModel {
-    car_ferry::car_ferry(l, &l.paint())
+    light::shine(car_ferry::car_ferry(l, &l.paint()))
 }

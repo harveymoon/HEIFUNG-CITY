@@ -5,6 +5,7 @@
 use super::decks::*;
 use super::hull::*;
 use super::kit::*;
+use super::light::lit;
 use super::model::*;
 use super::sheet::*;
 use super::QUAY;
@@ -126,7 +127,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         life_ring(&mut b.geo, Vec3::new(-5.8, PROMENADE + 0.55, (over(-5.8) - 0.06) * s), Vec3::Z * s);
         life_ring(&mut b.geo, Vec3::new(6.0, PROMENADE + 0.55, (over(6.0) - 0.06) * s), Vec3::Z * s);
     }
-    lamps(&mut b, &[-5.4, -2.8, 3.6, 6.2], &[-0.9, 0.9], PROMENADE - 0.16, h.deck + 0.06, 2.4, [mul(p.wood, 0.55), cream], p.lamp, 0.038, &[-4.6, 5.0]);
+    lamps(&mut b, &[-5.4, -2.8, 3.6, 6.2], &[-0.9, 0.9], PROMENADE - 0.16, h.deck + 0.06, [-2.4, 2.4], [mul(p.wood, 0.55), cream], p.lamp, 0.038, &[-4.6, 5.0]);
     for x in [-7.0f32, -3.4, 6.6] {
         // Lanterns on posts along the promenade.
         rod(b.geo.part(Surface::Matte), Vec3::new(x, PROMENADE, 0.0), Vec3::new(x, PROMENADE + 2.0, 0.0), 0.03, 6, SOOT);

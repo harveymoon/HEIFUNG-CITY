@@ -128,8 +128,8 @@ pub(super) fn car_ferry(l: Livery, p: &Paint) -> BoatModel {
     };
 
     // ── lamps ──
-    lamps(&mut b, &[-12.0, -4.0, 4.0, 12.0], &[-2.8, 2.8], SALOON - 0.35, DECK + 0.05, 5.5, [[0.16; 3], pale], p.lamp, 0.160, &[-9.0, 9.0]);
-    lamps(&mut b, &[mid - 8.4, mid, mid + 8.4], &[-3.0, 3.0], CEILING - 0.02, SALOON + 0.02, half, [p.wood, pale], p.lamp, 0.056, &[mid - 6.3, mid + 6.3]);
+    lamps(&mut b, &[-12.0, -4.0, 4.0, 12.0], &[-2.8, 2.8], SALOON - 0.35, DECK + 0.05, [-5.5, 5.5], [[0.16; 3], pale], p.lamp, 0.160, &[-9.0, 9.0]);
+    lamps(&mut b, &[mid - 8.4, mid, mid + 8.4], &[-3.0, 3.0], CEILING - 0.02, SALOON + 0.02, [-half, half], [p.wood, pale], p.lamp, 0.056, &[mid - 6.3, mid + 6.3]);
     b
 }
 
@@ -412,7 +412,7 @@ impl Over<'_> {
             for i in 0..9 {
                 bench(b, Vec3::new(x - 4.9 + 1.22 * i as f32, SALOON + 0.05, 4.15 * s), 0.0, 1.9, 3, p.wood, STEEL);
             }
-            lamps(b, &[x - 3.0, x + 3.0], &[4.15 * s], SALOON + tall - 0.08, SALOON + 0.05, 0.1, [mul(p.wood, 0.5), c], p.lamp, 0.042, &[]);
+            lamps(b, &[x - 3.0, x + 3.0], &[4.15 * s], SALOON + tall - 0.08, SALOON + 0.05, [4.15 * s - 1.1, 4.15 * s + 1.1], [mul(p.wood, 0.5), c], p.lamp, 0.042, &[]);
         }
         // The tarp between them, held down at their edges.
         let y = SALOON + tall + 0.03;

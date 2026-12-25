@@ -123,7 +123,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         stand(&mut b, Vec3::new(x, h.sheer(x) + 0.05, z), if z == 0.0 { -Vec3::X } else { Vec3::new(0.5, 0.0, z.signum()) });
     }
     // Lamps strung under the awning.
-    lamps(&mut b, &[-8.4, -5.4, -2.4, 0.6], &[-1.5, 1.5], eave + 0.32, h.deck + 0.08, 3.1, [p.wood, cream], p.lamp, 0.042, &[-6.5, -0.5]);
+    lamps(&mut b, &[-8.4, -5.4, -2.4, 0.6], &[-1.5, 1.5], eave + 0.32, h.deck + 0.08, [-3.1, 3.1], [p.wood, cream], p.lamp, 0.042, &[-6.5, -0.5]);
     b
 }
 

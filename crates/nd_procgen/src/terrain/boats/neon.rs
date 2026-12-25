@@ -5,6 +5,7 @@
 use super::decks::*;
 use super::hull::*;
 use super::kit::*;
+use super::light::lit;
 use super::model::*;
 use super::sheet::*;
 use super::QUAY;
@@ -141,7 +142,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         }
         stand(&mut b, Vec3::new(9.4, h.sheer(9.4) + 0.04, 1.2 * s), Vec3::new(0.6, 0.0, s));
     }
-    lamps(&mut b, &[-7.6, -4.2, -0.8, 2.6], &[-1.4, 1.4], UPPER - 0.16, foot + 0.04, 3.0, [mul(p.wood, 0.7), p.upper], p.lamp, 0.048, &[-5.8, 2.4]);
+    lamps(&mut b, &[-7.6, -4.2, -0.8, 2.6], &[-1.4, 1.4], UPPER - 0.16, foot + 0.04, [-3.0, 3.0], [mul(p.wood, 0.7), p.upper], p.lamp, 0.048, &[-5.8, 2.4]);
     for z in [-2.0f32, 2.0] {
         // Lanterns over the benches, on cables from stay to stay of the sign.
         let cable = |x: f32| Vec3::new(x, UPPER + 2.06, z);

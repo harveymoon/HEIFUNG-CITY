@@ -96,6 +96,8 @@ pub struct BoatModel {
     /// The lamps' light on the decks and ceilings, to be added to them after
     /// dark: how a covered deck reads from across the water.
     pub lit: MeshData,
+    /// The floors and ceilings it is for, until it is laid (`light::shine`).
+    pub(super) rooms: Vec<super::light::Room>,
     /// What is there only at times.
     pub at_times: Vec<(When, Geometry)>,
     pub places: Vec<Place>,

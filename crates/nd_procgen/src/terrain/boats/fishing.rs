@@ -7,6 +7,7 @@
 use super::decks::*;
 use super::hull::*;
 use super::kit::*;
+use super::light::{lit, shine};
 use super::model::*;
 use super::plating;
 use super::sheet::*;
@@ -42,12 +43,12 @@ pub fn fishing_build(l: Livery) -> Build {
 /// A fishing boat of a look, in one of its [`FISHING_PAINTS`].
 pub fn fishing_boat(l: Livery, paint: u8) -> BoatModel {
     let p = l.paint();
-    match fishing_build(l) {
+    shine(match fishing_build(l) {
         Build::Junk => junk(&p, paint),
         Build::Wooden => wooden(l, &p, paint),
         Build::Drifter => drifter(l, &p, paint),
         Build::Steel => steel(l, &p, paint),
-    }
+    })
 }
 
 const NETS: [Rgb; 4] = [[0.050, 0.150, 0.110], [0.045, 0.105, 0.200], [0.240, 0.115, 0.045], [0.150, 0.130, 0.090]];

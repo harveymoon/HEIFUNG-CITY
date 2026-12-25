@@ -4,6 +4,7 @@
 
 use super::hull::*;
 use super::kit::*;
+use super::light::lit;
 use super::model::*;
 use super::sheet::*;
 use crate::color::{mix, mul, rgba};
@@ -309,17 +310,18 @@ pub(super) fn wheelhouse(b: &mut BoatModel, c: &Cab, wood: Rgb) {
 }
 
 /// The light of a room or a covered deck after dark: lamps in rows under its
-/// ceiling at `y`, on its floor and ceiling, and as one or two real lights.
+/// ceiling at `y`, on its floor and ceiling from side to side (`span`), and as
+/// one or two real lights.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn lamps(b: &mut BoatModel, xs: &[f32], zs: &[f32], y: f32, floor: f32, half: f32, [wood, ceiling]: [Rgb; 2], rgb: Rgb, k: f32, real: &[f32]) {
+pub(super) fn lamps(b: &mut BoatModel, xs: &[f32], zs: &[f32], y: f32, floor: f32, span: [f32; 2], [wood, ceiling]: [Rgb; 2], rgb: Rgb, k: f32, real: &[f32]) {
     for x in xs {
         for z in zs {
             lamp(b, Vec3::new(*x, y - 0.07, *z), rgb, k);
         }
     }
     let (a, z) = (xs[0] - 2.4, xs[xs.len() - 1] + 2.4);
-    lit(b, [a, z], [-half, half], floor, true, wood);
-    lit(b, [a, z], [-half, half], y, false, ceiling);
+    lit(b, [a, z], span, floor, true, wood);
+    lit(b, [a, z], span, y, false, ceiling);
     for x in real {
         glimmer(b, Vec3::new(*x, y - 0.35, 0.0), rgb, k * 2.3);
     }

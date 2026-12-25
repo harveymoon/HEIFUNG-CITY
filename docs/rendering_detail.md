@@ -570,15 +570,15 @@ small gear). Triangles, beyond 700 m / near, with every layer:
 
 | | Ferry | Car ferry | Fishing boat |
 |---|---|---|---|
-| Plain | 3,600 / 19,200 | 6,400 / 29,400 | 2,300 / 8,000 |
-| Kowloon | 5,200 / 34,300 | 6,800 / 32,700 | 1,800 / 5,700 (sampan 600 / 1,500) |
-| Harbor | 3,700 / 11,200 | 6,200 / 24,400 | 2,100 / 5,600 |
-| Steam | 4,300 / 26,400 | 7,400 / 33,400 | 2,600 / 6,800 |
-| Empire | 5,600 / 23,800 | 6,800 / 32,300 | as Steam |
-| Glass | 6,400 / 17,000 | 6,800 / 27,100 | as Plain |
-| Solar | 6,200 / 24,900 | 11,200 / 45,200 | 2,300 / 6,300 |
-| Neon | 10,200 / 37,900 | 12,600 / 47,100 | 3,000 / 9,500 |
-| Patchwork | 3,600 / 14,100 | 5,500 / 29,900 | 2,300 / 6,400 |
+| Plain | 3,600 / 21,200 | 6,500 / 31,500 | 2,300 / 8,700 |
+| Kowloon | 5,200 / 37,400 | 6,800 / 34,800 | 1,800 / 6,300 (sampan 600 / 1,600) |
+| Harbor | 3,700 / 12,300 | 6,300 / 26,600 | 2,100 / 5,800 |
+| Steam | 4,400 / 28,000 | 7,500 / 35,600 | 2,600 / 7,400 |
+| Empire | 5,600 / 25,700 | 6,800 / 34,600 | as Steam |
+| Glass | 6,400 / 18,600 | 6,800 / 29,400 | 2,300 / 8,400 |
+| Solar | 6,200 / 26,100 | 11,200 / 47,400 | 2,300 / 6,500 |
+| Neon | 12,000 / 45,400 | 14,200 / 54,000 | 3,000 / 10,200 |
+| Patchwork | 3,700 / 16,400 | 5,500 / 33,100 | 2,300 / 6,900 |
 
 **People aboard** (`fleet.rs` `Yard::seat`): the seats fill by a hash of the
 boat, so the same person has the same place each time you look; there are as
@@ -589,7 +589,8 @@ night. A test drops a plumb line from everyone's feet to the deck
 (`people_aboard_stand_on_the_deck`), so a new boat with a badly placed bench
 fails there.
 
-**At night**: `lamps` light the deck by an additive glow over it, and up to
+**At night**: `lamps` light the deck by an additive glow over it, laid on the
+deck as it rises and no farther than it reaches (`boats/light.rs`), and up to
 the pool's share of them are real lights of `street_look.rs`
 (`StreetLamps::afloat`), so the water and the pier take them; side lights are
 red to port and green to starboard, the masthead light is white.

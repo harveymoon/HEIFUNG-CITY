@@ -244,6 +244,41 @@ fn a_real_light_hangs_free_over_a_deck() {
     assert!(wrong.is_empty(), "{} lights: {:#?}", wrong.len(), wrong);
 }
 
+/// The light on a deck lies on the deck: it rises with it to the hull's ends
+/// and stops where it does, and so on a ceiling. (Laid flat, it hung outside a
+/// hull that narrows as a bright wedge, and lay hidden under a bow's deck.)
+#[test]
+fn the_lamps_light_lies_on_what_it_lights() {
+    let mut wrong = Vec::new();
+    for c in FLEET.iter() {
+        let plan = Plan::new(triangles(meshes(&c.boat.geo)));
+        let m = &c.boat.lit;
+        let (mut off, mut on) = (Vec::new(), 0);
+        for t in m.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|i| i as usize)) {
+            if t.iter().any(|&i| m.colors[i][..3].iter().sum::<f32>() <= 0.0) {
+                continue;
+            }
+            let v = t.map(|i| Vec3::from(m.positions[i]));
+            let up = m.normals[t[0]][1] > 0.0;
+            on += up as usize;
+            for p in [v[0], v[1], v[2], (v[0] + v[1] + v[2]) / 3.0] {
+                let gap = |y: &f32| if up { p.y - y } else { y - p.y };
+                // (Under an arch a piece of it hangs between two of its corners.)
+                if !plan.plumb(p.x, p.z).iter().any(|y| (-0.01..if up { 0.05 } else { 0.12 }).contains(&gap(y))) {
+                    off.push(p);
+                }
+            }
+        }
+        if on < 20 {
+            wrong.push(format!("{}: only {on} triangles of light on its decks", c.name));
+        }
+        if !off.is_empty() {
+            wrong.push(format!("{}: {} points off its decks, as {:.2}", c.name, off.len(), off[0]));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The side view of a boat over `from` as cells a quarter of a meter wide:
 /// what shows of it at 100 m, whatever its colors.
 fn outline(b: &BoatModel, kind: ShipKind, from: f32) -> Vec<bool> {

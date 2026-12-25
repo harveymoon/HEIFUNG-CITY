@@ -6,6 +6,7 @@
 use super::decks::*;
 use super::hull::*;
 use super::kit::*;
+use super::light::lit;
 use super::model::*;
 use super::sheet::*;
 use super::QUAY;
@@ -130,7 +131,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     }
     mast(&mut b.geo, Vec3::new(5.6, HURRICANE, 0.0), 7.05 - HURRICANE, 0.05, p.trim);
     side_lights(&mut b.geo, 7.2, HURRICANE + 2.75, 1.19);
-    lamps(&mut b, &[-8.4, -5.2, 5.2, 8.4], &[-1.9, 1.9], HURRICANE - 0.18, h.deck + 0.06, 3.3, [mul(p.wood, 0.75), ochre], p.lamp, 0.051, &[-6.8, 6.8]);
+    lamps(&mut b, &[-8.4, -5.2, 5.2, 8.4], &[-1.9, 1.9], HURRICANE - 0.18, h.deck + 0.06, [-3.3, 3.3], [mul(p.wood, 0.75), ochre], p.lamp, 0.051, &[-6.8, 6.8]);
     for x in [-3.6f32, 3.6] {
         for z in [-2.6f32, 2.6] {
             rod(b.geo.part(Surface::Matte), Vec3::new(x, HURRICANE, z), Vec3::new(x, HURRICANE + 2.1, z), 0.03, 6, SOOT);
