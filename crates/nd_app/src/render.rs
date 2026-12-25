@@ -458,7 +458,7 @@ struct RenderState {
     lot_overlays: Vec<Entity>,
     /// [refactor/app] The lots version the parks, and the lots and land
     /// value versions the vacant dressing, were last checked against.
-    parks_gate: Gate<(u64, u64)>,
+    parks_gate: Gate<(u64, u64, u64)>,
     vacant_gate: Gate<(u64, u64, u64, u64, u64, u64, usize, usize, u64, u64)>,
     /// Park lots drawn, with a hash of the layout and polygon they show.
     parks: HashMap<LotId, (u64, Vec<Entity>)>,

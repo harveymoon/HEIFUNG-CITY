@@ -130,32 +130,18 @@ fn hologram_line(w: &World, pal: &nd_procgen::Palette, laid: &nd_sim::LaidPrevie
     // building was this estimate drawn on top of the true outlines).
     let estimate = if takes { w.road_takes(pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, car_only)) } else { Vec::new() };
     for lot in estimate {
-        let Some(l) = w.lots.get(lot) else { continue };
-        let y = w.lot_pad(lot) + 0.35;
-        let mut outline = l.polygon.clone();
-        if let Some(&first) = l.polygon.first() { outline.push(first); }
-        red.ground_polygon(&l.polygon, y, [WARN_TINT[0] * 0.25, WARN_TINT[1] * 0.25, WARN_TINT[2] * 0.25, 1.0]);
-        red.ground_strip(&outline, 0.7, y + 0.02, [WARN_TINT[0], WARN_TINT[1], WARN_TINT[2], 1.0]);
+        mark_lot(w, lot, &mut red, Some(WARN_TINT.map(|c| c * 0.25)), WARN_TINT, 0.7);
     }
     // The city's own structures in the way: implementing is refused until
     // the road is moved (`World::try_implement`), so they get a wide,
     // bright border that cannot be mistaken for an ordinary buy-out.
     for bid in w.structures_in_way(pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, car_only)) {
         let Some(lot) = w.buildings.get(bid).map(|b| b.lot) else { continue };
-        let Some(l) = w.lots.get(lot) else { continue };
-        let y = w.lot_pad(lot) + 0.45;
-        let mut outline = l.polygon.clone();
-        if let Some(&first) = l.polygon.first() { outline.push(first); }
-        red.ground_strip(&outline, 2.4, y, [WARN_TINT[0] * 2.0, WARN_TINT[1] * 1.5, WARN_TINT[2] * 1.5, 1.0]);
+        mark_lot(w, lot, &mut red, None, [WARN_TINT[0] * 2.0, WARN_TINT[1] * 1.5, WARN_TINT[2] * 1.5], 2.4);
     }
     // [tools] Buildings a column would buy out, and where the column goes.
     for (lot, _) in &plan.buyouts {
-        let Some(l) = w.lots.get(*lot) else { continue };
-        let y = w.lot_pad(*lot) + 0.4;
-        let mut outline = l.polygon.clone();
-        if let Some(&first) = l.polygon.first() { outline.push(first); }
-        red.ground_polygon(&l.polygon, y, [PILLAR_TINT[0] * 0.3, PILLAR_TINT[1] * 0.3, PILLAR_TINT[2] * 0.3, 1.0]);
-        red.ground_strip(&outline, 1.6, y + 0.02, [PILLAR_TINT[0], PILLAR_TINT[1], PILLAR_TINT[2], 1.0]);
+        mark_lot(w, *lot, &mut red, Some(PILLAR_TINT.map(|c| c * 0.3)), PILLAR_TINT, 1.6);
     }
     for p in &plan.pillars {
         let on_building = plan.buyouts.iter().any(|(lot, _)| w.lots.get(*lot).is_some_and(|l| l.contains(p.at) || nd_sim::geom::distance_to_outline(p.at, &l.polygon) < nd_sim::pillars::PILLAR_RADIUS));
@@ -243,6 +229,18 @@ fn water_troubles(w: &World, tools: &ToolState) -> Vec<(SVec2, String)> {
     drawn.into_iter().chain(planned).collect()
 }
 
+/// A lot marked on its floor: washed over (or not), and a border `wide` meters
+/// wide around it.
+fn mark_lot(w: &World, lot: nd_sim::LotId, red: &mut MeshData, wash: Option<[f32; 3]>, border: [f32; 3], wide: f32) {
+    super::lots::draw_over_lot(w, lot, red, 0.36, |m, l| {
+        let outline: Vec<_> = l.polygon.iter().chain(l.polygon.first()).copied().collect();
+        if let Some([r, g, b]) = wash {
+            m.ground_polygon(&l.polygon, 0.0, [r, g, b, 1.0]);
+        }
+        m.ground_strip(&outline, wide, 0.04, [border[0], border[1], border[2], 1.0]);
+    });
+}
+
 /// [tools] A city structure the active project would take: its lot
 /// outlined in a wide red border (also for one the rebuild loses, which no
 /// per-road hologram shows), the stretch of the road that takes it red on
@@ -250,13 +248,7 @@ fn water_troubles(w: &World, tools: &ToolState) -> Vec<(SVec2, String)> {
 fn blocker_marks(w: &World, k: &nd_sim::Blocker, red: &mut MeshData) {
     let bright = [WARN_TINT[0] * 2.0, WARN_TINT[1] * 1.5, WARN_TINT[2] * 1.5, 1.0];
     if let Some(lot) = w.buildings.get(k.building).map(|b| b.lot) {
-        if let Some(l) = w.lots.get(lot) {
-            let y = w.lot_pad(lot) + 0.45;
-            let mut outline = l.polygon.clone();
-            if let Some(&first) = l.polygon.first() { outline.push(first); }
-            red.ground_polygon(&l.polygon, y - 0.05, [WARN_TINT[0] * 0.3, WARN_TINT[1] * 0.3, WARN_TINT[2] * 0.3, 1.0]);
-            red.ground_strip(&outline, 2.4, y, bright);
-        }
+        mark_lot(w, lot, red, Some(WARN_TINT.map(|c| c * 0.3)), [bright[0], bright[1], bright[2]], 2.4);
     }
     // The road's stretch over it (or its nearest point): a red band.
     let (a, b) = if k.a.distance(k.b) < 2.0 {
@@ -710,12 +702,7 @@ pub fn sync_plan_holograms(
     // road; this catches any other the recut would reshape away).
     for &bid in &check.lost {
         let Some(lot) = w.buildings.get(bid).map(|b| b.lot) else { continue };
-        let Some(l) = w.lots.get(lot) else { continue };
-        let y = w.lot_pad(lot) + 0.36;
-        let mut outline = l.polygon.clone();
-        if let Some(&first) = l.polygon.first() { outline.push(first); }
-        red.ground_polygon(&l.polygon, y, [WARN_TINT[0] * 0.25, WARN_TINT[1] * 0.25, WARN_TINT[2] * 0.25, 1.0]);
-        red.ground_strip(&outline, 0.7, y + 0.02, [WARN_TINT[0], WARN_TINT[1], WARN_TINT[2], 1.0]);
+        mark_lot(w, lot, &mut red, Some(WARN_TINT.map(|c| c * 0.25)), WARN_TINT, 0.7);
     }
     if !all.is_empty() {
         spawn_overlay(&mut commands, &mut meshes, &mats, &all, PlanHoloTag);

@@ -328,13 +328,15 @@ impl World {
         }
 
         // Road heights and the ground they are graded into.
-        let job = crate::prof!("rb.heights", self.rebuild_road_heights());
+        let mut job = crate::prof!("rb.heights", self.rebuild_road_heights());
         // [r2-traffic] Parked cars keep their slots under the new ids
         // before anyone stranded by the rebuild looks for a free one.
         if roads_changed {
             self.remap_kerb_slots();
         }
         crate::prof!("rb.parks", self.plan_walk_grounds());
+        // [r46-parks] (Its ground is that of the parks as laid out now.)
+        job.gardens = self.gardens();
         // [r33-edit] The ground is graded on a thread while the cars are
         // carried over to the new lanes, and [r38-edit] the walk graph laid
         // on another (none reads the others' work, and nothing before them

@@ -123,7 +123,7 @@ pub(super) fn settle(g: &mut Geometry, b: &BlockLook) {
     for (_, m) in g.meshes_mut() {
         crate::lot_ground::set_on_floor(m, (0, 0), &floor, pad);
     }
-    move_spots(g, |p| grade.at(p) - pad);
+    crate::terrain::move_places(g, |p| grade.at(p) - pad);
 }
 
 /// The lawn of an estate's garden runs on from plot to plot: long grass and
@@ -141,21 +141,8 @@ fn stand(g: &mut Geometry, b: &BlockLook, at: Vec2, draw: impl FnOnce(&mut Geome
     let mut one = g.like();
     draw(&mut one);
     let up = b.height_at(at);
-    for (_, m) in one.meshes_mut() {
-        m.positions.iter_mut().for_each(|p| p[1] += up);
-    }
-    move_spots(&mut one, |_| up);
+    crate::terrain::raise_geometry(&mut one, up);
     g.append(&one);
-}
-
-/// What is kept beside the meshes (plants, lamps, parked cars, stacked boxes)
-/// goes up by `up` where it is.
-fn move_spots(g: &mut Geometry, up: impl Fn(Vec2) -> f32) {
-    let raise = |p: &mut Vec3| p.y += up(Vec2::new(p.x, p.z));
-    g.lamps.iter_mut().for_each(raise);
-    g.trees.iter_mut().for_each(|t| raise(&mut t.at));
-    g.parked.iter_mut().for_each(|c| raise(&mut c.at));
-    g.box_slots.iter_mut().for_each(|s| raise(&mut s.at));
 }
 
 impl Frame {

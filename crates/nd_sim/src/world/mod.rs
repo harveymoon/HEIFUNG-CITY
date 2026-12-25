@@ -1550,6 +1550,7 @@ impl World {
         // [park-paths] Paths just drawn to a park's gate are joined to it,
         // and the parks lay their walkways out to meet them.
         self.plan_walk_grounds();
+        self.level_gardens();
         self.build_walk_graph();
     }
 

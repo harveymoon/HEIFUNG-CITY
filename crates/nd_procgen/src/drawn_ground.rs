@@ -255,7 +255,7 @@ fn lot_floors(w: &World) -> (Vec<(Vec<Vec2>, LotFloor)>, std::collections::HashM
     let pits = crate::holes::holed_lots(w);
     let b = |v: f32| (v / LOT_BIN).floor() as i32;
     for (id, l) in w.lots.iter() {
-        if l.polygon.len() < 3 || (l.building.is_none() && l.park.is_some()) || pits.contains(&id) {
+        if l.polygon.len() < 3 || crate::lot_ground::lies_on_mesh(w, id, l) || pits.contains(&id) {
             continue;
         }
         let Some(floor) = crate::lot_ground::lot_floor(w, id) else { continue };

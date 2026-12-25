@@ -198,6 +198,22 @@ impl World {
         self.set_ground(built);
     }
 
+    /// The lots whose ground is graded as one: [r46-estates] the plots of each
+    /// housing estate, [r46-parks] and the lots of each park.
+    pub(crate) fn gardens(&self) -> Vec<crate::landscape::Garden> {
+        let mut all = self.housing_gardens();
+        all.extend(self.park_gardens());
+        all
+    }
+
+    /// The ground graded again where such lots changed: a plot joined an estate
+    /// or left it, a park was laid out anew.
+    pub(in crate::world) fn level_gardens(&mut self) {
+        if !self.landscape.is_flat() && crate::landscape::gardens_key(&self.gardens()) != self.ground.gardens {
+            self.rebuild_ground();
+        }
+    }
+
     /// [r45-raised] How the pieces `made` of a road laid into `net` for its
     /// hologram lie where they leave a highway or a street, as they will once
     /// built: the heights `z` of its nodes, set, and those between them.
@@ -383,7 +399,7 @@ impl World {
                 pad_at.insert(id, old);
             }
         }
-        GroundJob { locked, pad_at, estates: self.housing_gardens(), half: self.ground_half(), whole: crate::roads::full_rebuild() }
+        GroundJob { locked, pad_at, gardens: self.gardens(), half: self.ground_half(), whole: crate::roads::full_rebuild() }
     }
 
     /// [r33-edit] The ground for the roads and lots as they stand
@@ -819,8 +835,8 @@ pub const BENCH_LEG: f32 = 40.0;
 pub(in crate::world) struct GroundJob {
     locked: Vec<LotId>,
     pad_at: HashMap<LotId, f32>,
-    /// [r46-estates] The housing estates' plots, each estate one ground.
-    estates: Vec<crate::landscape::Garden>,
+    /// The lots graded as one (`World::gardens`).
+    pub gardens: Vec<crate::landscape::Garden>,
     half: f32,
     /// Graded whole (tests and probes: `roads::set_full_rebuild`, read on
     /// the thread that asked).
@@ -831,5 +847,5 @@ pub(in crate::world) struct GroundJob {
 /// be graded on a thread beside work on the rest of the world.
 pub(in crate::world) fn ground_of(job: &GroundJob, prev: &crate::landscape::Ground, land: &crate::versioned::Versioned<crate::landscape::Landscape>, roads: &RoadNetwork, road_z: &[f32], road_inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>) -> crate::landscape::Ground {
     // [r33-edit] (Step 6.3) Regraded only where its inputs changed.
-    crate::landscape::Ground::build_from(Some(prev).filter(|_| !job.whole), land.version(), land, roads, road_z, road_inner, lots, job.half, &job.locked, &job.pad_at, &job.estates)
+    crate::landscape::Ground::build_from(Some(prev).filter(|_| !job.whole), land.version(), land, roads, road_z, road_inner, lots, job.half, &job.locked, &job.pad_at, &job.gardens)
 }

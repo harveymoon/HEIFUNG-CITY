@@ -127,6 +127,19 @@ impl Sites {
         });
     }
 
+    /// [r46-parks] Up by `up` where they are, as the meshes they were found in
+    /// are laid on the land: the weeds of an empty lot stayed at the foot of
+    /// its hill.
+    pub fn lift(&mut self, up: impl Fn(Vec2) -> f32) {
+        let raise = |p: &mut Vec3| p.y += up(Vec2::new(p.x, p.z));
+        self.sites.iter_mut().flat_map(|s| &mut s.tri).chain(self.covers.iter_mut().flatten()).for_each(raise);
+        self.borders.iter_mut().for_each(|(a, b, _)| [a, b].into_iter().for_each(raise));
+        self.crowns.iter_mut().for_each(|(at, y)| *y += up(*at));
+        self.bounded = false;
+        let points: Vec<Vec3> = self.sites.iter().flat_map(|s| s.tri).chain(self.borders.iter().flat_map(|(a, b, _)| [*a, *b])).collect();
+        points.into_iter().for_each(|p| self.grow(p));
+    }
+
     /// The middle of their bounds.
     pub fn centre(&self) -> Vec3 {
         (self.lo + self.hi) * 0.5

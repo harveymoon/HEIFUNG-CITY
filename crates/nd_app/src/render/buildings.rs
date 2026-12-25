@@ -84,7 +84,7 @@ pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world:
     }
     // [r5-hillside] A terraced lot's pad off its street's height: steps up
     // (or down) from the pavement to the door (heights from the pad).
-    if let Some(lot) = world.lots.get(b.lot).filter(|l| world.relief && nd_sim::landscape::walled_terrace(&world.landscape, l, world.lot_pad(b.lot))) {
+    if let Some(lot) = world.lots.get(b.lot).filter(|l| world.relief && !world.ground.graded.contains_key(&b.lot) && nd_sim::landscape::walled_terrace(&world.landscape, l, world.lot_pad(b.lot))) {
         if world.roads.try_segment(lot.front_segment).is_some_and(|s| !s.bridge) {
             let street = world.road_height(lot.front_segment, lot.front_t) - world.lot_pad(b.lot);
             g.append(&nd_procgen::hill_plinth::entrance_stair(lot.front_edge, lot.front_dir, street, 0.0, kit.palette));
@@ -109,11 +109,13 @@ pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world:
     // [r12-grime] Its walls carry its grime and the ground they stand on,
     // for the weathering shader (no vertex added).
     // [r19-flagsR] (FL16) Over a lower back pad, from that pad.
+    let own = nd_procgen::lot_ground::park_floor(world, b.lot);
     match world.ground.steps.get(&b.lot).filter(|s| s.back < world.lot_pad(b.lot) - 1.0) {
         Some(step) => {
             let pad = world.lot_pad(b.lot);
             nd_procgen::weathering::mark_building_with(&mut g, building_wear(world, styles, id), |x, z| if step.in_back(SVec2::new(x, z)) { step.back } else { pad });
         }
+        None if own.is_some() => nd_procgen::weathering::mark_building_with(&mut g, building_wear(world, styles, id), |x, z| own.as_ref().map_or(0.0, |f| f.at(SVec2::new(x, z)))),
         None => nd_procgen::weathering::mark_building(&mut g, building_wear(world, styles, id), world.lot_pad(b.lot)),
     }
     let top = crate::fire_scene::Top { height: mass_top(&g), roof: crate::fire_scene::Roof::of(&g) };
@@ -276,11 +278,15 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
         }
         None => generate_building(lot, b.land_use, b.floors, b.tier, b.condition, b.seed, kit.rules, kit.palette, &extras),
     };
+    let mut g = g;
+    // [r46-parks] The lots of a park on a hillside lie on one ground.
+    if let Some(floor) = nd_procgen::lot_ground::park_floor(world, b.lot) {
+        nd_procgen::lot_ground::settle(&mut g, &floor, pad);
+    }
     // [r5-layered] (flag line 147, Cinder Stacks through the raised ring)
     // Under a deck the building is held to the clearance in the sim; a
     // style whose roof, parapet or rooftop clutter would still reach the
     // deck is drawn squat enough to stand under it.
-    let mut g = g;
     if b.land_use != nd_sim::LandUse::Park {
         if let Some(soffit) = world.deck_soffit_over(&lot.polygon) {
             fit_under(&mut g, soffit - world.lot_pad(b.lot) - 0.25);

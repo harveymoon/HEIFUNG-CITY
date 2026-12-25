@@ -308,7 +308,7 @@ impl<'a> TerrainProbe<'a> {
     /// no floor the ground is held at.
     fn on_mesh(&self) -> &[LotId] {
         self.on_mesh.get_or_init(|| {
-            let parks = self.world.lots.iter().filter(|(_, l)| is_park(l) && !l.shore.nature).map(|(id, _)| id);
+            let parks = self.world.lots.iter().filter(|(id, l)| lies_on_mesh(self.world, *id, l) && !l.shore.nature).map(|(id, _)| id);
             parks.chain(crate::holes::holed_lots(self.world)).collect()
         })
     }
@@ -498,6 +498,28 @@ fn on(p: [f32; 3]) -> Vec2 {
 /// floor bends or steps and lies on it exactly, so layers a hair apart stay
 /// in their order; what stands on it goes up and down with it.
 pub fn set_on_floor(m: &mut MeshData, from: (usize, usize), floor: &LotFloor, base: f32) {
+    set_down(m, from, floor, base, FOOT);
+}
+
+/// [r46-parks] A park's drawing set on the ground it shares with the park's
+/// other lots, heights counted from `base`: its meshes and all that is kept
+/// beside them. The tall things too go with the ground under them: they stand
+/// on level parts of it.
+pub fn settle(g: &mut crate::Geometry, floor: &LotFloor, base: f32) {
+    for (_, m) in g.meshes_mut() {
+        set_down(m, (0, 0), floor, base, f32::INFINITY);
+    }
+    crate::terrain::move_places(g, |p| floor.at(p) - base);
+}
+
+/// The ground lot `id` shares with the other lots of a park, if it does.
+pub fn park_floor(world: &World, id: LotId) -> Option<LotFloor> {
+    let park = |l: &nd_sim::Lot| l.building.and_then(|b| world.buildings.get(b)).is_none_or(|b| b.plot.housing.is_none());
+    lot_floor(world, id).filter(|f| f.grade.is_some() && world.lots.get(id).is_some_and(park))
+}
+
+/// `foot`: how high what goes wholly with the ground under it reaches.
+fn set_down(m: &mut MeshData, from: (usize, usize), floor: &LotFloor, base: f32, foot: f32) {
     let (verts, first) = from;
     if floor.step.is_some() || floor.grade.as_ref().is_some_and(|g| !g.is_level()) {
         for t in m.indices.split_off(first).chunks_exact(3) {
@@ -506,14 +528,14 @@ pub fn set_on_floor(m: &mut MeshData, from: (usize, usize), floor: &LotFloor, ba
             if laid || floor.step.is_some() {
                 lay(m, t.to_vec(), floor);
             } else {
-                bend(m, [t[0], t[1], t[2]], floor);
+                bend(m, [t[0], t[1], t[2]], floor, foot);
             }
         }
     }
     for k in verts..m.positions.len() {
         let p = m.positions[k];
-        let foot = 1.0 - ((p[1] - FOOT) / (RIGID - FOOT)).clamp(0.0, 1.0);
-        m.positions[k][1] += floor.pad - base + (floor.at(on(p)) - floor.pad) * foot;
+        let share = if p[1] <= foot { 1.0 } else { 1.0 - ((p[1] - foot) / (RIGID - foot)).clamp(0.0, 1.0) };
+        m.positions[k][1] += floor.pad - base + (floor.at(on(p)) - floor.pad) * share;
         if let (Some(g), Some(n)) = (&floor.grade, m.normals.get_mut(k).filter(|n| n[1] > 0.999)) {
             *n = g.up(on(p));
         }
@@ -535,8 +557,8 @@ fn lay(m: &mut MeshData, piece: Vec<u32>, floor: &LotFloor) {
 
 /// Bend a triangle of something that stands on `floor`: its level edges get
 /// the corners they need to follow the ground.
-fn bend(m: &mut MeshData, t: [u32; 3], floor: &LotFloor) {
-    let edges = [0, 1, 2].map(|k| bent_edge(m, t[k], t[(k + 1) % 3], floor));
+fn bend(m: &mut MeshData, t: [u32; 3], floor: &LotFloor, foot: f32) {
+    let edges = [0, 1, 2].map(|k| bent_edge(m, t[k], t[(k + 1) % 3], floor, foot));
     let mut todo = vec![(t, edges)];
     while let Some((t, edges)) = todo.pop() {
         let k = (0..3).max_by_key(|k| edges[*k].len()).unwrap_or(0);
@@ -556,9 +578,9 @@ fn bend(m: &mut MeshData, t: [u32; 3], floor: &LotFloor) {
 /// the ground, in order. None where it slants (what crosses an upright face
 /// stays in it) or lies too high to go with the ground. The two triangles
 /// along an edge get the same ones.
-fn bent_edge(m: &mut MeshData, i: u32, j: u32, floor: &LotFloor) -> Vec<u32> {
+fn bent_edge(m: &mut MeshData, i: u32, j: u32, floor: &LotFloor, foot: f32) -> Vec<u32> {
     let (p, q) = (m.positions[i as usize], m.positions[j as usize]);
-    let Some(g) = floor.grade.as_ref().filter(|_| p[1] <= FOOT && (p[1] - q[1]).abs() < 1e-3) else { return Vec::new() };
+    let Some(g) = floor.grade.as_ref().filter(|_| p[1] <= foot && (p[1] - q[1]).abs() < 1e-3) else { return Vec::new() };
     let back = p > q;
     let (i, j, a, b) = if back { (j, i, on(q), on(p)) } else { (i, j, on(p), on(q)) };
     let at: Vec<(f32, f32)> = [0.0].into_iter().chain(g.crossings(a, b)).chain([1.0]).map(|s| (s, g.at(a.lerp(b, s)))).collect();
@@ -579,9 +601,11 @@ fn bent_edge(m: &mut MeshData, i: u32, j: u32, floor: &LotFloor) -> Vec<u32> {
     parts.into_iter().map(|s| m.lerp_vertex(i, j, s)).collect()
 }
 
-/// A lot that is a park through and through.
-fn is_park(l: &nd_sim::Lot) -> bool {
-    l.building.is_none() && l.park.is_some()
+/// Does lot `id` lie on the ground mesh as it is? A park nobody has built on
+/// yet does, but for [r46-parks] one that has its own ground with the park's
+/// other lots.
+pub fn lies_on_mesh(world: &World, id: LotId, l: &nd_sim::Lot) -> bool {
+    l.building.is_none() && l.park.is_some() && !world.ground.graded.contains_key(&id)
 }
 
 /// The lots cut out of the ground mesh: on a landscape with relief, every
@@ -606,7 +630,7 @@ pub fn cut_lots_with(world: &World, probe: &TerrainProbe) -> Vec<LotId> {
 pub fn lot_cut_with(world: &World, probe: &TerrainProbe, id: LotId) -> bool {
     let Some(l) = world.lots.get(id) else { return false };
     // [r19 merge] A nature park keeps its ground: never cut out (r19-nature).
-    if l.polygon.len() < 3 || is_park(l) || l.shore.nature {
+    if l.polygon.len() < 3 || lies_on_mesh(world, id, l) || l.shore.nature {
         return false;
     }
     let Some(floor) = lot_floor(world, id) else { return false };
@@ -1218,11 +1242,11 @@ mod tests {
     /// fence follows it in a few long ones.
     #[test]
     fn what_is_laid_on_a_slope_lies_on_it_in_few_pieces() {
-        use nd_sim::landscape::{Footing, Grade, GradedPlot, GRADE_CELL};
+        use nd_sim::landscape::{Footing, Grade, GradedPlot, Skin, GRADE_CELL};
         let corners = |x: f32| vec![Vec2::new(x, 0.0), Vec2::new(x + 30.0, 0.0), Vec2::new(x + 30.0, 40.0), Vec2::new(x, 40.0)];
         let plots: Vec<(Vec<Vec2>, f32)> = [(0.0, 10.0), (30.0, 11.0), (60.0, 12.5)].map(|(x, z)| (corners(x), z)).into();
-        let graded: Vec<GradedPlot> = plots.iter().map(|(p, level)| GradedPlot { outline: p, footing: Footing { lot: LotId::default(), at: p[0] + Vec2::new(15.0, 14.0), facing: Vec2::NEG_Y, half: Vec2::new(9.0, 7.0) }, level: *level }).collect();
-        let floor = LotFloor { grade: Some(Grade::of(&graded, &[], &[], None)), ..LotFloor::level(11.0) };
+        let graded = plots.iter().map(|(p, level)| GradedPlot { outline: p, footing: Some(Footing { lot: LotId::default(), at: p[0] + Vec2::new(15.0, 14.0), facing: Vec2::NEG_Y, half: Vec2::new(9.0, 7.0) }), level: *level }).collect();
+        let floor = LotFloor { grade: Some(Grade::of(&Skin { plots: graded, ..Skin::default() }, None)), ..LotFloor::level(11.0) };
         let whole = [Vec2::ZERO, Vec2::new(90.0, 0.0), Vec2::new(90.0, 40.0), Vec2::new(0.0, 40.0)];
         let mut m = MeshData::default();
         m.ground_polygon(&whole, 0.03, [0.2, 0.5, 0.2, 1.0]);
@@ -1273,11 +1297,11 @@ mod tests {
     /// that the edge crosses at a slant.
     #[test]
     fn pieces_side_by_side_are_cut_at_the_same_points() {
-        use nd_sim::landscape::{Footing, Grade, GradedPlot};
+        use nd_sim::landscape::{Footing, Grade, GradedPlot, Skin};
         let corners = |x: f32| vec![Vec2::new(x, 0.0), Vec2::new(x + 30.0, 0.0), Vec2::new(x + 30.0, 40.0), Vec2::new(x, 40.0)];
         let plots: Vec<(Vec<Vec2>, f32)> = [(0.0, 10.0), (30.0, 12.0)].map(|(x, z)| (corners(x), z)).into();
-        let graded: Vec<GradedPlot> = plots.iter().map(|(p, level)| GradedPlot { outline: p, footing: Footing { lot: LotId::default(), at: p[0] + Vec2::new(15.0, 14.0), facing: Vec2::NEG_Y, half: Vec2::new(9.0, 7.0) }, level: *level }).collect();
-        let floor = LotFloor { grade: Some(Grade::of(&graded, &[], &[], None)), ..LotFloor::level(11.0) };
+        let graded = plots.iter().map(|(p, level)| GradedPlot { outline: p, footing: Some(Footing { lot: LotId::default(), at: p[0] + Vec2::new(15.0, 14.0), facing: Vec2::NEG_Y, half: Vec2::new(9.0, 7.0) }), level: *level }).collect();
+        let floor = LotFloor { grade: Some(Grade::of(&Skin { plots: graded, ..Skin::default() }, None)), ..LotFloor::level(11.0) };
         let around = Vec2::new(30.0, 30.0);
         let mut slanted = 0;
         for turn in 0..3 {
@@ -1321,6 +1345,71 @@ mod tests {
     }
 
     /// Streets, tracks and footpaths over steep land, homes along them.
+    /// [r46-parks] A park on a hillside as drawn: its lots are cut out of the
+    /// ground mesh and lie on the one ground they share, lawn on lawn over the
+    /// line between two of them; all on it goes up and down with it, trees and
+    /// people too; and its pond is level.
+    #[test]
+    fn a_park_goes_with_the_ground_its_lots_share() {
+        let landscape = nd_sim::landscape::LandscapeParams { relief: 1.0, ..Default::default() };
+        let mut w = World::new(nd_sim::WorldConfig { landscape, ..Default::default() });
+        w.economy.treasury = 1.0e9;
+        for k in 0..4 {
+            let y = k as f32 * 220.0 - 330.0;
+            w.add_road(&[Vec2::new(-500.0, y), Vec2::new(500.0, y)], 1, 1);
+            w.add_zone(vec![Vec2::new(-460.0, y + 6.0), Vec2::new(460.0, y + 6.0), Vec2::new(460.0, y + 100.0), Vec2::new(-460.0, y + 100.0)], nd_sim::LandUse::Park);
+        }
+        let (probe, ground) = (TerrainProbe::new(&w), crate::drawn_ground::DrawnGround::new(&w));
+        let (mut lawns, mut seams, mut ponds, mut trees) = (0, 0, 0, 0);
+        let (mut before, mut after) = (0, 0);
+        let own: Vec<LotId> = w.lots.iter().filter(|(id, l)| l.park.is_some() && park_floor(&w, *id).is_some()).map(|(id, _)| id).collect();
+        assert!(own.len() > 6, "{} lots of parks on a slope", own.len());
+        for &id in &own {
+            let (lot, floor) = (&w.lots[id], park_floor(&w, id).unwrap());
+            assert!(probe.cut_lots().contains(&id));
+            let grade = floor.grade.as_ref().unwrap();
+            for (a, b) in &lot.park.as_ref().unwrap().seams {
+                let p = a.lerp(*b, 0.5);
+                if let Some(o) = own.iter().find(|o| **o != id && w.lots[**o].contains(p + (p - lot.center).normalize_or_zero() * 0.3)) {
+                    assert!((park_floor(&w, *o).unwrap().at(p) - floor.at(p)).abs() < 1e-4, "a step over the line between two lots at {p}");
+                    seams += 1;
+                }
+            }
+            let inside = nd_sim::zoning::inner_center(&lot.polygon);
+            assert!((ground.lie(&w, inside) - grade.at(inside)).abs() < 0.01, "who stands at {inside}");
+            let layout = lot.park.as_ref().unwrap();
+            let extras = crate::Extras { park: Some(layout), live_trees: true, ..Default::default() };
+            let flat = crate::generate_building(lot, nd_sim::LandUse::Park, 1, layout.tier, 1.0, 7, &crate::BuildingRules::default(), &Palette::default(), &extras);
+            let mut g = flat.clone();
+            settle(&mut g, &floor, 0.0);
+            (before, after) = (before + flat.triangle_count(), after + g.triangle_count());
+            for (now, was) in g.trees.iter().zip(&flat.trees) {
+                assert!((now.at.y - was.at.y - floor.at(Vec2::new(was.at.x, was.at.z))).abs() < 1e-3);
+                trees += 1;
+            }
+            // What lies flat lies on it as high as it was drawn.
+            for s in [crate::Surface::Lawn, crate::Surface::Pavers, crate::Surface::Gravel, crate::Surface::Dirt] {
+                let heights: Vec<f32> = flat.get(s).positions.iter().map(|p| p[1]).filter(|y| *y <= LAID).collect();
+                for t in g.get(s).indices.chunks_exact(3) {
+                    let mid = t.iter().map(|i| Vec3::from(g.get(s).positions[*i as usize])).sum::<Vec3>() / 3.0;
+                    let over = mid.y - floor.at(Vec2::new(mid.x, mid.z));
+                    if over < LAID - 0.02 && !heights.is_empty() {
+                        assert!(heights.iter().any(|h| (h - over).abs() < 0.03), "{s:?} at {mid}: {over} over the ground");
+                        lawns += 1;
+                    }
+                }
+            }
+            for f in layout.features.iter().filter(|f| matches!(f.kind, nd_sim::park::ParkFeature::Pond | nd_sim::park::ParkFeature::Lake)) {
+                let rim: Vec<f32> = (0..16).map(|k| f.pos + Vec2::from_angle(k as f32 * 0.3927) * f.radius).filter(|p| lot.contains(*p)).map(|p| grade.at(p)).collect();
+                let (lo, hi) = rim.iter().fold((f32::MAX, f32::MIN), |(lo, hi), z| (lo.min(*z), hi.max(*z)));
+                assert!(rim.is_empty() || hi - lo < 0.02, "the water at {} leans by {}", f.pos, hi - lo);
+                ponds += 1;
+            }
+        }
+        println!("{} lots: {before} triangles, {after} on the ground they share; {lawns} pieces of lawn, {seams} lines, {trees} trees, {ponds} ponds", own.len());
+        assert!(lawns > 500 && seams > 3 && trees > 50, "{lawns} pieces of lawn, {seams} lines, {trees} trees, {ponds} ponds");
+    }
+
     fn town_on_hills() -> World {
         let landscape = nd_sim::landscape::LandscapeParams { relief: 1.0, ..Default::default() };
         let mut w = World::new(nd_sim::WorldConfig { landscape, ..Default::default() });

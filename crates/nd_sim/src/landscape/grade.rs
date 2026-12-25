@@ -10,8 +10,15 @@
 //! the mean of those around it, like a skin stretched between the levels). A
 //! path or a drive over it is level from side to side; what that leaves
 //! between it and the buildings is a bank.
+//!
+//! [r46-parks] The lots of a park are one ground as well. No building sets
+//! its height: it runs from the height of its streets to that of the open
+//! land around it and, as far as it can, to the level of the lots beside it (a
+//! wall is what is left between them), and a court, a pond or a cafe on it is
+//! level at the height the ground comes to there.
 
 use super::*;
+use crate::roads::RoadKind;
 use std::sync::Arc;
 
 /// Meters between the points a grade is worked out at; it runs straight from
@@ -31,6 +38,23 @@ const STILL: f32 = 2e-4;
 const PASSES: usize = 800;
 const OVERSHOOT: f32 = 1.76;
 
+/// How hard a park's ground is drawn to the land as it lies, next to one
+/// point beside it: some thirty meters from what it is held at it lies there.
+/// (Any harder, and a strip of park between houses that stand on filled ground
+/// was a pit.)
+const DRAWN: f32 = 0.004;
+/// How hard it is drawn, along another lot, to the level of that one.
+const DRAWN_TO_LOTS: f32 = 0.05;
+/// A park leaves its streets no steeper than a bank along them, m per m.
+const LEAN: f32 = 1.0 / EMBANKMENT_SLOPE;
+/// Points this near a level part of it are level with it, m.
+const AROUND: f32 = GRADE_CELL * 1.2;
+/// Another lot this near a park's edge is beside it, m.
+const BESIDE: f32 = 0.6;
+/// A park this close to level, m, is left level, each lot at its street's
+/// height.
+const AS_GOOD: f32 = 0.1;
+
 /// A building on graded ground: its lot, where its middle stands, the way it
 /// faces and half its size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,22 +72,74 @@ pub struct LevelWay {
     pub half: f32,
 }
 
-/// What stands on one graded ground: its buildings, and the ways over it.
+/// [r46-parks] A part of graded ground that is level from end to end, at
+/// whatever height the ground comes to there: a ball court, a pond (its middle
+/// and how far it reaches), a car park (its outline).
+#[derive(Clone, Debug, PartialEq)]
+pub enum LevelSpot {
+    Round(Vec2, f32),
+    Shaped(Vec<Vec2>),
+}
+
+impl LevelSpot {
+    /// How far `p` is from it (0 on it).
+    fn off(&self, p: Vec2) -> f32 {
+        match self {
+            LevelSpot::Round(at, r) => (p.distance(*at) - r).max(0.0),
+            LevelSpot::Shaped(o) if point_in_polygon(p, o) => 0.0,
+            LevelSpot::Shaped(o) => distance_to_outline(p, o),
+        }
+    }
+
+    fn bounds(&self) -> (Vec2, Vec2) {
+        match self {
+            LevelSpot::Round(at, r) => (*at - *r, *at + *r),
+            LevelSpot::Shaped(o) => crate::geom::bounds(o),
+        }
+    }
+
+    fn numbers(&self) -> Vec<f32> {
+        match self {
+            LevelSpot::Round(at, r) => vec![at.x, at.y, *r],
+            LevelSpot::Shaped(o) => o.iter().flat_map(|p| [p.x, p.y]).collect(),
+        }
+    }
+}
+
+/// What lies on one graded ground: its buildings, the ways over it, its level
+/// parts and, of a park, its lots.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Garden {
     pub footings: Vec<Footing>,
     pub ways: Vec<LevelWay>,
+    pub spots: Vec<LevelSpot>,
+    pub park: Vec<LotId>,
 }
 
-/// A plot of a grade: its outline, its building and the level that stands at.
+/// A plot of a grade: its outline, its building if it has one, and the level
+/// it is at in front of its street.
 pub struct GradedPlot<'a> {
     pub outline: &'a [Vec2],
-    pub footing: Footing,
+    pub footing: Option<Footing>,
     pub level: f32,
 }
 
 /// A stretch of a street's edge: its ends and the street's height there.
 pub type StreetEdge = [(Vec2, f32); 2];
+
+/// All a ground is stretched over and between.
+#[derive(Default)]
+pub struct Skin<'a> {
+    pub plots: Vec<GradedPlot<'a>>,
+    pub ways: &'a [LevelWay],
+    pub spots: &'a [LevelSpot],
+    pub streets: Vec<StreetEdge>,
+    /// A park's: the edges it has to open land, those along other lots at the
+    /// level of these, and the land under it (with its version).
+    pub open: Vec<StreetEdge>,
+    pub beside: Vec<StreetEdge>,
+    pub land: Option<(&'a Landscape, u64)>,
+}
 
 /// The ground of plots graded as one: heights on a square grid that lies
 /// along the buildings, each cell two flat triangles.
@@ -82,26 +158,92 @@ pub struct Grade {
     steepest: f32,
 }
 
-fn key_of(plots: &[GradedPlot], ways: &[LevelWay], streets: &[StreetEdge]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    let mut put = |v: f32| v.to_bits().hash(&mut h);
-    for p in plots {
-        p.outline.iter().chain([&p.footing.at, &p.footing.facing, &p.footing.half]).for_each(|v| {
-            put(v.x);
-            put(v.y);
+impl Skin<'_> {
+    fn key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut put = |v: f32| v.to_bits().hash(&mut h);
+        for p in &self.plots {
+            p.outline.iter().chain(p.footing.iter().flat_map(|f| [&f.at, &f.facing, &f.half])).flat_map(|v| [v.x, v.y]).chain([p.level]).for_each(&mut put);
+        }
+        self.ways.iter().flat_map(|w| [w.ends[0].x, w.ends[0].y, w.ends[1].x, w.ends[1].y, w.half]).for_each(&mut put);
+        self.spots.iter().flat_map(|s| s.numbers()).for_each(&mut put);
+        self.streets.iter().chain(&self.open).chain(&self.beside).flatten().flat_map(|(p, z)| [p.x, p.y, *z]).for_each(&mut put);
+        self.land.map(|(_, version)| version).hash(&mut h);
+        h.finish()
+    }
+
+    /// Where a park lies at `p` when nothing level is near: at the height of
+    /// `land`, or as close to it as it gets from the streets.
+    fn lies(&self, land: &Landscape, p: Vec2) -> f32 {
+        let z = land.height(p).max(PAD_FLOOR);
+        let (lo, hi) = self.streets.iter().fold((f32::MIN, f32::MAX), |(lo, hi), [(a, za), (b, zb)]| {
+            let (t, q) = project_on_segment(p, *a, *b);
+            let (z, d) = (za + (zb - za) * t, q.distance(p) * LEAN);
+            (lo.max(z - d), hi.min(z + d))
         });
-        put(p.level);
+        if lo > hi { (lo + hi) * 0.5 } else { z.clamp(lo, hi) }
     }
-    for w in ways {
-        w.ends.iter().flat_map(|p| [p.x, p.y]).chain([w.half]).for_each(&mut put);
+
+    /// Does the land lie as good as level under each of a park's lots, at the
+    /// height of its street?
+    fn level_as_it_is(&self, land: &Landscape) -> bool {
+        self.plots.iter().all(|plot| {
+            let o = plot.outline;
+            let middle = o.iter().sum::<Vec2>() / o.len().max(1) as f32;
+            let around = (0..o.len()).flat_map(|k| [o[k], o[k].lerp(o[(k + 1) % o.len()], 0.5), o[k].lerp(middle, 0.5)]);
+            around.chain([middle]).all(|p| (self.lies(land, p) - plot.level).abs() < AS_GOOD)
+        })
     }
-    for (p, z) in streets.iter().flatten() {
-        put(p.x);
-        put(p.y);
-        put(*z);
+
+    /// The edges a park (these `lots`) has to open land, at the height it has
+    /// there. `None` on a hillside too steep for it: there every lot stays a
+    /// terrace behind its own walls ([`walled_terrace`]).
+    fn open_edges(&self, land: &Landscape, roads: &RoadNetwork, lots: &[LotId], near: &LotsNear) -> Option<Vec<StreetEdge>> {
+        let mut out = Vec::new();
+        for (plot, id) in self.plots.iter().zip(lots) {
+            let open = |p: Vec2| (way_beside(roads, p, None, true).is_none() && near.beside(p).all(|l| l == *id)).then(|| self.lies(land, p));
+            out.extend(stretches(plot.outline, 4.0, open));
+        }
+        let off = out.iter().flatten().map(|(p, z)| (z - land.height(*p).max(PAD_FLOOR)).abs()).fold(0.0, f32::max);
+        let steep = || self.plots.iter().any(|p| land.slope_over(p.outline) >= BENCH_CROSS_SLOPE);
+        (off < TERRACE_WALL_FROM || (off < TERRACE_DEEP && !steep())).then_some(out)
     }
-    h.finish()
+
+    /// The edges a park (these `lots`) has along lots of others, each at the
+    /// `level` of that lot there.
+    fn edges_by_lots(&self, roads: &RoadNetwork, lots: &[LotId], near: &LotsNear, level: impl Fn(LotId, Vec2) -> Option<f32>) -> Vec<StreetEdge> {
+        let mut out = Vec::new();
+        for (plot, id) in self.plots.iter().zip(lots) {
+            out.extend(stretches(plot.outline, 4.0, |p| {
+                let by: Vec<LotId> = near.beside(p).filter(|l| l != id).collect();
+                // (Not along a line between two of its own.)
+                let other = *by.first().filter(|_| way_beside(roads, p, None, true).is_none() && !by.iter().any(|l| lots.contains(l)))?;
+                level(other, p)
+            }));
+        }
+        out
+    }
+}
+
+/// The lots by place, to tell what is beside a park.
+struct LotsNear<'a> {
+    lots: Vec<(LotId, &'a Lot)>,
+    grid: crate::geom::Grid,
+}
+
+impl<'a> LotsNear<'a> {
+    fn new(lots: &'a SlotMap<LotId, Lot>) -> Self {
+        let lots: Vec<_> = lots.iter().filter(|(_, l)| l.polygon.len() >= 3).collect();
+        let grid = crate::geom::Grid::new(32.0, lots.iter().map(|(_, l)| crate::geom::bounds(&l.polygon)));
+        LotsNear { lots, grid }
+    }
+
+    /// The lots right beside `p`, and the one it is on.
+    fn beside(&self, p: Vec2) -> impl Iterator<Item = LotId> + '_ {
+        let r = Vec2::splat(BESIDE);
+        self.grid.in_box(p - r, p + r).into_iter().map(|k| self.lots[k as usize]).filter(move |(_, l)| point_in_polygon(p, &l.polygon) || distance_to_outline(p, &l.polygon) < BESIDE).map(|(id, _)| id)
+    }
 }
 
 impl Grade {
@@ -110,19 +252,25 @@ impl Grade {
         self.origin
     }
 
-    /// The ground of `plots` between `streets`, with `ways` over it;
-    /// `before`, when it was worked out from the very same.
-    pub fn of(plots: &[GradedPlot], ways: &[LevelWay], streets: &[StreetEdge], before: Option<&Arc<Grade>>) -> Arc<Grade> {
-        let key = key_of(plots, ways, streets);
+    /// The ground of `skin`; `before`, when that was worked out from the very
+    /// same.
+    pub fn of(skin: &Skin, before: Option<&Arc<Grade>>) -> Arc<Grade> {
+        let key = skin.key();
         if let Some(g) = before.filter(|g| g.key == key) {
             return Arc::clone(g);
         }
-        Arc::new(Self::stretched(key, plots, ways, streets))
+        Arc::new(Self::stretched(key, skin))
     }
 
-    fn stretched(key: u64, plots: &[GradedPlot], ways: &[LevelWay], streets: &[StreetEdge]) -> Grade {
+    fn stretched(key: u64, skin: &Skin) -> Grade {
+        let Skin { plots, ways, spots, streets, open, beside, land } = skin;
         let Some(first) = plots.first() else { return Grade::default() };
-        let along = first.footing.facing.perp().normalize_or(Vec2::X);
+        // The grid lies along its buildings, or along its first lot.
+        let side = || {
+            let o = first.outline;
+            (0..o.len()).map(|k| o[(k + 1) % o.len()] - o[k]).max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).unwrap_or_default()
+        };
+        let along = first.footing.map_or_else(side, |f| f.facing.perp()).normalize_or(Vec2::X);
         let turn = |p: Vec2| Vec2::new(p.dot(along), p.dot(along.perp()));
         let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
         for p in plots.iter().flat_map(|p| p.outline).map(|p| turn(*p)) {
@@ -139,6 +287,12 @@ impl Grade {
         let near = GRADE_CELL * 1.5;
         let mut held = vec![false; g.h.len()];
         let mut on_plot = vec![false; g.h.len()];
+        // What draws it besides the points around it: how hard, and that times
+        // the height it is drawn to.
+        let mut drawn = vec![Vec2::ZERO; g.h.len()];
+        // The land under a park: it is stretched over the shape of that, not
+        // straight from edge to edge (which dug it into every rounded hill).
+        let mut shape = vec![0.0f32; g.h.len()];
         for k in 0..g.h.len() {
             let p = g.point(k % n[0], k / n[0]);
             let mut by = false;
@@ -152,26 +306,33 @@ impl Grade {
             if !by {
                 continue;
             }
-            g.h[k] = mean;
-            let beside = streets
-                .iter()
-                .map(|[(a, za), (b, zb)]| {
+            g.h[k] = land.map_or(mean, |(land, _)| skin.lies(land, p));
+            if let Some((land, _)) = land {
+                shape[k] = land.height(p).max(PAD_FLOOR);
+                drawn[k] = Vec2::new(1.0, g.h[k]) * DRAWN;
+            }
+            // The height at the nearest of some edges, if it is at one.
+            fn along<'e>(p: Vec2, within: f32, edges: impl Iterator<Item = &'e StreetEdge>) -> Option<f32> {
+                let by = edges.map(|[(a, za), (b, zb)]| {
                     let (t, q) = project_on_segment(p, *a, *b);
                     (q.distance(p), za + (zb - za) * t)
-                })
-                .min_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some((_, z)) = beside.filter(|(d, _)| *d <= if on_plot[k] { APRON } else { near }) {
-                (g.h[k], held[k]) = (z, true);
+                });
+                by.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|(d, _)| *d <= within).map(|(_, z)| z)
             }
-            for plot in plots {
-                let f = plot.footing;
+            let within = if on_plot[k] { APRON } else { near };
+            if let Some(z) = along(p, within, streets.iter().chain(open)) {
+                (g.h[k], held[k]) = (z, true);
+            } else if let Some(z) = along(p, within, beside.iter()) {
+                drawn[k] += Vec2::new(1.0, z) * DRAWN_TO_LOTS;
+            }
+            for (f, level) in plots.iter().filter_map(|p| Some((p.footing?, p.level))) {
                 let d = p - f.at;
                 if d.dot(f.facing.perp()).abs() <= f.half.x + APRON && d.dot(f.facing).abs() <= f.half.y + APRON {
-                    (g.h[k], held[k]) = (plot.level, true);
+                    (g.h[k], held[k]) = (level, true);
                 }
             }
         }
-        // The points across a way move as one.
+        // The points across a way move as one, and those of a level part.
         fn head(with: &[usize], mut k: usize) -> usize {
             while with[k] != k {
                 k = with[k];
@@ -179,11 +340,29 @@ impl Grade {
             k
         }
         let mut with: Vec<usize> = (0..g.h.len()).collect();
-        for w in ways {
+        // The free points no further than `r` from the box around some places.
+        let free_near = |lo: Vec2, hi: Vec2, r: f32| {
+            let at = [lo, hi, Vec2::new(lo.x, hi.y), Vec2::new(hi.x, lo.y)].map(|p| g.on_grid(p));
+            let (from, to) = (at[1..].iter().fold(at[0], |a, b| a.min(*b)) - r / GRADE_CELL, at[1..].iter().fold(at[0], |a, b| a.max(*b)) + r / GRADE_CELL);
+            let ends = |lo: f32, hi: f32, n: usize| (lo.floor().max(0.0) as usize).min(n)..(hi.ceil().max(0.0) as usize + 1).min(n);
+            let (held, h, n) = (&held, &g.h, g.n);
+            ends(from.y, to.y, n[1]).flat_map(move |j| ends(from.x, to.x, n[0]).map(move |i| j * n[0] + i)).filter(move |&k| !held[k] && !h[k].is_nan())
+        };
+        for s in *spots {
+            let mut first = None;
+            let (lo, hi) = s.bounds();
+            for k in free_near(lo, hi, AROUND) {
+                if s.off(g.point(k % n[0], k / n[0])) <= AROUND {
+                    let (a, b) = (head(&with, *first.get_or_insert(k)), head(&with, k));
+                    with[a.max(b)] = a.min(b);
+                }
+            }
+        }
+        for w in *ways {
             let (on, len) = ((w.ends[1] - w.ends[0]).normalize_or_zero(), w.ends[0].distance(w.ends[1]));
             let by_column = on.dot(along).abs() > 0.7;
             let mut lines: std::collections::BTreeMap<usize, usize> = Default::default();
-            for k in (0..g.h.len()).filter(|&k| !held[k] && !g.h[k].is_nan()) {
+            for k in free_near(w.ends[0].min(w.ends[1]), w.ends[0].max(w.ends[1]), w.half + GRADE_CELL * 2.0) {
                 let d = g.point(k % n[0], k / n[0]) - w.ends[0];
                 if d.dot(on.perp()).abs() > w.half + GRADE_CELL * 0.5 || d.dot(on) < -GRADE_CELL || d.dot(on) > len + GRADE_CELL {
                     continue;
@@ -193,7 +372,9 @@ impl Grade {
                 with[a.max(b)] = a.min(b);
             }
         }
-        // Stretched: every free point goes to the mean of those around it.
+        // Stretched: every free point goes to the mean of those around it (each
+        // as much over or under it as the land is) and of what else it is drawn
+        // to.
         let around = |k: usize| {
             let (i, j) = (k % n[0], k / n[0]);
             [(i > 0).then(|| k - 1), (i + 1 < n[0]).then_some(k + 1), (j > 0).then(|| k - n[0]), (j + 1 < n[1]).then_some(k + n[0])].into_iter().flatten()
@@ -203,13 +384,26 @@ impl Grade {
             let one = head(&with, k);
             let (points, by) = free.entry(one).or_default();
             points.push(k);
-            by.extend(around(k).filter(|&o| !g.h[o].is_nan() && (held[o] || head(&with, o) != one)));
+            for o in around(k).filter(|&o| !g.h[o].is_nan() && (held[o] || head(&with, o) != one)) {
+                by.push(o);
+                drawn[k].y += shape[k] - shape[o];
+            }
         }
-        let free: Vec<(Vec<usize>, Vec<usize>)> = free.into_values().filter(|(_, by)| !by.is_empty()).collect();
+        let free: Vec<(Vec<usize>, Vec<usize>, Vec2)> = free
+            .into_values()
+            .filter(|(_, by)| !by.is_empty())
+            .map(|(points, by)| {
+                // (A level part starts out level.)
+                let mean = points.iter().map(|&k| g.h[k]).sum::<f32>() / points.len() as f32;
+                points.iter().for_each(|&k| g.h[k] = mean);
+                let to = points.iter().map(|&k| drawn[k]).sum();
+                (points, by, to)
+            })
+            .collect();
         for _ in 0..PASSES {
             let mut moved = 0.0f32;
-            for (points, by) in &free {
-                let want = by.iter().map(|&o| g.h[o]).sum::<f32>() / by.len() as f32;
+            for (points, by, to) in &free {
+                let want = (by.iter().map(|&o| g.h[o]).sum::<f32>() + to.y) / (by.len() as f32 + to.x);
                 let d = (want - g.h[points[0]]) * OVERSHOOT;
                 points.iter().for_each(|&k| g.h[k] += d);
                 moved = moved.max(d.abs());
@@ -450,48 +644,86 @@ impl Ground {
         Some(LotFloor { pad: *self.pads.get(&lot)?, step: self.steps.get(&lot).copied(), grade: self.graded.get(&lot).cloned() })
     }
 
-    /// The grades of `estates`, each what stands on it (`self.pads` are
-    /// found), by lot.
-    pub(super) fn grade_estates(&mut self, estates: &[Garden], prev: Option<&Ground>, roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>) {
-        for Garden { footings, ways } in estates {
-            let plots: Vec<GradedPlot> = footings.iter().filter_map(|f| Some(GradedPlot { outline: &lots.get(f.lot)?.polygon, footing: *f, level: *self.pads.get(&f.lot)? })).collect();
-            let streets: Vec<StreetEdge> = plots.iter().flat_map(|p| street_edges_with(roads, node_z, inner, p.outline)).collect();
-            let before = prev.and_then(|g| g.graded.get(&footings.first()?.lot));
-            let grade = Grade::of(&plots, ways, &streets, before);
-            for p in &plots {
-                self.graded.insert(p.footing.lot, Arc::clone(&grade));
+    /// The grades of `gardens`, each what lies on it (`self.pads` are found),
+    /// by lot.
+    pub(super) fn grade_gardens(&mut self, gardens: &[Garden], prev: Option<&Ground>, land: (&Landscape, u64), roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>) {
+        self.gardens = gardens_key(gardens);
+        let near = gardens.iter().any(|g| !g.park.is_empty()).then(|| LotsNear::new(lots));
+        let (pads, steps) = (&self.pads, &self.steps);
+        let level = |lot: LotId, p: Vec2| pads.get(&lot).map(|pad| steps.get(&lot).map_or(*pad, |st| st.pad_at(p, *pad)));
+        let graded = crate::par::each(gardens, 6, |g| {
+            let plot = |lot: LotId, footing: Option<Footing>| Some((lot, GradedPlot { outline: &lots.get(lot)?.polygon, footing, level: *pads.get(&lot)? }));
+            let buildings = g.footings.iter().filter_map(|f| plot(f.lot, Some(*f)));
+            let (ids, plots): (Vec<LotId>, Vec<GradedPlot>) = buildings.chain(g.park.iter().filter_map(|l| plot(*l, None))).unzip();
+            let park = near.as_ref().filter(|_| !g.park.is_empty());
+            let streets = plots.iter().flat_map(|p| street_edges_with(roads, node_z, inner, p.outline, park.is_some())).collect();
+            let mut skin = Skin { plots, ways: &g.ways, spots: &g.spots, streets, ..Default::default() };
+            if let Some(near) = park.filter(|_| !skin.level_as_it_is(land.0)) {
+                skin.open = skin.open_edges(land.0, roads, &ids, near)?;
+                skin.beside = skin.edges_by_lots(roads, &ids, near, level);
+                skin.land = Some(land);
+            } else if park.is_some() {
+                return None;
             }
+            let grade = Grade::of(&skin, prev.and_then(|g| g.graded.get(ids.first()?)));
+            Some((ids, grade))
+        });
+        for (ids, grade) in graded.into_iter().flatten() {
+            // (Nor has any of them a second pad.)
+            self.steps.retain(|l, _| !ids.contains(l));
+            self.graded.extend(ids.into_iter().map(|l| (l, Arc::clone(&grade))));
         }
     }
 }
 
-/// The stretches of `outline` along streets on the ground, with the street's
-/// height at their ends.
-pub fn street_edges_with(roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], outline: &[Vec2]) -> Vec<StreetEdge> {
+/// A number for what a ground is to be graded over: another one, and it has to
+/// be graded again.
+pub fn gardens_key(gardens: &[Garden]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for g in gardens {
+        g.park.hash(&mut h);
+        g.footings.iter().for_each(|f| f.lot.hash(&mut h));
+        let skin = Skin { plots: g.footings.iter().map(|f| GradedPlot { outline: &[], footing: Some(*f), level: 0.0 }).collect(), ways: &g.ways, spots: &g.spots, ..Default::default() };
+        skin.key().hash(&mut h);
+    }
+    h.finish()
+}
+
+/// The stretches of `outline`, none longer than `step`, at both ends of which
+/// `at` has a height.
+fn stretches(outline: &[Vec2], step: f32, at: impl Fn(Vec2) -> Option<f32>) -> Vec<StreetEdge> {
     let mut out = Vec::new();
     for k in 0..outline.len() {
         let (a, b) = (outline[k], outline[(k + 1) % outline.len()]);
-        let pieces = (a.distance(b) / 5.0).ceil().max(1.0) as usize;
-        let at = |f: f32| {
-            let p = a.lerp(b, f);
-            street_beside(roads, p, None).map(|(sid, t, _)| (p, way_height(roads, node_z, inner, sid, t).max(PAD_FLOOR)))
-        };
+        let pieces = (a.distance(b) / step).ceil().max(1.0) as usize;
         // (Not from the very corner: the street around it is another's.)
-        let found: Vec<Option<(Vec2, f32)>> = (0..=pieces).map(|i| (i as f32 / pieces as f32).clamp(0.02, 0.98)).map(at).collect();
+        let found: Vec<Option<(Vec2, f32)>> = (0..=pieces).map(|i| a.lerp(b, (i as f32 / pieces as f32).clamp(0.02, 0.98))).map(|p| Some((p, at(p)?))).collect();
         out.extend(found.windows(2).filter_map(|w| Some([w[0]?, w[1]?])));
     }
     out
 }
 
+/// The stretches of `outline` along streets on the ground (and footpaths, if
+/// `on_foot`), with the way's height at their ends.
+pub fn street_edges_with(roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], outline: &[Vec2], on_foot: bool) -> Vec<StreetEdge> {
+    stretches(outline, 5.0, |p| way_beside(roads, p, None, on_foot).map(|(sid, t, _)| way_height(roads, node_z, inner, sid, t).max(PAD_FLOOR)))
+}
+
 /// The street on the ground whose corridor `p` lies along (`not` another),
 /// how far along it, and the nearest point of its centerline.
 pub(super) fn street_beside(roads: &RoadNetwork, p: Vec2, not: Option<crate::roads::SegmentId>) -> Option<(crate::roads::SegmentId, f32, Vec2)> {
+    way_beside(roads, p, not, false)
+}
+
+/// The same for a street or, if `on_foot`, a footpath.
+fn way_beside(roads: &RoadNetwork, p: Vec2, not: Option<crate::roads::SegmentId>, on_foot: bool) -> Option<(crate::roads::SegmentId, f32, Vec2)> {
     let reach = Vec2::splat(20.0);
     roads
         .segments_in_box(p - reach, p + reach)
         .filter(|&sid| {
             let sg = roads.segment(sid);
-            Some(sid) != not && sg.alive && sg.is_street() && !sg.bridge && !sg.tunnel && !sg.viaduct && roads.node(sg.a).level >= 0.0 && roads.node(sg.b).level >= 0.0
+            Some(sid) != not && sg.alive && (sg.is_street() || on_foot && sg.kind == RoadKind::Path) && !sg.bridge && !sg.tunnel && !sg.viaduct && roads.node(sg.a).level >= 0.0 && roads.node(sg.b).level >= 0.0
         })
         .filter_map(|sid| {
             let (a, b) = roads.segment_points(sid);
@@ -530,12 +762,12 @@ mod tests {
     }
 
     fn grade(plots: &[(Vec<Vec2>, Footing, f32)], streets: &[StreetEdge]) -> Arc<Grade> {
-        with_ways(plots, &[], streets)
+        Grade::of(&skin(plots, &[], streets), None)
     }
 
-    fn with_ways(plots: &[(Vec<Vec2>, Footing, f32)], ways: &[LevelWay], streets: &[StreetEdge]) -> Arc<Grade> {
-        let p: Vec<GradedPlot> = plots.iter().map(|(o, f, l)| GradedPlot { outline: o, footing: *f, level: *l }).collect();
-        Grade::of(&p, ways, streets, None)
+    fn skin<'a>(plots: &'a [(Vec<Vec2>, Footing, f32)], ways: &'a [LevelWay], streets: &[StreetEdge]) -> Skin<'a> {
+        let plots = plots.iter().map(|(o, f, l)| GradedPlot { outline: o, footing: Some(*f), level: *l }).collect();
+        Skin { plots, ways, streets: streets.to_vec(), ..Default::default() }
     }
 
     /// Between two buildings at different heights a drive climbs, but does
@@ -558,7 +790,7 @@ mod tests {
             };
             (4..20).map(|t| across(&ways[0], t as f32 * 2.0)).chain((2..46).map(|t| across(&ways[1], t as f32 * 2.0))).fold(0.0f32, f32::max)
         };
-        let (bare, level) = (grade(&plots, &streets), with_ways(&plots, &ways, &streets));
+        let (bare, level) = (grade(&plots, &streets), Grade::of(&skin(&plots, &ways, &streets), None));
         assert!(lean(&bare) > 0.3, "on the bare skin it leans by {}", lean(&bare));
         assert!(lean(&level) < 0.02, "it leans by {}", lean(&level));
         assert!(level.steepest_along(ways[0].ends) < 0.2 && level.steepest_along(ways[1].ends) < 0.2);
@@ -636,10 +868,74 @@ mod tests {
     #[test]
     fn the_same_plots_keep_their_grade() {
         let (plots, streets) = estate(1.0);
-        let p: Vec<GradedPlot> = plots.iter().map(|(o, f, l)| GradedPlot { outline: o, footing: *f, level: *l }).collect();
-        let a = Grade::of(&p, &[], &streets, None);
-        assert!(Arc::ptr_eq(&a, &Grade::of(&p, &[], &streets, Some(&a))));
-        let c = Grade::of(&p[1..], &[], &streets, Some(&a));
+        let a = grade(&plots, &streets);
+        assert!(Arc::ptr_eq(&a, &Grade::of(&skin(&plots, &[], &streets), Some(&a))));
+        let c = Grade::of(&skin(&plots[1..], &[], &streets), Some(&a));
         assert!(!Arc::ptr_eq(&a, &c) && a.key() != c.key());
+    }
+
+    /// [r46-parks] A park on a hillside, two lots deep behind a street: it
+    /// leaves the street at its height, ends at the land's on every open side,
+    /// lies on the land in between, and its pond, over the line between the
+    /// lots, and its court are level.
+    #[test]
+    fn a_park_lies_as_the_land_does() {
+        let land = Landscape::generate(&LandscapeParams { relief: 1.0, ..Default::default() });
+        // The first hillside of a grid of them that climbs 1 in 12 to 1 in 5.
+        let climb = |at: Vec2| (land.height(at + Vec2::new(0.0, 110.0)) - land.height(at)) / 110.0;
+        let dry = |at: Vec2| (0..12).all(|k| land.height(at + Vec2::new(40.0 * (k % 3) as f32 - 40.0, 40.0 * (k / 3) as f32)) > PAD_FLOOR + 1.0);
+        let at = (0..900).map(|k| Vec2::new((k % 30) as f32 * 60.0 - 900.0, (k / 30) as f32 * 60.0 - 900.0)).find(|at| (0.083..0.2).contains(&climb(*at)) && dry(*at)).expect("a hillside");
+        let lot = |y: f32| [(-45.0, y), (45.0, y), (45.0, y + 50.0), (-45.0, y + 50.0)].map(|(x, y)| at + Vec2::new(x, y)).to_vec();
+        let lots = [lot(0.0), lot(50.0)];
+        let height = |x: f32| land.height(at + Vec2::new(x, 0.0)).max(PAD_FLOOR);
+        let street = [(at + Vec2::new(-45.0, 0.0), height(-45.0)), (at + Vec2::new(45.0, 0.0), height(45.0))];
+        let (pond, court) = ((at + Vec2::new(-20.0, 50.0), 7.0), (at + Vec2::new(24.0, 72.0), 8.0));
+        let spots = [LevelSpot::Round(pond.0, pond.1), LevelSpot::Round(court.0, court.1)];
+        let mut skin = Skin { plots: lots.iter().map(|o| GradedPlot { outline: o, footing: None, level: height(0.0) }).collect(), spots: &spots, streets: vec![street], land: Some((&land, 1)), ..Default::default() };
+        let rim = [lots[0][1], lots[1][2], lots[1][3], lots[0][0]];
+        skin.open = rim.windows(2).flat_map(|w| (0..20).map(|k| [w[0].lerp(w[1], k as f32 / 20.0), w[0].lerp(w[1], (k + 1) as f32 / 20.0)])).map(|e| e.map(|p| (p, skin.lies(&land, p)))).collect();
+        let g = Grade::of(&skin, None);
+        for t in 1..20 {
+            let (p, z) = (street[0].0.lerp(street[1].0, t as f32 / 20.0), street[0].1 + (street[1].1 - street[0].1) * t as f32 / 20.0);
+            assert!((g.at(p) - z).abs() < 0.15, "at the street {p}: {} for {z}", g.at(p));
+        }
+        for (p, z) in skin.open.iter().map(|e| e[0]) {
+            assert!((g.at(p) - z).abs() < 0.35, "at the open edge {p}: {} for {z}", g.at(p));
+            assert!((z - land.height(p)).abs() < 0.6, "the edge {p} stands {:.2} off the land", z - land.height(p));
+        }
+        for (c, r) in [pond, court] {
+            let around: Vec<f32> = (0..16).map(|k| g.at(c + Vec2::from_angle(k as f32 * 0.3927) * r)).chain([g.at(c)]).collect();
+            let (lo, hi) = around.iter().fold((f32::MAX, f32::MIN), |(lo, hi), z| (lo.min(*z), hi.max(*z)));
+            assert!(hi - lo < 0.01, "a level part leans by {}", hi - lo);
+            assert!((lo - land.height(c)).abs() < 1.0, "it lies {} off the land", lo - land.height(c));
+        }
+        let lawn = at + Vec2::new(24.0, 30.0);
+        assert!((g.at(lawn) - land.height(lawn)).abs() < 0.9 && !g.is_level(), "the lawn {} off the land", g.at(lawn) - land.height(lawn));
+        // A level part takes its own rise out of the slope around it: beside it
+        // the lawn is about twice as steep as the hill, no more.
+        let hill = (0..46 * 26).map(|k| at + Vec2::new((k % 46) as f32 * 2.0 - 45.0, (k / 46) as f32 * 4.0)).map(|p| Vec2::new(land.height(p + Vec2::X) - land.height(p - Vec2::X), land.height(p + Vec2::Y) - land.height(p - Vec2::Y)).length() * 0.5).fold(0.0f32, f32::max);
+        assert!(g.steepest() < hill * 2.5, "steepest {} on a hill that climbs {hill} at most", g.steepest());
+    }
+
+    /// [r46-parks] A strip of park between houses that stand eight meters over
+    /// the land, as its street does, is no pit; beside one lot high over the
+    /// rest it climbs toward it, and leaves the rest to the wall.
+    #[test]
+    fn a_park_meets_the_lots_beside_it() {
+        let land = Landscape::generate(&LandscapeParams { relief: 0.0, ..Default::default() });
+        let z = land.height(Vec2::ZERO).max(PAD_FLOOR);
+        let lot = [Vec2::new(0.0, 0.0), Vec2::new(30.0, 0.0), Vec2::new(30.0, 70.0), Vec2::new(0.0, 70.0)];
+        let plots = |level: f32| vec![GradedPlot { outline: &lot, footing: None, level }];
+        let edge = |a: Vec2, b: Vec2, z: f32| [(a, z), (b, z)];
+        let sides = |l: f32, r: f32| vec![edge(lot[0], lot[3], l), edge(lot[1], lot[2], r)];
+        let filled = Skin { plots: plots(z + 8.0), streets: vec![edge(lot[0], lot[1], z + 8.0)], beside: sides(z + 8.0, z + 8.0), land: Some((&land, 1)), ..Default::default() };
+        let g = Grade::of(&filled, None);
+        let low = (1..14).flat_map(|i| (1..34).map(move |j| Vec2::new(i as f32 * 2.0, j as f32 * 2.0))).map(|p| g.at(p) - z).fold(f32::MAX, f32::min);
+        assert!(low > 5.5, "it sinks to {low} m over the land");
+        let one = Skin { plots: plots(z), streets: vec![edge(lot[0], lot[1], z)], beside: sides(z + 8.0, z), open: vec![edge(lot[2], lot[3], z)], land: Some((&land, 1)), ..Default::default() };
+        let g = Grade::of(&one, None);
+        let (high, far) = (g.at(Vec2::new(0.5, 35.0)) - z, g.at(Vec2::new(29.5, 35.0)) - z);
+        assert!((2.0..6.5).contains(&high) && far.abs() < 2.0 && far < high * 0.5, "{high} m beside the high lot, {far} m beside the low one");
+        assert!(g.steepest() < 0.5, "steepest {}", g.steepest());
     }
 }
