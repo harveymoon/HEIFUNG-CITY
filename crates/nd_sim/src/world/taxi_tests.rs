@@ -382,3 +382,31 @@ fn the_wait_is_reckoned_at_the_pace_cabs_really_make() {
     assert!(slow.is_none_or(|o| o.minutes > quick.minutes * 2.0), "no promise of a quick cab: {:?} vs {}", slow.map(|o| o.minutes), quick.minutes);
     assert!(w.cab_reach() <= 2.0 * taxi::MAX_PICKUP_ETA + 1.0, "cabs sent only as far as they get in time: {}", w.cab_reach());
 }
+
+/// [r45-apart] Two cabs that come to a rank in the same minute stand one behind the
+/// other, and not in the car parked there.
+#[test]
+fn cabs_at_a_rank_stand_one_behind_the_other() {
+    let (mut w, shop) = town();
+    w.build_taxi_company(yard_lot(&w), "Test Cabs".into()).expect("a yard");
+    finish_all(&mut w);
+    run(&mut w, 15);
+    let ids: Vec<taxi::CabId> = w.taxis.cabs.keys().take(2).collect();
+    assert_eq!(ids.len(), 2, "two cabs");
+    let (seg, pt) = w.building_lot(shop).map(|l| (l.car_segment.unwrap(), l.car_point)).unwrap();
+    let (lane, s, _) = w.traffic.net.nearest_lane_on(seg, pt).unwrap();
+    let end = w.traffic.net.lanes[lane as usize].length - 1.0;
+    w.traffic.parked.lanes.insert(lane, vec![(s - 2.0, s + 2.8)]);
+    let mut at = Vec::new();
+    for &id in &ids {
+        let car = w.traffic.spawn_car(CitizenId::default(), None, vec![lane], s, end, 0);
+        w.traffic.cars[car].errand = crate::vehicle::Errand::Taxi(id);
+        let cab = &mut w.taxis.cabs[id];
+        (cab.place, cab.job) = (CabPlace::Road(car), CabJob::ToRank { rank: shop });
+        w.cab_arrived(car, id);
+        let (_, pos, _) = w.taxis.cabs[id].place.at_curb().expect("at the curb");
+        at.push(w.traffic.net.lanes[lane as usize].project(pos).0);
+    }
+    assert!((at[0] - at[1]).abs() >= crate::traffic::CAR_LENGTH, "apart: {at:?}");
+    assert!(at.iter().all(|a| a + 2.2 <= s - 2.0 || a - 2.2 >= s + 2.8), "nor in the parked car ({s:.1}): {at:?}");
+}

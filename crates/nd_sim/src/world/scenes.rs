@@ -9,7 +9,7 @@
 //! sidewalk side and never stands in a traffic lane. [r45-crew] Cars park there
 //! too: it takes the nearest stretch without any, and where the row is full, one
 //! with few of them, which are moved to other places (`engine_place`); nobody
-//! parks there while it stands (`clear_of_scenes`). A fire
+//! parks there while it stands (`clear_of_others`). A fire
 //! still burning hard (`SECOND_ALARM`) once the first engine is on its way
 //! sounds a second alarm: the nearest other free engine comes too, with its
 //! own crew and hose line, pulls in `SECOND_ENGINE_GAP` behind the first,
@@ -93,16 +93,12 @@ impl World {
         let along = |p: Vec2| (p - a).dot(d);
         let cars = self.vehicles.cars.iter().filter_map(|(id, c)| Some((id, c.spot()?))).filter(|(_, s)| s.kind.on_street() && s.segment == Some(seg) && s.side == side);
         let mut out: Vec<AtCurb> = cars.map(|(id, s)| AtCurb { at: along(s.pos), half: super::cars::PARKED_HALF_LEN, car: Some(id) }).collect();
-        // Food trucks at their pitch, and other units pulled in there.
-        let trucks = self.food_trucks.trucks.values().filter_map(|t| match t.place {
-            crate::food_trucks::TruckPlace::Pitch { pitch, .. } => Some((pitch.pos, 4.0)),
-            _ => None,
-        });
-        let units = self.services.units.values().filter(|u| u.car.is_none() && u.out() && u.kind != UnitKind::FireEngine).map(|u| (u.pos, 3.5));
+        // Everybody else who stands there: food trucks, trucks unloading, cabs, police.
         let line = (self.roads.segment(seg).half_width() - 1.15) * if side == 0 { 1.0 } else { -1.0 };
         let len = a.distance(b);
         let here = |p: Vec2| ((p - a).dot(d.perp()) - line).abs() < 1.5 && (0.0..=len).contains(&along(p));
-        out.extend(trucks.chain(units).filter(|(p, _)| here(*p)).map(|(p, half)| AtCurb { at: along(p), half, car: None }));
+        let others = self.traffic.at_curbs.get(&seg).into_iter().flatten();
+        out.extend(others.filter(|z| here(z.pos)).map(|z| AtCurb { at: along(z.pos), half: z.half_len, car: None }));
         out
     }
 

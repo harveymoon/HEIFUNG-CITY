@@ -140,7 +140,24 @@ Citizens are rendered from their simulated positions every frame.
   queue moves (the zip), and two cars side by side each wanting the other's lane swap places.
   A change is drawn as a glide: the sideways offset eases along a half cosine over 2.5-3 s of
   driving (8 to 45 m) with the nose along it. Cars already in the junction count against the
-  room on its exit, so a run of cars cannot fill the box behind a standing tail. Traffic physics runs 1.5 seconds per sim minute so a car at 50 km/h
+  room on its exit, so a run of cars cannot fill the box behind a standing tail.
+  [r45-apart] **No two vehicles in one place.** A lane lists a vehicle by its front bumper, but a
+  bus, a truck or a car that has just turned still lies on the lanes it came along. After every
+  substep `Traffic::find_tails` (`traffic/body.rs`) looks up how far along each lane the rearmost
+  body reaches back; whoever comes up behind, turns in after it or changes lanes there sees that
+  tail (`last_on`). A lane change with no gap for it by the end of a short piece of street is put
+  off to the next piece, whose lanes go on side by side (`put_off`): it was made into the queue, or
+  waited for in the lane. A way around by the lane beside counts only with a gap there now. The gap
+  that drivers leave for someone (the zip, a car pulling out) is held by those on up to eight lanes
+  before it as well, if they will drive on that lane (`Claims`), or on a street laid in pieces of a
+  dozen meters nobody saw it in time. The world tells the traffic who is parked along each lane
+  (`World::parked_in_lanes`): nobody pulls in there, squeezes past a left turner there, is pushed
+  there after a scrape or makes way for a siren into a parked car. Cabs, vans, police cars and
+  ambulances go for a free place at the curb (`aim_for_curbs`, `free_place`), nobody parks where one
+  of them stands (`Traffic::at_curbs`), and no parked car reaches onto a crosswalk
+  (`CLEAR_OF_CROSSWALK`). Vehicles standing in another, of 1,000 on the road, over three hours:
+  hk_d40 45 to 13, dc2_d68 48 to 17, island_d108 35 to 14 (big82 52 to 54: nearly all of them one
+  old pile-up at the end of a highway). Traffic physics runs 1.5 seconds per sim minute so a car at 50 km/h
   moves at a believable pace on screen at 1x; trips therefore take sim-time tens of
   minutes, the usual city-builder compromise. Right-hand traffic; lane sets are centred
   on the road; junction curves stay inside the junction; cars refuse to enter a
@@ -1455,7 +1472,10 @@ Citizens are rendered from their simulated positions every frame.
   the junction's start, `Feet::straight_on`; [r29-cycling fix 2] it held only riders moving off
   from a stand, and right hooks fell 10-18%; [fix 3] and while one waits at the red to go straight
   on: the traffic moves before the riders in a tick, so a hold set as the rider rode in came a
-  tick late for the cars turning at the green's start). Riding over a crosswalk a rider gives way to walkers
+  tick late for the cars turning at the green's start; [r45-apart] a driver kept waiting so for
+  `TURN_GAP_WAIT_S` with room to drive on goes first, as at a crosswalk full of walkers: the
+  riders stop at their line until it is through (`World::turner_goes`). Before that a stream of
+  bikes held one lane in Hong Kong for 15 minutes at a time). Riding over a crosswalk a rider gives way to walkers
   in its line and to those walking toward it within a tick's walk more (`crossing_in_path`). A
   leading walk interval: at a signalled junction, each green starts with the walk light on and
   the turns out over a crosswalk someone on foot waits at held `LEADING_WALK_S` (4 s), so walkers
@@ -2549,7 +2569,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   takes the fire over. Counted in `ServiceStats::second_alarms_*`.
 - **Lights and sirens, and car chases** (`traffic/siren.rs`, `world/chases.rs`): drivers up to
   60 m ahead of an emergency vehicle on its lane or the next lane of its route (and oncoming drivers
-  on a lane it overtakes in) pull right, onto the kerb edge from a kerb lane, and slow to a crawl,
+  on a lane it overtakes in) pull right, onto the kerb edge from a kerb lane ([r45-apart] beside
+  parked cars, or someone who has not moved over, only as far as there is room), and slow to a crawl,
   stopping once it is within 20 m; drivers about to cross a junction it is running against the light
   hold at the line. Whether a driver does is temperament (`traffic::pulls_over`: from compliance and
   drink; about 95% of ordinary drivers, ~75% of the reckless, fewer drunks, no takeover crew).

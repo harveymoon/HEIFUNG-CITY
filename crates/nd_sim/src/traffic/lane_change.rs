@@ -8,6 +8,14 @@ use super::*;
 /// for the change before the junction's solid line, no more.
 const BUS_LANE_TURN_IN: f32 = SOLID_LINE_MAX + 20.0;
 
+/// [r45-apart] A driver who has not found a gap by the time they would have to
+/// brake for the end of their lane this hard (m/s²) puts the change off.
+const PUT_OFF_BRAKE: f32 = 1.5;
+/// But only while this much of the street is left to change lanes on, meters:
+/// the last stretch before a junction, where the line is solid, and room for a
+/// change before it.
+const PUT_OFF_ROOM: f32 = SOLID_LINE_MAX + 30.0;
+
 impl Traffic {
     /// [r42-transit] May car `id` move over into `target` now, if that is a
     /// bus lane: a bus and lights and sirens always; anyone else only where
@@ -42,7 +50,9 @@ impl Traffic {
             }
             behind = Some(o);
         }
-        let leader = ahead.map(|l| (l, self.cars[l].s - s - self.cars[l].length()));
+        // ([r45-apart] Or the tail of one who has driven on.)
+        let over = || self.tails.get(&lane).copied().filter(|t| t.1 != skip && self.cars.contains_key(t.1)).map(|(tail, c)| (c, tail - s));
+        let leader = ahead.map(|l| (l, self.cars[l].s - s - self.cars[l].length())).or_else(over);
         let follower = if let Some(f) = behind {
             Some((f, s - self.cars[f].s - len))
         } else {
@@ -98,10 +108,7 @@ impl Traffic {
         let len = self.net.lanes[target as usize].length;
         let c = &mut self.cars[id];
         match new_route {
-            Some(r) => {
-                c.route = r;
-                c.idx = 0;
-            }
+            Some(r) => c.go_by(&self.net, r),
             None => c.idx += 1,
         }
         c.s = c.s.min(len);
@@ -145,7 +152,9 @@ impl Traffic {
                     let gap = self.cars[l].s - c.s - self.cars[l].length();
                     let through = self.next_turn(c).is_some_and(|t| t >= 0) && self.net.lanes[c.route[c.idx + 1] as usize].permitted;
                     let at_junction = self.net.node_intersection.get(lane.end_node.0 as usize).and_then(|&i| self.net.intersections.get(i)).is_some_and(|i| i.approaches >= 3);
-                    if c.bus.is_none() && through && at_junction && c.v < PASS_MAX_SPEED && gap < 30.0 && c.s < lane.length - CROSSING_SETBACK - 6.0 && self.waiting_left(lane, l) {
+                    // ([r45-apart] Not where cars are parked along the way there.)
+                    let free = !self.parked_between(c.route[c.idx], c.s - c.length(), lane.length);
+                    if c.bus.is_none() && through && at_junction && free && c.v < PASS_MAX_SPEED && gap < 30.0 && c.s < lane.length - CROSSING_SETBACK - 6.0 && self.waiting_left(lane, l) {
                         self.cars[id].passing = true;
                     }
                 }
@@ -169,7 +178,18 @@ impl Traffic {
                 // (Retried every `SOLID_RETRY` when there was no other way;
                 // a longer back-off from elsewhere does not hold it at the
                 // line.)
-                if solid && !(c.cooldown > 0.0 && c.cooldown <= SOLID_RETRY) {
+                // [r45-apart] No gap by the end of this piece of the street, whose
+                // lanes go on side by side: it drives on and changes there.
+                let retrying = c.cooldown > 0.0 && c.cooldown <= SOLID_RETRY;
+                let near_end = solid || lane.length - c.s < c.v * c.v / (2.0 * PUT_OFF_BRAKE) + 8.0;
+                if near_end && !((!solid || retrying) && self.change_ok(id, target, safe_brake).is_some()) {
+                    if let Some(way) = self.put_off(id) {
+                        self.cars[id].go_by(&self.net, way);
+                        continue;
+                    }
+                }
+                let c = &self.cars[id];
+                if solid && !retrying {
                     // Not in the lane its turn needs by the solid line: it
                     // carries on in its own lane and finds another way (it
                     // misses the turn) rather than stopping at the line to
@@ -199,8 +219,7 @@ impl Traffic {
                             }
                             m.buses += c.bus.is_some() as u64;
                             let c = &mut self.cars[id];
-                            c.route = route;
-                            c.idx = 0;
+                            c.go_by(&self.net, route);
                             c.remember_avoided(target);
                             continue;
                         }
@@ -252,6 +271,44 @@ impl Traffic {
                 break;
             }
         }
+    }
+
+    /// [r45-apart] The way of car `id` with the lane change it is waiting to make
+    /// put off to the next piece of the street, if its own lane goes on there
+    /// beside the one it wants, with room left to change (`PUT_OFF_ROOM`). A
+    /// highway is laid in pieces of ten to forty meters: drivers stopped at the
+    /// end of one of them, in the lane, for a gap beside them, and of two who
+    /// wanted each other's lane each drove through the other.
+    fn put_off(&self, id: CarId) -> Option<Vec<LaneId>> {
+        let c = &self.cars[id];
+        let (net, here) = (&self.net, c.route[c.idx]);
+        if net.rings.circulating.contains(&here) {
+            return None;
+        }
+        // Past the lanes it steps into beside, and over the joint after them.
+        let after = |mut k: usize| {
+            while net.lanes[c.route[k - 1] as usize].is_beside(*c.route.get(k)?) {
+                k += 1;
+            }
+            Some((k + 1, *c.route.get(k + 1)?))
+        };
+        let (first, on) = after(c.idx + 1)?;
+        let (over, steps) = net.over_the_joint(here, on)?;
+        let (mut own, mut k, mut to, mut room) = (steps[0], first, on, 0.0);
+        while own != to {
+            let last = k + 1 == c.route.len();
+            room += if last { c.s_end } else { net.lanes[to as usize].length };
+            if room >= PUT_OFF_ROOM {
+                break;
+            }
+            let (k2, to2) = after(k + 1)?;
+            own = net.over_the_joint(own, to2)?.1[0];
+            (k, to) = (k2, to2);
+        }
+        let mut way = vec![here, over];
+        way.extend(steps);
+        way.extend_from_slice(&c.route[first + 1..]);
+        Some(way)
     }
 
     /// Two stopped cars side by side, each waiting at the end of its lane

@@ -12,7 +12,7 @@ impl World {
                 if let Some((goal, s_end, _)) = self.traffic.net.nearest_lane_on(seg, pt) {
                     if self.traffic.redirect(car_id, goal, s_end) {
                         self.traffic.cars[car_id].errand = Errand::Return(b);
-                        self.traffic.pull_in(car_id, 45.0);
+                        self.traffic.pull_in_queued(car_id, 45.0);
                         return;
                     }
                 }
@@ -347,13 +347,19 @@ impl World {
             }
             for k in slots {
                 let o = self.kerb_option(k, target, true);
-                if k.pos.distance(pos) < 14.0 {
-                    // Right here: pull in.
+                // [r45-apart] (To where its front will stand, not its middle.)
+                let ahead = Vec2::from_angle(k.heading);
+                let front = k.pos + ahead * (crate::traffic::CAR_LENGTH * 0.5);
+                let here = k.pos.distance(pos) < 14.0;
+                // Right here: pull in. ([r45-apart] A few meters on: drive there first.)
+                if here && (front - pos).dot(ahead) < 1.5 {
                     options.push((o, 0.0, None));
                     continue;
                 }
-                if let Some((way, m)) = self.way_to_park(car_id, (k.segment, k.pos)) {
-                    options.push((o, m / drive, Some(way)));
+                match self.way_to_park(car_id, (k.segment, front)) {
+                    Some((way, m)) if !here || m < 20.0 => options.push((o, m / drive, Some(way))),
+                    _ if here => options.push((o, 0.0, None)),
+                    _ => {}
                 }
             }
             // [r18-parking] And the spaces buildings let. The cheapest three

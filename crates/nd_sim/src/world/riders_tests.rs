@@ -1903,3 +1903,38 @@ fn riders_each_in_the_way_of_the_next_all_get_away() {
     let left = ids.iter().filter(|&&id| w.citizens[id].activity.is_traveling() && w.citizens[id].pos.distance(middle) < radius + 5.0).count();
     assert_eq!(left, 0, "of {} riders, still in the ring", ids.len());
 }
+
+/// [r45-apart] A driver who has waited `TURN_GAP_WAIT_S` to turn right across a stream of
+/// bikes that never ends goes before the next of them (in Hong Kong one stood there for
+/// 15 minutes, the queue behind it back to the corner before).
+#[test]
+fn a_driver_held_by_a_stream_of_bikes_gets_to_turn_right() {
+    let mut w = town();
+    let (cr, k, ap, centre, out) = arm(&w);
+    let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+    let net = &w.traffic.net;
+    let right = net.intersections[k].connectors.iter().find(|&&(l, a)| a == ap && net.lanes[l as usize].turn > 0).expect("a right turn").0;
+    let (from, on) = (net.lanes[right as usize].prev[0], net.lanes[right as usize].next[0]);
+    let (len, end) = (net.lanes[from as usize].length, net.lanes[on as usize].length * 0.5);
+    let car = w.traffic.spawn_car(CitizenId::default(), None, vec![from, right, on], len - 30.0, end, 0);
+    let id = w.citizens.keys().next().unwrap();
+    let seed = seeds(|c, _| c > 0.85, 1)[0];
+    let path = shoulder(&w, centre, out, mid_out + CROSSWALK_HALF + 6.0, -80.0);
+    let (mut waited, mut turned): (f32, bool) = (0.0, false);
+    for _ in 0..120 {
+        // There is always one more riding straight in.
+        rider(&mut w, id, seed, path.clone());
+        run(&mut w, 1);
+        let c = &w.traffic.cars[car];
+        turned = c.route[c.idx] == right && c.s > 4.0 || c.route[c.idx] == on;
+        if turned {
+            break;
+        }
+        if matches!(w.traffic.stop_reason(car), crate::traffic::StopReason::Pedestrians { .. }) {
+            waited = waited.max(c.stalled);
+        }
+    }
+    assert!(turned, "it got to turn (it gave way for {waited:.0} s)");
+    assert!(waited >= crate::crossing_rule::TURN_GAP_WAIT_S - 5.0, "after giving way for a while: {waited:.0} s");
+    assert!(w.peds.rider_wait_why[WaitWhy::Turner as usize] > 0, "a rider let it go first");
+}

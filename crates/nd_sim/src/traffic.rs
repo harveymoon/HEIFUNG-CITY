@@ -31,6 +31,7 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 
 mod arrows;
+mod body;
 mod build;
 mod conflict;
 pub use conflict::{Conflict, ConflictKind, JunctionKind, YieldRule, YieldSample};
@@ -335,6 +336,17 @@ pub struct DriveIn {
     pub length: f32,
 }
 
+/// [r45-apart] Who is parked along the lanes: from tail to front along each,
+/// for the lanes as they were laid at `laid` (`LaneNetwork::version`).
+#[derive(Clone, Debug, Default)]
+pub struct Parked {
+    pub lanes: crate::hash::FastMap<LaneId, Vec<(f32, f32)>>,
+    pub laid: u64,
+    /// Whoever stands at a curb in no parking slot: food trucks trading, cabs,
+    /// police cars and ambulances.
+    pub others: Vec<(SegmentId, SceneZone)>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Traffic {
     #[serde(skip)]
@@ -403,6 +415,18 @@ pub struct Traffic {
     /// (`room_for_bikes`).
     #[serde(skip)]
     pub bikes: crate::hash::FastMap<LaneId, Vec<(f32, f32)>>,
+    /// [r45-apart] The cars parked along the streets, set by the world before
+    /// every step (`World::parked_in_lanes`).
+    #[serde(skip)]
+    pub parked: Parked,
+    /// [r45-apart] Who stood at the curb after the last step, by street, for
+    /// whoever looks for a place to park there.
+    #[serde(skip)]
+    pub at_curbs: crate::hash::FastMap<SegmentId, Vec<SceneZone>>,
+    /// [r45-apart] Where the bodies of vehicles that have driven on still lie
+    /// (`traffic/body.rs`).
+    #[serde(skip)]
+    tails: body::Tails,
     /// [insight] What happened to vehicles since the world last drained
     /// them, for their history (`crate::insight`): street pieces driven
     /// onto, re-plans and why. Recording only.
@@ -627,12 +651,14 @@ impl Traffic {
             crate::prof!("tr_plan_offlaw", self.plan_offlaw(dt));
             // [scene] Fire engines at the kerb, tow trucks at work.
             let zones = crate::prof!("tr_scene_zones", self.scene_zones());
+            crate::prof!("tr_tails", self.find_tails());
             let accs = crate::prof!("tr_plan_substep", self.plan_substep(dt, &claims, &zones));
             crate::prof!("tr_apply_steps", self.apply_steps(accs, dt));
             for b in self.bikes.values_mut().flatten() {
                 b.0 += b.1 * dt;
             }
             crate::prof!("tr_yield_to_sirens", self.yield_to_sirens(dt));
+            crate::prof!("tr_tails", self.find_tails());
             crate::prof!("tr_pull_out_waiting", self.pull_out_waiting(dt));
             crate::prof!("tr_lane_changes", self.lane_changes());
             crate::prof!("tr_advance_lanes", self.advance_lanes(&mut arrived));
@@ -648,6 +674,7 @@ impl Traffic {
             self.player_clock += dt;
         }
         crate::prof!("tr_reroute_stalled", self.reroute_stalled(seconds));
+        self.at_curbs = self.find_at_curbs();
         self.adapt_clock += seconds;
         if self.adapt_clock >= ADAPT_SECONDS {
             self.adapt_clock = 0.0;
