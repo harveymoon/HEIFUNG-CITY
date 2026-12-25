@@ -67,10 +67,11 @@ fn a_streets_walkers_take_both_of_its_sidewalks() {
     }
 }
 
-/// Two friends set off from the same door for the park, 600 m on: a step
+/// Two friends set off from the same door for the park, 600 m on: `TOGETHER`
 /// apart, one beside the other, most of the way (they used to walk one inside
 /// the other or one behind the other, each at the pace of the slower). So do
-/// two who, alone, would walk at either edge of the sidewalk.
+/// two who, alone, would walk at either edge of the sidewalk, 1.2 m from each
+/// other.
 #[test]
 fn friends_walk_side_by_side() {
     let (city, park) = long_street();
@@ -100,7 +101,7 @@ fn walk_side_by_side(mut w: World, park: BuildingId, seeds: [u64; 2]) {
         assert!(w.citizens[id].activity.is_traveling() && w.citizens[id].mode == TravelMode::Walk, "on foot: {:?}", w.citizens[id].activity);
     }
     w.walk_together(two[0], two[1]);
-    let (mut minutes, mut beside) = (0, 0);
+    let mut apart: Vec<Vec2> = Vec::new();
     for _ in 0..200 {
         run(&mut w, 1);
         let (a, b) = (&w.citizens[two[0]], &w.citizens[two[1]]);
@@ -112,10 +113,10 @@ fn walk_side_by_side(mut w: World, park: BuildingId, seeds: [u64; 2]) {
             continue;
         }
         let (rel, dir) = (b.pos - a.pos, Vec2::from_angle(a.heading));
-        minutes += 1;
-        beside += (rel.dot(dir).abs() < 1.2 && (0.5..1.2).contains(&rel.perp_dot(dir).abs())) as u32;
+        apart.push(Vec2::new(rel.dot(dir), rel.perp_dot(dir)).abs());
         assert!(rel.length() > 0.4, "one inside the other at {}", a.pos);
     }
-    assert!(minutes > 30, "{seeds:?}: a walk of {minutes} minutes");
-    assert!(beside * 10 >= minutes * 8, "{seeds:?}: side by side {beside} of {minutes} minutes");
+    let beside = apart.iter().filter(|r| r.x < 1.2 && (r.y - crate::pedestrians::TOGETHER).abs() < 0.35).count();
+    assert!(apart.len() > 30, "{seeds:?}: a walk of {} minutes", apart.len());
+    assert!(beside * 10 >= apart.len() * 8, "{seeds:?}: side by side {beside} of {} minutes: {apart:.1?}", apart.len());
 }

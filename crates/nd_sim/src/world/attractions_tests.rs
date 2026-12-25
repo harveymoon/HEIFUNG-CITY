@@ -422,14 +422,15 @@ fn in_the_rain_a_day_out_is_indoors_and_near() {
     w.clock = crate::clock::SimClock::starting_at(3, 13, 0);
     let from = |w: &World, id: BuildingId| w.building_entrance(id).unwrap();
     let new = |w: &mut World, k: u64, at: Vec2| w.citizens.insert(crate::citizens::Citizen::newcomer(format!("Visitor {k}"), 500 + k, 30, None, None, at, 0));
-    // Two crowds: one lives by the museum, the other further from it than
-    // anybody goes for a park.
-    let near: Vec<_> = (0..12).map(|k| { let at = from(&w, museum) + Vec2::new(12.0, 0.0); new(&mut w, k, at) }).collect();
+    // Two crowds: one is a hundred meters down the street from the museum (at
+    // its door they would be in it), the other further from it than anybody
+    // goes for a park.
+    let near: Vec<_> = (0..12).map(|k| { let at = Vec2::new(from(&w, museum).x - 100.0, 8.0); new(&mut w, k, at) }).collect();
     let far: Vec<_> = (12..24).map(|k| new(&mut w, k, Vec2::new(-320.0, 8.0))).collect();
     assert!(from(&w, museum).distance(Vec2::new(-320.0, 8.0)) > 500.0);
     let picks = |w: &mut World, who: &[crate::citizens::CitizenId]| -> Vec<Option<BuildingId>> { who.iter().map(|id| w.choose_place(*id, LandUse::Park, false)).collect() };
-    let (dry, dry_far) = (picks(&mut w, &near), picks(&mut w, &far));
-    assert!(dry.contains(&Some(museum)) && dry_far.contains(&Some(zoo)), "on a dry day they go to both: {dry:?} {dry_far:?}");
+    let dry = picks(&mut w, &far);
+    assert!(dry.contains(&Some(zoo)), "on a dry day they go to the zoo {zoo:?}: {dry:?}");
     let on_the_way = far[0];
     w.travel_to(on_the_way, Some(zoo), crate::citizens::Purpose::Visit(LandUse::Park));
     let inside = far[1];

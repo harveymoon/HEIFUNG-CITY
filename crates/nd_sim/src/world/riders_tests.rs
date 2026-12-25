@@ -1864,9 +1864,9 @@ fn a_rider_held_for_room_does_not_walk_into_the_queue_that_held_it() {
 }
 
 /// [r45-crowd] Riders each in the way of the next, all the way around: streams
-/// that cross without a light where every way on is full. Out of patience they
-/// go on among each other, and all get away; at one such crossing of Harvey's
-/// big city 1,300 riders stood in line for good.
+/// that cross without a light where every way on is full. They go on among each
+/// other, and all get away; at one such crossing of Harvey's big city 1,300
+/// riders stood in line for good.
 #[test]
 fn riders_each_in_the_way_of_the_next_all_get_away() {
     let mut w = town();
@@ -1881,24 +1881,19 @@ fn riders_each_in_the_way_of_the_next_all_get_away() {
     });
     assert!(row.iter().all(|&n| n >= rows), "both places abreast are full: {row:?} of {rows}");
     row = [0; 2];
-    let start: Vec<Vec2> = ids.iter().enumerate().map(|(k, &id)| {
+    for (k, &id) in ids.iter().enumerate() {
         let n = &mut row[bike_slot(id, 0) as usize];
         let first = std::f32::consts::TAU * *n as f32 / rows as f32;
         *n += 1;
         // Three quarters of the way around, and out.
         let mut path: Vec<Vec2> = (0..=40).map(|j| middle + Vec2::from_angle(first + j as f32 * 0.12) * radius).collect();
         path.push(middle + (path[40] - middle) * 12.0);
-        let at = path[0];
         rider(&mut w, id, 1 + k as u64, path);
         // (Under way, not just out of a door.)
         if let Activity::Traveling { idx, .. } = &mut w.citizens[id].activity {
             *idx = 1;
         }
-        at
-    }).collect();
-    run(&mut w, 3);
-    let stood = ids.iter().zip(&start).filter(|(&id, at)| w.citizens[id].pos.distance(**at) < 0.5).count();
-    assert!(stood > ids.len() / 2, "each in the way of the next: {stood} of {} stand", ids.len());
+    }
     run(&mut w, 60);
     let left = ids.iter().filter(|&&id| w.citizens[id].activity.is_traveling() && w.citizens[id].pos.distance(middle) < radius + 5.0).count();
     assert_eq!(left, 0, "of {} riders, still in the ring", ids.len());

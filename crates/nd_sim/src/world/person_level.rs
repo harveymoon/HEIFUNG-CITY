@@ -188,7 +188,7 @@ impl World {
     fn platform_under(&self, c: &Citizen, pos: Vec2) -> Option<f32> {
         let (Activity::Waiting { .. }, Some(crate::transit::TransitLeg::Rail { board, .. })) = (&c.activity, c.transit.map(|t| t.leg)) else { return None };
         let b = self.buildings.get(board)?;
-        let [p, q] = b.rail.as_ref()?.platform;
+        let [p, q] = b.rail.as_ref()?.waiting_line();
         (crate::geom::project_on_segment(pos, p, q).1.distance(pos) < 4.0).then(|| self.lot_pad(b.lot) + crate::rail::PLATFORM_TOP)
     }
 
@@ -665,19 +665,23 @@ impl World {
         !self.walk.raised.is_empty() && (self.walk.level_at_node(from) > 0.0 || self.walk.level_at_node(to) > 0.0)
     }
 
-    /// [r4-crossings] A cyclist on a footbridge's stairs or deck, or
-    /// [r45-crowd] anywhere on the walkers' way (`leg_on_walk_graph`): the
-    /// bike is wheeled there (`step_rider` slows them to a walk and gives them
-    /// a walker's place), so the figure is drawn on foot, not riding up the
-    /// steps.
-    /// And who stands by the bike at a door, with no room in the street yet.
+    /// [r45-crowd] Is the leg `from`..`to` of the walkers' way one the bike is
+    /// walked over: up a footbridge, or over a crosswalk?
+    pub(super) fn wheels_over(&self, from: Vec2, to: Vec2) -> bool {
+        self.leg_raised(from, to) || self.walk.crossing_between(from, to).is_some()
+    }
+
+    /// [r4-crossings] A cyclist on a footbridge's stairs or deck (a raised
+    /// walkway leg): the bike is wheeled there (`step_rider` slows them to
+    /// a walk), so the figure is drawn on foot, not riding up the steps.
+    /// [r45-crowd] And who walks it over a crosswalk or past a queue, or
+    /// stands by it (at a door, with no room in the street yet). Along the
+    /// sidewalk to the stairs they ride.
     pub fn wheeling_bike(&self, id: CitizenId) -> bool {
-        match self.citizens.get(id).map(|c| (c.mode, &c.activity)) {
-            Some((crate::citizens::TravelMode::Bike, Activity::Traveling { path, idx, .. })) => {
-                self.peds.riders.get(&id).is_some_and(|r| r.on_foot.is_some()) || *idx > 0 && *idx < path.len() && self.leg_on_walk_graph(path[*idx - 1], path[*idx])
-            }
-            _ => false,
-        }
+        let Some(c) = self.citizens.get(id).filter(|c| c.mode == TravelMode::Bike) else { return false };
+        let Activity::Traveling { path, idx, .. } = &c.activity else { return false };
+        let at_a_walk = c.pos.distance(c.prev_pos) <= self.config.walk_speed * super::pedestrians::STEP_TO_PLACE;
+        *idx > 0 && *idx < path.len() && self.leg_raised(path[*idx - 1], path[*idx]) || at_a_walk && self.peds.riders.get(&id).is_some_and(|r| r.on_foot.is_some())
     }
 
     /// [r25-roadfix] (A1) Is the leg `from`..`to` a leg of the walk graph
