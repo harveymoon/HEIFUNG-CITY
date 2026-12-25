@@ -265,6 +265,31 @@ fn a_truck_unloads_between_the_parked_cars() {
     assert!(t.cars[truck].inside && t.drive_ins.iter().any(|d| d.car == truck), "no gap: seen turning in at the gate");
 }
 
+/// One that pulls in while it is still moving over from the lane beside stands
+/// along the curb all the same.
+#[test]
+fn one_that_pulls_in_halfway_across_stands_along_the_curb() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-150.0, 0.0), Vec2::new(150.0, 0.0)], 2, 2);
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let street = roads.nearest_street(Vec2::ZERO).unwrap().0;
+    let (inner, outer) = (lane_of(&t, street, Vec2::X, 0), lane_of(&t, street, Vec2::X, 1));
+    let van = t.spawn_car(CitizenId::default(), None, vec![inner], 60.0, 200.0, 0);
+    t.cars[van].v = 6.0;
+    t.change_lane(van, outer, Some(vec![outer]));
+    while t.cars[van].lateral.abs() > LANE_WIDTH * 0.5 {
+        t.step(0.5, 1);
+    }
+    let turned = |t: &Traffic| t.cars[van].heading.sin().abs();
+    assert!(turned(&t) > 0.1, "in the middle of its lane change: {:.2}", turned(&t));
+    t.pull_in_queued(van, 45.0);
+    t.step(1.0, 2);
+    let c = &t.cars[van];
+    assert!(c.entering && turned(&t) < 0.02, "along the curb: {:.2}", turned(&t));
+    assert!((c.pos.y.abs() - t.net.lanes[outer as usize].start().y.abs() - LANE_WIDTH * 0.6).abs() < 0.1, "at the curb: {:?}", c.pos);
+}
+
 /// Two that stop at one place in the same minute stand one behind the other; where
 /// nothing is free, one on its beat gets no place and one at a call stands there.
 #[test]

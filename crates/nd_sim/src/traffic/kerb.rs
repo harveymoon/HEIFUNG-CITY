@@ -30,6 +30,15 @@ const AT_CURB: f32 = LANE_WIDTH * 0.6;
 /// How far along the curb one that stops there looks for a free place, meters.
 const PLACE_REACH: f32 = 60.0;
 
+impl Car {
+    /// [r45-apart] At the curb, and along it: a lane change it was in the middle
+    /// of is over. (It kept the turn of that moment, up to 31 degrees, for as
+    /// long as it stood there.)
+    fn settle_at_curb(&mut self) {
+        (self.lateral, self.glide_from) = (AT_CURB, 0.0);
+    }
+}
+
 impl Traffic {
     pub(crate) fn insert_sorted(&mut self, lane: LaneId, car: CarId) {
         let s = self.cars[car].s;
@@ -197,8 +206,9 @@ impl Traffic {
         c.wait = Wait::Dwell;
         c.reason = c.dwell_reason();
         c.blocked_by = None;
+        c.glide_from = 0.0;
         if kerb {
-            c.lateral = AT_CURB;
+            c.settle_at_curb();
         }
         if kerb && !c.inside {
             let (half, wid) = (c.length() * 0.5, super::hazard::body_width(c) * 0.5);
@@ -295,7 +305,7 @@ impl Traffic {
         if before.is_none() && kerb {
             // Seen from now on, at the curb or pulling away from it.
             c.inside = false;
-            c.lateral = AT_CURB;
+            c.settle_at_curb();
             let at = AtKerb { tail: c.s - c.length(), front: c.s, id, leaving: true };
             line.entry(lane).or_default().push(at);
         }
@@ -409,7 +419,7 @@ impl Traffic {
                 c.wait = Wait::Entering;
                 // Drawn pulled in at the kerb until it can go.
                 if kerb {
-                    c.lateral = AT_CURB;
+                    c.settle_at_curb();
                 }
             }
         }
@@ -452,7 +462,8 @@ impl Traffic {
         }
         c.pos = p;
         c.heading = d.y.atan2(d.x);
-        (c.inside, c.lateral) = (false, AT_CURB);
+        c.inside = false;
+        c.settle_at_curb();
         c.blocked_by = None;
         c.replans = c.replans.saturating_add(1).min(8);
         c.age = 0.0;
