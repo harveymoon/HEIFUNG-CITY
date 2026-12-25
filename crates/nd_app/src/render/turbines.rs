@@ -14,7 +14,7 @@ use nd_sim::{BuildingId, SimEvent};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-use super::{shared_mesh, Materials};
+use super::{shadows_of, shared_mesh, Materials};
 use crate::sim::Sim;
 
 /// Below this share of nameplate the rotors stand still.
@@ -111,9 +111,7 @@ pub(super) fn sync_turbines(
             let tf = Transform::from_xyz(t.pos.x, pad + t.hub, t.pos.y).with_rotation(Quat::from_rotation_y(-(angle + t.phase)));
             for (s, mesh) in &state.meshes {
                 let mut e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mats.surface(*s)), tf, TurbineRotor { phase: t.phase, farm: id }));
-                if s.is_glow() {
-                    e.insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
-                }
+                shadows_of(&mut e, *s);
                 ents.push(e.id());
             }
         }

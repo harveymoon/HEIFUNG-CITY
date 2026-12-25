@@ -715,7 +715,7 @@ pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, dress: &mut super::kit:
         bore_shell(g, &walk, hw, rgba(mul(pal.concrete(0), 0.75)), rgba(mul(pal.concrete(0), 0.5)), rgba(mul(pal.street_lamp, 0.9)));
         return;
     }
-    let kerb_ends = draw_kerbs(cx, g, ri, run, pts, hw, ring_out, (t0, t1));
+    let kerb_ends = draw_kerbs(cx, g, ri, run, pts, hw, (t0, t1));
     if ring_out.is_none() {
         for (start, node) in [(true, run.start_node), (false, run.end_node)] {
             if cx.dead_end(node) {
@@ -1092,7 +1092,7 @@ pub(super) fn kerb_end(cx: &StreetCtx, ri: usize, pts: &[Vec2], hw: f32, side: f
     };
     let e = match cx.corners.trims.get(&(ri, start, side > 0.0)) {
         Some(&e) => e,
-        // (The inside of a small roundabout runs on around.)
+        // (The inside of a traffic circle runs on around.)
         None if cx.ring_out(ri, pts, hw).is_some_and(|out| out != side) => 0.0,
         None => {
             // The run's +1 side is counter-clockwise of the way out where it
@@ -1109,22 +1109,15 @@ pub(super) fn kerb_end(cx: &StreetCtx, ri: usize, pts: &[Vec2], hw: f32, side: f
 /// crosswalk meets them. Returns where each side's kerb begins and ends
 /// (set-backs from the run's two ends), -1 side first.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_kerbs(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, pts: &Vec<Vec2>, hw: f32, ring_out: Option<f32>, (t0, t1): (f32, f32)) -> [(f32, f32); 2] {
+pub(super) fn draw_kerbs(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, pts: &Vec<Vec2>, hw: f32, (t0, t1): (f32, f32)) -> [(f32, f32); 2] {
     let roads = cx.roads;
     let run_cuts: Vec<Cut> = run.nodes.windows(2).filter_map(|w| segment_between(roads, w[0], w[1])).flat_map(|s| cx.cuts.get(&s.0).into_iter().flatten().copied()).collect();
     // Where each side's kerb and pavement begin and end (along the run).
     let mut kerb_ends = [(t0, t1); 2];
-    // [walk-crossings] A circus big enough to have land in the middle has
-    // a pavement round the inside too (G9), the island's lots front it and
-    // people walk it. A small roundabout's inside is its apron.
-    let big_ring = ring_out.is_some() && roads.ring_of_segment(run.first).and_then(|k| roads.rings.get(k)).is_some_and(|r| r.radius >= BIG_RING_RADIUS);
     // [r12-grime] The pavements wear with the street's land value.
     let base = cx.kerb_cols_kit(cx.kit(ri));
     let cols = KerbColours { grime: cx.worth[ri].grime().max(cx.kit(ri).map_or(0.0, |k| k.grime)), ..base };
     for side in [-1.0f32, 1.0] {
-        if ring_out.is_some_and(|o| o != side) && !big_ring {
-            continue;
-        }
         let [(e0, held0), (e1, held1)] = [true, false].map(|start| kerb_end(cx, ri, pts, hw, side, start));
         kerb_ends[(side > 0.0) as usize] = (e0, e1);
         // [sweep-visual] Where the kerb waits for a ramp to clear, the
@@ -1380,13 +1373,10 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super
     }
 }
 
-/// [walk-crossings] A roundabout at least this big (centre to the middle
-/// of its lanes, metres) has a pavement round the inside of its ring.
-pub const BIG_RING_RADIUS: f32 = 40.0;
-
 /// The inner edge of a roundabout: a low, mountable cobbled apron on the
-/// shoulder inside the ring lanes, for long vehicles to cut over; the middle is
-/// land like any other. [r45-pads] Along the ring's own line and at its height,
+/// shoulder inside the ring lanes, for long vehicles to cut over. Behind it the
+/// circle has a sidewalk as it has around its outside, and the middle is land
+/// like any other. [r45-pads] Along the ring's own line and at its height,
 /// piece by piece as its asphalt (flag 34, Alder Circus, 13 m around its ring on
 /// a hillside: at one height it floated over the low side and sank into the high
 /// side, and on a circle of its own it stood apart from the ring's pieces).

@@ -461,6 +461,7 @@ impl FarCells {
             let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
             let r = range(true, switch_at(showing_far));
             let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::from_translation(at), BuildingTag, LodCell { cell: k, far: true }, r, DrawnTris(tris as u32)));
+            shadows_of(&mut e, s);
             if super::weathering::wants_twin(s, weathered) {
                 e.insert(super::weathering::Weathered(s));
             }

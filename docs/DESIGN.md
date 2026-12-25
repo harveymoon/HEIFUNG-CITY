@@ -86,9 +86,12 @@ Citizens are rendered from their simulated positions every frame.
   per lane, 8 m back (a second 25 m further on long approaches), 5.4 m long with 0.4 m shafts
   and filled heads for each allowed movement, so a left-only lane reads apart from a
   straight-and-right one from the top-down camera. Road paint (lane lines, stop lines,
-  zebras, arrows) is its own unlit surface (`Surface::Paint`), full at night and brighter by
-  day, instead of sharing the glow material that is dimmed to a third in daylight and made
-  the markings read dark grey on sunlit asphalt. Junctions with three or more approaches run an
+  zebras, arrows, parking bays, courts) is a surface of its own (`Surface::Paint`): the asphalt's
+  grain under a coat of white, lit, shaded and rained on like the road it lies on, the oil and tire
+  marks running on over it. By night it is a little bright of itself (`daylight.rs`
+  `PAINT_BY_NIGHT`), so that lanes can be told from above where no lamp reaches. (It was unlit, and
+  by night a hundred times as bright as the asphalt beside it.) The plates of road signs are
+  painted steel (`Matte`). Junctions with three or more approaches run an
   actuated signal: opposite approaches share a green (left turns yield to oncoming
   traffic), a green with nobody left to serve is cut after 5 s when another approach
   waits, and phases nobody waits for are skipped. [r29-cycling fix 4] Riders are demand like
@@ -163,8 +166,9 @@ Citizens are rendered from their simulated positions every frame.
   signals and all; roads drawn after it are kept inside and out and join it where they
   meet it. The ring goes down first with a vertex at every join and the arms snap onto
   those vertices. So undo, bulldoze or a radius change in the Edit tool just rebuild.
-  Highways pass over, track is not cut. The middle is open land with a mountable apron
-  along the inner kerb: parcels are cut along the ring's inner edge and any roads inside,
+  Highways pass over, track is not cut. The middle is open land behind a mountable apron,
+  a curb and a sidewalk ([r45-crew] in every circle, also the smallest: people walk there,
+  and most of them hold a lot or more): parcels are cut along that sidewalk and any roads inside,
   so it can be zoned and built on, and rings can nest when the inner one's pavement
   clears the outer one's by a lane and a pavement (partial overlaps are refused).
   Buildings under the ring road come down as for any road works. In the lane network
@@ -2526,14 +2530,21 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   burning building's street, clear of the junctions at either end (18 m, `SCENE_JUNCTION_CLEAR`), up
   whichever side is quicker, and on arrival pulls in to the kerb on the building's side (crossing
   over if it came up the far side), its body flush with the road's edge and nose the way it came, so the crew climbs out on the pavement side; the hose crew stands between
-  the engine and the building, never on the road side (`fire_scene.rs`, `CREW_OFF_ENGINE`). (It used
+  the engine and the building, never on the road side (`fire_scene.rs`, `CREW_OFF_ENGINE`).
+  [r45-crew] Where along the curb goes by what stands there (`engine_place`): as near the front of
+  the building as it can, but up to 7 m further along for every parked car it need not move, and
+  never in a food truck or another engine. Cars still in its way are pushed to the next free places
+  (their owners find them there), so no lane is blocked by an engine standing beside the row; and
+  as long as it stands nobody parks or pulls in where its body is (`clear_of_scenes`,
+  `scene_at_curb`). (It used
   to stand where its route ended, mid-lane and sometimes in the junction, with traffic driving
   through it.) The world tells the traffic each tick what stands at the roadside (`Traffic::scenes`):
   drivers coming up to an engine at work crawl past at 4.5 m/s and ease sideways round its body (up
   to 1.9 m, a little over the centre line), or stop short where there is no room; sirens are not
   held. *Second alarm*: a fire still burning at 0.6 or more once its first engine is on the way
   sounds a second alarm (once a fire): the nearest other free engine comes with its own crew,
-  pulls in 11 m behind the first (`SECOND_ENGINE_GAP`) and each engine at work knocks the fire down,
+  pulls in 14 m or more from the first (`SECOND_ENGINE_GAP`), behind it or ahead, in a short street
+  up to the crosswalk, and each engine at work knocks the fire down,
   so two put it out twice as fast. Either may arrive first; if the first engine is lost the second
   takes the fire over. Counted in `ServiceStats::second_alarms_*`.
 - **Lights and sirens, and car chases** (`traffic/siren.rs`, `world/chases.rs`): drivers up to
@@ -3703,8 +3714,9 @@ trait MindProvider {
   between the corners at its two ends by what each needs; where a street goes on wider or narrower
   the curb runs from the one width to the other, and walkers go out with it (`walk::curb_taper`); a
   highway that goes on as a street is drawn as a street from there on (`runs::continuation`); a
-  sidewalk that meets a road for cars only rounds onto that road's edge; a big traffic circle's
-  inner sidewalk opens for the streets that come out from its middle. The ignored test
+  sidewalk that meets a road for cars only rounds onto that road's edge; a traffic circle has a
+  curb and a sidewalk on both sides, the inner one open for the streets that come out from its
+  middle. The ignored test
   `bare_lanes_of_saved_cities` counts what is left bare in saved cities (`ND_SAVES`).
   Asphalt with lane markings, curbs and paved
   pavements, zebra crossings and stop lines at junctions, signal posts with an arm
@@ -4041,7 +4053,9 @@ trait MindProvider {
 - Drone heat vision (`render/heat.rs`; H, the top bar's Heat button, API `heat_vision`): every
   mesh's material is swapped for a cached stand-in, cold surfaces dim and unlit, people,
   vehicles, drones and fires emitting flat at their temperature (lights and engines hottest,
-  parked cars lukewarm); a `FullscreenMaterial` pass after motion blur and before bloom maps
+  parked cars lukewarm); flames, which have a shader of their own (`flames.wgsl`), are told of the
+  view and are the hottest thing in it, the water of the hoses the coldest, and smoke is left out;
+  a `FullscreenMaterial` pass after motion blur and before bloom maps
   brightness through a teal-magenta-white thermal palette with scanlines, noise, a vignette
   and a reticle, and Bevy's `MotionBlur` smears what moves. Off puts every original back.
   The material swap is shared with the focus views (`render/swap.rs`): one original per

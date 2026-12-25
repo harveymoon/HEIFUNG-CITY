@@ -303,16 +303,12 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
         let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
         let mesh = Mesh3d(meshes.add(mesh));
         let e = if s.is_glow() {
-            let mut e = commands.spawn((mesh, Transform::IDENTITY, BuildingTag, NotShadowCaster, NotShadowReceiver, DrawnTris(tris as u32)));
             // [r39-roads] (PT31-13) The window lights read what a vertex is
             // off its UVs, and only the glow's carry that (`tag_windows`).
             // Marking paint wore them too: its UVs are meters, so faces of
             // it went dark as if they were some building's windows.
-            if s == Surface::Glow {
-                e.insert(MeshMaterial3d(mats.windows.clone()));
-            } else {
-                e.insert(MeshMaterial3d(mats.surface(s)));
-            }
+            let mut e = commands.spawn((mesh, MeshMaterial3d(mats.windows.clone()), Transform::IDENTITY, BuildingTag, DrawnTris(tris as u32)));
+            shadows_of(&mut e, s);
             e.id()
         } else {
             let mut e = commands.spawn((mesh, MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, BuildingTag, DrawnTris(tris as u32)));
@@ -325,6 +321,7 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
             if super::weathering::wants_twin(s, weathered) {
                 e.insert(super::weathering::Weathered(s));
             }
+            shadows_of(&mut e, s);
             e.id()
         };
         entities.push(e);
@@ -334,6 +331,7 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
         for (s, mesh, tris) in r.far_meshes.drain(..) {
             let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
             let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::from_translation(at), BuildingTag, DrawnTris(tris as u32), range.clone(), LodCell { cell: super::far_lod::cell_of(r.key.0), far: true }));
+            shadows_of(&mut e, s);
             if super::weathering::wants_twin(s, weathered) {
                 e.insert(super::weathering::Weathered(s));
             }

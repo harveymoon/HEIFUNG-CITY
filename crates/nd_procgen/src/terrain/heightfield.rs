@@ -335,6 +335,12 @@ pub fn coast_colors(land: &nd_sim::Landscape, palette: &Palette) -> ([f32; 3], [
     (LandColours::for_land(land, palette).sand, shallow, deep)
 }
 
+/// [r45-crew] The mud under the water as the ground mesh has it, for the bed of
+/// a cut shore beside it.
+pub(crate) fn bed_color(land: &nd_sim::Landscape, palette: &Palette) -> [f32; 3] {
+    LandColours::for_land(land, palette).mud
+}
+
 impl LandColours {
     /// `rgb` with the snow of height `h` on it, on ground facing `up` (its
     /// normal's y): deep in the beds of gullies, blown off the crests.

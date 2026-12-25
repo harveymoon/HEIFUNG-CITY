@@ -915,9 +915,7 @@ pub(super) fn spawn_crane_head(commands: &mut Commands, meshes: &mut Assets<Mesh
         .iter()
         .map(|(s, m)| {
             let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(m, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), tf, head(), BuildingTag));
-            if s.is_glow() {
-                e.insert((NotShadowCaster, NotShadowReceiver));
-            }
+            shadows_of(&mut e, s);
             e.id()
         })
         .collect();

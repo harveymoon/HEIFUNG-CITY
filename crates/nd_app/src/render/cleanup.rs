@@ -448,9 +448,7 @@ fn spawn_parts(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materi
             continue;
         }
         let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(data, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, ChildOf(parent)));
-        if s.is_glow() {
-            e.insert((NotShadowCaster, NotShadowReceiver));
-        }
+        shadows_of(&mut e, s);
     }
 }
 

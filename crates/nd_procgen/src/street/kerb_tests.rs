@@ -265,13 +265,13 @@ fn circle_with(radius: f32, lanes: u8, streets: &[([Vec2; 2], u8)]) -> (RoadNetw
 
 /// [r45-crew] A street that joins a traffic circle from its middle has an open
 /// mouth there with a corner on each side, like one from outside: the sidewalk
-/// around the inside of a big circle ran straight across its lanes, and so did
-/// the cobbles of a small one. Around the outside the sidewalk goes on past
+/// around the inside of a circle ran straight across its lanes, and so did its
+/// cobbles. Around the outside the sidewalk goes on past
 /// where the circle's own pieces meet, with no slit.
 #[test]
 fn a_street_from_the_middle_of_a_circle_has_an_open_mouth() {
     let mut wrong = Vec::new();
-    for (radius, lanes, turn, n) in [(70.0f32, 2u8, 90.0f32, 1u8), (70.0, 2, 60.0, 2), (52.0, 1, 90.0, 1), (100.0, 3, 45.0, 1), (32.0, 2, 90.0, 1), (32.0, 1, 60.0, 1)] {
+    for (radius, lanes, turn, n) in [(70.0f32, 2u8, 90.0f32, 1u8), (70.0, 2, 60.0, 2), (52.0, 1, 90.0, 1), (100.0, 3, 45.0, 1), (32.0, 2, 90.0, 1), (24.0, 1, 60.0, 1)] {
         let d = Vec2::from_angle(turn.to_radians());
         // (From the middle out and on, and from the middle to the circle alone.)
         let (roads, net) = circle_with(radius, lanes, &[([Vec2::ZERO, d * 250.0], n), ([d * -8.0, d * -radius], n)]);
@@ -294,24 +294,18 @@ fn a_street_from_the_middle_of_a_circle_has_an_open_mouth() {
                     if across > 1.2 && across < hw - 0.3 {
                         on.extend(Some(p).filter(|p| covered(&walk, *p)));
                     }
-                    // (The middle of a small circle is lawn, with no sidewalk
-                    // around it for the street's own to go on into.)
-                    if ring.radius >= super::draw::BIG_RING_RADIUS || across < hw - 0.3 {
-                        bare.extend(Some(p).filter(|p| !covered(&road, *p) && !covered(&walk, *p)));
-                    }
+                    bare.extend(Some(p).filter(|p| !covered(&road, *p) && !covered(&walk, *p)));
                 }
             }
         }
-        // Behind the outer curb all the way around, and behind the inner one of
-        // a big circle, but across the streets.
+        // Behind both curbs all the way around, but across the streets.
         let clear = |p: Vec2| {
             roads.alive_segments().any(|(sid, s)| {
                 let (a, b) = roads.segment_points(sid);
                 roads.ring_of_segment(sid).is_none() && nd_sim::roads::project_on_segment(p, a, b).1.distance(p) < s.half_width() + 1.0
             })
         };
-        let sides = [ring.radius + ring.half_width() + 1.6, inner - 1.6];
-        for &r in &sides[..if ring.radius >= super::draw::BIG_RING_RADIUS { 2 } else { 1 }] {
+        for r in [ring.radius + ring.half_width() + 1.6, inner - 1.6] {
             bare.extend((0..3600).map(|k| Vec2::from_angle(k as f32 * 0.1f32.to_radians()) * r).filter(|p| !clear(*p) && !covered(&walk, *p) && !covered(&road, *p)));
         }
         if on.len() + bare.len() > 0 {
@@ -1085,61 +1079,42 @@ fn a_climbing_street_keeps_its_height_around_a_bend() {
     }
 }
 
-/// A roundabout's ring has a pavement round its outside that the arms'
-/// pavements run into, and none on its inside.
+/// A traffic circle has a sidewalk around its outside, which those of its arms
+/// run into, and [r45-crew] one around its island, however small it is: lots
+/// front it there and people walk on it. (Only circles of 40 m and more had one:
+/// on the island of a smaller one they walked on the lawn, and at its junctions
+/// the asphalt reached onto it.) The island itself is open land.
 #[test]
-fn a_roundabout_ring_is_paved_round_the_outside() {
-    use nd_sim::plan::{Gesture, GestureId, Plan};
-    let mut plan = Plan::default();
-    plan.gestures.insert(GestureId(1), Gesture::Road { points: vec![Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None });
-    plan.gestures.insert(GestureId(2), Gesture::Road { points: vec![Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None });
-    plan.gestures.insert(GestureId(3), Gesture::Roundabout { center: Vec2::ZERO, radius: 30.0, lanes: 1, level: 0.0 });
-    let (built, rings) = plan.built_roads();
-    let mut roads = RoadNetwork::default();
-    roads.rings = rings;
-    for (_, pts, f, b, k) in built {
-        roads.add_polyline_kind(&pts, f, b, k);
+fn a_traffic_circle_has_a_sidewalk_on_both_sides() {
+    let mut wrong = Vec::new();
+    for radius in [12.0f32, 16.0, 20.0, 30.0, 44.0, 90.0] {
+        for lanes in 1..=3u8 {
+            let d = Vec2::from_angle(65f32.to_radians());
+            let (roads, net) = circle_with(radius, lanes, &[([d * radius, d * 250.0], 1)]);
+            let ring = roads.rings[0];
+            let g = draw(&roads, &net, &[]);
+            let (road, walk) = (flat_tris(&g, &ROAD), flat_tris(&g, &WALK));
+            let (inner, outer) = (ring.radius - ring.half_width(), ring.radius + ring.half_width());
+            let around = |r: f32| (0..720).map(move |k| Vec2::from_angle((k as f32 * 0.5).to_radians()) * r);
+            let in_a_street = |p: Vec2| {
+                roads.alive_segments().any(|(sid, s)| {
+                    let (a, b) = roads.segment_points(sid);
+                    roads.ring_of_segment(sid).is_none() && nd_sim::roads::project_on_segment(p, a, b).1.distance(p) < s.half_width() + 1.0
+                })
+            };
+            let bare: Vec<Vec2> = [0.2, 1.6, 3.0]
+                .into_iter()
+                .flat_map(|off| around(inner - off).chain(around(outer + off).filter(|p| !in_a_street(*p))))
+                .filter(|p| !covered(&walk, *p) && !(p.length() > ring.radius && covered(&road, *p)))
+                .collect();
+            let lawn: Vec<Vec2> = around(inner - SIDEWALK - 0.1).filter(|p| covered(&walk, *p)).chain(around(inner - 0.35).filter(|p| covered(&road, *p))).collect();
+            if bare.len() + lawn.len() > 0 {
+                plan(&g, &format!("both_sides_{radius}_{lanes}"), Vec2::ZERO, radius + 14.0);
+                wrong.push(format!("radius {radius}, {lanes} lanes: bare {}, laid on the island {}", some(&bare), some(&lawn)));
+            }
+        }
     }
-    let mut net = LaneNetwork::default();
-    net.rebuild(&roads);
-    let ring = roads.rings[0];
-    let g = draw(&roads, &net, &[]);
-    let tris = ground_tris(&g);
-    let out = ring.radius + ring.half_width() + 1.5;
-    let bare: Vec<Vec2> = (0..72).map(|k| ring.center + Vec2::from_angle(k as f32 * 5f32.to_radians()) * out).filter(|&p| !covered(&tris, p)).collect();
-    assert!(bare.is_empty(), "bare ground round the ring at {bare:?}");
-    let kerb_inside = g.get(Concrete).positions.iter().any(|p| {
-        let d = Vec2::new(p[0], p[2]).distance(ring.center);
-        d < ring.radius - ring.half_width() + 0.5 && d > ring.radius - ring.half_width() - 3.0
-    });
-    assert!(!kerb_inside, "no pavement inside the ring");
-}
-
-/// [walk-crossings] G9: a circus big enough to have land in the middle
-/// has a pavement round the inside of its ring too.
-#[test]
-fn a_big_circus_is_paved_round_the_inside_too() {
-    use nd_sim::plan::{Gesture, GestureId, Plan};
-    let mut plan = Plan::default();
-    plan.gestures.insert(GestureId(1), Gesture::Road { points: vec![Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None });
-    plan.gestures.insert(GestureId(3), Gesture::Roundabout { center: Vec2::ZERO, radius: 70.0, lanes: 2, level: 0.0 });
-    let (built, rings) = plan.built_roads();
-    let mut roads = RoadNetwork::default();
-    roads.rings = rings;
-    for (_, pts, f, b, k) in built {
-        roads.add_polyline_kind(&pts, f, b, k);
-    }
-    let mut net = LaneNetwork::default();
-    net.rebuild(&roads);
-    let ring = roads.rings[0];
-    assert!(ring.radius >= super::draw::BIG_RING_RADIUS);
-    let g = draw(&roads, &net, &[]);
-    let inner = ring.radius - ring.half_width();
-    let kerb_inside = g.get(Concrete).positions.iter().filter(|p| {
-        let d = Vec2::new(p[0], p[2]).distance(ring.center);
-        d < inner + 0.5 && d > inner - 3.0
-    }).count();
-    assert!(kerb_inside > 50, "a pavement round the inside: {kerb_inside} vertices");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// [r45-pads] A roundabout's cobbled inner edge lies on its asphalt all the way

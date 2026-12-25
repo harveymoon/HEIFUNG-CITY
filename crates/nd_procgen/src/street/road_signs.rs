@@ -62,13 +62,15 @@ pub const TRIANGLE_BACK: f32 = 2.0;
 struct SignColours {
     red: [f32; 4],
     white: [f32; 4],
+    /// The markings on the road.
+    paint: [f32; 4],
     blade: [f32; 3],
     back: [f32; 4],
 }
 
 impl SignColours {
     fn of(pal: &Palette) -> Self {
-        Self { red: rgba(pal.sign_red), white: rgba(pal.sign_white), blade: pal.name_blade, back: rgba(mul(pal.steel, 0.7)) }
+        Self { red: rgba(pal.sign_red), white: rgba(pal.sign_white), paint: rgba(mul(pal.lane_marker, 1.2)), blade: pal.name_blade, back: rgba(mul(pal.steel, 0.7)) }
     }
 }
 
@@ -167,7 +169,7 @@ fn draw_markings(g: &mut Geometry, s: &PrioritySign, col: SignColours) {
     let right = Vec2::new(-s.dir.y, s.dir.x);
     let half = s.line_w * 0.5;
     let y = MARK_Y + 0.003;
-    let white = col.white;
+    let white = col.paint;
     match s.control {
         Control::Stop => {
             g.part(Paint).ground_strip(&[s.line_mid - right * half, s.line_mid + right * half], STOP_LINE_W, y, white);
@@ -218,10 +220,10 @@ fn draw_post(g: &mut Geometry, s: &PrioritySign, col: SignColours) {
                 at(r * a.cos(), mid + r * a.sin(), off)
             }).collect::<Vec<_>>();
             g.part(Matte).cap(&ring(r, 0.0), back, col.back);
-            g.part(Paint).cap(&ring(r, 0.004), front, col.white);
-            g.part(Paint).cap(&ring(r * 0.92, 0.008), front, col.red);
+            g.part(Matte).cap(&ring(r, 0.004), front, col.white);
+            g.part(Matte).cap(&ring(r * 0.92, 0.008), front, col.red);
             // The word as a white bar (no lettering in the street mesh).
-            g.part(Paint).quad_facing([at(-r * 0.6, mid - 0.06, 0.012), at(r * 0.6, mid - 0.06, 0.012), at(r * 0.6, mid + 0.06, 0.012), at(-r * 0.6, mid + 0.06, 0.012)], front, col.white);
+            g.part(Matte).quad_facing([at(-r * 0.6, mid - 0.06, 0.012), at(r * 0.6, mid - 0.06, 0.012), at(r * 0.6, mid + 0.06, 0.012), at(-r * 0.6, mid + 0.06, 0.012)], front, col.white);
         }
         _ => {
             // Triangle, point down: its top edge `GIVE_WAY_SIDE` long.
@@ -233,9 +235,9 @@ fn draw_post(g: &mut Geometry, s: &PrioritySign, col: SignColours) {
             let [a, b, c0] = tri(1.0, 0.0);
             g.part(Matte).tri_facing(a, b, c0, back, col.back);
             let [a, b, c0] = tri(1.0, 0.004);
-            g.part(Paint).tri_facing(a, b, c0, front, col.red);
+            g.part(Matte).tri_facing(a, b, c0, front, col.red);
             let [a, b, c0] = tri(0.62, 0.008);
-            g.part(Paint).tri_facing(a, b, c0, front, col.white);
+            g.part(Matte).tri_facing(a, b, c0, front, col.white);
         }
     }
     // Street-name blades on top: one along the side road, one along the
@@ -244,9 +246,9 @@ fn draw_post(g: &mut Geometry, s: &PrioritySign, col: SignColours) {
         let y = BLADE_Y + k as f32 * (BLADE_H + 0.03);
         let yaw = along.y.atan2(along.x);
         let mid = Vec3::new(s.pole.x, y, s.pole.y);
-        g.part(Paint).boxed(mid, Vec3::new(BLADE_L, BLADE_H, BLADE_T), yaw, rgba(col.blade));
+        g.part(Matte).boxed(mid, Vec3::new(BLADE_L, BLADE_H, BLADE_T), yaw, rgba(col.blade));
         // The white border line along each face, as a lighter inset.
-        g.part(Paint).boxed(mid, Vec3::new(BLADE_L - 0.04, BLADE_H - 0.04, BLADE_T + 0.004), yaw, rgba(mul(col.blade, 1.25)));
+        g.part(Matte).boxed(mid, Vec3::new(BLADE_L - 0.04, BLADE_H - 0.04, BLADE_T + 0.004), yaw, rgba(mul(col.blade, 1.25)));
     }
 }
 

@@ -13,7 +13,7 @@ pub(in crate::world) const SQUEEZE_SLOT: u16 = 0xF000;
 const SQUEEZE_AT: f32 = KERB_MARGIN - KERB_PITCH * 0.5;
 /// [r11-parking] Half a parked car's length and width (a long car), and how
 /// far from a node a kerb place is checked against the other ways there.
-const PARKED_HALF_LEN: f32 = 2.4;
+pub(in crate::world) const PARKED_HALF_LEN: f32 = 2.4;
 const PARKED_HALF_WIDTH: f32 = 1.0;
 const KERB_CLEAR_REACH: f32 = 80.0;
 /// [r11-parking] Squeeze places looked for this far round a car that has to
@@ -123,6 +123,11 @@ impl World {
         true
     }
 
+    /// [r45-crew] Is a place at the curb clear of the engines standing at a fire?
+    fn clear_of_scenes(&self, pos: Vec2) -> bool {
+        !self.traffic.scenes.iter().any(|z| z.stands_in(pos, (PARKED_HALF_LEN + 0.5, PARKED_HALF_WIDTH)))
+    }
+
     /// [r11-parking] Squeeze places along one side of a street: the two
     /// corners of a street with kerb slots, or every pitch of one too short
     /// for slots.
@@ -170,7 +175,7 @@ impl World {
                     }
                     let (pos, heading) = self.squeeze_pose(sid, side, k);
                     let d = pos.distance(q);
-                    if d <= r && best.as_ref().is_none_or(|(bd, _)| d < *bd) && self.kerb_clear(sid, pos, heading) {
+                    if d <= r && best.as_ref().is_none_or(|(bd, _)| d < *bd) && self.clear_of_scenes(pos) && self.kerb_clear(sid, pos, heading) {
                         best = Some((d, KerbSlot { segment: sid, side, slot, pos, heading }));
                     }
                 }
@@ -276,7 +281,7 @@ impl World {
                 for k in 0..=n {
                     let (pos, heading) = self.kerb_pose(sid, side, SQUEEZE_AT + k as f32 * KERB_PITCH);
                     let d = pos.distance(p);
-                    if best.is_none_or(|x| d < x.0) && self.kerb_clear(sid, pos, heading) && parked.iter().all(|q| q.distance(pos) >= 5.0) {
+                    if best.is_none_or(|x| d < x.0) && self.clear_of_scenes(pos) && self.kerb_clear(sid, pos, heading) && parked.iter().all(|q| q.distance(pos) >= 5.0) {
                         best = Some((d, (sid, side, pos, heading)));
                     }
                 }
@@ -359,7 +364,7 @@ impl World {
                     let d = pos.distance(q);
                     // [r11-parking] Never a slot that runs into the lanes
                     // of a way meeting this street.
-                    if d <= r && best.as_ref().is_none_or(|(bd, _)| d < *bd) && self.kerb_clear(sid, pos, heading) {
+                    if d <= r && best.as_ref().is_none_or(|(bd, _)| d < *bd) && self.clear_of_scenes(pos) && self.kerb_clear(sid, pos, heading) {
                         best = Some((d, KerbSlot { segment: sid, side, slot, pos, heading }));
                     }
                 }

@@ -57,11 +57,11 @@ pub enum Surface {
     /// repeat across one unit. Last in the enum so older indices stay put.
     Container,
     WornContainer,
-    /// Road paint: lane lines, stop lines, zebras, lane arrows. Unlit like
-    /// `Glow` (so markings read at night) but with a material of its own
-    /// that is not dimmed in daylight: on the shared Glow material the
-    /// markings fell to a third of their value by day and read dark grey
-    /// on sunlit asphalt.
+    /// Paint on the ground: lane lines, stop lines, zebras, lane arrows, parking
+    /// bays, courts. Flat, with no edge of its own. [r45-crew] The asphalt's own
+    /// grain under a coat of white: lit, shaded and rained on like the road it
+    /// lies on, and by night only faintly bright of itself (`daylight.rs`). (It
+    /// was unlit, and at night a hundred times as bright as the road.)
     Paint,
     /// Tactile paving at a dropped kerb: a square grid of truncated domes
     /// in the texture, so a pad is two triangles however many dots it has.
@@ -199,6 +199,7 @@ impl Surface {
             // Glazed: it takes a sheen in the sun, seen from far off.
             Surface::Tile => 0.6,
             Surface::Matte => 0.9,
+            Surface::Paint => 0.85,
             // [r45-homes] Grass and earth do not shine.
             Surface::Lawn | Surface::Dirt | Surface::Soil | Surface::Mulch => 1.3,
             _ => 1.0,
@@ -230,8 +231,14 @@ impl Surface {
         if self == Surface::Foliage { Surface::Lawn } else { self }
     }
 
-    /// Unlit decals with no texture: the Glow surface and road paint.
+    /// Unlit, with no texture.
     pub fn is_glow(self) -> bool {
+        self == Surface::Glow
+    }
+
+    /// Light, or paint on the ground: no body of its own that throws a shadow or
+    /// that something could stand on.
+    pub fn is_mark(self) -> bool {
         matches!(self, Surface::Glow | Surface::Paint)
     }
 }
@@ -439,10 +446,10 @@ impl Geometry {
     }
 
     /// The mesh for surface `s` in the layer being drawn ([`Geometry::lod`]):
-    /// every primitive a generator emits comes through here. Glow always
-    /// goes to the base mesh.
+    /// every primitive a generator emits comes through here. Glow and paint
+    /// always go to the base mesh.
     pub fn part(&mut self, s: Surface) -> &mut MeshData {
-        match self.lod.layer().filter(|_| !s.is_glow()) {
+        match self.lod.layer().filter(|_| !s.is_mark()) {
             None => &mut self.parts[s.index()],
             Some(k) => {
                 let layer = &mut self.detail[k];

@@ -54,9 +54,7 @@ pub(super) fn spawn_meshes<T: Component + Clone>(commands: &mut Commands, meshes
     let mut out = Vec::with_capacity(ready.len());
     for m in ready {
         let mut e = commands.spawn((Mesh3d(meshes.add(m.mesh)), MeshMaterial3d(mats.surface(m.surface)), Transform::from_translation(m.at), tag.clone()));
-        if m.surface.is_glow() {
-            e.insert((NotShadowCaster, NotShadowReceiver));
-        }
+        shadows_of(&mut e, m.surface);
         if m.lod != nd_procgen::Lod::Base {
             e.insert(detail_range(m.lod));
         }

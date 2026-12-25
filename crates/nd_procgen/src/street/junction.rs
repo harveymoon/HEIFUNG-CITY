@@ -235,8 +235,15 @@ pub(crate) fn pad_outline_with(here: Vec2, m: &[Mouth], corner: &dyn Fn(SegmentI
         }
         let j = (i + 1) % k;
         let b = &m[j];
-        // Two pieces of a ring: the circle runs on between them.
-        if a.ring.is_some() && b.ring.is_some() {
+        // Two pieces of a ring: the circle runs on between them. [r45-crew]
+        // (Straight from mouth to mouth, the asphalt lay on the island of a
+        // small circle in two flat slivers.)
+        if let (Some((c, _)), Some(_)) = (a.ring, b.ring) {
+            let (from, (bm, bd)) = (mid + left * a.hw - c, b.mouth(here));
+            let to = bm - Vec2::new(-bd.y, bd.x) * b.hw - c;
+            let n = (from.distance(to) / 1.5).ceil() as usize;
+            let turn = from.angle_to(to);
+            out.extend((1..n).map(|k| PadPoint { p: c + Vec2::from_angle(turn * k as f32 / n as f32).rotate(from), arms: [i, j] }));
             continue;
         }
         let edge = corner(a.seg, b.seg);

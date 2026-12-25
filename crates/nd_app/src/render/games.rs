@@ -55,9 +55,7 @@ pub(super) fn spawn_game_rig(commands: &mut Commands, meshes: &mut Assets<Mesh>,
     let mut out = Vec::new();
     for (s, m) in rig.pitch.iter() {
         let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(m, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, GameDress { building }, BuildingTag));
-        if s.is_glow() {
-            e.insert(NotShadowReceiver);
-        }
+        shadows_of(&mut e, s);
         out.push(e.id());
     }
     if let Some((at, high, rim)) = rig.light {

@@ -177,7 +177,7 @@ fn civic_detail_is_banded_and_deterministic() {
             assert!(g.detail_triangle_count(Lod::Near) > 0, "{style:?} {tier:?}: no near detail");
             assert!(g.detail_triangle_count(Lod::Mid) > 0, "{style:?} {tier:?}: no mid detail");
             for l in Lod::DETAIL {
-                assert!(g.detail_iter(l).all(|(s, _)| !s.is_glow()), "{style:?} {tier:?}: glow in the {l:?} layer");
+                assert!(g.detail_iter(l).all(|(s, _)| !s.is_mark()), "{style:?} {tier:?}: glow in the {l:?} layer");
             }
         }
     }

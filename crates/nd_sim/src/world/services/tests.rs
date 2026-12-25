@@ -1,6 +1,7 @@
 use super::*;
 use crate::mind::IdleMind;
 use crate::world::test_util::rect as square;
+use crate::VehicleId;
 
 /// A long avenue with civic land along its north side and housing to
 /// the south, everything finished.
@@ -874,6 +875,86 @@ fn a_fire_engine_parks_at_the_kerb_and_traffic_eases_past() {
     assert!(fastest_by <= 5.0, "slowed going past: {fastest_by} m/s");
     assert!(dodged > 0.3, "eased out round it: {dodged} m");
     assert!(closest > ENGINE_HALF.1 + 0.6, "never through the engine: centres {closest} m apart");
+}
+
+/// [r45-crew] Cars are parked at the curb where the engine wants to stand: it
+/// takes the nearest stretch without any, and in a full row it has two moved.
+/// Nobody parks or pulls in there while it stands. (It stood in them: the roof
+/// of a sedan came out of its side.)
+#[test]
+fn a_fire_engine_stands_clear_of_parked_cars() {
+    use crate::vehicle::{CarEvent, CarPlace, VehicleModel};
+    let mut w = town();
+    let crew = people(&mut w, 8);
+    let station = w.build_service(civic_lot(&w, -350.0), ServiceKind::Fire, Tier::Low).unwrap();
+    let desk = w.build_service(civic_lot(&w, -150.0), ServiceKind::Dispatch, Tier::Mid).unwrap();
+    staff(&mut w, station, &crew[..3], false);
+    staff(&mut w, desk, &crew[6..7], true);
+    let target = building_at(&mut w, 150.0);
+    let id = w.start_fire(target).unwrap();
+    run_until(&mut w, 300, |w| w.services.incident(id).unwrap().stage == Stage::OnScene);
+    let uid = w.services.incident(id).unwrap().unit.expect("an engine");
+    let alone = w.services.units[uid].pos;
+    let (seg, _, _) = w.roads.nearest_street(alone).unwrap();
+    let (a, b) = w.roads.segment_points(seg);
+    let d = (b - a).normalize();
+    let side = if (alone - a).dot(d.perp()) > 0.0 { 0u8 } else { 1 };
+    // The curb there parked full, but for two places side by side a little on.
+    let near: Vec<(u16, Vec2, f32)> = (0..w.slot_count(seg)).map(|k| (k, w.slot_pose(seg, side, k))).filter(|(_, (p, _))| p.distance(alone) < 40.0).map(|(k, (p, h))| (k, p, h)).collect();
+    let gap = near.iter().min_by(|x, y| x.1.distance(alone + d * 6.5).total_cmp(&y.1.distance(alone + d * 6.5))).unwrap().0;
+    let free = [gap, gap + 1];
+    let mut row: Vec<(VehicleId, Vec2)> = Vec::new();
+    let park = |w: &mut World, row: &mut Vec<(VehicleId, Vec2)>, at: &[(u16, Vec2, f32)]| {
+        for &(slot, pos, heading) in at {
+            let owner = crew[7];
+            let model = VehicleModel::fallback(slot as u64, 3000.0, 40);
+            let car = w.new_car(owner, model, CarPlace::Driving(CarId::default()), CarEvent::Bought);
+            let spot = w.kerb_spot(crate::world::cars::KerbSlot { segment: seg, side, slot, pos, heading });
+            w.park_at(car, spot);
+            row.push((car, pos));
+        }
+    };
+    let (kept_free, taken): (Vec<_>, Vec<_>) = near.iter().partition(|(k, _, _)| free.contains(k));
+    park(&mut w, &mut row, &taken);
+    let clear = |w: &World| {
+        let at = w.services.units[uid].pos;
+        assert!((at.y - alone.y).abs() < 0.01, "at the curb: {at} and {alone}");
+        for (id, c) in &w.vehicles.cars {
+            let Some(s) = c.spot().filter(|s| s.kind.on_street()) else { continue };
+            let off = (s.pos - at).dot(d).abs();
+            assert!((s.pos.y - at.y).abs() > 3.0 || off > ENGINE_HALF.0 + 2.4, "the engine at {at} stands in car {id:?} at {}", s.pos);
+        }
+        at
+    };
+    let moved = |w: &World, row: &[(VehicleId, Vec2)]| row.iter().filter(|(id, p)| w.vehicles.cars[*id].spot().is_none_or(|s| s.pos != *p)).count();
+    w.park_engine(uid, target, None);
+    let at = clear(&w);
+    assert!((3.0..13.0).contains(&(at - alone).dot(d)), "in the gap: {at}, {} m on", (at - alone).dot(d));
+    assert_eq!(moved(&w, &row), 0, "and no car moved");
+    // The gap parked full too: it stays about there, and has as few moved as it can.
+    park(&mut w, &mut row, &kept_free);
+    w.park_engine(uid, target, None);
+    let at = clear(&w);
+    assert!((at - alone).length() < 16.0, "still by the fire: {at}");
+    assert_eq!(moved(&w, &row), 2, "two cars moved");
+    assert!(row.iter().all(|(id, _)| w.vehicles.cars[*id].spot().is_some_and(|s| s.kind.on_street() && w.street_spot_valid(s))), "each has a place of its own");
+    // The two empty places are nobody's while it stands there.
+    assert!(w.free_kerb_near(at, 7.0).is_none());
+    // A truck that would pull in there stands clear of it.
+    let from = Vec2::new(at.x, at.y.signum() * 1.75);
+    let to = from + Vec2::X * 60.0;
+    let (s0, _, _) = w.roads.nearest_street(from).unwrap();
+    let (route, s, s_end) = [(from, to), (from, from - Vec2::X * 60.0)].into_iter().filter_map(|(p, q)| w.traffic.net.find_route(s0, p, s0, q)).find(|r| r.0.len() == 1).expect("along the street");
+    let car = w.traffic.spawn_car(CitizenId::default(), None, route, s, s_end, 2);
+    w.traffic.pull_in_queued(car, 45.0);
+    let c = &w.traffic.cars[car];
+    let (front, dir) = w.traffic.net.lanes[c.route[0] as usize].point_at(c.s);
+    let off = (front - dir * c.length() * 0.5 - at).dot(d).abs();
+    assert!(off > ENGINE_HALF.0 + c.length() * 0.5, "it pulled in {off} m from the engine's middle");
+    // They are again once it is gone.
+    w.services.units.remove(uid);
+    w.set_traffic_scenes();
+    assert!(w.free_kerb_near(at, 7.0).is_some());
 }
 
 /// [fire-scene] A fire burning hard sounds a second alarm: a second

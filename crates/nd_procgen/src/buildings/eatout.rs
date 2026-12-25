@@ -104,7 +104,7 @@ fn ground_line(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, color: [f32; 3]) {
     }
     let m = (a + b) * 0.5;
     let d = b - a;
-    c.frame.bx_yaw(g, Glow, m.x, 0.06, m.y, Vec3::new(d.length(), 0.02, 0.08), color, d.y.atan2(d.x));
+    c.frame.flat(g, Paint, m.x, 0.07, m.y, d.length(), 0.08, d.y.atan2(d.x), color);
 }
 
 /// String lights from `a` to `b` at `y`, only when the run stays over the lot.

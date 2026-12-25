@@ -19,7 +19,7 @@ use nd_sim::{BuildingId, SimEvent};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-use super::{shared_mesh, smoothstep, Lighting, Materials};
+use super::{shadows_of, shared_mesh, smoothstep, Lighting, Materials};
 use crate::sim::Sim;
 
 #[derive(Component)]
@@ -113,9 +113,7 @@ pub(super) fn sync_solar(
             let tf = Transform::from_xyz(t.pos.x, pad + t.hub, t.pos.y).with_rotation(turn);
             for (s, mesh) in &state.meshes {
                 let mut e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mats.surface(*s)), tf, SolarPanel));
-                if s.is_glow() {
-                    e.insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
-                }
+                shadows_of(&mut e, *s);
                 ents.push(e.id());
             }
         }

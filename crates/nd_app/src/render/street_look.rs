@@ -509,8 +509,8 @@ pub(super) fn sync_lamp_pools(
 // ── wet roads ───────────────────────────────────────────────────────────────
 
 /// The street surfaces that get wet.
-/// [r36-ground] And drives' pavers.
-const WET_SURFACES: [Surface; 6] = [Surface::Asphalt, Surface::WornAsphalt, Surface::Paving, Surface::WornPaving, Surface::Tactile, Surface::Pavers];
+/// [r36-ground] And drives' pavers. [r45-crew] And the paint on them.
+const WET_SURFACES: [Surface; 7] = [Surface::Asphalt, Surface::WornAsphalt, Surface::Paving, Surface::WornPaving, Surface::Tactile, Surface::Pavers, Surface::Paint];
 /// Seconds (real) to soak through at full rain, and to dry.
 const WET_UP_S: f32 = 12.0;
 const DRY_S: f32 = 45.0;
@@ -530,6 +530,13 @@ pub(super) struct GroundWet(pub f32);
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sync_wet_roads(sim: Res<Sim>, time: Res<Time>, lighting: Res<Lighting>, mats: Res<Materials>, mut materials: ResMut<Assets<StandardMaterial>>, mut ground: ResMut<GroundWet>, mut applied: Local<Option<i32>>) {
     let _t = crate::frame_stats::span("sync_wet_roads");
+    // TEMPORARY (the paint's own light, for tuning)
+    if let Some(v) = std::env::var("ND_STREET_FILL").ok().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|v| v.split_whitespace().nth(1)?.parse::<f32>().ok()) {
+        let h = mats.surface(Surface::Paint);
+        if materials.get(&h).is_some_and(|m| m.emissive.red != v) {
+            materials.get_mut(&h).unwrap().emissive = LinearRgba::rgb(v, v, v);
+        }
+    }
     let rain = super::climate::precip_shown(&sim.world, &lighting).filter(|(k, _)| *k == "rain").map(|(_, i)| i).unwrap_or(0.0);
     let dt = time.delta_secs().min(0.25);
     let wet = &mut ground.0;

@@ -242,9 +242,7 @@ fn spawn_cell(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materia
         if weathering::wants_twin(s, weathered) {
             e.insert(weathering::Weathered(s));
         }
-        if s.is_glow() {
-            e.insert((NotShadowCaster, NotShadowReceiver));
-        }
+        shadows_of(&mut e, s);
         out.push(e.id());
         if !s.is_glow() && ghosts_underground(s) {
             // The same mesh again, see-through, for the underground view.

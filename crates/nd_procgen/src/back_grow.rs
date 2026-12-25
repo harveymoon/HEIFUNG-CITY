@@ -137,7 +137,7 @@ pub fn back_car_park(g: &mut Geometry, lot: &Lot, occupancy: f32, seed: u64, pal
         let (sn, cs) = yaw.sin_cos();
         for s in [-1.0f32, 1.0] {
             let q = *p + Vec2::new(-sn, cs) * (1.25 * s);
-            bx(g, Glow, q, 0.055, Vec3::new(4.6, 0.01, 0.1), *yaw, line);
+            g.part(Paint).decal(Vec3::new(q.x, 0.06, q.y), Vec3::new(cs, 0.0, sn), Vec3::new(-sn, 0.0, cs), 4.6, 0.1, Vec3::Y, rgba(line));
         }
         // Cars in a share of the bays, picked by the seed.
         if nd_sim::hash::hash01(seed, i as u64, 0xCA5) < occupancy {

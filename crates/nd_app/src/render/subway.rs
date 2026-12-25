@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use super::holo::TunnelTag;
 use crate::assets::GameAssets;
-use super::{shared_mesh, to_mesh, Materials};
+use super::{shadows_of, shared_mesh, to_mesh, Materials};
 use crate::sim::Sim;
 
 /// The tunnels' meshes.
@@ -119,9 +119,7 @@ pub(super) fn sync_metro_tunnels(mut commands: Commands, mut meshes: ResMut<Asse
     let geo = tunnels(&lines, &sites, &|p| ground(w, p), &assets.palette);
     for (s, data) in geo.iter() {
         let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(data, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, TunnelTag, MetroTunnelTag, NotShadowCaster));
-        if s.is_glow() {
-            e.insert(bevy::light::NotShadowReceiver);
-        }
+        shadows_of(&mut e, s);
     }
 }
 

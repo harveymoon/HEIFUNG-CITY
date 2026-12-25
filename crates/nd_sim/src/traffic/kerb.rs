@@ -170,15 +170,22 @@ impl Traffic {
         self.at_gate(id).is_none()
     }
 
+    /// Does an engine stand at a fire where one with its front at `front` on
+    /// `lane` would stand at the curb?
+    fn scene_at_curb(&self, lane: LaneId, front: f32, len: f32) -> bool {
+        let (p, d) = self.net.lanes[lane as usize].point_at(front - len * 0.5);
+        self.scenes.iter().any(|z| z.stands_in(p + d.perp() * AT_CURB, (len * 0.5 + CLEAR, 1.2)))
+    }
+
     /// One waiting inside comes out to the curb once nobody stands before its
     /// gate, and pulls out from there like any other. It waits for whoever is
     /// about to leave that place (`None`); past one who stays there (a truck
-    /// unloading), with its siren on, and into a lane without a curb it goes
-    /// straight out into a gap. True when it is on its way.
+    /// unloading, an engine at a fire), with its siren on, and into a lane
+    /// without a curb it goes straight out into a gap. True when it is on its way.
     fn come_out(&mut self, id: CarId, line: &mut KerbLine) -> Option<bool> {
         let c = &self.cars[id];
         let (lane, siren) = (c.route[c.idx], c.siren);
-        let kerb = self.net.lanes[lane as usize].right.is_none();
+        let kerb = self.net.lanes[lane as usize].right.is_none() && !self.scene_at_curb(lane, c.s, c.length());
         let before = self.before_gate(id, line).map(|a| (a.id, a.leaving));
         if let Some((other, _)) = before.filter(|b| b.1 && !siren) {
             self.cars[id].blocked_by = Some(other);
@@ -367,6 +374,9 @@ impl Traffic {
         // (Not one that is already pulling away; a wreck left there, yes.)
         let there = |(o, c): (CarId, &Car)| self.at_kerb(o, c).filter(|(l, a)| o != id && *l == lane && (c.entering || !a.leaving)).map(|(_, a)| (a.tail, a.front));
         let mut taken: Vec<(f32, f32)> = self.cars.iter().filter_map(there).collect();
+        // Nor in an engine at a fire.
+        let (p, d) = self.net.lanes[lane as usize].point_at(s);
+        taken.extend(self.scenes.iter().map(|z| (z.pos - p, z.half_len)).filter(|(q, _)| (0.0..4.0).contains(&q.dot(d.perp())) && q.dot(d).abs() < KERB_SLIDE_REACH).map(|(q, half)| (s + q.dot(d) - half, s + q.dot(d) + half)));
         if taken.is_empty() {
             return Some(s);
         }

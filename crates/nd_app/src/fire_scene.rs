@@ -903,14 +903,14 @@ mod tests {
     fn water_leaves_the_way_its_pipe_points() {
         let mut w = World::new(nd_sim::WorldConfig::default());
         nd_sim::scenarios::demo_district(&mut w);
-        for _ in 0..30_000 {
-            if !w.buildings.is_empty() {
-                break;
-            }
-            w.tick(&mut IdleMind);
-        }
-        let b = w.buildings.keys().next().expect("a building");
-        let fire = w.start_fire(b).expect("a fire");
+        // (The first one built may be a park.)
+        let (b, fire) = (0..30_000)
+            .find_map(|_| {
+                w.tick(&mut IdleMind);
+                let built: Vec<BuildingId> = w.buildings.keys().collect();
+                built.into_iter().find_map(|b| Some((b, w.start_fire(b)?)))
+            })
+            .expect("a building on fire");
         w.services.incident_mut(fire).unwrap().arrived = Some(0);
         w.clock.tick = w.clock.tick.max(2_000);
         let (rules, lot) = (default_rules(), w.footprint(b).unwrap());

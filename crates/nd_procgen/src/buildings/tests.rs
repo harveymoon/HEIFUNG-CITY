@@ -46,8 +46,8 @@ fn every_style_builds_on_odd_parcels_without_nans() {
     }
 }
 
-/// [r39-roads] (PT31-13) `Surface::Paint` is marking paint: unlit, brighter
-/// by day, no shadow. A lifeguard's cabin, hulls, crates and buoys were made
+/// [r39-roads] (PT31-13) `Surface::Paint` is marking paint: flat on the ground,
+/// no shadow. A lifeguard's cabin, hulls, crates and buoys were made
 /// of it; painted solid things are `Matte`.
 fn flat_paint_only(g: &Geometry, what: &str) {
     for n in &g.get(Surface::Paint).normals {

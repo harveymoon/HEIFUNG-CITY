@@ -575,9 +575,7 @@ pub(super) fn sync_cable(
                 let parent = commands.spawn((super::offstage(), Visibility::Visible, CabinTag)).id();
                 for (s, m) in &parts {
                     let mut e = commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(mats.surface(*s)), Transform::IDENTITY, ChildOf(parent)));
-                    if s.is_glow() {
-                        e.insert((NotShadowCaster, NotShadowReceiver));
-                    }
+                    shadows_of(&mut e, *s);
                 }
                 list.push(parent);
             }

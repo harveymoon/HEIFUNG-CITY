@@ -196,10 +196,11 @@ fn dist_to_outline(p: Vec2, poly: &[Vec2]) -> f32 {
 // `0..1` from a seed and a salt.
 use nd_sim::hash::mix01 as h01;
 
-/// Every mesh of a geometry, the base and both detail layers, but the glow.
+/// Every mesh of a geometry, the base and both detail layers, but light and
+/// paint.
 fn solid_parts(g: &Geometry) -> impl Iterator<Item = &MeshData> {
-    let base = g.parts.iter().zip(Surface::ALL).filter(|(_, s)| !s.is_glow()).map(|(m, _)| m);
-    let detail = g.detail.iter().flat_map(|layer| layer.iter().zip(Surface::ALL).filter(|(_, s)| !s.is_glow()).map(|(m, _)| m));
+    let base = g.parts.iter().zip(Surface::ALL).filter(|(_, s)| !s.is_mark()).map(|(m, _)| m);
+    let detail = g.detail.iter().flat_map(|layer| layer.iter().zip(Surface::ALL).filter(|(_, s)| !s.is_mark()).map(|(m, _)| m));
     base.chain(detail)
 }
 

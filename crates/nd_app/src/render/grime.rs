@@ -9,62 +9,32 @@
 //!   tan dust over a strip mine and a smelter's ore heap, a low brown haze
 //!   over a factory farm's pens. Thicker the harder the plant works; none
 //!   from a shut one.
-//! - Stain: the saved contamination (`World::contamination`) as a
-//!   translucent, lit wash a little over the ground, sickly yellow-green
-//!   where it is light and dead brown where it is bad; rebuilt when the
-//!   contamination changes, at most every few seconds. [r45-people] It takes
-//!   on what faces up (`materials::WASH_CODE`): legs, benches and lamp posts
-//!   were stained to the wash's height, as if they stood in a pool.
+//! - Stain: the saved contamination (`World::contamination`), sickly
+//!   yellow-green where it is light and dead brown where it is bad.
+//!   [r45-crew] The ground's own shader paints it (`weathering::stained`) from
+//!   a small map ([`stain_image`]). It was a sheet 0.28 m over the ground, which
+//!   turned the streets olive, cut through wheels and shoes and let roads and
+//!   lots through in triangles.
 
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use nd_procgen::dirty::{dirty_vents, VentKind};
-use nd_procgen::overlay::{ground_stain_color, HeatGrid};
-use nd_sim::{BuildingId, Vec2 as SVec2};
+use nd_sim::ground::Contamination;
+use nd_sim::BuildingId;
 use std::collections::HashMap;
 
 use super::haze::{near_fade, puff_image, wind_dir};
-use super::{smoothstep, to_mesh, Lighting};
+use super::weathering::WeatherMaterial;
+use super::{smoothstep, Lighting, Materials};
 use crate::sim::Sim;
 
 /// Alpha steps the puff materials come in.
 const ALPHA_STEPS: usize = 10;
 /// The most dirty plants that smoke at once.
 const MAX_SOURCES: usize = 48;
-/// Metres the stain floats over the graded ground.
-const STAIN_Y: f32 = 0.28;
-/// Side of the stain's grid, metres.
-const STAIN_CELL: f32 = 12.0;
-/// Seconds between stain rebuilds.
-const STAIN_REBUILD_SECS: f32 = 4.0;
-/// [r14-photofix] Share of the stain taken off over a street's carriageway
-/// and pavements. The wash floats 0.28 m over the graded ground, above the
-/// asphalt but under most lot floors, so on a poisoned stretch the streets
-/// alone turned a sickly olive: the "mustard-yellow asphalt" east of Pylon
-/// Boulevard (photo report 2026-11-22, finding 6), with contamination 0.46
-/// from the factory farms there. Traffic and street sweeping keep a street
-/// near its grey; the lots and verges keep the stain.
-const STAIN_STREET_CUT: f32 = 0.85;
-/// [r14-photofix] Metres past a street's corridor over which the stain
-/// comes back in full.
-const STAIN_STREET_FADE: f32 = 6.0;
-
-/// [r14-photofix] How much `p` lies on a street's corridor (carriageway and
-/// pavements): 1 on it, falling to 0 over [`STAIN_STREET_FADE`] beyond it.
-/// Footpaths, the railway and tunnels do not count.
-fn street_cover(roads: &nd_sim::roads::RoadNetwork, p: SVec2) -> f32 {
-    let mut best = f32::INFINITY;
-    for sid in roads.segments_near(p, 30.0) {
-        let seg = roads.segment(sid);
-        if !seg.is_street() || seg.tunnel {
-            continue;
-        }
-        let (a, b) = roads.segment_points(sid);
-        let (_, q) = nd_sim::geom::project_on_segment(p, a, b);
-        best = best.min(p.distance(q) - seg.corridor_half_width());
-    }
-    1.0 - smoothstep(0.0, STAIN_STREET_FADE, best)
-}
+/// Seconds between two looks at the stain.
+const STAIN_SECS: f32 = 4.0;
 
 /// Look of each kind of vent: colour, most alpha, puffs per vent.
 fn vent_look(k: VentKind) -> ([f32; 3], f32, usize) {
@@ -89,9 +59,6 @@ pub(super) struct DirtyPuff {
     k: usize,
 }
 
-#[derive(Component)]
-pub(super) struct StainTag;
-
 struct Source {
     vents: Vec<(Vec3, VentKind)>,
     intensity: f32,
@@ -106,9 +73,67 @@ pub(super) struct GrimeState {
     /// `ALPHA_STEPS` materials per vent kind, in `KINDS` order.
     materials: Vec<Handle<StandardMaterial>>,
     light_key: Option<i32>,
-    stain_material: Option<Handle<StandardMaterial>>,
-    stain_version: Option<u64>,
-    stain_built: f32,
+}
+
+/// [r45-crew] The contamination as the ground's shader reads it, a texel a cell.
+fn stain_texels(c: &Contamination) -> Vec<u8> {
+    let mut texels = vec![0; c.n * c.n];
+    for (&i, &v) in &c.cells {
+        if let Some(t) = texels.get_mut(i as usize) {
+            *t = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+    }
+    texels
+}
+
+fn stain_image(c: &Contamination, texels: Vec<u8>) -> Image {
+    let size = Extent3d { width: c.n as u32, height: c.n as u32, depth_or_array_layers: 1 };
+    Image::new(size, TextureDimension::D2, texels, TextureFormat::R8Unorm, bevy::asset::RenderAssetUsages::RENDER_WORLD)
+}
+
+/// [r45-crew] What the materials of the ground show of the contamination: its
+/// `version`, when it was last looked at, and the map as laid.
+#[derive(Default)]
+pub(super) struct StainShown {
+    version: Option<u64>,
+    looked: f32,
+    side: usize,
+    texels: Vec<u8>,
+}
+
+/// [r45-crew] Lay the stain on the ground's materials when it has changed as
+/// far as one can see.
+pub(super) fn sync_stain(
+    sim: Res<Sim>,
+    time: Res<Time>,
+    mats: Res<Materials>,
+    mut images: ResMut<Assets<Image>>,
+    mut weather_mats: ResMut<Assets<WeatherMaterial>>,
+    mut shown: Local<StainShown>,
+) {
+    let _t = crate::frame_stats::span("sync_stain");
+    let (c, now) = (&sim.world.contamination, time.elapsed_secs());
+    if shown.version == Some(c.version) && !sim.full_rebuild || shown.version.is_some() && !sim.full_rebuild && now - shown.looked < STAIN_SECS {
+        return;
+    }
+    (shown.version, shown.looked) = (Some(c.version), now);
+    let texels = stain_texels(c);
+    if shown.side == c.n && shown.texels == texels {
+        return;
+    }
+    let none = texels.iter().all(|&t| t == 0);
+    let map = if none { Handle::default() } else { images.add(stain_image(c, texels.clone())) };
+    for h in mats.weather.iter().flatten().chain(&mats.land) {
+        if weather_mats.get(h).is_none_or(|m| m.extension.params.stain.z <= 0.0) {
+            continue;
+        }
+        if let Some(mut m) = weather_mats.get_mut(h) {
+            let e = &mut m.extension;
+            (e.params.stain.x, e.params.stain.y) = if none { (0.0, 0.0) } else { (c.half, c.cell) };
+            e.stain_map = map.clone();
+        }
+    }
+    (shown.side, shown.texels) = (c.n, texels);
 }
 
 use nd_sim::hash::quick01 as hash01;
@@ -130,7 +155,6 @@ pub(super) fn sync_grime(
     mut state: Local<GrimeState>,
     cams: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>,
     mut puffs: Query<(&DirtyPuff, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, Option<&super::swap::SwapOriginal>)>,
-    stains: Query<Entity, With<StainTag>>,
 ) {
     let _t = crate::frame_stats::span("sync_grime");
     let w = &sim.world;
@@ -153,52 +177,6 @@ pub(super) fn sync_grime(
                 }));
             }
         }
-        state.stain_material = Some(materials.add(StandardMaterial {
-            base_color: Color::WHITE,
-            perceptual_roughness: 1.0,
-            reflectance: 0.05,
-            alpha_mode: AlphaMode::Blend,
-            parallax_mapping_method: bevy::pbr::ParallaxMappingMethod::Relief { max_steps: super::materials::WASH_CODE },
-            ..default()
-        }));
-    }
-
-    // ── the stain ──
-    let version = w.contamination.version;
-    let stale = state.stain_version != Some(version) || sim.full_rebuild;
-    if stale && (now - state.stain_built >= STAIN_REBUILD_SECS || state.stain_version.is_none() || sim.full_rebuild) {
-        for e in &stains {
-            commands.entity(e).despawn();
-        }
-        let c = &w.contamination;
-        if !c.cells.is_empty() {
-            let (mut lo, mut hi) = (SVec2::splat(f32::MAX), SVec2::splat(f32::MIN));
-            for &i in c.cells.keys() {
-                let p = c.cell_center(i as usize % c.n, i as usize / c.n);
-                lo = lo.min(p);
-                hi = hi.max(p);
-            }
-            let pad = SVec2::splat(c.cell);
-            let mut g = HeatGrid::covering(lo - pad, hi + pad, STAIN_CELL, 60_000);
-            let n = g.cols + 1;
-            for j in 0..=g.rows {
-                for i in 0..=g.cols {
-                    let p = g.corner(i, j);
-                    let v = c.at(p);
-                    // [r14-photofix] Over a street only a trace of it.
-                    g.values[j * n + i] = if v < 0.03 { v } else { v * (1.0 - STAIN_STREET_CUT * street_cover(&w.roads, p)) };
-                }
-            }
-            let flat = w.landscape.is_flat();
-            let height = |p: SVec2| if flat { 0.0 } else { nd_procgen::drawn_ground::height(&w, p) };
-            let m = g.mesh_by(STAIN_Y, |k| ground_stain_color(g.values[k]), |k| g.values[k] < 0.03, height);
-            if !m.is_empty() {
-                let mat = state.stain_material.clone().unwrap_or_default();
-                commands.spawn((Mesh3d(meshes.add(to_mesh(&m, false))), MeshMaterial3d(mat), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, StainTag));
-            }
-        }
-        state.stain_version = Some(version);
-        state.stain_built = now;
     }
 
     // ── the smoke ──
@@ -331,5 +309,69 @@ pub(super) fn sync_grime(
         tf.translation = pos;
         tf.rotation = face;
         tf.scale = if flat { Vec3::new(size, size * 0.45, 1.0) } else { Vec3::splat(size) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [r45-crew] The stain's map holds the city's raster, a texel a cell where
+    /// the shader looks for it, and nothing where the ground is clean.
+    #[test]
+    fn the_stain_s_map_is_the_city_s_contamination() {
+        let mut c = Contamination::new(320.0, 32.0);
+        c.add(nd_sim::Vec2::new(100.0, -60.0), 90.0, 0.8);
+        let texels = stain_texels(&c);
+        assert_eq!(texels.len(), c.n * c.n);
+        let mut stained = 0;
+        for y in 0..c.n {
+            for x in 0..c.n {
+                let (t, v) = (texels[y * c.n + x] as f32 / 255.0, c.at(c.cell_center(x, y)));
+                assert!((t - v).abs() < 0.003, "cell {x} {y}: {t}, not {v}");
+                stained += (t > 0.0) as usize;
+            }
+        }
+        assert!(stained > 10 && stained < c.n * c.n / 2, "{stained}");
+        assert!(stain_texels(&Contamination::default()).iter().all(|&t| t == 0));
+    }
+
+    /// [r45-crew] The ground's materials get the map, the walls' do not, and a
+    /// change too small to see lays nothing anew.
+    #[test]
+    fn the_stain_is_laid_on_the_ground_s_materials() {
+        use super::super::weathering::{make_materials, GroundSets};
+        use nd_procgen::Surface;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_plugins(AssetPlugin::default());
+        app.init_asset::<StandardMaterial>().init_asset::<WeatherMaterial>().init_asset::<Image>();
+        let plain = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let mut mats = Materials::for_test(plain.clone(), Handle::default());
+        let surfaces = vec![plain; Surface::ALL.len()];
+        app.world_mut().resource_scope(|world, std: Mut<Assets<StandardMaterial>>| {
+            mats.weather = make_materials(&surfaces, &std, &mut world.resource_mut::<Assets<WeatherMaterial>>(), &GroundSets::default());
+        });
+        let (dirt, brick) = (mats.weather[Surface::Dirt.index()].clone().expect("dirt"), mats.weather[Surface::Brick.index()].clone().expect("brick"));
+        app.insert_resource(mats);
+        let mut sim = Sim::new();
+        sim.world.contamination.add(nd_sim::Vec2::ZERO, 100.0, 0.6);
+        let half = sim.world.contamination.half;
+        app.insert_resource(sim);
+        app.add_systems(Update, sync_stain);
+        app.update();
+        let of = |app: &App, h: &Handle<WeatherMaterial>| {
+            let e = &app.world().resource::<Assets<WeatherMaterial>>().get(h).expect("a material").extension;
+            (e.params.stain, e.stain_map.clone())
+        };
+        let laid = of(&app, &dirt);
+        assert_eq!((laid.0.x, laid.0.z), (half, 1.0));
+        assert_ne!(laid.1, Handle::default());
+        assert_eq!((of(&app, &brick).0.x, of(&app, &brick).1), (0.0, Handle::default()));
+        // A trace more: another version, the same picture.
+        app.world_mut().resource_mut::<Sim>().world.contamination.version += 1;
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(of(&app, &dirt), laid);
     }
 }

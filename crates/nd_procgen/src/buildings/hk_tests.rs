@@ -26,7 +26,7 @@ fn hong_kong_styles_draw_detail_layers_deterministically() {
                 assert!(g.detail_triangle_count(Lod::Near) > 0, "{style:?} {floors} {tier:?}: no near detail");
                 assert!(g.detail_triangle_count(Lod::Mid) > 0, "{style:?} {floors} {tier:?}: no mid detail");
                 for l in Lod::DETAIL {
-                    assert!(g.detail_iter(l).all(|(s, _)| !s.is_glow()), "{style:?}: glow in the {l:?} layer");
+                    assert!(g.detail_iter(l).all(|(s, _)| !s.is_mark()), "{style:?}: glow in the {l:?} layer");
                 }
                 assert!(g == draw(&lots[0], style, floors, tier, 0.6, 7 + floors as u64), "{style:?} {floors} {tier:?}: not the same twice");
             }
@@ -46,7 +46,7 @@ fn other_styles_draw_no_detail() {
             for (s, _) in g.detail_iter(l) {
                 // [r20-arch] Every style now has the shared footing, blank
                 // wall and roof gear passes' detail too: only never glow.
-                assert!(!s.is_glow(), "{style:?} drew {s:?} detail");
+                assert!(!s.is_mark(), "{style:?} drew {s:?} detail");
             }
         }
     }

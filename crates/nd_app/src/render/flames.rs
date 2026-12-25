@@ -31,6 +31,11 @@ const AGES: usize = 16;
 /// top of it (of its height).
 const GOES: f32 = 0.044;
 
+/// [r45-crew] What a heat camera (`render/heat.rs`) sees of it: a flame hotter
+/// than anything else in the city, water as cold as the night.
+const BURNING: f32 = 5.0;
+const COLD: f32 = 0.008;
+
 /// A fire: where, how large and how hard it burns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Flames {
@@ -146,7 +151,7 @@ impl MaterialExtension for Fire {
 const SHADER: Handle<Shader> = bevy::asset::uuid_handle!("c1f7a2d4-5b08-4e6c-9a37-8e2d60b4f719");
 
 fn wgsl() -> String {
-    format!("{}\nconst FILM: f32 = {FILM}.0;\nconst AGES: i32 = {AGES};\nconst GOES: f32 = {GOES:?};\n", include_str!("flames.wgsl"))
+    format!("{}\nconst FILM: f32 = {FILM}.0;\nconst AGES: i32 = {AGES};\nconst GOES: f32 = {GOES:?};\nconst BURNING: f32 = {BURNING:?};\nconst COLD: f32 = {COLD:?};\n", include_str!("flames.wgsl"))
 }
 
 pub(super) fn add_shader(mut shaders: ResMut<Assets<Shader>>) {
@@ -412,7 +417,7 @@ pub(super) fn play(
     let dir = haze::wind_dir(w.clock.tick) * w.weather.wind_ms();
     let (lit, shade) = clouds::cloud_colors(&look, &clouds.shape);
     let air = Air {
-        now: Vec4::new(*now, dir.x, dir.y, 0.0),
+        now: Vec4::new(*now, dir.x, dir.y, lighting.heat as u8 as f32),
         sun: look.sun_dir.extend(0.0),
         sunlight: Vec3::from(lit).extend(0.0),
         skylight: Vec3::from(shade).extend(0.0),
@@ -468,6 +473,19 @@ fn main_pass_post_lighting_processing(p: PbrInput, c: vec4<f32>) -> vec4<f32> { 
             let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{defs:?}: {}", e.emit_to_string(&src)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e| panic!("{defs:?}: {e:?}"));
         }
+    }
+
+    /// [r45-crew] Through a heat camera nothing outshines a flame (its palette ends
+    /// in white at 3.2), and the water is colder than the walls it falls on. (The
+    /// flames were cooler than the crew before them, the jets as warm as a car.)
+    #[test]
+    fn a_heat_camera_sees_the_fire_hottest() {
+        use super::super::heat::{temperature, COOL_LIT};
+        let one = |k: usize| std::array::from_fn::<bool, 11, _>(|i| i == k);
+        let hottest = (0..11).filter_map(|k| { let [a, b, c, d, e, f, g, h, i, j, l] = one(k); temperature((a, b, c, d, e, f, g, h, i, j, l)) }).map(|(body, lights)| body.max(lights)).fold(0.0, f32::max);
+        assert!(hottest > 2.0 && BURNING > 3.2 && BURNING > hottest, "{BURNING} and {hottest}");
+        assert!(COLD < 0.5 * COOL_LIT);
+        assert!(wgsl().contains("air.now.w"), "the shader is told of it");
     }
 
     /// The film is as long as the shader takes it to be, and there is a picture

@@ -4,6 +4,17 @@
 
 use super::*;
 
+/// [r45-crew] What a mesh of surface `s` has to do with shadows: light neither
+/// throws nor takes them, paint takes them like the ground it lies on.
+pub(super) fn shadows_of(e: &mut EntityCommands, s: Surface) {
+    if s.is_mark() {
+        e.insert(NotShadowCaster);
+    }
+    if s.is_glow() {
+        e.insert(NotShadowReceiver);
+    }
+}
+
 /// Convert mesh data; lit meshes get tangents so normal maps work.
 ///
 /// The CPU copy is dropped once the mesh is uploaded: nothing reads vertices
