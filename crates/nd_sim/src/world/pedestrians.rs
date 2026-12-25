@@ -1191,7 +1191,7 @@ impl World {
         let (leg_idx, leg) = (*idx, (*idx < path.len()).then(|| (leg_start_of(path, *idx, w.base), path[*idx])));
         // [emergency] The width this leg offers.
         if let Some((a, b)) = leg.filter(|_| w.room_leg != leg_idx) {
-            (w.room, w.level) = self.walk_leg(a, b);
+            (w.room, w.level) = self.walk_leg(a, b, leg_idx == 0);
             w.room_leg = leg_idx;
         }
         w.over = if w.level || leg.is_none() { 0.0 } else { self.level_over_ground(TravelMode::Walk, path, leg_idx, w.base) };

@@ -184,22 +184,25 @@ const PAST_A_CAR: f32 = 1.0;
 /// ends than need be. True: it went through one.
 fn around_cars(way: &mut Vec<(SVec2, usize)>, cars: &[RoadCar], out: f32) -> bool {
     let (mut bent, mut k) = (false, 1);
+    // Where they come out from between two bumpers.
+    let mut squeezed: Vec<SVec2> = Vec::new();
     while k < way.len() && way.len() < MAX_PASSED {
         let (a, (b, leg)) = (way[k - 1].0, way[k]);
         // The first one met; and its corners on the way around it.
-        let met = cars.iter().filter_map(|c| c.met(a, b).map(|m| (m, c))).min_by(|x, y| x.0 .0.total_cmp(&y.0 .0));
+        let met = cars.iter().filter(|_| !squeezed.contains(&b)).filter_map(|c| c.met(a, b).map(|m| (m, c))).min_by(|x, y| x.0 .0.total_cmp(&y.0 .0));
         let Some(((_, end), car)) = met else {
             k += 1;
             continue;
         };
-        let taken = |p: &(SVec2, usize)| cars.iter().any(|c| c.has(p.0, 0.2));
-        let corners = |end: f32| -> Vec<(SVec2, usize)> { car.corners(a, b, end, out).into_iter().flatten().filter(|p| p.distance(a) > 1e-2).map(|p| (p, leg)).collect() };
-        let mut by = corners(end);
-        if by.iter().any(taken) {
-            // (Bumper to bumper there: by the other end, if that is free.)
-            let other = corners(-end);
-            by = if other.iter().any(taken) { by } else { other };
-        }
+        let corners = |end: f32, out: f32| -> Vec<(SVec2, usize)> { car.corners(a, b, end, out).into_iter().flatten().filter(|p| p.distance(a) > 1e-2).map(|p| (p, leg)).collect() };
+        // By this end, close to it, by the other: where no other car stands.
+        let free = |by: &Vec<(SVec2, usize)>| cars.iter().all(|c| by.iter().all(|p| !c.has(p.0, 0.2)) && by.windows(2).all(|w| c.met(w[0].0, w[1].0).is_none()));
+        let by = [(end, out), (end, 0.0), (-end, out), (-end, 0.0)].into_iter().map(|(end, out)| corners(end, out)).find(free).unwrap_or_else(|| {
+            // (Bumper to bumper both ways: through between them.)
+            let by = corners(end, 0.0);
+            squeezed.extend(by.last().map(|p| p.0));
+            by
+        });
         if by.is_empty() {
             k += 1;
             continue;
@@ -690,8 +693,9 @@ mod tests {
         run(&[car(5.0, 0.0)], SVec2::new(6.0, 0.3), SVec2::new(3.5, -2.0));
         // Bumper to bumper in front of it: by the back.
         assert!(run(&[car(5.0, 0.0), car(9.9, 0.0)], SVec2::new(4.0, -3.0), SVec2::new(4.0, 2.6)).0 < 0.2);
-        // Two side by side.
+        // Two side by side; room for one between two bumpers.
         run(&[car(5.0, 0.0), car(6.0, 2.6)], SVec2::new(4.0, -2.0), SVec2::new(4.0, 4.6));
+        assert!(run(&[car(5.0, 0.0), car(10.3, 0.0)], SVec2::new(4.0, -3.0), SVec2::new(4.0, 2.6)).1 < 5.7);
         // Nothing in the way: straight on.
         assert_eq!(run(&[car(5.0, 0.0)], SVec2::new(8.0, -3.0), SVec2::new(8.0, 2.6)), (8.0, 8.0));
     }

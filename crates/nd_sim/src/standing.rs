@@ -168,6 +168,11 @@ impl Room {
         }
     }
 
+    /// Has citizen `id` a bike (`bike`) in the room yet?
+    pub fn bike_stands(&self, id: CitizenId) -> bool {
+        self.of.get(id).is_some_and(|b| b.1 == 6)
+    }
+
     /// Citizen `id`'s bike where the tick finds it, on the move: until it has
     /// ridden, no other bike takes its place (it may have to stay there).
     pub fn bike_yet(&mut self, id: CitizenId, at: Vec2, fwd: Vec2, level: f32) {
