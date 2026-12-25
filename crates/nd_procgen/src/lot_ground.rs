@@ -29,7 +29,10 @@ use nd_sim::landscape::LotFloor;
 use nd_sim::{LotId, World};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+
+mod seams;
+pub(crate) use seams::Seams;
 
 /// The renderer's ground cell (`LandscapeTiles::new(.., 8.0)`).
 pub const LAND_CELL: f32 = 8.0;
@@ -72,6 +75,7 @@ pub struct TerrainProbe<'a> {
     cut_lots: OnceLock<Vec<LotId>>,
     on_mesh: OnceLock<Vec<LotId>>,
     lot_index: OnceLock<LotIndex>,
+    seams: OnceLock<Arc<Seams>>,
     cut_shore: OnceLock<Vec<crate::water_edge::ShorePiece>>,
 }
 
@@ -122,7 +126,7 @@ impl<'a> TerrainProbe<'a> {
         let half = world.landscape.land_half();
         let blocks = ((half * 2.0 / cell).ceil() as usize + 1).div_ceil(BLOCK);
         let cache = (0..blocks * blocks).map(|_| OnceLock::new()).collect();
-        Self { world, cell, half, reach, paved, max_reach, holds, cache, blocks, cut_ways: OnceLock::new(), uncut: OnceLock::new(), coast: OnceLock::new(), cut_lots: OnceLock::new(), on_mesh: OnceLock::new(), lot_index: OnceLock::new(), cut_shore: OnceLock::new() }
+        Self { world, cell, half, reach, paved, max_reach, holds, cache, blocks, cut_ways: OnceLock::new(), uncut: OnceLock::new(), coast: OnceLock::new(), cut_lots: OnceLock::new(), on_mesh: OnceLock::new(), lot_index: OnceLock::new(), seams: OnceLock::new(), cut_shore: OnceLock::new() }
     }
 
     /// The ground cut out along the ways in benches, cuttings and fills.
@@ -154,11 +158,32 @@ impl<'a> TerrainProbe<'a> {
         self.lot_index.get_or_init(|| LotIndex::new(self.world, self.cut_lots()))
     }
 
+    /// The strips between them that are cut out as well.
+    pub(crate) fn seams(&self) -> &Arc<Seams> {
+        self.seams.get_or_init(|| Arc::new(Seams::between(self)))
+    }
+
     /// The floor at `p` of the lot cut out of the ground there, other than
-    /// `but` (a strip mine's pit counts as none: its hole is its own).
+    /// `but` (a strip mine's pit counts as none: its hole is its own), or of
+    /// the strip between such lots.
     pub(crate) fn lot_floor_at(&self, p: Vec2, but: Option<LotId>) -> Option<f32> {
         let index = self.lot_index();
-        Some(index.floors[&index.at(self.world, p, but)?].at(p))
+        match index.at(self.world, p, but) {
+            Some(id) => Some(index.floors[&id].at(p)),
+            None => self.seams().floor_at(p),
+        }
+    }
+
+    /// [r45-homes] What the ways take of the ground from `lo` to `hi`, in
+    /// convex pieces: their cuts, and the bands of those that lie on it.
+    fn ways_on(&self, lo: Vec2, hi: Vec2) -> Vec<Vec<Vec2>> {
+        let cuts = self.cut_ways();
+        let cut = cuts.near((lo, hi)).into_iter().map(|k| cuts.holes[k as usize].clone());
+        let bands = self.streets_near((lo + hi) * 0.5, lo.distance(hi) * 0.5, &self.paved).map(|(_, a, b, reach)| {
+            let side = (b - a).normalize_or_zero().perp() * reach;
+            vec![a - side, b - side, b + side, a + side]
+        });
+        cut.chain(bands).collect()
     }
 
     /// [r45-homes] Where the ground is cut out for ways: the lowest that is
@@ -611,7 +636,8 @@ pub fn lot_cut_with(world: &World, probe: &TerrainProbe, id: LotId) -> bool {
 }
 
 /// The holes `cut_lots` leaves in the ground mesh: each lot's outline in
-/// triangles (the holes must be convex).
+/// triangles (the holes must be convex), and the strips between lots that go
+/// with them (`seams`).
 pub fn lot_holes(world: &World, probe: &TerrainProbe) -> Vec<Vec<Vec2>> {
     let mut out = Vec::new();
     for &id in probe.cut_lots() {
@@ -623,6 +649,7 @@ pub fn lot_holes(world: &World, probe: &TerrainProbe) -> Vec<Vec<Vec2>> {
             }
         }
     }
+    out.extend(probe.seams().list.iter().map(|s| s.outline.clone()));
     out
 }
 
@@ -687,6 +714,38 @@ pub fn lot_ground(world: &World, palette: &Palette) -> (MeshData, MeshData) {
     lot_ground_cells(palette, &TerrainProbe::new(world), f32::INFINITY).pop().unwrap_or_default()
 }
 
+/// How far beside an edge is looked for a strip between lots, m: closer than
+/// for the next lot, or a thin one would be jumped over.
+const BESIDE: f32 = 0.02;
+
+/// Where the side along the edge from `a` to `b` of a cut starts anew (0 and 1
+/// included): at each bend of the ground, and where something else lies beyond
+/// (`next_to` a place along it).
+fn side_parts<K: PartialEq>(probe: &TerrainProbe, a: Vec2, b: Vec2, next_to: impl Fn(f32) -> K) -> Vec<f32> {
+    // Bends of the ground, and every 2 m to find what lies beyond.
+    let mut ts = probe.breaks(a, b);
+    let extra = (a.distance(b) / 2.0).floor() as usize;
+    ts.extend((1..=extra).map(|k| k as f32 / (extra + 1) as f32));
+    ts.extend(probe.seams().corners_on(a, b));
+    ts.sort_by(f32::total_cmp);
+    let starts: Vec<f32> = ts
+        .windows(2)
+        .filter(|w| next_to(w[0]) != next_to(w[1]))
+        .map(|w| {
+            let (mut same, mut other) = (w[0], w[1]);
+            for _ in 0..12 {
+                let mid = (same + other) * 0.5;
+                *if next_to(mid) == next_to(w[0]) { &mut same } else { &mut other } = mid;
+            }
+            other
+        })
+        .collect();
+    ts.extend(starts);
+    ts.sort_by(f32::total_cmp);
+    ts.dedup_by(|x, y| (*x - *y).abs() < 1e-4);
+    ts
+}
+
 /// [r44-ground] [`lot_ground`] in squares `side` meters wide, by the lots'
 /// centers, drawn on several threads.
 pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> Vec<(MeshData, MeshData)> {
@@ -694,10 +753,14 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
     let ids = probe.cut_lots();
     let ground = rgba(mul(palette.ground, 0.9));
     let bank = rgba(mul(palette.ground, 0.7));
-    let index = probe.lot_index();
+    let (index, seams) = (probe.lot_index(), probe.seams());
     let mut walls_of: HashMap<LotId, Vec<&nd_sim::landscape::Retaining>> = HashMap::new();
     for r in standing_walls(world) {
         walls_of.entry(r.lot).or_default().push(r);
+    }
+    let mut seams_of: HashMap<LotId, Vec<usize>> = HashMap::new();
+    for (k, s) in seams.list.iter().enumerate() {
+        seams_of.entry(s.lot).or_default().push(k);
     }
     let mut squares: std::collections::BTreeMap<(i32, i32), Vec<LotId>> = std::collections::BTreeMap::new();
     for &id in ids {
@@ -761,38 +824,19 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
                     }
                 }
             }
-            // Bends of the ground, and every 2 m to find what lies beyond.
-            let mut ts = probe.breaks(a, b);
-            let extra = (len / 2.0).floor() as usize;
-            for k in 1..=extra {
-                ts.push(k as f32 / (extra + 1) as f32);
-            }
-            ts.sort_by(|x, y| x.total_cmp(y));
             // [r45-homes] And where another floor (the next lot's, or a step
             // in it) or the cut for a way starts beyond.
             let next_to = |t: f32| {
                 let q = a.lerp(b, t) - inward * 0.3;
+                if let Some(strip) = seams.at(a.lerp(b, t) - inward * BESIDE, None) {
+                    return (Some(strip), None, false);
+                }
                 // (By the lot and the side of its step: on a slope the floor is
                 // another at every point.)
                 let next = index.at(world, q, Some(id)).map(|o| (o, index.floors[&o].step.map(|s| s.pad_at(q, index.floors[&o].pad))));
-                (next, probe.cut_ways().contains(q))
+                (None, next, probe.cut_ways().contains(q))
             };
-            let starts: Vec<f32> = ts
-                .windows(2)
-                .filter(|w| next_to(w[0]) != next_to(w[1]))
-                .map(|w| {
-                    let (mut same, mut other) = (w[0], w[1]);
-                    for _ in 0..12 {
-                        let mid = (same + other) * 0.5;
-                        *if next_to(mid) == next_to(w[0]) { &mut same } else { &mut other } = mid;
-                    }
-                    other
-                })
-                .collect();
-            ts.extend(starts);
-            ts.sort_by(|x, y| x.total_cmp(y));
-            ts.dedup_by(|x, y| (*x - *y).abs() < 1e-4);
-            for w in ts.windows(2) {
+            for w in side_parts(probe, a, b, next_to).windows(2) {
                 let (p0, p1) = (a.lerp(b, w[0]), a.lerp(b, w[1]));
                 let beyond = p0.lerp(p1, 0.5) - inward * 0.3;
                 let (f0, f1) = (floor_by(p0), floor_by(p1));
@@ -800,24 +844,62 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
                 // higher of the two draws the step), the floor of a way's cut,
                 // else the drawn ground. ([r45-homes] The mesh is not drawn
                 // where it is cut out: a side that ended on it over a lower
-                // cut had the sky under it.)
-                let (g0, g1) = match index.at(world, beyond, Some(id)).map(|o| &index.floors[&o]) {
+                // cut had the sky under it.) A strip between lots draws no side
+                // to either of them.
+                let strip = seams.at(p0.lerp(p1, 0.5) - inward * BESIDE, None);
+                let over_strip = strip.map(|k| [p0, p1].map(|p| seams.list[k].floor.at(p) - 0.03).into());
+                let next = || match index.at(world, beyond, Some(id)).map(|o| &index.floors[&o]) {
                     Some(next) => {
                         let (n0, n1) = (next.at(p0 - inward * 0.3), next.at(p1 - inward * 0.3));
-                        if n0 >= f0 - 0.02 && n1 >= f1 - 0.02 {
-                            continue;
-                        }
-                        (n0.min(f0) - 0.03, n1.min(f1) - 0.03)
+                        (n0 < f0 - 0.02 || n1 < f1 - 0.02).then(|| (n0.min(f0) - 0.03, n1.min(f1) - 0.03))
                     }
-                    None => match probe.way_floor_at(beyond) {
+                    None => Some(match probe.way_floor_at(beyond) {
                         Some(low) => [p0, p1].map(|p| probe.way_floor_at(p - inward * 0.3).unwrap_or(low)).into(),
                         None => (probe.height(p0), probe.height(p1)),
-                    },
+                    }),
                 };
+                let Some((g0, g1)) = over_strip.or_else(next) else { continue };
                 // ([r45-homes] For a part of a long edge the hill may stand over
                 // the wall that holds the lot up along the rest.)
                 let (g0, g1) = if wall.is_some() { (g0.max(f0 - 0.03), g1.max(f1 - 0.03)) } else { (g0, g1) };
                 draw_side(&mut earth, &mut walls, (p0, p1), (f0 - 0.03, f1 - 0.03), (g0, g1), inward, bank, wall_col, dark, face);
+            }
+        }
+        // [r45-homes] The strips its floor goes on over, and where one ends.
+        for &k in seams_of.get(&id).into_iter().flatten() {
+            let seams::Seam { outline, floor, .. } = &seams.list[k];
+            let from = (earth.positions.len(), earth.indices.len());
+            earth.ground_polygon(outline, -0.03, ground);
+            set_on_floor(&mut earth, from, floor, 0.0);
+            for (i, &a) in outline.iter().enumerate() {
+                let b = outline[(i + 1) % outline.len()];
+                let inward = (b - a).normalize_or_zero().perp();
+                let beside = |p: Vec2| p - inward * BESIDE;
+                let next_to = |t: f32| {
+                    let q = beside(a.lerp(b, t));
+                    (index.at(world, q, None), seams.at(q, Some(k)), probe.cut_ways().contains(q))
+                };
+                for w in side_parts(probe, a, b, next_to).windows(2) {
+                    let ends = [a.lerp(b, w[0]), a.lerp(b, w[1])];
+                    let q = beside(ends[0].lerp(ends[1], 0.5));
+                    if index.at(world, q, None).is_some() {
+                        continue;
+                    }
+                    let own = ends.map(|p| floor.at(p));
+                    let next = match (seams.at(q, Some(k)), probe.way_floor_at(q)) {
+                        // (The higher of two draws the step.)
+                        (Some(o), _) => {
+                            let next = ends.map(|p| seams.list[o].floor.at(p));
+                            if next[0] >= own[0] - 0.02 && next[1] >= own[1] - 0.02 {
+                                continue;
+                            }
+                            [next[0].min(own[0]) - 0.03, next[1].min(own[1]) - 0.03]
+                        }
+                        (_, Some(low)) => ends.map(|p| probe.way_floor_at(beside(p)).unwrap_or(low)),
+                        _ => ends.map(|p| probe.height(p)),
+                    };
+                    draw_side(&mut earth, &mut walls, ends.into(), own.map(|f| f - 0.03).into(), next.into(), inward, bank, wall_col, dark, face);
+                }
             }
         }
     }
@@ -1258,6 +1340,71 @@ mod tests {
         w
     }
 
+    /// The same town, its lots drawn in a little: strips of ground between them.
+    fn town_with_gaps() -> World {
+        let mut w = town_on_hills();
+        for l in w.lots.values_mut() {
+            // (Not one whose short edges would cross each other.)
+            let inner = nd_sim::geom::inset_ring(&l.polygon, 0.8);
+            if !inner.is_empty() && !nd_sim::geom::self_intersects(&inner) {
+                l.polygon = inner;
+            }
+        }
+        let ground = nd_sim::landscape::Ground::build(&w.landscape, &w.roads, &w.road_z, &w.road_inner, &w.lots, w.ground_half());
+        w.ground.set(ground);
+        w
+    }
+
+    /// [r45-homes] Where two lots are dug into the hill a meter or two apart, no
+    /// fin of it is left standing between them, nor a slit between two on fill.
+    #[test]
+    fn neither_fin_nor_slit_is_left_between_two_lots() {
+        let w = town_with_gaps();
+        let probe = TerrainProbe::new(&w);
+        let index = probe.lot_index();
+        let holes = crate::holes::HoleSet::new(crate::holes::ground_holes_with(&w, &probe));
+        let drawn = crate::drawn_ground::DrawnGround::new(&w);
+        let (mut strips, mut fins, mut slits, mut left) = (0, 0, 0, Vec::new());
+        for &id in probe.cut_lots() {
+            let l = &w.lots[id];
+            let out = if nd_sim::geom::polygon_area(&l.polygon) > 0.0 { -1.0 } else { 1.0 };
+            for k in 0..l.polygon.len() {
+                let (a, b) = (l.polygon[k], l.polygon[(k + 1) % l.polygon.len()]);
+                let n = (b - a).normalize_or_zero().perp() * out;
+                for s in 0..(a.distance(b) * 2.0) as i32 {
+                    let p = a + (b - a).normalize() * (s as f32 * 0.5 + 0.1);
+                    let Some((q, next)) = (1..=38).map(|i| p + n * i as f32 * 0.1).find_map(|q| Some((q, index.at(&w, q, None)?))) else { continue };
+                    let way = |x: Vec2| probe.ways_on(x, x).iter().any(|h| nd_sim::geom::point_in_polygon(x, h));
+                    let mid = p.lerp(q, 0.5);
+                    if (0..=10).any(|i| way(p.lerp(q, i as f32 / 10.0))) || index.at(&w, mid, None).is_some() {
+                        continue;
+                    }
+                    strips += 1;
+                    let (own, other) = (index.floors[&id].at(p), index.floors[&next].at(q));
+                    // (By how much it is off, up or down.)
+                    let off = |z: f32| (z - own.max(other)).max(own.min(other) - z);
+                    let hill = probe.height(mid);
+                    if off(hill) > 1.0 {
+                        *if hill > own { &mut fins } else { &mut slits } += 1;
+                    }
+                    let floor = probe.lot_floor_at(mid, None);
+                    assert_eq!(floor.is_some(), holes.contains(mid), "at {mid}");
+                    // (What is set down there stands on it.)
+                    assert!((drawn.height(&w, mid) - floor.unwrap_or(hill)).abs() < 0.01 || floor.is_none(), "at {mid}: {} and {floor:?}", drawn.height(&w, mid));
+                    let now = off(floor.unwrap_or(hill));
+                    if now > 0.35 {
+                        left.push((now, mid, q.distance(p), hill > own));
+                    }
+                }
+            }
+        }
+        left.sort_by(|x, y| y.0.total_cmp(&x.0));
+        println!("{strips} half meters along strips, the hill more than 1 m over both floors at {fins}, under both at {slits}, left {}: {:?}", left.len(), &left[..left.len().min(12)]);
+        assert!(strips > 1000 && fins > 10 && slits > 100, "too tame a land: {strips}, {fins}, {slits}");
+        // (One in a hundred: open hillside may end in a point between two.)
+        assert!(left.len() * 100 < fins + slits, "{} left, the worst {:?}", left.len(), left[0]);
+    }
+
     /// [r45-homes] The hill beside a lot walled into it is drawn as it lies,
     /// right up to the wall. (The ground's mesh took the lot's floor at every
     /// corner of a cell in the lot: the land outside dipped down to it and rose
@@ -1317,10 +1464,16 @@ mod tests {
     /// turns in on itself, which stood inside out.)
     #[test]
     fn every_step_beside_a_cut_lot_is_closed() {
-        let w = town_on_hills();
-        let (pal, probe) = (Palette::default(), TerrainProbe::new(&w));
-        let (rw, lg) = (crate::terrain::retaining_walls(&w, &pal), lot_ground(&w, &pal));
-        let (mesh, works) = (crate::terrain::build_landscape_terrain(&w, &pal, LAND_CELL), crate::terrain::waterworks(&w, &pal));
+        for (w, strips) in [(town_on_hills(), false), (town_with_gaps(), true)] {
+            every_step_is_closed(&w, strips);
+        }
+    }
+
+    /// `strips`: between its lots too.
+    fn every_step_is_closed(w: &World, strips: bool) {
+        let (pal, probe) = (Palette::default(), TerrainProbe::new(w));
+        let (rw, lg) = (crate::terrain::retaining_walls(w, &pal), lot_ground(w, &pal));
+        let (mesh, works) = (crate::terrain::build_landscape_terrain(w, &pal, LAND_CELL), crate::terrain::waterworks(w, &pal));
         let cell = |v: f32| (v / 8.0).floor() as i32;
         let mut drawn: HashMap<(i32, i32), Vec<[Vec3; 3]>> = HashMap::new();
         for m in [&rw.0, &rw.1, &lg.0, &lg.1, &mesh].into_iter().chain(works.iter().map(|p| p.1)) {
@@ -1343,10 +1496,18 @@ mod tests {
             })
         };
         let mut walls: HashMap<LotId, Vec<&nd_sim::landscape::Retaining>> = HashMap::new();
-        standing_walls(&w).for_each(|r| walls.entry(r.lot).or_default().push(r));
+        standing_walls(w).for_each(|r| walls.entry(r.lot).or_default().push(r));
+        let v = |q: Vec2, y: f32| Vec3::new(q.x, y, q.y);
+        // Where a step from `f` at `p` to `g` beyond it (`out`) can be seen
+        // through, from the lower side, if anywhere.
+        let gap = |p: Vec2, out: Vec2, f: f32, g: f32| {
+            let (low, high, seen) = if f > g { (g, f, out) } else { (f, g, -out) };
+            let steps = ((high - low - 0.3) / 0.5).ceil() as i32;
+            (0..=steps).map(|k| low + 0.15 + (high - low - 0.3) * k as f32 / steps as f32).find(|&y| !closed(v(p + seen * 0.45, y), v(p - seen * 0.6, y)))
+        };
         let (mut looked, mut open) = (std::collections::BTreeMap::<&str, i32>::new(), Vec::new());
         for &id in probe.cut_lots() {
-            let (l, floor) = (&w.lots[id], lot_floor(&w, id).unwrap());
+            let (l, floor) = (&w.lots[id], lot_floor(w, id).unwrap());
             let ccw = nd_sim::geom::polygon_area(&l.polygon) > 0.0;
             for (a, b) in nd_sim::landscape::lot_edges(&l.polygon, floor.step.as_ref()) {
                 let (mid, out) = (a.lerp(b, 0.5), (b - a).normalize_or_zero().perp() * if ccw { -1.0 } else { 1.0 });
@@ -1356,7 +1517,7 @@ mod tests {
                 for s in 1..(a.distance(b) as i32) {
                     let p = a + (b - a).normalize() * s as f32;
                     let beyond = p + out * 0.3;
-                    let next = probe.lot_floor_at(beyond, Some(id));
+                    let next = probe.lot_floor_at(p + out * BESIDE, Some(id)).or_else(|| probe.lot_floor_at(beyond, Some(id)));
                     let ground = probe.height(p + out * 0.02);
                     let g = next.or_else(|| probe.way_floor_at(beyond)).unwrap_or(ground);
                     if (f - g).abs() < 0.5 {
@@ -1370,12 +1531,31 @@ mod tests {
                         ("on a wall, the lot's center behind it", wall.is_some() && turned_in),
                     ];
                     cases.iter().filter(|c| c.1).for_each(|c| *looked.entry(c.0).or_default() += 1);
-                    // From the lower side, all the way up.
-                    let (low, high, seen) = if f > g { (g, f, out) } else { (f, g, -out) };
-                    let v = |q: Vec2, y: f32| Vec3::new(q.x, y, q.y);
-                    let steps = ((high - low - 0.3) / 0.5).ceil() as i32;
-                    if let Some(y) = (0..=steps).map(|k| low + 0.15 + (high - low - 0.3) * k as f32 / steps as f32).find(|&y| !closed(v(p + seen * 0.45, y), v(p - seen * 0.6, y))) {
+                    if let Some(y) = gap(p, out, f, g) {
                         open.push((id, p, f, g, y, cases.map(|c| c.1), wall.map(|r| r.holds_back)));
+                    }
+                }
+            }
+        }
+        // Where a strip between lots ends, on the hill or on a lower one.
+        for (k, s) in probe.seams().list.iter().enumerate() {
+            for (i, &a) in s.outline.iter().enumerate() {
+                let b = s.outline[(i + 1) % s.outline.len()];
+                let out = -(b - a).normalize_or_zero().perp();
+                for t in 0..(a.distance(b) * 4.0) as i32 {
+                    let p = a + (b - a).normalize() * (t as f32 + 0.5) * 0.25;
+                    let q = p + out * BESIDE;
+                    if probe.lot_index().at(w, q, None).is_some() {
+                        continue;
+                    }
+                    let f = s.floor.at(p);
+                    let g = probe.seams().at(q, Some(k)).map(|o| probe.seams().list[o].floor.at(p)).or_else(|| probe.way_floor_at(q)).unwrap_or_else(|| probe.height(q));
+                    if (f - g).abs() < 0.5 {
+                        continue;
+                    }
+                    *looked.entry("at the end of a strip").or_default() += 1;
+                    if let Some(y) = gap(p, out, f, g) {
+                        open.push((s.lot, p, f, g, y, [false; 4], None));
                     }
                 }
             }
@@ -1384,7 +1564,8 @@ mod tests {
         for o in open.iter().take(40) {
             println!("  {o:?}");
         }
-        assert!(looked.len() == 5 && looked.values().all(|n| *n >= 5), "too tame a land: {looked:?}");
+        let enough = if strips { looked["at the end of a strip"] > 500 } else { looked.len() == 5 && looked.values().all(|n| *n >= 5) };
+        assert!(enough, "too tame a land: {looked:?}");
         assert!(open.is_empty(), "{} of {} meters of steps are open: {:?}", open.len(), looked["in all"], &open[..open.len().min(6)]);
     }
 

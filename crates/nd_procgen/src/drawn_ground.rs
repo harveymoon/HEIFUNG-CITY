@@ -29,6 +29,7 @@
 //! (industry) is not a height at all but the soil (fertility, oil, rock).
 
 use crate::holes::HoleSet;
+use crate::lot_ground::Seams;
 use glam::Vec2;
 use nd_sim::landscape::LotFloor;
 use nd_sim::World;
@@ -48,6 +49,8 @@ pub struct DrawnGround {
     /// binned by 32 m square.
     lots: Vec<(Vec<Vec2>, LotFloor)>,
     lot_bins: std::collections::HashMap<(i32, i32), Vec<u32>>,
+    /// [r45-homes] The strips between them that lie level with one.
+    strips: Arc<Seams>,
     /// The world it was drawn for: its landscape's version base (a loaded
     /// or new city has a new one; the sim thread's copies keep it) and its
     /// land's half size.
@@ -65,9 +68,9 @@ fn key_of(w: &World) -> (u64, u32) {
 impl DrawnGround {
     /// From the mesh's own heights (`raw`: the sim's ground at each vertex,
     /// `kept`: as drawn) on an `n` by `n` grid of `cell` from `-half`.
-    pub(crate) fn from_grid(w: &World, half: f32, cell: f32, n: usize, raw: Vec<f32>, kept: Vec<f32>, holes: HoleSet) -> Self {
+    pub(crate) fn from_grid(w: &World, half: f32, cell: f32, n: usize, (raw, kept): (Vec<f32>, Vec<f32>), holes: HoleSet, strips: Arc<Seams>) -> Self {
         let (lots, lot_bins) = lot_floors(w);
-        Self { half, cell, n, raw, kept, holes, lots, lot_bins, key: key_of(w) }
+        Self { half, cell, n, raw, kept, holes, lots, lot_bins, strips, key: key_of(w) }
     }
 
     /// The ground the renderer draws for `w` at the 8 m cell, built afresh
@@ -100,7 +103,8 @@ impl DrawnGround {
         let mut lots: Vec<u32> = (b(lo.y)..=b(hi.y)).flat_map(|j| (b(lo.x)..=b(hi.x)).map(move |i| (i, j))).filter_map(|k| self.lot_bins.get(&k)).flatten().copied().collect();
         lots.sort_unstable();
         lots.dedup();
-        for (poly, floor) in lots.iter().map(|&k| &self.lots[k as usize]) {
+        let strips = self.strips.near(lo, hi).map(|s| (&s.outline, &s.floor));
+        for (poly, floor) in lots.iter().map(|&k| &self.lots[k as usize]).map(|(p, f)| (p, f)).chain(strips) {
             poly.iter().for_each(|p| point(p).hash(&mut h));
             (floor.pad.to_bits(), floor.step.map(|s| s.back.to_bits()), floor.grade.as_ref().map(|g| g.key())).hash(&mut h);
         }
@@ -146,6 +150,10 @@ impl DrawnGround {
     pub fn height(&self, w: &World, p: Vec2) -> f32 {
         if !w.relief || !self.fits(w) {
             return w.ground_height(p);
+        }
+        // [r45-homes] A strip between two of them: its own.
+        if let Some(z) = self.strips.floor_at(p) {
+            return z;
         }
         // A levelled lot: its floor, to its edge (cut out of the mesh and
         // capped there, or with the mesh within `CUT_FROM` of it). The

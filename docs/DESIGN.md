@@ -3557,7 +3557,14 @@ trait MindProvider {
   this rule [r46-estates]). The sim's own retaining walls
   (`Ground::retaining`) run their face down to the lowest drawn ground in front of them (a wall
   holding the hill back up to the highest), so none hangs over a gap. A lot's earth or gravel fill
-  lies on its pad (the back pad behind a step). Cutting walls: a lone 4 m piece between gaps is not drawn, nor a
+  lies on its pad (the back pad behind a step). A strip of ground up to 4 m wide between two such
+  lots is cut out with them where it stands more than 0.3 m over both floors, and lies at the
+  higher one's; where it lies as far under both it is filled up to the lower one's
+  (`lot_ground/seams.rs` [r45-homes]). It runs on around corners and past a third lot's mouth. At
+  the hill's own height it was a fin as thin as a wall and up to 12 m tall, or a slit as deep. A
+  strip is at least three times as long as wide or shut in on all sides: into a dent in a lot's
+  back the hill still runs. What stands on one stands on its floor (`DrawnGround`).
+  Cutting walls: a lone 4 m piece between gaps is not drawn, nor a
   piece inside another held way's band (cuttings crossing at a junction), and an underpass's wing
   walls stop where another way passes through them (Route 88 / Neon Parade).
 - Complex junctions drawn clean [r27-junctionlook] (`nd_procgen::terrain::earthworks`, Harvey
