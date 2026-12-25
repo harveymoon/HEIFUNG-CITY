@@ -504,8 +504,14 @@ fn world_meshes(out: &Out, tag: &str, w: &World, previews: &[Vec<Vec2>]) {
     out.debug(format!("{tag} stylebook"), &ids.iter().map(|id| book.style(*id)).collect::<Vec<_>>());
     let lots: Vec<_> = w.lots.iter().filter(|(_, l)| l.building.is_none()).map(|(id, l)| (id, l.clone())).collect();
     par(&lots, |(id, lot)| {
-        out.geo(format!("{tag} vacant {id:?}"), &crate::vacant::generate_vacant(lot, w.land_value.at(lot.center), 5, &pal));
+        out.geo(format!("{tag} vacant {id:?}"), &vacant(lot, w.land_value.at(lot.center), 5, &pal));
     });
+}
+
+fn vacant(lot: &Lot, value: f32, seed: u64, pal: &Palette) -> Geometry {
+    let mut g = Geometry::default();
+    crate::vacant::generate_vacant(&mut g, lot, value, seed, pal);
+    g
 }
 
 fn misc(out: &Out) {
@@ -593,7 +599,7 @@ fn misc(out: &Out) {
                 out.geo(format!("mural {name} a"), &a);
                 out.geo(format!("mural {name} b"), &b);
             }
-            out.geo(format!("vacant odd {name}"), &crate::vacant::generate_vacant(lot, 0.4, 7, &pal));
+            out.geo(format!("vacant odd {name}"), &vacant(lot, 0.4, 7, &pal));
             out.debug(format!("dirty vents {name}"), &dirty::dirty_vents(lot, nd_sim::BusinessKind::ALL[0]));
         }
     }

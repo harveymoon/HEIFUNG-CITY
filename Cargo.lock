@@ -4057,6 +4057,7 @@ dependencies = [
  "nd_minds",
  "nd_people",
  "nd_sim",
+ "nd_textures",
  "noise",
  "rand 0.9.5",
  "rand_chacha",

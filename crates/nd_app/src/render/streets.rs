@@ -99,6 +99,8 @@ struct CellParts {
     surfaces: Vec<(Surface, Mesh, bool)>,
     /// [r36-ground] The verges' and kerbs' ground detail sites, in 64 m cells.
     ground: Vec<nd_procgen::ground_detail::Sites>,
+    /// [r46-trees] The street trees (`plants`).
+    trees: Vec<nd_procgen::tree_models::Instance>,
 }
 
 /// [r44-ground] A square of streets on screen.
@@ -107,6 +109,7 @@ struct DrawnCell {
     hash: u64,
     lights: CellLights,
     entities: Vec<Entity>,
+    trees: Option<super::plants::Planted>,
 }
 
 type DrawnCells = HashMap<CellKey, DrawnCell>;
@@ -141,7 +144,7 @@ fn build_streets(w: &World, palette: &nd_procgen::Palette, drawn: &HashMap<CellK
         // [r25-walled] The surface with the district stories' street kits.
         let on_screen = |(x, y): (i32, i32)| drawn.get(&(under, x, y));
         let known = |key, mark: CellMark| on_screen(key).is_some_and(|d| d.0 == mark || edit && d.0.ways == mark.ways);
-        let cells = nd_procgen::street::street_cells(&inp, (!under).then_some(&w.districts), STREET_CELL, Some(&known), halt, |mut c| {
+        let cells = nd_procgen::street::street_cells(&inp, (!under).then_some(&w.districts), STREET_CELL, true, Some(&known), halt, |mut c| {
             // [r45-raised] With what the raised ones stand on.
             c.geo.append(&std::mem::take(&mut c.decks));
             let hash = cell_hash(&c);
@@ -181,7 +184,7 @@ fn cell_parts(c: &nd_procgen::street::StreetCell, under: bool, seed: u64) -> Cel
     // (by the street's wear), grass on the verges.
     let mut sites = nd_procgen::ground_detail::Sites::default();
     nd_procgen::ground_detail::collect(&c.geo, nd_procgen::ground_detail::Owner { land_use: None, wear: 0.4, seed }, &mut sites);
-    CellParts { dressing, puddles, surfaces, ground: sites.binned(64.0) }
+    CellParts { dressing, puddles, surfaces, ground: sites.binned(64.0), trees: c.geo.trees.clone() }
 }
 
 /// [r32-play] Show the streets of `StreetMeshes`: the squares made anew in
@@ -195,11 +198,13 @@ fn spawn_streets(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mate
     lamps.version += 1;
     for c in built.cells {
         let cell = match (c.made, old.remove(&c.key)) {
-            (Some(CellMade { hash, parts: Some(parts), lights }), was) => {
-                was.into_iter().flat_map(|w| w.entities).for_each(|e| commands.entity(e).despawn());
-                DrawnCell { mark: c.mark, hash, lights, entities: spawn_cell(commands, meshes, mats, kits, std_mats, c.key.0, parts) }
+            (Some(CellMade { hash, parts: Some(mut parts), lights }), was) => {
+                let (old, trees) = was.map_or_else(Default::default, |w| (w.entities, w.trees));
+                old.into_iter().for_each(|e| commands.entity(e).despawn());
+                let trees = super::plants::replant(commands, trees, std::mem::take(&mut parts.trees), super::plants::Of::Streets);
+                DrawnCell { mark: c.mark, hash, lights, entities: spawn_cell(commands, meshes, mats, kits, std_mats, c.key.0, parts), trees }
             }
-            (Some(CellMade { hash, parts: None, lights }), Some(was)) => DrawnCell { mark: c.mark, hash, lights, entities: was.entities },
+            (Some(CellMade { hash, parts: None, lights }), Some(was)) => DrawnCell { mark: c.mark, hash, lights, ..was },
             (None, Some(was)) => was,
             (_, None) => unreachable!("a square left out is on screen"),
         };
@@ -209,7 +214,7 @@ fn spawn_streets(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mate
         drawn.insert(c.key, cell);
     }
     stats.street_triangles = drawn.values().map(|c| c.lights.triangles).sum();
-    for e in old.into_values().flat_map(|o| o.entities) {
+    for e in old.into_values().flat_map(|o| o.entities.into_iter().chain(o.trees.map(|t| t.grove))) {
         commands.entity(e).despawn();
     }
 }

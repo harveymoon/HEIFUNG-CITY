@@ -28,6 +28,8 @@ nd_sim = { workspace = true, features = ["testkit"] }
 slotmap = { workspace = true }
 nd_minds = { workspace = true }
 ron = { workspace = true }
+# [r46-trees] The leaf atlas itself: what a card shows is tested against it.
+nd_textures = { path = "../nd_textures" }
 
 # [r28-hygiene] The examples still in use. A new probe goes here with `probes`; a round's
 # probes are deleted when the round merges (git keeps them).

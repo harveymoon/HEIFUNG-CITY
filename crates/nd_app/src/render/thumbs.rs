@@ -19,7 +19,7 @@ use std::path::PathBuf;
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{RenderTarget, ScalingMode};
-use bevy::light::{NotShadowCaster, NotShadowReceiver};
+use bevy::light::{EnvironmentMapLight, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
@@ -353,7 +353,14 @@ fn city_square(w: &nd_sim::World) -> (SVec2, f32) {
 
 /// Run the save pictures: start a camera for each request, take its
 /// picture after `SHOT_FRAMES`, then take the camera down.
-fn save_shots(mut commands: Commands, mut shots: ResMut<SaveShots>, mut saves: ResMut<crate::ui::Saves>, mut images: ResMut<Assets<Image>>, sim: Res<Sim>) {
+fn save_shots(
+    mut commands: Commands,
+    mut shots: ResMut<SaveShots>,
+    mut saves: ResMut<crate::ui::Saves>,
+    mut images: ResMut<Assets<Image>>,
+    sim: Res<Sim>,
+    sky: Query<&EnvironmentMapLight, With<crate::camera::OrbitCamera>>,
+) {
     for path in saves.take_shots() {
         // One picture per file at a time (autosaves at high speed come
         // faster than a picture takes).
@@ -374,6 +381,11 @@ fn save_shots(mut commands: Commands, mut shots: ResMut<SaveShots>, mut saves: R
                 Transform::from_translation(centre + Vec3::Y * 1_200.0).looking_at(centre, Vec3::NEG_Z),
             ))
             .id();
+        // [r46-trees] The sky's light, as the city's own camera has it: without
+        // it all that lay in shade was black (towers' shadows, half of a wood).
+        if let Ok(sky) = sky.single() {
+            commands.entity(camera).insert(sky.clone());
+        }
         shots.running.push(Shot { path, camera, image, frames: 0 });
     }
     let mut done = Vec::new();

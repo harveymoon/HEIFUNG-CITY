@@ -661,7 +661,9 @@ fn hut_dress(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, door: &super::Face, wal
                     let w = f.to_world(q.x, q.y);
                     let y = 0.1 + row as f32 * 0.17;
                     let (a, b) = (Vec3::new(w.x, y, w.y) - f.dir3(along) * 0.35, Vec3::new(w.x, y, w.y) + f.dir3(along) * 0.35);
-                    g.part(Bark).beam(a, b, 0.16, rgba(mul(pal.wood, 0.6 + 0.08 * ((k + row) % 2) as f32)));
+                    // (Its color's alpha is how far the wind moves it, as a tree's.)
+                    let [r, green, b_] = mul(pal.wood, 0.6 + 0.08 * ((k + row) % 2) as f32);
+                    g.part(Bark).beam(a, b, 0.16, [r, green, b_, 0.0]);
                 }
             }
         }

@@ -10,7 +10,7 @@ use glam::Vec2;
 use nd_procgen::climate::Flora;
 use nd_procgen::trees::tree;
 use nd_procgen::surface::{Geometry, Surface};
-use nd_procgen::terrain::forest::{draw_tree, draw_tree_far, preserve_spots, Species, TreeSpot};
+use nd_procgen::terrain::forest::{draw_tree, preserve_spots, Species, TreeSpot};
 use nd_procgen::Palette;
 
 /// (top over the ground at 0, width across x/z, lowest foliage y) of a geometry.
@@ -63,7 +63,7 @@ fn main() {
             println!("{:?} h {:4.1} c {:3.1}: height {}  crown {}  base {}", kind, h, c, stats(&hs), stats(&ws), stats(&bs));
         }
     }
-    println!("\n== forest species per flora (preserve planting, 600 x 600 m), near mesh / far mesh");
+    println!("\n== forest species per flora (preserve planting, 600 x 600 m)");
     let poly = vec![Vec2::new(-300.0, -300.0), Vec2::new(300.0, -300.0), Vec2::new(300.0, 300.0), Vec2::new(-300.0, 300.0)];
     for flora in [Flora::Leafy, Flora::Palms, Flora::Conifers, Flora::Dry, Flora::Moss] {
         let spots = preserve_spots(&poly, 7, flora, &|_| true);
@@ -72,20 +72,15 @@ fn main() {
             if these.is_empty() {
                 continue;
             }
-            let (mut hs, mut ws, mut fh, mut fw) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            let (mut hs, mut ws) = (Vec::new(), Vec::new());
             for s in these.iter().take(400) {
                 let mut g = Geometry::default();
                 draw_tree(&mut g, &pal, s);
                 let (h, w, _) = measure(&g);
                 hs.push(h);
                 ws.push(w);
-                let mut f = Geometry::default();
-                draw_tree_far(&mut f, &pal, s);
-                let (h2, w2, _) = measure(&f);
-                fh.push(h2);
-                fw.push(w2);
             }
-            println!("{:?} {:?} n={}: near height {} crown {} | far height {} crown {}", flora, sp, these.len(), stats(&hs), stats(&ws), stats(&fh), stats(&fw));
+            println!("{:?} {:?} n={}: height {} crown {}", flora, sp, these.len(), stats(&hs), stats(&ws));
         }
     }
     let (h0, dh, c0, dc) = if std::env::args().any(|a| a == "old") { (3.0, 1.5, 2.8, 1.2) } else { (7.0, 5.0, 2.5, 1.5) };

@@ -30,8 +30,7 @@ pub const LOW: f32 = 0.38;
 pub const HIGH: f32 = nd_sim::Tier::HIGH_FROM;
 
 /// Geometry for a lot with no building and no park plan.
-pub fn generate_vacant(lot: &Lot, land_value: f32, seed: u64, palette: &Palette) -> Geometry {
-    let mut g = Geometry::default();
+pub fn generate_vacant(g: &mut Geometry, lot: &Lot, land_value: f32, seed: u64, palette: &Palette) {
     let mut rng = rng_for(seed, 29);
     let mut poly = lot.polygon.clone();
     if poly.len() < 3 {
@@ -42,17 +41,16 @@ pub fn generate_vacant(lot: &Lot, land_value: f32, seed: u64, palette: &Palette)
     }
     let inner = offset_poly(&poly, 0.25);
     if inner.len() < 3 || polygon_area(&inner).abs() < 4.0 {
-        return g;
+        return;
     }
     let site = Site { inner, lot: poly, front: lot.front_edge, inward: -lot.front_dir.normalize_or_zero() };
     if land_value < LOW {
-        dormant(&mut g, &site, &mut rng, palette);
+        dormant(g, &site, &mut rng, palette);
     } else if land_value < HIGH {
-        wild(&mut g, &site, &mut rng, palette);
+        wild(g, &site, &mut rng, palette);
     } else {
-        parklet(&mut g, &site, &mut rng, palette);
+        parklet(g, &site, &mut rng, palette);
     }
-    g
 }
 
 /// [r15-lots] (F1) Backland no street or path reaches (a landlocked lot
@@ -60,19 +58,18 @@ pub fn generate_vacant(lot: &Lot, land_value: f32, seed: u64, palette: &Palette)
 /// trees, kept green until a company in front joins it to its site. It
 /// was a flat slab of dark earth: 51 ha of "dead ground" in Harvey's
 /// day-81 city, near black at night.
-pub fn generate_backland(lot: &Lot, seed: u64, palette: &Palette) -> Geometry {
-    let mut g = Geometry::default();
+pub fn generate_backland(g: &mut Geometry, lot: &Lot, seed: u64, palette: &Palette) {
     let mut rng = rng_for(seed, 31);
     let mut poly = lot.polygon.clone();
     if poly.len() < 3 {
-        return g;
+        return;
     }
     if polygon_area(&poly) < 0.0 {
         poly.reverse();
     }
     let inner = offset_poly(&poly, 0.25);
     if inner.len() < 3 || polygon_area(&inner).abs() < 4.0 {
-        return g;
+        return;
     }
     let site = Site { inner, lot: poly, front: lot.front_edge, inward: -lot.front_dir.normalize_or_zero() };
     let pal = palette;
@@ -82,7 +79,7 @@ pub fn generate_backland(lot: &Lot, seed: u64, palette: &Palette) -> Geometry {
     for _ in 0..((area / 60.0) as i32).clamp(3, 14) {
         if let Some(p) = site.sample(&mut rng, 1.0) {
             let (r, k) = (rng.random_range(1.5..4.0), rng.random_range(0.85..1.15));
-            patch(&mut g, &site, Foliage, p, r, 0.045, &mut rng, mul(mix(pal.foliage_dry, pal.foliage, 0.7), k));
+            patch(g, &site, Foliage, p, r, 0.045, &mut rng, mul(mix(pal.foliage_dry, pal.foliage, 0.7), k));
         }
     }
     let mut spots = site.grid(&mut rng, 7.0, 1.5);
@@ -93,8 +90,8 @@ pub fn generate_backland(lot: &Lot, seed: u64, palette: &Palette) -> Geometry {
         let size: f32 = rng.random();
         let tint: f32 = rng.random();
         match rng.random_range(0..10) {
-            0..=5 => scrub_world(&mut g, &mut rng, p, 0.02, 0.6 + size * 0.8, mix(pal.foliage_dry, pal.foliage, 0.3 + tint * 0.5)),
-            6 => rock_world(&mut g, &mut rng, p, 0.0, 0.3 + size * 0.5, mul(pal.stone, 0.9 + tint * 0.3)),
+            0..=5 => scrub_world(g, &mut rng, p, 0.02, 0.6 + size * 0.8, mix(pal.foliage_dry, pal.foliage, 0.3 + tint * 0.5)),
+            6 => rock_world(g, &mut rng, p, 0.0, 0.3 + size * 0.5, mul(pal.stone, 0.9 + tint * 0.3)),
             _ if trees < max_trees && site.inside(p, 2.5) => {
                 trees += 1;
                 // [sc-nature] [tree-size] Self-sown pioneers on a lot left
@@ -104,12 +101,11 @@ pub fn generate_backland(lot: &Lot, seed: u64, palette: &Palette) -> Geometry {
                 // 2.5 m the spot keeps from the lot edge. (Were 2.6-4.2 m
                 // bushes with crowns up to 6.9 m across after the round
                 // tree's arguments changed; 4-6.3 m trees before.)
-                crate::trees::climate_tree(&mut g, pal, p, rng.random_range(4.0..8.0), rng.random_range(1.2..2.0), mul(pal.foliage, rng.random_range(0.85..1.1)));
+                crate::trees::climate_tree(g, pal, p, rng.random_range(4.0..8.0), rng.random_range(1.2..2.0), mul(pal.foliage, rng.random_range(0.85..1.1)));
             }
             _ => {}
         }
     }
-    g
 }
 
 /// [r42-density] Leftover ground inside a dense block (backland no street
@@ -120,19 +116,18 @@ pub fn generate_backland(lot: &Lot, seed: u64, palette: &Palette) -> Geometry {
 /// planters, lamps. `edges` is its outline; laid in 4 m squares a hand over
 /// the ground, so it follows ground that is not level and no grass comes up
 /// through it.
-pub fn generate_court(edges: &[Vec2], seed: u64, palette: &Palette) -> Geometry {
-    let mut g = Geometry::default();
+pub fn generate_court(g: &mut Geometry, edges: &[Vec2], seed: u64, palette: &Palette) {
     let mut rng = rng_for(seed, 41);
     let mut poly = edges.to_vec();
     if poly.len() < 3 {
-        return g;
+        return;
     }
     if polygon_area(&poly) < 0.0 {
         poly.reverse();
     }
     let inner = offset_poly(&poly, 0.05);
     if inner.len() < 3 || polygon_area(&inner).abs() < 4.0 {
-        return g;
+        return;
     }
     let mid = nd_sim::zoning::inner_center(&poly);
     // Square with its longest side.
@@ -143,7 +138,7 @@ pub fn generate_court(edges: &[Vec2], seed: u64, palette: &Palette) -> Geometry 
     let site = Site { inner, lot: poly, front: [mid, mid], inward: across };
     let pal = palette;
     let area = site.area();
-    pave(&mut g, &site.inner, mul(pal.paving, 0.82), seed);
+    pave(g, &site.inner, mul(pal.paving, 0.82), seed);
     // The ball court: the biggest that fits with a walk around it.
     let court = [(26.0f32, 14.0f32), (20.0, 11.0), (15.0, 8.5)].into_iter().find(|(l, w)| {
         let c = |a: f32, b: f32| mid + along * (l * 0.5 + 2.2) * a + across * (w * 0.5 + 2.2) * b;
@@ -154,19 +149,19 @@ pub fn generate_court(edges: &[Vec2], seed: u64, palette: &Palette) -> Geometry 
         court.is_none_or(|(l, w)| d.dot(along).abs() > l * 0.5 + r || d.dot(across).abs() > w * 0.5 + r)
     };
     if let Some((l, w)) = court {
-        ball_court(&mut g, mid, along, l, w, pal, seed);
+        ball_court(g, mid, along, l, w, pal, seed);
     } else if area > 260.0 {
         // Benches in a ring around a tree.
         let r = 3.0;
         if site.inside(mid, r + 1.5) {
-            planter(&mut g, mid, yaw, 2.2, pal);
+            planter(g, mid, yaw, 2.2, pal);
             // [tree-size] The court's one old tree in a big planter: 6-8 m
             // with a crown 3.6-5.2 m across, as the banyans and Bauhinias of
             // Hong Kong's sitting-out areas in a few cubic meters of soil.
-            crate::trees::climate_tree(&mut g, pal, mid, rng.random_range(6.0..8.0), rng.random_range(1.8..2.6), pal.foliage);
+            crate::trees::climate_tree(g, pal, mid, rng.random_range(6.0..8.0), rng.random_range(1.8..2.6), pal.foliage);
             for k in 0..4 {
                 let a = yaw + k as f32 * std::f32::consts::FRAC_PI_2;
-                bench_world(&mut g, mid + Vec2::from_angle(a) * r, a + std::f32::consts::FRAC_PI_2, pal.wood, pal.steel);
+                bench_world(g, mid + Vec2::from_angle(a) * r, a + std::f32::consts::FRAC_PI_2, pal.wood, pal.steel);
             }
         }
     }
@@ -179,14 +174,14 @@ pub fn generate_court(edges: &[Vec2], seed: u64, palette: &Palette) -> Geometry 
         }
         trees += 1;
         if trees % 4 == 0 {
-            lamp_post_world(&mut g, p, 4.2, mul(pal.window_warm, 1.2));
+            lamp_post_world(g, p, 4.2, mul(pal.window_warm, 1.2));
             continue;
         }
-        planter(&mut g, p, yaw, 1.6, pal);
+        planter(g, p, yaw, 1.6, pal);
         // [tree-size] Planter trees 4.5-6.5 m, crowns 2.6-3.8 m across
         // (semi-mature stock kept small by its box), inside the 2.2 m the
         // grid keeps from the walls.
-        crate::trees::climate_tree(&mut g, pal, p, rng.random_range(4.5..6.5), rng.random_range(1.3..1.9), mul(pal.foliage, rng.random_range(0.85..1.1)));
+        crate::trees::climate_tree(g, pal, p, rng.random_range(4.5..6.5), rng.random_range(1.3..1.9), mul(pal.foliage, rng.random_range(0.85..1.1)));
     }
     // The walls' foot: condensers on their frames, bins, crates, pots.
     for i in 0..n {
@@ -208,14 +203,13 @@ pub fn generate_court(edges: &[Vec2], seed: u64, palette: &Palette) -> Geometry 
             let (steel, ply) = (pal.steel, pal.plywood);
             match rng.random_range(0..6) {
                 0 | 1 => g.lod(Lod::Mid, |g| bx(g, Metal, p, 0.62, Vec3::new(0.95, 0.75, 0.42), wall_yaw, mul(steel, 0.95))),
-                2 => bin_world(&mut g, p, mul(steel, 0.5)),
-                3 => bx(&mut g, Wood, p, 0.35, Vec3::new(1.2, 0.7, 0.8), wall_yaw, mul(ply, 0.85)),
-                4 => scrub_world(&mut g, &mut rng, p, 0.35, 0.5, mul(pal.foliage, 0.95)),
+                2 => bin_world(g, p, mul(steel, 0.5)),
+                3 => bx(g, Wood, p, 0.35, Vec3::new(1.2, 0.7, 0.8), wall_yaw, mul(ply, 0.85)),
+                4 => scrub_world(g, &mut rng, p, 0.35, 0.5, mul(pal.foliage, 0.95)),
                 _ => {}
             }
         }
     }
-    g
 }
 
 /// How high over the ground a court's paving lies, m, and its ball court on
@@ -702,7 +696,11 @@ mod tests {
             let mut worst = 0.0f32;
             let mut tris = (0usize, 0usize);
             for (i, lot) in lots.iter().enumerate() {
-                let g = generate_vacant(lot, lv, i as u64 * 31 + 7, &pal);
+                // [r46-trees] As the city draws it: its plants instances,
+                // looked at by their rough bodies.
+                let mut g = Geometry::with_live_trees(true);
+                generate_vacant(&mut g, lot, lv, i as u64 * 31 + 7, &pal);
+                let plants = g.plants();
                 let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
                 for p in &lot.polygon {
                     lo = lo.min(*p);
@@ -712,8 +710,9 @@ mod tests {
                 tris.0 += n;
                 tris.1 = tris.1.max(n);
                 assert!(n > 0, "{band}: lot {i} got nothing");
-                for (s, m) in g.iter() {
-                    assert_eq!(m.positions.len(), m.uvs.len());
+                assert!(g.get(crate::surface::Surface::Leaves).is_empty(), "{band}: lot {i} has leaves in its mesh");
+                for (s, m) in g.iter().chain([(crate::surface::Surface::Leaves, &plants)]) {
+                    assert!(s == crate::surface::Surface::Leaves || m.positions.len() == m.uvs.len());
                     for p in &m.positions {
                         assert!(p.iter().all(|v| v.is_finite()), "{band} {s:?} NaN");
                         assert!(p[1] > -0.6, "{band} {s:?} below ground at {p:?}");
@@ -757,29 +756,28 @@ mod tests {
 /// under parasols, or a lawn with trees, a path and benches. `toward` is
 /// the owner's plot centre; `works` draws a works hall rather than a shop
 /// or office wing.
-pub fn generate_back_use(lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2, works: bool, seed: u64, palette: &Palette) -> Geometry {
+pub fn generate_back_use(g: &mut Geometry, lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2, works: bool, seed: u64, palette: &Palette) {
     use nd_sim::estate::BackUse as U;
     // [r26-backlots] The uses that follow their building (`back_grow`):
     // drawn here without it (a granny flat or a second block needs its
     // owner's look: the app draws those, `render/lots.rs`).
     match use_ {
-        U::Playground | U::Pool => return crate::back_grow::back_yard(lot, toward, use_ == U::Pool, nd_sim::Tier::Mid, seed, palette),
-        U::CarPark => return crate::back_grow::back_car_park(lot, 0.55, seed, palette),
-        U::Adu | U::Annex => return generate_back_use(lot, U::Garden, toward, works, seed, palette),
+        U::Playground | U::Pool => return crate::back_grow::back_yard(g, lot, toward, use_ == U::Pool, nd_sim::Tier::Mid, seed, palette),
+        U::CarPark => return crate::back_grow::back_car_park(g, lot, 0.55, seed, palette),
+        U::Adu | U::Annex => return generate_back_use(g, lot, U::Garden, toward, works, seed, palette),
         _ => {}
     }
-    let mut g = Geometry::default();
     let mut rng = rng_for(seed, 37);
     let mut poly = lot.polygon.clone();
     if poly.len() < 3 {
-        return g;
+        return;
     }
     if polygon_area(&poly) < 0.0 {
         poly.reverse();
     }
     let inner = offset_poly(&poly, 0.25);
     if inner.len() < 3 || polygon_area(&inner).abs() < 4.0 {
-        return g;
+        return;
     }
     let centre = nd_sim::zoning::inner_center(&poly);
     let to_owner = (toward - centre).normalize_or(Vec2::Y);
@@ -801,12 +799,12 @@ pub fn generate_back_use(lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2,
             g.part(WornConcrete).ground_polygon(&site.inner, 0.04, rgba(mul(pal.paving, 0.85)));
             // No room for a wing on a scrap: its stock stands out in a yard.
             // The same fit test the sim used to give it a wing and its jobs.
-            let Some((c, half, yaw)) = nd_sim::estate::back_wing_rect(&site.lot, toward) else { return generate_back_use(lot, U::Yard, toward, works, seed, palette) };
+            let Some((c, half, yaw)) = nd_sim::estate::back_wing_rect(&site.lot, toward) else { return generate_back_use(g, lot, U::Yard, toward, works, seed, palette) };
             let h = if works { rng.random_range(6.5..8.5) } else { rng.random_range(4.0..7.5) };
             let wall = if works { pick(&mut rng, &pal.metal_paint) } else { pick(&mut rng, &pal.panel) };
-            bx(&mut g, if works { Metal } else { Panel }, c, h * 0.5, Vec3::new(half.x * 2.0, h, half.y * 2.0), yaw, wall);
+            bx(g, if works { Metal } else { Panel }, c, h * 0.5, Vec3::new(half.x * 2.0, h, half.y * 2.0), yaw, wall);
             let roof = mul(pick(&mut rng, &pal.concrete), 0.8);
-            bx(&mut g, Concrete, c, h + 0.2, Vec3::new(half.x * 2.0 + 0.3, 0.4, half.y * 2.0 + 0.3), yaw, roof);
+            bx(g, Concrete, c, h + 0.2, Vec3::new(half.x * 2.0 + 0.3, 0.4, half.y * 2.0 + 0.3), yaw, roof);
             // Its face away from the owner: a band of windows, or roller doors.
             let along = Vec2::new(yaw.cos(), yaw.sin());
             let back = c - to_owner * (half.y + 0.06);
@@ -823,7 +821,7 @@ pub fn generate_back_use(lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2,
             // Rooftop plant.
             for _ in 0..((half.x * half.y / 60.0) as i32).clamp(1, 4) {
                 let p = c + along * rng.random_range(-half.x * 0.6..half.x * 0.6) + to_owner * rng.random_range(-half.y * 0.5..half.y * 0.5);
-                bx(&mut g, Metal, p, h + 0.9, Vec3::new(1.6, 1.0, 1.2), yaw, mul(pal.steel, 0.9));
+                bx(g, Metal, p, h + 0.9, Vec3::new(1.6, 1.0, 1.2), yaw, mul(pal.steel, 0.9));
             }
         }
         U::Yard => {
@@ -831,7 +829,7 @@ pub fn generate_back_use(lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2,
             for (a, b, inward) in &edges {
                 let d = (*b - *a).normalize_or_zero();
                 if a.distance(*b) > 2.0 {
-                    fence_run(&mut g, &mut rng, *a + d * 0.4 + *inward * 0.3, *b - d * 0.4 + *inward * 0.3, *inward, 2.0, 0.0, mul(pal.steel, 0.8), mul(pal.steel, 0.6));
+                    fence_run(g, &mut rng, *a + d * 0.4 + *inward * 0.3, *b - d * 0.4 + *inward * 0.3, *inward, 2.0, 0.0, mul(pal.steel, 0.8), mul(pal.steel, 0.6));
                 }
             }
             let mut spots = site.grid(&mut rng, 4.5, 2.0);
@@ -842,24 +840,24 @@ pub fn generate_back_use(lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2,
                 if container && site.inside(p, 3.5) {
                     container = false;
                     let col = pick(&mut rng, &pal.container_colors);
-                    bx(&mut g, Container, p, 1.3, Vec3::new(6.1, 2.6, 2.44), yaw, col);
+                    bx(g, Container, p, 1.3, Vec3::new(6.1, 2.6, 2.44), yaw, col);
                     continue;
                 }
                 match rng.random_range(0..3) {
                     // Stacked pallets.
                     0 => {
                         let k = rng.random_range(2..6) as f32;
-                        bx(&mut g, Wood, p, 0.075 * k, Vec3::new(1.2, 0.15 * k, 1.0), yaw, mul(pal.plywood, 0.85));
+                        bx(g, Wood, p, 0.075 * k, Vec3::new(1.2, 0.15 * k, 1.0), yaw, mul(pal.plywood, 0.85));
                     }
                     // Crates under a tarp.
                     1 => {
                         let col = pick(&mut rng, &pal.tarp_colors);
-                        bx(&mut g, Tarp, p, 0.6, Vec3::new(2.2, 1.2, 1.4), yaw, col);
+                        bx(g, Tarp, p, 0.6, Vec3::new(2.2, 1.2, 1.4), yaw, col);
                     }
                     // A rack of stock.
                     _ => {
-                        bx(&mut g, Metal, p, 1.4, Vec3::new(2.4, 2.8, 0.9), yaw, mul(pal.steel, 0.75));
-                        bx(&mut g, Wood, p, 1.0, Vec3::new(2.2, 0.5, 0.8), yaw, mul(pal.plywood, 0.9));
+                        bx(g, Metal, p, 1.4, Vec3::new(2.4, 2.8, 0.9), yaw, mul(pal.steel, 0.75));
+                        bx(g, Wood, p, 1.0, Vec3::new(2.2, 0.5, 0.8), yaw, mul(pal.plywood, 0.9));
                     }
                 }
             }
@@ -869,7 +867,7 @@ pub fn generate_back_use(lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2,
             for (a, b, inward) in &edges {
                 let d = (*b - *a).normalize_or_zero();
                 if a.distance(*b) > 2.0 {
-                    hedge_run(&mut g, *a + d * 0.5 + *inward * 0.5, *b - d * 0.5 + *inward * 0.5, *inward, 0.9, 0.6, mul(pal.foliage, 0.9));
+                    hedge_run(g, *a + d * 0.5 + *inward * 0.5, *b - d * 0.5 + *inward * 0.5, *inward, 0.9, 0.6, mul(pal.foliage, 0.9));
                 }
             }
             let mut spots = site.grid(&mut rng, 4.0, 2.2);
@@ -902,7 +900,7 @@ pub fn generate_back_use(lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2,
             for (a, b, inward) in &edges {
                 let d = (*b - *a).normalize_or_zero();
                 if a.distance(*b) > 2.0 {
-                    hedge_run(&mut g, *a + d * 0.5 + *inward * 0.5, *b - d * 0.5 + *inward * 0.5, *inward, 1.4, 0.8, mul(pal.foliage, 0.8));
+                    hedge_run(g, *a + d * 0.5 + *inward * 0.5, *b - d * 0.5 + *inward * 0.5, *inward, 1.4, 0.8, mul(pal.foliage, 0.8));
                 }
             }
             // A path from the owner's side to the middle.
@@ -922,18 +920,17 @@ pub fn generate_back_use(lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2,
                 // a few years on 5-7 m with crowns 3-4.6 m across, inside
                 // the 2.5 m the grid keeps from the plot's edge.
                 let (h, r, k) = (rng.random_range(5.0..7.0), rng.random_range(1.5..2.3), rng.random_range(0.85..1.1));
-                crate::trees::climate_tree(&mut g, pal, p, h, r, mul(pal.foliage, k));
+                crate::trees::climate_tree(g, pal, p, h, r, mul(pal.foliage, k));
             }
             let side = to_owner.perp();
             for s in [-1.6f32, 1.6] {
                 let p = centre + side * s;
                 if site.inside(p, 1.0) {
-                    bench_world(&mut g, p, to_owner.y.atan2(to_owner.x), pal.wood, pal.steel);
+                    bench_world(g, p, to_owner.y.atan2(to_owner.x), pal.wood, pal.steel);
                 }
             }
         }
     }
-    g
 }
 
 #[cfg(test)]
@@ -947,7 +944,8 @@ mod back_use_tests {
         let pal = Palette::default();
         for (w, d) in [(9.0f32, 7.0f32), (24.0, 14.0), (52.0, 40.0)] {
             let poly = [Vec2::new(0.0, 0.0), Vec2::new(w, 0.0), Vec2::new(w, d), Vec2::new(0.0, d)];
-            let g = generate_court(&poly, 9, &pal);
+            let mut g = Geometry::default();
+            generate_court(&mut g, &poly, 9, &pal);
             let mut paved = 0.0;
             for (s, m) in g.iter() {
                 assert!(!matches!(s, Lawn | Dirt | Gravel), "{s:?} in a {w} x {d} court");
@@ -987,7 +985,8 @@ mod back_use_tests {
             let mut lot = any_lot();
             lot.polygon = poly.clone();
             for u in nd_sim::estate::BackUse::ALL {
-                let g = generate_back_use(&lot, u, Vec2::new(15.0, -20.0), false, 7, &pal);
+                let mut g = Geometry::default();
+                generate_back_use(&mut g, &lot, u, Vec2::new(15.0, -20.0), false, 7, &pal);
                 assert!(g.triangle_count() > 0, "{u:?} draws");
                 for (_, m) in g.iter() {
                     for p in &m.positions {

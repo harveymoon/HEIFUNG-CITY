@@ -169,7 +169,7 @@ impl StreetLayer {
 /// Vertex counts of every part, then the lamp count: where the next piece
 /// of drawing starts.
 pub(crate) fn marks(g: &Geometry) -> Vec<usize> {
-    g.parts.iter().map(|m| m.positions.len()).chain(std::iter::once(g.lamps.len())).collect()
+    g.parts.iter().map(|m| m.positions.len()).chain([g.lamps.len(), g.trees.len()]).collect()
 }
 
 /// Raise every vertex drawn since `from` by `h` of its (x, z), and the
@@ -186,5 +186,9 @@ pub(crate) fn lift_since(g: &mut Geometry, from: &[usize], h: impl Fn(Vec2) -> f
     let start = from.get(parts).copied().unwrap_or(g.lamps.len());
     for l in g.lamps.iter_mut().skip(start) {
         l.y += h(Vec2::new(l.x, l.z));
+    }
+    let start = from.get(parts + 1).copied().unwrap_or(g.trees.len());
+    for t in g.trees.iter_mut().skip(start) {
+        t.at.y += h(Vec2::new(t.at.x, t.at.z));
     }
 }

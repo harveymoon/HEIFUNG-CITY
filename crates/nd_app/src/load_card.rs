@@ -28,8 +28,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use crate::render::first_build::FirstBuild;
 use crate::sim::Sim;
 
-/// Pipelines the render world has queued and not built yet (set each frame).
+/// Pipelines the render world has queued and not built yet (set each frame),
+/// and all it was ever asked for.
 static WAITING: AtomicU32 = AtomicU32::new(0);
+static ASKED: AtomicU32 = AtomicU32::new(0);
 
 /// Frames in a row with no pipeline waiting before the card lifts.
 const QUIET_FRAMES: u32 = 20;
@@ -51,6 +53,13 @@ pub fn card_state() -> (bool, f32) {
 /// Pipelines waiting to be built now.
 pub fn pipelines_waiting() -> u32 {
     WAITING.load(Ordering::Relaxed)
+}
+
+/// Pipelines asked for since the start. [r46-trees] More of them after the
+/// card has lifted: something came into view whose shader nobody had waited
+/// for, and it is flat or missing until that is built.
+pub fn pipelines() -> u32 {
+    ASKED.load(Ordering::Relaxed)
 }
 
 #[derive(Resource, Default)]
@@ -92,6 +101,7 @@ impl Plugin for LoadCardPlugin {
 
 fn count_waiting(cache: Res<PipelineCache>) {
     WAITING.store(cache.waiting_pipelines().count() as u32, Ordering::Relaxed);
+    ASKED.store(cache.pipelines().count() as u32, Ordering::Relaxed);
 }
 
 /// Raise the card when a load or a different city starts (not the first

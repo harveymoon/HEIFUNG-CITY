@@ -15,7 +15,9 @@
 //! materials are made in `nd_app`'s `render/materials.rs`. The CC0 credits
 //! are `assets/textures/CREDITS.md`.
 
+mod encode;
 mod sets;
+pub use encode::{encode_bc3, encode_bc5};
 pub use sets::SETS;
 
 /// One texture set as embedded.

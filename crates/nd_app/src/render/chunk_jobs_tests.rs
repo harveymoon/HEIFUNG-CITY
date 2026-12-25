@@ -96,7 +96,7 @@ fn the_two_layers_draw_what_the_merged_chunk_drew() {
     };
     let g = groups(&w);
     let chunks: std::collections::BTreeSet<ChunkKey> = g.iter().map(|(k, _)| k.0).collect();
-    let mut both = 0;
+    let (mut both, mut plants) = (0, 0);
     for c in chunks {
         let layers: Vec<&(LayerKey, Vec<BuildingId>)> = g.iter().filter(|(k, _)| k.0 == c).collect();
         both += (layers.len() == 2) as usize;
@@ -116,6 +116,14 @@ fn the_two_layers_draw_what_the_merged_chunk_drew() {
         assert_eq!(a, b, "lamps");
         let (a, b) = n(|g| g.cranes.len());
         assert_eq!(a, b, "cranes");
+        let (a, b) = n(|g| g.trees.len());
+        assert_eq!(a, b, "plants");
+        // [r46-trees] And no plant is built into a chunk's meshes.
+        plants += a;
+        for g in parts.iter().flat_map(|p| p.cells.iter().chain([&p.geo])) {
+            let leaves = g.get(Surface::Leaves).indices.len() + nd_procgen::Lod::DETAIL.iter().flat_map(|l| g.detail_iter(*l)).filter(|(s, _)| *s == Surface::Leaves).map(|(_, m)| m.indices.len()).sum::<usize>();
+            assert_eq!(leaves, 0, "chunk {c:?}: leaves in a mesh");
+        }
         // Every building's own triangles are the same wherever it is drawn:
         // the vertex positions of the layers are those of the merged chunk.
         let mut m: Vec<[i64; 3]> = merged.geo.parts.iter().flat_map(|p| p.positions.iter()).map(|p| p.map(|x| (x * 1000.0).round() as i64)).collect();
@@ -125,6 +133,7 @@ fn the_two_layers_draw_what_the_merged_chunk_drew() {
         assert!(m == l, "chunk {c:?}: the same vertices");
     }
     assert!(both > 0, "some chunk has both a live and a settled layer");
+    assert!(plants > 20, "gardens: {plants} plants");
 }
 
 /// A chunk built by a job on the async pool, from a lease on the screen's
@@ -262,7 +271,7 @@ fn marking_paint_does_not_wear_the_window_lights() {
     let layer = LayerGeo { key: ((0, 0), Layer::Settled), geo, cells: Vec::new(), drawn: Vec::new(), sites: Default::default() };
     let mut r = ready(layer, 0.0);
     let mut meshes = app.world_mut().remove_resource::<Assets<Mesh>>().unwrap();
-    spawn_layer(&mut app.world_mut().commands(), &mut meshes, &mats, &mut r, 0, None, None);
+    spawn_layer(&mut app.world_mut().commands(), &mut meshes, &mats, &mut r, None, 0, None, None);
     app.world_mut().flush();
     let w = app.world_mut();
     assert_eq!(w.query::<&MeshMaterial3d<WindowMaterial>>().iter(w).count(), 1, "the glow alone");

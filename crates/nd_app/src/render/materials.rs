@@ -193,7 +193,15 @@ pub(super) struct SetImages {
 
 impl SetImages {
     pub(super) fn of(set: &nd_textures::Set, images: &mut Assets<Image>, bc: bool) -> Self {
-        Self { albedo: images.add(dds_image(set.albedo, bc)), normal: images.add(dds_image(set.normal, bc)), orm: images.add(dds_image(set.orm, bc)) }
+        let mut add = |bytes: &[u8]| {
+            let mut img = dds_image(bytes, bc);
+            // [r46-trees] The leaf cards are cut to what these mips show.
+            if let (true, ImageSampler::Descriptor(d)) = (nd_procgen::texture_set(Surface::Leaves) == Some(set.name), &mut img.sampler) {
+                d.lod_max_clamp = nd_procgen::leaf_outline::LAST_MIP as f32;
+            }
+            images.add(img)
+        };
+        Self { albedo: add(set.albedo), normal: add(set.normal), orm: add(set.orm) }
     }
 }
 

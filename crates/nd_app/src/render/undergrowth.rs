@@ -2,8 +2,8 @@
 //! the dark litter under dense woods, one flat mesh a forest tile, and near
 //! the camera the undergrowth, instances of a few shared clump meshes.
 //!
-//! `ground::spawn_forest` gives every forest tile a [`Floor`] beside its
-//! trees; [`sync_undergrowth`] lays it (litter, and where the clumps stand)
+//! `ground::spawn_forest` hangs a [`Floor`] on every forest tile;
+//! [`sync_undergrowth`] lays it (litter, and where the clumps stand)
 //! once the camera is within [`LITTER_REACH`], on the ground as drawn
 //! (`drawn_ground`). [r44-ground] It is laid again when the ground, the ways or
 //! the lots under it change ([`Kept::mark`]). While a city grows something
@@ -28,7 +28,7 @@ use std::sync::Arc;
 const CELL: f32 = 60.0;
 /// The litter is drawn with the camera within this of its tile: past it the
 /// crowns hide the ground.
-pub(super) const LITTER_REACH: f32 = 1500.0;
+const LITTER_REACH: f32 = 1500.0;
 /// The litter comes in over this many meters from a way's cleared ground.
 const EDGE: f32 = 4.0;
 /// How far a clump of open-country brush reaches from its middle, meters.
@@ -297,7 +297,7 @@ pub(super) fn sync_undergrowth(
     fm: Option<Res<super::foliage::FoliageMats>>,
     camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>,
     mut kit: ResMut<FloorKit>,
-    mut tiles: Query<(Entity, &mut Floor)>,
+    mut tiles: Query<(Entity, &mut Floor, &mut Visibility)>,
     drawn: Query<(&ClumpTag, &ViewVisibility)>,
     mut stats: ResMut<RenderStats>,
 ) {
@@ -317,7 +317,7 @@ pub(super) fn sync_undergrowth(
             if of == now {
                 kit.marks.1.insert(l.tile, l.mark);
             }
-            let (Some((litter, patches)), Ok((_, mut f))) = (l.floor, tiles.get_mut(l.tile)) else { continue };
+            let (Some((litter, patches)), Ok((_, mut f, _))) = (l.floor, tiles.get_mut(l.tile)) else { continue };
             for old in f.litter.take().into_iter().chain(std::mem::take(&mut f.patches).into_iter().filter_map(|p| p.shown)) {
                 commands.entity(old).despawn();
             }
@@ -335,7 +335,7 @@ pub(super) fn sync_undergrowth(
         // The tiles near the camera not known to lie as they should, nearest
         // first. (Read only: a write marks a tile changed.)
         let away = |f: &Floor| SVec2::new(cam.x, cam.z).distance(f.plot.lo + SVec2::splat(f.plot.size * 0.5)) - f.plot.size * 0.7;
-        let mut near: Vec<(f32, Entity, &Floor)> = tiles.iter().map(|(e, f)| (away(f), e, f)).filter(|x| x.0 < LITTER_REACH).collect();
+        let mut near: Vec<(f32, Entity, &Floor)> = tiles.iter().map(|(e, f, _)| (away(f), e, f)).filter(|x| x.0 < LITTER_REACH).collect();
         near.retain(|(_, e, f)| f.laid.is_none() || kit.marks.1.get(e) != f.laid.as_ref());
         if !near.is_empty() {
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -345,7 +345,10 @@ pub(super) fn sync_undergrowth(
         }
     }
     let corner = CELL * std::f32::consts::FRAC_1_SQRT_2;
-    for (tile, mut f) in &mut tiles {
+    for (tile, mut f, mut vis) in &mut tiles {
+        let (lo, at) = (f.plot.lo, SVec2::new(cam.x, cam.z));
+        let seen = at.distance(at.clamp(lo, lo + SVec2::splat(f.plot.size))).hypot(up) < LITTER_REACH;
+        vis.set_if_neq(if seen { Visibility::Inherited } else { Visibility::Hidden });
         // (Read first: a write marks every tile changed.)
         let wanted = |p: &Patch| {
             let d = (SVec2::new(cam.x, cam.z).distance(p.mid) - corner).max(0.0).hypot(up);

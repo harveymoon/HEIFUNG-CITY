@@ -344,7 +344,7 @@ fn plane_spot(building: &Geometry, p: &Plane, front3: Vec3) -> Option<(f32, Faca
     // back over the house, a plinth's top under the floor, only where they
     // stand out of the wall).
     let mut blocked = vec![false; cols * rows];
-    for (_, m) in building.iter() {
+    for m in building.iter().map(|(_, m)| m).chain([&building.plants()]) {
         for t in triangles(m) {
             let s = t.map(|q| q.dot(out) - p.d);
             let (smin, smax) = (s[0].min(s[1]).min(s[2]), s[0].max(s[1]).max(s[2]));

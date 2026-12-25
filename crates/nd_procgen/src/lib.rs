@@ -23,6 +23,10 @@ pub mod detail;
 pub mod props;
 // [r34-trees] The one tree builder.
 pub mod trees;
+// [r46-trees]
+pub mod leaf_outline;
+pub mod tree_models;
+pub mod tree_pictures;
 /// Named heights and decal depths (what stands proud of what).
 pub mod depth;
 pub mod footbridge;

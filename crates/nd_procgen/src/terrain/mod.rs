@@ -245,6 +245,9 @@ pub fn raise_geometry(geo: &mut Geometry, dy: f32) {
     for c in geo.parked.iter_mut() {
         c.at.y += dy;
     }
+    for t in geo.trees.iter_mut() {
+        t.at.y += dy;
+    }
     for d in geo.domes.iter_mut() {
         d.at.y += dy;
     }

@@ -506,7 +506,9 @@ mod tests {
             for k in 0..MODELS {
                 let m = clump_model(&Palette::default(), flora, k);
                 let tris = m.indices.len() / 3;
-                assert!((20..=240).contains(&tris), "{flora:?} {k}: {tris} triangles");
+                // [r46-trees] (A card is four triangles since it is cut to its
+                // outline, two before.)
+                assert!((40..=480).contains(&tris), "{flora:?} {k}: {tris} triangles");
                 assert_eq!(m.aux.len(), m.positions.len());
                 for p in &m.positions {
                     assert!(p.iter().all(|x| x.is_finite()) && p[0].hypot(p[2]) < 4.2 && (-0.6..4.5).contains(&p[1]), "{flora:?} {k}: {p:?}");

@@ -75,7 +75,7 @@ pub fn roomy(lot: &Lot, land_use: LandUse) -> bool {
 /// drawn over 2.5 m (walls, roofs, signs on poles), over the lot's area.
 pub fn cover(g: &Geometry, lot: &Lot) -> f32 {
     let mut pts: Vec<Vec2> = Vec::new();
-    for (_, m) in g.iter() {
+    for m in g.iter().map(|(_, m)| m).chain([&g.plants()]) {
         pts.extend(m.positions.iter().filter(|p| p[1] > 2.5).map(|p| Vec2::new(p[0], p[2])));
     }
     let a = lot.area();

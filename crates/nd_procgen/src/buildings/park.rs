@@ -554,7 +554,11 @@ fn lifted(g: &mut Geometry, dy: f32, body: impl FnOnce(&mut Geometry)) {
         }
     }
     let before: Vec<usize> = g.meshes_mut().map(|(_, m)| m.positions.len()).collect();
+    let trees = g.trees.len();
     body(g);
+    for t in &mut g.trees[trees..] {
+        t.at.y += dy;
+    }
     for ((_, m), b) in g.meshes_mut().zip(before) {
         for p in m.positions[b..].iter_mut() {
             p[1] += dy;

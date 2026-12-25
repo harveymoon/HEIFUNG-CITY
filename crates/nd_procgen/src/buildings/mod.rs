@@ -301,7 +301,7 @@ fn age_paint(g: &mut Geometry, ctx: &Ctx, look: Option<nd_sim::districts::Look>)
 
 /// A building still going up: its site at `progress`.
 fn building_site(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Extras, progress: f32) -> Geometry {
-    let mut g = Geometry::default();
+    let mut g = Geometry::with_live_trees(extras.live_trees);
     // [supertall] A league tower's site: the core leading, a jump crane.
     if let Some(t) = extras.tower.filter(|_| style == Style::Supertall) {
         supertall::site(&mut g, ctx, &t, progress);
@@ -342,7 +342,7 @@ fn building_site(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Ext
 /// A finished building: its style, a rooftop deck, the owner's brand, and
 /// the weathered materials if it is cheap or decaying.
 fn finished(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Extras) -> Geometry {
-    let mut g = Geometry::default();
+    let mut g = Geometry::with_live_trees(extras.live_trees);
     g.live_parked = extras.live_parked;
     (style.def().draw)(&mut g, ctx, rng, extras);
     // [w1-render] A landmark's neon follows the day like the signs.

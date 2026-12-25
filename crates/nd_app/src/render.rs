@@ -201,6 +201,11 @@ mod games;
 mod airlift;
 // [r36-trees] The leaf cards' and bark's material (wind, tint, crossfade).
 mod foliage;
+/// [r46-trees] The city's plants, near and far; the cards the far ones are;
+/// the models and pictures of both.
+mod plants;
+mod far_trees;
+mod tree_book;
 mod reset;
 mod citizens;
 pub(crate) use observatory::forget_city as forget_drawn_city;
@@ -386,6 +391,8 @@ pub(crate) fn offstage() -> Transform {
 #[derive(Default)]
 struct ChunkMeshes {
     entities: Vec<Entity>,
+    /// [r46-trees] Its plants.
+    grove: Option<plants::Planted>,
     /// Base and detail together.
     triangles: usize,
     /// [r4-style] The chunk's detail cells: where they are and how much.
@@ -563,14 +570,18 @@ pub struct RenderStats {
     /// [r17-cars] Vehicles drawn last frame: far and near models,
     /// their triangles, and the distinct meshes among them (batches).
     pub vehicles: vehicles::VehicleDrawStats,
-    /// [r19-wild] The open-land forests: plants, near and far triangles,
-    /// tiles; and the wild animals drawn now.
-    pub forest: [usize; 4],
+    /// [r19-wild] The open-land forests: plants, tiles; and the wild animals
+    /// drawn now.
+    pub forest: [usize; 2],
+    /// [r46-trees] All plants of the city (the forests' among them).
+    pub plants: plants::PlantCount,
+    /// [r46-trees] The picture book (`tree_book`): plant models with a place in
+    /// it, pages in use, megabytes on the graphics card.
+    pub tree_book: (usize, usize, f32),
     pub wildlife: usize,
-    /// [r19-wild] Forest and animal mesh entities the main camera drew last
-    /// frame (draw items before Bevy's batching) and their triangles:
-    /// [forest items, forest triangles, animal items, animal triangles].
-    pub nature_drawn: [usize; 4],
+    /// [r19-wild] Animal mesh entities the main camera drew last frame (draw
+    /// items before Bevy's batching) and their triangles.
+    pub animals_drawn: [usize; 2],
     /// [r42-look] The undergrowth clumps drawn last frame and their triangles.
     pub undergrowth: [usize; 2],
     /// [r34-wild] Rock formations: formations, pieces, far pieces, tiles;
@@ -640,7 +651,7 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, (holo::sync_tunnel_hints, holo::ghost_centre_lines).in_set(SimSet::Sync));
         app.add_systems(Update, (subway::sync_metro_tunnels, subway::sync_metro_trains).in_set(SimSet::Sync).after(sync_trains));
         app.add_systems(Update, beach_crowd::sync_beach_crowd.in_set(SimSet::Sync).after(sync_citizens).before(lift_spawned));
-        app.add_systems(Update, (turbines::sync_turbines, observatory::sync_observatories, solar::sync_solar, haze::sync_haze, street_steam::sync_street_steam, dust::sync_dust, gulls::sync_gulls, wildlife::sync_wildlife, ground::forest_lod, grime::sync_grime, foot_wear::sync_foot_wear, foot_wear::sync_foot_wear_layer, yards::sync_yards, layers::sync_layers, survey::sync_land_layer, lights::update_window_lights).chain().in_set(SimSet::Sync).after(sync_trains).before(update_daylight));
+        app.add_systems(Update, (turbines::sync_turbines, observatory::sync_observatories, solar::sync_solar, haze::sync_haze, street_steam::sync_street_steam, dust::sync_dust, gulls::sync_gulls, wildlife::sync_wildlife, grime::sync_grime, foot_wear::sync_foot_wear, foot_wear::sync_foot_wear_layer, yards::sync_yards, layers::sync_layers, survey::sync_land_layer, lights::update_window_lights).chain().in_set(SimSet::Sync).after(sync_trains).before(update_daylight));
         app.init_resource::<yards::YardRender>();
         app.init_resource::<climate::SceneClock>().add_systems(Update, climate::tick_scene_clock.in_set(SimSet::Input));
         app.add_systems(Update, (climate::sync_precipitation, climate::sync_steam).in_set(SimSet::Sync).after(sync_landscape));
@@ -649,6 +660,8 @@ impl Plugin for RenderPlugin {
         // [r44-ground] The next batch's ground, before the sim's step takes the batch in.
         app.init_resource::<coast_look::ShoreProps>().add_systems(Update, ground_ahead::look_ahead.after(SimSet::Input).before(SimSet::Step));
         app.init_resource::<LandscapeRender>().add_systems(Update, (sync_landscape, sync_scatter.run_if(turn(Turn::Scatter)), sync_ships, lift_spawned, lift_movers).chain().in_set(SimSet::Sync).after(update_daylight));
+        // [r46-trees] After everything that plants, and the land's own.
+        app.add_systems(Update, (plants::grow, plants::come_and_go, plants::keep_samples).chain().in_set(SimSet::Sync).after(lift_movers));
         app.init_resource::<undergrowth::FloorKit>().add_systems(Update, undergrowth::sync_undergrowth.in_set(SimSet::Sync).after(sync_scatter));
         app.add_systems(Update, water_look::sync_water_look.in_set(SimSet::Sync).after(update_daylight));
         app.init_resource::<coast_look::CoastLook>().add_systems(Update, (coast_look::sync_coast, coast_look::sync_shore_props).in_set(SimSet::Sync).after(sync_landscape));
@@ -804,7 +817,11 @@ impl Plugin for RenderPlugin {
         app.add_plugins(MaterialPlugin::<foliage::FoliageMaterial>::default())
             .add_systems(Startup, (foliage::add_shader, foliage::setup.after(setup)))
             .add_systems(PostUpdate, foliage::adopt.before(swap::swap_materials))
-            .add_systems(Update, foliage::sync_foliage.after(SimSet::Sync));
+            .add_systems(Update, (tree_book::sync_book, foliage::sync_foliage).chain().after(SimSet::Sync));
+        // [r46-trees] And the far trees' pictures of them.
+        tree_book::plugin(app);
+        app.add_plugins(MaterialPlugin::<far_trees::FarTreeMaterial>::default())
+            .add_systems(Startup, (far_trees::add_shaders, tree_book::setup, far_trees::setup.after(setup)));
         // [districts] The district layer; [tourism] visitors on foot, after
         // the citizens whose figure cache they share.
         app.init_resource::<districts::DistrictRender>().add_systems(Update, (districts::sync_district_layer, districts::sync_tourists.after(sync_citizens).before(lift_movers)).in_set(SimSet::Sync));

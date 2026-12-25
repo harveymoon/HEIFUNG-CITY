@@ -243,35 +243,25 @@ fn far_lod_probe() {
     }
 }
 
-/// [r36-trees] (fix 3) A far cell's leaves keep their plant: the second UV
-/// set moves with the positions (centre + plant = the tree's world x, z,
-/// as the shader's `plant_of` reads it), and a leaf mesh, which carries
-/// that set, never gets a weathering twin (it drew far parks as white
-/// flecks); a wall's weathering channel is left as it is.
+/// [r46-trees] A garden tree's small leaf cards cast shadows near the camera
+/// (a street tree's shadow is as full as its crown), at the reach of the
+/// tier, whatever the reach of a building's detail.
 #[test]
-fn a_far_cells_leaves_keep_their_plant_and_get_no_weathering_twin() {
-    let mut g = Geometry::default();
-    quad(part(&mut g, Surface::Leaves), 300.0, 5.0, 40.0, 2.0, 2.0);
-    part(&mut g, Surface::Leaves).set_aux(0, [300.0, 40.0]);
-    quad(part(&mut g, Surface::Brick), 310.0, 5.0, 40.0, 10.0, 10.0);
-    part(&mut g, Surface::Brick).set_aux(0, [0.7, 0.2]);
-    let (far, _) = simplify(&g);
-    let at = cell_centre((0, 0));
-    let merged = merge(&[Arc::new(far)], at);
-    for (s, mesh, _) in &merged {
-        let Some(bevy::mesh::VertexAttributeValues::Float32x2(aux)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1) else { panic!("{s:?}: the second UV set") };
-        match s {
-            Surface::Leaves => {
-                assert!(aux.iter().all(|a| (a[0] + at.x - 300.0).abs() < 1e-3 && (a[1] + at.z - 40.0).abs() < 1e-3), "plant local to the cell: {aux:?}");
-                assert!(!super::weathering::wants_twin(*s, true), "leaves: no weathering twin");
-            }
-            Surface::Brick => {
-                assert!(aux.iter().all(|a| *a == [0.7, 0.2]), "the weathering channel is not a place");
-                assert!(super::weathering::wants_twin(*s, true));
-            }
-            _ => {}
-        }
-    }
+fn a_plants_small_leaves_cast_shadows_near_the_camera() {
+    use super::super::look::Quality;
+    let casts = |tier: Quality, x: f32| {
+        let mut app = App::new();
+        let mut stats = super::super::RenderStats::default();
+        stats.graphics.tier = tier;
+        app.insert_resource(stats).add_systems(Update, detail_shadows);
+        app.world_mut().spawn((Camera3d::default(), GlobalTransform::IDENTITY));
+        let e = app.world_mut().spawn((NotShadowCaster, DetailShadow(Vec3::X * x), LeafDetail)).id();
+        app.update();
+        !app.world().entity(e).contains::<NotShadowCaster>()
+    };
+    assert!(casts(Quality::High, 100.0) && !casts(Quality::High, 200.0));
+    assert!(casts(Quality::Medium, 50.0) && !casts(Quality::Medium, 120.0));
+    assert!(!casts(Quality::Low, 5.0));
 }
 
 /// [r43-light] Balconies and roof units cast as far as they are drawn on High,
