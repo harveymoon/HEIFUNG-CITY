@@ -1075,6 +1075,9 @@ round is against such a picture (a test build that draws each plant whole howeve
     from 450 m 8.0 -> 7.0, wide 10.2 -> 9.6, street 6.8 -> 6.4, in a wood 7.0 -> 6.9, over it from 300 m
     7.4 -> 7.0 ms; at 4K 18.9 -> 18.4, 20.8 -> 19.5, 25.0 -> 22.7, 14.7 -> 14.4, 17.0 -> 16.6, 20.0 -> 20.8 (there a
     tree stands whole out to 350 m, where its small cards ended at 150).
+  - **On Low**, paused, 1080p, dc2_d68, four turns: frames 29.4 -> 28.0 ms over the park from 450 m,
+    30.0 -> 29.0 on a street, 17.4 -> 18.0 over a wood from 300 m (the CPU holds them); the card's timed
+    passes 9.0 -> 7.7, 7.1 -> 6.7, 6.6 -> 5.6 ms.
   - **Leaf cards cut to their outline**, inside one run: the two leaf passes of a wood at 4K 15.4 -> 13.5 ms
     (-12 %), of a street 9.3 -> 9.1, of the park the same within 2 %; at 1080p nothing that can be
     measured.
