@@ -37,7 +37,8 @@ struct Sampan {
     at: SVec2,
     yaw: f32,
     look: BoatLook,
-    hull: Hull,
+    /// None: its look is still being made.
+    hull: Option<Hull>,
     aboard: Aboard,
     seed: u64,
 }
@@ -140,7 +141,7 @@ pub(super) fn sync_trawlers(mut yard: Yard, mut st: Local<FishingRender>) {
         let was = st.boats.get(&key).map(|b| b.look);
         let look = wears(was, !at_sea, || BoatLook::Fishing(w.dock_livery(key.0), (seed(key.0, t.slot as u64) % FISHING_PAINTS as u64) as u8));
         let (deck, landed) = catch(t);
-        let d = yard.fleet.look(&mut yard.meshes, look);
+        let Some(d) = yard.fleet.look(look) else { continue };
         if was != Some(look) {
             if let Some(b) = st.boats.remove(&key) {
                 scrap(&mut yard, b);
@@ -163,11 +164,10 @@ pub(super) fn sync_trawlers(mut yard: Yard, mut st: Local<FishingRender>) {
         yard.place(&mut b.hull, &d, at, air, now);
         man(&mut yard, &mut b.aboard, &d.model.places, seed(key.0, 0xB0A7 ^ key.1 as u64), at, air.eye, || crew(phase, by_day), (phase.key(), by_day));
         // The boxes landed, on the quay beside it.
-        match quay.filter(|_| landed > 0) {
-            Some((edge, into)) => {
+        match quay.filter(|_| landed > 0).and_then(|q| Some((q, yard.fleet.look(BoatLook::Landed)?))) {
+            Some(((edge, into), pile)) => {
                 let y = yard.sim.world.ports.port_of(key.0).map_or(WATER_LEVEL, |p| p.deck_height());
                 let spot = edge + into * 1.5;
-                let pile = yard.fleet.look(&mut yard.meshes, BoatLook::Landed);
                 let mut boxes = b.boxes.take().unwrap_or_else(|| yard.fleet.launch(&mut yard.commands, &yard.mats, &pile));
                 yard.place(&mut boxes, &pile, Transform::from_xyz(spot.x, y, spot.y).with_rotation(heading(into.perp())), air, Now { laden: landed, ..default() });
                 b.boxes = Some(boxes);
@@ -237,7 +237,9 @@ fn sampans(yard: &mut Yard, st: &mut HashMap<BuildingId, (u64, Vec<Sampan>)>, ai
     for b in gone {
         for mut s in st.remove(&b).map_or(Vec::new(), |x| x.1) {
             yard.clear(&mut s.aboard);
-            yard.scrap(&s.hull);
+            if let Some(h) = &s.hull {
+                yard.scrap(h);
+            }
         }
     }
     for (b, key) in want {
@@ -252,20 +254,19 @@ fn sampans(yard: &mut Yard, st: &mut HashMap<BuildingId, (u64, Vec<Sampan>)>, ai
             .enumerate()
             .map(|(k, (at, yaw))| {
                 let seed = seed(b, 0x5A3 + k as u64);
-                let look = BoatLook::Sampan((seed % 3) as u8);
-                let d = yard.fleet.look(&mut yard.meshes, look);
-                Sampan { at, yaw, look, hull: yard.fleet.launch(&mut yard.commands, &yard.mats, &d), aboard: default(), seed }
+                Sampan { at, yaw, look: BoatLook::Sampan((seed % 3) as u8), hull: None, aboard: default(), seed }
             })
             .collect();
         st.insert(b, (key, list));
     }
     for (_, list) in st.values_mut() {
         for s in list {
-            let d = yard.fleet.look(&mut yard.meshes, s.look);
+            let Some(d) = yard.fleet.look(s.look) else { continue };
+            let hull = s.hull.get_or_insert_with(|| yard.fleet.launch(&mut yard.commands, &yard.mats, &d));
             let ph = (s.seed % 89) as f32;
             let ride = Quat::from_rotation_x(0.030 * (air.time * 1.1 + ph).sin()) * Quat::from_rotation_z(0.016 * (air.time * 0.8 + ph).cos());
             let at = Transform::from_xyz(s.at.x, WATER_LEVEL + 0.02 * (air.time * 0.9 + ph).sin(), s.at.y).with_rotation(heading(SVec2::from_angle(s.yaw)) * ride);
-            yard.place(&mut s.hull, &d, at, air, Now::default());
+            yard.place(hull, &d, at, air, Now::default());
             man(yard, &mut s.aboard, &d.model.places, s.seed, at, air.eye, || if by_day { vec![Who::Crew { n: 0, post: Post::Mend, spot: 0 }] } else { Vec::new() }, by_day);
         }
     }

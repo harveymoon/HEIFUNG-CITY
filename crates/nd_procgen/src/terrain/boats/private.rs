@@ -269,7 +269,7 @@ pub fn boat_look_mesh(look: BoatLook, palette: &Palette) -> (MeshData, MeshData)
             glow.frustum(&MeshData::ngon(Vec2::new(pad.x, pad.z), beam * 0.33, 16, 0.0, 3.42), &MeshData::ngon(Vec2::new(pad.x, pad.z), beam * 0.33, 16, 0.0, 3.47), rgba([1.6, 1.4, 0.5]));
             m.boxed(Vec3::new(-len * 0.12, 14.5, 0.0), Vec3::new(0.3, 4.0, 0.3), 0.0, rgba(WHITE));
             m.cylinder(Vec2::new(-len * 0.12 - 1.5, 0.0), 0.9, 0.9, 12.7, 13.6, 10, rgba(WHITE));
-            // Underwater lights round the stern, a neon stripe on the hull.
+            // Underwater lights around the stern, a neon stripe on the hull.
             band(&mut glow, &h, [-len * 0.49, len * 0.44], [0.48, 0.52], 0.03, [1.8, 0.2, 1.4]);
             glow.boxed(Vec3::new(-len * 0.45, -0.25, 0.0), Vec3::new(4.0, 0.05, beam * 0.9), 0.0, rgba([0.2, 1.1, 1.8]));
         }

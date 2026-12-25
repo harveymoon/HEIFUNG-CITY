@@ -340,7 +340,7 @@ fn a_look_is_told_by_its_shape() {
     assert!(close.is_empty(), "too alike: {close:#?}");
 }
 
-/// Cars stand on the car deck, under it nothing, over it room for a lorry.
+/// Cars stand on the car deck, under it nothing, over it room for a truck.
 #[test]
 fn the_car_deck_is_flat_and_clear() {
     for c in FLEET.iter().filter(|c| c.kind == ShipKind::CarFerry) {

@@ -78,7 +78,7 @@ fn aboard(named: Vec<Who>, counted: u32) -> Vec<Who> {
 }
 
 /// What stands on its car deck: first those the sim knows (emergency units
-/// and islanders' own cars, the lorries for the islands), then as many more
+/// and islanders' own cars, the trucks for the islands), then as many more
 /// as it counts.
 fn cars(w: &World, id: ShipId, s: &Ship) -> Vec<(nd_sim::VehicleModel, Option<nd_sim::VehicleId>)> {
     use nd_sim::ports::Crossing;
@@ -92,7 +92,7 @@ fn cars(w: &World, id: ShipId, s: &Ship) -> Vec<(nd_sim::VehicleModel, Option<nd
             Crossing::Unit { unit, .. } => w.services.units.get(unit).map(|u| (unit_model(u.kind), None)),
         })
         .collect();
-    out.extend(s.cargo.iter().map(|c| (super::ferry_lanes::lorry(w, c), None)));
+    out.extend(s.cargo.iter().map(|c| (super::ferry_lanes::truck(w, c), None)));
     for n in out.len()..s.cars as usize {
         let of = nd_procgen::hash::hash2(seed(id), 0xCA2 + n as u64);
         let m = nd_sim::VehicleModel::fallback(of, 60.0 + (of >> 8 & 0xff) as f32, 25 + (of >> 16 & 31) as u8);
@@ -147,7 +147,7 @@ pub(super) fn sync_ferries(mut yard: Yard, mut st: ResMut<ShipRender>) {
         let now = wears(was, pier.is_some(), || look(s.kind, w.ship_livery(s)));
         let (kind, passengers_now, dwell) = (s.kind, s.passengers, pier.is_some());
         let key = hash_of(&(passengers_now, &s.riders, dwell, side, s.s > s.berth_s));
-        let d = yard.fleet.look(&mut yard.meshes, now);
+        let Some(d) = yard.fleet.look(now) else { continue };
         if was != Some(now) {
             if let Some(mut b) = drawn.remove(&id) {
                 yard.clear(&mut b.aboard);

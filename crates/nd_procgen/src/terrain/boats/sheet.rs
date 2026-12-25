@@ -243,7 +243,7 @@ pub(super) fn span(m: &mut MeshData, a: &[Vec3], b: &[Vec3], across: usize, camb
 }
 
 /// A ring (a life ring, a tire): `r` its tube, `flat` how much of the tube's
-/// thickness is left through its plane; `color` by the turn (0..1) round it.
+/// thickness is left through its plane; `color` by the turn (0..1) around it.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ring(m: &mut MeshData, at: Vec3, axis: Vec3, radius: f32, r: f32, flat: f32, n: [usize; 2], color: impl Fn(f32) -> Rgb) {
     let axis = axis.normalize_or(Vec3::Z);

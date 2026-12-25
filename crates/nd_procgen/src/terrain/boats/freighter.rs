@@ -82,7 +82,7 @@ pub fn freighter_detail(palette: &Palette) -> MeshData {
     // a white line along the top of the hull.
     m.frustum_capped(&ring(-0.3, 0.04), &ring(0.7, 0.04), false, false, rgba([0.5, 0.1, 0.08]));
     m.frustum_capped(&ring(2.05, 0.04), &ring(2.35, 0.04), false, false, rgba([0.85, 0.85, 0.82]));
-    // Forecastle: a raised deck over the bow and a bulwark round it.
+    // Forecastle: a raised deck over the bow and a bulwark around it.
     let fo = half - beam - 4.0;
     m.boxed(Vec3::new(fo + 2.0, 3.0, 0.0), Vec3::new(4.0, 1.0, beam * 0.98), 0.0, rgba(mul(HULL, 1.1)));
     for s in [-1.0f32, 1.0] {

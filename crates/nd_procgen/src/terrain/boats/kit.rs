@@ -252,16 +252,17 @@ pub(super) fn bulbs(g: &mut Geometry, a: Vec3, z: Vec3, sag: f32, step: f32, rgb
     for k in 1..n {
         let t = k as f32 / n as f32;
         let q = a.lerp(z, t) - Vec3::Y * (sag * 4.0 * t * (1.0 - t) + 0.05);
-        // (Light has no shape: two corners on four.)
-        let (m, r) = (g.part(Surface::Glow), 0.052);
-        let round = [Vec3::X, Vec3::Z, -Vec3::X, -Vec3::Z];
-        for i in 0..4 {
-            for tip in [Vec3::Y, -Vec3::Y] {
-                let (a, b) = (round[i], round[(i + 1) % 4]);
-                m.tri_facing(q + a * r, q + b * r, q + tip * r, a + b + tip, night(rgb));
+        // Eight faces, `r` from the middle to a corner: its light, and its
+        // glass within that.
+        let bulb = |m: &mut MeshData, r: f32, color: [f32; 4]| {
+            let sides = [Vec3::X, Vec3::Z, -Vec3::X, -Vec3::Z];
+            for (i, tip) in (0..4).flat_map(|i| [(i, Vec3::Y), (i, -Vec3::Y)]) {
+                let (a, b) = (sides[i], sides[(i + 1) % 4]);
+                m.tri_facing(q + a * r, q + b * r, q + tip * r, a + b + tip, color);
             }
-        }
-        g.lod(Lod::Near, |g| g.part(Surface::Matte).boxed(q, Vec3::splat(0.050), 0.6, rgba([0.62, 0.58, 0.48])));
+        };
+        bulb(g.part(Surface::Glow), 0.052, night(rgb));
+        g.lod(Lod::Near, |g| bulb(g.part(Surface::Matte), 0.045, rgba([0.62, 0.58, 0.48])));
     }
 }
 

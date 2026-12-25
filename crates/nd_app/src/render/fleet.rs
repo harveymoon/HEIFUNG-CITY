@@ -16,6 +16,7 @@
 //!   the nearest of them are real lights on the people, the pier and the
 //!   water.
 
+use super::cell_jobs::CellJob;
 use super::mesh_util::{band_range, detail_range};
 use super::stand_ins::{self, Someone};
 use super::*;
@@ -62,9 +63,10 @@ pub(super) fn wears(was: Option<BoatLook>, moored: bool, now: impl FnOnce() -> B
 }
 
 /// What a part wears.
-#[derive(Clone)]
+#[derive(Clone, Copy, PartialEq)]
 enum Skin {
-    Lit(Handle<StandardMaterial>),
+    /// One of the boats' own surfaces ([`Fleet::afloat`]).
+    Lit(Surface),
     /// Lamps and lit windows (`lights::tag_windows`).
     Glow,
     /// Clear panes, as the vehicles'.
@@ -73,8 +75,8 @@ enum Skin {
     Light,
 }
 
-struct Part {
-    mesh: Handle<Mesh>,
+struct Part<M = Handle<Mesh>> {
+    mesh: M,
     skin: Skin,
     range: Option<VisibilityRange>,
     /// Only the hull and the houses cast a shadow, not the fittings.
@@ -82,17 +84,55 @@ struct Part {
 }
 
 /// One look of boat, ready to be drawn.
-pub(super) struct Drawn {
-    hull: Vec<Part>,
-    light: Vec<Part>,
-    at_times: Vec<(When, Vec<Part>)>,
+pub(super) struct Drawn<M = Handle<Mesh>> {
+    hull: Vec<Part<M>>,
+    light: Vec<Part<M>>,
+    at_times: Vec<(When, Vec<Part<M>>)>,
     /// Its places, lamps and lanes (the meshes are gone from it).
     pub model: BoatModel,
+}
+
+impl Drawn<Mesh> {
+    /// The whole of it but for the city's stock of meshes: a big boat is
+    /// 50,000 triangles with the light on its decks, too long for a frame.
+    fn make(look: BoatLook) -> Self {
+        let mut m = look.model();
+        let parts = |g: &mut Geometry, afar: bool| -> Vec<Part<Mesh>> {
+            lights::tag_windows(g, None);
+            mesh_util::geometry_layers(g)
+                .map(|(lod, s, mesh)| {
+                    let range = if afar {
+                        // From where the clear panes end.
+                        Some(VisibilityRange { start_margin: DetailBand::Close.fade(), end_margin: f32::MAX..f32::MAX, use_aabb: false })
+                    } else {
+                        (lod != nd_procgen::Lod::Base).then(|| detail_range(lod))
+                    };
+                    Part { mesh: shared_mesh(mesh, !s.is_glow()), shadow: !s.is_glow() && !afar && matches!(lod, nd_procgen::Lod::Base | nd_procgen::Lod::Mid), skin: if s.is_glow() { Skin::Glow } else { Skin::Lit(s) }, range }
+                })
+                .collect()
+        };
+        let mut hull = parts(&mut m.geo, false);
+        hull.extend(parts(&mut m.afar, true));
+        let at_times = std::mem::take(&mut m.at_times).into_iter().map(|(w, mut g)| (w, parts(&mut g, false))).collect();
+        if !m.glass.is_empty() {
+            hull.push(Part { mesh: shared_mesh(&m.glass, false), skin: Skin::Glass, range: Some(band_range(DetailBand::Close)), shadow: false });
+        }
+        let light = if m.lit.is_empty() { Vec::new() } else { vec![Part { mesh: shared_mesh(&m.lit, false), skin: Skin::Light, range: None, shadow: false }] };
+        (m.geo, m.glass, m.afar, m.lit) = default();
+        Drawn { hull, light, at_times, model: m }
+    }
+
+    fn stock(self, meshes: &mut Assets<Mesh>) -> Drawn {
+        let mut stock = |parts: Vec<Part<Mesh>>| parts.into_iter().map(|p| Part { mesh: meshes.add(p.mesh), skin: p.skin, range: p.range, shadow: p.shadow }).collect::<Vec<Part>>();
+        Drawn { hull: stock(self.hull), light: stock(self.light), at_times: self.at_times.into_iter().map(|(w, p)| (w, stock(p))).collect(), model: self.model }
+    }
 }
 
 #[derive(Resource, Default)]
 pub(super) struct Fleet {
     looks: HashMap<BoatLook, Arc<Drawn>>,
+    /// Those asked for and not made yet.
+    making: HashMap<BoatLook, CellJob<Drawn<Mesh>>>,
     /// The surfaces without the drift of tone and the stains they have by
     /// where they lie in the city, which would run over a moving boat.
     afloat: HashMap<Surface, Handle<StandardMaterial>>,
@@ -151,8 +191,7 @@ impl Fleet {
         self.afloat.get(&Surface::Matte).cloned().unwrap_or_default()
     }
 
-    /// What this frame's boats are drawn with; to be called before
-    /// [`Fleet::look`].
+    /// What this frame's boats are drawn with.
     fn ready(&mut self, mats: &Materials, vr: &VehicleRender, materials: &mut Assets<StandardMaterial>) {
         self.glass = vr.cabin_glass.clone();
         if self.light.is_none() {
@@ -178,47 +217,29 @@ impl Fleet {
         }
     }
 
-    /// `look`'s meshes, made when first asked for.
-    pub fn look(&mut self, meshes: &mut Assets<Mesh>, look: BoatLook) -> Arc<Drawn> {
-        if let Some(d) = self.looks.get(&look) {
-            return d.clone();
+    /// `look`'s meshes, made once for all its boats, beside the frames. None:
+    /// they are on their way (the loading card waits for them).
+    pub fn look(&mut self, look: BoatLook) -> Option<Arc<Drawn>> {
+        let d = self.looks.get(&look).cloned();
+        if d.is_none() {
+            self.making.entry(look).or_insert_with(|| CellJob::detached(move |_| Some(Drawn::make(look))));
         }
-        let d = Arc::new(self.draw(meshes, look.model()));
-        self.looks.insert(look, d.clone());
         d
     }
 
-    fn draw(&self, meshes: &mut Assets<Mesh>, mut m: BoatModel) -> Drawn {
-        let mut parts = |g: &mut Geometry, afar: bool| -> Vec<Part> {
-            lights::tag_windows(g, None);
-            mesh_util::geometry_layers(g)
-                .map(|(lod, s, mesh)| {
-                    let range = if afar {
-                        // From where the clear panes end.
-                        Some(VisibilityRange { start_margin: DetailBand::Close.fade(), end_margin: f32::MAX..f32::MAX, use_aabb: false })
-                    } else {
-                        (lod != nd_procgen::Lod::Base).then(|| detail_range(lod))
-                    };
-                    let skin = if s.is_glow() { Skin::Glow } else { Skin::Lit(self.afloat.get(&s).cloned().unwrap_or_default()) };
-                    Part { mesh: meshes.add(shared_mesh(mesh, !s.is_glow())), shadow: !s.is_glow() && !afar && matches!(lod, nd_procgen::Lod::Base | nd_procgen::Lod::Mid), skin, range }
-                })
-                .collect()
-        };
-        let mut hull = parts(&mut m.geo, false);
-        hull.extend(parts(&mut m.afar, true));
-        let at_times = std::mem::take(&mut m.at_times).into_iter().map(|(w, mut g)| (w, parts(&mut g, false))).collect();
-        if !m.glass.is_empty() {
-            hull.push(Part { mesh: meshes.add(shared_mesh(&m.glass, false)), skin: Skin::Glass, range: Some(band_range(DetailBand::Close)), shadow: false });
+    /// Take in the looks that are made, whoever still wants them.
+    fn take(&mut self, meshes: &mut Assets<Mesh>) {
+        for (look, mut job) in self.making.extract_if(|_, j| j.finished()) {
+            if let Some(d) = job.take() {
+                self.looks.insert(look, Arc::new(d.stock(meshes)));
+            }
         }
-        let light = if m.lit.is_empty() { Vec::new() } else { vec![Part { mesh: meshes.add(shared_mesh(&m.lit, false)), skin: Skin::Light, range: None, shadow: false }] };
-        (m.geo, m.glass, m.afar, m.lit) = default();
-        Drawn { hull, light, at_times, model: m }
     }
 
     fn part(&self, commands: &mut Commands, mats: &Materials, p: &Part, of: Entity) -> Entity {
         let mut e = commands.spawn((Mesh3d(p.mesh.clone()), Transform::IDENTITY, BoatPart, ShipTag, ChildOf(of)));
-        match &p.skin {
-            Skin::Lit(m) => e.insert(MeshMaterial3d(m.clone())),
+        match p.skin {
+            Skin::Lit(s) => e.insert(MeshMaterial3d(self.afloat.get(&s).cloned().unwrap_or_default())),
             Skin::Glow => e.insert((MeshMaterial3d(mats.windows.clone()), NotShadowReceiver)),
             Skin::Glass => e.insert((MeshMaterial3d(self.glass.clone().unwrap_or_default()), NotShadowReceiver)),
             Skin::Light => e.insert((MeshMaterial3d(self.light.clone().unwrap_or_default()), NotShadowReceiver)),
@@ -339,7 +360,7 @@ impl Yard<'_, '_> {
             }
         }
         if !m.is_empty() {
-            let rope = Part { mesh: self.meshes.add(shared_mesh(&m, true)), skin: Skin::Lit(self.fleet.afloat.get(&Surface::Matte).cloned().unwrap_or_default()), range: Some(band_range(DetailBand::Near)), shadow: false };
+            let rope = Part { mesh: self.meshes.add(shared_mesh(&m, true)), skin: Skin::Lit(Surface::Matte), range: Some(band_range(DetailBand::Near)), shadow: false };
             h.lines = Some(self.fleet.part(&mut self.commands, &self.mats, &rope, h.root));
         }
     }
@@ -374,8 +395,9 @@ const AFTER_GLASS: f32 = 40.0;
 
 /// Before the frame's boats are placed: what they are drawn with, and none of
 /// last frame's lamps.
-pub(super) fn fit_out(mut lamps: ResMut<street_look::StreetLamps>, mut fleet: ResMut<Fleet>, mats: Res<Materials>, vr: Res<VehicleRender>, mut materials: ResMut<Assets<StandardMaterial>>) {
+pub(super) fn fit_out(mut lamps: ResMut<street_look::StreetLamps>, mut fleet: ResMut<Fleet>, mats: Res<Materials>, vr: Res<VehicleRender>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     fleet.ready(&mats, &vr, &mut materials);
+    fleet.take(&mut meshes);
     if !lamps.afloat.is_empty() {
         lamps.afloat.clear();
     }
@@ -551,18 +573,34 @@ mod tests {
     /// shader knows it by its mark (`lights::window_dark`).
     #[test]
     fn a_boats_lights_are_out_by_day() {
-        let fleet = Fleet::default();
         let looks = Livery::ALL.into_iter().flat_map(|l| [BoatLook::Ferry(l), BoatLook::CarFerry(l), BoatLook::Fishing(l, 0)]);
         for look in looks {
             let m = look.model();
             let marked = |g: &Geometry| g.iter().filter(|(s, _)| s.is_glow()).flat_map(|(_, m)| &m.colors).filter(|c| (c[3] - nd_procgen::NIGHT_MARK).abs() < 0.01).count();
             let night = marked(&m.geo) + marked(&m.afar);
-            let mut meshes = Assets::<Mesh>::default();
-            let d = fleet.draw(&mut meshes, m);
-            let glow = d.hull.iter().filter(|p| matches!(p.skin, Skin::Glow)).filter_map(|p| meshes.get(&p.mesh)?.attribute(Mesh::ATTRIBUTE_UV_0));
+            let d = Drawn::make(look);
+            let glow = d.hull.iter().filter(|p| p.skin == Skin::Glow).filter_map(|p| p.mesh.attribute(Mesh::ATTRIBUTE_UV_0));
             let out = glow.map(|uv| if let bevy::mesh::VertexAttributeValues::Float32x2(uv) = uv { uv.iter().filter(|uv| uv[0] == -3.0).count() } else { 0 }).sum::<usize>();
             assert!(night > 0 && out == night, "{look:?}: {out} of {night} night lights are out by day");
         }
+    }
+
+    /// A look is made beside the frames, and taken in though nobody asks for
+    /// it again: the loading card waits until no job is out.
+    #[test]
+    fn a_look_is_made_beside_the_frames() {
+        let (mut fleet, mut meshes) = (Fleet::default(), Assets::<Mesh>::default());
+        let look = BoatLook::Sampan(1);
+        assert!(fleet.look(look).is_none(), "made while the frame waits");
+        for _ in 0..4000 {
+            fleet.take(&mut meshes);
+            if fleet.making.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(fleet.making.is_empty(), "never taken in");
+        assert!(fleet.look(look).is_some_and(|d| d.hull.iter().all(|p| meshes.get(&p.mesh).is_some())));
     }
 
     /// The same boat fills the same way each time, each place once.

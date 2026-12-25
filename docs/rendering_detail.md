@@ -577,7 +577,7 @@ small gear). Triangles, beyond 700 m / near, with every layer:
 | Empire | 5,600 / 25,700 | 6,800 / 34,600 | as Steam |
 | Glass | 6,400 / 18,600 | 6,800 / 29,400 | 2,300 / 8,400 |
 | Solar | 6,200 / 26,100 | 11,200 / 47,400 | 2,300 / 6,500 |
-| Neon | 12,000 / 45,400 | 14,200 / 54,000 | 3,000 / 10,200 |
+| Neon | 12,000 / 44,800 | 14,200 / 53,600 | 3,000 / 10,200 |
 | Patchwork | 3,700 / 16,400 | 5,500 / 33,100 | 2,300 / 6,900 |
 
 **People aboard** (`fleet.rs` `Yard::seat`): the seats fill by a hash of the

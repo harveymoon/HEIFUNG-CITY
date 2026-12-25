@@ -96,7 +96,12 @@ fn bike_mesh(frame: [f32; 3]) -> Mesh {
 /// on a street's pavement its top (`KERB_H` over the street's height):
 /// at the sim's ground a pavement's bikes stood in it to the hubs, the
 /// more where the raster ran down to a lower lot.
+/// [r46-boats] Out on a dock's pier, its deck: whoever takes the boat locks
+/// their bike up there, and it hung under the pier, on the water.
 pub(super) fn rack_ground(w: &nd_sim::World, p: SVec2) -> f32 {
+    if let Some(deck) = w.pier_deck_at(p) {
+        return deck;
+    }
     let kerb = |p: SVec2| nd_procgen::drawn_ground::street_surface(w, p).filter(|(_, pave)| *pave);
     if !w.relief {
         return if kerb(p).is_some() { nd_procgen::depth::KERB_H } else { 0.0 };
@@ -341,5 +346,28 @@ mod tests {
         assert!(rack_shifts(&bp2).contains_key(&2));
         // Bikes in one rack stand a place apart.
         assert!(a.windows(2).all(|w| (w[0].distance(w[1]) - SLOT).abs() < 1e-4));
+    }
+
+    /// [r46-boats] A bike locked up on a ferry's pier stands on its deck, not
+    /// on the bed of the river under it.
+    #[test]
+    fn a_bike_on_a_pier_stands_on_its_deck() {
+        use nd_sim::landscape::{LandscapeParams, LandscapePreset, WATER_LEVEL};
+        let mut w = nd_sim::World::new(nd_sim::WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::RiverValley, 8), ..default() });
+        w.relief = true;
+        w.economy.treasury = 1_000_000.0;
+        let r = &w.landscape.rivers[0];
+        let p = r.points[r.points.len() / 2];
+        let flow = r.flow(r.nearest(p).0);
+        let bank = SVec2::new(-flow.y, flow.x) * (r.width * 0.5 + 20.0);
+        let dock = (-9..10).find_map(|k| w.place_port(nd_sim::PortKind::FerryTerminal, p + flow * (k as f32 * 60.0) + bank).ok()).expect("a place for a terminal");
+        let port = w.ports.ports.values_mut().find(|p| p.building == Some(dock)).expect("its port");
+        port.site = false;
+        let (deck, [root, tip]) = (port.deck_height(), port.pier);
+        assert!(deck > WATER_LEVEL + 1.0);
+        for k in 5..10 {
+            let y = rack_ground(&w, root.lerp(tip, k as f32 / 10.0));
+            assert!((y - deck).abs() < 0.3, "a bike at {y:.2} m, the pier's deck is at {deck:.2}");
+        }
     }
 }
