@@ -714,7 +714,7 @@ fn leafy(g: &mut Geometry, s: &MeshData, cell: LeafCell, across: f32, light: &dy
         let ey = n.cross(ex);
         // The triangle laid flat around its own middle, in texels, turned.
         let mid = (p[0] + p[1] + p[2]) / 3.0;
-        let seed = crate::hash::hash2((mid.x * 32.0).round() as i64 as u64 ^ (mid.y * 32.0).round() as i64 as u64 * 7919, (mid.z * 32.0).round() as i64 as u64);
+        let seed = crate::hash::hash2((mid.x * 32.0).round() as i64 as u64 ^ ((mid.y * 32.0).round() as i64 as u64).wrapping_mul(7919), (mid.z * 32.0).round() as i64 as u64);
         let turn = Vec2::from_angle(h01(seed, 1) * TAU);
         let mut q = p.map(|p| turn.rotate(Vec2::new((p - mid).dot(ex), (p - mid).dot(ey)) * 512.0 / across.max(0.1)));
         let (lo, hi) = (q[0].min(q[1]).min(q[2]), q[0].max(q[1]).max(q[2]));

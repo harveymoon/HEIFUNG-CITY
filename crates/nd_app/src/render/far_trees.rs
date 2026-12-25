@@ -401,10 +401,17 @@ fn card(v: CardIn, time: f32, before: f32) -> CardOut {
     let g = clamp(to.y, 0.0, 1.0);
     let s = vec3<f32>(to.x, g, to.z) / max(abs(to.x) + g + abs(to.z), 0.000001);
     let grid = (vec2<f32>(s.x + s.z, s.x - s.z) * 0.5 + 0.5) * (GRID - 1.0);
-    let c = clamp(floor(grid), vec2<f32>(0.0), vec2<f32>(GRID - 2.0));
+    var c = clamp(floor(grid), vec2<f32>(0.0), vec2<f32>(GRID - 2.0));
     let f = clamp(grid - c, vec2<f32>(0.0), vec2<f32>(1.0));
     let side = select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), f.x >= f.y);
     out.shares = vec3<f32>(1.0 - max(f.x, f.y), abs(f.x - f.y), min(f.x, f.y));
+    // (A shadow map takes no more than an outline and a depth: the nearest
+    // picture has both. Three blended there took a millisecond of a frame and
+    // changed no shadow.)
+    if parallel() {
+        c = clamp(floor(grid + 0.5), vec2<f32>(0.0), vec2<f32>(GRID - 1.0));
+        out.shares = vec3<f32>(1.0, 0.0, 0.0);
+    }
     let a = placed(c, to, flat_to, body.w, page.x);
     let b = placed(c + side, to, flat_to, body.w, page.x);
     let d = placed(c + vec2<f32>(1.0), to, flat_to, body.w, page.x);
@@ -496,8 +503,10 @@ fn add_picture(s: ptr<function, Shown>, code: u32, share: f32, at: vec2<f32>, st
     var uv = corner + clamp(at, edge, 1.0 - edge) * place.zw;
     var z = textureSampleLevel(depth_map, map_sampler, uv, layer, low).y * 2.0 - 1.0;
     uv = corner + clamp(at + step * z, edge, 1.0 - edge) * place.zw;
-    z = textureSampleLevel(depth_map, map_sampler, uv, layer, low).y * 2.0 - 1.0;
-    uv = corner + clamp(at + step * z, edge, 1.0 - edge) * place.zw;
+    if !parallel() {
+        z = textureSampleLevel(depth_map, map_sampler, uv, layer, low).y * 2.0 - 1.0;
+        uv = corner + clamp(at + step * z, edge, 1.0 - edge) * place.zw;
+    }
     let there = textureSampleLevel(depth_map, map_sampler, uv, layer, low).xy;
     let color = textureSampleLevel(color_map, map_sampler, uv, layer, level);
     let k = share * color.a;
