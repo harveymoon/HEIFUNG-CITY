@@ -46,16 +46,17 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         (At::Deck(0.0), p.trim),
     ];
     h.clad(b.geo.part(Surface::Siding), 38, &paint, Grain::Up, Wear { grime: 0.45, streak: DAMP, seed: 0x501A });
-    h.strake(b.geo.part(Surface::Trim), 38, -0.14, 0.14, 0.10, mul(timber, 0.75));
+    fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 38, -0.14, 0.14, 0.10, mul(timber, 0.75)));
     h.floor(b.geo.part(Surface::Wood), 38, 0.0, 0.03, timber);
     // Timber rails, open at the gates.
     let gate = -7.4f32;
     let mut fence = |line: Vec<Vec3>| {
-        let m = b.geo.part(Surface::Trim);
-        for (q, _) in paces(&line, 1.5) {
-            m.boxed_open(q + Vec3::Y * 0.48, Vec3::new(0.09, 0.96, 0.09), 0.0, rgba(mul(timber, 0.9)));
-        }
-        bar(m, &line, 0.13, 0.96, 0.05, timber);
+        fitted(&mut b.geo, Surface::Trim, |m| {
+            for (q, _) in paces(&line, 1.5) {
+                m.boxed_open(q + Vec3::Y * 0.48, Vec3::new(0.09, 0.96, 0.09), 0.0, rgba(mul(timber, 0.9)));
+            }
+            bar(m, &line, 0.13, 0.96, 0.05, timber);
+        });
         b.geo.lod(Lod::Near, |g| [0.30f32, 0.62].iter().for_each(|y| bar(g.part(Surface::Trim), &line, 0.035, *y, 0.11, mul(timber, 1.05))));
     };
     fence(h.end_line(1.0, 10.2, 0.10, 0.0, 14));

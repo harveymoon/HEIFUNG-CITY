@@ -43,7 +43,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         let line = h.side(s, -10.075, 10.075, 0.11, 0.0, 0.7);
         posts(&mut b.geo, &line, BAY, [0.94, UPPER - h.deck - 0.22], 0.13, trim);
         let head = h.side(s, -10.6, 10.6, 0.03, 0.0, 0.7).into_iter().map(|q| Vec3::new(q.x, 0.0, q.z)).collect::<Vec<_>>();
-        bar(b.geo.part(Surface::Trim), &moved(&head, -0.09, 0.0), 0.17, UPPER - 0.40, 0.24, white);
+        fitted(&mut b.geo, Surface::Trim, |m| bar(m, &moved(&head, -0.09, 0.0), 0.17, UPPER - 0.40, 0.24, white));
         blinds(&mut b, &line, BAY, UPPER - 0.42, 1.0, p.canvas, 11);
     }
     // The saloon's ends: a bulkhead with a wide way through.
@@ -77,7 +77,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     plan.deck(&mut b, UPPER, 0.16, &[[-4.55, -1.95], [1.95, 4.55]], mul(p.wood, 0.70), green, ceiling);
     // White panels around it, the rings on them, posts to the roof, canvas.
     plate(b.geo.part(Surface::Trim), &moved(&outline, -0.03, 0.0), 0.86, 0.06, Grain::Along, [white, mul(white, 0.95)]);
-    bar(b.geo.part(Surface::Trim), &moved(&outline, -0.06, 0.0), 0.14, 0.86, 0.05, mul(p.wood, 1.05));
+    fitted(&mut b.geo, Surface::Trim, |m| bar(m, &moved(&outline, -0.06, 0.0), 0.14, 0.86, 0.05, mul(p.wood, 1.05)));
     for s in [1.0f32, -1.0] {
         let line = plan.side(s, [-7.75, 7.75], 0.10, UPPER);
         let at = posts(&mut b.geo, &line, BAY, [0.86, CEILING - UPPER], 0.11, trim);
@@ -89,8 +89,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         }
         blinds(&mut b, &line, BAY, CEILING - 0.03, 0.88, p.canvas, 29);
         // The green line under the panels and the board over the open sides.
-        let m = b.geo.part(Surface::Trim);
-        bar(m, &line, 0.13, CEILING - UPPER - 0.17, 0.17, white);
+        fitted(&mut b.geo, Surface::Trim, |m| bar(m, &line, 0.13, CEILING - UPPER - 0.17, 0.17, white));
     }
 
     // ── roof, wheelhouses, funnel ──
@@ -141,7 +140,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
 fn skin(b: &mut BoatModel, h: &Hull, p: &Paint) {
     h.clad(b.geo.part(Surface::Rust), 44, &bands(h, mul(p.accent, 0.42), p.upper, p.body), Grain::Up, Wear { grime: 0.75, streak: RUST, seed: 0x6b6f_77 });
     // The rubbing strake: a baulk of timber shod with rubber.
-    h.strake(b.geo.part(Surface::Trim), 44, -0.27, 0.23, 0.105, mul(RUBBER, 1.4));
+    fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 44, -0.27, 0.23, 0.105, mul(RUBBER, 1.4)));
     for s in [1.0f32, -1.0] {
         for k in 0..11 {
             let x = -10.4 + 2.08 * k as f32;

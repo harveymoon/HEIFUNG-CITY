@@ -43,7 +43,7 @@ pub(super) fn car_ferry(l: Livery, p: &Paint) -> BoatModel {
     let pale = mul(p.upper, 0.95);
     let dark = mix(p.body, [0.10, 0.10, 0.10], 0.35);
     h.clad(b.geo.part(Surface::Rust), 56, &bands(&h, mul(p.accent, 0.42), p.trim, p.body), Grain::Up, Wear { grime: 0.8, streak: RUST, seed: 0xCA4F });
-    h.strake(b.geo.part(Surface::Trim), 56, -0.42, 0.36, 0.12, mul(RUBBER, 1.4));
+    fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 56, -0.42, 0.36, 0.12, mul(RUBBER, 1.4)));
 
     // ── the car deck ──
     let plate_gray = [0.145, 0.150, 0.150];
@@ -71,7 +71,7 @@ pub(super) fn car_ferry(l: Livery, p: &Paint) -> BoatModel {
         for (x0, x1) in [(-24.6f32, -GATE - 0.8), (-GATE + 0.8, GATE - 0.8), (GATE + 0.8, 24.6)] {
             let line = h.side(s, x0, x1, 0.03, 0.0, 1.1);
             plate(b.geo.part(Surface::Rust), &line, 1.05, 0.09, Grain::Up, [p.body, mix(p.body, [0.5; 3], 0.5)]);
-            bar(b.geo.part(Surface::Trim), &moved(&line, -0.045, 0.0), 0.17, 1.05, 0.05, dark);
+            fitted(&mut b.geo, Surface::Trim, |m| bar(m, &moved(&line, -0.045, 0.0), 0.17, 1.05, 0.05, dark));
         }
         let gate = Vec3::new(GATE, DECK + 0.03, h.half(GATE) * s);
         gangway(&mut b, gate.with_x(-GATE), -0.9, CAR_QUAY, PIER, p.wood, p.trim);
@@ -154,7 +154,7 @@ impl Over<'_> {
     /// A solid rail all around the deck.
     fn parapet(&self, b: &mut BoatModel, p: &Paint, wood: Rgb) {
         plate(b.geo.part(Surface::Trim), &moved(&self.outline, -0.03, 0.0), 0.90, 0.06, Grain::Along, [p.upper, mul(p.upper, 0.95)]);
-        bar(b.geo.part(Surface::Trim), &moved(&self.outline, -0.06, 0.0), 0.14, 0.90, 0.05, wood);
+        fitted(&mut b.geo, Surface::Trim, |m| bar(m, &moved(&self.outline, -0.06, 0.0), 0.14, 0.90, 0.05, wood));
     }
 
     fn rails(&self, b: &mut BoatModel, p: &Paint) {
@@ -191,7 +191,7 @@ impl Over<'_> {
                 life_ring(&mut b.geo, (w[0] + w[1]) * 0.5 + Vec3::new(0.0, 0.47, 0.095 * s), Vec3::Z * s);
             }
             blinds(b, &line, 1.77, CEILING - 0.03, 0.92, p.canvas, 41);
-            bar(b.geo.part(Surface::Trim), &line, 0.14, CEILING - SALOON - 0.18, 0.18, p.upper);
+            fitted(&mut b.geo, Surface::Trim, |m| bar(m, &line, 0.14, CEILING - SALOON - 0.18, 0.18, p.upper));
         }
         self.rows(b, HOUSE - 1.6, 6.3, p);
         roof(&mut b.geo, Surface::Matte, &moved(&self.plan(HOUSE + 0.9, -0.02), 0.0, CEILING - SALOON), 0.10, 0.14, 0.16, [0.56, 0.58, 0.56], p.body, mul(self.pale, 0.95));

@@ -77,17 +77,24 @@ pub(super) fn rail(g: &mut Geometry, line: &[Vec3], h: f32, bars: usize, step: f
     });
 }
 
+/// What is fitted along a hull or a house and shows as a line from a few
+/// blocks off: strakes, caps, posts, sashes.
+pub(super) fn fitted<R>(g: &mut Geometry, surface: Surface, body: impl FnOnce(&mut MeshData) -> R) -> R {
+    g.lod(Lod::Mid, |g| body(g.part(surface)))
+}
+
 /// Square posts along a line, from `y0` to `y1` over it. Returns where.
 pub(super) fn posts(g: &mut Geometry, line: &[Vec3], step: f32, y: [f32; 2], w: f32, color: Rgb) -> Vec<Vec3> {
-    let m = g.part(Surface::Trim);
-    paces(line, step)
-        .into_iter()
-        .map(|(p, d)| {
-            let c = p + Vec3::Y * (y[0] + y[1]) * 0.5;
-            m.boxed_open(c, Vec3::new(w, y[1] - y[0], w), d.z.atan2(d.x), rgba(color));
-            p
-        })
-        .collect()
+    fitted(g, Surface::Trim, |m| {
+        paces(line, step)
+            .into_iter()
+            .map(|(p, d)| {
+                let c = p + Vec3::Y * (y[0] + y[1]) * 0.5;
+                m.boxed_open(c, Vec3::new(w, y[1] - y[0], w), d.z.atan2(d.x), rgba(color));
+                p
+            })
+            .collect()
+    })
 }
 
 /// A slatted bench: its seat's middle over `at`, sat on facing `yaw`, `len`
@@ -151,8 +158,10 @@ pub(super) fn glimmer(b: &mut BoatModel, at: Vec3, rgb: Rgb, k: f32) {
 pub(super) fn side_lights(g: &mut Geometry, x: f32, y: f32, z: f32) {
     for (s, c) in [(-1.0f32, RED), (1.0, GREEN)] {
         let at = Vec3::new(x, y, z * s);
-        g.part(Surface::Matte).boxed(at + Vec3::Z * s * 0.05 - Vec3::X * 0.07, Vec3::new(0.05, 0.26, 0.20), 0.0, rgba(SOOT));
-        g.part(Surface::Matte).boxed(at + Vec3::Z * s * 0.10 - Vec3::Y * 0.12, Vec3::new(0.22, 0.03, 0.20), 0.0, rgba(SOOT));
+        fitted(g, Surface::Matte, |m| {
+            m.boxed(at + Vec3::Z * s * 0.05 - Vec3::X * 0.07, Vec3::new(0.05, 0.26, 0.20), 0.0, rgba(SOOT));
+            m.boxed(at + Vec3::Z * s * 0.10 - Vec3::Y * 0.12, Vec3::new(0.22, 0.03, 0.20), 0.0, rgba(SOOT));
+        });
         g.part(Surface::Glow).boxed(at + Vec3::Z * s * 0.10, Vec3::new(0.10, 0.15, 0.11), 0.0, night(c));
     }
 }
@@ -176,10 +185,11 @@ pub(super) fn bulbs(g: &mut Geometry, a: Vec3, z: Vec3, sag: f32, step: f32, rgb
     for k in 1..n {
         let t = k as f32 / n as f32;
         let q = a.lerp(z, t) - Vec3::Y * (sag * 4.0 * t * (1.0 - t) + 0.05);
-        let m = g.part(Surface::Glow);
-        let from = m.colors.len();
-        swept(m, &[(q - Vec3::Y * 0.05, 0.0), (q, 0.045), (q + Vec3::Y * 0.05, 0.0)], 4, rgb);
-        m.colors[from..].iter_mut().for_each(|c| c[3] = crate::NIGHT_MARK);
+        fitted(g, Surface::Glow, |m| {
+            let from = m.colors.len();
+            swept(m, &[(q - Vec3::Y * 0.05, 0.0), (q, 0.045), (q + Vec3::Y * 0.05, 0.0)], 4, rgb);
+            m.colors[from..].iter_mut().for_each(|c| c[3] = crate::NIGHT_MARK);
+        });
         g.lod(Lod::Near, |g| g.part(Surface::Matte).boxed(q, Vec3::splat(0.050), 0.6, rgba([0.62, 0.58, 0.48])));
     }
 }
@@ -256,20 +266,21 @@ pub(super) fn panes(b: &mut BoatModel, lo: &[Vec3], hi: &[Vec3], step: f32, thic
     let from = glow.positions.len();
     sheet(glow, &rows(0.006), Grain::Up, |c| away[c], |p, _, _| mul(lamp, 0.30 + 0.14 * (p.x * 1.7).sin().abs()));
     glow.colors[from..].iter_mut().for_each(|c| c[3] = crate::NIGHT_MARK);
-    let m = b.geo.part(Surface::Trim);
-    let n = lo.len() - 1;
-    let mut since = f32::MAX;
-    for k in 0..=n {
-        // (The line's own points, so that a bar stands on both lines.)
-        let last = k == n && lo[0].distance_squared(lo[n]) < 1e-6;
-        if since >= step * 0.72 && !last {
-            m.beam(lo[k], hi[k], thick, rgba(frame));
-            since = 0.0;
+    fitted(&mut b.geo, Surface::Trim, |m| {
+        let n = lo.len() - 1;
+        let mut since = f32::MAX;
+        for k in 0..=n {
+            // (The line's own points, so that a bar stands on both lines.)
+            let last = k == n && lo[0].distance_squared(lo[n]) < 1e-6;
+            if since >= step * 0.72 && !last {
+                m.beam(lo[k], hi[k], thick, rgba(frame));
+                since = 0.0;
+            }
+            if k < n {
+                since += lo[k].distance(lo[k + 1]);
+            }
         }
-        if k < n {
-            since += lo[k].distance(lo[k + 1]);
-        }
-    }
+    });
 }
 
 /// The panes from `start` on, marked as the vehicles' clear glass is (their

@@ -155,7 +155,7 @@ pub(super) fn bulwark(b: &mut BoatModel, h: &Hull, w: &Bulwark) {
     let (Some(first), Some(last)) = (w.gates.first(), w.gates.last()) else { return };
     let mut put = |line: Vec<Vec3>| {
         plate(b.geo.part(w.surface), &line, w.high, 0.07, w.grain, w.paint);
-        bar(b.geo.part(Surface::Trim), &moved(&line, -0.035, 0.0), 0.15, w.high, 0.05, w.cap);
+        fitted(&mut b.geo, Surface::Trim, |m| bar(m, &moved(&line, -0.035, 0.0), 0.15, w.high, 0.05, w.cap));
     };
     put(h.end_line(1.0, last + w.gate, 0.02, 0.0, 14));
     put(h.end_line(-1.0, -(first - w.gate), 0.02, 0.0, 14));
@@ -247,12 +247,15 @@ pub(super) fn house(b: &mut BoatModel, line: &[Vec3], w: &Wall, floor: Rgb) {
     let m = b.geo.part(w.surface);
     sheet(m, &[up(0.0), up(w.sill)], w.grain, |c| away[c], |_, _, _| w.paint);
     sheet(m, &[up(w.head), up(w.top)], w.grain, |c| away[c], |_, _, _| w.paint);
-    let m = b.geo.part(Surface::Trim);
-    sheet(m, &[inn(0.02), inn(w.sill)], Grain::Along, |c| -away[c], |_, _, _| w.inside);
-    sheet(m, &[inn(w.head), inn(w.top)], Grain::Along, |c| -away[c], |_, _, _| w.inside);
-    let n = line.len() - 1;
-    b.geo.part(Surface::Wood).cap(&inn(0.02)[..n], Vec3::Y, rgba(floor));
-    b.geo.part(Surface::Trim).cap(&inn(w.top - 0.02)[..n], -Vec3::Y, rgba(mul(w.inside, 0.95)));
+    // (From farther off its panes are dark.)
+    b.geo.lod(Lod::Near, |g| {
+        let m = g.part(Surface::Trim);
+        sheet(m, &[inn(0.02), inn(w.sill)], Grain::Along, |c| -away[c], |_, _, _| w.inside);
+        sheet(m, &[inn(w.head), inn(w.top)], Grain::Along, |c| -away[c], |_, _, _| w.inside);
+        let n = line.len() - 1;
+        m.cap(&inn(w.top - 0.02)[..n], -Vec3::Y, rgba(mul(w.inside, 0.95)));
+        g.part(Surface::Wood).cap(&inn(0.02)[..n], Vec3::Y, rgba(floor));
+    });
     windows(b, line, w.sill, w.head, w.pane, w.frame, w.lamp);
 }
 

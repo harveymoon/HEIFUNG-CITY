@@ -33,7 +33,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     let h = hull();
     let pale = mul(p.upper, 0.95);
     h.clad(b.geo.part(Surface::Rust), 40, &bands(&h, mul(p.accent, 0.45), p.upper, p.body), Grain::Up, Wear { grime: 0.8, streak: RUST, seed: 0x91A1 });
-    h.strake(b.geo.part(Surface::Trim), 40, -0.40, 0.20, 0.10, mul(RUBBER, 1.4));
+    fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 40, -0.40, 0.20, 0.10, mul(RUBBER, 1.4)));
     scuppers(&mut b, &h, [-12.5, 9.0], 2.3, 0.42, RUST, p.body, 0x91);
     let steel = [0.15, 0.175, 0.165];
     h.floor(b.geo.part(Surface::Matte), 40, 0.0, 0.04, steel);

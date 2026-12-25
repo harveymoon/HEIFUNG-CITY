@@ -27,7 +27,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     let ochre = p.upper;
     h.clad(b.geo.part(Surface::Rust), 44, &bands(&h, mul(p.accent, 0.5), p.trim, p.body), Grain::Up, Wear { grime: 1.0, streak: RUST, seed: 0xE4B1 });
     // The guard: a shelf of timber all around, shod with iron.
-    let line = h.strake(b.geo.part(Surface::Trim), 44, -0.34, 0.34, 0.23, mul(p.wood, 0.55));
+    let line = fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 44, -0.34, 0.34, 0.23, mul(p.wood, 0.55)));
     b.geo.lod(Lod::Near, |g| bar(g.part(Surface::Matte), &moved(&line, 0.22, 0.0), 0.04, -0.05, 0.10, SOOT));
     scuppers(&mut b, &h, [-11.5, 13.0], 2.2, 0.40, RUST, p.body, 0xE4);
     for e in [-1.0f32, 1.0] {

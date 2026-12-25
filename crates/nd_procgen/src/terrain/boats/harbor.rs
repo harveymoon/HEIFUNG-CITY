@@ -39,7 +39,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     paint.truncate(paint.len() - 2);
     paint.extend([(At::Deck(-0.46), p.body), (At::Deck(-0.46), p.accent), (At::Deck(-0.38), p.accent), (At::Deck(-0.38), cream), (At::Deck(0.0), cream)]);
     h.clad(b.geo.part(Surface::Siding), 40, &paint, Grain::Up, Wear { grime: 0.5, streak: DAMP, seed: 0x4A2B });
-    h.strake(b.geo.part(Surface::Trim), 40, -0.10, 0.12, 0.10, p.wood);
+    fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 40, -0.10, 0.12, 0.10, p.wood));
     // Stem and stern posts, standing over the rail.
     let wood = b.geo.part(Surface::Trim);
     for (e, up) in [(1.0f32, 0.95f32), (-1.0, 0.75)] {

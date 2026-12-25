@@ -174,7 +174,10 @@ impl Fleet {
 
     fn draw(&self, meshes: &mut Assets<Mesh>, mut m: BoatModel) -> Drawn {
         let mut parts = |g: &mut Geometry, afar: bool| -> Vec<Part> {
-            lights::tag_windows(g, None);
+            // (Its bulbs are fittings: too small to show from far off.)
+            for lod in [nd_procgen::Lod::Base, nd_procgen::Lod::Mid] {
+                g.lod(lod, |g| lights::tag_windows(g, None));
+            }
             mesh_util::geometry_layers(g)
                 .map(|(lod, s, mesh)| {
                     let range = if afar {
@@ -184,7 +187,7 @@ impl Fleet {
                         (lod != nd_procgen::Lod::Base).then(|| detail_range(lod))
                     };
                     let skin = if s.is_glow() { Skin::Glow } else { Skin::Lit(self.afloat.get(&s).cloned().unwrap_or_default()) };
-                    Part { mesh: meshes.add(shared_mesh(mesh, !s.is_glow())), shadow: !s.is_glow() && !afar && lod == nd_procgen::Lod::Base, skin, range }
+                    Part { mesh: meshes.add(shared_mesh(mesh, !s.is_glow())), shadow: !s.is_glow() && !afar && matches!(lod, nd_procgen::Lod::Base | nd_procgen::Lod::Mid), skin, range }
                 })
                 .collect()
         };
