@@ -976,7 +976,7 @@ fn cube_image(size: u32, levels: u32, data: Vec<u8>) -> Image {
 /// How many times the fill light counts at `daylight` for the camera, in the
 /// `street` or over the city ([`STREET_FILL`]).
 fn night_fill(daylight: f32, street: bool) -> f32 {
-    let k = std::env::var("ND_STREET_FILL").ok().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|v| v.trim().parse().ok()).unwrap_or(STREET_FILL);
+    let k = std::env::var("ND_STREET_FILL").ok().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|v| v.split_whitespace().next()?.parse().ok()).unwrap_or(STREET_FILL);
     if street { k + (1.0 - k) * smoothstep(0.05, 0.4, daylight) } else { 1.0 }
 }
 

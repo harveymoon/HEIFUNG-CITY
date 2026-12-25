@@ -86,9 +86,12 @@ Citizens are rendered from their simulated positions every frame.
   per lane, 8 m back (a second 25 m further on long approaches), 5.4 m long with 0.4 m shafts
   and filled heads for each allowed movement, so a left-only lane reads apart from a
   straight-and-right one from the top-down camera. Road paint (lane lines, stop lines,
-  zebras, arrows) is its own unlit surface (`Surface::Paint`), full at night and brighter by
-  day, instead of sharing the glow material that is dimmed to a third in daylight and made
-  the markings read dark grey on sunlit asphalt. Junctions with three or more approaches run an
+  zebras, arrows, parking bays, courts) is a surface of its own (`Surface::Paint`): the asphalt's
+  grain under a coat of white, lit, shaded and rained on like the road it lies on, the oil and tire
+  marks running on over it. By night it is a little bright of itself (`daylight.rs`
+  `PAINT_BY_NIGHT`), so that lanes can be told from above where no lamp reaches. (It was unlit, and
+  by night a hundred times as bright as the asphalt beside it.) The plates of road signs are
+  painted steel (`Matte`). Junctions with three or more approaches run an
   actuated signal: opposite approaches share a green (left turns yield to oncoming
   traffic), a green with nobody left to serve is cut after 5 s when another approach
   waits, and phases nobody waits for are skipped. [r29-cycling fix 4] Riders are demand like

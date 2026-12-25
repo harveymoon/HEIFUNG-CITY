@@ -867,7 +867,7 @@ pub fn depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let t = -front.len * 0.3 + k as f32 * front.len * 0.3;
         let p = front.at(t, -5.0);
         if c.inside_local(front.at(t, -1.0)) && c.inside_local(front.at(t, -9.0)) {
-            f.flat(g, Glow, p.x, 0.06, p.y, 0.15, 8.0, front.yaw(), mul(pal.lane_marker, 0.5));
+            f.flat(g, Paint, p.x, 0.06, p.y, 0.15, 8.0, front.yaw(), mul(pal.lane_marker, 0.5));
         }
     }
 }
@@ -1414,7 +1414,7 @@ pub fn container_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     let line = clip_v(&offset_poly(&lot, 1.0), lane_v + 3.1, lane_v + 3.25);
     if line.len() >= 3 {
-        ground(g, f, Glow, &line, 0.06, mul(pal.lane_marker, 0.6));
+        ground(g, f, Paint, &line, 0.06, mul(pal.lane_marker, 0.6));
     }
     // Stacks: rows of 12 m boxes, two to four high.
     let mut v = lane_v + 6.0;
@@ -1677,7 +1677,7 @@ pub fn truck_lot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     for (i, p) in bays.iter().enumerate() {
         for s in [-1.0f32, 1.0] {
-            f.flat(g, Glow, p.x + s * bay_w * 0.5, 0.05, p.y, 0.12, bay_d * 0.95, 0.0, mul(pal.lane_marker, 0.6));
+            f.flat(g, Paint, p.x + s * bay_w * 0.5, 0.05, p.y, 0.12, bay_d * 0.95, 0.0, mul(pal.lane_marker, 0.6));
         }
         // [r41-industry] A wheel stop at the head of the bay and oil
         // dripped where the engines stand.

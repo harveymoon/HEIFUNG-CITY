@@ -56,8 +56,8 @@ pub(super) struct AirportRender {
 const RUNWAY: [f32; 4] = [0.12, 0.12, 0.13, 1.0];
 const TAXIWAY: [f32; 4] = [0.16, 0.16, 0.17, 1.0];
 const APRON: [f32; 4] = [0.21, 0.21, 0.205, 1.0];
-const WHITE_PAINT: [f32; 4] = [0.92, 0.92, 0.9, 1.0];
-const YELLOW_PAINT: [f32; 4] = [0.95, 0.72, 0.12, 1.0];
+const WHITE_PAINT: [f32; 4] = [0.7, 0.7, 0.68, 1.0];
+const YELLOW_PAINT: [f32; 4] = [0.74, 0.55, 0.09, 1.0];
 const LIGHT_WHITE: [f32; 4] = [5.0, 4.8, 4.2, 1.0];
 const LIGHT_BLUE: [f32; 4] = [0.35, 0.8, 6.0, 1.0];
 const LIGHT_GREEN: [f32; 4] = [0.3, 6.0, 0.8, 1.0];
@@ -781,7 +781,9 @@ fn spawn_parts(commands: &mut Commands, mats: &Materials, parts: &[(Surface, Han
         .iter()
         .map(|(s, mesh)| {
             let mut e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mats.surface(*s)), super::offstage(), Visibility::Hidden, AirportTag));
-            if s.is_glow() || !shadows {
+            if shadows {
+                shadows_of(&mut e, *s);
+            } else {
                 e.insert((NotShadowCaster, NotShadowReceiver));
             }
             e.id()
@@ -903,7 +905,8 @@ pub(super) fn sync_airports(
                 continue;
             }
             let mut e = commands.spawn((Mesh3d(meshes.add(super::shared_mesh(m, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, Visibility::Visible, AirportTag));
-            if s.is_glow() || matches!(s, Surface::Paint | Surface::Asphalt | Surface::WornAsphalt | Surface::Concrete) {
+            shadows_of(&mut e, s);
+            if matches!(s, Surface::Asphalt | Surface::WornAsphalt | Surface::Concrete) {
                 e.insert(NotShadowCaster);
             }
             ents.push(e.id());
@@ -979,9 +982,7 @@ pub(super) fn sync_airports(
                     continue;
                 }
                 let mut e = commands.spawn((Mesh3d(meshes.add(super::shared_mesh(m, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, Visibility::Visible, AirportTag));
-                if s.is_glow() {
-                    e.insert((NotShadowCaster, NotShadowReceiver));
-                }
+                shadows_of(&mut e, s);
                 f.apron.push(e.id());
             }
             f.apron_key = key;

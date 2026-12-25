@@ -114,7 +114,7 @@ pub fn parking_lot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [parking] The bays the sim counts as the lot's spaces
     // (`nd_sim::parking_layout`), so the cars drawn are the cars parked.
     let b = nd_sim::parking_layout::bays_local(&c.lot_poly);
-    fill_bays(g, c, rng, &b, 0.045, occupancy, (Glow, mul(pal.lane_marker, 0.6)));
+    fill_bays(g, c, rng, &b, 0.045, occupancy, (Paint, mul(pal.lane_marker, 0.6)));
     accessible_bays(g, c, &b, 0.045, &front);
     gate(g, c, rng, &front, 0.0);
     // [r41-civic] A curb round the lot's edge (mid) and its tired asphalt:
@@ -181,10 +181,10 @@ pub fn car_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             pilotis(g, c, &offset_poly(poly, 0.6), y, y + fh, 7.5, 0.5, Concrete, mul(concrete, 0.95));
             // Cars visible along the open edges of each deck.
             let edge_bays: Vec<(Vec2, f32)> = deck_bays.iter().copied().filter(|(p, _)| !nd_sim::zoning::point_in_polygon(*p, &offset_poly(poly, 7.0))).collect();
-            fill_bays(g, c, rng, &edge_bays, y + 0.01, occupancy * 0.9, (Glow, mul(pal.lane_marker, 0.5)));
+            fill_bays(g, c, rng, &edge_bays, y + 0.01, occupancy * 0.9, (Paint, mul(pal.lane_marker, 0.5)));
         } else {
             // Roof deck: full bay layout, lamps and the lift head.
-            fill_bays(g, c, rng, &deck_bays, y + 0.01, occupancy, (Glow, mul(pal.lane_marker, 0.6)));
+            fill_bays(g, c, rng, &deck_bays, y + 0.01, occupancy, (Paint, mul(pal.lane_marker, 0.6)));
             parapet(g, c, poly, y, 1.1, 0.25, Concrete, mul(concrete, 1.05));
             for face in c.faces(poly) {
                 if face.len > 12.0 {

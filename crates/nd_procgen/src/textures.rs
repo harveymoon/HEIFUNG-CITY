@@ -11,7 +11,7 @@
 use crate::surface::Surface;
 
 /// The texture set a surface wears (a folder under `assets/textures/`), or
-/// `None` for the unlit ones (glow and road paint).
+/// `None` for light.
 pub fn texture_set(s: Surface) -> Option<&'static str> {
     use Surface::*;
     Some(match s {
@@ -27,12 +27,13 @@ pub fn texture_set(s: Surface) -> Option<&'static str> {
         Glass => "glazing",
         Wood => "planks",
         Tarp | Net => "tarp",
-        Asphalt => "asphalt",
+        // [r45-crew] Paint has the grain of the road under it.
+        Asphalt | Paint => "asphalt",
         Paving => "paving_slabs",
         Dirt => "dirt",
         Foliage => "leaves",
         Matte => "painted_metal",
-        Glow | Paint => return None,
+        Glow => return None,
         WornConcrete => "concrete_dirty",
         WornPlaster => "plaster_damaged",
         WornBrick => "brick_old",
@@ -78,7 +79,7 @@ pub fn anti_tiling(s: Surface) -> (f32, f32) {
         Dirt | Soil | Mulch | Gravel | Sand => (0.4, 0.4),
         Foliage => (0.4, 0.34),
         Lawn => (0.35, 0.4),
-        Asphalt => (0.3, 0.22),
+        Asphalt | Paint => (0.3, 0.22),
         WornAsphalt => (0.25, 0.22),
         Paving | WornPaving | Pavers => (0.0, 0.18),
         Concrete | WornConcrete => (0.2, 0.14),
@@ -95,7 +96,7 @@ pub fn anti_tiling(s: Surface) -> (f32, f32) {
         Siding => (0.0, 0.06),
         Tactile => (0.0, 0.1),
         Matte | Trim => (0.0, 0.04),
-        Glass | Glow | Paint => (0.0, 0.0),
+        Glass | Glow => (0.0, 0.0),
         // [r36-trees] Atlas UVs must not warp; bark a little macro.
         Leaves => (0.0, 0.0),
         Bark => (0.0, 0.08),

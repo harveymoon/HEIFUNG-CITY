@@ -41,7 +41,7 @@ const TYRE: [f32; 4] = [0.035, 0.035, 0.04, 1.0];
 const CONCRETE: [f32; 4] = [0.46, 0.45, 0.42, 1.0];
 const CONCRETE_DARK: [f32; 4] = [0.33, 0.32, 0.3, 1.0];
 const TARMAC: [f32; 4] = [0.17, 0.17, 0.17, 1.0];
-const WHITE: [f32; 4] = [0.85, 0.85, 0.82, 1.0];
+const WHITE: [f32; 4] = [0.7, 0.7, 0.68, 1.0];
 const RED: [f32; 4] = [0.6, 0.08, 0.06, 1.0];
 const STEEL: [f32; 4] = [0.36, 0.37, 0.36, 1.0];
 const RUSTY: [f32; 4] = [0.34, 0.24, 0.17, 1.0];
@@ -355,7 +355,8 @@ pub(super) fn sync_military(
                 continue;
             }
             let mut e = commands.spawn((Mesh3d(meshes.add(super::shared_mesh(m, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, Visibility::Visible, BaseTag));
-            if s.is_glow() || matches!(s, Surface::Paint | Surface::Asphalt | Surface::WornAsphalt | Surface::Dirt | Surface::Concrete) {
+            shadows_of(&mut e, s);
+            if matches!(s, Surface::Asphalt | Surface::WornAsphalt | Surface::Dirt | Surface::Concrete) {
                 e.insert(NotShadowCaster);
             }
             st.ents.push(e.id());

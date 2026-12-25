@@ -8,7 +8,7 @@
 use crate::mesh::MeshData;
 use crate::palette::Palette;
 use crate::street::{generate_street, street_decks, StreetInput, StreetLayer};
-use crate::surface::{Geometry, Surface};
+use crate::surface::Geometry;
 use glam::Vec2;
 use nd_sim::landscape::height_between;
 use nd_sim::roads::{RoadKind, RoadNetwork, TUNNEL_LEVEL, VIADUCT_LEVEL};
@@ -334,7 +334,7 @@ fn tint_hologram(geo: &Geometry, pads: &MeshData, points: &[Vec2], steep: &[usiz
         }
     };
     for (s, m) in geo.iter() {
-        let glow = s.is_glow() || s == Surface::Glow;
+        let glow = s.is_mark();
         add(m, if glow { 1.6 } else { 0.7 }, if glow { (alpha * 1.6).min(0.95) } else { alpha });
     }
     add(pads, 1.4, (alpha * 0.9).min(0.9));

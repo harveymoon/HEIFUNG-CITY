@@ -115,10 +115,11 @@ pub(super) fn sync_undercroft(mut commands: Commands, mut meshes: ResMut<Assets<
         let mut e = commands.spawn((Mesh3d(meshes.add(m.mesh)), Transform::from_translation(m.at), UndercroftTag));
         if m.surface.is_glow() {
             // Windows and lamps, lit by the hour.
-            e.insert((MeshMaterial3d(mats.windows.clone()), NotShadowCaster, NotShadowReceiver));
+            e.insert(MeshMaterial3d(mats.windows.clone()));
         } else {
             e.insert(MeshMaterial3d(mats.surface(m.surface)));
         }
+        shadows_of(&mut e, m.surface);
         if m.lod != nd_procgen::Lod::Base {
             // [r13-detail] The bays' detail within its band.
             e.insert(detail_range(m.lod));

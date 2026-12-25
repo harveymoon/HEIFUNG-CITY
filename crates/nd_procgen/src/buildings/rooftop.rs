@@ -97,7 +97,7 @@ fn roofs(g: &Geometry) -> Vec<Roof> {
 fn roofs_from(g: &Geometry, min_y: f32) -> Vec<Roof> {
     let mut groups: Vec<(i32, Vec<[Vec2; 3]>)> = Vec::new();
     for s in Surface::ALL {
-        if s.is_glow() || matches!(s, Glass | Foliage | Lawn | Tarp | Dirt | Asphalt | Paving | Pavers | Soil | Mulch | Gravel | Sand) {
+        if s.is_mark() || matches!(s, Glass | Foliage | Lawn | Tarp | Dirt | Asphalt | Paving | Pavers | Soil | Mulch | Gravel | Sand) {
             continue;
         }
         let m = g.get(s);
@@ -237,7 +237,7 @@ fn cover(g: &Geometry, r: &Roof) -> Vec<[Vec2; 3]> {
 /// a pool's water between its rims, which is no place for a chiller.
 fn glazed(g: &Geometry, r: &Roof) -> f32 {
     let mut over = 0.0;
-    for (_, m) in g.iter().filter(|(s, _)| *s == Glass || s.is_glow()) {
+    for (_, m) in g.iter().filter(|(s, _)| *s == Glass || s.is_mark()) {
         for t in m.indices.chunks_exact(3) {
             let p = [t[0], t[1], t[2]].map(|i| Vec3::from_array(m.positions[i as usize]));
             let n = (p[1] - p[0]).cross(p[2] - p[0]);

@@ -106,7 +106,7 @@ pub(super) fn surface_marks(s: Surface) -> u32 {
     match s {
         Glass => MARK_MULLIONS,
         Paving | WornPaving => MARK_JOINTS,
-        Asphalt | Pavers | Concrete | WornConcrete => MARK_STAINS,
+        Asphalt | Paint | Pavers | Concrete | WornConcrete => MARK_STAINS,
         WornAsphalt => MARK_STAINS | MARK_SEALS,
         Dirt | Foliage | Lawn | Leaves => MARK_PLANTS,
         _ => 0,

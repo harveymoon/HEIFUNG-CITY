@@ -23,7 +23,7 @@
 //! `buildings::append_building` as it meshes each building.
 
 use bevy::prelude::*;
-use nd_procgen::{dome_rig_parts, Surface};
+use nd_procgen::dome_rig_parts;
 use nd_sim::BuildingId;
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -235,9 +235,7 @@ pub(super) fn sync_observatories(
             for (part, geo) in [(Part::Slit, &slit), (Part::Shutter, &shutter), (Part::Scope, &scope)] {
                 for (s, m) in geo.iter() {
                     let mut e = commands.spawn((Mesh3d(meshes.add(shared_mesh(m, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::from_translation(Vec3::from(d.at)), DomePart { building: *id, dome: k, part }, super::BuildingTag));
-                    if s == Surface::Glow {
-                        e.insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
-                    }
+                    super::shadows_of(&mut e, s);
                     ents.push(e.id());
                 }
             }
