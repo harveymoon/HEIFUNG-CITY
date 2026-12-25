@@ -304,12 +304,16 @@ pub fn default_rules() -> &'static BuildingRules {
 }
 
 /// The point of the building's outline nearest `p`, pulled in by the land
-/// use's setback, and the building's height (as the generator stacks it).
+/// use's setback straight back from that side (as the generator draws its
+/// walls), and the building's height (as the generator stacks it).
 fn facade(w: &World, b: BuildingId, p: SVec2, rules: &BuildingRules, tops: &BuildingTops) -> Option<(SVec2, SVec2, f32)> {
     let bld = w.buildings.get(b)?;
     let lot = w.footprint(b)?;
     let poly = &lot.polygon;
-    let mut best = (f32::MAX, lot.center);
+    // (The way around the outline says which side of a wall is inside, in an L
+    // as well, whose middle may lie outside.)
+    let around = (0..poly.len()).map(|i| poly[i].perp_dot(poly[(i + 1) % poly.len()])).sum::<f32>().signum();
+    let mut best = (f32::MAX, lot.center, SVec2::ZERO);
     for i in 0..poly.len() {
         let (a, c) = (poly[i], poly[(i + 1) % poly.len()]);
         let ab = c - a;
@@ -317,12 +321,11 @@ fn facade(w: &World, b: BuildingId, p: SVec2, rules: &BuildingRules, tops: &Buil
         let q = a + ab * t;
         let d = q.distance(p);
         if d < best.0 {
-            best = (d, q);
+            best = (d, q, ab.perp().normalize_or_zero() * around);
         }
     }
     let lu = rules.for_land_use(bld.land_use);
-    let inward = (lot.center - best.1).normalize_or_zero();
-    let f = best.1 + inward * lu.inset.min(best.1.distance(lot.center) * 0.5);
+    let f = best.1 + best.2 * lu.inset.min(best.1.distance(lot.center) * 0.5);
     Some((f, lot.center, tops.height(w, b, rules)))
 }
 
@@ -959,11 +962,13 @@ mod tests {
                         steep += u32::from(off > 12.0);
                         assert!(off < if tilt == Tilt::ALL[7] { 22.0 } else { 12.0 }, "{what}, {role:?}: water {off} degrees off its pipe, {tilt:?}, {water:?}");
                     }
-                    // Its ladder leans along a wall it stands right under, never through it.
+                    // Its ladder leans along a wall it stands right under, never through it
+                    // (the wall stands back from the edge of its lot).
+                    let back = rules.for_land_use(w.buildings[b].land_use).inset;
                     let foot = pos + SVec2::from_angle(heading) * LADDER_PIVOT[0];
                     let foot = Vec3::new(foot.x, ground_at(&w, pos) + LADDER_PIVOT[1], foot.y);
                     let deep = (0..=20).map(|i| foot.lerp(s.tip, i as f32 / 20.0)).map(|q| (SVec2::new(q.x, q.z) - mid).dot(out)).fold(f32::MAX, f32::min);
-                    assert!(height < 80.0 || deep > 1.0, "{what}: the ladder comes to {deep} m of the wall");
+                    assert!(height < 80.0 || deep + back > 1.0, "{what}: the ladder comes to {} m of the wall", deep + back);
                     // How far from the engine's middle line toward the building.
                     let off = |q: Vec3| (pos - SVec2::new(q.x, q.z)).dot(out);
                     let crew = off(s.figures.iter().find(|f| f.role == Role::Nozzle).unwrap().who.at);
