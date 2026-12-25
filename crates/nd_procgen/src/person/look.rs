@@ -109,7 +109,7 @@ fn face(seed: u32, child: bool) -> Vec<f32> {
 /// much of the red, green and blue. The sim's own colors are drawn for
 /// portraits on a screen: under a sun the palest of them would be porcelain
 /// and the middle ones orange.
-fn skin_of(step: u8) -> Rgb {
+pub(super) fn skin_of(step: u8) -> Rgb {
     const STOPS: [(f32, Rgb); 7] = [
         (0.0, [0.555, 0.345, 0.250]),
         (0.18, [0.510, 0.305, 0.210]),

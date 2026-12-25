@@ -543,19 +543,22 @@ impl Build<'_> {
     fn straps(&mut self, trunk: &Trunk, low: f32, c: Rgb) {
         let sh = (self.rig.side(0, bone::UPPER_ARM) + self.rig.side(1, bone::UPPER_ARM)) * 0.5;
         for s in [-1.0f32, 1.0] {
-            // Over the shoulder and down the chest, then, narrower, in a
-            // bow back under the arm to the pack's lower corner.
-            let c0 = Vec3::new(0.0, sh.y - 0.10, s * self.rig.side(1, bone::UPPER_ARM).z * 0.60);
+            // From behind the pack, close to the spine, over the shoulder and
+            // down the chest, then, narrower, in a bow back under the arm to
+            // the pack's lower corner.
+            let shoulder = self.rig.side(1, bone::UPPER_ARM).z;
+            let middle = |f: f32| Vec3::new(0.0, sh.y - 0.10, s * shoulder * (0.38 + 0.22 * (f * 3.0).min(1.0)));
             let (over, under) = (self.sides(8, 13), self.sides(7, 15));
             let mut rays: Vec<(Vec3, Vec3, f32)> = (0..=over)
                 .map(|i| {
-                    let a = 2.9 - 3.1 * i as f32 / over as f32;
+                    let f = i as f32 / over as f32;
+                    let a = 3.05 - 3.25 * f;
                     let d = Vec3::new(a.cos(), a.sin(), 0.0);
-                    (c0 + d * 1.2, -d, 0.017)
+                    (middle(f) + d * 1.2, -d, 0.017)
                 })
                 .collect();
             // (Down first, back at last: a quarter of an oval around them.)
-            let from = trunk.hit(rays[over].0, rays[over].1).map_or(c0, |p| p.0);
+            let from = trunk.hit(rays[over].0, rays[over].1).map_or(middle(1.0), |p| p.0);
             let t0 = (from.z * s).atan2(from.x);
             rays.extend((1..=under).map(|i| {
                 let f = i as f32 / under as f32;
@@ -961,6 +964,7 @@ impl Build<'_> {
 mod tests {
     use super::*;
     use crate::people_near::NearExtras;
+    use glam::Vec2;
 
     /// [r45-people] A strap lies on the clothes all the way, whatever its
     /// wearer does: it ran through the chest and the shoulders in places, and
@@ -987,9 +991,9 @@ mod tests {
                 for (what, act) in [("stands", Act::default()), ("walks", Act { pace: 1.0, phase: 0.15, ..Act::default() }), ("walks", Act { pace: 1.0, phase: 0.65, ..Act::default() }), ("looks at a phone", Act { doing: Doing::Phone, ..Act::default() }), ("sits", Act { doing: Doing::Bench, ..Act::default() })] {
                     let bones = pose::bones(&look.rig, &Act { old, ..act });
                     let trunk = Trunk::of(&clothes, &bones);
+                    let at = |i: u32| pose::pose_vertex(m.positions[i as usize].into(), m.normals[i as usize].into(), m.aux[i as usize], &trunk.bones);
                     let mut sunk = 0;
                     for q in &faces {
-                        let at = |i: u32| pose::pose_vertex(m.positions[i as usize].into(), m.normals[i as usize].into(), m.aux[i as usize], &trunk.bones);
                         let c = [at(q[0]), at(q[1]), at(q[2]), at(q[5])];
                         let (p, n) = (c.iter().map(|c| c.0).sum::<Vec3>() / 4.0, c.iter().map(|c| c.1).sum::<Vec3>().normalize());
                         let long = c.iter().map(|a| a.0.distance(c[0].0)).fold(0.0, f32::max);
@@ -998,6 +1002,16 @@ mod tests {
                         sunk += trunk.hit(p + n * 0.05, -n).is_some_and(|h| (h.0 - p).dot(n) > 0.002) as usize;
                     }
                     assert!(sunk * 12 <= faces.len(), "{carry:?} {base:?} {what}: {sunk} of {} pieces under the cloth", faces.len());
+                    // A pack's straps start behind it: from straight behind no
+                    // end is seen on the shirt.
+                    if carry == Carry::Backpack {
+                        let from_behind = |i: u32| { let p = at(i).0; Vec2::new(p.z, p.y) };
+                        let pack: Vec<[Vec2; 3]> = m.indices[clothes.indices.len()..].chunks_exact(3).filter(|t| m.colors[t[0] as usize] == rgba(dim(look.accent, 0.8))).map(|t| [t[0], t[1], t[2]].map(from_behind)).collect();
+                        let covered = |p: Vec2| pack.iter().any(|t| { let s = [0, 1, 2].map(|k| (t[(k + 1) % 3] - t[k]).perp_dot(p - t[k])); s.iter().all(|v| *v >= 0.0) || s.iter().all(|v| *v <= 0.0) });
+                        // (Four corners to a face, faces in order: the first of either strap.)
+                        let first = faces.iter().flat_map(|q| q.iter()).copied().min().unwrap();
+                        assert!([first, first + 3].into_iter().all(|i| covered(from_behind(i))), "{base:?} {what}: a strap ends beside the pack");
+                    }
                 }
             }
         }

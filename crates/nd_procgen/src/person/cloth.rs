@@ -248,14 +248,25 @@ pub fn accent(i: u8) -> Rgb {
     mul(mix([light(c); 3], c, 0.86), 0.72)
 }
 
-/// Whether cloth of this color catches the eye in a crowd: neither dark nor
-/// a shade of gray, earth or denim. (By how far it is from gray as the eye
-/// has it: the chroma and the lightness of Oklab.)
-#[cfg(test)]
-pub fn is_strong(c: Rgb) -> bool {
+/// A color as the eye has it (Oklab): how light it is, how far toward red
+/// from green, and toward yellow from blue.
+fn oklab(c: Rgb) -> [f32; 3] {
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let l = [[0.4122, 0.5363, 0.0515], [0.2119, 0.6807, 0.1074], [0.0883, 0.2817, 0.6300]].map(|m| dot(m, c).max(0.0).cbrt());
-    let (light, a, b) = (dot([0.2105, 0.7936, -0.0041], l), dot([1.9780, -2.4286, 0.4506], l), dot([0.0259, 0.7828, -0.8087], l));
+    [[0.2105, 0.7936, -0.0041], [1.9780, -2.4286, 0.4506], [0.0259, 0.7828, -0.8087]].map(|m| dot(m, l))
+}
+
+/// How far apart two colors look: black and white are 1 apart.
+pub fn apart(a: Rgb, b: Rgb) -> f32 {
+    let (a, b) = (oklab(a), oklab(b));
+    (0..3).map(|i| (a[i] - b[i]) * (a[i] - b[i])).sum::<f32>().sqrt()
+}
+
+/// Whether cloth of this color catches the eye in a crowd: neither dark nor
+/// a shade of gray, earth or denim.
+#[cfg(test)]
+pub fn is_strong(c: Rgb) -> bool {
+    let [light, a, b] = oklab(c);
     a.hypot(b) > 0.070 && light > 0.36
 }
 

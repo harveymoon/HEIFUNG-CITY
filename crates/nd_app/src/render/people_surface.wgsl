@@ -920,8 +920,10 @@ fn hair(s: Spot, layer: u32) -> PersonSurface {
     // (Light goes through fair hair: less shade between its strands.)
     let deep = mix(0.42, 0.24, smoothstep(0.03, 0.22, dot(s.color.rgb, vec3(0.3, 0.5, 0.2))));
     var c = s.color.rgb * select(mix(1.0 - deep, 1.0 + deep, high), mix(0.28, 1.72, high), coily);
-    // Gray hair is white hair among dark.
-    c = mix(c, mix(s.color.rgb * 0.42, s.color.rgb * 1.50, smoothstep(0.20, 0.80, high)), s.look.y);
+    // Gray hair is white hair among dark. (Less so from so close that a pixel
+    // is thinner than a strand: they were stripes.)
+    let close = 1.0 - smoothstep(0.0003, 0.0009, max(length(s.dx), length(s.dy)));
+    c = mix(c, mix(s.color.rgb * mix(0.42, 0.74, close), s.color.rgb * mix(1.50, 1.20, close), smoothstep(0.20, 0.80, high)), s.look.y);
     if (s.look.x > 0.5) {
         // Not cut strand by strand: it thins out to skin (coils do not, they
         // end in a round edge).
