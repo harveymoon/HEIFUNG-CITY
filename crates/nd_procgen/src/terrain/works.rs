@@ -313,20 +313,24 @@ pub fn viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f32
     }
 }
 
-/// [r19-polish] (NF7) Whether a point lies on a park's lot: a column
-/// standing there gets a paved footing (`park_footing`) instead of rising
-/// bare out of the lawn. Lots binned by their bounds once per call.
-fn parks_at(world: &World) -> impl Fn(Vec2) -> bool + '_ {
-    let parks: Vec<(Vec2, Vec2, &[Vec2])> = world
+/// [r19-polish] (NF7) How high the ground is at a point on a park's lot: a
+/// column standing there gets a paved footing (`park_footing`) instead of rising
+/// bare out of the lawn, [r46-parks] on the ground the park's lots share. Lots
+/// binned by their bounds once per call.
+fn parks_at(world: &World) -> impl Fn(Vec2) -> Option<f32> + '_ {
+    let parks: Vec<(Vec2, Vec2, nd_sim::LotId, &[Vec2])> = world
         .lots
         .iter()
         .filter(|(_, l)| l.park.is_some() && l.polygon.len() >= 3)
-        .map(|(_, l)| {
+        .map(|(id, l)| {
             let (lo, hi) = nd_sim::geom::bounds(&l.polygon);
-            (lo, hi, l.polygon.as_slice())
+            (lo, hi, id, l.polygon.as_slice())
         })
         .collect();
-    move |p: Vec2| parks.iter().any(|(lo, hi, poly)| p.x >= lo.x && p.y >= lo.y && p.x <= hi.x && p.y <= hi.y && nd_sim::zoning::point_in_polygon(p, poly))
+    move |p: Vec2| {
+        let on = |(lo, hi, _, poly): &&(Vec2, Vec2, nd_sim::LotId, &[Vec2])| p.x >= lo.x && p.y >= lo.y && p.x <= hi.x && p.y <= hi.y && nd_sim::zoning::point_in_polygon(p, poly);
+        parks.iter().find(on).map(|&(_, _, id, _)| crate::lot_ground::park_floor(world, id).map_or_else(|| world.ground_height(p), |f| f.at(p)))
+    }
 }
 
 /// [r19-polish] (NF7) A square of paving round a column's foot where it
@@ -341,7 +345,7 @@ fn park_footing(g: &mut Geometry, at: Vec2, yaw: f32, w: f32, foot: f32, concret
 
 /// Columns under the raised streets and tracks, piece by piece, where none were
 /// placed for them (`World::pillars`).
-fn street_columns(world: &World, g: &mut Geometry, lanes: &dyn Fn(Vec2, f32, f32) -> bool, in_park: &dyn Fn(Vec2) -> bool, concrete: [f32; 3]) {
+fn street_columns(world: &World, g: &mut Geometry, lanes: &dyn Fn(Vec2, f32, f32) -> bool, in_park: &dyn Fn(Vec2) -> Option<f32>, concrete: [f32; 3]) {
     let roads = &world.roads;
     for (s, sg) in roads.alive_segments().filter(|(_, s)| s.viaduct && s.kind != nd_sim::roads::RoadKind::Path) {
         let planned = roads.node(sg.a).level.max(roads.node(sg.b).level) >= nd_sim::roads::VIADUCT_LEVEL && !world.pillars.is_empty();
@@ -644,8 +648,9 @@ fn lanes_at(world: &World) -> impl Fn(Vec2, f32, f32) -> bool + '_ {
 /// under its own way, its crosshead ends beside the lower `lanes` instead of
 /// lying across them, and a column that would stand in those lanes is left
 /// out: the deck spans them.
-fn stand(g: &mut Geometry, c: &Column, footing: bool, lanes: &dyn Fn(Vec2, f32, f32) -> bool, in_park: &dyn Fn(Vec2) -> bool, concrete: [f32; 3]) {
-    let (across, half) = (c.dir.perp(), c.half());
+fn stand(g: &mut Geometry, c: &Column, footing: bool, lanes: &dyn Fn(Vec2, f32, f32) -> bool, in_park: &dyn Fn(Vec2) -> Option<f32>, concrete: [f32; 3]) {
+    let (across, half, lawn) = (c.dir.perp(), c.half(), in_park(c.at));
+    let c = &Column { at: c.at, dir: c.dir, top: c.top, foot: lawn.unwrap_or(c.foot), hw: c.hw };
     if !c.stands() || [-half, 0.0, half].iter().any(|v| lanes(c.at + across * *v, c.foot - 1.5, c.top)) {
         return;
     }
@@ -656,7 +661,7 @@ fn stand(g: &mut Geometry, c: &Column, footing: bool, lanes: &dyn Fn(Vec2, f32, 
         (0..=steps).map(|i| (half + i as f32 * 0.25).min(reach)).find(|v| lanes(c.at + across * (side * v), c.top - 0.7 - HEADROOM, c.top)).map_or(reach, |v| (v - 0.25).max(half))
     };
     c.draw(g, [arm(0), arm(1)], footing, concrete);
-    if in_park(c.at) {
+    if lawn.is_some() {
         park_footing(g, c.at, c.dir.y.atan2(c.dir.x), half * 2.0, c.foot, concrete);
     }
 }
@@ -1680,7 +1685,7 @@ mod orientation_tests {
         // How far it reaches to the left and to the right, by its height.
         let drawn = |lanes: &dyn Fn(Vec2, f32, f32) -> bool| {
             let mut g = Geometry::default();
-            stand(&mut g, &c, true, lanes, &|_| false, [0.6; 3]);
+            stand(&mut g, &c, true, lanes, &|_| None, [0.6; 3]);
             let side = |up: std::ops::Range<f32>| g.get(Surface::Concrete).positions.iter().filter(|p| up.contains(&p[1])).map(|p| (Vec2::new(p[0], p[2]) - at).dot(dir.perp())).fold((0.0f32, 0.0f32), |(l, r), x| (l.min(x), r.max(x)));
             [side(9.0..10.1), side(-0.1..9.0)]
         };
@@ -1696,6 +1701,20 @@ mod orientation_tests {
             assert!(foot.1 > 1.0, "the column still stands");
         }
         assert_eq!(drawn(&street(8.0, -20.0)), [(0.0, 0.0); 2], "no column in the lanes themselves");
+    }
+
+    /// [r46-parks] In a park a column stands on the park's own ground, higher or
+    /// lower than the city's, with paving around its foot.
+    #[test]
+    fn a_column_in_a_park_stands_on_its_lawn() {
+        let c = Column { at: Vec2::ZERO, dir: Vec2::X, top: 10.0, foot: 0.0, hw: 7.0 };
+        for lawn in [None, Some(-2.0f32), Some(1.5)] {
+            let mut g = Geometry::default();
+            stand(&mut g, &c, false, &|_, _, _| false, &|_| lawn, [0.6; 3]);
+            let foot = g.get(Surface::Concrete).positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+            assert!((foot - lawn.unwrap_or(0.0)).abs() < 0.1, "on {lawn:?}: from {foot}");
+            assert_eq!(g.get(Surface::Paving).positions.is_empty(), lawn.is_none());
+        }
     }
 
     /// Review §1.5: clearing ground (a road through it) drops the scatter
