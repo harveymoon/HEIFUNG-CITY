@@ -10,7 +10,8 @@
 //! `note_no_route`).
 //!
 //! Recording only: nothing reads it back into the simulation; no random
-//! numbers.
+//! numbers. (The pass over everybody also lays their steps into the ground,
+//! `foot_wear::Wear`, and their trail.)
 
 use super::*;
 use crate::insight::{ffi, Act, BuildingSeen, Ev, Happened, Life, Note, PersonSeen, Rec, Trip, TripKind, Why};
@@ -58,6 +59,32 @@ pub fn errand_of(e: Errand) -> (u8, u8, u64) {
     }
 }
 
+/// Citizens: each change of activity (a leg, arriving somewhere), and life
+/// events read off the state (new home, job, car, household), into `p`, the
+/// history of `c`.
+fn notice(p: &mut crate::insight::Person, c: &Citizen, tick: u64, synced: bool) {
+    let now = PersonSeen { act: act_of(c), home: ffi(c.home), work: ffi(c.work), car: ffi(c.car), household: ffi(c.household) };
+    let Some(seen) = p.seen else {
+        if synced {
+            p.life.push(Rec { tick, at: c.pos, ev: Ev::Life { what: Life::Arrived, other: now.home, text: String::new() } }, LIFE_BYTES);
+        }
+        p.seen = Some(now);
+        return;
+    };
+    if seen == now {
+        return;
+    }
+    if seen.act != now.act {
+        p.trips.push(Rec { tick, at: c.pos, ev: Ev::Act(now.act) }, PERSON_BYTES);
+    }
+    for (what, a, b) in [(Life::Home, seen.home, now.home), (Life::Job, seen.work, now.work), (Life::Car, seen.car, now.car), (Life::Household, seen.household, now.household)] {
+        if a != b {
+            p.life.push(Rec { tick, at: c.pos, ev: Ev::Life { what, other: b, text: String::new() } }, LIFE_BYTES);
+        }
+    }
+    p.seen = Some(now);
+}
+
 /// One point of a trip replayed: where, and when (a fractional tick).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReplayPoint {
@@ -73,7 +100,7 @@ impl World {
     pub fn step_insight(&mut self) {
         let synced = self.insight.synced;
         self.insight_vehicles();
-        self.insight_people(synced);
+        self.trace_people(synced);
         self.insight_incidents();
         self.insight_buildings(synced);
         self.insight.synced = true;
@@ -259,33 +286,21 @@ impl World {
         }
     }
 
-    /// Citizens: each change of activity (a leg, arriving somewhere), and
-    /// life events read off the state (new home, job, car, household).
-    fn insight_people(&mut self, synced: bool) {
+    /// What everybody leaves behind this tick: their history (`notice`),
+    /// their steps in the ground (`Wear`) and their trail.
+    ///
+    /// [r45-crowd] In one pass: in three every citizen came out of the
+    /// memory three times, 7 of the 45 ms of a tick at the hk_d40 city.
+    fn trace_people(&mut self, synced: bool) {
         let tick = self.clock.tick;
         let ins = &mut self.insight;
-        for (id, c) in self.citizens.iter() {
-            let Some(p) = ins.people.entry(id).map(|e| e.or_default()) else { continue };
-            let now = PersonSeen { act: act_of(c), home: ffi(c.home), work: ffi(c.work), car: ffi(c.car), household: ffi(c.household) };
-            let Some(seen) = p.seen else {
-                if synced {
-                    p.life.push(Rec { tick, at: c.pos, ev: Ev::Life { what: Life::Arrived, other: now.home, text: String::new() } }, LIFE_BYTES);
-                }
-                p.seen = Some(now);
-                continue;
-            };
-            if seen == now {
-                continue;
+        let mut wear = super::foot_wear::Wear::new(&self.walk, self.config.walk_speed, &mut self.foot_wear);
+        for (id, c) in self.citizens.iter_mut() {
+            if let Some(p) = ins.people.entry(id).map(|e| e.or_default()) {
+                notice(p, c, tick, synced);
             }
-            if seen.act != now.act {
-                p.trips.push(Rec { tick, at: c.pos, ev: Ev::Act(now.act) }, PERSON_BYTES);
-            }
-            for (what, a, b) in [(Life::Home, seen.home, now.home), (Life::Job, seen.work, now.work), (Life::Car, seen.car, now.car), (Life::Household, seen.household, now.household)] {
-                if a != b {
-                    p.life.push(Rec { tick, at: c.pos, ev: Ev::Life { what, other: b, text: String::new() } }, LIFE_BYTES);
-                }
-            }
-            p.seen = Some(now);
+            wear.step(c);
+            c.lay_trail();
         }
         if tick % 60 == 0 {
             let citizens = &self.citizens;

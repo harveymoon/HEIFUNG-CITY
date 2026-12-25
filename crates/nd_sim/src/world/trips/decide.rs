@@ -74,7 +74,9 @@ impl World {
                 let c = &mut self.citizens[id];
                 c.prev_pos = c.pos;
                 c.prev_heading = c.heading;
-                if c.inside.is_none() {
+                // (What they do rules out most: whether they are indoors lies
+                // elsewhere in the memory.)
+                if matches!(c.activity, Activity::Idle | Activity::Waiting { .. } | Activity::Visiting(_) | Activity::Traveling { .. }) && c.inside.is_none() {
                     feet.may_stand.push(id);
                 }
                 let speed = if c.mode == TravelMode::Bike { self.config.bike_speed } else { self.config.walk_speed };

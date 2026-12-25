@@ -69,10 +69,9 @@ impl Garment {
         let c = if s.band >= INSIDE { main.lining() } else { self.bands[band] };
         let rgb = match s.level {
             // (A body has a handful of corners from afar: a dark waistband ran
-            // down over half a hoodie. There it is what it is sewn to, which
-            // under a vest is not the vest.)
-            Level::Far if band == CUFFS && main.pattern == Pattern::Vest => main.second,
-            Level::Far if band == CUFFS => main.from_afar(s.uv),
+            // down over half a hoodie. There it is what it is sewn to; below a
+            // vest it is seen, and stays.)
+            Level::Far if band == CUFFS && main.pattern != Pattern::Vest => main.from_afar(s.uv),
             Level::Far => c.from_afar(s.uv),
             _ => c.color,
         };
