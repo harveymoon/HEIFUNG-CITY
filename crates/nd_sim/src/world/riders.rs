@@ -319,11 +319,13 @@ pub(super) fn place_of(id: CitizenId, r: Option<&Rider>) -> (u8, f32) {
 }
 
 impl Rider {
-    /// [r45-crowd] They ride (or end the tick) on the leg `a` to `b` in `city`
-    /// (`Feet::city`).
-    fn on_leg(&mut self, w: &mut World, a: Vec2, b: Vec2, city: u64) -> RideLeg {
+    /// [r45-crowd] They ride (or end the tick) on the leg to `path[idx]` in
+    /// `city` (`Feet::city`): from the point before it, the first of the way
+    /// from where they are, `pos`.
+    fn on_leg(&mut self, w: &mut World, path: &[Vec2], idx: usize, pos: Vec2, city: u64) -> RideLeg {
+        let (a, b) = (if idx > 0 { path[idx - 1] } else { pos }, path[idx]);
         if self.leg_of != ([a, b], city) {
-            (self.leg, self.leg_of, self.over_at) = (w.ride_leg(a, b), ([a, b], city), Vec2::NAN);
+            (self.leg, self.leg_of, self.over_at) = (w.ride_leg(a, b, idx == 0), ([a, b], city), Vec2::NAN);
         }
         self.leg
     }
@@ -2785,6 +2787,7 @@ impl World {
         // the junction's wait when the rider rides on (`note_junction_wait`).
         let stood0 = r.stood_since;
         let (slot_before, side_before) = place_of(id, Some(&r));
+        let over_before = r.over;
         let waited_at = r.waiting.filter(|_| r.on_foot.is_some()).map(|w| w.0);
         let mut pos = self.citizens[id].pos;
         let mut heading = self.citizens[id].heading;
@@ -2935,7 +2938,7 @@ impl World {
             let target = path[*idx];
             let d = pos.distance(target);
             let from = if *idx > 0 { path[*idx - 1] } else { pos };
-            let leg = r.on_leg(self, from, target, feet.city);
+            let leg = r.on_leg(self, path, *idx, pos, feet.city);
             legs.push(leg);
             // (Whatever is left of the tick, at the pace of the leg they are on.)
             if r.afoot.is_none() && wheeled != leg.walked {
@@ -3012,7 +3015,7 @@ impl World {
         // behind the other or two abreast.
         if *idx < path.len() {
             if trail[0].1 + legs.len() <= *idx {
-                legs.push(r.on_leg(self, idx.checked_sub(1).map_or(pos, |k| path[k]), path[*idx], feet.city));
+                legs.push(r.on_leg(self, path, *idx, pos, feet.city));
             }
             r.stands_at(self, path, *idx, pos);
             // (Off the bike to walk it somewhere: from where they stand all the
@@ -3046,7 +3049,7 @@ impl World {
                     r.held = if r.queue > 0 { (held_before + 1).min(BOX_GAP_PATIENCE + PASS_TICKS) } else { r.held.max(held_before + 1) };
                 }
                 if b.back > 0.0 {
-                    r.on_leg(self, b.idx.checked_sub(1).map_or(trail[0].0, |k| path[k]), path[b.idx], feet.city);
+                    r.on_leg(self, path, b.idx, trail[0].0, feet.city);
                     r.stands_at(self, path, b.idx, b.pos);
                     (pos, *idx, heading) = (b.pos, b.idx, b.heading);
                     self.peds.bikes_kept_back_total += 1;
@@ -3064,14 +3067,14 @@ impl World {
                 if let Some(k) = got_on {
                     trail.truncate(k + 1);
                     (pos, *idx) = (trail[k].0, trail[k].1 - 1);
-                    r.on_leg(self, idx.checked_sub(1).map_or(pos, |k| path[k]), path[*idx], feet.city);
+                    r.on_leg(self, path, *idx, pos, feet.city);
                     r.stands_at(self, path, *idx, pos);
                 }
                 let before = idx.checked_sub(1).map(|k| path[k]).filter(|p| self.walk.lifted_at_node(*p).is_some());
                 let (a, b) = (before.unwrap_or(trail[0].0), path[*idx]);
                 let dir = (b - a).normalize_or(Vec2::from_angle(heading));
                 heading = dir.to_angle();
-                let (room, _) = self.walk_leg(a, b);
+                let (room, _) = self.walk_leg(a, b, before.is_none());
                 let keep = super::pedestrians::keep_right(super::pedestrians::keep_of(seed), (0.0, 0.0), room);
                 let c = &self.citizens[id];
                 let start = c.pos + Vec2::from_angle(c.heading).perp() * side_before;
@@ -3170,9 +3173,12 @@ impl World {
             }
         } else {
             let slot = slot_of(id, &r);
-            let (fwd, was) = (Vec2::from_angle(heading), Vec2::from_angle(from.1));
-            let at = pos + crate::rider_pose::abreast(slot, fwd);
-            self.peds.room.bike(id, at, fwd, (at + from.0 + crate::rider_pose::abreast(slot, was)) * 0.5, (fwd + was).normalize_or(fwd), r.over);
+            // (Who stands as they stood has that ground already: `feet_begin`.)
+            if (pos, heading, slot, r.over) != (from.0, from.1, slot_before, over_before) || !self.peds.room.bike_stands(id) {
+                let (fwd, was) = (Vec2::from_angle(heading), Vec2::from_angle(from.1));
+                let at = pos + crate::rider_pose::abreast(slot, fwd);
+                self.peds.room.bike(id, at, fwd, (at + from.0 + crate::rider_pose::abreast(slot, was)) * 0.5, (fwd + was).normalize_or(fwd), r.over);
+            }
         }
         if let Some(k) = rail_wait {
             self.note_rail_wait(k);
@@ -3224,7 +3230,7 @@ impl World {
     /// [r25-roadfix] `rider_stop` for the tests in `world/r25_roadfix_tests.rs`:
     /// whether the rider stops, and the claims go to `feet`.
     pub(super) fn rider_stop_for_tests(&mut self, id: CitizenId, r: &mut Rider, pos: Vec2, dir: Vec2, reach: f32, leg: (Vec2, Vec2), feet: &mut Feet) -> bool {
-        r.on_leg(self, leg.0, leg.1, feet.city);
+        r.on_leg(self, &[leg.0, leg.1], 1, leg.0, feet.city);
         self.rider_stop(id, r, pos, dir, reach, false, &[leg.0, leg.1], 1, feet).is_some()
     }
 }
