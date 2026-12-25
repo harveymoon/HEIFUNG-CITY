@@ -66,7 +66,7 @@ pub(super) fn coplanar_clashes(g: &Geometry) -> (usize, Option<String>) {
 }
 
 /// Two faces that z-fight.
-pub(super) struct Clash {
+pub(crate) struct Clash {
     pub surfaces: [Surface; 2],
     pub normal: V3,
     pub area: f32,
@@ -75,6 +75,11 @@ pub(super) struct Clash {
 
 /// Every clash (see `coplanar_clashes`).
 pub(super) fn clash_list(g: &Geometry) -> Vec<Clash> {
+    clashes_over(g, MIN_CLASH)
+}
+
+/// Every clash of more than `min` square meters.
+pub(crate) fn clashes_over(g: &Geometry, min: f32) -> Vec<Clash> {
     struct Tri {
         n: V3,
         p: [V3; 3],
@@ -150,7 +155,7 @@ pub(super) fn clash_list(g: &Geometry) -> Vec<Clash> {
                     }
                     let area = overlap_area(&fa, &fb);
                     // Faces turned to the ground are never seen from above.
-                    if area > MIN_CLASH && a.n[1] > -0.5 {
+                    if area > min && a.n[1] > -0.5 {
                         let what = format!("{} vs {} at {:?} / {:?} n {:?} ({area:.3} m2)", a.what, b.what, a.p, b.p, a.n.map(|x| (x * 100.0).round() / 100.0));
                         found.push(Clash { surfaces: [a.s, b.s], normal: a.n, area, what });
                     }

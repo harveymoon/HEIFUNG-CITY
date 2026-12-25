@@ -1339,7 +1339,7 @@ const DOCK_PILE_R: f32 = 0.22;
 
 /// Dock piers on their piles: the shipping port's crane boom, the ferry
 /// pontoon, and the marinas' and fishing ports' pontoons, quays and boats.
-fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32; 3]) {
+pub(super) fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32; 3]) {
     use glam::Vec3;
     let land = &world.landscape;
     // Dock piers.
@@ -1470,7 +1470,9 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                 for (a, b, w) in &layout.decks {
                     let (a3, b3) = (Vec3::new(a.x, top, a.y), Vec3::new(b.x, top, b.y));
                     if floating {
-                        g.part(Surface::Wood).slab(a3, b3, *w, 0.6, rgba(mul(palette.wood, 0.9)));
+                        // (A finger runs in under the planks of the pontoon it is hinged to.)
+                        let down = Vec3::Y * 0.01;
+                        g.part(Surface::Wood).slab(a3 - down, b3 - down, *w, 0.6, rgba(mul(palette.wood, 0.9)));
                     } else {
                         g.part(Surface::Concrete).slab(a3, b3, *w, 0.8, rgba(mul(concrete, 0.95)));
                         // Piles under the quay.

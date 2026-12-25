@@ -553,6 +553,9 @@ rooms behind it end (`VehicleRender::cabin_glass`, over `DetailBand::Close`)
 and not where the closest cars do. Rust runs down from
 the scuppers on the skin as it is drawn (`kit::run`, `sheet::spot`): place,
 texture and color are the hull's, only the middle of the streak is dirt.
+Every boat is checked for faces that lie in one plane and would flicker
+(`no_two_faces_lie_in_one_plane`, down to 5 cm²; the docks too) and for parts
+that touch nothing (`nothing_aboard_hangs_in_the_air`).
 
 **The pier** knows where every look has its gates (`boats::gates`). The posts
 and benches of its shelter (`docks::shelter`) and its bollards stand clear of

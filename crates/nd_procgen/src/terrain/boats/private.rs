@@ -200,7 +200,7 @@ fn runabout(m: &mut MeshData, paint: Rgb, seats: Rgb, glass: Rgb) -> Hull {
     console(m, Vec3::new(0.20, deck, 0.42), 0.62, [0.80, 0.78, 0.72]);
     for (x, half) in [(-1.25f32, 0.86f32), (-3.1, 1.0)] {
         seat(m, Vec3::new(x, deck, -half), Vec3::new(x, deck, half), 0.50, seats);
-        m.boxed(Vec3::new(x - 0.29, deck + 0.46, 0.0), Vec3::new(0.09, 0.80, half * 2.0), 0.0, rgba(mix(seats, WHITE, 0.25)));
+        m.boxed(Vec3::new(x - 0.29, deck + 0.46, 0.0), Vec3::new(0.09, 0.80, half * 2.0 + 0.04), 0.0, rgba(mix(seats, WHITE, 0.25)));
     }
     for s in [-0.45f32, 0.45] {
         m.boxed(Vec3::new(-len * 0.5 - 0.3, 0.4, s), Vec3::new(0.6, 1.0, 0.4), 0.0, rgba([0.12, 0.12, 0.14]));
@@ -385,18 +385,18 @@ pub fn private_boat_mesh(kind: BoatKind, variant: u8, palette: &Palette) -> (Mes
             let (len, beam) = kind.size();
             let navy = [0.06, 0.1, 0.24];
             let h = hull(&mut m, [len, beam, 3.0], [-0.7, 0.9], navy, [0.55, 0.56, 0.58]);
-            band(&mut m, &h, [-len * 0.5 + 0.2, len * 0.36], [0.62, 0.92], 0.010, WHITE);
+            band(&mut m, &h, [-len * 0.5 + 0.2, len * 0.36], [0.48, 0.78], 0.010, WHITE);
             for k in 0..8 {
                 let x = -len * 0.5 + 1.0 + k as f32 * 0.98;
-                band(&mut m, &h, [x, x + 0.49], [0.69, 0.85], 0.020, [0.1, 0.25, 0.75]);
+                band(&mut m, &h, [x, x + 0.49], [0.55, 0.71], 0.020, [0.1, 0.25, 0.75]);
             }
             m.boxed(Vec3::new(0.9, 1.7, 0.0), Vec3::new(3.6, 1.6, beam * 0.78), 0.0, rgba(WHITE));
             m.boxed(Vec3::new(1.0, 2.05, 0.0), Vec3::new(3.65, 0.7, beam * 0.8), 0.0, rgba(glass));
             m.boxed(Vec3::new(0.9, 2.58, 0.0), Vec3::new(3.9, 0.12, beam * 0.86), 0.0, rgba([0.2, 0.22, 0.26]));
             m.beam(Vec3::new(0.0, 2.6, 0.0), Vec3::new(0.0, 3.8, 0.0), 0.05, rgba([0.75, 0.75, 0.75]));
             m.boxed(Vec3::new(1.9, 2.8, 0.0), Vec3::new(0.35, 0.3, 0.35), 0.0, rgba([0.25, 0.25, 0.27]));
-            // The fender around the hull, black.
-            h.strake(&mut m, 18, -0.07, 0.17, 0.11, [0.08, 0.08, 0.09]);
+            // The fender around the hull, black, under the gunwale's strake.
+            h.strake(&mut m, 18, -0.21, 0.17, 0.11, [0.08, 0.08, 0.09]);
             for s in [-0.6f32, 0.6] {
                 m.boxed(Vec3::new(-len * 0.5 - 0.3, 0.45, s), Vec3::new(0.6, 1.1, 0.45), 0.0, rgba([0.12, 0.12, 0.14]));
             }
@@ -415,7 +415,7 @@ pub fn private_boat_mesh(kind: BoatKind, variant: u8, palette: &Palette) -> (Mes
             band(&mut m, &h, [-len * 0.5 + 0.2, len * 0.42], [0.76, 0.94], 0.012, WHITE);
             m.boxed(Vec3::new(-1.2, 2.85, 0.0), Vec3::new(6.0, 2.7, beam * 0.74), 0.0, rgba(WHITE));
             m.boxed(Vec3::new(0.6, 3.5, 0.0), Vec3::new(2.2, 0.8, beam * 0.76), 0.0, rgba(glass));
-            m.boxed(Vec3::new(-1.0, 4.25, 0.0), Vec3::new(6.4, 0.16, beam * 0.8), 0.0, rgba([0.25, 0.25, 0.27]));
+            m.boxed(Vec3::new(-1.05, 4.25, 0.0), Vec3::new(6.5, 0.16, beam * 0.8), 0.0, rgba([0.25, 0.25, 0.27]));
             // The tower and its monitor.
             let steel = rgba([0.8, 0.12, 0.08]);
             for (dz, dx) in [(-0.7f32, -0.7f32), (0.7, -0.7), (-0.7, 0.7), (0.7, 0.7)] {
@@ -460,8 +460,8 @@ pub fn private_boat_mesh(kind: BoatKind, variant: u8, palette: &Palette) -> (Mes
                 m.boxed(Vec3::new(-len * 0.5 - 0.3, 0.45, s), Vec3::new(0.6, 1.1, 0.45), 0.0, rgba([0.12, 0.12, 0.14]));
             }
             lights(&mut m, &mut glow, &h, 0.0);
-            extra.boxed(Vec3::new(1.2, 2.9, -beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([0.2, 0.45, 3.2]));
-            extra.boxed(Vec3::new(1.2, 2.9, beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([3.2, 0.2, 0.15]));
+            extra.boxed(Vec3::new(1.2, 2.86, -beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([0.2, 0.45, 3.2]));
+            extra.boxed(Vec3::new(1.2, 2.86, beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([3.2, 0.2, 0.15]));
         }
         BoatKind::WorksBarge => {
             // [r22-islands] A self-propelled deck barge (a landing craft):
@@ -478,7 +478,7 @@ pub fn private_boat_mesh(kind: BoatKind, variant: u8, palette: &Palette) -> (Mes
             // Bulwarks either side, black rubbing strake.
             for z in [-1.0f32, 1.0] {
                 m.boxed(Vec3::new(-0.5, deck_y + 0.45, z * (beam * 0.5 - 0.15)), Vec3::new(len - 3.0, 0.9, 0.3), 0.0, rgba(hullc));
-                m.boxed(Vec3::new(0.0, 0.85, z * beam * 0.5), Vec3::new(len, 0.3, 0.2), 0.0, rgba([0.08, 0.08, 0.09]));
+                m.boxed(Vec3::new(0.0, 0.85, z * beam * 0.5), Vec3::new(len + 0.1, 0.3, 0.2), 0.0, rgba([0.08, 0.08, 0.09]));
             }
             // The bow ramp, raised and tilted back a little, its hinges.
             let ramp_x = len * 0.5 - 0.2;

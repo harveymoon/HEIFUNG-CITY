@@ -27,6 +27,25 @@ static FLEET: LazyLock<Vec<Case>> = LazyLock::new(|| {
     out
 });
 
+/// Every boat people or the city keep, afloat or at its berth: its body, what
+/// glows on it and what it carries at times.
+fn kept() -> Vec<(String, [MeshData; 3])> {
+    use nd_sim::boats::BoatKind;
+    let pal = crate::palette::Palette::default();
+    let mut out = Vec::new();
+    for kind in [BoatKind::Runabout, BoatKind::Sailboat, BoatKind::JetSki, BoatKind::Yacht, BoatKind::FishingBoat, BoatKind::PoliceBoat, BoatKind::Fireboat, BoatKind::WaterAmbulance, BoatKind::WorksBarge] {
+        out.extend((0..private_boat_variants(kind)).map(|v| {
+            let (body, glow, extra) = private_boat_mesh(kind, v, &pal);
+            (format!("{kind:?} {v}"), [body, glow, extra])
+        }));
+    }
+    for look in [BoatLook::Sailboat, BoatLook::Speedboat, BoatLook::Yacht, BoatLook::Catamaran, BoatLook::Superyacht] {
+        let (body, glow) = boat_look_mesh(look, &pal);
+        out.push((format!("berthed {look:?}"), [body, glow, MeshData::default()]));
+    }
+    out
+}
+
 /// All that is drawn of it, near and far.
 fn meshes(g: &Geometry) -> impl Iterator<Item = &MeshData> {
     g.iter().chain(Lod::DETAIL.into_iter().flat_map(|l| g.detail_iter(l))).map(|(_, m)| m)
@@ -119,6 +138,47 @@ fn every_boat_is_sound() {
         assert!(count > 100, "{name} is empty");
         assert!(flat * 50 <= count, "{name}: {flat} of {count} triangles have no area");
     }
+}
+
+/// No two faces of a boat lie in one plane, one over the other: which of them
+/// shows would change as one goes around it.
+#[test]
+fn no_two_faces_lie_in_one_plane() {
+    use crate::buildings::coplanar_tests::clashes_over;
+    // (A spot two centimeters across.)
+    const SEEN: f32 = 0.0005;
+    let at_quay = |w: When| !matches!(w, When::Alongside(Side::Port) | When::Closed(Side::Starboard) | When::NetsOut | When::UnderWay);
+    let out = |w: When| matches!(w, When::Closed(_) | When::NetsOut | When::UnderWay | When::Laden(_));
+    let mut all: Vec<(String, Geometry)> = Vec::new();
+    let mut whole = |name: &str, b: &BoatModel| {
+        let with = |shows: &dyn Fn(When) -> bool| {
+            let mut g = b.geo.clone();
+            b.at_times.iter().filter(|(w, _)| shows(*w)).for_each(|(_, part)| g.append(part));
+            g
+        };
+        // (From farther off the panes are dark, and part of the rest is gone.)
+        let mut afar = Geometry::default();
+        b.geo.iter().for_each(|(s, m)| afar.part(s).append(m));
+        afar.append(&b.afar);
+        all.extend([with(&at_quay), with(&out), afar].map(|g| (name.to_string(), g)));
+    };
+    // (The paints of a fishing boat are of one shape, but for a junk's sails.)
+    FLEET.iter().filter(|c| !c.name.ends_with(['1', '3'])).for_each(|c| whole(&c.name, &c.boat));
+    (0..3).for_each(|k| whole("sampan", &sampan(k)));
+    whole("landed boxes", &landed_boxes());
+    all.extend(kept().into_iter().map(|(name, parts)| {
+        let mut g = Geometry::default();
+        parts.iter().for_each(|m| g.part(Surface::Matte).append(m));
+        (name, g)
+    }));
+    let mut bad: std::collections::BTreeMap<String, (usize, String)> = Default::default();
+    for (name, g) in &all {
+        for clash in clashes_over(g, SEEN) {
+            let kinds = clash.what.split(" at ").next().unwrap_or("").to_string();
+            bad.entry(format!("{name}: {kinds}")).or_insert((0, clash.what)).0 += 1;
+        }
+    }
+    assert!(bad.is_empty(), "{} kinds of clash: {bad:#?}", bad.len());
 }
 
 /// Everyone aboard has a deck under them and room for their head, and nobody
@@ -462,7 +522,6 @@ fn loose(tris: &[[Vec3; 3]]) -> Vec<String> {
 /// end made fast.
 #[test]
 fn nothing_aboard_hangs_in_the_air() {
-    use nd_sim::boats::BoatKind;
     // (A leaf hangs where it likes; nets that are out swim.)
     fn stiff(g: &Geometry) -> impl Iterator<Item = &MeshData> {
         g.iter().chain(Lod::DETAIL.into_iter().flat_map(|l| g.detail_iter(l))).filter(|(s, _)| !matches!(s, Surface::Foliage | Surface::Leaves)).map(|(_, m)| m)
@@ -470,17 +529,7 @@ fn nothing_aboard_hangs_in_the_air() {
     let held = |b: &BoatModel| triangles(std::iter::once(&b.geo).chain(b.at_times.iter().filter(|(w, _)| *w != When::NetsOut).map(|(_, g)| g)).flat_map(stiff).chain([&b.glass]));
     let mut all: Vec<(String, Vec<[Vec3; 3]>)> = FLEET.iter().filter(|c| !c.name.ends_with(['2', '3'])).map(|c| (c.name.clone(), held(&c.boat))).collect();
     all.push(("sampan".into(), held(&sampan(0))));
-    let pal = crate::palette::Palette::default();
-    for kind in [BoatKind::Runabout, BoatKind::Sailboat, BoatKind::JetSki, BoatKind::Yacht, BoatKind::FishingBoat, BoatKind::PoliceBoat, BoatKind::Fireboat, BoatKind::WaterAmbulance, BoatKind::WorksBarge] {
-        for v in 0..private_boat_variants(kind) {
-            let (body, glow, _) = private_boat_mesh(kind, v, &pal);
-            all.push((format!("{kind:?} {v}"), triangles([&body, &glow])));
-        }
-    }
-    for look in [BoatLook::Sailboat, BoatLook::Speedboat, BoatLook::Yacht, BoatLook::Catamaran, BoatLook::Superyacht] {
-        let (body, glow) = boat_look_mesh(look, &pal);
-        all.push((format!("berthed {look:?}"), triangles([&body, &glow])));
-    }
+    all.extend(kept().into_iter().map(|(name, parts)| (name, triangles(&parts))));
     let adrift: Vec<String> = all.iter().flat_map(|(name, t)| loose(t).into_iter().map(move |l| format!("{name}: {l}"))).collect();
     assert!(adrift.is_empty(), "{} pieces hang in the air: {adrift:#?}", adrift.len());
 }

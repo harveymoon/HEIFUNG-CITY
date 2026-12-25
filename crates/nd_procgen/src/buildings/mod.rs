@@ -472,7 +472,7 @@ mod skyline_tests;
 mod hk_tests;
 
 #[cfg(test)]
-mod coplanar_tests;
+pub(crate) mod coplanar_tests;
 
 #[cfg(test)]
 pub(crate) mod sweep_tests;

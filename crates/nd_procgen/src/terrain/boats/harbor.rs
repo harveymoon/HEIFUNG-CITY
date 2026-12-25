@@ -48,7 +48,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
             wood.beam(w[0], w[1], 0.20, rgba(p.wood));
         }
         let head = line[line.len() - 1];
-        wood.beam(head, head + Vec3::new(0.10 * e, up, 0.0), 0.20, rgba(mul(p.wood, 1.05)));
+        wood.beam(head, head + Vec3::new(0.10 * e, up, 0.0), 0.22, rgba(mul(p.wood, 1.05)));
     }
     h.floor(b.geo.part(Surface::Wood), 40, 0.0, 0.05, mul(p.wood, 0.85));
     let rail_paint = Bulwark { high: 0.70, surface: Surface::Siding, grain: Grain::Up, paint: [cream, mix(p.body, cream, 0.4)], cap: p.wood, gates: super::gates(Livery::Harbor), gate: 0.75, quay: QUAY, wood: p.wood, iron: p.trim };

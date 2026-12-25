@@ -83,7 +83,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     fitted(&mut b.geo, Surface::Trim, |m| bar(m, &moved(&outline, -0.06, 0.0), 0.14, 0.86, 0.05, mul(p.wood, 1.05)));
     for s in [1.0f32, -1.0] {
         let line = plan.side(s, [-7.75, 7.75], 0.10, UPPER);
-        let at = posts(&mut b.geo, &line, BAY, [0.86, CEILING - UPPER], 0.11, trim);
+        let at = posts(&mut b.geo, &line, BAY, [0.86, CEILING - UPPER - 0.01], 0.11, trim);
         // Frames that divide the panels, under the posts.
         b.geo.lod(Lod::Near, |g| at.iter().for_each(|q| g.part(Surface::Trim).boxed(*q + Vec3::new(0.0, 0.42, 0.10 * s), Vec3::new(0.09, 0.80, 0.035), 0.0, crate::color::rgba(mul(green, 1.2)))));
         for w in at.windows(2).step_by(2) {

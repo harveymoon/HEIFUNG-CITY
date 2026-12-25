@@ -196,7 +196,7 @@ impl Over<'_> {
         self.parapet(b, p, p.wood);
         for s in [1.0f32, -1.0] {
             let line = self.side(s);
-            let at = posts(&mut b.geo, &line, 1.77, [0.90, CEILING - SALOON], 0.12, p.trim);
+            let at = posts(&mut b.geo, &line, 1.77, [0.90, CEILING - SALOON - 0.01], 0.12, p.trim);
             for w in at.windows(2).skip(1).step_by(3) {
                 life_ring(&mut b.geo, (w[0] + w[1]) * 0.5 + Vec3::new(0.0, 0.47, 0.095 * s), Vec3::Z * s);
             }
@@ -464,8 +464,9 @@ fn container(b: &mut BoatModel, at: Vec3, [len, wide, tall]: [f32; 3], paint: Rg
             m.quad_facing([a + Vec3::Y * lo + o, e + Vec3::Y * lo + o, e + Vec3::Y * hi + o, a + Vec3::Y * hi + o], -out[k], rgba(mul(p.upper, 0.7)));
         }
         if k % 2 == 1 {
-            let n = 8;
-            let line: Vec<Vec3> = (0..=n).map(|i| a.lerp(e, i as f32 / n as f32)).collect();
+            // (Its frames end within the end walls' thickness.)
+            let (n, d) = (8, (e - a).normalize() * 0.02);
+            let line: Vec<Vec3> = (0..=n).map(|i| (a + d).lerp(e - d, i as f32 / n as f32)).collect();
             windows(b, &line, 0.95, 1.95, 1.5, p.upper, mul(p.lamp, 0.45));
         }
     }

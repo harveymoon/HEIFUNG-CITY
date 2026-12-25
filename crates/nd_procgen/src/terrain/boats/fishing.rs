@@ -94,8 +94,9 @@ fn heap(g: &mut Geometry, at: Vec3, r: f32, color: Rgb, seed: u64) {
         let n = hash2(seed, k);
         let o = Vec3::new((n % 100) as f32 * 0.008 - 0.4, 0.0, (n >> 8 & 63) as f32 * 0.010 - 0.32) * r;
         let s = r * (0.62 + (n >> 16 & 31) as f32 * 0.010);
-        let q = at + o;
-        swept(m, &[(q - Vec3::Y * 0.02, s), (q + Vec3::Y * s * 0.34, s * 0.92), (q + Vec3::Y * s * 0.60, s * 0.58), (q + Vec3::Y * s * 0.70, 0.02)], 9, mul(color, 0.85 + 0.12 * k as f32));
+        // Its lumps lean on one another.
+        let q = |up: f32| at + o * (1.0 - 0.5 * up) + Vec3::Y * s * up;
+        swept(m, &[(at + o - Vec3::Y * 0.02, s), (q(0.34), s * 0.92), (q(0.60), s * 0.58), (q(0.70), 0.02)], 9, mul(color, 0.85 + 0.12 * k as f32));
     }
     g.lod(Lod::Near, |g| {
         for k in 0..5u64 {
@@ -638,7 +639,7 @@ fn drifter(l: Livery, p: &Paint, paint: u8) -> BoatModel {
     let body = [p.body, [0.055, 0.085, 0.060], [0.16, 0.040, 0.030], [0.040, 0.060, 0.105]][k];
     let band = [p.accent, [0.60, 0.40, 0.11], WHITISH, p.accent][k];
     h.clad(b.geo.part(plating(l)), 28, &bands(&h, mul(p.accent, 0.5), p.upper, body), Grain::Up, Wear { grime: 1.0, streak: RUST, seed: 0xD21F + paint as u64 });
-    fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 28, -0.14, 0.14, 0.10, mul(p.wood, 0.55)));
+    fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 28, -0.17, 0.14, 0.10, mul(p.wood, 0.55)));
     scuppers(&mut b, &h, plating(l), [-6.2, 6.0], 1.7, 0.20, RUST, 0xD2 + paint as u64);
     h.floor(b.geo.part(Surface::Wood), 28, 0.0, 0.03, mul(p.wood, 0.8));
     for (e, high) in [(1.0f32, 0.66f32), (-1.0, 0.58)] {

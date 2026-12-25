@@ -516,6 +516,18 @@ mod tests {
         }
     }
 
+    /// What stands on a pier shares no plane with it or with another thing
+    /// there: the two would flicker into each other.
+    #[test]
+    fn no_two_faces_of_a_dock_lie_in_one_plane() {
+        let kinds = [PortKind::FerryTerminal, PortKind::FerryTerminalLarge, PortKind::FishingPortSmall, PortKind::FishingPortLarge, PortKind::MarinaSmall];
+        let (w, _) = river(&kinds);
+        let mut g = Geometry::default();
+        crate::terrain::works::port_docks(&w, &crate::Palette::default(), &mut g, [0.45, 0.44, 0.42]);
+        let clashes: Vec<String> = crate::buildings::coplanar_tests::clashes_over(&g, 0.0005).into_iter().map(|c| c.what).collect();
+        assert!(g.triangle_count() > 500 && clashes.is_empty(), "{} clashes: {:#?}", clashes.len(), clashes.iter().take(8).collect::<Vec<_>>());
+    }
+
     /// Beside every berth there is a quay to land the catch on, and bollards
     /// near enough for a line from either end.
     #[test]

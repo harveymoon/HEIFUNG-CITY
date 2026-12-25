@@ -242,8 +242,9 @@ fn shack(b: &mut BoatModel, h: &Hull, p: &Paint) {
     // Its roof, sheets lapped over each other, stones to hold them.
     for k in 0..5u64 {
         let z = -w - 0.2 + (2.0 * w + 0.4) * (k as f32 + 0.5) / 5.0;
-        let r = hash2(0x5A, k);
-        b.geo.part(Surface::Metal).slab(Vec3::new(x0 - 0.25, y0 + tall + 0.04 + 0.02 * (k % 2) as f32, z), Vec3::new(x1 + 0.30, y0 + tall + 0.10 + 0.02 * (k % 2) as f32, z), (2.0 * w + 0.4) / 5.0 + 0.10, 0.03, rgba(scrap(p, r)));
+        // (No two end in line.)
+        let (r, up, odd) = (hash2(0x5A, k), y0 + tall + 0.02 * (k % 2) as f32, 0.03 * (k * 2 % 5) as f32);
+        b.geo.part(Surface::Metal).slab(Vec3::new(x0 - 0.25 - odd, up + 0.04, z), Vec3::new(x1 + 0.30 - odd, up + 0.10, z), (2.0 * w + 0.4) / 5.0 + 0.10, 0.03, rgba(scrap(p, r)));
     }
     b.geo.lod(Lod::Near, |g| {
         for (x, z) in [(-12.2f32, 1.9f32), (-9.0, 2.2), (-12.1, -2.1), (-8.9, -1.8)] {
