@@ -304,12 +304,16 @@ pub fn default_rules() -> &'static BuildingRules {
 }
 
 /// The point of the building's outline nearest `p`, pulled in by the land
-/// use's setback, and the building's height (as the generator stacks it).
+/// use's setback straight back from that side (as the generator draws its
+/// walls), and the building's height (as the generator stacks it).
 fn facade(w: &World, b: BuildingId, p: SVec2, rules: &BuildingRules, tops: &BuildingTops) -> Option<(SVec2, SVec2, f32)> {
     let bld = w.buildings.get(b)?;
     let lot = w.footprint(b)?;
     let poly = &lot.polygon;
-    let mut best = (f32::MAX, lot.center);
+    // (The way around the outline says which side of a wall is inside, in an L
+    // as well, whose middle may lie outside.)
+    let around = (0..poly.len()).map(|i| poly[i].perp_dot(poly[(i + 1) % poly.len()])).sum::<f32>().signum();
+    let mut best = (f32::MAX, lot.center, SVec2::ZERO);
     for i in 0..poly.len() {
         let (a, c) = (poly[i], poly[(i + 1) % poly.len()]);
         let ab = c - a;
@@ -317,12 +321,11 @@ fn facade(w: &World, b: BuildingId, p: SVec2, rules: &BuildingRules, tops: &Buil
         let q = a + ab * t;
         let d = q.distance(p);
         if d < best.0 {
-            best = (d, q);
+            best = (d, q, ab.perp().normalize_or_zero() * around);
         }
     }
     let lu = rules.for_land_use(bld.land_use);
-    let inward = (lot.center - best.1).normalize_or_zero();
-    let f = best.1 + inward * lu.inset.min(best.1.distance(lot.center) * 0.5);
+    let f = best.1 + best.2 * lu.inset.min(best.1.distance(lot.center) * 0.5);
     Some((f, lot.center, tops.height(w, b, rules)))
 }
 
@@ -389,7 +392,10 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
     // [r45-fire] The roof that burns, as drawn: it can stand well back from the
     // front of its lot. (Else the lot's outline, and the building's height.)
     let burns = building.and_then(|b| tops.roof(w, b)).filter(|(r, up)| reach(r.nearest(pivot2), *up).2);
-    let (edge, middle, up) = burns.map_or((face, centre, face_ground + height), |(r, up)| (r.nearest(pivot2), r.at, up));
+    // (The front as the ladder's foot faces it: from the engine's middle the way
+    // to it is askew, and a ladder that leans along the wall drew nearer to it.)
+    let front = building.and_then(|b| facade(w, b, pivot2, rules, tops)).map_or(face, |f| f.0);
+    let (edge, middle, up) = burns.map_or((front, centre, face_ground + height), |(r, up)| (r.nearest(pivot2), r.at, up));
     let (to_face, can_rise, low) = reach(edge, up);
     // A tower: the highest floor it can reach from where it stands.
     let (off, top) = if low { (1.2, up + 1.5) } else { (1.8, (up - 2.0).min(pivot.y + can_rise)) };
@@ -399,7 +405,8 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
     let back = (pivot2.distance(edge) - off).max(0.5);
     let need = (top - pivot.y).max(0.0) / LADDER_MAX_PITCH.tan();
     let along_wall = if to_face.perp().dot(middle - edge) < 0.0 { -to_face.perp() } else { to_face.perp() };
-    let tip2 = pivot2 + to_face * back + along_wall * (need * need - back * back).max(0.0).sqrt();
+    let lean = (need * need - back * back).max(0.0).sqrt();
+    let tip2 = pivot2 + to_face * back + along_wall * lean;
     let tip_goal = world(tip2, top);
     let v = tip_goal - pivot;
     let horiz = SVec2::new(v.x, v.z).length();
@@ -439,9 +446,12 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
         None => world(face, face_ground + height.min(13.0)),
     };
     // The ladder's: from its top straight on over that roof and down on it, or
-    // into a tower's facade before it.
+    // into a tower's facade before it, a few meters on where the ladder leans
+    // along it (there is no room for any water between the pipe and the wall
+    // beside it).
     let ahead = tip2 + to_face * (off + (middle - edge).dot(to_face).clamp(0.5, 6.0));
-    let wall = building.and_then(|b| facade(w, b, tip2, rules, tops)).map_or(face, |f| f.0);
+    let before = tip2 + along_wall * lean.min(3.0);
+    let wall = building.and_then(|b| facade(w, b, before, rules, tops)).map_or(face, |f| f.0);
     let ladder_goal = if low { world(burns.map_or(ahead, |(r, _)| r.nearest(ahead)), up + 0.2) } else { world(wall, tip.y + 0.5) };
     // The hose crew stands off the building, to the front of the ladder's line.
     let dist = face.distance(p);
@@ -640,7 +650,7 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
         aim: if low { world(edge, up) } else { world(wall, tip_goal.y) },
         tower: !low,
         intensity: if inc.active() { inc.intensity } else { 0.0 },
-        facing: if low { -to_face } else { (tip2 - wall).normalize_or(-to_face) },
+        facing: if low { -to_face } else { (before - wall).normalize_or(-to_face) },
     })
 }
 
@@ -952,11 +962,13 @@ mod tests {
                         steep += u32::from(off > 12.0);
                         assert!(off < if tilt == Tilt::ALL[7] { 22.0 } else { 12.0 }, "{what}, {role:?}: water {off} degrees off its pipe, {tilt:?}, {water:?}");
                     }
-                    // Its ladder leans along a wall it stands right under, never through it.
+                    // Its ladder leans along a wall it stands right under, never through it
+                    // (the wall stands back from the edge of its lot).
+                    let back = rules.for_land_use(w.buildings[b].land_use).inset;
                     let foot = pos + SVec2::from_angle(heading) * LADDER_PIVOT[0];
                     let foot = Vec3::new(foot.x, ground_at(&w, pos) + LADDER_PIVOT[1], foot.y);
                     let deep = (0..=20).map(|i| foot.lerp(s.tip, i as f32 / 20.0)).map(|q| (SVec2::new(q.x, q.z) - mid).dot(out)).fold(f32::MAX, f32::min);
-                    assert!(height < 80.0 || deep > 1.0, "{what}: the ladder comes to {deep} m of the wall");
+                    assert!(height < 80.0 || deep + back > 1.0, "{what}: the ladder comes to {} m of the wall", deep + back);
                     // How far from the engine's middle line toward the building.
                     let off = |q: Vec3| (pos - SVec2::new(q.x, q.z)).dot(out);
                     let crew = off(s.figures.iter().find(|f| f.role == Role::Nozzle).unwrap().who.at);
