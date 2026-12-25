@@ -581,7 +581,7 @@ fn haze_color(horizon: [f32; 3], daylight: f32) -> [f32; 3] {
 
 /// [r45-crew] How bright road paint is of itself by night (linear, before tone
 /// mapping; the asphalt between two lamps is about 0.01).
-const PAINT_BY_NIGHT: f32 = 0.035;
+const PAINT_BY_NIGHT: f32 = 0.015;
 
 /// [r15-polish] The night ground fill's colour (moonlit blue-grey, a touch
 /// of the haze's violet) and strength (linear, added before tone mapping).

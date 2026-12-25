@@ -386,6 +386,18 @@ impl LeafCell {
         uv[0] < 0.0
     }
 
+    /// [r46-trees] Whether a UV is that of a leaf which keeps the color it is
+    /// drawn in ([`in_their_own_color`]: its u one atlas to the right), where
+    /// an instanced plant's other leaves take its tint.
+    pub fn own_color(uv: [f32; 2]) -> bool {
+        uv[0] > 1.0
+    }
+
+    /// [r46-trees] Where in the atlas a UV is, whatever it is marked as.
+    pub fn unmarked([u, v]: [f32; 2]) -> [f32; 2] {
+        [u - u.floor(), v]
+    }
+
     /// Every cell, in the atlas's order.
     pub const ALL: [LeafCell; 8] = [LeafCell::Broadleaf, LeafCell::Oak, LeafCell::Plane, LeafCell::Birch, LeafCell::Tropical, LeafCell::Conifer, LeafCell::Frond, LeafCell::Shrub];
 
@@ -513,6 +525,16 @@ pub(crate) fn card(m: &mut MeshData, foot: Vec3, reach: Vec3, across: Vec3, len:
     // (The outline runs counterclockwise from u to v.)
     let round = tu.cross(tv).dot(nc) >= 0.0;
     m.indices.extend(crate::leaf_outline::triangles().flat_map(|[a, b, c]| if round { [a, b, c] } else { [a, c, b] }).map(|i| base + i));
+}
+
+/// [r46-trees] The leaves `draw` adds keep the color they are drawn in: dead
+/// fronds, which an instanced plant's tint is not for.
+fn in_their_own_color(g: &mut Geometry, draw: impl FnOnce(&mut Geometry)) {
+    let from = g.part(Leaves).uvs.len();
+    draw(g);
+    for uv in &mut g.part(Leaves).uvs[from..] {
+        uv[0] += 1.0;
+    }
 }
 
 /// The outward normal of an ellipsoid crown (centre, radius round,
@@ -890,7 +912,8 @@ pub fn hedge(g: &mut Geometry, a: Vec2, b: Vec2, y: f32, h: f32, w: f32, leaf: [
     let along = Vec3::new(d.x, 0.0, d.y);
     let side = Vec3::new(-d.y, 0.0, d.x);
     let mid = (a + b) * 0.5;
-    let c = Vec3::new(mid.x, y + h * 0.5, mid.y);
+    let up = |t: f32| Vec3::new(mid.x, y + t, mid.y);
+    let c = up(h * 0.5);
     let seed = seed_of(mid);
     let marks = Marks::of(g);
     let size = (h * 0.75).clamp(0.35, 0.75);
@@ -900,29 +923,33 @@ pub fn hedge(g: &mut Geometry, a: Vec2, b: Vec2, y: f32, h: f32, w: f32, leaf: [
         let (x, s, up) = (q.dot(along) / (len * 0.5).max(0.05), q.dot(side) / (w * 0.5).max(0.05), q.y / (h * 0.5).max(0.05));
         if up >= s.abs() && up >= x.abs() { Vec3::Y } else if s.abs() >= x.abs() { side * s.signum() } else { along * x.signum() }
     };
-    // (normal, along the face, up the face, the face's half sizes)
-    let faces = [
-        (Vec3::Y, along, side, len * 0.5, w * 0.5, h * 0.5),
-        (side, along, Vec3::Y, len * 0.5, h * 0.5, w * 0.5),
-        (-side, along, Vec3::Y, len * 0.5, h * 0.5, w * 0.5),
-        (along, side, Vec3::Y, w * 0.5, h * 0.5, len * 0.5),
-        (-along, side, Vec3::Y, w * 0.5, h * 0.5, len * 0.5),
+    // The faces of a box of these half sizes: (normal, along the face, up the
+    // face, the face's half sizes, how far out it lies).
+    let faces = |l: f32, w: f32, h: f32| [
+        (Vec3::Y, along, side, l, w, h),
+        (side, along, Vec3::Y, l, h, w),
+        (-side, along, Vec3::Y, l, h, w),
+        (along, side, Vec3::Y, w, h, l),
+        (-along, side, Vec3::Y, w, h, l),
     ];
-    // The body, a hand inside the cards, in squares of about half a meter.
+    // The body, a closed box from the ground up a hand inside the cards (no
+    // deeper in a long hedge, and hardly at its ends, where the next piece of
+    // it stands), in squares of about half a meter.
+    let hand = |size: f32| (0.06 * size).min(0.07);
+    let tall = h - hand(h);
     let mut body = MeshData::default();
-    for &(n, fa, fb, ea, eb, off) in &faces {
-        let (ea, eb, off) = (ea * 0.98, eb * 0.9, off * 0.88);
+    for (n, fa, fb, ea, eb, off) in faces(len * 0.5 - 0.02, w * 0.5 - hand(w), tall * 0.5) {
         let (na, nb) = ((ea / 0.26).round().max(1.0), (eb / 0.26).round().max(1.0));
         for i in 0..na as usize {
             for j in 0..nb as usize {
-                let at = |i: usize, j: usize| c + n * off + fa * (ea * (2.0 * i as f32 / na - 1.0)) + fb * (eb * (2.0 * j as f32 / nb - 1.0));
+                let at = |i: usize, j: usize| up(tall * 0.5) + n * off + fa * (ea * (2.0 * i as f32 / na - 1.0)) + fb * (eb * (2.0 * j as f32 / nb - 1.0));
                 body.quad_facing([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)], n, rgba(mul(leaf, 0.7)));
             }
         }
     }
     // (Dark at its foot.)
     leafy(g, &body, LeafCell::Shrub, size, &|p| 0.55 + 0.45 * ((p.y - y) / h).clamp(0.0, 1.0));
-    for (fi, &(n, fa, fb, ea, eb, off)) in faces.iter().enumerate() {
+    for (fi, (n, fa, fb, ea, eb, off)) in faces(len * 0.5, w * 0.5, h * 0.5).into_iter().enumerate() {
         let centre = c + n * off;
         // [r36-trees] (resumed) The base mesh a few big cards over the dark
         // body (a hedge round a big lot was thousands of triangles in the
@@ -1465,16 +1492,19 @@ fn palm(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, lean: Option<Vec
             g.lod(if ring > 0 || k % 2 == 1 { Lod::Near } else { Lod::Base }, |g| frond(g, top, a, l, rise, droop, col));
         }
     }
-    // The head the fronds grow from, rounded off, green at the top.
+    // The head the fronds grow from, rounded off: their brown stumps and the
+    // green of the new ones.
     let (hx, hy) = (Vec2::new(top.x, top.z), top.y);
     let head = |t: f32, r: f32| -> Vec<Vec3> { (0..6).map(|i| { let a = i as f32 * TAU / 6.0; Vec3::new(hx.x + a.cos() * r * stout, hy + t * stout, hx.y + a.sin() * r * stout) }).collect() };
-    g.part(Bark).strip(&[head(-0.5, 0.36), head(-0.1, 0.42), head(0.22, 0.26), head(0.42, 0.06)], rgba(mix(mul(bark, 0.7), mul(leaf, 0.8), 0.35)));
+    g.part(Bark).strip(&[head(-0.5, 0.36), head(-0.1, 0.42), head(0.22, 0.26), head(0.42, 0.06)], rgba(mix(mul(bark, 0.55), [0.15, 0.19, 0.05], 0.5)));
     g.lod(Lod::Close, |g| {
         let dead = mix(bark, [0.45, 0.36, 0.2], 0.6);
-        for k in 0..5 {
-            let a = k as f32 / 5.0 * TAU + r(4) * TAU;
-            frond(g, top - Vec3::Y * 0.4 * stout, a, (len * 0.7).min(0.2 * h), 0.28, 2.2, dead);
-        }
+        in_their_own_color(g, |g| {
+            for k in 0..5 {
+                let a = k as f32 / 5.0 * TAU + r(4) * TAU;
+                frond(g, top - Vec3::Y * 0.4 * stout, a, (len * 0.7).min(0.2 * h), 0.28, 2.2, dead);
+            }
+        });
     });
 }
 
@@ -1515,13 +1545,15 @@ fn yucca(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3],
             g.lod(band, |g| card(g.part(Leaves), tip - reach * 0.1 * s, reach, across, s, s * 0.6, LeafCell::Frond, true, mul(leaf, 0.86 + 0.1 * (j % 3) as f32), &|_| 1.0, 0.3, &out_of));
         }
         g.lod(Lod::Close, |g| {
-            for j in 0..6u64 {
-                let b = r(50 + k as u64) * TAU + j as f32 * 2.399_963;
-                let out = Vec3::new(b.cos(), 0.0, b.sin());
-                let at = tip.lerp(elbow, 0.08 + 0.09 * j as f32) + out * r0 * 0.4;
-                let reach = (out * 0.5 - Vec3::Y).normalize();
-                card(g.part(Leaves), at, reach, reach.cross(out).normalize_or(Vec3::X), s * 0.7, s * 0.4, LeafCell::Frond, true, mix(shag, [0.45, 0.38, 0.22], 0.5), &|_| 0.8, 0.3, &out_of);
-            }
+            in_their_own_color(g, |g| {
+                for j in 0..6u64 {
+                    let b = r(50 + k as u64) * TAU + j as f32 * 2.399_963;
+                    let out = Vec3::new(b.cos(), 0.0, b.sin());
+                    let at = tip.lerp(elbow, 0.08 + 0.09 * j as f32) + out * r0 * 0.4;
+                    let reach = (out * 0.5 - Vec3::Y).normalize();
+                    card(g.part(Leaves), at, reach, reach.cross(out).normalize_or(Vec3::X), s * 0.7, s * 0.4, LeafCell::Frond, true, mix(shag, [0.45, 0.38, 0.22], 0.5), &|_| 0.8, 0.3, &out_of);
+                }
+            });
         });
     }
 }
@@ -1908,10 +1940,7 @@ mod tests {
                         assert!(a < 0.05, "{sp:?} {s:?}: sways {a} at the foot");
                     }
                     if s == Leaves {
-                        let mut uv = m.uvs[i];
-                        if LeafCell::in_core(uv) {
-                            uv[0] += 1.0;
-                        }
+                        let uv = LeafCell::unmarked(m.uvs[i]);
                         assert!(uv[0] >= u0 - 1e-4 && uv[0] <= u1 + 1e-4 && uv[1] >= v0 - 1e-4 && uv[1] <= v1 + 1e-4, "{sp:?}: uv {uv:?} off its cell");
                         n += 1;
                     }
@@ -2061,9 +2090,42 @@ mod tests {
             let mut g = draw_model(&crate::Palette::default(), ModelKey { species: sp, variant: 0, shape: 0, burnt: false });
             g.flatten_detail();
             for &uv in &g.get(Leaves).uvs {
-                let u = if LeafCell::in_core(uv) { uv[0] + 1.0 } else { uv[0] };
-                let cell = (u * 4.0).floor().clamp(0.0, 3.0) as usize + 4 * ((1.0 - uv[1]) * 2.0).floor().clamp(0.0, 1.0) as usize;
+                let [u, v] = LeafCell::unmarked(uv);
+                let cell = (u * 4.0).floor().clamp(0.0, 3.0) as usize + 4 * ((1.0 - v) * 2.0).floor().clamp(0.0, 1.0) as usize;
                 assert_eq!(LeafCell::ALL[cell], LeafCell::of(sp), "{sp:?}: a corner at {uv:?}");
+            }
+        }
+    }
+
+    /// [r46-trees] A hedge's body fills it to its ends, however long it is:
+    /// each of its five faces at most 0.1 m inside the hedge's own, from the
+    /// ground up. (Its length and its ends were scaled: a hedge of 60 m was
+    /// open for 0.6 m at each corner, its end 3.6 m inside.)
+    #[test]
+    fn a_hedges_body_reaches_its_ends() {
+        for (len, h, w) in [(2.4f32, 1.1f32, 0.77f32), (2.4, 2.2, 1.1), (10.0, 1.4, 0.8), (60.0, 1.8, 0.9), (60.0, 1.1, 0.6)] {
+            let mut g = Geometry::default();
+            let foot = Vec2::new(8.0, -3.0);
+            hedge(&mut g, foot, foot + Vec2::X * len, 0.5, h, w, [0.2, 0.5, 0.2]);
+            g.flatten_detail();
+            let m = g.get(Leaves);
+            let at = |p: Vec3| p - Vec3::new(foot.x + 0.5 * len, 0.5, foot.y);
+            for (n, off) in [(Vec3::Y, h), (Vec3::Z, 0.5 * w), (Vec3::NEG_Z, 0.5 * w), (Vec3::X, 0.5 * len), (Vec3::NEG_X, 0.5 * len)] {
+                let (mut covered, mut lo, mut hi) = (0.0, Vec3::MAX, Vec3::MIN);
+                for t in m.indices.chunks_exact(3).filter(|t| t.iter().all(|&i| LeafCell::in_core(m.uvs[i as usize]))) {
+                    let p = [t[0], t[1], t[2]].map(|i| at(Vec3::from(m.positions[i as usize])));
+                    let face = (p[1] - p[0]).cross(p[2] - p[0]) * 0.5;
+                    if face.normalize().dot(n) > 0.99 {
+                        covered += face.length();
+                        for p in p {
+                            assert!((off - p.dot(n)).abs() < 0.1, "{len} x {h} x {w}: a face to {n} is {:.2} m inside", off - p.dot(n));
+                            (lo, hi) = (lo.min(p), hi.max(p));
+                        }
+                    }
+                }
+                assert!((covered / ((hi - lo) + n.abs()).element_product() - 1.0).abs() < 0.01, "{len} x {h} x {w}: the face to {n} has gaps");
+                let short = (Vec3::new(len, h, w) - (hi - lo)) * (Vec3::ONE - n.abs());
+                assert!(short.max_element() < 0.2 && (lo.y < 0.01 || n == Vec3::Y), "{len} x {h} x {w}: the face to {n} is {short} short, from {:.2} m up", lo.y);
             }
         }
     }
@@ -2096,7 +2158,7 @@ mod tests {
                         let nv: Vec3 = [t[0], t[1], t[2]].iter().map(|&i| Vec3::from(m.normals[i as usize])).sum();
                         // (Leaf cards are drawn from both faces, their
                         // normals bent out of the crown; a leafy core is
-                        // closed and is checked: its UVs in a solid patch.)
+                        // closed and is checked.)
                         let core = s == Leaves && t.iter().all(|&i| LeafCell::in_core(m.uvs[i as usize]));
                         if core {
                             cores += 1;

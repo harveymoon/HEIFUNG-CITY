@@ -162,6 +162,19 @@ mod tests {
         }
     }
 
+    /// [r45-crew] Nothing dry underfoot shines, however old it is: the sun lay
+    /// white on worn asphalt while the new asphalt beside it stayed dark.
+    #[test]
+    fn a_dry_street_is_dull() {
+        for s in [Surface::Asphalt, Surface::WornAsphalt, Surface::Paving, Surface::WornPaving, Surface::Pavers, Surface::Concrete, Surface::WornConcrete] {
+            let set = nd_textures::get(texture_set(s).expect("a set")).expect("in the list");
+            // The last mip is the whole picture's mean; green is the roughness.
+            let texels = nd_textures::decode_rgba8(&nd_textures::parse(set.orm).expect("a picture"));
+            let rough = texels[texels.len() - 3] as f32 / 255.0 * s.roughness_scale();
+            assert!((0.7..1.0).contains(&rough), "{s:?}: {rough:.2}");
+        }
+    }
+
     #[test]
     fn mip_chain_halves_to_one_texel() {
         let (data, levels) = mip_chain(8, &[128u8; 8 * 8 * 4]);
