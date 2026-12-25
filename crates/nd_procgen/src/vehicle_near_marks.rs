@@ -185,6 +185,11 @@ pub(super) fn side_sign(b: &mut B, x: f32, y: f32, hw: f32, w: f32, h: f32, acce
 
 /// Slanted bands in two colors on a flat back at `x` around `(y, z = 0)`.
 pub(super) fn chevrons(b: &mut B, x: f32, y: f32, w: f32, h: f32, one: [f32; 3], two: [f32; 3]) {
+    if b.near.is_none() {
+        // The two run into one from afar.
+        b.back(x, (y - h * 0.5, y + h * 0.5), 0.0, w, part(mix(one, two, 0.5), kind::GLOSS_BLACK, 1.0));
+        return;
+    }
     let n = (w / 0.32).round().max(4.0) as i32;
     let step = w / n as f32;
     let (y0, y1) = (y - h * 0.5, y + h * 0.5);

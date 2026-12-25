@@ -948,8 +948,7 @@ pub(super) fn draw(b: &mut B, d: NearDetail, shape: &CabShape, color: [f32; 3]) 
         _ => bx.back.panel(&mut o.body, &dense(&end, bx.seg), w.paint, 0.0, None, false),
     }
     bx.top.panel(&mut o.body, &dense(&l.roof(), bx.seg), w.paint, 0.0, None, false);
-    let dark_posts = p.kind != Cab::Van && w.look % 3 == 0 && !w.cheap;
-    bx.bends(&mut o.body, if dark_posts && p.kind == Cab::Heavy { w.gloss } else { w.paint }, w.paint, w.paint, false);
+    bx.bends(&mut o.body, if dark_posts(p.kind, w.look, m.class) { w.gloss } else { w.paint }, w.paint, w.paint, false);
     fittings(&bx, &mut o, &mut one, p, &w);
     under(&bx, &mut o.body, &p.arches.iter().map(|a| (a.0, a.2 + 0.05)).collect::<Vec<_>>());
     if close {
@@ -1015,6 +1014,24 @@ pub(super) fn liner(bx: &Box5, m: &mut MeshData, ring: &[Vec2], c: Vec2, depth: 
         }
     }
     fan(m, &wall, Vec3::Z, deep);
+}
+
+/// A heavy cab's windshield posts are black on one design in three.
+pub(super) fn dark_posts(kind: Cab, look: u64, class: VehicleClass) -> bool {
+    kind == Cab::Heavy && look % 3 == 0 && class != VehicleClass::Cheap
+}
+
+/// [r45-polish] What of a cab's front between bumper and windshield is dark
+/// from afar: about the openings [`front`] gives the same `look`. Half its
+/// width (the lamps reach to `lamps`), from where to where.
+pub(super) fn dark_front(kind: Cab, look: u64, lamps: f32) -> (f32, (f32, f32)) {
+    match (kind, look % 3) {
+        (Cab::Heavy, 0) => (0.63, (0.08, 0.78)),
+        (Cab::Heavy, 1) => (lamps - 0.05, (0.03, 0.90)),
+        (Cab::Heavy, _) => (0.55, (0.06, 0.80)),
+        (_, 2) => (0.36, (0.10, 0.58)),
+        _ => (0.38, (0.10, 0.52)),
+    }
 }
 
 /// The front: windshield, grille, lamps, bumper, badge, plate.

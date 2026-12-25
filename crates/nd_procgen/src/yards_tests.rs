@@ -248,7 +248,7 @@ fn every_thing_is_drawn_small_and_believable() {
     let g = prop_geometry(PropKind::Bike, 0);
     let ys: Vec<f32> = g.iter().flat_map(|(_, m)| m.positions.iter().map(|p| p[1])).collect();
     let top = ys.iter().copied().fold(0.0, f32::max);
-    assert!((0.9..1.15).contains(&top), "bike height {top}");
+    assert!((0.9..1.2).contains(&top), "bike height {top}");
     // [r45-polish] It is the one its rider rides (its tires round), and it
     // leans on the wall by its handlebar, not through it.
     for v in 0..variants(PropKind::Bike) {

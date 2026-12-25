@@ -983,7 +983,7 @@ Citizens are rendered from their simulated positions every frame.
   sends a crew (`World::start_cleanup`, saved in `World::cleanups`) that digs from the middle
   outwards over 2 to 6 days (1 + amount/20 + radius/150, rounded up), clearing everything
   inside the radius it has reached each hour, what seeped back in too. The site shows a
-  taped fence, fresh earth to the dig front, spoil heaps, workers in hi-vis and swinging
+  taped fence (open where a street runs through), fresh earth to the dig front, spoil heaps, workers in hi-vis and swinging
   excavators (`nd_procgen::excavator`, `render/cleanup.rs`; heaps and machines only on open ground: on land, off the
   streets, on no lot with something built on it, `machine_select::DigGround`; the crew also in
   a park). The remote API's `cleanup` (with `quote`) does the same;
@@ -3836,7 +3836,8 @@ trait MindProvider {
   expensive: lower, raked, chrome, full-width light bars), tuning adds a spoiler, wide wheels, neon
   side strips and underglow, and a fleet livery (pizza, parcels, grocery, construction, utility,
   transit) repaints it with a stripe, a lit sign panel and a beacon. The far model of a variant is
-  under 600 triangles; every model is built once into a few meshes (lit body, glow lamps, clear
+  under 600 triangles and has the near one's doors, shutters, windows, decks and lamps in the same
+  colors (test `a_vehicle_far_off_looks_like_the_near_one`); every model is built once into a few meshes (lit body, glow lamps, clear
   panes, additive night fx) that the renderer caches per variant; underglow and the Akira bikes' ribbon light trails only show after
   dark. Parked vehicles in building dressing use the same generator at low detail.
 - Mobility: one sim minute shows `traffic_seconds_per_tick` (1.5 s) of motion for everyone, so

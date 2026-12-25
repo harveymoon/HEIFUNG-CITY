@@ -271,6 +271,8 @@ an umbrella up (a dozen cloths, `props::umbrella_cloth`), most in a hoodie its h
 on a bike too, and whoever has neither hunches and hurries (`Act::wet`). A walker far
 off has the same umbrella (`people.rs far_umbrella`): it is over the head, or in the
 poses without one drawn to nothing (test `a_far_umbrella_is_over_the_head_or_gone`).
+Its shaft goes up past the right eye whatever the size of the body under the head
+(`pose::umbrella_grip`, test `an_umbrellas_shaft_goes_up_beside_the_face`).
 
 **Everyone else.** Nobody drawn is another kind of figure. Who is out as a
 citizen is drawn by `citizens.rs`, dressed for what they do there (`duty_of`,

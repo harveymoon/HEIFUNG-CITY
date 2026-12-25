@@ -256,6 +256,53 @@ pub(super) enum Doors {
     Roller,
 }
 
+impl Doors {
+    /// Their sheet, on a box in color `col`.
+    fn sheet(self, col: [f32; 3]) -> [f32; 4] {
+        match self {
+            Doors::Swing => part(col, kind::PAINT, 1.0),
+            Doors::Roller => part(mix(col, [0.5, 0.5, 0.5], 0.35), kind::ALLOY, 0.95),
+        }
+    }
+}
+
+/// The doors behind a box body between two heights: half their width, their
+/// lower and upper edge.
+fn doorway((y0, top): (f32, f32), hw: f32) -> (f32, (f32, f32)) {
+    (hw - 0.080, (y0 + 0.07, top - 0.17))
+}
+
+/// The colors a box body's edges and its roof come in. [r34-offroad] A
+/// military lorry's tilt is olive all over: bright steel read as a white box.
+fn trimmings(m: &VehicleModel, col: [f32; 3]) -> ([f32; 4], [f32; 4]) {
+    if m.livery == Livery::Military {
+        (paint(mul(col, 0.8)), part(col, kind::FABRIC, 1.0))
+    } else {
+        (steel(1.0), paint(mix(col, [0.55, 0.55, 0.54], 0.7)))
+    }
+}
+
+/// [r45-polish] A box body from afar: walls, rails, roof and doors in the
+/// colors they have near.
+fn far_box(b: &mut B, x: (f32, f32), y: (f32, f32), hw: f32, col: [f32; 3], sides: Walls, doors: Doors) {
+    let ((x0, x1), (y0, top)) = (x, y);
+    let (edge, roof) = trimmings(b.m, col);
+    b.made_of(if sides == Walls::Curtain { kind::FABRIC } else { kind::PAINT }, |b| b.ext(&[(x0, y0), (x1, y0), (x1, top), (x0, top)], hw, col));
+    let (mid, long) = ((x0 + x1) * 0.5, x1 - x0);
+    for s in [-1.0f32, 1.0] {
+        for (y, h) in [(top - 0.065, 0.085), (y0 + 0.070, 0.140)] {
+            b.body.decal(Vec3::new(mid, y, s * (hw + 0.012)), Vec3::X, Vec3::Y, long, h, Vec3::Z * s, edge);
+        }
+    }
+    b.body.decal(Vec3::new(mid, top + 0.012, 0.0), Vec3::X, Vec3::Z, long, hw * 2.0, Vec3::Y, roof);
+    let (zd, d) = doorway(y, hw);
+    b.back(x0, y, 0.0, hw * 2.0, edge);
+    b.back(x0 - 0.006, d, 0.0, zd * 2.0, doors.sheet(col));
+    if doors == Doors::Swing {
+        b.back(x0 - 0.012, d, 0.0, 0.04, plastic(0.5));
+    }
+}
+
 /// What its sides are.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Walls {
@@ -269,7 +316,7 @@ pub(super) enum Walls {
 /// (roof): its walls in aluminum edges, tape along the foot, marker lamps,
 /// its doors.
 pub(super) fn box_body(b: &mut B, x: (f32, f32), y: (f32, f32), hw: f32, col: [f32; 3], sides: Walls, doors: Doors) {
-    let Some(d) = b.near else { return };
+    let Some(d) = b.near else { return far_box(b, x, y, hw, col, sides, doors) };
     let close = d.close();
     let ((x0, x1), (y0, top)) = (x, y);
     let r = 0.030;
@@ -279,7 +326,7 @@ pub(super) fn box_body(b: &mut B, x: (f32, f32), y: (f32, f32), hw: f32, col: [f
     let skin = Skin { d: &dist };
     let bx = Box5::with_step(&shell, &l, &skin, close, 0.62);
     let paint = part(col, kind::PAINT, 1.0);
-    let edge = steel(1.0);
+    let (edge, roof) = trimmings(b.m, col);
     let mut o = Out::default();
     let seg = 0.5;
     if sides == Walls::Sheet {
@@ -287,7 +334,7 @@ pub(super) fn box_body(b: &mut B, x: (f32, f32), y: (f32, f32), hw: f32, col: [f
     } else {
         curtain(&mut o.body, (x0 + r, x1 - r), (y0 + 0.10, top - r - 0.05), hw, col, close);
     }
-    bx.top.panel(&mut o.body, &dense(&l.roof(), seg), part(mix(col, [0.55, 0.55, 0.54], 0.7), kind::PAINT, 1.0), 0.0, None, false);
+    bx.top.panel(&mut o.body, &dense(&l.roof(), seg), roof, 0.0, None, false);
     bx.front.panel(&mut o.body, &dense(&l.end(y0, true), seg), paint, 0.0, None, false);
     bx.bends(&mut o.body, edge, edge, edge, false);
     // ── the edges' flanges on the side, seams between the sheets ──
@@ -315,8 +362,7 @@ pub(super) fn box_body(b: &mut B, x: (f32, f32), y: (f32, f32), hw: f32, col: [f
         puff(&mut o.lights, Vec3::new(x, top - 0.065, hw + 0.006), Quat::IDENTITY, Vec3::new(0.040, 0.017, 0.010), 0.007, 1, c4(mul(AMBER, 0.8)));
     }
     // ── the back ──
-    let zd = hw - r - 0.050;
-    let (d0, d1) = (y0 + 0.07, top - 0.17);
+    let (zd, (d0, d1)) = doorway(y, hw);
     let end = l.end(y0, false);
     let mut door = rounded(&[pt(0.0, d0), pt(zd, d0), pt(zd, d1), pt(0.0, d1)], &[0.0, 0.015, 0.015, 0.0]);
     door.iter_mut().for_each(|p| p.hem = true);
@@ -343,7 +389,7 @@ pub(super) fn box_body(b: &mut B, x: (f32, f32), y: (f32, f32), hw: f32, col: [f
             }
         }
         Doors::Roller => {
-            let slat = part(mix(col, [0.5, 0.5, 0.5], 0.35), kind::ALLOY, 0.95);
+            let slat = doors.sheet(col);
             let n = ((d1 - d0) / if close { 0.105 } else { 0.42 }).round().max(3.0) as usize;
             for i in 0..n {
                 let (a, c) = (lerp(d0, d1, i as f32 / n as f32), lerp(d0, d1, (i + 1) as f32 / n as f32));
@@ -466,7 +512,12 @@ pub(super) fn tank(b: &mut B, a: Vec3, z: Vec3, r: f32, col: [f32; 3]) {
 /// A flat deck from `d0` to `d1` at height `deck`: planks, a steel edge with
 /// stake pockets and lashing rings, the headboard's frame.
 pub(super) fn deck(b: &mut B, d0: f32, d1: f32, deck: f32, hw: f32, col: [f32; 3]) {
-    let Some(d) = b.near else { return };
+    const WOOD: [f32; 3] = [0.17, 0.115, 0.070];
+    let Some(d) = b.near else {
+        // The planks run into one from afar.
+        b.body.decal(Vec3::new((d0 + d1) * 0.5, deck + 0.012, 0.0), Vec3::X, Vec3::Z, d1 - d0 - 0.04, hw * 2.0 - 0.14, Vec3::Y, part(mul(WOOD, 0.92), kind::ROUGH, 1.0));
+        return;
+    };
     let id = Quat::IDENTITY;
     let frame = part(mul(col, 0.5), kind::PAINT, 1.0);
     // Planks, each its own brown.
@@ -475,7 +526,7 @@ pub(super) fn deck(b: &mut B, d0: f32, d1: f32, deck: f32, hw: f32, col: [f32; 3
     for i in 0..n {
         let z = -hw + 0.07 + (i as f32 + 0.5) * w;
         let k = 0.75 + 0.35 * ((i * 7 + 3) % 5) as f32 / 4.0;
-        puff(&mut b.body, Vec3::new((d0 + d1) * 0.5, deck + 0.004, z), id, Vec3::new((d1 - d0) * 0.5 - 0.02, 0.012, w * 0.5 - 0.004), 0.004, 1, part(mul([0.17, 0.115, 0.070], k), kind::ROUGH, 1.0));
+        puff(&mut b.body, Vec3::new((d0 + d1) * 0.5, deck + 0.004, z), id, Vec3::new((d1 - d0) * 0.5 - 0.02, 0.012, w * 0.5 - 0.004), 0.004, 1, part(mul(WOOD, k), kind::ROUGH, 1.0));
     }
     let mut m = MeshData::default();
     puff(&mut m, Vec3::new((d0 + d1) * 0.5, deck - 0.06, hw - 0.03), id, Vec3::new((d1 - d0) * 0.5, 0.085, 0.035), 0.012, 1, frame);

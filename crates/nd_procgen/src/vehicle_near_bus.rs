@@ -20,6 +20,13 @@ pub(super) const ROOF: f32 = 3.06;
 /// its hindmost, by height.
 pub(super) const NOSE: [(f32, f32); 6] = [(SILL, 0.10), (0.62, 0.0), (1.10, 0.0), (1.90, 0.06), (2.55, 0.22), (ROOF, 0.55)];
 pub(super) const REAR: [(f32, f32); 5] = [(SILL, 0.06), (0.70, 0.0), (1.90, 0.01), (2.60, 0.09), (ROOF, 0.30)];
+/// The board for its line when it cannot be read: as bright as the letters up
+/// close are over the whole of it.
+const SIGN: [f32; 3] = [0.46, 0.23, 0.03];
+/// In the back: half the width of the window and of the engine's louvers,
+/// their lower and upper edges.
+const BACK_WINDOW: (f32, (f32, f32)) = (0.86, (1.55, 2.36));
+const LOUVERS: (f32, (f32, f32)) = (0.72, (0.72, 1.18));
 /// The windows' lower and upper edge.
 const PANES: (f32, f32) = (1.08, 2.42);
 
@@ -241,7 +248,17 @@ fn far(b: &mut B, s: &Section, col: [f32; 3], accent: [f32; 3]) {
         p
     };
     b.ext(&profile(SILL, ROOF, 0.0), HW, col);
-    ext_into(&mut b.body, &profile(PANES.0 - 0.07, PANES.1 + 0.07, 0.012), HW + 0.012, GLASS);
+    let mut band = profile(PANES.0 - 0.07, PANES.1 + 0.07, 0.012);
+    if s.back {
+        // [r45-polish] It ends short of the corners: the back is painted, a
+        // window and the engine's louvers in it. (The band went around it
+        // and over the lamps.)
+        band.iter_mut().for_each(|p| p.0 = p.0.max(s.x0 + 0.30));
+    }
+    if s.front {
+        band.iter_mut().for_each(|p| p.0 = p.0.min(s.x1 - 0.24));
+    }
+    ext_into(&mut b.body, &band, HW + 0.012, GLASS);
     let (mid, len) = ((s.x0 + s.x1) * 0.5, s.x1 - s.x0);
     b.sides(mid, 0.80, HW, len - 1.0, 0.09, mul(accent.map(|v| v.min(1.0)), 0.45));
     b.lit_sides(mid, PANES.1 + 0.115, HW, len - 1.0, 0.025, mul(accent, 0.6));
@@ -255,11 +272,22 @@ fn far(b: &mut B, s: &Section, col: [f32; 3], accent: [f32; 3]) {
         b.bx((x, ROOF + 0.07, 0.0), (long * 2.0, 0.26, 1.48), mix(col, [0.5, 0.5, 0.5], 0.4));
     }
     if s.front {
-        b.lamps(s.x1 - 0.06, 0.78, HW - 0.36, 0.30, 0.15, 1.0, HEAD);
-        b.lamp(s.x1 - 0.18, 2.52, 0.0, 1.6, 0.17, 1.0, [0.8, 0.4, 0.06]);
+        b.lamps(s.x1, 0.78, HW - 0.36, 0.30, 0.15, 1.0, HEAD);
+        b.lamp(s.x1 - 0.18, 2.52, 0.0, 1.6, 0.16, 1.0, SIGN);
+        // The windshield between the painted corners, on over the sign.
+        let nose = Curve::new(&NOSE);
+        for y in [(1.02, 1.10), (1.10, 1.90), (1.90, 2.55), (2.55, 2.86)] {
+            let at = |y: f32| (s.x1 - nose.at(y), y);
+            slope_quad(&mut b.body, at(y.0), at(y.1), HW - 0.19, GLASS);
+        }
     }
     if s.back {
-        b.lamps(s.x0 + 0.02, 1.13, HW - 0.24, 0.12, 0.60, -1.0, TAIL);
+        let tail = Curve::new(&REAR);
+        for (z, (y0, y1), c) in [(BACK_WINDOW.0, BACK_WINDOW.1, part(GLASS, kind::GLASS, 1.0)), (LOUVERS.0, LOUVERS.1, plastic(0.4))] {
+            let at = |y: f32, z: f32| Vec3::new(s.x0 + tail.at(y) - 0.012, y, z);
+            b.body.quad_facing([at(y0, -z), at(y0, z), at(y1, z), at(y1, -z)], -Vec3::X, c);
+        }
+        b.lamps(s.x0, 1.13, HW - 0.24, 0.12, 0.60, -1.0, TAIL);
     }
 }
 
@@ -399,7 +427,7 @@ fn windshield(l: &Lines) -> Vec<Pt> {
     l.screen(1.02, 0.075, 0.015, 0.12)
 }
 fn back_window() -> Vec<Pt> {
-    half_rect(0.86, 0.80, (1.55, 2.36), 0.09)
+    half_rect(BACK_WINDOW.0, BACK_WINDOW.0 - 0.06, BACK_WINDOW.1, 0.09)
 }
 
 /// The front: a windshield from the driver's knees to the roof with the board
@@ -449,8 +477,7 @@ fn face(bx: &Box5, o: &mut Out, one: &mut Out, look: u64, paint: [f32; 4], gloss
         sheet.panel(&mut o.body, &dense(&outline, bx.seg), paint, 0.0, None, false);
         sheet.panel(&mut o.body, &dense(&screen.ring, bx.seg), part(GLASS, kind::GLASS, 1.0), 0.006, None, false);
         let sign = [open(0.0, 2.44), open(0.80, 2.44), open(0.78, 2.60), open(0.0, 2.60)];
-        // (As bright as the letters up close are over the whole board.)
-        sheet.panel(&mut o.lights, &dense(&sign, 0.5), c4([0.46, 0.23, 0.03]), 0.010, None, false);
+        sheet.panel(&mut o.lights, &dense(&sign, 0.5), c4(SIGN), 0.010, None, false);
         let low = [open(0.0, SILL + 0.005), open(zf, SILL + 0.005), open(zf, 0.56), open(0.0, 0.56)];
         sheet.panel(&mut o.body, &dense(&low, 0.5), black, 0.004, None, false);
     }
@@ -477,7 +504,7 @@ fn rump(bx: &Box5, o: &mut Out, one: &mut Out, look: u64, paint: [f32; 4], black
     let outline = l.end(SILL, false);
     let zw = l.back_side();
     let lamp = rect((zw - 0.135, zw - 0.012), (0.82, 1.44), 0.03);
-    let louvers = Opening { ring: half_rect(0.72, 0.72, (0.72, 1.18), 0.04), depth: 0.05, fill: Fill::Bars(0.050), bars: black, frame: None };
+    let louvers = Opening { ring: half_rect(LOUVERS.0, LOUVERS.0, LOUVERS.1, 0.04), depth: 0.05, fill: Fill::Bars(0.050), bars: black, frame: None };
     let pane = Window { ring: back_window(), dark: 0.55, print: 0.05 };
     if close {
         for q in carve(&notched(&outline, &[&louvers.ring, &pane.ring]), &[lamp.clone()]) {

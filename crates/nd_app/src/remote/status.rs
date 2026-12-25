@@ -1,6 +1,7 @@
 //! `status`, `memory` and the clock.
 
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
+use bevy::render::diagnostic::MeshAllocatorDiagnosticPlugin as OnCard;
 use serde_json::{json, Value};
 
 use super::ctx::Ctx;
@@ -20,9 +21,11 @@ pub(super) fn memory_json(ctx: &Ctx) -> Value {
     let heap = crate::memory::heap();
     let mb = |n: usize| round(n as f32 / 1_048_576.0);
     let w = &ctx.sim.world;
+    let card = |path| ctx.diagnostics.get(path).and_then(|d| d.value()).unwrap_or(0.0) as usize;
     json!({
         "working_set_mb": mb(ws), "peak_working_set_mb": mb(peak_ws), "commit_mb": mb(commit),
         "heap": { "note": "with the heap-count feature only", "live_mb": mb(heap.0), "peak_mb": mb(heap.1), "biggest_block_mb": mb(heap.2) },
+        "meshes_on_card": { "mb": mb(card(OnCard::slabs_size_diagnostic_path())), "blocks": card(OnCard::slabs_diagnostic_path()), "count": card(OnCard::allocations_diagnostic_path()) },
         "meshes": ctx.meshes.len(), "materials": ctx.materials.len(), "images": ctx.images.len(), "entities": ctx.entities.iter().count(),
         "render": { "building_entities": ctx.stats.building_entities, "people_meshes": ctx.stats.people_meshes },
         "world": { "citizens": w.citizens.len(), "buildings": w.buildings.len(), "cars": w.traffic.cars.len(), "lots": w.lots.len(), "day": w.clock.day() },

@@ -135,11 +135,19 @@ pub(super) fn ambulance(b: &mut B) {
     dark_lamps(b, Service::Ambulance);
     let Some(d) = b.near else {
         let (mid, len) = ((rx + x1) * 0.5, x1 - rx);
-        b.sides(mid, 1.27, hw, len, 0.30, red);
-        b.sides(mid, 1.05, hw, len, 0.10, LIME);
-        b.sides(cr - 0.81, 1.94, hw, 0.58, 0.60, GLASS);
-        b.lamp(rx - 0.005, 1.27, 0.0, hw * 2.0, 0.30, -1.0, mul(red, 0.9));
-        b.lamps(rx, 1.0, hw - 0.12, 0.12, 0.44, -1.0, TAIL);
+        for (y, h, c) in [(1.27, 0.30, red), (1.05, 0.10, LIME)] {
+            b.sides(mid, y, hw, len, h, c);
+            b.back(rx, (y - h * 0.5, y + h * 0.5), 0.0, hw * 2.0, paint(c));
+        }
+        // The windows: in the crew's door on the right, one on the left, two
+        // in the doors behind; the air conditioner on the roof.
+        let glass = part(GLASS, kind::GLASS, 1.0);
+        for (s, (x0, x1)) in [(1.0f32, (cr - 1.14, cr - 0.50)), (-1.0, (-0.75, 0.10))] {
+            b.body.decal(Vec3::new((x0 + x1) * 0.5, 1.96, s * (hw + 0.012)), Vec3::X, Vec3::Y, x1 - x0, 0.68, Vec3::Z * s, glass);
+            b.back(rx, (1.62, 2.34), s * 0.44, 0.72, glass);
+        }
+        b.bx((-0.7, top + 0.06, 0.0), (0.96, 0.20, 1.10), mul(WHITE, 0.9));
+        b.lamps(rx, 1.08, hw - 0.14, 0.11, 0.54, -1.0, TAIL);
         return;
     };
     heavy::chassis(b, heavy::Ahead::Axle(af), &[ar], r, hw - 0.12, None);
@@ -340,10 +348,20 @@ pub(super) fn fire_engine(b: &mut B) {
     // The lockers' shutters: ahead of the rear wheel, over it, behind it.
     let bays: [(f32, f32, f32); 5] = [(x1 - 1.14, x1 - 0.12, 0.74), (ar + 0.70, x1 - 1.26, 0.74), (ar - 0.60, ar + 0.60, 1.26), (ar - 1.90, ar - 0.70, 0.74), (rx + 0.13, ar - 2.02, 0.74)];
     let lid = 2.38;
+    let slat = part([0.50, 0.505, 0.515], kind::ALLOY, 1.0);
+    // One more behind; under it the stripes.
+    const GATE: (f32, f32) = (0.98, 2.30);
+    marks::chevrons(b, rx - 0.004, 0.83, 1.28, 0.24, [0.50, 0.03, 0.02], LIME);
     let Some(d) = b.near else {
-        for (a, z, lo) in bays {
-            b.sides((a + z) * 0.5, (lo + lid) * 0.5, hw, z - a, lid - lo, [0.55, 0.555, 0.56]);
+        for s in [-1.0f32, 1.0] {
+            for (a, z, lo) in bays {
+                b.body.decal(Vec3::new((a + z) * 0.5, (lo + lid) * 0.5, s * (hw + 0.012)), Vec3::X, Vec3::Y, z - a, lid - lo, Vec3::Z * s, slat);
+            }
+            // Boxes for hoses on the steel deck, beside the ladder.
+            b.body.boxed(Vec3::new(x1 - 1.05, top + 0.11, s * 0.86), Vec3::new(1.44, 0.22, 0.48), 0.0, steel(1.0));
         }
+        b.back(rx, GATE, 0.0, 1.24, slat);
+        b.body.decal(Vec3::new((rx + x1) * 0.5, top + 0.012, 0.0), Vec3::X, Vec3::Z, x1 - rx - 0.09, hw * 2.0 - 0.09, Vec3::Y, steel(1.0));
         for (x0, x1) in [(rx + 0.2, ar - 0.58), (ar + 0.58, af - 0.58), (af + 0.58, fx - 0.2)] {
             b.sides((x0 + x1) * 0.5, 0.64, hw, x1 - x0, 0.07, LIME);
         }
@@ -360,7 +378,6 @@ pub(super) fn fire_engine(b: &mut B) {
     let c = paint(red);
     let bands = [(0.60, c), (0.68, paint(LIME)), (f32::MAX, c)];
     let arches = [(ar, r + 0.012, r + 0.075)];
-    let slat = part([0.50, 0.505, 0.515], kind::ALLOY, 1.0);
     let mut o = Out::default();
     let outline = l.side(y0, &arches, close);
     let rings: Vec<Vec<Pt>> = bays.iter().map(|&(a, z, lo)| rect((a, z), (lo, lid), 0.025)).collect();
@@ -398,7 +415,7 @@ pub(super) fn fire_engine(b: &mut B) {
     let (mut o, mut one) = (Out::default(), Out::default());
     let zw = l.back_side();
     let lamp = rect((zw - 0.17, zw - 0.03), (0.78, 1.20), 0.02);
-    let gate = half_rect(0.62, 0.62, (0.98, 2.30), 0.03);
+    let gate = half_rect(0.62, 0.62, GATE, 0.03);
     let end = l.end(y0, false);
     for q in if close { carve(&notched(&end, &[&gate]), &[lamp.clone()]) } else { vec![end.clone()] } {
         bx.back.panel(&mut o.body, &dense(&q, bx.seg), c, 0.0, close.then_some(Hem::lip(0.005, 0.020, None)), false);
@@ -410,8 +427,8 @@ pub(super) fn fire_engine(b: &mut B) {
         walls(&bx.back, &mut o.body, &gate, 0.0, 0.04, steel(0.8));
         let n = 15;
         for k in 0..n {
-            let y = lerp(0.98, 2.30, (k as f32 + 0.5) / n as f32);
-            rail(&bx.back, &mut o.body, &[Vec2::new(0.0, y), Vec2::new(0.62, y)], 1.32 / n as f32 - 0.003, -0.034, -0.022, slat);
+            let y = lerp(GATE.0, GATE.1, (k as f32 + 0.5) / n as f32);
+            rail(&bx.back, &mut o.body, &[Vec2::new(0.0, y), Vec2::new(0.62, y)], (GATE.1 - GATE.0) / n as f32 - 0.003, -0.034, -0.022, slat);
         }
     }
     tail_lamp(close, bx.seg, &bx.back, &mut o, &lamp);
@@ -448,7 +465,6 @@ pub(super) fn fire_engine(b: &mut B) {
     }
     marks::letters(&mut one.body, Vec3::new(rx - 0.002, 2.52, 0.0), -Vec3::X, 1.2, 0.17, "LADDER 7", gold);
     one.once(b);
-    marks::chevrons(b, rx - 0.004, 0.83, 1.28, 0.24, [0.50, 0.03, 0.02], LIME);
 }
 
 /// The pump's panel: gauges, valves, outlets with their caps.
