@@ -39,7 +39,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     paint.truncate(paint.len() - 2);
     paint.extend([(At::Deck(-0.46), p.body), (At::Deck(-0.46), p.accent), (At::Deck(-0.38), p.accent), (At::Deck(-0.38), cream), (At::Deck(0.0), cream)]);
     h.clad(b.geo.part(Surface::Siding), 40, &paint, Grain::Up, Wear { grime: 0.5, streak: DAMP, seed: 0x4A2B });
-    bar(b.geo.part(Surface::Trim), &h.rim(36, -0.03, 0.0), 0.13, -0.10, 0.12, p.wood);
+    h.strake(b.geo.part(Surface::Trim), 40, -0.10, 0.12, 0.10, p.wood);
     // Stem and stern posts, standing over the rail.
     let wood = b.geo.part(Surface::Trim);
     for (e, up) in [(1.0f32, 0.95f32), (-1.0, 0.75)] {
@@ -50,7 +50,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         let head = line[line.len() - 1];
         wood.beam(head, head + Vec3::new(0.10 * e, up, 0.0), 0.20, rgba(mul(p.wood, 1.05)));
     }
-    h.floor(b.geo.part(Surface::Wood), -12.6, 12.4, 0.12, 0.0, 0.05, mul(p.wood, 0.85));
+    h.floor(b.geo.part(Surface::Wood), 40, 0.0, 0.05, mul(p.wood, 0.85));
     let rail_paint = Bulwark { high: 0.70, surface: Surface::Siding, grain: Grain::Up, paint: [cream, mix(p.body, cream, 0.4)], cap: p.wood, gates: &[-7.0], gate: 0.75, quay: QUAY, wood: p.wood, iron: p.trim };
     bulwark(&mut b, &h, &rail_paint);
     for s in [-1.0f32, 1.0] {

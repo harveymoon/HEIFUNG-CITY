@@ -46,10 +46,10 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     paint.truncate(paint.len() - 2);
     paint.extend([(At::Deck(-0.20), p.body), (At::Deck(-0.20), GOLD), (At::Deck(-0.13), GOLD), (At::Deck(-0.13), p.body), (At::Deck(0.0), p.body)]);
     h.clad(b.geo.part(Surface::Rust), 40, &paint, Grain::Up, Wear { grime: 0.85, streak: RUST, seed: 0x57EA });
-    bar(b.geo.part(Surface::Trim), &h.rim(36, -0.02, 0.0), 0.14, -0.10, 0.12, p.trim);
+    h.strake(b.geo.part(Surface::Trim), 40, -0.10, 0.12, 0.09, p.trim);
     scuppers(&mut b, &h, [-10.0, 11.5], 2.7, 0.22, RUST, p.body, 0x57);
     rivets(&mut b, &h, mul(p.body, 1.9));
-    h.floor(b.geo.part(Surface::Wood), -13.2, 13.2, 0.08, 0.0, 0.05, mul(p.wood, 0.85));
+    h.floor(b.geo.part(Surface::Wood), 40, 0.0, 0.05, mul(p.wood, 0.85));
     let rim = Bulwark { high: 0.78, surface: Surface::Rust, grain: Grain::Up, paint: [p.body, mix(p.body, cream, 0.75)], cap: p.wood, gates: &[-8.6], gate: 0.75, quay: QUAY, wood: p.wood, iron: p.trim };
     bulwark(&mut b, &h, &rim);
     for s in [-1.0f32, 1.0] {

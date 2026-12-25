@@ -43,8 +43,7 @@ pub(super) fn car_ferry(l: Livery, p: &Paint) -> BoatModel {
     let pale = mul(p.upper, 0.95);
     let dark = mix(p.body, [0.10, 0.10, 0.10], 0.35);
     h.clad(b.geo.part(Surface::Rust), 56, &bands(&h, mul(p.accent, 0.42), p.trim, p.body), Grain::Up, Wear { grime: 0.8, streak: RUST, seed: 0xCA4F });
-    let rim = h.rim(48, -0.02, 0.0);
-    bar(b.geo.part(Surface::Trim), &rim, 0.20, -0.42, 0.36, mul(RUBBER, 1.4));
+    h.strake(b.geo.part(Surface::Trim), 56, -0.42, 0.36, 0.12, mul(RUBBER, 1.4));
 
     // ── the car deck ──
     let plate_gray = [0.145, 0.150, 0.150];

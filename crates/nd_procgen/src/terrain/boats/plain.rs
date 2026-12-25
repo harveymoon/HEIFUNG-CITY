@@ -33,10 +33,10 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     let h = hull();
     let pale = mul(p.upper, 0.95);
     h.clad(b.geo.part(Surface::Rust), 40, &bands(&h, mul(p.accent, 0.45), p.upper, p.body), Grain::Up, Wear { grime: 0.8, streak: RUST, seed: 0x91A1 });
-    bar(b.geo.part(Surface::Trim), &h.rim(36, -0.02, 0.0), 0.16, -0.40, 0.20, mul(RUBBER, 1.4));
+    h.strake(b.geo.part(Surface::Trim), 40, -0.40, 0.20, 0.10, mul(RUBBER, 1.4));
     scuppers(&mut b, &h, [-12.5, 9.0], 2.3, 0.42, RUST, p.body, 0x91);
     let steel = [0.15, 0.175, 0.165];
-    h.floor(b.geo.part(Surface::Matte), -13.4, 13.2, 0.08, 0.0, 0.04, steel);
+    h.floor(b.geo.part(Surface::Matte), 40, 0.0, 0.04, steel);
     let rim = Bulwark { high: 0.92, surface: Surface::Rust, grain: Grain::Up, paint: [p.body, mix(p.body, pale, 0.6)], cap: mul(p.wood, 1.0), gates: &[-10.4], gate: 0.8, quay: QUAY, wood: mul(p.wood, 1.1), iron: p.trim };
     bulwark(&mut b, &h, &rim);
     for s in [-1.0f32, 1.0] {

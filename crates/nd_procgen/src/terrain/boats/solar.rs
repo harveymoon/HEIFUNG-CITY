@@ -46,8 +46,8 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         (At::Deck(0.0), p.trim),
     ];
     h.clad(b.geo.part(Surface::Siding), 38, &paint, Grain::Up, Wear { grime: 0.45, streak: DAMP, seed: 0x501A });
-    bar(b.geo.part(Surface::Trim), &h.rim(36, -0.03, 0.0), 0.14, -0.14, 0.14, mul(timber, 0.75));
-    h.floor(b.geo.part(Surface::Wood), -13.3, 13.3, 0.08, 0.0, 0.03, timber);
+    h.strake(b.geo.part(Surface::Trim), 38, -0.14, 0.14, 0.10, mul(timber, 0.75));
+    h.floor(b.geo.part(Surface::Wood), 38, 0.0, 0.03, timber);
     // Timber rails, open at the gates.
     let gate = -7.4f32;
     let mut fence = |line: Vec<Vec3>| {

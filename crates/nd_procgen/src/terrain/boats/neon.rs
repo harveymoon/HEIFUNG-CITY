@@ -66,10 +66,10 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     paint.truncate(paint.len() - 2);
     paint.extend([(At::Deck(-0.30), p.body), (At::Deck(-0.30), p.canvas), (At::Deck(0.0), p.canvas)]);
     h.clad(b.geo.part(Surface::Trim), 38, &paint, Grain::Up, Wear { grime: 0.5, streak: DAMP, seed: 0x4E0 });
-    bar(b.geo.part(Surface::Trim), &h.rim(36, -0.02, 0.0), 0.13, -0.34, 0.08, p.trim);
+    h.strake(b.geo.part(Surface::Trim), 38, -0.34, 0.08, 0.085, p.trim);
     let rim = Bulwark { high: 0.62, surface: Surface::Trim, grain: Grain::Along, paint: [p.body, p.upper], cap: p.wood, gates: &[-10.6], gate: 0.75, quay: QUAY, wood: p.wood, iron: p.trim };
     bulwark(&mut b, &h, &rim);
-    h.floor(b.geo.part(Surface::Wood), -13.2, 13.2, 0.08, 0.0, 0.04, mul(p.wood, 0.9));
+    h.floor(b.geo.part(Surface::Wood), 38, 0.0, 0.04, mul(p.wood, 0.9));
     for s in [1.0f32, -1.0] {
         // A tube along the sheer, under the rail.
         neon(&mut b.geo, &moved(&h.side(s, -9.6, 12.9, 0.0, 0.0, 1.1), 0.05, 0.40), 0.026, p.signs[0]);

@@ -41,8 +41,8 @@ fn build(m: &mut MeshData, h: &Hull, color: Rgb, deck: Rgb) {
     let skin = [(At::Water(y0), BOTTOM), (At::Water(y0 * 0.4), BOTTOM), (At::Water(0.02), BOTTOM), (At::Water(0.02), SOOT), (At::Water(0.02 + line), SOOT), (At::Water(0.02 + line), color), (At::Water(y1 * 0.55), color), (At::Deck(0.0), color)];
     h.clad(m, 18, &skin, Grain::Along, Wear { grime: 0.12, streak: WHITE, seed: (h.len * 10.0) as u64 });
     let (wide, tall) = ((h.beam * 0.022).clamp(0.05, 0.14), (y1 * 0.09).clamp(0.05, 0.14));
-    bar(m, &h.rim(20, 0.0, 0.0), wide, -tall * 0.4, tall, mix(color, deck, 0.7));
-    h.floor(m, -h.len * 0.5 + 0.02, h.len * 0.5 - 0.1, 0.02, 0.05, 0.0, deck);
+    h.strake(m, 18, -tall * 0.4, tall, wide * 0.5, mix(color, deck, 0.7));
+    h.floor(m, 18, tall * 0.5, 0.0, deck);
 }
 
 fn hull(m: &mut MeshData, size: [f32; 3], y: [f32; 2], color: Rgb, deck: Rgb) -> Hull {
@@ -378,7 +378,7 @@ pub fn private_boat_mesh(kind: BoatKind, variant: u8, palette: &Palette) -> (Mes
             m.beam(Vec3::new(0.0, 2.6, 0.0), Vec3::new(0.0, 3.8, 0.0), 0.05, rgba([0.75, 0.75, 0.75]));
             m.boxed(Vec3::new(1.9, 2.8, 0.0), Vec3::new(0.35, 0.3, 0.35), 0.0, rgba([0.25, 0.25, 0.27]));
             // The fender around the hull, black.
-            bar(&mut m, &h.rim(20, -0.03, 0.0), 0.16, -0.07, 0.17, [0.08, 0.08, 0.09]);
+            h.strake(&mut m, 18, -0.07, 0.17, 0.11, [0.08, 0.08, 0.09]);
             for s in [-0.6f32, 0.6] {
                 m.boxed(Vec3::new(-len * 0.5 - 0.3, 0.45, s), Vec3::new(0.6, 1.1, 0.45), 0.0, rgba([0.12, 0.12, 0.14]));
             }

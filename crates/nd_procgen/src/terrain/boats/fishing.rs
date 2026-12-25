@@ -318,9 +318,8 @@ fn junk(p: &Paint, paint: u8) -> BoatModel {
         (At::Deck(0.0), edge),
     ];
     h.clad(b.geo.part(Surface::Siding), 26, &skin, Grain::Up, Wear { grime: 0.9, streak: DAMP, seed: 0x3A2 + paint as u64 });
-    h.floor(b.geo.part(Surface::Wood), -7.2, 7.2, 0.05, 0.0, 0.03, mul(teak, 0.9));
-    let wale = h.rim(24, -0.03, 0.0);
-    bar(b.geo.part(Surface::Trim), &wale, 0.13, -0.28, 0.12, mul(teak, 0.6));
+    h.floor(b.geo.part(Surface::Wood), 26, 0.0, 0.03, mul(teak, 0.9));
+    h.strake(b.geo.part(Surface::Trim), 26, -0.28, 0.12, 0.10, mul(teak, 0.6));
     // A low bulwark, higher forward; the bow's beam with its anchor.
     for s in [1.0f32, -1.0] {
         let line = h.side(s, -2.6, 6.7, 0.04, 0.0, 0.7);
@@ -440,7 +439,7 @@ pub fn sampan(paint: u8) -> BoatModel {
     let skin = [(At::Water(-0.45), SOOT), (At::Water(-0.1), SOOT), (At::Water(0.07), SOOT), (At::Water(0.07), teak), (At::Deck(-0.12), teak), (At::Deck(-0.12), edge), (At::Deck(0.0), edge)];
     h.clad(b.geo.part(Surface::Siding), 16, &skin, Grain::Up, Wear { grime: 0.8, streak: DAMP, seed: 0x5A3 + paint as u64 });
     bar(b.geo.part(Surface::Trim), &h.rim(18, 0.02, 0.0), 0.07, 0.0, 0.05, edge);
-    h.floor(b.geo.part(Surface::Wood), -3.1, 3.1, 0.05, -0.14, 0.0, mul(teak, 0.9));
+    h.floor(b.geo.part(Surface::Wood), 16, -0.14, 0.0, mul(teak, 0.9));
     // The mat, in two pieces that slide over each other.
     let mat: Rgb = [[0.40, 0.30, 0.16], [0.09, 0.20, 0.42], [0.33, 0.27, 0.17]][paint as usize % 3];
     for (x0, x1, r, c) in [(-1.75f32, 0.25f32, 1.0f32, mat), (0.05, 1.45, 0.94, mul(mat, 0.85))] {
@@ -511,8 +510,8 @@ fn wooden(l: Livery, p: &Paint, paint: u8) -> BoatModel {
         (At::Deck(0.0), cream),
     ];
     h.clad(b.geo.part(Surface::Siding), 28, &skin, Grain::Up, Wear { grime: if l == Livery::Patchwork { 1.0 } else { 0.6 }, streak: if l == Livery::Patchwork { RUST } else { DAMP }, seed: 0x300D + paint as u64 });
-    bar(b.geo.part(Surface::Trim), &h.rim(26, -0.03, 0.0), 0.11, -0.09, 0.11, mul(p.wood, 0.8));
-    h.floor(b.geo.part(Surface::Wood), -6.9, 6.6, 0.08, 0.0, 0.03, mul(p.wood, 0.95));
+    h.strake(b.geo.part(Surface::Trim), 28, -0.09, 0.11, 0.09, mul(p.wood, 0.8));
+    h.floor(b.geo.part(Surface::Wood), 28, 0.0, 0.03, mul(p.wood, 0.95));
     let line = h.end_line(1.0, 0.0, 0.03, 0.0, 14);
     let rear = h.end_line(-1.0, 0.0, 0.03, 0.0, 12);
     for (line, high) in [(line, 0.52f32), (rear, 0.46)] {
@@ -626,9 +625,9 @@ fn drifter(l: Livery, p: &Paint, paint: u8) -> BoatModel {
     let body = [p.body, [0.055, 0.085, 0.060], [0.16, 0.040, 0.030], [0.040, 0.060, 0.105]][k];
     let band = [p.accent, [0.60, 0.40, 0.11], WHITISH, p.accent][k];
     h.clad(b.geo.part(Surface::Rust), 28, &bands(&h, mul(p.accent, 0.5), p.upper, body), Grain::Up, Wear { grime: 1.0, streak: RUST, seed: 0xD21F + paint as u64 });
-    bar(b.geo.part(Surface::Trim), &h.rim(26, -0.03, 0.0), 0.13, -0.14, 0.14, mul(p.wood, 0.55));
+    h.strake(b.geo.part(Surface::Trim), 28, -0.14, 0.14, 0.10, mul(p.wood, 0.55));
     scuppers(&mut b, &h, [-6.2, 6.0], 1.7, 0.20, RUST, body, 0xD2 + paint as u64);
-    h.floor(b.geo.part(Surface::Wood), -7.3, 7.4, 0.07, 0.0, 0.03, mul(p.wood, 0.8));
+    h.floor(b.geo.part(Surface::Wood), 28, 0.0, 0.03, mul(p.wood, 0.8));
     for (e, high) in [(1.0f32, 0.66f32), (-1.0, 0.58)] {
         let line = h.end_line(e, 0.0, 0.03, 0.0, 14);
         plate(b.geo.part(Surface::Rust), &line, high, 0.05, Grain::Up, [body, mix(body, p.upper, 0.7)]);
@@ -718,12 +717,12 @@ fn steel(l: Livery, p: &Paint, paint: u8) -> BoatModel {
     let white = if l == Livery::Neon { mul([0.62, 0.60, 0.62], 0.7) } else { p.upper };
     let accent = [p.accent, [0.70, 0.30, 0.04], p.accent, [0.12, 0.34, 0.46]][k];
     h.clad(b.geo.part(Surface::Rust), 28, &bands(&h, [0.22, 0.040, 0.028], white, body), Grain::Up, Wear { grime: if l == Livery::Glass { 0.4 } else { 0.9 }, streak: RUST, seed: 0x57EE + paint as u64 });
-    bar(b.geo.part(Surface::Matte), &h.rim(26, -0.02, 0.0), 0.10, -0.16, 0.10, mul(body, 1.3));
+    h.strake(b.geo.part(Surface::Matte), 28, -0.16, 0.10, 0.07, mul(body, 1.3));
     if l != Livery::Glass {
         scuppers(&mut b, &h, [-7.0, 5.5], 1.5, 0.22, RUST, body, 0x57 + paint as u64);
     }
     let plate_gray: Rgb = [0.130, 0.165, 0.140];
-    h.floor(b.geo.part(Surface::Matte), -7.4, 7.2, 0.06, 0.0, 0.03, plate_gray);
+    h.floor(b.geo.part(Surface::Matte), 28, 0.0, 0.03, plate_gray);
     let line = h.end_line(1.0, -1.2, 0.03, 0.0, 16);
     plate(b.geo.part(Surface::Rust), &line, 0.72, 0.05, Grain::Up, [body, mix(body, white, 0.6)]);
     bar(b.geo.part(Surface::Matte), &moved(&line, -0.025, 0.0), 0.10, 0.72, 0.04, white);

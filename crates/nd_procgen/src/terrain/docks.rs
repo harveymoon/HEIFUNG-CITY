@@ -131,8 +131,9 @@ pub fn quay_beside(port: &nd_sim::ports::Port, land: &nd_sim::landscape::Landsca
 }
 
 /// Where sampans lie about a fishing port's quay, `max` of them: alongside
-/// the pier and behind the arms of its head, afloat and clear of the fishing
-/// boats' berths. Position and the bow's heading (radians).
+/// the pier, behind the arms of its head and along the bank to both sides,
+/// afloat and clear of the fishing boats' berths. Position and the bow's
+/// heading (radians).
 pub fn sampan_berths(port: &nd_sim::ports::Port, land: &nd_sim::landscape::Landscape, max: usize) -> Vec<(Vec2, f32)> {
     const LONG: f32 = 7.4;
     if !port.kind.is_fishing() {
@@ -154,6 +155,14 @@ pub fn sampan_berths(port: &nd_sim::ports::Port, land: &nd_sim::landscape::Lands
     while x < nd_sim::fishing::quay_head(port.kind) * 0.5 - 2.0 {
         spots.extend([1.0f32, -1.0].map(|side| (tip - along * off + across * side * x, across * side)));
         x += LONG;
+    }
+    for k in 1..=4 {
+        for dir in [across, -across] {
+            let at = root + dir * (off + LONG * k as f32);
+            let afloat = |t: &f32| [-3.4f32, 0.0, 3.4].iter().all(|x| land.is_water(at + along * *t + dir * *x));
+            // (A step off the bank.)
+            spots.extend((0..24).map(|t| t as f32 * 0.5).find(afloat).map(|t| (at + along * (t + 1.5), dir)));
+        }
     }
     let (l, b) = nd_sim::fishing::TRAWLER_SIZE;
     let taken = nd_sim::fishing::quay_moorings(port, land);

@@ -27,9 +27,8 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     let ochre = p.upper;
     h.clad(b.geo.part(Surface::Rust), 44, &bands(&h, mul(p.accent, 0.5), p.trim, p.body), Grain::Up, Wear { grime: 1.0, streak: RUST, seed: 0xE4B1 });
     // The guard: a shelf of timber all around, shod with iron.
-    let rim = h.rim(44, -0.06, 0.0);
-    bar(b.geo.part(Surface::Trim), &rim, 0.34, -0.34, 0.34, mul(p.wood, 0.55));
-    b.geo.lod(Lod::Near, |g| bar(g.part(Surface::Matte), &moved(&rim, 0.16, 0.0), 0.04, -0.22, 0.10, SOOT));
+    let line = h.strake(b.geo.part(Surface::Trim), 44, -0.34, 0.34, 0.23, mul(p.wood, 0.55));
+    b.geo.lod(Lod::Near, |g| bar(g.part(Surface::Matte), &moved(&line, 0.22, 0.0), 0.04, -0.05, 0.10, SOOT));
     scuppers(&mut b, &h, [-11.5, 13.0], 2.2, 0.40, RUST, p.body, 0xE4);
     for e in [-1.0f32, 1.0] {
         // A rope pudding over each end, beards of rope hanging from it.
@@ -46,7 +45,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         }
     }
     let foot = h.deck + 0.04;
-    h.floor(b.geo.part(Surface::Wood), -13.58, 13.58, 0.02, 0.0, 0.04, mul(p.wood, 0.75));
+    h.floor(b.geo.part(Surface::Wood), 44, 0.0, 0.04, mul(p.wood, 0.75));
 
     // ── the house, open at both ends ──
     let wide = |x: f32| h.half(x) - 0.16;

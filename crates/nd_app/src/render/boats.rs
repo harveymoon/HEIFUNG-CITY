@@ -237,19 +237,22 @@ pub(super) struct Wake {
     pub beam: f32,
 }
 
+/// [r46-boats] A hull is shorter and narrower where it meets the water than
+/// over all (the mean of `nd_procgen::terrain::boats`): there its foam is.
+const WATERLINE: (f32, f32) = (0.90, 0.82);
+
 /// Every boat under way on the water: ferries and freighters, trawlers
 /// and the private boats, the nearest `max` to `eye` first.
 pub(super) fn wakes(w: &World, f: f32, eye: SVec2, max: usize) -> Vec<Wake> {
     let mut out: Vec<Wake> = Vec::new();
+    let mut wake = |(at, dir): (SVec2, SVec2), speed: f32, (len, beam): (f32, f32)| out.push(Wake { at, dir, speed, len: len * WATERLINE.0, beam: beam * WATERLINE.1 });
     let tps = w.config.traffic_seconds_per_tick.max(1e-3);
     for s in w.ports.ships.values() {
         let ds = (s.s - s.prev_s).abs();
         if ds < 1e-3 {
             continue;
         }
-        let (p, d) = s.drawn(f);
-        let (len, beam) = nd_procgen::terrain::boats::boat_size(s.kind);
-        out.push(Wake { at: p, dir: d, speed: ds / tps, len, beam });
+        wake(s.drawn(f), ds / tps, nd_procgen::terrain::boats::boat_size(s.kind));
     }
     for fl in w.fishing.fleets.values() {
         for (k, boat) in fl.boats.iter().enumerate() {
@@ -258,16 +261,13 @@ pub(super) fn wakes(w: &World, f: f32, eye: SVec2, max: usize) -> Vec<Wake> {
                 nd_sim::fishing::TrawlerPhase::Fishing => nd_sim::fishing::TRAWL_MPS,
                 _ => continue,
             };
-            let (p, d) = fl.boat_drawn(k, f);
-            out.push(Wake { at: p, dir: d, speed, len: nd_sim::fishing::TRAWLER_SIZE.0, beam: nd_sim::fishing::TRAWLER_SIZE.1 });
+            wake(fl.boat_drawn(k, f), speed, nd_sim::fishing::TRAWLER_SIZE);
         }
     }
     for b in w.boats.boats.values() {
         let speed = b.speed_per_tick() / tps;
         if speed > 0.3 {
-            let (p, d) = b.drawn(f);
-            let (len, beam) = b.kind.size();
-            out.push(Wake { at: p, dir: d, speed, len, beam });
+            wake(b.drawn(f), speed, b.kind.size());
         }
     }
     out.sort_by(|a, b| a.at.distance_squared(eye).total_cmp(&b.at.distance_squared(eye)));

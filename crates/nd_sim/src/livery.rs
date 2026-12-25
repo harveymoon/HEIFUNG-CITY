@@ -134,7 +134,7 @@ impl Livery {
                 signs: &[],
             },
             Livery::Kowloon => Paint {
-                body: [0.018, 0.105, 0.058],
+                body: [0.013, 0.075, 0.043],
                 upper: [0.76, 0.76, 0.69],
                 trim: [0.70, 0.71, 0.65],
                 accent: [0.50, 0.07, 0.045],

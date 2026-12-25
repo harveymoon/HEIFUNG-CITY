@@ -43,18 +43,6 @@ pub(super) struct ShipRender {
     freighter: Option<[Handle<Mesh>; 2]>,
 }
 
-/// The pier a ferry lies at, letting people on or off (None: under way).
-fn calling(s: &Ship) -> Option<nd_sim::BuildingId> {
-    if s.docked {
-        // (Off the map there is no pier.)
-        s.to
-    } else if s.dwell > 0 && (s.home || s.s <= 0.0) {
-        Some(s.port)
-    } else {
-        None
-    }
-}
-
 /// The side of a boat at `p` heading `dir` its pier is on.
 fn pier_side(port: &Port, p: SVec2, dir: SVec2) -> Side {
     Side::of(((port.pier[0] + port.pier[1]) * 0.5 - p).dot(SVec2::new(-dir.y, dir.x)))
@@ -152,7 +140,7 @@ pub(super) fn sync_ferries(mut yard: Yard, mut st: ResMut<ShipRender>) {
     for id in ids {
         let w = &yard.sim.world;
         let Some(s) = w.ports.ships.get(id) else { continue };
-        let pier = calling(s);
+        let pier = s.at_pier();
         let (p, dir) = s.drawn(f);
         let side = pier.and_then(|b| w.ports.port_of(b)).map(|port| pier_side(port, p, dir));
         let was = drawn.get(&id).map(|b| b.look);

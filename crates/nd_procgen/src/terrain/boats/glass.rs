@@ -43,7 +43,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     let paint = [(At::Water(-1.2), SOOT), (At::Water(-0.5), SOOT), (At::Water(0.02), SOOT), (At::Water(0.16), SOOT), (At::Water(0.16), p.accent), (At::Water(0.34), p.accent), (At::Water(0.34), white), (At::Deck(-0.3), white), (At::Deck(0.0), white)];
     h.clad(&mut skin, 34, &paint, Grain::Up, Wear { grime: 0.25, streak: DAMP, seed: 0x61A5 });
     let mut top = Geometry::default();
-    h.floor(top.part(Surface::Matte), -12.7, 12.7, 0.03, 0.0, 0.03, mul(p.trim, 0.8));
+    h.floor(top.part(Surface::Matte), 34, 0.0, 0.03, mul(p.trim, 0.8));
     bar(top.part(Surface::Trim), &h.rim(30, 0.02, 0.0), 0.05, 0.0, 0.07, p.trim);
     // A strip of light along each hull.
     for s in [1.0f32, -1.0] {

@@ -992,6 +992,18 @@ impl Ship {
         self.pose_at(self.s)
     }
 
+    /// [r46-boats] The dock whose pier it lies at, letting people or goods on
+    /// and off: none under way, casting off, or at a town off the map.
+    pub fn at_pier(&self) -> Option<BuildingId> {
+        if self.dwell == 0 || self.s != self.prev_s {
+            None
+        } else if self.kind.is_ferry() && self.docked && !self.home {
+            self.to
+        } else {
+            Some(self.port)
+        }
+    }
+
     /// [r25-flagsb] (PT30-14) Where it is drawn at the fraction `f` of the
     /// way from last tick to this one: on its path, off it by as much as
     /// keeps it clear of other hulls.

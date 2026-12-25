@@ -936,3 +936,28 @@ fn a_lines_boats_look_like_its_first_terminals_district_or_what_its_card_says() 
     assert_eq!(again.port_of(first).unwrap().livery, Some(Livery::Steam));
     assert_eq!(w.set_dock_livery(first, None), Ok(Livery::Kowloon), "like the district again");
 }
+
+/// [r46-boats] A ferry is at a pier only while it lies still beside it: not
+/// on its way back, though it has "docked" by then.
+#[test]
+fn a_ferry_is_at_a_pier_only_while_it_lies_there() {
+    let (mut w, a, b) = two_terminals();
+    w.clock = SimClock::starting_at(1, 10, 0);
+    let mut minds = IdleMind;
+    let (mut called, mut sailing_back) = (std::collections::BTreeSet::new(), 0);
+    for _ in 0..360 {
+        w.tick(&mut minds);
+        for s in w.ports.ships.values() {
+            let Some(at) = s.at_pier() else {
+                sailing_back += (s.docked && s.to.is_some()) as u32;
+                continue;
+            };
+            called.insert((at, s.docked));
+            let [root, tip] = w.ports.port_of(at).unwrap().pier;
+            let off = crate::geom::project_on_segment(s.drawn(1.0).0, root, tip).1.distance(s.drawn(1.0).0);
+            assert!(s.s == s.prev_s && off < 25.0, "said to be at a pier {off:.0} m away");
+        }
+    }
+    assert!([a, b].iter().all(|x| called.iter().any(|(y, _)| x == y)) && called.iter().any(|(_, docked)| *docked), "{called:?}");
+    assert!(sailing_back > 0, "none seen on its way back");
+}
