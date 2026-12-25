@@ -502,6 +502,30 @@ mod tests {
         assert!(s.contains("max(ND_PLANT_CALM, 1.0 - ND_PLANT_LOUD / max(loud, 1e-4))"));
     }
 
+    /// [r45-crew] A Mac's graphics take at most 16 samplers in one shader, and a
+    /// material with more does not come up there at all. The camera brings 4 (two
+    /// for shadows, the transmission texture, the sky's light), Bevy's own
+    /// `StandardMaterial` 6: what ours add has to fit beside them.
+    #[test]
+    fn every_material_fits_into_a_macs_sixteen_samplers() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/render");
+        let (mut materials, mut most) = (0, 0);
+        for file in std::fs::read_dir(dir).expect("src/render").flatten().map(|d| d.path()).filter(|p| p.extension().is_some_and(|e| e == "rs")) {
+            let text = std::fs::read_to_string(&file).expect("a source file");
+            let mut lines = text.lines();
+            while let Some(l) = lines.next() {
+                if !l.starts_with("#[derive(") || !l.contains("AsBindGroup") {
+                    continue;
+                }
+                let own = lines.by_ref().take_while(|l| *l != "}").filter(|l| l.trim_start().starts_with("#[sampler(")).count();
+                assert!(own <= 16 - 4 - 6, "{}: a material with {own} samplers of its own", file.display());
+                materials += 1;
+                most = most.max(own);
+            }
+        }
+        assert!(materials >= 10 && most >= 3, "the scan finds them: {materials} materials, at most {most} samplers");
+    }
+
     /// [r36-tex] The fork with its marked blocks (`// [r36-tex]` to
     /// `// [r36-tex] end`) taken out is, line for line, the `pbr_fragment.wgsl`
     /// of the bevy_pbr in Cargo.lock, so a Bevy upgrade fails here instead of
