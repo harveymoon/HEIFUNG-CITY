@@ -43,9 +43,10 @@
 //! under the sky's faint light a glossy leaf showed as a grey speckle.
 
 use bevy::asset::uuid_handle;
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline, MeshPipelineKey};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::shader::{Shader, ShaderRef};
 
 use super::cutaway::{cut_wgsl, CutParams};
@@ -95,6 +96,23 @@ impl MaterialExtension for Foliage {
     }
     fn prepass_fragment_shader() -> ShaderRef {
         FOLIAGE_PREPASS_SHADER.into()
+    }
+
+    fn specialize(_: &MaterialExtensionPipeline, d: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialExtensionKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        say_multisampled(d, key.mesh_key);
+        Ok(())
+    }
+}
+
+/// [r46-trees] Tell a prepass that its picture is multisampled, as Bevy tells
+/// the main pass (`MULTISAMPLED`): the two have to drop the same fragments
+/// (`dither_at`), and Low has a prepass in heat vision.
+pub(super) fn say_multisampled(d: &mut RenderPipelineDescriptor, key: MeshPipelineKey) {
+    if key.msaa_samples() > 1 && d.vertex.shader_defs.contains(&"PREPASS_PIPELINE".into()) {
+        d.vertex.shader_defs.push("MULTISAMPLED".into());
+        if let Some(f) = d.fragment.as_mut() {
+            f.shader_defs.push("MULTISAMPLED".into());
+        }
     }
 }
 
@@ -407,9 +425,16 @@ fn lod_gone(plant: vec2<f32>) -> bool {
 
 // A dither threshold 0..1 at a pixel (interleaved gradient noise), moved
 // every frame (`frame`), so TAA blends a dissolve instead of showing a
-// fixed screen-door pattern.
+// fixed screen-door pattern. [r46-trees] In a multisampled picture (Low)
+// nothing blends one frame with the next: there it stands still, or every
+// plant on its way over to its pictures flickers.
 fn dither_at(frag: vec2<f32>, frame: u32) -> f32 {
-    let f = floor(frag) + vec2<f32>(5.588238, 5.588238) * f32(frame % 64u);
+#ifdef MULTISAMPLED
+    let step = 0u;
+#else
+    let step = frame % 64u;
+#endif
+    let f = floor(frag) + vec2<f32>(5.588238, 5.588238) * f32(step);
     return fract(52.9829189 * fract(dot(f, vec2<f32>(0.06711056, 0.00583715))));
 }
 
@@ -507,16 +532,29 @@ fn over_drop(mark: f32, frag: vec2<f32>, frame: u32) -> bool {
 
 // Whether the leaves at a place of the atlas turn in autumn
 // (`trees::LeafCell::evergreen`: the tropical, conifer and frond cells stay
-// green). (A crown's middle has its u one atlas to the left:
-// `LeafCell::in_core`.)
+// green). (A marked leaf has its u one atlas to either side:
+// `LeafCell::unmarked`.)
 fn turns(uv: vec2<f32>) -> bool {
-    let cell = u32(clamp(floor(select(uv.x, uv.x + 1.0, uv.x < 0.0) * 4.0), 0.0, 3.0)) + 4u * u32(clamp(floor((1.0 - uv.y) * 2.0), 0.0, 1.0));
+    let cell = u32(clamp(floor(fract(uv.x) * 4.0), 0.0, 3.0)) + 4u * u32(clamp(floor((1.0 - uv.y) * 2.0), 0.0, 1.0));
     return (TURNING & (1u << cell)) != 0u;
 }
 
 // An instanced plant's tint (its mesh tag; none: as it is).
 fn tint_of(tag: u32) -> vec3<f32> {
     return select(vec3<f32>(f32(tag & 255u), f32((tag >> 8u) & 255u), f32((tag >> 16u) & 255u)) / 128.0, vec3<f32>(1.0), tag == 0u);
+}
+
+// What of it a leaf at a place of the atlas takes: none if it is dead
+// (`trees::LeafCell::own_color`).
+fn leaf_tint(tag: u32, uv: vec2<f32>) -> vec3<f32> {
+    return select(tint_of(tag), vec3<f32>(1.0), uv.x > 1.0);
+}
+
+// The color of such a leaf (`c`: its own times the atlas's): the atlas's light
+// and dark, not its hue, which is divided by a green leaf's (a dead frond's
+// brown rib came out pink).
+fn own_look(c: vec3<f32>, own: vec3<f32>) -> vec3<f32> {
+    return own * dot(c / max(own, vec3<f32>(0.001)), vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
 // The autumn of a plant (`turning`: of a kind that turns): the tone its leaves
@@ -607,7 +645,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex.tangent, vertex.instance_index);
 #endif
 #ifdef VERTEX_COLORS
-    out.color = vec4<f32>(in_autumn(col.rgb * tint_of(mesh_functions::get_tag(vertex.instance_index)), autumn_of(turns(uv), plant)), mark);
+    out.color = vec4<f32>(in_autumn(col.rgb * leaf_tint(tag, uv), autumn_of(turns(uv), plant)), mark);
 #endif
 #ifdef VERTEX_OUTPUT_INSTANCE_INDEX
     out.instance_index = vertex.instance_index;
@@ -671,6 +709,13 @@ fn fragment(vin: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragmen
     var out: FragmentOutput;
     // (Unlit: heat vision's and the data layers' flat stand-ins.)
     if (pbr_input.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
+#ifdef VERTEX_UVS_A
+#ifdef VERTEX_COLORS
+        if in.uv.x > 1.0 {
+            pbr_input.material.base_color = vec4<f32>(own_look(pbr_input.material.base_color.rgb, in.color.rgb), pbr_input.material.base_color.a);
+        }
+#endif
+#endif
         out.color = apply_pbr_lighting(pbr_input);
         if foliage.wind.w > 0.5 {
             out.color = vec4<f32>(out.color.rgb + leaf_glow(pbr_input.material.base_color.rgb, pbr_input.N, in.world_position, in.position.xy), out.color.a);
@@ -1026,7 +1071,7 @@ mod tests {
     use super::*;
 
     /// The shared WGSL (wind, plant, crossfade, tint) parses and
-    /// validates on its own.
+    /// validates on its own, in a multisampled picture and in any other.
     #[test]
     fn the_foliage_wgsl_parses_and_validates() {
         let src = format!(
@@ -1036,18 +1081,22 @@ mod tests {
     if lod_drop(p.xy, p.xy, 3u) || lod_gone(p.zw) || range_drop(p.xy, 5, 3u) || c < 0.2 {{ discard; }}
     let w = wind_at(vec3(0.0, 1.0, 0.0), 0.3, p.xy, 1.0, p.xyz, 1.0);
     if over_drop(gone_over(3u, p.xyz, p.xyz), p.xy, 3u) {{ discard; }}
-    return vec4(in_autumn(w * tint_of(16843009u), autumn_of(turns(p.xy), p.zw)), 1.0);
+    return vec4(in_autumn(w * leaf_tint(16843009u, p.xy), autumn_of(turns(p.xy), p.zw)), 1.0);
 }}",
             common_wgsl().replace("#{MATERIAL_BIND_GROUP}", "2")
         );
-        let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
+        for defs in [&["MULTISAMPLED"][..], &[]] {
+            let src = preprocess(&src, defs);
+            let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
+        }
     }
 
-    /// [r36-trees] (fix pass) Every leaf cell's solid patch (where a
-    /// crown's core takes its UVs, `trees::LeafCell::solid`) lies inside
-    /// the atlas's leaves, opaque all over with 3 texels to spare, so a
-    /// core never goes see-through (a rebuilt atlas must move them).
+    /// [r36-trees] (fix pass) Every leaf cell's solid patch
+    /// (`trees::LeafCell::solid`: where the undergrowth's thin stems and
+    /// blades take their UVs) lies inside the atlas's leaves, opaque all over
+    /// with 3 texels to spare, so none goes see-through (a rebuilt atlas must
+    /// move them). (A crown's core wears `LeafCell::dense`, tested there.)
     #[test]
     fn leaf_cells_solid_patches_are_opaque() {
         use nd_procgen::trees::LeafCell;

@@ -35,6 +35,9 @@ const STEP: f32 = 0.5;
 /// leans as fast at 30 fps as at 144. 0.075 s is the old fifth a frame at
 /// 60 fps.
 pub(super) const LEAN_TAU: f32 = 0.075;
+/// [r45-apart] How long one that has pulled in takes to come to stand along the
+/// curb (seconds of the game, the time to close ~63% of the gap).
+const CURB_TAU: f32 = 0.8;
 
 /// One vehicle's following state and what it was drawn with.
 #[derive(Clone, Copy, Debug, Default)]
@@ -179,6 +182,26 @@ impl Follow {
         };
         Follow { front, rear, trailer, motion, heading: hb, centre: mid, steer, hitch, lean }
     }
+
+    /// [r45-apart] It stands at the curb since `secs` more: its back comes in
+    /// after its nose until it stands along the curb, facing `heading`. (Its
+    /// front axle moves over to the curb and stops there; only dragged behind
+    /// that, a car stood across the curb at up to 50 degrees for as long as it
+    /// stayed, with its tail in the lane, and a truck's trailer beside it.)
+    pub(crate) fn settle(&mut self, heading: f32, gear: &Gear, secs: f32) {
+        let k = 1.0 - (-secs.max(0.0) / CURB_TAU).exp();
+        let turned = |h: f32| wrap(h + wrap(heading - h) * k);
+        (self.motion, self.heading) = (turned(self.motion), turned(self.heading));
+        (self.steer, self.hitch) = (wrap(self.motion - self.heading), self.hitch * (1.0 - k));
+        // Around its front axle, which stays where it is.
+        let along = dir(self.heading);
+        self.rear = self.front - along * gear.wheelbase();
+        self.centre = self.rear - along * gear.rear;
+        if let Some(j) = gear.joint {
+            let king = self.centre + along * j.pivot;
+            self.trailer = Some(king - dir(self.heading + self.hitch) * (j.pivot - j.axle).max(0.5));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -250,6 +273,27 @@ mod tests {
         let coarse = round(&g, 12.0, 3.0, 5.0);
         let (a, b) = (fine.last().unwrap(), coarse.last().unwrap());
         assert!(a.centre.distance(b.centre) < 0.3 && wrap(a.heading - b.heading).abs() < 0.05, "{a:?} vs {b:?}");
+    }
+
+    /// [r45-apart] Its front moves over to the curb and stops: a moment later the
+    /// whole vehicle stands along the curb, a trailer too, and it stays there.
+    #[test]
+    fn one_that_pulled_in_stands_along_the_curb() {
+        let truck = Gear { front: 7.5, rear: 3.5, joint: Some(nd_procgen::vehicles::Joint { pivot: 3.8, axle: -6.0 }), ..car() };
+        for gear in [car(), truck] {
+            let mut f = Follow::step(None, Vec2::ZERO, 0.0, &gear, 0.0, false, 0.05);
+            for k in 1..=100 {
+                let over = 2.1 * (k as f32 / 10.0).min(1.0);
+                f = Follow::step(Some(&f), Vec2::new(0.0, over), 0.0, &gear, 0.0, false, 0.05);
+                if k == 10 {
+                    assert!(f.heading > 0.3, "it turns in with its nose first: {:.2}", f.heading);
+                }
+                f.settle(0.0, &gear, 0.05);
+            }
+            assert!(f.heading.abs() < 0.02 && f.hitch.abs() < 0.02 && f.steer.abs() < 0.02, "along the curb: {f:?}");
+            assert!(f.centre.distance(Vec2::new(0.0, 2.1)) < 0.05, "where the simulation has it: {:?}", f.centre);
+            assert!(f.trailer.is_none_or(|t| (t.y - 2.1).abs() < 0.2), "its trailer too: {:?}", f.trailer);
+        }
     }
 
     #[test]

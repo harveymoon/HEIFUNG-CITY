@@ -34,6 +34,9 @@ const SIREN_CLEAR: f32 = 60.0;
 /// How far right a car pulls over: into the gutter of a kerb lane (onto
 /// the lane line of an inner one: `SIREN_PULL_ASIDE`).
 const SIREN_PULL_KERB: f32 = 2.2;
+/// [r45-apart] Beside parked cars (or, in an inner lane, beside someone who has
+/// not pulled over) there is no more room than this.
+const SIREN_PULL_BESIDE: f32 = 0.2;
 /// How hard a car pulling aside for a siren brakes (m/s per s), the crawl
 /// it slows to, and how close the siren must be before it stops outright.
 const SIREN_YIELD_BRAKE: f32 = 3.0;
@@ -56,6 +59,8 @@ const KERB_SIDE: f32 = LANE_WIDTH * 0.5 + 1.3;
 const PASS_SPEED: f32 = 11.0;
 const KERB_SPEED: f32 = 4.5;
 const SQUEEZE_SPEED: f32 = 3.0;
+/// [r45-apart] Down the middle past those who have made what room they can.
+const AISLE_SPEED: f32 = 6.0;
 const JUNCTION_SPEED: f32 = 6.5;
 /// Braking (m/s per s) planned for the slow approach to a red.
 const JUNCTION_BRAKE: f32 = 2.5;
@@ -250,8 +255,8 @@ impl Traffic {
             }
         }
         // The kerb: only from the kerb lane of a street, past standing or
-        // crawling traffic (not at speed past moving cars).
-        if lane.right.is_none() && !lane.highway && b.v < 4.0 {
+        // crawling traffic (not at speed past moving cars, nor through parked ones).
+        if lane.right.is_none() && !lane.highway && b.v < 4.0 && !self.parked_between(c.route[c.idx], from, end) {
             return Some((OffLawMove::Kerb, KERB_SIDE));
         }
         None
@@ -307,10 +312,11 @@ impl Traffic {
                             let v = if mode == OffLawMove::Kerb { KERB_SPEED } else { PASS_SPEED.max(self.cars[b].v + 4.0) };
                             plan.cap = Some(plan.cap.map_or(v, |c: f32| c.min(v)));
                         }
-                        None if c.siren && plan.held >= SQUEEZE_AFTER => {
+                        None if c.siren && (plan.held >= SQUEEZE_AFTER || self.made_room(b)) => {
                             plan.mode = OffLawMove::Squeeze;
-                            plan.target = -LANE_WIDTH * 0.4;
-                            plan.cap = Some(plan.cap.map_or(SQUEEZE_SPEED, |c: f32| c.min(SQUEEZE_SPEED)));
+                            plan.target = -LANE_WIDTH * 0.5;
+                            let v = if self.made_room(b) { AISLE_SPEED } else { SQUEEZE_SPEED };
+                            plan.cap = Some(plan.cap.map_or(v, |c: f32| c.min(v)));
                         }
                         None => {
                             plan.mode = OffLawMove::Wait;
@@ -355,6 +361,13 @@ impl Traffic {
         }
         // [driving] Everyone else past crashes pushed to the edge.
         self.plan_hazard_passes(dt);
+    }
+
+    /// [r45-apart] Has this driver stopped for a siren as far to the side as the
+    /// cars parked there let them?
+    fn made_room(&self, id: CarId) -> bool {
+        let c = &self.cars[id];
+        c.lateral >= SIREN_PULL_BESIDE && c.v < SIREN_YIELD_CRAWL + 0.5
     }
 
     /// Something (not pulled over) still overlaps this car along its lane.
@@ -450,7 +463,7 @@ impl Traffic {
                     }
                 }
             }
-            if sc.drive.offlaw.mode == OffLawMove::Overtake && lane.left.is_none() {
+            if matches!(sc.drive.offlaw.mode, OffLawMove::Overtake | OffLawMove::Squeeze) && lane.left.is_none() {
                 if let Some(opp) = self.net.opposing(lane) {
                     let ol = &self.net.lanes[opp as usize];
                     for &o in &ol.cars {
@@ -483,15 +496,21 @@ impl Traffic {
             }
         }
         for (id, d) in pull {
-            let lane_kerb = {
+            let (lane_kerb, aside) = {
                 let c = &self.cars[id];
-                self.net.lanes[c.route[c.idx] as usize].right.is_none()
+                let (here, tail) = (c.route[c.idx], c.s - c.length());
+                let right = self.net.lanes[here as usize].right;
+                // Someone beside it there who has not moved over.
+                let beside = |l: LaneId| self.net.lanes[l as usize].cars.iter().map(|&o| &self.cars[o]).any(|o| o.lateral < PULLED_OVER && o.s > tail && o.s - o.length() < c.s);
+                let full = right.map_or_else(|| self.parked_between(here, tail, c.s), beside);
+                let free = if right.is_none() { SIREN_PULL_KERB } else { SIREN_PULL_ASIDE };
+                (right.is_none(), if full { SIREN_PULL_BESIDE } else { free })
             };
             let c = &mut self.cars[id];
             if c.siren || c.offlaw() || c.crashed() || c.in_stunt() || c.entering || c.hold > 0.0 || !pulls_over(&c.drive.profile) {
                 continue;
             }
-            c.lateral = c.lateral.max(if lane_kerb { SIREN_PULL_KERB } else { SIREN_PULL_ASIDE });
+            c.lateral = c.lateral.max(aside);
             // Slow to a crawl as a driver would, braking firmly but not
             // stopping dead (a car snapped from 13 to 2 m/s was run into by
             // the one behind once the siren had passed); with the siren
@@ -617,6 +636,41 @@ mod tests {
             }
         }
         assert!(!seen_overtake_with_traffic, "never out on the opposing lane with a car right there");
+    }
+
+    /// [r45-apart] Beside parked cars drivers make what little room there is, nobody
+    /// drives into the row, and the siren comes through down the middle.
+    #[test]
+    fn beside_parked_cars_drivers_make_a_little_room_and_the_siren_comes_through() {
+        let roads = street(500.0);
+        let mut t = Traffic::default();
+        t.rebuild(&roads);
+        let y = 0.5 * LANE_WIDTH;
+        let mut cars = Vec::new();
+        for k in 0..6 {
+            let c = send(&mut t, &roads, Vec2::new(-250.0 + 30.0 * k as f32, y), Vec2::new(450.0, y));
+            let mut p = DriverProfile::professional(k as f32 * 0.1);
+            p.speed = 0.5;
+            t.cars[c].drive.profile = p;
+            cars.push(c);
+        }
+        let lane = t.cars[cars[0]].route[0];
+        t.parked.lanes.insert(lane, (0..150).map(|k| 6.5 * k as f32).map(|s| (s, s + 4.8)).collect());
+        for _ in 0..8 {
+            t.step(1.0, 4);
+        }
+        let siren = send(&mut t, &roads, Vec2::new(-330.0, y), Vec2::new(450.0, y));
+        t.cars[siren].siren = true;
+        t.cars[siren].drive.profile = DriverProfile::professional(0.3);
+        let mut aside: f32 = 0.0;
+        for _ in 0..60 {
+            t.step(1.0, 4);
+            aside = cars.iter().map(|&c| t.cars[c].lateral).fold(aside, f32::max);
+        }
+        assert!(aside > SIREN_PULL_BESIDE * 0.9 && aside < SIREN_PULL_BESIDE + 0.05, "a little to the side: {aside:.2} m");
+        let s = &t.cars[siren];
+        let behind = cars.iter().filter(|&&c| t.cars[c].pos.x < s.pos.x).count();
+        assert!(behind >= 4, "it got past them: {behind} of 6 behind it");
     }
 
     #[test]

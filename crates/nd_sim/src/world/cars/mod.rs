@@ -28,6 +28,7 @@ use crate::vehicle::{CarEvent, CarPlace, Errand, OwnedCar, ParkKind, ParkSpot, V
 
 mod kerbs;
 pub(in crate::world) use kerbs::{PARKED_HALF_LEN, SQUEEZE_REACH, SQUEEZE_SLOT};
+use kerbs::PARKED_HALF_WIDTH;
 mod parking;
 #[cfg(test)]
 pub(in crate::world) use parking::{fill_band, parking_band};

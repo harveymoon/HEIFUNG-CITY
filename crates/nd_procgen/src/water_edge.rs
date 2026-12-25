@@ -906,12 +906,34 @@ mod tests {
             let (palette, mut g) = (Palette::default(), Geometry::default());
             water_edges(&w, &palette, &mut g);
             let m = g.part(Surface::Dirt);
-            let own = [crate::terrain::bed_color(&w.landscape, &palette), mul(SHORE_SAND, 0.5)].map(rgba);
-            // (All of a triangle under the water: a bank comes down to its foot there.)
-            let bed: Vec<usize> = m.indices.chunks(3).filter(|t| t.iter().all(|&i| m.positions[i as usize][1] < WATER_LEVEL - 0.7)).map(|t| t[0] as usize).collect();
-            let other: Vec<_> = bed.iter().filter(|&&i| !own.contains(&m.colors[i])).map(|&i| (m.positions[i], m.colors[i])).collect();
-            println!("{preset:?}: {} triangles of the bed", bed.len());
-            assert!(bed.len() > 200 && other.is_empty(), "{preset:?}: {} of {} triangles of the bed in another color, {:?}", other.len(), bed.len(), other.first());
+            // What looks up, by its corners.
+            let bin = |x: f32, y: f32| ((x * 50.0).round() as i32, (y * 50.0).round() as i32);
+            let mut at: HashMap<(i32, i32), Vec<(f32, [f32; 4])>> = HashMap::new();
+            for (k, p) in m.positions.iter().enumerate().filter(|(k, _)| m.normals[*k][1] > 0.5) {
+                at.entry(bin(p[0], p[2])).or_default().push((p[1], m.colors[k]));
+            }
+            let probe = TerrainProbe::new(&w);
+            let shore = CutShore::new(&w, &probe, probe.cut_shore());
+            let (mud, sand) = (rgba(crate::terrain::bed_color(&w.landscape, &palette)), rgba(mul(SHORE_SAND, 0.5)));
+            // Where the bed ends and the ground's own begins: all along the far
+            // side of every strip.
+            let (mut rims, mut bare, mut other) = (0, 0, Vec::new());
+            for e in shore.edges.iter().filter(|e| e.foot < e.pc.width - 0.05) {
+                for s in shore.bends(e).0 {
+                    let (p, h) = (CutShore::point(&e.pc, s, e.pc.width), shore.height(e, s, e.pc.width));
+                    let (x, y) = bin(p.x, p.y);
+                    let here: Vec<[f32; 4]> = (-1..=1).flat_map(|j| (-1..=1).map(move |i| (x + i, y + j))).filter_map(|c| at.get(&c)).flatten().filter(|(z, _)| (z - h).abs() < 0.03).map(|(_, c)| *c).collect();
+                    rims += 1;
+                    if here.is_empty() {
+                        bare += 1;
+                    } else if !here.contains(if e.beach { &sand } else { &mud }) {
+                        other.push((p, h, here[0]));
+                    }
+                }
+            }
+            println!("{preset:?}: {rims} places along the beds' far sides, {bare} without a face");
+            assert!(rims > 200 && bare * 20 < rims, "{preset:?}: {bare} of {rims} without a face");
+            assert!(other.is_empty(), "{preset:?}: {} of {rims} in another color than the ground's bed, {:?}", other.len(), other.first());
         }
     }
 

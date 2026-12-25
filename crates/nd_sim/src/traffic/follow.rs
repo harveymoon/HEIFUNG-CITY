@@ -30,19 +30,21 @@ impl Traffic {
     /// tail right at the start of the exit as no room.
     pub(super) fn exit_blocked(&self, conn: &Lane, exit: LaneId, strict: bool, me: &Car) -> bool {
         let el = &self.net.lanes[exit as usize];
-        let queue: f32 = el.cars.iter().map(|&c| &self.cars[c]).filter(|c| !std::ptr::eq(*c, me)).map(|c| c.length() + IDM_MIN_GAP).sum();
-        let last = self.tail_on(exit, me).map(|c| &self.cars[c]);
+        // ([r45-apart] One that reaches back over it from beyond takes up its end.)
+        let over = self.tail_over(exit, me).map_or(0.0, |(tail, _)| el.length - tail.max(0.0));
+        let queue: f32 = over + el.cars.iter().map(|&c| &self.cars[c]).filter(|c| !std::ptr::eq(*c, me)).map(|c| c.length() + IDM_MIN_GAP).sum::<f32>();
+        let last = self.last_on(exit, me).map(|(tail, c)| (tail, self.cars[c].v));
         // Its tail is at the very start and the lane is packed, or that
         // tail is not moving off.
-        let blocked = last.is_some_and(|c| c.s < c.length() + IDM_MIN_GAP + 1.0 && (queue > el.length - conn.length || (strict && c.v < 0.5)));
-        let tail_near = last.is_some_and(|c| c.s < c.length() + 0.5);
+        let blocked = last.is_some_and(|(tail, v)| tail < IDM_MIN_GAP + 1.0 && (queue > el.length - conn.length || (strict && v < 0.5)));
+        let tail_near = last.is_some_and(|(tail, _)| tail < 0.5);
         if strict && !conn.cars.is_empty() {
             // Room left at the start of the exit for the cars already in
             // the junction heading there, while its tail stands: counting
             // only the exit's own queue let a run of cars into the box
             // behind one another, and the last of them stood in it.
             let in_box: f32 = conn.cars.iter().map(|&c| self.cars[c].length() + IDM_MIN_GAP).sum();
-            if last.is_some_and(|c| c.v < 0.5 && c.s - c.length() < in_box + CAR_LENGTH + IDM_MIN_GAP) {
+            if last.is_some_and(|(tail, v)| v < 0.5 && tail < in_box + CAR_LENGTH + IDM_MIN_GAP) {
                 return true;
             }
         }
@@ -70,9 +72,8 @@ impl Traffic {
             if lane.is_connector() && (!lane.green || lane.blocked || lane.rail_closed) {
                 return room;
             }
-            if let Some(t) = self.tail_on(l, car) {
-                let t = &self.cars[t];
-                return room + (t.s - t.length()).max(0.0);
+            if let Some((tail, _)) = self.last_on(l, car) {
+                return room + tail.max(0.0);
             }
             room += lane.length;
             if room >= need {
@@ -192,9 +193,8 @@ impl Traffic {
                     }
                 }
             }
-            if let Some(first) = self.tail_on(next, car) {
-                let lead = &self.cars[first];
-                return (dist + lead.s - lead.length(), lead.v, Wait::Leader, run, None);
+            if let Some((tail, first)) = self.last_on(next, car) {
+                return (dist + tail, self.cars[first].v, Wait::Leader, run, None);
             }
             dist += nl.length;
             if dist > LOOKAHEAD {

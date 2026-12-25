@@ -848,7 +848,10 @@ pub(super) fn sync_cars(
         let road = !car.bay && !vr.quay_bays.contains_key(id) && car.drive.stunt.is_none();
         match (road, vr.gears.get(id).copied()) {
             (true, Some((gear, bike))) => {
-                let fl = super::vehicle_pose::Follow::step(vr.poses.get(id), pos, heading, &gear, car.v, bike, dt);
+                let mut fl = super::vehicle_pose::Follow::step(vr.poses.get(id), pos, heading, &gear, car.v, bike, dt);
+                if car.entering && !sim.paused {
+                    fl.settle(heading, &gear, dt * crate::sim::SPEEDS[sim.speed_index].1);
+                }
                 pos = fl.centre;
                 heading = fl.heading;
                 lean = fl.lean;

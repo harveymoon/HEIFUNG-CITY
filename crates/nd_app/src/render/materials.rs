@@ -468,6 +468,51 @@ mod tests {
         assert_eq!(with_wetness(wet, 0.0), surface_code(Surface::Asphalt));
     }
 
+    /// [r45-crew] Between two models of a thing TAA sees each pixel show both in
+    /// their right shares: the pattern of `visibility_range_dither` moves with the
+    /// eight jitters, and the two models never leave a pixel empty or fill it twice.
+    #[test]
+    fn a_changeover_is_a_dissolve() {
+        let s = include_str!("pbr_functions_city.wgsl");
+        for part in ["view_bindings::view.clip_from_view[2].xy * view_bindings::view.viewport.zw * 0.5", "moved == 0 && jitter.y > 0.1", "(threshold + 16 + moved) & 15"] {
+            assert!(s.contains(part), "{part}");
+        }
+        // Bevy's `prepare_taa_jitter`; its y turns over on the way to the view.
+        let sixth = 1.0f32 / 6.0;
+        let jitters = [(0.0f32, 0.0f32), (0.0, -sixth), (-0.25, sixth), (0.25, -0.3888889), (-0.375, -0.0555556), (0.125, 0.2777778), (-0.125, -0.2777778), (0.375, 0.0555556)];
+        for level in 1..16 {
+            for still in 0..16 {
+                let mut shown = 0;
+                for (x, y) in jitters {
+                    let moved = (x * 16.0).round() as i32;
+                    let moved = if moved == 0 && -y > 0.1 { 8 } else { moved };
+                    let threshold = (still + 16 + moved) & 15;
+                    let going = level + threshold < 16;
+                    let coming = 1 + (level - 16) + threshold > 0;
+                    assert!(going != coming, "level {level}, threshold {threshold}");
+                    shown += going as i32;
+                }
+                let want = 8.0 * (16 - level) as f32 / 16.0;
+                assert!((shown as f32 - want).abs() <= 0.5, "level {level}, pixel {still}: {shown} of 8 frames, wanted {want}");
+            }
+        }
+    }
+
+    /// [r45-crew] Oil, patches and tar seams on a dry street are dark, not white:
+    /// none is so much smoother than the asphalt that it mirrors the sun.
+    #[test]
+    fn dry_marks_do_not_mirror_the_sun() {
+        let from = PBR_FRAGMENT_CITY.find("// Oil drips: one blob").expect("the stains");
+        let to = from + PBR_FRAGMENT_CITY[from..].find("let wet = ").expect("the rain's part");
+        let rough: Vec<f32> = PBR_FRAGMENT_CITY[from..to]
+            .split("o.rough *= mix(1.0, ")
+            .skip(1)
+            .map(|s| s.split(',').next().unwrap().trim().parse().expect("a number"))
+            .collect();
+        assert_eq!(rough.len(), 3, "oil, patches, seams: {rough:?}");
+        assert!(rough.iter().all(|r| (0.8..1.0).contains(r)), "{rough:?}");
+    }
+
     /// [r43-light] No plant is louder than the rule allows, whatever green its
     /// builder tinted it (the numbers read from the shader): a campus lawn's
     /// pure green comes out about as calm as the open grass.

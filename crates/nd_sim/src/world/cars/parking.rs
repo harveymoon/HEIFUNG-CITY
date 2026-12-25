@@ -2,6 +2,8 @@
 //! when the streets change.
 
 use super::*;
+use crate::services::{UnitKind, UnitState};
+use crate::traffic::SceneZone;
 
 /// [r2-traffic] Which band of fullness a car park is in: the cars drawn on
 /// it (baked into its mesh, `parking_visual`) are redrawn when it changes.
@@ -47,6 +49,7 @@ impl World {
         if spot.kind.on_street() && spot.slot != u16::MAX {
             if let Some(seg) = spot.segment {
                 self.vehicles.kerbs.entry(seg).or_default().insert((spot.side, spot.slot), vid);
+                self.parked_along(seg);
             }
         }
         if let Some(c) = self.citizens.get_mut(owner).filter(|c| c.car == Some(vid)) {
@@ -72,12 +75,108 @@ impl World {
                     m.remove(&(spot.side, spot.slot));
                 }
             }
+            if let Some(seg) = spot.segment {
+                self.parked_along(seg);
+            }
         }
         let owner = self.vehicles.cars[vid].owner;
         if let Some(c) = self.citizens.get_mut(owner).filter(|c| c.car == Some(vid)) {
             c.parked_at = None;
         }
         Some(spot)
+    }
+
+    /// [r45-apart] Who stands along the streets, for the vehicles beside them
+    /// (`Traffic::parked`): kept up by `park_at` and `unpark`, looked up here where
+    /// a cab, a food truck or a police car came or went, and everywhere after a load
+    /// or when the lanes were laid anew.
+    pub(in crate::world) fn parked_in_lanes(&mut self) {
+        let others = self.others_at_curbs();
+        let laid = self.traffic.net.version;
+        let parked = &mut self.traffic.parked;
+        let mut streets: Vec<SegmentId> = Vec::new();
+        if !std::mem::replace(&mut self.vehicles.kerbs_told, true) || parked.laid != laid {
+            parked.lanes.clear();
+            streets.extend(self.vehicles.kerbs.keys());
+            streets.extend(others.iter().map(|o| o.0));
+        } else if others != parked.others {
+            streets.extend(others.iter().chain(&parked.others).map(|o| o.0));
+        }
+        (parked.others, parked.laid) = (others, laid);
+        streets.sort_unstable();
+        streets.dedup();
+        for seg in streets {
+            self.parked_along(seg);
+        }
+    }
+
+    /// Food trucks at their pitches, cabs waiting at ranks and curbs, police cars and
+    /// ambulances at a call or on their beat (an engine at a fire has a zone of its
+    /// own: `Traffic::scenes`).
+    fn others_at_curbs(&self) -> Vec<(SegmentId, SceneZone)> {
+        let half = |body| crate::vehicle::body_length(body) * 0.5;
+        let trucks = self.food_trucks.trucks.values().filter_map(|t| Some((t.model.body, t.place.pitch()?)));
+        let mut out: Vec<(SegmentId, SceneZone)> = trucks.map(|(body, p)| (p.segment, SceneZone::new(p.pos, p.heading, half(body), 1.1))).collect();
+        let cabs = self.taxis.cabs.values().filter_map(|c| Some((c.model.body, c.place.at_curb()?)));
+        out.extend(cabs.map(|(body, (seg, pos, heading))| (seg, SceneZone::new(pos, heading, half(body), PARKED_HALF_WIDTH))));
+        let before = &self.traffic.parked.others;
+        for u in self.services.units.values().filter(|u| u.car.is_none() && u.kind != UnitKind::FireEngine && matches!(u.state, UnitState::OnScene | UnitState::Patrol)) {
+            let zone = SceneZone::new(u.pos, u.heading, u.kind.length() * 0.5, 1.1);
+            // (Its street, looked up as it stops.)
+            let street = before.iter().find(|o| o.1 == zone).map(|o| o.0).or_else(|| self.roads.nearest_street(u.pos).map(|n| n.0));
+            out.extend(street.map(|s| (s, zone)));
+        }
+        out
+    }
+
+    /// [r45-apart] Those about to stop at the curb look for a free place as they come
+    /// up to it (`Traffic::aim_for_curb`), rather than from where they stopped.
+    pub(in crate::world) fn aim_for_curbs(&mut self) {
+        let near = |c: &crate::traffic::Car| c.idx + 1 == c.route.len() && c.s_end - c.s < 60.0 && !c.entering && c.hold <= 0.0;
+        let ids: Vec<CarId> = self.traffic.cars.iter().filter(|&(id, c)| near(c) && self.stops_at_curb(id, c)).map(|(id, _)| id).collect();
+        for id in ids {
+            self.traffic.aim_for_curb(id);
+        }
+    }
+
+    /// Does this vehicle stop at the curb at the end of its way: a truck or van with a
+    /// delivery, a cab, a police car or an ambulance?
+    fn stops_at_curb(&self, id: CarId, c: &crate::traffic::Car) -> bool {
+        use crate::taxi::CabJob;
+        if let Some(load) = &c.cargo {
+            return !crate::world::industry::is_return_trip(load) && self.buildings.contains_key(load.to) && self.bay_depot(load.to).is_none();
+        }
+        match c.errand {
+            Errand::Haul { .. } => true,
+            Errand::Taxi(cab) => self.taxis.cabs.get(cab).is_some_and(|k| matches!(k.job, CabJob::Pickup { .. } | CabJob::ToRank { .. })),
+            _ => self.services.unit_of_car(id).and_then(|u| self.services.units.get(u)).is_some_and(|u| u.pulls_in()),
+        }
+    }
+
+    /// Who stands along `seg`, told to the traffic anew.
+    fn parked_along(&mut self, seg: SegmentId) {
+        let net = &self.traffic.net;
+        let Some(lanes) = net.lanes_on(&seg).cloned() else { return };
+        let cars = self.vehicles.kerbs.get(&seg).into_iter().flat_map(|m| m.values()).filter_map(|v| self.vehicles.cars.get(*v)?.spot());
+        let cars = cars.map(|s| (s.pos, s.heading, PARKED_HALF_LEN));
+        let others = self.traffic.parked.others.iter().filter(|o| o.0 == seg).map(|(_, z)| (z.pos, z.heading, z.half_len));
+        let mut there: Vec<(LaneId, (f32, f32))> = Vec::new();
+        for (pos, heading, half) in cars.chain(others) {
+            // The lane at the curb there, going the way it faces.
+            let ahead = Vec2::from_angle(heading);
+            let beside = lanes.iter().filter(|&&l| net.lanes[l as usize].right.is_none()).map(|&l| (l, net.lanes[l as usize].project(pos)));
+            let beside = beside.filter(|&(l, (s, _))| net.lanes[l as usize].point_at(s).1.dot(ahead) > 0.0);
+            if let Some((l, (s, _))) = beside.min_by(|a, b| a.1 .1.total_cmp(&b.1 .1)) {
+                there.push((l, (s - half, s + half)));
+            }
+        }
+        let parked = &mut self.traffic.parked.lanes;
+        for l in &lanes {
+            parked.remove(l);
+        }
+        for (l, at) in there {
+            parked.entry(l).or_default().push(at);
+        }
     }
 
     /// A spot in a building's spaces (home, garage, lot, forecourt).

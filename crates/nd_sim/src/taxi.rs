@@ -162,12 +162,23 @@ impl CabPlace {
         }
     }
 
-    /// Where it stands, when parked somewhere on the street.
+    /// Where it stands (the middle of its body), when parked somewhere on the street.
     pub fn street_pose(&self) -> Option<(Vec2, f32)> {
+        self.at_curb().map(|(_, pos, heading)| (pos, heading))
+    }
+
+    /// [r45-apart] And the street with it.
+    pub fn at_curb(&self) -> Option<(SegmentId, Vec2, f32)> {
         match *self {
-            CabPlace::Rank { pos, heading, .. } | CabPlace::Kerb { pos, heading, .. } => Some((pos, heading)),
+            CabPlace::Rank { segment, pos, heading, .. } | CabPlace::Kerb { segment, pos, heading } => Some((segment, pos, heading)),
             _ => None,
         }
+    }
+
+    /// [r45-apart] Where a cab standing at the curb sets off: its street and its
+    /// front bumper.
+    pub fn front(&self) -> Option<(SegmentId, Vec2)> {
+        self.at_curb().map(|(segment, pos, heading)| (segment, pos + Vec2::from_angle(heading) * (crate::traffic::CAR_LENGTH * 0.5)))
     }
 }
 

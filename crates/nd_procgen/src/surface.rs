@@ -192,6 +192,12 @@ impl Surface {
     /// (1: as the photo has it). Glass and metal sheen more than their
     /// photos' roughness says (the photos are of dull, weathered samples).
     pub fn roughness_scale(self) -> f32 {
+        // [r45-crew] The photo of cracked asphalt is far glossier than the one
+        // of new asphalt (0.46 against 0.77): an old street stood white in the
+        // sun and its lines were lost in the glare.
+        if self == Surface::WornAsphalt {
+            return 1.7;
+        }
         match self.base() {
             Surface::Glass => 0.25,
             Surface::Metal | Surface::Container => 0.8,

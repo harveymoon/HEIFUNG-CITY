@@ -27,6 +27,17 @@ type KerbLine = crate::hash::FastMap<LaneId, Vec<AtKerb>>;
 const CLEAR: f32 = 0.5;
 /// How far to the side of its lane one at the curb is drawn, meters.
 const AT_CURB: f32 = LANE_WIDTH * 0.6;
+/// How far along the curb one that stops there looks for a free place, meters.
+const PLACE_REACH: f32 = 60.0;
+
+impl Car {
+    /// [r45-apart] At the curb, and along it: a lane change it was in the middle
+    /// of is over. (It kept the turn of that moment, up to 31 degrees, for as
+    /// long as it stood there.)
+    fn settle_at_curb(&mut self) {
+        (self.lateral, self.glide_from) = (AT_CURB, 0.0);
+    }
+}
 
 impl Traffic {
     pub(crate) fn insert_sorted(&mut self, lane: LaneId, car: CarId) {
@@ -87,6 +98,69 @@ impl Traffic {
         self.pull_in_at(id, secs, true);
     }
 
+    /// [r45-apart] As `pull_in`, at the free place at the curb nearest to where it
+    /// is; with none near, right there.
+    pub fn pull_over(&mut self, id: CarId, secs: f32) {
+        if let Some(s) = self.place_near(id) {
+            self.cars[id].s = s;
+        }
+        self.pull_in_at(id, secs, false);
+    }
+
+    /// The free place at the curb nearest to where `id` is, as the place of its
+    /// front along its lane.
+    fn place_near(&self, id: CarId) -> Option<f32> {
+        let c = self.cars.get(id).filter(|c| !c.in_stunt())?;
+        let lane = c.route[c.idx];
+        let l = &self.net.lanes[lane as usize];
+        if l.right.is_some() || l.is_connector() {
+            return None;
+        }
+        self.kerb_room(lane, c.s, id).filter(|s| (s - c.s).abs() <= PLACE_REACH)
+    }
+
+    /// [r45-apart] Where `id` stands at the curb once it is off the lanes (a cab at
+    /// a rank, a police car at a call): its middle and which way it faces. Nobody
+    /// else takes that place from now on. None where nothing is free, unless it
+    /// `must` stand here.
+    pub(crate) fn stand_at_curb(&mut self, id: CarId, must: bool) -> Option<(Vec2, f32)> {
+        let place = self.place_near(id);
+        if place.is_none() && !must {
+            return None;
+        }
+        let c = self.cars.get(id)?;
+        let (lane, s, len, wid) = (c.route[c.idx], place.unwrap_or(c.s), c.length(), super::hazard::body_width(c));
+        let (p, d) = self.net.lanes[lane as usize].point_at(s - len * 0.5);
+        let aside = if self.net.lanes[lane as usize].right.is_none() { AT_CURB } else { 0.0 };
+        let (at, heading) = (p + d.perp() * aside, d.y.atan2(d.x));
+        self.parked.lanes.entry(lane).or_default().push((s - len, s));
+        self.curb_taken(lane, SceneZone::new(at, heading, len * 0.5, wid * 0.5));
+        Some((at, heading))
+    }
+
+    /// `zone` stands at the curb of `lane` as of now.
+    pub(crate) fn curb_taken(&mut self, lane: LaneId, zone: SceneZone) {
+        if let LaneKind::Road { segment, .. } = self.net.lanes[lane as usize].kind {
+            self.at_curbs.entry(segment).or_default().push(zone);
+        }
+    }
+
+    /// [r45-apart] One about to stop at the curb at the end of its way drives on to
+    /// (or stops short at) a place that is free there, as long as it can still
+    /// stop at it: the one nearest to where it was going.
+    pub(crate) fn aim_for_curb(&mut self, id: CarId) {
+        let c = &self.cars[id];
+        let lane = c.route[c.idx];
+        let l = &self.net.lanes[lane as usize];
+        if c.idx + 1 != c.route.len() || c.entering || l.right.is_some() || l.is_connector() || !(0.0..PLACE_REACH).contains(&(c.s_end - c.s)) {
+            return;
+        }
+        let from = c.s + c.v * c.v / (2.0 * IDM_BRAKE) + 1.0;
+        if let Some(s) = self.free_place(lane, c.s_end, id, from) {
+            self.cars[id].s_end = s;
+        }
+    }
+
     fn pull_in_at(&mut self, id: CarId, secs: f32, queue: bool) {
         let Some(c) = self.cars.get(id) else { return };
         // [r5-fixes] A car in a stunt is off the lanes already and goes
@@ -108,7 +182,14 @@ impl Traffic {
         // truck leaving a bay for a turn ahead), it stands in the yard.
         let place = if queue && kerb { self.kerb_room(lane, self.cars[id].s, id) } else { None };
         let c = &mut self.cars[id];
+        let seen = !c.out_of_sight();
         c.inside = if queue { place.is_none() } else { c.entering && c.inside };
+        // [r45-apart] Seen turning in there.
+        if seen && c.inside && kerb {
+            let (ahead, len) = (Vec2::from_angle(c.heading), c.length());
+            let to = c.pos + ahead * 4.0 + ahead.perp() * (LANE_WIDTH + SHOULDER + len);
+            self.drive_ins.push(DriveIn { car: id, from: c.pos, heading: c.heading, to, length: len });
+        }
         if let Some(s) = place {
             c.s = s;
             // [r5-fixes] Lined up past the end of its route (Harvey's day-63
@@ -125,8 +206,14 @@ impl Traffic {
         c.wait = Wait::Dwell;
         c.reason = c.dwell_reason();
         c.blocked_by = None;
+        c.glide_from = 0.0;
         if kerb {
-            c.lateral = AT_CURB;
+            c.settle_at_curb();
+        }
+        if kerb && !c.inside {
+            let (half, wid) = (c.length() * 0.5, super::hazard::body_width(c) * 0.5);
+            let (p, d) = self.net.lanes[lane as usize].point_at(c.s - half);
+            self.curb_taken(lane, SceneZone::new(p + d.perp() * AT_CURB, d.y.atan2(d.x), half, wid));
         }
     }
 
@@ -167,7 +254,29 @@ impl Traffic {
 
     /// Is the curb free where `id` sets off, so that it is seen pulling away from it?
     pub(crate) fn curb_is_free(&self, id: CarId) -> bool {
-        self.at_gate(id).is_none()
+        let c = &self.cars[id];
+        self.at_gate(id).is_none() && !self.parked_between(c.route[c.idx], c.s - c.length(), c.s)
+    }
+
+    /// [r45-apart] Is a car parked at the curb of `lane` between `tail` and `front`?
+    pub(super) fn parked_between(&self, lane: LaneId, tail: f32, front: f32) -> bool {
+        self.parked.lanes.get(&lane).is_some_and(|p| p.iter().any(|&(t, f)| t < front && f > tail))
+    }
+
+    /// [r45-apart] Everyone at the curb of a street but the parked cars, for
+    /// whoever looks for a place to park there (`Traffic::at_curbs`).
+    pub(super) fn find_at_curbs(&self) -> crate::hash::FastMap<SegmentId, Vec<SceneZone>> {
+        let mut by = crate::hash::FastMap::<SegmentId, Vec<SceneZone>>::default();
+        for &(segment, zone) in &self.parked.others {
+            by.entry(segment).or_default().push(zone);
+        }
+        for (id, c) in self.cars.iter() {
+            let Some((lane, _)) = self.at_kerb(id, c) else { continue };
+            if let LaneKind::Road { segment, .. } = self.net.lanes[lane as usize].kind {
+                by.entry(segment).or_default().push(c.zone());
+            }
+        }
+        by
     }
 
     /// Does an engine stand at a fire where one with its front at `front` on
@@ -185,7 +294,7 @@ impl Traffic {
     fn come_out(&mut self, id: CarId, line: &mut KerbLine) -> Option<bool> {
         let c = &self.cars[id];
         let (lane, siren) = (c.route[c.idx], c.siren);
-        let kerb = self.net.lanes[lane as usize].right.is_none() && !self.scene_at_curb(lane, c.s, c.length());
+        let kerb = self.net.lanes[lane as usize].right.is_none() && !self.scene_at_curb(lane, c.s, c.length()) && !self.parked_between(lane, c.s - c.length(), c.s);
         let before = self.before_gate(id, line).map(|a| (a.id, a.leaving));
         if let Some((other, _)) = before.filter(|b| b.1 && !siren) {
             self.cars[id].blocked_by = Some(other);
@@ -196,7 +305,7 @@ impl Traffic {
         if before.is_none() && kerb {
             // Seen from now on, at the curb or pulling away from it.
             c.inside = false;
-            c.lateral = AT_CURB;
+            c.settle_at_curb();
             let at = AtKerb { tail: c.s - c.length(), front: c.s, id, leaving: true };
             line.entry(lane).or_default().push(at);
         }
@@ -310,7 +419,7 @@ impl Traffic {
                 c.wait = Wait::Entering;
                 // Drawn pulled in at the kerb until it can go.
                 if kerb {
-                    c.lateral = AT_CURB;
+                    c.settle_at_curb();
                 }
             }
         }
@@ -353,7 +462,8 @@ impl Traffic {
         }
         c.pos = p;
         c.heading = d.y.atan2(d.x);
-        (c.inside, c.lateral) = (false, AT_CURB);
+        c.inside = false;
+        c.settle_at_curb();
         c.blocked_by = None;
         c.replans = c.replans.saturating_add(1).min(8);
         c.age = 0.0;
@@ -366,6 +476,11 @@ impl Traffic {
     /// nearest clear spot behind it (a meter apart), else ahead of them, else
     /// nowhere (a lane too short for all of them).
     fn kerb_room(&self, lane: LaneId, s: f32, id: CarId) -> Option<f32> {
+        self.free_place(lane, s, id, f32::MIN)
+    }
+
+    /// As `kerb_room`, no further back than `from`.
+    fn free_place(&self, lane: LaneId, s: f32, id: CarId, from: f32) -> Option<f32> {
         const GAP: f32 = 1.0;
         // (What a spot right behind one's tail may be off by rounding.)
         const SLACK: f32 = 0.01;
@@ -374,6 +489,8 @@ impl Traffic {
         // (Not one that is already pulling away; a wreck left there, yes.)
         let there = |(o, c): (CarId, &Car)| self.at_kerb(o, c).filter(|(l, a)| o != id && *l == lane && (c.entering || !a.leaving)).map(|(_, a)| (a.tail, a.front));
         let mut taken: Vec<(f32, f32)> = self.cars.iter().filter_map(there).collect();
+        // [r45-apart] Nor in a parked car.
+        taken.extend(self.parked.lanes.get(&lane).into_iter().flatten());
         // Nor in an engine at a fire.
         let (p, d) = self.net.lanes[lane as usize].point_at(s);
         taken.extend(self.scenes.iter().map(|z| (z.pos - p, z.half_len)).filter(|(q, _)| (0.0..4.0).contains(&q.dot(d.perp())) && q.dot(d).abs() < KERB_SLIDE_REACH).map(|(q, half)| (s + q.dot(d) - half, s + q.dot(d) + half)));
@@ -386,7 +503,7 @@ impl Traffic {
             return Some(s);
         }
         // Behind: just short of the tail of each one standing behind us.
-        let mut back: Vec<f32> = taken.iter().map(|&(t0, _)| t0 - GAP).filter(|&f| f <= s && f >= len).collect();
+        let mut back: Vec<f32> = taken.iter().map(|&(t0, _)| t0 - GAP).filter(|&f| f <= s && f >= len.max(from)).collect();
         back.sort_by(|a, b| b.total_cmp(a));
         if let Some(f) = back.into_iter().find(|&f| clear(f)) {
             return Some(f);

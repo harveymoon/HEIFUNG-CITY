@@ -429,8 +429,7 @@ impl Traffic {
             let mut route = vec![here, x];
             route.extend(rest);
             let c = &mut self.cars[id];
-            c.route = route;
-            c.idx = 0;
+            c.go_by(&self.net, route);
             c.s = s;
             c.cooldown = stuck::rung_after(stuck::StuckRole::Vehicle, Rung::Rethink).0;
             return true;

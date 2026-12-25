@@ -618,11 +618,8 @@ impl World {
                 self.begin_leg(car);
             }
             parked => {
-                let from = match parked {
-                    CabPlace::Rank { segment, pos, .. } | CabPlace::Kerb { segment, pos, .. } => Some((segment, pos)),
-                    _ => self.truck_stop(cab.company),
-                };
-                let Some((fseg, fpt)) = from else { return false };
+                let front = parked.front();
+                let Some((fseg, fpt)) = front.or_else(|| self.truck_stop(cab.company)) else { return false };
                 // [r37-traffic] (#18) As this cab may drive: an SUV cab by the
                 // tracks too, as it re-plans.
                 let profile = crate::world::vehicles::VehicleProfile::of(crate::vehicle::VehicleRole::Taxi, cab.model.body, None, false);
@@ -631,9 +628,11 @@ impl World {
                 let c = &mut self.traffic.cars[car];
                 c.model = cab.model;
                 c.errand = Errand::Taxi(id);
-                // Drawn pulling out from the kerb or the gate.
-                let off = parked.street_pose().map_or(2.0, |(p, _)| p.distance(c.pos).min(2.6));
+                // Drawn pulling out from the kerb or the gate. ([r45-apart] From the
+                // curb it is seen all the time.)
+                let off = front.map_or(2.0, |(_, p)| p.distance(c.pos).min(2.6));
                 c.lateral = c.lateral.max(off);
+                c.inside &= front.is_none();
                 self.taxis.cabs[id].place = CabPlace::Road(car);
                 // [r19-flagsS] (Harvey FL13) Someone drives it.
                 self.crew_cab(car, cab.company);
@@ -775,24 +774,24 @@ impl World {
         }
     }
 
-    /// Where a car stands, pulled over to the kerb of its street.
-    fn cab_kerb_pose(&self, car: CarId) -> Option<(SegmentId, Vec2, f32)> {
+    /// Where a cab stands, pulled over to the kerb of its street ([r45-apart] at the
+    /// free place nearest to it).
+    fn cab_kerb_pose(&mut self, car: CarId) -> Option<(SegmentId, Vec2, f32)> {
         let c = self.traffic.cars.get(car)?;
         let lane = c.route.get(c.idx).and_then(|l| self.traffic.net.lanes.get(*l as usize));
         let seg = match lane.map(|l| &l.kind) {
             Some(LaneKind::Road { segment, .. }) => *segment,
             _ => self.roads.nearest_street(c.pos)?.0,
         };
-        let dir = Vec2::new(c.heading.cos(), c.heading.sin());
-        let kerb = lane.is_some_and(|l| l.right.is_none());
-        let pos = c.pos + Vec2::new(-dir.y, dir.x) * if kerb { crate::roads::LANE_WIDTH * 0.6 } else { 0.0 };
-        Some((seg, pos, c.heading))
+        // [ped-highway] No stopping on a highway or slip road.
+        self.roads.try_segment(seg).filter(|s| !s.fronts_nothing())?;
+        let (pos, heading) = self.traffic.stand_at_curb(car, true)?;
+        Some((seg, pos, heading))
     }
 
     fn park_cab_at_kerb(&mut self, id: CabId, car: CarId) {
-        // [ped-highway] No stopping on a highway or slip road: a cab with
-        // nowhere to go from there is taken back to its yard instead.
-        let pose = self.cab_kerb_pose(car).filter(|(s, _, _)| self.roads.try_segment(*s).is_some_and(|x| !x.fronts_nothing()));
+        // A cab with nowhere to go from a highway is taken back to its yard instead.
+        let pose = self.cab_kerb_pose(car);
         self.traffic.remove_car(car);
         let tick = self.clock.tick;
         let c = &mut self.taxis.cabs[id];
@@ -820,19 +819,18 @@ impl World {
             self.taxis.cabs[id].job = CabJob::Idle;
             return;
         };
-        let Some((segment, head, heading)) = self.cab_kerb_pose(car) else {
+        let Some((segment, pos, heading)) = self.cab_kerb_pose(car) else {
             self.park_cab_at_kerb(id, car);
             self.taxis.cabs[id].job = CabJob::Idle;
             return;
         };
-        let back = Vec2::new(heading.cos(), heading.sin()) * (-6.5 * slot as f32);
         self.traffic.remove_car(car);
         let tick = self.clock.tick;
         let c = &mut self.taxis.cabs[id];
-        c.place = CabPlace::Rank { rank, slot, segment, pos: head + back, heading };
+        c.place = CabPlace::Rank { rank, slot, segment, pos, heading };
         c.job = CabJob::Idle;
         c.since = tick;
-        c.last_pos = head + back;
+        c.last_pos = pos;
     }
 
     /// Ranks cabs wait at: the stations' forecourts, venues that are open
@@ -958,10 +956,7 @@ impl World {
         let car = match cab.place {
             CabPlace::Road(car) if self.traffic.cars.contains_key(car) => Some(car),
             parked => {
-                let from = match parked {
-                    CabPlace::Rank { segment, pos, .. } | CabPlace::Kerb { segment, pos, .. } => Some((segment, pos)),
-                    _ => self.truck_stop(cab.company).or_else(|| self.roads.nearest_street(cab.last_pos).map(|(s, _, q)| (s, q))),
-                };
+                let from = parked.front().or_else(|| self.truck_stop(cab.company)).or_else(|| self.roads.nearest_street(cab.last_pos).map(|(s, _, q)| (s, q)));
                 from.and_then(|from| {
                     let (route, s0, s1) = self.route_out(from, from.1, false)?;
                     let car = self.traffic.spawn_vehicle(crate::vehicle::VehicleRole::Taxi, CitizenId::default(), None, route, s0, s1, cab.model.paint);

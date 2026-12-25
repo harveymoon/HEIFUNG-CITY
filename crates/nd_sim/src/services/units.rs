@@ -142,6 +142,12 @@ impl Unit {
         matches!(self.state, UnitState::Responding | UnitState::Transporting | UnitState::OnScene | UnitState::Pursuing)
     }
 
+    /// [r45-apart] Driving to where it will stand at the curb: a call, a stop on its
+    /// beat. (An engine at a fire has a place of its own: `World::park_engine`.)
+    pub fn pulls_in(&self) -> bool {
+        self.state == UnitState::Patrol || self.state == UnitState::Responding && self.kind != UnitKind::FireEngine
+    }
+
     /// [fire-scene] Packing up on scene after the fire ended.
     pub fn packing(&self) -> bool {
         self.state == UnitState::OnScene && self.packing_until > 0

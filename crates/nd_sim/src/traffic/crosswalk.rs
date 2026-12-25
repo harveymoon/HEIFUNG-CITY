@@ -279,6 +279,22 @@ impl Traffic {
         best
     }
 
+    /// [r45-apart] Has a driver stood `secs` or more at the start of the right turn
+    /// out of `approach` of intersection `k`, for the riders going straight on beside
+    /// it (over crossing `crossing`), with room to drive on once they let it?
+    pub(crate) fn right_turn_held(&self, k: usize, approach: usize, crossing: u32, secs: f32) -> bool {
+        let Some(inter) = self.net.intersections.get(k) else { return false };
+        inter.connectors.iter().filter(|x| x.1 == approach).any(|&(l, _)| {
+            let turn = &self.net.lanes[l as usize];
+            let held = |id: CarId| {
+                let c = &self.cars[id];
+                c.v < 0.5 && c.stalled >= secs && self.stop_reason(id) == StopReason::Pedestrians { crossing: Some(crossing) } && !turn.next.first().is_some_and(|&e| self.exit_blocked(turn, e, false, c))
+            };
+            // (Up to the start of its turn, or just into it.)
+            turn.turn > 0 && (turn.cars.iter().any(|&c| held(c)) || turn.prev.iter().filter_map(|&p| self.net.lanes[p as usize].cars.last()).any(|&c| self.cars[c].route.get(self.cars[c].idx + 1) == Some(&l) && held(c)))
+        })
+    }
+
     /// Cars driving over an occupied crossing at speed, after a substep.
     pub(super) fn crosswalk_conflicts(&mut self) {
         // [r27-crossings] Only over a lane someone is in now: a driver no

@@ -176,7 +176,7 @@ impl Default for Walker {
 pub const RIDER_CORE_STOP: u32 = 1 << 31;
 
 /// [fourth fix pass] Labels of `Pedestrians::rider_wait_why`, in its order.
-pub const RIDER_WAIT_WHY: [&str; 8] = ["red at a crosswalk", "red at a core edge", "room past the junction (crosswalk)", "room or a stop inside (core edge)", "giving way to walkers", "crossing as a walker", "two-stage turn box", "gap at an unlit arm"];
+pub const RIDER_WAIT_WHY: [&str; 9] = ["red at a crosswalk", "red at a core edge", "room past the junction (crosswalk)", "room or a stop inside (core edge)", "giving way to walkers", "crossing as a walker", "two-stage turn box", "gap at an unlit arm", "letting a driver turn right"];
 
 /// [r45-crowd] What a leg of a ride is like.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -465,7 +465,7 @@ pub struct Pedestrians {
     /// [fourth fix pass] Rider-ticks waiting at a stop, by why
     /// (`RIDER_WAIT_WHY`), ever since the game started or loaded. Not saved.
     #[serde(skip)]
-    pub rider_wait_why: [u64; 8],
+    pub rider_wait_why: [u64; RIDER_WAIT_WHY.len()],
     /// [third fix pass] What a stop at each junction costs a rider, for the
     /// ride's route (`World::bike_route`): by node, the smoothed wait (ticks)
     /// of the riders who stopped there and the tick it was last updated

@@ -430,6 +430,8 @@ impl World {
         // [fire-scene] What stands at the roadside for the traffic to pass.
         self.set_traffic_scenes();
         self.riders_in_lanes();
+        self.parked_in_lanes();
+        self.aim_for_curbs();
         // [rail-crossing] Lights and barriers for the trains coming.
         self.step_level_crossings();
         // [r25-flagsb] (PT30-16) Who left the road last tick is old news.
