@@ -2,14 +2,15 @@
 //! that stand in line only where there is a meter of room beside them; else
 //! they wait their turn behind the last one, as another car would
 //! (`CarBodies::line_ahead`). And nobody ends a tick with the handlebars in a
-//! car (`CarBodies::touches`).
+//! car (`CarBodies::touches`), nor on foot in one (`past_its_end`).
 
 use super::*;
+use crate::standing::Lists;
 use crate::traffic::{hazard_width, LaneKind};
 
 /// Side of the cells the cars are found by, and how far apart the points of a
 /// car are that put it in one, meters.
-const CELL: f32 = 8.0;
+const CELL: i32 = 8;
 const POINT_STEP: f32 = 4.0;
 /// A car slower than this (m/s) stands in line or crawls up it.
 const CRAWL: f32 = 1.5;
@@ -37,34 +38,12 @@ struct CarBody {
     half: f32,
 }
 
-/// Things by the cells they are in: the first of each cell's list and, with
-/// each, the next.
-#[derive(Clone, Debug)]
-struct Lists<T> {
-    first: Vec<u32>,
-    all: Vec<(T, u32)>,
-}
-
-impl<T> Default for Lists<T> {
-    fn default() -> Self {
-        Lists { first: vec![u32::MAX; LISTS], all: Vec::new() }
-    }
-}
-
-impl<T> Lists<T> {
-    fn put(&mut self, at: (i32, i32), it: T) {
-        let next = std::mem::replace(&mut self.first[crate::standing::list_of(at.0, at.1, LISTS)], self.all.len() as u32);
-        self.all.push((it, next));
-    }
-
-    /// Those in the cells of the box about `a` and `b`, 2 m wider (and some
-    /// others).
-    fn in_box(&self, a: Vec2, b: Vec2) -> impl Iterator<Item = &T> {
-        let ((x0, y0), (x1, y1)) = (cell(a.min(b) - Vec2::splat(2.0)), cell(a.max(b) + Vec2::splat(2.0)));
-        let it = |k: u32| self.all.get(k as usize);
-        let lists = (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| crate::standing::list_of(x, y, LISTS)));
-        lists.filter_map(move |l| it(self.first[l])).flat_map(move |c| std::iter::successors(Some(c), move |c| it(c.1))).map(|c| &c.0)
-    }
+/// `p`, or when that is in the car about `middle` (or all but), out past its
+/// nearer end.
+pub(super) fn past_its_end(p: Vec2, middle: Vec2, fwd: Vec2, half_len: f32, half: f32) -> Vec2 {
+    let rel = p - middle;
+    let along = rel.dot(fwd);
+    if along.abs() < half_len + 0.45 && rel.perp_dot(fwd).abs() < half + 0.45 { p + fwd * ((half_len + 0.5).copysign(along) - along) } else { p }
 }
 
 /// Every vehicle on the road at the end of its tick, in each cell it reaches
@@ -72,20 +51,15 @@ impl<T> Lists<T> {
 /// not at the curb with a job there, not wrecked, not in a jam) by their rear.
 #[derive(Clone, Debug, Default)]
 pub(super) struct CarBodies {
-    cars: Lists<CarBody>,
-    in_line: Lists<CarBody>,
-}
-
-const LISTS: usize = 1 << 12;
-
-fn cell(p: Vec2) -> (i32, i32) {
-    ((p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32)
+    cars: Lists<CarBody, CELL>,
+    in_line: Lists<CarBody, CELL>,
 }
 
 impl CarBodies {
     pub(super) fn of(t: &crate::traffic::Traffic) -> Self {
+        let cell = Lists::<CarBody, CELL>::cell;
         let mut b = CarBodies::default();
-        b.cars.all.reserve(2 * t.cars.len());
+        b.cars.reserve(2 * t.cars.len());
         for (id, c) in t.cars.iter().filter(|(_, c)| !c.entering && !c.bay) {
             let fwd = Vec2::from_angle(c.heading);
             let in_line = c.v < CRAWL && c.hold <= 0.0 && !c.stranded && !c.crashed() && !c.in_stunt() && c.stalled < JAM_S;
@@ -111,18 +85,15 @@ impl CarBodies {
     /// which car it is. `level`: that car is at the rider's level.
     pub(super) fn line_ahead(&self, from: Vec2, dir: Vec2, reach: f32, level: impl Fn(crate::traffic::CarId) -> bool) -> Option<(f32, crate::traffic::CarId)> {
         let mut best: Option<(f32, crate::traffic::CarId)> = None;
-        for c in self.in_line.in_box(from, from + dir * (reach + BEHIND)) {
-            if c.fwd.dot(dir) < 0.8 {
-                continue;
-            }
+        self.in_line.each(from, from + dir * (reach + BEHIND), |c| {
             let rel = c.front - c.fwd * c.len - from;
             let along = rel.dot(dir);
             // (Beside it already: on past it.)
-            if along < 0.2 || along > reach + BEHIND || rel.perp_dot(dir).abs() > c.half + PASS_HALF || best.is_some_and(|b| b.0 <= along - BEHIND) || !level(c.id) {
-                continue;
+            let near = along >= 0.2 && along <= reach + BEHIND && rel.perp_dot(dir).abs() <= c.half + PASS_HALF;
+            if near && c.fwd.dot(dir) >= 0.8 && best.is_none_or(|b| b.0 > along - BEHIND) && level(c.id) {
+                best = Some(((along - BEHIND).max(0.0), c.id));
             }
-            best = Some(((along - BEHIND).max(0.0), c.id));
-        }
+        });
         best
     }
 
@@ -131,14 +102,12 @@ impl CarBodies {
     /// through it. [r45-crowd] Whichever lane its front is in: a car that
     /// waits in the junction with its back over the crosswalk too.
     pub(super) fn step_around(&self, mut p: Vec2, level: impl Fn(crate::traffic::CarId) -> bool) -> Vec2 {
-        for c in self.cars.in_box(p, p) {
-            let half = c.len * 0.5;
-            let rel = p - (c.front - c.fwd * half);
-            let along = rel.dot(c.fwd);
-            if along.abs() < half + 0.45 && rel.perp_dot(c.fwd).abs() < c.half + 0.45 && level(c.id) {
-                p += c.fwd * if along >= 0.0 { half + 0.5 - along } else { -(half + 0.5 + along) };
+        self.cars.each(p, p, |c| {
+            let q = past_its_end(p, c.front - c.fwd * (c.len * 0.5), c.fwd, c.len * 0.5, c.half);
+            if q != p && level(c.id) {
+                p = q;
             }
-        }
+        });
         p
     }
 
@@ -146,7 +115,7 @@ impl CarBodies {
     /// wheel in a car?
     pub(super) fn touches(&self, at: Vec2, fwd: Vec2, level: impl Fn(crate::traffic::CarId) -> bool) -> bool {
         let r = crate::standing::BIKE_REACH;
-        self.cars.in_box(at - fwd * r, at + fwd * r).any(|c| {
+        self.cars.any(at - fwd * r, at + fwd * r, |c| {
             let side = c.fwd.perp();
             let near = [0.0, r, -r].into_iter().any(|k| {
                 let rel = at + fwd * k - c.front;

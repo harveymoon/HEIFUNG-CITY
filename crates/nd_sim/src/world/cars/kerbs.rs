@@ -285,6 +285,27 @@ impl World {
         self.kerb_pose(sid, side, KERB_MARGIN + (slot as f32 + 0.5) * KERB_PITCH)
     }
 
+    /// [r45-crowd] The car parked along `sid` in the place `p` is in (its slot,
+    /// or the squeeze place), if one is: found by the place's number.
+    fn parked_in_place(&self, sid: SegmentId, p: Vec2) -> impl Iterator<Item = &ParkSpot> {
+        let taken = self.vehicles.kerbs.get(&sid);
+        let places = taken.map(|_| {
+            let (a, b) = self.roads.segment_points(sid);
+            let d = (b - a).normalize_or_zero();
+            let side = ((p - a).dot(d.perp()) < 0.0) as u8;
+            let along = if side == 0 { (p - a).dot(d) } else { (b - p).dot(d) };
+            let squeeze = if self.slot_count(sid) == 0 { ((along - SQUEEZE_AT) / KERB_PITCH).round().max(0.0) as u16 } else { (along > a.distance(b) * 0.5) as u16 };
+            [(side, ((along - KERB_MARGIN) / KERB_PITCH).floor().max(0.0) as u16), (side, SQUEEZE_SLOT + squeeze)]
+        });
+        places.into_iter().flatten().filter_map(move |k| self.vehicles.cars.get(*taken?.get(&k)?)?.spot())
+    }
+
+    /// [r45-crowd] Someone on foot at `p`, on a crossing over `sid`, stepped
+    /// out past the nearer end of a car parked there, rather than in it.
+    pub(in crate::world) fn around_the_parked(&self, sid: SegmentId, p: Vec2) -> Vec2 {
+        self.parked_in_place(sid, p).fold(p, |p, s| super::super::beside_cars::past_its_end(p, s.pos, Vec2::from_angle(s.heading), PARKED_HALF_LEN, PARKED_HALF_WIDTH))
+    }
+
     /// The free kerb slot nearest `q`, within `r`.
     pub(in crate::world) fn free_kerb_near(&self, q: Vec2, r: f32) -> Option<KerbSlot> {
         self.free_kerbs_near(q, r, 1).into_iter().next()
