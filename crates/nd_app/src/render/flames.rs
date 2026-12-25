@@ -148,9 +148,13 @@ pub(super) fn add_shader(mut shaders: ResMut<Assets<Shader>>) {
 }
 
 /// A file of pictures all of one size, one DDS after the other, as an array.
-fn reel(bytes: &'static [u8], bc: bool) -> Image {
-    let one = 148 + nd_textures::parse(bytes).expect("the pictures of a fire read").data.len();
-    let all: Vec<_> = bytes.chunks(one).map(|b| nd_textures::parse(b).expect("every one of them")).collect();
+fn reel(mut bytes: &'static [u8], bc: bool) -> Image {
+    let mut all = Vec::new();
+    while !bytes.is_empty() {
+        let (one, rest) = nd_textures::first(bytes).expect("the pictures of a fire read");
+        all.push(one);
+        bytes = rest;
+    }
     super::dds::dds_layers(&all, bc)
 }
 

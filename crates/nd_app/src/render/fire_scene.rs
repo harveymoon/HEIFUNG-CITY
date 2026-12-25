@@ -43,7 +43,9 @@ fn hose(points: &[Vec3]) -> MeshData {
     let mut line: Vec<Vec3> = Vec::new();
     for i in 0..last {
         let [a, b, c, d] = [i.saturating_sub(1), i, i + 1, (i + 2).min(last)].map(|k| points[k]);
-        for t in [0.0f32, 0.2, 0.4, 0.6, 0.8] {
+        // (A piece a foot long.)
+        let pieces = (b.distance(c) / 0.3).ceil().clamp(3.0, 24.0) as usize;
+        for t in (0..pieces).map(|k| k as f32 / pieces as f32) {
             let p = 0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t);
             line.push(p.with_y(p.y.max(b.y.min(c.y))));
         }
@@ -190,6 +192,6 @@ mod tests {
             assert!(middle.distance(end) < 0.01, "{middle} is not {end}");
         }
         let longest = m.positions.chunks(9).map(|r| Vec3::from(r[0])).collect::<Vec<_>>().windows(2).map(|w| w[0].distance(w[1])).fold(0.0, f32::max);
-        assert!(longest < 0.7, "a straight piece of {longest} m");
+        assert!(longest < 0.5, "a straight piece of {longest} m");
     }
 }
