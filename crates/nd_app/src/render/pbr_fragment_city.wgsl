@@ -159,7 +159,7 @@ fn nd_marks(marks: u32, uv_m: vec2<f32>, uv_t: vec2<f32>, world: vec3<f32>, n: v
             let b = nd_blob(p, c, r, h * 13.0) * up;
             let core = nd_blob(p, c, r * 0.45, h * 5.0);
             o.tint *= mix(vec3(1.0), vec3(0.52, 0.5, 0.48), b * (0.55 + 0.45 * core));
-            o.rough *= mix(1.0, 0.7, b);
+            o.rough *= mix(1.0, 0.88, b);
         }
         // Tyre marks: a pair of faint streaks 1.6 m apart, a few metres
         // long, in some 14 m cells.
@@ -180,7 +180,9 @@ fn nd_marks(marks: u32, uv_m: vec2<f32>, uv_t: vec2<f32>, world: vec3<f32>, n: v
     }
     if worn > 0.0 {
         // Patches of newer asphalt with crisp edges, and tar-sealed cracks
-        // (black, glossy lines along a warped noise's contour).
+        // (black lines along a warped noise's contour). Only a little
+        // smoother than the street: at half its roughness they and the oil
+        // stood white toward the sun, sixteen times as bright as the asphalt.
         let pc = floor(p / 4.5);
         let ph = nd_hash(pc + vec2(23.0, 31.0));
         if ph < 0.22 {
@@ -195,7 +197,7 @@ fn nd_marks(marks: u32, uv_m: vec2<f32>, uv_t: vec2<f32>, world: vec3<f32>, n: v
         let v = nd_noise(p * 0.45 + warp);
         let seal = (1.0 - smoothstep(0.0, max(fp * 0.4, 0.012), abs(v - 0.5))) * smoothstep(0.35, 0.7, nd_noise(p * 0.13 + vec2(4.0, 4.0)));
         o.tint *= mix(vec3(1.0), vec3(0.42, 0.42, 0.43), seal * up);
-        o.rough *= mix(1.0, 0.5, seal);
+        o.rough *= mix(1.0, 0.85, seal);
     }
     let wet = f32((marks >> 4u) & 15u) / 15.0;
     if wet > 0.0 {
