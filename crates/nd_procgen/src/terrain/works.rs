@@ -529,7 +529,7 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3]) -> Vec<Run
         }
         // [walk-crossings] A raised path that comes down onto a street ends
         // on its pavement, not out in the middle of the road (G12): the deck
-        // stops at the back of the kerb, where the walkers step off
+        // stops at the back of the curb, where the walkers step off
         // (`path_foot`).
         if !closed {
             let ends = [(0usize, 1usize), (pts.len() - 1, pts.len() - 2)];
@@ -1464,7 +1464,7 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                 // roof on posts over the middle of the pier, benches along
                 // the side away from the boat, a lamp under the roof; the
                 // queue for the gangway forms along the boat's side
-                // (`nd_sim::standing::ferry_queue_spots`).
+                // (`nd_sim::standing::queue_place`).
                 let [s0, s1] = nd_sim::ports::FERRY_SHELTER;
                 let (a, b) = (root + along * len * s0, root + along * len * s1);
                 let roof = deck + nd_sim::ports::FERRY_SHELTER_ROOF;

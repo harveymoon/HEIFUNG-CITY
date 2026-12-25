@@ -542,13 +542,18 @@ impl World {
                 let start = path[step.saturating_sub(1)];
                 (t.pos, t.seed, base, dir, (start, path[*step]), base.distance(start).min(speed))
             };
-            let (room, _) = self.walk_leg(leg.0, leg.1, false);
+            let (room, flat) = self.walk_leg(leg.0, leg.1, false);
+            // (Up on a footbridge's deck, not in the street under it.)
+            let level = match &self.tourism.tourists[id].state {
+                TouristState::Walking { path, step, .. } if !flat => self.level_over_ground(TravelMode::Walk, path, *step, base),
+                _ => 0.0,
+            };
             let keep = crate::pedestrians::KEEP_SPREAD;
             let side = (keep.0 + (keep.1 - keep.0) * crate::hash::hash01(seed, 0x5eed, 1)).clamp(room.0, room.1.max(room.0));
-            let stride = crate::standing::Stride { me: crate::standing::visitor(id), level: 0.0, start: pos, base, dir, side, room, back: gone, space: crate::pedestrians::PERSONAL_SPACE };
+            let stride = crate::standing::Stride { me: crate::standing::visitor(id), level, start: pos, base, dir, side, room, back: gone, space: crate::pedestrians::PERSONAL_SPACE };
             let (side, back, _) = self.peds.room.way_past(&stride, &mut beside);
             let to = base - dir * back + Vec2::new(-dir.y, dir.x) * side;
-            self.peds.room.anyone(stride.me, pos, to, 0.0);
+            self.peds.room.anyone(stride.me, pos, to, level);
             self.tourism.tourists[id].pos = to;
         }
         for (id, goal) in arrived {

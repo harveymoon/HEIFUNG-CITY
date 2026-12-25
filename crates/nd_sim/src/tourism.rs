@@ -224,7 +224,7 @@ impl AttractionKind {
     /// [r45-crowd] Is it seen out in the open? (Not in the rain, then.)
     pub fn in_the_open(self) -> bool {
         use AttractionKind::*;
-        matches!(self, Monument | Park | District | Coast | Beach | Pier | GrandPark | Zoo | BotanicalGarden | AmusementPark | NationalPark)
+        matches!(self, Monument | Park | District | Coast | Beach | NationalPark) || self.landmark().is_some_and(|k| k.in_the_open())
     }
 
     /// Open to sightseers at this hour: nightlife after dark, everything

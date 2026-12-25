@@ -92,8 +92,13 @@ impl World {
     /// and the bench's key. `None` when the lot has no benches or all are full.
     pub fn free_seat(&self, lot: LotId, pick: usize) -> Option<(Vec2, f32, SeatKey)> {
         let mut free: Vec<(Vec2, f32, SeatKey)> = Vec::new();
+        // [r45-crowd] On a beach in light rain, on one of the towels still out.
+        let towels = self.lots.get(lot).filter(|l| l.shore.beach).and_then(|_| self.towels_left());
         for &(node, _, facing) in self.walk.benches_in(lot) {
             let pos = self.walk.nodes[node as usize].pos;
+            if towels.as_ref().is_some_and(|t| !t.contains(&seat_key(pos))) {
+                continue;
+            }
             for s in seat_positions(pos, facing) {
                 if self.seat_free(seat_key(s)) {
                     free.push((s, facing, seat_key(pos)));

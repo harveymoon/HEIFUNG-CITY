@@ -81,12 +81,12 @@ pub(super) fn arm(w: &World) -> (u32, usize, usize, Vec2, Vec2) {
 
 /// A bike path on the shoulder along the arm: `from` metres out to
 /// `to` metres out (negative: past the junction), riding toward `to`.
-pub(super) fn shoulder(w: &World, centre: Vec2, out: Vec2, from: f32, to: f32) -> Vec<Vec2> {
+pub(super) fn shoulder(w: &World, center: Vec2, out: Vec2, from: f32, to: f32) -> Vec<Vec2> {
     let d = if to < from { -out } else { out };
     let right = Vec2::new(-d.y, d.x);
-    let sid = w.walk.crossings.iter().find(|c| c.node.is_some_and(|n| w.roads.node(n).pos.distance(centre) < 1.0) && (c.mid - centre).normalize().dot(out) > 0.9).map(|c| c.segment).unwrap();
+    let sid = w.walk.crossings.iter().find(|c| c.node.is_some_and(|n| w.roads.node(n).pos.distance(center) < 1.0) && (c.mid - center).normalize().dot(out) > 0.9).map(|c| c.segment).unwrap();
     let off = right * (w.roads.segment(sid).half_width() - crate::roads::SHOULDER * 0.5);
-    vec![centre + out * from + off, centre + out * to + off]
+    vec![center + out * from + off, center + out * to + off]
 }
 
 pub(super) fn rider(w: &mut World, id: CitizenId, seed: u64, path: Vec<Vec2>) {
@@ -138,8 +138,8 @@ fn meets(w: &World, path: &[Vec2], cr: u32) -> Vec2 {
 }
 
 /// How far out along the arm a point is.
-pub(super) fn out_of(p: Vec2, centre: Vec2, out: Vec2) -> f32 {
-    (p - centre).dot(out)
+pub(super) fn out_of(p: Vec2, center: Vec2, out: Vec2) -> f32 {
+    (p - center).dot(out)
 }
 
 #[test]
@@ -655,9 +655,9 @@ fn riders_waiting_at_a_red_queue_a_bike_length_apart() {
 }
 
 /// The point `v` metres out along the arm on a straight shoulder `path`.
-pub(super) fn on_path(path: &[Vec2], centre: Vec2, out: Vec2, v: f32) -> Vec2 {
+pub(super) fn on_path(path: &[Vec2], center: Vec2, out: Vec2, v: f32) -> Vec2 {
     let d = (path[1] - path[0]).normalize();
-    path[0] + d * ((out_of(path[0], centre, out) - v) / -d.dot(out))
+    path[0] + d * ((out_of(path[0], center, out) - v) / -d.dot(out))
 }
 
 /// Two riders standing at `at`, one in each place abreast (set back
@@ -1240,11 +1240,11 @@ fn a_cyclist_rides_a_turn_with_a_heading_that_never_swings_back() {
 /// [r29-cycling] A ride in along `out`'s arm to the stop line and round the
 /// corner to the right, out along the next arm: (path, the right arm's
 /// unit vector out of the junction).
-pub(super) fn right_turn(w: &World, centre: Vec2, out: Vec2, from: f32) -> (Vec<Vec2>, Vec2) {
+pub(super) fn right_turn(w: &World, center: Vec2, out: Vec2, from: f32) -> (Vec<Vec2>, Vec2) {
     let d = -out;
     let right = Vec2::new(-d.y, d.x);
-    let a = shoulder(w, centre, out, from, 2.0);
-    let b = shoulder(w, centre, right, 2.0, 80.0);
+    let a = shoulder(w, center, out, from, 2.0);
+    let b = shoulder(w, center, right, 2.0, 80.0);
     (vec![a[0], a[1], b[0], b[1]], right)
 }
 

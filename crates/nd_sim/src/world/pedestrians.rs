@@ -259,13 +259,13 @@ fn leg_start_of(path: &[Vec2], idx: usize, base: Vec2) -> Vec2 {
     if idx > 0 { path[idx - 1] } else { base }
 }
 
-/// [r45-crowd] From a place at a crossing's end `kerb` to where someone steps
+/// [r45-crowd] From a place at a crossing's end `curb` to where someone steps
 /// onto it (its `MOUTH_HALF` either side of the line to `far`): how far that
 /// is, how far to the right of the line they walk over, and how far along it
 /// they are when they start.
-fn to_the_mouth(at: Vec2, kerb: Vec2, far: Vec2) -> (f32, f32, f32) {
-    let u = (far - kerb).normalize_or_zero();
-    let rel = at - kerb;
+fn to_the_mouth(at: Vec2, curb: Vec2, far: Vec2) -> (f32, f32, f32) {
+    let u = (far - curb).normalize_or_zero();
+    let rel = at - curb;
     let (along, across) = (rel.dot(u), rel.dot(Vec2::new(-u.y, u.x)));
     let side = across.clamp(-MOUTH_HALF, MOUTH_HALF);
     ((across - side).hypot(along.min(0.0)), side, along.max(0.0))
@@ -1039,7 +1039,9 @@ impl World {
                 self.citizens[id].prev_pos = start;
             }
             w.key = key;
-            w.abreast = self.place_abreast(id);
+            let (lead, abreast) = self.place_abreast(id);
+            w.keep = keep_of(self.citizens.get(lead).map_or(seed, |c| c.seed));
+            w.abreast = abreast;
             (w.base, w.side) = self.set_off_from(start, path, idx);
             w.crossing = None;
             w.waiting = None;
@@ -1120,11 +1122,11 @@ impl World {
                             // [r45-crowd] From the place they waited at to
                             // the crossing: that much less of it this tick,
                             // and whoever stands far back moves up first.
-                            let (kerb, far) = (path[*idx - 1], path[*idx]);
+                            let (curb, far) = (path[*idx - 1], path[*idx]);
                             let stood = matches!(w.waiting, Some((c, i, _)) if c == cr && i == *idx);
-                            let (mouth, side, ahead) = if stood { to_the_mouth(start, kerb, far) } else { (0.0, w.side, 0.0) };
+                            let (mouth, side, ahead) = if stood { to_the_mouth(start, curb, far) } else { (0.0, w.side, 0.0) };
                             let near = mouth <= budget * MOVE_UP;
-                            // Lights and sirens coming: everyone stays on the kerb.
+                            // Lights and sirens coming: everyone stays on the curb.
                             // [r45-crowd] (Friends go over together.)
                             let clear = self.may_cross(id, &w, cr, since, late).filter(|_| self.friend_may_cross(id, cr));
                             let cross = clear.filter(|_| near);
@@ -1132,7 +1134,7 @@ impl World {
                                 Some(against) => {
                                     if stood {
                                         budget = (budget * budget - mouth * mouth).sqrt();
-                                        (w.base, w.side) = (kerb + (far - kerb).normalize_or_zero() * ahead, side);
+                                        (w.base, w.side) = (curb + (far - curb).normalize_or_zero() * ahead, side);
                                     }
                                     w.crossing = Some((cr, *idx));
                                     w.waiting = None;
@@ -1146,14 +1148,14 @@ impl World {
                                     u.against += against as u32;
                                 }
                                 None => {
-                                    let mut at = self.curb_place(id, cr, kerb, start, stood && near, speed * STEP_TO_PLACE);
+                                    let mut at = self.curb_place(id, cr, curb, start, stood && near, speed * STEP_TO_PLACE);
                                     // It is clear, and there is no place to
                                     // wait any nearer: up to the crossing, to
                                     // go from there. (They stood 9 m off one
                                     // for good.)
-                                    if stood && !near && clear.is_some() && to_the_mouth(at, kerb, far).0 > mouth - 1.0 {
-                                        let u = (far - kerb).normalize_or_zero();
-                                        let mouth_at = kerb + u.perp() * side + u * ahead;
+                                    if stood && !near && clear.is_some() && to_the_mouth(at, curb, far).0 > mouth - 1.0 {
+                                        let u = (far - curb).normalize_or_zero();
+                                        let mouth_at = curb + u.perp() * side + u * ahead;
                                         let up = start + (mouth_at - start).clamp_length_max(budget * MOVE_UP);
                                         if self.peds.room.free(up, w.over, me) {
                                             at = up;
@@ -1162,7 +1164,7 @@ impl World {
                                     // [r45-crowd] A full corner: over by
                                     // another crossing, when that is no
                                     // longer than standing this far back.
-                                    let back = at.distance(kerb);
+                                    let back = at.distance(curb);
                                     if !stood && back > FULL_CORNER && w.tried != cr + 1 {
                                         w.tried = cr + 1;
                                         if self.replan_walk_avoiding(id, path, idx, cr, 1.0, back) {
@@ -1177,7 +1179,7 @@ impl World {
                                         }
                                     }
                                     w.waiting = Some((cr, *idx, since));
-                                    wait_at = Some((cr, kerb, far, at));
+                                    wait_at = Some((cr, curb, far, at));
                                     break;
                                 }
                             }
@@ -1194,6 +1196,10 @@ impl World {
                             *x = true;
                         }
                     }
+                } else if w.crossing.is_some() {
+                    // The street they were out on was taken away under them.
+                    w.crossing = None;
+                    w.against = false;
                 }
             }
             let target = path[*idx];
@@ -1247,13 +1253,13 @@ impl World {
         let level = w.over;
         self.citizens[id].activity = act;
 
-        let pos = if let Some((cr, kerb, far, at)) = wait_at {
+        let pos = if let Some((cr, curb, far, at)) = wait_at {
             // At the curb, in a place of their own, facing the street.
-            let u = (far - kerb).normalize_or_zero();
+            let u = (far - curb).normalize_or_zero();
             feet.waiting += 1;
             heading = u.y.atan2(u.x);
             // (Not yet in reach of it: they move up first.)
-            let there = to_the_mouth(at, kerb, far).0 <= speed * MOVE_UP;
+            let there = to_the_mouth(at, curb, far).0 <= speed * MOVE_UP;
             let crossing = &self.walk.crossings[cr as usize];
             let signal = self.peds.crossings.get(cr as usize).and_then(|i| i.signal);
             if let Some((k, ap)) = signal {
@@ -1327,7 +1333,7 @@ impl World {
         let (side, back, inside) = room.way_past(stride, &mut feet.beside);
         let base = stride.base - stride.dir * back;
         let right = stride.dir.perp();
-        let street = cr.map(|c| self.walk.crossings[c as usize].segment);
+        let street = cr.and_then(|c| self.walk.crossings.get(c as usize)).map(|c| c.segment);
         let around = |p: Vec2| {
             let p = feet.cars.step_around(p, |c| self.car_at_level(c, stride.level));
             street.map_or(p, |s| self.around_the_parked(s, p))
@@ -2072,6 +2078,42 @@ mod tests {
             }
         }
         assert!(most >= 3, "they waited there together: {most}");
+    }
+
+    /// [r45-crowd] The player takes a street away while people are out on it on
+    /// the last leg of their stroll. (The number of its crossing was kept, past
+    /// the end of the list now: the next tick crashed.)
+    #[test]
+    fn a_street_goes_while_a_stroll_ends_over_it() {
+        let mut w = town();
+        quiet(&mut w);
+        let street = w.add_road(&[Vec2::new(200.0, 0.0), Vec2::new(200.0, 260.0)], 1, 1);
+        run(&mut w, 2);
+        // (The street built last has the last crossings.)
+        let over_it = |c: &crate::walk::Crossing| w.roads.segment(c.segment).way == Some(street.0);
+        let cr = (0..w.walk.crossings.len()).rev().find(|&k| over_it(&w.walk.crossings[k])).expect("a crossing over the street");
+        let (n, c) = (w.walk.crossings.len(), &w.walk.crossings[cr]);
+        let (a, b) = (w.walk.nodes[c.a as usize].pos, w.walk.nodes[c.b as usize].pos);
+        let ids: Vec<CitizenId> = w.citizens.keys().take(6).collect();
+        for (k, &id) in ids.iter().enumerate() {
+            walker(&mut w, id, 77 + k as u64, vec![a, b]);
+        }
+        let on_it = |w: &World| ids.iter().filter(|id| w.peds.walkers.get(id).is_some_and(|x| x.crossing == Some((cr as u32, 1)))).count();
+        for _ in 0..60 {
+            run(&mut w, 1);
+            if on_it(&w) > 0 {
+                break;
+            }
+        }
+        assert!(on_it(&w) > 0, "somebody is out on it");
+        w.start_project();
+        w.remove_gesture(street);
+        w.implement();
+        assert!(w.walk.crossings.len() < n && cr >= w.walk.crossings.len(), "the crossing is gone from the end of the list: {cr} of {n}, now {}", w.walk.crossings.len());
+        run(&mut w, 1);
+        assert!(ids.iter().all(|id| w.peds.walkers.get(id).is_none_or(|x| x.crossing.is_none())), "nobody is on a crossing that is not there");
+        run(&mut w, 20);
+        assert!(ids.iter().all(|id| !w.citizens[*id].activity.is_traveling()), "they got to the end of their stroll");
     }
 
     /// [r45-crowd] Two hundred people turned away at one door stand along the

@@ -221,7 +221,7 @@ impl World {
 
     /// [beaches] (H2) The lots of a beach (its anchor's state's, or the
     /// anchor's own lot for a state from before merging).
-    fn beach_lots(&self, b: BuildingId) -> Vec<LotId> {
+    pub(super) fn beach_lots(&self, b: BuildingId) -> Vec<LotId> {
         match self.shore.beaches.get(&b) {
             Some(s) if !s.lots.is_empty() => s.lots.iter().copied().filter(|l| self.lots.contains_key(*l)).collect(),
             _ => self.buildings.get(b).map(|x| x.lot).into_iter().collect(),
@@ -233,8 +233,13 @@ impl World {
     /// [r31-people] And within the park's opening hours (`park_hours`).
     /// [r45-crowd] Nor in the rain (`too_wet_out`).
     pub fn park_open_for_visits(&self, lot: LotId) -> bool {
+        !self.lots.get(lot).is_some_and(|l| self.too_wet_out(l.shore.beach)) && self.park_open(lot)
+    }
+
+    /// [r45-crowd] The same but for the rain, which each takes in their own way
+    /// (`sits_out`).
+    pub(super) fn park_open(&self, lot: LotId) -> bool {
         match self.lots.get(lot) {
-            Some(l) if self.too_wet_out(l.shore.beach) => false,
             // [r31-island] (PT31-8) Nor after dusk: the sand empties for the night.
             Some(l) if l.shore.beach => !shore::beach_dark(self.clock.minute_of_day() as f32 / 60.0) && self.beach_on(lot).is_some_and(|(_, s)| s.usable() && s.appeal > 0.08),
             Some(l) => l.building.is_none_or(|b| self.park_open_for_an_outing(b)),
@@ -762,8 +767,9 @@ impl World {
     /// sight at `at` on a beach's boardwalk; `at` itself otherwise.
     pub(super) fn beach_spot(&self, at: Vec2, seed: u64) -> Vec2 {
         let lot = self.shore.beaches.keys().flat_map(|b| self.beach_lots(*b)).filter_map(|l| self.lots.get(l)).filter(|l| l.center.distance(at) < BEACH_SPOT_REACH).min_by(|a, b| a.center.distance(at).total_cmp(&b.center.distance(at)));
-        let Some(spots) = lot.and_then(|l| l.park.as_ref()).map(|p| &p.benches).filter(|b| !b.is_empty()) else { return at };
-        spots[(seed % spots.len() as u64) as usize].0
+        let left = self.towels_left();
+        let spots: Vec<Vec2> = lot.and_then(|l| l.park.as_ref()).into_iter().flat_map(|p| &p.benches).map(|b| b.0).filter(|p| left.as_ref().is_none_or(|l| l.contains(&super::benches::seat_key(*p)))).collect();
+        if spots.is_empty() { at } else { spots[(seed % spots.len() as u64) as usize] }
     }
 
     /// What open beaches and waterfront lots do for the land: a beach lifts

@@ -83,8 +83,8 @@ impl Floors {
                 let (st, top, foot, gz) = (&fb.stairs[i], fb.top[i], fb.foot[i], walk.floors.foot(k, i));
                 if st.kind == StairKind::Spiral {
                     // (Its cage is all the parapet there is room for.)
-                    let around = (0..12).map(|n| st.centre + Vec2::from_angle(n as f32 * std::f32::consts::TAU / 12.0) * SPIRAL_OUTER).collect();
-                    floors.push(Floor { plan: around, from: (st.centre, gz), to: (foot, gz), run });
+                    let around = (0..12).map(|n| st.center + Vec2::from_angle(n as f32 * std::f32::consts::TAU / 12.0) * SPIRAL_OUTER).collect();
+                    floors.push(Floor { plan: around, from: (st.center, gz), to: (foot, gz), run });
                 }
                 let half = if st.kind == StairKind::Switchback { SWITCHBACK_FLIGHT } else { fb.width } * 0.5;
                 for f in st.flights(top, foot, walk.floors.deck(top), gz) {

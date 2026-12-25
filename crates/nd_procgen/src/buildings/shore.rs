@@ -22,7 +22,7 @@ use super::kit::{block, fit, flagpole, pane_row, table, R};
 use super::{Ctx, Face, Frame};
 use crate::surface::{Geometry, Surface::*};
 use glam::{Vec2, Vec3};
-use nd_sim::shore::{Jetty, JettyKind};
+use nd_sim::shore::{towel_order, towels_out, Jetty, JettyKind};
 
 use rand::Rng;
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -755,14 +755,6 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
     }
 }
 
-/// [r45-crowd] The towel spots of a beach in the order they are taken, and the
-/// last of them first packed away again: `n` spots, by the beach's seed.
-pub fn towel_order(n: usize, seed: u64) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by_key(|i| hash(seed ^ 0x7031, *i as u64));
-    order
-}
-
 /// A beach's towels, umbrellas and loungers. [beaches] (H2) After dark the
 /// umbrellas and towels are packed away: only the loungers stay out,
 /// stacked in pairs. [r31-island] (PT31-6) No figures: the bathers were
@@ -770,9 +762,10 @@ pub fn towel_order(n: usize, seed: u64) -> Vec<usize> {
 /// same towel sat inside one); the sim's people on the sand are drawn as
 /// themselves, and the rest of the hour's crowd by the renderer with
 /// today's figure on the towels nobody real holds (`render/beach_crowd.rs`).
+/// [r45-crowd] In the rain each towel still out has an umbrella over it.
 fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, packed: u8) {
     let order = towel_order(benches.len(), seed);
-    let gone = &order[benches.len() * (4 - packed.min(4) as usize) / 4..];
+    let gone = &order[towels_out(benches.len(), packed)..];
     let mut away = vec![false; benches.len()];
     gone.iter().for_each(|&i| away[i] = true);
     for (i, (p, yaw)) in benches.iter().enumerate() {
@@ -790,7 +783,7 @@ fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, packed: u8)
             continue;
         }
         match h % 5 {
-            0 | 1 => {
+            k if k < 2 || packed > 0 => {
                 // An umbrella over a towel.
                 g.part(Matte).boxed(Vec3::new(p.x - along.x * 0.4, 1.1, p.y - along.y * 0.4), Vec3::new(0.05, 2.2, 0.05), 0.0, rgba(WHITE));
                 g.part(Tarp).cylinder(*p - along * 0.4, 1.3, 0.08, 1.95, 2.35, 8, rgba(BRIGHT[((h >> 8) % BRIGHT.len() as u64) as usize]));

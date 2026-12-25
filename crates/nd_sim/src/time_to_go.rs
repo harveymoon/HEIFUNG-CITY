@@ -47,10 +47,16 @@ impl Cue {
         h < 1.0 && minutes as f32 >= first + (last - first) * h
     }
 
-    /// The share of them still there then.
+    /// The share of those who go who are still there then.
+    fn yet_to_go(self, minutes: u64) -> f32 {
+        let (first, last, _) = self.times();
+        1.0 - ((minutes as f32 - first) / (last - first)).clamp(0.0, 1.0)
+    }
+
+    /// The share of them all still there then.
     pub fn still_there(self, minutes: u64) -> f32 {
-        let (first, last, stay) = self.times();
-        stay + (1.0 - stay) * (1.0 - ((minutes as f32 - first) / (last - first)).clamp(0.0, 1.0))
+        let stay = self.times().2;
+        stay + (1.0 - stay) * self.yet_to_go(minutes)
     }
 
     pub fn wet(self) -> bool {
@@ -58,8 +64,9 @@ impl Cue {
     }
 }
 
-/// Of those the rain keeps in, the share who still stay in five minutes after
-/// it stops, and after every five minutes more: half are back in 40 minutes.
+/// Of those the rain kept in, the share who still stay in five minutes after
+/// it stops (or eases), and after every five minutes more: half are back in 40
+/// minutes.
 const STAY_IN: f32 = 0.92;
 
 /// The rain (or snow) as those outdoors take it: saved with the weather,
@@ -67,9 +74,9 @@ const STAY_IN: f32 = 0.92;
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Rain {
-    /// How hard it has fallen since it came on, at the most; None: it is dry.
+    /// How hard it falls; None: it is dry.
     pub cue: Option<Cue>,
-    /// The tick it came on, or stopped.
+    /// The tick it came on so, or stopped.
     pub since: u64,
     /// The share of those out on a dry day who were out then.
     pub out: f32,
@@ -82,22 +89,24 @@ impl Default for Rain {
 }
 
 impl Rain {
-    /// It falls as `now` this tick (None: not at all).
+    /// It falls as `now` this tick (None: not at all). Harder than before it
+    /// sends more of them in, lighter it lets a few out again.
     pub fn note(&mut self, now: Option<Cue>, tick: u64) {
-        match (self.cue, now) {
-            (Some(c), Some(n)) => self.cue = Some(c.min(n)),
-            (None, None) => {}
-            _ => *self = Rain { cue: now, since: tick, out: self.out_now(tick) },
+        if now != self.cue {
+            *self = Rain { cue: now, since: tick, out: self.out_now(tick) };
         }
     }
 
     /// The share of those out on a dry day who are out now.
     pub fn out_now(&self, tick: u64) -> f32 {
         let minutes = tick.saturating_sub(self.since);
-        match self.cue {
-            Some(c) => self.out * c.still_there(minutes),
-            None => 1.0 - (1.0 - self.out) * STAY_IN.powf(minutes as f32 / 5.0),
-        }
+        // (As many as don't mind it.)
+        let stay = self.cue.map_or(1.0, |c| c.times().2);
+        let still = match self.cue {
+            Some(c) if self.out > stay => c.yet_to_go(minutes),
+            _ => STAY_IN.powf(minutes as f32 / 5.0),
+        };
+        stay + (self.out - stay) * still
     }
 }
 
@@ -140,6 +149,34 @@ mod tests {
                 170 => assert!((0.05..0.25).contains(&o), "ten minutes after: {o}"),
                 199 => assert!((0.35..0.6).contains(&o), "forty minutes after: {o}"),
                 500 => assert!(o > 0.95),
+                _ => {}
+            }
+        }
+    }
+
+    /// Rain that eases to a drizzle lets the few out again who don't mind one,
+    /// and sends them in when it hardens, a few at a time. (It counted as its
+    /// hardest moment until it stopped: beaches stood empty for four hours
+    /// after ten minutes of rain.)
+    #[test]
+    fn a_rain_that_eases_lets_a_few_out_again() {
+        let mut r = Rain::default();
+        let mut out = 1.0;
+        for tick in 0..600u64 {
+            let now = match tick {
+                0..100 => None,
+                100..200 | 400..500 => Some(Cue::Rain),
+                _ => Some(Cue::Drizzle),
+            };
+            r.note(now, tick);
+            let o = r.out_now(tick);
+            assert!((o - out).abs() < 0.08, "tick {tick}: {out} to {o}");
+            out = o;
+            match tick {
+                199 | 499 => assert_eq!(o, 0.0, "nobody is out in the rain"),
+                240 => assert!((0.03..0.09).contains(&o), "they come out little by little: {o}"),
+                399 | 599 => assert!((0.09..=0.12).contains(&o), "as many as don't mind a drizzle: {o}"),
+                402 => assert!(o > 0.05, "not all in the first minute of it: {o}"),
                 _ => {}
             }
         }
