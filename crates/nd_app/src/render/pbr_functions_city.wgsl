@@ -1,11 +1,13 @@
 #define_import_path bevy_pbr::pbr_functions
 // [r22-sky] Bevy 0.19.1's `bevy_pbr/render/pbr_functions.wgsl`, registered under
 // the same embedded path by `render/clouds.rs` (as `ssao_city.wgsl` is), with
-// changes marked [r22-sky] and [r43-light]: the sun's shadow is the city's own
-// look-up (`nd_sun_shadow`) and takes the clouds' shadow, and the "atmospheric"
-// fog mode is the city's fog (a distance haze plus a height fog layer of mist or
-// fog). The main camera's `DistanceFog` carries that mode with
-// its fields re-purposed (see `clouds::encode_fog`):
+// changes marked [r22-sky], [r43-light] and [r45-crew]: the sun's shadow is the
+// city's own look-up (`nd_sun_shadow`) and takes the clouds' shadow, one model
+// dissolves into the other instead of standing in a checkerboard
+// (`visibility_range_dither`), and the "atmospheric" fog mode is the city's fog (a
+// distance haze plus a height fog layer of mist or fog). The main camera's
+// `DistanceFog` carries that mode with its fields re-purposed (see
+// `clouds::encode_fog`):
 //   be = (linear start, linear end, mist density at the water per metre)
 //   bi = (mist scale height m, cloud offset x, cloud offset z)
 //   directional_light_exponent = 18 (the sun glare's) + 0.99 * cloud cover 0..1
@@ -111,7 +113,20 @@ fn visibility_range_dither(frag_coord: vec4<f32>, dither: i32) {
 
     // Otherwise, check the dither pattern.
     let coords = vec2<u32>(floor(frag_coord.xy)) % 4u;
-    let threshold = i32((DITHER_THRESHOLD_MAP[coords.y] >> (coords.x * 8)) & 0xff);
+    var threshold = i32((DITHER_THRESHOLD_MAP[coords.y] >> (coords.x * 8)) & 0xff);
+    // [r45-crew] The pattern moves with TAA's jitter, so the filter blends the two
+    // models: a pattern that stands still is there to see on every car in its
+    // changeover. The jitter's x takes eight places an eighth apart, but the
+    // middle twice and the edge never: the second of its frames (y a sixth off)
+    // stands for the edge. A view without jitter (Low, the shadow maps) keeps
+    // Bevy's still pattern; the depth prepass has the main camera's view and so
+    // the same one as the picture.
+    let jitter = view_bindings::view.clip_from_view[2].xy * view_bindings::view.viewport.zw * 0.5;
+    var moved = i32(round(jitter.x * 16.0));
+    if (moved == 0 && jitter.y > 0.1) {
+        moved = 8;
+    }
+    threshold = (threshold + 16 + moved) & 15;
     if ((dither >= 0 && dither + threshold >= 16) || (dither < 0 && 1 + dither + threshold <= 0)) {
         discard;
     }
