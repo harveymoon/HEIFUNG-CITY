@@ -292,6 +292,9 @@ pub(super) struct VehicleRender {
     pub(super) paint: Option<Handle<super::car_paint::CarPaintMaterial>>,
     /// [r45-cars] Its clear copy, for the closest models' windows.
     pub(super) glass: Option<Handle<super::car_paint::CarPaintMaterial>>,
+    /// [r46-boats] The same for a room one looks into from farther off than
+    /// into a car: a boat's saloon.
+    pub(super) cabin_glass: Option<Handle<super::car_paint::CarPaintMaterial>>,
     /// Paint finish by class: cheap (rough), mid, expensive (glossy).
     pub(super) finish: Vec<Handle<StandardMaterial>>,
     /// Additive, unlit: underglow and light trails; scaled by night.
@@ -363,6 +366,12 @@ impl VehicleRender {
     /// [r17-cars] The shared car paint.
     pub(super) fn paint(&self) -> Handle<super::car_paint::CarPaintMaterial> {
         self.paint.clone().unwrap_or_default()
+    }
+
+    /// The paint and its clear copies, which share the hour, the rain and the
+    /// street they mirror.
+    pub(super) fn paints(&self) -> impl Iterator<Item = &Handle<super::car_paint::CarPaintMaterial>> {
+        [&self.paint, &self.glass, &self.cabin_glass].into_iter().flatten()
     }
 
     pub(super) fn finish_of(&self, class: nd_sim::vehicle::VehicleClass) -> Handle<StandardMaterial> {

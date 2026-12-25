@@ -149,9 +149,9 @@ impl Fleet {
     /// What this frame's boats are drawn with; to be called before
     /// [`Fleet::look`].
     fn ready(&mut self, mats: &Materials, vr: &VehicleRender, materials: &mut Assets<StandardMaterial>) {
-        self.glass = vr.glass.clone();
+        self.glass = vr.cabin_glass.clone();
         if self.light.is_none() {
-            self.light = Some(materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, alpha_mode: AlphaMode::Add, ..default() }));
+            self.light = Some(materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, alpha_mode: AlphaMode::Add, depth_bias: AFTER_GLASS, ..default() }));
         }
         if self.afloat.is_empty() {
             for s in Surface::ALL.into_iter().filter(|s| !s.is_glow()) {
@@ -166,8 +166,7 @@ impl Fleet {
                     // Whole paint on steel. The city's is scratched for poles
                     // and grilles, and a cabin's side in it looks like plaster.
                     let mean = materials::ALBEDO_GAIN * 0.5;
-                    (m.base_color_texture, m.normal_map_texture) = (None, None);
-                    m.base_color = LinearRgba::rgb(mean, mean, mean).into();
+                    m = StandardMaterial { base_color: LinearRgba::rgb(mean, mean, mean).into(), perceptual_roughness: 0.55, reflectance: m.reflectance, parallax_mapping_method: m.parallax_mapping_method, ..default() };
                 }
                 self.afloat.insert(s, materials.add(m));
             }
@@ -367,6 +366,11 @@ const LINE: f32 = 16.0;
 /// the deck gives back); a street lamp's `LAMP_LUMENS` a meter away light a
 /// white floor to this on the screen.
 const DECK_LIGHT: f32 = 66.0;
+
+/// The light in a saloon is drawn after its panes, whichever of the two lies
+/// nearer to the eye: added to what they let through, it would flicker as one
+/// goes around the boat.
+const AFTER_GLASS: f32 = 40.0;
 
 /// Before the frame's boats are placed: none of last frame's lamps.
 pub(super) fn douse_lamps(mut lamps: ResMut<street_look::StreetLamps>) {

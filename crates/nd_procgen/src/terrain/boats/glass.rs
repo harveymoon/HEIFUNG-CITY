@@ -68,12 +68,11 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
 
     // ── the cabin, its roof out over the after deck like a wing ──
     let foot = DECK + 0.07;
-    let shell = Shell { x: [-7.6, 9.2], nose: 4.8, rake: 2.5, wide: 3.36, foot, pane: PANE, wing: 3.8 };
+    let shell = Shell { x: [-7.6, 9.2], nose: 4.8, rake: 2.5, wide: 3.36, foot, pane: PANE, wing: 3.8, bridge: 3.0 };
     let y = shell.build(&mut b, p);
     let sit = Rows { x: [-6.0, 5.6], pitch: 1.05, aisles: &[-1.15, 1.15], aisle: 0.75, clear: &[] };
     benches(&mut b, &sit, &|_| foot + 0.03, &|_| 3.06, mix(p.accent, p.trim, 0.45), p.trim);
     let crown = y + 0.32;
-    pod(&mut b, 3.0, y, p);
     let tip = arch(&mut b, Vec3::new(-6.3, crown - 0.22, 2.95), 2.66, p);
     mast(&mut b.geo, Vec3::new(-8.6, tip + 0.05, 0.0), 7.05 - tip - 0.05, 0.035, p.trim);
     side_lights(&mut b.geo, 2.6, y + 0.36, 1.34);
@@ -110,7 +109,8 @@ fn ease(t: f32) -> f32 {
 
 /// A long glass cabin: where it stands, over how long a nose it closes and how
 /// far that rakes back, half its width, its foot, the sill and the head of
-/// its glass over that, and how far its roof runs on behind it.
+/// its glass over that, how far its roof runs on behind it, and where on that
+/// the bridge is.
 pub(super) struct Shell {
     pub x: [f32; 2],
     pub nose: f32,
@@ -119,6 +119,7 @@ pub(super) struct Shell {
     pub foot: f32,
     pub pane: [f32; 2],
     pub wing: f32,
+    pub bridge: f32,
 }
 
 impl Shell {
@@ -143,12 +144,26 @@ impl Shell {
         let line = Plan { x: [x0 - self.wing, x1 - self.rake + 0.45], ends: [(1.6, 0.72), (self.nose - 0.4, 0.26)], wide: &w }.line(y);
         roof(&mut b.geo, Surface::Matte, &line, 0.10, 0.13, CROWN - 0.13, white, p.trim, mul(white, 0.9));
         neon(&mut b.geo, &moved(&line, 0.125, 0.055), 0.026, p.signs[0]);
-        // Dark cells let into it.
+        pod(b, self.bridge, y, p);
+        let crown = |z: f32| y + 0.13 + (CROWN - 0.13) * (1.0 - (z / (self.wide + 0.10)).powi(2));
+        // Dark cells on it, aft of the bridge.
+        let rows: &[f32] = if self.wide > 4.0 { &[1.25, 3.15] } else { &[1.14] };
+        for k in 0..((self.bridge - 2.2 - x0) / 1.7) as i32 {
+            for z in rows.iter().flat_map(|z| [-z, *z]) {
+                b.geo.part(Surface::Glass).boxed(Vec3::new(x0 + 1.2 + 1.7 * k as f32, crown(z) + 0.02, z), Vec3::new(1.55, 0.08, 1.7), 0.0, rgba([0.022, 0.035, 0.075]));
+            }
+        }
+        // The joints of its plates, and two hatches forward.
         b.geo.lod(Lod::Near, |g| {
-            for k in 0..4 {
-                for s in [-1.0f32, 1.0] {
-                    g.part(Surface::Glass).boxed(Vec3::new(x0 + 1.2 + 1.7 * k as f32, y + 0.22, self.wide * 0.34 * s), Vec3::new(1.5, 0.05, 1.7), 0.0, rgba([0.022, 0.035, 0.075]));
-                }
+            let m = g.part(Surface::Matte);
+            let across = |x: f32| -> Vec<Vec3> { (-4..=4).map(|k| (self.wide - 0.1) * k as f32 / 4.0).map(|z| Vec3::new(x, crown(z) + 0.004, z)).collect() };
+            for k in 0..((x1 - self.nose - x0 + self.wing) / 3.4) as i32 {
+                let x = x0 - self.wing + 2.0 + 3.4 * k as f32;
+                sheet(m, &[across(x - 0.015), across(x + 0.015)], Grain::Up, |_| Vec3::Y, |_, _, _| mul(white, 0.45));
+            }
+            for s in [-1.0f32, 1.0] {
+                let z = self.wide * 0.62 * s;
+                m.boxed(Vec3::new(self.bridge + 0.2, crown(z) + 0.05, z), Vec3::new(0.75, 0.14, 0.75), 0.0, rgba(mul(white, 0.8)));
             }
         });
         y
@@ -157,7 +172,7 @@ impl Shell {
 
 /// The bridge: a pod about `x` on a roof at `y`, its floor on the roof's
 /// crown.
-pub(super) fn pod(b: &mut BoatModel, x: f32, y: f32, p: &Paint) {
+fn pod(b: &mut BoatModel, x: f32, y: f32, p: &Paint) {
     let white = p.upper;
     let floor = y + CROWN + 0.02;
     let line = round_house(x, 3.4, 2.7, 1.0, 1.1, y + 0.08);

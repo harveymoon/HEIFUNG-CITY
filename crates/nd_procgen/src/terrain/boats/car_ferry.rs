@@ -323,10 +323,8 @@ impl Over<'_> {
     /// Glass: one long cabin with a swept nose, the bridge a pod on it.
     fn glass(&self, b: &mut BoatModel, p: &Paint) -> f32 {
         self.rails(b, p);
-        let foot = SALOON + 0.02;
-        let y = super::glass::Shell { x: [-11.6, 14.6], nose: 7.4, rake: 4.2, wide: 5.7, foot, pane: [0.5, 2.55], wing: 3.4 }.build(b, p);
-        benches(b, &Rows { x: [-9.8, 8.6], pitch: 1.12, aisles: &[-1.9, 1.9], aisle: 1.1, clear: &[] }, &|_| foot + 0.03, &|_| 5.3, mix(p.accent, p.trim, 0.45), p.trim);
-        super::glass::pod(b, 5.2, y, p);
+        let y = super::glass::Shell { x: [-11.6, 14.6], nose: 7.4, rake: 4.2, wide: 5.7, foot: SALOON, pane: [0.5, 2.55], wing: 3.4, bridge: 5.2 }.build(b, p);
+        benches(b, &Rows { x: [-9.8, 8.6], pitch: 1.12, aisles: &[-1.9, 1.9], aisle: 1.1, clear: &[] }, &|_| SALOON + 0.03, &|_| 5.3, mix(p.accent, p.trim, 0.45), p.trim);
         let tip = super::glass::arch(b, Vec3::new(-7.6, y + 0.06, 5.0), 4.3, p);
         mast(&mut b.geo, Vec3::new(-7.6 - 2.3 * 4.3 / 2.66, tip, 0.0), (14.05 - tip).max(0.4), 0.05, p.trim);
         side_lights(&mut b.geo, 4.8, y + 0.36, 1.34);

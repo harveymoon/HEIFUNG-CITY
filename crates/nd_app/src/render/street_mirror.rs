@@ -247,7 +247,7 @@ pub(super) fn sync_street_mirror(
             }
             None => sm.image.insert(images.add(img)).clone(),
         };
-        for m in [&vr.paint, &vr.glass].into_iter().flatten() {
+        for m in vr.paints() {
             if let Some(mut m) = mats.get_mut(m) {
                 m.extension.street = Some(h.clone());
                 m.extension.params.street = Vec4::new(p.corner.x, p.corner.y, CELL, SIDE as f32);
