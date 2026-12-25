@@ -147,13 +147,12 @@ impl World {
     pub fn housing_doing(&self, e: &HousingEstate) -> String {
         let (homes, sold) = (e.homes(), e.sales.sold.min(e.homes()));
         let (stand, lived) = self.housing_lived_in(e);
-        let units = |n: usize| if n == 1 { e.design.plan.unit().to_string() } else { format!("{}s", e.design.plan.unit()) };
         match e.state {
             HousingState::Clearing => format!("{} buys the ground and clears it", e.firm),
             HousingState::Selling => format!("homes are sold off the plan until there is money for phase {}", e.phase + 1),
             HousingState::Building => {
                 let n = e.blocks.iter().filter_map(|b| self.buildings.get(b.building?)?.construction.as_ref()).filter(|c| !c.held).count();
-                format!("{n} {} going up", units(n))
+                format!("{} going up", e.design.plan.count(n))
             }
             HousingState::Stopped => format!("work stopped on day {}: {} of {homes} homes sold, and {} ran out of money", e.sales.stopped_day + 1, sold, e.firm),
             HousingState::Finished if self.housing_stands_empty(e) => format!("built, and stands empty: people in {lived} of {stand} homes"),
@@ -309,7 +308,7 @@ impl World {
             e.sales.part = n.fract();
             let n = n as u32;
             e.sales.pace += (n as f32 - e.sales.pace) * 0.3;
-            // Slow sales bring the price down, a queue at the sales office up.
+            // Slow sales bring the price down, a line at the sales office up.
             let phase = e.blocks.iter().filter(|b| b.phase == e.phase).count() as f32 * e.design.homes() as f32;
             let want = (phase / PHASE_DAYS).min(offer as f32);
             let step = if e.sales.pace < want * 0.6 { -PRICE_STEP } else if e.sales.pace > want { PRICE_STEP } else { 0.0 };
@@ -620,7 +619,7 @@ impl World {
             self.tell_household(h, 0.05, &format!("The city pulls down {name}. No home for us there, but we got our money back."));
         }
         self.city_pays(Account::Outside, Flow::Housing, (price - back) as f32, Some(Item::Named(name.clone())));
-        let n = ruins.len();
+        let what = self.estate.housing[id].design.plan.count(ruins.len());
         for bid in ruins {
             self.release_builders(bid);
             self.demolish_with(bid, None, None);
@@ -632,7 +631,7 @@ impl World {
         e.state = HousingState::Finished;
         e.finished_day = day;
         self.estate.housing_log.pulled_down += 1;
-        self.skyline.push_news(self.clock.tick, format!("The city pulls down {n} {}s of {name}", self.estate.housing[id].design.plan.unit()), pos, None);
-        Ok(format!("{name}: {n} come down for {}", crate::fmt::money(price)))
+        self.skyline.push_news(self.clock.tick, format!("The city pulls down {what} of {name}"), pos, None);
+        Ok(format!("{name}: {what} pulled down for {}", crate::fmt::money(price)))
     }
 }

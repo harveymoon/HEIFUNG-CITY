@@ -90,8 +90,7 @@ impl World {
         let name = names::name(site.plan, Some(site.look), design.seed, |n| taken.contains(n));
         let phase = phases(site.plots.len());
         let blocks: Vec<Block> = site.plots.iter().zip(phase).map(|(p, phase)| Block { building: None, at: p.at, facing: p.facing, plot: p.plot.clone(), phase, paid: 0 }).collect();
-        let n = blocks.len();
-        let what = format!("{n} {}s", site.plan.unit());
+        let what = site.plan.count(blocks.len());
         let pos = site.center();
         let sales = Sales { ground: self.plots_price(&site.lots), ..Default::default() };
         let e = HousingEstate {
@@ -328,9 +327,9 @@ impl World {
         let e = &mut self.estate.housing[id];
         e.state = HousingState::Finished;
         e.finished_day = day;
-        let (name, firm, n, unit, homes, pos) = (e.name.clone(), e.firm.clone(), e.blocks.len(), e.design.plan.unit(), e.homes(), e.center());
+        let (text, pos) = (format!("{} finishes {}: {}, {} homes", e.firm, e.name, e.design.plan.count(e.blocks.len()), e.homes()), e.center());
         self.estate.housing_log.finished += 1;
-        self.skyline.push_news(self.clock.tick, format!("{firm} finishes {name}: {n} {unit}s, {homes} homes"), pos, None);
+        self.skyline.push_news(self.clock.tick, text, pos, None);
     }
 
     // ── tools ──────────────────────────────────────────────────────────────
