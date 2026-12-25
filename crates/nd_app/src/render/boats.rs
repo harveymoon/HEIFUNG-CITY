@@ -14,7 +14,6 @@ use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use nd_procgen::people::{Duty, StandIn, Stance};
 use nd_procgen::terrain::boats::{self, Post};
-use nd_procgen::Surface;
 use nd_sim::boats::{BoatId, BoatKind, Leg};
 use nd_sim::landscape::WATER_LEVEL;
 use nd_sim::{Vec2 as SVec2, World};
@@ -63,6 +62,7 @@ pub(super) fn sync_private_boats(
     sim: Res<Sim>,
     assets: Res<GameAssets>,
     mats: Res<Materials>,
+    fleet: Res<super::fleet::Fleet>,
     lighting: Res<Lighting>,
     time: Res<Time>,
     mut st: Local<BoatsRender>,
@@ -106,9 +106,9 @@ pub(super) fn sync_private_boats(
             })
             .clone();
         let ents = Ents {
-            body: commands.spawn((Mesh3d(body), MeshMaterial3d(mats.surface(Surface::Panel)), hidden.clone())).id(),
+            body: commands.spawn((Mesh3d(body), MeshMaterial3d(fleet.paint()), hidden.clone())).id(),
             glow: commands.spawn((Mesh3d(glow), MeshMaterial3d(mats.glow()), NotShadowCaster, NotShadowReceiver, hidden.clone())).id(),
-            extra: commands.spawn((Mesh3d(extra), MeshMaterial3d(mats.surface(Surface::Panel)), NotShadowCaster, hidden.clone())).id(),
+            extra: commands.spawn((Mesh3d(extra), MeshMaterial3d(fleet.paint()), NotShadowCaster, hidden.clone())).id(),
             look: lk,
         };
         st.boats.insert(id, ents);

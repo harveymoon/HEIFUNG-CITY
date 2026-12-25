@@ -146,6 +146,11 @@ impl Now {
 }
 
 impl Fleet {
+    /// Whole paint, on steel or on a yacht's gelcoat.
+    pub fn paint(&self) -> Handle<StandardMaterial> {
+        self.afloat.get(&Surface::Matte).cloned().unwrap_or_default()
+    }
+
     /// What this frame's boats are drawn with; to be called before
     /// [`Fleet::look`].
     fn ready(&mut self, mats: &Materials, vr: &VehicleRender, materials: &mut Assets<StandardMaterial>) {
@@ -269,7 +274,6 @@ pub(super) struct Yard<'w, 's> {
     pub fleet: ResMut<'w, Fleet>,
     pub lamps: ResMut<'w, street_look::StreetLamps>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
-    vr: Res<'w, VehicleRender>,
     lighting: Res<'w, Lighting>,
     look: Res<'w, sky::SkyLook>,
     time: Res<'w, Time>,
@@ -280,7 +284,6 @@ pub(super) struct Yard<'w, 's> {
 
 impl Yard<'_, '_> {
     pub fn weather(&mut self) -> Weather {
-        self.fleet.ready(&self.mats, &self.vr, &mut self.materials);
         let night = street_look::lamp_night(self.look.daylight);
         let k = (night * 32.0).round() as i32;
         if self.fleet.lit != Some(k) {
@@ -372,8 +375,10 @@ const DECK_LIGHT: f32 = 66.0;
 /// goes around the boat.
 const AFTER_GLASS: f32 = 40.0;
 
-/// Before the frame's boats are placed: none of last frame's lamps.
-pub(super) fn douse_lamps(mut lamps: ResMut<street_look::StreetLamps>) {
+/// Before the frame's boats are placed: what they are drawn with, and none of
+/// last frame's lamps.
+pub(super) fn fit_out(mut lamps: ResMut<street_look::StreetLamps>, mut fleet: ResMut<Fleet>, mats: Res<Materials>, vr: Res<VehicleRender>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    fleet.ready(&mats, &vr, &mut materials);
     if !lamps.afloat.is_empty() {
         lamps.afloat.clear();
     }

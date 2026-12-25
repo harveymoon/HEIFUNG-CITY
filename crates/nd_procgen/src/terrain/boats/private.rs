@@ -182,9 +182,11 @@ fn runabout(m: &mut MeshData, paint: Rgb, seats: Rgb, glass: Rgb) -> Hull {
     sheet(m, &rows, Grain::Along, |c| away[c], |_, _, _| glass);
     sheet(m, &rows, Grain::Along, |c| -away[c], |_, _, _| glass);
     bar(m, &rows[1], 0.03, 0.0, 0.03, STEEL);
-    console(m, Vec3::new(0.42, deck, 0.42), 0.62, [0.80, 0.78, 0.72]);
-    seat(m, Vec3::new(-1.25, deck, -0.86), Vec3::new(-1.25, deck, 0.86), 0.50, seats);
-    seat(m, Vec3::new(-3.1, deck, -1.0), Vec3::new(-3.1, deck, 1.0), 0.55, seats);
+    console(m, Vec3::new(0.20, deck, 0.42), 0.62, [0.80, 0.78, 0.72]);
+    for (x, half) in [(-1.25f32, 0.86f32), (-3.1, 1.0)] {
+        seat(m, Vec3::new(x, deck, -half), Vec3::new(x, deck, half), 0.50, seats);
+        m.boxed(Vec3::new(x - 0.29, deck + 0.46, 0.0), Vec3::new(0.09, 0.80, half * 2.0), 0.0, rgba(mix(seats, WHITE, 0.25)));
+    }
     for s in [-0.45f32, 0.45] {
         m.boxed(Vec3::new(-len * 0.5 - 0.3, 0.4, s), Vec3::new(0.6, 1.0, 0.4), 0.0, rgba([0.12, 0.12, 0.14]));
     }
@@ -282,7 +284,7 @@ pub fn private_boat_places(kind: BoatKind, variant: u8) -> &'static [Place] {
         Place { at: Vec3::new(x, y, z), yaw, post }
     }
     match kind {
-        BoatKind::Runabout => const { &[at(-0.28, 0.65, 0.42, 0.0, Post::Helm), at(-1.25, 0.65, -0.42, 0.0, Post::Seat), at(-3.1, 0.65, 0.55, 0.0, Post::Seat), at(-3.1, 0.65, -0.50, 0.0, Post::Seat)] },
+        BoatKind::Runabout => const { &[at(-0.50, 0.65, 0.42, 0.0, Post::Helm), at(-1.25, 0.65, -0.42, 0.0, Post::Seat), at(-3.1, 0.65, 0.55, 0.0, Post::Seat), at(-3.1, 0.65, -0.50, 0.0, Post::Seat)] },
         BoatKind::Sailboat => const { &[at(-3.55, 0.75, 0.98, -FRAC_PI_2, Post::Seat), at(-2.80, 0.75, -0.98, FRAC_PI_2, Post::Seat), at(-2.75, 0.75, 0.98, -FRAC_PI_2, Post::Seat), at(-3.65, 0.75, -0.98, FRAC_PI_2, Post::Seat)] },
         BoatKind::Yacht if variant == 1 => const { &[at(-2.12, 3.725, 0.0, 0.0, Post::Helm), at(-4.45, 3.725, 0.7, 0.0, Post::Seat), at(-4.45, 3.725, -0.6, 0.0, Post::Seat), at(-2.9, 3.725, -1.95, -FRAC_PI_2, Post::Rail)] },
         BoatKind::Yacht => const { &[at(-1.62, 6.0, 0.0, 0.0, Post::Helm), at(-4.7, 6.0, 0.8, 0.0, Post::Seat), at(-4.7, 6.0, -0.7, 0.0, Post::Seat), at(-3.0, 6.0, 1.62, FRAC_PI_2, Post::Rail)] },

@@ -677,7 +677,7 @@ impl Plugin for RenderPlugin {
         // [r46-boats] The ships, ferries first: they set down whose lamps are
         // afloat this frame.
         app.init_resource::<fleet::Fleet>().init_resource::<ships::ShipRender>();
-        app.add_systems(Update, (fleet::douse_lamps, sync_freighters, sync_ferries, fishing::sync_trawlers, boats::sync_private_boats).chain().in_set(SimSet::Sync).after(sync_landscape));
+        app.add_systems(Update, (fleet::fit_out, sync_freighters, sync_ferries, fishing::sync_trawlers, boats::sync_private_boats).chain().in_set(SimSet::Sync).after(sync_landscape));
         app.add_systems(Update, boats::sync_home_jetties.in_set(SimSet::Sync).after(sync_landscape));
         // [berthing] The quay cranes working the freighters at the berth.
         app.add_systems(Update, landscape::sync_port_cranes.in_set(SimSet::Sync).after(sync_freighters));
@@ -691,7 +691,7 @@ impl Plugin for RenderPlugin {
         // [r34-wild] Rock formations, and which of their levels shows.
         app.init_resource::<wild::WildRender>().add_systems(Update, wild::sync_wild.in_set(SimSet::Sync).after(sync_landscape));
         app.init_resource::<rocks::RockRender>().add_systems(Update, (rocks::sync_rocks, rocks::rocks_lod).chain().in_set(SimSet::Sync).after(sync_landscape));
-        app.add_systems(Update, (waterside::sync_moored_boats, waterside::sync_boardwalks).in_set(SimSet::Sync).after(sync_landscape));
+        app.add_systems(Update, (waterside::sync_moored_boats.after(fleet::fit_out), waterside::sync_boardwalks).in_set(SimSet::Sync).after(sync_landscape));
         // [r5-drive] The player's car, after the cars on the road.
         app.init_resource::<drive_car::DriveCarRender>().add_systems(Update, drive_car::sync_drive_car.after(sync_cars).in_set(SimSet::Sync));
         // [carlife] Cars parked at the kerb, after the cars on the road.
