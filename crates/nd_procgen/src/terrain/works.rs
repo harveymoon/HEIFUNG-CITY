@@ -1439,9 +1439,10 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                         let q = p + across * half * s;
                         g.part(Surface::Metal).cylinder(q, 0.07, 0.07, deck, roof, 6, rgba(mul(palette.steel, 0.6)));
                     }
-                    // Benches between the posts on the far side, facing the boat.
+                    // Benches between the posts on the far side, facing the
+                    // boat, clear of the bollards at the edge.
                     if k < posts {
-                        let m = a.lerp(b, (k as f32 + 0.5) / posts as f32) - across * boat * (half - 0.35);
+                        let m = a.lerp(b, (k as f32 + 0.5) / posts as f32) - across * boat * (half - 0.55);
                         let face = across * boat;
                         g.part(Surface::Wood).boxed(Vec3::new(m.x, deck + 0.45, m.y), Vec3::new(1.8, 0.06, 0.42), yaw, rgba(mul(palette.wood, 0.9)));
                         let back = m - face * 0.22;

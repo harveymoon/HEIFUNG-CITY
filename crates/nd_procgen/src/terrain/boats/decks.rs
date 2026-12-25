@@ -280,7 +280,8 @@ pub(super) struct Cab {
 pub(super) fn wheelhouse(b: &mut BoatModel, c: &Cab, wood: Rgb) {
     let [len, wide, bulge] = c.size;
     let line = round_house(c.x, len, wide, c.face, bulge, c.floor);
-    let w = &c.wall;
+    // (No light in it after dark: whoever steers looks out.)
+    let w = &Wall { lamp: [0.0; 3], ..c.wall };
     if c.floor > c.foot + 0.05 {
         let away = outward(&line);
         sheet(b.geo.part(w.surface), &[moved(&line, 0.0, c.foot - c.floor), line.clone()], w.grain, |k| away[k], |_, _, _| w.paint);
@@ -314,6 +315,6 @@ pub(super) fn lamps(b: &mut BoatModel, xs: &[f32], zs: &[f32], y: f32, floor: f3
     lit(b, [a, z], [-half, half], floor, true, wood);
     lit(b, [a, z], [-half, half], y, false, ceiling);
     for x in real {
-        glimmer(b, Vec3::new(*x, y - 0.35, 0.0), rgb, k * 1.5);
+        glimmer(b, Vec3::new(*x, y - 0.35, 0.0), rgb, k * 2.3);
     }
 }

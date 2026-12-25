@@ -94,10 +94,10 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     }
     ensign(&mut b.geo, Vec3::new(-13.3, h.deck + 0.9, 0.0), 1.7, p.accent, p.trim);
     side_lights(&mut b.geo, 4.2, ROOF + 1.55, 1.76);
-    lamps(&mut b, &[-7.0, -2.5, 2.0], &[-1.6, 1.6], ROOF - 0.16, foot + 0.02, 3.3, [mul(p.wood, 0.55), pale], p.lamp, 0.030, &[-5.0, 1.5]);
-    lamp(&mut b, Vec3::new(1.85, ROOF + 1.9, 1.2), p.lamp, 0.030);
-    lamp(&mut b, Vec3::new(1.85, ROOF + 1.9, -1.2), p.lamp, 0.030);
-    glimmer(&mut b, Vec3::new(-0.6, ROOF + 2.1, 0.0), p.lamp, 0.05);
+    lamps(&mut b, &[-7.0, -2.5, 2.0], &[-1.6, 1.6], ROOF - 0.16, foot + 0.02, 3.3, [mul(p.wood, 0.55), pale], p.lamp, 0.048, &[-5.0, 1.5]);
+    lamp(&mut b, Vec3::new(1.85, ROOF + 1.9, 1.2), p.lamp, 0.048);
+    lamp(&mut b, Vec3::new(1.85, ROOF + 1.9, -1.2), p.lamp, 0.048);
+    glimmer(&mut b, Vec3::new(-0.6, ROOF + 2.1, 0.0), p.lamp, 0.120);
     lit(&mut b, [-6.0, 1.6], [-2.8, 2.8], ROOF, true, mul(steel, 1.15));
     b
 }

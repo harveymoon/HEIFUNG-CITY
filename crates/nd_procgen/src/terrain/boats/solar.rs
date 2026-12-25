@@ -135,7 +135,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         stand(&mut b, Vec3::new(12.6, h.sheer(12.6) + 0.03, 0.75 * s), Vec3::X);
         stand(&mut b, Vec3::new(-12.7, h.sheer(-12.7) + 0.03, 0.8 * s), -Vec3::X);
     }
-    lamps(&mut b, &[-8.6, -5.2, -1.8, 1.6, 5.0], &[-1.6, 1.6], ROOF - 0.02, h.deck + 0.05, 3.2, [timber, timber], p.lamp, 0.028, &[-6.6, 2.4]);
+    lamps(&mut b, &[-8.6, -5.2, -1.8, 1.6, 5.0], &[-1.6, 1.6], ROOF - 0.02, h.deck + 0.05, 3.2, [timber, timber], p.lamp, 0.045, &[-6.6, 2.4]);
     b
 }
 

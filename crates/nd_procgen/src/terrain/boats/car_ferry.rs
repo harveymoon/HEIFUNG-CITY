@@ -37,12 +37,21 @@ fn hull() -> Hull {
     Hull { len: 53.0, beam: 13.8, draft: 2.6, deck: DECK, waist: 0.88, bow: end, stern: end }
 }
 
+/// What its plates are like: well kept, or worked for years.
+fn plating(l: Livery) -> Surface {
+    match l {
+        Livery::Harbor | Livery::Glass | Livery::Solar => Surface::Matte,
+        _ => Surface::Rust,
+    }
+}
+
 pub(super) fn car_ferry(l: Livery, p: &Paint) -> BoatModel {
     let mut b = BoatModel::default();
     let h = hull();
     let pale = mul(p.upper, 0.95);
     let dark = mix(p.body, [0.10, 0.10, 0.10], 0.35);
-    h.clad(b.geo.part(Surface::Rust), 56, &bands(&h, mul(p.accent, 0.42), p.trim, p.body), Grain::Up, Wear { grime: 0.8, streak: RUST, seed: 0xCA4F });
+    let plates = plating(l);
+    h.clad(b.geo.part(plates), 56, &bands(&h, mul(p.accent, 0.42), p.trim, p.body), Grain::Up, Wear { grime: 0.8, streak: RUST, seed: 0xCA4F });
     fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 56, -0.42, 0.36, 0.12, mul(RUBBER, 1.4)));
 
     // ── the car deck ──
@@ -70,17 +79,17 @@ pub(super) fn car_ferry(l: Livery, p: &Paint) -> BoatModel {
         // The side, open where people come aboard.
         for (x0, x1) in [(-24.6f32, -GATE - 0.8), (-GATE + 0.8, GATE - 0.8), (GATE + 0.8, 24.6)] {
             let line = h.side(s, x0, x1, 0.03, 0.0, 1.1);
-            plate(b.geo.part(Surface::Rust), &line, 1.05, 0.09, Grain::Up, [p.body, mix(p.body, [0.5; 3], 0.5)]);
+            plate(b.geo.part(plates), &line, 1.05, 0.09, Grain::Up, [p.body, mix(p.body, [0.5; 3], 0.5)]);
             fitted(&mut b.geo, Surface::Trim, |m| bar(m, &moved(&line, -0.045, 0.0), 0.17, 1.05, 0.05, dark));
         }
         let gate = Vec3::new(GATE, DECK + 0.03, h.half(GATE) * s);
         gangway(&mut b, gate.with_x(-GATE), -0.9, CAR_QUAY, PIER, p.wood, p.trim);
         chains(&mut b.geo, gate);
-        casing(&mut b, s, p, pale);
+        casing(&mut b, s, p, pale, plates);
     }
     scuppers(&mut b, &h, [-23.0, 25.0], 3.3, 0.44, RUST, p.body, 0x5C0);
     for e in [-1.0f32, 1.0] {
-        ramp(&mut b, &h, e, p, dark);
+        ramp(&mut b, &h, e, p, dark, plates);
         for s in [-1.0f32, 1.0] {
             bitts(&mut b, Vec3::new(e * 23.4, DECK + 0.05, s * 5.85), 0.0);
         }
@@ -119,8 +128,8 @@ pub(super) fn car_ferry(l: Livery, p: &Paint) -> BoatModel {
     };
 
     // ── lamps ──
-    lamps(&mut b, &[-12.0, -4.0, 4.0, 12.0], &[-2.8, 2.8], SALOON - 0.35, DECK + 0.05, 5.5, [[0.16; 3], pale], p.lamp, 0.10, &[-9.0, 9.0]);
-    lamps(&mut b, &[-8.4, 0.0, 8.4], &[-3.0, 3.0], CEILING - 0.02, SALOON + 0.02, half, [p.wood, pale], p.lamp, 0.035, &[-6.3, 6.3]);
+    lamps(&mut b, &[-12.0, -4.0, 4.0, 12.0], &[-2.8, 2.8], SALOON - 0.35, DECK + 0.05, 5.5, [[0.16; 3], pale], p.lamp, 0.160, &[-9.0, 9.0]);
+    lamps(&mut b, &[-8.4, 0.0, 8.4], &[-3.0, 3.0], CEILING - 0.02, SALOON + 0.02, half, [p.wood, pale], p.lamp, 0.056, &[-6.3, 6.3]);
     b
 }
 
@@ -398,7 +407,7 @@ impl Over<'_> {
             for i in 0..9 {
                 bench(b, Vec3::new(x - 4.9 + 1.22 * i as f32, SALOON + 0.08, 4.15 * s), 0.0, 1.9, 3, p.wood, STEEL);
             }
-            lamps(b, &[x - 3.0, x + 3.0], &[4.15 * s], SALOON + tall - 0.08, SALOON + 0.08, 0.1, [mul(p.wood, 0.5), c], p.lamp, 0.026, &[]);
+            lamps(b, &[x - 3.0, x + 3.0], &[4.15 * s], SALOON + tall - 0.08, SALOON + 0.08, 0.1, [mul(p.wood, 0.5), c], p.lamp, 0.042, &[]);
         }
         // The tarp between them, held down at their edges.
         let y = SALOON + tall + 0.05;
@@ -458,7 +467,7 @@ fn container(b: &mut BoatModel, at: Vec3, [len, wide, tall]: [f32; 3], paint: Rg
 }
 
 /// One of the two long narrow houses that carry the deck over the cars.
-fn casing(b: &mut BoatModel, s: f32, p: &Paint, pale: Rgb) {
+fn casing(b: &mut BoatModel, s: f32, p: &Paint, pale: Rgb, plates: Surface) {
     let (y0, y1) = (DECK + 0.04, SALOON - 0.34);
     let mid = (CASING[0] + CASING[1]) * 0.5 * s;
     let w = CASING[1] - CASING[0];
@@ -468,7 +477,7 @@ fn casing(b: &mut BoatModel, s: f32, p: &Paint, pale: Rgb) {
         let away = outward(&line);
         let up = |y: f32| moved(&line, 0.0, y - y0);
         // The paint's lower part takes the knocks.
-        sheet(b.geo.part(Surface::Rust), &[up(y0), up(y0 + 1.25)], Grain::Up, |c| away[c], |_, _, _| p.body);
+        sheet(b.geo.part(plates), &[up(y0), up(y0 + 1.25)], Grain::Up, |c| away[c], |_, _, _| p.body);
         sheet(b.geo.part(Surface::Matte), &[up(y0 + 1.25), up(y1)], Grain::Up, |c| away[c], |_, _, _| pale);
     }
     b.geo.lod(Lod::Near, |g| {
@@ -495,14 +504,14 @@ fn casing(b: &mut BoatModel, s: f32, p: &Paint, pale: Rgb) {
 }
 
 /// The ramp at one end, raised for the crossing.
-fn ramp(b: &mut BoatModel, h: &Hull, e: f32, p: &Paint, dark: Rgb) {
+fn ramp(b: &mut BoatModel, h: &Hull, e: f32, p: &Paint, dark: Rgb, plates: Surface) {
     let foot = Vec3::new(e * 26.15, DECK + 0.10, 0.0);
     let head = Vec3::new(e * 26.85, DECK + 3.3, 0.0);
     let w = h.half(26.2 * e).min(4.1) * 2.0;
     let out = Vec3::new(e, 0.21, 0.0).normalize();
     let up = head - foot;
     let mid = (foot + head) * 0.5;
-    let m = b.geo.part(Surface::Rust);
+    let m = b.geo.part(plates);
     for (f, c) in [(out, p.body), (-out, [0.17, 0.17, 0.17])] {
         let z = Vec3::Z * w * 0.5;
         let o = f * 0.05;

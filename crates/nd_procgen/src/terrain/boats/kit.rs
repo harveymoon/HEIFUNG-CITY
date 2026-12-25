@@ -161,6 +161,8 @@ pub(super) fn side_lights(g: &mut Geometry, x: f32, y: f32, z: f32) {
         fitted(g, Surface::Matte, |m| {
             m.boxed(at + Vec3::Z * s * 0.05 - Vec3::X * 0.07, Vec3::new(0.05, 0.26, 0.20), 0.0, rgba(SOOT));
             m.boxed(at + Vec3::Z * s * 0.10 - Vec3::Y * 0.12, Vec3::new(0.22, 0.03, 0.20), 0.0, rgba(SOOT));
+            // (Not to be seen from the other side.)
+            m.boxed(at - Vec3::Z * s * 0.03, Vec3::new(0.30, 0.28, 0.025), 0.0, rgba(SOOT));
         });
         g.part(Surface::Glow).boxed(at + Vec3::Z * s * 0.10, Vec3::new(0.10, 0.15, 0.11), 0.0, night(c));
     }
@@ -262,10 +264,12 @@ pub(super) fn panes(b: &mut BoatModel, lo: &[Vec3], hi: &[Vec3], step: f32, thic
     sheet(&mut b.glass, &rows(0.0), Grain::Up, |c| away[c], |_, _, _| [0.055, 0.075, 0.080]);
     glass_marks(&mut b.glass, start);
     sheet(b.afar.part(Surface::Glass), &rows(0.0), Grain::Up, |c| away[c], |_, _, _| [0.035, 0.050, 0.058]);
-    let glow = b.afar.part(Surface::Glow);
-    let from = glow.positions.len();
-    sheet(glow, &rows(0.006), Grain::Up, |c| away[c], |p, _, _| mul(lamp, 0.30 + 0.14 * (p.x * 1.7).sin().abs()));
-    glow.colors[from..].iter_mut().for_each(|c| c[3] = crate::NIGHT_MARK);
+    if lamp != [0.0; 3] {
+        let glow = b.afar.part(Surface::Glow);
+        let from = glow.positions.len();
+        sheet(glow, &rows(0.006), Grain::Up, |c| away[c], |p, _, _| mul(lamp, 0.30 + 0.14 * (p.x * 1.7).sin().abs()));
+        glow.colors[from..].iter_mut().for_each(|c| c[3] = crate::NIGHT_MARK);
+    }
     fitted(&mut b.geo, Surface::Trim, |m| {
         let n = lo.len() - 1;
         let mut since = f32::MAX;

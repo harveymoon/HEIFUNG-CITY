@@ -124,15 +124,15 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         life_ring(&mut b.geo, Vec3::new(-5.8, PROMENADE + 0.55, (over(-5.8) - 0.06) * s), Vec3::Z * s);
         life_ring(&mut b.geo, Vec3::new(6.0, PROMENADE + 0.55, (over(6.0) - 0.06) * s), Vec3::Z * s);
     }
-    lamps(&mut b, &[-5.4, -2.8, 3.6, 6.2], &[-0.9, 0.9], PROMENADE - 0.16, h.deck + 0.06, 2.4, [mul(p.wood, 0.55), cream], p.lamp, 0.024, &[-4.6, 5.0]);
+    lamps(&mut b, &[-5.4, -2.8, 3.6, 6.2], &[-0.9, 0.9], PROMENADE - 0.16, h.deck + 0.06, 2.4, [mul(p.wood, 0.55), cream], p.lamp, 0.038, &[-4.6, 5.0]);
     for x in [-7.0f32, -3.4, 6.6] {
         // Lanterns on posts along the promenade.
         rod(b.geo.part(Surface::Matte), Vec3::new(x, PROMENADE, 0.0), Vec3::new(x, PROMENADE + 2.0, 0.0), 0.03, 6, SOOT);
-        lamp(&mut b, Vec3::new(x, PROMENADE + 2.0, 0.0), p.lamp, 0.034);
+        lamp(&mut b, Vec3::new(x, PROMENADE + 2.0, 0.0), p.lamp, 0.054);
     }
     lit(&mut b, [-7.6, -2.0], [-2.5, 2.5], PROMENADE, true, mul(p.wood, 0.9));
     lit(&mut b, [5.2, 9.0], [-2.3, 2.3], PROMENADE, true, mul(p.wood, 0.9));
-    glimmer(&mut b, Vec3::new(-5.0, PROMENADE + 1.7, 0.0), p.lamp, 0.05);
+    glimmer(&mut b, Vec3::new(-5.0, PROMENADE + 1.7, 0.0), p.lamp, 0.120);
     b
 }
 

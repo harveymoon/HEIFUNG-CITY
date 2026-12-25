@@ -236,7 +236,7 @@ fn winch(b: &mut BoatModel, at: Vec3, wide: f32, paint: Rgb) {
 
 /// A deck lamp to work by, on its bracket.
 fn worklight(b: &mut BoatModel, at: Vec3, rgb: Rgb) {
-    lamp(b, at, rgb, 0.05);
+    lamp(b, at, rgb, 0.080);
 }
 
 /// One battened sail about a mast at `x`: its throat and peak, foot and size
@@ -415,7 +415,7 @@ fn junk(p: &Paint, paint: u8) -> BoatModel {
     worklight(&mut b, Vec3::new(-3.0, 4.15, 0.0), p.lamp);
     worklight(&mut b, Vec3::new(0.7, 4.0, 0.0), p.lamp);
     lit(&mut b, [-2.6, 4.6], [-1.9, 1.9], deck, true, mul(teak, 0.9));
-    glimmer(&mut b, Vec3::new(-1.0, 3.6, 0.0), p.lamp, 0.05);
+    glimmer(&mut b, Vec3::new(-1.0, 3.6, 0.0), p.lamp, 0.120);
     b
 }
 
@@ -469,8 +469,8 @@ pub fn sampan(paint: u8) -> BoatModel {
     b.geo.part(Surface::Wood).boxed(stern + Vec3::Y * BENCH_SEAT * 0.5, Vec3::new(0.40, BENCH_SEAT, 0.9), 0.0, rgba(teak));
     b.places.push(Place { at: stern, yaw: 0.0, post: Post::Mend });
     b.cleats.push(Vec3::new(2.85, h.sheer(2.85) + 0.05, 0.0));
-    lamp(&mut b, Vec3::new(1.40, 1.32, 0.0), p.lamp, 0.02);
-    glimmer(&mut b, Vec3::new(1.2, 1.1, 0.0), p.lamp, 0.02);
+    lamp(&mut b, Vec3::new(1.40, 1.32, 0.0), p.lamp, 0.032);
+    glimmer(&mut b, Vec3::new(1.2, 1.1, 0.0), p.lamp, 0.048);
     b
 }
 
@@ -603,7 +603,7 @@ fn wooden(l: Livery, p: &Paint, paint: u8) -> BoatModel {
     }
     worklight(&mut b, Vec3::new(-1.0, 3.9, 0.0), p.lamp);
     lit(&mut b, [-1.6, 4.4], [-1.8, 1.8], deck, true, mul(p.wood, 0.95));
-    glimmer(&mut b, Vec3::new(0.4, 3.6, 0.0), p.lamp, 0.05);
+    glimmer(&mut b, Vec3::new(0.4, 3.6, 0.0), p.lamp, 0.120);
     b
 }
 
@@ -689,7 +689,7 @@ fn drifter(l: Livery, p: &Paint, paint: u8) -> BoatModel {
     worklight(&mut b, Vec3::new(3.25, 4.0, 0.0), p.lamp);
     worklight(&mut b, Vec3::new(-5.2, 3.0, 0.0), p.lamp);
     lit(&mut b, [0.6, 5.4], [-1.8, 1.8], deck, true, mul(p.wood, 0.8));
-    glimmer(&mut b, Vec3::new(2.6, 3.6, 0.0), p.lamp, 0.05);
+    glimmer(&mut b, Vec3::new(2.6, 3.6, 0.0), p.lamp, 0.120);
     b
 }
 
@@ -805,7 +805,7 @@ fn steel(l: Livery, p: &Paint, paint: u8) -> BoatModel {
                 swept(m, &ball.map(|(q, r)| (q, r * 1.08)), 6, p.signs[1].map(|c| c.max(1.2)));
                 m.colors[from..].iter_mut().for_each(|c| c[3] = crate::NIGHT_MARK);
             }
-            glimmer(&mut b, Vec3::new(-2.4, 3.4, 1.9 * s), [0.8, 1.0, 1.0], 0.09);
+            glimmer(&mut b, Vec3::new(-2.4, 3.4, 1.9 * s), [0.8, 1.0, 1.0], 0.216);
         }
         neon(&mut b.geo, &moved(&round_house(2.75, 2.6, 2.6, 1.0, 0.55, crown - 0.05), 0.24, 0.0), 0.022, p.signs[0]);
     }
@@ -815,6 +815,6 @@ fn steel(l: Livery, p: &Paint, paint: u8) -> BoatModel {
     worklight(&mut b, Vec3::new(-6.6, 4.5, 0.0), p.lamp);
     worklight(&mut b, Vec3::new(0.30, 3.2, 0.0), p.lamp);
     lit(&mut b, [-6.8, 0.4], [-2.0, 2.0], deck, true, plate_gray);
-    glimmer(&mut b, Vec3::new(-3.0, 3.6, 0.0), p.lamp, 0.05);
+    glimmer(&mut b, Vec3::new(-3.0, 3.6, 0.0), p.lamp, 0.120);
     b
 }

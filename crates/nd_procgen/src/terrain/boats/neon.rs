@@ -141,18 +141,18 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         }
         stand(&mut b, Vec3::new(9.4, h.sheer(9.4) + 0.04, 1.2 * s), Vec3::new(0.6, 0.0, s));
     }
-    lamps(&mut b, &[-7.6, -4.2, -0.8, 2.6], &[-1.4, 1.4], UPPER - 0.16, foot + 0.04, 3.0, [mul(p.wood, 0.7), p.upper], p.lamp, 0.030, &[-5.8, 2.4]);
+    lamps(&mut b, &[-7.6, -4.2, -0.8, 2.6], &[-1.4, 1.4], UPPER - 0.16, foot + 0.04, 3.0, [mul(p.wood, 0.7), p.upper], p.lamp, 0.048, &[-5.8, 2.4]);
     for x in [-6.6f32, -2.4, 1.6] {
         for z in [-2.0f32, 2.0] {
             // Lanterns over the benches, from the sign's stays.
             let light = PAPER[1];
             paper_lantern(&mut b.geo, Vec3::new(x, UPPER + 2.05, z), 0.36, light.0, light.1);
-            b.lamps.push(DeckLamp { at: Vec3::new(x, UPPER + 1.7, z), rgb: [1.0, 0.62, 0.30], k: 0.030, real: false });
+            b.lamps.push(DeckLamp { at: Vec3::new(x, UPPER + 1.7, z), rgb: [1.0, 0.62, 0.30], k: 0.048, real: false });
         }
     }
     lit(&mut b, [-9.4, 3.4], [-3.0, 3.0], UPPER, true, mul(p.wood, 0.85));
-    glimmer(&mut b, Vec3::new(-5.0, UPPER + 1.9, 2.2), [1.0, 0.45, 0.62], 0.05);
-    glimmer(&mut b, Vec3::new(-1.0, UPPER + 1.9, -2.2), [1.0, 0.45, 0.62], 0.05);
+    glimmer(&mut b, Vec3::new(-5.0, UPPER + 1.9, 2.2), [1.0, 0.45, 0.62], 0.120);
+    glimmer(&mut b, Vec3::new(-1.0, UPPER + 1.9, -2.2), [1.0, 0.45, 0.62], 0.120);
     b
 }
 

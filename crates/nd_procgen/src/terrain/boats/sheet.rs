@@ -154,9 +154,21 @@ pub(super) fn plate(m: &mut MeshData, line: &[Vec3], h: f32, thick: f32, grain: 
     let away = outward(line);
     let (o1, i0) = (moved(line, 0.0, h), moved(line, -thick, 0.0));
     let i1 = moved(line, -thick, h);
+    ends(m, line, [line, &o1, &i1, &i0], out);
     sheet(m, &[line.to_vec(), o1.clone()], grain, |c| away[c], |_, _, _| out);
     sheet(m, &[i0, i1.clone()], grain, |c| -away[c], |_, _, _| inn);
     sheet(m, &[o1, i1], Grain::Along, |_| Vec3::Y, |_, _, _| out);
+}
+
+/// The two ends of what runs along an open line, its edges in a ring.
+fn ends(m: &mut MeshData, line: &[Vec3], edges: [&[Vec3]; 4], color: Rgb) {
+    let last = line.len() - 1;
+    if last == 0 || line[0].distance_squared(line[last]) < 1e-6 {
+        return;
+    }
+    for (k, next) in [(0, 1), (last, last - 1)] {
+        m.quad_facing(edges.map(|e| e[k]), line[k] - line[next], rgba(color));
+    }
 }
 
 /// A bar of a square section along a line: `w` across (its middle on the
@@ -164,6 +176,7 @@ pub(super) fn plate(m: &mut MeshData, line: &[Vec3], h: f32, thick: f32, grain: 
 pub(super) fn bar(m: &mut MeshData, line: &[Vec3], w: f32, y: f32, h: f32, color: Rgb) {
     let away = outward(line);
     let [ob, ot, ib, it] = [(0.5, 0.0), (0.5, h), (-0.5, 0.0), (-0.5, h)].map(|(o, u)| moved(line, w * o, y + u));
+    ends(m, line, [&ob, &ot, &it, &ib], color);
     sheet(m, &[ob.clone(), ot.clone()], Grain::Up, |c| away[c], |_, _, _| color);
     sheet(m, &[ib.clone(), it.clone()], Grain::Up, |c| -away[c], |_, _, _| color);
     sheet(m, &[ot, it], Grain::Along, |_| Vec3::Y, |_, _, _| color);

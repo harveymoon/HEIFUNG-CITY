@@ -129,16 +129,16 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     }
     mast(&mut b.geo, Vec3::new(5.6, HURRICANE, 0.0), 7.05 - HURRICANE, 0.05, p.trim);
     side_lights(&mut b.geo, 7.3, HURRICANE + 1.95, 1.20);
-    lamps(&mut b, &[-8.4, -5.2, 5.2, 8.4], &[-1.9, 1.9], HURRICANE - 0.18, h.deck + 0.06, 3.3, [mul(p.wood, 0.75), ochre], p.lamp, 0.032, &[-6.8, 6.8]);
+    lamps(&mut b, &[-8.4, -5.2, 5.2, 8.4], &[-1.9, 1.9], HURRICANE - 0.18, h.deck + 0.06, 3.3, [mul(p.wood, 0.75), ochre], p.lamp, 0.051, &[-6.8, 6.8]);
     for x in [-3.6f32, 3.6] {
         for z in [-2.6f32, 2.6] {
             rod(b.geo.part(Surface::Matte), Vec3::new(x, HURRICANE, z), Vec3::new(x, HURRICANE + 2.1, z), 0.03, 6, SOOT);
-            lamp(&mut b, Vec3::new(x, HURRICANE + 2.1, z), p.lamp, 0.036);
+            lamp(&mut b, Vec3::new(x, HURRICANE + 2.1, z), p.lamp, 0.058);
         }
     }
     lit(&mut b, [-5.8, 5.8], [-3.1, 3.1], HURRICANE, true, [0.17, 0.175, 0.17]);
-    glimmer(&mut b, Vec3::new(-3.6, HURRICANE + 1.9, 0.0), p.lamp, 0.05);
-    glimmer(&mut b, Vec3::new(3.6, HURRICANE + 1.9, 0.0), p.lamp, 0.05);
+    glimmer(&mut b, Vec3::new(-3.6, HURRICANE + 1.9, 0.0), p.lamp, 0.120);
+    glimmer(&mut b, Vec3::new(3.6, HURRICANE + 1.9, 0.0), p.lamp, 0.120);
     b
 }
 

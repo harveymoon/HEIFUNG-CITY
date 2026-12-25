@@ -130,8 +130,8 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     }
 
     // ── lamps ──
-    lamps(&mut b, &[-7.75, -3.9, 3.9, 7.75], &[-1.75, 1.75], UPPER - 0.17, h.deck + 0.06, 3.4, [p.wood, ceiling], p.lamp, 0.030, &[-5.6, 5.6]);
-    lamps(&mut b, &[-5.4, 0.0, 5.4], &[-1.75, 1.75], CEILING, UPPER, 3.3, [p.wood, ceiling], p.lamp, 0.030, &[-5.0, 5.0]);
+    lamps(&mut b, &[-7.75, -3.9, 3.9, 7.75], &[-1.75, 1.75], UPPER - 0.17, h.deck + 0.06, 3.4, [p.wood, ceiling], p.lamp, 0.048, &[-5.6, 5.6]);
+    lamps(&mut b, &[-5.4, 0.0, 5.4], &[-1.75, 1.75], CEILING, UPPER, 3.3, [p.wood, ceiling], p.lamp, 0.048, &[-5.0, 5.0]);
     side_lights(&mut b.geo, 9.6, CEILING + 0.42, 1.62);
     b
 }

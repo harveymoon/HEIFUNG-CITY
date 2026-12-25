@@ -145,7 +145,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         stand(&mut b, Vec3::new(x, h.sheer(x) + 0.03, z), if x > 12.0 { Vec3::X } else { Vec3::Z * z.signum() });
     }
     // Bare bulbs under the tarp and on a line forward.
-    lamps(&mut b, &[-7.0, -3.4], &[-1.0, 1.0], 3.66, y0 + 0.02, 2.9, [mul(p.wood, 0.85), p.canvas], p.lamp, 0.030, &[-5.2]);
+    lamps(&mut b, &[-7.0, -3.4], &[-1.0, 1.0], 3.66, y0 + 0.02, 2.9, [mul(p.wood, 0.85), p.canvas], p.lamp, 0.048, &[-5.2]);
     bulbs(&mut b.geo, Vec3::new(9.0, 3.95, -0.6), Vec3::new(12.7, 3.0, 0.0), 0.25, 0.7, p.lamp);
     let m = b.geo.part(Surface::Trim);
     m.beam(Vec3::new(12.7, h.sheer(12.7), 0.0), Vec3::new(12.75, 3.05, 0.0), 0.08, rgba(p.wood));
@@ -203,9 +203,9 @@ fn bus(b: &mut BoatModel, h: &Hull, p: &Paint) {
         }
     });
     // One headlamp still works, and a lamp hangs inside.
-    lamp(b, Vec3::new(2.0, y + 2.14, off), p.lamp, 0.024);
-    lamp(b, Vec3::new(5.8, y + 2.14, off), p.lamp, 0.024);
-    glimmer(b, Vec3::new(4.0, y + 1.9, off), p.lamp, 0.04);
+    lamp(b, Vec3::new(2.0, y + 2.14, off), p.lamp, 0.038);
+    lamp(b, Vec3::new(5.8, y + 2.14, off), p.lamp, 0.038);
+    glimmer(b, Vec3::new(4.0, y + 1.9, off), p.lamp, 0.096);
     lit(b, [x0 + 0.2, x1 - 0.3], [off - 1.15, off + 1.15], floor, true, [0.16; 3]);
 }
 
@@ -286,5 +286,5 @@ fn shack(b: &mut BoatModel, h: &Hull, p: &Paint) {
         rod(m, Vec3::new(dish.x, crown, dish.z), dish, 0.02, 5, STEEL);
     });
     mast(&mut b.geo, Vec3::new(cx - 0.9, crown - 0.02, cz - 0.8), 7.05 - crown, 0.03, STEEL);
-    lamp(b, Vec3::new(-8.45, y0 + tall - 0.05, 0.35), p.lamp, 0.026);
+    lamp(b, Vec3::new(-8.45, y0 + tall - 0.05, 0.35), p.lamp, 0.042);
 }
