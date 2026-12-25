@@ -82,8 +82,15 @@ pub fn visitor(id: crate::tourism::TouristId) -> u64 {
     slotmap::Key::data(&id).as_ffi() | 1 << 63
 }
 
+/// The cell (`side` meters) `p` is in.
+fn cell_of(p: Vec2, side: f32) -> (i32, i32) {
+    // (A tick asks this a hundred thousand times: `f32::floor` is a call.)
+    let floor = |v: f32| v as i32 - ((v as i32 as f32) > v) as i32;
+    (floor(p.x / side), floor(p.y / side))
+}
+
 fn cell(p: Vec2) -> (i32, i32) {
-    ((p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32)
+    cell_of(p, CELL)
 }
 
 fn list(x: i32, y: i32) -> usize {
@@ -94,6 +101,106 @@ fn list(x: i32, y: i32) -> usize {
 pub(crate) fn list_of(x: i32, y: i32, lists: usize) -> usize {
     let h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
     ((h ^ h >> 15) as usize) & (lists - 1)
+}
+
+/// Things by the cells (`M` meters a side) they are in: the first of each
+/// cell's list and, with each thing, the next.
+#[derive(Clone, Debug)]
+pub(crate) struct Lists<T, const M: i32> {
+    first: Vec<u32>,
+    all: Vec<(T, u32)>,
+}
+
+/// Lists the cells of a `Lists` share (a power of two), and how much wider
+/// than the box asked for it is looked through, meters.
+const THINGS: usize = 1 << 12;
+const WIDER: f32 = 2.0;
+
+impl<T, const M: i32> Default for Lists<T, M> {
+    fn default() -> Self {
+        Lists { first: vec![NONE; THINGS], all: Vec::new() }
+    }
+}
+
+impl<T, const M: i32> Lists<T, M> {
+    pub(crate) fn cell(p: Vec2) -> (i32, i32) {
+        cell_of(p, M as f32)
+    }
+
+    pub(crate) fn reserve(&mut self, more: usize) {
+        self.all.reserve(more);
+    }
+
+    /// `it` is in cell `at`: its place, for `get`, `get_mut` and `moved`.
+    pub(crate) fn put(&mut self, at: (i32, i32), it: T) -> u32 {
+        let k = self.all.len() as u32;
+        let next = std::mem::replace(&mut self.first[list_of(at.0, at.1, THINGS)], k);
+        self.all.push((it, next));
+        k
+    }
+
+    pub(crate) fn get(&self, k: u32) -> Option<&T> {
+        self.all.get(k as usize).map(|x| &x.0)
+    }
+
+    pub(crate) fn get_mut(&mut self, k: u32) -> Option<&mut T> {
+        self.all.get_mut(k as usize).map(|x| &mut x.0)
+    }
+
+    /// The thing at place `k` was at `from` and is at `to` now.
+    pub(crate) fn moved(&mut self, k: u32, from: Vec2, to: Vec2) {
+        let [from, to] = [from, to].map(Self::cell).map(|(x, y)| list_of(x, y, THINGS));
+        if from == to {
+            return;
+        }
+        let next = self.all[k as usize].1;
+        let mut before = self.first[from];
+        if before == k {
+            self.first[from] = next;
+        } else {
+            while self.all[before as usize].1 != k {
+                before = self.all[before as usize].1;
+            }
+            self.all[before as usize].1 = next;
+        }
+        self.all[k as usize].1 = std::mem::replace(&mut self.first[to], k);
+    }
+
+    /// Is any of those in the cells of the box about `a` and `b`, `WIDER` than
+    /// that, one that is `wanted`? (Some others are asked about too, and some
+    /// twice.)
+    pub(crate) fn any(&self, a: Vec2, b: Vec2, mut wanted: impl FnMut(&T) -> bool) -> bool {
+        let ((x0, y0), (x1, y1)) = (Self::cell(a.min(b) - Vec2::splat(WIDER)), Self::cell(a.max(b) + Vec2::splat(WIDER)));
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                let mut k = self.first[list_of(x, y, THINGS)];
+                while let Some((it, next)) = self.all.get(k as usize) {
+                    if wanted(it) {
+                        return true;
+                    }
+                    k = *next;
+                }
+            }
+        }
+        false
+    }
+
+    /// Each of those.
+    pub(crate) fn each(&self, a: Vec2, b: Vec2, mut f: impl FnMut(&T)) {
+        self.any(a, b, |it| {
+            f(it);
+            false
+        });
+    }
+}
+
+/// `there` as a bike at `at` pointing `fwd` has it: how far along from its
+/// middle and from the nearest of its three spots of ground, and how far aside.
+fn from_bike(there: Vec2, at: Vec2, fwd: Vec2) -> (f32, f32, f32) {
+    let rel = there - at;
+    let along = rel.dot(fwd);
+    let spot = if along.abs() < 0.5 * BIKE_REACH { 0.0 } else { BIKE_REACH.copysign(along) };
+    (along, along - spot, rel.perp_dot(fwd))
 }
 
 impl Room {
@@ -241,16 +348,26 @@ impl Room {
     pub fn bike_back_off(&self, at: Vec2, fwd: Vec2, level: f32, me: u64, space: f32, but: impl Fn(CitizenId) -> bool) -> f32 {
         let mut off = 0.0f32;
         self.each(When::End, at, level, me, BIKE_REACH + space, |there, b, _| {
-            let rel = there - at;
-            let (along, aside) = (rel.dot(fwd), rel.perp_dot(fwd));
-            // (From the nearest of the bike's three spots of ground.)
-            let near = along - BIKE_REACH * (along / BIKE_REACH).round().clamp(-1.0, 1.0);
+            let (along, near, aside) = from_bike(there, at, fwd);
             let room = space * space - aside * aside;
             if near * near < room && !(b.who >> 63 == 0 && but(slotmap::KeyData::from_ffi(b.who).into())) {
                 off = off.max(BIKE_REACH + room.sqrt() - along);
             }
         });
         off
+    }
+
+    /// How far the nearest body but `me` is from a bike at `at` pointing `fwd`
+    /// at the tick's end: `reach` when nobody is nearer.
+    pub fn bike_clearance(&self, at: Vec2, fwd: Vec2, level: f32, me: u64, reach: f32) -> f32 {
+        let mut best = reach * reach;
+        self.each(When::End, at, level, me, BIKE_REACH + reach, |there, b, _| {
+            if !b.yet {
+                let (_, near, aside) = from_bike(there, at, fwd);
+                best = best.min(near * near + aside * aside);
+            }
+        });
+        best.sqrt()
     }
 
     /// Everybody but `me` within `reach` of `p` at `when`.

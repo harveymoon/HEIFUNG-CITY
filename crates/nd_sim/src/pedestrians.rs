@@ -439,6 +439,10 @@ pub struct Pedestrians {
     /// `cores` by `CORE_CELL` grid cell of the middle.
     #[serde(skip)]
     pub core_grid: crate::hash::FastMap<(i32, i32), Vec<u32>>,
+    /// [r45-crowd] The junctions' boxes (`World::junction_box`), each out to
+    /// its furthest crosswalk: who is in none of these is inside no junction.
+    #[serde(skip)]
+    pub box_grid: crate::geom::Grid,
     /// [r29-cycling] The safety nets of don't-block-the-box, ever: riders
     /// let in with no room after `BOX_RING_TICKS` because the far side had
     /// stood as long (a ring of queues), and after `BOX_STARVE_TICKS`
