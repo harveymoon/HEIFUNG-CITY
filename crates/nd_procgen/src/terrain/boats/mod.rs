@@ -34,6 +34,7 @@ pub use freighter::{coaster, deck_slots as freighter_deck_slots, freighter_detai
 pub use model::*;
 pub use private::{boat_look_mesh, private_boat_mesh, private_boat_places, private_boat_variants, BoatLook, SUPERYACHT, WORKS_BARGE_DECK_Y};
 
+use crate::surface::Surface;
 use nd_sim::livery::Livery;
 use nd_sim::ShipKind;
 
@@ -55,6 +56,14 @@ pub fn boat_size(kind: ShipKind) -> (f32, f32) {
 pub(super) const PIER: f32 = nd_sim::landscape::BANK_HEIGHT + nd_sim::ports::PIER_DECK;
 pub(super) const QUAY: f32 = 28.0 * 0.14 + 2.5;
 pub(super) const CAR_QUAY: f32 = 54.0 * 0.14 + 2.5;
+
+/// What a look's steel is like: well kept, or worked for years.
+fn plating(l: Livery) -> Surface {
+    match l {
+        Livery::Harbor | Livery::Glass | Livery::Solar => Surface::Matte,
+        _ => Surface::Rust,
+    }
+}
 
 /// Where a passenger ferry has its gates, however it is built: meters from
 /// its middle toward the bow, the same to either side.

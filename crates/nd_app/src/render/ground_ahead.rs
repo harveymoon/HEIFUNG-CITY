@@ -25,8 +25,9 @@ use nd_procgen::lot_ground::TerrainProbe;
 use nd_procgen::terrain::{LandscapeTiles, TilePlan};
 use std::sync::Arc;
 
-/// Works drawn: a piece's fingerprint and its meshes (None: on screen).
-pub(super) type WorkPieces = Vec<(u64, Option<Vec<ReadyMesh>>)>;
+/// Works drawn: a piece's fingerprint, its meshes and the lanterns on it
+/// (None: on screen).
+pub(super) type WorkPieces = Vec<(u64, Option<(Vec<ReadyMesh>, Vec<Vec3>)>)>;
 
 /// The ground of one world, as it differs from the ground on screen.
 pub(super) struct GroundUpdate {
@@ -75,7 +76,7 @@ pub(super) fn build_works(w: &World, palette: &nd_procgen::Palette, probe: &Terr
     let parts = nd_procgen::terrain::ground_works(w, palette, probe, halt)?;
     Some(super::mesh_util::par_map(&parts, 2, |g| {
         let k = g.fingerprint();
-        (k, (!shown.contains(&k)).then(|| geometry_meshes(g)))
+        (k, (!shown.contains(&k)).then(|| (geometry_meshes(g), g.lamps.clone())))
     }))
 }
 

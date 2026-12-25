@@ -1455,11 +1455,13 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                 }
                 let lamp = a.lerp(b, 0.5);
                 g.part(Surface::Glow).boxed(Vec3::new(lamp.x, roof - 0.08, lamp.y), Vec3::new(a.distance(b) * 0.6, 0.05, 0.25), yaw, rgba(mul(palette.lamp, 0.7)));
+                g.lamps.extend([0.3, 0.7].map(|t| a.lerp(b, t)).map(|q| Vec3::new(q.x, roof - 0.15, q.y)));
                 // A floating pontoon at the tip with a lamp.
                 let p = tip + along * 4.0;
                 g.part(Surface::Metal).boxed(Vec3::new(p.x, WATER_LEVEL + 0.5, p.y), Vec3::new(8.0, 1.0, 5.0), along.y.atan2(along.x), rgba(mul(palette.metal_paint(2), 0.8)));
                 g.part(Surface::Metal).cylinder(p, 0.08, 0.08, WATER_LEVEL + 1.0, WATER_LEVEL + 5.0, 6, rgba([0.2, 0.2, 0.22]));
                 g.part(Surface::Glow).boxed(Vec3::new(p.x, WATER_LEVEL + 5.1, p.y), Vec3::new(0.4, 0.25, 0.4), 0.0, rgba(palette.lamp));
+                g.lamps.push(Vec3::new(p.x, WATER_LEVEL + 4.95, p.y));
             }
             // [economy] Pontoons and quays with their boats moored.
             PortKind::MarinaSmall | PortKind::MarinaLarge | PortKind::FishingPortSmall | PortKind::FishingPortLarge => {
@@ -1483,6 +1485,7 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                 let lamp = tip - along * 1.0 + across * (width * 0.5 - 0.4);
                 g.part(Surface::Matte).cylinder(lamp, 0.07, 0.07, top, top + 4.0, 6, rgba([0.2, 0.2, 0.22]));
                 g.part(Surface::Glow).boxed(Vec3::new(lamp.x, top + 4.1, lamp.y), Vec3::new(0.35, 0.22, 0.35), 0.0, rgba(palette.lamp));
+                g.lamps.push(Vec3::new(lamp.x, top + 3.95, lamp.y));
                 // [pt-visual] The boats are `moored_boats`', drawn apart.
             }
         }

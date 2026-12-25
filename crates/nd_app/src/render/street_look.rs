@@ -11,7 +11,8 @@
 //!   real lights stop, so a city seen from far off is lit street by street
 //!   instead of in a small ring round the middle of the view.
 //!   [r46-estates] The lamp posts on lots (an estate's garden, a square, a
-//!   mall's deck) do the same, lower and softer ([`LotLamps`]).
+//!   mall's deck) do the same, lower and softer ([`LotLamps`]); [r46-boats]
+//!   so do the docks'.
 //! - **Wet roads.** While it rains the asphalt and paving darken and lose
 //!   most of their roughness (the roughness maps keep their variation, so
 //!   worn patches stay dull and the smooth ones read as puddles). They dry
@@ -86,7 +87,8 @@ impl StreetLamps {
     }
 }
 
-/// [r46-estates] The lamp posts drawn with a chunk of buildings.
+/// [r46-estates] The lamp posts drawn with a chunk of buildings, [r46-boats]
+/// and the lanterns of the docks.
 #[derive(Component)]
 pub(super) struct LotLamps(pub Vec<Vec3>);
 
@@ -462,7 +464,11 @@ pub(super) fn sync_lamp_pools(
         state.version = Some(lamps.version);
         let w = &sim.world;
         let mut patches: HashMap<(i32, i32), Vec<Vec3>> = HashMap::new();
-        let on_ground = |l: &&Vec3| l.y - w.surface_height_near(nd_sim::Vec2::new(l.x, l.z), l.y - POST_PROBE) < LOT_POST;
+        // [r46-boats] (Under a pier's lantern is the water.)
+        let on_ground = |l: &&Vec3| {
+            let p = nd_sim::Vec2::new(l.x, l.z);
+            !w.landscape.is_water(p) && l.y - w.surface_height_near(p, l.y - POST_PROBE) < LOT_POST
+        };
         for l in lamps.lamps.iter().chain(lamps.lots.iter().filter(on_ground)) {
             patches.entry(((l.x / POOL_PATCH).floor() as i32, (l.z / POOL_PATCH).floor() as i32)).or_default().push(*l);
         }

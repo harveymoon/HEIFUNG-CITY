@@ -8,7 +8,7 @@ use super::hull::*;
 use super::kit::*;
 use super::model::*;
 use super::sheet::*;
-use super::{CAR_QUAY, PIER};
+use super::{plating, CAR_QUAY, PIER};
 use crate::color::{mix, mul, rgba};
 use crate::hash::hash2;
 use crate::surface::{Lod, Surface};
@@ -36,14 +36,6 @@ const LANES: [f32; 4] = [-4.15, -1.40, 1.40, 4.15];
 fn hull() -> Hull {
     let end = End { full: 6.5, round: 0.62, square: 0.60, rake: 2.4, rise: 0.16 };
     Hull { len: 53.0, beam: 13.8, draft: 2.6, deck: DECK, waist: 0.88, bow: end, stern: end }
-}
-
-/// What its plates are like: well kept, or worked for years.
-fn plating(l: Livery) -> Surface {
-    match l {
-        Livery::Harbor | Livery::Glass | Livery::Solar => Surface::Matte,
-        _ => Surface::Rust,
-    }
 }
 
 pub(super) fn car_ferry(l: Livery, p: &Paint) -> BoatModel {

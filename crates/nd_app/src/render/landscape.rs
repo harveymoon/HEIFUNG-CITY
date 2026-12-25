@@ -76,7 +76,13 @@ impl LandscapeRender {
         let mut old = std::mem::take(&mut self.works);
         for (k, piece) in made {
             let ents = match piece {
-                Some(ready) => super::cell_jobs::spawn_meshes(commands, meshes, mats, ready, WaterworksTag),
+                Some((ready, lamps)) => {
+                    let mut ents = super::cell_jobs::spawn_meshes(commands, meshes, mats, ready, WaterworksTag);
+                    if !lamps.is_empty() {
+                        ents.push(commands.spawn((super::street_look::LotLamps(lamps), WaterworksTag)).id());
+                    }
+                    ents
+                }
                 None => old.remove(&k).unwrap_or_default(),
             };
             self.works.entry(k).or_default().extend(ents);

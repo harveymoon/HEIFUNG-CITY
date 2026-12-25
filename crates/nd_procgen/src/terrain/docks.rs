@@ -140,7 +140,10 @@ pub(super) fn shelter(port: &nd_sim::ports::Port) -> Shelter {
     let taken = landings(port);
     let bays = ((to - from) / 4.0).ceil().max(1.0) as i32;
     let bay = (to - from) / bays as f32;
-    let posts: Vec<f32> = (0..=bays).map(|k| nearest_clear(from + bay * k as f32, GANGWAY + 0.17, &taken)).collect();
+    let mut posts: Vec<f32> = (0..=bays).map(|k| nearest_clear(from + bay * k as f32, GANGWAY + 0.17, &taken)).collect();
+    // (Two that gave way to one gangway from either side may be side by side.)
+    posts.sort_by(f32::total_cmp);
+    posts.dedup_by(|next, kept| *next - *kept < 1.2);
     let mut benches: Vec<f32> = Vec::new();
     for k in 0..bays {
         let want = from + bay * (k as f32 + 0.5);
@@ -484,11 +487,28 @@ mod tests {
                 assert!(s.posts.iter().all(|p| clear(*p, 0.07) && *p > 0.1 && *p < len), "{:?}, {len} m: a post in a gangway's way", port.kind);
                 assert!(s.benches.iter().all(|b| clear(*b, PIER_BENCH)), "{:?}, {len} m: a bench in a gangway's way", port.kind);
                 assert!(s.benches.len() >= 2 && s.benches.windows(2).all(|p| p[1] - p[0] > PIER_BENCH * 2.0), "{:?}, {len} m: benches at {:?}", port.kind, s.benches);
-                assert!(s.posts.windows(2).all(|p| (0.5..8.0).contains(&(p[1] - p[0]))), "{:?}, {len} m: posts at {:?}", port.kind, s.posts);
+                assert!(s.posts.windows(2).all(|p| (1.2..8.0).contains(&(p[1] - p[0]))), "{:?}, {len} m: posts at {:?}", port.kind, s.posts);
                 assert!(s.posts.iter().all(|p| *p > s.roof[0] && *p < s.roof[1]));
                 let heads: Vec<f32> = bollards(&port).iter().map(|b| (port.pier[1] - Vec2::new(b.x, b.z)).dot(port.seaward)).collect();
                 assert!(heads.len() >= 6 && heads.iter().all(|b| clear(*b, 0.34)), "{:?}, {len} m: a bollard in a gangway's way", port.kind);
             }
+        }
+    }
+
+    /// A dock's lanterns light what is under them, not just themselves: each
+    /// is recorded where it hangs, over its pier or the pontoon before it.
+    #[test]
+    fn a_docks_lanterns_are_recorded() {
+        let kinds = [PortKind::FerryTerminal, PortKind::FerryTerminalLarge, PortKind::FishingPortSmall, PortKind::FishingPortLarge, PortKind::MarinaSmall];
+        let (w, ids) = river(&kinds);
+        let works = crate::terrain::ground_works(&w, &crate::Palette::default(), &crate::lot_ground::TerrainProbe::new(&w), &|| false).unwrap();
+        let lamps: Vec<glam::Vec3> = works.iter().flat_map(|g| g.lamps.iter().copied()).collect();
+        for id in ids {
+            let port = w.ports.port_of(id).unwrap();
+            let on = |l: &&glam::Vec3| nd_sim::geom::project_on_segment(Vec2::new(l.x, l.z), port.pier[0], port.pier[1]).1.distance(Vec2::new(l.x, l.z)) < 4.5;
+            let near: Vec<f32> = lamps.iter().filter(on).map(|l| l.y - port.deck_height()).collect();
+            assert_eq!(near.len(), if port.kind.is_ferry() { 3 } else { 1 }, "{:?}: {near:?}", port.kind);
+            assert!(near.iter().all(|y| (2.4..4.5).contains(y)), "{:?}: lanterns {near:?} over the deck", port.kind);
         }
     }
 
