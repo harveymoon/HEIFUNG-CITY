@@ -932,9 +932,10 @@ plant is drawn near and far is the next section.
   moves every frame (`range_drop`), so TAA resolves the fade; in a sun's shadow cascade (an
   orthographic view, `dither_frame`) the noise stands still. The other materials have the same origin
   rule (filed in todo.md).
-- **Far cells**: a leaf mesh's second UV set is its plants' place, not grime, so it gets no weathering
-  twin (`weathering::wants_twin`), and `far_lod::offset` moves the place with the positions. Test:
-  `far_lod_tests` `a_far_cells_leaves_keep_their_plant_and_get_no_weathering_twin`.
+- **A leaf mesh's second UV set** is its plants' place, not grime: it gets no weathering twin
+  (`weathering::wants_twin`), and whoever moves such a mesh moves the place with it, or the plant
+  takes its wind, autumn and distance from the wrong spot. No chunk of the city holds one, its plants
+  are instances (`chunk_jobs_tests` `the_two_layers_draw_what_the_merged_chunk_drew`).
 - **Bevy upgrades**: the prepass's alpha test (`leaf_alpha_discard`) copies Bevy 0.19.1's
   `prepass_alpha_discard` with the bindless layout; the test
   `leaf_alpha_discard_compiles_with_and_without_bindless` compiles both paths with naga against Bevy
