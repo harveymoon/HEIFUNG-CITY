@@ -381,12 +381,28 @@ pub fn corridor_over_at(poly: &[Vec2], roads: &RoadNetwork) -> Option<(SegmentId
 /// when nothing runs over it or too little is left.
 pub fn trim_corridors(poly: &[Vec2], roads: &RoadNetwork) -> Option<Vec<Vec2>> {
     corridor_over_at(poly, roads)?;
+    let left = without_corridors(poly, roads, |s| s.kind != crate::roads::RoadKind::Path);
+    let best = left.0.iter().max_by(|a, b| a.unsigned_area().total_cmp(&b.unsigned_area()))?;
+    let out = from_geo(best);
+    (out.len() >= 3 && polygon_area(&out).abs() >= polygon_area(poly).abs() * 0.4).then_some(out)
+}
+
+/// [r46-estates] What the streets, tracks and footpaths leave of a plot that
+/// is mostly garden: the piece the building with these `walls` stands on,
+/// however much of the garden went. None where one runs over the building.
+pub fn trim_garden(poly: &[Vec2], roads: &RoadNetwork, walls: &[Vec2]) -> Option<Vec<Vec2>> {
+    without_corridors(poly, roads, |_| true).0.iter().map(from_geo).find(|p| p.len() >= 3 && crate::geom::poly_inside(p, walls))
+}
+
+/// `poly` less the corridors of the ways `cut` names that run on the ground
+/// near it.
+fn without_corridors(poly: &[Vec2], roads: &RoadNetwork, cut: impl Fn(&crate::roads::Segment) -> bool) -> MultiPolygon<f64> {
     let (lo, hi) = bounds_of(poly);
     let pad = Vec2::splat(40.0);
     let mut cuts: Vec<Polygon<f64>> = Vec::new();
     for sid in roads.segments_in_box(lo - pad, hi + pad) {
         let s = roads.segment(sid);
-        if !s.alive || s.tunnel || s.kind == crate::roads::RoadKind::Path || roads.spans_lots(sid) {
+        if !s.alive || s.tunnel || !cut(s) || roads.spans_lots(sid) {
             continue;
         }
         let (a, b) = roads.segment_points(sid);
@@ -403,8 +419,5 @@ pub fn trim_corridors(poly: &[Vec2], roads: &RoadNetwork) -> Option<Vec<Vec2>> {
         }
     }
     let cut: MultiPolygon<f64> = geo::unary_union(&cuts);
-    let left = to_geo(poly).difference(&cut);
-    let best = left.0.iter().max_by(|a, b| a.unsigned_area().total_cmp(&b.unsigned_area()))?;
-    let out = from_geo(best);
-    (out.len() >= 3 && polygon_area(&out).abs() >= polygon_area(poly).abs() * 0.4).then_some(out)
+    to_geo(poly).difference(&cut)
 }

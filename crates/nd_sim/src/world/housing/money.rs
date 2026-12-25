@@ -145,7 +145,7 @@ impl World {
 
     /// How `e` is doing, in a line, for its card.
     pub fn housing_doing(&self, e: &HousingEstate) -> String {
-        let (homes, sold) = (e.homes(), e.sales.sold.min(e.homes()));
+        let (homes, sold) = (e.homes_left(), e.sales.sold.min(e.homes_left()));
         let (stand, lived) = self.housing_lived_in(e);
         match e.state {
             HousingState::Clearing => format!("{} buys the ground and clears it", e.firm),
@@ -155,6 +155,7 @@ impl World {
                 format!("{} going up", e.design.plan.count(n))
             }
             HousingState::Stopped => format!("work stopped on day {}: {} of {homes} homes sold, and {} ran out of money", e.sales.stopped_day + 1, sold, e.firm),
+            HousingState::Finished if homes == 0 => "nothing of it is left".into(),
             HousingState::Finished if self.housing_stands_empty(e) => format!("built, and stands empty: people in {lived} of {stand} homes"),
             HousingState::Finished => format!("finished on day {}: people in {lived} of {stand} homes", e.finished_day + 1),
         }
@@ -361,7 +362,7 @@ impl World {
         }
         self.transfer64(Account::Outside, account, price * n as f64 - from_town, Kind::PropertySale);
         let e = &self.estate.housing[id];
-        let part = n as f64 / e.homes().saturating_sub(e.sales.sold).max(n) as f64;
+        let part = n as f64 / e.homes_left().saturating_sub(e.sales.sold).max(n) as f64;
         self.pay_back(id, ((e.sales.city + e.sales.loan) * part).min(price * n as f64));
         self.estate.housing[id].sales.sold += n;
         self.hand_over_keys(id);
@@ -450,7 +451,7 @@ impl World {
             self.hold_site(bid, true);
         }
         let e = &self.estate.housing[id];
-        let (text, pos) = (format!("Work stops at {}: {} of {} homes sold, and {} has run out of money", e.name, e.sales.sold, e.homes(), e.firm), e.center());
+        let (text, pos) = (format!("Work stops at {}: {} of {} homes sold, and {} has run out of money", e.name, e.sales.sold.min(e.homes_left()), e.homes_left(), e.firm), e.center());
         let buyers = e.sales.buyers.clone();
         let story = format!("The cranes at {} stand still. {} has no money left, and ours is in it.", e.name, e.firm);
         self.estate.housing_log.stopped += 1;
@@ -600,6 +601,43 @@ impl World {
         e.sales.price as f64 * LAND_DEPOSIT
     }
 
+    /// `families` who waited for a home in estate `id` get their money back:
+    /// from the city where it pulls the blocks down (`by_city`, the refunds
+    /// are in its price), else from the estate as long as it has any, then
+    /// from the bank that carried their mortgages. Returns what it came to.
+    fn pay_buyers_back(&mut self, id: HousingId, families: Vec<HouseholdId>, by_city: bool) -> f64 {
+        let e = &self.estate.housing[id];
+        let (refund, name) = (self.housing_refund(e), e.name.clone());
+        let what = if by_city { format!("The city pulls down {name}.") } else { format!("The rest of {name} will never be built.") };
+        let story = format!("{what} No home for us there, but we got our money back.");
+        let all = refund * families.len() as f64;
+        for h in families {
+            let purse = Account::Household(h);
+            if by_city {
+                self.city_pays(purse, Flow::Housing, refund as f32, Some(Item::Named(name.clone())));
+            } else {
+                let own = refund.min(self.estate.housing[id].sales.money.max(0.0));
+                self.transfer64(Account::Housing(id), purse, own, Kind::PropertySale);
+                self.transfer64(Account::Outside, purse, refund - own, Kind::PropertySale);
+            }
+            self.tell_household(h, 0.05, &story);
+        }
+        all
+    }
+
+    /// Nothing more is built at estate `id`: whoever still waits for a home
+    /// that was never built there gets their money back. The homes are sold
+    /// in the order they are built: the last to buy have none.
+    pub(super) fn settle_with_buyers(&mut self, id: HousingId) {
+        let e = &mut self.estate.housing[id];
+        let (left, s) = (e.homes_left(), &mut e.sales);
+        let before_them = s.sold.saturating_sub(s.buyers.len() as u32);
+        let theirs = (left.saturating_sub(before_them) as usize).min(s.buyers.len());
+        let without = s.buyers.split_off(theirs);
+        s.sold = s.sold.min(left);
+        self.pay_buyers_back(id, without, false);
+    }
+
     /// The city pulls down what stands unfinished or empty of estate `id`;
     /// the families who wait get their money back, and the plots go back to
     /// the market. The blocks people live in stay, an estate finished with
@@ -611,13 +649,9 @@ impl World {
             return Err(why);
         }
         let ruins = self.housing_ruins(id);
-        let (refund, pos) = (self.housing_refund(&self.estate.housing[id]), self.estate.housing[id].center());
+        let pos = self.estate.housing[id].center();
         let buyers = std::mem::take(&mut self.estate.housing[id].sales.buyers);
-        let back = refund * buyers.len() as f64;
-        for h in buyers {
-            self.city_pays(Account::Household(h), Flow::Housing, refund as f32, Some(Item::Named(name.clone())));
-            self.tell_household(h, 0.05, &format!("The city pulls down {name}. No home for us there, but we got our money back."));
-        }
+        let back = self.pay_buyers_back(id, buyers, true);
         self.city_pays(Account::Outside, Flow::Housing, (price - back) as f32, Some(Item::Named(name.clone())));
         let what = self.estate.housing[id].design.plan.count(ruins.len());
         for bid in ruins {
@@ -626,6 +660,7 @@ impl World {
             self.tag_demolition(bid, crate::buildings::DemolitionReason::Bulldozed);
         }
         // What is left of it stands finished.
+        self.strike_lost_blocks(id);
         let day = self.clock.day() as u32;
         let e = &mut self.estate.housing[id];
         e.state = HousingState::Finished;

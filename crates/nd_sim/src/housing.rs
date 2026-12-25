@@ -339,6 +339,17 @@ impl HousingEstate {
         self.design.homes() as u32 * self.blocks.len() as u32
     }
 
+    /// The blocks that stand, go up or are to go up, once the ground is laid
+    /// out: not one that burned down, or that a road or the bulldozer took.
+    pub fn blocks_left(&self) -> usize {
+        self.blocks.iter().filter(|b| b.building.is_some()).count()
+    }
+
+    /// The homes of those blocks.
+    pub fn homes_left(&self) -> u32 {
+        self.design.homes() as u32 * self.blocks_left() as u32
+    }
+
     /// The middle of its buildings.
     pub fn center(&self) -> Vec2 {
         self.blocks.iter().map(|b| b.at).sum::<Vec2>() / self.blocks.len().max(1) as f32

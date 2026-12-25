@@ -38,6 +38,14 @@ impl World {
         }
     }
 
+    /// The ground block `bid` of an estate with a shared garden covers: its
+    /// walls and half a meter around them. The rest of its plot is garden.
+    pub(in crate::world) fn housing_walls(&self, bid: BuildingId) -> Option<[Vec2; 4]> {
+        let (_, e, p) = self.housing_of(bid).filter(|(_, e, _)| !e.design.plan.is_house())?;
+        let b = e.blocks.get((p.no as usize).checked_sub(1)?)?;
+        Some(layout::corners(b.at, b.facing, e.design.half + 0.5))
+    }
+
     /// The estate on whose ground `p` lies.
     pub fn housing_at(&self, p: Vec2) -> Option<HousingId> {
         self.estate.housing.iter().find(|(_, e)| point_in_polygon(p, &e.site)).map(|(id, _)| id)
@@ -62,30 +70,36 @@ impl World {
     /// [`World::housing_first_pick`]).
     pub(in crate::world) fn daily_housing(&mut self) {
         crate::prof_scope!("daily_housing");
-        self.prune_housing();
+        let all: Vec<HousingId> = self.estate.housing.keys().collect();
+        for id in &all {
+            self.strike_lost_blocks(*id);
+        }
         self.sell_homes();
-        for id in self.estate.housing.keys().collect::<Vec<_>>() {
+        for id in all {
             self.step_housing(id);
         }
         self.wait_for_homes();
+        self.forget_housing();
         self.buy_street_for_housing();
     }
 
-    /// Blocks that burned down or were bulldozed are off the books; an
-    /// estate is forgotten with the last rubble of its last block (what
+    /// The blocks of estate `id` that burned down, or that a road or the
+    /// bulldozer took, are off its books.
+    fn strike_lost_blocks(&mut self, id: HousingId) {
+        let buildings = &self.buildings;
+        for b in self.estate.housing.get_mut(id).into_iter().flat_map(|e| &mut e.blocks) {
+            b.building = b.building.filter(|x| buildings.get(*x).is_some_and(|x| !x.being_demolished() && x.plot.housing.is_some_and(|p| p.estate == id)));
+        }
+    }
+
+    /// An estate is forgotten with the last rubble of its last block (what
     /// comes down is drawn as what it was).
-    fn prune_housing(&mut self) {
+    fn forget_housing(&mut self) {
         if self.estate.housing.is_empty() {
             return;
         }
-        let buildings = &self.buildings;
-        let known: std::collections::BTreeSet<HousingId> = buildings.values().filter_map(|b| b.plot.housing).map(|p| p.estate).collect();
-        self.estate.housing.retain(|id, e| {
-            for b in &mut e.blocks {
-                b.building = b.building.filter(|x| buildings.get(*x).is_some_and(|x| !x.being_demolished() && x.plot.housing.is_some_and(|p| p.estate == id)));
-            }
-            e.state == HousingState::Clearing || known.contains(&id)
-        });
+        let known: std::collections::BTreeSet<HousingId> = self.buildings.values().filter_map(|b| b.plot.housing).map(|p| p.estate).collect();
+        self.estate.housing.retain(|id, e| e.state == HousingState::Clearing || known.contains(&id));
         let housing = &self.estate.housing;
         for b in self.buildings.values_mut().filter(|b| b.demolition.is_none() && b.plot.housing.is_some_and(|p| !housing.contains_key(p.estate))) {
             b.plot.housing = None;

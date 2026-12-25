@@ -124,10 +124,10 @@ impl World {
     /// The next step of one estate.
     pub(super) fn step_housing(&mut self, id: HousingId) {
         let day = self.clock.day() as u32;
+        self.strike_lost_blocks(id);
         let Some(e) = self.estate.housing.get(id) else { return };
-        // The last block stands (one that burned down is nobody's any more).
-        let stands = |b: &Block| b.building.and_then(|b| self.buildings.get(b)).is_none_or(|b| b.construction.is_none());
-        if !matches!(e.state, HousingState::Clearing | HousingState::Finished) && e.blocks.iter().all(stands) {
+        let site = |b: &Block| b.building.and_then(|b| self.buildings.get(b)).is_some_and(|b| b.construction.is_some());
+        if !matches!(e.state, HousingState::Clearing | HousingState::Finished) && !e.blocks.iter().any(site) {
             self.housing_done(id);
         }
         let Some(e) = self.estate.housing.get(id) else { return };
@@ -321,15 +321,20 @@ impl World {
         }
     }
 
-    /// The last block stands.
+    /// Nothing is left to build: the last block stands, or a fire, a road or
+    /// the bulldozer took what was still to come. The town hears of the
+    /// blocks that stand, and nothing where none does.
     fn housing_done(&mut self, id: HousingId) {
         let day = self.clock.day() as u32;
         let e = &mut self.estate.housing[id];
         e.state = HousingState::Finished;
         e.finished_day = day;
-        let (text, pos) = (format!("{} finishes {}: {}, {} homes", e.firm, e.name, e.design.plan.count(e.blocks.len()), e.homes()), e.center());
-        self.estate.housing_log.finished += 1;
-        self.skyline.push_news(self.clock.tick, text, pos, None);
+        if e.blocks_left() > 0 {
+            let (text, pos) = (format!("{} finishes {}: {}, {} homes", e.firm, e.name, e.design.plan.count(e.blocks_left()), e.homes_left()), e.center());
+            self.estate.housing_log.finished += 1;
+            self.skyline.push_news(self.clock.tick, text, pos, None);
+        }
+        self.settle_with_buyers(id);
     }
 
     // ── tools ──────────────────────────────────────────────────────────────
