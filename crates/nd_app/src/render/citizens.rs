@@ -436,7 +436,7 @@ pub(super) fn sync_citizens(
     mut commands: Commands,
     sim: Res<Sim>,
     mats: Res<Materials>,
-    selection: Res<Selection>,
+    lifted: super::LiftedNow,
     lighting: Res<Lighting>,
     mut state: ResMut<RenderState>,
     (mut people, mut near, mut flights): (ResMut<people::PeopleRender>, ResMut<near_people::NearPeople>, Local<StairFlights>),
@@ -450,7 +450,7 @@ pub(super) fn sync_citizens(
     mut q: FigureQuery,
 ) {
     let _t = crate::frame_stats::span("sync_citizens");
-    let lifted = lifts(*selection);
+    let lifted = lifted.get();
     // [pt-transit] Metro riders wait on the platform below the street:
     // drawn there in the Underground view only.
     let under = tools.depth == crate::tools::Depth::Underground;

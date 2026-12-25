@@ -166,7 +166,7 @@ fn brake_lamp(k: &mut Kit, m: &VehicleModel) {
     puff(&mut k.whole, at, glam::Quat::IDENTITY, half, 0.008, 1, red);
 }
 
-/// A steel pipe under the back bumper (dear cars have theirs in it,
+/// A steel pipe under the back bumper (expensive cars have theirs in it,
 /// `Tail::draw`; one in five runs on batteries).
 fn exhaust(k: &mut Kit, m: &VehicleModel) {
     if !k.close || m.class == VehicleClass::Expensive || k.look % 5 == 0 {
@@ -394,7 +394,7 @@ impl Foot<'_> {
     }
 }
 
-/// Walls of a lorry, van or bed that rust: `n` patches over `x` by `y` of
+/// Walls of a truck, van or bed that rust: `n` patches over `x` by `y` of
 /// the side view, wherever there is metal in color `col`.
 pub(super) struct Worn {
     pub x: (f32, f32),

@@ -259,10 +259,12 @@ pub(super) fn sync_stunts(
         keep
     });
     for (&id, &body) in &bodies {
-        st.hazards.entry(id).or_insert_with(|| {
-            let v = vr.variant(&mut meshes, &super::vehicles::car_model(w, id, &traffic.cars[id]), &game.palette);
-            (body, v.spawn_hazards(&mut commands, mats.glow(), body, id))
-        });
+        let model = super::vehicles::car_model(w, id, &traffic.cars[id]);
+        if st.hazards.contains_key(&id) || !vr.ready(&sim, &mut meshes, &model, &game.palette) {
+            continue;
+        }
+        let v = vr.variant(&mut meshes, &model, &game.palette);
+        st.hazards.insert(id, (body, v.spawn_hazards(&mut commands, mats.glow(), body, id)));
     }
     // [driving] Wrecks on their side or roof, rolling back onto their
     // wheels while the recovery crew rights them: (roll, lift).
@@ -321,6 +323,9 @@ pub(super) fn sync_stunts(
             if let Some((e, _, _)) = st.loads.remove(&id) {
                 commands.entity(e).despawn();
             }
+        }
+        if !st.loads.contains_key(&id) && !vr.ready(&sim, &mut meshes, &model, &game.palette) {
+            continue;
         }
         let entry = st.loads.entry(id).or_insert_with(|| {
             let v = vr.variant(&mut meshes, &model, &game.palette);

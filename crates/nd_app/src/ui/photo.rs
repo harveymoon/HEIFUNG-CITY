@@ -6,10 +6,12 @@
 //!
 //! [r45-cars] The marks the game draws into the city itself go too: the "!"
 //! over an angry driver, the cross over somebody hurt, halos of favorites,
-//! the selection's box, route and gold shell, tools' lines. They are all
-//! gizmos (nothing that belongs to the city is one), so there is one rule
-//! for them here. A map layer the player has switched on stays: it is what
-//! the picture is of.
+//! the selection's box and route, tools' lines. They are all gizmos (nothing
+//! that belongs to the city is one), so there is one rule for them here.
+//! Those that are models (a tool's hologram, the gold shell around a selected
+//! building) are on layers of their own the camera then does not look at
+//! (`render::depth`), and what is selected is not lifted (`LiftedNow`). A map
+//! layer the player has switched on stays: it is what the picture is of.
 
 use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore};
 use bevy::prelude::*;

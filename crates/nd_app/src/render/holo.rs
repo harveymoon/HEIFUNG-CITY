@@ -29,12 +29,12 @@ pub struct GhostRoadTag;
 
 /// The Road tool's road being drawn.
 #[derive(Component, Clone)]
-#[require(depth::Shown = depth::both())]
+#[require(depth::Shown = depth::mark())]
 pub struct DrawHoloTag;
 
 /// Pending projects' roads.
 #[derive(Component, Clone)]
-#[require(depth::Shown = depth::both())]
+#[require(depth::Shown = depth::mark())]
 pub struct PlanHoloTag;
 
 const WARN_TINT: [f32; 3] = [1.6, 0.25, 0.2];
@@ -584,7 +584,7 @@ pub(crate) fn topology_way(tools: &ToolState) -> Option<&nd_sim::HillRoute> {
 
 /// [r19-hills] The way up the hill offered for the road being drawn.
 #[derive(Component, Clone)]
-#[require(depth::Shown = depth::both())]
+#[require(depth::Shown = depth::mark())]
 pub struct HillHoloTag;
 
 /// [r19-hills] When the road being drawn has legs too steep for its kind,
@@ -747,6 +747,7 @@ pub fn ghost_centre_lines(tools: Res<ToolState>, sim: Res<Sim>, mut gizmos: Gizm
 /// the Road tool is used at street level, so a tunnel a new road could
 /// join (with a portal ramp) is seen without switching views.
 #[derive(Component)]
+#[require(depth::Shown = depth::surface_mark())]
 pub struct TunnelHintTag;
 
 /// The ribbons' colour (linear, see-through) and their dashed centre line.

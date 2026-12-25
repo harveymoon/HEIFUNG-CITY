@@ -1,9 +1,10 @@
 //! [r39-roads] What each depth view shows, in one rule: everything drawn is
 //! on the SURFACE unless it says otherwise, and the Underground view does
 //! not show the surface. What lies below ground carries [`below`]; the few
-//! things that belong to both views (the tools' holograms, the selection,
-//! the information layers, the trains and aircraft that go see-through
-//! there) carry [`both`]. A new kind of thing on the surface needs nothing.
+//! things that belong to both views (the information layers, the trains and
+//! aircraft that go see-through there) carry [`both`]. What a tool or the
+//! selection draws into the city for the player carries [`mark`]: photo mode
+//! looks at none of it. A new kind of thing on the surface needs nothing.
 //!
 //! It is done with render layers: the camera (and the sun, for the shadows)
 //! looks at one layer or the other. Nothing's `Visibility` is touched, so
@@ -27,6 +28,9 @@ pub(crate) const UNDER_LAYER: usize = 9;
 /// [r45-cars] The layer only the sun looks at, besides the surface.
 const SUN_LAYER: usize = 10;
 
+/// [r45-cars] The layers of marks: over the surface, and below ground.
+const MARKS: [usize; 2] = [11, 12];
+
 /// The marker: on an entity and everything under it.
 pub(crate) type Shown = Propagate<RenderLayers>;
 
@@ -45,6 +49,17 @@ pub(crate) fn below() -> Shown {
 /// Seen in both views.
 pub(crate) fn both() -> Shown {
     Propagate(RenderLayers::from_layers(&[0, UNDER_LAYER]))
+}
+
+/// [r45-cars] A mark in the city for the player (a tool's hologram, an outline
+/// of what is selected), seen in both views; not in photo mode.
+pub(crate) fn mark() -> Shown {
+    Propagate(RenderLayers::from_layers(&MARKS))
+}
+
+/// [r45-cars] One seen over the surface only.
+pub(crate) fn surface_mark() -> Shown {
+    Propagate(RenderLayers::layer(MARKS[0]))
 }
 
 pub(super) struct DepthPlugin;
@@ -103,22 +118,26 @@ fn mark_movers(
     }
 }
 
-/// Point the camera and the city's sun at the view's layer (the sun also at
-/// what is there for its shadows alone, [`sun_only`]), and draw the tools'
-/// lines in both.
+/// Point the camera and the city's sun at the view's layer (the camera also at
+/// its marks, but for a photograph; the sun at what is there for its shadows
+/// alone, [`sun_only`]), and draw the tools' lines in both.
 #[allow(clippy::type_complexity)]
 fn look_at_depth(
     mut commands: Commands,
     tools: Option<Res<ToolState>>,
+    flags: Option<Res<crate::ui::UiFlags>>,
     looking: Query<(Entity, Option<&RenderLayers>, Has<DirectionalLight>), Or<(With<OrbitCamera>, (With<SunTag>, With<DirectionalLight>))>>,
     gizmos: Option<ResMut<GizmoConfigStore>>,
 ) {
     let under = tools.is_some_and(|t| t.depth == Depth::Underground);
+    let marks = (!flags.is_some_and(|f| f.photo_mode)).then_some(MARKS[under as usize]);
     for (e, now, sun) in &looking {
-        let want = match (under, sun) {
-            (true, _) => RenderLayers::layer(UNDER_LAYER),
-            (false, true) => RenderLayers::from_layers(&[0, SUN_LAYER]),
-            (false, false) => RenderLayers::layer(0),
+        let view = RenderLayers::layer(if under { UNDER_LAYER } else { 0 });
+        let want = match (sun, marks) {
+            (true, _) if under => view,
+            (true, _) => view.with(SUN_LAYER),
+            (false, Some(m)) => view.with(m),
+            (false, None) => view,
         };
         if now.cloned().unwrap_or_default() != want {
             commands.entity(e).insert(want);
@@ -158,7 +177,7 @@ fn count_seen(world: &mut bevy::prelude::World, mut frame: Local<u32>) {
     let mut seen = SeenBelow::default();
     let mut q = world.query_filtered::<(Entity, &ViewVisibility, Option<&RenderLayers>), With<Mesh3d>>();
     let drawn: Vec<(Entity, RenderLayers)> = q.iter(world).filter(|(_, v, _)| v.get()).map(|(e, _, l)| (e, l.cloned().unwrap_or_default())).collect();
-    let (under, surface) = (RenderLayers::layer(UNDER_LAYER), RenderLayers::default());
+    let (under, surface) = (RenderLayers::from_layers(&[UNDER_LAYER, MARKS[1]]), RenderLayers::default());
     for (e, layers) in drawn {
         let (u, s) = (layers.intersects(&under), layers.intersects(&surface));
         // The thumbnail and turntable stages have layers of their own.
@@ -234,6 +253,50 @@ mod tests {
         // And the owner's own word stands.
         app.world_mut().entity_mut(plain).insert(Visibility::Hidden);
         assert!(!seen(&mut app, Depth::Underground, plain) && !seen(&mut app, Depth::Ground, plain), "hidden by its owner");
+    }
+
+    /// [r45-cars] What a tool or the selection draws into the city is seen in
+    /// its view, and in photo mode in none; the city and a map layer stay.
+    #[test]
+    fn photo_mode_looks_at_no_mark() {
+        let mut app = app();
+        app.init_resource::<crate::ui::UiFlags>();
+        let marks = [thing(&mut app), thing(&mut app), thing(&mut app), thing(&mut app)];
+        app.world_mut().entity_mut(marks[0]).insert(holo::DrawHoloTag);
+        app.world_mut().entity_mut(marks[1]).insert(RingPreviewTag);
+        app.world_mut().entity_mut(marks[2]).insert(PreviewTag);
+        app.world_mut().entity_mut(marks[3]).insert(surface_mark());
+        // Its parts with it.
+        let part = thing(&mut app);
+        app.world_mut().entity_mut(part).insert(ChildOf(marks[0]));
+        let street = thing(&mut app);
+        let layer = thing(&mut app);
+        app.world_mut().entity_mut(layer).insert(OverlayTag);
+        for (photo, depth, want) in [
+            (false, Depth::Ground, [true, true, true, true, true, true, true]),
+            (true, Depth::Ground, [false, false, false, false, false, true, true]),
+            (false, Depth::Underground, [true, true, false, false, true, false, true]),
+            (true, Depth::Underground, [false, false, false, false, false, false, true]),
+            (false, Depth::Ground, [true, true, true, true, true, true, true]),
+        ] {
+            app.world_mut().resource_mut::<crate::ui::UiFlags>().photo_mode = photo;
+            let got = [marks[0], marks[1], marks[2], marks[3], part, street, layer].map(|e| seen(&mut app, depth, e));
+            assert_eq!(got, want, "photo mode {photo}, {depth:?}");
+        }
+    }
+
+    /// [r45-cars] What is selected is lifted off the street, but not in a
+    /// photograph of it.
+    #[test]
+    fn a_photograph_lifts_nothing_off_the_street() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        let car = nd_sim::CarId::default();
+        app.init_resource::<crate::ui::UiFlags>().insert_resource(Selection::Car(car));
+        let lifted = |app: &mut App| app.world_mut().run_system_once(|l: super::super::LiftedNow| l.get().car).unwrap();
+        assert_eq!(lifted(&mut app), Some(car));
+        app.world_mut().resource_mut::<crate::ui::UiFlags>().photo_mode = true;
+        assert_eq!(lifted(&mut app), None);
     }
 
     /// What is there for its shadow alone (a closest car's light stand-in)
