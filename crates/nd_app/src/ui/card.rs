@@ -244,7 +244,10 @@ pub fn section<R>(ui: &mut egui::Ui, kind: &str, key: &str, title: &str, note: &
     }
     job.wrap = egui::text::TextWrapping { max_rows: 1, break_anywhere: true, ..Default::default() };
     job.wrap.max_width = (ui.available_width() - 24.0).max(60.0);
-    let r = egui::CollapsingHeader::new(job).id_salt(("card_section", kind, key)).default_open(open).show(ui, |ui| {
+    // (Laid out here: egui gives the text of a header all the length it wants,
+    // and one long note made the whole card wider than its pane.)
+    let head = ui.ctx().fonts_mut(|f| f.layout_job(job));
+    let r = egui::CollapsingHeader::new(head).id_salt(("card_section", kind, key)).default_open(open).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 3.0;
         add(ui)
     });
@@ -335,5 +338,24 @@ mod tests {
         // A narrow map (a small window or a huge UI scale): never under the minimum.
         let small = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 500.0));
         assert_eq!(width(small), MIN_W);
+    }
+
+    /// [r46-estates] The note beside a section's title is cut short where the
+    /// card ends: who owns a building site, and why it is not for sale, made
+    /// its card half as wide again as its pane.
+    #[test]
+    fn a_long_note_does_not_widen_the_card() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let mut wide = 0.0;
+        for _ in 0..2 {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.allocate_ui(egui::vec2(400.0, 300.0), |ui| {
+                    section(ui, "test", "place", "Place and land", &"somebody who owns it, ".repeat(20), false, |_| {});
+                    wide = ui.min_rect().width();
+                });
+            });
+        }
+        assert!(wide > 200.0 && wide <= 400.0, "{wide} of 400");
     }
 }
