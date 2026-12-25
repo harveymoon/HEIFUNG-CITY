@@ -228,6 +228,14 @@ impl Default for NearPeople {
     }
 }
 
+impl NearPeople {
+    /// What a figure posed for good and out in the open is drawn in (its slot
+    /// is [`people_rig::STILL`]): a motorcycle's rider (`close_cars.rs`).
+    pub(super) fn outdoors(&self) -> Option<&Handle<RigMaterial>> {
+        self.mats.as_ref().map(|m| &m[0][0])
+    }
+}
+
 /// `ND_NEAR_PEOPLE=0`: no near figures (for comparing frames).
 pub(super) fn near_off() -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

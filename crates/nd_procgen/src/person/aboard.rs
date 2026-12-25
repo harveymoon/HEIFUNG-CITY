@@ -5,11 +5,11 @@
 //! it is made of, so they are drawn as everybody else near the camera is
 //! (`render/people_rig.rs`: bones that do nothing), faces, cloth and all.
 
-use super::pose::{self, Act, CarSeat, Doing, Wheel};
-use super::{dressed, Level};
+use super::pose::{self, Act, CarSeat, Doing, Saddle, Wheel};
+use super::{dressed, props, Level, Look};
 use crate::people::{PersonKey, Stance};
 use crate::people_near::{Carry, NearExtras, NearKey};
-use crate::vehicles::Seat;
+use crate::vehicles::{Astride, Seat};
 use crate::MeshData;
 use glam::Vec3;
 
@@ -52,4 +52,28 @@ pub fn seated(key: &NearKey, stature: f32, seat: &Seat) -> MeshData {
         }
         size *= ((seat.ceiling - seat.hip.y) / (top - seat.hip.y)).min(0.995);
     }
+}
+
+/// [r45] `key`'s figure on a motorcycle or a scooter, `stature` as tall as an
+/// average adult, in the bike's own frame: the hands on its grips, the balls
+/// of the feet on its pegs or its board, in a helmet and a jacket of its
+/// colors. Posed for good as in [`seated`], but out in the open, so of the
+/// finest parts. Someone short sits further ahead on the seat, as far as it
+/// takes to reach both.
+pub fn astride(key: &NearKey, stature: f32, on: &Astride) -> MeshData {
+    let look = Look::rider(&NearKey { base: PersonKey { ride: false, bike: 0, tourist: false, stance: Stance::Up, ..key.base }, ..*key }, &on.wear);
+    let mut m = look.mesh(Level::Closest);
+    props::helmet(&mut m, &look, key.face, &on.wear);
+    let up = pose::over_a_seat(&look.rig) * stature;
+    let hip = |slid: f32| on.seat + Vec3::new(slid, up, 0.0);
+    let saddle = |slid: f32| Saddle { grip: (on.grip - hip(slid)) / stature, peg: (on.peg - hip(slid)) / stature, board: on.board, lean: on.lean };
+    let act = |slid: f32| Act { doing: Doing::Astride(saddle(slid)), seed: key.face, ..Act::default() };
+    let misses = |slid: &f32| pose::misses(&look.rig, &act(*slid), &saddle(*slid)) * stature;
+    let ahead: Vec<f32> = (0..=8).map(|k| k as f32 * 0.02).collect();
+    let slid = ahead.iter().copied().find(|x| misses(x) < 0.008).or_else(|| ahead.iter().copied().min_by(|a, b| misses(a).total_cmp(&misses(b)))).unwrap_or(0.0);
+    pose::settle(&mut m, &pose::bones(&look.rig, &act(slid)));
+    for p in &mut m.positions {
+        *p = (hip(slid) + Vec3::from(*p) * stature).to_array();
+    }
+    m
 }

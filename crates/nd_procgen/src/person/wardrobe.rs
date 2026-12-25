@@ -16,6 +16,7 @@ use super::body::{Painted, Spot, Stuff};
 use super::cloth::{accent, dyed, light, mix, mul, Cloth, Fabric, Pattern, Rgb, Sewn, VEST_LIFE, VEST_MEDIC, VEST_POLICE, VEST_SITE};
 use super::look::chance;
 use crate::people::{worn, Duty, PersonKey};
+use crate::vehicles::RiderWear;
 use nd_people::{Level, INSIDE};
 use nd_sim::looks::{linear, HairStyle, Outfit, COLORS};
 
@@ -94,6 +95,8 @@ pub struct Dressed {
     pub accent: Rgb,
     /// An apron over it: the part of it that hangs free.
     pub apron: Option<Rgb>,
+    /// What the hands are in.
+    pub gloves: Option<Cloth>,
 }
 
 impl Dressed {
@@ -766,7 +769,46 @@ pub fn dress(k: &PersonKey, h: u64, hood_up: bool) -> Dressed {
     }
     let bag = if w.t(180) < 0.25 { accent(k.fav[1]) } else if w.t(180) < 0.60 { dyed(k.fav[1]) } else { w.one(181, &[BLACK, BLACK, NAVY, CHARCOAL, OLIVE, [120, 92, 66]]) };
     let apron = on.iter().map(Garment::main).find(|c| c.pattern == Pattern::Apron).map(|c| c.second);
-    Dressed { on, short_sleeves, bare_shins, over_head, accent: worn(bag, k.wear), apron }
+    Dressed { on, short_sleeves, bare_shins, over_head, accent: worn(bag, k.wear), apron, gloves: None }
+}
+
+/// [r45] What `k` wears on a motorcycle or a scooter, and gloves with it. On a
+/// motorcycle a padded jacket closed up to the chin, the yoke in the helmet's
+/// color and the collar a line of light, over leather or dark denim and boots
+/// (a cruiser's rider has an old leather jacket); on a scooter a street jacket
+/// with the line around it, over their own pants and shoes. (The helmet is
+/// `props::helmet`: all hair is under it.)
+pub fn dress_rider(k: &PersonKey, h: u64, wear: &RiderWear) -> Dressed {
+    let w = Who { k, h, years: k.drawn_years() };
+    let made = Cloth::new(if wear.leathers { Fabric::Leather } else { Fabric::Nylon }, wear.jacket).phase(w.phase()).sewn(Sewn::ZipJacket);
+    let edge = Cloth::new(Fabric::Rib, mul(wear.jacket, 0.8));
+    let line = Cloth::new(Fabric::Tape, painted(wear.line, 0.75));
+    let padded = wear.leathers && wear.lit;
+    let mut jacket = if padded {
+        Garment::of("puffer", made.with(Pattern::Block, wear.helmet)).band(TRIM, made).band(CUFFS, made.sewn(Sewn::Cuff))
+    } else {
+        Garment::of("workjacket", made).band(TRIM, edge).band(CUFFS, edge).band(COLLAR, made.sewn(Sewn::Collar))
+    };
+    if wear.lit {
+        let at = if padded { COLLAR } else { BAND };
+        (jacket.bands[at], jacket.lit) = (line, Some(at));
+    }
+    let dark = |c: [u8; 3]| Cloth::new(Fabric::Denim, linear(c)).phase(w.phase()).sewn(Sewn::Jeans);
+    let legs = match w.t(4) {
+        _ if !wear.leathers => w.long_legs(4),
+        t if t < 0.45 => Garment::of("pants", Cloth::new(Fabric::Leather, linear([31, 30, 31])).phase(w.phase()).sewn(Sewn::WorkPants)),
+        t if t < 0.75 => Garment::of("jeans", dark([31, 31, 34])),
+        _ => Garment::of("jeans", dark([38, 48, 74])),
+    };
+    let shoes = if wear.leathers { w.leather("boots", &[[34, 31, 30]]) } else if w.t(5) < 0.8 { w.sneakers() } else { w.boots() };
+    let gloves = Cloth::new(Fabric::Leather, linear([30, 29, 30]));
+    Dressed { on: vec![jacket, legs, shoes], short_sleeves: false, bare_shins: false, over_head: OverHead::Hood, accent: painted(wear.line, 0.5), apron: None, gloves: Some(gloves) }
+}
+
+/// A color that may give light as paint has it: no part of it over `most`.
+pub fn painted(c: Rgb, most: f32) -> Rgb {
+    let k = most / c[0].max(c[1]).max(c[2]).max(most);
+    c.map(|v| v * k)
 }
 
 #[cfg(test)]

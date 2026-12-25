@@ -17,10 +17,11 @@
 use super::body::{add_part, packed, unpack_aux, Body, Painted, Painter, Rig, Spot, Stuff};
 use super::cloth::{light, mix, mul, Rgb};
 use super::pose;
-use super::wardrobe::{dress, Dressed, Garment, OverHead};
+use super::wardrobe::{dress, dress_rider, Dressed, Garment, OverHead};
 use crate::hash::hash2;
 use crate::people::{hair_rgb, PersonKey, Stance, SKIN_STEPS};
 use crate::people_near::NearKey;
+use crate::vehicles::RiderWear;
 use crate::MeshData;
 use nd_people::{bone, corner, part, Level, Part, INSIDE, SCALP};
 use nd_sim::looks::{HairStyle, CHILD_FIGURE_CROWN_M, FIGURE_CROWN_M};
@@ -263,12 +264,21 @@ impl Look {
         Look::dressed(&key.base, Some(key.face), key.extras.hood_up)
     }
 
+    /// [r45] Someone near on a motorcycle or a scooter, in what they wear for
+    /// it but the helmet ([`super::props::helmet`]).
+    pub fn rider(key: &NearKey, wear: &RiderWear) -> Look {
+        Look::wearing(&key.base, Some(key.face), dress_rider(&key.base, word(&key.base), wear))
+    }
+
     fn dressed(k: &PersonKey, face_seed: Option<u32>, hood_up: bool) -> Look {
+        Look::wearing(k, face_seed, dress(k, word(k), hood_up))
+    }
+
+    fn wearing(k: &PersonKey, face_seed: Option<u32>, clothes: Dressed) -> Look {
         let h = word(k);
         let body = body(k);
         let mix_ = body.mix();
         let f = u64::from(face_seed.unwrap_or(0));
-        let clothes = dress(k, h, hood_up);
         let rig = Look::rig(k, &mix_, &clothes);
         let mut wears: Vec<Wear> = Vec::with_capacity(12);
         let mut wear = |name: &str, without: Option<u8>, paint: Box<Painter>| wears.push(Wear { part: part(name), without, paint });
@@ -343,7 +353,10 @@ impl Look {
         if bearded {
             wear("beard", None, Box::new(hair_paint(root, if grows == Stuff::Hair { Stuff::WavyHair } else { grows }, gray, skin)));
         }
-        wear(if clothes.short_sleeves { "arms" } else { "hands" }, None, Box::new(bare));
+        match clothes.gloves {
+            Some(c) => wear("hands", None, Box::new(move |s| Painted { color: [c.color[0], c.color[1], c.color[2], s.sky], stuff: Stuff::Leather, look: c.look(s.tone, s.crease) })),
+            None => wear(if clothes.short_sleeves { "arms" } else { "hands" }, None, Box::new(bare)),
+        }
         if clothes.bare_shins {
             wear("shins", None, Box::new(bare));
         }

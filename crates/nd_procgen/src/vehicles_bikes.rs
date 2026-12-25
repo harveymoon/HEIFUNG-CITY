@@ -104,6 +104,41 @@ pub fn bike_model(kind: BikeKind) -> VehicleModel {
     m
 }
 
+/// [r45] Where whoever rides a two-wheeler sits, what they hold and stand on
+/// (body frame, the right side's), and what they wear for it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Astride {
+    /// The top of the seat under them.
+    pub seat: Vec3,
+    /// The middle of the grip.
+    pub grip: Vec3,
+    /// What the ball of the foot rests on, and whether that is a board, the
+    /// whole sole flat on it.
+    pub peg: Vec3,
+    pub board: bool,
+    /// How far the trunk leans ahead, at least (radians).
+    pub lean: f32,
+    pub wear: RiderWear,
+}
+
+/// A rider's helmet and jacket, in the colors of the bike: the same on the
+/// riders drawn into the far and the near model and on the figure that sits
+/// on the closest one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RiderWear {
+    /// The helmet's paint, and whether it shines (a cheap one is dull).
+    pub helmet: [f32; 3],
+    pub shiny: bool,
+    pub jacket: [f32; 3],
+    /// The line around the jacket and on the helmet, and whether the
+    /// jacket's gives light.
+    pub line: [f32; 3],
+    pub lit: bool,
+    /// Dressed for a motorcycle, leather and boots; on a scooter people wear
+    /// their own pants and shoes.
+    pub leathers: bool,
+}
+
 /// A kind's running gear and riding position (body frame).
 struct Dims {
     /// Axles' x, tyre radii and widths.
@@ -412,9 +447,9 @@ fn helmet(m: &mut MeshData, c: Vec3, n: usize, col: [f32; 3], accent: [f32; 3]) 
 
 /// A rider astride: hips on the seat, hands on the grips, feet on the pegs
 /// (or the floorboard), the torso leaning `lean` forward; a full-face
-/// helmet in `shell`, and an `accent` line on the jacket (lit when `lit`: a
-/// reflective or neon trim).
-fn rider(b: &mut B, d: &Dims, shell: [f32; 3], jacket: [f32; 3], accent: [f32; 3], lit: bool) {
+/// helmet, and a line on the jacket (lit where it gives light: a reflective
+/// or neon trim). Up close a figure of its own sits there ([`Astride`]).
+fn rider(b: &mut B, d: &Dims, &RiderWear { helmet: shell, jacket, line: accent, lit, .. }: &RiderWear) {
     let (n, near) = (pick(b.near, 4, 8), b.near.is_some());
     let hip = Vec3::new(d.seat.0, d.seat.1 + 0.09, 0.0);
     let up = Vec3::new(d.lean.sin(), d.lean.cos(), 0.0);
@@ -542,6 +577,11 @@ pub(super) fn bike(b: &mut B, col: [f32; 3]) {
         BikeKind::EMoped => emoped(b, &d, col, neon),
         BikeKind::LowRider => low_rider(b, &d, col),
     }
+    // Foot pegs (a scooter has its board).
+    for s in [-1.0f32, 1.0].into_iter().filter(|_| b.near.is_some() && !kind.scooter()) {
+        let p = foot_rest(kind, &d);
+        b.body.tube(Vec3::new(p.x, p.y, s * 0.10), Vec3::new(p.x, p.y, s * (p.z + 0.045)), PEG_R, 6, c4(if kind == BikeKind::Cruiser { CHROME } else { near::ALLOY }));
+    }
     // Mirrors on stalks (near).
     if b.near.is_some() && !matches!(kind, BikeKind::Sport | BikeKind::LowRider) {
         for s in [-1.0f32, 1.0] {
@@ -553,7 +593,12 @@ pub(super) fn bike(b: &mut B, col: [f32; 3]) {
         }
     }
     if m.boxed == 0 {
-        astride(b, &d, kind, col, neon, fleet);
+        let wear = rider_wear(b, kind, col, neon, fleet);
+        if b.near.is_some_and(|n| n.close()) {
+            b.astride = Some(astride(&b.body, &d, kind, wear));
+        } else {
+            rider(b, &d, &wear);
+        }
     } else if b.near.is_some() {
         // Parked: up on its center stand, two legs with a bar between them.
         let foot = |s: f32| Vec3::new(-0.13, 0.012, s * 0.15);
@@ -572,9 +617,53 @@ pub(super) fn bike(b: &mut B, col: [f32; 3]) {
     }
 }
 
-/// The rider, dressed for the bike: the helmet in its color, the fleet's on
+/// Where its rider sits on the bike as drawn.
+fn astride(bike: &MeshData, d: &Dims, kind: BikeKind, wear: RiderWear) -> Astride {
+    let peg = foot_rest(kind, d);
+    // (A foot on a peg is on top of it.)
+    let peg = if kind.scooter() { peg } else { peg + Vec3::Y * PEG_R };
+    // The seat gives way a little where they sit on it.
+    let under: Vec<f32> = [(-0.05, 0.0), (0.0, -0.05), (0.0, 0.0), (0.0, 0.05), (0.05, 0.0)].iter().filter_map(|&(x, z)| top_at(bike, Vec2::new(d.seat.0 + x, z))).collect();
+    let seat = if under.is_empty() { d.seat.1 } else { under.iter().sum::<f32>() / under.len() as f32 - 0.012 };
+    Astride { seat: Vec3::new(d.seat.0, seat, 0.0), grip: Vec3::new(d.bar.0, d.bar.1, d.bar.2 - 0.055), peg, board: kind.scooter(), lean: d.lean, wear }
+}
+
+/// How thick a foot peg is.
+const PEG_R: f32 = 0.014;
+
+/// Where the ball of the right foot goes on the closest model: on a scooter's
+/// board beside its middle, on a peg clear of the motor and the sills.
+fn foot_rest(kind: BikeKind, d: &Dims) -> Vec3 {
+    let (x, y, z) = d.foot;
+    match kind {
+        _ if kind.scooter() => Vec3::new(x - 0.05, y, 0.105),
+        BikeKind::LowRider => Vec3::new(x, y, 0.30),
+        _ => Vec3::new(x, y, z.max(0.205)),
+    }
+}
+
+/// The highest a mesh reaches at a place, seen from above.
+fn top_at(m: &MeshData, p: Vec2) -> Option<f32> {
+    let at = |i: u32| Vec3::from(m.positions[i as usize]);
+    m.indices
+        .chunks_exact(3)
+        .filter_map(|t| {
+            let [a, b, c] = [at(t[0]), at(t[1]), at(t[2])];
+            let flat = |v: Vec3| Vec2::new(v.x, v.z);
+            let (e, f, q) = (flat(b - a), flat(c - a), p - flat(a));
+            let area = e.perp_dot(f);
+            let (u, v) = (q.perp_dot(f) / area, e.perp_dot(q) / area);
+            (area.abs() > 1e-9 && u >= 0.0 && v >= 0.0 && u + v <= 1.0).then(|| a.y + (b.y - a.y) * u + (c.y - a.y) * v)
+        })
+        .reduce(f32::max)
+}
+
+/// The jackets people go out on a scooter in: gray, navy, olive, wine, sand.
+const STREET_JACKETS: [[f32; 3]; 5] = [JACKET, [0.030, 0.045, 0.100], [0.075, 0.078, 0.040], [0.110, 0.025, 0.030], [0.320, 0.250, 0.160]];
+
+/// What the rider wears for the bike: the helmet in its color, the fleet's on
 /// a delivery bike, plain on a cheap one; a neon trim on the jacket.
-fn astride(b: &mut B, d: &Dims, kind: BikeKind, col: [f32; 3], neon: [f32; 3], fleet: Option<([f32; 3], [f32; 3], [f32; 3])>) {
+fn rider_wear(b: &B, kind: BikeKind, col: [f32; 3], neon: [f32; 3], fleet: Option<([f32; 3], [f32; 3], [f32; 3])>) -> RiderWear {
     let helmet = match (kind, fleet) {
         (BikeKind::Delivery, Some(l)) => l.1,
         _ if b.m.class == VehicleClass::Cheap => [0.32, 0.32, 0.33],
@@ -585,13 +674,14 @@ fn astride(b: &mut B, d: &Dims, kind: BikeKind, col: [f32; 3], neon: [f32; 3], f
     let jacket = match (kind, fleet) {
         (BikeKind::Delivery, Some(l)) => mul(l.0, 0.6),
         _ if kind == BikeKind::Cruiser => [0.09, 0.06, 0.04],
+        _ if kind.scooter() => STREET_JACKETS[b.m.paint as usize % STREET_JACKETS.len()],
         _ => JACKET,
     };
-    let accent = match (kind, fleet) {
+    let line = match (kind, fleet) {
         (BikeKind::Delivery, Some(l)) => l.2,
         _ => neon,
     };
-    rider(b, d, helmet, jacket, accent, kind != BikeKind::Cruiser);
+    RiderWear { helmet, shiny: b.m.class != VehicleClass::Cheap, jacket, line, lit: kind != BikeKind::Cruiser, leathers: !kind.scooter() }
 }
 
 /// Turn signals: small amber lamps at each corner, on stalks.
@@ -641,10 +731,10 @@ fn sport(b: &mut B, d: &Dims, col: [f32; 3], neon: [f32; 3]) {
     engine(b, d, (0.0, 0.42), (0.5, 0.36, 0.3), [0.12, 0.12, 0.13]);
     // Fairing, from under the seat to the nose.
     loft(&mut b.body, &[(-0.25, 0.5, 0.1, 0.14), (0.05, 0.52, 0.22, 0.19), (0.38, 0.62, 0.26, 0.2), (0.6, 0.72, 0.17, 0.15), (0.76, 0.72, 0.07, 0.07)], n, col);
-    // Tank and seat hump, then the tail.
-    loft(&mut b.body, &[(-1.0, 0.92, 0.03, 0.04), (-0.82, 0.88, 0.07, 0.09), (-0.5, 0.82, 0.07, 0.12), (-0.12, 0.84, 0.13, 0.15), (0.22, 0.86, 0.11, 0.14), (0.38, 0.84, 0.06, 0.1)], n, col);
-    // Seat (dark) on the hump.
-    loft(&mut b.body, &[(-0.55, 0.86, 0.025, 0.08), (-0.3, 0.86, 0.035, 0.12), (-0.05, 0.88, 0.025, 0.1)], pick(b.near, 4, 8), near::GRILLE);
+    // Tank, the saddle's hollow behind it, then the tail.
+    loft(&mut b.body, &[(-1.0, 0.92, 0.03, 0.04), (-0.82, 0.88, 0.07, 0.09), (-0.58, 0.83, 0.08, 0.12), (-0.40, 0.77, 0.06, 0.12), (-0.16, 0.77, 0.07, 0.13), (-0.02, 0.84, 0.12, 0.15), (0.22, 0.86, 0.11, 0.14), (0.38, 0.84, 0.06, 0.1)], n, col);
+    // Seat (dark) in the hollow.
+    loft(&mut b.body, &[(-0.54, 0.865, 0.020, 0.07), (-0.42, 0.835, 0.035, 0.115), (-0.24, 0.835, 0.040, 0.125), (-0.08, 0.865, 0.035, 0.10)], pick(b.near, 4, 8), near::GRILLE);
     // Screen.
     slope_quad(&mut b.body, (0.58, 0.88), (0.38, 1.02), 0.12, GLASS);
     // Lamps: twin slits, the tail's bar and the plate light.
@@ -702,10 +792,6 @@ fn cruiser(b: &mut B, d: &Dims, col: [f32; 3], neon: [f32; 3]) {
     }
     b.lamp(d.xr - d.rr - 0.06, 0.62, 0.0, 0.1, 0.05, -1.0, TAIL);
     indicators(b, (hl.x, hl.y - 0.02, 0.2), (d.xr - d.rr - 0.02, 0.6, 0.15));
-    // Forward controls: the pegs out ahead of the engine.
-    for s in [-1.0f32, 1.0].into_iter().filter(|_| b.near.is_some()) {
-        b.body.tube(Vec3::new(d.foot.0, d.foot.1, s * 0.1), Vec3::new(d.foot.0, d.foot.1, s * (d.foot.2 + 0.04)), 0.015, 4, c4(CHROME));
-    }
     if b.near.is_some() {
         // Pinstripe on the tank in the city's neon, unlit (paint).
         for s in [-1.0f32, 1.0] {
@@ -957,15 +1043,14 @@ fn low_rider(b: &mut B, d: &Dims, col: [f32; 3]) {
             let row = |y: f32| (0..=5).map(|k| lerp(-1.14, -0.90, k as f32 / 5.0)).map(|x| (Vec3::new(x, y, s * (wide.at(x) + 0.0015)), Vec3::Z * s)).collect();
             grid(&mut b.body, &[row(0.845), row(0.880)], c4([0.72, 0.72, 0.70]));
         }
-        // The dash behind the screen, gills in the nose, the motor's fins,
-        // foot pegs and the plate.
+        // The dash behind the screen, gills in the nose, the motor's fins and
+        // the plate.
         b.lights.decal(Vec3::new(0.432, 1.0, 0.0), Vec3::Z, Vec3::Y, 0.17, 0.06, -Vec3::X, c4([0.35, 0.8, 1.1]));
         for s in [-1.0f32, 1.0] {
             for k in 0..3 {
                 let x = 0.60 + k as f32 * 0.075;
                 b.body.decal(Vec3::new(x, 0.845, s * 0.2015), Vec3::new(0.35, 1.0, 0.0).normalize(), Vec3::new(-1.0, 0.35, 0.0).normalize(), 0.075, 0.016, Vec3::Z * s, c4(near::GRILLE));
             }
-            b.body.tube(Vec3::new(d.foot.0, d.foot.1, s * 0.12), Vec3::new(d.foot.0, d.foot.1, s * (d.foot.2 + 0.05)), 0.014, 6, c4(near::ALLOY));
         }
         for k in 0..7 {
             let x = -0.34 + k as f32 * 0.075;
