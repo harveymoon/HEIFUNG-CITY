@@ -270,9 +270,10 @@ fn key_of<K: slotmap::Key>(k: K) -> u64 {
 pub(super) struct Number(u32);
 
 /// The letters on a plate, as `car_paint`'s `plate` takes them from a number
-/// (no I, O or Q), and three of them that no office gives out.
+/// (no I, O or Q), and those three together that no office gives out: a rude
+/// word, or one a driver would not want to be read by.
 const LETTERS: &[u8; 23] = b"ABCDEFGHJKLMNPRSTUVWXYZ";
-const RUDE: [&[u8; 3]; 36] = [
+const NOT_ISSUED: [&[u8; 3]; 36] = [
     b"ANL", b"ANS", b"ARS", b"ASS", b"AZZ", b"BCH", b"CKS", b"CNT", b"CUK", b"CUM", b"DCK", b"DYK", b"FAG", b"FAP", b"FCK", b"FKU", b"FUC", b"FUK", b"FUX", b"GAY", b"JAP", b"JEW", b"KKK", b"KUM", b"KYS", b"NAZ", b"NGR", b"PNS", b"RAP", b"SEX", b"SHT", b"SLT", b"SUK", b"TWT", b"VAG", b"WTF",
 ];
 /// How many numbers there are: three letters and four digits.
@@ -281,7 +282,7 @@ const NUMBERS: u32 = 23 * 23 * 23 * 10_000;
 impl Number {
     fn new(k: u64) -> Number {
         let mut n = Number((nd_sim::hash::mix2(k, 0x9_1A7E) % NUMBERS as u64) as u32);
-        while RUDE.contains(&&n.letters()) {
+        while NOT_ISSUED.contains(&&n.letters()) {
             n.0 = (n.0 + 1) % NUMBERS;
         }
         n
@@ -714,13 +715,13 @@ mod tests {
     #[test]
     fn no_plate_spells_a_rude_word() {
         let number = |word: &[u8; 3]| Number(word.iter().rev().fold(0, |n, c| n * 23 + LETTERS.iter().position(|l| l == c).expect("a letter on plates") as u32));
-        for word in RUDE {
+        for word in NOT_ISSUED {
             assert_eq!(number(word).letters(), *word);
         }
         // (One in 338 would spell one.)
-        let rude = (0..40_000).map(|k| (nd_sim::hash::mix2(k, 0x9_1A7E) % NUMBERS as u64) as u32).filter(|n| RUDE.contains(&&Number(*n).letters())).count();
+        let rude = (0..40_000).map(|k| (nd_sim::hash::mix2(k, 0x9_1A7E) % NUMBERS as u64) as u32).filter(|n| NOT_ISSUED.contains(&&Number(*n).letters())).count();
         assert!(rude > 50, "{rude}");
-        assert!((0..40_000).all(|k| !RUDE.contains(&&Number::new(k).letters())));
+        assert!((0..40_000).all(|k| !NOT_ISSUED.contains(&&Number::new(k).letters())));
         // The shader's font: digits, then letters, five dots to a row from
         // the lowest bits on. Three that nothing else looks like.
         let font = super::super::car_paint::CAR_FN_SRC.split("const GLYPHS").nth(1).unwrap().split(";").next().unwrap();

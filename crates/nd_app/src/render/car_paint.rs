@@ -338,6 +338,22 @@ fn street_wall(x: vec2<f32>) -> vec4<f32> {
     return textureLoad(street_walls, vec2<i32>(c), 0);
 }
 
+// The color of a wall as high as `y`, half a cell inside it at `x`: that of
+// the house's cells around there, run together. (One cell's alone would be a
+// grain over the wall as the look wanders from one to the next.)
+fn wall_color(x: vec2<f32>, y: f32, plain: vec3<f32>) -> vec3<f32> {
+    let q = (x - car.street.xy) / car.street.z - vec2(0.5);
+    let f = fract(q);
+    var sum = vec4(0.0);
+    for (var k = 0; k < 4; k++) {
+        let o = vec2(f32(k % 2), f32(k / 2));
+        let c = street_cell(car.street.xy + (floor(q) + o + 0.5) * car.street.z);
+        let part = mix(vec2(1.0) - f, f, o);
+        sum += vec4(c.rgb, 1.0) * (part.x * part.y * step(y, c.a));
+    }
+    return select(plain, sum.rgb / max(sum.a, 1e-4), sum.a > 0.01);
+}
+
 // A cell, and those beside it.
 const BESIDE = array<vec2<f32>, 5>(vec2(0.0), vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0));
 
@@ -431,6 +447,9 @@ fn street_ray(place: vec3<f32>, r: vec3<f32>, jitter: vec2<f32>) -> Met {
                         m.along = along;
                         m.wall = select(-1.0, floor(97.0 * c_hash(floor(n * w.z + vec2(n.y, -n.x) * w.w + 0.37))), on);
                     }
+                }
+                if m.wall >= 0.0 {
+                    m.color = wall_color(m.at.xz - m.normal.xz * 0.5 * car.street.z, m.at.y, c.rgb);
                 }
             } else {
                 // On the ground: where the ray comes down on it, and not a

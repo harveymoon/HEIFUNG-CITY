@@ -3257,6 +3257,29 @@ mod tests {
         }
     }
 
+    /// [r45-cars] A windshield is one pane: its black edge does not run down
+    /// its middle too, where the two halves it is built from meet.
+    #[test]
+    fn a_windshield_has_no_bar_down_its_middle() {
+        let pal = Palette::default();
+        let mut seen = 0;
+        for body in BodyType::ALL.into_iter().filter(|&b| has_near(b)) {
+            let v = vehicle_mesh_near(&VehicleModel { body, ..Default::default() }, &pal, NearDetail::Close).unwrap();
+            let Some(driver) = v.seats.first() else { continue };
+            let tris = |m: &MeshData| -> Vec<[Vec3; 3]> { m.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]))).collect() };
+            // Ahead from between the front seats, through the middle of it.
+            let glass = tris(&v.glass);
+            let at = |x: f32, y: f32| Vec3::new(x, y, 0.015);
+            let pane = |y: f32| (0..300).map(|i| driver.hip.x + 0.3 + i as f32 * 0.02).find(|&x| glass.iter().any(|t| crosses(at(x, y), at(x + 0.02, y), t))).map(|x| (x, y));
+            let clear: Vec<(f32, f32)> = (0..70).filter_map(|i| pane(driver.hip.y + i as f32 * 0.03)).collect();
+            assert!(clear.len() > 8, "{body:?}: no windshield");
+            let (x, y) = clear[clear.len() / 2];
+            assert!(!tris(&v.body).iter().any(|t| crosses(at(x - 0.05, y), at(x + 0.07, y), t)), "{body:?}: a bar in the middle of the windshield at ({x}, {y})");
+            seen += 1;
+        }
+        assert!(seen >= 20, "only {seen} windshields looked at");
+    }
+
     /// Whether the way from `a` to `b` goes through a triangle.
     fn crosses(a: Vec3, b: Vec3, t: &[Vec3; 3]) -> bool {
         let (d, e1, e2) = (b - a, t[1] - t[0], t[2] - t[0]);

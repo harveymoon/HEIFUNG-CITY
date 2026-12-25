@@ -191,7 +191,9 @@ sim has one.
 **The closest models** (`render/close_cars.rs`) are lent to the vehicles
 within reach of the eye (34 m at High, 20 m at Medium, 14 m at Low), built
 beside the frame as a car comes near, at most 28 at once (in a jam the reach
-shrinks to that many) and taken back behind you. The near model's own range
+shrinks to that many). Only what is in the picture or just beside it gets one,
+and nothing in a tunnel under the street (`near_eye`); behind you they are
+taken back, but stay built for when you turn. The near model's own range
 starts where the closest one's ends, so Bevy dithers the swap, and the panes
 grow opaque toward it. Every part of a vehicle goes to the graphics card
 welded (`MeshData::weld`, `mesh_util::vehicle_mesh`): corners that are alike
@@ -218,7 +220,10 @@ wheel, then its passengers (a cab's rider while the meter runs, a bus's
 passengers, a unit's crew until it is out on scene), in the cabin's seats
 (`VehicleMesh::seats`) as the near figure in the pose
 `people_near::seated_person_mesh`; a driver nobody is named for is a plain
-person picked from the vehicle's id. Parked cars are empty. They wear the
+person picked from the vehicle's id. Parked cars are empty. A bus shows the
+line it drives on the board behind its windshield (`VehicleMesh::board`,
+`close_cars::line_of`): the line's name in the Lines window, NOT IN SERVICE on
+its way to the depot, dark when it is parked. They wear the
 crowd's material without its glow, a little darker (`close_cars::indoors`):
 the light strips on clothes outshone the street behind a car's window.
 
@@ -251,7 +256,17 @@ around the eye (`render/street_mirror.rs`: 256 x 256 cells of 1 m, each with
 the height of its top and the color of the wall under it, read from the far
 cells' simplified houses and repainted beside the frame as the eye moves), so
 a car shows the houses beside it with rows of windows, the road low on its
-doors and the strip of sky over the roofs. Under TAA each frame looks from a
+doors and the strip of sky over the roofs. A second map has the wall that
+stands in each cell (`Wall`: the way it faces, where it stands, where it
+begins and how wide it is): the ray is met by that wall as it is built, and
+windows and signs are measured from its own end. Never measure them by a
+direction the shader worked out from the heights: a hair's turn of it, a
+kilometer from the middle of the map, is meters along the wall, and the
+windows race over a door in zebra stripes (test
+`houses_hold_still_in_a_door_far_from_the_middle_of_the_map`, which runs the
+shader itself on Windows' software renderer). Where no wall is (a steep bank of
+grass, a hedge) nothing has windows. The wall's color is run together from the
+house's cells around there (`wall_color`). Under TAA each frame looks from a
 slightly different place, which melts the map's squares into each other (the
 two parts of the jitter must step on by amounts of their own, or a net stays
 in the picture: test `a_look_wanders_over_all_of_a_square`; within 20 m of the
@@ -267,7 +282,7 @@ copy with the effects off.
 build near and about 90 ms closest. `VehicleRender::ready` starts that on
 `first_build::pool()` and says no until it is done; every system that spawns
 vehicles in the city asks it first and looks again next frame. During the
-first build the loading card waits for them; the player's car, a wreck and
+first build the loading card waits for them; the player's car and
 `vehicle_show` build theirs at once.
 
 **Parts lent late.** Bevy 0.19 tells entities in its list of moved trees
@@ -276,6 +291,11 @@ entity gave back that index can stay at the world's origin for good if the
 car stands still. `render/fresh_children.rs` marks every parent that gets a
 child, for the whole game; keep it until the engine compares the generation.
 
+- **On a slope** [r45-cars]. A vehicle stands on both axles (`lift::stance`:
+  the heights under the front and the rear axle of its `Gear` give the height
+  of its middle and its pitch), on the road, parked, on a unit's beat. Drawn
+  level it had one end's tires 7 cm in the road on a 5 % grade. Whatever stands
+  (`Grounded`) carries its axles as `lift::OnWheels`.
 - **Turning wheels.** A near model's road wheels are built apart from its
   body (`VehicleMesh::wheels`: each wheel's axle center, radius, whether it
   steers, and one of `wheel_meshes`, shared where alike). Vehicles on the
