@@ -44,6 +44,7 @@ mod districts;
 mod emergency;
 // [fire-scene] Firefighters, hoses and water at a fire.
 mod fire_scene;
+mod flames;
 /// [land] Police light bars on convoys, bodyguards on foot.
 mod convoys;
 mod far;
@@ -720,6 +721,11 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, switch_lamps::switch_lamps.after(sync_cars).in_set(SimSet::Sync));
         app.add_systems(Update, emergency::hurt_markers.in_set(SimSet::Sync));
         app.add_systems(Update, fire_scene::sync_fire_scene.after(emergency::sync_emergency).in_set(SimSet::Sync));
+        // [r45-fire] What those and the wild put on the stage: flames, smoke, water.
+        app.init_resource::<flames::Stage>()
+            .add_plugins(MaterialPlugin::<flames::FireMaterial>::default())
+            .add_systems(Startup, (flames::add_shader, flames::setup))
+            .add_systems(Update, flames::play.in_set(SimSet::Sync).after(fire_scene::sync_fire_scene).after(wild::sync_wild).after(update_daylight));
         // [driving] Tyre smoke, skid marks, wrecks and tows.
         app.add_systems(Update, (stunts::sync_stunts, stunts::puff_smoke).chain().after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [land] billionaires' convoys and bodyguards

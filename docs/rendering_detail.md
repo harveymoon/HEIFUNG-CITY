@@ -387,6 +387,32 @@ corner of each head and tail lamp of whatever body it is, and `stunts.rs`
 hangs them on it. The smoke of a wreck's hood and of a takeover's tires is a
 handful of soft puffs with the steam's texture (`stunts::Smoke`).
 
+**Fire, smoke and water** [r45-fire] (`render/flames.rs`, `flames.wgsl`).
+Whoever has something burning puts it on the `Stage` each frame: burning
+buildings and boats (`emergency.rs`, `Stage::blaze`), a tower's floors, the
+hoses' water and the mist where it lands (`fire_scene.rs`), campfires and
+brush fires (`wild.rs`). `play` draws what is on it with one material on cards
+that turn to the eye, and gives up to ten of them a light.
+
+- *Flames* play a film of burning gas: 64 pictures of a small fluid simulation
+  (`tools/fire/flames.py`; the file keeps how hot the gas is and how much it
+  covers, the shader makes the color). A fire is 5 to 36 tongues by its size,
+  each from its own place in the film, at the pace of its size (a campfire
+  flickers, a burning roof rolls). Between two pictures the gas goes on upward,
+  so slow ones do not step. Sparks fly over large ones.
+- *Smoke* is 9, 17 or 28 puffs (Low, Medium, High) that grow and thin out as
+  they rise and drift with the wind: four puffs at sixteen ages
+  (`tools/fire/smoke.py`), stored as how much each covers and how much light
+  comes in from its sides. So the sun lights the side toward it, the sky the
+  top and the fire the foot, at every hour. `Smoke::white` runs from black
+  smoke to steam; a fire under the hoses smokes less and steams more.
+- *Water* is three crossed sheets along its arc, whole at the nozzle, then
+  torn into streaks and drops, with a white puff where it lands.
+- All of it hangs still while the game is paused, takes fog, and gives way
+  softly where it meets something solid (not on Low: no depth picture).
+- The pictures are in `assets/fire` (5.6 MB, Git LFS): a `.reel` is one DDS
+  file per picture, one after the other, made by us (no outside source).
+
 The nearer models hang on the far one's entity, so whatever hides, moves,
 lifts or removes a car takes all of them, and in the stand-in views (heat,
 focus, ghost) they count as that car (`swap.rs`).

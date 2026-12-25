@@ -2498,7 +2498,7 @@ operator at the panel on the building side, the nozzle crew to a hose line in fr
 building, the ladder crew up the turntable); the outriggers go down, the roof ladder raises, turns
 and extends towards the fire (the roof line, or on a tower too tall to reach, the highest floors it
 reaches, where flames show in the windows) and the ladder crew climbs it to spray from the tip.
-Water arcs from both nozzles (fewer droplets at the Medium tier, a thin stream at Low); a fire under
+Water arcs from both nozzles; a fire under
 the hoses smokes less and steams more as it weakens. When it is out the engine packs up for
 `PACK_UP_TICKS` (3) minutes (`packing: true`, still on scene and busy: water off, crew back, ladder
 down) before it drives home. The scene is worked out from the sim each frame (`fire_scene.rs`),

@@ -39,9 +39,9 @@ def half(x):
     return x
 
 
-def write(path, channels, below=None):
-    """One or two channels (H, W), 0 to 1, with their mips; `below(x, level)`
-    may touch up a mip."""
+def packed(channels, below=None):
+    """The file of one or two channels (H, W), 0 to 1, with their mips;
+    `below(x, level)` may touch up a mip."""
     x = np.stack(channels)
     h, w = x.shape[1:]
     data, levels = b"", 0
@@ -59,6 +59,12 @@ def write(path, channels, below=None):
     struct.pack_into("<3I", head, 76, 32, 0x4, 0x30315844)
     struct.pack_into("<I", head, 108, 0x1000 | 0x400000 | 0x8)
     struct.pack_into("<5I", head, 128, BC4 if len(channels) == 1 else BC5, 3, 0, 1, 0)
+    return bytes(head) + data
+
+
+def write(path, channels, below=None):
+    """[`packed`], to a file; how long it is."""
+    data = packed(channels, below)
     with open(path, "wb") as f:
-        f.write(bytes(head) + data)
-    return len(data) + 148
+        f.write(data)
+    return len(data)

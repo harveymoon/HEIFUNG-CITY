@@ -104,13 +104,6 @@ pub struct Stream {
     pub flow: f32,
 }
 
-impl Stream {
-    /// The point `u` (0 nozzle .. 1 landing) along the stream.
-    pub fn at(&self, u: f32) -> Vec3 {
-        self.from + (self.to - self.from) * u + Vec3::Y * (self.arc * 4.0 * u * (1.0 - u))
-    }
-}
-
 /// The ladder's pose relative to the truck.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LadderPose {
@@ -331,8 +324,9 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
     let aim = (SVec2::new(hand_goal.x, hand_goal.z) - nozzle_at).normalize_or(to_b);
     let rear = local(STEPS.0, side * STEPS.1);
     let mut figures = Vec::new();
-    // Whoever has the hand line, once out.
+    // Whoever has the hand line, once out, and whoever is at the ladder's top.
     let mut nozzle: Option<StandIn> = None;
+    let mut aloft: Option<StandIn> = None;
     let mut nozzle_on = 0.0f32;
     let mut ladder_on = 0.0f32;
     let mut pump_on = false;
@@ -431,6 +425,9 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
         if role == Role::Nozzle && !aboard {
             nozzle = Some(who);
         }
+        if role == Role::Ladder && ladder_on > 0.0 {
+            aloft = Some(who);
+        }
         figures.push(Figure { citizen, role, who, walking: moving, out: !aboard });
     }
     if packing {
@@ -473,9 +470,9 @@ pub fn engine_scene(w: &World, uid: UnitId, frac: f32, rules: &BuildingRules, to
         let flat = SVec2::new(hand_goal.x - from.x, hand_goal.z - from.z).length();
         streams.push(Stream { from, to: hand_goal, arc: flat * 0.16 + 1.0, flow: nozzle_on });
     }
-    if ladder_on > 0.0 {
+    if let Some(n) = aloft.filter(|_| ladder_on > 0.0) {
         let ladder_goal = if low { world(face + (centre - face).normalize_or_zero() * depth.min(6.0), face_ground + height + 0.2) } else { world(face, tip.y + 0.5) };
-        let from = tip + ldir * 0.6 + Vec3::Y * 0.9;
+        let from = on(&n, &|rig| person::pose::hose(rig).1);
         let flat = SVec2::new(ladder_goal.x - from.x, ladder_goal.z - from.z).length();
         streams.push(Stream { from, to: ladder_goal, arc: flat * 0.12 + 0.5, flow: ladder_on });
     }
@@ -507,22 +504,14 @@ pub fn engine_scenes(w: &World, frac: f32, rules: &BuildingRules, tops: &Buildin
     w.services.units.iter().filter(|(_, u)| u.kind == UnitKind::FireEngine && u.state == UnitState::OnScene && u.car.is_none()).filter_map(|(id, _)| engine_scene(w, id, frac, rules, tops)).collect()
 }
 
-/// [r18-eboats] A fireboat at work from the water: the streams from its
-/// tower and bow monitors onto the fire.
-#[derive(Clone, Debug)]
-pub struct BoatScene {
-    pub boat: nd_sim::boats::BoatId,
-    pub streams: Vec<Stream>,
-}
-
-/// [r18-eboats] Every fireboat fighting a fire from the water this frame:
+/// [r18-eboats] The water of every fireboat fighting a fire this frame:
 /// the tower monitor high onto the building (or the burning boat), the
 /// two bow monitors lower, all at full flow while the fire burns.
-pub fn fireboat_scenes(w: &World, frac: f32, rules: &BuildingRules, tops: &BuildingTops) -> Vec<BoatScene> {
+pub fn fireboat_scenes(w: &World, frac: f32, rules: &BuildingRules, tops: &BuildingTops) -> Vec<[Stream; 3]> {
     use nd_sim::boats::{BoatKind, DutyPhase};
     let water = nd_sim::landscape::WATER_LEVEL;
     let mut out = Vec::new();
-    for (id, b) in w.boats.boats.iter() {
+    for b in w.boats.boats.values() {
         let Some(d) = b.duty.as_ref().filter(|d| b.kind == BoatKind::Fireboat && d.phase == DutyPhase::Fighting) else { continue };
         let Some(inc) = w.services.incident(d.incident).filter(|i| i.active()) else { continue };
         let (p, dir) = b.drawn(frac);
@@ -537,13 +526,11 @@ pub fn fireboat_scenes(w: &World, frac: f32, rules: &BuildingRules, tops: &Build
         };
         let len = b.kind.size().0;
         let tower = p - dir * 2.2;
-        let mut streams = vec![Stream { from: to3(tower, water + 9.2), to: to3(aim, top), arc: tower.distance(aim) * 0.12 + 1.5, flow: 1.0 }];
-        for s in [-1.2f32, 1.2] {
-            let bow = p + dir * (len * 0.5 - 3.2) + side * s;
-            let hit = aim + side * s * 2.5;
-            streams.push(Stream { from: to3(bow, water + 2.4), to: to3(hit, (top - 4.0).max(water + 1.0)), arc: bow.distance(hit) * 0.16 + 1.0, flow: 1.0 });
-        }
-        out.push(BoatScene { boat: id, streams });
+        let bow = |s: f32| {
+            let (from, hit) = (p + dir * (len * 0.5 - 3.2) + side * s, aim + side * s * 2.5);
+            Stream { from: to3(from, water + 2.4), to: to3(hit, (top - 4.0).max(water + 1.0)), arc: from.distance(hit) * 0.16 + 1.0, flow: 1.0 }
+        };
+        out.push([Stream { from: to3(tower, water + 9.2), to: to3(aim, top), arc: tower.distance(aim) * 0.12 + 1.5, flow: 1.0 }, bow(-1.2), bow(1.2)]);
     }
     out
 }

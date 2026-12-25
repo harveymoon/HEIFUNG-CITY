@@ -1,11 +1,11 @@
 //! Emergency visuals: the units standing on scene or on their beat, the fire
-//! engines' ladders, flames and smoke over burning buildings, and rubble on
-//! burned lots. A unit that drives is a car on the road and drawn with them
+//! engines' ladders, what burns (drawn by `flames`), and rubble on burned
+//! lots. A unit that drives is a car on the road and drawn with them
 //! (`vehicles::unit_model`), its warning lamps switched like theirs
 //! (`switch_lamps`).
 
 use super::close_cars::Aboard;
-use super::switch_lamps::{phase_of, LampOf};
+use super::switch_lamps::LampOf;
 use super::*;
 use nd_sim::services::{UnitKind, UnitState};
 use nd_sim::UnitId;
@@ -15,12 +15,6 @@ pub(super) struct EmergencyTag;
 
 /// Meshes and materials made on first use.
 pub(super) struct EmergencyAssets {
-    flame: Handle<Mesh>,
-    /// Unlit, so flames read in daylight too (the shared glow dims by day).
-    flame_mat: Handle<StandardMaterial>,
-    smoke: Handle<Mesh>,
-    /// [fire-scene] White steam where the water hits a fire being fought.
-    steam: Handle<Mesh>,
     rubble: Handle<Mesh>,
     /// [fire-scene] The fire engine's aerial ladder: turntable, the four
     /// nested sections (widest first), an outrigger beam and its jack.
@@ -64,45 +58,11 @@ const OUTRIGGER_Y: f32 = 0.56;
 pub(super) struct EmergencyState {
     /// The units standing: body and lamps.
     units: HashMap<UnitId, [Entity; 2]>,
-    fires: HashMap<BuildingId, [Entity; 3]>,
-    /// [r18-eboats] Fires aboard boats.
-    boat_fires: HashMap<nd_sim::boats::BoatId, [Entity; 3]>,
     rigs: HashMap<UnitId, Rig>,
     rubble: HashMap<LotId, Entity>,
 }
 
 fn make_assets(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) -> EmergencyAssets {
-    // Flames: a ragged crown of glowing tongues on a unit footprint, scaled per fire.
-    let flame = {
-        let mut m = MeshData::default();
-        let tongues = [(0.0f32, 0.0f32, 1.0f32), (0.35, 0.2, 0.7), (-0.3, 0.25, 0.8), (0.2, -0.35, 0.6), (-0.25, -0.3, 0.75), (0.42, -0.1, 0.5), (-0.45, 0.0, 0.55)];
-        for (k, (x, z, h)) in tongues.iter().enumerate() {
-            // [fire-scene] Saturated enough to read as flame, not peach, by day.
-            let col = if k % 2 == 0 { [1.8, 0.48, 0.04, 1.0] } else { [1.9, 0.95, 0.1, 1.0] };
-            m.boxed(Vec3::new(*x, h * 0.5, *z), Vec3::new(0.22, *h, 0.22), k as f32 * 0.7, col);
-        }
-        meshes.add(super::shared_mesh(&m, false))
-    };
-    // Smoke: a leaning column of translucent puffs, widening as it rises.
-    let smoke = {
-        let mut m = MeshData::default();
-        for k in 0..8 {
-            let t = k as f32;
-            let r = 0.3 + t * 0.12;
-            m.boxed(Vec3::new(0.18 * t, 0.3 + t * 0.55, 0.08 * t), Vec3::new(r * 2.0, r * 1.4, r * 2.0), t * 0.6, [0.07, 0.07, 0.08, (0.42 - t * 0.04).max(0.08)]);
-        }
-        meshes.add(super::shared_mesh(&m, false))
-    };
-    // Steam: the same column in white, for a fire under the hoses.
-    let steam = {
-        let mut m = MeshData::default();
-        for k in 0..7 {
-            let t = k as f32;
-            let r = 0.35 + t * 0.16;
-            m.boxed(Vec3::new(-0.1 * t, 0.3 + t * 0.5, 0.12 * t), Vec3::new(r * 2.0, r * 1.3, r * 2.0), t * 0.8 + 0.3, [0.85, 0.87, 0.9, (0.38 - t * 0.045).max(0.06)]);
-        }
-        meshes.add(super::shared_mesh(&m, false))
-    };
     let turntable = meshes.add(super::shared_mesh(&turntable_mesh(), false));
     let sections = std::array::from_fn(|k| meshes.add(super::shared_mesh(&ladder_mesh(k), false)));
     // An outrigger beam along +z (scaled to its reach) and a jack hanging
@@ -132,8 +92,7 @@ fn make_assets(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMateria
         m.boxed(Vec3::new(0.0, 0.02, 0.0), Vec3::new(1.4, 0.04, 1.4), 0.0, [0.07, 0.07, 0.07, 1.0]);
         meshes.add(super::shared_mesh(&m, true))
     };
-    let flame_mat = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() });
-    EmergencyAssets { flame, flame_mat, smoke, steam, rubble, turntable, sections, beam, jack, steel }
+    EmergencyAssets { rubble, turntable, sections, beam, jack, steel }
 }
 
 const STEEL: [f32; 4] = [0.62, 0.63, 0.65, 1.0];
@@ -231,7 +190,7 @@ pub(super) fn sync_emergency(
     game: Res<GameAssets>,
     state: Res<RenderState>,
     mut vr: ResMut<VehicleRender>,
-    time: Res<Time>,
+    mut stage: ResMut<flames::Stage>,
     mut assets: Local<Option<EmergencyAssets>>,
     mut es: Local<EmergencyState>,
     lifted: super::LiftedNow,
@@ -248,25 +207,14 @@ pub(super) fn sync_emergency(
             }
         }
         es.rigs.clear();
-        for (_, ents) in es.fires.drain() {
-            for e in ents {
-                commands.entity(e).despawn();
-            }
-        }
         for (_, e) in es.rubble.drain() {
             commands.entity(e).despawn();
         }
-        for (_, ents) in es.boat_fires.drain() {
-            for e in ents {
-                commands.entity(e).despawn();
-            }
-        }
     }
-    if s.units.is_empty() && es.units.is_empty() && es.fires.is_empty() && s.incidents.is_empty() && s.rubble.is_empty() && es.rubble.is_empty() {
+    if s.units.is_empty() && es.units.is_empty() && s.incidents.is_empty() && s.rubble.is_empty() && es.rubble.is_empty() {
         return;
     }
     let a = assets.get_or_insert_with(|| make_assets(&mut meshes, &mut materials));
-    let t = time.elapsed_secs();
     let f = sim.frac();
 
     // Units out of the station and not driving: on scene, on their beat.
@@ -340,105 +288,21 @@ pub(super) fn sync_emergency(
     });
     es.rigs.retain(|uid, _| s.units.contains_key(*uid));
 
-    // Fires: flames on the roof and a smoke column, flickering with intensity.
+    // Fires, on the roof as drawn (a style's tower can rise well above its
+    // stories' height).
     // [r34-wild] A brush fire is drawn over its cells (`wild`), not on the
     // campground it started from.
-    let burning: HashMap<BuildingId, f32> = s.active().filter(|i| i.kind == nd_sim::services::IncidentKind::Fire && i.intensity > 0.0 && i.afloat.is_none() && !i.wildfire).map(|i| (i.building, i.intensity)).collect();
-    let fought: HashSet<BuildingId> = s.active().filter(|i| i.kind == nd_sim::services::IncidentKind::Fire && i.stage == nd_sim::services::Stage::OnScene).map(|i| i.building).collect();
-    let out: Vec<BuildingId> = es.fires.keys().copied().filter(|b| !burning.contains_key(b)).collect();
-    for b in out {
-        if let Some(ents) = es.fires.remove(&b) {
-            for e in ents {
-                commands.entity(e).despawn();
-            }
-        }
+    let on_scene = |i: &nd_sim::services::Incident| i.stage == nd_sim::services::Stage::OnScene;
+    for i in s.active().filter(|i| i.kind == nd_sim::services::IncidentKind::Fire && i.intensity > 0.0 && i.afloat.is_none() && !i.wildfire) {
+        let Some(lot) = w.buildings.get(i.building).and_then(|b| w.lots.get(b.lot)) else { continue };
+        let at = Vec3::new(lot.center.x, lie_height(w, lot.center) + sim.building_tops.height(w, i.building, &game.rules), lot.center.y);
+        stage.blaze(at, (lot.area().sqrt() * 0.55).clamp(5.0, 30.0), i.intensity, on_scene(i), i.id);
     }
-    for (&bid, &intensity) in &burning {
-        let Some(b) = w.buildings.get(bid) else { continue };
-        let Some(lot) = w.lots.get(b.lot) else { continue };
-        let ents = *es.fires.entry(bid).or_insert_with(|| {
-            let fl = commands.spawn((Mesh3d(a.flame.clone()), MeshMaterial3d(a.flame_mat.clone()), super::offstage(), NotShadowCaster, NotShadowReceiver, EmergencyTag, Grounded)).id();
-            let sm = commands.spawn((Mesh3d(a.smoke.clone()), MeshMaterial3d(mats.overlay.clone()), super::offstage(), NotShadowCaster, NotShadowReceiver, EmergencyTag, Grounded)).id();
-            let st = commands.spawn((Mesh3d(a.steam.clone()), MeshMaterial3d(mats.overlay.clone()), super::offstage(), NotShadowCaster, NotShadowReceiver, EmergencyTag, Grounded)).id();
-            [fl, sm, st]
-        });
-        // [fire-scene] Under the hoses: less black smoke, more white steam,
-        // the more so as it weakens.
-        let fought = fought.contains(&bid);
-        // The roof as the building generator stacks it: floors at the land
-        // use's storey height.
-        // [fire-scene] As drawn (a style's tower can rise well above the
-        // storeys' height), else floors at the land use's storey height.
-        let height = sim.building_tops.height(w, bid, &game.rules);
-        let size = (lot.area().sqrt() * 0.55).clamp(5.0, 30.0);
-        let seed = phase_of(bid) * 10.0;
-        let flicker = 0.8 + 0.25 * (t * 9.0 + seed).sin() + 0.12 * (t * 23.0 + seed * 2.0).sin();
-        let k = intensity.clamp(0.1, 1.0);
-        if let Ok((mut tf, _)) = q.get_mut(ents[0]) {
-            tf.translation = Vec3::new(lot.center.x, height, lot.center.y);
-            tf.scale = Vec3::new(size * (0.6 + 0.5 * k), size * (0.35 + 0.8 * k) * flicker, size * (0.6 + 0.5 * k));
-            tf.rotation = Quat::from_rotation_y(t * 0.3 + seed);
-        }
-        if let Ok((mut tf, _)) = q.get_mut(ents[1]) {
-            let s = if fought { 0.45 + 0.55 * k } else { 1.0 };
-            tf.translation = Vec3::new(lot.center.x, height + size * 0.2, lot.center.y);
-            tf.scale = Vec3::new(size * (0.5 + 0.6 * k), size * (0.5 + 0.8 * k), size * (0.5 + 0.6 * k)) * s;
-        }
-        if let Ok((mut tf, mut vis)) = q.get_mut(ents[2]) {
-            *vis = if fought { Visibility::Inherited } else { Visibility::Hidden };
-            let s = size * (0.45 + 0.7 * (1.0 - k)) * (0.9 + 0.1 * (t * 1.7 + seed).sin());
-            tf.translation = Vec3::new(lot.center.x, height, lot.center.y);
-            tf.scale = Vec3::new(s, s * 1.2, s);
-            tf.rotation = Quat::from_rotation_y(-t * 0.2 + seed);
-        }
-    }
-
-    // [r18-eboats] Fires aboard the residents' boats: the flames and smoke
-    // on the boat where it lies.
-    let afloat: Vec<(nd_sim::boats::BoatId, SVec2, f32, bool, f32)> = s
-        .boat_fires()
-        .filter_map(|(bt, iid, k)| {
-            let b = w.boats.boats.get(bt)?;
-            let fought = s.incident(iid).is_some_and(|i| i.stage == nd_sim::services::Stage::OnScene);
-            Some((bt, b.drawn(f).0, k, fought, b.kind.size().0))
-        })
-        .collect();
-    let out: Vec<nd_sim::boats::BoatId> = es.boat_fires.keys().copied().filter(|b| !afloat.iter().any(|a| a.0 == *b)).collect();
-    for b in out {
-        if let Some(ents) = es.boat_fires.remove(&b) {
-            for e in ents {
-                commands.entity(e).despawn();
-            }
-        }
-    }
-    for &(bt, at, intensity, fought, len) in &afloat {
-        let ents = *es.boat_fires.entry(bt).or_insert_with(|| {
-            let fl = commands.spawn((Mesh3d(a.flame.clone()), MeshMaterial3d(a.flame_mat.clone()), super::offstage(), NotShadowCaster, NotShadowReceiver, EmergencyTag)).id();
-            let sm = commands.spawn((Mesh3d(a.smoke.clone()), MeshMaterial3d(mats.overlay.clone()), super::offstage(), NotShadowCaster, NotShadowReceiver, EmergencyTag)).id();
-            let st = commands.spawn((Mesh3d(a.steam.clone()), MeshMaterial3d(mats.overlay.clone()), super::offstage(), NotShadowCaster, NotShadowReceiver, EmergencyTag)).id();
-            [fl, sm, st]
-        });
-        let size = (len * 0.55).clamp(3.0, 12.0);
-        let seed = phase_of(bt) * 10.0;
-        let flicker = 0.8 + 0.25 * (t * 9.0 + seed).sin() + 0.12 * (t * 23.0 + seed * 2.0).sin();
-        let k = intensity.clamp(0.1, 1.0);
-        let y = nd_sim::landscape::WATER_LEVEL + 1.0;
-        if let Ok((mut tf, _)) = q.get_mut(ents[0]) {
-            tf.translation = Vec3::new(at.x, y, at.y);
-            tf.scale = Vec3::new(size * (0.6 + 0.5 * k), size * (0.35 + 0.8 * k) * flicker, size * (0.6 + 0.5 * k));
-            tf.rotation = Quat::from_rotation_y(t * 0.3 + seed);
-        }
-        if let Ok((mut tf, _)) = q.get_mut(ents[1]) {
-            let s = if fought { 0.45 + 0.55 * k } else { 1.0 };
-            tf.translation = Vec3::new(at.x, y + size * 0.2, at.y);
-            tf.scale = Vec3::new(size * (0.5 + 0.6 * k), size * (0.5 + 0.8 * k), size * (0.5 + 0.6 * k)) * s;
-        }
-        if let Ok((mut tf, mut vis)) = q.get_mut(ents[2]) {
-            *vis = if fought { Visibility::Inherited } else { Visibility::Hidden };
-            let s = size * (0.45 + 0.7 * (1.0 - k));
-            tf.translation = Vec3::new(at.x, y, at.y);
-            tf.scale = Vec3::new(s, s * 1.2, s);
-        }
+    // [r18-eboats] Fires aboard the residents' boats, where they lie.
+    for (bt, iid, k) in s.boat_fires() {
+        let Some(b) = w.boats.boats.get(bt) else { continue };
+        let at = b.drawn(f).0;
+        stage.blaze(Vec3::new(at.x, nd_sim::landscape::WATER_LEVEL + 1.0, at.y), (b.kind.size().0 * 0.55).clamp(3.0, 12.0), k, s.incident(iid).is_some_and(on_scene), iid);
     }
 
     // Rubble on burned lots that nothing has replaced yet.

@@ -5,3 +5,5 @@ assets/textures/CREDITS.md !filter !diff !merge text
 # [r45-people] What the people are put together from (tools/people/people.py).
 assets/people/** filter=lfs diff=lfs merge=lfs -text
 assets/people/CREDITS.md !filter !diff !merge text
+# [r45-fire] The film of a fire and the puffs of its smoke (tools/fire/).
+assets/fire/** filter=lfs diff=lfs merge=lfs -text
