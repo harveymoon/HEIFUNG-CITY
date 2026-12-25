@@ -2,8 +2,9 @@
 //! where the sim has it, at its berth (a marina's, or its owner's own dock
 //! off a waterfront home) or out on a trip, rolling a little on the water,
 //! a planing boat's bow up at speed, a sailing boat heeled; its navigation
-//! lights on in the dark, a jet ski's rider aboard only out on the water
-//! ([r45-people] whoever the sim has on it, `stand_ins`).
+//! lights on in the dark. [r46-boats] Out on the water its owner is at the
+//! wheel, or astride a jet ski, and whoever the sim has with them (`stand_ins`)
+//! on the seats and at the rail (`boats::private_boat_places`).
 //! The home docks are drawn here too, rebuilt when the set of them changes.
 //!
 //! [`wakes`] lists every boat under way (ferries, freighters, trawlers and
@@ -12,7 +13,7 @@
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use nd_procgen::people::{Duty, StandIn, Stance};
-use nd_procgen::Surface;
+use nd_procgen::terrain::boats::{self, Post};
 use nd_sim::boats::{BoatId, BoatKind, Leg};
 use nd_sim::landscape::WATER_LEVEL;
 use nd_sim::{Vec2 as SVec2, World};
@@ -47,7 +48,7 @@ pub(super) struct BoatsRender {
 }
 
 fn look(kind: BoatKind, seed: u64) -> (BoatKind, u8) {
-    (kind, (nd_sim::hash::mix2(seed, 0x100C) % nd_procgen::terrain::private_boat_variants(kind) as u64) as u8)
+    (kind, (nd_sim::hash::mix2(seed, 0x100C) % boats::private_boat_variants(kind) as u64) as u8)
 }
 
 fn yaw_rot(dir: SVec2) -> Quat {
@@ -61,6 +62,7 @@ pub(super) fn sync_private_boats(
     sim: Res<Sim>,
     assets: Res<GameAssets>,
     mats: Res<Materials>,
+    fleet: Res<super::fleet::Fleet>,
     lighting: Res<Lighting>,
     time: Res<Time>,
     mut st: Local<BoatsRender>,
@@ -99,14 +101,14 @@ pub(super) fn sync_private_boats(
             .meshes
             .entry(lk)
             .or_insert_with(|| {
-                let (m, g, r) = nd_procgen::terrain::private_boat_mesh(lk.0, lk.1, &assets.palette);
+                let (m, g, r) = boats::private_boat_mesh(lk.0, lk.1, &assets.palette);
                 (meshes.add(shared_mesh(&m, true)), meshes.add(shared_mesh(&g, false)), meshes.add(shared_mesh(&r, true)))
             })
             .clone();
         let ents = Ents {
-            body: commands.spawn((Mesh3d(body), MeshMaterial3d(mats.surface(Surface::Panel)), hidden.clone())).id(),
+            body: commands.spawn((Mesh3d(body), MeshMaterial3d(fleet.paint()), hidden.clone())).id(),
             glow: commands.spawn((Mesh3d(glow), MeshMaterial3d(mats.glow()), NotShadowCaster, NotShadowReceiver, hidden.clone())).id(),
-            extra: commands.spawn((Mesh3d(extra), MeshMaterial3d(mats.surface(Surface::Panel)), NotShadowCaster, hidden.clone())).id(),
+            extra: commands.spawn((Mesh3d(extra), MeshMaterial3d(fleet.paint()), NotShadowCaster, hidden.clone())).id(),
             look: lk,
         };
         st.boats.insert(id, ents);
@@ -163,14 +165,22 @@ pub(super) fn sync_private_boats(
             // down as they are carried ashore.
             if let Some(k) = b.barge.as_ref().and_then(|r| barge_unload_left(w, r, f)) {
                 if let Ok((mut x, _)) = q.get_mut(e.extra) {
-                    let deck = nd_procgen::terrain::WORKS_BARGE_DECK_Y;
+                    let deck = boats::WORKS_BARGE_DECK_Y;
                     x.scale = Vec3::new(1.0, k, 1.0);
                     x.translation.y += deck * (1.0 - k);
                 }
             }
-        } else if let Some(c) = b.aboard.first().and_then(|c| w.citizens.get(*c)).filter(|_| out && b.kind == BoatKind::JetSki) {
-            let who = Someone::from(&StandIn::of(c, Vec3::ZERO, 0.0).as_(Duty::Afloat, Stance::Astride));
-            riding.push((who, tf * who.stand(nd_procgen::terrain::JET_SKI_SEAT, 0.0)));
+        } else if out {
+            for (c, place) in b.aboard.iter().filter_map(|c| w.citizens.get(*c)).zip(boats::private_boat_places(e.look.0, e.look.1)) {
+                let (duty, stance) = match place.post {
+                    _ if b.kind == BoatKind::JetSki => (Duty::Afloat, Stance::Astride),
+                    Post::Helm => (Duty::Own, Stance::Panel),
+                    Post::Seat => (Duty::Own, Stance::Bench),
+                    _ => (Duty::Own, Stance::Up),
+                };
+                let who = Someone { carried: true, reach: super::fleet::PEOPLE_REACH, ..Someone::from(&StandIn::of(c, Vec3::ZERO, 0.0).as_(duty, stance)) };
+                riding.push((who, tf * who.stand(place.at, place.yaw)));
+            }
         }
     }
     stand_ins::keep(&mut commands, &mut st.riders, &mut riders, &riding, || ());
@@ -227,24 +237,22 @@ pub(super) struct Wake {
     pub beam: f32,
 }
 
+/// [r46-boats] A hull is shorter and narrower where it meets the water than
+/// over all (the mean of `nd_procgen::terrain::boats`): there its foam is.
+const WATERLINE: (f32, f32) = (0.90, 0.82);
+
 /// Every boat under way on the water: ferries and freighters, trawlers
 /// and the private boats, the nearest `max` to `eye` first.
 pub(super) fn wakes(w: &World, f: f32, eye: SVec2, max: usize) -> Vec<Wake> {
     let mut out: Vec<Wake> = Vec::new();
+    let mut wake = |(at, dir): (SVec2, SVec2), speed: f32, (len, beam): (f32, f32)| out.push(Wake { at, dir, speed, len: len * WATERLINE.0, beam: beam * WATERLINE.1 });
     let tps = w.config.traffic_seconds_per_tick.max(1e-3);
     for s in w.ports.ships.values() {
         let ds = (s.s - s.prev_s).abs();
         if ds < 1e-3 {
             continue;
         }
-        let (p, d) = s.drawn(f);
-        let beam = match s.kind {
-            nd_sim::ShipKind::Freighter => 12.0,
-            nd_sim::ShipKind::CarFerry => 14.0,
-            nd_sim::ShipKind::Ferry => 8.0,
-            _ => 4.0,
-        };
-        out.push(Wake { at: p, dir: d, speed: ds / tps, len: s.length(), beam });
+        wake(s.drawn(f), ds / tps, nd_procgen::terrain::boats::boat_size(s.kind));
     }
     for fl in w.fishing.fleets.values() {
         for (k, boat) in fl.boats.iter().enumerate() {
@@ -253,16 +261,13 @@ pub(super) fn wakes(w: &World, f: f32, eye: SVec2, max: usize) -> Vec<Wake> {
                 nd_sim::fishing::TrawlerPhase::Fishing => nd_sim::fishing::TRAWL_MPS,
                 _ => continue,
             };
-            let (p, d) = fl.boat_drawn(k, f);
-            out.push(Wake { at: p, dir: d, speed, len: nd_sim::fishing::TRAWLER_SIZE.0, beam: nd_sim::fishing::TRAWLER_SIZE.1 });
+            wake(fl.boat_drawn(k, f), speed, nd_sim::fishing::TRAWLER_SIZE);
         }
     }
     for b in w.boats.boats.values() {
         let speed = b.speed_per_tick() / tps;
         if speed > 0.3 {
-            let (p, d) = b.drawn(f);
-            let (len, beam) = b.kind.size();
-            out.push(Wake { at: p, dir: d, speed, len, beam });
+            wake(b.drawn(f), speed, b.kind.size());
         }
     }
     out.sort_by(|a, b| a.at.distance_squared(eye).total_cmp(&b.at.distance_squared(eye)));

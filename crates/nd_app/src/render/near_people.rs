@@ -111,6 +111,9 @@ pub(super) struct NearCandidate {
     /// On their way, by where the last tick had them: how someone first seen
     /// while the city stands still is found, in mid-step.
     pub walking: bool,
+    /// [r46-boats] Taken along by what they stand on, a boat's deck: moved,
+    /// and not by their own feet.
+    pub carried: bool,
 }
 
 /// [r18-motion] The selected citizen keeps the near figure, glowing (Harvey,
@@ -567,7 +570,7 @@ pub(super) fn sync_near_people(
         }
         let moved = l.last.map_or(0.0, |p| SVec2::new(at.translation.x - p.x, at.translation.z - p.z).length());
         l.last = Some(at.translation);
-        go_on(l, if moved > 6.0 { 0.0 } else { moved }, if sim.paused { None } else { Some(dt) }, *clock, talk.contains(&src));
+        go_on(l, if c.carried || moved > 6.0 { 0.0 } else { moved }, if sim.paused { None } else { Some(dt) }, *clock, talk.contains(&src));
         // [r45-walk] The far figure keeps step, for when it is alone again.
         if let Ok(mut g) = gaits.get_mut(src) {
             g.phase = l.act.phase;

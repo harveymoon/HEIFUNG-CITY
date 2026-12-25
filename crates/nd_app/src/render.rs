@@ -238,6 +238,10 @@ mod boxes;
 /// [r8] The depots' straddle carriers moving the real boxes.
 mod carriers;
 mod landscape;
+/// [r46-boats] What all drawn boats share: their looks, the people aboard, lamps.
+mod fleet;
+/// Freighters and ferries.
+mod ships;
 /// [r15-water] The water surface shader.
 mod water_look;
 /// [r43-surf] The coast's map and waves, for the water and the ground.
@@ -262,6 +266,7 @@ use self::bike_racks::*;
 pub(crate) use self::overlays::*;
 use self::trains::*;
 use self::landscape::*;
+use self::ships::{sync_ferries, sync_freighters, ShipTag};
 pub(crate) use self::lift::*;
 
 /// Side of the square cells that buildings and vacant-lot dressing are
@@ -676,7 +681,7 @@ impl Plugin for RenderPlugin {
         app.add_plugins(MaterialPlugin::<climate::PrecipMaterial>::default()).add_systems(Startup, climate::add_precip_shader);
         // [r44-ground] The next batch's ground, before the sim's step takes the batch in.
         app.init_resource::<coast_look::ShoreProps>().add_systems(Update, ground_ahead::look_ahead.after(SimSet::Input).before(SimSet::Step));
-        app.init_resource::<LandscapeRender>().add_systems(Update, (sync_landscape, sync_scatter.run_if(turn(Turn::Scatter)), sync_ships, lift_spawned, lift_movers).chain().in_set(SimSet::Sync).after(update_daylight));
+        app.init_resource::<LandscapeRender>().add_systems(Update, (sync_landscape, sync_scatter.run_if(turn(Turn::Scatter)), lift_spawned, lift_movers).chain().in_set(SimSet::Sync).after(update_daylight));
         // [r46-trees] After everything that plants, and the land's own.
         app.add_systems(Update, (plants::grow, plants::come_and_go, plants::keep_samples).chain().in_set(SimSet::Sync).after(lift_movers));
         app.init_resource::<undergrowth::FloorKit>().add_systems(Update, undergrowth::sync_undergrowth.in_set(SimSet::Sync).after(sync_scatter));
@@ -685,12 +690,15 @@ impl Plugin for RenderPlugin {
         // [sweep-visual] The sun's shadow cascades reach as far as the
         // orbit camera looks.
         app.add_systems(Update, sun_cascades_follow_camera);
-        app.add_systems(Update, fishing::sync_trawlers.in_set(SimSet::Sync).after(sync_ships));
-        app.add_systems(Update, (boats::sync_private_boats.after(sync_ships), boats::sync_home_jetties.after(sync_landscape)).in_set(SimSet::Sync));
+        // [r46-boats] The ships, ferries first: they set down whose lamps are
+        // afloat this frame.
+        app.init_resource::<fleet::Fleet>().init_resource::<ships::ShipRender>();
+        app.add_systems(Update, (fleet::fit_out, sync_freighters, sync_ferries, fishing::sync_trawlers, boats::sync_private_boats).chain().in_set(SimSet::Sync).after(sync_landscape));
+        app.add_systems(Update, boats::sync_home_jetties.in_set(SimSet::Sync).after(sync_landscape));
         // [berthing] The quay cranes working the freighters at the berth.
-        app.add_systems(Update, landscape::sync_port_cranes.in_set(SimSet::Sync).after(sync_ships));
+        app.add_systems(Update, landscape::sync_port_cranes.in_set(SimSet::Sync).after(sync_freighters));
         // [r15-freight] Their booms, lowered over a freighter alongside, else raised.
-        app.add_systems(Update, landscape::sync_port_booms.in_set(SimSet::Sync).after(sync_ships));
+        app.add_systems(Update, landscape::sync_port_booms.in_set(SimSet::Sync).after(sync_freighters));
         // [horizon] The world past the map out to the horizon: far ground and
         // water, ridges, the towns the ways lead to and their lights. Their
         // materials follow the fog and the night once the fog is set.
@@ -699,7 +707,7 @@ impl Plugin for RenderPlugin {
         // [r34-wild] Rock formations, and which of their levels shows.
         app.init_resource::<wild::WildRender>().add_systems(Update, wild::sync_wild.in_set(SimSet::Sync).after(sync_landscape));
         app.init_resource::<rocks::RockRender>().add_systems(Update, (rocks::sync_rocks, rocks::rocks_lod).chain().in_set(SimSet::Sync).after(sync_landscape));
-        app.add_systems(Update, (waterside::sync_moored_boats, waterside::sync_boardwalks).in_set(SimSet::Sync).after(sync_landscape));
+        app.add_systems(Update, (waterside::sync_moored_boats.after(fleet::fit_out), waterside::sync_boardwalks).in_set(SimSet::Sync).after(sync_landscape));
         // [r5-drive] The player's car, after the cars on the road.
         app.init_resource::<drive_car::DriveCarRender>().add_systems(Update, drive_car::sync_drive_car.after(sync_cars).in_set(SimSet::Sync));
         // [carlife] Cars parked at the kerb, after the cars on the road.
@@ -773,7 +781,7 @@ impl Plugin for RenderPlugin {
         // [look] Street lamps that light the road at night, wet roads in
         // the rain, and the fog's reach by climate and weather.
         app.init_resource::<street_look::StreetLamps>()
-            .add_systems(Update, (street_look::gather_lot_lamps, street_look::sync_lamp_lights, street_look::sync_lamp_pools).chain().after(update_daylight).in_set(SimSet::Sync))
+            .add_systems(Update, (street_look::gather_lot_lamps, street_look::sync_lamp_lights, street_look::sync_lamp_pools).chain().after(update_daylight).after(boats::sync_private_boats).in_set(SimSet::Sync))
             .init_resource::<street_look::GroundWet>()
             .add_systems(Update, street_look::sync_wet_roads.after(update_daylight).in_set(SimSet::Sync))
             .add_systems(PostUpdate, street_look::sync_fog_reach.before(heat::apply_heat));

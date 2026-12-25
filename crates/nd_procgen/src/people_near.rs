@@ -129,7 +129,7 @@ mod tests {
         for duty in [Duty::Site, Duty::Fire, Duty::Police, Duty::Medic, Duty::Cook, Duty::Guard, Duty::Home, Duty::Away] {
             assert!(free(PersonKey { duty, ..k }), "{duty:?}");
         }
-        for stance in [Stance::Hose(crate::people::Tilt::LEVEL), Stance::Panel, Stance::Levers, Stance::Swim, Stance::Cheer, Stance::Lie] {
+        for stance in [Stance::Hose(crate::people::Tilt::LEVEL), Stance::Haul, Stance::Panel, Stance::Levers, Stance::Swim, Stance::Cheer, Stance::Lie] {
             assert!(free(PersonKey { stance, ..k }), "{stance:?}");
         }
     }

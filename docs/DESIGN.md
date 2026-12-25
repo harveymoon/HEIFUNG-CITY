@@ -654,8 +654,20 @@ Citizens are rendered from their simulated positions every frame.
   rich households, 32 a day) and has a clubhouse that is a place to go out. Marinas lift the
   land around them (+0.08 over 220 m, +0.14 over 320 m for a large one) and draw seafood
   restaurants. Fishing ports land fish (their own recipe; nuisance as fishing), draw gutting
-  sheds, fish-stick factories and fish markets. Trawlers are the fishing fleets
-  (`world/fishing.rs`). [r18-water] A marina's boats are the residents' own (below).
+  sheds, fish-stick factories and fish markets. The boats at their quay are the fishing fleets
+  (`world/fishing.rs`), built as the port's district builds (below). [r18-water] A marina's boats are
+  the residents' own (below).
+- **Boats look like their district** ([r46-boats], `nd_sim::livery`, `world/water/livery.rs`). One
+  rule says how a district builds its vehicles: `Livery::of_look` puts its `Look` in one of nine
+  families (Kowloon, Harbor, Steam, Empire, Glass, Solar, Neon, Patchwork, and Plain outside any
+  district), `Livery::paint` gives the family's colors. It knows nothing of boats: streetcars are to
+  ask the same rule about the district of their hub. `World::dock_livery` is a dock's look: what the
+  player picked on its card ("Boats", saved as `Port::livery`), else the district within 100 m, else
+  Plain. A ferry wears the look of the terminal of its line that was placed first
+  (`World::ship_livery`), a fishing boat its port's. Looks only: size, seats, speed and routes are the
+  kind's, and nothing in the simulation reads it. API: `dock_boats {building, look?}`; `inspect`
+  gives `dock.boats` {look, district, picked}, `ships` a `look` each. How they are drawn, and who is
+  aboard: `rendering_detail.md`, "Boats".
 - **Private boats** (`nd_sim::boats`, `world/boats.rs`, [r18-water]). Saved in `World::boats`
   (old saves start with none and fill on the first step). One boat on every marina berth let
   (`World::marina_owners`, the households paying the berth fees; berths from

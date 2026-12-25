@@ -43,12 +43,15 @@ pub(super) struct Someone {
     pub walking: bool,
     /// Not to be seen now (aboard, indoors).
     pub hidden: bool,
+    /// [r46-boats] What they stand on takes them along (a deck): they go
+    /// with it and take no step.
+    pub carried: bool,
     pub reach: f32,
 }
 
 impl Someone {
     pub fn new(key: PersonKey, stature: f32, seed: u64) -> Self {
-        Someone { key, stature, seed, walking: false, hidden: false, reach: REACH }
+        Someone { key, stature, seed, walking: false, hidden: false, carried: false, reach: REACH }
     }
 
     /// Their feet at `at`, facing `yaw` (radians from +X toward +Z), on a
@@ -194,7 +197,7 @@ pub(super) fn sync_stand_ins(
             continue;
         }
         let years = s.key.drawn_years();
-        near.candidates.push(near_people::NearCandidate { src: *e, rank: nd_procgen::hash::hash2(s.seed, 0x756D_6272) as u32, key: NearKey { base: s.key, extras: near_extras(&s.key, s.seed, years, rain), face: face_of(s.seed) }, stature: s.stature, glow: 0, walking: s.walking });
+        near.candidates.push(near_people::NearCandidate { src: *e, rank: nd_procgen::hash::hash2(s.seed, 0x756D_6272) as u32, key: NearKey { base: s.key, extras: near_extras(&s.key, s.seed, years, rain), face: face_of(s.seed) }, stature: s.stature, glow: 0, walking: s.walking, carried: s.carried });
     }
 }
 

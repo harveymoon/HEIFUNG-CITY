@@ -61,6 +61,8 @@ pub enum Doing {
     Kneel,
     /// On a saddle, a leg to either side.
     Astride(Saddle),
+    /// Hauling a net in, hand over hand.
+    Haul,
 }
 
 impl Doing {
@@ -948,6 +950,39 @@ fn braced(rig: &Rig, a: &Act, tilt: Tilt) -> Pose {
     p.done()
 }
 
+/// [r46-boats] Hauling a net in over a rail before them, hand over hand: one
+/// hand pulls to the belt while the other goes out for the next hold, and the
+/// back goes with them.
+fn hauling(rig: &Rig, a: &Act) -> Pose {
+    let mut p = Poser::new(rig);
+    let size = rig.leg() / 0.85;
+    let hips = (rig.side(1, bone::THIGH).z - rig.side(0, bone::THIGH).z) * 0.5;
+    let up = rig.joint[bone::PELVIS] - (rig.side(0, bone::THIGH) + rig.side(1, bone::THIGH)) * 0.5;
+    let t = a.time * (1.9 + 0.6 * chance(a.seed, 75)) + chance(a.seed, 76) * TAU;
+    let back = 0.5 + 0.5 * (2.0 * t).cos();
+    let feet = [p.foot(0, 0.21 * size, -hips * 1.30, 0.16, 0.0, 0.0), p.foot(1, -0.19 * size, hips * 1.30, 0.42, 0.0, 0.0)];
+    let pelvis = yaw(-0.08) * lean(0.12 - 0.06 * back);
+    let chest = yaw(-0.06 + 0.13 * t.sin()) * lean(0.40 - 0.16 * back);
+    let head = yaw(wander(a.seed, 4, a.time, 4.0, 0.6) * 0.20) * lean(0.32);
+    let at = Vec3::new((0.03 - 0.05 * back) * size, rig.side(0, bone::FOOT).y + rig.leg() * 0.955, 0.0) + pelvis * up;
+    let at = p.within_reach(at, pelvis, feet.map(|f| f.0));
+    p.trunk(at, pelvis, chest, head);
+    for (s, f) in feet.iter().enumerate() {
+        p.leg(s, f.0, Vec3::new(1.0, 0.0, out(s) * 0.30), f.1, f.2);
+    }
+    for s in 0..2 {
+        // Out over the net as it goes, along it as it comes.
+        let (sin, cos) = (t + s as f32 * PI).sin_cos();
+        let grip = Vec3::new(0.43 + 0.13 * sin, 0.90 - 0.07 * sin + 0.055 * cos.max(0.0), out(s) * 0.10) * size;
+        let (fingers, palm) = (Vec3::new(0.45, -0.20, -out(s) * 0.86).normalize(), Vec3::new(-0.10, -0.95, out(s) * 0.18).normalize());
+        let wrist = p.wrist_for(s, grip, fingers, palm);
+        p.reach(s, wrist, Vec3::new(-0.50, -0.70, out(s) * 0.55), Some((fingers, palm)));
+        let shut = if cos > 0.0 { 0.55 } else { 1.0 };
+        p.fingers(s, 1.10 * shut, 1.25 * shut, 0.50);
+    }
+    p.done()
+}
+
 /// The right hand on a lever of the panel before them, the eyes on its
 /// gauges; now and then it goes to the next one.
 fn at_the_panel(p: &mut Poser, a: &Act) {
@@ -1195,6 +1230,7 @@ fn pose(rig: &Rig, a: &Act) -> Pose {
         Doing::Swim => swimming(rig, a),
         Doing::Kneel => kneeling(rig, a),
         Doing::Astride(on) => astride(rig, a, &on),
+        Doing::Haul => hauling(rig, a),
         Doing::Up | Doing::Phone | Doing::Talk | Doing::Panel | Doing::Cheer => {
             let going = smooth(0.0, 0.22, a.pace);
             let legs = if going >= 1.0 {
@@ -1293,7 +1329,7 @@ pub fn resting(s: Stance) -> Option<(Doing, f32)> {
         Stance::Levers => Some((Doing::Levers, BENCH_SEAT)),
         Stance::Ground => Some((Doing::Ground, 0.0)),
         Stance::Lie => Some((Doing::Lie, 0.0)),
-        Stance::Up | Stance::Hose(_) | Stance::Panel | Stance::Swim | Stance::Cheer | Stance::Kneel | Stance::Astride => None,
+        Stance::Up | Stance::Hose(_) | Stance::Panel | Stance::Swim | Stance::Cheer | Stance::Kneel | Stance::Astride | Stance::Haul => None,
     }
 }
 

@@ -305,7 +305,7 @@ pub(super) fn sync_street_mirror(
             }
             None => sm.images.insert([images.add(map), images.add(walls)]).clone(),
         };
-        for m in [&vr.paint, &vr.glass].into_iter().flatten() {
+        for m in vr.paints() {
             if let Some(mut m) = mats.get_mut(m) {
                 m.extension.street = Some(map.clone());
                 m.extension.walls = Some(walls.clone());

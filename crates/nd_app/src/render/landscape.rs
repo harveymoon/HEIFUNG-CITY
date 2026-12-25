@@ -1,4 +1,4 @@
-//! The landscape's ground, water and works, and the ships on the water.
+//! The landscape's ground, water and works.
 //!
 //! [refactor/app] Split out of `render.rs`.
 
@@ -11,8 +11,6 @@ use std::sync::Arc;
 pub(super) struct WaterTag;
 #[derive(Component, Clone)]
 pub(super) struct WaterworksTag;
-#[derive(Component)]
-pub(super) struct ShipTag;
 
 #[derive(Resource, Default)]
 pub(super) struct LandscapeRender {
@@ -50,10 +48,6 @@ pub(super) struct LandscapeRender {
     /// [r43-land] The squares of ground drawn again since the forest last
     /// looked: its trees there are set on the ground anew.
     pub(super) regraded: Vec<(SVec2, SVec2)>,
-    /// [economy] One mesh per `ShipKind` (freighter, ferry, trawler, yacht, sailboat).
-    pub(super) ship_meshes: Option<[Handle<Mesh>; 6]>,
-    /// Each drawn ship and the kind its mesh shows.
-    pub(super) ships: HashMap<nd_sim::ports::ShipId, (Entity, nd_sim::ports::ShipKind)>,
     /// [berthing] Each shipping port's crane gear (trolley, hoist rope,
     /// spreader, the box on it), drawn while a freighter is worked.
     pub(super) cranes: HashMap<nd_sim::ports::PortId, [Entity; 4]>,
@@ -82,7 +76,13 @@ impl LandscapeRender {
         let mut old = std::mem::take(&mut self.works);
         for (k, piece) in made {
             let ents = match piece {
-                Some(ready) => super::cell_jobs::spawn_meshes(commands, meshes, mats, ready, WaterworksTag),
+                Some((ready, lamps)) => {
+                    let mut ents = super::cell_jobs::spawn_meshes(commands, meshes, mats, ready, WaterworksTag);
+                    if !lamps.is_empty() {
+                        ents.push(commands.spawn((super::street_look::LotLamps(lamps), WaterworksTag)).id());
+                    }
+                    ents
+                }
                 None => old.remove(&k).unwrap_or_default(),
             };
             self.works.entry(k).or_default().extend(ents);
@@ -422,110 +422,6 @@ pub(super) fn sync_landscape(
     }
 }
 
-/// [economy] The ship kinds in `ship_meshes` order.
-pub(super) const SHIP_KINDS: [nd_sim::ShipKind; 6] = [nd_sim::ShipKind::Freighter, nd_sim::ShipKind::Ferry, nd_sim::ShipKind::FishingBoat, nd_sim::ShipKind::Yacht, nd_sim::ShipKind::Sailboat, nd_sim::ShipKind::CarFerry];
-
-/// Freighters, ferries and (economy) boats along their routes, blended between ticks.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn sync_ships(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    sim: Res<Sim>,
-    assets: Res<GameAssets>,
-    mats: Res<Materials>,
-    mut state: ResMut<LandscapeRender>,
-    mut bm: ResMut<super::boxes::BoxMeshes>,
-    mut decks: Local<HashMap<nd_sim::ports::ShipId, (Vec<nd_sim::containers::BoxId>, Vec<Entity>)>>,
-    mut detail: Local<Option<Handle<Mesh>>>,
-    mut ferry_detail: Local<Option<Handle<Mesh>>>,
-    mut q: Query<&mut Transform, With<ShipTag>>,
-) {
-    let _t = crate::frame_stats::span("sync_ships");
-    let ships = &sim.world.ports.ships;
-    if ships.is_empty() && state.ships.is_empty() {
-        decks.clear();
-        return;
-    }
-    // [r8] A freighter's hull carries through-cargo aft only; the real
-    // boxes it brings and takes stand on its forward bays.
-    let handles = state
-        .ship_meshes
-        .get_or_insert_with(|| SHIP_KINDS.map(|k| meshes.add(shared_mesh(&if k == nd_sim::ShipKind::Freighter { nd_procgen::terrain::freighter_hull_mesh(&assets.palette) } else { nd_procgen::terrain::boat_mesh(k, &assets.palette) }, true))))
-        .clone();
-    let (despawn, spawn) = reconcile(&mut state.ships, ships.iter().map(|(id, s)| (id, s.kind)), sim.full_rebuild);
-    for e in despawn {
-        commands.entity(e).despawn();
-    }
-    for (id, kind) in spawn {
-        let mesh = handles[SHIP_KINDS.iter().position(|k| *k == kind).unwrap_or(1)].clone();
-        let e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(mats.surface(Surface::Panel)), Transform::IDENTITY, ShipTag)).id();
-        // [r19-port2] (Harvey F12) A freighter's close-up dressing (bow,
-        // bridge windows, funnel, lifeboats, rails), only within the near band.
-        if kind == nd_sim::ShipKind::Freighter {
-            let d = detail.get_or_insert_with(|| meshes.add(shared_mesh(&nd_procgen::terrain::freighter_detail_mesh(&assets.palette), true))).clone();
-            commands.spawn((Mesh3d(d), MeshMaterial3d(mats.surface(Surface::Panel)), Transform::IDENTITY, super::mesh_util::band_range(nd_procgen::DetailBand::Near), ChildOf(e)));
-        }
-        // [r19-flagsR] (Harvey's flag FL12: the ferry looked blocky) A
-        // passenger ferry's close-up dressing, near band only.
-        if kind == nd_sim::ShipKind::Ferry {
-            let d = ferry_detail.get_or_insert_with(|| meshes.add(shared_mesh(&nd_procgen::terrain::ferry_detail_mesh(&assets.palette), true))).clone();
-            commands.spawn((Mesh3d(d), MeshMaterial3d(mats.surface(Surface::Panel)), Transform::IDENTITY, super::mesh_util::band_range(nd_procgen::DetailBand::Near), ChildOf(e)));
-        }
-        state.ships.insert(id, (e, kind));
-        decks.remove(&id);
-    }
-    // [r8] The real boxes aboard each freighter, on its deck, as children
-    // of the hull (redrawn when what is aboard changes).
-    {
-        let w = &sim.world;
-        let day = w.clock.day() as i64;
-        decks.retain(|id, _| state.ships.contains_key(id));
-        let slots = nd_procgen::terrain::freighter_deck_slots();
-        for (id, (hull, kind)) in state.ships.iter() {
-            if *kind != nd_sim::ShipKind::Freighter {
-                continue;
-            }
-            let aboard = w.ship_deck(*id);
-            if decks.get(id).is_some_and(|d| d.0 == aboard) {
-                continue;
-            }
-            if let Some((_, ents)) = decks.remove(id) {
-                for e in ents {
-                    commands.entity(e).despawn();
-                }
-            }
-            // [r19-port] (Harvey F16: "all of the containers switch colors
-            // without anything happening") Each box keeps its place on the
-            // deck while the crane works: the deck is laid out for the whole
-            // list it is working (the imports, then the exports), and a box
-            // lifted off leaves its slot empty instead of every box behind
-            // it moving up one (which repainted the deck at every move).
-            let manifest = w.ship_manifest(*id);
-            let faces: Vec<nd_sim::containers::BoxFace> = manifest.iter().filter_map(|b| w.containers.boxes.get(*b).map(|r| r.face(*b, day))).collect();
-            let mut ents = Vec::new();
-            for (k, at, yaw) in super::boxes::lay_out(&faces, &slots) {
-                if !aboard.contains(&faces[k].id) {
-                    continue;
-                }
-                let parts = bm.get(&mut meshes, &assets.palette, &faces[k]);
-                let tf = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(-yaw));
-                ents.push(super::boxes::spawn_real_box(&mut commands, &mats, &parts, tf, super::boxes::BoxTag { id: faces[k].id, face: faces[k], offset: Vec3::ZERO }, ChildOf(*hull), ShipBoxTag));
-            }
-            decks.insert(*id, (aboard, ents));
-        }
-    }
-    let f = sim.frac();
-    for (id, (e, _)) in state.ships.iter() {
-        let Some(ship) = ships.get(*id) else { continue };
-        let _ = f;
-        let (p, dir) = ship.drawn(f);
-        if let Ok(mut tf) = q.get_mut(*e) {
-            tf.translation = Vec3::new(p.x, nd_sim::landscape::WATER_LEVEL, p.y);
-            tf.rotation = Quat::from_rotation_y(-dir.y.atan2(dir.x));
-        }
-    }
-}
-
 /// [berthing] The quay cranes at work: over each shipping port with a
 /// freighter at its berth, the trolley runs along the boom and the
 /// spreader goes down and up, landing the ship's imports on the quay and
@@ -662,10 +558,6 @@ pub(super) fn sync_port_cranes(
     }
 }
 
-/// [r8] A real box on a freighter's deck.
-#[derive(Component, Clone)]
-pub(super) struct ShipBoxTag;
-
 /// [r8] The real box hanging from a quay crane's spreader.
 #[derive(Component, Clone)]
 pub(super) struct QuayBoxTag;
@@ -675,38 +567,8 @@ fn pid_salt(p: nd_sim::ports::PortId) -> usize {
 }
 
 #[cfg(test)]
-mod reconcile_tests {
+mod tests {
     use super::*;
-
-    fn e(n: u32) -> Entity {
-        Entity::from_raw_u32(n).unwrap()
-    }
-
-    /// [fix/review-app] A reloaded city reuses ids: the drawn entities must
-    /// not survive a `full_rebuild`, and an id drawn as another kind is
-    /// redrawn even without one (the ship that kept the old city's model).
-    #[test]
-    fn reloaded_ids_are_redrawn() {
-        let mut drawn: HashMap<u32, (Entity, char)> = HashMap::new();
-        let (gone, spawn) = reconcile(&mut drawn, [(1, 'f'), (2, 'y')].into_iter(), false);
-        assert!(gone.is_empty());
-        assert_eq!(spawn, vec![(1, 'f'), (2, 'y')]);
-        drawn.insert(1, (e(10), 'f'));
-        drawn.insert(2, (e(11), 'y'));
-        // Steady state: nothing to do.
-        let (gone, spawn) = reconcile(&mut drawn, [(1, 'f'), (2, 'y')].into_iter(), false);
-        assert!(gone.is_empty() && spawn.is_empty());
-        // Same id, other kind; 2 gone.
-        let (gone, spawn) = reconcile(&mut drawn, [(1, 's')].into_iter(), false);
-        assert_eq!(gone.len(), 2);
-        assert_eq!(spawn, vec![(1, 's')]);
-        assert!(drawn.is_empty());
-        // A load with the same ids and kinds still redraws everything.
-        drawn.insert(1, (e(12), 's'));
-        let (gone, spawn) = reconcile(&mut drawn, [(1, 's')].into_iter(), true);
-        assert_eq!(gone, vec![e(12)]);
-        assert_eq!(spawn, vec![(1, 's')]);
-    }
 
     /// [r43-land] The ground is drawn again for all the drawn gullies keep
     /// off: a zone, a cable line's pylons, ground cleared outside the lots.

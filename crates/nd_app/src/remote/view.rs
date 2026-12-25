@@ -687,7 +687,7 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
         v["road_access"] = access_json(w, id, connected);
     }
     if let Some(p) = w.ports.port_of(id) {
-        v["dock"] = json!({ "kind": p.kind.label(), "road_connected": p.road_connected, "walk_connected": p.walk_connected, "reaches_elsewhere": p.reaches_elsewhere, "works": p.works(), "ferries_sail": p.sails(), "berth": v2(p.berth), "stub": points(&p.road_line()), "pier": points(&p.pier), "pier_width": p.kind.pier().1 });
+        v["dock"] = json!({ "kind": p.kind.label(), "road_connected": p.road_connected, "walk_connected": p.walk_connected, "reaches_elsewhere": p.reaches_elsewhere, "works": p.works(), "ferries_sail": p.sails(), "berth": v2(p.berth), "stub": points(&p.road_line()), "pier": points(&p.pier), "pier_width": p.kind.pier().1, "boats": super::ferry::boats_json(w, id) });
         // [r25-viewdeck] Its riders on the pier, the first of them first.
         if p.kind.is_ferry() {
             let mut q: Vec<(u64, nd_sim::Vec2)> = w.citizens.values().filter(|c| p.on_pier(c.pos)).filter_map(|c| c.transit.as_ref().filter(|t| matches!(t.leg, nd_sim::transit::TransitLeg::Ferry { board, .. } if board == id)).map(|t| (t.since, c.pos))).collect();

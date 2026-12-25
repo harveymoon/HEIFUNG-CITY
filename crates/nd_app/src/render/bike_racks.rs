@@ -96,7 +96,12 @@ fn bike_mesh(frame: [f32; 3]) -> Mesh {
 /// on a street's pavement its top (`KERB_H` over the street's height):
 /// at the sim's ground a pavement's bikes stood in it to the hubs, the
 /// more where the raster ran down to a lower lot.
+/// [r46-boats] Out on a dock's pier, its deck: whoever takes the boat locks
+/// their bike up there, and it hung under the pier, on the water.
 pub(super) fn rack_ground(w: &nd_sim::World, p: SVec2) -> f32 {
+    if let Some(deck) = w.pier_deck_at(p) {
+        return deck;
+    }
     let kerb = |p: SVec2| nd_procgen::drawn_ground::street_surface(w, p).filter(|(_, pave)| *pave);
     if !w.relief {
         return if kerb(p).is_some() { nd_procgen::depth::KERB_H } else { 0.0 };
@@ -105,6 +110,31 @@ pub(super) fn rack_ground(w: &nd_sim::World, p: SVec2) -> f32 {
         Some((z, _)) => z + nd_procgen::depth::KERB_H,
         None => nd_procgen::drawn_ground::lie(w, p),
     }
+}
+
+/// [r46-boats] How far from its rider the sim leaves a bike without a rack,
+/// and how far in from the edge of a pier's deck one stands, meters.
+const STEP: f32 = 2.2;
+const EDGE: f32 = 0.9;
+
+/// [r46-boats] Where a bike locked to a pole is drawn: where the sim has it,
+/// a step to the side of its rider, but not over the edge of the pier they
+/// stood on, in the air.
+fn pole_spot(w: &nd_sim::World, p: SVec2) -> SVec2 {
+    if !w.landscape.is_water(p) {
+        return p;
+    }
+    let docks = w.ports.ports.values().filter(|port| !port.site).map(|port| (port.pier[0], port.pier[1], port.kind.pier().1 * 0.5));
+    for (root, tip, half) in docks.chain(w.attractions.piers.values().flat_map(|d| d.spans())) {
+        let (len, along, q) = (root.distance(tip), (tip - root).normalize_or_zero(), p - root);
+        let side = along.perp();
+        let on = along * q.dot(along).min(len - EDGE) + side * q.dot(side).clamp(EDGE - half, half - EDGE);
+        // (At a corner, in from two edges.)
+        if on.distance(q) < STEP + 1.5 * EDGE && q.dot(along) > -STEP {
+            return root + on;
+        }
+    }
+    p
 }
 
 /// A bike's slot at a rack whose stand is at `y`: the surface there nearest
@@ -294,6 +324,7 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
         if let Some((_, e)) = st.poles.remove(&id) {
             commands.entity(e).despawn();
         }
+        let p = pole_spot(w, p);
         let h = slotmap::Key::data(&id).as_ffi();
         let yaw = nd_sim::hash::mix01(h, 11) * std::f32::consts::TAU;
         let rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(0.12);
@@ -359,5 +390,46 @@ mod tests {
         let gate = |x: f32| nd_procgen::street::KeepClear { a: SVec2::new(x - 2.0, 4.3), b: SVec2::new(x + 2.0, 4.3), r: 3.0 };
         assert!(slid(&[gate(10.0 + to)]) * to < 0.0, "slid {to} m in front of the gate");
         assert_eq!(slid(&[gate(60.0)]), to, "a gate farther off changes nothing");
+    }
+
+    /// [r46-boats] A bike locked up on a ferry's pier stands on its deck, not
+    /// on the bed of the river under it.
+    #[test]
+    fn a_bike_on_a_pier_stands_on_its_deck() {
+        use nd_sim::landscape::{LandscapeParams, LandscapePreset, WATER_LEVEL};
+        let mut w = nd_sim::World::new(nd_sim::WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::RiverValley, 8), ..default() });
+        w.relief = true;
+        w.economy.treasury = 1_000_000.0;
+        let r = &w.landscape.rivers[0];
+        let p = r.points[r.points.len() / 2];
+        let flow = r.flow(r.nearest(p).0);
+        let bank = SVec2::new(-flow.y, flow.x) * (r.width * 0.5 + 20.0);
+        let dock = (-9..10).find_map(|k| w.place_port(nd_sim::PortKind::FerryTerminal, p + flow * (k as f32 * 60.0) + bank).ok()).expect("a place for a terminal");
+        let port = w.ports.ports.values_mut().find(|p| p.building == Some(dock)).expect("its port");
+        port.site = false;
+        let (deck, [root, tip], half) = (port.deck_height(), port.pier, port.kind.pier().1 * 0.5);
+        assert!(deck > WATER_LEVEL + 1.0);
+        let (along, len) = ((tip - root).normalize(), root.distance(tip));
+        // From the middle of the deck to its edges, and off them as far as a
+        // rider steps: over the water, that is; on the bank beside the pier a
+        // bike stands on the ground.
+        let mut over = 0;
+        for a in [0.5 * len, 0.7 * len, 0.9 * len, len - 0.2, len + 1.5] {
+            for off in [0.0, 0.3 * half, -0.9 * half, half + 1.5, -half - 1.5] {
+                let p = root + along * a + along.perp() * off;
+                let q = pole_spot(&w, p);
+                if !w.landscape.is_water(p) {
+                    assert!(q == p);
+                    continue;
+                }
+                over += 1;
+                let y = rack_ground(&w, q);
+                assert!((y - deck).abs() < 0.3, "{a} {off}: a bike at {y:.2} m, the pier's deck is at {deck:.2}");
+                let r = q - root;
+                assert!(r.dot(along) < len - 0.8 && r.perp_dot(along).abs() < half - 0.8, "{a} {off}: a bike over the edge of the deck");
+                assert!(a > len - 1.0 || off.abs() > 0.5 * half || q.distance(p) < 1e-3, "one well on the deck stays where it is");
+            }
+        }
+        assert!(over >= 20, "only {over} places over the water");
     }
 }

@@ -18,6 +18,13 @@ pub(super) struct FerryLaneRender {
 #[derive(Component)]
 pub(super) struct FerryLaneTag;
 
+/// What a load for an island drives on, in the lanes and on the deck.
+pub(super) fn truck(w: &World, load: &nd_sim::traffic::Cargo) -> nd_sim::VehicleModel {
+    let to_site = w.buildings.get(load.to).is_some_and(|b| b.construction.is_some());
+    let mut rng = nd_sim::vehicle::model_rng(load.amount.to_bits() as u64, slotmap::Key::data(&load.to).as_ffi());
+    nd_sim::VehicleModel::for_cargo(load.resource, None, to_site, true, &mut rng)
+}
+
 pub(super) fn sync_ferry_lanes(mut commands: Commands, sim: Res<Sim>, assets: Res<GameAssets>, mut fr: ResMut<FerryLaneRender>, mut vr: ResMut<VehicleRender>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     let w = &sim.world;
     if w.ports.ferry_freight.is_empty() && fr.ents.is_empty() {
@@ -31,8 +38,8 @@ pub(super) fn sync_ferry_lanes(mut commands: Commands, sim: Res<Sim>, assets: Re
     for b in terminals {
         for (v, p, h) in w.lane_poses(b) {
             let LaneVehicle::Lorry(i) = v else { continue };
-            let Some(model) = w.lane_lorry_model(i) else { continue };
-            trucks.push((p, h, model));
+            let Some(l) = w.ports.ferry_freight.get(i) else { continue };
+            trucks.push((p, h, truck(w, &l.cargo)));
         }
     }
     let key: Vec<(i32, i32, i32, u64)> = trucks

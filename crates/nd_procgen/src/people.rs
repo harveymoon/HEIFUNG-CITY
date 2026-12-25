@@ -94,10 +94,12 @@ pub enum Stance {
     Kneel,
     /// Astride a saddle, the hands on its grips (`person::Saddle::default`).
     Astride,
+    /// [r46-boats] Hauling a net in over the rail before them.
+    Haul,
 }
 
 impl Stance {
-    pub const ALL: [Stance; 11] = [Stance::Up, Stance::Bench, Stance::Ground, Stance::Lie, Stance::Hose(Tilt::LEVEL), Stance::Panel, Stance::Levers, Stance::Swim, Stance::Cheer, Stance::Kneel, Stance::Astride];
+    pub const ALL: [Stance; 12] = [Stance::Up, Stance::Bench, Stance::Ground, Stance::Lie, Stance::Hose(Tilt::LEVEL), Stance::Panel, Stance::Levers, Stance::Swim, Stance::Cheer, Stance::Kneel, Stance::Astride, Stance::Haul];
 
     /// Whether the figure is on a seat [`BENCH_SEAT`] up.
     pub fn seated(self) -> bool {

@@ -896,3 +896,68 @@ fn a_ferry_sails_on_when_the_other_terminal_is_on_another_water() {
     }
     assert!(w.ports.ports[mine].sailings > 1 && w.ports.ships.values().any(|s| s.port == a && s.remote.is_some()), "out of town instead: {} sailings", w.ports.ports[mine].sailings);
 }
+
+/// [r46-boats] The boats of a terminal look like its district, a line between
+/// two like its first terminal's at both ends, a run off the map like its
+/// own; the card's pick goes before the district's and is saved with the
+/// dock.
+#[test]
+fn a_lines_boats_look_like_its_first_terminals_district_or_what_its_card_says() {
+    use crate::livery::Livery;
+    let (mut w, a, b) = two_terminals();
+    let (ca, cb) = (w.ports.port_of(a).unwrap().center, w.ports.port_of(b).unwrap().center);
+    let net = w.water_net();
+    let line = net.lines.iter().find(|l| l.serves(a) && l.serves(b)).expect("a line across");
+    let (first, other) = (line.from, if line.from == a { b } else { a });
+    assert_eq!((w.ports.first_of(a, b), w.ports.first_of(b, a)), (first, first), "the line's first terminal, whichever end asks");
+    let boat = |from: BuildingId, to: Option<BuildingId>| {
+        Ship { kind: ShipKind::Ferry, path: vec![Vec2::ZERO, Vec2::X], berth_s: 1.0, s: 0.0, prev_s: 0.0, speed: 1.0, dwell: 0, port: from, to, cargo: Vec::new(), passengers: 0, docked: false, color: 0, remote: None, home: false, quay: None, boxes_in: 0, boxes_out: 0, cars: 0, riders: Vec::new(), home_quay: None, clear: Default::default() }
+    };
+    let (out, back, away) = (boat(first, Some(other)), boat(other, Some(first)), boat(other, None));
+    assert_eq!(w.ship_livery(&out), Livery::Plain, "no district");
+    // Kowloon on one bank, Empire on the other.
+    let (cf, co) = if first == a { (ca, cb) } else { (cb, ca) };
+    for (at, spec) in [(cf, crate::districts::ResidentialSpec::Kowloon), (co, crate::districts::ResidentialSpec::Empire)] {
+        let id = w.create_district(None).unwrap();
+        w.paint_district_circle(at, 30.0, id).unwrap();
+        w.districts.get_mut(id).unwrap().residential = Some(spec);
+    }
+    let looks = |w: &World| [&out, &back, &away].map(|s| w.ship_livery(s));
+    assert_eq!(looks(&w), [Livery::Kowloon, Livery::Kowloon, Livery::Empire]);
+    assert_eq!((w.dock_livery(first), w.dock_livery(other)), (Livery::Kowloon, Livery::Empire));
+    // The card: the other terminal's pick is for its own runs only.
+    let saved = |w: &World| ron::to_string(&w.ports).unwrap();
+    assert!(!saved(&w).contains("livery"), "nothing is saved until something is picked");
+    assert_eq!(w.set_dock_livery(other, Some(Livery::Glass)), Ok(Livery::Glass));
+    assert_eq!(looks(&w), [Livery::Kowloon, Livery::Kowloon, Livery::Glass]);
+    assert_eq!(w.set_dock_livery(first, Some(Livery::Steam)), Ok(Livery::Steam));
+    assert_eq!(looks(&w), [Livery::Steam, Livery::Steam, Livery::Glass]);
+    let again: crate::ports::Ports = ron::from_str(&saved(&w)).unwrap();
+    assert_eq!(again.port_of(first).unwrap().livery, Some(Livery::Steam));
+    assert_eq!(w.set_dock_livery(first, None), Ok(Livery::Kowloon), "like the district again");
+}
+
+/// [r46-boats] A ferry is at a pier only while it lies still beside it: not
+/// on its way back, though it has "docked" by then.
+#[test]
+fn a_ferry_is_at_a_pier_only_while_it_lies_there() {
+    let (mut w, a, b) = two_terminals();
+    w.clock = SimClock::starting_at(1, 10, 0);
+    let mut minds = IdleMind;
+    let (mut called, mut sailing_back) = (std::collections::BTreeSet::new(), 0);
+    for _ in 0..360 {
+        w.tick(&mut minds);
+        for s in w.ports.ships.values() {
+            let Some(at) = s.at_pier() else {
+                sailing_back += (s.docked && s.to.is_some()) as u32;
+                continue;
+            };
+            called.insert((at, s.docked));
+            let [root, tip] = w.ports.port_of(at).unwrap().pier;
+            let off = crate::geom::project_on_segment(s.drawn(1.0).0, root, tip).1.distance(s.drawn(1.0).0);
+            assert!(s.s == s.prev_s && off < 25.0, "said to be at a pier {off:.0} m away");
+        }
+    }
+    assert!([a, b].iter().all(|x| called.iter().any(|(y, _)| x == y)) && called.iter().any(|(_, docked)| *docked), "{called:?}");
+    assert!(sailing_back > 0, "none seen on its way back");
+}

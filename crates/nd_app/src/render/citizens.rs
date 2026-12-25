@@ -527,7 +527,7 @@ pub(super) fn sync_citizens(
                 0
             };
             let extras = nd_procgen::people_near::near_extras(&key, c.seed, c.age, rain);
-            near.candidates.push(near_people::NearCandidate { src: e, rank: nd_procgen::hash::hash2(c.seed, 0x756D_6272) as u32, key: nd_procgen::people_near::NearKey { base: key, extras, face: nd_procgen::people_near::face_of(c.seed) }, stature, glow, walking: c.prev_pos.distance_squared(c.pos) > 1e-4 });
+            near.candidates.push(near_people::NearCandidate { src: e, rank: nd_procgen::hash::hash2(c.seed, 0x756D_6272) as u32, key: nd_procgen::people_near::NearKey { base: key, extras, face: nd_procgen::people_near::face_of(c.seed) }, stature, glow, walking: c.prev_pos.distance_squared(c.pos) > 1e-4, carried: false });
         }
     }
     drop(sp);

@@ -71,6 +71,7 @@ pub fn held(k: &PersonKey) -> Doing {
         Stance::Cheer => Doing::Cheer,
         Stance::Kneel => Doing::Kneel,
         Stance::Astride => Doing::Astride(Saddle::default()),
+        Stance::Haul => Doing::Haul,
     }
 }
 

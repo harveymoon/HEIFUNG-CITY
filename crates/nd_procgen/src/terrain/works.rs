@@ -1344,7 +1344,7 @@ const DOCK_PILE_R: f32 = 0.22;
 
 /// Dock piers on their piles: the shipping port's crane boom, the ferry
 /// pontoon, and the marinas' and fishing ports' pontoons, quays and boats.
-fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32; 3]) {
+pub(super) fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32; 3]) {
     use glam::Vec3;
     let land = &world.landscape;
     // Dock piers.
@@ -1406,13 +1406,12 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                 let q = p + across * width * s;
                 g.part(Surface::Wood).cylinder(q, DOCK_PILE_R, DOCK_PILE_R, WATER_LEVEL - 3.0, deck - 0.6, 6, rgba(mul(palette.wood, 0.6)));
             }
-            if k % 2 == 0 {
-                for s in [-0.5f32, 0.5] {
-                    let q = p + across * (width * s - s.signum() * 0.5);
-                    g.part(Surface::Metal).cylinder(q, 0.25, 0.3, deck, deck + 0.6, 6, rgba(mul(palette.steel, 0.4)));
-                }
-            }
         }
+        g.lod(crate::surface::Lod::Mid, |g| {
+            for q in bollards(port) {
+                boats::bollard(g.part(Surface::Rust), q.with_y(deck), mul(palette.steel, 0.22));
+            }
+        });
         match port.kind {
             PortKind::ShippingPort => {
                 // [r15-freight] (photo 2026-11-20 F6) The crane's boom from
@@ -1431,40 +1430,43 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                 // the side away from the boat, a lamp under the roof; the
                 // queue for the gangway forms along the boat's side
                 // (`nd_sim::standing::ferry_queue_spots`).
-                let [s0, s1] = nd_sim::ports::FERRY_SHELTER;
-                let (a, b) = (root + along * len * s0, root + along * len * s1);
+                // [r46-boats] Nothing of it stands where a gangway comes down.
+                let shelter = shelter(port);
+                let [a, b] = shelter.roof.map(|t| tip - along * t);
                 let roof = deck + nd_sim::ports::FERRY_SHELTER_ROOF;
                 let half = width * 0.5 - 0.6;
                 let boat = if (port.berth - root).dot(across) >= 0.0 { 1.0 } else { -1.0 };
                 let yaw = along.y.atan2(along.x);
                 g.part(Surface::Metal).slab(Vec3::new(a.x, roof + 0.08, a.y), Vec3::new(b.x, roof + 0.08, b.y), half * 2.0 + 0.6, 0.16, rgba(mul(palette.steel, 0.9)));
-                let posts = ((len * (s1 - s0)) / 4.0).ceil().max(1.0) as i32;
-                for k in 0..=posts {
-                    let p = a.lerp(b, k as f32 / posts as f32);
+                for t in &shelter.posts {
                     for s in [-1.0f32, 1.0] {
-                        let q = p + across * half * s;
+                        let q = tip - along * *t + across * half * s;
                         g.part(Surface::Metal).cylinder(q, 0.07, 0.07, deck, roof, 6, rgba(mul(palette.steel, 0.6)));
                     }
-                    // Benches between the posts on the far side, facing the boat.
-                    if k < posts {
-                        let m = a.lerp(b, (k as f32 + 0.5) / posts as f32) - across * boat * (half - 0.35);
-                        let face = across * boat;
-                        g.part(Surface::Wood).boxed(Vec3::new(m.x, deck + 0.45, m.y), Vec3::new(1.8, 0.06, 0.42), yaw, rgba(mul(palette.wood, 0.9)));
-                        let back = m - face * 0.22;
-                        g.part(Surface::Wood).boxed(Vec3::new(back.x, deck + 0.75, back.y), Vec3::new(1.8, 0.35, 0.05), yaw, rgba(palette.wood));
-                        for e in [-0.8f32, 0.8] {
-                            let leg = m + along * e;
-                            g.part(Surface::Matte).boxed(Vec3::new(leg.x, deck + 0.22, leg.y), Vec3::new(0.06, 0.44, 0.4), yaw, rgba([0.18, 0.18, 0.2]));
-                        }
+                }
+                // Benches on the far side, facing the boat, clear of the
+                // bollards at the edge.
+                for t in &shelter.benches {
+                    let face = across * boat;
+                    let m = tip - along * *t - face * (half - 0.55);
+                    let long = PIER_BENCH * 2.0;
+                    g.part(Surface::Wood).boxed(Vec3::new(m.x, deck + 0.45, m.y), Vec3::new(long, 0.06, 0.42), yaw, rgba(mul(palette.wood, 0.9)));
+                    let back = m - face * 0.22;
+                    g.part(Surface::Wood).boxed(Vec3::new(back.x, deck + 0.75, back.y), Vec3::new(long, 0.35, 0.05), yaw, rgba(palette.wood));
+                    for e in [-0.8f32, 0.8] {
+                        let leg = m + along * e;
+                        g.part(Surface::Matte).boxed(Vec3::new(leg.x, deck + 0.22, leg.y), Vec3::new(0.06, 0.44, 0.4), yaw, rgba([0.18, 0.18, 0.2]));
                     }
                 }
                 let lamp = a.lerp(b, 0.5);
-                g.part(Surface::Glow).boxed(Vec3::new(lamp.x, roof - 0.08, lamp.y), Vec3::new(len * (s1 - s0) * 0.6, 0.05, 0.25), yaw, rgba(mul(palette.lamp, 0.7)));
+                g.part(Surface::Glow).boxed(Vec3::new(lamp.x, roof - 0.08, lamp.y), Vec3::new(a.distance(b) * 0.6, 0.05, 0.25), yaw, rgba(mul(palette.lamp, 0.7)));
+                g.lamps.extend([0.3, 0.7].map(|t| a.lerp(b, t)).map(|q| Vec3::new(q.x, roof - 0.35, q.y)));
                 // A floating pontoon at the tip with a lamp.
                 let p = tip + along * 4.0;
                 g.part(Surface::Metal).boxed(Vec3::new(p.x, WATER_LEVEL + 0.5, p.y), Vec3::new(8.0, 1.0, 5.0), along.y.atan2(along.x), rgba(mul(palette.metal_paint(2), 0.8)));
                 g.part(Surface::Metal).cylinder(p, 0.08, 0.08, WATER_LEVEL + 1.0, WATER_LEVEL + 5.0, 6, rgba([0.2, 0.2, 0.22]));
                 g.part(Surface::Glow).boxed(Vec3::new(p.x, WATER_LEVEL + 5.1, p.y), Vec3::new(0.4, 0.25, 0.4), 0.0, rgba(palette.lamp));
+                g.lamps.push(Vec3::new(p.x, WATER_LEVEL + 4.95, p.y));
             }
             // [economy] Pontoons and quays with their boats moored.
             PortKind::MarinaSmall | PortKind::MarinaLarge | PortKind::FishingPortSmall | PortKind::FishingPortLarge => {
@@ -1473,7 +1475,9 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                 for (a, b, w) in &layout.decks {
                     let (a3, b3) = (Vec3::new(a.x, top, a.y), Vec3::new(b.x, top, b.y));
                     if floating {
-                        g.part(Surface::Wood).slab(a3, b3, *w, 0.6, rgba(mul(palette.wood, 0.9)));
+                        // (A finger runs in under the planks of the pontoon it is hinged to.)
+                        let down = Vec3::Y * 0.01;
+                        g.part(Surface::Wood).slab(a3 - down, b3 - down, *w, 0.6, rgba(mul(palette.wood, 0.9)));
                     } else {
                         g.part(Surface::Concrete).slab(a3, b3, *w, 0.8, rgba(mul(concrete, 0.95)));
                         // Piles under the quay.
@@ -1488,6 +1492,7 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                 let lamp = tip - along * 1.0 + across * (width * 0.5 - 0.4);
                 g.part(Surface::Matte).cylinder(lamp, 0.07, 0.07, top, top + 4.0, 6, rgba([0.2, 0.2, 0.22]));
                 g.part(Surface::Glow).boxed(Vec3::new(lamp.x, top + 4.1, lamp.y), Vec3::new(0.35, 0.22, 0.35), 0.0, rgba(palette.lamp));
+                g.lamps.push(Vec3::new(lamp.x, top + 3.95, lamp.y));
                 // [pt-visual] The boats are `moored_boats`', drawn apart.
             }
         }

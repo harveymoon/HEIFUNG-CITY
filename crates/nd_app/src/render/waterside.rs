@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+use super::cell_jobs::{geometry_meshes, spawn_meshes};
 use super::{despawn_all, spawn_geometry, Materials};
 use crate::assets::GameAssets;
 use crate::sim::Sim;
@@ -24,6 +25,7 @@ pub(super) fn sync_moored_boats(
     sim: Res<Sim>,
     assets: Res<GameAssets>,
     mats: Res<Materials>,
+    fleet: Res<super::fleet::Fleet>,
     existing: Query<Entity, With<MooredTag>>,
     mut last: Local<Option<u64>>,
 ) {
@@ -44,8 +46,13 @@ pub(super) fn sync_moored_boats(
     }
     *last = Some(key);
     despawn_all(&mut commands, &existing);
-    let g = nd_procgen::terrain::moored_boats(w, &assets.palette);
-    spawn_geometry(&mut commands, &mut meshes, &mats, &g, MooredTag);
+    let made = geometry_meshes(&nd_procgen::terrain::moored_boats(w, &assets.palette));
+    let lamps: Vec<bool> = made.iter().map(|m| m.surface.is_glow()).collect();
+    for (e, lamps) in spawn_meshes(&mut commands, &mut meshes, &mats, made, MooredTag).into_iter().zip(lamps) {
+        if !lamps {
+            commands.entity(e).insert(MeshMaterial3d(fleet.paint()));
+        }
+    }
 }
 
 pub(super) fn sync_boardwalks(

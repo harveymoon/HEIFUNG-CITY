@@ -64,14 +64,15 @@ from the code.
 | Airlift helicopter (Chinook-like) | CH-47 rotors 18.29 m, hubs about 11.9 m apart | 18 m rotors, hubs 12.8 m apart | `render/airlift.rs` |
 | Gondola cabin | Doppelmayr Omega IV-10: about 2.2-2.5 x 1.9-2.0 x 2.45 m | 2.3 x 1.85 x 2.4 m | `nd_sim::cable` spec |
 | Aerial tramway cabin | 7-8 m, 3 m wide | 7.6 x 3.1 x 3.0 m | `nd_sim::cable` spec |
-| Freighter | Small coaster 65-90 m x 10-12.5 m (Damen Combi Coaster 3850 89.95 x 12.5 m; 1500 dwt coasters about 70 m) | 70 x 12 m | `terrain/docks.rs` `boat_size` |
-| Passenger ferry | Harbour ferries 25-40 m x 8-9.5 m (Thames Clipper 32-38 x 8.5-9) | 28 x 8 m | |
-| Car ferry | Short-crossing ro-ro 40-76 m x 12-16 m (Wightlink Wight Light 62.4 x 16 m) | 54 x 14 m | |
-| Trawler | Inshore trawler 15-24 m, beam 5-6.5 m | 16 x 5 m (11 m across the outriggers) | `trawler_mesh` |
-| Motor yacht, catamaran, superyacht | 20-25 m x 5.5-6.5 m; Lagoon 55 16.9 x 8.95 m; 60 m superyachts about 10-11 m beam, 18-20 m air draft | 23.3 x 6.0; 18 x 8; 62.4 x 11.1 x 19.5 m | `boat_look_mesh` |
+| Freighter | Small coaster 65-90 m x 10-12.5 m (Damen Combi Coaster 3850 89.95 x 12.5 m; 1500 dwt coasters about 70 m) | 70 x 12 m | `terrain/boats/mod.rs` `boat_size` |
+| Passenger ferry | Harbor ferries 25-40 m x 8-9.5 m (Thames Clipper 32-38 x 8.5-9) | 28 x 8 m, in every look | `boats/{kowloon,harbor,steam,empire,glass,solar,neon,patchwork,plain}.rs` |
+| Car ferry | Short-crossing ro-ro 40-76 m x 12-16 m (Wightlink Wight Light 62.4 x 16 m) | 54 x 14 m, in every look | `boats/car_ferry.rs` |
+| Fishing boat | Inshore trawler 15-24 m, beam 5-6.5 m; steam drifters 22-27 m; Hong Kong junks 12-25 m | 16 x 5 m in all four builds | `boats/fishing.rs` |
+| Sampan | Harbor sampans 5-8 m x 1.5-2 m | 6.4 x 1.85 m | `boats/fishing.rs` `sampan` |
+| Motor yacht, catamaran, superyacht | 20-25 m x 5.5-6.5 m; Lagoon 55 16.9 x 8.95 m; 60 m superyachts about 10-11 m beam, 18-20 m air draft | 23.3 x 6.0; 18 x 8; 62.4 x 11.1 x 19.5 m | `boats/private.rs` `boat_look_mesh` |
 | Sailboat | 30 ft yachts: 9.0 m LOA, 3.0-3.5 m beam, mast 12-14 m over the water | 9.0 x 3.0 m, 11.8-12.0 m | |
-| Runabout, centre console, jet ski | Bowriders 6-9 m x 2.5-2.8 m; Sea-Doo GTX 3.45 x 1.27 m | 8.6 x 2.8; 8.1 x 2.6; 3.4 x 1.3 m | `private_boat_mesh` |
-| Police boat, fireboat, water ambulance, works barge | Launches and RIBs 10-14 m; fireboats 15-30 m; landing craft 25-30 x 8 m | 11.6, 17.0, 12.6, 26.4 x 8.2 m | `private_boat_mesh` |
+| Runabout, center console, jet ski | Bowriders 6-9 m x 2.5-2.8 m; Sea-Doo GTX 3.45 x 1.27 m | 8.6 x 2.8; 8.1 x 2.6; 3.4 x 1.3 m | `boats/private.rs` `private_boat_mesh` |
+| Police boat, fireboat, water ambulance, works barge | Launches and RIBs 10-14 m; fireboats 15-30 m; landing craft 25-30 x 8 m | 11.6, 17.0, 12.6, 26.4 x 8.2 m | `boats/private.rs` `private_boat_mesh` |
 | Construction pallets | ISO 6780 1.2 x 1.0 x 0.144 m | 1.2 x 1.0 x 0.14 m | `construction.rs` |
 | Quay crane lift height | Panamax / feeder STS cranes 30-36 m under the spreader | trolley at 30.2 m | `render/landscape.rs` |
 

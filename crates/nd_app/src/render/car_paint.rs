@@ -1001,8 +1001,9 @@ fn neons(pal: &nd_procgen::Palette) -> [Vec4; 3] {
     [at(0), at(1), at(3)]
 }
 
-/// The shared paint, and its clear copy for windows and lamp covers: made
-/// once at startup (`VehicleRender::paint`, `VehicleRender::glass`).
+/// The shared paint, and its clear copies for windows and lamp covers: made
+/// once at startup (`VehicleRender::paint`, `VehicleRender::glass`,
+/// `VehicleRender::cabin_glass`).
 pub(super) fn setup_car_paint(mut vr: ResMut<super::VehicleRender>, assets: Res<crate::assets::GameAssets>, mut mats: ResMut<Assets<CarPaintMaterial>>) {
     if vr.paint.is_some() {
         return;
@@ -1010,8 +1011,13 @@ pub(super) fn setup_car_paint(mut vr: ResMut<super::VehicleRender>, assets: Res<
     let [a, b, c] = neons(&assets.palette);
     let params = CarPaintParams { look: Vec4::new(0.0, 0.0, 0.0, neon_strength()), neon_a: a, neon_b: b, neon_c: c, ..default() };
     vr.paint = Some(mats.add(CarPaintMaterial { base: base_paint(), extension: CarPaint { params, street: None, walls: None } }));
-    let clear = CarPaintParams { mode: Vec4::new(1.0, 0.0, 1e6, 2e6), ..params };
-    vr.glass = Some(mats.add(CarPaintMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Premultiplied, ..base_paint() }, extension: CarPaint { params: clear, street: None, walls: None } }));
+    let mut clear = |closes: std::ops::Range<f32>| {
+        let params = CarPaintParams { mode: Vec4::new(1.0, 0.0, closes.start, closes.end), ..params };
+        Some(mats.add(CarPaintMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Premultiplied, ..base_paint() }, extension: CarPaint { params, street: None, walls: None } }))
+    };
+    // (How far a car's is clear is set with the closest models' reach.)
+    vr.glass = clear(1e6..2e6);
+    vr.cabin_glass = clear(nd_procgen::DetailBand::Close.fade());
 }
 
 /// `ND_CAR_NEON` scales the night reflections (dev, for judging the look).
@@ -1038,7 +1044,7 @@ pub(super) fn sync_car_paint(sim: Res<Sim>, time: Res<Time>, lighting: Res<Light
         return;
     }
     *applied = Some(key);
-    for h in [&vr.paint, &vr.glass].into_iter().flatten() {
+    for h in vr.paints() {
         if let Some(mut m) = mats.get_mut(h) {
             m.extension.params.look.x = key.0 as f32 / 32.0;
             m.extension.params.look.y = key.1 as f32 / 32.0;

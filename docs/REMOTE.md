@@ -688,7 +688,7 @@ Reply: `building` id, `message`, `row`, `treasury`; or the sim's reason as `erro
 station or yard the reply adds [dock-access] `road_access` {`connected`, `stub_ends` ([[x, y]]: the
 free ends of its street stub to draw a road to; empty once joined), `problem` (what is held up,
 or null)}; `inspect {building}` carries the same `road_access`, and for a dock `dock` {kind,
-road_connected, reaches_elsewhere, works, ferries_sail, berth, stub, [r25-viewdeck] pier [root, tip], pier_width; a ferry terminal also queue_drawn and queue_head (its waiting riders on the pier: how many, and where the first stands)}. `report`'s alerts add
+road_connected, reaches_elsewhere, works, ferries_sail, berth, stub, [r25-viewdeck] pier [root, tip], pier_width; a ferry terminal also queue_drawn and queue_head (its waiting riders on the pier: how many, and where the first stands); a ferry terminal or a fishing port also boats (`dock_boats`, below)}. `report`'s alerts add
 `dock_not_connected`.
 
 ```json
@@ -717,6 +717,21 @@ square to it, never over a road (and no road may later be built over the dam).
 `ferry_terminal`, the default, or `ferry_terminal_large` for car ferries): residents within
 500 m with no other terminal nearer, towns off the map it would reach, terminals it would link to, sailings, riders and cars a
 day, fares against upkeep, or why it cannot go there.
+
+#### How a dock's boats are built: `dock_boats` [r46-boats]
+
+`dock_boats {building, look?}`: the ferries of a terminal and the boats of a fishing port are built
+like the district they stand in (`nd_sim::livery`). `look` picks another: `plain`, `kowloon`,
+`harbor`, `steam`, `empire`, `glass`, `solar`, `neon`, `patchwork`, or `district` to go back to the
+district's; without it the command only reports. Reply: `boats` {look (what they wear), district
+(what the district gives them), picked (or null)} and `looks`. `inspect {building}`'s `dock` has the
+same `boats`, and `inspect {ship}` a ferry's `look`. A boat changes at its next call at a pier, none
+out on the water; a line between two terminals wears the look of the one that was there first.
+
+```json
+{"cmd": "dock_boats", "building": "779:1", "look": "steam"}
+{"cmd": "dock_boats", "building": "779:1", "look": "district"}
+```
 
 #### What is already on the map: `build_highlight` [build-highlight]
 

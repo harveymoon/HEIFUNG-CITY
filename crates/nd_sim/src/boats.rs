@@ -708,7 +708,7 @@ pub struct MarinaBerth {
 }
 
 /// Length and beam of the boat a yacht's berth and a small berth is laid
-/// out for (`nd_procgen::terrain::boat_size` for `Yacht` and `Sailboat`).
+/// out for (`nd_procgen::terrain::boats::boat_size` for `Yacht` and `Sailboat`).
 pub const YACHT_BERTH: (f32, f32) = (22.0, 6.0);
 pub const SMALL_BERTH: (f32, f32) = (9.0, 3.0);
 

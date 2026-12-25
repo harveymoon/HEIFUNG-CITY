@@ -4,7 +4,7 @@
 //! `cargo run -p nd_procgen --example scale_probe`
 
 use nd_procgen::mesh::MeshData;
-use nd_procgen::terrain::{boat_look_mesh, boat_mesh, car_ferry_mesh, freighter_hull_mesh, private_boat_mesh, private_boat_variants, ship_mesh, trawler_mesh, BoatLook};
+use nd_procgen::terrain::boats::{self, boat_look_mesh, private_boat_mesh, private_boat_variants, BoatLook};
 use nd_procgen::vehicles::{body_length, vehicle_mesh, vehicle_mesh_near, NearDetail};
 use nd_sim::vehicle::{BodyType, VehicleClass, VehicleModel};
 
@@ -66,14 +66,14 @@ fn main() {
     let parts: Vec<&MeshData> = g.parts.iter().collect();
     line(&format!("metro car (sim {})", nd_sim::subway::CAR_LEN), &parts);
     println!("== ships and boats ==");
-    for k in [nd_sim::ports::ShipKind::Freighter, nd_sim::ports::ShipKind::Ferry, nd_sim::ports::ShipKind::CarFerry, nd_sim::ports::ShipKind::FishingBoat, nd_sim::ports::ShipKind::Yacht, nd_sim::ports::ShipKind::Sailboat] {
-        line(&format!("boat_mesh {k:?} (size {:?})", nd_procgen::terrain::boat_size(k)), &[&boat_mesh(k, pal)]);
+    line("freighter hull", &[&boats::freighter_hull(pal)]);
+    line("coaster", &[&boats::coaster(pal)]);
+    for l in nd_sim::livery::Livery::ALL {
+        for (what, b) in [("ferry", boats::ferry(l)), ("car ferry", boats::car_ferry(l))] {
+            let parts: Vec<&MeshData> = b.geo.parts.iter().collect();
+            line(&format!("{} {what}", l.key()), &parts);
+        }
     }
-    line("ship_mesh freighter", &[&ship_mesh(true, pal)]);
-    line("ship_mesh ferry", &[&ship_mesh(false, pal)]);
-    line("freighter hull", &[&freighter_hull_mesh(pal)]);
-    line("car ferry", &[&car_ferry_mesh(pal)]);
-    line("trawler", &[&trawler_mesh(false, pal)]);
     for look in [BoatLook::Sailboat, BoatLook::Speedboat, BoatLook::Yacht, BoatLook::Catamaran, BoatLook::Superyacht] {
         let (a, b) = boat_look_mesh(look, pal);
         line(&format!("berth look {look:?}"), &[&a, &b]);

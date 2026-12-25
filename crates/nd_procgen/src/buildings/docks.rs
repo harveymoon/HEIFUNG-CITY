@@ -10,17 +10,16 @@ use super::parts::*;
 use super::kit::{block, fish_crates, fish_sign, fit, flagpole, table, R};
 use super::{Ctx, Frame};
 use crate::surface::{Geometry, Lod, Surface::*};
-use crate::terrain::boat_mesh;
+use crate::terrain::boats::{boat_look_mesh, BoatLook};
 use glam::{Vec2, Vec3};
-use nd_sim::ShipKind;
 use rand::Rng;
 use std::f32::consts::FRAC_PI_2;
 
 /// A boat standing on the lot at `p` (lot-local), bow along `yaw` (frame
 /// relative), keel at height `y`.
-fn boat_on_land(g: &mut Geometry, c: &Ctx, kind: ShipKind, p: Vec2, y: f32, yaw: f32) {
+fn boat_on_land(g: &mut Geometry, c: &Ctx, look: BoatLook, p: Vec2, y: f32, yaw: f32) {
     let f = &c.frame;
-    let mesh = boat_mesh(kind, c.palette);
+    let (mesh, _) = boat_look_mesh(look, c.palette);
     let w = f.to_world(p.x, p.y);
     // The keel sits about a meter under the waterline.
     g.part(Panel).append_transformed(&mesh, Vec3::new(w.x, y + 1.0, w.y), f.yaw() + yaw);
@@ -38,7 +37,7 @@ fn trailer(g: &mut Geometry, c: &Ctx, p: Vec2, yaw: f32) {
     }
     let hitch = p + d * 3.7;
     f.bx_yaw(g, Metal, hitch.x, 0.45, hitch.y, Vec3::new(1.2, 0.1, 0.1), CHARCOAL, yaw);
-    boat_on_land(g, c, ShipKind::Sailboat, p, 0.0, yaw);
+    boat_on_land(g, c, BoatLook::Sailboat, p, 0.0, yaw);
 }
 
 /// A car park strip with cars in some of its bays.
@@ -238,7 +237,7 @@ pub fn marina_large(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
             f.bx(g, Metal, yp.x, 0.4, v, Vec3::new(3.6, 0.3, 0.4), [0.25, 0.3, 0.6]);
         }
-        boat_on_land(g, c, ShipKind::Yacht, yp, 1.6, FRAC_PI_2);
+        boat_on_land(g, c, BoatLook::Yacht, yp, 1.6, FRAC_PI_2);
     }
     // Flagpoles along the street, the car park.
     let front = c.front_face(&c.poly);

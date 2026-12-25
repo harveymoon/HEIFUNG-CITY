@@ -11,7 +11,8 @@
 //!   real lights stop, so a city seen from far off is lit street by street
 //!   instead of in a small ring round the middle of the view.
 //!   [r46-estates] The lamp posts on lots (an estate's garden, a square, a
-//!   mall's deck) do the same, lower and softer ([`LotLamps`]).
+//!   mall's deck) do the same, lower and softer ([`LotLamps`]); [r46-boats]
+//!   so do the docks'.
 //! - **Wet roads.** While it rains the asphalt and paving darken and lose
 //!   most of their roughness (the roughness maps keep their variation, so
 //!   worn patches stay dull and the smooth ones read as puddles). They dry
@@ -59,12 +60,25 @@ pub(super) struct StreetLamps {
     /// [r25-stories] The tops of the street kits' steam stacks
     /// (`street_steam.rs` puffs steam out of them).
     pub steam: Vec<Vec3>,
+    /// [r46-boats] The lamps of the boats, where they are this frame.
+    pub afloat: Vec<AfloatLamp>,
+}
+
+/// [r46-boats] A lamp on a boat: its color, and its light against a street's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct AfloatLamp {
+    pub at: Vec3,
+    pub rgb: [f32; 3],
+    pub k: f32,
 }
 
 impl StreetLamps {
     /// [r25-walled] A lamp's light: colour and brightness (1 plain), and
     /// whether it flickers.
     pub fn tone(&self, p: Vec3) -> ([f32; 3], f32, bool) {
+        if let Some(l) = self.afloat.iter().find(|l| l.at == p) {
+            return (l.rgb, l.k, false);
+        }
         match self.tones.get(&nd_procgen::street::kit::lamp_key(p)) {
             Some(t) => (t.rgb, t.k, t.flicker),
             None if self.lots.binary_search_by(|l| by_place(l, &p)).is_ok() => (LAMP_RGB, LOT_LAMP, false),
@@ -73,7 +87,8 @@ impl StreetLamps {
     }
 }
 
-/// [r46-estates] The lamp posts drawn with a chunk of buildings.
+/// [r46-estates] The lamp posts drawn with a chunk of buildings, [r46-boats]
+/// and the lanterns of the docks.
 #[derive(Component)]
 pub(super) struct LotLamps(pub Vec<Vec3>);
 
@@ -126,7 +141,7 @@ pub(super) fn lamp_pool(tier: Quality) -> usize {
 }
 /// Farthest a lamp gets a real light, metres from the focus (the eye, for
 /// the street lamps).
-const LAMP_REACH: f32 = 320.0;
+pub(super) const LAMP_REACH: f32 = 320.0;
 /// Light of one lamp (lumens; the scene's sun is 11 klx by day, the moon
 /// 650 lx, so a lamp has to be bright to show under it).
 const LAMP_LUMENS: f32 = 2.6e6;
@@ -202,7 +217,7 @@ pub(super) fn sync_lamp_lights(
     if *spawned < want {
         for _ in *spawned..want {
             commands.spawn((
-                PointLight { color: Color::linear_rgb(LAMP_RGB[0], LAMP_RGB[1], LAMP_RGB[2]), intensity: 0.0, range: LAMP_RANGE, radius: 0.25, shadow_maps_enabled: false, ..default() },
+                PointLight { color: Color::linear_rgb(LAMP_RGB[0], LAMP_RGB[1], LAMP_RGB[2]), intensity: 0.0, range: LAMP_RANGE, radius: nd_procgen::surface::LAMP_RADIUS, shadow_maps_enabled: false, ..default() },
                 super::offstage(),
                 Visibility::Hidden,
                 NotShadowCaster,
@@ -218,7 +233,7 @@ pub(super) fn sync_lamp_lights(
     if on {
         // A lamp counts as in view while its light could reach into it.
         let seen = |p: Vec3| frustum.is_none_or(|f| f.intersects_sphere(&Sphere { center: Vec3A::from(p), radius: LAMP_RANGE }, true));
-        lamps_in_view(lamps.lamps.iter().chain(&lamps.lots), tf.translation(), want, seen, &mut near);
+        lamps_in_view(lamps.lamps.iter().chain(&lamps.lots).chain(lamps.afloat.iter().map(|l| &l.at)), tf.translation(), want, seen, &mut near);
     } else {
         near.clear();
     }
@@ -449,7 +464,11 @@ pub(super) fn sync_lamp_pools(
         state.version = Some(lamps.version);
         let w = &sim.world;
         let mut patches: HashMap<(i32, i32), Vec<Vec3>> = HashMap::new();
-        let on_ground = |l: &&Vec3| l.y - w.surface_height_near(nd_sim::Vec2::new(l.x, l.z), l.y - POST_PROBE) < LOT_POST;
+        // [r46-boats] (Under a pier's lantern is the water.)
+        let on_ground = |l: &&Vec3| {
+            let p = nd_sim::Vec2::new(l.x, l.z);
+            !w.landscape.is_water(p) && l.y - w.surface_height_near(p, l.y - POST_PROBE) < LOT_POST
+        };
         for l in lamps.lamps.iter().chain(lamps.lots.iter().filter(on_ground)) {
             patches.entry(((l.x / POOL_PATCH).floor() as i32, (l.z / POOL_PATCH).floor() as i32)).or_default().push(*l);
         }
