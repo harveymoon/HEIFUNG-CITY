@@ -877,7 +877,8 @@ Citizens are rendered from their simulated positions every frame.
   one does the same everywhere), and up to a quarter more with a heritage grant. A home over
   that level wears down to it, one under it is mended 3% a day. So a full cheap block is
   shabby (40 to 60%), a rich one like new, and only a block that is mostly or wholly empty,
-  or that a fire has gutted, is derelict. A house its household owns is kept up without rent.
+  or that a fire has gutted, is derelict. A house its household owns is kept up without rent, and
+  the blocks of a housing estate are kept alike, out of the rents of all of them.
   Until this nothing ever repaired a home: every cheap block was derelict within 35 to 50 days,
   full or not, and each derelict building took 0.12 off the land within 100 m with no limit, so
   whole quarters sank to land worth nothing and stayed there. The pull of wrecks now saturates
@@ -1542,7 +1543,8 @@ Citizens are rendered from their simulated positions every frame.
   until they leave (closing up when room opens well nearer). At a full corner that is further back
   along the sidewalk, with every place within 6 m of a point taken it is further off
   (`Spot::Beyond`); on a raised path it is along the railings, up on a viaduct or a bridge on its
-  sidewalk, whatever lies below. Who waits too far back from a crossing to step onto it in one tick
+  sidewalk, whatever lies below. The people of a building that is pulled down have such places the
+  moment they are out, with the clock stopped too (`World::places_outside`). Who waits too far back from a crossing to step onto it in one tick
   walks up to it first, when it is clear. `standing::Room` holds every body's
   place at the tick's end and half way through it; walkers step aside or fall back for it
   (`Room::way_past`), and go around a car that stands on a crosswalk side by side, too
@@ -1751,7 +1753,8 @@ Citizens are rendered from their simulated positions every frame.
   never had; showing the clearing first gives the same picture without that.) [dock-access]
   Stations, yards and docks are the exception: they stand on footprints of their own and are
   drawn as themselves at once, what they bought out cleared away. Sites are
-  drawn as the real building cut down from the top (triangles above the working level are
+  drawn as the real building (one that never opened: as the bare frame it had got to) cut down
+  from the top (triangles above the working level are
   dropped, those across it clipped), a raw broken slab with rebar on what is left,
   hoarding, a high-reach excavator with a crusher at the cut (a small machine on the roof
   and a tower crane above 26 m), rubble heaps that grow and are carted away, a dump truck
@@ -1762,7 +1765,8 @@ Citizens are rendered from their simulated positions every frame.
   (`SimEvent::Expropriated`, reason road works) only when a street's or track's corridor runs
   more than a lane's strip into the lot (`KEEP_TRIM_DIST` 4 m, `KEEP_TRIM_AREA` a quarter; a
   narrower strip is cut off and the lot shrinks), a column or low deck takes it, or no way is
-  left to front. (Before: any lot whose re-cut outline differed by 12% or 3 m lost its building,
+  left to front. A block of a housing estate, whose plot is mostly shared garden, goes only when
+  the corridor runs through its own walls (`docs/housing_estates.md`). (Before: any lot whose re-cut outline differed by 12% or 3 m lost its building,
   and a new junction re-cut and re-joined lots up to 240 m away.) Rezoning pulls nothing down:
   the building stays non-conforming (`estate.rezoned`, `World::rezoned_note`), its lot keeps its
   outline and use, and takes the new zone when the building goes (`settle_rezoned_lots` at
