@@ -178,6 +178,17 @@ pub fn bicycle_local(g: &mut Geometry, look: Bike) {
     }
 }
 
+/// [r45-polish] A bicycle by itself for who stands beside it: the one riders
+/// ride (`person::props`), in the frame of [`bicycle_local`].
+pub fn bicycle_close(frame: [f32; 3], basket: bool) -> MeshData {
+    let mut m = crate::person::props::bicycle(frame, basket);
+    // (Ahead is +x there and +z here.)
+    for v in m.positions.iter_mut().chain(m.normals.iter_mut()) {
+        *v = [-v[2], v[1], v[0]];
+    }
+    m
+}
+
 /// A bicycle standing at `pose` (its length along the pose's +z: see
 /// [`Pose::along`]). Always near detail, whoever draws it.
 pub fn bicycle(g: &mut Geometry, pose: Pose, look: Bike) {
@@ -279,7 +290,9 @@ fn bench_in(g: &mut Geometry, w: Vec2, yaw: f32, wood: [f32; 3], metal: [f32; 3]
         m.boxed(at(o, y), Vec3::new(1.8, 0.12, 0.04), yaw, rgba(wood));
     }
     let mm = g.part(Matte);
-    for side in [-0.75f32, 0.75] {
+    // [r45-polish] The frames are at the very ends of the slats: 12 cm further
+    // in, an armrest went through the hip of whoever sat beside it.
+    for side in [-0.87f32, 0.87] {
         let o = Vec2::new(c, s) * side;
         let foot = |off: f32, y: f32, h: f32| Vec3::new(w.x + o.x + across.x * off, y + h * 0.5, w.y + o.y + across.y * off);
         // Front leg, back leg running up into the back rest, the seat
@@ -426,6 +439,51 @@ mod tests {
         let xs: Vec<f32> = g.detail_iter(Lod::Near).flat_map(|(_, m)| m.positions.iter().map(|p| p[0])).collect();
         let span = xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min);
         assert!(span > 1.4, "length along x: {span}");
+    }
+
+    /// [r45-polish] The bike beside someone is the one their neighbor rides:
+    /// as long and as high as the coarse one it takes over from, on the ground,
+    /// with round wheels.
+    #[test]
+    fn a_bike_up_close_is_the_one_riders_ride() {
+        let close = bicycle_close([0.4, 0.1, 0.1], false);
+        assert!(close.positions.len() < bicycle_close([0.4, 0.1, 0.1], true).positions.len(), "some have a basket");
+        let mut g = Geometry::default();
+        bicycle_local(&mut g, Bike::plain([0.4, 0.1, 0.1]));
+        let bounds = |ps: &mut dyn Iterator<Item = [f32; 3]>| ps.fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p.into()), hi.max(p.into())));
+        let (lo, hi) = bounds(&mut close.positions.iter().copied());
+        let (clo, chi) = bounds(&mut g.iter().flat_map(|(_, m)| m.positions.iter().copied()));
+        assert!(lo.y.abs() < 0.01 && (hi.z - lo.z - chi.z + clo.z).abs() < 0.12 && (hi.y - chi.y).abs() < 0.2, "{lo} to {hi}, the coarse one {clo} to {chi}");
+        assert!(lo.z < -0.8 && hi.z > 0.8 && hi.x - lo.x < 0.75, "along z: {lo} to {hi}");
+        // Corners of a tire's outer edge.
+        let at_rim = |p: &&[f32; 3]| (((p[2] - 0.53).hypot(p[1] - 0.34)) - 0.34).abs() < 1e-3;
+        let mut turns: Vec<i32> = close.positions.iter().filter(at_rim).map(|p| ((p[1] - 0.34).atan2(p[2] - 0.53) * 100.0).round() as i32).collect();
+        turns.sort_unstable();
+        turns.dedup();
+        assert!(turns.len() >= 20, "a tire of {} corners", turns.len());
+        assert!(close.indices.len() / 3 < 2_000, "{} triangles", close.indices.len() / 3);
+        assert!(close.aux.is_empty() && close.tangents.is_empty(), "nothing left of its rider's rig");
+    }
+
+    /// [r45-polish] Three sit on a bench, the outer two against its armrests,
+    /// not in them.
+    #[test]
+    fn the_armrests_leave_room_for_those_beside_them() {
+        use nd_sim::world::benches::{seat_positions, SEATS_PER_BENCH};
+        for yaw in [0.0f32, 0.7, -2.1] {
+            let mut g = Geometry::default();
+            bench(&mut g, Vec2::ZERO, yaw, [0.4; 3], [0.1; 3], false);
+            let along = Vec2::from_angle(yaw);
+            // (The sitters face across the bench.)
+            let seats = seat_positions(Vec2::ZERO, yaw + std::f32::consts::FRAC_PI_2);
+            assert_eq!(seats.len(), SEATS_PER_BENCH);
+            for (_, m) in g.detail_iter(Lod::Near).filter(|(s, _)| *s == Matte) {
+                for p in m.positions.iter().filter(|p| p[1] > 0.5) {
+                    let gap = seats.iter().map(|s| (s.dot(along) - Vec2::new(p[0], p[2]).dot(along)).abs()).fold(f32::MAX, f32::min);
+                    assert!(gap > 0.23, "an armrest {gap} m from the middle of a seat");
+                }
+            }
+        }
     }
 
     #[test]

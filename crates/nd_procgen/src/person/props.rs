@@ -86,6 +86,24 @@ pub(super) fn add(m: &mut MeshData, key: &NearKey, look: &Look, level: Level) {
     }
 }
 
+/// [r45-polish] A bike with nobody on it, as its rider rides it: the middle
+/// of its wheels over the origin, ahead along +x, the cranks level. With a
+/// `basket` or without.
+pub(crate) fn bicycle(paint: Rgb, basket: bool) -> MeshData {
+    let k = (0..3).map(|style| PersonKey { ride: true, style, ..PersonKey::default() }).find(|k| has_basket(k) == basket).unwrap_or_default();
+    let look = Look::of(&k, None);
+    let mut m = MeshData::default();
+    Build { m: &mut m, rig: &look.rig, fine: false }.bike(&k, paint);
+    pose::bake(&mut m, &pose::bones(&look.rig, &Act { doing: Doing::Ride, bike: crate::people::bike_scale(&k), ..Act::default() }));
+    m.tangents.clear();
+    m
+}
+
+/// Is there a basket on this rider's bike?
+fn has_basket(k: &PersonKey) -> bool {
+    !k.child && (k.fav[0] as u32 * 7 + k.skin as u32 + k.style as u32) % 3 == 0
+}
+
 // ── a helmet ─────────────────────────────────────────────────────────────────
 
 /// [r45] A full-face helmet on someone's head, in their bike's colors and one
@@ -892,7 +910,7 @@ impl Build<'_> {
         let (head_top, head_low) = (Vec3::new(0.375, 0.95, 0.0), Vec3::new(0.415, 0.79, 0.0));
         // A basket on some, right before the bars, held up from the axle; the
         // light is on its front, or on a bracket at the stem.
-        let basket = (!k.child && (k.fav[0] as u32 * 7 + k.skin as u32 + k.style as u32) % 3 == 0).then_some(Vec3::new(0.525, 0.93, 0.0));
+        let basket = has_basket(k).then_some(Vec3::new(0.525, 0.93, 0.0));
         let light = basket.map_or(Vec3::new(0.430, 0.985, 0.0), |c| c + Vec3::new(0.108, 0.060, 0.0));
         let frame = {
             let l = 0.2126 * paint[0] + 0.7152 * paint[1] + 0.0722 * paint[2];
