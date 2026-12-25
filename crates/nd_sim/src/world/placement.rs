@@ -92,7 +92,7 @@ impl World {
     /// up on plots an owner had bought).
     pub(crate) fn site_clear(&self, lid: LotId, rule: SiteRule) -> bool {
         let Some(l) = self.lots.get(lid) else { return false };
-        (rule.backland || !l.landlocked) && !self.estate.reserved.contains_key(&lid) && !self.services.is_rubble(lid) && self.back_lot_use(lid).is_none() && (rule.historic || !self.district_frozen(lid)) && !self.under_facility(l.center)
+        (rule.backland || !l.landlocked) && !self.estate.reserved.contains_key(&lid) && !self.services.is_rubble(lid) && self.back_lot_use(lid).is_none() && (rule.historic || !self.district_frozen(lid)) && !self.under_facility(l.center) && !self.sold_for_housing(l.center)
     }
 
     /// [r26-backlots] [`World::site_clear`] for a site that grows over its
@@ -105,7 +105,7 @@ impl World {
         if !self.back_lot_sellable(lid) {
             return self.site_clear(lid, rule);
         }
-        (rule.backland || !l.landlocked) && !self.estate.reserved.contains_key(&lid) && !self.services.is_rubble(lid) && (rule.historic || !self.district_frozen(lid)) && !self.under_facility(l.center)
+        (rule.backland || !l.landlocked) && !self.estate.reserved.contains_key(&lid) && !self.services.is_rubble(lid) && (rule.historic || !self.district_frozen(lid)) && !self.under_facility(l.center) && !self.sold_for_housing(l.center)
     }
 
     /// [review] A vacant lot something new may go on: nothing stands there
@@ -258,7 +258,7 @@ impl World {
     }
 
     /// An unzoned parcel with nothing on it, on open ground.
-    fn free_parcel(&self, i: usize) -> bool {
+    pub(super) fn free_parcel(&self, i: usize) -> bool {
         let p = &self.parcels.parcels[i];
         p.lot.is_none() && p.land_use.is_none() && !p.rough && !self.under_facility(p.center)
     }

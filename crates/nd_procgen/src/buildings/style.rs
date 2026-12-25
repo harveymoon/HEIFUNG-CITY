@@ -687,6 +687,18 @@ styles! {
     /// [r42-density] A podium of shops filling the plot, slender towers of
     /// apartments or offices on it (`nd_sim::podium`). Appended.
     PodiumTower { label: "podium tower", family: Spire, cluster: 0.8, draw: |g, c, r, _| podium::podium_tower(g, c, r) },
+    // -- [r46-estates] The designs of a housing estate, each put up four to
+    // twelve times (`buildings/housing/`). Appended. --
+    /// Hong Kong's cross-plan tower: a middle bay, slots for the pipes, wings.
+    EstateTower { label: "estate tower", family: Slab, cluster: 1.4, draw: |g, c, r, _| housing::tower(g, c, r) },
+    /// A long slab with galleries along its back.
+    EstateSlab { label: "estate slab block", family: Slab, cluster: 1.4, draw: |g, c, r, _| housing::slab(g, c, r) },
+    /// A walk-up of three stairs, balconies its owners glazed in.
+    EstateWalkup { label: "estate walk-up", family: Walkup, cluster: 1.4, draw: |g, c, r, _| housing::walkup(g, c, r) },
+    /// A luxury tower ringed with glass balconies, a lit crown.
+    EstateLuxe { label: "luxury estate tower", family: Luxury, cluster: 1.0, draw: |g, c, r, _| housing::luxe(g, c, r) },
+    /// The house of a subdivision, its garage beside it.
+    EstateHouse { label: "estate house", family: Special, cluster: 1.4, draw: |g, c, r, e| housing::house(g, c, r, e) },
 }
 
 impl Style {
@@ -714,6 +726,9 @@ impl Style {
 
     /// [lantern] Lantern Alley's styles.
     pub const LANTERN: [Style; 9] = [Style::LanternShophouse, Style::AlleyWalkups, Style::StallRows, Style::FoodCourt, Style::TeaHouse, Style::LanternMarket, Style::AlleyWorkshops, Style::BackKitchens, Style::LanternCompound];
+
+    /// [r46-estates] The designs of the housing estates (`housing`).
+    pub const ESTATES: [Style; 5] = [Style::EstateTower, Style::EstateSlab, Style::EstateWalkup, Style::EstateLuxe, Style::EstateHouse];
 
     /// [garden] The Garden Suburb's styles.
     pub const GARDEN: [Style; 7] = [Style::GardenHouse, Style::Bungalow, Style::CulDeSac, Style::ShoppingParade, Style::GardenCentre, Style::CornerCafe, Style::GardenManor];
@@ -818,6 +833,9 @@ impl Style {
             Form::MegaMall => Some(Style::MegaMall),
             Form::MegaBlock => Some(Style::MegaBlock),
             Form::PodiumTower => Some(Style::PodiumTower),
+            // (Which design: the estate's own, `housing::style_of`.)
+            Form::EstateBlock => Some(Style::EstateTower),
+            Form::EstateHouse => Some(Style::EstateHouse),
         }
     }
 
@@ -859,7 +877,7 @@ impl Style {
             || matches!(
                 self,
                 Style::BrickRow | Style::WarehouseLoft | Style::MillLofts | Style::BrickWorkshop | Style::CornerPub | Style::UnionHall | Style::LoftEstate
-                    | Style::WalledCity | Style::PencilTower | Style::PodiumTower
+                    | Style::WalledCity | Style::PencilTower | Style::PodiumTower | Style::EstateTower | Style::EstateSlab | Style::EstateWalkup
                     | Style::LedgeHouse | Style::PrairieHall | Style::HillChapel | Style::SkySlab | Style::FanLibrary | Style::CultureHouse
                     | Style::Smelter | Style::Feedlot | Style::ChemicalWorks
             )

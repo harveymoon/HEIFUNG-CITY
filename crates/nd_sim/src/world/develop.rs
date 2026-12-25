@@ -103,7 +103,8 @@ impl World {
             if b.parking_used > b.parking_peak {
                 b.parking_peak = b.parking_used;
             }
-            if b.construction.is_some() {
+            // [r46-estates] (Not the blocks of an estate nobody is building.)
+            if b.construction.as_ref().is_some_and(|c| !c.held) {
                 sites += 1;
                 let (homes, jobs) = b.planned_capacity();
                 homes_building += homes as u32;
@@ -851,6 +852,10 @@ impl World {
         // itself (`refresh_beach_list`), with no building site.
         let vacant: Vec<LotId> = self.lots.iter().filter(|(id, l)| (l.building.is_none() || self.rezoned_park(l).is_some()) && !l.shore.beach && self.site_clear(*id, SiteRule::STREET)).map(|(id, _)| id).collect();
         if vacant.is_empty() {
+            return;
+        }
+        // [r46-estates] A developer of estates has the first pick of it.
+        if self.housing_first_pick(&vacant) {
             return;
         }
         let mut built = 0;

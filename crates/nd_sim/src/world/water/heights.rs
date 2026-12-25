@@ -383,7 +383,7 @@ impl World {
                 pad_at.insert(id, old);
             }
         }
-        GroundJob { locked, pad_at, half: self.ground_half(), whole: crate::roads::full_rebuild() }
+        GroundJob { locked, pad_at, estates: self.housing_gardens(), half: self.ground_half(), whole: crate::roads::full_rebuild() }
     }
 
     /// [r33-edit] The ground for the roads and lots as they stand
@@ -395,6 +395,14 @@ impl World {
 
     /// [r33-edit] The ground built (`ground_for`) put in place.
     pub(in crate::world) fn set_ground(&mut self, built: crate::landscape::Ground) {
+        // [r46-estates] The ground of an estate is drawn with its blocks.
+        let key = |g: &crate::landscape::Ground, l: LotId| g.graded.get(&l).map(|g| g.key());
+        let mut graded: Vec<LotId> = built.graded.keys().chain(self.ground.graded.keys()).copied().filter(|l| key(&built, *l) != key(&self.ground, *l)).collect();
+        graded.sort_unstable();
+        graded.dedup();
+        for bid in graded.into_iter().filter_map(|l| self.lots.get(l)?.building) {
+            self.events.push(SimEvent::BuildingChanged(bid));
+        }
         crate::prof!("gb.set", self.ground.set(built));
         // [attractions] A pleasure pier's deck is walked on over the water.
         self.add_pier_decks();
@@ -811,6 +819,8 @@ pub const BENCH_LEG: f32 = 40.0;
 pub(in crate::world) struct GroundJob {
     locked: Vec<LotId>,
     pad_at: HashMap<LotId, f32>,
+    /// [r46-estates] The housing estates' plots, each estate one ground.
+    estates: Vec<crate::landscape::Garden>,
     half: f32,
     /// Graded whole (tests and probes: `roads::set_full_rebuild`, read on
     /// the thread that asked).
@@ -821,5 +831,5 @@ pub(in crate::world) struct GroundJob {
 /// be graded on a thread beside work on the rest of the world.
 pub(in crate::world) fn ground_of(job: &GroundJob, prev: &crate::landscape::Ground, land: &crate::versioned::Versioned<crate::landscape::Landscape>, roads: &RoadNetwork, road_z: &[f32], road_inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>) -> crate::landscape::Ground {
     // [r33-edit] (Step 6.3) Regraded only where its inputs changed.
-    crate::landscape::Ground::build_from(Some(prev).filter(|_| !job.whole), land.version(), land, roads, road_z, road_inner, lots, job.half, &job.locked, &job.pad_at)
+    crate::landscape::Ground::build_from(Some(prev).filter(|_| !job.whole), land.version(), land, roads, road_z, road_inner, lots, job.half, &job.locked, &job.pad_at, &job.estates)
 }

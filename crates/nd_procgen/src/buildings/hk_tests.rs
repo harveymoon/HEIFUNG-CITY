@@ -144,6 +144,17 @@ fn detail_layers_follow_the_base() {
     assert!(g.detail_iter(Lod::Near).all(|(s, _)| s.worn().is_none()), "unweathered surface left in the near layer");
 }
 
+/// [r46-estates] A lamp post set on its pad gives its light from its lantern.
+#[test]
+fn a_lamps_light_goes_up_with_its_post() {
+    let mut g = Geometry::default();
+    parts::lamp_post_world(&mut g, Vec2::new(2.0, 1.0), 3.6, [1.0, 0.9, 0.7]);
+    crate::terrain::raise_geometry(&mut g, 13.0);
+    let bowl = g.get(crate::surface::Surface::Glow).positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+    assert_eq!(g.lamps.len(), 1);
+    assert!((bowl - g.lamps[0].y).abs() < 0.3, "light at {}, lantern at {bowl}", g.lamps[0].y);
+}
+
 /// Every vertex of a geometry, base and detail layers, as (lot-local
 /// point, height).
 fn all_points(g: &Geometry, f: &Frame) -> Vec<(Vec2, f32)> {

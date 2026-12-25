@@ -20,9 +20,10 @@ pub fn about(w: &World, id: BuildingId) -> Option<(String, String)> {
         let then = if d.clear_lot { "The lot is left vacant once the rubble is hauled away." } else { "A new building goes up once the rubble is hauled away." };
         return Some((what, format!("Stripped out and being pulled down: the power is off and nobody lives or works here any more. {then}")));
     }
-    if b.construction.is_some() && w.placed_as(id).is_none() {
+    if let Some(c) = b.construction.as_ref().filter(|_| w.placed_as(id).is_none()) {
         let noun = b.business().map_or_else(|| format!("{} building", b.land_use.label().to_lowercase()), |z| z.kind.label().to_string());
-        return Some((format!("{} going up.", capitalise(&a(&noun))), "A building site: only the crew works here. Its homes, jobs and lights come when it is finished.".into()));
+        let (how, who) = if c.held { (", not finished yet", "where nobody works for now") } else { (" going up", "where only the crew works") };
+        return Some((format!("{}{how}.", capitalise(&a(&noun))), format!("A building site {who}. Its homes, jobs and lights come when it is finished.")));
     }
     if b.land_use == LandUse::Park {
         let beach = w.lots.get(b.lot).is_some_and(|l| l.shore.beach);

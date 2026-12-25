@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::services::{Placeable, ServiceKind};
-use crate::world::test_util::{finish_all, rect, run, TestCity};
+use crate::world::test_util::{finish_all, move_in, rect, run, TestCity};
 
 const T: f32 = crate::roads::TUNNEL_DEPTH;
 
@@ -301,24 +301,6 @@ fn homes_and_a_park() -> World {
     }
     finish_all(&mut w);
     w
-}
-
-/// A household of two with work-sized incomes in `home`.
-fn move_in(w: &mut World, home: BuildingId) -> HouseholdId {
-    let at = w.building_entrance(home).unwrap();
-    let hid = w.households.insert(Household { members: Vec::new(), home: Some(home), money: 500.0, groceries: 10.0, rent_stress_days: 0, moved_day: 0, notice: None });
-    for k in 0..2 {
-        let mut c = Citizen::newcomer(format!("Reyes {k}"), 40 + k, 40, Some(home), Some(hid), at, 0);
-        c.income = 150.0;
-        c.inside = Some(home);
-        c.activity = Activity::AtHome;
-        c.next_decision_tick = u64::MAX;
-        let id = w.citizens.insert(c);
-        w.households[hid].members.push(id);
-        w.buildings[home].residents.push(id);
-    }
-    w.buildings[home].households.push(hid);
-    hid
 }
 
 /// (B11, B6) What the plan lists for a buy-out is what implementing

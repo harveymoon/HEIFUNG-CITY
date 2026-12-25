@@ -101,7 +101,7 @@ prop from the library. Don't add a private fade or a private bike.
 | Murals and gardens | `nd_procgen::social`, `render/social.rs` | murals (base), garden beds (base), plants and water butt | plants Near | merged per 4-chunk cell |
 | Undercroft | `nd_procgen::undercroft`, `render/undercroft.rs` | market bays under the decks | their Mid/Near layers | one set |
 | Skid row | `nd_procgen::society`, `render/society.rs` | camps, RVs, trash | base (see todo) | merged per cell |
-| Street look | `render/street_look.rs` | real lamp lights (nearest the view, 320 m reach), ground light pools, wet roads | lights: own pool by count, not a detail band | |
+| Street look | `render/street_look.rs` | real lamp lights (nearest the view, 320 m reach; [r46-estates] the lamp posts on lots too, dimmer), ground light pools, wet roads | lights: own pool by count, not a detail band | |
 | Worn paths | `render/foot_wear.rs` | worn-ground masks on soft ground and paving | none (a texture) | a sheet per tile |
 | Vehicles [r17-cars] [r45-cars] | `nd_procgen::vehicles` (far), `vehicle_near*.rs` (near and closest); `render/vehicles.rs`, `render/close_cars.rs`, `render/car_paint.rs` | every moving, parked, waiting and towed vehicle | its own ranges: the closest model within about 34 m (`close_cars::reach`), the near model to 90 m (`near_range`), the far one beyond, cross-faded | one mesh per variant and model, one paint material for all bodies and one for all panes: Bevy batches each variant |
 | Bridges over water [r42-bridges] | `nd_procgen::bridges`, `render/landscape.rs works_geometry` | decks, beams, piers and footings, trusses, arches, towers, cables, hangers, bulbs and neon in the base; middle rails, gussets, cross bracing Mid; rail posts, joints, bearings, fenders, ladders, cable clamps Near | base, Mid, Near | cells of about 110 m along each bridge (a band is measured to a mesh's middle) |
@@ -2247,6 +2247,11 @@ one rule for every style:
   parts with it; accents keep their color. No vertex is added.
 - **Dirt**: `weathering::building_grime` (age, condition, tier, use) times the
   building's own upkeep darkens and browns the walls as a whole.
+- **A housing estate is one building to this rule** [r46-estates]: its blocks share
+  a style, a coat and a paintwork entry under the design's seed
+  (`World::looks_seed`), picked against everything outside the estate. Its styles
+  (`Style::EstateTower` and sisters) have a menu of pale tile and paint of their
+  own (`ESTATES`). See `housing_estates.md`.
 - **To add a finish**: a line in a menu. A style needs nothing. Services,
   landmarks, plants and previews (no coat in the `Extras`) keep the
   generator's colors.

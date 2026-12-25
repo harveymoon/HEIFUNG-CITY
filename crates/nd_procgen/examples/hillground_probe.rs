@@ -98,8 +98,7 @@ impl Tris {
 /// The floor of the lot at `p` (its pad, or its step's), if on one.
 fn lot_floor_at(w: &World, p: Vec2) -> Option<f32> {
     let id = w.parcels.at(p).and_then(|i| w.parcels.parcels.get(i)).and_then(|q| q.lot)?;
-    let (pad, step) = nd_procgen::lot_ground::lot_floor(w, id)?;
-    Some(step.map_or(pad, |s| s.pad_at(p, pad)))
+    Some(nd_procgen::lot_ground::lot_floor(w, id)?.at(p))
 }
 
 fn main() {

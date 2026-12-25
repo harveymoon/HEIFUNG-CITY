@@ -197,6 +197,11 @@ pub enum Form {
     /// [r42-density] A podium of shops filling the plot with a slender tower
     /// of apartments or offices on it (`crate::podium`).
     PodiumTower,
+    /// [r46-estates] One of a housing estate's apartment blocks, the same as
+    /// the rest of them (`crate::housing`, `Plot::housing`).
+    EstateBlock,
+    /// [r46-estates] ... or one of its houses.
+    EstateHouse,
 }
 
 impl Form {
@@ -213,7 +218,14 @@ impl Form {
             Form::MegaMall => "mega-mall",
             Form::MegaBlock => "mega-block",
             Form::PodiumTower => "podium tower",
+            Form::EstateBlock => "estate block",
+            Form::EstateHouse => "estate house",
         }
+    }
+
+    /// [r46-estates] One of an estate's buildings (`crate::housing`).
+    pub fn is_housing(self) -> bool {
+        matches!(self, Form::EstateBlock | Form::EstateHouse)
     }
 
     /// [malls] A strip mall, mall or mega-mall: shops let as units.
@@ -315,6 +327,9 @@ pub struct Plot {
     /// [megablocks] A mega-corp's arcology: its plan and its tallies.
     #[serde(default)]
     pub megablock: Option<crate::megablock::MegaBlock>,
+    /// [r46-estates] The housing estate it is a block of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub housing: Option<crate::housing::HousingPlot>,
 }
 
 impl Plot {
@@ -954,6 +969,13 @@ pub struct EstateMarket {
     /// (`World::waits_for_tower`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tower_waits: BTreeMap<LotId, u64>,
+    /// [r46-estates] Housing estates: one developer, one design, many
+    /// buildings (`crate::housing`, `World::daily_housing`), and what became
+    /// of them all.
+    #[serde(default, skip_serializing_if = "SlotMap::is_empty")]
+    pub housing: SlotMap<crate::housing::HousingId, crate::housing::HousingEstate>,
+    #[serde(default, skip_serializing_if = "crate::housing::HousingLog::is_empty")]
+    pub housing_log: crate::housing::HousingLog,
 }
 
 /// [r25-dense] A block that would not sell to a tower's site.

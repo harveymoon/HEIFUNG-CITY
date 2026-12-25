@@ -325,6 +325,22 @@ const SHELLS: &[Finish] = &[
     f(Panel, 0xECDCE4, 0x948CA4, 0.80),
 ];
 
+/// [r46-estates] Housing estates in the Chinese looks: mosaic tile and paint
+/// in the pale colors a developer orders by the ton, a stronger one now and
+/// then.
+const ESTATES: &[Finish] = &[
+    f(Tile, 0xE4DCC6, 0x7C95A0, 1.00),
+    f(Tile, 0xDDC2B2, 0x86949A, 0.90),
+    f(Tile, 0xE6E4DC, 0x7F98A8, 1.00),
+    f(Plaster, 0xE2CC98, 0x7F908E, 0.80),
+    f(Tile, 0xBFD0BC, 0x768A87, 0.70),
+    f(Tile, 0xBECDD6, 0x7990A0, 0.80),
+    f(Plaster, 0xD8B596, 0x7F8888, 0.70),
+    f(Plaster, 0xC9C6BC, 0x7C8890, 0.90),
+    f(Tile, 0xCDA08C, 0x7F8888, 0.45),
+    f(Tile, 0xB9B08E, 0x7F908E, 0.50),
+];
+
 /// The finishes a building may wear, by its district look where that has
 /// materials of its own, else by its style's family; empty: it keeps the
 /// generator's colors (see the file's header).
@@ -342,6 +358,9 @@ pub fn menu(style: Style, look: Option<Look>, land_use: LandUse) -> &'static [Fi
     }
     if Style::CAPSULE.contains(&style) {
         return SHELLS;
+    }
+    if matches!(style, Style::EstateTower | Style::EstateSlab | Style::EstateWalkup) {
+        return ESTATES;
     }
     let works = matches!(family, Family::Heavy | Family::Logistics | Family::Farm);
     match look {

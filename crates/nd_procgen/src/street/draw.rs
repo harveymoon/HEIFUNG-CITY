@@ -432,7 +432,7 @@ pub fn generate_street(inp: &StreetInput) -> Geometry {
 
 /// [r45-raised] What the raised streets among them stand on, alone.
 pub fn street_decks(inp: &StreetInput) -> Geometry {
-    street_cells(inp, None, f32::INFINITY, None, &|| false, |c| c.decks).and_then(|mut cells| cells.pop()?.done).unwrap_or_default()
+    street_cells(inp, None, f32::INFINITY, false, None, &|| false, |c| c.decks).and_then(|mut cells| cells.pop()?.done).unwrap_or_default()
 }
 
 /// [r25-walled] [`generate_street`] with the district stories' street kits

@@ -1836,6 +1836,10 @@ Citizens are rendered from their simulated positions every frame.
   New buildings are capped at two floors plus one per ten neighbouring floors within 150 m,
   so high-rises appear only where the block is already dense; the land market below caps
   them again by pressure.
+  [r46-estates] *Housing estates*: in the Hong Kong and Chinese looks, on luxury streets and in
+  suburbs a developer lays out 4 to 12 plots side by side anew and puts the same building on every
+  one, a few at a time, from the money its homes bring in before they are built; it can run out.
+  Within limits by district and city, open ground first: `housing_estates.md`.
 - **The land market** (`nd_sim::estate`, `world/estate/`, [land]). *Pressure*: every hour
   (:13) each 64 m cell counts the people present (walkers twice: they are also moving
   through) and the cars in it, folded into a running average (half a day to rise, two days
@@ -2903,8 +2907,9 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   - *living costs*: the half spent away (power, phone, insurance, things bought from away); food
     bought away by those living rough (*shopping*).
   - *upkeep*: owners' upkeep of what they let; the air taxis' running costs.
-  - *mortgages* (repayments to the banks, residents' and corps'), *bank loans* to corps,
-    *property sales* paid by a buyer's bank or for a corp's HQ or mega-block site and works,
+  - *mortgages* (repayments to the banks, residents' and corps'), *bank loans* to corps and
+    housing estates [r46-estates], *property sales* paid by a buyer's bank (every home an estate
+    sells off the plan) or for a corp's HQ or mega-block site and works,
     *profits paid out* by out-of-town developers, *investment* by investors from away (tower
     developers, the elite, stakes), *building work* by firms and makers away.
   - *cars and bikes* from makers away; *private fares* of visitors; *private fees*: shipping lines
@@ -3548,7 +3553,8 @@ trait MindProvider {
   (`TerrainProbe`: the drawn heights, the mesh's own diagonals, split at every cell edge) or down
   to a lower cut neighbour's floor (the higher lot draws the step). A side under 1 m is an earth
   face; taller it is a retaining wall with a coping, faced by lot in board-formed concrete, stone or
-  Hong Kong's shotcrete "chunam" with rows of weep holes. The sim's own retaining walls
+  Hong Kong's shotcrete "chunam" with rows of weep holes (the plots of an estate are one lot to
+  this rule [r46-estates]). The sim's own retaining walls
   (`Ground::retaining`) run their face down to the lowest drawn ground in front of them (a wall
   holding the hill back up to the highest), so none hangs over a gap. A lot's earth or gravel fill
   lies on its pad (the back pad behind a step). Cutting walls: a lone 4 m piece between gaps is not drawn, nor a
@@ -3573,7 +3579,7 @@ trait MindProvider {
   in a wall (stations where the coping would lie on another way) is walled over with a thin
   coping (`BRIDGE_GAP`), and a run still under 8 m (`SHORT_RUN`) not carried on by the next held
   way's wall is drawn as a skirt flush with the ground (no loose blocks with end faces at a
-  junction's corners). Ground vertices held under a street are held at its height abreast, then
+  junction's corners). Ground vertices held under a street (or a railway's bed [r46-estates]) are held at its height abreast, then
   lowered by what a triangle around them still stands over a street [r44-bends]
   (`TerrainProbe::pressed`: in a bend, a sag, at the foot of a ramp or where a street leaves its
   bench the chord between two held vertices stood over the asphalt; lowering every vertex to the

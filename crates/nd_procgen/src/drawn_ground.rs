@@ -30,6 +30,7 @@
 
 use crate::holes::HoleSet;
 use glam::Vec2;
+use nd_sim::landscape::LotFloor;
 use nd_sim::World;
 use std::sync::{Arc, RwLock};
 
@@ -45,7 +46,7 @@ pub struct DrawnGround {
     holes: HoleSet,
     /// Every levelled lot's outline and floor (`lot_ground::lot_floor`),
     /// binned by 32 m square.
-    lots: Vec<(Vec<Vec2>, f32, Option<nd_sim::landscape::PadStep>)>,
+    lots: Vec<(Vec<Vec2>, LotFloor)>,
     lot_bins: std::collections::HashMap<(i32, i32), Vec<u32>>,
     /// The world it was drawn for: its landscape's version base (a loaded
     /// or new city has a new one; the sim thread's copies keep it) and its
@@ -99,9 +100,9 @@ impl DrawnGround {
         let mut lots: Vec<u32> = (b(lo.y)..=b(hi.y)).flat_map(|j| (b(lo.x)..=b(hi.x)).map(move |i| (i, j))).filter_map(|k| self.lot_bins.get(&k)).flatten().copied().collect();
         lots.sort_unstable();
         lots.dedup();
-        for (poly, pad, step) in lots.iter().map(|&k| &self.lots[k as usize]) {
+        for (poly, floor) in lots.iter().map(|&k| &self.lots[k as usize]) {
             poly.iter().for_each(|p| point(p).hash(&mut h));
-            (pad.to_bits(), step.map(|s| s.back.to_bits())).hash(&mut h);
+            (floor.pad.to_bits(), floor.step.map(|s| s.back.to_bits()), floor.grade.as_ref().map(|g| g.key())).hash(&mut h);
         }
         for k in self.holes.near((lo, hi)) {
             self.holes.holes[k as usize].iter().for_each(|p| point(p).hash(&mut h));
@@ -128,13 +129,14 @@ impl DrawnGround {
         let b = |v: f32| (v / LOT_BIN).floor() as i32;
         let v = self.lot_bins.get(&(b(p.x), b(p.y)))?;
         let mut inside = None;
-        for (poly, pad, step) in v.iter().map(|&k| &self.lots[k as usize]) {
+        for (poly, floor) in v.iter().map(|&k| &self.lots[k as usize]) {
             let edge = (0..poly.len()).any(|i| nd_sim::roads::project_on_segment(p, poly[i], poly[(i + 1) % poly.len()]).1.distance(p) < LOT_EDGE);
             if edge {
-                return Some(None);
+                // (A shared ground runs on from one plot to the next.)
+                return Some(floor.grade.as_ref().map(|g| g.at(p)));
             }
             if inside.is_none() && nd_sim::geom::point_in_polygon(p, poly) {
-                inside = Some(step.map_or(*pad, |s| s.pad_at(p, *pad)));
+                inside = Some(floor.at(p));
             }
         }
         inside.map(Some)
@@ -236,7 +238,7 @@ const LOT_EDGE: f32 = 0.25;
 /// The levelled lots as `lot_ground` floors them: every lot with a pad but
 /// a bare park or a strip mine's pit.
 #[allow(clippy::type_complexity)]
-fn lot_floors(w: &World) -> (Vec<(Vec<Vec2>, f32, Option<nd_sim::landscape::PadStep>)>, std::collections::HashMap<(i32, i32), Vec<u32>>) {
+fn lot_floors(w: &World) -> (Vec<(Vec<Vec2>, LotFloor)>, std::collections::HashMap<(i32, i32), Vec<u32>>) {
     let mut lots = Vec::new();
     let mut bins: std::collections::HashMap<(i32, i32), Vec<u32>> = std::collections::HashMap::new();
     if !w.relief || w.landscape.is_flat() {
@@ -248,7 +250,7 @@ fn lot_floors(w: &World) -> (Vec<(Vec<Vec2>, f32, Option<nd_sim::landscape::PadS
         if l.polygon.len() < 3 || (l.building.is_none() && l.park.is_some()) || pits.contains(&id) {
             continue;
         }
-        let Some((pad, step)) = crate::lot_ground::lot_floor(w, id) else { continue };
+        let Some(floor) = crate::lot_ground::lot_floor(w, id) else { continue };
         let (lo, hi) = nd_sim::geom::bounds(&l.polygon);
         let k = lots.len() as u32;
         for j in b(lo.y)..=b(hi.y) {
@@ -256,7 +258,7 @@ fn lot_floors(w: &World) -> (Vec<(Vec<Vec2>, f32, Option<nd_sim::landscape::PadS
                 bins.entry((i, j)).or_default().push(k);
             }
         }
-        lots.push((l.polygon.clone(), pad, step));
+        lots.push((l.polygon.clone(), floor));
     }
     (lots, bins)
 }
@@ -410,7 +412,7 @@ mod tests {
         // Lots: the floor, also where the sim's raster slopes to the edge.
         let mut lots = 0;
         for (id, l) in w.lots.iter() {
-            let Some((pad, None)) = crate::lot_ground::lot_floor(&w, id) else { continue };
+            let Some(LotFloor { pad, step: None, grade: None }) = crate::lot_ground::lot_floor(&w, id) else { continue };
             if l.park.is_some() || l.polygon.len() < 3 {
                 continue;
             }

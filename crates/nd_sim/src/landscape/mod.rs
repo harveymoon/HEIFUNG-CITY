@@ -28,6 +28,7 @@ pub mod cliffs;
 pub mod far;
 mod features;
 mod generate;
+mod grade;
 mod noise;
 mod params;
 mod raster;
@@ -41,6 +42,7 @@ pub mod tiles;
 
 pub use built_ground::*;
 pub use features::*;
+pub use grade::*;
 pub use noise::*;
 pub use params::*;
 use raster::*;

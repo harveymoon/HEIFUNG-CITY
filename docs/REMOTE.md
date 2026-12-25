@@ -124,7 +124,7 @@ the replies back. So:
 Every example is the POST body; the reply always carries `"ok"`.
 
 **Other names.** Some commands answer to other names as well (`help` lists them under `aliases`):
-`add_interchange` (`interchange`); `airlift` (`chinook`); `tracks` (`gravel_roads`); `pave` (`pave_track`); `military` (`military_base`, `army_base`); `audio` (`sound`); `building_notes` (`notes`); `bus_lane` (`bus_lanes`); `cable` (`cable_car`, `gondola`, `cablecar`); `campus` (`university`); `city_name` (`city_identity`); `city_story` (`citystory`); `cleanup` (`clean_up`); `committee_meeting` (`meeting`); `connectivity` (`stranded`, `no_route`); `containers` (`boxes`); `corps` (`corp`, `megacorp`); `crosswalk` (`crosswalks`); `dirt_at` (`contamination_at`); `district` (`districts`); `estate` (`land_market`); `favourite` (`favorite`); `foot_wear` (`worn_paths`); `frame_stats` (`frames`); `get` (`dump`); `graphics` (`quality`); `grounds_junctions` (`park_junctions`); `heat_vision` (`heat`); `islands` (`ferry_islands`); `ledger` (`money`, `books`); `level_crossings` (`level_crossing`, `crossings`, `rail_crossings`); `lot_memory` (`what_stood_here`, `lot_history`); `megablock` (`megablocks`, `arcology`); `photo_mode` (`photo`); `pressure` (`pressures`); `pressure_where` (`show_where`); `replay` (`trip_replay`); `road_use` (`set_road`, `road_edit`); `roads` (`road_condition`, `road_budget`); `shore` (`waterfront`); `skyline` (`towers`, `height_limit`); `stadium_game` (`game_day`); `street_events` (`nights`); `subway` (`metro`); `talk` (`chat`); `taxes` (`tax`); `tiles` (`land_tiles`); `timetable` (`timetables`, `schedule`); `tolls` (`toll`); `tourism` (`tourists`); `tow_car` (`tow`, `boot`); `food_trucks` (`trucks`, `street_vendors`); `boats` (`private_boats`); `under_decks` (`undercroft`, `bays`); `walk_crossings` (`crossing_use`); `walk_networks` (`walknets`, `pedestrian_networks`); `widen_roundabout` (`widen_ring`); `yards` (`out_front`, `yard_props`); `zoom_to` (`zoom`).
+`add_interchange` (`interchange`); `airlift` (`chinook`); `tracks` (`gravel_roads`); `pave` (`pave_track`); `military` (`military_base`, `army_base`); `audio` (`sound`); `building_notes` (`notes`); `bus_lane` (`bus_lanes`); `cable` (`cable_car`, `gondola`, `cablecar`); `campus` (`university`); `city_name` (`city_identity`); `city_story` (`citystory`); `cleanup` (`clean_up`); `committee_meeting` (`meeting`); `connectivity` (`stranded`, `no_route`); `containers` (`boxes`); `corps` (`corp`, `megacorp`); `crosswalk` (`crosswalks`); `dirt_at` (`contamination_at`); `district` (`districts`); `estate` (`land_market`); `favourite` (`favorite`); `foot_wear` (`worn_paths`); `frame_stats` (`frames`); `get` (`dump`); `graphics` (`quality`); `grounds_junctions` (`park_junctions`); `heat_vision` (`heat`); `housing` (`housing_estate`, `housing_estates`); `islands` (`ferry_islands`); `ledger` (`money`, `books`); `level_crossings` (`level_crossing`, `crossings`, `rail_crossings`); `lot_memory` (`what_stood_here`, `lot_history`); `megablock` (`megablocks`, `arcology`); `photo_mode` (`photo`); `pressure` (`pressures`); `pressure_where` (`show_where`); `replay` (`trip_replay`); `road_use` (`set_road`, `road_edit`); `roads` (`road_condition`, `road_budget`); `shore` (`waterfront`); `skyline` (`towers`, `height_limit`); `stadium_game` (`game_day`); `street_events` (`nights`); `subway` (`metro`); `talk` (`chat`); `taxes` (`tax`); `tiles` (`land_tiles`); `timetable` (`timetables`, `schedule`); `tolls` (`toll`); `tourism` (`tourists`); `tow_car` (`tow`, `boot`); `food_trucks` (`trucks`, `street_vendors`); `boats` (`private_boats`); `under_decks` (`undercroft`, `bays`); `walk_crossings` (`crossing_use`); `walk_networks` (`walknets`, `pedestrian_networks`); `widen_roundabout` (`widen_ring`); `yards` (`out_front`, `yard_props`); `zoom_to` (`zoom`).
 
 `help` is checked against the dispatcher by a unit test (`remote::dispatch_tests`): every command
 it runs is documented in `help` or named as an alias, and nothing else is. [r16-docs] And this file
@@ -825,7 +825,7 @@ revenue}). Saves from before this keep their booths with the new books empty.
 All money in the sim lives in accounts and moves only by one door (`World::transfer`), so nothing is
 made or lost in town: every household's purse, every citizen's pocket, every business's till, every
 property owner (firms, developers, residents' property companies, mega-corps' cash, the university's
-funds), the tower developers, every tourist's wallet, the air taxi company, the independent landlords
+funds), the tower developers, every housing estate's own books [r46-estates], every tourist's wallet, the air taxi company, the independent landlords
 (one pool for the buildings no owner record holds), the city treasury and one **outside world**
 (wages earned out of town, imports and exports, visitors' money, owners out of town). Balances are
 exact (whole 1/10000 dollars); the sum of every balance and the outside world is always zero.
@@ -838,7 +838,7 @@ changes: tick, account, amount, the last kind it booked), `today` and `yesterday
 kind's total, how much came `from_outside` and went `to_outside`), `days_kept` (60 days are saved).
 
 - `{account: "household 12:3"}` (also `"person ID"`, `"business ID"` with the building's id,
-  `"owner ID"`, `"tourist ID"`, `"tower N"`, `"treasury"`, `"outside"`, `"landlords"`, `"airline"`):
+  `"owner ID"`, `"tourist ID"`, `"tower N"`, `"estate ID"` (a housing estate), `"treasury"`, `"outside"`, `"landlords"`, `"airline"`):
   `balance`, `class`, `name`, `open`, and `recent` (the account's last 50 moves, 24 for a person or
   tourist, newest first: tick, when, kind, other account and its name, amount: + in, - out). Not
   saved: after a load the rings start empty.
@@ -1659,6 +1659,31 @@ inside_share_yesterday, inside_total}, jobs_moved_inside_total, `tenants` [{id, 
 ```json
 {"cmd": "megablock", "action": "force", "progress": 0.6}
 {"cmd": "megablock", "action": "force"}
+```
+
+### Housing estates [r46-estates]
+
+A developer's estate: one building, 4 to 12 times over, on plots side by side laid out anew, with a
+shared garden, a gate with its name and shops along the street (`docs/housing_estates.md`).
+`inspect {building}` carries `housing` (null otherwise): estate, name, block, blocks, firm, state, shops.
+
+`housing {action?}` (also `housing_estate`, `housing_estates`):
+
+| action | fields | reply |
+| --- | --- | --- |
+| `list` (default) | | `estates` [{id, name, firm, taken_over_from, state (`clearing`, `selling`, `building`, `stopped`, `finished`, `empty`), phase, phases, pos, gate, facing, `design` {plan, look, tier, floors, same}, homes, homes_standing, homes_lived_in, `sales` {sold, a_day, price, money, ground, loan, city, families_waiting, stopped_day, stops}, `city_can` {finish_for, pull_down_for} (null while it does well), started_day, finished_day, `blocks` [{no, phase, at, building, progress, waits, homes, households}], site}], `city` and `districts` [{id, name, tally}] {plots, estate_plots, share}, `log`, `rules` |
+| `pay_to_finish` | `id` | the city pays for the rest of one that stands still, as the button on its card does; `done`, `estate` |
+| `pull_down` | `id` | the city pulls down what stands unfinished or empty of it; `done`, `estate` |
+| `start` | `near`? [x,y], `radius`? (300), `plan`? (`tower`, `slab`, `walkup`, `luxe`, `house`), `bar`? what may stand on the ground (`empty`, `old` low houses, `any`), `most`? blocks, `seed`? | dev: an estate here now, its ground cleared at once; `started` |
+| `finish` | `id`, `phase`? | dev: its blocks (up to the end of that phase) stand finished; `estate` |
+| `raise` | `id`, `progress`? 0..1 (0.5) | dev: the builders are at its phase and its blocks have come so far (then `break` it to see a ruin); `estate` |
+| `people` | `id`, `share`? (0.9) | dev: families of the town move into its finished blocks; `families`, `estate` |
+| `break` | `id` | dev: its money is gone, work stops now; `estate` |
+| `ground` | `near`, `radius`?, `plan`?, `bar`? | dev: why there is no room for one here: `plots` (how many, and what keeps the others), `groups` side by side [{at, plots, m2, ways, wrong}] |
+
+```json
+{"cmd": "housing", "action": "start", "near": [325, -414], "radius": 400, "plan": "tower", "most": 8}
+{"cmd": "housing", "action": "finish", "id": "0:1", "phase": 2}
 ```
 
 ### Skyline: skyscrapers, supertalls, megatalls [supertall]

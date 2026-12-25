@@ -35,6 +35,8 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     if ui.ctx().data_mut(|d| d.remove_temp::<bool>(rush_id)).unwrap_or(false) {
         let _ = sim.world.rush_civic_site(id);
     }
+    // [r46-estates] What the player asked for on an estate's section.
+    super::housing::answer(ui, sim, id);
     // [r34-offroad] The military base's Upgrade, clicked last frame.
     let up = super::military::upgrade_key(sim.generation, id);
     if ui.ctx().data_mut(|d| d.remove_temp::<bool>(up)).unwrap_or(false) {
@@ -204,6 +206,11 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
 
     // ── Sections ──
     let mut pick: Option<Selection> = None;
+    // [r46-estates] A block of a housing estate: the whole estate.
+    if let Some(b) = super::housing::section(ui, w, sim.generation, id) {
+        *selection = Selection::Building(b);
+        return;
+    }
     // [pt-growth] A demolition or a building site: how far, when, why.
     let next = w.site_plan(id).and_then(|p| p.next);
     if b.demolition.is_some() || b.construction.is_some() {
@@ -511,7 +518,13 @@ fn building_status(w: &nd_sim::World, id: nd_sim::BuildingId, b: &nd_sim::Buildi
         return (format!("Being demolished: {:.0}%", d.progress * 100.0), Some(egui::Color32::from_rgb(230, 140, 100)));
     }
     if let Some(c) = &b.construction {
-        let why = if c.blocked.is_some() { ", on hold" } else if c.waiting_for_materials() { ", waiting for materials" } else { "" };
+        let why = if c.held {
+            // [r46-estates] An estate's block before its phase, or out of money.
+            return (match w.housing_holdup(id).0 {
+                "phase" => "A building site that waits for its phase".into(),
+                _ => format!("Work stopped at {:.0}%", c.progress * 100.0),
+            }, Some(WARN));
+        } else if c.blocked.is_some() { ", on hold" } else if c.waiting_for_materials() { ", waiting for materials" } else { "" };
         return (format!("Under construction: {:.0}%{why}", c.progress * 100.0), Some(GOLD));
     }
     if let Some(bz) = &b.business() {
@@ -615,7 +628,10 @@ fn construction_lines(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Building
     }
     // [r19-qa2] The bar says only how far; when and why on the line under it.
     ui.add(egui::ProgressBar::new(c.progress).desired_height(18.0).fill(egui::Color32::from_rgb(200, 150, 60)).text(format!("UNDER CONSTRUCTION {:.0}%", c.progress * 100.0)));
-    card::line(ui, &format!("{}{status}", capitalise(&left)));
+    // (A site that stands still has no such day.)
+    if !c.held {
+        card::line(ui, &format!("{}{status}", capitalise(&left)));
+    }
     // [r25-flags] (PT30-6) What it is doing or waiting for, in one line.
     let (holdup, barge_note) = site_lines_cached(w, id);
     if let Some((key, text)) = holdup {

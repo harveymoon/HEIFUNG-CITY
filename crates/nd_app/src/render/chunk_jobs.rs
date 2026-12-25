@@ -59,6 +59,14 @@ pub(super) fn building_layer(world: &World, id: BuildingId) -> Option<LayerKey> 
     Some((k, if is_live(&world.buildings[id]) { Layer::Live } else { Layer::Settled }))
 }
 
+/// [r46-estates] Has a building left layer `r` since its job began (a site
+/// finished before its first drawing was on screen)? Then the layer is drawn
+/// again without it: nothing else would, and its site fence stood on in front
+/// of the finished house.
+pub(super) fn left_meanwhile(world: &World, r: &ReadyLayer) -> bool {
+    r.drawn.iter().any(|d| building_layer(world, d.id).is_some_and(|k| k != r.key))
+}
+
 /// What building generation reads besides the world and the styles, owned
 /// so a job can carry it: the rules and the palette as they were when the
 /// chunks were last all drawn.
@@ -176,6 +184,8 @@ pub(super) struct ReadyLayer {
     pub people: Vec<nd_procgen::people::StandIn>,
     /// [r46-trees] Its plants (`plants`).
     pub trees: Vec<nd_procgen::tree_models::Instance>,
+    /// [r46-estates] The lamp posts on its lots (`street_look`).
+    pub lamps: Vec<Vec3>,
     pub triangles: usize,
     pub drawn: Vec<Drawn>,
     /// [r36-ground] The ground detail sites (built near the camera only).
@@ -220,7 +230,7 @@ pub(super) fn ready(mut l: LayerGeo, gen_ms: f32) -> ReadyLayer {
         }
     }
     let triangles = l.geo.triangle_count() + detail.iter().map(|d| d.triangles).sum::<usize>();
-    ReadyLayer { key: l.key, base, far, far_meshes, near_at, detail, cranes: l.geo.cranes, games: l.geo.games, parked: l.geo.parked, people: l.geo.people, trees: l.geo.trees, triangles, drawn: l.drawn, sites: l.sites, ms: gen_ms + t.elapsed().as_secs_f32() * 1000.0 }
+    ReadyLayer { key: l.key, base, far, far_meshes, near_at, detail, cranes: l.geo.cranes, games: l.geo.games, parked: l.geo.parked, people: l.geo.people, trees: l.geo.trees, lamps: l.geo.lamps, triangles, drawn: l.drawn, sites: l.sites, ms: gen_ms + t.elapsed().as_secs_f32() * 1000.0 }
 }
 
 /// Generate a chunk's layers and turn them into meshes, building by
@@ -352,6 +362,9 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
     // [r36-ground] The ground detail's sites (`ground_detail`).
     if let Some(e) = super::ground_detail::spawn_sites(commands, std::mem::take(&mut r.sites), BuildingTag) {
         entities.push(e);
+    }
+    if !r.lamps.is_empty() {
+        entities.push(commands.spawn((super::street_look::LotLamps(std::mem::take(&mut r.lamps)), BuildingTag)).id());
     }
     // [r18-detail] Each parked car a vehicle of its own (`lot_cars`).
     for c in r.parked.drain(..) {

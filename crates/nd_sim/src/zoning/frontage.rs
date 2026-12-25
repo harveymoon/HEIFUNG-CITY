@@ -142,8 +142,15 @@ pub fn fronts_only_tracks(poly: &[Vec2], roads: &RoadNetwork) -> bool {
 
 /// Index of the longest edge that lies along a road, else the longest edge.
 pub(super) fn frontage_edge(poly: &[Vec2], roads: &RoadNetwork, allow_paths: bool) -> (usize, Option<(SegmentId, f32)>) {
+    frontage_toward(poly, roads, allow_paths, None)
+}
+
+/// [r46-estates] [`frontage_edge`] for ground whose building looks `toward`:
+/// the longest edge along a road on that side, however long the others are,
+/// as long as there is one.
+pub(super) fn frontage_toward(poly: &[Vec2], roads: &RoadNetwork, allow_paths: bool, toward: Option<Vec2>) -> (usize, Option<(SegmentId, f32)>) {
     let n = poly.len();
-    let mut best_road: Option<(f32, usize, (SegmentId, f32))> = None;
+    let mut best_road: Option<((bool, f32), usize, (SegmentId, f32))> = None;
     let mut best_any: (f32, usize) = (0.0, 0);
     for i in 0..n {
         let a = poly[i];
@@ -153,8 +160,10 @@ pub(super) fn frontage_edge(poly: &[Vec2], roads: &RoadNetwork, allow_paths: boo
             best_any = (len, i);
         }
         if let Some(hit) = edge_on_road(roads, a, b, allow_paths) {
-            if best_road.map_or(true, |(l, _, _)| len > l) {
-                best_road = Some((len, i, hit));
+            let out = -(b - a).normalize_or_zero().perp();
+            let rank = (toward.is_some_and(|d| out.dot(d) > 0.7), len);
+            if best_road.map_or(true, |(r, _, _)| rank > r) {
+                best_road = Some((rank, i, hit));
             }
         }
     }

@@ -103,7 +103,7 @@ impl World {
         self.step_demolition(slot, working);
         // A site still clearing what stood before waits for the wrecking
         // crew; its materials are ordered when the lot is clear.
-        let mut ids: Vec<BuildingId> = self.buildings.iter().filter(|(id, b)| b.construction.as_ref().is_some_and(|c| !c.follows_park) && b.demolition.is_none() && site_slot(*id) == slot).map(|(id, _)| id).collect();
+        let mut ids: Vec<BuildingId> = self.buildings.iter().filter(|(id, b)| b.construction.as_ref().is_some_and(|c| !c.follows_park && !c.held) && b.demolition.is_none() && site_slot(*id) == slot).map(|(id, _)| id).collect();
         // [r19-flags] Flag 28: a dock or station over several lots also
         // waits for the buildings it bought out on the lots round it.
         ids.retain(|&id| !self.site_waits_for_neighbours(id));
@@ -124,7 +124,8 @@ impl World {
             // [r16-crash] A site finished or cleared by an earlier one in
             // this loop is skipped (was a panic).
             let newly = {
-                let Some(c) = self.buildings.get_mut(bid).and_then(|b| b.construction.as_mut()) else { continue };
+                // [r46-estates] (Nor one that an estate out of money stopped.)
+                let Some(c) = self.buildings.get_mut(bid).and_then(|b| b.construction.as_mut()).filter(|c| !c.held) else { continue };
                 let was = c.blocked;
                 if !builders_ok {
                     c.blocked = Some(SiteBlock::Builders);
@@ -324,7 +325,12 @@ impl World {
     pub fn site_bill(&self, bid: BuildingId) -> Vec<crate::catalogue::BillLine> {
         let Some(build) = self.build_type(bid) else { return Vec::new() };
         let Some(b) = self.buildings.get(bid) else { return Vec::new() };
-        let area = self.lots.get(b.lot).map_or(crate::catalogue::MIX_LOT_AREA, |l| l.area());
+        // [r46-estates] An estate's block goes by what it covers, not by its
+        // share of the garden.
+        let area = match b.plot.form {
+            Some(crate::estate::Form::EstateBlock) => b.ground_m2() / crate::posts::BUILT_COVER,
+            _ => self.lots.get(b.lot).map_or(crate::catalogue::MIX_LOT_AREA, |l| l.area()),
+        };
         crate::catalogue::site_bill(build, b.floors, area, b.tier)
     }
 
@@ -419,6 +425,11 @@ impl World {
         let stage = crate::catalogue::Stage::ALL.iter().find(|s| s.index() == c.stage()).map_or("work", |s| s.label());
         if b.demolition.is_some() {
             return Some(("clearing", "Waiting for the wrecking crew: what stood here comes down first, then the materials are ordered.".into()));
+        }
+        // [r46-estates] A block of an estate waiting for its phase, or for
+        // its developer's money.
+        if c.held {
+            return Some(self.housing_holdup(bid));
         }
         if let Some(k) = c.blocked {
             // [r25-flags] (PT30-12) No road, and the barge could not take it.
@@ -583,10 +594,7 @@ impl World {
         }
         self.count_mall_bays(bid);
         let tick = self.clock.tick;
-        let (car_access, entrance) = match self.buildings.get(bid).and_then(|b| self.lots.get(b.lot)) {
-            Some(l) => (l.car_access(), l.entrance()),
-            None => (true, Vec2::ZERO),
-        };
+        let car_access = self.buildings.get(bid).and_then(|b| self.lots.get(b.lot)).is_none_or(|l| l.car_access());
         let Some(b) = self.buildings.get_mut(bid) else { return };
         let Some(site) = b.construction.take() else { return };
         // [r8-parks] A park opens as one: its lead site opening opens the
@@ -613,20 +621,15 @@ impl World {
             if self.citizens.get(cid).is_some_and(|c| c.work == Some(bid)) {
                 self.lay_off(cid, Some(format!("Topped out {name}. Crew's laid off; looking for the next site.")));
             }
-            let Some(c) = self.citizens.get_mut(cid) else { continue };
-            if c.inside == Some(bid) {
-                c.inside = None;
-                c.pos = entrance;
-                c.prev_pos = entrance;
-                c.activity = Activity::Idle;
-                c.next_decision_tick = tick + 1;
-            }
+            self.step_out(cid, bid);
         }
         // [K34] A stack developer's home is built from its boxes.
         self.box_home_finished(bid);
         self.events.push(SimEvent::BuildingChanged(bid));
         // [land] The buyer moves in; a mansion starts its NIMBY pull.
         self.estate_finished(bid);
+        // [r46-estates] Those who bought off the plan get their keys.
+        self.housing_block_opens(bid);
         // [tenants] Cut into units to let, if it can be.
         self.plan_units(bid, false);
         // [megablocks] An arcology opens, its corp's own shops with it.

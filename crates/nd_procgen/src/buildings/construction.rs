@@ -172,7 +172,7 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
         site_cabin(g, c, &mut sub(c, 4), cabin_at, front.yaw());
     }
     let truck_at = front.at(front.len * 0.22, -5.2);
-    if !water && progress < 0.97 && clear(truck_at) && clear(truck_at + front.tangent * 3.5) && clear(truck_at - front.tangent * 3.5) {
+    if !water && !c.idle && progress < 0.97 && clear(truck_at) && clear(truck_at + front.tangent * 3.5) && clear(truck_at - front.tangent * 3.5) {
         let rng = &mut sub(c, 5);
         let side = if rng.random_bool(0.5) { 1.0 } else { -1.0 };
         mixer_truck(g, c, rng, truck_at, front.yaw() + std::f32::consts::FRAC_PI_2 * side);
@@ -236,6 +236,11 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
         crawler_site_crane(g, c, &clear, poly, built, deck_y);
     }
 
+    // [r46-estates] Nobody walks where nothing is being built.
+    if c.idle {
+        overgrown(g, c, &clear);
+        return;
+    }
     // [r45-people] Where the crew can stand, on the deck being worked and in
     // the yard by turns: the renderer stands the site's own people there
     // (`machine_select::crew_spots`). (It was a crew of boxes, there day and
@@ -419,7 +424,8 @@ fn structure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], built
                 let t = (-face.len * 0.5 + k as f32 * (face.len / n as f32)).clamp(-face.len * 0.5 + 0.5, face.len * 0.5 - 0.5);
                 face.bx(g, f, Rust, t, y1 + 0.45, -0.27, Vec3::new(0.05, 0.9, 0.05), c.palette.rust);
                 if rng.random_bool(0.4) {
-                    face.bx(g, f, Wood, t, (y0 + y1) * 0.5, -0.27, Vec3::new(0.7, y1 - y0, 0.7), mul(c.palette.plywood, 0.9));
+                    // Its boards stand a little over the pour.
+                    face.bx(g, f, Wood, t, (y0 + y1) * 0.5 + 0.03, -0.27, Vec3::new(0.7, y1 - y0 + 0.06, 0.7), mul(c.palette.plywood, 0.9));
                 }
             }
         }
@@ -444,6 +450,16 @@ fn structure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], built
         extrude(g, f, Concrete, poly, slab_top + 0.35, slab_top + 0.6, pale);
         parapet(g, c, poly, slab_top + 0.6, 0.9, 0.25, Concrete, concrete);
         slab_top + 0.6
+    }
+}
+
+/// [r46-estates] What comes up between the stacks once nobody walks there.
+fn overgrown(g: &mut Geometry, c: &Ctx, clear: &impl Fn(Vec2) -> bool) {
+    let rng = &mut sub(c, 400);
+    for _ in 0..16 {
+        if let Some(p) = c.random_inside(rng, 2.4).filter(|p| clear(*p)) {
+            weeds(g, c, rng, &ngon(p.x, p.y, 1.8, 6, 0.0), 5);
+        }
     }
 }
 
@@ -590,21 +606,30 @@ pub(super) fn netting(g: &mut Geometry, c: &Ctx, face: &Face, d: f32, y0: f32, y
         for k in 0..drops {
             // A piece left lower down: about four bays wide, a row or two high.
             let left = f64::from(roll((k + r % 2 * 2) / 4, r / 2, 0x1EF7)) < NET_LEFT && roll(k, r, 0x7E4) > 0.12;
-            if !(left || worked && roll(k, r, 0x90D) > 0.1) || yb - ya < 0.5 {
+            // [r46-estates] Where nobody mends it the wind has had a third of
+            // the drops, and most of the rest hang in rags from their upper tie.
+            let gone = c.idle && roll(k, r, 0x60E) < 0.36;
+            if gone || !(left || worked && roll(k, r, 0x90D) > 0.1) || yb - ya < 0.5 {
                 continue;
             }
+            let torn = c.idle && roll(k, r, 0x70A) < 0.7;
+            let rag = |i: i32| if torn { roll(k, r, 0xA0 + i as u64) } else { 0.0 };
             let ya = if roll(k, r, 0x4011) < 0.11 { (ya + yb) * 0.5 } else { ya };
             let lip = if k % 2 == 1 { 0.025 } else { 0.0 };
             let (t0, t1) = ((-face.len * 0.5 + k as f32 * w - lip * 2.4).max(-face.len * 0.5), (-face.len * 0.5 + (k + 1) as f32 * w + lip * 2.4).min(face.len * 0.5));
             let (tm, ym) = ((t0 + t1) * 0.5, (ya + yb) * 0.5);
-            let col = mix(c.net, NET_BLEACH, 0.08 + 0.3 * roll(k, r, 0xB1E));
+            let col = mix(c.net, NET_BLEACH, if c.idle { 0.3 } else { 0.08 } + 0.3 * roll(k, r, 0xB1E));
             let col = mul(col, 0.86 + 0.2 * roll(k, r, 0x5AD) - if k % 2 == 0 { 0.0 } else { 0.06 });
             let (hem, thin) = (mix(col, NET_DUST, 0.4), 0.6 + 0.12 * roll(k, r, 0x741));
             // (along, up, bellied out, color, how dense)
             let p = |t: f32, y: f32, bulge: f32, col: [f32; 3], a: f32| (f.at2(face.at(t, d + lip + bulge), y), [col[0], col[1], col[2], a]);
             let grid = [
-                [p(t0, ya, 0.0, hem, 0.88), p(tm, ya, 0.03, hem, thin + 0.14), p(t1, ya, 0.0, hem, 0.88)],
-                [p(t0, ym, 0.03, col, 0.84), p(tm, ym, 0.12, col, thin), p(t1, ym, 0.03, col, 0.84)],
+                [0, 1, 2].map(|i| {
+                    // (A rag's lower edge: up to most of the drop gone, blown out.)
+                    let (t, bulge, a) = [(t0, 0.0, 0.88), (tm, 0.03, thin + 0.14), (t1, 0.0, 0.88)][i as usize];
+                    p(t, ya + rag(i) * 0.8 * (ym - ya) * 2.0 * 0.5, bulge + rag(i) * 0.55, hem, a)
+                }),
+                [p(t0, ym, 0.03, col, 0.84), p(tm, ym, 0.12 + rag(1) * 0.2, col, thin), p(t1, ym, 0.03, col, 0.84)],
                 [p(t0, yb, 0.0, mul(col, 0.9), 0.88), p(tm, yb, 0.03, col, thin + 0.1), p(t1, yb, 0.0, mul(col, 0.9), 0.88)],
             ];
             for i in 0..2 {

@@ -58,7 +58,7 @@ const DOORS: [[f32; 3]; 6] = [[0.50, 0.10, 0.09], [0.12, 0.34, 0.36], [0.40, 0.2
 
 /// A suburb house's look by tier and a hash `h` (one per house: no draws
 /// from the building's stream, so the layout keeps its own).
-fn suburb_look(c: &Ctx, h: u64) -> Look {
+pub(super) fn suburb_look(c: &Ctx, h: u64) -> Look {
     let pal = c.palette;
     let u = |shift: u32| ((h >> shift) & 0xFFFF) as f32 / 65_536.0;
     let pick_of = |v: &[[f32; 3]], shift: u32| if v.is_empty() { [0.6, 0.6, 0.58] } else { v[((h >> shift) as usize) % v.len()] };
@@ -157,7 +157,7 @@ fn picket(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, h: f32, color: [f32; 3]) 
 }
 
 /// A parked car at `p` if it fits.
-fn car(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, yaw: f32, paint: Option<[f32; 3]>) {
+pub(super) fn car(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, yaw: f32, paint: Option<[f32; 3]>) {
     if vehicle_fits(c, p, yaw, Vehicle::Car) {
         let col = paint.unwrap_or_else(|| pick(rng, &c.palette.car_colors));
         vehicle(g, &c.frame, c.palette, rng, p, 0.0, yaw, Vehicle::Car, col);

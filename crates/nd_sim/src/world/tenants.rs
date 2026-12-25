@@ -165,6 +165,12 @@ pub fn unit_layout(b: &Building, frontage: f32, plate: f32) -> Vec<Unit> {
     }
     let tower = b.plot.tower.is_some();
     let floors = b.floors.max(1);
+    // [r46-estates] An estate's block lets the row of shops at its foot,
+    // where it has one.
+    if b.plot.form == Some(crate::estate::Form::EstateBlock) {
+        let shops = b.plot.housing.map_or(0, |p| p.shops);
+        return (0..shops).map(|_| Unit { lo: 0, hi: 0, share: 0.0, area: crate::housing::SHOP_M2, shopfront: true, jobs: 0, occupant: Occupant::Vacant, vacant_since: 0, role: UnitRole::Shop, sign: None, post_m2: 0.0 }).collect();
+    }
     if b.plot.form == Some(crate::estate::Form::PodiumTower) {
         return podium_layout(b.land_use, floors, frontage, plate);
     }

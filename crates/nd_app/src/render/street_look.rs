@@ -10,6 +10,8 @@
 //!   lantern, one merged mesh per patch of the map, that fades in where the
 //!   real lights stop, so a city seen from far off is lit street by street
 //!   instead of in a small ring round the middle of the view.
+//!   [r46-estates] The lamp posts on lots (an estate's garden, a square, a
+//!   mall's deck) do the same, lower and softer ([`LotLamps`]).
 //! - **Wet roads.** While it rains the asphalt and paving darken and lose
 //!   most of their roughness (the roughness maps keep their variation, so
 //!   worn patches stay dull and the smooth ones read as puddles). They dry
@@ -41,7 +43,11 @@ use crate::tools::{Depth, ToolState};
 #[derive(Resource, Default)]
 pub(super) struct StreetLamps {
     pub lamps: Vec<Vec3>,
-    /// Bumped whenever `lamps` is rebuilt (the ground pools follow it).
+    /// [r46-estates] The lanterns on the lots, in [`by_place`]'s order
+    /// ([`gather_lot_lamps`]).
+    pub lots: Vec<Vec3>,
+    /// Bumped whenever `lamps` or `lots` is rebuilt (the ground pools follow
+    /// it).
     pub version: u64,
     /// Where the real lights end, metres from the eye: the ground pools
     /// fade in over this range. `None`: every lamp in view has a real
@@ -61,8 +67,38 @@ impl StreetLamps {
     pub fn tone(&self, p: Vec3) -> ([f32; 3], f32, bool) {
         match self.tones.get(&nd_procgen::street::kit::lamp_key(p)) {
             Some(t) => (t.rgb, t.k, t.flicker),
+            None if self.lots.binary_search_by(|l| by_place(l, &p)).is_ok() => (LAMP_RGB, LOT_LAMP, false),
             None => (LAMP_RGB, 1.0, false),
         }
+    }
+}
+
+/// [r46-estates] The lamp posts drawn with a chunk of buildings.
+#[derive(Component)]
+pub(super) struct LotLamps(pub Vec<Vec3>);
+
+/// A lamp on a lot against a street's: on a post half as high it takes a
+/// quarter of the light to be as bright underneath.
+const LOT_LAMP: f32 = 0.28;
+/// A lantern higher than this over the ground stands on a roof or a deck,
+/// which its pool would not lie on, m.
+const LOT_POST: f32 = 7.5;
+
+fn by_place(a: &Vec3, b: &Vec3) -> std::cmp::Ordering {
+    a.x.total_cmp(&b.x).then(a.z.total_cmp(&b.z)).then(a.y.total_cmp(&b.y))
+}
+
+/// Gather the lots' lamps again when a chunk with some was drawn or went.
+pub(super) fn gather_lot_lamps(mut lamps: ResMut<StreetLamps>, all: Query<&LotLamps>, new: Query<(), Added<LotLamps>>, mut gone: RemovedComponents<LotLamps>) {
+    if gone.read().count() == 0 && new.is_empty() {
+        return;
+    }
+    let mut lots: Vec<Vec3> = all.iter().flat_map(|l| l.0.iter().copied()).collect();
+    lots.sort_by(by_place);
+    // (Most redraws leave them where they were.)
+    if lots != lamps.lots {
+        lamps.lots = lots;
+        lamps.version += 1;
     }
 }
 
@@ -135,12 +171,12 @@ pub(super) fn nearest_lamps(lamps: &[Vec3], focus: Vec3, n: usize, out: &mut Vec
 /// just the lantern, in the view), within reach, nearest first, with their
 /// distance. [w1-render] Picked round the orbit target instead, zoomed out
 /// the lit lamps were a small ring in the middle of the view.
-pub(super) fn lamps_in_view(lamps: &[Vec3], eye: Vec3, n: usize, visible: impl Fn(Vec3) -> bool, out: &mut Vec<(f32, Vec3)>) {
+pub(super) fn lamps_in_view<'a>(lamps: impl IntoIterator<Item = &'a Vec3>, eye: Vec3, n: usize, visible: impl Fn(Vec3) -> bool, out: &mut Vec<(f32, Vec3)>) {
     out.clear();
     if n == 0 {
         return;
     }
-    out.extend(lamps.iter().map(|p| (p.distance(eye), *p)).filter(|(d, p)| *d < LAMP_REACH && visible(*p)));
+    out.extend(lamps.into_iter().map(|p| (p.distance(eye), *p)).filter(|(d, p)| *d < LAMP_REACH && visible(*p)));
     if out.len() > n {
         out.select_nth_unstable_by(n - 1, |a, b| a.0.total_cmp(&b.0));
         out.truncate(n);
@@ -182,7 +218,7 @@ pub(super) fn sync_lamp_lights(
     if on {
         // A lamp counts as in view while its light could reach into it.
         let seen = |p: Vec3| frustum.is_none_or(|f| f.intersects_sphere(&Sphere { center: Vec3A::from(p), radius: LAMP_RANGE }, true));
-        lamps_in_view(&lamps.lamps, tf.translation(), want, seen, &mut near);
+        lamps_in_view(lamps.lamps.iter().chain(&lamps.lots), tf.translation(), want, seen, &mut near);
     } else {
         near.clear();
     }
@@ -413,7 +449,8 @@ pub(super) fn sync_lamp_pools(
         state.version = Some(lamps.version);
         let w = &sim.world;
         let mut patches: HashMap<(i32, i32), Vec<Vec3>> = HashMap::new();
-        for l in &lamps.lamps {
+        let on_ground = |l: &&Vec3| l.y - w.surface_height_near(nd_sim::Vec2::new(l.x, l.z), l.y - POST_PROBE) < LOT_POST;
+        for l in lamps.lamps.iter().chain(lamps.lots.iter().filter(on_ground)) {
             patches.entry(((l.x / POOL_PATCH).floor() as i32, (l.z / POOL_PATCH).floor() as i32)).or_default().push(*l);
         }
         let mut keys: Vec<_> = patches.keys().copied().collect();

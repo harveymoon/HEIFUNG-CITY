@@ -283,7 +283,8 @@ struct TerrainTag;
 struct ScatterTag;
 #[derive(Component, Clone)]
 struct RoadsTag;
-/// Lot ground fills and outline glows: one mesh per surface for the whole city.
+/// The zoning layer over the lots (outlines and washes): laid on the ground
+/// by `lift_spawned`.
 #[derive(Component, Clone)]
 struct LotsTag;
 /// Park layouts, one set of entities per park lot.
@@ -751,7 +752,7 @@ impl Plugin for RenderPlugin {
         // [look] Street lamps that light the road at night, wet roads in
         // the rain, and the fog's reach by climate and weather.
         app.init_resource::<street_look::StreetLamps>()
-            .add_systems(Update, (street_look::sync_lamp_lights, street_look::sync_lamp_pools).chain().after(update_daylight).in_set(SimSet::Sync))
+            .add_systems(Update, (street_look::gather_lot_lamps, street_look::sync_lamp_lights, street_look::sync_lamp_pools).chain().after(update_daylight).in_set(SimSet::Sync))
             .init_resource::<street_look::GroundWet>()
             .add_systems(Update, street_look::sync_wet_roads.after(update_daylight).in_set(SimSet::Sync))
             .add_systems(PostUpdate, street_look::sync_fog_reach.before(heat::apply_heat));
