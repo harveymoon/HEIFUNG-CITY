@@ -1496,7 +1496,7 @@ fn palm(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, lean: Option<Vec
     // green of the new ones.
     let (hx, hy) = (Vec2::new(top.x, top.z), top.y);
     let head = |t: f32, r: f32| -> Vec<Vec3> { (0..6).map(|i| { let a = i as f32 * TAU / 6.0; Vec3::new(hx.x + a.cos() * r * stout, hy + t * stout, hx.y + a.sin() * r * stout) }).collect() };
-    g.part(Bark).strip(&[head(-0.5, 0.36), head(-0.1, 0.42), head(0.22, 0.26), head(0.42, 0.06)], rgba(mix(mul(bark, 0.55), [0.12, 0.28, 0.06], 0.5)));
+    g.part(Bark).strip(&[head(-0.5, 0.36), head(-0.1, 0.42), head(0.22, 0.26), head(0.42, 0.06)], rgba(mix(mul(bark, 0.55), [0.15, 0.19, 0.05], 0.5)));
     g.lod(Lod::Close, |g| {
         let dead = mix(bark, [0.45, 0.36, 0.2], 0.6);
         in_their_own_color(g, |g| {

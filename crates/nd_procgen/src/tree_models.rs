@@ -514,7 +514,7 @@ mod tests {
             };
             let (head, trunk) = (mean(&|up| up > 1.001), mean(&|up| up < 0.9));
             assert!(head.max_element() < 0.9 * trunk.max_element(), "{shape}: head {head}, trunk {trunk}");
-            assert!(head.y > head.x && head.y > 1.3 * head.z, "{shape}: head {head}");
+            assert!(head.y / head.x > 1.15 * trunk.y / trunk.x && head.x > 1.3 * head.z, "{shape}: head {head}, trunk {trunk}");
         }
     }
 

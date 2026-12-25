@@ -550,6 +550,13 @@ fn leaf_tint(tag: u32, uv: vec2<f32>) -> vec3<f32> {
     return select(tint_of(tag), vec3<f32>(1.0), uv.x > 1.0);
 }
 
+// The color of such a leaf (`c`: its own times the atlas's): the atlas's light
+// and dark, not its hue, which is divided by a green leaf's (a dead frond's
+// brown rib came out pink).
+fn own_look(c: vec3<f32>, own: vec3<f32>) -> vec3<f32> {
+    return own * dot(c / max(own, vec3<f32>(0.001)), vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
 // The autumn of a plant (`turning`: of a kind that turns): the tone its leaves
 // turn to, at a lightness of 1, and how far they have (w).
 fn autumn_of(turning: bool, plant: vec2<f32>) -> vec4<f32> {
@@ -702,6 +709,13 @@ fn fragment(vin: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragmen
     var out: FragmentOutput;
     // (Unlit: heat vision's and the data layers' flat stand-ins.)
     if (pbr_input.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
+#ifdef VERTEX_UVS_A
+#ifdef VERTEX_COLORS
+        if in.uv.x > 1.0 {
+            pbr_input.material.base_color = vec4<f32>(own_look(pbr_input.material.base_color.rgb, in.color.rgb), pbr_input.material.base_color.a);
+        }
+#endif
+#endif
         out.color = apply_pbr_lighting(pbr_input);
         if foliage.wind.w > 0.5 {
             out.color = vec4<f32>(out.color.rgb + leaf_glow(pbr_input.material.base_color.rgb, pbr_input.N, in.world_position, in.position.xy), out.color.a);

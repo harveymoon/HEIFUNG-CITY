@@ -208,6 +208,8 @@ impl Model {
         let at = l.at(uv);
         let lin = linear();
         let tex = Vec3::new(lin[l.rgba[at] as usize], lin[l.rgba[at + 1] as usize], lin[l.rgba[at + 2] as usize]) * ALBEDO_GAIN;
+        // (`foliage::common_wgsl` `own_look`.)
+        let tex = if part == Part::Dead { Vec3::splat(tex.dot(Vec3::new(0.2126, 0.7152, 0.0722))) } else { tex };
         let tan = self.tangent[a] * u + self.tangent[b] * v + self.tangent[c] * w;
         let hand = self.tangent[a].w;
         let tx = tan.truncate();
@@ -974,7 +976,11 @@ pub(crate) mod tests {
             let (mut bark, mut dead, mut own) = (0.0, 0.0, 0.0);
             for i in 0..n * n {
                 match film.part(&m, i) {
-                    Some(Part::Dead) => dead += m.look(&film, i, atlas()).0.element_sum(),
+                    Some(Part::Dead) => {
+                        let c = m.look(&film, i, atlas()).0;
+                        assert!(c.x >= c.y && c.y >= c.z, "palm {shape}: dry tan, and here {c}");
+                        dead += c.element_sum();
+                    }
                     Some(Part::Bark) => bark += m.look(&film, i, atlas()).0.element_sum(),
                     _ => {}
                 }
