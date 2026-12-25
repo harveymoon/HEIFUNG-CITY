@@ -206,7 +206,7 @@ impl<'a> Plot<'a> {
 // ── a finished block's plot ──────────────────────────────────────────────────
 
 pub(super) fn finished(g: &mut Geometry, p: &Plot, extras: &Extras, b: &BlockLook) {
-    let mut land = Geometry::default();
+    let mut land = g.like();
     if p.e.design.plan.is_house() {
         yard_of_house(&mut land, p, b);
         settle(&mut land, b);
@@ -350,7 +350,7 @@ fn planting(g: &mut Geometry, p: &Plot, shops: bool) {
         super::super::park_playground(g, &mut nd_sim::rng_for(p.e.design.seed, 0x91A), f.to_world(at.x, at.y), r, f.yaw() - std::f32::consts::FRAC_PI_2, c.tier, pal);
     }
     if let Some(at) = p.court().filter(|at| mine(*at)) {
-        let mut one = Geometry::default();
+        let mut one = g.like();
         crate::vacant::ball_court(&mut one, f.to_world(at.x, at.y), f.inward, COURT.x, COURT.y, pal, p.e.design.seed);
         // (Drawn for a vacant lot, over its paving.)
         for (_, m) in one.meshes_mut() {
