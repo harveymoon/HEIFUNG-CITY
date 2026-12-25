@@ -222,12 +222,12 @@ impl VariantMeshes {
 
     /// Spawn this variant's body in `paint` with `bundle`.
     pub(super) fn spawn_body(&self, commands: &mut Commands, paint: Handle<super::car_paint::CarPaintMaterial>, bundle: impl Bundle) -> Entity {
-        spawn_lod(commands, (self.body.clone(), self.tris.0), self.near.as_ref().map(|n| (n.body.clone(), n.tris.0)), MeshMaterial3d(paint), true, (self.close_up(Part::Standing), bundle))
+        spawn_lod(commands, (self.body.clone(), self.tris.0), self.near.as_ref().map(|n| (n.body.clone(), n.tris.0)), MeshMaterial3d(paint), true, (self.close_up(Part::Standing), super::lift::OnWheels(self.gear), bundle))
     }
 
     /// Spawn this variant's lamps in the glow with `bundle`.
     pub(super) fn spawn_lights(&self, commands: &mut Commands, glow: Handle<StandardMaterial>, bundle: impl Bundle) -> Entity {
-        spawn_lod(commands, (self.lights.clone(), self.tris.1), self.near.as_ref().map(|n| (n.lights.clone(), n.tris.1)), MeshMaterial3d(glow), false, (self.close_up(Part::Lights), bundle))
+        spawn_lod(commands, (self.lights.clone(), self.tris.1), self.near.as_ref().map(|n| (n.lights.clone(), n.tris.1)), MeshMaterial3d(glow), false, (self.close_up(Part::Lights), super::lift::OnWheels(self.gear), bundle))
     }
 
     /// [r45-cars] What its `part` is drawn as beside the camera.
@@ -430,6 +430,11 @@ impl VehicleRender {
         self.variants.entry(key).or_insert_with(|| build_variant(&mut |m| meshes.add(m), &key, pal)).clone()
     }
 
+    /// Where the axles of a model are, once its variant is built.
+    pub(super) fn gear_of(&self, model: &nd_sim::VehicleModel) -> nd_procgen::vehicles::Gear {
+        self.variants.get(&nd_procgen::vehicles::variant_key(model)).map(|v| v.gear).unwrap_or_default()
+    }
+
     /// [r38-load] Take in variants built off the frame ([`new_variants`]).
     pub(super) fn add_variants(&mut self, meshes: &mut Assets<Mesh>, built: Vec<NewVariant>) {
         for v in built {
@@ -597,7 +602,7 @@ pub(super) fn sync_cars(
     sim: Res<Sim>,
     assets: Res<GameAssets>,
     mats: Res<Materials>,
-    selection: Res<Selection>,
+    lifted: super::LiftedNow,
     lighting: Res<Lighting>,
     mut state: ResMut<RenderState>,
     mut vr: ResMut<VehicleRender>,
@@ -612,7 +617,7 @@ pub(super) fn sync_cars(
     // [r33-fixes] (r31 review (t)) The frame's time, for easing a bike's lean.
     let dt = time.delta_secs().clamp(0.0, 0.1);
     let elapsed = time.elapsed_secs();
-    let lifted = lifts(*selection);
+    let lifted = lifted.get();
     vr.ensure_materials(&mut materials);
     let fx_mat = vr.fx.clone().expect("vehicle materials");
     // Underglow and trails only show after dark.
@@ -922,7 +927,13 @@ pub(super) fn sync_cars(
                 }
             }
         }
-        let lift = lift.unwrap_or_else(|| sim.world.car_height_at(car, pos));
+        // [r45-cars] On both axles, up hill and down.
+        let height = |p: SVec2| sim.world.car_height_at(car, p);
+        let (lift, slope) = match (lift, vr.gears.get(id)) {
+            (Some(y), _) => (y, 0.0),
+            (None, Some((gear, _))) => super::lift::stance(pos, heading, gear, height),
+            (None, None) => (height(pos), 0.0),
+        };
         let tunnel = sim.world.car_in_tunnel(car);
         // [r34-offroad] Bumping along a gravel road or dirt track.
         let (bob, pitch, rock) = track_bob(traffic, car, *id, elapsed);
@@ -932,7 +943,7 @@ pub(super) fn sync_cars(
                 // [r31-fix] A tuned bike's underglow is a pad on the road:
                 // it stays flat while the bike leans over it.
                 let lean = if Some(e) == fx { 0.0 } else { lean + rock };
-                tf.rotation = Quat::from_rotation_y(-heading) * Quat::from_rotation_x(lean) * Quat::from_rotation_z(pitch);
+                tf.rotation = Quat::from_rotation_y(-heading) * Quat::from_rotation_z(slope) * Quat::from_rotation_x(lean) * Quat::from_rotation_z(pitch);
                 if let Some(mut d) = depth.filter(|d| d.0 != tunnel) {
                     d.0 = tunnel;
                 }

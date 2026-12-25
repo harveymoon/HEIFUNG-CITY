@@ -70,7 +70,7 @@ pub fn sync_shell(
     sim: Res<Sim>,
     sel: Res<Selection>,
     tools: Res<crate::tools::ToolState>,
-    (mode, flags): (Res<crate::camera::CameraMode>, Res<crate::ui::UiFlags>),
+    mode: Res<crate::camera::CameraMode>,
     time: Res<Time>,
     mut shell: ResMut<Shell>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -79,7 +79,7 @@ pub fn sync_shell(
     let _t = crate::frame_stats::span("sync_shell");
     let w = &sim.world;
     let want = match *sel {
-        Selection::Building(b) if tools.depth != crate::tools::Depth::Underground && !mode.street() && !flags.photo_mode => crate::tools::building_prism(w, &sim.building_tops, b).map(|p| (b, p)),
+        Selection::Building(b) if tools.depth != crate::tools::Depth::Underground && !mode.street() => crate::tools::building_prism(w, &sim.building_tops, b).map(|p| (b, p)),
         _ => None,
     };
     let Some((b, (poly, base, top))) = want else {
@@ -105,7 +105,7 @@ pub fn sync_shell(
             ..default()
         });
         let mesh = meshes.add(shell_mesh(&poly, base, top));
-        let e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat.clone()), Transform::IDENTITY, NotShadowCaster, Name::new("selection shell"))).id();
+        let e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat.clone()), Transform::IDENTITY, NotShadowCaster, crate::render::depth::surface_mark(), Name::new("selection shell"))).id();
         shell.ent = Some((e, mat));
         shell.key = Some(key);
     }

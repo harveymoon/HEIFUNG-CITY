@@ -87,7 +87,8 @@ const FOOTING: f32 = 0.6;
 /// turn. `None` when the record does not know it.
 pub(super) fn draw(site: &Ctx, lot: &Lot, finish: Finish, rng: &mut nd_sim::SimRng, extras: &Extras, b: &BlockLook) -> Option<Geometry> {
     let block = b.block()?;
-    let mut g = Geometry::default();
+    let mut g = Geometry::with_live_trees(extras.live_trees);
+    g.live_parked = extras.live_parked;
     let p = plot::Plot::new(lot, finish, extras, b, block);
     if let Some(progress) = extras.construction {
         plot::going_up(&mut g, &p, site, rng, extras, b, progress);
@@ -100,7 +101,7 @@ pub(super) fn draw(site: &Ctx, lot: &Lot, finish: Finish, rng: &mut nd_sim::SimR
         // Its foundation, seen where the garden falls away beside it.
         extrude(&mut one, &c.frame, Concrete, &rect(0.0, 0.0, c.fw * 0.5 - 0.05, c.fd * 0.5 - 0.05), -FOOTING, -0.01, mul(c.palette.stone, 0.7));
     }
-    let mut own = Geometry::default();
+    let mut own = g.like();
     marks(&mut own, &c, b);
     if mirrored(b) {
         mirror(&mut one);
@@ -122,7 +123,7 @@ pub(super) fn settle(g: &mut Geometry, b: &BlockLook) {
     for (_, m) in g.meshes_mut() {
         crate::lot_ground::set_on_floor(m, (0, 0), &floor, pad);
     }
-    move_spots(g, |p| grade.at(p) - pad);
+    crate::terrain::move_places(g, |p| grade.at(p) - pad);
 }
 
 /// The lawn of an estate's garden runs on from plot to plot: long grass and
@@ -137,23 +138,11 @@ pub fn one_lawn(sites: &mut crate::ground_detail::Sites, e: &HousingEstate) {
 /// Stand something drawn on level ground (a gate, a shop) on that ground as
 /// level as it was drawn, at the height of the ground at `at`.
 fn stand(g: &mut Geometry, b: &BlockLook, at: Vec2, draw: impl FnOnce(&mut Geometry)) {
-    let mut one = Geometry::default();
+    let mut one = g.like();
     draw(&mut one);
     let up = b.height_at(at);
-    for (_, m) in one.meshes_mut() {
-        m.positions.iter_mut().for_each(|p| p[1] += up);
-    }
-    move_spots(&mut one, |_| up);
+    crate::terrain::raise_geometry(&mut one, up);
     g.append(&one);
-}
-
-/// The places kept beside the meshes (lamps, parked cars, stacked boxes) go
-/// up by `up` where they are.
-fn move_spots(g: &mut Geometry, up: impl Fn(Vec2) -> f32) {
-    let raise = |p: &mut Vec3| p.y += up(Vec2::new(p.x, p.z));
-    g.lamps.iter_mut().for_each(raise);
-    g.parked.iter_mut().for_each(|c| raise(&mut c.at));
-    g.box_slots.iter_mut().for_each(|s| raise(&mut s.at));
 }
 
 impl Frame {
@@ -183,7 +172,7 @@ fn design<'a>(lot: &Lot, finish: Finish<'a>, extras: &Extras<'a>, b: &BlockLook<
 /// The block itself, about the origin: the same for every block of the
 /// estate (but for its coat and dirt where the houses differ).
 fn body(c: &Ctx, extras: &Extras, b: &BlockLook) -> Geometry {
-    let plain = Extras { look: extras.look, coat: extras.coat, age_days: extras.age_days, dynamic_lights: extras.dynamic_lights, powered: extras.powered, housing: extras.housing, ..Extras::default() };
+    let plain = Extras { look: extras.look, coat: extras.coat, age_days: extras.age_days, dynamic_lights: extras.dynamic_lights, powered: extras.powered, housing: extras.housing, live_trees: extras.live_trees, ..Extras::default() };
     super::finished(c, style_of(b.estate.design.plan), &mut nd_sim::rng_for(c.seed, 13), &plain)
 }
 
@@ -217,6 +206,9 @@ fn mirror(g: &mut Geometry) {
     }
     for l in &mut g.lamps {
         *l = flip(*l);
+    }
+    for t in &mut g.trees {
+        (t.at, t.turn) = (flip(t.at), std::f32::consts::PI - t.turn);
     }
 }
 

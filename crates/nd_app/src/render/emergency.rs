@@ -234,7 +234,7 @@ pub(super) fn sync_emergency(
     time: Res<Time>,
     mut assets: Local<Option<EmergencyAssets>>,
     mut es: Local<EmergencyState>,
-    selection: Res<crate::tools::Selection>,
+    lifted: super::LiftedNow,
     mut q: Query<(&mut Transform, &mut Visibility), With<EmergencyTag>>,
     mut parts: Query<&mut Transform, (With<RigPart>, Without<EmergencyTag>)>,
 ) {
@@ -270,7 +270,7 @@ pub(super) fn sync_emergency(
     let f = sim.frac();
 
     // Units out of the station and not driving: on scene, on their beat.
-    let lifted = super::lifts(*selection);
+    let lifted = lifted.get();
     let mut out: HashSet<UnitId> = HashSet::new();
     for (uid, u) in s.units.iter() {
         let driving = u.car.and_then(|c| state.cars.get(&c)).map(|e| e[0]);
@@ -280,8 +280,10 @@ pub(super) fn sync_emergency(
         if stands {
             out.insert(uid);
             let (pos, heading) = crate::fire_scene::unit_pose(w, uid, f).unwrap_or((u.pos, u.heading));
-            let y = nd_procgen::drawn_ground::lie(w, pos) + 0.05 + if lifted.unit == Some(uid) { super::SELECTED_LIFT } else { 0.0 };
-            let pose = Transform::from_translation(Vec3::new(pos.x, y, pos.y)).with_rotation(Quat::from_rotation_y(-heading));
+            let model = unit_model(u.kind);
+            let (y, slope) = super::lift::stance(pos, heading, &vr.gear_of(&model), |p| nd_procgen::drawn_ground::lie(w, p));
+            let y = y + 0.05 + if lifted.unit == Some(uid) { super::SELECTED_LIFT } else { 0.0 };
+            let pose = Transform::from_translation(Vec3::new(pos.x, y, pos.y)).with_rotation(Quat::from_rotation_y(-heading) * Quat::from_rotation_z(slope));
             match es.units.get(&uid) {
                 Some(ents) => {
                     for e in ents {
@@ -290,8 +292,9 @@ pub(super) fn sync_emergency(
                         }
                     }
                 }
+                None if !vr.ready(&sim, &mut meshes, &model, &game.palette) => {}
                 None => {
-                    let v = vr.variant(&mut meshes, &unit_model(u.kind), &game.palette);
+                    let v = vr.variant(&mut meshes, &model, &game.palette);
                     let body = v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, EmergencyTag, SelfLifted, super::focus::UnitTag, Aboard::Unit(uid)));
                     let lights = v.spawn_lights(&mut commands, mats.glow(), (pose, NotShadowCaster, NotShadowReceiver, EmergencyTag, SelfLifted, super::focus::UnitTag));
                     v.spawn_lamps(&mut commands, mats.glow(), body, LampOf::Unit(uid));

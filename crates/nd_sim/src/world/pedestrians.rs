@@ -57,14 +57,19 @@ pub(super) struct BikeSnap {
     pub pos: Vec2,
     /// The way it rode last tick (zero waiting at a stop).
     pub moved: Vec2,
-    /// [r32-play] Its place abreast (`World::rider_slot`) at the start of
-    /// the tick: a rider's place changes only on its own ride, so until it
-    /// has ridden this is its place now (read without a map lookup).
-    pub slot: u8,
-    /// [r44-tick] Whether it has ridden this tick already, and where it is
-    /// now (`Feet::rode`; until then `pos`).
+}
+
+/// [r45-crowd] The same rider as whoever comes up behind it meets it
+/// (`Feet::riding`): whether it has ridden this tick already, and where it is
+/// now (`Feet::rode`; until then where it was), in which place abreast (a
+/// place that changes only on its own ride; None: off on another trip since,
+/// `World::rider_slot` tells).
+#[derive(Clone, Copy)]
+pub(super) struct RiderNow {
+    pub was: BikeSnap,
     pub ridden: bool,
     pub now: Vec2,
+    pub slot: Option<u8>,
 }
 
 /// Scratch for one tick of walking.
@@ -101,6 +106,10 @@ pub(super) struct Feet {
     /// it rode the tick before (`BikeSnap`), for the gap to be kept to
     /// where the rider ahead will be, whichever of the two moves first.
     pub(super) bikes: FastMap<(i32, i32), Vec<BikeSnap>>,
+    /// [r45-crowd] The same riders by where each is now. (On the way ridden
+    /// this tick, 20 m by 2, `World::room_ahead` looks for the next one: it
+    /// went through the riders in 60 by 60 m.)
+    pub(super) riding: crate::standing::Lists<RiderNow, 10>,
     /// [r27-crossings] Places past a junction taken this tick by riders
     /// riding in (`World::claim_room`): by node, way out (`exit_arm`)
     /// and place abreast.
@@ -121,9 +130,9 @@ pub(super) struct Feet {
     /// the riders with the green stood behind riders waiting at a red.
     pub(super) box_rank: FastMap<CitizenId, ((u32, u8), u64)>,
     /// [r18-motion] Riders who have ridden this tick already
-    /// (`Feet::rode`): true; the others in `bikes` false. With the cell of
-    /// `bikes` each is in.
-    riders: slotmap::SecondaryMap<CitizenId, (bool, (i32, i32))>,
+    /// (`Feet::rode`): true; the others in `bikes` false. With the place of
+    /// each in `riding`.
+    riders: slotmap::SecondaryMap<CitizenId, (bool, u32)>,
     /// [r18-motion] Riders put off this tick until the rider ahead has
     /// ridden (rider, the one ahead), and whether a rider may still be put
     /// off (the last pass rides everyone).
@@ -156,24 +165,32 @@ pub(super) struct Feet {
 }
 
 impl Feet {
-    /// [r44-tick] Rider `id` has ridden this tick, to `to`.
-    pub(super) fn rode(&mut self, id: CitizenId, to: Vec2) {
-        let Some((done, cell)) = self.riders.get_mut(id) else {
+    /// [r44-tick] Rider `id` has ridden this tick, to `to`, and is in place
+    /// `slot` abreast.
+    pub(super) fn rode(&mut self, id: CitizenId, to: Vec2, slot: Option<u8>) {
+        let Some((done, k)) = self.riders.get_mut(id) else {
             // Set off this tick: in nobody's snapshot.
-            self.riders.insert(id, (true, bike_cell(to)));
+            self.riders.insert(id, (true, u32::MAX));
             return;
         };
         *done = true;
-        if let Some(s) = self.bikes.get_mut(cell).and_then(|v| v.iter_mut().find(|s| s.id == id)) {
-            (s.ridden, s.now) = (true, to);
+        if let Some(r) = self.riding.get_mut(*k) {
+            let from = std::mem::replace(&mut r.now, to);
+            (r.ridden, r.slot) = (true, slot);
+            self.riding.moved(*k, from, to);
         }
+    }
+
+    /// [r45-crowd] Rider `id` as it was at the start of the tick.
+    pub(super) fn was(&self, id: CitizenId) -> Option<&BikeSnap> {
+        self.riding.get(self.riders.get(id)?.1).map(|r| &r.was)
     }
 
     /// [r44-tick] Rider `id`, who has ridden this tick, stands at `at` now:
     /// arrived, and perhaps off on the next trip from another spot.
     pub(super) fn moved_to(&mut self, id: CitizenId, at: Vec2) {
         if self.has_ridden(id) {
-            self.rode(id, at);
+            self.rode(id, at, None);
         }
     }
 
@@ -342,6 +359,8 @@ impl World {
         room.clear();
         let let_in = self.places_to_get_in();
         let mut bikes: FastMap<(i32, i32), Vec<BikeSnap>> = FastMap::default();
+        let mut riding = crate::standing::Lists::<RiderNow, 10>::default();
+        riding.reserve(self.peds.riders.len());
         let mut riders = slotmap::SecondaryMap::with_capacity(self.citizens.capacity());
         for (id, c) in self.citizens.iter() {
             if walking(c) {
@@ -366,7 +385,6 @@ impl World {
                     None => 0,
                 });
                 let moved = if queue == 1 { Vec2::ZERO } else { c.pos - c.prev_pos };
-                riders.insert(id, (false, bike_cell(c.pos)));
                 let level = self.rider_level(c);
                 let (slot, side) = super::riders::place_of(id, r);
                 let fwd = Vec2::from_angle(c.heading);
@@ -381,7 +399,10 @@ impl World {
                     (false, true) => {}
                     (false, false) => room.bike_yet(id, at, fwd, over),
                 }
-                bikes.entry(bike_cell(c.pos)).or_default().push(BikeSnap { id, level, place: queue, pos: c.pos, moved, slot, ridden: false, now: c.pos });
+                let was = BikeSnap { id, level, place: queue, pos: c.pos, moved };
+                let k = riding.put(crate::standing::Lists::<RiderNow, 10>::cell(c.pos), RiderNow { was, ridden: false, now: c.pos, slot: Some(slot) });
+                riders.insert(id, (false, k));
+                bikes.entry(bike_cell(c.pos)).or_default().push(was);
             } else if c.stands_outdoors() {
                 room.stand(id, c.pos, c.up);
             }
@@ -423,7 +444,7 @@ impl World {
             self.peds.uses.clear();
             self.peds.uses_key = self.walk.version;
         }
-        Feet { beside: Default::default(), set_off: FastMap::default(), may_stand: Vec::new(), trail: Vec::new(), legs: Vec::new(), city: self.city_ridden(), let_in, cars: super::beside_cars::CarBodies::of(&self.traffic), riders_waiting: 0, bikes, box_claims: FastMap::default(), box_waiters, box_rank, riders, deferred: Vec::new(), may_defer: true, occupied: Vec::new(), straight_on: Vec::new(), calls, bike_calls: FastMap::default(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
+        Feet { beside: Default::default(), set_off: FastMap::default(), may_stand: Vec::new(), trail: Vec::new(), legs: Vec::new(), city: self.city_ridden(), let_in, cars: super::beside_cars::CarBodies::of(&self.traffic), riders_waiting: 0, bikes, riding, box_claims: FastMap::default(), box_waiters, box_rank, riders, deferred: Vec::new(), may_defer: true, occupied: Vec::new(), straight_on: Vec::new(), calls, bike_calls: FastMap::default(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
     }
 
     /// After the walkers moved: the crossings in use become stop points for
@@ -1244,7 +1265,7 @@ impl World {
             // else.
             if !arrived {
                 let stride = Stride { me, level, start, base: w.base, dir, side: w.side, room: (lo, hi), back: moved.min(w.base.distance(leg_start)), space: PERSONAL_SPACE };
-                let (side, back, inside) = if w.crossing.is_some() { self.over_the_road(&stride, &feet.cars, &mut feet.beside) } else { self.peds.room.way_past(&stride, &mut feet.beside) };
+                let (side, back, inside) = if let Some((cr, _)) = w.crossing { self.over_the_road(&stride, Some(cr), feet) } else { self.peds.room.way_past(&stride, &mut feet.beside) };
                 w.side = side;
                 w.base -= dir * back;
                 self.peds.squeezed_total += inside as u64;
@@ -1267,25 +1288,39 @@ impl World {
         arrived
     }
 
-    /// `Room::way_past` for someone who walks over a street: past the others,
-    /// and [emergency] between the cars of a jam that stand there, out by the
-    /// nearer end of each (`CarBodies::step_around`). [r45-crowd] Each with
-    /// room of their own there too: twenty at a time went by a bumper on one
-    /// line.
-    pub(super) fn over_the_road(&self, stride: &Stride, cars: &super::beside_cars::CarBodies, beside: &mut crate::standing::Beside) -> (f32, f32, bool) {
+    /// `Room::way_past` for someone who walks over a street (by crossing
+    /// `cr`): past the others, and [emergency] between the cars of a jam that
+    /// stand there, out by the nearer end of each (`CarBodies::step_around`).
+    /// [r45-crowd] Each with room of their own there too: twenty at a time
+    /// went by a bumper on one line. And around the cars parked on a crosswalk
+    /// (on hk_d40 about a hundred are): people went through them.
+    pub(super) fn over_the_road(&self, stride: &Stride, cr: Option<u32>, feet: &mut Feet) -> (f32, f32, bool) {
         let room = &self.peds.room;
-        let (side, back, inside) = room.way_past(stride, beside);
+        let (side, back, inside) = room.way_past(stride, &mut feet.beside);
         let base = stride.base - stride.dir * back;
         let right = stride.dir.perp();
+        let street = cr.map(|c| self.walk.crossings[c as usize].segment);
+        let around = |p: Vec2| {
+            let p = feet.cars.step_around(p, |c| self.car_at_level(c, stride.level));
+            street.map_or(p, |s| self.around_the_parked(s, p))
+        };
         let p = base + right * side;
-        let q = cars.step_around(p, |c| self.car_at_level(c, stride.level));
+        let q = around(p);
         if q == p {
             return (side, back, inside);
         }
         let by = (q - p).dot(right);
         let end = side + by;
-        let span = if by > 0.0 { (end, end + AROUND_A_CAR) } else { (end - AROUND_A_CAR, end) };
-        let (side, more, inside) = room.way_past(&Stride { base, side: end, room: span, back: stride.back - back, ..*stride }, beside);
+        // (No further out, nor back, than up to the next car.)
+        let free = |out: f32, back: f32| {
+            let there = base + right * (end + out.copysign(by)) - stride.dir * back;
+            around(there) == there
+        };
+        let steps = |most: f32| (1..=8).map(move |k| k as f32 / 8.0 * most);
+        let out = steps(AROUND_A_CAR).take_while(|&k| free(k, 0.0)).last().unwrap_or(0.0);
+        let most = steps((stride.back - back).clamp(0.0, crate::standing::BACK_MAX)).take_while(|&k| free(0.0, k) && free(out, k)).last().unwrap_or(0.0);
+        let span = if by > 0.0 { (end, end + out) } else { (end - out, end) };
+        let (side, more, inside) = room.way_past(&Stride { base, side: end, room: span, back: most, ..*stride }, &mut feet.beside);
         (side, back + more, inside)
     }
 
@@ -1844,6 +1879,16 @@ mod tests {
     /// bumper on one line; who wheeled a bike went through the car.)
     #[test]
     fn a_crowd_goes_around_a_car_on_the_crosswalk_side_by_side() {
+        around_a_car(false);
+    }
+
+    /// [r45-crowd] And around one parked on it (they went through those).
+    #[test]
+    fn a_crowd_goes_around_a_car_parked_on_the_crosswalk() {
+        around_a_car(true);
+    }
+
+    fn around_a_car(parked: bool) {
         let mut w = town();
         quiet(&mut w);
         run(&mut w, 1);
@@ -1857,9 +1902,26 @@ mod tests {
                 w.citizens[id].mode = TravelMode::Bike;
             }
         }
-        let (lane, s) = w.peds.crossings[cr as usize].lanes[0];
-        let car = w.traffic.spawn_car(CitizenId::default(), None, vec![lane], s + 3.0, s + 3.5, 0);
-        w.traffic.cars[car].hold = 1e6;
+        // Its middle, the way it faces and half its length.
+        let place: Box<dyn Fn(&World) -> (Vec2, Vec2, f32)> = if parked {
+            let (seg, mid) = (w.walk.crossings[cr as usize].segment, w.walk.crossings[cr as usize].mid);
+            let (k, (pos, heading)) = (0..2).map(|k| (k, w.squeeze_pose(seg, 0, k))).min_by(|x, y| x.1 .0.distance(mid).total_cmp(&y.1 .0.distance(mid))).unwrap();
+            let fwd = Vec2::from_angle(heading);
+            assert!((mid - pos).dot(fwd).abs() < 2.4, "it is parked on the crosswalk");
+            let spot = crate::vehicle::ParkSpot { kind: crate::vehicle::ParkKind::Overflow, segment: Some(seg), slot: crate::world::cars::SQUEEZE_SLOT + k, pos, heading, ..Default::default() };
+            let car = w.vehicles.cars.insert(crate::vehicle::OwnedCar { owner: CitizenId::default(), model: Default::default(), place: crate::vehicle::CarPlace::Parked(spot), color: 0, since: 0, spare: false, usual: false, dealer: None });
+            w.park_at(car, spot);
+            Box::new(move |_| (pos, fwd, 2.4))
+        } else {
+            let (lane, s) = w.peds.crossings[cr as usize].lanes[0];
+            let car = w.traffic.spawn_car(CitizenId::default(), None, vec![lane], s + 3.0, s + 3.5, 0);
+            w.traffic.cars[car].hold = 1e6;
+            Box::new(move |w| {
+                let c = &w.traffic.cars[car];
+                let (fwd, half) = (Vec2::from_angle(c.heading), c.length() * 0.5);
+                (c.pos - fwd * half, fwd, half)
+            })
+        };
         let (mut wove, mut wheeled, mut stacked, mut guard) = (0, 0, 0, 0);
         while ids.iter().any(|&id| w.citizens[id].activity.is_traveling()) && guard < 200 {
             run(&mut w, 1);
@@ -1871,16 +1933,16 @@ mod tests {
             stacked += crate::world::test_util::inside_each_other(&w, &here);
             // Nor do they walk through it from one tick to the next.
             let cars = crate::rider_pose::road_cars(&w);
-            let c = &w.traffic.cars[car];
-            let (fwd, half) = (Vec2::from_angle(c.heading), c.length() * 0.5);
+            let (middle, fwd, half) = place(&w);
             for (id, k) in ids.iter().flat_map(|id| (0..=20).map(move |k| (id, k))) {
                 let p = crate::rider_pose::drawn_among(&w, *id, &w.citizens[*id], &cars, k as f32 / 20.0).pos;
-                let rel = p - (c.pos - fwd * half);
+                let rel = p - middle;
                 assert!(rel.dot(fwd).abs() > half || rel.dot(fwd.perp()).abs() > 0.8, "minute {guard}: {id:?} is drawn in the car at {p}");
             }
         }
         assert!(guard < 200, "everybody got over");
-        assert!(wove >= 6 && wheeled >= 1, "around the car: {wove}, {wheeled} of them with a bike");
+        // (One parked is in the way of fewer: of those who end a minute at the curb.)
+        assert!(if parked { wove >= 2 } else { wove >= 6 && wheeled >= 1 }, "around the car: {wove}, {wheeled} of them with a bike");
         assert!(stacked * 4 <= wove, "{stacked} pairs inside each other of {wove} around the car");
     }
 
@@ -2133,11 +2195,16 @@ mod ridden_tests {
             c.activity = Activity::Traveling { path: vec![at, at + Vec2::X * 90.0], idx: 1, to: None, purpose: crate::citizens::Purpose::Wander };
         }
         let mut feet = w.feet_begin();
-        let seen = |f: &Feet, id| f.bikes.values().flatten().find(|s| s.id == id).map(|s| (s.ridden, s.now)).unwrap();
+        // (Found where it is now, by whoever comes up behind it.)
+        let seen = |f: &Feet, id| {
+            let r = *f.riding.get(f.riders[id].1).unwrap();
+            assert!(f.was(id).is_some_and(|s| s.id == id) && f.riding.any(r.now, r.now, |o| o.was.id == id));
+            (r.ridden, r.now)
+        };
         assert_eq!(seen(&feet, ids[0]), (false, Vec2::ZERO));
         feet.moved_to(ids[0], Vec2::new(5.0, 5.0));
         assert_eq!(seen(&feet, ids[0]), (false, Vec2::ZERO), "not ridden yet: as at the start of the tick");
-        feet.rode(ids[0], Vec2::new(4.0, 0.0));
+        feet.rode(ids[0], Vec2::new(4.0, 0.0), Some(1));
         assert!(feet.has_ridden(ids[0]) && !feet.has_ridden(ids[1]));
         assert_eq!(seen(&feet, ids[0]), (true, Vec2::new(4.0, 0.0)));
         feet.moved_to(ids[0], Vec2::new(40.0, 7.0));

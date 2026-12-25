@@ -66,6 +66,7 @@ const LOT_KEY_FIELDS: &[(&str, OnRemoval, &str)] = &[
     ("landscape/grade.rs Garden.park", Transient, "the lots of a park, gathered for each rebuild_ground"),
     ("landscape/grade.rs LotsNear.lots", Transient, "every lot by place, for one rebuild_ground"),
     ("landscape/built_ground.rs Retaining.lot", Rebuilt, "rebuild_ground"),
+    ("landscape/built_ground.rs Terrace.lot", Rebuilt, "rebuild_ground"),
     ("park.rs ParkLayout.cluster", Rebuilt, "a park's lots are planned again with their layout"),
     ("parks.rs ParkState.lots", Rebuilt, "the parks pass groups the park lots afresh"),
     ("wild.rs NationalPark.lots", Rebuilt, "[r34-wild] the hourly National Park pass takes its lots from the parks afresh and lays the park out again"),

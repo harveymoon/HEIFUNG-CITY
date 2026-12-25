@@ -294,10 +294,11 @@ struct ParkTag;
 #[derive(Component, Clone)]
 struct VacantTag;
 #[derive(Component)]
+#[require(depth::Shown = depth::surface_mark())]
 struct PreviewTag;
 /// The Road tool's roundabout under the pointer: what stamping it would do.
 #[derive(Component)]
-#[require(depth::Shown = depth::both())]
+#[require(depth::Shown = depth::mark())]
 struct RingPreviewTag;
 #[derive(Component)]
 struct SignalTag(LaneId);
@@ -377,6 +378,19 @@ pub(crate) fn lifts(sel: Selection) -> Lifts {
         Selection::Unit(u) => Lifts { unit: Some(u), ..Default::default() },
         // Outlined by their own gizmos or meshes, not lifted.
         Selection::None | Selection::Building(_) | Selection::Parked(_) | Selection::Toll(_) | Selection::Bot(_) | Selection::Train(_) | Selection::Metro(_) | Selection::Road(_) | Selection::Ship(_) | Selection::Drone(_) | Selection::Rv(_) | Selection::Box(_) | Selection::FoodTruck(_) | Selection::Boat(_) | Selection::Machine(_) => Lifts::default(),
+    }
+}
+
+/// [r45-cars] What the selection lifts now: nothing for a photograph.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct LiftedNow<'w> {
+    selection: Res<'w, Selection>,
+    flags: Res<'w, crate::ui::UiFlags>,
+}
+
+impl LiftedNow<'_> {
+    pub(crate) fn get(&self) -> Lifts {
+        if self.flags.photo_mode { Lifts::default() } else { lifts(*self.selection) }
     }
 }
 

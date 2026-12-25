@@ -862,7 +862,7 @@ fn clear_of(ring: Vec<Pt>, (x, y, r): (f32, f32, f32)) -> Vec<Pt> {
 struct Dress {
     look: u64,
     cheap: bool,
-    dear: bool,
+    upscale: bool,
     paint: [f32; 4],
     black: [f32; 4],
     gloss: [f32; 4],
@@ -882,7 +882,7 @@ pub(super) fn draw(b: &mut B, d: NearDetail, shape: &CabShape, color: [f32; 3]) 
     let w = Dress {
         look: look_hash(&m),
         cheap: m.class == VehicleClass::Cheap,
-        dear: m.class == VehicleClass::Expensive,
+        upscale: m.class == VehicleClass::Expensive,
         paint: part(p.color, kind::PAINT, 1.0),
         black: part(TRIM, kind::TRIM, 1.0),
         gloss: part(GLOSS_BLACK, kind::GLOSS_BLACK, 1.0),
@@ -924,9 +924,9 @@ pub(super) fn draw(b: &mut B, d: NearDetail, shape: &CabShape, color: [f32; 3]) 
         bx.face(&bx.side, &mut curb, &outline, &panels, &windows, &p.hatch, w.paint);
         curb.to(b, true);
     }
-    // Lips over the wheels, dark plastic on all but the dear ones.
+    // Lips over the wheels, dark plastic on all but the expensive ones.
     for &a in &p.arches {
-        rail(&bx.side, &mut o.body, &arch_line(a, s.y0, 0.022, close), 0.055, -0.012, if p.kind == Cab::Van { 0.012 } else { 0.028 }, if w.dear { w.paint } else { w.black });
+        rail(&bx.side, &mut o.body, &arch_line(a, s.y0, 0.022, close), 0.055, -0.012, if p.kind == Cab::Van { 0.012 } else { 0.028 }, if w.upscale { w.paint } else { w.black });
         well(&bx, &mut o.body, a);
     }
     // ── the front ──
@@ -1025,7 +1025,7 @@ fn front(bx: &Box5, o: &mut Out, one: &mut Out, p: &Plan, w: &Dress) {
     let zf = l.front_side((yb + ys) * 0.5);
     let screen = Window { ring: l.screen(ys, 0.030, 0.012, 0.07), dark: 0.12, print: 0.055 };
     // ── openings and lamps, by kind and by one of three designs ──
-    let bright = if w.dear { w.chrome } else { w.gloss };
+    let bright = if w.upscale { w.chrome } else { w.gloss };
     let no = (w.look % 3) as usize;
     let open_of = |ring: Vec<Pt>, fill: Fill, bars: [f32; 4], frame: Option<[f32; 4]>| Opening { ring, depth: 0.06, fill, bars, frame };
     let eyes = [Eyes::Slim, Eyes::Twin, Eyes::Round][no];
@@ -1335,7 +1335,7 @@ pub(super) fn tail_lamp(close: bool, seg: f32, sheet: &Sheet, o: &mut Out, ring:
 
 /// A pull handle on the side at `q`, its backing dish dark.
 fn handle(bx: &Box5, o: &mut Out, q: Vec2, w: &Dress) {
-    handle_bar(&bx.side, &mut o.body, q, 0.080, if w.dear { w.chrome } else { w.black });
+    handle_bar(&bx.side, &mut o.body, q, 0.080, if w.upscale { w.chrome } else { w.black });
 }
 
 /// The same on any face, `half` as long either way, its bar in color `c`.
@@ -1367,7 +1367,7 @@ fn fittings(bx: &Box5, o: &mut Out, one: &mut Out, p: &Plan, w: &Dress) {
     let glass = part([0.62, 0.65, 0.68], kind::CHROME, 1.0);
     let mirror = |o: &mut Out, c: Vec3, h: Vec3| {
         let yaw = glam::Quat::from_rotation_y(-0.10);
-        puff(&mut o.body, c, yaw, h, (h.x * 0.8).min(0.04), if close { 2 } else { 1 }, if w.dear { w.paint } else { w.black });
+        puff(&mut o.body, c, yaw, h, (h.x * 0.8).min(0.04), if close { 2 } else { 1 }, if w.upscale { w.paint } else { w.black });
         // The glass, facing back.
         let back = yaw * -Vec3::X;
         let (u, v) = (yaw * Vec3::Z, Vec3::Y);

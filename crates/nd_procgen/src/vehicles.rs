@@ -68,6 +68,7 @@ mod loads;
 // [r45-cars] The angular pickup.
 #[path = "vehicle_near_wedge.rs"]
 mod wedge;
+pub use bus::Board;
 pub use cabin::{Seat, SteeringWheel};
 pub use service::{Service, ENGINE_DECK, TURNTABLE_X};
 
@@ -92,6 +93,8 @@ pub struct VehicleMesh {
     /// (`person::astride`). The other models have a rider in their mesh, and
     /// a parked one has none.
     pub astride: Option<Astride>,
+    /// [r45-cars] The board a bus's line is written on ([`Board::says`]).
+    pub board: Option<Board>,
     /// [r45-cars] Lamps the renderer switches, shining, each just over its
     /// dark one in `body`: one is a sign that is on or off (a free cab's),
     /// two are the left and the right half of warning lamps that flash by
@@ -569,6 +572,7 @@ struct B<'a> {
     glass: MeshData,
     seats: Vec<Seat>,
     astride: Option<Astride>,
+    board: Option<Board>,
     /// [r45-cars] [`VehicleMesh::switched`].
     switched: Vec<MeshData>,
     /// [r45-cars] Where a near model's walls rust.
@@ -785,7 +789,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         }
         h.0
     };
-    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, form: None, glass: MeshData::default(), seats: Vec::new(), astride: None, switched: Vec::new(), worn: Vec::new(), roof: None, wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), trailer_glass: Vec::new(), pivot: None };
+    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, form: None, glass: MeshData::default(), seats: Vec::new(), astride: None, board: None, switched: Vec::new(), worn: Vec::new(), roof: None, wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), trailer_glass: Vec::new(), pivot: None };
     // Body colour: livery first, else paint, dulled by wear.
     let livery = livery_colors(m.livery, m.paint, pal);
     let mut col = livery.map(|l| l.0).unwrap_or(paint);
@@ -860,7 +864,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         gear.joint = Some(Joint { pivot, axle: b.trailer_axles.iter().sum::<f32>() / b.trailer_axles.len() as f32 });
     }
     let hazards = if near == Some(NearDetail::Near) { hazards(&b.lights, &b.trailer_lights, m.body.two_wheeler()) } else { MeshData::default() };
-    VehicleMesh { body, lights: b.lights, fx: b.fx, glass, seats: b.seats, astride: b.astride, switched: b.switched, hazards, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights, trailer_glass: b.trailer_glass }
+    VehicleMesh { body, lights: b.lights, fx: b.fx, glass, seats: b.seats, astride: b.astride, board: b.board, switched: b.switched, hazards, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights, trailer_glass: b.trailer_glass }
 }
 
 /// [r45-cars] The turn signals, shining: one at the outer corner of each
@@ -932,7 +936,7 @@ impl CarDims {
         let sill = if tall { 0.42 } else { 0.28 - 0.04 * k };
         // [r45-cars] The waist and the hood as high as on real cars (a
         // compact sedan 1.44 m tall has its sills at 0.95 m, a low one at
-        // 0.88 m): they were so low on the dear ones (0.80 and 0.66 m) that
+        // 0.88 m): they were so low on the expensive ones (0.80 and 0.66 m) that
         // the front wheels, 0.70 m tall, stood through the fenders.
         let belt = if tall { 1.12 } else { 0.94 - 0.04 * k } + if m.body == BodyType::Coupe { -0.025 } else { 0.0 };
         let hood = belt - 0.07 - 0.03 * k;
@@ -3214,72 +3218,129 @@ mod tests {
         }
     }
 
-    /// [r45-cars] In every vehicle with a cabin, buses and trucks too:
-    /// nothing of a sitter is on the far side of the paint or the glass as
-    /// seen from their chest, or over the ceiling; the driver's hands are on
-    /// the wheel.
+    /// [r45-cars] In every vehicle with a cabin, buses and trucks too, of
+    /// every class, in every livery, tuned and not: nothing of a sitter is on
+    /// the far side of the paint or the glass as seen from their chest, or
+    /// over the ceiling; the driver's hands are on the wheel.
     #[test]
     fn no_sitter_pokes_through_paint_or_glass() {
-        use crate::person::seated;
-        let pal = Palette::default();
-        let mut models: Vec<VehicleModel> = BodyType::ALL.into_iter().filter(|&b| has_near(b) && !matches!(b, BodyType::Motorcycle | BodyType::AkiraBike | BodyType::Scooter)).map(|body| VehicleModel { body, class: VehicleClass::Mid, ..Default::default() }).collect();
-        models.extend(Service::ALL.map(Service::model));
-        models.extend([2, 6].map(|k| VehicleModel { body: BodyType::FoodTruck, livery: Livery::FoodTruck(k), boxed: 1, ..Default::default() }));
-        let mut wrong: std::collections::BTreeMap<String, (usize, String)> = Default::default();
-        for m in models {
-            let mut say = |what: &str, seat: usize, text: String| {
-                let e = wrong.entry(format!("{:?} {:?} seat {seat}: {what}", m.body, m.livery)).or_insert((0, text));
-                e.0 += 1;
-            };
-            let v = vehicle_mesh_near(&m, &pal, NearDetail::Close).unwrap();
-            assert!(v.seats.first().is_some_and(|s| s.wheel.is_some()), "{m:?}: nobody can drive it");
-            // Paint and glass, as triangles.
-            let mut skin: Vec<[Vec3; 3]> = v.glass.indices.chunks(3).map(|t| [0, 1, 2].map(|k| Vec3::from(v.glass.positions[t[k] as usize]))).collect();
-            skin.extend(v.body.indices.chunks(3).filter(|t| v.body.uvs[t[0] as usize][0].round() as u8 == kind::PAINT).map(|t| [0, 1, 2].map(|k| Vec3::from(v.body.positions[t[k] as usize]))));
-            let n = v.seats.len();
-            // (A bus: the driver, then every seventh seat and the last.)
-            for (i, seat) in v.seats.iter().enumerate().filter(|(i, _)| n <= 6 || i % 7 == 0 || i + 1 == n) {
-                let chest = seat.hip + Vec3::new(0.02, 0.30, 0.0);
-                let near: Vec<&[Vec3; 3]> = skin.iter().filter(|t| t.iter().any(|p| p.distance(chest) < 1.6)).collect();
-                for (who, stature) in sitters() {
-                    if who.base.child && i < 2 {
-                        continue;
-                    }
-                    let mesh = seated(&who, stature, seat);
-                    let top = mesh.positions.iter().map(|p| p[1]).fold(0.0f32, f32::max);
-                    if top > seat.ceiling + 1e-3 {
-                        say("over the ceiling", i, format!("{top} over {} ({stature} style {})", seat.ceiling, who.base.style));
-                    }
-                    // The farthest point of them each way.
-                    let ends: std::collections::BTreeSet<usize> = (0..90)
-                        .map(|k| {
-                            let (y, a) = (1.0 - (k as f32 + 0.5) / 45.0, k as f32 * 2.399_963);
-                            let r = (1.0 - y * y).max(0.0).sqrt();
-                            let dir = Vec3::new(r * a.cos(), y, r * a.sin());
-                            let far = |p: &[f32; 3]| (Vec3::from(*p) - chest).dot(dir);
-                            (0..mesh.positions.len()).max_by(|&a, &b| far(&mesh.positions[a]).total_cmp(&far(&mesh.positions[b]))).unwrap()
-                        })
-                        .collect();
-                    for e in ends {
-                        let p = Vec3::from(mesh.positions[e]);
-                        let hit = near.iter().find(|t| crosses(chest, p, t));
-                        if let Some(t) = hit {
-                            say("through the skin", i, format!("{p:.2?} through {:.2?} ({stature} build {} style {})", t[0], who.base.build, who.base.style));
+        let mut models: Vec<VehicleModel> = Service::ALL.map(Service::model).to_vec();
+        for body in BodyType::ALL.into_iter().filter(|&b| has_near(b) && !b.two_wheeler()) {
+            for class in [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive] {
+                models.extend([false, true].map(|tuned| VehicleModel { body, class, tuned, ..Default::default() }));
+            }
+            models.extend(Livery::ALL.into_iter().chain([Livery::Military]).map(|livery| VehicleModel { body, class: VehicleClass::Mid, livery, ..Default::default() }));
+        }
+        models.extend((0..nd_sim::food_trucks::TruckKind::COUNT as u8).map(|k| VehicleModel { body: BodyType::FoodTruck, livery: Livery::FoodTruck(k), boxed: 1, ..Default::default() }));
+        // (Many liveries change nothing around the seats: each cabin once. And
+        // a third of the people for one in a livery, another third each time.)
+        let (next, seen) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(std::collections::HashSet::new()));
+        let wrong = std::sync::Mutex::new(std::collections::BTreeMap::<String, (usize, String)>::new());
+        std::thread::scope(|s| {
+            for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get().min(6)) {
+                s.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(m) = models.get(i) else { break };
+                        let v = vehicle_mesh_near(m, &Palette::default(), NearDetail::Close).unwrap();
+                        assert!(v.seats.first().is_some_and(|s| s.wheel.is_some()), "{m:?}: nobody can drive it");
+                        let skin = paint_and_glass(&v);
+                        let mut h = nd_sim::hash::Fnv::default();
+                        skin.iter().flatten().flat_map(|p| p.to_array()).for_each(|x| h.word(x.to_bits() as u64));
+                        if seen.lock().unwrap().insert((format!("{:?}", v.seats), h.0)) {
+                            let part = if m.livery == Livery::None { 1 } else { 3 };
+                            for (what, text) in poking_through(&v, &skin, sitters().into_iter().skip(i % part).step_by(part)) {
+                                wrong.lock().unwrap().entry(format!("{:?} {:?} {:?} {what}", m.body, m.class, m.livery)).or_insert((0, text)).0 += 1;
+                            }
                         }
                     }
-                    if let Some(w) = &seat.wheel {
-                        for s in [-1.0f32, 1.0] {
-                            let rim = w.rim(s * 1.35);
-                            let near = mesh.positions.iter().map(|p| Vec3::from(*p).distance(rim)).fold(f32::MAX, f32::min);
-                            if near > 0.05 {
-                                say("hand off the wheel", i, format!("{near} m ({stature})"));
-                            }
+                });
+            }
+        });
+        let (cabins, wrong) = (seen.into_inner().unwrap().len(), wrong.into_inner().unwrap());
+        assert!(wrong.is_empty() && cabins > 60, "{cabins} cabins: {wrong:#?}");
+    }
+
+    /// The paint and the glass of a vehicle, as triangles.
+    fn paint_and_glass(v: &VehicleMesh) -> Vec<[Vec3; 3]> {
+        let of = |m: &MeshData, t: &[u32]| [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]));
+        let mut skin: Vec<[Vec3; 3]> = v.glass.indices.chunks(3).map(|t| of(&v.glass, t)).collect();
+        skin.extend(v.body.indices.chunks(3).filter(|t| v.body.uvs[t[0] as usize][0].round() as u8 == kind::PAINT).map(|t| of(&v.body, t)));
+        skin
+    }
+
+    /// What is wrong with each of `people` in a vehicle's seats.
+    fn poking_through(v: &VehicleMesh, skin: &[[Vec3; 3]], people: impl Iterator<Item = (crate::people_near::NearKey, f32)> + Clone) -> Vec<(String, String)> {
+        use crate::person::seated;
+        let mut wrong = Vec::new();
+        let mut say = |what: &str, seat: usize, text: String| wrong.push((format!("seat {seat}: {what}"), text));
+        let n = v.seats.len();
+        // (A bus: the driver, then every seventh seat and the last.)
+        for (i, seat) in v.seats.iter().enumerate().filter(|(i, _)| n <= 6 || i % 7 == 0 || i + 1 == n) {
+            let chest = seat.hip + Vec3::new(0.02, 0.30, 0.0);
+            let near: Vec<&[Vec3; 3]> = skin.iter().filter(|t| t.iter().any(|p| p.distance(chest) < 1.6)).collect();
+            for (who, stature) in people.clone() {
+                if who.base.child && i < 2 {
+                    continue;
+                }
+                let mesh = seated(&who, stature, seat);
+                let top = mesh.positions.iter().map(|p| p[1]).fold(0.0f32, f32::max);
+                if top > seat.ceiling + 1e-3 {
+                    say("over the ceiling", i, format!("{top} over {} ({stature} style {})", seat.ceiling, who.base.style));
+                }
+                // The farthest point of them each way.
+                let ends: std::collections::BTreeSet<usize> = (0..90)
+                    .map(|k| {
+                        let (y, a) = (1.0 - (k as f32 + 0.5) / 45.0, k as f32 * 2.399_963);
+                        let r = (1.0 - y * y).max(0.0).sqrt();
+                        let dir = Vec3::new(r * a.cos(), y, r * a.sin());
+                        let far = |p: &[f32; 3]| (Vec3::from(*p) - chest).dot(dir);
+                        (0..mesh.positions.len()).max_by(|&a, &b| far(&mesh.positions[a]).total_cmp(&far(&mesh.positions[b]))).unwrap()
+                    })
+                    .collect();
+                for e in ends {
+                    let p = Vec3::from(mesh.positions[e]);
+                    let hit = near.iter().find(|t| crosses(chest, p, t));
+                    if let Some(t) = hit {
+                        say("through the skin", i, format!("{p:.2?} through {:.2?} ({stature} build {} style {})", t[0], who.base.build, who.base.style));
+                    }
+                }
+                if let Some(w) = &seat.wheel {
+                    for s in [-1.0f32, 1.0] {
+                        let rim = w.rim(s * 1.35);
+                        let near = mesh.positions.iter().map(|p| Vec3::from(*p).distance(rim)).fold(f32::MAX, f32::min);
+                        if near > 0.05 {
+                            say("hand off the wheel", i, format!("{near} m ({stature})"));
                         }
                     }
                 }
             }
         }
-        assert!(wrong.is_empty(), "{wrong:#?}");
+        wrong
+    }
+
+    /// [r45-cars] A bus has a board for its line behind the windshield, dark
+    /// as built, and the line's name fits on it.
+    #[test]
+    fn a_bus_has_a_board_for_its_line() {
+        let pal = Palette::default();
+        for body in BodyType::ALL.into_iter().filter(|&b| has_near(b)) {
+            let m = VehicleModel { body, ..Default::default() };
+            let v = vehicle_mesh_near(&m, &pal, NearDetail::Close).unwrap();
+            let bus = matches!(body, BodyType::BubbleBus | BodyType::ArticulatedBus);
+            assert_eq!(v.board.is_some(), bus, "{body:?}");
+            let Some(b) = v.board else { continue };
+            let on = |p: &[f32; 3]| (p[0] - b.at.x).abs() < 0.05 && (p[1] - b.at.y).abs() < b.high * 0.5 && p[2].abs() < b.wide * 0.5;
+            assert!(!v.lights.positions.iter().any(on), "{body:?}: something is written on it already");
+            for text in ["LINE 4", "NOT IN SERVICE", "OLD TOWN AND HARBOR EXPRESS"] {
+                let says = b.says(text);
+                assert!(!says.is_empty() && says.positions.iter().all(on), "{body:?}: {text} does not fit");
+                assert!(says.normals.iter().all(|n| n[0] > 0.9), "{body:?}: it is read from the front");
+            }
+            // Behind the windshield, before the driver.
+            let glass = v.glass.positions.iter().filter(|p| (p[1] - b.at.y).abs() < 0.2 && p[2].abs() < 0.6).map(|p| p[0]).fold(f32::MIN, f32::max);
+            assert!(b.at.x < glass && b.at.x > v.seats[0].hip.x, "{body:?}: the board is at {}, the glass at {glass}", b.at.x);
+        }
     }
 
     /// Whether the way from `a` to `b` goes through a triangle.

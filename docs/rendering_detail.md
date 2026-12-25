@@ -115,8 +115,8 @@ body, so nobody changes shape at a handover:
 
 | Level | Where | Triangles | Moves |
 |---|---|---|---|
-| closest | to 10-12 m, the 48 nearest | 8,000-10,000, about 8,800 on average (a face, separate fingers, loose locks, linings) | yes |
-| near | to 30-42 m (orbit), 44-58 m (walk, drive, follow), 360 at most | 1,700-2,600, about 2,100 on average | yes |
+| closest | to 10-12 m, the 48 nearest | 8,000-11,500, about 8,900 on average, on a bike up to 12,000 (a face, separate fingers, loose locks, linings) | yes |
+| near | to 30-42 m (orbit), 44-58 m (walk, drive, follow), 360 at most | 1,700-3,050, about 2,150 on average, on a bike up to 3,700 | yes |
 | far | everywhere else, one mesh per `PersonKey` | about 180, a rider with the bike up to 500 | no: stands, sits or rides |
 
 **Where a body comes from.** `tools/people/people.py` (run with `python -I`,

@@ -13,8 +13,8 @@
 //! of the young. At night clothes are as dark as the street lamps leave them.
 
 use super::body::{Painted, Spot, Stuff};
-use super::cloth::{accent, dyed, light, mix, mul, Cloth, Fabric, Pattern, Rgb, Sewn, VEST_LIFE, VEST_MEDIC, VEST_POLICE, VEST_SITE};
-use super::look::chance;
+use super::cloth::{accent, apart, dyed, light, mix, mul, Cloth, Fabric, Pattern, Rgb, Sewn, VEST_LIFE, VEST_MEDIC, VEST_POLICE, VEST_SITE};
+use super::look::{chance, skin_of};
 use crate::people::{worn, Duty, PersonKey};
 use crate::vehicles::RiderWear;
 use nd_people::{Level, INSIDE};
@@ -65,8 +65,17 @@ impl Garment {
 
     pub fn painted(&self, s: &Spot) -> Painted {
         let band = (s.band as usize).min(self.bands.len() - 1);
-        let c = if s.band >= INSIDE { self.bands[0].lining() } else { self.bands[band] };
-        let rgb = if s.level == Level::Far { c.from_afar(s.uv) } else { c.color };
+        let main = self.bands[0];
+        let c = if s.band >= INSIDE { main.lining() } else { self.bands[band] };
+        let rgb = match s.level {
+            // (A body has a handful of corners from afar: a dark waistband ran
+            // down over half a hoodie. There it is what it is sewn to, which
+            // under a vest is not the vest.)
+            Level::Far if band == CUFFS && main.pattern == Pattern::Vest => main.second,
+            Level::Far if band == CUFFS => main.from_afar(s.uv),
+            Level::Far => c.from_afar(s.uv),
+            _ => c.color,
+        };
         let lit = s.band < INSIDE && self.lit == Some(band);
         // (1: trim, which goes out by day; a phone's screen has 0.)
         let look = if lit { [1.0, 0.0, 0.0, 0.0] } else { c.look(s.tone, s.crease) };
@@ -76,6 +85,14 @@ impl Garment {
 
 /// Whoever has none of these on is barefoot.
 pub const SHOES: [&str; 3] = ["sneakers", "shoes", "boots"];
+
+/// What the body and the legs are covered with. (Not what goes over that: a
+/// coat is a coat in any color.)
+const TOPS_WORN: [&str; 6] = ["tee", "swimtop", "shirt", "sweater", "hoodie", "dress"];
+const LEGS_WORN: [&str; 4] = ["pants", "jeans", "shorts", "skirt"];
+
+/// Cloth closer than this to its wearer's skin ([`apart`]) looks like none.
+const LIKE_SKIN: f32 = 0.10;
 
 /// What is over the hair: it lies flat under a hat, long hair comes out below
 /// it; a raised hood has all of it inside.
@@ -191,6 +208,28 @@ impl Who<'_> {
             return fav;
         }
         linear(if light(c) > 0.18 { pick(&[NAVY, BLACK, CHARCOAL], self.t(n + 1)) } else { pick(&[WHITE, CREAM, [172, 173, 174]], self.t(n + 1)) })
+    }
+
+    /// Nothing they are covered with has the color of their own skin: from a few
+    /// steps away they would look bare. What has it is another common color, or
+    /// for a top one they like, whichever is about as light.
+    fn covered(&self, on: &mut [Garment]) {
+        let skin = skin_of(self.k.skin);
+        let bare = |c: Rgb| apart(c, skin) < LIKE_SKIN;
+        let plain = [NAVY, [70, 94, 128], [130, 150, 174], WHITE].map(linear);
+        let liked = self.k.fav.map(dyed);
+        for g in on {
+            let instead: Vec<Rgb> = match g.part {
+                p if TOPS_WORN.contains(&p) => plain.into_iter().chain(liked).collect(),
+                p if LEGS_WORN.contains(&p) => plain.to_vec(),
+                _ => continue,
+            };
+            let instead: Vec<Rgb> = instead.into_iter().map(|c| worn(c, self.k.wear)).filter(|c| !bare(*c)).collect();
+            for c in g.bands.iter_mut().flat_map(|c| [&mut c.color, &mut c.second]).filter(|c| bare(**c)) {
+                let off = |o: &Rgb| (light(*o) - light(*c)).abs();
+                *c = instead.iter().copied().min_by(|a, b| off(a).total_cmp(&off(b))).unwrap_or(linear(WHITE));
+            }
+        }
     }
 
     // ── tops ─────────────────────────────────────────────────────────────────
@@ -767,6 +806,7 @@ pub fn dress(k: &PersonKey, h: u64, hood_up: bool) -> Dressed {
             (c.color, c.second) = (worn(c.color, k.wear), worn(c.second, k.wear));
         }
     }
+    w.covered(&mut on);
     let bag = if w.t(180) < 0.25 { accent(k.fav[1]) } else if w.t(180) < 0.60 { dyed(k.fav[1]) } else { w.one(181, &[BLACK, BLACK, NAVY, CHARCOAL, OLIVE, [120, 92, 66]]) };
     let apron = on.iter().map(Garment::main).find(|c| c.pattern == Pattern::Apron).map(|c| c.second);
     Dressed { on, short_sleeves, bare_shins, over_head, accent: worn(bag, k.wear), apron, gloves: None }
@@ -802,7 +842,9 @@ pub fn dress_rider(k: &PersonKey, h: u64, wear: &RiderWear) -> Dressed {
     };
     let shoes = if wear.leathers { w.leather("boots", &[[34, 31, 30]]) } else if w.t(5) < 0.8 { w.sneakers() } else { w.boots() };
     let gloves = Cloth::new(Fabric::Leather, linear([30, 29, 30]));
-    Dressed { on: vec![jacket, legs, shoes], short_sleeves: false, bare_shins: false, over_head: OverHead::Hood, accent: painted(wear.line, 0.5), apron: None, gloves: Some(gloves) }
+    let mut on = vec![jacket, legs, shoes];
+    w.covered(&mut on);
+    Dressed { on, short_sleeves: false, bare_shins: false, over_head: OverHead::Hood, accent: painted(wear.line, 0.5), apron: None, gloves: Some(gloves) }
 }
 
 /// A color that may give light as paint has it: no part of it over `most`.
@@ -849,6 +891,34 @@ mod tests {
         println!("{quiet:.2} quiet, {dark:.2} dark all over");
         assert!((0.70..0.90).contains(&quiet), "{quiet} in muted colors");
         assert!((0.25..0.60).contains(&dark), "{dark} dark all over");
+    }
+
+    /// Whoever it is and whatever they like, on a street, on a beach or in a
+    /// kitchen: no cloth on the body or the legs, nor what is on it, has the
+    /// color of the skin beside it. (One bather in seventy looked bare to the
+    /// waist.)
+    #[test]
+    fn nobody_wears_their_own_skin() {
+        let mut changed = 0;
+        for (i, (k, _)) in crowd(4000).enumerate() {
+            for (skin, duty) in (0..crate::people::SKIN_STEPS).flat_map(|s| [Duty::Own, Duty::Swim, Duty::Afloat, Duty::Cook, Duty::Site].map(|d| (s, d))) {
+                let k = PersonKey { skin, duty, fav: [(i % COLORS.len()) as u8, (i / COLORS.len() % COLORS.len()) as u8], ..k };
+                let d = dress(&k, super::super::look::word(&k), false);
+                let covers = |g: &&Garment| TOPS_WORN.contains(&g.part) || LEGS_WORN.contains(&g.part);
+                assert!(d.on.iter().filter(covers).count() >= 1, "{k:?} has nothing on");
+                for g in d.on.iter().filter(covers) {
+                    let near = g.bands.iter().flat_map(|c| [c.color, c.second]).map(|c| apart(c, skin_of(skin))).fold(1.0, f32::min);
+                    assert!(near >= LIKE_SKIN, "{k:?}: the {} is {near:.3} from the skin", g.part);
+                }
+                changed += 1;
+            }
+        }
+        assert!(changed > 100_000);
+        // The rule does something: a sandy tee is another one on sandy skin.
+        let k = PersonKey { skin: 4, ..PersonKey::default() };
+        let mut tee = [Garment::of("tee", Cloth::new(Fabric::Jersey, skin_of(4)))];
+        Who { k: &k, h: 1, years: 30 }.covered(&mut tee);
+        assert!(apart(tee[0].main().color, skin_of(4)) >= LIKE_SKIN);
     }
 
     /// Something lit is on a few of the young and on nobody else.

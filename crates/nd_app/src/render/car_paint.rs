@@ -67,10 +67,13 @@ pub(crate) struct CarPaintParams {
 pub(crate) struct CarPaint {
     #[uniform(100)]
     pub params: CarPaintParams,
-    /// [r45-cars] What stands around the camera (`street_mirror`).
+    /// [r45-cars] What stands around the camera (`street_mirror`), and the
+    /// walls of it.
     #[texture(101)]
     #[sampler(102)]
     pub street: Option<Handle<Image>>,
+    #[texture(103, filterable = false)]
+    pub walls: Option<Handle<Image>>,
 }
 
 impl MaterialExtension for CarPaint {
@@ -120,6 +123,7 @@ struct CarPaintParams {
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> car: CarPaintParams;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var street_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var street_between: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(103) var street_walls: texture_2d<f32>;
 
 const PI: f32 = 3.14159265;
 const PAINT: u32 = 0u;
@@ -323,29 +327,49 @@ fn street_at(x: vec2<f32>) -> vec4<f32> {
     return textureSampleLevel(street_map, street_between, c, 0.0);
 }
 
+// The wall of the house in the cell at `x`: which way it faces, as long as it
+// is wide (xy), how far along that way it stands (z), and where it begins, to
+// the right as one faces it (w). All zero: none stands there.
+fn street_wall(x: vec2<f32>) -> vec4<f32> {
+    let c = (x - car.street.xy) / car.street.z;
+    if min(c.x, c.y) < 0.0 || max(c.x, c.y) >= car.street.w {
+        return vec4(0.0);
+    }
+    return textureLoad(street_walls, vec2<i32>(c), 0);
+}
+
+// A cell, and those beside it.
+const BESIDE = array<vec2<f32>, 5>(vec2(0.0), vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0));
+
 struct Met {
     color: vec3<f32>,
     // 1 where the ray met something, less as that is far off.
     hit: f32,
     at: vec3<f32>,
-    // How far under its top it was met: a wall, else the ground or a roof.
-    under: f32,
+    // The height of the top of what it met.
+    top: f32,
     normal: vec3<f32>,
     dist: f32,
+    // On a house's wall: how far along it, from its left end as one faces it,
+    // and a number of the wall's own. -1: no wall.
+    along: f32,
+    wall: f32,
 }
 
 // What the ray from `p` along `r` meets first in the street: growing steps
-// over the map's heights, then the crossing narrowed down.
+// over the map's heights, then the crossing narrowed down, and on a house the
+// wall itself.
 // `jitter` (each -0.5..0.5, another every frame) moves the look by up to half
 // a cell, so the map's squares melt into each other.
 fn street_ray(place: vec3<f32>, r: vec3<f32>, jitter: vec2<f32>) -> Met {
     var m: Met;
     m.normal = vec3(0.0, 1.0, 0.0);
+    m.wall = -1.0;
     if car.street.w < 1.0 {
         return m;
     }
     let p = place + vec3(jitter.x, 0.0, jitter.y) * car.street.z;
-    let ahead = normalize(r.xz + vec2(1e-4));
+    let ahead = normalize(r.xz + vec2(1e-4)) * car.street.z;
     var t = 1.1 + 0.4 * jitter.x;
     var before = 0.0;
     for (var i = 0; i < 18; i++) {
@@ -365,33 +389,49 @@ fn street_ray(place: vec3<f32>, r: vec3<f32>, jitter: vec2<f32>) -> Met {
                     lo = mid;
                 }
             }
-            let x = p.xz + r.xz * hi;
+            var x = p.xz + r.xz * hi;
             m.at = place + r * hi;
             var c = street_at(x);
             if !MELTS {
                 // (Run together, the ground climbs to a roof over a square:
                 // what stands there is found a step further in.)
-                let d = street_cell(x + ahead * 0.8 * car.street.z);
+                let d = street_cell(x + ahead * 0.8);
                 if d.a > m.at.y + 0.5 {
                     c = d;
+                    x += ahead * 0.8;
                 }
             }
             m.color = c.rgb;
-            m.under = c.a - m.at.y;
+            m.top = c.a;
             m.dist = hi;
             m.hit = 1.0 - smoothstep(85.0, 125.0, hi);
-            if m.under > 0.5 {
-                // The way the ground falls away from the top: the wall's face.
-                let e = 1.5 * car.street.z;
-                let g = vec2(clamp(street_at(x + vec2(e, 0.0)).a - street_at(x - vec2(e, 0.0)).a, -9.0, 9.0),
-                             clamp(street_at(x + vec2(0.0, e)).a - street_at(x - vec2(0.0, e)).a, -9.0, 9.0));
-                var n = -g - ahead * 0.8;
-                if !MELTS {
-                    // (One direction for all of a wall, or its windows run askew.)
-                    let turn = round(atan2(n.y, n.x) * 8.0 / PI) * PI / 8.0;
-                    n = vec2(cos(turn), sin(turn));
+            if c.a - m.at.y > 0.5 {
+                // The wall there, exactly where it is built, or the squares it
+                // is found by would show in it: of those that stand in this
+                // cell and beside it the first the ray meets. (If it passes
+                // the ends of all of them, the corner between: plain wall.)
+                var best = 1e9;
+                for (var k = 0; k < 5; k++) {
+                    let w = street_wall(x + BESIDE[k] * car.street.z);
+                    let wide = length(w.xy);
+                    let n = w.xy / max(wide, 1e-4);
+                    let toward = dot(n, r.xz);
+                    let to = (w.z - dot(n, place.xz)) / min(toward, -1e-4);
+                    if toward > -0.01 || to < hi - 2.2 * car.street.z || abs(dot(n, x) - w.z) > 2.5 * car.street.z {
+                        continue;
+                    }
+                    let along = dot(place.xz + r.xz * to, vec2(n.y, -n.x)) - w.w;
+                    let past = max(max(-along, along - wide) - 0.02, 0.0);
+                    if to + 1e3 * past < best {
+                        best = to + 1e3 * past;
+                        let on = past == 0.0;
+                        m.at = place + r * select(hi, to, on);
+                        m.dist = select(hi, to, on);
+                        m.normal = vec3(n.x, 0.0, n.y);
+                        m.along = along;
+                        m.wall = select(-1.0, floor(97.0 * c_hash(floor(n * w.z + vec2(n.y, -n.x) * w.w + 0.37))), on);
+                    }
                 }
-                m.normal = normalize(vec3(n.x, 0.0, n.y));
             } else {
                 // On the ground: where the ray comes down on it, and not a
                 // hand's breadth under it, in the ground's own shadow.
@@ -408,6 +448,11 @@ fn street_ray(place: vec3<f32>, r: vec3<f32>, jitter: vec2<f32>) -> Met {
     return m;
 }
 
+// Whether what was met has windows: a wall, and not a fence, a box or a shed.
+fn has_windows(m: Met, ground: f32) -> bool {
+    return m.wall >= 0.0 && m.top > ground + 2.8;
+}
+
 struct Facade {
     albedo: vec3<f32>,
     // How much of it is window glass, and the light from lit rooms.
@@ -420,10 +465,9 @@ struct Facade {
 // rows would be finer than the mirror shows, their average.
 fn facade(m: Met, ground: f32, rough: f32, night: f32) -> Facade {
     var f: Facade;
-    let along = dot(m.at.xz, vec2(-m.normal.z, m.normal.x)) / 2.7;
     let up = (m.at.y - ground) / 3.3;
-    let cell = floor(vec2(along, up));
-    let q = fract(vec2(along, up));
+    let cell = floor(vec2(m.along / 2.7, up)) + vec2(m.wall, 0.0);
+    let q = fract(vec2(m.along / 2.7, up));
     let e = clamp(0.02 + m.dist * 0.004 + rough * 0.5, 0.02, 0.3);
     let shop = 1.0 - step(1.0, up);
     let lo = mix(vec2(0.2, 0.3), vec2(0.06, 0.1), shop);
@@ -480,24 +524,24 @@ fn one_sign(at: vec2<f32>, half: vec2<f32>, tall: f32, id: f32, fine: f32) -> f3
 // The signs on the wall met at `m`: a strip over the shops, and blades down
 // the floors over it.
 fn signs(m: Met, ground: f32, rough: f32) -> vec3<f32> {
-    // (To the right as one faces the wall.)
-    let s = dot(m.at.xz, vec2(m.normal.z, -m.normal.x));
     let y = m.at.y - ground;
     let fine = 1.0 - smoothstep(0.12, 0.34, rough + m.dist * 0.006);
     var light = vec3(0.0);
     if y < 5.6 {
-        let bay = floor(s / 7.0);
-        let h = c_hash(vec2(bay, 61.0));
+        let bay = floor(m.along / 7.0);
+        let id = bay + m.wall;
+        let h = c_hash(vec2(id, 61.0));
         if h > 0.42 {
-            let half = vec2(1.3 + 1.5 * c_hash(vec2(bay, 67.0)), 0.40);
-            light += sign_color(c_hash(vec2(bay, 71.0))) * (one_sign(vec2(s - (bay + 0.5) * 7.0, y - 3.75), half, 0.52, bay + 7.0, fine) * (0.5 + h));
+            let half = vec2(1.3 + 1.5 * c_hash(vec2(id, 67.0)), 0.40);
+            light += sign_color(c_hash(vec2(id, 71.0))) * (one_sign(vec2(m.along - (bay + 0.5) * 7.0, y - 3.75), half, 0.52, id + 7.0, fine) * (0.5 + h));
         }
     }
-    let k = floor(s / 9.5);
+    let part = floor(m.along / 9.5);
+    let k = part + m.wall;
     let h = c_hash(vec2(k, 83.0));
     if h > 0.5 {
         let half = vec2(0.46, 1.5 + 1.9 * c_hash(vec2(k, 89.0)));
-        let x = s - (k + 0.25 + 0.5 * c_hash(vec2(k, 97.0))) * 9.5;
+        let x = m.along - (part + 0.25 + 0.5 * c_hash(vec2(k, 97.0))) * 9.5;
         light += sign_color(c_hash(vec2(k, 101.0))) * (one_sign(vec2(x, y - 5.2 - half.y), half, 0.66, k + 31.0, fine) * (0.4 + h));
     }
     return light;
@@ -648,11 +692,12 @@ fn street_light(p: vec3<f32>, r: vec3<f32>, rough: f32, night: f32, jitter: vec2
     if m.hit <= 0.0 {
         return vec4(0.0);
     }
-    var seen = vec3(0.0);
-    if m.under > 0.5 {
-        let ground = street_cell(p.xz).a;
+    var seen = daylight(m.at, m.normal);
+    // (The street, not a roof the car stands under.)
+    let ground = min(street_cell(p.xz).a, p.y);
+    if has_windows(m, ground) {
         let f = facade(m, ground, rough, car.look.x);
-        seen = f.albedo * daylight(m.at, m.normal);
+        seen *= f.albedo;
         // Window glass mirrors the sky over the street.
         seen += sky(normalize(vec3(-r.x, abs(r.y) + 0.25, -r.z)), 0.3) * f.glass * 0.16;
         seen += f.glow * 0.35 / max(view.exposure, 1e-9);
@@ -660,7 +705,7 @@ fn street_light(p: vec3<f32>, r: vec3<f32>, rough: f32, night: f32, jitter: vec2
             seen += signs(m, ground, rough) * (night / max(view.exposure, 1e-9));
         }
     } else {
-        seen = m.color * daylight(m.at, vec3(0.0, 1.0, 0.0));
+        seen *= m.color;
     }
     return vec4(seen * m.hit, m.hit);
 }
@@ -945,9 +990,9 @@ pub(super) fn setup_car_paint(mut vr: ResMut<super::VehicleRender>, assets: Res<
     }
     let [a, b, c] = neons(&assets.palette);
     let params = CarPaintParams { look: Vec4::new(0.0, 0.0, 0.0, neon_strength()), neon_a: a, neon_b: b, neon_c: c, ..default() };
-    vr.paint = Some(mats.add(CarPaintMaterial { base: base_paint(), extension: CarPaint { params, street: None } }));
+    vr.paint = Some(mats.add(CarPaintMaterial { base: base_paint(), extension: CarPaint { params, street: None, walls: None } }));
     let clear = CarPaintParams { mode: Vec4::new(1.0, 0.0, 1e6, 2e6), ..params };
-    vr.glass = Some(mats.add(CarPaintMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Premultiplied, ..base_paint() }, extension: CarPaint { params: clear, street: None } }));
+    vr.glass = Some(mats.add(CarPaintMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Premultiplied, ..base_paint() }, extension: CarPaint { params: clear, street: None, walls: None } }));
 }
 
 /// `ND_CAR_NEON` scales the night reflections (dev, for judging the look).
@@ -1004,7 +1049,7 @@ mod tests {
     acc += beads(p.xy, 90.0, 0.5) + trickle(p.xy);
     let m = street_ray(p.xyz, normalize(vec3(0.3, 0.1, 0.8)), vec2(0.2, -0.3));
     let f = facade(m, 0.0, 0.05, 0.5);
-    acc += f.albedo + f.glow + plate(p.x, p.y, 1.0, 4711u);
+    acc += f.albedo + f.glow + signs(m, 0.0, 0.05) + plate(p.x, p.y, 1.0, 4711u) + select(0.0, 1.0, has_windows(m, 0.0));
     return vec4(acc, 1.0);
 }}",
                 CAR_FN_SRC.replace("#{MATERIAL_BIND_GROUP}", "2")

@@ -79,10 +79,19 @@ fn hill(w: &World, id: HousingId) -> (Arc<Grade>, impl Fn(BuildingId) -> f32) {
 
 /// [`drawn`], on a ground the estate's plots share.
 fn drawn_on(w: &World, styles: &StyleBook, id: BuildingId, ground: Option<(&Arc<Grade>, f32)>) -> Geometry {
+    drawn_with(w, styles, id, ground, false)
+}
+
+/// [`drawn_on`], its plants kept as instances.
+fn drawn_live(w: &World, styles: &StyleBook, id: BuildingId, ground: Option<(&Arc<Grade>, f32)>) -> Geometry {
+    drawn_with(w, styles, id, ground, true)
+}
+
+fn drawn_with(w: &World, styles: &StyleBook, id: BuildingId, ground: Option<(&Arc<Grade>, f32)>, live_trees: bool) -> Geometry {
     let b = &w.buildings[id];
     let lot = w.footprint(id).unwrap();
     let edges = nd_sim::zoning::street_edges(&lot.polygon, &w.roads);
-    let extras = Extras { construction: b.construction.as_ref().map(|c| c.progress), dynamic_lights: true, coat: styles.coat(id), street_edges: &edges, ..style_extras(w, id, styles.neighbours(id)) };
+    let extras = Extras { construction: b.construction.as_ref().map(|c| c.progress), dynamic_lights: true, live_trees, coat: styles.coat(id), street_edges: &edges, ..style_extras(w, id, styles.neighbours(id)) };
     let extras = Extras { housing: extras.housing.map(|h| BlockLook { ground, ..h }), ..extras };
     generate_building(&lot, b.land_use, b.floors, b.tier, b.condition, b.seed, &BuildingRules::default(), &Palette::default(), &extras)
 }
@@ -115,8 +124,9 @@ fn alike(a: (&crate::mesh::MeshData, &Block), b: (&crate::mesh::MeshData, &Block
 /// block, moved back to its own middle, is one and the same mesh: place,
 /// normals, colors. Of what stands within its walls hardly anything is its
 /// own: the backs of its shops, the signs at its doors, and over the shops'
-/// roofs nothing but its number. After a save and a load, and with a new
-/// book of styles, still.
+/// roofs nothing but its number. (The trees of its garden grow each its own
+/// way, and a crown may reach over a house.) After a save and a load, and
+/// with a new book of styles, still.
 #[test]
 fn every_block_of_an_estate_is_the_same_building() {
     for (spec, plan) in PLANS {
@@ -137,7 +147,7 @@ fn every_block_of_an_estate_is_the_same_building() {
             parts.sort_by_key(|x| (x.0, x.1 as usize));
             parts.dedup();
             let (mut within, mut own) = (0, 0);
-            for (lod, s) in parts {
+            for (lod, s) in parts.into_iter().filter(|(_, s)| !matches!(s, Leaves | Bark)) {
                 let of = |all: &[(usize, Surface, &'_ crate::mesh::MeshData)]| all.iter().position(|x| x.0 == lod && x.1 == s);
                 let pair = [(of(&first).map_or(&none, |i| first[i].2), &e.blocks[0]), (of(&mine).map_or(&none, |i| mine[i].2), &e.blocks[k])];
                 let common = alike(pair[0], pair[1], s);
@@ -208,6 +218,35 @@ fn a_garden_lies_on_the_ground_its_plots_share() {
             let top = |g: &Geometry| construction::mass_top(g);
             assert!((top(&flat) - top(&g)).abs() < 1e-3, "{plan:?}: {} and {}", top(&flat), top(&g));
         }
+    }
+}
+
+/// As the city draws it, an estate's plants are instances: no leaf is in its
+/// meshes, and each plant stands on the ground the plots share, where it
+/// stood on level ground.
+#[test]
+fn an_estates_plants_stand_on_its_ground() {
+    for (spec, plan) in PLANS {
+        let (mut w, id) = town(spec, plan, 3);
+        w.finish_housing(id, u8::MAX);
+        let mut styles = StyleBook::default();
+        styles.refresh(&w, &BuildingRules::default());
+        let hill = (!plan.is_house()).then(|| hill(&w, id));
+        let mut planted = 0;
+        for b in blocks(&w, id) {
+            let ground = hill.as_ref().map(|(grade, level)| (grade, level(b)));
+            let (level, g) = (drawn_live(&w, &styles, b, None), drawn_live(&w, &styles, b, ground));
+            assert!(meshes(&g).iter().all(|m| m.1 != Leaves), "{plan:?}: leaves in the mesh of a live drawing");
+            assert_eq!(level.trees.len(), g.trees.len());
+            for (was, t) in level.trees.iter().zip(&g.trees) {
+                assert_eq!((was.key, was.at.x, was.at.z), (t.key, t.at.x, t.at.z));
+                // (What grows in a tub goes with its building, which is level.)
+                let up = ground.filter(|_| was.at.y < 0.01).map_or(0.0, |(grade, pad)| grade.at(Vec2::new(t.at.x, t.at.z)) - pad);
+                assert!((t.at.y - was.at.y - up).abs() < 1e-3, "{plan:?}: a {:?} at {} stands {:.2} m off its ground", t.key.species, t.at, t.at.y - was.at.y - up);
+            }
+            planted += g.trees.len();
+        }
+        assert!(planted > 2 * blocks(&w, id).len(), "{plan:?}: {planted} plants");
     }
 }
 
