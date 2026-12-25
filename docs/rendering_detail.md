@@ -220,12 +220,16 @@ wheel, then its passengers (a cab's rider while the meter runs, a bus's
 passengers, a unit's crew until it is out on scene), in the cabin's seats
 (`VehicleMesh::seats`) as the near figure in the pose
 `people_near::seated_person_mesh`; a driver nobody is named for is a plain
-person picked from the vehicle's id. Parked cars are empty. A bus shows the
-line it drives on the board behind its windshield (`VehicleMesh::board`,
-`close_cars::line_of`): the line's name in the Lines window, NOT IN SERVICE on
-its way to the depot, dark when it is parked. They wear the
-crowd's material without its glow, a little darker (`close_cars::indoors`):
+person picked from the vehicle's id. Parked cars are empty. The people wear
+the crowd's material without its glow, a little darker (`close_cars::indoors`):
 the light strips on clothes outshone the street behind a car's window.
+
+**The board of a bus** (`VehicleMesh::board`, `close_cars::line_of`), behind
+its windshield, shows the line it drives by its name in the Lines window, NOT
+IN SERVICE on the way to the depot, and nothing when it is parked. A name too
+long for letters one can read goes in parts, three seconds each
+(`Board::pages`): "Static Gardens - Jade Terraces" says STATIC GARDENS, then
+JADE TERRACES.
 
 **Switched lamps** (`render/switch_lamps.rs`): a body has its roof sign or
 warning lamps dark; their shining selves are meshes of their own

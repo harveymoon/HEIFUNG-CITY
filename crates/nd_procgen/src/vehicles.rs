@@ -3246,10 +3246,20 @@ mod tests {
             let Some(b) = v.board else { continue };
             let on = |p: &[f32; 3]| (p[0] - b.at.x).abs() < 0.05 && (p[1] - b.at.y).abs() < b.high * 0.5 && p[2].abs() < b.wide * 0.5;
             assert!(!v.lights.positions.iter().any(on), "{body:?}: something is written on it already");
-            for text in ["LINE 4", "NOT IN SERVICE", "OLD TOWN AND HARBOR EXPRESS"] {
-                let says = b.says(text);
-                assert!(!says.is_empty() && says.positions.iter().all(on), "{body:?}: {text} does not fit");
-                assert!(says.normals.iter().all(|n| n[0] > 0.9), "{body:?}: it is read from the front");
+            for (name, pages) in [
+                ("Line 4", &["LINE 4"][..]),
+                ("Not in service", &["NOT IN SERVICE"]),
+                ("Static Gardens \u{2013} Jade Terraces", &["STATIC GARDENS", "JADE TERRACES"]),
+                ("Westside to Static Gardens bus line", &["WESTSIDE TO", "STATIC GARDENS"]),
+                ("", &[""]),
+            ] {
+                assert_eq!(b.pages(name), pages, "{body:?}");
+                for text in pages.iter().filter(|p| !p.is_empty()) {
+                    let says = b.says(text);
+                    let (lo, hi) = says.positions.iter().fold((f32::MAX, f32::MIN), |r, p| (r.0.min(p[1]), r.1.max(p[1])));
+                    assert!(says.positions.iter().all(on) && hi - lo > 0.1, "{body:?}: {text} is {} m high", hi - lo);
+                    assert!(says.normals.iter().all(|n| n[0] > 0.9), "{body:?}: it is read from the front");
+                }
             }
             // Behind the windshield, before the driver.
             let glass = v.glass.positions.iter().filter(|p| (p[1] - b.at.y).abs() < 0.2 && p[2].abs() < 0.6).map(|p| p[0]).fold(f32::MIN, f32::max);

@@ -58,6 +58,8 @@ const AHEAD: f32 = 1.7;
 /// looks, and one this far beside the picture (m): it may turn.
 const ALWAYS: f32 = 7.0;
 const BESIDE: f32 = 4.0;
+/// How long the board of a bus shows each part of a long name (s).
+const PAGE: f32 = 3.0;
 /// Models being built at once, and kept built.
 const JOBS: usize = 3;
 const KEPT: usize = 48;
@@ -345,9 +347,9 @@ fn in_car(w: &World, id: CarId, car: &nd_sim::Car) -> Vec<Option<CitizenId>> {
 fn line_of(w: &World, id: CarId) -> Option<String> {
     let bus = w.traffic.cars.get(id)?.bus.as_ref()?;
     if bus.next_stop == usize::MAX {
-        return Some("NOT IN SERVICE".into());
+        return Some("Not in service".into());
     }
-    w.transit.routes.get(bus.route).map(|r| r.name.to_uppercase())
+    w.transit.routes.get(bus.route).map(|r| r.name.clone())
 }
 
 /// Whether a vehicle `long` meters long at `at` is in the picture or beside
@@ -578,7 +580,10 @@ pub(super) fn sync_close_cars(
         }
         l.looked = 0.0;
         if let (Some(board), Some(d)) = (&set.board, driven) {
-            let line = line_of(w, d.0);
+            let line = line_of(w, d.0).map(|name| {
+                let mut pages = board.pages(&name);
+                pages.swap_remove((time.elapsed_secs() / PAGE) as usize % pages.len())
+            });
             if line.as_ref() != l.line.as_ref().map(|l| &l.0) {
                 if let Some((_, old)) = l.line.take() {
                     commands.entity(old).try_despawn();
@@ -748,9 +753,9 @@ mod tests {
         w.transit.routes[route].name = "Harbor Loop".into();
         let bus = nd_sim::traffic::Bus { route, next_stop: 0, passengers: vec![], to_depot: false, retiring: false, depot: Default::default() };
         w.traffic.cars[cars[0]].bus = Some(bus);
-        assert_eq!(line_of(&w, cars[0]).as_deref(), Some("HARBOR LOOP"));
+        assert_eq!(line_of(&w, cars[0]).as_deref(), Some("Harbor Loop"));
         w.traffic.cars[cars[0]].bus.as_mut().unwrap().next_stop = usize::MAX;
-        assert_eq!(line_of(&w, cars[0]).as_deref(), Some("NOT IN SERVICE"));
+        assert_eq!(line_of(&w, cars[0]).as_deref(), Some("Not in service"));
         assert_eq!(line_of(&w, cars[1]), None);
     }
 
