@@ -107,18 +107,6 @@ pub fn contamination_color(t: f32) -> [f32; 4] {
     [c[0], c[1], c[2], 0.3 + 0.45 * t.powf(0.6)]
 }
 
-/// [dirty-industry] The tint poisoned ground takes in the city, always on:
-/// a sickly yellow-green stain where it is light, a dead brown where it is
-/// bad; mostly transparent so the ground reads through.
-pub fn ground_stain_color(t: f32) -> [f32; 4] {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.03 {
-        return [0.0, 0.0, 0.0, 0.0];
-    }
-    let c = ramp(&[(0.0, [0.3, 0.34, 0.08]), (0.4, [0.24, 0.2, 0.06]), (1.0, [0.12, 0.08, 0.04])], t);
-    [c[0], c[1], c[2], (0.04 + 0.34 * t.powf(1.1)).min(0.38)]
-}
-
 /// A survey wash for a value in `0..1`: clear below a trace, then the hue
 /// from dim and faint to full and fairly solid, so poor ground stays
 /// readable underneath and the best ground stands out from the top-down

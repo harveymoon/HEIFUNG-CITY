@@ -278,11 +278,10 @@ fn pbr_input_from_standard_material(
     var pbr_input: pbr_types::PbrInput = pbr_input_from_vertex_output(in, is_front, double_sided);
     // [r36-tex] The city surface code (0 for other materials).
 #ifdef BINDLESS
-    let nd_raw = pbr_bindings::material_array[material_indices[slot].material].max_relief_mapping_search_steps;
+    let nd_code = nd_code_of(pbr_bindings::material_array[material_indices[slot].material].max_relief_mapping_search_steps);
 #else   // BINDLESS
-    let nd_raw = pbr_bindings::material.max_relief_mapping_search_steps;
+    let nd_code = nd_code_of(pbr_bindings::material.max_relief_mapping_search_steps);
 #endif  // BINDLESS
-    let nd_code = nd_code_of(nd_raw);
     // [r36-tex] end
     pbr_input.material.flags = flags;
     pbr_input.material.base_color *= base_color;
@@ -431,18 +430,6 @@ pbr_input.material.uv_transform = uv_transform;
 
     }
 #endif // VERTEX_UVS
-    // [r36-tex] [r45-people] A wash that floats a little over the ground
-    // (`materials::WASH_CODE`) lies on what faces up behind it: not on the
-    // legs, benches and lamp posts one sees through it.
-#ifdef NORMAL_PREPASS
-#ifndef PREPASS_PIPELINE
-    if (nd_raw >> 24u) == 0xA6u {
-        let nd_up = smoothstep(0.35, 0.65, prepass_utils::prepass_normal(in.position, 0u).y);
-        pbr_input.material.base_color = vec4(pbr_input.material.base_color.rgb, pbr_input.material.base_color.a * nd_up);
-    }
-#endif
-#endif
-    // [r36-tex] end
     // [r36-tex] Macro variation over a city surface's colour.
     let nd_k = f32(nd_code & 0xffu) / 255.0;
     if nd_k > 0.0 {
