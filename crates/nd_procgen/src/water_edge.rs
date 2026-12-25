@@ -601,7 +601,7 @@ pub fn water_edges_cells(world: &World, palette: &Palette, probe: &TerrainProbe,
     let mut under = Geometry::default();
     culverts(world, probe, stone, wet, &mut under);
     let earth = mul(mix(palette.ground, [0.3, 0.26, 0.2], 0.5), 0.8);
-    let mud = mul(mix(palette.ground, [0.25, 0.22, 0.16], 0.6), 0.6);
+    let mud = crate::terrain::bed_color(&world.landscape, palette);
     let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
     let sand = mul(crate::terrain::coast_colors(&world.landscape, palette).0, 0.6);
     let shore = CutShore::new(world, probe, probe.cut_shore());
@@ -621,11 +621,13 @@ pub fn water_edges_cells(world: &World, palette: &Palette, probe: &TerrainProbe,
         // The bank and the bed, bending with the ground they meet all around.
         let ground = g.part(Surface::Dirt);
         for t in ts.windows(2) {
-            let own = if t[0] < e.foot { earth } else { mud };
             for s in ss.windows(2) {
                 let at = |s: f32, t: f32| v(CutShore::point(pc, s, t), shore.height(e, s, t));
-                let k = CutShore::opening(e, (s[0] + s[1]) * 0.5);
-                ground.quad_facing([at(s[0], t[0]), at(s[1], t[0]), at(s[1], t[1]), at(s[0], t[1])], Vec3::Y, rgba(mix(own, sand, k)));
+                // A bank turns to sand where the cut stops. [r45-crew] The bed
+                // is the same mud as the ground's beside it: it turned to sand
+                // too, and lay in the clear water of a stream like light plates.
+                let color = if t[0] < e.foot { mix(earth, sand, CutShore::opening(e, (s[0] + s[1]) * 0.5)) } else { mud };
+                ground.quad_facing([at(s[0], t[0]), at(s[1], t[0]), at(s[1], t[1]), at(s[0], t[1])], Vec3::Y, rgba(color));
             }
         }
         // [r45-shore] The side of ground that goes on beyond the strip higher
@@ -892,6 +894,25 @@ mod tests {
             }
         }
         assert!(n > 100 && was > 2.0, "{n} places, the old step {was}");
+    }
+
+    /// [r45-crew] The bed of a cut shore has the color of the ground's beside it,
+    /// to the very ends of the cut (they were sand, and lay on the bed of a
+    /// stream like light plates).
+    #[test]
+    fn the_bed_of_a_cut_shore_is_the_ground_s_mud() {
+        for (preset, seed) in [(crate::citygen::CityPreset::CoastalRiver, 2), (crate::citygen::CityPreset::OldTown, 2)] {
+            let (w, _, _) = crate::citygen::generate_world(preset, seed);
+            let (palette, mut g) = (Palette::default(), Geometry::default());
+            water_edges(&w, &palette, &mut g);
+            let m = g.part(Surface::Dirt);
+            let own = [crate::terrain::bed_color(&w.landscape, &palette), mul(SHORE_SAND, 0.5)].map(rgba);
+            // (All of a triangle under the water: a bank comes down to its foot there.)
+            let bed: Vec<usize> = m.indices.chunks(3).filter(|t| t.iter().all(|&i| m.positions[i as usize][1] < WATER_LEVEL - 0.7)).map(|t| t[0] as usize).collect();
+            let other: Vec<_> = bed.iter().filter(|&&i| !own.contains(&m.colors[i])).map(|&i| (m.positions[i], m.colors[i])).collect();
+            println!("{preset:?}: {} triangles of the bed", bed.len());
+            assert!(bed.len() > 200 && other.is_empty(), "{preset:?}: {} of {} triangles of the bed in another color, {:?}", other.len(), bed.len(), other.first());
+        }
     }
 
     /// [r43-surf] No slit in the ground along a cut shore: the banks' tops
