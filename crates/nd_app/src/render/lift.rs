@@ -214,7 +214,7 @@ pub(super) fn lift_movers(
 
 #[cfg(test)]
 mod tests {
-    use super::super::mesh_util::{geometry_layers, spawn_geometry};
+    use super::super::mesh_util::spawn_geometry;
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
     use nd_procgen::vehicles::Gear;
@@ -228,7 +228,8 @@ mod tests {
         app.world_mut().run_system_once(lift_spawned).unwrap();
         let (sim, meshes) = (app.world().resource::<Sim>(), app.world().resource::<Assets<Mesh>>());
         assert_eq!(ents.len(), 3, "one mesh a layer");
-        for (e, (lod, _, data)) in ents.into_iter().zip(geometry_layers(geo)) {
+        let layers = geo.iter().map(|(_, m)| (Lod::Base, m)).chain(Lod::DETAIL.into_iter().flat_map(|l| geo.detail_iter(l).map(move |(_, m)| (l, m))));
+        for (e, (lod, data)) in ents.into_iter().zip(layers) {
             let e = app.world().entity(e);
             let (at, mesh) = (e.get::<Transform>().unwrap().translation, meshes.get(&e.get::<Mesh3d>().unwrap().0).unwrap());
             let lifted = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).unwrap();

@@ -125,12 +125,6 @@ pub(super) fn scale(c: [f32; 3], k: f32) -> [f32; 4] {
     [c[0] * k, c[1] * k, c[2] * k, 1.0]
 }
 
-/// Every non-empty surface of a geometry with the layer it is in: the base
-/// mesh, then the detail layers ([`nd_procgen::Lod::DETAIL`] order).
-pub(super) fn geometry_layers(geo: &Geometry) -> impl Iterator<Item = (nd_procgen::Lod, Surface, &MeshData)> {
-    geo.iter().map(|(s, m)| (nd_procgen::Lod::Base, s, m)).chain(nd_procgen::Lod::DETAIL.into_iter().flat_map(move |l| geo.detail_iter(l).map(move |(s, m)| (l, s, m))))
-}
-
 /// [r31-faraway] A mesh's triangles sorted into squares `cell` meters wide
 /// (by each triangle's first corner), each with the middle of its square.
 /// The squares come out in a fixed order.
