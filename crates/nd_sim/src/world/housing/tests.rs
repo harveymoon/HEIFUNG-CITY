@@ -344,6 +344,35 @@ fn estates_never_take_over_the_town() {
     }
 }
 
+/// A small town has one estate on its hands at a time, and one that stands
+/// still or stands empty is on its hands: however many homes are wanted, no
+/// developer signs for another. Once people live in it one does.
+#[test]
+fn no_second_estate_beside_a_ruin() {
+    let sixty_nights = |w: &mut World, from: u64| {
+        for day in from..from + 60 {
+            w.clock = SimClock::starting_at(day, 1, 0);
+            wanted(w, 900);
+            let open: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.building.is_none()).map(|(id, _)| id).collect();
+            w.housing_first_pick(&open);
+            w.buy_street_for_housing();
+        }
+        w.estate.housing.len()
+    };
+    for state in [HousingState::Stopped, HousingState::Finished] {
+        let mut w = blocks(9, 7, ResidentialSpec::Kowloon, 0..5);
+        let id = w.force_housing(&HousingOrder { plan: Some(BlockPlan::Tower), ..order(5) }).unwrap();
+        if state == HousingState::Stopped { w.break_housing(id) } else { w.finish_housing(id, u8::MAX) }
+        assert_eq!(w.estate.housing[id].state, state);
+        assert_eq!(sixty_nights(&mut w, 40), 1, "a second estate beside one that is {state:?} and dark");
+        w.finish_housing(id, u8::MAX);
+        for b in w.estate.housing[id].blocks.clone() {
+            super::super::density_tests::fill(&mut w, b.building.unwrap(), 1.0, 2);
+        }
+        assert!(sixty_nights(&mut w, 100) > 1, "homes are wanted and the first estate is full");
+    }
+}
+
 /// New ground in a district that builds estates, of towers or of houses: a
 /// developer signs for a part of it before ordinary builders have filled its
 /// blocks, while the town wants homes; where homes stand open nobody does.
@@ -495,6 +524,45 @@ fn a_street_through_the_garden_takes_no_block() {
     }
 }
 
+/// The gate goes up with the first phase, whatever still goes up beside it.
+/// From then on nobody parks across it: the cars that stood there find a
+/// place elsewhere, and no place there is free for another.
+#[test]
+fn nobody_parks_across_the_gate() {
+    use crate::vehicle::{CarPlace, OwnedCar, ParkKind, ParkSpot};
+    let (mut w, id) = begun(5);
+    let e = &w.estate.housing[id];
+    let (at, out) = (e.gate[0], e.blocks[0].facing);
+    let across = |p: Vec2| (p - at).dot(out.perp()).abs() < layout::GATE + 2.0 && (p - at).dot(out) > 0.0 && (p - at).dot(out) < 6.0;
+    let curb = at + out * 4.0;
+    // The curb is full while the first towers go up.
+    let mut cars = Vec::new();
+    while let Some(k) = w.free_kerb_near(curb, 30.0) {
+        let car = w.vehicles.cars.insert(OwnedCar { owner: CitizenId::default(), model: Default::default(), place: CarPlace::Driving(Default::default()), color: 0, since: 0, spare: false, usual: false, dealer: None });
+        w.park_at(car, ParkSpot { kind: ParkKind::Kerb, segment: Some(k.segment), side: k.side, slot: k.slot, pos: k.pos, heading: k.heading, ..Default::default() });
+        cars.push(car);
+    }
+    let stand = |w: &World| cars.iter().map(|c| w.vehicles.cars[*c].spot().expect("parked").pos).collect::<Vec<_>>();
+    assert!(w.housing_gates().next().is_none() && stand(&w).into_iter().any(across), "a car stands where the gate will be");
+    w.finish_housing(id, 0);
+    for _ in 0..4 {
+        day(&mut w, 900);
+    }
+    let e = &w.estate.housing[id];
+    let keeper = &w.buildings[e.blocks[e.gatekeeper().unwrap()].building.unwrap()];
+    assert!(e.phase > 0 && keeper.demolition.is_none(), "the next phase goes up");
+    assert_eq!(w.housing_gates().map(|g| (g.at, g.out)).collect::<Vec<_>>(), [(at, out)]);
+    let now = stand(&w);
+    assert!(!now.iter().any(|p| across(*p)), "{now:?} by the gate at {at}");
+    assert!(now.iter().enumerate().all(|(i, p)| now[..i].iter().all(|q| q.distance(*p) > 4.0)), "each has a place of its own");
+    // With the curb empty again there is room to either side, none there.
+    w.vehicles.cars.clear();
+    w.vehicles.reindex_kerbs();
+    let k = w.free_kerb_near(curb, 30.0).expect("places beside it");
+    assert!(!across(k.pos) && k.pos.distance(curb) < 14.0, "{} for a gate at {at}", k.pos);
+    assert!(w.free_squeeze_near(curb, 100.0).is_none_or(|k| !across(k.pos)));
+}
+
 // ── money ──────────────────────────────────────────────────────────────────
 
 /// A town with an estate of towers begun, its homes wanted or not.
@@ -622,6 +690,41 @@ fn families_who_paid_wait_for_their_homes() {
     assert_eq!(w.estate.housing[id].state, HousingState::Finished);
     assert!(waiting.iter().all(|h| w.households[*h].home.is_some_and(|b| w.housing_of(b).is_some())), "they have their keys");
     assert!(w.estate.housing[id].sales.buyers.is_empty());
+}
+
+/// The management keeps all the blocks of an estate out of the rents of all of
+/// them: whatever state they are in, they come to one and the same, the block
+/// few live in yet with the rest, and none is a wreck. The rents pay for it
+/// (`collect_rent`), nobody else. With nobody left in any of them they wear.
+#[test]
+fn an_estates_blocks_are_kept_alike() {
+    use crate::bank::Account;
+    let (mut w, id) = begun(5);
+    w.finish_housing(id, u8::MAX);
+    let blocks: Vec<BuildingId> = w.estate.housing[id].blocks.iter().filter_map(|b| b.building).collect();
+    let family = w.households.insert(crate::citizens::Household { money: 100.0, ..Default::default() });
+    for (k, b) in blocks.iter().enumerate() {
+        let b = &mut w.buildings[*b];
+        b.households = vec![family; if k == 0 { 1 } else { b.homes as usize }];
+        b.condition = [0.05, 0.95, 0.4][k % 3];
+    }
+    let books = |w: &World| (w.economy.treasury, w.economy.bank.balance(Account::Housing(id)), w.economy.bank.balance(Account::Landlords));
+    let had = books(&w);
+    let sixty_days = |w: &mut World| {
+        for _ in 0..60 {
+            blocks.iter().for_each(|b| w.wear_and_repair(*b, false));
+        }
+        let c = blocks.iter().map(|b| w.buildings[*b].condition);
+        (c.clone().fold(1.0f32, f32::min), c.fold(0.0f32, f32::max))
+    };
+    let (worst, best) = sixty_days(&mut w);
+    assert!(worst > 0.3 && best - worst < 0.05, "from {worst} to {best}");
+    assert_eq!(books(&w), had, "no money but the rents'");
+    for b in &blocks {
+        w.buildings[*b].households.clear();
+    }
+    let (_, best) = sixty_days(&mut w);
+    assert!(best < 0.1, "nobody pays for {best}");
 }
 
 /// What the news said so far about finished estates.

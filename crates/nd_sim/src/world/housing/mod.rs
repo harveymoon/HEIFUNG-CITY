@@ -46,6 +46,12 @@ impl World {
         Some(layout::corners(b.at, b.facing, e.design.half + 0.5))
     }
 
+    /// The gates of the estates: no car parks across one (`kerb_clear`), and
+    /// nothing stands on the sidewalk there.
+    pub fn housing_gates(&self) -> impl Iterator<Item = Gate> + '_ {
+        self.estate.housing.values().filter_map(HousingEstate::gateway)
+    }
+
     /// The estate on whose ground `p` lies.
     pub fn housing_at(&self, p: Vec2) -> Option<HousingId> {
         self.estate.housing.iter().find(|(_, e)| point_in_polygon(p, &e.site)).map(|(id, _)| id)

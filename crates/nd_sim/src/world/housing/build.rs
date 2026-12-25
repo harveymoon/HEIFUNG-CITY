@@ -155,6 +155,7 @@ impl World {
                     e.phase += 1;
                     e.state = HousingState::Selling;
                     e.sales.short_since = Some(day);
+                    self.open_gate(id);
                     self.step_housing(id);
                 } else if self.housing_kept_waiting(e) {
                     self.stop_housing(id);
@@ -321,6 +322,16 @@ impl World {
         }
     }
 
+    /// The gate stands: the sites beside it are fenced off anew, and a car
+    /// left across it is moved along.
+    fn open_gate(&mut self, id: HousingId) {
+        let e = &self.estate.housing[id];
+        if e.gateway().is_some() {
+            self.events.extend(e.blocks.iter().filter_map(|b| b.building).map(SimEvent::BuildingChanged));
+            self.refresh_kerbs();
+        }
+    }
+
     /// Nothing is left to build: the last block stands, or a fire, a road or
     /// the bulldozer took what was still to come. The town hears of the
     /// blocks that stand, and nothing where none does.
@@ -334,6 +345,7 @@ impl World {
             self.estate.housing_log.finished += 1;
             self.skyline.push_news(self.clock.tick, text, pos, None);
         }
+        self.open_gate(id);
         self.settle_with_buyers(id);
     }
 
