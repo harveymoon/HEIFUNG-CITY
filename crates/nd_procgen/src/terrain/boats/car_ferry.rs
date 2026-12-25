@@ -10,6 +10,7 @@ use super::model::*;
 use super::sheet::*;
 use super::{CAR_QUAY, PIER};
 use crate::color::{mix, mul, rgba};
+use crate::hash::hash2;
 use crate::surface::{Lod, Surface};
 use glam::Vec3;
 use nd_sim::livery::{Livery, Paint};
@@ -58,8 +59,14 @@ pub(super) fn car_ferry(l: Livery, p: &Paint) -> BoatModel {
     let plate_gray = [0.145, 0.150, 0.150];
     // (Flat from end to end, whatever the rail does.)
     let edge = |s: f32| -> Vec<Vec3> { (0..=44).map(|k| -26.3 + 52.6 * k as f32 / 44.0).map(|x| Vec3::new(x, DECK + 0.02, (h.half(x) - 0.06) * s)).collect() };
-    span(b.geo.part(Surface::Matte), &edge(1.0), &edge(-1.0), 4, 0.03, Vec3::Y, plate_gray);
+    // (Coated with grit, so nobody slips.)
+    span(b.geo.part(Surface::RoofFelt), &edge(1.0), &edge(-1.0), 4, 0.03, Vec3::Y, plate_gray);
     b.geo.lod(Lod::Near, |g| {
+        // Rubber where the wheels roll.
+        for z in LANES.iter().flat_map(|z| [z - 0.78, z + 0.78]) {
+            let rows: Vec<Vec<Vec3>> = [-24.6f32, -20.0, 20.0, 24.6].iter().map(|x| [-0.24f32, 0.0, 0.24].iter().map(|k| Vec3::new(*x, DECK + 0.058, z + k)).collect()).collect();
+            sheet(g.part(Surface::RoofFelt), &rows, Grain::Along, |_| Vec3::Y, |_, r, c| mul(plate_gray, if c == 1 && (1..3).contains(&r) { 0.62 } else { 1.0 }));
+        }
         let m = g.part(Surface::Matte);
         // The lanes' lines, dashed; a yellow edge before the ramps.
         for z in [-2.78f32, 0.0, 2.78] {
@@ -99,7 +106,8 @@ pub(super) fn car_ferry(l: Livery, p: &Paint) -> BoatModel {
     let wide = |x: f32| 6.86 - 0.55 * ((x.abs() - 12.0) / 4.0).max(0.0).powi(2);
     let plan = Plan { x: [-REACH, REACH], ends: [(1.5, 0.0); 2], wide: &wide };
     let outline = plan.line(SALOON);
-    plan.deck(&mut b, SALOON, 0.34, &[], mul(p.wood, 0.75), p.body, mul(pale, 0.8));
+    let cover = if l == Livery::Glass { Surface::RoofFelt } else { Surface::Wood };
+    plan.deck(&mut b, SALOON, 0.34, &[], (cover, mul(p.wood, 0.75)), p.body, mul(pale, 0.8));
     // Beams under it, from casing to casing.
     b.geo.lod(Lod::Near, |g| {
         for k in 0..7 {
@@ -353,7 +361,7 @@ impl Over<'_> {
             super::solar::windmill(b, Vec3::new(reach[0] + 1.4, y + 0.18, 4.4 * s), 4.8, 1.35, p.upper);
         }
         let plan = Plan { x: reach, ends: [(0.05, 1.0); 2], wide: &|_| eave };
-        plan.deck(b, y + 0.18, 0.18, &[], mul(p.upper, 0.8), p.trim, mul(p.wood, 1.05));
+        plan.deck(b, y + 0.18, 0.18, &[], (Surface::RoofFelt, mul(p.upper, 0.8)), p.trim, mul(p.wood, 1.05));
         super::solar::cells(b, reach, &[-5.45, -3.78, -2.11, 2.11, 3.78, 5.45], y + 0.18, 13);
         self.rows(b, HOUSE - 1.6, 6.0, p);
         let wall = Wall { sill: 1.0, head: 2.05, top: 2.28, pane: 0.8, surface: Surface::Siding, grain: Grain::Up, paint: p.wood, frame: p.trim, inside: mul(p.wood, 1.05), lamp: mul(p.lamp, 0.45) };
@@ -491,6 +499,22 @@ fn casing(b: &mut BoatModel, s: f32, p: &Paint, pale: Rgb, plates: Surface) {
                 } else {
                     g.part(Surface::Metal).boxed(Vec3::new(x, y0 + 2.6, z), Vec3::new(1.3, 0.9, 0.05), 0.0, rgba(mul(pale, 0.7)));
                 }
+            }
+        }
+        // What runs down from the vents, and from under the deck's edge.
+        let dirt = mix(pale, RUST, if plates == Surface::Rust { 0.55 } else { 0.18 });
+        let mut stain = |n: u64, x: f32, y: f32, f: f32, long: f32| {
+            let r = |k: u32| (n >> k & 63) as f32 / 63.0;
+            let top = Vec3::new(x + 0.3 * r(0), y, mid + f * w * 0.5);
+            run(g.part(Surface::Matte), top, top - Vec3::Y * long * (0.5 + 0.5 * r(6)), Vec3::Z * f, 0.06 + 0.12 * r(12), dirt, pale);
+        };
+        for f in [-1.0f32, 1.0] {
+            for k in 0..9u64 {
+                let vent = [-5.9f32, 2.6, 13.3][k as usize / 3];
+                stain(hash2(0xCA51, k * 2 + u64::from(f > 0.0)), vent - 0.6 + 0.4 * (k % 3) as f32, y0 + 2.15, f, 0.85);
+            }
+            for (k, x) in [-14.1f32, -13.0, -6.6, -4.4, -3.2, -1.0, 0.6, 1.9, 4.4, 6.2, 12.4, 13.6].into_iter().enumerate() {
+                stain(hash2(0xCA52, k as u64 * 2 + u64::from(f > 0.0)), x, y1, f, 1.3);
             }
         }
         // Hoses, a red locker, pipes.

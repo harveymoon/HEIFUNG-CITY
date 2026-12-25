@@ -721,7 +721,7 @@ fn steel(l: Livery, p: &Paint, paint: u8) -> BoatModel {
         scuppers(&mut b, &h, [-7.0, 5.5], 1.5, 0.22, RUST, body, 0x57 + paint as u64);
     }
     let plate_gray: Rgb = [0.130, 0.165, 0.140];
-    h.floor(b.geo.part(Surface::Matte), 28, 0.0, 0.03, plate_gray);
+    h.floor(b.geo.part(Surface::RoofFelt), 28, 0.0, 0.03, plate_gray);
     let line = h.end_line(1.0, -1.2, 0.03, 0.0, 16);
     plate(b.geo.part(Surface::Rust), &line, 0.72, 0.05, Grain::Up, [body, mix(body, white, 0.6)]);
     fitted(&mut b.geo, Surface::Matte, |m| bar(m, &moved(&line, -0.025, 0.0), 0.10, 0.72, 0.04, white));

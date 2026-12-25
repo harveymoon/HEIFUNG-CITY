@@ -85,13 +85,14 @@ impl Plan<'_> {
         }
     }
 
-    /// A deck of it at `y`, `thick` through: floor, edge and ceiling.
+    /// A deck of it at `y`, `thick` through: a floor of planks or, painted
+    /// with grit, of felt, its edge and the ceiling under it.
     #[allow(clippy::too_many_arguments)]
-    pub fn deck(&self, b: &mut BoatModel, y: f32, thick: f32, wells: &[[f32; 2]], wood: Rgb, edge: Rgb, under: Rgb) {
+    pub fn deck(&self, b: &mut BoatModel, y: f32, thick: f32, wells: &[[f32; 2]], (cover, tone): (Surface, Rgb), edge: Rgb, under: Rgb) {
         let line = self.line(y);
         let away = outward(&line);
         sheet(b.geo.part(Surface::Trim), &[moved(&line, 0.0, -thick), line.clone()], Grain::Along, |c| away[c], |_, _, _| edge);
-        self.floor(b.geo.part(Surface::Wood), y, wells, 0.5, true, wood);
+        self.floor(b.geo.part(cover), y, wells, 0.5, true, tone);
         self.floor(b.geo.part(Surface::Trim), y - thick, wells, 0.5, false, under);
     }
 }

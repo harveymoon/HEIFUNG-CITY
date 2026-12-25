@@ -93,8 +93,8 @@ pub(super) struct Drawn {
 #[derive(Resource, Default)]
 pub(super) struct Fleet {
     looks: HashMap<BoatLook, Arc<Drawn>>,
-    /// The surfaces without the drift of tone they have by where they lie in
-    /// the city, which would run over a moving boat.
+    /// The surfaces without the drift of tone and the stains they have by
+    /// where they lie in the city, which would run over a moving boat.
     afloat: HashMap<Surface, Handle<StandardMaterial>>,
     light: Option<Handle<StandardMaterial>>,
     glass: Option<Handle<car_paint::CarPaintMaterial>>,
@@ -156,7 +156,14 @@ impl Fleet {
         if self.afloat.is_empty() {
             for s in Surface::ALL.into_iter().filter(|s| !s.is_glow()) {
                 let Some(mut m) = materials.get(&mats.surface(s)).cloned() else { continue };
-                m.parallax_mapping_method = bevy::pbr::ParallaxMappingMethod::Relief { max_steps: materials::surface_code(s) & !0xff };
+                m.parallax_mapping_method = bevy::pbr::ParallaxMappingMethod::Relief { max_steps: materials::surface_code(s) & 0xff00_ff00 };
+                if s == Surface::Matte {
+                    // Whole paint on steel. The city's is scratched for poles
+                    // and grilles, and a cabin's side in it looks like plaster.
+                    let mean = materials::ALBEDO_GAIN * 0.5;
+                    m.base_color_texture = None;
+                    m.base_color = LinearRgba::rgb(mean, mean, mean).into();
+                }
                 self.afloat.insert(s, materials.add(m));
             }
         }

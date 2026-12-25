@@ -545,6 +545,24 @@ are outlines at a height (`decks.rs`), small parts are in `kit.rs`. Boats wear
 copies of the city's materials, because those vary with the place in the world
 and would crawl over a moving hull.
 
+Its layers are the city's (`Lod`): always the hull, decks, roofs, stacks and
+lamps; to 700 m the thin fittings (`kit::fitted`: strakes, caps, posts,
+sashes, the bulbs' glow); to 320 m the insides of houses, benches, rails,
+tires, life rings; to 140 m what hangs or lies about (tires' ropes, bolts,
+small gear). Triangles, beyond 700 m / near, with every layer:
+
+| | Ferry | Car ferry | Fishing boat |
+|---|---|---|---|
+| Plain | 3,600 / 19,000 | 6,400 / 27,700 | 2,300 / 7,900 |
+| Kowloon | 5,200 / 34,100 | 6,800 / 31,000 | 1,800 / 5,700 (sampan 600 / 1,500) |
+| Harbor | 3,700 / 11,200 | 6,200 / 22,700 | 2,100 / 5,600 |
+| Steam | 4,300 / 26,300 | 7,400 / 31,800 | 2,600 / 6,700 |
+| Empire | 5,600 / 23,700 | 6,800 / 30,600 | as Steam |
+| Glass | 6,300 / 16,900 | 6,400 / 25,000 | as Plain |
+| Solar | 6,200 / 24,900 | 11,200 / 43,500 | as Harbor |
+| Neon | 10,200 / 37,900 | 12,600 / 45,400 | as Plain |
+| Patchwork | 3,600 / 13,800 | 5,500 / 28,300 | as Harbor |
+
 **People aboard** (`fleet.rs` `Yard::seat`): the seats fill by a hash of the
 boat, so the same person has the same place each time you look; there are as
 many as the sim has aboard, up to the places there are; nobody past

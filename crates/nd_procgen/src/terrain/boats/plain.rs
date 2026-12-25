@@ -36,7 +36,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 40, -0.40, 0.20, 0.10, mul(RUBBER, 1.4)));
     scuppers(&mut b, &h, [-12.5, 9.0], 2.3, 0.42, RUST, p.body, 0x91);
     let steel = [0.15, 0.175, 0.165];
-    h.floor(b.geo.part(Surface::Matte), 40, 0.0, 0.04, steel);
+    h.floor(b.geo.part(Surface::RoofFelt), 40, 0.0, 0.04, steel);
     let rim = Bulwark { high: 0.92, surface: Surface::Rust, grain: Grain::Up, paint: [p.body, mix(p.body, pale, 0.6)], cap: mul(p.wood, 1.0), gates: &[-10.4], gate: 0.8, quay: QUAY, wood: mul(p.wood, 1.1), iron: p.trim };
     bulwark(&mut b, &h, &rim);
     for s in [-1.0f32, 1.0] {
@@ -63,7 +63,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
 
     // ── the deck on its roof ──
     let top = Plan { x: [-9.7, 7.2], ends: [(0.3, 0.92), (1.7, 0.35)], wide: &|x| wide(x) + 0.10 };
-    top.deck(&mut b, ROOF, 0.14, &[], mul(steel, 1.15), p.accent, mul(pale, 0.9));
+    top.deck(&mut b, ROOF, 0.14, &[], (Surface::RoofFelt, mul(steel, 1.15)), p.accent, mul(pale, 0.9));
     let edge = top.line(ROOF);
     rail(&mut b.geo, &moved(&edge, -0.12, 0.0), 1.05, 4, 1.8, p.trim, p.trim);
     benches(&mut b, &Rows { x: [-7.9, -1.0], pitch: 1.35, aisles: &[0.0], aisle: 1.2, clear: &[] }, &|_| ROOF, &|x| top.half(x) - 0.5, p.wood, STEEL);

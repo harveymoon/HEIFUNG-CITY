@@ -68,7 +68,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     benches(&mut b, &Rows { x: [-6.0, 7.2], pitch: 1.2, aisles: &[0.0], aisle: 0.95, clear: &[(WHEEL.axle.x, 1.5)] }, &|x| (h.sheer(x) + 0.06).max(foot + 0.02), &|x| wide(x) - 0.12, mul(p.accent, 0.6), GOLD);
     let over = |x: f32| (h.half(x) + 0.02).min(2.95);
     let deck = Plan { x: [-8.0, 10.2], ends: [(1.6, 0.25); 2], wide: &over };
-    deck.deck(&mut b, PROMENADE, 0.14, &[], mul(p.wood, 0.9), GOLD, cream);
+    deck.deck(&mut b, PROMENADE, 0.14, &[], (Surface::Wood, mul(p.wood, 0.9)), GOLD, cream);
     // White stanchions carry its edge.
     b.geo.lod(Lod::Near, |g| {
         for s in [-1.0f32, 1.0] {

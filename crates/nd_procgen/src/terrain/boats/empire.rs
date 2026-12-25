@@ -105,7 +105,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
 
     // ── the hurricane deck ──
     let top = Plan { x: [-reach - 0.55, reach + 0.55], ends: [(1.2, 0.35); 2], wide: &|x| wide(x) + 0.18 };
-    top.deck(&mut b, HURRICANE, 0.17, &[], [0.17, 0.175, 0.17], p.trim, mul(ochre, 0.95));
+    top.deck(&mut b, HURRICANE, 0.17, &[], (Surface::RoofFelt, [0.17, 0.175, 0.17]), p.trim, mul(ochre, 0.95));
     rail(&mut b.geo, &moved(&top.line(HURRICANE), -0.14, 0.0), 1.0, 3, 1.6, p.trim, p.trim);
     benches(&mut b, &Rows { x: [-5.0, 4.8], pitch: 1.4, aisles: &[0.0], aisle: 2.4, clear: &[] }, &|_| HURRICANE, &|x| top.half(x) - 0.5, p.wood, SOOT);
     for f in [1.0f32, -1.0] {

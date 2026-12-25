@@ -43,7 +43,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     let paint = [(At::Water(-1.2), SOOT), (At::Water(-0.5), SOOT), (At::Water(0.02), SOOT), (At::Water(0.16), SOOT), (At::Water(0.16), p.accent), (At::Water(0.34), p.accent), (At::Water(0.34), white), (At::Deck(-0.3), white), (At::Deck(0.0), white)];
     h.clad(&mut skin, 34, &paint, Grain::Up, Wear { grime: 0.25, streak: DAMP, seed: 0x61A5 });
     let mut top = Geometry::default();
-    h.floor(top.part(Surface::Matte), 34, 0.0, 0.03, mul(p.trim, 0.8));
+    h.floor(top.part(Surface::RoofFelt), 34, 0.0, 0.03, mul(p.trim, 0.8));
     bar(top.part(Surface::Trim), &h.rim(30, 0.02, 0.0), 0.05, 0.0, 0.07, p.trim);
     // A strip of light along each hull.
     for s in [1.0f32, -1.0] {
@@ -64,7 +64,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     // ── the deck across both ──
     let wide = |x: f32| SPLIT + h.half(x) - 0.01;
     let deck = Plan { x: [-12.5, 10.0], ends: [(0.3, 0.96), (0.9, 0.80)], wide: &wide };
-    deck.deck(&mut b, DECK + 0.05, 0.62, &[], mul(p.trim, 0.95), white, mul(white, 0.6));
+    deck.deck(&mut b, DECK + 0.05, 0.62, &[], (Surface::RoofFelt, mul(p.trim, 0.8)), white, mul(white, 0.6));
 
     // ── the cabin, its roof out over the after deck like a wing ──
     let foot = DECK + 0.07;

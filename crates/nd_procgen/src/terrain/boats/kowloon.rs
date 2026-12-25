@@ -74,7 +74,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     let plan = Plan { x: [-11.7, 11.7], ends: [(1.5, 0.0); 2], wide: &deck };
     let outline = plan.line(UPPER);
     // Open over the stairs.
-    plan.deck(&mut b, UPPER, 0.16, &[[-4.55, -1.95], [1.95, 4.55]], mul(p.wood, 0.70), green, ceiling);
+    plan.deck(&mut b, UPPER, 0.16, &[[-4.55, -1.95], [1.95, 4.55]], (Surface::Wood, mul(p.wood, 0.70)), green, ceiling);
     // White panels around it, the rings on them, posts to the roof, canvas.
     plate(b.geo.part(Surface::Trim), &moved(&outline, -0.03, 0.0), 0.86, 0.06, Grain::Along, [white, mul(white, 0.95)]);
     fitted(&mut b.geo, Surface::Trim, |m| bar(m, &moved(&outline, -0.06, 0.0), 0.14, 0.86, 0.05, mul(p.wood, 1.05)));

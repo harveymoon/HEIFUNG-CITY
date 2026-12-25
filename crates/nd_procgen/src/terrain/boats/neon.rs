@@ -91,7 +91,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     // ── the upper deck, wide over it, lanterns under its eaves ──
     let eave = |x: f32| (h.half(x) + 0.06).min(3.72);
     let deck = Plan { x: [-10.4, 8.8], ends: [(1.2, 0.45), (1.8, 0.35)], wide: &eave };
-    deck.deck(&mut b, UPPER, 0.15, &[], mul(p.wood, 0.85), p.canvas, p.upper);
+    deck.deck(&mut b, UPPER, 0.15, &[], (Surface::Wood, mul(p.wood, 0.85)), p.canvas, p.upper);
     let edge = deck.line(UPPER);
     neon(&mut b.geo, &moved(&edge, 0.03, -0.17), 0.030, p.signs[1]);
     lanterns(&mut b, &moved(&edge, -0.10, -0.15), 1.16, 0x4E0);
