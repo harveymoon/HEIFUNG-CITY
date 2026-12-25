@@ -58,7 +58,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     let h = hull();
     h.clad(b.geo.part(SKIN), 38, &bands(&h, [0.20, 0.055, 0.035], [0.30, 0.13, 0.06], p.body), Grain::Up, Wear { grime: 1.0, streak: RUST, seed: 0x9A7C });
     fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 38, -0.30, 0.16, 0.10, mul(p.wood, 0.7)));
-    scuppers(&mut b, &h, SKIN, [-12.0, 12.0], 1.5, 0.34, RUST, p.body, 0x9A);
+    scuppers(&mut b, &h, SKIN, [-12.0, 12.0], 1.5, 0.34, RUST, 0x9A);
     h.floor(b.geo.part(Surface::Wood), 38, 0.0, 0.03, mul(p.wood, 0.85));
     let rim = Bulwark { high: 0.80, surface: Surface::Rust, grain: Grain::Up, paint: [mix(p.body, p.upper, 0.22), mix(p.body, [0.3; 3], 0.6)], cap: mul(p.wood, 0.9), gates: super::gates(Livery::Patchwork), gate: 0.8, quay: QUAY, wood: p.wood, iron: mul(p.trim, 0.9) };
     bulwark(&mut b, &h, &rim);

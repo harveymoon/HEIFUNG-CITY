@@ -94,7 +94,7 @@ pub(super) fn car_ferry(l: Livery, p: &Paint) -> BoatModel {
         chains(&mut b.geo, gate);
         casing(&mut b, s, p, pale, plates);
     }
-    scuppers(&mut b, &h, plates, [-23.0, 25.0], 3.3, 0.44, RUST, p.body, 0x5C0);
+    scuppers(&mut b, &h, plates, [-23.0, 25.0], 3.3, 0.44, RUST, 0x5C0);
     for e in [-1.0f32, 1.0] {
         ramp(&mut b, &h, e, p, dark, plates);
         for s in [-1.0f32, 1.0] {
@@ -505,8 +505,11 @@ fn casing(b: &mut BoatModel, s: f32, p: &Paint, pale: Rgb, plates: Surface) {
         let dirt = mix(pale, RUST, if plates == Surface::Rust { 0.55 } else { 0.18 });
         let mut stain = |n: u64, x: f32, y: f32, f: f32, long: f32| {
             let r = |k: u32| (n >> k & 63) as f32 / 63.0;
-            let top = Vec3::new(x + 0.3 * r(0), y, mid + f * w * 0.5);
-            run(g.part(Surface::Matte), |k| top - Vec3::Y * k * long * (0.5 + 0.5 * r(6)), Vec3::Z * f, 0.06 + 0.12 * r(12), dirt, pale);
+            let wall = |aside: f32, k: f32| {
+                let at = Vec3::new(x + 0.3 * r(0) + aside, y - k * long * (0.5 + 0.5 * r(6)), mid + f * w * 0.5);
+                Some(Spot { at, normal: Vec3::Z * f, tangent: [1.0, 0.0, 0.0, f], uv: [at.x, at.y], color: pale })
+            };
+            run(g.part(Surface::Matte), wall, 0.06 + 0.12 * r(12), dirt);
         };
         for f in [-1.0f32, 1.0] {
             for k in 0..9u64 {

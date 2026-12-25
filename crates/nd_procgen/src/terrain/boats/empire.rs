@@ -32,7 +32,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     // The guard: a shelf of timber all around, shod with iron.
     let line = fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 44, -0.34, 0.34, 0.23, mul(p.wood, 0.55)));
     b.geo.lod(Lod::Near, |g| bar(g.part(Surface::Matte), &moved(&line, 0.22, 0.0), 0.04, -0.05, 0.10, SOOT));
-    scuppers(&mut b, &h, SKIN, [-11.5, 13.0], 2.2, 0.40, RUST, p.body, 0xE4);
+    scuppers(&mut b, &h, SKIN, [-11.5, 13.0], 2.2, 0.40, RUST, 0xE4);
     for e in [-1.0f32, 1.0] {
         // A rope pudding over each end, beards of rope hanging from it.
         let line: Vec<Vec3> = moved(&h.end_line(e, 10.9, -0.24, -0.20, 12), 0.0, 0.0);

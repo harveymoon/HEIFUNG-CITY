@@ -569,10 +569,26 @@ pub(super) fn helm(b: &mut BoatModel, at: Vec3, yaw: f32, wood: Rgb, paint: Rgb)
     b.places.push(Place { at, yaw, post: Post::Helm });
 }
 
-/// Rust, soot or damp run down a side: a streak that fades into the paint
-/// `on`. `at` is the side from the streak's top (0) to its end (1).
-pub(super) fn run(m: &mut MeshData, at: impl Fn(f32) -> Vec3, out: Vec3, wide: f32, dirt: Rgb, on: Rgb) {
-    let along = Vec3::Y.cross(out).normalize_or(Vec3::X);
-    let rows: Vec<Vec<Vec3>> = [1.0f32, 0.72, 0.45, 0.2, 0.0].iter().map(|t| [-1.0f32, 0.0, 1.0].iter().map(|k| at(*t) + along * wide * *k * (1.0 - 0.55 * t) + out * 0.007).collect()).collect();
-    sheet(m, &rows, Grain::Up, |_| out, |_, r, c| if c == 1 { mix(on, dirt, [0.0, 0.30, 0.55, 0.72, 0.85][r]) } else { on });
+/// Rust, soot or damp run down a side. `on` is the side as it is, so many
+/// meters along from the streak's middle, so far down it (0 its top, 1 its
+/// end): nothing but the dirt tells the streak from what it lies on.
+pub(super) fn run(m: &mut MeshData, on: impl Fn(f32, f32) -> Option<Spot>, wide: f32, dirt: Rgb) {
+    const DOWN: [(f32, f32); 5] = [(1.0, 0.0), (0.72, 0.30), (0.45, 0.55), (0.2, 0.72), (0.0, 0.85)];
+    let spots: Option<Vec<Spot>> = DOWN.iter().flat_map(|(t, _)| [-1.0f32, 0.0, 1.0].map(|k| (*t, wide * k * (1.0 - 0.55 * t)))).map(|(t, aside)| on(aside, t)).collect();
+    let Some(spots) = spots else { return };
+    let base = m.positions.len() as u32;
+    for (k, s) in spots.iter().enumerate() {
+        m.positions.push((s.at + s.normal * 0.007).to_array());
+        m.normals.push(s.normal.to_array());
+        m.tangents.push(s.tangent);
+        m.uvs.push(s.uv);
+        m.colors.push(rgba(if k % 3 == 1 { mix(s.color, dirt, DOWN[k / 3].1) } else { s.color }));
+    }
+    for q in [0u32, 1, 3, 4, 6, 7, 9, 10] {
+        for t in [[q, q + 1, q + 4], [q, q + 4, q + 3]] {
+            let [a, b, c] = t.map(|i| spots[i as usize].at);
+            let front = (b - a).cross(c - a).dot(spots[q as usize].normal) > 0.0;
+            m.indices.extend((if front { t } else { [t[0], t[2], t[1]] }).map(|i| base + i));
+        }
+    }
 }

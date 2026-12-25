@@ -89,6 +89,49 @@ pub(super) fn curved(m: &mut MeshData, rows: &[Vec<Vec3>], grain: Grain, out: im
     }
 }
 
+/// A place on a surface: what a vertex there would be.
+#[derive(Clone, Copy)]
+pub(super) struct Spot {
+    pub at: Vec3,
+    pub normal: Vec3,
+    pub tangent: [f32; 4],
+    pub uv: [f32; 2],
+    pub color: Rgb,
+}
+
+/// The triangles of `m` that reach to within `wide` of `x`.
+pub(super) fn abreast(m: &MeshData, x: f32, wide: f32) -> Vec<[u32; 3]> {
+    let off = |i: u32| m.positions[i as usize][0] - x;
+    m.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).filter(|t| t.iter().any(|i| off(*i) > -wide) && t.iter().any(|i| off(*i) < wide)).collect()
+}
+
+/// The outermost place on the triangles `of` a mesh, seen from `side` (+1
+/// starboard), at `x`, `y`.
+pub(super) fn spot(m: &MeshData, of: &[[u32; 3]], x: f32, y: f32, side: f32) -> Option<Spot> {
+    let mut best: Option<(f32, [usize; 3], [f32; 3])> = None;
+    for t in of {
+        let i = t.map(|i| i as usize);
+        let [a, b, c] = i.map(|i| Vec3::from(m.positions[i]));
+        let area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+        if area.abs() < 1e-9 {
+            continue;
+        }
+        let u = ((b.x - x) * (c.y - y) - (c.x - x) * (b.y - y)) / area;
+        let v = ((c.x - x) * (a.y - y) - (a.x - x) * (c.y - y)) / area;
+        let w = 1.0 - u - v;
+        let out = (a.z * u + b.z * v + c.z * w) * side;
+        if u.min(v).min(w) > -1e-4 && best.is_none_or(|(z, ..)| out > z) {
+            best = Some((out, i, [u, v, w]));
+        }
+    }
+    let (_, i, k) = best?;
+    let all = |of: &dyn Fn(usize) -> [f32; 3]| (0..3).map(|n| Vec3::from(of(i[n])) * k[n]).sum::<Vec3>();
+    let xyz = |q: [f32; 4]| [q[0], q[1], q[2]];
+    let t = all(&|i| xyz(m.tangents[i])).normalize_or(Vec3::X);
+    let uv = all(&|i| [m.uvs[i][0], m.uvs[i][1], 0.0]);
+    Some(Spot { at: all(&|i| m.positions[i]), normal: all(&|i| m.normals[i]).normalize_or(Vec3::Z * side), tangent: [t.x, t.y, t.z, m.tangents[i[0]][3]], uv: [uv.x, uv.y], color: all(&|i| xyz(m.colors[i])).to_array() })
+}
+
 /// The way out of a line at each of its points.
 pub(super) fn outward(line: &[Vec3]) -> Vec<Vec3> {
     let n = line.len();

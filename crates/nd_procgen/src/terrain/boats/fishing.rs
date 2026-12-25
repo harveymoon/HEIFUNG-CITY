@@ -628,7 +628,7 @@ fn drifter(l: Livery, p: &Paint, paint: u8) -> BoatModel {
     let band = [p.accent, [0.60, 0.40, 0.11], WHITISH, p.accent][k];
     h.clad(b.geo.part(SKIN), 28, &bands(&h, mul(p.accent, 0.5), p.upper, body), Grain::Up, Wear { grime: 1.0, streak: RUST, seed: 0xD21F + paint as u64 });
     fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 28, -0.14, 0.14, 0.10, mul(p.wood, 0.55)));
-    scuppers(&mut b, &h, SKIN, [-6.2, 6.0], 1.7, 0.20, RUST, body, 0xD2 + paint as u64);
+    scuppers(&mut b, &h, SKIN, [-6.2, 6.0], 1.7, 0.20, RUST, 0xD2 + paint as u64);
     h.floor(b.geo.part(Surface::Wood), 28, 0.0, 0.03, mul(p.wood, 0.8));
     for (e, high) in [(1.0f32, 0.66f32), (-1.0, 0.58)] {
         let line = h.end_line(e, 0.0, 0.03, 0.0, 14);
@@ -721,7 +721,7 @@ fn steel(l: Livery, p: &Paint, paint: u8) -> BoatModel {
     h.clad(b.geo.part(SKIN), 28, &bands(&h, [0.22, 0.040, 0.028], white, body), Grain::Up, Wear { grime: if l == Livery::Glass { 0.4 } else { 0.9 }, streak: RUST, seed: 0x57EE + paint as u64 });
     fitted(&mut b.geo, Surface::Matte, |m| h.strake(m, 28, -0.16, 0.10, 0.07, mul(body, 1.3)));
     if l != Livery::Glass {
-        scuppers(&mut b, &h, SKIN, [-7.0, 5.5], 1.5, 0.22, RUST, body, 0x57 + paint as u64);
+        scuppers(&mut b, &h, SKIN, [-7.0, 5.5], 1.5, 0.22, RUST, 0x57 + paint as u64);
     }
     let plate_gray: Rgb = [0.130, 0.165, 0.140];
     h.floor(b.geo.part(Surface::RoofFelt), 28, 0.0, 0.03, plate_gray);

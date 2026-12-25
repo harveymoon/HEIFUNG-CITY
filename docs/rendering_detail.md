@@ -543,7 +543,17 @@ haul, mend), `lamps`, `lanes` for cars and `cleats` for the mooring lines. The
 hull is lofted (`hull.rs`: sheer, flare, two kinds of end), decks and cabins
 are outlines at a height (`decks.rs`), small parts are in `kit.rs`. Boats wear
 copies of the city's materials, because those vary with the place in the world
-and would crawl over a moving hull.
+and would crawl over a moving hull (`fleet.rs` `Fleet::ready`). Their `Matte`
+is whole paint, without the scratches the city's has for poles and grilles;
+steel decks are `RoofFelt`, paint with grit in it; plants keep the city's own
+leaves, which the foliage shader knows by their material. Rust runs down from
+the scuppers on the skin as it is drawn (`kit::run`, `sheet::spot`): place,
+texture and color are the hull's, only the middle of the streak is dirt.
+
+**The pier** knows where every look has its gates (`boats::gates`). The posts
+and benches of its shelter (`docks::shelter`) and its bollards stand clear of
+them all, so whatever ferry calls, its gangway comes down on an empty deck
+(test `a_gangway_comes_down_on_a_clear_pier`).
 
 Its layers are the city's (`Lod`): always the hull, decks, roofs, stacks and
 lamps; to 700 m the thin fittings (`kit::fitted`: strakes, caps, posts,
@@ -553,15 +563,15 @@ small gear). Triangles, beyond 700 m / near, with every layer:
 
 | | Ferry | Car ferry | Fishing boat |
 |---|---|---|---|
-| Plain | 3,600 / 19,000 | 6,400 / 27,700 | 2,300 / 7,900 |
-| Kowloon | 5,200 / 34,100 | 6,800 / 31,000 | 1,800 / 5,700 (sampan 600 / 1,500) |
-| Harbor | 3,700 / 11,200 | 6,200 / 22,700 | 2,100 / 5,600 |
-| Steam | 4,300 / 26,300 | 7,400 / 31,800 | 2,600 / 6,700 |
-| Empire | 5,600 / 23,700 | 6,800 / 30,600 | as Steam |
-| Glass | 6,300 / 16,900 | 6,400 / 25,000 | as Plain |
-| Solar | 6,200 / 24,900 | 11,200 / 43,500 | as Harbor |
-| Neon | 10,200 / 37,900 | 12,600 / 45,400 | as Plain |
-| Patchwork | 3,600 / 13,800 | 5,500 / 28,300 | as Harbor |
+| Plain | 3,600 / 19,200 | 6,400 / 29,400 | 2,300 / 8,000 |
+| Kowloon | 5,200 / 34,300 | 6,800 / 32,700 | 1,800 / 5,700 (sampan 600 / 1,500) |
+| Harbor | 3,700 / 11,200 | 6,200 / 24,400 | 2,100 / 5,600 |
+| Steam | 4,300 / 26,400 | 7,400 / 33,400 | 2,600 / 6,800 |
+| Empire | 5,600 / 23,800 | 6,800 / 32,300 | as Steam |
+| Glass | 6,300 / 16,900 | 6,400 / 26,700 | as Plain |
+| Solar | 6,200 / 24,900 | 11,200 / 45,200 | 2,300 / 6,300 |
+| Neon | 10,200 / 37,900 | 12,600 / 47,100 | 3,000 / 9,500 |
+| Patchwork | 3,600 / 14,100 | 5,500 / 29,900 | 2,300 / 6,400 |
 
 **People aboard** (`fleet.rs` `Yard::seat`): the seats fill by a hash of the
 boat, so the same person has the same place each time you look; there are as

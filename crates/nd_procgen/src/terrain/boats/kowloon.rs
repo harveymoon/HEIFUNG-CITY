@@ -156,7 +156,7 @@ fn skin(b: &mut BoatModel, h: &Hull, p: &Paint) {
         }
     }
     // What the scuppers have run down the paint.
-    scuppers(b, h, SKIN, [-10.9, 12.5], 2.6, 0.28, RUST, p.body, 7);
+    scuppers(b, h, SKIN, [-10.9, 12.5], 2.6, 0.28, RUST, 7);
 }
 
 /// The engine's casing up through both decks, with the stairs at its ends.
