@@ -1494,27 +1494,9 @@ fn water(g: &mut Geometry, rng: &mut impl Rng, w: Vec2, r: f32, tier: Tier, pal:
 
 fn fountain(g: &mut Geometry, w: Vec2, r: f32, pal: &Palette) {
     let stone = mul(pal.stone, 1.4);
-    // [r19-photo] A basin with a rim and water standing in it below the
-    // rim (lit like the ground, not glowing), not a solid stone drum with a glowing
-    // lid: by day the "water" glowed flat cyan.
-    g.part(Stone).cylinder_capped(w, r, r, 0.0, 0.7, 20, false, false, rgba(stone));
-    let ring = |rr: f32, y: f32| circle(w, rr, 20, 0.0).into_iter().map(|p| Vec3::new(p.x, y, p.y)).collect::<Vec<_>>();
-    let (outer, inner, low) = (ring(r, 0.7), ring(r - 0.3, 0.7), ring(r - 0.3, 0.5));
-    for k in 0..20 {
-        let j = (k + 1) % 20;
-        g.part(Stone).quad_facing([outer[k], outer[j], inner[j], inner[k]], Vec3::Y, rgba(mul(stone, 1.08)));
-        let inward = Vec3::new(w.x, 0.6, w.y) - (inner[k] + inner[j]) * 0.5;
-        g.part(Stone).quad_facing([low[k], low[j], inner[j], inner[k]], Vec3::new(inward.x, 0.0, inward.z), rgba(mul(stone, 0.8)));
-    }
-    g.part(Matte).ground_polygon(&circle(w, r - 0.3, 20, 0.0), 0.52, rgba(mul(crate::color::mix(pal.water, [0.1, 0.22, 0.16], 0.35), 0.32)));
-    g.part(Stone).cylinder(w, r * 0.38, r * 0.32, 0.7, 1.7, 12, rgba(stone));
-    g.part(Glow).cylinder(w, r * 0.3, r * 0.3, 1.7, 1.74, 12, rgba(mul(pal.water, 0.9)));
-    g.part(Stone).cylinder(w, r * 0.16, r * 0.12, 1.7, 2.5, 10, rgba(stone));
-    let jet = mul(pal.water, 1.5);
-    g.part(Glow).boxed(Vec3::new(w.x, 3.2, w.y), Vec3::new(0.14, 1.6, 0.14), 0.0, rgba(jet));
+    tiered_fountain(g, w, r, 0.7, stone);
     for k in 0..6 {
-        let p = w + Vec2::from_angle(k as f32 / 6.0 * TAU) * (r * 0.6);
-        g.part(Glow).boxed(Vec3::new(p.x, 1.3, p.y), Vec3::new(0.08, 1.2, 0.08), 0.0, rgba(jet));
+        jet(g, w + Vec2::from_angle(k as f32 / 6.0 * TAU) * (r * 0.68), 0.55, 0.9);
     }
 }
 

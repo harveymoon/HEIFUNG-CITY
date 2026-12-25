@@ -381,8 +381,10 @@ pub fn casino(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     entrance(g, c, rng, &front, 0.0, 5.0, podium_h * 0.6);
     let fp = front.at(0.0, -4.0);
     if poly_inside(c, &rect(fp.x, fp.y, 3.4, 2.4)) {
-        pool(g, c, fp.x, fp.y, 5.0, 3.0);
-        f.bx(g, Glow, fp.x, 1.2, fp.y, Vec3::new(0.3, 2.0, 0.3), mul(pal.water, 1.6));
+        mirror_pool(g, c, fp.x, fp.y, 5.0, 3.0, 0.8);
+        for (du, h) in [(-1.5f32, 1.2f32), (0.0, 2.2), (1.5, 1.2)] {
+            jet(g, f.to_world(fp.x + du, fp.y), 0.15, h);
+        }
     }
     for s in [-1.0f32, 1.0] {
         let p = front.at(s * front.len * 0.38, -2.5);

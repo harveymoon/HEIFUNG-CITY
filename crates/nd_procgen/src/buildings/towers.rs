@@ -807,7 +807,7 @@ pub fn glass_castle(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // Reflecting pool in front of the crystals, lamps along the drive.
     let pool_c = front.at(-front.len * 0.22, -6.0);
     if poly_inside(c, &rect(pool_c.x, pool_c.y, 3.4, 1.9)) && !placed.iter().any(|(p, _, r)| p.distance(pool_c) < r + 3.5) {
-        pool(g, c, pool_c.x, pool_c.y, 6.0, 3.2);
+        mirror_pool(g, c, pool_c.x, pool_c.y, 6.0, 3.2, 0.5);
     }
     for k in 0..2 {
         lamp_post_in(g, c, front.at((k as f32 - 0.5) * gate_w * 1.6, -3.5), 3.0, pal.lamp);

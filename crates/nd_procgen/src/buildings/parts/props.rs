@@ -108,14 +108,30 @@ pub fn pool(g: &mut Geometry, c: &Ctx, cu: f32, cv: f32, w: f32, d: f32) {
     pool_at(g, c, cu, cv, w, d, 0.0);
 }
 
+/// How far a pool's paving reaches beyond its water (m).
+const POOL_EDGE: f32 = 0.8;
+
 /// [r41-homes] [`pool`] standing on a deck or roof `y` up (a roof terrace's
 /// pool): its paved surround and the lit water. The surround reaches
 /// `(w + 1.6) / 2` and `(d + 1.6) / 2` from (`cu`, `cv`).
 #[allow(clippy::too_many_arguments)]
 pub fn pool_at(g: &mut Geometry, c: &Ctx, cu: f32, cv: f32, w: f32, d: f32, y: f32) {
-    let f = &c.frame;
-    f.bx(g, Paving, cu, y + 0.12, cv, Vec3::new(w + 1.6, 0.24, d + 1.6), mul(c.palette.paving, 1.2));
-    f.bx(g, Glow, cu, y + 0.2, cv, Vec3::new(w, 0.1, d), mul(c.palette.water, 0.7));
+    let b = Basin::on(&c.frame, cu, cv, w, d, y);
+    b.edge(g, POOL_EDGE, mul(c.palette.paving, 1.2));
+    b.swimming(g, well_kept(c));
+}
+
+/// A reflecting pool or a pond with a paved edge on the ground: dark water,
+/// its lamps faint (`strength` 0: none).
+pub fn mirror_pool(g: &mut Geometry, c: &Ctx, cu: f32, cv: f32, w: f32, d: f32, strength: f32) {
+    let b = Basin::on(&c.frame, cu, cv, w, d, 0.0);
+    b.edge(g, POOL_EDGE, mul(c.palette.paving, 1.2));
+    b.mirror(g, strength);
+}
+
+/// How clear and well lit a building's water is, 1 when new.
+pub fn well_kept(c: &Ctx) -> f32 {
+    (1.0 - 0.5 * c.wear).clamp(0.3, 1.0)
 }
 
 /// Concrete jersey barrier in front of a face.

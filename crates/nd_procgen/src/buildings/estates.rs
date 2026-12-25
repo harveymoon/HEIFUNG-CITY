@@ -1027,9 +1027,7 @@ pub fn mcmansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if lawn_in.len() >= 3 {
         ground(g, f, Foliage, &lawn_in, 0.07, LAWN_RICH);
         let fc = poly_center(&lawn_in);
-        extrude(g, f, Stone, &ngon(fc.x, fc.y, 1.3, 12, 0.0), 0.0, 0.5, WHITE);
-        extrude(g, f, Glow, &ngon(fc.x, fc.y, 1.0, 12, 0.0), 0.5, 0.55, mul(pal.water, 0.8));
-        extrude(g, f, Stone, &ngon(fc.x, fc.y, 0.2, 8, 0.0), 0.5, 1.8, WHITE);
+        tiered_fountain(g, f.to_world(fc.x, fc.y), 1.3, 0.5, WHITE);
     }
     car(g, c, rng, Vec2::new(-2.5, drive_v), 0.0, None);
     car(g, c, rng, Vec2::new(gu, front_v + 3.0), std::f32::consts::FRAC_PI_2, None);
@@ -1154,10 +1152,7 @@ pub fn mansion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let court = ngon(0.0, fore_v, 7.5, 20, 0.0);
     if poly_inside(c, &court) {
         ground(g, f, Gravel, &court, 0.06, mix(GRAVEL, WHITE, 0.3));
-        extrude(g, f, Stone, &ngon(0.0, fore_v, 2.6, 16, 0.0), 0.0, 0.6, WHITE);
-        extrude(g, f, Glow, &ngon(0.0, fore_v, 2.2, 16, 0.0), 0.6, 0.65, mul(pal.water, 0.9));
-        extrude(g, f, Stone, &ngon(0.0, fore_v, 0.35, 8, 0.0), 0.6, 2.6, WHITE);
-        extrude(g, f, Stone, &ngon(0.0, fore_v, 1.0, 12, 0.0), 2.0, 2.2, WHITE);
+        tiered_fountain(g, f.to_world(0.0, fore_v), 2.6, 0.6, WHITE);
         // Supercars at the door.
         let paints = [[0.55, 0.02, 0.02], [0.9, 0.55, 0.0], [0.02, 0.02, 0.025], [0.85, 0.85, 0.82]];
         for (k, s) in [-4.6f32, 4.6].iter().enumerate() {
@@ -1312,9 +1307,11 @@ pub fn mega_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let deck_v = (tv + td + d * 0.5) * 0.5;
     if poly_inside(c, &rect(0.0, deck_v, 6.0, 2.5)) && d * 0.5 - (tv + td) > 7.0 {
         f.bx(g, Paving, 0.0, podium_h + 0.1, deck_v, Vec3::new(14.0, 0.2, 6.0), mul(pal.paving, 1.2));
-        f.bx(g, Glow, 0.0, podium_h + 0.25, deck_v, Vec3::new(11.0, 0.1, 3.6), mul(pal.water, 0.8));
+        let b = Basin::on(f, 0.0, deck_v + 0.9, 11.0, 3.0, podium_h + 0.16);
+        b.edge(g, 0.0, mul(pal.paving, 1.2));
+        b.swimming(g, well_kept(c));
         for k in -3..=3 {
-            f.bx(g, Panel, k as f32 * 1.7, podium_h + 0.45, deck_v - 2.6, Vec3::new(0.7, 0.3, 1.8), WHITE);
+            f.bx(g, Panel, k as f32 * 1.7, podium_h + 0.35, deck_v - 2.0, Vec3::new(0.7, 0.3, 1.8), WHITE);
         }
     }
     // Infinity pool on the tallest tower.
@@ -1322,7 +1319,7 @@ pub fn mega_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let (lo, hi) = bounds(tp);
         let (pw, pd) = ((hi.x - lo.x) * 0.8, (hi.y - lo.y) * 0.5);
         f.bx(g, Glass, p.x, h + 1.5, p.y, Vec3::new(pw + 0.6, 0.6, pd + 0.6), mix(glass, WHITE, 0.3));
-        f.bx(g, Glow, p.x, h + 1.85, p.y, Vec3::new(pw, 0.12, pd), mul(pal.water, 0.95));
+        Basin::on(f, p.x, p.y, pw, pd, h + 1.7).swimming(g, well_kept(c));
     }
 }
 

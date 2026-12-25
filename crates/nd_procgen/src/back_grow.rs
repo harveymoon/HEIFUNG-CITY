@@ -30,7 +30,6 @@ use rand::Rng;
 /// White picket fence paint.
 const PICKET: [f32; 3] = [0.92, 0.92, 0.9];
 /// Pool water (lit a little, so it reads at night too).
-const POOL_WATER: [f32; 3] = [0.18, 0.55, 0.78];
 
 fn bx(g: &mut Geometry, s: crate::surface::Surface, p: Vec2, y: f32, size: Vec3, yaw: f32, col: [f32; 3]) {
     g.part(s).boxed(Vec3::new(p.x, y, p.y), size, yaw, rgba(col));
@@ -87,8 +86,9 @@ pub fn back_yard(g: &mut Geometry, lot: &Lot, toward: Vec2, pool: bool, tier: Ti
             let (w, d) = ((half.x * 2.0 - 3.0).clamp(3.0, 12.0), (half.y * 2.0 - 3.0).clamp(2.5, 6.0));
             let along = Vec2::new(yaw.cos(), yaw.sin());
             let across = along.perp();
-            bx(g, Paving, c, 0.08, Vec3::new(w + 2.4, 0.16, d + 2.4), yaw, mul(pal.paving, 1.25));
-            bx(g, Glow, c, 0.17, Vec3::new(w, 0.04, d), yaw, POOL_WATER);
+            let basin = crate::buildings::parts::Basin::new(c, yaw, Vec2::new(w, d), 0.0);
+            basin.edge(g, 1.2, mul(pal.paving, 1.25));
+            basin.swimming(g, 1.0);
             g.lod(Lod::Mid, |g| {
                 let n = ((w / 2.2) as i32).clamp(1, 4);
                 for k in 0..n {

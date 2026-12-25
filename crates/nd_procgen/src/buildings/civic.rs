@@ -337,7 +337,7 @@ pub fn monument(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let pp = front.at(0.0, -(inradius(&c.poly) * 0.5));
     let pw = (front.len * 0.5).min(16.0);
     if c.inside_local(pp + Vec2::new(pw * 0.5, 2.0)) && c.inside_local(pp - Vec2::new(pw * 0.5, 2.0)) && pp.distance(center) > r * 2.5 + 3.0 {
-        pool(g, c, pp.x, pp.y, pw, 3.0);
+        mirror_pool(g, c, pp.x, pp.y, pw, 3.0, 0.5);
     }
     for k in 0..sides {
         let a = k as f32 / sides as f32 * std::f32::consts::TAU;

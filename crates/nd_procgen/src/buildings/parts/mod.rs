@@ -274,6 +274,7 @@ mod site;
 mod plant;
 mod boxes;
 mod props;
+mod basin;
 mod graffiti;
 mod ground;
 // [r41-industry] industrial fixtures (docks, doors, roof kit, ladders, racks)
@@ -289,6 +290,7 @@ pub use site::*;
 pub use plant::*;
 pub use boxes::*;
 pub use props::*;
+pub use basin::*;
 pub use graffiti::*;
 pub use ground::*;
 pub use industry::*;

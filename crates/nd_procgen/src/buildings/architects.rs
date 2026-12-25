@@ -1600,9 +1600,11 @@ pub fn sky_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // The track round the edge, a paddling pool and the roof bar's lights.
     let track = slab.grown(-1.4).poly();
     g.part(Paving).path_strip(&track.iter().chain(std::iter::once(&track[0])).map(|q| wv(c, *q)).collect::<Vec<_>>(), 0.0, 1.1, y_top + 0.03, rgba([0.55, 0.28, 0.2]));
-    let pool = slab.quad(hl * 0.55, hl * 0.8, -hw * 0.35, hw * 0.35);
-    ground(g, f, Matte, &pool, y_top + 0.06, [0.15, 0.5, 0.6]);
-    neon_line(g, c, &pool, y_top + 0.1, true, mul(CYAN_LINE, 0.6));
+    let pool = slab.at(hl * 0.675, 0.0);
+    let along = f.dir3(slab.ax);
+    let b = Basin::new(wv(c, pool), along.z.atan2(along.x), Vec2::new(hl * 0.25, hw * 0.7), y_top);
+    b.edge(g, 0.7, mul(BETON, 1.1));
+    b.swimming(g, well_kept(c));
     g.lod(Lod::Mid, |g| {
         let l3 = |q: Vec2| Vec3::new(q.x, y_top + 3.0, q.y);
         string_lights(g, f, l3(slab.at(-hl * 0.9, -hw * 0.6)), l3(slab.at(-hl * 0.5, hw * 0.6)), 10, AMBER_LINE);

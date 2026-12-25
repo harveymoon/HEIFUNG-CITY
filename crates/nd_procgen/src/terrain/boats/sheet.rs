@@ -15,7 +15,7 @@ pub(super) type Rgb = [f32; 3];
 
 /// How a sheet's texture lies.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Grain {
+pub(crate) enum Grain {
     /// Upright: its width along the rows.
     Up,
     /// Turned: what stands upright in it (a board) runs along the rows.
@@ -26,7 +26,7 @@ pub(super) enum Grain {
 /// side `out` points to at a column. A row given twice is a clean edge
 /// between two colors. The texture is in meters, measured down from the last
 /// row, so what runs along the rows follows that edge.
-pub(super) fn sheet(m: &mut MeshData, rows: &[Vec<Vec3>], grain: Grain, out: impl Fn(usize) -> Vec3, color: impl Fn(Vec3, usize, usize) -> Rgb) {
+pub(crate) fn sheet(m: &mut MeshData, rows: &[Vec<Vec3>], grain: Grain, out: impl Fn(usize) -> Vec3, color: impl Fn(Vec3, usize, usize) -> Rgb) {
     curved(m, rows, grain, |_, c| out(c), color);
 }
 

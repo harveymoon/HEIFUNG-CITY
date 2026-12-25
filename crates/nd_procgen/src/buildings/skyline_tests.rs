@@ -259,23 +259,26 @@ fn nothing_stands_in_a_roof_pool() {
     for (li, lot) in test_lots(LandUse::Commercial).iter().take(6).enumerate() {
         for seed in 0..12u64 {
             let g = generate_styled_extras(lot, LandUse::Residential, 14, Tier::High, 0.9, 40 + seed * 7 + li as u64, Style::PoolTower, &rules, &pal, &luxe(true));
-            // The water: the flat tops lit only after dark, high up.
+            // The water: what looks up and is lit only after dark, high up (no
+            // lamp's top is as large as a face of it).
             let m = g.get(Surface::Glow);
             let water: Vec<[Vec3; 3]> = m
                 .indices
                 .chunks_exact(3)
                 .filter(|t| t.iter().all(|&i| (m.colors[i as usize][3] - NIGHT_MARK).abs() < 0.01))
                 .map(|t| [t[0], t[1], t[2]].map(|i| Vec3::from_array(m.positions[i as usize])))
-                .filter(|p| p[0].y > 30.0 && (p[1] - p[0]).cross(p[2] - p[0]).y > 4.0)
+                .filter(|p| p[0].y > 30.0 && (p[1] - p[0]).cross(p[2] - p[0]).y > 0.15)
                 .collect();
             water_area += water.iter().map(|p| (p[1] - p[0]).cross(p[2] - p[0]).y * 0.5).sum::<f32>();
-            let in_water = |p: Vec3| {
+            // A place over it, and 0.3 m to every side of that too.
+            let over = |p: Vec3| {
                 water.iter().any(|t| {
                     let q = t.map(|v| Vec2::new(v.x, v.z));
-                    let s = [(0, 1), (1, 2), (2, 0)].map(|(a, b)| (q[b] - q[a]).perp_dot(Vec2::new(p.x, p.z) - q[a]) / (q[b] - q[a]).length());
-                    (0.2..1.5).contains(&(p.y - t[0].y)) && (s.iter().all(|d| *d > 0.3) || s.iter().all(|d| *d < -0.3))
+                    let s = [(0, 1), (1, 2), (2, 0)].map(|(a, b)| (q[b] - q[a]).perp_dot(Vec2::new(p.x, p.z) - q[a]));
+                    (0.2..1.5).contains(&(p.y - t[0].y)) && (s.iter().all(|d| *d > -1e-4) || s.iter().all(|d| *d < 1e-4))
                 })
             };
+            let in_water = |p: Vec3| [Vec3::ZERO, Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].iter().all(|d| over(p + *d * 0.3));
             for (_, d) in g.detail_iter(crate::surface::Lod::Mid) {
                 if let Some(p) = d.positions.iter().map(|p| Vec3::from_array(*p)).find(|p| in_water(*p)) {
                     panic!("lot {li}, seed {seed}: something stands in the pool at {p}");

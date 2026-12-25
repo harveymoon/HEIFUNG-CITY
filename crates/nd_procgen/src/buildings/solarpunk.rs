@@ -1512,7 +1512,7 @@ pub fn solar_villa(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let pond_w = (site.w() * 0.3).clamp(5.0, 12.0);
     let pu = site.c().x + site.w() * 0.15;
     if pond_v + 2.5 < site.v1 - 2.0 {
-        pool(g, c, pu, pond_v, pond_w, 4.0);
+        mirror_pool(g, c, pu, pond_v, pond_w, 4.0, 0.0);
         let reed = leaf(c, 0.6);
         g.lod(Lod::Mid, |g| {
             for s in [-1.0f32, 1.0] {

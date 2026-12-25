@@ -1384,7 +1384,9 @@ pub fn glass_pavilion(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras)
     }
     let pond = R::new(site.u0 + 1.5, (site.u0 + 1.5 + site.w() * 0.25).min(house.u0 - 1.0), house.v1 + 1.5, (house.v1 + 5.0).min(site.v1 - 1.0));
     if pond.w() > 3.0 && pond.d() > 2.0 {
-        f.bx(g, Glow, pond.c().x, 0.08, pond.c().y, Vec3::new(pond.w(), 0.1, pond.d()), mul(pal.water, 0.55));
+        let b = Basin::on(f, pond.c().x, pond.c().y, pond.w(), pond.d(), 0.0);
+        b.edge(g, 0.0, conc);
+        b.mirror(g, 0.0);
     }
 }
 

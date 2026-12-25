@@ -24,7 +24,7 @@ mod neon;
 mod patchwork;
 mod plain;
 mod private;
-mod sheet;
+pub(crate) mod sheet;
 mod solar;
 mod steam;
 #[cfg(test)]

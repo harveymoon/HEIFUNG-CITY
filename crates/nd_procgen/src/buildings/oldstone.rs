@@ -1643,10 +1643,7 @@ pub fn stone_manor(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         ground(g, f, Dirt, &gravel, 0.06, mix(pal.paving, [0.70, 0.66, 0.56], 0.6));
         let fp = cp.c();
         let fw = f.to_world(fp.x, fp.y);
-        g.part(Stone).cylinder_capped(fw, 2.0, 2.0, 0.06, 0.6, 16, false, true, rgba(pt.trim));
-        ground(g, f, Glass, &ngon(fp.x, fp.y, 1.75, 16, 0.0), 0.61, [0.16, 0.24, 0.28]);
-        g.part(Stone).cylinder_capped(fw, 0.3, 0.22, 0.6, 2.0, 8, false, true, rgba(pt.trim));
-        g.part(Stone).cylinder_capped(fw, 0.8, 0.7, 2.0, 2.2, 12, true, true, rgba(pt.trim));
+        tiered_fountain(g, fw, 2.0, 0.6, pt.trim);
         for (k, du) in [-1.0f32, 1.0].into_iter().enumerate() {
             let p = Vec2::new(fp.x + du * (cp.w() * 0.3).min(7.0), fp.y + cp.d() * 0.2);
             if vehicle_fits(c, p, FRAC_PI_2, Vehicle::Car) && (k == 0 || big) {

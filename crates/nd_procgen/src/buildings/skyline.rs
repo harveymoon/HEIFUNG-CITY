@@ -53,10 +53,6 @@ const DIRT: [f32; 3] = [0.07, 0.065, 0.06];
 const MOPEDS: [[f32; 3]; 5] = [[0.62, 0.08, 0.06], [0.80, 0.76, 0.66], [0.06, 0.06, 0.07], [0.36, 0.66, 0.56], [0.86, 0.68, 0.10]];
 /// Vending machine fronts (lit day and night, as signs).
 const VENDING: [[f32; 3]; 4] = [[1.9, 1.9, 2.0], [2.0, 0.5, 0.4], [0.4, 1.4, 2.2], [1.9, 1.5, 0.4]];
-/// Pool water by day.
-const WATER: [f32; 3] = [0.10, 0.42, 0.52];
-/// A lit pool after dark.
-const POOL_LIGHT: [f32; 3] = [0.35, 1.4, 1.7];
 /// Lounges, bridges and the penthouse: warm.
 const LOUNGE: [f32; 3] = [1.75, 1.25, 0.80];
 /// Soffit strips over the shops: cold white.
@@ -754,10 +750,9 @@ pub fn pool_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _e: &Extras) {
     podium_terrace(g, c, rng, &pod, &tr, ph);
 }
 
-/// A pool deck on a roof `r` at `y`: a timber deck, a raised infinity pool
-/// along the street side (water glass by day, lit from below after dark),
-/// cabanas under canvas (mid), loungers (near), a bar pavilion lit warm
-/// after dark, planted tubs, a glass balustrade and rails round it.
+/// A pool deck on a roof `r` at `y`: a timber deck, a raised pool along the
+/// street side, cabanas under canvas (mid), loungers (near), an open bar lit
+/// warm after dark, planted tubs, a glass balustrade and rails round it.
 fn roof_pool(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32) {
     let f = &c.frame;
     let pal = c.palette;
@@ -768,11 +763,7 @@ fn roof_pool(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32) {
     block(g, c, Wood, &r.inset(0.1), y - 0.05, y + 0.18, mul(pal.wood, 0.75 - 0.25 * c.wear));
     let pd = (r.d() * 0.38).clamp(2.0, 6.0);
     let pool = R::new(r.u0 + 0.7, r.u1 - 0.7, r.v0 + 0.7, r.v0 + 0.7 + pd);
-    block(g, c, Concrete, &pool.inset(-0.35), y - 0.08, y + 0.55, mul(SPANDRELS[2], 1.4));
-    block(g, c, Glass, &pool, y + 0.3, y + 0.6, mul(WATER, 1.0 - 0.3 * c.wear));
-    let from = g.part(Glow).positions.len();
-    block(g, c, Glow, &pool.inset(-0.03), y + 0.28, y + 0.63, mul(POOL_LIGHT, 0.8 - 0.3 * c.wear));
-    mark_glow(g, from, NIGHT_MARK);
+    raised_pool(g, c, &pool, y, mul(SPANDRELS[2], 1.4));
     // A glass balustrade round the deck (base), rails over it (near).
     let ring = r.inset(0.05);
     for face in ring.faces() {
@@ -781,12 +772,15 @@ fn roof_pool(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32) {
     rails(g, c, &r.inset(0.12), y + 0.1, mul(BRASS, 0.85));
     // Cabanas along the back, loungers by the water.
     let back = R::new(r.u0 + 0.6, r.u1 - 0.6, pool.v1 + 1.0, r.v1 - 0.6);
+    // The bar at one end; the rest of the deck up to it.
+    let bar = (back.w() > 10.0 && back.d() > 3.0).then(|| R::new(back.u1 - 3.2, back.u1, back.v0 + 0.6, back.v0 + 0.6 + 2.4f32.min(back.d() - 0.8)));
+    let free = bar.as_ref().map_or(back.u1, |b| b.u0 - 0.5);
     if back.d() > 2.2 {
-        let n = ((back.w() / 3.6).floor() as i32).clamp(0, 5);
+        let n = (((free - back.u0) / 3.6).floor() as i32).clamp(0, 5);
         let canvas = CANVAS[rng.random_range(0..CANVAS.len())];
         g.lod(Lod::Mid, |g| {
             for i in 0..n {
-                let u = back.u0 + (i as f32 + 0.5) * back.w() / n as f32;
+                let u = back.u0 + (i as f32 + 0.5) * (free - back.u0) / n as f32;
                 let v = back.v1 - 1.1;
                 for (du, dv) in [(-1.1f32, -0.9f32), (1.1, -0.9), (-1.1, 0.9), (1.1, 0.9)] {
                     f.bx(g, Matte, u + du, y + 1.25, v + dv, Vec3::new(0.08, 2.2, 0.08), DARK);
@@ -795,22 +789,16 @@ fn roof_pool(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32) {
                 f.bx(g, Tarp, u, y + 0.45, v + 0.2, Vec3::new(1.8, 0.35, 1.4), mul(CANVAS[0], 0.9));
             }
         });
-        // A bar pavilion at one end, lit warm after dark.
-        if back.w() > 10.0 && back.d() > 3.0 {
-            let bar = R::new(back.u1 - 3.2, back.u1, back.v0, back.v0 + 2.6f32.min(back.d() - 0.4));
-            block(g, c, Glass, &bar, y + 0.18, y + 2.6, mul(TINTS[1], 1.5));
-            let from = g.part(Glow).positions.len();
-            block(g, c, Glow, &bar.inset(-0.03), y + 0.3, y + 2.5, mul(LOUNGE, 0.75 - 0.25 * c.wear));
-            mark_glow(g, from, NIGHT_MARK);
-            block(g, c, Panel, &bar.inset(-0.4), y + 2.6, y + 2.85, mul(SPANDRELS[1], 1.0));
+        if let Some(b) = &bar {
+            deck_bar(g, c, b, y + 0.18);
         }
     }
     g.lod(Lod::Near, |g| {
         let n = ((pool.w() / 1.6).floor() as i32).clamp(0, 10);
         for i in 0..n {
             let u = pool.u0 + (i as f32 + 0.5) * pool.w() / n as f32;
-            let v = pool.v1 + 0.95;
-            if v < r.v1 - 0.8 {
+            let v = pool.v1 + 1.15;
+            if v < r.v1 - 1.0 && u < free {
                 f.bx(g, Matte, u, y + 0.38, v, Vec3::new(0.6, 0.1, 1.5), CANVAS[(i as usize + c.seed as usize) % CANVAS.len()]);
                 f.bx(g, Matte, u, y + 0.55, v + 0.6, Vec3::new(0.6, 0.35, 0.1), CANVAS[(i as usize + c.seed as usize) % CANVAS.len()]);
             }
@@ -820,19 +808,60 @@ fn roof_pool(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32) {
     g.lod(Lod::Mid, |g| {
         for p in [Vec2::new(r.u0 + 0.9, r.v1 - 0.9), Vec2::new(r.u1 - 0.9, r.v1 - 0.9)] {
             // The fronds spread two metres and more: not over the lot's edge.
-            if distance_to_boundary(p, &c.lot_poly) < 2.8 || !c.inside_local(p) {
+            let in_bar = bar.as_ref().is_some_and(|b| p.x > b.u0 - 0.7 && p.y < b.v1 + 0.7);
+            if distance_to_boundary(p, &c.lot_poly) < 2.8 || !c.inside_local(p) || in_bar {
                 continue;
             }
             f.bx(g, Concrete, p.x, y + 0.5, p.y, Vec3::new(1.0, 0.65, 1.0), mul(SPANDRELS[0], 1.4));
             crate::trees::tree(g, f.to_world(p.x, p.y), y + 0.8, Species::Palm, TUB_PALM_H, TUB_PALM_R, pal.bark, mul(pal.foliage, 0.9 - 0.25 * c.wear));
         }
     });
-    // Pool lights along the coping after dark.
-    let n = ((pool.w() / 3.0).floor() as i32).clamp(1, 8);
-    for i in 0..n {
-        let u = pool.u0 + (i as f32 + 0.5) * pool.w() / n as f32;
-        night_box(g, c, u, y + 0.62, pool.v1 + 0.2, Vec3::new(0.2, 0.06, 0.12), POOL_LIGHT);
+}
+
+/// A pool raised knee high over a terrace at `y`: its walls, and the basin on
+/// them.
+fn raised_pool(g: &mut Geometry, c: &Ctx, r: &R, y: f32, wall: [f32; 3]) {
+    block(g, c, Concrete, &r.inset(-0.35), y - 0.08, y + 0.40, wall);
+    let b = Basin::on(&c.frame, r.c().x, r.c().y, r.w(), r.d(), y + 0.35);
+    b.edge(g, 0.0, wall);
+    b.swimming(g, well_kept(c));
+}
+
+/// An open bar on a pool deck at `y`: a roof on four posts, lit from under it
+/// after dark, the counter toward the water, bottles on lit shelves behind it,
+/// stools before it.
+fn deck_bar(g: &mut Geometry, c: &Ctx, r: &R, y: f32) {
+    let f = &c.frame;
+    let (m, wood) = (r.c(), mul(c.palette.wood, 0.9 - 0.25 * c.wear));
+    block(g, c, Panel, &r.inset(-0.4), y + 2.42, y + 2.67, SPANDRELS[1]);
+    night_box(g, c, m.x, y + 2.40, m.y, Vec3::new(r.w() - 0.5, 0.03, r.d() - 0.5), mul(LOUNGE, 0.55));
+    f.bx(g, Wood, m.x, y + 1.21, r.v1 - 0.10, Vec3::new(r.w() - 0.2, 2.42, 0.12), mul(wood, 0.8));
+    let counter = r.v0 + 0.45;
+    f.bx(g, Wood, m.x, y + 0.52, counter, Vec3::new(r.w() - 0.5, 1.04, 0.5), wood);
+    f.bx(g, Stone, m.x, y + 1.07, counter - 0.03, Vec3::new(r.w() - 0.4, 0.06, 0.66), mul(SPANDRELS[2], 1.5));
+    for (u, v) in [(r.u0, r.v0), (r.u1, r.v0), (r.u0, r.v1), (r.u1, r.v1)] {
+        f.bx(g, Matte, u, y + 1.21, v, Vec3::new(0.10, 2.42, 0.10), DARK);
     }
+    for k in 0..3 {
+        let up = y + 1.15 + 0.38 * k as f32;
+        f.bx(g, Wood, m.x, up, r.v1 - 0.27, Vec3::new(r.w() - 0.7, 0.04, 0.22), mul(wood, 1.2));
+        night_box(g, c, m.x, up + 0.17, r.v1 - 0.17, Vec3::new(r.w() - 0.8, 0.22, 0.02), mul(LOUNGE, 0.7));
+    }
+    g.lod(Lod::Near, |g| {
+        for k in 0..3 {
+            for i in 0..((r.w() - 0.9) / 0.13) as usize {
+                let tall = 0.20 + 0.03 * ((i * 7 + k * 3) % 4) as f32;
+                let glass = [[0.05, 0.16, 0.07], [0.20, 0.10, 0.03], [0.50, 0.52, 0.50], [0.30, 0.03, 0.04], [0.05, 0.10, 0.22]][(i * 3 + k * 2) % 5];
+                f.bx(g, Matte, r.u0 + 0.5 + i as f32 * 0.13, y + 1.17 + 0.38 * k as f32 + tall * 0.5, r.v1 - 0.27, Vec3::new(0.07, tall, 0.07), glass);
+            }
+        }
+        for k in 0..((r.w() - 0.6) / 0.75) as usize {
+            let p = f.to_world(r.u0 + 0.6 + k as f32 * 0.75, r.v0 - 0.32);
+            g.part(Metal).cylinder(p, 0.20, 0.03, y, y + 0.05, 10, rgba(DARK));
+            g.part(Metal).cylinder(p, 0.025, 0.025, y + 0.04, y + 0.72, 6, rgba([0.6, 0.6, 0.62]));
+            g.part(Wood).cylinder(p, 0.17, 0.17, y + 0.72, y + 0.78, 10, rgba(wood));
+        }
+    });
 }
 
 // ── shops and hotels ──────────────────────────────────────────────────────────
@@ -1183,11 +1212,7 @@ pub fn sky_villa(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     let terrace = R::new(base.u0 + 0.4, base.u1 - 0.4, base.v0 + 0.4, pent.v0 - 1.4);
     if terrace.d() > 2.6 {
         let pool = R::new(terrace.u0 + 0.3, terrace.u0 + 0.3 + (terrace.w() * 0.6).min(16.0), terrace.v0 + 0.3, terrace.v0 + 0.3 + (terrace.d() * 0.5).clamp(1.8, 4.0));
-        block(g, c, Concrete, &pool.inset(-0.3), py - 0.08, py + 0.55, mul(stone, 0.8));
-        block(g, c, Glass, &pool, py + 0.3, py + 0.6, mul(WATER, 1.0 - 0.3 * c.wear));
-        let from = g.part(Glow).positions.len();
-        block(g, c, Glow, &pool.inset(-0.03), py + 0.28, py + 0.63, mul(POOL_LIGHT, 0.75 - 0.3 * c.wear));
-        mark_glow(g, from, NIGHT_MARK);
+        raised_pool(g, c, &pool, py, mul(stone, 0.8));
         let bed = R::new(pool.u1 + 0.8, terrace.u1 - 0.2, terrace.v0 + 0.2, terrace.v1 - 0.2);
         if bed.w() > 1.5 {
             ground(g, f, Foliage, &bed.poly(), py + 0.12, mul(pal.foliage, 0.85 - 0.25 * c.wear));

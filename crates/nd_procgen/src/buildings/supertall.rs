@@ -272,11 +272,11 @@ fn plaza(g: &mut Geometry, c: &Ctx, seed: u64, site: &[Vec2], pod: &[Vec2]) {
     // A fountain at the open cell furthest from the podium, on a big plaza.
     let fountain = if open.len() >= 14 { open.iter().map(|(p, _)| *p).max_by(|a, b| distance_to_boundary(*a, pod).total_cmp(&distance_to_boundary(*b, pod))) } else { None };
     if let Some(q) = fountain {
-        pool(g, c, q.x, q.y, 9.0, 9.0);
+        mirror_pool(g, c, q.x, q.y, 9.0, 9.0, 0.8);
+        jet(g, f.to_world(q.x, q.y), 0.15, 3.2);
         for k in 0..4 {
-            let a = k as f32 * FRAC_PI_2 + 0.4;
-            let p = q + Vec2::new(a.cos(), a.sin()) * 2.6;
-            f.bx(g, Glow, p.x, 0.9, p.y, Vec3::new(0.18, 1.4, 0.18), mul(pal.window_cold, 0.9));
+            let p = q + Vec2::from_angle(k as f32 * FRAC_PI_2 + 0.4) * 2.6;
+            jet(g, f.to_world(p.x, p.y), 0.15, 1.6);
         }
     }
     let kerb = mul(pal.stone, 1.15);
