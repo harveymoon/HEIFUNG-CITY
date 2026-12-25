@@ -15,7 +15,7 @@
 #endif
 
 struct Air {
-    // x: seconds; yz: the wind (m/s along x and z).
+    // x: seconds; yz: the wind (m/s along x and z); w: 1 seen by a heat camera.
     now: vec4<f32>,
     // Toward the sun or the moon.
     sun: vec4<f32>,
@@ -194,10 +194,12 @@ fn fragment(in: Seen) -> FragmentOutput {
         let s = flame(in.at.xyz, dx, dy);
         // Thin flames shine without hiding much.
         let hides = 0.35 + 0.60 * s.y;
-        color = glowing(s.x * in.own.y) / hides;
+        let hot = s.x * in.own.y;
+        // (A heat camera sees how hot it is, not what color it has.)
+        color = mix(glowing(hot), vec3<f32>(BURNING * mix(0.3, 1.0, smoothstep(0.0, 0.5, hot))), air.now.w) / hides;
         cover *= s.y * hides;
     } else if kind == SPARK {
-        color = mix(vec3<f32>(6.0, 2.6, 0.5), vec3<f32>(2.5, 0.35, 0.03), in.at.z);
+        color = mix(mix(vec3<f32>(6.0, 2.6, 0.5), vec3<f32>(2.5, 0.35, 0.03), in.at.z), vec3<f32>(BURNING), air.now.w);
         cover *= 1.0 - smoothstep(0.3, 1.0, length(in.at.xy));
     } else if kind == PUFF {
         let k = in.at.z * f32(AGES - 1);
@@ -228,6 +230,7 @@ fn fragment(in: Seen) -> FragmentOutput {
         // Drops light up against the sun; a thread is darker than its edge.
         let against = pow(max(-dot(in.sun, in.up), 0.0), 6.0);
         color = (air.skylight.rgb * 0.95 + air.sunlight.rgb * (0.45 + 1.6 * against)) * mix(mix(0.55, 1.15, threads), 1.0, breaks) + vec3<f32>(1.2, 0.35, 0.05) * in.own.z;
+        color = mix(color, vec3<f32>(COLD), air.now.w);
     }
 #ifdef DEPTH_PREPASS
     // Where it stands in something solid it gives way instead of being cut.

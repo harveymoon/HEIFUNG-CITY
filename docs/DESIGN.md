@@ -4046,7 +4046,9 @@ trait MindProvider {
 - Drone heat vision (`render/heat.rs`; H, the top bar's Heat button, API `heat_vision`): every
   mesh's material is swapped for a cached stand-in, cold surfaces dim and unlit, people,
   vehicles, drones and fires emitting flat at their temperature (lights and engines hottest,
-  parked cars lukewarm); a `FullscreenMaterial` pass after motion blur and before bloom maps
+  parked cars lukewarm); flames, which have a shader of their own (`flames.wgsl`), are told of the
+  view and are the hottest thing in it, the water of the hoses the coldest, and smoke is left out;
+  a `FullscreenMaterial` pass after motion blur and before bloom maps
   brightness through a teal-magenta-white thermal palette with scanlines, noise, a vignette
   and a reticle, and Bevy's `MotionBlur` smears what moves. Off puts every original back.
   The material swap is shared with the focus views (`render/swap.rs`): one original per
