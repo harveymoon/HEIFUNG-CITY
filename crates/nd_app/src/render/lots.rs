@@ -550,7 +550,9 @@ pub(super) fn sync_parks(
         ents.extend(super::ground_detail::spawn_sites(&mut commands, sites, ParkTag));
         ents.extend(super::plants::plant(&mut commands, trees, if settled { super::plants::Of::Parks } else { super::plants::Of::Lots }));
         if settled {
-            ents.iter().for_each(|e| drop(commands.entity(*e).insert(super::lift::Settled)));
+            for e in &ents {
+                commands.entity(*e).insert(super::lift::Settled);
+            }
         }
         state.parks.insert(id, (key, ents));
     }
