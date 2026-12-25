@@ -1,17 +1,19 @@
 //! [r45-people] What people have with them: bags, a phone, an umbrella, a
 //! visitor's pack and camera, a rider's bike, a firefighter's air and hose, a
-//! cook's apron. Each piece moves with one bone:
+//! cook's apron, a motorcyclist's helmet. Each piece moves with one bone:
 //! a pack with the chest, a phone with the hand; an umbrella and a bag in the
 //! hand have one of their own that keeps them upright ([`pose::UMBRELLA`],
 //! [`pose::HANDBAG`]); a bike's wheels and cranks turn.
 
 use super::body::{rig_aux, unpack_aux, Rig, Stuff};
-use super::cloth::{Cloth, Fabric};
+use super::cloth::{light, Cloth, Fabric};
 use super::pose::{self, Act, Bones, Doing, Duals, Joint};
+use super::wardrobe::painted;
 use super::{Level, Look};
 use crate::color::rgba;
 use crate::people::{Duty, PersonKey, Stance};
 use crate::people_near::{Carry, NearKey};
+use crate::vehicles::RiderWear;
 use crate::MeshData;
 use glam::Vec3;
 use nd_people::{bone, point};
@@ -71,6 +73,110 @@ pub(super) fn add(m: &mut MeshData, key: &NearKey, look: &Look, level: Level) {
     }
     if k.ride {
         b.bike(k, look.accent);
+    }
+}
+
+// ── a helmet ─────────────────────────────────────────────────────────────────
+
+/// [r45] A full-face helmet on someone's head, in their bike's colors and one
+/// of four designs by their face's seed.
+pub(super) fn helmet(m: &mut MeshData, look: &Look, face: u32, wear: &RiderWear) {
+    let shell = Shell::over(&look.rig);
+    Build { m, rig: &look.rig, fine: true }.helmet(&shell, face, wear);
+}
+
+/// How far at most skin or hair of a rider's head comes out through the shell
+/// over it (m).
+#[cfg(test)]
+pub(crate) fn out_of_the_helmet(look: &Look) -> f32 {
+    let shell = Shell::over(&look.rig);
+    let m = look.mesh(Level::Closest);
+    let mut out = 0.0f32;
+    for (p, aux) in m.positions.iter().zip(&m.aux) {
+        let (b, w, stuff) = unpack_aux(*aux);
+        let of_head = b.iter().zip(w).filter(|(b, _)| **b == bone::HEAD).map(|(_, w)| w).sum::<f32>() > 0.6;
+        if !of_head || stuff == Stuff::Cloth as u32 {
+            continue;
+        }
+        let d = (Vec3::from(*p) - shell.middle) / shell.k;
+        let side = d.z.atan2(d.x);
+        // (Below the edge is the neck.)
+        if d.y < Shell::rim(side) + 0.004 {
+            continue;
+        }
+        let there = (shell.skin(d.y.min(Shell::HALF[2] * 0.999), side) - shell.middle) / shell.k;
+        out = out.max((d * Vec3::new(1.0, 0.0, 1.0)).length() - (there * Vec3::new(1.0, 0.0, 1.0)).length()).max(d.y - Shell::HALF[2]);
+    }
+    out * shell.k
+}
+
+/// The outside of a helmet: a squarish egg around the head, its lower half
+/// drawn out and cut off level, the chin a little forward. Lengths are those
+/// of an average head's.
+struct Shell {
+    middle: Vec3,
+    /// How large the head is.
+    k: f32,
+}
+
+impl Shell {
+    /// Half its length and its width, how high it stands over its middle, and
+    /// how far down it would close.
+    const HALF: [f32; 4] = [0.146, 0.121, 0.150, 0.190];
+    /// How square it is (2: an ellipse).
+    const SQUARE: f32 = 2.3;
+    /// Its lower edge, in front and at the back.
+    const RIM: [f32; 2] = [-0.134, -0.112];
+
+    fn over(rig: &Rig) -> Shell {
+        let eye = (rig.point[point::EYE[0]] + rig.point[point::EYE[1]]) * 0.5;
+        let k = (rig.point[point::CROWN].y - eye.y) / 0.118;
+        Shell { middle: eye - Vec3::new(0.079, 0.001, 0.0) * k, k }
+    }
+
+    /// The lower edge's height, `side` around from straight ahead.
+    fn rim(side: f32) -> f32 {
+        let back = 0.5 - 0.5 * side.cos();
+        Self::RIM[0] + (Self::RIM[1] - Self::RIM[0]) * back
+    }
+
+    /// A place on it `y` up from its middle.
+    fn skin(&self, y: f32, side: f32) -> Vec3 {
+        let [long, wide, up, down] = Self::HALF;
+        let p = Self::SQUARE;
+        let left = (1.0 - (y.abs() / if y > 0.0 { up } else { down }).powf(p)).max(0.0).powf(1.0 / p);
+        let (s, c) = side.sin_cos();
+        let r = left / ((c.abs() / long).powf(p) + (s.abs() / wide).powf(p)).powf(1.0 / p);
+        let chin = 0.020 * c.max(0.0).powi(2) * smoothstep(0.075, 0.0, (y + 0.088).abs());
+        self.middle + Vec3::new(r * c + chin, y, r * s) * self.k
+    }
+
+    /// The same, `out` off it, and the way it faces.
+    fn at(&self, y: f32, side: f32, out: f32) -> (Vec3, Vec3) {
+        let [long, wide, up, _] = Self::HALF;
+        let p = self.skin(y, side);
+        let n = if y > up * 0.9 {
+            let d = (p - self.middle) / self.k / Vec3::new(long, up, wide);
+            Vec3::new(d.x.abs().powf(1.3) * d.x.signum() / long, d.y.powf(1.3) / up, d.z.abs().powf(1.3) * d.z.signum() / wide)
+        } else {
+            let across = self.skin(y, side + 0.01) - self.skin(y, side - 0.01);
+            across.cross(self.skin(y + 0.002, side) - self.skin(y - 0.002, side)) * -1.0
+        };
+        let n = n.normalize_or(Vec3::Y);
+        let n = if n.dot(p - self.middle) < 0.0 { -n } else { n };
+        (p + n * out * self.k, n)
+    }
+
+    /// Up over it in its middle plane and `z` beside that: 0 straight ahead,
+    /// a half turn straight behind.
+    fn over_top(&self, turn: f32, z: f32, out: f32) -> (Vec3, Vec3) {
+        let [long, wide, up, _] = Self::HALF;
+        let p = Self::SQUARE;
+        let (s, c) = turn.sin_cos();
+        let k = (1.0 - (z.abs() / wide).powf(p)).max(0.0).powf(1.0 / p);
+        let d = Vec3::new(c.abs().powf(2.0 / p) * c.signum() * k, s.max(0.0).powf(2.0 / p) * k, z / wide);
+        let n = Vec3::new(d.x.abs().powf(p - 1.0) * d.x.signum() / long, d.y.powf(p - 1.0) / up, d.z.abs().powf(p - 1.0) * d.z.signum() / wide).normalize_or(Vec3::Y);
+        (self.middle + d * Vec3::new(long, up, wide) * self.k + n * out * self.k, n)
     }
 }
 
@@ -278,6 +384,126 @@ impl Build<'_> {
                 (self.m.positions[i], self.m.normals[i], self.m.aux[i]) = (p.into(), n.into(), on.2);
             }
         }
+    }
+
+    /// Rows of places and the way each faces, smooth.
+    fn sheet(&mut self, rows: &[Vec<(Vec3, Vec3)>], c: Rgb, sky: f32) {
+        let (v0, w) = (self.mark() as u32, rows[0].len() as u32);
+        for (p, n) in rows.iter().flatten() {
+            self.m.positions.push((*p).into());
+            self.m.normals.push((*n).into());
+            self.m.colors.push([c[0], c[1], c[2], sky]);
+            self.m.uvs.push([0.0; 2]);
+        }
+        for (i, r) in rows.windows(2).enumerate() {
+            for j in 0..w as usize - 1 {
+                let (a, b, d) = (r[0][j].0, r[0][j + 1].0, r[1][j].0);
+                let e = r[1][j + 1].0;
+                let out = (e - a).cross(d - b).dot(r[0][j].1 + r[1][j + 1].1) > 0.0;
+                let [a, b, d, e] = [0, 1, w, w + 1].map(|k| v0 + i as u32 * w + j as u32 + k);
+                self.m.indices.extend(if out { [a, b, e, a, e, d] } else { [a, e, b, a, d, e] });
+            }
+        }
+    }
+
+    fn helmet(&mut self, shell: &Shell, face: u32, wear: &RiderWear) {
+        use std::f32::consts::PI;
+        let (up, paint) = (Shell::HALF[2], wear.helmet);
+        // (Lines are there to be seen: light on dark, dark on light.)
+        let second = painted(wear.line, 0.45);
+        let second = if (light(second) - light(paint)).abs() > 0.06 { second } else if light(paint) > 0.2 { [0.03; 3] } else { [0.52; 3] };
+        let design = face / 7 % 4;
+        let v0 = self.mark();
+        let around = |y: &dyn Fn(f32) -> f32, side: [f32; 2], n: usize, out: f32| -> Vec<(Vec3, Vec3)> { (0..=n).map(|j| side[0] + (side[1] - side[0]) * j as f32 / n as f32).map(|s| shell.at(y(s), s, out)).collect() };
+        // The shell, from its lower edge up to its middle, then to the top; in
+        // two colors for some.
+        let split = if design == 3 { -0.030 } else { 0.0 };
+        let below: Vec<_> = (0..=5).map(|i| i as f32 / 5.0).map(|t| around(&|s| Shell::rim(s) + (split - Shell::rim(s)) * t, [-PI, PI], 48, 0.0)).collect();
+        let level = |t: f32| (split + (up - split) * (t * PI / 2.0).sin().powf(2.0 / Shell::SQUARE)).min(up * 0.99995);
+        let above: Vec<_> = (0..=10).map(|i| i as f32 / 10.0).map(|t| around(&|_| level(t), [-PI, PI], 48, 0.0)).collect();
+        self.sheet(&below, if design == 3 { second } else { paint }, 1.0);
+        self.sheet(&above, paint, 1.0);
+        match design {
+            // A stripe from the visor over the top and down the back.
+            1 => {
+                let across = [-0.021f32, 0.0, 0.021];
+                let over = (0..=24).map(|i| 0.42 + (PI - 0.42) * i as f32 / 24.0).map(|t| across.map(|z| shell.over_top(t, z, 0.0007)).to_vec());
+                let down = (1..=6).map(|i| (Shell::RIM[1] + 0.006) * i as f32 / 6.0).map(|y| {
+                    let r = (shell.middle.x - shell.skin(y, PI).x) / shell.k;
+                    across.map(|z| shell.at(y, PI - (z / r).asin(), 0.0007)).to_vec()
+                });
+                let rows: Vec<Vec<_>> = over.chain(down).collect();
+                self.sheet(&rows, second, 1.0);
+            }
+            // A flash back along either side.
+            2 => {
+                for s in [-1.0f32, 1.0] {
+                    // (Pointed at both ends, its front cut on a slant.)
+                    let rows: Vec<Vec<_>> = (0..=14).map(|i| i as f32 / 14.0).map(|t| {
+                        let tall = 0.050 * (1.0 - t).powf(0.6).max(0.02);
+                        let low = -0.052 + 0.055 * t - 0.5 * tall;
+                        [0.0f32, 0.5, 1.0].map(|h| shell.at(low + h * tall * (t / 0.2).min(1.0), s * (1.46 + 1.35 * t), 0.0007)).to_vec()
+                    }).collect();
+                    self.sheet(&rows, second, 1.0);
+                }
+            }
+            _ => {}
+        }
+        self.done_in(v0, bone::HEAD, Stuff::Cloth, if wear.shiny { Fabric::Gloss } else { Fabric::Rubber });
+        // The visor before the eyes, a dark lens with its frame, and the disc
+        // it turns on at either side.
+        const REACH: f32 = 1.24;
+        let edges = |s: f32| {
+            let t = (s.abs() / REACH).powi(3);
+            [-0.042 + 0.030 * t, 0.060 - 0.018 * t]
+        };
+        let lens = |out: f32| -> Vec<Vec<(Vec3, Vec3)>> { (0..=6).map(|i| i as f32 / 6.0).map(|t| around(&|s| { let [a, b] = edges(s); a + (b - a) * t }, [-REACH, REACH], 24, out)).collect() };
+        let v0 = self.mark();
+        self.sheet(&lens(0.0028), [0.008, 0.009, 0.012], 1.0);
+        self.done_in(v0, bone::HEAD, Stuff::Cloth, Fabric::Gloss);
+        let v0 = self.mark();
+        let (inner, outer) = (lens(0.0030), lens(0.0002));
+        let border = |g: &[Vec<(Vec3, Vec3)>]| -> Vec<Vec3> {
+            let (h, w) = (g.len() - 1, g[0].len() - 1);
+            (0..=w).map(|j| g[0][j].0).chain((1..=h).map(|i| g[i][w].0)).chain((0..w).rev().map(|j| g[h][j].0)).chain((0..h).rev().map(|i| g[i][0].0)).collect()
+        };
+        let (a, b, mid) = (border(&inner), border(&outer), shell.at(0.0, 0.0, 0.0).0);
+        for i in 0..a.len() - 1 {
+            self.m.quad_facing([a[i], a[i + 1], b[i + 1], b[i]], (a[i] - mid) * Vec3::new(0.0, 1.0, 1.0), rgba(BLACK));
+        }
+        for s in [-1.0f32, 1.0] {
+            let (c, n) = shell.at(0.016, s * (REACH + 0.10), 0.0);
+            let u = Vec3::Y.cross(n).normalize_or(Vec3::X);
+            let disc = |r: f32, out: f32| ring(c + n * out * shell.k, u * r * shell.k, n.cross(u) * r * shell.k, 14, 0.0);
+            self.m.strip(&[disc(0.020, 0.0), disc(0.020, 0.0030), disc(0.017, 0.0042)], rgba(BLACK));
+            self.m.cap(&disc(0.017, 0.0042), n, rgba(BLACK));
+        }
+        // The rubber along the lower edge.
+        let edge: Vec<Vec3> = (0..=40).map(|j| -PI + 2.0 * PI * j as f32 / 40.0).map(|s| shell.at(Shell::rim(s), s, -0.001).0).collect();
+        self.bar(&edge, 0.0046 * shell.k, 6, BLACK);
+        // Air comes in at the chin and over the brow.
+        for (y, side, wide) in [(-0.098f32, 0.0f32, 0.17f32), (0.104, 0.42, 0.11), (0.104, -0.42, 0.11)] {
+            let rows: Vec<_> = [-0.0045f32, 0.0045].map(|d| around(&|_| y + d, [side - wide, side + wide], 6, 0.0008)).to_vec();
+            self.sheet(&rows, BLACK, 0.5);
+        }
+        self.done_in(v0, bone::HEAD, Stuff::Cloth, Fabric::Rubber);
+        // The lining, from the edge in to the neck.
+        let v0 = self.mark();
+        let lining: Vec<Vec<(Vec3, Vec3)>> = [(1.0f32, 0.0f32), (0.80, 0.004), (0.62, 0.016)]
+            .iter()
+            .map(|&(k, y)| {
+                (0..=32)
+                    .map(|j| -PI + 2.0 * PI * j as f32 / 32.0)
+                    .map(|s| {
+                        let p = shell.at(Shell::rim(s), s, -0.002).0;
+                        let c = Vec3::new(shell.middle.x - 0.012 * shell.k, p.y, 0.0);
+                        (c + (p - c) * k + Vec3::Y * y * shell.k, Vec3::NEG_Y)
+                    })
+                    .collect()
+            })
+            .collect();
+        self.sheet(&lining, BLACK, 0.35);
+        self.done(v0, bone::HEAD, Stuff::Cloth);
     }
 
     // ── bags ─────────────────────────────────────────────────────────────────

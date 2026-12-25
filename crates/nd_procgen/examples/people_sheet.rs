@@ -3,7 +3,8 @@
 //! without starting the game.
 //!
 //! `cargo run -p nd_procgen --features probes --example people_sheet -- <out> <what>`,
-//! `what` one of: walk, doing, crowd, ages, faces, far, bike; or `time`: how
+//! `what` one of: walk, doing, crowd, ages, faces, far, bike, motorbike,
+//! motorbike-near, helmet; or `time`: how
 //! long a look takes to put together at each level, and its triangles.
 
 use glam::Vec3;
@@ -150,6 +151,43 @@ fn main() {
                     k.duty = Duty::Swim;
                 }
                 o.put((i / 12) as u32, &format!("{age}"), &person_mesh(&k), look.stature(age));
+            }
+        }
+        // Every kind of motorcycle and scooter up close with somebody on it;
+        // or as it is drawn further off, with its painted rider.
+        "motorbike" | "motorbike-near" => {
+            use nd_procgen::vehicles::{bike_model, vehicle_mesh_near, BikeKind, NearDetail};
+            let pal = nd_procgen::Palette::default();
+            for (i, kind) in BikeKind::ALL.into_iter().enumerate() {
+                let (_, (who, st)) = find(i % 3 == 1, 60 + i as u64 * 211, [24u8, 33, 45, 29, 38, 52, 22, 27][i]);
+                let v = vehicle_mesh_near(&bike_model(kind), &pal, if what == "motorbike" { NearDetail::Close } else { NearDetail::Near }).unwrap();
+                let mut m = v.body_with_wheels();
+                m.append(&v.lights);
+                if let Some(on) = &v.astride {
+                    let mut rider = person::astride(&who, st, on);
+                    println!("{}: {} triangles on it, seat {:.3}, {on:?}", kind.label(), rider.indices.len() / 3, on.seat.y);
+                    rider.aux.clear();
+                    rider.tangents.clear();
+                    m.append(&rider);
+                }
+                // (The alpha of paint is not how much sky there is.)
+                m.colors.iter_mut().for_each(|c| c[3] = 1.0);
+                o.put((i / 4) as u32, kind.label(), &m, 1.0);
+            }
+        }
+        "helmet" => {
+            use nd_procgen::vehicles::{bike_model, vehicle_mesh_near, BikeKind, NearDetail};
+            let pal = nd_procgen::Palette::default();
+            for i in 0..16u64 {
+                let on = vehicle_mesh_near(&bike_model(BikeKind::ALL[(i % 8) as usize]), &pal, NearDetail::Close).unwrap().astride.unwrap();
+                let (mut k, st) = someone(700 + i * 53, 18 + (i * 5) as u8, Tier::ALL[(i % 3) as usize]);
+                k.face = (i as u32 % 4) * 7;
+                let mut m = person::astride(&k, st, &on);
+                let top = m.positions.iter().map(|p| Vec3::from(*p)).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+                for p in &mut m.positions {
+                    *p = (Vec3::from(*p) - top + Vec3::Y * 0.13).into();
+                }
+                o.put((i / 8) as u32, "helmet", &m, 1.0);
             }
         }
         _ => {

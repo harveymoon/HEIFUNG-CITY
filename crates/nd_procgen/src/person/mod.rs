@@ -7,7 +7,7 @@
 //! - [`wardrobe`]: who wears what; [`cloth`]: what it is made of.
 //! - [`pose`]: how they hold themselves and move, bone by bone.
 //! - [`props`]: what they carry, and a rider's bike.
-//! - [`aboard`]: in the seats of a car, a truck or a bus.
+//! - [`aboard`]: in the seats of a car, a truck or a bus, or astride a bike.
 //!
 //! A look's mesh stands as the parts were drawn, each vertex with its bones
 //! in the second UV set ([`body::rig_aux`]). Close by, the renderer works
@@ -22,7 +22,7 @@ pub mod pose;
 pub mod props;
 pub mod wardrobe;
 
-pub use aboard::seated;
+pub use aboard::{astride, seated};
 pub use body::{Rig, Stuff};
 pub use look::Look;
 pub use nd_people::Level;
@@ -46,8 +46,8 @@ fn dressed(key: &NearKey, level: Level) -> (MeshData, Look) {
 
 /// A figure posed for good: no bones to work out later, its rig channel
 /// dropped. For someone who holds still far off; [`Doing::Astride`] with its
-/// own [`Saddle`] for a motorcycle's or a scooter's rider, the hips at the
-/// origin. (Behind a car's glass: [`seated`].)
+/// own [`Saddle`] for a jet ski's rider, the hips at the origin. (Behind a
+/// car's glass: [`seated`]; on a motorcycle or a scooter: [`astride`].)
 pub fn posed(key: &NearKey, level: Level, act: &Act) -> MeshData {
     let (mut m, look) = dressed(key, level);
     pose::bake(&mut m, &pose::bones(&look.rig, act));

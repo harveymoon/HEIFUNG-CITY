@@ -88,6 +88,10 @@ pub struct VehicleMesh {
     pub glass: MeshData,
     /// [r45-cars] Where people sit in the closest model: the driver first.
     pub seats: Vec<Seat>,
+    /// [r45] Where whoever rides the closest model of a two-wheeler sits
+    /// (`person::astride`). The other models have a rider in their mesh, and
+    /// a parked one has none.
+    pub astride: Option<Astride>,
     /// [r45-cars] Lamps the renderer switches, shining, each just over its
     /// dark one in `body`: one is a sign that is on or off (a free cab's),
     /// two are the left and the right half of warning lamps that flash by
@@ -541,7 +545,7 @@ mod goods;
 // [r31-vehicles] Motorcycles and scooters, seven kinds.
 #[path = "vehicles_bikes.rs"]
 mod bikes;
-pub use bikes::{bike_kind, bike_model, BikeKind};
+pub use bikes::{bike_kind, bike_model, Astride, BikeKind, RiderWear};
 
 // [r18-detail] The near lorries', vans' and buses' parts.
 #[path = "vehicle_near_heavy.rs"]
@@ -564,6 +568,7 @@ struct B<'a> {
     /// and where people sit in it.
     glass: MeshData,
     seats: Vec<Seat>,
+    astride: Option<Astride>,
     /// [r45-cars] [`VehicleMesh::switched`].
     switched: Vec<MeshData>,
     /// [r45-cars] Where a near model's walls rust.
@@ -780,7 +785,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         }
         h.0
     };
-    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, form: None, glass: MeshData::default(), seats: Vec::new(), switched: Vec::new(), worn: Vec::new(), roof: None, wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), trailer_glass: Vec::new(), pivot: None };
+    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, form: None, glass: MeshData::default(), seats: Vec::new(), astride: None, switched: Vec::new(), worn: Vec::new(), roof: None, wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), trailer_glass: Vec::new(), pivot: None };
     // Body colour: livery first, else paint, dulled by wear.
     let livery = livery_colors(m.livery, m.paint, pal);
     let mut col = livery.map(|l| l.0).unwrap_or(paint);
@@ -855,7 +860,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         gear.joint = Some(Joint { pivot, axle: b.trailer_axles.iter().sum::<f32>() / b.trailer_axles.len() as f32 });
     }
     let hazards = if near == Some(NearDetail::Near) { hazards(&b.lights, &b.trailer_lights, m.body.two_wheeler()) } else { MeshData::default() };
-    VehicleMesh { body, lights: b.lights, fx: b.fx, glass, seats: b.seats, switched: b.switched, hazards, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights, trailer_glass: b.trailer_glass }
+    VehicleMesh { body, lights: b.lights, fx: b.fx, glass, seats: b.seats, astride: b.astride, switched: b.switched, hazards, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights, trailer_glass: b.trailer_glass }
 }
 
 /// [r45-cars] The turn signals, shining: one at the outer corner of each
@@ -2717,7 +2722,8 @@ mod tests {
     }
 
     /// [r45-cars] Nobody sits on a parked two-wheeler: it has lost its
-    /// rider, helmet and all, and nothing else, at every distance.
+    /// rider, helmet and all, and nothing else, at every distance. (Up close
+    /// the rider is a figure of their own, and both models are the bike.)
     #[test]
     fn nobody_sits_on_a_parked_bike() {
         let pal = Palette::default();
@@ -2726,7 +2732,13 @@ mod tests {
             for d in [None, Some(NearDetail::Near), Some(NearDetail::Close)] {
                 let [ridden, parked] = [m, standing(&m)].map(|m| d.map_or_else(|| vehicle_mesh(&m), |d| vehicle_mesh_near(&m, &pal, d).unwrap()));
                 let top = |v: &VehicleMesh| v.body.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
-                assert!(top(&parked) + 0.1 < top(&ridden), "{kind:?} {d:?}: {} m high, {} ridden", top(&parked), top(&ridden));
+                if d == Some(NearDetail::Close) {
+                    assert!(ridden.astride.is_some() && parked.astride.is_none(), "{kind:?}");
+                    assert_eq!(top(&parked), top(&ridden), "{kind:?}: part of a rider on it");
+                } else {
+                    assert!(ridden.astride.is_none(), "{kind:?} {d:?} has a painted rider");
+                    assert!(top(&parked) + 0.1 < top(&ridden), "{kind:?} {d:?}: {} m high, {} ridden", top(&parked), top(&ridden));
+                }
                 assert_eq!(parked.wheels.len(), ridden.wheels.len());
                 let floor = parked.body.positions.iter().map(|p| p[1]).fold(1.0, f32::min);
                 assert!(floor > -0.02, "{kind:?} {d:?}: {floor} m under the ground");
@@ -2734,6 +2746,78 @@ mod tests {
         }
         let car = VehicleModel { body: BodyType::Semi, boxed: nd_sim::vehicle::CHASSIS_40, ..Default::default() };
         assert_eq!(standing(&car), car, "a truck keeps its load");
+    }
+
+    /// [r45] Whoever gets on a motorcycle or a scooter, tall or short, has
+    /// their hands around its grips and their feet on its pegs or its board,
+    /// sits on the seat, not in it or over it, and has their head in the
+    /// helmet: no skin or hair of it comes out but at the neck.
+    #[test]
+    fn a_rider_sits_on_every_bike() {
+        use crate::person::{astride, Look, Stuff};
+        use nd_people::bone;
+        let pal = Palette::default();
+        let mut wrong: std::collections::BTreeMap<String, (usize, String)> = Default::default();
+        for kind in BikeKind::ALL {
+            let v = vehicle_mesh_near(&bike_model(kind), &pal, NearDetail::Close).unwrap();
+            let on = v.astride.expect("a place for its rider");
+            assert!(v.seats.is_empty() && on.wear.lit == (kind != BikeKind::Cruiser));
+            for (who, stature) in sitters().into_iter().filter(|(w, _)| !w.base.child) {
+                let mut say = |what: &str, text: String| {
+                    let e = wrong.entry(format!("{kind:?}: {what}")).or_insert((0, text));
+                    e.0 += 1;
+                };
+                let m = astride(&who, stature, &on);
+                let rig = |i: usize| crate::person::body::unpack_aux(m.aux[i]);
+                // What moves mostly with a bone and is of some stuff.
+                let of = |bones: &[usize], stuff: Option<Stuff>| -> Vec<Vec3> {
+                    (0..m.positions.len()).filter(|&i| {
+                        let (b, w, s) = rig(i);
+                        stuff.is_none_or(|x| s == x as u32) && b.iter().zip(w).filter(|(b, _)| bones.contains(b)).map(|(_, w)| w).sum::<f32>() > 0.6
+                    }).map(|i| Vec3::from(m.positions[i])).collect()
+                };
+                for s in 0..2 {
+                    let side = Vec3::new(1.0, 1.0, s as f32 * 2.0 - 1.0);
+                    let o = bone::SIDE[s];
+                    // The fingers are around the grip, on both sides of it.
+                    let fingers = of(&[o + bone::FINGERS, o + bone::TIPS, o + bone::THUMB, o + bone::HAND], Some(Stuff::Leather));
+                    let near = fingers.iter().filter(|p| (**p - on.grip * side).truncate().length() < 0.055 && (p.z - on.grip.z * side.z).abs() < 0.06).collect::<Vec<_>>();
+                    let (ahead, behind) = (near.iter().any(|p| p.x > on.grip.x + 0.008), near.iter().any(|p| p.x < on.grip.x - 0.008));
+                    if !(ahead && behind) {
+                        let d = fingers.iter().map(|p| p.distance(on.grip * side)).fold(f32::MAX, f32::min);
+                        say("a hand off its grip", format!("{d:.3} m, stature {stature}, build {}", who.base.build));
+                    }
+                    // The sole under the ball of the foot is where it stands
+                    // (a little of it lower where the toes point up).
+                    let shoe = of(&[o + bone::FOOT, o + bone::TOES], None);
+                    let sole = shoe.iter().filter(|p| (p.x - on.peg.x).abs() < 0.035 && (p.z - on.peg.z * side.z).abs() < 0.05).map(|p| p.y).fold(f32::MAX, f32::min);
+                    if !(-0.03..0.035).contains(&(sole - on.peg.y)) {
+                        say("a foot off its peg", format!("{:.3} m over it, stature {stature}, build {}", sole - on.peg.y, who.base.build));
+                    }
+                }
+                // What they sit on is the lowest of their hips.
+                let hips = of(&[bone::PELVIS, bone::SIDE[0] + bone::THIGH, bone::SIDE[1] + bone::THIGH], None);
+                let low = hips.iter().filter(|p| (p.x - on.seat.x - 0.02).abs() < 0.10 && p.z.abs() < 0.06).map(|p| p.y).fold(f32::MAX, f32::min);
+                if !(-0.06..0.03).contains(&(low - on.seat.y)) {
+                    say("not on the seat", format!("{:.3} m over it, stature {stature}, build {}", low - on.seat.y, who.base.build));
+                }
+                let floor = m.positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+                if floor < 0.05 {
+                    say("drags on the road", format!("{floor:.3} m"));
+                }
+                // The head, in the space it was drawn in: every bit of it is
+                // behind the shell as seen from outside.
+                let look = Look::rider(&who, &on.wear);
+                let out = crate::person::props::out_of_the_helmet(&look);
+                if out > 0.001 {
+                    say("the head comes out of the helmet", format!("by {out:.3} m, style {}, build {}, woman {}", who.base.style, who.base.build, who.base.woman));
+                }
+                let tris = m.indices.len() / 3;
+                assert!((6_000..30_000).contains(&tris), "{tris} triangles");
+                assert!(m.positions.iter().flatten().chain(m.normals.iter().flatten()).all(|v| v.is_finite()));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// [r45-cars] No rider's helmet floats over the collar, and a bike's
@@ -2746,7 +2830,8 @@ mod tests {
             let m = bike_model(kind);
             for step in [NearDetail::Near, NearDetail::Close] {
                 let v = vehicle_mesh_near(&m, &pal, step).unwrap();
-                let top = v.body.positions.iter().map(|p| Vec3::from(*p)).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+                // (Up close whoever rides it is not part of it.)
+                let top = v.body.positions.iter().map(|p| Vec3::from(*p)).filter(|_| step == NearDetail::Near).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or(Vec3::splat(-9.0));
                 // What there is of the body around a line down from the crown.
                 let mut spans: Vec<(f32, f32)> = v.body.indices.chunks(3).map(|t| [0, 1, 2].map(|k| Vec3::from(v.body.positions[t[k] as usize]))).filter(|t| t.iter().all(|p| Vec2::new(p.x - top.x, p.z).length() < 0.24)).map(|t| t.iter().fold((f32::MAX, f32::MIN), |r, p| (r.0.min(p.y), r.1.max(p.y)))).collect();
                 spans.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -2872,7 +2957,8 @@ mod tests {
                     y[y.len() - 1 - (y.len() / 200).min(60)]
                 };
                 let (hi, far_hi) = (tall([&whole, &v.lights]), tall([&far.body, &far.lights]));
-                if (hi - far_hi).abs() > 0.25 {
+                // (Up close whoever rides a bike is not part of it.)
+                if v.astride.is_none() && (hi - far_hi).abs() > 0.25 {
                     say(format!("{hi:.2} m tall, far {far_hi:.2}"));
                 }
                 let reach = whole.positions.iter().map(|p| p[0].abs()).fold(0.0, f32::max);
@@ -3637,7 +3723,8 @@ mod tests {
         // Places looked at, and those the stand-in gets wrong.
         let (mut paint, mut cabin, mut shaded) = ([0, 0], [0, 0], [0, 0]);
         for body in BodyType::ALL.into_iter().filter(|&b| has_near(b)) {
-            let m = VehicleModel { body, ..Default::default() };
+            // (A bike without its rider, who throws their own shadow.)
+            let m = VehicleModel { body, boxed: u8::from(body.two_wheeler()), ..Default::default() };
             let [near, close] = NearDetail::ALL.map(|d| vehicle_mesh_near(&m, &pal, d).unwrap().body_with_wheels());
             let shade = shade_of(&near);
             assert!(shade.indices.len() * 2 < close.indices.len(), "{body:?}: {} of {} triangles", shade.indices.len() / 3, close.indices.len() / 3);

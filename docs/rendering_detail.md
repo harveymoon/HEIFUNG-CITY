@@ -364,6 +364,19 @@ near figures' own material with bones that do nothing (`people_rig::STILL`),
 without its glow and a little darker (`people_rig::Pictures::indoors`): the
 light strips on clothes outshone the street behind a car's window.
 
+**Riders** (`close_cars::Place::On`, `nd_procgen::person::astride`): the closest
+model of a motorcycle or scooter has nobody painted on it, but says where one
+sits (`VehicleMesh::astride`: seat, grips, pegs or footboard, how far they lean,
+what the bike goes with). The citizen riding it takes that place as a figure of
+their own height and build, moved forward on the seat until hands and feet reach,
+in what one wears on it (`Look::rider`): a full-face helmet in the bike's paint
+(`props::helmet`, four designs), gloves, a padded riding jacket, leathers on a
+cruiser, a street jacket over their own pants and shoes on a scooter. They are
+drawn in the street's light, not the cabin's, and throw their own shadow; the
+bike's light body is that of its empty twin. A bike gets its closest model only
+once its rider's mesh is ready, so nobody is ever missing from a saddle. Test:
+`a_rider_sits_on_every_bike` puts sitters of every size on every kind.
+
 **Switched lamps** (`render/switch_lamps.rs`): a body has its roof sign or
 warning lamps dark; their shining selves are meshes of their own
 (`VehicleMesh::switched`) that hang on it and are shown while the sim says so:
@@ -476,7 +489,9 @@ child, for the whole game; keep it until the engine compares the generation.
   tail over them, a line of light along the sills. Each sits on
   its real wheel sizes, wheelbase and seat and bar heights (sources in the
   file's header). Lamps (headlamp, tail lamp, four indicators) are in the
-  lights mesh, so they glow at night. The rider is lofted like the near
+  lights mesh, so they glow at night. Up close the rider is a real figure
+  (see "Riders" above); on the near and the far model they are part of the
+  bike's mesh, lofted like the near
   people: a torso through rings, tapered limbs bent to the grips and pegs
   (two-bone), boots, gloves near, a full-face helmet with a dark visor and
   a reflective or neon stripe, sitting crouched, upright or laid back by

@@ -127,8 +127,10 @@ impl Wheel {
 pub struct Saddle {
     /// The right grip: ahead, up, and out from the middle.
     pub grip: Vec3,
-    /// The ball of the right foot on its peg or footboard, likewise.
+    /// The ball of the right foot on its peg or footboard, likewise; and
+    /// whether the whole sole lies flat on it.
     pub peg: Vec3,
+    pub board: bool,
     /// How far the trunk leans ahead.
     pub lean: f32,
 }
@@ -136,7 +138,7 @@ pub struct Saddle {
 impl Default for Saddle {
     /// A jet ski's: the bars well up, the feet in the wells beside the seat.
     fn default() -> Self {
-        Saddle { grip: Vec3::new(0.62, 0.12, 0.36), peg: Vec3::new(0.10, -0.39, 0.38), lean: 0.24 }
+        Saddle { grip: Vec3::new(0.62, 0.12, 0.36), peg: Vec3::new(0.10, -0.39, 0.38), board: false, lean: 0.24 }
     }
 }
 
@@ -787,7 +789,7 @@ fn on_a_seat(rig: &Rig, a: &Act, levers: bool) -> Pose {
     let pelvis = lean(back - 0.08);
     let chest = lean(back + 0.10 + breath) * yaw(look * 0.10);
     let head = yaw(look * 0.7) * lean(0.05 + 0.08 * wander(a.seed, 5, a.time, 5.0, 0.6));
-    p.trunk(Vec3::new(0.0, a.seat + p.seat([0.047, 0.335, -1.174]), 0.0) + pelvis * up, pelvis, chest, head);
+    p.trunk(Vec3::new(0.0, a.seat + p.seat(ON_A_BENCH), 0.0) + pelvis * up, pelvis, chest, head);
     let thigh = rig.side(0, bone::THIGH).distance(rig.side(0, bone::SHIN));
     // (In a skirt with the knees together.)
     let (apart, toed, aside) = if rig.skirt { (0.42 + 0.12 * chance(a.seed, 42), 0.04, -0.08) } else { (1.05 + 0.9 * chance(a.seed, 42), 0.16, 0.10) };
@@ -1050,6 +1052,9 @@ fn bend_to_reach(rig: &Rig, hip: Vec3, grip: Vec3, least: f32) -> f32 {
     bent
 }
 
+/// [`Poser::seat`]'s measures of someone on a seat.
+const ON_A_BENCH: [f32; 3] = [0.047, 0.335, -1.174];
+
 fn astride(rig: &Rig, a: &Act, on: &Saddle) -> Pose {
     let mut p = Poser::new(rig);
     let up = rig.joint[bone::PELVIS] - (rig.side(0, bone::THIGH) + rig.side(1, bone::THIGH)) * 0.5;
@@ -1060,8 +1065,10 @@ fn astride(rig: &Rig, a: &Act, on: &Saddle) -> Pose {
     for s in 0..2 {
         let side = Vec3::new(1.0, 1.0, out(s));
         let peg = on.peg * side;
-        // The ball of the foot on it, the heel a little lower.
-        let f = p.foot(s, 0.0, 0.0, 0.10, 0.10, 0.0);
+        // The ball of the foot on it, the heel a little lower; the further
+        // ahead it is, the more the toes point up.
+        let ahead = if on.board { 0.0 } else { 0.10 + 0.6 * peg.x.atan2(-peg.y).clamp(-0.2, 1.4) };
+        let f = p.foot(s, 0.0, 0.0, 0.10, ahead, 0.0);
         let ball = f.0 + f.1 * (rig.side(s, bone::TOES) * Vec3::new(1.0, 0.0, 1.0) - rig.side(s, bone::FOOT));
         p.leg(s, f.0 + peg - ball, Vec3::new(0.8, 0.8, out(s) * 0.55), f.1, f.1);
         let fingers = Vec3::new(0.93, -0.30, -out(s) * 0.14).normalize();
@@ -1298,6 +1305,24 @@ pub fn press(m: &mut MeshData, rig: &Rig, doing: Doing, on: f32) {
             m.positions[i] = unpose_vertex(Vec3::new(p.x, on + (p.y - on) * 0.08, p.z), n, *aux, &dual).0.into();
         }
     }
+}
+
+/// How far at most a hand is off its grip or a foot off its peg: arms and legs
+/// too short for a saddle do not reach.
+pub fn misses(rig: &Rig, a: &Act, on: &Saddle) -> f32 {
+    let b = bones(rig, a);
+    let one = |s: usize| {
+        let side = Vec3::new(1.0, 1.0, out(s));
+        let palm = b[bone::SIDE[s] + bone::HAND].at(rig.side_point(s, point::PALM));
+        let ball = b[bone::SIDE[s] + bone::FOOT].at(rig.side(s, bone::TOES) * Vec3::new(1.0, 0.0, 1.0));
+        palm.distance(on.grip * side).max(ball.distance(on.peg * side))
+    };
+    one(0).max(one(1))
+}
+
+/// How far someone's hip joints are over what they sit on.
+pub fn over_a_seat(rig: &Rig) -> f32 {
+    Poser::new(rig).seat(ON_A_BENCH)
 }
 
 /// How far someone's shoulders are from holding the wheel, beyond what their
