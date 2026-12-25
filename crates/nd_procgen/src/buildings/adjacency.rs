@@ -649,7 +649,7 @@ pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neigh
         // [r25-walled] the Walled Quarter's and Afterglow Mile's own menus
         story: story_of(world, id),
         // [r46-estates] a block of a housing estate: the estate's design
-        housing: world.housing_of(id).map(|(_, estate, plot)| super::housing::BlockLook { estate, plot, floors: estate.design.floors, held: b.construction.as_ref().is_some_and(|c| c.held), ground: world.ground.graded.get(&b.lot).map(|g| (g, world.lot_pad(b.lot))) }),
+        housing: super::housing::BlockLook::of(world, id),
         // [r25-art] a story with its own night light keeps its window colours
         // (the neon strip's offices and flats only as an accent: Harvey's
         // flag PT30-7 was an office tower on an Afterglow Mile)
