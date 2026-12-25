@@ -423,9 +423,7 @@ impl World {
             let (a, b) = self.roads.segment_points(sid);
             let (t, q) = crate::geom::project_on_segment(p, a, b);
             let off = q.distance(p) - s.half_width();
-            // (A small roundabout has no sidewalk around its island.)
-            let island = || s.ring && self.roads.is_compact_ring(s) && self.roads.ring_of_segment(sid).is_some_and(|k| p.distance(self.roads.rings[k].center) < self.roads.rings[k].radius);
-            if off > if s.is_street() && !s.fronts_nothing() && !island() { crate::zoning::SIDEWALK } else { 0.0 } {
+            if off > if s.is_street() && !s.fronts_nothing() { crate::zoning::SIDEWALK } else { 0.0 } {
                 continue;
             }
             let z = self.road_height(sid, t);

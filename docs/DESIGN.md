@@ -163,8 +163,9 @@ Citizens are rendered from their simulated positions every frame.
   signals and all; roads drawn after it are kept inside and out and join it where they
   meet it. The ring goes down first with a vertex at every join and the arms snap onto
   those vertices. So undo, bulldoze or a radius change in the Edit tool just rebuild.
-  Highways pass over, track is not cut. The middle is open land with a mountable apron
-  along the inner kerb: parcels are cut along the ring's inner edge and any roads inside,
+  Highways pass over, track is not cut. The middle is open land behind a mountable apron,
+  a curb and a sidewalk ([r45-crew] in every circle, also the smallest: people walk there,
+  and most of them hold a lot or more): parcels are cut along that sidewalk and any roads inside,
   so it can be zoned and built on, and rings can nest when the inner one's pavement
   clears the outer one's by a lane and a pavement (partial overlaps are refused).
   Buildings under the ring road come down as for any road works. In the lane network
@@ -3699,8 +3700,9 @@ trait MindProvider {
   between the corners at its two ends by what each needs; where a street goes on wider or narrower
   the curb runs from the one width to the other, and walkers go out with it (`walk::curb_taper`); a
   highway that goes on as a street is drawn as a street from there on (`runs::continuation`); a
-  sidewalk that meets a road for cars only rounds onto that road's edge; a big traffic circle's
-  inner sidewalk opens for the streets that come out from its middle. The ignored test
+  sidewalk that meets a road for cars only rounds onto that road's edge; a traffic circle has a
+  curb and a sidewalk on both sides, the inner one open for the streets that come out from its
+  middle. The ignored test
   `bare_lanes_of_saved_cities` counts what is left bare in saved cities (`ND_SAVES`).
   Asphalt with lane markings, curbs and paved
   pavements, zebra crossings and stop lines at junctions, signal posts with an arm

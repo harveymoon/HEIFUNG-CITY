@@ -971,16 +971,8 @@ pub(super) fn junction_corners(roads: &RoadNetwork, net: &LaneNetwork, runs: &[R
             if d == Vec2::ZERO {
                 continue;
             }
-            match ring {
-                // Only the outside of a small roundabout has a sidewalk; its
-                // inside is the mountable apron.
-                Some(ring) if ring.radius < super::draw::BIG_RING_RADIUS => {
-                    let probe = path[0] + Vec2::new(-d.y, d.x) * hw;
-                    ccw = ccw && probe.distance(ring.center) > ring.radius;
-                    cw = cw && !ccw;
-                }
-                None if sg.ring => (ccw, cw) = (false, false),
-                _ => {}
+            if sg.ring && ring.is_none() {
+                (ccw, cw) = (false, false);
             }
             let stub = (sg.ramp || sg.is_motorway()) && !sg.tunnel && !sg.ring && !sg.is_highway();
             ends.entry(node.0).or_default().push(ArmEnd { run: ri, start, seg, path, hw, pave_ccw: ccw, pave_cw: cw, stub, around: ring.map(|r| r.center), ang: d.y.atan2(d.x) });
