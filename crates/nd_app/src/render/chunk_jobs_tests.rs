@@ -263,7 +263,7 @@ fn a_chunks_detail_fades_from_where_it_is() {
     let layer = LayerGeo { key: ((-8, 4), Layer::Settled), geo: Geometry::default(), cells: vec![cell], drawn: Vec::new(), sites: Default::default() };
     let mut r = ready(layer, 0.0);
     let mut meshes = app.world_mut().remove_resource::<Assets<Mesh>>().unwrap();
-    spawn_layer(&mut app.world_mut().commands(), &mut meshes, &mats, &mut r, 0, None, None);
+    spawn_layer(&mut app.world_mut().commands(), &mut meshes, &mats, &mut r, None, 0, None, None);
     app.world_mut().flush();
     let w = app.world_mut();
     let fading: Vec<_> = w.query::<(&VisibilityRange, &Transform, &Mesh3d)>().iter(w).collect();

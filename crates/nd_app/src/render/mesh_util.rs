@@ -204,7 +204,7 @@ pub(super) fn detail_pieces(geo: &Geometry, lod: nd_procgen::Lod) -> Vec<(Vec3, 
         .filter_map(|mut parts| {
             let (lo, hi) = bounds(parts.iter().map(|(_, m)| m))?;
             let at = (lo + hi) * 0.5;
-            parts.iter_mut().for_each(|(s, m)| super::far_lod::offset(*s, m, at));
+            parts.iter_mut().for_each(|(_, m)| super::far_lod::offset(m, at));
             Some((at, parts))
         })
         .collect()
