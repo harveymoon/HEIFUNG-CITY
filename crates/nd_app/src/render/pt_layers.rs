@@ -292,7 +292,7 @@ fn key_hash<K: slotmap::Key>(tag: u64, k: K) -> u64 {
 /// Where every mover is now, with its kind.
 fn movers(w: &World, f: f32) -> Vec<(u64, Mover, Vec3)> {
     let mut out = Vec::new();
-    for (id, car) in w.traffic.cars.iter() {
+    for (id, car) in w.traffic.cars.iter().filter(|(_, c)| !c.out_of_sight()) {
         let (p, _) = car.body_pose_at(f);
         let kind = match crate::vehicle_kind::class_of(w, id, car) {
             VehicleClass::Emergency => Mover::Siren,

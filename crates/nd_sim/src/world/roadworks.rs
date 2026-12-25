@@ -26,7 +26,7 @@ impl World {
         self.road_wear.remap(&self.roads);
         let n = self.road_wear.load.len();
         for car in self.traffic.cars.values() {
-            if car.in_stunt() {
+            if car.in_stunt() || car.out_of_sight() {
                 continue;
             }
             let Some(&lane) = car.route.get(car.idx) else { continue };

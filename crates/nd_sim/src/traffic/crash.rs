@@ -4,22 +4,18 @@
 use super::*;
 
 impl Traffic {
-    /// Take car `f` out of its lane to wait at the side and pull back in
-    /// when there is room, like a car leaving a space.
+    /// Take car `f`, squeezed onto others at the start of its lane, out of there, to
+    /// come in again when there is room. ([r45-crew] Out of sight meanwhile: pulled
+    /// over at the lane's start, all the cars of a pile stood on one spot.)
     pub(super) fn pull_aside_from_pile(&mut self, f: CarId) -> bool {
         let lane = self.cars[f].route[self.cars[f].idx];
         self.net.lanes[lane as usize].cars.retain(|&o| o != f);
-        let kerb = self.net.lanes[lane as usize].right.is_none();
         let c = &mut self.cars[f];
-        c.s = 0.0;
-        c.v = 0.0;
-        c.entering = true;
+        (c.s, c.v, c.lateral) = (0.0, 0.0, 0.0);
+        (c.entering, c.inside) = (true, true);
         c.wait = Wait::Entering;
-        c.reason = StopReason::AtKerb { waiting_for: None };
+        c.reason = StopReason::Inside { waiting_for: None };
         c.blocked_by = None;
-        if kerb {
-            c.lateral = LANE_WIDTH * 0.6;
-        }
         true
     }
 

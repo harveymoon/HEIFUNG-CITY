@@ -189,7 +189,7 @@ impl World {
         // there waiting to pull out, an hour after the game (Harvey's city).
         // With every spot taken it stays parked for the next minute.
         let len = self.traffic.net.lanes[lane as usize].length;
-        let waiting: Vec<f32> = self.traffic.cars.values().filter(|c| c.entering && c.route.get(c.idx) == Some(&lane)).map(|c| c.s).collect();
+        let waiting: Vec<f32> = self.traffic.cars.values().filter(|c| c.entering && !c.inside && c.route.get(c.idx) == Some(&lane)).map(|c| c.s).collect();
         let Some(s0) = (0..LEAVE_SPOTS).map(|k| s0 - k as f32 * LEAVE_SPACING).filter(|s| *s >= 2.0 && *s <= len).find(|s| waiting.iter().all(|w| (w - s).abs() > LEAVE_SPACING * 0.8)) else { return };
         if let Some(n) = self.games.parked.get_mut(&b) {
             *n -= 1;

@@ -63,6 +63,10 @@ pub struct Car {
     /// yet in the lane's list, so nobody queues behind it.
     #[serde(default)]
     pub entering: bool,
+    /// [r45-crew] Waiting (`entering`) out of sight to come out to the curb: in its
+    /// garage or yard, beyond the map's edge (`Traffic::come_out`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inside: bool,
     /// The vehicle this one is waiting for (its leader, the tail of a full
     /// exit, the car it lets out of the kerb, the car covering its kerb
     /// spot), for finding wait-for cycles.
@@ -273,6 +277,12 @@ impl Car {
         }
     }
 
+    /// Why it waits to pull out: at the curb, or behind its gate.
+    pub(super) fn waiting_reason(&self) -> StopReason {
+        let waiting_for = self.blocked_by;
+        if self.inside { StopReason::Inside { waiting_for } } else { StopReason::AtKerb { waiting_for } }
+    }
+
     /// The reason a car standing at the kerb on purpose gives: a bus at
     /// its stop, a private car pulled over, a lorry unloading, in a depot's
     /// bay or in line at its gate, or one with nowhere it can drive.
@@ -304,6 +314,12 @@ impl Car {
     /// Stopped by a crash (minor or written off).
     pub fn crashed(&self) -> bool {
         self.drive.crash.is_some()
+    }
+
+    /// [r45-crew] Behind its gate, not on the street: nobody sees it, and it is
+    /// in nobody's way.
+    pub fn out_of_sight(&self) -> bool {
+        self.entering && self.inside && !self.bay
     }
 
     /// Off the lanes, in a takeover show.

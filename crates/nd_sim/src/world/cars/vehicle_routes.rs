@@ -140,14 +140,18 @@ impl World {
             (c.model, c.color)
         };
         let car = self.traffic.spawn_car(driver, None, route, s0, s1, color);
+        let free = self.traffic.curb_is_free(car);
         let c = &mut self.traffic.cars[car];
         c.model = model;
         c.owned = Some(vid);
         c.errand = errand;
         // Drawn pulling out from the kerb or the driveway, not appearing in
-        // the lane.
+        // the lane. ([r45-crew] From a space on the street it is seen all the
+        // time; in a garage or on a lot it waits there until it can come out, and
+        // past one standing before the driveway it comes straight into the lane.)
         let kerb_lane = self.traffic.net.lanes.get(c.route[0] as usize).is_some_and(|l| l.right.is_none());
-        let off = if spot.kind.on_street() { spot.pos.distance(c.pos).min(2.6) } else if kerb_lane { 2.0 } else { 0.0 };
+        c.inside &= !spot.kind.on_street();
+        let off = if spot.kind.on_street() { spot.pos.distance(c.pos).min(2.6) } else if kerb_lane && free && !c.inside { 2.0 } else { 0.0 };
         c.lateral = c.lateral.max(off);
         self.vehicles.cars[vid].place = CarPlace::Driving(car);
         Some(car)
@@ -328,11 +332,18 @@ impl World {
         all.into_iter().find_map(|(n, sid)| self.route_in_from(n, sid, goal, s_end))
     }
 
-    /// A route in from the road end `n` (segment `sid`) to `s_end` on `goal`.
+    /// A route in from the road end `n` (segment `sid`) to `s_end` on `goal`:
+    /// from the lane that comes in there with the fewest waiting to do so, the
+    /// nearest to the road's middle of several. ([r45-crew] Everyone from out of
+    /// town came in by that one lane, however many the road had: up to 167 cars
+    /// waited there while the lanes beside it lay empty.)
     pub(in crate::world) fn route_in_from(&self, n: NodeId, sid: SegmentId, goal: LaneId, s_end: f32) -> Option<(Vec<LaneId>, f32, f32)> {
         let at = self.roads.node(n).pos;
-        let lanes = self.traffic.net.lanes_on(&sid)?;
-        let &lane = lanes.iter().min_by(|a, b| self.traffic.net.lanes[**a as usize].start().distance(at).total_cmp(&self.traffic.net.lanes[**b as usize].start().distance(at)))?;
+        let lane_of = |l: LaneId| &self.traffic.net.lanes[l as usize];
+        let mut lanes: Vec<LaneId> = self.traffic.net.lanes_on(&sid)?.iter().copied().filter(|&l| lane_of(l).start().distance(at) < lane_of(l).end().distance(at)).collect();
+        lanes.sort_by(|&a, &b| lane_of(a).start().distance(at).total_cmp(&lane_of(b).start().distance(at)));
+        let waiting = |l: LaneId| self.traffic.cars.values().filter(|c| c.entering && c.route.get(c.idx) == Some(&l)).count();
+        let lane = if lanes.len() > 1 { lanes.into_iter().min_by_key(|&l| waiting(l))? } else { *lanes.first()? };
         let s0 = 1.0f32.min(self.traffic.net.lanes[lane as usize].length * 0.5);
         self.traffic.net.route_lanes(lane, s0, goal, s_end)
     }

@@ -187,8 +187,9 @@ impl Sim {
     /// [r19-port2] (F10/F11) Where a lorry pulling out of its loading bay
     /// at the port is drawn while it stands out of the bay on the road's
     /// books (`hold` of `hold0` seconds left): forward out of the bay, down
-    /// the right side and out at the right gate to where it stands.
-    pub fn quay_exit_pose(&self, d: nd_sim::BuildingId, from: (Vec3, f32), at: bevy::math::Vec2, hold: f32, hold0: f32) -> Option<(bevy::math::Vec2, f32, f32)> {
+    /// the right side and out at the right gate to where it stands (`at`; as far
+    /// as the gate, if it waits behind that).
+    pub fn quay_exit_pose(&self, d: nd_sim::BuildingId, from: (Vec3, f32), at: Option<bevy::math::Vec2>, hold: f32, hold0: f32) -> Option<(bevy::math::Vec2, f32, f32)> {
         let road = self.depot_roads.get(&d).filter(|r| r.len() >= 5)?;
         if hold0 <= 0.0 || hold <= 0.0 {
             return None;
@@ -199,7 +200,8 @@ impl Sim {
         let b = flat(bay);
         let front = b + bevy::math::Vec2::new(yaw.cos(), yaw.sin()) * 12.0;
         let out = closest_on(flat(road[3]), flat(road[4]), front);
-        let pts = [b, front, out, flat(road[4]), at];
+        let gate = flat(road[4]);
+        let pts = [b, front, out, gate, at.unwrap_or(gate)];
         let (p, h) = along_path(&pts, t, None, 0.0);
         Some((p, h, bay.y))
     }

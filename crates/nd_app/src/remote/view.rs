@@ -813,6 +813,9 @@ pub fn car_row(w: &World, id: CarId, c: &Car) -> Value {
         "id": key_str(id), "kind": kind, "pos": v2(c.pos), "heading": round(c.heading), "speed_kmh": round(c.v * 3.6), "at_stop": c.hold > 0.0,
         "model": { "body": c.model.body.label(), "class": format!("{:?}", c.model.class).to_lowercase(), "wear": c.model.wear, "tuned": c.model.tuned, "livery": format!("{:?}", c.model.livery).to_lowercase() },
     });
+    if c.out_of_sight() {
+        m["inside"] = json!(true);
+    }
     if kind == "car" {
         m["citizen"] = json!(key_str(c.citizen));
         m["citizen_name"] = json!(w.citizens.get(c.citizen).map(|x| x.name.as_str()));
@@ -992,7 +995,7 @@ pub fn lanes_json(w: &World, c: &Car) -> Value {
         "ahead": c.route.iter().skip(c.idx + 1).take(12).filter_map(|&l| lane_kind(l)).collect::<Vec<_>>(),
         "route_lanes": c.route.iter().skip(c.idx).take(200).collect::<Vec<_>>(),
         "ends_at": c.route.last().and_then(|&l| net.lanes.get(l as usize)).map(|l| v2(l.point_at(c.s_end.min(l.length)).0)),
-        "entering_from_kerb": c.entering, "lateral_m": round(c.lateral), "blocked_by": c.blocked_by.map(key_str),
+        "entering_from_kerb": c.entering, "inside": c.out_of_sight(), "lateral_m": round(c.lateral), "blocked_by": c.blocked_by.map(key_str),
     })
 }
 
@@ -1016,7 +1019,7 @@ pub fn car_traffic(w: &World, c: &Car) -> Value {
         "wait": format!("{:?}", c.wait).to_lowercase(), "stalled_s": round(c.stalled), "in_junction": lane.is_connector(),
         "lane_arrows": if lane.arrows != 0 { Value::String(arrows_label(lane.arrows)) } else { Value::Null },
         "next_turn": next_turn, "left_turn_wait_s": round(c.turn_wait), "yielding_s": round(c.yielded),
-        "passing_on_shoulder": c.passing, "lateral_offset_m": round(c.lateral), "entering": c.entering,
+        "passing_on_shoulder": c.passing, "lateral_offset_m": round(c.lateral), "entering": c.entering, "inside": c.out_of_sight(),
         // [driving]
         "driver": ({
             let p = &c.drive.profile;

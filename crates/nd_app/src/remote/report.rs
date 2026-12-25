@@ -882,7 +882,7 @@ fn services(w: &World) -> Value {
         }
     }
     let mut buses_on_route: BTreeMap<String, u32> = BTreeMap::new();
-    let (mut cars, mut trucks, mut buses, mut stopped, mut stuck, mut kerb) = (0, 0, 0, 0, 0, 0);
+    let (mut cars, mut trucks, mut buses, mut stopped, mut stuck, mut kerb, mut inside) = (0, 0, 0, 0, 0, 0, 0);
     let mut speed_sum = 0.0f32;
     let mut moving = 0;
     // [r37-app] (audit 20) Counted by the sim's role: "cars" are
@@ -902,6 +902,7 @@ fn services(w: &World) -> Value {
             _ if crate::vehicle_kind::is_private(w, id) => cars += 1,
             _ => {}
         }
+        inside += c.out_of_sight() as usize;
         if c.v < STUCK_SPEED {
             stopped += 1;
             if is_stuck(c) {
@@ -976,7 +977,7 @@ fn services(w: &World) -> Value {
         "traffic": {
             "vehicles": w.traffic.cars.len(), "cars": cars, "trucks": trucks, "buses": buses, "mean_speed_kmh_moving": if moving > 0 { round(speed_sum / moving as f32 * 3.6) } else { 0.0 },
             "stopped": stopped, "stuck": stuck, "stuck_rule": format!("in traffic and standing still for {STUCK_STALL_S} s or more (not a bus at a stop, not at a red light)"),
-            "waiting_at_kerb": kerb, "gridlocks": w.traffic.gridlocks().len(),
+            "waiting_at_kerb": kerb, "waiting_inside": inside, "gridlocks": w.traffic.gridlocks().len(),
             "lanes": w.traffic.net.lanes.len(), "intersections": w.traffic.net.intersections.len(), "signals": w.traffic.net.intersections.iter().filter(|i| i.signalized).count(),
             "walk_trips_today": e.walk_trips_today,
             "pedestrians": {

@@ -31,7 +31,7 @@ impl Traffic {
         if let Some(g) = c.drive.gang.as_mut() {
             g.phase = GangPhase::Show;
         }
-        c.entering = false;
+        (c.entering, c.inside) = (false, false);
         c.passing = false;
         c.lateral = 0.0;
         c.wait = Wait::Free;

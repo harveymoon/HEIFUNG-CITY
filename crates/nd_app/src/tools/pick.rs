@@ -317,6 +317,7 @@ fn pick_any(sim: &Sim, p: SVec2, ray: Option<(Vec3, Vec3)>, depth: Depth, reach:
         .traffic
         .cars
         .iter()
+        .filter(|(_, car)| !car.out_of_sight())
         // [r19-fix1] A lorry in a depot's bay where the bay is drawn, not
         // at the kerb where the sim holds it.
         .map(|(id, car)| (sim.bay_pose(id).map_or_else(|| car.body_pose_at(f).0, |b| b.0), id, car))
