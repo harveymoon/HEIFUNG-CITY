@@ -322,16 +322,18 @@ frame was a decal a few centimetres proud of a flat wall. Now (report
   [r46-trees] It does not time the volumetric haze either. Three ways to the
   whole of it, each with its trap:
   the **frame time at 4K** (High, paused, no vsync), where the card holds the
-  frame: the safest judge between two builds, when nothing else draws;
+  frame (`nvidia-smi --query-gpu=utilization.gpu` says 99 to 100 %): the safest
+  judge between two builds, when nothing else draws;
   the **card's clock** (`nvidia-smi --query-gpu=clocks.gr,clocks.mem`): at its
   power limit more work is a lower clock, and two builds at one clock and one
   frame time do the same work;
   **Windows' count** for the process (`\GPU Engine(pid_<PID>_*engtype_3D)\Running
   Time`, read before and after a few seconds of frames;
-  `runs/r46-trees/tools/busy.py`), which can leave work out: it gave the haze
-  5.8 ms of a 4K frame in one build and 0.8 in another with the same picture,
-  the same frame time and the same drop of the clock. Compare builds by it
-  without the haze (`ND_LOOK_OFF=haze`) only.
+  `runs/r46-trees/tools/busy.py`), which can leave work out: it said 20 ms of
+  a 32 ms frame while the driver had the card 99 % busy with that game alone,
+  and it gave the haze 5.8 ms of a 4K frame in one build and 0.8 in another
+  with the same picture, the same frame time and the same drop of the clock.
+  Good inside one run, not between two builds.
   Two things spoil every graphics time: another game on the card (20 to 35 %
   more), and the card's memory clock, which falls from 7,601 to 5,001 MHz (RTX
   A4500) when little is asked of it, as behind a frame that waits for the CPU:
@@ -1047,9 +1049,9 @@ round is against such a picture (a test build that draws each plant whole howeve
   - **A chunk at 16x** (`chunks.gen_ms` / `rebuilt`), the same views: 11.0 -> 9.9, 14.4 -> 12.1,
     14.0 -> 11.4 and 10.3 -> 9.4, 11.0 -> 9.5, 8.8 -> 8.7 ms.
   - **At 4K**, paused, where the card holds the frame, big82: park from 150 m 32.7 -> 31.8, from 450 m
-    35.7 -> 35.1, wide 30.6 -> 30.9, street 26.1 -> 25.6, avenue from 90 m 31.1 -> 30.0 ms. The card runs
-    at one clock in both (its power limit) and does the same electric work for a frame (avenue
-    6.14 -> 6.00 J; a street at 1080p 4.47 -> 4.42 J).
+    35.7 -> 35.1, wide 30.6 -> 30.9, street 26.1 -> 25.6, avenue from 90 m 31.1 -> 30.0 ms. The card is
+    99 to 100 % busy in both, at one clock (its power limit), and does the same electric work for a
+    frame (avenue 6.14 -> 6.00 J; a street at 1080p 4.47 -> 4.42 J).
   - **The card's timed passes** (no shadow maps, no haze), dc2_d68: at 1080p park from 150 m 6.8 -> 6.2,
     from 450 m 8.0 -> 7.0, wide 10.2 -> 9.6, street 6.8 -> 6.4, in a wood 7.0 -> 6.9, over it from 300 m
     7.4 -> 7.0 ms; at 4K 18.9 -> 18.4, 20.8 -> 19.5, 25.0 -> 22.7, 14.7 -> 14.4, 17.0 -> 16.6, 20.0 -> 20.8 (there a
