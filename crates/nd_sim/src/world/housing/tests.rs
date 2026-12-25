@@ -707,6 +707,7 @@ fn an_estates_blocks_are_kept_alike() {
         let b = &mut w.buildings[*b];
         b.households = vec![family; if k == 0 { 1 } else { b.homes as usize }];
         b.condition = [0.05, 0.95, 0.4][k % 3];
+        b.rent_adj = [0.0, -0.4, 0.2][k % 3];
     }
     let books = |w: &World| (w.economy.treasury, w.economy.bank.balance(Account::Housing(id)), w.economy.bank.balance(Account::Landlords));
     let had = books(&w);
@@ -718,8 +719,16 @@ fn an_estates_blocks_are_kept_alike() {
         (c.clone().fold(1.0f32, f32::min), c.fold(0.0f32, f32::max))
     };
     let (worst, best) = sixty_days(&mut w);
-    assert!(worst > 0.3 && best - worst < 0.05, "from {worst} to {best}");
+    assert!(worst > 0.3 && best - worst < 1e-3, "from {worst} to {best}");
     assert_eq!(books(&w), had, "no money but the rents'");
+    // Every home let, at the lowest rent there is: shabby, and no wreck.
+    for b in &blocks {
+        let b = &mut w.buildings[*b];
+        b.households = vec![family; b.homes as usize];
+        (b.land_value, b.rent_adj) = (0.0, crate::world::liveability::RENT_ADJ_MIN);
+    }
+    let (worst, best) = sixty_days(&mut w);
+    assert!(worst > 0.3 && best < 0.6, "from {worst} to {best}");
     for b in &blocks {
         w.buildings[*b].households.clear();
     }

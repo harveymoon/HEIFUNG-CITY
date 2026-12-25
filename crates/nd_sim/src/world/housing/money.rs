@@ -102,9 +102,21 @@ impl World {
         (blocks * e.design.homes() as u32).saturating_sub(e.sales.sold)
     }
 
+    /// The finished blocks of `e`.
+    fn housing_open<'a>(&'a self, e: &'a HousingEstate) -> impl Iterator<Item = &'a Building> {
+        e.blocks.iter().filter_map(move |b| self.buildings.get(b.building?)).filter(|b| b.operating())
+    }
+
     /// Homes in the finished blocks of `e`, and the households living there.
     pub fn housing_lived_in(&self, e: &HousingEstate) -> (u32, u32) {
-        e.blocks.iter().filter_map(|b| self.buildings.get(b.building?)).filter(|b| b.operating()).fold((0, 0), |(h, l), b| (h + b.homes as u32, l + b.households.len() as u32))
+        self.housing_open(e).fold((0, 0), |(h, l), b| (h + b.homes as u32, l + b.households.len() as u32))
+    }
+
+    /// The rent of a home of `e` against its class's ordinary one
+    /// (`Building::rent_level`), over all that are let.
+    pub(in crate::world) fn housing_rent_level(&self, e: &HousingEstate) -> f32 {
+        let (rents, lived) = self.housing_open(e).fold((0.0, 0.0), |(r, l), b| (r + b.rent_level() * b.households.len() as f32, l + b.households.len() as f32));
+        rents / f32::max(lived, 1.0)
     }
 
     /// Finished days ago and still dark.
