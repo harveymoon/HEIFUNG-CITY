@@ -257,7 +257,9 @@ fn a_chat_can_send_them_home_through_the_normal_trip_code() {
     let done = line.action.expect("an action");
     assert!(done.contains("home"), "{done}");
     let c = &w.citizens[id];
-    assert!(matches!(c.activity, nd_sim::Activity::Traveling { purpose: nd_sim::Purpose::Home, .. } | nd_sim::Activity::Driving { purpose: nd_sim::Purpose::Home, .. }) || c.to_car.is_some(), "on the way home: {:?}", c.activity);
+    // (On foot, by bike, at the wheel, on the way to the car, or by way of a stop.)
+    let by_transit = c.transit.is_some_and(|t| matches!(t.purpose, nd_sim::Purpose::Home));
+    assert!(matches!(c.activity, nd_sim::Activity::Traveling { purpose: nd_sim::Purpose::Home, .. } | nd_sim::Activity::Driving { purpose: nd_sim::Purpose::Home, .. }) || c.to_car.is_some() || by_transit, "on the way home: {:?}", c.activity);
     assert!(c.memories.iter().any(|m| m.text.contains("Talked with the mayor") && m.text.contains("long day")), "the reason is remembered");
 }
 

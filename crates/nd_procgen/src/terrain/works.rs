@@ -529,7 +529,7 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3]) -> Vec<Run
         }
         // [walk-crossings] A raised path that comes down onto a street ends
         // on its pavement, not out in the middle of the road (G12): the deck
-        // stops at the back of the kerb, where the walkers step off
+        // stops at the back of the curb, where the walkers step off
         // (`path_foot`).
         if !closed {
             let ends = [(0usize, 1usize), (pts.len() - 1, pts.len() - 2)];

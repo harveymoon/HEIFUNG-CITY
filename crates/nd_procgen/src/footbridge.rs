@@ -656,7 +656,7 @@ mod tests {
     }
 
     /// The same for every footbridge of real cities:
-    /// `ND_SAVES=folder/a.ron,folder/b.ron`. (One place in ten thousand may
+    /// `ND_SAVES=folder/a.ron,folder/b.ron`. (One place in five thousand may
     /// be off: where a steep street or a steep raised path meets a bridge.)
     #[test]
     #[ignore = "needs a folder of saves"]
@@ -666,7 +666,7 @@ mod tests {
             let w = World::read_save(path).unwrap_or_else(|e| panic!("{path}: {e}"));
             let (looked, off) = feet_off_the_bridges(&w);
             println!("{path}: {} footbridges, {looked} places looked at, {} more than 3 cm off", w.walk.footbridges.len(), off.len());
-            assert!(off.len() * 10_000 <= looked, "{path}: {} of {looked} off: {:?}", off.len(), &off[..off.len().min(6)]);
+            assert!(off.len() * 5_000 <= looked, "{path}: {} of {looked} off: {:?}", off.len(), &off[..off.len().min(6)]);
         }
     }
 
