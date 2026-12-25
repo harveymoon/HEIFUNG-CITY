@@ -510,7 +510,7 @@ const INSIDE: f32 = 10.0;
 const PASSING: f32 = 0.5;
 /// The steps tried: aside by up to this, back by up to this, meters.
 const ASIDE_MAX: f32 = 3.0;
-const BACK_MAX: f32 = 3.6;
+pub(crate) const BACK_MAX: f32 = 3.6;
 
 /// Steps aside and back, the least bother first: (aside, back, cost).
 fn steps() -> &'static [(f32, f32, f32)] {
