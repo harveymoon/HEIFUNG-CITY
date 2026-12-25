@@ -580,6 +580,11 @@ small gear). Triangles, beyond 700 m / near, with every layer:
 | Neon | 12,000 / 44,800 | 14,200 / 53,600 | 3,000 / 10,200 |
 | Patchwork | 3,700 / 16,400 | 5,500 / 33,100 | 2,300 / 6,900 |
 
+A look is made once, when its first boat is to be drawn, on the renderers'
+job pool (`Fleet::look`, `CellJob::detached`): with tangents and the light on
+its decks a ferry takes 10 to 27 ms. Until it is there the boat keeps the look
+it had, or is not drawn; the loading card waits for it.
+
 **People aboard** (`fleet.rs` `Yard::seat`): the seats fill by a hash of the
 boat, so the same person has the same place each time you look; there are as
 many as the sim has aboard, up to the places there are; nobody past
