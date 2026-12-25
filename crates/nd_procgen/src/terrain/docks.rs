@@ -497,7 +497,8 @@ mod tests {
     }
 
     /// A dock's lanterns light what is under them, not just themselves: each
-    /// is recorded where it hangs, over its pier or the pontoon before it.
+    /// is recorded where it hangs, over its pier or the pontoon before it,
+    /// and none reaches into a shelter's roof.
     #[test]
     fn a_docks_lanterns_are_recorded() {
         let kinds = [PortKind::FerryTerminal, PortKind::FerryTerminalLarge, PortKind::FishingPortSmall, PortKind::FishingPortLarge, PortKind::MarinaSmall];
@@ -509,7 +510,9 @@ mod tests {
             let on = |l: &&glam::Vec3| nd_sim::geom::project_on_segment(Vec2::new(l.x, l.z), port.pier[0], port.pier[1]).1.distance(Vec2::new(l.x, l.z)) < 4.5;
             let near: Vec<f32> = lamps.iter().filter(on).map(|l| l.y - port.deck_height()).collect();
             assert_eq!(near.len(), if port.kind.is_ferry() { 3 } else { 1 }, "{:?}: {near:?}", port.kind);
-            assert!(near.iter().all(|y| (2.4..4.5).contains(y)), "{:?}: lanterns {near:?} over the deck", port.kind);
+            let roof = nd_sim::ports::FERRY_SHELTER_ROOF;
+            let free = |y: f32| y + crate::surface::LAMP_RADIUS < roof - 0.08 || y - crate::surface::LAMP_RADIUS > roof + 0.08;
+            assert!(near.iter().all(|y| (2.2..4.5).contains(y) && (!port.kind.is_ferry() || free(*y))), "{:?}: lanterns {near:?} over the deck", port.kind);
         }
     }
 

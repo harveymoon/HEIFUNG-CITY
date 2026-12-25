@@ -205,7 +205,8 @@ pub(super) fn arm_lamp(b: &mut BoatModel, from: Vec3, at: Vec3, rgb: Rgb, k: f32
     lamp(b, at, rgb, k);
 }
 
-/// The light of a room's lamps as one real light ([`DeckLamp::real`]).
+/// The light of a room's lamps as one real light ([`DeckLamp::real`]), a
+/// ball of [`LAMP_RADIUS`](crate::surface::LAMP_RADIUS) that must hang free.
 pub(super) fn glimmer(b: &mut BoatModel, at: Vec3, rgb: Rgb, k: f32) {
     let top = rgb[0].max(rgb[1]).max(rgb[2]).max(1e-3);
     b.lamps.push(DeckLamp { at, rgb: mul(rgb, 1.0 / top), k, real: true });
@@ -223,8 +224,8 @@ pub(super) fn side_lights(g: &mut Geometry, x: f32, y: f32, z: f32) {
         fitted(g, Surface::Matte, |m| {
             m.boxed(at + Vec3::Z * s * 0.05 - Vec3::X * 0.07, Vec3::new(0.05, 0.26, 0.20), 0.0, rgba(SOOT));
             m.boxed(at + Vec3::Z * s * 0.10 - Vec3::Y * 0.12, Vec3::new(0.22, 0.03, 0.20), 0.0, rgba(SOOT));
-            // (Not to be seen from the other side.)
-            m.boxed(at - Vec3::Z * s * 0.03, Vec3::new(0.30, 0.28, 0.025), 0.0, rgba(SOOT));
+            // (Not to be seen from the other side, nor across the bow.)
+            m.boxed(at + Vec3::new(0.09, 0.0, -0.03 * s), Vec3::new(0.48, 0.28, 0.025), 0.0, rgba(SOOT));
         });
         let lamp = at + Vec3::Z * s * 0.10;
         g.part(Surface::Glow).boxed(lamp, Vec3::new(0.10, 0.15, 0.11), 0.0, night(c));

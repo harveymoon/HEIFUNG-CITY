@@ -1507,8 +1507,8 @@ mod dispatch_tests {
         assert_eq!(boats(&mut app, Some("viking")).0, 400);
         assert_eq!(boats(&mut app, None), (200, steam));
         assert_eq!(boats(&mut app, Some("district")), (200, own));
-        let (status, _) = send(&mut app, json!({ "cmd": "dock_boats", "building": "1:1" }));
-        assert_eq!(status, 400);
+        let (status, body) = send(&mut app, json!({ "cmd": "dock_boats", "building": "999:1" }));
+        assert_eq!(status, 400, "{body}");
     }
 
     /// [fix/review-app] `new_game` and `generate_city` need `confirm` when

@@ -418,7 +418,7 @@ fn junk(p: &Paint, paint: u8) -> BoatModel {
     // (Clear of the sail.)
     arm_lamp(&mut b, Vec3::new(0.93, 4.20, 0.0), Vec3::new(0.93, 4.0, 0.48), p.lamp, WORK);
     lit(&mut b, [-2.6, 4.6], [-1.9, 1.9], deck, true, mul(teak, 0.9));
-    glimmer(&mut b, Vec3::new(-1.0, 3.6, 0.0), p.lamp, 0.120);
+    glimmer(&mut b, Vec3::new(-1.0, 3.6, 0.0), p.lamp, 0.180);
     b
 }
 
@@ -604,14 +604,19 @@ fn wooden(l: Livery, p: &Paint, paint: u8) -> BoatModel {
             }
         }
     }
-    match l {
+    let high = match l {
         // Under its roof, or its tarp.
-        Livery::Solar => lamp(&mut b, Vec3::new(0.3, crown - 0.12, 0.0), p.lamp, WORK),
-        Livery::Patchwork => lamp(&mut b, Vec3::new(0.8, 3.0, 0.0), p.lamp, WORK),
-        _ => arm_lamp(&mut b, foot.with_y(4.05), Vec3::new(-0.45, 3.9, 0.0), p.lamp, WORK),
+        Livery::Solar => crown - 0.12,
+        Livery::Patchwork => 3.0,
+        _ => 3.9,
+    };
+    if matches!(l, Livery::Solar | Livery::Patchwork) {
+        lamp(&mut b, Vec3::new(0.6, high, 0.0), p.lamp, WORK);
+    } else {
+        arm_lamp(&mut b, foot.with_y(high + 0.15), Vec3::new(-0.45, high, 0.0), p.lamp, WORK);
     }
     lit(&mut b, [-1.6, 4.4], [-1.8, 1.8], deck, true, mul(p.wood, 0.95));
-    glimmer(&mut b, Vec3::new(0.4, 3.6, 0.0), p.lamp, 0.120);
+    glimmer(&mut b, Vec3::new(0.6, high - 0.35, 0.0), p.lamp, 0.120);
     b
 }
 

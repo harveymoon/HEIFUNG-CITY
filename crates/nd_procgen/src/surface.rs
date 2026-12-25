@@ -337,6 +337,11 @@ pub struct ViewerSpot {
     pub out: glam::Vec2,
 }
 
+/// [r46-boats] The radius (m) of the ball of light a lamp ([`Geometry::lamps`])
+/// is near the camera. It shines on whatever reaches into it from either side:
+/// a lantern less than this under a thin roof lit the top of it.
+pub const LAMP_RADIUS: f32 = 0.25;
+
 /// Mesh data split by surface. Empty surfaces are skipped by the renderer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Geometry {

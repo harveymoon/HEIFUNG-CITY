@@ -5,7 +5,7 @@
 use super::*;
 use crate::mesh::MeshData;
 use crate::people::BENCH_SEAT;
-use crate::surface::{Geometry, Lod};
+use crate::surface::{Geometry, Lod, LAMP_RADIUS};
 use glam::{Vec2, Vec3};
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -220,6 +220,28 @@ fn both_sides_have_their_cleats_and_their_light() {
             assert!(lit, "the {} has no light of its own to {side:?}", c.name);
         }
     }
+}
+
+/// A lamp that becomes a real light lights the deck it is for: that is under
+/// it, not the roof it hangs from, and nothing reaches into its ball.
+#[test]
+fn a_real_light_hangs_free_over_a_deck() {
+    let mut wrong = Vec::new();
+    let small = sampan(0);
+    for (name, b) in FLEET.iter().map(|c| (c.name.as_str(), &c.boat)).chain([("sampan", &small)]) {
+        let plan = Plan::new(triangles(meshes(&b.geo)));
+        for l in b.lamps.iter().filter(|l| l.real) {
+            let hits = plan.plumb(l.at.x, l.at.z);
+            let over = hits.iter().map(|y| y - l.at.y).filter(|d| *d > 0.0).fold(f32::MAX, f32::min);
+            let under = hits.iter().map(|y| l.at.y - y).filter(|d| *d >= 0.0).fold(f32::MAX, f32::min);
+            // (Low under a sampan's cover, high over the cars.)
+            if over < LAMP_RADIUS || !(0.7..4.0).contains(&under) {
+                wrong.push(format!("{name}: {:.2} has {over:.2} m over it and {under:.2} m under it", l.at));
+            }
+        }
+        assert!(b.lamps.iter().any(|l| l.real), "no real light aboard the {name}");
+    }
+    assert!(wrong.is_empty(), "{} lights: {:#?}", wrong.len(), wrong);
 }
 
 /// The side view of a boat over `from` as cells a quarter of a meter wide:

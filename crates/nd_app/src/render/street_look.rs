@@ -217,7 +217,7 @@ pub(super) fn sync_lamp_lights(
     if *spawned < want {
         for _ in *spawned..want {
             commands.spawn((
-                PointLight { color: Color::linear_rgb(LAMP_RGB[0], LAMP_RGB[1], LAMP_RGB[2]), intensity: 0.0, range: LAMP_RANGE, radius: 0.25, shadow_maps_enabled: false, ..default() },
+                PointLight { color: Color::linear_rgb(LAMP_RGB[0], LAMP_RGB[1], LAMP_RGB[2]), intensity: 0.0, range: LAMP_RANGE, radius: nd_procgen::surface::LAMP_RADIUS, shadow_maps_enabled: false, ..default() },
                 super::offstage(),
                 Visibility::Hidden,
                 NotShadowCaster,
