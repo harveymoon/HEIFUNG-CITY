@@ -234,8 +234,9 @@ impl WalkGraph {
             zebras.entry(s).or_default().push(t);
         }
         // How far back from a node a street's pavements end: at the
-        // crosswalk of a junction, at the node elsewhere.
-        let setback = |n: NodeId, s: SegmentId| if is_junction(roads, n) { crosswalk_setback(roads, n, s) } else { 0.0 };
+        // crosswalk of a junction, at the node elsewhere (but for a street
+        // that goes on wider: `taper_setback`).
+        let setback = |n: NodeId, s: SegmentId| if is_junction(roads, n) { crosswalk_setback(roads, n, s) } else { taper_setback(roads, n, s) };
         // A footpath meeting streets ends on their pavement.
         let path_setback = |n: NodeId| if roads.street_degree(n) > 0 { widest(roads, n) + SIDEWALK * 0.55 } else { 0.0 };
         for (sid, seg) in roads.alive_segments() {

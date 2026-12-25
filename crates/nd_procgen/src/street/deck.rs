@@ -96,20 +96,6 @@ fn rail(cx: &StreetCtx, g: &mut Geometry, line: &[Vec2], z: impl Fn(Vec2) -> f32
     }
 }
 
-/// The part of `line` from `a` to `b` along it.
-fn part(line: &[Vec2], a: f32, b: f32) -> Vec<Vec2> {
-    let mut out = vec![point_along(line, a).0];
-    let mut s = 0.0;
-    for w in line.windows(2) {
-        s += w[0].distance(w[1]);
-        if s > a + 0.01 && s < b - 0.01 {
-            out.push(w[1]);
-        }
-    }
-    out.push(point_along(line, b).0);
-    out
-}
-
 /// Where, from `span.0` to `span.1` along `line`, an edge `off` beside it (left
 /// of the way along it) is open: not on the deck, the lanes or the sidewalks of
 /// another way that lies about as high there (`z`, the edge's height), or of one
@@ -223,7 +209,6 @@ fn run_deck(cx: &StreetCtx, g: &mut Geometry, ri: usize, c: Colors) {
     let joined: Vec<SegmentId> = run.nodes.iter().filter(|n| cx.gores.contains_key(&n.0)).flat_map(|n| roads.node(*n).segments.iter().copied()).filter(|&s| roads.segment(s).alive && !in_run(s)).collect();
     let [s0, s1] = strip_ends(cx, ri, &pts, hw);
     let lanes = (s0, total - s1);
-    let ring_out = cx.ring_out(ri, &pts, hw);
     for d in stretches(cx, ri, &pts) {
         let clip = |span: (f32, f32)| (span.0.max(d.span.0), span.1.min(d.span.1));
         // The edges of the strip `across` the run over `span`.
@@ -249,12 +234,7 @@ fn run_deck(cx: &StreetCtx, g: &mut Geometry, ri: usize, c: Colors) {
         for side in [-1.0f32, 1.0] {
             let across = |a: f32, b: f32| if side > 0.0 { (a, b) } else { (-b, -a) };
             let paved = deck - hw > 1.0;
-            let span = match ring_out {
-                _ if !paved => lanes,
-                // The sidewalk around a big roundabout's middle.
-                Some(out) if out != side => (0.0, total),
-                _ => (kerb_end(cx, ri, &pts, hw, side, true).0, total - kerb_end(cx, ri, &pts, hw, side, false).0),
-            };
+            let span = if paved { (kerb_end(cx, ri, &pts, hw, side, true).0, total - kerb_end(cx, ri, &pts, hw, side, false).0) } else { lanes };
             let open = open_spans(cx, &pts, side * (deck - PARAPET_IN), clip(span), |p| cx.run_z(ri, p), in_run, &joined);
             for &e in if paved { std::slice::from_ref(&span) } else { &open } {
                 strip(e, across(hw, deck)).iter().for_each(|[l, r]| slab(g, [l, r], [side < 0.0, side > 0.0], c[0]));
@@ -397,13 +377,21 @@ fn corner_decks(cx: &StreetCtx, g: &mut Geometry, n: NodeId, c: Colors) {
         // each bends its own way.
         let cuts = cx.corner_cuts(corner);
         let (curb, out) = cut_points(&corner.kerb, Some(&corner.normals), &cuts);
-        let back: Vec<Vec2> = curb.iter().zip(&out).map(|(p, n)| *p + *n * CORNER_RIBBON).collect();
+        let ways = corner.ways();
+        let back: Vec<Vec2> = curb.iter().zip(&out).map(|(p, n)| ways.reach(*p, *n, CORNER_RIBBON)).collect();
         for i in 0..curb.len() - 1 {
             let whole = [i, i + 1].iter().all(|&k| cuts.iter().all(|c| c.drop(curb[k]) == 0.0));
             let across: &[f32] = if whole { &[0.0, KERB_W, CORNER_RIBBON] } else { &RIBBON };
             for w in across.windows(2) {
-                let [a, b] = [i, i + 1].map(|k| [curb[k] + out[k] * w[0], curb[k] + out[k] * w[1]]);
-                plate(g.part(Concrete), &[a[0], b[0], b[1], a[1]], color);
+                let [a, b] = [i, i + 1].map(|k| [w[0], w[1]].map(|off| ways.reach(curb[k], out[k], off)));
+                let mut piece = vec![a[0], b[0], b[1], a[1]];
+                piece.dedup_by(|a, b| a.distance(*b) < 1e-3);
+                if piece[0].distance(piece[piece.len() - 1]) < 1e-3 {
+                    piece.pop();
+                }
+                if piece.len() > 2 && nd_sim::geom::polygon_area(&piece).abs() > 1e-4 {
+                    plate(g.part(Concrete), &piece, color);
+                }
             }
         }
         let m = g.part(Concrete);
@@ -411,7 +399,7 @@ fn corner_decks(cx: &StreetCtx, g: &mut Geometry, n: NodeId, c: Colors) {
             face(m, curb[i], back[i], (curb[i] + back[i]) - (curb[next] + back[next]), color);
         }
         if corner.rim.is_empty() {
-            for (p, n) in back.windows(2).zip(&out) {
+            for (p, n) in back.windows(2).zip(&out).filter(|(p, _)| p[0].distance(p[1]) > 0.02) {
                 face(m, p[0], p[1], *n, color);
             }
         }
