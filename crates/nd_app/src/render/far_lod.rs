@@ -311,12 +311,25 @@ pub(super) fn simplify(geo: &Geometry) -> (Vec<(Surface, MeshData)>, FarCount) {
     (out, count)
 }
 
-/// Move a mesh by `-at` (a chunk's base mesh placed at its cell's center).
-pub(super) fn offset(m: &mut MeshData, at: Vec3) {
+/// Move a mesh of surface `s` by `-at` (a chunk's base mesh placed at its
+/// cell's center, a detail layer about its own middle). [r36-trees] (fix 3)
+/// Leaves and bark drawn into a mesh (a garden's bushes; the city's trees
+/// are instances) carry their plant's world x, z in the second UV set, which
+/// the foliage shader puts through the mesh's transform (`plant_of`): it
+/// moves with the positions, or the plant stands a cell away from its own
+/// leaves (its wind, autumn and distance taken from the wrong place).
+pub(super) fn offset(s: Surface, m: &mut MeshData, at: Vec3) {
     for p in m.positions.iter_mut() {
         p[0] -= at.x;
         p[1] -= at.y;
         p[2] -= at.z;
+    }
+    if matches!(s, Surface::Leaves | Surface::Bark) && !m.aux.is_empty() {
+        m.aux = m.aux_full();
+        for a in m.aux.iter_mut() {
+            a[0] -= at.x;
+            a[1] -= at.z;
+        }
     }
 }
 
@@ -342,7 +355,7 @@ fn merge(parts: &[FarParts], at: Vec3) -> Merged {
         if !tangents_ok[k] {
             m.tangents.clear();
         }
-        offset(&mut m, at);
+        offset(Surface::ALL[k], &mut m, at);
         let tris = m.indices.len() / 3;
         out.push((Surface::ALL[k], to_mesh(&m, true), tris));
     }

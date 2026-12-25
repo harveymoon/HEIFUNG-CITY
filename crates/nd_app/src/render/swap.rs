@@ -519,7 +519,7 @@ mod tests {
         use super::super::{switch_lamps, vehicles::CarDetail};
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).add_plugins(AssetPlugin::default());
-        app.init_asset::<StandardMaterial>().init_asset::<WindowMaterial>().init_asset::<CarPaintMaterial>().init_asset::<FoliageMaterial>().init_asset::<Image>();
+        app.init_asset::<StandardMaterial>().init_asset::<WindowMaterial>().init_asset::<CarPaintMaterial>().init_asset::<FoliageMaterial>().init_asset::<FarTreeMaterial>().init_asset::<Image>();
         app.init_resource::<Lighting>().init_resource::<Overlays>().init_resource::<SwapState>();
         app.insert_resource(Materials::for_test(default(), default()));
         app.add_systems(Update, swap_materials);
