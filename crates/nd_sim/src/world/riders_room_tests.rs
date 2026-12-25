@@ -5,7 +5,7 @@
 use super::tests::{arm, on_path, out_of, rider, right_turn, run, shoulder, stand, town, until_red};
 use super::*;
 use crate::junctions::CrossingUpgrade;
-use crate::world::bridge_riders_tests::{bridged_path, ride_over};
+use crate::world::bridge_riders_tests::{bridged_path, flat, people, ride_over};
 use crate::world::test_util::{inside_each_other, more_people};
 
 /// Riders standing two abreast from `from` on along `d`, as close as in a
@@ -281,6 +281,42 @@ fn who_can_go_nowhere_keeps_their_place() {
         assert_eq!(inside_each_other(&w, &ids), 0, "minute {t}");
     }
     assert!(slot(&w).is_some_and(|r| r.held > 0), "held up all the time");
+}
+
+/// Crowded together high up on a ramp as steep as a stair, riders back off
+/// each to a place of their own further down it. (They looked for one at the
+/// level they stood at, and whoever stood lower down was not there: two
+/// hundred ended on one point at the foot of the island's ramp (-234,866).)
+#[test]
+fn riders_crowded_on_a_steep_ramp_back_off_each_to_a_place_of_their_own() {
+    let mut w = flat();
+    w.add_road(&[Vec2::new(-150.0, 0.0), Vec2::new(150.0, 0.0)], 1, 1);
+    let had = w.project.take();
+    let points = vec![Vec2::ZERO, Vec2::new(0.0, 26.0), Vec2::new(0.0, 160.0)];
+    w.add_gesture(Gesture::Road { points, lanes_fwd: 0, lanes_bwd: 0, curved: false, kind: RoadKind::Path, elevation: vec![0.0, 14.0, 14.0], car_only: None });
+    w.implement();
+    w.project = had;
+    people(&mut w);
+    let ids = more_people(&mut w, 8);
+    let d = Vec2::Y;
+    let path = [0.0, 26.0, 160.0].map(|y| d.perp() * 0.75 + d * y).to_vec();
+    let at = path[0] + d * 22.0;
+    let up = |w: &World, p: Vec2| w.level_over_ground(TravelMode::Bike, &path, 1, p);
+    assert!(up(&w, at) - up(&w, at - d * 5.0) > 3.0, "a steep ramp: {:.1} m up, {:.1} m up five meters back", up(&w, at), up(&w, at - d * 5.0));
+    let feet = w.feet_begin();
+    let mut places: Vec<Vec2> = Vec::new();
+    for &id in &ids {
+        let mut r = Rider::default();
+        let legs = [r.on_leg(&mut w, &path, 1, at, feet.city)];
+        r.stands_at(&w, &path, 1, at);
+        let stood = Some(bike_slot(id, r.lane));
+        let b = w.room_to_ride(id, &r, &path, &[(at, 1), (at, 1)], &legs, d.to_angle(), &feet.cars, stood, Through::Nobody).expect("a place on the ramp");
+        r.stands_at(&w, &path, 1, b.pos);
+        let p = b.pos + crate::rider_pose::abreast(b.slot, d);
+        w.peds.room.bike(id, p, d, p, d, r.over);
+        assert!(places.iter().all(|q| q.distance(p) > 0.6), "rider {} in somebody's place {:.1} m back", places.len(), p.distance(at));
+        places.push(p);
+    }
 }
 
 /// Eight people walk their bikes to one end of a crosswalk and wait for the

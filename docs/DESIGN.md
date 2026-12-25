@@ -1581,10 +1581,15 @@ Citizens are rendered from their simulated positions every frame.
   in `nd_sim` once for the walk graph as laid. `nd_procgen::footbridge` draws from it and
   `World::footing` puts feet on it, a bike's too; `nd_procgen`'s test
   `feet_are_on_the_decks_and_steps_as_drawn` holds the two together. On a street they are at its own
-  height, not at the ground raster's beside it. The far side of a junction bends at the point square
-  to it, as the street does (`street::kerb::across_from`). A beach under the street has one flight of
+  height right there, not at the ground raster's or at that of the next corner (`paved_at`); a walk
+  node past a junction's corner is along the street it stands by (`walk::build::way_beside`). The far
+  side of a junction bends at the point square
+  to it, as the street does (`street::kerb::across_from`). A raised path is down on the sidewalk of
+  the street it ends at: its deck, its steps and its people take that from one place, the inner
+  heights of the path (`World::road_inner`, laid by `world/water/way_ends.rs`). A beach under the street has one flight of
   steps, at its door (`World::beach_steps`), drawn and walked by the same rule: its boardwalk goes on
-  from their foot, and nobody gets on or off half way. Footbridges are planned clear
+  from their foot, nobody gets on or off half way or has room beside them, and rides from the sand
+  go up there too (`up_from_the_sand`). Footbridges are planned clear
   of each other's stairs and decks (`footbridge_plan`, `trade_stairs`), stairs start past the deck's
   edge (`fit_stair_heads`), the sidewalk goes around them (`walk_around_stairs`), a sharp corner gets
   a spiral, and the parapet of a raised street opens where a stair or a path crosses it
@@ -1594,7 +1599,8 @@ Citizens are rendered from their simulated positions every frame.
   Each leaves at a moment of their own, most within 10 to 20 minutes; about a third of those who
   are near a roof wait under it; in a drizzle one in eight stays under an umbrella. In the rain that
   goes for who stands about there and who strolls there, too. Towels, parasols
-  and the crowd a beach is only reckoned to have go by the same share (`sand_packed`), nobody sets
+  and the crowd a beach is only reckoned to have go by the same share (`sand_packed`), a bike goes
+  with its owner (wheeled, when they leave on foot), nobody sets
   out for the sand in the rain, not for a stroll either (`wander_target`), and after it people are
   ready to go again little by little, half of them in 40 minutes. A park with every seat taken lets people stand about for half an hour
   (`World::stand_about`).

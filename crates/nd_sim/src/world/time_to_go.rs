@@ -177,9 +177,23 @@ impl World {
         near.chunk_by(|a, b| a.0 == b.0).flat_map(|g| g.iter().take(crate::shore::BONFIRE_GROUP).map(|x| x.2)).collect()
     }
 
-    /// Citizen `id` packs up at `b`, or turns around on the way there: home,
-    /// or under a roof nearby until the rain lets up.
+    /// Citizen `id` packs up at `b`, or turns around on the way there. The
+    /// bike that stood by them goes along: ridden, or wheeled on foot; with
+    /// who takes a bus, a train or a car it comes home too (`step_bikes`),
+    /// and does not wait for that on the sand.
     fn pack_and_go(&mut self, id: CitizenId, b: BuildingId, cue: Cue, roofs: &mut Option<Vec<Vec2>>) {
+        let by_them = self.vehicles.bikes.parked_pos(id).is_some_and(|p| p.distance(self.citizens[id].pos) < crate::bike_parking::AT_DOOR);
+        self.go_home_or_under_a_roof(id, b, cue, roofs);
+        let Some(c) = self.citizens.get(id).filter(|c| by_them && c.mode != TravelMode::Bike) else { return };
+        match c.activity {
+            Activity::Idle => {}
+            Activity::Traveling { .. } if c.transit.is_none() => self.vehicles.bikes.take(id, self.clock.tick),
+            _ => self.vehicles.bikes.home(id),
+        }
+    }
+
+    /// Home, or under a roof nearby until the rain lets up.
+    fn go_home_or_under_a_roof(&mut self, id: CitizenId, b: BuildingId, cue: Cue, roofs: &mut Option<Vec<Vec2>>) {
         let tick = self.clock.tick;
         let (seed, home, pos, there) = {
             let c = &self.citizens[id];

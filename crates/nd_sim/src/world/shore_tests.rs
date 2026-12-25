@@ -539,14 +539,42 @@ fn beaches_under_a_street() -> (World, Vec<LotId>, Vec<LotId>) {
     (w, beach, park)
 }
 
+/// The beach `p` is on: its steps, how far in `p` is from the wall along the
+/// street, and how far to the steps' side.
+fn on_a_beach(w: &World, p: Vec2) -> Option<(crate::walk::Flight, f32, f32)> {
+    let (id, steps) = w.walk.steps.all().iter().find(|(id, _)| crate::zoning::point_in_polygon(p, &w.lots[*id].polygon))?;
+    let outline = &w.lots[*id].polygon;
+    let on_street = |m: Vec2| w.roads.nearest_street(m).is_some_and(|(s, _, q)| q.distance(m) < w.roads.segment(s).half_width() + crate::zoning::SIDEWALK + 1.0);
+    let sides = (0..outline.len()).map(|i| (outline[i], outline[(i + 1) % outline.len()]));
+    let wall = sides.filter(|(a, b)| on_street((*a + *b) * 0.5)).map(|(a, b)| crate::geom::project_on_segment(p, a, b).1.distance(p));
+    Some((*steps, wall.min_by(f32::total_cmp)?, (p - steps.a).perp_dot((steps.b - steps.a).normalize()).abs()))
+}
+
 /// [r45-crowd] The way down to a beach under its street is on the steps at
 /// its door: no walk between the street and a towel goes through the wall or
-/// the side of the steps, and the feet are on the step there. (The steps
-/// were in the drawing alone; people walked in along the sand under them.)
+/// the side of the steps, nor has room beside them, and the feet are on the
+/// step there. (The steps were in the drawing alone; people walked in along
+/// the sand under them.) So too where the door is at a junction and the
+/// beach's place on the sidewalk further along it: people went aslant from
+/// there to the door, through the air behind the wall.
 #[test]
 fn the_way_down_to_a_beach_is_on_its_steps() {
+    let (w, ..) = beaches_under_a_street();
+    ways_down_are_on_the_steps(&w);
+    let (mut w, beach, _) = beaches_under_a_street();
+    let steps = w.beach_steps(beach[beach.len() / 2]).expect("steps");
+    let inland = (steps.a - steps.b).normalize();
+    let mid = steps.a + inland * (w.roads.nearest_street(steps.a).expect("its street").2.distance(steps.a));
+    w.add_road(&[mid, mid + inland * 120.0], 1, 1);
+    let aside = |(id, f): &(LotId, crate::walk::Flight)| w.walk.nodes.iter().filter(|n| n.near.contains(id)).map(|n| (n.pos - f.a).perp_dot(inland).abs()).fold(f32::MAX, f32::min);
+    let furthest = w.walk.steps.all().iter().map(aside).filter(|x| *x < 1.0e6).fold(0.0f32, f32::max);
+    assert!(furthest > 5.0, "a beach whose place on the sidewalk is not at its door: {furthest:.1} m");
+    ways_down_are_on_the_steps(&w);
+}
+
+fn ways_down_are_on_the_steps(w: &World) {
     use crate::walk::BEACH_STEPS_HALF;
-    let (w, beach, _) = beaches_under_a_street();
+    let beach: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.shore.beach).map(|(id, _)| id).collect();
     let mut walked = 0;
     for l in &beach {
         let steps = w.beach_steps(*l).expect("a wall along the street, and steps down it");
@@ -557,18 +585,23 @@ fn the_way_down_to_a_beach_is_on_its_steps() {
         assert!((w.ground_footing(street).way.unwrap() + crate::walk::SIDEWALK_TOP - steps.za).abs() < 0.05, "their top is the sidewalk");
         for (towel, _) in lot.park.as_ref().unwrap().benches.iter().step_by(7) {
             assert!((*towel - steps.a).dot(inward) > steps.run() || (*towel - steps.a).perp_dot(inward).abs() > BEACH_STEPS_HALF + 0.5, "a towel in the steps");
-            for (from, to) in [(street, *towel), (*towel, street)] {
+            let by = |p: Vec2| w.walk.nodes.iter().filter(|n| n.on.is_some()).map(|n| n.pos).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p))).expect("a sidewalk");
+            for (from, to) in [-40.0, 0.0, 40.0].map(|k| by(street + inward.perp() * k)).into_iter().flat_map(|p| [(p, *towel), (*towel, p)]) {
                 let (path, _) = w.walk.route(from, to).expect("a way");
                 for leg in path.windows(2) {
+                    let dir = (leg[1] - leg[0]).normalize_or_zero();
+                    let (left, right) = w.walk_room(leg[0], leg[1]);
                     for k in 0..=40 {
                         let at = leg[0].lerp(leg[1], k as f32 / 40.0);
-                        let (s, x) = ((at - steps.a).dot(inward), (at - steps.a).perp_dot(inward).abs());
                         // Along the street, or on the sand past the foot or
                         // clear of the sides.
-                        if s < -0.05 || s > steps.run() || (s > 0.5 && x > BEACH_STEPS_HALF + 0.25) {
-                            continue;
-                        }
+                        let Some((steps, s, x)) = on_a_beach(w, at).filter(|(f, s, x)| *s < f.run() && (*s < 0.5 || *x < BEACH_STEPS_HALF + 0.25)) else { continue };
+                        let inward = (steps.b - steps.a).normalize();
                         assert!(x < BEACH_STEPS_HALF - 0.25, "through the wall or the side of the steps, {s:.1} m in and {x:.1} m aside");
+                        if dir.dot(inward).abs() > 0.7 {
+                            let most = [left, right].map(|side| (at + dir.perp() * side - steps.a).perp_dot(inward).abs());
+                            assert!(most[0].max(most[1]) < BEACH_STEPS_HALF - 0.05, "room to walk {most:?} m aside, {s:.1} m in");
+                        }
                         let foot = w.ground_footing(at);
                         assert!(s < 0.05 || foot.top == 0.0 && (foot.way.unwrap() - steps.height(at)).abs() < 1e-3, "off the step at {s:.1} m: {foot:?}");
                         walked += 1;
@@ -578,6 +611,41 @@ fn the_way_down_to_a_beach_is_on_its_steps() {
         }
     }
     assert!(walked > 200, "{walked} places on steps looked at");
+}
+
+/// [r45-crowd] A ride from a towel goes up the steps as well: the straight
+/// line to the street went through the wall, and the rider climbed through
+/// the air over the sand.
+#[test]
+fn a_ride_from_the_beach_goes_up_its_steps() {
+    use crate::walk::BEACH_STEPS_HALF;
+    let (w, beach, _) = beaches_under_a_street();
+    let (mut rides, mut up) = (0, 0);
+    for l in &beach {
+        let steps = w.beach_steps(*l).expect("a wall along the street, and steps down it");
+        let inward = (steps.b - steps.a).normalize();
+        for (towel, _) in w.lots[*l].park.as_ref().unwrap().benches.iter().step_by(7) {
+            for side in [-150.0, 150.0] {
+                let Some(path) = w.ride_route(*towel, steps.a - inward * 8.0 + inward.perp() * side) else { continue };
+                rides += 1;
+                for k in 0..path.len() {
+                    let a = k.checked_sub(1).map_or(*towel, |j| path[j]);
+                    for i in 0..=40 {
+                        let at = a.lerp(path[k], i as f32 / 40.0);
+                        let Some((_, s, x)) = on_a_beach(&w, at).filter(|(f, s, _)| (0.1..f.run()).contains(s)) else { continue };
+                        // Near the wall only on the steps; and never over
+                        // the sand or the step there.
+                        assert!(s > 0.5 || x < BEACH_STEPS_HALF, "through the wall, {x:.1} m beside the steps at {at}: from {towel} by {path:?}");
+                        let z = |f: super::person_level::Footing| f.height().unwrap_or(w.ground_height(at) + f.top);
+                        let (feet, floor) = (z(w.footing_on(TravelMode::Bike, &path, k, at)), z(w.ground_footing(at)));
+                        assert!((feet - floor).abs() < 0.05, "{:.2} m off the ground {s:.1} m in and {x:.1} m aside", feet - floor);
+                        up += (x < BEACH_STEPS_HALF) as usize;
+                    }
+                }
+            }
+        }
+    }
+    assert!(rides > 5 && up > 50, "{rides} rides, {up} places on steps looked at");
 }
 
 /// [r19-beach] (BF4, Harvey 2026-11-26) A public beach lies at the water,
@@ -745,6 +813,13 @@ fn a_storm_clears_the_sand_and_people_come_back_little_by_little() {
     let cr = (0..w.walk.crossings.len()).min_by(|a, b| w.walk.crossings[*a].mid.distance(Vec2::new(15.0, 0.0)).total_cmp(&w.walk.crossings[*b].mid.distance(Vec2::new(15.0, 0.0)))).unwrap();
     w.set_crossing_upgrade(cr as u32, crate::junctions::CrossingUpgrade::Footbridge).expect("a footbridge");
     let sitters = lie_on_the_sand(&mut w, beach, None, 3);
+    // Every other one came by bike, which stands by the towel.
+    for id in sitters.iter().step_by(2) {
+        let at = w.citizens[*id].pos + Vec2::new(0.9, 0.4);
+        w.citizens[*id].owns_bike = true;
+        w.vehicles.bikes.lock_to_pole(*id, at, 0);
+    }
+    let bikes_left = |w: &World| sitters.iter().filter(|id| w.vehicles.bikes.parked_pos(**id).is_some() && w.citizens[**id].mode != TravelMode::Bike).count();
     let late = w.citizens.insert(Citizen::newcomer("Latecomer".to_string(), 8000, 30, None, None, Vec2::new(-150.0, -8.0), 0));
     w.travel_to(late, Some(bid), Purpose::Visit(LandUse::Park));
     let on_the_way = |w: &World| matches!(w.citizens[late].activity, Activity::Traveling { to: Some(b), .. } if b == bid);
@@ -791,6 +866,7 @@ fn a_storm_clears_the_sand_and_people_come_back_little_by_little() {
     assert!(left > sitters.len() / 3 && left < sitters.len(), "they pack up one after another: {gone:?}");
     minutes_of_packing(&mut w, &sitters, 10);
     assert!(on_the_sand(&w, &sitters).is_empty(), "the sand is empty in 15 minutes");
+    assert_eq!(bikes_left(&w), 0, "their bikes went with them");
     let under = w.parks.under_roofs.len();
     assert!(under >= 1 && under <= sitters.len() * 2 / 3, "{under} of {} wait under the footbridge", sitters.len());
     assert!(w.parks.under_roofs.iter().all(|(id, at)| at.y.abs() < 14.0 && matches!(w.citizens[*id].activity, Activity::Traveling { to: None, .. })), "on their way there");

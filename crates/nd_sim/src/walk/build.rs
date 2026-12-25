@@ -486,9 +486,8 @@ impl WalkGraph {
                 }
             }
             if !underground {
-                let way = rn.segments.iter().map(|&s| (s, roads.segment(s))).find(|(_, s)| s.alive && s.walkable() && !s.tunnel);
                 for n in &mut g.nodes[from..to] {
-                    n.on = way.map(|(s, sg)| (s, if sg.a.0 as usize == ni { 0.0 } else { 1.0 }));
+                    n.on = arm_beside(roads, NodeId(ni as u32), n.pos);
                 }
             }
             // [r4-metroloop] A junction up on a viaduct: its corners too.
@@ -557,6 +556,19 @@ impl WalkGraph {
             let front = mids[front_i];
             let fp = g.nodes[front as usize].pos;
             match front_nodes.get(&lid) {
+                // [r45-crowd] A beach by a junction, whose sidewalk has its
+                // place further along: along it to the top of the steps, not
+                // aslant over the wall beside them.
+                Some(&n) if by_steps.is_some() && {
+                    let (door, inward, _) = crate::shore::beach_door(lot);
+                    (g.nodes[n as usize].pos - door).perp_dot(inward).abs() > super::BEACH_STEPS_HALF
+                } => {
+                    let (door, inward, _) = crate::shore::beach_door(lot);
+                    let top = g.add_node(door - inward, Some(lid));
+                    g.nodes[top as usize].on = way_beside(roads, g.nodes[n as usize].on, door - inward);
+                    g.link(front, top, true);
+                    g.link(top, n, true);
+                }
                 Some(&n) => g.link(front, n, true),
                 None => {
                     // Items are positions in `street_nodes`, so a tie goes
@@ -1088,7 +1100,39 @@ impl WalkGraph {
             }
         }
         self.fit_stair_heads();
-        self.walk_around_stairs();
+        self.walk_around_stairs(roads);
         self.reindex();
     }
+}
+
+/// [r45-crowd] Which of the ways that meet at road node `n` something at `p`
+/// is beside, and how far along it: the one whose edge is nearest, streets
+/// before paths.
+fn arm_beside(roads: &RoadNetwork, n: NodeId, p: Vec2) -> Option<(SegmentId, f32)> {
+    let arms = roads.node(n).segments.iter().filter_map(|&s| {
+        let arm = roads.try_segment(s).filter(|g| g.walkable() && !g.tunnel)?;
+        let (a, b) = roads.segment_points(s);
+        let (t, q) = geom::project_on_segment(p, a, b);
+        Some(((s, t), !arm.is_street(), q.distance(p) - arm.half_width()))
+    });
+    arms.min_by(|x, y| x.1.cmp(&y.1).then(x.2.total_cmp(&y.2))).map(|x| x.0)
+}
+
+/// [r45-crowd] The way something at `p` is beside, looked for from `on`: past
+/// that one's end along those that go on from there. (A junction's corners,
+/// and the stairs of a footbridge past one, all had the height of the
+/// junction's middle: on a slope people walked a meter over the sidewalk.)
+pub(super) fn way_beside(roads: &RoadNetwork, on: Option<(SegmentId, f32)>, p: Vec2) -> Option<(SegmentId, f32)> {
+    let mut at = on?;
+    for _ in 0..4 {
+        let Some(way) = roads.try_segment(at.0) else { break };
+        let (a, b) = roads.segment_points(at.0);
+        at.1 = geom::project_on_segment(p, a, b).0;
+        let end = if at.1 <= 0.0 { way.a } else if at.1 >= 1.0 { way.b } else { break };
+        match arm_beside(roads, end, p).filter(|next| next.0 != at.0) {
+            Some(next) => at = next,
+            None => break,
+        }
+    }
+    Some(at)
 }

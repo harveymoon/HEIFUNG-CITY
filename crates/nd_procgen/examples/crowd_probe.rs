@@ -21,6 +21,7 @@
 //!   --near x,y,r             only people within r of a place, and list them
 //!                            (as often as wanted)
 //!   --rain-at hh:mm          a storm from then on
+//!   --off 0.5                everyone whose feet are this far off, meters, and why
 //!   --bridges                only walk every footbridge from street to street
 //!                            and count where the feet are more than 3 cm off
 //!   --bare                   riders where they are, not moved clear of cars
@@ -217,18 +218,12 @@ struct Drawn {
     built: std::collections::HashSet<BuildingId>,
 }
 
-/// The surfaces and walls drawn near the people in `at`.
-fn drawn(w: &World, at: &[Vec2]) -> Drawn {
+/// The surfaces and walls drawn within `reach` cells of the people in `at`.
+fn drawn(w: &World, at: &[Vec2], reach: i32) -> Drawn {
     let pal = Palette::default();
-    let mut cells: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
-    for p in at {
-        let (i, j) = cell(*p);
-        for di in -2..=2 {
-            for dj in -2..=2 {
-                cells.insert((i + di, j + dj));
-            }
-        }
-    }
+    let mut cells: std::collections::HashSet<(i32, i32)> = at.iter().map(|p| cell(*p)).collect();
+    cells = cells.iter().flat_map(|&(i, j)| (-reach..=reach).map(move |d| (i + d, j))).collect();
+    cells = cells.iter().flat_map(|&(i, j)| (-reach..=reach).map(move |d| (i, j + d))).collect();
     let near = |c: (i32, i32)| cells.contains(&c);
     let (mut floors, mut walls) = (Tris::new(), Tris::new());
     let heights: &[f32] = if w.relief { &w.road_z } else { &[] };
@@ -308,10 +303,11 @@ impl Drawn {
                 if b.land_use != nd_sim::LandUse::Park {
                     self.houses.add(&m, |n| n.y.abs() < 0.3, &all);
                 }
-                // What is laid on the plot: lawns, paths, courts, decks.
+                // What is laid on the plot: lawns, paths, courts, decks, a
+                // station's platform.
                 let mut low = MeshData::default();
                 for t in m.indices.chunks_exact(3) {
-                    if t.iter().all(|&i| (m.positions[i as usize][1] - pad).abs() < 0.7) {
+                    if t.iter().all(|&i| (m.positions[i as usize][1] - pad).abs() < 1.0) {
                         for &i in t {
                             low.indices.push(low.positions.len() as u32);
                             low.positions.push(m.positions[i as usize]);
@@ -527,6 +523,27 @@ fn body_in(b: &Body, &(front, cf, len, half, z, ..): &Car) -> bool {
     (z - b.feet).abs() <= 2.0 && (-len..0.0).contains(&rel.dot(cf)) && rel.dot(cf.perp()).abs() < half
 }
 
+/// Why the feet of `b` are off what is drawn there.
+fn why_off(w: &World, b: &Body, off: f32) {
+    let p = b.pos;
+    let Some((_, c)) = w.citizens.iter().find(|(id, _)| format!("{id:?}") == b.who) else {
+        println!("   {} {:?} at ({:.2},{:.2}), feet {:.2} ({off:+.2} m)", b.who, b.doing, p.x, p.y, b.feet);
+        return;
+    };
+    println!("   {} {:?} at ({:.2},{:.2}), feet {:.2} ({off:+.2} m) | {} | level {:?}, ground {:.2}, paved {:?}, at grade {:?}", b.who, b.doing, p.x, p.y, b.feet, c.activity.label(), w.person_level(c, p), w.ground_height(p), w.paved_at(p, w.ground_height(p)), w.ground_footing(p));
+    if let nd_sim::citizens::Activity::Traveling { path, idx, .. } = &c.activity {
+        println!("      leg ends {:?}", path[idx.saturating_sub(1)..].iter().take(2).map(|q| (*q, w.walk.stands_on(*q))).collect::<Vec<_>>());
+    }
+    for sid in w.roads.segments_near(p, 14.0) {
+        let (s, (a, e)) = (w.roads.segment(sid), w.roads.segment_points(sid));
+        let (t, q) = nd_sim::geom::project_on_segment(p, a, e);
+        let to_edge = q.distance(p) - s.half_width();
+        if to_edge < 5.0 {
+            println!("      way {sid:?} {:?} from ({:.1},{:.1}) to ({:.1},{:.1}): half {:.1}, {to_edge:.2} m off its edge at {t:.2}, height {:.2} ({:.2} to {:.2}), viaduct {} bridge {}", s.kind, a.x, a.y, e.x, e.y, s.half_width(), w.road_height(sid, t), w.road_height(sid, 0.0), w.road_height(sid, 1.0), s.viaduct, s.bridge);
+        }
+    }
+}
+
 /// Riders where they are, not pushed clear of the cars as they are drawn
 /// (`rider_pose::clear_of_cars`).
 static BARE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -535,6 +552,7 @@ fn main() {
     let (mut at, mut minutes, mut most, mut saves) = (vec![8 * 60 + 16, 12 * 60, 18 * 60], 5usize, 5usize, Vec::new());
     let mut near: Vec<(Vec2, f32)> = Vec::new();
     let mut rain: Option<u32> = None;
+    let mut show = f32::INFINITY;
     let mut bridges = false;
     let hm = |s: &str| {
         let v: Vec<u32> = s.split(':').filter_map(|x| x.parse().ok()).collect();
@@ -548,6 +566,7 @@ fn main() {
             "--minutes" => minutes = val().parse().expect("minutes"),
             "--spots" => most = val().parse().expect("spots"),
             "--rain-at" => rain = Some(hm(&val())),
+            "--off" => show = val().parse().expect("meters"),
             "--bridges" => bridges = true,
             "--bare" => BARE.store(true, std::sync::atomic::Ordering::Relaxed),
             "--near" => {
@@ -608,12 +627,13 @@ fn main() {
                     w.drain_events();
                 }
                 let places: Vec<Vec2> = w.citizens.values().filter(|c| c.inside.is_none()).map(|c| c.pos).chain(w.tourism.tourists.values().map(|t| t.pos)).collect();
-                if d.is_none() {
-                    let mut x = drawn(&w, &places);
-                    let b = bodies(&w, &x, 1.0);
-                    x.build_near(&w, &b);
-                    d = Some(x);
-                }
+                // As far as a bike goes in the minutes counted, and on the
+                // plots where people are now. (The floors were laid where
+                // people stood in the first minute: whoever moved on had none
+                // under them, and counted as off by a sidewalk's height.)
+                let x = d.get_or_insert_with(|| drawn(&w, &places, 2 + (minutes as i32 - 1) * (18.0 / CELL).ceil() as i32));
+                let b = bodies(&w, x, 1.0);
+                x.build_near(&w, &b);
                 let dr = d.as_ref().unwrap();
                 let mut all = bodies(&w, dr, 1.0);
                 let kept = |b: &Body| near.is_empty() || near.iter().any(|(p, r)| b.pos.distance(*p) < *r);
@@ -693,6 +713,9 @@ fn main() {
                     let off = b.feet - floor;
                     if off.abs() > FEET {
                         feet.add(b.pos, b.doing, || format!("{} {off:+.2} m{}", b.who, if b.up { " up on something" } else { "" }));
+                        if minute == 0 && off.abs() > show {
+                            why_off(&w, b, off);
+                        }
                     }
                 }
                 for (k, (p, r)) in near.iter().enumerate() {
@@ -735,6 +758,17 @@ fn main() {
             let out: usize = outdoors.values().sum();
             let wet = w.weather.rain.cue.map_or(String::new(), |c| format!(" ({c:?} for {} min)", w.clock.tick - w.weather.rain.since));
             println!("== {name} day {} {:02}:{:02}, mean of {minutes} min{wet}: {:.0} outdoors of {} people ({}); most within 25 m {} at ({:.0},{:.0}), within 5 m {} at ({:.0},{:.0})", start.0 + 1, start.1, start.2, out as f32 / minutes as f32, w.citizens.len(), DOING.iter().filter_map(|(d, l)| outdoors.get(d).map(|n| format!("{l} {:.0}", *n as f32 / minutes as f32))).collect::<Vec<_>>().join(", "), dense.0, dense.1.x, dense.1.y, packed.0, packed.1.x, packed.1.y);
+            // The bikes on the beaches, by what their owners do.
+            let sand: Vec<_> = w.lots.values().filter(|l| l.shore.beach).collect();
+            let mut left: BTreeMap<String, usize> = BTreeMap::new();
+            for id in w.vehicles.bikes.bikes.keys() {
+                let at = w.vehicles.bikes.parked_pos(*id).filter(|p| sand.iter().any(|l| nd_sim::geom::point_in_polygon(*p, &l.polygon)));
+                if let Some(c) = at.and_then(|_| w.citizens.get(*id)) {
+                    let roof = if w.parks.under_roofs.iter().any(|x| x.0 == *id) { ", for a roof" } else { "" };
+                    *left.entry(format!("{} by {:?}{roof}", c.activity.label(), c.mode)).or_default() += 1;
+                }
+            }
+            println!("   bikes on the beaches      {}: {}", left.values().sum::<usize>(), left.iter().map(|(l, n)| format!("{l} {n}")).collect::<Vec<_>>().join(", "));
             for (label, t) in [("pairs closer than 0.4 m", &pairs), ("pairs, mid-minute", &half), ("in a wall", &wall), ("in a building", &house), ("standing in the road", &road_stand), ("standing in a doorway", &door), ("handlebars in a car", &bikes), ("handlebars, mid-minute", &bikes_mid), ("on foot in a car", &foot_car), ("on foot, mid-minute", &foot_mid), ("feet off by > 5 cm", &feet), ("in line or waiting to cross", &in_line)] {
                 println!("   {label:24} {}", t.line(minutes));
                 t.spots(minutes, most);

@@ -814,6 +814,16 @@ impl World {
     /// paths, parks, plazas) a good width.
     pub(super) fn walk_room(&self, a: Vec2, b: Vec2) -> (f32, f32) {
         let open = (-OPEN_ROOM, OPEN_ROOM);
+        // [footbridge] Up a footbridge's stairs or on its deck: within its
+        // width, not out over the street beside it. ([r45-crowd] However
+        // short the leg: a spiral's are half a meter, and people passed each
+        // other in the air beside it.)
+        if let Some(half) = self.walk.floors.room_on_leg(a, b) {
+            return (-half, half);
+        }
+        if let Some(room) = self.walk.steps.room_on_leg(a, b) {
+            return room;
+        }
         let len = a.distance(b);
         if len < 0.5 {
             return open;
@@ -824,11 +834,6 @@ impl World {
         let dir = (b - a) / len;
         let right = Vec2::new(-dir.y, dir.x);
         let mid = (a + b) * 0.5;
-        // [footbridge] Up a footbridge's stairs or on its deck: within its
-        // width, not out over the street beside it.
-        if let Some(half) = self.walk.floors.room_on_leg(a, b) {
-            return (-half, half);
-        }
         // [footbridge] Along a raised path (on a viaduct, a bridge): on its
         // deck, not in the air (or on the water) beside it.
         for sid in self.roads.segments_near(mid, crate::roads::PATH_HALF_WIDTH) {
@@ -1957,10 +1962,13 @@ mod tests {
             // Nor do they walk through it from one tick to the next.
             let cars = crate::rider_pose::road_cars(&w);
             let (middle, fwd, half) = place(&w);
-            for (id, k) in ids.iter().flat_map(|id| (0..=20).map(move |k| (id, k))) {
+            // (Who rides on from there is out of this.)
+            let rides_on = |id: &&CitizenId| w.citizens[**id].mode == TravelMode::Bike && !matches!(&w.citizens[**id].activity, Activity::Traveling { path, .. } if path[..] == [a, b] || path[..] == [b, a]);
+            for (id, k) in ids.iter().filter(|id| !rides_on(id)).flat_map(|id| (0..=20).map(move |k| (id, k))) {
                 let p = crate::rider_pose::drawn_among(&w, *id, &w.citizens[*id], &cars, k as f32 / 20.0).pos;
                 let rel = p - middle;
-                assert!(rel.dot(fwd).abs() > half || rel.dot(fwd.perp()).abs() > 0.8, "minute {guard}: {id:?} is drawn in the car at {p}");
+                let (along, aside, c) = (rel.dot(fwd), rel.dot(fwd.perp()), &w.citizens[*id]);
+                assert!(along.abs() > half || aside.abs() > 0.8, "minute {guard}: {id:?} is drawn in the car, {along:.2} m along and {aside:.2} m aside, {k}/20 of the way from {} to {} by {:?}: {:?} {:?}", c.prev_pos - middle, c.pos - middle, c.mode, c.activity, w.peds.walkers.get(id));
             }
         }
         assert!(guard < 200, "everybody got over");

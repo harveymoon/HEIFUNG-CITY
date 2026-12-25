@@ -236,6 +236,43 @@ fn walkers_keep_the_deck_level_to_a_straight_flight_head() {
     assert!((w.walk.level_on_leg(foot, top, mid) - level(mid)).abs() < 1e-4);
 }
 
+/// [r45-crowd] A junction's corner, the stairs of a footbridge past it and
+/// the sidewalk around them are as high as the street beside them, on a slope
+/// too. (They were as high as the junction's middle: people walked a meter
+/// over the sidewalk.)
+#[test]
+fn the_sidewalk_by_the_stairs_is_as_high_as_its_street() {
+    use super::hillside_tests::{dry_spot, hilly_world, plane};
+    let mut w = hilly_world();
+    let at = dry_spot(&w);
+    plane(&mut w, at, 0.1);
+    w.add_road(&[at - v(0.0, 200.0), at + v(0.0, 200.0)], 1, 1);
+    w.add_road(&[at - v(120.0, 0.0), at + v(120.0, 0.0)], 1, 1);
+    let k = crossing_towards(&w, at, at - v(0.0, 60.0));
+    w.set_crossing_upgrade(k, CrossingUpgrade::Footbridge).unwrap();
+    let (mut looked, mut around) = (0, 0);
+    for side in [-1.0, 1.0] {
+        let ends = [at + v(6.0 * side, 9.0), at + v(6.0 * side, -45.0)];
+        for (from, to) in [(ends[0], ends[1]), (ends[1], ends[0])] {
+            let (way, nodes) = w.walk.route(from, to).expect("a way down the street");
+            for leg in 1..way.len() {
+                if nodes[leg - 1..=leg].iter().any(|&n| w.walk.nodes[n as usize].level > 0.0) {
+                    continue;
+                }
+                around += w.walk.footbridges[0].foot.iter().any(|f| f.distance(way[leg]) < 4.0) as usize;
+                for i in 0..=10 {
+                    let p = way[leg - 1].lerp(way[leg], i as f32 / 10.0);
+                    let z = |f: super::person_level::Footing| f.height().unwrap_or(w.ground_height(p) + f.top);
+                    let (feet, floor) = (z(w.footing_on(TravelMode::Walk, &way, leg, p)), z(w.ground_footing(p)));
+                    assert!((feet - floor).abs() < 0.1, "{:.2} m off the sidewalk at {}", feet - floor, p - at);
+                    looked += 1;
+                }
+            }
+        }
+    }
+    assert!(looked > 100 && around >= 2, "{looked} places, {around} by the stairs");
+}
+
 /// [r45-crowd] The sidewalk goes around the lower steps of a footbridge's
 /// stairs, and so does the way back from their foot to the crossing: nobody
 /// walks through the steps.

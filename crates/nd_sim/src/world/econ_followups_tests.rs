@@ -176,6 +176,14 @@ fn fill_lots_near(w: &mut World, at: Vec2) {
     }
 }
 
+/// Trouble between the full lot `full` and the next free ground that is not
+/// right beside it (no second one opens there).
+fn trouble_beside(w: &World, full: BuildingId) -> Vec2 {
+    let here = w.building_lot(full).unwrap().center;
+    let free = lots_of(w, LandUse::Commercial).into_iter().map(|l| w.lots[l].center).filter(|p| p.distance(here) > super::parking::PARKING_NEIGHBOUR);
+    here.lerp(free.min_by(|a, b| a.distance(here).total_cmp(&b.distance(here))).unwrap(), 0.5)
+}
+
 fn parking_near(w: &mut World, p: Vec2) -> BuildingId {
     // [pt-growth] On the rescaled land value the high street is no longer
     // "dear" ground, so the town may have opened a small lot of its own
@@ -234,10 +242,7 @@ fn circling_by_full_lots_draws_a_local_to_open_another_but_not_by_empty_ones() {
     w.economy.parking_shortage_at = Some(Vec2::new(300.0, 30.0));
     let first = w.parking_trouble_spot().unwrap();
     let full = parking_near(&mut w, first);
-    // The trouble between the full lot and the next free ground.
-    let here = w.building_lot(full).unwrap().center;
-    let next = lots_of(&w, LandUse::Commercial).into_iter().map(|l| w.lots[l].center).min_by(|a, b| a.distance(here).total_cmp(&b.distance(here))).unwrap();
-    let at = here.lerp(next, 0.5);
+    let at = trouble_beside(&w, full);
     w.economy.parking_shortage_at = Some(at);
     let rich = w.citizens.iter().find(|(_, c)| c.can_work()).map(|(id, _)| id).unwrap();
     match w.citizens[rich].household {
@@ -287,10 +292,7 @@ fn nobody_with_the_money_means_no_lot_unless_the_trouble_is_bad() {
     w.economy.parking_shortage_at = Some(Vec2::new(300.0, 30.0));
     let first = w.parking_trouble_spot().unwrap();
     let full = parking_near(&mut w, first);
-    // The trouble between the full lot and the next free ground.
-    let here = w.building_lot(full).unwrap().center;
-    let next = lots_of(&w, LandUse::Commercial).into_iter().map(|l| w.lots[l].center).min_by(|a, b| a.distance(here).total_cmp(&b.distance(here))).unwrap();
-    let at = here.lerp(next, 0.5);
+    let at = trouble_beside(&w, full);
     w.economy.parking_shortage_at = Some(at);
     w.buildings[full].parking_peak = w.buildings[full].parking_capacity;
     fill_lots_near(&mut w, at);
