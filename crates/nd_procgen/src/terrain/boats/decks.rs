@@ -119,16 +119,17 @@ pub(super) fn bands(h: &Hull, bottom: Rgb, line: Rgb, body: Rgb) -> Vec<(At, Rgb
 pub(super) const RUST: Rgb = [0.16, 0.070, 0.028];
 pub(super) const DAMP: Rgb = [0.055, 0.045, 0.035];
 
-/// Streaks from the scuppers down both sides.
-pub(super) fn scuppers(b: &mut BoatModel, h: &Hull, x: [f32; 2], step: f32, from: f32, dirt: Rgb, body: Rgb, seed: u64) {
+/// Streaks from the scuppers down both sides of a hull made of `skin`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn scuppers(b: &mut BoatModel, h: &Hull, skin: Surface, x: [f32; 2], step: f32, from: f32, dirt: Rgb, body: Rgb, seed: u64) {
     b.geo.lod(Lod::Near, |g| {
         for s in [1.0f32, -1.0] {
             for k in 0..((x[1] - x[0]) / step) as u64 {
                 let n = hash2(seed, k * 2 + u64::from(s > 0.0));
                 let x = x[0] + step * k as f32 + (n % 100) as f32 * 0.009;
                 let t = x / (h.len * 0.5);
-                let (a, z) = (h.skin(t, h.sheer(x) - from, s), h.skin(t, 0.36 + (n >> 8 & 63) as f32 * 0.006, s));
-                run(g.part(Surface::Rust), a, z, Vec3::new(0.0, 0.1, s).normalize(), 0.05 + (n >> 16 & 63) as f32 * 0.001, dirt, body);
+                let (top, end) = (h.sheer(x) - from, 0.36 + (n >> 8 & 63) as f32 * 0.006);
+                run(g.part(skin), |k| h.skin(t, top + (end - top) * k, s), Vec3::new(0.0, 0.1, s).normalize(), 0.05 + (n >> 16 & 63) as f32 * 0.001, dirt, body);
             }
         }
     });

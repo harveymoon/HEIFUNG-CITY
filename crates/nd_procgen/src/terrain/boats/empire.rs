@@ -12,7 +12,10 @@ use super::QUAY;
 use crate::color::{mix, mul, rgba};
 use crate::surface::{Lod, Surface};
 use glam::Vec3;
-use nd_sim::livery::Paint;
+use nd_sim::livery::{Livery, Paint};
+
+/// What the hull is plated with.
+const SKIN: Surface = Surface::Rust;
 
 const HURRICANE: f32 = 4.12;
 
@@ -25,11 +28,11 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     let mut b = BoatModel::default();
     let h = hull();
     let ochre = p.upper;
-    h.clad(b.geo.part(Surface::Rust), 44, &bands(&h, mul(p.accent, 0.5), p.trim, p.body), Grain::Up, Wear { grime: 1.0, streak: RUST, seed: 0xE4B1 });
+    h.clad(b.geo.part(SKIN), 44, &bands(&h, mul(p.accent, 0.5), p.trim, p.body), Grain::Up, Wear { grime: 1.0, streak: RUST, seed: 0xE4B1 });
     // The guard: a shelf of timber all around, shod with iron.
     let line = fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 44, -0.34, 0.34, 0.23, mul(p.wood, 0.55)));
     b.geo.lod(Lod::Near, |g| bar(g.part(Surface::Matte), &moved(&line, 0.22, 0.0), 0.04, -0.05, 0.10, SOOT));
-    scuppers(&mut b, &h, [-11.5, 13.0], 2.2, 0.40, RUST, p.body, 0xE4);
+    scuppers(&mut b, &h, SKIN, [-11.5, 13.0], 2.2, 0.40, RUST, p.body, 0xE4);
     for e in [-1.0f32, 1.0] {
         // A rope pudding over each end, beards of rope hanging from it.
         let line: Vec<Vec3> = moved(&h.end_line(e, 10.9, -0.24, -0.20, 12), 0.0, 0.0);
@@ -56,9 +59,8 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         for (a, z) in [(0.0f32, 0.32f32), (0.40, 0.60), (0.68, 1.0)] {
             wall(&mut b, &part(&line, a, z), p);
         }
-        for e in [-1.0f32, 1.0] {
-            let x = 0.28 * reach * e;
-            gangway(&mut b, Vec3::new(x, foot, wide(x) * s), -0.95 * e, QUAY, super::PIER, p.wood, p.trim);
+        for &x in super::gates(Livery::Empire) {
+            gangway(&mut b, Vec3::new(x, foot, wide(x) * s), -0.95 * x.signum(), QUAY, super::PIER, p.wood, p.trim);
         }
         // Panels under the windows, a lifeboat's worth of rings.
         for x in [-8.6f32, -5.0, 0.0, 5.0, 8.6] {

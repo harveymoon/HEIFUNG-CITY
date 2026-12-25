@@ -1425,36 +1425,36 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                 // the side away from the boat, a lamp under the roof; the
                 // queue for the gangway forms along the boat's side
                 // (`nd_sim::standing::ferry_queue_spots`).
-                let [s0, s1] = nd_sim::ports::FERRY_SHELTER;
-                let (a, b) = (root + along * len * s0, root + along * len * s1);
+                // [r46-boats] Nothing of it stands where a gangway comes down.
+                let shelter = shelter(port);
+                let [a, b] = shelter.roof.map(|t| tip - along * t);
                 let roof = deck + nd_sim::ports::FERRY_SHELTER_ROOF;
                 let half = width * 0.5 - 0.6;
                 let boat = if (port.berth - root).dot(across) >= 0.0 { 1.0 } else { -1.0 };
                 let yaw = along.y.atan2(along.x);
                 g.part(Surface::Metal).slab(Vec3::new(a.x, roof + 0.08, a.y), Vec3::new(b.x, roof + 0.08, b.y), half * 2.0 + 0.6, 0.16, rgba(mul(palette.steel, 0.9)));
-                let posts = ((len * (s1 - s0)) / 4.0).ceil().max(1.0) as i32;
-                for k in 0..=posts {
-                    let p = a.lerp(b, k as f32 / posts as f32);
+                for t in &shelter.posts {
                     for s in [-1.0f32, 1.0] {
-                        let q = p + across * half * s;
+                        let q = tip - along * *t + across * half * s;
                         g.part(Surface::Metal).cylinder(q, 0.07, 0.07, deck, roof, 6, rgba(mul(palette.steel, 0.6)));
                     }
-                    // Benches between the posts on the far side, facing the
-                    // boat, clear of the bollards at the edge.
-                    if k < posts {
-                        let m = a.lerp(b, (k as f32 + 0.5) / posts as f32) - across * boat * (half - 0.55);
-                        let face = across * boat;
-                        g.part(Surface::Wood).boxed(Vec3::new(m.x, deck + 0.45, m.y), Vec3::new(1.8, 0.06, 0.42), yaw, rgba(mul(palette.wood, 0.9)));
-                        let back = m - face * 0.22;
-                        g.part(Surface::Wood).boxed(Vec3::new(back.x, deck + 0.75, back.y), Vec3::new(1.8, 0.35, 0.05), yaw, rgba(palette.wood));
-                        for e in [-0.8f32, 0.8] {
-                            let leg = m + along * e;
-                            g.part(Surface::Matte).boxed(Vec3::new(leg.x, deck + 0.22, leg.y), Vec3::new(0.06, 0.44, 0.4), yaw, rgba([0.18, 0.18, 0.2]));
-                        }
+                }
+                // Benches on the far side, facing the boat, clear of the
+                // bollards at the edge.
+                for t in &shelter.benches {
+                    let face = across * boat;
+                    let m = tip - along * *t - face * (half - 0.55);
+                    let long = PIER_BENCH * 2.0;
+                    g.part(Surface::Wood).boxed(Vec3::new(m.x, deck + 0.45, m.y), Vec3::new(long, 0.06, 0.42), yaw, rgba(mul(palette.wood, 0.9)));
+                    let back = m - face * 0.22;
+                    g.part(Surface::Wood).boxed(Vec3::new(back.x, deck + 0.75, back.y), Vec3::new(long, 0.35, 0.05), yaw, rgba(palette.wood));
+                    for e in [-0.8f32, 0.8] {
+                        let leg = m + along * e;
+                        g.part(Surface::Matte).boxed(Vec3::new(leg.x, deck + 0.22, leg.y), Vec3::new(0.06, 0.44, 0.4), yaw, rgba([0.18, 0.18, 0.2]));
                     }
                 }
                 let lamp = a.lerp(b, 0.5);
-                g.part(Surface::Glow).boxed(Vec3::new(lamp.x, roof - 0.08, lamp.y), Vec3::new(len * (s1 - s0) * 0.6, 0.05, 0.25), yaw, rgba(mul(palette.lamp, 0.7)));
+                g.part(Surface::Glow).boxed(Vec3::new(lamp.x, roof - 0.08, lamp.y), Vec3::new(a.distance(b) * 0.6, 0.05, 0.25), yaw, rgba(mul(palette.lamp, 0.7)));
                 // A floating pontoon at the tip with a lamp.
                 let p = tip + along * 4.0;
                 g.part(Surface::Metal).boxed(Vec3::new(p.x, WATER_LEVEL + 0.5, p.y), Vec3::new(8.0, 1.0, 5.0), along.y.atan2(along.x), rgba(mul(palette.metal_paint(2), 0.8)));

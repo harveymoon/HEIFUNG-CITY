@@ -12,7 +12,7 @@ use crate::color::{mix, mul, rgba};
 use crate::hash::hash2;
 use crate::surface::{Lod, Surface};
 use glam::{Vec2, Vec3};
-use nd_sim::livery::Paint;
+use nd_sim::livery::{Livery, Paint};
 use std::f32::consts::TAU;
 
 const ROOF: f32 = 3.72;
@@ -49,7 +49,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 38, -0.14, 0.14, 0.10, mul(timber, 0.75)));
     h.floor(b.geo.part(Surface::Wood), 38, 0.0, 0.03, timber);
     // Timber rails, open at the gates.
-    let gate = -7.4f32;
+    let gate = super::gates(Livery::Solar)[0];
     let mut fence = |line: Vec<Vec3>| {
         fitted(&mut b.geo, Surface::Trim, |m| {
             for (q, _) in paces(&line, 1.5) {

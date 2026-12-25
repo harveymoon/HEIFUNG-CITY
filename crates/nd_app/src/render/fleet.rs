@@ -155,13 +155,18 @@ impl Fleet {
         }
         if self.afloat.is_empty() {
             for s in Surface::ALL.into_iter().filter(|s| !s.is_glow()) {
+                if matches!(s, Surface::Leaves | Surface::Bark) {
+                    // The plants' own shader knows them by this one.
+                    self.afloat.insert(s, mats.surface(s));
+                    continue;
+                }
                 let Some(mut m) = materials.get(&mats.surface(s)).cloned() else { continue };
                 m.parallax_mapping_method = bevy::pbr::ParallaxMappingMethod::Relief { max_steps: materials::surface_code(s) & 0xff00_ff00 };
                 if s == Surface::Matte {
                     // Whole paint on steel. The city's is scratched for poles
                     // and grilles, and a cabin's side in it looks like plaster.
                     let mean = materials::ALBEDO_GAIN * 0.5;
-                    m.base_color_texture = None;
+                    (m.base_color_texture, m.normal_map_texture) = (None, None);
                     m.base_color = LinearRgba::rgb(mean, mean, mean).into();
                 }
                 self.afloat.insert(s, materials.add(m));

@@ -11,7 +11,7 @@ use super::QUAY;
 use crate::color::{mix, mul, rgba};
 use crate::surface::{Lod, Surface};
 use glam::Vec3;
-use nd_sim::livery::Paint;
+use nd_sim::livery::{Livery, Paint};
 
 fn hull() -> Hull {
     Hull {
@@ -51,7 +51,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         wood.beam(head, head + Vec3::new(0.10 * e, up, 0.0), 0.20, rgba(mul(p.wood, 1.05)));
     }
     h.floor(b.geo.part(Surface::Wood), 40, 0.0, 0.05, mul(p.wood, 0.85));
-    let rail_paint = Bulwark { high: 0.70, surface: Surface::Siding, grain: Grain::Up, paint: [cream, mix(p.body, cream, 0.4)], cap: p.wood, gates: &[-7.0], gate: 0.75, quay: QUAY, wood: p.wood, iron: p.trim };
+    let rail_paint = Bulwark { high: 0.70, surface: Surface::Siding, grain: Grain::Up, paint: [cream, mix(p.body, cream, 0.4)], cap: p.wood, gates: super::gates(Livery::Harbor), gate: 0.75, quay: QUAY, wood: p.wood, iron: p.trim };
     bulwark(&mut b, &h, &rail_paint);
     for s in [-1.0f32, 1.0] {
         // Fat white fenders on their ropes.

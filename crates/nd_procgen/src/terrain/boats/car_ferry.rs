@@ -29,7 +29,7 @@ const CASING: [f32; 2] = [5.62, 6.72];
 const PIECES: [[f32; 2]; 3] = [[-14.4, -12.2], [-7.0, 7.0], [12.2, 14.4]];
 /// Where people come aboard: by the gate toward the shore. The other end's is
 /// past the end of the pier.
-const GATE: f32 = 10.9;
+const GATE: f32 = -super::CAR_GATE;
 /// The middles of the lanes from the boat's.
 const LANES: [f32; 4] = [-4.15, -1.40, 1.40, 4.15];
 
@@ -94,7 +94,7 @@ pub(super) fn car_ferry(l: Livery, p: &Paint) -> BoatModel {
         chains(&mut b.geo, gate);
         casing(&mut b, s, p, pale, plates);
     }
-    scuppers(&mut b, &h, [-23.0, 25.0], 3.3, 0.44, RUST, p.body, 0x5C0);
+    scuppers(&mut b, &h, plates, [-23.0, 25.0], 3.3, 0.44, RUST, p.body, 0x5C0);
     for e in [-1.0f32, 1.0] {
         ramp(&mut b, &h, e, p, dark, plates);
         for s in [-1.0f32, 1.0] {
@@ -506,7 +506,7 @@ fn casing(b: &mut BoatModel, s: f32, p: &Paint, pale: Rgb, plates: Surface) {
         let mut stain = |n: u64, x: f32, y: f32, f: f32, long: f32| {
             let r = |k: u32| (n >> k & 63) as f32 / 63.0;
             let top = Vec3::new(x + 0.3 * r(0), y, mid + f * w * 0.5);
-            run(g.part(Surface::Matte), top, top - Vec3::Y * long * (0.5 + 0.5 * r(6)), Vec3::Z * f, 0.06 + 0.12 * r(12), dirt, pale);
+            run(g.part(Surface::Matte), |k| top - Vec3::Y * k * long * (0.5 + 0.5 * r(6)), Vec3::Z * f, 0.06 + 0.12 * r(12), dirt, pale);
         };
         for f in [-1.0f32, 1.0] {
             for k in 0..9u64 {

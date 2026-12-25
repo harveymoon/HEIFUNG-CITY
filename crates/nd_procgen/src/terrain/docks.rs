@@ -1,7 +1,7 @@
 //! [economy] Waterfront docks: moorings, pontoon layouts, the boats at a
 //! marina's berths (their meshes are `boats`'), and the homes' own jetties.
 
-use super::boats::{boat_look_mesh, BoatLook, SUPERYACHT};
+use super::boats::{boat_look_mesh, boat_size, gates, BoatLook, CAR_GATE, GANGWAY, SUPERYACHT};
 use super::*;
 
 /// Height of a marina's floating pontoon decks above the water.
@@ -93,6 +93,66 @@ pub fn dock_layout(port: &nd_sim::ports::Port, land: &nd_sim::landscape::Landsca
     out
 }
 
+/// How far in from the head of a ferry pier a gangway may come down on it:
+/// from every ferry that calls there, however it is built, as it lies there
+/// (`Port::ferry_quay`: the bow out).
+fn landings(port: &nd_sim::ports::Port) -> Vec<f32> {
+    let of = |kind: ShipKind, gates: &'static [f32]| {
+        let middle = (port.pier[1] - port.ferry_quay(boat_size(kind).0, 1.0).at).dot(port.seaward);
+        gates.iter().map(move |g| middle - g)
+    };
+    let mut out = Vec::new();
+    if port.kind.is_ferry() {
+        out.extend(nd_sim::livery::Livery::ALL.into_iter().flat_map(|l| of(ShipKind::Ferry, gates(l))));
+    }
+    if port.kind == PortKind::FerryTerminalLarge {
+        out.extend(of(ShipKind::CarFerry, &[CAR_GATE]));
+    }
+    out
+}
+
+/// The place nearest to `want` that is `clear` of all that is `taken`.
+fn nearest_clear(want: f32, clear: f32, taken: &[f32]) -> f32 {
+    let free = |at: &f32| taken.iter().all(|t| (at - t).abs() > clear - 1e-3);
+    let beside = taken.iter().flat_map(|t| [t - clear, t + clear]);
+    std::iter::once(want).chain(beside).filter(free).min_by(|a, b| (a - want).abs().total_cmp(&(b - want).abs())).unwrap_or(want)
+}
+
+/// What stands on a ferry pier under its shelter (`nd_sim::ports`), meters in
+/// from the pier's head: nothing where a gangway comes down.
+pub(super) struct Shelter {
+    /// The ends of its roof.
+    pub roof: [f32; 2],
+    /// The posts under it, the same along both sides.
+    pub posts: Vec<f32>,
+    /// The middles of the benches along one side.
+    pub benches: Vec<f32>,
+}
+
+/// Half a bench's length on a ferry pier.
+pub(super) const PIER_BENCH: f32 = 0.9;
+
+/// The shelter of the ferry pier of `port`.
+pub(super) fn shelter(port: &nd_sim::ports::Port) -> Shelter {
+    let len = port.pier[0].distance(port.pier[1]);
+    let [s0, s1] = nd_sim::ports::FERRY_SHELTER;
+    let (from, to) = (len * (1.0 - s1), len * (1.0 - s0));
+    let taken = landings(port);
+    let bays = ((to - from) / 4.0).ceil().max(1.0) as i32;
+    let bay = (to - from) / bays as f32;
+    let posts: Vec<f32> = (0..=bays).map(|k| nearest_clear(from + bay * k as f32, GANGWAY + 0.17, &taken)).collect();
+    let mut benches: Vec<f32> = Vec::new();
+    for k in 0..bays {
+        let want = from + bay * (k as f32 + 0.5);
+        let at = nearest_clear(want, GANGWAY + PIER_BENCH + 0.1, &taken);
+        if (at - want).abs() < bay * 0.5 && benches.last().is_none_or(|b| at - b > PIER_BENCH * 2.0 + 0.1) {
+            benches.push(at);
+        }
+    }
+    let ends = posts.iter().fold([from, to], |e, p| [e[0].min(p - 0.3), e[1].max(p + 0.3)]);
+    Shelter { roof: ends, posts, benches }
+}
+
 /// The heads of the bollards along both edges of a dock's pier, and along a
 /// fishing port's quay (world space): what the boats alongside are made fast
 /// to.
@@ -101,11 +161,12 @@ pub fn bollards(port: &nd_sim::ports::Port) -> Vec<glam::Vec3> {
     let [root, tip] = port.pier;
     let y = port.deck_height() + 0.6;
     let mut out = Vec::new();
+    let taken = landings(port);
     let mut along = |a: Vec2, b: Vec2, first: f32, step: f32| {
         let d = (b - a).normalize_or_zero();
         let across = Vec2::new(-d.y, d.x) * (width * 0.5 - 0.5);
         for k in 0..=((a.distance(b) - first) / step) as i32 {
-            let p = a + d * (first + k as f32 * step);
+            let p = b - d * nearest_clear(a.distance(b) - first - k as f32 * step, GANGWAY + 0.44, &taken);
             out.extend([p - across, p + across].map(|q| glam::Vec3::new(q.x, y, q.y)));
         }
     };
@@ -403,6 +464,30 @@ mod tests {
                     assert!(!meet(hull(*s), (m.pos, m.yaw, Vec2::new(l, b) * 0.5)), "{:?}: the sampan at {} is in a fishing boat's berth", port.kind, s.0);
                 }
                 assert!(all[..k].iter().all(|o| !meet(hull(*s), hull(*o))), "two sampans at {}", s.0);
+            }
+        }
+    }
+
+    /// Whatever ferry calls, nothing stands on the pier where its gangway
+    /// comes down, and there is something to sit on.
+    #[test]
+    fn a_gangway_comes_down_on_a_clear_pier() {
+        let (w, ids) = river(&[PortKind::FerryTerminal, PortKind::FerryTerminalLarge]);
+        for id in ids {
+            let mut port = w.ports.port_of(id).unwrap().clone();
+            // (Piers reach out to deep enough water.)
+            for reach in 0..30 {
+                port.pier[1] = port.pier[0] + port.seaward * (port.kind.pier().0 + reach as f32);
+                let len = port.pier[0].distance(port.pier[1]);
+                let (s, feet) = (shelter(&port), landings(&port));
+                let clear = |at: f32, half: f32| feet.iter().all(|f| (f - at).abs() > GANGWAY + half);
+                assert!(s.posts.iter().all(|p| clear(*p, 0.07) && *p > 0.1 && *p < len), "{:?}, {len} m: a post in a gangway's way", port.kind);
+                assert!(s.benches.iter().all(|b| clear(*b, PIER_BENCH)), "{:?}, {len} m: a bench in a gangway's way", port.kind);
+                assert!(s.benches.len() >= 2 && s.benches.windows(2).all(|p| p[1] - p[0] > PIER_BENCH * 2.0), "{:?}, {len} m: benches at {:?}", port.kind, s.benches);
+                assert!(s.posts.windows(2).all(|p| (0.5..8.0).contains(&(p[1] - p[0]))), "{:?}, {len} m: posts at {:?}", port.kind, s.posts);
+                assert!(s.posts.iter().all(|p| *p > s.roof[0] && *p < s.roof[1]));
+                let heads: Vec<f32> = bollards(&port).iter().map(|b| (port.pier[1] - Vec2::new(b.x, b.z)).dot(port.seaward)).collect();
+                assert!(heads.len() >= 6 && heads.iter().all(|b| clear(*b, 0.34)), "{:?}, {len} m: a bollard in a gangway's way", port.kind);
             }
         }
     }

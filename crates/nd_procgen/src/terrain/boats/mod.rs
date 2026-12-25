@@ -56,6 +56,29 @@ pub(super) const PIER: f32 = nd_sim::landscape::BANK_HEIGHT + nd_sim::ports::PIE
 pub(super) const QUAY: f32 = 28.0 * 0.14 + 2.5;
 pub(super) const CAR_QUAY: f32 = 54.0 * 0.14 + 2.5;
 
+/// Where a passenger ferry has its gates, however it is built: meters from
+/// its middle toward the bow, the same to either side.
+pub(super) fn gates(l: Livery) -> &'static [f32] {
+    match l {
+        Livery::Plain => &[-10.4],
+        Livery::Kowloon => &[-6.2, 6.2],
+        Livery::Harbor => &[-7.0],
+        Livery::Steam => &[-8.6],
+        Livery::Empire => &[-2.94, 2.94],
+        Livery::Glass => &[-8.75],
+        Livery::Solar => &[-7.4],
+        Livery::Neon => &[-10.6],
+        Livery::Patchwork => &[-5.2],
+    }
+}
+
+/// The car ferry's for those on foot, by the shore: its pier ends short of
+/// the other one.
+pub(super) const CAR_GATE: f32 = -10.9;
+
+/// Half a gangway's width.
+pub(super) const GANGWAY: f32 = 0.56;
+
 /// The passenger ferry.
 pub fn ferry(l: Livery) -> BoatModel {
     let p = &l.paint();

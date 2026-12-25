@@ -11,8 +11,11 @@ use super::QUAY;
 use crate::color::{mix, mul};
 use crate::surface::{Lod, Surface};
 use glam::Vec3;
-use nd_sim::livery::Paint;
+use nd_sim::livery::{Livery, Paint};
 use std::f32::consts::PI;
+
+/// What the hull is plated with.
+const SKIN: Surface = Surface::Rust;
 
 /// The upper deck's floor, its ceiling and the roof's top over the water.
 const UPPER: f32 = 3.42;
@@ -35,7 +38,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
 
     // ── the main deck ──
     h.floor(b.geo.part(Surface::Wood), 44, 0.0, 0.05, mul(p.wood, 0.72));
-    let w = Bulwark { high: 0.94, surface: Surface::Rust, grain: Grain::Up, paint: [green, inside], cap: mul(p.wood, 1.05), gates: &[-6.2, 6.2], gate: 0.75, quay: QUAY, wood: mul(p.wood, 1.1), iron: trim };
+    let w = Bulwark { high: 0.94, surface: Surface::Rust, grain: Grain::Up, paint: [green, inside], cap: mul(p.wood, 1.05), gates: super::gates(Livery::Kowloon), gate: 0.75, quay: QUAY, wood: mul(p.wood, 1.1), iron: trim };
     bulwark(&mut b, &h, &w);
     for s in [1.0f32, -1.0] {
         // Stout posts from the bulwark to the deck above, all along the
@@ -138,7 +141,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
 
 /// The skin in its colors, the strake with its tires.
 fn skin(b: &mut BoatModel, h: &Hull, p: &Paint) {
-    h.clad(b.geo.part(Surface::Rust), 44, &bands(h, mul(p.accent, 0.42), p.upper, p.body), Grain::Up, Wear { grime: 0.75, streak: RUST, seed: 0x6b6f_77 });
+    h.clad(b.geo.part(SKIN), 44, &bands(h, mul(p.accent, 0.42), p.upper, p.body), Grain::Up, Wear { grime: 0.75, streak: RUST, seed: 0x6b6f_77 });
     // The rubbing strake: a baulk of timber shod with rubber.
     fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 44, -0.27, 0.23, 0.105, mul(RUBBER, 1.4)));
     for s in [1.0f32, -1.0] {
@@ -153,7 +156,7 @@ fn skin(b: &mut BoatModel, h: &Hull, p: &Paint) {
         }
     }
     // What the scuppers have run down the paint.
-    scuppers(b, h, [-10.9, 12.5], 2.6, 0.28, RUST, p.body, 7);
+    scuppers(b, h, SKIN, [-10.9, 12.5], 2.6, 0.28, RUST, p.body, 7);
 }
 
 /// The engine's casing up through both decks, with the stairs at its ends.

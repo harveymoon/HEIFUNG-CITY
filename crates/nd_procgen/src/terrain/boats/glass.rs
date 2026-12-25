@@ -12,7 +12,7 @@ use crate::color::{mix, mul, rgba};
 use crate::mesh::MeshData;
 use crate::surface::{Geometry, Lod, Surface};
 use glam::Vec3;
-use nd_sim::livery::Paint;
+use nd_sim::livery::{Livery, Paint};
 
 const DECK: f32 = 1.42;
 /// The middle of each hull from the boat's.
@@ -85,7 +85,8 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
         rail(&mut b.geo, &fore, 1.02, 3, 1.9, p.trim, p.trim);
         let aft = deck.side(s, [-12.5, -9.6], 0.10, y0);
         rail(&mut b.geo, &aft, 1.02, 3, 1.5, p.trim, p.trim);
-        gangway(&mut b, Vec3::new(-8.75, y0, wide(-8.75) * s), 0.95, QUAY, super::PIER, p.trim, p.trim);
+        let gate = super::gates(Livery::Glass)[0];
+        gangway(&mut b, Vec3::new(gate, y0, wide(gate) * s), 0.95, QUAY, super::PIER, p.trim, p.trim);
         life_ring(&mut b.geo, Vec3::new(-7.72, foot + 1.0, 2.3 * s), -Vec3::X);
         for x in [-11.6f32, -10.2, 0.0, 4.4, 6.9] {
             stand(&mut b, Vec3::new(x, y0, if x < -9.0 { 3.35 } else { deck.half(x) - 0.30 } * s), Vec3::Z * s);

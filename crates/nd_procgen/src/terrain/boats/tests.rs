@@ -196,6 +196,10 @@ fn the_gangway_reaches_the_pier() {
             let Some((_, g)) = c.boat.at_times.iter().find(|(w, _)| *w == When::Alongside(side)) else { panic!("the {} has no gangway to {side:?}", c.name) };
             let foot = meshes(g).flat_map(|m| &m.positions).map(|p| Vec3::from(*p)).filter(|p| p.z * side.sign() > quay + 0.3).map(|p| p.y).fold(f32::MAX, f32::min);
             assert!((foot - PIER).abs() < 0.1, "the {}'s gangway to {side:?} ends at {foot:.2} m, the pier's deck is at {PIER}", c.name);
+            // At its gates, which the pier keeps clear of posts and benches.
+            let gates = if c.kind == ShipKind::Ferry { gates(Livery::ALL.into_iter().find(|l| c.name.starts_with(l.key())).unwrap()) } else { &[CAR_GATE] };
+            let feet: Vec<f32> = meshes(g).flat_map(|m| &m.positions).filter(|p| p[2] * side.sign() > quay).map(|p| p[0]).collect();
+            assert!(!feet.is_empty() && feet.iter().all(|x| gates.iter().any(|g| (x - g).abs() < GANGWAY + 0.05)), "the {}'s gangway to {side:?} is not at its gates", c.name);
             let x = meshes(g).flat_map(|m| &m.positions).map(|p| p[0]).fold(f32::MIN, f32::max);
             assert!(x < tip - 0.5, "the {}'s gangway is {x:.1} m out, the pier ends at {tip:.1}", c.name);
             assert!(c.boat.places_for(Post::Gangway(side)).count() >= 1, "nobody at the {}'s gangway to {side:?}", c.name);

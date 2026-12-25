@@ -12,7 +12,7 @@ use crate::color::{mul, rgba};
 use crate::hash::hash2;
 use crate::surface::Surface;
 use glam::{Vec2, Vec3};
-use nd_sim::livery::Paint;
+use nd_sim::livery::{Livery, Paint};
 use std::f32::consts::{PI, TAU};
 
 const UPPER: f32 = 3.66;
@@ -67,7 +67,7 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     paint.extend([(At::Deck(-0.30), p.body), (At::Deck(-0.30), p.canvas), (At::Deck(0.0), p.canvas)]);
     h.clad(b.geo.part(Surface::Trim), 38, &paint, Grain::Up, Wear { grime: 0.5, streak: DAMP, seed: 0x4E0 });
     fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 38, -0.34, 0.08, 0.085, p.trim));
-    let rim = Bulwark { high: 0.62, surface: Surface::Trim, grain: Grain::Along, paint: [p.body, p.upper], cap: p.wood, gates: &[-10.6], gate: 0.75, quay: QUAY, wood: p.wood, iron: p.trim };
+    let rim = Bulwark { high: 0.62, surface: Surface::Trim, grain: Grain::Along, paint: [p.body, p.upper], cap: p.wood, gates: super::gates(Livery::Neon), gate: 0.75, quay: QUAY, wood: p.wood, iron: p.trim };
     bulwark(&mut b, &h, &rim);
     h.floor(b.geo.part(Surface::Wood), 38, 0.0, 0.04, mul(p.wood, 0.9));
     for s in [1.0f32, -1.0] {

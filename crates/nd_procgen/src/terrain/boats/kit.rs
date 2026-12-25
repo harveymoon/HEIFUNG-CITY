@@ -509,7 +509,7 @@ pub(super) fn gangway(b: &mut BoatModel, rim: Vec3, hand: f32, quay: f32, pier: 
     let g = b.when(When::Alongside(side));
     let a = Vec3::new(rim.x, rim.y + 0.05, rim.z - s * 0.45);
     let e = Vec3::new(rim.x, pier + 0.06, s * (quay + 0.75));
-    let w = 0.56;
+    let w = super::GANGWAY;
     let m = g.part(Surface::Wood);
     m.slab(a, e, w * 2.0, 0.06, rgba(wood));
     let m = g.part(Surface::Trim);
@@ -569,10 +569,10 @@ pub(super) fn helm(b: &mut BoatModel, at: Vec3, yaw: f32, wood: Rgb, paint: Rgb)
     b.places.push(Place { at, yaw, post: Post::Helm });
 }
 
-/// Rust, soot or damp run down a wall from `top`: a streak `len` long that
-/// fades into the paint `on`.
-pub(super) fn run(m: &mut MeshData, top: Vec3, down: Vec3, out: Vec3, wide: f32, dirt: Rgb, on: Rgb) {
+/// Rust, soot or damp run down a side: a streak that fades into the paint
+/// `on`. `at` is the side from the streak's top (0) to its end (1).
+pub(super) fn run(m: &mut MeshData, at: impl Fn(f32) -> Vec3, out: Vec3, wide: f32, dirt: Rgb, on: Rgb) {
     let along = Vec3::Y.cross(out).normalize_or(Vec3::X);
-    let rows: Vec<Vec<Vec3>> = [1.0f32, 0.45, 0.0].iter().map(|t| [-1.0f32, 0.0, 1.0].iter().map(|k| top.lerp(down, *t) + along * wide * *k * (1.0 - 0.55 * t) + out * 0.007).collect()).collect();
-    sheet(m, &rows, Grain::Up, |_| out, |_, r, c| if c == 1 { mix(on, dirt, [0.0, 0.55, 0.85][r]) } else { on });
+    let rows: Vec<Vec<Vec3>> = [1.0f32, 0.72, 0.45, 0.2, 0.0].iter().map(|t| [-1.0f32, 0.0, 1.0].iter().map(|k| at(*t) + along * wide * *k * (1.0 - 0.55 * t) + out * 0.007).collect()).collect();
+    sheet(m, &rows, Grain::Up, |_| out, |_, r, c| if c == 1 { mix(on, dirt, [0.0, 0.30, 0.55, 0.72, 0.85][r]) } else { on });
 }

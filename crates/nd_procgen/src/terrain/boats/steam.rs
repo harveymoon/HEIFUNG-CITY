@@ -11,8 +11,11 @@ use super::QUAY;
 use crate::color::{mix, mul, rgba};
 use crate::surface::{Lod, Surface};
 use glam::Vec3;
-use nd_sim::livery::Paint;
+use nd_sim::livery::{Livery, Paint};
 use std::f32::consts::PI;
+
+/// What the hull is plated with.
+const SKIN: Surface = Surface::Rust;
 
 const PROMENADE: f32 = 3.22;
 const WHEEL: Wheel = Wheel { axle: Vec3::new(0.4, 1.35, 0.0), r: 2.45, out: [2.92, 3.94] };
@@ -45,12 +48,12 @@ pub(super) fn ferry(p: &Paint) -> BoatModel {
     let mut paint = bands(&h, mul(p.accent, 0.5), cream, p.body);
     paint.truncate(paint.len() - 2);
     paint.extend([(At::Deck(-0.20), p.body), (At::Deck(-0.20), GOLD), (At::Deck(-0.13), GOLD), (At::Deck(-0.13), p.body), (At::Deck(0.0), p.body)]);
-    h.clad(b.geo.part(Surface::Rust), 40, &paint, Grain::Up, Wear { grime: 0.85, streak: RUST, seed: 0x57EA });
+    h.clad(b.geo.part(SKIN), 40, &paint, Grain::Up, Wear { grime: 0.85, streak: RUST, seed: 0x57EA });
     fitted(&mut b.geo, Surface::Trim, |m| h.strake(m, 40, -0.10, 0.12, 0.09, p.trim));
-    scuppers(&mut b, &h, [-10.0, 11.5], 2.7, 0.22, RUST, p.body, 0x57);
+    scuppers(&mut b, &h, SKIN, [-10.0, 11.5], 2.7, 0.22, RUST, p.body, 0x57);
     rivets(&mut b, &h, mul(p.body, 1.9));
     h.floor(b.geo.part(Surface::Wood), 40, 0.0, 0.05, mul(p.wood, 0.85));
-    let rim = Bulwark { high: 0.78, surface: Surface::Rust, grain: Grain::Up, paint: [p.body, mix(p.body, cream, 0.75)], cap: p.wood, gates: &[-8.6], gate: 0.75, quay: QUAY, wood: p.wood, iron: p.trim };
+    let rim = Bulwark { high: 0.78, surface: Surface::Rust, grain: Grain::Up, paint: [p.body, mix(p.body, cream, 0.75)], cap: p.wood, gates: super::gates(Livery::Steam), gate: 0.75, quay: QUAY, wood: p.wood, iron: p.trim };
     bulwark(&mut b, &h, &rim);
     for s in [-1.0f32, 1.0] {
         paddle_box(&mut b, s, &WHEEL, p);
