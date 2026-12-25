@@ -1311,14 +1311,16 @@ impl World {
         }
         let by = (q - p).dot(right);
         let end = side + by;
-        // (No further out than the next car leaves room.)
-        let free = |k: &f32| {
-            let there = base + right * (end + k.copysign(by));
+        // (No further out, nor back, than up to the next car.)
+        let free = |out: f32, back: f32| {
+            let there = base + right * (end + out.copysign(by)) - stride.dir * back;
             around(there) == there
         };
-        let out = (1..=8).map(|k| k as f32 / 8.0 * AROUND_A_CAR).take_while(free).last().unwrap_or(0.0);
+        let steps = |most: f32| (1..=8).map(move |k| k as f32 / 8.0 * most);
+        let out = steps(AROUND_A_CAR).take_while(|&k| free(k, 0.0)).last().unwrap_or(0.0);
+        let most = steps((stride.back - back).clamp(0.0, crate::standing::BACK_MAX)).take_while(|&k| free(0.0, k) && free(out, k)).last().unwrap_or(0.0);
         let span = if by > 0.0 { (end, end + out) } else { (end - out, end) };
-        let (side, more, inside) = room.way_past(&Stride { base, side: end, room: span, back: stride.back - back, ..*stride }, &mut feet.beside);
+        let (side, more, inside) = room.way_past(&Stride { base, side: end, room: span, back: most, ..*stride }, &mut feet.beside);
         (side, back + more, inside)
     }
 
