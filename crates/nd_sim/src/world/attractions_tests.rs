@@ -407,6 +407,51 @@ fn townsfolk_spend_an_afternoon_at_a_landmark_and_pay_at_the_door() {
     assert_ne!(w.choose_place(cid, LandUse::Park, false), Some(zoo), "the zoo shuts at six");
 }
 
+/// [r45-crowd] Nobody sets out for a landmark in the open when it rains, whoever
+/// was on the way or there goes home, and a day out is somewhere indoors then,
+/// no further than a park would be. (With every park left out, all of a rainy
+/// Hong Kong rode to the observatory, its one landmark, 3 km away.)
+#[test]
+fn in_the_rain_a_day_out_is_indoors_and_near() {
+    let (mut w, zoo) = visited_town();
+    let lot = home_lot(&w, Vec2::new(200.0, -30.0));
+    let museum = w.place_building(landmark(ServiceKind::ArtMuseum), w.lots[lot].center).expect("a museum");
+    finish_all(&mut w);
+    w.buildings[museum].jobs = 0;
+    w.buildings[zoo].jobs = 0;
+    w.clock = crate::clock::SimClock::starting_at(3, 13, 0);
+    let from = |w: &World, id: BuildingId| w.building_entrance(id).unwrap();
+    let new = |w: &mut World, k: u64, at: Vec2| w.citizens.insert(crate::citizens::Citizen::newcomer(format!("Visitor {k}"), 500 + k, 30, None, None, at, 0));
+    // Two crowds: one lives by the museum, the other further from it than
+    // anybody goes for a park.
+    let near: Vec<_> = (0..12).map(|k| { let at = from(&w, museum) + Vec2::new(12.0, 0.0); new(&mut w, k, at) }).collect();
+    let far: Vec<_> = (12..24).map(|k| new(&mut w, k, Vec2::new(-320.0, 8.0))).collect();
+    assert!(from(&w, museum).distance(Vec2::new(-320.0, 8.0)) > 500.0);
+    let picks = |w: &mut World, who: &[crate::citizens::CitizenId]| -> Vec<Option<BuildingId>> { who.iter().map(|id| w.choose_place(*id, LandUse::Park, false)).collect() };
+    let (dry, dry_far) = (picks(&mut w, &near), picks(&mut w, &far));
+    assert!(dry.contains(&Some(museum)) && dry_far.contains(&Some(zoo)), "on a dry day they go to both: {dry:?} {dry_far:?}");
+    let on_the_way = far[0];
+    w.travel_to(on_the_way, Some(zoo), crate::citizens::Purpose::Visit(LandUse::Park));
+    let inside = far[1];
+    w.citizens[inside].activity = Activity::Visiting(zoo);
+    let indoors = near[0];
+    w.citizens[indoors].activity = Activity::Visiting(museum);
+
+    // (It never rains on the test town's desert.)
+    w.weather.climate = crate::landscape::Climate::Temperate;
+    w.weather.cloud = 0.95;
+    for _ in 0..25 {
+        w.clock.advance();
+        w.pack_up();
+    }
+    assert!(!matches!(w.citizens[on_the_way].activity, Activity::Traveling { to: Some(b), .. } if b == zoo), "they turned around");
+    assert!(!matches!(w.citizens[inside].activity, Activity::Visiting(_)), "the zoo empties");
+    assert!(matches!(w.citizens[indoors].activity, Activity::Visiting(b) if b == museum), "the museum does not");
+    let (wet, wet_far) = (picks(&mut w, &near), picks(&mut w, &far));
+    assert!(wet.contains(&Some(museum)) && wet.iter().flatten().all(|b| *b == museum), "the museum around the corner: {wet:?}");
+    assert!(wet_far.iter().all(|b| b.is_none()), "nobody crosses town in the rain: {wet_far:?}");
+}
+
 #[test]
 fn tourists_come_to_see_a_landmark_and_are_counted() {
     let (mut w, zoo) = visited_town();
@@ -436,7 +481,7 @@ fn tourists_come_to_see_a_landmark_and_are_counted() {
         next_tick: u64::MAX,
         sights: 0,
         commuter: None,
-            passed: 0,
+        passed: 0,
     });
     w.tourist_leg(tid, Goal::Sight(AttractionKind::Zoo), sight.pos);
     let mut minds = IdleMind;

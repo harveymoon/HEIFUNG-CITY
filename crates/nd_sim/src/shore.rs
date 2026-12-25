@@ -118,6 +118,20 @@ pub fn umbrellas_down(hour: f32) -> bool {
     !(UMBRELLAS_UP..UMBRELLAS_DOWN).contains(&h)
 }
 
+/// [r45-crowd] The towel spots of a beach in the order they are taken, the last
+/// of them the first packed away again: `n` spots, by its building's seed.
+pub fn towel_order(n: usize, seed: u64) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|i| mix(seed ^ 0x7031, *i as u64));
+    order
+}
+
+/// How many of them have their towel out, `packed` quarters of all packed away
+/// (`World::sand_packed`).
+pub fn towels_out(n: usize, packed: u8) -> usize {
+    n * (4 - packed.min(4) as usize) / 4
+}
+
 /// [r31-island] (PT31-8) After dusk: nobody stays on the sand but a
 /// bonfire group or two (and walkers passing along the boardwalk).
 pub fn beach_dark(hour: f32) -> bool {

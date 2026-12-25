@@ -613,23 +613,23 @@ impl World {
         at
     }
 
-    /// Where a walker who cannot cross yet waits at the end `kerb` of
+    /// Where a walker who cannot cross yet waits at the end `curb` of
     /// crossing `cr`: where they stand already (`kept`), closing up when room
     /// opens well nearer the crossing; else the first free place within
     /// `reach`; else, with none left, as near to where they are as there is
     /// room.
-    pub(super) fn curb_place(&mut self, id: CitizenId, cr: u32, kerb: Vec2, from: Vec2, kept: bool, reach: f32) -> Vec2 {
+    pub(super) fn curb_place(&mut self, id: CitizenId, cr: u32, curb: Vec2, from: Vec2, kept: bool, reach: f32) -> Vec2 {
         let me = standing::who(id);
         let a = self.walk.crossings.get(cr as usize).and_then(|c| self.walk.nodes.get(c.a as usize)).map(|n| n.pos);
-        let spot = Spot::Curb(cr, (a != Some(kerb)) as u8);
+        let spot = Spot::Curb(cr, (a != Some(curb)) as u8);
         if kept && self.with_table(spot, |w, t| t.holds(w, from) && w.peds.room.nobody_stands(from, t.level, me)).unwrap_or(false) {
-            let far = from.distance(kerb);
+            let far = from.distance(curb);
             if far < CLOSE_UP_FROM || (self.clock.tick + me) % CLOSE_UP_TICKS != 0 {
                 return from;
             }
-            return self.free_place(spot, me, from, reach).filter(|p| p.distance(kerb) + CLOSE_UP_BY < far).unwrap_or(from);
+            return self.free_place(spot, me, from, reach).filter(|p| p.distance(curb) + CLOSE_UP_BY < far).unwrap_or(from);
         }
-        let level = self.walk.crossings.get(cr as usize).map_or(0.0, |c| self.street_level(c.segment, kerb));
+        let level = self.walk.crossings.get(cr as usize).map_or(0.0, |c| self.street_level(c.segment, curb));
         let here = Spot::around(from, level);
         let stays = |w: &World, t: &mut Table| (t.holds(w, from) && w.peds.room.nobody_stands(from, level, me)).then_some(from);
         self.free_place(spot, me, from, reach).or_else(|| self.with_table(here, stays)?).or_else(|| self.free_place(here, me, from, reach)).unwrap_or(from)

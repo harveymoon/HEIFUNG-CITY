@@ -383,6 +383,12 @@ impl ServiceKind {
         matches!(self, ServiceKind::GrandPark | ServiceKind::Zoo | ServiceKind::BotanicalGarden | ServiceKind::Pier | ServiceKind::AmusementPark)
     }
 
+    /// [r45-crowd] A landmark seen out in the open, not in the rain then: one
+    /// with grounds, and the observatory (its terrace, and the sky).
+    pub fn in_the_open(self) -> bool {
+        self.has_grounds() || self == ServiceKind::Observatory
+    }
+
     /// [attractions] An afternoon out (citizens' park trips find it).
     /// [r25-viewdeck] The observatory too: its terrace and city viewers
     /// draw people up the hill from when it opens (14:00), not only the

@@ -61,17 +61,18 @@ impl World {
 
     /// [r45-crowd] The place of `id` side by side with those who set off with
     /// them, to the right of the middle, and half the width they all take
-    /// (`Walker::abreast`).
-    pub(in crate::world) fn place_abreast(&self, id: CitizenId) -> (f32, f32) {
+    /// (`Walker::abreast`). And the one whose line of the way they all keep to
+    /// (each on their own, two friends walked up to two meters apart).
+    pub(in crate::world) fn place_abreast(&self, id: CitizenId) -> (CitizenId, (f32, f32)) {
         let with = &self.social.walking_with;
-        let Some((f, _)) = with.get(&id) else { return (0.0, 0.0) };
+        let Some((f, _)) = with.get(&id) else { return (id, (0.0, 0.0)) };
         // The one the others go with (of two, whichever comes first).
         let goes_with = |who: CitizenId| with.iter().filter(move |(_, (l, _))| *l == who).count();
         let lead = if goes_with(id) > 1 || (goes_with(*f) <= 1 && id < *f) { id } else { *f };
         let all: Vec<CitizenId> = std::iter::once(lead).chain(with.iter().filter(|(who, (l, _))| *l == lead && **who != lead).map(|(who, _)| *who)).collect();
         let half = (all.len() - 1) as f32 * crate::pedestrians::TOGETHER * 0.5;
         let place = all.iter().position(|x| *x == id).unwrap_or(0) as f32 * crate::pedestrians::TOGETHER - half;
-        (place, half)
+        (lead, (place, half))
     }
 
     pub(in crate::world) fn encounters(&mut self) {

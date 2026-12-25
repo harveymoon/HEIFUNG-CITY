@@ -450,9 +450,9 @@ pub(super) fn path_runs(world: &World) -> Vec<Run> {
         }
         // [walk-crossings] A raised path that comes down onto a street ends
         // on its pavement, not out in the middle of the road (G12): the deck
-        // stops at the back of the kerb, where the walkers step off.
-        // [r45-raised] Its whole width does: where it came down at a slant, a
-        // corner of it stood out over the lanes.
+        // stops at the back of the curb, where the walkers step off
+        // (`path_foot`). [r45-raised] Its whole width does: where it came down
+        // at a slant, a corner of it stood out over the lanes.
         if !closed {
             let ends = [(0usize, 1usize), (pts.len() - 1, pts.len() - 2)];
             for (e, (i, j)) in ends.into_iter().enumerate() {
@@ -1429,7 +1429,7 @@ pub(super) fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, con
                 // roof on posts over the middle of the pier, benches along
                 // the side away from the boat, a lamp under the roof; the
                 // queue for the gangway forms along the boat's side
-                // (`nd_sim::standing::ferry_queue_spots`).
+                // (`nd_sim::standing::queue_place`).
                 // [r46-boats] Nothing of it stands where a gangway comes down.
                 let shelter = shelter(port);
                 let [a, b] = shelter.roof.map(|t| tip - along * t);

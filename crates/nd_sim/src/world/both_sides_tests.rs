@@ -69,12 +69,24 @@ fn a_streets_walkers_take_both_of_its_sidewalks() {
 
 /// Two friends set off from the same door for the park, 600 m on: a step
 /// apart, one beside the other, most of the way (they used to walk one inside
-/// the other or one behind the other, each at the pace of the slower).
+/// the other or one behind the other, each at the pace of the slower). So do
+/// two who, alone, would walk at either edge of the sidewalk.
 #[test]
 fn friends_walk_side_by_side() {
-    let (mut w, park) = long_street();
+    let (city, park) = long_street();
+    let who_keeps = |r: std::ops::Range<f32>| (1..).find(|&s| r.contains(&super::pedestrians::keep_of(s))).unwrap();
+    let (left, right) = (who_keeps(-0.2..-0.15), who_keeps(1.0..1.05));
+    for seeds in [[left, right], [right, left], [right, right]] {
+        walk_side_by_side(city.clone(), park, seeds);
+    }
+}
+
+fn walk_side_by_side(mut w: World, park: BuildingId, seeds: [u64; 2]) {
     let home = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Residential).map(|(id, _)| id).next().expect("a home");
     let two: Vec<CitizenId> = w.citizens.keys().take(2).collect();
+    for (&id, seed) in two.iter().zip(seeds) {
+        w.citizens[id].seed = seed;
+    }
     for c in w.citizens.values_mut() {
         c.next_decision_tick = u64::MAX;
         c.owns_bike = false;
@@ -104,6 +116,6 @@ fn friends_walk_side_by_side() {
         beside += (rel.dot(dir).abs() < 1.2 && (0.5..1.2).contains(&rel.perp_dot(dir).abs())) as u32;
         assert!(rel.length() > 0.4, "one inside the other at {}", a.pos);
     }
-    assert!(minutes > 30, "a walk of {minutes} minutes");
-    assert!(beside * 10 >= minutes * 8, "side by side {beside} of {minutes} minutes");
+    assert!(minutes > 30, "{seeds:?}: a walk of {minutes} minutes");
+    assert!(beside * 10 >= minutes * 8, "{seeds:?}: side by side {beside} of {minutes} minutes");
 }

@@ -14,7 +14,7 @@
 
 use super::stand_ins::{self, Someone};
 use super::*;
-use nd_procgen::buildings::shore::{packed_away, shore_look, spread_at, Spread, LOUNGER_TOP};
+use nd_procgen::buildings::shore::{shore_look, spread_at, Spread, LOUNGER_TOP};
 use nd_procgen::people::{person_key, Duty, PersonKey, Stance};
 use nd_sim::world::benches::seat_key;
 
@@ -40,11 +40,12 @@ pub(super) struct Bather {
 
 /// The stand-ins for one lot of sand: `n` of them on the towel `spots`
 /// (centre, yaw) in hash order, none on a spot within [`TAKEN`] of a real
-/// sitter's seat. Pure, for the test.
-pub(super) fn bathers_on(spots: &[(SVec2, f32)], taken: &[SVec2], n: usize, seed: u64, sea: SVec2) -> Vec<Bather> {
-    let order = nd_procgen::buildings::shore::towel_order(spots.len(), seed);
+/// sitter's seat, nor where the towel is `packed` away (quarters of them).
+/// Pure, for the test.
+pub(super) fn bathers_on(spots: &[(SVec2, f32)], taken: &[SVec2], packed: u8, n: usize, seed: u64, sea: SVec2) -> Vec<Bather> {
+    let order = nd_sim::shore::towel_order(spots.len(), seed);
     let mut out = Vec::new();
-    for i in order {
+    for i in order.into_iter().take(nd_sim::shore::towels_out(spots.len(), packed)) {
         if out.len() >= n.min(MAX_PER_LOT) {
             break;
         }
@@ -56,7 +57,7 @@ pub(super) fn bathers_on(spots: &[(SVec2, f32)], taken: &[SVec2], n: usize, seed
         let age = 16 + (h % 50) as u8;
         let class = nd_sim::Tier::ALL[((h >> 8) % 3) as usize];
         let look = nd_sim::looks::Appearance::of_seed(h, age, class);
-        let lounger = spread_at(p).0 == Spread::Lounger;
+        let lounger = spread_at(p, packed).0 == Spread::Lounger;
         let lying = lounger || (h >> 16) % 5 < 3;
         let key = PersonKey { duty: Duty::Swim, stance: if lying { Stance::Lie } else { Stance::Ground }, ..person_key(&look, age, class, false) };
         // The towel runs along `along`; the old figure's head lay at its
@@ -79,22 +80,16 @@ pub(super) fn bather_transform(b: &Bather, ground: f32) -> Transform {
 /// [r45-people] Those of the sim's people whose seat on a beach by day is a
 /// lounger (the middle one of a spot's three seats), and how high its top is.
 pub(super) fn on_loungers(w: &nd_sim::World) -> Vec<(CitizenId, f32)> {
-    let packed = w.sand_packed();
-    if packed >= 4 {
+    // (In the rain there are none: `spread_at`.)
+    if w.sand_packed() > 0 {
         return Vec::new();
     }
     let on = |(key, seat): (&nd_sim::world::benches::SeatKey, &nd_sim::world::benches::Seat)| {
         let nd_sim::Activity::Sitting { park, at } = w.citizens.get(seat.who)?.activity else { return None };
         let b = w.buildings.get(park)?;
         let lot = w.lots.get(b.lot)?;
-        let there = seat.bench == *key && seat_key(at) == *key && lot.shore.beach && spread_at(at).0 == Spread::Lounger;
-        // [r45-crowd] In the rain some of them are stacked already.
-        let out = || {
-            let spots = &lot.park.as_ref()?.benches;
-            let i = spots.iter().position(|s| seat_key(s.0) == *key)?;
-            (packed == 0 || !packed_away(spots.len(), b.seed, packed)[i]).then_some((seat.who, w.lot_pad(b.lot) + LOUNGER_TOP + 0.02))
-        };
-        there.then(out).flatten()
+        let there = seat.bench == *key && seat_key(at) == *key && lot.shore.beach && spread_at(at, 0).0 == Spread::Lounger;
+        there.then(|| (seat.who, w.lot_pad(b.lot) + LOUNGER_TOP + 0.02))
     };
     w.seats.taken.iter().filter_map(on).collect()
 }
@@ -156,7 +151,7 @@ pub(super) fn sync_beach_crowd(mut commands: Commands, sim: Res<Sim>, time: Res<
             }
             let Some(park) = lot.park.as_ref() else { continue };
             let ground = w.lot_pad(b.lot);
-            for bather in bathers_on(&park.benches, seats.get(&bid).unwrap_or(&none), look.bathers as usize, b.seed, lot.shore.seaward) {
+            for bather in bathers_on(&park.benches, seats.get(&bid).unwrap_or(&none), look.packed, look.bathers as usize, b.seed, lot.shore.seaward) {
                 out.push((Someone::new(bather.key, bather.stature, bather.seed), bather_transform(&bather, ground)));
             }
         }
@@ -178,18 +173,20 @@ mod tests {
     fn stand_ins_keep_off_the_real_sitters_towels() {
         let spots = towels();
         let taken = vec![spots[3].0, spots[17].0 + SVec2::new(0.3, -0.2)];
-        let a = bathers_on(&spots, &taken, 25, 9, SVec2::Y);
+        let a = bathers_on(&spots, &taken, 0, 25, 9, SVec2::Y);
         assert_eq!(a.len(), 25);
-        assert_eq!(a, bathers_on(&spots, &taken, 25, 9, SVec2::Y));
+        assert_eq!(a, bathers_on(&spots, &taken, 0, 25, 9, SVec2::Y));
         for b in &a {
             assert!(taken.iter().all(|t| t.distance(b.at) >= TAKEN), "a stand-in on a real sitter's towel at {}", b.at);
             assert_eq!(b.key.duty, Duty::Swim);
         }
         // Never more than the free towels.
-        assert_eq!(bathers_on(&spots, &taken, 500, 9, SVec2::Y).len(), spots.len() - 2);
+        assert_eq!(bathers_on(&spots, &taken, 0, 500, 9, SVec2::Y).len(), spots.len() - 2);
+        // [r45-crowd] In a drizzle only where a towel is still out.
+        assert_eq!(bathers_on(&spots, &[], 3, 500, 9, SVec2::Y).len(), spots.len() / 4);
         assert!(a.iter().any(|b| b.lying) && a.iter().any(|b| !b.lying));
         // Whoever has a lounger lies on it.
-        assert!(a.iter().any(|b| b.up > 0.0) && a.iter().all(|b| (b.up > 0.0) == (spread_at(b.at).0 == Spread::Lounger) && (b.lying || b.up == 0.0)));
+        assert!(a.iter().any(|b| b.up > 0.0) && a.iter().all(|b| (b.up > 0.0) == (spread_at(b.at, 0).0 == Spread::Lounger) && (b.lying || b.up == 0.0)));
     }
 
     /// Lying: on their back (the face up), the head toward `dir`, the middle of
@@ -197,7 +194,7 @@ mod tests {
     #[test]
     fn a_lying_bather_is_on_their_back_along_the_towel() {
         let spots = towels();
-        let b = bathers_on(&spots, &[], 40, 3, SVec2::Y).into_iter().find(|b| b.lying && b.up == 0.0).expect("someone lying");
+        let b = bathers_on(&spots, &[], 0, 40, 3, SVec2::Y).into_iter().find(|b| b.lying && b.up == 0.0).expect("someone lying");
         let t = bather_transform(&b, 2.0);
         let m = nd_procgen::people::person_mesh(&b.key);
         let p: Vec<Vec3> = m.positions.iter().map(|p| t.transform_point(Vec3::from(*p))).collect();

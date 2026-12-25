@@ -161,7 +161,7 @@ impl GroundSteps {
 /// sidewalk at `gz`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpiralFlight {
-    pub centre: Vec2,
+    pub center: Vec2,
     pub along: Vec2,
     pub out: Vec2,
     pub z: f32,
@@ -179,7 +179,7 @@ impl SpiralFlight {
     /// The share of the way down someone at `p` is, on the turn nearest
     /// `about` (it goes around more than once).
     fn share(&self, p: Vec2, about: f32) -> f32 {
-        let q = p - self.centre;
+        let q = p - self.center;
         let turn = q.dot(self.along).atan2(q.dot(self.out)) / (SPIRAL_TURNS * std::f32::consts::TAU);
         let once = 1.0 / SPIRAL_TURNS;
         turn + ((about - turn) / once).round() * once
@@ -396,7 +396,7 @@ impl Stair {
     /// These stairs as a spiral from the paving of a deck at `z` to the
     /// sidewalk at `gz`.
     pub fn spiral(&self, z: f32, gz: f32) -> SpiralFlight {
-        SpiralFlight { centre: self.centre, along: self.along, out: self.out, z: z + DECK_PAVING, gz }
+        SpiralFlight { center: self.center, along: self.along, out: self.out, z: z + DECK_PAVING, gz }
     }
 }
 

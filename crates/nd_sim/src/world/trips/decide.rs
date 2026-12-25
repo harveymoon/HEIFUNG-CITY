@@ -455,7 +455,8 @@ impl World {
         // [r45-crowd] Not in somebody's yard: where the building fills its
         // lot, that is inside its walls (they stood there until their next
         // idea). Nor in a park or on a beach in the rain.
-        let keep_off = |l: LotId| self.lots.get(l).is_some_and(|l| if l.park.is_some() { self.too_wet_out(l.shore.beach) } else { l.building.is_some() });
+        let sits_out = self.sits_out(seed);
+        let keep_off = |l: LotId| self.lots.get(l).is_some_and(|l| if l.park.is_some() { !sits_out } else { l.building.is_some() });
         let picked = (0..WANDER_CANDIDATES * 4).map(|k| {
             let h = crate::hash::mix2_salted(seed ^ draw, k, 0x3a7d_e7);
             (h, near[(h % near.len() as u64) as usize])

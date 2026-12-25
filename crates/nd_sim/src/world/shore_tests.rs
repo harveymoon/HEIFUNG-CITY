@@ -894,17 +894,51 @@ fn a_storm_clears_the_sand_and_people_come_back_little_by_little() {
     assert!(w.parks.under_roofs.is_empty(), "the last have left the footbridge");
 }
 
-/// [r45-crowd] In light rain most pack up, a few stay under an umbrella.
+/// [r45-crowd] In light rain most pack up, a few stay, each on one of the towels
+/// that are still out (they sat on the bare sand: theirs were packed away). The
+/// few who don't mind it come all the same, and take one of those towels, and
+/// nobody sends them home on the way; everybody else stays away.
 #[test]
 fn in_a_drizzle_a_few_stay_on_the_sand() {
     let (mut w, _, beach) = beach_behind(LandUse::Park);
+    let (bid, _) = w.beach_on(beach).expect("the beach");
     let sitters = lie_on_the_sand(&mut w, beach, None, 0);
+    let seed = w.buildings[bid].seed;
+    let towels = |w: &World| -> Vec<Vec2> {
+        let spots = &w.lots[beach].park.as_ref().unwrap().benches;
+        crate::shore::towel_order(spots.len(), seed).into_iter().take(crate::shore::towels_out(spots.len(), w.sand_packed())).map(|i| spots[i].0).collect()
+    };
     // (It never rains on the test town's desert.)
     w.weather.climate = crate::landscape::Climate::Temperate;
     w.weather.cloud = 0.68;
-    let gone = minutes_of_packing(&mut w, &sitters, 25);
+    let mut gone = Vec::new();
+    for _ in 0..25 {
+        gone.extend(minutes_of_packing(&mut w, &sitters, 1));
+        let out = towels(&w);
+        assert!(on_the_sand(&w, &sitters).iter().all(|id| out.contains(&w.citizens[*id].pos)), "everybody has a towel");
+    }
     let left = on_the_sand(&w, &sitters).len();
     assert!(left >= 1 && left * 3 < sitters.len(), "{left} of {} stay: {gone:?}", sitters.len());
     minutes_of_packing(&mut w, &sitters, 60);
     assert_eq!(on_the_sand(&w, &sitters).len(), left, "they don't mind it");
+    // Newcomers.
+    w.weather.temp_c = 28.0;
+    w.hourly_shore();
+    let new: Vec<CitizenId> = (0..200u64).map(|k| w.citizens.insert(Citizen::newcomer(format!("Newcomer {k}"), 9000 + k, 30, None, None, Vec2::new(-150.0, -8.0), 0))).collect();
+    let (come, stay): (Vec<CitizenId>, Vec<CitizenId>) = new.iter().partition(|id| w.choose_place(**id, LandUse::Park, false) == Some(bid));
+    assert!((8..50).contains(&come.len()), "{} of {} still come", come.len(), new.len());
+    assert!(stay.iter().all(|id| !w.sits_out(w.citizens[*id].seed)));
+    for id in &come {
+        w.travel_to(*id, Some(bid), Purpose::Visit(LandUse::Park));
+    }
+    minutes_of_packing(&mut w, &sitters, 30);
+    assert!(come.iter().all(|id| matches!(w.citizens[*id].activity, Activity::Traveling { to: Some(b), .. } if b == bid)), "nobody turns around");
+    let out = towels(&w);
+    assert!(out.len() * 3 < w.lots[beach].park.as_ref().unwrap().benches.len(), "most towels are packed away");
+    for pick in 0..40 {
+        let (at, _, _) = w.free_seat(beach, pick).expect("room on the sand");
+        assert!(out.iter().any(|t| t.distance(at) < 1.0), "a seat on the bare sand at {at}");
+        let at = w.beach_spot(w.lots[beach].center, pick as u64);
+        assert!(out.contains(&at), "a visitor on the bare sand at {at}");
+    }
 }

@@ -74,7 +74,7 @@ pub struct Stair {
     /// Unit direction across the pavement, away from the road.
     pub out: Vec2,
     /// A spiral's axis (else the deck's end).
-    pub centre: Vec2,
+    pub center: Vec2,
     /// [r45-crowd] How far on from the deck's end a straight flight leaves
     /// the deck: past the edges of every deck that meets there
     /// (`WalkGraph::fit_stair_heads`), meters.
@@ -118,7 +118,7 @@ impl Stair {
             StairKind::None => return None,
             StairKind::Straight => FOOTBRIDGE_WIDTH * 0.5,
             StairKind::Switchback => SWITCHBACK_FLIGHT * 0.5,
-            StairKind::Spiral => return Some((self.centre - self.along * SPIRAL_OUTER, self.centre + self.along * SPIRAL_OUTER, SPIRAL_OUTER)),
+            StairKind::Spiral => return Some((self.center - self.along * SPIRAL_OUTER, self.center + self.along * SPIRAL_OUTER, SPIRAL_OUTER)),
         };
         Some((a.lerp(b, ((la - HEADROOM) / (la - lb).max(0.1)).clamp(0.0, 1.0)), b, half))
     }
@@ -133,7 +133,7 @@ impl Stair {
             StairKind::None => None,
             StairKind::Straight => Some((top.midpoint(foot), foot, half)),
             StairKind::Switchback => Some((top + self.along * half, top + self.along * (SWITCHBACK_NEEDS - 0.8), SWITCHBACK_FLIGHT + SWITCHBACK_GAP * 0.5)),
-            StairKind::Spiral => Some((self.centre, self.centre, SPIRAL_OUTER)),
+            StairKind::Spiral => Some((self.center, self.center, SPIRAL_OUTER)),
         }
     }
 
@@ -162,7 +162,7 @@ impl Stair {
             StairKind::Spiral
         };
         let mut path = vec![(top, level)];
-        let mut centre = top;
+        let mut center = top;
         match kind {
             StairKind::Straight | StairKind::None => path.push((top + along * FOOTBRIDGE_RUN, 0.0)),
             StairKind::Switchback => {
@@ -191,25 +191,25 @@ impl Stair {
                 // around the column one and a quarter turns, the walk line
                 // `SPIRAL_WALK` from its axis, to a foot on the pavement on
                 // the far side of the tower.
-                centre = top + out * SPIRAL_SHIFT + along * SPIRAL_WALK;
-                let start = centre + out * SPIRAL_WALK;
+                center = top + out * SPIRAL_SHIFT + along * SPIRAL_WALK;
+                let start = center + out * SPIRAL_WALK;
                 path.push((start - along * HEAD_ON, level));
                 path.push((start, level));
-                let stair = Stair { kind, path: Vec::new(), along, out, centre, head: 0.0 };
+                let stair = Stair { kind, path: Vec::new(), along, out, center, head: 0.0 };
                 for k in 1..=SPIRAL_PIECES {
                     let f = k as f32 / SPIRAL_PIECES as f32;
                     path.push((stair.spiral_point(f, SPIRAL_WALK), level * (1.0 - f)));
                 }
             }
         }
-        Stair { kind, path, along, out, centre, head: STRAIGHT_HEAD }
+        Stair { kind, path, along, out, center, head: STRAIGHT_HEAD }
     }
 
     /// [r5-stairs] The point `r` from a spiral's axis a share `f` of the
     /// way round it from the top (0) to the foot (1).
     pub fn spiral_point(&self, f: f32, r: f32) -> Vec2 {
         let a = SPIRAL_TURNS * std::f32::consts::TAU * f;
-        self.centre + (self.out * a.cos() + self.along * a.sin()) * r
+        self.center + (self.out * a.cos() + self.along * a.sin()) * r
     }
 }
 
@@ -513,7 +513,7 @@ impl WalkGraph {
         let dir = (s1 - s0).normalize_or_zero();
         let along = Self::stair_dir(c, dir, roads);
         let Some(n) = c.node.filter(|_| c.ramp) else { return [(along, c.segment); 2] };
-        let centre = roads.node(n).pos;
+        let center = roads.node(n).pos;
         let end_dir = |p: Vec2| {
             // The street whose pavement line the end lies on.
             roads
@@ -527,9 +527,9 @@ impl WalkGraph {
                 })
                 .map(|s| {
                     let away = roads.away_dir(s, n);
-                    let off = (p - centre).perp_dot(away).abs();
+                    let off = (p - center).perp_dot(away).abs();
                     let want = roads.segment(s).half_width() + crate::zoning::SIDEWALK * 0.55;
-                    ((off - want).abs() + if (p - centre).dot(away) < 0.0 { 50.0 } else { 0.0 }, s, away)
+                    ((off - want).abs() + if (p - center).dot(away) < 0.0 { 50.0 } else { 0.0 }, s, away)
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
                 .map_or((along, c.segment), |(_, s, away)| (away, s))

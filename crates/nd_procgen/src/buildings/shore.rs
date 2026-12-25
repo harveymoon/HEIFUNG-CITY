@@ -23,7 +23,7 @@ use super::{Ctx, Face, Frame};
 use crate::people::{Duty, StandIn, Stance};
 use crate::surface::{Geometry, Surface::*};
 use glam::{Vec2, Vec3};
-use nd_sim::shore::{Jetty, JettyKind};
+use nd_sim::shore::{towel_order, towels_out, Jetty, JettyKind};
 
 use rand::Rng;
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -754,22 +754,6 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
     }
 }
 
-/// [r45-crowd] The towel spots of a beach in the order they are taken, and the
-/// last of them first packed away again: `n` spots, by the beach's seed.
-pub fn towel_order(n: usize, seed: u64) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by_key(|i| hash(seed ^ 0x7031, *i as u64));
-    order
-}
-
-/// Which of a beach's `n` spots are cleared with `packed` quarters of the sand
-/// packed away (`World::sand_packed`).
-pub fn packed_away(n: usize, seed: u64, packed: u8) -> Vec<bool> {
-    let mut away = vec![false; n];
-    towel_order(n, seed)[n * (4 - packed.min(4) as usize) / 4..].iter().for_each(|&i| away[i] = true);
-    away
-}
-
 /// [r45-people] What a beach has by day where someone may sit down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spread {
@@ -782,11 +766,13 @@ pub enum Spread {
 pub const LOUNGER_TOP: f32 = 0.36;
 
 /// What lies on the spot at `p`, by where it is (so that whoever is on it can
-/// be drawn on it), and a number for its colors.
-pub fn spread_at(p: Vec2) -> (Spread, u64) {
+/// be drawn on it), and a number for its colors. [r45-crowd] In the rain, with
+/// some of the sand `packed` away, a towel under an umbrella wherever anything
+/// is still out.
+pub fn spread_at(p: Vec2, packed: u8) -> (Spread, u64) {
     let (x, y) = nd_sim::world::benches::seat_key(p);
     let h = hash(x as u64, y as u64);
-    (if h % 5 < 2 { Spread::Umbrella } else if h % 5 == 2 { Spread::Lounger } else { Spread::Towel }, h)
+    (if h % 5 < 2 || packed > 0 { Spread::Umbrella } else if h % 5 == 2 { Spread::Lounger } else { Spread::Towel }, h)
 }
 
 /// A beach's towels, umbrellas and loungers. [beaches] (H2) After dark the
@@ -796,10 +782,15 @@ pub fn spread_at(p: Vec2) -> (Spread, u64) {
 /// same towel sat inside one); the sim's people on the sand are drawn as
 /// themselves, and the rest of the hour's crowd by the renderer with
 /// today's figure on the towels nobody real holds (`render/beach_crowd.rs`).
+/// [r45-crowd] In the rain each towel still out has an umbrella over it.
 fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, packed: u8) {
-    let away = packed_away(benches.len(), seed, packed);
+    let order = towel_order(benches.len(), seed);
+    let gone = &order[towels_out(benches.len(), packed)..];
+    let mut away = vec![false; benches.len()];
+    gone.iter().for_each(|&i| away[i] = true);
     for (i, (p, yaw)) in benches.iter().enumerate() {
-        let (spread, h) = spread_at(*p);
+        // (A lounger that is put away is still one.)
+        let (spread, h) = spread_at(*p, if away[i] { 0 } else { packed });
         let col = BRIGHT[(h % BRIGHT.len() as u64) as usize];
         let along = Vec2::new(yaw.cos(), yaw.sin());
         let towel_yaw = yaw + FRAC_PI_2;

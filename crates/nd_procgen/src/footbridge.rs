@@ -244,7 +244,7 @@ fn spiral(g: &mut Geometry, down: &SpiralFlight, st: &Stair, palette: &Palette) 
     let steel = rgba(palette.steel);
     let tread_c = rgba(mul(palette.steel, 0.75));
     let concrete = rgba(mul(palette.concrete(0), 0.7));
-    let c = st.centre;
+    let c = st.center;
     let v = |q: Vec2, y: f32| Vec3::new(q.x, y, q.y);
     let height = |f: f32| z - rise * f;
     // The column, through the stair to above the top rail, on a plinth.

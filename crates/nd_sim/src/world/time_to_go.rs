@@ -8,6 +8,7 @@
 //! reckoned to have (`BeachState::visitors`), its towels and the trades'
 //! umbrellas go, and come back, by the same rule (`World::sand_packed`).
 
+use super::benches::{seat_key, SeatKey};
 use super::*;
 use crate::hash::{hash01, FastMap, FastSet};
 use crate::time_to_go::Cue;
@@ -32,58 +33,91 @@ const PARK_SQUARE: f32 = 32.0;
 const EASE_EVERY: u64 = 5;
 
 impl World {
-    /// What sends people away from park (or beach) `b` now, and for how many
-    /// minutes it has.
+    /// The rain and for how many minutes it has fallen as it does now.
+    fn wet(&self) -> Option<(Cue, u64)> {
+        let rain = self.weather.rain;
+        rain.cue.map(|c| (c, self.clock.tick.saturating_sub(rain.since)))
+    }
+
+    /// What sends people away from `b` now, a park, a beach or a landmark out
+    /// in the open, and for how many minutes it has.
     fn cue_at(&self, b: BuildingId) -> Option<(Cue, u64)> {
         let minute = self.clock.minute_of_day();
         let since = |hour: f32| (minute + 1440 - (hour * 60.0) as u64) % 1440;
-        let rain = self.weather.rain;
-        let wet = rain.cue.map(|c| (c, self.clock.tick.saturating_sub(rain.since)));
-        let beach = self.buildings.get(b).and_then(|x| self.lots.get(x.lot)).is_some_and(|l| l.shore.beach);
+        let wet = self.wet();
+        let place = self.buildings.get(b)?;
+        if place.land_use != LandUse::Park {
+            // (A landmark's own hours see its visitors out.)
+            return wet.filter(|_| place.service.is_some_and(|s| s.kind.in_the_open()));
+        }
+        let beach = self.lots.get(place.lot).is_some_and(|l| l.shore.beach);
         let dusk = (beach && crate::shore::beach_dark(minute as f32 / 60.0)).then(|| (Cue::Dusk, since(crate::shore::BEACH_DUSK)));
         let shut = (!self.park_open_now(b)).then(|| (Cue::Closing, since(self.park_hours(b).close as f32)));
         // (The one that has sent most of them away.)
         [wet, dusk, shut].into_iter().flatten().min_by(|x, y| x.0.still_there(x.1).total_cmp(&y.0.still_there(y.1)))
     }
 
-    fn their_moment(&self, cue: Cue, minutes: u64, seed: u64) -> bool {
-        cue.gone(minutes, hash01(seed, self.clock.tick.saturating_sub(minutes), 0x60_0E))
+    /// Where whoever has `seed` comes among those a cue that began at `since`
+    /// sends away: 0 the first to go, 1 the last.
+    fn their_turn(seed: u64, since: u64) -> f32 {
+        hash01(seed, since, 0x60_0E)
     }
 
-    /// Is the weather such that nobody sets out to sit in a park (on the
+    /// The towels of the beaches by where they lie, each with its turn: they
+    /// are packed away in an order of their own (`shore::towel_order`), and
+    /// whoever sits on one goes with it.
+    fn towels(&self) -> FastMap<SeatKey, f32> {
+        let sand = self.shore.beaches.keys().flat_map(|b| self.beach_lots(*b)).filter_map(|l| self.lots.get(l));
+        sand.filter_map(|l| Some((&l.park.as_ref()?.benches, self.buildings.get(l.building?)?.seed)))
+            .flat_map(|(spots, seed)| crate::shore::towel_order(spots.len(), seed).into_iter().enumerate().map(|(k, i)| (seat_key(spots[i].0), 1.0 - (k as f32 + 0.5) / spots.len() as f32)))
+            .collect()
+    }
+
+    /// Those whose turn has not come, while the rain has some packed away
+    /// (None: by day, all of them).
+    pub(super) fn towels_left(&self) -> Option<FastSet<SeatKey>> {
+        let out = self.weather.rain.out_now(self.clock.tick);
+        (out < 0.99).then(|| self.towels().into_iter().filter(|t| 1.0 - t.1 <= out).map(|t| t.0).collect())
+    }
+
+    fn their_moment(&self, cue: Cue, minutes: u64, seed: u64) -> bool {
+        cue.gone(minutes, Self::their_turn(seed, self.clock.tick.saturating_sub(minutes)))
+    }
+
+    /// Is the weather such that no company sets out to sit in a park (on the
     /// sand: any rain)?
     pub(super) fn too_wet_out(&self, beach: bool) -> bool {
         self.weather.rain.cue.is_some_and(|c| beach || c != Cue::Drizzle)
     }
 
     /// Would whoever has `seed` go and sit in a park now, for the rain? Not
-    /// while it falls (but for the few who don't mind a drizzle); after it
-    /// each is ready to again at a moment of their own.
+    /// while it falls (but for the few who don't mind a drizzle: the same who
+    /// stay when it comes on); after it each is ready to again at a moment of
+    /// their own.
     pub(super) fn sits_out(&self, seed: u64) -> bool {
         let rain = self.weather.rain;
-        hash01(seed, rain.since, 0x51_75) < rain.out_now(self.clock.tick)
+        1.0 - Self::their_turn(seed, rain.since) <= rain.out_now(self.clock.tick)
     }
 
     /// How much of the sand is packed away, in quarters: towels, loungers'
     /// cushions and umbrellas, with the people whose they are (`Rain::out_now`),
-    /// and all of it for the night.
+    /// and all of it for the night. (Never the last quarter while a few stay.)
     pub fn sand_packed(&self) -> u8 {
         if crate::shore::umbrellas_down(self.clock.minute_of_day() as f32 / 60.0) {
             return 4;
         }
-        ((1.0 - self.weather.rain.out_now(self.clock.tick)) * 4.0).round() as u8
+        ((1.0 - self.weather.rain.out_now(self.clock.tick)) * 4.0).floor() as u8
     }
 
     /// Every minute: everybody whose moment it is packs up.
     pub(super) fn pack_up(&mut self) {
         let tick = self.clock.tick;
         self.weather.watch_the_rain(tick);
-        let rain = self.weather.rain;
         let (hour, minute) = (self.clock.hour() as u8, self.clock.minute_of_day() % 60);
         // (Most are on their way within half an hour: every minute then,
         // later for the few who still come.)
         let evening = minute <= Cue::Dusk.last() && [crate::shore::BEACH_DUSK as u8, crate::parks::PARK_CLOSES_AT_DUSK, crate::parks::PARK_CLOSES].contains(&hour);
-        if evening || rain.cue.is_some_and(|c| tick - rain.since <= c.last()) || tick % LATE_COMERS == 0 {
+        if evening || self.wet().is_some_and(|(c, minutes)| minutes <= c.last()) || tick % LATE_COMERS == 0 {
             self.send_them_home();
         }
         if tick % EASE_EVERY == 0 {
@@ -97,35 +131,60 @@ impl World {
         // In the rain those on their feet there too, and who strolls there:
         // the park whose ground the walk's node nearest to `p` is on. (Looked
         // up for those whose moment has come, and only near a park.)
-        let rain = self.weather.rain;
+        let wet = self.wet();
         let square = |p: Vec2| ((p.x / PARK_SQUARE).floor() as i32, (p.y / PARK_SQUARE).floor() as i32);
         let mut near_a_park: FastSet<(i32, i32)> = FastSet::default();
-        for l in self.lots.values().filter(|l| rain.cue.is_some() && l.park.is_some()) {
+        for l in self.lots.values().filter(|l| wet.is_some() && l.park.is_some()) {
             let (lo, hi) = crate::geom::bounds(&l.polygon);
             let (a, b) = (square(lo - 2.0 * ON_ITS_WAYS), square(hi + 2.0 * ON_ITS_WAYS));
             near_a_park.extend((a.0..=b.0).flat_map(|x| (a.1..=b.1).map(move |y| (x, y))));
         }
         let park_at = |p: Vec2, seed: u64| {
-            let cue = rain.cue.filter(|&c| near_a_park.contains(&square(p)) && self.their_moment(c, self.clock.tick.saturating_sub(rain.since), seed));
-            let lot = self.walk.nodes[cue.and_then(|_| self.walk.nearest_within(p, ON_ITS_WAYS))? as usize].lot?;
+            wet.filter(|&(c, minutes)| near_a_park.contains(&square(p)) && self.their_moment(c, minutes, seed))?;
+            let lot = self.walk.nodes[self.walk.nearest_within(p, ON_ITS_WAYS)? as usize].lot?;
             self.lots.get(lot).filter(|l| l.park.is_some())?.building
+        };
+        // Has the moment come of whoever has `seed`, or of the towel they sit
+        // on at `at`?
+        let towels = self.towels();
+        let goes = |(cue, minutes): (Cue, u64), at: Option<Vec2>, seed: u64| {
+            let seat = at.map(seat_key);
+            let towel = seat.and_then(|s| towels.get(&self.seats.taken.get(&s).map_or(s, |s| s.bench)));
+            towel.map_or_else(|| self.their_moment(cue, minutes, seed), |turn| cue.gone(minutes, *turn))
         };
         for (id, c) in self.citizens.iter() {
             let b = match &c.activity {
                 Activity::Sitting { park, .. } => Some(*park),
                 Activity::Visiting(b) => Some(*b),
-                Activity::Traveling { to: Some(b), purpose: Purpose::Sit | Purpose::Visit(LandUse::Park), .. } if c.transit.is_none() => Some(*b),
+                Activity::Traveling { to: Some(b), purpose: Purpose::Sit | Purpose::Visit(LandUse::Park | LandUse::Entertainment), .. } if c.transit.is_none() => Some(*b),
                 Activity::Idle if c.inside.is_none() => park_at(c.pos, c.seed),
                 Activity::Traveling { to: None, purpose: Purpose::Wander, path, .. } if c.transit.is_none() => path.last().and_then(|p| park_at(*p, c.seed)),
                 _ => None,
             };
             let Some(b) = b else { continue };
-            let cue = *cues.entry(b).or_insert_with(|| self.buildings.get(b).filter(|x| x.land_use == LandUse::Park).and_then(|_| self.cue_at(b)));
+            let cue = *cues.entry(b).or_insert_with(|| self.cue_at(b));
+            let at = if let Activity::Sitting { at, .. } = c.activity { Some(at) } else { None };
             // (Who waits it out under a roof there has gone already.)
-            if let Some((cue, _)) = cue.filter(|&(cue, minutes)| self.their_moment(cue, minutes, c.seed) && !self.parks.under_roofs.iter().any(|x| x.0 == id)) {
+            if let Some((cue, _)) = cue.filter(|&cue| goes(cue, at, c.seed) && !self.parks.under_roofs.iter().any(|x| x.0 == id)) {
                 go.push((id, b, cue));
             }
         }
+        // Visitors out in the open.
+        let beach_dusk = crate::shore::beach_dark(self.clock.minute_of_day() as f32 / 60.0);
+        let tick = self.clock.tick;
+        let dusk = (Cue::Dusk, (self.clock.minute_of_day() + 1440 - (crate::shore::BEACH_DUSK * 60.0) as u64) % 1440);
+        let gone: Vec<crate::tourism::TouristId> = self
+            .tourism
+            .tourists
+            .iter()
+            .filter(|(_, t)| match t.state {
+                TouristState::Sightseeing { kind, until } if until > tick && kind.in_the_open() => {
+                    wet.is_some_and(|wet| goes(wet, Some(t.pos), t.seed)) || (beach_dusk && kind == AttractionKind::Beach && goes(dusk, Some(t.pos), t.seed))
+                }
+                _ => false,
+            })
+            .map(|(id, _)| id)
+            .collect();
         let stay = if go.iter().any(|g| g.2 == Cue::Dusk) { self.around_the_bonfires() } else { Vec::new() };
         let mut roofs: Option<Vec<Vec2>> = None;
         for (id, b, cue) in go {
@@ -133,26 +192,6 @@ impl World {
                 self.pack_and_go(id, b, cue, &mut roofs);
             }
         }
-        // Visitors out in the open.
-        let beach_dusk = crate::shore::beach_dark(self.clock.minute_of_day() as f32 / 60.0);
-        let tick = self.clock.tick;
-        let wet = rain.cue.map(|c| (c, tick - rain.since));
-        let dusk = (Cue::Dusk, (self.clock.minute_of_day() + 1440 - (crate::shore::BEACH_DUSK * 60.0) as u64) % 1440);
-        if wet.is_none() && !beach_dusk {
-            return;
-        }
-        let gone: Vec<crate::tourism::TouristId> = self
-            .tourism
-            .tourists
-            .iter()
-            .filter(|(_, t)| match t.state {
-                TouristState::Sightseeing { kind, until } if until > tick && kind.in_the_open() => {
-                    wet.is_some_and(|(c, m)| self.their_moment(c, m, t.seed)) || (beach_dusk && kind == AttractionKind::Beach && self.their_moment(dusk.0, dusk.1, t.seed))
-                }
-                _ => false,
-            })
-            .map(|(id, _)| id)
-            .collect();
         for id in gone {
             let t = &mut self.tourism.tourists[id];
             if let TouristState::Sightseeing { until, .. } = &mut t.state {
