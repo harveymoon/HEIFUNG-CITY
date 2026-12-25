@@ -2523,14 +2523,21 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   burning building's street, clear of the junctions at either end (18 m, `SCENE_JUNCTION_CLEAR`), up
   whichever side is quicker, and on arrival pulls in to the kerb on the building's side (crossing
   over if it came up the far side), its body flush with the road's edge and nose the way it came, so the crew climbs out on the pavement side; the hose crew stands between
-  the engine and the building, never on the road side (`fire_scene.rs`, `CREW_OFF_ENGINE`). (It used
+  the engine and the building, never on the road side (`fire_scene.rs`, `CREW_OFF_ENGINE`).
+  [r45-crew] Where along the curb goes by what stands there (`engine_place`): as near the front of
+  the building as it can, but up to 7 m further along for every parked car it need not move, and
+  never in a food truck or another engine. Cars still in its way are pushed to the next free places
+  (their owners find them there), so no lane is blocked by an engine standing beside the row; and
+  as long as it stands nobody parks or pulls in where its body is (`clear_of_scenes`,
+  `scene_at_curb`). (It used
   to stand where its route ended, mid-lane and sometimes in the junction, with traffic driving
   through it.) The world tells the traffic each tick what stands at the roadside (`Traffic::scenes`):
   drivers coming up to an engine at work crawl past at 4.5 m/s and ease sideways round its body (up
   to 1.9 m, a little over the centre line), or stop short where there is no room; sirens are not
   held. *Second alarm*: a fire still burning at 0.6 or more once its first engine is on the way
   sounds a second alarm (once a fire): the nearest other free engine comes with its own crew,
-  pulls in 11 m behind the first (`SECOND_ENGINE_GAP`) and each engine at work knocks the fire down,
+  pulls in 14 m or more from the first (`SECOND_ENGINE_GAP`), behind it or ahead, in a short street
+  up to the crosswalk, and each engine at work knocks the fire down,
   so two put it out twice as fast. Either may arrive first; if the first engine is lost the second
   takes the fire over. Counted in `ServiceStats::second_alarms_*`.
 - **Lights and sirens, and car chases** (`traffic/siren.rs`, `world/chases.rs`): drivers up to
