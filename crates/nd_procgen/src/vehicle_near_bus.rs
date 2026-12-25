@@ -449,7 +449,8 @@ fn face(bx: &Box5, o: &mut Out, one: &mut Out, look: u64, paint: [f32; 4], gloss
         sheet.panel(&mut o.body, &dense(&outline, bx.seg), paint, 0.0, None, false);
         sheet.panel(&mut o.body, &dense(&screen.ring, bx.seg), part(GLASS, kind::GLASS, 1.0), 0.006, None, false);
         let sign = [open(0.0, 2.44), open(0.80, 2.44), open(0.78, 2.60), open(0.0, 2.60)];
-        sheet.panel(&mut o.lights, &dense(&sign, 0.5), c4([0.7, 0.35, 0.05]), 0.010, None, false);
+        // (As bright as the letters up close are over the whole board.)
+        sheet.panel(&mut o.lights, &dense(&sign, 0.5), c4([0.46, 0.23, 0.03]), 0.010, None, false);
         let low = [open(0.0, SILL + 0.005), open(zf, SILL + 0.005), open(zf, 0.56), open(0.0, 0.56)];
         sheet.panel(&mut o.body, &dense(&low, 0.5), black, 0.004, None, false);
     }

@@ -871,15 +871,7 @@ fn helideck(g: &mut Geometry, c: &Ctx, r: &R, y: f32) {
             f.bx(g, Matte, q.x, y + 0.7, q.y, Vec3::new(0.3, 1.4, 0.3), col);
         }
     });
-    let from = g.part(Glow).positions.len();
     helipad(g, c, p, deck - 0.3, rad);
-    let ring = 12;
-    for k in 0..ring {
-        let a = k as f32 * std::f32::consts::TAU / ring as f32;
-        let q = p + Vec2::new(a.cos(), a.sin()) * (rad - 0.25);
-        f.bx(g, Glow, q.x, deck + 0.08, q.y, Vec3::new(0.18, 0.1, 0.18), [0.4, 2.0, 0.6]);
-    }
-    mark_glow(g, from, NIGHT_MARK);
     // The windsock on the roof's corner, clear of the pad.
     let w = Vec2::new(r.u1 - 0.4, r.v1 - 0.4);
     if w.distance(p) > rad + 0.4 {

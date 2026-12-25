@@ -229,7 +229,7 @@ pub fn bucket() -> Geometry {
         let s = Vec3::Z * z;
         let n = Vec3::Z * z.signum();
         g.part(Surface::Metal).quad_facing([shell[0] + s, shell[1] + s, shell[2] + s, shell[3] + s], n, [0.3, 0.27, 0.22, 1.0]);
-        g.part(Surface::Metal).quad_facing([shell[0] + s, shell[3] + s, shell[4] + s, shell[4] + s], n, [0.3, 0.27, 0.22, 1.0]);
+        g.part(Surface::Metal).tri_facing(shell[0] + s, shell[3] + s, shell[4] + s, n, [0.3, 0.27, 0.22, 1.0]);
     }
     for k in 0..5 {
         let z = -w * 0.4 + k as f32 * w * 0.2;

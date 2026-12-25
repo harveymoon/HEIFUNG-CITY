@@ -146,7 +146,7 @@ pub(super) fn sync_air(
             }
         }
     }
-    st.pads.retain(|b, _| w.air.pad(*b).is_some());
+    st.pads.retain(|b, _| w.buildings.contains_key(*b));
     let f = sim.frac();
     let night = super::night_strength(&sim, &lighting);
     let t = time.elapsed_secs();
@@ -162,17 +162,14 @@ pub(super) fn sync_air(
         let mut y = ground + alt;
         // Near its pad and low: ease onto the deck the building drew.
         if let Some(pb) = d.at.or(d.dest) {
-            if let Some(pad) = w.air.pad(pb).copied() {
+            let pad = w.air.pad(pb).map(|p| (Vec3::new(p.pos.x, w.surface_height(p.pos) + p.height, p.pos.y), p.height));
+            if pad.is_some() || d.at.is_some() {
                 let drawn = drawn_pads(st, w, &assets, &sim.styles, pb);
                 if !drawn.is_empty() {
                     let real = drawn[d.slot as usize % drawn.len()];
-                    let cruise = d.craft.cruise();
-                    let near = pos.distance(pad.pos) < 120.0;
-                    let k = if near { (1.0 - ((alt - pad.height) / (cruise - pad.height).max(1.0))).clamp(0.0, 1.0) } else { 0.0 };
-                    let k = k * k * (3.0 - 2.0 * k);
-                    let sim_deck = w.surface_height(pad.pos) + pad.height;
-                    y += k * (real.y - sim_deck);
-                    pos += (SVec2::new(real.x, real.z) - pad.pos) * k;
+                    let by = pad_shift(Vec3::new(pos.x, y, pos.y), alt, d.craft.cruise(), pad, real);
+                    y += by.y;
+                    pos += SVec2::new(by.x, by.z);
                 }
             }
         }
@@ -228,8 +225,49 @@ pub(super) fn sync_air(
     }
 }
 
+/// How far an aircraft at `at`, `alt` over the ground, is moved so that it
+/// comes down on `real`, the pad its building drew: all the way once it
+/// stands, not at all at its cruising height. `pad`: where the simulation
+/// has that pad's deck, and how high over the ground. [r45-polish] A city
+/// that was loaded and has not run yet has no pads there (they are found in
+/// its first tick): whoever is as high as the drawn pad stands on it, not
+/// beside it on the middle of the roof.
+fn pad_shift(at: Vec3, alt: f32, cruise: f32, pad: Option<(Vec3, f32)>, real: Vec3) -> Vec3 {
+    let over = |p: Vec3, reach: f32| Vec2::new(at.x - p.x, at.z - p.z).length() < reach;
+    let Some((deck, height)) = pad else {
+        return if over(real, 40.0) && (at.y - real.y).abs() < 2.5 { real - at } else { Vec3::ZERO };
+    };
+    if !over(deck, 120.0) {
+        return Vec3::ZERO;
+    }
+    let k = (1.0 - (alt - height) / (cruise - height).max(1.0)).clamp(0.0, 1.0);
+    (real - deck) * (k * k * (3.0 - 2.0 * k))
+}
+
 /// A per-aircraft offset so strobes do not blink in step.
 fn id_phase(id: DroneId) -> f32 {
     use slotmap::Key;
     (id.data().as_ffi() % 97) as f32 * 0.0113
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An aircraft that stands stands on the pad its building drew, in a
+    /// city that runs and in one that was only just loaded; high up it is
+    /// where the simulation has it.
+    #[test]
+    fn whoever_stands_stands_on_the_drawn_pad() {
+        let (lot, real) = (Vec3::new(560.0, 27.3, 480.0), Vec3::new(556.5, 27.9, 483.0));
+        let pad = Some((lot, 17.3));
+        assert_eq!(lot + pad_shift(lot, 17.3, 130.0, pad, real), real);
+        assert_eq!(lot + pad_shift(lot, 17.3, 130.0, None, real), real, "loaded, and not run yet");
+        let up = lot + Vec3::Y * (130.0 - 17.3);
+        assert_eq!(pad_shift(up, 130.0, 130.0, pad, real), Vec3::ZERO);
+        assert_eq!(pad_shift(up, 130.0, 130.0, None, real), Vec3::ZERO);
+        // On the way down it comes nearer to the drawn one all the time.
+        let off = |alt: f32| { let p = lot + Vec3::Y * (alt - 17.3); (p + pad_shift(p, alt, 130.0, pad, real) - real).with_y(0.0).length() };
+        assert!((0..12).all(|i| off(20.0 + i as f32 * 9.0) < off(29.0 + i as f32 * 9.0)));
+    }
 }
