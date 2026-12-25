@@ -79,6 +79,8 @@ pub mod leisure;
 pub mod life;
 pub mod landscape;
 pub mod level_crossing;
+/// [r46-boats] What a district's public vehicles look like: its livery.
+pub mod livery;
 /// [looks] What citizens look like.
 pub mod looks;
 pub mod market;

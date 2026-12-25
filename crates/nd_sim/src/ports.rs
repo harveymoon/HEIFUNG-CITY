@@ -417,6 +417,10 @@ pub struct Port {
     /// the links (`World::refresh_ferry_links`; not saved).
     #[serde(skip)]
     pub longest_run: f32,
+    /// [r46-boats] The look its card gives its boats; `None`: like the
+    /// district it stands in (`World::dock_livery`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub livery: Option<crate::livery::Livery>,
 }
 
 /// [pt-visual] See [`Port::moored`].
@@ -565,7 +569,7 @@ impl Port {
         let root = shore.point - seaward * (back + 1.0);
         let tip = shore.point + seaward * reach;
         let berth = shore.point + seaward * (reach + if matches!(kind, PortKind::ShippingPort | PortKind::FishingPortLarge) { 9.0 } else { 5.0 }).min(if w.width.is_finite() { w.width * 0.5 } else { f32::MAX });
-        let port = Port { kind, center, along, seaward, pier: [root, tip], berth, water: w.kind, building: None, lot: None, road_connected: false, walk_connected: false, reaches_elsewhere: false, last_sailing: 0, remote: Vec::new(), sailings: 0, stub: None, moored: None, timetable: None, timeline: Timeline::default(), extra_today: 0, site: false, left_behind: 0.0, boats_today: 0, longest_run: 0.0 };
+        let port = Port { kind, center, along, seaward, pier: [root, tip], berth, water: w.kind, building: None, lot: None, road_connected: false, walk_connected: false, reaches_elsewhere: false, last_sailing: 0, remote: Vec::new(), sailings: 0, stub: None, moored: None, timetable: None, timeline: Timeline::default(), extra_today: 0, site: false, left_behind: 0.0, boats_today: 0, longest_run: 0.0, livery: None };
         for c in port.corners().iter().chain(std::iter::once(&center)) {
             if land.is_water(*c) {
                 return Err("the shore is too ragged here: part of the dock would stand in the water".into());
@@ -1316,6 +1320,12 @@ impl Ports {
 
     pub fn kind_of(&self, b: BuildingId) -> Option<PortKind> {
         self.port_of(b).map(|p| p.kind)
+    }
+
+    /// [r46-boats] The first of a line's two terminals: the one placed
+    /// first, which a line is drawn from (`WaterLine::from`) and named for.
+    pub fn first_of(&self, a: BuildingId, b: BuildingId) -> BuildingId {
+        self.ports.values().filter_map(|p| p.building).find(|x| *x == a || *x == b).unwrap_or(a)
     }
 
     /// [dock-access] Ferry terminals whose boats run (on the water alone).

@@ -18,6 +18,7 @@ pub(in crate::world) mod bridges;
 mod highway;
 mod dock_access;
 mod docks;
+mod livery;
 mod ships;
 pub mod hulls;
 pub mod fairway;
