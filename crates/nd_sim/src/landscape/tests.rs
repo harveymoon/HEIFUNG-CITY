@@ -296,7 +296,7 @@ fn corner_lots_over_a_lower_side_street_get_a_retaining_wall() {
 fn built_ground_has_no_cliffs_spikes_or_seams() {
     let w = demo_ground_world();
     let t0 = std::time::Instant::now();
-    let again = Ground::build(&w.landscape, &w.roads, &w.road_z, &w.road_inner, &w.lots, w.ground_half());
+    let again = Ground::build_from(None, 0, &w.landscape, &w.roads, &w.road_z, &w.road_inner, &w.lots, w.ground_half(), &[], &Default::default(), &w.gardens());
     println!("ground built in {:?}", t0.elapsed());
     assert_eq!(again.h, w.ground.h);
     let g = &w.ground;

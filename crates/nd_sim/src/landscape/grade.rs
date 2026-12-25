@@ -290,6 +290,9 @@ impl Grade {
         // What draws it besides the points around it: how hard, and that times
         // the height it is drawn to.
         let mut drawn = vec![Vec2::ZERO; g.h.len()];
+        // The land under a park: it is stretched over the shape of that, not
+        // straight from edge to edge (which dug it into every rounded hill).
+        let mut shape = vec![0.0f32; g.h.len()];
         for k in 0..g.h.len() {
             let p = g.point(k % n[0], k / n[0]);
             let mut by = false;
@@ -304,7 +307,8 @@ impl Grade {
                 continue;
             }
             g.h[k] = land.map_or(mean, |(land, _)| skin.lies(land, p));
-            if land.is_some() {
+            if let Some((land, _)) = land {
+                shape[k] = land.height(p).max(PAD_FLOOR);
                 drawn[k] = Vec2::new(1.0, g.h[k]) * DRAWN;
             }
             // The height at the nearest of some edges, if it is at one.
@@ -368,8 +372,9 @@ impl Grade {
                 with[a.max(b)] = a.min(b);
             }
         }
-        // Stretched: every free point goes to the mean of those around it and of
-        // what else it is drawn to.
+        // Stretched: every free point goes to the mean of those around it (each
+        // as much over or under it as the land is) and of what else it is drawn
+        // to.
         let around = |k: usize| {
             let (i, j) = (k % n[0], k / n[0]);
             [(i > 0).then(|| k - 1), (i + 1 < n[0]).then_some(k + 1), (j > 0).then(|| k - n[0]), (j + 1 < n[1]).then_some(k + n[0])].into_iter().flatten()
@@ -379,7 +384,10 @@ impl Grade {
             let one = head(&with, k);
             let (points, by) = free.entry(one).or_default();
             points.push(k);
-            by.extend(around(k).filter(|&o| !g.h[o].is_nan() && (held[o] || head(&with, o) != one)));
+            for o in around(k).filter(|&o| !g.h[o].is_nan() && (held[o] || head(&with, o) != one)) {
+                by.push(o);
+                drawn[k].y += shape[k] - shape[o];
+            }
         }
         let free: Vec<(Vec<usize>, Vec<usize>, Vec2)> = free
             .into_values()
@@ -903,7 +911,10 @@ mod tests {
         }
         let lawn = at + Vec2::new(24.0, 30.0);
         assert!((g.at(lawn) - land.height(lawn)).abs() < 0.9 && !g.is_level(), "the lawn {} off the land", g.at(lawn) - land.height(lawn));
-        assert!(g.steepest() < 0.6, "steepest {}", g.steepest());
+        // A level part takes its own rise out of the slope around it: beside it
+        // the lawn is about twice as steep as the hill, no more.
+        let hill = (0..46 * 26).map(|k| at + Vec2::new((k % 46) as f32 * 2.0 - 45.0, (k / 46) as f32 * 4.0)).map(|p| Vec2::new(land.height(p + Vec2::X) - land.height(p - Vec2::X), land.height(p + Vec2::Y) - land.height(p - Vec2::Y)).length() * 0.5).fold(0.0f32, f32::max);
+        assert!(g.steepest() < hill * 2.5, "steepest {} on a hill that climbs {hill} at most", g.steepest());
     }
 
     /// [r46-parks] A strip of park between houses that stand eight meters over

@@ -200,7 +200,7 @@ impl World {
 
     /// The lots whose ground is graded as one: [r46-estates] the plots of each
     /// housing estate, [r46-parks] and the lots of each park.
-    pub(in crate::world) fn gardens(&self) -> Vec<crate::landscape::Garden> {
+    pub(crate) fn gardens(&self) -> Vec<crate::landscape::Garden> {
         let mut all = self.housing_gardens();
         all.extend(self.park_gardens());
         all

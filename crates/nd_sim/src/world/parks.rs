@@ -132,9 +132,13 @@ impl World {
 
     /// [r46-parks] What the ground of each park is graded over: its lots, the
     /// paths across them, and all that stands level. (A beach has its own
-    /// ground, and a nature park lies on the land as it is.)
+    /// ground, and a nature park lies on the land as it is; and nothing is
+    /// graded where all the city is flat.)
     pub(in crate::world) fn park_gardens(&self) -> Vec<Garden> {
         let mut by: BTreeMap<LotId, Garden> = BTreeMap::new();
+        if self.landscape.is_flat() {
+            return Vec::new();
+        }
         for (id, l) in self.lots.iter().filter(|(_, l)| l.land_use == LandUse::Park && !l.shore.beach && !l.shore.nature && l.polygon.len() >= 3) {
             let Some(p) = l.park.as_ref().filter(|p| p.nature.is_none()) else { continue };
             // (Not under something else of the city's.)
@@ -865,7 +869,11 @@ mod tests {
 
     /// [r8-parks] A deep park zone: lots on the street and backland behind.
     fn deep_park() -> World {
-        let mut cfg = WorldConfig::test_town();
+        deep_park_on(Default::default())
+    }
+
+    fn deep_park_on(landscape: crate::landscape::LandscapeParams) -> World {
+        let mut cfg = WorldConfig { landscape, ..WorldConfig::test_town() };
         cfg.emergencies = false;
         cfg.social = false;
         let mut w = World::new(cfg);
@@ -939,10 +947,12 @@ mod tests {
         f.features.push(crate::park::ParkFeatureSlot { kind: crate::park::ParkFeature::Fountain, pos: f.paths[0][0], radius: 3.0, heading: 0.0 });
         w.level_gardens();
         assert_ne!(w.ground.graded[&lot].key(), before);
-        // On level land it is as level as ever.
-        let mut flat = deep_park();
-        flat.level_gardens();
-        assert!(flat.ground.graded.is_empty());
+        // On level land it is as level as ever, and on the flat map.
+        for level in [crate::landscape::LandscapeParams { relief: 0.0, ..Default::default() }, crate::landscape::LandscapeParams::flat()] {
+            let mut w = deep_park_on(level);
+            w.level_gardens();
+            assert!(w.lots.values().any(|l| l.park.is_some()) && w.ground.graded.is_empty(), "graded for nothing");
+        }
     }
 
     #[test]
