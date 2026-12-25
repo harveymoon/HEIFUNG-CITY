@@ -561,6 +561,9 @@ const TRAIL_BREAK: f32 = 150.0;
 pub struct TrailStops {
     pub base: u32,
     pub stops: Vec<(u32, Vec2)>,
+    /// [r45-crowd] Where they stopped and still were when the trail was last
+    /// laid (`Citizen::lay_trail`).
+    staying: Option<Vec2>,
 }
 
 impl TrailStops {
@@ -888,9 +891,26 @@ impl Citizen {
         }
     }
 
+    /// Once a tick, after every system has moved people: the trail goes on to
+    /// where they are.
+    pub fn lay_trail(&mut self) {
+        // (Most people are where they were, and nothing is new. The trail and
+        // its stops lie elsewhere in the memory: not looked at for them.)
+        if self.trail_stops.staying == Some(self.pos) {
+            return;
+        }
+        self.push_trail();
+        // [pt-walk] An "o" on the trail wherever they stopped.
+        let stays = self.inside.is_some() || matches!(self.activity, Activity::Sitting { .. } | Activity::Waiting { .. });
+        if stays {
+            self.mark_stop();
+        }
+        self.trail_stops.staying = stays.then_some(self.pos);
+    }
+
     /// Record the current position if the citizen has moved on since the
-    /// last point. Called once per tick after every system has moved people.
-    pub fn push_trail(&mut self) {
+    /// last point.
+    fn push_trail(&mut self) {
         if let Some(&last) = self.trail.last() {
             let d = last.distance(self.pos);
             if d < TRAIL_STEP {
@@ -915,7 +935,7 @@ impl Citizen {
 
     /// [pt-walk] Mark the trail's newest point a stop, once: called each
     /// tick the citizen is indoors, on a bench or waiting for a ride.
-    pub fn mark_stop(&mut self) {
+    fn mark_stop(&mut self) {
         let Some(&p) = self.trail.last() else { return };
         let ts = &mut self.trail_stops;
         let i = ts.base.wrapping_add(self.trail.len() as u32 - 1);
@@ -1171,6 +1191,34 @@ mod tests {
         c.mark_stop();
         let (i, p) = c.trail_stops.on_trail(c.trail.len()).next().unwrap();
         assert_eq!((i, p), (c.trail.len() - 1, c.pos), "a new stop at the head");
+    }
+
+    /// [r45-crowd] `lay_trail` passes over whoever stays where they were: the
+    /// trail it leaves is the one that looking at everybody every tick leaves.
+    #[test]
+    fn trail_of_whoever_stays_is_the_same_unlooked_at() {
+        let (mut a, mut b) = (citizen_at(Vec2::ZERO), citizen_at(Vec2::ZERO));
+        let shop = {
+            let mut m = slotmap::SlotMap::<crate::buildings::BuildingId, ()>::with_key();
+            m.insert(())
+        };
+        // In a shop, out and on, waiting, a shuffle at the stop, on, back to
+        // the same door, and far away in one go.
+        let (door, stop) = (Vec2::new(3.0, 0.0), Vec2::new(9.0, 0.0));
+        let steps = [(door, true, false), (door, true, false), (door, false, false), (stop, false, true), (stop, false, true), (stop + Vec2::X * 0.2, false, true), (Vec2::X * 6.0, false, false), (door, true, false), (door, true, false), (Vec2::X * 900.0, true, false), (Vec2::X * 900.0, true, false)];
+        for (pos, inside, waiting) in steps {
+            for c in [&mut a, &mut b] {
+                c.pos = pos;
+                c.inside = inside.then_some(shop);
+                c.activity = if waiting { Activity::Waiting { at: pos } } else { Activity::Idle };
+            }
+            a.lay_trail();
+            b.push_trail();
+            if inside || waiting {
+                b.mark_stop();
+            }
+            assert_eq!((&a.trail, &a.trail_stops.stops, a.trail_stops.base), (&b.trail, &b.trail_stops.stops, b.trail_stops.base));
+        }
     }
 
     #[test]

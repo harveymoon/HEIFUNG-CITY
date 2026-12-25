@@ -598,13 +598,20 @@ impl Grid {
     /// no inside (its corners the wrong way around, or not finite).
     pub fn in_box(&self, lo: Vec2, hi: Vec2) -> Vec<u32> {
         let mut out = Vec::new();
+        self.in_box_into(lo, hi, &mut out);
+        out
+    }
+
+    /// [`Grid::in_box`] into `out`, for whoever asks often enough to keep it.
+    pub fn in_box_into(&self, lo: Vec2, hi: Vec2, out: &mut Vec<u32>) {
+        out.clear();
         if self.is_empty() || !box_valid(&(lo, hi)) {
-            return out;
+            return;
         }
         // A box entirely off the grid touches nothing.
         let grid_hi = self.origin + Vec2::new(self.nx as f32, self.ny as f32) * self.cell;
         if hi.x < self.origin.x || hi.y < self.origin.y || lo.x > grid_hi.x || lo.y > grid_hi.y {
-            return out;
+            return;
         }
         let (x0, y0) = self.cell_of(lo);
         let (x1, y1) = self.cell_of(hi);
@@ -624,7 +631,6 @@ impl Grid {
             out.dedup();
         }
         out.extend(self.late.iter().copied().filter(|&i| boxes_overlap(self.boxes[i as usize], (lo, hi), 0.0)));
-        out
     }
 
     /// The item nearest to `p` by `dist` (which returns the item's distance,

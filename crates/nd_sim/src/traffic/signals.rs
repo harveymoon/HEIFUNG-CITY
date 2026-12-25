@@ -20,6 +20,20 @@ pub struct SignalDemand {
     pub bikes: Vec<u16>,
 }
 
+impl SignalDemand {
+    /// Nobody yet, at a junction of `n` approaches.
+    pub(super) fn clear(&mut self, n: usize) {
+        for v in [&mut self.any, &mut self.left_starved, &mut self.dedicated, &mut self.left_yielding] {
+            v.clear();
+            v.resize(n, false);
+        }
+        self.left_queue.clear();
+        self.left_queue.resize(n, 0);
+        self.bikes.clear();
+        self.bikes.resize(n, 0);
+    }
+}
+
 /// [fourth fix pass] How long a green must run to let a queue of `riders`
 /// leave one stop line: the first rider's start, then `BIKE_FLOW` riders a
 /// second (about 2,000 bikes an hour of green per bike lane, two abreast;
@@ -187,60 +201,54 @@ impl Traffic {
             })
     }
 
-    /// Per signalised intersection and approach: is a car waiting at (or
-    /// close to) the stop line?
-    pub(super) fn signal_demand(&self) -> Vec<SignalDemand> {
-        self.net
-            .intersections
-            .iter()
-            .enumerate()
-            .map(|(k, inter)| {
-                let n = if inter.signalized { inter.approaches } else { 0 };
-                let mut d = SignalDemand { any: vec![false; n], left_queue: vec![0; n], left_starved: vec![false; n], dedicated: vec![false; n], left_yielding: vec![false; n], bikes: vec![0; n] };
-                if inter.signalized {
-                    // [fourth fix pass] The riders at each stop line.
-                    if let Some(b) = self.peds.bikes.get(k) {
-                        for (ap, &x) in b.iter().enumerate().take(n) {
-                            d.bikes[ap] = x;
-                            d.any[ap] |= x > 0;
-                        }
+    /// Per signalized intersection and approach: is a car waiting at (or
+    /// close to) the stop line? Into `demand`, kept from one physics step to
+    /// the next of a tick (its lists were asked for anew in each of them).
+    pub(super) fn signal_demand(&self, demand: &mut Vec<SignalDemand>) {
+        demand.resize_with(self.net.intersections.len(), Default::default);
+        for (k, (inter, d)) in self.net.intersections.iter().zip(demand).enumerate().filter(|(_, (i, _))| i.signalized) {
+            let n = inter.approaches;
+            d.clear(n);
+            // [fourth fix pass] The riders at each stop line.
+            if let Some(b) = self.peds.bikes.get(k) {
+                for (ap, &x) in b.iter().enumerate().take(n) {
+                    d.bikes[ap] = x;
+                    d.any[ap] |= x > 0;
+                }
+            }
+            for &(lid, ap) in &inter.incoming {
+                let lane = &self.net.lanes[lid as usize];
+                if lane.arrows == LEFT {
+                    d.dedicated[ap] = true;
+                }
+                if lane.cars.last().is_some_and(|&c| self.cars[c].s > lane.length - DEMAND_REACH) {
+                    d.any[ap] = true;
+                }
+                // Left turners count only behind a head that could
+                // actually go: an arrow is wasted on a full exit.
+                let head_can_turn = lane.cars.last().is_some_and(|&h| {
+                    let car = &self.cars[h];
+                    self.next_turn(car) == Some(-1) && match (car.route.get(car.idx + 1), car.route.get(car.idx + 2)) {
+                        (Some(&conn), Some(&exit)) => !self.exit_blocked(&self.net.lanes[conn as usize], exit, true, car),
+                        _ => false,
                     }
-                    for &(lid, ap) in &inter.incoming {
-                        let lane = &self.net.lanes[lid as usize];
-                        if lane.arrows == LEFT {
-                            d.dedicated[ap] = true;
+                });
+                if head_can_turn {
+                    for (k, &c) in lane.cars.iter().enumerate().rev() {
+                        let car = &self.cars[c];
+                        if car.s < lane.length - DEMAND_REACH {
+                            break;
                         }
-                        if lane.cars.last().is_some_and(|&c| self.cars[c].s > lane.length - DEMAND_REACH) {
-                            d.any[ap] = true;
-                        }
-                        // Left turners count only behind a head that could
-                        // actually go: an arrow is wasted on a full exit.
-                        let head_can_turn = lane.cars.last().is_some_and(|&h| {
-                            let car = &self.cars[h];
-                            self.next_turn(car) == Some(-1) && match (car.route.get(car.idx + 1), car.route.get(car.idx + 2)) {
-                                (Some(&conn), Some(&exit)) => !self.exit_blocked(&self.net.lanes[conn as usize], exit, true, car),
-                                _ => false,
-                            }
-                        });
-                        if head_can_turn {
-                            for (k, &c) in lane.cars.iter().enumerate().rev() {
-                                let car = &self.cars[c];
-                                if car.s < lane.length - DEMAND_REACH {
-                                    break;
-                                }
-                                if self.next_turn(car) == Some(-1) {
-                                    d.left_queue[ap] = d.left_queue[ap].saturating_add(1);
-                                    if k + 1 == lane.cars.len() {
-                                        d.left_starved[ap] |= car.yielded > LEFT_STARVED;
-                                        d.left_yielding[ap] |= car.yielded > LEFT_YIELDING;
-                                    }
-                                }
+                        if self.next_turn(car) == Some(-1) {
+                            d.left_queue[ap] = d.left_queue[ap].saturating_add(1);
+                            if k + 1 == lane.cars.len() {
+                                d.left_starved[ap] |= car.yielded > LEFT_STARVED;
+                                d.left_yielding[ap] |= car.yielded > LEFT_YIELDING;
                             }
                         }
                     }
                 }
-                d
-            })
-            .collect()
+            }
+        }
     }
 }
