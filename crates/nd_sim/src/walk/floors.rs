@@ -94,17 +94,24 @@ impl Flight {
 pub const BEACH_STEPS_HALF: f32 = 1.2;
 
 /// The flights of steps down from the street to the beaches
-/// (`World::beach_steps`), by the cells of `STEPS_CELL` meters they are in.
+/// (`World::beach_steps`), by the cells of `STEPS_CELL` meters they are in,
+/// and all of them with the lot each is on.
 #[derive(Clone, Debug, Default)]
-pub struct GroundSteps(crate::hash::FastMap<(i32, i32), Vec<Flight>>);
+pub struct GroundSteps {
+    cells: crate::hash::FastMap<(i32, i32), Vec<Flight>>,
+    all: Vec<(crate::zoning::LotId, Flight)>,
+}
 
 const STEPS_CELL: f32 = 16.0;
+/// How deep the wall is they go down from, meters.
+const WALL_DEEP: f32 = 0.4;
 
 impl GroundSteps {
-    pub fn of(flights: impl Iterator<Item = Flight>) -> Self {
+    pub fn of(flights: impl Iterator<Item = (crate::zoning::LotId, Flight)>) -> Self {
         let mut cells: crate::hash::FastMap<(i32, i32), Vec<Flight>> = Default::default();
         let c = |v: f32| (v / STEPS_CELL).floor() as i32;
-        for f in flights {
+        let all: Vec<_> = flights.collect();
+        for &(_, f) in &all {
             let (lo, hi) = (f.a.min(f.b) - Vec2::splat(BEACH_STEPS_HALF), f.a.max(f.b) + Vec2::splat(BEACH_STEPS_HALF));
             for x in c(lo.x)..=c(hi.x) {
                 for y in c(lo.y)..=c(hi.y) {
@@ -112,19 +119,41 @@ impl GroundSteps {
                 }
             }
         }
-        GroundSteps(cells)
+        GroundSteps { cells, all }
+    }
+
+    pub fn all(&self) -> &[(crate::zoning::LotId, Flight)] {
+        &self.all
+    }
+
+    /// How far to the left (below 0) and the right of the line from `a` to
+    /// `b` there is room to walk, when it goes up or down one of them or
+    /// through the gap in the wall at its top.
+    pub fn room_on_leg(&self, a: Vec2, b: Vec2) -> Option<(f32, f32)> {
+        let dir = (b - a).normalize_or_zero();
+        self.all.iter().find_map(|(_, f)| {
+            let down = (f.b - f.a).normalize_or_zero();
+            let ((s0, x0), (s1, x1)) = (((a - f.a).dot(down), (a - f.a).dot(down.perp())), ((b - f.a).dot(down), (b - f.a).dot(down.perp())));
+            let (from, to) = (s0.min(s1).max(-WALL_DEEP), s0.max(s1).min(f.run()));
+            if to - from < 0.1 || dir.dot(down).abs() < 0.7 {
+                return None;
+            }
+            let x = x0 + (x1 - x0) * (0.5 * (from + to) - s0) / (s1 - s0);
+            let (half, aside) = (BEACH_STEPS_HALF - HALF_BODY, x * dir.dot(down).signum());
+            (x.abs() <= BEACH_STEPS_HALF).then_some(((-half - aside).min(0.0), (half - aside).max(0.0)))
+        })
     }
 
     /// How high someone at `p` stands who is on one of them.
     pub fn at(&self, p: Vec2) -> Option<f32> {
-        if self.0.is_empty() {
+        if self.cells.is_empty() {
             return None;
         }
         let on = |f: &&Flight| {
             let (d, rel) = ((f.b - f.a).normalize_or_zero(), p - f.a);
             (0.0..=f.run()).contains(&rel.dot(d)) && rel.perp_dot(d).abs() <= BEACH_STEPS_HALF
         };
-        self.0.get(&((p.x / STEPS_CELL).floor() as i32, (p.y / STEPS_CELL).floor() as i32))?.iter().find(on).map(|f| f.height(p))
+        self.cells.get(&((p.x / STEPS_CELL).floor() as i32, (p.y / STEPS_CELL).floor() as i32))?.iter().find(on).map(|f| f.height(p))
     }
 }
 

@@ -577,7 +577,7 @@ impl WalkGraph {
             // [r39-people] Over a street up on a viaduct or down in a cut,
             // the bridge stands on that street's sidewalk.
             let (lifted, on) = (self.nodes[end as usize].lifted, self.nodes[end as usize].on);
-            (self.nodes[t as usize].lifted, self.nodes[t as usize].on) = (lifted, on);
+            (self.nodes[t as usize].lifted, self.nodes[t as usize].on) = (lifted, super::build::way_beside(roads, on, top));
             if let Some((_, r, n)) = path_join.filter(|j| j.0 == i) {
                 // The deck goes on to the path's deck; the path's ramp down
                 // to the street is not walked (nor drawn) any more.
@@ -623,7 +623,7 @@ impl WalkGraph {
             for &(q, level) in &stair.path[1..] {
                 let m = self.add_node(q, None);
                 self.nodes[m as usize].level = level;
-                (self.nodes[m as usize].lifted, self.nodes[m as usize].on) = (lifted, on);
+                (self.nodes[m as usize].lifted, self.nodes[m as usize].on) = (lifted, super::build::way_beside(roads, on, q));
                 self.link_raised(prev, m);
                 prev = m;
             }
@@ -685,7 +685,7 @@ impl WalkGraph {
     /// be a wall). It ran on through them: walkers were sunk to the chest in
     /// the steps, and riders wheeling their bikes back from the foot stood in
     /// the way of those still coming down, for good.
-    pub(super) fn walk_around_stairs(&mut self) {
+    pub(super) fn walk_around_stairs(&mut self, roads: &RoadNetwork) {
         // Beside the steps before and past them, the ground they take, and
         // the foot's node.
         let mut blocks: Vec<([u32; 2], (Vec2, Vec2, f32), u32)> = Vec::new();
@@ -700,7 +700,7 @@ impl WalkGraph {
             let (lifted, on) = (self.nodes[foot as usize].lifted, self.nodes[foot as usize].on);
             let beside = beside.map(|p| {
                 let n = self.add_node(p, None);
-                (self.nodes[n as usize].lifted, self.nodes[n as usize].on) = (lifted, on);
+                (self.nodes[n as usize].lifted, self.nodes[n as usize].on) = (lifted, super::build::way_beside(roads, on, p));
                 n
             });
             self.link(beside[0], beside[1], false);

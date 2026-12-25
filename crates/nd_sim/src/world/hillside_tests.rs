@@ -10,14 +10,14 @@ use crate::landscape::{earthwork_hold, held_band, Hold, LandscapeParams, Landsca
 use crate::roads::RoadKind;
 use super::water::{land_grade, AVENUE_GRADE, LOCAL_STREET_GRADE, PATH_GRADE, STREET_GRADE};
 
-fn hilly_world() -> World {
+pub(super) fn hilly_world() -> World {
     let mut w = World::new(WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::Plains, 7), ..WorldConfig::test_town() });
     w.economy.treasury = 1e9;
     w
 }
 
 /// A dry spot well clear of the water, 200..700 m out.
-fn dry_spot(w: &World) -> Vec2 {
+pub(super) fn dry_spot(w: &World) -> Vec2 {
     let mut y = -700.0;
     while y <= 700.0 {
         let mut x = -700.0;
@@ -34,7 +34,7 @@ fn dry_spot(w: &World) -> Vec2 {
 }
 
 /// The land round `at` replaced by a plane rising `slope` along +y.
-fn plane(w: &mut World, at: Vec2, slope: f32) {
+pub(super) fn plane(w: &mut World, at: Vec2, slope: f32) {
     w.landscape.reshape_for_test(move |p, h| {
         let d = p - at;
         if d.x.abs() > 400.0 || d.y.abs() > 400.0 {

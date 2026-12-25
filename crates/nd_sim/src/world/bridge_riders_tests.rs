@@ -11,7 +11,7 @@ use crate::junctions::CrossingUpgrade;
 use crate::walk::CrossingKind;
 use crate::world::test_util::{inside_each_other, more_people, rect as square, run};
 
-fn flat() -> World {
+pub(super) fn flat() -> World {
     World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
 }
 

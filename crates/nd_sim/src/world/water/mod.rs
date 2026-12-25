@@ -82,6 +82,14 @@ pub const PATH_INNER_STEP: f32 = 6.0;
 /// straight line, as does the flat map. An empty list is the straight line.
 fn inner_heights(land: &crate::landscape::Landscape, roads: &crate::roads::RoadNetwork, z: &[f32], floor: f32, crossings: &[crate::roads::Crossing]) -> Vec<Vec<(f32, f32)>> {
     let mut out = vec![Vec::new(); roads.segments.len()];
+    // [r45-crowd] A raised path is down at its foot, not in the middle of
+    // the street.
+    for (sid, s) in roads.alive_segments().filter(|(_, s)| s.kind == RoadKind::Path && s.viaduct) {
+        let (a, b) = roads.segment_points(sid);
+        let foot = |n: crate::roads::NodeId| Some((roads.path_foot(sid, n)? / a.distance(b), z.get(n.0 as usize).copied().unwrap_or(0.0)));
+        out[sid.0 as usize].extend(foot(s.a));
+        out[sid.0 as usize].extend(foot(s.b).map(|(t, z)| (1.0 - t, z)));
+    }
     if land.is_flat() {
         return out;
     }

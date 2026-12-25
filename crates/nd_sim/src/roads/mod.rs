@@ -571,6 +571,23 @@ impl RoadNetwork {
         !s.tunnel && self.node(s.a).level >= crate::pillars::SPAN_LEVEL && self.node(s.b).level >= crate::pillars::SPAN_LEVEL
     }
 
+    /// [r45-crowd] How far from its end `n` the raised path `sid` is down on
+    /// the sidewalk of the street it meets there, meters: its deck ends
+    /// there, and from there on it is as high as the street. (It fell evenly
+    /// to the street's middle: its steps ended in the air over the deck, and
+    /// people walked and rode up to four meters over the sidewalk.) None:
+    /// it meets no street, or is too short.
+    pub fn path_foot(&self, sid: SegmentId, n: NodeId) -> Option<f32> {
+        let s = self.try_segment(sid).filter(|s| s.kind == RoadKind::Path && s.viaduct)?;
+        let back = |n: NodeId| {
+            let widest = self.streets_at(n).map(|s| self.segment(s)).filter(|s| !s.fronts_nothing()).map(|s| s.half_width()).fold(0.0f32, f32::max);
+            if widest > 0.0 { widest + crate::zoning::SIDEWALK * 0.5 } else { 0.0 }
+        };
+        let (a, b) = self.segment_points(sid);
+        let here = back(n);
+        (here > 0.0 && a.distance(b) > back(s.a) + back(s.b) + 1.0).then_some(here)
+    }
+
     /// Level of a segment `t` of the way from its `a` end.
     pub fn segment_level(&self, sid: SegmentId, t: f32) -> f32 {
         let s = self.segment(sid);

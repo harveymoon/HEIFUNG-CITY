@@ -903,17 +903,33 @@ impl World {
     /// from the last to `to`) is over open water and no walkway goes round:
     /// it kept the straight line, and people walked across the sea.
     pub(in crate::world) fn street_path(&self, nodes: &[NodeId], mode: TravelMode, from: Vec2, to: Vec2) -> Option<Vec<Vec2>> {
-        let mut path = self.route_path(&self.with_front_streets(nodes, from, to), mode);
-        Self::trim_route_ends(&mut path, from, to);
+        let up = self.up_from_the_sand(from).unwrap_or_default();
+        let start = up.last().copied().unwrap_or(from);
+        let mut path = self.route_path(&self.with_front_streets(nodes, start, to), mode);
+        Self::trim_route_ends(&mut path, start, to);
         if let (Some(&first), Some(&last)) = (path.first(), path.last()) {
-            path.splice(0..0, self.round_the_water(from, first)?);
+            path.splice(0..0, self.round_the_water(start, first)?);
             path.extend(self.round_the_water(last, to)?);
         }
+        path.splice(0..0, up);
         path.push(to);
         if mode == TravelMode::Bike {
             self.bike_over_footbridges(&mut path);
         }
         Some(path)
+    }
+
+    /// [r45-crowd] Who sets out from the sand of a beach under the street
+    /// goes up to it by the boardwalk and the steps (`beach_steps`), as on
+    /// foot. (Rides took the straight line to the street, and climbed through
+    /// the air over the sand and through the wall, theirs or another's.)
+    fn up_from_the_sand(&self, from: Vec2) -> Option<Vec<Vec2>> {
+        let on_the_sand = |x: &&(LotId, crate::walk::Flight)| {
+            let (a, down) = (x.1.a, (x.1.b - x.1.a).normalize_or_zero());
+            (from - a).dot(down) > 1.0 && self.lots.get(x.0).is_some_and(|l| crate::zoning::point_in_polygon(from, &l.polygon))
+        };
+        let top = self.walk.steps.all().iter().find(on_the_sand)?.1.a;
+        self.walk.route(from, top).map(|r| r.0)
     }
 
     /// [r45-crowd] The street nodes `nodes` of a way from the door at `from`
@@ -1340,12 +1356,13 @@ impl World {
             let at = a + ab * t;
             (t > 0.0 && t < 1.0 && at.distance(p) < ABREAST).then_some(at)
         };
-        // [r45-crowd] Both doors along one leg.
+        // [r45-crowd] A route of one leg: both doors along it, or one.
         if let [a, b] = *path {
-            if let (Some(p), Some(q)) = (abreast(start, a, b), abreast(end, a, b)) {
-                if (q - p).dot(b - a) > 0.0 {
-                    (path[0], path[1]) = (p, q);
-                }
+            match (abreast(start, a, b), abreast(end, a, b)) {
+                (Some(p), Some(q)) if (q - p).dot(b - a) > 0.0 => (path[0], path[1]) = (p, q),
+                (Some(p), None) => path[0] = p,
+                (None, Some(q)) => path[1] = q,
+                _ => {}
             }
         }
         if path.len() >= 3 {

@@ -217,6 +217,14 @@ pub(super) fn footpath(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, run
             continue;
         }
         let back = crossing_reach_to(roads, node, &points, end, PATH_HALF_WIDTH, true);
+        // (The places on its height profile near the street go with it.)
+        while points.len() > 2 {
+            let (last, next) = if end { (0, 1) } else { (points.len() - 1, points.len() - 2) };
+            if run.points.contains(&points[next]) || points[last].distance(points[next]) > back + 1.0 {
+                break;
+            }
+            points.remove(next);
+        }
         let (a, b) = if end { (points[1], points[0]) } else { (points[points.len() - 2], points[points.len() - 1]) };
         let len = a.distance(b);
         if len <= back + 1.0 {

@@ -161,6 +161,8 @@ fn bike_owners_cycle_long_trips_and_motion_is_tracked() {
     w.travel_to(c, Some(far), Purpose::Work);
     assert_eq!(w.citizens[c].mode, TravelMode::Bike);
     assert!(matches!(w.citizens[c].activity, Activity::Traveling { .. }));
+    // (Out to the street, and around the corner onto it.)
+    w.tick(&mut minds);
     let before = w.citizens[c].pos;
     w.tick(&mut minds);
     let cz = &w.citizens[c];
@@ -180,8 +182,9 @@ fn a_turning_cyclist_keeps_to_the_kerb_and_never_crosses_the_lanes() {
         for (from, to) in [(pts[0], pts[2]), (pts[2], pts[0])] {
             let nodes = w.roads.path(near(from), near(to)).expect("the L is one street");
             let path = w.route_path(&nodes, TravelMode::Bike);
-            let half = w.roads.alive_segments().next().unwrap().1.half_width();
-            let kerb_line = half - crate::roads::SHOULDER * 0.5;
+            // (Beside the cars parked along it, where they may be.)
+            let from_the_kerb = |sid| if w.kerb_parking(sid) { super::trips::travel::BESIDE_PARKED } else { crate::roads::SHOULDER * 0.5 };
+            let kerb_line = w.roads.alive_segments().map(|(sid, s)| s.half_width() - from_the_kerb(sid)).fold(f32::MAX, f32::min);
             let centre = |p: Vec2| pts.windows(2).map(|s| {
                 let (a, b) = (s[0], s[1]);
                 let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);

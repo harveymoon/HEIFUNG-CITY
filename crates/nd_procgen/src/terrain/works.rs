@@ -529,22 +529,16 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3]) -> Vec<Run
         }
         // [walk-crossings] A raised path that comes down onto a street ends
         // on its pavement, not out in the middle of the road (G12): the deck
-        // stops at the back of the kerb, where the walkers step off.
+        // stops at the back of the kerb, where the walkers step off
+        // (`path_foot`).
         if !closed {
             let ends = [(0usize, 1usize), (pts.len() - 1, pts.len() - 2)];
-            for (e, (i, j)) in ends.into_iter().enumerate() {
-                if joined_end[e] {
-                    continue;
-                }
-                let n = if i == 0 { *nodes.front().unwrap() } else { *nodes.back().unwrap() };
-                let street = roads.node(n).segments.iter().filter(|&&s| roads.segment(s).alive && roads.segment(s).is_street() && !roads.segment(s).fronts_nothing()).map(|&s| roads.segment(s).half_width()).fold(0.0f32, f32::max);
-                if street <= 0.0 {
-                    continue;
-                }
-                let len = pts[i].distance(pts[j]);
-                let back = street + nd_sim::zoning::SIDEWALK * 0.5;
-                if len > back + 1.0 {
-                    pts[i] = pts[i] + (pts[j] - pts[i]) / len * back;
+            for (e, (i, j)) in ends.into_iter().enumerate().filter(|(e, _)| !joined_end[*e]) {
+                let k = if e == 0 { 0 } else { nodes.len() - 1 };
+                let (n, on) = (nodes[k], nodes[if e == 0 { 1 } else { k - 1 }]);
+                let piece = roads.node(n).segments.iter().copied().find(|&s| raised_path(s) && [roads.segment(s).a, roads.segment(s).b].contains(&on));
+                if let Some(back) = piece.and_then(|s| roads.path_foot(s, n)) {
+                    pts[i] = pts[i] + (pts[j] - pts[i]).normalize_or_zero() * back;
                 }
             }
         }
@@ -1755,6 +1749,56 @@ mod street_viaduct_tests {
                 let p = on * along + on.perp() * side;
                 let (street, deck): (Vec<f32>, Vec<f32>) = (streets.over(p).collect(), decks.over(p).collect());
                 assert!(street.iter().any(|s| deck.iter().any(|d| (0.0..0.5).contains(&(s - d)))), "{turn} deg, {along} m up the ramp, {side} m beside its middle: street {street:?}, deck {deck:?}");
+            }
+        }
+    }
+
+    /// [r45-crowd] A raised path comes down to the sidewalk of the street it
+    /// ends at: its steps go down as far as its deck, nothing hangs over the
+    /// sidewalk or the street, and whoever walks or rides there has their
+    /// feet on what is drawn. (Its height fell evenly to the middle of the
+    /// street. The deck ended at the sidewalk, the steps in the air over it,
+    /// and people came down to the street four meters over it.)
+    #[test]
+    fn a_raised_path_comes_down_to_the_sidewalk_with_its_steps_and_its_people() {
+        use nd_sim::citizens::TravelMode;
+        for (up, lanes) in [(14.0f32, 1), (5.0, 2)] {
+            let mut w = World::new(WorldConfig { landscape: nd_sim::landscape::LandscapeParams::flat(), ..WorldConfig::default() });
+            w.economy.treasury = 1.0e8;
+            let mut lay = |points: Vec<Vec2>, lanes: u8, kind: RoadKind, elevation: Vec<f32>| {
+                w.add_gesture(Gesture::Road { points, lanes_fwd: lanes, lanes_bwd: lanes, curved: false, kind, elevation, car_only: None });
+            };
+            lay(vec![Vec2::new(-150.0, 0.0), Vec2::new(150.0, 0.0)], lanes, RoadKind::Street, Vec::new());
+            lay(vec![Vec2::ZERO, Vec2::new(0.0, 45.0), Vec2::new(0.0, 160.0)], 0, RoadKind::Path, vec![0.0, up, up]);
+            w.try_implement().expect("implemented");
+            let mut decks = Geometry::default();
+            viaducts(&w, &mut decks, [0.6; 3], [0.4; 3]);
+            let tops: [_; 2] = [crate::terrain::junction_look::drawn_streets(&w), decks].map(|g| crate::terrain::StreetTops::new(&g));
+            let drawn = |p: Vec2| -> Vec<f32> { tops.iter().flat_map(|t| t.over(p).collect::<Vec<_>>()).collect() };
+            let half = w.roads.nearest_street(Vec2::new(0.0, 0.0)).map(|x| w.roads.segment(x.0).half_width()).expect("the street");
+            let foot = half + nd_sim::zoning::SIDEWALK * 0.5;
+            for k in 0..(foot / 0.25) as usize {
+                let p = Vec2::new(0.4, k as f32 * 0.25);
+                let highest = drawn(p).into_iter().fold(f32::MIN, f32::max);
+                assert!(highest < 0.3, "{up} m up: something {highest:.2} m over the street {:.2} m from its middle", p.y);
+            }
+            // (A rider keeps 0.75 m from its middle.)
+            let ride = [150.0, 0.0].map(|y| Vec2::new(0.75, y)).to_vec();
+            let on_foot = w.walk.route(Vec2::new(0.0, 150.0), Vec2::new(40.0, half + 2.0)).expect("a walk down it").0;
+            for (mode, path) in [(TravelMode::Walk, on_foot), (TravelMode::Bike, ride)] {
+                let mut looked = 0;
+                for (leg, ends) in path.windows(2).enumerate().map(|(i, e)| (i + 1, e)) {
+                    let n = (ends[0].distance(ends[1]) / 0.2).ceil() as usize;
+                    for p in (0..=n).map(|i| ends[0].lerp(ends[1], i as f32 / n.max(1) as f32)).filter(|p| p.x.abs() < 1.5 && p.y < 60.0) {
+                        let f = w.footing_on(mode, &path, leg, p);
+                        let feet = f.height().unwrap_or(w.ground_height(p) + f.top);
+                        let off = drawn(p).into_iter().map(|z| feet - z).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(f32::INFINITY);
+                        // (Between two of the steps drawn, at most.)
+                        assert!(off.abs() < 0.3, "{up} m up, {mode:?}: feet {off:+.2} m off what is drawn at {p}");
+                        looked += 1;
+                    }
+                }
+                assert!(looked > 150, "{looked} places looked at");
             }
         }
     }

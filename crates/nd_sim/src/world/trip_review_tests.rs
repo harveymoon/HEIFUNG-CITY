@@ -213,4 +213,11 @@ fn a_ride_starts_and_ends_level_with_the_door() {
     let before = path.clone();
     World::trim_route_ends(&mut path, Vec2::new(-80.0, -10.0), Vec2::new(160.0, 100.0));
     assert_eq!(path, before);
+    // [r45-crowd] A route of one leg, one door or both abreast of it.
+    let (a, b) = (Vec2::new(-60.0, 4.0), Vec2::new(100.0, 4.0));
+    for (start, end, want) in [(0.0, 120.0, [0.0, 100.0]), (-80.0, 20.0, [-60.0, 20.0]), (0.0, 20.0, [0.0, 20.0]), (20.0, 0.0, [-60.0, 100.0]), (-80.0, 120.0, [-60.0, 100.0])] {
+        let mut path = [a, b];
+        World::trim_route_ends(&mut path, Vec2::new(start, -10.0), Vec2::new(end, 12.0));
+        assert_eq!(path.map(|p| p.x), want, "from {start} to {end}");
+    }
 }

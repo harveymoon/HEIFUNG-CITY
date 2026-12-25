@@ -373,8 +373,9 @@ const BIKE_SPACE: f32 = 0.55;
 const BACK_STEP: f32 = 0.45;
 /// [r45-crowd] A place less than this further on is as good as none, meters.
 const ON: f32 = 1.0;
-/// [r45-crowd] Places this near each other along a ride are at one level.
-const ONE_LEVEL: f32 = 2.0;
+/// [r45-crowd] Places this near each other along a ride are at one level (a
+/// raised path's ramp may climb a meter in a meter).
+const ONE_LEVEL: f32 = 0.5;
 /// [r45-crowd] Whom a rider out of patience rides on among, with no room.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Through {
@@ -2668,7 +2669,11 @@ impl World {
             let before = idx0.checked_sub(1).map_or(0.0, |k| path[k].distance(start)).min(BACK_OFF);
             let steps = if through != Through::Nobody { 0 } else { (before / BACK_STEP) as usize };
             let mine = if single(idx0) { 1 } else { stood };
-            let off = (0..=steps).map(|k| k as f32 * BACK_STEP).find(|&b| free(start - ahead * b, ahead, mine, level(start, idx0))).unwrap_or(0.0);
+            // (Each at its own level, as those who stand there are: looked for
+            // at the start's, a place lower down a ramp was always free, and
+            // everybody took the same one.)
+            let free_at = |p: Vec2| free(p, ahead, mine, level(p, idx0));
+            let off = (0..=steps).map(|k| k as f32 * BACK_STEP).find(|&b| free_at(start - ahead * b)).unwrap_or(0.0);
             Some(Berth { back: length + off, pos: start - ahead * off, idx: idx0, heading: ahead.to_angle(), slot: mine, among: false })
         })
     }
