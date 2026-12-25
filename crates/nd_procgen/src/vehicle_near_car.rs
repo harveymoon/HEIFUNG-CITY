@@ -898,12 +898,12 @@ fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
     let CarDims { tall, cab_f, roof_f, cab_r, roof_r, .. } = f.d;
     let trunk = matches!(m.body, BodyType::Sedan | BodyType::Coupe);
     let pickup = pickup_bed(m);
-    let dear = m.class == VehicleClass::Expensive;
+    let upscale = m.class == VehicleClass::Expensive;
     let paint = part(col, kind::PAINT, 1.0);
     let gloss = part(GLOSS_BLACK, kind::GLOSS_BLACK, 1.0);
     let rubber = part(RUBBER, kind::TRIM, 0.8);
     let h = look_hash(m);
-    let two_tone = m.livery == Livery::None && ((m.tuned && h % 3 == 0) || (dear && h % 4 == 1));
+    let two_tone = m.livery == Livery::None && ((m.tuned && h % 3 == 0) || (upscale && h % 4 == 1));
     let roof_c = if m.livery == Livery::Police {
         part(super::service::WHITE, kind::PAINT, 1.0)
     } else if two_tone {
@@ -954,7 +954,7 @@ fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
         }
         posts.push((doors.bp - bw * 1.2, doors.bp + bw * 0.3));
     }
-    let priv_a = if tall || dear || m.tuned { 0.72 } else { 0.34 };
+    let priv_a = if tall || upscale || m.tuned { 0.72 } else { 0.34 };
     for (i, p) in panes.iter().enumerate() {
         if p.len() < 3 {
             continue;
@@ -983,19 +983,19 @@ fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
         }
     }
     // The bright (or black) strip along the sill, and over the windows on
-    // the dear ones.
-    let strip = if dear || (m.class == VehicleClass::Mid && h % 2 == 0) { part(CHROME, kind::CHROME, 1.0) } else { rubber };
+    // the expensive ones.
+    let strip = if upscale || (m.class == VehicleClass::Mid && h % 2 == 0) { part(CHROME, kind::CHROME, 1.0) } else { rubber };
     let nn = if k.close { 14 } else { 5 };
     let path: Vec<Vec2> = (0..=nn).map(|i| lerp(x0 + 0.02, xe + 0.01, i as f32 / nn as f32)).map(|x| Vec2::new(x, belt(x) - 0.004)).collect();
     rail(&k.side, &mut k.body, &path, 0.020, -0.012, 0.007, strip);
-    if dear && k.close {
+    if upscale && k.close {
         let path: Vec<Vec2> = (0..=nn).map(|i| lerp(x1, x2, i as f32 / nn as f32)).map(|x| Vec2::new(x, head(x) + 0.005)).collect();
         rail(&k.side, &mut k.body, &path, 0.012, -0.004, 0.004, strip);
     }
     // ── the roof ──
     let nr = if k.close { 16 } else { 6 };
-    // A glass roof on some dear ones.
-    let sun = dear && h % 3 != 0 && !pickup;
+    // A glass roof on some expensive ones.
+    let sun = upscale && h % 3 != 0 && !pickup;
     k.roof.panel(&mut k.body, &dense(&house.roof(), k.seg), roof_c, 0.0, None, false);
     if sun {
         let p = rounded(&[open(roof_f - 0.12, 0.0), pt(roof_f - 0.12, 0.40), pt(roof_r + 0.45, 0.40), open(roof_r + 0.45, 0.0)], &[0.0, 0.05, 0.05, 0.0]);
@@ -1090,7 +1090,7 @@ fn greenhouse(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
         round.reverse();
         let e = q.len() - round.len();
         round.extend(std::iter::repeat_n(0.0, e));
-        let c = if front && dear { gloss } else { paint };
+        let c = if front && upscale { gloss } else { paint };
         s.panel(&mut k.body, &dense(&rounded(&q, &round), k.seg * 1.3), c, 0.0, k.close.then_some(Hem::lip(0.003, 0.012, Some(rubber))), false);
         if k.close {
             s.panel(&mut k.body, &dense(&rounded(&q, &round), k.seg * 2.6), liner, -0.016, None, true);
@@ -1195,7 +1195,7 @@ fn underside(k: &mut Kit) {
 fn fittings(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
     let f = k.f;
     let CarDims { tall, cab_f, roof_r, .. } = f.d;
-    let (cheap, dear) = (m.class == VehicleClass::Cheap, m.class == VehicleClass::Expensive);
+    let (cheap, upscale) = (m.class == VehicleClass::Cheap, m.class == VehicleClass::Expensive);
     let paint = part(col, kind::PAINT, 1.0);
     let gloss = part(GLOSS_BLACK, kind::GLOSS_BLACK, 1.0);
     let black = part(TRIM, kind::TRIM, 1.0);
@@ -1205,7 +1205,7 @@ fn fittings(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
     let mx = house.x0 + 0.035;
     let my = f.belt.at(mx) + if tall { 0.115 } else { 0.090 };
     let z0 = f.glass_half(mx, my);
-    let shell = if cheap { black } else if dear && k.look % 2 == 0 { gloss } else { paint };
+    let shell = if cheap { black } else if upscale && k.look % 2 == 0 { gloss } else { paint };
     let c = Vec3::new(mx, my, z0 + 0.150);
     let turn = glam::Quat::from_rotation_y(0.16);
     let (hh, hz) = if tall { (0.088, 0.108) } else { (0.068, 0.102) };
@@ -1240,13 +1240,13 @@ fn fittings(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
         let y = hy(x).min(f.belt.at(x) - 0.055);
         let g = k.g;
         if !k.close {
-            k.wrap.panel(&mut k.body, &[open(g.along(x - 0.08), y - 0.012), open(g.along(x + 0.08), y - 0.012), open(g.along(x + 0.08), y + 0.012), open(g.along(x - 0.08), y + 0.012)], if dear { chrome } else { part(mul(col, 0.8), kind::PAINT, 0.8) }, 0.006, None, false);
+            k.wrap.panel(&mut k.body, &[open(g.along(x - 0.08), y - 0.012), open(g.along(x + 0.08), y - 0.012), open(g.along(x + 0.08), y + 0.012), open(g.along(x - 0.08), y + 0.012)], if upscale { chrome } else { part(mul(col, 0.8), kind::PAINT, 0.8) }, 0.006, None, false);
             continue;
         }
         // The hollow behind it, and the bar on its two feet.
         let hollow = rounded(&[pt(g.along(x - 0.055), y - 0.021), pt(g.along(x + 0.055), y - 0.021), pt(g.along(x + 0.055), y + 0.021), pt(g.along(x - 0.055), y + 0.021)], &[0.018]);
         k.wrap.panel(&mut k.body, &dense(&hollow, k.seg), part(mul(col, 0.35), kind::PAINT, 0.35), 0.0008, None, false);
-        let bar = if dear { chrome } else if cheap { black } else { paint };
+        let bar = if upscale { chrome } else if cheap { black } else { paint };
         let (p, n) = k.wrap.at(Vec2::new(g.along(x), y));
         let rot = glam::Quat::from_rotation_arc(Vec3::Z, n);
         puff(&mut k.body, p + n * 0.026, rot, Vec3::new(0.088, 0.0125, 0.0075), 0.0072, 2, bar);
@@ -1279,16 +1279,16 @@ fn fittings(k: &mut Kit, m: &VehicleModel, col: [f32; 3], doors: Doors) {
         let fin = [(0.070f32, 0.0f32), (-0.055, 0.0), (-0.060, 0.030), (-0.045, 0.048), (-0.020, 0.040)];
         for s in [-1.0f32, 1.0] {
             let ring: Vec<Vec3> = fin.iter().map(|&(dx, dy)| Vec3::new(x + dx, y - 0.004 + dy, s * 0.016 * (1.0 - dy / 0.06))).collect();
-            fan(&mut k.whole, &ring, Vec3::new(0.0, 0.25, s).normalize(), if dear { gloss } else { paint });
+            fan(&mut k.whole, &ring, Vec3::new(0.0, 0.25, s).normalize(), if upscale { gloss } else { paint });
         }
-        hose(&mut k.whole, &fin.iter().map(|&(dx, dy)| (Vec3::new(x + dx, y - 0.004 + dy, 0.0), 0.007)).collect::<Vec<_>>(), 5, true, if dear { gloss } else { paint });
+        hose(&mut k.whole, &fin.iter().map(|&(dx, dy)| (Vec3::new(x + dx, y - 0.004 + dy, 0.0), 0.007)).collect::<Vec<_>>(), 5, true, if upscale { gloss } else { paint });
     } else if m.body != BodyType::Pickup {
         let (x, z) = (roof_r + 0.10, 0.0);
         hose(&mut k.whole, &[(Vec3::new(x, f.roof_y(x, z), z), 0.010), (Vec3::new(x - 0.03, f.roof_y(x, z) + 0.05, z), 0.004), (Vec3::new(x - 0.20, f.roof_y(x, z) + 0.30, z), 0.002)], 4, true, black);
     }
     // ── the side lamp behind the wheel arch ──
     let (sx, sy) = (f.d.ax_f - f.arch - 0.115, f.crease.at(f.d.ax_f - 0.5) - 0.045);
-    if sx > cab_f - 0.05 && !dear {
+    if sx > cab_f - 0.05 && !upscale {
         let g = k.g;
         let ring = rounded(&[pt(g.along(sx - 0.030), sy - 0.010), pt(g.along(sx + 0.030), sy - 0.010), pt(g.along(sx + 0.030), sy + 0.010), pt(g.along(sx - 0.030), sy + 0.010)], &[0.009]);
         k.wrap.panel(&mut k.body, &dense(&ring, k.seg), part([0.60, 0.22, 0.02], kind::GLOSS_BLACK, 1.0), 0.003, Some(Hem::lip(0.002, 0.004, None)), false);

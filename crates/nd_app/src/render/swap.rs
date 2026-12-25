@@ -524,7 +524,7 @@ mod tests {
         app.insert_resource(Materials::for_test(default(), default()));
         app.add_systems(Update, swap_materials);
         app.world_mut().resource_mut::<Overlays>().crime = true;
-        let paint = app.world_mut().resource_mut::<Assets<CarPaintMaterial>>().add(CarPaintMaterial { base: default(), extension: super::super::car_paint::CarPaint { params: default(), street: None } });
+        let paint = app.world_mut().resource_mut::<Assets<CarPaintMaterial>>().add(CarPaintMaterial { base: default(), extension: super::super::car_paint::CarPaint { params: default(), street: None, walls: None } });
         let lamp = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
         let mut vehicle = |unit: bool| {
             let w = app.world_mut();

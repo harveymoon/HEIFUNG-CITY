@@ -376,7 +376,7 @@ pub(super) struct Front {
     pockets: Vec<Opening>,
     plate: f32,
     cheap: bool,
-    dear: bool,
+    upscale: bool,
 }
 
 impl Front {
@@ -386,7 +386,7 @@ impl Front {
         let (y0, y1) = (f.sill.at(fx), hood - 0.075);
         let y = |t: f32| lerp(y0, y1, t);
         let w = hw / 0.89;
-        let (cheap, dear) = (m.class == VehicleClass::Cheap, m.class == VehicleClass::Expensive);
+        let (cheap, upscale) = (m.class == VehicleClass::Cheap, m.class == VehicleClass::Expensive);
         let big = if tall { 1.3 } else { 1.0 };
         // ── the lamp: under the brow from `ai` around the corner, its lower
         // edge by height under the brow ──
@@ -420,7 +420,7 @@ impl Front {
             r
         };
         let hole = |a: [f32; 4], t: [f32; 2], round: f32| -> Vec<Pt> { rounded(&[pt(a[0] * w, y(t[0])), pt(a[1] * w, y(t[0])), pt(a[2] * w, y(t[1])), pt(a[3] * w, y(t[1]))], &[round]) };
-        let bright = if dear { chrome() } else { part(GLOSS_BLACK, kind::GLOSS_BLACK, 0.9) };
+        let bright = if upscale { chrome() } else { part(GLOSS_BLACK, kind::GLOSS_BLACK, 0.9) };
         let black = part(GLOSS_BLACK, kind::GLOSS_BLACK, 0.8);
         let o = |ring: Vec<Pt>, fill: Fill, bars: [f32; 4], frame: Option<[f32; 4]>| Opening { ring, depth: 0.055, fill, bars, frame };
         let (openings, pockets, plate) = match f.face {
@@ -430,7 +430,7 @@ impl Front {
                 y(0.335),
             ),
             1 => (
-                vec![o(mid(0.80, 0.92, 0.42, 0.41), Fill::Dark, black, dear.then(chrome)), o(mid(0.10, 0.44, 0.46, 0.55), Fill::Mesh(0.030), black, None)],
+                vec![o(mid(0.80, 0.92, 0.42, 0.41), Fill::Dark, black, upscale.then(chrome)), o(mid(0.10, 0.44, 0.46, 0.55), Fill::Mesh(0.030), black, None)],
                 vec![],
                 y(0.60),
             ),
@@ -446,7 +446,7 @@ impl Front {
             ),
         };
         let cut = (r + f.arch * 0.60).min(lamp.low[0].y - 0.015);
-        Front { no: f.face, y0, y1, cut, lamp, openings, pockets, plate, cheap, dear }
+        Front { no: f.face, y0, y1, cut, lamp, openings, pockets, plate, cheap, upscale }
     }
 
     /// The bumper with its openings, from the wheel arch's front foot
@@ -563,7 +563,7 @@ impl Front {
                 self.bowl(k, c, 0.034, mul(white, 0.55));
             }
         }
-        if self.no == 2 && self.dear {
+        if self.no == 2 && self.upscale {
             // The line of light goes on across the nose.
             let a1 = l.top[0].x - 0.012;
             let y = |a: f32| k.brow(a).y - 0.030;
@@ -647,7 +647,7 @@ pub(super) struct Tail {
     pub lamp: Lamp,
     plate: f32,
     cheap: bool,
-    dear: bool,
+    upscale: bool,
 }
 
 impl Tail {
@@ -687,7 +687,7 @@ impl Tail {
         bottom.reverse();
         let lamp = Lamp { top, outer: vec![], low: bottom, inner: vec![] };
         let cut = (r + f.arch * 0.55).min(lamp.low[0].y - 0.03);
-        Tail { no: f.tail_no, y0, cut, lid: lid.min(lamp.low[n].y - 0.02), al: ai, lamp, plate: if trunk && f.tail_no != 1 { y(0.62) } else { y(0.36) }, cheap: m.class == VehicleClass::Cheap, dear: m.class == VehicleClass::Expensive }
+        Tail { no: f.tail_no, y0, cut, lid: lid.min(lamp.low[n].y - 0.02), al: ai, lamp, plate: if trunk && f.tail_no != 1 { y(0.62) } else { y(0.36) }, cheap: m.class == VehicleClass::Cheap, upscale: m.class == VehicleClass::Expensive }
     }
 
     /// Bumper, lid and what stands over the lamps. `arch` runs from the
@@ -737,7 +737,7 @@ impl Tail {
             badge(&k.wrap, &mut k.whole, Vec2::new(end, y), 0.028, k.look);
             script(k, g.rear(0.40).max(self.al + 0.10), self.lid + 0.045);
             // Exhaust tips under the skirt.
-            let tips = if self.dear { 0.52 } else { 0.0 };
+            let tips = if self.upscale { 0.52 } else { 0.0 };
             if tips > 0.0 {
                 let (p, _) = k.wrap.at(Vec2::new(g.rear(tips), self.y0 + 0.05));
                 let c = chrome();

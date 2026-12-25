@@ -16,7 +16,10 @@
 //! The closest models are heavy (some 45,000 triangles a car), so they are
 //! built beside the frame as cars come near, kept for a while, and never
 //! more than [`MOST`] are out at once: in a jam the reach shrinks smoothly
-//! to that many. Until one is built the near model stands in.
+//! to that many. A vehicle nobody can see (behind the camera, in a tunnel
+//! under the street) gets none and takes nobody's place; those behind the
+//! camera have theirs built, for when it turns. Until one is built the near
+//! model stands in.
 //!
 //! In the stand-in views (heat, focus, ghost: `swap.rs`) nobody looks at a
 //! car's cabin: nothing is lent there.
@@ -28,11 +31,13 @@ use super::swap::{SwapState, View};
 use super::vehicles::{near_range, near_visibility, CarDetail, Rolls, VehicleRender, WheelRender, WheelTag};
 use super::*;
 use crate::camera::OrbitCamera;
+use bevy::camera::primitives::{Frustum, Sphere};
+use bevy::camera::visibility::RenderLayers;
 use bevy::mesh::MeshTag;
 use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
 use nd_procgen::people::{Duty, PersonKey, Stance};
 use nd_procgen::people_near::{face_of, near_extras, NearKey};
-use nd_procgen::vehicles::{shade_of, vehicle_mesh_near, Astride, NearDetail, Seat};
+use nd_procgen::vehicles::{shade_of, vehicle_mesh_near, Astride, Board, NearDetail, Seat};
 use nd_sim::{CitizenId, VehicleModel};
 
 /// How far from the eye the closest models are drawn (m), by quality.
@@ -50,6 +55,10 @@ const MOST: usize = 28;
 const FADE: f32 = 0.84;
 /// Models are built for cars this many times the reach in use away.
 const AHEAD: f32 = 1.7;
+/// A vehicle this near the eye has its closest model whichever way the camera
+/// looks, and one this far beside the picture (m): it may turn.
+const ALWAYS: f32 = 7.0;
+const BESIDE: f32 = 4.0;
 /// Models being built at once, and kept built.
 const JOBS: usize = 3;
 const KEPT: usize = 48;
@@ -190,6 +199,7 @@ struct CloseSet {
     /// Each wheel's mesh and place, as the near model lists them.
     wheels: Vec<(Handle<Mesh>, Transform, u32)>,
     places: Vec<Place>,
+    board: Option<Board>,
     used: u64,
 }
 
@@ -201,6 +211,7 @@ struct Built {
     glass: bool,
     wheels: Vec<(usize, Transform)>,
     places: Vec<Place>,
+    board: Option<Board>,
 }
 
 fn build(key: &VehicleModel, pal: &nd_procgen::Palette) -> Option<Built> {
@@ -209,7 +220,7 @@ fn build(key: &VehicleModel, pal: &nd_procgen::Palette) -> Option<Built> {
     let near = vehicle_mesh_near(&VehicleModel { boxed: if v.astride.is_some() { 1 } else { key.boxed }, ..*key }, pal, NearDetail::Near)?;
     let mesh = |m: &MeshData| super::mesh_util::vehicle_mesh(m, RenderAssetUsages::RENDER_WORLD);
     let shade = std::iter::once(near.body_with_wheels()).chain(near.articulated().into_iter().flat_map(|h| h.into_iter().take(2))).map(|m| mesh(&shade_of(&m))).collect();
-    let mut b = Built { meshes: Vec::new(), shade, tris: Vec::new(), halves: false, glass: !v.glass.is_empty(), wheels: Vec::new(), places: Place::of(&v) };
+    let mut b = Built { meshes: Vec::new(), shade, tris: Vec::new(), halves: false, glass: !v.glass.is_empty(), wheels: Vec::new(), places: Place::of(&v), board: v.board };
     let mut add = |m: &MeshData| {
         b.meshes.push(mesh(m));
         b.tris.push((m.indices.len() / 3) as u32);
@@ -245,7 +256,16 @@ struct Lent {
     /// Its near model's entity, whose range was cut short.
     near: Option<Entity>,
     sitters: Vec<(SitterKey, Entity)>,
+    /// A bus's line on its board, and what it says.
+    line: Option<(String, Entity)>,
     looked: f32,
+}
+
+impl Lent {
+    /// All that was spawned for it.
+    fn all(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.ents.iter().copied().chain(self.sitters.iter().map(|s| s.1)).chain(self.line.iter().map(|l| l.1))
+    }
 }
 
 /// Who sits where: the look, the height in centimeters, the vehicle and the
@@ -291,9 +311,26 @@ fn key_of<K: slotmap::Key>(k: K) -> u64 {
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Number(u32);
 
+/// The letters on a plate, as `car_paint`'s `plate` takes them from a number
+/// (no I, O or Q), and three of them that no office gives out.
+const LETTERS: &[u8; 23] = b"ABCDEFGHJKLMNPRSTUVWXYZ";
+const RUDE: [&[u8; 3]; 36] = [
+    b"ANL", b"ANS", b"ARS", b"ASS", b"AZZ", b"BCH", b"CKS", b"CNT", b"CUK", b"CUM", b"DCK", b"DYK", b"FAG", b"FAP", b"FCK", b"FKU", b"FUC", b"FUK", b"FUX", b"GAY", b"JAP", b"JEW", b"KKK", b"KUM", b"KYS", b"NAZ", b"NGR", b"PNS", b"RAP", b"SEX", b"SHT", b"SLT", b"SUK", b"TWT", b"VAG", b"WTF",
+];
+/// How many numbers there are: three letters and four digits.
+const NUMBERS: u32 = 23 * 23 * 23 * 10_000;
+
 impl Number {
     fn new(k: u64) -> Number {
-        Number((nd_sim::hash::mix2(k, 0x9_1A7E) % 121_670_000) as u32)
+        let mut n = Number((nd_sim::hash::mix2(k, 0x9_1A7E) % NUMBERS as u64) as u32);
+        while RUDE.contains(&&n.letters()) {
+            n.0 = (n.0 + 1) % NUMBERS;
+        }
+        n
+    }
+
+    fn letters(self) -> [u8; 3] {
+        [1, 23, 23 * 23].map(|k| LETTERS[(self.0 / k % 23) as usize])
     }
 
     pub(super) fn of_vehicle(v: nd_sim::VehicleId) -> Number {
@@ -342,6 +379,36 @@ fn in_car(w: &World, id: CarId, car: &nd_sim::Car) -> Vec<Option<CitizenId>> {
         w.passengers_of(d).into_iter().for_each(&mut ride);
     }
     out
+}
+
+/// What the board of a bus says: the line it drives, by its name in the
+/// Lines window. On its way to the depot it takes nobody.
+fn line_of(w: &World, id: CarId) -> Option<String> {
+    let bus = w.traffic.cars.get(id)?.bus.as_ref()?;
+    if bus.next_stop == usize::MAX {
+        return Some("NOT IN SERVICE".into());
+    }
+    w.transit.routes.get(bus.route).map(|r| r.name.to_uppercase())
+}
+
+/// Whether a vehicle `long` meters long at `at` is in the picture or beside
+/// it, or beside the eye.
+fn in_sight(view: &Frustum, eye: Vec3, at: Vec3, long: f32) -> bool {
+    let around = Sphere { center: (at + Vec3::Y * 1.2).into(), radius: long * 0.5 + BESIDE };
+    at.distance(eye) < ALWAYS + long * 0.5 || view.intersects_sphere(&around, false)
+}
+
+/// The vehicles within `reach` of the eye, nearest first, and whether each is
+/// in sight. None on a layer the eye does not look at (`depth`: what is in a
+/// tunnel is not on the street's).
+fn near_eye(eye: Vec3, view: &Frustum, looks_at: Option<&RenderLayers>, reach: f32, cars: impl Iterator<Item = (Entity, Vec3, f32, Option<RenderLayers>)>) -> Vec<(f32, bool, Entity)> {
+    let looks_at = looks_at.cloned().unwrap_or_default();
+    let mut near: Vec<(f32, bool, Entity)> = cars
+        .filter(|(_, at, _, its)| at.distance_squared(eye) < reach * reach && looks_at.intersects(&its.clone().unwrap_or_default()))
+        .map(|(e, at, long, _)| (at.distance(eye), in_sight(view, eye, at, long), e))
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    near
 }
 
 /// A driver nobody has named: grown up, dressed for work.
@@ -419,8 +486,8 @@ pub(super) fn sync_close_cars(
     mut cc: ResMut<CloseCars>,
     mut meshes: ResMut<Assets<Mesh>>,
     (mut paints, mut std): (ResMut<Assets<CarPaintMaterial>>, ResMut<Assets<StandardMaterial>>),
-    cams: Query<&GlobalTransform, With<OrbitCamera>>,
-    cars: Query<(Entity, &GlobalTransform, &CloseUp, &InheritedVisibility, Option<&Driven>, Option<&Children>, Option<&Aboard>, Option<&Rolls>, Option<&Number>)>,
+    cams: Query<(&GlobalTransform, &Frustum, Option<&RenderLayers>), With<OrbitCamera>>,
+    cars: Query<(Entity, &GlobalTransform, &CloseUp, (&InheritedVisibility, Option<&RenderLayers>), Option<&Driven>, Option<&Children>, Option<&Aboard>, Option<&Rolls>, Option<&Number>)>,
     near: Query<(), (With<CarDetail>, Without<CloseTag>, Without<WheelTag>)>,
     mut ranges: Query<&mut VisibilityRange>,
     mut wheel_meshes: Query<&mut Mesh3d, With<WheelTag>>,
@@ -439,24 +506,20 @@ pub(super) fn sync_close_cars(
             let tris = b.tris;
             let hs: Vec<Handle<Mesh>> = b.meshes.into_iter().map(|m| meshes.add(m)).collect();
             let p = |i: usize| (hs[i].clone(), tris[i]);
-            CloseSet { body: p(0), lights: p(1), glass: b.glass.then(|| p(2)), halves: b.halves.then(|| [p(3), p(4), p(5), p(6), p(7), p(8)]), shade: b.shade.into_iter().map(|m| meshes.add(m)).collect(), wheels: b.wheels.iter().map(|(i, t)| (hs[*i].clone(), *t, tris[*i])).collect(), places: b.places, used: frame }
+            CloseSet { body: p(0), lights: p(1), glass: b.glass.then(|| p(2)), halves: b.halves.then(|| [p(3), p(4), p(5), p(6), p(7), p(8)]), shade: b.shade.into_iter().map(|m| meshes.add(m)).collect(), wheels: b.wheels.iter().map(|(i, t)| (hs[*i].clone(), *t, tris[*i])).collect(), places: b.places, board: b.board, used: frame }
         });
         cc.sets.insert(key, set);
     }
     // ── who is near ──
-    let eye = cams.single().map(|g| g.translation()).unwrap_or(Vec3::splat(1e9));
-    let mut close: Vec<(f32, Entity)> = Vec::new();
-    if most > 0.0 {
-        for (e, at, _, seen, ..) in &cars {
-            let d = at.translation().distance_squared(eye);
-            if d < (most * AHEAD).powi(2) && seen.get() {
-                close.push((d.sqrt(), e));
-            }
+    let close = match cams.single() {
+        Ok((eye, view, looks_at)) if most > 0.0 => {
+            let shown = cars.iter().filter(|c| c.3 .0.get()).map(|(e, at, up, (_, its), ..)| (e, at.translation(), nd_procgen::vehicles::model_length(&up.key), its.cloned()));
+            near_eye(eye.translation(), view, looks_at, most * AHEAD, shown)
         }
-        close.sort_by(|a, b| a.0.total_cmp(&b.0));
-    }
+        _ => Vec::new(),
+    };
     // Many cars: only so far that the most allowed are within it.
-    let bodies = close.iter().filter(|(d, e)| *d < most && cars.get(*e).is_ok_and(|c| matches!(c.2.part, Part::Standing | Part::Rolling | Part::Half(0)))).map(|x| x.0);
+    let bodies = close.iter().filter(|(d, seen, e)| *seen && *d < most && cars.get(*e).is_ok_and(|c| matches!(c.2.part, Part::Standing | Part::Rolling | Part::Half(0)))).map(|x| x.0);
     let want = bodies.clone().nth(MOST).map_or(most, |d| d.max(6.0));
     let step = 14.0 * dt;
     let now = if most <= 0.0 { 0.0 } else { cc.now + (want - cc.now).clamp(-step, step * 0.5) };
@@ -465,8 +528,8 @@ pub(super) fn sync_close_cars(
     cc.now = now;
     if was != r {
         for l in cc.lent.values() {
-            for e in l.ents.iter().chain(l.sitters.iter().map(|s| &s.1)) {
-                if let Ok(mut v) = ranges.get_mut(*e) {
+            for e in l.all() {
+                if let Ok(mut v) = ranges.get_mut(e) {
                     *v = close_visibility(r);
                 }
             }
@@ -481,12 +544,12 @@ pub(super) fn sync_close_cars(
             m.extension.params.mode.w = r * FADE;
         }
     }
-    // ── taken back: gone, redrawn, or out of reach ──
-    let keep: HashSet<Entity> = close.iter().filter(|(d, _)| *d < r + 3.0).map(|x| x.1).collect();
+    // ── taken back: gone, redrawn, out of reach or of sight ──
+    let keep: HashSet<Entity> = close.iter().filter(|(d, seen, _)| *seen && *d < r + 3.0).map(|x| x.2).collect();
     let gone: Vec<Entity> = cc.lent.iter().filter(|(e, l)| !keep.contains(*e) || cars.get(**e).map_or(true, |c| c.2.key != l.key)).map(|(e, _)| *e).collect();
     for e in gone {
         let l = cc.lent.remove(&e).expect("lent");
-        for c in l.ents.into_iter().chain(l.sitters.into_iter().map(|s| s.1)) {
+        for c in l.all() {
             commands.entity(c).try_despawn();
         }
         if let Some(mut v) = l.near.and_then(|n| ranges.get_mut(n).ok()) {
@@ -500,7 +563,8 @@ pub(super) fn sync_close_cars(
             }
         }
     }
-    // ── lent, nearest first; and the models of those coming closer built ──
+    // ── lent, nearest first; and the models of those coming closer, and of
+    // those behind the camera after those in front of it, built ──
     let (w, frame) = (&sim.world, cc.frame);
     let made: Vec<SitterKey> = cc.making.iter().filter(|(_, t)| t.is_finished()).map(|(k, _)| *k).collect();
     for k in made {
@@ -510,7 +574,8 @@ pub(super) fn sync_close_cars(
     let paint = vr.paint();
     let (glass, glow) = (vr.glass.clone().unwrap_or_default(), mats.glow());
     let caster = cc.caster.get_or_insert_with(|| std.add(StandardMaterial { cull_mode: None, double_sided: true, ..default() })).clone();
-    for &(d, e) in close.iter().take_while(|c| c.0 < r * AHEAD) {
+    let (seen, unseen): (Vec<(f32, bool, Entity)>, Vec<_>) = close.iter().filter(|c| c.0 < r * AHEAD).partition(|c| c.1);
+    for (d, seen, e) in seen.into_iter().chain(unseen) {
         let Ok((_, _, up, _, driven, children, aboard, _, number)) = cars.get(e) else { continue };
         let Some(set) = cc.sets.get_mut(&up.key) else {
             if cc.jobs.len() < JOBS && !cc.jobs.contains_key(&up.key) {
@@ -532,7 +597,7 @@ pub(super) fn sync_close_cars(
                 continue;
             }
         }
-        if d > r {
+        if !seen || d > r {
             continue;
         }
         let near = children.and_then(|c| c.iter().find(|c| near.contains(*c)));
@@ -581,14 +646,14 @@ pub(super) fn sync_close_cars(
         if let Some(mut v) = near.and_then(|n| ranges.get_mut(n).ok()) {
             *v = behind_visibility(r);
         }
-        cc.lent.insert(e, Lent { part: up.part, key: up.key, ents, near, sitters: Vec::new(), looked: 1e9 });
+        cc.lent.insert(e, Lent { part: up.part, key: up.key, ents, near, sitters: Vec::new(), line: None, looked: 1e9 });
     }
-    // ── the turning wheels, and who is aboard ──
+    // ── the turning wheels, a bus's line, and who is aboard ──
     for (e, l) in cc.lent.iter_mut() {
         if !matches!(l.part, Part::Standing | Part::Rolling | Part::Half(0)) {
             continue;
         }
-        let Ok((aboard, trailer)) = cars.get(*e).map(|c| (c.6, c.7.and_then(|r| r.trailer))) else { continue };
+        let Ok((driven, aboard, trailer)) = cars.get(*e).map(|c| (c.4, c.6, c.7.and_then(|r| r.trailer))) else { continue };
         let Some(Some(set)) = cc.sets.get(&l.key) else { continue };
         if let Some((ents, _)) = wr.wheels_of(*e) {
             for (on, (m, ..)) in ents.iter().zip(set.wheels.iter()) {
@@ -606,6 +671,19 @@ pub(super) fn sync_close_cars(
             continue;
         }
         l.looked = 0.0;
+        if let (Some(board), Some(d)) = (&set.board, driven) {
+            let line = line_of(w, d.0);
+            if line.as_ref() != l.line.as_ref().map(|l| &l.0) {
+                if let Some((_, old)) = l.line.take() {
+                    commands.entity(old).try_despawn();
+                }
+                l.line = line.map(|text| {
+                    let m = meshes.add(shared_mesh(&board.says(&text), false));
+                    let s = commands.spawn((Mesh3d(m), MeshMaterial3d(glow.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, close_visibility(r), CloseTag, ChildOf(*e))).id();
+                    (text, s)
+                });
+            }
+        }
         let want = sitters(w, &mut cc.looks, *e, aboard.copied(), l.key, &set.places);
         if want.len() == l.sitters.len() && want.iter().zip(&l.sitters).all(|(a, b)| *a == b.0) {
             continue;
@@ -703,6 +781,74 @@ mod tests {
         let on = |k: usize| Number::on_the_road(&w, cars[k]);
         assert_eq!((on(0), on(1)), (Number::of_vehicle(mine), Number::of_cab(id)));
         assert!(on(0) != on(1) && on(1) != on(2) && on(0) != on(2));
+    }
+
+    /// No plate spells a rude word: such a number is passed over for the next
+    /// one. And the letters are those the paint's shader draws.
+    #[test]
+    fn no_plate_spells_a_rude_word() {
+        let number = |word: &[u8; 3]| Number(word.iter().rev().fold(0, |n, c| n * 23 + LETTERS.iter().position(|l| l == c).expect("a letter on plates") as u32));
+        for word in RUDE {
+            assert_eq!(number(word).letters(), *word);
+        }
+        // (One in 338 would spell one.)
+        let rude = (0..40_000).map(|k| (nd_sim::hash::mix2(k, 0x9_1A7E) % NUMBERS as u64) as u32).filter(|n| RUDE.contains(&&Number(*n).letters())).count();
+        assert!(rude > 50, "{rude}");
+        assert!((0..40_000).all(|k| !RUDE.contains(&&Number::new(k).letters())));
+        // The shader's font: digits, then letters, five dots to a row from
+        // the lowest bits on. Three that nothing else looks like.
+        let font = super::super::car_paint::CAR_FN_SRC.split("const GLYPHS").nth(1).unwrap().split(";").next().unwrap();
+        let glyphs: Vec<(u32, u32)> = font.split("vec2(").skip(1).map(|g| {
+            let mut n = g.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty()).map(|n| n.parse().unwrap());
+            (n.next().unwrap(), n.next().unwrap())
+        }).collect();
+        assert_eq!(glyphs.len(), 10 + LETTERS.len());
+        let rows = |c: u8| {
+            let g = glyphs[10 + LETTERS.iter().position(|l| *l == c).unwrap()];
+            [0, 1, 2, 3, 4, 5].map(|y| g.0 >> (5 * y) & 31).into_iter().chain([g.1]).map(|r| (0..5).rev().map(|x| if r >> x & 1 == 1 { '#' } else { '.' }).collect::<String>()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(rows(b'E'), "##### #.... #.... ####. #.... #.... #####");
+        assert_eq!(rows(b'T'), "##### ..#.. ..#.. ..#.. ..#.. ..#.. ..#..");
+        assert_eq!(rows(b'X'), "#...# #...# .#.#. ..#.. .#.#. #...# #...#");
+    }
+
+    /// A bus shows the line it drives, by its name; on its way home nobody's.
+    /// Nothing else has one.
+    #[test]
+    fn a_bus_shows_the_line_it_drives() {
+        let (mut w, cars) = street(2);
+        let route = w.add_bus_route();
+        w.transit.routes[route].name = "Harbor Loop".into();
+        let bus = nd_sim::traffic::Bus { route, next_stop: 0, passengers: vec![], to_depot: false, retiring: false, depot: Default::default() };
+        w.traffic.cars[cars[0]].bus = Some(bus);
+        assert_eq!(line_of(&w, cars[0]).as_deref(), Some("HARBOR LOOP"));
+        w.traffic.cars[cars[0]].bus.as_mut().unwrap().next_stop = usize::MAX;
+        assert_eq!(line_of(&w, cars[0]).as_deref(), Some("NOT IN SERVICE"));
+        assert_eq!(line_of(&w, cars[1]), None);
+    }
+
+    /// The closest models go to vehicles somebody could see: none behind the
+    /// camera, but those right beside the eye, and none in a tunnel under the
+    /// street. (All within reach had one, and in a jam those nobody saw took
+    /// the places of those in the picture.)
+    #[test]
+    fn a_car_nobody_can_see_gets_no_closest_model() {
+        let eye = Vec3::new(1000.0, 1.7, -500.0);
+        // Looking along +x.
+        let camera = GlobalTransform::from(Transform::from_translation(eye).looking_to(Vec3::X, Vec3::Y));
+        let lens = PerspectiveProjection { fov: 0.8, aspect_ratio: 1.8, ..default() };
+        let view = bevy::camera::CameraProjection::compute_frustum(&lens, &camera);
+        let below = super::super::depth::below().0;
+        let near = |looks_at: Option<&RenderLayers>, at: Vec3, its: Option<RenderLayers>| near_eye(eye, &view, looks_at, 40.0, std::iter::once((Entity::PLACEHOLDER, eye.with_y(0.0) + at, 4.5, its))).first().map(|n| n.1);
+        assert_eq!(near(None, Vec3::new(20.0, 0.0, 0.0), None), Some(true), "ahead");
+        assert_eq!(near(None, Vec3::new(20.0, 0.0, 17.0), None), Some(true), "just beside the picture");
+        assert_eq!(near(None, Vec3::new(-20.0, 0.0, 0.0), None), Some(false), "behind");
+        assert_eq!(near(None, Vec3::new(2.0, 0.0, 25.0), None), Some(false), "far off to the side");
+        assert_eq!(near(None, Vec3::new(-5.0, 0.0, 2.0), None), Some(true), "right behind the eye");
+        assert_eq!(near(None, Vec3::new(45.0, 0.0, 0.0), None), None, "out of reach");
+        assert_eq!(near(None, Vec3::new(20.0, -7.0, 0.0), Some(below.clone())), None, "in the tunnel under the street");
+        assert_eq!(near(Some(&below), Vec3::new(20.0, 0.0, 0.0), Some(below.clone())), Some(true), "in the Underground view");
+        assert_eq!(near(Some(&below), Vec3::new(20.0, 0.0, 0.0), None), None, "on the street over it");
     }
 
     /// A unit has a crew aboard on the road and on its beat; on scene they

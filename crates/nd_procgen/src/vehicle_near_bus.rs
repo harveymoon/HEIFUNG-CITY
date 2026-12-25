@@ -1,6 +1,6 @@
 //! [r45-cars] City buses near and up close: a low-floor body as coachwork
 //! ([`Shell`]) with a band of windows, glass doors on the right, a tall
-//! windshield with the destination in lamps over it; behind the glass the
+//! windshield with its line in lamps over it; behind the glass the
 //! driver's place, seats two and two, poles and the lit ceiling.
 
 use super::cab::{groove, half_rect, notched, rect, tail_lamp, Box5, Eyes, Lamp, Lines, Out, Shell, Window};
@@ -182,7 +182,7 @@ pub(super) fn section(b: &mut B, s: &Section, col: [f32; 3]) {
     // ── the ends, the roof, the bends ──
     let (mut o, mut one) = (Out::default(), Out::default());
     if s.front {
-        face(&bx, &mut o, &mut one, look, paint, gloss, black);
+        b.board = face(&bx, &mut o, &mut one, look, paint, gloss, black);
     } else {
         for inside in [false, true] {
             bx.front.panel(&mut o.body, &dense(&l.end(SILL, true), 0.5), black, if inside { -0.02 } else { 0.0 }, None, inside);
@@ -341,10 +341,25 @@ fn yellow() -> [f32; 4] {
     part([0.60, 0.42, 0.02], kind::GLOSS_BLACK, 0.8)
 }
 
-/// Where a bus goes, in lamps over its windshield.
-fn destination(look: u64) -> String {
-    let to = ["CITY CENTER", "HARBOR", "NORTH LOOP", "HOSPITAL", "MARKET", "STATION", "EAST SIDE", "UNIVERSITY"];
-    format!("{} {}", 1 + look % 89, to[(look / 89 % to.len() as u64) as usize])
+/// The board of lamps over a bus's windshield, dark until the renderer writes
+/// the bus's line on it: which one it drives only the sim knows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Board {
+    /// The middle of its face, which looks forward.
+    pub at: Vec3,
+    pub wide: f32,
+    pub high: f32,
+}
+
+impl Board {
+    /// `text` on it in lamps.
+    pub fn says(&self, text: &str) -> MeshData {
+        let led = [1.9, 0.95, 0.12];
+        let ink = crate::logo::Paint { brand: led, deep: led, accent: led, light: led, dark: led };
+        let mut m = MeshData::default();
+        crate::logo::sign_line(&mut m, self.at, -Vec3::Z, Vec3::X, self.wide - 0.08, self.high * 0.80, None, text, &ink, crate::logo::Ink::Light);
+        m
+    }
 }
 
 /// The opening of a bus's windshield, and of the window in its back.
@@ -355,9 +370,9 @@ fn back_window() -> Vec<Pt> {
     half_rect(0.86, 0.80, (1.55, 2.36), 0.09)
 }
 
-/// The front: a windshield from the driver's knees to the roof with the
-/// destination in it, lamps, a dark bumper.
-fn face(bx: &Box5, o: &mut Out, one: &mut Out, look: u64, paint: [f32; 4], gloss: [f32; 4], black: [f32; 4]) {
+/// The front: a windshield from the driver's knees to the roof with the board
+/// for the line in it, lamps, a dark bumper.
+fn face(bx: &Box5, o: &mut Out, one: &mut Out, look: u64, paint: [f32; 4], gloss: [f32; 4], black: [f32; 4]) -> Option<Board> {
     let (l, sheet, close) = (bx.l, &bx.front, bx.close);
     let ys = 1.02;
     let screen = Window { ring: windshield(l), dark: 0.14, print: 0.05 };
@@ -365,6 +380,7 @@ fn face(bx: &Box5, o: &mut Out, one: &mut Out, look: u64, paint: [f32; 4], gloss
     let no = (look / 3 % 3) as usize;
     let lamp = Lamp { z: (zf - [0.36, 0.30, 0.42][no], zf - 0.02), y: [(0.70, 0.86), (0.66, 0.88), (0.74, 0.86)][no], slant: [0.02, 0.0, 0.03][no], eyes: [Eyes::Slim, Eyes::Twin, Eyes::Slim][no] };
     let outline = l.end(SILL, true);
+    let mut board = None;
     if close {
         for q in carve(&notched(&outline, &[&screen.ring]), &[lamp.ring()]) {
             // Dark below, in the bus's color above.
@@ -392,13 +408,11 @@ fn face(bx: &Box5, o: &mut Out, one: &mut Out, look: u64, paint: [f32; 4], gloss
             hose(&mut one.body, &blade, 4, true, black);
             hose(&mut one.body, &[(at(s * 0.95, ys - 0.05, 0.02), 0.016), (at(s * 0.55, ys + 0.075, 0.022), 0.009)], 5, true, black);
         }
-        // The destination, a dark board behind the glass.
-        let (y, h, w) = (2.52, 0.24, 1.70);
-        let x = bx.s.front(y + h * 0.5, w * 0.5) - 0.06;
-        puff(&mut one.body, Vec3::new(x - 0.03, y, 0.0), Quat::IDENTITY, Vec3::new(0.025, h * 0.5 + 0.03, w * 0.5 + 0.04), 0.01, 1, gloss);
-        let led = [1.9, 0.95, 0.12];
-        let ink = crate::logo::Paint { brand: led, deep: led, accent: led, light: led, dark: led };
-        crate::logo::sign_line(&mut one.lights, Vec3::new(x, y, 0.0), -Vec3::Z, Vec3::X, w - 0.08, h * 0.80, None, &destination(look), &ink, crate::logo::Ink::Light);
+        // The board for its line, behind the glass.
+        let (y, high, wide) = (2.52, 0.24, 1.70);
+        let x = bx.s.front(y + high * 0.5, wide * 0.5) - 0.06;
+        puff(&mut one.body, Vec3::new(x - 0.03, y, 0.0), Quat::IDENTITY, Vec3::new(0.025, high * 0.5 + 0.03, wide * 0.5 + 0.04), 0.01, 1, gloss);
+        board = Some(Board { at: Vec3::new(x, y, 0.0), wide, high });
     } else {
         sheet.panel(&mut o.body, &dense(&outline, bx.seg), paint, 0.0, None, false);
         sheet.panel(&mut o.body, &dense(&screen.ring, bx.seg), part(GLASS, kind::GLASS, 1.0), 0.006, None, false);
@@ -420,6 +434,7 @@ fn face(bx: &Box5, o: &mut Out, one: &mut Out, look: u64, paint: [f32; 4], gloss
     let (u, v) = (Vec3::new(0.25, 0.0, 0.97) * 0.088, Vec3::Y * 0.182);
     let back = Vec3::new(-0.97, 0.0, 0.25);
     strip4(&mut o.body, [(c - u - v, back), (c + u - v, back), (c + u + v, back), (c - u + v, back)], part([0.62, 0.65, 0.68], kind::CHROME, 1.0));
+    board
 }
 
 /// The back: the engine's louvers, a window over them, lamps upright at the
