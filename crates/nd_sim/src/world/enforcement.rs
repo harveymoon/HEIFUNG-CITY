@@ -535,7 +535,7 @@ impl World {
                 // the car on the hook and tries again (it used to vanish, the
                 // car teleported into the pound).
                 if !self.route_to_pound(truck, job_id) {
-                    self.traffic.pull_in(truck, super::cars::RETIRE_RETRY_SECONDS);
+                    self.traffic.pull_over(truck, super::cars::RETIRE_RETRY_SECONDS);
                 }
             }
             TowState::ToPound => {
@@ -545,7 +545,7 @@ impl World {
                 // down on the way, drives on.
                 if !self.at_pound(truck, job_id) {
                     if !self.route_to_pound(truck, job_id) {
-                        self.traffic.pull_in(truck, super::cars::RETIRE_RETRY_SECONDS);
+                        self.traffic.pull_over(truck, super::cars::RETIRE_RETRY_SECONDS);
                     }
                     return;
                 }

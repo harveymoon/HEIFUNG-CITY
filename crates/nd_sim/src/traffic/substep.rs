@@ -47,15 +47,29 @@ fn room_for_bikes(car: &Car, bikes: &[(f32, f32)]) -> f32 {
 const LINING_UP: f32 = 6.0;
 const COMING_UP: f32 = 120.0;
 
-/// Kerb spots claimed this substep, per lane: `(front at, length, car)`.
-pub(super) type Claims = crate::hash::FastMap<LaneId, Vec<(f32, f32, CarId)>>;
+/// The gaps held for someone this substep, by the lanes on which drivers hold them.
+pub(super) type Claims = crate::hash::FastMap<LaneId, Vec<Claim>>;
+
+/// A gap that whoever waits for it has waited for long enough.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Claim {
+    /// Where its front will be, in the meters of the lane this is noted under.
+    at: f32,
+    /// How long it is.
+    len: f32,
+    who: CarId,
+    /// The lane the gap is on: this one, or one further along.
+    on: LaneId,
+}
+
+/// How far behind a gap drivers hold it for someone, meters: on the lanes that lead
+/// there too, at most this many of them back.
+const HOLD_BACK: f32 = 30.0;
+const HOLD_LANES: usize = 8;
 
 impl Traffic {
     /// Kerb positions where a car has waited long enough to be let in.
     pub(super) fn kerb_claims(&self) -> Claims {
-        // Each claim: where the kerb car's front will be, how long it is
-        // and who it is. A spot near the start of a lane also holds up
-        // traffic still on the lanes feeding it.
         let mut claims: Claims = Default::default();
         // A car stopped at the end of its lane for the lane change its
         // turn needs is let in the same way (the zip: the driver behind
@@ -64,19 +78,28 @@ impl Traffic {
         // queue beside it never left, and blocked its own lane meanwhile.
         for (cid, c) in self.cars.iter().filter(|(_, c)| !c.entering && c.wait == Wait::LaneChange && c.stuck_at(Rung::LetIn)) {
             if let Some(target) = c.change_pending(&self.net) {
-                claims.entry(target).or_default().push((c.s.min(self.net.lanes[target as usize].length), c.length(), cid));
+                self.claim(&mut claims, target, c.s.min(self.net.lanes[target as usize].length), c.length(), cid);
             }
         }
         for (cid, c) in self.let_in() {
-            let lane = c.route[c.idx];
-            claims.entry(lane).or_default().push((c.s, c.length(), cid));
-            if c.s < c.length() + IDM_MIN_GAP + 30.0 {
-                for &p in &self.net.lanes[lane as usize].prev {
-                    claims.entry(p).or_default().push((c.s + self.net.lanes[p as usize].length, c.length(), cid));
-                }
+            self.claim(&mut claims, c.route[c.idx], c.s, c.length(), cid);
+        }
+        claims
+    }
+
+    /// Have a gap held on lane `on` for `who`, its front at `at`: by the drivers on
+    /// that lane, and by those still on the lanes that lead there where it is near
+    /// the lane's start. ([r45-apart] However short the pieces in between: before an
+    /// exit whose street was laid in pieces of a dozen meters a truck stood for hours,
+    /// since whoever could have let it in saw it only when beside it.)
+    fn claim(&self, claims: &mut Claims, on: LaneId, at: f32, len: f32, who: CarId) {
+        let mut open = vec![(on, at, 0)];
+        while let Some((lane, at, k)) = open.pop() {
+            claims.entry(lane).or_default().push(Claim { at, len, who, on });
+            if k < HOLD_LANES && at < len + IDM_MIN_GAP + HOLD_BACK {
+                open.extend(self.net.lanes[lane as usize].prev.iter().map(|&p| (p, at + self.net.lanes[p as usize].length, k + 1)));
             }
         }
-            claims
     }
 
     /// Every car's acceleration for this substep, worked out before any
@@ -133,6 +156,17 @@ impl Traffic {
                         detail = None;
                     }
                 }
+                // [r45-apart] Someone who has left this lane still reaches back
+                // over it, whichever way they went.
+                let mut over: Option<CarId> = None;
+                if lead.is_none() && !car.offlaw() {
+                    if let Some((tail, who)) = self.tail_over(lane_id as LaneId, car).filter(|t| t.0 - car.s < gap) {
+                        (gap, lead_v, over) = (tail - car.s, self.cars[who].v, Some(who));
+                        if why != Wait::ExitFull {
+                            (why, detail) = (Wait::Leader, None);
+                        }
+                    }
+                }
                 if pending {
                     // Stop at the end of the lane until the change is made.
                     let to_end = lane.length - car.s - 1.0 + IDM_MIN_GAP;
@@ -151,7 +185,12 @@ impl Traffic {
                     let ahead = lane.cars.get(k + 1).map_or(f32::MAX, |&l| self.cars[l].s);
                     // ([services] Lights and sirens do not stop to let a
                     // car change lanes in front of them.)
-                    for &(at, len, owner) in cl.iter().filter(|&&(at, _, o)| at > car.s + 1.0 && at < ahead - 1.0 && !(car.siren && !self.cars[o].entering)) {
+                    // (Nor does one who goes another way further along.)
+                    let goes = |on: LaneId| on == lane_id as LaneId || car.route[car.idx..].iter().take(HOLD_LANES + 1).any(|&l| l == on);
+                    for &Claim { at, len, who: owner, on } in cl.iter().filter(|k| k.at > car.s + 1.0 && k.at < ahead - 1.0 && !(car.siren && !self.cars[k.who].entering)) {
+                        if !goes(on) {
+                            continue;
+                        }
                         // Room for the whole vehicle (a bus is 12 m), not a car.
                         let room = at - len - IDM_MIN_GAP - car.s;
                         if room < gap && car.v * car.v < 2.0 * IDM_BRAKE * room.max(0.0) {
@@ -189,7 +228,7 @@ impl Traffic {
                 if by.is_none() && !held {
                     by = match (why, lead) {
                         (Wait::Leader, Some(&l)) => Some(l),
-                        (Wait::Leader | Wait::ExitFull, None) => self.blocker_ahead(car, why),
+                        (Wait::Leader | Wait::ExitFull, None) => over.or_else(|| self.blocker_ahead(car, why)),
                         _ => None,
                     };
                 }
@@ -380,10 +419,10 @@ impl Traffic {
                         // [driving] Nor a crash on the shoulder it is
                         // easing past (`traffic/hazard.rs`).
                         let passing = self.cars[cid].passing_hazard();
-                        if let Some(&tail) = self.net.lanes[next as usize].cars.first().filter(|&&t| !(passing && self.is_hazard(&self.cars[t]))) {
-                            let room = self.cars[tail].s - self.cars[tail].length() - 0.1;
+                        if let Some((tail, who)) = self.last_on(next, &self.cars[cid]).filter(|t| !(passing && self.is_hazard(&self.cars[t.1]))) {
+                            let room = tail - 0.1;
                             if at - len > room {
-                                let tv = self.cars[tail].v;
+                                let tv = self.cars[who].v;
                                 let c = &mut self.cars[cid];
                                 c.s = len - 0.05;
                                 c.v = c.v.min(tv);

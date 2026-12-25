@@ -435,6 +435,9 @@ enum WaitWhy {
     TurnBox = 6,
     /// For a gap in the cross traffic at an arm no light faces.
     Unlit = 7,
+    /// [r45-apart] For a driver who has waited long enough to turn right across
+    /// the way of those going straight on.
+    Turner = 8,
 }
 
 /// [r29-cycling] A move at a red a rider may make as a give-way
@@ -1120,7 +1123,8 @@ impl World {
             // the hold came a tick late (the traffic moves before the riders
             // in a tick): the cars turning at the green's start went past the
             // riders moving off beside them, and right hooks stayed flat.
-            if self.ride_exit(n, rest).is_some_and(|e| e.dot(dir) > 0.8) {
+            // ([r45-apart] Not one who has waited its time: it goes before the green.)
+            if self.ride_exit(n, rest).is_some_and(|e| e.dot(dir) > 0.8) && !self.turner_goes(cr) {
                 feet.straight_on.push(cr);
             }
             Some(Stop { at, cr, side: 0.0, box_cols, why: WaitWhy::Red })
@@ -1166,10 +1170,22 @@ impl World {
             // it), whether it rides on through the green or moves off from
             // a stand (it held only these before: right hooks fell 10-18%).
             if entering && crossing.node.and_then(|n| self.ride_exit(n, rest)).is_some_and(|e| e.dot(dir) > 0.8) {
+                // [r45-apart] But for a driver kept waiting: in a street full of
+                // bikes no gap came by itself (Hong Kong: 15 minutes at one corner,
+                // the queue behind it back to the next one).
+                if self.turner_goes(cr) {
+                    return Some(Stop { at, cr, side: 0.0, box_cols, why: WaitWhy::Turner });
+                }
                 feet.straight_on.push(cr);
             }
             None
         }
+    }
+
+    /// [r45-apart] Has a driver turning right beside those who ride straight on over
+    /// crosswalk `cr` waited for them long enough to go first?
+    fn turner_goes(&self, cr: u32) -> bool {
+        self.crossing_approach(cr).is_some_and(|(k, ap)| self.traffic.right_turn_held(k, ap, cr, crate::crossing_rule::TURN_GAP_WAIT_S))
     }
 
     /// `rider_stop` at crosswalk `cr` while riding straight over its street

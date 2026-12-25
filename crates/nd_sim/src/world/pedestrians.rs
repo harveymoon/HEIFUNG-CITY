@@ -1410,7 +1410,7 @@ impl World {
                         c.hold = c.hold.max(150.0);
                     }
                 } else if self.traffic.cars.contains_key(car) {
-                    self.traffic.pull_in(car, 150.0);
+                    self.traffic.pull_over(car, 150.0);
                 }
                 {
                     let c = &mut self.citizens[ped];

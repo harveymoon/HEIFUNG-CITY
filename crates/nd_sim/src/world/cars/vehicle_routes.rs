@@ -135,6 +135,13 @@ impl World {
             return None;
         }
         self.unpark(vid);
+        // [r45-apart] (Its front is where it stood, not half a length back.)
+        let s0 = if spot.kind.on_street() {
+            let most = if route.len() == 1 { s1.max(s0) } else { self.traffic.net.lanes[route[0] as usize].length };
+            (s0 + crate::traffic::CAR_LENGTH * 0.5).min(most)
+        } else {
+            s0
+        };
         let (model, color) = {
             let c = &self.vehicles.cars[vid];
             (c.model, c.color)
@@ -154,6 +161,11 @@ impl World {
         let off = if spot.kind.on_street() { spot.pos.distance(c.pos).min(2.6) } else if kerb_lane && free && !c.inside { 2.0 } else { 0.0 };
         c.lateral = c.lateral.max(off);
         self.vehicles.cars[vid].place = CarPlace::Driving(car);
+        // (Nobody else takes the space before it has pulled out.)
+        if let Some(seg) = spot.segment.filter(|_| spot.kind.on_street()) {
+            let zone = self.traffic.cars[car].zone();
+            self.traffic.at_curbs.entry(seg).or_default().push(crate::traffic::SceneZone { pos: spot.pos, ..zone });
+        }
         Some(car)
     }
 
@@ -265,7 +277,7 @@ impl World {
         if !self.redirect_out(car) {
             // [r4-flags-sim] No road out of the pocket it stands in.
             self.rescue_trapped(car);
-            self.traffic.pull_in(car, RETIRE_RETRY_SECONDS);
+            self.traffic.pull_over(car, RETIRE_RETRY_SECONDS);
             if let Some(c) = self.traffic.cars.get_mut(car) {
                 c.set_stranded();
             }

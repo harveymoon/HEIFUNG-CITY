@@ -328,7 +328,7 @@ impl World {
                     let goal = self.pound_goal(m.truck, job);
                     self.back_on_lanes(m.truck, m.street, goal);
                     if self.traffic.cars.get(m.truck).is_some_and(|c| !c.in_stunt()) && !self.route_to_pound(m.truck, job) {
-                        self.traffic.pull_in(m.truck, super::cars::RETIRE_RETRY_SECONDS);
+                        self.traffic.pull_over(m.truck, super::cars::RETIRE_RETRY_SECONDS);
                     }
                 }
                 AfterMove::Home { company } => {

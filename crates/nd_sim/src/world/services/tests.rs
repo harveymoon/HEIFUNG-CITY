@@ -1220,9 +1220,45 @@ fn a_unit_that_stops_stands_where_its_body_was() {
         w.unit_car_arrived(car);
         let u = &w.services.units[uid];
         assert_eq!(u.state, UnitState::OnScene);
-        assert!(u.pos.distance(middle) < 0.01, "stands where its body was ({:.1} m off; its nose {:.1} m)", u.pos.distance(middle), u.pos.distance(nose));
+        // ([r45-apart] Pulled in to the curb beside its lane, if there is one; it may
+        // have come along to the left of the lane's middle.)
+        let off = u.pos - middle;
+        let (along, aside) = (off.dot(Vec2::from_angle(heading)), off.dot(Vec2::from_angle(heading).perp()));
+        assert!(along.abs() < 0.3 && (-0.01..2.3 + crate::roads::LANE_WIDTH * 0.5).contains(&aside), "stands where its body was ({along:.1} m along, {aside:.1} m to the side; its nose {:.1} m)", u.pos.distance(nose));
         assert!((u.heading - heading).abs() < 1e-4);
         return;
     }
     panic!("the ambulance never got there");
+}
+
+/// [r45-apart] A police car on its beat stops where a place at the curb is free, beside
+/// the lane; where cars are parked all along, it drives on (it stopped in them).
+#[test]
+fn a_patrol_stops_only_where_a_place_is_free() {
+    for full in [false, true] {
+        let (mut w, station, _) = one_car_town();
+        // Driving along a street, not over a junction.
+        let on_its_way = |w: &World| {
+            let u = w.services.units.iter().find(|(_, u)| u.station == station && u.state == UnitState::Patrol)?;
+            let c = w.traffic.cars.get(u.1.car?)?;
+            let l = &w.traffic.net.lanes[c.route[c.idx] as usize];
+            (!l.is_connector() && l.right.is_none() && l.length > 60.0 && c.s > 20.0 && !c.entering).then_some((u.0, u.1.car?))
+        };
+        run_until(&mut w, 200, |w| on_its_way(w).is_some());
+        let (uid, car) = on_its_way(&w).expect("out on patrol");
+        if full {
+            let lanes: Vec<(crate::traffic::LaneId, f32)> = w.traffic.net.lanes.iter().enumerate().map(|(k, l)| (k as u32, l.length)).collect();
+            for (l, len) in lanes {
+                w.traffic.parked.lanes.insert(l, vec![(0.0, len)]);
+            }
+        }
+        let (nose, ahead) = (w.traffic.cars[car].pos, Vec2::from_angle(w.traffic.cars[car].heading));
+        w.unit_car_arrived(car);
+        let u = &w.services.units[uid];
+        assert_eq!(u.patrol_until > w.clock.tick, !full, "stops a while only where there is room");
+        if !full {
+            let aside = (u.pos - nose).dot(ahead.perp());
+            assert!((1.5..2.6).contains(&aside), "beside the lane: {aside:.1} m");
+        }
+    }
 }

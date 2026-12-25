@@ -71,6 +71,13 @@ impl Traffic {
     /// notes). True when it was moved; idempotent.
     pub fn push_aside(&mut self, id: CarId) -> bool {
         let Some(off) = self.aside_offset(id) else { return false };
+        // [r45-apart] Not into the cars parked there: after a scrape the two stand in
+        // the lane for the minute it takes. (A write-off is there for hours: the
+        // street goes before the parked cars.)
+        let c = &self.cars[id];
+        if c.drive.crash.is_some_and(|k| !k.wrecked) && self.parked_between(c.route[c.idx], c.s - c.length(), c.s) {
+            return false;
+        }
         let c = &mut self.cars[id];
         if !c.crashed() || c.lateral >= off {
             return false;
@@ -296,6 +303,34 @@ mod tests {
         // A written-off car leaves room too, on a street with a shoulder.
         let (past, n, _, _) = stream_past(BodyType::Sedan, true, 240);
         assert!(past * 10 >= n * 7, "past a car wreck: {past} of {n}");
+    }
+
+    /// [r45-apart] After a scrape a vehicle is not pushed into the car parked beside
+    /// it; with nobody parked there it is, and a write-off always.
+    #[test]
+    fn a_scrape_is_not_pushed_into_a_parked_car() {
+        let mut roads = RoadNetwork::default();
+        roads.add_polyline(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
+        let mut t = Traffic::default();
+        t.rebuild(&roads);
+        let y = 0.5 * LANE_WIDTH;
+        let crashed = |t: &mut Traffic, x: f32, speed: f32| {
+            let id = send(t, &roads, Vec2::new(x, y), Vec2::new(250.0, y));
+            t.step(1.0, 4);
+            t.crash(vec![id], CrashCause::Sideswipe, speed);
+            let c = &t.cars[id];
+            let (lane, s) = (c.route[c.idx], c.s);
+            t.parked.lanes.insert(lane, vec![(s - 3.0, s + 1.8)]);
+            id
+        };
+        let scrape = crashed(&mut t, -200.0, 2.0);
+        assert!(t.cars[scrape].drive.crash.is_some_and(|c| !c.wrecked), "a scrape");
+        assert!(!t.push_aside(scrape) && t.cars[scrape].lateral < 0.1, "stays in its lane beside the parked car");
+        t.parked.lanes.clear();
+        assert!(t.push_aside(scrape), "with nobody parked there it goes to the curb");
+        let wreck = crashed(&mut t, 0.0, 40.0);
+        assert!(t.cars[wreck].drive.crash.is_some_and(|c| c.wrecked), "a write-off");
+        assert!(t.push_aside(wreck), "leaves the lane free whoever is parked there");
     }
 
     /// Going by, a driver slows to a crawl and keeps its body clear of the
