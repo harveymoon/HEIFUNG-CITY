@@ -293,7 +293,7 @@ fn riders_crowded_on_a_steep_ramp_back_off_each_to_a_place_of_their_own() {
     w.add_road(&[Vec2::new(-150.0, 0.0), Vec2::new(150.0, 0.0)], 1, 1);
     let had = w.project.take();
     let points = vec![Vec2::ZERO, Vec2::new(0.0, 26.0), Vec2::new(0.0, 160.0)];
-    w.add_gesture(Gesture::Road { points, lanes_fwd: 0, lanes_bwd: 0, curved: false, kind: RoadKind::Path, elevation: vec![0.0, 14.0, 14.0], car_only: None });
+    w.add_gesture(Gesture::Road { points, lanes_fwd: 0, lanes_bwd: 0, curved: false, kind: RoadKind::Path, elevation: vec![0.0, 15.0, 15.0], car_only: None });
     w.implement();
     w.project = had;
     people(&mut w);
