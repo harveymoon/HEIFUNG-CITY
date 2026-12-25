@@ -164,6 +164,7 @@ impl World {
                 c.v = car.v;
                 c.prev_pos = car.prev_pos;
                 c.prev_heading = car.prev_heading;
+                c.inside = false;
                 return true;
             }
         }

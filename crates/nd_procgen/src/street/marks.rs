@@ -201,7 +201,8 @@ fn node_mark(cx: &StreetCtx, n: NodeId) -> u64 {
         h.floats(&[*a, *b]);
     }
     for c in cx.corners.by_node.get(&n.0).into_iter().flatten() {
-        [&c.kerb, &c.normals, &c.apron, &c.fill, &c.rim].into_iter().for_each(|p| h.points(p));
+        [&c.kerb, &c.normals, &c.apron, &c.pad, &c.fill, &c.rim].into_iter().for_each(|p| h.points(p));
+        c.parted.iter().flat_map(|l| &l.edges).for_each(|e| h.points(&e.iter().map(|p| p.1).collect::<Vec<_>>()));
         h.of((c.arms.map(|(r, start, s)| (run(r), start, s)), c.turn.to_bits(), c.stub));
     }
     h.0.finish()

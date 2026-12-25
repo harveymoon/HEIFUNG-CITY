@@ -399,7 +399,17 @@ fn structure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], built
                     if t.abs() > face.len * 0.5 - ww * 0.6 {
                         continue;
                     }
-                    face.decal(g, f, Matte, t, y, 0.02, ww, wh.min(fh - 0.8), DARK);
+                    // [r45-crew] An empty room behind it: black under the
+                    // lintel, a little daylight on its floor. (It was painted
+                    // metal: from a scaffold one saw a sheet full of scratches.)
+                    let from = g.part(Concrete).positions.len();
+                    face.decal(g, f, Concrete, t, y, 0.02, ww, wh.min(fh - 0.8), [0.012, 0.012, 0.014]);
+                    let m = g.part(Concrete);
+                    for i in from..m.positions.len() {
+                        if m.positions[i][1] < y {
+                            m.colors[i] = rgba(mul(concrete, 0.14));
+                        }
+                    }
                 }
             }
         }

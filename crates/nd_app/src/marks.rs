@@ -68,7 +68,7 @@ fn draw_marks(mut gizmos: Gizmos, sim: Res<Sim>, tools: Res<ToolState>, time: Re
             },
             _ => None,
         };
-        if let Some(car) = car {
+        if let Some(car) = car.filter(|c| !c.out_of_sight()) {
             let (p, h) = car.body_pose_at(f);
             let y = w.car_height_at(car, p);
             vehicle_box(&mut gizmos, p, h, car.length() + 1.0, 3.0, y + 0.2, gold);

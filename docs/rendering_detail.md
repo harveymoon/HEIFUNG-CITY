@@ -435,8 +435,16 @@ of it. Until it has been drawn, the middle of its lot stands in.
   comes in from its sides. So the sun lights the side toward it, the sky the
   top and the fire the foot, at every hour. `Smoke::white` runs from black
   smoke to steam; a fire under the hoses smokes less and steams more.
-- *Water* is three crossed sheets along its arc, whole at the nozzle, then
-  torn into streaks and drops, with a white puff where it lands.
+- *Water* is three crossed sheets along its arc: a rope of threads two fingers
+  thick at the nozzle, then torn into streaks and drops, with a white puff
+  where it lands.
+- *The crew* points its branch pipe where the water goes [r45-crew]: the pipe
+  tilts in steps of 15 degrees (`people::Tilt`, part of the stance, so each
+  tilt is a figure of its own), and `fire_scene::throw` takes the lowest one
+  whose arc carries. The higher the roof, the further along the sidewalk the
+  crew stands (`CREW_OFF_ENGINE` and more), so the pipe need not point
+  straight up; the hose falls out of the engine's panel and lies clear of it
+  in one flat bend.
 - All of it hangs still while the game is paused, takes fog, and gives way
   softly where it meets something solid (not on Low: no depth picture).
 - The pictures are in `assets/fire` (5.6 MB, Git LFS): a `.reel` is one DDS

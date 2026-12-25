@@ -74,6 +74,29 @@ fn clear_of_track(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> Option<f
     Some(len - (crate::level_crossing::walk_band(roads, far) + 0.5 + across * side.dot(n).abs()) / dn - CROSSWALK_HALF)
 }
 
+/// [r45-crew] Over how many meters along the narrower of two streets that go on
+/// into one another its curb comes in from the wider one's, `dw` farther out
+/// (`nd_procgen::street`).
+pub fn curb_taper(dw: f32) -> f32 {
+    (dw * 2.0).clamp(4.0, 14.0)
+}
+
+/// [r45-crew] How far back from `node`, where `seg` goes on into one other
+/// street, its sidewalks end: where that street is wider, as far as the curb
+/// takes to come in (`curb_taper`), so whoever walks there goes along the curb.
+/// They walked as far as the joint and out from there, on the road.
+pub(super) fn taper_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
+    let me = roads.segment(seg);
+    let mut others = roads.node(node).segments.iter().copied().filter(|&s| s != seg && roads.segment(s).alive);
+    let (Some(other), None) = (others.next(), others.next()) else { return 0.0 };
+    let on = roads.segment(other);
+    let dw = on.half_width() - me.half_width();
+    if dw <= 0.5 || !on.is_street() || on.fronts_nothing() || me.fronts_nothing() || roads.away_dir(seg, node).dot(roads.away_dir(other, node)) >= -0.5 {
+        return 0.0;
+    }
+    curb_taper(dw)
+}
+
 /// [review] Where `seg` makes a sharp corner (under about 80 degrees) with
 /// a neighbouring street at `node`, the two kerb lines meet far out from
 /// the node and the rounded kerb (`nd_procgen::street`, radius 3 to 6 m)

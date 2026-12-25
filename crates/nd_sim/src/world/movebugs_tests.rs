@@ -229,6 +229,13 @@ fn an_overdue_delivery_is_left_near_the_owners_home() {
     // Drive it in now, then pretend it has been out for hours, hunting.
     assert!(w.drive_order_in(vid), "a way in");
     let CarPlace::Driving(cid) = w.vehicles.cars[vid].place else { panic!("on the road") };
+    // ([r45-crew] Behind whoever else comes in there just now.)
+    for _ in 0..30 {
+        if w.traffic.cars[cid].entering {
+            w.traffic.step(1.0, 4);
+        }
+    }
+    assert!(!w.traffic.cars[cid].entering, "it came in: {:?}", w.traffic.stop_reason(cid));
     let home = w.citizens[buyer].home.unwrap();
     assert_eq!(w.delivery_home(cid), Some(home));
     // The journey shows the home as where it is going.

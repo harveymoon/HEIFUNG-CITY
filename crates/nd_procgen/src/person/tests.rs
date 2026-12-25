@@ -4,7 +4,7 @@
 use super::pose::{self, BIKE_BRACKET, BIKE_CRANK, BIKE_GRIP, BIKE_PEDAL_OUT};
 use super::wardrobe::SHOES;
 use super::*;
-use crate::people::{Duty, PersonKey, Stance, BENCH_SEAT, YEARS};
+use crate::people::{Duty, PersonKey, Stance, Tilt, BENCH_SEAT, YEARS};
 use crate::people_near::{Carry, NearExtras};
 use glam::Vec3;
 use nd_people::{bone, point, BONES, PARENT};
@@ -33,7 +33,7 @@ fn everyone() -> Vec<PersonKey> {
             for stance in [Stance::Up, Stance::Lie, Stance::Swim, Stance::Ground] {
                 out.push(PersonKey { duty: Duty::Swim, stance, ..of(i as u8 % 6) });
             }
-            for (duty, stance) in Duty::ALL.into_iter().zip([Stance::Lie, Stance::Up, Stance::Levers, Stance::Hose, Stance::Up, Stance::Kneel, Stance::Up, Stance::Up, Stance::Up, Stance::Cheer, Stance::Up, Stance::Bench, Stance::Cheer, Stance::Astride]).filter(|_| years >= 17) {
+            for (duty, stance) in Duty::ALL.into_iter().zip([Stance::Lie, Stance::Up, Stance::Levers, Stance::Hose(Tilt::LEVEL), Stance::Up, Stance::Kneel, Stance::Up, Stance::Up, Stance::Up, Stance::Cheer, Stance::Up, Stance::Bench, Stance::Cheer, Stance::Astride]).filter(|_| years >= 17) {
                 out.push(PersonKey { duty, stance, ..of(i as u8 % 6) });
             }
         }
@@ -57,7 +57,7 @@ fn everything_done() -> Vec<Act> {
     for seed in [3u32, 17, 40, 95, 211] {
         for time in [0.0, 7.3, 31.0] {
             let a = Act { seed, time, ..Act::default() };
-            for doing in [Doing::Up, Doing::Phone, Doing::Talk, Doing::Bench, Doing::Ground, Doing::Drive(Wheel::default()), Doing::Ride, Doing::Lie, Doing::Hose, Doing::Panel, Doing::Levers, Doing::Swim, Doing::Cheer, Doing::Kneel, Doing::Astride(Saddle::default())] {
+            for doing in [Doing::Up, Doing::Phone, Doing::Talk, Doing::Bench, Doing::Ground, Doing::Drive(Wheel::default()), Doing::Ride, Doing::Lie, Doing::Hose(Tilt::ALL[0]), Doing::Hose(Tilt::LEVEL), Doing::Hose(Tilt::ALL[7]), Doing::Panel, Doing::Levers, Doing::Swim, Doing::Cheer, Doing::Kneel, Doing::Astride(Saddle::default())] {
                 out.push(Act { doing, phase: seed as f32 / 13.0 % 1.0, ..a });
             }
             for (umbrella, bag, old, pace) in [(true, false, false, 0.0), (false, true, false, 1.0), (true, true, true, 0.6), (false, false, true, 1.0), (false, false, false, 0.12)] {
@@ -315,6 +315,8 @@ fn who_stands_stands_still() {
 /// handle; the balls of the feet on the pedals.
 #[test]
 fn hands_and_feet_reach_what_they_hold() {
+    // How far a hand is off the hose at the most, tilt by tilt.
+    let mut hose = [[0.0f32; 2]; Tilt::ALL.len()];
     for k in bodies() {
         let rig = Look::rig_of(&k, false);
         let palm = |b: &Bones, s: usize| b[bone::SIDE[s] + bone::HAND].at(rig.side_point(s, point::PALM));
@@ -365,14 +367,18 @@ fn hands_and_feet_reach_what_they_hold() {
             let knee = b[bone::SIDE[1] + bone::SHIN].at(rig.side(1, bone::SHIN));
             let soles = [0, 1].map(|s| b[bone::SIDE[s] + bone::TOES].at(rig.side(s, bone::TOES) * Vec3::new(1.0, 0.0, 1.0)).y.abs());
             assert!((0.02..0.10).contains(&knee.y) && soles[0].max(soles[1]) < 0.02 && palm(&b, 1).y < 0.42, "{k:?}: knee at {knee}, soles at {soles:?}, hand at {}", palm(&b, 1));
-            // Both hands around a hose's pipe, which is where it is drawn.
-            let (from, to) = pose::hose(&rig);
-            let b = pose::bones(&rig, &Act { doing: Doing::Hose, ..a });
-            for s in 0..2 {
-                let p = palm(&b, s);
-                let along = ((p - from).dot(to - from) / (to - from).length_squared()).clamp(0.0, 1.0);
-                let far = p.distance(from.lerp(to, along));
-                assert!(far < 0.05, "{k:?}: a hand {far} m off the hose");
+            // Both hands around a hose's pipe, which is where it is drawn,
+            // whichever way it points (no child holds one).
+            for tilt in Tilt::ALL.into_iter().filter(|_| !k.child) {
+                let (from, to) = pose::hose(&rig, tilt);
+                let b = pose::bones(&rig, &Act { doing: Doing::Hose(tilt), ..a });
+                assert!(((to - from).y.atan2((to - from).x) - tilt.angle()).abs() < 1e-3);
+                for s in 0..2 {
+                    let p = palm(&b, s);
+                    let along = ((p - from).dot(to - from) / (to - from).length_squared()).clamp(0.0, 1.0);
+                    let off = &mut hose[Tilt::ALL.iter().position(|t| *t == tilt).unwrap()][s];
+                    *off = off.max(p.distance(from.lerp(to, along)));
+                }
             }
             // A swimmer's face is out of the water, the shoulders are in it;
             // who lies is on the ground from the head to the heels.
@@ -393,6 +399,7 @@ fn hands_and_feet_reach_what_they_hold() {
             assert!(b[pose::UMBRELLA].t.y > chest.y - 0.02 && b[pose::UMBRELLA].t.y < crown.y, "held at the shoulder");
         }
     }
+    assert!(hose.iter().flatten().all(|off| *off < 0.05), "hands off the hose at {:?}: {hose:?}", Tilt::ALL);
 }
 
 /// Nothing tears or balloons: the near mesh's edges keep their length within

@@ -155,6 +155,26 @@ fn an_empty_lorry_leaving_in_any_lane_of_the_last_carriageway_leaves() {
     assert!(!w.traffic.cars.contains_key(id), "it left the map");
 }
 
+/// [r45-crew] Whoever comes in from out of town takes the lane where the fewest
+/// wait to: by the one lane next to the road's middle 167 cars waited in one
+/// spot, the lane beside it empty.
+#[test]
+fn traffic_from_out_of_town_comes_in_by_every_lane() {
+    let mut w = real_world(LandscapePreset::Flat);
+    w.add_road(&[Vec2::new(0.0, -100.0), Vec2::new(MAP_EDGE + 10.0, -100.0)], 2, 2);
+    let (seg, _, q) = w.roads.nearest_street(Vec2::new(100.0, -96.0)).expect("a street");
+    let (goal, s_end, _) = w.traffic.net.nearest_lane_on(seg, q).expect("a lane");
+    let (n, sid) = w.street_leaves().into_iter().find(|(n, _)| (w.roads.node(*n).pos.y + 100.0).abs() < 1.0).expect("the road off the map");
+    let mut came_by = std::collections::BTreeMap::<crate::traffic::LaneId, usize>::new();
+    for _ in 0..8 {
+        let (route, s0, s1) = w.route_in_from(n, sid, goal, s_end).expect("a way in");
+        *came_by.entry(route[0]).or_default() += 1;
+        w.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, 0);
+    }
+    assert_eq!(came_by.len(), 2, "{came_by:?}");
+    assert!(came_by.values().all(|&n| n >= 3), "about as many by each: {came_by:?}");
+}
+
 /// [r37-traffic] (audit #93) One way out of town and one list of road ends:
 /// `route_out` ends on one of the exits `edge_exits` gives, and
 /// `street_leaves` names each of `city_leaves` that has a street off it.

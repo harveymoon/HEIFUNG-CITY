@@ -264,43 +264,148 @@ fn a_lorry_lined_up_at_the_kerb_never_stands_past_its_route_end() {
     assert!(t.stop_reason(ids[0]).text(|_| String::new()).starts_with("stranded at the kerb"));
 }
 
-/// [r15-freight] (photo 2026-11-20 F2: 11 lorries at one exact point at a
-/// cargo hub's gate; 36 at another on Harvey's day-80 save) Lorries sent off
-/// one after another from the same kerb point, faster than they can pull
-/// out into the lane, line up along the kerb: never two on one spot, while
-/// they wait and once they have all driven off.
-#[test]
-fn lorries_setting_off_from_one_kerb_point_line_up() {
+/// [r45-crew] A street of `length` meters with one lane each way: its eastbound
+/// lane.
+fn long_street(length: f32) -> (Traffic, LaneId) {
     let mut roads = RoadNetwork::default();
-    roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 1, 1);
+    roads.add_polyline(&[Vec2::ZERO, Vec2::new(length, 0.0)], 1, 1);
     let mut t = Traffic::default();
     t.rebuild(&roads);
-    let seg = roads.nearest_street(Vec2::ZERO).unwrap().0;
+    let seg = roads.nearest_street(Vec2::new(length * 0.5, 0.0)).unwrap().0;
     let lane = lane_of(&t, seg, Vec2::X, 0);
-    let len = t.net.lanes[lane as usize].length;
-    // A queue already in the lane at the gate, so nobody can pull out yet.
-    let blocker = t.spawn_car(CitizenId::default(), None, vec![lane], 150.0, len - 1.0, 0);
-    t.cars[blocker].hold = 1.0e6;
+    (t, lane)
+}
+
+/// A loaded truck 16 m long sets off from `s` on `lane`; as in the city its body
+/// is known only after the spawn.
+fn send_semi(t: &mut Traffic, lane: LaneId, s: f32) -> CarId {
     let load = Some(Cargo { from: BuildingId::default(), to: BuildingId::default(), resource: crate::market::Resource::Goods, amount: 1.0, price: 0.0 });
-    let ids: Vec<CarId> = (0..8)
-        .map(|_| t.spawn_car(CitizenId::default(), load, vec![lane], 150.0, len - 1.0, 0))
-        .collect();
-    let apart = |t: &Traffic| {
-        for (i, &a) in ids.iter().enumerate() {
-            for &b in &ids[i + 1..] {
-                let (ca, cb) = (&t.cars[a], &t.cars[b]);
-                if ca.entering && cb.entering {
-                    assert!((ca.s - cb.s).abs() >= ca.length().min(cb.length()) - 0.01, "two lorries on one spot at the kerb: {:.1} and {:.1}", ca.s, cb.s);
-                }
-            }
+    let end = t.net.lanes[lane as usize].length - 1.0;
+    let id = t.spawn_car(CitizenId::default(), load, vec![lane], s, end, 0);
+    t.cars[id].model.body = crate::vehicle::BodyType::Semi;
+    t.cars[id].model.boxed = crate::vehicle::CHASSIS_40;
+    id
+}
+
+/// Who of `ids` is seen standing at the curb. None of them stands in another.
+fn at_the_curb(t: &Traffic, ids: &[CarId]) -> Vec<CarId> {
+    let seen: Vec<CarId> = ids.iter().copied().filter(|&id| t.cars.get(id).is_some_and(|c| c.entering && !c.out_of_sight())).collect();
+    for (i, &a) in seen.iter().enumerate() {
+        for &b in &seen[i + 1..] {
+            let (ca, cb) = (&t.cars[a], &t.cars[b]);
+            let same = ca.route[ca.idx] == cb.route[cb.idx];
+            assert!(!same || ca.s - ca.length() >= cb.s - 0.02 || cb.s - cb.length() >= ca.s - 0.02, "one from {:.1} to {:.1} stands in one from {:.1} to {:.1}", ca.s - ca.length(), ca.s, cb.s - cb.length(), cb.s);
         }
-    };
-    apart(&t);
-    assert!(ids.iter().filter(|&&id| t.cars[id].entering).count() >= 6, "they wait at the kerb");
-    for _ in 0..40 {
-        t.step(1.0, 4);
-        apart(&t);
     }
+    seen
+}
+
+/// [r15-freight] (photo 2026-11-20 F2: 11 lorries at one exact point at a
+/// cargo hub's gate; 36 at another on Harvey's day-80 save) Trucks sent off
+/// one after another from the same gate, faster than they can pull out into
+/// the lane, never stand in one another. [r45-crew] They come out to the curb
+/// one at a time, the others wait inside, out of sight. (Lined up along the curb
+/// as if each were a car, trucks 16 m long stood 5.5 m apart.) Once the lane is
+/// free they all get away.
+#[test]
+fn trucks_setting_off_from_one_gate_come_out_one_at_a_time() {
+    let (mut t, lane) = long_street(400.0);
+    // A queue already in the lane at the gate, so nobody can pull out yet.
+    let blocker = t.spawn_car(CitizenId::default(), None, vec![lane], 150.0, 399.0, 0);
+    t.cars[blocker].hold = 1.0e6;
+    let ids: Vec<CarId> = (0..8).map(|_| send_semi(&mut t, lane, 150.0)).collect();
+    for _ in 0..12 {
+        assert!(at_the_curb(&t, &ids).len() <= 1);
+        t.step(1.0, 4);
+    }
+    let seen = at_the_curb(&t, &ids);
+    assert_eq!(seen.len(), 1, "one stands before the gate");
+    for &id in ids.iter().filter(|&&id| id != seen[0]) {
+        assert_eq!(t.stop_reason(id), StopReason::Inside { waiting_for: Some(seen[0]) });
+    }
+    t.cars[blocker].hold = 0.0;
+    for _ in 0..200 {
+        for id in t.step(1.0, 4) {
+            t.remove_car(id);
+        }
+        assert!(at_the_curb(&t, &ids).len() <= 1);
+    }
+    assert!(ids.iter().all(|&id| t.cars.get(id).is_none_or(|c| !c.entering)), "all of them on their way");
+}
+
+/// [r45-crew] A truck that unloads right before a gate does not lock it: whoever
+/// comes out drives straight into the lane past it, and none is drawn in it.
+#[test]
+fn a_truck_unloading_before_a_gate_does_not_lock_it() {
+    let (mut t, lane) = long_street(400.0);
+    let truck = send_semi(&mut t, lane, 150.0);
+    t.pull_in_queued(truck, 1.0e6);
+    let mut ids = vec![truck, send_semi(&mut t, lane, 150.0)];
+    ids.extend((0..4).map(|_| t.spawn_car(CitizenId::default(), None, vec![lane], 150.0, 399.0, 0)));
+    for _ in 0..120 {
+        assert_eq!(at_the_curb(&t, &ids), vec![truck]);
+        for id in t.step(1.0, 4) {
+            t.remove_car(id);
+        }
+    }
+    assert!(ids[1..].iter().all(|&id| t.cars.get(id).is_none_or(|c| !c.entering)), "all of them on their way");
+}
+
+/// [r45-crew] Trucks called in at one spot stand along the curb in a line, each as
+/// long as it is; whoever finds no place there any more stands in the yard.
+#[test]
+fn trucks_called_in_at_one_spot_never_stand_in_one_another() {
+    for (length, places) in [(400.0, 6), (70.0, 3)] {
+        let (mut t, lane) = long_street(length);
+        let ids: Vec<CarId> = (0..6)
+            .map(|_| {
+                let id = send_semi(&mut t, lane, length * 0.5);
+                t.pull_in_queued(id, 600.0);
+                at_the_curb(&t, &[id]);
+                id
+            })
+            .collect();
+        for _ in 0..20 {
+            assert_eq!(at_the_curb(&t, &ids).len(), places, "of six on a street {length} m long");
+            t.step(1.0, 4);
+        }
+    }
+}
+
+/// [r45-crew] Cars that nobody lets out of their garage turn round one by one, each
+/// to a free place across the street, although that side does not move either.
+#[test]
+fn cars_turning_round_never_stand_in_one_another() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 1, 1);
+    roads.add_polyline(&[Vec2::new(-200.0, 100.0), Vec2::new(200.0, 100.0)], 1, 1);
+    roads.add_polyline(&[Vec2::new(-100.0, -100.0), Vec2::new(-100.0, 200.0)], 1, 1);
+    roads.add_polyline(&[Vec2::new(100.0, -100.0), Vec2::new(100.0, 200.0)], 1, 1);
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let seg = roads.nearest_street(Vec2::new(0.0, 0.0)).unwrap().0;
+    let [east, west] = [Vec2::X, -Vec2::X].map(|d| lane_of(&t, seg, d, 0));
+    let goal = lane_of(&t, roads.nearest_street(Vec2::new(0.0, 100.0)).unwrap().0, Vec2::X, 0);
+    let len = t.net.lanes[east as usize].length;
+    for lane in [east, west] {
+        let mut s = CAR_LENGTH + 1.0;
+        while s < len - 1.0 {
+            let b = t.spawn_car(CitizenId::default(), None, vec![lane], s, len - 0.5, 0);
+            t.cars[b].hold = 1.0e6;
+            s += CAR_LENGTH + 2.0;
+        }
+    }
+    let goal_s = t.net.lanes[goal as usize].length * 0.5;
+    let (route, _, _) = t.net.route_lanes(east, len * 0.5, goal, goal_s).expect("a way round the block");
+    let ids: Vec<CarId> = (0..5).map(|_| t.spawn_car(CitizenId::default(), None, route.clone(), len * 0.5, goal_s, 0)).collect();
+    let across = |t: &Traffic| ids.iter().filter(|&&id| t.cars[id].route[0] == west).count();
+    let mut most = 0;
+    for _ in 0..((stuck::rung_after(stuck::StuckRole::Vehicle, Rung::KerbTurn).0 + 60.0) / 2.0) as usize {
+        t.step(2.0, 4);
+        at_the_curb(&t, &ids);
+        most = most.max(across(&t));
+    }
+    assert!(most >= 3, "only {most} of five turned round");
 }
 
 /// [r15-freight] (photo 2026-11-20 F2: lorries drawn inside one another)

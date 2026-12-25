@@ -403,7 +403,9 @@ fn car(gizmos: &mut Gizmos, pens: &mut Pens, w: &World, f: f32, id: CarId, bay: 
         }
     };
     let width = crate::vehicle_kind::half_extent(car).1 * 2.0;
-    vehicle_box(gizmos, p, heading, car.length() + 0.6, width + 0.5, y + 0.35, GOLD);
+    if !car.out_of_sight() {
+        vehicle_box(gizmos, p, heading, car.length() + 0.6, width + 0.5, y + 0.35, GOLD);
+    }
     car_route(gizmos, pens, w, car, ROUTE);
     // [pt-walk] Where it came from: the road behind it, thin and dim.
     car_past(pens, w, id, car, f);
@@ -525,7 +527,9 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
                     }
                 };
                 let width = crate::vehicle_kind::half_extent(car).1 * 2.0;
-                vehicle_box(gizmos, p, heading, car.length() + 0.6, width + 0.5, y + 0.35, GOLD);
+                if !car.out_of_sight() {
+                    vehicle_box(gizmos, p, heading, car.length() + 0.6, width + 0.5, y + 0.35, GOLD);
+                }
                 car_route(gizmos, pens, w, car, ROUTE);
             }
         }

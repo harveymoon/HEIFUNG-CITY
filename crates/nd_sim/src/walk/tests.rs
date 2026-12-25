@@ -414,6 +414,36 @@ fn avenue_with_path(path: &[Vec2], levels: &[f32], path_first: bool, car_only: b
     (roads, g)
 }
 
+/// [r45-crew] Where a street goes on wider, those on the sidewalks of the
+/// narrower part go out along the curb as it does (`curb_taper`), not on the
+/// road beside it.
+#[test]
+fn walkers_go_out_with_the_curb_where_a_street_goes_on_wider() {
+    let hw = |n: u8| crate::roads::WaySpec::street(n, n).widths().carriageway;
+    let (narrow, wide) = (hw(1), hw(2));
+    let long = curb_taper(wide - narrow);
+    for turn in [-10.0f32, 0.0, 10.0] {
+        let mut roads = RoadNetwork::default();
+        roads.add_polyline(&[Vec2::new(-90.0, 0.0), Vec2::ZERO], 1, 1);
+        roads.add_polyline(&[Vec2::ZERO, Vec2::from_angle(turn.to_radians()) * 90.0], 2, 2);
+        let g = WalkGraph::build(&roads, &SlotMap::with_key(), &LandValue::new(400.0, 32.0), 1, &[]);
+        let mut looked = 0;
+        for (a, edges) in g.adj.iter().enumerate() {
+            for e in edges.iter().filter(|e| e.cross == NO_CROSSING) {
+                for k in 0..=20 {
+                    let p = g.nodes[a].pos.lerp(g.nodes[e.to as usize].pos, k as f32 / 20.0);
+                    if (-long..-1.0).contains(&p.x) {
+                        let curb = narrow + (wide - narrow) * (1.0 + p.x / long);
+                        assert!(p.y.abs() > curb + 0.2, "{turn} degrees: on the road at {p}, the curb at {curb}");
+                        looked += 1;
+                    }
+                }
+            }
+        }
+        assert!(looked > 20, "{looked} places looked at");
+    }
+}
+
 /// The component of the walk node nearest `p`, and how many nodes it has.
 fn comp_near(g: &WalkGraph, p: Vec2) -> (u32, usize) {
     let n = (0..g.nodes.len()).filter(|&i| !g.adj[i].is_empty()).min_by(|&a, &b| g.nodes[a].pos.distance(p).total_cmp(&g.nodes[b].pos.distance(p))).unwrap();

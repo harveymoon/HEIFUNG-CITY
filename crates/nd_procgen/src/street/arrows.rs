@@ -143,7 +143,7 @@ fn bus_lanes(g: &mut Geometry, roads: &RoadNetwork, net: &LaneNetwork, heights: 
                     return 0.0;
                 }
                 let m = mouths(roads, net, node);
-                let own = junction::strip_start(&m, seg, path, hw, || junction::arms_beside(roads, &runs, &arm_run, node, &m, seg, false)).unwrap_or(0.0);
+                let own = junction::strip_start(&m, seg, path, hw, || junction::arms_beside(roads, &runs, &arm_run, node, &m.iter().map(|m| m.seg).collect::<Vec<_>>(), seg, false)).unwrap_or(0.0);
                 m.iter().find(|x| Some(x.seg) == seg).map_or(0.0, |x| x.marks.max(own))
             };
             let back: Vec<Vec2> = pts.iter().rev().copied().collect();

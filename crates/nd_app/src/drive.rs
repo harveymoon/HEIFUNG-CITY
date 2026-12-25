@@ -539,7 +539,7 @@ pub fn nearby_bodies(sim: &Sim, p: Vec2, floor: f32) -> Vec<Body> {
     let f = sim.frac();
     let mut out = Vec::new();
     for car in w.traffic.cars.values() {
-        if car.pos.distance(p) > 40.0 {
+        if car.pos.distance(p) > 40.0 || car.out_of_sight() {
             continue;
         }
         let (pos, heading) = car.body_pose_at(f);
@@ -801,7 +801,7 @@ fn hud(mut contexts: bevy_egui::EguiContexts, sim: Res<Sim>, drive: Res<Drive>, 
                 }
                 // Other cars, as dots.
                 for other in w.traffic.cars.values() {
-                    if other.pos.distance(car.pos) < 140.0 {
+                    if other.pos.distance(car.pos) < 140.0 && !other.out_of_sight() {
                         let q = to_screen(other.pos);
                         if q.distance(c) < r - 2.0 {
                             p.circle_filled(q, 1.6, Color32::from_rgb(255, 200, 120));

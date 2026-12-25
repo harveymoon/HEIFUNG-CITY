@@ -632,7 +632,11 @@ pub(super) fn sync_cars(
     }
     let traffic = &sim.world.traffic;
     let f = sim.frac();
-    for (id, car) in traffic.cars.iter() {
+    // [r45-crew] Not one that waits behind its gate, but for a truck on its way
+    // there through the port.
+    let quay: Vec<CarId> = vr.quay_bays.keys().copied().collect();
+    let seen = |id: CarId| traffic.cars.get(id).is_some_and(|c| !c.out_of_sight() || c.hold > 0.0 && quay.contains(&id));
+    for (id, car) in traffic.cars.iter().filter(|(id, _)| seen(*id)) {
         let model = car_model(&sim.world, id, car);
         // [r45-cars] New, or it looks different: as it was until its
         // variant is built.
@@ -778,7 +782,7 @@ pub(super) fn sync_cars(
             vr.truck_boxes.insert(id, (want.to_vec(), ents));
         }
     }
-    let gone: Vec<CarId> = state.cars.keys().copied().filter(|id| !traffic.cars.contains_key(*id)).collect();
+    let gone: Vec<CarId> = state.cars.keys().copied().filter(|id| !seen(*id)).collect();
     for id in gone {
         if let Some(ents) = state.cars.remove(&id) {
             // [r25-flagsb] (PT30-16) One turning in at a gate is drawn
@@ -880,7 +884,7 @@ pub(super) fn sync_cars(
             // [r19-port2] Pulled out of its bay at the port: out along the
             // truck road while it stands at the gate on the road's books.
             let hold0 = hold0.unwrap_or(car.hold);
-            match sim.quay_exit_pose(d, from, pos, car.hold, hold0) {
+            match sim.quay_exit_pose(d, from, (!car.out_of_sight()).then_some(pos), car.hold, hold0) {
                 Some((p, h, y)) => {
                     pos = p;
                     heading = h;

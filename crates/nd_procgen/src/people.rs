@@ -80,8 +80,8 @@ pub enum Stance {
     Ground,
     /// On their back, the feet ahead.
     Lie,
-    /// Braced behind a hose's branch pipe.
-    Hose,
+    /// Braced behind a hose's branch pipe, pointed so.
+    Hose(Tilt),
     /// At a pump's panel, a hand on its levers.
     Panel,
     /// In a machine's seat, a hand on the lever to either side.
@@ -97,11 +97,28 @@ pub enum Stance {
 }
 
 impl Stance {
-    pub const ALL: [Stance; 11] = [Stance::Up, Stance::Bench, Stance::Ground, Stance::Lie, Stance::Hose, Stance::Panel, Stance::Levers, Stance::Swim, Stance::Cheer, Stance::Kneel, Stance::Astride];
+    pub const ALL: [Stance; 11] = [Stance::Up, Stance::Bench, Stance::Ground, Stance::Lie, Stance::Hose(Tilt::LEVEL), Stance::Panel, Stance::Levers, Stance::Swim, Stance::Cheer, Stance::Kneel, Stance::Astride];
 
     /// Whether the figure is on a seat [`BENCH_SEAT`] up.
     pub fn seated(self) -> bool {
         matches!(self, Stance::Bench | Stance::Levers)
+    }
+}
+
+/// [r45-crew] How steeply up someone points the branch pipe of a hose, in steps
+/// of 15 degrees (below 0 down): as the water leaves it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Tilt(i8);
+
+impl Tilt {
+    /// As good as level.
+    pub const LEVEL: Tilt = Tilt(1);
+    /// From the steepest down to the steepest up.
+    pub const ALL: [Tilt; 8] = [Tilt(-3), Tilt(-2), Tilt(-1), Tilt(0), Tilt(1), Tilt(2), Tilt(3), Tilt(4)];
+
+    /// Radians up from level.
+    pub fn angle(self) -> f32 {
+        f32::from(self.0) * std::f32::consts::PI / 12.0
     }
 }
 
@@ -440,8 +457,8 @@ fn far(k: &PersonKey, for_good: bool) -> MeshData {
         let c = bones[nd_people::bone::CHEST];
         let sh = look.rig.side(0, nd_people::bone::UPPER_ARM).y;
         b.tube(c.at(Vec3::new(-0.20, sh - 0.52, 0.0)), c.at(Vec3::new(-0.20, sh - 0.02, 0.0)), 0.085, person::props::AIR_YELLOW);
-        if k.stance == Stance::Hose {
-            let (from, to) = person::pose::hose(&look.rig);
+        if let Stance::Hose(tilt) = k.stance {
+            let (from, to) = person::pose::hose(&look.rig, tilt);
             b.tube(from, to, 0.032, person::props::PIPE);
         }
     }

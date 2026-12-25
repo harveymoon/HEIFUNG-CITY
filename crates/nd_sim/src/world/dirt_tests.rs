@@ -202,6 +202,8 @@ fn ore_lorries_wear_the_road_faster_than_cars() {
     };
     spawn(&mut w, car_seg, 0.0, None);
     spawn(&mut w, lorry_seg, 200.0, Some(cargo(Resource::Ore, 8.0)));
+    // (Out of its yard, onto the road.)
+    w.traffic.step(1.0, 4);
     for _ in 0..50 {
         w.sample_road_load();
     }

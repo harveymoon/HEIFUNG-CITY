@@ -307,7 +307,7 @@ pub(super) fn pollution_grid(w: &World) -> Option<HeatGrid> {
             g.splat_radius(lot.center, 50.0, 0.18);
         }
     }
-    for car in w.traffic.cars.values() {
+    for car in w.traffic.cars.values().filter(|c| !c.out_of_sight()) {
         let w8 = if crate::vehicle_kind::big(car) { 0.07 } else { 0.035 };
         g.splat_radius(car.pos, 35.0, w8);
     }
@@ -417,7 +417,7 @@ pub(super) fn sync_layers(
     for (e, mk, mut tf) in &mut markers {
         // [fix/review-app] A loaded city reuses car ids: its markers start
         // over rather than stick to a different car (of another class).
-        match w.traffic.cars.get(mk.0).filter(|_| !sim.full_rebuild) {
+        match w.traffic.cars.get(mk.0).filter(|c| !sim.full_rebuild && !c.out_of_sight()) {
             Some(car) => {
                 // The interpolated pose, heading included, as the car's own.
                 let (p, heading) = car.body_pose_at(f);
@@ -428,7 +428,7 @@ pub(super) fn sync_layers(
             None => commands.entity(e).despawn(),
         }
     }
-    for (id, car) in w.traffic.cars.iter() {
+    for (id, car) in w.traffic.cars.iter().filter(|(_, c)| !c.out_of_sight()) {
         if have.contains(&id) {
             continue;
         }
@@ -506,7 +506,7 @@ pub(super) fn layer_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res
             let (za, zb) = (w.road_height(sid, 0.0), w.road_height(sid, 1.0));
             gizmos.line(Vec3::new(a.x, za + 0.3, a.y), Vec3::new(b.x, zb + 0.3, b.y), tunnel_col);
         }
-        for car in w.traffic.cars.values() {
+        for car in w.traffic.cars.values().filter(|c| !c.out_of_sight()) {
             let Some(lane) = car.route.get(car.idx).and_then(|l| lanes.get(*l as usize)) else { continue };
             if !in_tunnel(w, lane) {
                 continue;

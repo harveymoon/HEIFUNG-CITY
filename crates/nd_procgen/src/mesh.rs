@@ -467,11 +467,18 @@ impl MeshData {
     /// normal used to come from corners 0, 1 and 3 alone, and on such quads
     /// it pointed against the winding of one triangle (772 of 21,680 on a
     /// twist tower), which then lit as if seen from behind.
+    ///
+    /// [r45-crew] Where two of its corners all but coincide (a strip run to a
+    /// point) one triangle is a sliver that faces any way at all by rounding: it
+    /// has no say. Facing away from the other it canceled that one's normal, and
+    /// nothing was drawn.
     pub fn quad(&mut self, corners: [Vec3; 4], color: [f32; 4]) {
         let tri = |a: usize, b: usize, c: usize| (corners[b] - corners[a]).cross(corners[c] - corners[a]);
         // The diagonal 0-2 unless the quad folds over it (concave at 1 or 3).
         let (t0, t1) = if tri(0, 1, 2).dot(tri(0, 2, 3)) < 0.0 { ([0, 1, 3], [1, 2, 3]) } else { ([0, 1, 2], [0, 2, 3]) };
-        let (n0, n1) = (tri(t0[0], t0[1], t0[2]).normalize_or_zero(), tri(t1[0], t1[1], t1[2]).normalize_or_zero());
+        let areas = [t0, t1].map(|t| tri(t[0], t[1], t[2]));
+        let sliver = areas[0].length().max(areas[1].length()) * 0.005;
+        let [n0, n1] = areas.map(|n| if n.length() > sliver { n.normalize_or_zero() } else { Vec3::ZERO });
         let n = (n0 + n1).normalize_or_zero();
         if n == Vec3::ZERO {
             // Degenerate (zero-area) quad: nothing to draw, and its UVs would be NaN.

@@ -118,7 +118,14 @@ Citizens are rendered from their simulated positions every frame.
   next turn needs as soon as the gap is IDM-safe for them and the follower there, drift
   across over a few seconds, and overtake buses at stops and slower trucks when a
   parallel lane is free. New cars pull out of the kerb only into a gap (the next driver
-  lets them in after 15 s); a car stalled 40 s before a full exit, or 10 s at a lane
+  lets them in after 15 s). [r45-crew] What waits to pull out never stands in anything else that
+  waits (`traffic/kerb.rs`): only as many stand at the curb as have room there, bumper to bumper
+  by their true lengths; whoever finds the place before its gate taken waits out of sight
+  (`Car::inside`: in the garage, in the yard, beyond the map's edge), not drawn and not to be
+  clicked, and comes out when that place is free, the longest wait first. A truck called to a gate
+  stands in the nearest free place along that curb. A driver nobody lets out turns to the other
+  side after four minutes, but only onto a free place there. Traffic from out of town takes, of
+  the lanes that come in at a road's end, the one where the fewest wait. A car stalled 40 s before a full exit, or 10 s at a lane
   change it cannot make, takes another way, which breaks gridlock rings ([r42-hkbugs] in a
   ring of full lanes, `Traffic::in_lane_ring`, any way however long, tried again every 40 s; one
   whose destination is on the full road itself goes around the block to it). Lane changes stop at the solid line before a junction or a roundabout junction
@@ -3686,6 +3693,15 @@ trait MindProvider {
   (`street::offset_bends`), so road, curb, sidewalk and a raised street's slab stay at the height
   the ground beside them is held to. A junction's corner lies between its two streets: at the
   higher of two that climb from it, the lower of two that fall (`StreetCtx::between_arms`).
+  [r45-crew] No ground shows between a street's lanes and the back of its sidewalks: a junction's
+  asphalt follows the real edges of its streets, bends within the junction and all
+  (`junction::bend_corner`, `kerb::Parted`); a short street between two junctions is shared out
+  between the corners at its two ends by what each needs; where a street goes on wider or narrower
+  the curb runs from the one width to the other, and walkers go out with it (`walk::curb_taper`); a
+  highway that goes on as a street is drawn as a street from there on (`runs::continuation`); a
+  sidewalk that meets a road for cars only rounds onto that road's edge; a big traffic circle's
+  inner sidewalk opens for the streets that come out from its middle. The ignored test
+  `bare_lanes_of_saved_cities` counts what is left bare in saved cities (`ND_SAVES`).
   Asphalt with lane markings, curbs and paved
   pavements, zebra crossings and stop lines at junctions, signal posts with an arm
   and one head per lane, lamps, bins, benches, bus shelters, vending kiosks, bollards

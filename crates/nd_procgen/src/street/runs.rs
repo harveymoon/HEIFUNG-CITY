@@ -58,7 +58,11 @@ pub(super) fn continuation(roads: &RoadNetwork, node: NodeId, from_seg: SegmentI
     let (_, f, b) = oriented(roads, next, node);
     // A tunnel is a run of its own: it starts at the portal.
     // [r34-offroad] So is a gravel road or dirt track where it meets a street.
-    (f == lanes_fwd && b == lanes_bwd && roads.segment(next).tunnel == roads.segment(from_seg).tunnel && roads.segment(next).surface == roads.segment(from_seg).surface).then_some(next)
+    // [r45-crew] And a road for cars only where it goes on as a street of as
+    // many lanes: one of the two was drawn like the other, 490 m of a street in
+    // Hong Kong with hard shoulders and no sidewalks.
+    let drawn = |s: SegmentId| (roads.segment(s).tunnel, roads.segment(s).surface, roads.segment(s).is_motorway());
+    (f == lanes_fwd && b == lanes_bwd && drawn(next) == drawn(from_seg)).then_some(next)
 }
 
 /// The run that arm (node, segment) at either end of a run is part of.
@@ -247,8 +251,13 @@ pub(super) fn arc_points(points: &[Vec2], centre: Vec2, radius: f32) -> Vec<Vec2
 /// first piece. Searched in half-metre steps over at most `limit`; `from`
 /// when nothing clears by then.
 pub(super) fn clear_along(path: &[Vec2], from: f32, limit: f32, offsets: &[f32], others: &[(Vec<Vec2>, f32)]) -> f32 {
+    clears(path, from, limit, offsets, others).unwrap_or(from)
+}
+
+/// Where that is (`clear_along`): none when nothing clears by `limit`.
+pub(super) fn clears(path: &[Vec2], from: f32, limit: f32, offsets: &[f32], others: &[(Vec<Vec2>, f32)]) -> Option<f32> {
     if others.is_empty() || path.len() < 2 {
-        return from;
+        return Some(from);
     }
     let near = |c: Vec2, q: &[Vec2]| q.windows(2).map(|w| nd_sim::geom::project_on_segment(c, w[0], w[1]).1.distance(c)).fold(f32::MAX, f32::min);
     let line = Polyline::new(path);
@@ -257,14 +266,33 @@ pub(super) fn clear_along(path: &[Vec2], from: f32, limit: f32, offsets: &[f32],
         let (p, d) = line.at(s);
         let n = Vec2::new(-d.y, d.x);
         if offsets.iter().all(|o| others.iter().all(|(q, hw)| near(p + n * *o, q) >= *hw + 0.05)) {
-            return s;
+            return Some(s);
         }
         s += 0.5;
     }
-    from
+    None
 }
 
-/// Trim a polyline by `start` at the beginning and `end` at the end.
+/// The part of `line` from `a` to `b` along it, however short: nothing only
+/// where `b` does not come after `a`.
+pub(super) fn part(line: &[Vec2], a: f32, b: f32) -> Vec<Vec2> {
+    if b - a < 0.02 {
+        return Vec::new();
+    }
+    let mut out = vec![point_along(line, a).0];
+    let mut s = 0.0;
+    for w in line.windows(2) {
+        s += w[0].distance(w[1]);
+        if s > a + 0.01 && s < b - 0.01 {
+            out.push(w[1]);
+        }
+    }
+    out.push(point_along(line, b).0);
+    out
+}
+
+/// Trim a polyline by `start` at the beginning and `end` at the end: nothing
+/// where less than a meter is left ([`part`] has no such limit).
 pub(super) fn trim(points: &[Vec2], start: f32, end: f32) -> Vec<Vec2> {
     let total = path_length(points);
     if total - start - end < 1.0 {

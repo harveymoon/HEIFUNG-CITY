@@ -24,7 +24,7 @@ use bevy::render::renderer::RenderDevice;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use bevy::render::{Render, RenderApp};
-use nd_procgen::people::{person_key, Duty, PersonKey, Stance};
+use nd_procgen::people::{person_key, Duty, PersonKey, Stance, Tilt};
 use nd_procgen::people_near::{face_of, near_extras, Carry, NearExtras, NearKey, OLD_AGE};
 use nd_procgen::person::{self, Act, Doing, Level, Look};
 use nd_procgen::MeshData;
@@ -206,7 +206,7 @@ fn scene(what: &str, opt: &dyn Fn(&str, f32) -> f32) -> (Vec<Cell>, usize, UVec2
         "stances" => {
             let mut cells = Vec::new();
             for turn in [opt("turn", 0.55), 1.45, -2.4] {
-                for (i, (stance, duty)) in [(Stance::Bench, Duty::HomeFan), (Stance::Cheer, Duty::AwayFan), (Stance::Lie, Duty::Swim), (Stance::Swim, Duty::Swim), (Stance::Ground, Duty::Swim), (Stance::Hose, Duty::Fire), (Stance::Panel, Duty::Fire), (Stance::Levers, Duty::Site), (Stance::Kneel, Duty::Medic), (Stance::Astride, Duty::Afloat)].into_iter().enumerate() {
+                for (i, (stance, duty)) in [(Stance::Bench, Duty::HomeFan), (Stance::Cheer, Duty::AwayFan), (Stance::Lie, Duty::Swim), (Stance::Swim, Duty::Swim), (Stance::Ground, Duty::Swim), (Stance::Hose(Tilt::ALL[0]), Duty::Fire), (Stance::Hose(Tilt::LEVEL), Duty::Fire), (Stance::Hose(Tilt::ALL[7]), Duty::Fire), (Stance::Panel, Duty::Fire), (Stance::Levers, Duty::Site), (Stance::Kneel, Duty::Medic), (Stance::Astride, Duty::Afloat)].into_iter().enumerate() {
                     let (mut k, st) = someone(from * 1000 + 57 + i as u64 * 83, AGES[(i + 1) % 3], Tier::Mid);
                     (k.extras, k.base.duty, k.base.stance) = (plain(), duty, stance);
                     let (mid, half) = match stance {
@@ -230,7 +230,7 @@ fn scene(what: &str, opt: &dyn Fn(&str, f32) -> f32) -> (Vec<Cell>, usize, UVec2
                     cells.push(Cell { people: vec![Person { at: Vec3::Y * up, ..stand(k, st, 5 + i as u32, turn) }], eye, look: Vec3::Y * mid, fov: 2.0 * (half / 3.0).atan() });
                 }
             }
-            (cells, 10, UVec2::new(380, 400))
+            (cells, 12, UVec2::new(380, 400))
         }
         // One key, all around and close up: style, outfit, woman, years,
         // skin, hair, fav, fav2, build, wear, duty, carry and face from the options.

@@ -67,7 +67,7 @@ impl Traffic {
                 claims.entry(target).or_default().push((c.s.min(self.net.lanes[target as usize].length), c.length(), cid));
             }
         }
-        for (cid, c) in self.cars.iter().filter(|(_, c)| c.entering && c.stuck_at(Rung::LetIn)) {
+        for (cid, c) in self.let_in() {
             let lane = c.route[c.idx];
             claims.entry(lane).or_default().push((c.s, c.length(), cid));
             if c.s < c.length() + IDM_MIN_GAP + 30.0 {
@@ -302,33 +302,6 @@ impl Traffic {
                 car.glide_from = 0.0;
                 let rate = LC_LATERAL_SPEED * (car.v / 3.0).clamp(0.3, 1.0) * dt;
                 car.lateral -= car.lateral.signum() * car.lateral.abs().min(rate);
-            }
-        }
-    }
-
-    /// Cars at the kerb pull out into a gap, or wait (counting the stall).
-    pub(super) fn pull_out_waiting(&mut self, dt: f32) {
-        // [r5-fixes] Not a car in a stunt: `end_stunt` puts it back.
-        let waiting: Vec<CarId> = self.cars.iter().filter(|(_, c)| c.entering && !c.in_stunt()).map(|(id, _)| id).collect();
-        for id in waiting {
-            // Standing at the kerb on purpose (unloading): not waiting yet.
-            if self.cars[id].hold > 0.0 {
-                let c = &mut self.cars[id];
-                c.hold -= dt;
-                c.v = 0.0;
-                c.stalled = 0.0;
-                c.wait = Wait::Dwell;
-                c.reason = c.dwell_reason();
-                continue;
-            }
-            if !self.pull_out(id) {
-                let c = &mut self.cars[id];
-                c.stalled += dt;
-                c.wait = Wait::Entering;
-                c.reason = StopReason::AtKerb { waiting_for: c.blocked_by };
-                if c.stuck_at(Rung::KerbTurn) {
-                    self.kerb_turn_round(id);
-                }
             }
         }
     }

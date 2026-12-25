@@ -64,7 +64,7 @@ pub fn held(k: &PersonKey) -> Doing {
         Stance::Bench => Doing::Bench,
         Stance::Ground => Doing::Ground,
         Stance::Lie => Doing::Lie,
-        Stance::Hose => Doing::Hose,
+        Stance::Hose(tilt) => Doing::Hose(tilt),
         Stance::Panel => Doing::Panel,
         Stance::Levers => Doing::Levers,
         Stance::Swim => Doing::Swim,
