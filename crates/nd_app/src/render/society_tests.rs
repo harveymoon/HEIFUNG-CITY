@@ -187,7 +187,9 @@ fn an_rv_under_a_viaduct_stays_on_the_ground() {
 }
 
 /// [r46-estates] However full the bins of an estate's blocks, nothing of the
-/// heaps lies in the way of its gate, or within 3 m to either side of it.
+/// heaps lies in the way of its gate, or within 3 m to either side of it: not
+/// where bike racks to both sides of the doors leave them only the plots'
+/// corners, and the gate is at one.
 #[test]
 fn no_trash_lies_by_an_estates_gate() {
     use nd_sim::districts::ResidentialSpec::{Kowloon, Lantern};
@@ -208,8 +210,17 @@ fn no_trash_lies_by_an_estates_gate() {
         w.set_district_policy(d, nd_sim::world::PolicyChange { residential: Some(Some(spec)), ..Default::default() }).unwrap();
         let Ok(id) = w.force_housing(&nd_sim::world::HousingOrder { plan: Some(plan), seed, ..Default::default() }) else { continue };
         w.finish_housing(id, u8::MAX);
-        for b in w.estate.housing[id].blocks.iter().filter_map(|b| b.building) {
+        let blocks: Vec<BuildingId> = w.estate.housing[id].blocks.iter().filter_map(|b| b.building).collect();
+        for b in blocks {
             w.society.trash.bins.insert(b, nd_sim::trash::Bin { stored: 200.0, capacity: 100.0, ..Default::default() });
+            let lot = &w.lots[w.buildings[b].lot];
+            let (front, door) = (lot.front_edge[1] - lot.front_edge[0], lot.entrance() + lot.front_dir);
+            let along = front.normalize();
+            for off in [1.0, -1.0].map(|q| q * (front.length() * 0.28).min(5.0)) {
+                let rack = nd_sim::bike_parking::BikeRack { kind: nd_sim::bike_parking::RackKind::Loop, pos: door + along * off, along, capacity: 4, used: 0, building: Some(b), row: 0 };
+                let key = u64::MAX - w.vehicles.bikes.racks.len() as u64;
+                w.vehicles.bikes.racks.insert(key, rack);
+            }
         }
         let strips = super::super::streets::gate_strips(&w);
         gates[k] += strips.len();
