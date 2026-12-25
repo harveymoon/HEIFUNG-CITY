@@ -9,7 +9,8 @@
 //! two landlords does more for the same money than the other. A building
 //! under that level is mended a little every day, one over it wears down to
 //! it. Nobody pays for a block nobody lives in: it only wears, so a wreck
-//! is a building people have left or a fire has gutted.
+//! is a building people have left or a fire has gutted. The blocks of a
+//! housing estate have one management and one purse.
 //!
 //! Until this, nothing ever repaired a home. A cheap block was derelict 35
 //! to 50 days after it opened, let or not, and each wreck pulled down the
@@ -91,18 +92,33 @@ impl World {
 
     /// The condition the rents of a building of homes keep it at (`None`:
     /// not homes, or nobody lives there and nobody pays for it).
+    /// [r46-estates] The blocks of an estate have one management and one
+    /// purse, the rents of all of them, so all are kept at one condition. It
+    /// looks after many buildings of one kind and makes as much of the money
+    /// as the best landlord: let, they do not run down, however low the rents.
     pub fn kept_at(&self, bid: BuildingId) -> Option<f32> {
         let b = self.buildings.get(bid)?;
-        if !lives_on_rents(b) || b.homes == 0 || b.households.is_empty() {
+        if !lives_on_rents(b) || b.homes == 0 {
             return None;
         }
-        let paying = b.households.len() as f32 / b.homes as f32;
-        // A house its household owns pays no rent: they keep it themselves.
-        let rent = if b.plot.form.is_some_and(|f| f.owner_occupied()) { 1.0 } else { b.rent_level() };
-        // The same landlord does the same everywhere; the town's many small
-        // ones (no owner on record) each their own.
-        let who = b.plot.owner.map_or(bid.data().as_ffi(), |o| o.data().as_ffi() ^ 0x0E17);
-        let landlord = 1.0 + LANDLORDS_DIFFER * (2.0 * crate::hash::hash01(self.config.seed, who, 0x4EE9) - 1.0);
+        let estate = self.housing_of(bid).map(|(_, e, _)| e).filter(|e| !e.design.plan.is_house());
+        let (homes, lived) = estate.map_or((b.homes as u32, b.households.len() as u32), |e| self.housing_lived_in(e));
+        if lived == 0 {
+            return None;
+        }
+        let paying = lived as f32 / homes as f32;
+        let (rent, landlord) = match estate {
+            Some(e) => (self.housing_rent_level(e), 1.0 + LANDLORDS_DIFFER),
+            None => {
+                // A house its household owns pays no rent: they keep it
+                // themselves.
+                let rent = if b.plot.form.is_some_and(|f| f.owner_occupied()) { 1.0 } else { b.rent_level() };
+                // The same landlord does the same everywhere; the town's many
+                // small ones (no owner on record) each their own.
+                let who = b.plot.owner.map_or(bid.data().as_ffi(), |o| o.data().as_ffi() ^ 0x0E17);
+                (rent, 1.0 + LANDLORDS_DIFFER * (2.0 * crate::hash::hash01(self.config.seed, who, 0x4EE9) - 1.0))
+            }
+        };
         let (least, rents) = KEPT[b.tier.index()];
         Some((least + rents * paying.min(1.0) * rent * landlord + HERITAGE_KEPT * self.heritage_wear_cut(bid)).min(1.0))
     }

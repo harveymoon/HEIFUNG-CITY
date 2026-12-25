@@ -279,7 +279,8 @@ pub struct Extras<'a> {
     pub construction: Option<f32>,
     /// Coming down: progress in `0..1`. The building (as described by the
     /// other arguments) is drawn cut down to what is left, with the
-    /// demolition site around it.
+    /// demolition site around it. [r46-estates] With `construction`: a site
+    /// that never opened, its bare frame comes down.
     pub demolition: Option<f32>,
     /// Styles of the buildings already standing nearby (see
     /// [`StyleBook`]); the style pick clusters or contrasts with them.

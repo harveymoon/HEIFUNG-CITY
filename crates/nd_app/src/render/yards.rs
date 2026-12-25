@@ -69,7 +69,9 @@ pub(super) fn home_spots(world: &World, id: BuildingId, g: &Geometry) -> Option<
         return None;
     }
     let lot = world.footprint(id)?;
-    let mut s = py::spots(g, &lot, sy::is_block(b.homes, b.floors), b.seed);
+    // [r46-estates] An estate's drive and garden path are kept free.
+    let ways = world.housing_of(id).map(|(_, e, _)| e.ways()).unwrap_or_default();
+    let mut s = py::spots(g, &lot, sy::is_block(b.homes, b.floors), b.seed, &ways);
     if s.is_empty() {
         return None;
     }

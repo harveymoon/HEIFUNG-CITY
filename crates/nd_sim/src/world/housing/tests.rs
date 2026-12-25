@@ -6,6 +6,7 @@ use crate::estate::{Pressure, PRESSURE_CELL};
 use crate::geom::{poly_inside, polygon_area};
 use crate::housing::layout::corners;
 use crate::world::test_util::{move_in, rect};
+use crate::zoning::polygon_centroid;
 
 /// Flat ground cut into blocks of 120 by 80 m by streets, all of it zoned
 /// for homes, one district of `spec` over the blocks `cols` (by column).
@@ -343,6 +344,35 @@ fn estates_never_take_over_the_town() {
     }
 }
 
+/// A small town has one estate on its hands at a time, and one that stands
+/// still or stands empty is on its hands: however many homes are wanted, no
+/// developer signs for another. Once people live in it one does.
+#[test]
+fn no_second_estate_beside_a_ruin() {
+    let sixty_nights = |w: &mut World, from: u64| {
+        for day in from..from + 60 {
+            w.clock = SimClock::starting_at(day, 1, 0);
+            wanted(w, 900);
+            let open: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.building.is_none()).map(|(id, _)| id).collect();
+            w.housing_first_pick(&open);
+            w.buy_street_for_housing();
+        }
+        w.estate.housing.len()
+    };
+    for state in [HousingState::Stopped, HousingState::Finished] {
+        let mut w = blocks(9, 7, ResidentialSpec::Kowloon, 0..5);
+        let id = w.force_housing(&HousingOrder { plan: Some(BlockPlan::Tower), ..order(5) }).unwrap();
+        if state == HousingState::Stopped { w.break_housing(id) } else { w.finish_housing(id, u8::MAX) }
+        assert_eq!(w.estate.housing[id].state, state);
+        assert_eq!(sixty_nights(&mut w, 40), 1, "a second estate beside one that is {state:?} and dark");
+        w.finish_housing(id, u8::MAX);
+        for b in w.estate.housing[id].blocks.clone() {
+            super::super::density_tests::fill(&mut w, b.building.unwrap(), 1.0, 2);
+        }
+        assert!(sixty_nights(&mut w, 100) > 1, "homes are wanted and the first estate is full");
+    }
+}
+
 /// New ground in a district that builds estates, of towers or of houses: a
 /// developer signs for a part of it before ordinary builders have filled its
 /// blocks, while the town wants homes; where homes stand open nobody does.
@@ -436,6 +466,101 @@ fn an_estate_is_forgotten_with_its_last_block() {
     }
     w.daily_housing();
     assert!(w.estate.housing.is_empty());
+}
+
+/// A street or a footpath laid through the shared garden, between the rows
+/// of an estate, takes a strip of the garden and no block; one laid over a
+/// row takes the blocks it runs over, the rest stay. The player is asked
+/// about just those.
+#[test]
+fn a_street_through_the_garden_takes_no_block() {
+    let way = |a: Vec2, b: Vec2, kind: RoadKind| Gesture::Road { points: vec![a, b], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind, elevation: Vec::new(), car_only: None };
+    // Across the whole block, in line with the garden's walk: along it, and
+    // along the middle of the row the first block stands in.
+    for (kind, over_a_row) in [(RoadKind::Street, false), (RoadKind::Path, false), (RoadKind::Street, true)] {
+        let (mut w, id) = begun(5);
+        w.finish_housing(id, u8::MAX);
+        let e = w.estate.housing[id].clone();
+        let dir = (e.walk[1] - e.walk[0]).normalize();
+        let half = if dir.x.abs() > 0.5 { 67.0 } else { 47.0 };
+        let middle = polygon_centroid(&e.site);
+        let mid = |p: Vec2| p + dir * (middle - p).dot(dir);
+        let through = if over_a_row { mid(e.blocks[0].at) } else { mid(e.walk[0]) };
+        let (a, b) = (through - dir * half, through + dir * half);
+        // Whose walls it runs over: how far each building reaches to its side.
+        let reach = crate::roads::WaySpec::new(kind, 1, 1, None).widths().corridor;
+        let mut over: Vec<BuildingId> = e
+            .blocks
+            .iter()
+            .filter(|k| {
+                let off = corners(k.at, k.facing, e.design.half).map(|c| (c - a).perp_dot(dir));
+                off.iter().any(|d| *d > -reach) && off.iter().any(|d| *d < reach)
+            })
+            .filter_map(|k| k.building)
+            .collect();
+        over.sort();
+        assert!(over.is_empty() != over_a_row && over.len() < e.blocks.len(), "{} of {} blocks under the way", over.len(), e.blocks.len());
+        w.start_project();
+        w.add_gesture(way(a, b, kind));
+        let mut lost = w.active_project_check().lost;
+        lost.sort();
+        assert_eq!(lost, over, "{kind:?}: what the player is asked about");
+        w.implement();
+        assert!(w.implement_refused.is_none(), "{:?}", w.implement_refused);
+        assert!(w.roads.alive_segments().any(|(sid, s)| s.kind == kind && { let (p, q) = w.roads.segment_points(sid); crate::geom::distance_to_polyline(through, &[p, q]) < 1.0 }), "the way is there");
+        for (i, k) in e.blocks.iter().enumerate() {
+            let bid = k.building.unwrap();
+            if over.contains(&bid) {
+                assert!(w.buildings.get(bid).is_none_or(|b| b.demolition.is_some()));
+                continue;
+            }
+            let b = &w.buildings[bid];
+            let lot = &w.lots[b.lot];
+            assert!(b.demolition.is_none() && b.operating() && lot.building == Some(bid), "{kind:?}: block {}", i + 1);
+            assert!(poly_inside(&lot.polygon, &corners(k.at, k.facing, e.design.half)), "{kind:?}: block {} stands on its plot", i + 1);
+            assert!(!crate::zoning::corridor_over(&lot.polygon, &w.roads), "{kind:?}: the way has its strip of plot {}", i + 1);
+            assert!(lot.usable() && lot.car_access() && lot.front_dir.dot(e.outlook(k)) > 0.7, "{kind:?}: block {} has its street as before", i + 1);
+        }
+    }
+}
+
+/// The gate goes up with the first phase, whatever still goes up beside it.
+/// From then on nobody parks across it: the cars that stood there find a
+/// place elsewhere, and no place there is free for another.
+#[test]
+fn nobody_parks_across_the_gate() {
+    use crate::vehicle::{CarPlace, OwnedCar, ParkKind, ParkSpot};
+    let (mut w, id) = begun(5);
+    let e = &w.estate.housing[id];
+    let (at, out) = (e.gate[0], e.blocks[0].facing);
+    let across = |p: Vec2| (p - at).dot(out.perp()).abs() < layout::GATE + 2.0 && (p - at).dot(out) > 0.0 && (p - at).dot(out) < 6.0;
+    let curb = at + out * 4.0;
+    // The curb is full while the first towers go up.
+    let mut cars = Vec::new();
+    while let Some(k) = w.free_kerb_near(curb, 30.0) {
+        let car = w.vehicles.cars.insert(OwnedCar { owner: CitizenId::default(), model: Default::default(), place: CarPlace::Driving(Default::default()), color: 0, since: 0, spare: false, usual: false, dealer: None });
+        w.park_at(car, ParkSpot { kind: ParkKind::Kerb, segment: Some(k.segment), side: k.side, slot: k.slot, pos: k.pos, heading: k.heading, ..Default::default() });
+        cars.push(car);
+    }
+    let stand = |w: &World| cars.iter().map(|c| w.vehicles.cars[*c].spot().expect("parked").pos).collect::<Vec<_>>();
+    assert!(w.housing_gates().next().is_none() && stand(&w).into_iter().any(across), "a car stands where the gate will be");
+    w.finish_housing(id, 0);
+    for _ in 0..4 {
+        day(&mut w, 900);
+    }
+    let e = &w.estate.housing[id];
+    let keeper = &w.buildings[e.blocks[e.gatekeeper().unwrap()].building.unwrap()];
+    assert!(e.phase > 0 && keeper.demolition.is_none(), "the next phase goes up");
+    assert_eq!(w.housing_gates().map(|g| (g.at, g.out)).collect::<Vec<_>>(), [(at, out)]);
+    let now = stand(&w);
+    assert!(!now.iter().any(|p| across(*p)), "{now:?} by the gate at {at}");
+    assert!(now.iter().enumerate().all(|(i, p)| now[..i].iter().all(|q| q.distance(*p) > 4.0)), "each has a place of its own");
+    // With the curb empty again there is room to either side, none there.
+    w.vehicles.cars.clear();
+    w.vehicles.reindex_kerbs();
+    let k = w.free_kerb_near(curb, 30.0).expect("places beside it");
+    assert!(!across(k.pos) && k.pos.distance(curb) < 14.0, "{} for a gate at {at}", k.pos);
+    assert!(w.free_squeeze_near(curb, 100.0).is_none_or(|k| !across(k.pos)));
 }
 
 // ── money ──────────────────────────────────────────────────────────────────
@@ -565,6 +690,122 @@ fn families_who_paid_wait_for_their_homes() {
     assert_eq!(w.estate.housing[id].state, HousingState::Finished);
     assert!(waiting.iter().all(|h| w.households[*h].home.is_some_and(|b| w.housing_of(b).is_some())), "they have their keys");
     assert!(w.estate.housing[id].sales.buyers.is_empty());
+}
+
+/// The management keeps all the blocks of an estate out of the rents of all of
+/// them: whatever state they are in, they come to one and the same, the block
+/// few live in yet with the rest, and none is a wreck. The rents pay for it
+/// (`collect_rent`), nobody else. With nobody left in any of them they wear.
+#[test]
+fn an_estates_blocks_are_kept_alike() {
+    use crate::bank::Account;
+    let (mut w, id) = begun(5);
+    w.finish_housing(id, u8::MAX);
+    let blocks: Vec<BuildingId> = w.estate.housing[id].blocks.iter().filter_map(|b| b.building).collect();
+    let family = w.households.insert(crate::citizens::Household { money: 100.0, ..Default::default() });
+    for (k, b) in blocks.iter().enumerate() {
+        let b = &mut w.buildings[*b];
+        b.households = vec![family; if k == 0 { 1 } else { b.homes as usize }];
+        b.condition = [0.05, 0.95, 0.4][k % 3];
+        b.rent_adj = [0.0, -0.4, 0.2][k % 3];
+    }
+    let books = |w: &World| (w.economy.treasury, w.economy.bank.balance(Account::Housing(id)), w.economy.bank.balance(Account::Landlords));
+    let had = books(&w);
+    let sixty_days = |w: &mut World| {
+        for _ in 0..60 {
+            blocks.iter().for_each(|b| w.wear_and_repair(*b, false));
+        }
+        let c = blocks.iter().map(|b| w.buildings[*b].condition);
+        (c.clone().fold(1.0f32, f32::min), c.fold(0.0f32, f32::max))
+    };
+    let (worst, best) = sixty_days(&mut w);
+    assert!(worst > 0.3 && best - worst < 1e-3, "from {worst} to {best}");
+    assert_eq!(books(&w), had, "no money but the rents'");
+    // Every home let, at the lowest rent there is: shabby, and no wreck.
+    for b in &blocks {
+        let b = &mut w.buildings[*b];
+        b.households = vec![family; b.homes as usize];
+        (b.land_value, b.rent_adj) = (0.0, crate::world::liveability::RENT_ADJ_MIN);
+    }
+    let (worst, best) = sixty_days(&mut w);
+    assert!(worst > 0.3 && best < 0.6, "from {worst} to {best}");
+    for b in &blocks {
+        w.buildings[*b].households.clear();
+    }
+    let (_, best) = sixty_days(&mut w);
+    assert!(best < 0.1, "nobody pays for {best}");
+}
+
+/// What the news said so far about finished estates.
+fn finished_news(w: &World) -> Vec<String> {
+    w.skyline.news.iter().map(|n| n.headline.clone()).filter(|h| h.contains(" finishes ")).collect()
+}
+
+/// A road, a fire or the bulldozer takes every block of an estate before one
+/// stands: no news of an estate finished, none in the count, and whoever
+/// waits for a home there gets their money back, though not from the city.
+#[test]
+fn an_estate_without_its_blocks_is_not_finished() {
+    // With nothing risen the sites are gone at once, else they leave rubble.
+    for risen in [0.0, 0.5] {
+        let (mut w, id) = begun(5);
+        families(&mut w);
+        day(&mut w, 900);
+        let e = &w.estate.housing[id];
+        let (waiting, back) = (e.sales.buyers.clone(), e.sales.price as f64 * crate::world::land_assembly::LAND_DEPOSIT);
+        assert!(!waiting.is_empty() && back > 0.0);
+        let sites: Vec<BuildingId> = e.blocks.iter().filter_map(|b| b.building).collect();
+        for b in &sites {
+            w.buildings[*b].construction.as_mut().unwrap().progress = risen;
+        }
+        let purses = |w: &World| waiting.iter().map(|h| w.households[*h].money as f64).sum::<f64>();
+        let (had, treasury) = (purses(&w), w.economy.treasury);
+        for b in sites {
+            w.demolish_with(b, None, None);
+        }
+        wanted(&mut w, 900);
+        w.daily_housing();
+        assert!(finished_news(&w).is_empty(), "{:?}", finished_news(&w));
+        assert_eq!(w.estate.housing_log.finished, 0, "nothing was finished");
+        let got = purses(&w) - had;
+        assert!((got - back * waiting.len() as f64).abs() < 1.0 * waiting.len() as f64, "{} families got {got}, {back} each is theirs", waiting.len());
+        assert_eq!(w.economy.treasury, treasury, "the city pays for none of it");
+        assert_eq!(w.estate.housing.contains_key(id), risen > 0.0, "kept while its rubble lies there, then forgotten");
+        assert!(w.estate.housing.get(id).is_none_or(|e| e.state == HousingState::Finished && e.sales.buyers.is_empty()));
+    }
+}
+
+/// Where a road takes the last phase of an estate, the news of its finish
+/// counts the blocks that stand, and those who bought the homes that will
+/// never be get their money back.
+#[test]
+fn the_news_counts_the_blocks_that_stand() {
+    let (mut w, id) = begun(5);
+    families(&mut w);
+    day(&mut w, 900);
+    let e = &mut w.estate.housing[id];
+    let waiting = e.sales.buyers.clone();
+    assert!(!waiting.is_empty());
+    // Everything is sold, the last homes to the families who wait.
+    e.sales.sold = e.homes();
+    let (last, all, homes) = (e.phases() - 1, e.blocks.len(), e.design.homes() as usize);
+    let lost: Vec<BuildingId> = e.blocks.iter().filter(|b| b.phase == last).filter_map(|b| b.building).collect();
+    w.finish_housing(id, last - 1);
+    assert_eq!(w.estate.housing_log.finished, 0, "a phase is still to come");
+    let purses = |w: &World| waiting.iter().map(|h| w.households[*h].money as f64).collect::<Vec<_>>();
+    let had = purses(&w);
+    let left = all - lost.len();
+    for b in lost {
+        w.demolish_with(b, None, None);
+    }
+    wanted(&mut w, 900);
+    w.daily_housing();
+    assert_eq!(w.estate.housing_log.finished, 1);
+    let news = finished_news(&w);
+    assert!(news.len() == 1 && news[0].ends_with(&format!(": {left} blocks, {} homes", left * homes)), "{news:?}: {left} of {all} blocks of {homes} homes stand");
+    assert!(purses(&w).iter().zip(had).all(|(now, had)| *now > had + 1.0), "their money is back");
+    let e = &w.estate.housing[id];
+    assert!(e.sales.buyers.is_empty() && e.sales.sold == e.homes_left());
 }
 
 /// Nothing decides on failure but the homes the town wants: where it wants

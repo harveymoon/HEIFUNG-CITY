@@ -589,6 +589,30 @@ impl World {
         .unwrap_or(p)
     }
 
+    /// [r46-estates] Where `n` people put out of a building at once stand,
+    /// from its door outward. Found from the city as it is this moment, not
+    /// from the places kept: a road edit pulls houses down in the middle of
+    /// its work.
+    pub(super) fn places_outside(&self, door: Vec2, n: usize) -> Vec<Vec2> {
+        let mut at: Vec<Vec2> = Vec::with_capacity(n);
+        if n > 1 {
+            let r = Vec2::splat(ABOUT_A_SPOT);
+            let near = |l: &Lot| crate::geom::boxes_overlap(crate::geom::bounds(&l.polygon), (door - r, door + r), 0.0);
+            let lots: Vec<LotId> = self.lots.iter().filter(|(_, l)| near(l)).map(|(id, _)| id).collect();
+            let lot_grid = Grid::new(24.0, lots.iter().map(|id| crate::geom::bounds(&self.lots[*id].polygon)));
+            let here = Places { lots, lot_grid, ..Default::default() };
+            for spot in [Spot::out(door), Spot::Beyond(bits(door), 0)] {
+                let Some(mut t) = self.table_of(&here, spot).filter(|_| at.len() < n) else { continue };
+                t.first(self, |p| {
+                    at.push(p);
+                    at.len() >= n
+                });
+            }
+        }
+        at.resize(n, door);
+        at
+    }
+
     /// Where a walker who cannot cross yet waits at the end `kerb` of
     /// crossing `cr`: where they stand already (`kept`), closing up when room
     /// opens well nearer the crossing; else the first free place within

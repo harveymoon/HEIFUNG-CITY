@@ -124,7 +124,8 @@ fn rack_slot_ground(w: &nd_sim::World, p: SVec2, y: f32) -> f32 {
 /// loops at one spot of kerb, a corner's loops on a shop's) are slid along
 /// their row, a rack's length at a time, until clear; the lower key keeps
 /// its place. Render only: the sim counts the places where they are.
-pub(super) fn rack_shifts(bp: &nd_sim::bike_parking::BikeParking) -> HashMap<u64, SVec2> {
+/// [r46-estates] None is slid in front of an estate's gate (`gates`).
+pub(super) fn rack_shifts(bp: &nd_sim::bike_parking::BikeParking, gates: &[nd_procgen::street::KeepClear]) -> HashMap<u64, SVec2> {
     let mut out = HashMap::new();
     // Placed racks by 16 m cell, for the neighbours.
     let mut grid: HashMap<(i32, i32), Vec<(SVec2, Vec<SVec2>)>> = HashMap::new();
@@ -149,7 +150,10 @@ pub(super) fn rack_shifts(bp: &nd_sim::bike_parking::BikeParking) -> HashMap<u64
         if clash(&ps) {
             // Either way along the row, nearer first.
             for n in 1..=4 {
-                let found = [1.0f32, -1.0].into_iter().map(|sg| r.along * (len * n as f32 * sg)).find(|s| !clash(&slots(r, *s)));
+                let found = [1.0f32, -1.0].into_iter().map(|sg| r.along * (len * n as f32 * sg)).find(|s| {
+                    let ps = slots(r, *s);
+                    !clash(&ps) && ps.iter().all(|p| nd_procgen::street::clear_of(gates, *p, 0.0))
+                });
                 if let Some(s) = found {
                     shift = s;
                     break;
@@ -197,7 +201,7 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
     // refreshes them (hourly), not every tick.
     if st.shifts_for != Some(bp.refreshed) || sim.full_rebuild {
         st.shifts_for = Some(bp.refreshed);
-        st.shifts = rack_shifts(bp);
+        st.shifts = rack_shifts(bp, &super::streets::gate_strips(w));
     }
     if st.bikes.is_empty() {
         st.bikes = FRAMES.iter().map(|f| meshes.add(bike_mesh(*f))).collect();
@@ -327,7 +331,7 @@ mod tests {
         bp.racks.insert(1, rack(SVec2::new(10.0, 5.0)));
         bp.racks.insert(2, rack(SVec2::new(11.0, 5.0)));
         bp.racks.insert(3, rack(SVec2::new(40.0, 5.0)));
-        let sh = rack_shifts(&bp);
+        let sh = rack_shifts(&bp, &[]);
         assert!(!sh.contains_key(&1) && !sh.contains_key(&3), "{sh:?}");
         let d = sh.get(&2).copied().expect("the second rack slides");
         assert!(d.y.abs() < 1e-4, "along its row");
@@ -338,8 +342,22 @@ mod tests {
         let mut bp2 = BikeParking::default();
         bp2.racks.insert(1, rack(SVec2::new(10.0, 5.0)));
         bp2.racks.insert(2, BikeRack { along: SVec2::Y, ..rack(SVec2::new(10.5, 5.8)) });
-        assert!(rack_shifts(&bp2).contains_key(&2));
+        assert!(rack_shifts(&bp2, &[]).contains_key(&2));
         // Bikes in one rack stand a place apart.
         assert!(a.windows(2).all(|w| (w[0].distance(w[1]) - SLOT).abs() < 1e-4));
+    }
+
+    /// [r46-estates] Of two racks on one spot beside an estate's gate the
+    /// second is not slid in front of the gate but the other way.
+    #[test]
+    fn no_rack_is_slid_before_a_gate() {
+        let mut bp = BikeParking::default();
+        bp.racks.insert(1, rack(SVec2::new(10.0, 5.0)));
+        bp.racks.insert(2, rack(SVec2::new(10.0, 5.0)));
+        let slid = |gates: &[nd_procgen::street::KeepClear]| rack_shifts(&bp, gates)[&2].x;
+        let to = slid(&[]);
+        let gate = |x: f32| nd_procgen::street::KeepClear { a: SVec2::new(x - 2.0, 4.3), b: SVec2::new(x + 2.0, 4.3), r: 3.0 };
+        assert!(slid(&[gate(10.0 + to)]) * to < 0.0, "slid {to} m in front of the gate");
+        assert_eq!(slid(&[gate(60.0)]), to, "a gate farther off changes nothing");
     }
 }

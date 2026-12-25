@@ -3294,7 +3294,7 @@ fn refused_station_stub_costs_nothing_and_says_why() {
 /// a site barely started) empties the one way, as one that is cleared over
 /// days does (`empty_building`): the residents are counted as displaced,
 /// their household's home and any notice on it are done with, and whoever
-/// was inside steps out at its door, ready to decide again.
+/// was inside is out before its door, ready to decide again.
 #[test]
 fn a_building_removed_at_once_empties_like_one_cleared_over_days() {
     let (mut w, _) = family_street();
@@ -3317,7 +3317,7 @@ fn a_building_removed_at_once_empties_like_one_cleared_over_days() {
     assert!(w.households[hid].notice.is_none());
     let c = &w.citizens[member];
     assert_eq!(c.inside, None);
-    assert_eq!(c.pos, door, "out at the door");
+    assert!(c.pos.distance(door) < 3.0, "out before the door: {} for {door}", c.pos);
     assert_eq!(c.next_decision_tick, w.clock.tick + 1);
     assert!(c.memories.last().unwrap().text.contains("was demolished"));
 }

@@ -115,7 +115,7 @@ pub fn tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if let Some(q) = h.refuge() {
         refuge_floor(g, c, &s, &poly, h.y(q), h.fh);
     }
-    tower_roof(g, c, rng, &st, &s, &h, &poly);
+    tower_roof(g, c, &st, &s, &h, &poly);
 }
 
 /// The refuge floor: open between its columns, dark behind.
@@ -178,7 +178,7 @@ fn side_ground(g: &mut Geometry, c: &Ctx, s: &Scheme, face: &Face, h: &Stories, 
     });
 }
 
-fn tower_roof(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, st: &Stand, s: &Scheme, h: &Stories, poly: &[Vec2]) {
+fn tower_roof(g: &mut Geometry, c: &Ctx, st: &Stand, s: &Scheme, h: &Stories, poly: &[Vec2]) {
     let f = &c.frame;
     let (k, y) = (st.k, h.top);
     parapet(g, c, poly, y, 1.0, 0.18, s.s, s.wall);
@@ -261,7 +261,6 @@ fn tower_roof(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, st: &Stand, s: &Sch
     if y > 45.0 {
         aviation_light_local(g, f, c.palette, st.o.x, top + 4.5, st.o.y, 0.3);
     }
-    let _ = rng;
 }
 
 /// The two end walls of the tower and the two fronts its doors are in.

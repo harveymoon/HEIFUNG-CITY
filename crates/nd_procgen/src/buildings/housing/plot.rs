@@ -10,13 +10,11 @@ use super::super::kit::{self, clip_box, hedge, hoarding, rail_fence, HOARDING_H}
 use super::super::{construction, estates, shopfronts, Face};
 use super::*;
 use crate::surface::Lod;
-use nd_sim::housing::layout::{DRIVE, WALK};
+use nd_sim::housing::layout::{DRIVE, GATE, WALK};
 use nd_sim::zoning::{clip_halfplane, point_in_polygon};
 
 /// Half the width of a path to a door, m.
 const DOOR: f32 = 1.2;
-/// Half the gap the gate needs in the street's wall and between the shops.
-const GATE: f32 = 3.6;
 /// The ball court of a deep garden, m along its hoops and across.
 const COURT: Vec2 = Vec2::new(18.0, 9.4);
 /// How far down that is set from where a vacant lot's lies, m.
@@ -46,6 +44,8 @@ enum Side {
     Outer,
     /// Another plot of the estate.
     Inner,
+    /// The way in through the gate, on a plot that is a building site.
+    Drive,
 }
 
 /// Does `p` (world), on the edge of a plot, lie on the estate's own outline?
@@ -56,6 +56,7 @@ pub(super) fn outside(e: &HousingEstate, p: Vec2) -> bool {
 /// One plot in the frame the whole estate shares: the origin where the
 /// garden's path begins, `u` along the rows, `v` away from the gate's
 /// street. (A house's plot keeps its own lot's frame.)
+#[derive(Clone)]
 pub(super) struct Plot<'a> {
     c: Ctx<'a>,
     e: &'a HousingEstate,
@@ -67,6 +68,10 @@ pub(super) struct Plot<'a> {
     /// How far the path runs along `u`.
     walk: f32,
     gate: [Vec2; 2],
+    /// The playground, its middle and its radius, and the middle of the ball
+    /// court, where the garden has them.
+    play: Option<(Vec2, f32)>,
+    hoops: Option<Vec2>,
     /// The design's colors.
     s: Scheme,
     /// One lawn, one shade of green.
@@ -97,7 +102,12 @@ impl<'a> Plot<'a> {
         c.poly = rect(at.x, at.y, d.half.x, d.half.y);
         let all = e.blocks.iter().map(|b| c.frame.to_local(b.at)).collect();
         let lawn = lot_lawn(mix([0.13, 0.25, 0.09], c.palette.foliage, 0.35), e.center());
-        Plot { walk: c.frame.to_local(e.walk[1]).x, gate: e.gate.map(|p| c.frame.to_local(p)), at, all, half: d.half, no: b.plot.no, e, s, lawn, c }
+        let mut p = Plot { walk: c.frame.to_local(e.walk[1]).x, gate: e.gate.map(|p| c.frame.to_local(p)), play: None, hoops: None, at, all, half: d.half, no: b.plot.no, e, s, lawn, c };
+        if !d.plan.is_house() {
+            let garden: Vec<Vec<Vec2>> = b.plots.iter().flatten().map(|l| l.iter().map(|q| p.c.frame.to_local(*q)).collect()).collect();
+            (p.play, p.hoops) = (p.playground(&garden), p.court(&garden));
+        }
+        p
     }
 
     /// Its edges and what each runs along.
@@ -110,6 +120,8 @@ impl<'a> Plot<'a> {
                 let street = self.c.street_edges.iter().any(|[a, b]| (*b - *a).normalize_or_zero().dot(f.tangent).abs() > 0.94 && nd_sim::geom::project_on_segment(f.mid(), *a, *b).1.distance(f.mid()) < 0.8);
                 let side = if street {
                     Side::Street
+                } else if self.e.gateway().is_some() && f.out.x.abs() > 0.99 && ((f.mid().x - self.gate[0].x).abs() - GATE).abs() < 0.05 {
+                    Side::Drive
                 } else if outside(self.e, self.c.frame.to_world(f.mid().x, f.mid().y)) {
                     Side::Outer
                 } else {
@@ -132,33 +144,32 @@ impl<'a> Plot<'a> {
 
     /// The playground: in the gap across from the gate, its middle and its
     /// radius.
-    fn playground(&self) -> Option<(Vec2, f32)> {
+    fn playground(&self, garden: &[Vec<Vec2>]) -> Option<(Vec2, f32)> {
         let gap = self.all.iter().filter(|b| b.y > 0.0).map(|b| (b.x - self.gate[0].x).abs() - self.half.x).fold(f32::MAX, f32::min);
         let r = if gap == f32::MAX { 4.2 } else { (gap - 0.8).min(4.6) };
         let at = Vec2::new(self.gate[0].x, WALK + 1.0 + r);
-        (r >= 2.6 && ngon(at.x, at.y, r, 8, 0.0).iter().all(|q| point_in_polygon(*q, &self.ground()))).then_some((at, r))
+        (r >= 2.6 && in_garden(garden, &ngon(at.x, at.y, r, 8, 0.0))).then_some((at, r))
     }
 
     /// The ball court, where the garden is deep enough for one: behind the
     /// building of the front row farthest from the gate, on its outer side,
     /// this side of the path or across it. Its middle; its hoops stand along
     /// `v`.
-    fn court(&self) -> Option<Vec2> {
+    fn court(&self, garden: &[Vec<Vec2>]) -> Option<Vec2> {
         let away = |b: &Vec2| (b.x - self.gate[0].x).abs();
         let b = self.all.iter().filter(|b| b.y < 0.0).max_by(|a, b| away(a).total_cmp(&away(b)))?;
         let u = b.x + (b.x - self.gate[0].x).signum() * (DOOR + 2.0 + COURT.y * 0.5);
         let half = Vec2::new(COURT.y, COURT.x) * 0.5;
-        let ground = self.ground();
         [-1.0f32, 1.0].into_iter().map(|q| Vec2::new(u, q * (WALK + 5.0 + half.y))).find(|at| {
             let clear = |b: &Vec2| (*at - *b).abs().cmpgt(self.half + half + Vec2::new(2.0, 3.0)).any();
-            self.all.iter().all(clear) && rect(at.x, at.y, half.x + 1.2, half.y + 1.2).iter().all(|q| point_in_polygon(*q, &ground))
+            self.all.iter().all(clear) && in_garden(garden, &rect(at.x, at.y, half.x + 1.2, half.y + 1.2))
         })
     }
 
     /// Is `p` on this plot, `r` m clear of every building, path and drive,
     /// off the playground and the court?
     fn free(&self, p: Vec2, r: f32) -> bool {
-        let played_on = self.playground().is_some_and(|(q, rq)| p.distance(q) < rq + r.min(0.9)) || self.court().is_some_and(|q| (p - q).abs().cmplt(Vec2::new(COURT.y, COURT.x) * 0.5 + Vec2::splat(1.0 + r.min(1.5))).all());
+        let played_on = self.play.is_some_and(|(q, rq)| p.distance(q) < rq + r.min(0.9)) || self.hoops.is_some_and(|q| (p - q).abs().cmplt(Vec2::new(COURT.y, COURT.x) * 0.5 + Vec2::splat(1.0 + r.min(1.5))).all());
         !played_on
             && point_in_polygon(p, &self.c.lot_poly)
             && self.all.iter().all(|b| {
@@ -182,11 +193,50 @@ impl<'a> Plot<'a> {
         }
     }
 
-    /// This plot's block puts up the gate: the one just left of it.
+    /// The gate stands on this plot.
     fn keeps_gate(&self) -> bool {
-        let left = |p: &Vec2| p.y < 0.0 && p.x < self.gate[0].x;
-        let best = self.all.iter().enumerate().filter(|(_, p)| left(p)).min_by(|a, b| (self.gate[0].x - a.1.x).total_cmp(&(self.gate[0].x - b.1.x)));
-        best.is_some_and(|(i, _)| i + 1 == self.no as usize)
+        self.e.gateway().is_some() && self.e.gatekeeper() == Some(self.no as usize - 1)
+    }
+
+    /// The plot as a building site: once the gate stands, the way in through
+    /// it is left open for those who live there already.
+    pub(super) fn fenced_off(&self) -> Plot<'a> {
+        let mut site = self.clone();
+        if self.front_row() && self.e.gateway().is_some() {
+            let side = Vec2::new((self.at.x - self.gate[0].x).signum(), 0.0);
+            site.c.lot_poly = clip_halfplane(&self.c.lot_poly, self.gate[0] + side * GATE, side);
+        }
+        site
+    }
+
+    /// Where the garden's ways come out on the street along `face`: the paths
+    /// from the doors, the gate and the drive, and the walk, where a street
+    /// was laid through the garden. The middle and half the width of each.
+    fn openings(&self, face: &Face) -> Vec<(f32, f32)> {
+        let (street, garden) = self.walls();
+        let out = if self.front_row() { -1.0 } else { 1.0 };
+        let (door, gate) = (self.at.x, self.gate[0]);
+        let ways = [
+            (Vec2::new(door, street), Vec2::new(door, street + out * 60.0), 1.9),
+            (Vec2::new(door, garden), Vec2::new(door, 0.0), 1.9),
+            (gate - Vec2::Y, gate + Vec2::Y, GATE),
+            (gate + Vec2::Y, Vec2::new(gate.x, WALK), DRIVE + 0.4),
+            (Vec2::ZERO, Vec2::new(self.walk, 0.0), WALK + 0.4),
+        ];
+        let mut gaps = Vec::new();
+        for (a, b, half) in ways {
+            let (d, off) = (b - a, a - face.mid());
+            let across = face.tangent.perp_dot(d);
+            if across.abs() < 0.3 * d.length() {
+                continue;
+            }
+            // How far along the face, and along the way, they cross.
+            let (t, k) = (off.perp_dot(d) / across, off.perp_dot(face.tangent) / across);
+            if t.abs() < face.len * 0.5 + half && (-0.7..d.length() + 0.7).contains(&(k * d.length())) {
+                gaps.push((t, half * d.length() / across.abs()));
+            }
+        }
+        gaps
     }
 
     /// The highest `v` of its street's edge in front of the building, for
@@ -222,9 +272,7 @@ pub(super) fn finished(g: &mut Geometry, p: &Plot, extras: &Extras, b: &BlockLoo
     if shops > 0 {
         shop_row(g, p, extras, b, shops);
     }
-    if p.keeps_gate() {
-        stand(g, b, p.c.frame.to_world(p.gate[0].x, p.gate[0].y), |g| gate(g, p));
-    }
+    gate(g, p, b, true);
 }
 
 /// Lawn, forecourt, the apron around the building, the paths and the drive.
@@ -246,8 +294,7 @@ fn ground_of(g: &mut Geometry, p: &Plot, shops: bool) {
         p.lay(g, Pavers, &p.part(p.at.x - DOOR, p.at.x + DOOR, street, street + out * 60.0), PATH_Y, mul(paving, 1.06));
     }
     p.lay(g, Pavers, &p.part(p.at.x - DOOR, p.at.x + DOOR, garden, 0.0), PATH_Y, mul(paving, 1.06));
-    let drive = p.part(p.gate[0].x - DRIVE, p.gate[0].x + DRIVE, p.gate[0].y - 20.0, WALK);
-    p.lay(g, Asphalt, &drive, DRIVE_Y, mul(pal.paving, 0.42));
+    drive(g, p);
     let walk = p.part(0.0, p.walk, -WALK, WALK);
     p.lay(g, Pavers, &walk, WALK_Y, mix(paving, p.s.accent, 0.16));
     g.lod(Lod::Mid, |g| {
@@ -259,6 +306,12 @@ fn ground_of(g: &mut Geometry, p: &Plot, shops: bool) {
             }
         }
     });
+}
+
+/// The way in from the gate to the garden's path.
+fn drive(g: &mut Geometry, p: &Plot) {
+    let drive = p.part(p.gate[0].x - DRIVE, p.gate[0].x + DRIVE, p.gate[0].y - 20.0, WALK);
+    p.lay(g, Asphalt, &drive, DRIVE_Y, mul(p.c.palette.paving, 0.42));
 }
 
 /// Trees along the path, benches and lamps between them, hedges at the
@@ -304,13 +357,14 @@ fn planting(g: &mut Geometry, p: &Plot, shops: bool) {
         }
     }
     // A deep garden has more of them, farther apart, off the paths.
+    let edge: Vec<Face> = p.sides().into_iter().filter(|(_, s)| *s != Side::Inner).map(|(f, _)| f).collect();
     let n = (p.walk / GROVE).round().max(1.0) as i32;
     for k in 1..4i32 {
         for i in 0..=n {
             for q in [-1.0f32, 1.0] {
                 let h = |s: u64| p.s.u(0x6E0 + (((k * 64 + i) as u64) << 3 | (q > 0.0) as u64) * 7 + s) - 0.5;
                 let at = Vec2::new((i as f32 + 0.25 * (k & 1) as f32) * p.walk / n as f32, q * (WALK + 2.0 + k as f32 * GROVE)) + Vec2::new(h(0), h(1)) * 4.0;
-                if h(2) < 0.3 && p.free(at, 4.0) && distance_to_boundary(at, &p.ground()) > 3.0 {
+                if h(2) < 0.3 && p.free(at, 4.0) && edge.iter().all(|f| nd_sim::geom::project_on_segment(at, f.a, f.b).1.distance(at) > 3.0) {
                     tree_in(g, f, pal, at, 5.0 + 2.0 * h(3), 6.0, leaf(k * 31 + i));
                 }
             }
@@ -346,10 +400,10 @@ fn planting(g: &mut Geometry, p: &Plot, shops: bool) {
     }
     // What lies on two plots is drawn by the one its middle is on.
     let mine = |at: Vec2| point_in_polygon(at + Vec2::new(-0.01, 0.0), &c.lot_poly);
-    if let Some((at, r)) = p.playground().filter(|x| mine(x.0)) {
+    if let Some((at, r)) = p.play.filter(|x| mine(x.0)) {
         super::super::park_playground(g, &mut nd_sim::rng_for(p.e.design.seed, 0x91A), f.to_world(at.x, at.y), r, f.yaw() - std::f32::consts::FRAC_PI_2, c.tier, pal);
     }
-    if let Some(at) = p.court().filter(|at| mine(*at)) {
+    if let Some(at) = p.hoops.filter(|at| mine(*at)) {
         let mut one = g.like();
         crate::vacant::ball_court(&mut one, f.to_world(at.x, at.y), f.inward, COURT.x, COURT.y, pal, p.e.design.seed);
         // (Drawn for a vacant lot, over its paving.)
@@ -360,11 +414,11 @@ fn planting(g: &mut Geometry, p: &Plot, shops: bool) {
     }
 }
 
-impl Plot<'_> {
-    /// The whole estate's ground in the shared frame.
-    fn ground(&self) -> Vec<Vec2> {
-        self.e.site.iter().map(|p| self.c.frame.to_local(*p)).collect()
-    }
+/// Does `shape` lie in the garden, the estate's plots together? (Two of them
+/// may miss each other by a hair.) A street laid through it has taken a strip
+/// of them.
+fn in_garden(garden: &[Vec<Vec2>], shape: &[Vec2]) -> bool {
+    shape.iter().all(|q| garden.iter().any(|l| point_in_polygon(*q, l) || distance_to_boundary(*q, l) < 0.1))
 }
 
 /// Stretches of a run `len` long left standing by `gaps` (middle, half
@@ -385,8 +439,9 @@ fn runs(len: f32, gaps: &[(f32, f32)]) -> Vec<(f32, f32)> {
     out
 }
 
-/// The estate's boundary: a low wall with a railing along a street, open at
-/// the door's path and at the gate, a plastered wall toward the neighbors.
+/// The estate's boundary: a low wall with a railing along a street, open
+/// where its paths and the drive come out, a plastered wall toward the
+/// neighbors.
 fn edges(g: &mut Geometry, p: &Plot, shops: bool) {
     let c = &p.c;
     let f = &c.frame;
@@ -398,16 +453,7 @@ fn edges(g: &mut Geometry, p: &Plot, shops: bool) {
         if side == Side::Inner || (own_street && shops) {
             continue;
         }
-        let mut gaps: Vec<(f32, f32)> = Vec::new();
-        if side == Side::Street {
-            if own_street {
-                gaps.push(((p.at.x - face.mid().x) * face.tangent.x.signum() / face.tangent.x.abs().max(0.3), 1.9));
-            }
-            let t = (p.gate[0] - face.mid()).dot(face.tangent);
-            if (p.gate[0] - face.at(t, 0.0)).length() < 3.0 {
-                gaps.push((t, GATE));
-            }
-        }
+        let gaps = if side == Side::Street { p.openings(&face) } else { Vec::new() };
         for (a, b) in runs(face.len, &gaps) {
             let len = b - a;
             let n = (len / 3.4).ceil().max(1.0) as i32;
@@ -448,9 +494,23 @@ fn edges(g: &mut Geometry, p: &Plot, shops: bool) {
     }
 }
 
-/// The estate's gate on the street: two piers and a beam with its name on
-/// both sides, the barrier, the guard's hut where there is room.
-fn gate(g: &mut Geometry, p: &Plot) {
+/// The estate's gate on the street, on the plot that keeps it whatever stands
+/// there, and the guard's hut where the block is `finished` and leaves room.
+pub(super) fn gate(g: &mut Geometry, p: &Plot, b: &BlockLook, finished: bool) {
+    if !p.keeps_gate() {
+        return;
+    }
+    stand(g, b, p.c.frame.to_world(p.gate[0].x, p.gate[0].y), |g| {
+        arch(g, p);
+        if finished && (p.gate[0].x - p.at.x) - p.half.x > DRIVE + 3.9 {
+            gatehouse(g, &p.c, Vec2::new(p.gate[0].x - DRIVE - 1.7, p.at.y - p.half.y + 1.6), 0.0, p.s.pale);
+        }
+    });
+}
+
+/// Two piers and a beam with the estate's name on both sides, the barrier
+/// across the way in.
+fn arch(g: &mut Geometry, p: &Plot) {
     let c = &p.c;
     let (f, pal) = (&c.frame, c.palette);
     let at = p.gate[0] + Vec2::new(0.0, 0.9);
@@ -500,12 +560,6 @@ fn gate(g: &mut Geometry, p: &Plot) {
             g.part(Matte).beam(f.at(x(i), 1.0, ped.y), f.at(x(i + 1), 1.0, ped.y), 0.09, rgba(col));
         }
     });
-    // The hut stands between the buildings, on this block's side.
-    let gap = (p.gate[0].x - p.at.x) - p.half.x;
-    if gap > DRIVE + 3.9 {
-        let q = Vec2::new(p.gate[0].x - DRIVE - 1.7, p.at.y - p.half.y + 1.6);
-        gatehouse(g, c, q, 0.0, p.s.pale);
-    }
 }
 
 /// Shops whose doorsteps differ by less than this share one level, m.
@@ -672,11 +726,9 @@ fn yard_of_house(g: &mut Geometry, p: &Plot, b: &BlockLook) {
     if back - p.at.y - p.half.y > 7.0 && distance_to_boundary(shade, &c.lot_poly) > 2.4 && !c.near_kept(shade, 4.0) {
         tree_in(g, f, pal, shade, 5.2, 5.0, mul(pal.foliage, 0.92));
     }
-    for (a, b) in [(-1.6f32, -4.6f32)] {
-        let (a, b) = (Vec2::new(p.at.x + q * a, porch - 0.35), Vec2::new(p.at.x + q * b, porch - 0.35));
-        if (a.x - du).abs() > 1.2 && c.all_inside(&[a, b]) {
-            hedge(g, c, a, b, 0.6, 0.7, mul(pal.foliage, 0.8));
-        }
+    let (a, b) = (Vec2::new(p.at.x - q * 1.6, porch - 0.35), Vec2::new(p.at.x - q * 4.6, porch - 0.35));
+    if (a.x - du).abs() > 1.2 && c.all_inside(&[a, b]) {
+        hedge(g, c, a, b, 0.6, 0.7, mul(pal.foliage, 0.8));
     }
     // Board fences behind the front of the house.
     let line = p.at.y - 0.5;
@@ -749,16 +801,36 @@ fn house_sign(g: &mut Geometry, p: &Plot) {
 /// A block under construction. Its turn not come: bare ground behind a
 /// fence. Started: a building site like any other, the frame going up in
 /// the shape of the design, the netting in the estate's color.
-pub(super) fn going_up(g: &mut Geometry, p: &Plot, site: &Ctx, rng: &mut nd_sim::SimRng, extras: &Extras, b: &BlockLook, progress: f32) {
+pub(super) fn going_up(g: &mut Geometry, p: &Plot, site_ctx: &Ctx, rng: &mut nd_sim::SimRng, extras: &Extras, b: &BlockLook, progress: f32) {
+    if p.front_row() && b.estate.gateway().is_some() {
+        let way = p.part(p.gate[0].x - GATE, p.gate[0].x + GATE, -1000.0, 1000.0);
+        p.lay(g, Dirt, &way, 0.02, mul(p.c.palette.gravel, 0.9));
+        drive(g, p);
+    }
+    let p = &p.fenced_off();
     if b.held && progress < 0.02 {
         waiting(g, p, rng);
         sales_board(g, p);
         return;
     }
-    let Some(block) = b.block() else { return };
+    let Some(c) = site(p, site_ctx, b) else { return };
+    construction::construction_site_by(g, &c, rng, progress, extras);
+    super::super::age_paint(g, &c, None);
+    // A frame the money ran out on has stood in the rain.
+    if b.held || super::super::weathered(style_of(b.estate.design.plan), c.tier, c.wear) {
+        g.weather();
+    }
+    if p.keeps_gate() {
+        sales_board(g, p);
+    }
+}
+
+/// The site of block `b` on its plot, for the frame that goes up or comes
+/// down there. It stands where the block will, in the lot's own frame (`on`):
+/// the site's gate is on its own street.
+pub(super) fn site<'a>(p: &Plot, on: &Ctx<'a>, b: &BlockLook) -> Option<Ctx<'a>> {
+    let block = b.block()?;
     let d = &b.estate.design;
-    // The frame stands where the block will, in the lot's own frame: the
-    // site's gate is on its own street.
     let turn = Frame { center: block.at, ..Frame::along_street(block.facing) };
     let st = Stand { o: Vec2::ZERO, k: 1.0 };
     let outline = match d.plan {
@@ -768,21 +840,13 @@ pub(super) fn going_up(g: &mut Geometry, p: &Plot, site: &Ctx, rng: &mut nd_sim:
         BlockPlan::Walkup => super::low::walkup_site(&st),
         BlockPlan::House => super::low::house_site(&st).iter().map(|v| if mirrored(b) { Vec2::new(-v.x, v.y) } else { *v }).collect(),
     };
-    let mut poly: Vec<Vec2> = outline.iter().map(|v| site.frame.to_local(turn.to_world(v.x, v.y))).collect();
+    let mut poly: Vec<Vec2> = outline.iter().map(|v| on.frame.to_local(turn.to_world(v.x, v.y))).collect();
     if nd_sim::zoning::polygon_area(&poly) < 0.0 {
         poly.reverse();
     }
+    let lot_poly = p.c.lot_poly.iter().map(|q| on.frame.to_local(p.c.frame.to_world(q.x, q.y))).collect();
     // On a site that stands still the crane does too: drawn, not slewed.
-    let c = Ctx { poly, animated_cranes: site.animated_cranes && !b.held, ..site.clone() };
-    construction::construction_site_by(g, &c, rng, progress, extras.site_builder);
-    super::super::age_paint(g, &c, None);
-    // A frame the money ran out on has stood in the rain.
-    if b.held || super::super::weathered(style_of(d.plan), c.tier, c.wear) {
-        g.weather();
-    }
-    if p.keeps_gate() {
-        sales_board(g, p);
-    }
+    Some(Ctx { poly, lot_poly, animated_cranes: on.animated_cranes && !b.held, ..on.clone() })
 }
 
 /// Bare ground behind a fence: rubble, weeds, a cabin.

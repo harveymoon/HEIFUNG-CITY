@@ -39,7 +39,8 @@ every building wants to be noticed.
 
 - At most 10% of the city's plots (`CITY_SHARE`), 4 to 12 buildings each.
 - One going up at a time in a town under 9,000 people, two under 25,000, three in a bigger city
-  (`going_up`). One that stands still or stands empty counts as going up, so failures cannot pile up.
+  (`going_up`). One that stands still or stands empty counts as going up, so failures cannot pile up
+  (test `no_second_estate_beside_a_ruin`).
 - None within 300 m of another of the same plan (`SAME_DESIGN_M`).
 - Open ground first: where plots are zoned for homes in such a district, a developer looks at them
   before the day's next houses go up there (`World::housing_first_pick`). A street of old houses only on
@@ -90,6 +91,11 @@ one of 6.
 cuts what is drawn flat (lawns, paths, drives) along the creases of that ground and sets it down, the
 building itself stays upright and level.
 
+A street laid across the garden takes its strip of the plots and leaves the blocks: a rebuild judges a
+block by the ground its building covers (`World::housing_walls`, `zoning::trim_garden`), any other
+building by its whole plot. The walk and the paths from the doors come out on the new street through
+gaps in the wall. Only a street through a building's own walls pulls it down.
+
 ## The garden
 
 One lawn for the whole estate, without a border along the inner lot lines (`housing::one_lawn`), a path
@@ -98,6 +104,14 @@ room for it has a ball court beside the path (`Plot::court`), a deep one a grove
 part of all this, and what stands across a lot line is drawn by the plot its middle is on, so an estate
 half built has half a garden. Lamp posts on any lot light the ground and the walls around them like the
 street's own (`street_look::LotLamps`).
+
+The gate goes up when the first phase stands and is there until the block beside it is gone, whatever
+goes up next to it: the fence of a building site leaves its opening free (`HousingEstate::gateway`; the
+block just left of it, the `gatekeeper`, draws it). `Gate` says what is kept clear before it: no curb
+space lies across the opening (`kerb_clear`), and lamps, poles, street trees, benches, trash and bike
+racks that make room for each other stand 3 m to the side of it (`render/streets.rs gate_strips`). What
+the homes leave outside (bikes, grills, chairs) keeps off the drive and the garden path
+(`HousingEstate::ways`, asked by `nd_procgen::yards::spots`).
 
 New walls are clean: they do not wear the marks of the houses that stood there before
 (`lot_memory::ghost_traces`), and grime comes with the years like on any other building.
@@ -108,6 +122,11 @@ Every block is a building site from the day the ground is laid out, `held` behin
 phase comes; 2 to 4 blocks go up at once. The next phase starts when the frames of the last one have
 topped out (70%) and there is money for its first load, a quarter of it. Builders, cranes, trucks and
 materials are the city's own (`world/builders.rs`).
+
+A block that is gone, under a new street, burnt out or with its zone, is struck off the estate
+(`strike_lost_blocks`), and the rest goes on without it: the estate is finished when all that are left
+stand, and the news and the tally count those. With none left it is forgotten without a word, and the
+families who still waited get their money back.
 
 ## Money, and developers who bite off more than they can chew
 
@@ -133,10 +152,16 @@ materials are the city's own (`world/builders.rs`).
    tents up behind the fence.
 6. **Or it is finished and stands empty**: under 35% lived in ten days after the last block, and the
    news says so.
-7. **Ways out.** Homes sell again as the town grows into it and the cranes turn; another tower developer
+7. **Upkeep.** The rents keep a building of homes in repair as far as they go (`World::kept_at`,
+   `world/upkeep.rs`). The blocks of an estate have one management and one purse: all of them are kept at
+   the one condition that the rents of all their homes together pay for. It looks after many buildings of
+   one kind, so it makes as much of the money as the best landlord: an estate whose homes are let stays
+   out of ruin even at the lowest rents. Nobody pays for an estate nobody lives in, and it wears.
+8. **Ways out.** Homes sell again as the town grows into it and the cranes turn; another tower developer
    buys it after ten days for 35% of what was sunk into it, once the town wants the homes; the player pays
    to have it finished (a tenth down, as in every buy-out, and the treasury is paid back first from what
-   sells) or pulls down what nobody lives in, both on its card.
+   sells) or pulls down what nobody lives in, both on its card. A block that never opened comes down as
+   the bare frame it is (`Extras::construction` with `Extras::demolition`).
 
 There is no switch for small towns and nothing is rolled: a big city has families looking for a home
 every day, a small town that stops growing has none.

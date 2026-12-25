@@ -52,11 +52,12 @@ pub(super) fn section(ui: &mut egui::Ui, w: &nd_sim::World, generation: u64, id:
         let mut rows = vec![Fact::new("Estate", format!("{}  ·  {}", e.name, e.block_label(plot.no))), Fact::new("Developer", firm)];
         rows.push(Fact::new("Phase", match e.state {
             HousingState::Clearing => "the ground is being cleared".to_string(),
-            HousingState::Finished => format!("all {} built", e.phases()),
+            HousingState::Finished => format!("{} built", e.design.plan.count(e.blocks_left())),
             _ => format!("{} of {}", e.phase + 1, e.phases()),
         }));
-        let lately = if sales.pace >= 0.05 && sales.sold < e.homes() { format!("  ·  {:.0} a day lately", sales.pace.max(1.0)) } else { String::new() };
-        rows.push(Fact::new("Homes sold", format!("{} of {}{lately}  ·  {} each", sales.sold.min(e.homes()), e.homes(), money(sales.price as f64))).hover("Homes are sold before they are built, and that money pays for the next phase. How fast they sell follows from the homes the town wants, the price, and how the first phases went."));
+        let homes = e.homes_left();
+        let lately = if sales.pace >= 0.05 && sales.sold < homes { format!("  ·  {:.0} a day lately", sales.pace.max(1.0)) } else { String::new() };
+        rows.push(Fact::new("Homes sold", format!("{} of {homes}{lately}  ·  {} each", sales.sold.min(homes), money(sales.price as f64))).hover("Homes are sold before they are built, and that money pays for the next phase. How fast they sell follows from the homes the town wants, the price, and how the first phases went."));
         if stand > 0 {
             rows.push(Fact::new("Lived in", format!("{lived} of the {stand} homes that stand")));
         }

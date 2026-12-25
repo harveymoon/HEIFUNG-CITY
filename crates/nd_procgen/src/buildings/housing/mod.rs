@@ -20,9 +20,9 @@ use super::{Ctx, Extras, Finish, Frame, Style};
 use crate::surface::{Geometry, Surface, Surface::*, WashLine};
 use glam::{Vec2, Vec2Swizzles, Vec3};
 use nd_sim::hash::mix as mix_hash;
-use nd_sim::housing::{Block, BlockPlan, HousingEstate, HousingPlot};
+use nd_sim::housing::{Block, BlockPlan, HousingEstate, HousingPlot, MAX_BLOCKS};
 use nd_sim::landscape::{Grade, LotFloor, APRON};
-use nd_sim::{LandUse, Lot, Tier};
+use nd_sim::{BuildingId, LandUse, Lot, Tier, World};
 use rand::Rng;
 use std::sync::Arc;
 
@@ -39,6 +39,8 @@ pub(super) use towers::{luxe, slab, tower};
 pub struct BlockLook<'a> {
     pub estate: &'a HousingEstate,
     pub plot: HousingPlot,
+    /// The plots of its blocks as they are today: together the garden.
+    pub plots: [Option<&'a [Vec2]>; MAX_BLOCKS],
     /// The floors it stands at: the design's, or what is left of them when
     /// a half-built one comes down.
     pub floors: u8,
@@ -50,6 +52,21 @@ pub struct BlockLook<'a> {
 }
 
 impl<'a> BlockLook<'a> {
+    /// Building `id` as a block of its estate, if it is one.
+    pub fn of(world: &'a World, id: BuildingId) -> Option<BlockLook<'a>> {
+        let (_, estate, plot) = world.housing_of(id)?;
+        let b = &world.buildings[id];
+        let outline = |k: &Block| Some(world.lots.get(world.buildings.get(k.building?)?.lot)?.polygon.as_slice());
+        Some(BlockLook {
+            estate,
+            plot,
+            plots: std::array::from_fn(|i| estate.blocks.get(i).and_then(outline)),
+            floors: estate.design.floors,
+            held: b.construction.as_ref().is_some_and(|c| c.held),
+            ground: world.ground.graded.get(&b.lot).map(|g| (g, world.lot_pad(b.lot))),
+        })
+    }
+
     fn block(&self) -> Option<&'a Block> {
         self.estate.blocks.get((self.plot.no as usize).checked_sub(1)?)
     }
@@ -83,6 +100,13 @@ const NEGLECT: f32 = 0.55;
 /// hangs in the air.
 const FOOTING: f32 = 0.6;
 
+/// The building site of a block on `lot`, going up or coming down: its walls
+/// where the block stands, its fence around its plot.
+pub(super) fn site<'a>(site: &Ctx<'a>, lot: &Lot, finish: Finish<'a>, extras: &Extras<'a>, b: &BlockLook<'a>) -> Option<Ctx<'a>> {
+    let p = plot::Plot::new(lot, finish, extras, b, b.block()?);
+    plot::site(&p.fenced_off(), site, b)
+}
+
 /// A block of an estate on `lot`: finished, going up or waiting for its
 /// turn. `None` when the record does not know it.
 pub(super) fn draw(site: &Ctx, lot: &Lot, finish: Finish, rng: &mut nd_sim::SimRng, extras: &Extras, b: &BlockLook) -> Option<Geometry> {
@@ -93,6 +117,7 @@ pub(super) fn draw(site: &Ctx, lot: &Lot, finish: Finish, rng: &mut nd_sim::SimR
     if let Some(progress) = extras.construction {
         plot::going_up(&mut g, &p, site, rng, extras, b, progress);
         settle(&mut g, b);
+        plot::gate(&mut g, &p, b, false);
         return Some(g);
     }
     let c = design(lot, finish, extras, b, site.wear);

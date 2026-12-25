@@ -20,6 +20,7 @@ use crate::buildings::{BuildingId, Tier};
 use crate::citizens::HouseholdId;
 use crate::districts::Look;
 use crate::estate::OwnerId;
+use crate::zoning::SIDEWALK;
 use glam::Vec2;
 use layout::Fit;
 use serde::{Deserialize, Serialize};
@@ -339,6 +340,17 @@ impl HousingEstate {
         self.design.homes() as u32 * self.blocks.len() as u32
     }
 
+    /// The blocks that stand, go up or are to go up, once the ground is laid
+    /// out: not one that burned down, or that a road or the bulldozer took.
+    pub fn blocks_left(&self) -> usize {
+        self.blocks.iter().filter(|b| b.building.is_some()).count()
+    }
+
+    /// The homes of those blocks.
+    pub fn homes_left(&self) -> u32 {
+        self.design.homes() as u32 * self.blocks_left() as u32
+    }
+
     /// The middle of its buildings.
     pub fn center(&self) -> Vec2 {
         self.blocks.iter().map(|b| b.at).sum::<Vec2>() / self.blocks.len().max(1) as f32
@@ -353,6 +365,53 @@ impl HousingEstate {
     /// The way from block `b` to its own street.
     pub fn outlook(&self, b: &Block) -> Vec2 {
         if self.in_front(b) { b.facing } else { -b.facing }
+    }
+
+    /// The block whose plot the gate stands on (its index): in the front row,
+    /// beside the drive.
+    pub fn gatekeeper(&self) -> Option<usize> {
+        let off = |i: usize| (self.gate[0] - self.blocks[i].at).dot(self.blocks[i].facing.perp());
+        (0..self.blocks.len()).filter(|&i| self.in_front(&self.blocks[i]) && off(i) > 0.0).min_by(|&i, &k| off(i).total_cmp(&off(k)))
+    }
+
+    /// Its gate: put up with the first phase, whatever still goes up beside
+    /// it, and gone with the block that keeps it. A row of houses has none.
+    pub fn gateway(&self) -> Option<Gate> {
+        let first = self.phase > 0 || self.state == HousingState::Finished;
+        let keeper = &self.blocks[self.gatekeeper().filter(|_| first && !self.design.plan.is_house())?];
+        keeper.building.map(|_| Gate { at: self.gate[0], out: keeper.facing })
+    }
+
+    /// The ways over its garden ([`garden_ways`]). A row of houses has none.
+    pub fn ways(&self) -> Vec<crate::landscape::LevelWay> {
+        if self.design.plan.is_house() {
+            return Vec::new();
+        }
+        garden_ways(self.walk, self.gate)
+    }
+}
+
+/// The gate of an estate: the middle of its opening ([`layout::GATE`] to
+/// either side), on the street's edge, and the way out over the sidewalk.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gate {
+    pub at: Vec2,
+    pub out: Vec2,
+}
+
+impl Gate {
+    /// The middle of the sidewalk along the opening, from side to side.
+    pub fn apron(&self) -> [Vec2; 2] {
+        let (mid, side) = (self.at + self.out * (SIDEWALK * 0.5), self.out.perp() * layout::GATE);
+        [mid - side, mid + side]
+    }
+
+    /// Would a car at the curb, its middle at `pos` and its ends `half` m
+    /// from there, stand across the way in?
+    pub fn blocked_by(&self, pos: Vec2, half: f32) -> bool {
+        let d = pos - self.at;
+        let out = d.dot(self.out);
+        d.dot(self.out.perp()).abs() < layout::GATE + half && out > 0.0 && out < 2.0 * SIDEWALK
     }
 }
 

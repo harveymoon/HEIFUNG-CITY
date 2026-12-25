@@ -265,8 +265,17 @@ pub fn generate_styled_extras(
     if let Some(progress) = extras.demolition {
         // What stood there, cut down to what is left, in its site.
         // (An estate's block and its site are set on their ground together.)
-        let level = extras.housing.map(|b| housing::BlockLook { ground: None, ..b });
-        let mut g = generate_styled_extras(lot, land_use, floors, tier, condition, seed, style, rules, palette, &Extras { demolition: None, construction: None, live_parked: false, housing: level, ..*extras });
+        let level = Extras { live_parked: false, housing: extras.housing.map(|b| housing::BlockLook { ground: None, ..b }), ..*extras };
+        let mut g = match extras.construction.filter(|_| !own_shape(style, extras)) {
+            // [r46-estates] It never opened: the frame, as far as it got.
+            Some(built) => {
+                let rng = &mut rng_for(seed, 13);
+                level.housing.and_then(|b| housing::draw(&ctx, lot, finish, rng, &level, &b)).unwrap_or_else(|| building_site(&ctx, style, rng, &level, built))
+            }
+            None => generate_styled_extras(lot, land_use, floors, tier, condition, seed, style, rules, palette, &Extras { demolition: None, construction: None, ..level }),
+        };
+        // (Its scaffold goes up around its own walls, not the lot's.)
+        let ctx = extras.housing.and_then(|b| housing::site(&ctx, lot, finish, extras, &b)).unwrap_or(ctx);
         // [r4-style] Cut down as one: no AC unit left hanging in the air.
         // [r20-arch] The close layer's fine trim (reveals up a tower) goes
         // with the glazing; the rest folds into the base.
@@ -311,6 +320,12 @@ fn age_paint(g: &mut Geometry, ctx: &Ctx, look: Option<nd_sim::districts::Look>)
     crate::old_paint::fade(g, keep, ctx.seed);
 }
 
+/// Whether a building goes up (and a site given up comes down) in a shape of
+/// its own instead of as a plain concrete frame.
+fn own_shape(style: Style, extras: &Extras) -> bool {
+    matches!(style, Style::MegaBlock | Style::PodiumTower) || Style::CAPSULE.contains(&style) || style == Style::Supertall && extras.tower.is_some()
+}
+
 /// A building still going up: its site at `progress`.
 fn building_site(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Extras, progress: f32) -> Geometry {
     let mut g = Geometry::with_live_trees(extras.live_trees);
@@ -343,7 +358,7 @@ fn building_site(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Ext
         construction::shaped_site(&mut g, ctx, rng, progress, shell, &podium::shafts(ctx));
         return g;
     }
-    construction::construction_site_by(&mut g, ctx, rng, progress, extras.site_builder);
+    construction::construction_site_by(&mut g, ctx, rng, progress, extras);
     age_paint(&mut g, ctx, None);
     if weathered(style, ctx.tier, ctx.wear) {
         g.weather();

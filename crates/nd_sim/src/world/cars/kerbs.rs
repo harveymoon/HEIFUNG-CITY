@@ -90,8 +90,12 @@ impl World {
     /// of the next (a car in slot 0 of an avenue stood 2.5 m from the
     /// centre of the avenue forking off it, in the traffic). A way going on
     /// nearly straight from the same node is the same street.
+    /// [r46-estates] Nor does it stand across the gate of a housing estate.
     pub(in crate::world) fn kerb_clear(&self, sid: SegmentId, pos: Vec2, heading: f32) -> bool {
         let Some(seg) = self.roads.try_segment(sid) else { return false };
+        if self.housing_gates().any(|g| g.blocked_by(pos, PARKED_HALF_LEN)) {
+            return false;
+        }
         let dir = Vec2::new(heading.cos(), heading.sin());
         let body = [pos, pos + dir * PARKED_HALF_LEN, pos - dir * PARKED_HALF_LEN];
         for (n, other_end) in [(seg.a, seg.b), (seg.b, seg.a)] {

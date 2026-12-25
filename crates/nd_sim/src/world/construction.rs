@@ -786,16 +786,7 @@ impl World {
                 self.lay_off(cid, Some(format!("{name} is down and carted off. Crew's laid off; looking for the next job.")));
             }
         }
-        let entrance = self.lots.get(lot).filter(|l| l.building == Some(bid)).map(|l| l.entrance());
-        for c in self.citizens.values_mut().filter(|c| c.inside == Some(bid)) {
-            c.inside = None;
-            c.activity = Activity::Idle;
-            c.next_decision_tick = tick + 1;
-            if let Some(p) = entrance {
-                c.pos = p;
-                c.prev_pos = p;
-            }
-        }
+        self.step_outside(bid, self.lots.get(lot).filter(|l| l.building == Some(bid)).map(|l| l.entrance()));
         let plot = self.buildings.remove(bid).map(|b| b.plot).unwrap_or_default();
         if self.lots.get(lot).is_some_and(|l| l.building == Some(bid)) {
             self.lots[lot].building = None;
@@ -992,12 +983,25 @@ impl World {
             }
         }
         let out = self.lots.get(lot).filter(|l| l.building == Some(bid)).map(|l| l.entrance()).or(at).unwrap_or(Vec2::ZERO);
-        for c in self.citizens.values_mut().filter(|c| c.inside == Some(bid)) {
+        self.step_outside(bid, Some(out));
+    }
+
+    /// [r46-estates] Whoever is inside `bid` is out before its `door` (None:
+    /// where they were), each on a place of their own, and thinks about what
+    /// to do next. (All of them were set down on one point: with the clock
+    /// stopped, as it is while a player pulls a street down, thirty people
+    /// stood inside each other at every front door.)
+    fn step_outside(&mut self, bid: BuildingId, door: Option<Vec2>) {
+        let ids: Vec<CitizenId> = self.citizens.iter().filter(|(_, c)| c.inside == Some(bid)).map(|(id, _)| id).collect();
+        let mut places = door.map(|p| self.places_outside(p, ids.len())).unwrap_or_default().into_iter();
+        for id in ids {
+            let c = &mut self.citizens[id];
             c.inside = None;
-            c.pos = out;
-            c.prev_pos = out;
             c.activity = Activity::Idle;
-            c.next_decision_tick = tick + 1;
+            c.next_decision_tick = self.clock.tick + 1;
+            if let Some(p) = places.next() {
+                (c.pos, c.prev_pos) = (p, p);
+            }
         }
     }
 
@@ -1202,6 +1206,32 @@ mod tests {
             w.tick(&mut minds);
         }
         limit
+    }
+
+    /// [r46-estates] The people of a house that is pulled down are out on the
+    /// sidewalk before it at once, each on a place of their own.
+    #[test]
+    fn people_put_out_of_a_house_do_not_stand_in_each_other() {
+        let mut w = town();
+        w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
+        w.add_zone(square(10.0, 10.0, 190.0), LandUse::Residential).unwrap();
+        let (lot, bid) = occupied(&mut w, Vec2::new(100.0, 20.0), LandUse::Residential);
+        let door = w.lots[lot].entrance();
+        let ids = super::super::test_util::more_people(&mut w, 60);
+        for id in &ids {
+            let c = &mut w.citizens[*id];
+            (c.inside, c.pos, c.prev_pos, c.activity) = (Some(bid), door, door, Activity::Idle);
+        }
+        w.demolish(bid);
+        assert!(ids.iter().all(|id| w.citizens[*id].inside.is_none()));
+        let at: Vec<Vec2> = ids.iter().map(|id| w.citizens[*id].pos).collect();
+        let close = (0..at.len()).map(|i| at[..i].iter().filter(|p| p.distance(at[i]) < 0.4).count()).sum::<usize>();
+        assert_eq!(close, 0, "pairs of them stand in each other");
+        let curb = crate::roads::WaySpec::new(crate::roads::RoadKind::Street, 1, 1, None).widths().corridor - crate::zoning::SIDEWALK;
+        for id in &ids {
+            let p = w.citizens[*id].pos;
+            assert!(p.distance(door) < 17.0 && p.y > curb && !w.lots.values().any(|l| l.contains(p)), "{p} is not on the sidewalk before {door}");
+        }
     }
 
     #[test]

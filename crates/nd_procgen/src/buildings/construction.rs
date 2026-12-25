@@ -7,7 +7,7 @@
 
 use super::kit::hoarding;
 use super::parts::*;
-use super::{Ctx, Face, Frame};
+use super::{Ctx, Extras, Face, Frame};
 use crate::people::{Duty, StandIn, Stance};
 use crate::surface::{Geometry, Surface::*};
 use glam::{Vec2, Vec3};
@@ -26,10 +26,42 @@ fn sub(c: &Ctx, salt: u64) -> nd_sim::SimRng {
 }
 
 /// Draw the site at `progress` in `0..1`. [r14-builders] With its builder's vehicles by the gate: the
-/// van in the builder's colors (`builder.0`), and for a firm in town
-/// (`builder.1`) its own lorry with a load on the back.
-pub fn construction_site_by(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress: f32, builder: Option<([f32; 3], bool)>) {
-    construction_site_of(g, c, rng, progress, None, &[], builder);
+/// van in the builder's colors (`Extras::site_builder.0`), and for a firm in
+/// town (`.1`) its own truck with a load on the back. [r46-estates] Of a site
+/// that is coming down only the frame: the wreckers have the yard.
+pub fn construction_site_by(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress: f32, extras: &Extras) {
+    if extras.demolition.is_some() {
+        return bare_frame(g, c, rng);
+    }
+    construction_site_of(g, c, rng, progress, None, &[], extras.site_builder);
+}
+
+/// [r46-estates] What stands of a site given up half way: the raft on the
+/// churned earth, and the frame with its floors closed. (It came down as the
+/// finished building, balconies, shop signs, garden and all.)
+fn bare_frame(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
+    let concrete = mul(pick(rng, &c.palette.concrete), 0.85);
+    ground(g, &c.frame, Dirt, &c.lot_poly, 0.02, c.palette.dirt);
+    if c.poly.len() >= 3 {
+        raft(g, c);
+        if c.land_use != LandUse::Park {
+            // (A hair over: the last floor is closed too.)
+            raise_frame(g, c, c.height() + 0.01, concrete);
+        }
+    }
+}
+
+/// The raft an ordinary building stands on.
+fn raft(g: &mut Geometry, c: &Ctx) {
+    extrude(g, &c.frame, Concrete, &c.poly, 0.0, 0.35, mul(c.palette.concrete(0), 0.7));
+}
+
+/// Its frame, `built` meters of it up. Returns the height of the floor being
+/// worked on.
+fn raise_frame(g: &mut Geometry, c: &Ctx, built: f32, concrete: [f32; 3]) -> f32 {
+    let fh = c.fh();
+    let floors = if fh > 0.0 { (built / fh).floor() as i32 } else { 0 };
+    structure(g, c, &mut sub(c, 1), &c.poly, built, floors, fh, concrete, mul(concrete, 1.15), mul(c.palette.steel, 0.9))
 }
 
 /// [K39] A site whose building goes up in its own shape: `shell` is the
@@ -78,7 +110,6 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
     let floors_done = if fh > 0.0 { (built / fh).floor() as i32 } else { 0 };
     let slab_top = floors_done as f32 * fh;
     let concrete = mul(pick(rng, &pal.concrete), 0.85);
-    let pale = mul(concrete, 1.15);
     let steel = mul(pal.steel, 0.9);
 
     // Bare earth across the lot, churned to mud by the tracks.
@@ -131,9 +162,9 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
             mobile = !tower_crane(g, c, &mut sub(c, 3), shafts.first().unwrap_or(poly), built, height);
         }
     } else if poly.len() >= 3 {
-        extrude(g, f, Concrete, poly, 0.0, 0.35, mul(pal.concrete(0), 0.7));
+        raft(g, c);
         if !landscaping {
-            decks.push((poly.clone(), structure(g, c, &mut sub(c, 1), poly, built, floors_done, fh, concrete, pale, steel)));
+            decks.push((poly.clone(), raise_frame(g, c, built, concrete)));
             if progress > 0.02 && progress < 0.97 && built > 0.3 {
                 scaffolding(g, c, &mut sub(c, 2), poly, (built + 2.5).min(height + 1.5), steel);
             }
@@ -637,7 +668,7 @@ pub(super) fn netting(g: &mut Geometry, c: &Ctx, face: &Face, d: f32, y0: f32, y
                 [0, 1, 2].map(|i| {
                     // (A rag's lower edge: up to most of the drop gone, blown out.)
                     let (t, bulge, a) = [(t0, 0.0, 0.88), (tm, 0.03, thin + 0.14), (t1, 0.0, 0.88)][i as usize];
-                    p(t, ya + rag(i) * 0.8 * (ym - ya) * 2.0 * 0.5, bulge + rag(i) * 0.55, hem, a)
+                    p(t, ya + rag(i) * 0.8 * (ym - ya), bulge + rag(i) * 0.55, hem, a)
                 }),
                 [p(t0, ym, 0.03, col, 0.84), p(tm, ym, 0.12 + rag(1) * 0.2, col, thin), p(t1, ym, 0.03, col, 0.84)],
                 [p(t0, yb, 0.0, mul(col, 0.9), 0.88), p(tm, yb, 0.03, col, thin + 0.1), p(t1, yb, 0.0, mul(col, 0.9), 0.88)],

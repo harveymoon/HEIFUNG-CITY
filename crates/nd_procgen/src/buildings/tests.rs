@@ -409,10 +409,15 @@ fn demolition_sites_stay_on_their_lot() {
         let lots = many_lots(lu);
         for (li, lot) in lots.iter().enumerate() {
             for (seed, floors, tier) in [(1u64, 2u8, Tier::Low), (7, 9, Tier::Mid), (13, 30, Tier::High)] {
-                for progress in [0.0f32, 0.05, 0.2, 0.45, 0.7, 0.85, 0.99, 1.0] {
-                    let extras = Extras { demolition: Some(progress), ..Extras::default() };
+                // A finished building, and ([r46-estates]) a site given up.
+                for (progress, construction) in [0.0f32, 0.05, 0.2, 0.45, 0.7, 0.85, 0.99, 1.0].into_iter().flat_map(|p| [(p, None), (p, Some(1.0))]) {
+                    let extras = Extras { demolition: Some(progress), construction, ..Extras::default() };
                     let g = generate_building(lot, lu, floors, tier, 1.0, seed + li as u64, &rules, &pal, &extras);
-                    let what = format!("demolition at {progress} on {lu:?} lot {li} floors {floors}");
+                    let what = format!("demolition{} at {progress} on {lu:?} lot {li} floors {floors}", if construction.is_some() { " of a site" } else { "" });
+                    if construction.is_some() && progress == 0.0 && lu != LandUse::Civic {
+                        let panes = g.parts[Surface::Glass.index()].positions.iter().filter(|p| p[1] > 3.0).count();
+                        assert_eq!(panes, 0, "{what}: windows in a bare frame");
+                    }
                     assert!(g.triangle_count() > 0, "{what} drew nothing");
                     check_mesh(&g, &what);
                     let (over, top, low, culprit) = extent(&g, lot, None);
