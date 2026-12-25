@@ -374,6 +374,16 @@ pub(super) fn set_on_pad(w: &World, lot: LotId, m: &mut MeshData, from: (usize, 
     set_on_floor(m, from, &floor, 0.0);
 }
 
+/// Draw something flat over lot `lot`, as if its ground were level at height
+/// 0: it hangs `over` meters above the lot's floor.
+pub(super) fn draw_over_lot(w: &World, lot: LotId, m: &mut MeshData, over: f32, draw: impl FnOnce(&mut MeshData, &nd_sim::Lot)) {
+    let Some(l) = w.lots.get(lot) else { return };
+    let from = (m.positions.len(), m.indices.len());
+    draw(m, l);
+    set_on_pad(w, lot, m, from);
+    m.positions[from.0..].iter_mut().for_each(|p| p[1] += over);
+}
+
 /// [r12-grime] How worn a lot's floor looks: its building's grime (by
 /// age, condition, tier and use), or well worn for unusable ground.
 pub(super) fn lot_wear(w: &World, lot: &nd_sim::Lot, f: LotFill) -> f32 {
@@ -488,14 +498,16 @@ pub(super) fn sync_parks(
     let _t = crate::frame_stats::span("sync_parks");
     let w = &sim.world;
     let rebuild_all = assets.palette_changed || assets.rules_changed || fresh(&sim, Turn::Parks);
-    if state.parks_gate.same((sim.generation, w.lots.version())) && !rebuild_all {
+    if state.parks_gate.same((sim.generation, w.lots.version(), w.ground.version())) && !rebuild_all {
         return;
     }
-    // Drop parks that are gone, built on, or stale.
+    // Drop parks that are gone, built on, or stale ([r46-parks] or whose
+    // ground is another now).
     let mut wanted: HashMap<LotId, u64> = HashMap::new();
     for (id, lot) in w.lots.iter() {
         if let Some(layout) = lot.park.as_ref().filter(|_| is_park_lot(lot)) {
-            wanted.insert(id, park_key(lot, layout));
+            let ground = w.ground.graded.get(&id).map_or(0, |g| g.key());
+            wanted.insert(id, park_key(lot, layout) ^ ground);
         }
     }
     let stale: Vec<LotId> = state.parks.iter().filter(|(id, (key, _))| rebuild_all || wanted.get(id) != Some(key)).map(|(id, _)| *id).collect();
@@ -517,18 +529,29 @@ pub(super) fn sync_parks(
         let extras = Extras { park: Some(layout), overhead: &overhead, live_trees: true, ..Extras::default() };
         let mut geo = generate_building(lot, nd_sim::LandUse::Park, 1, layout.tier, 1.0, seed, &assets.rules, &assets.palette, &extras);
         nd_procgen::climate::snow_cover(&mut geo, assets.palette.snow);
+        // [r46-parks] On a hillside it lies on the one ground of all its lots.
+        let own = nd_procgen::lot_ground::park_floor(w, id);
+        if let Some(floor) = &own {
+            nd_procgen::lot_ground::settle(&mut geo, floor, 0.0);
+        }
         // [r36-ground] Its lawns' tufts, beds' flowers and the leaf litter
         // under its trees, near the camera; worn by the land's value.
         let mut sites = nd_procgen::ground_detail::Sites::default();
         let wear = nd_procgen::weathering::street_grime(w.land_value.at(lot.center));
         nd_procgen::ground_detail::collect(&geo, nd_procgen::ground_detail::Owner { land_use: Some(nd_sim::LandUse::Park), wear, seed }, &mut sites);
-        Some((super::cell_jobs::geometry_meshes(&geo), sites, geo.trees))
+        if own.is_none() && w.relief {
+            sites.lift(|p| super::lift::lie_height(w, p));
+        }
+        Some((super::cell_jobs::geometry_meshes(&geo), sites, geo.trees, own.is_some()))
     });
     for ((id, key), drawn) in todo.into_iter().zip(drawn) {
-        let Some((ready, sites, trees)) = drawn else { continue };
+        let Some((ready, sites, trees, settled)) = drawn else { continue };
         let mut ents = super::mesh_util::spawn_meshes_varied(&mut commands, &mut meshes, &mats, ready, ParkTag);
         ents.extend(super::ground_detail::spawn_sites(&mut commands, sites, ParkTag));
-        ents.extend(super::plants::plant(&mut commands, trees, super::plants::Of::Lots));
+        ents.extend(super::plants::plant(&mut commands, trees, if settled { super::plants::Of::Parks } else { super::plants::Of::Lots }));
+        if settled {
+            ents.iter().for_each(|e| drop(commands.entity(*e).insert(super::lift::Settled)));
+        }
         state.parks.insert(id, (key, ents));
     }
 }
@@ -677,6 +700,9 @@ pub(super) fn sync_vacant(
         let mut sites = nd_procgen::ground_detail::Sites::default();
         let seed = w.config.seed ^ ((k.0 as i64 as u64) << 20) ^ (k.1 as i64 as u64);
         nd_procgen::ground_detail::collect(&geo, nd_procgen::ground_detail::Owner { land_use: None, wear: 0.7, seed }, &mut sites);
+        if w.relief {
+            sites.lift(|p| super::lift::lie_height(w, p));
+        }
         (super::cell_jobs::geometry_meshes(&geo), sites, geo.trees)
     });
     for ((k, (key, _)), (ready, sites, trees)) in todo.into_iter().zip(drawn) {

@@ -7,7 +7,7 @@ use crate::climate::{self, Flora};
 use crate::mesh::MeshData;
 use crate::palette::Palette;
 use crate::surface::{Geometry, Surface};
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use nd_sim::rng_for;
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 use rand::Rng;
@@ -230,39 +230,32 @@ pub fn raise_geometry(geo: &mut Geometry, dy: f32) {
             p[1] += dy;
         }
     }
-    // [r46-estates] Its lamps too: left at the building's own zero, the light
-    // of every lamp post on a lot came from under the ground.
-    for p in geo.pads.iter_mut().chain(geo.lamps.iter_mut()) {
-        p.y += dy;
-    }
+    move_places(geo, |_| dy);
+}
+
+/// All that `geo` keeps beside its meshes up by `up` where it stands.
+/// ([r46-estates] Lamps too: left at the building's own zero, the light of
+/// every lamp post on a lot came from under the ground.)
+pub fn move_places(geo: &mut Geometry, up: impl Fn(Vec2) -> f32) {
+    let raise = |p: &mut Vec3| p.y += up(Vec2::new(p.x, p.z));
+    geo.pads.iter_mut().chain(geo.lamps.iter_mut()).for_each(raise);
     for rig in geo.cranes.iter_mut() {
+        let dy = up(rig.pos);
         raise_geometry(&mut rig.head, dy);
         // [r34-builders] Its sizes for the pick and the cab's glass.
         rig.mast_top += dy;
         rig.cab.y += dy;
     }
-    for s in geo.box_slots.iter_mut() {
-        s.at.y += dy;
-    }
-    for c in geo.parked.iter_mut() {
-        c.at.y += dy;
-    }
-    for t in geo.trees.iter_mut() {
-        t.at.y += dy;
-    }
-    for d in geo.domes.iter_mut() {
-        d.at.y += dy;
-    }
-    for p in geo.people.iter_mut().map(|s| &mut s.at).chain(geo.footholds.iter_mut()) {
-        p.y += dy;
-    }
+    geo.box_slots.iter_mut().for_each(|s| raise(&mut s.at));
+    geo.parked.iter_mut().for_each(|c| raise(&mut c.at));
+    geo.trees.iter_mut().for_each(|t| raise(&mut t.at));
+    geo.domes.iter_mut().for_each(|d| raise(&mut d.at));
+    geo.people.iter_mut().map(|s| &mut s.at).chain(geo.footholds.iter_mut()).for_each(raise);
     for rig in geo.games.iter_mut() {
-        raise_geometry(&mut rig.pitch, dy);
-        for s in rig.stands.iter_mut().chain(rig.players.iter_mut()).chain(rig.outside.iter_mut()) {
-            s.at.y += dy;
-        }
-        for s in rig.slots.iter_mut() {
-            s.0.y += dy;
-        }
+        // (A pitch is level.)
+        let middle = rig.pitch.parts.iter().find_map(|m| m.positions.first()).map_or(Vec2::ZERO, |p| Vec2::new(p[0], p[2]));
+        raise_geometry(&mut rig.pitch, up(middle));
+        rig.stands.iter_mut().chain(rig.players.iter_mut()).chain(rig.outside.iter_mut()).for_each(|s| raise(&mut s.at));
+        rig.slots.iter_mut().for_each(|s| raise(&mut s.0));
     }
 }

@@ -7,7 +7,7 @@ use super::*;
 use crate::districts::Look;
 use crate::housing::layout::{self, Piece};
 use crate::housing::garden_ways;
-use crate::landscape::{Footing, Garden, Grade, GradedPlot};
+use crate::landscape::{Footing, Garden, Grade, GradedPlot, Skin};
 
 /// What may stand on the ground a developer takes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -392,7 +392,7 @@ impl World {
         for (bid, b) in self.buildings.iter().filter(|(_, b)| b.plot.housing.is_some()) {
             let Some((id, e, p)) = self.housing_of(bid).filter(|(_, e, _)| !e.design.plan.is_house()) else { continue };
             if let Some(block) = e.blocks.get((p.no as usize).wrapping_sub(1)) {
-                let g = by.entry(id).or_insert_with(|| Garden { footings: Vec::new(), ways: garden_ways(e.walk, e.gate) });
+                let g = by.entry(id).or_insert_with(|| Garden { ways: garden_ways(e.walk, e.gate), ..Garden::default() });
                 g.footings.push(Footing { lot: b.lot, at: block.at, facing: block.facing, half: e.design.half });
             }
         }
@@ -414,9 +414,9 @@ impl World {
         let half = s.plan.fit().half;
         let lots: Vec<(Lot, &SitePlot)> = s.plots.iter().filter_map(|p| Some((self.estate_lot(&p.plot, LandUse::Residential, p.outlook()).ok()?, p))).collect();
         let level = |l: &Lot| crate::landscape::lot_pad(&self.roads, &self.road_z, &self.road_inner, l, &self.landscape);
-        let plots: Vec<GradedPlot> = lots.iter().map(|(l, p)| GradedPlot { outline: &l.polygon, footing: Footing { lot: LotId::default(), at: p.at, facing: p.facing, half }, level: level(l) }).collect();
-        let streets: Vec<_> = plots.iter().flat_map(|p| crate::landscape::street_edges_with(&self.roads, &self.road_z, &self.road_inner, p.outline)).collect();
-        Grade::of(&plots, &garden_ways(s.walk, s.gate), &streets, None)
+        let plots: Vec<GradedPlot> = lots.iter().map(|(l, p)| GradedPlot { outline: &l.polygon, footing: Some(Footing { lot: LotId::default(), at: p.at, facing: p.facing, half }), level: level(l) }).collect();
+        let streets = plots.iter().flat_map(|p| crate::landscape::street_edges_with(&self.roads, &self.road_z, &self.road_inner, p.outline, false)).collect();
+        Grade::of(&Skin { plots, ways: &garden_ways(s.walk, s.gate), streets, ..Skin::default() }, None)
     }
 
     /// Do the homes on `s` pay for what stands there today? Sold for what

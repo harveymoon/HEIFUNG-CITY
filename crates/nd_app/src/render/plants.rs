@@ -46,6 +46,9 @@ pub(super) enum Of {
     /// The parks' and vacant lots', drawn over level ground and laid on the
     /// land here, as their meshes are (`lift`).
     Lots,
+    /// [r46-parks] Those of a park on the ground all its lots share, set on
+    /// that with the rest of its drawing.
+    Parks,
 }
 
 /// The plants of one thing drawn.

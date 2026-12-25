@@ -217,9 +217,12 @@ pub struct Ground {
     /// [r5-hillside] Lots stepped down (or up) the hill onto a second pad
     /// behind the first (`PadStep`), by lot.
     pub steps: std::collections::HashMap<LotId, PadStep>,
-    /// [r46-estates] The plots of housing estates, each with the one ground
-    /// it shares with the others ([`Grade`]).
+    /// [r46-estates] The plots of housing estates and [r46-parks] the lots of
+    /// parks on a hillside, each with the one ground it shares with the others
+    /// ([`Grade`]).
     pub graded: std::collections::HashMap<LotId, std::sync::Arc<Grade>>,
+    /// What these grounds were graded over ([`gardens_key`]).
+    pub gardens: u64,
     /// Bridge decks: ends, half width (with the pavement), end heights.
     /// Underpass decks are among them, so what drives over one stays up.
     pub decks: Vec<(Vec2, Vec2, f32, f32, f32)>,
@@ -988,10 +991,9 @@ impl Ground {
     /// `prev`, or it was graded on another landscape or raster, or the
     /// ways out past the raster changed.
     ///
-    /// [r46-estates] `estates`: plots graded as one piece of ground, each
-    /// list the buildings on one.
+    /// [r46-estates] `gardens`: lots graded as one piece of ground.
     #[allow(clippy::too_many_arguments)]
-    pub fn build_from(prev: Option<&Ground>, land_version: u64, land: &Landscape, roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>, half: f32, last: &[LotId], pad_at: &std::collections::HashMap<LotId, f32>, estates: &[Garden]) -> Ground {
+    pub fn build_from(prev: Option<&Ground>, land_version: u64, land: &Landscape, roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>, half: f32, last: &[LotId], pad_at: &std::collections::HashMap<LotId, f32>, gardens: &[Garden]) -> Ground {
         #[cfg(feature = "profile")]
         let _g_pads = crate::prof::Guard::new("gb.pads");
         let mut pads = std::collections::HashMap::new();
@@ -1016,9 +1018,9 @@ impl Ground {
         }
         let mut floors = Ground { pads, steps, ..Default::default() };
         if !land.is_flat() {
-            floors.grade_estates(estates, prev, roads, node_z, inner, lots);
+            floors.grade_gardens(gardens, prev, (land, land_version), roads, node_z, inner, lots);
         }
-        let Ground { pads, steps, graded, .. } = floors;
+        let Ground { pads, steps, graded, gardens, .. } = floors;
         #[cfg(feature = "profile")]
         let _g_decks = crate::prof::Guard::new("gb.decks");
         let mut decks: Vec<(Vec2, Vec2, f32, f32, f32)> = roads
@@ -1069,7 +1071,7 @@ impl Ground {
         if land.is_flat() {
             // No raster: the flat map's ground is level, and a way below
             // it runs out of sight.
-            return Ground { half, n: 0, h: Vec::new(), fix: Vec::new(), pads, steps, graded, decks, underpasses, bridge_decks, outer: Vec::new(), outer_index: Vec::new(), retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
+            return Ground { half, n: 0, h: Vec::new(), fix: Vec::new(), pads, steps, graded, gardens, decks, underpasses, bridge_decks, outer: Vec::new(), outer_index: Vec::new(), retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
         }
         let n = (half * 2.0 / GROUND_CELL) as usize + 1;
         let at = |i: usize, j: usize| Vec2::new(-half + i as f32 * GROUND_CELL, -half + j as f32 * GROUND_CELL);
@@ -1353,7 +1355,7 @@ impl Ground {
                     h[k] = smoothed_height(n, k, &fix, raw);
                     gfix[k] = fix[k];
                 }
-                let mut g = Ground { half, n, h, fix: gfix, pads, steps, graded, decks, underpasses, bridge_decks, outer, outer_index, retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
+                let mut g = Ground { half, n, h, fix: gfix, pads, steps, graded, gardens, decks, underpasses, bridge_decks, outer, outer_index, retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
                 if KEEP_WATER_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
                     for &k in &cells {
                         keep_water_open_at(land, n, half, k, &mut g.fix, &natural, &mut g.h);
@@ -1371,7 +1373,7 @@ impl Ground {
                 #[cfg(feature = "profile")]
                 let _g_finish = crate::prof::Guard::new("gb.finish");
                 keep_water_open(land, n, half, &mut fix, &natural, &mut h);
-                let mut g = Ground { half, n, h, fix, pads, steps, graded, decks, underpasses, bridge_decks, outer, outer_index, retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
+                let mut g = Ground { half, n, h, fix, pads, steps, graded, gardens, decks, underpasses, bridge_decks, outer, outer_index, retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default(), grade: None };
                 crate::prof!("gb.blend", g.blend_into_outer(land));
                 g.grade = Some(std::sync::Arc::new(GradeState { landscape: land_version, half: half.to_bits(), n, natural, seeds, lo: glo, hi: ghi, outer: g.outer.clone(), reach: f32::INFINITY }));
                 g

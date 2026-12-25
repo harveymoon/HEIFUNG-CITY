@@ -65,15 +65,16 @@ fn drawn(w: &World, styles: &StyleBook, id: BuildingId) -> Geometry {
 /// The ground estate `id` would share on a hillside: along the rows it climbs
 /// 2 in 100, and the street behind lies some two meters over the one in front.
 fn hill(w: &World, id: HousingId) -> (Arc<Grade>, impl Fn(BuildingId) -> f32) {
-    use nd_sim::landscape::{Footing, GradedPlot, StreetEdge};
+    use nd_sim::landscape::{Footing, GradedPlot, Skin};
     let e = &w.estate.housing[id];
     let f = Frame::along_street(e.blocks[0].facing);
     let z = move |p: Vec2| 10.0 + f.to_local(p).dot(Vec2::new(0.02, 0.03));
     let lots: Vec<(&Lot, &Block)> = e.blocks.iter().map(|b| (&w.lots[w.buildings[b.building.unwrap()].lot], b)).collect();
-    let plots: Vec<GradedPlot> = lots.iter().map(|(l, b)| GradedPlot { outline: &l.polygon, footing: Footing { lot: nd_sim::LotId::default(), at: b.at, facing: b.facing, half: e.design.half }, level: z(l.entrance()) }).collect();
-    let streets: Vec<StreetEdge> = lots.iter().flat_map(|(l, _)| nd_sim::zoning::street_edges(&l.polygon, &w.roads)).map(|e| e.map(|p| (p, z(p)))).collect();
+    let plots = lots.iter().map(|(l, b)| GradedPlot { outline: &l.polygon, footing: Some(Footing { lot: nd_sim::LotId::default(), at: b.at, facing: b.facing, half: e.design.half }), level: z(l.entrance()) }).collect();
+    let streets = lots.iter().flat_map(|(l, _)| nd_sim::zoning::street_edges(&l.polygon, &w.roads)).map(|e| e.map(|p| (p, z(p)))).collect();
     let doors: std::collections::BTreeMap<BuildingId, f32> = lots.iter().map(|(l, b)| (b.building.unwrap(), z(l.entrance()))).collect();
-    (Grade::of(&plots, &nd_sim::housing::garden_ways(e.walk, e.gate), &streets, None), move |b| doors[&b])
+    let ways = nd_sim::housing::garden_ways(e.walk, e.gate);
+    (Grade::of(&Skin { plots, ways: &ways, streets, ..Skin::default() }, None), move |b| doors[&b])
 }
 
 /// [`drawn`], on a ground the estate's plots share.

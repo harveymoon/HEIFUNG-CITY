@@ -90,15 +90,7 @@ impl World {
         for b in self.buildings.values_mut().filter(|b| b.demolition.is_none() && b.plot.housing.is_some_and(|p| !housing.contains_key(p.estate))) {
             b.plot.housing = None;
         }
-        self.level_housing();
-    }
-
-    /// The ground graded again where plots joined an estate's or left it (its
-    /// block gone, a plot is level with its own street like any other).
-    fn level_housing(&mut self) {
-        let plots: std::collections::BTreeSet<LotId> = self.housing_gardens().iter().flat_map(|g| &g.footings).map(|f| f.lot).collect();
-        if !self.landscape.is_flat() && (plots.len() != self.ground.graded.len() || plots.iter().any(|l| !self.ground.graded.contains_key(l))) {
-            self.rebuild_ground();
-        }
+        // (Its block gone, a plot is level with its own street like any other.)
+        self.level_gardens();
     }
 }

@@ -146,11 +146,7 @@ fn park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         tier,
         lot,
         open_edges,
-        path_width: match tier {
-            Tier::Low => 1.6,
-            Tier::Mid => 2.0,
-            Tier::High => 2.4,
-        },
+        path_width: nd_sim::park::path_width(tier),
         overhead: &c.overhead,
         yard: layout.car_park.as_ref(),
     };

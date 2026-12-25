@@ -20,6 +20,10 @@ pub(super) struct Lifted {
     pub(super) lift: f32,
 }
 
+/// [r46-parks] Drawn at its height in the world: `lift_spawned` leaves it.
+#[derive(Component)]
+pub(super) struct Settled;
+
 /// [footbridge] The height of the raised way (elevated path, viaduct,
 /// bridge) a walker or rider is going along this frame, if any
 /// (`World::walker_way_height`): `lift_movers` puts them on it, and with
@@ -47,6 +51,7 @@ pub(super) fn lift_spawned(
         (
             Or<(Added<LotsTag>, Added<PreviewTag>, Added<ParkTag>, Added<VacantTag>, Added<OverlayTag>, Added<PathsTag>, Added<WalkNetTag>, Added<TransitTag>, Added<ScatterTag>, Added<RingPreviewTag>, Added<TollTag>)>,
             Without<SignalTag>,
+            Without<Settled>,
         ),
     >,
     mut signals: Query<&mut Transform, Added<SignalTag>>,

@@ -202,7 +202,7 @@ fn the_plots_of_an_estate_share_one_ground() {
                 }
             }
         }
-        for e in crate::landscape::street_edges_with(&w.roads, &w.road_z, &w.road_inner, &poly) {
+        for e in crate::landscape::street_edges_with(&w.roads, &w.road_z, &w.road_inner, &poly, false) {
             for t in [0.2, 0.5, 0.8] {
                 let (p, z) = (e[0].0.lerp(e[1].0, t), e[0].1 + (e[1].1 - e[0].1) * t);
                 // (Between two points of the grid it leaves it by a hand or two.)

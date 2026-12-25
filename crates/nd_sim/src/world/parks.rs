@@ -7,6 +7,7 @@ use super::*;
 use crate::parks::{self as pk, ParkState};
 use crate::services::ServiceKind;
 use crate::buildings::Construction;
+use crate::landscape::{Garden, LevelSpot, LevelWay};
 use std::collections::BTreeMap;
 
 impl World {
@@ -122,11 +123,32 @@ impl World {
     /// migration both call this.
     pub(super) fn plan_park_grounds(&mut self) {
         let links: Vec<Vec2> = self.path_links.links.iter().map(|l| l.pos).collect();
-        crate::park::plan_parks_wild(&mut self.lots, &self.land_value, &links, &self.parks.preserves);
+        crate::park::plan_parks_wild(&mut self.lots, &self.land_value, &links, &self.parks.preserves, Some(&*self.landscape));
         crate::nature_park::plan_nature_parks(&mut self.lots, &self.landscape);
         self.sync_park_bays();
         self.plan_attraction_grounds();
         self.relayout_national_parks();
+    }
+
+    /// [r46-parks] What the ground of each park is graded over: its lots, the
+    /// paths across them, and all that stands level. (A beach has its own
+    /// ground, and a nature park lies on the land as it is.)
+    pub(in crate::world) fn park_gardens(&self) -> Vec<Garden> {
+        let mut by: BTreeMap<LotId, Garden> = BTreeMap::new();
+        for (id, l) in self.lots.iter().filter(|(_, l)| l.land_use == LandUse::Park && !l.shore.beach && !l.shore.nature && l.polygon.len() >= 3) {
+            let Some(p) = l.park.as_ref().filter(|p| p.nature.is_none()) else { continue };
+            // (Not under something else of the city's.)
+            if l.building.and_then(|b| self.buildings.get(b)).is_some_and(|b| b.lot != id || b.land_use != LandUse::Park || b.service.is_some()) {
+                continue;
+            }
+            let g = by.entry(p.cluster.unwrap_or(id)).or_default();
+            g.park.push(id);
+            let half = crate::park::path_width(p.tier) * 0.5;
+            g.ways.extend(p.paths.iter().flat_map(|w| w.windows(2)).map(|e| LevelWay { ends: [e[0], e[1]], half }));
+            g.spots.extend(p.features.iter().filter(|f| !f.kind.follows_ground()).map(|f| LevelSpot::Round(f.pos, f.radius)));
+            g.spots.extend(p.car_park.iter().filter(|c| c.own).map(|c| LevelSpot::Shaped(c.outline.to_vec())));
+        }
+        by.into_values().collect()
     }
 
     /// [r37-wild] (item 15) What kind of park `anchor`'s park is: the
@@ -880,6 +902,47 @@ mod tests {
         assert_eq!(s.lots.len(), park_lots.len(), "the city counts the whole park");
         assert_eq!(s.name, name);
         assert!((s.area - park_lots.iter().map(|l| w.lots[*l].area()).sum::<f32>()).abs() < 1.0);
+    }
+
+    /// [r46-parks] On a hillside the lots of a park are one ground: every lot
+    /// of it, level under what has to stand level, and made anew with the park.
+    #[test]
+    fn a_park_on_a_hillside_is_one_ground() {
+        let landscape = crate::landscape::LandscapeParams { relief: 1.0, ..Default::default() };
+        let mut w = World::new(WorldConfig { landscape, ..Default::default() });
+        w.economy.treasury = 1.0e8;
+        for k in 0..4 {
+            let y = k as f32 * 220.0 - 330.0;
+            w.add_road(&[Vec2::new(-500.0, y), Vec2::new(500.0, y)], 1, 1);
+            w.add_zone(vec![Vec2::new(-460.0, y + 6.0), Vec2::new(460.0, y + 6.0), Vec2::new(460.0, y + 100.0), Vec2::new(-460.0, y + 100.0)], LandUse::Park);
+        }
+        let gardens = w.park_gardens();
+        assert!(!gardens.is_empty() && w.ground.gardens == crate::landscape::gardens_key(&w.gardens()), "the ground is that of the parks as they lie");
+        let graded: Vec<&Garden> = gardens.iter().filter(|g| g.park.iter().any(|l| w.ground.graded.contains_key(l))).collect();
+        assert!(!graded.is_empty(), "a park on a slope");
+        let mut spots = 0;
+        for g in &graded {
+            let grade = &w.ground.graded[&g.park[0]];
+            assert!(g.park.iter().all(|l| w.ground.graded[l].key() == grade.key()), "one ground");
+            for s in &g.spots {
+                let LevelSpot::Round(at, r) = s else { continue };
+                let around: Vec<f32> = (0..12).map(|k| *at + Vec2::from_angle(k as f32 * 0.5236) * (r * 0.95)).filter(|p| g.park.iter().any(|l| point_in_polygon(*p, &w.lots[*l].polygon) && crate::geom::distance_to_outline(*p, &w.lots[*l].polygon) > 2.0)).map(|p| grade.at(p)).collect();
+                let (lo, hi) = around.iter().fold((f32::MAX, f32::MIN), |(lo, hi), z| (lo.min(*z), hi.max(*z)));
+                assert!(around.is_empty() || hi - lo < 0.02, "what stands at {at} leans by {}", hi - lo);
+                spots += !around.is_empty() as usize;
+            }
+        }
+        assert!(spots > 4, "{spots} things that stand level");
+        // Something else in it, or one lot less, and its ground is made anew.
+        let (lot, before) = (graded[0].park[0], w.ground.graded[&graded[0].park[0]].key());
+        let f = w.lots[lot].park.as_mut().unwrap();
+        f.features.push(crate::park::ParkFeatureSlot { kind: crate::park::ParkFeature::Fountain, pos: f.paths[0][0], radius: 3.0, heading: 0.0 });
+        w.level_gardens();
+        assert_ne!(w.ground.graded[&lot].key(), before);
+        // On level land it is as level as ever.
+        let mut flat = deep_park();
+        flat.level_gardens();
+        assert!(flat.ground.graded.is_empty());
     }
 
     #[test]
