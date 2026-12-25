@@ -575,12 +575,10 @@ impl World {
     }
 
     /// [r45-crowd] Does the leg `from`..`to` of a way in `mode` run along the
-    /// ground, whatever else runs over it or under it? Then whoever is on it is
-    /// not over it (`level_over_ground`), but for a hand or two.
+    /// ground, though something else runs over it or under it (`leg_is_plain`:
+    /// nothing does)? Then whoever is on it is not over it
+    /// (`level_over_ground`), but for a hand or two.
     pub(super) fn leg_at_grade(&self, mode: TravelMode, from: Vec2, to: Vec2) -> bool {
-        if self.leg_is_plain(from, to, super::pedestrians::PLAIN_REACH) {
-            return true;
-        }
         let n = (from.distance(to) / 8.0).ceil().clamp(1.0, 24.0) as usize;
         self.walk.level_at_node(from) == 0.0
             && self.walk.level_at_node(to) == 0.0

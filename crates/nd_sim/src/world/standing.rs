@@ -38,8 +38,14 @@ const CONTRA_CLEAR: f32 = 0.5;
 const KNOT: f32 = 6.5;
 const BEYOND: f32 = 16.5;
 const FAR_LOOK: f32 = 28.0;
+/// No lot further off than this has a say in the room beside a leg of a walk,
+/// or in the places of a spot, meters.
+const BESIDE_A_LEG: f32 = 6.0;
+const ABOUT_A_SPOT: f32 = 2.0 * FAR_LOOK + 2.0;
 /// Most spots whose places are kept (they are found again when needed).
 const SPOTS_KEPT: usize = 6000;
+/// Most lots built on or cleared before everything is found afresh.
+const CHANGES_KEPT: usize = 1000;
 /// Most legs of walks, and of rides, whose room is kept.
 const LEGS_KEPT: usize = 1 << 16;
 
@@ -213,6 +219,8 @@ struct Table {
     looked: usize,
     good: Vec<Vec2>,
     tight: Vec<Vec2>,
+    /// As in `Places::changes`.
+    seen: usize,
 }
 
 impl Table {
@@ -281,15 +289,29 @@ pub(crate) struct Places {
     /// stairs (`Stair::footprint`).
     lots: Vec<LotId>,
     lot_grid: Grid,
+    /// Which of those lots are built on; and the bounds of each that was built
+    /// on or cleared since they were found. Whatever is kept here comes with
+    /// how many of these it has seen: it holds as long as none of the rest is
+    /// near it (`Places::holds`).
+    built: Vec<bool>,
+    changes: Vec<(Vec2, Vec2)>,
     steps: Vec<(Vec2, Vec2, f32)>,
     step_grid: Grid,
     /// The room either side of a leg of a walk (`World::walk_room`), by its
     /// ends.
-    rooms: FastMap<[u32; 4], WalkLeg>,
+    rooms: FastMap<[u32; 4], (WalkLeg, usize)>,
     /// The legs ridden (`World::ride_leg`), by their ends and the plan.
     rides: FastMap<u64, RideLeg>,
     /// Where each of those who stand was last found to stand well.
-    well: slotmap::SecondaryMap<CitizenId, Vec2>,
+    well: slotmap::SecondaryMap<CitizenId, (Vec2, usize)>,
+}
+
+impl Places {
+    /// Was nothing built or cleared within `by` of the box from `a` to `b` but
+    /// for the first `seen` of the changes?
+    fn holds(&self, seen: usize, a: Vec2, b: Vec2, by: f32) -> bool {
+        self.changes.get(seen..).is_some_and(|new| !new.iter().any(|c| crate::geom::boxes_overlap(*c, (a.min(b), a.max(b)), by)))
+    }
 }
 
 impl World {
@@ -304,20 +326,7 @@ impl World {
         let mut p = std::mem::take(&mut self.peds.places);
         let key = self.places_key();
         if p.key != key || (p.lots.is_empty() && !self.lots.is_empty()) {
-            if (p.key.0, p.key.1, p.key.2) != (key.0, key.1, key.2) || p.lots.is_empty() {
-                p.lots = self.lots.keys().collect();
-                p.lot_grid = Grid::new(24.0, self.lots.values().map(|l| crate::geom::bounds(&l.polygon)));
-                p.steps = self.walk.footbridges.iter().flat_map(|f| &f.stairs).filter_map(|s| s.footprint()).collect();
-                p.step_grid = Grid::new(24.0, p.steps.iter().map(|s| (s.1, s.1)));
-            }
-            // (A ride keeps to the road, whatever is built beside it.)
-            if (p.key.0, p.key.1) != (key.0, key.1) {
-                p.rides.clear();
-            }
-            p.key = key;
-            p.tables.clear();
-            p.rooms.clear();
-            p.well.clear();
+            self.look_again(&mut p, key);
         }
         if p.tables.len() > SPOTS_KEPT {
             p.tables.clear();
@@ -327,6 +336,40 @@ impl World {
             p.rides.clear();
         }
         p
+    }
+
+    /// The city has changed since the places were found: forget those it may
+    /// have changed. All of them; but when it is only that something was built
+    /// or cleared (in a growing city that is every few minutes), those near the
+    /// lots it was on, when they are asked for (`Places::holds`). A ride keeps
+    /// to the road, whatever is built beside it.
+    fn look_again(&self, p: &mut Places, key: (u64, u64, usize, usize)) {
+        let built = |id: &LotId| self.lots.get(*id).is_some_and(|l| l.building.is_some());
+        let before = p.changes.len();
+        if (p.key.0, p.key.1, p.key.2) == (key.0, key.1, key.2) && !p.lots.is_empty() {
+            for (id, was) in p.lots.iter().zip(&mut p.built) {
+                let now = built(id);
+                if std::mem::replace(was, now) != now {
+                    p.changes.extend(self.lots.get(*id).map(|l| crate::geom::bounds(&l.polygon)));
+                }
+            }
+        } else {
+            p.lots = self.lots.keys().collect();
+            p.built = p.lots.iter().map(built).collect();
+            p.lot_grid = Grid::new(24.0, self.lots.values().map(|l| crate::geom::bounds(&l.polygon)));
+            p.steps = self.walk.footbridges.iter().flat_map(|f| &f.stairs).filter_map(|s| s.footprint()).collect();
+            p.step_grid = Grid::new(24.0, p.steps.iter().map(|s| (s.1, s.1)));
+        }
+        if (p.key.0, p.key.1) != (key.0, key.1) {
+            p.rides.clear();
+        }
+        p.key = key;
+        if p.changes.len() == before || p.changes.len() > CHANGES_KEPT {
+            p.changes.clear();
+            p.tables.clear();
+            p.rooms.clear();
+            p.well.clear();
+        }
     }
 
     fn lots_in<'a>(&'a self, places: &Places, lo: Vec2, hi: Vec2) -> Vec<&'a Lot> {
@@ -481,14 +524,14 @@ impl World {
             _ => KNOT,
         };
         let ground = if matches!(shape, Shape::Own(_)) { Ground::default() } else { self.standing_ground(places, at, reach, level, !matches!(spot, Spot::Out(_))) };
-        let mut table = Table { at, level, shape, ground, looked: 0, good: Vec::new(), tight: Vec::new() };
+        let mut table = Table { at, level, shape, ground, looked: 0, good: Vec::new(), tight: Vec::new(), seen: 0 };
         // No room at all to stand there (the middle of a wide road, a pond, a
         // yard): around the nearest place that has.
         if matches!(spot, Spot::Around(..)) && !table.more(self) && table.tight.is_empty() {
             let far = self.standing_ground(places, at, FAR_LOOK, level, true);
             let ring = |k: usize| (0..8 + 4 * k).map(move |i| at + Vec2::from_angle(std::f32::consts::TAU * i as f32 / (8 + 4 * k) as f32) * (6.0 + 3.0 * k as f32));
             if let Some(p) = (0..8).flat_map(ring).find(|p| far.look(self, *p) == Look::Good) {
-                table = Table { at: p, level, shape: Shape::Knot(knot()), ground: self.standing_ground(places, p, KNOT, level, true), looked: 0, good: Vec::new(), tight: Vec::new() };
+                table = Table { at: p, level, shape: Shape::Knot(knot()), ground: self.standing_ground(places, p, KNOT, level, true), looked: 0, good: Vec::new(), tight: Vec::new(), seen: 0 };
             }
         }
         Some(table)
@@ -497,8 +540,10 @@ impl World {
     /// Work with the places of `spot` (None: it has none, a stop taken away).
     fn with_table<T>(&mut self, spot: Spot, f: impl FnOnce(&World, &mut Table) -> T) -> Option<T> {
         let mut places = self.take_places();
-        let table = places.tables.remove(&spot).or_else(|| self.table_of(&places, spot));
+        let kept = places.tables.remove(&spot).filter(|t| places.holds(t.seen, t.at, t.at, ABOUT_A_SPOT));
+        let table = kept.or_else(|| self.table_of(&places, spot));
         let out = table.map(|mut t| {
+            t.seen = places.changes.len();
             let out = f(self, &mut t);
             places.tables.insert(spot, t);
             out
@@ -567,30 +612,38 @@ impl World {
     }
 
     /// What the leg `a` to `b` of a walk is like, kept: every walker of the
-    /// day comes by.
-    pub(super) fn walk_leg(&mut self, a: Vec2, b: Vec2) -> WalkLeg {
+    /// day comes by. (But when it is their `own`, from where they stand.)
+    pub(super) fn walk_leg(&mut self, a: Vec2, b: Vec2, own: bool) -> WalkLeg {
         let k = [a.x.to_bits(), a.y.to_bits(), b.x.to_bits(), b.y.to_bits()];
-        if let Some(leg) = self.peds.places.rooms.get(&k).filter(|_| self.peds.places.key == self.places_key()) {
+        let kept = &self.peds.places;
+        if let Some((leg, _)) = kept.rooms.get(&k).filter(|x| !own && kept.key == self.places_key() && kept.holds(x.1, a, b, BESIDE_A_LEG)) {
             return *leg;
         }
         let mut places = self.take_places();
         let (lo, hi) = self.walk_room(a, b);
-        let leg = (self.between_buildings(&places, a, b, lo, hi), self.leg_at_grade(TravelMode::Walk, a, b));
-        places.rooms.insert(k, leg);
+        let level = self.leg_is_plain(a, b, super::pedestrians::PLAIN_REACH) || self.leg_at_grade(TravelMode::Walk, a, b);
+        let leg = (self.between_buildings(&places, a, b, lo, hi), level);
+        if !own {
+            places.rooms.insert(k, (leg, places.changes.len()));
+        }
         self.peds.places = places;
         leg
     }
 
     /// The same of a ride.
-    pub(super) fn ride_leg(&mut self, a: Vec2, b: Vec2) -> RideLeg {
+    pub(super) fn ride_leg(&mut self, a: Vec2, b: Vec2, own: bool) -> RideLeg {
         let k = [a.x, a.y, b.x, b.y].into_iter().fold(self.plan_version, |h, v| crate::hash::mix(h, v.to_bits() as u64));
-        if let Some(leg) = self.peds.places.rides.get(&k).filter(|_| self.peds.places.key == self.places_key()) {
+        let kept = &self.peds.places;
+        if let Some(leg) = kept.rides.get(&k).filter(|_| !own && kept.key == self.places_key()) {
             return *leg;
         }
-        let mut places = self.take_places();
-        let leg = RideLeg { plain: self.leg_is_plain(a, b, super::pedestrians::PLAIN_REACH), level: self.leg_at_grade(TravelMode::Bike, a, b), walked: self.leg_on_walk_graph(a, b), parked: self.beside_parked_cars(a, b) };
-        places.rides.insert(k, leg);
-        self.peds.places = places;
+        let plain = self.leg_is_plain(a, b, super::pedestrians::PLAIN_REACH);
+        let leg = RideLeg { plain, level: plain || self.leg_at_grade(TravelMode::Bike, a, b), walked: self.leg_on_walk_graph(a, b), parked: self.beside_parked_cars(a, b) };
+        if !own {
+            let mut places = self.take_places();
+            places.rides.insert(k, leg);
+            self.peds.places = places;
+        }
         leg
     }
 
@@ -692,6 +745,7 @@ impl World {
     /// place of what they wait at. After everyone has moved.
     pub(super) fn step_standing(&mut self, mut ids: Vec<CitizenId>) {
         crate::prof_scope!("step_standing");
+        self.peds.places = self.take_places();
         ids.sort_unstable();
         ids.dedup();
         // Who is where they are for a reason of their own: hurt and lying in
@@ -713,10 +767,12 @@ impl World {
                 _ => 0.0,
             };
             let clear = self.peds.room.nobody_stands(pos, level, me);
-            let well = clear && (self.peds.places.well.get(id) == Some(&pos) || setting_off || self.with_table(spot, |w, t| t.holds(w, pos)).unwrap_or(true));
+            let found = self.peds.places.well.get(id).is_some_and(|w| w.0 == pos && self.peds.places.holds(w.1, pos, pos, ABOUT_A_SPOT));
+            let well = clear && (found || setting_off || self.with_table(spot, |w, t| t.holds(w, pos)).unwrap_or(true));
+            let seen = self.peds.places.changes.len();
             if well {
-                if !setting_off {
-                    self.peds.places.well.insert(id, pos);
+                if !setting_off && !found {
+                    self.peds.places.well.insert(id, (pos, seen));
                 }
                 self.peds.room.stand(id, pos, level);
                 continue;
@@ -727,7 +783,7 @@ impl World {
             let faces = self.faces(spot, at);
             self.peds.room.stand(id, at, level);
             if !setting_off {
-                self.peds.places.well.insert(id, at);
+                self.peds.places.well.insert(id, (at, seen));
             }
             let c = &mut self.citizens[id];
             c.pos = at;

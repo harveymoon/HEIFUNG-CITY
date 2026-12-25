@@ -186,7 +186,7 @@ fn candidates(w: &World) {
     let pal = Palette::default();
     let anchors: Vec<glam::Vec2> = w.box_depots().into_iter().filter(|d| !matches!(d.1, nd_sim::world::DepotKind::Yard | nd_sim::world::DepotKind::Scrap)).map(|d| d.2).collect();
     for (id, b) in w.buildings.iter() {
-        let Some(z) = b.business.as_ref() else { continue };
+        let Some(z) = b.business() else { continue };
         if b.land_use != nd_sim::LandUse::Industrial || !(z.closed || z.broke_days > 0 || z.losing_days(5) >= 3) {
             continue;
         }

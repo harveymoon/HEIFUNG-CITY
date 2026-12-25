@@ -140,3 +140,34 @@ materials are the city's own (`world/builders.rs`).
 
 There is no switch for small towns and nothing is rolled: a big city has families looking for a home
 every day, a small town that stops growing has none.
+
+## Forty days with and without estates (2026-12-24)
+
+Headless runs of the same city on main and on this branch, at day 40. Cities where no estate can
+start run exactly as on main, figure for figure.
+
+| city | people | homes | standing free | treasury, $M | mood, last ten days | moved out by builders | left town | estates started, finished, stopped, went on | their plots, of the city and of the district |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| hk_d40 | 39,076, now 38,769 | 18,662, 19,529 | 1,530, 2,595 | 23.23, 23.27 | 0.26, 0.28 | 3,491, 4,097 | 2,234, 2,304 | 2, 0, 0, 0 | 1.5%, 18.3% |
+| hk_d10, blas62, dc2_d68 | the same | | | | | | | none | |
+| new town 1, Kowloon | 15,209, now 14,713 | 9,660, 9,677 | 3,219, 3,537 | 5.22, 5.44 | 0.25, 0.23 | 937, 561 | 34, 49 | 2, 1, 0, 0 | 8.0%, 8.2% |
+| new town 2, Kowloon | 14,702, 14,257 | 9,924, 9,872 | 3,740, 3,869 | 5.23, 5.21 | 0.19, 0.24 | 997, 862 | 145, 202 | 2, 0, 2, 1 | 6.8%, 7.0% |
+| new town 5, Kowloon | 14,435, 13,013 | 10,272, 10,108 | 4,202, 4,614 | 5.27, 5.04 | 0.17, 0.29 | 2, 3 | 243, 280 | 1, 1, 0, 0 | 3.6%, 3.7% |
+| new town 3, Suburban | 8,732, 9,174 | 3,388, 3,646 | 11, 0 | 4.39, 4.46 | 0.47, 0.51 | 472, 474 | 74, 95 | 3, 3, 0, 0 | 2.1%, 2.1% |
+| new town 4, Lantern | 12,244, 12,750 | 5,387, 5,423 | 197, 13 | 5.17, 5.15 | 0.31, 0.31 | 577, 314 | 615, 637 | 2, 2, 0, 0 | 1.8%, 1.9% |
+
+- hk_d10 has no open ground and 160 homes free: nobody who lives where an estate could go would find
+  another home, so nobody signs. blas62 and dc2_d68 have no ground for four equal plots.
+- A new town grows by chance as much as by plan, and the smallest change deals it other cards: over the
+  five of them people come to 0.99 of main's, the treasury to 1.00.
+- hk_d40 signed for two on streets of old tenements in days 22 to 24: four towers of 29 floors and six of
+  24, 1,526 homes. At day 40 the first two towers of either stood, 602 homes, and half of them were lived
+  in after three days. Cars that stand stuck (mean of the last ten days): 13.8 on main, 6.3 here, 15.8 in a
+  run with slightly other numbers: that swings by itself.
+- A site stopped in one of the three Kowloon towns (new town 2, "Twice-Lucky Kettle Gardens": four slabs,
+  320 homes, on day 29 with 3,500 homes free in town; it went on on day 34 and stopped again on day 38).
+  Counted over many towns by a model with the same rules, one small-town estate in seven stops at some
+  time, and none in a city that is short of homes.
+- Time of a tick at day 40, both builds at the same moment, four turns on hk_d10: 0.998 of main's,
+  processor time 1.005. The look for ground takes 0.03 to 3 ms where plots are open; on old streets, one
+  night in ten, 4 to 51 ms.

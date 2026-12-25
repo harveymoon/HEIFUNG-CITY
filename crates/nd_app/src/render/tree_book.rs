@@ -380,7 +380,7 @@ impl TreeBook {
 pub(super) struct Packed(pub bool);
 
 pub(super) fn setup(mut commands: Commands, device: Option<Res<RenderDevice>>) {
-    commands.insert_resource(Packed(super::materials::bc_supported(device.as_deref())));
+    commands.insert_resource(Packed(super::dds::bc_supported(device.as_deref())));
 }
 
 /// Take in the models and pictures that are ready, a frame's worth of the
