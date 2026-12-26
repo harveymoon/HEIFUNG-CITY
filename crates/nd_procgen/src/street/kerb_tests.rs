@@ -1765,9 +1765,44 @@ fn no_barrier_stands_across_an_exit() {
 /// beside its two legs meet, with a height given every few meters too: a curb or a
 /// sidewalk is nowhere nearer to the street's middle than it is to be. (Beside
 /// each point short of that corner it ran on over the other leg and came back, and
-/// in a hairpin the corner lay in the street's own lanes.)
+/// in a hairpin the corner lay in the street's own lanes.) So also where the street
+/// bends on the same way farther along a leg, with room enough for both corners.
+/// With less room than that they go midway between the legs, and none across another;
+/// and a mild bend right before a junction takes nothing off the street.
 #[test]
 fn what_lies_beside_a_street_never_runs_onto_its_other_leg() {
+    let zigzag = |legs: &[(f32, f32)], station: f32| {
+        let mut street = vec![Vec2::ZERO];
+        for &(way, len) in legs {
+            let (from, n) = (street[street.len() - 1], (len / station).ceil());
+            street.extend((1..=n as usize).map(|k| from + Vec2::from_angle(way.to_radians()) * len * k as f32 / n));
+        }
+        street
+    };
+    let off = |street: &[Vec2], p: Vec2| street.windows(2).map(|w| nd_sim::roads::project_on_segment(p, w[0], w[1]).1.distance(p)).fold(f32::MAX, f32::min);
+    let along = |line: &[Vec2]| line.windows(2).flat_map(|w| [0.0, 0.25, 0.5, 0.75, 1.0].map(|t| w[0].lerp(w[1], t))).collect::<Vec<Vec2>>();
+    for station in [4.0, 100.0] {
+        // A ramp of the island city, its second leg bending on the same way.
+        let street = zigzag(&[(178.0, 83.0), (16.0, 93.0), (-39.0, 99.0)], station);
+        for out in [1.75, 5.0, 5.0 + SIDEWALK] {
+            for p in along(&offset_line(&street, -out)) {
+                assert!((off(&street, p) - out).abs() < 0.03, "with room for two corners the line {out} m inside is {:.2} m off at {p:?}", off(&street, p));
+            }
+        }
+        // The same with a second leg that ends after 30 m: the curbs would need 32.
+        let street = zigzag(&[(178.0, 83.0), (16.0, 30.0)], station);
+        let [lane, curb, walk] = [1.75, 5.0, 5.0 + SIDEWALK].map(|out| offset_line(&street, -out));
+        for k in 0..street.len() - 1 {
+            let [l, c, w] = [&lane, &curb, &walk].map(|line| off(&street, line[k]));
+            assert!((l - 1.75).abs() < 0.03 && c > 4.6 && w > c - 0.01, "with too little room the lines cross beside {:?}: {l:.2}, {c:.2} and {w:.2} m out", street[k]);
+        }
+        let street = zigzag(&[(-78.0, 40.0), (-52.0, 1.0)], station);
+        for out in [1.75, 5.0, 5.0 + SIDEWALK] {
+            let line = offset_line(&street, out);
+            let least = line[..line.len() - 1].iter().map(|p| off(&street, *p)).fold(f32::MAX, f32::min);
+            assert!(least > out - 0.03, "a mild bend 1 m before the street's end: its line {out} m out comes to {least:.2} m");
+        }
+    }
     for turn in [20.0f32, 62.0, 90.0, 118.0, 140.0, 155.0, 165.0] {
         for side in [1.0f32, -1.0] {
             let on = Vec2::from_angle((turn * side).to_radians());
@@ -1776,7 +1811,7 @@ fn what_lies_beside_a_street_never_runs_onto_its_other_leg() {
             let off = |p: Vec2| street.windows(2).map(|w| nd_sim::roads::project_on_segment(p, w[0], w[1]).1.distance(p)).fold(f32::MAX, f32::min);
             for wide in [5.0f32, 8.5] {
                 for out in [1.75, wide, wide + 0.25, wide + SIDEWALK] {
-                    for line in [offset_bends(&street, out * side, wide * side), offset_line(&street, out * side, wide * side)] {
+                    for line in [offset_bends(&street, out * side, wide * side), offset_line(&street, out * side)] {
                         for w in line.windows(2) {
                             for p in [0.0, 0.25, 0.5, 0.75, 1.0].map(|t| w[0].lerp(w[1], t)) {
                                 assert!((off(p) - out).abs() < 0.03, "a turn of {turn} deg: the line {out} m inside is {:.2} m off at {p:?}", off(p));

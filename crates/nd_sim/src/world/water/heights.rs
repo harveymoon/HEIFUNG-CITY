@@ -650,7 +650,7 @@ impl World {
         let (Some(one), Some(two), None) = (streets.next(), streets.next(), streets.next()) else { return None };
         let legs = [one, two];
         let length = |sid: SegmentId| { let (a, b) = roads.segment_points(sid); a.distance(b).max(0.01) };
-        let at = crate::landscape::InBend::find(p - roads.node(n).pos, legs.map(|s| roads.away_dir(s, n)), legs.map(|s| roads.segment(s).half_width() + crate::zoning::SIDEWALK), legs.map(length))?;
+        let at = crate::landscape::InBend::find(p - roads.node(n).pos, legs.map(|s| roads.away_dir(s, n)), legs.map(|s| roads.segment(s).half_width()), legs.map(length))?;
         Some((at, n, legs))
     }
 

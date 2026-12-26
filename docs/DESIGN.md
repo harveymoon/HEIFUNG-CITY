@@ -3073,10 +3073,11 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   of 60 degrees or more a street is level in the same way**, as far back as its two legs lie on one
   another (`walk::setbacks::bend_reach`), and climbs before and after. All that goes along a street,
   cars, riders and walkers, is as high as `World::height_on` says: on the inside of any bend that
-  goes over evenly from the one leg to the other, as the asphalt is drawn. (Each was as high as the
-  nearer leg, and hopped by up to 2.4 m in the middle of a hairpin.) And nothing laid beside a
-  street, its lines, curbs, sidewalks, decks, parapets, runs on past where the lines beside the two
-  legs meet (`street::profile::offset_line`). The renderer draws the terrain from it, lifts flat-datum meshes
+  goes over evenly from the one leg to the other, and the asphalt is drawn by the same formula
+  (`landscape::InBend`), so the two cannot part. (Each was as high as the nearer leg, and hopped by
+  up to 2.4 m in the middle of a hairpin.) And nothing laid beside a street, its lines, curbs,
+  sidewalks, decks, parapets, runs on past the middle between the two legs
+  (`street::profile::offset_line`). The renderer draws the terrain from it, lifts flat-datum meshes
   onto it, raises buildings to their pad and movers to `surface_height` (decks over water). Water cuts
   parcels (`zoning::generate_parcels_with`); lots steeper than 0.2 are unusable. A one-way street of three
   or more lanes is a highway: 25 m/s, no frontage, grade-separated (crossings make no junction, only
