@@ -321,9 +321,9 @@ pub fn water_holes(probe: &TerrainProbe) -> Vec<Vec<Vec2>> {
 /// down into the water, and the bed from its foot to the floor beyond.
 struct Edge {
     pc: ShorePiece,
-    /// How high the coping of its quay wall stands, if it is one and not a bank
-    /// of earth or a beach's sand.
-    wall: Option<f32>,
+    /// The coping of its quay wall, from its one end to the other (none on a bank
+    /// of earth or a beach's sand).
+    wall: Vec<Coping>,
     /// [r19-beach] (BF4) On a public beach: its shore shelves into the water
     /// as wet sand, never behind a quay wall.
     beach: bool,
@@ -333,6 +333,18 @@ struct Edge {
     /// shore is not cut.
     beside: [Option<usize>; 2],
 }
+
+/// A stretch of a wall's top: from one share of the wall's length to another,
+/// and how high it stands at each.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Coping {
+    s: [f32; 2],
+    y: [f32; 2],
+}
+
+/// How far a wall's top stays under a way that runs over it: inside its deck,
+/// or the ground it is laid on.
+const UNDER_A_WAY: f32 = 0.3;
 
 /// [r45-shore] What is built along the water.
 struct Built<'a> {
@@ -366,6 +378,107 @@ impl<'a> Built<'a> {
             seg.is_street() && !seg.surface.is_track() && !seg.tunnel && nd_sim::geom::project_on_segment(p, a, b).1.distance(p) < seg.corridor_half_width() + QUAY_FOR
         };
         self.lot(p, QUAY_FOR, |l| !l.shore.nature) || roads.segments_in_box(p - r, p + r).any(street)
+    }
+
+    /// The top of a wall from `a` to `b`: at `level`, and under every way that
+    /// runs over it. [r46-tables] (It took its height from the highest ground
+    /// beside it alone. Where that is filled up to a bridge, the quay stood half a
+    /// meter over the asphalt, across all lanes of the highway.)
+    fn coping(&self, a: Vec2, b: Vec2, level: f32) -> Vec<Coping> {
+        let (roads, r) = (&self.world.roads, Vec2::splat(24.0));
+        let ways: Vec<_> = roads
+            .segments_in_box(a.min(b) - r, a.max(b) + r)
+            .filter(|&s| roads.segment(s).alive && !roads.segment(s).tunnel)
+            .map(|s| (s, roads.segment_points(s), roads.segment(s).corridor_half_width().max(roads.segment(s).widths().deck)))
+            .collect();
+        // How high it may stand at a share of its length, where a way is over it.
+        let under = |s: f32| -> Option<f32> {
+            let p = a.lerp(b, s);
+            let tops = ways.iter().filter_map(|&(sid, (from, to), half)| {
+                let (t, q) = nd_sim::geom::project_on_segment(p, from, to);
+                (q.distance(p) < half).then(|| self.world.road_height(sid, t) - UNDER_A_WAY)
+            });
+            tops.reduce(f32::min).filter(|y| *y < level)
+        };
+        let n = (a.distance(b) / 0.25).ceil().max(1.0) as usize;
+        let share = |k: usize| k as f32 / n as f32;
+        let tops: Vec<Option<f32>> = if ways.is_empty() { vec![None; n + 1] } else { (0..=n).map(|k| under(share(k))).collect() };
+        let mut out: Vec<Coping> = Vec::new();
+        let mut k = 0;
+        while k < n {
+            // As far as it stays free, or under a way on one slope (to 10 cm).
+            let covered = |k: usize| tops[k].or(tops[k + 1]);
+            let Some(from) = covered(k) else {
+                let end = (k + 1..n).find(|&j| covered(j).is_some()).unwrap_or(n);
+                out.push(Coping { s: [share(k), share(end)], y: [level; 2] });
+                k = end;
+                continue;
+            };
+            // How far the straight line from here to the end of piece `j` stands
+            // over what is allowed.
+            let to = |j: usize| tops[j + 1].or(tops[j]);
+            let over = |j: usize| {
+                let line = |i: usize| from + (to(j).unwrap_or(from) - from) * (i - k) as f32 / (j + 1 - k) as f32;
+                (k..=j + 1).filter_map(|i| tops[i].map(|y| line(i) - y)).fold(0.0, f32::max)
+            };
+            let mut j = k;
+            while j + 1 < n && covered(j + 1).is_some() && over(j + 1) < 0.1 {
+                j += 1;
+            }
+            let by = over(j);
+            out.push(Coping { s: [share(k), share(j + 1)], y: [from - by, to(j).unwrap_or(from) - by] });
+            k = j + 1;
+        }
+        out
+    }
+}
+
+/// A wall of stone from `foot` under the water up to its `coping`, dark and wet
+/// below the waterline, `back` deep; its back goes down to `low`. With its face to
+/// `out`, from `a` to `b`. `beside`: how high the walls that go on from its two
+/// ends are there (or the bed, where none does).
+struct Quay<'a> {
+    line: [Vec2; 2],
+    coping: &'a [Coping],
+    out: Vec2,
+    foot: f32,
+    low: f32,
+    beside: [f32; 2],
+    colors: [[f32; 3]; 2],
+}
+
+impl Quay<'_> {
+    fn draw(&self, m: &mut crate::mesh::MeshData) {
+        /// The waterline's height on it: wet below.
+        const WET: f32 = 0.35;
+        let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
+        let [a, b] = self.line;
+        let (out, back) = (v(self.out, 0.0), -self.out * 0.5);
+        let [stone, wet] = self.colors;
+        for c in self.coping {
+            let ([p, q], [yp, yq]) = (c.s.map(|s| a.lerp(b, s)), c.y);
+            let [wp, wq] = c.y.map(|y| y.min(WET));
+            m.quad_facing([v(p, self.foot), v(q, self.foot), v(q, wq), v(p, wp)], out, rgba(wet));
+            if yp.max(yq) > WET {
+                m.quad_facing([v(p, wp), v(q, wq), v(q, yq), v(p, yp)], out, rgba(stone));
+            }
+            // The coping, half a meter back over the bank, and its back, from the
+            // ground up.
+            m.quad_facing([v(p, yp), v(q, yq), v(q + back, yq), v(p + back, yp)], Vec3::Y, rgba(mul(stone, 1.1)));
+            let low = self.low.min(yp.min(yq));
+            m.quad_facing([v(p + back, low), v(q + back, low), v(q + back, yq), v(p + back, yp)], -out, rgba(stone));
+        }
+        // Each step in its top, and its ends where no wall goes on or a lower one
+        // does (a higher one closes its own).
+        let along = v((b - a).normalize_or_zero(), 0.0);
+        let (first, last) = (self.coping[0].y[0], self.coping[self.coping.len() - 1].y[1]);
+        let steps = self.coping.windows(2).map(|w| (a.lerp(b, w[1].s[0]), w[0].y[1], w[1].y[0]));
+        for (p, before, after) in steps.chain([(a, self.beside[0].min(first), first), (b, last, self.beside[1].min(last))]) {
+            if (before - after).abs() > 0.01 {
+                let (low, high) = (before.min(after), before.max(after));
+                m.quad_facing([v(p, low), v(p + back, low), v(p + back, high), v(p, high)], along * (before - after).signum(), rgba(stone));
+            }
+        }
     }
 }
 
@@ -422,10 +535,11 @@ impl<'a> CutShore<'a> {
                 // piece, over its highest bank: following the 8 m ground cells'
                 // heights the wall's top ran up and down in a saw-tooth under
                 // the lots above.
-                let wall = walls[k].then(|| ((high[k].max(0.6) + 0.2) / COPING_STEP).ceil() * COPING_STEP);
+                let level = ((high[k].max(0.6) + 0.2) / COPING_STEP).ceil() * COPING_STEP;
+                let wall = if walls[k] { built.coping(pc.a, pc.b, level) } else { Vec::new() };
                 // At the line for a wall, a meter out for an earth bank, a
                 // few for a beach's sand.
-                let foot = if wall.is_some() { 0.0 } else if beach { 5.0f32.min(pc.width * 0.5) } else { 1.0 };
+                let foot = if walls[k] { 0.0 } else if beach { 5.0f32.min(pc.width * 0.5) } else { 1.0 };
                 Edge { pc, wall, beach, foot, beside: [None; 2] }
             })
             .collect();
@@ -649,26 +763,18 @@ pub fn water_edges_cells(world: &World, palette: &Palette, probe: &TerrainProbe,
                 ground.tri_facing(v(p, top), v(p + n * foot, EDGE_BED), v(p + n * e.foot, EDGE_BED), Vec3::new(out.x, 0.0, out.y), rgba(earth));
             }
         }
-        if let Some(level) = e.wall {
-            // A quay wall: stone from under the water to a coping over the
-            // bank, dark and wet below the waterline.
-            let wall = g.part(Surface::Stone);
-            let back = -into * 0.5;
-            wall.quad_facing([v(pc.a, EDGE_BED), v(pc.b, EDGE_BED), v(pc.b, 0.35), v(pc.a, 0.35)], into3, rgba(wet));
-            wall.quad_facing([v(pc.a, 0.35), v(pc.b, 0.35), v(pc.b, level), v(pc.a, level)], into3, rgba(stone));
-            // The coping, half a meter back over the bank.
-            wall.quad_facing([v(pc.a, level), v(pc.b, level), v(pc.b + back, level), v(pc.a + back, level)], Vec3::Y, rgba(mul(stone, 1.1)));
-            // Its back, from the ground up.
-            let low = [pc.a, pc.b].map(|p| shore.ground(p + back)).into_iter().fold(level, f32::min) - 0.3;
-            wall.quad_facing([v(pc.a + back, low), v(pc.b + back, low), v(pc.b + back, level), v(pc.a + back, level)], -into3, rgba(stone));
-            // Its end, where no wall goes on or a lower one does.
-            for (k, p) in [(0, pc.a), (1, pc.b)] {
-                let from = e.beside[k].and_then(|j| shore.edges[j].wall).unwrap_or(EDGE_BED);
-                if from < level - 0.01 {
-                    let out = (pc.a - pc.b).normalize_or_zero() * if k == 0 { 1.0 } else { -1.0 };
-                    wall.quad_facing([v(p, from), v(p + back, from), v(p + back, level), v(p, level)], Vec3::new(out.x, 0.0, out.y), rgba(stone));
-                }
+        if !e.wall.is_empty() {
+            let next = |k: usize| e.beside[k].map(|j| &shore.edges[j].wall);
+            Quay {
+                line: [pc.a, pc.b],
+                coping: &e.wall,
+                out: into,
+                foot: EDGE_BED,
+                low: [pc.a, pc.b].map(|p| shore.ground(p - into * 0.5)).into_iter().fold(f32::MAX, f32::min) - 0.3,
+                beside: [next(0).and_then(|w| w.last()).map_or(EDGE_BED, |c| c.y[1]), next(1).and_then(|w| w.first()).map_or(EDGE_BED, |c| c.y[0])],
+                colors: [stone, wet],
             }
+            .draw(g.part(Surface::Stone));
         }
     }
     std::mem::take(g)
@@ -708,12 +814,10 @@ fn culverts(world: &World, probe: &TerrainProbe, stone: [f32; 3], wet: [f32; 3],
             let side = dir.perp();
             let (a, b) = (end - side * hw, end + side * hw);
             let into = Vec3::new(-dir.x, 0.0, -dir.y);
-            let top = probe.height(end + dir * 1.5).max(0.6) + 0.25;
-            let wall = g.part(Surface::Concrete);
-            wall.quad_facing([v(b, EDGE_BED), v(a, EDGE_BED), v(a, 0.35), v(b, 0.35)], into, rgba(wet));
-            wall.quad_facing([v(b, 0.35), v(a, 0.35), v(a, top), v(b, top)], into, rgba(stone));
-            let back = dir * 0.6;
-            wall.quad_facing([v(b, top), v(a, top), v(a + back, top), v(b + back, top)], Vec3::Y, rgba(mul(stone, 1.1)));
+            // (Under a street that runs over it, as a quay.)
+            let coping = built.coping(b, a, probe.height(end + dir * 1.5).max(0.6) + 0.25);
+            let top = coping.iter().flat_map(|c| c.y).fold(f32::MAX, f32::min);
+            Quay { line: [b, a], coping: &coping, out: -dir, foot: EDGE_BED, low: EDGE_BED, beside: [EDGE_BED; 2], colors: [stone, wet] }.draw(g.part(Surface::Concrete));
             // The opening, a box culvert's dark mouth just proud of the wall.
             let ow = (hw * 1.2).min(5.0);
             let oh = (top - 0.5).clamp(0.6, 2.2);
@@ -777,8 +881,8 @@ mod tests {
             let (shore, built) = (CutShore::new(&w, &probe, probe.cut_shore()), Built::new(&w));
             for e in &shore.edges {
                 let mid = e.pc.a.lerp(e.pc.b, 0.5);
-                quay += e.wall.is_some() as usize;
-                if e.wall.is_some() {
+                quay += !e.wall.is_empty() as usize;
+                if !e.wall.is_empty() {
                     let reach = (0..64).any(|k| built.near(mid + Vec2::from_angle(k as f32 * 0.4) * (k as f32 / 64.0 * QUAY_RUN)));
                     assert!(reach, "a quay at {mid} in open country");
                 } else if shore.ground(mid) > WALL_FROM + 0.3 && !e.beach {
@@ -788,6 +892,90 @@ mod tests {
         }
         println!("{quay} pieces of quay, {high_banks} high banks of earth");
         assert!(quay > 50, "{quay}");
+    }
+
+    /// [r46-tables] A quay stays under the streets that run over it, however high
+    /// the ground beside it is filled up to them, and stands at its own height
+    /// right beside them.
+    #[test]
+    fn a_quay_stays_under_the_streets_that_cross_it() {
+        let (w, _, _) = crate::citygen::generate_world(crate::citygen::CityPreset::CoastalRiver, 2);
+        let probe = TerrainProbe::new(&w);
+        let shore = CutShore::new(&w, &probe, probe.cut_shore());
+        let crossed = shore.edges.iter().filter(|e| e.wall.len() > 1).count();
+        let mut g = Geometry::default();
+        water_edges(&w, &Palette::default(), &mut g);
+        let stone = g.get(Surface::Stone);
+        let (mut level, mut standing) = (0, Vec::new());
+        for t in stone.indices.chunks_exact(3) {
+            let t = [0, 1, 2].map(|k| Vec3::from(stone.positions[t[k] as usize]));
+            if (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero().y < 0.7 {
+                continue;
+            }
+            level += 1;
+            for k in 0..45 {
+                // (Points all over the piece of coping.)
+                let (i, j) = (k % 9, k / 9);
+                let (u, v) = ((i as f32 + 0.5) / 9.0, (j as f32 + 0.5) / 5.0);
+                let (u, v) = if u + v > 1.0 { (1.0 - u, 1.0 - v) } else { (u, v) };
+                let q = t[0] + (t[1] - t[0]) * u + (t[2] - t[0]) * v;
+                let p = Vec2::new(q.x, q.z);
+                for sid in w.roads.segments_in_box(p - Vec2::splat(20.0), p + Vec2::splat(20.0)) {
+                    let (s, (a, b)) = (w.roads.segment(sid), w.roads.segment_points(sid));
+                    let (t, on) = nd_sim::geom::project_on_segment(p, a, b);
+                    let over = q.y - w.road_height(sid, t);
+                    if s.is_street() && !s.tunnel && on.distance(p) < s.half_width() && (-0.2..3.0).contains(&over) {
+                        standing.push((sid, p, over));
+                    }
+                }
+            }
+        }
+        println!("{level} level pieces of coping, {crossed} walls with a street over them");
+        assert!(level > 100 && crossed >= 6, "{level} {crossed}");
+        assert!(standing.is_empty(), "{} places of a wall in the lanes, as at {:?}", standing.len(), standing.first());
+    }
+
+    /// [r46-tables] The top of a wall under two ways, one of them on a slope: under
+    /// each of them along its whole width, at its own height right beside them.
+    #[test]
+    fn a_walls_top_dips_under_what_runs_over_it() {
+        let mut w = World::new(nd_sim::WorldConfig { landscape: nd_sim::landscape::LandscapeParams::preset(nd_sim::landscape::LandscapePreset::Plains, 8), ..Default::default() });
+        w.add_road(&[Vec2::new(0.0, -60.0), Vec2::new(0.0, 60.0)], 2, 2);
+        w.add_path(&[Vec2::new(40.0, -60.0), Vec2::new(40.0, 60.0)]);
+        // (The street's south end lies 6 m higher: 10 cm to each meter.)
+        for n in 0..w.roads.nodes.len() {
+            let p = w.roads.nodes[n].pos;
+            w.road_z[n] = if p.x < 20.0 { 6.0 - 0.1 * (p.y + 60.0) } else { 3.0 };
+        }
+        w.road_inner.iter_mut().for_each(Vec::clear);
+        let built = Built::new(&w);
+        let street = w.roads.alive_segments().find(|(_, s)| s.is_street()).map(|(id, _)| id).unwrap();
+        let half = w.roads.segment(street).corridor_half_width();
+        // Along the wall at y = 0, and askew over the street.
+        for (a, b) in [(Vec2::new(-30.0, 0.0), Vec2::new(60.0, 0.0)), (Vec2::new(-30.0, 25.0), Vec2::new(30.0, -25.0))] {
+            let top = built.coping(a, b, 5.0);
+            assert!(top[0].s[0] == 0.0 && top[top.len() - 1].s[1] == 1.0 && top.windows(2).all(|w| w[0].s[1] == w[1].s[0]), "one unbroken top: {top:?}");
+            let at = |s: f32| {
+                let c = top.iter().find(|c| s <= c.s[1]).unwrap();
+                c.y[0] + (c.y[1] - c.y[0]) * (s - c.s[0]) / (c.s[1] - c.s[0])
+            };
+            let mut dips = 0;
+            for k in 0..=1000 {
+                let s = k as f32 / 1000.0;
+                let p = a.lerp(b, s);
+                let (t, on) = { let (u, v) = w.roads.segment_points(street); nd_sim::geom::project_on_segment(p, u, v) };
+                let (off, road) = (on.distance(p), w.road_height(street, t));
+                if off < half {
+                    assert!(at(s) < road - 0.25, "at {p} the wall is {} high, the street {road}", at(s));
+                    assert!(at(s) > road - 0.6 || road > 5.0, "at {p} the wall is {} high, far under the street at {road}", at(s));
+                    dips += 1;
+                } else if off > half + 0.6 && (p.x - 40.0).abs() > 4.0 {
+                    assert_eq!(at(s), 5.0, "at {p}");
+                }
+            }
+            assert!(dips > 50, "{dips}");
+        }
+        assert_eq!(built.coping(Vec2::new(-60.0, 0.0), Vec2::new(-40.0, 0.0), 5.0), vec![Coping { s: [0.0, 1.0], y: [5.0; 2] }]);
     }
 
     #[test]
@@ -981,7 +1169,7 @@ mod tests {
                         }
                     }
                 };
-                if e.wall.is_none() {
+                if e.wall.is_empty() {
                     line(e.pc.a, e.pc.b, -e.pc.na.lerp(e.pc.nb, 0.5) * 0.02, &mut banks);
                 }
                 let along = (e.pc.b - e.pc.a).normalize_or_zero() * 0.02;
