@@ -88,22 +88,32 @@ struct Piece {
     len: f32,
 }
 
-/// [r46-tables] Every roundabout level all around, at the mean height of its
-/// nodes in `z`: of the pieces `only`, if given. Each node lay as high as the
-/// land there (and the level the ring was drawn at), so on a hill the ring
-/// tilted, up to 38% from one arm to the next, and its arms met it in steps of
-/// up to 3.3 m. (A ring road climbs the land like any street, between its
-/// junctions.)
-pub(super) fn level_rings(roads: &RoadNetwork, z: &mut [f32], only: Option<&[SegmentId]>) {
-    let mut rings: BTreeMap<usize, BTreeSet<NodeId>> = BTreeMap::new();
+/// [r46-tables] The nodes of a roundabout, which is level all around, and the
+/// level it was drawn at.
+pub(super) struct LevelRing {
+    pub(super) nodes: Vec<usize>,
+    pub(super) level: f32,
+}
+
+/// Every roundabout: of the pieces `only`, if given. Each node lay as high as the
+/// land there, so on a hill the ring tilted, up to 38% from one arm to the next, and
+/// its arms met it in steps of up to 3.3 m. (A ring road climbs the land like any
+/// street, between its junctions.)
+pub(super) fn level_rings(roads: &RoadNetwork, only: Option<&[SegmentId]>) -> Vec<LevelRing> {
+    let mut rings: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for (sid, s) in roads.alive_segments().filter(|(_, s)| s.ring && roads.is_compact_ring(s)) {
         if let Some(k) = roads.ring_of_segment(sid).filter(|_| only.is_none_or(|only| only.contains(&sid))) {
-            rings.entry(k).or_default().extend([s.a, s.b]);
+            rings.entry(k).or_default().extend([s.a.0 as usize, s.b.0 as usize]);
         }
     }
-    for nodes in rings.values() {
-        let mean = nodes.iter().map(|n| z[n.0 as usize]).sum::<f32>() / nodes.len() as f32;
-        nodes.iter().for_each(|n| z[n.0 as usize] = mean);
+    rings.into_iter().map(|(k, nodes)| LevelRing { nodes: nodes.into_iter().collect(), level: roads.rings[k].level }).collect()
+}
+
+impl LevelRing {
+    /// How high it lies: at its level over the mean of the land at its nodes (`z`, with
+    /// the level each of them has: a raised road that met the ring lifted its node alone).
+    pub(super) fn height(&self, roads: &RoadNetwork, z: &[f32]) -> f32 {
+        self.nodes.iter().map(|&k| z[k] - roads.nodes[k].level).sum::<f32>() / self.nodes.len().max(1) as f32 + self.level
     }
 }
 
@@ -238,7 +248,8 @@ fn counts(roads: &RoadNetwork, n: NodeId, sid: SegmentId) -> (bool, bool, u8, bo
 /// [r46-tables] How much of its `len` meters `sid` has to climb in at `grade`: a
 /// street of the town no more than between the level ground of its junctions, there
 /// up to `FOR_LEVEL` steeper. So two junctions a few meters apart lie at one
-/// height; between two further apart than about 60 m nothing changes.
+/// height; between two local streets' further apart than about 90 m (two avenues'
+/// up to 140 m) nothing changes.
 pub(super) fn climbs_for(roads: &RoadNetwork, sid: SegmentId, len: f32, grade: f32) -> f32 {
     let s = roads.segment(sid);
     if !s.is_street() || s.is_highway() || roads.is_compact_ring(s) || s.ramp || s.tunnel || s.bridge || [s.a, s.b].iter().any(|&n| roads.off_highway(n).any(|o| o == sid)) {
@@ -473,6 +484,14 @@ impl Town<'_> {
             let i = piece_at(s);
             as_drawn(i, ((s - starts[i]) / way[i].len.max(0.01)).clamp(0.0, 1.0))
         };
+        // From one end to the first node on, if that is at a level it was drawn at (a
+        // deck, a cutting): up there it climbs evenly, all the way. (It made up what it
+        // lay level at the junction right behind the crosswalk: a ramp drawn at 7% began
+        // with 14.)
+        let climb = |lie: [f32; 2], k: usize| {
+            let nodes = (0..=way.len()).map(|j| (from_end(k, starts[j]), if j == 0 { first.from } else { way[j - 1].to }));
+            nodes.filter(|x| x.0 > lie[k] + 0.1).min_by(|a, b| a.0.total_cmp(&b.0)).filter(|x| roads.node(x.1).level != 0.0).map(|x| x.0 - lie[k])
+        };
         let room = |lie: [f32; 2], k: usize| (1..way.len()).filter(|&j| held[j]).map(|j| from_end(k, starts[j])).filter(|d| *d > lie[k]).fold(len - lie[1 - k], f32::min) - lie[k];
         // How far a street that lies on its hosts for so long is off its own
         // heights where it leaves each of them, and over how much of its way that
@@ -484,7 +503,7 @@ impl Town<'_> {
             let there = [0, 1].map(|k| if lie[k] > 0.0 { on(k, lie[k]) - own(from_end(k, lie[k])) } else { 0.0 });
             let (rooms, all) = ([0, 1].map(|k| room(lie, k)), len - lie[0] - lie[1]);
             let both = there[0] * there[1] < 0.0 && rooms[0] > all - 0.1 && (there[0].abs() + there[1].abs()) / GENTLY > all;
-            [0, 1].map(|k| (there[k], if both { all } else { (there[k].abs() / GENTLY).max(3.0 * ROUNDED).min(rooms[k]) }.max(0.1)))
+            [0, 1].map(|k| (there[k], if both { all } else { climb(lie, k).unwrap_or((there[k].abs() / GENTLY).max(3.0 * ROUNDED)).min(rooms[k]) }.max(0.1)))
         };
         // And how far at `s`.
         let off = |lie: [f32; 2], fade: &[(f32, f32); 2], s: f32| -> f32 {

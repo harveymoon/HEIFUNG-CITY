@@ -502,3 +502,40 @@ fn whoever_goes_around_a_bend_on_a_hill_goes_evenly_up_or_down() {
     }
     assert!(most > 0.1, "it climbs: {most:.2}");
 }
+
+/// [r46-tables] A ramp from a junction to a deck makes up what it lies level at the junction
+/// all the way up. (It did right behind the crosswalk: drawn at 7% it began with 14.)
+#[test]
+fn a_ramp_from_a_junction_climbs_evenly() {
+    for lanes in [1u8, 2] {
+        for len in [100.0f32, 140.0] {
+            let mut w = flat_world();
+            build(&mut w, &[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], (1, 1), &[]);
+            build(&mut w, &[Vec2::ZERO, Vec2::new(0.0, len), Vec2::new(0.0, len + 100.0)], (lanes, lanes), &[0.0, 7.0, 7.0]);
+            let height = |y: f32| {
+                let (sid, t, _) = w.roads.nearest_street(Vec2::new(0.0, y)).expect("the ramp");
+                w.road_height(sid, t)
+            };
+            assert!((height(len) - 7.0).abs() < 0.3 && height(8.0) < 0.05, "from the ground to its deck: {} {}", height(8.0), height(len));
+            let steepest = (0..len as usize - 4).map(|y| (height(y as f32 + 4.0) - height(y as f32)) / 4.0).fold(0.0, f32::max);
+            assert!(steepest < 1.2 * 7.0 / (len - 14.0), "{lanes} lanes each way, {len} m: {:.1}%", steepest * 100.0);
+        }
+    }
+}
+
+/// [r46-tables] Between two turns right back on itself a street climbs with its hill. (It
+/// was level nearly all the way from the one to the other, and up to 6 m off the land.)
+#[test]
+fn a_street_that_turns_right_back_climbs_with_its_hill() {
+    use crate::world::hillside_tests::{dry_spot, hilly_world, plane};
+    let mut w = hilly_world();
+    let at = dry_spot(&w);
+    plane(&mut w, at, 0.2);
+    let points: Vec<Vec2> = (0..6).map(|k| at + Vec2::new(if k % 2 == 0 { -45.0 } else { 45.0 }, (k as f32 - 2.5) * 7.9)).collect();
+    w.add_road(&points, 1, 1);
+    for p in &points {
+        let n = w.roads.node_near(*p, 1.0).expect("a turn");
+        let off = w.road_z[n.0 as usize] - w.landscape.height(*p);
+        assert!(off.abs() < 1.2, "{off:+.2} m off the land at {p:?}");
+    }
+}

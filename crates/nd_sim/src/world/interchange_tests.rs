@@ -473,7 +473,7 @@ fn a_ramp_terminal_moves_with_its_ramps() {
     let legs = alive_at(&w, n).len();
     let j = w.joint_at(&plan, at, 8.0).expect("the terminal");
     let to = at + Vec2::new(0.0, at.y.signum() * 10.0);
-    w.set_gestures(j.moved(&plan, to), true);
+    w.set_gestures(w.hold(&j).moved(to), true);
     w.try_implement().expect("implemented");
     let m = w.roads.node_near(to, 1.0).expect("one junction where it was dropped");
     assert_eq!(alive_at(&w, m).len(), legs, "every leg came along");

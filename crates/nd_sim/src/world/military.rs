@@ -105,9 +105,10 @@ impl World {
 
     /// Why `base` cannot stand at step `step` (None: it can): off the map,
     /// in the water, too hilly, a road across it, another structure or a
-    /// city building on it.
+    /// city building on it. (Less what a street widened along it took, as its lot is:
+    /// a base on a street of three lanes each way could never step up.)
     pub(in crate::world) fn base_site_problem(&self, base: &Base, step: u8) -> Option<String> {
-        let fp = base.corners_at(step).to_vec();
+        let fp = crate::zoning::beside_the_streets(base.corners_at(step), &self.roads).to_vec();
         let land = &self.landscape;
         let (label, w, d) = crate::military::STEPS[(step.clamp(1, 4) - 1) as usize];
         let mut heights = Vec::new();

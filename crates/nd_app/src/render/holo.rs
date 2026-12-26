@@ -51,7 +51,7 @@ fn drawn_road(tools: &ToolState, sim: &Sim, cursor: Option<SVec2>) -> Option<(Ve
     // [fix/roads-tools] The circle round the centre clicked, to the pointer.
     if tools.circle && !tools.interchange && tools.kind != RoadKind::Rail {
         let (&center, c) = (tools.points.first()?, tools.cursor_pin.or(cursor)?);
-        let pts = crate::tools::circle_road(center, c);
+        let pts = crate::tools::circle_road(center, c, tools.way_spec());
         let levels = vec![tools.elevation; pts.len()];
         return Some((pts, levels));
     }
@@ -370,8 +370,7 @@ pub fn sync_draw_hologram(
         for l in levels {
             l.to_bits().hash(&mut h);
         }
-        // [AR3] Hard corners too: its toggle redraws (and the grade warnings follow).
-        (tools.lanes_fwd, tools.lanes_bwd, tools.single_track, format!("{:?}", tools.kind), tools.curved, tools.circle, tools.hard_corners, w.plan_version, w.roads.version).hash(&mut h);
+        (tools.lanes_fwd, tools.lanes_bwd, tools.single_track, format!("{:?}", tools.kind), tools.curved, tools.circle, w.plan_version, w.roads.version).hash(&mut h);
         // [r22-hills] Topology aware: the way up found (a moment after the
         // pointer rests) redraws the hologram as that road.
         tools.topology.hash(&mut h);
@@ -463,16 +462,14 @@ pub fn sync_draw_hologram(
         tools.hill_tunnel = None;
     }
     // [r30-roads] The road as Enter lays it (`World::plan_road`): a path
-    // over the highway or up at its portals, sharp bends rounded (flag 32),
-    // a curve sampled, judged by the same rules. [r22-hills] Topology
-    // aware: the way up found, winding up the hill with its hairpins (laid
-    // as found, not rounded).
+    // over the highway or up at its portals, corners in curves (flag 32), a
+    // curve sampled, judged by the same rules. [r22-hills] Topology aware:
+    // the way up found, winding up the hill.
     let topology = topology_way(&tools).map(|r| (r.points.clone(), r.levels.clone()));
     let req = match &topology {
         Some((p, l)) => {
             let mut q = tools.draw_request(p, l);
             q.snapped.clear();
-            q.as_found = true;
             q
         }
         None => tools.draw_request(&ctrl, &ctrl_levels),
@@ -525,7 +522,8 @@ pub fn point_level_labels(mut contexts: bevy_egui::EguiContexts, sim: Res<Sim>, 
             ids.dedup();
             for id in ids {
                 let Some(g) = plan.gestures.get(&id).filter(|g| g.is_road()) else { continue };
-                for (i, &p) in g.points().iter().enumerate() {
+                let grips = g.grips();
+                for (i, &p) in g.points().iter().enumerate().filter(|(i, _)| grips[*i] == *i) {
                     let hot = picked.as_ref().is_some_and(|j| j.at.distance(p) < 1.0);
                     if !marks.iter().any(|m| m.0.distance(p) < 0.5) {
                         marks.push((p, g.level(i), hot));
@@ -581,9 +579,9 @@ pub struct HillHoloTag;
 
 /// [r19-hills] When the road being drawn has legs too steep for its kind,
 /// look for a way up the hill (`World::hill_route_along`) and a tunnel
-/// through it (`World::hill_tunnel`) once the pointer has rested a moment
-/// (the search takes a few milliseconds to a few tens), and draw the way
-/// found as a faint hologram beside the road drawn.
+/// through it (`World::hill_tunnel`) once the pointer has rested a moment,
+/// off the frame, and draw the way found as a faint hologram beside the
+/// road drawn.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_hill_offer(
     mut commands: Commands,
@@ -595,6 +593,7 @@ pub fn sync_hill_offer(
     mats: Res<Materials>,
     mut seen: Local<Option<(Option<crate::tools::HillRequest>, u64, f32)>>,
     mut done: Local<Option<(Option<crate::tools::HillRequest>, u64)>>,
+    mut looking: Local<Option<(super::cell_jobs::CellJob<crate::tools::HillOffer>, crate::tools::HillRequest, u64)>>,
     existing: Query<Entity, With<HillHoloTag>>,
 ) {
     let _t = crate::frame_stats::span("sync_hill_offer");
@@ -609,19 +608,27 @@ pub fn sync_hill_offer(
     if !fresh && !assets.palette_changed {
         return;
     }
-    if fresh && key.0.is_some() && !rested {
-        return;
+    if let (true, Some(req)) = (fresh, &key.0) {
+        // One search at a time, for what is asked now; an edit or another road drawn, and
+        // it is looked for again.
+        let found = looking.take_if(|(job, ..)| job.finished()).and_then(|(mut job, of, roads)| job.take().filter(|_| of == *req && roads == key.1));
+        let offer = match found {
+            Some(offer) => offer,
+            None if !rested || looking.is_some() => return,
+            None if super::cell_jobs::off_thread(&sim) => {
+                let of = req.clone();
+                *looking = Some((super::cell_jobs::CellJob::start(sim.world.lend(), move |w, _| Some(of.look(w))), req.clone(), key.1));
+                return;
+            }
+            None => req.look(w),
+        };
+        tools.offer_hill(offer);
     }
     despawn_all(&mut commands, &existing);
     *done = Some(key.clone());
     let Some(req) = key.0 else {
         return;
     };
-    if fresh {
-        tools.hill = w.hill_route_along(&req.points, &req.levels, req.spec());
-        tools.switchback = tools.hill.as_ref().and_then(|h| h.as_ref().ok()).map(|r| r.points.clone());
-        tools.hill_tunnel = if req.points.len() == 2 && req.levels.iter().all(|l| *l == 0.0) { w.hill_tunnel(req.points[0], req.points[1], req.spec()) } else { None };
-    }
     // [r22-hills] Topology aware draws the way up as the road itself
     // (`sync_draw_hologram`), not faint beside it.
     if tools.topology {

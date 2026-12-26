@@ -12,10 +12,10 @@ fn points(r: &PlannedRoad) -> Vec<Vec2> {
     r.points_levels().0
 }
 
-/// A straight street's sharp bend is rounded; a corner snapped onto a road,
-/// Hard corners and a way laid as found are kept as drawn.
+/// A straight street's sharp bend is rounded; a corner snapped onto a road
+/// is kept as drawn, and what is laid is laid the same again.
 #[test]
-fn a_sharp_street_corner_is_rounded_unless_kept() {
+fn a_sharp_street_corner_is_rounded_unless_on_a_road() {
     let w = TestCity::flat().quiet().build();
     let pts = vec![v(0.0, 0.0), v(200.0, 0.0), v(200.0, 200.0)];
     let req = DrawRequest::new(pts.clone(), vec![0.0; 3], RoadKind::Street, 1, 1, None);
@@ -23,13 +23,10 @@ fn a_sharp_street_corner_is_rounded_unless_kept() {
     assert!(points(&round).len() > 3, "the corner is rounded: {:?}", points(&round));
     assert!(!points(&round).contains(&v(200.0, 0.0)));
     assert_eq!(round.built, points(&round), "a straight road is laid through its points");
-    for keep in [
-        DrawRequest { snapped: vec![false, true, false], ..req.clone() },
-        DrawRequest { hard_corners: true, ..req.clone() },
-        DrawRequest { as_found: true, ..req.clone() },
-    ] {
-        assert_eq!(points(&w.plan_road(&keep).expect("planned")), pts, "{keep:?}");
-    }
+    let keep = DrawRequest { snapped: vec![false, true, false], ..req.clone() };
+    assert_eq!(points(&w.plan_road(&keep).expect("planned")), pts);
+    let again = DrawRequest::new(points(&round), vec![0.0; points(&round).len()], RoadKind::Street, 1, 1, None);
+    assert_eq!(points(&w.plan_road(&again).expect("planned")), points(&round));
     // Snapped flags out of step with the points name no point.
     let stale = DrawRequest { snapped: vec![false, true], ..req.clone() };
     assert!(points(&w.plan_road(&stale).expect("planned")).len() > 3);

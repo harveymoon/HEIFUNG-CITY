@@ -48,8 +48,8 @@ fn an_l_corner_is_mended_and_moves_as_one() {
     assert_eq!(j.gestures().into_iter().collect::<Vec<_>>(), vec![a, b]);
     // Drag it as the tool does: a new step, then amended.
     let to = Vec2::new(30.0, 25.0);
-    w.set_gestures(j.moved(&plan, q + Vec2::new(5.0, 5.0)), true);
-    w.set_gestures(j.moved(&plan, to), false);
+    w.set_gestures(w.hold(&j).moved(q + Vec2::new(5.0, 5.0)), true);
+    w.set_gestures(w.hold(&j).moved(to), false);
     assert_eq!(w.gesture(a).unwrap().points()[1], to);
     assert_eq!(w.gesture(b).unwrap().points()[0], to);
     w.try_implement().unwrap();
@@ -57,7 +57,7 @@ fn an_l_corner_is_mended_and_moves_as_one() {
     assert_eq!(w.roads.node(n2).segments.iter().filter(|&&s| w.roads.try_segment(s).is_some()).count(), 2);
     assert!(w.roads.node_near(Vec2::ZERO, 3.0).is_none(), "nothing left at the old corner");
     // Undo (in a project) takes both back in one step.
-    w.set_gestures(j.moved(&w.effective_plan().clone(), Vec2::new(60.0, 60.0)), true);
+    w.set_gestures(w.hold(&j).moved(Vec2::new(60.0, 60.0)), true);
     assert!(w.undo());
     assert_eq!(w.gesture(a).unwrap().points()[1], to);
     assert_eq!(w.gesture(b).unwrap().points()[0], to);
@@ -89,7 +89,7 @@ fn a_tee_and_a_crossroads_get_one_point() {
     let j = w.joint_at(&plan, Vec2::new(121.0, 1.0), 8.0).expect("the crossroads");
     assert_eq!(j.gestures().into_iter().collect::<Vec<_>>(), vec![main, cross]);
     let to = Vec2::new(140.0, 20.0);
-    w.set_gestures(j.moved(&plan, to), true);
+    w.set_gestures(w.hold(&j).moved(to), true);
     w.try_implement().unwrap();
     let n = w.roads.node_near(to, 0.5).expect("the crossroads moved");
     assert_eq!(w.roads.node(n).segments.iter().filter(|&&s| w.roads.try_segment(s).is_some()).count(), 4);
@@ -112,7 +112,7 @@ fn an_unmended_tee_still_moves_as_one() {
     let j = w.joint_at(&plan, Vec2::new(2.0, 2.0), 8.0).expect("the tee");
     assert_eq!(j.through.len(), 1);
     assert_eq!(j.points.len(), 1);
-    let moved: BTreeMap<GestureId, Gesture> = j.moved(&plan, Vec2::new(0.0, 30.0)).into_iter().collect();
+    let moved: BTreeMap<GestureId, Gesture> = w.hold(&j).moved(Vec2::new(0.0, 30.0)).into_iter().collect();
     assert_eq!(moved[&ids[0]].points(), &[Vec2::new(-300.0, 0.0), Vec2::new(0.0, 30.0), Vec2::new(300.0, 0.0)]);
     assert_eq!(moved[&ids[1]].points()[0], Vec2::new(0.0, 30.0));
 }
@@ -139,7 +139,7 @@ fn an_end_dropped_off_its_junction_moves_with_it() {
     let j = w.joint_at(&plan, Vec2::new(0.0, 7.0), 8.0).expect("a joint");
     assert!(j.is_junction() && j.gestures().len() == 2, "both roads are grabbed: {j:?}");
     let to = Vec2::new(20.0, 30.0);
-    w.set_gestures(j.moved(&plan, to), true);
+    w.set_gestures(w.hold(&j).moved(to), true);
     w.try_implement().expect("implemented");
     let m = w.roads.node_near(to, 1.0).expect("one junction where it was dropped");
     assert_eq!(w.roads.node(m).segments.iter().filter(|&&s| w.roads.try_segment(s).is_some()).count(), 3, "still a tee");
@@ -171,8 +171,9 @@ fn a_joint_drag_is_one_undo_step() {
     let ids = build(&mut w, &[road(&[Vec2::new(-200.0, 0.0), Vec2::new(0.0, 0.0)]), road(&[Vec2::new(0.0, 0.0), Vec2::new(0.0, 200.0)])]);
     let plan = w.effective_plan().clone();
     let j = w.joint_at(&plan, Vec2::ZERO, 8.0).unwrap();
+    let held = w.hold(&j);
     for (k, x) in [5.0f32, 10.0, 15.0].into_iter().enumerate() {
-        w.set_gestures(j.moved(&plan, Vec2::new(x, 0.0)), k == 0);
+        w.set_gestures(held.moved(Vec2::new(x, 0.0)), k == 0);
     }
     assert_eq!(w.project.as_ref().unwrap().steps.len(), 1);
     assert!(w.undo());
@@ -199,7 +200,7 @@ fn a_circle_road_is_a_closed_smooth_ring() {
     let plan = w.effective_plan().clone();
     let j = w.joint_at(&plan, pts[0], 8.0).unwrap();
     assert!(j.is_junction() && j.points.len() == 2 && j.gestures().len() == 1, "{j:?}");
-    let moved: BTreeMap<GestureId, Gesture> = j.moved(&plan, Vec2::new(90.0, 0.0)).into_iter().collect();
+    let moved: BTreeMap<GestureId, Gesture> = w.hold(&j).moved(Vec2::new(90.0, 0.0)).into_iter().collect();
     let p = moved[&ids[0]].points();
     assert_eq!(p[0], p[p.len() - 1], "still closed");
 }

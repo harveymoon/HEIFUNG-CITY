@@ -114,8 +114,8 @@ impl Park<'_> {
         self.layout.benches.iter().all(|(b, _)| b.distance(w) >= margin)
     }
 
-    /// The paving round a feature, as far as the park's edge allows: how far
-    /// from its middle, and how light. None round most of them.
+    /// The paving around a feature, as far as the park's edge allows: how far
+    /// from its middle, and how light. None around most of them.
     fn paving_round(&self, s: &ParkFeatureSlot) -> Option<(f32, f32)> {
         let (more, light) = match s.kind {
             ParkFeature::Fountain => (1.6, 1.2),

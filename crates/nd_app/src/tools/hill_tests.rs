@@ -33,10 +33,13 @@ fn a_refused_road_keeps_its_points() {
 }
 
 /// A way up offered for a road drawn from (0, -900) to (0, -700): a zig-zag
-/// with two sharp hairpins, as `World::hill_route_along` gives one.
+/// around two sharp bends, as `World::hill_route_along` gives one.
 fn offered(t: &mut ToolState) -> Vec<SVec2> {
     let v = |x: f32, y: f32| SVec2::new(x, y);
-    let pts = vec![v(0.0, -900.0), v(160.0, -860.0), v(-160.0, -800.0), v(160.0, -740.0), v(0.0, -700.0)];
+    let zigzag = [v(0.0, -900.0), v(160.0, -860.0), v(-160.0, -800.0), v(160.0, -740.0), v(0.0, -700.0)];
+    let spec = nd_sim::roads::WaySpec::new(RoadKind::Street, 1, 1, None);
+    let pts = nd_sim::roads::around_corners(&nd_sim::roads::Drawn { points: &zigzag, ..Default::default() }, spec).points;
+    assert!(pts.len() > 20, "around its bends: {pts:?}");
     let route = nd_sim::HillRoute { points: pts.clone(), levels: vec![0.0; pts.len()], length: 1000.0, rise: 40.0, steepest: 0.2, grade: 0.25, hairpins: 2, earthwork: 0.0, buildings: 0 };
     t.hill_request = Some(HillRequest { points: vec![v(0.0, -900.0), v(0.0, -700.0)], levels: vec![0.0, 0.0], kind: RoadKind::Street, lanes_fwd: 1, lanes_bwd: 1, car_only: None });
     t.switchback = Some(pts.clone());
@@ -44,9 +47,7 @@ fn offered(t: &mut ToolState) -> Vec<SVec2> {
     pts
 }
 
-/// [r19-hillx] The pane's button lays the way up offered as it was found:
-/// its hairpins are not rounded off by auto-curve (the fillets changed its
-/// legs, so the laid road was refused or steeper than the offer).
+/// [r19-hillx] The pane's button lays the way up offered as it was found.
 /// (Harvey 2026-11-29: the X key for it is gone.)
 #[test]
 fn the_button_lays_the_way_up_as_found() {
@@ -56,7 +57,6 @@ fn the_button_lays_the_way_up_as_found() {
         t.tool = Tool::Road;
         t.kind = RoadKind::Street;
         (t.lanes_fwd, t.lanes_bwd) = (1, 1);
-        assert!(!t.hard_corners, "auto-curve is on");
         t.click_road_point(&sim, SVec2::new(0.0, -900.0), 0.0);
         t.click_road_point(&sim, SVec2::new(0.0, -700.0), 0.0);
         let route = offered(&mut t);
@@ -64,7 +64,7 @@ fn the_button_lays_the_way_up_as_found() {
         assert!(super::road::zigzag_asked(&sim.world, &mut t), "the button takes the way up");
         assert_eq!(t.points, route);
         let rp = sim.world.plan_road(&t.draw_request(&t.points.clone(), &t.levels())).map_or_else(|r| r.road, |r| r).points_levels().0;
-        assert_eq!(rp, route, "the way up is not rounded");
+        assert_eq!(rp, route, "the way up as it was found");
         let before = sim.world.effective_plan().gestures.len();
         super::road::finish_road(&mut sim, &mut t);
         assert!(t.status.contains("added to project"), "{}", t.status);

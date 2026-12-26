@@ -985,19 +985,19 @@ impl Ship {
     /// Position and heading at distance `s`.
     pub fn pose_at(&self, s: f32) -> (Vec2, Vec2) {
         let (p, d) = crate::geom::point_along(&self.path, s);
-        // [r19-flags] Flag 29: a ferry at its own pier lies alongside it,
-        // easing over from its path within `BERTH_TURN` of either end.
-        let (p, d) = match self.home_quay {
-            Some(h) => {
-                let total = crate::geom::path_length(&self.path);
-                ease_to_quay(p, d, h, s.min(total - s).max(0.0))
-            }
-            None => (p, d),
+        // [r19-flags] Flag 29: a ferry at its own pier lies alongside it, easing
+        // over from its path near either end. [berthing] A ship turns broadside to
+        // the quay near its berth. [r46-tables] Each within the half of the way that
+        // is nearer to it: on a river 55 m wide a ferry lay 11 m off its own pier and
+        // turned by 158 degrees, half on its way to the other one.
+        let Some(home) = self.home_quay else {
+            return self.quay.map_or((p, d), |q| ease_to_quay(p, d, q, (s - self.berth_s).abs(), f32::INFINITY));
         };
-        // [berthing] Turning broadside to the quay near the berth.
-        match self.quay {
-            Some(q) => ease_to_quay(p, d, q, (s - self.berth_s).abs()),
-            None => (p, d),
+        let total = crate::geom::path_length(&self.path);
+        let (from_home, way) = if self.quay.is_none() { (s.min(total - s), total) } else if s <= self.berth_s { (s, self.berth_s) } else { (total - s, total - self.berth_s) };
+        match self.quay.filter(|_| from_home > way * 0.5) {
+            Some(q) => ease_to_quay(p, d, q, (s - self.berth_s).abs(), way * 0.5),
+            None => ease_to_quay(p, d, home, from_home.max(0.0), way * 0.5),
         }
     }
 
@@ -1026,19 +1026,21 @@ impl Ship {
     }
 }
 
-/// [berthing] A ship `off` metres along its path from a berth, eased from
+/// [berthing] A ship `off` meters along its path from a berth, eased from
 /// its path (`p`, heading `d`) to lie at quay `q`: turned by the end of its
-/// lane, then straight down it. [r46-fix] Until there were lanes a ferry slid
-/// across to its side of the pier through the pier's head, from wherever it
-/// came.
-fn ease_to_quay(p: Vec2, d: Vec2, q: Quay, off: f32) -> (Vec2, Vec2) {
-    if off <= q.lane {
+/// lane, then straight down it, all of it within `room`. [r46-fix] Until there
+/// were lanes a ferry slid across to its side of the pier through the pier's
+/// head, from wherever it came.
+fn ease_to_quay(p: Vec2, d: Vec2, q: Quay, off: f32, room: f32) -> (Vec2, Vec2) {
+    let lane = q.lane.min(room * 0.5);
+    let turn = BERTH_TURN.min(room - lane).max(0.1);
+    if off <= lane {
         return (q.at + q.dir * off, q.dir);
     }
-    if off >= q.reach() {
+    if off >= lane + turn {
         return (p, d);
     }
-    let x = 1.0 - (off - q.lane) / BERTH_TURN;
+    let x = 1.0 - (off - lane) / turn;
     let t = x * x * (3.0 - 2.0 * x);
     let (a0, a1) = (d.y.atan2(d.x), q.dir.y.atan2(q.dir.x));
     let mut delta = a1 - a0;
@@ -1049,10 +1051,10 @@ fn ease_to_quay(p: Vec2, d: Vec2, q: Quay, off: f32) -> (Vec2, Vec2) {
         delta += std::f32::consts::TAU;
     }
     let a = a0 + delta * t;
-    // To a lane it goes out to sea first and across after, round the head.
-    let to = q.at + q.dir * q.lane - p;
+    // To a lane it goes out to sea first and across after, around the head.
+    let to = q.at + q.dir * lane - p;
     let out = q.dir * to.dot(q.dir);
-    let sooner = if q.lane > 0.0 { 1.0 - (1.0 - t) * (1.0 - t) } else { t };
+    let sooner = if lane > 0.0 { 1.0 - (1.0 - t) * (1.0 - t) } else { t };
     (p + out * sooner + (to - out) * t, Vec2::new(a.cos(), a.sin()))
 }
 

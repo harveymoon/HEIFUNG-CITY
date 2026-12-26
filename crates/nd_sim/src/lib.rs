@@ -227,7 +227,7 @@ pub use world::{CableStop, SiteWant, StationSite};
 pub use world::HillRoute;
 pub use world::{DrawRequest, LaidBy, LaidPreview, LaidWay, PreviewCheck, PathLevel, PlannedRoad, RingKept, RoadRefusal};
 pub use world::{GridAsset, PlacementSite, PlantGroup, PlantJoin, PlantPreview, PlantRow, World, WorldConfig, RIGHTING_MIN};
-pub use world::{ApproachView, Blocker, Joint, CrossingView, ImpactRow, IntersectionView, LaneView, MoveView, PhaseView, PlanImpact, ProjectCheck, CheckKey, Trial};
+pub use world::{ApproachView, Blocker, Held, Joint, CrossingView, ImpactRow, IntersectionView, LaneView, MoveView, PhaseView, PlanImpact, ProjectCheck, CheckKey, Trial};
 /// [camera]
 pub use world::{Gift, Holding, GIFT_AMOUNT};
 pub use world::{TowerOrder, TowerSite};

@@ -312,7 +312,7 @@ mod commercial_tests;
 #[cfg(test)]
 mod leisure_places_tests;
 pub use plan::{DrawRequest, LaidBy, LaidPreview, LaidWay, PreviewCheck, PathLevel, PlannedRoad, RingKept, RoadRefusal, RULES_FULL_HEADROOM, RULES_R30};
-pub use plan::{insert_on_leg, leg_near, money, set_point_level, Blocker, CheckKey, ImpactRow, Joint, PlanImpact, ProjectCheck, ProjectInfo, ProjectPreview, Trial, JOINT_SAME, KEEP_TRIM_AREA, KEEP_TRIM_DIST};
+pub use plan::{money, Blocker, CheckKey, Held, ImpactRow, Joint, PlanImpact, ProjectCheck, ProjectInfo, ProjectPreview, Trial, KEEP_TRIM_AREA, KEEP_TRIM_DIST};
 mod power;
 pub use power::{GridAsset, GridHour, PlantRow};
 pub mod plant_groups;

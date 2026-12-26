@@ -35,6 +35,8 @@ pub(super) struct GoreLines {
     /// carriageway's (its own strip begins).
     pub(super) parted: f32,
     pub(super) clear: f32,
+    /// How far apart the two edge lines are there.
+    full: f32,
     /// Where the gore between them ends.
     pub(super) end: f32,
     /// The carriageway's piece on the ramp's side of the node.
@@ -85,7 +87,7 @@ impl GoreLines {
     pub(super) fn ramp_share(&self, p: Vec2) -> f32 {
         let q = p - self.at;
         let (out, across) = ((q.dot(self.nh) - self.hh).max(0.0), q.dot(self.nr));
-        let inner = |gap: f32| (gap / CLEAR_GAP).clamp(0.0, 1.0);
+        let inner = |gap: f32| (gap / self.full).clamp(0.0, 1.0);
         let (lane, reach) = self.row(out, across, -self.hw_r);
         if reach < self.out(self.parted, self.eo(self.parted)) {
             return lane;
@@ -140,20 +142,22 @@ impl GoreLines {
 /// [r45-raised] A footpath that meets a ramp cuts it in two. Where that was
 /// before the ramp had left the carriageway, the join had no gore at all: the
 /// ramp was drawn from the middle of the highway, its edge lines across the
-/// lanes.
-fn straight(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> f32 {
+/// lanes. And how much of that the inside of the bend it ends in takes, for each
+/// meter out from the ramp's middle (none where the ramp ends).
+fn straight(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> (f32, f32) {
     let (at, dir) = (roads.node(node).pos, roads.away_dir(ramp, node));
     let (mut here, mut piece, mut len) = (node, ramp, 0.0);
     loop {
         let (far, fwd, bwd) = oriented(roads, piece, here);
         let to = roads.node(far).pos - at;
         if to.perp_dot(dir).abs() > 0.1 || to.dot(dir) <= len {
-            return len;
+            let on = (roads.node(far).pos - roads.node(here).pos).normalize_or_zero();
+            return (len, dir.perp_dot(on).abs() / (1.0 + dir.dot(on)).max(1e-3));
         }
         len = to.dot(dir);
         match continuation(roads, far, piece, fwd, bwd) {
             Some(next) => (here, piece) = (far, next),
-            None => return len,
+            None => return (len, 0.0),
         }
     }
 }
@@ -174,8 +178,8 @@ pub(super) fn gore_lines(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> 
     let (hh, hr) = (roads.segment(hw_seg).half_width() - SHOULDER * 0.5, hw_r - SHOULDER * 0.5);
     let nh = { let n = Vec2::new(-dh.y, dh.x); if n.dot(dr) >= 0.0 { n } else { -n } };
     let nr = { let n = Vec2::new(-dr.y, dr.x); if n.dot(dh) >= 0.0 { n } else { -n } };
-    let len = straight(roads, node, ramp);
-    let mut g = GoreLines { at, dh, dr, nh, nr, hh, hr, hw_r, parted: f32::INFINITY, clear: f32::INFINITY, end: 0.0, carriageway: hw_seg };
+    let (len, inside) = straight(roads, node, ramp);
+    let mut g = GoreLines { at, dh, dr, nh, nr, hh, hr, hw_r, parted: f32::INFINITY, clear: f32::INFINITY, full: CLEAR_GAP, end: 0.0, carriageway: hw_seg };
     let mut s = 0.0f32;
     while s <= len.min(150.0) {
         let gap = g.out(s, g.er(s));
@@ -187,6 +191,13 @@ pub(super) fn gore_lines(roads: &RoadNetwork, node: NodeId, ramp: SegmentId) -> 
             break;
         }
         s += 0.5;
+    }
+    // [r46-tables] The ramp's own strip begins before the inside of its bend does,
+    // where the two have parted by then: with 3 m of it left behind a hairpin its
+    // inner edge ran through the ramp's lanes, a hole beside it.
+    if g.clear.is_finite() {
+        g.clear = g.clear.min((len - hw_r * inside - 0.5).max(g.parted + 1.0));
+        g.full = g.out(g.clear, g.er(g.clear)).min(CLEAR_GAP);
     }
     // [interchange] No further than the ramp runs straight: past its bend the
     // gore's lines ran on over the grass (a short ramp's lead piece is 20 m, the

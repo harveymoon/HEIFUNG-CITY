@@ -141,8 +141,9 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
     if tools.points.len() >= 2 {
         let kind = tools.kind;
         // [r30-roads] The one drawing sequence (`World::plan_road`): a path
-        // over the highway or with portals, sharp bends rounded, the rules.
+        // over the highway or with portals, corners in curves, the rules.
         let req = tools.draw_request(&tools.points.clone(), &tools.levels());
+        let was_laid = tools.is_laid_route(&req.points);
         let path_note = |r: &nd_sim::PlannedRoad| match &r.path {
             Some(nd_sim::PathLevel::OverHighway { deck }) => format!(" It crosses the highway, so it goes over on a footbridge deck {deck:.1} m up with a ramp each side (draw it at the Tunnel level to go under instead)."),
             Some(nd_sim::PathLevel::UnderHighway(why)) => format!(" Laid at grade under the highway: {why}."),
@@ -156,7 +157,7 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
                 tools.offer = Some(super::RoadOffer::of(&Err(no.clone())));
                 tools.status = format!("Not added yet: {}. Pick one in the panel on the right, then lay the road again. Your points are kept.", no.why);
             }
-            Err(nd_sim::RoadRefusal { why, road, .. }) => {
+            Err(nd_sim::RoadRefusal { why, .. }) => {
                 // [r19-hills] The road drawn is kept (it used to be cleared,
                 // so the player lost the plan): what would work is said.
                 keep = true;
@@ -165,19 +166,22 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
                 // offered says only that (its own advice to raise the road
                 // contradicted the offer); the way up laid as found and
                 // still refused says so (X again would lay the same).
-                let laid_route = tools.is_laid_route(&road.points_levels().0);
-                tools.status = if laid_route {
+                // [r46-bends] Of the hill only where that is in the way (not
+                // to a road that turns too sharply).
+                let keeps = "Your points are kept: move them (Backspace drops the last), or Esc clears.";
+                tools.status = if was_laid {
                     format!("Not added: {why}. The way up was laid as found but this stretch is still refused: move a point, or use the Tunnel level there.")
                 } else if is_steep_warning(&why) && matches!(tools.hill, Some(Ok(_))) {
-                    format!("Not added: this road is too steep for the hill. {} Your points are kept: move them (Backspace drops the last), or Esc clears.", hill_advice(tools))
+                    format!("Not added: this road is too steep for the hill. {} {keeps}", hill_advice(tools))
+                } else if is_steep_warning(&why) || tools.hill.is_some() || tools.hill_tunnel.is_some() {
+                    format!("Not added: {why}. {} {keeps}", hill_advice(tools))
                 } else {
-                    format!("Not added: {why}. {} Your points are kept: move them (Backspace drops the last), or Esc clears.", hill_advice(tools))
+                    format!("Not added: {why}. {keeps}")
                 };
             }
             Ok(road) => {
                 let note = path_note(&road);
                 let n = road.points_levels().0.len();
-                let was_laid = req.as_found;
                 let mut laid = road.warnings.clone();
                 let price = format!(" It costs {}{}.", road.cost.line(), road.bridge.filter(|_| !road.crossings.is_empty()).map(|k| format!(", on {}", k.noun())).unwrap_or_default());
                 // [r19-hillx] The way up laid by the button is not told to zig-zag again.
@@ -331,7 +335,7 @@ fn circle_input(click: bool, finish: bool, ground: Option<SVec2>, sim: &mut Sim,
         return;
     }
     let center = tools.points[0];
-    let pts = super::circle_road(center, p);
+    let pts = super::circle_road(center, p, tools.way_spec());
     let levels = vec![tools.elevation; pts.len()];
     let r = center.distance(pts[0]);
     let (lf, lb) = tools.way_lanes();

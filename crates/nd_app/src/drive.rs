@@ -529,7 +529,7 @@ pub fn spawn_point(w: &nd_sim::World, near: Vec2) -> Option<DriveCar> {
     let (p, d) = lane.point_at(s);
     let floor = w.drive_road_at(p, w.surface_height(p)).map_or_else(|| w.surface_height(p), |g| g.height());
     let (t, _) = nd_sim::geom::project_on_segment(p, w.roads.segment_points(sid).0, w.roads.segment_points(sid).1);
-    let floor = if w.relief { w.road_height(sid, t) } else { floor };
+    let floor = if w.relief { w.height_on(sid, t, p) } else { floor };
     Some(DriveCar::new(p, d.y.atan2(d.x), floor))
 }
 

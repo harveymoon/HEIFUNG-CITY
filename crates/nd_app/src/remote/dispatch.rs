@@ -448,7 +448,6 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("tracks", "rail: 2 (default, double track, one each way) or 1 (single track)"),
         ("use", "mixed|car_only (streets): stored on the road; omitted, the use follows the lanes as before (a one-way street of 3+ lanes is a highway)"),
         ("curved", "bool"),
-        ("hard_corners", "bool, default false: a straight street's sharp bends are rounded as the Road tool rounds them (points snapped onto a road kept); true keeps them as given"),
         ("snap", "bool, default true (a path end also snaps onto a park gate)"),
         ("from_junction", "path only: start on this grounds_junctions index"),
         ("to_junction", "path only: end on this index"),
@@ -1119,7 +1118,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("preset", "Path|Rail|Lane|Street|Avenue|One-way|Ramp|Highway|Tunnel|Roundabout (Tunnel switches the view underground, the others back to ground)"),
         ("road_type", "Path|Street|One-way|Highway: the Road tool's type (its usual lanes unless the lanes set suit it; the level is kept)"),
         ("draw_method", "straight|curved|circle|topology: how the Road tool draws (circle: click the centre, then the edge; topology: legs too steep are laid up the hill along the way found, with hairpins) [r19-hillx]"),
-        ("edit_drag", "{from: [x,y], to: [x,y]}: the Edit tool's press and drag (a junction moves every road attached; with selected_gesture set first, that road's own point comes off the junction)"),
+        ("edit_drag", "{from: [x,y], to: [x,y]}: the Edit tool's press and drag (a junction moves every road attached; with selected_gesture set first, that road's own point comes off the junction); reply edit_drag {grabbed: junction|own|point|nothing, roads, refused: why it stays where it is, when a road would turn too sharply there}"),
         ("edit_insert", "{at: [x,y], to?: [x,y]}: [r25-roadfix] a point put into the road under at (on its line, so its shape stays), moved to to if given; one undo step; reply edit_insert {gesture_id, index, at, points}"),
         ("point_level", "{at: [x,y], level?: m, step?: m}: [r19-hills] the Edit tool's picked point set to level m above the ground (or step m higher, negative lower); a junction moves with every road meeting there; reply point_level {at, level, roads, status, grade_warnings}"),
         ("selected_gesture", "id: the road picked in the Edit tool"),
@@ -1710,7 +1709,7 @@ mod dispatch_tests {
     /// [r30-roads] A road drawn through the API and the same clicks in the
     /// Road tool give the same planned road (`World::plan_road`): sharp
     /// bends rounded, ends snapped onto the streets they reach, the same
-    /// warnings; `hard_corners` keeps the corners as given.
+    /// warnings.
     #[test]
     fn a_road_through_the_api_is_the_road_the_tool_lays() {
         let v = |x: f32, y: f32| nd_sim::Vec2::new(x, y);
@@ -1745,12 +1744,6 @@ mod dispatch_tests {
         let by_api = app.world().resource::<Sim>().world.gesture(id).expect("the gesture");
         assert_eq!(by_api, by_tool, "the API lays the road the tool lays");
         assert_eq!(body["grade_warnings"], json!(planned.warnings));
-        // Hard corners: as given (the ends still snapped).
-        let (s, body) = send(&mut app, json!({"cmd": "add_road", "points": pts, "lanes_fwd": lf, "lanes_bwd": lb, "use": "mixed", "hard_corners": true}));
-        assert_eq!(s, 200, "{body}");
-        let id = nd_sim::GestureId(body["gesture_id"].as_u64().unwrap() as _);
-        let Some(nd_sim::Gesture::Road { points, .. }) = app.world().resource::<Sim>().world.gesture(id) else { panic!("not a road") };
-        assert_eq!(points.len(), clicks.len(), "kept hard: {points:?}");
     }
 
     /// [r42-bridges] A road over the river: refused until its bridge is

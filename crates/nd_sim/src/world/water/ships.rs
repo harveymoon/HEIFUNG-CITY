@@ -462,7 +462,7 @@ impl World {
                     // [r19-flags] Flag 29: alongside the pier, one side or the
                     // other by turns at home (two boats in lie either side);
                     // at a terminal in town on the side it comes in on. [r46-fix]
-                    // Where the far bank is too near to swing round the
+                    // Where the far bank is too near to swing around the
                     // pier's head, at home too.
                     let len = Ship::length_of(kind);
                     // A side another ferry lies at (or is bound for) is taken:
@@ -505,7 +505,7 @@ impl World {
 
     /// [r46-fix] `q` with its lane no longer than the water ahead of a ship of
     /// length `len` lets it be: across a narrow river there is no room to swing
-    /// round the pier's head.
+    /// around the pier's head.
     pub(in crate::world) fn lane_in_water(&self, q: ports::Quay, len: f32) -> ports::Quay {
         let wet = |lane: f32| self.landscape.is_water(q.at + q.dir * (lane + len * 0.5 + 4.0));
         let steps = (q.lane / 2.0).ceil() as i32;

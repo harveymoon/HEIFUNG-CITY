@@ -13,6 +13,7 @@ pub use diff::set_full_rebuild;
 
 pub use crate::geom::{project_on_segment, segment_intersection, segment_intersection_closed};
 
+mod bends;
 mod build;
 mod diff;
 mod index;
@@ -24,6 +25,7 @@ mod ring;
 mod rules;
 mod traps;
 
+pub use bends::*;
 pub use grade::*;
 pub use profile::*;
 pub use ramps::*;

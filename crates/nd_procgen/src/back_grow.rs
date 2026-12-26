@@ -29,7 +29,6 @@ use rand::Rng;
 
 /// White picket fence paint.
 const PICKET: [f32; 3] = [0.92, 0.92, 0.9];
-/// Pool water (lit a little, so it reads at night too).
 
 fn bx(g: &mut Geometry, s: crate::surface::Surface, p: Vec2, y: f32, size: Vec3, yaw: f32, col: [f32; 3]) {
     g.part(s).boxed(Vec3::new(p.x, y, p.y), size, yaw, rgba(col));

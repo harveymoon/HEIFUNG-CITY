@@ -85,11 +85,6 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     if let Some(m) = opt_str(cmd, "draw_method")? {
         t.set_draw(crate::tools::DrawMethod::parse(m).ok_or_else(|| format!("unknown draw_method {m:?}; straight, curved, circle or topology"))?);
     }
-    // [r19-flags] Flag 32: `hard_corners`: keep a straight road's corners
-    // as drawn (default false: sharp bends are rounded).
-    if let Some(h) = field(cmd, "hard_corners").and_then(|v| v.as_bool()) {
-        t.hard_corners = h;
-    }
     if let Some(e) = opt_f32(cmd, "elevation")? {
         t.elevation = e.clamp(crate::tools::ELEVATION_MIN, crate::tools::ELEVATION_MAX);
     }
@@ -251,8 +246,8 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         let from = opt_vec2(d, "from")?.ok_or("edit_drag needs from: [x, y]")?;
         let to = opt_vec2(d, "to")?.ok_or("edit_drag needs to: [x, y]")?;
         t.tool = Tool::Edit;
-        let (what, roads) = crate::tools::edit_drag(&mut ctx.sim.world, t, from, to);
-        dragged = json!({ "grabbed": what, "roads": roads });
+        let (what, roads, refused) = crate::tools::edit_drag(&mut ctx.sim.world, t, from, to);
+        dragged = json!({ "grabbed": what, "roads": roads, "refused": refused });
     }
     // [r25-roadfix] `edit_insert: {at, to?}`: a point put into the road
     // under `at` (on its line, so it keeps its shape) and moved to `to`, as

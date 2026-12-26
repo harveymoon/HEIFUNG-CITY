@@ -1,20 +1,21 @@
 //! [r19-hills] Roads up mountains (Harvey 2026-11-27: "when I try to click
 //! the two spots it gives me an error that is red and wont let me set the
-//! plan"). A leg drawn straight up a hill steeper than its kind takes used
-//! to be refused, and the only way up the Road tool offered was a fixed
-//! zig-zag (`World::switchback`), found on gentle, even slopes only.
+//! plan"). A leg drawn straight up a hill steeper than its kind takes is
+//! refused.
 //!
 //! `World::hill_route` searches the land for a way up instead: A* over a
-//! grid of the terrain, each step heading one of 16 directions, turning at
-//! most 22.5° a step (a turning radius) or doubling back on a hairpin set
-//! a road's width or more to the side. Every step climbs within the kind's
-//! grade (the same limit `land_grade` gives the warning), water is never
-//! crossed, the city's buildings are skirted where a way round exists
+//! grid of the terrain, each step heading one of 16 directions, turning no
+//! tighter than the road can or doubling back in a half circle, and clear of
+//! the way it came (`roads/bends.rs` lays the bends of the way found: no way
+//! up has a turn a drawn road could not have). Every step climbs within the
+//! kind's grade (the same limit `land_grade` gives the warning), water is
+//! never crossed, the city's buildings are skirted where a way around exists
 //! (and counted where none does), and the cost is the length with a toll
-//! per bend, per hairpin and per metre of earthwork, so the route follows
-//! the contours and keeps its hairpins few. The steps are then merged into
-//! as few straight legs as keep each within the grade on the land as it
-//! lies (its steepest 20 m, as the warning judges it).
+//! per bend, per hairpin and per meter of earthwork, so the route follows
+//! the contours, winds around the hill where it can and doubles back
+//! seldom. The steps are then merged into as few straight legs as keep each
+//! within the grade on the land as it lies (its steepest 20 m, as the
+//! warning judges it).
 //!
 //! `World::hill_tunnel` is the other answer: when the two ends are within
 //! a structure's grade of each other and only the hill between is in the
@@ -23,7 +24,7 @@
 use super::water::{land_grade, land_grade_label, way_grade, BENCH_EARTHWORK, LOCAL_STREET_GRADE};
 use crate::roads::{TERRAIN_FIT_WARN, TERRAIN_REFUSE};
 use super::*;
-use crate::roads::RoadKind;
+use crate::roads::{around_corners, turn, turning_radius, Drawn, RoadKind, KINK, TIGHTEST};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
@@ -35,9 +36,9 @@ pub struct HillRoute {
     /// Their levels (0 on the way up; a road's own raised points keep
     /// theirs when the route is spliced into it, `hill_route_along`).
     pub levels: Vec<f32>,
-    /// Metres along it.
+    /// Meters along it.
     pub length: f32,
-    /// Metres it climbs between its ends.
+    /// Meters it climbs between its ends.
     pub rise: f32,
     /// The steepest any leg climbs on the land (over 20 m), 0..1.
     pub steepest: f32,
@@ -45,7 +46,7 @@ pub struct HillRoute {
     pub grade: f32,
     /// Places it doubles back.
     pub hairpins: usize,
-    /// The deepest cut or highest fill along it, metres.
+    /// The deepest cut or highest fill along it, meters.
     pub earthwork: f32,
     /// The city's buildings it would take.
     pub buildings: usize,
@@ -72,14 +73,17 @@ impl HillRoute {
 
 /// The 16 headings a step takes, as grid offsets.
 const DIRS: [(i32, i32); 16] = [(1, 0), (2, 1), (1, 1), (1, 2), (0, 1), (-1, 2), (-1, 1), (-2, 1), (-1, 0), (-2, -1), (-1, -1), (-1, -2), (0, -1), (1, -2), (1, -1), (2, -1)];
-/// At most this many grid cells in the search.
-const MAX_CELLS: usize = 48_000;
+/// The grid's cells are this wide, m: fine enough to wind around a knoll, and wider on a long
+/// way (from about `CELLS` of them on); wider still from `MAX_CELLS` on.
+const CELL: std::ops::RangeInclusive<f32> = 5.0..=8.0;
+const CELLS: f32 = 12_000.0;
+const MAX_CELLS: f32 = 48_000.0;
 /// Give up after this many expanded states.
 const MAX_EXPANSIONS: usize = 3_000_000;
 /// Steps aim this far under the kind's grade: the land between grid
 /// points is not a plane, and the legs merged from them are checked on it.
 const STEP_SLACK: f32 = 0.88;
-/// A leg is accepted this far over the kind's grade (as `switchback`).
+/// A leg is accepted this far over the kind's grade.
 pub const LEG_TOLERANCE: f32 = 0.012;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -100,13 +104,203 @@ impl PartialOrd for Open {
     }
 }
 
-/// How a state was reached: a step (with the turn), or a hairpin to one
-/// side, from the previous state.
+/// How a state was reached from the one before it.
 #[derive(Clone, Copy, PartialEq)]
 enum Move {
     Start,
     Step,
-    Hairpin(i8),
+    Hairpin,
+}
+
+/// The best way found yet to a state.
+#[derive(Clone, Copy)]
+struct Reached {
+    cost: f32,
+    from: u32,
+    how: Move,
+    /// It has been gone on from: this is its way for good.
+    done: bool,
+    /// How much of the straight that leads here is left for a curve, m: less than nothing
+    /// where the curve before takes that much more.
+    room: f32,
+    /// The road's own height, and the lowest and the highest it can be here.
+    z: f32,
+    band: (f32, f32),
+    /// How long the way is, m, and its last stretch of up to `STRETCH` moves: the state that
+    /// goes on from, that one's place, how far from there it gets, and how many moves it has.
+    along: f32,
+    stretch: (u32, Vec2, f32, u8),
+}
+
+const STRETCH: u8 = 12;
+
+/// How far apart the legs of a hairpin are, m: a half circle hardly wider than the road
+/// must turn.
+fn pin_of(spec: crate::roads::WaySpec) -> f32 {
+    (2.04 * TIGHTEST * turning_radius(spec)).max(2.0 * spec.widths().carriageway + 8.0).max(12.0)
+}
+
+/// What a road asks of its way up, and what the search knows yet: a state is a cell of
+/// the grid and which of the 16 headings the road has there.
+struct Search<'a> {
+    grid: &'a Grid,
+    start: Vec2,
+    kind: RoadKind,
+    /// The tightest curve it takes, and how far apart the legs of a hairpin are, m.
+    tightest: f32,
+    pin: f32,
+    /// How near to itself it may come, m.
+    apart: f32,
+    /// How much it climbs a meter, and how far off the land it may lie (cut into the slope
+    /// on a bench, or built out over it), m.
+    grade: f32,
+    bench: f32,
+    best: Vec<Reached>,
+}
+
+impl Search<'_> {
+    fn place(&self, state: u32) -> Vec2 {
+        if self.best[state as usize].how == Move::Start {
+            return self.start;
+        }
+        let cell = (state / 16) as i32;
+        self.grid.center(cell % self.grid.nx, cell / self.grid.nx)
+    }
+
+    fn heading(state: u32) -> Vec2 {
+        let (dx, dy) = DIRS[(state % 16) as usize];
+        Vec2::new(dx as f32, dy as f32).normalize()
+    }
+
+    /// Which way the road comes to a state: its heading, but for the first step, from
+    /// anywhere in the start's cell.
+    fn ahead(&self, state: u32) -> Option<Vec2> {
+        let at = self.best[state as usize];
+        match at.how {
+            Move::Start => None,
+            Move::Step if self.best[at.from as usize].how == Move::Start => Some(self.place(state) - self.start),
+            _ => Some(Search::heading(state)),
+        }
+    }
+
+    /// How much room for a curve is left `len` m on, where the road goes on from a state
+    /// along `way`, which it comes to `ahead`; none where it cannot turn that way there.
+    fn room(&self, state: u32, ahead: Option<Vec2>, way: Vec2, len: f32) -> Option<f32> {
+        let Some(ahead) = ahead else { return Some(len) };
+        // (The tangent of half the bend, by its sine and cosine.)
+        let (cos, sin) = (ahead.dot(way), ahead.perp_dot(way).abs());
+        let half = sin / (cos + (cos * cos + sin * sin).sqrt());
+        let room = self.best[state as usize].room;
+        if cos > 0.0 && half < 0.005 {
+            return Some(room + len);
+        }
+        let takes = self.tightest * half;
+        (cos > -0.03 * way.length() * ahead.length() && takes <= room).then_some(len - takes)
+    }
+
+    /// The lowest and the highest the road can be, from the same at a state, at the end of the
+    /// stretches `on`: the length of each and the land at its end. None where it cannot be.
+    fn band(&self, state: u32, on: impl IntoIterator<Item = (f32, f32)>) -> Option<(f32, f32)> {
+        on.into_iter().try_fold(self.best[state as usize].band, |(lo, hi), (len, h)| {
+            let climb = self.grade * len;
+            let there = ((lo - climb).max(h - self.bench), (hi + climb).min(h + self.bench));
+            (there.0 <= there.1).then_some(there)
+        })
+    }
+
+    /// The corners of the half circle from `from`, where the road heads `ahead`, to `to`,
+    /// where it comes back. (A path has steps.)
+    fn half_circle(&self, from: Vec2, ahead: Vec2, to: Vec2) -> [Vec2; 2] {
+        let across = if self.kind == RoadKind::Path { 0.2 * (to - from) } else { Vec2::ZERO };
+        [from + ahead * (0.5 * self.pin) + across, to + ahead * (0.5 * self.pin) - across]
+    }
+
+    /// The way to a state.
+    fn line(&self, mut state: u32) -> Vec<Vec2> {
+        let mut line = vec![self.place(state)];
+        loop {
+            let Reached { from, how, .. } = self.best[state as usize];
+            if from == u32::MAX {
+                break;
+            }
+            if how == Move::Hairpin {
+                let [p, q] = self.half_circle(self.place(from), Search::heading(from), self.place(state));
+                line.extend([q, p]);
+            }
+            line.push(self.place(from));
+            state = from;
+        }
+        line.reverse();
+        line
+    }
+
+    /// The legs of the way to a state that are within `reach` of it, but for the last `skip`
+    /// m: each from its nearer end to the farther, and how far back along the way it begins.
+    fn beside(&self, state: u32, reach: f32, skip: f32, legs: &mut Vec<(Vec2, Vec2, f32)>) {
+        legs.clear();
+        let (here, along) = (self.place(state), self.best[state as usize].along);
+        let mut state = state;
+        while state != u32::MAX {
+            let (before, middle, radius, _) = self.best[state as usize].stretch;
+            if here.distance(middle) > radius + reach {
+                state = before;
+                continue;
+            }
+            while state != before {
+                let at = self.best[state as usize];
+                if at.from == u32::MAX {
+                    return;
+                }
+                let (to, from) = (self.place(state), self.place(at.from));
+                let mut back = along - at.along;
+                let mut leg = |a: Vec2, b: Vec2| {
+                    let len = a.distance(b);
+                    if back + len > skip && crate::geom::project_on_segment(here, a, b).1.distance(here) < reach {
+                        legs.push((a, b, back));
+                    }
+                    back += len;
+                };
+                if at.how == Move::Hairpin {
+                    let [p, q] = self.half_circle(from, Search::heading(at.from), to);
+                    leg(to, q);
+                    leg(q, p);
+                    leg(p, from);
+                } else {
+                    leg(to, from);
+                }
+                state = at.from;
+            }
+        }
+    }
+
+    /// Does the road stay clear of the `legs` it came by where it goes on from `here` by
+    /// `next`?
+    fn clear(&self, mut here: Vec2, legs: &[(Vec2, Vec2, f32)], next: &[Vec2]) -> bool {
+        let mut on = 0.0;
+        for &to in next {
+            for &(a, b, back) in legs {
+                // (Not of the stretch it has just come along.)
+                let (len, near) = (a.distance(b), 1.6 * self.apart - on - back);
+                if near < len && crate::geom::segment_distance_between(here, to, a.lerp(b, (near / len).max(0.0)), b) < self.apart {
+                    return false;
+                }
+            }
+            on += here.distance(to);
+            here = to;
+        }
+        true
+    }
+
+    /// The way to a state goes on by `next` to another, `cost` in all; unless that has a
+    /// better one.
+    fn reach(&mut self, from: u32, next: &[Vec2], there: u32, how: Move, cost: f32, room: f32, z: f32, band: (f32, f32)) {
+        let at = self.best[from as usize];
+        let here = self.place(from);
+        let len: f32 = std::iter::once(here).chain(next.iter().copied()).zip(next).map(|(a, b)| a.distance(*b)).sum();
+        let (before, middle, radius, moves) = if at.stretch.3 < STRETCH { at.stretch } else { (from, here, 0.0, 0) };
+        let radius = next.iter().map(|p| p.distance(middle)).fold(radius, f32::max);
+        self.best[there as usize] = Reached { cost, from, how, done: false, room, z, band, along: at.along + len, stretch: (before, middle, radius, moves + 1) };
+    }
 }
 
 struct Grid {
@@ -116,7 +310,7 @@ struct Grid {
     ny: i32,
     h: Vec<f32>,
     blocked: Vec<bool>,
-    /// Extra cost per metre (buildings: skirted where possible).
+    /// Extra cost per meter (buildings: skirted where possible).
     toll: Vec<f32>,
     /// Lot index per cell (for counting buildings taken), u32::MAX none.
     lot: Vec<u32>,
@@ -211,6 +405,12 @@ impl World {
         if !any {
             return None;
         }
+        // [r46-bends] Around the corners at the points drawn too.
+        let (road, _) = self.around_corners(self.effective_plan(), None, Drawn { points: &out.points, levels: &out.levels, ..Default::default() }, false, spec, &[]);
+        if let Some(sharp) = road.too_sharp {
+            return Some(Err(sharp.why));
+        }
+        (out.points, out.levels) = (road.points, road.levels);
         let land = &self.landscape;
         out.rise = (land.height(points[points.len() - 1]).max(floor) - land.height(points[0]).max(floor)).abs();
         Some(Ok(out))
@@ -239,7 +439,7 @@ impl World {
         if rise <= d * way_grade(kind) {
             try_.push("a tunnel through the hill (the Tunnel level)".to_string());
         }
-        try_.push("ends further apart, or a stop part way up and a second leg from there".to_string());
+        try_.push("ends farther apart, or a stop part way up and a second leg from there".to_string());
         format!(
             // [r19-qa2] Both figures named: "climbs 119% (95 m over 447 m)"
             // read as a sum gone wrong (that is 21% end to end).
@@ -253,42 +453,36 @@ impl World {
         )
     }
 
-    /// The search, with hairpins; where the way found does not hold on the
-    /// land as it lies (a bend too steep between grid points), again
-    /// winding round the hill without them.
+    /// The search. Where the way found does not hold on the land as it lies (a bend too
+    /// steep between grid points), again with less of a bench, and then without hairpins.
     fn search_hill_route(&self, a: Vec2, b: Vec2, spec: crate::roads::WaySpec) -> Option<HillRoute> {
-        self.search_hill_route_with(a, b, spec, true).or_else(|| self.search_hill_route_with(a, b, spec, false))
+        let grid = self.hill_grid(a, b, spec)?;
+        // (No way at all: none with less either.)
+        let first = self.search_hill_route_with(a, b, spec, &grid, true, 1.0)?;
+        first.or_else(|| [(true, 0.75), (true, 0.5), (false, 0.75)].into_iter().find_map(|(pins, bench)| self.search_hill_route_with(a, b, spec, &grid, pins, bench).flatten()))
     }
 
-    fn search_hill_route_with(&self, a: Vec2, b: Vec2, spec: crate::roads::WaySpec, pins: bool) -> Option<HillRoute> {
-        let kind = spec.kind;
+    /// The land around the line from `a` to `b`, as far as a way up may wind.
+    fn hill_grid(&self, a: Vec2, b: Vec2, spec: crate::roads::WaySpec) -> Option<Grid> {
         let land = &self.landscape;
         let floor = crate::landscape::BANK_HEIGHT;
         if land.is_water(a) || land.is_water(b) {
             return None;
         }
-        let grade = land_grade(spec);
-        let target = grade * STEP_SLACK;
         let hw = spec.widths().carriageway;
-        let d = a.distance(b);
         let rise = (land.height(b).max(floor) - land.height(a).max(floor)).abs();
-        let need = rise / target;
-        // Room round the line to wind in: more for a long climb.
-        let margin = (0.35 * need.max(d)).clamp(150.0, 1400.0);
+        // Room around the line to wind in: more for a long climb.
+        let margin = (0.35 * (rise / (land_grade(spec) * STEP_SLACK)).max(a.distance(b))).clamp(150.0, 1400.0);
         let edge = land.land_half() - 20.0;
         let lo = (a.min(b) - Vec2::splat(margin)).max(Vec2::splat(-edge));
         let hi = (a.max(b) + Vec2::splat(margin)).min(Vec2::splat(edge));
         if hi.x <= lo.x || hi.y <= lo.y {
             return None;
         }
-        let min_cell = match kind {
-            RoadKind::Path => 5.0,
-            _ if grade <= super::water::STREET_GRADE + 1e-4 => 12.0,
-            _ if grade <= super::water::AVENUE_GRADE + 1e-4 => 10.0,
-            _ => 8.0,
-        };
         let area = (hi.x - lo.x) * (hi.y - lo.y);
-        let cell = (area / MAX_CELLS as f32).sqrt().max(min_cell);
+        let cell = (area / CELLS).sqrt().clamp(*CELL.start(), *CELL.end()).max((area / MAX_CELLS).sqrt());
+        // (The legs of a hairpin whole cells apart, so that they are no farther than they must.)
+        let cell = pin_of(spec) / (pin_of(spec) / cell).round().max(1.0);
         let (nx, ny) = (((hi.x - lo.x) / cell).ceil() as i32, ((hi.y - lo.y) / cell).ceil() as i32);
         let n = (nx * ny) as usize;
         let mut grid = Grid { origin: lo, cell, nx, ny, h: vec![0.0; n], blocked: vec![false; n], toll: vec![0.0; n], lot: vec![u32::MAX; n] };
@@ -300,8 +494,8 @@ impl World {
                 grid.blocked[i] = land.water_distance(c) < hw + 2.0 || land.is_water(c);
             }
         }
-        // The city's buildings: skirted (a toll per metre) where a way
-        // round exists, counted where the route takes one.
+        // The city's buildings: skirted (a toll per meter) where a way
+        // around exists, counted where the route takes one.
         let lots: Vec<(LotId, &crate::zoning::Lot)> = self
             .lots
             .iter()
@@ -316,222 +510,200 @@ impl World {
                     let c = grid.center(x, y);
                     if crate::zoning::point_in_polygon(c, &l.polygon) || crate::geom::distance_to_polyline(c, &l.polygon) < hw {
                         let i = (y * nx + x) as usize;
-                        grid.toll[i] = 6.0;
+                        grid.toll[i] = 15.0;
                         grid.lot[i] = k as u32;
                     }
                 }
             }
         }
-        let (sa, sb) = (grid.cell_of(a), grid.cell_of(b));
-        let (Some(ia), Some(ib)) = (grid.idx(sa.0, sa.1), grid.idx(sb.0, sb.1)) else { return None };
-        if ia == ib {
-            return None;
-        }
+        let ends = [a, b].map(|p| grid.cell_of(p)).map(|(x, y)| grid.idx(x, y));
+        let [Some(ia), Some(ib)] = ends else { return None };
         // The ends may be on the bank: the search starts and ends there.
         grid.blocked[ia] = false;
         grid.blocked[ib] = false;
-        // Hairpin: the legs either side this far apart, centre to centre.
-        let pin_w = (2.0 * hw + 8.0).max(12.0);
-        let pin_cells = (pin_w / cell).ceil().max(1.0);
+        (ia != ib).then_some(grid)
+    }
+
+    /// The cheapest way up on `grid`, its road at most `bench` of what the network cuts and
+    /// fills off the land: `None` where there is none, `Some(None)` where the one found does
+    /// not hold.
+    fn search_hill_route_with(&self, a: Vec2, b: Vec2, spec: crate::roads::WaySpec, grid: &Grid, pins: bool, bench: f32) -> Option<Option<HillRoute>> {
+        let kind = spec.kind;
+        let land = &self.landscape;
+        let floor = crate::landscape::BANK_HEIGHT;
+        let grade = land_grade(spec);
+        let target = grade * STEP_SLACK;
+        let hw = spec.widths().carriageway;
+        let rise = (land.height(b).max(floor) - land.height(a).max(floor)).abs();
+        let (cell, nx) = (grid.cell, grid.nx);
+        let ia = grid.idx(grid.cell_of(a).0, grid.cell_of(a).1)?;
+        let tightest = TIGHTEST * turning_radius(spec);
+        let pin = pin_of(spec);
+        // As grid offsets, to the left of each heading (its rounding must leave the room).
+        let pin_steps = DIRS.map(|(dx, dy)| {
+            let left = Vec2::new(dy as f32, -dx as f32).normalize();
+            (0..).map(|k| (left * (pin / cell + 0.1 * k as f32)).round()).find(|o| o.length() * cell >= 0.99 * pin).unwrap_or_default()
+        });
         let turn_toll = cell * 0.6 + if grade <= super::water::STREET_GRADE + 1e-4 { 25.0 } else { 6.0 };
-        let pin_toll = 60.0 + 4.0 * pin_w;
-        let tight = grade > super::water::STREET_GRADE + 1e-4;
-        // Earthwork: metres of cut or fill across the slope cost this many
-        // metres of road per metre of height.
+        let pin_toll = 120.0 + 8.0 * pin;
+        // Earthwork: meters of cut or fill across the slope cost this many
+        // meters of road per meter of height.
         let cross_toll = 1.5;
-        let goal_h = grid.h[ib];
-        let heur = |i: usize| -> f32 {
-            let (x, y) = ((i as i32) % nx, (i as i32) / nx);
-            let dist = Vec2::new((x - sb.0) as f32, (y - sb.1) as f32).length() * cell;
-            dist.max((grid.h[i] - goal_h).abs() / target)
-        };
-        // Next to the end, a cell from which a straight run to the end
-        // keeps within the grade ends the search (the end's own cell may
-        // sit on a knoll no step reaches within the grade).
-        let near_goal = |i: usize| -> bool {
-            let (x, y) = ((i as i32) % nx, (i as i32) / nx);
-            let c = grid.center(x, y);
-            let dist = c.distance(b);
-            dist <= cell * 2.5 && dist >= 1.0 && (grid.h[i] - land.height(b).max(floor)).abs() <= target * dist
-        };
-        let states = n * 16;
-        let mut g = vec![f32::INFINITY; states];
-        let mut came: Vec<u32> = vec![u32::MAX; states];
-        let mut how: Vec<Move> = vec![Move::Start; states];
-        // [r22-hills] The road's own height along the way to each state: it
-        // climbs within the grade and may sit up to `bench` off the land (cut
-        // into the slope on a bench, or built out over it), as the network
+        let goal_h = land.height(b).max(floor);
+        // (Twice what is left at least: a way almost as good in a tenth of the time.)
+        let heur = |c: Vec2, h: f32| 2.0 * c.distance(b).max((h - goal_h).abs() / target);
+        // [r22-hills] The road may sit up to `bench` off the land, as the network
         // eases a town street. Steps used to have to climb within the grade
         // on the land itself, so on Harvey's steep hills no way up was found.
-        let bench = if kind == RoadKind::Path { 1.0 } else { BENCH_EARTHWORK };
-        let mut zs: Vec<f32> = vec![0.0; states];
-        let mut open = BinaryHeap::new();
-        for dir in 0..16 {
-            let s = (ia * 16 + dir) as u32;
-            g[s as usize] = 0.0;
-            zs[s as usize] = land.height(a).max(floor);
-            open.push(Open { f: heur(ia), g: 0.0, state: s });
-        }
+        // (Half a meter to spare: the road as laid lies a little beside the grid's steps.)
+        let bench = if kind == RoadKind::Path { 1.0 } else { (BENCH_EARTHWORK - 0.5) * bench };
+        let unknown = Reached { cost: f32::INFINITY, from: u32::MAX, how: Move::Start, done: false, room: f32::INFINITY, z: 0.0, band: (0.0, 0.0), along: 0.0, stretch: (u32::MAX, a, 0.0, 0) };
+        let mut s = Search { grid, start: a, kind, tightest, pin, apart: 2.0 * hw + 1.0 + 0.5 * cell, grade: target, bench, best: vec![unknown; grid.h.len() * 16] };
+        let z0 = land.height(a).max(floor);
+        s.best[ia * 16] = Reached { cost: 0.0, z: z0, band: (z0 - bench, z0 + bench), ..unknown };
+        let mut open = BinaryHeap::from([Open { f: heur(a, z0), g: 0.0, state: ia as u32 * 16 }]);
         let mut found: Option<u32> = None;
         let mut expanded = 0usize;
-        while let Some(Open { g: gs, state, .. }) = open.pop() {
-            if gs > g[state as usize] {
+        let mut legs = Vec::new();
+        let dry = |p: Vec2| land.height(p).max(floor);
+        // A leg by the land at its middle too (but a path has steps).
+        let leg = |from: Vec2, to: Vec2, h: f32| {
+            let half = 0.5 * from.distance(to);
+            let middle = if kind == RoadKind::Path { None } else { Some((half, dry(from.midpoint(to)))) };
+            let rest = if middle.is_some() { half } else { 2.0 * half };
+            middle.into_iter().chain([(rest, h)])
+        };
+        while let Some(Open { g, state, .. }) = open.pop() {
+            let at = s.best[state as usize];
+            if at.done || g > at.cost {
                 continue;
             }
-            let (ci, dir) = ((state / 16) as usize, (state % 16) as usize);
-            let zc = zs[state as usize];
-            let at_goal = (ci == ib && (zc - goal_h).abs() <= bench) || (near_goal(ci) && (zc - grid.h[ci]).abs() <= 0.5);
-            if at_goal {
-                found = Some(state);
-                break;
+            s.best[state as usize].done = true;
+            let (here, first) = (s.place(state), at.how == Move::Start);
+            let (ahead, near) = (s.ahead(state), 1.6 * s.apart);
+            // From near the end straight there.
+            let rest = here.distance(b);
+            if !first && rest <= (cell * 2.5).max(20.0) {
+                let straight = rest < 1.0 || s.room(state, ahead, b - here, rest).is_some_and(|room| room >= 0.0);
+                s.beside(state, s.apart + rest, near, &mut legs);
+                if straight && s.band(state, leg(here, b, goal_h)).is_some() && s.clear(here, &legs, &[b]) {
+                    found = Some(state);
+                    break;
+                }
             }
+            s.beside(state, s.apart + 2.24 * cell, near, &mut legs);
             expanded += 1;
             if expanded > MAX_EXPANSIONS {
                 break;
             }
-            let (cx, cy) = ((ci as i32) % nx, (ci as i32) / nx);
-            let first = how[state as usize] == Move::Start;
-            let mut relax = |ni: usize, nd: usize, cost: f32, mv: Move, z: f32, open: &mut BinaryHeap<Open>| {
-                let s = ni * 16 + nd;
-                let ng = gs + cost;
-                if ng < g[s] {
-                    g[s] = ng;
-                    zs[s] = z;
-                    came[s] = state;
-                    how[s] = mv;
-                    open.push(Open { f: ng + heur(ni), g: ng, state: s as u32 });
-                }
-            };
-            // Steps: straight on, or a 22.5° bend (any heading from the
-            // start); a town street, an avenue or a path may bend 45° in a
-            // step (a tight turn up a knoll or round a summit), at twice
-            // the toll; a highway keeps its wide curves.
-            let turns: &[i32] = if first {
-                &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-            } else if tight {
-                &[0, 1, -1, 2, -2]
-            } else {
-                &[0, 1, -1]
-            };
-            for &t in turns {
-                let nd = ((dir as i32 + t).rem_euclid(16)) as usize;
-                let (dx, dy) = DIRS[nd];
-                let Some(ni) = grid.idx(cx + dx, cy + dy) else { continue };
-                if grid.blocked[ni] {
+            let (cx, cy) = ((state / 16) as i32 % nx, (state / 16) as i32 / nx);
+            let dir = (state % 16) as i32;
+            // Steps: any way from the start, and then as far around as the road turns.
+            for t in if first { 0..16 } else { -3..4 } {
+                let nd = (dir + t).rem_euclid(16);
+                let (dx, dy) = DIRS[nd as usize];
+                let Some(ni) = s.grid.idx(cx + dx, cy + dy) else { continue };
+                // (A long step's middle, between two cells, is checked too.)
+                let half = s.grid.idx(cx + dx / 2, cy + dy / 2).filter(|_| dx.abs() + dy.abs() == 3);
+                let there = ni * 16 + nd as usize;
+                if s.grid.blocked[ni] || half.is_some_and(|i| s.grid.blocked[i]) || s.best[there].done {
                     continue;
                 }
-                let len = ((dx * dx + dy * dy) as f32).sqrt() * cell;
-                let zn = grid.h[ni].clamp(zc - target * len, zc + target * len);
-                let off = (zn - grid.h[ni]).abs();
-                if off > bench {
-                    continue;
-                }
-                // Nor a gully or a knoll between the two cells deeper than
-                // the bench (the cells' heights alone missed them).
-                let mid = grid.center(cx, cy).lerp(grid.center(cx + dx, cy + dy), 0.5);
-                if kind != RoadKind::Path && (land.height(mid).max(floor) - 0.5 * (zc + zn)).abs() > bench + 0.25 * target * len {
-                    continue;
-                }
-                // A long step's middle (between two cells) is checked too.
-                if dx.abs() + dy.abs() == 3 {
-                    let (mx, my) = (cx + dx / 2, cy + dy / 2);
-                    if let Some(mi) = grid.idx(mx, my) {
-                        if grid.blocked[mi] {
-                            continue;
-                        }
-                    }
-                }
+                let next = s.grid.center(cx + dx, cy + dy);
+                let len = here.distance(next);
+                let Some(room) = s.room(state, ahead, next - here, len) else { continue };
+                let h = s.grid.h[ni];
+                let Some(band) = s.band(state, leg(here, next, h)) else { continue };
+                let z = h.clamp(at.z - target * len, at.z + target * len).clamp(band.0, band.1);
                 // How much the land falls across the way here: the bench's
                 // cut and fill.
                 let side = Vec2::new(-(dy as f32), dx as f32).normalize() * (hw + 2.0);
-                let c = grid.center(cx + dx, cy + dy);
-                let across = (self.landscape_h(&grid, c + side) - self.landscape_h(&grid, c - side)).abs();
-                let bend = if first || t == 0 { 0.0 } else { turn_toll * t.abs() as f32 };
-                let cost = len * (1.0 + grid.toll[ni]) + bend + across * cross_toll + off * cross_toll * 2.0;
-                relax(ni, nd, cost, Move::Step, zn, &mut open);
-            }
-            if first || !pins {
-                continue;
+                let across = (self.landscape_h(&s.grid, next + side) - self.landscape_h(&s.grid, next - side)).abs();
+                let bend = if first { 0.0 } else { turn_toll * t.abs() as f32 };
+                let cost = g + len * (1.0 + s.grid.toll[ni]) + bend + (across + 2.0 * (z - h).abs()) * cross_toll;
+                if cost < s.best[there].cost && s.clear(here, &legs, &[next]) {
+                    s.reach(state, &[next], there as u32, Move::Step, cost, room, z, band);
+                    open.push(Open { f: cost + heur(next, h), g: cost, state: there as u32 });
+                }
             }
             // Hairpins: back the other way, a road's width or more to the side.
-            let (dx, dy) = DIRS[dir];
-            let fwd = Vec2::new(dx as f32, dy as f32).normalize();
-            for side in [-1i8, 1] {
-                let perp = Vec2::new(-fwd.y, fwd.x) * side as f32;
-                let off = perp * pin_cells;
-                let (ox, oy) = (off.x.round() as i32, off.y.round() as i32);
-                if ox == 0 && oy == 0 {
-                    continue;
-                }
-                let Some(ni) = grid.idx(cx + ox, cy + oy) else { continue };
+            let back = Search::heading(state);
+            if first || !pins || s.room(state, ahead, back, 0.5 * pin).is_none_or(|room| room < tightest) {
+                continue;
+            }
+            let mut wide = false;
+            for off in [pin_steps[dir as usize], -pin_steps[dir as usize]] {
+                let Some(ni) = s.grid.idx(cx + off.x as i32, cy + off.y as i32) else { continue };
+                let next = s.grid.center(cx + off.x as i32, cy + off.y as i32);
                 // The bend's apex, half a hairpin ahead.
-                let apex = Vec2::new(cx as f32, cy as f32) + off * 0.5 + fwd * (pin_cells * 0.5);
-                let Some(ai) = grid.idx(apex.x.round() as i32, apex.y.round() as i32) else { continue };
-                if grid.blocked[ni] || grid.blocked[ai] {
+                let apex = here.midpoint(next) + back * (0.5 * pin);
+                let (ax, ay) = s.grid.cell_of(apex);
+                let Some(ai) = s.grid.idx(ax, ay) else { continue };
+                let there = ni * 16 + ((dir + 8) % 16) as usize;
+                if s.grid.blocked[ni] || s.grid.blocked[ai] || s.best[there].done {
                     continue;
                 }
-                // The turn climbs within the grade round its arc (a turn
-                // straight across a slope climbs 0.64 of it: hairpins hold
-                // on slopes to about 1.5 times the grade, as on a spur).
-                // [r22-hills] On a slope steeper than that the bend sits on a
-                // bench: cut into the hill on the upper leg and built out on
-                // the lower, each at most `BENCH_EARTHWORK` (the network eases a
-                // street's nodes within its earthwork band). Without it no
-                // hairpin held on Harvey's hills (40-150% flanks): no way up.
-                let arc = std::f32::consts::PI * 0.5 * pin_w;
-                let rise = target * arc * 0.6;
-                let zn = grid.h[ni].clamp(zc - rise, zc + rise);
-                let off = (zn - grid.h[ni]).abs();
-                if off > bench || (grid.h[ai] - 0.5 * (zc + zn)).abs() > bench + 0.5 * rise {
-                    continue;
+                // It climbs around its arc, on a bench: cut into the hill on the upper leg
+                // and built out on the lower.
+                let arc = std::f32::consts::PI * 0.5 * pin;
+                let h = s.grid.h[ni];
+                let (middle, out) = (here.midpoint(next), 0.5 * (here - next));
+                let around = [0.25f32, 0.5, 0.75].map(|t| Vec2::from_angle(std::f32::consts::PI * t)).map(|q| dry(middle + out * q.x + back * (0.5 * pin * q.y)));
+                let around = around.into_iter().skip(if kind == RoadKind::Path { 3 } else { 0 }).chain([h]);
+                // (Known to a hand, so at the full grade.)
+                let stretch = arc / STEP_SLACK / if kind == RoadKind::Path { 1.0 } else { 4.0 };
+                let Some(band) = s.band(state, around.map(|h| (stretch, h))) else { continue };
+                let z = h.clamp(at.z - target * arc, at.z + target * arc).clamp(band.0, band.1);
+                let cost = g + arc * (1.0 + s.grid.toll[ni].max(s.grid.toll[ai])) + pin_toll + 2.0 * (z - h).abs() * cross_toll;
+                let [p, q] = s.half_circle(here, back, next);
+                if !std::mem::replace(&mut wide, true) {
+                    s.beside(state, s.apart + 2.0 * pin, 0.0, &mut legs);
                 }
-                let nd = (dir + 8) % 16;
-                let cost = arc * (1.0 + grid.toll[ni].max(grid.toll[ai])) + pin_toll + off * cross_toll * 2.0;
-                relax(ni, nd, cost, Move::Hairpin(side), zn, &mut open);
+                if cost < s.best[there].cost && s.clear(here, &legs, &[p, q, next]) {
+                    s.reach(state, &[p, q, next], there as u32, Move::Hairpin, cost, 0.5 * pin - tightest, z, band);
+                    open.push(Open { f: cost + heur(next, h), g: cost, state: there as u32 });
+                }
             }
         }
         let end = found?;
-        // Back from the end: the cells (with each hairpin's apex).
-        let mut chain: Vec<(u32, Move)> = Vec::new();
-        let mut s = end;
-        loop {
-            chain.push((s, how[s as usize]));
-            let p = came[s as usize];
-            if p == u32::MAX {
-                break;
-            }
-            s = p;
+        let hairpins = std::iter::successors(Some(end), |&k| Some(s.best[k as usize].from).filter(|k| *k != u32::MAX)).filter(|&k| s.best[k as usize].how == Move::Hairpin).count();
+        let mut raw = s.line(end);
+        if raw[raw.len() - 1].distance(b) < 1.0 {
+            raw.pop();
         }
-        chain.reverse();
-        let mut raw: Vec<Vec2> = Vec::new();
-        let mut hairpins = 0;
-        let mut prev_dir = 0usize;
-        for (k, &(st, mv)) in chain.iter().enumerate() {
-            let ci = (st / 16) as usize;
-            let (cx, cy) = ((ci as i32) % nx, (ci as i32) / nx);
-            if let Move::Hairpin(side) = mv {
-                hairpins += 1;
-                let (dx, dy) = DIRS[prev_dir];
-                let fwd = Vec2::new(dx as f32, dy as f32).normalize();
-                let perp = Vec2::new(-fwd.y, fwd.x) * side as f32;
-                let from = *raw.last().unwrap_or(&grid.center(cx, cy));
-                // Two points round the bend: out ahead, across, back.
-                raw.push(from + fwd * (pin_w * 0.45) + perp * (pin_w * 0.2));
-                raw.push(from + fwd * (pin_w * 0.45) + perp * (pin_w * 0.8));
-            }
-            let c = if k == 0 { a } else if ci == ib { b } else { grid.center(cx, cy) };
-            raw.push(c);
-            prev_dir = (st % 16) as usize;
-        }
-        if raw.last() != Some(&b) {
-            raw.push(b);
-        }
+        raw.push(b);
         raw.dedup_by(|x, y| x.distance(*y) < 0.5);
-        let points = self.merge_route_legs(&raw, grade, spec, cell * 0.6);
-        // Checked on the land as it lies; [r22-hills] a hairpin's short bend
-        // at the grade the network eases it to on its bench.
-        let flat_levels = vec![0.0; points.len()];
-        let eased = self.eased_profile(&points, &flat_levels, spec);
+        // (Straighter where that holds.)
+        let Some((points, steepest, earthwork)) = [0.6, 0.3, 0.1].into_iter().find_map(|tol| self.lay_hill_route(&raw, cell * tol, spec)) else { return Some(None) };
+        let length = points.windows(2).map(|w| w[0].distance(w[1])).sum();
+        let mut taken: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+        for w in points.windows(2) {
+            let steps = (w[0].distance(w[1]) / (cell * 0.5)).ceil().max(1.0) as usize;
+            for k in 0..=steps {
+                let (x, y) = grid.cell_of(w[0].lerp(w[1], k as f32 / steps as f32));
+                if let Some(i) = grid.idx(x, y) {
+                    if grid.lot[i] != u32::MAX {
+                        taken.insert(grid.lot[i]);
+                    }
+                }
+            }
+        }
+        let levels = vec![0.0; points.len()];
+        Some(Some(HillRoute { points, levels, length, rise, steepest, grade, hairpins, earthwork, buildings: taken.len() }))
+    }
+
+    /// The way found, as straight as within `tol` of its steps, laid around its corners as any
+    /// road is and checked on the land as it lies: its points, its steepest climb and its
+    /// deepest earthwork. None where it does not hold.
+    fn lay_hill_route(&self, raw: &[Vec2], tol: f32, spec: crate::roads::WaySpec) -> Option<(Vec<Vec2>, f32, f32)> {
+        let grade = land_grade(spec);
+        let road = around_corners(&Drawn { points: &self.merge_route_legs(raw, grade, spec, tol), ..Default::default() }, spec);
+        if road.too_sharp.is_some() {
+            return None;
+        }
+        let points = road.points;
+        // [r22-hills] A hairpin's short bend at the grade the network eases it to on its bench.
+        let eased = self.eased_profile(&points, &vec![0.0; points.len()], spec);
         let steepest = (0..points.len().saturating_sub(1)).map(|i| self.benched_climb(&points, eased.as_deref(), i, spec).unwrap_or_else(|| self.land_climb(points[i], points[i + 1]))).fold(0.0f32, f32::max);
         if steepest > grade + LEG_TOLERANCE {
             return None;
@@ -547,26 +719,9 @@ impl World {
                 }
             }
         }
-        let z = |p: Vec2| land.height(p).max(floor);
-        let earthwork = if kind == RoadKind::Path { 0.0 } else { points.windows(2).map(|w| self.leg_earthwork(w[0], w[1], z(w[0]), z(w[1]), spec).abs()).fold(0.0f32, f32::max) };
-        if earthwork >= TERRAIN_REFUSE {
-            return None;
-        }
-        let length = points.windows(2).map(|w| w[0].distance(w[1])).sum();
-        let mut taken: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
-        for w in points.windows(2) {
-            let steps = (w[0].distance(w[1]) / (cell * 0.5)).ceil().max(1.0) as usize;
-            for k in 0..=steps {
-                let (x, y) = grid.cell_of(w[0].lerp(w[1], k as f32 / steps as f32));
-                if let Some(i) = grid.idx(x, y) {
-                    if grid.lot[i] != u32::MAX {
-                        taken.insert(grid.lot[i]);
-                    }
-                }
-            }
-        }
-        let levels = vec![0.0; points.len()];
-        Some(HillRoute { points, levels, length, rise, steepest, grade, hairpins, earthwork, buildings: taken.len() })
+        let z = |p: Vec2| self.landscape.height(p).max(crate::landscape::BANK_HEIGHT);
+        let earthwork = if spec.kind == RoadKind::Path { 0.0 } else { points.windows(2).map(|w| self.leg_earthwork(w[0], w[1], z(w[0]), z(w[1]), spec).abs()).fold(0.0f32, f32::max) };
+        (earthwork < TERRAIN_REFUSE).then_some((points, steepest, earthwork))
     }
 
     /// Height of the land at `p` from the search grid (bilinear-free:
@@ -599,6 +754,10 @@ impl World {
         let ok = |i: usize, j: usize| -> bool {
             let (p, q) = (raw[i], raw[j]);
             if (i + 1..j).any(|k| crate::geom::project_on_segment(raw[k], p, q).1.distance(raw[k]) > tol) {
+                return false;
+            }
+            // (A curve stays one.)
+            if raw[i..=j].windows(2).any(|w| turn(q - p, w[1] - w[0]).abs() > KINK) {
                 return false;
             }
             if j > i + 1 {

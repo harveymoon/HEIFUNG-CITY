@@ -219,3 +219,27 @@ fn a_base_survives_a_save_and_old_saves_have_none() {
     let legacy = World::from_ron(&crate::world::legacy_save_text()).unwrap();
     assert!(legacy.military.base.is_none());
 }
+
+/// [r46-tables] A base gives the street along it its strip when that is widened, and steps
+/// up beside it as well.
+#[test]
+fn a_base_on_a_widened_street_steps_up() {
+    let mut w = town();
+    w.place_military_base(Vec2::new(0.0, 150.0)).unwrap();
+    let runs = |g: &Gesture| matches!(g, Gesture::Road { points, .. } if points[0] == Vec2::new(-900.0, 0.0) && points[1] == Vec2::new(900.0, 0.0));
+    let street = w.master.gestures.iter().find(|(_, g)| runs(g)).map(|(id, _)| *id).expect("its street");
+    let mut g = w.gesture(street).unwrap();
+    if let Gesture::Road { lanes_fwd, lanes_bwd, .. } = &mut g {
+        (*lanes_fwd, *lanes_bwd) = (3, 3);
+    }
+    w.set_gesture(street, g, true);
+    w.try_implement().expect("widened");
+    let walk = w.roads.segment(w.roads.nearest_street(Vec2::ZERO).unwrap().0).corridor_half_width();
+    assert!(walk > 15.0, "three lanes each way: {walk}");
+    let front = |w: &World| w.lots[w.military.base.as_ref().unwrap().lot.unwrap()].corners.iter().map(|c| c.y).fold(f32::MAX, f32::min);
+    assert!(front(&w) > walk - 0.1, "its ground from {} m on, the sidewalk goes to {walk}", front(&w));
+    assert_eq!(w.base_upgrade_problem(), None);
+    w.upgrade_military_base().expect("stepped up");
+    assert_eq!(w.military.base.as_ref().unwrap().step, 2);
+    assert!(front(&w) > walk - 0.1, "its ground from {} m on, the sidewalk goes to {walk}", front(&w));
+}

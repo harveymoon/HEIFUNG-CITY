@@ -197,7 +197,8 @@ pub struct LaneNetwork {
 /// `arms` order): how far out along it its kerb lane crosses the kerb lane
 /// of the arm next to it on either side, plus a metre. Two arms at a right
 /// angle need the other's kerb lane offset; a sharp corner more, a wide
-/// one less, and arms more than 175 degrees apart nothing.
+/// one less, and arms more than 175 degrees apart nothing. [r46-tables] And
+/// never more than `ROOM_MAX`: two at next to no angle need kilometers.
 pub fn arm_room(roads: &RoadNetwork, node: NodeId, arms: &[SegmentId]) -> Vec<f32> {
     let dirs: Vec<Vec2> = arms.iter().map(|&s| roads.away_dir(s, node)).collect();
     let angle = |v: Vec2| v.y.atan2(v.x);
@@ -219,12 +220,15 @@ pub fn arm_room(roads: &RoadNetwork, node: NodeId, arms: &[SegmentId]) -> Vec<f3
         }
         let (wa, wb) = (kerb(arms[a]), kerb(arms[b]));
         let (sin, cos) = gap.sin_cos();
-        need[a] = need[a].max((wb + wa * cos) / sin + 1.0);
-        need[b] = need[b].max((wa + wb * cos) / sin + 1.0);
+        need[a] = need[a].max(((wb + wa * cos) / sin + 1.0).min(ROOM_MAX));
+        need[b] = need[b].max(((wa + wb * cos) / sin + 1.0).min(ROOM_MAX));
     }
     need
 }
 
+/// The most room an arm takes up at a junction, m. (In six real cities none
+/// takes more than 16.)
+const ROOM_MAX: f32 = 60.0;
 
 /// How far a piece `len` long cuts its lanes back from each end for the
 /// room its junctions need (`ra` at its start, `rb` at its end): all of it,

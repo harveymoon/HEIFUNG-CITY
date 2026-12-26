@@ -15,7 +15,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 type Rgb = [f32; 3];
 
-/// How high things are over what a basin stands on (m): the paving round it,
+/// How high things are over what a basin stands on (m): the paving around it,
 /// the water, the light seen in it, the coping.
 const PAVED: f32 = 0.12;
 const WATER: f32 = 0.16;
@@ -86,7 +86,7 @@ impl Basin {
         g.part(Paving).boxed_open(self.p(at.x, up * 0.5, at.y), Vec3::new(size.x, up, size.y), self.yaw, rgba(color));
     }
 
-    /// The paving round it, `wide` beyond the water, and its coping.
+    /// The paving around it, `wide` beyond the water, and its coping.
     pub fn edge(&self, g: &mut Geometry, wide: f32, paving: Rgb) {
         let coping = mix(mul(paving, 1.12), [0.82, 0.81, 0.77], 0.5);
         if wide > LIP {

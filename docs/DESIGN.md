@@ -1582,8 +1582,10 @@ Citizens are rendered from their simulated positions every frame.
   outdoors, residents and visitors, whatever for. Each kind of spot (`Spot`: a curb, a stop, a pier,
   a platform, around a point) has its places in the order they fill; a newcomer takes the first one
   on good ground (`Ground::look`: not on the road, in a bike's way, in a wall, on a lot, in a
-  doorway, on a stair's foot, in the water) with nobody within `STAND_SPACE` (0.5 m), and keeps it
-  until they leave (closing up when room opens well nearer). At a full corner that is further back
+  doorway, on a stair's foot, among parked bikes, in the water) with nobody within `STAND_SPACE` (0.5 m), and keeps it
+  until they leave (closing up when room opens well nearer). A bus stop's bikes stand past the stop, its line of
+  passengers behind it (`bike_parking::PAST_A_STOP`). With no place near they walk to one further off,
+  a step at a time (`WALK_OVER`). At a full corner that is further back
   along the sidewalk, with every place within 6 m of a point taken it is further off
   (`Spot::Beyond`); on a raised path it is along the railings, up on a viaduct or a bridge on its
   sidewalk, whatever lies below. The people of a building that is pulled down have such places the
@@ -1652,7 +1654,7 @@ Citizens are rendered from their simulated positions every frame.
   from a beach or a park: a storm, rain, a drizzle, the last light on a beach, closing time (`Cue`).
   Each leaves at a moment of their own, most within 10 to 20 minutes; about a third of those who
   are near a roof wait under it; in a drizzle one in eight stays, on a towel that is still out, under
-  its parasol. A rain counts as it falls now: when it eases to a drizzle those few come out again. In
+  its parasol (there is one only while it rains, `BeachLook::wet`). A rain counts as it falls now: when it eases to a drizzle those few come out again. In
   the rain that goes for who stands about there and who strolls there, too, and for a landmark in the
   open (a zoo, an observatory: `ServiceKind::in_the_open`): nobody sets out for one, who is on the
   way to one turns around, and a day out is somewhere indoors no further off than a park would be.
@@ -3077,7 +3079,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   (`landscape::InBend`), so the two cannot part. (Each was as high as the nearer leg, and hopped by
   up to 2.4 m in the middle of a hairpin.) And nothing laid beside a street, its lines, curbs,
   sidewalks, decks, parapets, runs on past the middle between the two legs
-  (`street::profile::offset_line`). The renderer draws the terrain from it, lifts flat-datum meshes
+  (`street::profile::offset_line`; where the legs are two different streets the lines along their
+  edges end where they meet, `StreetCtx::inner_line_end`). The renderer draws the terrain from it, lifts flat-datum meshes
   onto it, raises buildings to their pad and movers to `surface_height` (decks over water). Water cuts
   parcels (`zoning::generate_parcels_with`); lots steeper than 0.2 are unusable. A one-way street of three
   or more lanes is a highway: 25 m/s, no frontage, grade-separated (crossings make no junction, only
@@ -3089,6 +3092,28 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   the upper way crosses on a short deck (two halves meeting over the crossing, which may be the
   crest of a lifted way; registered decks, so its traffic stays up), and abutment and wing walls
   with coping follow the embankment down either side.
+- **Corners** [r46-bends] (`roads/bends.rs`, `world/plan/bends.rs`): no road of the player's turns
+  more sharply than it can, however it is made. (Harvey: "it should prevent streets from making
+  these super sharp turns"; nearly every one was a single corner of a road clicked point by point.)
+  A road drawn straight from point to point goes around each corner of more than 20 degrees
+  (`KINK`) in an arc of its turning radius (`turning_radius`: 16 m a local street, 24 m an avenue,
+  up to 40 m), tighter where its legs are short, down to three quarters of that (`TIGHTEST`), and
+  in a loop of its own where it turns back on itself; two corners with no room for a curve each
+  become one, and a slighter turn squeezed in between two curves is a curve too. A finished road
+  laid again stays as it is, so a change at one end of it moves nothing at the other. Where there
+  is no room for a curve at all, or the road would run into itself, it is not laid,
+  and the tool says where, why and what would help (`TooSharp`). A point on another road is a
+  junction and stays where it is, with a turn of up to 120 degrees. A street that goes on from
+  another's end goes on in a curve; about square to it (60 to 105 degrees, `STREET_CORNER`) the two
+  meet at a street corner. A Curved road too tight to drive is laid around its points like a
+  straight one. A road changed by hand, its points moved, raised, put in or taken out, its lanes
+  changed, is laid by the same rule (`World::reshaped`, `World::change_road`): the Edit tool takes
+  hold of a whole curve as the one corner it goes around (`World::hold`, `corners_again`; its one
+  dot is in the curve's middle, `Gesture::grips`), a drag that would make it too sharp stops there,
+  and a click alone moves nothing. A road that was as sharp before is let be until it is redrawn.
+  The ways up a hill (`world/hill_route.rs`) turn back in half circles as wide as the road needs
+  and are laid by the same rule; the search runs off the frame while the road is being drawn.
+  Interchanges, roundabouts, housing estates and the city generator lay shapes of their own.
 - **Elevation** (`Gesture::Road::elevation`, `Node::level`): every control point of a road has a
   level, metres above the ground (serde default empty: old roads are at grade); curves blend it
   along each span, water splits and roundabout cuts carry it (`plan::carry_levels`). The Road tool
@@ -3106,7 +3131,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   (`node_earthwork_band`): past that the street climbs steeper than its grade rather than digging
   the hill away from its foot (Harvey's Neon Market was cut 64 m deep that way), and a long leg left
   steeper than its grade still follows the land between its ends. A ring of 40 m radius or more
-  (`RoadNetwork::is_ring_road`) climbs at the land grade of its lanes; a compact roundabout keeps 7%.
+  (`RoadNetwork::is_ring_road`) climbs at the land grade of its lanes; a compact roundabout lies level, laid as one node
+  (`way_ends::level_rings`).
   A lot whose pad stands `TERRACE_DEEP` (6 m) or more off its ground anywhere is a walled terrace
   whatever the slope (`landscape::walled_terrace`), and a pad held through a rebuild keeps its step; at every separated crossing that is not clear by 4.5 m either way the upper
   way's vertex is lifted (if the player did not set its level), so a street drawn across the
@@ -3742,7 +3768,8 @@ trait MindProvider {
   strokes every 4 m between solid 0.3 m outlines, readable from the top-down camera), no junction pad,
   crossings or stop lines (`street::ramp_gore`). [r45-raised] Within the gore each way's shoulder
   stays level with that way and the wedge between them climbs from the one to the other
-  (`gore_areas`). The highway's barrier runs through on its far side and opens only where the ramp
+  (`gore_areas`). The ramp's own strip begins where it is clear of the highway, or before the inside of
+  its first bend if that comes earlier (`gore_lines`). The highway's barrier runs through on its far side and opens only where the ramp
   leaves. Every one-way road (ramps, highways, one-way
   streets) has an arrow painted in each lane every 45 m (`street::travel_arrows`), in the
   holograms too. A ramp that has to stand 2.5 m or more above the land after easing (climbing to

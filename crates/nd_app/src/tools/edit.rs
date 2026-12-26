@@ -13,9 +13,9 @@ use crate::selection::Selection;
 use crate::sim::Sim;
 use nd_sim::roads::project_on_segment;
 use nd_sim::zoning::point_in_polygon;
-use nd_sim::{GestureId, Plan};
+use nd_sim::{GestureId, Plan, World};
 
-use super::POINT_PICK_RADIUS;
+use super::{JointDrag, POINT_PICK_RADIUS};
 
 /// Control points of different gestures closer than this are one joint.
 const SAME_POINT: f32 = 0.5;
@@ -110,16 +110,20 @@ pub(super) fn nearest_gesture(plan: &Plan, p: SVec2) -> Option<(GestureId, usize
 /// as the drag starts). A road picked first (a click on its line) has its
 /// own points dragged on their own instead: that is how a road is taken
 /// off a junction deliberately.
+///
+/// [r46-bends] A curve around a corner is one point, and whatever is moved
+/// is laid as the Road tool would lay it (`World::reshaped`): it goes no
+/// farther than its roads can turn.
 pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: &mut Selection) {
     let Frame { click, ground, shift_click, buttons, plan, .. } = *f;
     let map_key = |k: KeyCode| f.map_key(k);
     tools.hover_point = ground.and_then(|p| nearest_control_point(plan, p));
     tools.hover_gesture = ground.and_then(|p| nearest_gesture(plan, p)).map(|(id, _)| id);
-    tools.hover_joint = if tools.drag.is_some() || tools.joint_drag.is_some() { None } else { ground.and_then(|p| sim.world.joint_at(plan, p, POINT_PICK_RADIUS)) };
+    tools.hover_joint = if tools.drag.is_some() { None } else { ground.and_then(|p| sim.world.joint_at(plan, p, POINT_PICK_RADIUS)) };
     // [pt-ux] A junction under the pointer (or the remote API's pin) is
     // offered with an "Edit intersection" button; a click there edits the
     // roads as anywhere else.
-    tools.junction_hover = if tools.drag.is_some() || tools.joint_drag.is_some() { None } else { tools.cursor_pin.or(ground).and_then(|p| crate::ui::junction::target_at(&sim.world, p)) };
+    tools.junction_hover = if tools.drag.is_some() { None } else { tools.cursor_pin.or(ground).and_then(|p| crate::ui::junction::target_at(&sim.world, p)) };
 
     // [r25-roadfix] Insert point: a press on the picked road's line, away
     // from its points, dragged a little way puts a point into the road
@@ -127,75 +131,58 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
     if let Some((id, at)) = tools.insert_press {
         if !buttons.pressed(MouseButton::Left) {
             tools.insert_press = None;
-        } else if let Some(p) = ground.filter(|p| p.distance(at) > INSERT_DRAG) {
+        } else if ground.is_some_and(|p| p.distance(at) > INSERT_DRAG) {
             tools.insert_press = None;
-            if let (Some(before), Some((mut g, idx))) = (plan.gestures.get(&id).cloned(), with_point_at(plan, id, at)) {
-                g.move_point(idx, p);
-                tools.drag_moved = false;
-                drag_frame(&mut sim.world, id, &before, g, &mut tools.drag_moved);
-                tools.drag = Some((id, idx));
-                tools.hover_point = Some((id, idx));
+            if let Some((g, i)) = with_point_at(plan, id, at) {
+                tools.drag = Some(JointDrag::of(put_in(&sim.world, id, &g, i), g.points()[i], at));
                 tools.status = "Point added to the road where you pressed: drag it to bend the road (Ctrl+Z undoes).".into();
-                return;
             }
         }
     }
-    if let Some(mut jd) = tools.joint_drag.take() {
-        let release = !buttons.pressed(MouseButton::Left);
-        if let Some(p) = ground {
-            joint_drag_frame(&mut sim.world, &mut jd, p);
-        }
-        if release {
-            if jd.moved {
-                tools.edit_point = ground.or(tools.edit_point);
+    if let Some(mut drag) = tools.drag.take() {
+        let was_refused = drag.refused.is_some();
+        let stays = ground.and_then(|p| drag.follow(&mut sim.world, p).err());
+        if buttons.pressed(MouseButton::Left) {
+            match stays {
+                Some(why) => tools.status = format!("It goes no farther: {why}."),
+                None if was_refused => tools.status.clear(),
+                None => {}
             }
-            tools.status = if jd.moved { format!("Junction moved: {} road{} with it. Ctrl+Z undoes.", jd.roads(), if jd.roads() == 1 { "" } else { "s" }) } else { String::new() };
+            tools.drag = Some(drag);
         } else {
-            tools.joint_drag = Some(jd);
-        }
-    } else if let Some((id, idx)) = tools.drag {
-        if let (Some(p), Some(mut g)) = (ground, plan.gestures.get(&id).cloned()) {
-            if idx < g.points().len() {
-                let before = g.clone();
-                g.move_point(idx, p);
-                let release = !buttons.pressed(MouseButton::Left);
-                drag_frame(&mut sim.world, id, &before, g, &mut tools.drag_moved);
-                if release {
-                    tools.drag = None;
-                    if tools.drag_moved {
-                        tools.edit_point = Some(p);
-                        tools.status = "Control point moved".into();
-                    }
-                }
-            } else {
-                tools.drag = None;
+            let undo = "Ctrl+Z undoes.";
+            match stays {
+                Some(why) if drag.moved => tools.status = format!("Moved as far as it goes: {why}. {undo}"),
+                Some(why) => tools.status = format!("Not moved: {why}."),
+                None if drag.moved && drag.roads() > 1 => tools.status = format!("Junction moved: {} roads with it. {undo}", drag.roads()),
+                None if drag.moved => tools.status = format!("Point moved. {undo}"),
+                None => {}
             }
-        } else {
-            tools.drag = None;
+            if drag.moved {
+                tools.edit_point = sim.world.joint_at(sim.world.effective_plan(), drag.at, POINT_PICK_RADIUS).map(|j| j.at);
+            }
         }
     } else if click {
         // [pt-ux] The Intersection editor opens from the button beside a
         // hovered junction, not from a click on it.
-        match press(tools.hover_joint.as_ref(), tools.selected_gesture, plan) {
-            Press::Joint(jd) => {
-                tools.edit_point = tools.hover_joint.as_ref().map(|j| j.at);
-                tools.status = format!("Moving the junction: {} roads move with it. To take one road off it, click that road first, then drag its end. Page Up / Page Down raise and lower it (every road here together).", jd.roads());
-                tools.joint_drag = Some(jd);
+        match press(&sim.world, tools.hover_joint.as_ref(), tools.selected_gesture, ground) {
+            Press::Joint(drag) => {
+                tools.edit_point = Some(drag.at);
+                tools.status = format!("Moving the junction: {} roads move with it. To take one road off it, click that road first, then drag its end. Page Up / Page Down raise and lower it (every road here together).", drag.roads());
+                tools.drag = Some(drag);
                 tools.selected_gesture = None;
             }
-            Press::Own(jd) => {
+            Press::Own(drag) => {
                 tools.edit_point = None;
                 tools.status = "Moving the picked road's own point: it comes off the junction.".into();
-                tools.joint_drag = Some(jd);
+                tools.drag = Some(drag);
             }
-            Press::Point(hp) => {
-                tools.edit_point = plan.gestures.get(&hp.0).and_then(|g| g.points().get(hp.1).copied());
-                if let Some(l) = plan.gestures.get(&hp.0).map(|g| g.level(hp.1)) {
-                    tools.status = format!("Point picked, at {}: drag it to move it, Page Up / Page Down to raise or lower it (Shift: half a metre); the road is graded between its points.", super::elevation_label(l));
-                }
-                tools.drag = Some(hp);
-                tools.drag_moved = false;
-                tools.selected_gesture = Some(hp.0);
+            Press::Point(id, drag) => {
+                tools.edit_point = Some(drag.at);
+                let level = tools.hover_joint.as_ref().map_or(0.0, |j| j.level(plan));
+                tools.status = format!("Point picked, at {}: drag it to move it, Page Up / Page Down to raise or lower it (Shift: half a meter); the road is graded between its points.", super::elevation_label(level));
+                tools.drag = Some(drag);
+                tools.selected_gesture = Some(id);
             }
             Press::Nothing => {
                 tools.edit_point = None;
@@ -237,7 +224,7 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
         }
     }
     // [r19-hills] Page Up / Page Down raise and lower the picked point (a
-    // junction with every road meeting there), 2 m a press, half a metre
+    // junction with every road meeting there), 2 m a press, half a meter
     // with Shift.
     if tools.edit_point.is_some() && (map_key(KeyCode::PageUp) || map_key(KeyCode::PageDown)) {
         let shift = f.keys.pressed(KeyCode::ShiftLeft) || f.keys.pressed(KeyCode::ShiftRight);
@@ -248,19 +235,31 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
         }
     }
     if map_key(KeyCode::Delete) {
-        if let Some((id, idx)) = tools.hover_point {
-            if let Some(mut g) = plan.gestures.get(&id).cloned() {
-                if g.points().len() > g.min_points() {
-                    g.remove_point(idx);
-                    sim.world.set_gesture(id, g, true);
-                    tools.status = "Control point removed".into();
-                } else {
-                    sim.world.remove_gesture(id);
-                    tools.status = "Gesture removed".into();
-                }
-            }
+        if let Some(msg) = tools.hover_point.and_then(|(id, i)| take_out(&mut sim.world, id, i)) {
+            tools.status = msg;
         }
     }
+}
+
+/// Take point `i` out of gesture `id`, a curve around a corner as a whole; the gesture
+/// itself when that is all there is to it. What to tell the player.
+fn take_out(world: &mut World, id: GestureId, i: usize) -> Option<String> {
+    let held = world.hold_points([(id, world.gesture(id)?)].into(), vec![(id, i)], false);
+    let mut g = held.roads.get(&id)?.clone();
+    if g.points().len() <= g.min_points() {
+        world.remove_gesture(id);
+        return Some("Gesture removed".into());
+    }
+    g.remove_point(held.points[0].1);
+    Some(match world.change_road(id, g) {
+        Ok(()) => "Control point removed".into(),
+        Err(no) => format!("Not removed: without it {}.", no.why),
+    })
+}
+
+/// Hold of point `i`, just put into road `id` as `g`.
+fn put_in(world: &World, id: GestureId, g: &Gesture, i: usize) -> nd_sim::Held {
+    world.hold_points([(id, g.clone())].into(), vec![(id, i)], true)
 }
 
 /// [r25-roadfix] How far (m) a press on the picked road's line must be
@@ -292,66 +291,58 @@ pub(crate) fn with_point_at(plan: &Plan, id: GestureId, at: SVec2) -> Option<(Ge
 /// [r25-roadfix] The remote API's `tool {edit_insert: {at, to?}}`: a point
 /// put into the road under `at` (on its line), then moved to `to` if
 /// given; one undo step. (road, point index, where it is now).
-pub(crate) fn remote_insert(world: &mut nd_sim::World, tools: &mut ToolState, at: SVec2, to: Option<SVec2>) -> Result<(GestureId, usize, SVec2), String> {
+pub(crate) fn remote_insert(world: &mut World, tools: &mut ToolState, at: SVec2, to: Option<SVec2>) -> Result<(GestureId, usize, SVec2), String> {
     let plan = world.effective_plan().clone();
     let (id, _) = nearest_gesture(&plan, at).ok_or_else(|| format!("no road at ({:.1}, {:.1})", at.x, at.y))?;
-    let (mut g, idx) = with_point_at(&plan, id, at).ok_or("not on a road's line (or right on one of its points)")?;
-    if let Some(to) = to {
-        g.move_point(idx, to);
-    }
-    let now = g.points()[idx];
-    world.set_gesture(id, g, true);
+    let (g, i) = with_point_at(&plan, id, at).ok_or("not on a road's line (or right on one of its points)")?;
+    let to = to.unwrap_or(g.points()[i]);
+    let changes = world.reshaped(put_in(world, id, &g, i).moved(to)).map_err(|no| format!("not put there: {}", no.why))?;
+    world.set_gestures(changes, true);
+    let g = world.gesture(id).ok_or("the road is gone")?;
+    let near = (0..g.points().len()).min_by(|&a, &b| g.points()[a].distance(to).total_cmp(&g.points()[b].distance(to))).unwrap_or(0);
+    let i = g.grips()[near];
+    let now = g.points()[i];
     tools.selected_gesture = Some(id);
     tools.edit_point = Some(now);
-    tools.status = format!("Point {} added to the road.", idx + 1);
-    Ok((id, idx, now))
+    tools.status = format!("Point {} added to the road.", i + 1);
+    Ok((id, i, now))
 }
 
 /// [fix/roads-tools] What a press of the left button in the Edit tool
 /// grabs.
 pub(super) enum Press {
     /// A junction: every road meeting there.
-    Joint(super::JointDrag),
+    Joint(JointDrag),
     /// The picked road's own point at a junction (it comes off it).
-    Own(super::JointDrag),
-    /// A lone control point.
-    Point((GestureId, usize)),
+    Own(JointDrag),
+    /// A lone control point of this road.
+    Point(GestureId, JointDrag),
     /// No point: a click picks the road under it.
     Nothing,
 }
 
 /// [fix/roads-tools] What pressing at the junction (or point) `joint`
-/// grabs, with `picked` the road picked before.
-pub(super) fn press(joint: Option<&nd_sim::Joint>, picked: Option<GestureId>, plan: &Plan) -> Press {
+/// grabs, with `picked` the road picked before and the pointer at `pressed`
+/// (right on it, if none).
+pub(super) fn press(world: &World, joint: Option<&nd_sim::Joint>, picked: Option<GestureId>, pressed: Option<SVec2>) -> Press {
     let Some(j) = joint else { return Press::Nothing };
-    if j.is_junction() {
-        if let Some(own) = picked.filter(|g| j.gestures().contains(g)) {
-            let mine = nd_sim::Joint {
-                at: j.at,
-                node: j.node,
-                points: j.points.iter().copied().filter(|m| m.0 == own).take(1).collect(),
-                through: if j.points.iter().any(|m| m.0 == own) { Vec::new() } else { j.through.iter().copied().filter(|m| m.0 == own).collect() },
-            };
-            return Press::Own(super::JointDrag::of(&mine, plan));
-        }
-        return Press::Joint(super::JointDrag::of(j, plan));
+    let drag = |j: &nd_sim::Joint| JointDrag::of(world.hold(j), j.at, pressed.unwrap_or(j.at));
+    if !j.is_junction() {
+        return j.points.first().map_or(Press::Nothing, |p| Press::Point(p.0, drag(j)));
     }
-    match j.points.first() {
-        Some(&p) => Press::Point(p),
-        None => Press::Nothing,
-    }
+    let Some(own) = picked.filter(|g| j.gestures().contains(g)) else { return Press::Joint(drag(j)) };
+    Press::Own(drag(&nd_sim::Joint {
+        at: j.at,
+        node: j.node,
+        points: j.points.iter().copied().filter(|m| m.0 == own).take(1).collect(),
+        through: if j.points.iter().any(|m| m.0 == own) { Vec::new() } else { j.through.iter().copied().filter(|m| m.0 == own).collect() },
+    }))
 }
 
-/// [fix/roads-tools] One frame of a junction drag to `p`: the first frame
-/// that moves it records a new undo step, later ones amend it.
-pub fn joint_drag_frame(world: &mut nd_sim::World, jd: &mut super::JointDrag, p: SVec2) {
-    let changes = jd.at(p);
-    if jd.moved {
-        world.set_gestures(changes, false);
-    } else if changes.iter().any(|(id, g)| jd.base.get(id).is_some_and(|b| b != g)) {
-        world.set_gestures(changes, true);
-        jd.moved = true;
-    }
+/// The points of `g` there are to take hold of.
+fn grips(g: &Gesture) -> impl Iterator<Item = SVec2> + '_ {
+    let grips = g.grips();
+    g.points().iter().enumerate().filter(move |(i, _)| grips[*i] == *i).map(|(_, p)| *p)
 }
 
 /// Every control point (the hovered or dragged one bright), the hovered
@@ -369,7 +360,7 @@ pub(super) fn preview(gizmos: &mut Gizmos, p: &Preview) {
     let key = |p: SVec2| ((p.x * 2.0).round() as i64, (p.y * 2.0).round() as i64);
     let mut dots: std::collections::HashMap<(i64, i64), (SVec2, usize)> = std::collections::HashMap::new();
     for g in plan.gestures.values() {
-        for &p in g.points() {
+        for p in grips(g) {
             dots.entry(key(p)).or_insert((p, 0)).1 += 1;
         }
     }
@@ -390,15 +381,17 @@ pub(super) fn preview(gizmos: &mut Gizmos, p: &Preview) {
         }
     }
     if let Some(g) = tools.selected_gesture.and_then(|id| plan.gestures.get(&id)) {
-        for &p in g.points() {
+        for p in grips(g) {
             gizmos.circle(flat_at(lift(p) + Vec3::Y * 0.2), 2.0, orange);
         }
     }
-    // The point or junction under the pointer (or being dragged), and the
-    // roads that would move with it.
-    if let Some((id, i)) = tools.drag {
-        if let Some(&p) = plan.gestures.get(&id).and_then(|g| g.points().get(i)) {
-            gizmos.circle(flat_at(lift(p)), 5.0, white);
+    // The point or junction under the pointer (or being dragged, and in red
+    // where a road could not turn if it went on), and the roads that would
+    // move with it.
+    if let Some(drag) = &tools.drag {
+        gizmos.circle(flat_at(lift(drag.at)), 5.0, white);
+        if let Some(at) = drag.refused {
+            gizmos.circle(flat_at(lift(at) + Vec3::Y * 0.3), 7.0, Color::linear_rgb(4.0, 0.3, 0.2));
         }
     } else if let Some(j) = tools.hover_joint.as_ref() {
         let own = tools.selected_gesture.filter(|g| j.is_junction() && j.gestures().contains(g));
@@ -410,13 +403,6 @@ pub(super) fn preview(gizmos: &mut Gizmos, p: &Preview) {
                 if let Some(g) = plan.gestures.get(&id) {
                     gizmos.linestrip(g.road_polyline().iter().map(|&p| lift(p) + Vec3::Y * 0.3).collect::<Vec<_>>(), Color::linear_rgb(0.0, 1.2, 1.5));
                 }
-            }
-        }
-    }
-    if let Some(jd) = tools.joint_drag.as_ref() {
-        for (id, i) in &jd.moving {
-            if let Some(&p) = plan.gestures.get(id).and_then(|g| g.points().get(*i)) {
-                gizmos.circle(flat_at(lift(p)), 5.0, white);
             }
         }
     }
@@ -498,21 +484,6 @@ fn lane_arrows(gizmos: &mut Gizmos, line: &[SVec2], fwd: u8, bwd: u8, lift: &dyn
     }
 }
 
-/// [fix/review-app] One frame of a control-point drag of gesture `id`
-/// from `before` to `after`. The first frame that moves the point records
-/// a new undo step, so the shape before the drag stays one Ctrl+Z away;
-/// every later frame, the release included, amends that step. (Amending
-/// from the first frame overwrote the step that drew the gesture: undo
-/// then kept the moved shape, and a second undo deleted it.)
-pub fn drag_frame(world: &mut nd_sim::World, id: GestureId, before: &nd_sim::Gesture, after: nd_sim::Gesture, moved: &mut bool) {
-    if *moved {
-        world.set_gesture(id, after, false);
-    } else if after != *before {
-        world.set_gesture(id, after, true);
-        *moved = true;
-    }
-}
-
 #[cfg(test)]
 mod pick_tests {
     use super::*;
@@ -554,18 +525,28 @@ mod drag_tests {
         Gesture::Road { points: vec![SVec2::new(x, -300.0), SVec2::new(x, 300.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None }
     }
 
+    /// The Edit tool taking hold of the point (or junction) at `at`, the pointer 3 m beside it.
+    fn grab(w: &World, at: SVec2) -> JointDrag {
+        let joint = w.joint_at(w.effective_plan(), at, POINT_PICK_RADIUS);
+        match press(w, joint.as_ref(), None, Some(at + BESIDE)) {
+            Press::Joint(drag) | Press::Point(_, drag) => drag,
+            _ => panic!("nothing to take hold of at {at}"),
+        }
+    }
+
+    const BESIDE: SVec2 = SVec2::new(3.0, 0.0);
+
     /// Run a drag of `id`'s first point to x = 300, 320, 340 (release on
-    /// the last), the way the Edit tool calls `drag_frame`.
+    /// the last), as the Edit tool does.
     fn drag(w: &mut World, id: GestureId) {
-        let mut moved = false;
-        let mut current = w.gesture(id).unwrap();
-        // A frame that does not move it yet records nothing.
-        drag_frame(w, id, &current.clone(), current.clone(), &mut moved);
+        let at = w.gesture(id).unwrap().points()[0];
+        let mut drag = grab(w, at);
+        // A press alone moves nothing.
+        let before = w.plan_version;
+        drag.follow(w, at + BESIDE).unwrap();
+        assert!(!drag.moved && w.plan_version == before);
         for x in [300.0, 320.0, 340.0] {
-            let mut g = current.clone();
-            g.move_point(0, SVec2::new(x, -300.0));
-            drag_frame(w, id, &current, g.clone(), &mut moved);
-            current = g;
+            drag.follow(w, SVec2::new(x, -300.0) + BESIDE).unwrap();
         }
     }
 
@@ -593,6 +574,60 @@ mod drag_tests {
         assert!(w.undo());
         assert_eq!(w.gesture(id), Some(road(200.0)));
     }
+
+    /// [r46-bends] A rounded corner is dragged as one, no farther than the road can turn; so
+    /// it is taken out.
+    #[test]
+    fn a_rounded_corner_goes_no_farther_than_the_road_can_turn() {
+        let v = SVec2::new;
+        let mut w = World::new(nd_sim::WorldConfig { landscape: nd_sim::LandscapeParams::flat(), ..Default::default() });
+        let request = nd_sim::DrawRequest::new(vec![v(-200.0, 700.0), v(0.0, 700.0), v(0.0, 900.0)], vec![0.0; 3], RoadKind::Street, 1, 1, None);
+        let id = w.add_planned_road(w.plan_road(&request).expect("laid"));
+        let drawn = w.gesture(id).unwrap();
+        let grips: Vec<usize> = drawn.grips().into_iter().enumerate().filter(|(i, g)| i == g).map(|g| g.0).collect();
+        assert_eq!(grips.len(), 3, "its ends and its corner: {grips:?}");
+        let middle = drawn.points()[grips[1]];
+        // A press near any place on the curve takes the whole of it.
+        let end_of_curve = drawn.points()[2];
+        assert_eq!(grab(&w, end_of_curve).at, middle);
+        let mut held = grab(&w, middle);
+        held.follow(&mut w, middle + BESIDE + v(-40.0, -30.0)).expect("room for it");
+        let there = w.gesture(id).unwrap();
+        assert!(there.points().iter().any(|p| p.distance(v(-40.0, 670.0)) < 25.0) && there != drawn);
+        let why = held.follow(&mut w, middle + BESIDE + v(-194.0, 194.0)).expect_err("back beside itself");
+        assert!(why.contains("turn") && held.refused.is_some(), "{why}");
+        assert_eq!(w.gesture(id), Some(there), "it stays where it was");
+        held.follow(&mut w, middle + BESIDE + v(30.0, -30.0)).expect("and goes on from there");
+        assert!(held.refused.is_none());
+        assert!(w.undo());
+        assert_eq!(w.gesture(id), Some(drawn.clone()), "one step to undo");
+        assert_eq!(take_out(&mut w, id, 3).as_deref(), Some("Control point removed"));
+        assert_eq!(w.gesture(id).unwrap().points(), [v(-200.0, 700.0), v(0.0, 900.0)]);
+        assert_eq!(take_out(&mut w, id, 0).as_deref(), Some("Gesture removed"));
+        assert_eq!(w.gesture(id), None);
+    }
+
+    /// Its height too: the whole corner is raised, and the next step goes on from there.
+    #[test]
+    fn a_rounded_corner_is_raised_step_by_step() {
+        let v = SVec2::new;
+        let mut w = World::new(nd_sim::WorldConfig { landscape: nd_sim::LandscapeParams::flat(), ..Default::default() });
+        let request = nd_sim::DrawRequest::new(vec![v(-200.0, 700.0), v(0.0, 700.0), v(0.0, 900.0)], vec![0.0; 3], RoadKind::Street, 1, 1, None);
+        let id = w.add_planned_road(w.plan_road(&request).expect("laid"));
+        let mut tools = ToolState::default();
+        tools.edit_point = w.joint_at(w.effective_plan(), w.gesture(id).unwrap().points()[2], POINT_PICK_RADIUS).map(|j| j.at);
+        let level = |w: &World, tools: &ToolState| picked_joint(w, tools.edit_point.unwrap()).map(|j| j.level(w.effective_plan()));
+        let mut last = 0.0;
+        for _ in 0..4 {
+            step_point_level(&mut w, &mut tools, super::super::ELEVATION_STEP).expect("a point to raise");
+            let now = level(&w, &tools).expect("still picked");
+            assert!(now > last + 1.0, "{last} then {now}: {}", tools.status);
+            last = now;
+        }
+        let g = w.gesture(id).unwrap();
+        assert_eq!((g.level(0), g.level(g.points().len() - 1)), (0.0, 0.0), "its ends stay");
+        assert!(set_point_level(&mut w, &mut tools, last).unwrap().contains("already"));
+    }
 }
 
 /// [r19-hills] How near the picked point a road's control point (or a
@@ -614,12 +649,14 @@ pub fn set_point_level(world: &mut nd_sim::World, tools: &mut ToolState, level: 
     let at = tools.edit_point?;
     let joint = picked_joint(world, at)?;
     let level = level.clamp(super::ELEVATION_MIN, super::ELEVATION_MAX);
-    let plan = world.effective_plan().clone();
-    let changes = joint.with_level(&plan, level);
-    let roads = changes.len();
-    if changes.iter().all(|(id, g)| plan.gestures.get(id) == Some(g)) {
+    if joint.is_at(world.effective_plan(), level) {
         return Some(format!("The point is at {} already.", super::elevation_label(level)));
     }
+    let changes = match world.reshaped(world.hold(&joint).leveled(level)) {
+        Ok(changes) => changes,
+        Err(no) => return Some(format!("Not changed: {}.", no.why)),
+    };
+    let roads = changes.len();
     world.set_gestures(changes, true);
     tools.edit_point = Some(joint.at);
     let steep = point_grade_notes(world, joint.at);
@@ -670,31 +707,19 @@ pub fn point_grade_notes(world: &nd_sim::World, at: SVec2) -> Vec<String> {
 /// [fix/roads-tools] The remote API's `tool {edit_drag}`: press the left
 /// button at `from` in the Edit tool (with the road picked as it is) and
 /// drag to `to`, as the mouse would. What was grabbed ("junction", "own"
-/// for the picked road's own point, "point", or "nothing") and how many
-/// roads moved.
-pub(crate) fn remote_drag(world: &mut nd_sim::World, tools: &mut ToolState, from: SVec2, to: SVec2) -> (&'static str, usize) {
-    let plan = world.effective_plan().clone();
-    let joint = world.joint_at(&plan, from, POINT_PICK_RADIUS);
-    match press(joint.as_ref(), tools.selected_gesture, &plan) {
-        Press::Joint(mut jd) | Press::Own(mut jd) => {
-            let own = tools.selected_gesture.is_some_and(|g| jd.base.contains_key(&g)) && jd.base.len() == 1;
-            joint_drag_frame(world, &mut jd, to);
-            if !own {
-                tools.selected_gesture = None;
-            }
-            (if own { "own" } else { "junction" }, jd.roads())
-        }
-        Press::Point((id, i)) => {
-            let Some(before) = plan.gestures.get(&id).cloned() else { return ("nothing", 0) };
-            let mut g = before.clone();
-            g.move_point(i, to);
-            let mut moved = false;
-            drag_frame(world, id, &before, g, &mut moved);
-            tools.selected_gesture = Some(id);
-            ("point", 1)
-        }
-        Press::Nothing => ("nothing", 0),
-    }
+/// for the picked road's own point, "point", or "nothing"), how many
+/// roads moved, and why it stayed where it was, if it did.
+pub(crate) fn remote_drag(world: &mut World, tools: &mut ToolState, from: SVec2, to: SVec2) -> (&'static str, usize, Option<String>) {
+    let joint = world.joint_at(world.effective_plan(), from, POINT_PICK_RADIUS);
+    let (what, picked, mut drag) = match press(world, joint.as_ref(), tools.selected_gesture, None) {
+        Press::Joint(drag) => ("junction", None, drag),
+        Press::Own(drag) => ("own", tools.selected_gesture, drag),
+        Press::Point(id, drag) => ("point", Some(id), drag),
+        Press::Nothing => return ("nothing", 0, None),
+    };
+    tools.selected_gesture = picked;
+    let refused = drag.follow(world, to).err();
+    (what, drag.roads(), refused)
 }
 
 #[cfg(test)]

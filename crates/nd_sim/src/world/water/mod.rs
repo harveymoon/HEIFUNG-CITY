@@ -45,8 +45,8 @@ pub const LOCAL_STREET_GRADE: f32 = 0.25;
 /// climbs on the land.
 pub const AVENUE_GRADE: f32 = 0.11;
 pub const RAIL_GRADE: f32 = 0.03;
-/// [r46-tables] A roundabout lies level (`way_ends::level_rings`), and what
-/// moves one of its nodes moves the others with it.
+/// [r46-tables] A roundabout lies level, laid as one node
+/// (`way_ends::level_rings`).
 pub const ROUNDABOUT_GRADE: f32 = 0.005;
 /// [pt-walk] A path may climb as steeply as a flight of stairs (drawn as
 /// steps past `nd_procgen::street::STAIRS_FROM`): it follows the land down

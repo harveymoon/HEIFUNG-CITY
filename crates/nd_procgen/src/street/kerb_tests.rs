@@ -103,36 +103,72 @@ fn a_lane_drop_at_a_joint_tapers() {
     assert!(covered(&tris, Vec2::new(2.0, highway_hw - 0.5)));
 }
 
-/// [r46-tables] And where the ramp has turned sharply 40 m before the highway, its
-/// asphalt goes all the way into the bend's inner corner, and its inner edge line
-/// ends there. The taper took up all but 3 m of the leg behind the bend.
-#[test]
-fn a_taper_ends_before_the_inside_of_a_hairpin() {
-    let mut roads = RoadNetwork::default();
-    roads.add_polyline(&[Vec2::new(0.0, 0.0), Vec2::new(200.0, 0.0), Vec2::new(400.0, 0.0)], 4, 0);
-    let (tip, turn) = (Vec2::new(-41.0, 0.0), 125f32.to_radians());
-    // Back along the leg before the bend.
-    let from = -Vec2::from_angle(turn);
-    roads.add_polyline(&[tip + from * 80.0, tip, Vec2::ZERO], 1, 0);
-    let mut net = LaneNetwork::default();
-    net.rebuild(&roads);
-    let g = draw(&roads, &net, &[]);
-    let hw = nd_sim::roads::WaySpec::street(1, 0).widths().carriageway;
-    let tris = flat_tris(&g, &ROAD);
-    let to = Vec2::X;
-    let mid = (from + to).normalize();
-    // On the middle line of the bend's inside, out to where the two edges meet.
-    let corner = hw / from.perp_dot(mid).abs();
-    let bare: Vec<Vec2> = (1..20).map(|k| tip + mid * (corner - 0.1) * k as f32 / 20.0).filter(|p| !covered(&tris, *p)).collect();
-    assert!(bare.is_empty(), "no asphalt at {}", some(&bare));
-    // An edge line is as far from the nearer edge as it should be, or it is at an end.
+/// Paint in the lanes of both legs of a bend at `tip`: which way they go from it,
+/// and how wide they are to either side.
+fn paint_in_both(g: &Geometry, tip: Vec2, legs: [(Vec2, f32); 2]) -> Vec<Vec2> {
     let m = g.get(Paint);
-    let inside = |p: Vec2| {
-        let d = [from, to].map(|l| ((p - tip).perp_dot(l).abs(), (p - tip).dot(l)));
-        d.iter().all(|x| x.0 < hw - nd_sim::roads::SHOULDER * 0.5 - 0.3) && (p - tip).dot(mid) > 0.5
-    };
-    let astray: Vec<Vec2> = m.positions.iter().map(|p| Vec2::new(p[0], p[2])).filter(|p| inside(*p)).collect();
-    assert!(astray.is_empty(), "paint in the bend's lanes at {}", some(&astray));
+    let middle = |t: &[u32]| t.iter().map(|&i| Vec2::new(m.positions[i as usize][0], m.positions[i as usize][2])).sum::<Vec2>() / 3.0;
+    let lanes = |p: Vec2, (way, half): (Vec2, f32)| p.dot(way) > 0.0 && p.perp_dot(way).abs() < half - nd_sim::roads::SHOULDER * 0.5 + 0.12;
+    m.indices.chunks_exact(3).map(middle).filter(|p| legs.iter().all(|l| lanes(*p - tip, *l))).collect()
+}
+
+/// [r46-tables] A ramp that turns back sharply right where it leaves a highway: its
+/// asphalt goes all the way into the bend's inner corner, and its edge lines end
+/// where they meet.
+#[test]
+fn a_ramp_that_turns_back_beside_its_highway_is_whole() {
+    for (turn, len) in [(100f32, 41.5f32), (124.5, 41.5), (140.0, 46.0)] {
+        for out in [true, false] {
+            let d = Vec2::from_angle(-15.4f32.to_radians());
+            let (tip, on) = (d * len, Vec2::from_angle((180.0 - 15.4 + 180.0 - turn).to_radians()));
+            let mut roads = RoadNetwork::default();
+            roads.add_polyline(&[Vec2::new(-300.0, 0.0), Vec2::ZERO, Vec2::new(300.0, 0.0)], 3, 0);
+            let (f, b) = if out { (1, 0) } else { (0, 1) };
+            roads.add_polyline(&[Vec2::ZERO, tip, tip + on * 81.0], f, b);
+            let node = roads.node_near(Vec2::ZERO, 0.5).expect("the join");
+            assert!(gore_lines(&roads, node, gore_ramp(&roads, node).expect("a ramp")).is_some(), "it leaves the highway before it turns");
+            let mut net = LaneNetwork::default();
+            net.rebuild(&roads);
+            let g = draw(&roads, &net, &[]);
+            let hw = nd_sim::roads::WaySpec::street(1, 0).widths().carriageway;
+            let tris = flat_tris(&g, &ROAD);
+            // On the middle line of the bend's inside, out to where the edges meet.
+            let mid = (on - d).normalize();
+            let corner = hw / on.perp_dot(mid).abs();
+            let bare: Vec<Vec2> = (1..20).map(|k| tip + mid * (corner - 0.1) * k as f32 / 20.0).filter(|p| !covered(&tris, *p)).collect();
+            assert!(bare.is_empty(), "a turn of {turn}: no asphalt at {}", some(&bare));
+            // (A ramp has no line but those along its edges: they meet.)
+            let meet = tip + mid * (corner - (nd_sim::roads::SHOULDER * 0.5) / on.perp_dot(mid).abs());
+            let astray: Vec<Vec2> = paint_in_both(&g, tip, [(-d, hw), (on, hw)]).into_iter().filter(|p| p.distance(meet) > 0.6).collect();
+            assert!(astray.is_empty(), "a turn of {turn}: an edge line in the lanes at {}", some(&astray));
+        }
+    }
+}
+
+/// [r46-tables] Where two streets of different widths meet in a hairpin the lines
+/// along their inner edges end where they meet, not in each other's lanes.
+#[test]
+fn edge_lines_meet_at_the_inner_corner_of_a_hairpin() {
+    for turn in [75f32, 100.0, 141.0] {
+        let (tip, from) = (Vec2::ZERO, -Vec2::from_angle(turn.to_radians()));
+        let mut roads = RoadNetwork::default();
+        roads.add_polyline(&[from * 90.0, tip], 2, 2);
+        roads.add_polyline(&[tip, Vec2::X * 90.0], 1, 1);
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let g = draw(&roads, &net, &[]);
+        let hw = [(2u8, 2u8), (1, 1)].map(|(f, b)| nd_sim::roads::WaySpec::street(f, b).widths().carriageway);
+        // (The middle lines and those between lanes go on to the node, and a turn
+        // arrow lies across: a line's triangle has all its corners on the line.)
+        let line = |t: &[Vec2; 3], way: Vec2, half: f32| t.iter().all(|p| ((*p - tip).perp_dot(way).abs() - half + nd_sim::roads::SHOULDER * 0.5).abs() < 0.12);
+        let off = |t: &[Vec2; 3], way: Vec2, half: f32| {
+            let p = (t[0] + t[1] + t[2]) / 3.0 - tip;
+            p.dot(way) > 0.0 && p.perp_dot(way).abs() < half - nd_sim::roads::SHOULDER * 0.5 - 0.3
+        };
+        let lost = |t: &[Vec2; 3]| line(t, from, hw[0]) && off(t, Vec2::X, hw[1]) || line(t, Vec2::X, hw[1]) && off(t, from, hw[0]);
+        let astray: Vec<Vec2> = flat_tris(&g, &[Paint]).iter().filter(|(t, ..)| lost(t)).map(|(t, ..)| t[0]).collect();
+        assert!(astray.is_empty(), "at {turn} degrees an edge line in the other's lanes at {}", some(&astray));
+    }
 }
 
 /// How many places these are, and the first few.

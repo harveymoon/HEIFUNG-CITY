@@ -4,8 +4,6 @@
 
 use super::*;
 
-/// Live streets at a node.
-
 /// Widest half width of the streets at a node.
 pub(super) fn widest(roads: &RoadNetwork, n: NodeId) -> f32 {
     roads.streets_at(n).map(|s| roads.segment(s).half_width()).fold(0.0, f32::max)
@@ -91,7 +89,10 @@ fn bend_reach(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
     if cos <= -SHARP_BEND.to_radians().cos() {
         return 0.0;
     }
-    ((roads.segment(other).half_width() + roads.segment(seg).half_width() * cos) / sin.max(0.05)).max(0.0)
+    // (Between two turns right back on itself it has to climb somewhere.)
+    let (a, b) = roads.segment_points(seg);
+    let most = (a.distance(b) / 3.0).max(LEVEL_REACH_MAX);
+    ((roads.segment(other).half_width() + roads.segment(seg).half_width() * cos) / sin.max(0.05)).clamp(0.0, most)
 }
 
 /// [r40-crossing] (BH40-1) How far from junction `node` the crosswalk

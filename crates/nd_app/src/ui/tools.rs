@@ -212,18 +212,14 @@ fn road(ui: &mut egui::Ui, tools: &mut ToolState) {
                 _ => m.label().to_string(),
             };
             let tip = match m {
-                crate::tools::DrawMethod::Straight => "Click points; straight legs between them. Enter or right-click lays the road.",
+                crate::tools::DrawMethod::Straight => "Click points; straight legs between them, and around each corner a curve as tight as this road can turn. Enter or right-click lays the road.",
                 crate::tools::DrawMethod::Curved => "Click points; a smooth curve through them. Enter or right-click lays the road.",
                 crate::tools::DrawMethod::Circle => "Click the centre, then the edge: a closed circular road of this type (for a give-way ring with entries, use the Roundabout).",
-                crate::tools::DrawMethod::Topology => "Click points as for Straight; a leg too steep for this road is laid up the hill by itself, winding with hairpins as the hologram shows (no button needed). Enter or right-click lays it.",
+                crate::tools::DrawMethod::Topology => "Click points as for Straight; a leg too steep for this road is laid up the hill by itself, winding back and forth as the hologram shows (no button needed). Enter or right-click lays it.",
             };
             if ui.selectable_label(tools.draw_method() == m, label).on_hover_text(tip).clicked() {
                 tools.set_draw(m);
             }
-        }
-        // [r19-flags] Flag 32: straight streets round their sharp bends.
-        if tools.draw_method() == crate::tools::DrawMethod::Straight && tools.kind == RoadKind::Street {
-            ui.checkbox(&mut tools.hard_corners, "Hard corners").on_hover_text("Off: a sharp bend between two straight legs is rounded to the road's turning radius (points on another road stay put). On: the corners as clicked.");
         }
     });
     // [tools] The raised road's columns.
@@ -630,8 +626,10 @@ fn edit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut Effe
                 }
                 // [w1-roads] Once changed here the use is stored on the road.
                 let car_only = if k == RoadKind::Street { Some(co) } else { None };
-                sim.world.set_gesture(id, Gesture::Road { points, lanes_fwd: f, lanes_bwd: b, curved: c, kind: k, elevation, car_only }, true);
-                tools.status = "Road changed. Ctrl+Enter implements; buildings along it stay.".into();
+                tools.status = match sim.world.change_road(id, Gesture::Road { points, lanes_fwd: f, lanes_bwd: b, curved: c, kind: k, elevation, car_only }) {
+                    Ok(()) => "Road changed. Ctrl+Enter implements; buildings along it stay.".into(),
+                    Err(no) => format!("Not changed: {}.", no.why),
+                };
             }
         }
         Some(Gesture::Roundabout { center, radius, lanes, level }) => {

@@ -243,6 +243,29 @@ impl<'a> StreetCtx<'a> {
         (w != Vec2::ZERO).then_some((here, w))
     }
 
+    /// [r46-tables] At a joint where the road turns too sharply for that, the line
+    /// painted along run `ri`'s inner edge ends where it meets the other run's: the
+    /// side it is on, and how far back from the node. (Both went on to the node,
+    /// across each other's lanes.)
+    fn inner_line_end(&self, ri: usize, start: bool) -> Option<(f32, f32)> {
+        let run = &self.runs[ri];
+        let node = if start { run.start_node } else { run.end_node };
+        let &(oi, ostart) = self.joints.get(&node.0)?.iter().find(|e| **e != (ri, start))?;
+        let away = |r: usize, start: bool| match &self.runs[r].points[..] {
+            [a, b, ..] if start => Some((*b - *a).normalize_or_zero()),
+            [.., a, b] if !start => Some((*a - *b).normalize_or_zero()),
+            _ => None,
+        };
+        let (u, v) = (away(ri, start)?, away(oi, ostart)?);
+        let (cos, sin) = (u.dot(v), u.perp_dot(v).abs());
+        if cos < -0.5 || sin < 0.05 {
+            return None;
+        }
+        let line = |r: usize| self.roads.segment(self.runs[r].first).half_width() - SHOULDER * 0.5;
+        let along = if start { u } else { -u };
+        Some((v.dot(along.perp()).signum(), ((line(oi) + line(ri) * cos) / sin).max(0.0)))
+    }
+
     /// The line run `ri` is drawn along: its profile's points, and a
     /// roundabout's ring around its circle. A long street's inner height
     /// samples become vertices of its carriageway, curbs and sidewalks: drawn
@@ -799,8 +822,12 @@ pub(super) fn draw_carriageway(cx: &StreetCtx, g: &mut Geometry, ri: usize, run:
     let paint = |g: &mut Geometry, line: &[Vec2], off: f32, w: f32, c: [f32; 4]| run_strip(g.part(Paint), line, (off - w * 0.5, off + w * 0.5), MARK_Y, c, [None, None], bends);
     // Round a ring only the outer edge line is broken at the arms.
     let ring_lines = if ring_out.is_some() { pts.clone() } else { marked.clone() };
+    let turns = [true, false].map(|start| cx.inner_line_end(ri, start));
     for side in [-1.0f32, 1.0] {
         let line = if ring_out == Some(side) { &marked } else { &ring_lines };
+        let [a, b] = turns.map(|t| t.filter(|t| t.0 == side).map_or(0.0, |t| t.1));
+        let shorter = (a > 0.0 || b > 0.0).then(|| trim(line, a, b));
+        let line = shorter.as_ref().unwrap_or(line);
         if line.len() >= 2 {
             paint(g, line, side * (hw - SHOULDER * 0.5), 0.18, fade(cx.edge_c));
         }
@@ -1090,19 +1117,28 @@ pub(super) fn kerb_end(cx: &StreetCtx, ri: usize, pts: &[Vec2], hw: f32, side: f
     // until they are clear of its carriageway, however far around its bends
     // that is.
     let seg = run.end_segs[!start as usize];
+    let corner = cx.corners.trims.get(&(ri, start, side > 0.0)).copied();
     let ramps = cx.others_at(node, seg, true);
     let clear = if ramps.is_empty() {
         0.0
     } else {
         let (path, sgn) = if start { (pts.to_vec(), side) } else { (pts.iter().rev().copied().collect::<Vec<_>>(), -side) };
-        let (from, len) = (cx.node_r(node), path_length(&path));
-        // [r45-crew] Where it never is, there is none: looked for along half the
-        // street only, the sidewalk of a highway's short exit began at the
-        // junction after all and lay across the highway's lanes.
-        clears(&path, from, len, &[sgn * hw, sgn * (hw + SIDEWALK)], &ramps).map_or(len, |c| if c > from { c } else { 0.0 })
+        let (from, len, edges) = (cx.node_r(node), path_length(&path), [sgn * hw, sgn * (hw + SIDEWALK)]);
+        // [r46-tables] It goes on from its corner where the corner is out of their
+        // lanes already (the ramp is on the arm's other side): waiting for the last
+        // of its shoulder as well left a slit of a meter right across the sidewalk.
+        let lanes = || ramps.iter().map(|(way, half)| (way.clone(), half - SHOULDER * 0.5)).collect::<Vec<_>>();
+        if corner.is_some_and(|e| clears(&path, e, e, &edges, &lanes()).is_some()) {
+            0.0
+        } else {
+            // [r45-crew] Where it never is, there is none: looked for along half the
+            // street only, the sidewalk of a highway's short exit began at the
+            // junction after all and lay across the highway's lanes.
+            clears(&path, from, len, &edges, &ramps).map_or(len, |c| if c > from { c } else { 0.0 })
+        }
     };
-    let e = match cx.corners.trims.get(&(ri, start, side > 0.0)) {
-        Some(&e) => e,
+    let e = match corner {
+        Some(e) => e,
         // (The inside of a traffic circle runs on around.)
         None if cx.ring_out(ri, pts, hw).is_some_and(|out| out != side) => 0.0,
         None => {
@@ -1616,7 +1652,8 @@ pub(super) fn pad_shape(cx: &StreetCtx, nid: NodeId, node: &nd_sim::roads::Node,
         if cx.lifts.is_empty() || p.arms == q.arms {
             continue;
         }
-        let n = (p.p.distance(q.p) / 1.5).ceil() as usize;
+        // (However large a junction is said to be, no more of them than this.)
+        let n = (p.p.distance(q.p) / 1.5).ceil().min(200.0) as usize;
         let point = |k: usize| {
             let c = p.p.lerp(q.p, k as f32 / n as f32);
             junction::PadPoint { p: c, arms: if two[0] == two[1] { [beside_at(two[0], c); 2] } else { two } }

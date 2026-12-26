@@ -32,10 +32,8 @@ pub struct ToolState {
     pub zone: ZoneTarget,
     pub points: Vec<SVec2>,
     pub status: String,
-    pub drag: Option<(GestureId, usize)>,
-    /// [fix/review-app] The current drag has moved its point (and so has
-    /// its own undo step, see [`drag_frame`]).
-    pub drag_moved: bool,
+    /// Edit tool: what is being dragged.
+    pub drag: Option<JointDrag>,
     pub hover_point: Option<(GestureId, usize)>,
     pub hover_gesture: Option<GestureId>,
     /// [free-placement] Bulldoze tool: the city building under the pointer
@@ -209,9 +207,8 @@ pub struct ToolState {
     /// What the road drawn costs and which bridges fit it (the hologram's
     /// last look at it).
     pub offer: Option<RoadOffer>,
-    /// [r4-hillside] A zig-zag up the slope for the road being drawn
-    /// (`World::switchback`), when its one leg climbs faster than its
-    /// kind allows: X (or the pane's button) lays it instead.
+    /// [r4-hillside] The points of the way up the slope offered (`hill`) for
+    /// the road being drawn: the pane's button lays them instead.
     pub switchback: Option<Vec<SVec2>>,
     /// [r4-hillside] The pane's Zig-zag button was pressed.
     pub switchback_asked: bool,
@@ -227,9 +224,8 @@ pub struct ToolState {
     /// [r19-hills] The road the way up is wanted for (points, levels, kind,
     /// lanes), waiting for the pointer to rest (`render::holo::sync_hill_offer`).
     pub hill_request: Option<HillRequest>,
-    /// [r19-hillx] The way up (or tunnel) X or the pane's button put in
-    /// place of the road drawn: laid as found, its corners not rounded
-    /// (auto-curve fillets broke its hairpins and its grade).
+    /// [r19-hillx] The way up (or tunnel) the pane's button put in place of
+    /// the road drawn: laid as found.
     pub laid_route: Option<Vec<SVec2>>,
     /// [r19-hillx] The Topology aware draw method: legs too steep are laid
     /// along the way up the hill without X.
@@ -255,14 +251,8 @@ pub struct ToolState {
     /// [fix/roads-tools] Edit tool: the junction under the pointer (every
     /// road meeting there moves with it).
     pub hover_joint: Option<nd_sim::Joint>,
-    /// [fix/roads-tools] Edit tool: a junction being dragged.
-    pub joint_drag: Option<JointDrag>,
     /// [fix/roads-tools] Road tool: draw a circle (centre, then radius).
     pub circle: bool,
-    /// [r19-flags] Flag 32: Road tool, Straight: keep the corners hard as
-    /// clicked (off: a sharp bend between two legs is rounded,
-    /// `World::plan_road`).
-    pub hard_corners: bool,
     /// [tools] What implementing the active project would refuse on and
     /// [r25-keep] (PT30-13) do to the buildings that stand, and
     /// [r28-plancheck] the trial city implementing takes: the one check,
@@ -290,37 +280,52 @@ pub struct DamStep {
     pub a: Option<SVec2>,
 }
 
-/// [fix/roads-tools] A junction being dragged in the Edit tool: the roads
-/// meeting there as they were when it was grabbed (a point already put in
-/// those running through), the control points that move, and whether the
-/// drag has moved them yet (its own undo step).
+/// What the Edit tool is dragging: a junction with every road that meets there, a road's
+/// own point or rounded corner, or a point just put into it.
 #[derive(Clone, Debug)]
 pub struct JointDrag {
-    pub base: std::collections::BTreeMap<GestureId, nd_sim::Gesture>,
-    pub moving: Vec<(GestureId, usize)>,
+    pub held: nd_sim::Held,
+    /// Where it is now.
+    pub at: SVec2,
+    /// From the pointer to it: it does not jump to the pointer.
+    off: SVec2,
+    /// It has moved, and has its own step to undo.
     pub moved: bool,
+    /// Where a road would turn too sharply with it where the pointer is.
+    pub refused: Option<SVec2>,
 }
 
 impl JointDrag {
-    pub fn of(joint: &nd_sim::Joint, plan: &nd_sim::Plan) -> Self {
-        let (base, moving) = joint.handles(plan);
-        Self { base, moving, moved: false }
+    /// `held`, at `at`, with the pointer at `pressed`.
+    pub fn of(held: nd_sim::Held, at: SVec2, pressed: SVec2) -> Self {
+        Self { held, at, off: at - pressed, moved: false, refused: None }
     }
 
-    /// The roads with the junction at `p`.
-    pub fn at(&self, p: SVec2) -> Vec<(GestureId, nd_sim::Gesture)> {
-        let mut out = self.base.clone();
-        for &(id, i) in &self.moving {
-            if let Some(g) = out.get_mut(&id) {
-                g.move_point(i, p);
+    /// The pointer is at `p`. The first time it moves, a new step to undo is recorded; every
+    /// later one amends that. (A press alone moves nothing.) Where a road would turn too
+    /// sharply it stays where it was, and this says why.
+    pub fn follow(&mut self, world: &mut nd_sim::World, p: SVec2) -> Result<(), String> {
+        let to = p + self.off;
+        if to.distance(self.at) < if self.moved { 0.01 } else { 0.5 } {
+            self.refused = None;
+            return Ok(());
+        }
+        match world.reshaped(self.held.moved(to)) {
+            Ok(changes) => {
+                world.set_gestures(changes, !self.moved);
+                (self.at, self.moved, self.refused) = (to, true, None);
+                Ok(())
+            }
+            Err(no) => {
+                self.refused = Some(no.at);
+                Err(no.why)
             }
         }
-        out.into_iter().collect()
     }
 
     /// How many roads move with it.
     pub fn roads(&self) -> usize {
-        self.base.len()
+        self.held.roads.len()
     }
 }
 
@@ -650,12 +655,15 @@ impl ToolState {
         if self.hill.is_some() || self.switchback.is_some() {
             return;
         }
-        let Some(req) = self.hill_request.clone() else { return };
-        self.hill = w.hill_route_along(&req.points, &req.levels, req.spec());
-        self.switchback = self.hill.as_ref().and_then(|h| h.as_ref().ok()).map(|r| r.points.clone());
-        if self.hill_tunnel.is_none() && req.points.len() == 2 && req.levels.iter().all(|l| *l == 0.0) {
-            self.hill_tunnel = w.hill_tunnel(req.points[0], req.points[1], req.spec());
+        if let Some(req) = self.hill_request.clone() {
+            self.offer_hill(req.look(w));
         }
+    }
+
+    /// What the search for a way up the hill found, offered.
+    pub fn offer_hill(&mut self, (way, tunnel): HillOffer) {
+        self.switchback = way.as_ref().and_then(|h| h.as_ref().ok()).map(|r| r.points.clone());
+        (self.hill, self.hill_tunnel) = (way, tunnel);
     }
 
     /// [r19-hills] Put the tunnel offered (`hill_tunnel`) in place of the
@@ -826,8 +834,7 @@ impl ToolState {
     /// [r30-roads] The road being drawn along `pts` at `levels` (the
     /// points clicked, perhaps with the pointer's), as a request for
     /// `World::plan_road`: the kind, lanes, use and draw method picked, the
-    /// points snapped onto roads (kept, not rounded), Hard corners, and
-    /// whether it is the way up laid as found.
+    /// points snapped onto roads (kept, not rounded).
     pub fn draw_request(&self, pts: &[SVec2], levels: &[f32]) -> nd_sim::DrawRequest {
         let (lf, lb) = self.way_lanes();
         let mut r = nd_sim::DrawRequest::new(pts.to_vec(), levels.to_vec(), self.kind, lf, lb, self.car_only_flag());
@@ -836,13 +843,17 @@ impl ToolState {
             r.snapped = (0..pts.len()).map(|i| self.point_clicks.get(i).is_some_and(|c| c.snapped)).collect();
         }
         r.curved = self.curved || self.circle;
-        r.hard_corners = self.hard_corners || self.interchange;
-        r.as_found = self.is_laid_route(pts);
         r.bridge = self.bridge;
         r
     }
 
-    /// [r19-hillx] `pts` is (or starts with) the way up X laid.
+    /// What the road being drawn is laid as.
+    pub fn way_spec(&self) -> nd_sim::roads::WaySpec {
+        let (f, b) = self.way_lanes();
+        nd_sim::roads::WaySpec::new(self.kind, f, b, self.car_only_flag())
+    }
+
+    /// [r19-hillx] `pts` is (or starts with) the way up the button laid.
     pub fn is_laid_route(&self, pts: &[SVec2]) -> bool {
         self.laid_route.as_ref().is_some_and(|r| r.len() >= 2 && pts.len() >= r.len() && pts[..r.len()] == r[..] && self.points.len() >= r.len() && self.points[..r.len()] == r[..])
     }
@@ -1007,7 +1018,6 @@ impl Default for ToolState {
             points: Vec::new(),
             status: String::new(),
             drag: None,
-            drag_moved: false,
             right_press: None,
             hover_point: None,
             hover_gesture: None,
@@ -1090,9 +1100,7 @@ impl Default for ToolState {
             junction_editor: None,
             junction_hover: None,
             hover_joint: None,
-            joint_drag: None,
             circle: false,
-            hard_corners: false,
             plan: Default::default(),
             demolish_ask: None,
             demolish_ok: None,
@@ -1344,7 +1352,16 @@ pub struct HillRequest {
     pub car_only: Option<bool>,
 }
 
+/// The way up found for it (none where no leg is too steep), and a tunnel through.
+pub type HillOffer = (Option<Result<nd_sim::HillRoute, String>>, Option<(Vec<SVec2>, Vec<f32>)>);
+
 impl HillRequest {
+    /// Look for both: a few milliseconds, up to a few tenths of a second on a big steep hill.
+    pub fn look(&self, w: &nd_sim::World) -> HillOffer {
+        let straight = self.points.len() == 2 && self.levels.iter().all(|l| *l == 0.0);
+        (w.hill_route_along(&self.points, &self.levels, self.spec()), if straight { w.hill_tunnel(self.points[0], self.points[1], self.spec()) } else { None })
+    }
+
     /// What the road is drawn as.
     pub fn spec(&self) -> nd_sim::roads::WaySpec {
         nd_sim::roads::WaySpec::new(self.kind, self.lanes_fwd, self.lanes_bwd, self.car_only)

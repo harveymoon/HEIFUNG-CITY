@@ -300,14 +300,16 @@ mod step_level_tests {
     }
 }
 
-/// [fix/roads-tools] The Road tool's circle: radius limits, metres.
+/// [fix/roads-tools] The Road tool's circle: radius limits, meters.
 pub const CIRCLE_MIN_RADIUS: f32 = 15.0;
 pub const CIRCLE_MAX_RADIUS: f32 = 400.0;
 
 /// [fix/roads-tools] The closed curve the Road tool's circle lays with its
-/// centre at `center` and its edge through `edge` (radius kept in limits).
-pub fn circle_road(center: SVec2, edge: SVec2) -> Vec<SVec2> {
-    let r = center.distance(edge).clamp(CIRCLE_MIN_RADIUS, CIRCLE_MAX_RADIUS);
+/// center at `center` and its edge through `edge` (radius kept in limits,
+/// and no tighter than a road of `spec` may turn).
+pub fn circle_road(center: SVec2, edge: SVec2, spec: nd_sim::roads::WaySpec) -> Vec<SVec2> {
+    let least = CIRCLE_MIN_RADIUS.max(nd_sim::roads::TIGHTEST * nd_sim::roads::turning_radius(spec));
+    let r = center.distance(edge).clamp(least, CIRCLE_MAX_RADIUS);
     nd_sim::plan::circle_points(center, r)
 }
 
@@ -349,3 +351,24 @@ impl DrawMethod {
 /// Avenue, Ramp, Tunnel...) are a type with lanes or a level set, still
 /// taken by the remote API's `preset`.
 pub const ROAD_TYPES: [&str; 4] = ["Path", "Street", "On-ramp", "Highway"];
+
+#[cfg(test)]
+mod circle_tests {
+    use super::*;
+    use nd_sim::roads::{drivable, RoadKind, WaySpec};
+
+    /// [r46-bends] The smallest circle of a road is one it can drive around.
+    #[test]
+    fn no_circle_is_tighter_than_its_road_turns() {
+        let w = nd_sim::testkit::TestCity::flat().quiet().treasury(1e9).build();
+        for (f, b) in [(1, 0), (1, 1), (2, 2), (3, 0), (4, 4)] {
+            let points = circle_road(SVec2::ZERO, SVec2::new(2.0, 1.0), WaySpec::new(RoadKind::Street, f, b, None));
+            let levels = vec![0.0; points.len()];
+            let mut req = nd_sim::DrawRequest::new(points, levels, RoadKind::Street, f, b, None);
+            req.curved = true;
+            let road = w.plan_road(&req).unwrap_or_else(|no| panic!("{f}+{b}: {}", no.why));
+            assert!(matches!(road.gesture, nd_sim::plan::Gesture::Road { curved: true, .. }), "{f}+{b}: a smooth curve still");
+            assert!(drivable(&road.built, &road.built_levels, req.spec()), "{f}+{b}: {:?}", road.built);
+        }
+    }
+}

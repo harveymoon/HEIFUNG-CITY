@@ -163,16 +163,7 @@ pub(super) fn lane_taper_at(roads: &RoadNetwork, runs: &[Run], n: NodeId, alive:
             None
         }
     })?;
-    // [r46-tables] It ends before the inside of a sharp bend begins: with the strip's
-    // last leg only 3 m long, the inner corner of a ramp's hairpin lay in its lanes.
-    let mut along = 0.0;
-    let to_a_bend = (1..path.len()).find_map(|k| {
-        along += path[k - 1].distance(path[k]);
-        let (d0, d1) = bend(&path, k)?;
-        let half = d0.perp_dot(d1).abs() / (1.0 + d0.dot(d1)).max(1e-3);
-        (half > 0.5).then(|| along - nd_sim::landscape::own_height_from(hw1 * half) - 1.0)
-    });
-    let len = ((hw0 - hw1) * TAPER_PER_M).clamp(TAPER_MIN, TAPER_MAX).min(path_length(&path) * 0.8).min(to_a_bend.unwrap_or(f32::MAX));
+    let len = ((hw0 - hw1) * TAPER_PER_M).clamp(TAPER_MIN, TAPER_MAX).min(path_length(&path) * 0.8);
     if len < 2.0 {
         return None;
     }

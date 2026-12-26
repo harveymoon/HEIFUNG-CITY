@@ -679,11 +679,11 @@ fn ferries_lie_alongside_either_side_of_the_pier() {
     assert!(ship.pose_at(200.0).0.distance(port.berth + port.seaward * 200.0) < 0.01, "on its path out in the river");
 }
 
-/// [r46-fix] From wherever a ferry comes, it goes round the head of its pier and
+/// [r46-fix] From wherever a ferry comes, it goes around the head of its pier and
 /// down the side it lies at, and out again the same way: at no moment is it in
 /// the pier or the pontoon before it. It slid across through both.
 #[test]
-fn a_ferry_goes_round_the_head_of_its_pier() {
+fn a_ferry_goes_around_the_head_of_its_pier() {
     use super::hulls::{Hull, HullId};
     for (kind, boat) in [(PortKind::FerryTerminal, ShipKind::Ferry), (PortKind::FerryTerminalLarge, ShipKind::CarFerry)] {
         let mut w = valley(8);
@@ -1015,4 +1015,27 @@ fn a_ferry_is_at_a_pier_only_while_it_lies_there() {
     }
     assert!([a, b].iter().all(|x| called.iter().any(|(y, _)| x == y)) && called.iter().any(|(_, docked)| *docked), "{called:?}");
     assert!(sailing_back > 0, "none seen on its way back");
+}
+
+/// [r46-tables] On a narrow river, too, a ferry lies at its place at either pier, and
+/// goes over from the one to the other without a jump.
+#[test]
+fn a_ferry_lies_at_both_its_piers_on_a_narrow_river() {
+    use crate::ports::Quay;
+    for wide in [30.0f32, 55.0, 150.0, 400.0] {
+        let quay = |x: f32, y: f32, out: f32| Quay { at: Vec2::new(x, y), dir: Vec2::new(0.0, out), lane: 20.0 };
+        let (here, there) = (quay(8.0, 0.0, 1.0), quay(-8.0, wide, -1.0));
+        let path = vec![Vec2::ZERO, Vec2::new(0.0, wide), Vec2::ZERO];
+        let ship = Ship { kind: ShipKind::Ferry, berth_s: wide, path, s: 0.0, prev_s: 0.0, speed: 1.0, dwell: 0, port: Default::default(), to: None, cargo: Vec::new(), passengers: 0, docked: false, color: 0, remote: None, home: false, quay: Some(there), boxes_in: 0, boxes_out: 0, cars: 0, riders: Vec::new(), home_quay: Some(here), clear: Default::default() };
+        for (s, q) in [(0.0, here), (wide, there), (2.0 * wide, here)] {
+            let (at, dir) = ship.pose_at(s);
+            assert!(at.distance(q.at) < 0.01 && dir.dot(q.dir) > 0.999, "{wide} m wide, at {s}: {at:?} {dir:?}, its place is {q:?}");
+        }
+        let mut last = ship.pose_at(0.0).0;
+        for k in 0..=(8.0 * wide) as usize {
+            let at = ship.pose_at(k as f32 * 0.25).0;
+            assert!(at.distance(last) < 1.5, "{wide} m wide, {} m on its way: from {last:?} to {at:?}", k as f32 * 0.25);
+            last = at;
+        }
+    }
 }

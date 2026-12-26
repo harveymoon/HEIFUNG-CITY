@@ -113,6 +113,10 @@ impl Blocker {
 }
 use crate::zoning::{inner_center, join_parcels, make_lot, Parcel, ParcelKey, ParcelMap};
 
+mod bends;
+#[cfg(test)]
+mod bends_tests;
+pub use bends::Held;
 mod draw;
 pub use draw::{DrawRequest, PathLevel, PlannedRoad, RoadRefusal};
 mod lay;
@@ -122,7 +126,7 @@ pub use laid_by::{LaidBy, RingKept, RULES_FULL_HEADROOM, RULES_R30};
 #[cfg(test)]
 mod draw_tests;
 mod joints;
-pub use joints::{insert_on_leg, leg_near, set_point_level, Joint, JOINT_SAME};
+pub use joints::Joint;
 mod projects;
 mod parcels;
 pub(in crate::world) use parcels::refresh_lot_roads;
