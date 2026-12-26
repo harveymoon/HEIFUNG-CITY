@@ -421,3 +421,84 @@ fn short_blocks_on_a_hill_have_no_steps_in_their_junctions() {
     }
     assert!(junctions >= 16, "{junctions}");
 }
+
+/// [r46-tables] A street that goes up a hill in hairpins is level as far as its
+/// two legs lie on one another inside each bend, and climbs between them: whoever
+/// takes the inside is as high before the middle of the bend as behind it. (The
+/// two legs lay at the heights each had by itself: a car jumped up to 2.4 m.)
+#[test]
+fn a_street_up_a_hill_is_level_inside_its_hairpins() {
+    use crate::world::hillside_tests::{dry_spot, hilly_world, plane};
+    for (lanes, across, up) in [(1u8, 45.0f32, 30.0f32), (2, 60.0, 45.0)] {
+        let mut w = hilly_world();
+        let at = dry_spot(&w);
+        plane(&mut w, at, 0.2);
+        let points: Vec<Vec2> = (0..6).map(|k| at + Vec2::new(if k % 2 == 0 { -across } else { across }, (k as f32 - 2.5) * up)).collect();
+        w.add_road(&points, lanes, lanes);
+        let half = lanes as f32 * crate::roads::LANE_WIDTH + SHOULDER;
+        for p in &points[1..5] {
+            let n = w.roads.node_near(*p, 1.0).expect("a bend");
+            let legs: Vec<SegmentId> = w.roads.streets_at(n).collect();
+            let &[a, b] = legs.as_slice() else { panic!("{} streets at {p:?}", legs.len()) };
+            let (u, v) = (w.roads.away_dir(a, n), w.roads.away_dir(b, n));
+            let middle = (u + v).normalize();
+            // Where a car as far to the inside as this passes from the one to the other.
+            for k in 0..=10 {
+                let side = half * k as f32 / 10.0;
+                let q = *p + middle * (side / middle.perp_dot(u).abs());
+                let [za, zb] = [a, b].map(|sid| {
+                    let (from, to) = w.roads.segment_points(sid);
+                    w.road_height(sid, project_on_segment(q, from, to).0)
+                });
+                assert!((za - zb).abs() < 0.1, "{lanes} lanes each way: {side:.1} m to the inside the legs of the bend at {p:?} are {:.2} m apart", za - zb);
+            }
+            for sid in [a, b] {
+                let (from, to) = w.roads.segment_points(sid);
+                let len = from.distance(to);
+                let steepest = (0..(len / 2.0) as usize).map(|k| k as f32 * 2.0).map(|s| (w.road_height(sid, ((s + 2.0) / len).min(1.0)) - w.road_height(sid, s / len)).abs() / 2.0).fold(0.0, f32::max);
+                assert!((0.06..0.18).contains(&steepest), "and a leg of {len:.0} m climbs {:.0}%", steepest * 100.0);
+            }
+        }
+    }
+}
+
+/// [r46-tables] Whoever goes around a bend of a hill street, gentle or sharp, in a
+/// lane or on the sidewalk, on the inside or the outside, goes evenly up or down.
+/// (Everybody was as high as the nearer leg: in the middle of the bend that is
+/// another one from one step to the next, and they hopped by up to half a meter in
+/// a gentle bend and up to 2.4 m in a sharp one.)
+#[test]
+fn whoever_goes_around_a_bend_on_a_hill_goes_evenly_up_or_down() {
+    use crate::world::hillside_tests::{dry_spot, hilly_world, plane};
+    let mut most = 0.0f32;
+    for (turn, lanes) in [(12.0f32, 1u8), (35.0, 1), (55.0, 1), (55.0, 2), (80.0, 1), (130.0, 2)] {
+        let mut w = hilly_world();
+        let at = dry_spot(&w);
+        plane(&mut w, at, 0.12);
+        let (d0, d1) = (Vec2::Y, Vec2::from_angle(turn.to_radians()).rotate(Vec2::Y));
+        w.add_road(&[at - d0 * 120.0, at, at + d1 * 120.0], lanes, lanes);
+        let n = w.roads.node_near(at, 1.0).expect("a bend");
+        assert_eq!(w.roads.street_degree(n), 2);
+        let half = lanes as f32 * crate::roads::LANE_WIDTH + SHOULDER;
+        for side in [1.75, half - SHOULDER * 0.5, half + crate::zoning::SIDEWALK * 0.55].into_iter().flat_map(|o| [o, -o]) {
+            // The line so far to the right: around the outside, or to where the
+            // lines beside the two legs meet on the inside.
+            let beside = |d: Vec2, along: f32| at + d * along + d.perp() * side;
+            let meet = side * (turn.to_radians() * 0.5).tan();
+            let line = [beside(d0, -60.0), beside(d0, -meet.max(0.0)), beside(d1, meet.max(0.0)), beside(d1, 60.0)];
+            let mut last: Option<(Vec2, f32)> = None;
+            for leg in line.windows(2) {
+                let steps = (leg[0].distance(leg[1]) / 0.25).ceil().max(1.0) as usize;
+                for p in (0..=steps).map(|k| leg[0].lerp(leg[1], k as f32 / steps as f32)) {
+                    let z = w.paved_at(p, w.ground_height(p)).expect("on the street").0;
+                    if let Some((q, before)) = last.replace((p, z)) {
+                        let hop = (z - before).abs();
+                        most = most.max(hop / q.distance(p).max(0.25));
+                        assert!(hop < 0.4 * q.distance(p).max(0.05), "a turn of {turn} degrees, {side:.1} m beside the middle: {hop:.2} m from {q:?} to {p:?}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(most > 0.1, "it climbs: {most:.2}");
+}

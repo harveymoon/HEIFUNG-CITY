@@ -94,6 +94,9 @@ impl Nearest {
 ///
 /// `wide` is how far the carriageway reaches from the way's middle, with the
 /// sign of the side the line is on: lines on one side match point by point.
+///
+/// [r46-tables] The corner on the inside is where the lines beside the two legs
+/// meet (`offset_line`).
 pub(crate) fn offset_bends(points: &[Vec2], offset: f32, wide: f32) -> Vec<Vec2> {
     offset_corners(points, offset, wide).0
 }
@@ -101,7 +104,7 @@ pub(crate) fn offset_bends(points: &[Vec2], offset: f32, wide: f32) -> Vec<Vec2>
 /// [`offset_bends`], and where in it the corner beside each of `points` is.
 pub(crate) fn offset_corners(points: &[Vec2], offset: f32, wide: f32) -> (Vec<Vec2>, Vec<usize>) {
     let (mut out, mut corners) = (Vec::with_capacity(points.len() + 8), Vec::with_capacity(points.len()));
-    for (i, corner) in offset_path(points, offset).into_iter().enumerate() {
+    for (i, corner) in offset_line(points, offset, wide).into_iter().enumerate() {
         // The squares before and after the corner.
         let (before, after) = match bend(points, i) {
             None => (None, None),
@@ -120,6 +123,40 @@ pub(crate) fn offset_corners(points: &[Vec2], offset: f32, wide: f32) -> (Vec<Ve
         out.extend(after);
     }
     (out, corners)
+}
+
+/// [r46-tables] `offset_path`, but on the inside of a bend the line turns where
+/// the lines beside the two legs meet, and every point of the way nearer to the
+/// bend than that has that corner beside it. The line went on past the corner to
+/// a point's own place beside it, over the other leg, and came back: a sidewalk
+/// lay across the lanes and a bridge's two parapets crossed. And around a turn of
+/// more than 120 degrees, where `offset_path` goes no further than twice as far
+/// out, the corner lay within the street's own lanes.
+pub(super) fn offset_line(points: &[Vec2], offset: f32, wide: f32) -> Vec<Vec2> {
+    let mut line = offset_path(points, offset);
+    // Each bend, with the tangent of half its turn.
+    let bends: Vec<(usize, Vec2, f32)> = (0..points.len()).filter_map(|i| bend(points, i).map(|(d0, d1)| (i, d1, d0.perp_dot(d1) / (1.0 + d0.dot(d1)).max(1e-3)))).collect();
+    if bends.is_empty() {
+        return line;
+    }
+    let mut along = vec![0.0f32];
+    for w in points.windows(2) {
+        along.push(along[along.len() - 1] + w[0].distance(w[1]));
+    }
+    for (k, &(i, on, half)) in bends.iter().enumerate().filter(|(_, b)| b.2 * offset > 0.0) {
+        // Its sidewalk's corner has to have room on both legs: up to the next
+        // bend, and only half way to one that turns the same way.
+        let room = |next: Option<&(usize, Vec2, f32)>, end: usize| next.map_or((along[i] - along[end]).abs(), |b| (along[i] - along[b.0]).abs() * if b.2 * half > 0.0 { 0.5 } else { 1.0 });
+        let real = |b: &&(usize, Vec2, f32)| b.2.abs() > 0.1;
+        if (wide.abs() + SIDEWALK) * half.abs() > room(bends[..k].iter().rev().find(real), 0).min(room(bends[k + 1..].iter().find(real), points.len() - 1)) - 0.5 {
+            continue;
+        }
+        let back = (offset * half).abs();
+        let corner = if half.abs() > 3f32.sqrt() { points[i] + on * back + on.perp() * offset } else { line[i] };
+        let near = |j: &usize| (along[*j] - along[i]).abs() < back;
+        (0..i).rev().take_while(near).chain((i..points.len()).take_while(near)).for_each(|j| line[j] = corner);
+    }
+    line
 }
 
 /// How far from bend `i` toward the point `j` next to it the inside of a

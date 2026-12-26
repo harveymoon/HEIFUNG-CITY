@@ -355,7 +355,7 @@ impl World {
         };
         let z = match (way(na), way(nb)) {
             (None, None) => return Some(PersonLevel::Ground),
-            (Some(x), Some(y)) if x.0 == y.0 => self.road_height(x.0, x.1 + (y.1 - x.1) * t),
+            (Some(x), Some(y)) if x.0 == y.0 => self.height_on(x.0, x.1 + (y.1 - x.1) * t, pos),
             // Between two ways: as high as the one the leg runs along (to a
             // corner of the next street), or else (across) between the two.
             (Some(x), Some(y)) => {
@@ -363,7 +363,7 @@ impl World {
                 let along = [x, y].into_iter().find_map(|w| {
                     let (p, q) = self.roads.segment_points(w.0);
                     let s = crate::geom::project_on_segment(pos, p, q).0;
-                    (dir.dot((q - p).normalize_or_zero()).abs() > 0.9 && s > 0.0 && s < 1.0).then(|| self.road_height(w.0, s))
+                    (dir.dot((q - p).normalize_or_zero()).abs() > 0.9 && s > 0.0 && s < 1.0).then(|| self.height_on(w.0, s, pos))
                 });
                 let (za, zb) = (self.road_height(x.0, x.1), self.road_height(y.0, y.1));
                 along.unwrap_or(za + (zb - za) * t)
@@ -427,7 +427,7 @@ impl World {
         // The nearest one's height (on a sidewalk, of those `p` is beside
         // before those it is past the end of); asphalt where any carriageway
         // is.
-        let mut best: Option<((bool, f32), f32)> = None;
+        let mut best: Option<((bool, f32), SegmentId, f32)> = None;
         let mut on_asphalt = false;
         for sid in self.roads.segments_in_box(p - r, p + r) {
             let Some(s) = self.roads.try_segment(sid).filter(|s| s.alive && !s.is_rail()) else { continue };
@@ -437,17 +437,16 @@ impl World {
             if off > if s.is_street() && !s.fronts_nothing() { crate::zoning::SIDEWALK } else { 0.0 } {
                 continue;
             }
-            let z = self.road_height(sid, t);
-            if (z - about).abs() > LEVEL_STEP {
+            if (self.road_height(sid, t) - about).abs() > LEVEL_STEP {
                 continue;
             }
             on_asphalt |= off <= 0.0;
             let far = (off > 0.0 && (t <= 0.0 || t >= 1.0), off);
-            if best.is_none_or(|(d, _)| far < d) {
-                best = Some((far, z));
+            if best.is_none_or(|(d, ..)| far < d) {
+                best = Some((far, sid, t));
             }
         }
-        best.map(|(_, z)| (z, if on_asphalt { ASPHALT_TOP } else { SIDEWALK_TOP - self.curb_cut_at(p) }))
+        best.map(|(_, sid, t)| (self.height_on(sid, t, p), if on_asphalt { ASPHALT_TOP } else { SIDEWALK_TOP - self.curb_cut_at(p) }))
     }
 
     /// How far a crosswalk's curb cut lowers the sidewalk at `p`.
@@ -515,7 +514,7 @@ impl World {
             let (t, q) = crate::geom::project_on_segment(pos, a, b);
             let d = q.distance(pos);
             if d <= reach {
-                f(self.off_grade(s), (b - a).normalize_or_zero(), d, s, self.road_height(sid, t));
+                f(self.off_grade(s), (b - a).normalize_or_zero(), d, s, self.height_on(sid, t, pos));
             }
         }
     }

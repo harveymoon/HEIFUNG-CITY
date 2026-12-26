@@ -1760,3 +1760,31 @@ fn no_barrier_stands_across_an_exit() {
         }
     }
 }
+
+/// [r46-tables] On the inside of a bend a line beside the street turns where those
+/// beside its two legs meet, with a height given every few meters too: a curb or a
+/// sidewalk is nowhere nearer to the street's middle than it is to be. (Beside
+/// each point short of that corner it ran on over the other leg and came back, and
+/// in a hairpin the corner lay in the street's own lanes.)
+#[test]
+fn what_lies_beside_a_street_never_runs_onto_its_other_leg() {
+    for turn in [20.0f32, 62.0, 90.0, 118.0, 140.0, 155.0, 165.0] {
+        for side in [1.0f32, -1.0] {
+            let on = Vec2::from_angle((turn * side).to_radians());
+            let stations = [140.0f32, 44.0, 40.0, 36.0, 32.0, 28.0, 24.0, 20.0, 16.0, 12.0, 8.0, 4.0];
+            let street: Vec<Vec2> = stations.iter().map(|s| -Vec2::X * *s).chain([Vec2::ZERO]).chain(stations.iter().rev().map(|s| on * *s)).collect();
+            let off = |p: Vec2| street.windows(2).map(|w| nd_sim::roads::project_on_segment(p, w[0], w[1]).1.distance(p)).fold(f32::MAX, f32::min);
+            for wide in [5.0f32, 8.5] {
+                for out in [1.75, wide, wide + 0.25, wide + SIDEWALK] {
+                    for line in [offset_bends(&street, out * side, wide * side), offset_line(&street, out * side, wide * side)] {
+                        for w in line.windows(2) {
+                            for p in [0.0, 0.25, 0.5, 0.75, 1.0].map(|t| w[0].lerp(w[1], t)) {
+                                assert!((off(p) - out).abs() < 0.03, "a turn of {turn} deg: the line {out} m inside is {:.2} m off at {p:?}", off(p));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

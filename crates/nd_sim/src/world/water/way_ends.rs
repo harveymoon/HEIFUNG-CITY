@@ -13,7 +13,8 @@
 //! go, as on the hills of any real town: its streets climb between junctions.
 //! They climbed from the very node, each at its own grade, so where two of them
 //! share a corner their curbs met up to 2.8 m apart, and the asphalt between
-//! stood as a step from the corner to the middle of the junction. A roundabout
+//! stood as a step from the corner to the middle of the junction. So is a sharp
+//! bend, as far as the two legs of the street lie on one another. A roundabout
 //! is level all around ([`level_rings`]).
 
 use super::*;
@@ -189,7 +190,7 @@ fn paths_at(roads: &RoadNetwork, n: NodeId) -> impl Iterator<Item = SegmentId> +
 }
 
 /// The way from `n` by `first`, through every node where it just runs on: to a
-/// junction, a highway or a railway, or for `reach` meters.
+/// junction, a sharp bend, a highway or a railway, or for `reach` meters.
 fn way_from(roads: &RoadNetwork, n: NodeId, first: SegmentId, reach: f32) -> Vec<Piece> {
     let (mut from, mut sid, mut length) = (n, first, 0.0);
     let mut out: Vec<Piece> = Vec::new();
@@ -206,7 +207,7 @@ fn way_from(roads: &RoadNetwork, n: NodeId, first: SegmentId, reach: f32) -> Vec
         });
         let (Some(next), None) = (on.next(), on.next()) else { break };
         let other = roads.segment(next);
-        if length >= reach || (other.kind, other.is_highway()) != (s.kind, s.is_highway()) || out.iter().any(|p| p.sid == next) {
+        if length >= reach || (other.kind, other.is_highway()) != (s.kind, s.is_highway()) || out.iter().any(|p| p.sid == next) || crate::walk::level_reach(roads, to, sid) > 0.0 {
             break;
         }
         (from, sid) = (to, next);
@@ -266,10 +267,10 @@ fn lesser_arms(roads: &RoadNetwork, n: NodeId) -> Vec<SegmentId> {
 }
 
 /// Is `sid` a street of the town (a ring road is one) that lies beside nothing at
-/// `n` or at the end of its way from there but level junctions?
+/// `n` or at the end of its way from there but level junctions and sharp bends?
 fn by_junctions_alone(roads: &RoadNetwork, n: NodeId, sid: SegmentId) -> bool {
     let s = roads.segment(sid);
-    if s.is_highway() || roads.is_compact_ring(s) || s.ramp || !crate::walk::is_junction(roads, n) || roads.off_highway(n).any(|o| o == sid) {
+    if s.is_highway() || roads.is_compact_ring(s) || s.ramp || crate::walk::level_reach(roads, n, sid) <= 0.0 || roads.off_highway(n).any(|o| o == sid) {
         return false;
     }
     let way = way_from(roads, n, sid, reach(roads, n, sid));

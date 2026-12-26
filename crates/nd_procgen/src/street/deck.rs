@@ -64,7 +64,8 @@ fn slab(g: &mut Geometry, [l, r]: [&[Vec2]; 2], sides: [bool; 2], c: [f32; 3]) {
     for i in 0..n - 1 {
         plate(m, &[l[i], l[i + 1], r[i + 1], r[i]], c);
         for (e, o, closed) in [(l, r, sides[0]), (r, l, sides[1])] {
-            if closed {
+            // (On the inside of a bend points can share one place.)
+            if closed && e[i].distance(e[i + 1]) > 0.01 {
                 let d = (e[i + 1] - e[i]).perp();
                 face(m, e[i], e[i + 1], if d.dot(e[i] - o[i]) < 0.0 { -d } else { d }, c);
             }

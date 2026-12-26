@@ -1281,6 +1281,9 @@ mod tests {
                 (w.roads.node(if s.a == node { s.b } else { s.a }).pos - bank).normalize_or_zero()
             };
             let street = w.roads.node(node).segments.iter().copied().find(|&o| w.roads.segment(o).alive && leaves(o).dot(side) > 0.99).expect("the street beside it");
+            // (A junction lies level a little way out, where there is room for that:
+            // here it has none.)
+            w.road_inner[street.0 as usize].clear();
             let (p, q) = w.roads.segment_points(street);
             let len = p.distance(q);
             let height = |at: Vec2| w.road_height(street, nd_sim::roads::project_on_segment(at, p, q).0);
