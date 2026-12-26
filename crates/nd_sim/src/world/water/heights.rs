@@ -9,6 +9,9 @@ use crate::roads::TERRAIN_FIT_WARN;
 const PAD_HOLD: f32 = 0.3;
 /// [stable-parcels] The same for the ground under the player's buildings.
 const CITY_PAD_HOLD: f32 = 1.0;
+/// [r46-tables] How far past the corner on the inside of a bend a street that has
+/// heights between its nodes is back at its own (they lie every 4 m), m.
+const BACK_ON: f32 = 4.0;
 
 impl World {
     /// Insert a vertex wherever a polyline crosses a waterline, set back a
@@ -624,6 +627,51 @@ impl World {
         crate::landscape::way_height(&self.roads, &self.road_z, &self.road_inner, sid, t)
     }
 
+    /// [r46-tables] The height of the street `sid` under something at `p`, which is
+    /// beside it at `t`: the street's own there; but on the inside of a bend, midway
+    /// between its two legs where their lanes meet, and from there evenly back to the
+    /// leg's own, as the asphalt is drawn (`nd_procgen::street::profile`). (By the
+    /// nearer leg alone, everybody who went around a bend of a hill street hopped up
+    /// or down in the middle of it.)
+    pub fn height_on(&self, sid: SegmentId, t: f32, p: Vec2) -> f32 {
+        let own = self.road_height(sid, t);
+        match self.roads.try_segment(sid).filter(|s| self.relief && s.is_street()) {
+            Some(s) => [s.a, s.b].into_iter().find_map(|n| self.height_in_bend(n, p)).unwrap_or(own),
+            None => own,
+        }
+    }
+
+    /// `height_on` on the inside of the bend at `n`, as far as the one leg's height
+    /// tells there on the other; None where it does not, or `n` is no bend.
+    fn height_in_bend(&self, n: NodeId, p: Vec2) -> Option<f32> {
+        let roads = &self.roads;
+        let mut streets = roads.streets_at(n);
+        let (Some(one), Some(two), None) = (streets.next(), streets.next(), streets.next()) else { return None };
+        let (at, u, v) = (p - roads.node(n).pos, roads.away_dir(one, n), roads.away_dir(two, n));
+        let (cos, sin) = (u.dot(v), u.perp_dot(v).abs());
+        if sin < 0.05 {
+            return None;
+        }
+        // The tangent of half the turn: where the lines `l` beside the two legs meet,
+        // that many times `l` back along each.
+        let half = (1.0 + cos) / sin;
+        let inward = |out: Vec2, on: Vec2| at.dot((on - out * cos) / sin);
+        let (l1, l2) = (inward(u, v), inward(v, u));
+        if l1 <= 0.0 || l2 <= 0.0 {
+            return None;
+        }
+        let (leg, other, s, l) = if l1 <= l2 { (one, two, at.dot(u), l1) } else { (two, one, at.dot(v), l2) };
+        let seg = roads.segment(leg);
+        let length = |sid: SegmentId| { let (a, b) = roads.segment_points(sid); a.distance(b).max(0.01) };
+        let height = |sid: SegmentId, s: f32| { let t = (s / length(sid)).min(1.0); self.road_height(sid, if roads.segment(sid).a == n { t } else { 1.0 - t }) };
+        let (len, meet) = (length(leg), l * half);
+        // As far on as the drawn edge takes: to the next point of its profile.
+        let corner = (seg.half_width() + crate::zoning::SIDEWALK) * half;
+        let back = if self.road_inner.get(leg.0 as usize).is_some_and(|i| !i.is_empty()) { meet + BACK_ON } else if corner * 2.0 < len * 0.45 { corner * 2.0 } else { len };
+        let share = (back - s) / (back - meet).max(0.1);
+        (share > 0.0).then(|| height(leg, s) + 0.5 * (height(other, meet) - height(leg, meet)) * share.min(1.0))
+    }
+
     /// The ground as built at a point: graded under roads and lots, the
     /// natural terrain elsewhere (the bed under open water).
     pub fn ground_height(&self, p: Vec2) -> f32 {
@@ -712,7 +760,7 @@ impl World {
         // segment of its own).
         let lo = car.idx.saturating_sub(4);
         let hi = (car.idx + 1).min(car.route.len().saturating_sub(1));
-        let mut best: Option<(f32, f32)> = None;
+        let mut best: Option<(f32, SegmentId, f32)> = None;
         for k in (lo..=hi.max(lo)).rev() {
             let Some(&lane) = car.route.get(k) else { continue };
             let seg = segment_of(lane).or_else(|| lanes.get(lane as usize).and_then(|l| l.next.first().copied()).and_then(segment_of));
@@ -720,12 +768,12 @@ impl World {
             let (a, b) = self.roads.segment_points(sid);
             let (t, q) = crate::geom::project_on_segment(p, a, b);
             let d = q.distance(p);
-            if d <= s.half_width() + 8.0 && best.is_none_or(|(bd, _)| d < bd - 0.01) {
-                best = Some((d, self.road_height(sid, t)));
+            if d <= s.half_width() + 8.0 && best.is_none_or(|(bd, ..)| d < bd - 0.01) {
+                best = Some((d, sid, t));
             }
         }
-        if let Some((_, h)) = best {
-            return h;
+        if let Some((_, sid, t)) = best {
+            return self.height_on(sid, t, p);
         }
         self.surface_height_near(p, self.ground_height(p))
     }

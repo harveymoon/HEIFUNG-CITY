@@ -3069,7 +3069,14 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   ends take all there is between them, `fade`). Two junctions so close that their level ground meets
   lie at one height (`climbs_for`, in the easing of the nodes). Before, every street climbed from the very middle at a
   grade of its own, so where two of them share a corner their curbs met up to 2.8 m apart, the
-  asphalt stood as a step across the junction, and riders crossed it at two heights. The renderer draws the terrain from it, lifts flat-datum meshes
+  asphalt stood as a step across the junction, and riders crossed it at two heights. **Inside a bend
+  of 60 degrees or more a street is level in the same way**, as far back as its two legs lie on one
+  another (`walk::setbacks::bend_reach`), and climbs before and after. All that goes along a street,
+  cars, riders and walkers, is as high as `World::height_on` says: on the inside of any bend that
+  goes over evenly from the one leg to the other, as the asphalt is drawn. (Each was as high as the
+  nearer leg, and hopped by up to 2.4 m in the middle of a hairpin.) And nothing laid beside a
+  street, its lines, curbs, sidewalks, decks, parapets, runs on past where the lines beside the two
+  legs meet (`street::profile::offset_line`). The renderer draws the terrain from it, lifts flat-datum meshes
   onto it, raises buildings to their pad and movers to `surface_height` (decks over water). Water cuts
   parcels (`zoning::generate_parcels_with`); lots steeper than 0.2 are unusable. A one-way street of three
   or more lanes is a highway: 25 m/s, no frontage, grade-separated (crossings make no junction, only

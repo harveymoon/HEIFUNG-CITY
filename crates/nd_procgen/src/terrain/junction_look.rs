@@ -657,7 +657,7 @@ pub fn deck_over_street_samples(w: &World, areas: &[(Vec2, f32)]) -> Vec<(Segmen
 
 /// [r46-tables] The samples of the lanes of the streets within `areas` whose
 /// asphalt, as one sees it from above (but not a way that passes over them), lies
-/// more than `slack` off the height people drive at (`World::road_height`), and by
+/// more than `slack` off the height people drive at (`World::height_on`), and by
 /// how much: over it cars drive in the asphalt, under it they hover.
 pub fn lanes_off_samples(w: &World, areas: &[(Vec2, f32)], slack: f32) -> Vec<(SegmentId, Vec2, f32)> {
     let street = StreetTops::new(&drawn_streets(w));
@@ -667,7 +667,7 @@ pub fn lanes_off_samples(w: &World, areas: &[(Vec2, f32)], slack: f32) -> Vec<(S
         if !seg.is_street() || side > seg.half_width() - 0.3 {
             return;
         }
-        let h = w.road_height(sid, t);
+        let h = w.height_on(sid, t, p);
         if let Some(by) = street.over(p).map(|y| y - h).filter(|d| *d < 2.0).max_by(f32::total_cmp).filter(|d| d.abs() > slack) {
             off.push((sid, p, by));
         }
@@ -1292,6 +1292,22 @@ mod tests {
         assert!(bends > 3, "bends of a climbing street on a hillside: {bends}");
         let (n, worst) = covered(&w, &[(Vec2::ZERO, 950.0)], &["bench verge"]);
         assert_eq!(n, 0, "{worst}");
+    }
+
+    /// [r46-tables] Around a bend of a climbing street, gentle or sharp, the asphalt
+    /// lies where one drives, on the inside too. (There everybody was as high as the
+    /// nearer leg up to the middle of the bend, where the asphalt of both is midway.)
+    #[test]
+    fn around_a_bend_on_a_slope_one_drives_on_the_asphalt() {
+        for turn in [20.0f32, 45.0, 75.0, 110.0, 140.0] {
+            for lanes in [1u8, 2] {
+                let on = Vec2::from_angle(turn.to_radians()) * 110.0;
+                let w = laid(&[(&[(-110.0, -120.0, -5.0), (0.0, -120.0, 0.0), (on.x, on.y - 120.0, 5.0)], lanes, lanes)], false);
+                let at = [(Vec2::new(0.0, -120.0), 60.0)];
+                let off = lanes_off_samples(&w, &at, 0.12);
+                assert!(off.is_empty(), "{turn} degrees, {lanes} lanes each way: {} places, {:?}", off.len(), off.iter().max_by(|a, b| a.2.abs().total_cmp(&b.2.abs())));
+            }
+        }
     }
 
     /// [r44-bends] A hillside street that turns back on itself: the wedge
