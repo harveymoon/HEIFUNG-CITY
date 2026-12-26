@@ -1603,8 +1603,10 @@ Citizens are rendered from their simulated positions every frame.
   *Riders* (`World::room_to_ride`) take up 1.8 m of road each (`FOLLOW_GAP`), one behind the other or
   two abreast; beside parked cars there is room for one. Who stands or comes to a stop takes a free
   place or none: where the way they rode ends, or else further back along it; crowded in where they
-  stand they back off to one, 9 m at the most. Who rolls along, with nobody standing ahead of them or
-  out of patience behind those who do, looks for one no further back than two bikes (`GIVE_WAY`) and
+  stand they back off to one, 9 m at the most (with 0.4 m to the nearest they look for it every
+  fourth minute only, `LOOK_AROUND`). Who rolls along, with nobody standing ahead of them or
+  out of patience behind those who do (four minutes in ten, in a queue in 34; after 45 minutes every
+  minute), looks for one no further back than two bikes (`GIVE_WAY`) and
   else rides on among the others, to where they are furthest from the nearest of them, 0.4 m at least
   (`CLOSE`): where more come than fit the queue closes up, but nobody stands on somebody's place.
   (With every place that was taken closed to them no column followed its head, and a ride in DC2 took

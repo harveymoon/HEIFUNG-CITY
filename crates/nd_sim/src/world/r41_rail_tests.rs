@@ -506,7 +506,7 @@ fn a_station_with_no_room_across_the_line_gets_an_island_platform() {
     assert!(near + crate::roads::RAIL_HALF_WIDTH <= (w.lots[lot].center - line_mid).dot(out) + 1.0);
     // [r45-crowd] Who waits for a train there stands on it. (They stood on
     // the ground under it, their heads out of its floor.)
-    let waits: Vec<_> = w.citizens.keys().take(8).collect();
+    let waits: Vec<_> = (0..8).map(|k| w.citizens.insert(crate::citizens::Citizen::newcomer(format!("Passenger {k}"), 40 + k, 30, None, None, mid, 0))).collect();
     let tick = w.clock.tick;
     for &id in &waits {
         let c = &mut w.citizens[id];

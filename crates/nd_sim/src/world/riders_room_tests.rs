@@ -188,6 +188,43 @@ fn who_is_out_of_patience_gets_in_between_two_others() {
     }
 }
 
+/// Whoever has stood behind a queue longer than any light keeps one standing
+/// rides on, in any minute, to the next place there is in it; who has stood there
+/// for ten minutes waits their turn. (They looked for one only every now and
+/// then, and seldom when there was one: in DC2's evening riders stood on one spot
+/// for five hours while two hundred an hour rode past them.)
+#[test]
+fn who_has_stood_longest_goes_on_first() {
+    let mut w = town();
+    let (.., center, out) = arm(&w);
+    let path = shoulder(&w, center, out, 230.0, 20.0);
+    let d = (path[1] - path[0]).normalize();
+    let from = path[0] + d * 40.0;
+    let mut ids = more_people(&mut w, 1 + to_fill(40.0));
+    let me = ids.remove(0);
+    let mut goes = |stood: u64| {
+        rider(&mut w, me, 7, path.clone());
+        let c = &mut w.citizens[me];
+        (c.pos, c.prev_pos, c.heading) = (from, from, d.to_angle());
+        if let Activity::Traveling { idx, .. } = &mut c.activity {
+            *idx = 1;
+        }
+        full(&mut w, &ids, from + d * FOLLOW_GAP, d);
+        w.clock.tick += 1;
+        w.peds.riders.insert(me, Rider { stood_since: w.clock.tick - stood, ..Default::default() });
+        let mut feet = w.feet_begin();
+        feet.may_defer = false;
+        w.step_rider(me, &mut feet);
+        let at = w.citizens[me].pos + crate::rider_pose::abreast(w.rider_slot(me), d);
+        let nearest = ids.iter().map(|&o| (w.citizens[o].pos + crate::rider_pose::abreast(w.rider_slot(o), d)).distance(at)).fold(f32::MAX, f32::min);
+        assert!(nearest >= CLOSE, "{nearest:.2} m from somebody after {stood} minutes");
+        w.citizens[me].pos.distance(from)
+    };
+    let (ten, long) = (goes(10), goes(QUEUE_HEAD_TICKS));
+    assert!(ten < 0.01, "after ten minutes, {ten:.1} m on");
+    assert!(long > 9.0, "after {QUEUE_HEAD_TICKS}, {long:.1} m on");
+}
+
 /// Riders come two abreast to a corner and turn into a street where cars park:
 /// there they ride one behind the other, each to a place of their own. (Both
 /// abreast took the one there was.)
@@ -541,34 +578,95 @@ fn who_waits_by_the_door_squeezes_into_a_full_queue() {
     assert!(got_in.iter().all(|t| t.is_some_and(|t| t >= SQUEEZE_IN_AFTER)), "in the road after {got_in:?} minutes");
 }
 
+/// One rider waits by a door beside a crosswalk for the light, to go over it, and
+/// nine more come out of that door; two who are on the crosswalk ride to it. They
+/// get in, and those who wait stand each in a place of their own, facing the
+/// crosswalk, and go when they may. (Behind the first they could not ride at all,
+/// and all stood on one point, facing the way they had come by. Whoever came over
+/// stood on the crosswalk behind them, the cars stood for those, and they waited
+/// for the cars: eighty riders, for four hours, at blas62's (232,537).)
+#[test]
+fn who_waits_by_a_door_at_a_crosswalk_lets_in_who_comes_over_it() {
+    let mut w = town();
+    let (cr, k, ap, ..) = arm(&w);
+    let c = &w.walk.crossings[cr as usize];
+    let (mid, a, b) = (c.mid, w.walk.nodes[c.a as usize].pos, w.walk.nodes[c.b as usize].pos);
+    let u = (a - b).normalize();
+    // (The one who waits stands less than a gap from the door.)
+    let (door, far) = (a + u * 0.3, b - u * 12.0);
+    assert!(door.distance(far) > w.config.bike_speed, "their first point is further than a minute's ride");
+    let mut ids = more_people(&mut w, 12);
+    let come = ids.split_off(10);
+    for walk in [true, false] {
+        while w.traffic.peds.walk_shown(k, ap) != walk {
+            run(&mut w, 1);
+        }
+    }
+    let set_off = |w: &mut World, who: std::ops::Range<usize>| {
+        for n in who {
+            let id = ids[n];
+            rider(w, id, 100 + n as u64, vec![far, far - u * 200.0]);
+            let c = &mut w.citizens[id];
+            (c.pos, c.prev_pos, c.heading) = (door, door, u.to_angle());
+        }
+    };
+    set_off(&mut w, 0..1);
+    let (mut all_wait, mut left) = (false, None);
+    for t in 0..60 {
+        if t == 1 {
+            set_off(&mut w, 1..10);
+            for (n, &id) in come.iter().enumerate() {
+                rider(&mut w, id, 110 + n as u64, vec![mid, door]);
+            }
+        }
+        run(&mut w, 1);
+        assert!(t < 3 || come.iter().all(|&id| !w.citizens[id].activity.is_traveling()), "minute {t}: on the crosswalk still, {:?}", come.iter().map(|&id| w.citizens[id].pos).collect::<Vec<_>>());
+        let here: Vec<CitizenId> = ids[..if t == 0 { 1 } else { 10 }].iter().copied().filter(|&id| (w.citizens[id].pos - mid).dot(u) > 0.0).collect();
+        let back: Vec<f32> = here.iter().map(|&id| Vec2::from_angle(w.citizens[id].heading).dot(u)).collect();
+        assert!(back.iter().all(|&b| b < 0.0), "minute {t}: facing the way they came: {back:.1?}");
+        assert_eq!(inside_each_other(&w, &here), 0, "minute {t}: on one point by the door");
+        all_wait |= here.len() == ids.len();
+        if t > 0 && here.is_empty() {
+            left = Some(t);
+            break;
+        }
+    }
+    assert!(all_wait && left.is_some(), "all ten waited there: {all_wait}, and left after {left:?}");
+}
+
 /// A rider sets off from a bench in a park, sixty meters from the street, and
-/// somebody stands right where their first minute's ride ends: they stop a little
-/// short of them, and are at the street a few minutes later. (They took the
-/// bench for a door by a full street, and waited there for eight hours.)
+/// two people stand right where their first minute's ride ends: they stop a
+/// little short of them, and are at the street a few minutes later. (They took
+/// the bench for a door by a full street, and waited there for eight hours.)
 #[test]
 fn who_sets_off_far_from_the_street_rides_up_to_it() {
     let mut w = town();
     let (.., center, out) = arm(&w);
     let path = shoulder(&w, center, out, 160.0, 20.0);
-    let (d, bench) = ((path[1] - path[0]).normalize(), path[0] + (path[1] - path[0]).normalize().perp() * 60.0);
-    let two = more_people(&mut w, 2);
-    rider(&mut w, two[0], 7, path.clone());
-    (w.citizens[two[0]].pos, w.citizens[two[0]].prev_pos) = (bench, bench);
-    let on = -d.perp();
-    let stands = bench + on * w.config.bike_speed + crate::rider_pose::abreast(w.rider_slot(two[0]), on);
+    let d = (path[1] - path[0]).normalize();
+    let bench = path[0] + d.perp() * 60.0;
+    let mut ids = more_people(&mut w, 3);
+    let me = ids.remove(0);
+    let set_off = |w: &mut World| {
+        rider(w, me, 7, path.clone());
+        (w.citizens[me].pos, w.citizens[me].prev_pos) = (bench, bench);
+    };
+    set_off(&mut w);
+    run(&mut w, 1);
+    let end = w.citizens[me].pos;
+    set_off(&mut w);
     let mut there = None;
     for t in 0..8 {
-        let c = &mut w.citizens[two[1]];
-        (c.mode, c.activity, c.inside, c.next_decision_tick) = (TravelMode::Walk, Activity::Idle, None, u64::MAX);
-        (c.pos, c.prev_pos) = (stands, stands);
+        crowd(&mut w, &ids, end, -d.perp());
         run(&mut w, 1);
-        let gone = w.citizens[two[0]].pos.distance(bench);
-        assert!(gone > w.config.bike_speed - GIVE_WAY - 0.5, "minute {t}: {gone:.1} m from the bench");
-        if w.roads.on_asphalt(w.citizens[two[0]].pos) {
+        let short = bench.distance(end) - bench.distance(w.citizens[me].pos);
+        assert!(short < GIVE_WAY + 0.5, "minute {t}: {short:.1} m short of where the two stand");
+        assert!(t > 0 || short > 1.0, "right onto the two there: {short:.1} m short");
+        if w.roads.on_asphalt(w.citizens[me].pos) {
             there.get_or_insert(t);
         }
     }
-    assert!(there.is_some(), "at the street: {}", w.citizens[two[0]].pos);
+    assert!(there.is_some(), "at the street: {}", w.citizens[me].pos);
 }
 
 /// Riders come down a footbridge's stairs beside an avenue whose bike lane is
