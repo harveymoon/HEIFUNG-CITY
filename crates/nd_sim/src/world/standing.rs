@@ -131,7 +131,8 @@ struct Ground {
     rails: Vec<(Vec2, Vec2)>,
     plots: Vec<Plot>,
     doors: Vec<Vec2>,
-    /// The flights of footbridge stairs: center lines, and half the width.
+    /// The flights of footbridge stairs, and the bikes locked at a rack: center
+    /// lines, and half the width.
     stairs: Vec<(Vec2, Vec2, f32)>,
     /// What a park's own ground is taken up by (`ParkLayout::taken_ground`).
     closed: Vec<(Vec2, f32)>,
@@ -312,6 +313,12 @@ impl Places {
     fn holds(&self, seen: usize, a: Vec2, b: Vec2, by: f32) -> bool {
         self.changes.get(seen..).is_some_and(|new| !new.iter().any(|c| crate::geom::boxes_overlap(*c, (a.min(b), a.max(b)), by)))
     }
+
+    /// What stands on the sidewalks is not what it was.
+    pub(super) fn forget(&mut self) {
+        self.tables.clear();
+        self.well.clear();
+    }
 }
 
 impl World {
@@ -448,6 +455,9 @@ impl World {
                 continue;
             }
             g.plots.push(Plot { outline: lot.polygon.clone(), built: lot.building.is_some() });
+        }
+        if !g.deck {
+            g.stairs.extend(self.vehicles.bikes.near(at, reach + 14.0).into_iter().map(|(_, rack, _)| rack.ground()));
         }
         for fb in &self.walk.footbridges {
             for (i, st) in fb.stairs.iter().enumerate() {
@@ -821,16 +831,22 @@ impl World {
             // (A stop's sidewalk full: anywhere around it.)
             let around = if let Spot::Stop(_, p) = spot { Some(Spot::around(point(p), level)) } else { None };
             let at = self.free_place(spot, me, pos, f32::INFINITY).or_else(|| self.free_place(around?, me, pos, f32::INFINITY)).unwrap_or(pos);
-            let faces = self.faces(spot, at);
+            // Out on the platform through the station, not through its wall;
+            // out of a door on the place they stand on.
+            let far = at.distance(pos);
+            let at_once = setting_off && (prev == pos || far > WALK_OVER) || far > WALK_OVER && matches!(spot, Spot::Platform(_) | Spot::Pier(..));
+            // [r46-tables] Anybody else with no place nearer walks there, and looks
+            // around again on the way.
+            let walks = far > WALK_OVER && !at_once;
+            let at = if walks { pos + (at - pos) * (self.config.walk_speed * super::pedestrians::STEP_TO_PLACE / far) } else { at };
+            let faces = if walks { Some((at - pos).to_angle()) } else { self.faces(spot, at) };
             self.peds.room.stand(id, at, level);
-            if !setting_off {
+            if !setting_off && !walks {
                 self.peds.places.well.insert(id, (at, seen));
             }
             let c = &mut self.citizens[id];
             c.pos = at;
-            // Out on the platform through the station, not through its wall;
-            // out of a door on the place they stand on.
-            if at.distance(pos) > WALK_OVER || (setting_off && prev == pos) {
+            if at_once {
                 c.prev_pos = at;
             }
             if let Some(h) = faces {
@@ -860,8 +876,8 @@ impl World {
     }
 }
 
-/// Further than this to their place someone is not seen walking there: they
-/// came through the station.
+/// Further than this to their place someone who comes through a station is not seen
+/// on the way, and anybody else does not get there in one step.
 const WALK_OVER: f32 = 12.0;
 
 /// Standing this far from the crossing, a walker closes up every so often

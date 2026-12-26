@@ -162,8 +162,11 @@ impl World {
             }
             racks.insert(rack_key(3, i as u64, 0), BikeRack { kind: RackKind::Corner, pos, along: Vec2::new(-d.y, d.x), capacity: 6, used: 0, building: None, row: 0 });
         }
-        // Bus stops: a rack on the pavement behind each stop (shared by the
-        // lines that call there: bigger for more of them).
+        // Bus stops: a rack on the sidewalk by each stop (shared by the lines
+        // that call there: bigger for more of them). [r46-tables] Ahead of it,
+        // where the bus goes on to: behind it is where people stand in line for
+        // the bus (`standing::stop_place`), and on one side of every street they
+        // stood in the bikes.
         let mut stops: BTreeMap<(i32, i32), (Vec2, Vec2, u16)> = BTreeMap::new();
         for r in self.transit.routes.values() {
             for s in &r.stops {
@@ -176,14 +179,16 @@ impl World {
                 let n = Vec2::new(-dir.y, dir.x);
                 let side = if (s.pos - a).dot(n) >= 0.0 { 1.0 } else { -1.0 };
                 let on_line = a + dir * (s.pos - a).dot(dir);
-                let pos = on_line + n * side * (seg.half_width() + crate::zoning::SIDEWALK * 0.6) + dir * 6.0;
+                let pos = on_line + n * side * (seg.half_width() + crate::zoning::SIDEWALK * 0.6);
                 let key = ((pos.x / 6.0).round() as i32, (pos.y / 6.0).round() as i32);
-                let e = stops.entry(key).or_insert((pos, dir, 4));
+                // (Traffic keeps right.)
+                let e = stops.entry(key).or_insert((pos, dir * side, 4));
                 e.2 = (e.2 + 4).min(20);
             }
         }
-        for ((x, y), (pos, dir, cap)) in stops {
-            racks.insert(rack_key(4, x as u32 as u64, y as u32 as u64), BikeRack { kind: RackKind::BusStop, pos, along: dir, capacity: cap, used: 0, building: None, row: 0 });
+        for ((x, y), (stop, ahead, cap)) in stops {
+            let pos = stop + ahead * (crate::bike_parking::PAST_A_STOP + cap as f32 * crate::bike_parking::SLOT * 0.5);
+            racks.insert(rack_key(4, x as u32 as u64, y as u32 as u64), BikeRack { kind: RackKind::BusStop, pos, along: ahead, capacity: cap, used: 0, building: None, row: 0 });
         }
         // [bike-parking] Street racks stand clear of what else is on the
         // pavement: footbridge stairs (and their landings) and bus stops.
@@ -191,30 +196,29 @@ impl World {
         // [r40-junction] (PT31-5) Nor on a street's asphalt (a junction
         // edit paved the corner they stood on): one there moves out to the
         // new curb first.
-        let mut blocks: Vec<(Vec2, Vec2, f32, bool)> = Vec::new();
+        let mut blocks: Vec<(Vec2, Vec2, f32)> = Vec::new();
         for fb in &self.walk.footbridges {
             for i in 0..2 {
-                blocks.push((fb.top[i], fb.foot[i], fb.width * 0.5 + 1.2, false));
-                blocks.push((fb.foot[i], fb.foot[i], 2.5, false));
+                blocks.push((fb.top[i], fb.foot[i], fb.width * 0.5 + 1.2));
+                blocks.push((fb.foot[i], fb.foot[i], 2.5));
             }
         }
         for r in self.transit.routes.values() {
             for st in &r.stops {
-                blocks.push((st.pos, st.pos, 3.5, true));
+                blocks.push((st.pos, st.pos, 3.5));
             }
         }
         let roads = &self.roads;
-        // A bus stop's own rack stands behind its stop: only the stairs count.
         // Asphalt counts only under the rack's center line (`rack_line`):
         // a shop's loops stand 0.9 m from the curb by design.
-        let clear = |pos: Vec2, along: Vec2, cap: u16, stop_rack: bool| {
+        let clear = |pos: Vec2, along: Vec2, cap: u16| {
             let half = cap as f32 * crate::bike_parking::SLOT * 0.5 + 0.4;
             let out = Vec2::new(-along.y, along.x);
             crate::bike_parking::rack_line(pos, along, cap).iter().all(|&q| !roads.on_asphalt(q))
                 && (-2..=2).all(|i| {
                     (-1..=1).all(|j| {
                         let q = pos + along * (half * i as f32 * 0.5) + out * (j as f32 * 0.9);
-                        blocks.iter().filter(|x| !(stop_rack && x.3)).all(|(a, b, r, _)| crate::geom::project_on_segment(q, *a, *b).1.distance(q) > *r)
+                        blocks.iter().all(|(a, b, r)| crate::geom::project_on_segment(q, *a, *b).1.distance(q) > *r)
                     })
                 })
         };
@@ -229,11 +233,10 @@ impl World {
         let keys: Vec<u64> = racks.iter().filter(|(_, r)| matches!(r.kind, RackKind::Loop | RackKind::Corner | RackKind::BusStop)).map(|(k, _)| *k).collect();
         for k in keys {
             let r = racks[&k];
-            let sr = r.kind == RackKind::BusStop;
-            if clear(r.pos, r.along, r.capacity, sr) {
+            if clear(r.pos, r.along, r.capacity) {
                 continue;
             }
-            let moved = [r.pos, to_curb(r.pos)].into_iter().flat_map(|p| [0.0f32, 2.5, -2.5, 5.0, -5.0, 7.5, -7.5].map(|d| p + r.along * d)).find(|p| clear(*p, r.along, r.capacity, sr));
+            let moved = [r.pos, to_curb(r.pos)].into_iter().flat_map(|p| [0.0f32, 2.5, -2.5, 5.0, -5.0, 7.5, -7.5].map(|d| p + r.along * d)).find(|p| clear(*p, r.along, r.capacity));
             match moved {
                 Some(p) => racks.get_mut(&k).unwrap().pos = p,
                 None => {
@@ -243,6 +246,11 @@ impl World {
         }
         let bp = &mut self.vehicles.bikes;
         let old = std::mem::replace(&mut bp.racks, racks);
+        // Where people stand goes by the racks as well.
+        let ground = |racks: &BTreeMap<u64, BikeRack>| racks.values().map(|r| r.ground()).collect::<Vec<_>>();
+        if ground(&old) != ground(&bp.racks) {
+            self.peds.places.forget();
+        }
         bp.recount(&old);
         bp.reindex();
         bp.refreshed = self.clock.tick.max(1);
