@@ -207,8 +207,10 @@ only cut where clothes leave it open: no file holds an unclothed body.
   one that trails (`pose::LEAD`, `pose::TAIL`), at every step anew, so no leg comes out
   through a back hem (test `a_hem_goes_with_both_legs`). And hair that hangs down
   behind lies on what is worn: `look.rs lay` looks at both from behind, centimeter by
-  centimeter (`Behind`), and moves the hair out over a coat, its collar or a lowered hood,
-  from where it goes with the back and sees as much of the sky as the back does (test
+  centimeter (`Behind`), and moves the hair out over a coat, its collar or a lowered hood.
+  There the back holds it, and it sees as much of the sky as the back does; the hair above
+  and beside goes along less and less (`Behind::hand_on`), so a lock bends and does not
+  break when the head turns, and under a hat nothing moves (test
   `long_hair_lies_on_what_they_wear`; drawn on the bare body it was inside anything thicker
   than a T-shirt, came out of its back again, and had the shade of the inside of a coat).
   `person::posed(key, level, act)` bakes a pose into a plain mesh: a
