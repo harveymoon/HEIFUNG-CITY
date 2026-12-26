@@ -1889,10 +1889,57 @@ pub fn way_height(roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>]
 
 /// [r46-tables] How far back from a bend the inside of a street is at its own
 /// height again, where its sidewalk's inner corner is `corner` back from it: up to
-/// that corner it goes over to the other leg's (`World::height_on`). As far again,
-/// but no more than the 4 m between two heights of a street.
+/// that corner it goes over to the other leg's (`InBend`). As far again, but no
+/// more than the 4 m between two heights of a street.
 pub fn own_height_from(corner: f32) -> f32 {
     corner + corner.min(4.0)
+}
+
+/// [r46-tables] Where a point on the inside of a bend is, for the height there: the
+/// one rule for who goes along (`World::height_on`) and for the street as drawn
+/// (`nd_procgen::street::profile`). Lines as far beside the one leg as beside the
+/// other meet in the middle of the bend; there the height is midway between the
+/// legs' own, and from there it goes evenly back to the own height of each.
+#[derive(Clone, Copy, Debug)]
+pub struct InBend {
+    /// The nearer leg (0 or 1).
+    pub leg: usize,
+    /// How far along it the point is, m from the bend.
+    pub s: f32,
+    /// How far along both legs the lines through it meet, m from the bend.
+    pub meet: f32,
+    /// How much of the way to midway it takes there: all of it (1) where they meet.
+    pub share: f32,
+}
+
+impl InBend {
+    /// The point `at` from a bend whose legs go off toward `legs` (unit vectors),
+    /// reach `wide` to each side with their sidewalks and are `len` long. None on the
+    /// outside, and where the leg is at its own height again.
+    pub fn find(at: Vec2, legs: [Vec2; 2], wide: [f32; 2], len: [f32; 2]) -> Option<Self> {
+        let [u, v] = legs;
+        let (cos, sin) = (u.dot(v), u.perp_dot(v).abs());
+        if sin < 0.05 {
+            return None;
+        }
+        // The tangent of half the turn: lines `l` beside the two legs meet that many
+        // times `l` back along each.
+        let half = (1.0 + cos) / sin;
+        let l = [at.dot((v - u * cos) / sin), at.dot((u - v * cos) / sin)];
+        if l[0] <= 0.0 || l[1] <= 0.0 {
+            return None;
+        }
+        let leg = usize::from(l[1] < l[0]);
+        let (s, meet) = (at.dot(legs[leg]), l[leg] * half);
+        let back = own_height_from(wide[leg] * half).min(len[leg]);
+        let share = ((back - s) / (back - meet).max(0.1)).min(1.0);
+        (share > 0.0).then_some(Self { leg, s, meet, share })
+    }
+
+    /// The height there, by the legs' own (`own(leg, how far along it)`).
+    pub fn height(&self, own: impl Fn(usize, f32) -> f32) -> f32 {
+        own(self.leg, self.s) + 0.5 * (own(1 - self.leg, self.meet) - own(self.leg, self.meet)) * self.share
+    }
 }
 
 /// The height at `t` between two ends (at `za` and `zb`), through the samples

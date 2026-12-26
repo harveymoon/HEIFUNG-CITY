@@ -1297,15 +1297,26 @@ mod tests {
     /// [r46-tables] Around a bend of a climbing street, gentle or sharp, the asphalt
     /// lies where one drives, on the inside too. (There everybody was as high as the
     /// nearer leg up to the middle of the bend, where the asphalt of both is midway.)
+    /// And so where the street has its height every few meters: the asphalt was at
+    /// that again right behind the corner, up to half a meter over the cars.
     #[test]
     fn around_a_bend_on_a_slope_one_drives_on_the_asphalt() {
-        for turn in [20.0f32, 45.0, 75.0, 110.0, 140.0] {
-            for lanes in [1u8, 2] {
+        for (turn, lanes) in [20.0f32, 45.0, 75.0, 110.0, 140.0].into_iter().flat_map(|t| [(t, 1u8), (t, 2)]) {
+            for heights_between in [false, true] {
                 let on = Vec2::from_angle(turn.to_radians()) * 110.0;
-                let w = laid(&[(&[(-110.0, -120.0, -5.0), (0.0, -120.0, 0.0), (on.x, on.y - 120.0, 5.0)], lanes, lanes)], false);
-                let at = [(Vec2::new(0.0, -120.0), 60.0)];
-                let off = lanes_off_samples(&w, &at, 0.12);
-                assert!(off.is_empty(), "{turn} degrees, {lanes} lanes each way: {} places, {:?}", off.len(), off.iter().max_by(|a, b| a.2.abs().total_cmp(&b.2.abs())));
+                let mut w = laid(&[(&[(-110.0, -120.0, -5.0), (0.0, -120.0, 0.0), (on.x, on.y - 120.0, 5.0)], lanes, lanes)], false);
+                let at = Vec2::new(0.0, -120.0);
+                let node = w.roads.node_near(at, 1.0).expect("the bend");
+                let legs: Vec<_> = w.roads.streets_at(node).collect();
+                assert_eq!(legs.len(), 2);
+                if heights_between {
+                    for &s in &legs {
+                        let (a, b) = w.roads.segment_points(s);
+                        w.road_inner[s.0 as usize] = (1..).map(|k| k as f32 * 4.0 / a.distance(b)).take_while(|t| *t < 0.99).map(|t| (t, w.road_height(s, 0.0) + (w.road_height(s, 1.0) - w.road_height(s, 0.0)) * t)).collect();
+                    }
+                }
+                let off = lanes_off_samples(&w, &[(at, 60.0)], 0.12);
+                assert!(off.is_empty(), "{turn} degrees, {lanes} lanes each way, heights between: {heights_between}: {} places, {:?}", off.len(), off.iter().max_by(|a, b| a.2.abs().total_cmp(&b.2.abs())));
             }
         }
     }
