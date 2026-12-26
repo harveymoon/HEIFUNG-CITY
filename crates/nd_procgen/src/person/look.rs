@@ -250,13 +250,14 @@ const AROUND: [&str; 3] = ["coat", "dress", "skirt"];
 /// What hangs down behind, and what it may lie on.
 const HANGING: [&str; 4] = ["hair_long", "hair_flatlong", "hair_bob", "hair_tail"];
 const OVER: [&str; 10] = ["tee", "swimtop", "sweater", "shirt", "hoodie", "workjacket", "puffer", "jacket", "coat", "dress"];
+const HATS: [&str; 4] = ["cap", "beanie", "hardhat", "firehelmet"];
 
 /// How far over the cloth hair lies at each level, in meters: the fewer its
 /// corners, the more a round back comes through between them.
 const ON_IT: [f32; 3] = [0.020, 0.018, 0.010];
 
-/// Faces as they are seen from behind: how far back they reach (-X), centimeter
-/// by centimeter.
+/// Someone seen from behind, centimeter by centimeter: how far back (-X)
+/// something reaches there, or how much of something there is.
 struct Behind {
     low: f32,
     rows: Vec<[f32; Behind::WIDE]>,
@@ -267,7 +268,7 @@ impl Behind {
     const WIDE: usize = 41;
 
     fn new(low: f32, high: f32) -> Self {
-        Behind { low, rows: vec![[f32::NAN; Behind::WIDE]; ((high - low) / Behind::CELL).max(0.0) as usize + 1] }
+        Behind { low, rows: vec![[f32::NAN; Behind::WIDE]; ((high - low) / Behind::CELL).max(0.0) as usize + 2] }
     }
 
     /// A place in columns and rows.
@@ -301,39 +302,32 @@ impl Behind {
         }
     }
 
-    /// What lies on it leans out to it from above and from the sides, and falls
-    /// back below it slowly.
-    fn drape(&mut self) {
-        let ease = |to: &mut f32, from: f32, slope: f32| *to = to.min(from + slope * Behind::CELL);
+    /// What is around a place gets a share too, less by so much for every meter
+    /// up, down and to the sides.
+    fn hand_on(&mut self, up: f32, down: f32, aside: f32) {
+        let [up, down, aside] = [up, down, aside].map(|by| by * Behind::CELL);
         let n = self.rows.len();
-        for r in 1..n {
+        for (to, from, less) in (1..n).map(|r| (r, r - 1, up)).chain((0..n - 1).rev().map(|r| (r, r + 1, down))) {
             for c in 0..Behind::WIDE {
-                let from = self.rows[r - 1][c];
-                ease(&mut self.rows[r][c], from, 0.45);
-            }
-        }
-        for r in (0..n - 1).rev() {
-            for c in 0..Behind::WIDE {
-                let from = self.rows[r + 1][c];
-                ease(&mut self.rows[r][c], from, 0.25);
+                self.rows[to][c] = self.rows[to][c].max(self.rows[from][c] - less);
             }
         }
         for row in &mut self.rows {
-            for c in 1..Behind::WIDE {
-                let from = row[c - 1];
-                ease(&mut row[c], from, 0.25);
-            }
-            for c in (0..Behind::WIDE - 1).rev() {
-                let from = row[c + 1];
-                ease(&mut row[c], from, 0.25);
+            for (to, from) in (1..Behind::WIDE).map(|c| (c, c - 1)).chain((0..Behind::WIDE - 1).rev().map(|c| (c, c + 1))) {
+                row[to] = row[to].max(row[from] - aside);
             }
         }
     }
 
-    /// How far back it reaches at a place, if there is any of it.
-    fn at(&self, p: Vec3) -> Option<f32> {
-        let [c, r] = self.place(p).map(|x| (x.round() >= 0.0).then_some(x.round() as usize));
-        self.rows.get(r?)?.get(c?).copied().filter(|x| !x.is_nan())
+    /// What there is at a place, between the four around it.
+    fn at(&self, p: Vec3) -> f32 {
+        let [c, r] = self.place(p);
+        let last = |n: usize| (n - 1) as f32 - 0.001;
+        let (c, r) = (c.clamp(0.0, last(Behind::WIDE)), r.clamp(0.0, last(self.rows.len())));
+        let (i, j) = (r as usize, c as usize);
+        let across = |row: &[f32; Behind::WIDE]| row[j] + (row[j + 1] - row[j]) * c.fract();
+        let (a, b) = (across(&self.rows[i]), across(&self.rows[i + 1]));
+        a + (b - a) * r.fract()
     }
 }
 
@@ -519,13 +513,15 @@ impl Look {
     /// [r45-polish] Hair that hangs down behind lies on what they wear, over its
     /// collar and over a hood that is down, and goes with the back there. (It
     /// went in at the collar and came out again between the shoulder blades.)
+    /// The hair above and beside goes along with it little by little, so that a
+    /// lock bends and does not break, also when the head turns.
     fn lay(&self, m: &mut MeshData, from: &[[usize; 2]], level: Level) {
         let neck = self.rig.joint[bone::NECK];
         let behind = |p: &[f32; 3]| p[0] < neck.x + 0.03;
         let hair: Vec<usize> = self.corners(from, &HANGING).filter(|i| behind(&m.positions[*i])).collect();
         let Some(low) = hair.iter().map(|i| m.positions[*i][1]).reduce(f32::min) else { return };
         let seen = |list: &[&str], outermost: bool| {
-            let mut s = Behind::new(low, neck.y + 0.16);
+            let mut s = Behind::new(low, neck.y + 0.30);
             for (i, _) in self.wears.iter().enumerate().filter(|(_, w)| list.contains(&w.part.name)) {
                 for f in m.indices[from[i][1]..from[i + 1][1]].chunks_exact(3) {
                     let f = [0, 1, 2].map(|c| m.positions[f[c] as usize]);
@@ -536,43 +532,35 @@ impl Look {
             }
             s
         };
-        let (mut cloth, inner) = (seen(&OVER, true), seen(&HANGING, false));
-        cloth.drape();
-        let was = m.positions.clone();
+        // Where the innermost of it would be in the cloth it goes back, all its
+        // layers as far, and the back holds it.
+        let (cloth, mut push) = (seen(&OVER, true), seen(&HANGING, false));
+        for (hair, cloth) in push.rows.iter_mut().flatten().zip(cloth.rows.iter().flatten()) {
+            *hair = (*hair - cloth + ON_IT[level as usize]).max(0.0);
+        }
+        let mut held = Behind { low, rows: push.rows.iter().map(|r| r.map(|p| f32::from(u8::from(p > 0.0)))).collect() };
+        push.hand_on(0.45, 0.20, 0.40);
+        held.hand_on(1.0 / 0.16, 0.0, 1.0 / 0.10);
+        let hat = self.corners(from, &HATS).map(|i| m.positions[i]).filter(|p| p[0] < neck.x).map(|p| p[1]).fold(f32::MAX, f32::min);
         for i in hair {
             let p = Vec3::from(m.positions[i]);
-            let Some(back) = cloth.at(p) else { continue };
-            // (Its layers keep their order; and what comes down before the ears
-            // hangs before the shoulders.)
-            let own = inner.at(p).map_or(p.x, |x| x.max(p.x));
-            let share = smooth(-0.30, 0.0, (neck.x - p.x) / p.z.abs().max(0.01));
-            let push = (own - back + ON_IT[level as usize]).max(0.0) * share;
+            // (What comes down before the ears hangs before the shoulders, and
+            // what is under a hat stays there.)
+            let share = smooth(-0.30, 0.0, (neck.x - p.x) / p.z.abs().max(0.01)) * smooth(0.0, 0.10, hat - p.y);
+            m.positions[i][0] -= push.at(p) * share;
             // Below the neck it sees as much of the sky as the back it lies on.
             // (Its own shade is that of hair inside of a coat: black.)
             let sky = if level == Level::Far { &mut m.colors[i][3] } else { &mut m.tangents[i][2] };
             *sky = sky.max(0.92 * share * smooth(0.06, 0.0, p.y - neck.y));
-            if push > 0.0 {
-                m.positions[i][0] -= push;
-                let (b, w, stuff) = unpack_aux(m.aux[i]);
-                let stuff = [Stuff::Hair, Stuff::WavyHair, Stuff::CoilyHair].into_iter().find(|s| *s as u32 == stuff).expect("hair");
-                let mut all = [0.0; super::SLOTS];
-                b.iter().zip(w).for_each(|(b, w)| all[*b] += w);
-                let goes = all[bone::HEAD] * smooth(0.0, 0.015, push);
+            let (b, w, stuff) = unpack_aux(m.aux[i]);
+            let mut all = [0.0; super::SLOTS];
+            b.iter().zip(w).for_each(|(b, w)| all[*b] += w);
+            let goes = (held.at(p) * share - all[bone::CHEST]).clamp(0.0, all[bone::HEAD]);
+            if goes > 0.0 {
                 all[bone::HEAD] -= goes;
                 all[bone::CHEST] += goes;
+                let stuff = [Stuff::Hair, Stuff::WavyHair, Stuff::CoilyHair].into_iter().find(|s| *s as u32 == stuff).expect("hair");
                 m.aux[i] = rig_aux_of(&all, stuff);
-            }
-        }
-        // (A lock beside the ear may lie the other way around now.)
-        for (i, _) in self.wears.iter().enumerate().filter(|(_, w)| HANGING.contains(&w.part.name)) {
-            for f in m.indices[from[i][1]..from[i + 1][1]].chunks_exact_mut(3) {
-                let faces = |at: &[[f32; 3]]| {
-                    let [a, b, c] = [0, 1, 2].map(|c| Vec3::from(at[f[c] as usize]));
-                    (b - a).cross(c - a)
-                };
-                if faces(&was).dot(faces(&m.positions)) < 0.0 {
-                    f.swap(1, 2);
-                }
             }
         }
     }
@@ -737,6 +725,7 @@ mod tests {
     #[test]
     fn long_hair_lies_on_what_they_wear() {
         let mut worn = std::collections::BTreeMap::<(&str, &str), (usize, usize, usize, usize)>::new();
+        let (mut whole, mut torn, mut worst, mut hats) = (0.0, 0.0, 0.0f32, 0);
         for i in 0..1400u64 {
             let years = YEARS[(i % YEARS.len() as u64) as usize];
             let style = [HairStyle::Long, HairStyle::Bun, HairStyle::Short][(i % 3) as usize].index();
@@ -749,10 +738,27 @@ mod tests {
                 continue;
             }
             n.0 += 1;
+            // The same hair, on nobody's clothes.
+            let mut bare = Look::of(&k, Some(i as u32));
+            bare.wears.retain(|w| !OVER.contains(&w.part.name));
+            if look.parts().iter().any(|p| HATS.contains(p)) {
+                hats += 1;
+                let [(m, was), (b, from)] = [bare.put_together(Level::Closest), look.put_together(Level::Closest)];
+                let rim = look.corners(&from, &HATS).map(|i| b.positions[i]).filter(|p| p[0] < look.rig.joint[bone::NECK].x).map(|p| p[1]).fold(f32::MAX, f32::min);
+                assert!(bare.corners(&was, &[hair]).zip(look.corners(&from, &[hair])).all(|(i, j)| m.positions[i][1] < rim || (m.positions[i] == b.positions[j] && m.aux[i] == b.aux[j])), "{hair} moves under a hat");
+            }
             let acts = [Act::default(), Act { pace: 1.0, phase: 0.3, ..Act::default() }, Act { doing: Doing::Phone, time: 4.0, seed: i as u32, ..Act::default() }, Act { doing: Doing::Talk, time: 2.0, seed: i as u32, ..Act::default() }];
             for (act, level) in acts.iter().flat_map(|a| [(a, Level::Near), (a, Level::Closest)]) {
                 let bones = pose::bones(&look.rig, act);
                 let (cloth, under) = (look.faces_of(&[top], level, &bones), look.faces_of(&[hair], level, &bones));
+                let (mut all, mut bad) = (0.0, 0.0);
+                for (f, was) in under.iter().zip(bare.faces_of(&[hair], level, &bones)) {
+                    let area = (was[1] - was[0]).cross(was[2] - was[0]).length();
+                    let long = |f: &[Vec3; 3], c: usize| f[c].distance(f[(c + 1) % 3]).max(1e-9);
+                    all += area;
+                    bad += if (0..3).all(|c| (0.6..1.5).contains(&(long(f, c) / long(&was, c)))) { 0.0 } else { area };
+                }
+                (whole, torn, worst) = (whole + all, torn + bad, worst.max(bad / all));
                 let neck = look.rig.joint[bone::NECK];
                 let chest = &bones[bone::CHEST];
                 for z in -7..=7 {
@@ -791,12 +797,14 @@ mod tests {
         let (loose, all) = (of(&["hair_long"]), of(&HANGING));
         assert!(loose[0] > 50_000 && loose[1] * 100 <= loose[0], "of {} places of long hair {} are under the cloth", loose[0], loose[1]);
         assert!(all[2] * 200 <= all[0], "of {} places {} come out from under it again", all[0], all[2]);
+        // (Where it parts, behind the shoulder and before it, a lock may.)
+        println!("{:.1} % of it torn or squeezed, on one {:.1} %; {hats} with a hat", 100.0 * torn / whole, 100.0 * worst);
+        assert!(torn < 0.06 * whole && worst < 0.30 && hats > 10, "{torn} of {whole} torn or squeezed, {worst} on one, {hats} with a hat");
     }
 
     /// Hair and skin stay under a hat, on every kind of head.
     #[test]
     fn nothing_comes_out_through_a_hat() {
-        const HATS: [&str; 4] = ["cap", "beanie", "hardhat", "firehelmet"];
         let mut hats = [0; 4];
         for i in 0..1500u64 {
             let years = YEARS[(i % YEARS.len() as u64) as usize];
