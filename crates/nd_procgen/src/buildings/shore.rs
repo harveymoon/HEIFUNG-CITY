@@ -61,6 +61,8 @@ pub struct BeachLook {
     /// [r45-crowd] How many quarters of the towels and umbrellas are packed
     /// away, for the night or the rain (`World::sand_packed`).
     pub packed: u8,
+    /// [r46-tables] It rains (or snows): an umbrella over each towel still out.
+    pub wet: bool,
     /// [r31-island] (PT31-8) Tonight's bonfire (world metres x 10), drawn
     /// on the lot it stands on.
     pub fire: Option<[i32; 2]>,
@@ -722,7 +724,7 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
         }
     }
     let seed = c.seed;
-    beach_crowd(g, benches, seed, state.packed);
+    beach_crowd(g, benches, seed, state.packed, state.wet);
     if let Some([x, y]) = state.fire {
         let at = Vec2::new(x as f32, y as f32) * 0.1;
         if nd_sim::zoning::point_in_polygon(at, &lot) {
@@ -766,10 +768,10 @@ pub const LOUNGER_TOP: f32 = 0.36;
 /// be drawn on it), and a number for its colors. [r45-crowd] In the rain, with
 /// some of the sand `packed` away, a towel under an umbrella wherever anything
 /// is still out.
-pub fn spread_at(p: Vec2, packed: u8) -> (Spread, u64) {
+pub fn spread_at(p: Vec2, wet: bool) -> (Spread, u64) {
     let (x, y) = nd_sim::world::benches::seat_key(p);
     let h = hash(x as u64, y as u64);
-    (if h % 5 < 2 || packed > 0 { Spread::Umbrella } else if h % 5 == 2 { Spread::Lounger } else { Spread::Towel }, h)
+    (if h % 5 < 2 || wet { Spread::Umbrella } else if h % 5 == 2 { Spread::Lounger } else { Spread::Towel }, h)
 }
 
 /// A beach's towels, umbrellas and loungers. [beaches] (H2) After dark the
@@ -780,14 +782,14 @@ pub fn spread_at(p: Vec2, packed: u8) -> (Spread, u64) {
 /// themselves, and the rest of the hour's crowd by the renderer with
 /// today's figure on the towels nobody real holds (`render/beach_crowd.rs`).
 /// [r45-crowd] In the rain each towel still out has an umbrella over it.
-fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, packed: u8) {
+fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, packed: u8, wet: bool) {
     let order = towel_order(benches.len(), seed);
     let gone = &order[towels_out(benches.len(), packed)..];
     let mut away = vec![false; benches.len()];
     gone.iter().for_each(|&i| away[i] = true);
     for (i, (p, yaw)) in benches.iter().enumerate() {
         // (A lounger that is put away is still one.)
-        let (spread, h) = spread_at(*p, if away[i] { 0 } else { packed });
+        let (spread, h) = spread_at(*p, wet && !away[i]);
         let col = BRIGHT[(h % BRIGHT.len() as u64) as usize];
         let along = Vec2::new(yaw.cos(), yaw.sin());
         let towel_yaw = yaw + FRAC_PI_2;
@@ -1147,6 +1149,7 @@ pub fn shore_look(world: &nd_sim::World, id: nd_sim::BuildingId) -> Option<Shore
             closed: s.is_some_and(|s| !s.open),
             night: nd_sim::shore::umbrellas_down(world.clock.minute_of_day() as f32 / 60.0),
             packed: world.sand_packed(),
+            wet: world.weather.rain.cue.is_some(),
             fire: s.and_then(|s| s.fire).map(|f| [(f.x * 10.0).round() as i32, (f.y * 10.0).round() as i32]),
         }
     });
@@ -1369,7 +1372,7 @@ mod swimmer_tests {
     /// the beach.
     #[test]
     fn swimmers_are_people_in_the_water() {
-        let state = |swimmers| BeachLook { bathers: 0, swimmers, closed: false, night: false, packed: 0, fire: None };
+        let state = |swimmers| BeachLook { bathers: 0, swimmers, closed: false, night: false, packed: 0, wet: false, fire: None };
         let of = |n| {
             let mut g = Geometry::default();
             beach_water(&mut g, true, &state(n), 7, 1.0, Vec2::Y, Vec2::X, (0.0, 60.0), 10.0);

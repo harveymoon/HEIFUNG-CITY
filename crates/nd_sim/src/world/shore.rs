@@ -720,9 +720,10 @@ impl World {
         // [r31-island] (PT31-8) Umbrellas down from half an hour after sunset.
         let night = shore::umbrellas_down(self.clock.minute_of_day() as f32 / 60.0);
         let packed = u32::from(self.sand_packed());
+        let wet = u32::from(self.weather.rain.cue.is_some());
         let mut changed = Vec::new();
         for (b, s) in self.shore.beaches.iter_mut() {
-            let key = (s.visitors / 4).min(60) | ((s.swimmers / 4).min(60) << 8) | (u32::from(!s.open) << 16) | (u32::from(night) << 17) | (u32::from(s.fire.is_some()) << 18) | (1 << 20) | (packed << 21);
+            let key = (s.visitors / 4).min(60) | ((s.swimmers / 4).min(60) << 8) | (u32::from(!s.open) << 16) | (u32::from(night) << 17) | (u32::from(s.fire.is_some()) << 18) | (1 << 20) | (packed << 21) | (wet << 24);
             if key != s.shown {
                 s.shown = key;
                 changed.push(*b);

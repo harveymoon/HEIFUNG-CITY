@@ -349,7 +349,7 @@ fn buildings(out: &Out) {
     for (li, (name, lot)) in lots.iter().enumerate().filter(|(li, _)| [0usize, 3, 6].contains(li)) {
         let layout = nd_sim::shore::plan_beach(lot, Tier::ALL[li % 3]);
         for (k, (closed, night)) in [(false, false), (true, true)].into_iter().enumerate() {
-            let beach = shore::BeachLook { bathers: 40, swimmers: 25, closed, night, packed: if night { 4 } else { 0 }, fire: None };
+            let beach = shore::BeachLook { bathers: 40, swimmers: 25, closed, night, packed: if night { 4 } else { 0 }, wet: false, fire: None };
             let look = shore::ShoreLook { seaward: -lot.front_dir.perp(), drop: 1.8, bank: 0.0, beach: Some(beach), furled: false };
             let extras = Extras { shore: Some(look), park: Some(&layout), ..Extras::default() };
             out.geo(format!("beach {name} {k}"), &generate_styled_extras(lot, LandUse::Park, 1, Tier::Mid, 0.8, 60 + li as u64, Style::Beach, &rules, &pal, &extras));
