@@ -313,7 +313,10 @@ pub(super) fn sync_foliage(
         let p = m.extension.params;
         let want = FoliageParams {
             wind: Vec4::new(dir.x, dir.y, strength, p.wind.w),
-            eye: eye.map_or(p.eye, |e| e.extend(p.eye.w)),
+            // (Only what dissolves with distance reads where the eye is ([`Lod::Near`]). Written
+            // into every material, a camera on the move had each tree prepared again in every
+            // view: a slide over a wood took 65 ms a frame instead of 45.)
+            eye: eye.filter(|_| p.eye.w > 0.5).map_or(p.eye, |e| e.extend(p.eye.w)),
             lod: Vec4::new(fade_at(stats.graphics.tier), FADE_HALF, season, stretch),
         };
         if want != p || m.extension.cut != cut {
@@ -325,7 +328,7 @@ pub(super) fn sync_foliage(
     }
     // [r46-trees] The far trees' pictures: whole leafy plants.
     if let Some(m) = far_mat {
-        let params = FoliageParams { wind: Vec4::new(dir.x, dir.y, strength, 1.0), eye: eye.map_or(Vec4::ZERO, |e| e.extend(0.0)), lod: Vec4::new(0.0, 0.0, season, stretch) };
+        let params = FoliageParams { wind: Vec4::new(dir.x, dir.y, strength, 1.0), eye: Vec4::ZERO, lod: Vec4::new(0.0, 0.0, season, stretch) };
         super::far_trees::sync(&mut far, &book, &mut edition, params, look, m.0.id());
     }
     // The leaves' sheen by day, none at night (the originals: a stand-in
