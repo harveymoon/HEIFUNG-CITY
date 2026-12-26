@@ -375,14 +375,8 @@ impl VehicleRender {
                 true
             }
             None if super::cell_jobs::off_thread(sim) => {
-                let (pal, handles, out) = (pal.clone(), meshes.get_handle_provider(), super::first_build::Out::new());
-                self.jobs.insert(
-                    key,
-                    super::first_build::pool().spawn(async move {
-                        let _out = out;
-                        new_variant(&key, &pal, &handles)
-                    }),
-                );
+                let (pal, handles) = (pal.clone(), meshes.get_handle_provider());
+                self.jobs.insert(key, super::first_build::near_job(move || new_variant(&key, &pal, &handles)));
                 false
             }
             None => true,

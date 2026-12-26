@@ -35,7 +35,7 @@ use crate::camera::OrbitCamera;
 use bevy::camera::primitives::{Frustum, Sphere};
 use bevy::camera::visibility::RenderLayers;
 use bevy::mesh::MeshTag;
-use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
+use bevy::tasks::{block_on, Task};
 use nd_procgen::people::{Duty, PersonKey, Stance};
 use nd_procgen::people_near::{face_of, near_extras, NearKey};
 use nd_procgen::vehicles::{shade_of, vehicle_mesh_near, Astride, Board, NearDetail, Seat};
@@ -498,7 +498,7 @@ fn figure_of(have: &mut HashMap<SitterKey, (Handle<Mesh>, u64)>, making: &mut Ha
     }
     if making.len() < SITTERS_MAKING && !making.contains_key(k) {
         let (k, place) = (*k, places[k.3 as usize]);
-        making.insert(k, AsyncComputeTaskPool::get().spawn(async move { shared_mesh(&place.figure(&k.0, k.1 as f32 * 0.01), true) }));
+        making.insert(k, super::first_build::near_job(move || shared_mesh(&place.figure(&k.0, k.1 as f32 * 0.01), true)));
     }
     None
 }
@@ -616,7 +616,7 @@ pub(super) fn sync_close_cars(
         let Some(set) = cc.sets.get_mut(&up.key) else {
             if cc.jobs.len() < JOBS && !cc.jobs.contains_key(&up.key) {
                 let (key, pal) = (up.key, assets.palette.clone());
-                cc.jobs.insert(key, super::first_build::pool().spawn(async move { build(&key, &pal) }));
+                cc.jobs.insert(key, super::first_build::near_job(move || build(&key, &pal)));
             }
             continue;
         };

@@ -41,7 +41,7 @@ use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::{NoAutoAabb, NoFrustumCulling, VisibilityRange};
 use bevy::mesh::MeshTag;
 use bevy::render::renderer::RenderDevice;
-use bevy::tasks::{block_on, poll_once, AsyncComputeTaskPool, Task};
+use bevy::tasks::{block_on, poll_once, Task};
 use nd_procgen::people::PersonKey;
 use nd_procgen::people_near::{NearExtras, NearKey};
 use nd_procgen::person::{self, gait, Act, Doing, Level, Look, Rig};
@@ -168,7 +168,7 @@ impl Looks {
             return Some((m.mesh.clone(), m.tris));
         }
         if !self.making.contains_key(&k) && self.making.len() < MAKING_CAP {
-            let task = AsyncComputeTaskPool::get().spawn(async move {
+            let task = first_build::near_job(move || {
                 let data = person::mesh(&k.1, k.0);
                 // Nothing reads it back: its bounds are given (`BOUNDS`).
                 (to_mesh(&data, true), data.indices.len() / 3)

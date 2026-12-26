@@ -34,10 +34,12 @@ const LET_GO: f32 = 150.0;
 /// megabyte for the graphics card).
 const JOBS: usize = 6;
 const TAKEN: usize = 3;
-/// Who is near is looked up again after this many frames, or when the eye
-/// has moved so far (m).
+/// Who is near is looked up again after this many frames, when the eye has
+/// moved so far (m), or when a look came in.
 const EVERY: u32 = 4;
 const MOVED: f32 = 4.0;
+/// Behind the eye counts as three times as far.
+const BEHIND: f32 = 9.0;
 
 /// What a look of vehicle is drawn as near the camera.
 pub(super) struct NearLook {
@@ -134,7 +136,7 @@ impl NearCars {
                 let (k, pal, handles) = (*key, pal.clone(), meshes.get_handle_provider());
                 self.jobs.insert(
                     k,
-                    super::first_build::pool().spawn(async move {
+                    super::first_build::near_job(move || {
                         let mut made = Vec::new();
                         let look = NearLook::build(&k, &pal, &mut |m| {
                             let h: Handle<Mesh> = handles.reserve_handle().typed();
@@ -152,16 +154,17 @@ impl NearCars {
         Some(&l.0)
     }
 
-    /// Take in looks that are built.
-    fn take(&mut self, meshes: &mut Assets<Mesh>) {
+    /// Take in looks that are built; whether any was.
+    fn take(&mut self, meshes: &mut Assets<Mesh>) -> bool {
         let done: Vec<VehicleModel> = self.jobs.iter().filter(|(_, j)| j.is_finished()).map(|(k, _)| *k).take(TAKEN).collect();
-        for key in done {
+        for &key in &done {
             let (look, made) = block_on(self.jobs.remove(&key).expect("a finished job"));
             for (id, m) in made {
                 let _ = meshes.insert(id, m);
             }
             self.looks.insert(key, (look, self.clock));
         }
+        !done.is_empty()
     }
 }
 
@@ -182,9 +185,9 @@ pub(super) fn sync_near_cars(
     let nc = &mut *nc;
     nc.clock += time.delta_secs();
     nc.frame = nc.frame.wrapping_add(1);
-    nc.take(&mut meshes);
-    let Ok(eye) = cams.single().map(|t| t.translation()) else { return };
-    if nc.frame % EVERY != 0 && eye.distance(nc.eye) < MOVED {
+    let came = nc.take(&mut meshes);
+    let Ok((eye, ahead)) = cams.single().map(|t| (t.translation(), t.forward())) else { return };
+    if nc.frame % EVERY != 0 && eye.distance(nc.eye) < MOVED && !came && !super::first_build::active() {
         return;
     }
     nc.eye = eye;
@@ -192,8 +195,10 @@ pub(super) fn sync_near_cars(
     let mut near: Vec<(f32, Entity, CloseUp)> = cars
         .iter()
         .filter_map(|(e, at, up, ..)| {
-            let d = at.translation().distance_squared(eye);
-            (d < hang * hang || d < keep * keep && nc.hung.contains_key(&e)).then_some((d, e, *up))
+            let to = at.translation() - eye;
+            let d = to.length_squared();
+            let behind = to.dot(*ahead) < 0.0;
+            (d < hang * hang || d < keep * keep && nc.hung.contains_key(&e)).then_some((if behind { d * BEHIND } else { d }, e, *up))
         })
         .collect();
     // ── taken off: gone, out of reach, or drawn as something else ──

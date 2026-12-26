@@ -552,11 +552,15 @@ pipeline, and one whose range goes while it is in the picture may stay invisible
 only its shadow left (people did after a pause, `near_people::alone_range`).
 
 **Built beside the frame.** A variant nobody has seen yet takes 15 ms to
-build near and about 90 ms closest. `VehicleRender::ready` starts that on
-`first_build::pool()` and says no until it is done; every system that spawns
-vehicles in the city asks it first and looks again next frame. During the
-first build the loading card waits for them; the player's car and
-`vehicle_show` build theirs at once.
+build near and about 90 ms closest. `VehicleRender::ready` starts that
+and says no until it is done; every system that spawns
+vehicles in the city asks it first and looks again next frame. The player's car and
+`vehicle_show` build theirs at once. Whatever stands right before the eye, vehicles
+and people at their near and closest levels, is built through
+`first_build::near_job`, on threads of its own: behind the ground and the far cells
+that a camera jump asks of `first_build::pool()`, cars beside the camera stayed
+blocks for over three seconds on a busy machine. During the first build the loading
+card waits for all of them.
 
 **Parts lent late.** Bevy 0.19 tells entities in its list of moved trees
 apart by index only, so a part hung on a car in the frame in which another
