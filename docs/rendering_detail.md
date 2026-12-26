@@ -567,6 +567,10 @@ apart by index only, so a part hung on a car in the frame in which another
 entity gave back that index can stay at the world's origin for good if the
 car stands still. `render/fresh_children.rs` marks every parent that gets a
 child, for the whole game; keep it until the engine compares the generation.
+A part hung on a car that is taken down in the same frame (another city is loaded)
+would lie at the origin without a parent: hang it with `fresh_children::spawn_on`,
+unless whoever hangs it keeps a list and takes it down itself (`near_cars`,
+`close_cars`).
 
 - **On a slope** [r45-cars]. A vehicle stands on both axles (`lift::stance`:
   the heights under the front and the rear axle of its `Gear` give the height
@@ -1449,6 +1453,11 @@ round is against such a picture (a test build that draws each plant whole howeve
   are kept in every view, far too deep down to be seen. Without them the first trees of a new
   version stood as flat blue shapes for some seconds. `frame_stats.pipelines` counts the shaders
   asked for: more of them after the card has lifted is that fault again.
+- **Shaders for a picture** [r45-polish]: when the effects of the camera on the screen change, the
+  frame waits for its shaders (`render/pipeline_hold.rs`). A camera that fills an image has shaders
+  of its own and does not stop the game: whoever takes the picture (of a save, the menu, the viewer)
+  waits until `load_card::pipelines_waiting()` is 0. The first autosave with new shaders stopped a
+  busy machine for 5.7 s before.
 - **Leaf cards cut to their outline** (`nd_procgen::leaf_outline`): a card is the smallest polygon of
   six corners around all its cell of the atlas can show at the lowest cut in use (0.22), in any
   level in use (the leaves' sampler stops at the sixth). The table comes from the atlas by one rule;

@@ -10,6 +10,9 @@
 //! hands out thousands of parts at once, every few parked cars were gone.
 //!
 //! So whatever gets a child is marked at that moment, up to its root.
+//!
+//! [r45-polish] And a part hung on somebody who is taken down in the same
+//! frame would be left at the origin without a parent ([`spawn_on`]).
 
 use bevy::prelude::*;
 use bevy::transform::components::TransformTreeChanged;
@@ -24,9 +27,38 @@ pub(super) fn mark_parents(on: On<Add, ChildOf>, parents: Query<&ChildOf>, mut t
     }
 }
 
+/// Spawn `part` as a child of `on`, or nothing if that is gone by the time
+/// the commands run. (Wheels and parked bikes of the old city lay at the
+/// middle of the map after another was loaded.)
+pub(super) fn spawn_on(commands: &mut Commands, on: Entity, part: impl Bundle) -> Entity {
+    let e = commands.spawn_empty().id();
+    commands.queue(move |w: &mut World| {
+        if w.get_entity(on).is_ok() {
+            w.entity_mut(e).insert((part, ChildOf(on)));
+        } else {
+            w.despawn(e);
+        }
+    });
+    e
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A wheel is hung on its car, and none is left of a car that went in the
+    /// same frame.
+    #[test]
+    fn a_part_goes_with_whoever_is_gone() {
+        let mut w = World::new();
+        let (stays, goes) = (w.spawn_empty().id(), w.spawn_empty().id());
+        let mut c = w.commands();
+        c.entity(goes).despawn();
+        let [on, off] = [stays, goes].map(|car| spawn_on(&mut c, car, Name::new("wheel")));
+        w.flush();
+        assert_eq!(w.get::<ChildOf>(on).map(|p| p.parent()), Some(stays));
+        assert!(w.get::<Name>(on).is_some() && w.get_entity(off).is_err());
+    }
 
     /// Parts hung on something that stands still get its place, also when
     /// thousands of others were taken down in the same frame.

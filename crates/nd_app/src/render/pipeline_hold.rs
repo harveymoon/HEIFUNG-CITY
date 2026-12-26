@@ -15,7 +15,14 @@
 //! half-drawn city. Shadow and light views are left to compile in the
 //! background as before (a street lamp's light coming on a frame late is
 //! not a missing city).
+//!
+//! [r45-polish] So is a camera that fills an image and not the window. The
+//! first autosave of a new game takes its picture through a camera with a
+//! look of its own, and the city stopped for 5.7 s for it on a busy machine.
+//! Whoever takes such a picture waits until no pipeline is on its way
+//! (`load_card::pipelines_waiting`), and the game goes on.
 
+use bevy::camera::NormalizedRenderTarget;
 use bevy::prelude::*;
 use bevy::render::camera::{DirtySpecializations, ExtractedCamera};
 use bevy::render::render_resource::{CachedRenderPipelineId, PipelineCache};
@@ -36,12 +43,17 @@ impl Plugin for PipelineHoldPlugin {
 /// into view on the next frame are specialised then.
 const HOLD_FRAMES: u8 = 2;
 
-/// Whether a camera's pipeline key changed this frame.
-fn camera_key_changed(dirty: &DirtySpecializations, cameras: &Query<&ExtractedView, With<ExtractedCamera>>) -> bool {
-    !dirty.views.is_empty() && cameras.iter().any(|v| dirty.views.contains(&v.retained_view_entity))
+/// Whether what a camera draws is on the screen as it draws it.
+fn on_screen(target: Option<&NormalizedRenderTarget>) -> bool {
+    matches!(target, Some(NormalizedRenderTarget::Window(_)))
 }
 
-fn hold_for_camera_pipelines(dirty: Res<DirtySpecializations>, cameras: Query<&ExtractedView, With<ExtractedCamera>>, mut cache: ResMut<PipelineCache>, mut left: Local<u8>) {
+/// Whether the pipeline key of a camera on the screen changed this frame.
+fn camera_key_changed(dirty: &DirtySpecializations, cameras: &Query<(&ExtractedView, &ExtractedCamera)>) -> bool {
+    !dirty.views.is_empty() && cameras.iter().any(|(v, c)| on_screen(c.target.as_ref()) && dirty.views.contains(&v.retained_view_entity))
+}
+
+fn hold_for_camera_pipelines(dirty: Res<DirtySpecializations>, cameras: Query<(&ExtractedView, &ExtractedCamera)>, mut cache: ResMut<PipelineCache>, mut left: Local<u8>) {
     if camera_key_changed(&dirty, &cameras) {
         *left = HOLD_FRAMES;
     }
@@ -68,4 +80,18 @@ pub(super) fn wait_for_pipelines(cache: &mut PipelineCache) {
         }
     }
     cache.process_queue();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::window::WindowRef;
+
+    /// The city waits for what is on the screen, not for a save's picture.
+    #[test]
+    fn a_picture_does_not_stop_the_game() {
+        let window = WindowRef::Primary.normalize(Some(Entity::PLACEHOLDER)).expect("a window");
+        assert!(on_screen(Some(&NormalizedRenderTarget::Window(window))));
+        assert!(!on_screen(Some(&NormalizedRenderTarget::Image(Handle::<Image>::default().into()))) && !on_screen(None));
+    }
 }

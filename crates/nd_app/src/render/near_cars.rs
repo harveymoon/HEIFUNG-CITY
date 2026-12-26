@@ -30,10 +30,12 @@ const HANG: f32 = 1.3;
 const KEEP: f32 = 1.5;
 /// A look nobody has been near for this long is let go (s).
 const LET_GO: f32 = 150.0;
-/// Looks being built at once, and taken in in a frame (each is about a
-/// megabyte for the graphics card).
-const JOBS: usize = 6;
+/// Looks being built at once, and taken in in a frame, the nearest first
+/// (each is about a megabyte for the graphics card): in a long frame more of
+/// them, so many a second.
+const JOBS: usize = 48;
 const TAKEN: usize = 3;
+const TAKEN_PER_SECOND: f32 = 120.0;
 /// Who is near is looked up again after this many frames, when the eye has
 /// moved so far (m), or when a look came in.
 const EVERY: u32 = 4;
@@ -110,7 +112,8 @@ struct Hung {
 pub(super) struct NearCars {
     /// The looks there are, and when each was last wanted.
     looks: HashMap<VehicleModel, (NearLook, f32)>,
-    jobs: HashMap<VehicleModel, Task<Built>>,
+    /// Those being built, in the order they were asked for.
+    jobs: Vec<(VehicleModel, Task<Built>)>,
     hung: HashMap<Entity, Hung>,
     /// Real seconds.
     clock: f32,
@@ -132,20 +135,18 @@ impl NearCars {
     /// A look, wanted now; `None` until it is built (it is on its way then).
     pub(super) fn look(&mut self, key: &VehicleModel, pal: &nd_procgen::Palette, meshes: &Assets<Mesh>) -> Option<&NearLook> {
         if !self.looks.contains_key(key) {
-            if self.jobs.len() < JOBS && !self.jobs.contains_key(key) {
+            if self.jobs.len() < JOBS && !self.jobs.iter().any(|j| j.0 == *key) {
                 let (k, pal, handles) = (*key, pal.clone(), meshes.get_handle_provider());
-                self.jobs.insert(
-                    k,
-                    super::first_build::near_job(move || {
-                        let mut made = Vec::new();
-                        let look = NearLook::build(&k, &pal, &mut |m| {
-                            let h: Handle<Mesh> = handles.reserve_handle().typed();
-                            made.push((h.id(), m));
-                            h
-                        });
-                        (look, made)
-                    }),
-                );
+                let job = super::first_build::near_job(move || {
+                    let mut made = Vec::new();
+                    let look = NearLook::build(&k, &pal, &mut |m| {
+                        let h: Handle<Mesh> = handles.reserve_handle().typed();
+                        made.push((h.id(), m));
+                        h
+                    });
+                    (look, made)
+                });
+                self.jobs.push((k, job));
             }
             return None;
         }
@@ -154,11 +155,14 @@ impl NearCars {
         Some(&l.0)
     }
 
-    /// Take in looks that are built; whether any was.
-    fn take(&mut self, meshes: &mut Assets<Mesh>) -> bool {
-        let done: Vec<VehicleModel> = self.jobs.iter().filter(|(_, j)| j.is_finished()).map(|(k, _)| *k).take(TAKEN).collect();
-        for &key in &done {
-            let (look, made) = block_on(self.jobs.remove(&key).expect("a finished job"));
+    /// Take in looks that are built, in a frame of `dt` seconds; whether any
+    /// was.
+    fn take(&mut self, meshes: &mut Assets<Mesh>, dt: f32) -> bool {
+        let most = ((dt * TAKEN_PER_SECOND) as usize).clamp(TAKEN, JOBS);
+        let done: Vec<usize> = (0..self.jobs.len()).filter(|i| self.jobs[*i].1.is_finished()).take(most).collect();
+        for i in done.iter().rev() {
+            let (key, job) = self.jobs.remove(*i);
+            let (look, made) = block_on(job);
             for (id, m) in made {
                 let _ = meshes.insert(id, m);
             }
@@ -185,7 +189,7 @@ pub(super) fn sync_near_cars(
     let nc = &mut *nc;
     nc.clock += time.delta_secs();
     nc.frame = nc.frame.wrapping_add(1);
-    let came = nc.take(&mut meshes);
+    let came = nc.take(&mut meshes, time.delta_secs());
     let Ok((eye, ahead)) = cams.single().map(|t| (t.translation(), t.forward())) else { return };
     if nc.frame % EVERY != 0 && eye.distance(nc.eye) < MOVED && !came && !super::first_build::active() {
         return;

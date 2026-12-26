@@ -1230,12 +1230,11 @@ pub(super) fn roll_wheels(
                 // of the kingpin it sits: a tractor's drive axle is just
                 // behind its kingpin and stays on the tractor.
                 let on = rolls.trailer.filter(|_| spot.trailer).unwrap_or(body);
-                let e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(spot.centre), NotShadowCaster, near_visibility(), CarDetail(*tris), WheelTag, ChildOf(on))).id();
-                r.spawned.push(e);
+                r.spawned.push(super::fresh_children::spawn_on(&mut commands, on, (Mesh3d(mesh.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(spot.centre), NotShadowCaster, near_visibility(), CarDetail(*tris), WheelTag)));
             }
             // [r23-fix] The drum, a child like the wheels (it goes with them).
             if let Some(d) = &r.drum {
-                let e = commands.spawn((Mesh3d(d.mesh.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(d.centre), NotShadowCaster, near_visibility(), CarDetail(d.tris), WheelTag, ChildOf(body))).id();
+                let e = super::fresh_children::spawn_on(&mut commands, body, (Mesh3d(d.mesh.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(d.centre), NotShadowCaster, near_visibility(), CarDetail(d.tris), WheelTag));
                 r.spawned.push(e);
                 r.drum_e = Some(e);
             }

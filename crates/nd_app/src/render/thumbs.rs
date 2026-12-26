@@ -49,8 +49,10 @@ const THUMB_FRAMES_MAX: u32 = 150;
 /// after a start, and longer with a city loaded meanwhile (its frames were
 /// slower, so the 150 frames took longer): the stutter after a load.
 const THUMB_BATCH: usize = 6;
-/// Frames the save camera runs before its picture is taken.
+/// Frames the save camera runs before its picture is taken, and how many
+/// more at most while pipelines are still being built for it.
 const SHOT_FRAMES: u32 = 20;
+const SHOT_WAIT: u32 = 900;
 /// Save picture size in pixels.
 const SHOT_SIZE: u32 = 512;
 /// Where the thumbnail sets stand: far outside the map, one per 2 km.
@@ -88,6 +90,7 @@ struct Shot {
     camera: Entity,
     image: Handle<Image>,
     frames: u32,
+    waited: u32,
 }
 
 /// Save pictures in flight (`ui::Saves` queues them).
@@ -386,10 +389,15 @@ fn save_shots(
         if let Ok(sky) = sky.single() {
             commands.entity(camera).insert(sky.clone());
         }
-        shots.running.push(Shot { path, camera, image, frames: 0 });
+        shots.running.push(Shot { path, camera, image, frames: 0, waited: 0 });
     }
     let mut done = Vec::new();
     for (i, shot) in shots.running.iter_mut().enumerate() {
+        // (What has no pipeline yet is not in the picture.)
+        if shot.frames + 1 == SHOT_FRAMES && shot.waited < SHOT_WAIT && crate::load_card::pipelines_waiting() > 0 {
+            shot.waited += 1;
+            continue;
+        }
         shot.frames += 1;
         if shot.frames == SHOT_FRAMES {
             commands.spawn(Screenshot::image(shot.image.clone())).observe(save_to_disk(shot.path.clone()));
