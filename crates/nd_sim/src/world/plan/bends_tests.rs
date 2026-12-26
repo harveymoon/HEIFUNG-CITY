@@ -62,7 +62,7 @@ fn no_corner_drawn_is_sharper_than_the_road_can_turn() {
                         Err(no) => {
                             refused += 1;
                             assert!(no.why.contains("turns too sharply") || no.why.contains("runs into itself"), "{what}: {}", no.why);
-                            assert!(no.at.is_some_and(|at| at.distance(points[1]) < 60.0), "{what}: marked at {:?}", no.at);
+                            assert!(no.at.is_some_and(|at| at.distance(points[1]) < 60.0 || at == points[2]), "{what}: marked at {:?}", no.at);
                             assert!(degrees >= 120 || a.min(b) < 40.0, "{what}: there is room for that: {}", no.why);
                             continue;
                         }
@@ -70,9 +70,7 @@ fn no_corner_drawn_is_sharper_than_the_road_can_turn() {
                     laid += 1;
                     let (built, levels) = (&road.built, &road.built_levels);
                     assert!(sharpest(built) <= KINK && drivable(built, levels, spec), "{what}: {built:?}");
-                    let ends = (built[0], built[built.len() - 1]);
-                    // (Back to its very start it is a loop, which begins anywhere.)
-                    assert!(ends == (points[0], points[2]) || points[0].distance(points[2]) < 0.5 && ends.0 == ends.1, "{what}: from end to end: {ends:?}");
+                    assert_eq!((built[0], built[built.len() - 1]), (points[0], points[2]), "{what}: from end to end");
                     let again = w.plan_road(&DrawRequest { points: built.clone(), levels: levels.clone(), ..req }).expect("laid again");
                     assert!(off(&again.built, built) < 0.5, "{what}: {} m off when it is laid again", off(&again.built, built));
                 }
@@ -80,6 +78,65 @@ fn no_corner_drawn_is_sharper_than_the_road_can_turn() {
         }
     }
     assert!(laid > 400 && refused < laid / 4, "{laid} laid, {refused} refused");
+}
+
+/// A road that ends on its own start, or near it, is a loop: it closes there, and turns as
+/// it does anywhere. One that ends right beside its start without a loop's three corners,
+/// or too far off to close and too near for two ends, is not laid; nor a loop too tight.
+#[test]
+fn a_road_back_to_its_start_is_a_loop() {
+    let w = city();
+    let near = [0.0f32, 1.0, 2.9, 5.0, 8.9, 10.0, 14.0, 60.0];
+    let (mut loops, mut refused) = (0, 0);
+    for lanes in [(1, 0), (1, 1), (2, 2), (3, 3)] {
+        let spec = WaySpec::new(RoadKind::Street, lanes.0, lanes.1, None);
+        for corners in 2..=6usize {
+            for size in [25.0f32, 60.0, 120.0, 200.0] {
+                for (k, gap) in near.into_iter().enumerate() {
+                    for curved in [false, true] {
+                        // No two of its corners alike.
+                        let corner = |i: usize| {
+                            let (turned, out) = (0.12 * ((3 * i + k) % 5) as f32, 0.85 + 0.1 * ((2 * i + k) % 4) as f32);
+                            Vec2::from_angle((i as f32 + turned) * std::f32::consts::TAU / corners as f32) * size * out
+                        };
+                        let mut points: Vec<Vec2> = (0..corners).map(corner).collect();
+                        points.push(points[0] + Vec2::from_angle(k as f32) * gap);
+                        let what = format!("{lanes:?}, {corners} corners, {size} m, back to {gap} m, curved: {curved}");
+                        let road = match w.plan_road(&DrawRequest { curved, ..street(&points, lanes) }) {
+                            Ok(road) => road,
+                            Err(no) => {
+                                refused += 1;
+                                assert!(no.why.contains("turns too sharply") || no.why.contains("runs into itself"), "{what}: {}", no.why);
+                                assert!(corners < 3 || size < 100.0 || lanes.0 > 1 || (9.0..11.0).contains(&gap), "{what}: there is room for that: {}", no.why);
+                                continue;
+                            }
+                        };
+                        let (built, n) = (&road.built, road.built.len());
+                        // (A smooth curve is in longer pieces, and turns by more from one to the next.)
+                        let smooth = matches!(road.gesture, Gesture::Road { curved: true, .. });
+                        assert!((smooth || sharpest(built) <= KINK + 0.01) && drivable(built, &road.built_levels, spec), "{what}: {built:?}");
+                        let between = built[0].distance(built[n - 1]);
+                        assert!(between < 0.05 || between > 9.0, "{what}: {between} m from end to end");
+                        if between < 0.05 {
+                            loops += 1;
+                            assert!(corners > 2 && gap < 9.0, "{what}: no loop was drawn");
+                            let there = turn(built[0] - built[n - 2], built[1] - built[0]).abs();
+                            assert!(there <= KINK + 0.01, "{what}: turns {there} where it closes: {built:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(loops > 300 && refused > 100, "{loops} loops, {refused} refused");
+    // Built, it has no end anywhere.
+    let mut w = city();
+    let id = lay(&mut w, &street(&[v(300.0, 300.0), v(460.0, 300.0), v(460.0, 460.0), v(300.0, 460.0), v(302.0, 303.0)], (1, 1)));
+    w.try_implement().expect("built");
+    for p in line(&w, id) {
+        let node = w.roads.node_near(p, 1.0).expect("a place on it");
+        assert_eq!(w.roads.street_degree(node), 2, "an end of the loop at {p}");
+    }
 }
 
 /// A slight turn stays one, on a point, but not where it is squeezed in between two curves
@@ -197,16 +254,18 @@ fn a_rounded_corner_is_moved_as_one() {
         assert!(off(&same[0].1.road_polyline(), &drawn) < 0.05, "from point {k}: put back where it was");
         let moved = w.reshaped(held.moved(joint.at + v(30.0, -40.0))).expect("moved");
         let line = moved[0].1.road_polyline();
-        let new = w.plan_road(&street(&[v(-200.0, 0.0), v(30.0, -40.0), v(0.0, 200.0)], (1, 1))).expect("drawn there").built;
+        // (Drawn where no other street is.)
+        let new = city().plan_road(&street(&[v(-200.0, 0.0), v(30.0, -40.0), v(0.0, 200.0)], (1, 1))).expect("drawn there").built;
         assert!(off(&line, &new) < 0.5, "from point {k}: as if drawn with its corner there: {line:?}, {new:?}");
         // Up in the air: the legs beside it climb to the corner and down again.
         let raised = w.reshaped(held.leveled(6.0)).expect("raised");
         let levels: Vec<f32> = (0..raised[0].1.points().len()).map(|i| raised[0].1.level(i)).collect();
         let top = levels.iter().copied().fold(0.0, f32::max);
         assert!((5.0..=6.01).contains(&top) && levels[0] == 0.0 && levels[levels.len() - 1] == 0.0, "{levels:?}");
-        let no = w.reshaped(held.moved(v(-190.0, 196.0))).expect_err("too sharp to turn there");
-        assert!(no.why.contains("turn"), "{}", no.why);
     }
+    let end = w.joint_at(w.effective_plan(), v(0.0, 200.0), 2.0).expect("its end");
+    let no = w.reshaped(w.hold(&end).moved(v(-200.0, 6.0))).expect_err("back beside its start");
+    assert!(no.why.contains("runs into itself"), "{}", no.why);
     assert_eq!(line(&w, id), drawn, "nothing is changed by asking");
 }
 
@@ -273,7 +332,7 @@ fn a_road_bending_over_a_junction_leaves_no_folded_pieces() {
 #[test]
 fn more_lanes_widen_its_corners() {
     let (mut wider, mut refused) = (0, 0);
-    for (leg, degrees) in [(200.0f32, 90.0f32), (90.0, 60.0), (120.0, 135.0), (62.0, 160.0), (60.0, 180.0)] {
+    for (leg, degrees) in [(200.0f32, 90.0f32), (90.0, 60.0), (120.0, 135.0), (200.0, 170.0), (62.0, 160.0)] {
         let mut w = city();
         let points = [v(-leg, 0.0), v(0.0, 0.0), Vec2::from_angle(degrees.to_radians()) * leg];
         let id = lay(&mut w, &street(&points, (1, 1)));
@@ -349,5 +408,5 @@ fn a_rounded_corner_keeps_the_height_it_is_set_to() {
     w.change_road(id, g).expect("it can be driven without that corner");
     let left = line(&w, id);
     assert!(sharpest(&left) <= KINK && drivable(&left, &[], WaySpec::new(RoadKind::Street, 1, 1, None)), "{left:?}");
-    assert!(off(&left, &w.plan_road(&street(&[v(-300.0, 0.0), v(60.0, 120.0), v(60.0, 400.0)], (1, 1))).expect("drawn so").built) < 0.5);
+    assert!(off(&left, &city().plan_road(&street(&[v(-300.0, 0.0), v(60.0, 120.0), v(60.0, 400.0)], (1, 1))).expect("drawn so").built) < 0.5);
 }

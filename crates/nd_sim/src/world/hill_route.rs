@@ -85,6 +85,9 @@ const MAX_EXPANSIONS: usize = 3_000_000;
 const STEP_SLACK: f32 = 0.88;
 /// A leg is accepted this far over the kind's grade.
 pub const LEG_TOLERANCE: f32 = 0.012;
+/// Its foot, and an end on a street, lies this near to the land, m: a bench there would lift
+/// the street with it, or end the road in the air. (A top in the open is cut into the hill.)
+const END_BENCH: f32 = 0.5;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Open {
@@ -560,7 +563,9 @@ impl World {
         let unknown = Reached { cost: f32::INFINITY, from: u32::MAX, how: Move::Start, done: false, room: f32::INFINITY, z: 0.0, band: (0.0, 0.0), along: 0.0, stretch: (u32::MAX, a, 0.0, 0) };
         let mut s = Search { grid, start: a, kind, tightest, pin, apart: 2.0 * hw + 1.0 + 0.5 * cell, grade: target, bench, best: vec![unknown; grid.h.len() * 16] };
         let z0 = land.height(a).max(floor);
-        s.best[ia * 16] = Reached { cost: 0.0, z: z0, band: (z0 - bench, z0 + bench), ..unknown };
+        let end = |p: Vec2, h: f32, top: bool| (h - if top && !self.on_a_street(p) { bench } else { END_BENCH }, h + END_BENCH);
+        let ends = (end(a, z0, z0 > goal_h), end(b, goal_h, goal_h > z0));
+        s.best[ia * 16] = Reached { cost: 0.0, z: z0, band: ends.0, ..unknown };
         let mut open = BinaryHeap::from([Open { f: heur(a, z0), g: 0.0, state: ia as u32 * 16 }]);
         let mut found: Option<u32> = None;
         let mut expanded = 0usize;
@@ -586,7 +591,8 @@ impl World {
             if !first && rest <= (cell * 2.5).max(20.0) {
                 let straight = rest < 1.0 || s.room(state, ahead, b - here, rest).is_some_and(|room| room >= 0.0);
                 s.beside(state, s.apart + rest, near, &mut legs);
-                if straight && s.band(state, leg(here, b, goal_h)).is_some() && s.clear(here, &legs, &[b]) {
+                let there = s.band(state, leg(here, b, goal_h)).is_some_and(|(lo, hi)| lo <= ends.1.1 && hi >= ends.1.0);
+                if straight && there && s.clear(here, &legs, &[b]) {
                     found = Some(state);
                     break;
                 }

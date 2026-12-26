@@ -83,7 +83,7 @@ fn the_button_lays_the_way_up_as_found() {
     t.kind = RoadKind::Street;
     (t.lanes_fwd, t.lanes_bwd) = (1, 1);
     let v = |x: f32, y: f32| SVec2::new(x, y);
-    t.points = vec![v(0.0, 0.0), v(200.0, 0.0), v(200.0, 200.0)];
+    t.points = vec![v(0.0, -900.0), v(200.0, -900.0), v(200.0, -700.0)];
     t.point_levels = vec![0.0; 3];
     let rp = sim.world.plan_road(&t.draw_request(&t.points.clone(), &t.levels())).map_or_else(|r| r.road, |r| r).points_levels().0;
     assert!(rp.len() > 3, "a hand-drawn corner is rounded");

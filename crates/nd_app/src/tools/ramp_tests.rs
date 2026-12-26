@@ -182,10 +182,14 @@ fn a_straight_street_rounds_its_sharp_bend() {
     assert_eq!(*pts.last().unwrap(), SVec2::new(-160.0, 100.0), "its end where clicked");
     assert!(pts.len() > 4 && pts.iter().all(|p| p.distance(SVec2::new(-160.0, 30.0)) > 4.0), "the bend rounded: {pts:?}");
     let before = sim.world.effective_plan().gestures.len();
-    for (x, y) in [(200.0, 60.0), (230.0, 60.0), (200.0, 62.0)] {
-        click(&mut t, &sim, x, y);
+    for (out, back, why) in [(220.0, 66.0, "it turns too sharply"), (260.0, 62.0, "it runs into itself")] {
+        t.points.clear();
+        t.point_levels.clear();
+        for (x, y) in [(200.0, 60.0), (out, 60.0), (200.0, back)] {
+            click(&mut t, &sim, x, y);
+        }
+        super::road::finish_road(&mut sim, &mut t);
+        assert!(t.status.starts_with(&format!("Not added: {why}")) && t.status.contains("points are kept") && !t.status.contains("slope"), "{}", t.status);
+        assert_eq!((t.points.len(), sim.world.effective_plan().gestures.len()), (3, before));
     }
-    super::road::finish_road(&mut sim, &mut t);
-    assert!(t.status.starts_with("Not added: it turns too sharply") && t.status.contains("points are kept") && !t.status.contains("slope"), "{}", t.status);
-    assert_eq!((t.points.len(), sim.world.effective_plan().gestures.len()), (3, before));
 }

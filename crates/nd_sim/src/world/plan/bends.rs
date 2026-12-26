@@ -6,7 +6,7 @@
 
 use super::*;
 use super::joints::{leg_near, level_on_leg};
-use crate::roads::{arcs, around_corners, corners_again, drivable, turn, Curved, Drawn, TooSharp, WaySpec, GRADE_SEPARATION, STREET_CORNER};
+use crate::roads::{arcs, around_corners, corners_again, drivable, ends_too_near, turn, Curved, Drawn, TooSharp, WaySpec, END_SNAP_RADIUS, GRADE_SEPARATION, STREET_CORNER};
 
 /// A point this near to a road's line is on it, m.
 const ON: f32 = 1.0;
@@ -57,6 +57,14 @@ impl World {
             plan.gestures.iter().filter(|(id, _)| Some(**id) != me).filter_map(|(id, g)| meets(*id, g, points[i], level)).collect()
         };
         let joined: Vec<bool> = (0..n).map(|i| road.joined.get(i).copied().unwrap_or(false) || !there(i).is_empty()).collect();
+        // An end put down beside the road's own start is on it, as it would be on another
+        // road: the road is a loop.
+        let level = |i: usize| road.levels.get(i).copied().unwrap_or(0.0);
+        let mut points = points.to_vec();
+        if n > 3 && !joined[0] && !joined[n - 1] && points[0].distance(points[n - 1]) < END_SNAP_RADIUS && (level(0) - level(n - 1)).abs() < GRADE_SEPARATION {
+            points[n - 1] = points[0];
+        }
+        let points = &points[..];
         // The one street that ends where this one does comes this way, unless the two meet
         // at a street corner there. Of two changed together, each turns half as far.
         let goes_on = |i: usize, mine: Vec2| -> Option<Vec2> {
@@ -74,11 +82,17 @@ impl World {
             let last = line.len() - 1;
             let ends = [(heading[0], line[1] - line[0]), (heading[1].map(|v| -v), line[last - 1] - line[last])];
             let on = ends.iter().all(|(comes, mine)| comes.is_none_or(|c| turn(c, *mine).abs() <= *STREET_CORNER.end()));
-            if on && drivable(&line, &crate::plan::sample_curve_levels(points, road.levels), spec) {
+            let clear = joined[0] || joined[n - 1] || ends_too_near(points, road.levels, spec).is_none();
+            if on && clear && drivable(&line, &crate::plan::sample_curve_levels(points, road.levels), spec) {
                 return (Curved { points: points.to_vec(), levels: road.levels.to_vec(), too_sharp: None }, true);
             }
         }
-        (around_corners(&Drawn { joined: &joined, heading, ..road }, spec), false)
+        (around_corners(&Drawn { points, joined: &joined, heading, ..road }, spec), false)
+    }
+
+    /// Is there a street of the plan at `p`, on the ground?
+    pub(in crate::world) fn on_a_street(&self, p: Vec2) -> bool {
+        self.effective_plan().gestures.iter().any(|(id, g)| meets(*id, g, p, 0.0).is_some())
     }
 
     /// Roads changed by hand (a point moved, put in or taken out, a curve made straight)

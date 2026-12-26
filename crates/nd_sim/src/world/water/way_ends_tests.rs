@@ -503,6 +503,56 @@ fn whoever_goes_around_a_bend_on_a_hill_goes_evenly_up_or_down() {
     assert!(most > 0.1, "it climbs: {most:.2}");
 }
 
+/// [r46-bends] And on a street as the road tool lays it, its corners curves: one bend or a
+/// zigzag up the hill, on every line along it from the one sidewalk to the other.
+#[test]
+fn a_street_laid_by_the_road_tool_is_climbed_evenly_around_its_bends() {
+    use crate::world::hillside_tests::{dry_spot, hilly_world, plane};
+    use crate::{roads::RoadKind, world::DrawRequest};
+    let bend = |turn: f32| vec![Vec2::Y * -120.0, Vec2::ZERO, Vec2::from_angle(turn.to_radians()).rotate(Vec2::Y) * 120.0];
+    let zigzag = |across: f32, up: f32| (0..6).map(|k| Vec2::new(if k % 2 == 0 { -across } else { across }, (k as f32 - 2.5) * up)).collect::<Vec<_>>();
+    for (clicks, lanes, slope) in [(bend(35.0), 1u8, 0.15f32), (bend(90.0), 1, 0.15), (bend(130.0), 1, 0.15), (bend(165.0), 1, 0.12), (bend(130.0), 2, 0.1), (zigzag(45.0, 30.0), 1, 0.2), (zigzag(70.0, 60.0), 2, 0.15)] {
+        let mut w = hilly_world();
+        let at = dry_spot(&w);
+        plane(&mut w, at, slope);
+        let points: Vec<Vec2> = clicks.iter().map(|p| at + *p).collect();
+        let what = format!("{lanes} lanes each way, {clicks:?}, a slope of {slope}");
+        let road = w.plan_road(&DrawRequest::new(points.clone(), vec![0.0; points.len()], RoadKind::Street, lanes, lanes, None)).unwrap_or_else(|no| panic!("{what}: {}", no.why));
+        let line = road.built.clone();
+        w.add_planned_road(road);
+        w.implement();
+        // Where the lines so far to the right of two pieces meet, at every point.
+        let way = |k: usize| (line[k + 1] - line[k]).normalize();
+        let beside = |side: f32| -> Vec<Vec2> {
+            let last = line.len() - 1;
+            (0..=last)
+                .map(|k| {
+                    let (u, v) = (way(k.saturating_sub(1)), way(k.min(last - 1)));
+                    line[k] + (u.perp() + v.perp()) * (side / (1.0 + u.dot(v)))
+                })
+                .collect()
+        };
+        let half = lanes as f32 * crate::roads::LANE_WIDTH + SHOULDER;
+        let mut climbs = (f32::MAX, f32::MIN);
+        for side in [0.0, 1.75, half - SHOULDER * 0.5, half + crate::zoning::SIDEWALK * 0.55].into_iter().flat_map(|o| [o, -o]) {
+            let mut last: Option<(Vec2, f32)> = None;
+            for leg in beside(side).windows(2) {
+                let steps = (leg[0].distance(leg[1]) / 0.25).ceil().max(1.0) as usize;
+                for p in (0..=steps).map(|k| leg[0].lerp(leg[1], k as f32 / steps as f32)) {
+                    let z = w.paved_at(p, w.ground_height(p)).unwrap_or_else(|| panic!("{what}: no street at {p:?}")).0;
+                    climbs = (climbs.0.min(z), climbs.1.max(z));
+                    if let Some((q, before)) = last.replace((p, z)) {
+                        let hop = (z - before).abs();
+                        assert!(hop < 0.45 * q.distance(p).max(0.05), "{what}: {side:.1} m beside the middle it goes {hop:.2} m up or down from {q:?} to {p:?}");
+                    }
+                }
+            }
+        }
+        let rise = points.iter().map(|p| slope * (p.y - at.y)).fold((f32::MAX, f32::MIN), |a, z| (a.0.min(z), a.1.max(z)));
+        assert!(climbs.1 - climbs.0 > 0.7 * (rise.1 - rise.0), "{what}: it climbs the hill: {climbs:?} for {rise:?}");
+    }
+}
+
 /// [r46-tables] A ramp from a junction to a deck makes up what it lies level at the junction
 /// all the way up. (It did right behind the crosswalk: drawn at 7% it began with 14.)
 #[test]

@@ -306,9 +306,10 @@ pub const CIRCLE_MAX_RADIUS: f32 = 400.0;
 
 /// [fix/roads-tools] The closed curve the Road tool's circle lays with its
 /// center at `center` and its edge through `edge` (radius kept in limits,
-/// and no tighter than a road of `spec` may turn).
+/// and no tighter than a road of `spec` turns: the curve through its points
+/// is a little tighter in places).
 pub fn circle_road(center: SVec2, edge: SVec2, spec: nd_sim::roads::WaySpec) -> Vec<SVec2> {
-    let least = CIRCLE_MIN_RADIUS.max(nd_sim::roads::TIGHTEST * nd_sim::roads::turning_radius(spec));
+    let least = CIRCLE_MIN_RADIUS.max(nd_sim::roads::turning_radius(spec));
     let r = center.distance(edge).clamp(least, CIRCLE_MAX_RADIUS);
     nd_sim::plan::circle_points(center, r)
 }
@@ -362,13 +363,15 @@ mod circle_tests {
     fn no_circle_is_tighter_than_its_road_turns() {
         let w = nd_sim::testkit::TestCity::flat().quiet().treasury(1e9).build();
         for (f, b) in [(1, 0), (1, 1), (2, 2), (3, 0), (4, 4)] {
-            let points = circle_road(SVec2::ZERO, SVec2::new(2.0, 1.0), WaySpec::new(RoadKind::Street, f, b, None));
-            let levels = vec![0.0; points.len()];
-            let mut req = nd_sim::DrawRequest::new(points, levels, RoadKind::Street, f, b, None);
-            req.curved = true;
-            let road = w.plan_road(&req).unwrap_or_else(|no| panic!("{f}+{b}: {}", no.why));
-            assert!(matches!(road.gesture, nd_sim::plan::Gesture::Road { curved: true, .. }), "{f}+{b}: a smooth curve still");
-            assert!(drivable(&road.built, &road.built_levels, req.spec()), "{f}+{b}: {:?}", road.built);
+            for edge in [2.0, 17.0, 21.5, 26.0, 33.0, 47.0, 90.0, 300.0] {
+                let points = circle_road(SVec2::ZERO, SVec2::from_angle(edge) * edge, WaySpec::new(RoadKind::Street, f, b, None));
+                let levels = vec![0.0; points.len()];
+                let mut req = nd_sim::DrawRequest::new(points, levels, RoadKind::Street, f, b, None);
+                req.curved = true;
+                let road = w.plan_road(&req).unwrap_or_else(|no| panic!("{f}+{b}, {edge} m: {}", no.why));
+                assert!(matches!(road.gesture, nd_sim::plan::Gesture::Road { curved: true, .. }), "{f}+{b}, {edge} m: a smooth curve still");
+                assert!(drivable(&road.built, &road.built_levels, req.spec()), "{f}+{b}, {edge} m: {:?}", road.built);
+            }
         }
     }
 }

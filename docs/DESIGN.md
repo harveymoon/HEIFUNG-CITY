@@ -3105,14 +3105,19 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   and the tool says where, why and what would help (`TooSharp`). A point on another road is a
   junction and stays where it is, with a turn of up to 120 degrees. A street that goes on from
   another's end goes on in a curve; about square to it (60 to 105 degrees, `STREET_CORNER`) the two
-  meet at a street corner. A Curved road too tight to drive is laid around its points like a
-  straight one. A road changed by hand, its points moved, raised, put in or taken out, its lanes
+  meet at a street corner. A road of three corners or more whose end is put within 9 m of its own
+  start is a loop: it closes there and turns as it does anywhere; an end beside its start that
+  makes no loop is not laid (`ends_too_near`). A Curved road too tight to drive is laid around its
+  points like a straight one, and the smallest circle is the road's full turning radius
+  (`circle_road`). A road changed by hand, its points moved, raised, put in or taken out, its lanes
   changed, is laid by the same rule (`World::reshaped`, `World::change_road`): the Edit tool takes
   hold of a whole curve as the one corner it goes around (`World::hold`, `corners_again`; its one
   dot is in the curve's middle, `Gesture::grips`), a drag that would make it too sharp stops there,
   and a click alone moves nothing. A road that was as sharp before is let be until it is redrawn.
   The ways up a hill (`world/hill_route.rs`) turn back in half circles as wide as the road needs
-  and are laid by the same rule; the search runs off the frame while the road is being drawn.
+  and are laid by the same rule; the foot of one and an end on a street lie on the land, a top in
+  the open may be cut up to 4.5 m into the hill; the search runs off the frame while the road is
+  being drawn.
   Interchanges, roundabouts, housing estates and the city generator lay shapes of their own.
 - **Elevation** (`Gesture::Road::elevation`, `Node::level`): every control point of a road has a
   level, metres above the ground (serde default empty: old roads are at grade); curves blend it

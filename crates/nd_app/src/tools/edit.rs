@@ -575,10 +575,10 @@ mod drag_tests {
         assert_eq!(w.gesture(id), Some(road(200.0)));
     }
 
-    /// [r46-bends] A rounded corner is dragged as one, no farther than the road can turn; so
-    /// it is taken out.
+    /// [r46-bends] A rounded corner is dragged as one, and so it is taken out. By none of
+    /// its points does a road go farther than it can turn.
     #[test]
-    fn a_rounded_corner_goes_no_farther_than_the_road_can_turn() {
+    fn a_rounded_corner_is_dragged_as_one() {
         let v = SVec2::new;
         let mut w = World::new(nd_sim::WorldConfig { landscape: nd_sim::LandscapeParams::flat(), ..Default::default() });
         let request = nd_sim::DrawRequest::new(vec![v(-200.0, 700.0), v(0.0, 700.0), v(0.0, 900.0)], vec![0.0; 3], RoadKind::Street, 1, 1, None);
@@ -594,13 +594,18 @@ mod drag_tests {
         held.follow(&mut w, middle + BESIDE + v(-40.0, -30.0)).expect("room for it");
         let there = w.gesture(id).unwrap();
         assert!(there.points().iter().any(|p| p.distance(v(-40.0, 670.0)) < 25.0) && there != drawn);
-        let why = held.follow(&mut w, middle + BESIDE + v(-194.0, 194.0)).expect_err("back beside itself");
-        assert!(why.contains("turn") && held.refused.is_some(), "{why}");
-        assert_eq!(w.gesture(id), Some(there), "it stays where it was");
-        held.follow(&mut w, middle + BESIDE + v(30.0, -30.0)).expect("and goes on from there");
-        assert!(held.refused.is_none());
         assert!(w.undo());
         assert_eq!(w.gesture(id), Some(drawn.clone()), "one step to undo");
+        // Its end, to right beside its start: it would run back into itself.
+        let end = v(0.0, 900.0);
+        let mut held = grab(&w, end);
+        let why = held.follow(&mut w, end + BESIDE + v(-200.0, -194.0)).expect_err("back beside itself");
+        assert!(why.contains("runs into itself") && held.refused.is_some(), "{why}");
+        assert_eq!(w.gesture(id), Some(drawn.clone()), "it stays where it was");
+        held.follow(&mut w, end + BESIDE + v(30.0, -30.0)).expect("and goes on from there");
+        assert!(held.refused.is_none() && w.gesture(id) != Some(drawn.clone()));
+        assert!(w.undo());
+        assert_eq!(w.gesture(id), Some(drawn.clone()));
         assert_eq!(take_out(&mut w, id, 3).as_deref(), Some("Control point removed"));
         assert_eq!(w.gesture(id).unwrap().points(), [v(-200.0, 700.0), v(0.0, 900.0)]);
         assert_eq!(take_out(&mut w, id, 0).as_deref(), Some("Gesture removed"));

@@ -13,7 +13,7 @@
 //! (`TooSharp`) and is not laid. `corners_again` is the way back: the corner a finished
 //! arc was laid around, for the Edit tool to take hold of.
 
-use super::{RoadKind, WaySpec};
+use super::{RoadKind, WaySpec, END_SNAP_RADIUS, WELD_RADIUS};
 use crate::Vec2;
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -298,8 +298,7 @@ fn walk(c: &[Corner], heading: [Option<Vec2>; 2], room: &Room, radii: &[f32]) ->
     // Where the road goes on from another, an arc from there: at the far end seen from it,
     // toward where the road comes from, which is known once it is laid up to there.
     let mut from = c[last - 1].at;
-    let mut line = Line::default();
-    for _ in 0..3 {
+    for _ in 0..10 {
         let away = |k: usize, h: Vec2, to: Vec2| {
             let t = turn(h, to - c[k].at);
             (t.abs() > AHEAD).then(|| Arc::toward(c[k].at, h, radii[k], t.signum(), to).ok_or(if k == 0 { 0 } else { last - 1 })).transpose()
@@ -312,7 +311,7 @@ fn walk(c: &[Corner], heading: [Option<Vec2>; 2], room: &Room, radii: &[f32]) ->
             let t = if k + 1 < last { turn(next - here, target(k + 2) - next) } else { 0.0 };
             if arc(k + 1, t) { (here.distance(next) - radii[k + 1] * tangent(t), true) } else { (here.distance(next), false) }
         };
-        line = Line::default();
+        let mut line = Line::default();
         line.corner(&c[0]);
         let mut at = c[0].at;
         if let Some(head) = heading[0].map_or(Ok(None), |h| away(0, h, target(1)))? {
@@ -343,12 +342,12 @@ fn walk(c: &[Corner], heading: [Option<Vec2>; 2], room: &Room, radii: &[f32]) ->
             line.arc(tail.points().into_iter().rev().collect(), None);
         }
         line.corner(&c[last]);
-        if tail.is_none() || at.distance(from) < 0.05 {
-            break;
+        if heading[1].is_none() || at.distance(from) < 0.05 {
+            return Ok(line);
         }
         from = at;
     }
-    Ok(line)
+    Err(last - 1)
 }
 
 /// Two corners with too short a leg between them made one. False where both have to stay.
@@ -395,10 +394,24 @@ fn tidy(c: &mut Vec<Corner>) {
     }
 }
 
+/// Does a line turn by no more than a road may on a point, but for its corners on others?
+fn smooth(line: &[Vec2], on_roads: &[Vec2]) -> bool {
+    line.windows(3).all(|p| turn(p[1] - p[0], p[2] - p[1]).abs() < KINK + 0.01 || on_roads.contains(&p[1]))
+}
+
+/// Where a loop is to begin for it to come back there straight ahead: around a corner of
+/// more than a right angle it swings off the leg it began on. `next`: its first corner. None
+/// where it does come back straight.
+fn begins(line: &[Vec2], next: Vec2) -> Option<Vec2> {
+    let (from, at, to) = (line[line.len() - 2], line[0], line[1]);
+    (turn(at - from, to - at).abs() > 0.02).then(|| from.midpoint(next + (from - next).normalize_or_zero() * to.distance(next)))
+}
+
 /// Where a road runs beside or over itself with no room for both, m apart being `width`.
 fn into_itself(points: &[Vec2], levels: &[f32], width: f32) -> Option<Vec2> {
     let length: f32 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
-    let closed = points.first().zip(points.last()).is_some_and(|(a, b)| a.distance(*b) < 0.5);
+    // (Ends as near as this become one place in the city.)
+    let closed = points.first().zip(points.last()).is_some_and(|(a, b)| a.distance(*b) < WELD_RADIUS);
     let cell = |p: Vec2| ((p.x / width).floor() as i32, (p.y / width).floor() as i32);
     // Its places every quarter of its width: where, which way, how high, how far along.
     let mut seen: HashMap<(i32, i32), Vec<(Vec2, Vec2, f32, f32)>> = HashMap::new();
@@ -440,37 +453,83 @@ pub fn around_corners(road: &Drawn, spec: WaySpec) -> Curved {
     let no_room = |at: Vec2, room: &str| as_drawn(Some(TooSharp { at, why: format!("it turns too sharply: a road this wide needs a curve of {:.0} m radius, and {room}", radius * TIGHTEST) }));
     let here = "there is no room for one here: make this stretch longer, or put its next point farther to the side";
     let mut c: Vec<Corner> = (0..n).map(|i| Corner { at: road.points[i], level: level(i), joined: joined(i) }).collect();
-    let mut heading = road.heading;
-    // One that closes on itself in the open has no ends: it begins on its longest leg.
-    if n > 2 && c[0].at.distance(c[n - 1].at) < 0.5 && !c[0].joined && !c[n - 1].joined && heading == [None; 2] {
+    // A loop in the open has no ends: it begins in the middle of its longest leg, and turns
+    // where it closed as at any corner.
+    let open = !joined(0) && !joined(n - 1) && road.heading == [None; 2];
+    let closed = open && closes(road.points, road.levels);
+    if closed && smooth(&[road.points, &road.points[1..2]].concat(), &[]) && drivable(road.points, road.levels, spec) {
+        return as_drawn(None);
+    }
+    if closed {
         let k = (0..n - 1).max_by(|&a, &b| c[a].at.distance(c[a + 1].at).total_cmp(&c[b].at.distance(c[b + 1].at))).unwrap_or(0);
         let middle = Corner { at: c[k].at.midpoint(c[k + 1].at), level: 0.5 * (c[k].level + c[k + 1].level), joined: false };
         c.pop();
         c.rotate_left((k + 1) % (n - 1));
-        heading = [Some((c[0].at - middle.at).normalize_or_zero()); 2];
         c.insert(0, middle);
         c.push(middle);
     }
     tidy(&mut c);
+    let mut turns = 0;
     let line = loop {
-        match lay(&c, heading, radius) {
-            Ok(line) => break line,
+        match lay(&c, road.heading, radius) {
+            Ok(line) if !closed => break line,
+            // (With one corner left it is no loop any more.)
+            Ok(_) if c.len() < 4 => return no_room(c[0].at, here),
+            Ok(line) => match begins(&line.points, c[1].at) {
+                None => break line,
+                Some(at) if turns < 12 => {
+                    turns += 1;
+                    let last = c.len() - 1;
+                    (c[0].at, c[last].at) = (at, at);
+                }
+                Some(at) => return no_room(at, here),
+            },
             Err(Clash::Leg(k)) if merge(&mut c, k) => tidy(&mut c),
             Err(Clash::Leg(k)) => return no_room(c[k].at.midpoint(c[k + 1].at), here),
             Err(Clash::Junction(k)) => return no_room(c[k].at, "it cannot turn back on a junction: put its next point farther to the side"),
         }
     };
+    // (Whatever the above made of it, nothing is laid that turns more sharply.)
+    let on_roads: Vec<Vec2> = c.iter().filter(|c| c.joined).map(|c| c.at).collect();
+    if !smooth(&line.points, &on_roads) {
+        return no_room(c[1].at, here);
+    }
     // (A corner too near to an end or to another road is cut off; not one far off the line.)
     if let Some(&at) = road.points.iter().find(|p| crate::geom::distance_to_polyline(**p, &line.points) > radius) {
         return no_room(at, here);
     }
     let raised = road.levels.iter().any(|l| *l != 0.0);
     let levels = if raised { line.levels() } else { vec![0.0; road.levels.len().min(1) * line.points.len()] };
+    if let Some(apart) = ends_too_near(road.points, road.levels, spec).filter(|_| open) {
+        let why = format!("it runs into itself where it comes back to its start: leave {apart:.0} m or more between its ends, or draw a loop of three corners or more");
+        return as_drawn(Some(TooSharp { at: road.points[n - 1], why }));
+    }
     if let Some(at) = into_itself(&line.points, &levels, beside(spec)) {
         let why = format!("it runs into itself where it turns back: leave {:.0} m or more between the two", (2.0 * radius * TIGHTEST).max(beside(spec)));
         return as_drawn(Some(TooSharp { at, why }));
     }
     Curved { points: line.points, levels, too_sharp: None }
+}
+
+/// How far its end is above or below its start, m.
+fn climbs(levels: &[f32], n: usize) -> f32 {
+    let level = |i: usize| levels.get(i).copied().unwrap_or(0.0);
+    (level(0) - level(n - 1)).abs()
+}
+
+/// Does a road come back to its own start, as a loop?
+fn closes(points: &[Vec2], levels: &[f32]) -> bool {
+    let n = points.len();
+    n > 3 && points[0].distance(points[n - 1]) < 0.05 && climbs(levels, n) < OVER
+}
+
+/// How far apart, m, the two ends of a road that is no loop have to be, where they are
+/// nearer: the city makes one place of two ends so near.
+pub fn ends_too_near(points: &[Vec2], levels: &[f32], spec: WaySpec) -> Option<f32> {
+    let (n, apart) = (points.len(), beside(spec).max(END_SNAP_RADIUS));
+    let drawn: f32 = points.windows(2).map(|p| p[0].distance(p[1])).sum();
+    let near = points[0].distance(points[n - 1]) < apart.min(0.5 * drawn) && climbs(levels, n) < OVER;
+    (near && !closes(points, levels)).then_some(apart)
 }
 
 /// How far apart two stretches of one road beside each other are, middle to middle, m.

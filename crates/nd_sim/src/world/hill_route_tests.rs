@@ -91,7 +91,9 @@ fn a_route_up_a_steep_cone_keeps_each_leg_within_grade_and_reaches_the_top() {
         }
         assert!(r.steepest <= grade + super::hill_route::LEG_TOLERANCE);
         assert!((r.rise - (natural(&w, at) - natural(&w, foot))).abs() < 0.5, "rise {}", r.rise);
-        assert!(r.length >= r.rise / grade * 0.95, "{f}+{b}: {:.0} m is long enough to climb {:.0} m at {:.0}%", r.length, r.rise, grade * 100.0);
+        // (Its top in the open may be cut into the hill, and its foot is on the land.)
+        let climbs = r.rise - super::water::BENCH_EARTHWORK;
+        assert!(r.length >= climbs / grade * 0.95, "{f}+{b}: {:.0} m is long enough to climb {climbs:.0} m at {:.0}%", r.length, grade * 100.0);
         // The warning the Road tool shows for the route: no leg steeper
         // than the kind takes.
         let warn = w.road_grade_warnings(&r.points, &[], crate::roads::WaySpec::new(kind, f, b, None));
