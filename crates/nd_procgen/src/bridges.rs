@@ -1281,11 +1281,14 @@ mod tests {
                 (w.roads.node(if s.a == node { s.b } else { s.a }).pos - bank).normalize_or_zero()
             };
             let street = w.roads.node(node).segments.iter().copied().find(|&o| w.roads.segment(o).alive && leaves(o).dot(side) > 0.99).expect("the street beside it");
-            // (A junction lies level a little way out, where there is room for that:
-            // here it has none.)
-            w.road_inner[street.0 as usize].clear();
             let (p, q) = w.roads.segment_points(street);
             let len = p.distance(q);
+            // (A junction lies level a little way out, where there is room for that.
+            // Here there is none: the street falls by a tenth right from the deck.)
+            let (from_b, z) = (w.roads.segment(street).b == node, w.road_z[node.0 as usize]);
+            let mut falls: Vec<(f32, f32)> = (1..10).map(|k| k as f32 * 4.0).map(|s| (if from_b { 1.0 - s / len } else { s / len }, z - s * 0.1)).collect();
+            falls.sort_by(|a, b| a.0.total_cmp(&b.0));
+            w.road_inner[street.0 as usize] = falls;
             let height = |at: Vec2| w.road_height(street, nd_sim::roads::project_on_segment(at, p, q).0);
             let deck = sp.deck(0.0, &w.roads, &w.road_z, &w.road_inner);
             assert!(height(bank + side * 8.0) < deck - 0.3, "it falls away from the deck at {deck:.2}: {:.2} after 8 m of {len:.0}", height(bank + side * 8.0));

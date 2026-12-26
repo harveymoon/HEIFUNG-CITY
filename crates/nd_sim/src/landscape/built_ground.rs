@@ -1899,7 +1899,8 @@ pub fn own_height_from(corner: f32) -> f32 {
 /// one rule for who goes along (`World::height_on`) and for the street as drawn
 /// (`nd_procgen::street::profile`). Lines as far beside the one leg as beside the
 /// other meet in the middle of the bend; there the height is midway between the
-/// legs' own, and from there it goes evenly back to the own height of each.
+/// legs' own, and from there it goes evenly back to the own height of each: beside
+/// all lanes at once, from the corner of the curb on, so the asphalt has no crease.
 #[derive(Clone, Copy, Debug)]
 pub struct InBend {
     /// The nearer leg (0 or 1).
@@ -1913,10 +1914,11 @@ pub struct InBend {
 }
 
 impl InBend {
-    /// The point `at` from a bend whose legs go off toward `legs` (unit vectors),
-    /// reach `wide` to each side with their sidewalks and are `len` long. None on the
-    /// outside, and where the leg is at its own height again.
-    pub fn find(at: Vec2, legs: [Vec2; 2], wide: [f32; 2], len: [f32; 2]) -> Option<Self> {
+    /// The point `at` from a bend whose legs go off toward `legs` (unit vectors), are
+    /// `lanes` wide to each side without their sidewalks, and `len` long. None on the
+    /// outside, and where the leg is at its own height again. (Past the middle of the
+    /// other leg it is on that one, on its outside.)
+    pub fn find(at: Vec2, legs: [Vec2; 2], lanes: [f32; 2], len: [f32; 2]) -> Option<Self> {
         let [u, v] = legs;
         let (cos, sin) = (u.dot(v), u.perp_dot(v).abs());
         if sin < 0.05 {
@@ -1926,13 +1928,17 @@ impl InBend {
         // times `l` back along each.
         let half = (1.0 + cos) / sin;
         let l = [at.dot((v - u * cos) / sin), at.dot((u - v * cos) / sin)];
-        if l[0] <= 0.0 || l[1] <= 0.0 {
+        if l[0] <= 0.0 && l[1] <= 0.0 {
             return None;
         }
         let leg = usize::from(l[1] < l[0]);
+        if l[leg] <= 0.0 {
+            return Some(Self { leg, s: at.dot(legs[leg]).max(0.0), meet: 0.0, share: 0.0 });
+        }
         let (s, meet) = (at.dot(legs[leg]), l[leg] * half);
-        let back = own_height_from(wide[leg] * half).min(len[leg]);
-        let share = ((back - s) / (back - meet).max(0.1)).min(1.0);
+        let back = own_height_from((lanes[leg] + crate::zoning::SIDEWALK) * half).min(len[leg]);
+        let from = meet.max(lanes[leg] * half);
+        let share = ((back - s) / (back - from).max(0.1)).min(1.0);
         (share > 0.0).then_some(Self { leg, s, meet, share })
     }
 

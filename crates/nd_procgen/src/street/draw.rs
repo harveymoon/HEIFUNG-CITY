@@ -102,7 +102,7 @@ impl<'a> StreetCtx<'a> {
             .map(|((p, z), run)| {
                 z.iter().any(|h| *h != 0.0).then(|| {
                     let (lift, street) = (RunProfile::new(p, z, 40.0), roads.segment(run.first));
-                    if street.is_street() { lift.with_bends(&run.points, street.half_width() + SIDEWALK) } else { lift }
+                    if street.is_street() { lift.with_bends(&run.points, street.half_width()) } else { lift }
                 })
             })
             .collect();
@@ -313,7 +313,7 @@ impl<'a> StreetCtx<'a> {
             let ways: Vec<Vec2> = pts.iter().map(|p| (*p - ring.center).normalize_or_zero() * out * offset.signum()).collect();
             return [pts.iter().zip(&ways).map(|(p, n)| *p + *n * offset.abs()).collect(), ways];
         }
-        let line = |o: f32| if self.climbs(ri) { offset_bends(pts, o, offset) } else { offset_line(pts, o, offset) };
+        let line = |o: f32| if self.climbs(ri) { offset_bends(pts, o, offset) } else { offset_line(pts, o) };
         let face = line(offset);
         let out = line(offset + SIDEWALK.copysign(offset)).into_iter().zip(&face).map(|(q, p)| (q - *p) / SIDEWALK).collect();
         [face, out]
@@ -889,7 +889,7 @@ pub(super) fn strip_edges(pts: &[Vec2], across: (f32, f32), cuts: [Option<(Vec2,
     let strips = if bent && across.0 < 0.0 && across.1 > 0.0 { &halves[..] } else { std::slice::from_ref(&across) };
     let edges = |&(lo, hi): &(f32, f32)| {
         let [(l, mut corners), (r, _)] = [lo, hi].map(|o| match bends {
-            None => (offset_line(pts, o, o), (0..pts.len()).collect::<Vec<usize>>()),
+            None => (offset_line(pts, o), (0..pts.len()).collect::<Vec<usize>>()),
             Some(hw) => offset_corners(pts, o, hw.copysign(lo + hi)),
         });
         let mut lines = [l, r];
@@ -1022,7 +1022,7 @@ pub(super) fn draw_hard_shoulders(cx: &StreetCtx, g: &mut Geometry, ri: usize, r
         })
     };
     for side in [-1.0f32, 1.0] {
-        let line = offset_line(&edges, side * (hw + 0.2), side * hw);
+        let line = offset_line(&edges, side * (hw + 0.2));
         let along = Polyline::new(&line);
         let len = path_length(&line);
         let steps = (len / 2.0).ceil().max(1.0) as usize;
