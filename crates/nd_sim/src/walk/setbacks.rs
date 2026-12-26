@@ -50,6 +50,22 @@ pub fn crosswalk_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f
     }
 }
 
+/// [r46-tables] How far out from junction `node` its street `seg` lies level
+/// with it: past the rounded corners, and past the crosswalk where it has one.
+/// None of it where fewer than three streets meet.
+pub fn level_reach(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
+    if !is_junction(roads, node) {
+        return 0.0;
+    }
+    let corner = widest(roads, node) + CORNER_TANGENT_MAX;
+    // (Around a sharp corner the lesser street lies on the greater one.)
+    let crosswalk = if roads.ring_of_node(node).is_some() { 0.0 } else { crosswalk_setback(roads, node, seg) + CROSSWALK_HALF };
+    corner.max(crosswalk).min(LEVEL_REACH_MAX)
+}
+
+/// The farthest a junction's level ground goes, m.
+const LEVEL_REACH_MAX: f32 = 20.0;
+
 /// [r40-crossing] (BH40-1) How far from junction `node` the crosswalk
 /// across `seg` may lie, where the piece's far end is a level crossing: its
 /// nearest corner half a metre clear of the band walkers keep off while

@@ -8,6 +8,13 @@
 //! part at a sharp angle, one lay across the other's lanes like a step. The
 //! lesser way keeps the surface of the greater until it is clear of it, and
 //! climbs or falls from there.
+//!
+//! [r46-tables] And a junction is level as far as its corners and crosswalks
+//! go, as on the hills of any real town: its streets climb between junctions.
+//! They climbed from the very node, each at its own grade, so where two of them
+//! share a corner their curbs met up to 2.8 m apart, and the asphalt between
+//! stood as a step from the corner to the middle of the junction. A roundabout
+//! is level all around ([`level_rings`]).
 
 use super::*;
 use crate::geom::project_on_segment;
@@ -54,6 +61,9 @@ const OFF_STREET: f32 = 0.10;
 /// heights, and at the most, where there is less room.
 const GENTLY: f32 = 0.08;
 const STEEPLY: f32 = 0.12;
+/// [r46-tables] The same, both ends together, for the level ground of the
+/// junctions at them: with less room than that a street is level less far.
+const FOR_LEVEL: f32 = 0.10;
 /// A ramp on the land runs evenly: up to this much of a hump is cut, and of a
 /// hollow filled (under `VIADUCT_LEVEL`, past which it would stand on piers).
 const EVENED: f32 = 2.0;
@@ -77,11 +87,30 @@ struct Piece {
     len: f32,
 }
 
+/// [r46-tables] Every roundabout level all around, at the mean height of its
+/// nodes in `z`: of the pieces `only`, if given. Each node lay as high as the
+/// land there (and the level the ring was drawn at), so on a hill the ring
+/// tilted, up to 38% from one arm to the next, and its arms met it in steps of
+/// up to 3.3 m. (A ring road climbs the land like any street, between its
+/// junctions.)
+pub(super) fn level_rings(roads: &RoadNetwork, z: &mut [f32], only: Option<&[SegmentId]>) {
+    let mut rings: BTreeMap<usize, BTreeSet<NodeId>> = BTreeMap::new();
+    for (sid, s) in roads.alive_segments().filter(|(_, s)| s.ring && roads.is_compact_ring(s)) {
+        if let Some(k) = roads.ring_of_segment(sid).filter(|_| only.is_none_or(|only| only.contains(&sid))) {
+            rings.entry(k).or_default().extend([s.a, s.b]);
+        }
+    }
+    for nodes in rings.values() {
+        let mean = nodes.iter().map(|n| z[n.0 as usize]).sum::<f32>() / nodes.len() as f32;
+        nodes.iter().for_each(|n| z[n.0 as usize] = mean);
+    }
+}
+
 impl Town<'_> {
-    /// The heights of every way that leaves a highway, of every street that parts
-    /// from a greater one at a sharp angle and of every footpath that leaves a
-    /// street, put into `z`; returned are those between its nodes. Of the pieces
-    /// `only`, if given (a road not built yet).
+    /// The heights of every way that leaves a highway, of every street of a
+    /// junction and of every footpath that leaves a street, put into `z`;
+    /// returned are those between its nodes. Of the pieces `only`, if given (a
+    /// road not built yet).
     pub(super) fn settle(&self, z: &mut [f32], only: Option<&[SegmentId]>) -> Inner {
         let roads = self.roads;
         let mut inner = Inner::new();
@@ -100,8 +129,9 @@ impl Town<'_> {
         };
         // (Each after what it may lie beside.)
         let arms = |ramps: bool| nodes().flat_map(|n| lesser_arms(roads, n).into_iter().map(move |s| (n, s))).filter(move |&(_, s)| roads.segment(s).ramp == ramps);
+        let greatest = nodes().flat_map(|n| roads.streets_at(n).map(move |s| (n, s))).filter(|&(n, s)| by_junctions_alone(roads, n, s));
         let off_highways = nodes().flat_map(|n| roads.off_highway(n).map(move |s| (n, s)));
-        for (n, first) in arms(false).chain(off_highways).chain(arms(true)) {
+        for (n, first) in greatest.chain(arms(false)).chain(off_highways).chain(arms(true)) {
             lay(n, first, z, &mut inner);
         }
         for n in nodes().filter(|&n| roads.street_degree(n) == 0) {
@@ -204,6 +234,19 @@ fn counts(roads: &RoadNetwork, n: NodeId, sid: SegmentId) -> (bool, bool, u8, bo
     (s.is_highway() || s.ring, !s.ramp, s.lanes_fwd + s.lanes_bwd, straight, std::cmp::Reverse(sid.0))
 }
 
+/// [r46-tables] How much of its `len` meters `sid` has to climb in at `grade`: a
+/// street of the town no more than between the level ground of its junctions, there
+/// up to `FOR_LEVEL` steeper. So two junctions a few meters apart lie at one
+/// height; between two further apart than about 60 m nothing changes.
+pub(super) fn climbs_for(roads: &RoadNetwork, sid: SegmentId, len: f32, grade: f32) -> f32 {
+    let s = roads.segment(sid);
+    if !s.is_street() || s.is_highway() || roads.is_compact_ring(s) || s.ramp || s.tunnel || s.bridge || [s.a, s.b].iter().any(|&n| roads.off_highway(n).any(|o| o == sid)) {
+        return len;
+    }
+    let level: f32 = [s.a, s.b].iter().map(|&n| crate::walk::level_reach(roads, n, sid)).sum();
+    len.min((len - level).max(0.0) * (1.0 + FOR_LEVEL / grade.max(0.01)))
+}
+
 /// The greater streets that `sid` parts from at a sharp angle at a junction.
 fn greater_beside(roads: &RoadNetwork, n: NodeId, sid: SegmentId) -> Vec<SegmentId> {
     let (out, mine) = (roads.away_dir(sid, n), counts(roads, n, sid));
@@ -220,6 +263,17 @@ fn lesser_arms(roads: &RoadNetwork, n: NodeId) -> Vec<SegmentId> {
     let mut out: Vec<SegmentId> = roads.streets_at(n).filter(|&s| !roads.segment(s).is_highway() && !roads.segment(s).ring && !greater_beside(roads, n, s).is_empty()).collect();
     out.sort_by_key(|&s| std::cmp::Reverse(counts(roads, n, s)));
     out
+}
+
+/// Is `sid` a street of the town (a ring road is one) that lies beside nothing at
+/// `n` or at the end of its way from there but level junctions?
+fn by_junctions_alone(roads: &RoadNetwork, n: NodeId, sid: SegmentId) -> bool {
+    let s = roads.segment(sid);
+    if s.is_highway() || roads.is_compact_ring(s) || s.ramp || !crate::walk::is_junction(roads, n) || roads.off_highway(n).any(|o| o == sid) {
+        return false;
+    }
+    let way = way_from(roads, n, sid, reach(roads, n, sid));
+    greater_beside(roads, n, sid).is_empty() && way.last().is_none_or(|l| roads.off_highway(l.to).all(|o| o != l.sid) && (roads.street_degree(l.to) < 3 || greater_beside(roads, l.to, l.sid).is_empty()))
 }
 
 /// From a way's middle to its edge line.
@@ -303,7 +357,14 @@ impl Town<'_> {
             } else {
                 Vec::new()
             };
-            beside(n, arms, len + 50.0)
+            let mut host = beside(n, arms, len + 50.0);
+            // [r46-tables] And the junction itself, as far as it is level.
+            let level = if path || off_highway(n, me) { 0.0 } else { crate::walk::level_reach(roads, n, me.sid) };
+            if level > 0.0 {
+                let (p, h) = (roads.node(n).pos, at_node(n));
+                host.pieces.push((p, p, h, h, Vec::new(), level - edge(roads, me.sid) - CLEAR));
+            }
+            host
         };
         let hosts = [host(first.from, first), host(last.to, last)];
         let from_end = |k: usize, d: f32| if k == 0 { d } else { len - d };
@@ -434,7 +495,9 @@ impl Town<'_> {
             move |l: [f32; 2]| steepness(&points(l)) <= most
         };
         let lie = if manner == Manner::Street {
-            fit([0.0; 2], [true, true], &|l| steeper(l, 0) <= STEEPLY && steeper(l, 1) <= STEEPLY && clears(l))
+            let alone = hosts.iter().all(|h| h.pieces.iter().all(|p| p.0 == p.1));
+            let most = |l: [f32; 2]| if alone { steeper(l, 0) + steeper(l, 1) <= FOR_LEVEL } else { steeper(l, 0) <= STEEPLY && steeper(l, 1) <= STEEPLY };
+            fit([0.0; 2], [true, true], &|l| most(l) && clears(l))
         } else if most[0] == most[1] {
             fit([0.0; 2], [true, true], &no_steeper([0.0; 2], most[0]))
         } else {

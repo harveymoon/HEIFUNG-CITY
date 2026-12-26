@@ -3055,7 +3055,15 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   than that a way leaves the surface sooner. The heights go into the nodes and into `road_inner`
   (every 4 m), which cars, walkers, lot pads, the built ground, street meshes and decks all read:
   before, a ramp's height ran straight from the middle of the highway, and cars drove off it into
-  the air. The renderer draws the terrain from it, lifts flat-datum meshes
+  the air. [r46-tables] **A junction is level as far as its corners and crosswalks reach
+  (`walk::level_reach`, 8 to 20 m), a roundabout all around (`way_ends::level_rings`), and streets
+  climb between them**, as on the hills of San Francisco. A junction lies as high as the land in its
+  middle; each of its streets leaves it as it leaves any surface it lies on, and climbs up to 10%
+  steeper on what is left (both ends together, `FOR_LEVEL`; with less room than that it is level
+  less far). Two junctions so close that their level ground meets lie at one height
+  (`climbs_for`, in the easing of the nodes). Before, every street climbed from the very middle at a
+  grade of its own, so where two of them share a corner their curbs met up to 2.8 m apart, the
+  asphalt stood as a step across the junction, and riders crossed it at two heights. The renderer draws the terrain from it, lifts flat-datum meshes
   onto it, raises buildings to their pad and movers to `surface_height` (decks over water). Water cuts
   parcels (`zoning::generate_parcels_with`); lots steeper than 0.2 are unusable. A one-way street of three
   or more lanes is a highway: 25 m/s, no frontage, grade-separated (crossings make no junction, only
@@ -3752,7 +3760,9 @@ trait MindProvider {
   a bend has the points it needs to follow the run's heights all the way around
   (`street::offset_bends`), so road, curb, sidewalk and a raised street's slab stay at the height
   the ground beside them is held to. A junction's corner lies between its two streets: at the
-  higher of two that climb from it, the lower of two that fall (`StreetCtx::between_arms`).
+  higher of two that climb from it, the lower of two that fall (`StreetCtx::between_arms`); since
+  junctions are level that far, only where a street has no room for it, or is a bridge or tunnel
+  by the junction, is there a step left to bridge.
   [r45-crew] No ground shows between a street's lanes and the back of its sidewalks: a junction's
   asphalt follows the real edges of its streets, bends within the junction and all
   (`junction::bend_corner`, `kerb::Parted`); a short street between two junctions is shared out

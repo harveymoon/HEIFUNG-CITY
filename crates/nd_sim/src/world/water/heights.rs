@@ -221,6 +221,7 @@ impl World {
         let floor = if self.landscape.is_flat() { 0.0 } else { crate::landscape::BANK_HEIGHT };
         let crossings = net.grade_crossings_near(made);
         let to_clear: Vec<(&crate::roads::Crossing, f32)> = crossings.iter().map(|c| (c, crate::landscape::crossing_clearance(net, c))).collect();
+        super::way_ends::level_rings(net, z, Some(made));
         super::way_ends::Town { land: &self.landscape, roads: net, least: &[], floor, crossings: &to_clear }.settle(z, Some(made))
     }
 
@@ -239,6 +240,7 @@ impl World {
         let mut fixed: Vec<bool> = roads.nodes.iter().map(|nd| nd.level != 0.0).collect();
         let mut least = vec![f32::NEG_INFINITY; z.len()];
         if !flat {
+            super::way_ends::level_rings(roads, &mut z, None);
             // Bridge ends stand at deck height; the approaches ramp up to them.
             for (_, seg) in roads.alive_segments() {
                 if seg.bridge && !seg.viaduct {
@@ -254,7 +256,8 @@ impl World {
             .alive_segments()
             .map(|(id, s)| {
                 let (a, b) = roads.segment_points(id);
-                (s.a.0 as usize, s.b.0 as usize, a.distance(b), segment_grade(roads, s))
+                let grade = segment_grade(roads, s);
+                (s.a.0 as usize, s.b.0 as usize, super::way_ends::climbs_for(roads, id, a.distance(b), grade), grade)
             })
             .collect();
         let crossings = crate::prof!("gh.crossings", roads.grade_crossings());

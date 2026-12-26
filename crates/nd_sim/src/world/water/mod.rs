@@ -45,6 +45,9 @@ pub const LOCAL_STREET_GRADE: f32 = 0.25;
 /// climbs on the land.
 pub const AVENUE_GRADE: f32 = 0.11;
 pub const RAIL_GRADE: f32 = 0.03;
+/// [r46-tables] A roundabout lies level (`way_ends::level_rings`), and what
+/// moves one of its nodes moves the others with it.
+pub const ROUNDABOUT_GRADE: f32 = 0.005;
 /// [pt-walk] A path may climb as steeply as a flight of stairs (drawn as
 /// steps past `nd_procgen::street::STAIRS_FROM`): it follows the land down
 /// a hillside, or zig-zags, instead of being eased onto a ramp that leaves
@@ -204,12 +207,14 @@ pub fn land_grade_label(spec: crate::roads::WaySpec) -> &'static str {
 /// [r4-hillside] The grade the built segment `s` keeps: the land grade of
 /// its kind (`land_grade`) on the land, its kind's structure grade
 /// (`way_grade`) where it is off the land (a deck, a tunnel, an end the
-/// player raised or sank, a roundabout's ring, a motorway).
+/// player raised or sank, a motorway); a roundabout's ring is all but level.
 pub fn segment_grade(roads: &crate::roads::RoadNetwork, s: &crate::roads::Segment) -> f32 {
     // [r14-cliffs] A ring road (`RoadNetwork::is_ring_road`) climbs the land
-    // as any street; a compact roundabout keeps the structure grade.
-    let structure = s.bridge || s.viaduct || s.tunnel || roads.is_compact_ring(s) || s.is_motorway() || roads.node(s.a).level != 0.0 || roads.node(s.b).level != 0.0;
-    if structure {
+    // as any street.
+    let structure = s.bridge || s.viaduct || s.tunnel || s.is_motorway() || roads.node(s.a).level != 0.0 || roads.node(s.b).level != 0.0;
+    if roads.is_compact_ring(s) {
+        ROUNDABOUT_GRADE
+    } else if structure {
         way_grade(s.kind)
     } else if s.ring {
         // A one-way ring of three lanes is no highway: an avenue's grade.

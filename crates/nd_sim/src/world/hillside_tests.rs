@@ -418,7 +418,8 @@ fn deep_plots_on_a_steep_hillside_step_onto_two_pads() {
 /// round a hill was held to a structure's 7% from its lowest point, so it,
 /// the lots on it and the streets off it were dug up to 64 m into the hill.
 /// A ring road follows the land like any street of its lanes; a compact
-/// roundabout keeps the gentle grade.
+/// roundabout lies level, [r46-tables] on a hill as well, and so do the ends of
+/// the streets that meet it.
 #[test]
 fn a_ring_road_round_a_hill_follows_it() {
     let mut w = hilly_world();
@@ -443,10 +444,31 @@ fn a_ring_road_round_a_hill_follows_it() {
     // A compact roundabout is still a roundabout.
     let mut v = hilly_world();
     let at = dry_spot(&v);
+    plane(&mut v, at, 0.15);
     v.add_road(&[at - Vec2::new(200.0, 0.0), at + Vec2::new(200.0, 0.0)], 1, 1);
+    v.add_road(&[at - Vec2::new(0.0, 200.0), at + Vec2::new(0.0, 200.0)], 1, 1);
     v.add_roundabout(at, 20.0, 1).expect("ring");
     v.implement();
-    assert!(v.roads.alive_segments().filter(|(_, s)| s.ring).all(|(_, s)| v.roads.is_compact_ring(s) && super::water::segment_grade(&v.roads, s) == STREET_GRADE));
+    let ring: Vec<SegmentId> = v.roads.alive_segments().filter(|(_, s)| s.ring).map(|(id, _)| id).collect();
+    assert!(ring.len() >= 8 && ring.iter().all(|&s| v.roads.is_compact_ring(v.roads.segment(s))));
+    let heights: Vec<f32> = ring.iter().flat_map(|&s| [v.road_height(s, 0.0), v.road_height(s, 0.5)]).collect();
+    let (lo, hi) = heights.iter().fold((f32::MAX, f32::MIN), |r, h| (r.0.min(*h), r.1.max(*h)));
+    assert!(hi - lo < 0.15, "level all around, where the land climbs 6 m: {lo:.2} to {hi:.2}");
+    assert!((lo - natural(&v, at)).abs() < 1.5, "at the land's height in its middle: {lo:.2} on {:.2}", natural(&v, at));
+    let mut arms = 0;
+    for (sid, s) in v.roads.alive_segments().filter(|(_, s)| !s.ring) {
+        for (n, t) in [(s.a, 0.0), (s.b, 1.0)] {
+            if v.roads.ring_of_node(n).is_none() {
+                continue;
+            }
+            let (a, b) = v.roads.segment_points(sid);
+            let out = 7.0 / a.distance(b);
+            let over = v.road_height(sid, if t == 0.0 { out } else { 1.0 - out }) - v.road_height(sid, t);
+            assert!(over.abs() < 0.05, "7 m out {sid:?} is {over:+.2} m off the ring");
+            arms += 1;
+        }
+    }
+    assert_eq!(arms, 4);
 }
 
 /// [r14-cliffs] A town street up ground steeper than it may climb is cut

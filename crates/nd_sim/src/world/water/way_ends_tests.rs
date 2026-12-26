@@ -307,6 +307,12 @@ fn streets_that_part_at_a_sharp_angle_share_their_surface() {
         }
     }
     let first = roads.streets_at(n).find(|&s| roads.away_dir(s, n).dot(out) > 0.99).expect("the lesser street");
+    // The greater one as it is laid now: level by the junction.
+    let beside = roads.streets_at(n).find(|&s| roads.away_dir(s, n).dot(Vec2::X) > 0.999).expect("the greater street");
+    let greater = |x: f32| {
+        let (seg, (a, b)) = (roads.segment(beside), roads.segment_points(beside));
+        crate::landscape::height_between(z[seg.a.0 as usize], inner.get(&beside).map_or(&[], |v| v.as_slice()), z[seg.b.0 as usize], project_on_segment(Vec2::new(x, 0.0), a, b).0)
+    };
     let on = |s: f32| {
         // Along its first two pieces, 40 m each.
         let sid = if s < 40.0 { first } else { roads.streets_at(roads.node_near(out * 40.0, 0.5).unwrap()).find(|&o| o != first).unwrap() };
@@ -320,4 +326,84 @@ fn streets_that_part_at_a_sharp_angle_share_their_surface() {
     }
     let steepest = (0..76).map(|k| (on(k as f32 + 4.0) - on(k as f32)).abs() / 4.0).fold(0.0, f32::max);
     assert!(steepest < 0.15, "a little steeper than it was: {steepest:.3}");
+}
+
+/// How high the arms of junction `n` lie over it `s` meters out, each with how
+/// far it is to be level.
+fn arms_at(w: &World, n: NodeId, s: f32) -> Vec<(SegmentId, f32, f32)> {
+    let roads = &w.roads;
+    let over = |sid: SegmentId| {
+        let ((a, b), from_a) = (roads.segment_points(sid), roads.segment(sid).a == n);
+        let t = s / a.distance(b);
+        w.road_height(sid, if from_a { t } else { 1.0 - t }) - w.road_height(sid, if from_a { 0.0 } else { 1.0 })
+    };
+    roads.streets_at(n).map(|sid| (sid, over(sid), crate::walk::level_reach(roads, n, sid))).collect()
+}
+
+/// [r46-tables] Where two streets cross on a hillside the junction is level as
+/// far as its corners and crosswalks go; its streets climb from there, a little
+/// steeper than the land for a while, and lie on it again further on. (They
+/// climbed from the very middle, each at its own grade: at a corner they share,
+/// one lay up to 2.8 m over the other.)
+#[test]
+fn a_junction_on_a_hill_is_level_to_its_corners() {
+    use crate::world::hillside_tests::{dry_spot, hilly_world, plane};
+    let mut w = hilly_world();
+    let at = dry_spot(&w);
+    plane(&mut w, at, 0.2);
+    w.add_road(&[at - Vec2::Y * 130.0, at + Vec2::Y * 130.0], 1, 1);
+    w.add_road(&[at - Vec2::X * 130.0, at + Vec2::X * 130.0], 2, 2);
+    let n = w.roads.node_near(at, 1.0).expect("the junction");
+    assert_eq!(w.roads.street_degree(n), 4);
+    for s in 0..20 {
+        for (sid, over, level) in arms_at(&w, n, s as f32) {
+            assert!(level > 12.0, "past the corners and the crosswalks: {level}");
+            assert!(s as f32 > level || over.abs() < 0.02, "{sid:?} is {over:+.2} m over the junction {s} m out");
+        }
+    }
+    let up = w.roads.streets_at(n).filter(|&s| w.roads.away_dir(s, n).x.abs() < 0.1).collect::<Vec<_>>();
+    assert_eq!(up.len(), 2);
+    for sid in up {
+        let ((a, b), from_a) = (w.roads.segment_points(sid), w.roads.segment(sid).a == n);
+        let h = |s: f32| w.road_height(sid, if from_a { s / a.distance(b) } else { 1.0 - s / a.distance(b) });
+        let steepest = (0..126).map(|k| (h(k as f32 + 4.0) - h(k as f32)).abs() / 4.0).fold(0.0, f32::max);
+        assert!((0.2..0.31).contains(&steepest), "a little steeper than the land: {steepest:.3}");
+        let p = w.roads.node(n).pos.lerp(if from_a { b } else { a }, 100.0 / a.distance(b));
+        assert!((h(100.0) - w.landscape.height(p)).abs() < 0.3, "100 m on it lies on the land again: {:+.2}", h(100.0) - w.landscape.height(p));
+    }
+}
+
+/// [r46-tables] And in a town of short blocks up a hill, where a street has
+/// little room between its junctions: nobody's lane steps down at a corner, and
+/// no block gets so steep that a car cannot climb it.
+#[test]
+fn short_blocks_on_a_hill_have_no_steps_in_their_junctions() {
+    use crate::world::hillside_tests::{dry_spot, hilly_world, plane};
+    let mut w = hilly_world();
+    let at = dry_spot(&w);
+    plane(&mut w, at, 0.18);
+    for k in -2..=2 {
+        let o = k as f32 * 60.0;
+        w.add_road(&[at + Vec2::new(o, -120.0), at + Vec2::new(o, 120.0)], 1, 1);
+        w.add_road(&[at + Vec2::new(-120.0, o), at + Vec2::new(120.0, o)], 1, 1);
+    }
+    let mut junctions = 0;
+    for (k, node) in w.roads.nodes.iter().enumerate().filter(|(_, x)| x.pos.distance(at) < 200.0) {
+        let n = NodeId(k as u32);
+        if w.roads.street_degree(n) < 3 {
+            continue;
+        }
+        junctions += 1;
+        // At the corners, half a street's width out (and a little).
+        let over: Vec<f32> = arms_at(&w, n, 5.5).into_iter().map(|a| a.1).collect();
+        let (lo, hi) = over.iter().fold((f32::MAX, f32::MIN), |r, h| (r.0.min(*h), r.1.max(*h)));
+        assert!(hi - lo < 0.1, "a step of {:.2} m at the corner of {:?}: {over:.2?}", hi - lo, node.pos);
+        for (sid, ..) in arms_at(&w, n, 0.0) {
+            let (a, b) = w.roads.segment_points(sid);
+            let len = a.distance(b);
+            let steepest = (0..(len / 2.0) as usize).map(|k| k as f32 * 2.0).map(|s| (w.road_height(sid, ((s + 2.0) / len).min(1.0)) - w.road_height(sid, s / len)).abs() / 2.0).fold(0.0, f32::max);
+            assert!(steepest < 0.3, "a block of {len:.0} m climbs {:.0}%", steepest * 100.0);
+        }
+    }
+    assert!(junctions >= 16, "{junctions}");
 }
