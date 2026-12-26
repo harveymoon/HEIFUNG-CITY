@@ -213,7 +213,7 @@ fn field_geometry(w: &World, a: &Airport, base: f32, grass: [f32; 4]) -> Geometr
     let mut g = Geometry::default();
     // The infield: rough grass over the levelled ground.
     let ground = ground_of(w, a);
-    // The car parks and the tanks' yard reach nearly to the street: they
+    // The parking lots and the tanks' yard reach nearly to the street: they
     // end where the ground does.
     for r in lay.car_parks.iter_mut().map(|(r, _)| r).chain([&mut lay.fuel_farm]) {
         r.y1 = r.y1.min(ground.y1 - 0.5);
