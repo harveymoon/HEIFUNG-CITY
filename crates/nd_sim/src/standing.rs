@@ -64,7 +64,7 @@ struct Body {
 
 /// Everybody outdoors whose place this tick is settled: those who stand,
 /// from its start, and those who move, once they have. Not saved: filled
-/// afresh each tick from where people are (`World::fill_room`).
+/// afresh each tick from where people are (`World::feet_begin`).
 #[derive(Clone, Debug, Default)]
 pub struct Room {
     lists: [Vec<u32>; 2],
@@ -347,20 +347,14 @@ impl Room {
         clear
     }
 
-    /// Room for a bike at `at` pointing `fwd`: no body within `space` of it.
-    pub fn bike_free(&self, at: Vec2, fwd: Vec2, level: f32, me: u64, space: f32) -> bool {
-        self.bike_back_off(at, fwd, level, me, space, |_| false) == 0.0
-    }
-
     /// How far a bike at `at` pointing `fwd` would have to back off from
-    /// everybody within `space` of it, meters: 0, there is room for it. But
-    /// for the citizens' bodies that are no matter (`but`).
-    pub fn bike_back_off(&self, at: Vec2, fwd: Vec2, level: f32, me: u64, space: f32, but: impl Fn(CitizenId) -> bool) -> f32 {
+    /// everybody within `space` of it, meters: 0, there is room for it.
+    pub fn bike_back_off(&self, at: Vec2, fwd: Vec2, level: f32, me: u64, space: f32) -> f32 {
         let mut off = 0.0f32;
-        self.each(When::End, at, level, me, BIKE_REACH + space, |there, b, _| {
+        self.each(When::End, at, level, me, BIKE_REACH + space, |there, _, _| {
             let (along, near, aside) = from_bike(there, at, fwd);
             let room = space * space - aside * aside;
-            if near * near < room && !(b.who >> 63 == 0 && but(slotmap::KeyData::from_ffi(b.who).into())) {
+            if near * near < room {
                 off = off.max(BIKE_REACH + room.sqrt() - along);
             }
         });
@@ -704,7 +698,14 @@ mod tests {
         assert!(room.free(Vec2::ZERO, 0.0, who(b)) && !room.free(Vec2::new(5.0, 0.2), 0.0, who(b)));
         assert_eq!(room.clearance(When::Mid, Vec2::new(2.5, 0.0), 0.0, who(b), 1.0), 0.0);
         room.bike(a, Vec2::ZERO, Vec2::X, Vec2::ZERO, Vec2::X, 0.0);
-        assert!(!room.bike_free(Vec2::new(1.6, 0.0), Vec2::X, 0.0, who(b), 0.55) && room.bike_free(Vec2::new(1.8, 0.0), Vec2::X, 0.0, who(b), 0.55) && room.bike_free(Vec2::new(0.0, 0.8), Vec2::X, 0.0, who(b), 0.55));
+        for (x, y, free) in [(1.6, 0.0, false), (1.8, 0.0, true), (0.0, 0.8, true), (0.0, 0.4, false)] {
+            let off = room.bike_back_off(Vec2::new(x, y), Vec2::X, 0.0, who(b), 0.55);
+            assert_eq!(off == 0.0, free, "a bike's length behind or beside it, at ({x}, {y}): {off} m");
+        }
+        for (x, level, far) in [(0.5, 0.0, 0.5), (1.5, 0.0, 1.5), (4.0, 0.0, 1.8), (0.0, 3.0, 1.8)] {
+            let among = room.among(Vec2::new(x, 0.0), level, who(b), 1.8);
+            assert!((among - far).abs() < 1e-3, "at {x}, {level} up: {among} from the middle of the nearest bike, not {far}");
+        }
         room.leave(a);
         assert!(room.free(Vec2::ZERO, 0.0, who(b)));
     }

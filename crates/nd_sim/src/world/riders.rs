@@ -404,6 +404,27 @@ struct Berth {
     slot: u8,
 }
 
+/// [r45-crowd] The last height looked up along a ride: which leg, where, and
+/// how far over the ground. The same within `ONE_LEVEL` of it on that leg.
+struct Heights(std::cell::Cell<(usize, Vec2, f32)>);
+
+impl Heights {
+    fn new() -> Heights {
+        Heights(std::cell::Cell::new((usize::MAX, Vec2::ZERO, 0.0)))
+    }
+
+    /// At `p` on leg `i` of the ride `path`.
+    fn at(&self, w: &World, path: &[Vec2], i: usize, p: Vec2) -> f32 {
+        let (leg, at, over) = self.0.get();
+        if leg == i && at.distance(p) < ONE_LEVEL {
+            return over;
+        }
+        let over = w.level_over_ground(TravelMode::Bike, path, i, p);
+        self.0.set((i, p, over));
+        over
+    }
+}
+
 /// [r45-crowd] Is the best place found among the others (how far from the
 /// nearest of them, and where) on nobody's...
 fn roomy(most: &Option<(f32, Berth)>) -> bool {
@@ -959,7 +980,7 @@ impl World {
             let sdir = (s1 - s0).normalize_or_zero();
             let along = dir.dot(sdir).abs();
             let stop = if along >= ALONG {
-                let inside = *inside.get_or_insert_with(|| self.by_a_junction(pos) && self.junction_boxes_near(pos.min(end), pos.max(end), false).iter().any(|&(_, at, rad)| pos.distance(at) < rad - 0.3));
+                let inside = *inside.get_or_insert_with(|| self.in_a_box(pos, false));
                 self.stop_riding_along(&look, r, cr, &own_arm, inside, feet)
             } else if along <= ACROSS {
                 self.stop_riding_across(&look, r, cr, feet)
@@ -1041,7 +1062,7 @@ impl World {
     fn short_of_cores(&self, pos: Vec2, dir: Vec2, at: f32, own: Option<NodeId>) -> f32 {
         let p = pos + dir * at;
         let mut short = at;
-        for (n, c, r) in self.cores_near(p, p) {
+        for (n, c, r, _) in self.cores_near(p, p) {
             if Some(n) == own || p.distance(c) >= r - 0.3 || pos.distance(c) < r - 0.3 {
                 continue;
             }
@@ -1337,7 +1358,7 @@ impl World {
         let Look { pos, dir, reach, rest, .. } = *look;
         let end = pos + dir * reach;
         let mut best: Option<Stop> = None;
-        for (n, centre, radius, bare) in self.cores_in(pos.min(end), pos.max(end), true) {
+        for (n, centre, radius, bare) in self.cores_near(pos.min(end), pos.max(end)) {
             let rel = centre - pos;
             if rel.length() < radius - 0.3 {
                 continue;
@@ -1450,7 +1471,7 @@ impl World {
         }
         let light = match self.junction_signal_towards(b, p - self.roads.node(b).pos) {
             Some((_, k, ap)) => Some((k, ap)),
-            None if self.bare_core(b).is_some() => self.arm_ridden_in(b, p, d).and_then(|a| self.arm_signal(b, a)),
+            None if self.is_bare(b) => self.arm_ridden_in(b, p, d).and_then(|a| self.arm_signal(b, a)),
             None => None,
         };
         light.is_some_and(|(k, ap)| !self.approach_unlit(k, ap) && !self.approach_green(k, ap))
@@ -1486,20 +1507,10 @@ impl World {
         Some((k, inter.arms.iter().position(|&s| s == arm)?))
     }
 
-    /// [r29-cycling] The cores of the junctions with no open crosswalk
-    /// (`Pedestrians::cores`) that may reach into the box `lo..hi`.
-    fn bare_cores_near(&self, lo: Vec2, hi: Vec2) -> Vec<(NodeId, Vec2, f32)> {
-        self.cores_in(lo, hi, false).into_iter().map(|x| (x.0, x.1, x.2)).collect()
-    }
-
     /// [r29-cycling] Every junction core (`Pedestrians::cores`) that may
-    /// reach into the box `lo..hi`.
-    fn cores_near(&self, lo: Vec2, hi: Vec2) -> Vec<(NodeId, Vec2, f32)> {
-        self.cores_in(lo, hi, true).into_iter().map(|x| (x.0, x.1, x.2)).collect()
-    }
-
-    /// `cores_near` (`all`) or `bare_cores_near`, with whether each is bare.
-    fn cores_in(&self, lo: Vec2, hi: Vec2, all: bool) -> Vec<(NodeId, Vec2, f32, bool)> {
+    /// reach into the box `lo..hi`, with whether it is bare (no open
+    /// crosswalk).
+    fn cores_near(&self, lo: Vec2, hi: Vec2) -> Vec<(NodeId, Vec2, f32, bool)> {
         let cores = &self.peds.cores;
         if cores.is_empty() {
             return Vec::new();
@@ -1511,7 +1522,7 @@ impl World {
             for y in y0..=y1 {
                 for &i in self.peds.core_grid.get(&(x, y)).into_iter().flatten() {
                     let (n, c, r, bare) = cores[i as usize];
-                    if c.clamp(lo, hi).distance(c) < r && (all || bare) {
+                    if c.clamp(lo, hi).distance(c) < r {
                         out.push((n, c, r, bare));
                     }
                 }
@@ -1528,10 +1539,15 @@ impl World {
         self.peds.cross_grid.in_box(at - reach, at + reach).into_iter().any(|k| self.walk.crossings.get(k as usize).is_some_and(|c| c.node == Some(n) && c.segment == arm && !c.closed && c.kind != CrossingKind::Jay))
     }
 
-    /// [r29-cycling] Junction `n`'s core if it has no open crosswalk.
-    fn bare_core(&self, n: NodeId) -> Option<(Vec2, f32)> {
-        let at = self.roads.nodes.get(n.0 as usize)?.pos;
-        self.bare_cores_near(at, at).into_iter().find(|x| x.0 == n).map(|x| (x.1, x.2))
+    /// [r29-cycling] Has junction `n` no open crosswalk (its box is its core)?
+    fn is_bare(&self, n: NodeId) -> bool {
+        self.kept_box(n).is_some_and(|b| b.3)
+    }
+
+    /// [r45-crowd] What is kept of junction `n`'s box (`Pedestrians::boxes`).
+    fn kept_box(&self, n: NodeId) -> Option<(NodeId, Vec2, f32, bool)> {
+        let boxes = &self.peds.boxes;
+        boxes.binary_search_by_key(&n.0, |b| b.0.0).ok().map(|k| boxes[k])
     }
 
     /// [r29-cycling] Rebuild `Pedestrians::cores` (with the crossings, when
@@ -1549,16 +1565,18 @@ impl World {
         for (i, (_, c, _, _)) in cores.iter().enumerate() {
             grid.entry(((c.x / CORE_CELL).floor() as i32, (c.y / CORE_CELL).floor() as i32)).or_default().push(i as u32);
         }
-        // [r45-crowd] The junctions' boxes at their widest.
-        let mut wide: BTreeMap<u32, (Vec2, f32)> = cores.iter().filter(|c| c.3).map(|&(n, c, r, _)| (n.0, (c, r))).collect();
+        // [r45-crowd] The junctions' boxes (`junction_box`).
+        let mut boxes: BTreeMap<u32, (NodeId, Vec2, f32, bool)> = cores.iter().filter(|c| c.3).map(|&c| (c.0.0, c)).collect();
         for c in self.walk.crossings.iter().filter(|c| c.kind == CrossingKind::Junction && !c.closed) {
-            if let Some(n) = c.node.filter(|n| (n.0 as usize) < roads.nodes.len()) {
-                let at = roads.node(n).pos;
-                let e = wide.entry(n.0).or_insert((at, 0.0));
-                e.1 = e.1.max(c.mid.distance(at) - CROSSWALK_HALF);
+            let Some(n) = c.node.filter(|n| (n.0 as usize) < roads.nodes.len()) else { continue };
+            let (at, a, b) = (roads.node(n).pos, self.walk.nodes[c.a as usize].pos, self.walk.nodes[c.b as usize].pos);
+            if (a.min(b) - at).max(at - a.max(b)).max_element() <= 30.0 {
+                let e = boxes.entry(n.0).or_insert((n, at, f32::MAX, false));
+                e.2 = e.2.min(c.mid.distance(at) - CROSSWALK_HALF);
             }
         }
-        self.peds.box_grid = crate::geom::Grid::new(16.0, wide.values().map(|&(at, r)| (at - Vec2::splat(r), at + Vec2::splat(r))));
+        self.peds.boxes = boxes.into_values().collect();
+        self.peds.box_grid = crate::geom::Grid::new(16.0, self.peds.boxes.iter().map(|&(_, at, r, _)| (at - Vec2::splat(r), at + Vec2::splat(r))));
         self.peds.cores = cores;
         self.peds.core_grid = grid;
         for r in self.peds.riders.values_mut() {
@@ -1895,7 +1913,7 @@ impl World {
         let pts = ride_points(pos, enter_m, rest);
         let first_in = pts.iter().position(|&p| p.distance(centre) < radius - 0.3)?;
         let (lo, hi) = pts.iter().fold((pts[first_in], pts[first_in]), |(a, b), p| (a.min(*p), b.max(*p)));
-        let boxes = self.junction_boxes_near(lo, hi, true);
+        let boxes = self.junction_boxes_near(lo, hi);
         let box_of = |p: Vec2| boxes.iter().find(|b| p.distance(b.1) < b.2 - 0.3);
         let out = pts[first_in..].iter().position(|&p| box_of(p).is_none())? + first_in;
         // Through another junction on the way out (its box touches this
@@ -2225,60 +2243,33 @@ impl World {
 
     /// [r27-crossings] A junction's box: its middle and how far out its
     /// nearest crosswalk's inner edge is. [r29-cycling] With no crosswalk,
-    /// its core (`Pedestrians::cores`; None: not a junction).
+    /// its core (`Pedestrians::cores`; None: not a junction). [r45-crowd]
+    /// (Found in `refresh_cores`: looked up thousands of times a tick.)
     fn junction_box(&self, n: NodeId) -> Option<(Vec2, f32)> {
-        if self.roads.nodes.len() <= n.0 as usize {
-            return None;
-        }
-        let at = self.roads.node(n).pos;
-        let reach = Vec2::splat(30.0);
-        self.peds
-            .cross_grid
-            .in_box(at - reach, at + reach)
-            .into_iter()
-            .filter_map(|k| self.walk.crossings.get(k as usize))
-            .filter(|c| c.node == Some(n) && c.kind == CrossingKind::Junction && !c.closed)
-            .map(|c| c.mid.distance(at) - CROSSWALK_HALF)
-            .reduce(f32::min)
-            .map(|r| (at, r))
-            .or_else(|| self.bare_core(n))
+        self.kept_box(n).map(|b| (b.1, b.2))
     }
 
     /// [r27-crossings] Is `pos` inside a junction: nearer its middle than
     /// any of its crosswalks (past every approach's stop line)?
     fn in_junction_box(&self, pos: Vec2) -> bool {
-        self.by_a_junction(pos) && self.junction_boxes_near(pos, pos, true).iter().any(|&(_, at, r)| pos.distance(at) < r - 0.3)
+        self.in_a_box(pos, true)
     }
 
-    /// [r45-crowd] Is `pos` no further from a junction's middle than its
-    /// furthest crosswalk? Else it is inside none.
-    fn by_a_junction(&self, pos: Vec2) -> bool {
-        !self.peds.box_grid.in_box(pos, pos).is_empty()
+    /// The same, of the junctions with a crosswalk, and with `bare` of those
+    /// with none.
+    fn in_a_box(&self, pos: Vec2, bare: bool) -> bool {
+        self.peds.box_grid.in_box(pos, pos).into_iter().any(|k| {
+            let (_, at, r, core) = self.peds.boxes[k as usize];
+            (bare || !core) && pos.distance(at) < r - 0.3
+        })
     }
 
-    /// [r29-cycling] The boxes (node, middle, radius: `junction_box`) of the
-    /// junctions with a crosswalk within 30 m of the box `lo..hi`, and with
-    /// `bare` the cores of those with none (`Pedestrians::cores`).
-    fn junction_boxes_near(&self, lo: Vec2, hi: Vec2, bare: bool) -> Vec<(NodeId, Vec2, f32)> {
-        let reach = Vec2::splat(30.0);
-        let mut radius: Vec<(NodeId, Vec2, f32)> = Vec::new();
-        for k in self.peds.cross_grid.in_box(lo - reach, hi + reach) {
-            let Some(c) = self.walk.crossings.get(k as usize) else { continue };
-            let Some(n) = c.node.filter(|_| c.kind == CrossingKind::Junction && !c.closed) else { continue };
-            if self.roads.nodes.len() <= n.0 as usize {
-                continue;
-            }
-            let at = self.roads.node(n).pos;
-            let r = c.mid.distance(at) - CROSSWALK_HALF;
-            match radius.iter_mut().find(|x| x.0 == n) {
-                Some(x) => x.2 = x.2.min(r),
-                None => radius.push((n, at, r)),
-            }
-        }
-        if bare {
-            radius.extend(self.bare_cores_near(lo, hi));
-        }
-        radius
+    /// [r29-cycling] The boxes (node, middle, radius: `junction_box`) that may
+    /// reach into the box `lo..hi`, those of junctions with a crosswalk first.
+    fn junction_boxes_near(&self, lo: Vec2, hi: Vec2) -> Vec<(NodeId, Vec2, f32)> {
+        let mut near: Vec<_> = self.peds.box_grid.in_box(lo, hi).into_iter().map(|k| self.peds.boxes[k as usize]).collect();
+        near.sort_by_key(|b| b.3);
+        near.into_iter().map(|b| (b.0, b.1, b.2)).collect()
     }
 
     /// One tick of riding for `id` (by bike, `Activity::Traveling`): true
@@ -2598,17 +2589,11 @@ impl World {
         // Beside parked cars there is one place abreast, whichever they had.
         let single = |i: usize| leg(i).parked.is_some();
         let mine = |i: usize| if single(i) { 1 } else { bike_slot(id, r.lane) };
-        // (The same within `ONE_LEVEL` along a leg.)
-        let known = std::cell::Cell::new((usize::MAX, Vec2::ZERO, 0.0f32));
-        let level = |p: Vec2, i: usize| match known.get() {
-            _ if leg(i).level => 0.0,
-            _ if i == idx && p == end => r.over,
-            (k, at, over) if k == i && at.distance(p) < ONE_LEVEL => over,
-            _ => {
-                let over = self.level_over_ground(TravelMode::Bike, path, i, p);
-                known.set((i, p, over));
-                over
-            }
+        let heights = Heights::new();
+        let level = |p: Vec2, i: usize| match leg(i).level {
+            true => 0.0,
+            false if i == idx && p == end => r.over,
+            false => heights.at(self, path, i, p),
         };
         let past_cars = std::cell::OnceCell::new();
         let in_a_car = |at: Vec2, fwd: Vec2, level: f32| {
@@ -2618,7 +2603,7 @@ impl World {
         // (0: there is room).
         let back_off = |p: Vec2, fwd: Vec2, slot: u8, level: f32| {
             let at = p + crate::rider_pose::abreast(slot, fwd);
-            let off = room.bike_back_off(at, fwd, level, me, BIKE_SPACE, |_| false);
+            let off = room.bike_back_off(at, fwd, level, me, BIKE_SPACE);
             if off == 0.0 && in_a_car(at, fwd, level) { BACK_STEP } else { off }
         };
         let ahead = Vec2::from_angle(heading);
@@ -2680,7 +2665,7 @@ impl World {
         let past = |i: usize| how.squeezes_in.is_none_or(|by| i > by);
         let among = how.rolls || how.squeezes_in.is_some();
         if !among || found.as_ref().is_some_and(|f| f.back == 0.0 || length - f.back > ON && past(f.idx)) {
-            return found.or_else(|| how.stood.map(|slot| self.stay(id, path, (start, idx0), length, heading, slot, feet)));
+            return found.or_else(|| how.stood.map(|slot| self.stay(id, path, (start, idx0), leg(idx0), length, heading, slot, feet)));
         }
         // (In no car and on nobody's place, however far back that is.)
         let mut most: Option<(f32, Berth)> = None;
@@ -2699,50 +2684,69 @@ impl World {
             }
             s += BACK_STEP;
         }
-        most.filter(|m| m.0 >= CLOSE).map(|m| m.1).or(found).or_else(|| how.stood.map(|slot| self.stay(id, path, (start, idx0), length, heading, slot, feet)))
+        most.filter(|m| m.0 >= CLOSE).map(|m| m.1).or(found).or_else(|| how.stood.map(|slot| self.stay(id, path, (start, idx0), leg(idx0), length, heading, slot, feet)))
     }
 
     /// [r45-crowd] Where a rider stays who found no place on the way ridden,
     /// `length` meters: where they stood, at `at` on the leg to that point of
-    /// their path, in place `slot` abreast. Crowded in there, at the first free
-    /// place back along their way (`BACK_OFF` at the most, and into no
-    /// junction), or with none in among the others, where they are furthest
+    /// their path (`on`), in place `slot` abreast. Crowded in there, at the
+    /// first free place back along their way (`BACK_OFF` at the most, and into
+    /// no junction), or with none in among the others, where they are furthest
     /// (within `GIVE_WAY`, or as far back as it takes to be on nobody's place).
     /// Each place at its own level, as those who stand there are: looked for at
     /// the first one's, a place lower down a ramp was always free, and everybody
     /// took the same one.
     #[allow(clippy::too_many_arguments)]
-    fn stay(&self, id: CitizenId, path: &[Vec2], at: (Vec2, usize), length: f32, heading: f32, slot: u8, feet: &Feet) -> Berth {
+    fn stay(&self, id: CitizenId, path: &[Vec2], at: (Vec2, usize), on: RideLeg, length: f32, heading: f32, slot: u8, feet: &Feet) -> Berth {
         let (me, room) = (crate::standing::who(id), &self.peds.room);
         let boxed = self.in_junction_box(at.0);
+        let heights = Heights::new();
         let mut most: Option<(f32, Berth)> = None;
         let (mut to, mut gone) = (at.0, 0.0);
         'way: for i in (0..=at.1).rev() {
             let from = i.checked_sub(1).map_or(to, |k| path[k]);
             let fwd = (path[i] - from).normalize_or(Vec2::from_angle(heading));
-            let leg = self.ride_leg_once(from, path[i]);
+            let leg = if i == at.1 { on } else { self.ride_leg_once(from, path[i]) };
             if i < at.1 && leg.walked {
                 break;
             }
-            let (l, slots) = (from.distance(to), if leg.parked.is_some() { [1, 1] } else { [slot, 1 - slot] });
+            let both = [slot, 1 - slot];
+            let (l, slots) = (from.distance(to), if leg.parked.is_some() { &[1][..] } else { &both[..] });
+            // No place on this leg is free before this one: whoever is in the
+            // way of one is in that of the next.
+            let mut free_from = 0.0;
             for k in 0..=(l / BACK_STEP) as usize {
                 let s = k as f32 * BACK_STEP;
                 let pos = to - fwd * s;
                 if gone + s > BACK_OFF || !boxed && gone + s > 0.0 && self.in_junction_box(pos) {
                     break 'way;
                 }
-                let level = if leg.level { 0.0 } else { self.level_over_ground(TravelMode::Bike, path, i, pos) };
-                for slot in slots {
+                let near = |most: &Option<(f32, Berth)>| gone + s <= GIVE_WAY || !roomy(most);
+                let may_be_free = s >= free_from;
+                if !may_be_free && !near(&most) {
+                    continue;
+                }
+                let level = if leg.level { 0.0 } else { heights.at(self, path, i, pos) };
+                let mut off = f32::MAX;
+                for &slot in slots {
                     let at = pos + crate::rider_pose::abreast(slot, fwd);
                     let berth = Berth { back: length + gone + s, pos, idx: i, heading: fwd.to_angle(), slot };
                     let in_a_car = feet.cars.touches(at, fwd, |c| self.car_at_level(c, level));
-                    if !in_a_car && room.bike_free(at, fwd, level, me, BIKE_SPACE) {
-                        return berth;
+                    if may_be_free {
+                        off = off.min(if in_a_car { BACK_STEP } else { room.bike_back_off(at, fwd, level, me, BIKE_SPACE) });
+                        if off == 0.0 {
+                            return berth;
+                        }
                     }
-                    let clear = if in_a_car { 0.0 } else { room.among(at, level, me, FOLLOW_GAP) };
-                    if (gone + s <= GIVE_WAY || !roomy(&most)) && more_room(clear, &most) {
-                        most = Some((clear, berth));
+                    if near(&most) {
+                        let clear = if in_a_car { 0.0 } else { room.among(at, level, me, FOLLOW_GAP) };
+                        if more_room(clear, &most) {
+                            most = Some((clear, berth));
+                        }
                     }
+                }
+                if may_be_free && leg.level {
+                    free_from = s + off - 0.01;
                 }
             }
             (to, gone) = (from, gone + l);
@@ -2876,7 +2880,13 @@ impl World {
         let over_before = r.over;
         let waited_at = r.waiting.filter(|_| r.on_foot.is_some()).map(|w| w.0);
         let mut pos = self.citizens[id].pos;
-        let mut heading = self.citizens[id].heading;
+        // [r45-crowd] Who sets off faces the way they go. (They kept the way
+        // they had come by: at blas62's (232,537), a door beside a crosswalk,
+        // whoever came over it stood on it behind those who wanted to go back,
+        // the cars stood for them, and those by the door for the cars: 80 riders
+        // for four hours.)
+        let ahead = path.first().filter(|_| *idx == 0).and_then(|p| (*p - pos).try_normalize());
+        let mut heading = ahead.map_or(self.citizens[id].heading, |d| d.to_angle());
         let mut budget = speed;
         let mut stopped: Option<u32> = None;
         let mut why: Option<WaitWhy> = None;
@@ -2998,12 +3008,13 @@ impl World {
         }
         // Crossings matter only once the walk graph and lanes are matched.
         let rules = !self.peds.cross_grid.is_empty() && self.peds.crossings.len() == self.walk.crossings.len();
-        // [r45-crowd] Still by the door they came out of, off the street, which
-        // is a minute's ride away at the most. (From further off, a bench in a
+        // [r45-crowd] Not in the street yet, and that a minute's ride away at the
+        // most: by the door they came out of. (From further off, a bench in a
         // park, they ride up to it like anybody: with somebody sitting where the
         // first minute ended they stood by the bench for eight hours, a child of
         // nine at big82's (306,919).)
-        let by_the_door = *idx == 0 && !self.roads.on_asphalt(pos) && path.first().is_some_and(|p| p.distance(pos) <= speed);
+        let off_street = *idx == 0 && !self.roads.on_asphalt(pos);
+        let by_the_door = off_street && path.first().is_some_and(|p| p.distance(pos) <= speed);
         let waited = if stood0 > 0 { self.clock.tick.saturating_sub(stood0) } else { 0 };
         let mut past_cars = None;
         // The way ridden this tick: each point where it turned, with the
@@ -3141,7 +3152,11 @@ impl World {
                 if b.slot != slot_of(id, &r) {
                     r.lane ^= 1;
                 }
-                if by_the_door && *idx == 0 && (b.back > 0.0 || r.held > 0) {
+                // Not away yet, for want of room, by the door: beside their way. And
+                // so too further from the street, on somebody's place.
+                let fwd = Vec2::from_angle(heading);
+                let crowded = || length - b.back < ON && self.peds.room.bike_back_off(pos + crate::rider_pose::abreast(b.slot, fwd), fwd, r.over, crate::standing::who(id), BIKE_SPACE) > 0.0;
+                if off_street && *idx == 0 && if by_the_door { b.back > 0.0 || r.held > 0 } else { crowded() } {
                     pos = self.wait_at_the_door(id, &mut r, trail[0].0, path, by_the_bike, feet);
                 }
             } else {

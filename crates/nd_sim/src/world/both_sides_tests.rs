@@ -116,7 +116,11 @@ fn walk_side_by_side(mut w: World, park: BuildingId, seeds: [u64; 2]) {
         apart.push(Vec2::new(rel.dot(dir), rel.perp_dot(dir)).abs());
         assert!(rel.length() > 0.4, "one inside the other at {}", a.pos);
     }
-    let beside = apart.iter().filter(|r| r.x < 1.2 && (r.y - crate::pedestrians::TOGETHER).abs() < 0.35).count();
     assert!(apart.len() > 30, "{seeds:?}: a walk of {} minutes", apart.len());
+    // Down the first street each has long come to their place beside the other.
+    let street: Vec<f32> = apart[8..12].iter().map(|r| r.y).collect();
+    assert!(street.iter().all(|y| (y - crate::pedestrians::TOGETHER).abs() < 0.1), "{seeds:?}: down the street {street:.2?} m apart");
+    // (On narrower paths past others the room is what there is.)
+    let beside = apart.iter().filter(|r| r.x < 1.2 && (r.y - crate::pedestrians::TOGETHER).abs() < 0.35).count();
     assert!(beside * 10 >= apart.len() * 8, "{seeds:?}: side by side {beside} of {} minutes: {apart:.1?}", apart.len());
 }
