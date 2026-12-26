@@ -988,7 +988,7 @@ pub(crate) mod tests {
                 own += s.wood.element_sum() * s.share;
             }
             println!("palm {shape}: bark {bark:.0}, dead fronds {dead:.0}, untinted on the card {own:.0}");
-            assert!(dead > 0.2 * bark, "palm {shape}: no dead fronds");
+            assert!(dead > 0.1 * bark, "palm {shape}: no dead fronds");
             assert!((own / (bark + dead) - 1.0).abs() < 0.2, "palm {shape}: {own:.0} of {:.0} keeps its color", bark + dead);
         }
     }

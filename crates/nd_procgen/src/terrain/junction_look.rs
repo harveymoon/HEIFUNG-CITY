@@ -1303,13 +1303,16 @@ mod tests {
             assert_eq!(ends.len(), 2, "{turn}");
             for q in ends {
                 let (e, top, foot, n) = if q.a.distance(line) < q.b.distance(line) { (q.a, q.top_a, q.outer_foot.unwrap().0, -along) } else { (q.b, q.top_b, q.outer_foot.unwrap().1, along) };
-                let middle = e + q.out * (q.back * 0.5);
-                let closed = g.iter().flat_map(|(_, m)| m.positions.chunks_exact(4).zip(m.normals.chunks_exact(4))).any(|(c, up)| {
-                    let (lo, hi) = (c.iter().map(|v| v[1]).fold(f32::MAX, f32::min), c.iter().map(|v| v[1]).fold(f32::MIN, f32::max));
-                    let mid = c.iter().map(|v| Vec2::new(v[0], v[2])).sum::<Vec2>() * 0.25;
-                    mid.distance(middle) < 0.05 && Vec2::new(up[0][0], up[0][2]).dot(n) > 0.99 && lo <= foot + 0.01 && hi >= top - 0.01
-                });
-                assert!(closed, "{turn}: the wall stands open at {e}");
+                let across = e + q.out * q.back;
+                let closed: f32 = g
+                    .iter()
+                    .flat_map(|(_, m)| m.indices.chunks_exact(3).map(|t| [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]))))
+                    .filter(|t| t.iter().all(|v| nd_sim::geom::project_on_segment(Vec2::new(v.x, v.z), e, across).1.distance(Vec2::new(v.x, v.z)) < 0.02))
+                    .map(|t| (t[1] - t[0]).cross(t[2] - t[0]) * 0.5)
+                    .filter(|a| Vec2::new(a.x, a.z).dot(n) > 0.99 * a.length())
+                    .map(|a| a.length())
+                    .sum();
+                assert!(closed >= q.back * (top - foot) * 0.99, "{turn}: the wall stands open at {e}: {closed} of {} m2", q.back * (top - foot));
             }
         }
     }

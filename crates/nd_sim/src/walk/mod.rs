@@ -74,6 +74,9 @@ pub const CROSSWALK_HALF: f32 = 1.2;
 /// arm (`nd_procgen::street`): the nose of a sharp fork is rounded tightly
 /// rather than over tens of metres.
 pub const CORNER_TANGENT_MAX: f32 = 4.0;
+/// [r46-fix] How far the way around a corner may cut over what is beside the
+/// sidewalks' paving, m (`WalkGraph::sidewalk_corner`).
+const OFF_PAVING: f32 = 0.3;
 /// [r27-crossings] An older save's runs of street longer than this had
 /// automatic mid-block zebras, about one every `MIDBLOCK_EVERY` metres
 /// (`legacy_midblock_crossings`, used only to take them away).

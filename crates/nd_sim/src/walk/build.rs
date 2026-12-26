@@ -157,10 +157,43 @@ impl WalkGraph {
                 let c = self.add_node(centre + bis * reach, None);
                 self.link(arms[i].ccw, c, false);
                 self.link(c, arms[j].cw, false);
+            } else if let Some(at) = self.sidewalk_corner(roads, nid, (arms[i].ccw, arms[i].seg), (arms[j].cw, arms[j].seg)) {
+                let c = self.add_node(at, None);
+                self.link(arms[i].ccw, c, false);
+                self.link(c, arms[j].cw, false);
             } else {
                 self.link(arms[i].ccw, arms[j].cw, false);
             }
         }
+    }
+
+    /// [r46-fix] Where the sidewalks of two arms side by side meet, when the
+    /// straight line from the end `p` of the one to the end `q` of the other
+    /// leaves their paving: where the crosswalks are set far out (a wide
+    /// street, a sharp corner across from this one) it went up to 4 m over
+    /// the lot at the corner, on a slope down in its ground or through the
+    /// end of its wall.
+    fn sidewalk_corner(&self, roads: &RoadNetwork, nid: NodeId, (p, s): (u32, SegmentId), (q, u): (u32, SegmentId)) -> Option<Vec2> {
+        let (p, q) = (self.nodes[p as usize].pos, self.nodes[q as usize].pos);
+        let off = |x: Vec2| {
+            let past = [s, u].map(|k| {
+                let (a, b) = roads.segment_points(k);
+                geom::project_on_segment(x, a, b).1.distance(x) - roads.segment(k).corridor_half_width()
+            });
+            past[0].min(past[1])
+        };
+        let n = (p.distance(q) / 0.5).ceil() as usize;
+        if (1..n).all(|k| off(p.lerp(q, k as f32 / n as f32)) <= OFF_PAVING) {
+            return None;
+        }
+        // Both back toward the junction along their own street.
+        let (d, e) = (roads.away_dir(s, nid), roads.away_dir(u, nid));
+        let across = d.perp_dot(e);
+        if across.abs() < 0.2 {
+            return None;
+        }
+        let at = p + d * ((q - p).perp_dot(e) / across);
+        ((at - p).dot(d) < 0.0 && (at - q).dot(e) < 0.0).then_some(at)
     }
 
     /// Pair each end of the first segment in `among` with the nearest end

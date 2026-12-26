@@ -36,6 +36,50 @@ fn sharp_corners_set_their_crosswalks_out_to_the_kerb() {
     }
 }
 
+/// [r46-fix] From one street's sidewalk to the next one's people keep on the
+/// paving, also where the crosswalks are set far out (they went straight from
+/// the one to the other, meters over the lot at the corner), and nobody has to
+/// cross a street for it.
+#[test]
+fn a_corner_is_walked_around_on_its_sidewalks() {
+    let mut by_the_corner = 0;
+    for deg in [60f32, 70.0, 80.0, 90.0, 110.0] {
+        for lanes in [1, 2, 3] {
+            let mut roads = RoadNetwork::default();
+            roads.add_polyline(&[Vec2::new(-150.0, 0.0), Vec2::new(150.0, 0.0)], 2, 2);
+            let d = Vec2::from_angle(deg.to_radians()) * 150.0;
+            roads.add_polyline(&[-d, d], lanes, lanes);
+            let g = WalkGraph::build(&roads, &SlotMap::with_key(), &LandValue::new(400.0, 32.0), 1, &[]);
+            let off = |p: Vec2| {
+                let past = |s: SegmentId| {
+                    let (a, b) = roads.segment_points(s);
+                    geom::project_on_segment(p, a, b).1.distance(p) - roads.segment(s).corridor_half_width()
+                };
+                roads.alive_segments().map(|(s, _)| past(s)).fold(f32::MAX, f32::min)
+            };
+            for (i, n) in g.nodes.iter().enumerate().filter(|(_, n)| n.pos.length() < 60.0) {
+                for e in g.adj[i].iter().filter(|e| e.cross == NO_CROSSING) {
+                    let q = g.nodes[e.to as usize].pos;
+                    let far = (0..=40).map(|k| off(n.pos.lerp(q, k as f32 / 40.0))).fold(f32::MIN, f32::max);
+                    assert!(far <= OFF_PAVING, "{deg} degrees, {lanes} lanes: from {} to {q} {far} m off the paving", n.pos);
+                }
+            }
+            // The four corners are still each one way around.
+            let ends: Vec<u32> = g.crossings.iter().flat_map(|c| [c.a, c.b]).collect();
+            assert_eq!(ends.len(), 8);
+            for &a in &ends {
+                let around = |b: &&u32| {
+                    let (_, nodes) = g.route(g.nodes[a as usize].pos, g.nodes[**b as usize].pos).expect("joined");
+                    **b != a && nodes.windows(2).all(|w| g.adj[w[0] as usize].iter().any(|e| e.to == w[1] && e.cross == NO_CROSSING))
+                };
+                assert_eq!(ends.iter().filter(around).count(), 1, "{deg} degrees, {lanes} lanes: around the corner from {}", g.nodes[a as usize].pos);
+            }
+            by_the_corner += g.nodes.iter().filter(|n| n.pos.length() < 60.0 && n.side.is_none() && n.lot.is_none()).count();
+        }
+    }
+    assert!(by_the_corner >= 4, "no crosswalk far enough out to try it: {by_the_corner}");
+}
+
 /// A hand-built graph: `nodes` positions and `edges` as (a, b, interior, park).
 fn graph(nodes: &[Vec2], edges: &[(u32, u32, bool, bool)]) -> WalkGraph {
     let mut g = WalkGraph::default();
