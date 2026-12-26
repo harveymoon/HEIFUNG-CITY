@@ -277,17 +277,20 @@ fn detail_vehicles_and_people_cast_shadows_near_the_camera() {
         let mut app = App::new();
         let mut stats = super::super::RenderStats::default();
         stats.graphics.tier = tier;
-        app.insert_resource(stats).add_systems(Update, mover_shadows);
+        app.insert_resource(stats).init_resource::<Time>().add_systems(Update, mover_shadows);
+        // A second at sixty frames a second, or in two long frames.
+        let go = |app: &mut App, frames: u32| {
+            for _ in 0..frames {
+                app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(1) / frames);
+                app.update();
+            }
+        };
         app.world_mut().spawn((Camera3d::default(), GlobalTransform::IDENTITY));
         let e = app.world_mut().spawn((m, NotShadowCaster, InheritedVisibility::VISIBLE, GlobalTransform::from_xyz(x, 0.0, 0.0))).id();
-        for _ in 0..8 {
-            app.update();
-        }
+        go(&mut app, 60);
         let near = !app.world().entity(e).contains::<NotShadowCaster>();
         app.world_mut().entity_mut(e).insert(GlobalTransform::from_xyz(5000.0, 0.0, 0.0));
-        for _ in 0..8 {
-            app.update();
-        }
+        go(&mut app, 2);
         assert!(app.world().entity(e).contains::<NotShadowCaster>(), "off again far away");
         near
     };

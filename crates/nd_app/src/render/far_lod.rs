@@ -637,15 +637,21 @@ pub(super) fn detail_shadows(mut commands: Commands, cams: Query<&GlobalTransfor
     }
 }
 
+/// How often [`mover_shadows`] looks them over, seconds (a car covers a few
+/// meters in that time, against a reach of hundreds).
+const LOOK_OVER: f32 = 0.13;
+
 /// [r43-light] Vehicles and people cast shadows within
-/// [`mover_shadow_reach`]: looked over every eighth frame (a car covers a
-/// few meters in that time, against a reach of hundreds).
+/// [`mover_shadow_reach`]: looked over every [`LOOK_OVER`]. [r46-tables] (Every
+/// eighth frame, whoever stood before the camera had no shadow for two seconds
+/// on a machine that drew four frames a second.)
 #[allow(clippy::type_complexity)]
-pub(super) fn mover_shadows(mut commands: Commands, mut frame: Local<u32>, cams: Query<&GlobalTransform, With<Camera3d>>, stats: Res<super::RenderStats>, q: Query<(Entity, &GlobalTransform, &MoverShadow, &InheritedVisibility, Has<NotShadowCaster>)>) {
-    *frame = frame.wrapping_add(1);
-    if *frame % 8 != 0 {
+pub(super) fn mover_shadows(mut commands: Commands, (time, mut since): (Res<Time>, Local<f32>), cams: Query<&GlobalTransform, With<Camera3d>>, stats: Res<super::RenderStats>, q: Query<(Entity, &GlobalTransform, &MoverShadow, &InheritedVisibility, Has<NotShadowCaster>)>) {
+    *since += time.delta_secs();
+    if *since < LOOK_OVER {
         return;
     }
+    *since = 0.0;
     let _t = crate::frame_stats::span("mover_shadows");
     let Some(eye) = cams.iter().next().map(|t| t.translation()) else { return };
     let reach = [MoverShadow::Vehicle, MoverShadow::Person].map(|m| mover_shadow_reach(stats.graphics.tier, m));
