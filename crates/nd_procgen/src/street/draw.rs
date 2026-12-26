@@ -1581,6 +1581,15 @@ pub(super) fn pad_shape(cx: &StreetCtx, nid: NodeId, node: &nd_sim::roads::Node,
     };
     const TOP: f32 = ASPHALT_Y + 0.01;
     let at = |pp: &junction::PadPoint| Vec3::new(pp.p.x, TOP + local(pp), pp.p.y);
+    // What `p`, on the curb of arm `k`, is beside: that arm. But where one leaves
+    // at a narrow angle the curb of the arm opposite it reaches past the node, and
+    // lies along the street that runs straight on.
+    let beside_at = |k: usize, p: Vec2| {
+        let along = |m: &Mouth| (p - node.pos).dot(m.dir);
+        let off = |k: usize| (p - node.pos).perp_dot(arms[k].dir).abs() - arms[k].hw;
+        let on = || (0..arms.len()).filter(|&k| along(&arms[k]) > 0.0 && arms[k].ring.is_none()).min_by(|&a, &b| off(a).total_cmp(&off(b)));
+        if along(&arms[k]) < 0.0 { on().unwrap_or(k) } else { k }
+    };
     // The points of its edge, and the arms each is between.
     let mut ring: Vec<Vec3> = Vec::with_capacity(outline.len());
     let mut beside: Vec<[usize; 2]> = Vec::with_capacity(outline.len());
@@ -1597,10 +1606,14 @@ pub(super) fn pad_shape(cx: &StreetCtx, nid: NodeId, node: &nd_sim::roads::Node,
             continue;
         }
         let n = (p.p.distance(q.p) / 1.5).ceil() as usize;
-        let between: Vec<Vec3> = (1..n).map(|k| at(&junction::PadPoint { p: p.p.lerp(q.p, k as f32 / n as f32), arms: two })).collect();
-        if between.iter().enumerate().any(|(k, c)| (c.y - a.y - (b.y - a.y) * (k + 1) as f32 / n as f32).abs() > 0.03) {
-            beside.resize(beside.len() + between.len(), two);
-            ring.extend(between);
+        let point = |k: usize| {
+            let c = p.p.lerp(q.p, k as f32 / n as f32);
+            junction::PadPoint { p: c, arms: if two[0] == two[1] { [beside_at(two[0], c); 2] } else { two } }
+        };
+        let between: Vec<junction::PadPoint> = (1..n).map(point).collect();
+        if between.iter().enumerate().any(|(k, c)| (at(c).y - a.y - (b.y - a.y) * (k + 1) as f32 / n as f32).abs() > 0.03) {
+            beside.extend(between.iter().map(|c| c.arms));
+            ring.extend(between.iter().map(at));
         }
     }
     // [r46-tables] And between the middle and its edge: where two streets part

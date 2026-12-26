@@ -790,10 +790,12 @@ impl Airport {
         self.world(Vec2::new(0.0, self.size.size().1 * 0.5))
     }
 
-    /// The forecourt road along the landside.
+    /// The forecourt road along the landside: two lanes each way, its sidewalk
+    /// along the edge of the field. (At `rail::ROAD_GAP`, a narrow street's, it
+    /// took 4 m of the field.)
     pub fn forecourt(&self) -> [Vec2; 2] {
         let (w, d) = self.size.size();
-        let y = d * 0.5 + crate::rail::ROAD_GAP;
+        let y = d * 0.5 + 2.0 * crate::roads::LANE_WIDTH + crate::roads::SHOULDER + crate::zoning::SIDEWALK;
         let hw = w * 0.5 - 40.0;
         [self.world(Vec2::new(-hw, y)), self.world(Vec2::new(hw, y))]
     }

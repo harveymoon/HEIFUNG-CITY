@@ -949,7 +949,8 @@ mod tests {
         }
         w.road_inner.iter_mut().for_each(Vec::clear);
         let built = Built::new(&w);
-        let street = w.roads.alive_segments().find(|(_, s)| s.is_street()).map(|(id, _)| id).unwrap();
+        // (Not the first one there is: that is the town's way in from the map's edge.)
+        let street = w.roads.nearest_street(Vec2::new(0.0, 5.0)).expect("the street").0;
         let half = w.roads.segment(street).corridor_half_width();
         // Along the wall at y = 0, and askew over the street.
         for (a, b) in [(Vec2::new(-30.0, 0.0), Vec2::new(60.0, 0.0)), (Vec2::new(-30.0, 25.0), Vec2::new(30.0, -25.0))] {
