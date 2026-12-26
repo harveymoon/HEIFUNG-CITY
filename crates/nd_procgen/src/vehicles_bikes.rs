@@ -545,6 +545,11 @@ pub(super) fn bike(b: &mut B, col: [f32; 3]) {
         b.body.tube(Vec3::new(d.xf, d.rf, z), Vec3::new(top.x, top.y, z * 0.9), if kind.scooter() { 0.025 } else { 0.03 }, pick(b.near, 4, 8), c4(fork_col));
     }
     b.body.tube(Vec3::new(d.bar.0, d.bar.1, -d.bar.2), Vec3::new(d.bar.0, d.bar.1, d.bar.2), 0.014, pick(b.near, 3, 6), c4(TRIM));
+    // What it stands on, over the fork's tops (near). It hung 8 cm over them.
+    for s in [-1.0f32, 1.0].into_iter().filter(|_| b.near.is_some() && !kind.scooter() && kind != BikeKind::LowRider) {
+        let z = s * (d.wf * 0.5 + 0.03) * 0.9;
+        b.body.tube(Vec3::new(top.x, top.y, z), Vec3::new(d.bar.0, d.bar.1, z), 0.018, pick(b.near, 4, 6), c4(TRIM));
+    }
     // Grips (near).
     for s in [-1.0f32, 1.0].into_iter().filter(|_| b.near.is_some()) {
         b.body.tube(Vec3::new(d.bar.0, d.bar.1, s * (d.bar.2 - 0.12)), Vec3::new(d.bar.0, d.bar.1, s * (d.bar.2 + 0.01)), 0.02, pick(b.near, 4, 6), c4(near::GRILLE));

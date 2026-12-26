@@ -125,10 +125,11 @@ pub(super) enum Aboard {
 }
 
 impl Aboard {
-    /// From the driver's seat on; `None` is a plain person.
+    /// From the driver's seat on; `None` is a plain person. A wreck has nobody in
+    /// it any more: they stand, or lie, beside it.
     fn people(self, w: &World) -> Vec<Option<CitizenId>> {
         match self {
-            Aboard::Car(id) => w.traffic.cars.get(id).map_or(Vec::new(), |car| in_car(w, id, car)),
+            Aboard::Car(id) => w.traffic.cars.get(id).filter(|c| c.drive.crash.is_none_or(|k| !k.wrecked)).map_or(Vec::new(), |car| in_car(w, id, car)),
             Aboard::Unit(u) => w.services.units.get(u).filter(|u| u.state != nd_sim::services::UnitState::OnScene).map_or(Vec::new(), |_| crew(w, u)),
             Aboard::Plain { people, .. } => vec![None; people as usize],
         }
@@ -801,6 +802,11 @@ mod tests {
         assert_eq!(Aboard::Car(cars[0]).people(&w), [Some(who[1]), Some(who[0]), Some(who[2])]);
         assert_eq!(Aboard::Car(cars[1]).people(&w), [None]);
         assert_eq!(Aboard::Plain { people: 2, seed: 9 }.people(&w), [None, None]);
+        // After a bump they sit there still, after a crash nobody does.
+        for (wrecked, sit) in [(false, 3), (true, 0)] {
+            w.traffic.cars[cars[0]].drive.crash = Some(nd_sim::traffic::CrashState { id: 1, hold: 0.0, wrecked });
+            assert_eq!(Aboard::Car(cars[0]).people(&w).len(), sit);
+        }
     }
 
     /// A cab carries its rider while the meter runs, not on the way to them.

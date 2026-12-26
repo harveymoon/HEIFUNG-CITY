@@ -5,7 +5,7 @@
 
 use nd_procgen::mesh::MeshData;
 use nd_procgen::people::{person_mesh, PersonKey, Stance};
-use nd_procgen::people_near::{Carry, NearExtras, NearKey};
+use nd_procgen::people_near::{NearExtras, NearKey};
 use nd_procgen::person::{act_of, posed, Level};
 use nd_sim::looks::Appearance;
 use nd_sim::Tier;

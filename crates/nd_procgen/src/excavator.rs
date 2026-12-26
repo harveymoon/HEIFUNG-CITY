@@ -94,7 +94,7 @@ pub fn undercarriage() -> Geometry {
 
 /// The house: the deck on the slewing ring, the cab at the front left (its
 /// pillars around tinted glass, a door, a roof, the seat), the engine hood
-/// with its louvres and exhaust stack, the hydraulic tank on the right, the
+/// with its louvers and exhaust stack, the hydraulic tank on the right, the
 /// counterweight across the back with its grille and tail lamps,
 /// handrails, a mirror, and an amber beacon on the cab. In the house's
 /// frame (its origin on the slewing ring's axis at the ground).

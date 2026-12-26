@@ -88,7 +88,7 @@ pub const SHOES: [&str; 3] = ["sneakers", "shoes", "boots"];
 
 /// What the body and the legs are covered with. (Not what goes over that: a
 /// coat is a coat in any color.)
-const TOPS_WORN: [&str; 6] = ["tee", "swimtop", "shirt", "sweater", "hoodie", "dress"];
+const TOPS_WORN: [&str; 7] = ["tee", "swimtop", "shirt", "sweater", "hoodie", "hood", "dress"];
 const LEGS_WORN: [&str; 4] = ["pants", "jeans", "shorts", "skirt"];
 
 /// Cloth closer than this to its wearer's skin ([`apart`]) looks like none.
@@ -281,8 +281,7 @@ impl Who<'_> {
         }
     }
 
-    fn hoodie(&self, up: bool) -> Vec<Garment> {
-        let c = self.top(30);
+    fn hoodie(&self, up: bool, c: Rgb) -> Vec<Garment> {
         let cords = if light(c) > 0.25 { mul(c, 0.35) } else { linear(WHITE) };
         let plain = Cloth::new(Fabric::Sweat, c).with(Pattern::Plain, cords).phase(self.phase());
         let made = match self.t(32) {
@@ -590,8 +589,9 @@ impl Who<'_> {
                 c.on.push(if self.t(5) < 0.90 { self.sneakers() } else { self.boots() });
             }
             Outfit::Hoodie => {
-                // (Someone with the hood up in the rain has one.)
-                if hood_up || t < 0.68 { c.on.extend(self.hoodie(hood_up)) } else { c.on.push(self.sweater()) }
+                // (Whoever has the hood up in the rain has one: over a sweater, of its color.)
+                let sweater = t >= 0.68;
+                if hood_up || !sweater { c.on.extend(self.hoodie(hood_up, self.top(if sweater { 40 } else { 30 }))) } else { c.on.push(self.sweater()) }
                 c.on.extend([self.long_legs(4), if self.t(5) < 0.88 { self.sneakers() } else { self.boots() }]);
             }
             Outfit::WorkJacket => {
@@ -896,21 +896,27 @@ mod tests {
     }
 
     /// Whoever it is and whatever they like, on a street, on a beach or in a
-    /// kitchen: no cloth on the body or the legs, nor what is on it, has the
-    /// color of the skin beside it. (One bather in seventy looked bare to the
-    /// waist.)
+    /// kitchen, in the rain as well: no cloth on the body or the legs, nor what is
+    /// on it, has the color of the skin beside it (one bather in seventy looked bare
+    /// to the waist), and a raised hood is of one color with the rest (one in six was
+    /// not: only the rest had been changed).
     #[test]
     fn nobody_wears_their_own_skin() {
         let mut changed = 0;
         for (i, (k, _)) in crowd(4000).enumerate() {
             for (skin, duty) in (0..crate::people::SKIN_STEPS).flat_map(|s| [Duty::Own, Duty::Swim, Duty::Afloat, Duty::Cook, Duty::Site].map(|d| (s, d))) {
                 let k = PersonKey { skin, duty, fav: [(i % COLORS.len()) as u8, (i / COLORS.len() % COLORS.len()) as u8], ..k };
-                let d = dress(&k, super::super::look::word(&k), false);
-                let covers = |g: &&Garment| TOPS_WORN.contains(&g.part) || LEGS_WORN.contains(&g.part);
-                assert!(d.on.iter().filter(covers).count() >= 1, "{k:?} has nothing on");
-                for g in d.on.iter().filter(covers) {
-                    let near = g.bands.iter().flat_map(|c| [c.color, c.second]).map(|c| apart(c, skin_of(skin))).fold(1.0, f32::min);
-                    assert!(near >= LIKE_SKIN, "{k:?}: the {} is {near:.3} from the skin", g.part);
+                for hood_up in [false, true] {
+                    let d = dress(&k, super::super::look::word(&k), hood_up);
+                    let covers = |g: &&Garment| TOPS_WORN.contains(&g.part) || LEGS_WORN.contains(&g.part);
+                    assert!(d.on.iter().filter(covers).count() >= 1, "{k:?} has nothing on");
+                    for g in d.on.iter().filter(covers) {
+                        let near = g.bands.iter().flat_map(|c| [c.color, c.second]).map(|c| apart(c, skin_of(skin))).fold(1.0, f32::min);
+                        assert!(near >= LIKE_SKIN, "{k:?}: the {} is {near:.3} from the skin", g.part);
+                    }
+                    if let [Some(hood), Some(rest)] = ["hood", "hoodie"].map(|p| d.on.iter().find(|g| g.part == p)) {
+                        assert_eq!(hood.main().color, rest.main().color, "{k:?}: a hood of another color");
+                    }
                 }
                 changed += 1;
             }

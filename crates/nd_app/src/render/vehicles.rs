@@ -499,7 +499,8 @@ pub(super) fn car_model(w: &World, id: CarId, car: &nd_sim::Car) -> nd_sim::Vehi
     if car.bus.is_some() && !m.body.is_bus() {
         m = VehicleModel { body: BodyType::BubbleBus, livery: Livery::Transit, paint: car.color % nd_sim::vehicle::PAINTS, ..Default::default() };
     }
-    m
+    // Nobody is in the saddle of a wreck.
+    if car.drive.crash.is_some_and(|k| k.wrecked) { nd_procgen::vehicles::standing(&m) } else { m }
 }
 
 /// Points kept in an Akira bike's light trail.

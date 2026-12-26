@@ -311,8 +311,8 @@ impl Figures<'_, '_, '_> {
         // (The plain stand-in is squashed to sit: `write_figure`.)
         t.scale = Vec3::splat(stature);
         // [r45-walk] Whose steps they take, and whether they are at it.
-        // (With an umbrella up where their near figure has one.)
-        let goes = (Walker::of(&key).filter(|_| !people::plain()).map(|w| w.under(self.rain && near_extras(&key, c.seed, c.age, true).umbrella)), c.prev_pos.distance_squared(c.pos) > 1e-4 && !crowd.spots.contains_key(&id));
+        // (With an umbrella up where their near figure has one: not under the ground.)
+        let goes = (Walker::of(&key).filter(|_| !people::plain()).map(|w| w.under(self.rain && !below && near_extras(&key, c.seed, c.age, true).umbrella)), c.prev_pos.distance_squared(c.pos) > 1e-4 && !crowd.spots.contains_key(&id));
         let settled = *vis == Visibility::Visible && platform == below && way.is_none_or(|x| x.0 == way_h) && kept == Some(&cache) && gait.is_some_and(|g| (g.walker, g.walking) == goes);
         Some(Seen::Drawn(Box::new(Drawn { e, look, seated, stature, pose: t, settled, written, mesh: mesh.0.id(), way: way_h, below, cache, goes })))
     }
@@ -530,7 +530,7 @@ pub(super) fn sync_citizens(
             } else {
                 0
             };
-            let extras = near_extras(&key, c.seed, c.age, rain);
+            let extras = near_extras(&key, c.seed, c.age, rain && !c.on_platform() && !w.citizen_in_tunnel(c));
             near.candidates.push(near_people::NearCandidate { src: e, rank: nd_procgen::hash::hash2(c.seed, 0x756D_6272) as u32, key: nd_procgen::people_near::NearKey { base: key, extras, face: nd_procgen::people_near::face_of(c.seed) }, stature, glow, walking: c.prev_pos.distance_squared(c.pos) > 1e-4, carried: false });
         }
     }

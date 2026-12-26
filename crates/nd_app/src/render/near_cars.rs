@@ -228,13 +228,13 @@ pub(super) fn sync_near_cars(
         let Ok((_, _, _, mut range, number, driven, no_shadow)) = cars.get_mut(e) else { continue };
         *range = far_visibility();
         let number = Number::of_drawn(&sim.world, e, number, driven);
-        let what = (Mesh3d(mesh), number.tag(), Transform::IDENTITY, near_visibility(), CarDetail(tris), ChildOf(e));
+        let what = (Mesh3d(mesh), number.tag(), Transform::IDENTITY, near_visibility(), CarDetail(tris));
         let near = match up.part {
-            Part::Lights | Part::Half(2..) | Part::Lamp(_) => commands.spawn((what, MeshMaterial3d(mats.glow()), NotShadowCaster, NotShadowReceiver)).id(),
-            _ => commands.spawn((what, MeshMaterial3d(vr.paint()), super::far_lod::MoverShadow::Vehicle)).id(),
+            Part::Lights | Part::Half(2..) | Part::Lamp(_) => super::fresh_children::spawn_on(&mut commands, e, (what, MeshMaterial3d(mats.glow()), NotShadowCaster, NotShadowReceiver)),
+            _ => super::fresh_children::spawn_on(&mut commands, e, (what, MeshMaterial3d(vr.paint()), super::far_lod::MoverShadow::Vehicle)),
         };
         if no_shadow {
-            commands.entity(near).insert(NotShadowCaster);
+            commands.entity(near).try_insert(NotShadowCaster);
         }
         nc.hung.insert(e, Hung { near, key: up.key, part: up.part });
     }

@@ -59,6 +59,8 @@ const STREET_TALL: f32 = 18.0;
 const SHOT_SETTLE: u32 = 12;
 /// Frames the stage stands, after it is put up, before the first one.
 const STAGE_SETTLE: u32 = 40;
+/// Frames it waits at most for materials that are still being compiled.
+const SHOT_WAIT: u32 = 900;
 
 /// The turntable, as the viewer drives it.
 #[derive(Resource)]
@@ -385,7 +387,7 @@ fn run_turntable(
     }
 
     // Screenshots of the image, once the building has stood a moment.
-    if !tt.shots.is_empty() && stage.frames >= STAGE_SETTLE && stage.subject_frames >= SHOT_SETTLE && tt.pending.is_none() && crate::load_card::pipelines_waiting() == 0 {
+    if !tt.shots.is_empty() && stage.frames >= STAGE_SETTLE && stage.subject_frames >= SHOT_SETTLE && tt.pending.is_none() && (crate::load_card::pipelines_waiting() == 0 || stage.subject_frames >= SHOT_WAIT) {
         for path in std::mem::take(&mut tt.shots) {
             if let Some(dir) = path.parent() {
                 let _ = std::fs::create_dir_all(dir);

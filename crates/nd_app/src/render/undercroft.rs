@@ -23,8 +23,8 @@ pub(super) struct UndercroftRender {
     ents: Vec<Entity>,
     /// Every lamp under the decks, world positions, for the real lights.
     lamps: Vec<Vec3>,
-    /// [r45-polish] The lot each bay on a park's ground lies on.
-    lots: HashMap<u64, Option<nd_sim::LotId>>,
+    /// [r45-polish] The lot each bay on a park's ground lies on, as of which of the lots.
+    lots: HashMap<u64, (u64, Option<nd_sim::LotId>)>,
 }
 
 impl UndercroftRender {
@@ -34,9 +34,11 @@ impl UndercroftRender {
         if !b.park {
             return false;
         }
-        let known = self.lots.get(&b.id).copied().filter(|l| l.is_none_or(|l| w.lots.contains_key(l)));
-        let lot = known.unwrap_or_else(|| w.lots.iter().find(|(_, l)| l.contains(b.pos)).map(|(id, _)| id));
-        self.lots.insert(b.id, lot);
+        let now = w.lots.version();
+        // (Where there is none, one may be laid out later.)
+        let known = self.lots.get(&b.id).filter(|(at, l)| *at == now || l.is_some_and(|l| w.lots.contains_key(l)));
+        let lot = known.map_or_else(|| w.lots.iter().find(|(_, l)| l.contains(b.pos)).map(|(id, _)| id), |k| k.1);
+        self.lots.insert(b.id, (now, lot));
         lot.and_then(|l| w.buildings.get(w.lots.get(l)?.building?)).is_some_and(|b| !b.operating())
     }
 }
