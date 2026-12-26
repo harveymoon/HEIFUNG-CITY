@@ -169,6 +169,23 @@ pub(super) fn pool() -> &'static bevy::tasks::TaskPool {
     })
 }
 
+/// [r45-polish] Build a model of what stands right before the eye beside the
+/// frame: a vehicle's (2 to 90 ms), a person's (some ms). In play that is done
+/// by as many threads as [`pool`] has, of their own: behind the ground and the
+/// far cells a camera jump asks of `pool`, a car four meters away stayed the
+/// block it is from afar for more than three seconds on a busy machine. (On
+/// Bevy's pool, where people's figures were built, the pipelines wait.) A new
+/// city's first drawing is not done before they are.
+pub(super) fn near_job<T: Send + 'static>(build: impl FnOnce() -> T + Send + 'static) -> bevy::tasks::Task<T> {
+    static NEAR: std::sync::OnceLock<bevy::tasks::TaskPool> = std::sync::OnceLock::new();
+    let threads = if active() { pool() } else { NEAR.get_or_init(|| bevy::tasks::TaskPoolBuilder::new().num_threads(pool().thread_num()).thread_name("Near models".into()).build()) };
+    let out = Out::new();
+    threads.spawn(async move {
+        let _out = out;
+        build()
+    })
+}
+
 /// Run condition of `SimSet::Sync`: the ground of the city on screen is
 /// built.
 pub(super) fn ground_in(fb: Res<FirstBuild>) -> bool {
@@ -299,7 +316,8 @@ mod tests {
 
     /// [r40-view] BH-18: the renderer's jobs leave Bevy's async pool free,
     /// where Bevy compiles its pipelines (an uncompiled one is not drawn).
-    /// With every thread of `pool` busy, a task on Bevy's pool still runs.
+    /// With every thread of `pool` busy, a task on Bevy's pool still runs, and
+    /// so does a model of what stands before the eye.
     #[test]
     fn city_jobs_leave_bevys_async_pool_free() {
         let bevy_pool = bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
@@ -318,15 +336,17 @@ mod tests {
             .collect();
         std::thread::sleep(Duration::from_millis(50));
         let compiled = bevy_pool.spawn(async { 1 });
+        let car = near_job(|| 1);
         let t0 = Instant::now();
-        while !compiled.is_finished() && t0.elapsed() < Duration::from_secs(3) {
+        while !(compiled.is_finished() && car.is_finished()) && t0.elapsed() < Duration::from_secs(3) {
             std::thread::sleep(Duration::from_millis(5));
         }
-        let ran = compiled.is_finished();
+        let (ran, built) = (compiled.is_finished(), car.is_finished());
         release.store(true, Ordering::Relaxed);
         for b in busy {
             bevy::tasks::block_on(b);
         }
         assert!(ran, "a task on Bevy's async pool waited behind the city's jobs");
+        assert!(built, "a car's near model waited behind the city's jobs");
     }
 }

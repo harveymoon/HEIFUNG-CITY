@@ -171,7 +171,10 @@ fn the_levels_keep_to_their_budgets() {
 }
 
 /// What is closed faces outward: the frames of glasses were tubes turned
-/// inside out, black at any light.
+/// inside out, black at any light. And whatever it is, it is seen from where its
+/// normals point: the shader turns the normals of what is seen from behind, so
+/// the top of an umbrella wound the other way around took the light of the
+/// ground (black, whatever its color) and its underside that of the sky.
 #[test]
 fn nothing_is_inside_out() {
     let mut ids = std::collections::HashMap::new();
@@ -223,8 +226,11 @@ fn nothing_is_inside_out() {
                     let p = |v: usize| Vec3::from(m.positions[v]);
                     let mid = f.iter().flatten().map(|v| p(*v)).sum::<Vec3>() / (3 * f.len()) as f32;
                     let volume: f32 = f.iter().map(|t| (p(t[0]) - mid).cross(p(t[1]) - mid).dot(p(t[2]) - mid) / 6.0).sum();
+                    // (In a crease a few faces always lean away from theirs.)
+                    let says = |t: &[usize; 3]| t.iter().map(|v| Vec3::from(m.normals[*v])).sum::<Vec3>();
+                    let against = f.iter().filter(|t| (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).dot(says(t)) < 0.0).count();
                     // (An umbrella's underside is a wide open bowl.)
-                    if open * 10 < edges.len() && volume < 0.0 {
+                    if open * 10 < edges.len() && volume < 0.0 || against * 2 > f.len() {
                         bad.entry(format!("{carry:?} umbrella {} ride {} {level:?} {} faces by {:.2?}", key.extras.umbrella, k.ride, f.len(), mid.to_array())).or_insert(k);
                     }
                 }

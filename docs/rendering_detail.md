@@ -189,7 +189,8 @@ only cut where clothes leave it open: no file holds an unclothed body.
   and helmet, turnout gear, police, medics, cooks, bodyguards, swimwear, a life
   vest, a team's kit or its fans' shirts). `cloth.rs`: fabric, pattern, what is sewn on, and the one place that
   turns the 22 favorite colors into dyed cloth (`dyed`; `accent` for what is
-  small and may be loud). Tests keep a crowd from being confetti.
+  small and may be loud). Tests keep a crowd from being confetti, and black
+  cloth from being darker than real black cloth, which is a hole in the picture.
 - `props.rs`: bags, phone, umbrella and bike, made on the same bones; straps
   are laid on the clothes as they are worn, pulled tight, and never over what
   is on the head.
@@ -553,11 +554,15 @@ pipeline, and one whose range goes while it is in the picture may stay invisible
 only its shadow left (people did after a pause, `near_people::alone_range`).
 
 **Built beside the frame.** A variant nobody has seen yet takes 15 ms to
-build near and about 90 ms closest. `VehicleRender::ready` starts that on
-`first_build::pool()` and says no until it is done; every system that spawns
-vehicles in the city asks it first and looks again next frame. During the
-first build the loading card waits for them; the player's car and
-`vehicle_show` build theirs at once.
+build near and about 90 ms closest. `VehicleRender::ready` starts that
+and says no until it is done; every system that spawns
+vehicles in the city asks it first and looks again next frame. The player's car and
+`vehicle_show` build theirs at once. Whatever stands right before the eye, vehicles
+and people at their near and closest levels, is built through
+`first_build::near_job`, on threads of its own: behind the ground and the far cells
+that a camera jump asks of `first_build::pool()`, cars beside the camera stayed
+blocks for over three seconds on a busy machine. During the first build the loading
+card waits for all of them.
 
 **Parts lent late.** Bevy 0.19 tells entities in its list of moved trees
 apart by index only, so a part hung on a car in the frame in which another
@@ -2591,11 +2596,13 @@ weathering channel with no grime in it (`weathering::stands_in_street`).
   (`render/street_lit.rs`, one function for all of them in `street_lit_src.rs`:
   `street_on_body`): people near and far, those behind a car's windows, and the paint.
   A map of 64 x 64 tiles around the eye, painted with the one the cars mirror, says how
-  much of it there is (strong by a road or before a house, weak in the middle of a
-  park), which way it comes from, and what color the lit signs on the walls near by
-  throw from there. Whoever walked by a lit wall used to be black before it. By day it
-  is off (tests `a_street_lights_those_beside_it`, `a_sign_colors_who_walks_by_it`,
-  `a_house_lights_the_yard_before_it`, `by_day_the_street_gives_none`).
+  much of it there is (strong by a road, and before any wall, where it comes from the
+  open side as it does on the wall itself; weak in the middle of a park), which way it
+  comes from, and what color the lit signs on the walls near by throw from there.
+  Whoever walked by a lit wall used to be black before it. By day it is off (tests
+  `a_street_lights_those_beside_it`, `a_sign_colors_who_walks_by_it`,
+  `a_house_lights_the_yard_before_it`, `by_day_the_street_gives_none`,
+  `a_wall_far_from_a_street_does_not_cut_out_who_stands_before_it`).
 - **A wide night view** is exposed longer (`look::wide_night_ev`, by the orbit
   distance, up to 1.35 stops); the street and the day are not, nor a map layer
   or heat vision, whose colors are read off a scale.

@@ -6,10 +6,10 @@
 //! nearest the eye. Whoever walked by those walls took none of it and was
 //! black before them. Now everything that stands free in the street takes its
 //! share by one function ([`LIT_SRC`]): people near and far, those behind the
-//! windows of cars, and the cars' own paint. It is strong beside a road or a
-//! house and weak in the middle of a park, it comes from the side the street
-//! is on, and from the other side comes the color of the lit signs on the
-//! walls.
+//! windows of cars, and the cars' own paint. It is strong beside a road or
+//! before a wall and weak in the middle of a park, it comes from the side the
+//! street is on, and from the other side comes the color of the lit signs on
+//! the walls.
 //!
 //! How much there is, and from where, stands in a small map of the ground
 //! around the eye ([`SIDE`]² tiles in two layers, [`paint`]), which is painted
@@ -31,10 +31,12 @@ pub(super) const SIDE: usize = 64;
 /// nearer to one than the next number, there is none of it.
 const ROAD_HALF: f32 = 9.0;
 const ROAD_REACH: f32 = 60.0;
-/// What a house gives of the light, right before its windows, and how far off
-/// (m) half of that is left.
-const HOUSE: f32 = 0.45;
-const HOUSE_HALF: f32 = 5.0;
+/// A wall takes the street's light wherever it stands
+/// (`weathering::street_on_wall`), and what falls on it falls on whoever stands
+/// before it: how far off (m) half of that is left, and how much more of it
+/// comes from the open than from the wall and its windows (1: all of it).
+const WALL_HALF: f32 = 8.0;
+const WALL_AHEAD: f32 = 0.25;
 /// What is left of the light in the open.
 const OPEN: f32 = 0.08;
 /// How far down a street a lit sign shows in the road, how high over it one
@@ -110,9 +112,9 @@ pub(super) fn paint<H: Fn(Vec2) -> Option<Vec2>, G: Fn(Vec2) -> f32>(a: &Around<
     let lamps = (0..SIDE * SIDE).map(|k| {
         let (lit, from) = road[k];
         let to = (a.house)(a.corner + at(k % SIDE, k / SIDE));
-        let house = to.map_or(0.0, |to| HOUSE / (1.0 + to.length_squared() / (HOUSE_HALF * HOUSE_HALF)));
-        let from = ((from * lit + to.unwrap_or_default().clamp_length_max(1.0) * house) / (lit + house).max(1e-3)).clamp_length_max(1.0) * 0.5 + 0.5;
-        [OPEN + (1.0 - OPEN) * (1.0 - (1.0 - lit) * (1.0 - house)), from.x, from.y, share(neon[k].0, SIGN_FULL)]
+        let wall = to.map_or(0.0, |to| 1.0 / (1.0 + to.length_squared() / (WALL_HALF * WALL_HALF)));
+        let from = ((from * lit - to.unwrap_or_default().clamp_length_max(1.0) * (WALL_AHEAD * wall)) / (lit + wall).max(1e-3)).clamp_length_max(1.0) * 0.5 + 0.5;
+        [OPEN + (1.0 - OPEN) * (1.0 - (1.0 - lit) * (1.0 - wall)), from.x, from.y, share(neon[k].0, SIGN_FULL)]
     });
     let colors = neon.iter().map(|(_, c)| {
         let most = c.max_element();
@@ -226,6 +228,21 @@ mod tests {
         // North of the house, 18 m and more from the street: its back yard.
         let r = on(&[(v(60.0, 1.5, 11.0), v(0.0, 0.2, 1.0)), (v(200.0, 1.5, 11.0), v(0.0, 0.2, 1.0))]);
         assert!(r[0].x > r[1].x * 1.3, "by the house {}, in the open {}", r[0].x, r[1].x);
+    }
+
+    /// Whoever stands before a wall is lit from the open as the wall is, also
+    /// where no street is near. (The wall is as bright there as on a street,
+    /// and they were cut out of it in black.)
+    #[test]
+    fn a_wall_far_from_a_street_does_not_cut_out_who_stands_before_it() {
+        let v = Vec3::new;
+        // The back of the house, seen from the north: 2.5 and 9 m before its
+        // wall, and as far from the street where there is no house.
+        let north = v(0.0, 0.2, -1.0);
+        let r = on(&[(v(60.0, 1.5, 11.5), north), (v(60.0, 1.5, 5.0), north), (v(200.0, 1.5, 11.5), north)]);
+        let l: Vec<f32> = r.iter().map(|c| c.x).collect();
+        assert!(l[0] > 0.4 && l[0] < 1.0, "right before the wall: {l:?}");
+        assert!(l[1] > l[2] * 2.0 && l[1] < l[0] * 0.75, "farther off, and without a wall: {l:?}");
     }
 
     /// By day there is none, whatever stands about.

@@ -41,7 +41,8 @@ fn webbing(pack: Rgb) -> Rgb {
 
 /// The cloth of someone's umbrella: dark for about half.
 pub(crate) fn umbrella_cloth(k: &PersonKey) -> Rgb {
-    const NAVY: Rgb = [0.022, 0.030, 0.062];
+    const BLACK: Rgb = [0.034, 0.034, 0.037];
+    const NAVY: Rgb = [0.026, 0.036, 0.074];
     const CLOTHS: [Rgb; 14] = [
         BLACK, BLACK, BLACK, NAVY, NAVY, [0.060, 0.062, 0.068],
         [0.150, 0.155, 0.165], [0.016, 0.052, 0.036], [0.105, 0.016, 0.026], [0.240, 0.026, 0.022],
@@ -839,12 +840,13 @@ impl Build<'_> {
             for j in 0..radii.len() - 1 {
                 for i in 0..n {
                     let q = [(j, i), (j, (i + 1) % n), (j + 1, (i + 1) % n), (j + 1, i)].map(|(j, i)| base + (j * n + i) as u32);
-                    let f = if under { [q[0], q[1], q[2], q[0], q[2], q[3]] } else { [q[0], q[2], q[1], q[0], q[3], q[2]] };
+                    let f = if under { [q[0], q[2], q[1], q[0], q[3], q[2]] } else { [q[0], q[1], q[2], q[0], q[2], q[3]] };
                     self.m.indices.extend(f);
                 }
             }
         }
-        self.done(v0, pose::UMBRELLA, Stuff::Cloth);
+        // (Taut and smooth: it has a sheen of the sky on it.)
+        self.done_in(v0, pose::UMBRELLA, Stuff::Cloth, Fabric::Nylon);
         // The ribs under it.
         let v0 = self.mark();
         for i in 0..panels {

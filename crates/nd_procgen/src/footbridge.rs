@@ -14,6 +14,8 @@ use nd_sim::World;
 
 /// Depth of the walkway deck.
 const DECK_DEPTH: f32 = 0.45;
+/// The grit of an anti-slip strip.
+const STRIP: [f32; 4] = [0.050, 0.050, 0.053, 1.0];
 /// Balustrade height.
 const RAIL: f32 = 1.1;
 
@@ -115,17 +117,17 @@ fn flight(g: &mut Geometry, fl: &Flight, w: f32, head: f32, landing: bool, palet
     let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
     let inner = (w - 2.0 * STRINGER).max(0.4);
     let tread_c = rgba(mul(concrete, 1.08));
-    let nosing_c = rgba(mul(palette.steel, 0.55));
     for k in 0..if landing { steps } else { steps - 1 } {
         let (s0, s1) = (t * k as f32, t * (k + 1) as f32);
         let top = za - r * (k + 1) as f32;
         let bot = soffit(s1).min(top - 0.06) - 0.02;
         let c = a + along * ((s0 + s1) * 0.5);
         g.part(Surface::Concrete).boxed(v(c, (top + bot) * 0.5), Vec3::new(t + 0.01, top - bot, inner), yaw, tread_c);
-        // A dark anti-slip strip along the front of the tread.
-        let (f0, f1) = (a + along * s0, a + along * (s0 + 0.06));
+        // A dark, dull anti-slip strip along the front of the tread, where the
+        // foot leaves it on the way down.
+        let (f0, f1) = (a + along * (s1 - 0.06), a + along * (s1 - 0.01));
         let hw = side * (inner * 0.5);
-        g.part(Surface::Metal).quad_facing([v(f0 - hw, top + 0.004), v(f1 - hw, top + 0.004), v(f1 + hw, top + 0.004), v(f0 + hw, top + 0.004)], Vec3::Y, nosing_c);
+        g.part(Surface::Concrete).quad_facing([v(f0 - hw, top + 0.004), v(f1 - hw, top + 0.004), v(f1 + hw, top + 0.004), v(f0 + hw, top + 0.004)], Vec3::Y, STRIP);
     }
     // The soffit slab under the steps, meeting the deck's underside.
     g.part(Surface::Concrete).slab(v(a, za - head), v(b, low), inner, 0.3, rgba(concrete));
@@ -582,6 +584,26 @@ mod tests {
     use super::*;
     use nd_sim::junctions::CrossingUpgrade;
     use nd_sim::{LandUse, WorldConfig};
+
+    /// Every step of a flight has its dark strip at its front edge. (It lay
+    /// against the next riser, and of bare metal it mirrored every lamp: a row
+    /// of bright slits up the stairs at night.)
+    #[test]
+    fn a_steps_strip_is_at_its_front_edge() {
+        let fl = Flight { a: Vec2::ZERO, za: 4.2, b: Vec2::new(7.2, 0.0), zb: 0.0 };
+        let mut g = Geometry::default();
+        flight(&mut g, &fl, 3.0, DECK_DEPTH, false, &Palette::default());
+        let strips: Vec<[f32; 3]> = g.iter().flat_map(|(_, m)| m.positions.iter().zip(&m.colors).filter(|(_, c)| **c == STRIP).map(|(p, _)| *p)).collect();
+        let (n, _, t) = fl.steps();
+        assert_eq!(strips.len(), 4 * (n - 1), "a strip on each step");
+        for p in &strips {
+            let to_edge = t - p[0] % t;
+            assert!(to_edge < 0.065, "{to_edge} m from the front edge");
+            // On its own step, not the next one.
+            let middle = p[0] - p[0] % t + t * 0.5;
+            assert!((p[1] - fl.height(Vec2::new(middle, p[2]))).abs() < 0.01, "{p:?}");
+        }
+    }
 
     /// [r45-crowd] Whoever walks (or wheels a bike) over a footbridge has
     /// their feet on what is drawn: on every kind of stairs, on the decks and
