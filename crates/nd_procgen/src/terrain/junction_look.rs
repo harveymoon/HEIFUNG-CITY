@@ -655,6 +655,26 @@ pub fn deck_over_street_samples(w: &World, areas: &[(Vec2, f32)]) -> Vec<(Segmen
     over
 }
 
+/// [r46-tables] The samples of the lanes of the streets within `areas` whose
+/// asphalt, as one sees it from above (but not a way that passes over them), lies
+/// more than `slack` off the height people drive at (`World::road_height`), and by
+/// how much: over it cars drive in the asphalt, under it they hover.
+pub fn lanes_off_samples(w: &World, areas: &[(Vec2, f32)], slack: f32) -> Vec<(SegmentId, Vec2, f32)> {
+    let street = StreetTops::new(&drawn_streets(w));
+    let mut off = Vec::new();
+    each_road_sample(w, areas, |sid, t, p, side| {
+        let seg = w.roads.segment(sid);
+        if !seg.is_street() || side > seg.half_width() - 0.3 {
+            return;
+        }
+        let h = w.road_height(sid, t);
+        if let Some(by) = street.over(p).map(|y| y - h).filter(|d| *d < 2.0).max_by(f32::total_cmp).filter(|d| d.abs() > slack) {
+            off.push((sid, p, by));
+        }
+    });
+    off
+}
+
 /// A street sample with a piece of the works over it: whose mesh, which way,
 /// where, how far above the street as drawn, and whether on the lanes (else
 /// on a sidewalk).
@@ -1021,6 +1041,28 @@ mod tests {
         }
         w.road_inner.iter_mut().for_each(Vec::clear);
         w
+    }
+
+    /// [r46-tables] Where two streets part at a narrow angle, level as far as their
+    /// crosswalks and falling from there, the paving between them falls with them:
+    /// cars neither hover over it nor sink into it.
+    #[test]
+    fn the_paving_between_two_parting_streets_follows_them() {
+        let mut w = laid(&[(&[(-110.0, -120.0, 9.0), (-40.0, -120.0, 9.0), (80.0, -120.0, 2.0)], 2, 2), (&[(-40.0, -120.0, 9.0), (76.0, -88.0, 2.0)], 1, 1)], false);
+        let fork = w.roads.alive_segments().flat_map(|(_, s)| [s.a, s.b]).find(|&n| w.roads.node(n).segments.len() == 3).expect("the fork");
+        let falls: Vec<SegmentId> = w.roads.node(fork).segments.iter().copied().filter(|&s| (w.road_height(s, 0.0) - w.road_height(s, 1.0)).abs() > 4.0).collect();
+        assert_eq!(falls.len(), 2, "two of them fall away");
+        let at = [(Vec2::new(-40.0, -120.0), 60.0)];
+        let straight = lanes_off_samples(&w, &at, 0.15).len();
+        for sid in falls {
+            let (a, b) = w.roads.segment_points(sid);
+            let (len, z) = (a.distance(b), w.road_z[fork.0 as usize]);
+            let from_a = w.roads.segment(sid).a == fork;
+            w.road_inner[sid.0 as usize] = vec![(if from_a { 22.0 / len } else { 1.0 - 22.0 / len }, z)];
+        }
+        let off = lanes_off_samples(&w, &at, 0.15);
+        let worst = off.iter().max_by(|a, b| a.2.abs().total_cmp(&b.2.abs()));
+        assert!(straight == 0 && off.is_empty(), "{straight} places off with straight slopes, {} with level ground first, worst {worst:?}", off.len());
     }
 
     /// How many ways of `w` within 130 m of (0, -120) are held `hold`.

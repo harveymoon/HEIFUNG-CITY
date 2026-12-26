@@ -821,6 +821,27 @@ impl MeshData {
         }
     }
 
+    /// The ground between two closed rings of as many points, one around the
+    /// other: a `ground_fan` goes on past its first ring with it.
+    pub fn ground_band(&mut self, inner: &[Vec3], outer: &[Vec3], color: [f32; 4]) {
+        let n = inner.len().min(outer.len());
+        if n < 2 {
+            return;
+        }
+        let base = self.positions.len() as u32;
+        for p in inner[..n].iter().chain(&outer[..n]) {
+            self.push(*p, Vec3::Y, color, (Vec3::X, Vec3::NEG_Z));
+        }
+        for k in 0..n {
+            let j = (k + 1) % n;
+            for t in [[inner[k], outer[k], outer[j]], [inner[k], outer[j], inner[j]]].into_iter().zip([[k, n + k, n + j], [k, n + j, j]]) {
+                let ([a, b, c], [ia, ib, ic]) = (t.0, t.1.map(|i| base + i as u32));
+                let ccw = (b - a).x * (c - a).z - (b - a).z * (c - a).x > 0.0;
+                self.indices.extend_from_slice(&if ccw { [ia, ic, ib] } else { [ia, ib, ic] });
+            }
+        }
+    }
+
     /// The sides of a frustum without its caps: a floor band or a ring of
     /// light round a shaft whose own caps would lie in the shaft's (and
     /// fight with them). Returns the axis, bottom to top.

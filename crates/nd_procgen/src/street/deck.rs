@@ -255,16 +255,20 @@ fn node_deck(cx: &StreetCtx, g: &mut Geometry, n: NodeId, c: Colors) {
         return;
     }
     if let Some(arms) = cx.pad_mouths.get(&n.0) {
-        let Some((center, ring)) = pad_ring(cx, n, node, arms) else { return };
+        let Some(pad) = pad_shape(cx, n, node, arms) else { return };
         let from = marks(g);
         let (m, color) = (g.part(Concrete), rgba(c[0]));
         // (From the asphalt's height down.)
         let [top, foot, street] = [DROP, DROP + VIADUCT_DECK.thick, 0.0].map(|y| Vec3::Y * (y + ASPHALT_Y + 0.01));
-        for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-            m.tri_facing(center - top, a - top, b - top, Vec3::Y, color);
-            m.tri_facing(center - foot, a - foot, b - foot, -Vec3::Y, color);
+        for f in pad.faces() {
+            for (under, way) in [(top, Vec3::Y), (foot, -Vec3::Y)] {
+                let [a, b, c] = f.map(|p| p - under);
+                m.tri_facing(a, b, c, way, color);
+            }
+        }
+        for (&a, &b) in pad.edge().iter().zip(pad.edge().iter().cycle().skip(1)) {
             // (Just behind the skirt of asphalt around it.)
-            let out = ((a + b) * 0.5 - center).with_y(0.0).normalize_or_zero();
+            let out = ((a + b) * 0.5 - pad.middle).with_y(0.0).normalize_or_zero();
             let [a, b] = [a, b].map(|p| p - out * 0.02);
             m.quad_facing([a - foot, b - foot, b - street, a - street], out, color);
         }
