@@ -82,11 +82,12 @@ fn racks_come_from_the_shops_and_the_staff_buildings() {
 #[test]
 fn nobody_waits_for_a_bus_in_the_bikes() {
     let mut w = town();
-    let line = w.add_bus_route();
+    // (A line of its own for each: one line takes its stops at whichever curb its bus reaches sooner.)
     for p in [Vec2::new(-150.0, 6.0), Vec2::new(150.0, 6.0), Vec2::new(150.0, -6.0), Vec2::new(-150.0, -6.0)] {
+        let line = w.add_bus_route();
         w.add_bus_stop(line, p).expect("a stop");
     }
-    let stops: Vec<(crate::roads::SegmentId, Vec2)> = w.transit.routes[line].stops.iter().map(|s| (s.segment, s.pos)).collect();
+    let stops: Vec<(crate::roads::SegmentId, Vec2)> = w.transit.routes.values().flat_map(|r| r.stops.iter()).map(|s| (s.segment, s.pos)).collect();
     w.refresh_bike_racks();
     let racks: Vec<crate::bike_parking::BikeRack> = w.vehicles.bikes.racks.values().filter(|r| r.kind == RackKind::BusStop).copied().collect();
     let mut sides = [0, 0];
