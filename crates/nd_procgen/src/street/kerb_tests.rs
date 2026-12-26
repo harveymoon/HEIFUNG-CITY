@@ -103,6 +103,38 @@ fn a_lane_drop_at_a_joint_tapers() {
     assert!(covered(&tris, Vec2::new(2.0, highway_hw - 0.5)));
 }
 
+/// [r46-tables] And where the ramp has turned sharply 40 m before the highway, its
+/// asphalt goes all the way into the bend's inner corner, and its inner edge line
+/// ends there. The taper took up all but 3 m of the leg behind the bend.
+#[test]
+fn a_taper_ends_before_the_inside_of_a_hairpin() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(0.0, 0.0), Vec2::new(200.0, 0.0), Vec2::new(400.0, 0.0)], 4, 0);
+    let (tip, turn) = (Vec2::new(-41.0, 0.0), 125f32.to_radians());
+    // Back along the leg before the bend.
+    let from = -Vec2::from_angle(turn);
+    roads.add_polyline(&[tip + from * 80.0, tip, Vec2::ZERO], 1, 0);
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    let g = draw(&roads, &net, &[]);
+    let hw = nd_sim::roads::WaySpec::street(1, 0).widths().carriageway;
+    let tris = flat_tris(&g, &ROAD);
+    let to = Vec2::X;
+    let mid = (from + to).normalize();
+    // On the middle line of the bend's inside, out to where the two edges meet.
+    let corner = hw / from.perp_dot(mid).abs();
+    let bare: Vec<Vec2> = (1..20).map(|k| tip + mid * (corner - 0.1) * k as f32 / 20.0).filter(|p| !covered(&tris, *p)).collect();
+    assert!(bare.is_empty(), "no asphalt at {}", some(&bare));
+    // An edge line is as far from the nearer edge as it should be, or it is at an end.
+    let m = g.get(Paint);
+    let inside = |p: Vec2| {
+        let d = [from, to].map(|l| ((p - tip).perp_dot(l).abs(), (p - tip).dot(l)));
+        d.iter().all(|x| x.0 < hw - nd_sim::roads::SHOULDER * 0.5 - 0.3) && (p - tip).dot(mid) > 0.5
+    };
+    let astray: Vec<Vec2> = m.positions.iter().map(|p| Vec2::new(p[0], p[2])).filter(|p| inside(*p)).collect();
+    assert!(astray.is_empty(), "paint in the bend's lanes at {}", some(&astray));
+}
+
 /// How many places these are, and the first few.
 fn some(places: &[Vec2]) -> String {
     format!("{} {:?}", places.len(), &places[..places.len().min(4)])
@@ -1076,6 +1108,25 @@ fn a_climbing_street_keeps_its_height_around_a_bend() {
             }
         }
         assert!(off.is_empty(), "{bend} deg, {lanes} lanes on: {} points off the street's height (along, across, by), e.g. {:?}", off.len(), &off[..off.len().min(6)]);
+    }
+}
+
+/// [r46-tables] Beside a climbing way everything lies at the height of the way there,
+/// also near the points of its profile and however far out (it was up to 5 cm off there,
+/// midway to the next point's height). A bend's inner corner, as near its one leg as
+/// the other, lies midway between them.
+#[test]
+fn what_lies_beside_a_climbing_way_has_its_height() {
+    let up = |s: f32| 10.0 + 0.1 * s;
+    let (points, z): (Vec<Vec2>, Vec<f32>) = (0..=20).map(|k| k as f32 * 2.0).map(|s| (Vec2::new(s, 0.0), up(s))).unzip();
+    for (s, o) in (0..=400).flat_map(|k| [-20.0f32, -11.7, -8.5, 0.0, 3.0, 14.0].map(|o| (k as f32 * 0.1, o))) {
+        let h = profile::profile_height(&points, &z, Vec2::new(s, o));
+        assert!((h - up(s)).abs() < 0.002, "{s} m along and {o} m out it is {} m off", h - up(s));
+    }
+    let (points, z) = ([Vec2::new(-40.0, 0.0), Vec2::ZERO, Vec2::new(0.0, 40.0)], [6.0, 10.0, 14.0]);
+    for (by, near) in [(Vec2::ZERO, 0.002), (Vec2::new(0.01, 0.0), 0.02), (Vec2::new(-0.01, 0.01), 0.02)] {
+        let h = profile::profile_height(&points, &z, Vec2::new(-10.0, 10.0) + by);
+        assert!((h - 10.0).abs() < near, "{by} from the inner corner: {h}");
     }
 }
 

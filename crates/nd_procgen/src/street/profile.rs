@@ -91,11 +91,13 @@ struct Nearest {
     height: f32,
     /// Which leg it is.
     leg: usize,
+    /// The point lies beside it, not past one of its ends.
+    beside: bool,
 }
 
 impl Default for Nearest {
     fn default() -> Self {
-        Self { distance: f32::INFINITY, height: 0.0, leg: 0 }
+        Self { distance: f32::INFINITY, height: 0.0, leg: 0, beside: false }
     }
 }
 
@@ -106,13 +108,19 @@ impl Nearest {
     /// rounding favored, the other one's edge began a whole step off.
     /// [r45-raised] Even a centimeter off the middle of a hairpin, where the
     /// far edge of a sidewalk lies 30 m back from the bend.
+    /// [r46-tables] But only legs it lies beside count as the two: on a straight
+    /// way, 10 m out from it, the end of the next leg is as near for a meter
+    /// around each point of the profile, and a steep street's sidewalk lay up
+    /// to 5 cm off its own height there.
     fn leg(&mut self, points: &[Vec2], z: &[f32], i: usize, p: Vec2) {
         let (t, q) = nd_sim::roads::project_on_segment(p, points[i], points[i + 1]);
-        let (d, h) = (q.distance(p), z[i] + (z[i + 1] - z[i]) * t);
-        if (d - self.distance).abs() < 0.05 {
-            *self = Self { distance: d.min(self.distance), height: (self.height + h) * 0.5, leg: self.leg };
-        } else if d < self.distance {
-            *self = Self { distance: d, height: h, leg: i };
+        let (d, h, along) = (q.distance(p), z[i] + (z[i + 1] - z[i]) * t, points[i + 1] - points[i]);
+        let this = Self { distance: d, height: h, leg: i, beside: (p - q).dot(along).abs() <= 0.02 * along.length() };
+        let as_near = (d - self.distance).abs() < 0.05;
+        if as_near && this.beside == self.beside {
+            *self = Self { distance: d.min(self.distance), height: (self.height + h) * 0.5, ..*self };
+        } else if if as_near { this.beside } else { d < self.distance } {
+            *self = this;
         }
     }
 }
