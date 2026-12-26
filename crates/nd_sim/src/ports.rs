@@ -758,7 +758,7 @@ impl Quay {
     }
 }
 
-/// [berthing] Metres before (and after) its place, or the end of the lane to
+/// [berthing] Meters before (and after) its place, or the end of the lane to
 /// it, over which a ship turns the way it will lie.
 pub const BERTH_TURN: f32 = 90.0;
 /// [r46-boats] The floating pontoon off a ferry pier's head: its length out

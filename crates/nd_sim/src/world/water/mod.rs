@@ -207,7 +207,7 @@ pub fn land_grade_label(spec: crate::roads::WaySpec) -> &'static str {
 /// [r4-hillside] The grade the built segment `s` keeps: the land grade of
 /// its kind (`land_grade`) on the land, its kind's structure grade
 /// (`way_grade`) where it is off the land (a deck, a tunnel, an end the
-/// player raised or sank, a motorway); a roundabout's ring is all but level.
+/// player raised or sank, a highway); a roundabout's ring is all but level.
 pub fn segment_grade(roads: &crate::roads::RoadNetwork, s: &crate::roads::Segment) -> f32 {
     // [r14-cliffs] A ring road (`RoadNetwork::is_ring_road`) climbs the land
     // as any street.

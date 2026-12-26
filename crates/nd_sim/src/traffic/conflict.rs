@@ -328,7 +328,7 @@ impl Traffic {
     }
 
     /// [r46-bends] The first vehicle that comes along `lane` and the pieces of the same
-    /// curve before it (`Lane::joint`), and how far it is from a line `ahead` metres past
+    /// curve before it (`Lane::joint`), and how far it is from a line `ahead` meters past
     /// the lane's end. (Only one lane back was looked at, 4 m of a curve before a junction:
     /// whoever came around it was seen when it was too late to stop for.)
     fn head_behind(&self, lane: LaneId, ahead: f32) -> Option<(CarId, f32)> {

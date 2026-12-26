@@ -594,7 +594,7 @@ pub(super) fn strip_clutter(g: &mut Geometry, len: f32, hw: f32, seed: u64, at: 
                     }
                     _ => {
                         // Bollards with lit tops at the kerb.
-                        // [r46-tables] (Each where there is a kerb.)
+                        // [r46-tables] (Each where there is a curb.)
                         for k in 0..3 {
                             let sk = s + k as f32 * 1.6;
                             let (q, _, _) = at(sk, side, hw + 0.45);

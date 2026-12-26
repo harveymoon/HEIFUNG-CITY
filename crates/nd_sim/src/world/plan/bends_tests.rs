@@ -161,7 +161,7 @@ fn a_road_back_to_its_start_is_a_loop() {
     let mut w = city();
     let id = lay(&mut w, &street(&[v(300.0, 300.0), v(460.0, 300.0), v(460.0, 460.0), v(300.0, 460.0), v(302.0, 303.0)], (1, 1)));
     w.try_implement().expect("built");
-    // (Its nodes: a point nearer than `SNAP_RADIUS` to the one before is laid onto that.)
+    // (Its nodes: two points laid near each other may be one.)
     let line = line(&w, id);
     let on: Vec<NodeId> = (0..w.roads.nodes.len() as u32).map(NodeId).filter(|&n| w.roads.street_degree(n) > 0 && crate::geom::distance_to_polyline(w.roads.node(n).pos, &line) < 1.0).collect();
     assert!(on.len() >= 12, "{} nodes", on.len());

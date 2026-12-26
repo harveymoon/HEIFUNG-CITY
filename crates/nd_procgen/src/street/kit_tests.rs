@@ -214,7 +214,7 @@ fn a_wall_pipe_lies_only_where_there_is_paving() {
     assert!(draw(&|s| s < 4.0).is_empty(), "no stump");
 }
 
-/// [r46-tables] Nothing a street kit puts along the walls or the kerb stands
+/// [r46-tables] Nothing a street kit puts along the walls or the curb stands
 /// in a street's lanes, at a fork or a crossing at any angle (big82 had the
 /// Walled Quarter's pipe over the asphalt at 52 places).
 #[test]
