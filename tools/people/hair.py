@@ -378,10 +378,11 @@ def shell(g, tilt, thick, line=SHORT, rows=ROWS, aside=0.0, parted=0.0, rough=0.
     return ids
 
 
-def locks(g, at, rows, many, length=3.0, wide=0.17, lift=0.05, where=None, off=(0.0, 0.0), drift=0.6, tip=0.0):
+def locks(g, at, rows, many, length=3.0, wide=0.17, lift=0.05, where=None, off=(0.0, 0.0), drift=0.6, tip=0.0, bends=4):
     """Loose locks over a shell: each starts at a random place of its grid and
     follows the strands for `length` rows, lifting off a little; past the edge
-    it goes on by itself, out and down by `off` a row."""
+    it goes on by itself, out and down by `off` a row. It is made of `bends`
+    pieces: hair that hangs needs fewer than hair that goes over a head."""
     rng, M = g.rng, AROUND
     mix, near, long, out, tone = g.all()
     idx, w, v = mix.idx, mix.w, g.kit.ref.v
@@ -392,7 +393,7 @@ def locks(g, at, rows, many, length=3.0, wide=0.17, lift=0.05, where=None, off=(
             break
         c, r = rng.uniform(0, M), rng.uniform(*rows)
         side = rng.normal() * drift
-        n = 5
+        n = bends + 1
         rows_, past = [], []
         for m in range(n):
             f = m / (n - 1)
@@ -405,20 +406,21 @@ def locks(g, at, rows, many, length=3.0, wide=0.17, lift=0.05, where=None, off=(
         p = np.array([(v[a] * b[:, None]).sum(0) + x + y for a, b, x, y, _, _ in rows_])
         o = np.array([x[4] for x in rows_])
         # (None over an ear.)
-        if (where is not None and not where(p[0])) or rows_[0][5] < 0.6 or min(x[5] for x in rows_[:4]) < 0.05:
+        if (where is not None and not where(p[0])) or rows_[0][5] < 0.6 or min(x[5] for x in rows_[: n - 1]) < 0.05:
             continue
         more = np.array([o[m] * (lift * (0.35 + m / (n - 1)) + off[0] * past[m]) - np.array([0, off[1] * past[m], 0]) for m in range(n)])
         p = p + more
         tan = unit(np.gradient(p, axis=0))
         s = unit(np.cross(tan, o))
-        half = wide * rng.uniform(0.7, 1.25) * np.array([0.40, 0.52, 0.50, 0.40, 0.16])
+        along = lambda x: np.interp(np.linspace(0, 1, n), np.linspace(0, 1, 5), x)
+        half = wide * rng.uniform(0.7, 1.25) * along([0.40, 0.52, 0.50, 0.40, 0.16])
         v0 = rng.uniform(0, 0.4)
         run = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]) * 0.1
         two = lambda i: np.repeat(np.array([x[i] for x in rows_]), 2, 0)
         hx = np.stack([-half, half], 1).reshape(-1, 1)
         uv = np.stack([LOCK_AT + np.sign(hx[:, 0]) * LOCK_HALF, v0 + np.repeat(run, 2)], 1)
         t = np.array([[2 * i, 2 * i + 1, 2 * i + 3] for i in range(n - 1)] + [[2 * i, 2 * i + 3, 2 * i + 2] for i in range(n - 1)])
-        a = g.add(mo.Mix(two(0), two(1)).pack(), two(2) + np.repeat(more, 2, 0) + np.repeat(s, 2, 0) * hx, two(3), np.repeat(o, 2, 0), np.repeat([0.75, 1.0, 0.9, 0.62, tip], 2))
+        a = g.add(mo.Mix(two(0), two(1)).pack(), two(2) + np.repeat(more, 2, 0) + np.repeat(s, 2, 0) * hx, two(3), np.repeat(o, 2, 0), np.repeat(along([0.75, 1.0, 0.9, 0.62, tip]), 2))
         g.loose.append((t + a, uv[t]))
         made += 1
 
@@ -551,8 +553,8 @@ def bob(kit, faces):
         return [(0.03, 0.30 * low, 1.0), (0.02 - 0.02 * back, 0.58 * low, 1.0), (-0.03 - 0.05 * back, 0.84 * low, 0.92), (-0.13 - 0.09 * back, 1.06 * low, 0.0)]
 
     at = shell(g, 6, _fringed, line=LONGER, aside=6, rough=0.20, thin=0.24, hang=ends, straight=0.92)
-    locks(g, at, (0.6, 5.0), 30, length=3.4, wide=0.19, lift=0.034, where=lambda p: p[1] > 7.95)
-    locks(g, at, (6.0, 9.0), 24, length=2.8, wide=0.20, lift=0.030, where=lambda p: p[2] < 0.9)
+    locks(g, at, (0.6, 5.0), 18, length=3.4, wide=0.21, lift=0.034, where=lambda p: p[1] > 7.95)
+    locks(g, at, (6.0, 9.0), 22, length=2.4, wide=0.22, lift=0.034, where=lambda p: p[2] < 0.9, bends=2)
     return g.done()
 
 
@@ -571,8 +573,8 @@ def long(kit, faces):
     g = Grow(kit, "hair_long", faces)
     # Parted from the hairline to the crown, a little to one side.
     at = shell(g, -20, _full, line=LONGER, aside=7, parted=34, rough=0.20, thin=0.24, hang=_long, straight=1.0, ends=0.30)
-    locks(g, at, (0.6, 5.0), 30, length=3.6, wide=0.19, lift=0.034, where=lambda p: p[1] > 7.95)
-    locks(g, at, (6.5, 11.0), 34, length=3.6, wide=0.24, lift=0.038, where=lambda p: p[2] < 0.9)
+    locks(g, at, (0.6, 5.0), 18, length=3.6, wide=0.21, lift=0.034, where=lambda p: p[1] > 7.95)
+    locks(g, at, (6.5, 11.5), 28, length=2.8, wide=0.26, lift=0.042, where=lambda p: p[2] < 0.9, bends=2)
     return g.done()
 
 
