@@ -40,15 +40,22 @@ pub enum When {
     Mid = 1,
 }
 
-/// Where a body is (not a number once they have left it), and the next one in
-/// its list: all that is looked at of most of them.
+/// Some bodies of one list: where each is and which it is in `Room::bodies`, and
+/// the next group of that list. Of most no more is looked at than where they are,
+/// and one line of memory holds that of the whole group. (With each body in a
+/// place by itself most of a search was waiting for the memory.)
 #[derive(Clone, Copy, Debug)]
-struct Place {
-    at: Vec2,
+#[repr(C, align(64))]
+struct Group {
     next: u32,
+    len: u32,
+    at: [Vec2; GROUP],
+    body: [u32; GROUP],
 }
 
-/// The rest of it.
+const GROUP: usize = 7;
+
+/// What takes up a spot of ground.
 #[derive(Clone, Copy, Debug)]
 struct Body {
     level: f32,
@@ -59,8 +66,11 @@ struct Body {
     yet: bool,
     /// Somebody on foot, or the middle of a bike.
     middle: bool,
+    /// `NOBODY` once they have left it.
     who: u64,
 }
+
+const NOBODY: u64 = u64::MAX;
 
 /// Everybody outdoors whose place this tick is settled: those who stand,
 /// from its start, and those who move, once they have. Not saved: filled
@@ -68,8 +78,7 @@ struct Body {
 #[derive(Clone, Debug, Default)]
 pub struct Room {
     lists: [Vec<u32>; 2],
-    places: Vec<Place>,
-    /// As many, in their order.
+    groups: Vec<Group>,
     bodies: Vec<Body>,
     /// Each citizen's bodies in `bodies`: the first, and how many.
     of: slotmap::SecondaryMap<CitizenId, (u32, u8)>,
@@ -221,7 +230,7 @@ impl Room {
             l.clear();
             l.resize(LISTS, NONE);
         }
-        self.places.clear();
+        self.groups.clear();
         self.bodies.clear();
         self.of.clear();
     }
@@ -232,8 +241,13 @@ impl Room {
         }
         let (x, y) = cell(at);
         let head = &mut self.lists[when as usize][list(x, y)];
-        let next = std::mem::replace(head, self.bodies.len() as u32);
-        self.places.push(Place { at, next });
+        if self.groups.get(*head as usize).is_none_or(|g| g.len as usize == GROUP) {
+            self.groups.push(Group { next: *head, len: 0, at: [Vec2::ZERO; GROUP], body: [0; GROUP] });
+            *head = self.groups.len() as u32 - 1;
+        }
+        let g = &mut self.groups[*head as usize];
+        let k = g.len as usize;
+        (g.at[k], g.body[k], g.len) = (at, self.bodies.len() as u32, g.len + 1);
         self.bodies.push(body);
     }
 
@@ -245,8 +259,8 @@ impl Room {
     }
 
     fn clear_away(&mut self, (first, n): (u32, u8)) {
-        for b in &mut self.places[first as usize..first as usize + n as usize] {
-            b.at = Vec2::NAN;
+        for b in &mut self.bodies[first as usize..first as usize + n as usize] {
+            b.who = NOBODY;
         }
     }
 
@@ -300,29 +314,42 @@ impl Room {
         }
     }
 
-    /// Every body but `me`'s within `reach` of `p` at `when`: where it is, and
-    /// how far off (squared).
-    fn each(&self, when: When, p: Vec2, level: f32, me: u64, reach: f32, mut f: impl FnMut(Vec2, &Body, f32)) {
+    /// Every body but `me`'s in the box `lo..hi` at `when` that is `near`: where
+    /// it is, the last one to come first.
+    fn in_box(&self, when: When, lo: Vec2, hi: Vec2, me: u64, near: impl Fn(Vec2) -> bool, mut f: impl FnMut(Vec2, &Body)) {
         let lists = &self.lists[when as usize];
         if lists.is_empty() {
             return;
         }
-        let ((x0, y0), (x1, y1)) = (cell(p - Vec2::splat(reach)), cell(p + Vec2::splat(reach)));
+        let ((x0, y0), (x1, y1)) = (cell(lo), cell(hi));
         for x in x0..=x1 {
             for y in y0..=y1 {
                 let mut k = lists[list(x, y)];
-                while let Some(q) = self.places.get(k as usize) {
-                    let d = q.at.distance_squared(p);
-                    if d < reach * reach {
-                        let b = &self.bodies[k as usize];
-                        if b.who != me && (b.level - level).abs() < LEVELS_APART {
-                            f(q.at, b, d);
+                while let Some(g) = self.groups.get(k as usize) {
+                    for i in (0..GROUP.min(g.len as usize)).rev() {
+                        // (A list has bodies of other cells too.)
+                        if near(g.at[i]) {
+                            let b = &self.bodies[g.body[i] as usize];
+                            if b.who != me && b.who != NOBODY {
+                                f(g.at[i], b);
+                            }
                         }
                     }
-                    k = q.next;
+                    k = g.next;
                 }
             }
         }
+    }
+
+    /// Every body but `me`'s within `reach` of `p` at `when`: where it is, and
+    /// how far off (squared).
+    fn each(&self, when: When, p: Vec2, level: f32, me: u64, reach: f32, mut f: impl FnMut(Vec2, &Body, f32)) {
+        let (r, off) = (Vec2::splat(reach), |at: Vec2| at.distance_squared(p));
+        self.in_box(when, p - r, p + r, me, |at| off(at) < reach * reach, |at, b| {
+            if (b.level - level).abs() < LEVELS_APART {
+                f(at, b, off(at));
+            }
+        });
     }
 
     /// How far the nearest body but `me` is from `p` at `when`: `reach` when
@@ -361,15 +388,9 @@ impl Room {
         off
     }
 
-    /// Among others, with no room for it, how far the middle of a bike at `at`
-    /// is from the nearest of theirs (or from somebody on foot) at the tick's
-    /// end, or from where one is that has still to ride: `reach` when nobody is
-    /// nearer. (By the room beside it every place in a full queue was as good as
-    /// the next, and a dozen stood on one point.)
-    pub fn among(&self, at: Vec2, level: f32, me: u64, reach: f32) -> f32 {
-        let mut best = reach * reach;
-        self.each(When::End, at, level, me, reach, |_, b, d| best = if b.middle { best.min(d) } else { best });
-        best.sqrt()
+    /// The others within `reach` of the places `me` looks at (`Among::nearest`).
+    pub fn among(&self, me: u64, reach: f32) -> Among<'_> {
+        Among { room: self, me, reach, lo: Vec2::INFINITY, hi: Vec2::NEG_INFINITY, others: Vec::new() }
     }
 
     /// Everybody but `me` within `reach` of `p` at `when`.
@@ -380,6 +401,42 @@ impl Room {
                 out.push(at);
             }
         });
+    }
+}
+
+/// Who is around the places of a rider's search, looked up once for those near
+/// each other: where they are, and at what level, in the box `lo..hi`.
+pub struct Among<'a> {
+    room: &'a Room,
+    me: u64,
+    reach: f32,
+    lo: Vec2,
+    hi: Vec2,
+    others: Vec<(Vec2, f32)>,
+}
+
+impl Among<'_> {
+    /// Among others, with no room for it, how far the middle of a bike at `at`
+    /// is from the nearest of theirs (or from somebody on foot) at the tick's
+    /// end, or from where one is that has still to ride: `reach` when nobody is
+    /// nearer. (By the room beside it every place in a full queue was as good as
+    /// the next, and a dozen stood on one point.) The search goes on from there
+    /// by `on`, in both places abreast.
+    pub fn nearest(&mut self, at: Vec2, level: f32, on: Vec2) -> f32 {
+        let r = Vec2::splat(self.reach);
+        if (at - r).cmplt(self.lo).any() || (at + r).cmpgt(self.hi).any() {
+            let wide = if on == Vec2::ZERO { r } else { r + Vec2::splat(crate::rider_pose::ABREAST) };
+            let (lo, hi) = (at.min(at + on) - wide, at.max(at + on) + wide);
+            (self.lo, self.hi) = (lo, hi);
+            self.others.clear();
+            self.room.in_box(When::End, lo, hi, self.me, |p| p.cmpge(lo).all() && p.cmple(hi).all(), |p, b| {
+                if b.middle {
+                    self.others.push((p, b.level));
+                }
+            });
+        }
+        let near = self.others.iter().filter(|o| (o.1 - level).abs() < LEVELS_APART).map(|o| o.0.distance_squared(at));
+        near.fold(self.reach * self.reach, f32::min).sqrt()
     }
 }
 
@@ -703,8 +760,16 @@ mod tests {
             assert_eq!(off == 0.0, free, "a bike's length behind or beside it, at ({x}, {y}): {off} m");
         }
         for (x, level, far) in [(0.5, 0.0, 0.5), (1.5, 0.0, 1.5), (4.0, 0.0, 1.8), (0.0, 3.0, 1.8)] {
-            let among = room.among(Vec2::new(x, 0.0), level, who(b), 1.8);
+            let among = room.among(who(b), 1.8).nearest(Vec2::new(x, 0.0), level, Vec2::ZERO);
             assert!((among - far).abs() < 1e-3, "at {x}, {level} up: {among} from the middle of the nearest bike, not {far}");
+        }
+        // Looked up once for the places along a way, both abreast, or afresh for each.
+        let mut along = room.among(who(b), 1.8);
+        for k in 0..20 {
+            for y in [0.0, 0.8] {
+                let at = Vec2::new(6.0 - 0.45 * k as f32, y);
+                assert_eq!(along.nearest(at, 0.0, Vec2::X * -3.6), room.among(who(b), 1.8).nearest(at, 0.0, Vec2::ZERO), "at {at}");
+            }
         }
         room.leave(a);
         assert!(room.free(Vec2::ZERO, 0.0, who(b)));

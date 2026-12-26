@@ -391,6 +391,9 @@ const BACK_OFF: f32 = 5.0 * FOLLOW_GAP;
 const CLOSE: f32 = 0.4;
 /// ...and goes to another place only for this much more.
 const MORE_ROOM: f32 = 0.2;
+/// [r45-crowd] Whoever stands that far from the others looks for a better place
+/// once in so many minutes.
+const LOOK_AROUND: u64 = 4;
 /// [r45-crowd] A rider slower than this stands, meters a tick.
 const STANDS: f32 = 0.5;
 
@@ -2668,17 +2671,17 @@ impl World {
             return found.or_else(|| how.stood.map(|slot| self.stay(id, path, (start, idx0), leg(idx0), length, heading, slot, feet)));
         }
         // (In no car and on nobody's place, however far back that is.)
-        let mut most: Option<(f32, Berth)> = None;
+        let (mut most, mut others) = (None, room.among(me, FOLLOW_GAP));
         let mut s = 0.0;
         while let Some((pos, i, h, _)) = place(s).filter(|z| past(z.1) && length - s > ON && (s <= GIVE_WAY || !roomy(&most))) {
             let (fwd, level) = (Vec2::from_angle(h), level(pos, i));
             for slot in [mine(i), 1 - mine(i)] {
-                let at = pos + crate::rider_pose::abreast(slot, fwd);
-                if slot != mine(i) && single(i) || in_a_car(at, fwd, level) {
+                if slot != mine(i) && single(i) {
                     continue;
                 }
-                let clear = room.among(at, level, me, FOLLOW_GAP);
-                if more_room(clear, &most) {
+                let at = pos + crate::rider_pose::abreast(slot, fwd);
+                let clear = others.nearest(at, level, -fwd * GIVE_WAY);
+                if more_room(clear, &most) && !in_a_car(at, fwd, level) {
                     most = Some((clear, Berth { back: s, pos, idx: i, heading: h, slot }));
                 }
             }
@@ -2693,6 +2696,8 @@ impl World {
     /// first free place back along their way (`BACK_OFF` at the most, and into
     /// no junction), or with none in among the others, where they are furthest
     /// (within `GIVE_WAY`, or as far back as it takes to be on nobody's place).
+    /// With `CLOSE` to the nearest they look for more room only now and then
+    /// (`LOOK_AROUND`): every minute, it was 7% of a tick in DC2's evening.
     /// Each place at its own level, as those who stand there are: looked for at
     /// the first one's, a place lower down a ramp was always free, and everybody
     /// took the same one.
@@ -2701,7 +2706,7 @@ impl World {
         let (me, room) = (crate::standing::who(id), &self.peds.room);
         let boxed = self.in_junction_box(at.0);
         let heights = Heights::new();
-        let mut most: Option<(f32, Berth)> = None;
+        let (mut most, mut others) = (None, room.among(me, FOLLOW_GAP));
         let (mut to, mut gone) = (at.0, 0.0);
         'way: for i in (0..=at.1).rev() {
             let from = i.checked_sub(1).map_or(to, |k| path[k]);
@@ -2739,7 +2744,12 @@ impl World {
                         }
                     }
                     if near(&most) {
-                        let clear = if in_a_car { 0.0 } else { room.among(at, level, me, FOLLOW_GAP) };
+                        // (Whom the first place is near is all that most look up.)
+                        let on = if gone + s == 0.0 { Vec2::ZERO } else { -fwd * GIVE_WAY };
+                        let clear = if in_a_car { 0.0 } else { others.nearest(at, level, on) };
+                        if gone + s == 0.0 && clear >= CLOSE && (self.clock.tick + me) % LOOK_AROUND != 0 {
+                            return berth;
+                        }
                         if more_room(clear, &most) {
                             most = Some((clear, berth));
                         }
@@ -2957,7 +2967,12 @@ impl World {
             r.held = 0;
             budget *= walk;
         } else if *idx < path.len() {
-            if r.held >= patience {
+            // [r45-crowd] Whoever has stood longer than any light keeps a queue
+            // standing looks for a place further on every minute. (Only one minute
+            // in ten there seldom was one: in DC2's evening riders stood on one
+            // spot for five hours while two hundred an hour rode past them.)
+            let long = r.stood_since > 0 && self.clock.tick.saturating_sub(r.stood_since) >= QUEUE_HEAD_TICKS;
+            if long || r.held >= patience {
                 // [r18-motion] Round it: into the other place abreast, for good.
                 if r.held == patience {
                     r.lane ^= 1;
