@@ -205,7 +205,12 @@ only cut where clothes leave it open: no file holds an unclothed body.
   (`press`). What hangs around both legs (a coat, a dress, a skirt) goes with neither
   thigh alone: `look.rs hang` gives its front to the one that leads and its back to the
   one that trails (`pose::LEAD`, `pose::TAIL`), at every step anew, so no leg comes out
-  through a back hem (test `a_hem_goes_with_both_legs`).
+  through a back hem (test `a_hem_goes_with_both_legs`). And hair that hangs down
+  behind lies on what is worn: `look.rs lay` looks at both from behind, centimeter by
+  centimeter (`Behind`), and moves the hair out over a coat, its collar or a lowered hood,
+  from where it goes with the back and sees as much of the sky as the back does (test
+  `long_hair_lies_on_what_they_wear`; drawn on the bare body it was inside anything thicker
+  than a T-shirt, came out of its back again, and had the shade of the inside of a coat).
   `person::posed(key, level, act)` bakes a pose into a plain mesh: a
   driver is
   `posed(&key, Level::Near, &Act { doing: Doing::Drive(wheel), ..default() })`
