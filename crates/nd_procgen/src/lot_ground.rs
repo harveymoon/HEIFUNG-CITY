@@ -931,6 +931,11 @@ pub fn lot_ground_cells(palette: &Palette, probe: &TerrainProbe, side: f32) -> V
     })
 }
 
+/// How far a promenade's coping goes down behind the sidewalk's edge, m: the
+/// edge of the lot and that of the sidewalk are not one line to the
+/// centimeter, and through what is left between them one sees its side.
+const COPING_FOOT: f32 = 0.4;
+
 /// [r19-fix3] A beach's promenade wall along its street edge `a`-`b`, each
 /// with the top of the sidewalk there: a straight face from the sand `f` up
 /// to the sidewalk, and a coping along its top, open at the lot's `door`
@@ -952,10 +957,19 @@ fn promenade_wall(walls: &mut MeshData, a: (Vec2, f32), b: (Vec2, f32), door: Op
         if door.is_some() && k == 1 {
             continue;
         }
-        // The coping: a lip a little proud of the sidewalk.
+        // The coping: a lip a little proud of the sidewalk. ([r46-fix] Closed
+        // on every side, and toward the street down behind the sidewalk's
+        // edge: with a top and a face to the beach alone it hung in the air
+        // beside the sidewalk, the bare ground in sight under it.)
         let (c0, c1) = (p + inward * 0.3, q + inward * 0.3);
         walls.quad_facing([v(p, y0 + 0.1), v(q, y1 + 0.1), v(c1, y1 + 0.1), v(c0, y0 + 0.1)], Vec3::Y, col);
+        walls.quad_facing([v(p, y0), v(q, y1), v(c1, y1), v(c0, y0)], -Vec3::Y, col);
         walls.quad_facing([v(c0, y0), v(c1, y1), v(c1, y1 + 0.1), v(c0, y0 + 0.1)], out, col);
+        walls.quad_facing([v(p, y0 - COPING_FOOT), v(q, y1 - COPING_FOOT), v(q, y1 + 0.1), v(p, y0 + 0.1)], -out, col);
+        let along = Vec3::new(dir.x, 0.0, dir.y);
+        for (e, c, y, k) in [(p, c0, y0, -1.0), (q, c1, y1, 1.0)] {
+            walls.quad_facing([v(e, y), v(c, y), v(c, y + 0.1), v(e, y + 0.1)], along * k, col);
+        }
     }
 }
 
@@ -1747,12 +1761,22 @@ mod tests {
         let mut walls = MeshData::default();
         promenade_wall(&mut walls, (a, 3.6), (b, 3.8), Some((door, 3.7)), 1.2, inward, [0.5; 4]);
         // The face, all along: on the edge line, from the sand to the sidewalk.
-        let along = |x: f32, y: f32| walls.positions.chunks_exact(4).any(|q| {
+        let on_line = |x: f32, y: f32, out: f32| walls.positions.chunks_exact(4).zip(walls.normals.chunks_exact(4)).any(|(q, n)| {
             let (lo, hi) = (q.iter().map(|p| p[0]).fold(f32::MAX, f32::min), q.iter().map(|p| p[0]).fold(f32::MIN, f32::max));
             let (y0, y1) = (q.iter().map(|p| p[1]).fold(f32::MAX, f32::min), q.iter().map(|p| p[1]).fold(f32::MIN, f32::max));
-            q.iter().all(|p| p[2].abs() < 1e-4) && lo <= x && hi >= x && y0 <= y && y1 >= y
+            n[0][2] * out > 0.9 && q.iter().all(|p| p[2].abs() < 1e-4) && lo <= x && hi >= x && y0 <= y && y1 >= y
         });
+        let along = |x: f32, y: f32| on_line(x, y, -1.0);
         assert!((0..=60).all(|x| along(x as f32, 1.25) && along(x as f32, 3.55)));
+        // [r46-fix] And the coping's side to the street, from behind the
+        // sidewalk's edge up to its top, but for the door.
+        for x in 0..=60 {
+            let x = x as f32;
+            let top = 3.6 + 0.2 * x / 60.0;
+            assert_eq!(on_line(x, top - 0.3, 1.0) && on_line(x, top + 0.09, 1.0), (x - 30.0).abs() > 1.2, "under the coping one sees the ground at {x}");
+        }
+        let closed = |x: f32| walls.positions.chunks_exact(4).zip(walls.normals.chunks_exact(4)).any(|(q, n)| n[0][0].abs() > 0.9 && q.iter().all(|p| (p[0] - x).abs() < 1e-3));
+        assert!([0.0, 28.8, 31.2, 60.0].into_iter().all(closed), "its ends are open");
         let coped = |x: f32| walls.positions.chunks_exact(4).any(|q| q.iter().all(|p| p[1] > 3.69 && p[1] < 3.91) && q.iter().any(|p| p[0] <= x) && q.iter().any(|p| p[0] >= x));
         assert!(coped(10.0) && coped(50.0) && coped(28.0) && !coped(30.0), "a gap in the coping at the door");
         // The steps: a tread wherever someone on them stands.
