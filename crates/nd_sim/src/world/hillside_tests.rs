@@ -417,9 +417,9 @@ fn deep_plots_on_a_steep_hillside_step_onto_two_pads() {
 /// [r14-cliffs] Harvey's Neon Market (day-81 city): a 240 m roundabout laid
 /// round a hill was held to a structure's 7% from its lowest point, so it,
 /// the lots on it and the streets off it were dug up to 64 m into the hill.
-/// A ring road follows the land like any street of its lanes; a compact
-/// roundabout lies level, [r46-tables] on a hill as well, and so do the ends of
-/// the streets that meet it.
+/// A ring road follows the land like any street of its lanes, [r46-tables] but
+/// by its junctions, which are level; a compact roundabout lies level, on a hill
+/// as well, and so do the ends of the streets that meet it.
 #[test]
 fn a_ring_road_round_a_hill_follows_it() {
     let mut w = hilly_world();
@@ -430,17 +430,26 @@ fn a_ring_road_round_a_hill_follows_it() {
     w.implement();
     let ring: Vec<SegmentId> = w.roads.alive_segments().filter(|(_, s)| s.ring).map(|(id, _)| id).collect();
     assert!(ring.len() >= 8, "the ring's pieces ({})", ring.len());
-    let mut worst = 0.0f32;
+    let junctions: Vec<Vec2> = w.roads.nodes.iter().enumerate().filter(|(k, _)| w.roads.street_degree(NodeId(*k as u32)) >= 3).map(|(_, n)| n.pos).collect();
+    assert!(junctions.len() >= 2, "where the street comes in and goes out");
+    let (mut far, mut near, mut on_it) = (0.0f32, 0.0f32, 0);
     for sid in ring {
         assert!(w.roads.is_ring_road(w.roads.segment(sid)));
         let (a, b) = w.roads.segment_points(sid);
         for t in [0.0f32, 0.5, 1.0] {
-            worst = worst.max((w.road_height(sid, t) - natural(&w, a.lerp(b, t))).abs());
+            let p = a.lerp(b, t);
+            let off = (w.road_height(sid, t) - natural(&w, p)).abs();
+            if junctions.iter().all(|j| j.distance(p) > 75.0) {
+                (far, on_it) = (far.max(off), on_it + 1);
+            } else {
+                near = near.max(off);
+            }
         }
     }
     // The land climbs 40 m across the ring: at 7% from its foot the far
     // side stood 20 m and more under the hill.
-    assert!(worst < 1.0, "the ring road lies on the hill ({worst:.1} m off it)");
+    assert!(on_it >= 8 && far < 1.0, "the ring road lies on the hill ({far:.1} m off it, at {on_it} places)");
+    assert!(near < 5.0, "and by its junctions as far off as they are level ({near:.1} m)");
     // A compact roundabout is still a roundabout.
     let mut v = hilly_world();
     let at = dry_spot(&v);

@@ -488,11 +488,12 @@ impl World {
         Ok(id)
     }
 
-    /// The lot an airport stands on: its whole footprint, fronting the
-    /// nearest street along its landside (normally its forecourt road).
+    /// The lot an airport stands on: its whole footprint (less what a street
+    /// widened along it took), fronting the nearest street along its landside
+    /// (normally its forecourt road).
     pub(in crate::world) fn airport_lot(&self, aid: AirportId) -> Option<Lot> {
         let a = &self.airports.airports[aid];
-        let corners = a.corners();
+        let corners = crate::zoning::beside_the_streets(a.corners(), &self.roads);
         let probe = a.front_mid() + a.across() * rail::ROAD_GAP;
         let (front_segment, front_t, car_point) = self.roads.nearest_street(probe)?;
         if car_point.distance(probe) > 60.0 {

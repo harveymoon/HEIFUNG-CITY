@@ -119,14 +119,19 @@ fn by_hand(rest: &[(Vec2, f32)]) -> (RoadNetwork, Vec<f32>, NodeId) {
     (roads, z, n)
 }
 
-/// `Town::settle` for it on flat land: the heights along the exit.
-fn laid(roads: &RoadNetwork, z: &mut Vec<f32>, n: NodeId) -> Vec<(f32, Vec2, f32)> {
+/// `Town::settle` for it on flat land.
+fn settled(roads: &RoadNetwork, z: &mut [f32]) -> super::way_ends::Inner {
     let land = flat_world().landscape;
     let crossings = roads.grade_crossings();
     let to_clear: Vec<_> = crossings.iter().map(|c| (c, 4.5)).collect();
     let least = vec![f32::NEG_INFINITY; z.len()];
+    Town { land: &land, roads, least: &least, floor: 0.0, crossings: &to_clear }.settle(z, None)
+}
+
+/// The heights along the exit then.
+fn laid(roads: &RoadNetwork, z: &mut Vec<f32>, n: NodeId) -> Vec<(f32, Vec2, f32)> {
     let ends: Vec<(usize, f32)> = z.iter().copied().enumerate().filter(|&(k, _)| roads.street_degree(NodeId(k as u32)) != 2).collect();
-    let inner = Town { land: &land, roads, least: &least, floor: 0.0, crossings: &to_clear }.settle(z, None);
+    let inner = settled(roads, z);
     for (k, was) in ends {
         assert_eq!(z[k], was, "a junction or an end stays where it is");
     }
@@ -185,16 +190,24 @@ fn a_ramp_that_joins_a_street_at_a_sharp_angle_lies_beside_it() {
     let z0 = |p: Vec2| rest.iter().find(|r| r.0.distance(p) < 0.5).map_or(if p.y > 100.0 { if p.x > end.x { 18.0 } else { street(p) } } else { 20.0 + 0.05 * p.x }, |r| r.1);
     let mut z: Vec<f32> = roads.nodes.iter().map(|n| z0(n.pos)).collect();
     let n = roads.node_near(Vec2::ZERO, 0.5).unwrap();
+    // [r46-tables] The street as it is laid itself: level by the junction, and
+    // on its own heights again further on.
+    let junction = roads.node_near(end, 0.5).unwrap();
+    let sid = roads.streets_at(junction).find(|&s| roads.away_dir(s, junction).dot((far - end).normalize()) > 0.999).expect("the street");
+    let (inner, seg) = (settled(&roads, &mut z.clone()), roads.segment(sid));
+    let height = |t: f32| crate::landscape::height_between(z0(roads.node(seg.a).pos), inner.get(&sid).map_or(&[], |v| v.as_slice()), z0(roads.node(seg.b).pos), t);
     let way = laid(&roads, &mut z, n);
-    let mut beside = 0;
+    let (mut beside, mut climbs) = (0, 0.0f32);
     for (s, p, z) in &way {
-        let (_, q) = project_on_segment(*p, far, end);
+        let (a, b) = roads.segment_points(sid);
+        let (t, q) = project_on_segment(*p, a, b);
         if q.distance(*p) < 3.5 + RAMP {
             beside += 1;
-            assert!((z - street(q)).abs() < 0.06, "{s:.0} m along at {p:?}: {:+.2} m off the street", z - street(q));
+            climbs = climbs.max(height(t) - 18.0);
+            assert!((z - height(t)).abs() < 0.06, "{s:.0} m along at {p:?}: {:+.2} m off the street", z - height(t));
         }
     }
-    assert!(beside > 12, "{beside} m beside it");
+    assert!(beside > 12 && climbs > 0.1, "{beside} m beside it, where it climbs {climbs:.2} m");
 }
 
 /// The line drawn taut between what it must pass over and under.

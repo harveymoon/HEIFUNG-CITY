@@ -1527,10 +1527,35 @@ pub(super) fn gore_z<'c>(cx: &'c StreetCtx, node: NodeId, gl: &'c GoreLines, ram
     }
 }
 
-/// The middle and the edge of a junction's pad: the polygon through the arms'
-/// mouths and the corners' curb lines (`junction::pad_outline`), each point at
-/// the height of the road beside it, over the node's own.
-pub(super) fn pad_ring(cx: &StreetCtx, nid: NodeId, node: &nd_sim::roads::Node, arms: &[Mouth]) -> Option<(Vec3, Vec<Vec3>)> {
+/// A junction's pad: its middle, and lines around that from the inside out, each
+/// of as many points, the last of them its edge.
+pub(super) struct Pad {
+    pub middle: Vec3,
+    pub rings: Vec<Vec<Vec3>>,
+}
+
+impl Pad {
+    pub fn edge(&self) -> &[Vec3] {
+        &self.rings[self.rings.len() - 1]
+    }
+
+    /// The triangles it is made of.
+    pub fn faces(&self) -> Vec<[Vec3; 3]> {
+        let n = self.edge().len();
+        let mut out = Vec::with_capacity(n * (self.rings.len() * 2 - 1));
+        for k in 0..n {
+            let j = (k + 1) % n;
+            out.push([self.middle, self.rings[0][k], self.rings[0][j]]);
+            out.extend(self.rings.windows(2).flat_map(|w| [[w[0][k], w[1][k], w[1][j]], [w[0][k], w[1][j], w[0][j]]]));
+        }
+        out
+    }
+}
+
+/// The shape of a junction's pad: the polygon through the arms' mouths and the
+/// corners' curb lines (`junction::pad_outline`), each point at the height of
+/// the road beside it, over the node's own.
+pub(super) fn pad_shape(cx: &StreetCtx, nid: NodeId, node: &nd_sim::roads::Node, arms: &[Mouth]) -> Option<Pad> {
     let i = nid.0;
     let node_corners = cx.corners.by_node.get(&i);
     let corner_of = |sa: SegmentId, sb: SegmentId| node_corners.into_iter().flatten().find(|c| c.arms[0].2 == sa && c.arms[1].2 == sb && !c.pad.is_empty());
@@ -1540,61 +1565,100 @@ pub(super) fn pad_ring(cx: &StreetCtx, nid: NodeId, node: &nd_sim::roads::Node, 
         return None;
     }
     let z0 = cx.node_z(nid);
+    // How far the road stands over the node at `p`, between two arms (or beside
+    // one, both the same).
+    let rise = |two: [usize; 2], p: Vec2| match two.map(|k| cx.arm_run.get(&(i, arms[k].seg.0))) {
+        [Some(&ra), Some(&rb)] if !cx.lifts.is_empty() => cx.between_arms(nid, [ra, rb], p) - z0,
+        _ => 0.0,
+    };
     let local = |pp: &junction::PadPoint| {
-        if cx.lifts.is_empty() {
-            return 0.0;
-        }
         let [a, b] = pp.arms.map(|k| arms[k].seg);
-        if let Some(c) = corner_of(a, b).filter(|_| a != b) {
+        match corner_of(a, b).filter(|_| a != b && !cx.lifts.is_empty()) {
             // The corner's own apron or its curb starts here: at its height.
-            return cx.corner_z(nid, c)(pp.p) - z0;
-        }
-        // (Beside one arm, both are the same.)
-        match [a, b].map(|s| cx.arm_run.get(&(i, s.0))) {
-            [Some(&ra), Some(&rb)] => cx.between_arms(nid, [ra, rb], pp.p) - z0,
-            _ => 0.0,
+            Some(c) => cx.corner_z(nid, c)(pp.p) - z0,
+            None => rise(pp.arms, pp.p),
         }
     };
-    let at = |pp: &junction::PadPoint| Vec3::new(pp.p.x, ASPHALT_Y + 0.01 + local(pp), pp.p.y);
+    const TOP: f32 = ASPHALT_Y + 0.01;
+    let at = |pp: &junction::PadPoint| Vec3::new(pp.p.x, TOP + local(pp), pp.p.y);
+    // The points of its edge, and the arms each is between.
     let mut ring: Vec<Vec3> = Vec::with_capacity(outline.len());
+    let mut beside: Vec<[usize; 2]> = Vec::with_capacity(outline.len());
     for (p, q) in outline.iter().zip(outline.iter().cycle().skip(1)) {
         let (a, b) = (at(p), at(q));
         ring.push(a);
+        beside.push(p.arms);
         // [r44-bends] From one arm to the next the pad's edge follows the two
         // on a slope: straight between the mouths of a ring's pieces on a
         // crest, the asphalt dipped more than a meter under the road there.
-        let arms = [p.arms[1], q.arms[0]];
+        let two = [p.arms[1], q.arms[0]];
         // (Not across a mouth, nor from point to point of one curb.)
         if cx.lifts.is_empty() || p.arms == q.arms {
             continue;
         }
         let n = (p.p.distance(q.p) / 1.5).ceil() as usize;
-        let between: Vec<Vec3> = (1..n).map(|k| at(&junction::PadPoint { p: p.p.lerp(q.p, k as f32 / n as f32), arms })).collect();
+        let between: Vec<Vec3> = (1..n).map(|k| at(&junction::PadPoint { p: p.p.lerp(q.p, k as f32 / n as f32), arms: two })).collect();
         if between.iter().enumerate().any(|(k, c)| (c.y - a.y - (b.y - a.y) * (k + 1) as f32 / n as f32).abs() > 0.03) {
+            beside.resize(beside.len() + between.len(), two);
             ring.extend(between);
         }
     }
-    Some((Vec3::new(node.pos.x, ASPHALT_Y + 0.01, node.pos.y), ring))
+    // [r46-tables] And between the middle and its edge: where two streets part
+    // at a narrow angle the pad is 40 m long, level as far as the crosswalks and
+    // falling away with its arms from there. (Straight from the middle to its
+    // edge, the asphalt lay up to 1.3 m under the street people drive on.) In as
+    // few steps as follow every arm to 3 cm.
+    const FINE: usize = 24;
+    let far = |k: usize| Vec2::new(ring[k].x, ring[k].z);
+    let heights: Vec<[f32; FINE + 1]> = if ring.iter().all(|p| (p.y - TOP).abs() < 0.03) {
+        Vec::new()
+    } else {
+        let along = |k: usize| {
+            let off = ring[k].y - TOP - rise(beside[k], far(k));
+            std::array::from_fn(|s| {
+                let t = s as f32 / FINE as f32;
+                TOP + rise(beside[k], node.pos.lerp(far(k), t)) + off * t
+            })
+        };
+        (0..ring.len()).map(along).collect()
+    };
+    let follows = |steps: usize| {
+        let len = FINE / steps;
+        heights.iter().all(|h| h.chunks_exact(len).enumerate().all(|(j, part)| part.iter().enumerate().all(|(s, y)| (part[0] + (h[(j + 1) * len] - part[0]) * s as f32 / len as f32 - y).abs() < 0.03)))
+    };
+    let steps = [1, 2, 3, 4, 6, 8, 12].into_iter().find(|&n| follows(n)).unwrap_or(FINE);
+    let mut rings: Vec<Vec<Vec3>> = (1..steps)
+        .map(|j| {
+            let p = |k: usize| node.pos.lerp(far(k), j as f32 / steps as f32);
+            (0..ring.len()).map(|k| Vec3::new(p(k).x, heights[k][j * FINE / steps], p(k).y)).collect()
+        })
+        .collect();
+    rings.push(ring);
+    Some(Pad { middle: Vec3::new(node.pos.x, TOP, node.pos.y), rings })
 }
 
-/// A junction's pad (`pad_ring`; the node pass adds the node's height), worn
+/// A junction's pad (`pad_shape`; the node pass adds the node's height), worn
 /// like the corners at a cheap junction.
 pub(super) fn draw_pad(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_sim::roads::Node, arms: &[Mouth]) {
     let i = nid.0;
-    let Some((center, ring)) = pad_ring(cx, nid, node, arms) else { return };
+    let Some(pad) = pad_shape(cx, nid, node, arms) else { return };
     let worn = cx.node_worn(i);
     let (v, ix) = (g.get(Asphalt).positions.len(), g.get(Asphalt).indices.len());
     let asphalt_c = cx.asphalt_node(i);
-    g.part(Asphalt).ground_fan(center, &ring, asphalt_c);
+    g.part(Asphalt).ground_fan(pad.middle, &pad.rings[0], asphalt_c);
+    for w in pad.rings.windows(2) {
+        g.part(Asphalt).ground_band(&w[0], &w[1], asphalt_c);
+    }
     // [r44-bends] Where the curbs of two arms meet at different heights the
     // asphalt steps between them, along the line from the node to that corner.
     // The fan has the upright piece face one way only: from the other side
     // one looked through it at the sky.
-    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-        if (a.y - b.y).abs() > (a.x - b.x).hypot(a.z - b.z).max(0.02) {
-            let across = (*a - center).cross(Vec3::Y);
-            for side in [across, -across] {
-                g.part(Asphalt).tri_facing(center, *a, *b, side, asphalt_c);
+    for [a, b, c] in pad.faces() {
+        let n = (b - a).cross(c - a);
+        let step = a.y.max(b.y).max(c.y) - a.y.min(b.y).min(c.y);
+        if step > 0.02 && n.y.abs() < 0.7 * n.length() {
+            for side in [n, -n] {
+                g.part(Asphalt).tri_facing(a, b, c, side, asphalt_c);
             }
         }
     }
@@ -1604,6 +1668,7 @@ pub(super) fn draw_pad(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_
     // ground showed through. A skirt of asphalt hangs from the pad's edge
     // down past any such step (hidden on the flat, where there is none).
     if !cx.lifts.is_empty() {
+        let ring = pad.edge();
         let n = ring.len();
         let c = Vec3::new(node.pos.x, 0.0, node.pos.y);
         for k in 0..n {

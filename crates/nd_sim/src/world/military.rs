@@ -270,21 +270,23 @@ impl World {
         self.base_lot_for(self.military.base.as_ref()?)
     }
 
-    /// The lot `base` would stand on (`base_lot`), for a base not yet set.
+    /// The lot `base` would stand on (`base_lot`), for a base not yet set:
+    /// less what a street widened along it took.
     fn base_lot_for(&self, base: &Base) -> Option<Lot> {
-        let corners = base.corners();
+        let corners = crate::zoning::beside_the_streets(base.corners(), &self.roads);
         let probe = base.front - base.back() * 2.0;
         let (front_segment, front_t, car_point) = self.roads.nearest_street(probe)?;
         if car_point.distance(probe) > 40.0 {
             return None;
         }
         let half = base.size().0 * 0.5;
+        let gate = corners.iter().map(|c| base.local(*c).y).fold(f32::MAX, f32::min);
         Some(Lot {
             zone: ZoneId::default(),
             land_use: LandUse::Civic,
             polygon: corners.to_vec(),
             corners,
-            front_edge: [base.world(Vec2::new(-half, 0.0)), base.world(Vec2::new(half, 0.0))],
+            front_edge: [base.world(Vec2::new(-half, gate)), base.world(Vec2::new(half, gate))],
             center: base.center(),
             front_dir: -base.back(),
             front_segment,

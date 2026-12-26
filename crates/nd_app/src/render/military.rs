@@ -85,7 +85,9 @@ impl Frame<'_> {
 
 /// The base's ground, fence and buildings (the vehicles home are drawn
 /// apart, `bay_vehicle`).
-fn base_geometry(b: &Base, h: f32, pal: &nd_procgen::Palette) -> Geometry {
+/// `gate`: how far back its gate side stands, where a street widened along it
+/// has taken a strip (its lot is that much less deep).
+fn base_geometry(b: &Base, gate: f32, h: f32, pal: &nd_procgen::Palette) -> Geometry {
     let f = Frame { b, h, yaw: b.along.y.atan2(b.along.x) };
     let mut g = Geometry::default();
     let (wd, dp) = b.size();
@@ -94,8 +96,8 @@ fn base_geometry(b: &Base, h: f32, pal: &nd_procgen::Palette) -> Geometry {
     use rand::Rng;
     // The ground: worn grass and packed earth, the inner roads.
     let ground = [pal.foliage_dry[0] * 0.6 + pal.dirt[0] * 0.4, pal.foliage_dry[1] * 0.6 + pal.dirt[1] * 0.4, pal.foliage_dry[2] * 0.6 + pal.dirt[2] * 0.4, 1.0];
-    f.flat(g.part(Surface::Dirt), 0.0, dp * 0.5, wd, dp, 0.03, ground);
-    f.flat(g.part(Surface::Asphalt), 0.0, dp * 0.5, 8.0, dp - 6.0, 0.05, TARMAC);
+    f.flat(g.part(Surface::Dirt), 0.0, (dp + gate) * 0.5, wd, dp - gate, 0.03, ground);
+    f.flat(g.part(Surface::Asphalt), 0.0, (dp + gate) * 0.5, 8.0, dp - gate - 6.0, 0.05, TARMAC);
     f.flat(g.part(Surface::Asphalt), 0.0, dp - 62.0, wd - 30.0, 8.0, 0.05, TARMAC);
     f.flat(g.part(Surface::Asphalt), 0.0, 22.0, wd - 30.0, 7.0, 0.05, TARMAC);
     // The fence: posts every 3 m, chain-link panels, a barbed-wire top,
@@ -108,7 +110,7 @@ fn base_geometry(b: &Base, h: f32, pal: &nd_procgen::Palette) -> Geometry {
         let turn = d.y.atan2(d.x);
         for i in 0..=n {
             let p = a + d * (len * i as f32 / n as f32);
-            if p.y < 1.0 && p.x.abs() < 9.0 {
+            if p.y < gate + 1.5 && p.x.abs() < 9.0 {
                 continue;
             }
             f.bx(g.part(Surface::Metal), p.x, p.y, 0.0, 0.08, 0.08, 2.9, STEEL);
@@ -123,7 +125,7 @@ fn base_geometry(b: &Base, h: f32, pal: &nd_procgen::Palette) -> Geometry {
             let t1 = (t + 3.0).min(len);
             let (p0, p1) = (a + d * t, a + d * t1);
             let mid = (p0 + p1) * 0.5;
-            if !(mid.y < 1.0 && mid.x.abs() < 9.0) {
+            if !(mid.y < gate + 1.5 && mid.x.abs() < 9.0) {
                 f.bx_turned(g.part(Surface::Metal), mid.x, mid.y, 0.05, t1 - t, 0.03, 2.4, turn, FENCE);
                 f.bx_turned(g.part(Surface::Metal), mid.x, mid.y, 2.6, t1 - t, 0.06, 0.06, turn, RUSTY);
                 f.bx_turned(g.part(Surface::Metal), mid.x, mid.y, 2.85, t1 - t, 0.06, 0.06, turn, RUSTY);
@@ -131,7 +133,7 @@ fn base_geometry(b: &Base, h: f32, pal: &nd_procgen::Palette) -> Geometry {
             t = t1;
         }
     };
-    let (hx, d0) = (wd * 0.5 - 1.0, 1.0);
+    let (hx, d0) = (wd * 0.5 - 1.0, gate + 1.0);
     fence(&mut g, -hx, d0, hx, d0);
     fence(&mut g, hx, d0, hx, dp - 1.0);
     fence(&mut g, hx, dp - 1.0, -hx, dp - 1.0);
@@ -339,17 +341,18 @@ pub(super) fn sync_military(
         return;
     };
     let pad_h = b.lot.map(|l| w.lot_pad(l)).unwrap_or(0.0);
+    let gate = b.lot.and_then(|l| w.lots.get(l)).map_or(0.0, |l| b.local(l.front_edge[0]).y);
     let open = b.building.is_some_and(|x| w.buildings.get(x).is_some_and(|y| y.operating()));
     let key = {
         let mut h = DefaultHasher::new();
-        (b.step, b.front.x.to_bits(), b.front.y.to_bits(), pad_h.to_bits(), open, b.lot).hash(&mut h);
+        (b.step, b.front.x.to_bits(), b.front.y.to_bits(), pad_h.to_bits(), gate.to_bits(), open, b.lot).hash(&mut h);
         h.finish() | 1
     };
     if st.key != key || sim.full_rebuild {
         for e in st.ents.drain(..).chain(st.bays.drain(..).flatten()) {
             commands.entity(e).despawn();
         }
-        let g = base_geometry(b, pad_h, &assets.palette);
+        let g = base_geometry(b, gate, pad_h, &assets.palette);
         for (s, m) in g.iter() {
             if m.is_empty() {
                 continue;
@@ -440,6 +443,26 @@ pub(super) fn sync_military(
                 tf.scale = Vec3::ONE;
                 v.set_if_neq(Visibility::Visible);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [r46-tables] The fence leaves the gate open, wherever the gate side
+    /// stands (it was tested against the very line the fence ran on, and the
+    /// chain-link ran across the road into the base).
+    #[test]
+    fn the_fence_is_open_at_the_gate() {
+        let b = Base::new("Camp Test".into(), SVec2::ZERO, SVec2::X, 0);
+        for back in [0.0f32, 4.1] {
+            let g = base_geometry(&b, back, 0.0, &nd_procgen::Palette::default());
+            let fence = g.get(Surface::Metal);
+            let on_front: Vec<f32> = fence.positions.iter().map(|p| (b.local(SVec2::new(p[0], p[2])), p[1])).filter(|(p, h)| (p.y - back - 1.0).abs() < 0.3 && *h < 3.0).map(|(p, _)| p.x).collect();
+            assert!(on_front.iter().any(|x| *x > 20.0) && on_front.iter().any(|x| *x < -20.0), "a fence on both sides of the gate");
+            assert!(on_front.iter().all(|x| x.abs() > 7.0), "the fence runs across the gate");
         }
     }
 }

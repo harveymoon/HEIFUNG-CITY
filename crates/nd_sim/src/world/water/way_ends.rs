@@ -466,29 +466,42 @@ impl Town<'_> {
             }
             most
         };
-        // How far a street that lies on its hosts for so long is off its own
-        // heights at `s`: past them that fades out evenly, in the room it has up to
-        // the next point given.
         let own = |s: f32| {
             let i = piece_at(s);
             as_drawn(i, ((s - starts[i]) / way[i].len.max(0.01)).clamp(0.0, 1.0))
         };
         let room = |lie: [f32; 2], k: usize| (1..way.len()).filter(|&j| held[j]).map(|j| from_end(k, starts[j])).filter(|d| *d > lie[k]).fold(len - lie[1 - k], f32::min) - lie[k];
-        let off = |lie: [f32; 2], s: f32| -> f32 {
+        // How far a street that lies on its hosts for so long is off its own
+        // heights where it leaves each of them, and over how much of its way that
+        // fades out, evenly, in the room it has up to the next point given. Where
+        // one end is too low and the other too high and there is no room for one
+        // after the other (a short block up a hill) both take all there is between
+        // them: where they overlapped it got steeper by both.
+        let fade = |lie: [f32; 2]| -> [(f32, f32); 2] {
+            let there = [0, 1].map(|k| if lie[k] > 0.0 { on(k, lie[k]) - own(from_end(k, lie[k])) } else { 0.0 });
+            let (rooms, all) = ([0, 1].map(|k| room(lie, k)), len - lie[0] - lie[1]);
+            let both = there[0] * there[1] < 0.0 && rooms[0] > all - 0.1 && (there[0].abs() + there[1].abs()) / GENTLY > all;
+            [0, 1].map(|k| (there[k], if both { all } else { (there[k].abs() / GENTLY).max(3.0 * ROUNDED).min(rooms[k]) }.max(0.1)))
+        };
+        // And how far at `s`.
+        let off = |lie: [f32; 2], fade: &[(f32, f32); 2], s: f32| -> f32 {
             let one = |k: usize| {
-                let d = from_end(k, s);
+                let (d, (there, over)) = (from_end(k, s), fade[k]);
                 if lie[k] <= 0.0 {
-                    return 0.0;
+                    0.0
                 } else if d <= lie[k] {
-                    return on(k, d) - own(s);
+                    on(k, d) - own(s)
+                } else {
+                    there * (1.0 - (d - lie[k]) / over).max(0.0)
                 }
-                let (there, room) = (on(k, lie[k]) - own(from_end(k, lie[k])), room(lie, k));
-                there * (1.0 - (d - lie[k]) / (there.abs() / GENTLY).max(3.0 * ROUNDED).min(room).max(0.1)).max(0.0)
             };
             one(0) + one(1)
         };
         let steeper = |lie: [f32; 2], k: usize| if lie[k] > 0.0 { (on(k, lie[k]) - own(from_end(k, lie[k]))).abs() / room(lie, k).max(0.1) } else { 0.0 };
-        let clears = |lie: [f32; 2]| limits.iter().all(|&(s, lo, hi)| (lo - 0.01..=hi + 0.01).contains(&(own(s) + off(lie, s))));
+        let clears = |lie: [f32; 2]| {
+            let fade = fade(lie);
+            limits.iter().all(|&(s, lo, hi)| (lo - 0.01..=hi + 0.01).contains(&(own(s) + off(lie, &fade, s))))
+        };
         let most = [(first.from, first), (last.to, last)].map(|(n, me)| if path { PATH_GRADE } else if off_highway(n, me) { OFF_HIGHWAY } else { OFF_STREET });
         let no_steeper = |lie: [f32; 2], most: f32| {
             let most = most.max(steepness(&points(lie))) * 1.001;
@@ -517,7 +530,9 @@ impl Town<'_> {
             }
             let m = (p.len / station).ceil() as usize;
             let mut us: Vec<f32> = (1..m).map(|k| k as f32 / m as f32).collect();
-            for s in [lie[0], len - lie[1], lie[0] - rounded, len - lie[1] + rounded].into_iter().chain(limits.iter().map(|l| l.0)) {
+            // (Twice as many beside its hosts, which have bends of their own.)
+            let beside = (0..m).map(|k| starts[i] + p.len * (k as f32 + 0.5) / m as f32).filter(|&s| s < lie[0] || s > len - lie[1]);
+            for s in [lie[0], len - lie[1], lie[0] - rounded, len - lie[1] + rounded].into_iter().chain(limits.iter().map(|l| l.0)).chain(beside) {
                 let u = (s - starts[i]) / p.len;
                 if u * p.len > 0.5 && (1.0 - u) * p.len > 0.5 && us.iter().all(|v| (v - u).abs() * p.len > 0.3) {
                     us.push(u);
@@ -532,6 +547,7 @@ impl Town<'_> {
 
         // How high and how low it may lie at each: given outright, within reach of
         // those given, and near where the land has it.
+        let fade = fade(lie);
         let drawn: Vec<f32> = stations.iter().map(|&(_, i, u)| as_drawn(i, u)).collect();
         let given: Vec<Option<f32>> = (0..n)
             .map(|j| {
@@ -542,7 +558,7 @@ impl Town<'_> {
                     let h = hosts[(s > lie[0] + 0.01) as usize].beside(point(s)).1;
                     Some(k.map_or(h, |k| h.max(floor_of(k))))
                 } else {
-                    (manner == Manner::Street).then(|| drawn[j] + off(lie, s))
+                    (manner == Manner::Street).then(|| drawn[j] + off(lie, &fade, s))
                 }
             })
             .collect();
