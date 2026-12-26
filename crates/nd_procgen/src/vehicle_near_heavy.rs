@@ -273,7 +273,7 @@ fn doorway((y0, top): (f32, f32), hw: f32) -> (f32, (f32, f32)) {
 }
 
 /// The colors a box body's edges and its roof come in. [r34-offroad] A
-/// military lorry's tilt is olive all over: bright steel read as a white box.
+/// military truck's canvas is olive all over: bright steel read as a white box.
 fn trimmings(m: &VehicleModel, col: [f32; 3]) -> ([f32; 4], [f32; 4]) {
     if m.livery == Livery::Military {
         (paint(mul(col, 0.8)), part(col, kind::FABRIC, 1.0))

@@ -441,7 +441,7 @@ pub(super) fn sync_near_people(
         }
     }
     let spawn = |commands: &mut Commands, mesh: Handle<Mesh>| {
-        commands.spawn((Mesh3d(mesh), MeshMaterial3d(mats[0][0].clone()), Transform::IDENTITY, Visibility::Hidden, (NotShadowCaster, far_lod::MoverShadow::Person), (bounds(), NoAutoAabb), MeshTag(0), NearProxy)).id()
+        commands.spawn((Mesh3d(mesh), MeshMaterial3d(mats[0][0].clone()), Transform::IDENTITY, Visibility::Hidden, far_lod::MoverShadow::Person, (bounds(), NoAutoAabb), MeshTag(0), NearProxy)).id()
     };
     // Lend to the nearest not yet lent, up to the cap; then in place of those
     // who are farther off by some meters (a full stadium has more). Whoever is

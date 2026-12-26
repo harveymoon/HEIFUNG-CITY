@@ -176,7 +176,7 @@ pub(super) fn sync_near_cars(
     mut meshes: ResMut<Assets<Mesh>>,
     mut stats: ResMut<RenderStats>,
     cams: Query<&GlobalTransform, With<OrbitCamera>>,
-    mut cars: Query<(Entity, &GlobalTransform, &CloseUp, &mut VisibilityRange, Option<&Number>, Option<&Driven>)>,
+    mut cars: Query<(Entity, &GlobalTransform, &CloseUp, &mut VisibilityRange, Option<&Number>, Option<&Driven>, Has<NotShadowCaster>)>,
 ) {
     let _t = crate::frame_stats::span("sync_near_cars");
     let nc = &mut *nc;
@@ -216,14 +216,17 @@ pub(super) fn sync_near_cars(
         if nc.hung.contains_key(&e) {
             continue;
         }
-        let Ok((_, _, _, mut range, number, driven)) = cars.get_mut(e) else { continue };
+        let Ok((_, _, _, mut range, number, driven, no_shadow)) = cars.get_mut(e) else { continue };
         *range = far_visibility();
         let number = Number::of_drawn(&sim.world, e, number, driven);
-        let what = (Mesh3d(mesh), number.tag(), Transform::IDENTITY, NotShadowCaster, near_visibility(), CarDetail(tris), ChildOf(e));
+        let what = (Mesh3d(mesh), number.tag(), Transform::IDENTITY, near_visibility(), CarDetail(tris), ChildOf(e));
         let near = match up.part {
-            Part::Lights | Part::Half(2..) | Part::Lamp(_) => commands.spawn((what, MeshMaterial3d(mats.glow()), NotShadowReceiver)).id(),
+            Part::Lights | Part::Half(2..) | Part::Lamp(_) => commands.spawn((what, MeshMaterial3d(mats.glow()), NotShadowCaster, NotShadowReceiver)).id(),
             _ => commands.spawn((what, MeshMaterial3d(vr.paint()), super::far_lod::MoverShadow::Vehicle)).id(),
         };
+        if no_shadow {
+            commands.entity(near).insert(NotShadowCaster);
+        }
         nc.hung.insert(e, Hung { near, key: up.key, part: up.part });
     }
     let clock = nc.clock;
@@ -272,6 +275,8 @@ mod tests {
         assert!([1.0, 50.0, 1000.0].iter().all(|d| range(&app).is_visible_at_all(*d)), "alone it is drawn from anywhere");
         turn(&mut app, &|a| near(a) == 1);
         assert!(range(&app) == far_visibility() && app.world().resource::<NearCars>().count() == 1);
+        // (It stood in the sun without a shadow for the first frames.)
+        assert!(app.world().get::<Children>(car).is_some_and(|c| !app.world().entity(c[0]).contains::<NotShadowCaster>()), "it casts the shadow the far one cast");
         // (Every car had one number, AAA 0000, from 34 m on, at Low from 14.)
         let plate = app.world().get::<Children>(car).and_then(|c| app.world().get::<bevy::mesh::MeshTag>(c[0]));
         assert_eq!(plate.map(|t| t.0), Some(Number::of_vehicle(default()).tag().0), "its own plates");
