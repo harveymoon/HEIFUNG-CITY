@@ -141,7 +141,9 @@ impl Clothes {
 
 const WHITE: [u8; 3] = [224, 222, 215];
 const CREAM: [u8; 3] = [214, 204, 184];
-const BLACK: [u8; 3] = [28, 28, 30];
+/// (Black cloth gives back about a fortieth of the light. At a hundredth its
+/// folds were lost, and whoever wore it was a hole in the picture.)
+const BLACK: [u8; 3] = [44, 44, 47];
 const CHARCOAL: [u8; 3] = [58, 60, 65];
 const NAVY: [u8; 3] = [34, 42, 66];
 const OLIVE: [u8; 3] = [78, 80, 56];
@@ -149,14 +151,14 @@ const GRAY: [u8; 3] = [116, 118, 121];
 
 /// Tops of every day, the common ones more than once.
 const TOPS: [[u8; 3]; 16] = [WHITE, WHITE, CREAM, [172, 173, 174], GRAY, CHARCOAL, CHARCOAL, BLACK, BLACK, BLACK, NAVY, NAVY, OLIVE, [172, 154, 126], [140, 160, 184], [84, 62, 49]];
-const DENIMS: [[u8; 3]; 9] = [[38, 48, 74], [38, 48, 74], [58, 78, 112], [70, 94, 128], [84, 108, 142], [130, 150, 174], [31, 31, 34], [31, 31, 34], [84, 88, 94]];
+const DENIMS: [[u8; 3]; 9] = [[38, 48, 74], [38, 48, 74], [58, 78, 112], [70, 94, 128], [84, 108, 142], [130, 150, 174], [44, 44, 48], [44, 44, 48], [84, 88, 94]];
 const CHINOS: [[u8; 3]; 9] = [[158, 137, 104], [172, 158, 132], [36, 44, 66], [36, 44, 66], OLIVE, [96, 98, 102], BLACK, BLACK, [88, 68, 50]];
 const SUITS: [[u8; 3]; 8] = [NAVY, NAVY, CHARCOAL, CHARCOAL, BLACK, [102, 105, 110], [70, 55, 45], [52, 64, 94]];
 const COATS: [[u8; 3]; 9] = [[160, 122, 84], [176, 154, 122], BLACK, BLACK, CHARCOAL, NAVY, OLIVE, [120, 122, 126], [84, 38, 45]];
 const SHELLS: [[u8; 3]; 9] = [BLACK, BLACK, BLACK, NAVY, NAVY, OLIVE, CHARCOAL, [92, 38, 46], [44, 74, 58]];
 const WORKWEAR: [[u8; 3]; 7] = [NAVY, NAVY, [50, 52, 56], BLACK, OLIVE, [122, 88, 56], [168, 84, 36]];
 const SHIRTS: [[u8; 3]; 7] = [WHITE, WHITE, WHITE, [186, 200, 218], [186, 200, 218], [218, 196, 198], [196, 198, 200]];
-const LEATHERS: [[u8; 3]; 6] = [[32, 29, 28], [32, 29, 28], [32, 29, 28], [70, 47, 35], [128, 88, 56], [76, 36, 35]];
+const LEATHERS: [[u8; 3]; 6] = [[42, 38, 36], [42, 38, 36], [42, 38, 36], [70, 47, 35], [128, 88, 56], [76, 36, 35]];
 const SNEAKERS: [[u8; 3]; 8] = [[222, 220, 214], [222, 220, 214], [222, 220, 214], [38, 38, 40], [38, 38, 40], [130, 131, 133], [40, 50, 76], [190, 176, 152]];
 
 /// The two teams on a stadium's pitch: the shirt, and what is on it.
@@ -919,6 +921,21 @@ mod tests {
         let mut tee = [Garment::of("tee", Cloth::new(Fabric::Jersey, skin_of(4)))];
         Who { k: &k, h: 1, years: 30 }.covered(&mut tee);
         assert!(apart(tee[0].main().color, skin_of(4)) >= LIKE_SKIN);
+    }
+
+    /// No cloth on the body or the legs is darker than black cloth is.
+    #[test]
+    fn black_cloth_is_no_hole() {
+        let mut least = (1.0f32, String::new());
+        for (k, d) in crowd(6000) {
+            for g in d.on.iter().filter(|g| TOPS_WORN.contains(&g.part) || LEGS_WORN.contains(&g.part)) {
+                let l = light(g.main().color);
+                if l < least.0 {
+                    least = (l, format!("{k:?}: the {} is {:?}", g.part, g.main().color));
+                }
+            }
+        }
+        assert!(least.0 > 0.018, "{} of the light: {}", least.0, least.1);
     }
 
     /// Something lit is on a few of the young and on nobody else.

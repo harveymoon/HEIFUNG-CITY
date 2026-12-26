@@ -216,7 +216,7 @@ const DYED: [[u8; 3]; COLORS.len()] = [
     [124, 138, 66],  // acid green: moss
     [186, 104, 120], // hot pink: old rose
     [48, 74, 140],   // electric blue: cobalt
-    [27, 27, 29],    // black
+    [44, 44, 47],    // black
     [58, 60, 65],    // charcoal
     [221, 219, 212], // white
     [34, 42, 68],    // navy
