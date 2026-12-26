@@ -659,9 +659,27 @@ fn a_ride_from_the_beach_goes_up_its_steps() {
 /// start of the block first, along the wall.
 #[test]
 fn whoever_sets_off_faces_the_way_they_go() {
-    let (mut w, beach, _) = beaches_under_a_street();
-    let doors: Vec<BuildingId> = w.lots.iter().filter(|(_, l)| l.building.is_some()).filter_map(|(_, l)| l.building).collect();
-    assert!(beach.iter().filter(|l| w.lots[**l].building.is_some()).count() >= 3 && doors.len() >= 4);
+    let (mut by_the_sea, ..) = beaches_under_a_street();
+    by_the_sea.hourly_shore();
+    open_beach_sites(&mut by_the_sea);
+    let mut homes = World::new(WorldConfig { landscape: LandscapeParams::flat(), ..WorldConfig::test_town() });
+    homes.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
+    homes.add_road(&[Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], 1, 1);
+    homes.add_zone(crate::world::test_util::square(-150.0, -150.0, 300.0), LandUse::Residential);
+    let lots: Vec<LotId> = homes.lots.iter().filter(|(_, l)| l.usable() && l.car_access()).map(|(id, _)| id).step_by(3).collect();
+    for l in lots {
+        homes.build_on(l);
+        let b = homes.lots[l].building.expect("a house");
+        homes.finish_construction(b);
+    }
+    all_face_the_way_they_go(by_the_sea, 4);
+    all_face_the_way_they_go(homes, 12);
+}
+
+/// Somebody sets off from every door of `w` to another one, on foot and by
+/// bike: `least` of them.
+fn all_face_the_way_they_go(mut w: World, least: usize) {
+    let doors: Vec<BuildingId> = w.lots.iter().filter_map(|(_, l)| l.building).collect();
     let mut n = 0;
     for (k, &from) in doors.iter().enumerate() {
         let to = doors[(k + doors.len() / 2) % doors.len()];
@@ -690,7 +708,7 @@ fn whoever_sets_off_faces_the_way_they_go() {
             n += 1;
         }
     }
-    assert!(n >= 8, "{n} set off");
+    assert!(n >= least, "{n} set off from {} doors", doors.len());
 }
 
 /// [r46-fix] Nobody walks along inside the wall between a street and the lots

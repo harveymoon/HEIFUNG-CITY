@@ -12,7 +12,7 @@
 //! of the two a plant shows is one test, the same in both shaders
 //! (`far_trees::reach`).
 //!
-//! So a chunk drawn again (a car park filling up, a site a tenth further on)
+//! So a chunk drawn again (a parking lot filling up, a site a tenth further on)
 //! costs its plants nothing: a list of instances is made, and where it is the
 //! list of before, the grove stays as it is ([`replant`]).
 

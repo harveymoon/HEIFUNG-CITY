@@ -796,10 +796,10 @@ pub fn generate_back_use(g: &mut Geometry, lot: &Lot, use_: nd_sim::estate::Back
         .collect();
     match use_ {
         U::Extension => {
-            g.part(WornConcrete).ground_polygon(&site.inner, 0.04, rgba(mul(pal.paving, 0.85)));
             // No room for a wing on a scrap: its stock stands out in a yard.
             // The same fit test the sim used to give it a wing and its jobs.
             let Some((c, half, yaw)) = nd_sim::estate::back_wing_rect(&site.lot, toward) else { return generate_back_use(g, lot, U::Yard, toward, works, seed, palette) };
+            g.part(WornConcrete).ground_polygon(&site.inner, 0.04, rgba(mul(pal.paving, 0.85)));
             let h = if works { rng.random_range(6.5..8.5) } else { rng.random_range(4.0..7.5) };
             let wall = if works { pick(&mut rng, &pal.metal_paint) } else { pick(&mut rng, &pal.panel) };
             bx(g, if works { Metal } else { Panel }, c, h * 0.5, Vec3::new(half.x * 2.0, h, half.y * 2.0), yaw, wall);

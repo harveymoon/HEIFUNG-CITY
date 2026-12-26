@@ -70,7 +70,6 @@ const LOGGIA: [[f32; 3]; 6] = [[0.70, 0.14, 0.10], [0.85, 0.66, 0.10], [0.14, 0.
 const RED_BRICK: [f32; 3] = [0.50, 0.20, 0.14];
 /// Birch-pale timber.
 const BIRCH: [f32; 3] = [0.74, 0.58, 0.40];
-const BIRCH_BARK: [f32; 3] = [0.86, 0.85, 0.80];
 /// Dark patinated copper.
 const COPPER_DARK: [f32; 3] = [0.26, 0.30, 0.26];
 const GRANITE: [f32; 3] = [0.14, 0.14, 0.15];
@@ -479,7 +478,7 @@ fn fan_poly(apex: Vec2, dir: Vec2, half: f32, r0: f32, r1: f32, n: usize) -> Vec
 }
 
 /// Trees in the free ground of the site: `n` tries, `conifers` of them
-/// pines, the rest round (birch-barked for `birch`), clear of `taken`
+/// pines, the rest round (or birches for `birch`), clear of `taken`
 /// (polygons with a margin each).
 #[allow(clippy::too_many_arguments)]
 fn woods(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, n: usize, conifers: f32, birch: bool, taken: &[(Vec<Vec2>, f32)], scale: f32) {
@@ -497,10 +496,12 @@ fn woods(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, n: usize, conifers: f32,
         if rng.random::<f32>() < conifers {
             crate::trees::tree(g, wv(c, p), 0.0, Species::Conifer, h * 1.2, rng.random_range(1.6..2.3), pal.bark, mul(leaf, 0.8));
         } else {
-            let bark = if birch { BIRCH_BARK } else { pal.bark };
+            // [r46-fix] (Round trees with a birch's bark: the instanced models know
+            // a tree by its kind alone, and drew them gray.)
+            let (kind, bark, slim) = if birch { (Species::Birch, crate::trees::BIRCH_BARK, 0.7) } else { (Species::Broadleaf, pal.bark, 1.0) };
             // [sc-nature] [tree-size] `h` the whole height, the crown the footprint it
             // was drawn at (round trees take a crown radius now).
-            crate::trees::tree(g, wv(c, p), 0.0, Species::Broadleaf, h, rng.random_range(2.2..3.4) * super::parts::LOT_CROWN, bark, leaf);
+            crate::trees::tree(g, wv(c, p), 0.0, kind, h, rng.random_range(2.2..3.4) * super::parts::LOT_CROWN * slim, bark, leaf);
         }
     }
 }

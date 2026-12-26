@@ -1498,11 +1498,14 @@ fn palm(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, lean: Option<Vec
     let head = |t: f32, r: f32| -> Vec<Vec3> { (0..6).map(|i| { let a = i as f32 * TAU / 6.0; Vec3::new(hx.x + a.cos() * r * stout, hy + t * stout, hx.y + a.sin() * r * stout) }).collect() };
     g.part(Bark).strip(&[head(-0.5, 0.36), head(-0.1, 0.42), head(0.22, 0.26), head(0.42, 0.06)], rgba(mix(mul(bark, 0.55), [0.15, 0.19, 0.05], 0.5)));
     g.lod(Lod::Close, |g| {
-        let dead = mix(bark, [0.45, 0.36, 0.2], 0.6);
+        // ([r46-fix] Five as pale as sand and nearly as long as the green ones
+        // hung there like paddles: three or four, withered and brown.)
+        let n = 3 + (r(5) * 1.99) as usize;
         in_their_own_color(g, |g| {
-            for k in 0..5 {
-                let a = k as f32 / 5.0 * TAU + r(4) * TAU;
-                frond(g, top - Vec3::Y * 0.4 * stout, a, (len * 0.7).min(0.2 * h), 0.28, 2.2, dead);
+            for k in 0..n {
+                let a = (k as f32 + 0.5 * r(50 + k as u64)) / n as f32 * TAU + r(4) * TAU;
+                let dead = mul(mix(bark, [0.30, 0.215, 0.115], 0.7), 0.8 + 0.35 * r(60 + k as u64));
+                frond(g, top - Vec3::Y * 0.4 * stout, a, (len * 0.55).min(0.16 * h) * (0.75 + 0.4 * r(70 + k as u64)), 0.28, 2.2, dead);
             }
         });
     });
