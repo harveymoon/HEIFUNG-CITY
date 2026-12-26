@@ -198,6 +198,16 @@ pub fn bus_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     kit::oil_stains(g, c, &yard, 0.03, 18, 0xB06);
 }
 
+/// The middle of a stop's shelter.
+fn shelter_at(p: Vec2, d: Vec2, out: Vec2) -> Vec2 {
+    p + out * 2.4 - d * 1.5
+}
+
+/// [r46-bends] The line a stop's shelter stands along, from end to end.
+pub fn shelter_ground(p: Vec2, d: Vec2, out: Vec2) -> [Vec2; 2] {
+    [-1.9, 1.9].map(|s| shelter_at(p, d, out) + d * s)
+}
+
 /// Stops for the renderer: (kerb point, travel direction, outward normal).
 /// Every stop gets a pole and a sign; stops get a shelter too.
 pub fn bus_stops(stops: &[(Vec2, Vec2, Vec2)], pal: &Palette) -> Geometry {
@@ -211,7 +221,7 @@ pub fn bus_stops(stops: &[(Vec2, Vec2, Vec2)], pal: &Palette) -> Geometry {
         // Kerb marking: one painted quad.
         let mark = p + out * 0.1;
         g.part(Matte).decal(Vec3::new(mark.x, 0.058, mark.y), Vec3::new(d.x, 0.0, d.y), Vec3::new(-d.y, 0.0, d.x), 12.0, 0.12, Vec3::Y, rgba(mul(pal.lane_marker, 0.9)));
-        shelter(&mut g, pal, p + out * 2.4 - d * 1.5, d, out);
+        shelter(&mut g, pal, shelter_at(p, d, out), d, out);
         stop_grain(&mut g, pal, p, d, out);
     }
     g
@@ -224,7 +234,7 @@ pub fn bus_stops(stops: &[(Vec2, Vec2, Vec2)], pal: &Palette) -> Geometry {
 fn stop_grain(g: &mut Geometry, pal: &Palette, p: Vec2, d: Vec2, out: Vec2) {
     let key = nd_sim::hash::mix(p.x.to_bits() as u64, p.y.to_bits() as u64);
     let yaw = d.y.atan2(d.x);
-    let sp = p + out * 2.4 - d * 1.5;
+    let sp = shelter_at(p, d, out);
     g.lod(Lod::Mid, |g| {
         let end = sp + d * 1.75 + out * 0.4;
         g.part(Glass).boxed(Vec3::new(end.x, 1.4, end.y), Vec3::new(0.05, 2.2, 0.8), yaw, rgba(pal.glass_dark));

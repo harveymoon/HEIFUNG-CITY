@@ -147,6 +147,22 @@ const PBR_FRAGMENT_CITY: &str = include_str!("pbr_fragment_city.wgsl");
 /// back to the brightness the palette's vertex colours were tuned against.
 pub(super) const ALBEDO_GAIN: f32 = 1.45;
 
+/// How much of the light a surface throws straight back (Bevy's `reflectance`) at
+/// wetness `wet` (0..1).
+pub(super) fn reflectance(s: Surface, wet: f32) -> f32 {
+    let dry: f32 = match s.base() {
+        // [r46-bends] The photo of cracked asphalt has a deep relief: a low sun
+        // glinted in it like on the bottom of a pool.
+        _ if s == Surface::WornAsphalt => 0.14,
+        Surface::Glass => 0.6,
+        // [r45-homes] Grass and earth do not shine: the sun lay on the
+        // airport's grass like on a sheet of plastic.
+        Surface::Lawn | Surface::Dirt | Surface::Soil | Surface::Mulch => 0.14,
+        _ => 0.4,
+    };
+    dry + (0.4 - dry).max(0.0) * wet
+}
+
 /// [r36-tex] The material of a lit surface: its texture set's colour,
 /// normal and occlusion/roughness maps, tiled at the set's real size.
 /// A city surface must never get a `depth_map`: its parallax step count is
@@ -162,13 +178,7 @@ pub(super) fn surface_material(s: Surface, set: &nd_textures::Set, imgs: &SetIma
         occlusion_texture: Some(imgs.orm.clone()),
         perceptual_roughness: s.roughness_scale(),
         metallic: s.metallic(),
-        reflectance: match s.base() {
-            Surface::Glass => 0.6,
-            // [r45-homes] Grass and earth do not shine: the sun lay on the
-            // airport's grass like on a sheet of plastic.
-            Surface::Lawn | Surface::Dirt | Surface::Soil | Surface::Mulch => 0.14,
-            _ => 0.4,
-        },
+        reflectance: reflectance(s, 0.0),
         uv_transform: Affine2::from_scale(Vec2::new(1.0 / set.tile, 1.0 / (set.tile * aspect))),
         parallax_mapping_method: bevy::pbr::ParallaxMappingMethod::Relief { max_steps: surface_code(s) },
         ..default()

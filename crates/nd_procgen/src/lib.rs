@@ -96,7 +96,7 @@ pub mod ground_detail;
 #[cfg(test)]
 mod golden_tests;
 
-pub use buildings::transit::bus_stops;
+pub use buildings::transit::{bus_stops, shelter_ground};
 pub use buildings::dirty;
 pub use toll::{toll_booths, TollDraw};
 pub use buildings::rail::{box_number_mesh, container_geometry, freighter_cargo, real_box_geometry, yard_layout, YardLayout, YARD_RUNWAY_Y};

@@ -570,6 +570,7 @@ pub(super) fn sync_wet_roads(sim: Res<Sim>, time: Res<Time>, lighting: Res<Light
             let k = dark * super::materials::ALBEDO_GAIN;
             m.base_color = Color::linear_rgb(k, k, k);
             m.perceptual_roughness = rough * s.roughness_scale();
+            m.reflectance = super::materials::reflectance(s, key as f32 / 48.0);
             // [r36-ground] Puddles in the hollows as it gets wetter.
             m.parallax_mapping_method = bevy::pbr::ParallaxMappingMethod::Relief { max_steps: super::materials::with_wetness(super::materials::surface_code(s), key as f32 / 48.0) };
         }

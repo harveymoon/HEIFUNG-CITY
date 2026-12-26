@@ -49,6 +49,26 @@ pub(crate) fn gate_strips(w: &nd_sim::World) -> Vec<nd_procgen::street::KeepClea
     w.housing_gates().map(|g| g.apron()).map(|[a, b]| nd_procgen::street::KeepClear { a, b, r: 3.0 }).collect()
 }
 
+/// The stops of every bus line: the curb there, the way the bus goes, and the
+/// way out to the sidewalk.
+fn stops_at_curbs(w: &nd_sim::World) -> Vec<(SVec2, SVec2, SVec2)> {
+    let alive = w.transit.routes.values().flat_map(|r| &r.stops).filter(|s| w.roads.segment(s.segment).alive);
+    alive
+        .map(|stop| {
+            let (a, b) = w.roads.segment_points(stop.segment);
+            let d = (b - a).normalize_or_zero();
+            let right = SVec2::new(-d.y, d.x);
+            let (_, q) = nd_sim::roads::project_on_segment(stop.pos, a, b);
+            if (stop.pos - q).dot(right) < 0.0 { (stop.pos, -d, -right) } else { (stop.pos, d, right) }
+        })
+        .collect()
+}
+
+/// [r46-bends] The ground under the bus shelters: no tree stands through one's roof.
+fn shelter_strips(w: &nd_sim::World) -> Vec<nd_procgen::street::KeepClear> {
+    stops_at_curbs(w).into_iter().map(|(p, d, out)| nd_procgen::shelter_ground(p, d, out)).map(|[a, b]| nd_procgen::street::KeepClear { a, b, r: 1.2 }).collect()
+}
+
 /// [fix/roads-tools] The crosswalk key with the signal switches folded in:
 /// turning a junction's signals on or off changes no road and no lane, so
 /// without this the new heads were never drawn (todo 2026-10-11).
@@ -143,7 +163,7 @@ fn build_streets(w: &World, palette: &nd_procgen::Palette, drawn: &HashMap<CellK
     // bins keep clear of them (racks change with the shops, hourly; the
     // streets take them in whenever they are drawn).
     let gates = gate_strips(w);
-    let keep_clear = [rack_strips(&w.vehicles.bikes, &gates), gates].concat();
+    let keep_clear = [rack_strips(&w.vehicles.bikes, &gates), gates, shelter_strips(w)].concat();
     let floors = nd_procgen::terrain::Floors::around_streets(w);
     let layer = |under: bool| {
         let layer = if under { nd_procgen::street::StreetLayer::Underground } else { nd_procgen::street::StreetLayer::Surface };
@@ -290,7 +310,8 @@ pub(super) fn sync_roads(
     let closed = sim.world.closed_crosswalks();
     let midblock_key = closed_hash(&sim.world.crosswalks.placed.iter().map(|p| p.at).collect::<Vec<_>>());
     // [r46-estates] And so does an estate's gate, put up or gone.
-    let gates_key = closed_hash(&sim.world.housing_gates().map(|g| g.at).collect::<Vec<_>>());
+    // And a bus stop's shelter.
+    let gates_key = closed_hash(&sim.world.housing_gates().map(|g| g.at).collect::<Vec<_>>()) ^ sim.world.transit.version.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     // [fix/roads-tools] Signals switched on in the Intersection editor
     // repaint them too: their poles are part of the street mesh.
     let closed_key = signals_key(closed_hash(&closed), sim.world.traffic.net.signals_version) ^ racks.1.rotate_left(17) ^ kits.key(&sim.world.districts, sim.generation).rotate_left(29) ^ midblock_key.rotate_left(41) ^ gates_key.rotate_left(53);
@@ -498,23 +519,7 @@ pub(super) fn sync_transit(
     state.transit_empty = Gate(Some(inputs));
     state.transit_version = w.transit.version;
     despawn_all(&mut commands, &existing);
-    let mut stops: Vec<(SVec2, SVec2, SVec2)> = Vec::new();
-    for route in w.transit.routes.values() {
-        for stop in &route.stops {
-            if !w.roads.segment(stop.segment).alive {
-                continue;
-            }
-            let (a, b) = w.roads.segment_points(stop.segment);
-            let mut d = (b - a).normalize_or_zero();
-            let mut right = SVec2::new(-d.y, d.x);
-            let (_, q) = nd_sim::roads::project_on_segment(stop.pos, a, b);
-            if (stop.pos - q).dot(right) < 0.0 {
-                d = -d;
-                right = -right;
-            }
-            stops.push((stop.pos, d, right));
-        }
-    }
+    let stops = stops_at_curbs(w);
     if stops.is_empty() {
         return;
     }
