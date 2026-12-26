@@ -9,9 +9,6 @@ use crate::roads::TERRAIN_FIT_WARN;
 const PAD_HOLD: f32 = 0.3;
 /// [stable-parcels] The same for the ground under the player's buildings.
 const CITY_PAD_HOLD: f32 = 1.0;
-/// [r46-tables] How far past the corner on the inside of a bend a street that has
-/// heights between its nodes is back at its own (they lie every 4 m), m.
-const BACK_ON: f32 = 4.0;
 
 impl World {
     /// Insert a vertex wherever a polyline crosses a waterline, set back a
@@ -665,9 +662,7 @@ impl World {
         let length = |sid: SegmentId| { let (a, b) = roads.segment_points(sid); a.distance(b).max(0.01) };
         let height = |sid: SegmentId, s: f32| { let t = (s / length(sid)).min(1.0); self.road_height(sid, if roads.segment(sid).a == n { t } else { 1.0 - t }) };
         let (len, meet) = (length(leg), l * half);
-        // As far on as the drawn edge takes: to the next point of its profile.
-        let corner = (seg.half_width() + crate::zoning::SIDEWALK) * half;
-        let back = if self.road_inner.get(leg.0 as usize).is_some_and(|i| !i.is_empty()) { meet + BACK_ON } else if corner * 2.0 < len * 0.45 { corner * 2.0 } else { len };
+        let back = crate::landscape::own_height_from((seg.half_width() + crate::zoning::SIDEWALK) * half).min(len);
         let share = (back - s) / (back - meet).max(0.1);
         (share > 0.0).then(|| height(leg, s) + 0.5 * (height(other, meet) - height(leg, meet)) * share.min(1.0))
     }

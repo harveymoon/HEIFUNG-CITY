@@ -160,16 +160,17 @@ pub(super) fn offset_line(points: &[Vec2], offset: f32, wide: f32) -> Vec<Vec2> 
 }
 
 /// How far from bend `i` toward the point `j` next to it the inside of a
-/// street is back at the way's own height: twice as far as the inner corner
-/// of its sidewalk. `None` where the leg ends before that.
+/// street is back at the way's own height: a little past the inner corner of its
+/// sidewalk (`own_height_from`). `None` where the leg ends before that.
 fn back_on(points: &[Vec2], i: usize, j: usize, wide: f32) -> Option<f32> {
     let (d0, d1) = bend(points, i)?;
     // (By the tangent of half the bend.)
     let corner = (wide.abs() + SIDEWALK) * d0.perp_dot(d1).abs() / (1.0 + d0.dot(d1)).max(1e-3);
     let leg = points[i].distance(points[j]);
     // (Short of the leg's middle where it bends again at its other end.)
-    let on = if bend(points, j).is_some() { (corner * 2.0).min(leg * 0.45) } else { corner * 2.0 };
-    (on > corner * 1.1 && on < leg - 0.5).then_some(on)
+    let own = nd_sim::landscape::own_height_from(corner);
+    let on = if bend(points, j).is_some() { own.min(leg * 0.45) } else { own };
+    (on > corner + (corner * 0.1).min(0.5) && on < leg - 0.5).then_some(on)
 }
 
 /// The directions into and out of point `i`, if the way bends there by more
