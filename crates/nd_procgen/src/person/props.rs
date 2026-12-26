@@ -840,7 +840,7 @@ impl Build<'_> {
             for j in 0..radii.len() - 1 {
                 for i in 0..n {
                     let q = [(j, i), (j, (i + 1) % n), (j + 1, (i + 1) % n), (j + 1, i)].map(|(j, i)| base + (j * n + i) as u32);
-                    let f = if under { [q[0], q[1], q[2], q[0], q[2], q[3]] } else { [q[0], q[2], q[1], q[0], q[3], q[2]] };
+                    let f = if under { [q[0], q[2], q[1], q[0], q[3], q[2]] } else { [q[0], q[1], q[2], q[0], q[2], q[3]] };
                     self.m.indices.extend(f);
                 }
             }
