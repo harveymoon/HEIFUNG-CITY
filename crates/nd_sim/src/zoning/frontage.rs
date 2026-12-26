@@ -387,6 +387,50 @@ pub fn trim_corridors(poly: &[Vec2], roads: &RoadNetwork) -> Option<Vec<Vec2>> {
     (out.len() >= 3 && polygon_area(&out).abs() >= polygon_area(poly).abs() * 0.4).then_some(out)
 }
 
+/// What the streets leave of ground laid out as a rectangle (an airfield's,
+/// a station's, a dock's, the base's). A side along which a street has grown
+/// by more than [`corridor_over`] lets pass gives way as a whole, so what is
+/// left is a rectangle still. Track keeps its place beside a station, and a
+/// street that ends at the ground is its way in.
+pub fn beside_the_streets(corners: [Vec2; 4], roads: &RoadNetwork) -> [Vec2; 4] {
+    let middle = (corners[0] + corners[1] + corners[2] + corners[3]) * 0.25;
+    let sides: [(Vec2, Vec2, f32, Vec2); 4] = std::array::from_fn(|k| {
+        let (p, q) = (corners[k], corners[(k + 1) % 4]);
+        let along = (q - p).normalize_or_zero();
+        let out = Vec2::new(-along.y, along.x);
+        (p, along, p.distance(q), if out.dot(p - middle) < 0.0 { -out } else { out })
+    });
+    let mut gives = [0.0f32; 4];
+    let (lo, hi) = bounds_of(&corners);
+    let pad = Vec2::splat(40.0);
+    for sid in roads.segments_in_box(lo - pad, hi + pad) {
+        let s = roads.segment(sid);
+        if !s.alive || s.tunnel || s.is_rail() || s.kind == crate::roads::RoadKind::Path || roads.spans_lots(sid) {
+            continue;
+        }
+        let (a, b) = roads.segment_points(sid);
+        for (k, (p, along, len, out)) in sides.iter().enumerate() {
+            if (b - a).normalize_or_zero().dot(*along).abs() < 0.94 {
+                continue;
+            }
+            // The part of the street that passes this side, and how far out
+            // its middle runs there.
+            let (sa, sb) = ((a - *p).dot(*along), (b - *p).dot(*along));
+            let (from, to) = (sa.min(sb).max(0.0), sa.max(sb).min(*len));
+            if to - from < 0.5 {
+                continue;
+            }
+            let off = |s: f32| (a - *p).dot(*out) + (b - a).dot(*out) * (s - sa) / (sb - sa);
+            let near = off(from).min(off(to));
+            let over = s.corridor_half_width() - near;
+            if near > 0.0 && over > 1.5 {
+                gives[k] = gives[k].max(over.min(sides[(k + 1) % 4].2 * 0.4));
+            }
+        }
+    }
+    std::array::from_fn(|k| corners[k] - sides[k].3 * gives[k] - sides[(k + 3) % 4].3 * gives[(k + 3) % 4])
+}
+
 /// [r46-estates] What the streets, tracks and footpaths leave of a plot that
 /// is mostly garden: the piece the building with these `walls` stands on,
 /// however much of the garden went. None where one runs over the building.

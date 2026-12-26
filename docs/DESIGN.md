@@ -1827,7 +1827,10 @@ Citizens are rendered from their simulated positions every frame.
   more than a lane's strip into the lot (`KEEP_TRIM_DIST` 4 m, `KEEP_TRIM_AREA` a quarter; a
   narrower strip is cut off and the lot shrinks), a column or low deck takes it, or no way is
   left to front. A block of a housing estate, whose plot is mostly shared garden, goes only when
-  the corridor runs through its own walls (`docs/housing_estates.md`). (Before: any lot whose re-cut outline differed by 12% or 3 m lost its building,
+  the corridor runs through its own walls (`docs/housing_estates.md`). [r46-tables] Ground of a fixed
+  shape, laid down again at every rebuild (an airfield's, a station's or yard's, a dock's, the
+  base's), gives a widened street its strip as well (`zoning::beside_the_streets`: the whole side
+  moves in to the sidewalk, so what is left is a rectangle still). (Before: any lot whose re-cut outline differed by 12% or 3 m lost its building,
   and a new junction re-cut and re-joined lots up to 240 m away.) Rezoning pulls nothing down:
   the building stays non-conforming (`estate.rezoned`, `World::rezoned_note`), its lot keeps its
   outline and use, and takes the new zone when the building goes (`settle_rezoned_lots` at
@@ -3060,8 +3063,9 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   climb between them**, as on the hills of San Francisco. A junction lies as high as the land in its
   middle; each of its streets leaves it as it leaves any surface it lies on, and climbs up to 10%
   steeper on what is left (both ends together, `FOR_LEVEL`; with less room than that it is level
-  less far). Two junctions so close that their level ground meets lie at one height
-  (`climbs_for`, in the easing of the nodes). Before, every street climbed from the very middle at a
+  less far; on a short block between a junction it leaves too low and one it meets too high, both
+  ends take all there is between them, `fade`). Two junctions so close that their level ground meets
+  lie at one height (`climbs_for`, in the easing of the nodes). Before, every street climbed from the very middle at a
   grade of its own, so where two of them share a corner their curbs met up to 2.8 m apart, the
   asphalt stood as a step across the junction, and riders crossed it at two heights. The renderer draws the terrain from it, lifts flat-datum meshes
   onto it, raises buildings to their pad and movers to `surface_height` (decks over water). Water cuts
@@ -3621,7 +3625,9 @@ trait MindProvider {
   or a tunnel or viaduct instead) and where a straight highway or railway turns more than 35°
   at a point. On a slope a junction pad hangs a 0.9 m asphalt skirt from its edge
   (`draw_pad`), closing the vertical slivers that opened between the pad's straight edge and the
-  corners' aprons on their arms' profiles at steep junctions. A footpath crossing the track
+  corners' aprons on their arms' profiles at steep junctions. [r46-tables] The pad itself follows its
+  arms from the middle out to their mouths, to 3 cm (`pad_shape`): where two streets part at a narrow
+  angle it reaches 40 m, and as one flat slope it lay up to 1.3 m beside what is driven on there. A footpath crossing the track
   (no street) gets a dark rubber panel at the rails' height over the ballast and sleepers, the
   rails flush in it, ramps down to the paving and yellow tactile strips; the crossings' flashing lamps throw a pulsing red point light on the road at
   night (a pool beside the street lamps', a third its size).
@@ -3698,7 +3704,9 @@ trait MindProvider {
   over 1.4 m (`WALL_FROM`), else an earth bank shelving 1 m into the water, and the bed below.
   [r45-shore] A quay stands only where a paved street or a lot comes within 15 m of the water
   (`QUAY_FOR`), in unbroken stretches: gaps under 20 m are walled too and lone walls that short are
-  left out (`QUAY_RUN`), copings step by half a meter; so does the culvert where a stream begins. In
+  left out (`QUAY_RUN`), copings step by half a meter; so does the culvert where a stream begins.
+  [r46-tables] Under a way that crosses it a quay's top dips below the road (`Coping`,
+  `UNDER_A_WAY`): it stood across the lanes of 108 bridges and culverts in six cities. In
   open country the bank is earth however high. On a stream narrower than a strip and its far bank the
   strip ends 0.1 m before the far shore (`narrow`): it used to cut the land behind it away.
   `DrawnGround` gives the drawn height anywhere for probes and tests; `examples/water_probe`

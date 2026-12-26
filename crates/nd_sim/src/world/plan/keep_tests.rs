@@ -80,6 +80,57 @@ fn a_t_junction_into_a_built_street_takes_nothing_on_the_far_side() {
     assert!(lost.len() <= 2, "only what the side street runs over: {}", lost.len());
 }
 
+/// [r46-tables] An airfield, a station and the base stand on ground of a
+/// fixed shape, laid down again with every rebuild. It gives a wider street
+/// its strip like any other lot: an airfield's lawn and wall lay across the
+/// sidewalk and into the outer lane of 1,100 m of street in an island city.
+/// What stands on it stays where it is, and so does the far side.
+#[test]
+fn a_widened_street_takes_its_strip_of_an_airfield_a_station_and_the_base() {
+    use crate::rail::{Facility, RailFacility, ROAD_GAP, TRUNK_Y};
+    let mut w = World::new(WorldConfig { landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+    w.economy.treasury = 50_000_000.0;
+    // A street along the front of a station by the main line, and one with
+    // an airfield on one side and the base on the other.
+    let by_the_line = Vec2::new(-300.0, TRUNK_Y + 18.0);
+    let plan = Facility::plan(RailFacility::Station, by_the_line, &w.roads).0;
+    let y = (plan.front_mid() - plan.inward() * ROAD_GAP).y;
+    let lines = [vec![Vec2::new(-700.0, y), Vec2::new(700.0, y)], vec![Vec2::new(-880.0, 0.0), Vec2::new(880.0, 0.0)]];
+    let streets = [0, 1].map(|k| w.add_road(&lines[k], 1, 1));
+    let field = w.place_airport(crate::airport::AirportSize::Airfield, Vec2::new(0.0, 150.0 + ROAD_GAP), Some(180.0)).expect("an airfield along the street");
+    let station = w.place_rail_facility(RailFacility::Station, by_the_line).expect("a station between the street and the line");
+    let base = w.place_military_base(Vec2::new(0.0, -80.0)).expect("a base across the street from it");
+    finish_all(&mut w);
+    let placed = [(field, 1), (station, 0), (base, 1)];
+    let ground = |w: &World, b: BuildingId| w.lots[w.buildings[b].lot].clone();
+    // How far its near and its far side are from the middle of its street.
+    let sides = |w: &World, (b, street): (BuildingId, usize)| {
+        let l = ground(w, b);
+        let off: Vec<f32> = l.polygon.iter().map(|c| (c.y - lines[street][0].y).abs()).collect();
+        (off.iter().copied().fold(f32::MAX, f32::min), off.iter().copied().fold(0.0, f32::max))
+    };
+    let before = placed.map(|p| sides(&w, p));
+    for ((near, _), (b, _)) in before.iter().zip(placed) {
+        assert!((7.5..9.5).contains(near), "{} stands by its street: {near}", w.buildings[b].name);
+    }
+    for lanes in [2, 3] {
+        for (line, street) in lines.iter().zip(streets) {
+            w.set_gesture(street, road(line.clone(), lanes), true);
+        }
+        let (listed, lost) = implement(&mut w);
+        assert!(listed.is_empty() && lost.is_empty(), "a strip takes nothing down: {listed:?} {lost:?}");
+        for (p, (_, far)) in placed.into_iter().zip(before) {
+            let (name, l) = (w.buildings[p.0].name.clone(), ground(&w, p.0));
+            let half = w.roads.segment(l.front_segment).corridor_half_width();
+            let (near, still) = sides(&w, p);
+            assert!(!crate::zoning::corridor_over(&l.polygon, &w.roads), "{lanes} lanes each way run over {name}");
+            assert!((near - half).abs() < 0.05, "{name} ends where the sidewalk does: {near} for {half}");
+            assert!((still - far).abs() < 0.01, "the far side of {name} moved: {far} -> {still}");
+            assert!((l.entrance().y - lines[p.1][0].y).abs() - near < 0.05, "its door is on the side by the street");
+        }
+    }
+}
+
 #[test]
 fn widening_a_street_takes_only_what_the_new_width_takes() {
     // One lane more each way: a 3.5 m strip off every front. The lots
