@@ -1887,6 +1887,14 @@ pub fn way_height(roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>]
     height_between(za, inner.get(sid.0 as usize).map_or(&[], |v| v.as_slice()), zb, t)
 }
 
+/// [r46-tables] How far back from a bend the inside of a street is at its own
+/// height again, where its sidewalk's inner corner is `corner` back from it: up to
+/// that corner it goes over to the other leg's (`World::height_on`). As far again,
+/// but no more than the 4 m between two heights of a street.
+pub fn own_height_from(corner: f32) -> f32 {
+    corner + corner.min(4.0)
+}
+
 /// The height at `t` between two ends (at `za` and `zb`), through the samples
 /// `(t, z)` between them.
 pub fn height_between(za: f32, samples: &[(f32, f32)], zb: f32, t: f32) -> f32 {
