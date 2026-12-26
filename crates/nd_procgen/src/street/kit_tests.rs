@@ -190,3 +190,59 @@ fn a_land_value_a_hair_off_draws_no_street_again() {
     assert!(now.iter().all(|(k, v)| v.0.ways == was[k].0.ways), "no way changed");
     assert!(marked * 2 < now.len(), "{marked} of {} squares marked anew", now.len());
 }
+
+/// [r46-tables] The pipe at the foot of an alley's walls lies on the paving,
+/// in stretches where there is some, and goes into the ground at their ends.
+#[test]
+fn a_wall_pipe_lies_only_where_there_is_paving() {
+    let walk = [Vec2::ZERO, Vec2::new(25.0, 0.0), Vec2::new(60.0, 0.0)];
+    let draw = |ok: &dyn Fn(f32) -> bool| {
+        let mut g = Geometry::default();
+        wall_pipe(&mut g, &walk, 5.0, 1.0, &|_, s, _| ok(s));
+        g.get(Matte).positions.clone()
+    };
+    // Paving up to an alley's mouth at 20 to 30 m, and none from 50 m on.
+    let m = draw(&|s| s < 20.0 || (30.0..50.0).contains(&s));
+    for p in &m {
+        assert!((-0.1..20.1).contains(&p[0]) || (29.9..50.1).contains(&p[0]), "in the open: {p:?}");
+        assert!((p[2] - (5.0 + SIDEWALK - 0.12)).abs() < 0.07 && p[1] > 0.0 && p[1] < KERB_H + 0.13, "at the foot of the wall: {p:?}");
+    }
+    for at in [0.0, 19.0, 31.0, 49.0] {
+        assert!(m.iter().any(|p| (p[0] - at).abs() < 1.2), "it reaches {at}");
+    }
+    assert!(m.iter().any(|p| p[1] < KERB_H - 0.05), "its ends go into the ground");
+    assert!(draw(&|s| s < 4.0).is_empty(), "no stump");
+}
+
+/// [r46-tables] Nothing a street kit puts along the walls or the kerb stands
+/// in a street's lanes, at a fork or a crossing at any angle (big82 had the
+/// Walled Quarter's pipe over the asphalt at 52 places).
+#[test]
+fn a_kits_clutter_keeps_off_the_lanes() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-220.0, 0.0), Vec2::new(220.0, 0.0)], 2, 2);
+    roads.add_polyline(&[Vec2::ZERO, Vec2::new(170.0, 120.0)], 2, 2);
+    roads.add_polyline(&[Vec2::new(-90.0, -150.0), Vec2::ZERO], 1, 1);
+    roads.add_polyline(&[Vec2::new(-130.0, 0.0), Vec2::new(-90.0, 60.0), Vec2::new(-150.0, 130.0)], 1, 1);
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    let (lv, pal) = (LandValue::new(400.0, 50.0), Palette::default());
+    for story in [Story::WalledQuarter, Story::AfterglowMile, Story::EmpireDistrict] {
+        let mut d = Districts::default();
+        let all = d.create(Some("All".into()), 1, 0).unwrap();
+        d.paint_polygon(&[Vec2::splat(-300.0), Vec2::new(300.0, -300.0), Vec2::splat(300.0), Vec2::new(-300.0, 300.0)], all);
+        d.get_mut(all).unwrap().apply_story(Some(story));
+        let (_, dress) = generate_street_dressed(&input(&roads, &net, &lv, &pal), Some(&d));
+        let mut seen = 0;
+        for (s, p) in dress.cells.iter().flat_map(|c| c.detail_iter(Lod::Near)).flat_map(|(s, m)| m.positions.iter().map(move |p| (s, p))) {
+            seen += 1;
+            let q = Vec2::new(p[0], p[2]);
+            for (sid, seg) in roads.alive_segments() {
+                let (a, b) = roads.segment_points(sid);
+                let off = nd_sim::roads::project_on_segment(q, a, b).1.distance(q);
+                assert!(p[1] < 0.08 || p[1] > 3.5 || off > seg.half_width() - 0.3, "{story:?}: {s:?} at {p:?}, {off:.1} m from the middle of a street {:.1} m wide", 2.0 * seg.half_width());
+            }
+        }
+        assert!(seen > 500, "{story:?}: {seen} corners looked at");
+    }
+}
