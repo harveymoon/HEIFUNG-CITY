@@ -1273,6 +1273,25 @@ mod tests {
         assert_eq!(n, 0, "{worst}, carriageways apart by {apart:?}");
     }
 
+    /// [r46-bends] A street that bends, or meets another, over the cut of the one below: the
+    /// deck and its parapets go around with it, and break where the other comes in. (They
+    /// ran on straight, across the sidewalk and into the lanes.)
+    #[test]
+    fn the_parapets_over_a_cut_go_around_the_bend_with_the_street() {
+        for turn in [30.0f32, -30.0, 55.0, -55.0] {
+            let d = Vec2::from_angle((14.0 + turn).to_radians()) * 90.0;
+            let below: Way = (&[(-100.0, -120.0, 0.0), (100.0, -120.0, 0.0)], 1, 1);
+            let over = [(-97.0, -144.2, 7.0), (20.0, -115.0, 7.0), (20.0 + d.x, -115.0 + d.y, 7.0)];
+            let beside = [(20.0, -115.0, 7.0), (0.0, -40.0, 7.0)];
+            for ways in [&[below, (&over, 1, 1)][..], &[below, (&over, 1, 1), (&beside, 1, 1)]] {
+                let w = laid(ways, false);
+                assert!(!w.ground.underpasses.is_empty(), "turning {turn}: a cut and a deck over it");
+                let (n, worst) = covered(&w, &ABOUT, &["underpass"]);
+                assert_eq!(n, 0, "turning {turn}, {} streets: {worst}", ways.len());
+            }
+        }
+    }
+
     /// [r44-bends] A street climbing in hairpins across the hillsides: the
     /// strips beside its paving stay off its other leg at a bend. (They ran on
     /// to the node, over the other leg's sidewalk and lanes, above it by as

@@ -2,7 +2,7 @@
 //! pillars, underpasses, tunnel portals, abutments, bridges, piers, dams,
 //! tidal caissons and the hot spots' vents.
 
-use super::parapets::{unbroken, Floors, Run, Stands};
+use super::parapets::{Floors, Run, Stands};
 use super::*;
 use crate::buildings::parts::rock_world;
 
@@ -30,18 +30,6 @@ pub(crate) fn deck_colors(palette: &Palette) -> [[f32; 3]; 2] {
     [mul(palette.concrete(0), 0.85), mul(palette.steel, 0.8)]
 }
 
-/// A deck slab from `a3` to `b3`, `hw` either side, with a rail (and a
-/// parapet wall) at `side` and `-side` from the centreline.
-#[allow(clippy::too_many_arguments)]
-fn deck(g: &mut Geometry, a3: glam::Vec3, b3: glam::Vec3, hw: f32, side: Vec2, d: &Deck, stands: Stands, concrete: [f32; 3], steel: [f32; 3]) {
-    use glam::Vec3;
-    g.part(Surface::Concrete).slab(a3, b3, hw * 2.0, d.thick, rgba(concrete));
-    for s in [1.0f32, -1.0] {
-        let off = Vec3::new(side.x * s, 0.0, side.y * s);
-        parapet(g, a3 + off, b3 + off, d, stands, concrete, steel);
-    }
-}
-
 /// The rail (and the parapet wall) along a deck's edge from `a` to `b`,
 /// where it `stands`.
 pub(crate) fn parapet(g: &mut Geometry, a: glam::Vec3, b: glam::Vec3, d: &Deck, stands: Stands, concrete: [f32; 3], steel: [f32; 3]) {
@@ -62,14 +50,13 @@ pub(crate) fn parapet(g: &mut Geometry, a: glam::Vec3, b: glam::Vec3, d: &Deck, 
 /// from just outside the lower way's pavement to past the cut's edge, so the
 /// drawn terrain's slope into the cut is inside them.
 pub(super) fn underpasses(world: &World, probe: &crate::lot_ground::TerrainProbe, g: &mut Geometry, concrete: [f32; 3], steel: [f32; 3], ground: [f32; 3]) {
-    let all = &world.ground.underpasses;
-    for u in all.iter() {
+    let lanes = lanes_at(world);
+    for u in &world.ground.underpasses {
         let s = u.sin_angle();
         let opening = u.under_half_width + 0.6;
         // The deck bears on the walls a few metres either side.
         let reach = (opening + 4.0) / s;
         let hw = u.over_half_width + 0.4;
-        let side = Vec2::new(-u.over_dir.y, u.over_dir.x) * (hw - 0.2);
         // A highway or ramp carried over has its own concrete barrier along
         // the deck's edge (`street`): a parapet there stood in the same
         // place, the two boxes flickering through each other. It keeps the
@@ -81,10 +68,25 @@ pub(super) fn underpasses(world: &World, probe: &crate::lot_ground::TerrainProbe
         });
         // On the barrier's top (0.8 m) or the parapet's.
         let spec = if motorway_over { Deck { rail_y: 0.88, walls: false, ..BRIDGE_DECK } } else { BRIDGE_DECK };
-        let points = carried_line(world, u, reach);
-        for p in points.windows(2) {
-            deck(g, p[0], p[1], hw, side, &spec, &unbroken, concrete, steel);
-        }
+        let (way, line, zs) = carried_line(world, u, reach);
+        // The parapet stands beside the way as far as that goes, but not in the mouth of
+        // another one.
+        let stands = |a: glam::Vec3, b: glam::Vec3| {
+            let n = (a.distance(b) / 0.5).ceil().max(1.0);
+            let on = |k: f32| {
+                let p = a.lerp(b, (k + 0.5) / n);
+                let at = Vec2::new(p.x, p.z);
+                nd_sim::geom::distance_to_polyline(at, &way) < hw && !lanes(at, p.y - 1.5, p.y + 1.5)
+            };
+            (0..n as i32).map(|k| k as f32).filter(|&k| on(k)).map(|k| (k / n, (k + 1.0) / n)).fold(Vec::new(), |mut out: Vec<(f32, f32)>, s| {
+                match out.last_mut() {
+                    Some(last) if last.1 >= s.0 - 1e-4 => last.1 = s.1,
+                    _ => out.push(s),
+                }
+                out
+            })
+        };
+        deck_run(g, &line, &zs, false, hw, &spec, &stands, concrete, steel);
     }
     underpass_walls(world, probe, g, concrete, ground, &|_| true);
 }
@@ -109,26 +111,72 @@ fn carried_z(world: &World, u: &nd_sim::landscape::Underpass, along: f32) -> f32
         .unwrap_or(by_grade)
 }
 
-/// The deck's line over crossing `u`, `reach` either side of it: a point
-/// wherever the way's grade changes (the crossing may be the crest of a way
-/// lifted over the other).
-fn carried_line(world: &World, u: &nd_sim::landscape::Underpass, reach: f32) -> Vec<glam::Vec3> {
-    let n = (reach / 1.5).ceil().max(1.0) as i32;
-    let all: Vec<glam::Vec3> = (-n..=n)
-        .map(|k| {
-            let d = reach * k as f32 / n as f32;
-            let p = u.at + u.over_dir * d;
-            glam::Vec3::new(p.x, carried_z(world, u, d) - 0.05, p.y)
-        })
-        .collect();
-    let mut line = vec![all[0]];
-    for (k, w) in all.windows(3).enumerate() {
-        if ((w[0].y + w[2].y) * 0.5 - w[1].y).abs() > 0.002 {
-            line.push(all[k + 1]);
+/// What the deck over crossing `u` lies along, `reach` either side of it: the way it carries;
+/// that line and, where the way ends before, straight on; and the heights there, with a
+/// point at every bend and wherever the grade changes (the crossing may be the crest of a
+/// way lifted over the other). ([r46-bends] It lay straight along the way's direction at the
+/// crossing: where a street bends over the cut, the parapet ran across its sidewalk and
+/// ended in its lanes.)
+fn carried_line(world: &World, u: &nd_sim::landscape::Underpass, reach: f32) -> (Vec<Vec2>, Vec<Vec2>, Vec<f32>) {
+    let roads = &world.roads;
+    let ahead = |sid: nd_sim::roads::SegmentId, dir: Vec2| {
+        let (s, (a, b)) = (roads.segment(sid), roads.segment_points(sid));
+        if (b - a).dot(dir) > 0.0 { s.b } else { s.a }
+    };
+    // From the crossing one way: the points on the carried way, and how many they are.
+    let half = |mut dir: Vec2| -> (Vec<(Vec2, f32)>, usize) {
+        let about = Vec2::splat(2.0);
+        let mut on = roads
+            .segments_in_box(u.at - about, u.at + about)
+            .filter(|&o| {
+                let (a, b) = roads.segment_points(o);
+                let (t, q) = nd_sim::roads::project_on_segment(u.at, a, b);
+                let s = roads.segment(o);
+                s.alive && !s.tunnel && q.distance(u.at) < 1.0 && (b - a).normalize_or_zero().dot(dir).abs() > 0.9 && (world.road_height(o, t) - u.over_z).abs() < 2.0
+            })
+            .max_by(|&x, &y| {
+                let far = |s| roads.node(ahead(s, dir)).pos.dot(dir);
+                far(x).total_cmp(&far(y))
+            });
+        let (mut at, mut left, mut out) = (u.at, reach, vec![(u.at, carried_z(world, u, 0.0))]);
+        while let Some(sid) = on.take() {
+            let (node, (a, b)) = (ahead(sid, dir), roads.segment_points(sid));
+            let end = roads.node(node).pos;
+            let len = at.distance(end).min(left);
+            if len > 0.05 {
+                dir = (end - at) / at.distance(end);
+                let n = (len / 1.5).ceil() as i32;
+                out.extend((1..=n).map(|k| at + dir * (len * k as f32 / n as f32)).map(|p| (p, world.height_on(sid, nd_sim::roads::project_on_segment(p, a, b).0, p))));
+            }
+            (at, left) = (end, left - len);
+            if left > 0.05 {
+                // On along the way that goes on straightest (one raised has its own deck).
+                let next = roads.node(node).segments.iter().copied().filter(|&o| {
+                    let s = roads.segment(o);
+                    o != sid && s.alive && !s.tunnel && !s.bridge && !s.viaduct && s.kind == roads.segment(sid).kind
+                });
+                on = next.map(|o| (o, roads.away_dir(o, node).dot(dir))).filter(|x| x.1 > 0.5).max_by(|x, y| x.1.total_cmp(&y.1)).map(|x| x.0);
+            }
         }
-    }
-    line.push(all[all.len() - 1]);
-    line
+        let n = out.len();
+        if left > 0.05 {
+            let (p, z) = out[n - 1];
+            out.push((p + dir * left, z));
+        }
+        (out, n)
+    };
+    let ((back, m), (on, n)) = (half(-u.over_dir), half(u.over_dir));
+    let way: Vec<Vec2> = back[..m].iter().rev().chain(&on[1..n]).map(|p| p.0).collect();
+    let all: Vec<(Vec2, f32)> = back.iter().rev().chain(&on[1..]).copied().collect();
+    let keep = |k: usize| {
+        k == 0 || k + 1 == all.len() || {
+            let [a, b, c] = [all[k - 1], all[k], all[k + 1]];
+            let share = b.0.distance(a.0) / (b.0.distance(a.0) + c.0.distance(b.0)).max(1e-3);
+            (a.1 + (c.1 - a.1) * share - b.1).abs() > 0.002 || (b.0 - a.0).angle_to(c.0 - b.0).abs() > 0.01
+        }
+    };
+    let (line, zs) = (0..all.len()).filter(|&k| keep(k)).map(|k| (all[k].0, all[k].1 - 0.03)).unzip();
+    (way, line, zs)
 }
 
 /// [r27-junctionlook] The abutment and wing walls of every underpass along
