@@ -455,13 +455,18 @@ impl Traffic {
                 }
             }
             let rem = lane.length - sc.s;
-            if let Some(&next) = sc.route.get(sc.idx + 1).filter(|&&n| rem < SIREN_CLEAR && !lane.is_beside(n)) {
-                for &o in &self.net.lanes[next as usize].cars {
-                    let d = rem + self.cars[o].s;
-                    if d < SIREN_CLEAR {
-                        pull.push((o, d));
-                    }
+            let (mut on, mut to) = (lane, rem);
+            for (k, &next) in sc.route.iter().enumerate().skip(sc.idx + 1).take(LANES_AHEAD) {
+                if to >= SIREN_CLEAR || on.is_beside(next) {
+                    break;
                 }
+                let nl = &self.net.lanes[next as usize];
+                pull.extend(nl.cars.iter().map(|&o| (o, to + self.cars[o].s)).filter(|x| x.1 < SIREN_CLEAR));
+                // [r46-bends] The pieces of a curve are one lane.
+                if !nl.joint && !sc.route.get(k + 1).is_some_and(|&l| self.net.lanes[l as usize].joint) {
+                    break;
+                }
+                (on, to) = (nl, to + nl.length);
             }
             if matches!(sc.drive.offlaw.mode, OffLawMove::Overtake | OffLawMove::Squeeze) && lane.left.is_none() {
                 if let Some(opp) = self.net.opposing(lane) {

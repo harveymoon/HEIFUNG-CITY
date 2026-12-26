@@ -11,8 +11,8 @@ use super::*;
 /// it), and whose.
 pub(super) type Tails = crate::hash::FastMap<LaneId, (f32, CarId)>;
 
-/// The lanes a body is followed back over at most.
-const LANES_BACK: usize = 8;
+/// The lanes a body is followed back over at most (a semi in a tight curve lies on a dozen).
+const LANES_BACK: usize = 16;
 
 impl Car {
     /// Its body, as something to stand clear of.

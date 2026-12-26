@@ -738,12 +738,20 @@ impl LaneNetwork {
     /// before the solid line of the junction ahead (the line may begin
     /// pieces back, round bends; on a ring it is the shortest there is).
     /// What a route search reads of a lane's shape, the same for every
-    /// search on this network ([`RoomCache`]).
+    /// search on this network ([`RoomCache`]). [r46-bends] The pieces of a curve count
+    /// as one, as far as it matters: a change goes on over their joints
+    /// (`Traffic::put_off`). (Each was too short for one by itself, and to change
+    /// lanes on a street drawn as one long curve counted as a kilometer's detour.)
     pub(super) fn lane_room(&self, lane: LaneId) -> (bool, f32) {
         let ring = self.rings.circulating.contains(&lane);
         let line = if ring { SOLID_LINE_MIN } else { SOLID_LINE_MAX };
-        let room = self.lanes[lane as usize].length - (line - self.junction_after(lane, line)).max(0.0);
-        (ring, room)
+        let (mut last, mut room) = (lane, self.lanes[lane as usize].length);
+        while !ring && room < line + SHORT_CHANGE_LEN {
+            let Some(over) = self.lanes[last as usize].next.first().map(|&c| &self.lanes[c as usize]).filter(|c| c.joint) else { break };
+            last = over.next[0];
+            room += over.length + self.lanes[last as usize].length;
+        }
+        (ring, room - (line - self.junction_after(last, line)).max(0.0))
     }
 
     /// Does this road lane end at a junction (three or more streets, or a

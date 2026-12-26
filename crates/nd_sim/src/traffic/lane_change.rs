@@ -36,9 +36,35 @@ impl Traffic {
         left <= BUS_LANE_TURN_IN
     }
 
+    /// [r46-bends] What a driver meets who has to change lanes on `route[k]`, `dist` from its
+    /// front to the end of that lane, and stays in its own till it can: how far that goes on over
+    /// the joints of a curve with the one it wants beside it; and the tail of whoever is ahead of
+    /// it there. (It saw the end of its own piece alone: on a curve, three meters off.)
+    pub(super) fn own_lane(&self, car: &Car, k: usize, dist: f32) -> (f32, Option<(f32, CarId)>) {
+        let (lanes, route) = (&self.net.lanes, &car.route);
+        let joint = |c: Option<&LaneId>| c.copied().filter(|&c| lanes[c as usize].joint);
+        let (mut own, mut wanted, mut end) = (route[k], k + 1, dist);
+        while end < LOOKAHEAD {
+            while route.get(wanted + 1).is_some_and(|&l| lanes[route[wanted] as usize].is_beside(l)) {
+                wanted += 1;
+            }
+            let (Some(over), Some(_)) = (joint(lanes[own as usize].next.first()), joint(route.get(wanted + 1))) else { break };
+            let on = lanes[over as usize].next[0];
+            for l in [over, on] {
+                if let Some((tail, who)) = self.last_on(l, car) {
+                    return (f32::MAX, Some((end + tail, who)));
+                }
+                end += lanes[l as usize].length;
+            }
+            (own, wanted) = (on, wanted + 2);
+        }
+        (end, None)
+    }
+
     /// Leader on `lane` ahead of position `s` and the follower behind it
     /// (looking back onto the lanes feeding it), as `(id, gap)` measured for
-    /// a vehicle of length `len` standing at `s`.
+    /// a vehicle of length `len` standing at `s`. ([r46-bends] Both of them over the
+    /// joints of a curve as well: its pieces are shorter than a car.)
     pub(super) fn neighbours_at(&self, lane: LaneId, s: f32, len: f32, skip: CarId) -> (Option<(CarId, f32)>, Option<(CarId, f32)>) {
         let tl = &self.net.lanes[lane as usize];
         // The first ahead of `s`, and the last before that one.
@@ -52,17 +78,39 @@ impl Traffic {
         }
         // ([r45-apart] Or the tail of one who has driven on.)
         let over = || self.tails.get(&lane).copied().filter(|t| t.1 != skip && self.cars.contains_key(t.1)).map(|(tail, c)| (c, tail - s));
-        let leader = ahead.map(|l| (l, self.cars[l].s - s - self.cars[l].length())).or_else(over);
+        let lanes = &self.net.lanes;
+        let further = || {
+            let (mut end, mut at) = (tl.length - s, tl);
+            while end < LOOKAHEAD {
+                let conn = *at.next.first().filter(|&&c| lanes[c as usize].joint)?;
+                for l in [conn, lanes[conn as usize].next[0]] {
+                    if let Some((tail, c)) = self.last_on(l, self.cars.get(skip)?) {
+                        return Some((c, end + tail));
+                    }
+                    end += lanes[l as usize].length;
+                    at = &lanes[l as usize];
+                }
+            }
+            None
+        };
+        let leader = ahead.map(|l| (l, self.cars[l].s - s - self.cars[l].length())).or_else(over).or_else(further);
         let follower = if let Some(f) = behind {
             Some((f, s - self.cars[f].s - len))
         } else {
-            tl.prev
-                .iter()
-                .filter_map(|&p| {
-                    let pl = &self.net.lanes[p as usize];
-                    pl.cars.last().map(|&f| (f, s + pl.length - self.cars[f].s - len))
-                })
-                .min_by(|a, b| a.1.total_cmp(&b.1))
+            let (mut back, mut at) = (s, tl);
+            loop {
+                let last = |&p: &LaneId| {
+                    let pl = &lanes[p as usize];
+                    pl.cars.last().filter(|&&f| f != skip).map(|&f| (f, back + pl.length - self.cars[f].s - len))
+                };
+                let found = at.prev.iter().filter_map(last).min_by(|a, b| a.1.total_cmp(&b.1));
+                let joined = at.joint || at.prev.first().is_some_and(|&p| lanes[p as usize].joint);
+                let [p] = at.prev[..] else { break found };
+                if found.is_some() || !joined || back > LOOKAHEAD {
+                    break found;
+                }
+                (back, at) = (back + lanes[p as usize].length, &lanes[p as usize]);
+            }
         };
         (leader, follower)
     }
@@ -183,7 +231,7 @@ impl Traffic {
                 let retrying = c.cooldown > 0.0 && c.cooldown <= SOLID_RETRY;
                 let near_end = solid || lane.length - c.s < c.v * c.v / (2.0 * PUT_OFF_BRAKE) + 8.0;
                 if near_end && !((!solid || retrying) && self.change_ok(id, target, safe_brake).is_some()) {
-                    if let Some(way) = self.put_off(id) {
+                    if let Some(way) = self.put_off(id, PUT_OFF_ROOM) {
                         self.cars[id].go_by(&self.net, way);
                         continue;
                     }
@@ -275,11 +323,11 @@ impl Traffic {
 
     /// [r45-apart] The way of car `id` with the lane change it is waiting to make
     /// put off to the next piece of the street, if its own lane goes on there
-    /// beside the one it wants, with room left to change (`PUT_OFF_ROOM`). A
+    /// beside the one it wants, with this much room left to change. A
     /// highway is laid in pieces of ten to forty meters: drivers stopped at the
     /// end of one of them, in the lane, for a gap beside them, and of two who
     /// wanted each other's lane each drove through the other.
-    fn put_off(&self, id: CarId) -> Option<Vec<LaneId>> {
+    pub(super) fn put_off(&self, id: CarId, least: f32) -> Option<Vec<LaneId>> {
         let c = &self.cars[id];
         let (net, here) = (&self.net, c.route[c.idx]);
         if net.rings.circulating.contains(&here) {
@@ -298,7 +346,7 @@ impl Traffic {
         while own != to {
             let last = k + 1 == c.route.len();
             room += if last { c.s_end } else { net.lanes[to as usize].length };
-            if room >= PUT_OFF_ROOM {
+            if room >= least {
                 break;
             }
             let (k2, to2) = after(k + 1)?;

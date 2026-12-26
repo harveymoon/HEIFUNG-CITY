@@ -103,7 +103,7 @@ impl Traffic {
             return self.last_on(exit, car).map(|(_, c)| c);
         }
         let mut prev = car.route[car.idx];
-        for &next in car.route.iter().skip(car.idx + 1).take(4) {
+        for &next in car.route.iter().skip(car.idx + 1).take(LANES_AHEAD) {
             if self.net.lanes[prev as usize].is_beside(next) {
                 return None;
             }

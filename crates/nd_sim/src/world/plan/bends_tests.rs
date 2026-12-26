@@ -80,6 +80,34 @@ fn no_corner_drawn_is_sharper_than_the_road_can_turn() {
     assert!(laid > 400 && refused < laid / 4, "{laid} laid, {refused} refused");
 }
 
+/// The streets are what the plan shows: each point of a curve is a place of the network, and
+/// none of its joints turns more than the plan does. (Points closer than `SNAP_RADIUS` became
+/// one place: every other one of a two-lane street's was missing, and it turned by twice as
+/// much at a time as shown.)
+#[test]
+fn a_curve_is_built_as_fine_as_it_is_planned() {
+    for lanes in [(1, 0), (1, 1), (2, 2), (3, 3)] {
+        for degrees in [30.0f32, 60.0, 90.0, 130.0] {
+            let mut w = city();
+            let id = lay(&mut w, &street(&[v(-150.0, 40.0), v(0.0, 40.0), v(0.0, 40.0) + Vec2::from_angle(degrees.to_radians()) * 150.0], lanes));
+            w.implement();
+            let planned = line(&w, id);
+            let what = format!("{lanes:?}, {degrees} degrees: {planned:?}");
+            let joints: Vec<f32> = (0..w.roads.nodes.len() as u32)
+                .map(crate::roads::NodeId)
+                .filter(|&n| w.roads.street_degree(n) == 2 && crate::geom::distance_to_polyline(w.roads.node(n).pos, &planned) < 0.1)
+                .map(|n| {
+                    let at = w.roads.node(n).pos;
+                    let far: Vec<Vec2> = w.roads.streets_at(n).map(|s| w.roads.segment(s)).map(|s| w.roads.node(if s.a == n { s.b } else { s.a }).pos).collect();
+                    turn(at - far[0], far[1] - at).abs()
+                })
+                .collect();
+            assert_eq!(joints.len(), planned.len() - 2, "a place for every point, {what}");
+            assert!(joints.iter().all(|&t| t <= sharpest(&planned) + 0.01), "{joints:?}, {what}");
+        }
+    }
+}
+
 /// A road that ends on its own start, or near it, is a loop: it closes there, and turns as
 /// it does anywhere. One that ends right beside its start without a loop's three corners,
 /// or too far off to close and too near for two ends, is not laid; nor a loop too tight.
@@ -133,9 +161,12 @@ fn a_road_back_to_its_start_is_a_loop() {
     let mut w = city();
     let id = lay(&mut w, &street(&[v(300.0, 300.0), v(460.0, 300.0), v(460.0, 460.0), v(300.0, 460.0), v(302.0, 303.0)], (1, 1)));
     w.try_implement().expect("built");
-    for p in line(&w, id) {
-        let node = w.roads.node_near(p, 1.0).expect("a place on it");
-        assert_eq!(w.roads.street_degree(node), 2, "an end of the loop at {p}");
+    // (Its nodes: a point nearer than `SNAP_RADIUS` to the one before is laid onto that.)
+    let line = line(&w, id);
+    let on: Vec<NodeId> = (0..w.roads.nodes.len() as u32).map(NodeId).filter(|&n| w.roads.street_degree(n) > 0 && crate::geom::distance_to_polyline(w.roads.node(n).pos, &line) < 1.0).collect();
+    assert!(on.len() >= 12, "{} nodes", on.len());
+    for n in on {
+        assert_eq!(w.roads.street_degree(n), 2, "an end of the loop at {}", w.roads.node(n).pos);
     }
 }
 

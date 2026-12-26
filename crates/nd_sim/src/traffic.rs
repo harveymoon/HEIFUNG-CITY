@@ -155,6 +155,10 @@ const IDM_HEADWAY: f32 = 1.2;
 const GREEN_SECONDS: f32 = 14.0;
 const CLEARANCE_SECONDS: f32 = 3.0;
 const LOOKAHEAD: f32 = 90.0;
+/// [r46-bends] The most lanes a driver looks along for that. A curve is many short ones: a
+/// piece of 4 m and its joint to the next are two. (It was four lanes, however short: a red
+/// light or a queue behind a curve was seen 10 m ahead, and braked for with 10 m/s² and more.)
+const LANES_AHEAD: usize = 28;
 /// Lane arrow bits.
 pub const LEFT: u8 = 1;
 pub const STRAIGHT: u8 = 2;

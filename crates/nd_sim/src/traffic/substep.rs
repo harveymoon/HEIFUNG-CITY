@@ -65,7 +65,7 @@ pub(super) struct Claim {
 /// How far behind a gap drivers hold it for someone, meters: on the lanes that lead
 /// there too, at most this many of them back.
 const HOLD_BACK: f32 = 30.0;
-const HOLD_LANES: usize = 8;
+const HOLD_LANES: usize = 14;
 
 impl Traffic {
     /// Kerb positions where a car has waited long enough to be let in.
@@ -133,9 +133,16 @@ impl Traffic {
                 // The reason beyond what the wait and the blocker say,
                 // where the check that stops the car knows it.
                 let mut detail: Option<StopReason> = None;
+                let mut over: Option<CarId> = None;
+                let mut to_end = lane.length - car.s;
                 let (mut gap, mut lead_v, mut why) = match lead {
                     Some(&lead) => (self.cars[lead].s - car.s - self.cars[lead].length(), self.cars[lead].v, Wait::Leader),
-                    None if pending => (LOOKAHEAD * 2.0, ROAD_SPEED, Wait::Free),
+                    None if pending => {
+                        let (end, ahead) = self.own_lane(car, car.idx, to_end);
+                        to_end = end;
+                        over = ahead.map(|a| a.1);
+                        ahead.map_or((LOOKAHEAD * 2.0, ROAD_SPEED, Wait::Free), |(tail, who)| (tail, self.cars[who].v, Wait::Leader))
+                    }
                     None => {
                         let (g, v, w, r, d) = self.lookahead(car, lane);
                         run = r;
@@ -158,7 +165,6 @@ impl Traffic {
                 }
                 // [r45-apart] Someone who has left this lane still reaches back
                 // over it, whichever way they went.
-                let mut over: Option<CarId> = None;
                 if lead.is_none() && !car.offlaw() {
                     if let Some((tail, who)) = self.tail_over(lane_id as LaneId, car).filter(|t| t.0 - car.s < gap) {
                         (gap, lead_v, over) = (tail - car.s, self.cars[who].v, Some(who));
@@ -169,9 +175,9 @@ impl Traffic {
                 }
                 if pending {
                     // Stop at the end of the lane until the change is made.
-                    let to_end = lane.length - car.s - 1.0 + IDM_MIN_GAP;
-                    if to_end < gap {
-                        (gap, lead_v, why, detail) = (to_end, 0.0, Wait::LaneChange, None);
+                    let stop = to_end - 1.0 + IDM_MIN_GAP;
+                    if stop < gap {
+                        (gap, lead_v, why, detail) = (stop, 0.0, Wait::LaneChange, None);
                     }
                 } else if car.idx + 1 == car.route.len() {
                     let to_stop = car.s_end + IDM_MIN_GAP - car.s;
@@ -401,11 +407,17 @@ impl Traffic {
                 let (mut lane_id, mut len) = (lane_id, len);
                 loop {
                     if self.cars[cid].change_pending(&self.net).is_some() {
-                        // Never roll off the end into the lane beside.
-                        let c = &mut self.cars[cid];
-                        c.s = len - 0.05;
-                        c.v = 0.0;
-                        break;
+                        // [r46-bends] Around a curve it drives on in its own lane and changes
+                        // further along.
+                        let bend = self.net.lanes[lane_id as usize].next.first().is_some_and(|&c| self.net.lanes[c as usize].joint);
+                        let Some(way) = bend.then(|| self.put_off(cid, 0.0)).flatten() else {
+                            // Never roll off the end into the lane beside.
+                            let c = &mut self.cars[cid];
+                            c.s = len - 0.05;
+                            c.v = 0.0;
+                            break;
+                        };
+                        self.cars[cid].go_by(&self.net, way);
                     }
                     // Never land on (or ahead of) the tail of the last
                     // vehicle into the next lane: it would be shoved back

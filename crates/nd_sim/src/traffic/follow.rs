@@ -104,7 +104,7 @@ impl Traffic {
         limit = limit.min((lane.limit_end * lane.limit_end + 2.0 * ANTICIPATE_BRAKE * to_end).sqrt());
         let mut dist = to_end;
         let mut prev = lane;
-        for &next in car.route.iter().skip(car.idx + 1).take(8) {
+        for &next in car.route.iter().skip(car.idx + 1).take(LANES_AHEAD) {
             if dist > ANTICIPATE_REACH {
                 break;
             }
@@ -132,9 +132,13 @@ impl Traffic {
         let mut prev = route[car.idx];
         let mut ring_go = false;
         let mut run = None;
-        for (k, &next) in route.iter().enumerate().skip(car.idx + 1).take(4) {
+        for (k, &next) in route.iter().enumerate().skip(car.idx + 1).take(LANES_AHEAD) {
             if self.net.lanes[prev as usize].is_beside(next) {
-                // A lane change further on; the car deals with it there.
+                // A lane change further on; the car deals with it there, and
+                // comes up to it in its own lane.
+                if let (_, Some((tail, who))) = self.own_lane(car, k - 1, dist) {
+                    return (tail, self.cars[who].v, Wait::Leader, run, Some(StopReason::Queued { behind: who }));
+                }
                 break;
             }
             let nl = &self.net.lanes[next as usize];
@@ -187,7 +191,7 @@ impl Traffic {
                     if self.room_past(car, k) < car.length() + IDM_MIN_GAP {
                         return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::ExitFull, None, None);
                     }
-                } else if let Some(&exit) = route.get(k + 1).filter(|_| !ring_go) {
+                } else if let Some(&exit) = route.get(k + 1).filter(|_| !ring_go && !nl.joint) {
                     if self.exit_blocked(nl, exit, self.at_junction(nl), car) {
                         return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::ExitFull, None, None);
                     }
@@ -241,7 +245,7 @@ impl Traffic {
         }
         let mut dist = lane.length - car.s;
         let mut prev = car.route[car.idx];
-        for &next in car.route.iter().skip(car.idx + 1).take(6) {
+        for &next in car.route.iter().skip(car.idx + 1).take(LANES_AHEAD) {
             if self.net.lanes[prev as usize].is_beside(next) {
                 prev = next;
                 continue;

@@ -43,7 +43,7 @@ pub const CONFLICT_SPEED: f32 = 3.0;
 const PED_LOOKAHEAD: f32 = 60.0;
 /// [r19-crash] Most lanes a driver looks ahead (and a walker looks back)
 /// for that: short pieces of street are many lanes to `PED_LOOKAHEAD`.
-const FEEDER_DEPTH: usize = 16;
+const FEEDER_DEPTH: usize = LANES_AHEAD;
 /// [services] Walkers hear and see lights and sirens this far up the road
 /// (along the lanes leading to the crossing) and keep the crossing clear.
 pub const SIREN_WARNING: f32 = 90.0;
@@ -334,7 +334,7 @@ impl Traffic {
             return true;
         }
         let mut frontier: Vec<(LaneId, f32)> = l.prev.iter().map(|&p| (p, s)).collect();
-        for _ in 0..3 {
+        for _ in 0..12 {
             let mut next = Vec::new();
             for (p, ahead) in frontier {
                 let pl = &self.net.lanes[p as usize];

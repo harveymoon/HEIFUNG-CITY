@@ -684,7 +684,10 @@ impl RoadNetwork {
             // Road ends snap onto whatever road they were dropped near so a
             // T-junction forms; interior points only split roads they cross.
             let a = crate::prof!("ap_nodes", if i == 0 { self.end_node(w[0], END_SNAP_RADIUS, kind, level(0), &[]) } else { self.get_or_add_node_kind(w[0], kind, level(i), class) });
-            let b = if i + 1 == last { self.end_node(w[1], END_SNAP_RADIUS, kind, level(i + 1), &out) } else { self.get_or_add_node_kind(w[1], kind, level(i + 1), class) };
+            let mut b = if i + 1 == last { self.end_node(w[1], END_SNAP_RADIUS, kind, level(i + 1), &out) } else { self.get_or_add_node_kind(w[1], kind, level(i + 1), class) };
+            if b == a && i + 1 < last && kind == RoadKind::Street && self.goes_around(a, [points[i.saturating_sub(1)], w[0], w[1], points[i + 2]]) {
+                b = self.push_node(w[1], level(i + 1));
+            }
             out.extend(crate::prof!("ap_add_segment", self.add_segment_between(a, b, lanes_fwd, lanes_bwd, kind)));
         }
         if kind != RoadKind::Rail {
@@ -696,6 +699,18 @@ impl RoadNetwork {
             crate::prof!("ap_classify", self.classify());
         }
         out
+    }
+
+    /// [r46-bends] Is `on[2]`, laid within `SNAP_RADIUS` of the street's own last place `a`,
+    /// a place of its own: the next point of a curve (`on`: the points around it), at least
+    /// `WELD_RADIUS` on? Such points became one place, so every curve in pieces of 4 m, as
+    /// `around_corners` lays them for a two-lane street, was built from every other point:
+    /// it turned by 30 degrees at a time where the plan showed 15.
+    fn goes_around(&self, a: NodeId, on: [Vec2; 4]) -> bool {
+        let turns = |k: usize| super::bends::turn(on[k] - on[k - 1], on[k + 1] - on[k]).abs() > 0.05;
+        // (Not where another way joins it: the room of a junction takes a piece that short.)
+        let ways = self.node(a).segments.iter().filter(|&&s| self.segment(s).alive).count();
+        ways < 2 && self.node(a).pos.distance(on[2]) >= WELD_RADIUS && (on[0] != on[1] && turns(1) || turns(2))
     }
 
     /// [r4-flags-look] (flag day 8 at (279,493)) A way just laid (`out`, in

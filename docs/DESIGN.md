@@ -135,7 +135,10 @@ Citizens are rendered from their simulated positions every frame.
   (the last 20 m, more at speed, up to 32 m) and never happen inside one: routing plans
   them on pieces with room before that line (`SHORT_CHANGE_COST`, `SOLID_CHANGE_COST`), and
   a car not in the lane its turn needs by the line carries on in its own lane and finds
-  another way (it misses the turn) instead of stopping for a gap. Only with no other way at
+  another way (it misses the turn) instead of stopping for a gap. A curve is laid in pieces
+  shorter than a car; its joints (`Lane::joint`) are no ends to a driver ([r46-bends]): one looks
+  over them for lights, queues and the gap beside, and goes on over them with the lane change still
+  to make, up to the end of the whole stretch. Only with no other way at
   all does it wait at the line: then the driver behind in the next lane leaves it a gap as the
   queue moves (the zip), and two cars side by side each wanting the other's lane swap places.
   A change is drawn as a glide: the sideways offset eases along a half cosine over 2.5-3 s of

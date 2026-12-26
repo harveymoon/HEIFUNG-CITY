@@ -284,7 +284,7 @@ impl Traffic {
             return Some(lane.cars[k]);
         }
         let mut prev = c.route[c.idx];
-        for &next in c.route.iter().skip(c.idx + 1).take(4) {
+        for &next in c.route.iter().skip(c.idx + 1).take(LANES_AHEAD) {
             if self.net.lanes[prev as usize].is_beside(next) {
                 return None;
             }

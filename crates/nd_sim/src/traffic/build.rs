@@ -680,6 +680,13 @@ impl LaneNetwork {
                 self.lanes[next].prev.push(id as LaneId);
             }
         }
+        for id in 0..self.lanes.len() {
+            let l = &self.lanes[id];
+            let LaneKind::Connector { node, .. } = l.kind else { continue };
+            let ways = roads.node(node).segments.iter().filter(|&&s| roads.segment(s).alive).count();
+            let one = |lanes: &[LaneId]| lanes.len() == 1;
+            self.lanes[id].joint = ways == 2 && !l.uturn && !l.turnaround && one(&l.prev) && one(&l.next) && one(&self.lanes[l.next[0] as usize].prev);
+        }
         crate::prof!("ln.turn_backs", self.clear_turn_backs(roads));
         crate::prof!("ln.ramp_profiles", self.ramp_profiles(roads));
         crate::prof!("ln.roundabouts", self.apply_roundabouts(roads));
