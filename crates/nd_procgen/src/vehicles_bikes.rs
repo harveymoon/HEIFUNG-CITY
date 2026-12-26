@@ -841,7 +841,7 @@ fn naked(b: &mut B, d: &Dims, col: [f32; 3], neon: [f32; 3]) {
 }
 
 /// An adventure bike: tall, a beak over the front wheel, a tall screen,
-/// aluminium panniers and crash bars; spoked wheels and knobbly tires.
+/// aluminum panniers and crash bars; spoked wheels and knobbly tires.
 fn adventure(b: &mut B, d: &Dims, col: [f32; 3]) {
     let n = pick(b.near, 5, 12);
     engine(b, d, (0.0, 0.48), (0.46, 0.36, 0.28), [0.2, 0.2, 0.21]);
