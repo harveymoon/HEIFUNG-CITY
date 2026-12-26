@@ -74,7 +74,7 @@ const BESIDE: f32 = 4.0;
 /// How long the board of a bus shows each part of a long name (s).
 const PAGE: f32 = 3.0;
 /// Models being built at once, and kept built.
-const JOBS: usize = 3;
+const JOBS: usize = 8;
 const KEPT: usize = 48;
 /// Sitters' meshes on their way at once, and kept (a rider, out in the open
 /// and so of the finest parts, counts for a few).

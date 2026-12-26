@@ -564,7 +564,7 @@ pub(super) fn close_bikes(
                 looks.extend(FRAMES.iter().enumerate().map(|(i, f)| meshes.add(mesh_with_usage(&nd_procgen::props::bicycle_close(*f, i % 3 == 0), false, RenderAssetUsages::default()))));
             }
             let range = bevy::camera::visibility::VisibilityRange { start_margin: 0.0..0.0, end_margin: CLOSE, use_aabb: false };
-            commands.spawn((Mesh3d(looks[bike.0 as usize].clone()), MeshMaterial3d(mats.surface(Surface::Matte)), Transform::IDENTITY, range, ChildOf(e)));
+            super::fresh_children::spawn_on(&mut commands, e, (Mesh3d(looks[bike.0 as usize].clone()), MeshMaterial3d(mats.surface(Surface::Matte)), Transform::IDENTITY, range));
         } else if hung && d > KEEP * KEEP {
             commands.entity(e).despawn_related::<Children>();
         }
