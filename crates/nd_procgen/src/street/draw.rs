@@ -96,7 +96,16 @@ impl<'a> StreetCtx<'a> {
         let (pal, roads, net) = (inp.palette, inp.roads, inp.net);
         // Everything a street draws stands within its pavements and wires
         // (or a ramp's gore): well inside this reach.
-        let lifts: Vec<Option<RunProfile>> = profiles.iter().map(|(p, z)| z.iter().any(|h| *h != 0.0).then(|| RunProfile::new(p, z, 40.0))).collect();
+        let lifts: Vec<Option<RunProfile>> = profiles
+            .iter()
+            .zip(runs)
+            .map(|((p, z), run)| {
+                z.iter().any(|h| *h != 0.0).then(|| {
+                    let (lift, street) = (RunProfile::new(p, z, 40.0), roads.segment(run.first));
+                    if street.is_street() { lift.with_bends(&run.points, street.half_width() + SIDEWALK) } else { lift }
+                })
+            })
+            .collect();
         let corners = junction_corners(roads, net, runs);
         let worth = runs.iter().map(|r| Worth::of(inp.land_value.at(point_along(&r.points, path_length(&r.points) * 0.5).0))).collect();
         let arm_run = arm_runs(runs);

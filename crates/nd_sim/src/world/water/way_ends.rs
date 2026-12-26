@@ -273,8 +273,10 @@ fn by_junctions_alone(roads: &RoadNetwork, n: NodeId, sid: SegmentId) -> bool {
     if s.is_highway() || roads.is_compact_ring(s) || s.ramp || crate::walk::level_reach(roads, n, sid) <= 0.0 || roads.off_highway(n).any(|o| o == sid) {
         return false;
     }
+    // (The two legs of a bend lie beside each other: it is level for both.)
+    let beside_none = |n: NodeId, sid: SegmentId| roads.street_degree(n) < 3 || greater_beside(roads, n, sid).is_empty();
     let way = way_from(roads, n, sid, reach(roads, n, sid));
-    greater_beside(roads, n, sid).is_empty() && way.last().is_none_or(|l| roads.off_highway(l.to).all(|o| o != l.sid) && (roads.street_degree(l.to) < 3 || greater_beside(roads, l.to, l.sid).is_empty()))
+    beside_none(n, sid) && way.last().is_none_or(|l| roads.off_highway(l.to).all(|o| o != l.sid) && beside_none(l.to, l.sid))
 }
 
 /// From a way's middle to its edge line.

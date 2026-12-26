@@ -627,44 +627,31 @@ impl World {
     /// [r46-tables] The height of the street `sid` under something at `p`, which is
     /// beside it at `t`: the street's own there; but on the inside of a bend, midway
     /// between its two legs where their lanes meet, and from there evenly back to the
-    /// leg's own, as the asphalt is drawn (`nd_procgen::street::profile`). (By the
-    /// nearer leg alone, everybody who went around a bend of a hill street hopped up
-    /// or down in the middle of it.)
+    /// leg's own, as the asphalt is drawn (`InBend`). (By the nearer leg alone,
+    /// everybody who went around a bend of a hill street hopped up or down in the
+    /// middle of it.)
     pub fn height_on(&self, sid: SegmentId, t: f32, p: Vec2) -> f32 {
-        let own = self.road_height(sid, t);
-        match self.roads.try_segment(sid).filter(|s| self.relief && s.is_street()) {
-            Some(s) => [s.a, s.b].into_iter().find_map(|n| self.height_in_bend(n, p)).unwrap_or(own),
-            None => own,
-        }
+        let Some(seg) = self.roads.try_segment(sid).filter(|s| self.relief && s.is_street()) else { return self.road_height(sid, t) };
+        // (Between two bends close to each other: by the one it is further into.)
+        let bends = [seg.a, seg.b].into_iter().filter_map(|n| self.in_bend(n, p));
+        bends.max_by(|x, y| x.0.share.total_cmp(&y.0.share)).map_or_else(|| self.road_height(sid, t), |(at, n, legs)| {
+            at.height(|leg, s| {
+                let (a, b) = self.roads.segment_points(legs[leg]);
+                let t = (s / a.distance(b).max(0.01)).min(1.0);
+                self.road_height(legs[leg], if self.roads.segment(legs[leg]).a == n { t } else { 1.0 - t })
+            })
+        })
     }
 
-    /// `height_on` on the inside of the bend at `n`, as far as the one leg's height
-    /// tells there on the other; None where it does not, or `n` is no bend.
-    fn height_in_bend(&self, n: NodeId, p: Vec2) -> Option<f32> {
+    /// Where `p` is in the bend at `n`, and its two legs. None where `n` is no bend.
+    fn in_bend(&self, n: NodeId, p: Vec2) -> Option<(crate::landscape::InBend, NodeId, [SegmentId; 2])> {
         let roads = &self.roads;
         let mut streets = roads.streets_at(n);
         let (Some(one), Some(two), None) = (streets.next(), streets.next(), streets.next()) else { return None };
-        let (at, u, v) = (p - roads.node(n).pos, roads.away_dir(one, n), roads.away_dir(two, n));
-        let (cos, sin) = (u.dot(v), u.perp_dot(v).abs());
-        if sin < 0.05 {
-            return None;
-        }
-        // The tangent of half the turn: where the lines `l` beside the two legs meet,
-        // that many times `l` back along each.
-        let half = (1.0 + cos) / sin;
-        let inward = |out: Vec2, on: Vec2| at.dot((on - out * cos) / sin);
-        let (l1, l2) = (inward(u, v), inward(v, u));
-        if l1 <= 0.0 || l2 <= 0.0 {
-            return None;
-        }
-        let (leg, other, s, l) = if l1 <= l2 { (one, two, at.dot(u), l1) } else { (two, one, at.dot(v), l2) };
-        let seg = roads.segment(leg);
+        let legs = [one, two];
         let length = |sid: SegmentId| { let (a, b) = roads.segment_points(sid); a.distance(b).max(0.01) };
-        let height = |sid: SegmentId, s: f32| { let t = (s / length(sid)).min(1.0); self.road_height(sid, if roads.segment(sid).a == n { t } else { 1.0 - t }) };
-        let (len, meet) = (length(leg), l * half);
-        let back = crate::landscape::own_height_from((seg.half_width() + crate::zoning::SIDEWALK) * half).min(len);
-        let share = (back - s) / (back - meet).max(0.1);
-        (share > 0.0).then(|| height(leg, s) + 0.5 * (height(other, meet) - height(leg, meet)) * share.min(1.0))
+        let at = crate::landscape::InBend::find(p - roads.node(n).pos, legs.map(|s| roads.away_dir(s, n)), legs.map(|s| roads.segment(s).half_width() + crate::zoning::SIDEWALK), legs.map(length))?;
+        Some((at, n, legs))
     }
 
     /// The ground as built at a point: graded under roads and lots, the

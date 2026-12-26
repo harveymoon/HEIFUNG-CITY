@@ -763,7 +763,9 @@ mod tests {
         // [r41-rail] The demo's main line is double, and the legacy town's is
         // doubled on load (migration 29): new plans, the same laying rules
         // (the lots as before).
-        let want: [u64; 6] = [0xa7fece6a61b2cadf, 0x5a5bcb1cc74e667a, 0x4ee99a6149de11ab, 0x9127cc0e0340a2e3, 0x5acffb6cb076c4ca, 0x0a1ecb86ada21625];
+        // [r46-tables] The demo's station gives up the strip its street's sidewalk
+        // takes. (Old saves get that with their next change of a road or zone.)
+        let want: [u64; 6] = [0xa7fece6a61b2cadf, 0x5a5bcb1cc74e667a, 0x4ee99a6149de11ab, 0x7c91bb16637f53a3, 0x5acffb6cb076c4ca, 0x0a1ecb86ada21625];
         assert_eq!((LAYING_RULES, got), (2, want), "the laying or the lot judging changed: bump LAYING_RULES and update the hashes (got {got:#x?})");
     }
 
