@@ -109,18 +109,28 @@ pub fn landmark_build_stats() -> (u64, f64) {
 }
 
 impl LaneNetwork {
-    /// Closest lane of a segment to a point: `(lane, s, distance)`.
+    /// Closest lane of a segment to a point: `(lane, s, distance)`. [r47-small] For a place that
+    /// lies in no lane (a gate beside the street, a spot on its middle line) the closest one at
+    /// the curb: that is where one stops for it and sets off from it. (The way to a house across
+    /// a one-way street or on a footpath ended in the second lane. One in ten trucks in
+    /// Washington city stood there, was at the curb the next moment, or gone.)
     pub fn nearest_lane_on(&self, segment: SegmentId, p: Vec2) -> Option<(LaneId, f32, f32)> {
-        let mut best: Option<(LaneId, f32, f32)> = None;
         // [r30-junctions] A piece taken into a junction: the lanes of the
         // street arriving in its place (`lanes_on`).
-        for &lid in self.lanes_on(&segment)? {
-            let (s, d) = self.lanes[lid as usize].project(p);
-            if best.map_or(true, |b| d < b.2) {
-                best = Some((lid, s, d));
+        let lanes = self.lanes_on(&segment)?;
+        let closest = |at_curb: bool| {
+            let mut best: Option<(LaneId, f32, f32)> = None;
+            for &lid in lanes.iter().filter(|&&l| !at_curb || self.lanes[l as usize].right.is_none()) {
+                let (s, d) = self.lanes[lid as usize].project(p);
+                if best.map_or(true, |b| d < b.2) {
+                    best = Some((lid, s, d));
+                }
             }
-        }
-        best
+            best
+        };
+        let (lane, _, off) = closest(false)?;
+        let l = &self.lanes[lane as usize];
+        closest(l.right.is_some() && !l.highway && !l.ramp && off > LANE_WIDTH * 0.5 - 0.05)
     }
 
     /// The polyline a route drives, for drawing.
@@ -320,23 +330,25 @@ impl LaneNetwork {
         if start != goal {
             return None;
         }
+        self.back_onto(start, no_turnback, |n| lanes(n, 0.0)).map(|route| (route, s_start, s_end))
+    }
+
+    /// Off the end of `start` and around the block back onto it: the shortest of the ways that
+    /// `way` finds from the lanes ahead.
+    fn back_onto(&self, start: LaneId, no_turnback: bool, way: impl Fn(LaneId) -> Option<(Vec<LaneId>, f32, f32)>) -> Option<Vec<LaneId>> {
         let mut best: Option<(f32, Vec<LaneId>)> = None;
         for &n in &self.lanes.get(start as usize)?.next {
             let nl = &self.lanes[n as usize];
             if !nl.permitted || (no_turnback && (nl.uturn || nl.turnaround)) {
                 continue;
             }
-            let Some((rest, _, _)) = lanes(n, 0.0) else { continue };
+            let Some((rest, _, _)) = way(n) else { continue };
             let len: f32 = rest.iter().map(|&l| self.lanes[l as usize].length).sum();
             if best.as_ref().is_none_or(|(b, _)| len < *b) {
                 best = Some((len, rest));
             }
         }
-        best.map(|(_, rest)| {
-            let mut route = vec![start];
-            route.extend(rest);
-            (route, s_start, s_end)
-        })
+        best.map(|(_, rest)| std::iter::once(start).chain(rest).collect())
     }
 
     /// A* over lanes from `s_start` along `start` to `s_end` along `goal`;
@@ -1329,6 +1341,14 @@ impl Traffic {
             Some(route) => self.follow(id, route, s_end),
             None => false,
         }
+    }
+
+    /// [r47-small] `redirect` to a place behind it on its own lane: around the block.
+    pub(crate) fn redirect_around(&mut self, id: CarId, s_end: f32) -> bool {
+        let Some(c) = self.cars.get(id) else { return false };
+        let here = c.route[c.idx];
+        let way = self.net.back_onto(here, false, |n| self.net.route_lanes_for(n, 0.0, here, s_end, c.offroad()));
+        way.is_some_and(|way| self.follow(id, way, s_end))
     }
 
     /// [carlife] The route a car would take from where it stands to `goal`

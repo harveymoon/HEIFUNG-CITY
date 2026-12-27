@@ -759,12 +759,17 @@ impl World {
         self.leave_place(c, d);
         let car = &mut self.traffic.cars[c];
         car.cargo = Some(cargo.unwrap_or_else(|| return_cargo(home, to.unwrap_or_default())));
-        car.bay = false;
+        let from_bay = std::mem::take(&mut car.bay);
         car.hold = 0.0;
         car.stranded = false;
         // [r39-cars] Behind (or ahead of) whoever still waits to pull out
         // there, never on top of them.
         self.traffic.pull_in_queued(c, PULL_OUT);
+        if from_bay {
+            // [r47-small] It comes out of the gate there (and not from where it had turned in).
+            let (net, car) = (&self.traffic.net, &mut self.traffic.cars[c]);
+            car.is_put_there(&net.lanes[car.route[car.idx] as usize]);
+        }
         self.begin_leg(c);
         self.car_departs_from(c, d);
         let bays_there = to.filter(|b| self.bay_depot(*b).is_some());
@@ -855,17 +860,22 @@ impl World {
         }
     }
 
-    /// [r8] Send lorry `car` from where it stands to building `b`'s kerb: the
-    /// lane on its side of the street first, else the other way round (a
-    /// firm behind it down the street is reached by going round).
+    /// [r8] Send lorry `car` from where it stands to building `b`'s curb: the
+    /// lane on its side of the street first, [r47-small] around the block where
+    /// that place is behind it on its own lane (it came back in the second lane,
+    /// and drove from there across the first one into the gate), else the curb
+    /// across the street, else any lane there.
     pub(super) fn head_for(&mut self, car: CarId, b: BuildingId) -> bool {
         let Some((seg, pt)) = self.truck_stop(b) else { return false };
-        let mut lanes: Vec<(f32, crate::traffic::LaneId, f32)> = self.traffic.net.lanes_on(&seg).map(|v| v.iter().map(|&l| {
-            let (s, d) = self.traffic.net.lanes[l as usize].project(pt);
-            (d, l, s)
+        let net = &self.traffic.net;
+        let mut lanes: Vec<(bool, f32, crate::traffic::LaneId, f32)> = net.lanes_on(&seg).map(|v| v.iter().map(|&l| {
+            let lane = &net.lanes[l as usize];
+            let (s, d) = lane.project(pt);
+            (lane.right.is_some(), d, l, s)
         }).collect()).unwrap_or_default();
-        lanes.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        lanes.into_iter().any(|(_, l, s)| self.traffic.redirect(car, l, s))
+        lanes.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
+        let here = self.traffic.cars.get(car).map(|c| c.route[c.idx]);
+        lanes.into_iter().any(|(_, _, l, s)| self.traffic.redirect(car, l, s) || (here == Some(l) && self.traffic.redirect_around(car, s)))
     }
 
     /// [r8] What a container lorry is doing, for the inspector and the

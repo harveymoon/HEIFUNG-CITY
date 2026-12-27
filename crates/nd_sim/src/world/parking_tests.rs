@@ -1576,6 +1576,32 @@ fn a_car_drives_out_of_its_place_and_does_not_slide() {
     assert!(rolled > 20.0, "it drove {rolled:.0} m");
 }
 
+/// [r47-small] And into the next one it rolls, nose first: where it stops it stands parked.
+#[test]
+fn a_driver_rolls_right_into_the_parking_place() {
+    let mut w = town();
+    let (id, vid) = parked_far(&mut w);
+    let k = w.free_kerb_near(Vec2::new(0.0, -110.0), 60.0).expect("a free place");
+    let car = w.drive_from_spot_with(vid, k.segment, k.pos, id, Errand::ToKerb, false).expect("sets off");
+    let there = (0..200).any(|_| {
+        w.aim_for_curbs();
+        let arrived = w.traffic.step(4.0, 8).contains(&car);
+        for p in w.traffic.cars[car].drive.last_step().windows(2) {
+            let (went, ahead) = (p[1].0 - p[0].0, Vec2::from_angle(p[0].1) + Vec2::from_angle(p[1].1));
+            let (on, aside) = (went.dot(ahead.normalize()), went.perp_dot(ahead.normalize()).abs());
+            assert!(aside <= 0.05 + 0.35 * on.abs(), "{aside:.1} m to the side on {on:.1} m of way at {:?}", p[1].0);
+        }
+        arrived
+    });
+    assert!(there, "it arrives");
+    let c = &w.traffic.cars[car];
+    let off = k.pos.distance(c.pos - Vec2::from_angle(c.heading) * (c.length() * 0.5));
+    assert!(off < 0.7, "it stops in its place, {off:.1} m off");
+    w.private_arrived(car);
+    let spot = *w.vehicles.cars[vid].spot().expect("parked");
+    assert!(spot.kind == ParkKind::Kerb && spot.pos.distance(k.pos) < 0.1, "and is parked there: {spot:?}");
+}
+
 #[test]
 fn a_car_sets_off_from_where_it_stood() {
     let mut w = town();

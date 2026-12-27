@@ -140,7 +140,7 @@ pub(super) fn society_items(w: &World) -> Vec<(ChunkKey, u64, Piece)> {
     // loops at Midnight Ramen: both a third of the front along).
     let mut racks_of: HashMap<BuildingId, Vec<(SVec2, SVec2, f32)>> = HashMap::new();
     for r in w.vehicles.bikes.racks.values() {
-        if let (Some(b), true) = (r.building, r.kind.on_pavement() || r.kind == nd_sim::bike_parking::RackKind::Metro) {
+        if let (Some(b), true) = (r.building, r.kind.on_pavement()) {
             let half = (r.per_row().min(r.capacity.max(1)) as f32 - 1.0).max(0.0) * 0.5 * nd_sim::bike_parking::SLOT + 0.4;
             racks_of.entry(b).or_default().push((r.pos - r.along * half, r.pos + r.along * half, 0.0));
         }

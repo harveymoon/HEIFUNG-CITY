@@ -34,13 +34,20 @@ pub const SLOT: f32 = 0.75;
 /// aisle), metres.
 pub const ROW: f32 = 2.2;
 
-/// [r40-junction] The points along a rack's center line (its two ends and
-/// its middle) that must not stand on a street's asphalt: the one rule the
-/// rack refresh and the asphalt check (`World::placed_on_asphalt`) share.
-pub fn rack_line(pos: Vec2, along: Vec2, capacity: u16) -> [Vec2; 3] {
-    let half = capacity as f32 * SLOT * 0.5;
-    [-1.0f32, 0.0, 1.0].map(|k| pos + along * half * k)
+/// [r40-junction] The points along a rack's center line that must not stand
+/// on a street's asphalt: the one rule the rack refresh and the asphalt check
+/// (`World::placed_on_asphalt`) share. [r47-small] One at every other bike (its
+/// ends and its middle can be off a street that its bikes stand right across:
+/// 20 beside a bus stop, where the street bends).
+pub fn rack_line(pos: Vec2, along: Vec2, capacity: u16) -> impl Iterator<Item = Vec2> {
+    let (half, n) = (capacity as f32 * SLOT * 0.5, capacity.div_ceil(2).max(2));
+    (0..=n).map(move |k| pos + along * half * (2.0 * k as f32 / n as f32 - 1.0))
 }
+
+/// [r47-small] A metro station's bikes stand on either side of its way in, from this far from
+/// the middle of it on, at most so many a side.
+pub const WAY_IN: f32 = 2.5;
+pub const METRO_SIDE: u16 = 20;
 
 /// [r46-tables] The first bike of a bus stop's rack stands this far ahead of the
 /// stop's pole: past its bin, and past what a rack keeps from any stop.
@@ -99,7 +106,7 @@ impl RackKind {
     /// Street furniture on the pavement (drawn by the bike renderer),
     /// rather than inside a lot.
     pub fn on_pavement(self) -> bool {
-        matches!(self, RackKind::Loop | RackKind::Corner | RackKind::BusStop)
+        matches!(self, RackKind::Loop | RackKind::Corner | RackKind::BusStop | RackKind::Metro)
     }
 
     /// At a stop or station: where bike and ride riders leave the bike.
@@ -456,14 +463,15 @@ impl BikeParking {
     }
 
     /// Count the bikes at each rack again (after the racks were rebuilt).
-    /// A bike whose rack has gone is locked to a pole where it stood.
+    /// A bike whose rack has gone, or has become too short for it, is locked
+    /// to a pole where it stood.
     pub fn recount(&mut self, old: &BTreeMap<u64, BikeRack>) {
         for r in self.racks.values_mut() {
             r.used = 0;
         }
         for b in self.bikes.values_mut() {
             if let BikeSpot::Rack(k) = b.at {
-                match self.racks.get_mut(&k) {
+                match self.racks.get_mut(&k).filter(|r| r.used < r.capacity) {
                     Some(r) => r.used += 1,
                     None => {
                         let at = old.get(&k).map_or(Vec2::ZERO, |r| r.pos);

@@ -37,6 +37,8 @@ impl World {
         let parks = self.vehicles.bikes.parks.clone();
         // Shop fronts, for the corner loops.
         let mut shop_fronts: HashMap<(i32, i32), Vec<Vec2>> = HashMap::new();
+        // [r47-small] The ways into the metro stations: no bikes before them.
+        let mut ways_in: Vec<(Vec2, Vec2, f32)> = Vec::new();
         for (bid, b) in &self.buildings {
             // [QA3-4] Racks once it is open: a bike park too, so none stand
             // in a tower still being pulled down or on a fenced site (it
@@ -75,7 +77,15 @@ impl World {
                 }
             }
             if b.metro {
-                racks.insert(rack_key(5, id, 1), BikeRack { kind: RackKind::Metro, pos: kerb(width.min(30.0) * 0.3), along, capacity: 40, used: 0, building: Some(bid), row: 0 });
+                // [r47-small] A row on either side of the way in, no longer than the front of the
+                // station. (Of two rows of 24 on one side the outer one stood on the street, at
+                // nearly every station, and where a street comes in beside it both went across.)
+                ways_in.push((door, door + front * crate::zoning::SIDEWALK, crate::bike_parking::WAY_IN - 0.5));
+                let capacity = (((width * 0.5 - crate::bike_parking::WAY_IN) / crate::bike_parking::SLOT).max(0.0) as u16).min(crate::bike_parking::METRO_SIDE);
+                let mid = crate::bike_parking::WAY_IN + capacity as f32 * crate::bike_parking::SLOT * 0.5;
+                for (k, side) in [(1, 1.0f32), (3, -1.0)].into_iter().filter(|_| capacity >= 3) {
+                    racks.insert(rack_key(5, id, k), BikeRack { kind: RackKind::Metro, pos: kerb(mid * side), along: along * side, capacity, used: 0, building: Some(bid), row: 0 });
+                }
                 continue;
             }
             if b.cable {
@@ -196,7 +206,7 @@ impl World {
         // [r40-junction] (PT31-5) Nor on a street's asphalt (a junction
         // edit paved the corner they stood on): one there moves out to the
         // new curb first.
-        let mut blocks: Vec<(Vec2, Vec2, f32)> = Vec::new();
+        let mut blocks = ways_in;
         for fb in &self.walk.footbridges {
             for i in 0..2 {
                 blocks.push((fb.top[i], fb.foot[i], fb.width * 0.5 + 1.2));
@@ -211,13 +221,25 @@ impl World {
         let roads = &self.roads;
         // Asphalt counts only under the rack's center line (`rack_line`):
         // a shop's loops stand 0.9 m from the curb by design.
-        let clear = |pos: Vec2, along: Vec2, cap: u16| {
-            let half = cap as f32 * crate::bike_parking::SLOT * 0.5 + 0.4;
-            let out = Vec2::new(-along.y, along.x);
-            crate::bike_parking::rack_line(pos, along, cap).iter().all(|&q| !roads.on_asphalt(q))
+        // [r47-small] A stop's and a station's stand on the sidewalk all along, not in the
+        // yards behind it where the street bends away, nor before a crosswalk.
+        let on_walk = |q: Vec2| {
+            let Some((s, _, p)) = roads.nearest_street(q) else { return false };
+            let seg = roads.segment(s);
+            let past_crosswalk = |n, other| {
+                let at = roads.node(n).pos;
+                let out = (roads.node(other).pos - at).normalize_or_zero();
+                !crate::walk::is_junction(roads, n) || (q - at).dot(out) > crate::walk::crosswalk_setback(roads, n, s) + crate::walk::CROSSWALK_HALF + 0.5
+            };
+            p.distance(q) < seg.half_width() + crate::zoning::SIDEWALK && past_crosswalk(seg.a, seg.b) && past_crosswalk(seg.b, seg.a)
+        };
+        let clear = |r: &BikeRack| {
+            let half = r.capacity as f32 * crate::bike_parking::SLOT * 0.5 + 0.4;
+            let out = Vec2::new(-r.along.y, r.along.x);
+            crate::bike_parking::rack_line(r.pos, r.along, r.capacity).all(|q| !roads.on_asphalt(q) && (!r.kind.transit() || on_walk(q)))
                 && (-2..=2).all(|i| {
                     (-1..=1).all(|j| {
-                        let q = pos + along * (half * i as f32 * 0.5) + out * (j as f32 * 0.9);
+                        let q = r.pos + r.along * (half * i as f32 * 0.5) + out * (j as f32 * 0.9);
                         blocks.iter().all(|(a, b, r)| crate::geom::project_on_segment(q, *a, *b).1.distance(q) > *r)
                     })
                 })
@@ -230,19 +252,25 @@ impl World {
             let q = crate::geom::project_on_segment(pos, a, b).1;
             q + (pos - q).normalize_or(Vec2::new(-(b - a).y, (b - a).x).normalize_or_zero()) * (roads.segment(sid).half_width() + crate::zoning::SIDEWALK * 0.55)
         };
-        let keys: Vec<u64> = racks.iter().filter(|(_, r)| matches!(r.kind, RackKind::Loop | RackKind::Corner | RackKind::BusStop)).map(|(k, _)| *k).collect();
+        let keys: Vec<u64> = racks.iter().filter(|(_, r)| r.kind.on_pavement()).map(|(k, _)| *k).collect();
         for k in keys {
             let r = racks[&k];
-            if clear(r.pos, r.along, r.capacity) {
+            if clear(&r) {
                 continue;
             }
-            let moved = [r.pos, to_curb(r.pos)].into_iter().flat_map(|p| [0.0f32, 2.5, -2.5, 5.0, -5.0, 7.5, -7.5].map(|d| p + r.along * d)).find(|p| clear(*p, r.along, r.capacity));
+            // [r47-small] Shorter where it does not fit whole; a stop's begins
+            // beside the stop all the same, a station's beside its way in.
+            let of = |capacity: u16| {
+                let less = if r.kind.transit() { (r.capacity - capacity) as f32 * crate::bike_parking::SLOT * 0.5 } else { 0.0 };
+                BikeRack { capacity, pos: r.pos - r.along * less, ..r }
+            };
+            let moved = [r.capacity, 12, 8, 4].into_iter().filter(|&c| c <= r.capacity).map(of).find_map(|r| {
+                [r.pos, to_curb(r.pos)].into_iter().flat_map(|p| [0.0f32, 2.5, -2.5, 5.0, -5.0, 7.5, -7.5].map(|d| BikeRack { pos: p + r.along * d, ..r })).find(|r| clear(r))
+            });
             match moved {
-                Some(p) => racks.get_mut(&k).unwrap().pos = p,
-                None => {
-                    racks.remove(&k);
-                }
-            }
+                Some(m) => racks.insert(k, m),
+                None => racks.remove(&k),
+            };
         }
         let bp = &mut self.vehicles.bikes;
         let old = std::mem::replace(&mut bp.racks, racks);

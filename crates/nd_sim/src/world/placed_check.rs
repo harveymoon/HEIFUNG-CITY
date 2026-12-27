@@ -8,7 +8,6 @@
 //! junction edits.
 
 use super::*;
-use crate::bike_parking::RackKind;
 use crate::food_trucks::TruckPlace;
 
 impl World {
@@ -23,10 +22,10 @@ impl World {
         [a.a, a.b].into_iter().filter(|&n| n == b.a || n == b.b).any(|n| self.roads.away_dir(own, n).dot(self.roads.away_dir(other, n)) < -0.94)
     }
 
-    /// The middle and both ends of every rack on the pavement (a loop, a
-    /// corner's or a bus stop's).
+    /// The points along every rack on the pavement (a loop, a corner's or a
+    /// bus stop's).
     fn street_rack_points(&self) -> impl Iterator<Item = Vec2> + '_ {
-        self.vehicles.bikes.racks.values().filter(|r| matches!(r.kind, RackKind::Loop | RackKind::Corner | RackKind::BusStop)).flat_map(|r| crate::bike_parking::rack_line(r.pos, r.along, r.capacity))
+        self.vehicles.bikes.racks.values().filter(|r| r.kind.on_pavement()).flat_map(|r| crate::bike_parking::rack_line(r.pos, r.along, r.capacity))
     }
 
     /// Whether a rack on the pavement stands on a street's asphalt: road

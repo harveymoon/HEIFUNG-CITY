@@ -292,6 +292,16 @@ impl Car {
         (self.prev_pos, self.prev_heading, self.lateral) = (self.pos, self.heading, aside);
     }
 
+    /// [r47-small] It stands at its place along `lane` as of now, and has not driven there: as one
+    /// comes into sight, or where a rule sets it down somewhere else. (Drawn as if it had, it shot
+    /// back along the street by up to 40 m in half a second.)
+    pub(crate) fn is_put_there(&mut self, lane: &super::Lane) {
+        let (p, d) = lane.point_at(self.s);
+        (self.pos, self.heading) = (p + d.perp() * self.lateral, d.y.atan2(d.x));
+        (self.prev_pos, self.prev_heading) = (self.pos, self.heading);
+        (self.drive.wake, self.drive.poses, self.drive.side, self.drive.slant) = (0, Vec::new(), None, 0.0);
+    }
+
     /// `pos` along the vehicle by `by` meters, and where it has been: from its front to its
     /// middle as a show begins, and back.
     pub(super) fn shift(&mut self, by: f32) {

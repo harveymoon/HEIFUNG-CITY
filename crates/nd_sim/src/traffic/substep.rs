@@ -326,22 +326,41 @@ impl Traffic {
                 // Stopped after all: the next light is a new decision.
                 car.drive.running = None;
             }
+            let rolls = car.rolls_in(&self.net);
+            if rolls.is_none() {
+                car.drive.rolled = 0.0;
+            }
             if car.passing {
                 // Out onto the shoulder (the offset was checked against
                 // the kerb when the pass began).
                 let target = CAR_WIDTH + 0.25;
                 let rate = car.steers_aside(PASS_EDGES_OUT, PASS_LATERAL_SPEED, dt);
                 car.lateral = (car.lateral + rate).min(target.max(car.lateral));
-            } else if car.glide_from != 0.0 && (car.lateral - car.glide_at()).abs() < 0.05 {
+            } else if car.glide_from != 0.0 && (car.lateral - car.drive.rolled - car.glide_at()).abs() < 0.05 {
                 // Eased out and back in along a half cosine (a car
                 // standing mid-change still creeps out of the way).
                 let creeps = if car.lateral.abs() > car.clear_of_the_lane_it_left() { GLIDE_CREEP } else { 0.0 };
+                let was = car.glide_at();
                 car.glide_done += car.v.max(creeps) * dt;
                 car.lateral = car.glide_at();
                 if car.glide_done >= car.glide_len {
                     car.lateral = 0.0;
                     car.glide_from = 0.0;
                 }
+                // [r47-small] ...and in one go over to its place at the curb, as fast as it may
+                // steer to the side in all.
+                if let Some(aside) = rolls {
+                    let rate = (car.steers_aside(0.0, PASS_LATERAL_SPEED, dt) - (car.lateral - was).abs()).max(0.0);
+                    car.drive.rolled += (aside - car.drive.rolled).clamp(-rate, rate);
+                    car.lateral += car.drive.rolled;
+                }
+            } else if let Some(aside) = rolls {
+                // To its place at the curb (further over for a siren, if one comes).
+                car.glide_from = 0.0;
+                let aside = if std::mem::take(&mut car.drive.makes_way) { aside.max(car.lateral) } else { aside };
+                let rate = car.steers_aside(0.0, PASS_LATERAL_SPEED, dt);
+                car.lateral += (aside - car.lateral).clamp(-rate, rate);
+                car.drive.rolled = car.lateral;
             } else if car.lateral != 0.0 && !std::mem::take(&mut car.drive.makes_way) {
                 // Settling back from a nudge (pulled aside for a siren,
                 // back from the shoulder): no glide under way.

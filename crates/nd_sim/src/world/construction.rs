@@ -912,7 +912,7 @@ impl World {
             (Some(sid), entrance)
         } else {
             match self.roads.nearest_street(entrance) {
-                Some((cs, _, cq)) if cq.distance(entrance) < 260.0 => (Some(cs), cq),
+                Some((cs, _, cq)) if cq.distance(entrance) < 260.0 => (Some(cs), self.roads.curb_toward(cs, cq, entrance)),
                 _ => (None, entrance),
             }
         };

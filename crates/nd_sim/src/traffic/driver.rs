@@ -247,6 +247,13 @@ pub struct DriveState {
     /// [r47-small] It keeps to the side for a siren right now (`Traffic::sirens`).
     #[serde(skip)]
     pub(super) makes_way: bool,
+    /// [r47-small] The free place at the curb it is about to roll into: the lane, and where its
+    /// front will stand (`Car::rolls_in`).
+    #[serde(skip)]
+    pub(super) place: Option<(LaneId, f32)>,
+    /// [r47-small] How far to the side of its way it is by now on the way in to that place (m).
+    #[serde(skip)]
+    pub(super) rolled: f32,
     /// Poses at the end of every physics substep of the last tick, the
     /// tick's start first, for drawing the car along its real path. [r47-small]
     /// Before them the last `wake` ones of the way that led there: a body swings

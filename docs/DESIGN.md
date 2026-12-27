@@ -175,7 +175,18 @@ Citizens are rendered from their simulated positions every frame.
   there after a scrape or makes way for a siren into a parked car. Cabs, vans, police cars and
   ambulances go for a free place at the curb (`aim_for_curbs`, `free_place`), nobody parks where one
   of them stands (`Traffic::at_curbs`), and no parked car reaches onto a crosswalk
-  (`CLEAR_OF_CROSSWALK`). Vehicles standing in another, of 1,000 on the road, over three hours:
+  (`CLEAR_OF_CROSSWALK`). [r47-small] They roll into it: a driver picks the place up to 60 m before
+  it, from the street before the corner too, best one with 7 m free behind it (`ROLLS_IN`), and
+  steers over in an S over the last 12 to 18 m (`Car::rolls_in`), as one does who parks. The place
+  is theirs from then on (`DriveState::place`). The curb is one line for them as far as the street
+  runs on without a corner (`curb_along`), however short the pieces it is laid in; the way ends on
+  another of them where the place is there. A way to a house ends in the lane at the curb, also
+  where it stands across a one-way street or on a footpath off the street (`nearest_lane_on`,
+  `RoadNetwork::curb_toward`); a container truck already past the gate it is sent to drives around
+  the block (`redirect_around`). A driver brakes for its stop from the street before
+  (`lookahead`, `Wait::Arriving`): it is not set back to a stop it ran past, and one that a rule
+  puts somewhere else (into a gap further back, out of a yard) is there at once and does not slide
+  there (`Car::is_put_there`). Vehicles standing in another, of 1,000 on the road, over three hours:
   hk_d40 45 to 13, dc2_d68 48 to 17, island_d108 35 to 14 (big82 52 to 54: nearly all of them one
   old pile-up at the end of a highway). Traffic physics runs 1.5 seconds per sim minute so a car at 50 km/h
   moves at a believable pace on screen at 1x; trips therefore take sim-time tens of

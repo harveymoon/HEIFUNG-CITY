@@ -231,7 +231,7 @@ fn homes_line_paths_but_shops_do_not() {
     generate_lots(ZoneId::default(), &homes, &roads, &mut lots, &[]);
     let on_path: Vec<&Lot> = lots.values().filter(|l| l.usable() && !l.car_access()).collect();
     assert!(!on_path.is_empty(), "homes line the path");
-    assert!(on_path.iter().all(|l| l.car_segment.is_some() && (l.car_point.y).abs() < 1.0), "their car point is on the street");
+    assert!(on_path.iter().all(|l| l.car_segment.is_some() && (l.car_point.y - 5.0).abs() < 0.1), "their car point is at the curb of the street, on their side");
     assert!(lots.values().filter(|l| l.usable()).any(|l| l.center.y > 90.0), "land beyond the path is used");
     // Shops: the path is not frontage.
     let zone = Zone {

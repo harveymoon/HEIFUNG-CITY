@@ -1113,10 +1113,10 @@ fn a_cyclist_turns_across_a_big_junction_in_two_stages() {
     rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], ride);
     let mut waited = 0;
     let mut arrived = false;
-    // [final pass] It stands in the turn box through at least one whole
-    // tick of the cross street's red (it gets there early in the west
-    // arm's green, which runs its minimum before the rider's call for the
-    // cross street can end it).
+    // [final pass] It stops in the turn box on the cross street's red, with
+    // meters left to ride in the tick (it gets there early in the west arm's
+    // green, which runs its minimum before anybody's call for the cross
+    // street can end it), and is there until the green.
     for t in 0..200 {
         let cross_green = w.approach_green(ck, cap);
         run(&mut w, 1);
@@ -1125,12 +1125,11 @@ fn a_cyclist_turns_across_a_big_junction_in_two_stages() {
             arrived = true;
             break;
         }
+        let boxed = c.pos.distance(v) < 0.5;
+        waited += (boxed && !w.approach_green(ck, cap)) as u32;
         if c.pos.distance(c.prev_pos) < 0.01 {
             assert!(!w.in_junction_box(c.pos), "tick {t}: stood in the junction at {:?}", c.pos);
-            if c.pos.distance(v) < 0.5 {
-                assert!(!cross_green || !w.approach_green(ck, cap), "tick {t}: waited in the turn box on the cross street's green");
-                waited += (!cross_green && !w.approach_green(ck, cap)) as u32;
-            }
+            assert!(!boxed || !cross_green || !w.approach_green(ck, cap), "tick {t}: waited in the turn box on the cross street's green");
         }
     }
     assert!(waited >= 1, "waited in the turn box on the cross street's red");

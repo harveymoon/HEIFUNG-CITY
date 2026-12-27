@@ -183,7 +183,7 @@ fn make_lot_shaped(zone_id: ZoneId, lu: LandUse, poly: Vec<Vec2>, center: Vec2, 
         (Some(sid), entrance)
     } else {
         match roads.nearest_street(entrance) {
-            Some((cs, _, q)) if q.distance(entrance) < 260.0 => (Some(cs), q),
+            Some((cs, _, q)) if q.distance(entrance) < 260.0 => (Some(cs), roads.curb_toward(cs, q, entrance)),
             _ => (None, entrance),
         }
     };

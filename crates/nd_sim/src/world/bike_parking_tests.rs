@@ -124,6 +124,85 @@ fn nobody_waits_for_a_bus_in_the_bikes() {
     }
 }
 
+/// [r47-small] A metro station's bikes stand on the sidewalk on either side of its way in: none
+/// on the street, none before the stairs, none past the station's front. (The second of its two
+/// rows stood on the street, at nearly every station.)
+#[test]
+fn a_metro_stations_bikes_stand_beside_its_way_in() {
+    let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+    w.add_road(&[Vec2::new(-900.0, 0.0), Vec2::new(900.0, 0.0)], 1, 1);
+    w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 2, 2);
+    // (A street that comes in at an angle, beside which a lot's front ends in a corner.)
+    w.add_road(&[Vec2::new(-600.0, 0.0), Vec2::new(-400.0, 250.0)], 1, 1);
+    w.add_zone(square(-880.0, 6.0, 870.0), LandUse::Commercial);
+    w.add_zone(square(10.0, 6.0, 870.0), LandUse::Commercial);
+    w.implement();
+    w.economy.treasury = 10_000_000.0;
+    let mut racks = 0;
+    for x in [-840.0, -585.0, -300.0, 12.0, 300.0, 600.0] {
+        let at = Vec2::new(x, 12.0);
+        let lot = w.lots.iter().filter(|(_, l)| l.usable() && l.building.is_none()).min_by(|a, b| a.1.center.distance(at).total_cmp(&b.1.center.distance(at))).map(|(id, _)| id).unwrap();
+        let Ok(b) = w.build_metro_station(lot) else { continue };
+        w.finish_construction(b);
+        w.refresh_bike_racks();
+        let l = &w.lots[lot];
+        let (door, front, half) = (l.entrance(), l.front_dir.normalize(), l.front_edge[0].distance(l.front_edge[1]) * 0.5);
+        for r in w.vehicles.bikes.racks.values().filter(|r| r.building == Some(b)) {
+            racks += 1;
+            assert!(r.kind == RackKind::Metro && r.rows() == 1);
+            for p in (0..r.capacity).map(|i| r.slot(i)) {
+                assert!(!w.roads.on_asphalt(p), "the station at {door}: a bike stands on the street at {p}");
+                assert!(crate::geom::project_on_segment(p, door, door + front * 4.0).1.distance(p) > 1.5, "the station at {door}: a bike stands before the stairs at {p}");
+                assert!(p.distance(door) < half + 8.0, "the station at {door}, its front {} m long: a bike stands {} m off", 2.0 * half, p.distance(door));
+                let crossings = w.roads.alive_segments().flat_map(|(sid, s)| [(sid, s.a, s.b), (sid, s.b, s.a)]).filter(|&(_, n, _)| crate::walk::is_junction(&w.roads, n));
+                for (sid, n, other) in crossings {
+                    let at = w.roads.node(n).pos;
+                    let out = (w.roads.node(other).pos - at).normalize();
+                    let (on, off) = ((p - at).dot(out) - crate::walk::crosswalk_setback(&w.roads, n, sid), (p - at).perp_dot(out).abs());
+                    assert!(on.abs() > crate::walk::CROSSWALK_HALF || off > w.roads.segment(sid).half_width() + 3.2, "the station at {door}: a bike stands before a crosswalk at {p}");
+                }
+            }
+        }
+    }
+    assert!(racks >= 6, "racks at the stations: {racks}");
+}
+
+/// [r47-small] Where the street bends behind a stop, the stop's rack stays on the sidewalk,
+/// a shorter one if need be. (In dc2_d68 twenty bikes stood in a row right across the street.)
+#[test]
+fn a_stops_bikes_do_not_stand_across_the_street_where_it_bends() {
+    let turn = std::f32::consts::FRAC_PI_2;
+    for bends in [1.0f32, -1.0] {
+        let mut w = World::new(WorldConfig { emergencies: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+        // East, then around a curve of 24 m to one side.
+        let mut line = vec![Vec2::new(-300.0, 0.0)];
+        line.extend((0..=9).map(|k| (k as f32 / 9.0) * turn).map(|a| Vec2::new(a.sin(), (1.0 - a.cos()) * bends) * 24.0));
+        line.push(Vec2::new(24.0, 300.0 * bends));
+        w.add_road(&line, 2, 2);
+        let mut racks = 0;
+        for x in [-24.0, -16.0, -10.0, -4.0] {
+            for side in [10.0, -10.0] {
+                let lines: Vec<_> = (0..4).map(|_| w.add_bus_route()).collect();
+                for &l in &lines {
+                    let _ = w.add_bus_stop(l, Vec2::new(x, side));
+                }
+                w.refresh_bike_racks();
+                for r in w.vehicles.bikes.racks.values().filter(|r| r.kind == RackKind::BusStop) {
+                    racks += 1;
+                    let (a, b, _) = r.ground();
+                    for q in (0..=60).map(|k| a.lerp(b, k as f32 / 60.0)) {
+                        assert!(!w.roads.on_asphalt(q), "a stop at {x}, {side}: {} bikes from {a} to {b} stand on the street at {q}", r.capacity);
+                    }
+                }
+                for l in lines {
+                    w.transit.routes.remove(l);
+                }
+            }
+        }
+        assert!(racks >= 6, "a rack at most of the stops: {racks}");
+    }
+}
+
 /// [r46-tables] Whoever finds no place near walks to one further off.
 #[test]
 fn nobody_hops_to_a_place_further_off() {

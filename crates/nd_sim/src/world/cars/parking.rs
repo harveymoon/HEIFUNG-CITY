@@ -130,17 +130,24 @@ impl World {
     }
 
     /// [r45-apart] Those about to stop at the curb look for a free place as they come
-    /// up to it (`Traffic::aim_for_curb`), rather than from where they stopped.
+    /// up to it (`Traffic::aim_for_curb`), rather than from where they stopped. [r47-small]
+    /// Drivers about to park there roll into the very place.
     pub(in crate::world) fn aim_for_curbs(&mut self) {
-        let near = |c: &crate::traffic::Car| c.idx + 1 == c.route.len() && c.s_end - c.s < 60.0 && !c.entering && c.hold <= 0.0;
-        let ids: Vec<CarId> = self.traffic.cars.iter().filter(|&(id, c)| near(c) && self.stops_at_curb(id, c)).map(|(id, _)| id).collect();
-        for id in ids {
-            self.traffic.aim_for_curb(id);
-        }
+        let near = |c: &crate::traffic::Car| c.route.len() - c.idx < 8 && !c.entering && c.hold <= 0.0;
+        let (parks, ids): (Vec<CarId>, Vec<CarId>) =
+            self.traffic.cars.iter().filter(|&(id, c)| near(c) && (c.errand == Errand::ToKerb || self.stops_at_curb(id, c))).map(|(id, _)| id).partition(|&id| self.traffic.cars[id].errand == Errand::ToKerb);
+        let slot = |id: CarId| {
+            let c = &self.traffic.cars[id];
+            let (end, ahead) = self.traffic.net.lanes[*c.route.last()? as usize].point_at(c.s_end);
+            let near = self.free_kerb_near(end, KERB_PITCH).filter(|k| Vec2::from_angle(k.heading).dot(ahead) > 0.9);
+            near.filter(|_| c.has_its_place().is_none()).map(|k| (id, k.pos))
+        };
+        let parks = parks.into_iter().filter_map(slot).collect();
+        self.traffic.aim_for_curbs(ids, parks);
     }
 
     /// Does this vehicle stop at the curb at the end of its way: a truck or van with a
-    /// delivery, a cab, a police car or an ambulance?
+    /// delivery, a cab, a police car or an ambulance, or a car with someone to let out?
     fn stops_at_curb(&self, id: CarId, c: &crate::traffic::Car) -> bool {
         use crate::taxi::CabJob;
         if let Some(load) = &c.cargo {
@@ -148,7 +155,8 @@ impl World {
         }
         match c.errand {
             Errand::Haul { .. } => true,
-            Errand::Taxi(cab) => self.taxis.cabs.get(cab).is_some_and(|k| matches!(k.job, CabJob::Pickup { .. } | CabJob::ToRank { .. })),
+            Errand::Taxi(cab) => self.taxis.cabs.get(cab).is_some_and(|k| matches!(k.job, CabJob::Pickup { .. } | CabJob::Fare { .. } | CabJob::ToRank { .. })),
+            Errand::Trip if self.rides.onward.iter().any(|l| l.driver == c.citizen) => true,
             _ => self.services.unit_of_car(id).and_then(|u| self.services.units.get(u)).is_some_and(|u| u.pulls_in()),
         }
     }

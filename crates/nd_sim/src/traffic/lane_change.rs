@@ -204,6 +204,11 @@ impl Traffic {
         c.glide_done = 0.0;
         // [driving] Eager drivers change again sooner.
         c.cooldown = LC_COOLDOWN * (1.5 - c.drive.profile.aggression).max(0.3);
+        // [r47-small] A truck that got over only past its gate stops as soon as it can. (It was
+        // set back to the gate, by up to 26 m.)
+        if c.cargo.is_some() && c.bus.is_none() && c.idx + 1 == c.route.len() && c.s_end < s {
+            c.s_end = (s + c.v * c.v / (2.0 * IDM_BRAKE)).min(self.net.lanes[target as usize].length);
+        }
         self.insert_sorted(target, id);
     }
 
