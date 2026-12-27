@@ -48,6 +48,18 @@ pub fn point_along(pts: &[Vec2], s: f32) -> (Vec2, Vec2) {
     (pts[n - 1], (pts[n - 1] - pts[n - 2]).normalize_or_zero())
 }
 
+/// What is left of a polyline past arc length `s`: its last point alone, where that is all.
+pub fn polyline_from(pts: &[Vec2], s: f32) -> Vec<Vec2> {
+    let (mut left, mut gone) = (vec![point_along(pts, s).0], 0.0);
+    for w in pts.windows(2) {
+        gone += w[0].distance(w[1]);
+        if gone > s {
+            left.push(w[1]);
+        }
+    }
+    left
+}
+
 /// Arc length of the closest point on a polyline to `p`, and the distance
 /// to it. `None` for fewer than two points.
 pub fn project_on_poly(pts: &[Vec2], p: Vec2) -> Option<(f32, f32)> {

@@ -112,7 +112,7 @@ impl World {
                 continue;
             }
             let out = (self.roads.node(other_end).pos - at).normalize_or_zero();
-            if crate::walk::is_junction(&self.roads, n) && (pos - at).dot(out) < crate::walk::crosswalk_setback(&self.roads, n, sid) + CLEAR_OF_CROSSWALK {
+            if crate::walk::mouth_reach(&self.roads, sid, n).is_some_and(|m| (pos - at).dot(out) < m + CLEAR_OF_CROSSWALK) {
                 return false;
             }
             for &o in &self.roads.node(n).segments {

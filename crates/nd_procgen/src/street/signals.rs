@@ -104,7 +104,7 @@ pub(super) fn signal_groups(roads: &RoadNetwork, net: &LaneNetwork, corners: &Co
         // On the pavement: behind the corner's kerb where the corner is
         // rounded off past it.
         let pole = behind_kerb(rightmost.1 + right * (LANE_WIDTH * 0.5 + SHOULDER + 0.45), corners.by_node.get(&node.0), 0.45);
-        let pole = if pad_node(roads, node) { junction::place_pole(roads.node(node).pos, arms.entry(node.0).or_insert_with(|| mouths(roads, net, node)), SegmentId(seg), pole, 0.45) } else { pole };
+        let pole = if pad_node(roads, node) { junction::place_pole(roads, net, node, arms.entry(node.0).or_insert_with(|| mouths(roads, net, node)), SegmentId(seg), pole, 0.45) } else { pole };
         out.push(SignalGroup { node, seg: SegmentId(seg), pole, leftmost: leftmost.1 - right * (LANE_WIDTH * 0.2), heads: lanes.iter().map(|(_, p, _)| *p).collect(), heading: d.y.atan2(d.x) });
     }
     out
@@ -127,22 +127,21 @@ pub(super) fn ped_signal_posts_at(roads: &RoadNetwork, net: &LaneNetwork, corner
         let node = roads.node(inter.node);
         let arms: Vec<SegmentId> = node.segments.iter().copied().filter(|&s| roads.segment(s).alive && roads.segment(s).is_street()).collect();
         let mouth_list = if pad_node(roads, inter.node) { mouths(roads, net, inter.node) } else { Vec::new() };
-        for (ap, &sid) in arms.iter().enumerate() {
+        for &sid in &arms {
             let seg = roads.segment(sid);
             // No walk lights where nobody crosses (a ramp, a tunnel: the
             // walk graph has no crosswalk there either).
             if !junction::has_crosswalk(roads, inter.node, sid) && !junction::lit_ramp_mouth(roads, net, inter.node, sid) {
                 continue;
             }
-            let (a, b) = roads.segment_points(sid);
-            let away = (if seg.a == inter.node { b - a } else { a - b }).normalize_or_zero();
+            let Some(ap) = net.approach_of(k, sid) else { continue };
+            let nd_sim::walk::CrosswalkPlace { mid, away, .. } = nd_sim::walk::crosswalk_place(roads, inter.node, sid);
             let side = Vec2::new(-away.y, away.x);
-            let mid = node.pos + away * nd_sim::walk::crosswalk_setback(roads, inter.node, sid);
             let hw = seg.half_width();
             for sgn in [-1.0f32, 1.0] {
                 // Just outside the zebra, on the kerb, facing the far kerb.
                 let pole = behind_kerb(mid + side * sgn * (hw + 0.35) + away * (nd_sim::walk::CROSSWALK_HALF + 0.35), corners.by_node.get(&inter.node.0), 0.35);
-                let pole = junction::place_pole(node.pos, &mouth_list, sid, pole, 0.35);
+                let pole = junction::place_pole(roads, net, inter.node, &mouth_list, sid, pole, 0.35);
                 let facing = -side * sgn;
                 let lamp = Vec3::new(pole.x + facing.x * 0.3, PED_HEAD_Y, pole.y + facing.y * 0.3);
                 out.push(PedSignalPost { inter: k, approach: ap, crosswalk: mid, pole, lamp, heading: facing.y.atan2(facing.x) });

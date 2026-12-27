@@ -77,6 +77,13 @@ pub const CORNER_TANGENT_MAX: f32 = 4.0;
 /// [r46-fix] How far the way around a corner may cut over what is beside the
 /// sidewalks' paving, m (`WalkGraph::sidewalk_corner`).
 const OFF_PAVING: f32 = 0.3;
+
+/// How far from the curb people walk along a street, m: the middle of the sidewalk, and a bit.
+const BESIDE_CURB: f32 = SIDEWALK * 0.55;
+
+/// [r47-cross] How far past the edge of its widest street a junction reaches, m: there the curbs
+/// begin to go around its corners (`LaneNetwork::node_radius`, and 0.6 in `nd_procgen::street`).
+const JUNCTION_EDGE: f32 = 1.6;
 /// [r27-crossings] An older save's runs of street longer than this had
 /// automatic mid-block zebras, about one every `MIDBLOCK_EVERY` metres
 /// (`legacy_midblock_crossings`, used only to take them away).
@@ -254,6 +261,10 @@ pub struct Crossing {
     pub segment: SegmentId,
     /// The junction it belongs to, for a junction's crosswalk.
     pub node: Option<NodeId>,
+    /// [r47-cross] That junction's own piece of the street: `segment` itself but where the
+    /// street comes in on a curve and the crosswalk lies on a piece farther out
+    /// (`crosswalk_place`).
+    pub arm: SegmentId,
     pub kind: CrossingKind,
     /// Its middle, on the street's centre line.
     pub mid: Vec2,

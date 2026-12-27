@@ -236,12 +236,11 @@ impl World {
         let on_walk = |q: Vec2| {
             let Some((s, _, p)) = roads.nearest_street(q) else { return false };
             let seg = roads.segment(s);
-            let past_crosswalk = |n, other| {
-                let at = roads.node(n).pos;
-                let out = (roads.node(other).pos - at).normalize_or_zero();
-                !crate::walk::is_junction(roads, n) || (q - at).dot(out) > crate::walk::crosswalk_setback(roads, n, s) + crate::walk::CROSSWALK_HALF + 0.5
+            let past_crosswalk = |n| {
+                let on = (q - roads.node(n).pos).dot(roads.away_dir(s, n));
+                crate::walk::mouth_reach(roads, s, n).is_none_or(|m| on > m + crate::walk::CROSSWALK_HALF + 0.5)
             };
-            p.distance(q) < seg.half_width() + crate::zoning::SIDEWALK && past_crosswalk(seg.a, seg.b) && past_crosswalk(seg.b, seg.a)
+            p.distance(q) < seg.half_width() + crate::zoning::SIDEWALK && past_crosswalk(seg.a) && past_crosswalk(seg.b)
         };
         let clear = |r: &BikeRack| {
             let half = r.capacity as f32 * crate::bike_parking::SLOT * 0.5 + 0.4;

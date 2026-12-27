@@ -135,7 +135,7 @@ impl World {
             let back = ft - ahead * SECOND_ENGINE_GAP;
             t = if (least..=most).contains(&back) { back } else { ft + ahead * SECOND_ENGINE_GAP };
             // (In a short street up to the crosswalk, rather than on the first.)
-            let to = |n| (crate::walk::crosswalk_setback(&self.roads, n, seg) + 2.5 + ENGINE_HALF.0).min(clear);
+            let to = |n| (crate::walk::mouth_reach(&self.roads, seg, n).unwrap_or(0.0) + 2.5 + ENGINE_HALF.0).min(clear);
             (least, most) = (to(s.a), len - to(s.b));
         }
         let q = a + d * t.clamp(least, most);

@@ -472,9 +472,9 @@ impl WalkGraph {
                     continue;
                 }
             }
-            // The pavement ends at the far junction's crosswalk (or its
-            // corner), or at a dead end's turn.
-            room -= if streets.len() >= 2 { crosswalk_setback(roads, far, seg) + 2.0 } else { 2.0 };
+            // The sidewalk ends at the far junction's crosswalk (or its corner), which may lie
+            // before the last bend to it, or at a dead end's turn.
+            room -= 2.0 + if streets.len() >= 2 { crosswalk_setback(roads, far, seg) } else { mouth_reach(roads, seg, far).unwrap_or(0.0).max(0.0) };
             break;
         }
         let side = Vec2::new(-along.y, along.x);
@@ -528,7 +528,7 @@ impl WalkGraph {
                 .map(|s| {
                     let away = roads.away_dir(s, n);
                     let off = (p - center).perp_dot(away).abs();
-                    let want = roads.segment(s).half_width() + crate::zoning::SIDEWALK * 0.55;
+                    let want = roads.segment(s).half_width() + BESIDE_CURB;
                     ((off - want).abs() + if (p - center).dot(away) < 0.0 { 50.0 } else { 0.0 }, s, away)
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))

@@ -196,7 +196,11 @@ fn the_crossing_state_round_trips_and_old_saves_load() {
     send_train(&mut w, k, 300.0);
     tick(&mut w, 2);
     assert!(w.level_crossings()[k].shut());
+    // (Its barriers stand where the roads have them from the start, wherever the save says.)
+    let line = std::mem::take(&mut w.level_crossings.list[k].arms[0].line);
     let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
+    w.level_crossings.list[k].arms[0].line = line;
+    assert!(line != Vec2::ZERO && back.level_crossings()[k].arms[0].line == line, "{line}: {}", back.level_crossings()[k].arms[0].line);
     assert_eq!(back.level_crossings.list.len(), w.level_crossings.list.len());
     assert_eq!(back.level_crossings.list[k].phase, w.level_crossings.list[k].phase);
     assert_eq!(back.level_crossings.list[k].closures, 1);

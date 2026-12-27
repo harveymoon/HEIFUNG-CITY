@@ -1350,7 +1350,24 @@ Citizens are rendered from their simulated positions every frame.
   `traffic/crosswalk.rs`): streets are crossed only at crossings. Every arm of a junction of
   three or more streets has a crosswalk where its zebra is painted (pavements meet round the
   corners, never through the junction); a footpath over a street and every ~120 m of a block
-  longer than 170 m get a zebra; a dead end is crossed at its end. [r10-walk-kerb] A footpath drawn to a street ends on it (a node on
+  longer than 170 m get a zebra; a dead end is crossed at its end. [r47-cross] One place says where a
+  junction's crosswalk lies: `walk::crosswalk_place`, `crosswalk_setback` meters out along the street
+  as it runs. A curve is laid in pieces of 4 to 10 m and a crosswalk stands 9 to 40 m out, so it often
+  lies on a piece farther out than the junction's own (`Crossing::segment` is the piece it lies on,
+  `Crossing::arm` the one at the junction). Walkers, paint, curbs, poles, walk lights, stop lines, bike
+  boxes and whoever parks beside it ask there (`mouth_reach`: how much of a street belongs to a
+  junction). The pieces before it have no sidewalks of their own, the corner's run along them
+  (`WalkGraph::along_the_corner`), and the lanes end before it and lead on along the curve to where the
+  turns begin (`LaneNetwork::led`). A street that bends beside another before it gets away has its
+  crosswalk past where the two part (`streets_part`). Around a corner people walk as its curb is
+  laid (`nd_procgen::street::kerb`): along each street in to where the round of the curb begins, on
+  whatever piece of a curve that is (`corner_begins`, no nearer than the junction's edge,
+  `JUNCTION_EDGE`), and straight on from there until the two meet, or to the crosswalk's end where
+  the tip lies past that. Where a street just bends, or
+  goes on wider, its sidewalks end where they meet the next piece's (`joint_ends`), so nobody goes
+  on past the inside of a bend and turns around. A street that goes on as a road for cars only
+  (down to a highway in a tunnel) is no dead end: it has its crosswalk where that is a junction, and
+  no way leads around its end. [r10-walk-kerb] A footpath drawn to a street ends on it (a node on
   the street, so the pavements meet the path and the crossing rules above apply), however wide
   the street: the end-snap reaches a street out to the back of its pavement. A path end left
   at a kerb with no node (older layouts) is joined to that pavement when the walk graph is
@@ -2796,7 +2813,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   they can walk home from, or come by road. When a tunnel closes to walkers, those in it (its open cuttings included) come
   up at the nearest walkway along it (`tunnel_portal`), their trip given up when the tunnel was the
   only way (`make_for`), and anyone off every walkway makes for the
-  nearest first (`ashore_from`).
+  nearest first (`ashore_from`). Whose way changes only farther on goes on along the stretch they
+  are on, in a tunnel too, or turns around on it (`walk_on_along`).
   A cab done with a fare takes the nearest unserved rider, else waits at a rank with room (4 cabs
   each: station forecourts, the six busiest open venues, its own gate), else goes home. The rota
   puts a share of each fleet on duty by the hour (all from 20:00 to 03:00, 80% in the evening rush,

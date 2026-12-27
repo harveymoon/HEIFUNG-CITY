@@ -15,8 +15,17 @@
 
 use super::*;
 
-/// One street arriving at a junction drawn with a pad.
+/// [r45-crew] A bend of a street before its mouth: where it is, how far out from the junction
+/// along the street, and the way that goes on from there.
 #[derive(Clone, Copy, Debug)]
+pub(crate) struct Bend {
+    pub at: Vec2,
+    pub out: f32,
+    pub on: Vec2,
+}
+
+/// One street arriving at a junction drawn with a pad.
+#[derive(Clone, Debug)]
 pub(crate) struct Mouth {
     pub seg: SegmentId,
     /// Away from the node.
@@ -30,9 +39,8 @@ pub(crate) struct Mouth {
     /// A roundabout's ring: its centre and radius. The arm follows the
     /// circle (`dir` is its tangent at the node).
     pub ring: Option<(Vec2, f32)>,
-    /// [r45-crew] Where the street bends before its mouth, if its first piece
-    /// is as short as that: the bend, and the way it goes on from there.
-    pub bend: Option<(Vec2, Vec2)>,
+    /// Where the street bends before its mouth, from the junction out.
+    pub bends: Vec<Bend>,
     /// [sweep-visual] How far out the arm would have to start to clear its
     /// sharpest neighbour, before `at` was held to its first piece: more
     /// than `at` where the overlap runs on past that piece (a ramp drawn
@@ -44,8 +52,8 @@ impl Mouth {
     /// The middle of the arm's mouth and its direction there (along the
     /// circle for a ring's arm, around the bend for one that bends first).
     pub(super) fn mouth(&self, here: Vec2) -> (Vec2, Vec2) {
-        if let Some((b, on)) = self.bend {
-            return (b + on * (self.at - b.distance(here)), on);
+        if let Some(b) = self.bends.last() {
+            return (b.at + b.on * (self.at - b.out), b.on);
         }
         match self.ring {
             Some((c, r)) if r > 1.0 => {
@@ -59,30 +67,53 @@ impl Mouth {
         }
     }
 
-    /// The point of its curb line at that bend, on its counter-clockwise
-    /// (`side` 1) or clockwise side (-1), where the two pieces' edges meet:
-    /// none where the mouth cuts the inside of the bend off, or the corner of
-    /// the junction (`tip` meters along the first piece) lies beyond it.
-    fn bend_corner(&self, here: Vec2, side: f32, tip: f32) -> Option<Vec2> {
-        let (b, on) = self.bend?;
-        let (n, m) = (Vec2::new(-self.dir.y, self.dir.x), Vec2::new(-on.y, on.x));
-        let p = b + (n + m) / (1.0 + n.dot(m)) * self.hw * side;
-        ((p - b).dot(on) < self.at - b.distance(here) - 0.05 && (p - here).dot(self.dir) > tip + 0.05).then_some(p)
+    /// The points of its curb line at those bends, from the junction out, on its counter-clockwise
+    /// (`side` 1) or clockwise side (-1), where the two pieces' edges meet: past the corner of the
+    /// junction (`tip`), and none where the mouth cuts the inside of a bend off.
+    fn bend_corners(&self, here: Vec2, side: f32, tip: Option<Vec2>) -> Vec<Vec2> {
+        let mut edge = vec![here + self.dir.perp() * self.hw * side];
+        let mut before = self.dir;
+        for b in &self.bends {
+            let (n, m) = (before.perp(), b.on.perp());
+            let p = b.at + (n + m) / (1.0 + n.dot(m)) * self.hw * side;
+            if (p - b.at).dot(b.on) < self.at - b.out - 0.05 {
+                edge.push(p);
+            }
+            before = b.on;
+        }
+        let (mid, on) = self.mouth(here);
+        edge.push(mid + on.perp() * self.hw * side);
+        let far = |w: &[Vec2], p: Vec2| nd_sim::roads::project_on_segment(p, w[0], w[1]).1.distance(p);
+        let from = tip.and_then(|p| (0..edge.len() - 1).min_by(|&a, &b| far(&edge[a..], p).total_cmp(&far(&edge[b..], p)))).unwrap_or(0);
+        edge[from + 1..edge.len() - 1].iter().copied().filter(|p| tip.is_none_or(|t| t.distance(*p) > 0.05)).collect()
     }
 }
 
-/// [r45-crew] Where the street that leaves `n` as `s` bends at the end of that
-/// piece, if that is nearer than `at`, and the way it goes on.
-fn bend_before(roads: &RoadNetwork, n: NodeId, s: SegmentId, at: f32) -> Option<(Vec2, Vec2)> {
-    let (m, fwd, bwd) = oriented(roads, s, n);
-    let (here, b) = (roads.node(n).pos, roads.node(m).pos);
-    if b.distance(here) >= at {
-        return None;
+/// [r45-crew] Where the street that leaves `n` as `s` bends nearer than `at`, from there out.
+/// ([r47-cross] However often: a tight curve is laid in pieces of 4 to 6 m, two or three of them
+/// before its mouth. After the first of its bends it was taken to run straight, and slivers of
+/// lawn lay in the lanes.)
+fn bends_before(roads: &RoadNetwork, n: NodeId, s: SegmentId, at: f32) -> Vec<Bend> {
+    let mut bends = Vec::new();
+    let (mut near, mut piece, mut out) = (n, s, 0.0);
+    // (No street is laid in more pieces than this before its mouth.)
+    for _ in 0..24 {
+        let (m, fwd, bwd) = oriented(roads, piece, near);
+        let (a, b) = (roads.node(near).pos, roads.node(m).pos);
+        out += a.distance(b);
+        let Some(next) = continuation(roads, m, piece, fwd, bwd).filter(|_| out < at) else { break };
+        let on = (roads.node(oriented(roads, next, m).0).pos - b).normalize_or_zero();
+        // (Half a degree and it is straight; a hairpin is nothing to go around.)
+        let turn = (b - a).normalize_or_zero().dot(on);
+        if turn <= 0.0 {
+            break;
+        }
+        if turn < 0.99996 {
+            bends.push(Bend { at: b, out, on });
+        }
+        (near, piece) = (m, next);
     }
-    let on = roads.node(oriented(roads, continuation(roads, m, s, fwd, bwd)?, m).0).pos - b;
-    // (Half a degree and it is straight; a hairpin is nothing to go around.)
-    let (on, turn) = (on.normalize_or_zero(), (b - here).normalize_or_zero().dot(on.normalize_or_zero()));
-    (turn > 0.0 && turn < 0.99996).then_some((b, on))
+    bends
 }
 
 /// The ramp of a highway's merge or diverge at `n` (three streets, two of
@@ -173,8 +204,8 @@ pub(crate) fn mouths(roads: &RoadNetwork, net: &LaneNetwork, n: NodeId) -> Vec<M
             } else {
                 at
             };
-            let bend = if ring.is_some() { None } else { bend_before(roads, n, sid, at) };
-            Mouth { seg: sid, dir: d, hw, at, marks: marks.max(at), ring, bend, want: r.max(sep) }
+            let bends = if ring.is_some() { Vec::new() } else { bends_before(roads, n, sid, at) };
+            Mouth { seg: sid, dir: d, hw, at, marks: marks.max(at), ring, bends, want: r.max(sep) }
         })
         .collect()
 }
@@ -248,13 +279,12 @@ pub(crate) fn pad_outline_with(here: Vec2, m: &[Mouth], corner: &dyn Fn(SegmentI
         }
         let edge = corner(a.seg, b.seg);
         let between = if edge.is_empty() { facing(here, a, b).into_iter().collect() } else { edge };
-        // [r45-crew] Around the bend of an arm that has one before its mouth:
-        // the pad's edge ran straight on past it, beside the street's own
+        // [r45-crew] Around the bends of an arm that has some before its mouth:
+        // the pad's edge ran straight on past them, beside the street's own
         // asphalt, and a wedge of lawn lay in the lanes.
-        let tip = |m: &Mouth, p: Option<&Vec2>| p.map_or(0.0, |p| (*p - here).dot(m.dir));
-        out.extend(a.bend_corner(here, 1.0, tip(a, between.first())).map(|p| PadPoint { p, arms: [i, i] }));
+        out.extend(a.bend_corners(here, 1.0, between.first().copied()).into_iter().rev().map(|p| PadPoint { p, arms: [i, i] }));
         out.extend(between.iter().map(|&p| PadPoint { p, arms: [i, j] }));
-        out.extend(b.bend_corner(here, -1.0, tip(b, between.last())).map(|p| PadPoint { p, arms: [j, j] }));
+        out.extend(b.bend_corners(here, -1.0, between.last().copied()).into_iter().map(|p| PadPoint { p, arms: [j, j] }));
     }
     out
 }
@@ -318,50 +348,59 @@ pub(super) fn cul_de_sac(g: &mut Geometry, p: Vec2, d: Vec2, hw: f32, c: &KerbCo
     }
 }
 
-/// A pole meant for the pavement by junction `here` (arms `m`), moved out
-/// sideways (to `clear` past the kerb) from any arm's carriageway it stands
-/// in. Signal and walk-light poles were placed from their own arm alone, so
-/// at a junction of five arms or a sharp fork they stood in a neighbour's
-/// lanes.
-pub(crate) fn keep_off_arms(here: Vec2, m: &[Mouth], p: Vec2, clear: f32) -> Vec2 {
-    let mut p = p;
-    for _ in 0..4 {
-        let Some((a, lat)) = m
-            .iter()
-            .map(|a| (a, (p - here).perp_dot(a.dir)))
-            .find(|(a, lat)| (p - here).dot(a.dir) > -0.5 && lat.abs() < a.hw + clear - 1e-3)
-        else {
-            break;
-        };
-        let along = (p - here).dot(a.dir);
-        let side = if lat >= 0.0 { 1.0 } else { -1.0 };
-        // `perp_dot(dir)` is positive on the clockwise side of the arm.
-        let cw = Vec2::new(a.dir.y, -a.dir.x);
-        p = here + a.dir * along + cw * side * (a.hw + clear);
+/// Where something `off` or nearer to the middle of the street `way`, which leads out from a
+/// junction, comes to stand `off` from it on the side it is on. `None` for what stands clear of
+/// that street, or behind the junction.
+fn moved_off(way: &[Vec2], p: Vec2, off: f32) -> Option<Vec2> {
+    let far = |w: &[Vec2]| nd_sim::roads::project_on_segment(p, w[0], w[1]).1.distance_squared(p);
+    let w = way.windows(2).min_by(|a, b| far(a).total_cmp(&far(b)))?;
+    let dir = (w[1] - w[0]).normalize_or_zero();
+    let (along, lat) = ((p - w[0]).dot(dir), (p - w[0]).perp_dot(dir));
+    if (w[0] == way[0] && along <= -0.5) || lat.abs() >= off - 1e-3 {
+        return None;
     }
-    p
+    // `perp_dot(dir)` is positive on the clockwise side of the arm.
+    let side = if lat >= 0.0 { 1.0 } else { -1.0 };
+    Some(w[0] + dir * along + Vec2::new(dir.y, -dir.x) * side * off)
 }
 
-/// A pole for arm `seg` of junction `here` (arms `m`): moved off every
-/// arm's carriageway (`keep_off_arms`) and, if that leaves it on the
-/// junction's own surface (between arms, beyond any kerb), moved out along
-/// its arm, on the same side, until it stands on the pavement: a signal
-/// pole of a five-way junction stood in the middle of the junction.
-pub(crate) fn place_pole(here: Vec2, m: &[Mouth], seg: SegmentId, p: Vec2, clear: f32) -> Vec2 {
-    let p = keep_off_arms(here, m, p, clear);
-    let pad: Vec<Vec2> = pad_outline(here, m).iter().map(|q| q.p).collect();
-    let on_road = |q: Vec2| {
-        m.iter().any(|a| (q - here).dot(a.dir) > -0.5 && (q - here).perp_dot(a.dir).abs() < a.hw + clear - 1e-3) || (pad.len() >= 3 && nd_sim::zoning::point_in_polygon(q, &pad))
+/// A pole meant for the pavement by junction `n` (arms `m`), at the arm whose
+/// lanes run on `seg`: moved out sideways (to `clear` past the kerb) from any
+/// arm's carriageway it stands in. Signal and walk-light poles were placed from
+/// their own arm alone, so at a junction of five arms or a sharp fork they
+/// stood in a neighbour's lanes. If that leaves it on the junction's own
+/// surface (between arms, beyond any kerb), it is moved out along its arm, on
+/// the same side, until it stands on the pavement: a signal pole of a five-way
+/// junction stood in the middle of the junction. [r47-cross] The arms as they
+/// run: on a curve the crosswalk and its poles stand well off the line on which
+/// the street leaves the junction.
+pub(crate) fn place_pole(roads: &RoadNetwork, net: &LaneNetwork, n: NodeId, m: &[Mouth], seg: SegmentId, p: Vec2, clear: f32) -> Vec2 {
+    let here = roads.node(n).pos;
+    let way = |a: &Mouth| {
+        let line = nd_sim::walk::arm_line(roads, n, a.seg);
+        // (A ring's arm goes off on the circle's tangent.)
+        (if line.len() > 1 { line } else { vec![here, here + a.dir * 60.0] }, a.hw + clear)
     };
+    let ways: Vec<(Vec<Vec2>, f32)> = m.iter().map(way).collect();
+    let mut p = p;
+    for _ in 0..4 {
+        let Some(q) = ways.iter().find_map(|(w, off)| moved_off(w, p, *off)) else { break };
+        p = q;
+    }
+    let pad: Vec<Vec2> = pad_outline(here, m).iter().map(|q| q.p).collect();
+    let on_road = |q: Vec2| ways.iter().any(|(w, off)| moved_off(w, q, *off).is_some()) || (pad.len() >= 3 && nd_sim::zoning::point_in_polygon(q, &pad));
     if !on_road(p) {
         return p;
     }
-    let Some(a) = m.iter().find(|x| x.seg == seg) else { return p };
-    let side = if (p - here).perp_dot(a.dir) >= 0.0 { 1.0 } else { -1.0 };
-    let cw = Vec2::new(a.dir.y, -a.dir.x);
-    let mut along = (p - here).dot(a.dir).max(a.at);
+    let Some(k) = m.iter().position(|a| net.lanes_of(a.seg) == net.lanes_of(seg)) else { return p };
+    let (way, off) = &ways[k];
+    let Some((s, _)) = nd_sim::geom::project_on_poly(way, p) else { return p };
+    let (mid, dir) = point_along(way, s);
+    let side = if (p - mid).perp_dot(dir) >= 0.0 { 1.0 } else { -1.0 };
+    let mut along = s.max(m[k].at);
     for _ in 0..60 {
-        let q = here + a.dir * along + cw * side * (a.hw + clear);
+        let (mid, dir) = point_along(way, along);
+        let q = mid + Vec2::new(dir.y, -dir.x) * side * *off;
         if !on_road(q) {
             return q;
         }

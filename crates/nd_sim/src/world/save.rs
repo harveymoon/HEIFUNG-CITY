@@ -280,6 +280,9 @@ impl World {
         }
         // Why each vehicle stands (not saved), for the inspector at once.
         self.traffic.refresh_reasons();
+        // [r47-cross] The barriers where the roads have them now: up to the first step they
+        // stood where the save had them (one from an older version: all in the middle of the road).
+        self.level_crossings.rebuild(&self.roads);
         self.parcel_cut.loading = false;
     }
 

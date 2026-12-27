@@ -212,3 +212,19 @@ pub fn strait(lo: f32, hi: f32) -> (World, Vec2, Vec2) {
     }
     panic!("no strait of {lo} to {hi} m");
 }
+
+/// [r47-cross] An avenue along x, and a street of `lanes` each way that leaves it at the origin
+/// at `deg` degrees on a curve, in pieces as the road tool lays its tightest one (15 degrees
+/// each): `turns` of them to the left (`way` 1) or the right (-1), then straight on.
+pub fn curved_arm(lanes: u8, deg: f32, way: f32, turns: usize) -> crate::roads::RoadNetwork {
+    let piece = [4.2f32, 6.3, 8.4][lanes as usize - 1];
+    let mut line = vec![Vec2::ZERO];
+    for k in 0..=turns {
+        let d = Vec2::from_angle((deg + way * 15.0 * k as f32).to_radians());
+        line.push(line[k] + d * if k == turns { 120.0 } else { piece });
+    }
+    let mut roads = crate::roads::RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-150.0, 0.0), Vec2::ZERO, Vec2::new(150.0, 0.0)], 2, 2);
+    roads.add_polyline(&line, lanes, lanes);
+    roads
+}

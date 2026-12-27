@@ -66,7 +66,7 @@ impl WalkGraph {
         let k = self.crossings.len() as u32;
         let sg = roads.segment(segment);
         let lanes = sg.lanes_fwd.saturating_add(sg.lanes_bwd);
-        self.crossings.push(Crossing { a, b, segment, node, kind, mid, button: false, bridged: false, closed: false, ramp: false, shut: false, ring: false, lanes, near_bridge: false });
+        self.crossings.push(Crossing { a, b, segment, node, arm: segment, kind, mid, button: false, bridged: false, closed: false, ramp: false, shut: false, ring: false, lanes, near_bridge: false });
         let len = pa.distance(pb).max(0.05);
         self.adj[a as usize].push(WalkEdge { to: b, len, interior: false, park: false, cross: k, raised: false, gate: false });
         self.adj[b as usize].push(WalkEdge { to: a, len, interior: false, park: false, cross: k, raised: false, gate: false });
@@ -83,6 +83,7 @@ impl WalkGraph {
             ccw: u32,
             cw: u32,
             street: bool,
+            place: Option<CrosswalkPlace>,
         }
         let mut segs: Vec<SegmentId> = Vec::new();
         for x in e {
@@ -94,10 +95,12 @@ impl WalkGraph {
         for s in segs {
             let away = roads.away_dir(s, nid);
             let ends: Vec<u32> = e.iter().filter(|x| x.1 == s).map(|x| x.0).collect();
-            let side = |n: &u32| away.perp_dot(self.nodes[*n as usize].pos - centre);
+            let place = roads.segment(s).is_street().then(|| crosswalk_place(roads, nid, s));
+            let (from, out) = place.map_or((centre, away), |p| (p.mid, p.away));
+            let side = |n: &u32| out.perp_dot(self.nodes[*n as usize].pos - from);
             let ccw = *ends.iter().max_by(|x, y| side(x).total_cmp(&side(y))).expect("a node with ends");
             let cw = *ends.iter().min_by(|x, y| side(x).total_cmp(&side(y))).expect("a node with ends");
-            arms.push(Arm { seg: s, ang: away.y.atan2(away.x), ccw, cw, street: roads.segment(s).is_street() });
+            arms.push(Arm { seg: s, ang: away.y.atan2(away.x), ccw, cw, street: roads.segment(s).is_street(), place });
         }
         arms.sort_by(|x, y| x.ang.total_cmp(&y.ang).then(x.seg.cmp(&y.seg)));
         let ring = roads.ring_of_node(nid).is_some();
@@ -105,9 +108,10 @@ impl WalkGraph {
             if arm.street && arm.ccw != arm.cw && roads.segment(arm.seg).walkable() {
                 let on_ring = ring && roads.ring_of_segment(arm.seg).is_some();
                 let kind = if on_ring { CrossingKind::Informal } else { CrossingKind::Junction };
-                self.link_cross(arm.cw, arm.ccw, arm.seg, Some(nid), kind, roads);
+                self.link_cross(arm.cw, arm.ccw, arm.place.map_or(arm.seg, |p| p.on), Some(nid), kind, roads);
                 if let Some(c) = self.crossings.last_mut() {
                     c.ring = on_ring;
+                    c.arm = arm.seg;
                 }
             }
         }
@@ -129,12 +133,16 @@ impl WalkGraph {
                 (away.y.atan2(away.x), s)
             })
             .collect();
-        let reach = widest(roads, nid) + SIDEWALK * 0.55 + 0.4;
         let n = arms.len();
         for i in 0..n {
             let j = (i + 1) % n;
             let gap = (arms[j].ang - arms[i].ang).rem_euclid(std::f32::consts::TAU);
             let gap = if gap <= 1e-4 { std::f32::consts::TAU } else { gap };
+            // [r47-cross] The one street with sidewalks where only roads for cars go on (down to a
+            // highway in a tunnel): over it at its crosswalk, and no way around its end.
+            if i == j && arms[i].street {
+                continue;
+            }
             let slip = slips.iter().filter(|(ang, _)| {
                 let off = (ang - arms[i].ang).rem_euclid(std::f32::consts::TAU);
                 off > 1e-4 && off < gap - 1e-4
@@ -151,19 +159,140 @@ impl WalkGraph {
                 }
                 continue;
             }
-            if gap > 2.6 {
-                // A wide corner: go round it, not across the junction.
-                let bis = Vec2::from_angle(arms[i].ang + gap * 0.5);
-                let c = self.add_node(centre + bis * reach, None);
-                self.link(arms[i].ccw, c, false);
-                self.link(c, arms[j].cw, false);
-            } else if let Some(at) = self.sidewalk_corner(roads, nid, (arms[i].ccw, arms[i].seg), (arms[j].cw, arms[j].seg)) {
-                let c = self.add_node(at, None);
-                self.link(arms[i].ccw, c, false);
-                self.link(c, arms[j].cw, false);
+            let wide = gap > 2.6;
+            let bends = |a: &Arm| a.place.is_some_and(|p| p.on != a.seg);
+            let way = if wide || bends(&arms[i]) || bends(&arms[j]) {
+                // (Around the end of a footpath, out where it begins.)
+                let reach = widest(roads, nid) + BESIDE_CURB + 0.4;
+                let around = wide.then(|| centre + Vec2::from_angle(arms[i].ang + gap * 0.5) * reach);
+                let on = |a: &Arm| (a.seg, a.place.map_or(a.seg, |p| p.on));
+                self.along_the_corner(roads, nid, (arms[i].ccw, on(&arms[i])), (arms[j].cw, on(&arms[j])), around)
             } else {
-                self.link(arms[i].ccw, arms[j].cw, false);
+                self.sidewalk_corner(roads, nid, (arms[i].ccw, arms[i].seg), (arms[j].cw, arms[j].seg)).into_iter().collect()
+            };
+            let mut last = arms[i].ccw;
+            for at in way {
+                let c = self.add_node(at, None);
+                self.nodes[c as usize].on = way_beside(roads, arm_beside(roads, nid, at), at);
+                self.link(last, c, false);
+                last = c;
             }
+            self.link(last, arms[j].cw, false);
+        }
+    }
+
+    /// [r47-cross] The way around the corner of junction `nid` between two arms side by side,
+    /// where it is wide, or a street comes in on a curve and its crosswalk lies pieces farther
+    /// out: from the end `p` of the one's sidewalk in along it, to where it meets the other's,
+    /// and out along that to `q`. Each arm by its piece at the junction and the one its crosswalk
+    /// is on. Past `around` where one of the two is a footpath. As the curbs are laid there
+    /// (`nd_procgen::street`): along each street in to where the round of the corner begins, and
+    /// from there straight on until they meet.
+    fn along_the_corner(&self, roads: &RoadNetwork, nid: NodeId, (p, s): (u32, (SegmentId, SegmentId)), (q, u): (u32, (SegmentId, SegmentId)), around: Option<Vec2>) -> Vec<Vec2> {
+        let (p, q) = (self.nodes[p as usize].pos, self.nodes[q as usize].pos);
+        let half = |arm: SegmentId| roads.segment(arm).half_width();
+        // An arm's middle line from the junction out, and how much of it leads past its crosswalk.
+        let line = |(arm, on): (SegmentId, SegmentId)| -> (Vec<Vec2>, usize) {
+            if !roads.segment(arm).is_street() {
+                return Default::default();
+            }
+            let pieces: Vec<_> = roads.pieces_from(nid, arm).collect();
+            let to = pieces.iter().position(|x| x.seg == on).unwrap_or(pieces.len() - 1);
+            (std::iter::once(nid).chain(pieces.iter().map(|x| x.far)).map(|n| roads.node(n).pos).collect(), to + 2)
+        };
+        // Where on that line its sidewalk begins: `from` meters out, no farther than its
+        // crosswalk's `end`; and what is left of it from there on.
+        let start = |line: &[Vec2], end: Vec2, from: f32| from.min(geom::project_on_poly(line, end).map_or(0.0, |x| x.0) - 0.5).max(0.0);
+        let cut = |line: &[Vec2], end: Vec2, from: f32| geom::polyline_from(line, start(line, end, from));
+        // The middle of the sidewalk on its left (`side` 1) or right, as far out as `end`.
+        let walk = |line: &[Vec2], arm: SegmentId, end: Vec2, side: f32| -> Vec<Vec2> {
+            let Some(w) = line.windows(2).last() else { return vec![end] };
+            let mut walk = geom::offset_polyline(line, side * (half(arm) + BESIDE_CURB));
+            walk.pop();
+            // (On the inside of a bend the next piece's begins farther out.)
+            while walk.len() > 1 && (end - walk[walk.len() - 1]).dot(w[1] - w[0]) <= 0.0 {
+                walk.pop();
+            }
+            walk.push(end);
+            walk
+        };
+        let edge = widest(roads, nid) + JUNCTION_EDGE;
+        let (whole_a, whole_b) = (line(s), line(u));
+        let (mine, theirs) = (&whole_a.0[..whole_a.1], &whole_b.0[..whole_b.1]);
+        let (a, b) = (walk(&cut(mine, p, edge), s.0, p, 1.0), walk(&cut(theirs, q, edge), u.0, q, -1.0));
+        // In along `a` as far as its piece `i`, around the `corner`, and out along `b` from its
+        // piece `j`.
+        let way = |a: &[Vec2], i: usize, corner: &[Vec2], j: usize, b: &[Vec2]| -> Vec<Vec2> {
+            let bends = |walk: &[Vec2], k: usize| walk[(k + 1).min(walk.len() - 1)..walk.len() - 1].to_vec();
+            bends(a, i).into_iter().rev().chain(corner.iter().copied()).chain(bends(b, j)).collect()
+        };
+        if mine.is_empty() || theirs.is_empty() {
+            return way(&a, 0, around.as_slice(), 0, &b);
+        }
+        let dw = half(s.0) - half(u.0);
+        let [ta, tb] = [mine, theirs].map(|l| (l[1] - l[0]).normalize_or_zero());
+        // One street that goes on wider or narrower, but where a third one takes up the room at
+        // one of the curb's three points: abreast of the junction's edge (the narrower one's not
+        // before it is as narrow), and at the joint.
+        let taken = |x: Vec2| {
+            let others = roads.streets_at(nid).filter(|c| ![s.0, u.0].contains(c)).map(|c| (half(c), roads.away_dir(c, nid)));
+            others.into_iter().any(|(half, on)| (x - mine[0]).dot(on) > 0.0 && on.perp_dot(x - mine[0]).abs() < half - 0.05)
+        };
+        let abreast = |line: &[Vec2], arm: SegmentId, side: f32, x: Vec2| {
+            let (at, d) = geom::point_along(line, (x - line[0]).dot((line[1] - line[0]).normalize_or_zero()).max(edge));
+            at + d.perp() * side * half(arm)
+        };
+        let room = || {
+            let [x, y] = joint_ends(mine[0], (ta, half(s.0)), (tb, half(u.0)), 1.0);
+            ![abreast(mine, s.0, 1.0, x), if dw > 0.0 { x } else { y }, abreast(theirs, u.0, -1.0, y)].into_iter().any(taken)
+        };
+        if dw.abs() > 0.5 && ta.dot(tb) < -0.5 && room() {
+            let [x, y] = joint_ends(mine[0], (ta, half(s.0) + BESIDE_CURB), (tb, half(u.0) + BESIDE_CURB), 1.0);
+            if x == y {
+                return way(&a, 0, &[x], 0, &b);
+            }
+            // (The narrower one's from the junction's edge on, at the nearest.)
+            return if dw > 0.0 {
+                let b = walk(&cut(theirs, q, (y - mine[0]).dot(tb).max(edge)), u.0, q, -1.0);
+                way(&a, 0, &[x, b[0]], 0, &b)
+            } else {
+                let a = walk(&cut(mine, p, (x - mine[0]).dot(ta).max(edge)), s.0, p, 1.0);
+                way(&a, 0, &[a[0], y], 0, &b)
+            };
+        }
+        // The tip: where the two meet, each straight on from the piece on which its curb leaves it.
+        let begins = corner_begins([(&whole_a.0, half(s.0)), (&whole_b.0, half(u.0))], edge);
+        let beside = |line: &[Vec2], at: f32, off: f32| {
+            let (x, d) = geom::point_along(line, at);
+            (x + d.perp() * off, d)
+        };
+        let ((x, ta), (y, tb)) = (beside(&whole_a.0, begins[0], half(s.0) + BESIDE_CURB), beside(&whole_b.0, begins[1], -half(u.0) - BESIDE_CURB));
+        let across = ta.perp_dot(tb);
+        let on = [tb, ta].map(|d| (y - x).perp_dot(d) / across);
+        // (Two that go straight on into one another meet anywhere; and around the outside of a bend
+        // a much narrower one's would run across the wider one's lanes: straight across there.)
+        if across.abs() < 0.05 || (across < 0.0 && dw.abs() > 0.5 && (begins[0] + on[0]).max(begins[1] + on[1]) > 2.0) {
+            return way(&a, 0, &[a[0], b[0]], 0, &b);
+        }
+        let tip = x + ta * on[0];
+        // On which piece of its walk that is: so many bends lie before it.
+        let piece = |line: &[Vec2], walk: &[Vec2], end: Vec2, to: f32| {
+            let (from, mut at) = (start(line, end, edge), 0.0);
+            let bends = line.windows(2).filter(|w| {
+                at += w[0].distance(w[1]);
+                at > from && at < to
+            });
+            bends.count().min(walk.len() - 2)
+        };
+        let (i, j) = (piece(mine, &a, p, begins[0]), piece(theirs, &b, q, begins[1]));
+        // Where the tip lies past one's crosswalk, whoever stands at its end stands beside the
+        // other street already: along that one from there.
+        let past = |line: &[Vec2], end: Vec2| line.windows(2).last().is_some_and(|w| (tip - end).dot(w[1] - w[0]) > 0.0);
+        match (past(mine, p), past(theirs, q)) {
+            (true, true) => Vec::new(),
+            (true, false) => way(&a, a.len(), &[], j, &b),
+            (false, true) => way(&a, i, &[], b.len(), &b),
+            (false, false) => way(&a, i, &[tip], j, &b),
         }
     }
 
@@ -266,19 +395,28 @@ impl WalkGraph {
         for &(s, t) in zebras_at {
             zebras.entry(s).or_default().push(t);
         }
-        // How far back from a node a street's pavements end: at the
-        // crosswalk of a junction, at the node elsewhere (but for a street
-        // that goes on wider: `taper_setback`).
-        let setback = |n: NodeId, s: SegmentId| if is_junction(roads, n) { crosswalk_setback(roads, n, s) } else { taper_setback(roads, n, s) };
+        // [r47-cross] Where the crosswalks of the junctions lie: by the piece of street and its
+        // end toward the junction, which junction's, over which of its arms, and how far in.
+        // The pieces of a curve before them have no sidewalks of their own: the corner's go
+        // along them (`along_the_corner`).
+        let mut mouths: HashMap<(SegmentId, NodeId), (NodeId, SegmentId, f32)> = HashMap::new();
+        let mut inside: std::collections::HashSet<SegmentId> = Default::default();
+        for n in (0..roads.nodes.len() as u32).map(NodeId).filter(|&n| is_junction(roads, n)) {
+            for arm in roads.streets_at(n).filter(|&s| roads.segment(s).walkable()) {
+                let place = crosswalk_place(roads, n, arm);
+                mouths.insert((place.on, place.near), (n, arm, place.back));
+                inside.extend(roads.pieces_from(n, arm).map(|p| p.seg).take_while(|&s| s != place.on));
+            }
+        }
         // A footpath meeting streets ends on their pavement.
-        let path_setback = |n: NodeId| if roads.street_degree(n) > 0 { widest(roads, n) + SIDEWALK * 0.55 } else { 0.0 };
+        let path_setback = |n: NodeId| if roads.street_degree(n) > 0 { widest(roads, n) + BESIDE_CURB } else { 0.0 };
         for (sid, seg) in roads.alive_segments() {
             // No one walks along a highway or its slip roads (hard
             // shoulders, not pavements), nor in a car-only tunnel.
             // [walk-networks] A pedestrian tunnel, or a street tunnel set to
             // Mixed, is walked: Harvey's east district was joined to the
             // town only by one, and was an island on foot.
-            if !seg.walkable() {
+            if !seg.walkable() || inside.contains(&sid) {
                 continue;
             }
             let first_node = g.nodes.len();
@@ -289,25 +427,30 @@ impl WalkGraph {
             let fronts = fronting.get(&sid).map(Vec::as_slice).unwrap_or(&[]);
             match seg.kind {
                 RoadKind::Street => {
-                    let off = seg.half_width() + SIDEWALK * 0.55;
-                    let (mut sa, mut sb) = (setback(seg.a, sid), setback(seg.b, sid));
-                    if sa + sb > len * 0.8 {
-                        let k = len * 0.8 / (sa + sb);
-                        sa *= k;
-                        sb *= k;
-                    }
-                    let (ta, tb) = (sa / len + 0.01, 1.0 - sb / len - 0.01);
+                    let off = seg.half_width() + BESIDE_CURB;
+                    let mouth = [seg.a, seg.b].map(|n| mouths.get(&(sid, n)).copied());
+                    let taken: f32 = mouth.iter().flatten().map(|m| m.2).sum();
                     let mids: Vec<f32> = zebras.get(&sid).cloned().unwrap_or_default();
+                    // (Its ends no farther in than the first and the last of those.)
+                    let [first, last] = [mids.iter().copied().fold(1.0, f32::min), 1.0 - mids.iter().copied().fold(0.0, f32::max)].map(|t| (t * len - 0.2).max(0.0));
                     let mut zebra_nodes: Vec<[u32; 2]> = vec![[0; 2]; mids.len()];
                     let mut lot_nodes: [Vec<(f32, u32)>; 2] = [Vec::new(), Vec::new()];
                     let mut lines: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
                     for (si, side) in [-1i8, 1].into_iter().enumerate() {
                         let o = right * off * side as f32;
+                        // How far in from the street's ends this sidewalk ends: at a junction's
+                        // crosswalk; where the street goes on, where it meets the next one's
+                        // (`joint_in`), as far as there is room for it; at the end elsewhere.
+                        let joints = [0, 1].map(|k| if mouth[k].is_some() { 0.0 } else { joint_in(roads, [seg.a, seg.b][k], sid, o) });
+                        let room = ((len * 0.8 - taken).max(0.0) / joints.map(|x| x.max(0.0)).iter().sum::<f32>().max(1e-3)).min(1.0);
+                        let [sa, sb] = [0, 1].map(|k| mouth[k].map_or((joints[k] * if joints[k] > 0.0 { room } else { 1.0 }).min([first, last][k]), |m| m.2));
+                        let (ta, tb) = (sa.max(0.0) / len + 0.01, 1.0 - sb.max(0.0) / len - 0.01);
+                        let (ta, tb) = (ta.min(tb), tb.max(ta));
                         // Lots fronting this side, and the zebras, ordered along the segment.
                         let mut stops: Vec<(f32, Stop)> = fronts
                             .iter()
                             .filter(|(_, l)| ((l.entrance() - a).dot(right) >= 0.0) == (side > 0))
-                            .map(|(id, l)| (l.front_t.clamp(0.02, 0.98).clamp(ta.min(0.5), tb.max(0.5)), Stop::Lot(*id)))
+                            .map(|(id, l)| (l.front_t.clamp(0.02, 0.98).clamp(ta, tb), Stop::Lot(*id)))
                             .collect();
                         stops.extend(mids.iter().enumerate().map(|(k, &t)| (t, Stop::Zebra(k))));
                         stops.sort_by(|x, y| x.0.total_cmp(&y.0));
@@ -332,8 +475,10 @@ impl WalkGraph {
                         let nb = g.add_node(b - d * sb + o, None);
                         g.link(prev, nb, false);
                         lines[si].push(nb);
-                        ends[seg.a.0 as usize].push((na, sid, side));
-                        ends[seg.b.0 as usize].push((nb, sid, side));
+                        for (k, (n, at)) in [(seg.a, na), (seg.b, nb)].into_iter().enumerate() {
+                            let (n, arm) = mouth[k].map_or((n, sid), |m| (m.0, m.1));
+                            ends[n.0 as usize].push((at, arm, side));
+                        }
                         street_nodes.push(na);
                         street_nodes.push(nb);
                     }
@@ -443,8 +588,13 @@ impl WalkGraph {
             }
             // A junction of three or more streets, slip roads counted (the
             // crosswalks are painted where the kerbs meet them all).
-            if streets.len() >= 3 || (streets.len() == 2 && is_junction(roads, nid)) {
+            if !streets.is_empty() && is_junction(roads, nid) {
+                let first = g.nodes.len() as u32;
                 g.junction(roads, nid, node.pos, e);
+                // (Whoever lives along the curve comes out onto the corner's sidewalk.)
+                if streets.iter().any(|&s| inside.contains(&s)) {
+                    street_nodes.extend(first..g.nodes.len() as u32);
+                }
                 continue;
             }
             if streets.is_empty() || (arms.len() == 2 && streets.len() == 2) || (arms.len() == 1 && paths == 1) {
@@ -467,7 +617,10 @@ impl WalkGraph {
             let sides: Vec<u32> = on_street.iter().filter(|x| x.1 == s0).map(|x| x.0).collect();
             let mut joins: Vec<u32> = on_street.iter().map(|x| x.0).collect();
             let on_ring = roads.ring_of_segment(s0).is_some();
-            if sides.len() == 2 && roads.segment(s0).walkable() && streets.len() == 1 && !on_ring {
+            if roads.street_degree(nid) > streets.len() {
+                // [r47-cross] It goes on as a road for cars only: its sidewalks end there. (People
+                // walked around its end, across eight lanes.)
+            } else if sides.len() == 2 && roads.segment(s0).walkable() && streets.len() == 1 && !on_ring {
                 // [r1-roads] (K47, K48) A dead end: the pavement runs on
                 // round its end (where `nd_procgen::street::cul_de_sac`
                 // paves it), so walkers go round instead of standing in
@@ -476,8 +629,8 @@ impl WalkGraph {
                 // ever behind lorries stuck in it).
                 let away = roads.away_dir(s0, nid);
                 let right = Vec2::new(-away.y, away.x);
-                let off = roads.segment(s0).half_width() + SIDEWALK * 0.55;
-                let cap = node.pos - away * (SIDEWALK * 0.55);
+                let off = roads.segment(s0).half_width() + BESIDE_CURB;
+                let cap = node.pos - away * BESIDE_CURB;
                 let corners = [g.add_node(cap + right * off, None), g.add_node(cap - right * off, None)];
                 g.link(corners[0], corners[1], false);
                 for &sd in &sides {
@@ -520,7 +673,7 @@ impl WalkGraph {
                 }
             }
             if !underground {
-                for n in &mut g.nodes[from..to] {
+                for n in g.nodes[from..to].iter_mut().filter(|n| n.on.is_none()) {
                     n.on = arm_beside(roads, NodeId(ni as u32), n.pos);
                 }
             }
@@ -977,11 +1130,9 @@ impl WalkGraph {
             // walkers go round it (Willow Broadway, a 19 m stub off Zenith
             // Circus, had a crosswalk over its mouth beside its end).
             if c.kind == CrossingKind::Junction && !c.closed {
-                if let (Some(n), Some(s)) = (c.node, roads.try_segment(c.segment)) {
-                    let far = if s.a == n { s.b } else { s.a };
-                    let (p0, p1) = roads.segment_points(c.segment);
-                    let lone = roads.node(far).segments.iter().filter(|&&o| roads.try_segment(o).is_some()).count() == 1;
-                    if lone && p0.distance(p1) <= DEAD_END_STUB {
+                if let Some(end) = c.node.and_then(|n| roads.pieces_from(n, c.arm).take_while(|p| p.start < DEAD_END_STUB).last()) {
+                    let lone = roads.node(end.far).segments.iter().filter(|&&o| roads.try_segment(o).is_some()).count() == 1;
+                    if lone && end.start + end.len <= DEAD_END_STUB {
                         close.push(k as u32);
                         continue;
                     }

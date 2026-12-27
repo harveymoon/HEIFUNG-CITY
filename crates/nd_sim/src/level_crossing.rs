@@ -543,19 +543,8 @@ const STOP_MOST: f32 = 40.0;
 /// `STOP_MOST` meters or to the next junction. (A curve is laid in short pieces: on over
 /// their joints.)
 pub fn arm_line(roads: &RoadNetwork, node: NodeId, first: SegmentId) -> Vec<Vec2> {
-    let (mut line, mut n, mut s, mut gone) = (vec![roads.node(node).pos], node, first, 0.0);
-    loop {
-        let seg = roads.segment(s);
-        let far = if seg.a == n { seg.b } else { seg.a };
-        let to = roads.node(far).pos;
-        gone += to.distance(roads.node(n).pos);
-        line.push(to);
-        let mut ways = roads.node(far).segments.iter().copied().filter(|&o| o != s && roads.segment(o).alive);
-        match (ways.next(), ways.next()) {
-            (Some(o), None) if gone < STOP_MOST && roads.segment(o).kind == seg.kind => (n, s) = (far, o),
-            _ => return line,
-        }
-    }
+    let out = roads.pieces_from(node, first).take_while(|p| p.start == 0.0 || p.start < STOP_MOST);
+    std::iter::once(roads.node(node).pos).chain(out.map(|p| roads.node(p.far).pos)).collect()
 }
 
 /// [r47-small] Where along arm `first` of the crossing at `node`, with the track along

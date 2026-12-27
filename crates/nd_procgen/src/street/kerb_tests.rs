@@ -668,7 +668,7 @@ fn a_bend_within_a_junction_is_paved() {
                 net.rebuild(&roads);
                 let n = (0..roads.nodes.len()).find(|&i| roads.nodes[i].pos.length() < 0.1).expect("the junction");
                 let arms = mouths(&roads, &net, NodeId(n as u32));
-                bent += arms.iter().filter(|m| m.bend.is_some()).count();
+                bent += arms.iter().filter(|m| !m.bends.is_empty()).count();
                 let g = draw(&roads, &net, &[]);
                 let m = g.get(Asphalt);
                 let tris: Vec<([Vec2; 3], Vec2, Vec2)> = m
@@ -800,7 +800,7 @@ fn bare_lanes_of_saved_cities() {
                     .iter()
                     .map(|m| {
                         let s = roads.segment(m.seg);
-                        format!("{:.0}deg len {:.1} hw {:.1} at {:.1} want {:.1}{}{}", m.dir.y.atan2(m.dir.x).to_degrees(), s_len(roads, m.seg), m.hw, m.at, m.want, if m.bend.is_some() { " bent" } else { "" }, if s.ramp { " ramp" } else if m.ring.is_some() { " ring" } else { "" })
+                        format!("{:.0}deg len {:.1} hw {:.1} at {:.1} want {:.1}{}{}", m.dir.y.atan2(m.dir.x).to_degrees(), s_len(roads, m.seg), m.hw, m.at, m.want, if !m.bends.is_empty() { " bent" } else { "" }, if s.ramp { " ramp" } else if m.ring.is_some() { " ring" } else { "" })
                     })
                     .collect();
                 format!("junction {} {:.1} m off: {}", n.0, here.distance(*p), arms.join("; "))
@@ -965,7 +965,8 @@ fn crosswalk_ends_without_kerb(roads: &RoadNetwork, g: &Geometry) -> Vec<(Vec2, 
             assert!(low >= 2, "crosswalk at {:?} (side {side}): no dropped kerb", c.mid);
             let high = kerb.positions.iter().filter(|p| (p[1] - KERB_H).abs() < 0.004).map(local).find(|&(u, v)| u.abs() < c.half - 0.05 && v > hw - 0.1 && v < hw + 0.4);
             assert!(high.is_none(), "crosswalk at {:?} (side {side}): a full-height kerb across it at {high:?}", c.mid);
-            let pad = pads.positions.iter().map(local).filter(|&(u, v)| u.abs() <= c.half + 0.05 && v > hw && v < hw + 3.0).count();
+            // (Behind a curb on a curve its corners farther in stand a little farther apart.)
+            let pad = pads.positions.iter().map(local).filter(|&(u, v)| u.abs() <= c.half + 0.35 && v > hw && v < hw + 3.0).count();
             assert!(pad >= 4, "crosswalk at {:?} (side {side}): no tactile pad", c.mid);
         }
     }
@@ -1012,6 +1013,133 @@ fn a_sharp_corner_gets_its_curb_cuts() {
         let no_kerb = crosswalk_ends_without_kerb(&roads, &g);
         assert!(no_kerb.is_empty(), "{deg} degrees: crosswalk ends that meet no kerb: {no_kerb:?}");
     }
+}
+
+/// [r47-cross] The crosswalk over a street that comes in on a curve is painted across the
+/// street as it runs, its curbs drop there, and no paint lies beside the asphalt. (It went
+/// straight on from the junction: in Washington one was painted 33 m out, beside the street.)
+/// The street is paved around every bend before it, and whoever walks around a corner keeps to
+/// the sidewalk that is drawn there.
+#[test]
+fn a_crosswalk_on_a_curve_is_painted_on_the_street() {
+    let mut lit = 0;
+    for (lanes, (deg, way, turns)) in (1..=3u8).flat_map(|l| [(90f32, 1.0f32, 3usize), (90.0, -1.0, 3), (60.0, 1.0, 4), (35.0, 1.0, 5)].map(|c| (l, c))) {
+        let what = format!("{lanes} lanes, at {deg} degrees, {turns} turns to {way}");
+        let roads = nd_sim::testkit::curved_arm(lanes, deg, way, turns);
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let g = draw(&roads, &net, &[]);
+        let no_kerb = crosswalk_ends_without_kerb(&roads, &g);
+        assert!(no_kerb.is_empty(), "{what}: crosswalk ends that meet no kerb: {no_kerb:?}");
+        let paint: Vec<Vec2> = g.get(Paint).positions.iter().map(|p| Vec2::new(p[0], p[2])).collect();
+        let node = roads.node_near(Vec2::ZERO, 0.5).expect("the junction");
+        for arm in roads.streets_at(node) {
+            let (c, hw) = (nd_sim::walk::crosswalk_place(&roads, node, arm), roads.segment(arm).half_width());
+            let bars = paint.iter().filter(|p| (**p - c.mid).dot(c.away).abs() < 1.21 && (**p - c.mid).perp_dot(c.away).abs() < hw).count();
+            assert!(bars >= 4 * (2.0 * hw - 4.0) as usize, "{what}: no crosswalk painted at {}", c.mid);
+        }
+        for p in &paint {
+            let off = |s: SegmentId| {
+                let (a, b) = roads.segment_points(s);
+                nd_sim::roads::project_on_segment(*p, a, b).1.distance(*p) - roads.segment(s).half_width()
+            };
+            let off = roads.alive_segments().map(|(s, _)| off(s)).fold(f32::MAX, f32::min);
+            assert!(off < 0.05, "{what}: paint at {p}, {off:.1} m beside the asphalt");
+        }
+        let road = flat_tris(&g, &ROAD);
+        for arm in roads.streets_at(node) {
+            let (middle, hw) = (nd_sim::walk::arm_line(&roads, node, arm), roads.segment(arm).half_width() - 0.12);
+            let line = Polyline::new(&middle);
+            for (at, k) in (0..120).flat_map(|at| (-8..=8).map(move |k| (at as f32 * 0.25, k as f32 / 8.0))) {
+                let (p, along) = line.at(at);
+                let p = p + along.perp() * hw * k;
+                // (A wide street that leaves at a slant reaches past the avenue's far curb at its
+                // very start: that side is the avenue's.)
+                if line.at(12.0).0.y > 1.0 && p.y < 0.0 {
+                    continue;
+                }
+                assert!(covered(&road, p), "{what}: no asphalt at {p}, {at} m out");
+            }
+        }
+        let off = off_the_sidewalk(&roads, &g, 60.0);
+        assert!(off.is_empty(), "{what}: people walk where no sidewalk is: {}", some(&off));
+        // The lights over its lanes hang over the street, and every pole stands on the
+        // sidewalk beside the crosswalk it serves.
+        for post in signal_posts(&roads, &net) {
+            let p = Vec2::new(post.lamp.x, post.lamp.z);
+            assert!(roads.on_asphalt(p), "{what}: a light at {p} hangs beside the street");
+        }
+        for (pole, near) in ped_signal_posts(&roads, &net).iter().map(|p| (p.pole, p.crosswalk)).chain(priority_signs(&roads, &net).iter().map(|s| (s.pole, s.line_mid))) {
+            let hw = LANE_WIDTH * lanes.max(2) as f32 + SHOULDER;
+            lit += 1;
+            assert!(!roads.on_asphalt(pole) && pole.distance(near) < hw + 3.0, "{what}: a pole at {pole} for {near}");
+        }
+    }
+    assert!(lit >= 24, "{lit} poles seen");
+}
+
+/// Where whoever walks within `reach` of the origin, and is not crossing a street, has no
+/// sidewalk drawn in `g` under them or a step beside them.
+fn off_the_sidewalk(roads: &RoadNetwork, g: &Geometry, reach: f32) -> Vec<Vec2> {
+    let walk = flat_tris(g, &WALK);
+    let on = |p: Vec2| covered(&walk, p) || [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y].iter().any(|v| covered(&walk, p + *v * 0.4));
+    let ways = nd_sim::walk::WalkGraph::build(roads, &Default::default(), &rich(), 1, &[]);
+    let mut off = Vec::new();
+    for (i, n) in ways.nodes.iter().enumerate().filter(|(_, n)| n.pos.length() < reach) {
+        for e in ways.adj[i].iter().filter(|e| e.cross == nd_sim::walk::NO_CROSSING) {
+            let to = ways.nodes[e.to as usize].pos;
+            off.extend((0..=40).map(|k| n.pos.lerp(to, k as f32 / 40.0)).filter(|p| !on(*p)));
+        }
+    }
+    off
+}
+
+/// [r47-cross] Around every corner people keep to the sidewalk drawn there: around the outside of
+/// a wide one, where one of the streets is wider than the other, where one of them bends just at
+/// the junction's edge or short of its crosswalk; and along a traffic circle past a street that
+/// leaves it at a slant. (They cut across the lanes, and at Washington's circles they stood out
+/// on the road between the circle and each such exit.)
+#[test]
+fn people_keep_to_the_sidewalk_around_every_corner() {
+    // Each street: lanes a way, the way it leaves by and how it goes on turning, degrees, over
+    // how many bends, and how far apart those are.
+    type Arm = (u8, f32, f32, usize, f32);
+    let corners: [&[Arm]; 6] = [
+        &[(2, -110.0, 0.0, 0, 0.0), (1, -65.0, 0.0, 0, 0.0), (3, -2.0, 0.0, 0, 0.0), (1, 34.0, 0.0, 0, 0.0)],
+        &[(2, 142.0, 0.0, 0, 0.0), (3, -111.0, 0.0, 0, 0.0), (1, -73.0, 0.0, 0, 0.0)],
+        &[(3, 119.0, -5.0, 4, 6.8), (3, -178.0, -7.5, 2, 8.9), (3, -102.0, -13.0, 3, 8.8)],
+        &[(3, 26.0, 0.0, 0, 0.0), (1, 93.0, 13.5, 6, 9.3), (2, 138.0, 14.5, 4, 6.84)],
+        &[(1, -90.0, -11.2, 5, 7.0), (1, -41.0, -14.3, 3, 9.6), (1, 7.0, 11.7, 4, 9.7)],
+        &[(1, 143.0, 13.7, 3, 6.7), (3, -132.0, 13.9, 5, 6.5), (1, -46.0, 0.0, 0, 0.0), (3, -9.0, 11.5, 4, 8.3)],
+    ];
+    let mut wrong = Vec::new();
+    let mut look = |what: String, roads: &RoadNetwork, net: &LaneNetwork, reach: f32| {
+        let g = draw(roads, net, &[]);
+        let off = off_the_sidewalk(roads, &g, reach);
+        if !off.is_empty() {
+            plan(&g, &format!("corner_{what}"), off[off.len() / 2], 24.0);
+            wrong.push(format!("{what}: {}", some(&off)));
+        }
+    };
+    for (k, arms) in corners.into_iter().enumerate() {
+        let mut roads = RoadNetwork::default();
+        for &(lanes, deg, turn, bends, piece) in arms {
+            let mut line = vec![Vec2::ZERO];
+            for t in 0..=bends {
+                let d = Vec2::from_angle((deg + turn * t as f32).to_radians());
+                line.push(line[t] + d * if t == bends { 130.0 } else { piece });
+            }
+            roads.add_polyline(&line, lanes, lanes);
+        }
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        look(format!("{k}"), &roads, &net, 60.0);
+    }
+    for (radius, lanes, off, n) in [(48.0f32, 2u8, 30.0f32, 1u8), (60.0, 2, 45.0, 2), (36.0, 1, 26.0, 1), (90.0, 2, 78.0, 1)] {
+        let (roads, net) = circle_with(radius, lanes, &[([Vec2::new(off, -250.0), Vec2::new(off, 250.0)], n)]);
+        look(format!("circle_{radius}_{lanes}_{off}_{n}"), &roads, &net, radius + 60.0);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Curb cuts and corners are cheap: a pad is a couple of triangles (the

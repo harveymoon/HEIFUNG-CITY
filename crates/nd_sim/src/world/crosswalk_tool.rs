@@ -72,11 +72,8 @@ impl World {
             return Err("nobody crosses here on foot (a highway, a bridge, a deck or a tunnel)".into());
         }
         for n in [seg.a, seg.b] {
-            if crate::walk::is_junction(&self.roads, n) {
-                let reach = crate::walk::crosswalk_setback(&self.roads, n, sid) + CLEAR_OF_JUNCTION_M;
-                if self.roads.node(n).pos.distance(q) < reach {
-                    return Err("too close to the junction: set its crosswalks in the Intersection editor".into());
-                }
+            if crate::walk::mouth_reach(&self.roads, sid, n).is_some_and(|m| self.roads.node(n).pos.distance(q) < m + CLEAR_OF_JUNCTION_M) {
+                return Err("too close to the junction: set its crosswalks in the Intersection editor".into());
             }
         }
         Ok((q, (b - a).normalize_or_zero()))

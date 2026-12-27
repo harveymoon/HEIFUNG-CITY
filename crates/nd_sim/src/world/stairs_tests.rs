@@ -101,9 +101,10 @@ fn stairs_fit_the_pavement_they_have() {
 }
 
 /// [r39-roads] (PT31-5) A junction as Harvey's at Cinder Circus was left by
-/// his edits: an arm leaving a wide street at a sharp angle, its first
-/// piece only ten meters long. The crossing over it ends on the asphalt;
-/// the footbridge stands further out, every point of it off the lanes.
+/// their edits: an arm leaving a wide street at a sharp angle, its first
+/// piece only ten meters long. The crossing over it lies on the next piece, clear of
+/// the wide street ([r47-cross]; it ended on the asphalt), and the footbridge stands there,
+/// every point of it off the lanes.
 #[test]
 fn a_footbridge_stands_clear_of_the_lanes_at_a_cut_up_junction() {
     let mut w = flat();
@@ -112,7 +113,7 @@ fn a_footbridge_stands_clear_of_the_lanes_at_a_cut_up_junction() {
     w.add_road(&[v(0.0, 0.0), arm * 10.0, arm * 120.0], 2, 2);
     let k = crossing_towards(&w, Vec2::ZERO, arm * 10.0);
     let c = w.walk.crossings[k as usize].clone();
-    assert!(w.roads.segment(c.segment).alive && c.mid.length() < 14.0, "the crossing is on the short piece: {:?}", c.mid);
+    assert!(w.roads.segment(c.segment).alive && c.segment != c.arm && c.mid.length() > 20.0, "the crossing is on the short piece: {:?}", c.mid);
     w.set_crossing_upgrade(k, CrossingUpgrade::Footbridge).unwrap();
     let f = &w.walk.footbridges[0];
     let in_lanes = |p: Vec2| {
@@ -121,7 +122,8 @@ fn a_footbridge_stands_clear_of_the_lanes_at_a_cut_up_junction() {
             crate::geom::project_on_segment(p, a, b).1.distance(p) < s.half_width()
         })
     };
-    for q in f.top.iter().copied().chain(f.stairs.iter().flat_map(|s| s.path.iter().map(|p| p.0))) {
+    let ends = [c.a, c.b].map(|k| w.walk.nodes[k as usize].pos);
+    for q in ends.into_iter().chain(f.top).chain(f.stairs.iter().flat_map(|s| s.path.iter().map(|p| p.0))) {
         assert!(!in_lanes(q), "{q} stands in the lanes");
     }
     stairs_walk_their_line(&w);
