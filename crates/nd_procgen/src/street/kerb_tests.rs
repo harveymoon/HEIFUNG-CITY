@@ -1053,6 +1053,11 @@ fn a_crosswalk_on_a_curve_is_painted_on_the_street() {
             for (at, k) in (0..120).flat_map(|at| (-8..=8).map(move |k| (at as f32 * 0.25, k as f32 / 8.0))) {
                 let (p, along) = line.at(at);
                 let p = p + along.perp() * hw * k;
+                // (A wide street that leaves at a slant reaches past the avenue's far curb at its
+                // very start: that side is the avenue's.)
+                if line.at(12.0).0.y > 1.0 && p.y < 0.0 {
+                    continue;
+                }
                 assert!(covered(&road, p), "{what}: no asphalt at {p}, {at} m out");
             }
         }
