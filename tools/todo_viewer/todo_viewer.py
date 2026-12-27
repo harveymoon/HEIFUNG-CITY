@@ -10,7 +10,8 @@ Neither rounds.json nor todo.md is ever written here: Harvey's moves, priorities
 notes live in todo_priority.json, which the coordinator reads when planning a round.
 
 Run:  python tools/todo_viewer/todo_viewer.py      (or todo_viewer.bat)
-Then: http://127.0.0.1:4830
+Then: http://127.0.0.1:4830, and from the other devices of the same Tailscale network
+      http://<this computer's name there>:4830. It answers nobody else.
 Stdlib only.
 """
 import hashlib
@@ -77,9 +78,44 @@ def tidy(subject):
     return re.sub(r"^\s*(r\d+-[a-z]+\s+)?WIP\s*\d*\s*[:.]?\s*", "", s).strip()
 
 
+QUIET = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+# The names this page is asked for by; anything else is another page's doing.
+HOMES = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+
+
+def tailscale():
+    """(address, names) of this computer in its Tailscale network, or None."""
+    for tool in ("tailscale", r"C:\Program Files\Tailscale\tailscale.exe"):
+        try:
+            r = subprocess.run([tool, "status", "--json", "--peers=false"], capture_output=True, creationflags=QUIET, timeout=20)
+            me = json.loads(r.stdout.decode("utf-8", "replace"))["Self"]
+            at = next(a for a in me["TailscaleIPs"] if "." in a)
+            full = me.get("DNSName", "").rstrip(".").lower()
+            return at, {at, full, full.split(".")[0], me.get("HostName", "").lower()} - {""}
+        except (OSError, ValueError, KeyError, StopIteration, TypeError, subprocess.TimeoutExpired):
+            continue
+    return None
+
+
+def open_to_tailscale():
+    """Listen on this computer's Tailscale address too, as soon as it has one."""
+    while True:
+        found = tailscale()
+        if found:
+            at, names = found
+            try:
+                srv = ThreadingHTTPServer((at, PORT), Handler)
+            except OSError:
+                srv = None
+            if srv:
+                HOMES.update(f"{n}:{PORT}" for n in names)
+                print(f"and on Tailscale: http://{min(names, key=len)}:{PORT}", flush=True)
+                srv.serve_forever()
+        time.sleep(60)
+
+
 def watch_git():
     global READ_AT
-    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     while True:
         try:
             branches = [p["branch"] for r in load_plan()["rounds"] for p in r["parts"] if p.get("branch")]
@@ -87,7 +123,7 @@ def watch_git():
             branches = []
         for b in branches:
             r = subprocess.run(["git", "-C", REPO, "log", "-5", "--no-merges", "--format=%cI%x09%s", b, "--"],
-                               capture_output=True, creationflags=flags)
+                               capture_output=True, creationflags=QUIET)
             if r.returncode == 0:
                 lines = [l.split("\t", 1) for l in r.stdout.decode("utf-8", "replace").splitlines() if "\t" in l]
                 PROGRESS[b] = [{"at": at, "what": tidy(what)} for at, what in lines]
@@ -180,9 +216,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def ours(self):
         """Only this page itself may ask: no other web page open in the browser."""
-        homes = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
-        origin = self.headers.get("Origin")
-        return self.headers.get("Host") in homes and (not origin or origin.split("//")[-1] in homes)
+        origin = self.headers.get("Origin", "")
+        return self.headers.get("Host", "").lower() in HOMES and (not origin or origin.split("//")[-1].lower() in HOMES)
 
     def do_GET(self):
         if not self.ours():
@@ -277,6 +312,7 @@ def main():
             pass
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     threading.Thread(target=watch_git, daemon=True).start()
+    threading.Thread(target=open_to_tailscale, daemon=True).start()
     url = f"http://127.0.0.1:{PORT}"
     print(f"HEIFUNG plan and todo list on {url}  (reads {ROUNDS} and {todo_file()}, writes {PRIO}); Ctrl+C to stop")
     if "--no-browser" not in sys.argv:
