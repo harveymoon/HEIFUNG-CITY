@@ -138,9 +138,12 @@ Citizens are rendered from their simulated positions every frame.
   another way (it misses the turn) instead of stopping for a gap. A curve is laid in pieces
   shorter than a car; its joints (`Lane::joint`) are no ends to a driver ([r46-bends]): one looks
   over them for lights, queues and the gap beside, and goes on over them with the lane change still
-  to make, up to the end of the whole stretch. Only with no other way at
+  to make, up to the end of the whole stretch. (A roundabout's ring has none: its rules go by lanes
+  and exits, `traffic/roundabout.rs`.) Only with no other way at
   all does it wait at the line: then the driver behind in the next lane leaves it a gap as the
   queue moves (the zip), and two cars side by side each wanting the other's lane swap places.
+  After 15 seconds there it goes, as from the curb, as soon as whoever comes can still stop
+  (`room_to_commit`): beside a stream at full speed nobody else ever leaves so much room.
   A change is drawn as a glide: the sideways offset eases along a half cosine over 2.5-3 s of
   driving (8 to 45 m) with the nose along it. Cars already in the junction count against the
   room on its exit, so a run of cars cannot fill the box behind a standing tail.
@@ -3094,7 +3097,10 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   the ground is cut to its level for the width of its corridor plus 8 m along the whole embankment,
   the upper way crosses on a short deck (two halves meeting over the crossing, which may be the
   crest of a lifted way; registered decks, so its traffic stays up), and abutment and wing walls
-  with coping follow the embankment down either side.
+  with coping follow the embankment down either side. [r46-bends] The deck goes along the street as
+  it bends, as wide as it with its sidewalks; the parapets stand along their outer edges (in the
+  middle of them people walked through the wall) and are open where another street comes in, its
+  sidewalks included.
 - **Corners** [r46-bends] (`roads/bends.rs`, `world/plan/bends.rs`): no road of the player's turns
   more sharply than it can, however it is made. (Harvey: "it should prevent streets from making
   these super sharp turns"; nearly every one was a single corner of a road clicked point by point.)

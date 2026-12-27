@@ -815,10 +815,16 @@ pub fn surfaces_at(w: &World, points: &[Vec2]) -> Vec<Vec<(String, f32)>> {
 /// cover what is driven or walked on. (Not the deck of another street that
 /// passes over it: that one's lanes are what is too low there.)
 pub fn works_over_street_samples(w: &World, areas: &[(Vec2, f32)]) -> Vec<WorksOver> {
+    works_over(w, areas, 1.0)
+}
+
+/// [`works_over_street_samples`] with a sample every `step` meters. ([r46-bends] A meter
+/// apart they miss what is as narrow as a parapet.)
+pub fn works_over(w: &World, areas: &[(Vec2, f32)], step: f32) -> Vec<WorksOver> {
     let meshes = works_tops(w);
     let street = StreetTops::new(&drawn_streets(w));
     let mut over = Vec::new();
-    each_road_sample(w, areas, |sid, t, p, side| {
+    each_road_sample_by(w, areas, step, |sid, t, p, side| {
         let seg = w.roads.segment(sid);
         if !seg.is_street() {
             return;
@@ -864,7 +870,11 @@ fn samples_under_ground(w: &World, areas: &[(Vec2, f32)], slack: f32, surface: i
 /// Every road sample within `areas` (`terrain_over_road_samples`), to
 /// `visit`: the way, how far along it (0..1), where, and how far from its
 /// middle.
-fn each_road_sample(w: &World, areas: &[(Vec2, f32)], mut visit: impl FnMut(SegmentId, f32, Vec2, f32)) {
+fn each_road_sample(w: &World, areas: &[(Vec2, f32)], visit: impl FnMut(SegmentId, f32, Vec2, f32)) {
+    each_road_sample_by(w, areas, 1.0, visit);
+}
+
+fn each_road_sample_by(w: &World, areas: &[(Vec2, f32)], step: f32, mut visit: impl FnMut(SegmentId, f32, Vec2, f32)) {
     let within = |p: Vec2| areas.iter().any(|(c, r)| p.distance(*c) <= *r);
     let roads = &w.roads;
     for (sid, seg) in roads.alive_segments() {
@@ -881,8 +891,8 @@ fn each_road_sample(w: &World, areas: &[(Vec2, f32)], mut visit: impl FnMut(Segm
         }
         let side = (b - a).perp() / len;
         let hw = if seg.is_street() && !seg.is_motorway() { seg.corridor_half_width() } else { seg.half_width() } - 0.1;
-        let n = len.ceil() as usize;
-        let m = (hw * 2.0).ceil().max(1.0) as usize;
+        let n = (len / step).ceil() as usize;
+        let m = (hw * 2.0 / step).ceil().max(1.0) as usize;
         for i in 0..=n {
             let t = i as f32 / n as f32;
             let c = a.lerp(b, t);
@@ -1273,21 +1283,44 @@ mod tests {
         assert_eq!(n, 0, "{worst}, carriageways apart by {apart:?}");
     }
 
-    /// [r46-bends] A street that bends, or meets another, over the cut of the one below: the
-    /// deck and its parapets go around with it, and break where the other comes in. (They
-    /// ran on straight, across the sidewalk and into the lanes.)
+    /// [r46-bends] A street that bends, or meets another, over the cut of the one below: its
+    /// parapets go around with it, along the outer edges of its sidewalks, and break where the
+    /// other comes in; nothing else of the bridge shows on either. (They ran on straight into
+    /// the lanes, and in the middle of the sidewalks people walked through them.)
     #[test]
     fn the_parapets_over_a_cut_go_around_the_bend_with_the_street() {
-        for turn in [30.0f32, -30.0, 55.0, -55.0] {
-            let d = Vec2::from_angle((14.0 + turn).to_radians()) * 90.0;
-            let below: Way = (&[(-100.0, -120.0, 0.0), (100.0, -120.0, 0.0)], 1, 1);
-            let over = [(-97.0, -144.2, 7.0), (20.0, -115.0, 7.0), (20.0 + d.x, -115.0 + d.y, 7.0)];
-            let beside = [(20.0, -115.0, 7.0), (0.0, -40.0, 7.0)];
-            for ways in [&[below, (&over, 1, 1)][..], &[below, (&over, 1, 1), (&beside, 1, 1)]] {
-                let w = laid(ways, false);
-                assert!(!w.ground.underpasses.is_empty(), "turning {turn}: a cut and a deck over it");
-                let (n, worst) = covered(&w, &ABOUT, &["underpass"]);
-                assert_eq!(n, 0, "turning {turn}, {} streets: {worst}", ways.len());
+        let corner = Vec2::new(60.0, 3.0);
+        let dir = |degrees: f32| Vec2::from_angle(degrees.to_radians());
+        for (from, turn, joined) in [80.0f32, 55.0].into_iter().flat_map(|from| [30.0f32, -30.0, 55.0, -55.0].map(|t| (from, t))).flat_map(|(from, t)| [(from, t, false), (from, t, true)]) {
+            let third = -dir(from + turn * 0.5).perp() * turn.signum();
+            if joined && third.y < 0.0 {
+                continue; // (It would cross the cut too, on a deck of its own.)
+            }
+            let mut w = World::new(WorldConfig::default());
+            w.economy.treasury = 1.0e9;
+            let mut road = |points: Vec<Vec2>, elevation: Vec<f32>| {
+                w.add_gesture(Gesture::Road { points, lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation, car_only: None });
+            };
+            let way = [corner - dir(from) * 160.0, corner, corner + dir(from + turn) * 160.0];
+            road(way.to_vec(), Vec::new());
+            if joined {
+                road(vec![corner, corner + third * 160.0], Vec::new());
+            }
+            road([-240.0, -90.0, 210.0, 360.0].map(|x| Vec2::new(x, 0.0)).to_vec(), vec![0.0, -4.5, -4.5, 0.0]);
+            w.implement();
+            let what = format!("from {from}, turning {turn}, joined {joined}");
+            assert!(w.ground.underpasses.iter().any(|u| u.at.distance(corner) < 5.0), "{what}: no cut under the bend");
+            let over: Vec<WorksOver> = works_over(&w, &[(corner, 40.0)], 0.25).into_iter().filter(|o| o.mesh == "underpass" && o.by > 0.031).collect();
+            // (A sidewalk ends 8.2 m from the street's middle; the parapet is 0.35 m thick, and
+            // ends to half a meter where the other street's begins.)
+            let of_way = |o: &WorksOver| [w.roads.segment(o.way).a, w.roads.segment(o.way).b].iter().all(|n| nd_sim::geom::distance_to_polyline(w.roads.node(*n).pos, &way) < 0.5);
+            let parapet = |o: &&WorksOver| nd_sim::geom::distance_to_polyline(o.at, &way) > 7.8 && (of_way(o) || nd_sim::geom::distance_to_polyline(o.at, &[corner, corner + third * 160.0]) > 7.8);
+            let worst = over.iter().filter(|o| !parapet(o)).map(|o| (o.by, o.at, o.lane)).max_by(|a, b| a.0.total_cmp(&b.0));
+            assert!(worst.is_none(), "{what}: {worst:?}");
+            let left = |p: Vec2| (p - corner).perp_dot(dir(if (p - corner).dot(dir(from)) < 0.0 { from } else { from + turn })) > 0.0;
+            for side in [true, false] {
+                let n = over.iter().filter(|o| o.by > 0.2 && left(o.at) == side).count();
+                assert!(n > 60, "{what}: {n} samples of a parapet, left {side}");
             }
         }
     }

@@ -51,7 +51,7 @@ impl Raised {
             tops
         };
         let (asphalt, paving) = (tops(&drawn, &[Asphalt, WornAsphalt]), tops(&drawn, &[Paving, WornPaving]));
-        let tops = tops(&decks, &[Concrete, Metal]);
+        let tops = tops(&decks, &[Concrete, Matte]);
         Raised { roads, asphalt, paving, decks, tops }
     }
 
@@ -286,7 +286,7 @@ fn a_ramps_foot_leaves_the_junction_open() {
     let points = arms(&[0.0, 90.0, 180.0]);
     let r = Raised::some(&streets(&points, 1, 1, false), |p| if p.y > 1.0 { 0.08 * p.y } else { 0.0 }, |mid| mid.y > 1.0);
     r.clear(Vec2::ZERO, 60.0, "the foot");
-    let rails: Vec<Vec2> = r.decks.get(Metal).positions.iter().map(|p| Vec2::new(p[0], p[2])).collect();
+    let rails: Vec<Vec2> = r.decks.get(Matte).positions.iter().map(|p| Vec2::new(p[0], p[2])).collect();
     assert!(rails.len() > 16, "the ramp has rails");
     for p in rails {
         assert!(!r.on_lanes(p, 0.0) && p.y > 5.0, "a rail in the junction at {p:?}");
