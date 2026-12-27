@@ -39,7 +39,7 @@ impl World {
         // car's left (the near lane has it on the right).
         if across {
             if let Some(c) = self.traffic.cars.get_mut(car) {
-                c.lateral = -c.lateral.abs();
+                c.comes_from(-c.lateral.abs());
             }
         }
         Some(car)
@@ -158,8 +158,8 @@ impl World {
         // past one standing before the driveway it comes straight into the lane.)
         let kerb_lane = self.traffic.net.lanes.get(c.route[0] as usize).is_some_and(|l| l.right.is_none());
         c.inside &= !spot.kind.on_street();
-        let off = if spot.kind.on_street() { spot.pos.distance(c.pos).min(2.6) } else if kerb_lane && free && !c.inside { 2.0 } else { 0.0 };
-        c.lateral = c.lateral.max(off);
+        let beside = (spot.pos - c.pos).perp_dot(Vec2::from_angle(c.heading)).abs().min(2.6);
+        c.comes_from(if spot.kind.on_street() { beside } else if kerb_lane && free && !c.inside { 2.0 } else { 0.0 });
         self.vehicles.cars[vid].place = CarPlace::Driving(car);
         // (Nobody else takes the space before it has pulled out.)
         if let Some(seg) = spot.segment.filter(|_| spot.kind.on_street()) {

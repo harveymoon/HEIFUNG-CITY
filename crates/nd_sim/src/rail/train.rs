@@ -288,9 +288,14 @@ impl Train {
     }
 
     /// [r41-rail] (fix pass) Loading on a yard's loading track: off the
-    /// running track, its call not yet done.
+    /// running track, its call not yet done. [r47-small] Not where it stands
+    /// on the shunt it turns back on past the yard: it holds that stretch of
+    /// the running track all the while. (It gave the branch back there: a
+    /// train that went in stood before the shunt, the one loading waited for
+    /// that one to be out, and neither ever left.)
     pub fn parked(&self) -> bool {
-        self.dwell > 0.0 && self.on_loading_track().is_some()
+        let into_its_shunt = self.turn.reserved.and_then(|i| self.turn.shunts.get(i as usize)).is_some_and(|sh| self.s >= sh.from - 1.0);
+        self.dwell > 0.0 && self.on_loading_track().is_some() && !into_its_shunt
     }
 
     /// On a branch right now.

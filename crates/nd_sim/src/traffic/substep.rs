@@ -78,7 +78,7 @@ impl Traffic {
         // queue beside it never left, and blocked its own lane meanwhile.
         for (cid, c) in self.cars.iter().filter(|(_, c)| !c.entering && c.wait == Wait::LaneChange && c.stuck_at(Rung::LetIn)) {
             if let Some(target) = c.change_pending(&self.net) {
-                self.claim(&mut claims, target, c.s.min(self.net.lanes[target as usize].length), c.length(), cid);
+                self.claim(&mut claims, target, self.along(cid, target), c.length(), cid);
             }
         }
         for (cid, c) in self.let_in() {

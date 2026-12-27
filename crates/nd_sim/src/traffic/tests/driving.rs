@@ -225,7 +225,8 @@ fn off_the_lanes_a_vehicle_goes_where_it_points() {
             t.step(0.5, 1);
             let now = axle(&t);
             let (went, turned) = (now.0 - last.0, wrap_angle(now.1 - last.1));
-            assert!(turned.abs() < 0.15 + went.length() * 0.35 || went.length() < 0.7, "{k}: it turns by {:.0} degrees in {:.1} m", turned.to_degrees(), went.length());
+            let rolled = 0.5 * t.cars[car].v;
+            assert!(turned.abs() < 0.02 + rolled * 0.18, "{k}: it turns by {:.0} degrees in {rolled:.1} m", turned.to_degrees());
             // (A step in which it turns back is part one way and part the other.)
             if went.length() > if work { 0.9 } else { 2.2 } {
                 let along = went.normalize().dot(Vec2::from_angle(last.1 + turned * 0.5));

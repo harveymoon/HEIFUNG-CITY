@@ -207,6 +207,9 @@ fn ways_cross_where_their_lines_do() {
             let x = net.node_near(Vec2::ZERO, 0.02).unwrap_or_else(|| panic!("{what}: no node where they cross"));
             assert!((0..net.nodes.len() as u32).all(|n| net.neighbors(NodeId(n)).count() <= 2 || NodeId(n) == x), "{what}: a second junction");
             for (l, w) in [(&a, first), (&b, second)] {
+                // (A point every four meters is more than a way keeps, `MIN_PIECE`: this footpath
+                // keeps every other one, and turns by twice as much at each.)
+                let (more, beside) = if w.0 == Path { (w.2.abs() + 6.0, 0.8) } else { (6.0, 0.5) };
                 let mine = |s: SegmentId| {
                     let (p, q) = net.segment_points(s);
                     let m = (p + q) * 0.5;
@@ -217,14 +220,12 @@ fn ways_cross_where_their_lines_do() {
                     assert!(n != x || own.len() == 2, "{what}: {w:?} has {} pieces at the crossing", own.len());
                     if let [s, t] = own[..] {
                         let turn = (-net.away_dir(s, n).dot(net.away_dir(t, n))).clamp(-1.0, 1.0).acos().to_degrees();
-                        // (A footpath loses the points nearest to the crossing: its bend is shared out
-                        // over fewer.)
-                        assert!(turn < w.2.abs() + if w.0 == Path { 16.0 } else { 6.0 }, "{what}: {w:?} turns by {turn:.0} degrees at {:?}", net.node(n).pos);
+                        assert!(turn < w.2.abs() + more, "{what}: {w:?} turns by {turn:.0} degrees at {:?}", net.node(n).pos);
                     }
                 }
                 for p in l {
                     let (_, _, q) = net.nearest_where(*p, |s| s.kind == w.0).unwrap();
-                    assert!(q.distance(*p) < 0.5, "{what}: {w:?} runs {:.1} m beside its line at {p:?}", q.distance(*p));
+                    assert!(q.distance(*p) < beside, "{what}: {w:?} runs {:.1} m beside its line at {p:?}", q.distance(*p));
                 }
             }
         }

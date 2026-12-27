@@ -147,6 +147,20 @@ Citizens are rendered from their simulated positions every frame.
   A change is drawn as a glide: the sideways offset eases along a half cosine over 2.5-3 s of
   driving (8 to 45 m) with the nose along it. Cars already in the junction count against the
   room on its exit, so a run of cars cannot fill the box behind a standing tail.
+  [r47-small] **A vehicle goes the way it points**, at every speed of the game. It moves to the
+  side only as it rolls, by at most 0.4 m a meter (`Car::steers_aside`): changing lanes, giving
+  room to a siren, around a wreck. One that stands needs 5 m free ahead in the lane it wants
+  (`can_steer_over`); two lanes over is two changes, the second once it is out of the lane it came
+  from; it comes into the next lane right beside where it was (`Traffic::along`), and out of a
+  parking place from where it stood (`Car::comes_from`). Its heading is the way its nose goes
+  (`DriveState::slant`). Off the lanes (tow trucks, takeovers) it is steered like a car, with a
+  turning circle, and backs up first where that is too wide (`traffic/stunt.rs`); trucks take the
+  port's own road the same way, backing into the bays (`nd_app/src/truck_way.rs`), and drive in at
+  a gate around their turning circle (`DriveIn::onto_the_lot`). It is drawn along the way it drove
+  since the last picture, its rear wheels trailing the front ones (`Follow::along`,
+  `nd_app/src/render/vehicle_pose.rs`; the moments of the last two steps are kept in
+  `DriveState::poses`), never along the straight line between two pictures: at 16x that line cuts
+  every corner, and cars were drawn sideways and backward.
   [r45-apart] **No two vehicles in one place.** A lane lists a vehicle by its front bumper, but a
   bus, a truck or a car that has just turned still lies on the lanes it came along. After every
   substep `Traffic::find_tails` (`traffic/body.rs`) looks up how far along each lane the rearmost

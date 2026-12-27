@@ -284,6 +284,14 @@ impl Car {
         self.drive.stunt.is_some_and(|s| !matches!(s.kind, super::StuntKind::Manoeuvre { .. }))
     }
 
+    /// [r47-small] It sets off from beside its lane, `aside` meters to the right of the middle
+    /// (negative: to the left, from across the street): there it stands now. (It was put into the
+    /// middle of the lane, and jumped over to where it came from as it began to roll.)
+    pub(crate) fn comes_from(&mut self, aside: f32) {
+        self.pos += Vec2::from_angle(self.heading).perp() * (aside - self.lateral);
+        (self.prev_pos, self.prev_heading, self.lateral) = (self.pos, self.heading, aside);
+    }
+
     /// `pos` along the vehicle by `by` meters, and where it has been: from its front to its
     /// middle as a show begins, and back.
     pub(super) fn shift(&mut self, by: f32) {
