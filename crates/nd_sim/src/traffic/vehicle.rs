@@ -428,6 +428,18 @@ impl Car {
         (STEERS_ASIDE * self.v).clamp(least, most) * dt
     }
 
+    /// [r47-small] How far (m, + right) it goes in `dt` seconds toward a place `d` meters to its
+    /// right, `within` some meters and at `most` meters a second: it steers over as it rolls, and
+    /// comes in straight. (It went over at one steep slant. One in a hundred of all who waited in
+    /// a street stood there 15 to 35 degrees askew, stopped on the way.)
+    pub(super) fn eases_over(&self, d: f32, within: f32, most: f32, dt: f32) -> f32 {
+        if d.abs() < 0.005 {
+            return d;
+        }
+        let over = d.abs() * (1.0 - (-self.v * dt / within).exp());
+        over.min(self.steers_aside(0.0, most, dt)).copysign(d)
+    }
+
     /// [r47-small] This close (m) to the middle of its new lane, one that changes lanes leaves
     /// room for a car in the lane it comes from.
     pub(super) fn clear_of_the_lane_it_left(&self) -> f32 {

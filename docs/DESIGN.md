@@ -152,8 +152,9 @@ Citizens are rendered from their simulated positions every frame.
   room to a siren, around a wreck. One that stands needs 5 m free ahead in the lane it wants
   (`can_steer_over`); two lanes over is two changes, the second once it is out of the lane it came
   from; it comes into the next lane right beside where it was (`Traffic::along`), and out of a
-  parking place from where it stood (`Car::comes_from`). Its heading is the way its nose goes
-  (`DriveState::slant`). Off the lanes (tow trucks, takeovers) it is steered like a car, with a
+  parking place from where it stood (`Car::comes_from`). It steers over to make room, and back,
+  gently and comes in straight (`Car::eases_over`), so that one that stops on the way does not
+  stand askew. Its heading is the way its nose goes (`DriveState::slant`). Off the lanes (tow trucks, takeovers) it is steered like a car, with a
   turning circle, and backs up first where that is too wide (`traffic/stunt.rs`); trucks take the
   port's own road the same way, backing into the bays (`nd_app/src/truck_way.rs`), and drive in at
   a gate around their turning circle (`DriveIn::onto_the_lot`). It is drawn along the way it drove
@@ -1609,6 +1610,10 @@ Citizens are rendered from their simulated positions every frame.
 - **Room for everyone** [r45-crowd]: people and bikes take up the ground they stand on. The probe
   `nd_procgen/examples/crowd_probe.rs` counts, where they are drawn, who is inside whom, in a wall,
   in a car or off the floor.
+  *Parked bikes*: the simulation alone says where a rack stands (`World::refresh_bike_racks`), and it
+  is drawn right there: one before the shops of a lot and one inside its fence for all who work
+  there, none on a street, before a crosswalk or a gate, or in another. One that does not fit is
+  made shorter, moved up to 7.5 m, or left out.
   *Standing* (`nd_sim::standing`, `world/standing.rs`): one rule for everybody who stands and waits
   outdoors, residents and visitors, whatever for. Each kind of spot (`Spot`: a curb, a stop, a pier,
   a platform, around a point) has its places in the order they fill; a newcomer takes the first one

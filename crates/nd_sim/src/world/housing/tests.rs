@@ -561,6 +561,14 @@ fn nobody_parks_across_the_gate() {
     let k = w.free_kerb_near(curb, 30.0).expect("places beside it");
     assert!(!across(k.pos) && k.pos.distance(curb) < 14.0, "{} for a gate at {at}", k.pos);
     assert!(w.free_squeeze_near(curb, 100.0).is_none_or(|k| !across(k.pos)));
+    // [r47-small] Nor do the bikes of the bus stops beside it stand there.
+    for off in [6.0, 11.0, -6.0, -11.0] {
+        let line = w.add_bus_route();
+        let _ = w.add_bus_stop(line, curb + out.perp() * off);
+    }
+    w.refresh_bike_racks();
+    let racks: Vec<_> = w.vehicles.bikes.racks.values().filter(|r| r.kind == crate::bike_parking::RackKind::BusStop && r.pos.distance(curb) < 40.0).collect();
+    assert!(!racks.is_empty() && racks.iter().all(|r| (0..r.capacity).all(|i| !across(r.slot(i)))), "bikes at {racks:?} for a gate at {at}");
 }
 
 // ── money ──────────────────────────────────────────────────────────────────

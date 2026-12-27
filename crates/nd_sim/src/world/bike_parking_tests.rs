@@ -77,6 +77,48 @@ fn racks_come_from_the_shops_and_the_staff_buildings() {
     assert!(bp.bikes.is_empty());
 }
 
+/// [r47-small] Shops on one lot share the loops before it, and no rack stands in another, on a
+/// street or before an estate's gate. (Each had its own, all at one spot; the drawing slid them
+/// apart without a look at the ground, and 21 of dc2_d68's stood on a street.)
+#[test]
+fn shops_on_one_lot_share_its_racks() {
+    let mut w = town();
+    let shop = far_shop(&w);
+    let lot = w.buildings[shop].lot;
+    let loops = |w: &World| w.vehicles.bikes.racks.iter().filter(|(_, r)| r.kind == RackKind::Loop && r.building.is_some_and(|b| w.buildings[b].lot == lot)).map(|(k, r)| (*k, *r)).collect::<Vec<_>>();
+    let alone = loops(&w);
+    // One of them is in use as the others open.
+    let id = rider(&mut w);
+    w.vehicles.bikes.lock_at(id, alone[0].0, 1);
+    let more: Vec<BuildingId> = (0..4)
+        .map(|_| {
+            let b = w.buildings[shop].clone();
+            w.buildings.insert(b)
+        })
+        .collect();
+    w.refresh_bike_racks();
+    let now = loops(&w);
+    assert_eq!(now.iter().map(|r| r.0).collect::<Vec<_>>(), alone.iter().map(|r| r.0).collect::<Vec<_>>(), "the same racks");
+    let front = w.lots[lot].front_edge[0].distance(w.lots[lot].front_edge[1]);
+    for ((_, a), (_, b)) in alone.iter().zip(&now) {
+        assert!(b.capacity >= a.capacity && b.capacity as f32 * crate::bike_parking::SLOT <= (front * 0.4).max(4.5), "{} places instead of {} on a front of {front:.0} m", b.capacity, a.capacity);
+    }
+    assert_eq!(w.vehicles.bikes.bikes[&id].at, BikeSpot::Rack(alone[0].0), "its bike stays where it is");
+    assert!(more.iter().all(|&b| now.iter().all(|(_, r)| w.bike_racks_of(b).contains(r))), "each of them has them");
+    // A corner's and a stop's beside them: nobody's bikes stand in another's.
+    let line = w.add_bus_route();
+    for x in [-150.0, -100.0, -50.0, 60.0] {
+        let _ = w.add_bus_stop(line, Vec2::new(x, 6.0));
+    }
+    w.refresh_bike_racks();
+    let racks: Vec<_> = w.vehicles.bikes.racks.values().collect();
+    for (i, a) in racks.iter().enumerate() {
+        assert!(!a.stands_on().any(|p| w.roads.on_asphalt(p)), "{:?} at {} on the street", a.kind, a.pos);
+        assert!(racks[i + 1..].iter().all(|b| !a.stands_in(b)), "in one another: {:?} at {}", a.kind, a.pos);
+    }
+    assert!([RackKind::Loop, RackKind::BusStop].iter().all(|k| racks.iter().any(|r| r.kind == *k)));
+}
+
 /// [r46-tables] A stop's bikes stand ahead of it, on either side of the street:
 /// behind it people stand in line for the bus, and nobody stands in a locked bike.
 #[test]

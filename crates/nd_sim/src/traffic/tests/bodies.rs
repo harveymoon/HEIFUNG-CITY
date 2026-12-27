@@ -362,6 +362,31 @@ fn who_stops_at_the_curb_rolls_in() {
     }
 }
 
+/// [r47-small] Who makes room for something beside the street steers over gently, and back: one
+/// that has to stop on the way does not stand askew. Nor does a drunk who crawls along in a queue.
+#[test]
+fn who_makes_room_does_not_stand_askew() {
+    for drunk in [0.0, 1.0] {
+        let (mut t, lane) = parked_street(vec![]);
+        let id = t.spawn_car(CitizenId::default(), None, vec![lane], 110.0, 280.0, 0);
+        t.cars[id].drive.profile = DriverProfile { assigned: true, drunk, ..Default::default() };
+        if drunk == 0.0 {
+            t.scenes = vec![SceneZone::new(Vec2::new(0.0, 3.35), 0.0, 4.0, 1.1)];
+        }
+        let (mut askew, mut aside) = (0.0f32, 0.0f32);
+        for _ in 0..90 {
+            t.cars[id].v = t.cars[id].v.min(1.5);
+            t.step(0.5, 1);
+            let c = &t.cars[id];
+            (askew, aside) = (askew.max(c.heading.to_degrees().abs()), aside.max((c.pos.y - LANE_WIDTH * 0.5).abs()));
+        }
+        assert!(askew < 12.0, "drunk {drunk}: {askew:.0} degrees off its lane");
+        assert!(aside > if drunk == 0.0 { 0.7 } else { 0.3 }, "drunk {drunk}: goes over, by {aside:.2} m");
+        let c = &t.cars[id];
+        assert!(c.s > 170.0 && c.drive.dodge.abs() < 0.05, "past it at {:.0} m, and back in its lane: {:.2}", c.s, c.drive.dodge);
+    }
+}
+
 /// [r47-small] So does one whose stop lies right behind a corner: it looks for its place before
 /// it is around it, and does not stop with its tail in the junction.
 #[test]

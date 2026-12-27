@@ -258,6 +258,12 @@ const GLIDE_CREEP: f32 = 0.8;
 /// [r47-small] A vehicle goes to the side as it rolls, by at most this much of what it goes on
 /// (it steers so far). Slid over on the spot, cars skated sideways in every standing queue.
 const STEERS_ASIDE: f32 = 0.4;
+/// [r47-small] To make room a vehicle steers over within this many meters or so: the steeper the
+/// further it has to go, and straight at the end.
+const EASES_OVER: f32 = 4.0;
+/// [r47-small] ...and so it comes back into the middle of its lane. (Quickly: on its way out from
+/// the curb it has to be clear of the car parked ahead.)
+const COMES_BACK: f32 = 1.5;
 /// [r47-small] One that stands drives over into the lane beside it only with this much room
 /// ahead there, meters.
 const ROOM_TO_STEER: f32 = 5.0;

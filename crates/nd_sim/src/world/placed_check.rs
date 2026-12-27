@@ -22,13 +22,12 @@ impl World {
         [a.a, a.b].into_iter().filter(|&n| n == b.a || n == b.b).any(|n| self.roads.away_dir(own, n).dot(self.roads.away_dir(other, n)) < -0.94)
     }
 
-    /// The points along every rack on the pavement (a loop, a corner's or a
-    /// bus stop's).
+    /// The points under the bikes of every rack but a bike park's.
     fn street_rack_points(&self) -> impl Iterator<Item = Vec2> + '_ {
-        self.vehicles.bikes.racks.values().filter(|r| r.kind.on_pavement()).flat_map(|r| crate::bike_parking::rack_line(r.pos, r.along, r.capacity))
+        self.vehicles.bikes.racks.values().filter(|r| !matches!(r.kind, crate::bike_parking::RackKind::Park(_))).flat_map(|r| r.stands_on())
     }
 
-    /// Whether a rack on the pavement stands on a street's asphalt: road
+    /// Whether a bike rack stands on a street's asphalt: road
     /// works only work the racks out again then (`refresh_bike_racks`
     /// costs 10-20 ms on a big city).
     pub(in crate::world) fn racks_on_asphalt(&self) -> bool {

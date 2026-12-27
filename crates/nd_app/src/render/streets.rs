@@ -19,17 +19,14 @@ pub(super) fn closed_hash(closed: &[SVec2]) -> u64 {
 /// [r19-feat3] (QA3-5) The ground every bike rack (but a bike park's, inside
 /// its plot) takes with its bikes: the row of stands, half a bike's length
 /// either side and its rows behind, for the street furniture to keep clear of.
-pub(crate) fn rack_strips(bp: &nd_sim::bike_parking::BikeParking, gates: &[nd_procgen::street::KeepClear]) -> Vec<nd_procgen::street::KeepClear> {
+pub(crate) fn rack_strips(bp: &nd_sim::bike_parking::BikeParking) -> Vec<nd_procgen::street::KeepClear> {
     use nd_sim::bike_parking::{RackKind, ROW, SLOT};
-    // Where the racks are drawn (slid clear of each other).
-    let shifts = super::bike_racks::rack_shifts(bp, gates);
-    bp.racks.iter().filter(|(_, r)| !matches!(r.kind, RackKind::Park(_)) && r.capacity > 0).map(|(k, r)| {
-        let pos = r.pos + shifts.get(k).copied().unwrap_or_default();
+    bp.racks.values().filter(|r| !matches!(r.kind, RackKind::Park(_)) && r.capacity > 0).map(|r| {
         let per_row = r.per_row().min(r.capacity.max(1)) as f32;
         let half = (per_row - 1.0).max(0.0) * 0.5 * SLOT + 0.35;
         // The rows' middle is the rack's; the strip covers them all.
         let rows = (r.rows() as f32 - 1.0).max(0.0) * 0.5 * ROW;
-        nd_procgen::street::KeepClear { a: pos - r.along * half, b: pos + r.along * half, r: rows + 0.95 }
+        nd_procgen::street::KeepClear { a: r.pos - r.along * half, b: r.pos + r.along * half, r: rows + 0.95 }
     }).collect()
 }
 
@@ -163,7 +160,7 @@ fn build_streets(w: &World, palette: &nd_procgen::Palette, drawn: &HashMap<CellK
     // bins keep clear of them (racks change with the shops, hourly; the
     // streets take them in whenever they are drawn).
     let gates = gate_strips(w);
-    let keep_clear = [rack_strips(&w.vehicles.bikes, &gates), gates, shelter_strips(w)].concat();
+    let keep_clear = [rack_strips(&w.vehicles.bikes), gates, shelter_strips(w)].concat();
     let floors = nd_procgen::terrain::Floors::around_streets(w);
     let layer = |under: bool| {
         let layer = if under { nd_procgen::street::StreetLayer::Underground } else { nd_procgen::street::StreetLayer::Surface };

@@ -199,8 +199,9 @@ impl Traffic {
             }
             // [r47-small] Where its way ends it stops, and brakes for that before it is on that
             // piece of street. (It saw its stop only once it was there: in a bend, on pieces of
-            // 4 m, or right behind a corner it ran past it and was set back by a meter.)
-            let to_stop = if k + 1 == route.len() { dist + car.s_end + IDM_MIN_GAP } else { f32::MAX };
+            // 4 m, or right behind a corner it ran past it and was set back by a meter.) A stop
+            // at the very start of a piece: just into it, or it never quite gets there.
+            let to_stop = if k + 1 == route.len() { dist + car.s_end.max(1.0) + IDM_MIN_GAP } else { f32::MAX };
             if let Some((tail, first)) = self.last_on(next, car).filter(|t| dist + t.0 < to_stop) {
                 return (dist + tail, self.cars[first].v, Wait::Leader, run, None);
             }

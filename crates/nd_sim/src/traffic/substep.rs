@@ -38,7 +38,7 @@ fn room_for_bikes(car: &Car, bikes: &[(f32, f32)]) -> f32 {
         return car.drive.dodge;
     }
     let back = if car.v < LINING_UP { COMING_UP } else { 1.0 };
-    let beside = car.s - car.length() - back..car.s + 3.0 + car.v * 1.5;
+    let beside = car.s - car.length() - back..car.s + EASES_OVER * 1.5 + car.v * 1.5;
     if bikes.iter().any(|b| beside.contains(&b.0)) { 0.2 - super::hazard::body_width(car) * 0.5 } else { 0.0 }
 }
 
@@ -365,8 +365,7 @@ impl Traffic {
                 // Settling back from a nudge (pulled aside for a siren,
                 // back from the shoulder): no glide under way.
                 car.glide_from = 0.0;
-                let rate = car.steers_aside(0.0, LC_LATERAL_SPEED, dt);
-                car.lateral -= car.lateral.signum() * car.lateral.abs().min(rate);
+                car.lateral += car.eases_over(-car.lateral, COMES_BACK, LC_LATERAL_SPEED, dt);
             }
         }
     }

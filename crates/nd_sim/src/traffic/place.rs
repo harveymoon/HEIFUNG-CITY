@@ -5,6 +5,9 @@ use super::*;
 /// [r47-small] The most a vehicle goes to the side for each meter on, as it changes lanes at a
 /// crawl (`GLIDE_MIN`).
 const MOST_ASLANT: f32 = 0.7;
+/// [r47-small] The most a wandering driver goes to the side for each meter on. (By the clock,
+/// one who crawled along in a queue swung about on the spot, and stood askew.)
+const WANDERS: f32 = 0.1;
 
 impl Traffic {
     /// Positions and headings after a substep: lane, lane-change drift,
@@ -35,12 +38,14 @@ impl Traffic {
             let right = Vec2::new(-d.y, d.x);
             // A wandering driver: a slow drift and a quicker twitch.
             let amp = car.drive.profile.weave_amplitude();
-            let weave = if amp > 0.0 && car.v > 1.0 && !car.crashed() {
+            let drifts = if amp > 0.0 && car.v > 1.0 && !car.crashed() {
                 let t = car.age * 0.45 + car.drive.profile.phase * 37.0;
                 amp * (0.75 * (t * 0.9).sin() + 0.25 * (t * 2.3 + 1.7).sin())
             } else {
-                car.drive.weave * (1.0 - dt).max(0.0)
+                0.0
             };
+            let most = WANDERS * car.v * dt;
+            let weave = car.drive.weave + (drifts - car.drive.weave).clamp(-most, most);
             car.drive.weave = weave;
             // [emergency] Plus an off-law move's swing out of the lane.
             let mut side = car.lateral + weave + car.drive.offlaw.side + car.drive.dodge;
