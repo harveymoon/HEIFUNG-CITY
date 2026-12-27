@@ -77,6 +77,7 @@ mod stub_marks;
 mod pressure_where;
 mod tools;
 mod train_select;
+mod truck_way;
 /// [ferry-routes] Ferry routes on the water when a terminal or ship is selected.
 mod ferry_select;
 mod ui;

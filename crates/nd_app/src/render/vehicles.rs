@@ -285,9 +285,9 @@ pub(super) struct VehicleRender {
     /// and body (`fleet_name_mesh`; `None` where the body has no place).
     pub(super) names: HashMap<nd_sim::VehicleModel, Option<Handle<Mesh>>>,
     /// [r19-port2] (F10/F11) Lorries last drawn in a loading bay at the
-    /// port (its bay pose and depot), and for one pulling out the hold it
-    /// started with: drawn driving out along the truck road.
-    pub(super) quay_bays: HashMap<CarId, ((Vec3, f32), nd_sim::BuildingId, Option<f32>)>,
+    /// port (where its bay is, and the depot), and for one pulling out the hold
+    /// it started with: drawn driving out along the truck road.
+    pub(super) quay_bays: HashMap<CarId, (Vec3, nd_sim::BuildingId, Option<f32>)>,
     /// [r25-flagsb] (PT30-16, Harvey: "then it just disappears when it gets
     /// there") Lorries off the road's books that are still turning in at a
     /// gate (`nd_sim::traffic::DriveIn`): drawn driving onto the lot, then
@@ -316,29 +316,47 @@ pub(super) struct DrivingIn {
 }
 
 /// [r25-flagsb] The way in at a gate from `from`, facing `heading`, to `to`. [r47-small]
-/// It curves in there as one steers, and the body follows it as on the road (it slid over
-/// to the lot in a straight line, still turning on the way).
+/// Around the vehicle's turning circle and then straight on, and the body follows it as on
+/// the road (it slid over to the lot in a straight line, still turning on the way).
 #[derive(Clone, Copy)]
 pub(super) struct TurnIn {
     from: Vec2,
-    /// Straight on from there to where the way across to the lot begins.
-    corner: Vec2,
-    to: Vec2,
+    heading: f32,
+    /// Its nose's turning circle, meters (below 0 to the left), how far around it goes
+    /// (radians), and how far straight on after that.
+    radius: f32,
+    around: f32,
+    on: f32,
 }
 
 impl TurnIn {
-    pub(super) fn new(from: Vec2, heading: f32, to: Vec2) -> Self {
-        let ahead = Vec2::from_angle(heading);
-        TurnIn { from, corner: from + ahead * (to - from).dot(ahead).max(3.0), to }
+    pub(super) fn new(from: Vec2, heading: f32, to: Vec2, rig: &Rig) -> Self {
+        // (How far its nose is ahead of the axle that rolls straight on.)
+        let (base, nose) = ((rig.gear.front - rig.gear.rear).max(1.0), (rig.nose - rig.gear.rear).max(1.0));
+        let to = Vec2::from_angle(-heading).rotate(to - from);
+        let side = 1f32.copysign(to.y);
+        let (x, y) = (to.x, to.y.abs().max(0.01));
+        // One too near for that circle is reached by a smaller one.
+        let radius = (base / super::vehicle_pose::LOCK.tan()).hypot(nose).min(0.98 * (x * x + y * y) / (2.0 * y));
+        let on = (x * x + (y - radius).powi(2) - radius * radius).max(0.0).sqrt();
+        let around = ((y - radius).atan2(x) + radius.atan2(on)).rem_euclid(std::f32::consts::TAU);
+        TurnIn { from, heading, radius: radius * side, around, on }
+    }
+
+    /// How far it is, meters.
+    pub(super) fn length(&self) -> f32 {
+        self.radius.abs() * self.around + self.on
     }
 
     /// Its nose `x` (0 to 1) of the time in, and the way it goes there.
     pub(super) fn at(&self, x: f32) -> (Vec2, f32) {
         let x = x.clamp(0.0, 1.0);
-        let x = x * x * (3.0 - 2.0 * x);
-        let (a, b) = (self.from.lerp(self.corner, x), self.corner.lerp(self.to, x));
-        let d = b - a;
-        (a.lerp(b, x), d.y.atan2(d.x))
+        let s = x * x * (3.0 - 2.0 * x) * self.length();
+        let turned = (s / self.radius.abs()).min(self.around);
+        let (sin, cos) = turned.sin_cos();
+        let way = Vec2::from_angle(turned * self.radius.signum());
+        let p = Vec2::new(self.radius.abs() * sin, self.radius * (1.0 - cos)) + way * (s - self.radius.abs() * turned);
+        (self.from + Vec2::from_angle(self.heading).rotate(p), self.heading + turned * self.radius.signum())
     }
 }
 
@@ -751,16 +769,17 @@ pub(super) fn sync_cars(
     for id in gone {
         if let Some(ents) = state.cars.remove(&id) {
             // [r25-flagsb] (PT30-16) One turning in at a gate is drawn
-            // driving onto the lot (4 m/s) before it goes.
+            // driving onto the lot (3.5 m/s) before it goes.
             if let Some(d) = traffic.drive_ins.iter().find(|d| d.car == id) {
-                let secs = ((d.from.distance(d.to) + d.length * 0.5) / 4.0).clamp(1.5, 8.0);
                 // [r31-fix] From where the steering model last drew it (no
                 // jump), its trailer still at its hitch angle.
                 let (gear, bike) = vr.gears.get(&id).copied().unwrap_or_default();
                 let rig = Rig { gear, nose: d.length * 0.5, v: 0.0, bike };
                 let body = vr.poses.remove(&id).unwrap_or_else(|| Follow::straight(d.from, d.heading, &rig));
                 let trailer = vr.trailers.remove(&id).map_or(Vec::new(), |t| t.to_vec());
-                vr.driving_in.push(DrivingIn { ents: ents.to_vec(), trailer, way: TurnIn::new(body.nose, body.facing, d.to), body: body.starts_anew(), rig, gone: 0.0, secs });
+                let way = TurnIn::new(body.nose, body.facing, d.to, &rig);
+                let secs = (way.length() / 3.5).clamp(1.5, 12.0);
+                vr.driving_in.push(DrivingIn { ents: ents.to_vec(), trailer, way, body: body.starts_anew(), rig, gone: 0.0, secs });
                 continue;
             }
             for e in ents {
@@ -813,7 +832,7 @@ pub(super) fn sync_cars(
         }
     }
     // [r19-port2] Lorries at the port's bays this frame (see `quay_bays`).
-    let mut quay_seen: Vec<(CarId, Option<((Vec3, f32), nd_sim::BuildingId)>)> = Vec::new();
+    let mut quay_seen: Vec<(CarId, Option<(Vec3, nd_sim::BuildingId)>)> = Vec::new();
     let mut quay_hold: Vec<(CarId, f32)> = Vec::new();
     for (id, ents) in state.cars.iter() {
         let Some(car) = traffic.cars.get(*id) else { continue };
@@ -829,6 +848,8 @@ pub(super) fn sync_cars(
         // [r31-vehicles] Worked out once, where the car is finally drawn
         // (a bay or the quay below sets its own).
         let mut lift = None;
+        // [r47-small] Through the port's yard: how high that lies.
+        let mut yard = None;
         // [r8] A lorry in a depot's bay stands in the painted bay.
         if car.bay {
             if let Some((p, h, y)) = sim.bay_pose(*id) {
@@ -838,23 +859,21 @@ pub(super) fn sync_cars(
                 // [r19-port2] (F10/F11) At the port, on its way round the
                 // truck road first; remembered for the drive out.
                 if let Some((d, _)) = sim.world.lorry_bay(*id).filter(|(d, _)| sim.depot_roads.contains_key(d)) {
-                    quay_seen.push((*id, Some(((Vec3::new(p.x, y, p.y), h), d))));
+                    quay_seen.push((*id, Some((Vec3::new(p.x, y, p.y), d))));
                 }
                 if let Some((p, h, y)) = sim.quay_entry_pose(*id, f) {
-                    pos = p;
-                    heading = h;
-                    lift = Some(y);
+                    (pos, heading) = (p, h);
+                    (lift, yard) = (None, Some(y));
                 }
             }
         } else if let Some(&(from, d, hold0)) = vr.quay_bays.get(id) {
             // [r19-port2] Pulled out of its bay at the port: out along the
             // truck road while it stands at the gate on the road's books.
             let hold0 = hold0.unwrap_or(car.hold);
-            match sim.quay_exit_pose(d, from, (!car.out_of_sight()).then_some(pos), car.hold, hold0) {
+            match sim.quay_exit_pose(d, from, (!car.out_of_sight()).then_some((pos, heading)), car.hold, hold0) {
                 Some((p, h, y)) => {
-                    pos = p;
-                    heading = h;
-                    lift = Some(y);
+                    (pos, heading) = (p, h);
+                    yard = Some(y);
                     quay_seen.push((*id, Some((from, d))));
                     quay_hold.push((*id, hold0));
                 }
@@ -900,7 +919,10 @@ pub(super) fn sync_cars(
             }
         }
         // [r45-cars] On both axles, up hill and down.
-        let height = |p: SVec2| sim.world.car_height_at(car, p);
+        let height = |p: SVec2| match yard {
+            Some(y) => sim.world.ground_height(p).max(y),
+            None => sim.world.car_height_at(car, p),
+        };
         let (lift, slope) = match (lift, vr.gears.get(id)) {
             (Some(y), _) => (y, 0.0),
             (None, Some((gear, _))) => super::lift::stance(pos, heading, gear, height),
@@ -925,7 +947,7 @@ pub(super) fn sync_cars(
     // [r19-port2] Remember this frame's lorries at the port's bays (a car
     // not seen this frame is dropped).
     {
-        let mut next: HashMap<CarId, ((Vec3, f32), nd_sim::BuildingId, Option<f32>)> = HashMap::new();
+        let mut next: HashMap<CarId, (Vec3, nd_sim::BuildingId, Option<f32>)> = HashMap::new();
         for (id, seen) in quay_seen {
             if let Some((from, d)) = seen {
                 let hold0 = quay_hold.iter().find(|(c, _)| *c == id).map(|x| x.1);
@@ -1310,25 +1332,30 @@ mod wheel_tests {
 mod tests {
     use super::*;
 
-    /// [r47-small] One that turns in at a gate drives there: its body goes the way it
-    /// points, as far as a wheel turns, from the curb to the lot.
+    /// [r47-small] One that turns in at a gate drives there: the axle that does not steer
+    /// rolls the way the vehicle points, all the way from the curb to the lot.
     #[test]
     fn one_turning_in_at_a_gate_goes_where_it_points() {
-        let gear = nd_procgen::vehicles::vehicle_mesh_with(&nd_sim::VehicleModel::default(), &nd_procgen::Palette::default()).gear;
-        let rig = Rig { gear, nose: 2.2, v: 0.0, bike: false };
-        for (to, secs) in [(Vec2::new(4.0, 10.0), 3.0f32), (Vec2::new(14.0, 14.0), 5.0), (Vec2::new(-6.0, 18.0), 5.0), (Vec2::new(9.0, -12.0), 4.0)] {
-            let (way, legs) = (TurnIn::new(Vec2::ZERO, 0.0, to), secs * 2.0);
-            let mut body = Follow::straight(Vec2::ZERO, 0.0, &rig).starts_anew();
-            for k in 1..=(secs * 60.0) as usize {
-                let was = body;
-                body = Follow::along(Some(&was), &Way { step: 0, behind: 0.0, legs, now: k as f32 / (secs * 60.0) * legs, at: |x| way.at(x / legs) }, &rig, 1.0 / 60.0);
-                let went = body.centre - was.centre;
-                if went.length() > 0.01 {
-                    let off = went.angle_to(Vec2::from_angle(body.heading)).abs().to_degrees();
-                    assert!(off < 40.0, "to {to}, frame {k}: it slides {off:.0} degrees off the way it points");
+        use nd_sim::BodyType::*;
+        for body in [Sedan, DeliveryVan, PanelTruck, GarbageTruck, Semi] {
+            let model = nd_sim::VehicleModel { body, ..default() };
+            let gear = nd_procgen::vehicles::vehicle_mesh_with(&nd_procgen::vehicles::variant_key(&model), &nd_procgen::Palette::default()).gear;
+            let rig = Rig { gear, nose: gear.front + 1.0, v: 0.0, bike: false };
+            // As the simulation sends them in, and to the other side.
+            for to in [Vec2::new(9.0, 14.0), Vec2::new(8.0, 20.0), Vec2::new(11.0, 22.0), Vec2::new(8.0, -20.0)] {
+                let way = TurnIn::new(Vec2::ZERO, 0.0, to, &rig);
+                let secs = way.length() / 3.5;
+                let (mut body, mut slid) = (Follow::straight(Vec2::ZERO, 0.0, &rig).starts_anew(), 0.0);
+                let axle = |f: &Follow| f.centre + Vec2::from_angle(f.heading) * gear.rear;
+                for k in 1..=(secs * 60.0).ceil() as usize {
+                    let was = body;
+                    let now = (k as f32 / (secs * 60.0)).min(1.0);
+                    body = Follow::along(Some(&was), &Way { step: 0, behind: 0.0, legs: secs * 2.0, now: now * secs * 2.0, at: |x| way.at(x / (secs * 2.0)) }, &rig, 1.0 / 60.0);
+                    slid += (axle(&body) - axle(&was)).perp_dot(Vec2::from_angle((body.heading + was.heading) * 0.5)).abs();
                 }
+                assert!(body.nose.distance(to) < 0.1, "{:?} to {to}: it ends at {}", model.body, body.nose);
+                assert!(slid < 0.5, "{:?} to {to}: its rear slides {slid:.1} m sideways on {:.0} m", model.body, way.length());
             }
-            assert!(body.nose.distance(to) < 0.1, "to {to}: it ends at {}", body.nose);
         }
     }
 

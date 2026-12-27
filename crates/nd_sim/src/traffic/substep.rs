@@ -335,7 +335,7 @@ impl Traffic {
             } else if car.glide_from != 0.0 && (car.lateral - car.glide_at()).abs() < 0.05 {
                 // Eased out and back in along a half cosine (a car
                 // standing mid-change still creeps out of the way).
-                let creeps = if car.lateral.abs() > car.clear_of_the_lane_it_left() || !lat(4) { GLIDE_CREEP } else { 0.0 };
+                let creeps = if car.lateral.abs() > car.clear_of_the_lane_it_left() { GLIDE_CREEP } else { 0.0 };
                 car.glide_done += car.v.max(creeps) * dt;
                 car.lateral = car.glide_at();
                 if car.glide_done >= car.glide_len {

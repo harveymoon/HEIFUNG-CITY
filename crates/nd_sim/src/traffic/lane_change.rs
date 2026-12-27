@@ -299,7 +299,7 @@ impl Traffic {
                 // curb (`pull_out`). (Beside a stream at full speed nobody ever leaves so much room
                 // that no one has to brake hard: they stood there for minutes.)
                 let commits = || forced && c.stuck_at(Rung::LetIn) && self.room_to_commit(self.neighbours_at(target, c.s.min(self.net.lanes[target as usize].length), c.length(), id), IDM_MIN_GAP * 0.5);
-                if (!lat(2) || self.can_steer_over(id, target)) && (self.change_ok(id, target, if forced { LC_FORCED_BRAKE.max(safe_brake) } else { safe_brake }).is_some() || commits()) {
+                if self.can_steer_over(id, target) && (self.change_ok(id, target, if forced { LC_FORCED_BRAKE.max(safe_brake) } else { safe_brake }).is_some() || commits()) {
                     self.change_lane(id, target, None);
                 } else if forced && c.stuck_at(Rung::Swap) {
                     self.swap_lanes(id, target);

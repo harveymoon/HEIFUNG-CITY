@@ -308,7 +308,8 @@ fn drivers_stop_clear_of_a_track_in_a_curve() {
         assert!(far < track + 10.0, "{what}: they stop {far:.1} m away");
         for a in &c.arms {
             let (post, off) = (a.pivot(c.pos), |p: Vec2| crate::geom::distance_to_polyline(p, &line));
-            assert!((off(post) - a.half_width - 0.55).abs() < 0.2, "{what}: the barrier stands {:.1} m from the middle of the street", off(post));
+            // (Inside a curve the street's middle comes nearer again on either side.)
+            assert!((off(post) - a.half_width - 0.55).abs() < 0.3, "{what}: the barrier stands {:.1} m from the middle of the street", off(post));
             assert!(post.y.abs() > track && off(a.middle(c.pos, a.stop)) < 0.3, "{what}: the stop line {:?}", a.middle(c.pos, a.stop));
         }
     }

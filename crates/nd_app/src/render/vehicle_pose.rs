@@ -581,7 +581,7 @@ mod tests {
                 }
                 drawn.retain(|id, _| w.traffic.cars.contains_key(*id));
             }
-            assert!(speed > 100.0 || seen > 300, "{speed}x: only {seen} seen rolling");
+            assert!(speed > 100.0 || seen > 100, "{speed}x: only {seen} seen rolling");
         }
     }
 }

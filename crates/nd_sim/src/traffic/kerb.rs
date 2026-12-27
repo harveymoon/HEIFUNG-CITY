@@ -36,6 +36,7 @@ impl Car {
     /// long as it stood there.)
     fn settle_at_curb(&mut self) {
         (self.lateral, self.glide_from) = (AT_CURB, 0.0);
+        (self.drive.side, self.drive.slant) = (None, 0.0);
     }
 }
 
@@ -186,8 +187,8 @@ impl Traffic {
         c.inside = if queue { place.is_none() } else { c.entering && c.inside };
         // [r45-apart] Seen turning in there.
         if seen && c.inside && kerb {
-            let (ahead, len) = (Vec2::from_angle(c.heading), c.length());
-            let to = c.pos + ahead * 4.0 + ahead.perp() * (LANE_WIDTH + SHOULDER + len);
+            let len = c.length();
+            let to = DriveIn::onto_the_lot(c.pos, c.heading, len, LANE_WIDTH + SHOULDER + len.max(8.0));
             self.drive_ins.push(DriveIn { car: id, from: c.pos, heading: c.heading, to, length: len });
         }
         if let Some(s) = place {

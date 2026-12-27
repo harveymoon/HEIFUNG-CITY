@@ -407,6 +407,18 @@ pub fn lorry_bays(g: &mut Geometry, c: &Ctx, lo: Vec2, hi: Vec2, n: usize, y0: f
 /// depot's own parked fleet ([`PARK_TIER`], painted white). Returns how
 /// many of each it laid out.
 pub fn bay_row(g: &mut Geometry, c: &Ctx, lo: Vec2, hi: Vec2, n: usize, parks: usize, y0: f32) -> (usize, usize) {
+    bays(g, c, lo, hi, n, parks, y0, 0.0)
+}
+
+/// [r47-small] As [`lorry_bays`], the lorries' noses the other way where they stand along the
+/// lot: at the port they drive in from the lane on the right, and back out into it.
+pub fn quay_bays(g: &mut Geometry, c: &Ctx, lo: Vec2, hi: Vec2, n: usize, y0: f32) -> usize {
+    bays(g, c, lo, hi, n, 0, y0, std::f32::consts::PI).0
+}
+
+/// [`bay_row`], those that stand along the lot heading `along`.
+#[allow(clippy::too_many_arguments)]
+fn bays(g: &mut Geometry, c: &Ctx, lo: Vec2, hi: Vec2, n: usize, parks: usize, y0: f32, along: f32) -> (usize, usize) {
     let (w, d) = (hi.x - lo.x, hi.y - lo.y);
     if w <= 0.0 || d <= 0.0 || n + parks == 0 {
         return (0, 0);
@@ -424,7 +436,7 @@ pub fn bay_row(g: &mut Geometry, c: &Ctx, lo: Vec2, hi: Vec2, n: usize, parks: u
         let per = (w / BAY_LEN).floor() as usize;
         for r in 0..rows {
             for k in 0..per {
-                spots.push((Vec2::new(lo.x + BAY_LEN * (k as f32 + 0.5), lo.y + BAY_W * (r as f32 + 0.5)), 0.0));
+                spots.push((Vec2::new(lo.x + BAY_LEN * (k as f32 + 0.5), lo.y + BAY_W * (r as f32 + 0.5)), along));
             }
         }
     }

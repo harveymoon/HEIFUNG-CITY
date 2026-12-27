@@ -273,10 +273,25 @@ impl Car {
     /// a length back it ran 2.25 m off its circle and its tyre marks.
     pub fn body_pose_at(&self, f: f32) -> (Vec2, f32) {
         let (p, h) = self.pose_at(f);
-        if matches!(self.drive.stunt, Some(super::Stunt { kind: super::StuntKind::Donut { .. } | super::StuntKind::Ring { .. }, .. })) {
+        if self.by_its_middle() {
             return (p, h);
         }
         (p - Vec2::from_angle(h) * (self.length() * 0.5), h)
+    }
+
+    /// Is `pos` its middle, as in a show, and not its front?
+    pub(super) fn by_its_middle(&self) -> bool {
+        self.drive.stunt.is_some_and(|s| !matches!(s.kind, super::StuntKind::Manoeuvre { .. }))
+    }
+
+    /// `pos` along the vehicle by `by` meters, and where it has been: from its front to its
+    /// middle as a show begins, and back.
+    pub(super) fn shift(&mut self, by: f32) {
+        self.pos += Vec2::from_angle(self.heading) * by;
+        self.prev_pos += Vec2::from_angle(self.prev_heading) * by;
+        for (p, h) in &mut self.drive.poses {
+            *p += Vec2::from_angle(*h) * by;
+        }
     }
 
     /// How far (m) a long vehicle swings out at the middle of a turn.

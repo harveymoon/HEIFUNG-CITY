@@ -267,11 +267,6 @@ const LC_SAFE_BRAKE: f32 = 3.0;
 const LC_FORCED_BRAKE: f32 = 4.5;
 /// Acceleration gain (m/s per s) that makes an overtake worth it.
 const OVERTAKE_GAIN: f32 = 0.6;
-// TRIAL ONLY
-pub(crate) fn lat(bit: u32) -> bool {
-    static L: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *L.get_or_init(|| std::env::var("ND_LAT").ok().and_then(|v| v.parse().ok()).unwrap_or(7)) & bit != 0
-}
 /// Seconds after a lane change before the next discretionary one.
 const LC_COOLDOWN: f32 = 4.0;
 /// Sideways speed (m/s) of the drift back to the middle of the lane, at most.
@@ -352,6 +347,17 @@ pub struct DriveIn {
     pub to: Vec2,
     /// Its length, metres (how long the turn in takes).
     pub length: f32,
+}
+
+impl DriveIn {
+    /// [r47-small] Where a vehicle `length` meters long with its front at `from`, at the curb,
+    /// comes to stand as it turns in there and goes `reach` meters across: as far ahead as its
+    /// turning circle takes, so that it goes in square to the street. (It was sent to a place
+    /// right beside it, which no wheel turns to.)
+    pub(crate) fn onto_the_lot(from: Vec2, heading: f32, length: f32, reach: f32) -> Vec2 {
+        let ahead = Vec2::from_angle(heading);
+        from + ahead * (1.3 * length).clamp(6.0, 11.0) + ahead.perp() * reach
+    }
 }
 
 /// [r45-apart] Who is parked along the lanes: from tail to front along each,

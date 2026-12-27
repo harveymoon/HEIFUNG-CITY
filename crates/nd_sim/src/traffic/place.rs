@@ -15,23 +15,12 @@ impl Traffic {
             if car.drive.poses.is_empty() {
                 car.drive.poses.push((car.pos, car.heading));
             }
-            if let Some(mut st) = car.drive.stunt.filter(|s| matches!(s.kind, StuntKind::Manoeuvre { .. })) {
-                // [scene] A slow move at work, along its waypoints.
-                let (pos, heading, v) = scene::step_manoeuvre(&mut st, &mut car.drive.path, car.pos, car.heading, dt);
-                car.drive.stunt = Some(st);
-                car.pos = pos;
-                car.heading = heading;
-                car.v = v;
-                car.drive.poses.push((pos, heading));
-                continue;
-            }
             if let Some(mut st) = car.drive.stunt {
-                let (pos, heading) = step_stunt(&mut st, car.pos, car.heading, dt);
+                // In a show, or at work off the lanes.
+                let half = car.length() * 0.5;
+                (car.pos, car.heading, car.v) = step_stunt(&mut st, &mut car.drive.path, (car.pos, car.heading), half, dt);
                 car.drive.stunt = Some(st);
-                car.pos = pos;
-                car.heading = heading;
-                car.v = if st.is_donut() && st.settled { 6.0 } else { car.v };
-                car.drive.poses.push((pos, heading));
+                car.drive.poses.push((car.pos, car.heading));
                 continue;
             }
             let lane_id = car.route[car.idx];

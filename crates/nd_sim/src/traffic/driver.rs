@@ -200,9 +200,8 @@ pub enum StuntKind {
     /// Spinning round `centre` with the tail out; `dir` +1 or -1.
     Donut { centre: Vec2, radius: f32, dir: f32 },
     /// [scene] A slow move off the lanes at work (a tow truck against a
-    /// one-way street, or turning round): to `to` at `speed`, then on along
-    /// `DriveState::path`, and at the end round to face `face`
-    /// (`traffic/scene.rs`).
+    /// one-way street, or turning round): along `DriveState::path` and to
+    /// `to` at `speed`, and there round to face `face` (`traffic/stunt.rs`).
     Manoeuvre { to: Vec2, face: f32, speed: f32 },
 }
 
@@ -298,8 +297,8 @@ pub struct DriveState {
     /// off-law moves (`traffic/siren.rs`) round the queue in its way, but
     /// not run red lights. Set by the world every tick.
     pub recovering: bool,
-    /// [scene] The waypoints of a manoeuvre still to come after the one
-    /// it is driving to (`StuntKind::Manoeuvre`).
+    /// [scene] What one off the lanes still goes by on the way to its
+    /// place (`StuntKind`).
     pub path: Vec<Vec2>,
     /// [scene] Sideways ease (m, + right) round a scene at the roadside
     /// (`traffic/scene.rs`), drawn on top of the lane.
