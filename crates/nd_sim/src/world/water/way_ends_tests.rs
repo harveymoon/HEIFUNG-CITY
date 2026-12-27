@@ -387,6 +387,110 @@ fn a_junction_on_a_hill_is_level_to_its_corners() {
     }
 }
 
+/// [r47-small] And where a street up a hillside crosses a track, it is level as far as the
+/// ballast and the stop lines go. (It climbed on across the rails, which lay in the asphalt
+/// on one side and over it on the other.)
+#[test]
+fn a_street_on_a_hill_is_level_across_a_track() {
+    use crate::world::hillside_tests::{dry_spot, hilly_world, plane};
+    for (angle, lanes) in [(90.0f32, 1u8), (62.0, 2), (118.0, 1)] {
+        let mut w = hilly_world();
+        let at = dry_spot(&w);
+        plane(&mut w, at, 0.15);
+        let (cos, d) = (angle.to_radians().cos().abs(), Vec2::from_angle(angle.to_radians()));
+        w.add_gesture(Gesture::Road { points: vec![at - Vec2::X * 150.0, at + Vec2::X * 150.0], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Rail, elevation: Vec::new(), car_only: None });
+        w.implement();
+        w.add_road(&[at - d * 140.0, at + d * 140.0], lanes, lanes);
+        let n = w.roads.node_near(at, 1.0).expect("the crossing");
+        assert!(crate::level_crossing::at(&w.roads, n).is_some(), "a street over a track");
+        let half = crate::level_crossing::rail_half_at(&w.roads, n);
+        for s in 0..20 {
+            let arms = arms_at(&w, n, s as f32);
+            assert_eq!(arms.len(), 2);
+            for (sid, over, level) in arms {
+                let ballast = (half + w.roads.segment(sid).corridor_half_width() * cos) / d.y;
+                assert!(level > ballast - 0.01 && level > (half + 3.2) / d.y, "past the ballast ({ballast:.1} m) and the stop line: {level:.1}");
+                assert!(s as f32 > level || over.abs() < 0.03, "at {angle} degrees the street is {over:+.2} m over the track {s} m out");
+            }
+        }
+        assert!(arms_at(&w, n, 60.0).iter().all(|a| a.1.abs() > 4.0), "and climbs from there");
+    }
+}
+
+/// [r47-small] Also where a curve begins right behind the track and ends beside a greater
+/// street, at a sharp angle. (The street was laid from there, but not as far back as the
+/// track: at DC2's crossing it fell away under the rails by 0.8 m.)
+#[test]
+fn a_street_that_curves_away_from_a_track_is_level_there() {
+    use crate::world::hillside_tests::{dry_spot, hilly_world, plane};
+    let mut w = hilly_world();
+    let at = dry_spot(&w);
+    plane(&mut w, at, 0.1);
+    let toward = |deg: f32| Vec2::from_angle(deg.to_radians());
+    let mut line = vec![at - Vec2::Y * 120.0, at + Vec2::Y * 2.0];
+    for k in 1..=5 {
+        line.push(line[k] + toward(90.0 + k as f32 * 10.0) * 5.5);
+    }
+    let fork = line[6] + toward(140.0) * 75.0;
+    line.push(fork);
+    w.add_gesture(Gesture::Road { points: vec![at - Vec2::X * 150.0, at + Vec2::X * 150.0], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Rail, elevation: Vec::new(), car_only: None });
+    w.implement();
+    w.add_road(&[fork - Vec2::X * 130.0, fork + Vec2::X * 130.0], 2, 2);
+    w.add_road(&line, 1, 1);
+    let fork = w.roads.node_near(fork, 1.0).expect("the fork");
+    assert_eq!(w.roads.street_degree(fork), 3);
+    let n = w.roads.node_near(at, 0.5).expect("the crossing");
+    let level = w.roads.streets_at(n).map(|s| crate::walk::level_reach(&w.roads, n, s)).fold(f32::MAX, f32::min);
+    assert!(level > 8.0, "past the ballast and the stop line: {level:.1}");
+    line[0] = at;
+    let z = |s: f32| {
+        let (sid, t, _) = w.roads.nearest_street(crate::geom::point_along(&line, s).0).expect("the street");
+        w.road_height(sid, t)
+    };
+    for s in (0..level as i32).map(|s| s as f32) {
+        assert!((z(s) - z(0.0)).abs() < 0.03, "{s} m along the curve it is {:+.2} m over the track, level for {level:.1}", z(s) - z(0.0));
+    }
+    assert!(z(50.0) - z(0.0) > 1.5, "and climbs from there: {:+.2}", z(50.0) - z(0.0));
+}
+
+/// [r47-small] And a track that climbs lies level across a street, out to the back of its
+/// sidewalks, and is back at its own height some way on. (Its rails ended up to 0.2 m over
+/// or under those that lie in the road.)
+#[test]
+fn a_track_that_climbs_is_level_across_a_street() {
+    use crate::world::hillside_tests::{dry_spot, hilly_world, plane};
+    for angle in [90.0f32, 62.0] {
+        let mut w = hilly_world();
+        let at = dry_spot(&w);
+        plane(&mut w, at, 0.02);
+        let d = Vec2::from_angle((90.0 - angle).to_radians());
+        w.add_gesture(Gesture::Road { points: vec![at - Vec2::Y * 150.0, at + Vec2::Y * 150.0], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Rail, elevation: Vec::new(), car_only: None });
+        w.implement();
+        w.add_road(&[at - d * 140.0, at + d * 140.0], 2, 2);
+        let n = w.roads.node_near(at, 1.0).expect("the crossing");
+        let street = w.roads.streets_at(n).next().expect("its street");
+        let back = (w.roads.segment(street).corridor_half_width() + crate::level_crossing::rail_half_at(&w.roads, n) * d.y.abs()) / d.x;
+        let z = |s: f32| {
+            let p = at + Vec2::Y * s;
+            let here = |sid: SegmentId| {
+                let (a, b) = w.roads.segment_points(sid);
+                let (t, q) = project_on_segment(p, a, b);
+                (q.distance(p) < 0.1).then(|| w.road_height(sid, t))
+            };
+            w.roads.alive_segments().filter(|(_, r)| r.is_rail()).find_map(|(sid, _)| here(sid)).expect("the track")
+        };
+        for side in [-1.0f32, 1.0] {
+            for s in (0..100).map(|s| s as f32) {
+                let (over, on) = (z(side * s) - z(0.0), z(side * (s + 1.0)) - z(side * s));
+                assert!(s > back || over.abs() < 0.01, "at {angle} degrees it is {over:+.2} m over the street {s} m out, of {back:.1}");
+                assert!(on.abs() < 0.032, "no steeper than trains climb: {on:+.3} at {s} m");
+            }
+            let far = z(side * 90.0) - z(0.0);
+            assert!((far - side * 1.8).abs() < 0.05, "back at its own height: {far:+.2}");
+        }
+    }
+}
+
 /// [r46-tables] And in a town of short blocks up a hill, where a street has
 /// little room between its junctions: nobody's lane steps down at a corner, and
 /// no block gets so steep that a car cannot climb it.

@@ -33,14 +33,16 @@ pub const SLOT: f32 = 0.75;
 /// Distance between rows of racks in a bike park (a bike's length and an
 /// aisle), metres.
 pub const ROW: f32 = 2.2;
+/// The length of a bike, or a little less.
+const BIKE: f32 = 1.6;
 
-/// [r40-junction] The points along a rack's center line (its two ends and
-/// its middle) that must not stand on a street's asphalt: the one rule the
-/// rack refresh and the asphalt check (`World::placed_on_asphalt`) share.
-pub fn rack_line(pos: Vec2, along: Vec2, capacity: u16) -> [Vec2; 3] {
-    let half = capacity as f32 * SLOT * 0.5;
-    [-1.0f32, 0.0, 1.0].map(|k| pos + along * half * k)
-}
+/// [r47-small] A bike whose rack has gone finds its place at one this close (m) to where it was.
+const BESIDE: f32 = 10.0;
+
+/// [r47-small] A metro station's bikes stand on either side of its way in, from this far from
+/// the middle of it on, at most so many a side.
+pub const WAY_IN: f32 = 2.5;
+pub const METRO_SIDE: u16 = 20;
 
 /// [r46-tables] The first bike of a bus stop's rack stands this far ahead of the
 /// stop's pole: past its bin, and past what a rack keeps from any stop.
@@ -99,7 +101,7 @@ impl RackKind {
     /// Street furniture on the pavement (drawn by the bike renderer),
     /// rather than inside a lot.
     pub fn on_pavement(self) -> bool {
-        matches!(self, RackKind::Loop | RackKind::Corner | RackKind::BusStop)
+        matches!(self, RackKind::Loop | RackKind::Corner | RackKind::BusStop | RackKind::Metro)
     }
 
     /// At a stop or station: where bike and ride riders leave the bike.
@@ -276,6 +278,35 @@ impl BikeRack {
     /// Rows of racks.
     pub fn rows(&self) -> u16 {
         self.capacity.div_ceil(self.per_row().max(1)).max(1)
+    }
+
+    /// [r40-junction] The points under its bikes that must not lie on a street's
+    /// asphalt: the one rule the rack refresh and the asphalt check
+    /// (`World::placed_on_asphalt`) share. [r47-small] One at every other bike of
+    /// every row (its ends and its middle can be off a street that its bikes stand
+    /// right across: 20 beside a bus stop, where the street bends).
+    pub fn stands_on(&self) -> impl Iterator<Item = Vec2> {
+        let (row, rows) = (self.per_row().min(self.capacity), self.rows());
+        let (half, n) = (self.along * (row as f32 * SLOT * 0.5), row.div_ceil(2).max(2));
+        let first = self.pos - self.along.perp() * ((rows as f32 - 1.0) * 0.5 * ROW);
+        let next = self.along.perp() * ROW;
+        (0..rows).flat_map(move |j| (0..=n).map(move |k| first + next * j as f32 + half * (2.0 * k as f32 / n as f32 - 1.0)))
+    }
+
+    /// [r47-small] Do bikes of the two stand in each other? In one line a place
+    /// apart is far enough, else it takes a bike's length.
+    pub fn stands_in(&self, other: &BikeRack) -> bool {
+        let reach = |r: &BikeRack| r.per_row() as f32 * SLOT * 0.5 + r.rows() as f32 * ROW * 0.5;
+        if self.pos.distance(other.pos) > reach(self) + reach(other) + BIKE {
+            return false;
+        }
+        let in_line = self.along.dot(other.along).abs() > 0.9;
+        (0..self.capacity).any(|i| {
+            (0..other.capacity).any(|j| {
+                let d = self.slot(i) - other.slot(j);
+                if in_line { d.dot(self.along).abs() < SLOT * 0.9 && d.perp_dot(self.along).abs() < BIKE } else { d.length() < BIKE }
+            })
+        })
     }
 
     /// [r46-tables] The ground its bikes stand on: a line, and how far to each side
@@ -455,21 +486,28 @@ impl BikeParking {
         self.bikes.insert(id, ParkedBike { at: BikeSpot::Pole(at), since: tick });
     }
 
-    /// Count the bikes at each rack again (after the racks were rebuilt).
-    /// A bike whose rack has gone is locked to a pole where it stood.
+    /// Count the bikes at each rack again (after the racks were rebuilt and
+    /// indexed). A bike whose rack has gone, or has become too short for it, goes
+    /// to one with room [`BESIDE`] it, else it is locked to a pole where it stood.
     pub fn recount(&mut self, old: &BTreeMap<u64, BikeRack>) {
         for r in self.racks.values_mut() {
             r.used = 0;
         }
-        for b in self.bikes.values_mut() {
-            if let BikeSpot::Rack(k) = b.at {
-                match self.racks.get_mut(&k) {
-                    Some(r) => r.used += 1,
-                    None => {
-                        let at = old.get(&k).map_or(Vec2::ZERO, |r| r.pos);
-                        b.at = BikeSpot::Pole(at);
-                    }
-                }
+        let mut left = Vec::new();
+        for (&id, b) in &self.bikes {
+            let BikeSpot::Rack(k) = b.at else { continue };
+            match self.racks.get_mut(&k).filter(|r| r.used < r.capacity) {
+                Some(r) => r.used += 1,
+                None => left.push((id, old.get(&k).map_or(Vec2::ZERO, |r| r.pos))),
+            }
+        }
+        for (id, at) in left {
+            let to = self.near(at, BESIDE).into_iter().find(|(_, r, _)| r.free() > 0).map(|(k, ..)| k);
+            if let Some(r) = to.and_then(|k| self.racks.get_mut(&k)) {
+                r.used += 1;
+            }
+            if let Some(b) = self.bikes.get_mut(&id) {
+                b.at = to.map_or(BikeSpot::Pole(at), BikeSpot::Rack);
             }
         }
     }
@@ -557,6 +595,22 @@ mod tests {
         assert!((s[0].x - (10.0 - 1.5 * SLOT)).abs() < 1e-4);
         assert!((s[3].x - (10.0 + 1.5 * SLOT)).abs() < 1e-4);
         assert!(s.iter().all(|p| (p.y - 10.0).abs() < 1e-4));
+        // [r47-small] And what lies under them is looked at for every row.
+        let two = BikeRack { kind: RackKind::Building, along: Vec2::from_angle(0.6), capacity: 40, ..r };
+        let under: Vec<Vec2> = two.stands_on().collect();
+        assert_eq!(two.rows(), 2);
+        assert!((0..40).all(|i| under.iter().any(|p| p.distance(two.slot(i)) < SLOT)), "{under:?}");
+    }
+
+    /// [r47-small] Two racks in one line stand a place apart, others a bike's length.
+    #[test]
+    fn bikes_do_not_stand_in_each_other() {
+        let r = rack(Vec2::new(10.0, 5.0), 6);
+        let at = |x: f32, y: f32| rack(Vec2::new(x, y), 6);
+        assert!(r.stands_in(&r) && r.stands_in(&at(11.0, 5.0)) && r.stands_in(&at(13.0, 5.8)));
+        assert!(!r.stands_in(&at(10.0 + 6.0 * SLOT, 5.0)) && !r.stands_in(&at(40.0, 5.0)) && !r.stands_in(&at(10.0, 5.0 + ROW)));
+        let across = |y: f32| BikeRack { along: Vec2::Y, ..at(10.0, y) };
+        assert!(r.stands_in(&across(5.8)) && across(8.0).stands_in(&r) && !r.stands_in(&across(5.0 + 3.0 * SLOT + BIKE)));
     }
 
     #[test]

@@ -37,10 +37,7 @@ pub fn pose(w: &World, id: TruckId, f: f32) -> Option<(SVec2, f32)> {
     let t = w.food_trucks.trucks.get(id)?;
     match t.place {
         TruckPlace::Pitch { pitch, .. } => Some((pitch.pos, pitch.heading)),
-        TruckPlace::Road(car) => w.traffic.cars.get(car).map(|c| {
-            let p = if c.prev_pos.distance(c.pos) < 30.0 { c.prev_pos.lerp(c.pos, f) } else { c.pos };
-            (p, c.heading)
-        }),
+        TruckPlace::Road(car) => w.traffic.cars.get(car).map(|c| c.body_pose_at(f)),
         TruckPlace::Base => w.building_lot(t.base).map(|l| (l.center, 0.0)),
     }
 }

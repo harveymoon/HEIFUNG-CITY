@@ -147,6 +147,21 @@ Citizens are rendered from their simulated positions every frame.
   A change is drawn as a glide: the sideways offset eases along a half cosine over 2.5-3 s of
   driving (8 to 45 m) with the nose along it. Cars already in the junction count against the
   room on its exit, so a run of cars cannot fill the box behind a standing tail.
+  [r47-small] **A vehicle goes the way it points**, at every speed of the game. It moves to the
+  side only as it rolls, by at most 0.4 m a meter (`Car::steers_aside`): changing lanes, giving
+  room to a siren, around a wreck. One that stands needs 5 m free ahead in the lane it wants
+  (`can_steer_over`); two lanes over is two changes, the second once it is out of the lane it came
+  from; it comes into the next lane right beside where it was (`Traffic::along`), and out of a
+  parking place from where it stood (`Car::comes_from`). It steers over to make room, and back,
+  gently and comes in straight (`Car::eases_over`), so that one that stops on the way does not
+  stand askew. Its heading is the way its nose goes (`DriveState::slant`). Off the lanes (tow trucks, takeovers) it is steered like a car, with a
+  turning circle, and backs up first where that is too wide (`traffic/stunt.rs`); trucks take the
+  port's own road the same way, backing into the bays (`nd_app/src/truck_way.rs`), and drive in at
+  a gate around their turning circle (`DriveIn::onto_the_lot`). It is drawn along the way it drove
+  since the last picture, its rear wheels trailing the front ones (`Follow::along`,
+  `nd_app/src/render/vehicle_pose.rs`; the moments of the last two steps are kept in
+  `DriveState::poses`), never along the straight line between two pictures: at 16x that line cuts
+  every corner, and cars were drawn sideways and backward.
   [r45-apart] **No two vehicles in one place.** A lane lists a vehicle by its front bumper, but a
   bus, a truck or a car that has just turned still lies on the lanes it came along. After every
   substep `Traffic::find_tails` (`traffic/body.rs`) looks up how far along each lane the rearmost
@@ -161,7 +176,18 @@ Citizens are rendered from their simulated positions every frame.
   there after a scrape or makes way for a siren into a parked car. Cabs, vans, police cars and
   ambulances go for a free place at the curb (`aim_for_curbs`, `free_place`), nobody parks where one
   of them stands (`Traffic::at_curbs`), and no parked car reaches onto a crosswalk
-  (`CLEAR_OF_CROSSWALK`). Vehicles standing in another, of 1,000 on the road, over three hours:
+  (`CLEAR_OF_CROSSWALK`). [r47-small] They roll into it: a driver picks the place up to 60 m before
+  it, from the street before the corner too, best one with 7 m free behind it (`ROLLS_IN`), and
+  steers over in an S over the last 12 to 18 m (`Car::rolls_in`), as one does who parks. The place
+  is theirs from then on (`DriveState::place`). The curb is one line for them as far as the street
+  runs on without a corner (`curb_along`), however short the pieces it is laid in; the way ends on
+  another of them where the place is there. A way to a house ends in the lane at the curb, also
+  where it stands across a one-way street or on a footpath off the street (`nearest_lane_on`,
+  `RoadNetwork::curb_toward`); a container truck already past the gate it is sent to drives around
+  the block (`redirect_around`). A driver brakes for its stop from the street before
+  (`lookahead`, `Wait::Arriving`): it is not set back to a stop it ran past, and one that a rule
+  puts somewhere else (into a gap further back, out of a yard) is there at once and does not slide
+  there (`Car::is_put_there`). Vehicles standing in another, of 1,000 on the road, over three hours:
   hk_d40 45 to 13, dc2_d68 48 to 17, island_d108 35 to 14 (big82 52 to 54: nearly all of them one
   old pile-up at the end of a highway). Traffic physics runs 1.5 seconds per sim minute so a car at 50 km/h
   moves at a believable pace on screen at 1x; trips therefore take sim-time tens of
@@ -1584,6 +1610,10 @@ Citizens are rendered from their simulated positions every frame.
 - **Room for everyone** [r45-crowd]: people and bikes take up the ground they stand on. The probe
   `nd_procgen/examples/crowd_probe.rs` counts, where they are drawn, who is inside whom, in a wall,
   in a car or off the floor.
+  *Parked bikes*: the simulation alone says where a rack stands (`World::refresh_bike_racks`), and it
+  is drawn right there: one before the shops of a lot and one inside its fence for all who work
+  there, none on a street, before a crosswalk or a gate, or in another. One that does not fit is
+  made shorter, moved up to 7.5 m, or left out.
   *Standing* (`nd_sim::standing`, `world/standing.rs`): one rule for everybody who stands and waits
   outdoors, residents and visitors, whatever for. Each kind of spot (`Spot`: a curb, a stop, a pier,
   a platform, around a point) has its places in the order they fill; a newcomer takes the first one
@@ -2085,7 +2115,10 @@ Citizens are rendered from their simulated positions every frame.
   the same strip of land) [r41-rail]. A trunk line, double track in a new city, crosses the map 480 m south
   of the center from the start, edge to edge and on out of sight; the player lays branches off it with the
   Road tool's Rail preset. Track ends snap only to track and road ends never snap to track; a track
-  crossing a street shares a node, which renders as a level crossing. Track cuts a
+  crossing a street shares a node, which renders as a level crossing: right where the two lines
+  cross, and neither bends for it (`RoadNetwork::line_with_crossings`). Cars stop clear of the track
+  however the street curves up to it (`level_crossing::stop_place`), with the stop line, posts and
+  barriers along the curve. Track cuts a
   corridor out of parcels but never fronts them, carries no lanes or pavements, and
   walkers' and drivers' searches ignore it. Stations and freight yards are pieces
   (`rail::Facility`), as in Cities Skylines: a footprint with a stretch of track along
@@ -3079,7 +3112,9 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   grade of its own, so where two of them share a corner their curbs met up to 2.8 m apart, the
   asphalt stood as a step across the junction, and riders crossed it at two heights. **Inside a bend
   of 60 degrees or more a street is level in the same way**, as far back as its two legs lie on one
-  another (`walk::setbacks::bend_reach`), and climbs before and after. All that goes along a street,
+  another (`walk::setbacks::bend_reach`), and climbs before and after. **And across a track**, past
+  its ballast and the stop lines (`track_reach`); the track is level there too, out to the back of the
+  sidewalks, and has its own heights again 40 m on (`way_ends::level_tracks`). All that goes along a street,
   cars, riders and walkers, is as high as `World::height_on` says: on the inside of any bend that
   goes over evenly from the one leg to the other, and the asphalt is drawn by the same formula
   (`landscape::InBend`), so the two cannot part. (Each was as high as the nearer leg, and hopped by

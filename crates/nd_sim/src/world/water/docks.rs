@@ -213,7 +213,8 @@ impl World {
         let p = &self.ports.ports[pid];
         let corners = crate::zoning::beside_the_streets(p.corners(), &self.roads);
         let probe = p.front_mid() - p.seaward * rail::ROAD_GAP;
-        let (front_segment, front_t, car_point) = self.roads.nearest_street(probe)?;
+        let (front_segment, front_t, q) = self.roads.nearest_street(probe)?;
+        let car_point = self.roads.curb_toward(front_segment, q, probe);
         Some(Lot {
             zone: ZoneId::default(),
             land_use: p.kind.land_use(),

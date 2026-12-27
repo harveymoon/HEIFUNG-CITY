@@ -28,7 +28,7 @@ pub(super) fn sync_convoys(mut commands: Commands, sim: Res<Sim>, mut cr: ResMut
         let walking = matches!(c.activity, nd_sim::Activity::Traveling { .. });
         let stop = w.estate.convoys.iter().find(|v| v.citizen == e.citizen).and_then(|v| v.stop).filter(|(_, until)| *until > tick).map(|(p, _)| p);
         let (here, heading) = if walking {
-            (if c.prev_pos.distance(c.pos) < 30.0 { c.prev_pos.lerp(c.pos, f) } else { c.pos }, c.heading)
+            nd_sim::rider_pose::drawn_pose(c, f)
         } else if let Some(p) = stop {
             (p, c.heading)
         } else {

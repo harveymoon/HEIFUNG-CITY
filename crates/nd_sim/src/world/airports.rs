@@ -495,8 +495,9 @@ impl World {
         let a = &self.airports.airports[aid];
         let corners = crate::zoning::beside_the_streets(a.corners(), &self.roads);
         let probe = a.front_mid() + a.across() * rail::ROAD_GAP;
-        let (front_segment, front_t, car_point) = self.roads.nearest_street(probe)?;
-        if car_point.distance(probe) > 60.0 {
+        let (front_segment, front_t, q) = self.roads.nearest_street(probe)?;
+        let car_point = self.roads.curb_toward(front_segment, q, probe);
+        if q.distance(probe) > 60.0 {
             return None;
         }
         Some(Lot {

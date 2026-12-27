@@ -114,7 +114,9 @@ pub const LATEST: u32 = {
 ///   join, however far. And a deck is measured as drawn (a raised one-way
 ///   street set to Mixed has its pavements). A way laid before keeps both
 ///   until redrawn (`World::legacy_ways`, `plan::RULES_R30`).
-pub const LAYING_RULES: u32 = 2;
+/// - 3 [r47-small] Two ways cross where their lines do, and neither bends for it
+///   (`RoadNetwork::line_with_crossings`).
+pub const LAYING_RULES: u32 = 3;
 
 /// [r28-saves] What a load changed beyond rebuilding caches: the save's
 /// version, the migrations it ran and, when the laying rules were newer
@@ -765,8 +767,9 @@ mod tests {
         // (the lots as before).
         // [r46-tables] The demo's station gives up the strip its street's sidewalk
         // takes. (Old saves get that with their next change of a road or zone.)
-        let want: [u64; 6] = [0xa7fece6a61b2cadf, 0x5a5bcb1cc74e667a, 0x4ee99a6149de11ab, 0x7c91bb16637f53a3, 0x5acffb6cb076c4ca, 0x0a1ecb86ada21625];
-        assert_eq!((LAYING_RULES, got), (2, want), "the laying or the lot judging changed: bump LAYING_RULES and update the hashes (got {got:#x?})");
+        // [r47-small] Version 3: ways cross where their lines do.
+        let want: [u64; 6] = [0xf564ee1c0eec94bb, 0xa00b7e8b8dc35187, 0x4ee99a6149de11ab, 0x031df7d6d745e365, 0xeb7323d524b8c6ad, 0x0a1ecb86ada21625];
+        assert_eq!((LAYING_RULES, got), (3, want), "the laying or the lot judging changed: bump LAYING_RULES and update the hashes (got {got:#x?})");
     }
 
     /// An older save runs every migration once; saved again it runs none,

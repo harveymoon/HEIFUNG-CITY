@@ -1668,6 +1668,11 @@ fn a_port_lays_out_depot_bays_and_a_truck_road_round_its_stacks() {
         }
     }
     let road: Vec<glam::Vec2> = g.box_slots.iter().filter(|s| s.tier == crate::QUAY_TIER).map(|s| glam::Vec2::new(s.at.x, s.at.z)).collect();
+    // [r47-small] They drive in nose first from the lane on the right.
+    for b in bays.iter().filter(|b| b.tier == crate::BAY_TIER) {
+        let from_the_lane = glam::Vec2::new(b.at.x, b.at.z) - nd_sim::geom::project_on_segment(glam::Vec2::new(b.at.x, b.at.z), road[3], road[4]).1;
+        assert!(glam::Vec2::from_angle(b.yaw).dot(from_the_lane.normalize()) > 0.99, "a lorry stands in its bay at {:?} the wrong way around", b.at);
+    }
     for w in road.windows(2) {
         for k in 0..=20 {
             let p = w[0].lerp(w[1], k as f32 / 20.0);

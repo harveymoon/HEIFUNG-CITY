@@ -763,15 +763,12 @@ impl World {
     /// drawn turning in at the gate onto the lot (`traffic::DriveIn`), so
     /// it is never seen to blink out on the carriageway.
     pub(super) fn lorry_drives_in(&mut self, car_id: CarId, b: BuildingId) {
-        let Some(from) = self.traffic.cars.get(car_id).map(|c| c.pos) else { return };
+        let Some((from, heading, length)) = self.traffic.cars.get(car_id).map(|c| (c.pos, c.heading, c.length())) else { return };
         match self.building_lot(b).map(|l| l.center) {
             Some(c) => {
-                // Onto the lot: toward its middle, a lorry's length and a
-                // half past the kerb at least (not through to the far side).
-                let d = c - from;
-                let reach = d.length();
-                let to = if reach > 1.0 { from + d / reach * reach.min(22.0) } else { c };
-                self.traffic.remove_car_into(car_id, to);
+                // Onto the lot, toward its middle (not through to the far side).
+                let reach = c.distance(from).clamp(13.0, 22.0);
+                self.traffic.remove_car_into(car_id, crate::traffic::DriveIn::onto_the_lot(from, heading, length, reach));
             }
             None => {
                 self.traffic.remove_car(car_id);

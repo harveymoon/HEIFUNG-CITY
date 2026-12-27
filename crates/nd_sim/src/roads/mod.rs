@@ -613,6 +613,12 @@ impl RoadNetwork {
         self.nearest_where(p, Segment::is_street)
     }
 
+    /// [r47-small] The curb of street `sid` on the side of `p`, abreast of `q` on its middle
+    /// line (`nearest_street`): where a car stops for a place off the street.
+    pub fn curb_toward(&self, sid: SegmentId, q: Vec2, p: Vec2) -> Vec2 {
+        q + (p - q).clamp_length_max(self.segment(sid).half_width())
+    }
+
     /// Closest point on any alive street or path (never the railway).
     pub fn nearest_on_network(&self, p: Vec2) -> Option<(SegmentId, f32, Vec2)> {
         self.nearest_where(p, |seg| !seg.is_rail())

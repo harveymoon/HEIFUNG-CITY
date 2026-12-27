@@ -44,6 +44,8 @@ const SIREN_YIELD_CRAWL: f32 = 2.0;
 const SIREN_YIELD_STOP: f32 = 20.0;
 /// A car this far pulled right is out of the siren's way.
 const PULLED_OVER: f32 = 1.0;
+/// [r47-small] How fast a driver goes over there, standing and rolling (m/s).
+const PULLS_ASIDE: (f32, f32) = (0.7, 1.4);
 /// Someone this close ahead in the way: plan a way round.
 const PASS_LOOK: f32 = 22.0;
 /// How far the opposing lane must be clear beyond the cars to pass, and how
@@ -106,10 +108,9 @@ pub enum OffLawMove {
 pub struct OffLaw {
     pub mode: OffLawMove,
     /// Sideways offset drawn on top of the lane (m, + right), easing to
-    /// `target`; `slew` is how fast it is moving (for the nose).
+    /// `target`.
     pub side: f32,
     pub target: f32,
-    pub slew: f32,
     /// Speed cap for the move, if any.
     pub cap: Option<f32>,
     /// Hold at this distance along the current lane (cross traffic in the
@@ -353,7 +354,6 @@ impl Traffic {
             let rate = OFFLAW_LATERAL * dt * (c.v / 3.0).clamp(0.4, 1.0);
             let step = (plan.target - plan.side).clamp(-rate, rate);
             plan.side += step;
-            plan.slew = step / dt.max(1e-3);
             if !active && plan.side.abs() < 1e-3 {
                 plan.side = 0.0;
             }
@@ -515,7 +515,9 @@ impl Traffic {
             if c.siren || c.offlaw() || c.crashed() || c.in_stunt() || c.entering || c.hold > 0.0 || !pulls_over(&c.drive.profile) {
                 continue;
             }
-            c.lateral = c.lateral.max(aside);
+            // (Over there as it steers, and even in a standing queue.)
+            c.lateral += (aside - c.lateral).clamp(0.0, c.steers_aside(PULLS_ASIDE.0, PULLS_ASIDE.1, dt));
+            c.drive.makes_way = true;
             // Slow to a crawl as a driver would, braking firmly but not
             // stopping dead (a car snapped from 13 to 2 m/s was run into by
             // the one behind once the siren had passed); with the siren

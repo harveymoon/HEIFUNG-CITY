@@ -212,7 +212,7 @@ impl World {
         let pc = &self.traffic.cars[pcar];
         let (fp, pp) = (fc.pos, pc.pos);
         // Contact at any substep of the minute: the tag.
-        let touch = fc.drive.poses.iter().zip(pc.drive.poses.iter()).map(|(a, b)| a.0.distance(b.0)).fold(fp.distance(pp), f32::min);
+        let touch = fc.drive.last_step().iter().zip(pc.drive.last_step()).map(|(a, b)| a.0.distance(b.0)).fold(fp.distance(pp), f32::min);
         let moved = fp.distance(ch.last);
         ch.last = fp;
         if let Some(r) = self.services.incident_mut(ch.incident).and_then(|i| i.chase.as_mut()) {

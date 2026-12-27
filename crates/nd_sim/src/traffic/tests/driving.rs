@@ -191,6 +191,62 @@ fn a_blocked_junction_holds_traffic_and_stunts_leave_the_lanes() {
     assert!(arrived, "back on the lanes and away");
 }
 
+/// [r47-small] A vehicle that drives off the lanes (a car into its place in a takeover's ring, a
+/// tow truck at work) goes where it points, or straight back; it gets to its place from
+/// wherever it comes, and stands there right without having turned much on the spot.
+#[test]
+fn off_the_lanes_a_vehicle_goes_where_it_points() {
+    use crate::geom::wrap_angle;
+    let roads = street_cross();
+    let mut left = Vec::new();
+    for k in 0..64 {
+        let mut t = Traffic::default();
+        t.rebuild(&roads);
+        let car = send(&mut t, &roads, Vec2::new(-200.0, 0.5 * LANE_WIDTH), Vec2::new(200.0, 0.5 * LANE_WIDTH));
+        for _ in 0..12 {
+            t.step(0.5, 1);
+        }
+        let (face, from) = (k as f32 * 0.7, t.cars[car].pos);
+        let to = from + Vec2::from_angle(k as f32 * 2.4) * (4.0 + (k % 8) as f32 * 3.0);
+        let work = k % 2 == 1;
+        match work {
+            true => t.begin_manoeuvre(car, vec![to], face, 2.0),
+            false => t.begin_stunt(car, StuntKind::Ring { at: to, face }),
+        }
+        // Where its rear axle is: that one rolls the way it points.
+        let half = t.cars[car].length() * 0.5;
+        let axle = |t: &Traffic| {
+            let c = &t.cars[car];
+            (c.pos + Vec2::from_angle(c.heading) * (if work { 0.0 } else { half } - 3.2), c.heading)
+        };
+        let settled = |t: &Traffic| t.cars[car].drive.stunt.is_some_and(|s| s.settled);
+        let (mut last, mut steps) = (axle(&t), 0);
+        while !settled(&t) {
+            t.step(0.5, 1);
+            let now = axle(&t);
+            let (went, turned) = (now.0 - last.0, wrap_angle(now.1 - last.1));
+            let rolled = 0.5 * t.cars[car].v;
+            assert!(turned.abs() < 0.02 + rolled * 0.18, "{k}: it turns by {:.0} degrees in {rolled:.1} m", turned.to_degrees());
+            // (A step in which it turns back is part one way and part the other.)
+            if went.length() > if work { 0.9 } else { 2.2 } {
+                let along = went.normalize().dot(Vec2::from_angle(last.1 + turned * 0.5));
+                assert!(along.abs() > 0.94, "{k}: it goes {:.0} degrees from where it points", along.abs().acos().to_degrees());
+            }
+            (last, steps) = (now, steps + 1);
+            assert!(steps < 120, "{k}: a minute later it is not there");
+        }
+        left.push(wrap_angle(face - t.cars[car].heading).abs().to_degrees());
+        for _ in 0..8 {
+            t.step(0.5, 1);
+        }
+        let c = &t.cars[car];
+        let place = if work { c.pos } else { c.pos + Vec2::from_angle(c.heading) * half - Vec2::from_angle(face) * half };
+        assert!(place.distance(to) < 0.5 && wrap_angle(c.heading - face).abs() < 0.1, "{k}: {:?} {:.2} for {to:?} {face:.2}", c.pos, c.heading);
+    }
+    left.sort_by(f32::total_cmp);
+    assert!(left[48] < 35.0, "a quarter of them turn by {:.0} degrees or more on the spot", left[48]);
+}
+
 /// [r5-fixes] The day 5-6 crash on fresh generated cities ("invalid
 /// SlotMap key" at a crossing's siren look-up): a takeover car in its
 /// show hit a walker and was pulled in to the kerb; the kerb then pulled

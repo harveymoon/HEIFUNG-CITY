@@ -631,7 +631,7 @@ impl World {
                 // Drawn pulling out from the kerb or the gate. ([r45-apart] From the
                 // curb it is seen all the time.)
                 let off = front.map_or(2.0, |(_, p)| p.distance(c.pos).min(2.6));
-                c.lateral = c.lateral.max(off);
+                c.comes_from(off);
                 c.inside &= front.is_none();
                 self.taxis.cabs[id].place = CabPlace::Road(car);
                 // [r19-flagsS] (Harvey FL13) Someone drives it.

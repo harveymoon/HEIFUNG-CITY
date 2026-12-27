@@ -126,6 +126,129 @@ fn a_street_vertex_on_the_track_makes_a_level_crossing() {
     }
 }
 
+/// [r47-small] The other way about: a track laid right over a point of a street that
+/// is there already crosses it there. The street's curve has a point every few meters;
+/// a track over one of them ran through the street as if there were none, without a
+/// crossing, its rails on top of the lanes.
+#[test]
+fn a_track_laid_over_a_streets_own_point_makes_a_level_crossing() {
+    for off in [0.0f32, 0.0004, 0.03] {
+        let mut net = RoadNetwork::default();
+        net.add_polyline(&[Vec2::new(off, -100.0), Vec2::new(off, 0.0), Vec2::new(30.0, 100.0)], 1, 1);
+        net.add_polyline_kind(&[Vec2::new(-100.0, 0.0), Vec2::new(100.0, 0.0)], 0, 0, RoadKind::Rail);
+        let crossing = net.node_near(Vec2::new(off, 0.0), 0.1).expect("the street's point");
+        let kinds: Vec<RoadKind> = net.neighbors(crossing).map(|(_, s)| net.segment(s).kind).collect();
+        for kind in [RoadKind::Rail, RoadKind::Street] {
+            assert_eq!(kinds.iter().filter(|k| **k == kind).count(), 2, "{off} m beside it: {kind:?} goes on on both sides: {kinds:?}");
+        }
+    }
+}
+
+/// [r47-small] A footpath that turns right on a track crosses it there, like a street:
+/// it went over the rails without a crossing.
+#[test]
+fn a_footpath_with_a_point_on_a_track_crosses_it_there() {
+    for off in [0.0f32, 0.3] {
+        let mut net = RoadNetwork::default();
+        net.add_polyline_kind(&[Vec2::new(-100.0, 0.0), Vec2::new(100.0, 0.0)], 1, 1, RoadKind::Rail);
+        net.add_polyline_kind(&[Vec2::new(-30.0, 40.0), Vec2::new(0.0, off), Vec2::new(35.0, -30.0)], 0, 0, RoadKind::Path);
+        let crossing = net.node_near(Vec2::new(0.0, off), 0.5).expect("the path's point");
+        let kinds: Vec<RoadKind> = net.neighbors(crossing).map(|(_, s)| net.segment(s).kind).collect();
+        for kind in [RoadKind::Rail, RoadKind::Path] {
+            assert_eq!(kinds.iter().filter(|k| **k == kind).count(), 2, "{off} m beside it: {kind:?} goes on on both sides: {kinds:?}");
+        }
+    }
+}
+
+/// [r47-small] Two ways cross where their lines do, at one node with two pieces of each, and
+/// neither bends for it, wherever their own points lie (a curve has one every few meters).
+/// The crossing went to the nearest point of either: tracks kinked by up to 45 degrees,
+/// there was none where a point lay right on the other line, and a street across another's
+/// curve made two junctions a few meters apart.
+#[test]
+fn ways_cross_where_their_lines_do() {
+    use RoadKind::{Path, Rail, Street};
+    // Through the middle at `angle` degrees: a point every `step` meters, the one before it
+    // `back` away, turning by `bend` degrees at each; and straight on for a while.
+    let line = |angle: f32, (_, step, bend): (RoadKind, f32, f32), back: f32| -> Vec<Vec2> {
+        let dir = |k: i32| Vec2::from_angle((angle + bend * k as f32).to_radians());
+        let mut pts = vec![dir(0) * -back];
+        for k in 1..6 {
+            pts.insert(0, pts[0] - dir(-k) * if k == 5 { 40.0 } else { step });
+            pts.push(pts[pts.len() - 1] + dir(k - 1) * if k == 5 { 40.0 } else { step });
+        }
+        pts
+    };
+    let off = |p: Vec2, l: &[Vec2]| crate::geom::distance_to_polyline(p, l);
+    for (first, second) in [
+        ((Rail, 6.0, 1.0), (Street, 5.5, 8.0)),
+        ((Street, 5.5, 8.0), (Rail, 6.0, -1.0)),
+        ((Rail, 6.0, 0.0), (Path, 4.0, 12.0)),
+        ((Street, 60.0, 0.0), (Street, 5.5, -8.0)),
+        ((Street, 5.5, 8.0), (Street, 5.5, 8.0)),
+        ((Street, 5.5, -8.0), (Street, 50.0, 0.0)),
+        ((Street, 5.5, 8.0), (Path, 4.0, -12.0)),
+    ] {
+        let mut looked = 0;
+        for k in 0..96 {
+            let (a, b) = (line(0.0, first, first.1 * (k % 8) as f32 / 8.0), line(50.0 + (k * 37 % 80) as f32, second, second.1 * (k * 5 % 12) as f32 / 12.0));
+            // (Not where they meet a second time.)
+            let far = |l: &[Vec2], o: &[Vec2]| (0..300).map(|s| crate::geom::point_along(l, s as f32 * 0.5).0).filter(|p| p.length() > 24.0).all(|p| off(p, o) > 14.0);
+            if !far(&a, &b) || !far(&b, &a) {
+                continue;
+            }
+            looked += 1;
+            let mut net = RoadNetwork::default();
+            for (l, w) in [(&a, first), (&b, second)] {
+                let lanes = (w.0 != Path) as u8;
+                net.add_polyline_kind(l, lanes, lanes, w.0);
+            }
+            let what = format!("{second:?} over {first:?}, place {k}");
+            let x = net.node_near(Vec2::ZERO, 0.02).unwrap_or_else(|| panic!("{what}: no node where they cross"));
+            assert!((0..net.nodes.len() as u32).all(|n| net.neighbors(NodeId(n)).count() <= 2 || NodeId(n) == x), "{what}: a second junction");
+            for (l, w) in [(&a, first), (&b, second)] {
+                // (A point every four meters is more than a way keeps, `MIN_PIECE`: this footpath
+                // keeps every other one, and turns by twice as much at each.)
+                let (more, beside) = if w.0 == Path { (w.2.abs() + 6.0, 0.8) } else { (6.0, 0.5) };
+                let mine = |s: SegmentId| {
+                    let (p, q) = net.segment_points(s);
+                    let m = (p + q) * 0.5;
+                    off(m, l) < off(m, if std::ptr::eq(l, &a) { &b } else { &a })
+                };
+                for n in (0..net.nodes.len() as u32).map(NodeId) {
+                    let own: Vec<SegmentId> = net.neighbors(n).map(|(_, s)| s).filter(|&s| mine(s)).collect();
+                    assert!(n != x || own.len() == 2, "{what}: {w:?} has {} pieces at the crossing", own.len());
+                    if let [s, t] = own[..] {
+                        let turn = (-net.away_dir(s, n).dot(net.away_dir(t, n))).clamp(-1.0, 1.0).acos().to_degrees();
+                        assert!(turn < w.2.abs() + more, "{what}: {w:?} turns by {turn:.0} degrees at {:?}", net.node(n).pos);
+                    }
+                }
+                for p in l {
+                    let (_, _, q) = net.nearest_where(*p, |s| s.kind == w.0).unwrap();
+                    assert!(q.distance(*p) < beside, "{what}: {w:?} runs {:.1} m beside its line at {p:?}", q.distance(*p));
+                }
+            }
+        }
+        assert!(looked > 25, "{second:?} over {first:?}: {looked}");
+    }
+}
+
+/// [r47-small] A street that ends a step short of or behind another crossing it meets that
+/// one where their lines cross: neither bends, and no stub is left.
+#[test]
+fn a_street_laid_past_the_end_of_another_goes_on_straight() {
+    for end in [-3.0f32, 2.0, 4.0] {
+        let mut net = RoadNetwork::default();
+        net.add_polyline(&[Vec2::new(0.0, -90.0), Vec2::new(0.0, end)], 1, 1);
+        net.add_polyline(&[Vec2::new(-80.0, 0.0), Vec2::new(80.0, 0.0)], 1, 1);
+        if end > 0.0 {
+            let x = net.node_near(Vec2::ZERO, 0.02).expect("a node where they cross");
+            assert_eq!(net.neighbors(x).count(), 3, "it ends there, {end} m");
+        }
+        assert!(net.alive_segments().all(|(s, _)| net.segment_points(s).0.y.min(net.segment_points(s).1.y) < -80.0 || net.segment_points(s).0.y == net.segment_points(s).1.y || end < 0.0), "a stub or a bend, {end} m");
+    }
+}
+
 #[test]
 fn a_self_crossing_polyline_splits_itself_at_the_crossing() {
     let mut net = RoadNetwork::default();

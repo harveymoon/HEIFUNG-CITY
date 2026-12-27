@@ -562,7 +562,7 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             // sim has; three rows fitted before), and (F15) the depot bays
             // where the port's own lorries park, between the office and
             // the loading bays.
-            lorry_bays(g, c, Vec2::new(lo.x + w * 0.42, lo.y + 1.5), Vec2::new(hi.x - 6.0, lo.y + d * 0.41 - 1.5), 8, 0.03);
+            quay_bays(g, c, Vec2::new(lo.x + w * 0.42, lo.y + 1.5), Vec2::new(hi.x - 6.0, lo.y + d * 0.41 - 1.5), 8, 0.03);
             bay_row(g, c, Vec2::new(lo.x + 12.0, lo.y + 1.0), Vec2::new(lo.x + w * 0.42 - 0.5, lo.y + 1.1 + BAY_LEN), 0, 6, 0.03);
         } else {
             lorry_bays(g, c, Vec2::new(lo.x + w * 0.42, lo.y + 3.0), Vec2::new(hi.x - 4.0, (lo.y + d * 0.42 - 2.2).min(lo.y + 3.0 + BAY_LEN + 0.5)), 8, 0.03);

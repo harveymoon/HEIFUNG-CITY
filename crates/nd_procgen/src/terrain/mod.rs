@@ -36,6 +36,7 @@ mod retaining;
 /// [r43-surf] Boulders, driftwood and dune grass.
 pub mod shore_props;
 mod water;
+mod way_edges;
 mod works;
 
 pub use docks::*;

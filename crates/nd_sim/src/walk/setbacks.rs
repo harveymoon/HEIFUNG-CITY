@@ -18,10 +18,16 @@ pub(super) fn widest(roads: &RoadNetwork, n: NodeId) -> f32 {
 /// gore, the highway and its slip roads.
 pub fn stop_back(roads: &RoadNetwork, node: NodeId, seg: SegmentId, r: f32) -> f32 {
     let s = roads.segment(seg);
+    // [r47-small] At a level crossing every arm has a stop line of its own, and the radius is
+    // the farthest of them.
+    if let Some(stop) = crate::level_crossing::stop_on(roads, node, seg) {
+        let junction = if roads.street_degree(node) >= 3 { widest(roads, node) + 1.0 } else { 0.0 };
+        return stop.max(junction) - r;
+    }
     if roads.street_degree(node) < 3 || s.fronts_nothing() || roads.ring_of_node(node).is_some() {
         return 0.0;
     }
-    if roads.node(node).segments.iter().any(|&o| roads.segment(o).alive && (roads.segment(o).is_motorway() || roads.segment(o).is_rail())) {
+    if roads.node(node).segments.iter().any(|&o| roads.segment(o).alive && roads.segment(o).is_motorway()) {
         return 0.0;
     }
     // The stop line (`nd_procgen::street_junction::mouths`) stands half a
@@ -51,15 +57,16 @@ pub fn crosswalk_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f
 /// [r46-tables] How far out from junction `node` its street `seg` lies level
 /// with it: past the rounded corners, and past the crosswalk where it has one.
 /// Where just two streets meet, as far as they lie on one another inside a sharp
-/// bend (`bend_reach`).
+/// bend (`bend_reach`). And across a track (`track_reach`).
 pub fn level_reach(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
+    let track = track_reach(roads, node, seg);
     if !is_junction(roads, node) {
-        return bend_reach(roads, node, seg);
+        return bend_reach(roads, node, seg).max(track);
     }
     let corner = widest(roads, node) + CORNER_TANGENT_MAX;
     // (Around a sharp corner the lesser street lies on the greater one.)
     let crosswalk = if roads.ring_of_node(node).is_some() { 0.0 } else { crosswalk_setback(roads, node, seg) + CROSSWALK_HALF };
-    corner.max(crosswalk).min(LEVEL_REACH_MAX)
+    corner.max(crosswalk).max(track).min(LEVEL_REACH_MAX)
 }
 
 /// The farthest a junction's level ground goes, m.
@@ -93,6 +100,22 @@ fn bend_reach(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
     let (a, b) = roads.segment_points(seg);
     let most = (a.distance(b) / 3.0).max(LEVEL_REACH_MAX);
     ((roads.segment(other).half_width() + roads.segment(seg).half_width() * cos) / sin.max(0.05)).clamp(0.0, most)
+}
+
+/// [r47-small] How far from the level crossing at `node` its street `seg` lies level with
+/// the track: past the ballast, which may lie across it at a slant, and past the stop
+/// line. (On a hill it climbed on across the rails: they lay up to 0.8 m deep in the
+/// asphalt on one side and half a meter over it on the other.)
+fn track_reach(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
+    use crate::level_crossing::{rail_dir_at, rail_half_at, stop_on};
+    let s = roads.segment(seg);
+    let (Some(rail), Some(stop)) = (rail_dir_at(roads, node), stop_on(roads, node, seg)) else { return 0.0 };
+    if !s.is_street() || s.fronts_nothing() || s.ring {
+        return 0.0;
+    }
+    let out = roads.away_dir(seg, node);
+    let ballast = (rail_half_at(roads, node) + s.corridor_half_width() * out.dot(rail).abs()) / out.perp_dot(rail).abs().max(0.35);
+    ballast.max(stop + 1.5).min(LEVEL_REACH_MAX)
 }
 
 /// [r40-crossing] (BH40-1) How far from junction `node` the crosswalk

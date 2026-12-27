@@ -138,9 +138,9 @@ pub(super) fn society_items(w: &World) -> Vec<(ChunkKey, u64, Piece)> {
     // [r19-feat3] (QA3-5) Each building's pavement racks, so its bins and
     // bags go where no bikes are locked (the dumpster stood in the shop's
     // loops at Midnight Ramen: both a third of the front along).
-    let mut racks_of: HashMap<BuildingId, Vec<(SVec2, SVec2, f32)>> = HashMap::new();
+    let mut racks_of: HashMap<nd_sim::LotId, Vec<(SVec2, SVec2, f32)>> = HashMap::new();
     for r in w.vehicles.bikes.racks.values() {
-        if let (Some(b), true) = (r.building, r.kind.on_pavement() || r.kind == nd_sim::bike_parking::RackKind::Metro) {
+        if let (Some(b), true) = (r.building.and_then(|b| w.buildings.get(b)).map(|b| b.lot), r.kind.on_pavement()) {
             let half = (r.per_row().min(r.capacity.max(1)) as f32 - 1.0).max(0.0) * 0.5 * nd_sim::bike_parking::SLOT + 0.4;
             racks_of.entry(b).or_default().push((r.pos - r.along * half, r.pos + r.along * half, 0.0));
         }
@@ -164,7 +164,7 @@ pub(super) fn society_items(w: &World) -> Vec<(ChunkKey, u64, Piece)> {
         // (bags reach 2.4 m out, bikes 1.8 m long), else the usual one.
         // [r46-estates] And as far from the way through an estate's gate,
         // which matters more.
-        let racks = racks_of.get(id).map(Vec::as_slice).unwrap_or(&[]);
+        let racks = racks_of.get(&b.lot).map(Vec::as_slice).unwrap_or(&[]);
         let clear = |q: &SVec2| racks.iter().all(|&(a, b, _)| nd_sim::roads::project_on_segment(*q, a, b).1.distance(*q) > 2.6);
         let mut spots: Vec<SVec2> = [off, -off, len * 0.5 - 1.0, 1.0 - len * 0.5].map(|o| base + along * o).into();
         if spots.iter().any(|q| nd_procgen::street::clear_of(&gates, *q, 2.6)) {

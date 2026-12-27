@@ -240,7 +240,6 @@ impl Traffic {
             let rate = 2.2 * dt * (c.v / 3.0).clamp(0.4, 1.0);
             let step = (plan.target - plan.side).clamp(-rate, rate);
             plan.side += step;
-            plan.slew = step / dt.max(1e-3);
             if plan.mode != OffLawMove::Hazard && plan.side.abs() < 1e-3 {
                 plan.side = 0.0;
             }

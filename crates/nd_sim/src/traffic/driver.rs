@@ -200,9 +200,8 @@ pub enum StuntKind {
     /// Spinning round `centre` with the tail out; `dir` +1 or -1.
     Donut { centre: Vec2, radius: f32, dir: f32 },
     /// [scene] A slow move off the lanes at work (a tow truck against a
-    /// one-way street, or turning round): to `to` at `speed`, then on along
-    /// `DriveState::path`, and at the end round to face `face`
-    /// (`traffic/scene.rs`).
+    /// one-way street, or turning round): along `DriveState::path` and to
+    /// `to` at `speed`, and there round to face `face` (`traffic/stunt.rs`).
     Manoeuvre { to: Vec2, face: f32, speed: f32 },
 }
 
@@ -239,10 +238,30 @@ pub struct DriveState {
     /// that has just merged or changed lanes is not yet "following".
     pub lane: Option<LaneId>,
     pub on_lane: f32,
+    /// [r47-small] How far (m) to the side of its lane it was after the last substep, and how
+    /// far (rad) it points off along the lane: a vehicle points the way it goes.
+    #[serde(skip)]
+    pub(super) side: Option<f32>,
+    #[serde(skip)]
+    pub(super) slant: f32,
+    /// [r47-small] It keeps to the side for a siren right now (`Traffic::sirens`).
+    #[serde(skip)]
+    pub(super) makes_way: bool,
+    /// [r47-small] The free place at the curb it is about to roll into: the lane, and where its
+    /// front will stand (`Car::rolls_in`).
+    #[serde(skip)]
+    pub(super) place: Option<(LaneId, f32)>,
+    /// [r47-small] How far to the side of its way it is by now on the way in to that place (m).
+    #[serde(skip)]
+    pub(super) rolled: f32,
     /// Poses at the end of every physics substep of the last tick, the
-    /// tick's start first, for drawing the car along its real path.
+    /// tick's start first, for drawing the car along its real path. [r47-small]
+    /// Before them the last `wake` ones of the way that led there: a body swings
+    /// around a corner behind its nose, from one step into the next.
     #[serde(skip)]
     pub poses: Vec<(Vec2, f32)>,
+    #[serde(skip)]
+    pub wake: usize,
     /// [rage] The drive under way: the tick it set off and the minutes the
     /// route should have taken, judged at departure (0: not timed yet;
     /// `World::step_rage` times every car the tick after it appears).
@@ -285,8 +304,8 @@ pub struct DriveState {
     /// off-law moves (`traffic/siren.rs`) round the queue in its way, but
     /// not run red lights. Set by the world every tick.
     pub recovering: bool,
-    /// [scene] The waypoints of a manoeuvre still to come after the one
-    /// it is driving to (`StuntKind::Manoeuvre`).
+    /// [scene] What one off the lanes still goes by on the way to its
+    /// place (`StuntKind`).
     pub path: Vec<Vec2>,
     /// [scene] Sideways ease (m, + right) round a scene at the roadside
     /// (`traffic/scene.rs`), drawn on top of the lane.
@@ -295,6 +314,27 @@ pub struct DriveState {
     /// [r23-roads] (GAP-6) The road lane at whose end the car last stood
     /// still: a stop sign there has been obeyed.
     pub stopped_at: Option<LaneId>,
+}
+
+/// [r47-small] How many poses of its way so far a vehicle keeps as a step begins:
+/// eight seconds of it, and the longest trailer lies straight behind that.
+const WAKE: usize = 16;
+
+impl DriveState {
+    /// [r47-small] A step begins, with the car at `here`.
+    pub(super) fn sets_out(&mut self, here: (Vec2, f32)) {
+        // Where its way so far has led it; or something has moved it.
+        let goes_on = self.stunt.is_none() && self.poses.pop().is_some_and(|last| last.0.distance(here.0) < 0.1);
+        let past = if goes_on { self.poses.len().saturating_sub(WAKE) } else { self.poses.len() };
+        self.poses.drain(..past);
+        self.wake = self.poses.len();
+        self.poses.push(here);
+    }
+
+    /// The poses of the last step, its start first.
+    pub fn last_step(&self) -> &[(Vec2, f32)] {
+        &self.poses[self.wake.min(self.poses.len())..]
+    }
 }
 
 /// [rage] How angry (`0..1`) a driver gets `elapsed` minutes into a drive

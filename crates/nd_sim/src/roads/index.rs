@@ -12,7 +12,7 @@ const NODE_CELL: f32 = 16.0;
 const MAX_CELLS: i64 = 4096;
 
 /// Nodes by grid cell, kept up to date as nodes are added
-/// (`RoadNetwork::push_node`); node positions never change once laid.
+/// (`RoadNetwork::push_node`); one that moves (`RoadNetwork::slide`) drops the grid.
 #[derive(Clone, Debug, Default)]
 pub(super) struct NodeGrid {
     cells: crate::hash::FastMap<(i32, i32), Vec<u32>>,

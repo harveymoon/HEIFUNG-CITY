@@ -13,7 +13,7 @@
 //!   lanes to drive slowly against a one-way street for the last stretch
 //!   to its job, or to turn round in the street (a U-turn), with its
 //!   ambers on. It follows a short list of waypoints (`DriveState::path`)
-//!   at a crawl, nose along its way, and turns to face `face` at the last
+//!   at a crawl (`stunt::step_stunt`), and turns to face `face` at the last
 //!   one. The world puts it back on the lanes (`end_stunt`) when it is done.
 
 use super::*;
@@ -129,23 +129,22 @@ impl Traffic {
     }
 
     /// Ease every car's dodge towards what its scene asks (back to the
-    /// lane once past).
+    /// lane once past), as it rolls.
     pub(super) fn ease_dodge(car: &mut Car, want: f32, dt: f32) {
-        let step = DODGE_RATE * dt;
-        let d = want - car.drive.dodge;
-        car.drive.dodge += d.clamp(-step, step);
+        car.drive.dodge += car.eases_over(want - car.drive.dodge, EASES_OVER, DODGE_RATE, dt);
     }
 
     /// Take a vehicle off the lanes for a manoeuvre along `path` (the
     /// first waypoint is driven to first) at `speed`, ending facing `face`.
     pub fn begin_manoeuvre(&mut self, id: CarId, mut path: Vec<Vec2>, face: f32, speed: f32) {
-        if path.is_empty() || !self.cars.contains_key(id) {
+        if !self.cars.contains_key(id) {
             return;
         }
-        let to = path.remove(0);
-        self.begin_stunt(id, StuntKind::Manoeuvre { to, face, speed });
+        let Some(to) = path.pop() else { return };
+        let kind = StuntKind::Manoeuvre { to, face, speed };
+        self.begin_stunt(id, kind);
         let c = &mut self.cars[id];
-        c.drive.path = path;
+        c.drive.path = stunt::way_in(kind, (c.pos, c.heading), c.length() * 0.5, &path);
         c.v = 0.0;
     }
 
@@ -158,31 +157,4 @@ impl Traffic {
     pub fn in_manoeuvre(&self, id: CarId) -> bool {
         self.cars.get(id).is_some_and(|c| matches!(c.drive.stunt, Some(Stunt { kind: StuntKind::Manoeuvre { .. }, .. })))
     }
-}
-
-/// One substep of a manoeuvre: on to the waypoint at its speed (the next
-/// from `path` once there), then round to face. Returns the new pose and
-/// the speed.
-pub(super) fn step_manoeuvre(st: &mut Stunt, path: &mut Vec<Vec2>, pos: Vec2, heading: f32, dt: f32) -> (Vec2, f32, f32) {
-    let StuntKind::Manoeuvre { to, face, speed } = st.kind else { return (pos, heading, 0.0) };
-    if st.settled {
-        return (pos, lerp_angle(heading, face, (dt * 1.2).min(1.0)), 0.0);
-    }
-    let d = to - pos;
-    let len = d.length();
-    if len < 0.3 {
-        match (!path.is_empty()).then(|| path.remove(0)) {
-            Some(next) => st.kind = StuntKind::Manoeuvre { to: next, face, speed },
-            None => st.settled = true,
-        }
-        return (to, heading, 0.0);
-    }
-    let dir = d / len;
-    let want = dir.y.atan2(dir.x);
-    // Slow while the nose is still coming round.
-    let off = crate::geom::wrap_angle(want - heading).abs();
-    let turn = (1.0 - off / std::f32::consts::PI).max(0.3);
-    let v = speed * turn;
-    let step = (v * dt).min(len);
-    (pos + dir * step, lerp_angle(heading, want, (dt * 1.6).min(1.0)), v)
 }

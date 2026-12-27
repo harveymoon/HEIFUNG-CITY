@@ -135,8 +135,13 @@ const CLEAR_PUSH: f32 = 0.3;
 /// How fast a vessel eases back onto its own line once the water is clear,
 /// metres a tick.
 const CLEAR_EASE: f32 = 1.5;
+/// [r47-small] And one under way, as a share of its run: a ferry that went 50 m around a
+/// moored freighter was still 38 m off its line when it came in to its pier.
+const EASE_UNDER_WAY: f32 = 0.15;
 /// Rounds of pushing apart in one tick.
 const CLEAR_ROUNDS: usize = 24;
+/// [r47-small] How far around its own place a hull looks for free water, meters.
+const ASIDE: [f32; 13] = [1.5, 3.0, 4.5, 6.0, 8.0, 10.0, 13.0, 16.0, 20.0, 25.0, 31.0, 38.0, 46.0];
 
 /// The moments of a tick the keep-clear pass looks at (1.0: now; past it:
 /// where a vessel under way will be, so it starts giving way in time).
@@ -158,23 +163,22 @@ struct Body {
     weight: u8,
     /// Lying still (moored, docked, hove to).
     pinned: bool,
+    /// Moves over to its new place a little at each moment, as it is drawn doing; else
+    /// it lies there from the start.
+    slides: bool,
     /// A ship easing in to or out of its berth: moored small craft make
     /// room for it, not it for them.
     berthing: bool,
-    /// Metres of water it keeps between its middle and the shore.
-    shore: f32,
     /// How far it runs this tick.
     run: f32,
 }
 
 impl Body {
     fn new(id: HullId, at: impl Fn(f32) -> (Vec2, Vec2), size: (f32, f32), clear: [Vec2; 2], weight: u8, berthing: bool) -> Body {
-        let (p0, p1) = (at(0.0).0, at(1.0));
-        let mut line = [p1; 10];
-        for (k, f) in CLEAR_AT.iter().enumerate() {
-            line[k] = if *f <= 1.0 { at(*f) } else { (p1.0 + (p1.0 - p0) * (*f - 1.0), p1.1) };
-        }
-        Body { id, line, len: size.0, beam: size.1, prev_off: clear[1], off: clear[1], weight, pinned: p0.distance_squared(p1.0) < 1e-4, berthing, shore: 0.0, run: p0.distance(p1.0) }
+        // (Past now it goes on along its own way: straight on, a ferry that turns into its
+        // pier would run into whatever lies behind it.)
+        let (p0, p1, line) = (at(0.0).0, at(1.0).0, CLEAR_AT.map(at));
+        Body { id, line, len: size.0, beam: size.1, prev_off: clear[1], off: clear[1], weight, pinned: p0.distance_squared(p1) < 1e-4, slides: false, berthing, run: p0.distance(p1) }
     }
 
     /// Where it lies now on its own line.
@@ -182,11 +186,14 @@ impl Body {
         self.line[7].0
     }
 
-    /// Its hull at moment `k` of `CLEAR_AT`: one lying still is where it
-    /// lies now, one under way slides from where it was drawn to there.
+    /// How far off its line it lies at moment `k` of `CLEAR_AT`.
+    fn off_at(&self, k: usize) -> Vec2 {
+        if self.slides { self.prev_off.lerp(self.off, CLEAR_AT[k].min(1.0)) } else { self.off }
+    }
+
+    /// Its hull at moment `k` of `CLEAR_AT`.
     fn hull(&self, k: usize) -> Hull {
-        let off = if self.pinned { self.off } else { self.prev_off.lerp(self.off, CLEAR_AT[k].min(1.0)) };
-        Hull { id: self.id, at: self.line[k].0 + off, dir: self.line[k].1, len: self.len, beam: self.beam, moving: !self.pinned, what: "" }
+        Hull { id: self.id, at: self.line[k].0 + self.off_at(k), dir: self.line[k].1, len: self.len, beam: self.beam, moving: !self.pinned, what: "" }
     }
 
     /// Could the two touch this tick at all (a quick look before the real one)?
@@ -202,10 +209,30 @@ impl Body {
         }
         (0..CLEAR_AT.len()).find(|&k| self.hull(k).overlaps(&o.hull(k), pad))
     }
+
+    /// Does it lie on water all along its run this tick? Under bow, middle and stern as
+    /// much as its own line has there, up to its beam (while it slides over, any).
+    fn afloat(&self, land: &crate::landscape::Landscape) -> bool {
+        let water = |p: Vec2| -land.water_distance(p);
+        (if self.pinned && !self.slides { 7 } else { 0 }..8).all(|k| {
+            let ((at, dir), off) = (self.line[k], self.off_at(k));
+            let room = if self.slides && k < 7 { 0.0 } else { self.beam * 0.5 + 1.0 };
+            land.is_water(at + off)
+                && [-0.45, 0.0, 0.45].iter().all(|e| {
+                    let own = at + dir * (self.len * e);
+                    water(own + off) >= water(own).clamp(0.0, room) - 0.05
+                })
+        })
+    }
+
+    /// Does it keep clear of every other hull, itself number `m` of `bodies`?
+    fn clear_of(&self, bodies: &[Body], m: usize, pad: f32) -> bool {
+        bodies.iter().enumerate().all(|(j, o)| j == m || self.touch(o, pad).is_none())
+    }
 }
 
 /// The ways to move hull `a` clear of `b` (each grown by `pad`): along each
-/// side of each rectangle, shortest first; empty when they are clear.
+/// side of each rectangle; empty when they are clear.
 fn ways_clear(a: &Hull, b: &Hull, pad: f32, more: f32) -> Vec<Vec2> {
     if !a.overlaps(b, pad) {
         return Vec::new();
@@ -222,15 +249,40 @@ fn ways_clear(a: &Hull, b: &Hull, pad: f32, more: f32) -> Vec<Vec2> {
         out.push(n * (reach - along));
         out.push(-n * (reach + along));
     }
-    out.sort_by(|x, y| x.length_squared().total_cmp(&y.length_squared()));
     out
+}
+
+/// [r47-small] Hull `m` at the nearest place where it lies on water all along its run and
+/// touches no other hull: some way `ways` from where it lies, or anywhere around its own
+/// place. Near its own line, twice as much near where it lay last tick, and rather one it
+/// can slide over to than one where it could only be at once. (A hull looked only along its
+/// own sides and the other's, up to 3.5 times as far as it took, and passed on from one to
+/// the next it could end 90 m away.)
+fn free_water(bodies: &[Body], m: usize, land: &crate::landscape::Landscape, ways: &[Vec2]) -> Option<Body> {
+    let me = &bodies[m];
+    let ahead = me.line[7].1;
+    let around = ASIDE.iter().flat_map(|r| (0..16).map(move |k| Vec2::from_angle(k as f32 * std::f32::consts::TAU / 16.0).rotate(ahead) * *r));
+    let mut places: Vec<(f32, Vec2, bool)> = [Vec2::ZERO, me.prev_off]
+        .into_iter()
+        .chain(ways.iter().map(|w| me.off + *w))
+        .chain(around)
+        .flat_map(|off| {
+            let (far, over) = (off.length(), off.distance(me.prev_off));
+            [(far + 2.0 * over, off, true), (far + 4.0 * over + 4.0, off, false)]
+        })
+        .collect();
+    places.sort_by(|a, b| a.0.total_cmp(&b.0));
+    places.into_iter().map(|(_, off, slides)| Body { off, slides, ..me.clone() }).find(|t| t.afloat(land) && t.clear_of(bodies, m, CLEAR_PAD))
 }
 
 impl World {
     /// [r25-flagsb] (PT30-14) Keep every hull clear of every other, moving
     /// or moored: where two would touch, the lighter one (or the one under
     /// way, round one lying still) lies off its own line by as much as it
-    /// takes, and eases back when the water is clear. Only where the hulls
+    /// takes, and eases back when the water is clear. ([r47-small] By no more: one
+    /// touched early in the tick was sent up to eight times as far, because it was
+    /// still on its way over then. In the island city ferries were 290 m off their
+    /// line, on the beach among the bathers.) Only where the hulls
     /// are drawn moves (`Ship::drawn`, `Boat::drawn`, `Fleet::boat_drawn`);
     /// their trips, times and loads are untouched, so nothing waits and
     /// nothing is late for it.
@@ -267,14 +319,6 @@ impl World {
             return;
         }
         let land = &self.landscape;
-        for b in &mut bodies {
-            // As much water under it as its own line has, up to its beam.
-            b.shore = (-land.water_distance(b.base())).clamp(0.0, b.beam * 0.5 + 1.0);
-        }
-        let wet = |b: &Body, off: Vec2| {
-            let p = b.base() + off;
-            land.is_water(p) && -land.water_distance(p) >= b.shore - 0.05
-        };
         // Ease back toward its own line where that keeps it clear.
         for i in 0..bodies.len() {
             let was = bodies[i].off;
@@ -283,10 +327,17 @@ impl World {
                 bodies[i].off = Vec2::ZERO;
                 continue;
             }
-            bodies[i].off = if d <= CLEAR_EASE { Vec2::ZERO } else { was * ((d - CLEAR_EASE) / d) };
-            let free = bodies.iter().enumerate().all(|(j, o)| j == i || bodies[i].touch(o, CLEAR_PAD + CLEAR_PUSH).is_none());
-            if !free {
-                bodies[i].off = was;
+            let ease = CLEAR_EASE.max(bodies[i].run * EASE_UNDER_WAY);
+            let back = Body { off: if d <= ease { Vec2::ZERO } else { was * ((d - ease) / d) }, slides: true, ..bodies[i].clone() };
+            if back.clear_of(&bodies, i, CLEAR_PAD + CLEAR_PUSH) {
+                bodies[i] = back;
+            }
+            // (Its own way leads in to its pier, and with it so far aside it would be
+            // carried ashore.)
+            if !bodies[i].afloat(land) {
+                if let Some(there) = free_water(&bodies, i, land, &[]) {
+                    bodies[i] = there;
+                }
             }
         }
         for round in 0..CLEAR_ROUNDS {
@@ -309,37 +360,21 @@ impl World {
                     };
                     let second = if first == i { j } else { i };
                     // Where the one giving way goes: the nearest place
-                    // clear of every hull with water under it (further off
-                    // in a crowded dock), the other one if it has none;
-                    // failing that the nearest water, and the pass comes
-                    // back to whoever it then lies on; and late in the pass,
-                    // clear of the other hull comes before the water.
-                    let place = |bodies: &[Body], m: usize, o: usize, need_wet: bool, need_free: bool| -> Option<Vec2> {
+                    // clear of every hull with water under it, the other
+                    // one if it has none; failing that the nearest water,
+                    // and the pass comes back to whoever it then lies on;
+                    // and late in the pass, clear of the other hull comes
+                    // before the water.
+                    let place = |bodies: &[Body], m: usize, o: usize, need_wet: bool, need_free: bool| -> Option<Body> {
                         let k = bodies[m].touch(&bodies[o], CLEAR_PAD)?;
-                        // (Under way it is only part of the way over to its
-                        // new place at that moment: so much the further.)
-                        let scale = if bodies[m].pinned { 1.0 } else { 1.0 / CLEAR_AT[k].min(1.0) };
-                        let ways = ways_clear(&bodies[m].hull(k), &bodies[o].hull(k), CLEAR_PAD, CLEAR_PUSH);
-                        for more in [1.0, 2.0, 3.5] {
-                            for w in &ways {
-                                let off = bodies[m].off + *w * scale * more;
-                                if need_wet && !wet(&bodies[m], off) {
-                                    continue;
-                                }
-                                if need_free {
-                                    let mut t = bodies[m].clone();
-                                    t.off = off;
-                                    if !bodies.iter().enumerate().all(|(j, x)| j == m || t.touch(x, CLEAR_PAD).is_none()) {
-                                        continue;
-                                    }
-                                }
-                                return Some(off);
-                            }
-                            if !need_free {
-                                break;
-                            }
+                        let mut ways = ways_clear(&bodies[m].hull(k), &bodies[o].hull(k), CLEAR_PAD, CLEAR_PUSH);
+                        if need_wet && need_free {
+                            return free_water(bodies, m, land, &ways);
                         }
-                        None
+                        ways.sort_by(|x, y| x.length_squared().total_cmp(&y.length_squared()));
+                        ways.into_iter()
+                            .map(|w| Body { off: bodies[m].off + w, slides: false, ..bodies[m].clone() })
+                            .find(|t| (!need_wet || t.afloat(land)) && (!need_free || t.clear_of(bodies, m, CLEAR_PAD)))
                     };
                     let late = round >= CLEAR_ROUNDS / 2;
                     let tries: [(usize, usize, bool, bool); 6] = [(first, second, true, true), (second, first, true, true), (first, second, true, false), (second, first, true, false), (first, second, false, true), (first, second, false, false)];
@@ -347,8 +382,8 @@ impl World {
                         if n >= 4 && !late {
                             break;
                         }
-                        if let Some(off) = place(&bodies, m, o, need_wet, need_free) {
-                            bodies[m].off = off;
+                        if let Some(there) = place(&bodies, m, o, need_wet, need_free) {
+                            bodies[m] = there;
                             break;
                         }
                     }
@@ -368,34 +403,19 @@ impl World {
                 }
             }
         }
-        // One lying still slides over to its new place where that is clear
-        // all the way; else (home from a trip and turned to its berth, new
-        // at a quay on top of another) it is there at once.
-        // (Twice: one that goes over at once may now be in the way of
-        // another's slide.)
-        for _ in 0..2 {
-            let drawn: Vec<Body> = bodies
-                .iter()
-                .map(|b| {
-                    let mut d = b.clone();
-                    if b.pinned && b.prev_off != b.off {
-                        d.pinned = false;
-                        d.run = (b.off - b.prev_off).length();
-                    }
-                    d
-                })
-                .collect();
-            for i in 0..bodies.len() {
-                if !bodies[i].pinned || bodies[i].prev_off == bodies[i].off {
-                    continue;
-                }
-                if drawn.iter().enumerate().any(|(j, o)| j != i && drawn[i].touch(o, 0.3).is_some()) {
-                    bodies[i].prev_off = bodies[i].off;
+        // Each slides over to its new place where that is clear all the way;
+        // else (home from a trip and turned to its berth, new at a quay on top
+        // of another, touched as the tick begins) it is there at once.
+        for i in 0..bodies.len() {
+            if !bodies[i].slides && bodies[i].prev_off != bodies[i].off {
+                let over = Body { slides: true, ..bodies[i].clone() };
+                if over.afloat(land) && over.clear_of(&bodies, i, 0.3) {
+                    bodies[i] = over;
                 }
             }
         }
         for b in bodies {
-            let clear = [b.prev_off, b.off];
+            let clear = [if b.slides { b.prev_off } else { b.off }, b.off];
             match b.id {
                 HullId::Ship(id) => self.ports.ships[id].clear = clear,
                 HullId::Boat(id) => self.boats.boats[id].clear = clear,

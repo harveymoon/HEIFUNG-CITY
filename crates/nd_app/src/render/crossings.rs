@@ -62,7 +62,7 @@ fn key(w: &World) -> u64 {
             a.segment.hash(&mut h);
             a.lanes_in.hash(&mut h);
             a.lanes_out.hash(&mut h);
-            a.stop.to_bits().hash(&mut h);
+            [a.stop, a.line.x, a.line.y].map(f32::to_bits).hash(&mut h);
         }
     }
     h.finish()

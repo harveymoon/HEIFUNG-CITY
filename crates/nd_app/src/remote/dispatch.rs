@@ -1574,16 +1574,19 @@ mod dispatch_tests {
         // one (wreck a moving car if the run has none), not whichever car
         // comes first (which depends on the run).
         // [r29-cycling] A private car (a bus, a lorry or a siren only scrapes
-        // and leaves no wreck), and another if that one drove on.
-        for _ in 0..10 {
+        // and leaves no wreck), and another if that one drove on. [r47-small]
+        // (By night it may take a while until somebody drives.)
+        for _ in 0..600 {
             {
                 let mut sim = app.world_mut().resource_mut::<Sim>();
                 let w = &mut sim.world;
                 if !w.driving.wrecks.is_empty() {
                     break;
                 }
-                let moving = w.traffic.cars.iter().filter(|(_, c)| c.v > 3.0 && !c.crashed() && c.owned.is_some() && c.bus.is_none() && c.cargo.is_none() && !c.siren).map(|(id, _)| id).next().expect("a car on the move");
-                w.traffic.crash(vec![moving], nd_sim::traffic::CrashCause::OffRoad, 30.0);
+                let moving = w.traffic.cars.iter().filter(|(_, c)| c.v > 3.0 && !c.crashed() && c.owned.is_some() && c.bus.is_none() && c.cargo.is_none() && !c.siren).map(|(id, _)| id).next();
+                if let Some(id) = moving {
+                    w.traffic.crash(vec![id], nd_sim::traffic::CrashCause::OffRoad, 30.0);
+                }
             }
             send(&mut app, json!({ "cmd": "step", "ticks": 1 }));
         }

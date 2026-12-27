@@ -181,6 +181,8 @@ const ADAPT_SECONDS: f32 = 600.0;
 const PASS_MAX_SPEED: f32 = 8.0;
 const CAR_WIDTH: f32 = 1.8;
 const PASS_LATERAL_SPEED: f32 = 1.4;
+/// (One that stands right behind the turner edges out by as much.)
+const PASS_EDGES_OUT: f32 = 0.7;
 const CROSSING_SETBACK: f32 = 3.0;
 /// [rail-crossing] Hardest a driver brakes to stop for a level crossing's
 /// lights; closer than that they go on over.
@@ -250,8 +252,21 @@ const SHORT_LINK: f32 = 60.0;
 const GLIDE_SECONDS: f32 = 3.0;
 const GLIDE_MIN: f32 = 8.0;
 const GLIDE_MAX: f32 = 45.0;
-/// Metres a second a stopped car mid-change still creeps across by.
+/// Metres a second a stopped car mid-change still creeps across by, while it is in the way of
+/// the lane it leaves.
 const GLIDE_CREEP: f32 = 0.8;
+/// [r47-small] A vehicle goes to the side as it rolls, by at most this much of what it goes on
+/// (it steers so far). Slid over on the spot, cars skated sideways in every standing queue.
+const STEERS_ASIDE: f32 = 0.4;
+/// [r47-small] To make room a vehicle steers over within this many meters or so: the steeper the
+/// further it has to go, and straight at the end.
+const EASES_OVER: f32 = 4.0;
+/// [r47-small] ...and so it comes back into the middle of its lane. (Quickly: on its way out from
+/// the curb it has to be clear of the car parked ahead.)
+const COMES_BACK: f32 = 1.5;
+/// [r47-small] One that stands drives over into the lane beside it only with this much room
+/// ahead there, meters.
+const ROOM_TO_STEER: f32 = 5.0;
 /// Hardest braking (m/s per s) a lane change may ask of the changer or of its
 /// new follower; a car stopped at the end of its lane accepts a little more.
 const LC_SAFE_BRAKE: f32 = 3.0;
@@ -260,7 +275,7 @@ const LC_FORCED_BRAKE: f32 = 4.5;
 const OVERTAKE_GAIN: f32 = 0.6;
 /// Seconds after a lane change before the next discretionary one.
 const LC_COOLDOWN: f32 = 4.0;
-/// Sideways speed (m/s) of the drift into the new lane.
+/// Sideways speed (m/s) of the drift back to the middle of the lane, at most.
 const LC_LATERAL_SPEED: f32 = 0.9;
 /// [rage] A way round a full exit is taken only if it is at most this many
 /// metres, or this share of the drive left, longer (whichever is more):
@@ -338,6 +353,17 @@ pub struct DriveIn {
     pub to: Vec2,
     /// Its length, metres (how long the turn in takes).
     pub length: f32,
+}
+
+impl DriveIn {
+    /// [r47-small] Where a vehicle `length` meters long with its front at `from`, at the curb,
+    /// comes to stand as it turns in there and goes `reach` meters across: as far ahead as its
+    /// turning circle takes, so that it goes in square to the street. (It was sent to a place
+    /// right beside it, which no wheel turns to.)
+    pub(crate) fn onto_the_lot(from: Vec2, heading: f32, length: f32, reach: f32) -> Vec2 {
+        let ahead = Vec2::from_angle(heading);
+        from + ahead * (1.3 * length).clamp(6.0, 11.0) + ahead.perp() * reach
+    }
 }
 
 /// [r45-apart] Who is parked along the lanes: from tail to front along each,
@@ -446,6 +472,10 @@ pub struct Traffic {
     /// [r5-drive] Seconds into the current step (the player's prediction).
     #[serde(skip)]
     player_clock: f32,
+    /// [r47-small] Steps taken since the city was loaded: which one the cars'
+    /// poses show (`Car::way`).
+    #[serde(skip)]
+    pub steps: u64,
     /// [r26-lanepaths] Lane path rules a rebuild dropped because the
     /// junction changed under them: (the junction, the street, why); the
     /// world tells the player (`SimEvent::LanePathsDropped`).
@@ -633,9 +663,9 @@ impl Traffic {
             car.prev_pos = car.pos;
             car.prev_heading = car.heading;
             car.age += seconds;
-            car.drive.poses.clear();
-            car.drive.poses.push((car.pos, car.heading));
+            car.drive.sets_out((car.pos, car.heading));
         }
+        self.steps += 1;
         let mut arrived = Vec::new();
         self.player_clock = 0.0;
         let mut demand = Vec::new();

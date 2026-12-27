@@ -121,7 +121,7 @@ impl Traffic {
     pub(super) fn change_ok(&self, id: CarId, target: LaneId, brake: f32) -> Option<f32> {
         let c = &self.cars[id];
         let tl = &self.net.lanes[target as usize];
-        let s = c.s.min(tl.length);
+        let s = self.along(id, target);
         let (leader, follower) = self.neighbours_at(target, s, c.length(), id);
         let acc = match leader {
             Some((l, gap)) => {
@@ -153,26 +153,62 @@ impl Traffic {
         leader.is_none_or(|(_, gap)| gap >= least) && follower.is_none_or(|(f, gap)| gap >= least && self.cars[f].v.powi(2) <= 2.0 * LC_FORCED_BRAKE * gap)
     }
 
+    /// [r47-small] Can car `id` drive over into `target` from where it is? One that stands
+    /// needs a few meters to go on there: it can't slide over on the spot.
+    fn can_steer_over(&self, id: CarId, target: LaneId) -> bool {
+        let c = &self.cars[id];
+        // One change after the other: it is out of the lane it came from first. (On its way
+        // over two lanes it began the second change at once, and hopped into the lane between.)
+        if c.glide_from != 0.0 && self.aside_in(id, target).abs() > LANE_WIDTH + c.clear_of_the_lane_it_left().max(LANE_WIDTH * 0.5) {
+            return false;
+        }
+        let room = ROOM_TO_STEER - c.v * GLIDE_SECONDS;
+        let s = self.along(id, target);
+        room <= 0.0 || self.neighbours_at(target, s, c.length(), id).0.is_none_or(|(l, gap)| gap + self.cars[l].v * GLIDE_SECONDS >= room)
+    }
+
+    /// [r47-small] Where along `target`, a lane beside its own, car `id` is: right beside where it
+    /// is now, and past the end of this piece as far as it has driven. (The lanes of a curve are
+    /// not equally long, and its pieces are shorter than half a second's way: a car changing lanes
+    /// there lost up to six meters and stood still for a moment.)
+    pub(super) fn along(&self, id: CarId, target: LaneId) -> f32 {
+        let c = &self.cars[id];
+        let here = &self.net.lanes[c.route[c.idx] as usize];
+        self.net.lanes[target as usize].project(here.point_at(c.s).0).0 + (c.s - here.length).max(0.0)
+    }
+
+    /// How far (m) car `id` is to the side of the middle of `target`, a lane beside its own.
+    fn aside_in(&self, id: CarId, target: LaneId) -> f32 {
+        let c = &self.cars[id];
+        c.lateral + if self.net.lanes[c.route[c.idx] as usize].right == Some(target) { -LANE_WIDTH } else { LANE_WIDTH }
+    }
+
     /// Move a car into the lane beside it, on its route's next step or on a
     /// new route that starts there.
     pub(super) fn change_lane(&mut self, id: CarId, target: LaneId, new_route: Option<Vec<LaneId>>) {
         let old = self.cars[id].route[self.cars[id].idx];
         self.net.lanes[old as usize].cars.retain(|&c| c != id);
-        let shift = if self.net.lanes[old as usize].right == Some(target) { -LANE_WIDTH } else { LANE_WIDTH };
-        let len = self.net.lanes[target as usize].length;
+        let (s, aside) = (self.along(id, target), self.aside_in(id, target));
         let c = &mut self.cars[id];
         match new_route {
             Some(r) => c.go_by(&self.net, r),
             None => c.idx += 1,
         }
-        c.s = c.s.min(len);
-        c.lateral = (c.lateral + shift).clamp(-1.5 * LANE_WIDTH, 1.5 * LANE_WIDTH);
-        // A glide across, longer the faster the car goes.
+        c.s = s;
+        let was = c.lateral;
+        c.lateral = aside;
+        c.drive.side = c.drive.side.map(|side| side + c.lateral - was);
+        // A glide across, longer the faster the car goes and the further it is over.
         c.glide_from = c.lateral;
-        c.glide_len = (GLIDE_SECONDS * c.v).clamp(GLIDE_MIN, GLIDE_MAX);
+        c.glide_len = (GLIDE_SECONDS * c.v).clamp(GLIDE_MIN, GLIDE_MAX) * (c.lateral.abs() / LANE_WIDTH).max(1.0);
         c.glide_done = 0.0;
         // [driving] Eager drivers change again sooner.
         c.cooldown = LC_COOLDOWN * (1.5 - c.drive.profile.aggression).max(0.3);
+        // [r47-small] A truck that got over only past its gate stops as soon as it can. (It was
+        // set back to the gate, by up to 26 m.)
+        if c.cargo.is_some() && c.bus.is_none() && c.idx + 1 == c.route.len() && c.s_end < s {
+            c.s_end = (s + c.v * c.v / (2.0 * IDM_BRAKE)).min(self.net.lanes[target as usize].length);
+        }
         self.insert_sorted(target, id);
     }
 
@@ -287,8 +323,8 @@ impl Traffic {
                 // [r46-bends] One who has stood there long enough to be let in goes as from the
                 // curb (`pull_out`). (Beside a stream at full speed nobody ever leaves so much room
                 // that no one has to brake hard: they stood there for minutes.)
-                let commits = || forced && c.stuck_at(Rung::LetIn) && self.room_to_commit(self.neighbours_at(target, c.s.min(self.net.lanes[target as usize].length), c.length(), id), IDM_MIN_GAP * 0.5);
-                if self.change_ok(id, target, if forced { LC_FORCED_BRAKE.max(safe_brake) } else { safe_brake }).is_some() || commits() {
+                let commits = || forced && c.stuck_at(Rung::LetIn) && self.room_to_commit(self.neighbours_at(target, self.along(id, target), c.length(), id), IDM_MIN_GAP * 0.5);
+                if self.can_steer_over(id, target) && (self.change_ok(id, target, if forced { LC_FORCED_BRAKE.max(safe_brake) } else { safe_brake }).is_some() || commits()) {
                     self.change_lane(id, target, None);
                 } else if forced && c.stuck_at(Rung::Swap) {
                     self.swap_lanes(id, target);
@@ -316,7 +352,7 @@ impl Traffic {
             let gain = OVERTAKE_GAIN * ((1.2 - aggr) / 0.7).max(0.15);
             let (goal, s_end, s) = (*c.route.last().expect("route[idx] is there"), c.s_end, c.s);
             let old_len = self.net.route_length(&c.route[c.idx..], s);
-            for target in [lane.left, lane.right].into_iter().flatten().filter(|&t| self.may_enter_bus_lane(id, t)) {
+            for target in [lane.left, lane.right].into_iter().flatten().filter(|&t| self.may_enter_bus_lane(id, t) && self.can_steer_over(id, t)) {
                 let Some(acc) = self.change_ok(id, target, safe_brake) else { continue };
                 if acc - acc_here < gain {
                     continue;

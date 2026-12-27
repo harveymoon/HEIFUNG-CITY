@@ -36,6 +36,8 @@ pub(super) struct StreetCtx<'a> {
     /// run, taper path from the node, half widths at its two ends).
     pub(super) tapers: Vec<(NodeId, usize, Vec<Vec2>, f32, f32)>,
     pub(super) cuts: HashMap<u32, Vec<Cut>>,
+    /// [rail-ends] Where trains cross the streets (`rail_path::trains_way`).
+    trains: Vec<KeepClear>,
     /// Each junction's arms with their mouths (`junction::mouths`).
     pub(super) pad_mouths: HashMap<u32, Vec<Mouth>>,
     /// Each ramp's join with a highway: the ramp and where its own strips
@@ -120,6 +122,7 @@ impl<'a> StreetCtx<'a> {
             })
             .collect();
         let cuts = crossing_cuts(roads, inp.midblock);
+        let trains = (0..roads.nodes.len() as u32).flat_map(|i| trains_way(roads, NodeId(i))).collect();
         let pad_mouths: HashMap<u32, Vec<Mouth>> = (0..roads.nodes.len() as u32).filter(|&i| pad_node(roads, NodeId(i))).map(|i| (i, mouths(roads, net, NodeId(i)))).collect();
         let gores: HashMap<u32, (SegmentId, f32)> = (0..roads.nodes.len() as u32)
             .filter_map(|i| {
@@ -164,6 +167,7 @@ impl<'a> StreetCtx<'a> {
             arm_run,
             tapers,
             cuts,
+            trains,
             pad_mouths,
             gores,
             joints,
@@ -1214,7 +1218,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super
     };
     let free = |p: Vec2| !cx.on_carriageway(p, cx.run_z(ri, p));
     // [r19-feat3] (QA3-5) Bike racks near this run: no furniture in them
-    // (a lamp, tree or bin among the parked bikes).
+    // (a lamp, tree or bin among the parked bikes), nor on the tracks.
     let keep: Vec<super::KeepClear> = {
         let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
         for p in walk {
@@ -1222,7 +1226,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super
             hi = hi.max(*p);
         }
         let reach = hw + SIDEWALK + 6.0;
-        cx.inp.keep_clear.iter().copied().filter(|k| k.a.min(k.b).cmpge(lo - reach).all() && k.a.max(k.b).cmple(hi + reach).all()).collect()
+        cx.inp.keep_clear.iter().chain(&cx.trains).copied().filter(|k| k.a.max(k.b).cmpge(lo - reach).all() && k.a.min(k.b).cmple(hi + reach).all()).collect()
     };
     let clear = |p: Vec2, margin: f32| super::clear_of(&keep, p, margin);
     // On that side's pavement, not out on a junction's asphalt where
@@ -1494,7 +1498,14 @@ pub(super) fn draw_node(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd
     // [pt-visual] A footpath over the track, no street.
     if alive.is_empty() && paths_here > 0 && !rails_here.is_empty() {
         let paths: Vec<SegmentId> = node.segments.iter().copied().filter(|&s| roads.segment(s).alive && roads.segment(s).kind == RoadKind::Path).collect();
-        path_rail_crossing(g, pal, roads, node.pos, &paths, &rails_here);
+        let z = cx.node_z(nid);
+        // (A path goes on over the track: the crossing lies within its run, not at the end of one.)
+        let run_of = |arm: SegmentId| {
+            let far = oriented(roads, arm, nid).0;
+            cx.runs.iter().position(|r| r.nodes.windows(2).any(|w| w == [nid, far] || w == [far, nid]))
+        };
+        let on: Vec<(SegmentId, Option<usize>)> = paths.iter().map(|&p| (p, run_of(p))).collect();
+        path_rail_crossing(g, pal, roads, node.pos, &paths, &rails_here, |arm, p| on.iter().find(|o| o.0 == arm).and_then(|o| o.1).map_or(0.0, |ri| cx.run_z(ri, p) - z));
         return;
     }
     if alive.len() == 2 && paths_here > 0 {

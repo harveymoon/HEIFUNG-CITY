@@ -547,7 +547,7 @@ impl World {
             let c = &mut self.traffic.cars[car];
             c.model = model;
             c.errand = Errand::FoodTruck(id);
-            c.lateral = c.lateral.max(2.0);
+            c.comes_from(2.0);
         }
         // The crew gets in (from home, or back from wherever they were).
         if self.citizens[crew].inside.is_some() || !matches!(self.citizens[crew].activity, Activity::Riding { .. } | Activity::Idle) {
@@ -769,7 +769,7 @@ impl World {
             let c = &mut self.traffic.cars[car];
             c.model = model;
             c.errand = Errand::FoodTruck(id);
-            c.lateral = c.lateral.max(p.pos.distance(c.pos).min(2.6));
+            c.comes_from(p.pos.distance(c.pos).min(2.6));
         }
         if let Some(c) = crew.and_then(|c| self.citizens.get_mut(c)).filter(|c| matches!(c.activity, Activity::Idle)) {
             c.activity = Activity::Riding { bus: car };

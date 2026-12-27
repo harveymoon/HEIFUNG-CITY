@@ -269,7 +269,7 @@ impl RoadCar {
 
 /// `f` (0..1) of the way along `way` (points, each with the leg that leads
 /// to it), facing along it; `still` when it goes nowhere.
-fn along(way: &[(SVec2, usize)], f: f32, still: f32) -> DrawnAt {
+pub(crate) fn along(way: &[(SVec2, usize)], f: f32, still: f32) -> DrawnAt {
     let total: f32 = way.windows(2).map(|w| w[0].0.distance(w[1].0)).sum();
     let s = total * f.clamp(0.0, 1.0);
     let (pos, leg) = point_at(way, s);
@@ -278,10 +278,10 @@ fn along(way: &[(SVec2, usize)], f: f32, still: f32) -> DrawnAt {
 }
 
 /// [r18-motion] `pts` with each turn rounded (a quadratic curve from
-/// `CORNER_R` before the turn to as far after, less where a leg is short:
+/// `reach` before the turn to as far after, less where a leg is short:
 /// at most half of each leg, so the ends stay where they are and a tick
 /// meets the next where it left off).
-pub fn round_corners(pts: &[SVec2]) -> Vec<SVec2> {
+pub fn round_corners(pts: &[SVec2], reach: f32) -> Vec<SVec2> {
     if pts.len() < 3 {
         return pts.to_vec();
     }
@@ -298,7 +298,7 @@ pub fn round_corners(pts: &[SVec2]) -> Vec<SVec2> {
             out.push(v);
             continue;
         }
-        let r = CORNER_R.min(la * 0.5).min(lb * 0.5);
+        let r = reach.min(la * 0.5).min(lb * 0.5);
         let (p0, p2) = (v - da * r, v + db * r);
         for k in 0..=CORNER_STEPS {
             let t = k as f32 / CORNER_STEPS as f32;
@@ -362,7 +362,7 @@ fn point_at(way: &[(SVec2, usize)], s: f32) -> (SVec2, usize) {
 fn ride_pose(c: &Citizen, f: f32) -> Option<DrawnAt> {
     let Activity::Traveling { idx, .. } = &c.activity else { return None };
     let ridden = ridden(c)?;
-    let way: Vec<(SVec2, usize)> = round_corners(&ridden).into_iter().map(|p| (p, 0)).collect();
+    let way: Vec<(SVec2, usize)> = round_corners(&ridden, CORNER_R).into_iter().map(|p| (p, 0)).collect();
     if way.windows(2).map(|w| w[0].0.distance(w[1].0)).sum::<f32>() < 1e-3 {
         return None;
     }

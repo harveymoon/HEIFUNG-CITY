@@ -66,7 +66,7 @@ fn a_long_truck_does_not_queue_behind_itself() {
 }
 
 /// The line of a street around these corners, as the road tool lays it.
-fn curved(corners: &[Vec2], lanes: u8) -> Vec<Vec2> {
+pub(super) fn curved(corners: &[Vec2], lanes: u8) -> Vec<Vec2> {
     let spec = crate::roads::WaySpec::new(crate::roads::RoadKind::Street, lanes, lanes, None);
     crate::roads::around_corners(&crate::roads::Drawn { points: corners, ..Default::default() }, spec).points
 }

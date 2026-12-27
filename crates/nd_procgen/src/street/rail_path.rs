@@ -13,11 +13,27 @@ pub(super) fn railway(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, run:
     // over the asphalt and the kerbs, standing 0.3 m proud of the road.
     // [pt-visual] The same where only a footpath crosses: the track stops at
     // the path's edges and `path_rail_crossing` lays the rails over it.
-    let half = roads.segment(run.first).half_width();
-    let (t0, t1) = (crossing_reach(roads, run.start_node, points, true, half), crossing_reach(roads, run.end_node, points, false, half));
+    // [rail-ends] Square where all of it is clear of the street, and from
+    // there on to the back of the sidewalks, which may lie across it at a slant.
+    let (seg, tracks) = (roads.segment(run.first), track_offsets(roads, run.first));
+    let half = seg.half_width();
+    let ends = [(run.start_node, true), (run.end_node, false)].map(|(node, start)| TrackEnd::at_street(roads, node, points, start, half));
+    let [t0, t1] = ends.each_ref().map(|e| e.as_ref().map_or(0.0, |e| e.square));
+    let bed = if seg.tracks() == 2 { half * 2.0 } else { RAIL_HALF_WIDTH * 2.0 };
+    let len = path_length(points);
+    if t0 + t1 > 0.0 && len - t0 - t1 < 1.0 {
+        // (Two streets so near each other that no part of it is square.)
+        let from = |v: f32| ends[0].as_ref().map_or(0.0, |e| e.clear(v));
+        let to = |v: f32| len - ends[1].as_ref().map_or(0.0, |e| e.clear(-v));
+        crate::buildings::parts::railway_slanted(g, pal, &|s, v| beside(points, s, v), bed, &tracks, &from, &to);
+        return;
+    }
+    for e in ends.iter().flatten() {
+        crate::buildings::parts::railway_slanted(g, pal, &|s, v| beside(&e.line, s, v), bed, &tracks, &|v| e.clear(v), &|_| e.square);
+    }
     let pts = if t0 == 0.0 && t1 == 0.0 { points.to_vec() } else { trim(points, t0, t1) };
-    if roads.segment(run.first).tracks() == 2 {
-        crate::buildings::parts::railway_double_track_bent(g, pal, &pts, half * 2.0, nd_sim::roads::TRACK_SPACING, &roads.rail_bends);
+    if tracks.len() == 2 {
+        crate::buildings::parts::railway_double_track_bent(g, pal, &pts, bed, nd_sim::roads::TRACK_SPACING, &roads.rail_bends);
         return;
     }
     let mut pts = pts;
@@ -30,7 +46,90 @@ pub(super) fn railway(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, run:
         pts = nd_sim::rail::onto_near_track(roads, run.end_node, &pts, run.points[k - 1].distance(run.points[k - 2]));
         pts.reverse();
     }
-    railway_track(g, pal, &pts, RAIL_HALF_WIDTH * 2.0);
+    railway_track(g, pal, &pts, bed);
+}
+
+/// The place `s` meters along `line` and `v` to its right, turning with it
+/// little by little.
+fn beside(line: &[Vec2], s: f32, v: f32) -> Vec2 {
+    let d = point_along(line, s + 1.0).0 - point_along(line, s - 1.0).0;
+    point_along(line, s).0 + d.normalize_or_zero().perp() * v
+}
+
+/// [rail-ends] The end of a track in the middle of the streets that cross it.
+/// (All of it was cut square, where its bed cleared the sidewalks: at a slant
+/// up to 15 m of grass lay between the rails and the road.)
+struct TrackEnd {
+    /// The track from the crossing on.
+    line: Vec<Vec2>,
+    /// The pieces of the streets there, and how far from their middle the back
+    /// of their sidewalks is.
+    streets: Vec<(Vec2, Vec2, f32)>,
+    /// How far along it at most a street is looked for.
+    most: f32,
+    /// From here on the whole width of the bed is clear of them.
+    square: f32,
+}
+
+impl TrackEnd {
+    /// The end at `node` (the start or the end) of a track along `points` whose
+    /// bed is `half` wide on either side; `None` where no street meets it.
+    fn at_street(roads: &RoadNetwork, node: NodeId, points: &[Vec2], start: bool, half: f32) -> Option<TrackEnd> {
+        if roads.street_degree(node) == 0 || points.len() < 2 {
+            return None;
+        }
+        let line: Vec<Vec2> = if start { points.to_vec() } else { points.iter().rev().copied().collect() };
+        let mut streets = Vec::new();
+        for first in roads.streets_at(node) {
+            // (A curve is laid in short pieces: on over the joints.)
+            let (mut n, mut s, mut gone) = (node, first, 0.0);
+            loop {
+                let (seg, (a, b)) = (roads.segment(s), roads.segment_points(s));
+                streets.push((a, b, seg.half_width() + SIDEWALK));
+                (n, gone) = (if seg.a == n { seg.b } else { seg.a }, gone + a.distance(b));
+                let mut on = roads.streets_at(n).filter(|&o| o != s);
+                match (on.next(), on.next()) {
+                    (Some(o), None) if gone < 40.0 => s = o,
+                    _ => break,
+                }
+            }
+        }
+        let widest = streets.iter().fold(0.0f32, |w, s| w.max(s.2));
+        let mut end = TrackEnd { most: ((widest + half) / 0.35).min(path_length(&line)), line, streets, square: 0.0 };
+        end.square = (-4..=4).map(|k| end.clear(half * k as f32 / 4.0)).fold(0.0, f32::max);
+        Some(end)
+    }
+
+    /// How far along the track what lies `v` to the right of its middle comes
+    /// out of the sidewalks.
+    fn clear(&self, v: f32) -> f32 {
+        let mut s = 0.0;
+        while s < self.most {
+            let p = beside(&self.line, s, v);
+            let inside = self.streets.iter().map(|&(a, b, w)| w - nd_sim::roads::project_on_segment(p, a, b).1.distance(p)).fold(f32::MIN, f32::max);
+            if inside < 0.02 {
+                return s;
+            }
+            s += inside.max(0.05);
+        }
+        self.most
+    }
+}
+
+/// How far to either side of its middle a train needs its way free of street
+/// furniture, a street tree's crown counted in (a trunk stays 1.2 m clear of it).
+const TRAIN_CLEAR: f32 = 1.6 + super::draw::STREET_CROWN_MAX - 1.2;
+
+/// [rail-ends] The way of the trains that cross the streets at `node`, out to
+/// the back of their sidewalks. (Street trees stood on the rails.)
+pub(super) fn trains_way(roads: &RoadNetwork, node: NodeId) -> impl Iterator<Item = KeepClear> + '_ {
+    let back = roads.streets_at(node).map(|s| roads.segment(s).half_width() + SIDEWALK).fold(0.0, f32::max);
+    roads.node(node).segments.iter().copied().filter(move |&s| back > 0.0 && roads.segment(s).alive && roads.segment(s).is_rail()).map(move |rail| {
+        let (at, d) = (roads.node(node).pos, roads.away_dir(rail, node));
+        let sin = roads.streets_at(node).map(|s| d.perp_dot(roads.away_dir(s, node)).abs()).fold(1.0, f32::min).max(0.35);
+        let r = track_offsets(roads, rail).into_iter().fold(0.0, f32::max) + TRAIN_CLEAR;
+        KeepClear { a: at, b: at + d * (back / sin + r), r }
+    })
 }
 
 /// [r41-rail] At a switch where a single-track branch leaves a double
@@ -53,16 +152,10 @@ fn track_offsets(roads: &RoadNetwork, rail: SegmentId) -> Vec<f32> {
     }
 }
 
-/// How far along a path or track from its end at `node` it stays back for
-/// the streets crossing there: out to the back of their pavements, measured
-/// along it (further at a slant). Zero where no street meets it.
-pub(super) fn crossing_reach(roads: &RoadNetwork, node: NodeId, points: &[Vec2], start: bool, half: f32) -> f32 {
-    crossing_reach_to(roads, node, points, start, half, false)
-}
-
-/// [`crossing_reach`], or (`to_kerb`, for a footpath) out to the kerb lines
-/// only: see below.
-pub(super) fn crossing_reach_to(roads: &RoadNetwork, node: NodeId, points: &[Vec2], start: bool, half: f32, to_kerb: bool) -> f32 {
+/// How far along a footpath from its end at `node` it stays back for the
+/// streets crossing there: out to their curb lines, measured along it
+/// (further at a slant). Zero where no street meets it.
+fn crossing_reach(roads: &RoadNetwork, node: NodeId, points: &[Vec2], start: bool, half: f32) -> f32 {
     if roads.street_degree(node) == 0 || points.len() < 2 {
         return 0.0;
     }
@@ -74,18 +167,9 @@ pub(super) fn crossing_reach_to(roads: &RoadNetwork, node: NodeId, points: &[Vec
         .iter()
         .filter(|&&s| roads.segment(s).alive && roads.segment(s).is_street())
         .map(|&s| {
-            let (a, b) = roads.segment_points(s);
             let sg = roads.segment(s);
-            if !to_kerb {
-                // Track: out to the back of the pavements, where the
-                // level crossing's rails end.
-                let along = (b - a).normalize_or_zero();
-                let sin = d.perp_dot(along).abs().max(0.35);
-                // Its own width's corners reach further at a slant.
-                return (sg.half_width() + SIDEWALK + half * d.dot(along).abs()) / sin;
-            }
             // The street's way out of the node.
-            let along = if sg.a == node { b - a } else { a - b }.normalize_or_zero();
+            let along = roads.away_dir(s, node);
             let sin = d.perp_dot(along).abs();
             // [pt-walk] F43: a path runs out to the street's kerb line, not
             // the back of its pavement: the pavement (drawn higher) covers
@@ -108,16 +192,21 @@ pub(super) fn crossing_reach_to(roads: &RoadNetwork, node: NodeId, points: &[Vec
 /// sleepers, the rails flush in it, ramps down to the path either side and
 /// yellow tactile strips; the path's paving used to run flat across the
 /// ballast between the sleepers. The gates and lamps are the app's
-/// (`crate::crossing`).
-pub(super) fn path_rail_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, at: Vec2, paths: &[SegmentId], rails: &[SegmentId]) {
+/// (`crate::crossing`). [r47-small] Each arm of the path has its own half, from
+/// the middle of the track out, and its ramp and strip lie on that arm's own
+/// ground (`ground(arm, p)`: its height over the crossing's): a path that turns
+/// on the track had two panels across it, and beside a bank they hung in the air.
+pub(super) fn path_rail_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, at: Vec2, paths: &[SegmentId], rails: &[SegmentId], ground: impl Fn(SegmentId, Vec2) -> f32) {
     let Some(&rail) = rails.first() else { return };
     let (ra, rb) = roads.segment_points(rail);
     let rd = (ra - rb).normalize_or_zero();
     let rn = Vec2::new(-rd.y, rd.x);
     for &path in paths {
         let (pa, pb) = roads.segment_points(path);
-        let pd = (pb - pa).normalize_or_zero();
+        // (Away from the track.)
+        let pd = if pa.distance_squared(at) < pb.distance_squared(at) { pb - pa } else { pa - pb }.normalize_or_zero();
         let p_right = Vec2::new(-pd.y, pd.x);
+        let sgn = if pd.dot(rn) < 0.0 { -1.0f32 } else { 1.0 };
         let (cu, cv) = (rd.dot(p_right), rn.dot(p_right));
         if cu.abs() <= 0.2 {
             continue;
@@ -131,62 +220,79 @@ pub(super) fn path_rail_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNe
         // sleepers (the track runs on under it), the path ramping up to it.
         const TOP: f32 = 0.35;
         let rubber = rgba([0.07, 0.07, 0.08]);
-        let panel = [at_lat(-hw, -half), at_lat(hw, -half), at_lat(hw, half), at_lat(-hw, half)];
+        let edge = half * sgn;
+        let panel = [at_lat(-hw, 0.0), at_lat(hw, 0.0), at_lat(hw, edge), at_lat(-hw, edge)];
         g.part(Matte).ground_polygon(&panel, TOP, rubber);
         let v3 = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
-        for sgn in [-1.0f32, 1.0] {
-            let (e, f) = (half * sgn, (half + 1.2) * sgn);
-            let q = [v3(at_lat(-hw, e), TOP), v3(at_lat(hw, e), TOP), v3(at_lat(hw, f), ASPHALT_Y + 0.02), v3(at_lat(-hw, f), ASPHALT_Y + 0.02)];
-            g.part(Matte).quad_facing(q, Vec3::Y, rubber);
-            // The panel's sides down to the ground.
-            for lat in [-hw, hw] {
-                let (a, b) = (at_lat(lat, -half), at_lat(lat, half));
-                let out = (at_lat(lat * 2.0, 0.0) - at_lat(0.0, 0.0)).normalize_or_zero();
-                g.part(Matte).quad_facing([v3(a, 0.0), v3(b, 0.0), v3(b, TOP), v3(a, TOP)], Vec3::new(out.x, 0.0, out.y), rubber);
-            }
+        let on = |p: Vec2, y: f32| v3(p, y + ground(path, p));
+        // The ramp, and the sides of both down to the ground.
+        let foot = (half + 1.2) * sgn;
+        let q = [v3(at_lat(-hw, edge), TOP), v3(at_lat(hw, edge), TOP), on(at_lat(hw, foot), ASPHALT_Y + 0.02), on(at_lat(-hw, foot), ASPHALT_Y + 0.02)];
+        g.part(Matte).quad_facing(q, Vec3::Y, rubber);
+        for lat in [-hw, hw] {
+            let (a, b, c) = (at_lat(lat, 0.0), at_lat(lat, edge), at_lat(lat, foot));
+            let out = (at_lat(lat * 2.0, 0.0) - at_lat(0.0, 0.0)).normalize_or_zero();
+            let out = Vec3::new(out.x, 0.0, out.y);
+            g.part(Matte).quad_facing([v3(a, 0.0), on(b, 0.0), v3(b, TOP), v3(a, TOP)], out, rubber);
+            g.part(Matte).quad_facing([on(b, 0.0), on(c, 0.0), on(c, ASPHALT_Y + 0.02), v3(b, TOP)], out, rubber);
         }
-        for v in offs.iter().flat_map(|o| [o - crate::buildings::parts::RAIL_OFFSET, o + crate::buildings::parts::RAIL_OFFSET]) {
+        for v in offs.iter().flat_map(|o| [o - crate::buildings::parts::RAIL_OFFSET, o + crate::buildings::parts::RAIL_OFFSET]).filter(|v| v * sgn > 0.0) {
             g.part(Metal).ground_strip(&[at_lat(-hw, v), at_lat(hw, v)], 0.08, TOP + 0.02, rgba(mul(pal.steel, 0.75)));
         }
-        // Tactile strips on the paving either side, yellow.
-        for v in [-(half + 1.7), half + 1.7] {
-            g.part(Paint).ground_strip(&[at_lat(-PATH_HALF_WIDTH, v), at_lat(PATH_HALF_WIDTH, v)], 0.4, ASPHALT_Y + 0.03, rgba([0.85, 0.7, 0.1]));
-        }
+        // A tactile strip on the paving before it, yellow.
+        let (near, far) = ((half + 1.5) * sgn, (half + 1.9) * sgn);
+        let strip = [(-PATH_HALF_WIDTH, near), (PATH_HALF_WIDTH, near), (PATH_HALF_WIDTH, far), (-PATH_HALF_WIDTH, far)].map(|(lat, v)| on(at_lat(lat, v), ASPHALT_Y + 0.03));
+        g.part(Paint).quad_facing(strip, Vec3::Y, rgba([0.85, 0.7, 0.1]));
     }
 }
 
 /// Where track crosses a street: planks between the rails over the
 /// carriageway, crossbuck signs and barrier posts on both sides.
 pub(super) fn level_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, node: NodeId, at: Vec2, streets: &[SegmentId], rails: &[SegmentId]) {
-    let Some(&street) = streets.first() else { return };
-    let Some(&rail) = rails.first() else { return };
-    let (sa, sb) = roads.segment_points(street);
-    let sd = (sb - sa).normalize_or_zero();
-    let s_right = Vec2::new(-sd.y, sd.x);
+    let (Some(&first), Some(&rail)) = (streets.first(), rails.first()) else { return };
     let (ra, rb) = roads.segment_points(rail);
     let rd = (ra - rb).normalize_or_zero();
-    let hw = roads.segment(street).half_width();
     // The rails laid flush into the road: a crossing panel between and
     // beside them over the carriageway, cut square to the kerb lines (the
     // planks used to float 15 cm over the asphalt and run out over the
     // pavements), and the two rails over it and across the pavements at
     // their height. The track itself stops at the back of the pavements
-    // (`railway`).
+    // (`railway`). [r47-small] By the street's own curb lines, over the bends of one in a
+    // curve: a slanted track lies on it for more than one of its pieces.
     let rn = Vec2::new(-rd.y, rd.x);
-    let (cu, cv) = (rd.dot(s_right), rn.dot(s_right));
-    if cu.abs() > 0.2 {
-        // The point on the rail's line `v` across it whose offset from the
-        // street's centre line is `lat`.
-        let at_lat = |lat: f32, v: f32| at + rd * ((lat - v * cv) / cu) + rn * v;
-        // [r41-rail] Across both tracks of a double line.
-        let offs = track_offsets(roads, rail);
-        let half = RAIL_HALF_WIDTH.min(1.6) + offs.iter().fold(0.0f32, |a, o| a.max(o.abs()));
-        let panel = [at_lat(-hw, -half), at_lat(hw, -half), at_lat(hw, half), at_lat(-hw, half)];
-        g.part(Wood).ground_polygon(&panel, MARK_Y + 0.001, rgba(mul(pal.wood, 0.45)));
-        for v in offs.iter().flat_map(|o| [o - crate::buildings::parts::RAIL_OFFSET, o + crate::buildings::parts::RAIL_OFFSET]) {
-            g.part(Metal).ground_strip(&[at_lat(-hw, v), at_lat(hw, v)], 0.08, MARK_Y + 0.006, rgba(mul(pal.steel, 0.75)));
-            for side in [-1.0f32, 1.0] {
-                g.part(Metal).ground_strip(&[at_lat(side * hw, v), at_lat(side * (hw + SIDEWALK), v)], 0.08, KERB_H - 0.004, rgba(mul(pal.steel, 0.75)));
+    let arm = |sgn: f32| streets.iter().copied().find(|&s| roads.away_dir(s, node).dot(rn) * sgn > 0.0);
+    let line = |sgn: f32| arm(sgn).map(|s| nd_sim::level_crossing::arm_line(roads, node, s));
+    let (back, on) = (line(-1.0), line(1.0));
+    // (One that ends on the track, as if it ran on.)
+    let straight_on = |of: &Option<Vec<Vec2>>| of.as_ref().map_or(vec![at], |l| vec![at, at + (at - l[1]).normalize_or_zero() * 40.0]);
+    let (back, on) = (back.clone().unwrap_or_else(|| straight_on(&on)), on.unwrap_or_else(|| straight_on(&back)));
+    let middle: Vec<Vec2> = back.into_iter().rev().chain(on.into_iter().skip(1)).collect();
+    // The place on the line `lat` to the side of the street's middle that lies `v` across the track.
+    let at_lat = |lat: f32, v: f32| {
+        let line = nd_sim::geom::offset_polyline(&middle, lat);
+        let over = |p: Vec2| (p - at).dot(rn) - v;
+        let places = line.windows(2).filter(|l| (over(l[0]) < 0.0) != (over(l[1]) < 0.0)).map(|l| l[0].lerp(l[1], over(l[0]) / (over(l[0]) - over(l[1]))));
+        places.min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
+    };
+    // [r41-rail] Across both tracks of a double line.
+    let offs = track_offsets(roads, rail);
+    let half = RAIL_HALF_WIDTH.min(1.6) + offs.iter().fold(0.0f32, |a, o| a.max(o.abs()));
+    for sgn in [-1.0f32, 1.0] {
+        let hw = roads.segment(arm(sgn).unwrap_or(first)).half_width();
+        // From curb to curb, `v` across the track.
+        let across = |v: f32| Some([at_lat(-hw, v)?, at_lat(hw, v)?]);
+        const SLICES: usize = 3;
+        for k in 0..SLICES {
+            let [Some([a, b]), Some([d, c])] = [k, k + 1].map(|k| across(half * sgn * k as f32 / SLICES as f32)) else { continue };
+            g.part(Wood).ground_polygon(&[a, b, c, d], MARK_Y + 0.001, rgba(mul(pal.wood, 0.45)));
+        }
+        for v in offs.iter().flat_map(|o| [o - crate::buildings::parts::RAIL_OFFSET, o + crate::buildings::parts::RAIL_OFFSET]).filter(|v| v * sgn > 0.0) {
+            let Some([a, b]) = across(v) else { continue };
+            g.part(Metal).ground_strip(&[a, b], 0.08, MARK_Y + 0.006, rgba(mul(pal.steel, 0.75)));
+            for (curb, side) in [(a, -1.0f32), (b, 1.0)] {
+                if let Some(back) = at_lat(side * (hw + SIDEWALK), v) {
+                    g.part(Metal).ground_strip(&[curb, back], 0.08, KERB_H - 0.004, rgba(mul(pal.steel, 0.75)));
+                }
             }
         }
     }
@@ -198,7 +304,7 @@ pub(super) fn level_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNetwor
             let h = a.heading();
             let right = Vec2::new(-h.y, h.x);
             let total = (a.lanes_in + a.lanes_out) as f32;
-            let p = at + a.away * (a.stop + 1.0);
+            let p = a.middle(at, a.stop + 1.0);
             let (from, to) = (-total * 0.5 * LANE_WIDTH + a.lanes_out as f32 * LANE_WIDTH, total * 0.5 * LANE_WIDTH);
             let from = if a.lanes_out > 0 { from + 0.15 } else { from };
             g.part(Paint).ground_strip(&[p + right * from, p + right * to], 0.45, MARK_Y + 0.003, rgba(mul(pal.lane_marker, 1.0)));
@@ -254,7 +360,7 @@ pub(super) fn footpath(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, run
         if roads.street_degree(node) == 0 || points.len() < 2 {
             continue;
         }
-        let curb = crossing_reach_to(roads, node, &points, end, PATH_HALF_WIDTH, true);
+        let curb = crossing_reach(roads, node, &points, end, PATH_HALF_WIDTH);
         let len = path_length(&points);
         let back = off_the_street(&points, end, curb.min(len), profile, |p| street(node, p));
         if len - back < 1.0 {
@@ -489,6 +595,207 @@ fn flight(g: &mut Geometry, at: &[(Vec2, Vec2)], hs: &[f32], height: &impl Fn(Ve
     }
 }
 
+/// [rail-ends] Tracks where they cross a street.
+#[cfg(test)]
+mod track_end_tests {
+    use super::*;
+
+    /// One or two tracks through the middle of a street of `lanes` each way at
+    /// `slant` degrees, the street straight or on a curve of 45 m radius: the
+    /// roads, their drawing and the way of the tracks.
+    fn crossing(slant: f32, tracks: u8, lanes: u8, curved: bool, dear: bool) -> (RoadNetwork, Geometry, Vec2) {
+        let around = |k: i32| Vec2::new(0.0, 45.0) + Vec2::from_angle(-std::f32::consts::FRAC_PI_2 + k as f32 * 0.15) * 45.0;
+        let middle: Vec<Vec2> = if curved { (-8..=8).map(around).collect() } else { vec![Vec2::new(-150.0, 0.0), Vec2::new(150.0, 0.0)] };
+        let along = Vec2::from_angle(slant.to_radians());
+        let mut roads = RoadNetwork::default();
+        roads.add_polyline(&middle, lanes, lanes);
+        roads.add_polyline_kind(&[along * -150.0, along * 150.0], tracks - 1, tracks - 1, RoadKind::Rail);
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let mut lv = LandValue::new(400.0, 50.0);
+        lv.values.iter_mut().for_each(|v| *v = if dear { 0.9 } else { 0.4 });
+        let pal = Palette::default();
+        let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 4, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None });
+        (roads, g, along)
+    }
+
+    /// How far `p` is from the middle of the nearest street.
+    fn off_street(roads: &RoadNetwork, p: Vec2) -> f32 {
+        let streets = roads.alive_segments().filter(|(_, s)| s.is_street()).map(|(id, _)| roads.segment_points(id));
+        streets.map(|(a, b)| nd_sim::roads::project_on_segment(p, a, b).1.distance(p)).fold(f32::MAX, f32::min)
+    }
+
+    /// The highest that `m` lies over `p`.
+    fn top(m: &crate::mesh::MeshData, p: Vec2) -> Option<f32> {
+        let tops = m.indices.chunks(3).filter_map(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+            let side = |a: Vec3, b: Vec3| Vec2::new(b.x - a.x, b.z - a.z).perp_dot(p - Vec2::new(a.x, a.z));
+            let s = [side(a, b), side(b, c), side(c, a)];
+            (s.iter().all(|x| *x >= -1e-4) || s.iter().all(|x| *x <= 1e-4)).then_some(a.y.max(b.y).max(c.y))
+        });
+        tops.max_by(f32::total_cmp)
+    }
+
+    /// [r47-small] On a street in a curve, too, the planks lie from curb to curb on both sides
+    /// of the track, and the stop lines across the arriving lanes. (Both were laid as if it
+    /// ran straight on: planks over the curb, and stop lines up to 2 m beside the lanes.)
+    #[test]
+    fn planks_and_stop_lines_lie_on_a_curved_street() {
+        for (slant, tracks, lanes) in [(90.0f32, 1u8, 1u8), (60.0, 2, 1), (115.0, 1, 2), (75.0, 2, 2)] {
+            let (roads, _, _) = crossing(slant, tracks, lanes, true, false);
+            let c = &nd_sim::level_crossing::find(&roads)[0];
+            let (streets, rails): (Vec<SegmentId>, Vec<SegmentId>) = roads.node(c.node).segments.iter().copied().filter(|&s| roads.segment(s).alive).partition(|&s| roads.segment(s).is_street());
+            let mut g = Geometry::default();
+            level_crossing(&mut g, &Palette::default(), &roads, c.node, c.pos, &streets, &rails);
+            let hw = c.arms[0].half_width;
+            // (The lanes end a shoulder's width short of the curbs.)
+            for (part, edge, what) in [(Wood, hw, "planks"), (Paint, hw - nd_sim::roads::SHOULDER, "stop lines")] {
+                let off: Vec<f32> = g.part(part).positions.iter().map(|p| off_street(&roads, Vec2::new(p[0], p[2]))).collect();
+                let most = off.iter().copied().fold(0.0, f32::max);
+                assert!((most - edge).abs() < 0.25, "{slant} degrees, {tracks} tracks, {lanes} lanes: {what} out to {most:.2} m from the middle of the street, not {edge}");
+            }
+        }
+    }
+
+    /// [r47-small] A footpath that turns on the track, and falls away from it on one side:
+    /// each arm has its own half of the crossing, whose ramp ends on the path and whose
+    /// yellow strip lies on it. (Both arms had a whole one, and beside a bank it hung in the
+    /// air over the lawn.)
+    #[test]
+    fn a_footpath_over_a_track_has_its_ramps_on_its_own_ground() {
+        let arms = [(Vec2::new(-30.0, 40.0), -6.0f32), (Vec2::new(35.0, -30.0), 1.5)];
+        let mut roads = RoadNetwork::default();
+        roads.add_polyline_kind(&[Vec2::new(-150.0, 0.0), Vec2::new(150.0, 0.0)], 1, 1, RoadKind::Rail);
+        roads.add_polyline_kind(&[arms[0].0, Vec2::ZERO, arms[1].0], 0, 0, RoadKind::Path);
+        let n = roads.node_near(Vec2::ZERO, 0.5).expect("where they cross");
+        assert_eq!(roads.node(n).segments.len(), 4, "two arms of the path, two of the track");
+        let mut heights = vec![0.0f32; roads.nodes.len()];
+        for (end, z) in arms {
+            heights[roads.node_near(end, 0.5).expect("an end").0 as usize] = z;
+        }
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let (lv, pal) = (LandValue::new(400.0, 50.0), Palette::default());
+        let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 4, heights: &heights, inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None });
+        // The path's height beside `p`.
+        let path = |p: Vec2| {
+            let near = arms.iter().map(|&(end, z)| (nd_sim::roads::project_on_segment(p, Vec2::ZERO, end), z)).min_by(|a, b| a.0 .1.distance(p).total_cmp(&b.0 .1.distance(p))).unwrap();
+            near.0 .0 * near.1
+        };
+        let of = |s: Surface, c: [f32; 3]| {
+            let (m, c) = (g.get(s), rgba(c));
+            m.positions.iter().zip(&m.colors).filter(move |(_, k)| (0..3).all(|i| (k[i] - c[i]).abs() < 1e-3)).map(|(p, _)| (Vec2::new(p[0], p[2]), p[1])).collect::<Vec<_>>()
+        };
+        let strips = of(Paint, [0.85, 0.7, 0.1]);
+        assert_eq!(strips.len(), 8, "one strip an arm");
+        for (p, y) in strips {
+            assert!((y - path(p) - ASPHALT_Y - 0.03).abs() < 0.06, "a strip at {p} is {:+.2} m over the path", y - path(p));
+        }
+        let rubber = of(Matte, [0.07, 0.07, 0.08]);
+        let edge = 1.6 + track_offsets(&roads, roads.node(n).segments.iter().copied().find(|&s| roads.segment(s).is_rail()).unwrap()).iter().fold(0.0f32, |a, o| a.max(o.abs()));
+        let feet: Vec<_> = rubber.iter().filter(|(p, _)| p.y.abs() > edge + 0.1).collect();
+        assert!(feet.len() >= 8, "ramps on both sides: {feet:?}");
+        for (p, y) in feet {
+            assert!((-0.06..0.12).contains(&(y - path(*p))), "a ramp's foot at {p} is {:+.2} m over the path", y - path(*p));
+        }
+    }
+
+    /// The rails and the ballast go on to the back of the sidewalks they cross,
+    /// however slanted and also where the street bends, and none of it lies on
+    /// a sidewalk. (All of a track ended square, up to 15 m before the road.)
+    #[test]
+    fn tracks_run_on_to_the_sidewalks_they_cross() {
+        for (slant, tracks, lanes, curved) in [(90.0, 1, 1, false), (60.0, 1, 1, false), (45.0, 2, 2, false), (28.0, 2, 1, false), (135.0, 2, 2, false), (80.0, 2, 1, true), (50.0, 1, 2, true), (120.0, 2, 1, true)] {
+            let (roads, g, along) = crossing(slant, tracks, lanes, curved, false);
+            let case = format!("{tracks} track(s) at {slant} degrees over {lanes}+{lanes}, curved {curved}");
+            let back = nd_sim::roads::WaySpec::street(lanes, lanes).widths().corridor;
+            let (rail, bed) = roads.alive_segments().find(|(_, s)| s.is_rail()).map(|(id, s)| (id, s.half_width())).unwrap();
+            let rails: Vec<f32> = track_offsets(&roads, rail).iter().flat_map(|o| [o - crate::buildings::parts::RAIL_OFFSET, o + crate::buildings::parts::RAIL_OFFSET]).collect();
+            let (steel, gravel) = (g.get(Metal), g.get(Dirt));
+            let mut seen = [0; 2];
+            // (Farther on a curved street comes around to the track again.)
+            for s in (-100..=100).map(|k| k as f32 * 0.4).filter(|s| s.abs() > 3.0) {
+                let place = |v: f32| {
+                    let p = along * s + along.perp() * v;
+                    (p, off_street(&roads, p) - back)
+                };
+                for (p, off) in rails.iter().map(|&v| place(v)) {
+                    let y = top(steel, p).filter(|y| (0.3..0.5).contains(y));
+                    if off > 0.15 {
+                        assert!(y.is_some(), "{case}: no rail at {p}, {off} m behind the sidewalk");
+                        seen[0] += 1;
+                    } else if off < -0.1 {
+                        assert!(y.is_none(), "{case}: a rail stands {y:?} over the street at {p}, {off} m behind the sidewalk");
+                        seen[1] += 1;
+                    }
+                }
+                for (p, off) in [-0.95f32, -0.5, 0.0, 0.5, 0.95].map(|v| place(v * bed)) {
+                    if off > 0.3 {
+                        assert!(top(gravel, p).is_some(), "{case}: no ballast at {p}, {off} m behind the sidewalk");
+                    } else if off < -0.1 {
+                        assert!(top(gravel, p).is_none(), "{case}: ballast on the street at {p}, {off} m behind the sidewalk");
+                    }
+                }
+            }
+            assert!(seen[0] > 200 && seen[1] > 40, "{case}: both looked at {seen:?}");
+            // A tie lies only where all of it has room.
+            let ties = g.get(Wood).positions.iter().filter(|p| p[1] > 0.09 && p[1] < 0.25).map(|p| Vec2::new(p[0], p[2]));
+            for p in ties.filter(|p| p.perp_dot(along).abs() < bed && p.length() < 40.0) {
+                assert!(off_street(&roads, p) > back - 0.05, "{case}: a tie on the sidewalk at {p}");
+            }
+        }
+    }
+
+    /// Two streets so near each other that no part of the track between them is
+    /// clear of both sidewalks at once over its whole width: its rails go from
+    /// the one to the other.
+    #[test]
+    fn a_short_track_between_two_streets_has_its_rails() {
+        let mut roads = RoadNetwork::default();
+        for y in [-14.0f32, 14.0] {
+            roads.add_polyline(&[Vec2::new(-150.0, y), Vec2::new(150.0, y)], 1, 1);
+        }
+        let along = Vec2::from_angle(45f32.to_radians());
+        roads.add_polyline_kind(&[along * -150.0, along * 150.0], 1, 1, RoadKind::Rail);
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let (lv, pal) = (LandValue::new(400.0, 50.0), Palette::default());
+        let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 4, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None });
+        let back = nd_sim::roads::WaySpec::street(1, 1).widths().corridor;
+        let mut seen = 0;
+        for v in [-2.0 - 0.75f32, -2.0 + 0.75, 2.0 - 0.75, 2.0 + 0.75] {
+            for p in (-30..=30).map(|k| along * (k as f32 * 0.3) + along.perp() * v).filter(|p| p.y.abs() < 14.0 - back - 0.15) {
+                assert!(top(g.get(Metal), p).is_some_and(|y| y > 0.3), "no rail at {p}");
+                seen += 1;
+            }
+        }
+        assert!(seen > 60, "{seen}");
+    }
+
+    /// Nothing of a street tree, a lamp or a bin stands where the trains go.
+    /// (Trees grew out of the rails at the edge of a level crossing.)
+    #[test]
+    fn no_tree_or_lamp_stands_in_the_trains_way() {
+        let mut trees = 0;
+        for slant in (3..=15).map(|k| k as f32 * 10.0) {
+            for (tracks, lanes) in [(1, 1), (2, 2)] {
+                let (roads, g, along) = crossing(slant, tracks, lanes, false, true);
+                let rail = roads.alive_segments().find(|(_, s)| s.is_rail()).unwrap().0;
+                let half = track_offsets(&roads, rail).into_iter().fold(0.0, f32::max) + 1.6;
+                let back = nd_sim::roads::WaySpec::street(lanes, lanes).widths().corridor;
+                trees += g.get(Surface::Leaves).positions.len();
+                for (what, m) in g.iter() {
+                    for p in m.positions.iter().filter(|p| p[1] > 0.6 && p[1] < 4.4 && p[2].abs() < back) {
+                        let off = Vec2::new(p[0], p[2]).perp_dot(along).abs();
+                        assert!(off > half, "{tracks} track(s) at {slant} degrees: {what:?} at {p:?}, {off} m from the middle of the tracks");
+                    }
+                }
+            }
+        }
+        assert!(trees > 0, "the streets have trees");
+    }
+}
+
 #[cfg(test)]
 mod pt_walk_tests {
     use super::*;
@@ -507,16 +814,16 @@ mod pt_walk_tests {
         roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::ZERO], 1, 1);
         roads.add_polyline_kind(&[Vec2::ZERO, Vec2::new(200.0, 0.0)], 0, 0, RoadKind::Path);
         let n = node_at(&roads, Vec2::ZERO);
-        let on = crossing_reach_to(&roads, n, &[Vec2::ZERO, Vec2::new(200.0, 0.0)], true, PATH_HALF_WIDTH, true);
+        let on = crossing_reach(&roads, n, &[Vec2::ZERO, Vec2::new(200.0, 0.0)], true, PATH_HALF_WIDTH);
         assert!(on < 2.0, "straight on from the street's end: {on} m");
         let mut side = RoadNetwork::default();
         side.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 1, 1);
         side.add_polyline_kind(&[Vec2::ZERO, Vec2::new(0.0, 200.0)], 0, 0, RoadKind::Path);
         let n = node_at(&side, Vec2::ZERO);
         let hw = side.segment(side.node(n).segments[0]).half_width();
-        let off = crossing_reach_to(&side, n, &[Vec2::ZERO, Vec2::new(0.0, 200.0)], true, PATH_HALF_WIDTH, true);
+        let off = crossing_reach(&side, n, &[Vec2::ZERO, Vec2::new(0.0, 200.0)], true, PATH_HALF_WIDTH);
         assert!((off - hw).abs() < 0.01, "off the side: to the kerb line (under the pavement), {off}");
-        let slant = crossing_reach_to(&side, n, &[Vec2::ZERO, Vec2::new(150.0, 100.0)], true, PATH_HALF_WIDTH, true);
+        let slant = crossing_reach(&side, n, &[Vec2::ZERO, Vec2::new(150.0, 100.0)], true, PATH_HALF_WIDTH);
         assert!(slant > hw / 0.55 && slant < (hw + SIDEWALK) / 0.55, "along the street at a slant it clears the carriageway, not the pavement: {slant}");
     }
 

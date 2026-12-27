@@ -667,18 +667,19 @@ pub(super) fn grid_clutter(g: &mut Geometry, steam: &mut Vec<Vec3>, len: f32, hw
                         steam.push(Vec3::new(p.x, 1.95, p.y));
                     }
                     5..=6 => {
-                        // Newspaper boxes in a row against the kerb side.
+                        // Newspaper boxes in a row by the wall, their
+                        // doors to whoever walks by.
                         for k in 0..3 {
-                            let col = [[0.1, 0.2, 0.55], [0.75, 0.1, 0.08], [0.9, 0.85, 0.75], [0.1, 0.4, 0.2]][((hh * 37.0) as usize + k) % 4];
-                            let c = Vec3::new(p.x, 0.55, p.y) + a3 * (k as f32 * 0.55 - 0.55);
-                            g.part(Metal).boxed(c, Vec3::new(0.48, 1.1, 0.42), yaw, rgba(col));
+                            let col = [[0.08, 0.16, 0.45], [0.6, 0.07, 0.05], [0.8, 0.76, 0.66], [0.07, 0.3, 0.15]][((hh * 37.0) as usize + k) % 4];
+                            crate::props::news_box(g.part(Matte), p + d * (k as f32 * 0.55 - 0.55), KERB_H, -right * side, col);
                         }
                     }
                     _ => {
-                        // Rubbish bags piled at the kerb side, black and grey.
+                        // Trash bags in a heap by the wall, black and gray.
                         for k in 0..4 {
-                            let c = Vec3::new(p.x, 0.3, p.y) + a3 * (k as f32 * 0.5 - 0.75) + out * (0.15 * (k % 2) as f32);
-                            g.part(Matte).boxed(c, Vec3::new(0.55, 0.6, 0.5), yaw + k as f32 * 0.4, rgba(if k % 3 == 0 { [0.35, 0.35, 0.36] } else { [0.04, 0.04, 0.05] }));
+                            let q = p + d * (k as f32 * 0.5 - 0.75) - right * side * (0.15 * (k % 2) as f32);
+                            let col = if k % 3 == 0 { [0.3, 0.3, 0.31] } else { [0.03, 0.03, 0.035] };
+                            crate::props::trash_bag(g.part(Matte), q, KERB_H, 0.46 + 0.14 * unit(mix(seed ^ 0xBA6, s.to_bits() as u64 + k as u64)), col);
                         }
                     }
                 }

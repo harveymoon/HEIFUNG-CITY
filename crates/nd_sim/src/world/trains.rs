@@ -199,7 +199,8 @@ impl World {
         let corners = crate::zoning::beside_the_streets(f.corners(), &self.roads);
         let front_mid = f.front_mid();
         let probe = front_mid - f.inward() * rail::ROAD_GAP;
-        let (front_segment, front_t, car_point) = self.roads.nearest_street(probe)?;
+        let (front_segment, front_t, q) = self.roads.nearest_street(probe)?;
+        let car_point = self.roads.curb_toward(front_segment, q, probe);
         Some(Lot {
             zone: ZoneId::default(),
             land_use: if f.kind.is_passenger() { LandUse::Civic } else { LandUse::Industrial },

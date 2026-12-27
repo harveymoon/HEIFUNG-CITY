@@ -254,6 +254,75 @@ fn a_car_changes_lanes_for_its_turn_before_the_solid_line() {
     assert!(steps[0] < mid && *steps.last().unwrap() < mid, "eased in and out: {steps:?}");
 }
 
+/// [r47-small] Two lanes over, a car changes into one and then into the next, and it is never
+/// further to the side than it can steer on the way it has rolled.
+#[test]
+fn two_lanes_over_is_two_changes() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 3, 3);
+    let seg = roads.nearest_street(Vec2::ZERO).unwrap().0;
+    for v in [0.0, 3.0, 12.0] {
+        let mut t = Traffic::default();
+        t.rebuild(&roads);
+        let [inner, middle, outer] = [0, 1, 2].map(|i| lane_of(&t, seg, Vec2::X, i));
+        let car = t.spawn_car(CitizenId::default(), None, vec![outer, middle, inner], 60.0, 700.0, 0);
+        (t.cars[car].v, t.cars[car].entering, t.cars[car].inside) = (v, false, false);
+        let mut over = false;
+        for _ in 0..80 {
+            t.step(0.5, 1);
+            let c = &t.cars[car];
+            for p in c.drive.last_step().windows(2) {
+                let went = p[1].0 - p[0].0;
+                assert!(went.y.abs() <= 0.1 + 0.72 * went.x, "{:.1} m to the side on {:.1} m of way, at {:.1} m/s from {v} m/s", went.y, went.x, c.v);
+            }
+            over = c.route[c.idx] == inner && c.lateral == 0.0;
+            if over {
+                break;
+            }
+        }
+        assert!(over, "in the inner lane, from {v} m/s");
+    }
+}
+
+/// [r47-small] A car changing lanes in a curve goes on at its pace, wherever in the curve it
+/// changes. (`Traffic::along`: it stood still for half a second.)
+#[test]
+fn a_change_of_lanes_in_a_curve_loses_no_way() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&super::following::curved(&[Vec2::new(-300.0, 0.0), Vec2::ZERO, Vec2::new(0.0, 300.0)], 2), 2, 2);
+    let first = roads.nearest_street(Vec2::new(-290.0, 5.0)).unwrap().0;
+    let mut changes = 0;
+    for (n, inward) in (0..8).flat_map(|n| [(n, true), (n, false)]) {
+        let mut t = Traffic::default();
+        t.rebuild(&roads);
+        // Over `n` joints in one lane, then into the one beside it and on along that.
+        let mut way = vec![lane_of(&t, first, Vec2::X, inward as u8)];
+        let on = |way: &mut Vec<LaneId>| {
+            let l = &t.net.lanes[*way.last().unwrap() as usize];
+            l.next.first().filter(|&&c| t.net.lanes[c as usize].joint).map(|&c| way.extend([c, t.net.lanes[c as usize].next[0]])).is_some()
+        };
+        assert!((0..n).all(|_| on(&mut way)), "the curve has more than {n} pieces");
+        let l = &t.net.lanes[*way.last().unwrap() as usize];
+        way.push(if inward { l.left } else { l.right }.expect("a lane beside it"));
+        while on(&mut way) {}
+        let (s, end) = (t.net.lanes[way[0] as usize].length - 30.0, t.net.lanes[*way.last().unwrap() as usize].length);
+        let car = t.spawn_car(CitizenId::default(), None, way, s, end, 0);
+        (t.cars[car].v, t.cars[car].entering, t.cars[car].inside) = (9.0, false, false);
+        let mut before = 9.0_f32;
+        for _ in 0..24 {
+            t.step(0.5, 1);
+            let c = &t.cars[car];
+            changes += (c.glide_from != 0.0 && c.glide_done == 0.0) as usize;
+            for p in c.drive.last_step().windows(2) {
+                let (went, least) = (p[1].0.distance(p[0].0), 0.7 * before.min(c.v) * 0.5);
+                assert!(went > least, "{went:.1} m in half a second at {:.1} m/s, changing after {n} joints", c.v);
+            }
+            before = c.v;
+        }
+    }
+    assert!(changes >= 12, "{changes} changes seen");
+}
+
 #[test]
 fn a_turn_lane_is_chosen_before_the_short_piece_to_the_junction_not_at_its_stop_line() {
     // [lanes] F20/F21: a short piece of street (past a bend) before a

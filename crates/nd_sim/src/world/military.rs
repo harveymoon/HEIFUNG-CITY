@@ -276,8 +276,9 @@ impl World {
     fn base_lot_for(&self, base: &Base) -> Option<Lot> {
         let corners = crate::zoning::beside_the_streets(base.corners(), &self.roads);
         let probe = base.front - base.back() * 2.0;
-        let (front_segment, front_t, car_point) = self.roads.nearest_street(probe)?;
-        if car_point.distance(probe) > 40.0 {
+        let (front_segment, front_t, q) = self.roads.nearest_street(probe)?;
+        let car_point = self.roads.curb_toward(front_segment, q, probe);
+        if q.distance(probe) > 40.0 {
             return None;
         }
         let half = base.size().0 * 0.5;

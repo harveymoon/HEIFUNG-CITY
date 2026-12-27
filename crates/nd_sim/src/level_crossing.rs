@@ -135,6 +135,7 @@ impl CrossingGuard {
 
 /// One way meeting the crossing: a street or path arm leaving the node.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CrossingArm {
     pub segment: u32,
     /// Unit direction from the crossing out along the arm. Traffic arriving
@@ -147,13 +148,23 @@ pub struct CrossingArm {
     pub half_width: f32,
     /// Distance from the crossing's centre along the arm to the stop line.
     pub stop: f32,
+    /// [r47-small] Where on the arm that is, from the crossing's center, and which way the
+    /// arm runs there, away from the track. (On a curve the line, the posts and the
+    /// barriers stood where the street would be if it ran on straight.)
+    pub line: Vec2,
+    pub out: Vec2,
     pub path: bool,
 }
 
 impl CrossingArm {
-    /// The arriving traffic's heading.
+    /// The arriving traffic's heading at the stop line.
     pub fn heading(&self) -> Vec2 {
-        -self.away
+        -self.out
+    }
+
+    /// The middle of the arm `s` meters along it (near the stop line), of the crossing `at`.
+    pub fn middle(&self, at: Vec2, s: f32) -> Vec2 {
+        at + self.line + self.out * (s - self.stop)
     }
 
     /// Where the barrier pivots: on the verge just off the kerb on the
@@ -162,7 +173,7 @@ impl CrossingArm {
         let h = self.heading();
         let right = Vec2::new(-h.y, h.x);
         let edge = if self.path { self.half_width + 0.35 } else { self.half_width + 0.55 };
-        at + self.away * (self.stop - BARRIER_IN).max(1.0) + right * edge
+        self.middle(at, (self.stop - BARRIER_IN).max(1.0)) + right * edge
     }
 
     /// The arm's length when down: over the arriving lanes to the centre
@@ -525,24 +536,63 @@ pub(crate) fn rail_dir_at(roads: &RoadNetwork, node: NodeId) -> Option<Vec2> {
     Some((b - a).normalize_or_zero()).filter(|d| *d != Vec2::ZERO)
 }
 
-/// Distance from the centre of a crossing along an arm leaving it at
-/// `away` (half-width `hw`) to its stop line, with the track along `rail`.
-fn stop_distance(away: Vec2, rail: Vec2, hw: f32, rail_half: f32) -> f32 {
-    let sin = away.perp_dot(rail).abs().max(0.35);
-    let cos = away.dot(rail).abs();
-    (rail_half + STOP_BACK + hw * cos) / sin
+/// The farthest from a crossing's middle its stop lines stand, m (a street along the track).
+const STOP_MOST: f32 = 40.0;
+
+/// [r47-small] The middle of arm `first` of the crossing at `node`, from the track out, for
+/// `STOP_MOST` meters or to the next junction. (A curve is laid in short pieces: on over
+/// their joints.)
+pub fn arm_line(roads: &RoadNetwork, node: NodeId, first: SegmentId) -> Vec<Vec2> {
+    let (mut line, mut n, mut s, mut gone) = (vec![roads.node(node).pos], node, first, 0.0);
+    loop {
+        let seg = roads.segment(s);
+        let far = if seg.a == n { seg.b } else { seg.a };
+        let to = roads.node(far).pos;
+        gone += to.distance(roads.node(n).pos);
+        line.push(to);
+        let mut ways = roads.node(far).segments.iter().copied().filter(|&o| o != s && roads.segment(o).alive);
+        match (ways.next(), ways.next()) {
+            (Some(o), None) if gone < STOP_MOST && roads.segment(o).kind == seg.kind => (n, s) = (far, o),
+            _ => return line,
+        }
+    }
+}
+
+/// [r47-small] Where along arm `first` of the crossing at `node`, with the track along
+/// `rail`, its stop line stands: from there on all of its width is `clear` of the track's
+/// middle. How far along the arm, the place, and which way the arm runs there.
+fn stop_place(roads: &RoadNetwork, node: NodeId, first: SegmentId, rail: Vec2, clear: f32) -> (f32, Vec2, Vec2) {
+    let (line, hw) = (arm_line(roads, node, first), roads.segment(first).half_width());
+    let side = if (line[1] - line[0]).dot(rail.perp()) < 0.0 { -rail.perp() } else { rail.perp() };
+    let mut gone = 0.0;
+    for (k, leg) in line.windows(2).enumerate() {
+        let len = leg[0].distance(leg[1]);
+        let d = (leg[1] - leg[0]).normalize_or_zero();
+        let (over, climb) = ((leg[0] - line[0]).dot(side), d.dot(side));
+        let on = (clear + hw * d.dot(rail).abs() - over).max(0.0) / climb.max(1e-3);
+        if on <= len || k + 2 == line.len() {
+            let on = on.min(STOP_MOST - gone);
+            return (gone + on, leg[0] + d * on, d);
+        }
+        gone += len;
+    }
+    (0.0, line[0], side)
+}
+
+/// [r47-small] How far from the crossing at `node` along its street `seg` the lanes end, at
+/// the stop line; `None` where `node` is no level crossing.
+pub fn stop_on(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> Option<f32> {
+    let rail = rail_dir_at(roads, node)?;
+    Some(stop_place(roads, node, seg, rail, rail_half_at(roads, node) + STOP_BACK).0)
 }
 
 /// How far from a level crossing's centre the lanes of its streets end
-/// (at the stop line), or `None` where `node` is no level crossing. The
+/// (the farthest of their stop lines), or `None` where `node` is no level crossing. The
 /// lane network uses it for the node's radius so cars stop clear of the
 /// track, and the street mesh paints the stop lines there.
 pub fn stop_radius(roads: &RoadNetwork, node: NodeId) -> Option<f32> {
-    let rail = rail_dir_at(roads, node)?;
-    roads
-        .streets_at(node)
-        .map(|s| stop_distance(away_from(roads, node, s), rail, roads.segment(s).half_width(), rail_half_at(roads, node)))
-        .reduce(f32::max)
+    rail_dir_at(roads, node)?;
+    roads.streets_at(node).filter_map(|s| stop_on(roads, node, s)).reduce(f32::max)
 }
 
 /// Every level crossing of the network: a node where an alive rail piece
@@ -581,10 +631,10 @@ pub fn at(roads: &RoadNetwork, node: NodeId) -> Option<LevelCrossing> {
         let (lanes_in, lanes_out) = if path { (0, 0) } else if s.b == node { (s.lanes_fwd, s.lanes_bwd) } else { (s.lanes_bwd, s.lanes_fwd) };
         lanes = lanes.max(s.lanes());
         let sin = away.perp_dot(rail).abs().max(0.35);
-        let stop = if path { (band + 1.2 + hw * away.dot(rail).abs()) / sin } else { stop_distance(away, rail, hw, rail_half) };
+        let (stop, line, out) = stop_place(roads, node, sid, rail, if path { band + 1.2 } else { rail_half + STOP_BACK });
         let side = if path { hw + 1.5 } else { hw + SIDEWALK + 0.5 };
         reach = reach.max(side / sin + band * away.dot(rail).abs() / sin);
-        arms.push(CrossingArm { segment: sid.0, away, lanes_in, lanes_out, half_width: hw, stop, path });
+        arms.push(CrossingArm { segment: sid.0, away, lanes_in, lanes_out, half_width: hw, stop, line: line - n.pos, out, path });
     }
     if arms.is_empty() {
         return None;

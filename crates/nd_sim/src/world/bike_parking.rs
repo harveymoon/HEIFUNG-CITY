@@ -37,6 +37,8 @@ impl World {
         let parks = self.vehicles.bikes.parks.clone();
         // Shop fronts, for the corner loops.
         let mut shop_fronts: HashMap<(i32, i32), Vec<Vec2>> = HashMap::new();
+        // [r47-small] The ways into the metro stations: no bikes before them.
+        let mut ways_in: Vec<(Vec2, Vec2, f32)> = Vec::new();
         for (bid, b) in &self.buildings {
             // [QA3-4] Racks once it is open: a bike park too, so none stand
             // in a tower still being pulled down or on a fenced site (it
@@ -46,7 +48,9 @@ impl World {
                 continue;
             }
             let Some(lot) = self.lots.get(b.lot) else { continue };
-            let id = bid.data().as_ffi();
+            // [r47-small] (Those on one lot share what stands before it: each had its own rack,
+            // all at one spot, and the drawing slid them apart, some across a street.)
+            let (id, on) = (bid.data().as_ffi(), b.lot.data().as_ffi());
             let front = lot.front_dir.normalize_or_zero();
             let along = (lot.front_edge[1] - lot.front_edge[0]).normalize_or(Vec2::new(-front.y, front.x));
             let width = lot.front_edge[0].distance(lot.front_edge[1]);
@@ -75,7 +79,15 @@ impl World {
                 }
             }
             if b.metro {
-                racks.insert(rack_key(5, id, 1), BikeRack { kind: RackKind::Metro, pos: kerb(width.min(30.0) * 0.3), along, capacity: 40, used: 0, building: Some(bid), row: 0 });
+                // [r47-small] A row on either side of the way in, no longer than the front of the
+                // station. (Of two rows of 24 on one side the outer one stood on the street, at
+                // nearly every station, and where a street comes in beside it both went across.)
+                ways_in.push((door, door + front * crate::zoning::SIDEWALK, crate::bike_parking::WAY_IN - 0.5));
+                let capacity = (((width * 0.5 - crate::bike_parking::WAY_IN) / crate::bike_parking::SLOT).max(0.0) as u16).min(crate::bike_parking::METRO_SIDE);
+                let mid = crate::bike_parking::WAY_IN + capacity as f32 * crate::bike_parking::SLOT * 0.5;
+                for (k, side) in [(1, 1.0f32), (3, -1.0)].into_iter().filter(|_| capacity >= 3) {
+                    racks.insert(rack_key(5, id, k), BikeRack { kind: RackKind::Metro, pos: kerb(mid * side), along: along * side, capacity, used: 0, building: Some(bid), row: 0 });
+                }
                 continue;
             }
             if b.cable {
@@ -87,10 +99,13 @@ impl World {
             }
             let shop = b.business().is_some_and(|z| !z.closed && z.kind.customers_per_job().is_some()) && b.land_use == LandUse::Commercial;
             if shop && lot.usable() {
-                // Three loops (six bikes) a group; a wide front has two groups.
+                // Three loops (six bikes) a group; a wide front has two groups. For
+                // each shop on the lot, that is, as far as they fit beside the door.
                 let groups: &[f32] = if width > 16.0 { &[-0.3, 0.3] } else { &[0.3] };
+                let most = ((width * 0.4 / crate::bike_parking::SLOT) as u16).max(6);
                 for (k, off) in groups.iter().enumerate() {
-                    racks.insert(rack_key(2, id, k as u64), BikeRack { kind: RackKind::Loop, pos: kerb(width * off), along, capacity: 6, used: 0, building: Some(bid), row: 0 });
+                    let r = racks.entry(rack_key(2, on, k as u64)).or_insert(BikeRack { kind: RackKind::Loop, pos: kerb(width * off), along, capacity: 0, used: 0, building: Some(bid), row: 0 });
+                    r.capacity = (r.capacity + 6).min(most);
                 }
                 shop_fronts.entry(((door.x / 64.0).floor() as i32, (door.y / 64.0).floor() as i32)).or_default().push(door);
             }
@@ -98,7 +113,10 @@ impl World {
             let staff = b.jobs >= 4 && (!shop || b.jobs >= 30);
             if staff {
                 let cap = (4 + b.jobs / 3).clamp(6, 80);
-                racks.insert(rack_key(1, id, 0), BikeRack { kind: RackKind::Building, pos: inside(-width * 0.3), along, capacity: cap, used: 0, building: Some(bid), row: 0 });
+                let r = racks.entry(rack_key(1, on, 0)).or_insert(BikeRack { kind: RackKind::Building, pos: inside(-width * 0.3), along, capacity: 0, used: 0, building: Some(bid), row: 0 });
+                // (Two rows at most, unless one of them alone needs more: the outer ones stand on the
+                // sidewalk, or in the wall behind.)
+                r.capacity = (r.capacity + cap).min(48).max(r.capacity).max(cap);
             }
         }
         // Loops at street corners by the shops: on the pavement in the
@@ -193,10 +211,11 @@ impl World {
         // [bike-parking] Street racks stand clear of what else is on the
         // pavement: footbridge stairs (and their landings) and bus stops.
         // One that would stand in the way slides along the kerb, or goes.
+        // [r46-estates] And of the gates of the estates.
         // [r40-junction] (PT31-5) Nor on a street's asphalt (a junction
         // edit paved the corner they stood on): one there moves out to the
         // new curb first.
-        let mut blocks: Vec<(Vec2, Vec2, f32)> = Vec::new();
+        let mut blocks = ways_in;
         for fb in &self.walk.footbridges {
             for i in 0..2 {
                 blocks.push((fb.top[i], fb.foot[i], fb.width * 0.5 + 1.2));
@@ -208,19 +227,34 @@ impl World {
                 blocks.push((st.pos, st.pos, 3.5));
             }
         }
+        blocks.extend(self.housing_gates().map(|g| g.apron()).map(|[a, b]| (a, b, 3.0)));
         let roads = &self.roads;
-        // Asphalt counts only under the rack's center line (`rack_line`):
+        // Asphalt counts only under the middle of the bikes (`stands_on`):
         // a shop's loops stand 0.9 m from the curb by design.
-        let clear = |pos: Vec2, along: Vec2, cap: u16| {
-            let half = cap as f32 * crate::bike_parking::SLOT * 0.5 + 0.4;
-            let out = Vec2::new(-along.y, along.x);
-            crate::bike_parking::rack_line(pos, along, cap).iter().all(|&q| !roads.on_asphalt(q))
-                && (-2..=2).all(|i| {
-                    (-1..=1).all(|j| {
-                        let q = pos + along * (half * i as f32 * 0.5) + out * (j as f32 * 0.9);
-                        blocks.iter().all(|(a, b, r)| crate::geom::project_on_segment(q, *a, *b).1.distance(q) > *r)
-                    })
-                })
+        // [r47-small] A stop's and a station's stand on the sidewalk all along, not in the
+        // yards behind it where the street bends away, nor before a crosswalk.
+        let on_walk = |q: Vec2| {
+            let Some((s, _, p)) = roads.nearest_street(q) else { return false };
+            let seg = roads.segment(s);
+            let past_crosswalk = |n, other| {
+                let at = roads.node(n).pos;
+                let out = (roads.node(other).pos - at).normalize_or_zero();
+                !crate::walk::is_junction(roads, n) || (q - at).dot(out) > crate::walk::crosswalk_setback(roads, n, s) + crate::walk::CROSSWALK_HALF + 0.5
+            };
+            p.distance(q) < seg.half_width() + crate::zoning::SIDEWALK && past_crosswalk(seg.a, seg.b) && past_crosswalk(seg.b, seg.a)
+        };
+        let clear = |r: &BikeRack| {
+            let half = r.capacity as f32 * crate::bike_parking::SLOT * 0.5 + 0.4;
+            let out = Vec2::new(-r.along.y, r.along.x);
+            let street = r.kind.on_pavement();
+            r.stands_on().all(|q| !roads.on_asphalt(q) && (!(street && r.kind.transit()) || on_walk(q)))
+                && (!street
+                    || (-2..=2).all(|i| {
+                        (-1..=1).all(|j| {
+                            let q = r.pos + r.along * (half * i as f32 * 0.5) + out * (j as f32 * 0.9);
+                            blocks.iter().all(|(a, b, r)| crate::geom::project_on_segment(q, *a, *b).1.distance(q) > *r)
+                        })
+                    }))
         };
         // Out of the asphalt to the curb: on the pavement of the street
         // whose asphalt it is on, square out from its middle.
@@ -230,19 +264,41 @@ impl World {
             let q = crate::geom::project_on_segment(pos, a, b).1;
             q + (pos - q).normalize_or(Vec2::new(-(b - a).y, (b - a).x).normalize_or_zero()) * (roads.segment(sid).half_width() + crate::zoning::SIDEWALK * 0.55)
         };
-        let keys: Vec<u64> = racks.iter().filter(|(_, r)| matches!(r.kind, RackKind::Loop | RackKind::Corner | RackKind::BusStop)).map(|(k, _)| *k).collect();
-        for k in keys {
+        // [r47-small] Nor does one stand in another. Those inside their lots have their places
+        // first, then those of the stops and stations, the shops' and the corners'.
+        let rank = |k: RackKind| match k {
+            RackKind::Loop => 2,
+            RackKind::Corner => 3,
+            k => u8::from(k.on_pavement()),
+        };
+        let mut keys: Vec<(u8, u64)> = racks.iter().filter(|(_, r)| !matches!(r.kind, RackKind::Park(_))).map(|(k, r)| (rank(r.kind), *k)).collect();
+        keys.sort_unstable();
+        let cell = |p: Vec2| (p / 48.0).floor().as_ivec2();
+        let mut stand: HashMap<glam::IVec2, Vec<BikeRack>> = HashMap::new();
+        for (_, k) in keys {
             let r = racks[&k];
-            if clear(r.pos, r.along, r.capacity) {
+            let beside: Vec<BikeRack> = (-1..=1).flat_map(|x| (-1..=1).map(move |y| glam::IVec2::new(x, y))).filter_map(|o| stand.get(&(cell(r.pos) + o))).flatten().copied().collect();
+            let clear = |r: &BikeRack| clear(r) && !beside.iter().any(|o| r.stands_in(o));
+            if clear(&r) {
+                stand.entry(cell(r.pos)).or_default().push(r);
                 continue;
             }
-            let moved = [r.pos, to_curb(r.pos)].into_iter().flat_map(|p| [0.0f32, 2.5, -2.5, 5.0, -5.0, 7.5, -7.5].map(|d| p + r.along * d)).find(|p| clear(*p, r.along, r.capacity));
+            // [r47-small] Shorter where it does not fit whole; a stop's begins
+            // beside the stop all the same, a station's beside its way in.
+            let of = |capacity: u16| {
+                let less = if r.kind.transit() { (r.capacity - capacity) as f32 * crate::bike_parking::SLOT * 0.5 } else { 0.0 };
+                BikeRack { capacity, pos: r.pos - r.along * less, ..r }
+            };
+            let moved = [r.capacity, 24, 12, 8, 4].into_iter().filter(|&c| c <= r.capacity).map(of).find_map(|r| {
+                [r.pos, to_curb(r.pos)].into_iter().flat_map(|p| [0.0f32, 2.5, -2.5, 5.0, -5.0, 7.5, -7.5].map(|d| BikeRack { pos: p + r.along * d, ..r })).find(|r| clear(r))
+            });
             match moved {
-                Some(p) => racks.get_mut(&k).unwrap().pos = p,
-                None => {
-                    racks.remove(&k);
+                Some(m) => {
+                    stand.entry(cell(m.pos)).or_default().push(m);
+                    racks.insert(k, m)
                 }
-            }
+                None => racks.remove(&k),
+            };
         }
         let bp = &mut self.vehicles.bikes;
         let old = std::mem::replace(&mut bp.racks, racks);
@@ -251,8 +307,8 @@ impl World {
         if ground(&old) != ground(&bp.racks) {
             self.peds.places.forget();
         }
-        bp.recount(&old);
         bp.reindex();
+        bp.recount(&old);
         bp.refreshed = self.clock.tick.max(1);
     }
 
@@ -332,6 +388,8 @@ impl World {
             let at = c.pos;
             let dest = c.inside;
             let waiting = matches!(c.activity, Activity::Waiting { .. });
+            let lot_of = |b: Option<BuildingId>| b.and_then(|b| self.buildings.get(b)).map(|b| b.lot);
+            let lot = lot_of(dest);
             // The best rack with room: the destination's own first, the
             // transit racks for someone waiting for a ride, then nearest.
             let pick = bp
@@ -339,7 +397,7 @@ impl World {
                 .into_iter()
                 .filter(|(_, r, _)| r.free() > 0)
                 .map(|(k, r, d)| {
-                    let own = dest.is_some() && r.building == dest;
+                    let own = lot.is_some() && lot_of(r.building) == lot;
                     let score = d - if own { 25.0 } else { 0.0 } - if waiting && r.kind.transit() { 20.0 } else { 0.0 } - if matches!(r.kind, RackKind::Park(_)) { 6.0 } else { 0.0 };
                     (k, d, score)
                 })
@@ -502,9 +560,12 @@ impl World {
     }
 
     /// [bike-parking] The racks that belong to building `b` (its own, its
-    /// loops out front, its station racks, the bike park itself).
+    /// loops out front, its station racks, the bike park itself). [r47-small]
+    /// Where people work, also those it shares with the others on its lot.
     pub fn bike_racks_of(&self, b: BuildingId) -> Vec<BikeRack> {
-        self.vehicles.bikes.racks.values().filter(|r| r.building == Some(b)).copied().collect()
+        let lot = self.buildings.get(b).filter(|b| b.jobs > 0).map(|b| b.lot);
+        let shared = |o: BuildingId| lot.is_some() && self.buildings.get(o).map(|o| o.lot) == lot;
+        self.vehicles.bikes.racks.values().filter(|r| r.building.is_some_and(|o| o == b || shared(o))).copied().collect()
     }
 
     /// [bike-parking] Put down a public bike park (Build, Transit): on any

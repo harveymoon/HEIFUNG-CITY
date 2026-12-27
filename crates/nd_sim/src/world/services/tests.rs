@@ -1217,6 +1217,8 @@ fn a_unit_that_stops_stands_where_its_body_was() {
         // It gets there now, wherever it is on its way.
         let (middle, heading) = w.traffic.cars[car].body_pose_at(1.0);
         let nose = w.traffic.cars[car].pos;
+        let c = &w.traffic.cars[car];
+        let lane = w.traffic.net.lanes[c.route[c.idx] as usize].point_at(c.s).1;
         w.unit_car_arrived(car);
         let u = &w.services.units[uid];
         assert_eq!(u.state, UnitState::OnScene);
@@ -1225,7 +1227,8 @@ fn a_unit_that_stops_stands_where_its_body_was() {
         let off = u.pos - middle;
         let (along, aside) = (off.dot(Vec2::from_angle(heading)), off.dot(Vec2::from_angle(heading).perp()));
         assert!(along.abs() < 0.3 && (-0.01..2.3 + crate::roads::LANE_WIDTH * 0.5).contains(&aside), "stands where its body was ({along:.1} m along, {aside:.1} m to the side; its nose {:.1} m)", u.pos.distance(nose));
-        assert!((u.heading - heading).abs() < 1e-4);
+        // (At the curb it stands along the street, which it may still have been easing over to.)
+        assert!([heading, lane.y.atan2(lane.x)].iter().any(|h| crate::geom::wrap_angle(u.heading - h).abs() < 1e-4));
         return;
     }
     panic!("the ambulance never got there");

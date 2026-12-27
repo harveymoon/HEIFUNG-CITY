@@ -276,6 +276,45 @@ fn a_junction_on_short_pieces_turns_without_loops() {
     assert!(t.net.nearest_lane_on(piece, (a + b) * 0.5).is_some());
 }
 
+/// [r47-small] Drivers wait clear of a track, also where the street curves right in front of
+/// it, in pieces shorter than the room they need: a lane ended half a meter from the
+/// middle of the rails. And the line they stop at, the posts and the barriers follow the
+/// curve.
+#[test]
+fn drivers_stop_clear_of_a_track_in_a_curve() {
+    use crate::{level_crossing::find, roads::RoadKind};
+    let track = crate::roads::RAIL_HALF_WIDTH;
+    for (k, bend, lanes) in (0..6).flat_map(|k| [-12.0f32, 0.0, 12.0].into_iter().flat_map(move |b| [(k, b, 1u8), (k, b, 2)])) {
+        let mut roads = RoadNetwork::default();
+        roads.add_polyline_kind(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 0, 0, RoadKind::Rail);
+        let dir = |k: i32| Vec2::from_angle((80.0 + bend * k as f32).to_radians());
+        let mut line = vec![dir(0) * -(k as f32) * 0.9];
+        for k in 1..5 {
+            line.insert(0, line[0] - dir(-k) * if k == 4 { 60.0 } else { 5.5 });
+            line.push(line[line.len() - 1] + dir(k - 1) * if k == 4 { 60.0 } else { 5.5 });
+        }
+        roads.add_polyline(&line, lanes, lanes);
+        let what = format!("{lanes} lanes, a turn of {bend} degrees every 5.5 m, {k}");
+        let [c] = &find(&roads)[..] else { panic!("{what}: one crossing") };
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let inter = &net.intersections[net.node_intersection[c.node.0 as usize]];
+        assert_eq!(inter.incoming.len(), 2 * lanes as usize, "{what}");
+        for l in net.lanes.iter().filter(|l| !l.is_connector()) {
+            let near = l.points.iter().map(|p| p.y.abs()).fold(f32::MAX, f32::min);
+            assert!(near > track + 2.5, "{what}: a lane {near:.1} m from the middle of the track");
+        }
+        let far = inter.incoming.iter().map(|&(l, _)| net.lanes[l as usize].end().y.abs()).fold(0.0, f32::max);
+        assert!(far < track + 10.0, "{what}: they stop {far:.1} m away");
+        for a in &c.arms {
+            let (post, off) = (a.pivot(c.pos), |p: Vec2| crate::geom::distance_to_polyline(p, &line));
+            // (Inside a curve the street's middle comes nearer again on either side.)
+            assert!((off(post) - a.half_width - 0.55).abs() < 0.3, "{what}: the barrier stands {:.1} m from the middle of the street", off(post));
+            assert!(post.y.abs() > track && off(a.middle(c.pos, a.stop)) < 0.3, "{what}: the stop line {:?}", a.middle(c.pos, a.stop));
+        }
+    }
+}
+
 /// [r30-junctions] (review) Two T junctions of wide streets 28 m apart,
 /// joined by 7 m pieces: each takes in the short pieces on its side, never
 /// a node the other has taken in, so they stay two junctions (not merged

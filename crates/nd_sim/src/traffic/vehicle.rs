@@ -219,14 +219,30 @@ impl Car {
     /// substep instead, with a cubic tangent to the car's heading between
     /// them, so a car turning at a junction is drawn on its arc.
     pub fn pose_at(&self, f: f32) -> (Vec2, f32) {
-        let poses = &self.drive.poses;
+        self.pose_on(f.clamp(0.0, 1.0) * self.way().1)
+    }
+
+    /// [r47-small] How much is known of the way it has driven, counted in moments
+    /// written down (`DriveState::poses`): so many before the last step, so many in it.
+    pub fn way(&self) -> (f32, f32) {
+        let (n, wake) = (self.drive.poses.len(), self.drive.wake);
+        if n < wake + 2 { (0.0, 1.0) } else { (wake as f32, (n - 1 - wake) as f32) }
+    }
+
+    /// Where its nose was and which way it faced `x` moments into the last step
+    /// (negative: before it).
+    pub fn pose_on(&self, x: f32) -> (Vec2, f32) {
+        let (poses, wake) = (&self.drive.poses, self.drive.wake);
         let n = poses.len();
-        if n < 2 {
-            return (self.prev_pos.lerp(self.pos, f), lerp_angle(self.prev_heading, self.heading, f));
+        if n < wake + 2 {
+            return (self.prev_pos.lerp(self.pos, x), lerp_angle(self.prev_heading, self.heading, x));
         }
-        let x = f.clamp(0.0, 1.0) * (n - 1) as f32;
+        let x = (x + wake as f32).clamp(0.0, (n - 1) as f32);
         let k = (x.floor() as usize).min(n - 2);
         let t = x - k as f32;
+        if t == 0.0 {
+            return poses[k];
+        }
         let ((p0, h0), (p1, h1)) = (poses[k], poses[k + 1]);
         let d = p0.distance(p1);
         let heading = lerp_angle(h0, h1, t);
@@ -257,10 +273,43 @@ impl Car {
     /// a length back it ran 2.25 m off its circle and its tyre marks.
     pub fn body_pose_at(&self, f: f32) -> (Vec2, f32) {
         let (p, h) = self.pose_at(f);
-        if matches!(self.drive.stunt, Some(super::Stunt { kind: super::StuntKind::Donut { .. } | super::StuntKind::Ring { .. }, .. })) {
+        if self.by_its_middle() {
             return (p, h);
         }
         (p - Vec2::from_angle(h) * (self.length() * 0.5), h)
+    }
+
+    /// Is `pos` its middle, as in a show, and not its front?
+    pub(super) fn by_its_middle(&self) -> bool {
+        self.drive.stunt.is_some_and(|s| !matches!(s.kind, super::StuntKind::Manoeuvre { .. }))
+    }
+
+    /// [r47-small] It sets off from beside its lane, `aside` meters to the right of the middle
+    /// (negative: to the left, from across the street): there it stands now. (It was put into the
+    /// middle of the lane, and jumped over to where it came from as it began to roll.)
+    pub(crate) fn comes_from(&mut self, aside: f32) {
+        self.pos += Vec2::from_angle(self.heading).perp() * (aside - self.lateral);
+        (self.prev_pos, self.prev_heading, self.lateral) = (self.pos, self.heading, aside);
+    }
+
+    /// [r47-small] It stands at its place along `lane` as of now, and has not driven there: as one
+    /// comes into sight, or where a rule sets it down somewhere else. (Drawn as if it had, it shot
+    /// back along the street by up to 40 m in half a second.)
+    pub(crate) fn is_put_there(&mut self, lane: &super::Lane) {
+        let (p, d) = lane.point_at(self.s);
+        (self.pos, self.heading) = (p + d.perp() * self.lateral, d.y.atan2(d.x));
+        (self.prev_pos, self.prev_heading) = (self.pos, self.heading);
+        (self.drive.wake, self.drive.poses, self.drive.side, self.drive.slant) = (0, Vec::new(), None, 0.0);
+    }
+
+    /// `pos` along the vehicle by `by` meters, and where it has been: from its front to its
+    /// middle as a show begins, and back.
+    pub(super) fn shift(&mut self, by: f32) {
+        self.pos += Vec2::from_angle(self.heading) * by;
+        self.prev_pos += Vec2::from_angle(self.prev_heading) * by;
+        for (p, h) in &mut self.drive.poses {
+            *p += Vec2::from_angle(*h) * by;
+        }
     }
 
     /// How far (m) a long vehicle swings out at the middle of a turn.
@@ -373,6 +422,30 @@ impl Car {
     }
 
     /// The sideways offset a glide under way puts the car at now.
+    /// [r47-small] How far (m) it goes to the side in `dt` seconds: as it steers and rolls, at
+    /// `most` meters a second; `least` for one that has to edge over even standing.
+    pub(super) fn steers_aside(&self, least: f32, most: f32, dt: f32) -> f32 {
+        (STEERS_ASIDE * self.v).clamp(least, most) * dt
+    }
+
+    /// [r47-small] How far (m, + right) it goes in `dt` seconds toward a place `d` meters to its
+    /// right, `within` some meters and at `most` meters a second: it steers over as it rolls, and
+    /// comes in straight. (It went over at one steep slant. One in a hundred of all who waited in
+    /// a street stood there 15 to 35 degrees askew, stopped on the way.)
+    pub(super) fn eases_over(&self, d: f32, within: f32, most: f32, dt: f32) -> f32 {
+        if d.abs() < 0.005 {
+            return d;
+        }
+        let over = d.abs() * (1.0 - (-self.v * dt / within).exp());
+        over.min(self.steers_aside(0.0, most, dt)).copysign(d)
+    }
+
+    /// [r47-small] This close (m) to the middle of its new lane, one that changes lanes leaves
+    /// room for a car in the lane it comes from.
+    pub(super) fn clear_of_the_lane_it_left(&self) -> f32 {
+        LANE_WIDTH - (super::hazard::body_width(self) + CAR_WIDTH) * 0.5 - 0.2
+    }
+
     pub(super) fn glide_at(&self) -> f32 {
         let u = (self.glide_done / self.glide_len.max(0.1)).min(1.0);
         self.glide_from * 0.5 * (1.0 + (std::f32::consts::PI * u).cos())

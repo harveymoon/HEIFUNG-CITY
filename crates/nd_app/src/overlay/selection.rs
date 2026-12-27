@@ -684,8 +684,7 @@ fn bot(gizmos: &mut Gizmos, w: &World, f: f32, id: nd_sim::BotId) {
     let Some(b) = w.bots.bots.get(id) else { return };
     let [r, g, bl] = nd_sim::bots::fleet_colour(b.shop);
     let fleet = Color::linear_rgb(r * 3.0, g * 3.0, bl * 3.0);
-    let p = blend(f, b.prev_pos, b.pos);
-    let heading = b.prev_heading + (b.heading - b.prev_heading) * f;
+    let (p, heading) = b.drawn_at(f);
     vehicle_box(gizmos, p, heading, 1.4, 1.0, at(p, 0.1).y, GOLD);
     let mut pts: Vec<Vec3> = vec![at(p, 0.6)];
     pts.extend(b.path.iter().skip(b.idx).map(|&q| at(q, 0.6)));

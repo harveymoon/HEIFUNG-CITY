@@ -2,29 +2,28 @@
 
 use super::*;
 
+/// [r47-small] The most a vehicle goes to the side for each meter on, as it changes lanes at a
+/// crawl (`GLIDE_MIN`).
+const MOST_ASLANT: f32 = 0.7;
+/// [r47-small] The most a wandering driver goes to the side for each meter on. (By the clock,
+/// one who crawled along in a queue swung about on the spot, and stood askew.)
+const WANDERS: f32 = 0.1;
+
 impl Traffic {
     /// Positions and headings after a substep: lane, lane-change drift,
     /// weave, long vehicles swinging wide, stunts. Records the pose for
     /// drawing (`Car::pose_at`).
     pub(super) fn place_cars(&mut self, dt: f32) {
         for car in self.cars.values_mut() {
-            if let Some(mut st) = car.drive.stunt.filter(|s| matches!(s.kind, StuntKind::Manoeuvre { .. })) {
-                // [scene] A slow move at work, along its waypoints.
-                let (pos, heading, v) = scene::step_manoeuvre(&mut st, &mut car.drive.path, car.pos, car.heading, dt);
-                car.drive.stunt = Some(st);
-                car.pos = pos;
-                car.heading = heading;
-                car.v = v;
-                car.drive.poses.push((pos, heading));
-                continue;
+            if car.drive.poses.is_empty() {
+                car.drive.poses.push((car.pos, car.heading));
             }
             if let Some(mut st) = car.drive.stunt {
-                let (pos, heading) = step_stunt(&mut st, car.pos, car.heading, dt);
+                // In a show, or at work off the lanes.
+                let half = car.length() * 0.5;
+                (car.pos, car.heading, car.v) = step_stunt(&mut st, &mut car.drive.path, (car.pos, car.heading), half, dt);
                 car.drive.stunt = Some(st);
-                car.pos = pos;
-                car.heading = heading;
-                car.v = if st.is_donut() && st.settled { 6.0 } else { car.v };
-                car.drive.poses.push((pos, heading));
+                car.drive.poses.push((car.pos, car.heading));
                 continue;
             }
             let lane_id = car.route[car.idx];
@@ -39,12 +38,14 @@ impl Traffic {
             let right = Vec2::new(-d.y, d.x);
             // A wandering driver: a slow drift and a quicker twitch.
             let amp = car.drive.profile.weave_amplitude();
-            let weave = if amp > 0.0 && car.v > 1.0 && !car.crashed() {
+            let drifts = if amp > 0.0 && car.v > 1.0 && !car.crashed() {
                 let t = car.age * 0.45 + car.drive.profile.phase * 37.0;
                 amp * (0.75 * (t * 0.9).sin() + 0.25 * (t * 2.3 + 1.7).sin())
             } else {
-                car.drive.weave * (1.0 - dt).max(0.0)
+                0.0
             };
+            let most = WANDERS * car.v * dt;
+            let weave = car.drive.weave + (drifts - car.drive.weave).clamp(-most, most);
             car.drive.weave = weave;
             // [emergency] Plus an off-law move's swing out of the lane.
             let mut side = car.lateral + weave + car.drive.offlaw.side + car.drive.dodge;
@@ -56,26 +57,14 @@ impl Traffic {
                 }
             }
             car.pos = p + right * side;
-            let mut heading = d.y.atan2(d.x);
-            if car.glide_from != 0.0 && car.glide_len > 0.0 {
-                // Nose along the glide: the slope of the eased offset.
-                let u = (car.glide_done / car.glide_len).min(1.0);
-                let slope = -car.glide_from * 0.5 * std::f32::consts::PI / car.glide_len * (std::f32::consts::PI * u).sin();
-                heading += slope.atan();
-            } else if car.lateral.abs() > 0.05 && car.v > 0.5 {
-                // Nose turned toward the lane it is drifting into.
-                heading += (-car.lateral.signum() * LC_LATERAL_SPEED).atan2(car.v.max(2.0));
+            // [r47-small] It points the way it goes: along its lane, and across by as much as it
+            // has gone to the side on the way (whatever for). One that stands stays as it is.
+            let (on, across) = (car.v * dt, side - car.drive.side.replace(side).unwrap_or(side));
+            if on > 0.1 {
+                car.drive.slant = (across / on).clamp(-MOST_ASLANT, MOST_ASLANT).atan();
             }
-            if amp > 0.0 && car.v > 1.0 {
-                let t = car.age * 0.45 + car.drive.profile.phase * 37.0;
-                let dw = amp * 0.45 * (0.75 * 0.9 * (t * 0.9).cos() + 0.25 * 2.3 * (t * 2.3 + 1.7).cos());
-                heading += dw.atan2(car.v.max(2.0));
-            }
-            if car.drive.offlaw.slew != 0.0 && car.v > 0.5 {
-                heading += car.drive.offlaw.slew.atan2(car.v.max(2.0));
-            }
-            car.heading = heading;
-            car.drive.poses.push((car.pos, heading));
+            car.heading = d.y.atan2(d.x) + car.drive.slant;
+            car.drive.poses.push((car.pos, car.heading));
         }
     }
 }

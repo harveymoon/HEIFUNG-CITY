@@ -763,19 +763,57 @@ pub fn litter(g: &mut Geometry, w: Vec2, r: f32, n: usize, salt: u64) {
     });
 }
 
-/// [r41-civic] Black rubbish bags heaped at a world point: `n` of them
+/// [r41-civic] Black trash bags heaped at a world point: `n` of them
 /// (near), hashed from `salt`.
 pub fn bin_bags(g: &mut Geometry, w: Vec2, n: usize, salt: u64) {
     g.lod(Lod::Near, |g| {
         for i in 0..n as u64 {
             let p = w + Vec2::from_angle(h01(salt, i * 3) * TAU) * 0.35 * h01(salt, i * 3 + 1);
-            let s = 0.4 + 0.2 * h01(salt, i * 3 + 2);
             let col = if i % 4 == 3 { [0.25, 0.3, 0.45] } else { [0.05, 0.05, 0.06] };
-            let m = g.part(Tarp);
-            m.cylinder(p, s * 0.55, s * 0.4, 0.0, s * 0.8, 7, rgba(col));
-            m.cylinder(p, s * 0.4, 0.05, s * 0.8, s * 1.05, 7, rgba(col));
+            trash_bag(g.part(Tarp), p, 0.0, 0.4 + 0.2 * h01(salt, i * 3 + 2), col);
         }
     });
+}
+
+/// [r47-small] One full trash bag standing on `y`, `s` meters high to its
+/// shoulder: it bulges, and is tied off in a tuft.
+pub fn trash_bag(m: &mut MeshData, w: Vec2, y: f32, s: f32, color: [f32; 3]) {
+    let turn = w.x * 1.7 + w.y;
+    let ring = |r: f32, up: f32, k: f32| MeshData::ngon(w, s * r, 7, turn + k, y + s * up);
+    let rings = [ring(0.4, 0.0, 0.0), ring(0.56, 0.3, 0.2), ring(0.45, 0.68, 0.5), ring(0.1, 0.94, 0.8), ring(0.17, 1.08, 1.0)];
+    for (k, two) in rings.windows(2).enumerate() {
+        m.frustum_capped(&two[0], &two[1], false, k == 3, rgba(mul(color, 0.85 + 0.1 * k as f32)));
+    }
+}
+
+/// [r47-small] A newspaper box standing on `y`, its door toward `out`: a
+/// steel cabinet half a meter wide on a post, its hood sloping to the front,
+/// the paper behind the window and the coin lock on top, 1.2 m in all.
+pub fn news_box(m: &mut MeshData, w: Vec2, y: f32, out: Vec2, color: [f32; 3]) {
+    let (front, along) = (Vec3::new(out.x, 0.0, out.y), Vec3::new(-out.y, 0.0, out.x));
+    let yaw = along.z.atan2(along.x);
+    let at = |a: f32, up: f32, f: f32| Vec3::new(w.x, y + up, w.y) + along * a + front * f;
+    let (steel, dark) = (rgba(mul(color, 0.45)), rgba(DARK));
+    m.boxed_open(at(0.0, 0.015, 0.0), Vec3::new(0.42, 0.03, 0.36), yaw, dark);
+    m.boxed_open(at(0.0, 0.2, 0.0), Vec3::new(0.16, 0.36, 0.16), yaw, dark);
+    m.boxed(at(0.0, 0.66, 0.0), Vec3::new(0.48, 0.58, 0.4), yaw, rgba(color));
+    // The hood: high at the back.
+    let (b, f, top) = (-0.2, 0.2, 1.09);
+    m.quad_facing([at(-0.24, 0.95, f), at(0.24, 0.95, f), at(0.24, top, b), at(-0.24, top, b)], front + Vec3::Y, rgba(mul(color, 1.1)));
+    m.quad_facing([at(-0.24, 0.95, b), at(0.24, 0.95, b), at(0.24, top, b), at(-0.24, top, b)], -front, rgba(color));
+    for s in [-1.0f32, 1.0] {
+        let e = 0.24 * s;
+        m.quad_facing([at(e, 0.95, b), at(e, 0.95, f), at(e, top, b), at(e, top, b)], along * s, rgba(color));
+    }
+    m.boxed(at(0.13, 1.11, -0.1), Vec3::new(0.14, 0.2, 0.15), yaw, steel);
+    // The window with today's paper, the handle, the paper's name.
+    let face = |up: f32, f: f32| at(0.0, up, 0.2 + f);
+    m.decal(face(0.78, 0.004), along, Vec3::Y, 0.4, 0.28, front, dark);
+    m.decal(face(0.77, 0.007), along, Vec3::Y, 0.33, 0.23, front, rgba([0.78, 0.77, 0.72]));
+    m.decal(face(0.84, 0.01), along, Vec3::Y, 0.29, 0.045, front, rgba([0.12, 0.12, 0.13]));
+    m.decal(face(0.74, 0.01), along, Vec3::Y, 0.15, 0.11, front, rgba([0.4, 0.4, 0.42]));
+    m.boxed(face(0.6, 0.02), Vec3::new(0.24, 0.03, 0.04), yaw, steel);
+    m.decal(face(0.47, 0.004), along, Vec3::Y, 0.4, 0.11, front, rgba(crate::color::mix(color, [0.95, 0.95, 0.92], 0.8)));
 }
 
 /// [r41-civic] Posts and a sagging chain between world points `a` and `b`

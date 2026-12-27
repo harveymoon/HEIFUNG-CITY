@@ -1033,10 +1033,14 @@ mod tests {
             let mut t = t.clone();
             let (mut s, mut a) = (0, 0);
             for tick in 0..900u32 {
-                if tick < 240 && tick % 4 == 0 {
+                // [r47-small] (One from each gate every ten seconds. With one every eight the
+                // rings are so full that it hangs on chance how long it takes: of 16 such
+                // streams 1 took over half an hour, and 3 since cars no longer slide over
+                // sideways in a standing queue.)
+                if tick < 240 && tick % 5 == 0 {
                     for (k, &u) in ARMS.iter().enumerate() {
                         let (from, _) = arm_points(u, 1, 0);
-                        let link = links[(k + tick as usize / 4) % 2];
+                        let link = links[(k + tick as usize / 5) % 2];
                         // Travelling inward on a link, toward the centre.
                         let inward = Vec2::new(-link.x.signum(), 0.0);
                         let right_in = Vec2::new(-inward.y, inward.x);

@@ -423,6 +423,74 @@ fn two_ferries_each_nearer_the_others_berth_do_not_wait_for_good() {
     assert!(home.0 && home.1, "both tied up at home: {home:?}");
 }
 
+/// [r47-small] A ferry comes around a bend and another lies right in its way, out on the
+/// open water and close to a shore: it gives way by as much as it takes and no more, on
+/// water from bow to stern, and is back on its line soon after. One that was touched early
+/// in a tick used to be sent up to eight times as far: in the island city 290 m, onto the
+/// beach among the bathers.
+#[test]
+fn a_ferry_gives_way_by_no_more_than_it_takes() {
+    let mut w = World::new(WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::Islands, 3), ..WorldConfig::default() });
+    // A straight run on water from `left` to 60 m on its right; the same with a shore on its left.
+    let (open, shore) = {
+        let land = &w.landscape;
+        let wet = |at: Vec2, d: Vec2, left: f32| (0..=32).all(|k| [left, 0.0, 30.0, 60.0].iter().all(|s| land.is_water(at + d * (k as f32 * 20.0 - 90.0) + d.perp() * *s)));
+        let bank = |at: Vec2, d: Vec2| (0..4).all(|k| !land.is_water(at + d * (k as f32 * 15.0 - 20.0) - d.perp() * 24.0));
+        let places = || (0..3600).flat_map(|i| (0..24).map(move |k| (Vec2::new((i % 60) as f32 * 50.0 - 1500.0, (i / 60) as f32 * 50.0 - 1500.0), Vec2::from_angle(k as f32 * std::f32::consts::TAU / 24.0))));
+        (places().find(|&(at, d)| wet(at, d, -60.0)).expect("open water"), places().find(|&(at, d)| wet(at, d, -9.0) && bank(at, d)).expect("a shore"))
+    };
+    let speed = w.config.metres_per_tick(ports::FERRY_SPEED);
+    let ship = |kind: ShipKind, path: Vec<Vec2>, s: f32, docked: bool| Ship { kind, berth_s: if docked { 0.0 } else { 1e6 }, path, s, prev_s: s, speed: if docked { 0.0 } else { speed }, dwell: if docked { 10_000 } else { 0 }, port: BuildingId::default(), to: None, cargo: Vec::new(), passengers: 0, docked, color: 0, remote: None, home: false, quay: None, boxes_in: 0, boxes_out: 0, cars: 0, riders: Vec::new(), home_quay: None, clear: Default::default() };
+    // On water from bow to stern at every moment of the tick.
+    let dry = |w: &World, id: ports::ShipId| {
+        let s = &w.ports.ships[id];
+        (1..=8).map(|f| s.drawn(f as f32 / 8.0)).find(|&(q, dir)| [-0.45, 0.0, 0.45].iter().any(|e| !w.landscape.is_water(q + dir * (s.length() * e)))).map(|(q, _)| (q, s.clear[1]))
+    };
+    let mut moved = 0;
+    // (Beside the shore the short way around the one 5 m farther out is closed.)
+    for ((at, d), beside) in [(open, 0.0), (open, 3.0), (shore, 0.0), (shore, 5.0)] {
+        let n = d.perp();
+        for start in 0..8 {
+            let there = at + n * beside;
+            let still = w.ports.ships.insert(ship(ShipKind::CarFerry, vec![there, there + d * 50.0], 0.0, true));
+            // It turns right behind the other's stern: straight on it would pass clear of it.
+            let turn = at - d * 34.0;
+            let on = w.ports.ships.insert(ship(ShipKind::Ferry, vec![turn + n * 40.0, turn, turn + d * 700.0], start as f32 * speed / 8.0, false));
+            let mut most = 0.0f32;
+            for t in 0..18 {
+                w.step_ships();
+                w.keep_hulls_clear();
+                if let Some((a, b)) = w.hull_overlaps(8).first() {
+                    panic!("at {at}, {beside} m beside, start {start}, tick {t}: a {} at {} and a {} at {} overlap", a.what, a.at, b.what, b.at);
+                }
+                assert_eq!(dry(&w, on), None, "at {at}, {beside} m beside, start {start}, tick {t}: over land");
+                most = most.max(w.ports.ships[on].clear[1].length());
+            }
+            let s = &w.ports.ships[on];
+            assert!(s.s > 400.0, "it goes on its way: {:.0} m", s.s);
+            assert_eq!(s.clear[1], Vec2::ZERO, "at {at}, {beside} m beside, start {start}: back on its line, {most:.1} m off it at most");
+            // (Half of both beams and the room between two hulls are 12 m. Where it meets the
+            // other early in a tick it rather slides over by 20 m than hop there at once.)
+            assert!(most < 20.5, "at {at}, {beside} m beside, start {start}: {most:.1} m off its line");
+            moved += usize::from(most > 5.0);
+            for id in [still, on] {
+                w.ports.ships.remove(id);
+            }
+        }
+    }
+    assert!(moved >= 24, "it met the other one: {moved} times");
+    // One that is still far off its line when it leads in along the shore comes nearer.
+    let ((at, d), n) = (shore, shore.1.perp());
+    w.ports.ships.insert(ship(ShipKind::CarFerry, vec![open.0, open.0 + open.1 * 50.0], 0.0, true));
+    let on = w.ports.ships.insert(ship(ShipKind::Ferry, vec![at + n * 60.0 - d * 60.0, at + n * 12.0 - d * 60.0, at + n * 12.0 + d * 500.0], 0.0, false));
+    w.ports.ships[on].clear = [-n * 40.0; 2];
+    for t in 0..14 {
+        w.step_ships();
+        w.keep_hulls_clear();
+        assert_eq!(dry(&w, on), None, "tick {t}: carried ashore");
+    }
+}
+
 /// [r4-flags-sim] Ships keep to the right of their route, so two going
 /// opposite ways on the same water pass apart instead of through each other.
 #[test]

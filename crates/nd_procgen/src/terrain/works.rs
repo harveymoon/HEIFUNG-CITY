@@ -86,8 +86,9 @@ pub(super) fn underpasses(world: &World, probe: &crate::lot_ground::TerrainProbe
             Some(s) if !s.is_motorway() => (s.corridor_half_width(), BRIDGE_DECK.lower(STREET_DROP), BRIDGE_DROP + STREET_DROP),
             // A highway or ramp has its own concrete barrier along its edge (`street`): a
             // parapet there stood in the same place, the two boxes flickering through each
-            // other. It keeps the rail, on the barrier (0.8 m high, 0.4 m thick).
-            Some(s) => (s.half_width() + 2.0, Deck { rail_in: 1.8, rail_y: 0.88, walls: false, ..BRIDGE_DECK }, BRIDGE_DROP),
+            // other. It keeps the rail, on the barrier (0.8 m high, 0.4 m thick). ([r47-small]
+            // And its deck ends there: 1.6 m of bare slab stuck out behind it.)
+            Some(s) => (s.half_width() + 0.45, Deck { rail_in: 0.25, rail_y: 0.88, walls: false, ..BRIDGE_DECK }, BRIDGE_DROP),
             None => (u.over_half_width + 0.4, BRIDGE_DECK, BRIDGE_DROP),
         };
         // The parapet stands beside the way as far as that goes, but not in the mouth of
@@ -1406,6 +1407,7 @@ fn waterworks_parts(world: &World, palette: &Palette, probe: &crate::lot_ground:
         part(&mut g);
         g
     });
+    out.extend(super::way_edges::way_edges(world, palette, probe, side));
     if !flat {
         // [r15-water] Quay walls and banks where the shore was cut out.
         out.extend(crate::water_edge::water_edges_cells(world, palette, probe, side));
