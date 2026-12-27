@@ -109,7 +109,7 @@ impl LaneBoxes {
 impl LaneNetwork {
     /// Can a vehicle go straight from `a` to `b` on this network: through
     /// a connector or by changing into the lane beside it?
-    fn steps_to(&self, a: LaneId, b: LaneId) -> bool {
+    pub(super) fn steps_to(&self, a: LaneId, b: LaneId) -> bool {
         let l = &self.lanes[a as usize];
         l.next.contains(&b) || l.is_beside(b)
     }

@@ -1019,6 +1019,7 @@ fn a_sharp_corner_gets_its_curb_cuts() {
 /// straight on from the junction: in Washington one was painted 33 m out, beside the street.)
 #[test]
 fn a_crosswalk_on_a_curve_is_painted_on_the_street() {
+    let mut lit = 0;
     for (lanes, (deg, way, turns)) in (1..=3u8).flat_map(|l| [(90f32, 1.0f32, 3usize), (90.0, -1.0, 3), (60.0, 1.0, 4), (35.0, 1.0, 5)].map(|c| (l, c))) {
         let what = format!("{lanes} lanes, at {deg} degrees, {turns} turns to {way}");
         let roads = nd_sim::testkit::curved_arm(lanes, deg, way, turns);
@@ -1042,7 +1043,19 @@ fn a_crosswalk_on_a_curve_is_painted_on_the_street() {
             let off = roads.alive_segments().map(|(s, _)| off(s)).fold(f32::MAX, f32::min);
             assert!(off < 0.05, "{what}: paint at {p}, {off:.1} m beside the asphalt");
         }
+        // The lights over its lanes hang over the street, and every pole stands on the
+        // sidewalk beside the crosswalk it serves.
+        for post in signal_posts(&roads, &net) {
+            let p = Vec2::new(post.lamp.x, post.lamp.z);
+            assert!(roads.on_asphalt(p), "{what}: a light at {p} hangs beside the street");
+        }
+        for (pole, near) in ped_signal_posts(&roads, &net).iter().map(|p| (p.pole, p.crosswalk)).chain(priority_signs(&roads, &net).iter().map(|s| (s.pole, s.line_mid))) {
+            let hw = LANE_WIDTH * lanes.max(2) as f32 + SHOULDER;
+            lit += 1;
+            assert!(!roads.on_asphalt(pole) && pole.distance(near) < hw + 3.0, "{what}: a pole at {pole} for {near}");
+        }
     }
+    assert!(lit >= 24, "{lit} poles seen");
 }
 
 /// Curb cuts and corners are cheap: a pad is a couple of triangles (the

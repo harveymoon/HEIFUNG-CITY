@@ -126,7 +126,7 @@ pub(super) fn priority_signs_at(roads: &RoadNetwork, net: &LaneNetwork, corners:
         let (pl, _) = end(first);
         let right = Vec2::new(-d.y, d.x);
         let pole = behind_kerb(pr + right * (LANE_WIDTH * 0.5 + SHOULDER + 0.45), corners.by_node.get(&ap.node.0), 0.45);
-        let pole = if pad_node(roads, ap.node) { junction::place_pole(roads.node(ap.node).pos, arms.entry(ap.node.0).or_insert_with(|| mouths(roads, net, ap.node)), ap.segment, pole, 0.45) } else { pole };
+        let pole = if pad_node(roads, ap.node) { junction::place_pole(roads, net, ap.node, arms.entry(ap.node.0).or_insert_with(|| mouths(roads, net, ap.node)), ap.segment, pole, 0.45) } else { pole };
         // The main road: the other approach most square to this one.
         let cross_dir = majors
             .get(&ap.node.0)

@@ -318,50 +318,59 @@ pub(super) fn cul_de_sac(g: &mut Geometry, p: Vec2, d: Vec2, hw: f32, c: &KerbCo
     }
 }
 
-/// A pole meant for the pavement by junction `here` (arms `m`), moved out
-/// sideways (to `clear` past the kerb) from any arm's carriageway it stands
-/// in. Signal and walk-light poles were placed from their own arm alone, so
-/// at a junction of five arms or a sharp fork they stood in a neighbour's
-/// lanes.
-pub(crate) fn keep_off_arms(here: Vec2, m: &[Mouth], p: Vec2, clear: f32) -> Vec2 {
-    let mut p = p;
-    for _ in 0..4 {
-        let Some((a, lat)) = m
-            .iter()
-            .map(|a| (a, (p - here).perp_dot(a.dir)))
-            .find(|(a, lat)| (p - here).dot(a.dir) > -0.5 && lat.abs() < a.hw + clear - 1e-3)
-        else {
-            break;
-        };
-        let along = (p - here).dot(a.dir);
-        let side = if lat >= 0.0 { 1.0 } else { -1.0 };
-        // `perp_dot(dir)` is positive on the clockwise side of the arm.
-        let cw = Vec2::new(a.dir.y, -a.dir.x);
-        p = here + a.dir * along + cw * side * (a.hw + clear);
+/// Where something `off` or nearer to the middle of the street `way`, which leads out from a
+/// junction, comes to stand `off` from it on the side it is on. `None` for what stands clear of
+/// that street, or behind the junction.
+fn moved_off(way: &[Vec2], p: Vec2, off: f32) -> Option<Vec2> {
+    let far = |w: &[Vec2]| nd_sim::roads::project_on_segment(p, w[0], w[1]).1.distance_squared(p);
+    let w = way.windows(2).min_by(|a, b| far(a).total_cmp(&far(b)))?;
+    let dir = (w[1] - w[0]).normalize_or_zero();
+    let (along, lat) = ((p - w[0]).dot(dir), (p - w[0]).perp_dot(dir));
+    if (w[0] == way[0] && along <= -0.5) || lat.abs() >= off - 1e-3 {
+        return None;
     }
-    p
+    // `perp_dot(dir)` is positive on the clockwise side of the arm.
+    let side = if lat >= 0.0 { 1.0 } else { -1.0 };
+    Some(w[0] + dir * along + Vec2::new(dir.y, -dir.x) * side * off)
 }
 
-/// A pole for arm `seg` of junction `here` (arms `m`): moved off every
-/// arm's carriageway (`keep_off_arms`) and, if that leaves it on the
-/// junction's own surface (between arms, beyond any kerb), moved out along
-/// its arm, on the same side, until it stands on the pavement: a signal
-/// pole of a five-way junction stood in the middle of the junction.
-pub(crate) fn place_pole(here: Vec2, m: &[Mouth], seg: SegmentId, p: Vec2, clear: f32) -> Vec2 {
-    let p = keep_off_arms(here, m, p, clear);
-    let pad: Vec<Vec2> = pad_outline(here, m).iter().map(|q| q.p).collect();
-    let on_road = |q: Vec2| {
-        m.iter().any(|a| (q - here).dot(a.dir) > -0.5 && (q - here).perp_dot(a.dir).abs() < a.hw + clear - 1e-3) || (pad.len() >= 3 && nd_sim::zoning::point_in_polygon(q, &pad))
+/// A pole meant for the pavement by junction `n` (arms `m`), at the arm whose
+/// lanes run on `seg`: moved out sideways (to `clear` past the kerb) from any
+/// arm's carriageway it stands in. Signal and walk-light poles were placed from
+/// their own arm alone, so at a junction of five arms or a sharp fork they
+/// stood in a neighbour's lanes. If that leaves it on the junction's own
+/// surface (between arms, beyond any kerb), it is moved out along its arm, on
+/// the same side, until it stands on the pavement: a signal pole of a five-way
+/// junction stood in the middle of the junction. [r47-cross] The arms as they
+/// run: on a curve the crosswalk and its poles stand well off the line on which
+/// the street leaves the junction.
+pub(crate) fn place_pole(roads: &RoadNetwork, net: &LaneNetwork, n: NodeId, m: &[Mouth], seg: SegmentId, p: Vec2, clear: f32) -> Vec2 {
+    let here = roads.node(n).pos;
+    let way = |a: &Mouth| {
+        let line = nd_sim::walk::arm_line(roads, n, a.seg);
+        // (A ring's arm goes off on the circle's tangent.)
+        (if line.len() > 1 { line } else { vec![here, here + a.dir * 60.0] }, a.hw + clear)
     };
+    let ways: Vec<(Vec<Vec2>, f32)> = m.iter().map(way).collect();
+    let mut p = p;
+    for _ in 0..4 {
+        let Some(q) = ways.iter().find_map(|(w, off)| moved_off(w, p, *off)) else { break };
+        p = q;
+    }
+    let pad: Vec<Vec2> = pad_outline(here, m).iter().map(|q| q.p).collect();
+    let on_road = |q: Vec2| ways.iter().any(|(w, off)| moved_off(w, q, *off).is_some()) || (pad.len() >= 3 && nd_sim::zoning::point_in_polygon(q, &pad));
     if !on_road(p) {
         return p;
     }
-    let Some(a) = m.iter().find(|x| x.seg == seg) else { return p };
-    let side = if (p - here).perp_dot(a.dir) >= 0.0 { 1.0 } else { -1.0 };
-    let cw = Vec2::new(a.dir.y, -a.dir.x);
-    let mut along = (p - here).dot(a.dir).max(a.at);
+    let Some(k) = m.iter().position(|a| net.lanes_of(a.seg) == net.lanes_of(seg)) else { return p };
+    let (way, off) = &ways[k];
+    let Some((s, _)) = nd_sim::geom::project_on_poly(way, p) else { return p };
+    let (mid, dir) = point_along(way, s);
+    let side = if (p - mid).perp_dot(dir) >= 0.0 { 1.0 } else { -1.0 };
+    let mut along = s.max(m[k].at);
     for _ in 0..60 {
-        let q = here + a.dir * along + cw * side * (a.hw + clear);
+        let (mid, dir) = point_along(way, along);
+        let q = mid + Vec2::new(dir.y, -dir.x) * side * *off;
         if !on_road(q) {
             return q;
         }

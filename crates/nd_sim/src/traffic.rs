@@ -528,13 +528,15 @@ impl Traffic {
     }
 
     /// After loading a save the lane network is rebuilt; put cars back on
-    /// their lanes and drop any whose route no longer exists.
+    /// their lanes and drop any whose route no longer exists. [r47-cross] Or
+    /// does not hang together: laid by another version, the lanes have other
+    /// numbers, and a car went on here and there about the city.
     pub fn reattach_cars(&mut self) -> Vec<(CarId, Car)> {
         let lane_count = self.net.lanes.len() as LaneId;
         let invalid: Vec<CarId> = self
             .cars
             .iter()
-            .filter(|(_, c)| c.route.iter().any(|&l| l >= lane_count) || c.idx >= c.route.len())
+            .filter(|(_, c)| c.route.iter().any(|&l| l >= lane_count) || c.idx >= c.route.len() || c.route[c.idx..].windows(2).any(|w| !self.net.steps_to(w[0], w[1])))
             .map(|(id, _)| id)
             .collect();
         let dropped: Vec<(CarId, Car)> = invalid.into_iter().filter_map(|id| self.cars.remove(id).map(|c| (id, c))).collect();
