@@ -387,6 +387,35 @@ fn a_junction_on_a_hill_is_level_to_its_corners() {
     }
 }
 
+/// [r47-small] And where a street up a hillside crosses a track, it is level as far as the
+/// ballast and the stop lines go. (It climbed on across the rails, which lay in the asphalt
+/// on one side and over it on the other.)
+#[test]
+fn a_street_on_a_hill_is_level_across_a_track() {
+    use crate::world::hillside_tests::{dry_spot, hilly_world, plane};
+    for (angle, lanes) in [(90.0f32, 1u8), (62.0, 2), (118.0, 1)] {
+        let mut w = hilly_world();
+        let at = dry_spot(&w);
+        plane(&mut w, at, 0.15);
+        let (cos, d) = (angle.to_radians().cos().abs(), Vec2::from_angle(angle.to_radians()));
+        w.add_gesture(Gesture::Road { points: vec![at - Vec2::X * 150.0, at + Vec2::X * 150.0], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Rail, elevation: Vec::new(), car_only: None });
+        w.add_road(&[at - d * 140.0, at + d * 140.0], lanes, lanes);
+        let n = w.roads.node_near(at, 1.0).expect("the crossing");
+        assert!(crate::level_crossing::at(&w.roads, n).is_some(), "a street over a track");
+        let half = crate::level_crossing::rail_half_at(&w.roads, n);
+        for s in 0..20 {
+            let arms = arms_at(&w, n, s as f32);
+            assert_eq!(arms.len(), 2);
+            for (sid, over, level) in arms {
+                let ballast = (half + w.roads.segment(sid).corridor_half_width() * cos) / d.y;
+                assert!(level > ballast - 0.01 && level > (half + 3.2) / d.y, "past the ballast ({ballast:.1} m) and the stop line: {level:.1}");
+                assert!(s as f32 > level || over.abs() < 0.03, "at {angle} degrees the street is {over:+.2} m over the track {s} m out");
+            }
+        }
+        assert!(arms_at(&w, n, 60.0).iter().all(|a| a.1.abs() > 4.0), "and climbs from there");
+    }
+}
+
 /// [r46-tables] And in a town of short blocks up a hill, where a street has
 /// little room between its junctions: nobody's lane steps down at a corner, and
 /// no block gets so steep that a car cannot climb it.

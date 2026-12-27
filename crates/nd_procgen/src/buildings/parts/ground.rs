@@ -116,12 +116,13 @@ pub fn railway_rails(g: &mut Geometry, pal: &Palette, pts: &[Vec2]) {
     if pts.len() < 2 {
         return;
     }
+    // Spread evenly, half a space from either end: so the next piece goes on with them,
+    // and none hangs over the sidewalk the track ends at.
     let len = crate::mesh::path_length(pts);
-    let mut s = SLEEPER.2 * 0.5;
-    while s < len {
-        let (p, d) = crate::mesh::point_along(pts, s);
+    let ties = if len > SLEEPER.1 { (len / SLEEPER.2).round().max(1.0) as usize } else { 0 };
+    for k in 0..ties {
+        let (p, d) = crate::mesh::point_along(pts, len * (k as f32 + 0.5) / ties as f32);
         g.part(Wood).boxed(Vec3::new(p.x, 0.17, p.y), Vec3::new(SLEEPER.1, 0.14, SLEEPER.0), d.y.atan2(d.x), rgba(mul(pal.wood, 0.55)));
-        s += SLEEPER.2;
     }
     for side in [-1.0f32, 1.0] {
         g.part(Metal).path_box(pts, side * RAIL_OFFSET, RAIL_HEAD, 0.24, 0.38, rgba(mul(pal.steel, 0.75)));

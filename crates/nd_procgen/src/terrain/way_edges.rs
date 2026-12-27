@@ -85,14 +85,17 @@ fn edges_of(world: &World, palette: &Palette, probe: &TerrainProbe, shore: &crat
     for side in [-1.0f32, 1.0] {
         let at = |t: f32, out: f32| a.lerp(b, t) + ends[0].lerp(ends[1], t) * side * (reach + out);
         let open = |t: f32| free(at(t, 0.02));
-        // Where the ground bends, and where another way begins or ends.
+        // Where the ground bends, where another way begins or ends, and where a lot
+        // does, whose floor is a step lower or higher.
+        let floors = |t: f32| [0.02, widest].map(|out| probe.lot_floor_at(at(t, out), None).unwrap_or(f32::MAX));
+        let alike = |t: f32, o: f32| open(t) == open(o) && floors(t).iter().zip(floors(o)).all(|(a, b)| (a - b).abs() < 0.2);
         let mut ts = probe.breaks(at(0.0, 0.0), at(1.0, 0.0));
         let n = (len / 1.5).ceil() as usize;
-        for (t0, t1) in (0..n).map(|k| (k as f32 / n as f32, (k + 1) as f32 / n as f32)).filter(|&(t0, t1)| open(t0) != open(t1)) {
+        for (t0, t1) in (0..n).map(|k| (k as f32 / n as f32, (k + 1) as f32 / n as f32)).filter(|&(t0, t1)| !alike(t0, t1)) {
             let (mut same, mut other) = (t0, t1);
             for _ in 0..8 {
                 let mid = (same + other) * 0.5;
-                *if open(mid) == open(t0) { &mut same } else { &mut other } = mid;
+                *if alike(mid, t0) { &mut same } else { &mut other } = mid;
             }
             ts.extend([same, other]);
         }
