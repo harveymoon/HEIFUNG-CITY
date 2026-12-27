@@ -1350,7 +1350,22 @@ Citizens are rendered from their simulated positions every frame.
   `traffic/crosswalk.rs`): streets are crossed only at crossings. Every arm of a junction of
   three or more streets has a crosswalk where its zebra is painted (pavements meet round the
   corners, never through the junction); a footpath over a street and every ~120 m of a block
-  longer than 170 m get a zebra; a dead end is crossed at its end. [r10-walk-kerb] A footpath drawn to a street ends on it (a node on
+  longer than 170 m get a zebra; a dead end is crossed at its end. [r47-cross] One place says where a
+  junction's crosswalk lies: `walk::crosswalk_place`, `crosswalk_setback` meters out along the street
+  as it runs. A curve is laid in pieces of 4 to 10 m and a crosswalk stands 9 to 40 m out, so it often
+  lies on a piece farther out than the junction's own (`Crossing::segment` is the piece it lies on,
+  `Crossing::arm` the one at the junction). Walkers, paint, curbs, poles, walk lights, stop lines, bike
+  boxes and whoever parks beside it ask there (`mouth_reach`: how much of a street belongs to a
+  junction). The pieces before it have no sidewalks of their own, the corner's run along them
+  (`WalkGraph::along_the_corner`), and the lanes end before it and lead on along the curve to where the
+  turns begin (`LaneNetwork::led`). A street that bends beside another before it gets away has its
+  crosswalk past where the two part (`streets_part`). Around a corner people walk as its curb is
+  laid (`nd_procgen::street::kerb`): along each street as far in as the junction's edge
+  (`JUNCTION_EDGE`), and straight on from there until the two meet. Where a street just bends, or
+  goes on wider, its sidewalks end where they meet the next piece's (`joint_ends`), so nobody goes
+  on past the inside of a bend and turns around. A street that goes on as a road for cars only
+  (down to a highway in a tunnel) is no dead end: it has its crosswalk where that is a junction, and
+  no way leads around its end. [r10-walk-kerb] A footpath drawn to a street ends on it (a node on
   the street, so the pavements meet the path and the crossing rules above apply), however wide
   the street: the end-snap reaches a street out to the back of its pavement. A path end left
   at a kerb with no node (older layouts) is joined to that pavement when the walk graph is

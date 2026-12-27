@@ -36,6 +36,76 @@ fn sharp_corners_set_their_crosswalks_out_to_the_kerb() {
     }
 }
 
+/// How far `p` is from the streets' asphalt (on it: less than nothing). Where a street goes on in
+/// another width or a third one joins, it counts as cut off square: its curb comes in there, or
+/// turns the corner.
+fn off_the_asphalt(roads: &RoadNetwork, p: Vec2) -> f32 {
+    let one = |s: SegmentId| {
+        let ((a, b), me) = (roads.segment_points(s), roads.segment(s));
+        let (t, q) = geom::project_on_segment(p, a, b);
+        let past = if t <= 0.0 { Some(me.a) } else { (t >= 1.0).then_some(me.b) };
+        let goes_on = |n: NodeId| roads.street_degree(n) == 2 && roads.streets_at(n).all(|o| roads.segment(o).half_width() == me.half_width());
+        if past.is_some_and(|n| !goes_on(n)) { f32::MAX } else { q.distance(p) - me.half_width() }
+    };
+    roads.alive_segments().map(|(s, _)| one(s)).fold(f32::MAX, f32::min)
+}
+
+/// [r47-cross] Along a street that bends, at once or on a curve, or goes on wider, whoever walks
+/// keeps to the sidewalk: nobody goes on past the inside of a bend and turns around, or steps
+/// onto the road on its outside. (On the inside of a square bend they walked to the middle of
+/// the street and back.)
+#[test]
+fn a_bend_is_walked_around_on_its_sidewalks() {
+    let (lands, lv) = (SlotMap::with_key(), LandValue::new(400.0, 32.0));
+    for (lanes, on) in [(1u8, 1u8), (2, 2), (3, 3), (1, 2), (3, 1)] {
+        for bends in [&[15.0f32][..], &[-15.0, -15.0, -15.0], &[40.0], &[-75.0], &[95.0], &[125.0], &[-145.0], &[15.0, 15.0, 15.0, 15.0, 15.0, 15.0]] {
+            // (Such a fold only where it goes on as wide as it is.)
+            if lanes != on && bends[0].abs() > 120.0 {
+                continue;
+            }
+            // (Pieces as long as the road tool lays its tightest curve in, or with room for the
+            // curb to come in.)
+            let piece = if lanes == on { [4.2f32, 6.3, 8.4][lanes as usize - 1] } else { 20.0 };
+            let (mut at, mut way, mut middle) = (Vec2::new(-80.0, 0.0), 0.0f32, vec![Vec2::new(-80.0, 0.0)]);
+            for (k, turn) in std::iter::once(&0.0).chain(bends).enumerate() {
+                way += turn;
+                at += Vec2::from_angle(way.to_radians()) * if k == 0 || k == bends.len() { 80.0 } else { piece };
+                middle.push(at);
+            }
+            let mut roads = RoadNetwork::default();
+            roads.add_polyline(&middle[..2], lanes, lanes);
+            roads.add_polyline(&middle[1..], on, on);
+            let g = WalkGraph::build(&roads, &lands, &lv, 1, &[]);
+            let what = format!("{lanes} lanes, then {on}, bends {bends:?}");
+            let mut seen = 0;
+            for (i, n) in g.nodes.iter().enumerate().filter(|(_, n)| n.pos.distance(middle[0]) > 20.0 && n.pos.distance(at) > 20.0) {
+                let next = |from: u32| g.adj[from as usize].iter().filter(|e| e.cross == NO_CROSSING).map(|e| e.to);
+                // (Past the points that lie on one another at a joint.)
+                let far = |mut last: u32, mut to: u32| {
+                    while g.nodes[to as usize].pos.distance(n.pos) < 0.3 {
+                        let Some(on) = next(to).find(|&x| x != last) else { break };
+                        (last, to) = (to, on);
+                    }
+                    g.nodes[to as usize].pos
+                };
+                let ways: Vec<Vec2> = next(i as u32).map(|to| (far(i as u32, to) - n.pos).normalize_or_zero()).collect();
+                assert_eq!(ways.len(), 2, "{what}: at {}", n.pos);
+                let sharpest = bends.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+                let most = (sharpest + 50.0).min(sharpest.max(115.0) + 5.0);
+                assert!((-ways[0]).dot(ways[1]) > most.to_radians().cos(), "{what}: turns around at {}", n.pos);
+                for to in next(i as u32) {
+                    let q = g.nodes[to as usize].pos;
+                    for p in (0..=20).map(|k| n.pos.lerp(q, k as f32 / 20.0)) {
+                        assert!(off_the_asphalt(&roads, p) > 0.3, "{what}: from {} to {q} over the road at {p}", n.pos);
+                        seen += 1;
+                    }
+                }
+            }
+            assert!(seen > 40, "{what}: {seen} looked at");
+        }
+    }
+}
+
 /// [r46-fix] From one street's sidewalk to the next one's people keep on the
 /// paving, also where the crosswalks are set far out (they went straight from
 /// the one to the other, meters over the lot at the corner), and nobody has to
@@ -94,7 +164,7 @@ fn a_street_that_comes_in_on_a_curve_is_crossed_where_it_runs() {
         let g = WalkGraph::build(&roads, &SlotMap::with_key(), &LandValue::new(400.0, 32.0), 1, &[]);
         let mut net = crate::traffic::LaneNetwork::default();
         net.rebuild(&roads);
-        // How far beside every street's asphalt, and beside every street's sidewalk.
+        // How far beside every street, and beside every street's sidewalk.
         let past = |p: Vec2, half: fn(&crate::roads::Segment) -> f32| {
             let one = |s: SegmentId| {
                 let (a, b) = roads.segment_points(s);
@@ -102,7 +172,7 @@ fn a_street_that_comes_in_on_a_curve_is_crossed_where_it_runs() {
             };
             roads.alive_segments().map(|(s, _)| one(s)).fold(f32::MAX, f32::min)
         };
-        let (asphalt, paving) = (|p: Vec2| past(p, |s| s.half_width()), |p: Vec2| past(p, |s| s.corridor_half_width()));
+        let (asphalt, paving) = (|p: Vec2| off_the_asphalt(&roads, p), |p: Vec2| past(p, |s| s.corridor_half_width()));
         assert_eq!(g.crossings.len(), 3, "{what}");
         for c in &g.crossings {
             let place = crosswalk_place(&roads, c.node.expect("a junction's"), c.arm);
@@ -111,11 +181,13 @@ fn a_street_that_comes_in_on_a_curve_is_crossed_where_it_runs() {
             for end in [c.a, c.b].map(|k| g.nodes[k as usize].pos) {
                 assert!(asphalt(end) > 1.0 && paving(end) <= OFF_PAVING, "{what}: the end {end} of the crosswalk lies {:.1} m from the asphalt", asphalt(end));
             }
-            // The lanes that come in here end just past it.
+            // The lanes that come in here end just past it, or with a piece that ends right there:
+            // the stop line lies on them.
             assert_eq!(net.lanes_of(c.arm), c.segment, "{what}: the lanes end on another piece");
-            for l in net.lanes_on(&c.arm).expect("lanes").iter().map(|&l| &net.lanes[l as usize]).filter(|l| l.end().distance(c.mid) < l.start().distance(c.mid)) {
+            let at = roads.node(c.node.expect("a junction's")).pos;
+            for l in net.lanes_on(&c.arm).expect("lanes").iter().map(|&l| &net.lanes[l as usize]).filter(|l| l.end().distance(at) < l.start().distance(at)) {
                 let on = l.length - l.project(c.mid).0;
-                assert!((0.5..5.0).contains(&on), "{what}: a lane goes on {on:.1} m past the crosswalk {}", c.mid);
+                assert!((-1.0..5.0).contains(&on), "{what}: a lane goes on {on:.1} m past the crosswalk {}", c.mid);
             }
         }
         for (i, n) in g.nodes.iter().enumerate().filter(|(_, n)| n.pos.length() < 80.0) {
@@ -128,7 +200,7 @@ fn a_street_that_comes_in_on_a_curve_is_crossed_where_it_runs() {
         }
         for l in net.lanes.iter().filter(|l| l.is_connector()) {
             for p in (0..=60).map(|k| l.point_at(l.length * k as f32 / 60.0).0) {
-                assert!(asphalt(p) < -0.4, "{what}: a way through the junction leaves the asphalt at {p}: {:?}", l.points);
+                assert!(past(p, |s| s.half_width()) < -0.4, "{what}: a way through the junction leaves the asphalt at {p}: {:?}", l.points);
             }
         }
     }

@@ -64,7 +64,7 @@ fn traveller(w: &mut World, seed: u64, mode: TravelMode, path: Vec<Vec2>, idx: u
 #[test]
 fn walkers_and_riders_in_a_tunnel_set_to_cars_only_leave_its_line() {
     let (mut w, id) = mixed_tunnel_town();
-    let (south, north) = (Vec2::new(-200.0, 0.0), Vec2::new(300.0, 400.0));
+    let (south, north) = (Vec2::new(-200.0, 0.0), Vec2::new(200.0, 400.0));
     // A walker on the walk graph's way through the bore, and one about to
     // enter it; a rider down in the bore.
     let (pts, _) = w.walk.route(w.walk.nodes[w.walk.nearest(south, 150.0).unwrap() as usize].pos, w.walk.nodes[w.walk.nearest(north, 150.0).unwrap() as usize].pos).expect("a walk through the tunnel");
@@ -117,6 +117,47 @@ fn walkers_and_riders_in_a_tunnel_set_to_cars_only_leave_its_line() {
     for y in (60..=340).step_by(20) {
         assert_eq!(w.foot_wear.at(Vec2::new(0.0, y as f32)), 0.0, "a trail worn over the tunnel at y {y}");
     }
+}
+
+/// [r47-cross] Whoever has to take another way because theirs changes farther on goes on along the
+/// stretch they are on, or turns around on it; who waits at a crosswalk goes on waiting there.
+/// (They went on from the nearest point of the walk graph. In a long tunnel, with none within
+/// 30 m, they came up on the street overhead or stopped.)
+#[test]
+fn a_way_that_changes_farther_on_leaves_walkers_on_the_stretch_they_are_on() {
+    let (mut w, _) = mixed_tunnel_town();
+    let end = Vec2::new(390.0, 400.0);
+    let (south, north) = (Vec2::new(-200.0, 0.0), w.walk.nodes[w.walk.nearest(end, 60.0).unwrap() as usize].pos);
+    let (pts, _) = w.walk.route(w.walk.nodes[w.walk.nearest(south, 150.0).unwrap() as usize].pos, north).expect("a walk through the tunnel");
+    let in_bore = pts.windows(2).position(|l| over_bore(l[0].lerp(l[1], 0.5))).expect("a leg in the bore") + 1;
+    let crossing = pts.windows(2).position(|l| w.walk.crossing_between(l[0], l[1]).is_some()).expect("a crosswalk on the way") + 1;
+    let mut path = pts.clone();
+    path.push(end);
+    let ids = [in_bore, crossing].map(|k| traveller(&mut w, k as u64, TravelMode::Walk, path.clone(), k));
+    // (At the curb, not out on the crosswalk.)
+    (w.citizens[ids[1]].pos, w.citizens[ids[1]].prev_pos) = (path[crossing - 1], path[crossing - 1]);
+    let leg = |w: &World, id: CitizenId| match &w.citizens[id].activity {
+        Activity::Traveling { path, idx, .. } if *idx > 0 => (path[*idx - 1], path[*idx]),
+        a => panic!("not on their way: {a:?}"),
+    };
+    let was = ids.map(|id| (leg(&w, id), w.citizens[id].pos));
+    // The end of the street they are bound for becomes a corner: on as they were.
+    way_round(&mut w);
+    assert_eq!(w.peds.closed_way_reroutes_total, 2, "both sent on");
+    for (id, (on, pos)) in ids.into_iter().zip(was) {
+        assert_eq!((leg(&w, id), w.citizens[id].pos), (on, pos), "on along their stretch");
+    }
+    assert!(w.citizen_in_tunnel(&w.citizens[ids[0]]), "still down in the tunnel");
+    // The street they come up to is taken away as far as that corner: back through the tunnel.
+    let northern = |g: &Gesture| matches!(g, Gesture::Road { points, .. } if points[0] == Vec2::new(-400.0, 400.0));
+    let street = w.master.gestures.iter().find(|(_, g)| northern(g)).map(|(&id, _)| id).expect("the northern street");
+    let had = w.project.take();
+    assert!(w.remove_road_piece(street, 600.0, 700.0) > 0);
+    w.implement();
+    w.project = had;
+    let ((a, b), pos) = was[0];
+    assert_eq!((leg(&w, ids[0]), w.citizens[ids[0]].pos), ((b, a), pos), "turned around where they were");
+    assert!(w.citizen_in_tunnel(&w.citizens[ids[0]]), "and still down in the tunnel");
 }
 
 /// [r26-movebugs] (PT31-22) Down in a Mixed tunnel a walker wears nothing

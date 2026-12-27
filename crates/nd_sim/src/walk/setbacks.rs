@@ -79,11 +79,12 @@ pub fn arm_line(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> Vec<Vec2> 
 const MOUTH_MOST: f32 = 60.0;
 
 /// [r47-cross] The pieces that arm `seg` of junction `node` leads out over as one and the same
-/// street: as wide, as high up, and not around a corner.
+/// street: as wide, as high up, and not around a corner. (On around a traffic circle, too: whoever
+/// walked along one stood out on the road at each exit that leaves it at a slant.)
 fn street_out(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> impl Iterator<Item = crate::roads::PieceOut> + '_ {
     let same = move |s: SegmentId| {
         let x = roads.segment(s);
-        (x.half_width(), x.is_street() && !x.ring && !x.fronts_nothing(), x.bridge, x.viaduct, x.tunnel, x.ramp)
+        (x.half_width(), x.is_street() && !x.fronts_nothing(), x.ring, x.bridge, x.viaduct, x.tunnel, x.ramp)
     };
     let me = same(seg);
     let mut last = None;
@@ -219,7 +220,7 @@ fn clear_of_track(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> Option<f
     let d = roads.away_dir(end.seg, end.near);
     let n = Vec2::new(-rail.y, rail.x);
     // Its ends are on the pavements (`walk::build`), its width along the street.
-    let across = s.half_width() + SIDEWALK * 0.55;
+    let across = s.half_width() + BESIDE_CURB;
     let side = Vec2::new(-d.y, d.x);
     let dn = d.dot(n).abs().max(0.2);
     Some(len - (crate::level_crossing::walk_band(roads, far) + 0.5 + across * side.dot(n).abs()) / dn - CROSSWALK_HALF)
@@ -232,20 +233,77 @@ pub fn curb_taper(dw: f32) -> f32 {
     (dw * 2.0).clamp(4.0, 14.0)
 }
 
-/// [r45-crew] How far back from `node`, where `seg` goes on into one other
-/// street, its sidewalks end: where that street is wider, as far as the curb
-/// takes to come in (`curb_taper`), so whoever walks there goes along the curb.
-/// They walked as far as the joint and out from there, on the road.
-pub(super) fn taper_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
-    let me = roads.segment(seg);
+/// [r47-cross] Where the lines beside two streets that go on into one another at `here` leave
+/// them, each street by its way out from there and how far beside its middle the line is, on the
+/// left of the first (`side` 1) or its right. Where the two cross: short of the joint on the
+/// inside of a bend, past it on the outside (around a very sharp one no farther than the drawn
+/// sidewalk's tip, `geom::MITRE_LIMIT`). [r45-crew] Where one is farther out, along that one
+/// as far as the joint and in to the other over `curb_taper`, as the curb runs there
+/// (`nd_procgen::street`), or to where they cross, if that comes first.
+pub(super) fn joint_ends(here: Vec2, (ta, a): (Vec2, f32), (tb, b): (Vec2, f32), side: f32) -> [Vec2; 2] {
+    let (na, nb) = (ta.perp() * side, -tb.perp() * side);
+    let between = (na + nb).normalize_or_zero();
+    let least = if between.dot(ta) > 0.0 { 0.05 } else { 1.0 / geom::MITRE_LIMIT };
+    let at = |off: f32| here + between * (off / between.dot(na).max(least));
+    let dw = a - b;
+    if dw.abs() <= 0.5 {
+        return [at(a), at(b)];
+    }
+    if ta.dot(tb) >= -0.5 {
+        let x = here + na * a + ta * ((nb * b - na * a).perp_dot(tb) / ta.perp_dot(tb));
+        return [x, x];
+    }
+    let ((wide, tw), (narrow, tn, n)) = if dw > 0.0 { ((a, ta), (b, tb, nb)) } else { ((b, tb), (a, ta, na)) };
+    let (knee, start, taper, closing) = (at(wide), at(narrow), curb_taper(dw.abs()), tw.dot(n));
+    let cross = (closing > 1e-3).then(|| knee - tw * (dw.abs() / closing)).filter(|x| (*x - start).dot(tn) < taper);
+    let [w, n] = cross.map_or([knee, start + tn * taper], |x| [x, x]);
+    if dw > 0.0 { [w, n] } else { [n, w] }
+}
+
+/// [r47-cross] How far in from `node` the sidewalk that lies `beside` the middle of `seg` ends,
+/// where the street just goes on there as one other with sidewalks: to where it meets that one's
+/// (less than nothing: past the joint). It ended abreast of the joint. At a sharp bend whoever
+/// walked on its inside went on past the corner to the middle of the street and came back, at
+/// every joint of a curve they turned around twice, and on the outside they cut across the road.
+pub(super) fn joint_in(roads: &RoadNetwork, node: NodeId, seg: SegmentId, beside: Vec2) -> f32 {
     let mut others = roads.node(node).segments.iter().copied().filter(|&s| s != seg && roads.segment(s).alive);
     let (Some(other), None) = (others.next(), others.next()) else { return 0.0 };
-    let on = roads.segment(other);
-    let dw = on.half_width() - me.half_width();
-    if dw <= 0.5 || !on.is_street() || on.fronts_nothing() || me.fronts_nothing() || roads.away_dir(seg, node).dot(roads.away_dir(other, node)) >= -0.5 {
+    let (me, on) = (roads.segment(seg), roads.segment(other));
+    let (out, away) = (roads.away_dir(seg, node), roads.away_dir(other, node));
+    // (Not where it turns right back beside itself, by less than 20 degrees.)
+    if !on.is_street() || !me.walkable() || !on.walkable() || out.dot(away) > 0.94 {
         return 0.0;
     }
-    curb_taper(dw)
+    let (here, off) = (roads.node(node).pos, beside.length());
+    let ends = joint_ends(here, (out, off), (away, off + on.half_width() - me.half_width()), out.perp_dot(beside).signum());
+    (ends[0] - here).dot(out)
+}
+
+/// [r47-cross] How far out along each of two arms side by side (their middle lines from the
+/// junction out, and half widths) the curb of the corner between them begins, no nearer than
+/// `edge`: past its round, on whichever piece of a curve that is, and from there it runs straight
+/// on to the tip. As `nd_procgen::street` lays it (`corner_between`).
+pub(super) fn corner_begins([(a, ha), (b, hb)]: [(&[Vec2], f32); 2], edge: f32) -> [f32; 2] {
+    let round = (0.6 * ha.min(hb)).clamp(3.0, 6.0);
+    let most = [a, b].map(geom::path_length);
+    let mut out = most.map(|m| edge.min(m));
+    for _ in 0..4 {
+        let ((pa, ta), (pb, tb)) = (geom::point_along(a, out[0]), geom::point_along(b, out[1]));
+        let (between, across) = (pb - tb.perp() * hb - pa - ta.perp() * ha, ta.perp_dot(tb));
+        if across.abs() < 0.05 {
+            break;
+        }
+        let half = ((-ta).angle_to(tb).abs() * 0.5).tan();
+        let (tangent, ribbon) = ((round * half).min(CORNER_TANGENT_MAX), (CURB_WIDTH + CUT_LANDING + CUT_RAMP) * half);
+        let room = if across > 0.0 && tangent < ribbon { ribbon + 1.0 } else { tangent };
+        let tip = [tb, ta].map(|d| between.perp_dot(d) / across);
+        let next = [0, 1].map(|k| (out[k] + (tip[k] + room).max(0.0)).min(most[k]).max(out[k]));
+        if next[0] <= out[0] + 0.02 && next[1] <= out[1] + 0.02 {
+            break;
+        }
+        out = next;
+    }
+    out
 }
 
 /// [review] Where `seg` makes a sharp corner (under about 80 degrees) with
@@ -282,26 +340,33 @@ pub(super) fn acute_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -
             let r = (0.6 * h1.min(h2)).clamp(3.0, 6.0);
             meet + (r * ((std::f32::consts::PI - theta) * 0.5).tan()).min(CORNER_TANGENT_MAX) + CROSSWALK_HALF + 0.3
         };
+        // [r47-cross] And whoever waits at its end stands clear of the other street, too: between
+        // two streets that part slowly that is farther out than their curbs.
+        let ends = (h2 + CLEAR_OF_CURB + (h1 + BESIDE_CURB) * cos) / theta.sin().max(1e-3);
         // Along `seg`, where its curb line meets the neighbor's (and along the neighbor).
-        let (straight, theirs) = if sharp(theta) { (past((h2 + h1 * cos) / theta.sin(), theta), (h1 + h2 * cos) / theta.sin() + CORNER_TANGENT_MAX) } else { (0.0, usual) };
+        let (straight, theirs) = if sharp(theta) { (past((h2 + h1 * cos) / theta.sin(), theta).max(ends), (h1 + h2 * cos) / theta.sin() + CORNER_TANGENT_MAX) } else { (0.0, usual) };
         // [r47-cross] Where one of the two bends before that, as they really run: a street that
         // leaves square and then bends to one side has a sharp corner there too.
         let bends = long(seg) < straight.max(usual) || long(s) < theirs;
         let parted = if bends { streets_part(roads, node, (seg, h1), (s, h2)) } else { None };
         need = need.max(match parted {
-            Some((at, theta)) if sharp(theta) => past(at, theta),
-            Some((at, _)) => at + CROSSWALK_BACK,
+            Some((at, theta, ends)) if sharp(theta) => past(at, theta).max(ends),
+            Some((at, _, ends)) => (at + CROSSWALK_BACK).max(ends),
             None => straight,
         });
     }
     need
 }
 
+/// [r47-cross] How far whoever waits at a crosswalk stands from the next street's curb, m, at least.
+const CLEAR_OF_CURB: f32 = 1.0;
+
 /// [r47-cross] How far out from junction `node` the curb line of arm `me` on the side of arm
-/// `other` comes clear of that street, each with its half width, and at what angle the two run
-/// there: a street that leaves at a sharp angle and curves away is soon clear of the other one,
-/// one that goes along beside it is not. `None` where they do not part, or do not bend.
-fn streets_part(roads: &RoadNetwork, node: NodeId, me: (SegmentId, f32), other: (SegmentId, f32)) -> Option<(f32, f32)> {
+/// `other` comes clear of that street, each with its half width, at what angle the two run
+/// there, and how far out whoever waits behind that curb is clear of it: a street that leaves
+/// at a sharp angle and curves away is soon clear of the other one, one that goes along beside
+/// it is not. `None` where they do not part, or do not bend.
+fn streets_part(roads: &RoadNetwork, node: NodeId, me: (SegmentId, f32), other: (SegmentId, f32)) -> Option<(f32, f32, f32)> {
     let line = |s: SegmentId| -> Vec<Vec2> {
         let out = street_out(roads, node, s).take_while(|p| p.start < 2.0 * MOUTH_MOST);
         std::iter::once(roads.node(node).pos).chain(out.map(|p| roads.node(p.far).pos)).collect()
@@ -311,34 +376,47 @@ fn streets_part(roads: &RoadNetwork, node: NodeId, me: (SegmentId, f32), other: 
         return None;
     }
     let side = roads.away_dir(me.0, node).perp_dot(roads.away_dir(other.0, node)).signum();
-    // How far the point `at` of my curb line lies from their middle line, on my side of
-    // it (or out beyond the junction, where that street does not go), and the way that line
-    // runs there.
-    let clear = |at: Vec2| {
-        let near = |w: &[Vec2]| geom::project_on_segment(at, w[0], w[1]);
-        let w = theirs.windows(2).min_by(|x, y| near(x).1.distance(at).total_cmp(&near(y).1.distance(at)))?;
-        let ((t, q), d) = (near(w), (w[1] - w[0]).normalize_or_zero());
-        let beyond = t <= 0.0 && w[0] == theirs[0];
-        Some((if beyond { q.distance(at) } else { q.distance(at).copysign(d.perp_dot(at - w[0]) * -side) }, d))
-    };
-    let mut gone = 0.0;
-    for w in mine.windows(2) {
-        let (long, d) = (w[0].distance(w[1]), (w[1] - w[0]).normalize_or_zero());
-        let mut on = 0.0;
-        while on < long {
-            let (off, their) = clear(w[0] + d * on + d.perp() * side * me.1)?;
-            if off >= other.1 {
-                return Some((gone + on, d.dot(their).clamp(-1.0, 1.0).acos().max(0.05)));
+    // Where the line `out` beside my middle comes `by` clear of theirs.
+    let part = |out: f32, by: f32| {
+        // (Inside a bend it turns off before the end of the one piece, and goes on along the
+        // next one from past its beginning.)
+        let way = |k: usize| (mine[k + 1] - mine[k]).normalize_or_zero();
+        let cut = |a: Vec2, b: Vec2| out * ((a.perp_dot(b) * side).atan2(a.dot(b)).max(0.0) * 0.5).tan();
+        let mut gone = 0.0;
+        for (k, w) in mine.windows(2).enumerate() {
+            let (long, d) = (w[0].distance(w[1]), way(k));
+            let mut on = if k > 0 { cut(way(k - 1), d) } else { 0.0 };
+            let end = if k + 2 < mine.len() { long - cut(d, way(k + 1)) } else { long };
+            while on < end {
+                let (off, their) = beside_line(&theirs, -side, w[0] + d * on + d.perp() * side * out)?;
+                if off >= by {
+                    return Some((gone + on, d.dot(their).clamp(-1.0, 1.0).acos().max(0.05)));
+                }
+                // (No nearer than what is missing, however they run.)
+                on += (by - off).max(0.05);
             }
-            // (No nearer than what is missing, however they run.)
-            on += (other.1 - off).max(0.05);
+            gone += long;
+            if gone > MOUTH_MOST {
+                break;
+            }
         }
-        gone += long;
-        if gone > MOUTH_MOST {
-            break;
-        }
-    }
-    None
+        None
+    };
+    let (curb, theta) = part(me.1, other.1)?;
+    let ends = part(me.1 + BESIDE_CURB, other.1 + CLEAR_OF_CURB).map_or(curb, |x| x.0);
+    Some((curb, theta, ends))
+}
+
+/// [r47-cross] How far the point `at` lies from the middle line of a junction's arm (from there
+/// out), on its left (`side` 1) or right, and the way the line runs there: less than nothing, where
+/// it lies on the other side, and just how far out beyond the junction, where that street does
+/// not go.
+pub(super) fn beside_line(line: &[Vec2], side: f32, at: Vec2) -> Option<(f32, Vec2)> {
+    let near = |w: &[Vec2]| geom::project_on_segment(at, w[0], w[1]);
+    let w = line.windows(2).min_by(|x, y| near(x).1.distance(at).total_cmp(&near(y).1.distance(at)))?;
+    let ((t, q), d) = (near(w), (w[1] - w[0]).normalize_or_zero());
+    let beyond = t <= 0.0 && w[0] == line[0];
+    Some((if beyond { q.distance(at) } else { q.distance(at).copysign(d.perp_dot(at - w[0]) * side) }, d))
 }
 
 /// [r27-crossings] The mid-block crosswalks the player placed

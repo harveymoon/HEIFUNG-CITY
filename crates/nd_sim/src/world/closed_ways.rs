@@ -59,9 +59,21 @@ type Cells<T> = HashMap<(i32, i32), Vec<T>, crate::hash::BuildFast>;
 /// Cell size (m) of the closed streets' cells (`reroute_off_closed_ways`).
 const CLOSED_CELL: f32 = 32.0;
 
-/// Someone to send on: who, the closed way they are on now, their leg or
-/// the closed leg ahead, and whether that leg ahead is off the new graph.
-type OffWay = (CitizenId, Option<SegmentId>, (Vec2, Vec2), bool);
+/// Where someone sent on sets off, and their way: its points, and which of them they make for
+/// first. No way: they stop and decide again.
+type WayOn = (Vec2, Option<(Vec<Vec2>, usize)>);
+
+/// Someone to send on.
+struct OffWay {
+    id: CitizenId,
+    /// The closed way they are on now.
+    way: Option<SegmentId>,
+    /// Their leg or the closed leg ahead, and whether that one is off the new graph.
+    leg: (Vec2, Vec2),
+    edge_gone: bool,
+    /// [r47-cross] The leg they are on, where that is still a way of the walk graph.
+    on: Option<(Vec2, Vec2)>,
+}
 
 /// [r38-edit] What `World::walkers_on_closed_ways` found.
 pub(in crate::world) struct OffWays {
@@ -519,7 +531,7 @@ impl World {
                 near_closed(c.pos).then(|| this.closed_way_along(c.pos, dir_of(from, to), up())).flatten().or_else(|| (c.pos.distance(to) > SHORT_LEG && near_closed(mid)).then(|| this.closed_way_along(mid, dir_of(from, to), up())).flatten())
             };
             if let Some(sid) = here {
-                todo.push((id, Some(sid), (from, to), false));
+                todo.push(OffWay { id, way: Some(sid), leg: (from, to), edge_gone: false, on: None });
                 continue;
             }
             let mut edge_gone = false;
@@ -542,7 +554,8 @@ impl World {
                 j > *idx && near_closed(p.lerp(q, 0.5)) && !this.leg_raised(p, q) && !on_graph(p, q) && this.closed_way_along(p.lerp(q, 0.5), dir_of(p, q), this.leg_at_surface(old, p, q, !walker)).is_some()
             });
             if let Some(j) = broken {
-                todo.push((id, None, (path[j - 1], path[j]), edge_gone));
+                let on = (*idx > 0 && j > *idx && on_graph(from, to)).then_some((from, to));
+                todo.push(OffWay { id, way: None, leg: (path[j - 1], path[j]), edge_gone, on });
             }
         }
         todo
@@ -566,7 +579,7 @@ impl World {
         // [r38-edit] Each one's way on, again on a few threads, then taken in
         // order.
         let this = &*self;
-        let ways = crate::par::each(&todo, SCAN_THREADS, |&(id, way, leg, _)| {
+        let ways = crate::par::each(&todo, SCAN_THREADS, |&OffWay { id, way, leg, on, .. }| {
             let (from, bike) = (this.citizens[id].pos, this.citizens[id].mode == TravelMode::Bike);
             // Down in the bore only if they were below ground on the walk
             // graph as it was (a walker's leg between nodes down there, or
@@ -578,12 +591,12 @@ impl World {
             // from every walkway now: they walk out along it.
             let out = way.filter(|_| bore.is_none() && this.walk.nearest(from, PORTAL_WALKWAY).is_none()).and_then(|sid| this.tunnel_portal(sid, from));
             let way_on = match out {
-                Some(p) => this.open_way_on(id, None, p).map(|(_, rest)| (from, rest.map(|r| std::iter::once(p).chain(r).collect()))),
-                None => this.open_way_on(id, bore, from),
+                Some(p) => this.open_way_on(id, None, p, None).map(|(_, rest)| (from, rest.map(|(r, _)| (std::iter::once(p).chain(r).collect(), 0)))),
+                None => this.open_way_on(id, bore, from, on),
             };
             (way_on, out)
         });
-        for ((id, way, leg, edge_gone), (way_on, out)) in todo.into_iter().zip(ways) {
+        for (OffWay { id, way, leg, edge_gone, .. }, (way_on, out)) in todo.into_iter().zip(ways) {
             let (from, bike) = (self.citizens[id].pos, self.citizens[id].mode == TravelMode::Bike);
             let stopped = !self.go_on_by(id, way_on);
             // [r42-hkbugs] No way on from the end of the cutting either: the
@@ -620,8 +633,8 @@ impl World {
     /// the tunnel's portal if they are down in the closed bore `bore`):
     /// where it sets off, and the way, None with no open way to where they
     /// were going. None for someone not on their way. `from`: where to plan
-    /// it from.
-    fn open_way_on(&self, id: CitizenId, bore: Option<SegmentId>, from: Vec2) -> Option<(Vec2, Option<Vec<Vec2>>)> {
+    /// it from; `on`: the leg they are on, if that is still open.
+    fn open_way_on(&self, id: CitizenId, bore: Option<SegmentId>, from: Vec2, on: Option<(Vec2, Vec2)>) -> Option<WayOn> {
         let c = self.citizens.get(id)?;
         let Activity::Traveling { path, .. } = &c.activity else { return None };
         let &dest = path.last()?;
@@ -634,26 +647,27 @@ impl World {
                 pos = p;
             }
         }
-        let route: Option<Vec<Vec2>> = match mode {
-            // From the node they are at (down in a tunnel still open to
-            // them, too: `route` snaps only to nodes at the surface).
-            TravelMode::Walk => self.walk_on_from(pos, dest).or_else(|| self.walk.route(pos, dest).map(|(p, _)| p)).map(|mut pts| {
+        // Along the leg they are on, or from the node they are at (down in a tunnel still open to
+        // them, too: `route` snaps only to nodes at the surface).
+        let walk = || self.walk_on_from(pos, dest).or_else(|| self.walk.route(pos, dest).map(|(p, _)| p)).map(|r| (r, 0));
+        let route = match mode {
+            TravelMode::Walk => on.and_then(|leg| self.walk_on_along(leg, dest)).map(|r| (r, 1)).or_else(walk).map(|(mut pts, idx)| {
                 if pts.last().is_none_or(|p| p.distance(dest) > 1e-3) {
                     pts.push(dest);
                 }
-                pts
+                (pts, idx)
             }),
-            _ => self.ride_route(pos, dest),
+            _ => self.ride_route(pos, dest).map(|r| (r, 0)),
         };
-        Some((pos, route.filter(|r| !r.is_empty())))
+        Some((pos, route.filter(|(r, _)| !r.is_empty())))
     }
 
     /// Send someone on by `way` (`open_way_on`); with none they stop and
     /// decide again. False when they stopped.
-    fn go_on_by(&mut self, id: CitizenId, way: Option<(Vec2, Option<Vec<Vec2>>)>) -> bool {
+    fn go_on_by(&mut self, id: CitizenId, way: Option<WayOn>) -> bool {
         let Some((pos, route)) = way else { return false };
         self.peds.walkers.remove(&id);
-        let Some(route) = route else {
+        let Some((route, first)) = route else {
             self.strand_driver(id, pos);
             return false;
         };
@@ -662,9 +676,26 @@ impl World {
         c.prev_pos = pos;
         if let Activity::Traveling { path, idx, .. } = &mut c.activity {
             *path = route;
-            *idx = 0;
+            *idx = first;
         }
         true
+    }
+
+    /// [r47-cross] A walk on to `dest` for someone on the leg `a`..`b`, which is still open: on
+    /// along it and from its end, or back along it, where the way from there leads back. That leg
+    /// comes first, from the point they leave behind. (They went on from the node nearest to them,
+    /// if need be over the road, and in the middle of a long tunnel, with none in reach, from one
+    /// on the street overhead or not at all.) `None` where it is no longer in one piece.
+    fn walk_on_along(&self, (a, b): (Vec2, Vec2), dest: Vec2) -> Option<Vec<Vec2>> {
+        let walk = &self.walk;
+        let at = |p: Vec2| walk.nodes_in_box(p - Vec2::splat(MATCH), p + Vec2::splat(MATCH));
+        let ends = at(b);
+        let (from, to) = at(a).into_iter().find_map(|x| walk.adj[x as usize].iter().map(|e| e.to).find(|y| ends.contains(y)).map(|y| (x, y)))?;
+        let mut nodes = walk.route_nodes(to, walk.snap_end(dest)?)?;
+        if nodes.get(1) != Some(&from) {
+            nodes.insert(0, from);
+        }
+        Some(nodes.into_iter().map(|i| walk.nodes[i as usize].pos).collect())
     }
 
     /// A walk on from the walk node nearest `pos` (at any level), to `dest`.

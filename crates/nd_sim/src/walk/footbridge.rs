@@ -528,7 +528,7 @@ impl WalkGraph {
                 .map(|s| {
                     let away = roads.away_dir(s, n);
                     let off = (p - center).perp_dot(away).abs();
-                    let want = roads.segment(s).half_width() + crate::zoning::SIDEWALK * 0.55;
+                    let want = roads.segment(s).half_width() + BESIDE_CURB;
                     ((off - want).abs() + if (p - center).dot(away) < 0.0 { 50.0 } else { 0.0 }, s, away)
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
