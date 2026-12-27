@@ -42,6 +42,10 @@ pub fn rack_line(pos: Vec2, along: Vec2, capacity: u16) -> [Vec2; 3] {
     [-1.0f32, 0.0, 1.0].map(|k| pos + along * half * k)
 }
 
+/// [r46-tables] The first bike of a bus stop's rack stands this far ahead of the
+/// stop's pole: past its bin, and past what a rack keeps from any stop.
+pub const PAST_A_STOP: f32 = 4.4;
+
 /// What a rack is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RackKind {
@@ -272,6 +276,13 @@ impl BikeRack {
     /// Rows of racks.
     pub fn rows(&self) -> u16 {
         self.capacity.div_ceil(self.per_row().max(1)).max(1)
+    }
+
+    /// [r46-tables] The ground its bikes stand on: a line, and how far to each side
+    /// of it.
+    pub fn ground(&self) -> (Vec2, Vec2, f32) {
+        let half = self.along * (self.per_row().min(self.capacity) as f32 * SLOT * 0.5);
+        (self.pos - half, self.pos + half, self.rows() as f32 * ROW * 0.5)
     }
 }
 

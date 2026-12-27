@@ -163,6 +163,10 @@ impl World {
         if b.is_special() || b.is_tenant() || b.is_city_structure() || b.plot.tower.is_some() || b.plot.megablock.is_some() || b.is_parking() {
             return None;
         }
+        // [r46-estates] An estate keeps to its own ground.
+        if b.plot.housing.is_some() {
+            return None;
+        }
         let room = |min: f32| lid.is_some_and(|l| self.back_wing_area(bid, l).is_some_and(|a| a >= min));
         let Some(z) = &b.business() else {
             if b.homes == 0 || b.land_use != LandUse::Residential {

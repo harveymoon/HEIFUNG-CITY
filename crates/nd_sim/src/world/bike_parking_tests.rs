@@ -77,6 +77,85 @@ fn racks_come_from_the_shops_and_the_staff_buildings() {
     assert!(bp.bikes.is_empty());
 }
 
+/// [r46-tables] A stop's bikes stand ahead of it, on either side of the street:
+/// behind it people stand in line for the bus, and nobody stands in a locked bike.
+#[test]
+fn nobody_waits_for_a_bus_in_the_bikes() {
+    let mut w = town();
+    // (A line of its own for each: one line takes its stops at whichever curb its
+    // bus reaches sooner. And none across from another: that one it would share.)
+    for (x, side) in [(-150.0, 6.0), (150.0, 6.0), (-110.0, -6.0), (110.0, -6.0), (-60.0, -6.0), (60.0, -6.0)] {
+        let line = w.add_bus_route();
+        w.add_bus_stop(line, Vec2::new(x, side)).expect("a stop");
+    }
+    let stops: Vec<(crate::roads::SegmentId, Vec2)> = w.transit.routes.values().flat_map(|r| r.stops.iter()).map(|s| (s.segment, s.pos)).collect();
+    w.refresh_bike_racks();
+    let racks: Vec<crate::bike_parking::BikeRack> = w.vehicles.bikes.racks.values().filter(|r| r.kind == RackKind::BusStop).copied().collect();
+    let mut sides = [0, 0];
+    for &(segment, stop) in &stops {
+        let (a, b) = w.roads.segment_points(segment);
+        let out = (stop - crate::geom::project_on_segment(stop, a, b).1).normalize();
+        // (Traffic keeps right.)
+        let ahead = Vec2::new(out.y, -out.x);
+        for r in racks.iter().filter(|r| r.pos.distance(stop) < 20.0 && (r.pos - stop).dot(out) > 0.0) {
+            sides[usize::from(out.y > 0.0)] += 1;
+            let (p, q, _) = r.ground();
+            assert!([p, q].iter().all(|e| (*e - stop).dot(ahead) > 3.0), "the rack {p} to {q} stands in the line behind the stop at {stop}");
+        }
+    }
+    assert!(sides[0] > 0 && sides[1] > 0, "racks on both sides of the street: {sides:?} of {racks:?}");
+    // A crowd at each stop: everybody on ground of their own, off every bike.
+    let ids = crate::world::test_util::more_people(&mut w, 40 * stops.len());
+    for (k, id) in ids.iter().enumerate() {
+        let at = stops[k % stops.len()].1;
+        let c = &mut w.citizens[*id];
+        (c.inside, c.pos, c.prev_pos, c.activity, c.next_decision_tick) = (None, at, at, Activity::Idle, u64::MAX);
+    }
+    for _ in 0..6 {
+        w.peds.room.clear();
+        w.step_standing(ids.clone());
+    }
+    for id in &ids {
+        let p = w.citizens[*id].pos;
+        for r in w.vehicles.bikes.racks.values() {
+            let (a, b, half) = r.ground();
+            assert!(crate::geom::project_on_segment(p, a, b).1.distance(p) >= half - 0.01, "somebody stands at {p} in the bikes from {a} to {b}");
+        }
+    }
+}
+
+/// [r46-tables] Whoever finds no place near walks to one further off.
+#[test]
+fn nobody_hops_to_a_place_further_off() {
+    let mut w = town();
+    let at = Vec2::new(-60.0, 6.5);
+    let ids = crate::world::test_util::more_people(&mut w, 200);
+    for id in &ids {
+        let c = &mut w.citizens[*id];
+        (c.inside, c.pos, c.prev_pos, c.activity, c.next_decision_tick) = (None, at, at, Activity::Idle, u64::MAX);
+    }
+    let mut walked = 0;
+    for _ in 0..12 {
+        let before: Vec<Vec2> = ids.iter().map(|id| w.citizens[*id].pos).collect();
+        for id in &ids {
+            let c = &mut w.citizens[*id];
+            c.prev_pos = c.pos;
+        }
+        w.peds.room.clear();
+        w.step_standing(ids.clone());
+        for (id, was) in ids.iter().zip(before) {
+            let c = &w.citizens[*id];
+            assert!(c.pos.distance(was) <= 12.01, "{} m in one step", c.pos.distance(was));
+            assert_eq!(c.prev_pos, was, "seen on the way");
+            walked += usize::from(was.distance(at) > 1.0 && c.pos.distance(was) > 1.0);
+        }
+    }
+    assert!(walked > 0, "some had further to go than one step");
+    let pos: Vec<Vec2> = ids.iter().map(|id| w.citizens[*id].pos).collect();
+    let close = (0..pos.len()).map(|i| pos[..i].iter().filter(|p| p.distance(pos[i]) < 0.4).count()).sum::<usize>();
+    assert_eq!(close, 0, "pairs of them stand in each other");
+}
+
 #[test]
 fn a_rider_locks_up_at_the_shop_and_rides_home_from_there() {
     let mut w = town();

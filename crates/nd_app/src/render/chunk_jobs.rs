@@ -59,6 +59,14 @@ pub(super) fn building_layer(world: &World, id: BuildingId) -> Option<LayerKey> 
     Some((k, if is_live(&world.buildings[id]) { Layer::Live } else { Layer::Settled }))
 }
 
+/// [r46-estates] Has a building left layer `r` since its job began (a site
+/// finished before its first drawing was on screen)? Then the layer is drawn
+/// again without it: nothing else would, and its site fence stood on in front
+/// of the finished house.
+pub(super) fn left_meanwhile(world: &World, r: &ReadyLayer) -> bool {
+    r.drawn.iter().any(|d| building_layer(world, d.id).is_some_and(|k| k != r.key))
+}
+
 /// What building generation reads besides the world and the styles, owned
 /// so a job can carry it: the rules and the palette as they were when the
 /// chunks were last all drawn.
@@ -77,8 +85,8 @@ impl DrawKit {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Drawn {
     pub id: BuildingId,
-    /// [fire-scene] Its drawn height (None: nothing could be drawn).
-    pub top: Option<f32>,
+    /// [fire-scene] Its drawn top (None: nothing could be drawn).
+    pub top: Option<crate::fire_scene::Top>,
     /// [r8] A depot's painted lorry bays; [K34] its box stacks.
     pub bays: Vec<(Vec3, f32)>,
     /// [r19-port2] (F15) Its depot bays for its own parked lorries, and
@@ -144,7 +152,8 @@ pub(super) fn generate_layer(world: &World, kit: Kit, styles: &StyleBook, key: L
     Some(LayerGeo { key, geo, cells, drawn, sites })
 }
 
-/// One detail layer of a detail cell, as meshes.
+/// One detail layer of a detail cell (a piece of it, when it is wide), as
+/// meshes about its middle `at`.
 pub(super) struct ReadyDetail {
     pub lod: nd_procgen::Lod,
     pub at: Vec3,
@@ -171,6 +180,14 @@ pub(super) struct ReadyLayer {
     pub games: Vec<nd_procgen::GameRig>,
     /// [r18-detail] The cars parked on its lots and decks.
     pub parked: Vec<nd_procgen::ParkedCar>,
+    /// [r45-polish] And the bikes left about them (`bike_racks`).
+    pub bikes: Vec<nd_procgen::LeftBike>,
+    /// [r45-people] The people its lots have about them (`stand_ins`).
+    pub people: Vec<nd_procgen::people::StandIn>,
+    /// [r46-trees] Its plants (`plants`).
+    pub trees: Vec<nd_procgen::tree_models::Instance>,
+    /// [r46-estates] The lamp posts on its lots (`street_look`).
+    pub lamps: Vec<Vec3>,
     pub triangles: usize,
     pub drawn: Vec<Drawn>,
     /// [r36-ground] The ground detail sites (built near the camera only).
@@ -187,7 +204,7 @@ pub(super) fn ready(mut l: LayerGeo, gen_ms: f32) -> ReadyLayer {
     // [r21-lod] The layer's far version, and its base meshes placed at its
     // far cell's centre (the switch is measured from there).
     let near_at = super::far_lod::far_on().then(|| super::far_lod::cell_centre(super::far_lod::cell_of(l.key.0)));
-    let mut far = near_at.map(|_| std::sync::Arc::new(super::far_lod::simplify(&l.geo).0));
+    let mut far = near_at.map(|_| std::sync::Arc::new(super::far_lod::FarChunk::of(&l.geo)));
     let mut far_meshes = Vec::new();
     if let (Layer::Live, Some(at)) = (l.key.1, near_at) {
         let parts = far.take().unwrap_or_default();
@@ -208,24 +225,14 @@ pub(super) fn ready(mut l: LayerGeo, gen_ms: f32) -> ReadyLayer {
     let mut detail = Vec::new();
     for cell in &l.cells {
         for lod in nd_procgen::Lod::DETAIL {
-            let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-            let mut tris = 0;
-            for (_, m) in cell.detail_iter(lod) {
-                for p in &m.positions {
-                    lo = lo.min(Vec3::from(*p));
-                    hi = hi.max(Vec3::from(*p));
-                }
-                tris += m.indices.len() / 3;
+            for (at, parts) in detail_pieces(cell, lod) {
+                let meshes: Vec<_> = parts.iter().map(|(s, data)| (*s, to_mesh(data, true), data.indices.len() / 3)).collect();
+                detail.push(ReadyDetail { lod, at, triangles: meshes.iter().map(|m| m.2).sum(), meshes });
             }
-            if tris == 0 {
-                continue;
-            }
-            let meshes = cell.detail_iter(lod).map(|(s, data)| (s, to_mesh(data, true), data.indices.len() / 3)).collect();
-            detail.push(ReadyDetail { lod, at: (lo + hi) * 0.5, triangles: tris, meshes });
         }
     }
     let triangles = l.geo.triangle_count() + detail.iter().map(|d| d.triangles).sum::<usize>();
-    ReadyLayer { key: l.key, base, far, far_meshes, near_at, detail, cranes: l.geo.cranes, games: l.geo.games, parked: l.geo.parked, triangles, drawn: l.drawn, sites: l.sites, ms: gen_ms + t.elapsed().as_secs_f32() * 1000.0 }
+    ReadyLayer { key: l.key, base, far, far_meshes, near_at, detail, cranes: l.geo.cranes, games: l.geo.games, parked: l.geo.parked, bikes: l.geo.bikes, people: l.geo.people, trees: l.geo.trees, lamps: l.geo.lamps, triangles, drawn: l.drawn, sites: l.sites, ms: gen_ms + t.elapsed().as_secs_f32() * 1000.0 }
 }
 
 /// Generate a chunk's layers and turn them into meshes, building by
@@ -286,27 +293,24 @@ impl Drop for Job {
 
 /// Spawn a ready layer: one entity per surface (glow with the window-lights
 /// material, so lights follow occupancy, and no shadows), the detail cells
-/// with their distance ranges (`detail_range`), and the crane heads and
-/// game-day rigs.
+/// with their distance ranges (`detail_range`), the crane heads and
+/// game-day rigs, and its plants, in place of those it had (`was`).
 /// [r21-lod] `near`: the range a settled layer's base meshes take now
 /// (`FarCells::range_for`).
-pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, r: &mut ReadyLayer, work_minutes: u64, near: Option<VisibilityRange>, far: Option<VisibilityRange>) -> ChunkMeshes {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, r: &mut ReadyLayer, was: Option<super::plants::Planted>, work_minutes: u64, near: Option<VisibilityRange>, far: Option<VisibilityRange>) -> ChunkMeshes {
     let mut entities = Vec::new();
     use super::far_lod::{DetailShadow, DrawnTris, LodCell};
     for (s, mesh, tris) in r.base.drain(..) {
         let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
         let mesh = Mesh3d(meshes.add(mesh));
         let e = if s.is_glow() {
-            let mut e = commands.spawn((mesh, Transform::IDENTITY, BuildingTag, NotShadowCaster, NotShadowReceiver, DrawnTris(tris as u32)));
             // [r39-roads] (PT31-13) The window lights read what a vertex is
             // off its UVs, and only the glow's carry that (`tag_windows`).
             // Marking paint wore them too: its UVs are meters, so faces of
             // it went dark as if they were some building's windows.
-            if s == Surface::Glow {
-                e.insert(MeshMaterial3d(mats.windows.clone()));
-            } else {
-                e.insert(MeshMaterial3d(mats.surface(s)));
-            }
+            let mut e = commands.spawn((mesh, MeshMaterial3d(mats.windows.clone()), Transform::IDENTITY, BuildingTag, DrawnTris(tris as u32)));
+            shadows_of(&mut e, s);
             e.id()
         } else {
             let mut e = commands.spawn((mesh, MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, BuildingTag, DrawnTris(tris as u32)));
@@ -319,6 +323,7 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
             if super::weathering::wants_twin(s, weathered) {
                 e.insert(super::weathering::Weathered(s));
             }
+            shadows_of(&mut e, s);
             e.id()
         };
         entities.push(e);
@@ -328,6 +333,7 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
         for (s, mesh, tris) in r.far_meshes.drain(..) {
             let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
             let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::from_translation(at), BuildingTag, DrawnTris(tris as u32), range.clone(), LodCell { cell: super::far_lod::cell_of(r.key.0), far: true }));
+            shadows_of(&mut e, s);
             if super::weathering::wants_twin(s, weathered) {
                 e.insert(super::weathering::Weathered(s));
             }
@@ -339,10 +345,7 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
         let vis = detail_range(d.lod);
         for (s, mesh, tris) in d.meshes.drain(..) {
             let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
-            let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, BuildingTag, vis.clone(), DrawnTris(tris as u32), DetailShadow(d.at)));
-            if s == nd_procgen::Surface::Leaves {
-                e.insert(super::far_lod::LeafDetail);
-            }
+            let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::from_translation(d.at), BuildingTag, vis.clone(), DrawnTris(tris as u32), DetailShadow(d.at)));
             if super::weathering::wants_twin(s, weathered) {
                 e.insert(super::weathering::Weathered(s));
             }
@@ -360,11 +363,19 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
     if let Some(e) = super::ground_detail::spawn_sites(commands, std::mem::take(&mut r.sites), BuildingTag) {
         entities.push(e);
     }
+    if !r.lamps.is_empty() {
+        entities.push(commands.spawn((super::street_look::LotLamps(std::mem::take(&mut r.lamps)), BuildingTag)).id());
+    }
     // [r18-detail] Each parked car a vehicle of its own (`lot_cars`).
     for c in r.parked.drain(..) {
         entities.push(super::lot_cars::spawn_lot_car(commands, &c));
     }
-    ChunkMeshes { entities, triangles: r.triangles, detail }
+    entities.extend(r.bikes.drain(..).map(|b| commands.spawn(super::bike_racks::left(&b)).id()));
+    for s in &r.people {
+        entities.push(commands.spawn(super::stand_ins::standing(s)).id());
+    }
+    let grove = super::plants::replant(commands, was, std::mem::take(&mut r.trees), super::plants::Of::Buildings);
+    ChunkMeshes { entities, grove, triangles: r.triangles, detail }
 }
 
 #[cfg(test)]

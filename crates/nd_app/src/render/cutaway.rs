@@ -104,53 +104,6 @@ fn cut_away(world: vec3<f32>, frag: vec2<f32>, view_pos: vec3<f32>) -> bool {{
     }}
     return clamp(edge / {soft:.3}, 0.0, 1.0) > cut_noise(frag);
 }}
-
-// [r19-wild] A whole plant at once: every fragment of a forest tree tests
-// the point of the sight line over the tree's own axis (`plant`, its x and
-// z, from the mesh's second UV set), so the crown and the trunk go
-// together (a crown cut alone left a bare trunk standing in the view). Only
-// where the sight line runs lower over the ground than a tree is tall; the
-// cone is a crown's width wider; the stump under the floor line stays.
-fn cut_plant(world: vec3<f32>, plant: vec2<f32>, frag: vec2<f32>) -> bool {{
-    let axis = cut_params.aim.xyz - cut_params.eye.xyz;
-    let len = length(axis);
-    let hh = dot(axis.xz, axis.xz);
-    if len < 0.01 || hh < 0.0001 {{
-        return false;
-    }}
-    let t = dot(plant - cut_params.eye.xz, axis.xz) / hh;
-    let p = vec3<f32>(plant.x, cut_params.eye.y + axis.y * t, plant.y);
-    let d = axis / len;
-    let rel = p - cut_params.eye.xyz;
-    let s = dot(rel, d);
-    let end = len - cut_params.aim.w;
-    if s <= 0.0 || s >= end {{
-        return false;
-    }}
-    let f = s / len;
-    let floor_y = mix(cut_params.shape.z, cut_params.shape.w, f);
-    if world.y < floor_y + {floor:.3} || p.y - floor_y > 24.0 {{
-        return false;
-    }}
-    let r = mix(cut_params.shape.x, cut_params.shape.y, f) + 2.5;
-    let edge = min(r - length(rel - d * s), end - s);
-    if edge <= 0.0 {{
-        return false;
-    }}
-    return clamp(edge / {soft:.3}, 0.0, 1.0) > cut_noise(frag);
-}}
-
-// The cut for a fragment: the whole-plant test on the forest's copies
-// (eye.w 2), the plain one otherwise.
-fn cut_at(world: vec3<f32>, plant: vec2<f32>, frag: vec2<f32>, view_pos: vec3<f32>) -> bool {{
-    if cut_params.eye.w > 1.5 {{
-        if distance(view_pos, cut_params.eye.xyz) > 1.0 {{
-            return false;
-        }}
-        return cut_plant(world, plant, frag);
-    }}
-    return cut_away(world, frag, view_pos);
-}}
 "#,
         floor = CUT_FLOOR,
         soft = CUT_SOFT,
@@ -173,12 +126,7 @@ const CUT_MAIN_SRC: &str = r#"
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
-#ifdef VERTEX_UVS_B
-    let plant = in.uv_b;
-#else
-    let plant = in.world_position.xz;
-#endif
-    if cut_at(in.world_position.xyz, plant, in.position.xy, view.world_position) {
+    if cut_away(in.world_position.xyz, in.position.xy, view.world_position) {
         discard;
     }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -196,7 +144,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
 /// The prepass (depth, normals, motion for SSAO and TAA): Bevy's own
 /// standard-material prepass, after the cut, or a cut wall would still
-/// hide the car in the depth buffer.
+/// hide the car in the depth buffer. It leaves out nothing else that the
+/// main passes draw: the light on a surface is worked out with the normal
+/// the prepass kept there. (It thinned a range's fade, which they do not;
+/// a chunk's detail, measured from the middle of the map, was gone from it,
+/// and a bench took the light of whoever sat behind its slats.)
 const CUT_PREPASS_SRC: &str = r#"
 #import bevy_pbr::{
     pbr_prepass_functions,
@@ -216,12 +168,7 @@ const CUT_PREPASS_SRC: &str = r#"
 #ifdef PREPASS_FRAGMENT
 @fragment
 fn fragment(in: prepass_io::VertexOutput, @builtin(front_facing) is_front: bool) -> prepass_io::FragmentOutput {
-#ifdef VERTEX_UVS_B
-    let plant = in.uv_b;
-#else
-    let plant = in.world_position.xz;
-#endif
-    if cut_at(in.world_position.xyz, plant, in.position.xy, view.world_position) {
+    if cut_away(in.world_position.xyz, in.position.xy, view.world_position) {
         discard;
     }
 #ifdef BINDLESS
@@ -231,9 +178,6 @@ fn fragment(in: prepass_io::VertexOutput, @builtin(front_facing) is_front: bool)
 #else
     let flags = pbr_bindings::material.flags;
     let uv_transform = pbr_bindings::material.uv_transform;
-#endif
-#ifdef VISIBILITY_RANGE_DITHER
-    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
 #endif
     pbr_prepass_functions::prepass_alpha_discard(in);
 
@@ -285,12 +229,7 @@ fn fragment(in: prepass_io::VertexOutput, @builtin(front_facing) is_front: bool)
 #else
 @fragment
 fn fragment(in: prepass_io::VertexOutput) {
-#ifdef VERTEX_UVS_B
-    let plant = in.uv_b;
-#else
-    let plant = in.world_position.xz;
-#endif
-    if cut_at(in.world_position.xyz, plant, in.position.xy, view.world_position) {
+    if cut_away(in.world_position.xyz, in.position.xy, view.world_position) {
         discard;
     }
     pbr_prepass_functions::prepass_alpha_discard(in);
@@ -329,18 +268,17 @@ pub(super) struct CutOriginal(Handle<StandardMaterial>);
 
 #[derive(Resource, Default)]
 pub(super) struct CutState {
-    /// Cutting copies by original material (and [r19-wild] whether the copy
-    /// cuts whole plants: the forest's meshes).
-    cuts: HashMap<(AssetId<StandardMaterial>, bool), (Handle<StandardMaterial>, Handle<CutMaterial>)>,
+    /// Cutting copies by original material.
+    cuts: HashMap<AssetId<StandardMaterial>, (Handle<StandardMaterial>, Handle<CutMaterial>)>,
     /// What the window glow was last given.
     windows: CutParams,
 }
 
 /// Scenery that can stand between the camera and the subject: buildings
-/// (and their cranes), streets (decks, lamps, poles, street trees), trees
-/// and park and vacant-lot dressing. Not the terrain (the camera keeps
-/// above it) nor vehicles and people.
-type Scenery = Or<(With<BuildingTag>, With<RoadsTag>, With<ScatterTag>, With<ParkTag>, With<VacantTag>, With<super::ground::ForestTile>)>;
+/// (and their cranes), streets (decks, lamps, poles), park and vacant-lot
+/// dressing. Not the terrain (the camera keeps above it) nor vehicles and
+/// people; the plants' own material cuts them (`foliage`).
+type Scenery = Or<(With<BuildingTag>, With<RoadsTag>, With<ScatterTag>, With<ParkTag>, With<VacantTag>)>;
 
 /// Beyond the reach that picks a mesh, how much further it may drift
 /// before it gets its own material back (so meshes at the edge do not
@@ -365,7 +303,7 @@ pub(super) fn apply_cutaway(
     mut cut_mats: ResMut<Assets<CutMaterial>>,
     mut win_mats: ResMut<Assets<WindowMaterial>>,
     mut weather_mats: ResMut<Assets<super::weathering::WeatherMaterial>>,
-    plain: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &Aabb, &GlobalTransform, Has<super::ground::ForestTile>), (Scenery, Without<CutOriginal>, Without<SwapOriginal>)>,
+    plain: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &Aabb, &GlobalTransform), (Scenery, Without<CutOriginal>, Without<SwapOriginal>)>,
     worn: Query<(Entity, &CutOriginal, &Aabb, &GlobalTransform), Scenery>,
 ) {
     let normal = View::wanted(&overlays, &lighting, tools.as_deref().and_then(Ghost::wanted)) == View::Normal;
@@ -394,20 +332,18 @@ pub(super) fn apply_cutaway(
         stats.cut_meshes = 0;
         return;
     }
-    // [r19-wild] The forest's copies cut whole plants (`cut_plant`).
-    let plant_params = CutParams { eye: params.eye.truncate().extend(2.0), ..params };
-    for (e, mat, aabb, gt, plant) in &plain {
+    for (e, mat, aabb, gt) in &plain {
         let (center, r) = reach(aabb, gt);
         if !c.touches(center, r) {
             continue;
         }
         // Only opaque surfaces: the see-through ones (overlays) stay.
         let Some(o) = std_mats.get(&mat.0).filter(|o| matches!(o.alpha_mode, AlphaMode::Opaque)) else { continue };
-        let handle = match state.cuts.get(&(mat.0.id(), plant)) {
+        let handle = match state.cuts.get(&mat.0.id()) {
             Some((_, h)) => h.clone(),
             None => {
-                let h = cut_mats.add(CutMaterial { base: o.clone(), extension: CutAway { cut: if plant { plant_params } else { params } } });
-                state.cuts.insert((mat.0.id(), plant), (mat.0.clone(), h.clone()));
+                let h = cut_mats.add(CutMaterial { base: o.clone(), extension: CutAway { cut: params } });
+                state.cuts.insert(mat.0.id(), (mat.0.clone(), h.clone()));
                 h
             }
         };
@@ -416,11 +352,11 @@ pub(super) fn apply_cutaway(
     }
     stats.cut_meshes = wearing;
     // The cone moves every frame; the originals' look may have changed.
-    for (&(_, plant), (orig, handle)) in &state.cuts {
+    for (orig, handle) in state.cuts.values() {
         let Some(o) = std_mats.get(orig) else { continue };
         if let Some(mut m) = cut_mats.get_mut(handle) {
             m.base = o.clone();
-            m.extension.cut = if plant { plant_params } else { params };
+            m.extension.cut = params;
         }
     }
 }
@@ -458,6 +394,17 @@ mod tests {
         );
         let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid");
+    }
+
+    /// A surface the prepass leaves out and a main pass draws is lit with the
+    /// normal of what lies behind it: they thin a range's fade together or
+    /// not at all.
+    #[test]
+    fn the_prepass_keeps_what_the_main_passes_draw() {
+        let thins = |src: &str| src.contains("visibility_range_dither(");
+        for main in [CUT_MAIN_SRC, super::super::weathering::WEATHER_MAIN_SRC] {
+            assert_eq!(thins(main), thins(CUT_PREPASS_SRC));
+        }
     }
 
     /// Meshes along the line of sight wear the cutting copy while the chase

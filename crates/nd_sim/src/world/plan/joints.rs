@@ -47,8 +47,8 @@ impl Joint {
 
     /// The gestures with a point put in on each road running through (on
     /// its line, at the junction), and the control points that move with
-    /// the junction. Moving those points of these gestures is the drag.
-    pub fn handles(&self, plan: &Plan) -> (BTreeMap<GestureId, Gesture>, Vec<(GestureId, usize)>) {
+    /// the junction (`World::hold`).
+    pub(super) fn handles(&self, plan: &Plan) -> (BTreeMap<GestureId, Gesture>, Vec<(GestureId, usize)>) {
         let mut out: BTreeMap<GestureId, Gesture> = BTreeMap::new();
         let mut moving: Vec<(GestureId, usize)> = Vec::new();
         for &(id, i) in &self.points {
@@ -71,48 +71,26 @@ impl Joint {
         (out, moving)
     }
 
-    /// The gestures with the junction moved to `to`: every road attached
-    /// keeps meeting the others there.
-    pub fn moved(&self, plan: &Plan, to: Vec2) -> Vec<(GestureId, Gesture)> {
-        let (mut gs, moving) = self.handles(plan);
-        for (id, i) in moving {
-            if let Some(g) = gs.get_mut(&id) {
-                g.move_point(i, to);
-            }
-        }
-        gs.into_iter().collect()
-    }
-}
-
-impl Joint {
-    /// [r19-hills] The gestures with the junction (or lone point) set to
-    /// `level` above the ground: every road meeting here takes it together
-    /// (a road running through gets a point here first, as for a drag), so
-    /// the junction stays one; each road is graded between its own points,
-    /// so only the legs either side of this point change.
-    pub fn with_level(&self, plan: &Plan, level: f32) -> Vec<(GestureId, Gesture)> {
-        let (mut gs, moving) = self.handles(plan);
-        for (id, i) in moving {
-            if let Some(g) = gs.get_mut(&id) {
-                set_point_level(g, i, level);
-            }
-        }
-        gs.into_iter().collect()
+    /// The levels of its roads here: at their points, then on those that run through.
+    fn levels<'a>(&'a self, plan: &'a Plan) -> impl Iterator<Item = f32> + 'a {
+        let points = self.points.iter().filter_map(|&(id, i)| Some(plan.gestures.get(&id)?.level(i)));
+        points.chain(self.through.iter().filter_map(|&(id, leg)| Some(level_on_leg(plan.gestures.get(&id)?, leg, self.at))))
     }
 
-    /// [r19-hills] The level of the junction's roads here (the first
-    /// road's point, else the level on the road running through).
+    /// [r19-hills] Its level (that of the first of its roads).
     pub fn level(&self, plan: &Plan) -> f32 {
-        if let Some(&(id, i)) = self.points.first() {
-            return plan.gestures.get(&id).map_or(0.0, |g| g.level(i));
-        }
-        self.through.first().and_then(|&(id, leg)| plan.gestures.get(&id).map(|g| level_on_leg(g, leg, self.at))).unwrap_or(0.0)
+        self.levels(plan).next().unwrap_or(0.0)
+    }
+
+    /// Are all its roads at `level` here?
+    pub fn is_at(&self, plan: &Plan, level: f32) -> bool {
+        self.levels(plan).all(|l| (l - level).abs() < 1e-3)
     }
 }
 
 /// [r19-hills] Set control point `i` of road `g` to `level` above the
 /// ground, the others as they were (all at grade: no levels stored).
-pub fn set_point_level(g: &mut Gesture, i: usize, level: f32) {
+pub(super) fn set_point_level(g: &mut Gesture, i: usize, level: f32) {
     let Gesture::Road { points, elevation, .. } = g else { return };
     if i >= points.len() {
         return;
@@ -161,7 +139,7 @@ pub fn leg_near(g: &Gesture, q: Vec2) -> Option<(usize, f32)> {
 }
 
 /// Level of a road at `q` on control leg `leg`.
-fn level_on_leg(g: &Gesture, leg: usize, q: Vec2) -> f32 {
+pub(super) fn level_on_leg(g: &Gesture, leg: usize, q: Vec2) -> f32 {
     let pts = g.points();
     if leg + 1 >= pts.len() {
         return g.level(leg);
@@ -300,9 +278,12 @@ impl World {
                 return Some(j);
             }
         }
-        let (_, id, i, c) = best?;
+        // [r46-bends] A lone point; on a curve around a corner, the curve as one.
+        let (_, id, i, _) = best?;
+        let g = &plan.gestures[&id];
+        let i = g.grips()[i];
+        let (c, level) = (g.points()[i], g.level(i));
         let mut j = Joint { at: c, node: None, points: vec![(id, i)], through: Vec::new() };
-        let level = plan.gestures[&id].level(i);
         for (oid, g) in &plan.gestures {
             if !matches!(g, Gesture::Road { .. }) {
                 continue;

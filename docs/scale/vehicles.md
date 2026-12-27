@@ -20,7 +20,7 @@ from the code.
 
 | Item | Real size (source) | Before | After | Code |
 |---|---|---|---|---|
-| Where a road vehicle is drawn | The sim's body runs from `s - length` to `s` (the front); `weave_cars` and the follow model use that | drawn centred on the front point: every vehicle half a length ahead of its sim body, noses over stop lines, a semi or bus drawn into the car ahead | drawn centred on its sim body (`Car::body_pose_at`) | `nd_sim/src/traffic/vehicle.rs`, every `pose_at` caller in `nd_app` |
+| Where a road vehicle is drawn | The sim's body runs from `s - length` to `s` (the front); `CarBodies::step_around` and the follow model use that | drawn centered on the front point: every vehicle half a length ahead of its sim body, noses over stop lines, a semi or bus drawn into the car ahead | drawn centered on its sim body (`Car::body_pose_at`) | `nd_sim/src/traffic/vehicle.rs`, every `pose_at` caller in `nd_app` |
 | Articulated lorry with its own trailer (`Semi`, no container) | 16.5 m overall, the EU limit (Directive 96/53/EC Annex I 1.1), a 13.6 m trailer behind a 4x2 tractor; trailer 4.0 m high (EU), tri-axle bogie at 1.31 m spacing (Schmitz S.CS / Krone Profi Liner) | 9.6 m, a 3.9 m stub of a trailer at 3.74 m high on two axles; the sim queued it 9.6 m | 16.5 m (13.6 m trailer), 4.0 m high, three axles; sim road length 16.5 m | `nd_sim::vehicle::ARTIC_LORRY_LENGTH`, `semi_length`; `vehicles.rs` `semi`, `curtain_trailer` |
 | Articulated bus | 17.9-18.75 m (Mercedes Citaro G 18.13 m, MAN Lion's City 18 18.1 m, Solaris Urbino 18 18.0 m); three axles: front 2.8 m from the nose, 5.93 m to the middle axle, 5.99 m to the trailer axle | 13.6 m on four axles; the sim queued every bus as 12 m | 18.1 m on three axles (Citaro G layout), bellows behind the middle axle; sim length 18.1 m | `nd_sim::vehicle::ARTIC_BUS_LENGTH`, `Car::length`; `vehicles.rs` `articulated_bus` |
 | Standard city bus (pod bus) | 12 m class: Solaris Urbino 12 12.0 m, Citaro 12.1 m, Lion's City 12 12.2 m; front overhang 2.8 m, wheelbase 5.85 m, rear overhang 3.5 m; 275/70 R22.5 tyres (0.96 m) | 11.6 m, axles 1.8 m in from each end (8 m wheelbase), wheels 0.90 m; front door behind the front axle | 12.0 m, axles 2.8 m / 3.4 m from the ends, 0.96 m wheels; front door ahead of the front axle, a second between the axles | `vehicles.rs` `bubble_bus`, `vehicle_near_heavy.rs` `bus` |
@@ -64,14 +64,15 @@ from the code.
 | Airlift helicopter (Chinook-like) | CH-47 rotors 18.29 m, hubs about 11.9 m apart | 18 m rotors, hubs 12.8 m apart | `render/airlift.rs` |
 | Gondola cabin | Doppelmayr Omega IV-10: about 2.2-2.5 x 1.9-2.0 x 2.45 m | 2.3 x 1.85 x 2.4 m | `nd_sim::cable` spec |
 | Aerial tramway cabin | 7-8 m, 3 m wide | 7.6 x 3.1 x 3.0 m | `nd_sim::cable` spec |
-| Freighter | Small coaster 65-90 m x 10-12.5 m (Damen Combi Coaster 3850 89.95 x 12.5 m; 1500 dwt coasters about 70 m) | 70 x 12 m | `terrain/docks.rs` `boat_size` |
-| Passenger ferry | Harbour ferries 25-40 m x 8-9.5 m (Thames Clipper 32-38 x 8.5-9) | 28 x 8 m | |
-| Car ferry | Short-crossing ro-ro 40-76 m x 12-16 m (Wightlink Wight Light 62.4 x 16 m) | 54 x 14 m | |
-| Trawler | Inshore trawler 15-24 m, beam 5-6.5 m | 16 x 5 m (11 m across the outriggers) | `trawler_mesh` |
-| Motor yacht, catamaran, superyacht | 20-25 m x 5.5-6.5 m; Lagoon 55 16.9 x 8.95 m; 60 m superyachts about 10-11 m beam, 18-20 m air draft | 23.3 x 6.0; 18 x 8; 62.4 x 11.1 x 19.5 m | `boat_look_mesh` |
+| Freighter | Small coaster 65-90 m x 10-12.5 m (Damen Combi Coaster 3850 89.95 x 12.5 m; 1500 dwt coasters about 70 m) | 70 x 12 m | `terrain/boats/mod.rs` `boat_size` |
+| Passenger ferry | Harbor ferries 25-40 m x 8-9.5 m (Thames Clipper 32-38 x 8.5-9) | 28 x 8 m, in every look | `boats/{kowloon,harbor,steam,empire,glass,solar,neon,patchwork,plain}.rs` |
+| Car ferry | Short-crossing ro-ro 40-76 m x 12-16 m (Wightlink Wight Light 62.4 x 16 m) | 54 x 14 m, in every look | `boats/car_ferry.rs` |
+| Fishing boat | Inshore trawler 15-24 m, beam 5-6.5 m; steam drifters 22-27 m; Hong Kong junks 12-25 m | 16 x 5 m in all four builds | `boats/fishing.rs` |
+| Sampan | Harbor sampans 5-8 m x 1.5-2 m | 6.4 x 1.85 m | `boats/fishing.rs` `sampan` |
+| Motor yacht, catamaran, superyacht | 20-25 m x 5.5-6.5 m; Lagoon 55 16.9 x 8.95 m; 60 m superyachts about 10-11 m beam, 18-20 m air draft | 23.3 x 6.0; 18 x 8; 62.4 x 11.1 x 19.5 m | `boats/private.rs` `boat_look_mesh` |
 | Sailboat | 30 ft yachts: 9.0 m LOA, 3.0-3.5 m beam, mast 12-14 m over the water | 9.0 x 3.0 m, 11.8-12.0 m | |
-| Runabout, centre console, jet ski | Bowriders 6-9 m x 2.5-2.8 m; Sea-Doo GTX 3.45 x 1.27 m | 8.6 x 2.8; 8.1 x 2.6; 3.4 x 1.3 m | `private_boat_mesh` |
-| Police boat, fireboat, water ambulance, works barge | Launches and RIBs 10-14 m; fireboats 15-30 m; landing craft 25-30 x 8 m | 11.6, 17.0, 12.6, 26.4 x 8.2 m | `private_boat_mesh` |
+| Runabout, center console, jet ski | Bowriders 6-9 m x 2.5-2.8 m; Sea-Doo GTX 3.45 x 1.27 m | 8.6 x 2.8; 8.1 x 2.6; 3.4 x 1.3 m | `boats/private.rs` `private_boat_mesh` |
+| Police boat, fireboat, water ambulance, works barge | Launches and RIBs 10-14 m; fireboats 15-30 m; landing craft 25-30 x 8 m | 11.6, 17.0, 12.6, 26.4 x 8.2 m | `boats/private.rs` `private_boat_mesh` |
 | Construction pallets | ISO 6780 1.2 x 1.0 x 0.144 m | 1.2 x 1.0 x 0.14 m | `construction.rs` |
 | Quay crane lift height | Panamax / feeder STS cranes 30-36 m under the spreader | trolley at 30.2 m | `render/landscape.rs` |
 

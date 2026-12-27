@@ -437,9 +437,6 @@ impl World {
         if !self.loads_as_saved() {
             crate::prof!("al_prune_estate", self.prune_estate());
         }
-        if self.config.social && self.social_concern.is_none() {
-            self.social_concern = self.concern_of_the_week();
-        }
         crate::prof!("al_subway_after_load", self.subway_after_load());
         // [r14-photofix] Hunger demand from the first tick after a load.
         crate::prof!("al_food_need_after_load", self.food_need_after_load());

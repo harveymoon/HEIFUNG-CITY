@@ -412,12 +412,12 @@ pub(super) fn update_daylight(
         if let Some(mut m) = window_materials.get_mut(&mats.windows) {
             m.base.base_color = Color::linear_rgb(glow_k, glow_k, glow_k);
         }
-        // Road paint goes the other way from glow: full at night (as the
-        // markings always were) and brighter by day, so lane lines and
-        // arrows read as white paint on sunlit asphalt, not dark grey.
-        let paint_k = 1.0 + 0.8 * daylight;
+        // [r45-crew] Road paint is lit like the road it lies on, and by night
+        // a little bright of itself: from above the lanes can be told where
+        // no lamp reaches. (Unlit, it shone like a row of windows.)
+        let own = PAINT_BY_NIGHT * (1.0 - daylight);
         if let Some(mut m) = materials.get_mut(&mats.surface(Surface::Paint)) {
-            m.base_color = Color::linear_rgb(paint_k, paint_k, paint_k);
+            m.emissive = LinearRgba::rgb(own, own, own);
         }
         // [r15-polish] Night ground (F17): terrain and bare lots away from
         // the lamps went pitch black and read as holes in the map. A faint
@@ -578,6 +578,10 @@ fn haze_color(horizon: [f32; 3], daylight: f32) -> [f32; 3] {
     let (white, bright) = (0.35 * daylight, 1.0 + 0.35 * daylight);
     horizon.map(|c| (c + (l - c) * white) * bright)
 }
+
+/// [r45-crew] How bright road paint is of itself by night (linear, before tone
+/// mapping; the asphalt between two lamps is about 0.01).
+const PAINT_BY_NIGHT: f32 = 0.015;
 
 /// [r15-polish] The night ground fill's colour (moonlit blue-grey, a touch
 /// of the haze's violet) and strength (linear, added before tone mapping).

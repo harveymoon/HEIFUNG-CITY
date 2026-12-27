@@ -30,6 +30,9 @@ pub(crate) struct Mouth {
     /// A roundabout's ring: its centre and radius. The arm follows the
     /// circle (`dir` is its tangent at the node).
     pub ring: Option<(Vec2, f32)>,
+    /// [r45-crew] Where the street bends before its mouth, if its first piece
+    /// is as short as that: the bend, and the way it goes on from there.
+    pub bend: Option<(Vec2, Vec2)>,
     /// [sweep-visual] How far out the arm would have to start to clear its
     /// sharpest neighbour, before `at` was held to its first piece: more
     /// than `at` where the overlap runs on past that piece (a ramp drawn
@@ -39,8 +42,11 @@ pub(crate) struct Mouth {
 
 impl Mouth {
     /// The middle of the arm's mouth and its direction there (along the
-    /// circle for a ring's arm).
-    fn mouth(&self, here: Vec2) -> (Vec2, Vec2) {
+    /// circle for a ring's arm, around the bend for one that bends first).
+    pub(super) fn mouth(&self, here: Vec2) -> (Vec2, Vec2) {
+        if let Some((b, on)) = self.bend {
+            return (b + on * (self.at - b.distance(here)), on);
+        }
         match self.ring {
             Some((c, r)) if r > 1.0 => {
                 let radial = (here - c).normalize_or_zero();
@@ -52,17 +58,37 @@ impl Mouth {
             _ => (here + self.dir * self.at, self.dir),
         }
     }
+
+    /// The point of its curb line at that bend, on its counter-clockwise
+    /// (`side` 1) or clockwise side (-1), where the two pieces' edges meet:
+    /// none where the mouth cuts the inside of the bend off, or the corner of
+    /// the junction (`tip` meters along the first piece) lies beyond it.
+    fn bend_corner(&self, here: Vec2, side: f32, tip: f32) -> Option<Vec2> {
+        let (b, on) = self.bend?;
+        let (n, m) = (Vec2::new(-self.dir.y, self.dir.x), Vec2::new(-on.y, on.x));
+        let p = b + (n + m) / (1.0 + n.dot(m)) * self.hw * side;
+        ((p - b).dot(on) < self.at - b.distance(here) - 0.05 && (p - here).dot(self.dir) > tip + 0.05).then_some(p)
+    }
+}
+
+/// [r45-crew] Where the street that leaves `n` as `s` bends at the end of that
+/// piece, if that is nearer than `at`, and the way it goes on.
+fn bend_before(roads: &RoadNetwork, n: NodeId, s: SegmentId, at: f32) -> Option<(Vec2, Vec2)> {
+    let (m, fwd, bwd) = oriented(roads, s, n);
+    let (here, b) = (roads.node(n).pos, roads.node(m).pos);
+    if b.distance(here) >= at {
+        return None;
+    }
+    let on = roads.node(oriented(roads, continuation(roads, m, s, fwd, bwd)?, m).0).pos - b;
+    // (Half a degree and it is straight; a hairpin is nothing to go around.)
+    let (on, turn) = (on.normalize_or_zero(), (b - here).normalize_or_zero().dot(on.normalize_or_zero()));
+    (turn > 0.0 && turn < 0.99996).then_some((b, on))
 }
 
 /// The ramp of a highway's merge or diverge at `n` (three streets, two of
 /// them highway carriageways): drawn as a taper and gore, no pad.
 pub(crate) fn gore_ramp(roads: &RoadNetwork, n: NodeId) -> Option<SegmentId> {
-    let alive: Vec<SegmentId> = roads.node(n).segments.iter().copied().filter(|&s| roads.segment(s).alive && roads.segment(s).is_street()).collect();
-    if alive.len() == 3 && alive.iter().filter(|&&s| roads.segment(s).is_highway()).count() == 2 {
-        alive.iter().copied().find(|&s| !roads.segment(s).is_highway())
-    } else {
-        None
-    }
+    roads.gore_ramp(n)
 }
 
 /// Is `n` a junction drawn with a pad: three or more streets, not a ramp's
@@ -147,18 +173,19 @@ pub(crate) fn mouths(roads: &RoadNetwork, net: &LaneNetwork, n: NodeId) -> Vec<M
             } else {
                 at
             };
-            Mouth { seg: sid, dir: d, hw, at, marks: marks.max(at), ring, want: r.max(sep) }
+            let bend = if ring.is_some() { None } else { bend_before(roads, n, sid, at) };
+            Mouth { seg: sid, dir: d, hw, at, marks: marks.max(at), ring, bend, want: r.max(sep) }
         })
         .collect()
 }
 
-/// [sweep-visual] The arms `m` of pad junction `node` but `seg`, as polylines
-/// with their half widths (only those that front nothing, a ramp or a
-/// highway, with `ramps_only`).
-pub(super) fn arms_beside(roads: &RoadNetwork, runs: &[Run], arm_run: &HashMap<(u32, u32), usize>, node: NodeId, m: &[Mouth], seg: Option<SegmentId>, ramps_only: bool) -> Vec<(Vec<Vec2>, f32)> {
-    m.iter()
-        .filter(|m| Some(m.seg) != seg && (!ramps_only || roads.segment(m.seg).fronts_nothing()))
-        .filter_map(|m| arm_run.get(&(node.0, m.seg.0)).map(|&ri| (runs[ri].points.clone(), roads.segment(m.seg).half_width())))
+/// [sweep-visual] The `arms` of `node` but `seg`, as polylines with their half
+/// widths (only those that front nothing, a ramp or a highway, with
+/// `ramps_only`).
+pub(super) fn arms_beside(roads: &RoadNetwork, runs: &[Run], arm_run: &HashMap<(u32, u32), usize>, node: NodeId, arms: &[SegmentId], seg: Option<SegmentId>, ramps_only: bool) -> Vec<(Vec<Vec2>, f32)> {
+    arms.iter()
+        .filter(|&&s| Some(s) != seg && (!ramps_only || roads.segment(s).fronts_nothing()))
+        .filter_map(|&s| arm_run.get(&(node.0, s.0)).map(|&ri| (runs[ri].points.clone(), roads.segment(s).half_width())))
         .collect()
 }
 
@@ -185,14 +212,15 @@ pub(crate) struct PadPoint {
 /// else (arms straight on, or turned away) the straight edge between
 /// mouths.
 pub(crate) fn pad_outline(here: Vec2, m: &[Mouth]) -> Vec<PadPoint> {
-    pad_outline_with(here, m, &|_, _| None)
+    pad_outline_with(here, m, &|_, _| Vec::new())
 }
 
 /// `pad_outline`, taking the point where two neighbours' kerb lines meet
 /// from `corner` (the rounded corner's own apron starts there: drawn from
 /// the arms' paths it differs a little from the straight arms' on a curved
-/// street, and the two used to leave a sliver of bare ground between).
-pub(crate) fn pad_outline_with(here: Vec2, m: &[Mouth], corner: &dyn Fn(SegmentId, SegmentId) -> Option<Vec2>) -> Vec<PadPoint> {
+/// street, and the two used to leave a sliver of bare ground between), or,
+/// around the outside of a fork, the curb there from arm to arm (`Corner::pad`).
+pub(crate) fn pad_outline_with(here: Vec2, m: &[Mouth], corner: &dyn Fn(SegmentId, SegmentId) -> Vec<Vec2>) -> Vec<PadPoint> {
     let mut out = Vec::new();
     let k = m.len();
     for i in 0..k {
@@ -207,32 +235,48 @@ pub(crate) fn pad_outline_with(here: Vec2, m: &[Mouth], corner: &dyn Fn(SegmentI
         }
         let j = (i + 1) % k;
         let b = &m[j];
-        // Two pieces of a ring: the circle runs on between them.
-        if a.ring.is_some() && b.ring.is_some() {
+        // Two pieces of a ring: the circle runs on between them. [r45-crew]
+        // (Straight from mouth to mouth, the asphalt lay on the island of a
+        // small circle in two flat slivers.)
+        if let (Some((c, _)), Some(_)) = (a.ring, b.ring) {
+            let (from, (bm, bd)) = (mid + left * a.hw - c, b.mouth(here));
+            let to = bm - Vec2::new(-bd.y, bd.x) * b.hw - c;
+            let n = (from.distance(to) / 1.5).ceil() as usize;
+            let turn = from.angle_to(to);
+            out.extend((1..n).map(|k| PadPoint { p: c + Vec2::from_angle(turn * k as f32 / n as f32).rotate(from), arms: [i, j] }));
             continue;
         }
-        let left = Vec2::new(-a.dir.y, a.dir.x);
-        let lb = Vec2::new(-b.dir.y, b.dir.x);
-        if let Some(x) = corner(a.seg, b.seg) {
-            out.push(PadPoint { p: x, arms: [i, j] });
-            continue;
-        }
-        // Kerb lines: a's counter-clockwise side, b's clockwise side.
-        let (pa, pb) = (here + left * a.hw, here - lb * b.hw);
-        let den = a.dir.perp_dot(b.dir);
-        if den.abs() < 0.05 {
-            continue;
-        }
-        let w = pb - pa;
-        let (sa, sb) = (w.perp_dot(b.dir) / den, w.perp_dot(a.dir) / den);
-        // Out to it even past one arm's mouth: the chord between the mouths
-        // left a sliver of bare ground between it, that arm's kerb line and
-        // the corner's apron (which begins at the point).
-        if sa > 0.05 && sb > 0.05 && sa < 60.0 && sb < 60.0 {
-            out.push(PadPoint { p: pa + a.dir * sa, arms: [i, j] });
-        }
+        let edge = corner(a.seg, b.seg);
+        let between = if edge.is_empty() { facing(here, a, b).into_iter().collect() } else { edge };
+        // [r45-crew] Around the bend of an arm that has one before its mouth:
+        // the pad's edge ran straight on past it, beside the street's own
+        // asphalt, and a wedge of lawn lay in the lanes.
+        let tip = |m: &Mouth, p: Option<&Vec2>| p.map_or(0.0, |p| (*p - here).dot(m.dir));
+        out.extend(a.bend_corner(here, 1.0, tip(a, between.first())).map(|p| PadPoint { p, arms: [i, i] }));
+        out.extend(between.iter().map(|&p| PadPoint { p, arms: [i, j] }));
+        out.extend(b.bend_corner(here, -1.0, tip(b, between.last())).map(|p| PadPoint { p, arms: [j, j] }));
     }
     out
+}
+
+/// Where the curb lines of two neighbors that face each other meet: `a`'s
+/// counter-clockwise side and `b`'s clockwise side.
+fn facing(here: Vec2, a: &Mouth, b: &Mouth) -> Option<Vec2> {
+    let left = Vec2::new(-a.dir.y, a.dir.x);
+    let lb = Vec2::new(-b.dir.y, b.dir.x);
+    let (pa, pb) = (here + left * a.hw, here - lb * b.hw);
+    let den = a.dir.perp_dot(b.dir);
+    if den.abs() < 0.05 {
+        // [r45-crowd] Straight on: a point square to the junction, at its
+        // height (`kerb::across_from`).
+        return (a.dir.dot(b.dir) < 0.0).then(|| here + left * a.hw.min(b.hw));
+    }
+    let w = pb - pa;
+    let (sa, sb) = (w.perp_dot(b.dir) / den, w.perp_dot(a.dir) / den);
+    // Out to it even past one arm's mouth: the chord between the mouths left a
+    // sliver of bare ground between it, that arm's curb line and the corner's
+    // apron (which begins at the point).
+    (sa > 0.05 && sb > 0.05 && sa < 60.0 && sb < 60.0).then(|| pa + a.dir * sa)
 }
 
 /// How far along arm `seg` of a junction (arms `m`) a kerb on its
@@ -396,7 +440,7 @@ mod tests {
     fn draw(roads: &RoadNetwork, net: &LaneNetwork) -> Geometry {
         let lv = rich();
         let pal = Palette::default();
-        generate_street(&StreetInput { roads, net, land_value: &lv, palette: &pal, seed: 4, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] })
+        generate_street(&StreetInput { roads, net, land_value: &lv, palette: &pal, seed: 4, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None })
     }
 
     /// Junctions of the shapes the QA walk found wrong: a crossroads, a T,

@@ -56,29 +56,36 @@ pub(super) fn sync_parked_cars(mut commands: Commands, sim: Res<Sim>, assets: Re
         if pr.cars.get(&vid).is_some_and(|(k, _, _)| *k == at) {
             continue;
         }
+        // [r45-cars] Nobody sits on a parked motorcycle.
+        let model = nd_procgen::vehicles::standing(&car.model);
+        if !vr.ready(&sim, &mut meshes, &model, &assets.palette) {
+            pr.key = None;
+            continue;
+        }
         if let Some((_, e, clamp)) = pr.cars.remove(&vid) {
             commands.entity(e).despawn();
             if let Some(c) = clamp {
                 commands.entity(c).despawn();
             }
         }
-        let v = vr.variant(&mut meshes, &car.model, &assets.palette);
+        let v = vr.variant(&mut meshes, &model, &assets.palette);
         let pose = Transform::from_translation(Vec3::new(spot.pos.x, 0.05, spot.pos.y)).with_rotation(Quat::from_rotation_y(-spot.heading));
         // [r17-cars] Near and far models in the car paint.
-        let e = v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, ParkedTag, Grounded));
+        let curb = super::lift::AtCurb(spot.segment.filter(|_| spot.kind.on_street()));
+        let e = v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, ParkedTag, Grounded, curb, super::close_cars::Number::of_vehicle(vid)));
         // [boot] An orange clamp on the front wheel on the street side.
         let clamp = spot.booted.then(|| {
             let (mesh, mat) = pr.clamp.get_or_insert_with(|| (meshes.add(clamp_mesh()), materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.45, 0.02), emissive: LinearRgba::rgb(0.9, 0.3, 0.0), perceptual_roughness: 0.5, ..default() }))).clone();
-            let len = nd_procgen::vehicles::model_length(&car.model);
-            let ax = len * 0.5 - 0.85;
             let (h, p) = (spot.heading, spot.pos);
             let left = SVec2::new(-h.sin(), h.cos());
             let middle = spot.segment.and_then(|s| w.roads.try_segment(s).map(|_| w.roads.segment_points(s))).map(|(a, b)| nd_sim::geom::project_on_segment(p, a, b).1);
             let side = if middle.is_none_or(|m| (m - p).dot(left) >= 0.0) { 1.0 } else { -1.0 };
-            let half = if car.model.body.two_wheeler() { 0.25 } else { 0.98 };
-            let local = Vec3::new(if car.model.body.two_wheeler() { len * 0.35 } else { ax }, 0.3, side * half);
-            let t = pose * Transform::from_translation(local);
-            commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat), t, NotShadowCaster, ParkedTag, Grounded)).id()
+            // [r45-cars] Where the model has that wheel, its jaw behind it.
+            let two = car.model.body.two_wheeler();
+            let hub = v.gear.hub * Vec3::new(1.0, 1.0, side);
+            let turn = if side > 0.0 { 0.0 } else { std::f32::consts::PI };
+            let t = pose * Transform::from_translation(hub.with_z(hub.z + side * if two { 0.10 } else { 0.15 })).with_rotation(Quat::from_rotation_y(turn));
+            commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat), t, NotShadowCaster, ParkedTag, Grounded, curb)).id()
         });
         pr.cars.insert(vid, (at, e, clamp));
     }

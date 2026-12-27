@@ -2,6 +2,7 @@
 //!
 //! [refactor/app] Split out of `render.rs`.
 
+use super::dds::{bc_supported, dds_image};
 use super::*;
 
 #[derive(Resource)]
@@ -79,65 +80,6 @@ impl Materials {
     }
 }
 
-/// [r36-tex] A texture set's map as a GPU image: the block-compressed DDS
-/// as it is embedded (mips and all), or, on a GPU without BC support,
-/// decoded to RGBA8. Repeats, trilinear, 8x anisotropic (as the old
-/// procedural textures; 16x cost GPU time over the open ground).
-pub(super) fn dds_image(bytes: &[u8], bc: bool) -> Image {
-    let dds = nd_textures::parse(bytes).expect("an embedded texture set reads");
-    dds_layers(&[dds], bc)
-}
-
-/// [r36-tex] Several maps of one size and format as one image (a texture
-/// array when there are more than one: the ground's sets).
-pub(super) fn dds_layers(layers: &[nd_textures::Dds], bc: bool) -> Image {
-    use nd_textures::Format;
-    let first = layers[0];
-    let format = match (first.format, bc) {
-        (Format::Bc1Srgb, true) => TextureFormat::Bc1RgbaUnormSrgb,
-        (Format::Bc1, true) => TextureFormat::Bc1RgbaUnorm,
-        (Format::Bc5, true) => TextureFormat::Bc5RgUnorm,
-        // [r36-trees] The foliage atlas: colour and alpha.
-        (Format::Bc3Srgb, true) => TextureFormat::Bc3RgbaUnormSrgb,
-        (Format::Bc1Srgb | Format::Bc3Srgb, false) => TextureFormat::Rgba8UnormSrgb,
-        (Format::Bc1, false) => TextureFormat::Rgba8Unorm,
-        // Two channels, so the normal map is still read as x and y.
-        (Format::Bc5, false) => TextureFormat::Rg8Unorm,
-    };
-    let mut data = Vec::new();
-    for d in layers {
-        assert!(d.width == first.width && d.height == first.height && d.format == first.format && d.mips == first.mips, "texture array layers differ");
-        if bc {
-            data.extend_from_slice(d.data);
-        } else if d.format == Format::Bc5 {
-            data.extend(nd_textures::decode_rgba8(d).chunks(4).flat_map(|p| [p[0], p[1]]));
-        } else {
-            data.extend(nd_textures::decode_rgba8(d));
-        }
-    }
-    let mut img = Image::default();
-    img.data = Some(data);
-    img.texture_descriptor.size = Extent3d { width: first.width, height: first.height, depth_or_array_layers: layers.len() as u32 };
-    img.texture_descriptor.format = format;
-    img.texture_descriptor.mip_level_count = first.mips;
-    img.texture_descriptor.dimension = TextureDimension::D2;
-    img.asset_usage = RenderAssetUsages::RENDER_WORLD;
-    if layers.len() > 1 {
-        img.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor { dimension: Some(bevy::render::render_resource::TextureViewDimension::D2Array), ..default() });
-    }
-    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        address_mode_v: ImageAddressMode::Repeat,
-        address_mode_w: ImageAddressMode::Repeat,
-        mag_filter: ImageFilterMode::Linear,
-        min_filter: ImageFilterMode::Linear,
-        mipmap_filter: ImageFilterMode::Linear,
-        anisotropy_clamp: 8,
-        ..ImageSamplerDescriptor::linear()
-    });
-    img
-}
-
 /// [r36-tex] The code the city's `pbr_fragment` reads for a surface's
 /// anti-tiling (`nd_procgen::anti_tiling`), riding in the parallax step
 /// count (only read with a depth map; the surfaces have none): 0xA5 in the
@@ -164,7 +106,7 @@ pub(super) fn surface_marks(s: Surface) -> u32 {
     match s {
         Glass => MARK_MULLIONS,
         Paving | WornPaving => MARK_JOINTS,
-        Asphalt | Pavers | Concrete | WornConcrete => MARK_STAINS,
+        Asphalt | Paint | Pavers | Concrete | WornConcrete => MARK_STAINS,
         WornAsphalt => MARK_STAINS | MARK_SEALS,
         Dirt | Foliage | Lawn | Leaves => MARK_PLANTS,
         _ => 0,
@@ -205,6 +147,22 @@ const PBR_FRAGMENT_CITY: &str = include_str!("pbr_fragment_city.wgsl");
 /// back to the brightness the palette's vertex colours were tuned against.
 pub(super) const ALBEDO_GAIN: f32 = 1.45;
 
+/// How much of the light a surface throws straight back (Bevy's `reflectance`) at
+/// wetness `wet` (0..1).
+pub(super) fn reflectance(s: Surface, wet: f32) -> f32 {
+    let dry: f32 = match s.base() {
+        // [r46-bends] The photo of cracked asphalt has a deep relief: a low sun
+        // glinted in it like on the bottom of a pool.
+        _ if s == Surface::WornAsphalt => 0.14,
+        Surface::Glass => 0.6,
+        // [r45-homes] Grass and earth do not shine: the sun lay on the
+        // airport's grass like on a sheet of plastic.
+        Surface::Lawn | Surface::Dirt | Surface::Soil | Surface::Mulch => 0.14,
+        _ => 0.4,
+    };
+    dry + (0.4 - dry).max(0.0) * wet
+}
+
 /// [r36-tex] The material of a lit surface: its texture set's colour,
 /// normal and occlusion/roughness maps, tiled at the set's real size.
 /// A city surface must never get a `depth_map`: its parallax step count is
@@ -220,7 +178,7 @@ pub(super) fn surface_material(s: Surface, set: &nd_textures::Set, imgs: &SetIma
         occlusion_texture: Some(imgs.orm.clone()),
         perceptual_roughness: s.roughness_scale(),
         metallic: s.metallic(),
-        reflectance: if s.base() == Surface::Glass { 0.6 } else { 0.4 },
+        reflectance: reflectance(s, 0.0),
         uv_transform: Affine2::from_scale(Vec2::new(1.0 / set.tile, 1.0 / (set.tile * aspect))),
         parallax_mapping_method: bevy::pbr::ParallaxMappingMethod::Relief { max_steps: surface_code(s) },
         ..default()
@@ -240,13 +198,16 @@ pub(super) struct SetImages {
 
 impl SetImages {
     pub(super) fn of(set: &nd_textures::Set, images: &mut Assets<Image>, bc: bool) -> Self {
-        Self { albedo: images.add(dds_image(set.albedo, bc)), normal: images.add(dds_image(set.normal, bc)), orm: images.add(dds_image(set.orm, bc)) }
+        let mut add = |bytes: &[u8]| {
+            let mut img = dds_image(bytes, bc);
+            // [r46-trees] The leaf cards are cut to what these mips show.
+            if let (true, ImageSampler::Descriptor(d)) = (nd_procgen::texture_set(Surface::Leaves) == Some(set.name), &mut img.sampler) {
+                d.lod_max_clamp = nd_procgen::leaf_outline::LAST_MIP as f32;
+            }
+            images.add(img)
+        };
+        Self { albedo: add(set.albedo), normal: add(set.normal), orm: add(set.orm) }
     }
-}
-
-/// [r36-tex] Whether the GPU reads BC textures (every desktop GPU does).
-pub(super) fn bc_supported(device: Option<&bevy::render::renderer::RenderDevice>) -> bool {
-    device.is_none_or(|d| d.features().contains(bevy::render::render_resource::WgpuFeatures::TEXTURE_COMPRESSION_BC))
 }
 
 pub(super) fn setup(
@@ -463,7 +424,7 @@ mod tests {
             let n = dds_image(set.normal, bc);
             assert_eq!(n.texture_descriptor.format, if bc { TextureFormat::Bc5RgUnorm } else { TextureFormat::Rg8Unorm });
         }
-        let arr = dds_layers(&nd_procgen::GROUND_SETS.map(|n| nd_textures::parse(nd_textures::get(n).unwrap().orm).unwrap()), true);
+        let arr = crate::render::dds::dds_layers(&nd_procgen::GROUND_SETS.map(|n| nd_textures::parse(nd_textures::get(n).unwrap().orm).unwrap()), true);
         assert_eq!(arr.texture_descriptor.size.depth_or_array_layers, nd_procgen::GROUND_SETS.len() as u32);
     }
 
@@ -517,6 +478,51 @@ mod tests {
         assert_eq!(with_wetness(wet, 0.0), surface_code(Surface::Asphalt));
     }
 
+    /// [r45-crew] Between two models of a thing TAA sees each pixel show both in
+    /// their right shares: the pattern of `visibility_range_dither` moves with the
+    /// eight jitters, and the two models never leave a pixel empty or fill it twice.
+    #[test]
+    fn a_changeover_is_a_dissolve() {
+        let s = include_str!("pbr_functions_city.wgsl");
+        for part in ["view_bindings::view.clip_from_view[2].xy * view_bindings::view.viewport.zw * 0.5", "moved == 0 && jitter.y > 0.1", "(threshold + 16 + moved) & 15"] {
+            assert!(s.contains(part), "{part}");
+        }
+        // Bevy's `prepare_taa_jitter`; its y turns over on the way to the view.
+        let sixth = 1.0f32 / 6.0;
+        let jitters = [(0.0f32, 0.0f32), (0.0, -sixth), (-0.25, sixth), (0.25, -0.3888889), (-0.375, -0.0555556), (0.125, 0.2777778), (-0.125, -0.2777778), (0.375, 0.0555556)];
+        for level in 1..16 {
+            for still in 0..16 {
+                let mut shown = 0;
+                for (x, y) in jitters {
+                    let moved = (x * 16.0).round() as i32;
+                    let moved = if moved == 0 && -y > 0.1 { 8 } else { moved };
+                    let threshold = (still + 16 + moved) & 15;
+                    let going = level + threshold < 16;
+                    let coming = 1 + (level - 16) + threshold > 0;
+                    assert!(going != coming, "level {level}, threshold {threshold}");
+                    shown += going as i32;
+                }
+                let want = 8.0 * (16 - level) as f32 / 16.0;
+                assert!((shown as f32 - want).abs() <= 0.5, "level {level}, pixel {still}: {shown} of 8 frames, wanted {want}");
+            }
+        }
+    }
+
+    /// [r45-crew] Oil, patches and tar seams on a dry street are dark, not white:
+    /// none is so much smoother than the asphalt that it mirrors the sun.
+    #[test]
+    fn dry_marks_do_not_mirror_the_sun() {
+        let from = PBR_FRAGMENT_CITY.find("// Oil drips: one blob").expect("the stains");
+        let to = from + PBR_FRAGMENT_CITY[from..].find("let wet = ").expect("the rain's part");
+        let rough: Vec<f32> = PBR_FRAGMENT_CITY[from..to]
+            .split("o.rough *= mix(1.0, ")
+            .skip(1)
+            .map(|s| s.split(',').next().unwrap().trim().parse().expect("a number"))
+            .collect();
+        assert_eq!(rough.len(), 3, "oil, patches, seams: {rough:?}");
+        assert!(rough.iter().all(|r| (0.8..1.0).contains(r)), "{rough:?}");
+    }
+
     /// [r43-light] No plant is louder than the rule allows, whatever green its
     /// builder tinted it (the numbers read from the shader): a campus lawn's
     /// pure green comes out about as calm as the open grass.
@@ -541,6 +547,30 @@ mod tests {
             assert!(over(calmed(c)) > 0.05, "still green: {c:?}");
         }
         assert!(s.contains("max(ND_PLANT_CALM, 1.0 - ND_PLANT_LOUD / max(loud, 1e-4))"));
+    }
+
+    /// [r45-crew] A Mac's graphics take at most 16 samplers in one shader, and a
+    /// material with more does not come up there at all. The camera brings 4 (two
+    /// for shadows, the transmission texture, the sky's light), Bevy's own
+    /// `StandardMaterial` 6: what ours add has to fit beside them.
+    #[test]
+    fn every_material_fits_into_a_macs_sixteen_samplers() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/render");
+        let (mut materials, mut most) = (0, 0);
+        for file in std::fs::read_dir(dir).expect("src/render").flatten().map(|d| d.path()).filter(|p| p.extension().is_some_and(|e| e == "rs")) {
+            let text = std::fs::read_to_string(&file).expect("a source file");
+            let mut lines = text.lines();
+            while let Some(l) = lines.next() {
+                if !l.starts_with("#[derive(") || !l.contains("AsBindGroup") {
+                    continue;
+                }
+                let own = lines.by_ref().take_while(|l| *l != "}").filter(|l| l.trim_start().starts_with("#[sampler(")).count();
+                assert!(own <= 16 - 4 - 6, "{}: a material with {own} samplers of its own", file.display());
+                materials += 1;
+                most = most.max(own);
+            }
+        }
+        assert!(materials >= 10 && most >= 3, "the scan finds them: {materials} materials, at most {most} samplers");
     }
 
     /// [r36-tex] The fork with its marked blocks (`// [r36-tex]` to

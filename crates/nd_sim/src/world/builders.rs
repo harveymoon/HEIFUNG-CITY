@@ -286,7 +286,7 @@ impl World {
 
     /// [`World::site_pace`] with the town's trade known (`has_local_trade`).
     pub(in crate::world) fn site_pace_with(&self, bid: BuildingId, local_trade: bool) -> f32 {
-        if !self.buildings.get(bid).is_some_and(|b| b.construction.is_some()) {
+        if !self.buildings.get(bid).is_some_and(|b| b.construction.as_ref().is_some_and(|c| !c.held)) {
             return 0.0;
         }
         bld::hands_pace(self.site_hands(bid)) * self.site_factor(bid, local_trade)
@@ -375,7 +375,7 @@ impl World {
     /// or shut?
     pub(super) fn needs_tender(&self, bid: BuildingId) -> bool {
         let Some(c) = self.buildings.get(bid).and_then(|b| b.construction.as_ref()) else { return false };
-        if c.follows_park {
+        if c.follows_park || c.held {
             return false;
         }
         match c.contract.as_ref().map(|k| &k.builder) {
@@ -466,6 +466,10 @@ impl World {
     /// the last of them is in (`site_received`).
     pub(super) fn buy_site_load(&mut self, bid: BuildingId) {
         let Some(at) = self.building_lot(bid).map(|l| l.center) else { return };
+        // [r46-estates] An estate builds with what its homes have sold for.
+        if !self.housing_pays(bid) {
+            return;
+        }
         if self.needs_tender(bid) {
             self.tender_site(bid);
         }
@@ -688,20 +692,51 @@ impl World {
         if let Some(v) = self.builder_sites.get_mut(&yard) {
             v.retain(|s| *s != bid);
         }
-        let entrance = self.building_entrance(bid).unwrap_or(Vec2::ZERO);
         let crew: Vec<CitizenId> = self.buildings.get(yard).map_or(Vec::new(), |y| y.workers.clone());
         let name = self.buildings.get(bid).map(|b| b.name.clone()).unwrap_or_default();
         for cid in crew {
-            let Some(c) = self.citizens.get_mut(cid) else { continue };
-            if c.inside == Some(bid) {
-                c.inside = None;
-                c.pos = entrance;
-                c.prev_pos = entrance;
-                c.activity = Activity::Idle;
-                c.next_decision_tick = tick + 1;
-                c.remember(tick, format!("Topped out {name}. On to the next job."));
+            if self.step_out(cid, bid) {
+                self.citizens[cid].remember(tick, format!("Topped out {name}. On to the next job."));
             }
         }
+    }
+
+    /// Someone at work inside `bid` steps out of its door, nothing to do.
+    /// False when they were not in there.
+    pub(super) fn step_out(&mut self, cid: CitizenId, bid: BuildingId) -> bool {
+        let entrance = self.building_entrance(bid).unwrap_or(Vec2::ZERO);
+        let next = self.clock.tick + 1;
+        let Some(c) = self.citizens.get_mut(cid).filter(|c| c.inside == Some(bid)) else { return false };
+        c.inside = None;
+        c.pos = entrance;
+        c.prev_pos = entrance;
+        c.activity = Activity::Idle;
+        c.next_decision_tick = next;
+        true
+    }
+
+    /// [r46-estates] The builders leave site `bid` as it stands (its money
+    /// ran out): the contract is off, a contractor's crew goes on to its next
+    /// job, the site's own hands are laid off.
+    pub(super) fn release_builders(&mut self, bid: BuildingId) {
+        let Some(b) = self.buildings.get_mut(bid) else { return };
+        let Some(c) = b.construction.as_mut() else { return };
+        let yard = c.contract.take().and_then(|k| k.local());
+        let (hands, name) = (std::mem::take(&mut b.workers), b.name.clone());
+        for cid in hands {
+            if self.citizens.get(cid).is_some_and(|c| c.work == Some(bid)) {
+                self.lay_off(cid, Some(format!("No more money at {name}: the whole crew's laid off.")));
+            }
+            self.step_out(cid, bid);
+        }
+        let crew = yard.and_then(|y| self.buildings.get(y)).map_or(Vec::new(), |y| y.workers.clone());
+        let tick = self.clock.tick;
+        for cid in crew {
+            if self.step_out(cid, bid) {
+                self.citizens[cid].remember(tick, format!("They stopped paying at {name}. We packed up the tools."));
+            }
+        }
+        self.refresh_builder_sites();
     }
 
     // ── the hour and the day ────────────────────────────────────────────────

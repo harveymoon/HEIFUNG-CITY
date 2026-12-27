@@ -1075,7 +1075,9 @@ pub(crate) fn detached_house(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &
     } else if look.centred_door {
         0.0
     } else {
-        ((off - 0.5) * front.len * 0.3).clamp(-front.len * 0.5 + 1.2, front.len * 0.5 - 1.2)
+        // (In the middle of a front too narrow to keep it off the corners.)
+        let room = (front.len * 0.5 - 1.2).max(0.0);
+        ((off - 0.5) * front.len * 0.3).clamp(-room, room)
     };
     // The door, what stands over it (under the eaves) and its lantern.
     let mut porch = None;

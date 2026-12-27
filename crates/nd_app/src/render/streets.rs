@@ -19,10 +19,10 @@ pub(super) fn closed_hash(closed: &[SVec2]) -> u64 {
 /// [r19-feat3] (QA3-5) The ground every bike rack (but a bike park's, inside
 /// its plot) takes with its bikes: the row of stands, half a bike's length
 /// either side and its rows behind, for the street furniture to keep clear of.
-pub(crate) fn rack_strips(bp: &nd_sim::bike_parking::BikeParking) -> Vec<nd_procgen::street::KeepClear> {
+pub(crate) fn rack_strips(bp: &nd_sim::bike_parking::BikeParking, gates: &[nd_procgen::street::KeepClear]) -> Vec<nd_procgen::street::KeepClear> {
     use nd_sim::bike_parking::{RackKind, ROW, SLOT};
     // Where the racks are drawn (slid clear of each other).
-    let shifts = super::bike_racks::rack_shifts(bp);
+    let shifts = super::bike_racks::rack_shifts(bp, gates);
     bp.racks.iter().filter(|(_, r)| !matches!(r.kind, RackKind::Park(_)) && r.capacity > 0).map(|(k, r)| {
         let pos = r.pos + shifts.get(k).copied().unwrap_or_default();
         let per_row = r.per_row().min(r.capacity.max(1)) as f32;
@@ -41,6 +41,32 @@ pub(crate) fn racks_key(bp: &nd_sim::bike_parking::BikeParking) -> u64 {
         (k, r.pos.x.to_bits(), r.pos.y.to_bits(), r.capacity).hash(&mut h);
     }
     h.finish()
+}
+
+/// [r46-estates] The sidewalk before the gates of the housing estates, 3 m
+/// past the opening to either side: no lamp, pole, tree or bin stands there.
+pub(crate) fn gate_strips(w: &nd_sim::World) -> Vec<nd_procgen::street::KeepClear> {
+    w.housing_gates().map(|g| g.apron()).map(|[a, b]| nd_procgen::street::KeepClear { a, b, r: 3.0 }).collect()
+}
+
+/// The stops of every bus line: the curb there, the way the bus goes, and the
+/// way out to the sidewalk.
+fn stops_at_curbs(w: &nd_sim::World) -> Vec<(SVec2, SVec2, SVec2)> {
+    let alive = w.transit.routes.values().flat_map(|r| &r.stops).filter(|s| w.roads.segment(s.segment).alive);
+    alive
+        .map(|stop| {
+            let (a, b) = w.roads.segment_points(stop.segment);
+            let d = (b - a).normalize_or_zero();
+            let right = SVec2::new(-d.y, d.x);
+            let (_, q) = nd_sim::roads::project_on_segment(stop.pos, a, b);
+            if (stop.pos - q).dot(right) < 0.0 { (stop.pos, -d, -right) } else { (stop.pos, d, right) }
+        })
+        .collect()
+}
+
+/// [r46-bends] The ground under the bus shelters: no tree stands through one's roof.
+fn shelter_strips(w: &nd_sim::World) -> Vec<nd_procgen::street::KeepClear> {
+    stops_at_curbs(w).into_iter().map(|(p, d, out)| nd_procgen::shelter_ground(p, d, out)).map(|[a, b]| nd_procgen::street::KeepClear { a, b, r: 1.2 }).collect()
 }
 
 /// [fix/roads-tools] The crosswalk key with the signal switches folded in:
@@ -99,6 +125,8 @@ struct CellParts {
     surfaces: Vec<(Surface, Mesh, bool)>,
     /// [r36-ground] The verges' and kerbs' ground detail sites, in 64 m cells.
     ground: Vec<nd_procgen::ground_detail::Sites>,
+    /// [r46-trees] The street trees (`plants`).
+    trees: Vec<nd_procgen::tree_models::Instance>,
 }
 
 /// [r44-ground] A square of streets on screen.
@@ -107,6 +135,7 @@ struct DrawnCell {
     hash: u64,
     lights: CellLights,
     entities: Vec<Entity>,
+    trees: Option<super::plants::Planted>,
 }
 
 type DrawnCells = HashMap<CellKey, DrawnCell>;
@@ -133,14 +162,18 @@ fn build_streets(w: &World, palette: &nd_procgen::Palette, drawn: &HashMap<CellK
     // [r19-feat3] (QA3-5) The bike racks as they are now: trees, lamps and
     // bins keep clear of them (racks change with the shops, hourly; the
     // streets take them in whenever they are drawn).
-    let keep_clear = rack_strips(&w.vehicles.bikes);
+    let gates = gate_strips(w);
+    let keep_clear = [rack_strips(&w.vehicles.bikes, &gates), gates, shelter_strips(w)].concat();
+    let floors = nd_procgen::terrain::Floors::around_streets(w);
     let layer = |under: bool| {
         let layer = if under { nd_procgen::street::StreetLayer::Underground } else { nd_procgen::street::StreetLayer::Surface };
-        let inp = StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear, midblock: &midblock };
+        let inp = StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear, midblock: &midblock, floors: floors.as_ref() };
         // [r25-walled] The surface with the district stories' street kits.
         let on_screen = |(x, y): (i32, i32)| drawn.get(&(under, x, y));
         let known = |key, mark: CellMark| on_screen(key).is_some_and(|d| d.0 == mark || edit && d.0.ways == mark.ways);
-        let cells = nd_procgen::street::street_cells(&inp, (!under).then_some(&w.districts), STREET_CELL, Some(&known), halt, |c| {
+        let cells = nd_procgen::street::street_cells(&inp, (!under).then_some(&w.districts), STREET_CELL, true, Some(&known), halt, |mut c| {
+            // [r45-raised] With what the raised ones stand on.
+            c.geo.append(&std::mem::take(&mut c.decks));
             let hash = cell_hash(&c);
             let parts = on_screen(c.key).is_none_or(|d| d.1 != hash).then(|| cell_parts(&c, under, w.config.seed));
             let triangles = c.geo.triangle_count() + c.dress.cells.iter().map(|c| c.triangle_count()).sum::<usize>();
@@ -178,7 +211,7 @@ fn cell_parts(c: &nd_procgen::street::StreetCell, under: bool, seed: u64) -> Cel
     // (by the street's wear), grass on the verges.
     let mut sites = nd_procgen::ground_detail::Sites::default();
     nd_procgen::ground_detail::collect(&c.geo, nd_procgen::ground_detail::Owner { land_use: None, wear: 0.4, seed }, &mut sites);
-    CellParts { dressing, puddles, surfaces, ground: sites.binned(64.0) }
+    CellParts { dressing, puddles, surfaces, ground: sites.binned(64.0), trees: c.geo.trees.clone() }
 }
 
 /// [r32-play] Show the streets of `StreetMeshes`: the squares made anew in
@@ -192,11 +225,13 @@ fn spawn_streets(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mate
     lamps.version += 1;
     for c in built.cells {
         let cell = match (c.made, old.remove(&c.key)) {
-            (Some(CellMade { hash, parts: Some(parts), lights }), was) => {
-                was.into_iter().flat_map(|w| w.entities).for_each(|e| commands.entity(e).despawn());
-                DrawnCell { mark: c.mark, hash, lights, entities: spawn_cell(commands, meshes, mats, kits, std_mats, c.key.0, parts) }
+            (Some(CellMade { hash, parts: Some(mut parts), lights }), was) => {
+                let (old, trees) = was.map_or_else(Default::default, |w| (w.entities, w.trees));
+                old.into_iter().for_each(|e| commands.entity(e).despawn());
+                let trees = super::plants::replant(commands, trees, std::mem::take(&mut parts.trees), super::plants::Of::Streets);
+                DrawnCell { mark: c.mark, hash, lights, entities: spawn_cell(commands, meshes, mats, kits, std_mats, c.key.0, parts), trees }
             }
-            (Some(CellMade { hash, parts: None, lights }), Some(was)) => DrawnCell { mark: c.mark, hash, lights, entities: was.entities },
+            (Some(CellMade { hash, parts: None, lights }), Some(was)) => DrawnCell { mark: c.mark, hash, lights, ..was },
             (None, Some(was)) => was,
             (_, None) => unreachable!("a square left out is on screen"),
         };
@@ -206,7 +241,7 @@ fn spawn_streets(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Mate
         drawn.insert(c.key, cell);
     }
     stats.street_triangles = drawn.values().map(|c| c.lights.triangles).sum();
-    for e in old.into_values().flat_map(|o| o.entities) {
+    for e in old.into_values().flat_map(|o| o.entities.into_iter().chain(o.trees.map(|t| t.grove))) {
         commands.entity(e).despawn();
     }
 }
@@ -227,9 +262,7 @@ fn spawn_cell(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materia
         if weathering::wants_twin(s, weathered) {
             e.insert(weathering::Weathered(s));
         }
-        if s.is_glow() {
-            e.insert((NotShadowCaster, NotShadowReceiver));
-        }
+        shadows_of(&mut e, s);
         out.push(e.id());
         if !s.is_glow() && ghosts_underground(s) {
             // The same mesh again, see-through, for the underground view.
@@ -276,9 +309,12 @@ pub(super) fn sync_roads(
     let version = sim.world.roads.version;
     let closed = sim.world.closed_crosswalks();
     let midblock_key = closed_hash(&sim.world.crosswalks.placed.iter().map(|p| p.at).collect::<Vec<_>>());
+    // [r46-estates] And so does an estate's gate, put up or gone.
+    // And a bus stop's shelter.
+    let gates_key = closed_hash(&sim.world.housing_gates().map(|g| g.at).collect::<Vec<_>>()) ^ sim.world.transit.version.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     // [fix/roads-tools] Signals switched on in the Intersection editor
     // repaint them too: their poles are part of the street mesh.
-    let closed_key = signals_key(closed_hash(&closed), sim.world.traffic.net.signals_version) ^ racks.1.rotate_left(17) ^ kits.key(&sim.world.districts, sim.generation).rotate_left(29) ^ midblock_key.rotate_left(41);
+    let closed_key = signals_key(closed_hash(&closed), sim.world.traffic.net.signals_version) ^ racks.1.rotate_left(17) ^ kits.key(&sim.world.districts, sim.generation).rotate_left(29) ^ midblock_key.rotate_left(41) ^ gates_key.rotate_left(53);
     let current = version == state.roads_version && closed_key == state.closed_roads && pending.drawn.is_some() && !assets.palette_changed && !sim.full_rebuild;
     // [r32-play] A redraw on the pool: drawn when done, if still what the
     // city wants (else dropped); a recalled one (an edit) is drawn again.
@@ -483,23 +519,7 @@ pub(super) fn sync_transit(
     state.transit_empty = Gate(Some(inputs));
     state.transit_version = w.transit.version;
     despawn_all(&mut commands, &existing);
-    let mut stops: Vec<(SVec2, SVec2, SVec2)> = Vec::new();
-    for route in w.transit.routes.values() {
-        for stop in &route.stops {
-            if !w.roads.segment(stop.segment).alive {
-                continue;
-            }
-            let (a, b) = w.roads.segment_points(stop.segment);
-            let mut d = (b - a).normalize_or_zero();
-            let mut right = SVec2::new(-d.y, d.x);
-            let (_, q) = nd_sim::roads::project_on_segment(stop.pos, a, b);
-            if (stop.pos - q).dot(right) < 0.0 {
-                d = -d;
-                right = -right;
-            }
-            stops.push((stop.pos, d, right));
-        }
-    }
+    let stops = stops_at_curbs(w);
     if stops.is_empty() {
         return;
     }
@@ -594,10 +614,10 @@ mod tests {
         // What is drawn in the west, and in the east.
         let streets = |app: &mut App| {
             let mut out = [HashSet::new(), HashSet::new()];
-            let mut q = app.world_mut().query_filtered::<(Entity, &Mesh3d), With<RoadsTag>>();
-            for (e, m) in q.iter(app.world()) {
+            let mut q = app.world_mut().query_filtered::<(Entity, &Mesh3d, &Transform), With<RoadsTag>>();
+            for (e, m, at) in q.iter(app.world()) {
                 let x = app.world().resource::<Assets<Mesh>>().get(&m.0).and_then(|m| m.compute_aabb()).unwrap().center.x;
-                out[usize::from(x > 0.0)].insert(e);
+                out[usize::from(at.translation.x + x > 0.0)].insert(e);
             }
             out
         };

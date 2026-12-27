@@ -561,6 +561,9 @@ const TRAIL_BREAK: f32 = 150.0;
 pub struct TrailStops {
     pub base: u32,
     pub stops: Vec<(u32, Vec2)>,
+    /// [r45-crowd] Where they stopped and still were when the trail was last
+    /// laid (`Citizen::lay_trail`).
+    staying: Option<Vec2>,
 }
 
 impl TrailStops {
@@ -609,6 +612,10 @@ pub struct Citizen {
     /// set as a walk or ride ends (`World::keep_level`), 0 on the ground.
     #[serde(default, skip_serializing_if = "on_the_ground")]
     pub up: f32,
+    /// [r45-crowd] How many points of their path they passed on foot this
+    /// tick: the corners the figure goes around (`rider_pose::drawn_at`).
+    #[serde(skip)]
+    pub passed: u8,
     pub memories: Vec<Memory>,
     /// [places] The venues, shops and parks this citizen knows, how each
     /// went, and the people met at their regular haunts.
@@ -846,7 +853,7 @@ impl Citizen {
             vehicle: None,
             parked_at: None,
             transit: None,
-            activity: Activity::Idle, up: 0.0,
+            activity: Activity::Idle, up: 0.0, passed: 0,
             memories: Vec::new(),
             places: Default::default(),
             thought: String::new(),
@@ -884,9 +891,26 @@ impl Citizen {
         }
     }
 
+    /// Once a tick, after every system has moved people: the trail goes on to
+    /// where they are.
+    pub fn lay_trail(&mut self) {
+        // (Most people are where they were, and nothing is new. The trail and
+        // its stops lie elsewhere in the memory: not looked at for them.)
+        if self.trail_stops.staying == Some(self.pos) {
+            return;
+        }
+        self.push_trail();
+        // [pt-walk] An "o" on the trail wherever they stopped.
+        let stays = self.inside.is_some() || matches!(self.activity, Activity::Sitting { .. } | Activity::Waiting { .. });
+        if stays {
+            self.mark_stop();
+        }
+        self.trail_stops.staying = stays.then_some(self.pos);
+    }
+
     /// Record the current position if the citizen has moved on since the
-    /// last point. Called once per tick after every system has moved people.
-    pub fn push_trail(&mut self) {
+    /// last point.
+    fn push_trail(&mut self) {
         if let Some(&last) = self.trail.last() {
             let d = last.distance(self.pos);
             if d < TRAIL_STEP {
@@ -911,7 +935,7 @@ impl Citizen {
 
     /// [pt-walk] Mark the trail's newest point a stop, once: called each
     /// tick the citizen is indoors, on a bench or waiting for a ride.
-    pub fn mark_stop(&mut self) {
+    fn mark_stop(&mut self) {
         let Some(&p) = self.trail.last() else { return };
         let ts = &mut self.trail_stops;
         let i = ts.base.wrapping_add(self.trail.len() as u32 - 1);
@@ -996,13 +1020,31 @@ impl Citizen {
     }
 
     pub fn is_visible(&self) -> bool {
-        matches!(self.activity, Activity::Traveling { .. } | Activity::Idle | Activity::Sitting { .. } | Activity::Waiting { .. } | Activity::Passenger { seated: false, .. }) && !self.on_platform() && !self.in_cable_station()
+        matches!(self.activity, Activity::Traveling { .. } | Activity::Passenger { seated: false, .. }) || self.stands_outdoors()
+    }
+
+    /// [r45-crowd] Standing or sitting outdoors, in sight and on the way
+    /// nowhere: a place of ground is theirs. (`Visiting` outside a building
+    /// is someone out for lunch at a shop's door.)
+    pub fn stands_outdoors(&self) -> bool {
+        match self.activity {
+            Activity::Idle | Activity::Sitting { .. } => true,
+            Activity::Waiting { .. } => !self.on_platform() && !self.in_cable_station() && !self.at_a_pad(),
+            Activity::Visiting(_) => self.inside.is_none(),
+            _ => false,
+        }
     }
 
     /// [cable] Waiting in a cable car station's hall for a cabin (not
     /// drawn: inside the station, perhaps up on a roof).
     pub fn in_cable_station(&self) -> bool {
         matches!(self.activity, Activity::Waiting { .. }) && matches!(self.transit.map(|t| t.leg), Some(crate::transit::TransitLeg::Cable { .. }))
+    }
+
+    /// [r45-crowd] Waiting for a drone taxi: in the hall under its pad (most
+    /// are on a roof), not drawn.
+    fn at_a_pad(&self) -> bool {
+        matches!(self.activity, Activity::Waiting { .. }) && matches!(self.transit.map(|t| t.leg), Some(crate::transit::TransitLeg::Air { .. }))
     }
 
     /// [r4-metroloop] At a stop, platform, pad or kerb waiting for the
@@ -1052,7 +1094,7 @@ mod tests {
             vehicle: None,
             parked_at: None,
             transit: None,
-            activity: Activity::Idle, up: 0.0,
+            activity: Activity::Idle, up: 0.0, passed: 0,
             memories: Vec::new(),
             places: Default::default(),
             thought: String::new(),
@@ -1149,6 +1191,34 @@ mod tests {
         c.mark_stop();
         let (i, p) = c.trail_stops.on_trail(c.trail.len()).next().unwrap();
         assert_eq!((i, p), (c.trail.len() - 1, c.pos), "a new stop at the head");
+    }
+
+    /// [r45-crowd] `lay_trail` passes over whoever stays where they were: the
+    /// trail it leaves is the one that looking at everybody every tick leaves.
+    #[test]
+    fn trail_of_whoever_stays_is_the_same_unlooked_at() {
+        let (mut a, mut b) = (citizen_at(Vec2::ZERO), citizen_at(Vec2::ZERO));
+        let shop = {
+            let mut m = slotmap::SlotMap::<crate::buildings::BuildingId, ()>::with_key();
+            m.insert(())
+        };
+        // In a shop, out and on, waiting, a shuffle at the stop, on, back to
+        // the same door, and far away in one go.
+        let (door, stop) = (Vec2::new(3.0, 0.0), Vec2::new(9.0, 0.0));
+        let steps = [(door, true, false), (door, true, false), (door, false, false), (stop, false, true), (stop, false, true), (stop + Vec2::X * 0.2, false, true), (Vec2::X * 6.0, false, false), (door, true, false), (door, true, false), (Vec2::X * 900.0, true, false), (Vec2::X * 900.0, true, false)];
+        for (pos, inside, waiting) in steps {
+            for c in [&mut a, &mut b] {
+                c.pos = pos;
+                c.inside = inside.then_some(shop);
+                c.activity = if waiting { Activity::Waiting { at: pos } } else { Activity::Idle };
+            }
+            a.lay_trail();
+            b.push_trail();
+            if inside || waiting {
+                b.mark_stop();
+            }
+            assert_eq!((&a.trail, &a.trail_stops.stops, a.trail_stops.base), (&b.trail, &b.trail_stops.stops, b.trail_stops.base));
+        }
     }
 
     #[test]

@@ -2,11 +2,14 @@
 //! `Construction` is in progress: hoarding around the lot with a gate, a
 //! concrete raft, the footprint rising floor by floor in bare concrete with
 //! scaffolding climbing beside it, a tower crane on the taller jobs, and the
-//! clutter of pallets, a site cabin, a mixer truck and the crew.
+//! clutter of pallets, a site cabin and a mixer truck. The crew are the
+//! site's own people, drawn by the renderer (`Geometry::footholds`).
 
 use super::kit::hoarding;
 use super::parts::*;
-use super::{Ctx, Face};
+use super::{Ctx, Extras, Face, Frame};
+use crate::excavator::{Arm, AHEAD};
+use crate::people::{Duty, StandIn, Stance};
 use crate::surface::{Geometry, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::zoning::{point_in_polygon, polygon_area};
@@ -24,10 +27,42 @@ fn sub(c: &Ctx, salt: u64) -> nd_sim::SimRng {
 }
 
 /// Draw the site at `progress` in `0..1`. [r14-builders] With its builder's vehicles by the gate: the
-/// van in the builder's colors (`builder.0`), and for a firm in town
-/// (`builder.1`) its own lorry with a load on the back.
-pub fn construction_site_by(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress: f32, builder: Option<([f32; 3], bool)>) {
-    construction_site_of(g, c, rng, progress, None, &[], builder);
+/// van in the builder's colors (`Extras::site_builder.0`), and for a firm in
+/// town (`.1`) its own truck with a load on the back. [r46-estates] Of a site
+/// that is coming down only the frame: the wreckers have the yard.
+pub fn construction_site_by(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress: f32, extras: &Extras) {
+    if extras.demolition.is_some() {
+        return bare_frame(g, c, rng);
+    }
+    construction_site_of(g, c, rng, progress, None, &[], extras.site_builder);
+}
+
+/// [r46-estates] What stands of a site given up half way: the raft on the
+/// churned earth, and the frame with its floors closed. (It came down as the
+/// finished building, balconies, shop signs, garden and all.)
+fn bare_frame(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
+    let concrete = mul(pick(rng, &c.palette.concrete), 0.85);
+    ground(g, &c.frame, Dirt, &c.lot_poly, 0.02, c.palette.dirt);
+    if c.poly.len() >= 3 {
+        raft(g, c);
+        if c.land_use != LandUse::Park {
+            // (A hair over: the last floor is closed too.)
+            raise_frame(g, c, c.height() + 0.01, concrete);
+        }
+    }
+}
+
+/// The raft an ordinary building stands on.
+fn raft(g: &mut Geometry, c: &Ctx) {
+    extrude(g, &c.frame, Concrete, &c.poly, 0.0, 0.35, mul(c.palette.concrete(0), 0.7));
+}
+
+/// Its frame, `built` meters of it up. Returns the height of the floor being
+/// worked on.
+fn raise_frame(g: &mut Geometry, c: &Ctx, built: f32, concrete: [f32; 3]) -> f32 {
+    let fh = c.fh();
+    let floors = if fh > 0.0 { (built / fh).floor() as i32 } else { 0 };
+    structure(g, c, &mut sub(c, 1), &c.poly, built, floors, fh, concrete, mul(concrete, 1.15), mul(c.palette.steel, 0.9))
 }
 
 /// [K39] A site whose building goes up in its own shape: `shell` is the
@@ -76,7 +111,6 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
     let floors_done = if fh > 0.0 { (built / fh).floor() as i32 } else { 0 };
     let slab_top = floors_done as f32 * fh;
     let concrete = mul(pick(rng, &pal.concrete), 0.85);
-    let pale = mul(concrete, 1.15);
     let steel = mul(pal.steel, 0.9);
 
     // Bare earth across the lot, churned to mud by the tracks.
@@ -95,11 +129,15 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
     // [r25-quickfix] PT31-19: a job too low or too tight for a tower crane
     // (`tower_crane` says) gets a mobile crane.
     let mut mobile = false;
+    // The decks being worked, and how high.
+    let mut decks: Vec<(Vec<Vec2>, f32)> = Vec::new();
     if let Some(mut shell) = shell {
         // [K39] The building's own shape up to the cut.
         if progress < LANDSCAPE_FROM {
-            *shell.part(Foliage) = Default::default();
-            *shell.part(Paving) = Default::default();
+            for s in [Foliage, Leaves, Paving] {
+                *shell.part(s) = Default::default();
+            }
+            shell.trees.clear();
         }
         let share = ((progress - 0.08) / 0.84).clamp(0.0, 1.0);
         if share < 1.0 {
@@ -110,6 +148,9 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
                 if hull.len() >= 3 && polygon_area(&hull).abs() > 6.0 && inradius(&hull) > 0.8 && poly_inside(c, &hull) {
                     // The deck being worked: a raw slab, starter bars around it.
                     broken_top(g, c, &hull, cut, concrete);
+                    if cut > 0.6 {
+                        decks.push((hull, cut));
+                    }
                 }
             }
         }
@@ -117,13 +158,14 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
         for (k, m) in shell.parts.iter().enumerate() {
             g.parts[k].append(m);
         }
+        g.trees.append(&mut shell.trees);
         if height >= 18.0 && progress > 0.06 && progress < 0.98 {
             mobile = !tower_crane(g, c, &mut sub(c, 3), shafts.first().unwrap_or(poly), built, height);
         }
     } else if poly.len() >= 3 {
-        extrude(g, f, Concrete, poly, 0.0, 0.35, mul(pal.concrete(0), 0.7));
+        raft(g, c);
         if !landscaping {
-            structure(g, c, &mut sub(c, 1), poly, built, floors_done, fh, concrete, pale, steel);
+            decks.push((poly.clone(), raise_frame(g, c, built, concrete)));
             if progress > 0.02 && progress < 0.97 && built > 0.3 {
                 scaffolding(g, c, &mut sub(c, 2), poly, (built + 2.5).min(height + 1.5), steel);
             }
@@ -162,7 +204,7 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
         site_cabin(g, c, &mut sub(c, 4), cabin_at, front.yaw());
     }
     let truck_at = front.at(front.len * 0.22, -5.2);
-    if !water && progress < 0.97 && clear(truck_at) && clear(truck_at + front.tangent * 3.5) && clear(truck_at - front.tangent * 3.5) {
+    if !water && !c.idle && progress < 0.97 && clear(truck_at) && clear(truck_at + front.tangent * 3.5) && clear(truck_at - front.tangent * 3.5) {
         let rng = &mut sub(c, 5);
         let side = if rng.random_bool(0.5) { 1.0 } else { -1.0 };
         mixer_truck(g, c, rng, truck_at, front.yaw() + std::f32::consts::FRAC_PI_2 * side);
@@ -226,28 +268,52 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
         crawler_site_crane(g, c, &clear, poly, built, deck_y);
     }
 
-    // The crew: on the ground around the yard, and up on the top slab.
-    // [r23-islands] Also while the site waits for materials with its crew
-    // hired (an island site waits for the barge a good while).
-    if (0.05..=0.95).contains(&progress) || (c.crew > 0 && progress < 0.99) {
-        let n = if c.crew > 0 { (c.crew as usize).clamp(2, 6) } else { 3 + (c.floors as usize / 6).min(3) };
-        for k in 0..n {
-            let rng = &mut sub(c, 300 + k as u64);
-            if k % 2 == 0 && floors_done > 0 && poly.len() >= 3 && shell_top.is_none() {
-                if let Some(p) = random_in_poly(rng, poly, 0.0) {
-                    worker(g, c, rng, p, slab_top + 0.35);
-                    continue;
-                }
-            }
-            if let Some(p) = c.random_inside(rng, 1.5) {
-                if clear(p) {
-                    worker(g, c, rng, p, 0.04);
-                } else if let Some(q) = on_deck(rng) {
-                    worker(g, c, rng, q, deck_y);
-                }
+    // [r46-estates] Nobody walks where nothing is being built.
+    if c.idle {
+        overgrown(g, c, &clear);
+        return;
+    }
+    // [r45-people] Where the crew can stand, on the deck being worked and in
+    // the yard by turns: the renderer stands the site's own people there
+    // (`machine_select::crew_spots`). (It was a crew of boxes, there day and
+    // night whoever was at work.)
+    for k in 0..12 {
+        let deck = decks.get(k as usize % decks.len().max(1));
+        let up = deck.and_then(|(poly, y)| foothold(g, f, random_in_poly(&mut sub(c, 300 + k), poly, 1.2)?, y - 0.4..y + 0.4));
+        let down = c.random_inside(&mut sub(c, 320 + k), 1.2).and_then(|p| foothold(g, f, p, YARD));
+        for p in up.into_iter().chain(down) {
+            if g.footholds.iter().all(|q| q.distance(p) > 1.0) {
+                g.footholds.push(p);
             }
         }
     }
+}
+
+/// How high a site's yard lies: the earth, a plaza or the raft.
+const YARD: std::ops::Range<f32> = 0.0..0.6;
+
+/// [r45-people] Where someone stands at `at` (parcel coordinates) under the
+/// open sky, as the site is drawn: on the highest thing over that spot, if
+/// that is a floor of `height`, no crane stands there and nothing is within
+/// reach of their elbows from their shins to over their helmet.
+fn foothold(g: &Geometry, f: &Frame, at: Vec2, height: std::ops::Range<f32>) -> Option<Vec3> {
+    const ELBOWS: f32 = 0.4;
+    let at = f.to_world(at.x, at.y);
+    let near = |t: &[Vec3; 3]| {
+        let (lo, hi) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+        lo.x < at.x + ELBOWS && hi.x > at.x - ELBOWS && lo.z < at.y + ELBOWS && hi.z > at.y - ELBOWS
+    };
+    let faces = g.parts.iter().flat_map(|m| m.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]))));
+    let faces: Vec<[Vec3; 3]> = faces.filter(near).collect();
+    let flat = |t: &[Vec3; 3]| t.map(|v| Vec2::new(v.x, v.z));
+    let over = faces.iter().filter(|t| point_in_polygon(at, &flat(t))).map(|t| {
+        let n = (t[1] - t[0]).cross(t[2] - t[0]);
+        t[0].y + ((t[0].x - at.x) * n.x + (t[0].z - at.y) * n.z) / n.y
+    });
+    let y = over.filter(|y| y.is_finite()).max_by(f32::total_cmp).filter(|y| height.contains(y))?;
+    let in_the_way = |t: &[Vec3; 3]| t.iter().any(|v| v.y > y + 0.25) && t.iter().any(|v| v.y < y + 2.0) && distance_to_boundary(at, &flat(t)) < ELBOWS;
+    let free = g.cranes.iter().all(|c| c.pos.distance(at) > 2.2) && !faces.iter().any(in_the_way);
+    free.then_some(Vec3::new(at.x, y, at.y))
 }
 
 /// [r23-islands] Draw `draw` raised by `y` (stacks on a slab).
@@ -256,13 +322,9 @@ fn lifted(g: &mut Geometry, y: f32, draw: impl FnOnce(&mut Geometry)) {
         draw(g);
         return;
     }
-    let mut t = Geometry::default();
+    let mut t = g.like();
     draw(&mut t);
-    for (_, m) in t.meshes_mut() {
-        for p in m.positions.iter_mut() {
-            p[1] += y;
-        }
-    }
+    crate::terrain::raise_geometry(&mut t, y);
     g.append(&t);
 }
 
@@ -331,9 +393,10 @@ fn crawler_site_crane(g: &mut Geometry, c: &Ctx, clear: &impl Fn(Vec2) -> bool, 
 }
 
 /// The building proper: solid shell up to the last complete floor, slabs
-/// proud of it, and the floor under way as bare columns and rebar.
+/// proud of it, and the floor under way as bare columns and rebar. Returns the
+/// height of the floor being worked on.
 #[allow(clippy::too_many_arguments)]
-fn structure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], built: f32, floors_done: i32, fh: f32, concrete: [f32; 3], pale: [f32; 3], steel: [f32; 3]) {
+fn structure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], built: f32, floors_done: i32, fh: f32, concrete: [f32; 3], pale: [f32; 3], steel: [f32; 3]) -> f32 {
     let f = &c.frame;
     let total = c.floors as i32;
     if built <= 0.35 {
@@ -348,7 +411,7 @@ fn structure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], built
                 face.bx(g, f, Rust, t, 0.35 + 0.45, -0.25, Vec3::new(0.04, 0.9, 0.04), c.palette.rust);
             }
         }
-        return;
+        return 0.35;
     }
     let slab_top = floors_done as f32 * fh;
     // Shell: finished floors, with dark openings where the windows will go.
@@ -368,7 +431,17 @@ fn structure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], built
                     if t.abs() > face.len * 0.5 - ww * 0.6 {
                         continue;
                     }
-                    face.decal(g, f, Matte, t, y, 0.02, ww, wh.min(fh - 0.8), DARK);
+                    // [r45-crew] An empty room behind it: black under the
+                    // lintel, a little daylight on its floor. (It was painted
+                    // metal: from a scaffold one saw a sheet full of scratches.)
+                    let from = g.part(Concrete).positions.len();
+                    face.decal(g, f, Concrete, t, y, 0.02, ww, wh.min(fh - 0.8), [0.012, 0.012, 0.014]);
+                    let m = g.part(Concrete);
+                    for i in from..m.positions.len() {
+                        if m.positions[i][1] < y {
+                            m.colors[i] = rgba(mul(concrete, 0.14));
+                        }
+                    }
                 }
             }
         }
@@ -393,7 +466,8 @@ fn structure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], built
                 let t = (-face.len * 0.5 + k as f32 * (face.len / n as f32)).clamp(-face.len * 0.5 + 0.5, face.len * 0.5 - 0.5);
                 face.bx(g, f, Rust, t, y1 + 0.45, -0.27, Vec3::new(0.05, 0.9, 0.05), c.palette.rust);
                 if rng.random_bool(0.4) {
-                    face.bx(g, f, Wood, t, (y0 + y1) * 0.5, -0.27, Vec3::new(0.7, y1 - y0, 0.7), mul(c.palette.plywood, 0.9));
+                    // Its boards stand a little over the pour.
+                    face.bx(g, f, Wood, t, (y0 + y1) * 0.5 + 0.03, -0.27, Vec3::new(0.7, y1 - y0 + 0.06, 0.7), mul(c.palette.plywood, 0.9));
                 }
             }
         }
@@ -412,10 +486,22 @@ fn structure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], built
                 f.bx(g, Concrete, p.x, y0 + 0.14 + 0.3, p.y, Vec3::new(1.0, 0.6, 0.8), pale);
             }
         }
+        if part > 0.7 { y0 + fh + 0.05 } else { y0 }
     } else {
         // Topped out: roof slab, parapet edge still raw.
         extrude(g, f, Concrete, poly, slab_top + 0.35, slab_top + 0.6, pale);
         parapet(g, c, poly, slab_top + 0.6, 0.9, 0.25, Concrete, concrete);
+        slab_top + 0.6
+    }
+}
+
+/// [r46-estates] What comes up between the stacks once nobody walks there.
+fn overgrown(g: &mut Geometry, c: &Ctx, clear: &impl Fn(Vec2) -> bool) {
+    let rng = &mut sub(c, 400);
+    for _ in 0..16 {
+        if let Some(p) = c.random_inside(rng, 2.4).filter(|p| clear(*p)) {
+            weeds(g, c, rng, &ngon(p.x, p.y, 1.8, 6, 0.0), 5);
+        }
     }
 }
 
@@ -562,21 +648,30 @@ pub(super) fn netting(g: &mut Geometry, c: &Ctx, face: &Face, d: f32, y0: f32, y
         for k in 0..drops {
             // A piece left lower down: about four bays wide, a row or two high.
             let left = f64::from(roll((k + r % 2 * 2) / 4, r / 2, 0x1EF7)) < NET_LEFT && roll(k, r, 0x7E4) > 0.12;
-            if !(left || worked && roll(k, r, 0x90D) > 0.1) || yb - ya < 0.5 {
+            // [r46-estates] Where nobody mends it the wind has had a third of
+            // the drops, and most of the rest hang in rags from their upper tie.
+            let gone = c.idle && roll(k, r, 0x60E) < 0.36;
+            if gone || !(left || worked && roll(k, r, 0x90D) > 0.1) || yb - ya < 0.5 {
                 continue;
             }
+            let torn = c.idle && roll(k, r, 0x70A) < 0.7;
+            let rag = |i: i32| if torn { roll(k, r, 0xA0 + i as u64) } else { 0.0 };
             let ya = if roll(k, r, 0x4011) < 0.11 { (ya + yb) * 0.5 } else { ya };
             let lip = if k % 2 == 1 { 0.025 } else { 0.0 };
             let (t0, t1) = ((-face.len * 0.5 + k as f32 * w - lip * 2.4).max(-face.len * 0.5), (-face.len * 0.5 + (k + 1) as f32 * w + lip * 2.4).min(face.len * 0.5));
             let (tm, ym) = ((t0 + t1) * 0.5, (ya + yb) * 0.5);
-            let col = mix(c.net, NET_BLEACH, 0.08 + 0.3 * roll(k, r, 0xB1E));
+            let col = mix(c.net, NET_BLEACH, if c.idle { 0.3 } else { 0.08 } + 0.3 * roll(k, r, 0xB1E));
             let col = mul(col, 0.86 + 0.2 * roll(k, r, 0x5AD) - if k % 2 == 0 { 0.0 } else { 0.06 });
             let (hem, thin) = (mix(col, NET_DUST, 0.4), 0.6 + 0.12 * roll(k, r, 0x741));
             // (along, up, bellied out, color, how dense)
             let p = |t: f32, y: f32, bulge: f32, col: [f32; 3], a: f32| (f.at2(face.at(t, d + lip + bulge), y), [col[0], col[1], col[2], a]);
             let grid = [
-                [p(t0, ya, 0.0, hem, 0.88), p(tm, ya, 0.03, hem, thin + 0.14), p(t1, ya, 0.0, hem, 0.88)],
-                [p(t0, ym, 0.03, col, 0.84), p(tm, ym, 0.12, col, thin), p(t1, ym, 0.03, col, 0.84)],
+                [0, 1, 2].map(|i| {
+                    // (A rag's lower edge: up to most of the drop gone, blown out.)
+                    let (t, bulge, a) = [(t0, 0.0, 0.88), (tm, 0.03, thin + 0.14), (t1, 0.0, 0.88)][i as usize];
+                    p(t, ya + rag(i) * 0.8 * (ym - ya), bulge + rag(i) * 0.55, hem, a)
+                }),
+                [p(t0, ym, 0.03, col, 0.84), p(tm, ym, 0.12 + rag(1) * 0.2, col, thin), p(t1, ym, 0.03, col, 0.84)],
                 [p(t0, yb, 0.0, mul(col, 0.9), 0.88), p(tm, yb, 0.03, col, thin + 0.1), p(t1, yb, 0.0, mul(col, 0.9), 0.88)],
             ];
             for i in 0..2 {
@@ -1081,16 +1176,6 @@ fn spoil_heap(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32) {
     loft(g, f, Dirt, &bottom, &top, 0.0, r * 0.55, mul(col, 0.9));
 }
 
-/// A labourer: hi-vis body, head, helmet.
-fn worker(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, y: f32) {
-    let f = &c.frame;
-    let yaw = rng.random_range(0.0..std::f32::consts::TAU);
-    f.bx_yaw(g, Matte, p.x, y + 0.45, p.y, Vec3::new(0.3, 0.9, 0.42), [0.18, 0.18, 0.22], yaw);
-    f.bx_yaw(g, Matte, p.x, y + 1.15, p.y, Vec3::new(0.34, 0.5, 0.5), c.palette.hi_vis, yaw);
-    f.bx_yaw(g, Matte, p.x, y + 1.52, p.y, Vec3::new(0.24, 0.24, 0.24), c.palette.citizen, yaw);
-    f.bx_yaw(g, Matte, p.x, y + 1.7, p.y, Vec3::new(0.3, 0.14, 0.32), c.palette.helmet, yaw);
-}
-
 /// [fix/buildings-ui] Paint of the X on a condemned roof.
 const CONDEMNED_X: [f32; 3] = [0.85, 0.08, 0.06];
 
@@ -1344,15 +1429,15 @@ pub fn demolition_site(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress: 
         site_cabin(g, c, &mut sub(c, 4), cabin_at, front.yaw());
     }
 
-    // The crew, one of them on a hose keeping the dust down.
+    // [r45-people] The wreckers' crew: a firm from out of town's, whom the sim
+    // does not know by name.
     if (0.03..=0.97).contains(&s) {
         let n = 2 + (c.floors as usize / 8).min(3);
-        for k in 0..n {
-            let rng = &mut sub(c, 300 + k as u64);
-            if let Some(p) = c.random_inside(rng, 1.5) {
-                if clear(p) {
-                    worker(g, c, rng, p, 0.04);
-                }
+        for k in 0..n as u64 {
+            let rng = &mut sub(c, 300 + k);
+            if let Some(p) = (0..4).find_map(|_| foothold(g, f, c.random_inside(rng, 1.5)?, YARD)) {
+                let (seed, yaw) = (rng.random::<u64>(), rng.random_range(0.0..std::f32::consts::TAU));
+                g.people.push(StandIn::new(seed, 21 + (seed % 40) as u8, nd_sim::Tier::Low, p, yaw).as_(Duty::Site, Stance::Up));
             }
         }
     }
@@ -1411,7 +1496,7 @@ fn demolition_machine(g: &mut Geometry, c: &Ctx, s: f32, hull: &[Vec2], cut: f32
             let yaw0 = rng_angle(rng);
             let on_slab = |yaw: f32| {
                 let (d, n) = (Vec2::new(yaw.cos(), yaw.sin()), Vec2::new(-yaw.sin(), yaw.cos()));
-                [d * 5.6, d * -2.6, n * 1.8, n * -1.8, d * 2.6 + n * 1.8, d * 2.6 - n * 1.8, d * -2.6 + n * 1.8, d * -2.6 - n * 1.8].iter().all(|o| point_in_polygon(p + *o, &inner))
+                [d * AHEAD, d * -2.6, n * 1.8, n * -1.8, d * 2.6 + n * 1.8, d * 2.6 - n * 1.8, d * -2.6 + n * 1.8, d * -2.6 - n * 1.8].iter().all(|o| point_in_polygon(p + *o, &inner))
             };
             match (0..8).map(|k| yaw0 + k as f32 * std::f32::consts::FRAC_PI_4).find(|&y| on_slab(y)) {
                 Some(yaw) => {
@@ -1452,7 +1537,7 @@ fn demolition_machine(g: &mut Geometry, c: &Ctx, s: f32, hull: &[Vec2], cut: f32
         } else if let Some(p) = random_in_poly(rng, poly, 3.0) {
             // Loading out the last heaps from where the building was.
             let yaw = rng_angle(rng);
-            let tip = p + Vec2::new(yaw.cos(), yaw.sin()) * 5.6;
+            let tip = p + Vec2::new(yaw.cos(), yaw.sin()) * AHEAD;
             if fits(c, p, yaw, clear) && clear(tip) && distance_to_boundary(tip, &c.lot_poly) > 0.6 {
                 excavator(g, c, rng, p, 0.0, yaw, None);
             }
@@ -1464,6 +1549,8 @@ fn demolition_machine(g: &mut Geometry, c: &Ctx, s: f32, hull: &[Vec2], cut: f32
 /// Drop everything above `cut` from the geometry; triangles crossing it are
 /// clipped at it. Returns the world (x, z) points where walls were cut.
 pub fn clip_above(g: &mut Geometry, cut: f32) -> Vec<Vec2> {
+    // (A tree is felled, not cut off at that height.)
+    g.trees.retain(|t| t.at.y + t.height() <= cut);
     let mut points = Vec::new();
     for m in g.parts.iter_mut() {
         if m.is_empty() {
@@ -1573,52 +1660,16 @@ fn fits(c: &Ctx, p: Vec2, yaw: f32, clear: &impl Fn(Vec2) -> bool) -> bool {
     clear(p) && pts.iter().all(|o| c.inside_local(p + *o) && distance_to_boundary(p + *o, &c.lot_poly) > 0.4)
 }
 
-/// A tracked excavator at `p`, standing at height `y`, facing `yaw`
-/// (lot-local). With `reach`, a long demolition arm runs from the cab to
-/// that point and height, ending in a crusher; without, a short digging arm.
-fn excavator(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, y: f32, yaw: f32, reach: Option<(Vec2, f32)>) {
+/// The wreckers' excavator at `p`, standing at height `y`, facing `yaw`
+/// (lot-local): its long arm at `bite` (a point and its height), or loading.
+fn excavator(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, y: f32, yaw: f32, bite: Option<(Vec2, f32)>) {
     let f = &c.frame;
-    let body = c.palette.crane;
-    let dark = mul(c.palette.steel, 0.4);
-    let d = Vec2::new(yaw.cos(), yaw.sin());
-    let n = Vec2::new(-d.y, d.x);
-    // Tracks, turntable, house with counterweight, cab.
-    for side in [-1.0f32, 1.0] {
-        let q = p + n * side * 1.15;
-        f.bx_yaw(g, Matte, q.x, y + 0.45, q.y, Vec3::new(4.4, 0.9, 0.7), dark, yaw);
-    }
-    f.bx_yaw(g, Metal, p.x, y + 1.0, p.y, Vec3::new(1.6, 0.25, 1.6), dark, yaw);
-    f.bx_yaw(g, Matte, p.x, y + 1.7, p.y, Vec3::new(3.0, 1.2, 2.5), body, yaw);
-    let back = p - d * 1.6;
-    f.bx_yaw(g, Matte, back.x, y + 1.6, back.y, Vec3::new(0.6, 1.0, 2.4), mul(body, 0.8), yaw);
-    let cab = p + d * 0.7 + n * 0.75;
-    f.bx_yaw(g, Matte, cab.x, y + 2.9, cab.y, Vec3::new(1.2, 1.4, 0.95), body, yaw);
-    f.bx_yaw(g, Glass, cab.x + d.x * 0.4, y + 3.0, cab.y + d.y * 0.4, Vec3::new(0.5, 1.0, 0.9), c.palette.glass_dark, yaw);
-    let pivot = f.at2(p + d * 1.2 - n * 0.4, y + 2.1);
-    let steel = rgba(mul(body, 0.95));
-    match reach {
-        Some((target, ty)) => {
-            // Stop the crusher just short of the wall.
-            let to = target - (target - p).normalize_or_zero() * 0.8;
-            let tip = f.at2(to, ty);
-            let span = (tip - pivot).length();
-            let elbow = pivot.lerp(tip, 0.45) + Vec3::Y * (span * 0.28).max(1.5);
-            g.part(Matte).tube(pivot, elbow, 0.32, 6, steel);
-            g.part(Matte).tube(elbow, tip, 0.24, 6, steel);
-            g.part(Matte).tube(pivot + Vec3::Y * 0.3, elbow - (elbow - pivot).normalize_or_zero() * 2.0, 0.09, 5, rgba(c.palette.steel));
-            // Crusher jaws.
-            g.part(Metal).boxed(tip - Vec3::Y * 0.4, Vec3::new(0.7, 1.1, 0.5), f.yaw() + yaw, rgba(dark));
-            g.part(Metal).boxed(tip - Vec3::Y * 0.9 + f.dir3(d) * 0.2, Vec3::new(0.25, 0.6, 0.45), f.yaw() + yaw + 0.4, rgba(dark));
-        }
-        None => {
-            let elbow = pivot + f.dir3(d) * 2.6 + Vec3::Y * 1.6;
-            let tip = pivot + f.dir3(d) * 4.0 - Vec3::Y * 1.2;
-            g.part(Matte).tube(pivot, elbow, 0.2, 6, steel);
-            g.part(Matte).tube(elbow, tip, 0.16, 6, steel);
-            let bucket = if rng.random_bool(0.5) { 0.5 } else { 0.7 };
-            g.part(Metal).boxed(tip, Vec3::new(0.7, bucket, 0.8), f.yaw() + yaw, rgba(dark));
-        }
-    }
+    let arm = match bite {
+        // Just short of the wall.
+        Some((target, up)) => Arm::Biting(Vec3::new(target.distance(p) - 0.45, up - y, 0.0)),
+        None => Arm::Loading(rng.random_range(0.0..1.0)),
+    };
+    crate::excavator::stand(g, f.at2(p, y), f.yaw() + yaw, arm);
 }
 
 /// A heap of broken concrete, brick and bent steel.

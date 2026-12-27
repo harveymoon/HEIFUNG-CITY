@@ -1,15 +1,14 @@
-//! [r14-foodtrucks] Food trucks standing at the kerb (`world.food_trucks`):
-//! the van or cart itself (the vehicle mesh in its type's livery), and when
-//! it is open for business the stall it puts out: the hatch open and lit,
-//! the awning raised over the pavement with bulbs along its edge, an
-//! A-board menu, stools and a high table (a cart's umbrella). The lights
-//! take the shared glow material, so a truck trading after dark glows.
+//! [r14-foodtrucks] Food trucks standing at the curb (`world.food_trucks`):
+//! the van or cart itself (the vehicle mesh in its type's livery, its hatch
+//! up over a lit kitchen while it is open for business), and then what it
+//! puts out on the sidewalk: an A-board menu, stools and a high table. The
+//! lights take the shared glow material, so a truck trading after dark glows.
 //! Trucks on the road are cars of the traffic model and drawn with them;
 //! at home they are out of sight in the yard.
 
 use super::*;
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(super) struct FoodTruckTag;
 
 #[derive(Resource, Default)]
@@ -20,6 +19,12 @@ pub(super) struct FoodTruckRender {
     trucks: HashMap<nd_sim::food_trucks::TruckId, ((i32, i32), bool, Vec<Entity>)>,
     /// The open stall's meshes per type: body, lights.
     stalls: HashMap<u8, (Handle<Mesh>, Handle<Mesh>)>,
+}
+
+/// [r45-people] Where a van's cook stands: on the sidewalk at the front end of
+/// its counter (`food_stall`: 0.6 m ahead of its middle, 1.5 m out).
+pub(super) fn cook_spot(p: &nd_sim::food_trucks::Pitch) -> SVec2 {
+    p.pos + p.fwd() * 1.05 + p.out() * 1.50
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -39,6 +44,11 @@ pub(super) fn sync_food_trucks(mut commands: Commands, sim: Res<Sim>, assets: Re
         if fr.trucks.get(&id).is_some_and(|(k, o, _)| *k == at && *o == open) && !sim.full_rebuild {
             continue;
         }
+        let model = nd_sim::VehicleModel { boxed: open as u8, ..model };
+        if !vr.ready(&sim, &mut meshes, &model, &assets.palette) {
+            fr.key = None;
+            continue;
+        }
         if let Some((_, _, es)) = fr.trucks.remove(&id) {
             for e in es {
                 commands.entity(e).despawn();
@@ -47,9 +57,10 @@ pub(super) fn sync_food_trucks(mut commands: Commands, sim: Res<Sim>, assets: Re
         let v = vr.variant(&mut meshes, &model, &assets.palette);
         let finish = vr.finish_of(model.class);
         let pose = Transform::from_translation(Vec3::new(p.x, 0.05, p.y)).with_rotation(Quat::from_rotation_y(-heading));
+        let on = (FoodTruckTag, Grounded, super::lift::AtCurb(w.food_trucks.trucks.get(id).and_then(|t| t.place.pitch()).map(|p| p.segment)));
         let mut es = vec![
-            v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, FoodTruckTag, Grounded)),
-            v.spawn_lights(&mut commands, mats.glow(), (pose, NotShadowCaster, NotShadowReceiver, FoodTruckTag, Grounded)),
+            v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, on)),
+            v.spawn_lights(&mut commands, mats.glow(), (pose, NotShadowCaster, NotShadowReceiver, on)),
         ];
         if open {
             let k = kind as u8;
@@ -61,8 +72,8 @@ pub(super) fn sync_food_trucks(mut commands: Commands, sim: Res<Sim>, assets: Re
                     (meshes.add(to_mesh(&b, true)), meshes.add(to_mesh(&l, false)))
                 })
                 .clone();
-            es.push(commands.spawn((Mesh3d(body), MeshMaterial3d(finish), pose, NotShadowCaster, FoodTruckTag, Grounded)).id());
-            es.push(commands.spawn((Mesh3d(lights), MeshMaterial3d(mats.glow()), pose, NotShadowCaster, NotShadowReceiver, FoodTruckTag, Grounded)).id());
+            es.push(commands.spawn((Mesh3d(body), MeshMaterial3d(finish), pose, NotShadowCaster, on)).id());
+            es.push(commands.spawn((Mesh3d(lights), MeshMaterial3d(mats.glow()), pose, NotShadowCaster, NotShadowReceiver, on)).id());
         }
         fr.trucks.insert(id, (at, open, es));
     }

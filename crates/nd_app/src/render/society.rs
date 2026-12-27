@@ -108,7 +108,8 @@ fn society_key(w: &World) -> u64 {
         }
     }
     w.landscape.is_flat().hash(&mut h);
-    // [r19-feat3] Piles keep clear of the racks, which move hourly.
+    // [r19-feat3] Piles keep clear of the racks, which move hourly, and of
+    // the estates' gates (put up at midnight).
     w.vehicles.bikes.refreshed.hash(&mut h);
     h.finish()
 }
@@ -144,6 +145,7 @@ pub(super) fn society_items(w: &World) -> Vec<(ChunkKey, u64, Piece)> {
             racks_of.entry(b).or_default().push((r.pos - r.along * half, r.pos + r.along * half, 0.0));
         }
     }
+    let gates = super::streets::gate_strips(w);
     for (id, bin) in &s.trash.bins {
         let step = overflow_step(bin.overflow());
         if step == 0 {
@@ -160,9 +162,15 @@ pub(super) fn society_items(w: &World) -> Vec<(ChunkKey, u64, Piece)> {
         let off = (len * 0.28).min(5.0);
         // [r19-feat3] The first spot along the front 2.6 m from its racks
         // (bags reach 2.4 m out, bikes 1.8 m long), else the usual one.
+        // [r46-estates] And as far from the way through an estate's gate,
+        // which matters more.
         let racks = racks_of.get(id).map(Vec::as_slice).unwrap_or(&[]);
-        let clear = |q: SVec2| racks.iter().all(|&(a, b, _)| nd_sim::roads::project_on_segment(q, a, b).1.distance(q) > 2.6);
-        let p = [off, -off, len * 0.5 - 1.0, -(len * 0.5 - 1.0)].into_iter().map(|o| base + along * o).find(|q| clear(*q)).unwrap_or(base + along * off);
+        let clear = |q: &SVec2| racks.iter().all(|&(a, b, _)| nd_sim::roads::project_on_segment(*q, a, b).1.distance(*q) > 2.6);
+        let mut spots: Vec<SVec2> = [off, -off, len * 0.5 - 1.0, 1.0 - len * 0.5].map(|o| base + along * o).into();
+        if spots.iter().any(|q| nd_procgen::street::clear_of(&gates, *q, 2.6)) {
+            spots.retain(|q| nd_procgen::street::clear_of(&gates, *q, 2.6));
+        }
+        let p = spots.iter().copied().find(clear).unwrap_or(spots[0]);
         let dumpster = b.homes == 0 || b.business().is_some();
         let seed = w.config.seed ^ (lot.center.x.to_bits() as u64).wrapping_mul(31) ^ lot.center.y.to_bits() as u64;
         let key = piece_key(("pile", [p.x, p.y, along.x, along.y, lot.front_dir.x, lot.front_dir.y].map(f32::to_bits), step, dumpster, seed));

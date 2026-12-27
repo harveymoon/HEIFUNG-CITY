@@ -51,3 +51,37 @@ fn the_traffic_sees_the_player_on_its_road_and_junction() {
     let above = w.player_car(Vec2::new(120.0, 1.5), 0.0, 0.0, 0.0, 9.0);
     assert!(above.segments.is_empty() && above.nodes.is_empty());
 }
+
+/// [r46-tables] Up a hill the player's car climbs as evenly as everybody else's, around the
+/// bends of a street and over its junctions. (It hopped at every one of them, by up to
+/// 0.9 m: a junction, and the joint of any two pieces of a street, was as high all over as
+/// in its middle.)
+#[test]
+fn the_players_car_climbs_evenly() {
+    use crate::world::hillside_tests::{dry_spot, hilly_world, plane};
+    for (slope, lanes) in [(0.08f32, 1u8), (0.15, 1), (0.15, 2)] {
+        let mut w = hilly_world();
+        let at = dry_spot(&w);
+        plane(&mut w, at, slope);
+        let v = |x: f32, y: f32| at + Vec2::new(x, y);
+        let bent = DrawRequest::new(vec![v(-40.0, -180.0), v(0.0, 0.0), v(170.0, 60.0)], vec![0.0; 3], crate::roads::RoadKind::Street, lanes, lanes, None);
+        let road = w.plan_road(&bent).unwrap_or_else(|no| panic!("{}", no.why));
+        w.add_planned_road(road);
+        w.add_road(&[v(-120.0, -90.0), v(90.0, -90.0)], 1, 1);
+        w.try_implement().expect("built");
+        let (mut steps, mut climbed) = (0, 0.0f32);
+        for lane in w.traffic.net.lanes.iter().filter(|l| l.length > 1.0 && l.point_at(l.length * 0.5).0.distance(at) < 170.0) {
+            let start = lane.point_at(0.0).0;
+            let (sid, t, _) = w.roads.nearest_street(start).expect("its street");
+            let mut floor = w.height_on(sid, t, start);
+            for k in 0..=(lane.length / 0.25) as usize {
+                let p = lane.point_at(k as f32 * 0.25).0;
+                let g = w.drive_ground(p, floor).unwrap_or_else(|no| panic!("{no:?} in the lane at {p:?}"));
+                assert!(g.on_road() && (g.height() - floor).abs() < 0.12, "{lanes} lanes, a hill of {slope}: from {floor:.2} to {:.2} m at {p:?} ({g:?})", g.height());
+                (steps, climbed) = (steps + 1, climbed + (g.height() - floor).abs());
+                floor = g.height();
+            }
+        }
+        assert!(steps > 1000 && climbed > 20.0, "{steps} steps, {climbed} m");
+    }
+}

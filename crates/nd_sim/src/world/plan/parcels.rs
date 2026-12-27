@@ -301,6 +301,81 @@ impl World {
         self.refresh_planned_zoning();
     }
 
+    /// [r46-estates] The ground inside `site` laid out anew: the parcels
+    /// and empty lots whose middles lie in it go, and each of `plots` (which
+    /// together cover it; its outline and the way its building looks at its
+    /// street) is a parcel and a lot of `land_use`, painted in
+    /// the master plan like any other, so a rebuild keeps them. Returns the
+    /// new lots in the order of `plots`; `None`, with nothing changed, where
+    /// one of them could not be a lot people and vans get to from the
+    /// street, or something still stands there.
+    pub(in crate::world) fn replat(&mut self, site: &[Vec2], plots: &[(Vec<Vec2>, Vec2)], land_use: LandUse) -> Option<Vec<LotId>> {
+        let bounds = crate::geom::bounds(site);
+        let within = |c: Vec2| crate::geom::boxes_overlap(bounds, (c, c), 0.5) && point_in_polygon(c, site);
+        let old: Vec<LotId> = self.lots.iter().filter(|(_, l)| within(l.center)).map(|(id, _)| id).collect();
+        if old.iter().any(|id| self.lots[*id].building.is_some()) {
+            return None;
+        }
+        let (water, _, _) = self.cut_inputs();
+        let outlines: Vec<Vec<Vec2>> = plots.iter().map(|p| p.0.clone()).collect();
+        let mut fresh = crate::zoning::parcels_from_outlines(&outlines, &self.roads, &water);
+        let mut lots: Vec<Lot> = plots.iter().filter_map(|(p, toward)| self.estate_lot(p, land_use, *toward).ok()).collect();
+        if fresh.len() != plots.len() || lots.len() != plots.len() {
+            return None;
+        }
+        for p in &mut fresh {
+            self.mark_rough(p);
+        }
+        for id in &old {
+            self.lots.remove(*id);
+        }
+        self.parcel_cut.raw.retain(|p| !within(p.center));
+        self.parcel_cut.raw.extend(fresh.iter().cloned());
+        let mut published = std::mem::take(&mut self.parcels);
+        published.parcels.retain(|p| !within(p.center));
+        let zone = self.zones.insert(Zone { polygon: site.to_vec(), land_use });
+        let ids: Vec<LotId> = lots
+            .drain(..)
+            .map(|mut l| {
+                l.zone = zone;
+                self.lots.insert(l)
+            })
+            .collect();
+        let keys: Vec<ParcelKey> = fresh.iter().map(|p| p.key).collect();
+        for (p, id) in fresh.iter_mut().zip(&ids) {
+            p.lot = Some(*id);
+            p.land_use = Some(land_use);
+        }
+        published.parcels.extend(fresh);
+        self.parcels = ParcelMap::new(published.parcels, published.version + 1);
+        let stroke = GestureId(self.next_gesture);
+        self.next_gesture += 1;
+        self.master.gestures.insert(stroke, Gesture::ParcelZone { parcels: keys, land_use: Some(land_use), industry: None });
+        self.plan_changed();
+        self.rebuild_walk();
+        self.events.push(SimEvent::LotsChanged);
+        Some(ids)
+    }
+
+    /// [r46-estates] The lot `plot` would be (not in the world yet) for a
+    /// building that looks `toward` its street, if people and vans get to it
+    /// from there and it can be built on; else why not.
+    pub(in crate::world) fn estate_lot(&self, plot: &[Vec2], land_use: LandUse, toward: Vec2) -> Result<Lot, &'static str> {
+        let l = crate::zoning::make_laid_lot(land_use, plot.to_vec(), inner_center(plot), toward, &self.roads).ok_or("no plot at all")?;
+        if !l.usable() {
+            return Err("too little of a street in front");
+        }
+        if !l.car_access() {
+            return Err("no way in for a van");
+        }
+        match self.landscape.lot_ground(&l.polygon, l.center) {
+            crate::landscape::LotGround::Level => {}
+            crate::landscape::LotGround::Hillside => return Err("on a hillside"),
+            crate::landscape::LotGround::Problem(why) => return Err(why),
+        }
+        if self.under_facility(l.center) { Err("under something the city runs") } else { Ok(l) }
+    }
+
     /// [r15-lots] (F1) Why lot `id` is landlocked, in words (None when it
     /// is not): its ground, no way at its edge, or its shape.
     pub fn lot_landlocked_why(&self, id: LotId) -> Option<&'static str> {
@@ -919,7 +994,7 @@ fn lot_on_roads(lot: &Lot, roads: &RoadNetwork, placed: bool) -> Option<Lot> {
         // whatever notches its plots left (a landmark over joined plots).
         crate::zoning::make_placed_lot(lot.zone, lot.polygon.clone(), lot.center, roads).filter(|f| !f.landlocked).or_else(|| crate::zoning::make_placed_lot_concave(lot.zone, lot.polygon.clone(), lot.center, roads))
     } else {
-        make_lot(lot.zone, lot.land_use, lot.polygon.clone(), lot.center, roads)
+        crate::zoning::make_lot_again(lot, roads)
     }
 }
 

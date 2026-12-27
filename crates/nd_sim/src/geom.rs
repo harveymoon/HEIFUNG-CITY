@@ -125,6 +125,25 @@ pub fn polygon_area(poly: &[Vec2]) -> f32 {
     a * 0.5
 }
 
+/// [r45-homes] The corners of an outline (as indices) without its hairlines:
+/// where it runs out along a line and straight back, less than a degree
+/// between. The union of parcels whose shared edge did not quite match leaves
+/// them. They hold no ground, but the two lines may cross by a hair, and an
+/// outline cut into triangles there spread over the land beside it.
+pub fn without_hairlines(poly: &[Vec2]) -> Vec<usize> {
+    let mut idx: Vec<usize> = (0..poly.len()).collect();
+    while idx.len() > 3 {
+        let n = idx.len();
+        let back = |i: usize| {
+            let [a, b, c] = [(i + n - 1) % n, i, (i + 1) % n].map(|k| poly[idx[k]]);
+            (b - a).normalize_or_zero().dot((c - b).normalize_or_zero()) < -(1f32.to_radians().cos())
+        };
+        let Some(i) = (0..n).find(|&i| back(i)) else { break };
+        idx.remove(i);
+    }
+    idx
+}
+
 /// Area centroid; the vertex mean for a degenerate (zero-area) polygon.
 pub fn polygon_centroid(poly: &[Vec2]) -> Vec2 {
     let a = polygon_area(poly);
@@ -598,13 +617,20 @@ impl Grid {
     /// no inside (its corners the wrong way around, or not finite).
     pub fn in_box(&self, lo: Vec2, hi: Vec2) -> Vec<u32> {
         let mut out = Vec::new();
+        self.in_box_into(lo, hi, &mut out);
+        out
+    }
+
+    /// [`Grid::in_box`] into `out`, for whoever asks often enough to keep it.
+    pub fn in_box_into(&self, lo: Vec2, hi: Vec2, out: &mut Vec<u32>) {
+        out.clear();
         if self.is_empty() || !box_valid(&(lo, hi)) {
-            return out;
+            return;
         }
         // A box entirely off the grid touches nothing.
         let grid_hi = self.origin + Vec2::new(self.nx as f32, self.ny as f32) * self.cell;
         if hi.x < self.origin.x || hi.y < self.origin.y || lo.x > grid_hi.x || lo.y > grid_hi.y {
-            return out;
+            return;
         }
         let (x0, y0) = self.cell_of(lo);
         let (x1, y1) = self.cell_of(hi);
@@ -624,7 +650,6 @@ impl Grid {
             out.dedup();
         }
         out.extend(self.late.iter().copied().filter(|&i| boxes_overlap(self.boxes[i as usize], (lo, hi), 0.0)));
-        out
     }
 
     /// The item nearest to `p` by `dist` (which returns the item's distance,

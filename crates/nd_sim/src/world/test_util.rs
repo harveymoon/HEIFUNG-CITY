@@ -118,6 +118,20 @@ pub(super) fn tick(w: &mut World, n: u32) {
     }
 }
 
+/// [r45-crowd] `n` more people, like the first in town.
+pub(super) fn more_people(w: &mut World, n: usize) -> Vec<CitizenId> {
+    let one = w.citizens.values().next().unwrap().clone();
+    (0..n).map(|k| w.citizens.insert(Citizen { seed: 1 + k as u64, home: None, ..one.clone() })).collect()
+}
+
+/// Pairs of these riders and walkers closer than 0.4 m, where they are drawn.
+pub(super) fn inside_each_other(w: &World, ids: &[CitizenId]) -> usize {
+    let on_the_way = ids.iter().filter_map(|&id| w.citizens.get(id).filter(|c| c.activity.is_traveling()).map(|c| (id, c)));
+    let aside = |id: CitizenId, c: &Citizen| if c.mode == TravelMode::Bike { crate::rider_pose::lane_offset(w, id, c.heading) } else { Vec2::ZERO };
+    let at: Vec<(Vec2, f32)> = on_the_way.map(|(id, c)| (c.pos + aside(id, c), w.rider_level(c))).collect();
+    (0..at.len()).map(|i| at[i + 1..].iter().filter(|b| at[i].0.distance(b.0) < 0.4 && (at[i].1 - b.1).abs() < 2.0).count()).sum()
+}
+
 /// Every building site finished at once.
 pub(super) fn finish_all(w: &mut World) {
     let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
@@ -137,6 +151,24 @@ pub(super) fn built(w: &mut World, lot: LotId) -> Option<BuildingId> {
     let b = w.lots[lot].building?;
     w.finish_construction(b);
     Some(b)
+}
+
+/// A household of two with work-sized incomes in `home`.
+pub(super) fn move_in(w: &mut World, home: BuildingId) -> HouseholdId {
+    let at = w.building_entrance(home).unwrap();
+    let hid = w.households.insert(Household { members: Vec::new(), home: Some(home), money: 500.0, groceries: 10.0, rent_stress_days: 0, moved_day: 0, notice: None });
+    for k in 0..2 {
+        let mut c = Citizen::newcomer(format!("Reyes {k}"), 40 + k, 40, Some(home), Some(hid), at, 0);
+        c.income = 150.0;
+        c.inside = Some(home);
+        c.activity = Activity::AtHome;
+        c.next_decision_tick = u64::MAX;
+        let id = w.citizens.insert(c);
+        w.households[hid].members.push(id);
+        w.buildings[home].residents.push(id);
+    }
+    w.buildings[home].households.push(hid);
+    hid
 }
 
 /// The first river's point nearest y = 0: where, its flow, the normal

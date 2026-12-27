@@ -84,6 +84,8 @@ mod nature_park;
 mod nature_park_tests;
 #[cfg(test)]
 mod stairs_tests;
+#[cfg(test)]
+mod both_sides_tests;
 mod cars;
 // [r33-traffic] What each vehicle is, and its end of route.
 mod vehicles;
@@ -109,6 +111,9 @@ pub use construction::{SiteStage, SiteStageState};
 pub mod sites;
 /// [land] Pressure, prices, owners, merged plots and the super-elite.
 mod estate;
+/// [r46-estates] Housing estates: one developer, one design, many buildings.
+mod housing;
+pub use housing::{HousingBar, HousingOrder, HousingSite, HousingTally};
 #[cfg(test)]
 mod estate_tests;
 #[cfg(test)]
@@ -134,6 +139,9 @@ mod insight_tests;
 mod memory;
 mod copy;
 mod develop;
+mod upkeep;
+#[cfg(test)]
+mod upkeep_tests;
 // [r18-jobs] extensions while trading, the commute in job and home choice, locals first
 mod job_growth;
 pub use job_growth::JobGrowthStats;
@@ -225,6 +233,9 @@ mod parking;
 mod parking_market;
 pub use parking_market::ParkingDemand;
 mod pedestrians;
+pub(crate) mod standing;
+mod time_to_go;
+mod beside_cars;
 mod plan;
 /// [free-placement] City buildings on any usable parcel; their ground out of the zoning.
 mod placement;
@@ -301,7 +312,7 @@ mod commercial_tests;
 #[cfg(test)]
 mod leisure_places_tests;
 pub use plan::{DrawRequest, LaidBy, LaidPreview, LaidWay, PreviewCheck, PathLevel, PlannedRoad, RingKept, RoadRefusal, RULES_FULL_HEADROOM, RULES_R30};
-pub use plan::{insert_on_leg, leg_near, money, set_point_level, Blocker, CheckKey, ImpactRow, Joint, PlanImpact, ProjectCheck, ProjectInfo, ProjectPreview, Trial, JOINT_SAME, KEEP_TRIM_AREA, KEEP_TRIM_DIST};
+pub use plan::{money, Blocker, CheckKey, Held, ImpactRow, Joint, PlanImpact, ProjectCheck, ProjectInfo, ProjectPreview, Trial, KEEP_TRIM_AREA, KEEP_TRIM_DIST};
 mod power;
 pub use power::{GridAsset, GridHour, PlantRow};
 pub mod plant_groups;
@@ -1189,7 +1200,7 @@ pub struct World {
     pub social: crate::social::Social,
     /// [social] The city's concern of the week, for small talk (hourly).
     /// [review] Saved: skipped, a loaded game talked of nothing else until
-    /// the next :25. A save from before it reads it in `after_load`.
+    /// the next :25. (None: nothing bothers anybody; a load leaves it so.)
     #[serde(default)]
     social_concern: Option<crate::concerns::Concern>,
     /// [committee] The mayor's committee: the pool, the seats, alerts,
@@ -1539,6 +1550,7 @@ impl World {
         // [park-paths] Paths just drawn to a park's gate are joined to it,
         // and the parks lay their walkways out to meet them.
         self.plan_walk_grounds();
+        self.level_gardens();
         self.build_walk_graph();
     }
 

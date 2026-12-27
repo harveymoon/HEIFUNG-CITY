@@ -63,9 +63,14 @@ impl DriveBlock {
 
 impl World {
     /// The road pieces and junctions under `p`, with their heights there:
-    /// `(ground, sideways distance from the piece's centre line)`.
+    /// `(ground, sideways distance from the piece's center line)`. In a junction, that
+    /// of the nearest of its streets. (It was that of its middle, all over it, and
+    /// between two pieces of one street as well: on a climb the car hopped at each of
+    /// them, by up to 0.9 m.)
     fn drive_roads(&self, p: Vec2) -> Vec<(DriveGround, f32)> {
         let mut out = Vec::new();
+        // (The junction, how far its middle is, how far that street, how high it is.)
+        let mut junctions: Vec<(NodeId, f32, f32, f32)> = Vec::new();
         let r = 30.0;
         let lift = |h: f32| if self.relief { h } else { 0.0 };
         for sid in self.roads.segments_in_box(p - Vec2::splat(r), p + Vec2::splat(r)) {
@@ -75,27 +80,31 @@ impl World {
             }
             let (a, b) = self.roads.segment_points(sid);
             let (t, q) = crate::geom::project_on_segment(p, a, b);
-            let d = q.distance(p);
+            let (d, height) = (q.distance(p), lift(self.height_on(sid, t, p)));
             if d <= seg.half_width() + ROAD_EDGE {
-                out.push((DriveGround::Road { segment: sid, height: lift(self.road_height(sid, t)) }, d));
+                out.push((DriveGround::Road { segment: sid, height }, d));
             }
-            for (node, end_t) in [(seg.a, 0.0), (seg.b, 1.0)] {
-                let at = self.roads.node(node).pos;
+            for node in [seg.a, seg.b] {
+                let far = self.roads.node(node).pos.distance(p);
                 let radius = self.traffic.net.node_radius.get(node.0 as usize).copied().unwrap_or(0.0).max(seg.half_width());
-                if at.distance(p) <= radius + ROAD_EDGE && !out.iter().any(|(g, _)| matches!(g, DriveGround::Junction { node: n, .. } if *n == node)) {
-                    out.push((DriveGround::Junction { node, height: lift(self.road_height(sid, end_t)) }, at.distance(p)));
+                match junctions.iter_mut().find(|j| j.0 == node) {
+                    Some(j) if d < j.2 => (j.2, j.3) = (d, height),
+                    None if far <= radius + ROAD_EDGE => junctions.push((node, far, d, height)),
+                    _ => {}
                 }
             }
         }
+        out.extend(junctions.into_iter().map(|(node, far, _, height)| (DriveGround::Junction { node, height }, far)));
         out
     }
 
     /// The road under `p` at the level nearest `floor` (within
-    /// `DRIVE_STEP`), if any: a junction before the pieces meeting in it.
+    /// `DRIVE_STEP`), if any: a junction before the pieces meeting in it (none
+    /// where a street just goes on).
     pub fn drive_road_at(&self, p: Vec2, floor: f32) -> Option<DriveGround> {
         self.drive_roads(p)
             .into_iter()
-            .filter(|(g, _)| (g.height() - floor).abs() <= DRIVE_STEP)
+            .filter(|(g, _)| (g.height() - floor).abs() <= DRIVE_STEP && !matches!(g, DriveGround::Junction { node, .. } if self.roads.street_degree(*node) < 3))
             .min_by(|(a, da), (b, db)| {
                 let rank = |g: &DriveGround| if matches!(g, DriveGround::Junction { .. }) { 0 } else { 1 };
                 ((a.height() - floor).abs() + 0.5 * rank(a) as f32 + da * 0.01).total_cmp(&((b.height() - floor).abs() + 0.5 * rank(b) as f32 + db * 0.01))

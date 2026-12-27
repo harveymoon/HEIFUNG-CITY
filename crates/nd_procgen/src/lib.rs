@@ -23,11 +23,17 @@ pub mod detail;
 pub mod props;
 // [r34-trees] The one tree builder.
 pub mod trees;
+// [r46-trees]
+pub mod leaf_outline;
+pub mod tree_models;
+pub mod tree_pictures;
 /// Named heights and decal depths (what stands proud of what).
 pub mod depth;
 pub mod footbridge;
 /// [r42-bridges] Bridges over water, every kind.
 pub mod bridges;
+/// A tracked excavator, in its moving parts.
+pub mod excavator;
 /// Stateless hashes and their salts.
 pub mod hash;
 // [r5-hillside] storeys stepping down the hill under a building
@@ -60,6 +66,8 @@ pub mod preview;
 /// [looks] Low-poly people from a citizen's look.
 pub mod people;
 pub mod people_near;
+/// [r45-people] People near and far: body, clothes, poses.
+pub mod person;
 /// [society] Camps, RVs and overflowing trash.
 pub mod society;
 /// [social] Murals and community gardens.
@@ -88,7 +96,7 @@ pub mod ground_detail;
 #[cfg(test)]
 mod golden_tests;
 
-pub use buildings::transit::bus_stops;
+pub use buildings::transit::{bus_stops, shelter_ground};
 pub use buildings::dirty;
 pub use toll::{toll_booths, TollDraw};
 pub use buildings::rail::{box_number_mesh, container_geometry, freighter_cargo, real_box_geometry, yard_layout, YardLayout, YARD_RUNWAY_Y};
@@ -135,7 +143,7 @@ pub fn install_sim_hooks() {
     nd_sim::world::set_park_layout(yard_parks);
 }
 pub use palette::Palette;
-pub use surface::{Geometry, Lod, ParkedCar, Surface, WashLine};
+pub use surface::{Geometry, LeftBike, Lod, ParkedCar, Surface, WashLine};
 pub use detail::DetailBand;
 pub use terrain::{build_far_ground, build_terrain, flat_height, scatter_nature, terrain_height, TerrainConfig};
 pub use textures::{anti_tiling, mip_chain, texture_set, GROUND_SETS};

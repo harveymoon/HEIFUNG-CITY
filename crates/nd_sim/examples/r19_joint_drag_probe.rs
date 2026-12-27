@@ -90,7 +90,7 @@ fn main() {
         let to = j.at + Vec2::new(dist * 0.6, dist * 0.8);
         let mut w = base.exact_copy();
         let dead_before = dead_ends_near(&w, at, 80.0);
-        w.set_gestures(j.moved(&plan, to), true);
+        w.set_gestures(w.hold(&j).moved(to), true);
         match w.try_implement() {
             Err(e) => {
                 refused += 1;

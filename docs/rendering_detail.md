@@ -14,7 +14,7 @@ prop from the library. Don't add a private fade or a private bike.
 
    | band | drawn to | fades from | what goes in it |
    |---|---|---|---|
-   | (base) | always | | the building mass, lit windows, signs, every glow, trees |
+   | (base) | always | | the building mass, lit windows, signs, every glow (plants are apart: "Trees: models near, their pictures far") |
    | `Mid` | 700 m | 560 m | reads from a few blocks: awnings, cages, tanks, cores' steel, rack rails, laundry-pole frames on megablocks |
    | `Near` | 320 m | 256 m | the grain from the street: AC units, frames, pipes, railings, **every bench, bin and bike**, vacant-lot junk, garden-bed plants, park litter |
    | `Close` | 140 m | 112 m | what says who lives there or what the weather is: the household layer (washing, toys, bikes by the door, pots, grills, trampolines) |
@@ -47,11 +47,16 @@ prop from the library. Don't add a private fade or a private bike.
    The bicycle, the tree family, the bench, the bin, planters and pots, the
    garments and washing runs are built there once. Look differences are
    parameters, not copies:
-   - `bicycle(g, Pose, Bike { frame, scale, fine, cargo })`: the household
-     layer's fine bike (tyre rings, spokes), a rack's coarse one (solid
-     wheels), a child's (scale 0.58), a cargo bike (box in front). Used by
+   - `bicycle(g, Pose, Bike { frame, cargo })`: a rack's coarse bike (open
+     rings, thin tubes), or a cargo bike with a box in front. Used by
      solarpunk racks and the cargo-bike depot, the bike shop, glass-campus
-     racks and the yards.
+     racks. [r45-polish] In the city it goes to `Geometry::bikes` and stands
+     as an entity like those at the sim's racks (`render/bike_racks.rs`).
+     `bicycle_close` is the one riders ride (`person::props::bicycle`), for
+     whatever stands beside someone: parked bikes near the eye and a
+     household's by its door.
+   - `bench`: room for three between the armrests, which stand 0.87 m from
+     the middle (test `the_armrests_leave_room_for_those_beside_them`).
    - `tree(g, w, y, TreeKind, h, canopy, bark, leaf)`: Round, Conifer, Palm,
      Dead, Ball (the dome and capsule looks' clipped tree). `climate_tree`
      picks the kind by climate; parks, grounds, vacant lots, megablock
@@ -66,8 +71,9 @@ prop from the library. Don't add a private fade or a private bike.
      layer hangs it).
 
    **A prop keeps its own band**: a bench, a bin and a bike always go to
-   `Near`, whoever draws them and whatever layer the caller is in; trees
-   stay in the base mesh; planters go where the caller puts them.
+   `Near`, whoever draws them and whatever layer the caller is in; trees are
+   instances of their own ([r46-trees], below); planters go where the caller
+   puts them.
 
 4. **Who owns what.** Architecture-bound fixtures stay in the building
    styles: sills, AC units, awnings, fire escapes, outhouses, the posts and
@@ -94,50 +100,240 @@ prop from the library. Don't add a private fade or a private bike.
 | pass | code | draws | band | how it is batched |
 |---|---|---|---|---|
 | Building detail | `nd_procgen::buildings::*` into `Lod::Mid/Near`; `render/chunk_jobs.rs` | the styles' fixtures, racks, benches, bins | Mid / Near, per detail cell | merged per chunk detail cell and surface |
-| Grounds of odd lots | `buildings/grounds.rs` (in the building's chunk) | garden paths, trees, promenade rails, benches | rails Mid, benches Near, trees base | as building detail |
+| Grounds of odd lots | `buildings/grounds.rs` (in the building's chunk) | garden paths, trees, promenade rails, benches | rails Mid, benches Near, trees their own ([r46-trees]) | as building detail |
 | Household layer | `nd_sim::yards`, `nd_procgen::yards`, `render/yards.rs` | a household's things and its washing on the style's lines | Close | one mesh per look, an entity per thing: Bevy batches each look |
-| Parks | `buildings/park.rs` via `render/lots.rs sync_parks` | lawns, paths, features, trees; benches, bins and litter | benches, bins, litter Near; the rest base | one set of meshes per park |
+| Parks | `buildings/park.rs` via `render/lots.rs sync_parks` | lawns, paths, features, trees; benches, bins and litter | benches, bins, litter Near; trees their own ([r46-trees]); the rest base | one set of meshes per park |
 | Vacant lots | `nd_procgen::vacant` via `render/lots.rs sync_vacant` | dirt, weeds, fences, tagged walls; rubbish, tyres, scrap, the parklet bench and bin | junk, bench, bin Near; the rest base | merged per chunk |
 | Murals and gardens | `nd_procgen::social`, `render/social.rs` | murals (base), garden beds (base), plants and water butt | plants Near | merged per 4-chunk cell |
-| Undercroft | `nd_procgen::undercroft`, `render/undercroft.rs` | market bays under the decks | their Mid/Near layers | one set |
+| Undercroft | `nd_procgen::undercroft`, `render/undercroft.rs` | market bays under the decks, none on a building site (`on_a_site`) | their Mid/Near layers | one set |
 | Skid row | `nd_procgen::society`, `render/society.rs` | camps, RVs, trash | base (see todo) | merged per cell |
-| Street look | `render/street_look.rs` | real lamp lights (nearest the view, 320 m reach), ground light pools, wet roads | lights: own pool by count, not a detail band | |
+| Street look | `render/street_look.rs` | real lamp lights (nearest the view, 320 m reach; [r46-estates] the lamp posts on lots too, dimmer; [r46-boats] the docks' lanterns and the boats' own lamps), ground light pools, wet roads | lights: own pool by count, not a detail band | |
 | Worn paths | `render/foot_wear.rs` | worn-ground masks on soft ground and paving | none (a texture) | a sheet per tile |
-| Vehicles [r17-cars] | `nd_procgen::vehicles` (far) and `vehicle_near.rs` (near); `render/vehicles.rs` `spawn_lod`, `render/car_paint.rs` | every moving, parked, waiting and towed vehicle | its own range: near model within `near_range` (90 m, dithered hand-over over the last 20 %), far model beyond | one mesh per variant and model, one paint material for all bodies: Bevy batches each variant |
+| Vehicles [r17-cars] [r45-cars] | `nd_procgen::vehicles` (far), `vehicle_near*.rs` (near and closest); `render/vehicles.rs`, `render/close_cars.rs`, `render/car_paint.rs` | every moving, parked, waiting and towed vehicle | its own ranges: the closest model within about 34 m (`close_cars::reach`), the near model to 90 m (`near_range`), the far one beyond, cross-faded | one mesh per variant and model, one paint material for all bodies and one for all panes: Bevy batches each variant. Near models are made when the eye comes near one and let go again (`render/near_cars.rs`) |
+| Boats [r46-boats] | `nd_procgen::terrain::boats` (the models), `render/fleet.rs` (one way to draw a boat, its light and who is aboard), `render/ships.rs`, `render/fishing.rs`, `render/boats.rs` | ferries, car ferries, fishing boats and sampans, freighters, private and emergency boats | the whole boat in the base; rails, ropes, seats' slats, small fittings Mid, Near and Close | one set of meshes per look, shared by every boat of that look; an entity per layer |
+| Parked bikes [r45-polish] | `render/bike_racks.rs`; `Geometry::bikes` (those a building has about it) | the racks, the bikes at them, at poles and by doors | the bike its rider rides to about 20 m (`CLOSE`), a coarse one beyond, within the near band | an entity each, one mesh per frame color; those at poles only while the eye is within 360 m (`STAND`), eight more a frame |
 | Bridges over water [r42-bridges] | `nd_procgen::bridges`, `render/landscape.rs works_geometry` | decks, beams, piers and footings, trusses, arches, towers, cables, hangers, bulbs and neon in the base; middle rails, gussets, cross bracing Mid; rail posts, joints, bearings, fenders, ladders, cable clamps Near | base, Mid, Near | cells of about 110 m along each bridge (a band is measured to a mesh's middle) |
 | Rail stations and yards [r41-rail] | `buildings/rail.rs` (r41-industry's file); `street/rail_path.rs` | the island platform (two edges, posts, benches, a glass shelter, name boards, a footbridge with stair towers) where a double line has no room across; yard sidings from `RailLink::yard_siding`; the near track bent around an island (`RoadNetwork.rail_bends`) | base (no detail band: the same as the station's near platform) | in the building's chunk mesh; the track in the street mesh |
-| Forest floor [r42-look] | `nd_procgen::terrain::undergrowth`, `render/undergrowth.rs` | only where crowns close over the ground (`Woods::dense`, by crown size), off the ways and the railway by the trees' own rule (`ground::Corridors`): dark leaf litter; ferns, low shrubs, saplings, fallen leaves | litter to 1,500 m (`LITTER_REACH`); undergrowth to the trees' crossfade (`foliage::fade_at`, 150 m at High), dissolving | litter one blended mesh per 240 m forest tile; undergrowth instances of six shared clump meshes by 60 m cells, no shadows |
+| Forest floor [r42-look] | `nd_procgen::terrain::undergrowth`, `render/undergrowth.rs` | only where crowns close over the ground (`Woods::dense`, by crown size), off the ways and the railway by the trees' own rule (`ground::Corridors`): dark leaf litter; ferns, low shrubs, saplings, fallen leaves | litter to 1,500 m (`LITTER_REACH`); undergrowth to `foliage::fade_at` (150 m at High), dissolving | litter one blended mesh per 240 m forest tile; undergrowth instances of six shared clump meshes by 60 m cells, no shadows |
 
-## People: the near figure [r17-people]
+## People [r45-people]
 
-People have their own two levels, not a `DetailBand`: the far figure
-(`nd_procgen::people`, 150-180 triangles, boxes, one mesh per quantised
-`PersonKey`) everywhere, and within a few dozen metres of the camera the
-near figure (`nd_procgen::people_near`, ~900-1,300 triangles on foot, ~1,700-1,950
-riding): a lofted torso by build, round limbs on a skeleton, hands and
-shoes, a head with a face (eyes, brows, nose, mouth, ears), hair with
-volume by style, clothes by cut (short sleeves, hood, work jacket band,
-suit shirt and tie, flared skirt, long coat) and extras from a hash of the
-seed (shoulder bag, backpack, tote, briefcase, lit phone; an umbrella or
-the hood up in rain or snow; an older stoop). Same skin, hair, colours and
-emissive palette cells as the far figure, so the night trim lights the same
-places.
+People have their own three levels, not a `DetailBand`, and all three are ONE
+body, so nobody changes shape at a handover:
 
-- `render/near_people.rs` lends a pooled near entity (at most `NEAR_CAP`)
-  to each far figure close enough, copying its place, turn and visibility
-  after the lift; the far one gets a `VisibilityRange` starting where the
-  near one's ends, so Bevy dithers the swap (orbit 30-42 m, walk / drive /
-  follow 44-58 m; lent 3 m before the band, kept 10 m past it).
-- The walk is in the near material's vertex shader: each vertex's limb and
-  joints are in UV1 (`rig_aux`), each figure's stride phase and swing in its
-  `MeshTag` (`walk_tag`), advanced by the distance it moved. Riders pedal
-  (a two-bone reach to the pedal). `pose_vertex` is the same motion in Rust
-  for the tests.
-- The near material has its own prepass vertex shader posing the limbs the same way: without depth and motion vectors TAA ghosted the background through the figures.
+| Level | Where | Triangles | Moves |
+|---|---|---|---|
+| closest | to 10-12 m, the 48 nearest | 8,000-11,500, about 8,900 on average, on a bike up to 12,000 (a face, separate fingers, loose locks, linings) | yes |
+| near | to 30-42 m (orbit), 44-58 m (walk, drive, follow), 360 at most | 1,700-3,050, about 2,150 on average, on a bike up to 3,700 | yes |
+| far | everywhere else, one mesh per `PersonKey` | about 180, a rider with the bike up to 500 | walks, pedals and stands in poses all share |
+
+**Where a body comes from.** `tools/people/people.py` (run with `python -I`,
+numpy and Pillow) reads MakeHuman's public-domain body data and writes
+`assets/people/` (Git LFS, 9.8 MB of 10 at most, embedded by the `nd_people` crate; the
+layouts are in `crates/nd_people/src/lib.rs`). A build never needs the source
+folder; `sources.lock.json` pins its version and every file's hash. Everyone is
+a mix of 52 corner bodies (woman or man, baby to old, thin to heavy, slight to
+strong, three kinds of face), and each *part* (`<part>.ndp`, 50 of them) holds
+its shape on all of them, so clothes and hair fit whoever is mixed. Skin is
+only cut where clothes leave it open: no file holds an unclothed body.
+
+- `build [parts | pictures]` (all: 6 minutes), `check` (sizes, budgets, bare
+  skin, holes, linings that show on people who stand or walk, the source's
+  hashes) and `sheet` are the commands. The files are embedded, so do not
+  compile `nd_people` while a build writes them.
+- **Clothes** (`wardrobe.py`, by `cuts.py`): a cut is a field on the source's
+  close suit (sleeve, hem, neck), a `room` that says how far it stands off, how
+  it hangs and folds, and `Hem`s, which turn in and have a thickness and a
+  lining. What is sewn on is in `trims.py`: collars, lapels, a tie, a hood. A
+  face's *band* says what it is of (1 trim, 2 cuffs, 3 a stripe or laces, 5
+  collar, 6 hood, 7 tie); 9 and up is a lining, of the band above 9. Whoever
+  leaves a band out (`Garment::without`) leaves out its lining too.
+- **Hair** (`hair.py`): a shell that follows the strands from where they part
+  to the hairline, loose locks over it, and balls and tails. [r45-polish] Its edge at the
+  forehead is uneven and thins out to skin, its crown is laid in locks, and clipped
+  hair is a shade on the scalp in the picture, not a cap. 15 heads of hair
+  and a beard for the sim's seven styles, and two flat cuts for under a hat
+  (long hair comes out below it; a raised hood has all of it inside), with
+  nothing inside the hats' lines (`CAP`, `BEANIE`). The part of a head that lies
+  well under any hair is a band of its own (`SCALP`), left out where there is
+  some. A hoodie's hood when it is up is here as well: a dome that goes with the
+  head, and cloth from there to the hoodie's neckline that goes more and more
+  with the hoodie, or a bowed head left a gap at the nape. The shade a lowered hood
+  throws on the back is the hood's own band: up, it is gone with it.
+- **Levels.** The near level is thinned out of the closest one, both halves of
+  a face alike (`meshops.decimate(mirror=)`), and lit by the mean normal of all
+  that each of its vertices stands for (`write_part`), or a face became a
+  grimace at the handover; what thinning would spoil has faces of its own
+  (`near_faces`: a cap's visor, glasses). The far level of head, hands, hats
+  and hair is built, not thinned (`far.py`).
+- **Pictures** (`pictures.py`, all drawn by code): a face unrolled, with brows,
+  lashes, beard, blood, lips, lines of age, spots and freckles in twelve
+  channels; folds of cloth, strands, coils and pores.
+- A new cut: a function in `wardrobe.py`, a line in `make()` and in `OUTFITS`
+  (`people.py`), its name in `nd_people`'s `parts!` list, and someone who wears
+  it in `person/wardrobe.rs`.
+
+**How a look is put together** (`nd_procgen::person`, no Bevy):
+
+- `body.rs`: a key's mix and its joints (`Rig`), and one part made into mesh
+  data on it (`add_part`: color with the open sky, or how much hair there is,
+  in its alpha; each vertex's bones, weights and stuff packed into UV1; four
+  numbers of its look in the tangent).
+- `look.rs`: `Look::of(key, face)`: body by age, build and height, sex picked
+  from the seed to go with hair and outfit (for the drawing only, shown
+  nowhere), face sliders and marks from the seed, ten skins, hair as it grows
+  and as it is dyed, and which cut of the sim's style someone has (`hair_cut`).
+- `wardrobe.rs`: `dress` is the one place that says who wears what: the sim's
+  six outfits, each in several cuts, cloths and colors by the person's own
+  word, and what a `Duty` puts on them instead (a site's or a clean-up's vest
+  and helmet, turnout gear, police, medics, cooks, bodyguards, swimwear, a life
+  vest, a team's kit or its fans' shirts). `cloth.rs`: fabric, pattern, what is sewn on, and the one place that
+  turns the 22 favorite colors into dyed cloth (`dyed`; `accent` for what is
+  small and may be loud). Tests keep a crowd from being confetti, and black
+  cloth from being darker than real black cloth, which is a hole in the picture.
+- `props.rs`: bags, phone, umbrella and bike, made on the same bones; straps
+  are laid on the clothes as they are worn, pulled tight, and never over what
+  is on the head.
+- `pose.rs`: 29 bones, seven more for what is carried or ridden, and everything a body does (`Doing`: walk or stand with
+  the weight on one leg and look about, phone, talk, bench, ground, ride,
+  steering wheel, a hose, a panel, a cab's levers, lying, swimming, cheering, on
+  one knee, astride a saddle; plus an umbrella or a bag in hand). A `Stance` in
+  the key is one of these for good. `bones(rig, act)` gives
+  dual quaternions, `between` blends from one thing to the next. Hands keep
+  clear of the clothes by how far they stand out (`Girth`); in a skirt one sits
+  with the knees together, and what a sitter wears lies flat on the seat
+  (`press`). What hangs around both legs (a coat, a dress, a skirt) goes with neither
+  thigh alone: `look.rs hang` gives its front to the one that leads and its back to the
+  one that trails (`pose::LEAD`, `pose::TAIL`), at every step anew, so no leg comes out
+  through a back hem (test `a_hem_goes_with_both_legs`). And hair that hangs down
+  behind lies on what is worn: `look.rs lay` looks at both from behind, centimeter by
+  centimeter (`Behind`), and moves the hair out over a coat, its collar or a lowered hood.
+  There the back holds it, and it sees as much of the sky as the back does; the hair above
+  and beside goes along less and less (`Behind::hand_on`), so a lock bends and does not
+  break when the head turns, and under a hat nothing moves (test
+  `long_hair_lies_on_what_they_wear`; drawn on the bare body it was inside anything thicker
+  than a T-shirt, came out of its back again, and had the shade of the inside of a coat).
+  `person::posed(key, level, act)` bakes a pose into a plain mesh: a
+  driver is
+  `posed(&key, Level::Near, &Act { doing: Doing::Drive(wheel), ..default() })`
+  with the hips at the origin, and whoever rides astride (a motorcycle, a
+  scooter, a jet ski) `Doing::Astride(Saddle)`: where grips and pegs are. The far
+  figure is the same thing at `Level::Far`
+  (`people::person_mesh`; on their feet `people::far_figure`, see "Far off").
+
+**The surface** (`render/people_surface.wgsl`). Weave, knit, denim, twill,
+wool, sweatshirt cloth and leather are eight CC0 sets (`tools/textures`,
+`cloth_*`), one texture array for everyone; patterns, prints, seams, pockets,
+buttons and zippers are drawn by the shader, none finer than a pixel. Cloth has
+a soft edge light and no shine of its own but on leather, satin and down
+jackets. Skin is redder in its hollows and where light wanes, and pale skin is
+deeper where the sun falls square on it, or it washes out; lips are redder than
+pale skin and more of a plum on deep skin. Pores, brows and stubble are in the
+pictures. What a face has of them comes as numbers of a few bits each in its vertices'
+tangents: keep them small (test `a_look_is_told_in_small_numbers`), because a
+triangle's corners are run together in 32 bits and a number of 23 bits came out one
+off here and there, which put another face's beard in single pixels.
+Eyes are drawn from texture coordinates. Hair
+shines in a band across its strands; at the closest level it is left out strand
+by strand toward its edge (that material may discard, and the prepass leaves
+out the same strands), at the near level it thins out to skin. Only real lights
+glow: a phone, lit trim on a few of the young, both by night.
+
+**In the game.** `render/near_people.rs` lends pooled entities to whoever is
+close, copies the far figure's place, turn and visibility after the lift, and
+keeps what each one does (the stride by the distance moved, so feet keep to
+the ground; two who stand close and face each other talk; a paused city holds
+everyone in mid-step). A look is put together on the task pool, never in a
+frame, and shared by all who look alike; until it is there its figure stays a
+level further. The levels cross-fade (`VisibilityRange`).
+`render/people_rig.rs` is the material: every frame the bones of all lent
+figures go into one storage buffer (this frame's and the last one's, 1 KB per
+figure each), a figure's `MeshTag` says which are its own, and one vertex
+function blends them in the main pass and in the prepass, with last frame's
+bones for the motion vectors: without those TAA blended the street through
+people. The pose rules are in Rust only, so tests, far figures, drivers and the
+game cannot drift apart. (The meshes have tangents, so the engine does not turn
+the normals of back faces: the surface shader does, but for hair.)
+
+**Far off** [r45-walk]. Past the near figures nobody has bones of their own:
+who sits, lies or rides is posed for good, and those on their feet, who used to
+slide along in half a step, share ready-made poses. `person::gait` makes a
+table once: a stride in 64 (one every 2 cm) and 8 ways to stand for each of 16
+bodies (a man's and a woman's at six ages of children, grown up and old); the
+trunk, legs and feet of everyone are within 3.5 cm of their own pose, about a
+pixel where near figures end. The far mesh of someone on their feet keeps its rig
+channel (`people::far_figure`), and `render/far_walk.rs` draws it with the near
+figures' vertex shader over the table instead of a frame's bones, on a plain
+`StandardMaterial` surface. All the CPU does per figure and frame is one number, the
+`MeshTag`: the pose for the way it has come (`walk_on`, at most two strides a second,
+so nobody whirls at 16x; a paused city holds its step) or its way to stand. A near
+figure starts in the far one's step and hands it back (`Gait::phase`). In heat
+vision and the focus views they walk on (`swap.rs`).
+[r45-polish] Riders share a table of their own: one turn of the pedals in 32
+(`gait::TURNS`), and the far bike's cranks turn with the feet (tests
+`a_far_rider_pedals`, `a_far_riders_feet_go_around`). The far figure wears
+the same dyed cloths as the near one and gives no light of its own, so from above
+people are not bright dots.
+
+**In the rain** [r45-polish] (`people_near::near_extras`). Three in four on foot put
+an umbrella up (a dozen cloths, `props::umbrella_cloth`), most in a hoodie its hood,
+on a bike too, and whoever has neither hunches and hurries (`Act::wet`). A walker far
+off has the same umbrella (`people.rs far_umbrella`): it is over the head, or in the
+poses without one drawn to nothing (test `a_far_umbrella_is_over_the_head_or_gone`).
+Its shaft goes up past the right eye whatever the size of the body under the head
+(`pose::umbrella_grip`, test `an_umbrellas_shaft_goes_up_beside_the_face`).
+
+**Everyone else.** Nobody drawn is another kind of figure. Who is out as a
+citizen is drawn by `citizens.rs`, dressed for what they do there (`duty_of`,
+`Crowd::duties`: site and clean-up crews, crane operators, cooks, bathers), and
+stands where they work (`Crowd::spots`, `Crowd::floors`: a metro's platform in
+the Underground view; whoever has the middle seat of a beach spot with a lounger
+lies on it, `shore::spread_at`). A building site's crew has footholds measured on
+the site as it is drawn (`construction.rs` `foothold`: level ground or the deck
+being worked, open sky, room all around), one for each; whoever is left over is
+at work inside, and before a site is drawn all are. All others are an entity with a
+`stand_ins::Someone` (a key, a size, a seed, walking or not, hidden or not)
+placed by its `Transform`; `stand_ins::sync_stand_ins` gives them their far
+figures and puts them among the near figures' candidates. They are:
+
+| Who | Known by |
+|---|---|
+| visitors | `render/districts.rs`, one each |
+| fans, players, swimmers, dealers, wreckers: whoever a building has about it | `nd_procgen::people::StandIn` in `Geometry::people` (`chunk_jobs.rs`) or `services::GameRig` (`render/games.rs`: people come and go with the game) |
+| towels nobody real lies on | `render/beach_crowd.rs` |
+| firefighters | `fire_scene::EngineScene::figures`: the hose line ends in their hands (`pose::hose`) |
+| police and medics out of their units | `fire_scene::crews_on_foot`: medics kneel by whoever lies hurt on the street, police stand by their car |
+| bodyguards | `render/convoys.rs` |
+| passengers, crews and deckhands on ferries and fishing boats | `render/fleet.rs` `Who`: residents and visitors by name, the rest by their number on this sailing |
+| whoever is out in their own boat | `render/boats.rs`: the owner at the wheel, family on the seats |
+
+They have 512 looks to themselves (`StandIns`), so a rush hour cannot leave a
+fire without its crew. A stadium's crowd is lit at night by its floodlights
+(one spot light over the pitch while a game is on, `GameRig::light`); the grass
+is the stadium's own and takes that light, and by day the players' shadows.
+
+- The pipelines for people are made with the city's, behind the load card: one
+  figure of each level with no size is always at the eye (`near_people::warm_up`).
+  Without it the first to come near were holes in the picture for a second or two.
+- Far looks: a tick of a rush hour brings dozens of new ones. The nearest have
+  first claim on the cache's 1,024 places (`FigureCache::claim`); those that got
+  one and are missing are built together, side by side on the compute pool
+  (`PeopleRender::prepare`), about 40 µs of work each.
+- Someone selected or in the spotlight keeps their look and is lit from within
+  in the far figures' glow color, brightest at the edges (`PeopleRig::params`).
 - In a tight crowd only one umbrella in 0.8 m stays up (by seed rank, with hysteresis): `spread_umbrellas`.
 - Off with `ND_NEAR_PEOPLE=0`, `ND_PLAIN_PEOPLE=1`, and in the stand-in views
-  (heat, focus, ghost); the selected and spotlit keep their far figure.
-- `status.render.people.near`: drawn, triangles, lent, meshes cached, built.
+  (heat, focus, ghost).
+- `status.render.people.near`: drawn, closest, triangles, lent, meshes cached, built.
+- Pictures without the game, as the game draws them (its material, lights and
+  anti-aliasing): `cargo build -p nd_app --profile fast --features probes
+  --example people_stage`, then from the worktree
+  `people_stage <out.png> crowd|faces|styles|ages|outfits|sits|duties|stances|walk|<one look> [hour] [near] [n= from= rain=1 outfit= style= woman= years= carry= ...]`;
+  hour + 100 is shade, + 200 overcast. It reads the shader from the source, so a
+  change to it needs no build.
+- Plain shapes and poses: `cargo build -p nd_procgen --features probes
+  --example people_sheet`, `people_sheet <out.bin> walk|doing|crowd|ages|faces|far|bike`,
+  then `python -I tools/people/sheet.py <out.bin> <out.png>`.
 
 ## Measuring
 
@@ -145,63 +341,274 @@ places.
 detail generated and within its band now), `visible_meshes` and
 `visible_detail_meshes` (mesh entities the camera drew last frame, before
 Bevy's batching, and those under a band) and `yards` (household things
-placed), `vehicles` [r17-cars] (vehicle models drawn: the near detail
-step, far and near entities, their triangles and the distinct meshes
-among them). `yards` (remote) gives the household layer's reach, fade and eye
+placed), `vehicles` [r17-cars] (vehicle models drawn: far, near and closest
+entities, their triangles and the distinct meshes among them). `yards` (remote) gives the household layer's reach, fade and eye
 limit.
 
 Before/after numbers for the unification are in the r13-detail report
 (todo.md, "Unify the close-up detail passes").
 
-## Vehicles [r17-cars]
+## Vehicles [r17-cars] [r45-cars]
 
-Every vehicle variant has two models built once and shared:
+Every vehicle variant (`vehicles::variant_key`) has three models, built
+once and shared:
 
-- **far** (`vehicles.rs`): the side silhouette extruded across the width,
-  at most `TRI_BUDGET` (600) triangles; drawn beyond the hand-over;
-- **near** (`vehicle_near.rs`, `NearDetail` steps 1-4): cars lofted from
-  cross-sections (tumblehome, crowned roof and bonnet, rounded nose and tail,
-  arches with flares, crisp shoulder and window lines), turned tyres with
-  rims, spokes or hubcaps and brake discs, door and shut lines, handles,
-  mirrors, wipers, grilles, shaped lamp clusters, plates, exhausts; lorries,
-  vans and bikes get the wheels, mirrors, grilles and plates. The step is
-  `ND_CAR_DETAIL` (default `NEAR_STEP_DEFAULT` in `render/vehicles.rs`);
-  the hand-over distance `ND_CAR_NEAR_M` (default 90 m).
+- **far** (`vehicles.rs`): the side silhouette extruded across the width, on
+  round wheels, at most `TRI_BUDGET` (600) triangles; drawn beyond 90 m
+  (`near_range`; `ND_CAR_NEAR_M` overrides it);
+- **near** (`NearDetail::Near`): 5,000 to 12,000 triangles, from about 34 m
+  to the far model;
+- **closest** (`NearDetail::Close`): 45,000 to 58,000 for a car, up to
+  120,000 for the articulated bus; only beside the camera.
 
-The near model is a child of the far one's entity, so whatever hides,
-moves, lifts or removes a car takes both. The player's own car (drive mode)
-is always the near model. Both models carry per-vertex part tags for the
-**car paint** (`render/car_paint.rs`): paint finishes (solid, gloss,
-metallic flakes, pearl, matte wrap, worn), glass, chrome, tyres, trim,
-alloy; dirt low on the body by wear and class; a water film and beads in
-rain (and on melting snow); the street's neon reflected in glossy parts
-after dark (`ND_CAR_NEON` scales it). The heat, focus and ghost views swap
-the paint for a stand-in copy with the effects off (`swap.rs`).
+Near and closest are the same drawing at two grids. The body is a smooth
+solid (`vehicle_near_skin.rs`), and every panel, window, lamp and grille is
+an outline pressed onto it, so its normals are the solid's and reflections
+run on over the gaps. An outline must not cross itself, or the metal comes
+out torn (test `no_panels_outline_crosses_itself`, over every body). A wheel
+stands in a closed box: `well_ring` around the opening `arch_line` cuts,
+a wall behind it, `clear_wells` for whatever of the cabin would stand in it
+(tests `nobody_sees_through_a_wheel_arch`, `nothing_stands_in_a_wheel`: add a
+body and they look at it from the sidewalk). Closest, the gaps have rolled edges, lamps are bowls
+with lenses under a cover, and the windows are holes with clear panes over
+a cabin (`vehicle_near_cabin.rs`: seats, dashboard, wheel, door panels, trim
+by class). Faces are drawn from one side only, so whatever a window lets you
+look at needs a face toward you: a cabin has to be lined all around, and its
+parts have to end inside the metal and the glass (test
+`a_cabin_is_closed_and_stays_inside` looks into every body from nine places).
+The other files: `form` (a car's shape), `car`, `face` (four
+fronts and four backs, picked from the variant), `cab` (vans, trucks' cabs,
+box bodies: `Shell`), `bus`, `heavy` (chassis, box, tank), `works`, `loads`,
+`kitchen`, `service` (police car, ambulance, fire engine), `air` (the sidewalk
+robot, the police and rescue helicopters, the air taxi), `wedge` (the
+angular pickup), `rims`, `marks` (signs, light bars), `kit` (what a tuned or
+worn car wears). `Service` liveries exist for drawing only: no car in the
+sim has one.
 
-## Vehicles, round 18 [r18-detail]
+**The closest models** (`render/close_cars.rs`) are lent to the vehicles
+within reach of the eye (34 m at High, 20 m at Medium, 14 m at Low, measured to the
+nearest end of the body, so an 18 m bus is not half dark when its tail is beside you), built
+beside the frame as a car comes near, at most 28 at once (in a jam the reach
+shrinks to that many). Only what is in the picture or just beside it gets one,
+and nothing in a tunnel under the street (`near_eye`); behind you they are
+taken back, but stay built for when you turn. The near model's own range
+starts where the closest one's ends, so Bevy dithers the swap, and the panes
+grow opaque toward it. Every part of a vehicle goes to the graphics card
+welded (`MeshData::weld`, `mesh_util::vehicle_mesh`): corners that are alike
+in all that is drawn are one, which halves those of trucks and buses. Panes
+are a mesh of their own in a second copy of the paint (premultiplied, no depth
+written), one mesh for all of a car's glass drawn outer side only, so windows
+never sort against each other within a car. That paint is in the picture from
+the start, on a triangle without area (`ready_the_glass`): Bevy builds a
+pipeline when something is first drawn with it and leaves that out until then,
+and the first cars you came to stood without glass for seconds. Now the load
+card waits for it. In the sun's shadow maps a light body stands in for each:
+the near model with its windows and lamps open (`vehicles::shade_of`), on a
+layer only the sun looks at (`depth::sun_only`) and drawn from both sides, or
+the sun that comes in at a window would leave through the inside of the door
+across. A shadow map shows nothing finer, and every cascade draws its casters
+once more (test `a_light_body_throws_the_shadow_of_the_closest_model`).
+Status: `render.vehicles.close` and `close_triangles`. Cost on an RTX A4500
+(High, 1600 x 900, a Hong Kong jam with 27 of them in view): 1.1 ms in the
+passes Bevy times, about 1.5 ms of a GPU frame of 10.3 with the sun's shadow
+maps.
 
+**People aboard** (`close_cars::Aboard`): the citizen the sim has at the
+wheel, then its passengers (a cab's rider while the meter runs, a bus's
+passengers, a unit's crew in uniform until it is out on scene), in the cabin's
+seats (`VehicleMesh::seats`) as the near figure, a driver's hands on the wheel,
+anyone else's in their lap (`nd_procgen::person::seated`); a driver nobody is
+named for is a plain person picked from the vehicle's id. Parked cars are
+empty. Each is posed for good and built beside the frames, and drawn in the
+near figures' own material with bones that do nothing (`people_rig::STILL`),
+without its glow and a little darker (`people_rig::Pictures::indoors`): the
+light strips on clothes outshone the street behind a car's window.
+
+**Riders** (`close_cars::Place::On`, `nd_procgen::person::astride`): the closest
+model of a motorcycle or scooter has nobody painted on it, but says where one
+sits (`VehicleMesh::astride`: seat, grips, pegs or footboard, how far they lean,
+what the bike goes with). The citizen riding it takes that place as a figure of
+their own height and build, moved forward on the seat until hands and feet reach,
+in what one wears on it (`Look::rider`): a full-face helmet in the bike's paint
+(`props::helmet`, four designs), gloves, a padded riding jacket, leathers on a
+cruiser, a street jacket over their own pants and shoes on a scooter. They are
+drawn in the street's light, not the cabin's, and throw their own shadow; the
+bike's light body is that of its empty twin. A bike gets its closest model only
+once its rider's mesh is ready, so nobody is ever missing from a saddle. Test:
+`a_rider_sits_on_every_bike` puts sitters of every size on every kind.
+
+**The board of a bus** (`VehicleMesh::board`, `close_cars::line_of`), behind
+its windshield, shows the line it drives by its name in the Lines window, NOT
+IN SERVICE on the way to the depot, and nothing when it is parked. A name too
+long for letters one can read goes in parts, three seconds each
+(`Board::pages`): "Static Gardens - Jade Terraces" says STATIC GARDENS, then
+JADE TERRACES.
+
+**Switched lamps** (`render/switch_lamps.rs`): a body has its roof sign or
+warning lamps dark; their shining selves are meshes of their own
+(`VehicleMesh::switched`) that hang on it and are shown while the sim says so:
+a free cab's sign; the two halves of the lamps of a unit on a call, of the
+police car ahead of a convoy, of a truck out to a wreck, by turns. A crashed
+vehicle blinks its turn signals: `VehicleMesh::hazards` puts one at the outer
+corner of each head and tail lamp of whatever body it is, and `stunts.rs`
+hangs them on it. The smoke of a wreck's hood and of a takeover's tires is a
+handful of soft puffs with the steam's texture (`stunts::Smoke`).
+
+**Fire, smoke and water** [r45-fire] (`render/flames.rs`, `flames.wgsl`).
+Whoever has something burning puts it on the `Stage` each frame: burning
+buildings and boats (`emergency.rs`, `Stage::blaze`), a tower's floors, the
+hoses' water and the mist where it lands (`fire_scene.rs`), campfires and
+brush fires (`wild.rs`). `play` draws what is on it with one material on cards
+that turn to the eye, and gives up to ten of them a light.
+A building burns on its highest roof as it is drawn, all of it at the worst
+(`fire_scene::Roof`: the smallest box around that roof, found in the building's
+mesh when it is made), and the ladder and the hoses reach for the nearest edge
+of it. Until it has been drawn, the middle of its lot stands in.
+
+- *Flames* play a film of burning gas: 64 pictures of a small fluid simulation
+  (`tools/fire/flames.py`; the file keeps how hot the gas is and how much it
+  covers, the shader makes the color). A fire is 5 to 36 tongues by its size,
+  each from its own place in the film, at the pace of its size (a campfire
+  flickers, a burning roof rolls). Between two pictures the gas goes on upward,
+  so slow ones do not step. Sparks fly over large ones.
+- *Smoke* is 9, 17 or 28 puffs (Low, Medium, High) that grow and thin out as
+  they rise and drift with the wind: four puffs at sixteen ages
+  (`tools/fire/smoke.py`), stored as how much each covers and how much light
+  comes in from its sides. So the sun lights the side toward it, the sky the
+  top and the fire the foot, at every hour. `Smoke::white` runs from black
+  smoke to steam; a fire under the hoses smokes less and steams more.
+- *Water* is three crossed sheets along its arc: a rope of threads two fingers
+  thick at the nozzle, then torn into streaks and drops, with a white puff
+  where it lands.
+- *The crew* points its branch pipe where the water goes [r45-crew]: the pipe
+  tilts in steps of 15 degrees (`people::Tilt`, part of the stance, so each
+  tilt is a figure of its own), and `fire_scene::throw` takes the lowest one
+  whose arc carries. The higher the roof, the further along the sidewalk the
+  crew stands (`CREW_OFF_ENGINE` and more), so the pipe need not point
+  straight up; the hose falls out of the engine's panel and lies clear of it
+  in one flat bend.
+- *The outriggers* [r45-polish] go out as far as there is room on each side
+  (`fire_scene::outrigger_slides`): all the way over the road, on the curb side
+  to the edge of the street and no farther, as crews do there. So nobody walks
+  through one and none stands in a tree's planter (test
+  `an_engine_short_jacks_at_the_curb`).
+- *Whoever lies hurt* on the street lies to the curb side of where it
+  happened, as far out as it takes to be clear of every vehicle that stands
+  there (`fire_scene::thrown_clear`): a wreck is pushed to the road's edge, and
+  used to stand on them (test `nobody_lies_under_a_wreck`).
+- All of it hangs still while the game is paused, takes fog, and gives way
+  softly where it meets something solid (not on Low: no depth picture).
+- The pictures are in `assets/fire` (5.6 MB, Git LFS): a `.reel` is one DDS
+  file per picture, one after the other, made by us (no outside source).
+
+The nearer models hang on the far one's entity, so whatever hides, moves,
+lifts or removes a car takes all of them, and in the stand-in views (heat,
+focus, ghost) they count as that car (`swap.rs`).
+
+All models carry per-vertex part tags for the **car paint**
+(`render/car_paint.rs`): paint finishes (solid, gloss, metallic flakes, pearl,
+matte wrap, worn), glass, chrome, tires, trim, alloy, cloth, leather, lens
+covers, license plates (each vehicle's own number, `close_cars::Number`, on its near
+model too); dirt low on the body by wear and class; a water film
+and beads in rain (and on melting snow). Rust is a patch of the body's own
+paint that the shader eats out from the middle, so it has to lie on that
+paint: `kit::rust` puts it on a car's arches and door bottoms, and
+`B::wear_marks` asks for it on a wall, where `kit::weather` finds metal in the
+wall's color once the body stands (test
+`rust_lies_on_paint_of_its_own_color`). Glossy parts also **mirror the
+street**: the shader follows the mirrored ray through a map of the ground
+around the eye (`render/street_mirror.rs`: 256 x 256 cells of 1 m, each with
+the height of its top and the color of the wall under it, read from the far
+cells' simplified houses and repainted beside the frame as the eye moves), so
+a car shows the houses beside it with rows of windows, the road low on its
+doors and the strip of sky over the roofs. A second map has the wall that
+stands in each cell (`Wall`: the way it faces, where it stands, where it
+begins and how wide it is): the ray is met by that wall as it is built, and
+windows and signs are measured from its own end. Never measure them by a
+direction the shader worked out from the heights: a hair's turn of it, a
+kilometer from the middle of the map, is meters along the wall, and the
+windows race over a door in zebra stripes (test
+`houses_hold_still_in_a_door_far_from_the_middle_of_the_map`, which runs the
+shader itself on Windows' software renderer). Where no wall is (a steep bank of
+grass, a hedge) nothing has windows. The wall's color is run together from the
+house's cells around there (`wall_color`). Under TAA each frame looks from a
+slightly different place, which melts the map's squares into each other (the
+two parts of the jitter must step on by amounts of their own, or a net stays
+in the picture: test `a_look_wanders_over_all_of_a_square`; within 20 m of the
+eye it takes two looks a frame, within 9 m four); on Low, without it, the map
+is read between its cells (`MELTS` in the shader). After dark the windows in
+those walls are lit, the lamps' pools lie on the mirrored road, and neon signs
+stand on the walls where the city has neon (letters in a frame, their color by
+the place; `ND_CAR_NEON` scales them); a wet road adds a soft light of the
+same colors. [r45-polish] Only as far as lit signs are really near: the coarse map of
+the street's light (below) says how much of a neon street it is, for panels, glass and
+door mirrors alike, and an empty highway has none (test
+`neon_lies_in_the_road_only_by_lit_signs`). Rain drops are laid on a body as seen
+from above, from the side or from its end, whichever shows that side of it best
+(`laid`; test `drops_are_drops_on_every_side_of_a_body`). The heat, focus and ghost views swap the paint for a stand-in
+copy with the effects off.
+
+**Near models on demand** [r45-polish] (`render/near_cars.rs`). A near model is
+about a megabyte on the graphics card, and a big city has some 500 looks. A vehicle is
+spawned as its far meshes, each knowing what it is up close (`close_cars::CloseUp`);
+the near meshes are hung on it when the eye is within 1.3 times the near range and
+taken off past 1.5 times, and a look nobody has been near for 150 s goes
+(`HANG`, `KEEP`, `LET_GO`). `render.vehicles.looks` in the status counts those
+held. A near mesh casts a shadow from its first frame if the far one did (left to
+`far_lod::mover_shadows`, it had none for up to eight). A far mesh alone is drawn at any distance by a visibility range as well: change a
+range, never take one away. Bevy decides whether a mesh dithers when it is given its
+pipeline, and one whose range goes while it is in the picture may stay invisible with
+only its shadow left (people did after a pause, `near_people::alone_range`).
+
+**Built beside the frame.** A variant nobody has seen yet takes 15 ms to
+build near and about 90 ms closest. `VehicleRender::ready` starts that
+and says no until it is done; every system that spawns
+vehicles in the city asks it first and looks again next frame. The player's car and
+`vehicle_show` build theirs at once. Whatever stands right before the eye, vehicles
+and people at their near and closest levels, is built through
+`first_build::near_job`, on threads of its own: behind the ground and the far cells
+that a camera jump asks of `first_build::pool()`, cars beside the camera stayed
+blocks for over three seconds on a busy machine. During the first build the loading
+card waits for all of them.
+
+**Parts lent late.** Bevy 0.19 tells entities in its list of moved trees
+apart by index only, so a part hung on a car in the frame in which another
+entity gave back that index can stay at the world's origin for good if the
+car stands still. `render/fresh_children.rs` marks every parent that gets a
+child, for the whole game; keep it until the engine compares the generation.
+A part hung on a car that is taken down in the same frame (another city is loaded)
+would lie at the origin without a parent: hang it with `fresh_children::spawn_on`,
+unless whoever hangs it keeps a list and takes it down itself (`near_cars`,
+`close_cars`).
+
+- **On a slope** [r45-cars]. A vehicle stands on both axles (`lift::stance`:
+  the heights under the front and the rear axle of its `Gear` give the height
+  of its middle and its pitch), on the road, parked, on a unit's beat. Drawn
+  level it had one end's tires 7 cm in the road on a 5 % grade. Whatever stands
+  (`Grounded`) carries its axles as `lift::OnWheels`. What is left at a curb (parked
+  cars, cabs at their ranks, food trucks) carries the street it stands on as
+  `lift::AtCurb` [r46-fix] and is as high as that: where another street crosses over
+  it, the drawn ground is the upper one's, and they stood on the bridge.
 - **Turning wheels.** A near model's road wheels are built apart from its
-  body (`VehicleMesh::wheels`: each wheel's axle centre, radius, whether it
+  body (`VehicleMesh::wheels`: each wheel's axle center, radius, whether it
   steers, and one of `wheel_meshes`, shared where alike). Vehicles on the
-  road wear the body without them (`spawn_body_rolling`) and
+  road, and the player's car, wear the body without them (`spawn_road`) and
   `render/vehicles.rs roll_wheels` lends wheel entities (children of the
-  far body, near range) to the ones within the near range plus 15 m of the
+  body, near range) to the ones within the near range plus 15 m of the
   camera (dropped at plus 40 m): they spin by the distance driven along the
-  nose (backwards when reversing) and the front axle steers by the turn
-  rate (`atan(wheelbase * dyaw / ds)`, held to 0.6 rad, eased). Everything
-  that stands still (kerb parking, cab ranks, food trucks, lot cars, stunts)
-  wears `body_with_wheels`. Bikes keep their wheels in the body.
-- **Lorries, vans and buses near** (`vehicle_near_heavy.rs`): cabs get
-  windscreen pillars and rubber, wipers, a visor, roof marker lamps, door
-  shut lines, window rubber, handles, steps and grab rails, a bumper with
-  fog lamps, wheel arches and air horns; the chassis side guards, fuel and
-  air tanks, a battery box, mudguards and flaps, a rear under-run bar and
-  lamp clusters; box bodies corner posts, rails, seams, rear doors with lock
-  bars and hinges, marker lamps; tankers dished ends, rings, a ladder, a
-  hand rail and valves; flatbeds stake pockets and a headboard; buses window
-  pillars, glass doors on the right (+z), arches, bumpers, mirrors, a roof
-  air-conditioning pod and engine louvres. Near budgets: twice the step's
-  for bodies over 5 m (`NearDetail::budget_for`).
+  nose (backwards when reversing) and the front axle steers, held to
+  0.5 rad (`vehicle_pose::LOCK`). Everything that stands still (curb
+  parking, cab ranks, food trucks, lot cars, stunts) wears the body with its
+  wheels on.
+- **Machines at work** [r45-polish]. The excavator of the clean-ups and the
+  one that takes a building down are one drawing (`nd_procgen::excavator`):
+  undercarriage, cab, boom and arm. At a clean-up it digs (`dig_pose`), at a
+  demolition it stands (`excavator::stand`) with its bucket on the ground or its
+  jaws at the wall (`Arm`; tests `the_bucket_rests_on_the_ground`,
+  `the_jaws_reach_the_wall_and_stop_there`).
+- **Underglow** shines on the road at two fifths of what the palette's neon
+  gives (`nd_procgen::vehicles`, `underglow`): at full strength it was a searchlight under
+  the car.
 - **Lot cars.** `draw_parked` leaves a car in `Geometry::parked` (not the
   mesh) when the geometry is `live_parked` (the city sets
   `Extras::live_parked`); the chunk spawns each as a `LotCar` entity
@@ -217,8 +624,8 @@ the paint for a stand-in copy with the effects off (`swap.rs`).
   its middle along the path's tangent: the front axle runs along the sim's
   path (`Car::pose_at`) and the rear axle is dragged after it in short
   steps (it can only roll along the body), so the back swings in through a
-  turn; the front wheels point the way the front axle moves (`Follow::steer`,
-  held to a 0.65 rad lock), which `roll_wheels` now uses. Each variant's
+  turn; the front wheels point the way the front axle moves (`Follow::steer`),
+  which `roll_wheels` uses. Each variant's
   axles come from where its wheels were drawn (`VehicleMesh::gear`: the
   front group's and the rear group's middles). An articulated lorry and
   the 18 m bus are cut at their joint (`Gear::joint`, the trailer's vertex
@@ -233,7 +640,7 @@ the paint for a stand-in copy with the effects off (`swap.rs`).
   turn (`tan(lean) = v^2 k / g` from the steer angle). Other code that
   reads `body_pose_at` (selection outlines, the chase camera) still uses
   the sim's pose, at most about a metre off in a tight turn.
-- **Motorcycles and scooters** [r31-vehicles] (`vehicles_bikes.rs`). Seven
+- **Motorcycles and scooters** [r31-vehicles] [r45-cars] (`vehicles_bikes.rs`). Eight
   kinds, picked from the model's class, paint, wear, tuning and livery (all
   in the variant key, no sim field: `bike_kind`): a `Motorcycle` is a sport
   bike (faired, twin slit lamps, neon fairing strips; every tuned bike), a
@@ -244,16 +651,122 @@ the paint for a stand-in copy with the effects off (`swap.rs`).
   fleet livery: top box with the fleet's lit sign on three sides, the
   rider in the fleet's helmet and jacket, a phone on the bars), a classic
   Vespa-style scooter (curved apron, cowls, tan seat, chrome) or an
-  electric moped (neon halo lamp and side strips, no exhaust). Each sits on
+  electric moped (neon halo lamp and side strips, no exhaust). The gangs'
+  `AkiraBike` is a low rider: feet forward between the wheels, a nose and a
+  tail over them, a line of light along the sills. Each sits on
   its real wheel sizes, wheelbase and seat and bar heights (sources in the
   file's header). Lamps (headlamp, tail lamp, four indicators) are in the
-  lights mesh, so they glow at night. The rider is lofted like the near
+  lights mesh, so they glow at night. Up close the rider is a real figure
+  (see "Riders" above); on the near and the far model they are part of the
+  bike's mesh, lofted like the near
   people: a torso through rings, tapered limbs bent to the grips and pegs
   (two-bone), boots, gloves near, a full-face helmet with a dark visor and
   a reflective or neon stripe, sitting crouched, upright or laid back by
   kind. Far models stay under 600 triangles; the near model's wheels are
   apart (`VehicleMesh::wheels`), so they spin and the front one steers, and
-  the renderer leans the bike into turns (`vehicle_pose`).
+  the renderer leans the bike into turns (`vehicle_pose`). Parked, a bike has nobody in the
+  saddle and stands on its center stand (`vehicles::standing`: 1 in the
+  model's `boxed`, as for a food truck's open hatch).
+
+## Boats [r46-boats]
+
+**Which look.** A ferry looks like the district the first terminal of its
+line stands in, a fishing boat like its port's. The rule is in the simulation
+and knows nothing of boats: `nd_sim::livery::Livery::of_look` turns a
+district's `Look` into one of nine families, `Livery::paint` holds the
+family's colors, and `Districts::livery_at` asks for a place (a dock within
+100 m of a district's cells stands in it). Whatever else is to be dressed by
+the district of its depot asks there too. A player can pick another look on
+the dock's card or with `dock_boats` (`Port::livery`; none: like the
+district). A boat's look is read again only while it lies at a quay
+(`fleet::wears`), so nothing changes out on the water.
+
+| Family | Districts | Ferry | Fishing boat |
+|---|---|---|---|
+| Kowloon | Kowloon, Lantern | double-ended, two open decks, a wheelhouse at each end, one funnel, green under white, let-down canvas | a wooden junk with a high stern, and sampans about the quay |
+| Harbor | Harbor pastel, Tourist, Suburban, Garden | small, planked, pointed at both ends, everyone on one open deck under a striped awning | wooden |
+| Steam | Historic, Brick and steel | a narrow riveted hull, paddle boxes, a long saloon under a promenade deck, a tall thin funnel | steam drifter |
+| Empire | Empire | broad and blunt at both ends, heavy guards and rope fenders, a pilothouse over each end, one fat stack | steam drifter |
+| Glass | Tech campus, Glass campus, Capsule, Skyline luxe | a catamaran, one long glass cabin with a swept nose, the bridge a pod on its roof | steel |
+| Solar | Solarpunk, Eco | a broad timber punt under one flat roof of solar cells, planters along the rails, two small windmills | wooden |
+| Neon | Night market, Neon strip | dark, hung with paper lanterns, tubes along every edge, a sign over the upper deck, nets of bulbs from the mast | steel |
+| Patchwork | Patchwork | an old hull under odd plates and many tires, the body of a bus for a saloon, a tarp on poles, the wheel in a box | wooden |
+| Plain | outside any district | a steel boat with a high bow and a square stern, one closed saloon under an open deck | steel |
+
+Size, seats, speed and routes are the kind's (`boat_size`); every look keeps
+inside it and under its `air_draft` (test
+`every_look_keeps_to_the_size_of_its_kind`), and the looks differ by outline,
+not only by color (`a_look_is_told_by_its_shape`). Yachts are the same
+everywhere.
+
+**A model** (`boats/model.rs` `BoatModel`) is more than its meshes: `geo`
+with the shared detail layers, `glass`, `afar` (what stands for the glass from
+far off), `lit` (glows at night), `at_times` (parts for a time: the gangway
+and the chain on either side, canvas in the rain, nets in or out, the catch by
+quarters, sails), `places` (where somebody can be: seat, rail, helm, gangway,
+haul, mend), `lamps`, `lanes` for cars and `cleats` for the mooring lines. The
+hull is lofted (`hull.rs`: sheer, flare, two kinds of end), decks and cabins
+are outlines at a height (`decks.rs`), small parts are in `kit.rs`. Boats wear
+copies of the city's materials, because those vary with the place in the world
+and would crawl over a moving hull (`fleet.rs` `Fleet::ready`). Their `Matte`
+is whole paint, without the scratches the city's has for poles and grilles
+(`Fleet::paint`: private boats, launches and the boats moored at the marinas
+wear it all over); steel decks are `RoofFelt`, paint with grit in it; plants
+keep the city's own leaves, which the foliage shader knows by their material.
+Panes are the vehicles' clear glass, in a copy that turns opaque where the
+rooms behind it end (`VehicleRender::cabin_glass`, over `DetailBand::Close`)
+and not where the closest cars do. Rust runs down from
+the scuppers on the skin as it is drawn (`kit::run`, `sheet::spot`): place,
+texture and color are the hull's, only the middle of the streak is dirt.
+Every boat is checked for faces that lie in one plane and would flicker
+(`no_two_faces_lie_in_one_plane`, down to 5 cm²; the docks too) and for parts
+that touch nothing (`nothing_aboard_hangs_in_the_air`).
+
+**The pier** knows where every look has its gates (`boats::gates`). The posts
+and benches of its shelter (`docks::shelter`) and its bollards stand clear of
+them all, so whatever ferry calls, its gangway comes down on an empty deck
+(test `a_gangway_comes_down_on_a_clear_pier`). A dock's lanterns (two under a
+ferry pier's shelter, one on its pontoon, one at the head of a marina's or a
+fishing port's pier) are recorded as every lamp post's are (`Geometry::lamps`)
+and light it after dark (`street_look::LotLamps`).
+
+Its layers are the city's (`Lod`): always the hull, decks, roofs, stacks and
+lamps; to 700 m the thin fittings (`kit::fitted`: strakes, caps, posts,
+sashes, the bulbs' glow); to 320 m the insides of houses, benches, rails,
+tires, life rings; to 140 m what hangs or lies about (tires' ropes, bolts,
+small gear). Triangles, beyond 700 m / near, with every layer:
+
+| | Ferry | Car ferry | Fishing boat |
+|---|---|---|---|
+| Plain | 3,600 / 21,200 | 6,500 / 31,500 | 2,300 / 8,700 |
+| Kowloon | 5,200 / 37,400 | 6,800 / 34,800 | 1,800 / 6,300 (sampan 600 / 1,600) |
+| Harbor | 3,700 / 12,300 | 6,300 / 26,600 | 2,100 / 5,800 |
+| Steam | 4,400 / 28,000 | 7,500 / 35,600 | 2,600 / 7,400 |
+| Empire | 5,600 / 25,700 | 6,800 / 34,600 | as Steam |
+| Glass | 6,400 / 18,600 | 6,800 / 29,400 | 2,300 / 8,400 |
+| Solar | 6,200 / 26,100 | 11,200 / 47,400 | 2,300 / 6,500 |
+| Neon | 12,000 / 44,800 | 14,200 / 53,600 | 3,000 / 10,200 |
+| Patchwork | 3,700 / 16,400 | 5,500 / 33,100 | 2,300 / 6,900 |
+
+A look is made once, when its first boat is to be drawn, on the renderers'
+job pool (`Fleet::look`, `CellJob::detached`): with tangents and the light on
+its decks a ferry takes 10 to 27 ms. Until it is there the boat keeps the look
+it had, or is not drawn; the loading card waits for it.
+
+**People aboard** (`fleet.rs` `Yard::seat`): the seats fill by a hash of the
+boat, so the same person has the same place each time you look; there are as
+many as the sim has aboard, up to the places there are; nobody past
+`PEOPLE_REACH`. Two hands haul nets while the nets are out and mend them on
+the way and by day at the quay; no one is aboard a fishing boat laid up at
+night. A test drops a plumb line from everyone's feet to the deck
+(`people_aboard_stand_on_the_deck`), so a new boat with a badly placed bench
+fails there.
+
+**At night**: `lamps` light the deck by an additive glow over it, laid on the
+deck as it rises and no farther than it reaches (`boats/light.rs`), and up to
+the pool's share of them are real lights of `street_look.rs`
+(`StreetLamps::afloat`), so the water and the pier take them; side lights are
+red to port and green to starboard, the masthead light is white.
 
 ## Close-up realism, round 19 [r19-photo]
 
@@ -275,9 +788,7 @@ the paint for a stand-in copy with the effects off (`swap.rs`).
   handrail and mid rail on posts that meet them, a level rail end and newel
   post at the foot; the deck's balustrade opens where a flight leaves and a
   stair-head end is railed across (`stair_heads`).
-- **Props**: round trees have a lumpy smooth-shaded crown and limbs
-  (`props::round_tree`, ~70 triangles in the base mesh, the limbs near detail), benches slats and frames, hedges
-  a lofted rounded section with a little variation every 1.6 m, weeds low
+- **Props**: benches slats and frames, weeds low
   ragged tufts, park ponds and fountains lit water (not glow) and reeds in
   leaning clumps, mid-tier park paths a concrete edging.
 
@@ -298,8 +809,8 @@ frame was a decal a few centimetres proud of a flat wall. Now (report
   proud, in `Lod::Mid`, under every generic punched window (`windows`, the
   layout kit's `pane`) and on about a third of the Hong Kong flats; the styles
   with their own sills (harbour, brick, oldstone, garden, solarpunk) keep
-  theirs and gain the reveal. Ribbon windows (`band_windows`) and
-  shopfront glass (`storefront`) get a reveal too.
+  theirs and gain the reveal. Ribbon windows (`band_windows`) get a
+  reveal too.
 - **Dense rows** (`hk::flat_windows`, `kit::dense_windows`: hundreds of
   windows to a tower) set their windows in reveals only below
   `REVEAL_UP_TO` (12.5 m, about four floors): the street sees those, and
@@ -314,13 +825,36 @@ frame was a decal a few centimetres proud of a flat wall. Now (report
   0.55 m high, 3.5 cm proud, round the foot of the common walk-up,
   courtyard, slab, clinic and service masses (`Lod::Mid`).
 - **Props**: street lamps a round hooded lantern on a tapered pole (cast
-  collar near), round and ball tree crowns with ellipsoid normals and
-  rounder rings (they lit as faceted drums with flat lids), rack bikes'
+  collar near), rack bikes'
   wheels 12 segments and parked bikes' 18 (were 8 and 10).
 - **GPU time**: `ND_GPU_TIMING=1` adds Bevy's `RenderDiagnosticsPlugin`
-  (timestamp queries round each render pass) and `frame_stats.gpu` reports
+  (timestamp queries around each render pass) and `frame_stats.gpu` reports
   the per-frame sum of the top-level passes and each pass. Bevy 0.19 does
   not time the shadow passes on the GPU, so the total is a lower bound.
+  Windows counts the whole: the counter `GPU Engine`, `Running Time`, of the
+  game's process, read before and after some hundred frames (`frame_stats`
+  counts them) while no other game runs and the card is at full clock speed.
+  [r46-trees] It does not time the volumetric haze either. Three ways to the
+  whole of it, each with its trap:
+  the **frame time at 4K** (High, paused, no vsync), where the card holds the
+  frame (`nvidia-smi --query-gpu=utilization.gpu` says 99 to 100 %): the safest
+  judge between two builds, when nothing else draws;
+  the **card's clock** (`nvidia-smi --query-gpu=clocks.gr,clocks.mem`): at its
+  power limit more work is a lower clock, and two builds at one clock and one
+  frame time do the same work;
+  **Windows' count** for the process (`\GPU Engine(pid_<PID>_*engtype_3D)\Running
+  Time`, read before and after a few seconds of frames;
+  `runs/r46-trees/tools/busy.py`), which can leave work out: it said 20 ms of
+  a 32 ms frame while the driver had the card 99 % busy with that game alone,
+  and it gave the haze 5.8 ms of a 4K frame in one build and 0.8 in another
+  with the same picture, the same frame time and the same drop of the clock.
+  Good inside one run, not between two builds.
+  Two things spoil every graphics time: another game on the card (20 to 35 %
+  more), and the card's memory clock, which falls from 7,601 to 5,001 MHz (RTX
+  A4500) when little is asked of it, as behind a frame that waits for the CPU:
+  then all of it reads a third longer (one build came out at 9.3 and at
+  12.3 ms). An empty compute context keeps the memory clock up while you
+  measure (`tools/hold.py` there).
 
 ## Around the buildings, round 20 [r20-scene]
 
@@ -361,10 +895,6 @@ draws from the sim's random streams):
   (`harbour::back_land`): a rendered yard wall with a coping across the
   paved yards' end, low walls between the yards, and beyond, worn grass with
   a beaten path and a bare patch by the gate (hash of the lot's seed).
-- **Conifers** (`props::tree` `Conifer`): a tier every 3 m of height (3-6),
-  each standing well out past the next, its skirt drooping, a shaded
-  underside back to the trunk, and cone normals (`props::bands`; the tube
-  strip's normals were flat out from the axis, so tiers lit as one column).
 - **Kiosks** (`skyline.rs kiosk`, the luxe towers' fallback on a small lot):
   plinth, painted steel body with sheet seams (near), serving hatch with a
   counter shelf, a roller shutter part way down from a round shutter box,
@@ -509,7 +1039,7 @@ bands, the building base meshes themselves get a far version:
   than `MIN_AREA` (0.2 m²: trim, rails, rooftop gear, small box edges) and
   without window frames behind a pane (a Matte decal 1-8 cm behind a Glass,
   Glow or boarded pane, found by a 2 m hash of the panes). Walls, roofs,
-  panes, trees (`Foliage`, kept whole: thinned canopies go see-through) and
+  panes, `Foliage` (kept whole; the trees left these meshes in round 46) and
   every glow stay; the glow keeps one mesh at every distance, so the night
   city is unchanged. Big city: 2.19 M base triangles (non-glow) -> 1.05 M before the
   trees were kept, ~1.17 M after (`far.triangles`).
@@ -530,8 +1060,9 @@ bands, the building base meshes themselves get a far version:
 - **Shadows.** Detail-layer meshes (`DetailShadow`) stop casting shadows
   past 760 m from the camera on High, 280 m on Medium and Low
   (`detail_shadow_reach` [r43-light]); vehicles and people cast within
-  700 / 160 m on High, 250 / 70 m on Medium, never on Low
-  (`mover_shadow_reach`, the `MoverShadow` marker); far cells cast from the
+  700 / 160 m on High, 250 / 70 m on Medium; on Low vehicles within 45 m, so
+  a car beside you stands on its shadow and its roof keeps the sun out of the
+  cabin (`mover_shadow_reach`, the `MoverShadow` marker); far cells cast from the
   simplified mesh. Weathered twins (`weathering.rs`) copy the marks
   (`copy_marks`), since the twin is the mesh drawn.
 - `ND_FAR_LOD=0` draws every chunk at full detail at every distance (for
@@ -556,12 +1087,9 @@ once everything is in them. Not now: the cheaper levers (a far glow, per-chunk c
 Every plant is built by `nd_procgen::trees` (one `Species` family: broadleaf, oak, plane, birch,
 fig, banyan, conifer, pine, palm, acacia, yucca, dead, cactus, bush, ball). Callers pick a species
 (or a `Role` and the climate picks it: `trees::pick`) and a real size; the shapes live only there.
-Bands: the base mesh is the trunk and the crown's clump (a main mass and one to three lobes for a
-grown crown, ~120 triangles; one mass for a small crown, ~70: what a far view and `far_lod` draw);
-the main limbs are Near (320 m); small lobes, twigs, buttresses, the flared foot, the banyan's
-other roots and a palm's dead fronds are Close (140 m). The forest's far tiles draw
-`trees::far` (a lobed crown as two spindles). The wild trees a built lot keeps are drawn into its
-own geometry (`terrain::forest::draw_kept`), so they share its chunk and far mesh.
+What a crown is made of and how a plant is drawn near and far: "Trees: leaf cards" and "Trees:
+models near, their pictures far", below. The wild trees a built lot keeps are drawn with the lot
+(`terrain::forest::draw_kept`), so they go when it does.
 
 [r34-trees fix pass] The open land's forest (`render/ground.rs` `sync_scatter`) keeps off the ways'
 corridors, paved ground and every lot that does not hold its wild trees (`World::wild_free_lots`:
@@ -573,10 +1101,7 @@ lots change, only the forest tiles under the lots that changed are filtered and 
 (broadleaf ~0.6, oak 0.64, pine 0.36, acacia 0.32 of the height), so a crown starts at 0.35-0.5 x
 the height whatever its width; the forest's broadleaf crowns are 0.24-0.42 x the height in radius
 (were 0.13-0.2: "lollipops"). The trunk forks at about half the crown base into limbs and a leader.
-The forest's near tiles fold the Mid and Near layers (limbs, leader, a bush's side lobes) into their
-own mesh and drop Close: their detail layers under a `VisibilityRange` never showed in game (the
-tiles are switched by distance in `forest_lod` anyway). Far crowns are three leafy heads, a conifer's
-three whorls ([r43-land], below). Built lots: `terrain::forest::kept_spots` picks the kept trees before the lot is laid out
+Built lots: `terrain::forest::kept_spots` picks the kept trees before the lot is laid out
 (`Extras::kept_trees`): fences stop either side of them (`Ctx::kept_runs`), no shed, pool, bed,
 washing line or planted tree goes on one, `random_inside` keeps 1.5 m off them, and from a keep share
 of 0.5 the garden plants no trees of its own; `draw_kept` then draws those the house, yard and drive
@@ -765,6 +1290,11 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
   (`sky.rs` `overcast_over`). The direct sun falls to under a tenth under a full deck (shadows fade
   rather than switch off); the sun's glare dims with it; broken cloud's moving shadows are `clouds.rs`.
   Before, greying began at 0.72 and light rain fell from a clear blue sky in full sun.
+- **Snow** [r45-polish] (`climate.rs` `Fallout`, `FLAKE_SRC`): the air falls as squares that face the eye,
+  each divided into cells with one flake in each, at a place, of a size and at a drift of its own. So flakes
+  never clump (one of them used to be one square of the mesh, and squares came to lie on each other), and
+  one too small for a pixel gets fainter instead of flickering (tests `snow_does_not_clump`,
+  `a_flake_is_small_and_whole`). Near and far sets hand over between 10 and 16 m.
 - **Sun and moon** [r36-light2]: one directional light does both; the sun fades out over its last few
   degrees (elevation sine 0.08 to 0.02) and the moon in below (0.02 to -0.06), so the swap happens at
   nothing; the dome's glare goes from the sun's colour to an afterglow orange as it sets, and the moon's
@@ -774,6 +1304,13 @@ Art direction since 2026-12-09: realistic, with the grit on top. Where each part
   most 1.5 stops, fading out as the twilight ends (night keeps its tuned look). A clear day is unchanged;
   sunset and dusk come out about as bright as the old palette dusk (they had gone much darker with
   r36-light), a grey day a little brighter than the light it lost.
+- **The street at night** [r45-crew]: between two lamps a street lay a hundred times darker than under
+  them, and the people in it were black. For a camera in the street the light off the sky and the haze
+  counts `STREET_FILL` (4) times by night (`look.rs` `night_fill`); a view over the city keeps its own, and
+  the exposure is the same. Road paint is lit like the road and a little bright of itself
+  (`PAINT_BY_NIGHT` 0.015, `daylight.rs`), so that lanes can be told where no lamp reaches.
+- **Dry streets are dull** [r45-crew]: the photo of cracked asphalt is far glossier than the one of new
+  asphalt, so `Surface::roughness_scale` brings it to the same; rain (`sync_wet_roads`) makes both shine alike.
 - **Ambient**: the environment light painted from the dome (`look.rs`, blue from above, the sunlit
   ground from below, `SkyLook::ground`) plus a small warm flat bounce (`DAY_BOUNCE` 110, was 420).
 - **Day light and shade** [r43-light]: the sun is stronger (`SUN_TOP` 18,100) and up to a third more so when
@@ -883,140 +1420,56 @@ modelled geometry (no CC0 flower set added: the texture budget is left to the le
 
 ## Trees: leaf cards [r36-trees]
 
-Art direction since 2026-12-09: realistic, with the grit on top. Every plant is still built by
-`nd_procgen::trees`; what changed is what a crown is made of and how the forest is drawn.
+Art direction since 2026-12-09: realistic, with the grit on top. What a crown is made of; how a
+plant is drawn near and far is the next section.
 
 - **Textures**: `assets/textures/foliage` is a leaf-cluster atlas (4 x 2 cells, `trees::LeafCell`:
   broadleaf, oak, plane, birch, tropical, conifer, palm frond, shrub) composited by
   `tools/textures/atlas.py` from seven CC0 ambientCG Leaf Sets (pinned in the lock file); its albedo
-  is BC3 (colour + alpha coverage, mips that keep an alpha test's coverage), divided by each cell's
-  mean so the vertex colour sets the species' hue. `assets/textures/bark` is ambientCG Bark002.
-- **Surfaces**: `Surface::Leaves` (cards; atlas UVs; colour alpha = how far the wind moves the vertex,
+  is BC3 (color + alpha coverage, mips that keep an alpha test's coverage), divided by each cell's
+  mean so the vertex color sets the species' hue. Its empty texels carry their leaves' color, normal,
+  occlusion and roughness (`push_pull`, before the mips), so no small mip shows a gray fringe.
+  `assets/textures/bark` is ambientCG Bark002.
+- **Surfaces**: `Surface::Leaves` (cards; atlas UVs; color alpha = how far the wind moves the vertex,
   `trees::sway`; `aux` = the plant's place) and `Surface::Bark` (trunks and limbs). `Surface::Foliage`
-  is what stays solid: hedge bodies, cacti, far blobs. (fix pass) The crowns' cores are drawn in the
-  leaves' mesh, their UVs on an opaque patch of their cell (`LeafCell::solid`, guarded by
-  `foliage::tests`), so they sway, tint and turn autumnal with their leaves and read as leaves.
+  is what stays solid: cacti, the soil of a pot. The crowns' cores are drawn in the leaves' mesh, on the
+  dense middle of their cell (`LeafCell::dense`, one atlas to the left: `LeafCell::in_core`), so they
+  sway, tint and turn autumnal with their leaves and read as leaves. An instanced plant is tinted
+  whole; a leaf that keeps the color it is drawn in (a dead frond under a palm's or a yucca's crown)
+  has its UV one atlas to the right (`trees::in_their_own_color`, `LeafCell::own_color`), near and on the
+  pictures alike (test `a_colored_leaf_keeps_its_color`).
 - **Crowns** (`trees::crown_cards`): cards spread evenly over each lobe's shell, normals bent out of
-  the crown, darker low and deep inside. (fix 2) Each spray lies across the lobe's surface with its
-  leaves facing out, tipped out from it (the outer ones more, so the outline stays ragged) and a
-  little up: grown straight out, as before, a crown seen from outside showed its cards edge on. A
-  core in each main lobe (`lobe_core`, 64 triangles, 0.6-0.66 of the lobe, eight sides on five rings
-  pushed in and out by a hash, squashed above the ground where a low lobe reaches it, leafy: see
-  Surfaces) so the gaps read as the crown's depth. Bands: the main core and three quarters of the
-  shell cards in the base mesh, the rest of the shell in Mid (700 m), the small outer cards and the
-  crown's small side lobes Near (320 m; the side lobes were Close, which fades at 112-140 m, right in
-  the city view). Small crowns (garden, street) get a few more base cards. Conifers:
-  tiers of needle cards round a slim cone; palms and yuccas: frond cards; bushes, hedges and planters:
-  shrub cards over a dark body (`trees::hedge`, `trees::shrub`, `Species::Bush` for every scrub bush).
-  A hedge draws every card its length needs: at most 60 along it in the base mesh, the rest of the big
-  ones in Mid, the near layer uncapped. Far silhouettes (`trees::far`): a dark blob and six big cards.
-  (fix 4) The blob is now the far crown below, always drawn, at 0.88 of its shade (its six cards
-  always lie over it). [r43-land] Three heads now, without the cards.
-- **Detail bands of chunk trees** (fix 2): a chunk's detail layer is one merged mesh at the world's
-  origin, and Bevy's crossfade measures its dither level from the mesh's origin
-  (`world_from_local[3]`), not from its box: every chunk tree's Mid and Near cards faded by the
-  camera's distance from the map's centre (the DC2 park, 700 m out, drew none of its near cards, the
-  "thin wisps" of the round-2 review, and Bevy's fixed 4 x 4 pattern sat on the Mid cards as a still
-  checkerboard). The foliage shader measures the level from each vertex (the CPU still culls a layer
-  by its box, `use_aabb`) and dithers with noise that moves every frame (`range_drop`), so TAA
-  resolves the fade. The other materials have the same origin rule (filed in todo.md). Street trees'
-  detail layers go in a dressing cell of their run (`street::draw_furniture`; the street mesh's own
-  detail layers are never spawned), so a street tree has its outer cards and limbs.
-- **Alpha cut** (fix 2, `foliage::leaf_cut`): 0.5 where a leaf is drawn as large as its texels, easing
-  to 0.22 as the cards shrink into the atlas's small mips, in the main pass and the prepass alike: a
-  spray is a third leaves, and past that the blurred mip fills out into the solid clump a distant
-  crown is. (fix 3) Where a whole card is a few pixels (its cell in the 6th to 8th mip: a park tree
-  from ~400 m, any tree in a far cell) the cut falls on to 0.03, so the card is drawn near whole, an
-  opaque patch of leaves: the base cards at 0.22 were faint dark specks there and a park of young
-  trees all but vanished from 700 m out. The atlas's empty texels carry their leaves' colour,
-  normal, occlusion and roughness (`atlas.py` `push_pull`, before the mips), not 0.5 grey and a flat
-  normal, so neither the whole far card nor the lowered cut's fringe at 60-120 m shows grey flakes.
-  (fix 4) The level of detail behind the cut is the geometric mean of the two screen derivatives,
-  not the larger (a card seen near edge on is thin one way only and took a whole card's cut: a
-  straight-edged sliver), and the near-whole 0.03 step is off in a sun's shadow cascade (coarse
-  texels made every card a few texels there: card-shaped blocky shadows at 60-150 m; the far crowns
-  cast the far shadows).
-- **Far crowns** (fix 4, `trees::far_shell`, `foliage::shell_band`): past the card bands a crown's
-  cards are a few pixels each and cannot hold its mass: with the plants' places right (fix 3), park,
-  lot and street trees from ~400 m out and in far cells drew as thin dark wisps (green pixels 24-31 %
-  under main at the city view; tuning the alpha cut did not bring them back). Every lobe of a grown
-  crown that has a core (the main and side lobes, Base and Mid), and every conifer, also draws a far
-  crown in the base mesh: the lobe's lumpy leafy ellipsoid (`lobe_rings`, shared with the core) at
-  1.04 x the lobe (the core is 0.6-0.66), five sides on four rings (30 triangles a lobe; the base
-  budget test counts them against the detail allowance, since they are collapsed wherever the
-  detail layers draw), in the cards'
-  color (`SHELL_SHADE` 0.78 x the lobe's shade) on its cell's solid patch, so it takes the atlas's
-  texture, the instanced tint and the autumn exactly as the cards do. Its UVs are moved
-  `SHELL_U` (2) to the right: the foliage shader takes them back and draws it only past
-  300 m from the eye (fix 5: over the cards' own fade, below), dithered in with the
-  moving noise (fixed in shadow cascades); nearer, its vertices are collapsed and cost no fragments.
-  The flag rides to the fragment in the vertex colour's alpha (`shell_mark`/`shell_drop`; the
-  leaves' alpha is their sway and is taken out in the vertex shader). Being in the base mesh, the
-  far cells draw it with the same rule, and the forest's far tiles use the same shell (always on).
-  Green pixels (G over R and B by 10+, DC2 day 68, main 92e24f17 against fix 4, same cameras as the
-  fix-3 shots): park from 700 m -6 %, 1,100 m -9 %, 1,500 m +6 %, the wide city view +1 % (fix 3:
-  -34 / -32 / -31 / -25 %). Nearer, inside the card bands (the park from 300 and 450 m), -15 / -15 %.
-  Test: `trees::tests::crowns_have_a_far_shell_the_size_of_the_crown`.
-- **The atlas is sampled unscaled** (fix 5, `foliage::tune`): the leaves' material was made like
-  every texture set's (`materials::surface_material`), whose `uv_transform` scales by
-  (1 / tile, 1 / (tile x aspect)): (1, 2) on the 2:1 foliage atlas. Every leaf card drew two atlas
-  cells squashed into one (a spruce's branch at half its width, half an oak spray beside it: bare
-  spines with a few needle cards), and every core and far crown sampled its cell's solid patch at
-  twice its v: the conifer's (2 texels on the twig) fell on empty atlas, so no spruce or pine had a
-  core or a far crown at any distance, and the broadleaf cores were holed. The leaves' transform is
-  the identity now (test `foliage::tests::leaves_sample_the_atlas_unscaled`; the solid-patch test
-  reads the atlas at the UVs as made). With the crowns drawn as built: the conifer's core is a cone
-  0.55 x its crown at the foot (was 0.42) and its far crown 0.95 (was 0.85), its branch cards
-  1.1-1.25 x the tier's reach and 0.8 x as wide (the needles fill the middle of their cell); a
-  bush's main lobe has a cheap core (five sides on four rings, 0.8 x the lobe; loose flakes
-  before); a lobe's far crown is 0.94 x the lobe (1.04 overshot main by 18-28 % green once solid).
-- **The far crown's fade is the cards' fade** (fix 5, `foliage::shell_band`): the shell dissolves
-  in linearly over the Near band's own fade (256-320 m, measured from the LOD camera as Bevy's
-  visibility range is, `view.lod_view_world_position`), with the same moving dither, drawn where
-  the cards are dropped (`shell_drop` keeps dither < fade, `range_drop` drops dither < level), so
-  the two sum to one crown across the band (it came in over 250-350 m before: 250-400 m thinned
-  13-19 %). `lod.w` of the foliage uniform is unused.
-- Green pixels after fix 5 (DC2 day 68, main 92e24f17, same cameras, 1080p High, 16:30): the
-  waterfront park (look_at -460,-420, pitch 0.4) from 250 m -9 %, 450 m -1 %, 650 m +17 %; the f4
-  park views from 300 m +2 %, 450 m +1 %, 700 m +9 %, 1,100 m +3 %, 1,500 m +25 %, the wide view
-  +24 % (the far woods read a little brighter green than main's, not thinner; by eye the same
-  clumps). The lots' far crowns have their own cap in `buildings::tests::geometry_stays_near_its_lot`
-  (`far_crown_budget`: 600 + 3 a square metre; worst lot 0.79 of it).
-- **One fade per plant** (fix 6, `foliage::shell_point`): fix 5 measured the far crown's fade from
-  each vertex at its own height, so a shell across 256 m had some vertices collapsed to clip
-  (10, 10, 10, 1) and others not: long flat-green streaks toward the top right (review r36-trees
-  fix 5 re-review, A). The fade is now one distance per plant, from the LOD camera to the plant's
-  x, z at one height (the ground under the camera plus 5 m, `SHELL_Y`), in the main pass and in the
-  prepass and shadow passes alike, and a shell not drawn yet collapses to that one point of its
-  plant, so even a split decision could only pull a triangle to its own crown. Checked by eye on
-  the reviewer's view (DC2, look_at -470,-560, pitch 0.4) at 250, 260, 275, 290, 305 and 320 m and
-  on the park from 300 m: no streaks (`shots/r36-trees/tri_a250.png`, `tri_park300.png`,
-  `sweep_f6_x1.png`).
-- **Darker far crowns** (fix 6, `trees::SHELL_SHADE` 0.78, `FAR_SHADE` 0.85): drawn solid and lit all
-  over (no gaps or self-shadow between cards), the far crowns left the woods past 600 m 17-25 %
-  greener than main's. A near tree's far crown is 0.78 x its leaf colour (was 1.0); a far tile's
-  crown and its six big cards 0.85 x what they were (the far woods). Size unchanged (`SHELL_K`
-  0.94, fix 5; with it `crowns_have_a_far_shell_the_size_of_the_crown` was loosened to hold the
-  shell to at least 0.5 x the cards' reach, from 0.6). Green pixels against main 92e24f17 (same
-  cameras, 1080p High, 16:30): waterfront 650 m -2 % (fix 5 +17 %), park 700 m -3 % (+9 %),
-  1,100 m -9 % (+3 %), 1,500 m +9 % (+25 %), wide +6 % (+24 %). Nearer, inside the card bands,
-  -7 .. -16 % (park 300 m -13 %; fix 5's +2 % there counted its streak).
-- **Tiered spruce core** (fix 6, `trees::conifer`): the core steps out at each tier's foot
-  (0.55 x the tier's reach) and pulls in to 0.22 x two thirds of the way to the next, a little
-  lighter (0.5 x the leaf colour, was 0.4), so a spruce up close is a stack of tiers, not a smooth
-  dark column (12 triangles a tier, 36-72 a tree; was 24). `shots/r36-trees/crop_f6_spruce_f5_f6_main.png`.
-- **Far cells** (fix 3): a far cell's merged Leaves mesh carries the plants' place in its second UV
-  set like every leaf mesh, and `far_lod::FarCells::put` gave every mesh with that set a weathering
-  twin (it predated `weathering::wants_twin`): the twin's plain building material read the plants'
-  x, z as grime, so every park and lot tree past the switch (~900 m) drew as white or sky-coloured
-  flecks. `put` asks `wants_twin` as every other spawner does. `far_lod::offset` also moves the
-  plants' place with the positions (a merged mesh placed at its cell's centre: the shader puts the
-  place through the mesh's transform, `plant_of`), so a far or near cell's trees take their wind,
-  autumn and cutaway from where they stand. Test: `far_lod_tests`
-  `a_far_cells_leaves_keep_their_plant_and_get_no_weathering_twin`.
-- **Shadows of the band fades** (fix 3): the fade dithers' noise moves every frame for the camera
-  (TAA blends it) but is fixed in a sun's shadow cascade (an orthographic view, `dither_frame` in the
-  prepass), so leaf shadows in a band's fade do not shimmer under a still camera.
+  the crown, darker low and deep inside. Each spray lies across the lobe's surface with its leaves
+  facing out, tipped out from it (the outer ones more, so the outline stays ragged) and a little up.
+  A core in each main lobe (`lobe_core`, 0.6-0.66 of the lobe, pushed in and out by a hash, squashed
+  above the ground) so the gaps read as the crown's depth. The shell cards and the core are the
+  model's large part; the small outer cards and side lobes its small one, which casts a shadow near
+  the camera only (`far_lod::leaf_shadow_reach`: 150 m at High, 90 at Medium, none at Low) and none in
+  a wood.
+  Palms and yuccas: frond cards; bushes, hedges and planters: shrub cards over a dark body
+  (`trees::hedge`, `trees::shrub`, `Species::Bush` for every scrub bush). A hedge's body is a closed
+  box from the ground up, a few centimeters inside the hedge whatever its length.
+- **Alpha cut** (`foliage::leaf_cut`): 0.5 where a leaf is drawn as large as its texels, easing to
+  0.22 (`leaf_outline::LOWEST_CUT`) as the cards shrink into the atlas's small mips, in the main pass
+  and the prepass alike: a spray is a third leaves, and past that the blurred mip fills out into the
+  solid clump a crown is from some way off. The level of detail behind the cut is the geometric mean
+  of the two screen derivatives, not the larger (a card seen near edge on is thin one way only).
+- **The atlas is sampled unscaled** (`foliage::tune`): the leaves' material is made like every texture
+  set's (`materials::surface_material`), whose `uv_transform` scales by the set's tile and aspect; on
+  the 2:1 atlas every card drew two cells squashed into one. The leaves' transform is the identity
+  (test `foliage::tests::leaves_sample_the_atlas_unscaled`).
+- **Merged plants** (a pot in a yard, a garden between houses, whatever draws a plant's mesh in
+  place): the foliage shader measures their fade from each vertex and dithers it with noise that moves
+  every frame (`range_drop`), so TAA resolves the fade; in a sun's shadow cascade (an orthographic
+  view, `dither_frame`) and on Low, which has no TAA, it stands still. The other materials measure it from the mesh's origin,
+  as Bevy does, so since r45 every detail layer stands about its own middle (`mesh_util::detail_pieces`,
+  below). The weathered surfaces and those with the chase camera's cut do not dither a fade, in no pass
+  ([r45-people]: their prepass did, so a chunk's detail was missing from it and took the light of
+  whatever lay behind it, a bench that of the person sitting on it).
+- **A leaf mesh's second UV set** is its plants' place, not grime: it gets no weathering twin
+  (`weathering::wants_twin`), and whoever moves such a mesh moves the place with it, or the plant
+  takes its wind, autumn and distance from the wrong spot. No chunk of the city holds one, its plants
+  are instances (`chunk_jobs_tests` `the_two_layers_draw_what_the_merged_chunk_drew`).
 - **Bevy upgrades**: the prepass's alpha test (`leaf_alpha_discard`) copies Bevy 0.19.1's
   `prepass_alpha_discard` with the bindless layout; the test
   `leaf_alpha_discard_compiles_with_and_without_bindless` compiles both paths with naga against Bevy
@@ -1025,129 +1478,152 @@ Art direction since 2026-12-09: realistic, with the grit on top. Every plant is 
 - **Material** (`render/foliage.rs`): an extended `StandardMaterial` put on every leaf and bark mesh
   the frame it appears (`adopt`, before `swap::swap_materials`), so spawners keep handing out
   `Materials::surface`. Heat vision, the data layers and the ghost views swap it for stand-ins like
-  any other material (`swap::swap_ext`, shared with the car paint). Leaves alpha-tested at 0.5, both
-  faces with one normal. Fragment: a fragment behind what the depth prepass drew is dropped before any
+  any other material (`swap::swap_ext`, shared with the car paint). Both faces of a leaf have one
+  normal. Fragment: a fragment behind what the depth prepass drew is dropped before any
   texture or light (a shader that may discard gets no early depth test, and a crown is many layers of
   cards); the sun let through a leaf's back face (`leaf_glow`: 0.42 of its diffuse light, with one
   shadow look-up), so sunlit crowns glow from behind (Bevy's diffuse transmission cost twice as much).
-  At night the leaves lose their sheen (`night_look`: roughness 0.62 -> 0.92, reflectance 0.35 ->
-  0.04; the sky's faint reflection showed as grey speckles on the dark crowns). Vertex shader (main
+  At night the leaves lose their sheen (`night_look`, `LEAF_LOOK`: roughness 0.86 -> 0.94,
+  reflectance 0.2 -> 0.04; the sky's faint reflection showed as gray speckles on the dark crowns). Vertex shader (main
   and prepass, previous position for TAA motion): the plant bends with the sim's wind
-  (`haze::wind_dir`, `Weather::wind_ms`) in travelling gusts, leaves flutter. Autumn colour on the
+  (`haze::wind_dir`, `Weather::wind_ms`) in traveling gusts, leaves flutter. Autumn color on the
   deciduous cells (`foliage::autumn`): the game has no calendar, so autumn is a cool stretch of days
   (the weather's slow `temp_anomaly`, 1 to 4.5 °C under the climate's mean, where those days' mean
   is under 14 °C), never the hour's chill, and only where the climate has seasons
-  (`foliage::seasonal`: a site's monthly spread, else the temperate climate).
-- **Forest instancing** (`render/ground.rs` `ForestModels`, `terrain::forest::{instance,
-  draw_model}`): each near plant of the open land is an instance of one of a few models per species
-  (crown shape class x 3 variants, burnt or not), turned, scaled and tinted (`MeshTag`) to the
-  plant; Bevy draws a model once for all its instances. A near tile holds its trees as a list
-  (`NearTrees`) and `forest_lod` spawns them as its children only while it is shown (and despawns
-  them when it goes): three entities a tree (leaves with cores, detail cards, bark), none in hidden
-  tiles. A model's base shows while its tile is near (`FOREST_NEAR` 300 m, from the camera's
-  height over the ground); its Near/Close cards within `foliage::FADE_AT` (150 m), dissolving into
-  the base by a dither that moves each frame (TAA blends it). Far tiles and groups stay merged
-  silhouettes. Chunk, lot and street trees stay in their chunks' meshes (their bands as before).
-  `status.render.forest.drawn` counts the far meshes and the tree instances the camera saw.
+  (`foliage::seasonal`: a site's monthly spread, else the temperate climate). One rule turns the leaf
+  near and far (`common_wgsl`: `autumn_of`, `in_autumn`): the tone takes the place of the color the
+  leaves are drawn in, never of the texture's, so the leaves keep their differences. What kind of
+  leaf a vertex belongs to is read from the atlas cell its UV lies in, so every corner goes through
+  `LeafCell::uv`, half a texel inside its cell: on the edge it counted as the evergreen cell under it
+  and the lower half of each oak and maple spray stayed green (test
+  `a_leafs_corners_are_in_its_cell`).
 - **Burning**: `terrain::forest::burn_spot` is the one rule (placement and `lose_placed`).
-- **Cost after fix 2** (2026-12-12, a quiet machine: no other game on the GPU; vsync off
-  (`ND_NO_VSYNC=1`), so the frame time is the real one, shadow passes included; main 92e24f17 best of
-  two runs against the branch; `perf_fix2.txt` in the lane's runs folder). Trims in fix 2: the
-  forest's detail cards cast no shadow (the base cards and cores cast the crown's); a chunk's leaf
-  detail layers cast shadows within 150 m on High, 90 m on Medium, none on Low
-  (`far_lod::leaf_shadow_reach`); the forest's crossfade at 150 / 120 / 90 m by tier
-  (`foliage::fade_at`). **Frame time**: DC2 day 68, High, -3 .. +5 % (edge -3 %, park 0 %, wooded
-  suburb -1 % at 1x and +5 % at 16x, the reference view +4 / +5 %); Auto -2 .. +1 %; big82 -1 .. +7 %.
-  This machine's DC2 frame is held by the CPU (13-17 ms with the GPU at 4-6 ms). **GPU time** (Bevy's
-  top-level passes; the shadow passes are not timed in Bevy 0.19, so their share shows only in the
-  frame time): DC2 High edge 3.3 -> 4.5 ms (+36 %), park 5.6 -> 6.2 (+11 %), wooded suburb 4.0 -> 5.4
-  (+37 %), reference view 4.4 -> 6.3 (+44 %); big82 +1 .. +4 %. **Auto with vsync** (the way the game
-  is played): on DC2 at the reference view main holds Medium ("a lower tier bought no time"), the
-  branch settles at Low after a while at 1x and at once at 16x ("lowest tier, over budget"): the
-  frame sits at the 60 Hz edge (16.6 ms either way) and the leaves' extra 0.5 ms of CPU (about 1,500
-  forest instances and 300 more chunk detail meshes in view, each drawn in the main pass, the
-  prepass and the shadow cascades) tips it over. That, and the GPU's +30-45 % on wooded views, is the
-  price of the leaf cards: Harvey decides.
-- **Cost after fix 3** (2026-12-12, quiet machine, vsync off, `ND_GPU_TIMING=1`; main 92e24f17
-  against the branch, two alternating rounds on DC2 day 68 and one on big82, best p50 kept;
-  `perf_fix3.txt` in the lane's runs folder). **Full GPU time, shadow passes included**: the window
-  at 3840 x 2160, paused, High, so the GPU is the limit (nvidia-smi 99-100 %) and the frame time is
-  the GPU's whole frame: DC2 park (120 m) 31.2 -> 32.6 ms (+1.4 ms, +5 %), garden suburb (75 m)
-  29.2 -> 29.8 (+0.6, +2 %), the park from 1,100 m 25.2 -> 25.7 (+0.5, +2 %); big82 26.6 -> 26.5
-  and 28.6 -> 28.8 (0 %). Of that, Bevy's timed passes at 4K +1.1 / 0.0 / +0.5 ms, so the untimed
-  rest (mostly the shadow cascades) +0.3 / +0.7 / 0 ms. At 1920 x 1080 the timed passes are
-  +0.5 ms (park, +8 %), +0.7 (garden, +11 %), +0.3 (far park, +4 %). **Frame time** at 1080p (the
-  frame is held by the CPU at 15-22 ms): DC2 High 1x -4 .. +6 %, 16x +4 .. +14 % best against best
-  (park +10 %, garden +14 %; in same-round pairs +10 .. +23 %: see 'Cost after fix 4'); Auto 1x +1 .. +7 %, 16x +1 .. +14 %; big82 -1 .. +5 % at 1x, -3 .. +9 % at 16x.
-  The 16x frames on DC2 are over +10 %: the extra is CPU (the forest's instances and the chunk
-  trees' detail meshes extracted and queued in the main pass, the prepass and four cascades each
-  frame), which shows when the sim's batches already fill the frame. Auto (vsync off) held High on
-  DC2 in both builds (one Medium sample each way); on big82 both dropped to Low/Medium at times.
-- **Cost after fix 4** (2026-12-12, quiet machine, vsync off, `ND_GPU_TIMING=1`; main 92e24f17
-  against the branch in two alternating rounds on each city; every figure below is a **same-round
-  pair** (main and branch measured back to back), p50 frame time, both rounds given;
-  `perf_fix4.txt` and `perf_fix4_pairs.txt` in the lane's runs folder). **GPU-bound** (3840 x 2160,
-  paused, High, nvidia-smi 100 %: the frame time is the GPU's whole frame, shadow passes included):
-  DC2 park (120 m) 31.8 -> 33.6 / 30.7 -> 33.4 ms (+6 / +9 %), garden suburb (75 m) +7 / +15 %
-  (29.8 -> 31.9, 27.2 -> 31.2), the park from 1,100 m 26.7 -> 28.8 / 26.8 -> 28.8 (+8 / +8 %);
-  big82 city +1 / +1 %, suburb -4 / +2 %. **Frame time at 1080p** (held by the CPU, 15-22 ms):
-  DC2 High 1x park +4 / +4 %, garden -1 / -1 %, far park +1 / +6 %; **DC2 High 16x park +25 / +21 %,
-  garden +26 / +34 %, far park +7 / +9 %**; DC2 Auto 1x +1 .. +4 %, Auto 16x +2 .. +23 %; big82 1x
-  -2 .. +6 %, 16x -4 .. +7 %. Over the +10 % target: DC2 at 16x near the wooded park and garden
-  (it was +10 .. +23 % in fix 3's same-round pairs, not the +4 .. +14 % best-against-best given
-  there) and the GPU-bound garden view's second round. (Measured with 48-triangle shells; the
-  final shells are 30 triangles, so the cost is at most this.) What fix 4 adds is GPU work: each grown
-  crown's far shell (triangles in the base mesh, run through the vertex shader in the main
-  pass, the prepass and the shadow cascades even where it is collapsed), the shells drawn and
-  shadowed past 300 m, and the forest's far crowns in the alpha-tested leaf material instead of the
-  opaque blob (+1.9-2.0 ms at 4K on the far view; Bevy's timed passes 6.7 -> 7.6 ms at 1080p). It
-  adds no entities and nothing to extraction; the 16x rise beyond fix 3's is most likely the
-  bigger base meshes rebuilt as the city grows at 16x (more vertices built and uploaded), on top of
-  the CPU cost fix 3 described. Worth it: without the far crowns every park, lot and street tree
-  from ~400 m out read as wisps (the re-review's blocker), and main's solid crowns cost the same
-  kind of triangles. Cheaper ways, filed: fewer shell sides on small lobes, instancing the chunk
-  trees, impostors.
-- **Cost after fix 5** (2026-12-12, same-round pair main 92e24f17 against fix 5, DC2 day 68,
-  `ND_GPU_TIMING=1`, 1080p unless 4K; the machine was busier than for fix 4: main's own frame 22-33
-  ms, CPU-held; one clean round, the other round's branch run lost to a load time-out; data in
-  `runs/r36-trees/perf_fix5.txt`). 1x: -3 .. -21 % (noise in the branch's favour). **16x** mean
-  frame: park +4 % (High) / +16 % (Auto), garden +6 / +15 %, far park -5 / -9 %. **4K GPU-bound**:
-  park +6 %, garden +19 % (GPU 16.2 -> 18.7 ms: the cores and far crowns now draw as solid as
-  they were built, more overdraw), far park +4 %. **The 16x cost, tested**: the number of chunk
-  rebuilds in the 10 s windows is about the same (main 46-163, branch 38-143), but the time a chunk
-  takes to build (`status.render.chunks.gen_ms` / `rebuilt`) is 1.5-3 x main's (park 21-23 -> 43-49
-  ms, garden 10-22 -> 31-32 ms, far park 12-16 -> 22-24 ms): generating and merging every tree's
-  cards, cores and far crowns. Not fixed in fix 5 (no cheap change found: a leaf-only rebuild would
-  still regenerate the trees, whose geometry is the cost; instancing the lot, park and street trees
-  is the real cure, filed). Harvey decides on the cost.
-  Tiers (fix 6 note): every High row is pinned to High. Auto picked High on every row of both
-  exes except main's garden view (Low at 1x, Medium at 16x; the branch's Auto picked High there),
-  so the Auto garden rows (+15 %) compare High against Low/Medium and are not like for like; the
-  pinned High rows (+4 / +6 / -5 %) are the fair comparison. big82: High on every row.
-- **Cost after fix 6** (2026-12-13, one same-round pair main 92e24f17 against fix 6, DC2 day 68,
-  `ND_GPU_TIMING=1`, five other lanes on the machine; `runs/r36-trees/perf_fix6.txt`). Pinned High,
-  mean frame: park 1x -0 % / 16x -12 %, garden +1 / -0 %, far park (1,100 m) +1 / +4 %; 4K paused
-  +8 / +10 / +6 % (GPU 18.6 -> 19.7, 17.5 -> 18.5, 16.8 -> 18.3 ms). Auto (the tier it picked:
-  main / fix 6): park High / High +10 % at 16x; garden Low-Medium / High +24 / +61 % (not like for
-  like); far park High / Low-Medium +9 / +6 %. Fix 6 itself adds only the tiered spruce cores (12-48
-  more triangles a spruce); the rest is fix 5's cost, which Harvey left for a later round.
+- **What the cards cost** (round 36, against the solid crowns before them, DC2 day 68): the GPU's frame
+  in 4K +6 to +10 % on wooded views, the frame at 1080p within a few percent (held by the CPU), a
+  chunk with trees 1.5 to 3 times as long to build. Round 46 took the trees out of the chunks: numbers
+  below.
 
-- **Cost** (fix pass, 2026-12-12: main 52e036a7 against the branch in alternating runs, two rounds
-  each, the lower of the two kept; another lane's game was on the GPU, so not quiet). Frame time,
-  DC2 day 68 and big82, 1x and 16x, High and Auto: within -9 % .. +3 % of main everywhere (the frame
-  is at the 60 Hz cap or held by the sim's main-thread work). GPU time per frame (top-level passes;
-  shadow passes are not timed): DC2 High, forest edge 3.2 -> 4.4 ms (+37 %), park 4.1 -> 4.5 ms
-  (+8 %), wooded suburb from 250 m 3.9 -> 5.1 ms (+32 %), the reference view (68 m up, wooded)
-  4.2 -> 6.5 ms (+56 %); Auto (which picks High here) +33 .. +88 %; big82 +1 .. +3 %. The main pass
-  is most of it: before the depth-prepass early-out and the cheap sun glow it was 2x main's
-  (5.3 vs 2.4 ms at the reference view). Worth it: the GPU still has two thirds of a 60 Hz frame
-  free on the views that cost most, the frame time does not move, and the leaf cards are what makes
-  the trees read as trees. Triangles: the forest's near trees went from about 2.0 M (merged) to
-  about 5.6 M (instanced, all near plants' base); what the camera drew of the forest
-  (`status.render.forest.drawn`, instances counted since the fix pass) is 0.2-0.4 M on these views.
-  Memory: the game's private bytes on DC2 the same as main's (10.0-10.5 GB both); the two
-  out-of-memory crashes of the first pass were small allocations (0.7 and 7 MB) failing while the
-  machine's commit charge was at its limit (other lanes' builds and games), not the game growing.
+## Trees: models near, their pictures far [r46-trees]
+
+What a far tree has to look like is the near tree drawn at that distance. Every comparison of this
+round is against such a picture (a test build that draws each plant whole however far off it is).
+
+- **A plant is an instance** (`nd_procgen::tree_models`). Whoever plants one calls `nd_procgen::trees`
+  as ever. In a drawing for the live city (`Geometry::live_trees`) the call keeps an `Instance`
+  (model, place, turn, size, tint) in `Geometry::trees` and makes no triangle; in any other (a
+  thumbnail, a preview, the building viewer) the plant's mesh is built in place. A model
+  (`ModelKey`: species, class, variant, burnt or not) is drawn once, at its class's size and
+  shape; a plant takes the nearest class of its species and is stretched to its own measures.
+  The classes (`classes`) follow the plants the saved cities have: 25 to 85 models in a city.
+- **A grove** (`render/plants.rs`) is the plants of one thing drawn: a forest tile, a layer of a
+  building chunk, a square of streets, a park, the vacant lots of a chunk. It hangs on whatever drew
+  it, so a plant that burns, falls or is built over is gone near and far with that one drawing.
+  A drawing made again with the same plants keeps its grove (`replant`). Its far plants are one
+  mesh, a card each; its near ones are put up as instances, by squares of 64 m, while the camera
+  is near (`come_and_go`).
+- **The picture book** (`render/tree_book.rs`, `nd_procgen::tree_pictures`): of each model 12 x 12
+  pictures, from directions spread over the upper half of a sphere (an octahedral map). They are
+  taken of the near tree's own triangles, in software, on the worker threads, two samples a texel
+  each way, so the two cannot drift apart and a test can hold one against the other. They hold no
+  light: color, share of plant, normal, share of leaf, depth. Three texture arrays (BC3 color;
+  BC5 normal and BC5 leaf and depth at half the size), five levels, 4.7 MB a page of 1536 texels;
+  dc2_d68 takes 25 pages, 132 MB, the other saved cities 7 to 23, 32 pages (150 MB) are
+  the most. A picture has 0.75 texels for a pixel the plant is high where it takes
+  over.
+  Neighboring texels are set apart a little (`CRISP`: a card blends three pictures and their
+  texels, and a crown looked out of focus) and the hollows between sprays are darkened
+  (`HOLLOW`: a near crown shades them itself, a card cannot). Tests:
+  `pictures_show_the_plant_from_any_side`, `a_far_crown_is_in_focus`, `a_card_holds_all_of_its_plant`.
+- **The card** (`render/far_trees.rs`): six corners, cut to the plant's outline over all its
+  pictures, turned to the viewer in the vertex shader. The fragment shader blends the three
+  nearest pictures, each moved by its own depth (two steps; without it half as much again of the
+  outline is wrong), and writes the depth of the point of the crown it shows, in the prepass and in
+  the shadow maps: a far tree takes sun, shadows, lamps, haze and fog as a solid thing. Its edge
+  (`hole`) is cut by a noise that moves each frame on High and Medium, where the blending of frames
+  makes it soft, and at half where nothing blends them: in a shadow map, and on Low (see "Low"
+  below). A shadow map takes no more than an outline and a depth, so there
+  the card reads the nearest picture alone, moved once: a quarter of the reading for the same
+  shadow. The sun's shadow is looked up a little way out of the crown (`SHADE_FREE`), or a crown
+  would lie in its own card's shadow. A card less than 0.4 pixels high is not drawn.
+- **The hand-over** (`far_trees::reach`): one fade for a whole plant, by its height: 110 m for a
+  bush, 12 x its height, 250 m at most, farther on a screen of more lines (by the root of them)
+  and through a long lens. The near parts are dropped where the card is drawn, by the same
+  noise, over a tenth of the distance to either side.
+- **Low blends no frames**: it multisamples each one instead (`MULTISAMPLED` in a shader). A noise
+  that moves each frame is made for the blending; without it, it is flicker, on a paused city with
+  the camera at rest. So on Low the plants' noise stands still (`foliage::common_wgsl` `dither_at`), a
+  card's edge is cut at half, and its pictures are read at their natural level, not half a level
+  sharper. Bevy tells a main pass that its picture is multisampled, but not a prepass, which Low has in
+  heat vision (`foliage::say_multisampled` does). Auto goes down to Low in ordinary views: look at
+  anything that moves by the frame there too. Test: `far_trees_stand_still_where_no_frames_are_blended`.
+  Measured on dc2_d68, paused, at 1080p, the share of land pixels that jump by more than 12 of 255
+  from one picture to the next: over the park 0.92 % before the pictures, 3.49 with the noise moving,
+  0.08 now; over a wood 2.01, 3.46 and 0.36; over city blocks 0.23, 3.19 and 0.12.
+- **Shaders under the loading card** (`plants::keep_samples`): a shader is built when something that
+  wears it comes into view, and the loading card waits for those in view (`load_card`). The near
+  plants come out only when the camera goes down among them, so a part of every kind and one card
+  are kept in every view, far too deep down to be seen. Without them the first trees of a new
+  version stood as flat blue shapes for some seconds. `frame_stats.pipelines` counts the shaders
+  asked for: more of them after the card has lifted is that fault again.
+- **Shaders for a picture** [r45-polish]: when the effects of the camera on the screen change, the
+  frame waits for its shaders (`render/pipeline_hold.rs`). A camera that fills an image has shaders
+  of its own and does not stop the game: whoever takes the picture (of a save, the menu, the viewer)
+  waits until `load_card::pipelines_waiting()` is 0. The first autosave with new shaders stopped a
+  busy machine for 5.7 s before.
+- **Leaf cards cut to their outline** (`nd_procgen::leaf_outline`): a card is the smallest polygon of
+  six corners around all its cell of the atlas can show at the lowest cut in use (0.22), in any
+  level in use (the leaves' sampler stops at the sixth). The table comes from the atlas by one rule;
+  the test fails for a rebuilt atlas and prints the new one. A third less to draw.
+- **A spruce** (`trees::conifer`) is whorls of drooping boughs from the ground to the tip, 0.3 to
+  1.25 m apart by its size (`whorl_gap`), light at the tips and dark inside. What closes the gaps
+  is the needles' own texture (`LeafCell::dense`), not the bare cone that stood between tiers three
+  meters apart. Tests: `a_spruce_is_needles_from_its_lowest_bough_to_its_tip`,
+  `a_crowns_middle_wears_leaves_as_big_as_its_cards`.
+- **Views**: leaves, bark, bodies and cards change to stand-ins together (heat vision, data layers,
+  the ghost view of the Zone tool), and Nature detail "Off" hides the open land's groves.
+  The chase camera takes a plant in its line of sight away whole (`plant_cut` in
+  `foliage::common_wgsl`): the cut of buildings (`cut_away`) took its crown and left the bare trunk
+  standing in the view.
+  The picture of a save is taken from 1,200 m straight above by a camera of its own, which has the
+  sky's light as the city's camera has it (`thumbs::save_shots`); without it all that lay in shade was
+  black, woods first.
+  `status.render.plants` tells groves, plants, those out near the camera, meshes and triangles
+  drawn, models, pages and megabytes of the book.
+- **Numbers**: main b8bb65f7 -> this branch, 2026-12-24, High, noon, RTX A4500, up to five other lanes at
+  work, so always in turns (A B B A; the tools are in `runs/r46-trees/tools`: `run2.py`, `busy.py`,
+  `passes.py`, `what2.py`, `energy.py`, `woods2.py`).
+  - **The city running**, 1080p, held by the CPU; the middle frame over the park from 450 m, the wide
+    view, a street. dc2_d68 at 1x 37.8 -> 32.9, 38.9 -> 36.1, 37.6 -> 33.6 ms, at 16x 42.2 -> 33.6,
+    44.3 -> 35.9, 51.0 -> 39.1; big82 at 1x 30.0 -> 28.9, 28.4 -> 24.3, 29.3 -> 27.8, at 16x 36.6 -> 33.1,
+    40.3 -> 31.5, 32.0 -> 32.8. The slow frames (p95) at 16x: 69 -> 61, 92 -> 74, 113 -> 72 and 62 -> 51,
+    59 -> 48, 46 -> 50. **Read these as "no slower"**, not as gains, above all at 16x: they are a few
+    turns on a busy machine. Eight later turns had the street of dc2_d68 at 16x at 43.0 -> 42.7 and
+    39.5 -> 42.0 ms, its chunks at 11.7 -> 11.4 and 12.1 -> 13.2. What did repeat: the shorter loading of
+    dc2_d68 and the smaller meshes below, and the graphics card's time (street at 1x 8.7 -> 8.2 ms).
+  - **A chunk at 16x** (`chunks.gen_ms` / `rebuilt`), the same views and turns: 11.0 -> 9.9, 14.4 -> 12.1,
+    14.0 -> 11.4 and 10.3 -> 9.4, 11.0 -> 9.5, 8.8 -> 8.7 ms.
+  - **At 4K**, paused, where the card holds the frame, big82: park from 150 m 32.7 -> 31.8, from 450 m
+    35.7 -> 35.1, wide 30.6 -> 30.9, street 26.1 -> 25.6, avenue from 90 m 31.1 -> 30.0 ms. The card is
+    99 to 100 % busy in both, at one clock (its power limit), and does the same electric work for a
+    frame (avenue 6.14 -> 6.00 J; a street at 1080p 4.47 -> 4.42 J).
+  - **The card's timed passes** (no shadow maps, no haze), dc2_d68: at 1080p park from 150 m 6.8 -> 6.2,
+    from 450 m 8.0 -> 7.0, wide 10.2 -> 9.6, street 6.8 -> 6.4, in a wood 7.0 -> 6.9, over it from 300 m
+    7.4 -> 7.0 ms; at 4K 18.9 -> 18.4, 20.8 -> 19.5, 25.0 -> 22.7, 14.7 -> 14.4, 17.0 -> 16.6, 20.0 -> 20.8 (there a
+    tree stands whole out to 350 m, where its small cards ended at 150).
+  - **On Low**, paused, 1080p, dc2_d68, four turns: frames 29.4 -> 28.0 ms over the park from 450 m,
+    30.0 -> 29.0 on a street, 17.4 -> 18.0 over a wood from 300 m (the CPU holds them); the card's timed
+    passes 9.0 -> 7.7, 7.1 -> 6.7, 6.6 -> 5.6 ms.
+  - **Leaf cards cut to their outline**, inside one run: the two leaf passes of a wood at 4K 15.4 -> 13.5 ms
+    (-12 %), of a street 9.3 -> 9.1, of the park the same within 2 %; at 1080p nothing that can be
+    measured.
+  - **Loading**: the load call 25.6 -> 24.0 s (big82 21.7 -> 20.4), the first drawing of the city
+    15.4 -> 13.6 s (12.9 -> 11.3). Models that come up in the middle of a game cost the main thread
+    0.02 ms a frame (`sync_book`), groves and near plants 0.3 ms, 2.6 at the most.
+  - **Memory**: meshes 3,460 -> 2,847 MB (big82 2,524 -> 2,204), working set 3,176 -> 3,052
+    (2,559 -> 2,511), private bytes 9.1 -> 9.4 GB (7.7 -> 8.3), on the graphics card 6.2 to 7.0 -> 5.9 to
+    6.1 GB a game.
+  - **What the woods cost** (Nature detail Full against Off, timed passes, 1080p, dc2_d68): 1.2 ms from
+    60 m in a wood, 2.4 ms from 300 m over it, in frames of 24 to 26 ms. There is room for fuller ones.
 
 ## Double track [r41-rail]
 
@@ -1403,8 +1879,8 @@ who uses them:
 - `shopfronts::bay_dress(face, t, w, h, Bay::{Open, Shut})`: one shop bay's frame. **Mid** has
   pilasters, the shutter box, a stall riser split round the door, a transom and glazing bars. **Near**
   has shutter guide rails, the door frame, glass, push bar and threshold, shelf lines and stock, a
-  sticker, and riser dirt (split round the door). `shop_row` replaces `parts::storefront` in this
-  lane's styles (same bay layout). `shop_awning` (**Mid**) is a sloped canvas awning with a valance,
+  sticker, and riser dirt (split round the door). `shop_row` is a row of such bays, a bay to
+  every six meters. `shop_awning` (**Mid**) is a sloped canvas awning with a valance,
   a roller box and folding arms.
 - `eatout::vestibule` (diner entry box) and `eatout::dress_block` (the back and sides of a small place).
   **Mid** has downpipes, coping, the back door, its canopy and night lamp, and the kitchen duct.
@@ -2005,6 +2481,11 @@ one rule for every style:
   parts with it; accents keep their color. No vertex is added.
 - **Dirt**: `weathering::building_grime` (age, condition, tier, use) times the
   building's own upkeep darkens and browns the walls as a whole.
+- **A housing estate is one building to this rule** [r46-estates]: its blocks share
+  a style, a coat and a paintwork entry under the design's seed
+  (`World::looks_seed`), picked against everything outside the estate. Its styles
+  (`Style::EstateTower` and sisters) have a menu of pale tile and paint of their
+  own (`ESTATES`). See `housing_estates.md`.
 - **To add a finish**: a line in a menu. A style needs nothing. Services,
   landmarks, plants and previews (no coat in the `Extras`) keep the
   generator's colors.
@@ -2039,9 +2520,7 @@ the parapets are base mesh (they read from the air), the rest Mid.
   the site's low ground (`horizon::land_height`). After an edit near the map's
   edge the far land is built on a worker thread (`far.rs`, 1 to 1.5 s) and the
   old one stands until it is ready.
-- **Trees**: each kind has its own olive (`trees::leaf_tint`). A far broadleaf
-  crown is three heads (`far_heads`), a far conifer three whorls of boughs
-  (`whorls`), a far palm six fronds. Yards are planted on their own soil
+- **Trees**: each kind has its own olive (`trees::leaf_tint`). Yards are planted on their own soil
   (`forest::plant_yard`), streets with higher land value every 8.5 to 11 m
   (13 to 16 before), and woods gather at the foot of a slope (`foot_wood`).
 - **Rocks and low plants**: `terrain::rocks` adds outcrops on steep slopes in the
@@ -2088,7 +2567,10 @@ the parapets are base mesh (they read from the air), the rest Mid.
   with the distance, from 25 m to 2.2 km.
 - Low tropical hills keep soil and brush on steeper slopes (`LandColours::clings`).
 - Previews, marks, labels and what a click tests lie on `drawn_ground::surface`. Aircraft
-  and their boxes keep the sim's height, which is where they are drawn. A road's hologram
+  and their boxes keep the sim's height, which is where they are drawn. [r45-polish] One that stands on
+  a pad is drawn on the pad's painted deck (`render/air.rs pad_shift`), and `drawn_ground` knows the street
+  that is laid on a bank, so whoever queues at a van there stands on the sidewalk, not in the slope
+  (test `a_street_on_a_bank_carries_who_is_on_it`). A road's hologram
   stays at its planned height and shows its fill down to a gully (`holo::fill_sides`);
   where the ground stands over it (a hill it will be cut into, a planned cut) it is shown
   on top of the ground, not hidden inside (`road_preview_laid`; `RoadPreview::heights`
@@ -2129,6 +2611,17 @@ weathering channel with no grime in it (`weathering::stands_in_street`).
   (`weathering::street_light`, `street_on_wall`): strongest at the foot, on every
   building at any distance. The 40 real lamps nearest the view and every lamp's
   pool on the ground come on top.
+- **People and vehicles by night** [r45-polish] take their share of that same light
+  (`render/street_lit.rs`, one function for all of them in `street_lit_src.rs`:
+  `street_on_body`): people near and far, those behind a car's windows, and the paint.
+  A map of 64 x 64 tiles around the eye, painted with the one the cars mirror, says how
+  much of it there is (strong by a road, and before any wall, where it comes from the
+  open side as it does on the wall itself; weak in the middle of a park), which way it
+  comes from, and what color the lit signs on the walls near by throw from there.
+  Whoever walked by a lit wall used to be black before it. By day it is off (tests
+  `a_street_lights_those_beside_it`, `a_sign_colors_who_walks_by_it`,
+  `a_house_lights_the_yard_before_it`, `by_day_the_street_gives_none`,
+  `a_wall_far_from_a_street_does_not_cut_out_who_stands_before_it`).
 - **A wide night view** is exposed longer (`look::wide_night_ev`, by the orbit
   distance, up to 1.35 stops); the street and the day are not, nor a map layer
   or heat vision, whose colors are read off a scale.
@@ -2183,4 +2676,12 @@ the distance to a hard edge.
 A fading mesh needs its own origin: Bevy measures the dither fade from a mesh's origin,
 not from its box, so geometry in world coordinates under an identity transform
 disappears a few hundred meters from the middle of the map while its shadow stays.
-`coast_look::spawn_tile` gives each tile its own.
+`mesh_util::detail_pieces` gives every detail layer one: each surface's layer is
+moved about its own middle, and one wider than 128 m (a street run, a park) is cut
+into squares of that size first. Spawn detail through it (`spawn_geometry`,
+`cell_jobs::spawn_meshes`, `chunk_jobs::spawn_layer`), never by hand with a
+`band_range` on world coordinates. The culling measures from the same point
+(`use_aabb: false`), so a layer is never culled while its dither still shows it.
+[r45-homes] Until then only the shore's rocks had their own origin: window frames,
+sills, rails, AC units and cables were missing on every building and street more
+than about 300 m from the middle of the map, and the Mid layer past 700 m.

@@ -101,6 +101,36 @@ fn a_cyclist_turns_through_a_crossroads_smoothly_one_way_only() {
     }
 }
 
+/// [r45-crowd] From one street sharply right into the next, around the tip of
+/// the block between them: one turn, and never over its own line (it rode on
+/// into the junction and back out). The other way it is a wide turn left.
+#[test]
+fn a_sharp_right_turn_goes_around_the_tip_of_the_block() {
+    for (half, lanes) in [(35.0f32, 1), (30.0, 2), (20.0, 1), (12.0, 1)] {
+        let mut w = flat();
+        let arm = |deg: f32| Vec2::from_angle(deg.to_radians()) * 220.0;
+        w.add_road(&[Vec2::new(-200.0, 0.0), Vec2::ZERO], lanes, lanes);
+        for end in [arm(half), arm(-half)] {
+            w.add_road(&[Vec2::ZERO, end], lanes, lanes);
+        }
+        for (a, b) in [(arm(half), arm(-half)), (arm(-half), arm(half))] {
+            let path = ride(&w, &[a, Vec2::ZERO, b]);
+            let (net, sum) = turns(&path);
+            assert!(sum - net.abs() < 5.0, "{half} degrees either side, {a} to {b}: turned {sum:.0} degrees for a net {net:.0}: {path:?}");
+            for i in 0..path.len() - 1 {
+                for j in i + 2..path.len() - 1 {
+                    let (p, r, q, s) = (path[i], path[i + 1] - path[i], path[j], path[j + 1] - path[j]);
+                    let k = r.perp_dot(s);
+                    if k.abs() > 1e-4 {
+                        let (t, u) = ((q - p).perp_dot(s) / k, (q - p).perp_dot(r) / k);
+                        assert!(!((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)), "{half} degrees either side, {a} to {b}: over its own line at {}", p + r * t);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn straight_over_from_a_wide_street_to_a_narrow_one_shifts_smoothly() {
     // An avenue (2+2) going on east as a street (1+1) past a crossroads.
@@ -183,4 +213,22 @@ fn a_ride_starts_and_ends_level_with_the_door() {
     let before = path.clone();
     World::trim_route_ends(&mut path, Vec2::new(-80.0, -10.0), Vec2::new(160.0, 100.0));
     assert_eq!(path, before);
+    // [r45-crowd] A route of one leg, one door or both abreast of it.
+    let (a, b) = (Vec2::new(-60.0, 4.0), Vec2::new(100.0, 4.0));
+    for (start, end, want) in [(0.0, 120.0, [0.0, 100.0]), (-80.0, 20.0, [-60.0, 20.0]), (0.0, 20.0, [0.0, 20.0]), (20.0, 0.0, [-60.0, 100.0]), (-80.0, 120.0, [-60.0, 100.0])] {
+        let mut path = vec![a, b];
+        World::trim_route_ends(&mut path, Vec2::new(start, -10.0), Vec2::new(end, 12.0));
+        assert_eq!(path.iter().map(|p| p.x).collect::<Vec<_>>(), want, "from {start} to {end}");
+    }
+    // [r46-fix] A door beside the corner the route turns at: on from there, not
+    // back to the start of the block first. The same the other way round.
+    let block = [(-60.0, 4.0), (0.0, 4.0), (6.0, 6.0), (8.0, 12.0), (8.0, 90.0), (30.0, 110.0)].map(|(x, y)| Vec2::new(x, y));
+    let far = Vec2::new(30.0, 120.0);
+    for door in [Vec2::new(3.0, -10.0), Vec2::new(9.0, -8.0), Vec2::new(20.0, 2.0)] {
+        let (mut there, mut back) = (block.to_vec(), block.iter().rev().copied().collect::<Vec<_>>());
+        World::trim_route_ends(&mut there, door, far);
+        World::trim_route_ends(&mut back, far, door);
+        assert!(there[0].x >= 0.0 && there[0].distance(door) < 25.0 && there.contains(&block[4]), "from {door}: {there:?}");
+        assert!(back.last().is_some_and(|p| p.x >= 0.0 && p.distance(door) < 25.0) && back.contains(&block[4]), "to {door}: {back:?}");
+    }
 }

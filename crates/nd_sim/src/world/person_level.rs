@@ -36,9 +36,31 @@ impl PersonLevel {
     }
 }
 
+/// [r45-crowd] What someone stands on.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Footing {
+    /// The height of the street or the way there (or of the step itself);
+    /// None: on open ground.
+    pub way: Option<f32>,
+    /// How far what is laid there (a sidewalk, asphalt, a lawn) stands over
+    /// that.
+    pub top: f32,
+}
+
+impl Footing {
+    /// The height of the feet; None on the ground, whose height is the
+    /// caller's to say (`top` over it).
+    pub fn height(&self) -> Option<f32> {
+        self.way.map(|z| z + self.top)
+    }
+}
+
 /// How many legs back and on along the path one that names its way is
 /// looked for (a rider's curve through a junction is eight short legs).
 const LEGS_LOOKED: usize = 14;
+
+/// [r45-crowd] A way this near to the height of the ground is on it, meters.
+const AT_GRADE: f32 = 0.5;
 
 /// How far past the last leg that names its way someone is still on it,
 /// meters; further off they have stepped down from it (across a forecourt).
@@ -59,6 +81,78 @@ const SET_OFF_REACH: f32 = 80.0;
 const ON_LINE: f32 = 0.6;
 
 impl World {
+    /// [r45-crowd] What person `c`, drawn at `d`, stands on.
+    pub fn footing(&self, c: &Citizen, d: &crate::rider_pose::DrawnAt) -> Footing {
+        match &c.activity {
+            Activity::Traveling { path, .. } if c.inside.is_none() && !path.is_empty() => self.footing_on(c.mode, path, d.leg.min(path.len() - 1), d.pos),
+            _ => self.footing_at(self.person_level(c, d.pos), d.pos),
+        }
+    }
+
+    /// The same of someone traveling in `mode` at `pos` on leg `leg` of
+    /// `path`: on a footbridge the deck or the step there (`BridgeFloors`).
+    pub fn footing_on(&self, mode: TravelMode, path: &[Vec2], leg: usize, pos: Vec2) -> Footing {
+        if let (Some(a), Some(b)) = (leg.checked_sub(1).map(|k| path[k]), path.get(leg)) {
+            if let Some(z) = self.walk.floors.on_leg(a, *b, pos) {
+                return Footing { way: Some(z), top: 0.0 };
+            }
+        }
+        self.footing_at(self.path_level(mode, path, leg, pos), pos)
+    }
+
+    /// The same of a visitor.
+    pub fn visitor_footing(&self, t: &crate::tourism::Tourist, d: &crate::rider_pose::DrawnAt) -> Footing {
+        match &t.state {
+            crate::tourism::TouristState::Walking { path, .. } if !path.is_empty() => self.footing_on(TravelMode::Walk, path, d.leg.min(path.len() - 1), d.pos),
+            _ => self.footing_at(self.pier_deck_at(d.pos).map_or(PersonLevel::Ground, PersonLevel::Way), d.pos),
+        }
+    }
+
+    /// [r45-crowd] How far over the ground someone traveling in `mode` at
+    /// `pos` on leg `idx` of `path` is: up on a footbridge, a viaduct or a
+    /// pier, down in a tunnel (below 0). Who is in whose way
+    /// (`standing::Room`) goes by it.
+    pub(super) fn level_over_ground(&self, mode: TravelMode, path: &[Vec2], idx: usize, pos: Vec2) -> f32 {
+        let Some(&to) = path.get(idx) else { return 0.0 };
+        let climb = self.walk.level_on_leg(idx.checked_sub(1).map_or(pos, |k| path[k]), to, pos);
+        if climb != 0.0 {
+            return climb;
+        }
+        self.path_level(mode, path, idx, pos).height().map_or(0.0, |z| z - self.ground_height(pos))
+    }
+
+    /// What someone at `pos` stands on who is up or down on nothing: the
+    /// street there, or open ground.
+    pub fn ground_footing(&self, pos: Vec2) -> Footing {
+        self.footing_at(PersonLevel::Ground, pos)
+    }
+
+    /// The same of someone at `pos` on `level`.
+    fn footing_at(&self, level: PersonLevel, pos: Vec2) -> Footing {
+        let way = level.height();
+        // (Down from a street to a beach: the leg names the street.)
+        if let Some(z) = self.walk.steps.at(pos).filter(|z| way.is_none_or(|w| (w - z).abs() < LEVEL_STEP)) {
+            return Footing { way: Some(z), top: 0.0 };
+        }
+        // (A street is drawn at its own height, not at that of the ground
+        // graded to it every 4 m: up to a meter apart beside a steep one.)
+        match self.paved_at(pos, way.unwrap_or_else(|| self.ground_height(pos))) {
+            Some((z, top)) => Footing { way: way.or(Some(z)), top },
+            None if way.is_some() => Footing { way, top: 0.0 },
+            None => Footing { way: self.sand_at(pos), top: crate::walk::GROUND_TOP },
+        }
+    }
+
+    /// [r46-fix] The sand at `pos` of a beach that lies under its street: its
+    /// own floor right up to the wall, as it is drawn. (The ground is graded
+    /// to the street every 4 m: whoever walked by the wall or lay near it was
+    /// up to a meter over the sand.)
+    fn sand_at(&self, pos: Vec2) -> Option<f32> {
+        let id = self.parcels.at(pos).and_then(|i| self.parcels.parcels.get(i))?.lot?;
+        let beach = self.lots.get(id).is_some_and(|l| l.shore.beach) && self.walk.steps.all().iter().any(|(l, _)| *l == id);
+        beach.then(|| self.ground.steps.get(&id).map_or(self.lot_pad(id), |s| s.pad_at(pos, self.lot_pad(id))))
+    }
+
     /// The level person `c` is at, outdoors at `pos` (where they are, or
     /// where they are drawn between ticks).
     pub fn person_level(&self, c: &Citizen, pos: Vec2) -> PersonLevel {
@@ -71,7 +165,7 @@ impl World {
                 return self.path_level(c.mode, path, (*idx).min(path.len() - 1), pos);
             }
         }
-        if let Some(z) = self.pier_deck_at(pos) {
+        if let Some(z) = self.pier_deck_at(pos).or_else(|| self.platform_under(c, pos)) {
             return PersonLevel::Way(z);
         }
         // Not going anywhere: as high as they walked there (`Citizen::up`);
@@ -87,6 +181,15 @@ impl World {
             }
         });
         self.off_ground(pos, best)
+    }
+
+    /// [r45-crowd] The top of the station platform `c` waits for a train on
+    /// at `pos`.
+    fn platform_under(&self, c: &Citizen, pos: Vec2) -> Option<f32> {
+        let (Activity::Waiting { .. }, Some(crate::transit::TransitLeg::Rail { board, .. })) = (&c.activity, c.transit.map(|t| t.leg)) else { return None };
+        let b = self.buildings.get(board)?;
+        let [p, q] = b.rail.as_ref()?.waiting_line();
+        (crate::geom::project_on_segment(pos, p, q).1.distance(pos) < 4.0).then(|| self.lot_pad(b.lot) + crate::rail::PLATFORM_TOP)
     }
 
     /// Someone on their way stops here, or turns to go elsewhere: keep how
@@ -226,8 +329,14 @@ impl World {
             return Some(PersonLevel::Ground);
         }
         let (na, nb) = (self.walk.stands_on(a), self.walk.stands_on(to));
-        if na.is_none() && nb.is_none() {
-            return self.way_ridden(mode, a, to, pos);
+        // (A ride may come off the walk graph onto its line, or go back to
+        // it: up a raised path's ramp from the crosswalk at its foot.)
+        let off = (na.is_none() && nb.is_none(), mode == TravelMode::Bike && (na.is_none() || nb.is_none()));
+        if off.0 || off.1 {
+            let ridden = self.way_ridden(mode, a, to, pos);
+            if off.0 || ridden.is_some() {
+                return ridden;
+            }
         }
         // A leg of the walk graph: its nodes say which way they are laid
         // along, so whatever else runs overhead or beside it is nothing to
@@ -237,9 +346,16 @@ impl World {
         let lifted = [na, nb].iter().any(|n| n.is_some_and(|n| n.0));
         let t = crate::geom::project_on_segment(pos, a, to).0;
         let ground = |p: Vec2| self.surface_height_near(p, self.ground_height(p));
+        // [r45-crowd] On a street's sidewalk (one end of the leg may be up on
+        // a ramp's): as high as the street is right there. On a steep one, or
+        // around its corner, the ends of the leg told of another place.
+        let beside = |z: f32| {
+            let up = [na, nb].iter().all(|n| n.is_some_and(|n| n.0));
+            if up { None } else { self.paved_at(pos, z).map(|s| s.0) }
+        };
         let z = match (way(na), way(nb)) {
             (None, None) => return Some(PersonLevel::Ground),
-            (Some(x), Some(y)) if x.0 == y.0 => self.road_height(x.0, x.1 + (y.1 - x.1) * t),
+            (Some(x), Some(y)) if x.0 == y.0 => self.height_on(x.0, x.1 + (y.1 - x.1) * t, pos),
             // Between two ways: as high as the one the leg runs along (to a
             // corner of the next street), or else (across) between the two.
             (Some(x), Some(y)) => {
@@ -247,7 +363,7 @@ impl World {
                 let along = [x, y].into_iter().find_map(|w| {
                     let (p, q) = self.roads.segment_points(w.0);
                     let s = crate::geom::project_on_segment(pos, p, q).0;
-                    (dir.dot((q - p).normalize_or_zero()).abs() > 0.9 && s > 0.0 && s < 1.0).then(|| self.road_height(w.0, s))
+                    (dir.dot((q - p).normalize_or_zero()).abs() > 0.9 && s > 0.0 && s < 1.0).then(|| self.height_on(w.0, s, pos))
                 });
                 let (za, zb) = (self.road_height(x.0, x.1), self.road_height(y.0, y.1));
                 along.unwrap_or(za + (zb - za) * t)
@@ -255,11 +371,14 @@ impl World {
             // Off it to a door, a stop or a lot's own walks.
             (Some(x), None) | (None, Some(x)) => {
                 let (z, far) = (self.road_height(x.0, x.1), if way(na).is_some() { a.distance(pos) } else { to.distance(pos) });
+                if let Some(z) = (z - self.ground_height(pos) > SPANS).then(|| beside(z)).flatten() {
+                    return Some(self.off_ground(pos, z));
+                }
                 return Some(if far <= STILL_ON && (lifted || z - ground(pos) > SPANS) { self.on_surface(pos, z) } else { self.off_ground(pos, self.surface_height_near(pos, z)) });
             }
         };
         // (Up a footbridge's stairs or on its deck: what those stand on.)
-        Some(if lifted || z - self.ground_height(pos) > SPANS { PersonLevel::Way(z) } else { PersonLevel::Ground })
+        Some(if lifted || z - self.ground_height(pos) > SPANS { PersonLevel::Way(beside(z).unwrap_or(z)) } else { PersonLevel::Ground })
     }
 
     /// The surface at `pos` at about `z`, or `z` itself where none is drawn
@@ -287,6 +406,63 @@ impl World {
         }
     }
 
+    /// [r45-crowd] How high the footbridges' decks and steps are, on the
+    /// streets and the ground as they are now (`walk::BridgeFloors`), and the
+    /// steps down to the beaches (`walk::GroundSteps`).
+    pub fn lay_walk_floors(&mut self) {
+        let sidewalk = |p: Vec2| {
+            let base = self.node_base(p);
+            self.paved_at(p, base).map_or(base, |(z, top)| z + top)
+        };
+        self.walk.floors = crate::walk::BridgeFloors::of(&self.walk, |p| self.node_base(p), sidewalk);
+        self.walk.steps = crate::walk::GroundSteps::of(self.lots.keys().filter_map(|id| Some((id, self.beach_steps(id)?))));
+    }
+
+    /// [r45-crowd] The street or footpath `p` is on, about as high as
+    /// `about`: its height there, and how far what is laid on it (asphalt, a
+    /// sidewalk's paving) stands over that. None: on none.
+    pub fn paved_at(&self, p: Vec2, about: f32) -> Option<(f32, f32)> {
+        use crate::walk::{ASPHALT_TOP, SIDEWALK_TOP};
+        let r = Vec2::splat(crate::roads::PAVEMENT_REACH_MAX);
+        // The nearest one's height (on a sidewalk, of those `p` is beside
+        // before those it is past the end of); asphalt where any carriageway
+        // is.
+        let mut best: Option<((bool, f32), SegmentId, f32)> = None;
+        let mut on_asphalt = false;
+        for sid in self.roads.segments_in_box(p - r, p + r) {
+            let Some(s) = self.roads.try_segment(sid).filter(|s| s.alive && !s.is_rail()) else { continue };
+            let (a, b) = self.roads.segment_points(sid);
+            let (t, q) = crate::geom::project_on_segment(p, a, b);
+            let off = q.distance(p) - s.half_width();
+            if off > if s.is_street() && !s.fronts_nothing() { crate::zoning::SIDEWALK } else { 0.0 } {
+                continue;
+            }
+            if (self.road_height(sid, t) - about).abs() > LEVEL_STEP {
+                continue;
+            }
+            on_asphalt |= off <= 0.0;
+            let far = (off > 0.0 && (t <= 0.0 || t >= 1.0), off);
+            if best.is_none_or(|(d, ..)| far < d) {
+                best = Some((far, sid, t));
+            }
+        }
+        best.map(|(_, sid, t)| (self.height_on(sid, t, p), if on_asphalt { ASPHALT_TOP } else { SIDEWALK_TOP - self.curb_cut_at(p) }))
+    }
+
+    /// How far a crosswalk's curb cut lowers the sidewalk at `p`.
+    fn curb_cut_at(&self, p: Vec2) -> f32 {
+        let r = Vec2::splat(crate::walk::CURB_WIDTH + crate::walk::CUT_LANDING + crate::walk::CUT_RAMP);
+        let cuts = self.peds.cross_grid.in_box(p - r, p + r).into_iter().filter_map(|k| {
+            use crate::walk::CrossingKind::{Junction, Zebra};
+            let c = self.walk.crossings.get(k as usize).filter(|c| matches!(c.kind, Junction | Zebra))?;
+            let half = self.roads.try_segment(c.segment)?.half_width();
+            let (a, b) = self.roads.segment_points(c.segment);
+            let (along, d) = ((b - a).normalize_or_zero(), p - c.mid);
+            Some(crate::walk::curb_cut(d.perp_dot(along).abs() - half, d.dot(along)))
+        });
+        cuts.fold(0.0, f32::max)
+    }
+
     /// The way someone off the walk graph (a rider, or a walk along the
     /// streets) goes along on the leg `a`..`to`: the one whose line
     /// (`route_path`) the leg lies on. None when it lies on none, or on
@@ -300,10 +476,11 @@ impl World {
         let mut best: [Option<(f32, f32)>; 2] = [None; 2];
         self.ways_at(at, |off, along, d, s, z| {
             let hw = s.half_width();
+            use super::trips::travel::{BESIDE_PARKED, BESIDE_PARKED_ONCE, PATH_LINE, PATH_LINE_ONCE};
             let lines: &[f32] = match (s.is_street(), mode == TravelMode::Bike) {
-                (false, _) => &[0.5],
+                (false, _) => &[PATH_LINE, PATH_LINE_ONCE],
                 (true, false) => &[hw + SIDEWALK * 0.55],
-                (true, true) => &[hw - crate::roads::SHOULDER * 0.5, hw - crate::roads::SHOULDER - super::trips::travel::KERB_BIKE_INSET, hw + SIDEWALK * 0.35],
+                (true, true) => &[hw - crate::roads::SHOULDER * 0.5, hw - BESIDE_PARKED, hw - BESIDE_PARKED_ONCE, hw + SIDEWALK * 0.35],
             };
             let aside = lines.iter().map(|l| (d - l).abs()).fold(f32::MAX, f32::min);
             let score = aside + 20.0 * (1.0 - dir.dot(along).abs());
@@ -337,7 +514,7 @@ impl World {
             let (t, q) = crate::geom::project_on_segment(pos, a, b);
             let d = q.distance(pos);
             if d <= reach {
-                f(self.off_grade(s), (b - a).normalize_or_zero(), d, s, self.road_height(sid, t));
+                f(self.off_grade(s), (b - a).normalize_or_zero(), d, s, self.height_on(sid, t, pos));
             }
         }
     }
@@ -425,6 +602,23 @@ impl World {
         })
     }
 
+    /// [r45-crowd] Does the leg `from`..`to` of a way in `mode` run along the
+    /// ground, though something else runs over it or under it (`leg_is_plain`:
+    /// nothing does)? Then whoever is on it is not over it
+    /// (`level_over_ground`), but for a hand or two.
+    pub(super) fn leg_at_grade(&self, mode: TravelMode, from: Vec2, to: Vec2) -> bool {
+        let n = (from.distance(to) / 8.0).ceil().clamp(1.0, 24.0) as usize;
+        self.walk.level_at_node(from) == 0.0
+            && self.walk.level_at_node(to) == 0.0
+            && (0..=n).map(|k| from.lerp(to, k as f32 / n as f32)).all(|p| {
+                let on_the_ground = match self.leg_level(mode, Some(from), to, p) {
+                    Some(PersonLevel::Way(z)) => (z - self.ground_height(p)).abs() < AT_GRADE,
+                    level => level == Some(PersonLevel::Ground),
+                };
+                on_the_ground && self.pier_deck_at(p).is_none()
+            })
+    }
+
     /// [walk-networks] Is someone at `pos` on the leg `from`..`to` down in a
     /// tunnel, so the crossings, level crossings and traffic of the ways
     /// above are nothing to them? A walk-graph leg is when an end node is
@@ -470,14 +664,23 @@ impl World {
         !self.walk.raised.is_empty() && (self.walk.level_at_node(from) > 0.0 || self.walk.level_at_node(to) > 0.0)
     }
 
+    /// [r45-crowd] Is the leg `from`..`to` of the walkers' way one the bike is
+    /// walked over: up a footbridge, or over a crosswalk?
+    pub(super) fn wheels_over(&self, from: Vec2, to: Vec2) -> bool {
+        self.leg_raised(from, to) || self.walk.crossing_between(from, to).is_some()
+    }
+
     /// [r4-crossings] A cyclist on a footbridge's stairs or deck (a raised
     /// walkway leg): the bike is wheeled there (`step_rider` slows them to
     /// a walk), so the figure is drawn on foot, not riding up the steps.
-    pub fn wheeling_bike(&self, c: &Citizen) -> bool {
-        match &c.activity {
-            Activity::Traveling { path, idx, .. } if c.mode == crate::citizens::TravelMode::Bike && *idx > 0 && *idx < path.len() => self.leg_raised(path[*idx - 1], path[*idx]),
-            _ => false,
-        }
+    /// [r45-crowd] And who walks it over a crosswalk or past a queue, or
+    /// stands by it (at a door, with no room in the street yet). Along the
+    /// sidewalk to the stairs they ride.
+    pub fn wheeling_bike(&self, id: CitizenId) -> bool {
+        let Some(c) = self.citizens.get(id).filter(|c| c.mode == TravelMode::Bike) else { return false };
+        let Activity::Traveling { path, idx, .. } = &c.activity else { return false };
+        let at_a_walk = c.pos.distance(c.prev_pos) <= self.config.walk_speed * super::pedestrians::STEP_TO_PLACE;
+        *idx > 0 && *idx < path.len() && self.leg_raised(path[*idx - 1], path[*idx]) || at_a_walk && self.peds.riders.get(&id).is_some_and(|r| r.on_foot.is_some())
     }
 
     /// [r25-roadfix] (A1) Is the leg `from`..`to` a leg of the walk graph

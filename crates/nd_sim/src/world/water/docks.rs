@@ -207,10 +207,11 @@ impl World {
         self.buildings.iter().filter(|(_, b)| self.lots.get(b.lot).is_some_and(|l| point_in_polygon(l.center, fp) || polygons_overlap(fp, &l.polygon))).map(|(id, b)| (id, b.lot)).collect()
     }
 
-    /// The lot a dock stands on: its footprint, fronting the nearest street.
+    /// The lot a dock stands on: its footprint (less what a street widened
+    /// along it took), fronting the nearest street.
     pub(in crate::world) fn port_lot(&self, pid: PortId) -> Option<Lot> {
         let p = &self.ports.ports[pid];
-        let corners = p.corners();
+        let corners = crate::zoning::beside_the_streets(p.corners(), &self.roads);
         let probe = p.front_mid() - p.seaward * rail::ROAD_GAP;
         let (front_segment, front_t, car_point) = self.roads.nearest_street(probe)?;
         Some(Lot {

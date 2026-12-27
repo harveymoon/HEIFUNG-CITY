@@ -4,8 +4,6 @@
 
 use super::*;
 
-/// Live streets at a node.
-
 /// Widest half width of the streets at a node.
 pub(super) fn widest(roads: &RoadNetwork, n: NodeId) -> f32 {
     roads.streets_at(n).map(|s| roads.segment(s).half_width()).fold(0.0, f32::max)
@@ -50,6 +48,53 @@ pub fn crosswalk_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f
     }
 }
 
+/// [r46-tables] How far out from junction `node` its street `seg` lies level
+/// with it: past the rounded corners, and past the crosswalk where it has one.
+/// Where just two streets meet, as far as they lie on one another inside a sharp
+/// bend (`bend_reach`).
+pub fn level_reach(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
+    if !is_junction(roads, node) {
+        return bend_reach(roads, node, seg);
+    }
+    let corner = widest(roads, node) + CORNER_TANGENT_MAX;
+    // (Around a sharp corner the lesser street lies on the greater one.)
+    let crosswalk = if roads.ring_of_node(node).is_some() { 0.0 } else { crosswalk_setback(roads, node, seg) + CROSSWALK_HALF };
+    corner.max(crosswalk).min(LEVEL_REACH_MAX)
+}
+
+/// The farthest a junction's level ground goes, m.
+const LEVEL_REACH_MAX: f32 = 20.0;
+
+/// A street that turns by less than this many degrees climbs on around the bend.
+const SHARP_BEND: f32 = 60.0;
+
+/// [r46-tables] How far back from a sharp bend at `node`, where the street `seg`
+/// just goes on as another, its lanes lie on that one's: to where the inner edges
+/// of the two cross. One surface has to be both there. Each went on at its own
+/// height instead, so on a hill whoever took the inside of the bend stood up to
+/// 2.4 m higher or lower from one step to the next, and up to a meter in the
+/// asphalt or over it before.
+fn bend_reach(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
+    let mut streets = roads.streets_at(node);
+    let (Some(a), Some(b), None) = (streets.next(), streets.next(), streets.next()) else { return 0.0 };
+    // (A highway, a ramp and a roundabout are laid by rules of their own, and a
+    // bore runs straight.)
+    let town = |s: SegmentId| !roads.segment(s).fronts_nothing() && !roads.segment(s).ring && !roads.segment(s).tunnel;
+    if ![a, b].contains(&seg) || !town(a) || !town(b) {
+        return 0.0;
+    }
+    let other = if a == seg { b } else { a };
+    let (out, on) = (roads.away_dir(seg, node), roads.away_dir(other, node));
+    let (cos, sin) = (out.dot(on), out.perp_dot(on).abs());
+    if cos <= -SHARP_BEND.to_radians().cos() {
+        return 0.0;
+    }
+    // (Between two turns right back on itself it has to climb somewhere.)
+    let (a, b) = roads.segment_points(seg);
+    let most = (a.distance(b) / 3.0).max(LEVEL_REACH_MAX);
+    ((roads.segment(other).half_width() + roads.segment(seg).half_width() * cos) / sin.max(0.05)).clamp(0.0, most)
+}
+
 /// [r40-crossing] (BH40-1) How far from junction `node` the crosswalk
 /// across `seg` may lie, where the piece's far end is a level crossing: its
 /// nearest corner half a metre clear of the band walkers keep off while
@@ -72,6 +117,29 @@ fn clear_of_track(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> Option<f
     let side = Vec2::new(-d.y, d.x);
     let dn = d.dot(n).abs().max(0.2);
     Some(len - (crate::level_crossing::walk_band(roads, far) + 0.5 + across * side.dot(n).abs()) / dn - CROSSWALK_HALF)
+}
+
+/// [r45-crew] Over how many meters along the narrower of two streets that go on
+/// into one another its curb comes in from the wider one's, `dw` farther out
+/// (`nd_procgen::street`).
+pub fn curb_taper(dw: f32) -> f32 {
+    (dw * 2.0).clamp(4.0, 14.0)
+}
+
+/// [r45-crew] How far back from `node`, where `seg` goes on into one other
+/// street, its sidewalks end: where that street is wider, as far as the curb
+/// takes to come in (`curb_taper`), so whoever walks there goes along the curb.
+/// They walked as far as the joint and out from there, on the road.
+pub(super) fn taper_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
+    let me = roads.segment(seg);
+    let mut others = roads.node(node).segments.iter().copied().filter(|&s| s != seg && roads.segment(s).alive);
+    let (Some(other), None) = (others.next(), others.next()) else { return 0.0 };
+    let on = roads.segment(other);
+    let dw = on.half_width() - me.half_width();
+    if dw <= 0.5 || !on.is_street() || on.fronts_nothing() || me.fronts_nothing() || roads.away_dir(seg, node).dot(roads.away_dir(other, node)) >= -0.5 {
+        return 0.0;
+    }
+    curb_taper(dw)
 }
 
 /// [review] Where `seg` makes a sharp corner (under about 80 degrees) with

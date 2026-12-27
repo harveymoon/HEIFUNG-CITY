@@ -56,8 +56,8 @@ pub(super) struct AirportRender {
 const RUNWAY: [f32; 4] = [0.12, 0.12, 0.13, 1.0];
 const TAXIWAY: [f32; 4] = [0.16, 0.16, 0.17, 1.0];
 const APRON: [f32; 4] = [0.21, 0.21, 0.205, 1.0];
-const WHITE_PAINT: [f32; 4] = [0.92, 0.92, 0.9, 1.0];
-const YELLOW_PAINT: [f32; 4] = [0.95, 0.72, 0.12, 1.0];
+const WHITE_PAINT: [f32; 4] = [0.7, 0.7, 0.68, 1.0];
+const YELLOW_PAINT: [f32; 4] = [0.74, 0.55, 0.09, 1.0];
 const LIGHT_WHITE: [f32; 4] = [5.0, 4.8, 4.2, 1.0];
 const LIGHT_BLUE: [f32; 4] = [0.35, 0.8, 6.0, 1.0];
 const LIGHT_GREEN: [f32; 4] = [0.3, 6.0, 0.8, 1.0];
@@ -122,10 +122,19 @@ impl Frame<'_> {
 
 // ── the field ──────────────────────────────────────────────────────────────
 
-fn field_key(a: &Airport, base: f32, stage: Option<u8>) -> u64 {
+fn field_key(a: &Airport, ground: Rect, base: f32, stage: Option<u8>) -> u64 {
     let mut h = DefaultHasher::new();
     (a.size, a.center.x.to_bits(), a.center.y.to_bits(), a.along.x.to_bits(), a.along.y.to_bits(), base.to_bits(), a.building, stage).hash(&mut h);
+    [ground.x0, ground.y0, ground.x1, ground.y1].map(f32::to_bits).hash(&mut h);
     h.finish()
+}
+
+/// The field's ground in its own frame: its lot, less deep than the field
+/// was laid out where a street widened along it has taken a strip.
+fn ground_of(w: &World, a: &Airport) -> Rect {
+    let corners = a.lot.and_then(|l| w.lots.get(l)).map_or_else(|| a.corners(), |l| l.corners);
+    let (lo, hi) = nd_sim::geom::bounds(&corners.map(|c| a.local(c)));
+    Rect::new(lo.x, lo.y, hi.x, hi.y)
 }
 
 /// [r19-feat1] An airport still a building site: the quarters of its
@@ -199,13 +208,18 @@ fn site_geometry(f: &Frame, g: &mut Geometry, lay: &ap::Layout, stage: u8) {
 /// Everything static on the field, in world coordinates.
 fn field_geometry(w: &World, a: &Airport, base: f32, grass: [f32; 4]) -> Geometry {
     let f = Frame { a, base, yaw: a.along.y.atan2(a.along.x) };
-    let lay = a.layout();
+    let mut lay = a.layout();
     let intl = a.size == ap::AirportSize::International;
     let mut g = Geometry::default();
     // The infield: rough grass over the levelled ground.
-    let (fw, fd) = a.size.size();
+    let ground = ground_of(w, a);
+    // The parking lots and the tanks' yard reach nearly to the street: they
+    // end where the ground does.
+    for r in lay.car_parks.iter_mut().map(|(r, _)| r).chain([&mut lay.fuel_farm]) {
+        r.y1 = r.y1.min(ground.y1 - 0.5);
+    }
     // [r36-tex] Lawn (the mown-grass set and the ground blend), not leaves.
-    f.flat(g.part(Surface::Lawn), Rect::new(-fw * 0.5, -fd * 0.5, fw * 0.5, fd * 0.5), 0.03, grass);
+    f.flat(g.part(Surface::Lawn), ground, 0.03, grass);
     if let Some(stage) = site_stage(w, a) {
         site_geometry(&f, &mut g, &lay, stage);
         return g;
@@ -348,11 +362,10 @@ fn field_geometry(w: &World, a: &Airport, base: f32, grass: [f32; 4]) -> Geometr
     f.bx(g.part(Surface::Matte), sx, sy, 0.0, 0.25, 0.25, 6.5, [0.3, 0.3, 0.3, 1.0]);
     f.bx(g.part(Surface::Tarp), sx + 2.4, sy, 5.8, 4.5, 0.9, 0.9, [0.95, 0.4, 0.08, 1.0]);
     f.light(g.part(Surface::Glow), sx, sy, 6.5, 0.4, LIGHT_RED);
-    // The fence round the field (not across the forecourt).
-    let (wd, dd) = a.size.size();
-    let (hw, hd) = (wd * 0.5 - 2.0, dd * 0.5 - 2.0);
+    // The fence around the field (not across the forecourt).
+    let (x0, x1, y0, y1) = (ground.x0 + 2.0, ground.x1 - 2.0, ground.y0 + 2.0, ground.y1 - 2.0);
     let fence = g.part(Surface::Metal);
-    for (p, q) in [((-hw, -hd), (hw, -hd)), ((hw, -hd), (hw, hd)), ((-hw, hd), (-hw, -hd))] {
+    for (p, q) in [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x0, y1), (x0, y0))] {
         let (a0, b0) = (f.p(p.0, p.1), f.p(q.0, q.1));
         fence.strip_box(a0, b0, 0.0, 0.08, base, base + 2.4, [0.42, 0.44, 0.45, 1.0]);
     }
@@ -781,7 +794,9 @@ fn spawn_parts(commands: &mut Commands, mats: &Materials, parts: &[(Surface, Han
         .iter()
         .map(|(s, mesh)| {
             let mut e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mats.surface(*s)), super::offstage(), Visibility::Hidden, AirportTag));
-            if s.is_glow() || !shadows {
+            if shadows {
+                shadows_of(&mut e, *s);
+            } else {
                 e.insert((NotShadowCaster, NotShadowReceiver));
             }
             e.id()
@@ -884,7 +899,7 @@ pub(super) fn sync_airports(
     for &id in &ids {
         let a = &w.airports.airports[id];
         let base = a.lot.map(|l| w.lot_pad(l)).unwrap_or(a.level);
-        let key = field_key(a, base, site_stage(w, a));
+        let key = field_key(a, ground_of(w, a), base, site_stage(w, a));
         if st.fields.get(&id).is_some_and(|f| f.key == key) {
             continue;
         }
@@ -903,7 +918,8 @@ pub(super) fn sync_airports(
                 continue;
             }
             let mut e = commands.spawn((Mesh3d(meshes.add(super::shared_mesh(m, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, Visibility::Visible, AirportTag));
-            if s.is_glow() || matches!(s, Surface::Paint | Surface::Asphalt | Surface::WornAsphalt | Surface::Concrete) {
+            shadows_of(&mut e, s);
+            if matches!(s, Surface::Asphalt | Surface::WornAsphalt | Surface::Concrete) {
                 e.insert(NotShadowCaster);
             }
             ents.push(e.id());
@@ -979,9 +995,7 @@ pub(super) fn sync_airports(
                     continue;
                 }
                 let mut e = commands.spawn((Mesh3d(meshes.add(super::shared_mesh(m, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, Visibility::Visible, AirportTag));
-                if s.is_glow() {
-                    e.insert((NotShadowCaster, NotShadowReceiver));
-                }
+                shadows_of(&mut e, s);
                 f.apron.push(e.id());
             }
             f.apron_key = key;
@@ -1047,6 +1061,40 @@ pub(super) fn sync_airports(
         if let Some(p) = st.planes.remove(&k) {
             for e in p.body.into_iter().chain(p.gear).chain(p.tug) {
                 commands.entity(e).despawn();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [r46-tables] Everything an airfield draws on its street's side stays
+    /// on its own ground, also when the street has grown and taken a strip
+    /// (its lawn lay over the sidewalk, trees and lamps standing in it).
+    #[test]
+    fn a_field_stays_off_a_street_that_grew() {
+        for (size, deep) in [(ap::AirportSize::Airfield, 300.0f32), (ap::AirportSize::International, 600.0)] {
+            for lanes in [1u8, 2, 3] {
+                let mut w = nd_sim::testkit::TestCity::flat().quiet().treasury(50_000_000.0).build();
+                let line = [SVec2::new(-900.0, 0.0), SVec2::new(900.0, 0.0)];
+                let street = w.add_road(&line, 1, 1);
+                let b = w.place_airport(size, SVec2::new(0.0, deep * 0.5 + nd_sim::rail::ROAD_GAP), Some(180.0)).expect("an airport along the street");
+                w.finish_construction(b);
+                if lanes > 1 {
+                    w.set_gesture(street, nd_sim::Gesture::Road { points: line.to_vec(), lanes_fwd: lanes, lanes_bwd: lanes, curved: false, kind: nd_sim::roads::RoadKind::Street, elevation: Vec::new(), car_only: None }, true);
+                    w.try_implement().expect("a wider street");
+                }
+                let a = w.airports.airports.values().next().expect("the airport");
+                let half = w.roads.segment(w.roads.nearest_street(SVec2::ZERO).expect("the street").0).corridor_half_width();
+                let g = field_geometry(&w, a, 0.0, [0.3, 0.4, 0.2, 1.0]);
+                // The farthest it reaches toward the street, between its ends
+                // (the approach lights run on past those).
+                let end = a.size.size().0 * 0.5;
+                let reach = g.iter().flat_map(|(_, m)| &m.positions).map(|p| a.local(SVec2::new(p[0], p[2]))).filter(|p| p.x.abs() <= end).map(|p| p.y).fold(f32::MIN, f32::max);
+                let street_at = a.local(SVec2::ZERO).y;
+                assert!(street_at - reach > half - 1.0, "{size:?} beside {lanes} lanes each way: drawn to {:.2} m from the street's middle, its sidewalk ends at {half:.2}", street_at - reach);
             }
         }
     }

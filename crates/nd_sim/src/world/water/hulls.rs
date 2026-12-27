@@ -238,14 +238,15 @@ impl World {
         let mut bodies: Vec<Body> = Vec::new();
         for (id, s) in &self.ports.ships {
             let total = crate::geom::path_length(&s.path);
-            let near = |x: f32| (s.s - x).abs() < 90.0;
+            // Coming alongside or casting off.
+            let near = |x: f32, q: Option<crate::ports::Quay>| (s.s - x).abs() < q.map_or(crate::ports::BERTH_TURN, |q| q.reach());
             let weight = match s.kind {
                 ShipKind::Freighter => 6,
                 ShipKind::CarFerry => 5,
                 ShipKind::Ferry => 4,
                 _ => 2,
             };
-            let berthing = s.kind.is_big() && (near(0.0) || near(s.berth_s) || near(total));
+            let berthing = s.kind.is_big() && (near(0.0, s.home_quay) || near(s.berth_s, s.quay) || near(total, s.home_quay));
             bodies.push(Body::new(HullId::Ship(id), |f| s.pose_at(s.prev_s + (s.s - s.prev_s) * f), (s.length(), Ship::beam_of(s.kind)), s.clear, weight, berthing));
         }
         for (id, b) in &self.boats.boats {

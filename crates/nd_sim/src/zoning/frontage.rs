@@ -142,8 +142,15 @@ pub fn fronts_only_tracks(poly: &[Vec2], roads: &RoadNetwork) -> bool {
 
 /// Index of the longest edge that lies along a road, else the longest edge.
 pub(super) fn frontage_edge(poly: &[Vec2], roads: &RoadNetwork, allow_paths: bool) -> (usize, Option<(SegmentId, f32)>) {
+    frontage_toward(poly, roads, allow_paths, None)
+}
+
+/// [r46-estates] [`frontage_edge`] for ground whose building looks `toward`:
+/// the longest edge along a road on that side, however long the others are,
+/// as long as there is one.
+pub(super) fn frontage_toward(poly: &[Vec2], roads: &RoadNetwork, allow_paths: bool, toward: Option<Vec2>) -> (usize, Option<(SegmentId, f32)>) {
     let n = poly.len();
-    let mut best_road: Option<(f32, usize, (SegmentId, f32))> = None;
+    let mut best_road: Option<((bool, f32), usize, (SegmentId, f32))> = None;
     let mut best_any: (f32, usize) = (0.0, 0);
     for i in 0..n {
         let a = poly[i];
@@ -153,8 +160,10 @@ pub(super) fn frontage_edge(poly: &[Vec2], roads: &RoadNetwork, allow_paths: boo
             best_any = (len, i);
         }
         if let Some(hit) = edge_on_road(roads, a, b, allow_paths) {
-            if best_road.map_or(true, |(l, _, _)| len > l) {
-                best_road = Some((len, i, hit));
+            let out = -(b - a).normalize_or_zero().perp();
+            let rank = (toward.is_some_and(|d| out.dot(d) > 0.7), len);
+            if best_road.map_or(true, |(r, _, _)| rank > r) {
+                best_road = Some((rank, i, hit));
             }
         }
     }
@@ -372,12 +381,72 @@ pub fn corridor_over_at(poly: &[Vec2], roads: &RoadNetwork) -> Option<(SegmentId
 /// when nothing runs over it or too little is left.
 pub fn trim_corridors(poly: &[Vec2], roads: &RoadNetwork) -> Option<Vec<Vec2>> {
     corridor_over_at(poly, roads)?;
+    let left = without_corridors(poly, roads, |s| s.kind != crate::roads::RoadKind::Path);
+    let best = left.0.iter().max_by(|a, b| a.unsigned_area().total_cmp(&b.unsigned_area()))?;
+    let out = from_geo(best);
+    (out.len() >= 3 && polygon_area(&out).abs() >= polygon_area(poly).abs() * 0.4).then_some(out)
+}
+
+/// What the streets leave of ground laid out as a rectangle (an airfield's,
+/// a station's, a dock's, the base's). A side along which a street has grown
+/// by more than [`corridor_over`] lets pass gives way as a whole, so what is
+/// left is a rectangle still. Track keeps its place beside a station, and a
+/// street that ends at the ground is its way in.
+pub fn beside_the_streets(corners: [Vec2; 4], roads: &RoadNetwork) -> [Vec2; 4] {
+    let middle = (corners[0] + corners[1] + corners[2] + corners[3]) * 0.25;
+    let sides: [(Vec2, Vec2, f32, Vec2); 4] = std::array::from_fn(|k| {
+        let (p, q) = (corners[k], corners[(k + 1) % 4]);
+        let along = (q - p).normalize_or_zero();
+        let out = Vec2::new(-along.y, along.x);
+        (p, along, p.distance(q), if out.dot(p - middle) < 0.0 { -out } else { out })
+    });
+    let mut gives = [0.0f32; 4];
+    let (lo, hi) = bounds_of(&corners);
+    let pad = Vec2::splat(40.0);
+    for sid in roads.segments_in_box(lo - pad, hi + pad) {
+        let s = roads.segment(sid);
+        if !s.alive || s.tunnel || s.is_rail() || s.kind == crate::roads::RoadKind::Path || roads.spans_lots(sid) {
+            continue;
+        }
+        let (a, b) = roads.segment_points(sid);
+        for (k, (p, along, len, out)) in sides.iter().enumerate() {
+            if (b - a).normalize_or_zero().dot(*along).abs() < 0.94 {
+                continue;
+            }
+            // The part of the street that passes this side, and how far out
+            // its middle runs there.
+            let (sa, sb) = ((a - *p).dot(*along), (b - *p).dot(*along));
+            let (from, to) = (sa.min(sb).max(0.0), sa.max(sb).min(*len));
+            if to - from < 0.5 {
+                continue;
+            }
+            let off = |s: f32| (a - *p).dot(*out) + (b - a).dot(*out) * (s - sa) / (sb - sa);
+            let near = off(from).min(off(to));
+            let over = s.corridor_half_width() - near;
+            if near > 0.0 && over > 1.5 {
+                gives[k] = gives[k].max(over.min(sides[(k + 1) % 4].2 * 0.4));
+            }
+        }
+    }
+    std::array::from_fn(|k| corners[k] - sides[k].3 * gives[k] - sides[(k + 3) % 4].3 * gives[(k + 3) % 4])
+}
+
+/// [r46-estates] What the streets, tracks and footpaths leave of a plot that
+/// is mostly garden: the piece the building with these `walls` stands on,
+/// however much of the garden went. None where one runs over the building.
+pub fn trim_garden(poly: &[Vec2], roads: &RoadNetwork, walls: &[Vec2]) -> Option<Vec<Vec2>> {
+    without_corridors(poly, roads, |_| true).0.iter().map(from_geo).find(|p| p.len() >= 3 && crate::geom::poly_inside(p, walls))
+}
+
+/// `poly` less the corridors of the ways `cut` names that run on the ground
+/// near it.
+fn without_corridors(poly: &[Vec2], roads: &RoadNetwork, cut: impl Fn(&crate::roads::Segment) -> bool) -> MultiPolygon<f64> {
     let (lo, hi) = bounds_of(poly);
     let pad = Vec2::splat(40.0);
     let mut cuts: Vec<Polygon<f64>> = Vec::new();
     for sid in roads.segments_in_box(lo - pad, hi + pad) {
         let s = roads.segment(sid);
-        if !s.alive || s.tunnel || s.kind == crate::roads::RoadKind::Path || roads.spans_lots(sid) {
+        if !s.alive || s.tunnel || !cut(s) || roads.spans_lots(sid) {
             continue;
         }
         let (a, b) = roads.segment_points(sid);
@@ -394,8 +463,5 @@ pub fn trim_corridors(poly: &[Vec2], roads: &RoadNetwork) -> Option<Vec<Vec2>> {
         }
     }
     let cut: MultiPolygon<f64> = geo::unary_union(&cuts);
-    let left = to_geo(poly).difference(&cut);
-    let best = left.0.iter().max_by(|a, b| a.unsigned_area().total_cmp(&b.unsigned_area()))?;
-    let out = from_geo(best);
-    (out.len() >= 3 && polygon_area(&out).abs() >= polygon_area(poly).abs() * 0.4).then_some(out)
+    to_geo(poly).difference(&cut)
 }

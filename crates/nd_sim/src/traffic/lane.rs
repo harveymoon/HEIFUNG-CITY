@@ -76,6 +76,12 @@ pub struct Lane {
     pub uturn: bool,
     /// [r2-traffic] A connector round a dead end's turning circle.
     pub turnaround: bool,
+    /// [r46-bends] A connector where the street just runs on, lane into lane: a bend, or two
+    /// of its pieces end to end, and no other way there (nor a roundabout's ring). Nobody
+    /// keeps it clear as one does a junction: one drives up to whoever is ahead. (Cars stopped
+    /// at every joint of a curve until the piece after it was free, and a fifth fewer came
+    /// around it.)
+    pub joint: bool,
     /// [r34-offroad] A lane of a gravel road or dirt track: only off-road
     /// capable vehicles route along it, others only to or from a place on
     /// it (`Detour::offroad`, `routing::track_step`).
@@ -122,7 +128,7 @@ fn along(points: &[Vec2]) -> (Vec<f32>, f32) {
 impl Lane {
     pub(super) fn new(points: Vec<Vec2>, kind: LaneKind, end_node: NodeId, speed_limit: f32) -> Self {
         let (cum, length) = along(&points);
-        Self { points, cum, length, next: Vec::new(), kind, cars: Vec::new(), green: true, speed_limit, limit_end: speed_limit, highway: false, ramp: false, end_node, left: None, right: None, prev: Vec::new(), turn: 0, arrows: 0, permitted: true, approach: u32::MAX, red_for: 0.0, blocked: false, rail_closed: false, rail_box: false, toll: None, rough: 0.0, climb: 0.0, uturn: false, turnaround: false, track: false, bus: false }
+        Self { points, cum, length, next: Vec::new(), kind, cars: Vec::new(), green: true, speed_limit, limit_end: speed_limit, highway: false, ramp: false, end_node, left: None, right: None, prev: Vec::new(), turn: 0, arrows: 0, permitted: true, approach: u32::MAX, red_for: 0.0, blocked: false, rail_closed: false, rail_box: false, toll: None, rough: 0.0, climb: 0.0, uturn: false, turnaround: false, joint: false, track: false, bus: false }
     }
 
     /// Lay the lane along `points` instead.

@@ -103,7 +103,8 @@ impl World {
             if b.parking_used > b.parking_peak {
                 b.parking_peak = b.parking_used;
             }
-            if b.construction.is_some() {
+            // [r46-estates] (Not the blocks of an estate nobody is building.)
+            if b.construction.as_ref().is_some_and(|c| !c.held) {
                 sites += 1;
                 let (homes, jobs) = b.planned_capacity();
                 homes_building += homes as u32;
@@ -486,10 +487,11 @@ impl World {
                     }
                 }
             }
-            b.channel(Channel::Other);
             if bld.is_derelict() {
+                b.channel(Channel::Wrecks);
                 b.splat(c, 100.0, -0.12);
             }
+            b.channel(Channel::Other);
             // [economy] A marina lifts the streets round it.
             if let Some(k) = bld.port.filter(|k| k.is_marina()) {
                 let (r, w) = super::waterfront::marina_lift(k);
@@ -708,11 +710,6 @@ impl World {
                 let special = self.may(bid, MarketAction::Retier).is_err();
                 (b.land_use, b.tier, value, b.is_derelict(), full, special)
             };
-            let decay = match tier {
-                Tier::Low => 0.02,
-                Tier::Mid => 0.008,
-                Tier::High => 0.002,
-            };
             // [services] The city's own structures do not wear out: their
             // daily upkeep is their maintenance. (They decayed to derelict
             // in weeks, out of service but still charged, and nothing ever
@@ -723,16 +720,9 @@ impl World {
             if lu == LandUse::Park {
                 self.buildings[bid].condition = 1.0;
             } else if !Self::is_civic_structure(&self.buildings[bid]) {
-                // [stories] A heritage grant keeps the repairs up.
-                let decay = decay * (1.0 - self.heritage_wear_cut(bid));
-                let b = &mut self.buildings[bid];
-                b.condition = (b.condition - decay + if full { 0.006 } else { 0.0 }).clamp(0.05, 1.0);
-                // [r12-hunger] A shop still trading keeps its premises up:
-                // run down past use, it took no customers (`takes_customers`)
-                // while it went on stocking its shelves. Harvey's day-80
-                // city had half the grocers of its oldest quarter standing
-                // derelict, open and full, beside thousands of hungry people.
-                self.keep_up_shop(bid);
+                // [r45-homes] Homes out of their rents, a business out of
+                // its takings (`world/upkeep.rs`).
+                self.wear_and_repair(bid, full);
             }
             let mut target = Tier::for_land_value(value);
             let lot = self.buildings[bid].lot;
@@ -862,6 +852,10 @@ impl World {
         // itself (`refresh_beach_list`), with no building site.
         let vacant: Vec<LotId> = self.lots.iter().filter(|(id, l)| (l.building.is_none() || self.rezoned_park(l).is_some()) && !l.shore.beach && self.site_clear(*id, SiteRule::STREET)).map(|(id, _)| id).collect();
         if vacant.is_empty() {
+            return;
+        }
+        // [r46-estates] A developer of estates has the first pick of it.
+        if self.housing_first_pick(&vacant) {
             return;
         }
         let mut built = 0;
@@ -1453,50 +1447,6 @@ impl World {
             return self.pick_business_kind_from(if auto { s.auto_menu() } else { s.menu() }, jobs);
         }
         self.pick_business_kind(lu, jobs)
-    }
-}
-
-/// [r12-hunger] A trading shop's building run down to this is repaired ...
-const SHOP_REPAIR_AT: f32 = 0.35;
-/// ... back to this ...
-const SHOP_REPAIRED: f32 = 0.8;
-/// ... for this much a job, out of the shop's money (nothing to pay with,
-/// money nor stock: it runs down, and a derelict shop takes no customers).
-const SHOP_REPAIR_PER_JOB: f32 = 20.0;
-
-impl World {
-    /// [r12-hunger] A shop, café, eatery or place to go out that is open and
-    /// staffed repairs its building before it falls derelict, if it can pay;
-    /// a tenant repairs the building its unit is in (it stands as its host
-    /// stands: most of the derelict grocers were shops under run-down flats).
-    pub(super) fn keep_up_shop(&mut self, bid: BuildingId) {
-        let Some(b) = self.buildings.get(bid) else { return };
-        let site = b.unit_of.filter(|h| self.buildings.contains_key(*h)).unwrap_or(bid);
-        if self.buildings[site].condition >= SHOP_REPAIR_AT || b.workers.is_empty() {
-            return;
-        }
-        let Some(z) = &b.business() else { return };
-        if z.closed || z.kind.customers_per_job().is_none() {
-            return;
-        }
-        // Its money, or what its shelves are worth at half the base price
-        // (a shop run down past use sold nothing, but kept stocking up).
-        let cost = SHOP_REPAIR_PER_JOB * b.jobs.max(1) as f32;
-        let shelves: f32 = z.kind.recipe().outputs.iter().map(|(r, _)| z.stock_of(*r) * r.base_price() * 0.5).sum();
-        if z.money.max(0.0) + shelves < cost {
-            return;
-        }
-        if let Some(z) = self.buildings[bid].business_mut() {
-            z.spend_today += cost;
-        }
-        self.transfer(Account::Business(bid), Account::Outside, cost, Kind::Building);
-        let host_derelict = site != bid && self.buildings[site].is_derelict();
-        self.buildings[site].condition = SHOP_REPAIRED;
-        self.buildings[bid].condition = SHOP_REPAIRED;
-        if host_derelict {
-            self.events.push(SimEvent::BuildingChanged(site));
-        }
-        self.economy.market.food.today.shops_repaired += 1;
     }
 }
 

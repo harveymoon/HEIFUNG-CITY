@@ -41,7 +41,7 @@ const TYRE: [f32; 4] = [0.035, 0.035, 0.04, 1.0];
 const CONCRETE: [f32; 4] = [0.46, 0.45, 0.42, 1.0];
 const CONCRETE_DARK: [f32; 4] = [0.33, 0.32, 0.3, 1.0];
 const TARMAC: [f32; 4] = [0.17, 0.17, 0.17, 1.0];
-const WHITE: [f32; 4] = [0.85, 0.85, 0.82, 1.0];
+const WHITE: [f32; 4] = [0.7, 0.7, 0.68, 1.0];
 const RED: [f32; 4] = [0.6, 0.08, 0.06, 1.0];
 const STEEL: [f32; 4] = [0.36, 0.37, 0.36, 1.0];
 const RUSTY: [f32; 4] = [0.34, 0.24, 0.17, 1.0];
@@ -85,19 +85,22 @@ impl Frame<'_> {
 
 /// The base's ground, fence and buildings (the vehicles home are drawn
 /// apart, `bay_vehicle`).
-fn base_geometry(b: &Base, h: f32, pal: &nd_procgen::Palette) -> Geometry {
+/// `ground`: its corners in its own frame, those of its lot: a street widened
+/// along a side has taken a strip there.
+fn base_geometry(b: &Base, ground: (SVec2, SVec2), h: f32, pal: &nd_procgen::Palette) -> Geometry {
     let f = Frame { b, h, yaw: b.along.y.atan2(b.along.x) };
     let mut g = Geometry::default();
-    let (wd, dp) = b.size();
+    let (lo, hi) = ground;
+    let (middle, size, gate) = ((lo + hi) * 0.5, hi - lo, lo.y);
     let s = |k: f32| (k * 1000.0) as u64;
     let mut rng = nd_sim::rng_for(s(b.front.x) ^ s(b.front.y), b.step as u64);
     use rand::Rng;
     // The ground: worn grass and packed earth, the inner roads.
-    let ground = [pal.foliage_dry[0] * 0.6 + pal.dirt[0] * 0.4, pal.foliage_dry[1] * 0.6 + pal.dirt[1] * 0.4, pal.foliage_dry[2] * 0.6 + pal.dirt[2] * 0.4, 1.0];
-    f.flat(g.part(Surface::Dirt), 0.0, dp * 0.5, wd, dp, 0.03, ground);
-    f.flat(g.part(Surface::Asphalt), 0.0, dp * 0.5, 8.0, dp - 6.0, 0.05, TARMAC);
-    f.flat(g.part(Surface::Asphalt), 0.0, dp - 62.0, wd - 30.0, 8.0, 0.05, TARMAC);
-    f.flat(g.part(Surface::Asphalt), 0.0, 22.0, wd - 30.0, 7.0, 0.05, TARMAC);
+    let worn = [pal.foliage_dry[0] * 0.6 + pal.dirt[0] * 0.4, pal.foliage_dry[1] * 0.6 + pal.dirt[1] * 0.4, pal.foliage_dry[2] * 0.6 + pal.dirt[2] * 0.4, 1.0];
+    f.flat(g.part(Surface::Dirt), middle.x, middle.y, size.x, size.y, 0.03, worn);
+    f.flat(g.part(Surface::Asphalt), 0.0, middle.y, 8.0, size.y - 6.0, 0.05, TARMAC);
+    f.flat(g.part(Surface::Asphalt), middle.x, b.size().1 - 62.0, size.x - 30.0, 8.0, 0.05, TARMAC);
+    f.flat(g.part(Surface::Asphalt), middle.x, 22.0, size.x - 30.0, 7.0, 0.05, TARMAC);
     // The fence: posts every 3 m, chain-link panels, a barbed-wire top,
     // floodlights every 60 m; left open at the gate.
     let fence = |g: &mut Geometry, x0: f32, y0: f32, x1: f32, y1: f32| {
@@ -108,7 +111,7 @@ fn base_geometry(b: &Base, h: f32, pal: &nd_procgen::Palette) -> Geometry {
         let turn = d.y.atan2(d.x);
         for i in 0..=n {
             let p = a + d * (len * i as f32 / n as f32);
-            if p.y < 1.0 && p.x.abs() < 9.0 {
+            if p.y < gate + 1.5 && p.x.abs() < 9.0 {
                 continue;
             }
             f.bx(g.part(Surface::Metal), p.x, p.y, 0.0, 0.08, 0.08, 2.9, STEEL);
@@ -123,7 +126,7 @@ fn base_geometry(b: &Base, h: f32, pal: &nd_procgen::Palette) -> Geometry {
             let t1 = (t + 3.0).min(len);
             let (p0, p1) = (a + d * t, a + d * t1);
             let mid = (p0 + p1) * 0.5;
-            if !(mid.y < 1.0 && mid.x.abs() < 9.0) {
+            if !(mid.y < gate + 1.5 && mid.x.abs() < 9.0) {
                 f.bx_turned(g.part(Surface::Metal), mid.x, mid.y, 0.05, t1 - t, 0.03, 2.4, turn, FENCE);
                 f.bx_turned(g.part(Surface::Metal), mid.x, mid.y, 2.6, t1 - t, 0.06, 0.06, turn, RUSTY);
                 f.bx_turned(g.part(Surface::Metal), mid.x, mid.y, 2.85, t1 - t, 0.06, 0.06, turn, RUSTY);
@@ -131,13 +134,16 @@ fn base_geometry(b: &Base, h: f32, pal: &nd_procgen::Palette) -> Geometry {
             t = t1;
         }
     };
-    let (hx, d0) = (wd * 0.5 - 1.0, 1.0);
-    fence(&mut g, -hx, d0, hx, d0);
-    fence(&mut g, hx, d0, hx, dp - 1.0);
-    fence(&mut g, hx, dp - 1.0, -hx, dp - 1.0);
-    fence(&mut g, -hx, dp - 1.0, -hx, d0);
+    let (a, c) = (lo + 1.0, hi - 1.0);
+    fence(&mut g, a.x, a.y, c.x, a.y);
+    fence(&mut g, c.x, a.y, c.x, c.y);
+    fence(&mut g, c.x, c.y, a.x, c.y);
+    fence(&mut g, a.x, c.y, a.x, a.y);
     for part in b.layout() {
-        let (x, y, sx, sy) = (part.at.x, part.at.y, part.size.x, part.size.y);
+        // (The gate and the watchtowers go with the fence.)
+        let inside = part.size * 0.5 + 2.0;
+        let at = if matches!(part.kind, PartKind::Gate | PartKind::Tower) { part.at.clamp(lo + inside, hi - inside) } else { part.at };
+        let (x, y, sx, sy) = (at.x, at.y, part.size.x, part.size.y);
         let tall = part.floors as f32 * STOREY;
         match part.kind {
             PartKind::Gate => {
@@ -339,23 +345,26 @@ pub(super) fn sync_military(
         return;
     };
     let pad_h = b.lot.map(|l| w.lot_pad(l)).unwrap_or(0.0);
+    let corners = b.lot.and_then(|l| w.lots.get(l)).map_or_else(|| b.corners(), |l| l.corners);
+    let ground = nd_sim::geom::bounds(&corners.map(|c| b.local(c)));
     let open = b.building.is_some_and(|x| w.buildings.get(x).is_some_and(|y| y.operating()));
     let key = {
         let mut h = DefaultHasher::new();
-        (b.step, b.front.x.to_bits(), b.front.y.to_bits(), pad_h.to_bits(), open, b.lot).hash(&mut h);
+        (b.step, [b.front, ground.0, ground.1].map(|p| (p.x.to_bits(), p.y.to_bits())), pad_h.to_bits(), open, b.lot).hash(&mut h);
         h.finish() | 1
     };
     if st.key != key || sim.full_rebuild {
         for e in st.ents.drain(..).chain(st.bays.drain(..).flatten()) {
             commands.entity(e).despawn();
         }
-        let g = base_geometry(b, pad_h, &assets.palette);
+        let g = base_geometry(b, ground, pad_h, &assets.palette);
         for (s, m) in g.iter() {
             if m.is_empty() {
                 continue;
             }
             let mut e = commands.spawn((Mesh3d(meshes.add(super::shared_mesh(m, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, Visibility::Visible, BaseTag));
-            if s.is_glow() || matches!(s, Surface::Paint | Surface::Asphalt | Surface::WornAsphalt | Surface::Dirt | Surface::Concrete) {
+            shadows_of(&mut e, s);
+            if matches!(s, Surface::Asphalt | Surface::WornAsphalt | Surface::Dirt | Surface::Concrete) {
                 e.insert(NotShadowCaster);
             }
             st.ents.push(e.id());
@@ -438,6 +447,46 @@ pub(super) fn sync_military(
                 tf.rotation = poses[i].1;
                 tf.scale = Vec3::ONE;
                 v.set_if_neq(Visibility::Visible);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [r46-tables] The fence leaves the gate open, wherever the gate side
+    /// stands (it was tested against the very line the fence ran on, and the
+    /// chain-link ran across the road into the base).
+    #[test]
+    fn the_fence_is_open_at_the_gate() {
+        let b = Base::new("Camp Test".into(), SVec2::ZERO, SVec2::X, 0);
+        let (w, d) = b.size();
+        for back in [0.0f32, 4.1] {
+            let g = base_geometry(&b, (SVec2::new(-w * 0.5, back), SVec2::new(w * 0.5, d)), 0.0, &nd_procgen::Palette::default());
+            let fence = g.get(Surface::Metal);
+            let on_front: Vec<f32> = fence.positions.iter().map(|p| (b.local(SVec2::new(p[0], p[2])), p[1])).filter(|(p, h)| (p.y - back - 1.0).abs() < 0.3 && *h < 3.0).map(|(p, _)| p.x).collect();
+            assert!(on_front.iter().any(|x| *x > 20.0) && on_front.iter().any(|x| *x < -20.0), "a fence on both sides of the gate");
+            assert!(on_front.iter().all(|x| x.abs() > 7.0), "the fence runs across the gate");
+        }
+    }
+
+    /// A street widened along a side takes its strip from all of it: ground, fence and
+    /// watchtowers. (They stood on its sidewalk and in its lanes.)
+    #[test]
+    fn the_base_keeps_to_its_lot() {
+        for step in 1..=4 {
+            let b = Base { step, ..Base::new("Camp Test".into(), SVec2::ZERO, SVec2::X, 0) };
+            let (w, d) = b.size();
+            for took in [[0.0f32; 4], [7.0, 0.0, 0.0, 0.0], [0.0, 7.0, 0.0, 0.0], [0.0, 0.0, 10.5, 0.0], [10.5; 4]] {
+                let (lo, hi) = (SVec2::new(took[0] - w * 0.5, took[1]), SVec2::new(w * 0.5 - took[2], d - took[3]));
+                let g = base_geometry(&b, (lo, hi), 0.0, &nd_procgen::Palette::default());
+                for (s, m) in g.iter() {
+                    for p in m.positions.iter().map(|p| b.local(SVec2::new(p[0], p[2]))) {
+                        assert!(p.cmpge(lo - 0.01).all() && p.cmple(hi + 0.01).all(), "step {step}, {took:?} taken: {s:?} at {p}, its ground is {lo} to {hi}");
+                    }
+                }
             }
         }
     }

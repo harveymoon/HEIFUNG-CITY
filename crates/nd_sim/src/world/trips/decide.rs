@@ -49,6 +49,8 @@ impl World {
         // [pedestrians] Walkers keep right, keep their distance and mind the
         // crossings (`world/pedestrians.rs`).
         let mut feet = self.feet_begin();
+        // [r45-crowd] The visitors first: the rest keep clear of them.
+        crate::prof!("move_tourists", self.move_tourists());
         // [r19-staff] Drivers at the wheel of a firm's lorry stay at work
         // until it is back (`world/crews.rs`).
         let driving: std::collections::BTreeSet<CitizenId> = self.economy.crews.drivers.values().copied().collect();
@@ -72,6 +74,11 @@ impl World {
                 let c = &mut self.citizens[id];
                 c.prev_pos = c.pos;
                 c.prev_heading = c.heading;
+                // (What they do rules out most: whether they are indoors lies
+                // elsewhere in the memory.)
+                if matches!(c.activity, Activity::Idle | Activity::Waiting { .. } | Activity::Visiting(_) | Activity::Traveling { .. }) && c.inside.is_none() {
+                    feet.may_stand.push(id);
+                }
                 let speed = if c.mode == TravelMode::Bike { self.config.bike_speed } else { self.config.walk_speed };
                 if let Activity::Traveling { path, idx, .. } = &mut c.activity {
                     let mut remaining = speed;
@@ -101,6 +108,7 @@ impl World {
                         feet.moved_to(id, c.pos);
                     }
                 }
+                feet.may_stand.push(id);
                 continue;
             }
 
@@ -128,6 +136,7 @@ impl World {
                 continue;
             }
             last_decided = Some(id);
+            feet.may_stand.push(id);
             // [r42-hkbugs] (B14) No way on from here but hours on foot: home.
             if self.home_for_want_of_a_way(id) {
                 continue;
@@ -207,6 +216,9 @@ impl World {
         }
         // [r18-motion] Riders put off until the one ahead had ridden.
         self.ride_deferred(&mut feet);
+        // [r45-crowd] Everybody has moved: those who stand, each in a place
+        // of their own.
+        self.step_standing(std::mem::take(&mut feet.may_stand));
         self.feet_end(feet);
         self.taxis.yards = None;
     }
@@ -440,11 +452,18 @@ impl World {
         if near.is_empty() {
             return None;
         }
+        // [r45-crowd] Not in somebody's yard: where the building fills its
+        // lot, that is inside its walls (they stood there until their next
+        // idea). Nor in a park or on a beach in the rain.
+        let sits_out = self.sits_out(seed);
+        let keep_off = |l: LotId| self.lots.get(l).is_some_and(|l| if l.park.is_some() { !sits_out } else { l.building.is_some() });
+        let picked = (0..WANDER_CANDIDATES * 4).map(|k| {
+            let h = crate::hash::mix2_salted(seed ^ draw, k, 0x3a7d_e7);
+            (h, near[(h % near.len() as u64) as usize])
+        });
         let ways = self.walk.ways_from(here);
         let mut best: Option<(f32, u32)> = None;
-        for k in 0..WANDER_CANDIDATES {
-            let h = crate::hash::mix2_salted(seed ^ draw, k, 0x3a7d_e7);
-            let i = near[(h % near.len() as u64) as usize];
+        for (h, i) in picked.filter(|p| !self.walk.nodes[p.1 as usize].lot.is_some_and(keep_off)).take(WANDER_CANDIDATES as usize) {
             // [r42-hkbugs] Not the far bank: near by, but a long way around.
             if ways.as_ref().is_some_and(|w| w.to_node(i) > WANDER_REACH * 2.0) {
                 continue;
@@ -465,7 +484,7 @@ impl World {
             let Some(lot) = self.lots.get(*l) else { continue };
             let open = lot.building.and_then(|b| self.buildings.get(b)).is_some_and(|b| b.operating());
             s += match (lot.land_use, open) {
-                (LandUse::Park, true) => 3.0,
+                (LandUse::Park, true) if !self.too_wet_out(lot.shore.beach) => 3.0,
                 (LandUse::Entertainment, true) => 1.5,
                 (LandUse::Commercial, true) => 1.2,
                 (LandUse::Civic, _) => 0.6,

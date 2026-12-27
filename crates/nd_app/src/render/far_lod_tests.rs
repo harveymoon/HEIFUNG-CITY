@@ -85,7 +85,7 @@ fn a_cell_merges_its_chunks_per_surface_around_its_centre() {
     quad(part(&mut g, Surface::Brick), 130.0, 5.0, 0.0, 10.0, 10.0);
     let (b, _) = simplify(&g);
     let at = cell_centre((0, 0));
-    let merged = merge(&[Arc::new(a), Arc::new(b)], at);
+    let merged = merge(&[Arc::new(a.into()), Arc::new(b.into())], at);
     let brick = merged.iter().find(|(s, _, _)| *s == Surface::Brick).expect("brick");
     assert_eq!(brick.2, 4, "both chunks' walls in one mesh");
     let Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) = brick.1.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!("positions") };
@@ -243,40 +243,31 @@ fn far_lod_probe() {
     }
 }
 
-/// [r36-trees] (fix 3) A far cell's leaves keep their plant: the second UV
-/// set moves with the positions (centre + plant = the tree's world x, z,
-/// as the shader's `plant_of` reads it), and a leaf mesh, which carries
-/// that set, never gets a weathering twin (it drew far parks as white
-/// flecks); a wall's weathering channel is left as it is.
+/// [r46-trees] A garden tree's small leaf cards cast shadows near the camera
+/// (a street tree's shadow is as full as its crown), at the reach of the
+/// tier, whatever the reach of a building's detail.
 #[test]
-fn a_far_cells_leaves_keep_their_plant_and_get_no_weathering_twin() {
-    let mut g = Geometry::default();
-    quad(part(&mut g, Surface::Leaves), 300.0, 5.0, 40.0, 2.0, 2.0);
-    part(&mut g, Surface::Leaves).set_aux(0, [300.0, 40.0]);
-    quad(part(&mut g, Surface::Brick), 310.0, 5.0, 40.0, 10.0, 10.0);
-    part(&mut g, Surface::Brick).set_aux(0, [0.7, 0.2]);
-    let (far, _) = simplify(&g);
-    let at = cell_centre((0, 0));
-    let merged = merge(&[Arc::new(far)], at);
-    for (s, mesh, _) in &merged {
-        let Some(bevy::mesh::VertexAttributeValues::Float32x2(aux)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1) else { panic!("{s:?}: the second UV set") };
-        match s {
-            Surface::Leaves => {
-                assert!(aux.iter().all(|a| (a[0] + at.x - 300.0).abs() < 1e-3 && (a[1] + at.z - 40.0).abs() < 1e-3), "plant local to the cell: {aux:?}");
-                assert!(!super::weathering::wants_twin(*s, true), "leaves: no weathering twin");
-            }
-            Surface::Brick => {
-                assert!(aux.iter().all(|a| *a == [0.7, 0.2]), "the weathering channel is not a place");
-                assert!(super::weathering::wants_twin(*s, true));
-            }
-            _ => {}
-        }
-    }
+fn a_plants_small_leaves_cast_shadows_near_the_camera() {
+    use super::super::look::Quality;
+    let casts = |tier: Quality, x: f32| {
+        let mut app = App::new();
+        let mut stats = super::super::RenderStats::default();
+        stats.graphics.tier = tier;
+        app.insert_resource(stats).add_systems(Update, detail_shadows);
+        app.world_mut().spawn((Camera3d::default(), GlobalTransform::IDENTITY));
+        let e = app.world_mut().spawn((NotShadowCaster, DetailShadow(Vec3::X * x), LeafDetail)).id();
+        app.update();
+        !app.world().entity(e).contains::<NotShadowCaster>()
+    };
+    assert!(casts(Quality::High, 100.0) && !casts(Quality::High, 200.0));
+    assert!(casts(Quality::Medium, 50.0) && !casts(Quality::Medium, 120.0));
+    assert!(!casts(Quality::Low, 5.0));
 }
 
 /// [r43-light] Balconies and roof units cast as far as they are drawn on High,
 /// and vehicles and people near the camera cast too: turned on and off by
-/// distance and tier, with nothing cast on Low.
+/// distance and tier; on Low only by the vehicles beside you, and wherever a
+/// cabin can be looked into its roof keeps the sun out.
 #[test]
 fn detail_vehicles_and_people_cast_shadows_near_the_camera() {
     use super::super::look::Quality;
@@ -286,22 +277,30 @@ fn detail_vehicles_and_people_cast_shadows_near_the_camera() {
         let mut app = App::new();
         let mut stats = super::super::RenderStats::default();
         stats.graphics.tier = tier;
-        app.insert_resource(stats).add_systems(Update, mover_shadows);
+        app.insert_resource(stats).init_resource::<Time>().add_systems(Update, mover_shadows);
+        // A second at sixty frames a second, or in two long frames.
+        let go = |app: &mut App, frames: u32| {
+            for _ in 0..frames {
+                app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(1) / frames);
+                app.update();
+            }
+        };
         app.world_mut().spawn((Camera3d::default(), GlobalTransform::IDENTITY));
         let e = app.world_mut().spawn((m, NotShadowCaster, InheritedVisibility::VISIBLE, GlobalTransform::from_xyz(x, 0.0, 0.0))).id();
-        for _ in 0..8 {
-            app.update();
-        }
+        go(&mut app, 60);
         let near = !app.world().entity(e).contains::<NotShadowCaster>();
         app.world_mut().entity_mut(e).insert(GlobalTransform::from_xyz(5000.0, 0.0, 0.0));
-        for _ in 0..8 {
-            app.update();
-        }
+        go(&mut app, 2);
         assert!(app.world().entity(e).contains::<NotShadowCaster>(), "off again far away");
         near
     };
     assert!(casts(Quality::High, MoverShadow::Vehicle, 450.0));
     assert!(casts(Quality::High, MoverShadow::Person, 100.0) && !casts(Quality::High, MoverShadow::Person, 300.0));
     assert!(casts(Quality::Medium, MoverShadow::Vehicle, 200.0) && !casts(Quality::Medium, MoverShadow::Vehicle, 450.0));
-    assert!(!casts(Quality::Low, MoverShadow::Vehicle, 20.0));
+    assert!(casts(Quality::Low, MoverShadow::Vehicle, 20.0) && !casts(Quality::Low, MoverShadow::Vehicle, 100.0));
+    assert!(!casts(Quality::Low, MoverShadow::Person, 5.0));
+    for q in [Quality::Low, Quality::Medium, Quality::High] {
+        let close = super::super::close_cars::reach(q);
+        assert!(close >= 12.0 && mover_shadow_reach(q, MoverShadow::Vehicle) > close, "{q:?}");
+    }
 }

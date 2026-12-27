@@ -51,7 +51,7 @@ pub const GREEN_WAIT_S: f32 = 5.0;
 pub const JAM_WALK_THROUGH_TICKS: u64 = 4;
 /// [r23-roads] Seconds a driver stands held by people on a signalised
 /// crosswalk (turning across it on its green) before those coming up leave
-/// it a gap.
+/// it a gap. [r45-apart] Riders going straight on beside a right turn do too.
 pub const TURN_GAP_WAIT_S: f32 = 30.0;
 /// A car this many metres before the crossing is the one waiting at it.
 pub const ZEBRA_WAIT_REACH_M: f32 = 14.0;

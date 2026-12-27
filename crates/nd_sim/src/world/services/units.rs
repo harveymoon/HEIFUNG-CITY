@@ -220,7 +220,7 @@ impl World {
             Some(car) => {
                 self.traffic.cars[car].siren = false;
                 if !self.redirect_out(car) {
-                    self.traffic.pull_in(car, super::cars::RETIRE_RETRY_SECONDS);
+                    self.traffic.pull_over(car, super::cars::RETIRE_RETRY_SECONDS);
                 }
             }
             None => {
@@ -335,7 +335,7 @@ impl World {
                 self.traffic.remove_car(car_id);
                 self.services.units.remove(uid);
             } else if !self.redirect_out(car_id) {
-                self.traffic.pull_in(car_id, super::cars::RETIRE_RETRY_SECONDS);
+                self.traffic.pull_over(car_id, super::cars::RETIRE_RETRY_SECONDS);
             }
             return;
         }
@@ -344,18 +344,20 @@ impl World {
             return;
         }
         let Some(uid) = self.services.by_car.remove(&car_id) else { return };
-        // [beat] The street it ended on, to pull in to the kerb there.
-        let street = self.traffic.cars.get(car_id).and_then(|c| c.route.get(c.idx)).and_then(|&l| match self.traffic.net.lanes.get(l as usize).map(|l| &l.kind) {
-            Some(crate::traffic::LaneKind::Road { segment, .. }) => Some(*segment),
-            _ => None,
-        });
+        // [r45-apart] Whoever stays a while pulls in to the curb, where nobody
+        // stands (it was left standing in the lane, with the traffic driving through
+        // it, or in the row of parked cars). An engine at a fire looks for a place
+        // of its own.
+        // (On its beat with nothing free there, it drives on.)
+        let stays = self.services.units.get(uid).filter(|u| u.pulls_in()).map(|u| u.state == UnitState::Responding).filter(|_| self.may_stand_at_curb(car_id));
+        let curb = stays.and_then(|must| self.traffic.stand_at_curb(car_id, must));
         let Some(car) = self.traffic.remove_car(car_id) else { return };
         let Some(u) = self.services.units.get_mut(uid) else { return };
         u.car = None;
         // [r40-parking] A standing unit's place is the middle of its body,
         // where its car's body was (`body_pose_at`): it was the car's nose,
         // and the engine was drawn 3.9 m further on as it stopped.
-        (u.pos, u.heading) = car.body_pose_at(1.0);
+        (u.pos, u.heading) = curb.unwrap_or_else(|| car.body_pose_at(1.0));
         let state = u.state;
         match state {
             UnitState::Responding => {
@@ -382,50 +384,23 @@ impl World {
             UnitState::Transporting => self.deliver_patient(uid),
             UnitState::Returning => self.park_at_station(uid),
             UnitState::Patrol => {
-                // On the beat: park a while, pulled in to the kerb (it was
-                // left standing in the lane, "parked" in the traffic). With
-                // no kerb there (a highway, a ramp) it drives on at once.
+                // On the beat: park a while. With no kerb there (a highway, a
+                // ramp) it drives on at once.
                 let stay = if self.services.units[uid].kind == UnitKind::PoliceCar { PATROL_STAY } else { STANDBY_STAY };
                 let until = self.clock.tick + self.srng().random_range(stay.0..=stay.1);
-                let kerbed = self.park_on_beat(uid, street);
-                self.services.units[uid].patrol_until = if kerbed { until } else { self.clock.tick };
+                self.services.units[uid].patrol_until = if curb.is_some() { until } else { self.clock.tick };
             }
             _ => self.send_home(uid),
         }
     }
 
-    /// [beat] Pull patrol unit `uid`, just stopped at `u.pos` on `street`
-    /// (else the nearest street), in to the kerb on its right, as parked
-    /// cars stand (`kerb_pose`), clear of the junctions. False (left where
-    /// it is) on a highway or ramp, or with no street near.
-    pub(in crate::world) fn park_on_beat(&mut self, uid: UnitId, street: Option<SegmentId>) -> bool {
-        let Some(u) = self.services.units.get(uid) else { return false };
-        let (pos, heading) = (u.pos, u.heading);
-        let seg = street.filter(|&s| self.roads.try_segment(s).is_some_and(|s| s.alive)).or_else(|| self.roads.nearest_street(pos).filter(|(_, _, q)| q.distance(pos) < 15.0).map(|(s, _, _)| s));
-        let Some(seg) = seg else { return false };
-        let s = self.roads.segment(seg);
-        if !s.is_street() || s.lanes() == 0 || s.is_highway() || s.is_motorway() || s.ramp {
-            return false;
-        }
-        let half = s.half_width();
-        let (a, b) = self.roads.segment_points(seg);
-        let len = a.distance(b);
-        if len < 12.0 {
-            return false;
-        }
-        let d = (b - a) / len;
-        let fwd = Vec2::new(heading.cos(), heading.sin());
-        // Facing the way it drove; on a one-way street the way it flows.
-        let with = if s.lanes_fwd == 0 { false } else if s.lanes_bwd == 0 { true } else { fwd.dot(d) >= 0.0 };
-        let dir = if with { d } else { -d };
-        let clear = 6.0f32.min(len * 0.5);
-        let t = (pos - a).dot(d).clamp(clear, len - clear);
-        let right = Vec2::new(-dir.y, dir.x);
-        let at = a + d * t + right * (half - 1.15).max(0.0);
-        let u = &mut self.services.units[uid];
-        u.pos = at;
-        u.heading = dir.y.atan2(dir.x);
-        true
+    /// May `car` stand at the curb where it is? Not on a highway or ramp, nor on a
+    /// piece of road too short for it.
+    fn may_stand_at_curb(&self, car: CarId) -> bool {
+        let lane = self.traffic.cars.get(car).and_then(|c| c.route.get(c.idx)).and_then(|&l| self.traffic.net.lanes.get(l as usize));
+        let Some(crate::traffic::LaneKind::Road { segment, .. }) = lane.map(|l| &l.kind) else { return false };
+        let on = self.roads.try_segment(*segment).filter(|s| s.alive && s.is_street() && s.lanes() > 0);
+        on.is_some_and(|s| !s.is_highway() && !s.is_motorway() && !s.ramp) && lane.is_some_and(|l| l.length > 12.0)
     }
 
     /// A unit (city or out of town) got there: the clock on the response
@@ -453,7 +428,7 @@ impl World {
         }
         let bname = self.buildings.get(bid).map(|b| b.name.clone()).unwrap_or_default();
         let note = match kind {
-            IncidentKind::Fire => format!("The fire brigade arrived at {bname}, sirens going."),
+            IncidentKind::Fire => format!("The fire department arrived at {bname}, sirens going."),
             IncidentKind::Crime => format!("The police showed up at {bname}."),
             IncidentKind::Medical => format!("Paramedics came for me at {bname}."),
             IncidentKind::Crash => format!("The police came to the crash by {bname}."),
@@ -466,7 +441,7 @@ impl World {
         // [concerns] Help that took this long is a grievance.
         let slow = response.filter(|r| *r >= crate::concerns::SLOW_RESPONSE_TICKS).map(|r| {
             let unit = match kind {
-                IncidentKind::Fire => "the fire brigade",
+                IncidentKind::Fire => "the fire department",
                 IncidentKind::Medical => "the ambulance",
                 _ => "the police",
             };

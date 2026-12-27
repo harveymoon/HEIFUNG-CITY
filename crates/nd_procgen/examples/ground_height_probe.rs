@@ -136,8 +136,8 @@ impl Surfaces<'_> {
         let w = self.w;
         self.tris.heights(p, out);
         if let Some(id) = self.lots.at(w, p) {
-            if let Some((pad, step)) = nd_procgen::lot_ground::lot_floor(w, id) {
-                out.push(step.map_or(pad, |s| s.pad_at(p, pad)));
+            if let Some(floor) = nd_procgen::lot_ground::lot_floor(w, id) {
+                out.push(floor.at(p));
             }
         }
         let mut on_way = false;

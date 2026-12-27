@@ -455,15 +455,11 @@ pub(super) fn festoons(g: &mut Geometry, len: f32, hw: f32, seed: u64, at: &dyn 
 
 /// The Walled Quarter's alley clutter along the walls (pavement's back):
 /// rubbish bags, crates, stacked stools, gas bottles, hand carts, and a
-/// run of water pipe along the wall.
+/// water pipe at the foot of the wall.
 pub(super) fn alley_clutter(g: &mut Geometry, walk: &[Vec2], len: f32, hw: f32, seed: u64, at: &dyn Fn(f32, f32, f32) -> (Vec2, Vec2, Vec2), ok: &dyn Fn(Vec2, f32, f32) -> bool) {
     let back = hw + SIDEWALK - 0.45;
     for side in [-1.0f32, 1.0] {
-        // A pipe along the wall at knee height, end to end.
-        let pipe: Vec<Vec2> = crate::mesh::offset_path(walk, side * (hw + SIDEWALK - 0.12));
-        for w in pipe.windows(2) {
-            g.part(Metal).tube(Vec3::new(w[0].x, 0.45, w[0].y), Vec3::new(w[1].x, 0.45, w[1].y), 0.05, 5, rgba([0.2, 0.22, 0.2]));
-        }
+        wall_pipe(g, walk, hw, side, ok);
         let mut s = 2.0 + 3.0 * unit(mix(seed, side.to_bits() as u64));
         while s < len - 1.5 {
             let (p, d, right) = at(s, side, back);
@@ -517,6 +513,49 @@ pub(super) fn alley_clutter(g: &mut Geometry, walk: &[Vec2], len: f32, hw: f32, 
     }
 }
 
+/// The water pipe along the walls on one side of an alley: on the paving,
+/// from where there is some to where there is no more, both its ends going
+/// down into the ground. [r46-tables] (At shin height and from one end of the
+/// street's line to the other, it stuck out over the corner into the lanes of
+/// the next street.)
+pub(super) fn wall_pipe(g: &mut Geometry, walk: &[Vec2], hw: f32, side: f32, ok: &dyn Fn(Vec2, f32, f32) -> bool) {
+    /// How far apart it is asked for, its shortest stretch, how thick.
+    const STEP: f32 = 2.0;
+    const SHORTEST: f32 = 5.0;
+    const R: f32 = 0.05;
+    let color = rgba([0.27, 0.28, 0.27]);
+    let mut lay = |line: &mut Vec<Vec2>| {
+        if path_length(line) >= SHORTEST {
+            let at = |p: Vec2, y: f32| Vec3::new(p.x, KERB_H + y, p.y);
+            let last = line.len() - 2;
+            for (k, w) in line.windows(2).enumerate() {
+                g.part(Matte).tube_capped(at(w[0], R), at(w[1], R), R, 6, k == 0, k == last, color);
+            }
+            for p in [line[0], line[last + 1]] {
+                g.part(Matte).tube(at(p, -0.1), at(p, 2.2 * R), 1.25 * R, 6, color);
+            }
+        }
+        line.clear();
+    };
+    let edge = crate::mesh::offset_path(walk, side * (hw + SIDEWALK - 0.12));
+    let (mut line, mut s): (Vec<Vec2>, f32) = (Vec::new(), 0.0);
+    for (w, e) in walk.windows(2).zip(edge.windows(2)) {
+        let len = w[0].distance(w[1]);
+        let n = (len / STEP).ceil().max(1.0) as usize;
+        for i in 0..=n {
+            let t = i as f32 / n as f32;
+            let p = e[0].lerp(e[1], t);
+            if !ok(p, s + len * t, side) {
+                lay(&mut line);
+            } else if line.last().is_none_or(|l| l.distance(p) > 0.01) {
+                line.push(p);
+            }
+        }
+        s += len;
+    }
+    lay(&mut line);
+}
+
 /// Afterglow Mile's pavement: lit A-boards at the kerb, vending machines and
 /// planters at the wall, bollards with lit tops.
 pub(super) fn strip_clutter(g: &mut Geometry, len: f32, hw: f32, seed: u64, at: &dyn Fn(f32, f32, f32) -> (Vec2, Vec2, Vec2), ok: &dyn Fn(Vec2, f32, f32) -> bool) {
@@ -555,8 +594,13 @@ pub(super) fn strip_clutter(g: &mut Geometry, len: f32, hw: f32, seed: u64, at: 
                     }
                     _ => {
                         // Bollards with lit tops at the kerb.
+                        // [r46-tables] (Each where there is a curb.)
                         for k in 0..3 {
-                            let (q, _, _) = at(s + k as f32 * 1.6, side, hw + 0.45);
+                            let sk = s + k as f32 * 1.6;
+                            let (q, _, _) = at(sk, side, hw + 0.45);
+                            if !ok(q, sk, side) {
+                                continue;
+                            }
                             g.part(Matte).cylinder(q, 0.11, 0.1, 0.0, 0.85, 8, rgba([0.05, 0.05, 0.05]));
                             g.part(Glow).cylinder_capped(q, 0.1, 0.1, 0.85, 0.95, 8, false, true, rgba(mul(warm, 1.3)));
                         }
@@ -648,7 +692,8 @@ pub(super) fn grid_clutter(g: &mut Geometry, steam: &mut Vec<Vec3>, len: f32, hw
 
 /// Puddles on a run's carriageway and pavements: irregular flat shapes a
 /// hair over the surface (the renderer gives them a dark mirror).
-pub(super) fn puddles(m: &mut MeshData, per_100m: f32, len: f32, hw: f32, seed: u64, at: &dyn Fn(f32, f32, f32) -> (Vec2, Vec2, Vec2)) {
+/// [r46-tables] On the paving only where there is some (`ok`).
+pub(super) fn puddles(m: &mut MeshData, per_100m: f32, len: f32, hw: f32, seed: u64, at: &dyn Fn(f32, f32, f32) -> (Vec2, Vec2, Vec2), ok: &dyn Fn(Vec2, f32, f32) -> bool) {
     let n = (len / 100.0 * per_100m).round() as u32;
     for i in 0..n {
         let h = |k: u64| unit(mix(seed ^ 0x9D, (i as u64) << 8 | k));
@@ -657,7 +702,11 @@ pub(super) fn puddles(m: &mut MeshData, per_100m: f32, len: f32, hw: f32, seed: 
         // Two in three in the gutter or the road, the rest on the paving.
         let (off, y) = if h(3) < 0.66 { (hw - 0.4 - h(4) * hw * 0.8, ASPHALT_Y + 0.012) } else { (hw + 0.6 + h(4) * (SIDEWALK - 1.2), KERB_H + 0.012) };
         let (c, d, right) = at(s, side, off);
-        let r = if y > ASPHALT_Y + 0.05 { 0.3 + 0.5 * h(5) } else { 0.5 + 1.0 * h(5) };
+        let paved = y > ASPHALT_Y + 0.05;
+        if paved && !ok(c, s, side) {
+            continue;
+        }
+        let r = if paved { 0.3 + 0.5 * h(5) } else { 0.5 + 1.0 * h(5) };
         let ring: Vec<Vec2> = (0..9)
             .map(|k| {
                 let a = k as f32 / 9.0 * std::f32::consts::TAU;
@@ -771,7 +820,7 @@ pub(super) fn dress_run(kit: &StreetKit, dress: &mut StreetDressing, walk: &[Vec
     });
     let mut pud = MeshData::default();
     if kit.puddles > 0.0 {
-        puddles(&mut pud, kit.puddles, len, hw, seed, at);
+        puddles(&mut pud, kit.puddles, len, hw, seed, at, ok);
     }
     if let Some(h) = lift {
         for (_, m) in g.meshes_mut() {

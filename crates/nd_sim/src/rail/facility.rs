@@ -397,6 +397,12 @@ impl RailLink {
         self.island().then(|| [a + out * ISLAND_MID, b + out * ISLAND_MID])
     }
 
+    /// [r45-crowd] The middle line of the platform its passengers wait on:
+    /// the island between the tracks, or the one beside the station.
+    pub fn waiting_line(&self) -> [Vec2; 2] {
+        self.island_line().unwrap_or(self.platform)
+    }
+
     /// [r41-rail] (second pass) A freight yard's siding `k` (1 nearest the
     /// line), as the yard is laid: off the track beside it (the near track
     /// of a double line) at each end of the yard, `YARD_SIDING_SPACING`
@@ -466,6 +472,8 @@ impl RailLink {
 /// 1.65 m off each track (`PLATFORM_EDGE` in the station drawing) leave a
 /// 3.3 m island, in the meter of verge and the near platform's ground.
 pub const ISLAND_SHIFT: f32 = 2.6;
+/// [r45-crowd] How high a platform stands over its station's ground, meters.
+pub const PLATFORM_TOP: f32 = 0.95;
 /// [r41-rail] (second pass) The island's middle and half width, from the
 /// line's center towards the station.
 pub const ISLAND_MID: f32 = ISLAND_SHIFT * 0.5;

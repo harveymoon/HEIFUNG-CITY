@@ -3,7 +3,8 @@ resolver = "2"
 members = ["crates/*"]
 # [r25-site] nd_sim reads site files through tools/world_import/crates/wi_site (a path
 # dependency); that folder is its own workspace and must not be taken for part of this one.
-exclude = ["tools/world_import"]
+# vendor: other projects' crates (vendor/README.md).
+exclude = ["tools/world_import", "vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -25,6 +26,11 @@ rand_chacha = { version = "0.9", features = ["serde"] }
 noise = "0.9"
 slotmap = { version = "1", features = ["serde"] }
 anyhow = "1"
+
+# [r45-near] With the fix for the "lost" graphics card while a city loads
+# (vendor/README.md).
+[patch.crates-io]
+wgpu-hal = { path = "vendor/wgpu-hal" }
 
 # Bevy compiles slowly unoptimised; keep deps optimised even in dev builds.
 [profile.dev]

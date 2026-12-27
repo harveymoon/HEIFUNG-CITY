@@ -12,7 +12,6 @@ use nd_sim::Tier;
 use rand::Rng;
 
 const PAD_GREEN: [f32; 3] = [0.3, 2.4, 0.9];
-const PAD_AMBER: [f32; 3] = [2.6, 1.3, 0.15];
 
 /// Where a helideck fits on top of a building: the highest roof with a
 /// clear, level disc of room. Returns the deck center (world x, z), its
@@ -23,7 +22,9 @@ const PAD_AMBER: [f32; 3] = [2.6, 1.3, 0.15];
 pub fn roof_site(g: &Geometry, on_lot: impl Fn(Vec2) -> bool) -> Option<(Vec2, f32, f32, f32)> {
     let mut lo = Vec2::splat(f32::MAX);
     let mut hi = Vec2::splat(f32::MIN);
-    for (_, m) in g.iter() {
+    let plants = g.plants();
+    let drawn = || g.iter().map(|(_, m)| m).chain([&plants]);
+    for m in drawn() {
         for q in &m.positions {
             lo = lo.min(Vec2::new(q[0], q[2]));
             hi = hi.max(Vec2::new(q[0], q[2]));
@@ -40,7 +41,7 @@ pub fn roof_site(g: &Geometry, on_lot: impl Fn(Vec2) -> bool) -> Option<(Vec2, f
     }
     let mut top = vec![0.0f32; nx * nz];
     let idx = |p: Vec2| -> (usize, usize) { (((p.x - lo.x) / cell).floor().clamp(0.0, (nx - 1) as f32) as usize, ((p.y - lo.y) / cell).floor().clamp(0.0, (nz - 1) as f32) as usize) };
-    for (_, m) in g.iter() {
+    for m in drawn() {
         for tri in m.indices.chunks_exact(3) {
             let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| Vec3::from_array(m.positions[i as usize]));
             let n = (b - a).cross(c - a);
@@ -140,12 +141,6 @@ pub fn rooftop_deck(g: &mut Geometry, c: &Ctx) -> bool {
     // Underside frame, then the pad itself.
     g.part(Metal).cylinder(centre, r * 0.75, r * 0.95, deck - 0.9, deck - 0.3, 12, rgba(steel));
     helipad(g, c, local, deck - 0.3, r);
-    // Edge lights around the rim, green and amber.
-    for k in 0..10 {
-        let a = k as f32 * std::f32::consts::TAU / 10.0;
-        let p = local + Vec2::new(a.cos(), a.sin()) * (r + 0.05);
-        f.bx(g, Glow, p.x, deck + 0.12, p.y, Vec3::splat(0.22), if k % 2 == 0 { PAD_GREEN } else { PAD_AMBER });
-    }
     // Windsock on a short pole at the rim.
     windsock(g, f, pal, local + Vec2::new(r * 0.8, 0.0), deck, 2.4, 0.9, steel);
     true

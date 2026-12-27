@@ -189,13 +189,14 @@ impl World {
         None
     }
 
-    /// The lot a facility stands on: its footprint, fronting the nearest
-    /// street (normally its own stub). `None` when the city has no street
+    /// The lot a facility stands on: its footprint (less what a street
+    /// widened along it took), fronting the nearest street (normally its own
+    /// stub). `None` when the city has no street
     /// at all: a lot needs a frontage, and inventing one on the railway
     /// trunk put stations' entrances a kilometre away.
     pub(super) fn facility_lot(&self, fid: FacilityId) -> Option<Lot> {
         let f = &self.facilities[fid];
-        let corners = f.corners();
+        let corners = crate::zoning::beside_the_streets(f.corners(), &self.roads);
         let front_mid = f.front_mid();
         let probe = front_mid - f.inward() * rail::ROAD_GAP;
         let (front_segment, front_t, car_point) = self.roads.nearest_street(probe)?;
@@ -410,7 +411,7 @@ impl World {
         let exit_pos = self.leave_building(id);
         let start = exit_pos.unwrap_or(self.citizens[id].pos);
         // [r40-people] Not straight over open water to the stop.
-        let Some((path, nodes)) = self.walk_path(start, stop) else {
+        let Some((path, nodes)) = self.walk_path(id, start, stop) else {
             self.cut_off_by_water(id, start);
             return false;
         };

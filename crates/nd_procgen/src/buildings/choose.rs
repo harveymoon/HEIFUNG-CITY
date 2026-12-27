@@ -72,6 +72,8 @@ fn pick_style(lot: &Lot, land_use: LandUse, floors: u8, tier: Tier, seed: u64, r
     let mut rng = rng_for(seed, 11);
     match (extras.plant, extras.parking) {
         _ if extras.service.is_some() => Style::for_service(extras.service.unwrap()),
+        // [r46-estates] A block of an estate is the estate's design.
+        _ if extras.housing.is_some() => super::housing::style_of(extras.housing.unwrap().estate.design.plan),
         // [K34] A stack developer's home is the Stacks, built of its boxes.
         _ if extras.boxes_of.is_some() && land_use == LandUse::Residential => Style::Stacks,
         // [waterfront] A public beach is sand, not a lawn. [K19] Before the

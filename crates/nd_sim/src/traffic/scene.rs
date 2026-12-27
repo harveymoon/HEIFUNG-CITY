@@ -43,6 +43,13 @@ impl SceneZone {
     pub fn new(pos: Vec2, heading: f32, half_len: f32, half_wid: f32) -> Self {
         Self { pos, heading, half_len, half_wid }
     }
+
+    /// Would a vehicle standing at `p`, alongside it, stand in it? (`half`: half
+    /// its length and half its width.)
+    pub fn stands_in(&self, p: Vec2, half: (f32, f32)) -> bool {
+        let (d, rel) = (Vec2::from_angle(self.heading), p - self.pos);
+        rel.dot(d).abs() < self.half_len + half.0 && rel.perp_dot(d).abs() < self.half_wid + half.1
+    }
 }
 
 /// What a scene ahead asks of a driver: a gap to stop in (no room to

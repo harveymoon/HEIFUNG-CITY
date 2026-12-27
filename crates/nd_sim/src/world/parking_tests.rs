@@ -1415,6 +1415,16 @@ fn the_ride_to_the_car_needs_the_bike_to_hand() {
     assert!(door.distance(at) > super::cars::RIDE_TO_CAR_OVER, "the car stands well off home");
     w.walk_to_car(id, vid, at, home, Purpose::Home, door);
     assert_eq!(w.citizens[id].mode, crate::citizens::TravelMode::Bike, "rides from home");
+    // [r45-crowd] By the street like every other ride, not along the
+    // sidewalks among the walkers.
+    let Activity::Traveling { path, .. } = &w.citizens[id].activity else { panic!("on the way") };
+    let (mut all, mut among_walkers) = (0.0, 0.0);
+    for l in path.windows(2) {
+        let m = l[0].distance(l[1]);
+        all += m;
+        among_walkers += if w.leg_on_walk_graph(l[0], l[1]) { m } else { 0.0 };
+    }
+    assert!(all > 100.0 && among_walkers < all * 0.25, "{among_walkers:.0} of {all:.0} m along the sidewalks");
 }
 
 /// [r39-people] (PT31-7, Harvey: "this person just rode their bike over the
@@ -1468,4 +1478,89 @@ fn laid_off_on_the_way_starts_no_shift_on_arrival() {
     w.arrive(id);
     assert!(!matches!(w.citizens[id].activity, Activity::Working), "laid off: no shift");
     assert_eq!(w.citizens[id].inside, None);
+}
+
+// ── [r45-apart] nobody stands in a parked car ────────────────────────────
+
+/// The lane at the curb beside `spot`, and how far along it that is.
+fn lane_beside(w: &World, seg: SegmentId, pos: Vec2, heading: f32) -> (crate::traffic::LaneId, f32) {
+    let net = &w.traffic.net;
+    let lanes = net.lanes_on(&seg).expect("lanes").iter().filter(|&&l| net.lanes[l as usize].right.is_none());
+    let at = lanes.map(|&l| (l, net.lanes[l as usize].project(pos).0)).find(|&(l, s)| net.lanes[l as usize].point_at(s).1.dot(Vec2::from_angle(heading)) > 0.9);
+    at.expect("a lane its way")
+}
+
+#[test]
+fn the_traffic_knows_who_is_parked_along_the_street() {
+    let mut w = town();
+    let (_, vid) = parked_far(&mut w);
+    let spot = *w.vehicles.cars[vid].spot().unwrap();
+    let told = |w: &World| {
+        let (lane, s) = lane_beside(w, spot.segment.unwrap(), spot.pos, spot.heading);
+        w.traffic.parked.lanes.get(&lane).is_some_and(|p| p.iter().any(|&(a, b)| a < s - 2.0 && b > s + 2.0))
+    };
+    assert!(told(&w), "as soon as it is parked");
+    let mut back = World::from_ron(&w.to_ron().unwrap()).expect("loads");
+    run(&mut back, 1);
+    assert!(told(&back), "and after a load");
+    w.unpark(vid);
+    assert!(!told(&w), "no more once it has left");
+}
+
+#[test]
+fn nobody_parks_where_a_truck_stands_at_the_curb() {
+    let mut w = town();
+    let near = Vec2::new(0.0, -200.0);
+    let slot = w.free_kerb_near(near, 60.0).expect("a free place");
+    let (lane, s) = lane_beside(&w, slot.segment, slot.pos, slot.heading);
+    let end = w.traffic.net.lanes[lane as usize].length - 1.0;
+    let truck = w.traffic.spawn_car(CitizenId::default(), None, vec![lane], s + 3.0, end, 0);
+    w.traffic.cars[truck].model.body = crate::vehicle::BodyType::PanelTruck;
+    w.traffic.pull_in_queued(truck, 600.0);
+    let body = w.traffic.cars[truck].zone();
+    for k in w.free_kerbs_near(slot.pos, 60.0, 8) {
+        assert!(!body.stands_in(k.pos, (2.4, 1.0)), "offered a place in the truck: {:?}", k.pos);
+    }
+}
+
+#[test]
+fn no_car_parks_on_a_crosswalk() {
+    let mut w = town();
+    // One the player placed along the street, too.
+    w.place_crosswalk(Vec2::new(-200.0, 0.0), crate::junctions::CrossingUpgrade::None).expect("a crosswalk");
+    run(&mut w, 2);
+    assert!(w.walk.crossings.iter().any(|c| c.node.is_none() && c.marked()), "it is there");
+    let mut places = 0;
+    for (sid, _) in w.roads.alive_segments() {
+        for side in 0..2 {
+            for slot in 0..w.slot_count(sid) {
+                let (pos, heading) = w.slot_pose(sid, side, slot);
+                if !w.kerb_clear(sid, pos, heading) {
+                    continue;
+                }
+                places += 1;
+                let ahead = Vec2::from_angle(heading);
+                for c in w.walk.crossings.iter().filter(|c| c.segment == sid && c.marked()) {
+                    let d = (c.mid - pos).dot(ahead).abs();
+                    assert!(d >= crate::walk::CROSSWALK_HALF + 2.4, "a place {d:.1} m from the middle of a crosswalk at {:?}", c.mid);
+                }
+            }
+        }
+    }
+    assert!(places > 50, "places left to park: {places}");
+}
+
+#[test]
+fn a_car_sets_off_from_where_it_stood() {
+    let mut w = town();
+    let (id, vid) = parked_far(&mut w);
+    let spot = *w.vehicles.cars[vid].spot().unwrap();
+    let (seg, pt) = { let n = w.roads.nearest_street(Vec2::new(-300.0, 0.0)).unwrap(); (n.0, n.2) };
+    let car = w.drive_from_spot_with(vid, seg, pt, id, Errand::Out, false).expect("sets off");
+    let c = &w.traffic.cars[car];
+    let l = &w.traffic.net.lanes[c.route[0] as usize];
+    let back = l.project(spot.pos).0 - (c.s - c.length() * 0.5);
+    assert!(back.abs() < 0.3, "its middle where it stood, {back:.1} m off");
+    // Its place is not another's before it has pulled out of it.
+    assert!(w.free_kerbs_near(spot.pos, 30.0, 8).iter().all(|k| k.pos.distance(spot.pos) > 4.0), "and nobody parks in it yet");
 }

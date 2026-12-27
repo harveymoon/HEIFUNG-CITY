@@ -684,7 +684,7 @@ impl World {
     }
 
     /// The developer's owner record, made on first use.
-    fn tower_owner(&mut self, dev: usize) -> OwnerId {
+    pub(in crate::world) fn tower_owner(&mut self, dev: usize) -> OwnerId {
         if let Some(o) = self.skyline.developers[dev].owner.filter(|o| self.estate.owners.contains_key(*o)) {
             return o;
         }

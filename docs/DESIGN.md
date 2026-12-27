@@ -86,9 +86,12 @@ Citizens are rendered from their simulated positions every frame.
   per lane, 8 m back (a second 25 m further on long approaches), 5.4 m long with 0.4 m shafts
   and filled heads for each allowed movement, so a left-only lane reads apart from a
   straight-and-right one from the top-down camera. Road paint (lane lines, stop lines,
-  zebras, arrows) is its own unlit surface (`Surface::Paint`), full at night and brighter by
-  day, instead of sharing the glow material that is dimmed to a third in daylight and made
-  the markings read dark grey on sunlit asphalt. Junctions with three or more approaches run an
+  zebras, arrows, parking bays, courts) is a surface of its own (`Surface::Paint`): the asphalt's
+  grain under a coat of white, lit, shaded and rained on like the road it lies on, the oil and tire
+  marks running on over it. By night it is a little bright of itself (`daylight.rs`
+  `PAINT_BY_NIGHT`), so that lanes can be told from above where no lamp reaches. (It was unlit, and
+  by night a hundred times as bright as the asphalt beside it.) The plates of road signs are
+  painted steel (`Matte`). Junctions with three or more approaches run an
   actuated signal: opposite approaches share a green (left turns yield to oncoming
   traffic), a green with nobody left to serve is cut after 5 s when another approach
   waits, and phases nobody waits for are skipped. [r29-cycling fix 4] Riders are demand like
@@ -118,19 +121,49 @@ Citizens are rendered from their simulated positions every frame.
   next turn needs as soon as the gap is IDM-safe for them and the follower there, drift
   across over a few seconds, and overtake buses at stops and slower trucks when a
   parallel lane is free. New cars pull out of the kerb only into a gap (the next driver
-  lets them in after 15 s); a car stalled 40 s before a full exit, or 10 s at a lane
+  lets them in after 15 s). [r45-crew] What waits to pull out never stands in anything else that
+  waits (`traffic/kerb.rs`): only as many stand at the curb as have room there, bumper to bumper
+  by their true lengths; whoever finds the place before its gate taken waits out of sight
+  (`Car::inside`: in the garage, in the yard, beyond the map's edge), not drawn and not to be
+  clicked, and comes out when that place is free, the longest wait first. A truck called to a gate
+  stands in the nearest free place along that curb. A driver nobody lets out turns to the other
+  side after four minutes, but only onto a free place there. Traffic from out of town takes, of
+  the lanes that come in at a road's end, the one where the fewest wait. A car stalled 40 s before a full exit, or 10 s at a lane
   change it cannot make, takes another way, which breaks gridlock rings ([r42-hkbugs] in a
   ring of full lanes, `Traffic::in_lane_ring`, any way however long, tried again every 40 s; one
   whose destination is on the full road itself goes around the block to it). Lane changes stop at the solid line before a junction or a roundabout junction
   (the last 20 m, more at speed, up to 32 m) and never happen inside one: routing plans
   them on pieces with room before that line (`SHORT_CHANGE_COST`, `SOLID_CHANGE_COST`), and
   a car not in the lane its turn needs by the line carries on in its own lane and finds
-  another way (it misses the turn) instead of stopping for a gap. Only with no other way at
+  another way (it misses the turn) instead of stopping for a gap. A curve is laid in pieces
+  shorter than a car; its joints (`Lane::joint`) are no ends to a driver ([r46-bends]): one looks
+  over them for lights, queues and the gap beside, and goes on over them with the lane change still
+  to make, up to the end of the whole stretch. (A roundabout's ring has none: its rules go by lanes
+  and exits, `traffic/roundabout.rs`.) Only with no other way at
   all does it wait at the line: then the driver behind in the next lane leaves it a gap as the
   queue moves (the zip), and two cars side by side each wanting the other's lane swap places.
+  After 15 seconds there it goes, as from the curb, as soon as whoever comes can still stop
+  (`room_to_commit`): beside a stream at full speed nobody else ever leaves so much room.
   A change is drawn as a glide: the sideways offset eases along a half cosine over 2.5-3 s of
   driving (8 to 45 m) with the nose along it. Cars already in the junction count against the
-  room on its exit, so a run of cars cannot fill the box behind a standing tail. Traffic physics runs 1.5 seconds per sim minute so a car at 50 km/h
+  room on its exit, so a run of cars cannot fill the box behind a standing tail.
+  [r45-apart] **No two vehicles in one place.** A lane lists a vehicle by its front bumper, but a
+  bus, a truck or a car that has just turned still lies on the lanes it came along. After every
+  substep `Traffic::find_tails` (`traffic/body.rs`) looks up how far along each lane the rearmost
+  body reaches back; whoever comes up behind, turns in after it or changes lanes there sees that
+  tail (`last_on`). A lane change with no gap for it by the end of a short piece of street is put
+  off to the next piece, whose lanes go on side by side (`put_off`): it was made into the queue, or
+  waited for in the lane. A way around by the lane beside counts only with a gap there now. The gap
+  that drivers leave for someone (the zip, a car pulling out) is held by those on up to eight lanes
+  before it as well, if they will drive on that lane (`Claims`), or on a street laid in pieces of a
+  dozen meters nobody saw it in time. The world tells the traffic who is parked along each lane
+  (`World::parked_in_lanes`): nobody pulls in there, squeezes past a left turner there, is pushed
+  there after a scrape or makes way for a siren into a parked car. Cabs, vans, police cars and
+  ambulances go for a free place at the curb (`aim_for_curbs`, `free_place`), nobody parks where one
+  of them stands (`Traffic::at_curbs`), and no parked car reaches onto a crosswalk
+  (`CLEAR_OF_CROSSWALK`). Vehicles standing in another, of 1,000 on the road, over three hours:
+  hk_d40 45 to 13, dc2_d68 48 to 17, island_d108 35 to 14 (big82 52 to 54: nearly all of them one
+  old pile-up at the end of a highway). Traffic physics runs 1.5 seconds per sim minute so a car at 50 km/h
   moves at a believable pace on screen at 1x; trips therefore take sim-time tens of
   minutes, the usual city-builder compromise. Right-hand traffic; lane sets are centred
   on the road; junction curves stay inside the junction; cars refuse to enter a
@@ -156,8 +189,9 @@ Citizens are rendered from their simulated positions every frame.
   signals and all; roads drawn after it are kept inside and out and join it where they
   meet it. The ring goes down first with a vertex at every join and the arms snap onto
   those vertices. So undo, bulldoze or a radius change in the Edit tool just rebuild.
-  Highways pass over, track is not cut. The middle is open land with a mountable apron
-  along the inner kerb: parcels are cut along the ring's inner edge and any roads inside,
+  Highways pass over, track is not cut. The middle is open land behind a mountable apron,
+  a curb and a sidewalk ([r45-crew] in every circle, also the smallest: people walk there,
+  and most of them hold a lot or more): parcels are cut along that sidewalk and any roads inside,
   so it can be zoned and built on, and rings can nest when the inner one's pavement
   clears the outer one's by a lane and a pavement (partial overlaps are refused).
   Buildings under the ring road come down as for any road works. In the lane network
@@ -626,8 +660,20 @@ Citizens are rendered from their simulated positions every frame.
   rich households, 32 a day) and has a clubhouse that is a place to go out. Marinas lift the
   land around them (+0.08 over 220 m, +0.14 over 320 m for a large one) and draw seafood
   restaurants. Fishing ports land fish (their own recipe; nuisance as fishing), draw gutting
-  sheds, fish-stick factories and fish markets. Trawlers are the fishing fleets
-  (`world/fishing.rs`). [r18-water] A marina's boats are the residents' own (below).
+  sheds, fish-stick factories and fish markets. The boats at their quay are the fishing fleets
+  (`world/fishing.rs`), built as the port's district builds (below). [r18-water] A marina's boats are
+  the residents' own (below).
+- **Boats look like their district** ([r46-boats], `nd_sim::livery`, `world/water/livery.rs`). One
+  rule says how a district builds its vehicles: `Livery::of_look` puts its `Look` in one of nine
+  families (Kowloon, Harbor, Steam, Empire, Glass, Solar, Neon, Patchwork, and Plain outside any
+  district), `Livery::paint` gives the family's colors. It knows nothing of boats: streetcars are to
+  ask the same rule about the district of their hub. `World::dock_livery` is a dock's look: what the
+  player picked on its card ("Boats", saved as `Port::livery`), else the district within 100 m, else
+  Plain. A ferry wears the look of the terminal of its line that was placed first
+  (`World::ship_livery`), a fishing boat its port's. Looks only: size, seats, speed and routes are the
+  kind's, and nothing in the simulation reads it. API: `dock_boats {building, look?}`; `inspect`
+  gives `dock.boats` {look, district, picked}, `ships` a `look` each. How they are drawn, and who is
+  aboard: `rendering_detail.md`, "Boats".
 - **Private boats** (`nd_sim::boats`, `world/boats.rs`, [r18-water]). Saved in `World::boats`
   (old saves start with none and fill on the first step). One boat on every marina berth let
   (`World::marina_owners`, the households paying the berth fees; berths from
@@ -730,7 +776,9 @@ Citizens are rendered from their simulated positions every frame.
   1.5 km going to their nearest open beach (8% of them at a perfect hour) plus a share of the
   visitors in town, times the beach weather (`beach_weather`: nothing under 12 °C or in a
   storm, little under a sky heavy enough to rain, building to a 12-16 h peak, nearly nobody
-  after dark; Arctic beaches stay empty), thinning past its capacity (16 m² a bather). Open
+  after dark; Arctic beaches stay empty), thinning past its capacity (16 m² a bather); rain and the
+  last light send those on the sand home by one rule ([r45-crowd] "time to go", "Room for everyone"
+  below). Open
   beaches lift the land (+0.16 over 240 m; less while shut or unreachable), are tourist sights
   (`AttractionKind::Beach`; visitors lay their towel on a spot of their own), draw citizens out
   to the park in the heat (`beach_pull`), and households within 700 m of one used that day gain
@@ -814,10 +862,11 @@ Citizens are rendered from their simulated positions every frame.
   household's children a mix of their parents' genes, a grandparent the first
   parent's; couples and housemates are unrelated. All drawn from the seeds, never the
   world's dice; saves without looks get them on load. Rendered by
-  `nd_procgen::people` (under 150 triangles, vertex colours, an emissive trim in the
-  favourite colour via a palette texture) through one lit material and a bounded
-  figure cache (`render/people.rs`, 1,024 meshes; the people nearest the camera
-  claim figures first, distant overflow borrows one of the same silhouette).
+  `nd_procgen::people` through one lit material and a bounded figure cache
+  (`render/people.rs`, 1,024 meshes; the people nearest the camera claim figures
+  first, distant overflow borrows one of the same silhouette). [r45-people] The
+  bodies come from public-domain body data in three levels of detail
+  (rendering_detail.md, "People").
 - **Land value**: a 32 m grid summing road access, parks, civic and commercial
   amenities, industrial and nightlife nuisances, traffic noise, vacant lots and the
   tier of neighbouring homes, blurred once. Recomputed every two sim hours.
@@ -866,8 +915,27 @@ Citizens are rendered from their simulated positions every frame.
   the tier the land value supports (pulled down when people are waiting for something
   affordable). Full buildings on rising land upgrade; buildings on falling land decay.
   Cheap buildings wear out faster. Rent is tier base × land value × condition.
-  [r12-hunger] A building run down past use (condition under 0.3) takes no customers, so
-  a shop, café, eatery or place to go out that is still open and staffed repairs its
+- **Who keeps a building up** (`world/upkeep.rs`) [r45-homes]: every building wears (2% a day
+  cheap, 0.8% middle, 0.2% rich). *Homes* are kept up out of their rents, of which an owner
+  spends 30% on upkeep: that holds them at a level (`World::kept_at`) of 20% + 35% x (homes
+  let / homes) x (rent against the class's ordinary one) for a cheap building, 35% + 40% x ... for
+  a middle one, 50% + 40% x ... for a rich one, give or take a fifth by the landlord (the same
+  one does the same everywhere), and up to a quarter more with a heritage grant. A home over
+  that level wears down to it, one under it is mended 3% a day. So a full cheap block is
+  shabby (40 to 60%), a rich one like new, and only a block that is mostly or wholly empty,
+  or that a fire has gutted, is derelict. A house its household owns is kept up without rent, and
+  the blocks of a housing estate are kept alike, out of the rents of all of them.
+  Until this nothing ever repaired a home: every cheap block was derelict within 35 to 50 days,
+  full or not, and each derelict building took 0.12 off the land within 100 m with no limit, so
+  whole quarters sank to land worth nothing and stayed there. The pull of wrecks now saturates
+  like every other influence (`land_value::Channel::Wrecks`, at most 0.2). Measured on saved
+  cities without and with it: derelict homes in island_d108 after 30 days 221 and 16 (205 and 1
+  lived in), in big82 111 and 28 (93 and 9), in dc2_d68 after 19 days 417 and 111 (383 and 79),
+  where land worth nothing went from 30% to 4% and businesses open in a ruin from 108 to 2.
+  The populations stayed within 2%.
+  *Businesses*: [r12-hunger] a building run down past use (condition under 0.3) takes no
+  customers, so a business that is still open and staffed ([r45-homes] every one: works and
+  offices too, not only those with customers) repairs its
   building when it falls under 0.35 (back to 0.8, 20 a job, paid from its money, or on
   credit against what its shelves are worth at half the base price); a tenant repairs the
   building its unit is in (a unit stands as its host does). With nothing to pay with it runs
@@ -933,8 +1001,10 @@ Citizens are rendered from their simulated positions every frame.
   sends a crew (`World::start_cleanup`, saved in `World::cleanups`) that digs from the middle
   outwards over 2 to 6 days (1 + amount/20 + radius/150, rounded up), clearing everything
   inside the radius it has reached each hour, what seeped back in too. The site shows a
-  taped fence, fresh earth to the dig front, spoil heaps, workers in hi-vis and swinging
-  excavators (`render/cleanup.rs`). The remote API's `cleanup` (with `quote`) does the same;
+  taped fence (open where a street runs through), fresh earth to the dig front, spoil heaps, workers in hi-vis and swinging
+  excavators (`nd_procgen::excavator`, `render/cleanup.rs`; heaps and machines only on open ground: on land, off the
+  streets, on no lot with something built on it, `machine_select::DigGround`; the crew also in
+  a park). The remote API's `cleanup` (with `quote`) does the same;
   `remediate` still cleans at once. Grain farms yield 0.6 + 0.8 x fertility and lose
   up to 90% on fouled ground (pasture farms and dairies 70%, vertical farms, chicken farms and
   fisheries 50%); container yards and truck lots burn fuel and earn handling fees (2 per filled
@@ -1264,7 +1334,7 @@ Citizens are rendered from their simulated positions every frame.
   does. At a signalised junction
   the crosswalk across an arm shows walk while the traffic parallel to it has the green (not
   during a protected left arrow, and not in the last 4 s of a green that is about to end);
-  walkers wait at the kerb in a small cluster facing the street, call the walk phase (so it
+  walkers wait at the curb, each in a place of their own ("Room for everyone" below), call the walk phase (so it
   is never skipped or cut while someone is crossing) and step out after a look. Cars stop at
   the stop line before the zebra on red; turning cars give way to anyone on the crosswalk they
   turn over, and at a zebra drivers stop for anyone on it or about to step onto it, if they can
@@ -1348,6 +1418,10 @@ Citizens are rendered from their simulated positions every frame.
   except at crosswalk-less cores. [final pass] Held for room, it gets off only where the way to
   where it gets back on (and a bike's length on) is clear of riders standing there: else it would
   walk across only to stand in the queue that held it, past the junction instead of before it.
+  [r45-crowd] Held for room it looks for a way after 6 ticks (`ROOM_PATIENCE_TICKS`), at a core's
+  edge too; it gets back on 6 m past the junction (`DISMOUNT_OUT_M`), or, where a queue stands
+  there, walks the bike on past that queue along the sidewalk to the first free stretch within 150 m
+  (`walk_past_the_queue`).
   Red and room dismounts are counted apart (`peds.dismounts_total`, `dismounts_room_total`).
   `Rider::afoot` holds only while its point to get back on is still ahead on the ride: a ride
   replaced part way over (a closed way's reroute, a new trip) drops it, where it used to leave the
@@ -1360,7 +1434,8 @@ Citizens are rendered from their simulated positions every frame.
   `Feet::box_rank`): a rider that had waited for room and then stood at a red kept its place among
   the waiters, and the riders with the green stood behind riders waiting at a red. Route choice:
   each junction keeps the smoothed wait of the riders who stopped there (from when they came to a
-  stand in its queue: `Pedestrians::junction_wait`, fading by half in two game hours; [r29-cycling
+  stand in its queue; [r45-crowd] all the time they lost in it, moving up included, `Rider::lost`:
+  `Pedestrians::junction_wait`, fading by half in two game hours; [r29-cycling
   fix 4] saved, and cleared only when the roads' version changed since it was gathered),
   and a ride counts the wait beyond `JAM_FREE_TICKS` (10, about a light cycle) at each junction on
   the way as that much more riding (`World::bike_route`, `RoadNetwork::bike_path_with`), so a
@@ -1377,20 +1452,21 @@ Citizens are rendered from their simulated positions every frame.
   node, so not saved and forgotten when the roads change (`refresh_cores`). A bike box at a signalled
   stop line with car lanes (waiting riders take places across the approach's full width in front
   of the cars, two columns to a car lane, at most six, and two rows, 0.8 m apart side by side:
-  `queue_spot`; [r29-cycling] rows 2 m apart; the cars' stop line on a street stands
+  `queue_spot`; [r29-cycling] the box's rows 2 m apart; the cars' stop line on a street stands
   `BIKE_BOX_DEPTH_M`, 5 m, back from the crosswalk, behind the box: an advanced stop line, the top
   of the 3-5 m real boxes are painted at, the least that holds two rows; whether an approach has a
   box and how deep is decided in one place, `riders::bike_box`; [r29-cycling fix 2] riders do not
   take places in a box a car stands in, queued back from a jam past the junction: they queue on
   their line, `car_in_bike_box`, not on the car's roof; and a rider is drawn clear of the body of
-  any car beside it, `rider_pose::clear_of_cars`, drawing only: on a street with kerb parking the
-  bike line runs inside the outer lane; [fix 3] the cars parked at the kerb too: the riders on car
-  roofs in the queue shot at DC2 (-27,-588) stood on four kerb-parked cars, not traffic). [r29-cycling] A queue leaves the green one after another: the first rider
-  loses 1 s getting going, each one behind 0.5 s more than the one ahead (`START_UP_S`,
-  `FOLLOW_START_S`: about 1.2 riders a second per metre of width, the dense end of the Delft and
-  London counts, where the research proposed 0.8: kept because the game's queues stand dense,
-  two abreast across a full-width box, and denser queues leave faster (Wierbos 2021); 0.8 would
-  lengthen every bike trip for a city that is 56% bikes; not inside a junction, where it is rolling out of the way). A rider held behind
+  any car beside it, `rider_pose::clear_of_cars`, drawing only ([r45-crowd] now only for cars left
+  at the curb where nobody may park: "Room for everyone" below)). [r29-cycling] A queue leaves the green one after another: the first rider
+  loses 0.5 s getting going, each one behind 0.1 s more than the one ahead (`START_UP_S`,
+  `FOLLOW_START_S`; not inside a junction, where it is rolling out of the way). [r45-crowd] With
+  1.8 m from bike to bike that is one every 0.5 s in each place abreast, twice the dense end of the
+  Delft and London counts (1.2 riders a second per meter of width): a minute of the day is 4 s on the
+  road, so 15 times a real street's riders come to each light, and since nobody rides through anybody
+  any more the line has to carry them all (it was 1 s, 0.5 s and 2.5 m, and the rest rode on to one
+  point at the stop line). A rider held behind
   one stopped inside a junction goes round it after `BOX_GAP_PATIENCE` (1) tick, not the 6 or
   30 it waits elsewhere: riders squeeze past to clear the box. The way in to a junction is the
   crosswalk best aligned with the ride among those into it (a ride straight through meets the
@@ -1414,7 +1490,10 @@ Citizens are rendered from their simulated positions every frame.
   the junction's start, `Feet::straight_on`; [r29-cycling fix 2] it held only riders moving off
   from a stand, and right hooks fell 10-18%; [fix 3] and while one waits at the red to go straight
   on: the traffic moves before the riders in a tick, so a hold set as the rider rode in came a
-  tick late for the cars turning at the green's start). Riding over a crosswalk a rider gives way to walkers
+  tick late for the cars turning at the green's start; [r45-apart] a driver kept waiting so for
+  `TURN_GAP_WAIT_S` with room to drive on goes first, as at a crosswalk full of walkers: the
+  riders stop at their line until it is through (`World::turner_goes`). Before that a stream of
+  bikes held one lane in Hong Kong for 15 minutes at a time). Riding over a crosswalk a rider gives way to walkers
   in its line and to those walking toward it within a tick's walk more (`crossing_in_path`). A
   leading walk interval: at a signalled junction, each green starts with the walk light on and
   the turns out over a crosswalk someone on foot waits at held `LEADING_WALK_S` (4 s), so walkers
@@ -1461,14 +1540,15 @@ Citizens are rendered from their simulated positions every frame.
   behind another at that stop keeps its wait (so `ZEBRA_PATIENCE` is reached), and crossing a
   street they ignore a closed crosswalk lying within 4 m of an open one over the same street. The rebellious, drunk or
   late may run a red when the cross traffic leaves a gap (`red_lights_run_today`); the
-  cautious, old and young never do. [r14-photofix] A rider keeps 2.5 m behind the bike ahead on
-  the same line (within 0.9 m across it, heading the same way: `room_ahead`), so riders who set
+  cautious, old and young never do. [r14-photofix] A rider keeps `FOLLOW_GAP` (1.8 m; 2.5 m
+  until [r45-crowd]) behind the bike ahead on the same line (within 0.9 m across it, heading the same way: `room_ahead`), so riders who set
   off together or meet at a red queue a bike's length apart and leave one after another instead
   of riding inside each other on one point.
   [r18-bikes] Only riders on the street follow (none up a footbridge's stairs or deck, or in a
   walk tunnel: they wheel among the walkers). A rider queued behind one waiting at a stop
   (`Rider::queue`) waits its turn up to 30 ticks; one held by a bike stopped for no such reason
-  goes round after 6; a stack on one point strings out as it leaves. Bikes route by
+  goes around after 6 ([r45-crowd] in the other place abreast, or on through those whose way crosses
+  its own; never onto a queue of its own way: "Room for everyone" below). Bikes route by
   `RoadNetwork::bike_path` (one-way against its traffic 3x, footpaths 0.85x, avenues 1.15x; a
   rider against a one-way keeps to the pavement), ride just outside kerb-parked cars, take no
   footbridge over a slip road's mouth (`slip_mouth`), and are drawn along the path they rode
@@ -1476,19 +1556,18 @@ Citizens are rendered from their simulated positions every frame.
   on a deck with ramps, and a path tunnel keeps its ends at grade (`world/path_over.rs`).
   [r18-motion] Riders ride two abreast: each keeps to one of two places on its line (by its
   id, `bike_slot`; the other one for good once it has gone round a rider stopped ahead,
-  `Rider::lane`) and keeps the gap only behind a rider in its own place; the second place is
-  drawn 0.8 m to the rider's left (`rider_pose::lane_offset`). The gap is kept to where the
+  `Rider::lane`) and keeps the gap only behind a rider in its own place; the two places are 0.4 m
+  to either side of the line (`rider_pose::lane_offset`; beside parked cars there is one). The gap is kept to where the
   rider ahead will be: a rider whose leader has not ridden yet this tick is put off until it has
   (`Feet::deferred`, `ride_deferred`, front of each column first), so a column moves off
   together. Drawn: corners rounded (`rider_pose::round_corners`, up to 3 m), a rider off its path
-  faces the way it moves, and the standing spread and the place abreast are eased in and out
-  (`ease_spread`, 0.25 m a game second). `nd_sim` `rider_pose.rs` holds the drawn pose so the
+  faces the way it moves, and a change of places abreast is eased. `nd_sim` `rider_pose.rs` holds the drawn pose so the
   headless `motion_probe` (and `tools/motion/draw_motion.py`) see exactly what is drawn.
   Mode choice offers a car up to 1 km off (`CAR_WALK_REACH`, ridden to by bike owners past
   150 m) and adds 20 to every other way when their car stands here away from home
   (`LEAVE_CAR_COST`).
-  [trip-review] A rider's line (`route_path`) keeps the shoulder of each street (bikes keep
-  left on a footpath) and goes through a junction on a curve: the way in ends a junction radius
+  [trip-review] A rider's line (`route_path`) keeps the shoulder of each street (on a footpath
+  0.75 m right of its middle, so the two ways pass each other [r45-crowd]) and goes through a junction on a curve: the way in ends a junction radius
   out (the widest street's half width and a metre, inside the zebra, so the rider still stops at
   its line), the way out starts as far along, and between them a quadratic curve through the
   corner where the two kerb lines meet (a turn swings one way only), or a cubic leaving along
@@ -1502,6 +1581,96 @@ Citizens are rendered from their simulated positions every frame.
   (`rides_along_street`): they no longer climb a side street's footbridge and come back down, nor
   wait at its zebra as a walker. A ride starts and ends level with the door on its first and last
   leg (`trim_route_ends`), not at the front street's far node (up to 98 m past and back).
+- **Room for everyone** [r45-crowd]: people and bikes take up the ground they stand on. The probe
+  `nd_procgen/examples/crowd_probe.rs` counts, where they are drawn, who is inside whom, in a wall,
+  in a car or off the floor.
+  *Standing* (`nd_sim::standing`, `world/standing.rs`): one rule for everybody who stands and waits
+  outdoors, residents and visitors, whatever for. Each kind of spot (`Spot`: a curb, a stop, a pier,
+  a platform, around a point) has its places in the order they fill; a newcomer takes the first one
+  on good ground (`Ground::look`: not on the road, in a bike's way, in a wall, on a lot, in a
+  doorway, on a stair's foot, among parked bikes, in the water) with nobody within `STAND_SPACE` (0.5 m), and keeps it
+  until they leave (closing up when room opens well nearer). A bus stop's bikes stand past the stop, its line of
+  passengers behind it (`bike_parking::PAST_A_STOP`). With no place near they walk to one further off,
+  a step at a time (`WALK_OVER`). At a full corner that is further back
+  along the sidewalk, with every place within 6 m of a point taken it is further off
+  (`Spot::Beyond`); on a raised path it is along the railings, up on a viaduct or a bridge on its
+  sidewalk, whatever lies below. The people of a building that is pulled down have such places the
+  moment they are out, with the clock stopped too (`World::places_outside`). Who waits too far back from a crossing to step onto it in one tick
+  walks up to it first, when it is clear. `standing::Room` holds every body's
+  place at the tick's end and half way through it; walkers step aside or fall back for it
+  (`Room::way_past`), and go around a car that stands or is parked on a crosswalk side by side, too,
+  on foot or wheeling a bike (`World::over_the_road`, `CarBodies::step_around`, `around_the_parked`).
+  Between two ticks they are drawn on the way they went, around the corners they passed and around the
+  cars that stand on the straight line (`rider_pose::Stepped::among`).
+  *Walkers* keep to their right of the leg's middle within the room beside it (`walk_leg`: between
+  the lots built on and the lower steps of stairs). Where both sidewalks of a street cost about the
+  same (5%, `walk::route::OTHER_SIDE`) half of all households walk on the one and half on the other
+  (`walk::Hand`, `World::hand_of`), and those who go together walk side by side where there is room
+  (`Walker::abreast`, `World::place_abreast`). Those who get a lift walk to the car beside the driver
+  or behind the two (`step_passengers`); nobody walks along with a driver who rides a bike to it.
+  *Riders* (`World::room_to_ride`) take up 1.8 m of road each (`FOLLOW_GAP`), one behind the other or
+  two abreast; beside parked cars there is room for one. Who stands or comes to a stop takes a free
+  place or none: where the way they rode ends, or else further back along it; crowded in where they
+  stand they back off to one, 9 m at the most (with 0.4 m to the nearest they look for it every
+  fourth minute only, `LOOK_AROUND`). Who rolls along, with nobody standing ahead of them or
+  out of patience behind those who do (four minutes in ten, in a queue in 34; after 45 minutes every
+  minute), looks for one no further back than two bikes (`GIVE_WAY`) and
+  else rides on among the others, to where they are furthest from the nearest of them, 0.4 m at least
+  (`CLOSE`): where more come than fit the queue closes up, but nobody stands on somebody's place.
+  (With every place that was taken closed to them no column followed its head, and a ride in DC2 took
+  a fifth longer.) They pass cars that stand in line only with a meter of
+  room beside them (`world/beside_cars.rs`), else they wait behind the last one, six minutes at the
+  most (`CAR_PATIENCE`); drivers on a street
+  with parked cars leave them that meter (`room_for_bikes`). Around cars left at the curb of streets
+  where nobody may park (whole rows along some avenues) they are only drawn, on the curb's side
+  (`rider_pose::clear_of_cars`; midway between such a car and one that stands beside it in the
+  lane, where there is less room than a bike takes): a line outside of those cars has half the width,
+  and the riders' queues doubled with it. Wheeling the bike up a footbridge's stairs, over its deck, over a
+  crosswalk or across a junction they are walkers among walkers, with places at the curb like theirs;
+  along the sidewalk from there to the stairs they ride at their own pace (`World::wheels_over`). A ride past a footbridge's stairs leaves the
+  street beside the stairs' foot and joins it again beside the other's. A rider with no room past a
+  junction gets off and walks the bike on past the queue there, to the first free place along the
+  sidewalk or to the end of the ride (`walk_past_the_queue`), and around a turn box that is full. So
+  does who comes down a footbridge's stairs to a full lane, and who comes out of a door a minute's
+  ride from one at the most: they wait beside it first, the bike at their side, each in a place of their own (`wait_at_the_door`).
+  From the sidewalk a rider gets into a lane where there is a free place in it; after four minutes
+  beside it (`SQUEEZE_IN_AFTER`) they squeeze in where there is most room. (Places kept free in the
+  road for them held up everybody else there, and crowds of 50 to 150 stood by the road for hours.) A
+  sharp right turn goes around the tip of the block, not over it. A ride keeps
+  to its line along the street up to the door (`with_front_streets`).
+  *Floors* (`walk/floors.rs`, `walk/decks.rs`, `world/person_level.rs`): how high what is drawn
+  stands over the ground (sidewalk, asphalt, curb cuts, decks, every step of a stair) is worked out
+  in `nd_sim` once for the walk graph as laid. `nd_procgen::footbridge` draws from it and
+  `World::footing` puts feet on it, a bike's too; `nd_procgen`'s test
+  `feet_are_on_the_decks_and_steps_as_drawn` holds the two together. On a street they are at its own
+  height right there, not at the ground raster's or at that of the next corner (`paved_at`); a walk
+  node past a junction's corner is along the street it stands by (`walk::build::way_beside`). The far
+  side of a junction bends at the point square
+  to it, as the street does (`street::kerb::across_from`). A raised path is down on the sidewalk of
+  the street it ends at: its deck, its steps and its people take that from one place, the inner
+  heights of the path (`World::road_inner`, laid by `world/water/way_ends.rs`). A beach under the street has one flight of
+  steps, at its door (`World::beach_steps`), drawn and walked by the same rule: its boardwalk goes on
+  from their foot, nobody gets on or off half way or has room beside them, and rides from the sand
+  go up there too (`up_from_the_sand`). Footbridges are planned clear
+  of each other's stairs and decks (`footbridge_plan`, `trade_stairs`), stairs start past the deck's
+  edge (`fit_stair_heads`), the sidewalk goes around them (`walk_around_stairs`), a sharp corner gets
+  a spiral, and the parapet of a raised street opens where a stair or a path crosses it
+  (`nd_procgen/src/terrain/parapets.rs`).
+  *Time to go* (`nd_sim::time_to_go`, `world/time_to_go.rs`): one rule for what sends people home
+  from a beach or a park: a storm, rain, a drizzle, the last light on a beach, closing time (`Cue`).
+  Each leaves at a moment of their own, most within 10 to 20 minutes; about a third of those who
+  are near a roof wait under it; in a drizzle one in eight stays, on a towel that is still out, under
+  its parasol (there is one only while it rains, `BeachLook::wet`). A rain counts as it falls now: when it eases to a drizzle those few come out again. In
+  the rain that goes for who stands about there and who strolls there, too, and for a landmark in the
+  open (a zoo, an observatory: `ServiceKind::in_the_open`): nobody sets out for one, who is on the
+  way to one turns around, and a day out is somewhere indoors no further off than a park would be.
+  Towels, parasols
+  and the crowd a beach is only reckoned to have go by the same share (`sand_packed`, towels in an
+  order of their own, `shore::towel_order`, whoever sits on one with it), a bike goes
+  with its owner (wheeled, when they leave on foot), nobody sets
+  out for the sand in the rain, not for a stroll either (`wander_target`), and after it people are
+  ready to go again little by little, half of them in 40 minutes. A park with every seat taken lets people stand about for half an hour
+  (`World::stand_about`).
 - **Homes on paths**: in a residential zone a path counts as frontage, so houses and
   blocks line footpaths. Such lots have no car access: a resident's car trips start and
   end at the nearest street, the last stretch is walked over the pedestrian network,
@@ -1655,9 +1824,10 @@ Citizens are rendered from their simulated positions every frame.
   never had; showing the clearing first gives the same picture without that.) [dock-access]
   Stations, yards and docks are the exception: they stand on footprints of their own and are
   drawn as themselves at once, what they bought out cleared away. Sites are
-  drawn as the real building cut down from the top (triangles above the working level are
+  drawn as the real building (one that never opened: as the bare frame it had got to) cut down
+  from the top (triangles above the working level are
   dropped, those across it clipped), a raw broken slab with rebar on what is left,
-  hoarding, a high-reach excavator with a crusher at the cut (a small machine on the roof
+  hoarding, a high-reach excavator with a crusher at the cut (the clean-ups' machine; a small one on the roof
   and a tower crane above 26 m), rubble heaps that grow and are carted away, a dump truck
   at the gate and the crew; the last fifth is bare earth and the last heaps.
 - **Eminent domain** [r25-keep, PT30-13]: a rebuild holds the lot under every standing
@@ -1666,7 +1836,11 @@ Citizens are rendered from their simulated positions every frame.
   (`SimEvent::Expropriated`, reason road works) only when a street's or track's corridor runs
   more than a lane's strip into the lot (`KEEP_TRIM_DIST` 4 m, `KEEP_TRIM_AREA` a quarter; a
   narrower strip is cut off and the lot shrinks), a column or low deck takes it, or no way is
-  left to front. (Before: any lot whose re-cut outline differed by 12% or 3 m lost its building,
+  left to front. A block of a housing estate, whose plot is mostly shared garden, goes only when
+  the corridor runs through its own walls (`docs/housing_estates.md`). [r46-tables] Ground of a fixed
+  shape, laid down again at every rebuild (an airfield's, a station's or yard's, a dock's, the
+  base's), gives a widened street its strip as well (`zoning::beside_the_streets`: the whole side
+  moves in to the sidewalk, so what is left is a rectangle still). (Before: any lot whose re-cut outline differed by 12% or 3 m lost its building,
   and a new junction re-cut and re-joined lots up to 240 m away.) Rezoning pulls nothing down:
   the building stays non-conforming (`estate.rezoned`, `World::rezoned_note`), its lot keeps its
   outline and use, and takes the new zone when the building goes (`settle_rezoned_lots` at
@@ -1740,6 +1914,10 @@ Citizens are rendered from their simulated positions every frame.
   New buildings are capped at two floors plus one per ten neighbouring floors within 150 m,
   so high-rises appear only where the block is already dense; the land market below caps
   them again by pressure.
+  [r46-estates] *Housing estates*: in the Hong Kong and Chinese looks, on luxury streets and in
+  suburbs a developer lays out 4 to 12 plots side by side anew and puts the same building on every
+  one, a few at a time, from the money its homes bring in before they are built; it can run out.
+  Within limits by district and city, open ground first: `housing_estates.md`.
 - **The land market** (`nd_sim::estate`, `world/estate/`, [land]). *Pressure*: every hour
   (:13) each 64 m cell counts the people present (walkers twice: they are also moving
   through) and the cars in it, folded into a running average (half a day to rise, two days
@@ -2409,19 +2587,27 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   burning building's street, clear of the junctions at either end (18 m, `SCENE_JUNCTION_CLEAR`), up
   whichever side is quicker, and on arrival pulls in to the kerb on the building's side (crossing
   over if it came up the far side), its body flush with the road's edge and nose the way it came, so the crew climbs out on the pavement side; the hose crew stands between
-  the engine and the building, never on the road side (`fire_scene.rs`, `CREW_OFF_ENGINE`). (It used
+  the engine and the building, never on the road side (`fire_scene.rs`, `CREW_OFF_ENGINE`).
+  [r45-crew] Where along the curb goes by what stands there (`engine_place`): as near the front of
+  the building as it can, but up to 7 m further along for every parked car it need not move, and
+  never in a food truck or another engine. Cars still in its way are pushed to the next free places
+  (their owners find them there), so no lane is blocked by an engine standing beside the row; and
+  as long as it stands nobody parks or pulls in where its body is (`clear_of_scenes`,
+  `scene_at_curb`). (It used
   to stand where its route ended, mid-lane and sometimes in the junction, with traffic driving
   through it.) The world tells the traffic each tick what stands at the roadside (`Traffic::scenes`):
   drivers coming up to an engine at work crawl past at 4.5 m/s and ease sideways round its body (up
   to 1.9 m, a little over the centre line), or stop short where there is no room; sirens are not
   held. *Second alarm*: a fire still burning at 0.6 or more once its first engine is on the way
   sounds a second alarm (once a fire): the nearest other free engine comes with its own crew,
-  pulls in 11 m behind the first (`SECOND_ENGINE_GAP`) and each engine at work knocks the fire down,
+  pulls in 14 m or more from the first (`SECOND_ENGINE_GAP`), behind it or ahead, in a short street
+  up to the crosswalk, and each engine at work knocks the fire down,
   so two put it out twice as fast. Either may arrive first; if the first engine is lost the second
   takes the fire over. Counted in `ServiceStats::second_alarms_*`.
 - **Lights and sirens, and car chases** (`traffic/siren.rs`, `world/chases.rs`): drivers up to
   60 m ahead of an emergency vehicle on its lane or the next lane of its route (and oncoming drivers
-  on a lane it overtakes in) pull right, onto the kerb edge from a kerb lane, and slow to a crawl,
+  on a lane it overtakes in) pull right, onto the kerb edge from a kerb lane ([r45-apart] beside
+  parked cars, or someone who has not moved over, only as far as there is room), and slow to a crawl,
   stopping once it is within 20 m; drivers about to cross a junction it is running against the light
   hold at the line. Whether a driver does is temperament (`traffic::pulls_over`: from compliance and
   drink; about 95% of ordinary drivers, ~75% of the reckless, fewer drunks, no takeover crew).
@@ -2725,7 +2911,7 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   back at the hotel by 22:00; their footsteps count as footfall for the shops they pass. At midnight
   each pays the night to the hotel plus a 12% tourist tax to the treasury (ledger "tourist tax"). On
   the last day they leave the way they came. Visitors are not citizens: no home, job, rent or mind;
-  they are drawn with the citizens' figure generator with a daypack and a camera. All of it rolls on
+  they are drawn as the citizens are, with a daypack and a camera (`render/stand_ins.rs`). All of it rolls on
   its own seeded streams. City › Districts and City › Tourism and the `tourism` API show attractiveness, demand,
   arrivals by mode, beds, the turned away, spending by hotels / shops / venues and the tax.
 - **Taxes** (`nd_sim::tax`, `world/taxes.rs`, City Data's Economy › Taxes): a rate per line, collected at
@@ -2807,8 +2993,9 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   - *living costs*: the half spent away (power, phone, insurance, things bought from away); food
     bought away by those living rough (*shopping*).
   - *upkeep*: owners' upkeep of what they let; the air taxis' running costs.
-  - *mortgages* (repayments to the banks, residents' and corps'), *bank loans* to corps,
-    *property sales* paid by a buyer's bank or for a corp's HQ or mega-block site and works,
+  - *mortgages* (repayments to the banks, residents' and corps'), *bank loans* to corps and
+    housing estates [r46-estates], *property sales* paid by a buyer's bank (every home an estate
+    sells off the plan) or for a corp's HQ or mega-block site and works,
     *profits paid out* by out-of-town developers, *investment* by investors from away (tower
     developers, the elite, stakes), *building work* by firms and makers away.
   - *cars and bikes* from makers away; *private fares* of visitors; *private fees*: shipping lines
@@ -2870,7 +3057,36 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   height held within the grade of both ends and its neighbours: it follows the hills between its
   ends. They are not road nodes (the highway's and track's are, `sample_heights`): a street's
   vertices cut its parcels, so parcel keys stay as they were. Decks, tunnels, cuttings, set levels
-  and ways in a grade crossing keep the straight line. The renderer draws the terrain from it, lifts flat-datum meshes
+  and ways in a grade crossing keep the straight line. [r45-raised] **Where a way leaves another it
+  keeps that one's surface until it is clear of it** (`world/water/way_ends.rs`, `settle`, the last
+  step of `rebuild_road_heights`): a ramp the highway's, until its edge line and a shoulder are
+  outside the highway's edge line; a street that parts from a greater one at less than 80 degrees
+  that one's; a footpath the street's, over the sidewalk too, so its steps begin behind it. From
+  there a ramp takes the shortest line past what is given (its far end, what it crosses), no
+  steeper than 16% off a highway and 10% off a street; a street goes back to its own heights within
+  about 60 m, 8 to 12% steeper than it was; a path at once, or evenly up to a deck. With less room
+  than that a way leaves the surface sooner. The heights go into the nodes and into `road_inner`
+  (every 4 m), which cars, walkers, lot pads, the built ground, street meshes and decks all read:
+  before, a ramp's height ran straight from the middle of the highway, and cars drove off it into
+  the air. [r46-tables] **A junction is level as far as its corners and crosswalks reach
+  (`walk::level_reach`, 8 to 20 m), a roundabout all around (`way_ends::level_rings`), and streets
+  climb between them**, as on the hills of San Francisco. A junction lies as high as the land in its
+  middle; each of its streets leaves it as it leaves any surface it lies on, and climbs up to 10%
+  steeper on what is left (both ends together, `FOR_LEVEL`; with less room than that it is level
+  less far; on a short block between a junction it leaves too low and one it meets too high, both
+  ends take all there is between them, `fade`). Two junctions so close that their level ground meets
+  lie at one height (`climbs_for`, in the easing of the nodes). Before, every street climbed from the very middle at a
+  grade of its own, so where two of them share a corner their curbs met up to 2.8 m apart, the
+  asphalt stood as a step across the junction, and riders crossed it at two heights. **Inside a bend
+  of 60 degrees or more a street is level in the same way**, as far back as its two legs lie on one
+  another (`walk::setbacks::bend_reach`), and climbs before and after. All that goes along a street,
+  cars, riders and walkers, is as high as `World::height_on` says: on the inside of any bend that
+  goes over evenly from the one leg to the other, and the asphalt is drawn by the same formula
+  (`landscape::InBend`), so the two cannot part. (Each was as high as the nearer leg, and hopped by
+  up to 2.4 m in the middle of a hairpin.) And nothing laid beside a street, its lines, curbs,
+  sidewalks, decks, parapets, runs on past the middle between the two legs
+  (`street::profile::offset_line`; where the legs are two different streets the lines along their
+  edges end where they meet, `StreetCtx::inner_line_end`). The renderer draws the terrain from it, lifts flat-datum meshes
   onto it, raises buildings to their pad and movers to `surface_height` (decks over water). Water cuts
   parcels (`zoning::generate_parcels_with`); lots steeper than 0.2 are unusable. A one-way street of three
   or more lanes is a highway: 25 m/s, no frontage, grade-separated (crossings make no junction, only
@@ -2881,7 +3097,37 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   the ground is cut to its level for the width of its corridor plus 8 m along the whole embankment,
   the upper way crosses on a short deck (two halves meeting over the crossing, which may be the
   crest of a lifted way; registered decks, so its traffic stays up), and abutment and wing walls
-  with coping follow the embankment down either side.
+  with coping follow the embankment down either side. [r46-bends] The deck goes along the street as
+  it bends, as wide as it with its sidewalks; the parapets stand along their outer edges (in the
+  middle of them people walked through the wall) and are open where another street comes in, its
+  sidewalks included.
+- **Corners** [r46-bends] (`roads/bends.rs`, `world/plan/bends.rs`): no road of the player's turns
+  more sharply than it can, however it is made. (Harvey: "it should prevent streets from making
+  these super sharp turns"; nearly every one was a single corner of a road clicked point by point.)
+  A road drawn straight from point to point goes around each corner of more than 20 degrees
+  (`KINK`) in an arc of its turning radius (`turning_radius`: 16 m a local street, 24 m an avenue,
+  up to 40 m), tighter where its legs are short, down to three quarters of that (`TIGHTEST`), and
+  in a loop of its own where it turns back on itself; two corners with no room for a curve each
+  become one, and a slighter turn squeezed in between two curves is a curve too. A finished road
+  laid again stays as it is, so a change at one end of it moves nothing at the other. Where there
+  is no room for a curve at all, or the road would run into itself, it is not laid,
+  and the tool says where, why and what would help (`TooSharp`). A point on another road is a
+  junction and stays where it is, with a turn of up to 120 degrees. A street that goes on from
+  another's end goes on in a curve; about square to it (60 to 105 degrees, `STREET_CORNER`) the two
+  meet at a street corner. A road of three corners or more whose end is put within 9 m of its own
+  start is a loop: it closes there and turns as it does anywhere; an end beside its start that
+  makes no loop is not laid (`ends_too_near`). A Curved road too tight to drive is laid around its
+  points like a straight one, and the smallest circle is the road's full turning radius
+  (`circle_road`). A road changed by hand, its points moved, raised, put in or taken out, its lanes
+  changed, is laid by the same rule (`World::reshaped`, `World::change_road`): the Edit tool takes
+  hold of a whole curve as the one corner it goes around (`World::hold`, `corners_again`; its one
+  dot is in the curve's middle, `Gesture::grips`), a drag that would make it too sharp stops there,
+  and a click alone moves nothing. A road that was as sharp before is let be until it is redrawn.
+  The ways up a hill (`world/hill_route.rs`) turn back in half circles as wide as the road needs
+  and are laid by the same rule; the foot of one and an end on a street lie on the land, a top in
+  the open may be cut up to 4.5 m into the hill; the search runs off the frame while the road is
+  being drawn.
+  Interchanges, roundabouts, housing estates and the city generator lay shapes of their own.
 - **Elevation** (`Gesture::Road::elevation`, `Node::level`): every control point of a road has a
   level, metres above the ground (serde default empty: old roads are at grade); curves blend it
   along each span, water splits and roundabout cuts carry it (`plan::carry_levels`). The Road tool
@@ -2899,7 +3145,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   (`node_earthwork_band`): past that the street climbs steeper than its grade rather than digging
   the hill away from its foot (Harvey's Neon Market was cut 64 m deep that way), and a long leg left
   steeper than its grade still follows the land between its ends. A ring of 40 m radius or more
-  (`RoadNetwork::is_ring_road`) climbs at the land grade of its lanes; a compact roundabout keeps 7%.
+  (`RoadNetwork::is_ring_road`) climbs at the land grade of its lanes; a compact roundabout lies level, laid as one node
+  (`way_ends::level_rings`).
   A lot whose pad stands `TERRACE_DEEP` (6 m) or more off its ground anywhere is a walled terrace
   whatever the slope (`landscape::walled_terrace`), and a pad held through a rebuild keeps its step; at every separated crossing that is not clear by 4.5 m either way the upper
   way's vertex is lifted (if the player did not set its level), so a street drawn across the
@@ -3028,8 +3275,9 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
     snapped onto (their stairs reach them). A walker on the bridge crosses no street, so holds no
     one up; crossing at grade under a bridge costs `BRIDGED_GRADE_PENALTY` (30 m) more in the
     route search, so walkers take the bridge when it costs them only a little more. Walkers are
-    drawn at their level on the leg they walk (`World::walker_level`); the bridge itself is
-    `nd_procgen::footbridge` (deck on columns, glass balustrades, steel rails, neon strips, stairs).
+    drawn at their level on the leg they walk (`World::footing`); the bridge itself is
+    `nd_procgen::footbridge` (deck on columns, glass balustrades, steel rails, neon strips, stairs),
+    drawn from the same floors ([r45-crowd]: "Room for everyone").
     [r39-roads] Its ends and stairs stand off every street's lanes (`WalkGraph::footbridge_plan`):
     where the crossing itself ends on asphalt (an arm cut in short pieces, a sharp corner), the
     bridge stands at the first clear place further out along the street.
@@ -3037,9 +3285,11 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
 - **Depth view** (Underground / Ground / Sky, U cycles, top bar): one rule (`render/depth.rs`,
   [r39-roads]): everything drawn is on the surface unless it carries a marker, and the Underground
   view does not show the surface. `depth::below()` marks what lies below ground (road tunnels, the
-  metro, platform figures, the see-through streets; cars, units and people while they are in a
-  tunnel), `depth::both()` what belongs to both views (the tools' holograms, the selection, the
-  information layers, the sky, trains and aircraft, which go see-through there). What goes along with a car as its own entity (smoke, hazard
+    metro, the see-through streets; cars, units and people while they are in a
+    tunnel or down on a platform), `depth::both()` what belongs to both views (the information layers, the sky, trains and
+    aircraft, which go see-through there), [r45-cars] `depth::mark()` what is in the city for the
+    player's eyes only (the tools' holograms, the selection's shell; `surface_mark()` for one seen
+    above ground only): photo mode looks at none of these. What goes along with a car as its own entity (smoke, hazard
   lamp, towed car, light trail) carries `depth::OfCar` and follows its tunnel. A new renderer on
   the surface needs nothing. It is done with render layers (the camera and the sun look at layer 0
   or at `UNDER_LAYER`), so nothing's `Visibility` is touched. `status`'s `render.underground` lists
@@ -3425,10 +3675,12 @@ trait MindProvider {
   or a tunnel or viaduct instead) and where a straight highway or railway turns more than 35°
   at a point. On a slope a junction pad hangs a 0.9 m asphalt skirt from its edge
   (`draw_pad`), closing the vertical slivers that opened between the pad's straight edge and the
-  corners' aprons on their arms' profiles at steep junctions. A footpath crossing the track
+  corners' aprons on their arms' profiles at steep junctions. [r46-tables] The pad itself follows its
+  arms from the middle out to their mouths, to 3 cm (`pad_shape`): where two streets part at a narrow
+  angle it reaches 40 m, and as one flat slope it lay up to 1.3 m beside what is driven on there. A footpath crossing the track
   (no street) gets a dark rubber panel at the rails' height over the ballast and sleepers, the
   rails flush in it, ramps down to the paving and yellow tactile strips; the crossings' flashing lamps throw a pulsing red point light on the road at
-  night (a pool beside the street lamps', a third its size, none at Low).
+  night (a pool beside the street lamps', a third its size).
 - Hillside lots cut to their pads [r15-hillside] (`nd_procgen::lot_ground`): the renderer's ground
   mesh has 8 m cells running straight from vertex to vertex, so beside a levelled lot it rose
   through the lot's floor or hung under it, and next to a walled terrace it ran up the wall in
@@ -3440,10 +3692,18 @@ trait MindProvider {
   (`TerrainProbe`: the drawn heights, the mesh's own diagonals, split at every cell edge) or down
   to a lower cut neighbour's floor (the higher lot draws the step). A side under 1 m is an earth
   face; taller it is a retaining wall with a coping, faced by lot in board-formed concrete, stone or
-  Hong Kong's shotcrete "chunam" with rows of weep holes. The sim's own retaining walls
+  Hong Kong's shotcrete "chunam" with rows of weep holes (the plots of an estate are one lot to
+  this rule [r46-estates]). The sim's own retaining walls
   (`Ground::retaining`) run their face down to the lowest drawn ground in front of them (a wall
   holding the hill back up to the highest), so none hangs over a gap. A lot's earth or gravel fill
-  lies on its pad (the back pad behind a step). Cutting walls: a lone 4 m piece between gaps is not drawn, nor a
+  lies on its pad (the back pad behind a step). A strip of ground up to 4 m wide between two such
+  lots is cut out with them where it stands more than 0.3 m over both floors, and lies at the
+  higher one's; where it lies as far under both it is filled up to the lower one's
+  (`lot_ground/seams.rs` [r45-homes]). It runs on around corners and past a third lot's mouth. At
+  the hill's own height it was a fin as thin as a wall and up to 12 m tall, or a slit as deep. A
+  strip is at least three times as long as wide or shut in on all sides: into a dent in a lot's
+  back the hill still runs. What stands on one stands on its floor (`DrawnGround`).
+  Cutting walls: a lone 4 m piece between gaps is not drawn, nor a
   piece inside another held way's band (cuttings crossing at a junction), and an underpass's wing
   walls stop where another way passes through them (Route 88 / Neon Parade).
 - Complex junctions drawn clean [r27-junctionlook] (`nd_procgen::terrain::earthworks`, Harvey
@@ -3465,7 +3725,7 @@ trait MindProvider {
   in a wall (stations where the coping would lie on another way) is walled over with a thin
   coping (`BRIDGE_GAP`), and a run still under 8 m (`SHORT_RUN`) not carried on by the next held
   way's wall is drawn as a skirt flush with the ground (no loose blocks with end faces at a
-  junction's corners). Ground vertices held under a street are held at its height abreast, then
+  junction's corners). Ground vertices held under a street (or a railway's bed [r46-estates]) are held at its height abreast, then
   lowered by what a triangle around them still stands over a street [r44-bends]
   (`TerrainProbe::pressed`: in a bend, a sag, at the foot of a ramp or where a street leaves its
   bench the chord between two held vertices stood over the asphalt; lowering every vertex to the
@@ -3492,6 +3752,13 @@ trait MindProvider {
   water's sand on low ground, unless two cuts leave less than `SAND_ROOM` of it), and draws it in
   `waterworks`: a stone quay wall with a wet dark band below the waterline and a coping where the bank stands
   over 1.4 m (`WALL_FROM`), else an earth bank shelving 1 m into the water, and the bed below.
+  [r45-shore] A quay stands only where a paved street or a lot comes within 15 m of the water
+  (`QUAY_FOR`), in unbroken stretches: gaps under 20 m are walled too and lone walls that short are
+  left out (`QUAY_RUN`), copings step by half a meter; so does the culvert where a stream begins.
+  [r46-tables] Under a way that crosses it a quay's top dips below the road (`Coping`,
+  `UNDER_A_WAY`): it stood across the lanes of 108 bridges and culverts in six cities. In
+  open country the bank is earth however high. On a stream narrower than a strip and its far bank the
+  strip ends 0.1 m before the far shore (`narrow`): it used to cut the land behind it away.
   `DrawnGround` gives the drawn height anywhere for probes and tests; `examples/water_probe`
   counts water points drawn under ground and river widths drawn against the sim's. The water
   surface is a shader on the sheet and far water (`render::water_look`): waves and chop as a
@@ -3513,7 +3780,11 @@ trait MindProvider {
   carriageway (`roads::ease_ramp_ends`), so the ramp joins nearly tangent; the join is drawn as a
   taper filled to the carriageway edge with edge lines and a chevron-hatched gore (0.6 m bright
   strokes every 4 m between solid 0.3 m outlines, readable from the top-down camera), no junction pad,
-  crossings or stop lines (`street::ramp_gore`). Every one-way road (ramps, highways, one-way
+  crossings or stop lines (`street::ramp_gore`). [r45-raised] Within the gore each way's shoulder
+  stays level with that way and the wedge between them climbs from the one to the other
+  (`gore_areas`). The ramp's own strip begins where it is clear of the highway, or before the inside of
+  its first bend if that comes earlier (`gore_lines`). The highway's barrier runs through on its far side and opens only where the ramp
+  leaves. Every one-way road (ramps, highways, one-way
   streets) has an arrow painted in each lane every 45 m (`street::travel_arrows`), in the
   holograms too. A ramp that has to stand 2.5 m or more above the land after easing (climbing to
   the highway's embankment or a deck) is made a viaduct, so it stands on columns, not earth.
@@ -3548,7 +3819,19 @@ trait MindProvider {
   a bend has the points it needs to follow the run's heights all the way around
   (`street::offset_bends`), so road, curb, sidewalk and a raised street's slab stay at the height
   the ground beside them is held to. A junction's corner lies between its two streets: at the
-  higher of two that climb from it, the lower of two that fall (`StreetCtx::between_arms`).
+  higher of two that climb from it, the lower of two that fall (`StreetCtx::between_arms`); since
+  junctions are level that far, only where a street has no room for it, or is a bridge or tunnel
+  by the junction, is there a step left to bridge.
+  [r45-crew] No ground shows between a street's lanes and the back of its sidewalks: a junction's
+  asphalt follows the real edges of its streets, bends within the junction and all
+  (`junction::bend_corner`, `kerb::Parted`); a short street between two junctions is shared out
+  between the corners at its two ends by what each needs; where a street goes on wider or narrower
+  the curb runs from the one width to the other, and walkers go out with it (`walk::curb_taper`); a
+  highway that goes on as a street is drawn as a street from there on (`runs::continuation`); a
+  sidewalk that meets a road for cars only rounds onto that road's edge; a traffic circle has a
+  curb and a sidewalk on both sides, the inner one open for the streets that come out from its
+  middle. The ignored test
+  `bare_lanes_of_saved_cities` counts what is left bare in saved cities (`ND_SAVES`).
   Asphalt with lane markings, curbs and paved
   pavements, zebra crossings and stop lines at junctions, signal posts with an arm
   and one head per lane, lamps, bins, benches, bus shelters, vending kiosks, bollards
@@ -3633,20 +3916,22 @@ trait MindProvider {
   derives the camera's components from the tier and the view (heat vision adds motion blur,
   drops the haze) and touches the camera only when that set changes, so nothing has to be
   put back. The Dev window shows the tier, the frame time and the effects.
-- Citizens: small figures that walk the pavements, or ride a bike mesh when cycling; positions
+- Citizens: figures that walk the sidewalks or ride a bike (rendering_detail.md, "People"); positions
   are interpolated between ticks from the previous pose so nothing jumps. Cars and trucks have wheels.
 - Vehicles (`nd_procgen::vehicles`): one parametric generator draws every road vehicle from a
   `nd_sim::VehicleModel` (body, class, wear, tuned, livery, paint): hatchback, sedan, coupe, SUV,
   pickup, faceted cyber-truck, box van, delivery van, panel truck, semi with a container, garbage
-  truck, a rounded driverless bubble bus (glass band all round, lidar puck, no cab) and an
-  articulated one, motorcycle, scooter, a long low red Akira bike, and the six-wheeled pavement
-  delivery robot. Bodies are side silhouettes extruded across with a narrower glass greenhouse;
-  class bends them (cheap: taller, boxy, black bumpers, rust, a primer door, a dead headlamp;
+  truck, a low-floor city bus and an articulated one, motorcycle, scooter, a long low red
+  Akira bike, and the six-wheeled sidewalk delivery robot. Each is drawn as one of three models by
+  distance: a silhouette from afar, and near the eye a real body with panel gaps, doors, lamps and
+  wheels, right beside it with clear glass, a cabin and the people the sim has aboard
+  (`rendering_detail.md`, "Vehicles"). Class bends them (cheap: taller, boxy, black bumpers, rust, a primer door, a dead headlamp;
   expensive: lower, raked, chrome, full-width light bars), tuning adds a spoiler, wide wheels, neon
   side strips and underglow, and a fleet livery (pizza, parcels, grocery, construction, utility,
-  transit) repaints it with a stripe, a lit sign panel and a beacon. Each variant is under 600
-  triangles and built once into three meshes (lit body, glow lamps, additive night fx) that the
-  renderer caches per variant; underglow and the Akira bikes' ribbon light trails only show after
+  transit) repaints it with a stripe, a lit sign panel and a beacon. The far model of a variant is
+  under 600 triangles and has the near one's doors, shutters, windows, decks and lamps in the same
+  colors (test `a_vehicle_far_off_looks_like_the_near_one`); every model is built once into a few meshes (lit body, glow lamps, clear
+  panes, additive night fx) that the renderer caches per variant; underglow and the Akira bikes' ribbon light trails only show after
   dark. Parked vehicles in building dressing use the same generator at low detail.
 - Mobility: one sim minute shows `traffic_seconds_per_tick` (1.5 s) of motion for everyone, so
   walking is 1.4 m/s, cycling 4.5 m/s and driving the lane speed limit on the same clock. Citizens
@@ -3661,7 +3946,7 @@ trait MindProvider {
   driven in the car lanes like cars. Lorries follow their cargo (groceries and goods in delivery
   vans, chilled food and electronics in box vans, farm goods in panel trucks, imports and parts on
   semis, building materials in construction-liveried trucks) and wear the seller's livery; buses
-  are bubble pods, a quarter articulated; through traffic mixes cars, semis, parcel vans and
+  are low-floor ones, a quarter articulated; through traffic mixes cars, semis, parcel vans and
   garbage trucks.
 - Home deliveries (`nd_sim::bots`): every quarter hour from 08:00 to 22:00 a few grocers,
   bakeries and gadget shops sell an order to a household within 450 m that can pay (groceries
@@ -3883,7 +4168,9 @@ trait MindProvider {
 - Drone heat vision (`render/heat.rs`; H, the top bar's Heat button, API `heat_vision`): every
   mesh's material is swapped for a cached stand-in, cold surfaces dim and unlit, people,
   vehicles, drones and fires emitting flat at their temperature (lights and engines hottest,
-  parked cars lukewarm); a `FullscreenMaterial` pass after motion blur and before bloom maps
+  parked cars lukewarm); flames, which have a shader of their own (`flames.wgsl`), are told of the
+  view and are the hottest thing in it, the water of the hoses the coldest, and smoke is left out;
+  a `FullscreenMaterial` pass after motion blur and before bloom maps
   brightness through a teal-magenta-white thermal palette with scanlines, noise, a vignette
   and a reticle, and Bevy's `MotionBlur` smears what moves. Off puts every original back.
   The material swap is shared with the focus views (`render/swap.rs`): one original per
@@ -4119,7 +4406,7 @@ Recording reads the world and pushes; it draws no random numbers, so determinism
 The inspector reads top down in order of what the player asks first. A building opens with its
 name, then coloured tags for what it is: the zone (in the zone's colour), the business kind and its
 industry, or the service, plant, depot or "Homes"; the tier and the district. The style, floors and
-build day follow in small print, then alarms (on fire, dilapidated (worn under 0.3 condition: nobody new moves in, residents stay), under construction with progress,
+build day follow in small print, then alarms (on fire, dilapidated (worn under 0.3 condition, with what would mend it), under construction with progress,
 underpowered). Sections appear only when they apply: a business shows cash, today's takings and
 spending, staff and a cash-flow sparkline (takings up in green, spending down in red, net as a gold
 line, the last 30 closed days from `Business::books` plus today) and its stock folded away, and no

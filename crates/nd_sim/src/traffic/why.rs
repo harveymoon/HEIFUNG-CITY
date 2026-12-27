@@ -44,6 +44,9 @@ pub enum StopReason {
     LaneChange { beside: Option<CarId> },
     /// At the kerb, waiting for a gap to pull out.
     AtKerb { waiting_for: Option<CarId> },
+    /// [r45-crew] In its garage or yard, or beyond the map's edge, waiting to
+    /// come out (`Car::inside`).
+    Inside { waiting_for: Option<CarId> },
     /// A bus standing at a stop.
     BusStop,
     /// A lorry or van standing at the kerb on a job (unloading).
@@ -90,7 +93,7 @@ impl StopReason {
             StopReason::GiveWay { to } | StopReason::TurningLeft { to } => to,
             StopReason::ExitFull { tail } => tail,
             StopReason::LaneChange { beside } => beside,
-            StopReason::AtKerb { waiting_for } => waiting_for,
+            StopReason::AtKerb { waiting_for } | StopReason::Inside { waiting_for } => waiting_for,
             _ => None,
         }
     }
@@ -110,6 +113,7 @@ impl StopReason {
             StopReason::ExitFull { .. } => "exit_full",
             StopReason::LaneChange { .. } => "lane_change",
             StopReason::AtKerb { .. } => "at_kerb",
+            StopReason::Inside { .. } => "inside",
             StopReason::BusStop => "bus_stop",
             StopReason::Unloading => "unloading",
             StopReason::InBay => "in_bay",
@@ -143,6 +147,7 @@ impl StopReason {
             StopReason::ExitFull { tail } => or(tail, "the road beyond the junction is full, back to", "the road beyond the junction is full"),
             StopReason::LaneChange { beside } => or(beside, "waiting to change lanes, blocked by", "waiting for a gap to change lanes"),
             StopReason::AtKerb { waiting_for } => or(waiting_for, "at the kerb, waiting to pull out past", "at the kerb, waiting to pull out"),
+            StopReason::Inside { waiting_for } => or(waiting_for, "off the street, waiting to come out after", "off the street, waiting to come out"),
             StopReason::BusStop => "at a bus stop".into(),
             StopReason::Unloading => "stopped at the kerb on a job (unloading)".into(),
             StopReason::InBay => "in a depot's truck bay, off the street".into(),
@@ -172,6 +177,7 @@ impl StopReason {
             StopReason::ExitFull { .. } => "the road beyond the junction is full, back to",
             StopReason::LaneChange { .. } => "waiting to change lanes, blocked by",
             StopReason::AtKerb { .. } => "at the kerb, waiting to pull out past",
+            StopReason::Inside { .. } => "off the street, waiting to come out after",
             _ => "",
         }
     }
@@ -226,6 +232,7 @@ impl Traffic {
             StopReason::ExitFull { tail } => StopReason::ExitFull { tail: alive(tail) },
             StopReason::LaneChange { beside } => StopReason::LaneChange { beside: alive(beside) },
             StopReason::AtKerb { waiting_for } => StopReason::AtKerb { waiting_for: alive(waiting_for) },
+            StopReason::Inside { waiting_for } => StopReason::Inside { waiting_for: alive(waiting_for) },
             r => r,
         };
         match r {
@@ -277,7 +284,7 @@ impl Traffic {
             return Some(lane.cars[k]);
         }
         let mut prev = c.route[c.idx];
-        for &next in c.route.iter().skip(c.idx + 1).take(4) {
+        for &next in c.route.iter().skip(c.idx + 1).take(LANES_AHEAD) {
             if self.net.lanes[prev as usize].is_beside(next) {
                 return None;
             }
@@ -306,7 +313,7 @@ impl Traffic {
             self.cars[st.id].reason = st.reason;
         }
         for c in self.cars.values_mut().filter(|c| c.entering && !c.in_stunt()) {
-            c.reason = if c.hold > 0.0 || c.wait == Wait::Dwell { c.dwell_reason() } else { StopReason::AtKerb { waiting_for: c.blocked_by } };
+            c.reason = if c.hold > 0.0 || c.wait == Wait::Dwell { c.dwell_reason() } else { c.waiting_reason() };
         }
     }
 

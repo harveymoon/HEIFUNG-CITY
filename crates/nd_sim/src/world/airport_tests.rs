@@ -142,7 +142,8 @@ fn placing_one_lays_its_lot_building_and_road() {
     assert_eq!(w.buildings[b].jobs, AirportSize::International.jobs());
     let lot = &w.lots[w.buildings[b].lot];
     let (lw, ld) = AirportSize::International.size();
-    assert!((lot.area() - lw * ld).abs() < 50.0, "the field is its lot: {}", lot.area());
+    // (Nor does its own road take a strip of it: `zoning::beside_the_streets`.)
+    assert!((lot.area() - lw * ld).abs() < 50.0, "the field is its lot: {} of {}", lot.area(), lw * ld);
     assert!(a.stub.is_some(), "a forecourt road was laid");
     assert!(a.road_connected, "joined to the avenue");
     assert!(w.airport_works(aid));

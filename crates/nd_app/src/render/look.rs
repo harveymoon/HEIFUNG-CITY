@@ -29,7 +29,7 @@
 use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::asset::RenderAssetUsages;
 use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass};
-use bevy::light::{DirectionalLightShadowMap, EnvironmentMapLight, FogVolume, ShadowFilteringMethod, VolumetricFog, VolumetricLight};
+use bevy::light::{AmbientLight, DirectionalLightShadowMap, EnvironmentMapLight, GlobalAmbientLight, FogVolume, ShadowFilteringMethod, VolumetricFog, VolumetricLight};
 use bevy::pbr::ContactShadows;
 use bevy::pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -788,6 +788,12 @@ const SPECULAR_SCALE: f32 = 0.18;
 /// painted brighter than the light it really gives, so the streets stay
 /// dark between the neon.
 const NIGHT_ENV: f32 = 0.55;
+/// [r45-crew] In the street at night the eye adapts to the dark between the
+/// lamps: there the light off the sky, the haze and the walls counts this many
+/// times what it does in a view over the city. A street lay a hundred times
+/// darker there than under its lamps, and the people in it were black; under a
+/// lamp it changes next to nothing.
+const STREET_FILL: f32 = 4.0;
 /// Seconds between repaints at most: the sky changes slowly, and a repaint
 /// is a couple of milliseconds on the main thread.
 const REPAINT_EVERY: f32 = 0.5;
@@ -967,12 +973,21 @@ fn cube_image(size: u32, levels: u32, data: Vec<u8>) -> Image {
     img
 }
 
+/// How many times the fill light counts at `daylight` for the camera, in the
+/// `street` or over the city ([`STREET_FILL`]).
+fn night_fill(daylight: f32, street: bool) -> f32 {
+    if street { STREET_FILL + (1.0 - STREET_FILL) * smoothstep(0.05, 0.4, daylight) } else { 1.0 }
+}
+
 /// Keep the sky's reflection and diffuse cubemaps painted like the dome
 /// (prefiltered here on the CPU, a couple of milliseconds at most twice a
 /// second: Bevy's realtime filter of a generated map cost tens of
 /// milliseconds a frame) and the camera's environment light on them. Heat
 /// vision and the focus views draw in flat stand-ins, which take no
-/// reflections anyway; the light is dimmed out under heat to be sure.
+/// reflections anyway; the light is dimmed out under heat to be sure. The
+/// flat share of the fill is the camera's own too, for the street's
+/// ([`night_fill`]).
+#[allow(clippy::type_complexity)]
 fn sync_sky_reflections(
     mut commands: Commands,
     time: Res<Time<Real>>,
@@ -980,10 +995,21 @@ fn sync_sky_reflections(
     lighting: Res<Lighting>,
     mut cube: ResMut<SkyCube>,
     mut images: ResMut<Assets<Image>>,
-    mut cams: Query<(Entity, Option<&mut EnvironmentMapLight>), With<OrbitCamera>>,
+    mode: Res<crate::camera::CameraMode>,
+    flat: Res<GlobalAmbientLight>,
+    mut cams: Query<(Entity, Option<&mut EnvironmentMapLight>, Option<&mut AmbientLight>), With<OrbitCamera>>,
 ) {
     let _t = crate::frame_stats::span("sync_sky_reflections");
-    let Ok((cam, env)) = cams.single_mut() else { return };
+    let Ok((cam, env, own)) = cams.single_mut() else { return };
+    let fill = night_fill(look.daylight, mode.street());
+    let ambient = AmbientLight { color: flat.color, brightness: flat.brightness * fill, affects_lightmapped_meshes: true };
+    match own {
+        Some(mut a) if a.color != ambient.color || (a.brightness - ambient.brightness).abs() > 0.2 => *a = ambient,
+        Some(_) => {}
+        None => {
+            commands.entity(cam).insert(ambient);
+        }
+    }
     if off("env") {
         return;
     }
@@ -1009,7 +1035,7 @@ fn sync_sky_reflections(
         cube.painted = Some(look.version);
         cube.age = 0.0;
     }
-    let intensity = if lighting.heat { 0.0 } else { SKY_NITS * (NIGHT_ENV + (1.0 - NIGHT_ENV) * look.daylight) };
+    let intensity = if lighting.heat { 0.0 } else { SKY_NITS * (NIGHT_ENV + (1.0 - NIGHT_ENV) * look.daylight) * fill };
     match env {
         Some(mut e) => {
             if (e.intensity - intensity).abs() > 0.5 {
@@ -1263,6 +1289,25 @@ mod tests {
             assert!(ev >= last && ev - last < 0.12, "{d}");
             last = ev;
         }
+    }
+
+    /// [r45-crew] The dark between the lamps opens up for a camera in the
+    /// street, by night only; a view over the city keeps its own.
+    #[test]
+    fn the_night_street_gets_more_fill() {
+        assert_eq!([night_fill(0.0, true), night_fill(0.0, false), night_fill(1.0, true)], [STREET_FILL, 1.0, 1.0]);
+        let ambient = |mode: crate::camera::CameraMode| {
+            let mut app = App::new();
+            app.insert_resource(sky::SkyLook { daylight: 0.0, ..default() }).insert_resource(mode).insert_resource(GlobalAmbientLight { brightness: 50.0, ..default() });
+            app.init_resource::<Time<Real>>().init_resource::<Lighting>().init_resource::<SkyCube>().init_resource::<Assets<Image>>().add_systems(Update, sync_sky_reflections);
+            app.world_mut().spawn(OrbitCamera { target: Vec3::ZERO, yaw: 0.0, pitch: 0.5, distance: 1200.0, lift: 0.0 });
+            app.update();
+            let (own, env) = app.world_mut().query::<(&AmbientLight, &EnvironmentMapLight)>().single(app.world()).expect("lit");
+            [own.brightness, env.intensity]
+        };
+        let [over, walk] = [crate::camera::CameraMode::default(), crate::camera::CameraMode::Walk].map(ambient);
+        assert_eq!(over[0], 50.0);
+        assert_eq!(walk, over.map(|k| k * STREET_FILL));
     }
 
     /// [r42-look] ... but not over colors that are read off a scale: with a

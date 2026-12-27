@@ -12,6 +12,7 @@
 use crate::buildings::Tier;
 use crate::geom::{bounds, point_in_polygon, polygon_area, polygon_centroid, project_on_segment as project, shared_stretch};
 use crate::land_value::LandValue;
+use crate::landscape::Landscape;
 use crate::zoning::{LandUse, Lot, LotId};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -45,7 +46,22 @@ pub enum ParkFeature {
     Allotments,
 }
 
+/// How wide the paths of a park are, m.
+pub fn path_width(tier: Tier) -> f32 {
+    match tier {
+        Tier::Low => 1.6,
+        Tier::Mid => 2.0,
+        Tier::High => 2.4,
+    }
+}
+
 impl ParkFeature {
+    /// [r46-parks] Does it lie as the ground does? All the others need level
+    /// ground.
+    pub fn follows_ground(self) -> bool {
+        matches!(self, ParkFeature::FlowerBed | ParkFeature::DogRun | ParkFeature::Lawn)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             ParkFeature::Court => "basketball court",
@@ -249,6 +265,21 @@ impl ParkLayout {
         !self.features.iter().any(|f| !matches!(f.kind, ParkFeature::Lawn | ParkFeature::DogRun) && f.pos.distance(p) < f.radius)
     }
 
+    /// [r45-crowd] The ground nobody walks onto or stands on: the ponds, the
+    /// flower beds, the courts, what is built there (centers and radii).
+    pub fn taken_ground(&self) -> impl Iterator<Item = (Vec2, f32)> + '_ {
+        self.features.iter().filter(|f| !matches!(f.kind, ParkFeature::Lawn | ParkFeature::DogRun)).map(|f| (f.pos, f.radius)).chain(self.nearby.iter().copied())
+    }
+
+    /// [r45-crowd] Where a visitor goes to see the park: the place on its
+    /// paths nearest to its middle `center`. (It was the middle itself, in a
+    /// pond or inside the café.)
+    pub fn heart(&self, center: Vec2) -> Vec2 {
+        let on = |s: &[Vec2]| crate::geom::project_on_segment(center, s[0], s[1]).1;
+        let clear = |p: &Vec2| self.taken_ground().all(|(c, r)| c.distance(*p) >= r);
+        self.paths.iter().flat_map(|path| path.windows(2).map(on)).filter(clear).min_by(|a, b| a.distance_squared(center).total_cmp(&b.distance_squared(center))).unwrap_or(center)
+    }
+
     pub fn has(&self, kind: ParkFeature) -> bool {
         self.features.iter().any(|f| f.kind == kind)
     }
@@ -336,7 +367,7 @@ pub fn plan_parks(lots: &mut SlotMap<LotId, Lot>, land_value: &LandValue) {
 /// (inside it or within `walk::GROUNDS_REACH` of its edge), so the park's
 /// walkways run out to meet the path.
 pub fn plan_parks_with(lots: &mut SlotMap<LotId, Lot>, land_value: &LandValue, links: &[Vec2]) {
-    plan_parks_wild(lots, land_value, links, &[]);
+    plan_parks_wild(lots, land_value, links, &[], None);
 }
 
 /// [r8-parks] Park lots this far apart, edge to edge, face each other
@@ -431,7 +462,10 @@ fn joint(polys: &[&[Vec2]], a: usize, b: usize) -> Option<Joint> {
 /// park gets a car park by the street; and every lot carries the park's
 /// key (`ParkLayout::cluster`), by which the city names, counts and
 /// builds it.
-pub fn plan_parks_wild(lots: &mut SlotMap<LotId, Lot>, land_value: &LandValue, links: &[Vec2], preserves: &[Vec2]) {
+///
+/// [r46-parks] With the `land` they lie on, what has to stand level goes where
+/// that is level enough.
+pub fn plan_parks_wild(lots: &mut SlotMap<LotId, Lot>, land_value: &LandValue, links: &[Vec2], preserves: &[Vec2], land: Option<&Landscape>) {
     let ids: Vec<LotId> = lots.iter().filter(|(_, l)| l.land_use == LandUse::Park && l.polygon.len() >= 3 && !l.shore.beach).map(|(id, _)| id).collect();
     for (id, l) in lots.iter_mut() {
         if !ids.contains(&id) {
@@ -501,7 +535,7 @@ pub fn plan_parks_wild(lots: &mut SlotMap<LotId, Lot>, land_value: &LandValue, l
         let members: Vec<usize> = (0..n).filter(|&i| roots[i] == roots[s]).collect();
         let cj: Vec<&Joint> = joints.iter().filter(|j| roots[j.a] == roots[s]).collect();
         let preserve = members.iter().any(|&i| preserves.iter().any(|p| point_in_polygon(*p, polys[i])));
-        let mut layouts = plan_cluster(&members, &ids, &cj, &seams, &linked, was, land_value, preserve);
+        let mut layouts = plan_cluster(&members, &ids, &cj, &seams, &linked, was, land_value, preserve, land);
         // [parks] A nature preserve: no lawns' features, a trail, a bench
         // in three.
         if preserve {
@@ -573,7 +607,7 @@ pub fn plan_single(lot: &Lot, tier: Tier) -> ParkLayout {
     let id = lots.insert(lot.clone());
     let mut lv = LandValue::new(1.0, 1.0);
     lv.fill(0.5);
-    let mut l = plan_cluster_tier(&[0], &[id], &[], &[Vec::new()], &[Vec::new()], &lots, &lv, false, Some(tier)).remove(0);
+    let mut l = plan_cluster_tier(&[0], &[id], &[], &[Vec::new()], &[Vec::new()], &lots, &lv, false, Some(tier), None).remove(0);
     l.cluster = None;
     // A preview or a landmark's grounds: no visitors' car park.
     l.car_park = None;
@@ -581,12 +615,12 @@ pub fn plan_single(lot: &Lot, tier: Tier) -> ParkLayout {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn plan_cluster(members: &[usize], ids: &[LotId], joints: &[&Joint], seams: &[Vec<(Vec2, Vec2)>], linked: &[Vec<Vec2>], lots: &SlotMap<LotId, Lot>, land_value: &LandValue, preserve: bool) -> Vec<ParkLayout> {
-    plan_cluster_tier(members, ids, joints, seams, linked, lots, land_value, preserve, None)
+fn plan_cluster(members: &[usize], ids: &[LotId], joints: &[&Joint], seams: &[Vec<(Vec2, Vec2)>], linked: &[Vec<Vec2>], lots: &SlotMap<LotId, Lot>, land_value: &LandValue, preserve: bool, land: Option<&Landscape>) -> Vec<ParkLayout> {
+    plan_cluster_tier(members, ids, joints, seams, linked, lots, land_value, preserve, None, land)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn plan_cluster_tier(members: &[usize], ids: &[LotId], joints: &[&Joint], seams: &[Vec<(Vec2, Vec2)>], linked: &[Vec<Vec2>], lots: &SlotMap<LotId, Lot>, land_value: &LandValue, preserve: bool, tier: Option<Tier>) -> Vec<ParkLayout> {
+fn plan_cluster_tier(members: &[usize], ids: &[LotId], joints: &[&Joint], seams: &[Vec<(Vec2, Vec2)>], linked: &[Vec<Vec2>], lots: &SlotMap<LotId, Lot>, land_value: &LandValue, preserve: bool, tier: Option<Tier>, land: Option<&Landscape>) -> Vec<ParkLayout> {
     let lot = |m: usize| &lots[ids[members[m]]];
     let k = members.len();
     let areas: Vec<f32> = (0..k).map(|m| polygon_area(&lot(m).polygon).abs()).collect();
@@ -678,8 +712,8 @@ fn plan_cluster_tier(members: &[usize], ids: &[LotId], joints: &[&Joint], seams:
         let open: Vec<(Vec2, Vec2)> = (0..k).flat_map(|m| open_stretches(polys[m], &seams[members[m]])).collect();
         let paths: Vec<(Vec2, Vec2)> = layouts.iter().flat_map(|l| l.paths.iter().flat_map(|p| p.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>())).collect();
         let entrances: Vec<Vec2> = layouts.iter().flat_map(|l| l.entrances.iter().copied()).collect();
-        let ground = Ground::new(&polys, total, &open, &paths, &entrances, yard);
-        let biggest = ground.pts.iter().map(|g| g.2).fold(0.0, f32::max);
+        let ground = Ground::new(&polys, total, &open, &paths, &entrances, yard, land);
+        let biggest = ground.pts.iter().map(|g| g.3).fold(0.0, f32::max);
         let mut taken: Vec<(Vec2, f32)> = Vec::new();
         let all_paths: Vec<Vec<Vec2>> = layouts.iter().flat_map(|l| l.paths.iter().cloned()).collect();
         for kind in feature_budget(tier, total, biggest) {
@@ -760,12 +794,25 @@ fn entrance_for(l: &Lot, g: Vec2, link: bool) -> Vec2 {
 /// feature may stand there: clear of the park's outside edge (not its
 /// seams: features run over them), its walks, its ways in and its car park.
 struct Ground {
-    /// Point, the lot (index in the park) it is on, room.
-    pts: Vec<(Vec2, usize, f32)>,
+    /// Point, the lot (index in the park) it is on, room, and room for what
+    /// has to stand level.
+    pts: Vec<(Vec2, usize, f32, f32)>,
+}
+
+/// [r46-parks] How far the land may rise from the middle of what has to stand
+/// level to its rim, m: so much of it is cut away on one side and filled up on
+/// the other.
+const CUT: f32 = 0.75;
+
+/// How steep the land lies at `p`, m per m, over eight meters.
+fn steepness(land: &Landscape, p: Vec2) -> f32 {
+    let height = |p: Vec2| land.height(p).max(crate::landscape::BANK_HEIGHT);
+    let rise = |d: Vec2| (height(p + d * 4.0) - height(p - d * 4.0)) / 8.0;
+    Vec2::new(rise(Vec2::X), rise(Vec2::Y)).length()
 }
 
 impl Ground {
-    fn new(polys: &[&[Vec2]], total: f32, open: &[(Vec2, Vec2)], paths: &[(Vec2, Vec2)], entrances: &[Vec2], yard: Option<&ParkCarPark>) -> Self {
+    fn new(polys: &[&[Vec2]], total: f32, open: &[(Vec2, Vec2)], paths: &[(Vec2, Vec2)], entrances: &[Vec2], yard: Option<&ParkCarPark>, land: Option<&Landscape>) -> Self {
         let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
         let boxes: Vec<(Vec2, Vec2)> = polys.iter().map(|p| bounds(p)).collect();
         for (a, b) in &boxes {
@@ -796,7 +843,7 @@ impl Ground {
                     room = room.min(c.distance(p) - 2.0);
                 }
                 if room >= 1.8 {
-                    pts.push((p, m, room));
+                    pts.push((p, m, room, land.map_or(room, |l| room.min(CUT / steepness(l, p).max(1e-3)))));
                 }
             }
             v += step;
@@ -811,7 +858,8 @@ impl Ground {
         let (rmax, rmin) = (kind.radius() * scale, kind.min_radius() * scale);
         let rmax = if kind == ParkFeature::Lake { 16.0 } else { rmax };
         let mut best: Option<(f32, Vec2, usize, f32)> = None;
-        for &(p, m, room) in &self.pts {
+        for &(p, m, room, level) in &self.pts {
+            let room = if kind.follows_ground() { room } else { level };
             if room < rmin {
                 continue;
             }
@@ -1466,6 +1514,49 @@ mod tests {
                 assert!(c.distance(*p) == 0.0);
             }
         }
+    }
+
+    /// [r46-parks] On a hillside what has to stand level goes where the land
+    /// is level enough, and is small, or is left out; what lies as the ground
+    /// does may go anywhere.
+    #[test]
+    fn on_a_hill_what_stands_level_goes_on_level_land() {
+        let land = Landscape::generate(&crate::landscape::LandscapeParams { relief: 1.0, ..Default::default() });
+        let rise = |at: Vec2, r: f32| {
+            let around: Vec<f32> = (0..24).map(|k| land.height(at + Vec2::from_angle(k as f32 * 0.2618) * r).max(crate::landscape::BANK_HEIGHT)).collect();
+            around.iter().copied().fold(f32::MIN, f32::max) - around.iter().copied().fold(f32::MAX, f32::min)
+        };
+        let (mut hills, mut level, mut lying) = (0, 0, 0);
+        let mut worst = [0.0f32; 2];
+        for k in 0..400 {
+            let at = Vec2::new((k % 20) as f32 * 90.0 - 900.0, (k / 20) as f32 * 90.0 - 900.0);
+            // A hill that climbs 1 in 9 to 1 in 3 across it.
+            if hills == 12 || !(9.0..26.0).contains(&rise(at + Vec2::new(40.0, 35.0), 40.0)) {
+                continue;
+            }
+            hills += 1;
+            for (k, land) in [None, Some(&land)].into_iter().enumerate() {
+                let (mut lots, _, _) = strip_block(2, 40.0, 70.0);
+                for (_, l) in lots.iter_mut() {
+                    for p in l.polygon.iter_mut().chain(&mut l.front_edge).chain(&mut l.corners).chain([&mut l.center]) {
+                        *p += at;
+                    }
+                }
+                let mut value = LandValue::new(1.0, 1.0);
+                value.fill(0.9);
+                plan_parks_wild(&mut lots, &value, &[], &[], land);
+                for f in lots.values().filter_map(|l| l.park.as_ref()).flat_map(|p| &p.features) {
+                    if f.kind.follows_ground() {
+                        lying += k;
+                    } else {
+                        level += k;
+                        worst[k] = worst[k].max(rise(f.pos, f.radius));
+                    }
+                }
+            }
+        }
+        assert!(hills > 4 && level >= hills && lying > hills, "{hills} hills, {level} things that stand level, {lying} that lie");
+        assert!(worst[1] < 3.0 && worst[0] > worst[1] * 1.6, "the land rises {} m under one (before: {} m)", worst[1], worst[0]);
     }
 
     #[test]

@@ -34,7 +34,7 @@ pub(super) type End = (u32, SegmentId, i8);
 
 impl WalkGraph {
     pub(crate) fn add_node(&mut self, pos: Vec2, lot: Option<LotId>) -> u32 {
-        self.nodes.push(WalkNode { pos, lot, near: Vec::new(), level: 0.0, deck: false, lifted: false, on: None });
+        self.nodes.push(WalkNode { pos, lot, near: Vec::new(), level: 0.0, deck: false, lifted: false, on: None, side: None });
         self.adj.push(Vec::new());
         (self.nodes.len() - 1) as u32
     }
@@ -157,10 +157,43 @@ impl WalkGraph {
                 let c = self.add_node(centre + bis * reach, None);
                 self.link(arms[i].ccw, c, false);
                 self.link(c, arms[j].cw, false);
+            } else if let Some(at) = self.sidewalk_corner(roads, nid, (arms[i].ccw, arms[i].seg), (arms[j].cw, arms[j].seg)) {
+                let c = self.add_node(at, None);
+                self.link(arms[i].ccw, c, false);
+                self.link(c, arms[j].cw, false);
             } else {
                 self.link(arms[i].ccw, arms[j].cw, false);
             }
         }
+    }
+
+    /// [r46-fix] Where the sidewalks of two arms side by side meet, when the
+    /// straight line from the end `p` of the one to the end `q` of the other
+    /// leaves their paving: where the crosswalks are set far out (a wide
+    /// street, a sharp corner across from this one) it went up to 4 m over
+    /// the lot at the corner, on a slope down in its ground or through the
+    /// end of its wall.
+    fn sidewalk_corner(&self, roads: &RoadNetwork, nid: NodeId, (p, s): (u32, SegmentId), (q, u): (u32, SegmentId)) -> Option<Vec2> {
+        let (p, q) = (self.nodes[p as usize].pos, self.nodes[q as usize].pos);
+        let off = |x: Vec2| {
+            let past = [s, u].map(|k| {
+                let (a, b) = roads.segment_points(k);
+                geom::project_on_segment(x, a, b).1.distance(x) - roads.segment(k).corridor_half_width()
+            });
+            past[0].min(past[1])
+        };
+        let n = (p.distance(q) / 0.5).ceil() as usize;
+        if (1..n).all(|k| off(p.lerp(q, k as f32 / n as f32)) <= OFF_PAVING) {
+            return None;
+        }
+        // Both back toward the junction along their own street.
+        let (d, e) = (roads.away_dir(s, nid), roads.away_dir(u, nid));
+        let across = d.perp_dot(e);
+        if across.abs() < 0.2 {
+            return None;
+        }
+        let at = p + d * ((q - p).perp_dot(e) / across);
+        ((at - p).dot(d) < 0.0 && (at - q).dot(e) < 0.0).then_some(at)
     }
 
     /// Pair each end of the first segment in `among` with the nearest end
@@ -234,8 +267,9 @@ impl WalkGraph {
             zebras.entry(s).or_default().push(t);
         }
         // How far back from a node a street's pavements end: at the
-        // crosswalk of a junction, at the node elsewhere.
-        let setback = |n: NodeId, s: SegmentId| if is_junction(roads, n) { crosswalk_setback(roads, n, s) } else { 0.0 };
+        // crosswalk of a junction, at the node elsewhere (but for a street
+        // that goes on wider: `taper_setback`).
+        let setback = |n: NodeId, s: SegmentId| if is_junction(roads, n) { crosswalk_setback(roads, n, s) } else { taper_setback(roads, n, s) };
         // A footpath meeting streets ends on their pavement.
         let path_setback = |n: NodeId| if roads.street_degree(n) > 0 { widest(roads, n) + SIDEWALK * 0.55 } else { 0.0 };
         for (sid, seg) in roads.alive_segments() {
@@ -360,8 +394,10 @@ impl WalkGraph {
             // viaduct) is not snapped up onto it.
             let (la, lb) = (roads.node(seg.a).level, roads.node(seg.b).level);
             if !seg.tunnel {
+                let right = (b - a).perp();
                 for n in &mut g.nodes[first_node..] {
                     n.on = Some((sid, geom::project_on_segment(n.pos, a, b).0));
+                    n.side = seg.is_street().then(|| if (n.pos - a).dot(right) > 0.0 { Hand::Right } else { Hand::Left });
                 }
             }
             if !seg.tunnel && (seg.bridge || seg.viaduct || la.abs() > 0.3 || lb.abs() > 0.3) {
@@ -484,9 +520,8 @@ impl WalkGraph {
                 }
             }
             if !underground {
-                let way = rn.segments.iter().map(|&s| (s, roads.segment(s))).find(|(_, s)| s.alive && s.walkable() && !s.tunnel);
                 for n in &mut g.nodes[from..to] {
-                    n.on = way.map(|(s, sg)| (s, if sg.a.0 as usize == ni { 0.0 } else { 1.0 }));
+                    n.on = arm_beside(roads, NodeId(ni as u32), n.pos);
                 }
             }
             // [r4-metroloop] A junction up on a viaduct: its corners too.
@@ -519,6 +554,9 @@ impl WalkGraph {
             /// Node at each edge midpoint, by edge index.
             mids: Vec<u32>,
             through: bool,
+            /// [r45-crowd] A beach's corners by its steps down from the
+            /// street: joined to their foot, not to the top.
+            by_steps: Option<[u32; 2]>,
         }
         let mut loops: Vec<LoopInfo> = Vec::new();
         for (lid, lot) in lots.iter() {
@@ -532,13 +570,7 @@ impl WalkGraph {
             let n = ring.len();
             let verts: Vec<u32> = ring.iter().map(|p| g.add_node(*p, Some(lid))).collect();
             let mut mids = Vec::with_capacity(n);
-            for i in 0..n {
-                let m = g.add_node(ring[i].lerp(ring[(i + 1) % n], 0.5), Some(lid));
-                g.link(verts[i], m, true);
-                g.link(m, verts[(i + 1) % n], true);
-                mids.push(m);
-            }
-            // Front edge midpoint to the pavement.
+            // The front edge, whose midpoint goes to the sidewalk.
             let front_i = (0..n)
                 .min_by(|&a, &b| {
                     let ma = (lot.polygon[a] + lot.polygon[(a + 1) % n]) * 0.5;
@@ -546,9 +578,31 @@ impl WalkGraph {
                     ma.distance(lot.entrance()).total_cmp(&mb.distance(lot.entrance()))
                 })
                 .unwrap_or(0);
+            let by_steps = (lot.shore.beach && lot.park.is_some()).then(|| [verts[front_i], verts[(front_i + 1) % n]]);
+            for i in 0..n {
+                let m = g.add_node(ring[i].lerp(ring[(i + 1) % n], 0.5), Some(lid));
+                if i != front_i || by_steps.is_none() {
+                    g.link(verts[i], m, true);
+                    g.link(m, verts[(i + 1) % n], true);
+                }
+                mids.push(m);
+            }
             let front = mids[front_i];
             let fp = g.nodes[front as usize].pos;
             match front_nodes.get(&lid) {
+                // [r45-crowd] A beach by a junction, whose sidewalk has its
+                // place further along: along it to the top of the steps, not
+                // aslant over the wall beside them.
+                Some(&n) if by_steps.is_some() && {
+                    let (door, inward, _) = crate::shore::beach_door(lot);
+                    (g.nodes[n as usize].pos - door).perp_dot(inward).abs() > super::BEACH_STEPS_HALF
+                } => {
+                    let (door, inward, _) = crate::shore::beach_door(lot);
+                    let top = g.add_node(door - inward, Some(lid));
+                    g.nodes[top as usize].on = way_beside(roads, g.nodes[n as usize].on, door - inward);
+                    g.link(front, top, true);
+                    g.link(top, n, true);
+                }
                 Some(&n) => g.link(front, n, true),
                 None => {
                     // Items are positions in `street_nodes`, so a tie goes
@@ -574,7 +628,7 @@ impl WalkGraph {
                     g.link(c, m, true);
                 }
             }
-            loops.push(LoopInfo { lot: lid, mids, through: walkable_through(lot, land_value) });
+            loops.push(LoopInfo { lot: lid, mids, through: walkable_through(lot, land_value), by_steps });
         }
 
         #[cfg(feature = "profile")]
@@ -716,6 +770,7 @@ impl WalkGraph {
         // first point (an entrance) joins the lot loop, and benches hang
         // off the nearest path node so people can walk to them and sit.
         let loop_mids: HashMap<LotId, Vec<u32>> = loops.iter().map(|l| (l.lot, l.mids.clone())).collect();
+        let by_steps: HashMap<LotId, [u32; 2]> = loops.iter().filter_map(|l| Some((l.lot, l.by_steps?))).collect();
         // [K10] Each grounds' ways in, to join those of grounds beside it.
         let mut gates_in: Vec<(LotId, u32)> = Vec::new();
         for (lid, lot) in lots.iter() {
@@ -749,9 +804,17 @@ impl WalkGraph {
                     }
                 }
             }
+            // [r45-crowd] Nobody gets on or off a beach's steps half way:
+            // its corners and its towels are reached from their foot on.
+            let below = &path_nodes[(lot.shore.beach && path_nodes.len() > 1) as usize..];
+            for &corner in by_steps.get(&lid).into_iter().flatten() {
+                if let Some(&foot) = below.first() {
+                    g.link_kind(corner, foot, true, true);
+                }
+            }
             for (pos, facing) in &park.benches {
                 let n = g.add_node(*pos, Some(lid));
-                if let Some(&near) = path_nodes.iter().min_by(|&&a, &&b| g.nodes[a as usize].pos.distance(*pos).total_cmp(&g.nodes[b as usize].pos.distance(*pos))) {
+                if let Some(&near) = below.iter().min_by(|&&a, &&b| g.nodes[a as usize].pos.distance(*pos).total_cmp(&g.nodes[b as usize].pos.distance(*pos))) {
                     g.link_kind(n, near, true, true);
                 }
                 g.benches.push((n, lid, *facing));
@@ -874,19 +937,20 @@ impl WalkGraph {
     /// (standing as `u` does: its level, on a deck or not).
     fn split_pavement(&mut self, u: u32, v: u32, at: Vec2) -> u32 {
         let n = self.add_node(at, None);
-        let (level, deck, lifted, on) = {
+        let (level, deck, lifted, on, side) = {
             let (x, y) = (&self.nodes[u as usize], &self.nodes[v as usize]);
             let on = match (x.on, y.on) {
                 (Some((s, t)), Some((r, q))) if s == r => Some((s, t + (q - t) * geom::project_on_segment(at, x.pos, y.pos).0)),
                 _ => x.on,
             };
-            (x.level, x.deck, x.lifted, on)
+            (x.level, x.deck, x.lifted, on, x.side.filter(|_| x.side == y.side))
         };
         let m = &mut self.nodes[n as usize];
         m.level = level;
         m.deck = deck;
         m.lifted = lifted;
         m.on = on;
+        m.side = side;
         self.adj[u as usize].retain(|e| !(e.to == v && e.cross == NO_CROSSING));
         self.adj[v as usize].retain(|e| !(e.to == u && e.cross == NO_CROSSING));
         self.link(u, n, false);
@@ -1069,6 +1133,40 @@ impl WalkGraph {
                 }
             }
         }
+        self.fit_stair_heads();
+        self.walk_around_stairs(roads);
         self.reindex();
     }
+}
+
+/// [r45-crowd] Which of the ways that meet at road node `n` something at `p`
+/// is beside, and how far along it: the one whose edge is nearest, streets
+/// before paths.
+fn arm_beside(roads: &RoadNetwork, n: NodeId, p: Vec2) -> Option<(SegmentId, f32)> {
+    let arms = roads.node(n).segments.iter().filter_map(|&s| {
+        let arm = roads.try_segment(s).filter(|g| g.walkable() && !g.tunnel)?;
+        let (a, b) = roads.segment_points(s);
+        let (t, q) = geom::project_on_segment(p, a, b);
+        Some(((s, t), !arm.is_street(), q.distance(p) - arm.half_width()))
+    });
+    arms.min_by(|x, y| x.1.cmp(&y.1).then(x.2.total_cmp(&y.2))).map(|x| x.0)
+}
+
+/// [r45-crowd] The way something at `p` is beside, looked for from `on`: past
+/// that one's end along those that go on from there. (A junction's corners,
+/// and the stairs of a footbridge past one, all had the height of the
+/// junction's middle: on a slope people walked a meter over the sidewalk.)
+pub(super) fn way_beside(roads: &RoadNetwork, on: Option<(SegmentId, f32)>, p: Vec2) -> Option<(SegmentId, f32)> {
+    let mut at = on?;
+    for _ in 0..4 {
+        let Some(way) = roads.try_segment(at.0) else { break };
+        let (a, b) = roads.segment_points(at.0);
+        at.1 = geom::project_on_segment(p, a, b).0;
+        let end = if at.1 <= 0.0 { way.a } else if at.1 >= 1.0 { way.b } else { break };
+        match arm_beside(roads, end, p).filter(|next| next.0 != at.0) {
+            Some(next) => at = next,
+            None => break,
+        }
+    }
+    Some(at)
 }

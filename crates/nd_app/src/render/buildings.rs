@@ -71,13 +71,11 @@ impl<'a> Kit<'a> {
 
 /// Generate one building's geometry into the chunk's merged geometry, its
 /// detail layers into the chunk's detail cell for it.
-/// Returns its drawn height, the triangles of ghosts on its walls and,
+/// Returns its drawn top, the triangles of ghosts on its walls and,
 /// for a home, [r12-yards] the free ground and windows round it.
-pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world: &World, kit: Kit, styles: &StyleBook, id: BuildingId) -> Option<(f32, u32, Option<nd_procgen::yards::Spots>, nd_procgen::ground_detail::Sites)> {
+pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world: &World, kit: Kit, styles: &StyleBook, id: BuildingId) -> Option<(crate::fire_scene::Top, u32, Option<nd_procgen::yards::Spots>, nd_procgen::ground_detail::Sites)> {
     let b = world.buildings.get(id)?;
     let mut g = building_geometry(world, kit, styles, id)?;
-    // [r19-feat2] Its shop doors as drawn, for the lunch-goers.
-    super::citizens::keep_shop_doors(id, &g.shop_doors);
     // [r5-hillside] On a lot stepped down the hill, storeys under its back
     // part down to the lower pad (lit with the building's own windows).
     if let (Some(step), Some(lot)) = (world.ground.steps.get(&b.lot), world.lots.get(b.lot)) {
@@ -86,7 +84,7 @@ pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world:
     }
     // [r5-hillside] A terraced lot's pad off its street's height: steps up
     // (or down) from the pavement to the door (heights from the pad).
-    if let Some(lot) = world.lots.get(b.lot).filter(|l| world.relief && nd_sim::landscape::walled_terrace(&world.landscape, l, world.lot_pad(b.lot))) {
+    if let Some(lot) = world.lots.get(b.lot).filter(|l| world.relief && !world.ground.graded.contains_key(&b.lot) && nd_sim::landscape::walled_terrace(&world.landscape, l, world.lot_pad(b.lot))) {
         if world.roads.try_segment(lot.front_segment).is_some_and(|s| !s.bridge) {
             let street = world.road_height(lot.front_segment, lot.front_t) - world.lot_pad(b.lot);
             g.append(&nd_procgen::hill_plinth::entrance_stair(lot.front_edge, lot.front_dir, street, 0.0, kit.palette));
@@ -111,18 +109,22 @@ pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world:
     // [r12-grime] Its walls carry its grime and the ground they stand on,
     // for the weathering shader (no vertex added).
     // [r19-flagsR] (FL16) Over a lower back pad, from that pad.
+    let own = nd_procgen::lot_ground::park_floor(world, b.lot);
     match world.ground.steps.get(&b.lot).filter(|s| s.back < world.lot_pad(b.lot) - 1.0) {
         Some(step) => {
             let pad = world.lot_pad(b.lot);
             nd_procgen::weathering::mark_building_with(&mut g, building_wear(world, styles, id), |x, z| if step.in_back(SVec2::new(x, z)) { step.back } else { pad });
         }
+        None if own.is_some() => nd_procgen::weathering::mark_building_with(&mut g, building_wear(world, styles, id), |x, z| own.as_ref().map_or(0.0, |f| f.at(SVec2::new(x, z)))),
         None => nd_procgen::weathering::mark_building(&mut g, building_wear(world, styles, id), world.lot_pad(b.lot)),
     }
-    let top = mass_top(&g);
+    let top = crate::fire_scene::Top { height: mass_top(&g), roof: crate::fire_scene::Roof::of(&g) };
     // Every building stands on its lot's levelled pad.
     nd_procgen::terrain::raise_geometry(&mut g, world.lot_pad(b.lot));
     // [r25-viewdeck] Its observatory domes and coin-op viewers as drawn.
     super::observatory::keep(id, &g.domes, &g.viewers);
+    // [r45-people] Where a site's crew stand on it as drawn.
+    crate::machine_select::keep_slab(id, b.construction.is_some().then(|| std::mem::take(&mut g.footholds)));
     if g.has_detail() {
         let mut d = Geometry::default();
         d.detail = std::mem::take(&mut g.detail);
@@ -131,6 +133,10 @@ pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world:
     // [r36-ground] Its lawns, beds and yards for the near ground detail.
     let mut sites = nd_procgen::ground_detail::Sites::default();
     nd_procgen::ground_detail::collect(&g, nd_procgen::ground_detail::Owner { land_use: Some(b.land_use), wear: building_wear(world, styles, id), seed: b.seed }, &mut sites);
+    // [r46-estates] The garden of an estate is one lawn over many plots.
+    if let Some((_, e, _)) = world.housing_of(id) {
+        nd_procgen::buildings::housing::one_lawn(&mut sites, e);
+    }
     geo.append(&g);
     Some((top, ghost_tris, yard, sites))
 }
@@ -183,9 +189,9 @@ pub(crate) fn building_geometry(world: &World, kit: Kit, styles: &StyleBook, id:
     building_geometry_with(world, kit, styles, id, true)
 }
 
-/// [RA6] As [`building_geometry`]; `live_parked` false draws its parked
-/// cars into the mesh (the building viewer, which spawns no lot cars).
-pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook, id: BuildingId, live_parked: bool) -> Option<Geometry> {
+/// [RA6] As [`building_geometry`]; `live` false draws its parked cars and its
+/// plants into the mesh (the building viewer, which spawns neither).
+pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook, id: BuildingId, live: bool) -> Option<Geometry> {
     let b = world.buildings.get(id)?;
     // [airport] The whole field is drawn by `render/airport.rs`.
     // [r34-offroad] So is the military base (`render/military.rs`).
@@ -219,7 +225,8 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
     let kept = if b.land_use != nd_sim::LandUse::Park && b.demolition.is_none() && world.deck_soffit_over(&lot.polygon).is_none() { kept_wild_spots(world, kit, b.lot, &lot.polygon) } else { Vec::new() };
     let kept_at: Vec<nd_sim::Vec2> = kept.iter().map(|s| s.p).collect();
     // [r42-density] A podium tower has shops on both streets of a corner.
-    let street_edges = if b.plot.form == Some(nd_sim::estate::Form::PodiumTower) { nd_sim::zoning::street_edges(&lot.polygon, &world.roads) } else { Vec::new() };
+    // [r46-estates] An estate has its wall and its gate along its streets.
+    let street_edges = if b.plot.form.is_some_and(|f| f == nd_sim::estate::Form::PodiumTower || f.is_housing()) { nd_sim::zoning::street_edges(&lot.polygon, &world.roads) } else { Vec::new() };
     // What decides the style comes from `style_extras`, the same inputs the
     // style book and the inspector's label use (a taxi company's yard is a
     // surface lot whose cabs `render/taxis.rs` stands in the bays); only
@@ -245,8 +252,10 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
         ads: Some(nd_procgen::ads::AdSource(&ad_source)),
         shop_marks: &shop_marks,
         own: own.as_ref(),
-        // [r18-detail] Its parked cars stand as vehicles (render/lot_cars.rs).
-        live_parked,
+        // [r18-detail] Its parked cars stand as vehicles (render/lot_cars.rs),
+        // [r46-trees] its plants as instances (render/plants.rs).
+        live_parked: live,
+        live_trees: live,
         ground: probe.as_ref().map(|_| nd_procgen::buildings::GroundSource(&ground_at)),
         kept_trees: &kept_at,
         // [r42-look] Its own wall color, glass, roof and dirt.
@@ -264,16 +273,22 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
             // [r43-color] And in its own style: among the neighbors it had.
             let (coat, among) = if d.seed == b.seed { (styles.coat(id), styles.neighbours(id)) } else { (styles.coat_coming_down(id), styles.neighbors_coming_down(id)) };
             let age_days = world.clock.tick.saturating_sub(d.built) as f32 / nd_sim::clock::MINUTES_PER_DAY as f32;
-            let extras = Extras { powered: b.powered, park: lot.park.as_ref(), demolition: Some(d.progress), neighbours: among, animated_cranes: true, look: d.look, coat, age_days, ..Extras::default() };
+            // [r46-estates] A site that never opened: the bare frame of the
+            // floors it had, not the building it was to be.
+            let extras = Extras { powered: b.powered, park: lot.park.as_ref(), demolition: Some(d.progress), construction: d.was_site.then_some(1.0), neighbours: among, animated_cranes: true, look: d.look, coat, age_days, street_edges: &street_edges, housing: extras.housing.filter(|_| d.seed == b.seed).map(|h| nd_procgen::buildings::housing::BlockLook { floors: d.floors, ..h }), live_trees: live, ..Extras::default() };
             generate_building(lot, d.land_use, d.floors, d.tier, d.condition, d.seed, kit.rules, kit.palette, &extras)
         }
         None => generate_building(lot, b.land_use, b.floors, b.tier, b.condition, b.seed, kit.rules, kit.palette, &extras),
     };
+    let mut g = g;
+    // [r46-parks] The lots of a park on a hillside lie on one ground.
+    if let Some(floor) = nd_procgen::lot_ground::park_floor(world, b.lot) {
+        nd_procgen::lot_ground::settle(&mut g, &floor, pad);
+    }
     // [r5-layered] (flag line 147, Cinder Stacks through the raised ring)
     // Under a deck the building is held to the clearance in the sim; a
     // style whose roof, parapet or rooftop clutter would still reach the
     // deck is drawn squat enough to stand under it.
-    let mut g = g;
     if b.land_use != nd_sim::LandUse::Park {
         if let Some(soffit) = world.deck_soffit_over(&lot.polygon) {
             fit_under(&mut g, soffit - world.lot_pad(b.lot) - 0.25);
@@ -282,7 +297,7 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
             nd_procgen::terrain::forest::draw_kept(&mut g, kit.palette, &kept, &lot.polygon);
             // [r43-land] And the garden of a low one: what is left of its
             // lawn and beds is planted.
-            if b.construction.is_none() && b.floors <= 5 && matches!(b.land_use, nd_sim::LandUse::Residential | nd_sim::LandUse::Commercial | nd_sim::LandUse::Civic) {
+            if b.construction.is_none() && b.floors <= 5 && b.plot.housing.is_none() && matches!(b.land_use, nd_sim::LandUse::Residential | nd_sim::LandUse::Commercial | nd_sim::LandUse::Civic) {
                 nd_procgen::terrain::forest::plant_yard(&mut g, kit.palette, &lot.polygon, &nd_sim::zoning::street_edges(&lot.polygon, &world.roads));
             }
         }
@@ -318,7 +333,8 @@ fn kept_wild_spots(world: &World, kit: Kit, lot: nd_sim::LotId, poly: &[nd_sim::
 /// [r5-layered] Squash a building's geometry (heights over its ground) so
 /// its top is at most `room` up.
 pub(crate) fn fit_under(g: &mut Geometry, room: f32) {
-    let top = g.parts.iter().chain(g.detail.iter().flatten()).flat_map(|p| p.positions.iter()).map(|p| p[1]).fold(0.0f32, f32::max);
+    let built = g.parts.iter().chain(g.detail.iter().flatten()).flat_map(|p| p.positions.iter()).map(|p| p[1]);
+    let top = built.chain(g.trees.iter().map(|t| t.at.y + t.height())).fold(0.0f32, f32::max);
     if room <= 0.5 || top <= room {
         return;
     }
@@ -338,8 +354,12 @@ pub(crate) fn fit_under(g: &mut Geometry, room: f32) {
         l.a.y *= k;
         l.b.y *= k;
     }
-    for c in g.parked.iter_mut() {
-        c.at.y *= k;
+    for at in g.parked.iter_mut().map(|c| &mut c.at).chain(g.bikes.iter_mut().map(|b| &mut b.at)) {
+        at.y *= k;
+    }
+    for t in g.trees.iter_mut() {
+        t.at.y *= k;
+        t.scale.y *= k;
     }
 }
 
@@ -454,7 +474,7 @@ pub(super) fn sync_buildings(
         state.pending_chunks.clear();
         state.chunk_dirty_since.clear();
         for (_, chunk) in state.chunks.drain() {
-            for e in chunk.entities {
+            for e in chunk.entities.into_iter().chain(chunk.grove.map(|g| g.grove)) {
                 commands.entity(e).despawn();
             }
         }
@@ -702,10 +722,15 @@ fn chunk_groups(sim: &mut Sim, assets: &GameAssets, keys: &HashSet<LayerKey>) ->
 /// and bays, plant sites.
 #[allow(clippy::too_many_arguments)]
 fn swap_in(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, sim: &mut Sim, state: &mut RenderState, stats: &mut RenderStats, r: &mut ReadyLayer, work: u64) {
+    let mut plants = None;
     if let Some(chunk) = state.chunks.remove(&r.key) {
         for e in chunk.entities {
             commands.entity(e).despawn();
         }
+        plants = chunk.grove;
+    }
+    if super::chunk_jobs::left_meanwhile(&sim.world, r) {
+        state.pending_chunks.insert(r.key);
     }
     for mut d in r.drawn.drain(..) {
         let id = d.id;
@@ -783,8 +808,8 @@ fn swap_in(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials,
     } else {
         state.far.set_live(r.key.0, r.near_at.is_some() && !r.base.is_empty());
     }
-    let chunk = spawn_layer(commands, meshes, mats, r, work, near, far);
-    if !chunk.entities.is_empty() {
+    let chunk = spawn_layer(commands, meshes, mats, r, plants, work, near, far);
+    if !chunk.entities.is_empty() || chunk.grove.is_some() {
         state.chunks.insert(r.key, chunk);
     }
     stats.chunks.rebuilt += 1;
@@ -819,17 +844,18 @@ pub(super) fn detail_stats(state: Res<RenderState>, cams: Query<&GlobalTransform
 /// [r13-detail] Count the mesh entities the camera drew last frame, and
 /// those under a distance band, for `status.render`.
 /// [r21-lod] The near base meshes and far cells carry a range too but are
-/// not detail: counted apart, with the building triangles drawn.
+/// not detail: counted apart, with the building triangles drawn. (Their
+/// gardens' plants are counted with all plants: `plants`.)
 #[allow(clippy::type_complexity)]
 pub(super) fn mesh_stats(
-    q: Query<(&ViewVisibility, Has<bevy::camera::visibility::VisibilityRange>, Option<&super::far_lod::DrawnTris>, Option<&super::far_lod::LodCell>, Has<super::far_lod::DetailShadow>, Has<BuildingTag>, Has<NotShadowReceiver>), With<Mesh3d>>,
+    q: Query<(&ViewVisibility, Has<bevy::camera::visibility::VisibilityRange>, Option<&super::far_lod::DrawnTris>, Option<&super::far_lod::LodCell>, Has<super::far_lod::DetailShadow>, Has<BuildingTag>, Has<NotShadowReceiver>, (Has<super::plants::Part>, Has<super::plants::Grove>)), With<Mesh3d>>,
     mut stats: ResMut<RenderStats>,
 ) {
     let (mut all, mut banded, mut tris) = (0, 0, 0);
     // Building meshes drawn by kind: near base, far cell, glow, detail,
     // the rest (live layers' walls, cranes, rigs); meshes and triangles.
     let mut kinds = [[0usize; 2]; 5];
-    for (v, ranged, t, cell, det, bld, glow) in &q {
+    for (v, ranged, t, cell, det, bld, glow, plant) in &q {
         if v.get() {
             all += 1;
             let (nb, fc) = (cell.is_some_and(|c| !c.far), cell.is_some_and(|c| c.far));
@@ -837,7 +863,7 @@ pub(super) fn mesh_stats(
             let n = t.map_or(0, |t| t.0 as usize);
             tris += n;
             // Weathered twins carry the marks, not the tag.
-            if bld || t.is_some() {
+            if bld && plant == (false, false) || t.is_some() {
                 let k = if nb { 0 } else if fc { 1 } else if glow { 2 } else if det { 3 } else { 4 };
                 kinds[k][0] += 1;
                 kinds[k][1] += n;
@@ -889,9 +915,7 @@ pub(super) fn spawn_crane_head(commands: &mut Commands, meshes: &mut Assets<Mesh
         .iter()
         .map(|(s, m)| {
             let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(m, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), tf, head(), BuildingTag));
-            if s.is_glow() {
-                e.insert((NotShadowCaster, NotShadowReceiver));
-            }
+            shadows_of(&mut e, s);
             e.id()
         })
         .collect();

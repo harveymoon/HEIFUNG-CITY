@@ -15,12 +15,11 @@ fn main() {
     let pal = Palette::default();
     let heights: &[f32] = if w.relief { &w.road_z } else { &[] };
     let inner: &[Vec<(f32, f32)>] = if w.relief { &w.road_inner } else { &[] };
-    let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] });
+    let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None });
     let water = nd_procgen::terrain::waterworks(&w, &pal);
     let (walls, caps) = nd_procgen::terrain::retaining_walls(&w, &pal);
     let ground = nd_procgen::terrain::build_landscape_terrain(&w, &pal, 4.0);
-    let mut via = nd_procgen::Geometry::default();
-    nd_procgen::terrain::viaducts(&w, &mut via, [0.5; 3], [0.5; 3]);
+    let via = nd_procgen::terrain::raised_ways(&w);
     let extra: Vec<(&str, &nd_procgen::MeshData)> = water.parts.iter().map(|m| ("waterworks", m)).chain(via.parts.iter().map(|m| ("viaducts", m))).chain([("walls", &walls), ("caps", &caps)]).collect();
     for (name, m) in extra {
         for t in m.indices.chunks(3) {

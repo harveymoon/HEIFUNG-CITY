@@ -103,7 +103,7 @@ impl World {
         self.step_demolition(slot, working);
         // A site still clearing what stood before waits for the wrecking
         // crew; its materials are ordered when the lot is clear.
-        let mut ids: Vec<BuildingId> = self.buildings.iter().filter(|(id, b)| b.construction.as_ref().is_some_and(|c| !c.follows_park) && b.demolition.is_none() && site_slot(*id) == slot).map(|(id, _)| id).collect();
+        let mut ids: Vec<BuildingId> = self.buildings.iter().filter(|(id, b)| b.construction.as_ref().is_some_and(|c| !c.follows_park && !c.held) && b.demolition.is_none() && site_slot(*id) == slot).map(|(id, _)| id).collect();
         // [r19-flags] Flag 28: a dock or station over several lots also
         // waits for the buildings it bought out on the lots round it.
         ids.retain(|&id| !self.site_waits_for_neighbours(id));
@@ -124,7 +124,8 @@ impl World {
             // [r16-crash] A site finished or cleared by an earlier one in
             // this loop is skipped (was a panic).
             let newly = {
-                let Some(c) = self.buildings.get_mut(bid).and_then(|b| b.construction.as_mut()) else { continue };
+                // [r46-estates] (Nor one that an estate out of money stopped.)
+                let Some(c) = self.buildings.get_mut(bid).and_then(|b| b.construction.as_mut()).filter(|c| !c.held) else { continue };
                 let was = c.blocked;
                 if !builders_ok {
                     c.blocked = Some(SiteBlock::Builders);
@@ -324,7 +325,12 @@ impl World {
     pub fn site_bill(&self, bid: BuildingId) -> Vec<crate::catalogue::BillLine> {
         let Some(build) = self.build_type(bid) else { return Vec::new() };
         let Some(b) = self.buildings.get(bid) else { return Vec::new() };
-        let area = self.lots.get(b.lot).map_or(crate::catalogue::MIX_LOT_AREA, |l| l.area());
+        // [r46-estates] An estate's block goes by what it covers, not by its
+        // share of the garden.
+        let area = match b.plot.form {
+            Some(crate::estate::Form::EstateBlock) => b.ground_m2() / crate::posts::BUILT_COVER,
+            _ => self.lots.get(b.lot).map_or(crate::catalogue::MIX_LOT_AREA, |l| l.area()),
+        };
         crate::catalogue::site_bill(build, b.floors, area, b.tier)
     }
 
@@ -419,6 +425,11 @@ impl World {
         let stage = crate::catalogue::Stage::ALL.iter().find(|s| s.index() == c.stage()).map_or("work", |s| s.label());
         if b.demolition.is_some() {
             return Some(("clearing", "Waiting for the wrecking crew: what stood here comes down first, then the materials are ordered.".into()));
+        }
+        // [r46-estates] A block of an estate waiting for its phase, or for
+        // its developer's money.
+        if c.held {
+            return Some(self.housing_holdup(bid));
         }
         if let Some(k) = c.blocked {
             // [r25-flags] (PT30-12) No road, and the barge could not take it.
@@ -583,10 +594,7 @@ impl World {
         }
         self.count_mall_bays(bid);
         let tick = self.clock.tick;
-        let (car_access, entrance) = match self.buildings.get(bid).and_then(|b| self.lots.get(b.lot)) {
-            Some(l) => (l.car_access(), l.entrance()),
-            None => (true, Vec2::ZERO),
-        };
+        let car_access = self.buildings.get(bid).and_then(|b| self.lots.get(b.lot)).is_none_or(|l| l.car_access());
         let Some(b) = self.buildings.get_mut(bid) else { return };
         let Some(site) = b.construction.take() else { return };
         // [r8-parks] A park opens as one: its lead site opening opens the
@@ -613,20 +621,15 @@ impl World {
             if self.citizens.get(cid).is_some_and(|c| c.work == Some(bid)) {
                 self.lay_off(cid, Some(format!("Topped out {name}. Crew's laid off; looking for the next site.")));
             }
-            let Some(c) = self.citizens.get_mut(cid) else { continue };
-            if c.inside == Some(bid) {
-                c.inside = None;
-                c.pos = entrance;
-                c.prev_pos = entrance;
-                c.activity = Activity::Idle;
-                c.next_decision_tick = tick + 1;
-            }
+            self.step_out(cid, bid);
         }
         // [K34] A stack developer's home is built from its boxes.
         self.box_home_finished(bid);
         self.events.push(SimEvent::BuildingChanged(bid));
         // [land] The buyer moves in; a mansion starts its NIMBY pull.
         self.estate_finished(bid);
+        // [r46-estates] Those who bought off the plan get their keys.
+        self.housing_block_opens(bid);
         // [tenants] Cut into units to let, if it can be.
         self.plan_units(bid, false);
         // [megablocks] An arcology opens, its corp's own shops with it.
@@ -783,16 +786,7 @@ impl World {
                 self.lay_off(cid, Some(format!("{name} is down and carted off. Crew's laid off; looking for the next job.")));
             }
         }
-        let entrance = self.lots.get(lot).filter(|l| l.building == Some(bid)).map(|l| l.entrance());
-        for c in self.citizens.values_mut().filter(|c| c.inside == Some(bid)) {
-            c.inside = None;
-            c.activity = Activity::Idle;
-            c.next_decision_tick = tick + 1;
-            if let Some(p) = entrance {
-                c.pos = p;
-                c.prev_pos = p;
-            }
-        }
+        self.step_outside(bid, self.lots.get(lot).filter(|l| l.building == Some(bid)).map(|l| l.entrance()));
         let plot = self.buildings.remove(bid).map(|b| b.plot).unwrap_or_default();
         if self.lots.get(lot).is_some_and(|l| l.building == Some(bid)) {
             self.lots[lot].building = None;
@@ -989,12 +983,25 @@ impl World {
             }
         }
         let out = self.lots.get(lot).filter(|l| l.building == Some(bid)).map(|l| l.entrance()).or(at).unwrap_or(Vec2::ZERO);
-        for c in self.citizens.values_mut().filter(|c| c.inside == Some(bid)) {
+        self.step_outside(bid, Some(out));
+    }
+
+    /// [r46-estates] Whoever is inside `bid` is out before its `door` (None:
+    /// where they were), each on a place of their own, and thinks about what
+    /// to do next. (All of them were set down on one point: with the clock
+    /// stopped, as it is while a player pulls a street down, thirty people
+    /// stood inside each other at every front door.)
+    fn step_outside(&mut self, bid: BuildingId, door: Option<Vec2>) {
+        let ids: Vec<CitizenId> = self.citizens.iter().filter(|(_, c)| c.inside == Some(bid)).map(|(id, _)| id).collect();
+        let mut places = door.map(|p| self.places_outside(p, ids.len())).unwrap_or_default().into_iter();
+        for id in ids {
+            let c = &mut self.citizens[id];
             c.inside = None;
-            c.pos = out;
-            c.prev_pos = out;
             c.activity = Activity::Idle;
-            c.next_decision_tick = tick + 1;
+            c.next_decision_tick = self.clock.tick + 1;
+            if let Some(p) = places.next() {
+                (c.pos, c.prev_pos) = (p, p);
+            }
         }
     }
 
@@ -1199,6 +1206,32 @@ mod tests {
             w.tick(&mut minds);
         }
         limit
+    }
+
+    /// [r46-estates] The people of a house that is pulled down are out on the
+    /// sidewalk before it at once, each on a place of their own.
+    #[test]
+    fn people_put_out_of_a_house_do_not_stand_in_each_other() {
+        let mut w = town();
+        w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
+        w.add_zone(square(10.0, 10.0, 190.0), LandUse::Residential).unwrap();
+        let (lot, bid) = occupied(&mut w, Vec2::new(100.0, 20.0), LandUse::Residential);
+        let door = w.lots[lot].entrance();
+        let ids = super::super::test_util::more_people(&mut w, 60);
+        for id in &ids {
+            let c = &mut w.citizens[*id];
+            (c.inside, c.pos, c.prev_pos, c.activity) = (Some(bid), door, door, Activity::Idle);
+        }
+        w.demolish(bid);
+        assert!(ids.iter().all(|id| w.citizens[*id].inside.is_none()));
+        let at: Vec<Vec2> = ids.iter().map(|id| w.citizens[*id].pos).collect();
+        let close = (0..at.len()).map(|i| at[..i].iter().filter(|p| p.distance(at[i]) < 0.4).count()).sum::<usize>();
+        assert_eq!(close, 0, "pairs of them stand in each other");
+        let curb = crate::roads::WaySpec::new(crate::roads::RoadKind::Street, 1, 1, None).widths().corridor - crate::zoning::SIDEWALK;
+        for id in &ids {
+            let p = w.citizens[*id].pos;
+            assert!(p.distance(door) < 17.0 && p.y > curb && !w.lots.values().any(|l| l.contains(p)), "{p} is not on the sidewalk before {door}");
+        }
     }
 
     #[test]

@@ -46,8 +46,8 @@ fn every_style_builds_on_odd_parcels_without_nans() {
     }
 }
 
-/// [r39-roads] (PT31-13) `Surface::Paint` is marking paint: unlit, brighter
-/// by day, no shadow. A lifeguard's cabin, hulls, crates and buoys were made
+/// [r39-roads] (PT31-13) `Surface::Paint` is marking paint: flat on the ground,
+/// no shadow. A lifeguard's cabin, hulls, crates and buoys were made
 /// of it; painted solid things are `Matte`.
 fn flat_paint_only(g: &Geometry, what: &str) {
     for n in &g.get(Surface::Paint).normals {
@@ -249,7 +249,9 @@ fn extent(g: &Geometry, lot: &Lot, link: Option<&RailLink>) -> (f32, f32, f32, S
     let (mut over, mut top, mut low) = (0.0f32, 0.0f32, 0.0f32);
     let mut culprit = String::new();
     // [r4-style] The detail layers stand by the lot as the base does.
-    for (surface, m) in g.iter().chain(crate::surface::Lod::DETAIL.into_iter().flat_map(|l| g.detail_iter(l))) {
+    // [r46-trees] (And its plants: by their rough bodies.)
+    let plants = g.plants();
+    for (surface, m) in g.iter().chain(crate::surface::Lod::DETAIL.into_iter().flat_map(|l| g.detail_iter(l))).chain([(crate::surface::Surface::Leaves, &plants)]) {
         for p in &m.positions {
             let q = Vec2::new(p[0], p[2]);
             let mut d = outside_by(q, lot);
@@ -287,20 +289,6 @@ fn extent(g: &Geometry, lot: &Lot, link: Option<&RailLink>) -> (f32, f32, f32, S
 /// facades, and a share per square metre for yards and parks.
 /// [r17-logos] Signs spell real letters now (stroke font, about 12
 /// triangles a letter where a lit block was 2): 600 more for them.
-/// [r36-trees] (fix 4) The base mesh's far-crown triangles (leaves whose
-/// three UVs are a far shell's, `trees::LeafCell::in_shell`).
-fn far_crown_triangles(g: &Geometry) -> usize {
-    let m = &g.parts[crate::surface::Surface::Leaves.index()];
-    m.indices.chunks_exact(3).filter(|t| t.iter().all(|&i| crate::trees::LeafCell::in_shell(m.uvs[i as usize]))).count()
-}
-
-/// [r36-trees] (fix 5) The far-crown triangles a lot may have: a dense
-/// wood's worth (a grown crown is three to five 30-triangle lobes, crowns
-/// about 6 m apart) over its area, and a few crowns on any lot.
-fn far_crown_budget(lot: &Lot) -> usize {
-    600 + (polygon_area(&lot.polygon).abs() * 3.0) as usize
-}
-
 fn budget(floors: u8, lot: &Lot) -> usize {
     4600 + 300 * floors as usize + 2 * polygon_area(&lot.polygon).abs() as usize
 }
@@ -310,6 +298,7 @@ fn budget(floors: u8, lot: &Lot) -> usize {
 fn construction_sites_stay_on_their_lot() {
     let rules = BuildingRules::default();
     let pal = Palette::default();
+    let mut stood = (0, 0);
     let mut worst: Vec<String> = Vec::new();
     for lu in LandUse::ALL {
         let lots = many_lots(lu);
@@ -321,6 +310,21 @@ fn construction_sites_stay_on_their_lot() {
                     assert!(g.triangle_count() > 0, "site at {progress} on {lu:?} lot {li} drew nothing");
                     check_mesh(&g, &format!("site at {progress} on {lu:?} lot {li}"));
                     let (over, top, low, culprit) = extent(&g, lot, None);
+                    // [r45-people] Wherever the crew may stand is a floor on the
+                    // lot, with room for each and nothing drawn through them.
+                    for (i, p) in g.footholds.iter().enumerate() {
+                        let inside = nd_sim::geom::point_in_polygon(glam::Vec2::new(p.x, p.z), &lot.polygon);
+                        let apart = g.footholds[..i].iter().all(|q| q.distance(*p) > 0.9);
+                        let through = g.parts.iter().flat_map(|m| &m.positions).any(|v| {
+                            let d = glam::Vec3::from(*v) - *p;
+                            d.y > 0.3 && d.y < 1.9 && d.x.hypot(d.z) < 0.35
+                        });
+                        assert!(inside && p.y > 0.0 && p.y < top && apart && !through, "site at {progress} on {lu:?} lot {li}: nobody can stand at {p}");
+                    }
+                    if (0.05..0.97).contains(&progress) {
+                        stood.0 += usize::from(g.footholds.len() >= 3);
+                        stood.1 += 1;
+                    }
                     // Scaffolding and hoarding are dense, and a site is temporary: it
                     // gets twice the finished building's budget.
                     let site_budget = budget(floors, lot) * 2;
@@ -334,6 +338,7 @@ fn construction_sites_stay_on_their_lot() {
         }
     }
     assert!(worst.is_empty(), "{} sites leave their lot or budget:\n{}", worst.len(), worst.join("\n"));
+    assert!(stood.0 * 10 > stood.1 * 8, "a crew finds room on only {} of {} sites", stood.0, stood.1);
 }
 
 /// The site's small ground-level triangles (wholly under `y_max`, no
@@ -404,10 +409,15 @@ fn demolition_sites_stay_on_their_lot() {
         let lots = many_lots(lu);
         for (li, lot) in lots.iter().enumerate() {
             for (seed, floors, tier) in [(1u64, 2u8, Tier::Low), (7, 9, Tier::Mid), (13, 30, Tier::High)] {
-                for progress in [0.0f32, 0.05, 0.2, 0.45, 0.7, 0.85, 0.99, 1.0] {
-                    let extras = Extras { demolition: Some(progress), ..Extras::default() };
+                // A finished building, and ([r46-estates]) a site given up.
+                for (progress, construction) in [0.0f32, 0.05, 0.2, 0.45, 0.7, 0.85, 0.99, 1.0].into_iter().flat_map(|p| [(p, None), (p, Some(1.0))]) {
+                    let extras = Extras { demolition: Some(progress), construction, ..Extras::default() };
                     let g = generate_building(lot, lu, floors, tier, 1.0, seed + li as u64, &rules, &pal, &extras);
-                    let what = format!("demolition at {progress} on {lu:?} lot {li} floors {floors}");
+                    let what = format!("demolition{} at {progress} on {lu:?} lot {li} floors {floors}", if construction.is_some() { " of a site" } else { "" });
+                    if construction.is_some() && progress == 0.0 && lu != LandUse::Civic {
+                        let panes = g.parts[Surface::Glass.index()].positions.iter().filter(|p| p[1] > 3.0).count();
+                        assert_eq!(panes, 0, "{what}: windows in a bare frame");
+                    }
                     assert!(g.triangle_count() > 0, "{what} drew nothing");
                     check_mesh(&g, &what);
                     let (over, top, low, culprit) = extent(&g, lot, None);
@@ -543,7 +553,8 @@ fn geometry_stays_near_its_lot() {
     let rules = BuildingRules::default();
     let pal = Palette::default();
     let mut worst: Vec<(f32, String)> = Vec::new();
-    let mut shell_worst = (0.0f32, 0usize, 0usize);
+    let live = Extras { live_trees: true, ..Extras::default() };
+    let mut fullest = (0.0f32, String::new());
     for lu in LandUse::ALL {
         let lots = many_lots(lu);
         assert!(lots.len() > 10, "{lu:?}: {} lots", lots.len());
@@ -551,27 +562,19 @@ fn geometry_stays_near_its_lot() {
             let span = { let (lo, hi) = parts::bounds(&lot.polygon); (hi - lo).max_element() };
             for style in Style::ALL {
                 for (seed, floors, tier) in [(1u64, 2u8, Tier::Low), (7, 9, Tier::Mid), (13, 30, Tier::High)] {
-                    let g = generate_styled(lot, lu, floors, tier, 0.6, seed + li as u64, style, &rules, &pal);
+                    // [r46-trees] As the city draws it: its plants instances.
+                    let g = generate_styled_extras(lot, lu, floors, tier, 0.6, seed + li as u64, style, &rules, &pal, &live);
+                    assert!(g.parts[Surface::Leaves.index()].is_empty() && g.detail.iter().all(|l| l.get(Surface::Leaves.index()).is_none_or(|m| m.is_empty())), "{style:?} {lu:?} lot {li}: leaves in the mesh of a live drawing");
                     let link = style.rail_kind().map(|k| back_edge_link(lot, k));
                     let (over, top, low, culprit) = extent(&g, lot, link.as_ref());
                     // [r4-style] The budget is the base mesh's, what is drawn
                     // from anywhere; the detail layers, drawn only near the
                     // camera, get two and a half times it again.
-                    // [r36-trees] (fix 4) A crown's far crown (`trees::far_shell`)
-                    // is in the base mesh but drawn only past 300 m, where the
-                    // near detail layers are gone (nearer it is collapsed in the
-                    // vertex shader): it counts against the detail allowance.
-                    let shell = far_crown_triangles(&g);
-                    // [r36-trees] (fix 5) And they have their own cap, so an
-                    // oversized park's far crowns cannot grow unseen (their
-                    // vertices are transformed wherever the lot is drawn).
-                    let area = polygon_area(&lot.polygon).abs();
-                    let k = shell as f32 / far_crown_budget(lot) as f32;
-                    if k > shell_worst.0 {
-                        shell_worst = (k, shell, area as usize);
+                    let tris = g.base_triangle_count();
+                    let share = tris as f32 / budget(floors, lot) as f32;
+                    if share > fullest.0 {
+                        fullest = (share, format!("{style:?} {lu:?} lot {li}, {floors} floors: {tris} triangles on {:.0} m2", polygon_area(&lot.polygon).abs()));
                     }
-                    assert!(shell <= far_crown_budget(lot), "{style:?} {lu:?} lot {li}: {shell} far-crown triangles, over {} (area {area:.0} m2)", far_crown_budget(lot));
-                    let tris = g.base_triangle_count() - shell;
                     // [r20-arch] The close layer (drawn within 140 m: the
                     // dense rows' upper reveals) gets its own allowance.
                     let close = g.detail_triangle_count(crate::surface::Lod::Close);
@@ -585,8 +588,6 @@ fn geometry_stays_near_its_lot() {
                     // `Style::CivicTower`, came to 2.53 times). The
                     // allowance is the same for every family, not only
                     // the civic one.
-                    // [p2-look] A strip mine's pit is dug down by design.
-                    let low = if style.digs() { 0.0 } else { low };
                     // [r41-districts] The detail layers (mid and near together) get
                     // three and a half times the budget (two and a half before
                     // round 41), the close layer keeps two and a half. The styles that wear the wall finish
@@ -599,7 +600,7 @@ fn geometry_stays_near_its_lot() {
                     // reveal casts on its glass (four triangles a window; the fused
                     // blocks went just past six) (docs/rendering_detail.md).
                     let (dk, ck) = if style.finished_walls() { (14, 8) } else { (7, 5) };
-                    if over > allow || top > (60.0 + floors as f32 * 5.0).max(90.0) || low < -0.3 || tris > budget(floors, lot) || detail * 2 > dk * budget(floors, lot) || close * 2 > ck * budget(floors, lot) {
+                    if over > allow || top > (60.0 + floors as f32 * 5.0).max(90.0) || low < -style.reaches_down() || tris > budget(floors, lot) || detail * 2 > dk * budget(floors, lot) || close * 2 > ck * budget(floors, lot) {
                         let frame = Frame::from_lot(lot);
                         let (plo, phi) = parts::bounds(&frame_poly(&frame, lot));
                         worst.push((over.max(-low).max((tris as f32 - budget(floors, lot) as f32) / 1000.0), format!("{style:?} {lu:?} lot {li} ({} verts, span {span:.0}, local {:.0}..{:.0} x {:.0}..{:.0}) overshoots {over:.1} m, top {top:.0} m, low {low:.1}, {tris} tris (+{detail} detail, +{close} close) of {}, floors {floors}: {culprit}", lot.polygon.len(), plo.x, phi.x, plo.y, phi.y, budget(floors, lot))));
@@ -608,7 +609,7 @@ fn geometry_stays_near_its_lot() {
             }
         }
     }
-    eprintln!("far crowns: worst {:.2} of the cap ({} triangles on {} m2)", shell_worst.0, shell_worst.1, shell_worst.2);
+    eprintln!("the fullest base mesh: {:.2} of its budget, {}", fullest.0, fullest.1);
     worst.sort_by(|a, b| b.0.total_cmp(&a.0));
     // One line per style: its worst case and how many lots it fails on.
     let mut seen: Vec<String> = Vec::new();

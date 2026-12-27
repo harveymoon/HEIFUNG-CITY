@@ -85,13 +85,12 @@ fn twisted_and_concave_quads_are_lit_from_the_front() {
     }
 }
 
-/// L11 and L12: the ship's deck no longer shares a plane with the hull's
+/// L11 and L12: the freighter's deck no longer shares a plane with the hull's
 /// cap (it z-fought), and a slab of no width draws nothing instead of NaN.
 #[test]
 fn the_ship_deck_and_a_zero_slab_are_sound() {
     let pal = Palette::default();
-    for freighter in [true, false] {
-        let m = nd_procgen::terrain::ship_mesh(freighter, &pal);
+    for m in [nd_procgen::terrain::boats::coaster(&pal), nd_procgen::terrain::boats::freighter_hull(&pal)] {
         assert!(finite(&m));
         // Upward faces at the top of the hull: one plane each, not two.
         let tops: Vec<f32> = m.indices.chunks(3).filter_map(|t| {
@@ -133,7 +132,7 @@ fn barriers_stand_over_a_tunnel() {
     let w = tunnel_under_the_highway();
     assert!(w.roads.alive_segments().any(|(_, s)| s.tunnel));
     let pal = Palette::default();
-    let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: 3, heights: &w.road_z, inner: &w.road_inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras() });
+    let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: 3, heights: &w.road_z, inner: &w.road_inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras(), floors: None });
     let hz = w.roads.nearest_where(Vec2::new(0.0, 0.0), |s| s.is_highway()).map(|(sid, t, _)| w.road_height(sid, t)).unwrap();
     // Barrier tops (0.8 m over the carriageway) along both edges of the
     // carriageway, from x = -120 to 120: no gap wider than a few metres.

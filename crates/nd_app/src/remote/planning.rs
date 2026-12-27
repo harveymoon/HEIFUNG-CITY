@@ -332,9 +332,6 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     req.snapped = snapped;
     req.curved = opt_bool(cmd, "curved")?.unwrap_or(false);
     req.over_highway = opt_bool(cmd, "over_highway")?.unwrap_or(true);
-    // [r30-roads] Sharp bends rounded as the Road tool rounds them (a
-    // point snapped onto a road kept), unless `hard_corners`.
-    req.hard_corners = opt_bool(cmd, "hard_corners")?.unwrap_or(false);
     // [r42-bridges] The bridge it crosses water on, picked by the caller.
     req.bridge = bridge_of(cmd)?;
     let planned = ctx.sim.world.plan_road(&req);
@@ -555,7 +552,7 @@ pub(super) fn road_use(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         }
     }
     let car_only = if k == RoadKind::Street { Some(co) } else { None };
-    ctx.sim.world.set_gesture(id, Gesture::Road { points, lanes_fwd: f, lanes_bwd: b, curved, kind: k, elevation, car_only }, true);
+    ctx.sim.world.change_road(id, Gesture::Road { points, lanes_fwd: f, lanes_bwd: b, curved, kind: k, elevation, car_only }).map_err(|no| format!("not changed: at ({:.1}, {:.1}) {}", no.at.x, no.at.y, no.why))?;
     if opt_bool(cmd, "implement")?.unwrap_or(false) {
         let _ = ctx.sim.world.try_implement();
     }

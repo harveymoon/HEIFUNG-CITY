@@ -56,7 +56,7 @@ impl World {
                     check("footbridge stairs", p, None);
                 }
                 match st.kind {
-                    crate::walk::StairKind::Spiral => check("footbridge column", st.centre, None),
+                    crate::walk::StairKind::Spiral => check("footbridge column", st.center, None),
                     crate::walk::StairKind::Straight => {
                         let along = (f.foot[i] - f.top[i]).normalize_or_zero();
                         check("footbridge column", f.top[i] + along * 0.6, None);

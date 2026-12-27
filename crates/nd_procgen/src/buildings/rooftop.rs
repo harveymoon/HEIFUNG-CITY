@@ -97,7 +97,7 @@ fn roofs(g: &Geometry) -> Vec<Roof> {
 fn roofs_from(g: &Geometry, min_y: f32) -> Vec<Roof> {
     let mut groups: Vec<(i32, Vec<[Vec2; 3]>)> = Vec::new();
     for s in Surface::ALL {
-        if s.is_glow() || matches!(s, Glass | Foliage | Lawn | Tarp | Dirt | Asphalt | Paving | Pavers | Soil | Mulch | Gravel | Sand) {
+        if s.is_mark() || matches!(s, Glass | Foliage | Lawn | Tarp | Dirt | Asphalt | Paving | Pavers | Soil | Mulch | Gravel | Sand) {
             continue;
         }
         let m = g.get(s);
@@ -197,7 +197,7 @@ fn clutter(g: &Geometry, r: &Roof) -> usize {
             }
         }
     };
-    for (_, m) in g.iter() {
+    for m in g.iter().map(|(_, m)| m).chain([&g.plants()]) {
         visit(m);
     }
     for l in Lod::DETAIL {
@@ -211,7 +211,7 @@ fn clutter(g: &Geometry, r: &Roof) -> usize {
 /// Faces over a roof (not upright walls) within 15 m above it.
 fn cover(g: &Geometry, r: &Roof) -> Vec<[Vec2; 3]> {
     let mut out = Vec::new();
-    for (_, m) in g.iter() {
+    for m in g.iter().map(|(_, m)| m).chain([&g.plants()]) {
         for t in m.indices.chunks_exact(3) {
             let p = [t[0], t[1], t[2]].map(|i| Vec3::from_array(m.positions[i as usize]));
             let n = (p[1] - p[0]).cross(p[2] - p[0]);
@@ -231,6 +231,23 @@ fn cover(g: &Geometry, r: &Roof) -> Vec<[Vec2; 3]> {
         }
     }
     out
+}
+
+/// [r45-crew] How much of a roof lies under glass or light at its own height:
+/// a pool's water between its rims, which is no place for a chiller.
+fn glazed(g: &Geometry, r: &Roof) -> f32 {
+    let mut over = 0.0;
+    for (_, m) in g.iter().filter(|(s, _)| *s == Glass || s.is_mark()) {
+        for t in m.indices.chunks_exact(3) {
+            let p = [t[0], t[1], t[2]].map(|i| Vec3::from_array(m.positions[i as usize]));
+            let n = (p[1] - p[0]).cross(p[2] - p[0]);
+            let c = (p[0] + p[1] + p[2]) / 3.0;
+            if n.y > 0.995 * n.length() && (c.y - r.y).abs() < 0.3 && r.inside(Vec2::new(c.x, c.z)) {
+                over += n.y * 0.5;
+            }
+        }
+    }
+    over / r.area
 }
 
 fn in_tri(t: &[Vec2; 3], p: Vec2) -> bool {
@@ -278,7 +295,7 @@ pub(super) fn dress(g: &mut Geometry, c: &Ctx, style: Style, walls: &[Wall]) {
         return;
     }
     let Some(kit) = kit(style, c.seed) else { return };
-    let mut bare: Vec<Roof> = roofs(g).into_iter().filter(|r| clutter(g, r) < BARE).collect();
+    let mut bare: Vec<Roof> = roofs(g).into_iter().filter(|r| clutter(g, r) < BARE && glazed(g, r) < 0.4).collect();
     for r in bare.iter_mut() {
         r.cover = cover(g, r);
     }

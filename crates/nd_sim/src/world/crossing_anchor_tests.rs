@@ -42,7 +42,7 @@ fn bridged_nodes(w: &World) -> Vec<Option<NodeId>> {
 fn drag_junction(w: &mut World, from: Vec2, to: Vec2) {
     let plan = w.effective_plan().clone();
     let j = w.joint_at(&plan, from, 8.0).expect("the junction");
-    w.set_gestures(j.moved(&plan, to), true);
+    w.set_gestures(w.hold(&j).moved(to), true);
     w.try_implement().expect("implemented");
 }
 

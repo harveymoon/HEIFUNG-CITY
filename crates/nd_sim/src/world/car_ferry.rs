@@ -115,15 +115,6 @@ impl World {
         out
     }
 
-    /// [r18-ferries] What lorry `i` of `Ports::ferry_freight` looks like
-    /// standing in the lanes (as it will drive off the deck).
-    pub fn lane_lorry_model(&self, i: usize) -> Option<crate::vehicle::VehicleModel> {
-        let l = self.ports.ferry_freight.get(i)?;
-        let to_site = self.buildings.get(l.cargo.to).is_some_and(|b| b.construction.is_some());
-        let mut rng = crate::vehicle::model_rng(l.since, slotmap::Key::data(&l.cargo.to).as_ffi());
-        Some(crate::vehicle::VehicleModel::for_cargo(l.cargo.resource, None, to_site, true, &mut rng))
-    }
-
     /// [r18-ferries] Move everyone in terminal `b`'s lanes up to their
     /// places (after the front of the queue drove aboard, or one joined).
     fn relayout_lanes(&mut self, b: BuildingId) {

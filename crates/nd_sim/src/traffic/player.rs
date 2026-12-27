@@ -31,8 +31,6 @@ pub const PLAYER_LATERAL: f32 = PLAYER_HALF_WID + CAR_WIDTH * 0.5 + 0.35;
 const PREDICT_MAX: f32 = 6.0;
 /// Fastest the prediction lets the player go (m/s).
 const PREDICT_TOP: f32 = 40.0;
-/// How far ahead along its route a driver looks for the player (lanes).
-const ROUTE_LANES: usize = 6;
 
 /// Where the player's car is and how it is moving, with the road pieces
 /// and junctions at its level (so a car on the street under a viaduct the
@@ -104,7 +102,7 @@ impl Traffic {
         }
         let dir = p.dir();
         let mut acc = -car.s;
-        for &lid in car.route.iter().skip(car.idx).take(ROUTE_LANES) {
+        for &lid in car.route.iter().skip(car.idx).take(LANES_AHEAD) {
             let Some(lane) = self.net.lanes.get(lid as usize) else { break };
             let relevant = match lane.kind {
                 LaneKind::Road { segment, .. } => p.segments.contains(&segment),

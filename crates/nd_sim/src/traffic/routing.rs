@@ -738,12 +738,20 @@ impl LaneNetwork {
     /// before the solid line of the junction ahead (the line may begin
     /// pieces back, round bends; on a ring it is the shortest there is).
     /// What a route search reads of a lane's shape, the same for every
-    /// search on this network ([`RoomCache`]).
+    /// search on this network ([`RoomCache`]). [r46-bends] The pieces of a curve count
+    /// as one, as far as it matters: a change goes on over their joints
+    /// (`Traffic::put_off`). (Each was too short for one by itself, and to change
+    /// lanes on a street drawn as one long curve counted as a kilometer's detour.)
     pub(super) fn lane_room(&self, lane: LaneId) -> (bool, f32) {
         let ring = self.rings.circulating.contains(&lane);
         let line = if ring { SOLID_LINE_MIN } else { SOLID_LINE_MAX };
-        let room = self.lanes[lane as usize].length - (line - self.junction_after(lane, line)).max(0.0);
-        (ring, room)
+        let (mut last, mut room) = (lane, self.lanes[lane as usize].length);
+        while !ring && room < line + SHORT_CHANGE_LEN {
+            let Some(over) = self.lanes[last as usize].next.first().map(|&c| &self.lanes[c as usize]).filter(|c| c.joint) else { break };
+            last = over.next[0];
+            room += over.length + self.lanes[last as usize].length;
+        }
+        (ring, room - (line - self.junction_after(last, line)).max(0.0))
     }
 
     /// Does this road lane end at a junction (three or more streets, or a
@@ -801,6 +809,36 @@ impl LaneNetwork {
             k += 1;
         }
         limit
+    }
+
+    /// [r45-apart] The way on from road lane `from`, in its own lane, onto the
+    /// piece of street that `to` is a lane of: the connector over the joint, and
+    /// the lanes side by side from where that comes out to `to`.
+    pub(super) fn over_the_joint(&self, from: LaneId, to: LaneId) -> Option<(LaneId, Vec<LaneId>)> {
+        let piece = |l: LaneId| match self.lanes[l as usize].kind {
+            LaneKind::Road { segment, forward, .. } => Some((segment, forward)),
+            LaneKind::Connector { .. } => None,
+        };
+        let there = piece(to)?;
+        let ways = self.lanes[from as usize].next.iter().filter(|&&c| self.lanes[c as usize].permitted);
+        ways.filter_map(|&c| {
+            let first = *self.lanes[c as usize].next.first()?;
+            (piece(first) == Some(there)).then(|| self.lanes_across(first, to)).flatten().map(|steps| (c, steps))
+        })
+        .min_by_key(|(_, steps)| steps.len())
+    }
+
+    /// The lanes side by side from `from` to `to`, both of them included.
+    fn lanes_across(&self, from: LaneId, to: LaneId) -> Option<Vec<LaneId>> {
+        const MOST: usize = 6;
+        let walk = |step: fn(&Lane) -> Option<LaneId>| {
+            let mut steps = vec![from];
+            while *steps.last()? != to {
+                steps.push(step(&self.lanes[*steps.last()? as usize]).filter(|_| steps.len() < MOST)?);
+            }
+            Some(steps)
+        };
+        walk(|l| l.right).or_else(|| walk(|l| l.left))
     }
 
     /// Metres left to drive on `route` from `s` along its first lane (to
@@ -1228,8 +1266,7 @@ impl Traffic {
         let old_lane = self.cars[id].route[self.cars[id].idx];
         if route[0] == old_lane {
             let car = &mut self.cars[id];
-            car.route = route;
-            car.idx = 0;
+            car.go_by(&self.net, route);
             car.s_end = s_end;
             car.age = 0.0;
             return;
@@ -1278,8 +1315,7 @@ impl Traffic {
         self.note_replan(id, crate::insight::Why::Stuck, None, found.as_ref().map(|r| &r.0[..]));
         let Some((route, _, _)) = found else { return false };
         let car = &mut self.cars[id];
-        car.route = route;
-        car.idx = 0;
+        car.go_by(&self.net, route);
         car.age = 0.0;
         true
     }
@@ -1323,8 +1359,7 @@ impl Traffic {
         // [insight] For the history (the world names the errand).
         self.note_replan(id, crate::insight::Why::Redirect, None, Some(&route));
         let Some(car) = self.cars.get_mut(id) else { return false };
-        car.route = route;
-        car.idx = 0;
+        car.go_by(&self.net, route);
         car.s_end = s_end;
         car.age = 0.0;
         car.stranded = false;
@@ -1446,6 +1481,13 @@ impl Traffic {
                     found = None;
                 }
             }
+            // [r45-apart] Nor by the lane beside, without a gap there for it now:
+            // of two side by side in a queue, each took the other's lane for the
+            // way round, and there they went through one another.
+            let beside = found.as_ref().and_then(|r| r.0.get(1).copied()).filter(|&l| lane.is_beside(l));
+            if beside.is_some_and(|l| self.change_ok(id, l, LC_FORCED_BRAKE).is_none()) {
+                found = None;
+            }
             // What it gave up on: the exit, or the lane it could not get into.
             let gave_up = avoid_lane.or(avoid_step.map(|(_, to)| to));
             // [insight] For the history: why, what it went round, and how
@@ -1460,8 +1502,7 @@ impl Traffic {
             c.cooldown = (stuck::rung_after(stuck::StuckRole::Vehicle, Rung::Rethink).0 * 2f32.powi(c.replans as i32)).min(most);
             c.replans = c.replans.saturating_add(1).min(8);
             if let Some((route, _, _)) = found {
-                c.route = route;
-                c.idx = 0;
+                c.go_by(&self.net, route);
                 if let Some(l) = gave_up {
                     c.remember_avoided(l);
                 }

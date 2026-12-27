@@ -177,7 +177,7 @@ fn stairs_refit_when_the_junction_moves() {
     let drag = |w: &mut World, from: Vec2, to: Vec2| {
         let plan = w.effective_plan().clone();
         let j = w.joint_at(&plan, from, 8.0).expect("the junction");
-        w.set_gestures(j.moved(&plan, to), true);
+        w.set_gestures(w.hold(&j).moved(to), true);
         w.try_implement().expect("implemented");
     };
     drag(&mut w, Vec2::ZERO, v(-100.0, 0.0));
@@ -234,4 +234,78 @@ fn walkers_keep_the_deck_level_to_a_straight_flight_head() {
     assert!((level(mid) - FOOTBRIDGE_LEVEL * 0.5).abs() < 0.05, "half way down the flight: {}", level(mid));
     // The other way along the leg gives the same.
     assert!((w.walk.level_on_leg(foot, top, mid) - level(mid)).abs() < 1e-4);
+}
+
+/// [r45-crowd] A junction's corner, the stairs of a footbridge past it and
+/// the sidewalk around them are as high as the street beside them, on a slope
+/// too. (They were as high as the junction's middle: people walked a meter
+/// over the sidewalk.)
+#[test]
+fn the_sidewalk_by_the_stairs_is_as_high_as_its_street() {
+    use super::hillside_tests::{dry_spot, hilly_world, plane};
+    let mut w = hilly_world();
+    let at = dry_spot(&w);
+    plane(&mut w, at, 0.1);
+    w.add_road(&[at - v(0.0, 200.0), at + v(0.0, 200.0)], 1, 1);
+    w.add_road(&[at - v(120.0, 0.0), at + v(120.0, 0.0)], 1, 1);
+    let k = crossing_towards(&w, at, at - v(0.0, 60.0));
+    w.set_crossing_upgrade(k, CrossingUpgrade::Footbridge).unwrap();
+    let (mut looked, mut around) = (0, 0);
+    for side in [-1.0, 1.0] {
+        let ends = [at + v(6.0 * side, 9.0), at + v(6.0 * side, -45.0)];
+        for (from, to) in [(ends[0], ends[1]), (ends[1], ends[0])] {
+            let (way, nodes) = w.walk.route(from, to).expect("a way down the street");
+            for leg in 1..way.len() {
+                if nodes[leg - 1..=leg].iter().any(|&n| w.walk.nodes[n as usize].level > 0.0) {
+                    continue;
+                }
+                around += w.walk.footbridges[0].foot.iter().any(|f| f.distance(way[leg]) < 4.0) as usize;
+                for i in 0..=10 {
+                    let p = way[leg - 1].lerp(way[leg], i as f32 / 10.0);
+                    let z = |f: super::person_level::Footing| f.height().unwrap_or(w.ground_height(p) + f.top);
+                    let (feet, floor) = (z(w.footing_on(TravelMode::Walk, &way, leg, p)), z(w.ground_footing(p)));
+                    assert!((feet - floor).abs() < 0.1, "{:.2} m off the sidewalk at {}", feet - floor, p - at);
+                    looked += 1;
+                }
+            }
+        }
+    }
+    assert!(looked > 100 && around >= 2, "{looked} places, {around} by the stairs");
+}
+
+/// [r45-crowd] The sidewalk goes around the lower steps of a footbridge's
+/// stairs, and so does the way back from their foot to the crossing: nobody
+/// walks through the steps.
+#[test]
+fn the_sidewalk_goes_around_the_stairs() {
+    let mut kinds: Vec<StairKind> = Vec::new();
+    for block in [26.0, 30.0, 31.0, 32.0, 34.0, 44.0, 60.0, 160.0] {
+        let w = bridged_block(block);
+        let f = &w.walk.footbridges[0];
+        let c = &w.walk.crossings[f.crossing as usize];
+        for i in 0..2 {
+            let st = &f.stairs[i];
+            kinds.push(st.kind);
+            let (from, to, half) = st.footprint().expect("steps on the sidewalk");
+            let end = [c.a, c.b].into_iter().min_by(|&a, &b| w.walk.nodes[a as usize].pos.distance(f.top[i]).total_cmp(&w.walk.nodes[b as usize].pos.distance(f.top[i]))).unwrap();
+            let past = w.walk.nearest(f.foot[i] + st.along * 6.0, 8.0).expect("sidewalk past the foot");
+            for (a, b) in [(end, past), (past, end), (end, f.nodes[i]), (f.nodes[i], end)] {
+                let way = w.walk.route_nodes(a, b).expect("a way along the sidewalk");
+                for leg in way.windows(2) {
+                    let (p, q) = (&w.walk.nodes[leg[0] as usize], &w.walk.nodes[leg[1] as usize]);
+                    if p.level > 0.0 || q.level > 0.0 {
+                        continue;
+                    }
+                    for k in 0..=20 {
+                        let at = p.pos.lerp(q.pos, k as f32 / 20.0);
+                        let on = if st.kind == StairKind::Spiral { st.center } else { crate::geom::project_on_segment(at, from, to).1 };
+                        assert!(at.distance(f.foot[i]) < 1.25 || at.distance(on) > half + 0.02, "block {block}, {:?}: through the steps at {at}, {:.2} m from their middle", st.kind, at.distance(on));
+                    }
+                }
+            }
+        }
+    }
+    for k in [StairKind::Straight, StairKind::Switchback, StairKind::Spiral] {
+        assert!(kinds.contains(&k), "{k:?} not looked at: {kinds:?}");
+    }
 }

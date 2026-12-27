@@ -20,9 +20,10 @@ use super::parts::*;
 use super::kit::clip_box;
 use super::kit::{block, fit, flagpole, pane_row, table, R};
 use super::{Ctx, Face, Frame};
+use crate::people::{Duty, StandIn, Stance};
 use crate::surface::{Geometry, Surface::*};
 use glam::{Vec2, Vec3};
-use nd_sim::shore::{Jetty, JettyKind};
+use nd_sim::shore::{towel_order, towels_out, Jetty, JettyKind};
 
 use rand::Rng;
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -40,9 +41,9 @@ pub struct ShoreLook {
     pub bank: f32,
     /// A public beach's crowd and state.
     pub beach: Option<BeachLook>,
-    /// [r31-island] (PT31-8) After sunset (`nd_sim::shore::umbrellas_down`):
-    /// the trades' umbrellas furled.
-    pub night: bool,
+    /// [r31-island] (PT31-8) The trades' umbrellas furled: after sunset, and
+    /// [r45-crowd] in the rain (`World::sand_packed`).
+    pub furled: bool,
 }
 
 /// A beach as the hour leaves it.
@@ -54,10 +55,14 @@ pub struct BeachLook {
     pub swimmers: u16,
     /// Fouled: a sign and tape across the way in.
     pub closed: bool,
-    /// After dark: the boardwalk lights and the tower lamp on.
-    /// [r31-island] (PT31-8) From half an hour after sunset
-    /// (`nd_sim::shore::umbrellas_down`): umbrellas furled and packed away.
+    /// After dark: the boardwalk lights and the tower lamp on (from half an
+    /// hour after sunset, `nd_sim::shore::umbrellas_down`).
     pub night: bool,
+    /// [r45-crowd] How many quarters of the towels and umbrellas are packed
+    /// away, for the night or the rain (`World::sand_packed`).
+    pub packed: u8,
+    /// [r46-tables] It rains (or snows): an umbrella over each towel still out.
+    pub wet: bool,
     /// [r31-island] (PT31-8) Tonight's bonfire (world metres x 10), drawn
     /// on the lot it stands on.
     pub fire: Option<[i32; 2]>,
@@ -65,13 +70,10 @@ pub struct BeachLook {
 
 const SAND: [f32; 3] = [0.74, 0.66, 0.48];
 const WHITE: [f32; 3] = [0.9, 0.89, 0.85];
-const POOL_GLOW: [f32; 3] = [0.15, 1.1, 1.4];
 const WARM: [f32; 3] = [1.6, 1.1, 0.55];
 const TORCH: [f32; 3] = [2.2, 0.9, 0.25];
 /// Umbrella and towel colours: bright stripes against the sand.
 const BRIGHT: [[f32; 3]; 8] = [[0.95, 0.25, 0.3], [0.98, 0.75, 0.15], [0.15, 0.6, 0.9], [0.95, 0.95, 0.9], [0.2, 0.75, 0.55], [0.9, 0.4, 0.75], [0.98, 0.5, 0.15], [0.3, 0.35, 0.85]];
-/// Swimwear and skin for the bathers.
-const SKIN: [[f32; 3]; 4] = [[0.85, 0.65, 0.5], [0.6, 0.42, 0.3], [0.38, 0.25, 0.18], [0.9, 0.75, 0.62]];
 
 /// Seaward in the lot frame (unit; +v, the back, when unknown).
 pub fn sea_local(c: &Ctx, look: Option<ShoreLook>) -> Vec2 {
@@ -123,13 +125,11 @@ fn torch(g: &mut Geometry, f: &Frame, p: Vec2, y: f32) {
     f.bx(g, Glow, p.x, y + 1.92, p.y, Vec3::new(0.16, 0.26, 0.16), TORCH);
 }
 
-/// A pool: coping, water lit from below, a ladder.
+/// A hotel's pool over a rectangle.
 fn pool(g: &mut Geometry, f: &Frame, r: &R, y: f32) {
-    let c = r.c();
-    f.bx(g, Paving, c.x, y + 0.06, c.y, Vec3::new(r.w() + 1.2, 0.12, r.d() + 1.2), [0.85, 0.84, 0.8]);
-    // The water lit from below: turquoise by day, glowing at night.
-    f.bx(g, Glow, c.x, y + 0.13, c.y, Vec3::new(r.w(), 0.04, r.d()), mul(POOL_GLOW, 0.55));
-    f.bx(g, Metal, r.u0 + 0.6, y + 0.6, r.v0 + 0.2, Vec3::new(0.5, 0.9, 0.06), [0.75, 0.76, 0.78]);
+    let b = Basin::on(f, r.c().x, r.c().y, r.w(), r.d(), y);
+    b.edge(g, 0.6, [0.85, 0.84, 0.8]);
+    b.swimming(g, 1.0);
 }
 
 /// A cabana: four posts, a striped roof and curtains on three sides.
@@ -304,7 +304,7 @@ pub fn beach_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Option<
                 }
             }
             if i % 3 == 1 && on_lot(c, Vec2::new(u, pr.v0 - 2.6), 0.8) {
-                umbrella(g, f, Vec2::new(u, pr.v0 - 2.6), 0.1, BRIGHT[(i as usize) % BRIGHT.len()], look.is_some_and(|l| l.night));
+                umbrella(g, f, Vec2::new(u, pr.v0 - 2.6), 0.1, BRIGHT[(i as usize) % BRIGHT.len()], look.is_some_and(|l| l.furled));
             }
         }
         // String lights across the pool, palms at its corners.
@@ -328,7 +328,7 @@ pub fn beach_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Option<
                 cabana(g, f, p, 0.05, BRIGHT[(i as usize + t) % BRIGHT.len()]);
             }
         }
-        umbrella_rows(g, c, rng, &R::new(b.u0, b.u1, b.v0 + 3.5, b.v1), 0.05, 10, look.is_some_and(|l| l.night));
+        umbrella_rows(g, c, rng, &R::new(b.u0, b.u1, b.v0 + 3.5, b.v1), 0.05, 10, look.is_some_and(|l| l.furled));
         for k in 0..(b.w() / 6.0).floor() as i32 {
             let p = Vec2::new(b.u0 + 1.0 + k as f32 * 6.0, b.v0 + 0.4);
             if on_lot(c, p, 0.3) {
@@ -418,7 +418,7 @@ pub fn waterfront_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Opt
         }
     }
     if let Some(b) = beach {
-        umbrella_rows(g, c, rng, &b, 0.05, 8, look.is_some_and(|l| l.night));
+        umbrella_rows(g, c, rng, &b, 0.05, 8, look.is_some_and(|l| l.furled));
     }
 }
 
@@ -555,7 +555,7 @@ pub fn beach_bar(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Option<Sho
         }
         return;
     }
-    umbrella_rows(g, c, rng, &sand, 0.05, 8, look.is_some_and(|l| l.night));
+    umbrella_rows(g, c, rng, &sand, 0.05, 8, look.is_some_and(|l| l.furled));
     for _ in 0..2 {
         if let Some(p) = c.random_inside(rng, 1.5) {
             palm(g, c, p, rng.random_range(5.0..8.0));
@@ -724,7 +724,7 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
         }
     }
     let seed = c.seed;
-    beach_crowd(g, benches, seed, state.night);
+    beach_crowd(g, benches, seed, state.packed, state.wet);
     if let Some([x, y]) = state.fire {
         let at = Vec2::new(x as f32, y as f32) * 0.1;
         if nd_sim::zoning::point_in_polygon(at, &lot) {
@@ -753,6 +753,27 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
     }
 }
 
+/// [r45-people] What a beach has by day where someone may sit down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spread {
+    Umbrella,
+    Lounger,
+    Towel,
+}
+
+/// How high the top of a lounger is over the sand.
+pub const LOUNGER_TOP: f32 = 0.36;
+
+/// What lies on the spot at `p`, by where it is (so that whoever is on it can
+/// be drawn on it), and a number for its colors. [r45-crowd] In the rain, with
+/// some of the sand `packed` away, a towel under an umbrella wherever anything
+/// is still out.
+pub fn spread_at(p: Vec2, wet: bool) -> (Spread, u64) {
+    let (x, y) = nd_sim::world::benches::seat_key(p);
+    let h = hash(x as u64, y as u64);
+    (if h % 5 < 2 || wet { Spread::Umbrella } else if h % 5 == 2 { Spread::Lounger } else { Spread::Towel }, h)
+}
+
 /// A beach's towels, umbrellas and loungers. [beaches] (H2) After dark the
 /// umbrellas and towels are packed away: only the loungers stay out,
 /// stacked in pairs. [r31-island] (PT31-6) No figures: the bathers were
@@ -760,14 +781,20 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
 /// same towel sat inside one); the sim's people on the sand are drawn as
 /// themselves, and the rest of the hour's crowd by the renderer with
 /// today's figure on the towels nobody real holds (`render/beach_crowd.rs`).
-fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, night: bool) {
+/// [r45-crowd] In the rain each towel still out has an umbrella over it.
+fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, packed: u8, wet: bool) {
+    let order = towel_order(benches.len(), seed);
+    let gone = &order[towels_out(benches.len(), packed)..];
+    let mut away = vec![false; benches.len()];
+    gone.iter().for_each(|&i| away[i] = true);
     for (i, (p, yaw)) in benches.iter().enumerate() {
-        let h = hash(seed, i as u64);
+        // (A lounger that is put away is still one.)
+        let (spread, h) = spread_at(*p, wet && !away[i]);
         let col = BRIGHT[(h % BRIGHT.len() as u64) as usize];
         let along = Vec2::new(yaw.cos(), yaw.sin());
         let towel_yaw = yaw + FRAC_PI_2;
-        if night {
-            if h % 5 == 2 {
+        if away[i] {
+            if spread == Spread::Lounger {
                 for k in 0..2 {
                     let y = 0.32 + k as f32 * 0.14;
                     g.part(Matte).boxed(Vec3::new(p.x, y, p.y), Vec3::new(0.65, 0.08, 1.9), towel_yaw, rgba(WHITE));
@@ -775,19 +802,23 @@ fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, night: bool
             }
             continue;
         }
-        match h % 5 {
-            0 | 1 => {
+        match spread {
+            Spread::Umbrella => {
                 // An umbrella over a towel.
                 g.part(Matte).boxed(Vec3::new(p.x - along.x * 0.4, 1.1, p.y - along.y * 0.4), Vec3::new(0.05, 2.2, 0.05), 0.0, rgba(WHITE));
                 g.part(Tarp).cylinder(*p - along * 0.4, 1.3, 0.08, 1.95, 2.35, 8, rgba(BRIGHT[((h >> 8) % BRIGHT.len() as u64) as usize]));
                 g.part(Matte).boxed(Vec3::new(p.x, 0.08, p.y), Vec3::new(0.9, 0.02, 1.9), towel_yaw, rgba(col));
             }
-            2 => {
-                // A lounger.
-                g.part(Matte).boxed(Vec3::new(p.x, 0.32, p.y), Vec3::new(0.65, 0.08, 1.9), towel_yaw, rgba(WHITE));
-                g.part(Matte).boxed(Vec3::new(p.x - along.x * 0.75, 0.5, p.y - along.y * 0.75), Vec3::new(0.65, 0.06, 0.45), towel_yaw, rgba(WHITE));
+            Spread::Lounger => {
+                // Folded flat, on four legs, a pad for the head.
+                g.part(Matte).boxed(Vec3::new(p.x, LOUNGER_TOP - 0.04, p.y), Vec3::new(0.65, 0.08, 1.9), towel_yaw, rgba(WHITE));
+                g.part(Matte).boxed(Vec3::new(p.x - along.x * 0.56, LOUNGER_TOP + 0.02, p.y - along.y * 0.56), Vec3::new(0.46, 0.05, 0.30), towel_yaw, rgba(col));
+                for (s, t) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+                    let leg = *p + along * (s * 0.80) + along.perp() * (t * 0.27);
+                    g.part(Matte).boxed(Vec3::new(leg.x, 0.16, leg.y), Vec3::new(0.05, 0.26, 0.05), towel_yaw, rgba(WHITE));
+                }
             }
-            _ => {
+            Spread::Towel => {
                 g.part(Matte).boxed(Vec3::new(p.x, 0.08, p.y), Vec3::new(0.9, 0.02, 1.9), towel_yaw, rgba(col));
             }
         }
@@ -824,49 +855,44 @@ fn beach_water(g: &mut Geometry, shore: bool, state: &BeachLook, seed: u64, drop
         let s = ((h % 1000) as f32 / 1000.0) * (u1 - u0 - 6.0) + u0 + 3.0;
         let out = 3.0 + ((h >> 10) % 1000) as f32 / 1000.0 * 22.0;
         let p = across * s + sea * (v1 + out);
-        let skin = SKIN[((h >> 24) % 4) as usize];
-        let y = -drop;
         // [r19-flagsR] (Harvey's flag FL11: "trash or some boxes out at sea")
-        // A swimmer was a skin-coloured cube on the water. Now a round head
-        // with dark hair over the shoulders, a ripple of foam round them,
-        // and a float ring an open torus, not a solid disc.
-        let m = g.part(Matte);
-        m.cylinder_capped(p, 0.2, 0.14, y - 0.04, y + 0.06, 6, false, true, rgba(skin));
-        // [sc-people] A head 0.16 m across (was 0.22: Bodyspace head
-        // breadth 145-155 mm, length 180-195).
-        m.cylinder_capped(p, 0.085, 0.078, y + 0.06, y + 0.24, 6, false, true, rgba(skin));
-        // Close up: their hair, and the foam they kick up.
-        let hair = [[0.05, 0.04, 0.03], [0.25, 0.15, 0.07], [0.55, 0.42, 0.22], [0.1, 0.08, 0.06]][((h >> 40) % 4) as usize];
-        g.lod(crate::surface::Lod::Near, |g| {
-            let m = g.part(Matte);
-            m.cylinder_capped(p, 0.09, 0.06, y + 0.19, y + 0.27, 6, false, true, rgba(hair));
-            let foam = rgba([0.85, 0.88, 0.9]);
-            for k in 0..6 {
-                let a = k as f32 / 6.0 * std::f32::consts::TAU + (h % 7) as f32;
-                let (q0, q1) = (p + Vec2::from_angle(a) * 0.36, p + Vec2::from_angle(a + 0.6) * 0.36);
-                m.tube_capped(Vec3::new(q0.x, y + 0.005, q0.y), Vec3::new(q1.x, y + 0.005, q1.y), 0.025, 3, false, false, foam);
-            }
-        });
-        if h % 3 == 0 {
-            // A float ring round them.
-            let col = rgba(BRIGHT[((h >> 30) % BRIGHT.len() as u64) as usize]);
-            let r = 0.42;
-            for k in 0..8 {
-                let a0 = k as f32 / 8.0 * std::f32::consts::TAU;
-                let a1 = (k + 1) as f32 / 8.0 * std::f32::consts::TAU;
-                let (q0, q1) = (p + Vec2::from_angle(a0) * r, p + Vec2::from_angle(a1) * r);
-                g.part(Matte).tube_capped(Vec3::new(q0.x, y + 0.04, q0.y), Vec3::new(q1.x, y + 0.04, q1.y), 0.09, 3, false, false, col);
-            }
+        // [r45-people] The same people as on the sand, the head out of the
+        // water, and the chest too on those held up by a float ring. (The
+        // water draws its own foam around them.)
+        let age = 9 + ((h >> 24) % 56) as u8;
+        let yaw = ((h >> 40) % 1000) as f32 / 1000.0 * std::f32::consts::TAU;
+        let ring = h % 3 == 0;
+        let y = if ring { 0.26 } else { 0.0 } - drop;
+        g.people.push(StandIn::new(h, age, nd_sim::Tier::ALL[((h >> 34) % 3) as usize], Vec3::new(p.x, y, p.y), yaw).as_(Duty::Swim, Stance::Swim));
+        if ring {
+            let chest = p + Vec2::from_angle(yaw) * 0.04;
+            float_ring(g.part(Matte), Vec3::new(chest.x, 0.02 - drop, chest.y), yaw, rgba(BRIGHT[((h >> 30) % BRIGHT.len() as u64) as usize]));
         }
     }
     // Buoys marking the swimming area.
     let buoys = if shore { ((u1 - u0) / 9.0).floor() as i32 } else { -1 };
     for i in 0..=buoys {
         let p = across * (u0 + i as f32 * (u1 - u0) / buoys.max(1) as f32) + sea * (v1 + 30.0);
-        g.part(Matte).cylinder(p, 0.3, 0.3, -drop - 0.1, -drop + 0.35, 8, rgba([0.95, 0.75, 0.1]));
+        // (Round, or they are boxes out at sea.)
+        let round = [(0.1, -0.2), (0.27, -0.08), (0.3, 0.05), (0.25, 0.2), (0.1, 0.33)].map(|(r, y)| crate::mesh::MeshData::ngon(p, r, 10, 0.0, y - drop));
+        g.part(Matte).strip(&round, rgba([0.95, 0.75, 0.1]));
         if state.night {
             g.part(Glow).boxed(Vec3::new(p.x, -drop + 0.45, p.y), Vec3::splat(0.12), 0.0, rgba([1.6, 1.0, 0.2]));
         }
+    }
+}
+
+/// A blown-up ring on the water, six broad stripes, big enough for whoever
+/// hangs in it by the arms.
+fn float_ring(m: &mut crate::mesh::MeshData, at: Vec3, turn: f32, color: [f32; 4]) {
+    use std::f32::consts::TAU;
+    let cut = |a: f32| -> Vec<Vec3> {
+        let out = Vec3::new(a.cos(), 0.0, a.sin());
+        (0..6).map(|k| (k as f32 / 6.0 * TAU).sin_cos()).map(|(s, c)| at + out * (0.34 + 0.1 * c) + Vec3::Y * (0.1 * s)).collect()
+    };
+    for k in 0..6 {
+        let a = turn + k as f32 / 6.0 * TAU;
+        m.strip(&[cut(a), cut(a + TAU / 12.0), cut(a + TAU / 6.0)], if k % 2 == 0 { color } else { rgba(WHITE) });
     }
 }
 
@@ -1122,10 +1148,12 @@ pub fn shore_look(world: &nd_sim::World, id: nd_sim::BuildingId) -> Option<Shore
             swimmers: swimmers.min(200) as u16,
             closed: s.is_some_and(|s| !s.open),
             night: nd_sim::shore::umbrellas_down(world.clock.minute_of_day() as f32 / 60.0),
+            packed: world.sand_packed(),
+            wet: world.weather.rain.cue.is_some(),
             fire: s.and_then(|s| s.fire).map(|f| [(f.x * 10.0).round() as i32, (f.y * 10.0).round() as i32]),
         }
     });
-    Some(ShoreLook { seaward: lot.shore.seaward, drop, bank: bank_width(world, lot), beach, night: nd_sim::shore::umbrellas_down(world.clock.minute_of_day() as f32 / 60.0) })
+    Some(ShoreLook { seaward: lot.shore.seaward, drop, bank: bank_width(world, lot), beach, furled: world.sand_packed() >= 2 })
 }
 
 /// [r14-photofix] Most bank a jetty is run out over to reach the water.
@@ -1338,22 +1366,24 @@ pub fn boardwalks(world: &nd_sim::World, palette: &crate::palette::Palette) -> G
 mod swimmer_tests {
     use super::*;
 
-    /// [r19-flagsR] (FL11) Swimmers are round heads over shoulders, not
-    /// cubes floating on the sea: no swimmer vertex sits at a cube's corner
-    /// (the old 0.32 m box), and each has a head above the water.
+    /// [r19-flagsR] (FL11) Swimmers were cubes floating on the sea, then
+    /// lumps with a hat of hair. [r45-people] They are people, up to the
+    /// shoulders in the water off the sand, and nothing of them is baked into
+    /// the beach.
     #[test]
-    fn swimmers_are_not_boxes_on_the_water() {
-        let mut g = Geometry::default();
-        let state = BeachLook { bathers: 0, swimmers: 12, closed: false, night: false, fire: None };
-        beach_water(&mut g, true, &state, 7, 1.0, Vec2::Y, Vec2::X, (0.0, 60.0), 10.0);
-        let skin: Vec<[f32; 4]> = SKIN.iter().map(|c| rgba(*c)).collect();
-        let m = g.get(Matte);
-        let pts: Vec<[f32; 3]> = m.positions.iter().zip(&m.colors).filter(|(_, c)| skin.contains(c)).map(|(p, _)| *p).collect();
-        assert!(!pts.is_empty());
-        let top = pts.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
-        assert!(top > -1.0 + 0.2, "a head above the water: {top}");
-        // The old cube's top was 0.17 m over the water, its corners square.
-        let cube_tops = pts.iter().filter(|p| (p[1] - (-1.0 + 0.17)).abs() < 1e-3).count();
-        assert_eq!(cube_tops, 0, "no cube tops");
+    fn swimmers_are_people_in_the_water() {
+        let state = |swimmers| BeachLook { bathers: 0, swimmers, closed: false, night: false, packed: 0, wet: false, fire: None };
+        let of = |n| {
+            let mut g = Geometry::default();
+            beach_water(&mut g, true, &state(n), 7, 1.0, Vec2::Y, Vec2::X, (0.0, 60.0), 10.0);
+            g
+        };
+        let g = of(12);
+        assert_eq!(g.people.len(), 12);
+        assert!(g.people.iter().all(|p| p.key.duty == Duty::Swim && p.key.stance == Stance::Swim && (-1.0..-0.7).contains(&p.at.y) && p.at.z > 10.0));
+        assert!(g.people.iter().any(|p| p.key.child) || g.people.iter().any(|p| p.key.years < 30), "of all ages");
+        // Rings around some, and the buoys: nothing else.
+        let tops = |g: &Geometry| g.get(Matte).positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+        assert!(tops(&g) <= tops(&of(0)).max(-1.0 + 0.14), "something stands out of the water");
     }
 }

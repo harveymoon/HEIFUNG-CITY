@@ -153,6 +153,19 @@ pub fn camp_pitch(l: &crate::zoning::Lot, id: LotId, along: Vec2) -> (Vec2, Vec2
     (l.center, dir)
 }
 
+/// [r46-estates] The pitch beside a building nobody finishes, whose walls
+/// are `walls`: a corner of its yard with room for a few tents between the
+/// wall and the fence. None: no room.
+fn pitch_beside(l: &crate::zoning::Lot, id: LotId, along: Vec2, walls: &[Vec2]) -> Option<(Vec2, Vec2)> {
+    use crate::geom::{distance_to_outline, point_in_polygon};
+    use slotmap::Key;
+    let n = l.polygon.len();
+    let first = crate::hash::mix(id.data().as_ffi(), 0xCA4F_51DE) as usize % n.max(1);
+    let room = |p: &Vec2| l.contains(*p) && distance_to_outline(*p, &l.polygon) > 2.5 && !point_in_polygon(*p, walls) && distance_to_outline(*p, walls) > 2.5;
+    let corners = (0..n).map(|k| l.polygon[(first + k) % n]);
+    corners.flat_map(|q| [0.75, 0.65, 0.85].map(|t| l.center.lerp(q, t))).find(room).map(|p| (p, along))
+}
+
 /// A household living in its vehicle at the kerb.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Rv {
@@ -411,10 +424,11 @@ impl World {
         }
     }
 
-    /// Cheap pavements, vacant lots and unzoned rough parcels by a road,
-    /// in lot then parcel order.
+    /// Cheap sidewalks, vacant lots, sites of an estate whose money ran out
+    /// and unzoned rough parcels by a road, in lot then parcel order.
     fn camp_spots(&self) -> Vec<Spot> {
         let mut out = Vec::new();
+        let deserted = self.deserted_sites();
         for (id, l) in self.lots.iter() {
             if !l.usable() || l.land_use == LandUse::Park || self.under_facility(l.center) {
                 continue;
@@ -428,7 +442,13 @@ impl World {
                     let (pos, dir) = camp_pitch(l, id, along);
                     out.push(Spot { pos, dir, out: l.front_dir, lot: Some(id), sidewalk: false, under: false })
                 }
-                // Built lots lend their pavement, if it is on a street.
+                // [r46-estates] Behind the fence too, once nobody works there.
+                Some(b) if deserted.contains_key(&b) => {
+                    if let Some((pos, dir)) = pitch_beside(l, id, along, &deserted[&b]) {
+                        out.push(Spot { pos, dir, out: l.front_dir, lot: Some(id), sidewalk: false, under: false })
+                    }
+                }
+                // Built lots lend their sidewalk, if it is on a street.
                 Some(_) if l.car_access() => out.push(Spot { pos: l.entrance() + l.front_dir.normalize_or_zero() * 1.5, dir: along, out: l.front_dir, lot: Some(id), sidewalk: true, under: false }),
                 _ => {}
             }
@@ -540,13 +560,12 @@ impl World {
             Some(camp) => {
                 camp.households.push(hid);
                 camp.people += members.len() as u16;
-                let pos = camp.pos;
+                let ruin = !camp.sidewalk && camp.lot.and_then(|l| self.lots.get(l)).is_some_and(|l| l.building.is_some());
                 for m in &members {
                     if let Some(c) = self.citizens.get_mut(*m) {
-                        c.remember(tick, "Pitched a tent with the others. Safer in a group.");
+                        c.remember(tick, if ruin { "Pitched a tent behind the fence of a tower nobody finished. No crew, no guard." } else { "Pitched a tent with the others. Safer in a group." });
                     }
                 }
-                let _ = pos;
             }
             None => self.society.homeless.stats.sleeping_rough += 1,
         }
@@ -554,12 +573,14 @@ impl World {
 
     /// [fix/buildings-ui] Camps whose ground is gone move on, their people
     /// finding a new spot (another camp nearby, or a fresh one): a lot built
-    /// on or laid over an unzoned parcel, a road drawn across the camp (its
-    /// lot re-cut away, G16), or (`dear`, the hourly round) land that got
-    /// too dear. Called hourly and straight after road works.
+    /// on or laid over an unzoned parcel, a site where the cranes turn again,
+    /// a road drawn across the camp (its lot re-cut away, G16), or (`dear`,
+    /// the hourly round) land that got too expensive. Called hourly and
+    /// straight after road works.
     pub(crate) fn move_camps_on(&mut self, dear: bool) {
         // [r5-layered] A camp under a deck stays while its bay does.
         let bays: Vec<crate::undercroft::Bay> = if self.society.homeless.camps.iter().any(|c| c.under) { self.undercroft.bays.clone() } else { Vec::new() };
+        let deserted = self.deserted_sites();
         let lv = &self.land_value;
         let lots = &self.lots;
         let roads = &self.roads;
@@ -571,7 +592,7 @@ impl World {
         let mut displaced: Vec<HouseholdId> = Vec::new();
         h.camps.retain(|c| {
             let ground = match c.lot {
-                Some(l) => lots.get(l).is_some_and(|l| c.sidewalk || l.building.is_none()),
+                Some(l) => lots.get(l).is_some_and(|l| c.sidewalk || l.building.is_none_or(|b| deserted.contains_key(&b))),
                 // An unzoned parcel: until a lot is laid over it.
                 None => !lot_grid.in_box(c.pos, c.pos).into_iter().any(|i| lot_list[i as usize].contains(c.pos)),
             };

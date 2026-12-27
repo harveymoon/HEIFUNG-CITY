@@ -238,6 +238,6 @@ pub fn implement_project(core: &mut SimCore, plan: &mut PlanCheck, id: u64) -> O
 /// see the module notes.
 pub fn sync_plan_check(sim: bevy::prelude::Res<crate::sim::Sim>, mut tools: bevy::prelude::ResMut<crate::tools::ToolState>) {
     let _t = crate::frame_stats::span("sync_plan_check");
-    let busy = tools.drag.is_some() || tools.joint_drag.is_some() || tools.stroke.is_some();
+    let busy = tools.drag.is_some() || tools.stroke.is_some();
     tools.plan.update(&sim.world, busy);
 }

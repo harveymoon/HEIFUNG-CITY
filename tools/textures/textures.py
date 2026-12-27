@@ -55,10 +55,12 @@ class Set:
     """A texture set: `name` (the folder and the game's key), where it comes
     from (`site` "ph" Poly Haven or "acg" ambientCG, `asset` its id), the
     metres one repeat covers on the ground or a wall (`tile`), whether it is
-    metal (orm.b holds metalness) and its resolution."""
+    metal (orm.b holds metalness), its resolution, and (`size`) how many
+    texels across and up it has in the game: the source's unless given."""
 
-    def __init__(self, name, site, asset, tile, note, metal=False, res="1k", chroma=0.5, contrast=1.0):
+    def __init__(self, name, site, asset, tile, note, metal=False, res="1k", chroma=0.5, contrast=1.0, size=None):
         self.name, self.site, self.asset, self.tile, self.note, self.metal, self.res = name, site, asset, tile, note, metal, res
+        self.size, self.square = size or int(res[:-1]) * 1024, size is not None
         # How much of the photo's own colour variation is kept (0: only
         # light and dark; 1: all of it, relative to its mean hue).
         self.chroma = chroma
@@ -122,6 +124,16 @@ SETS = [
     # [r36-trees] Tree bark (trunks and limbs; the vertex colour gives each
     # species its tone: a birch white, a plane mottled).
     Set("bark", "acg", "Bark002", 0.9, "tree bark: trunks and limbs"),
+    # [r45-people] What people wear (layers of one texture array, so all of one
+    # size; `nd_app` render/people_rig.rs `CLOTHS`). The vertex color dyes them.
+    Set("cloth_jersey", "ph", "cotton_jersey", 0.26, "T-shirts, dresses", chroma=0.1, size=512),
+    Set("cloth_poplin", "ph", "stretch_poplin", 0.29, "shirts, linings, nylon", chroma=0.1, size=512),
+    Set("cloth_sweat", "ph", "jogging_melange", 0.27, "hoodies, joggers", chroma=0.1, size=512),
+    Set("cloth_knit", "ph", "knitted_fleece", 0.27, "sweaters, beanies, ribs", chroma=0.1, size=512),
+    Set("cloth_denim", "ph", "denim_fabric_04", 0.27, "jeans, denim jackets", chroma=0.3, size=512),
+    Set("cloth_wool", "ph", "caban", 0.27, "coats, suits", chroma=0.1, size=512),
+    Set("cloth_twill", "ph", "terlenka", 0.27, "chinos, work jackets, caps", chroma=0.1, size=512),
+    Set("cloth_leather", "ph", "leather_white", 0.30, "shoes, boots, belts, bags", chroma=0.1, size=512),
 ]
 
 # [r36-trees] The foliage atlas (`atlas.py`): leaf-cluster cards composited
@@ -253,14 +265,25 @@ def maps_of(s):
     return have
 
 
-def load(path, size):
+def load(path, size, square=False):
     """A map scaled to `size` texels across (a source may be twice as wide as
-    it is tall: its real shape is kept), flipped so the image's top is at
-    the top of the tile (the meshes' v runs up)."""
+    it is tall: its real shape is kept, unless it must be `square`), flipped so
+    the image's top is at the top of the tile (the meshes' v runs up)."""
     with open(path, "rb") as f:
         img = ic.decode_png(f.read())
     if img.w < size or img.w % size:
         raise ValueError(f"{path}: {img.w}x{img.h} px, want {size} across")
+    if square and img.h != img.w:
+        # As many rows as columns, each between the two around its place.
+        def rows_of(c):
+            out = []
+            for y in range(img.w):
+                at = y * img.h / img.w
+                i, f = int(at), at - int(at)
+                a, b = c[i * img.w:(i + 1) * img.w], c[(i + 1) % img.h * img.w:((i + 1) % img.h + 1) * img.w]
+                out += [p + (q - p) * f for p, q in zip(a, b)]
+            return out
+        img = ic.Img(img.w, img.w, [rows_of(c) for c in img.ch])
     if img.w > size:
         nw, nh = size, img.h * size // img.w
         img = ic.Img(nw, nh, [ic.resize_box(c, img.w, img.h, nw, nh) for c in img.ch])
@@ -316,7 +339,7 @@ def encode_levels(levels, fmt):
 def process(s):
     """Build assets/textures/<set>/ from the downloads; returns the set's
     mean linear colour."""
-    size = int(s.res[:-1]) * 1024
+    size = s.size
     have = maps_of(s)
     for role in REQUIRED:
         if role not in have:
@@ -324,7 +347,7 @@ def process(s):
     out = os.path.join(OUT, s.name)
     os.makedirs(out, exist_ok=True)
     # Albedo: linear, divided by its mean (partly by its local mean).
-    alb = load(have["albedo"], size)
+    alb = load(have["albedo"], size, s.square)
     w, h = alb.w, alb.h
     n = w * h
     lin = [[ic.srgb_to_linear(v) for v in alb.channel(c)] for c in range(3)]
@@ -350,19 +373,19 @@ def process(s):
     with open(os.path.join(SRC, s.name, "preview.png"), "wb") as f:
         f.write(ic.encode_png(ic.Img(pv[0], pv[1], pv[2])))
     # Normal: x, y in -1..1 (OpenGL y; negated by the flip).
-    nm = load(have["normal"], size)
+    nm = load(have["normal"], size, s.square)
     nx = [v * 2 - 1 for v in nm.channel(0)]
     ny = [-(v * 2 - 1) for v in nm.channel(1)]
     levels = ic.mip_chain([nx, ny], w, h, renorm_normal=True)
     levels = [(w, h, [[v * 0.5 + 0.5 for v in c] for c in ch]) for (w, h, ch) in levels]
     nor_dds = ic.dds(w, h, len(levels), ic.DXGI_BC5_UNORM, encode_levels(levels, "bc5"))
     # ORM: occlusion, roughness, metalness or height.
-    ao = load(have["ao"], size).channel(0) if "ao" in have else [1.0] * n
-    rough = load(have["rough"], size).channel(0) if "rough" in have else [0.8] * n
+    ao = load(have["ao"], size, s.square).channel(0) if "ao" in have else [1.0] * n
+    rough = load(have["rough"], size, s.square).channel(0) if "rough" in have else [0.8] * n
     if s.metal:
-        third = load(have["metal"], size).channel(0) if "metal" in have else [1.0] * n
+        third = load(have["metal"], size, s.square).channel(0) if "metal" in have else [1.0] * n
     elif "height" in have:
-        hgt = load(have["height"], size).channel(0)
+        hgt = load(have["height"], size, s.square).channel(0)
         lo, hi = min(hgt), max(hgt)
         third = [(v - lo) / max(hi - lo, 1e-6) for v in hgt]
     else:

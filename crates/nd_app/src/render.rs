@@ -44,6 +44,7 @@ mod districts;
 mod emergency;
 // [fire-scene] Firefighters, hoses and water at a fire.
 mod fire_scene;
+mod flames;
 /// [land] Police light bars on convoys, bodyguards on foot.
 mod convoys;
 mod far;
@@ -124,7 +125,7 @@ mod swap;
 /// [layers] Map view: a flat street map with names and pins.
 mod mapview;
 pub use focus::{POLICE_GLOW, TRAFFIC_BLUE};
-pub use layers::{danger_color, people_danger_color, PEOPLE_HIT, PEOPLE_NEAR};
+pub use layers::{danger_color, people_danger_color, LoadGizmos, XrayGizmos, PEOPLE_HIT, PEOPLE_NEAR};
 pub use nights::road_wear_color;
 pub use foot_wear::{pave_wear as foot_pave_wear, PAVE_FULL as FOOT_PAVE_FULL, PAVE_START as FOOT_PAVE_START};
 pub use mapview::{zone_tint as map_zone_tint, PIN_KEY as MAP_PIN_KEY, ROAD_KEY as MAP_ROAD_KEY};
@@ -136,7 +137,11 @@ mod street_look;
 /// [looks] Citizens drawn with their own look.
 mod people;
 /// [r17-people] Near figures: the detailed, walking person close to the camera.
+mod far_walk;
 mod near_people;
+mod people_rig;
+/// [r45-people] Everyone else drawn: visitors, fans, bathers, crews.
+mod stand_ins;
 pub use people::MESH_CAP as PEOPLE_MESH_CAP;
 mod stunts;
 /// [events] Rave lights, race markers, road cracks and the road condition layer.
@@ -171,6 +176,8 @@ mod beach_crowd;
 
 // [refactor/app] render.rs split into these modules (review 3.1).
 mod mesh_util;
+/// Embedded texture sets as GPU images.
+mod dds;
 mod chunk_jobs;
 /// [r21-lod] Building chunks' far version, merged per cell, by distance.
 mod far_lod;
@@ -196,10 +203,13 @@ mod games;
 mod airlift;
 // [r36-trees] The leaf cards' and bark's material (wind, tint, crossfade).
 mod foliage;
+/// [r46-trees] The city's plants, near and far; the cards the far ones are;
+/// the models and pictures of both.
+mod plants;
+mod far_trees;
+mod tree_book;
 mod reset;
 mod citizens;
-// [r19-feat2] Where a lunch-goer is drawn (the selection box and clicks follow).
-pub(crate) use citizens::{drawn_shop_door, ferry_queue_of, lunch_pose};
 pub(crate) use observatory::forget_city as forget_drawn_city;
 mod vehicles;
 // [r31-vehicles] (PT31-4) The steering model that poses road vehicles.
@@ -208,6 +218,14 @@ mod vehicle_pose;
 mod lot_cars;
 // [r17-cars] One paint material for every vehicle body.
 mod car_paint;
+mod close_cars;
+mod near_cars;
+mod fresh_children;
+pub(crate) mod show_cars;
+mod switch_lamps;
+mod street_mirror;
+mod street_lit;
+mod street_lit_src;
 /// [r5-drive] The player's car in Drive mode.
 mod drive_car;
 mod parked;
@@ -223,6 +241,10 @@ mod boxes;
 /// [r8] The depots' straddle carriers moving the real boxes.
 mod carriers;
 mod landscape;
+/// [r46-boats] What all drawn boats share: their looks, the people aboard, lamps.
+mod fleet;
+/// Freighters and ferries.
+mod ships;
 /// [r15-water] The water surface shader.
 mod water_look;
 /// [r43-surf] The coast's map and waves, for the water and the ground.
@@ -247,6 +269,7 @@ use self::bike_racks::*;
 pub(crate) use self::overlays::*;
 use self::trains::*;
 use self::landscape::*;
+use self::ships::{sync_ferries, sync_freighters, ShipTag};
 pub(crate) use self::lift::*;
 
 /// Side of the square cells that buildings and vacant-lot dressing are
@@ -270,7 +293,8 @@ struct TerrainTag;
 struct ScatterTag;
 #[derive(Component, Clone)]
 struct RoadsTag;
-/// Lot ground fills and outline glows: one mesh per surface for the whole city.
+/// The zoning layer over the lots (outlines and washes): laid on the ground
+/// by `lift_spawned`.
 #[derive(Component, Clone)]
 struct LotsTag;
 /// Park layouts, one set of entities per park lot.
@@ -280,10 +304,11 @@ struct ParkTag;
 #[derive(Component, Clone)]
 struct VacantTag;
 #[derive(Component)]
+#[require(depth::Shown = depth::surface_mark())]
 struct PreviewTag;
 /// The Road tool's roundabout under the pointer: what stamping it would do.
 #[derive(Component)]
-#[require(depth::Shown = depth::both())]
+#[require(depth::Shown = depth::mark())]
 struct RingPreviewTag;
 #[derive(Component)]
 struct SignalTag(LaneId);
@@ -366,6 +391,19 @@ pub(crate) fn lifts(sel: Selection) -> Lifts {
     }
 }
 
+/// [r45-cars] What the selection lifts now: nothing for a photograph.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct LiftedNow<'w> {
+    selection: Res<'w, Selection>,
+    flags: Res<'w, crate::ui::UiFlags>,
+}
+
+impl LiftedNow<'_> {
+    pub(crate) fn get(&self) -> Lifts {
+        if self.flags.photo_mode { Lifts::default() } else { lifts(*self.selection) }
+    }
+}
+
 /// Where a mover is spawned before its first pose: far below the map.
 /// Spawns go through `Commands`, so the frame's pose systems cannot see the
 /// new entity yet; spawned at `Transform::IDENTITY` it would flash for a
@@ -378,6 +416,8 @@ pub(crate) fn offstage() -> Transform {
 #[derive(Default)]
 struct ChunkMeshes {
     entities: Vec<Entity>,
+    /// [r46-trees] Its plants.
+    grove: Option<plants::Planted>,
     /// Base and detail together.
     triangles: usize,
     /// [r4-style] The chunk's detail cells: where they are and how much.
@@ -426,7 +466,7 @@ struct RenderState {
     lot_overlays: Vec<Entity>,
     /// [refactor/app] The lots version the parks, and the lots and land
     /// value versions the vacant dressing, were last checked against.
-    parks_gate: Gate<(u64, u64)>,
+    parks_gate: Gate<(u64, u64, u64)>,
     vacant_gate: Gate<(u64, u64, u64, u64, u64, u64, usize, usize, u64, u64)>,
     /// Park lots drawn, with a hash of the layout and polygon they show.
     parks: HashMap<LotId, (u64, Vec<Entity>)>,
@@ -521,6 +561,8 @@ pub struct RenderStats {
     /// [r17-people] Near figures drawn, their triangles, those lent (drawn
     /// or out of view), near looks cached and built over the run.
     pub people_near: usize,
+    /// [r45-people] Those at the closest level among them.
+    pub people_closest: usize,
     pub people_near_tris: usize,
     pub people_near_lent: usize,
     pub people_near_meshes: usize,
@@ -553,14 +595,18 @@ pub struct RenderStats {
     /// [r17-cars] Vehicles drawn last frame: far and near models,
     /// their triangles, and the distinct meshes among them (batches).
     pub vehicles: vehicles::VehicleDrawStats,
-    /// [r19-wild] The open-land forests: plants, near and far triangles,
-    /// tiles; and the wild animals drawn now.
-    pub forest: [usize; 4],
+    /// [r19-wild] The open-land forests: plants, tiles; and the wild animals
+    /// drawn now.
+    pub forest: [usize; 2],
+    /// [r46-trees] All plants of the city (the forests' among them).
+    pub plants: plants::PlantCount,
+    /// [r46-trees] The picture book (`tree_book`): plant models with a place in
+    /// it, pages in use, megabytes on the graphics card.
+    pub tree_book: (usize, usize, f32),
     pub wildlife: usize,
-    /// [r19-wild] Forest and animal mesh entities the main camera drew last
-    /// frame (draw items before Bevy's batching) and their triangles:
-    /// [forest items, forest triangles, animal items, animal triangles].
-    pub nature_drawn: [usize; 4],
+    /// [r19-wild] Animal mesh entities the main camera drew last frame (draw
+    /// items before Bevy's batching) and their triangles.
+    pub animals_drawn: [usize; 2],
     /// [r42-look] The undergrowth clumps drawn last frame and their triangles.
     pub undergrowth: [usize; 2],
     /// [r34-wild] Rock formations: formations, pieces, far pieces, tiles;
@@ -629,9 +675,8 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, holo::sync_hill_offer.in_set(SimSet::Sync).after(holo::sync_draw_hologram).before(lift_spawned));
         app.add_systems(Update, (holo::sync_tunnel_hints, holo::ghost_centre_lines).in_set(SimSet::Sync));
         app.add_systems(Update, (subway::sync_metro_tunnels, subway::sync_metro_trains).in_set(SimSet::Sync).after(sync_trains));
-        app.add_systems(Update, subway::sync_platform_figures.in_set(SimSet::Sync));
         app.add_systems(Update, beach_crowd::sync_beach_crowd.in_set(SimSet::Sync).after(sync_citizens).before(lift_spawned));
-        app.add_systems(Update, (turbines::sync_turbines, observatory::sync_observatories, solar::sync_solar, haze::sync_haze, street_steam::sync_street_steam, dust::sync_dust, gulls::sync_gulls, wildlife::sync_wildlife, ground::forest_lod, grime::sync_grime, foot_wear::sync_foot_wear, foot_wear::sync_foot_wear_layer, yards::sync_yards, layers::sync_layers, survey::sync_land_layer, lights::update_window_lights).chain().in_set(SimSet::Sync).after(sync_trains).before(update_daylight));
+        app.add_systems(Update, (turbines::sync_turbines, observatory::sync_observatories, solar::sync_solar, haze::sync_haze, street_steam::sync_street_steam, dust::sync_dust, gulls::sync_gulls, wildlife::sync_wildlife, grime::sync_grime, grime::sync_stain, foot_wear::sync_foot_wear, foot_wear::sync_foot_wear_layer, yards::sync_yards, layers::sync_layers, survey::sync_land_layer, lights::update_window_lights).chain().in_set(SimSet::Sync).after(sync_trains).before(update_daylight));
         app.init_resource::<yards::YardRender>();
         app.init_resource::<climate::SceneClock>().add_systems(Update, climate::tick_scene_clock.in_set(SimSet::Input));
         app.add_systems(Update, (climate::sync_precipitation, climate::sync_steam).in_set(SimSet::Sync).after(sync_landscape));
@@ -639,19 +684,24 @@ impl Plugin for RenderPlugin {
         app.add_plugins(MaterialPlugin::<climate::PrecipMaterial>::default()).add_systems(Startup, climate::add_precip_shader);
         // [r44-ground] The next batch's ground, before the sim's step takes the batch in.
         app.init_resource::<coast_look::ShoreProps>().add_systems(Update, ground_ahead::look_ahead.after(SimSet::Input).before(SimSet::Step));
-        app.init_resource::<LandscapeRender>().add_systems(Update, (sync_landscape, sync_scatter.run_if(turn(Turn::Scatter)), sync_ships, lift_spawned, lift_movers).chain().in_set(SimSet::Sync).after(update_daylight));
+        app.init_resource::<LandscapeRender>().add_systems(Update, (sync_landscape, sync_scatter.run_if(turn(Turn::Scatter)), lift_spawned, lift_movers).chain().in_set(SimSet::Sync).after(update_daylight));
+        // [r46-trees] After everything that plants, and the land's own.
+        app.add_systems(Update, (plants::grow, plants::come_and_go, plants::keep_samples).chain().in_set(SimSet::Sync).after(lift_movers));
         app.init_resource::<undergrowth::FloorKit>().add_systems(Update, undergrowth::sync_undergrowth.in_set(SimSet::Sync).after(sync_scatter));
         app.add_systems(Update, water_look::sync_water_look.in_set(SimSet::Sync).after(update_daylight));
         app.init_resource::<coast_look::CoastLook>().add_systems(Update, (coast_look::sync_coast, coast_look::sync_shore_props).in_set(SimSet::Sync).after(sync_landscape));
         // [sweep-visual] The sun's shadow cascades reach as far as the
         // orbit camera looks.
         app.add_systems(Update, sun_cascades_follow_camera);
-        app.add_systems(Update, fishing::sync_trawlers.in_set(SimSet::Sync).after(sync_ships));
-        app.add_systems(Update, (boats::sync_private_boats.after(sync_ships), boats::sync_home_jetties.after(sync_landscape)).in_set(SimSet::Sync));
+        // [r46-boats] The ships, ferries first: they set down whose lamps are
+        // afloat this frame.
+        app.init_resource::<fleet::Fleet>().init_resource::<ships::ShipRender>();
+        app.add_systems(Update, (fleet::fit_out, sync_freighters, sync_ferries, fishing::sync_trawlers, boats::sync_private_boats).chain().in_set(SimSet::Sync).after(sync_landscape));
+        app.add_systems(Update, boats::sync_home_jetties.in_set(SimSet::Sync).after(sync_landscape));
         // [berthing] The quay cranes working the freighters at the berth.
-        app.add_systems(Update, landscape::sync_port_cranes.in_set(SimSet::Sync).after(sync_ships));
+        app.add_systems(Update, landscape::sync_port_cranes.in_set(SimSet::Sync).after(sync_freighters));
         // [r15-freight] Their booms, lowered over a freighter alongside, else raised.
-        app.add_systems(Update, landscape::sync_port_booms.in_set(SimSet::Sync).after(sync_ships));
+        app.add_systems(Update, landscape::sync_port_booms.in_set(SimSet::Sync).after(sync_freighters));
         // [horizon] The world past the map out to the horizon: far ground and
         // water, ridges, the towns the ways lead to and their lights. Their
         // materials follow the fog and the night once the fog is set.
@@ -660,7 +710,7 @@ impl Plugin for RenderPlugin {
         // [r34-wild] Rock formations, and which of their levels shows.
         app.init_resource::<wild::WildRender>().add_systems(Update, wild::sync_wild.in_set(SimSet::Sync).after(sync_landscape));
         app.init_resource::<rocks::RockRender>().add_systems(Update, (rocks::sync_rocks, rocks::rocks_lod).chain().in_set(SimSet::Sync).after(sync_landscape));
-        app.add_systems(Update, (waterside::sync_moored_boats, waterside::sync_boardwalks).in_set(SimSet::Sync).after(sync_landscape));
+        app.add_systems(Update, (waterside::sync_moored_boats.after(fleet::fit_out), waterside::sync_boardwalks).in_set(SimSet::Sync).after(sync_landscape));
         // [r5-drive] The player's car, after the cars on the road.
         app.init_resource::<drive_car::DriveCarRender>().add_systems(Update, drive_car::sync_drive_car.after(sync_cars).in_set(SimSet::Sync));
         // [carlife] Cars parked at the kerb, after the cars on the road.
@@ -670,20 +720,26 @@ impl Plugin for RenderPlugin {
         app.init_resource::<vehicles::WheelRender>().add_systems(Update, vehicles::roll_wheels.after(sync_cars).in_set(SimSet::Sync));
         app.init_resource::<ParkedRender>().add_systems(Update, sync_parked_cars.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [bike-parking] Bikes at their racks and loops.
-        app.init_resource::<BikeRackRender>().add_systems(Update, sync_bike_racks.in_set(SimSet::Sync));
+        app.init_resource::<BikeRackRender>().add_systems(Update, (sync_bike_racks, sync_pole_bikes, dress_bikes, close_bikes).chain().after(sync_buildings).in_set(SimSet::Sync));
         // [r18-ferries] Lorries waiting in the lanes for the car ferry.
         app.init_resource::<ferry_lanes::FerryLaneRender>().add_systems(Update, ferry_lanes::sync_ferry_lanes.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [taxis] Cabs standing in yards, at ranks and kerbs.
         app.init_resource::<taxis::TaxiRender>().add_systems(Update, taxis::sync_taxis.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [r14-foodtrucks] Food trucks at the kerb, open or not.
         app.init_resource::<food_trucks::FoodTruckRender>().add_systems(Update, food_trucks::sync_food_trucks.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
-        // Emergency vehicles, fires and rubble, after the cars they hide.
+        // Units standing, the engines' ladders, fires and rubble.
         app.add_systems(Update, emergency::sync_emergency.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
-        app.add_systems(Update, emergency::amber_beacons.after(sync_cars).in_set(SimSet::Sync));
+        // [r45-cars] Cabs' signs and warning lamps.
+        app.add_systems(Update, switch_lamps::switch_lamps.after(sync_cars).in_set(SimSet::Sync));
         app.add_systems(Update, emergency::hurt_markers.in_set(SimSet::Sync));
         app.add_systems(Update, fire_scene::sync_fire_scene.after(emergency::sync_emergency).in_set(SimSet::Sync));
+        // [r45-fire] What those and the wild put on the stage: flames, smoke, water.
+        app.init_resource::<flames::Stage>()
+            .add_plugins(MaterialPlugin::<flames::FireMaterial>::default())
+            .add_systems(Startup, (flames::add_shader, flames::setup))
+            .add_systems(Update, flames::play.in_set(SimSet::Sync).after(fire_scene::sync_fire_scene).after(wild::sync_wild).after(update_daylight));
         // [driving] Tyre smoke, skid marks, wrecks and tows.
-        app.add_systems(Update, stunts::sync_stunts.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
+        app.add_systems(Update, (stunts::sync_stunts, stunts::puff_smoke).chain().after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [land] billionaires' convoys and bodyguards
         app.init_resource::<convoys::ConvoyRender>().add_systems(Update, convoys::sync_convoys.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [events]
@@ -728,7 +784,7 @@ impl Plugin for RenderPlugin {
         // [look] Street lamps that light the road at night, wet roads in
         // the rain, and the fog's reach by climate and weather.
         app.init_resource::<street_look::StreetLamps>()
-            .add_systems(Update, (street_look::sync_lamp_lights, street_look::sync_lamp_pools).chain().after(update_daylight).in_set(SimSet::Sync))
+            .add_systems(Update, (street_look::gather_lot_lamps, street_look::sync_lamp_lights, street_look::sync_lamp_pools).chain().after(update_daylight).after(boats::sync_private_boats).in_set(SimSet::Sync))
             .init_resource::<street_look::GroundWet>()
             .add_systems(Update, street_look::sync_wet_roads.after(update_daylight).in_set(SimSet::Sync))
             .add_systems(PostUpdate, street_look::sync_fog_reach.before(heat::apply_heat));
@@ -741,6 +797,14 @@ impl Plugin for RenderPlugin {
         app.add_plugins(MaterialPlugin::<car_paint::CarPaintMaterial>::default());
         app.add_systems(Startup, (car_paint::add_shader, car_paint::setup_car_paint));
         app.add_systems(Update, (car_paint::sync_car_paint, vehicles::vehicle_draw_stats));
+        // [r45-cars] The houses their paint mirrors, and the closest cars'
+        // cabins, clear windows and the people in them.
+        app.init_resource::<street_mirror::StreetMirror>().add_systems(Update, street_mirror::sync_street_mirror.after(sync_buildings).in_set(SimSet::Sync));
+        app.init_resource::<show_cars::VehicleShow>().add_systems(Update, show_cars::sync_vehicle_show.before(lift_movers).in_set(SimSet::Sync));
+        app.add_observer(fresh_children::mark_parents);
+        app.add_systems(Startup, close_cars::ready_the_glass.after(car_paint::setup_car_paint));
+        app.init_resource::<near_cars::NearCars>().add_systems(Update, near_cars::sync_near_cars.after(sync_cars).before(vehicles::roll_wheels).in_set(SimSet::Sync));
+        app.init_resource::<close_cars::CloseCars>().add_systems(Update, close_cars::sync_close_cars.after(vehicles::roll_wheels).in_set(SimSet::Sync));
         app.add_systems(Update, games::sync_game_days.after(sync_buildings).in_set(SimSet::Sync));
         app.add_systems(Update, airlift::sync_airlifts.in_set(SimSet::Sync));
         app.init_resource::<military::BaseRender>().add_systems(Update, military::sync_military.after(sync_buildings).in_set(SimSet::Sync));
@@ -773,16 +837,25 @@ impl Plugin for RenderPlugin {
         app.add_plugins(mapview::MapViewPlugin);
         // [r17-people] Near figures, posed on the far ones once those are
         // lifted.
-        app.add_plugins(MaterialPlugin::<near_people::RigMaterial>::default())
+        app.add_plugins((people_rig::PeopleRigPlugin, far_walk::FarPeoplePlugin))
             .init_resource::<near_people::NearPeople>()
-            .add_systems(Startup, near_people::add_rig_shader)
-            .add_systems(Update, near_people::sync_near_people.in_set(SimSet::Sync).after(lift_movers));
+            .add_systems(Update, (far_walk::walk_on.after(stand_ins::sync_stand_ins), near_people::sync_near_people, street_lit::sync_street_lit.after(street_mirror::sync_street_mirror)).chain().in_set(SimSet::Sync).after(lift_movers));
+        // [r45-people] Whoever is not a citizen on the street, once all who
+        // place them have.
+        app.init_resource::<stand_ins::StandIns>().add_systems(
+            Update,
+            stand_ins::sync_stand_ins.in_set(SimSet::Sync).after(lift_movers).after(sync_citizens).after(fire_scene::sync_fire_scene).after(games::sync_game_days).after(boats::sync_private_boats).before(near_people::sync_near_people),
+        );
         // [r36-trees] The foliage material on every leaf and bark mesh, the
         // wind, the season and the eye each frame.
         app.add_plugins(MaterialPlugin::<foliage::FoliageMaterial>::default())
             .add_systems(Startup, (foliage::add_shader, foliage::setup.after(setup)))
             .add_systems(PostUpdate, foliage::adopt.before(swap::swap_materials))
-            .add_systems(Update, foliage::sync_foliage.after(SimSet::Sync));
+            .add_systems(Update, (tree_book::sync_book, foliage::sync_foliage).chain().after(SimSet::Sync));
+        // [r46-trees] And the far trees' pictures of them.
+        tree_book::plugin(app);
+        app.add_plugins(MaterialPlugin::<far_trees::FarTreeMaterial>::default())
+            .add_systems(Startup, (far_trees::add_shaders, tree_book::setup, far_trees::setup.after(setup)));
         // [districts] The district layer; [tourism] visitors on foot, after
         // the citizens whose figure cache they share.
         app.init_resource::<districts::DistrictRender>().add_systems(Update, (districts::sync_district_layer, districts::sync_tourists.after(sync_citizens).before(lift_movers)).in_set(SimSet::Sync));

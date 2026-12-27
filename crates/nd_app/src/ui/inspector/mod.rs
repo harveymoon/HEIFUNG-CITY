@@ -14,6 +14,8 @@ mod machine;
 mod airport;
 // [r34-offroad] The military base card.
 mod military;
+/// [r46-estates] The housing estate a block is part of.
+mod housing;
 mod bot;
 /// [r14-builders] Builders and the builders' merchant.
 mod builders;

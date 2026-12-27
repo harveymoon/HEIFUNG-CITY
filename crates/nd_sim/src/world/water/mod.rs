@@ -8,6 +8,9 @@ use crate::ports::{self, Port, PortId, PortKind, Ship, ShipKind};
 use crate::zoning::WaterMask;
 
 mod heights;
+mod way_ends;
+#[cfg(test)]
+mod way_ends_tests;
 /// [r19-hills] The earthwork limits, for the hill route search.
 pub(crate) use heights::BENCH_EARTHWORK;
 pub(in crate::world) use heights::ground_of;
@@ -15,6 +18,7 @@ pub(in crate::world) mod bridges;
 mod highway;
 mod dock_access;
 mod docks;
+mod livery;
 mod ships;
 pub mod hulls;
 pub mod fairway;
@@ -41,6 +45,9 @@ pub const LOCAL_STREET_GRADE: f32 = 0.25;
 /// climbs on the land.
 pub const AVENUE_GRADE: f32 = 0.11;
 pub const RAIL_GRADE: f32 = 0.03;
+/// [r46-tables] A roundabout lies level, laid as one node
+/// (`way_ends::level_rings`).
+pub const ROUNDABOUT_GRADE: f32 = 0.005;
 /// [pt-walk] A path may climb as steeply as a flight of stairs (drawn as
 /// steps past `nd_procgen::street::STAIRS_FROM`): it follows the land down
 /// a hillside, or zig-zags, instead of being eased onto a ramp that leaves
@@ -86,67 +93,78 @@ fn inner_heights(land: &crate::landscape::Landscape, roads: &crate::roads::RoadN
         return out;
     }
     let crossed: std::collections::BTreeSet<u32> = crossings.iter().flat_map(|c| [c.upper.0 .0, c.lower.0 .0]).collect();
+    for (sid, s) in roads.alive_segments() {
+        if !s.bridge && follows_land(roads, sid, |s| crossed.contains(&s.0)) {
+            out[sid.0 as usize] = land_heights(land, roads, z, floor, sid);
+        }
+    }
+    out
+}
+
+/// Whether a way follows the land between its nodes (`inner_heights`): one on
+/// a deck, in a tunnel, drawn at a level or in a grade crossing does not, nor
+/// do the highway and the railway. (A ramp put on piers by its height alone is
+/// for the caller to leave out.)
+fn follows_land(roads: &crate::roads::RoadNetwork, sid: SegmentId, crossed: impl Fn(SegmentId) -> bool) -> bool {
+    let s = roads.segment(sid);
+    let structure = s.bridge && !s.viaduct || s.tunnel || s.is_rail() || s.is_highway() || s.ring;
+    !structure && roads.node(s.a).level == 0.0 && roads.node(s.b).level == 0.0 && !crossed(sid)
+}
+
+/// The land's heights along a way between its nodes, within its grade
+/// (`inner_heights`); empty if it may as well run straight.
+fn land_heights(land: &crate::landscape::Landscape, roads: &crate::roads::RoadNetwork, z: &[f32], floor: f32, sid: SegmentId) -> Vec<(f32, f32)> {
     // [r24-tiles] Out to the land bought, as the nodes' heights are
     // (`rebuild_ground`): a street on a bought tile took its inner heights
     // from the start map's edge.
     let edge = land.land_half();
-    for (sid, s) in roads.alive_segments() {
-        if s.bridge || s.viaduct || s.tunnel || s.is_rail() || s.is_highway() || s.ring || crossed.contains(&sid.0) {
-            continue;
-        }
-        if roads.node(s.a).level != 0.0 || roads.node(s.b).level != 0.0 {
-            continue;
-        }
-        let (a, b) = roads.segment_points(sid);
-        let len = a.distance(b);
-        let step = if s.kind == RoadKind::Path { PATH_INNER_STEP } else { INNER_STEP };
-        if len < step * 1.5 {
-            continue;
-        }
-        let (za, zb) = (z.get(s.a.0 as usize).copied().unwrap_or(0.0), z.get(s.b.0 as usize).copied().unwrap_or(0.0));
-        // [r14-cliffs] A street left steeper than its grade between its
-        // ends (`STREET_EARTHWORK_MAX`) follows the land between them; it
-        // ran as a straight chord through every crest and hollow.
-        // Where the land between them is steeper still (a flat foot, then
-        // the hill), the street climbs as steeply as the land does there,
-        // or it stood as a chord 20 m over the hollow.
-        let m = (len / step).round().max(2.0) as usize;
-        let ds = len / m as f32;
-        let grade = segment_grade(roads, s);
-        let chord = (zb - za).abs() / len;
-        let g = if chord > grade {
-            let at = |k: usize| land.height(a.lerp(b, k as f32 / m as f32).clamp(Vec2::splat(-edge), Vec2::splat(edge))).max(floor);
-            let pitch = (0..m).map(|k| (at(k + 1) - at(k)).abs() / ds).fold(0.0f32, f32::max);
-            chord.max(pitch) + 0.01
-        } else {
-            grade
-        };
-        let mut h: Vec<f32> = (1..m)
-            .map(|k| {
-                let (t, sk) = (k as f32 / m as f32, k as f32 * ds);
-                let p = a.lerp(b, t).clamp(Vec2::splat(-edge), Vec2::splat(edge));
-                let lo = (za - g * sk).max(zb - g * (len - sk));
-                let hi = (za + g * sk).min(zb + g * (len - sk));
-                if lo > hi { za + (zb - za) * t } else { land.height(p).max(floor).clamp(lo, hi) }
-            })
-            .collect();
-        // Neighbour to neighbour within the grade, both ways.
-        let mut prev = za;
-        for v in h.iter_mut() {
-            *v = v.clamp(prev - g * ds, prev + g * ds);
-            prev = *v;
-        }
-        let mut next = zb;
-        for v in h.iter_mut().rev() {
-            *v = v.clamp(next - g * ds, next + g * ds);
-            next = *v;
-        }
-        let samples: Vec<(f32, f32)> = h.into_iter().enumerate().map(|(k, v)| ((k + 1) as f32 / m as f32, v)).collect();
-        if samples.iter().any(|&(t, v)| (v - (za + (zb - za) * t)).abs() > 0.05) {
-            out[sid.0 as usize] = samples;
-        }
+    let s = roads.segment(sid);
+    let (a, b) = roads.segment_points(sid);
+    let len = a.distance(b);
+    let step = if s.kind == RoadKind::Path { PATH_INNER_STEP } else { INNER_STEP };
+    if len < step * 1.5 || land.is_flat() {
+        return Vec::new();
     }
-    out
+    let (za, zb) = (z.get(s.a.0 as usize).copied().unwrap_or(0.0), z.get(s.b.0 as usize).copied().unwrap_or(0.0));
+    // [r14-cliffs] A street left steeper than its grade between its
+    // ends (`STREET_EARTHWORK_MAX`) follows the land between them; it
+    // ran as a straight chord through every crest and hollow.
+    // Where the land between them is steeper still (a flat foot, then
+    // the hill), the street climbs as steeply as the land does there,
+    // or it stood as a chord 20 m over the hollow.
+    let m = (len / step).round().max(2.0) as usize;
+    let ds = len / m as f32;
+    let grade = segment_grade(roads, s);
+    let chord = (zb - za).abs() / len;
+    let g = if chord > grade {
+        let at = |k: usize| land.height(a.lerp(b, k as f32 / m as f32).clamp(Vec2::splat(-edge), Vec2::splat(edge))).max(floor);
+        let pitch = (0..m).map(|k| (at(k + 1) - at(k)).abs() / ds).fold(0.0f32, f32::max);
+        chord.max(pitch) + 0.01
+    } else {
+        grade
+    };
+    let mut h: Vec<f32> = (1..m)
+        .map(|k| {
+            let (t, sk) = (k as f32 / m as f32, k as f32 * ds);
+            let p = a.lerp(b, t).clamp(Vec2::splat(-edge), Vec2::splat(edge));
+            let lo = (za - g * sk).max(zb - g * (len - sk));
+            let hi = (za + g * sk).min(zb + g * (len - sk));
+            if lo > hi { za + (zb - za) * t } else { land.height(p).max(floor).clamp(lo, hi) }
+        })
+        .collect();
+    // Neighbor to neighbor within the grade, both ways.
+    let mut prev = za;
+    for v in h.iter_mut() {
+        *v = v.clamp(prev - g * ds, prev + g * ds);
+        prev = *v;
+    }
+    let mut next = zb;
+    for v in h.iter_mut().rev() {
+        *v = v.clamp(next - g * ds, next + g * ds);
+        next = *v;
+    }
+    let samples: Vec<(f32, f32)> = h.into_iter().enumerate().map(|(k, v)| ((k + 1) as f32 / m as f32, v)).collect();
+    if samples.iter().any(|&(t, v)| (v - (za + (zb - za) * t)).abs() > 0.05) { samples } else { Vec::new() }
 }
 
 /// Steepest grade a way of this kind keeps off the land: on a deck, down to
@@ -189,12 +207,14 @@ pub fn land_grade_label(spec: crate::roads::WaySpec) -> &'static str {
 /// [r4-hillside] The grade the built segment `s` keeps: the land grade of
 /// its kind (`land_grade`) on the land, its kind's structure grade
 /// (`way_grade`) where it is off the land (a deck, a tunnel, an end the
-/// player raised or sank, a roundabout's ring, a motorway).
+/// player raised or sank, a highway); a roundabout's ring is all but level.
 pub fn segment_grade(roads: &crate::roads::RoadNetwork, s: &crate::roads::Segment) -> f32 {
     // [r14-cliffs] A ring road (`RoadNetwork::is_ring_road`) climbs the land
-    // as any street; a compact roundabout keeps the structure grade.
-    let structure = s.bridge || s.viaduct || s.tunnel || roads.is_compact_ring(s) || s.is_motorway() || roads.node(s.a).level != 0.0 || roads.node(s.b).level != 0.0;
-    if structure {
+    // as any street.
+    let structure = s.bridge || s.viaduct || s.tunnel || s.is_motorway() || roads.node(s.a).level != 0.0 || roads.node(s.b).level != 0.0;
+    if roads.is_compact_ring(s) {
+        ROUNDABOUT_GRADE
+    } else if structure {
         way_grade(s.kind)
     } else if s.ring {
         // A one-way ring of three lanes is no highway: an avenue's grade.

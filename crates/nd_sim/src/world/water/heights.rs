@@ -198,6 +198,36 @@ impl World {
         self.set_ground(built);
     }
 
+    /// The lots whose ground is graded as one: [r46-estates] the plots of each
+    /// housing estate, [r46-parks] and the lots of each park.
+    pub(crate) fn gardens(&self) -> Vec<crate::landscape::Garden> {
+        let mut all = self.housing_gardens();
+        all.extend(self.park_gardens());
+        all
+    }
+
+    /// The ground graded again where such lots changed: a plot joined an estate
+    /// or left it, a park was laid out anew.
+    pub(in crate::world) fn level_gardens(&mut self) {
+        if !self.landscape.is_flat() && crate::landscape::gardens_key(&self.gardens()) != self.ground.gardens {
+            self.rebuild_ground();
+        }
+    }
+
+    /// [r45-raised] How the pieces `made` of a road laid into `net` for its
+    /// hologram lie where they leave a highway or a street, as they will once
+    /// built: the heights `z` of its nodes, set, and those between them.
+    pub fn settle_preview(&self, net: &RoadNetwork, made: &[SegmentId], z: &mut [f32]) -> std::collections::BTreeMap<SegmentId, Vec<(f32, f32)>> {
+        let floor = if self.landscape.is_flat() { 0.0 } else { crate::landscape::BANK_HEIGHT };
+        let crossings = net.grade_crossings_near(made);
+        let to_clear: Vec<(&crate::roads::Crossing, f32)> = crossings.iter().map(|c| (c, crate::landscape::crossing_clearance(net, c))).collect();
+        for ring in super::way_ends::level_rings(net, Some(made)) {
+            let h = ring.height(net, z);
+            ring.nodes.iter().for_each(|&k| z[k] = h);
+        }
+        super::way_ends::Town { land: &self.landscape, roads: net, least: &[], floor, crossings: &to_clear }.settle(z, Some(made))
+    }
+
     /// [r33-edit] `rebuild_ground` up to the ground itself: the road
     /// heights (and the ramps put on piers), and what the ground's grading
     /// takes besides the roads and lots (`GroundJob`).
@@ -212,12 +242,24 @@ impl World {
         let mut z: Vec<f32> = roads.nodes.iter().map(|nd| land.height(nd.pos.clamp(Vec2::splat(-edge), Vec2::splat(edge))).max(floor) + nd.level).collect();
         let mut fixed: Vec<bool> = roads.nodes.iter().map(|nd| nd.level != 0.0).collect();
         let mut least = vec![f32::NEG_INFINITY; z.len()];
+        // [r46-tables] A roundabout is laid as one node, the first of its own (`lead`):
+        // whatever moves one of them moves it all. (Its nodes were eased one by one:
+        // with avenues for arms, which cannot climb as steep as the hill, it stood
+        // up to 12 m higher on one side than on the other.)
+        let rings = super::way_ends::level_rings(roads, None);
+        let mut lead: Vec<usize> = (0..z.len()).collect();
+        for ring in &rings {
+            let h = ring.height(roads, &z);
+            for &k in &ring.nodes {
+                (lead[k], z[k], fixed[k]) = (ring.nodes[0], h, ring.level != 0.0);
+            }
+        }
         if !flat {
             // Bridge ends stand at deck height; the approaches ramp up to them.
             for (_, seg) in roads.alive_segments() {
                 if seg.bridge && !seg.viaduct {
                     let deck = WATER_LEVEL + BRIDGE_CLEARANCE;
-                    for k in [seg.a.0 as usize, seg.b.0 as usize] {
+                    for k in [seg.a, seg.b].map(|n| lead[n.0 as usize]) {
                         z[k] = z[k].max(deck);
                         least[k] = deck;
                     }
@@ -228,21 +270,29 @@ impl World {
             .alive_segments()
             .map(|(id, s)| {
                 let (a, b) = roads.segment_points(id);
-                (s.a.0 as usize, s.b.0 as usize, a.distance(b), segment_grade(roads, s))
+                let grade = segment_grade(roads, s);
+                (lead[s.a.0 as usize], lead[s.b.0 as usize], super::way_ends::climbs_for(roads, id, a.distance(b), grade), grade)
             })
+            .filter(|s| s.0 != s.1)
             .collect();
         let crossings = crate::prof!("gh.crossings", roads.grade_crossings());
         let seg_z = |z: &[f32], (sid, t): (SegmentId, f32)| {
             let s = roads.segment(sid);
-            z[s.a.0 as usize] + (z[s.b.0 as usize] - z[s.a.0 as usize]) * t
+            let [a, b] = [s.a, s.b].map(|n| z[lead[n.0 as usize]]);
+            a + (b - a) * t
         };
         // [r14-cliffs] How far each node may be cut into the land or
         // raised above it (`node_earthwork_band`); none on the flat map.
-        let band: Vec<(f32, f32)> = if flat {
+        let mut band: Vec<(f32, f32)> = if flat {
             Vec::new()
         } else {
             roads.nodes.iter().enumerate().map(|(k, nd)| node_earthwork_band(roads, k, land.height(nd.pos.clamp(Vec2::splat(-edge), Vec2::splat(edge))).max(floor))).collect()
         };
+        for ring in rings.iter().filter(|_| !flat) {
+            // (What all of its nodes allow, or midway where the hill is too steep for that.)
+            let (lo, hi) = ring.nodes.iter().map(|&k| band[k]).fold((f32::NEG_INFINITY, f32::INFINITY), |a, b| (a.0.max(b.0), a.1.min(b.1)));
+            band[ring.nodes[0]] = if lo > hi { (0.5 * (lo + hi), 0.5 * (lo + hi)) } else { (lo, hi) };
+        }
         let clearances: Vec<f32> = crossings.iter().map(|c| crate::landscape::crossing_clearance(roads, c)).collect();
         for _ in 0..6 {
             ease_heights(&mut z, &fixed, &least, &segs, &band);
@@ -257,7 +307,7 @@ impl World {
                     continue;
                 }
                 let s = roads.segment(c.upper.0);
-                let vertex = if c.upper.1 < 0.02 { Some(s.a.0 as usize) } else if c.upper.1 > 0.98 { Some(s.b.0 as usize) } else { None };
+                let vertex = if c.upper.1 < 0.02 { Some(s.a) } else if c.upper.1 > 0.98 { Some(s.b) } else { None }.map(|n| lead[n.0 as usize]);
                 // Only a way at grade is lifted: one the player set at a
                 // level keeps it (the tool warns about it).
                 if let Some(k) = vertex.filter(|&k| !fixed[k]) {
@@ -270,6 +320,11 @@ impl World {
                 break;
             }
         }
+        (0..z.len()).for_each(|k| z[k] = z[lead[k]]);
+        // [r45-raised] What leaves a highway or a greater street stays level
+        // with it until it is clear of it.
+        let to_clear: Vec<(&crate::roads::Crossing, f32)> = crossings.iter().zip(clearances.iter().copied()).collect();
+        let settled = crate::prof!("gh.ends", super::way_ends::Town { land, roads, least: &least, floor, crossings: &to_clear }.settle(&mut z, None));
         // A ramp that has to climb well above the land (to the highway's
         // embankment, onto a deck) stands on piers rather than on earth.
         let ramps: Vec<SegmentId> = self
@@ -298,6 +353,9 @@ impl World {
         }
         self.road_z = z;
         self.road_inner = crate::prof!("gh.inner", inner_heights(&self.landscape, &self.roads, &self.road_z, floor, &crossings));
+        for (sid, samples) in settled {
+            self.road_inner[sid.0 as usize] = samples;
+        }
         for b in spans.iter().filter(|b| b.layout.crest > 0.0) {
             let step = (b.len() / 40.0).clamp(5.0, 25.0);
             for (k, &(sid, forward)) in b.pieces.iter().enumerate() {
@@ -366,7 +424,7 @@ impl World {
                 pad_at.insert(id, old);
             }
         }
-        GroundJob { locked, pad_at, half: self.ground_half(), whole: crate::roads::full_rebuild() }
+        GroundJob { locked, pad_at, gardens: self.gardens(), half: self.ground_half(), whole: crate::roads::full_rebuild() }
     }
 
     /// [r33-edit] The ground for the roads and lots as they stand
@@ -378,6 +436,14 @@ impl World {
 
     /// [r33-edit] The ground built (`ground_for`) put in place.
     pub(in crate::world) fn set_ground(&mut self, built: crate::landscape::Ground) {
+        // [r46-estates] The ground of an estate is drawn with its blocks.
+        let key = |g: &crate::landscape::Ground, l: LotId| g.graded.get(&l).map(|g| g.key());
+        let mut graded: Vec<LotId> = built.graded.keys().chain(self.ground.graded.keys()).copied().filter(|l| key(&built, *l) != key(&self.ground, *l)).collect();
+        graded.sort_unstable();
+        graded.dedup();
+        for bid in graded.into_iter().filter_map(|l| self.lots.get(l)?.building) {
+            self.events.push(SimEvent::BuildingChanged(bid));
+        }
         crate::prof!("gb.set", self.ground.set(built));
         // [attractions] A pleasure pier's deck is walked on over the water.
         self.add_pier_decks();
@@ -503,81 +569,39 @@ impl World {
         (0..=n.saturating_sub(span)).map(|k| (h[k + span] - h[k]).abs() / (span as f32 * ds)).fold(0.0, f32::max)
     }
 
-    /// [r4-hillside] A zig-zag up the slope between the ends of a way drawn
-    /// from `a` to `b` that would climb faster than its kind allows: the
-    /// points of a switchback whose legs each climb within the grade, or
-    /// None when the straight way is gentle enough already (or the land is
-    /// flat, or no zig-zag of reasonable width fits on dry land). The Road
-    /// tool offers it (a button in its pane) and the API returns it with the warnings.
-    ///
-    /// [r19-hills] The route search (`World::hill_route`: any reachable
-    /// hill, winding with hairpins, round the city's buildings) first; the
-    /// fixed zig-zag below only where that finds nothing.
-    pub fn switchback(&self, a: Vec2, b: Vec2, spec: crate::roads::WaySpec) -> Option<Vec<Vec2>> {
-        match self.hill_route(a, b, spec) {
-            Some(Ok(r)) => Some(r.points),
-            _ => self.fixed_switchback(a, b, spec),
-        }
-    }
-
-    /// [r4-hillside] The fixed zig-zag: a straight two-point leg at most
-    /// 3 hairpin widths wide and 16 legs, every leg within the grade.
-    pub fn fixed_switchback(&self, a: Vec2, b: Vec2, spec: crate::roads::WaySpec) -> Option<Vec<Vec2>> {
-        let kind = spec.kind;
-        let land = &self.landscape;
-        if land.is_flat() || kind == RoadKind::Rail {
-            return None;
-        }
-        let floor = crate::landscape::BANK_HEIGHT;
-        let grade = land_grade(spec) * 0.85;
-        let d = a.distance(b);
-        if d < 10.0 {
-            return None;
-        }
-        let rise = (land.height(b).max(floor) - land.height(a).max(floor)).abs();
-        if rise <= d * grade / 0.85 {
-            return None;
-        }
-        let u = (b - a) / d;
-        let v = u.perp();
-        let need = rise / grade;
-        // Half the zig-zag's width: room for a hairpin turn.
-        let hw = spec.widths().carriageway;
-        let half = if kind == RoadKind::Path { 14.0 } else { (hw * 5.0).max(24.0) };
-        let leg_len = |n: usize, w: f32| {
-            let along = d / n as f32;
-            // First and last legs go half way across, the rest all the way.
-            let inner = (along * along + (2.0 * w) * (2.0 * w)).sqrt();
-            let outer = (along * along + w * w).sqrt();
-            if n == 1 { d } else { 2.0 * outer + (n as f32 - 2.0) * inner }
-        };
-        let mut best = None;
-        for w in [half, half * 1.5, half * 2.0, half * 3.0] {
-            let Some(n) = (2..=16).find(|&n| leg_len(n, w) >= need) else { continue };
-            let pts: Vec<Vec2> = (0..=n)
-                .map(|k| {
-                    let s = if k == 0 || k == n { 0.0 } else if k % 2 == 1 { 1.0 } else { -1.0 };
-                    a + u * (d * k as f32 / n as f32) + v * (s * w)
-                })
-                .collect();
-            if pts.iter().any(|p| land.is_water(*p)) {
-                continue;
-            }
-            // Each leg within the grade on the land (with a little slack:
-            // the land is not a plane).
-            // Each leg within the kind's grade on the land as it lies (its
-            // steepest 20 m, as the warning judges it).
-            let ok = pts.windows(2).all(|p| self.land_climb(p[0], p[1]) <= grade / 0.85 + 0.01);
-            if ok {
-                best = Some(pts);
-                break;
-            }
-        }
-        best
-    }
     /// Height of the road at a point on a segment.
     pub fn road_height(&self, sid: SegmentId, t: f32) -> f32 {
         crate::landscape::way_height(&self.roads, &self.road_z, &self.road_inner, sid, t)
+    }
+
+    /// [r46-tables] The height of the street `sid` under something at `p`, which is
+    /// beside it at `t`: the street's own there; but on the inside of a bend, midway
+    /// between its two legs where their lanes meet, and from there evenly back to the
+    /// leg's own, as the asphalt is drawn (`InBend`). (By the nearer leg alone,
+    /// everybody who went around a bend of a hill street hopped up or down in the
+    /// middle of it.)
+    pub fn height_on(&self, sid: SegmentId, t: f32, p: Vec2) -> f32 {
+        let Some(seg) = self.roads.try_segment(sid).filter(|s| self.relief && s.is_street()) else { return self.road_height(sid, t) };
+        // (Between two bends close to each other: by the one it is further into.)
+        let bends = [seg.a, seg.b].into_iter().filter_map(|n| self.in_bend(n, p));
+        bends.max_by(|x, y| x.0.share.total_cmp(&y.0.share)).map_or_else(|| self.road_height(sid, t), |(at, n, legs)| {
+            at.height(|leg, s| {
+                let (a, b) = self.roads.segment_points(legs[leg]);
+                let t = (s / a.distance(b).max(0.01)).min(1.0);
+                self.road_height(legs[leg], if self.roads.segment(legs[leg]).a == n { t } else { 1.0 - t })
+            })
+        })
+    }
+
+    /// Where `p` is in the bend at `n`, and its two legs. None where `n` is no bend.
+    fn in_bend(&self, n: NodeId, p: Vec2) -> Option<(crate::landscape::InBend, NodeId, [SegmentId; 2])> {
+        let roads = &self.roads;
+        let mut streets = roads.streets_at(n);
+        let (Some(one), Some(two), None) = (streets.next(), streets.next(), streets.next()) else { return None };
+        let legs = [one, two];
+        let length = |sid: SegmentId| { let (a, b) = roads.segment_points(sid); a.distance(b).max(0.01) };
+        let at = crate::landscape::InBend::find(p - roads.node(n).pos, legs.map(|s| roads.away_dir(s, n)), legs.map(|s| roads.segment(s).half_width()), legs.map(length))?;
+        Some((at, n, legs))
     }
 
     /// The ground as built at a point: graded under roads and lots, the
@@ -668,7 +692,7 @@ impl World {
         // segment of its own).
         let lo = car.idx.saturating_sub(4);
         let hi = (car.idx + 1).min(car.route.len().saturating_sub(1));
-        let mut best: Option<(f32, f32)> = None;
+        let mut best: Option<(f32, SegmentId, f32)> = None;
         for k in (lo..=hi.max(lo)).rev() {
             let Some(&lane) = car.route.get(k) else { continue };
             let seg = segment_of(lane).or_else(|| lanes.get(lane as usize).and_then(|l| l.next.first().copied()).and_then(segment_of));
@@ -676,12 +700,12 @@ impl World {
             let (a, b) = self.roads.segment_points(sid);
             let (t, q) = crate::geom::project_on_segment(p, a, b);
             let d = q.distance(p);
-            if d <= s.half_width() + 8.0 && best.is_none_or(|(bd, _)| d < bd - 0.01) {
-                best = Some((d, self.road_height(sid, t)));
+            if d <= s.half_width() + 8.0 && best.is_none_or(|(bd, ..)| d < bd - 0.01) {
+                best = Some((d, sid, t));
             }
         }
-        if let Some((_, h)) = best {
-            return h;
+        if let Some((_, sid, t)) = best {
+            return self.height_on(sid, t, p);
         }
         self.surface_height_near(p, self.ground_height(p))
     }
@@ -783,7 +807,7 @@ impl World {
 /// [r22-hills] How far a hairpin's bend may be cut into the hill or built
 /// out over it (a bench), m: under `STREET_EARTHWORK_MAX`, which the
 /// network eases a town street's nodes within.
-pub const BENCH_EARTHWORK: f32 = 4.5;
+pub const BENCH_EARTHWORK: f32 = 5.0;
 
 /// [r22-hills] A leg this short or shorter is judged by the grade the
 /// network eases it to (`benched_climb`), not the land's climb under it.
@@ -794,6 +818,8 @@ pub const BENCH_LEG: f32 = 40.0;
 pub(in crate::world) struct GroundJob {
     locked: Vec<LotId>,
     pad_at: HashMap<LotId, f32>,
+    /// The lots graded as one (`World::gardens`).
+    pub gardens: Vec<crate::landscape::Garden>,
     half: f32,
     /// Graded whole (tests and probes: `roads::set_full_rebuild`, read on
     /// the thread that asked).
@@ -804,5 +830,5 @@ pub(in crate::world) struct GroundJob {
 /// be graded on a thread beside work on the rest of the world.
 pub(in crate::world) fn ground_of(job: &GroundJob, prev: &crate::landscape::Ground, land: &crate::versioned::Versioned<crate::landscape::Landscape>, roads: &RoadNetwork, road_z: &[f32], road_inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>) -> crate::landscape::Ground {
     // [r33-edit] (Step 6.3) Regraded only where its inputs changed.
-    crate::landscape::Ground::build_from(Some(prev).filter(|_| !job.whole), land.version(), land, roads, road_z, road_inner, lots, job.half, &job.locked, &job.pad_at)
+    crate::landscape::Ground::build_from(Some(prev).filter(|_| !job.whole), land.version(), land, roads, road_z, road_inner, lots, job.half, &job.locked, &job.pad_at, &job.gardens)
 }

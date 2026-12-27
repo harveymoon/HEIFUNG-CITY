@@ -76,7 +76,7 @@ pub fn tenement(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let shop = front.len > 12.0 && rng.random_bool(0.6);
     if shop {
         let sub = Face::from_edge(front.at(0.0, 0.0), front.at(front.len * 0.5, 0.0));
-        storefront(g, c, rng, &sub, 0.0, fh);
+        super::shopfronts::shop_row(g, c, rng, &sub, 0.0, fh);
     }
     // [r41-homes] The intercom and number by the door; the bin store
     // along the front where no shop has it.

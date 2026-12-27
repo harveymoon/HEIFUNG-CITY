@@ -6,7 +6,8 @@ use nd_sim::world::ferry_routes::{LineEnd, LineKind, Sailing};
 use nd_sim::{BuildingId, World};
 use serde_json::{json, Value};
 
-use super::view::{key_str, tick_time as clock};
+use super::view::{field, key_from, key_str, opt_str, tick_time as clock};
+use nd_sim::livery::Livery;
 
 fn hex(c: bevy_egui::egui::Color32) -> String {
     format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
@@ -44,6 +45,32 @@ pub fn routes_json(w: &World, b: BuildingId) -> Value {
     Value::Array(rows)
 }
 
+/// [r46-boats] How a dock's boats are built: the look they wear, what its
+/// district gives them, and what was picked (null: like the district). Null
+/// for a dock without boats of its own.
+pub fn boats_json(w: &World, b: BuildingId) -> Value {
+    let Some(p) = w.ports.port_of(b).filter(|p| p.kind.is_ferry() || p.kind.is_fishing()) else { return Value::Null };
+    json!({ "look": w.dock_livery(b).key(), "district": w.districts.livery_at(p.center).key(), "picked": p.livery.map(Livery::key) })
+}
+
+/// [r46-boats] `dock_boats {building, look?}`: the look of a dock's boats,
+/// and its pick.
+pub(super) fn dock_boats(cmd: &Value, ctx: &mut super::ctx::Ctx) -> Result<Value, String> {
+    let id: BuildingId = key_from(field(cmd, "building").ok_or("dock_boats needs building: the terminal's or fishing port's id")?)?;
+    let w = &mut ctx.sim.world;
+    if let Some(look) = opt_str(cmd, "look")? {
+        let pick = match look {
+            "district" => None,
+            l => Some(Livery::parse(l).ok_or_else(|| format!("no look '{l}': district, {}", Livery::ALL.map(Livery::key).join(", ")))?),
+        };
+        w.set_dock_livery(id, pick)?;
+    }
+    match boats_json(w, id) {
+        Value::Null => Err("not a ferry terminal or fishing port".to_string()),
+        v => Ok(json!({ "building": key_str(id), "boats": v, "looks": Livery::ALL.map(Livery::key) })),
+    }
+}
+
 /// `inspect {ship}`: what it is, what it is doing, its route.
 pub fn ship_json(w: &World, id: ShipId) -> Option<Value> {
     let s = w.ports.ships.get(id)?;
@@ -56,7 +83,7 @@ pub fn ship_json(w: &World, id: ShipId) -> Option<Value> {
     Some(json!({
         "id": key_str(id), "kind": format!("{:?}", s.kind).to_lowercase(), "title": crate::ferry_select::ship_title(w, id), "doing": crate::ferry_select::ship_doing(w, id),
         "at": [p.x.round(), p.y.round()], "passengers": s.passengers, "cargo": s.cargo.len(), "home": key_str(s.port),
-        "route": line,
+        "route": line, "look": s.kind.is_ferry().then(|| w.ship_livery(s).key()),
     }))
 }
 

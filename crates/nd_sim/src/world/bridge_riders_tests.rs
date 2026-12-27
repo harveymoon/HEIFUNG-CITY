@@ -9,9 +9,9 @@ use super::*;
 use crate::citizens::TravelMode;
 use crate::junctions::CrossingUpgrade;
 use crate::walk::CrossingKind;
-use crate::world::test_util::{rect as square, run};
+use crate::world::test_util::{inside_each_other, more_people, rect as square, run};
 
-fn flat() -> World {
+pub(super) fn flat() -> World {
     World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
 }
 
@@ -352,4 +352,171 @@ fn a_rider_turning_onto_a_bridged_street_stays_on_the_road() {
             }
         }
     }
+}
+
+/// The avenue with a footbridge for a path that goes over it at x = 0 and on
+/// both ways, and people to ride there.
+pub(super) fn bridged_path() -> World {
+    let mut w = flat();
+    w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 2, 2);
+    w.add_path(&[Vec2::new(0.0, 160.0), Vec2::new(0.0, 0.0)]);
+    w.add_path(&[Vec2::new(0.0, 0.0), Vec2::new(0.0, -160.0)]);
+    people(&mut w);
+    let cr = w.walk.crossings.iter().position(|c| c.kind == CrossingKind::Zebra && c.mid.distance(Vec2::ZERO) < 3.0).expect("the path's zebra") as u32;
+    w.economy.treasury = 1.0e6;
+    w.set_crossing_upgrade(cr, CrossingUpgrade::Footbridge).unwrap();
+    w
+}
+
+/// The ride from the road node at `a` to the one at `b`, over the bridge.
+pub(super) fn ride_over(w: &World, a: Vec2, b: Vec2) -> Vec<Vec2> {
+    let nodes = w.roads.foot_path(node_at(w, a), node_at(w, b)).expect("a way there");
+    let mut path = w.route_path(&nodes, TravelMode::Bike);
+    w.bike_over_footbridges(&mut path);
+    assert!(path.iter().any(|&p| w.walk.level_at_node(p) > 3.0), "over the bridge: {path:?}");
+    path
+}
+
+/// [r45-crowd] A rush of riders over one footbridge, both ways at once: they
+/// wheel their bikes up, over and down past each other, hardly ever one
+/// inside another, and all of them get away. (At the feet of DC2's stairs
+/// those coming down and those turning back under the flight stood in each
+/// other's way for good, 930 of them.)
+#[test]
+fn a_rush_of_riders_both_ways_over_a_footbridge_gets_away() {
+    let mut w = bridged_path();
+    let ways = [Vec2::new(0.0, 160.0), Vec2::new(0.0, -160.0)].map(|a| ride_over(&w, a, -a));
+    let ids = more_people(&mut w, 60);
+    for (k, &id) in ids.iter().enumerate() {
+        let way = &ways[k % 2];
+        let d = (way[1] - way[0]).normalize();
+        let mut path = way.clone();
+        path[0] += d * (crate::standing::BIKE_REACH * 1.5 * (k / 2) as f32);
+        set_off(&mut w, id, TravelMode::Bike, path);
+        w.citizens[id].next_decision_tick = u64::MAX;
+    }
+    let (mut ticks, mut under_way, mut stacked) = (0, 0, 0);
+    while ids.iter().any(|&id| w.citizens[id].activity.is_traveling()) {
+        run(&mut w, 1);
+        ticks += 1;
+        under_way += ids.iter().filter(|&&id| w.citizens[id].activity.is_traveling()).count();
+        stacked += inside_each_other(&w, &ids);
+        assert!(ticks < 150, "still under way: {:?}", ids.iter().filter(|&&id| w.citizens[id].activity.is_traveling()).map(|&id| w.citizens[id].pos).collect::<Vec<_>>());
+    }
+    // (Beside the foot of the stairs there is a strip of sidewalk one bike wide:
+    // thirty of them at once are close there for a minute.)
+    assert!(stacked * 40 < under_way, "{stacked} pairs inside each other in {under_way} rider-minutes");
+}
+
+/// [r45-crowd] Over a footbridge a rider walks the bike up the stairs, over the
+/// deck and down again, and rides along the sidewalk to them and on from them.
+/// (At a walk there too, a ride over the island's city took a minute and a half
+/// longer.)
+#[test]
+fn a_rider_walks_the_bike_only_on_the_stairs_and_the_deck() {
+    let mut w = bridged_path();
+    w.add_road(&[Vec2::new(150.0, -100.0), Vec2::new(150.0, 100.0)], 1, 1);
+    run(&mut w, 1);
+    let way = ride_over(&w, Vec2::new(0.0, -160.0), Vec2::new(300.0, 0.0));
+    let me = more_people(&mut w, 1)[0];
+    set_off(&mut w, me, TravelMode::Bike, way.clone());
+    w.citizens[me].next_decision_tick = u64::MAX;
+    let (walk, pace) = (w.config.walk_speed, w.config.bike_speed);
+    let raised = |w: &World, k: usize| k > 0 && w.leg_raised(way[k - 1], way[k]);
+    let on_the_sidewalk = |w: &World, k: usize| k > 0 && !raised(w, k) && w.leg_on_walk_graph(way[k - 1], way[k]);
+    let at = |w: &World| match &w.citizens[me].activity {
+        Activity::Traveling { idx, .. } => Some(*idx),
+        _ => None,
+    };
+    let (mut up, mut along) = (0, 0.0f32);
+    let mut was = at(&w).unwrap();
+    for _ in 0..200 {
+        run(&mut w, 1);
+        let Some(k) = at(&w) else { break };
+        let moved = w.citizens[me].pos.distance(w.citizens[me].prev_pos);
+        if raised(&w, was) && raised(&w, k) {
+            assert!(moved <= walk + 0.01 && w.wheeling_bike(me), "{moved:.1} m in a minute up there");
+            up += 1;
+        } else if on_the_sidewalk(&w, was) || on_the_sidewalk(&w, k) {
+            along = along.max(moved);
+            assert!(w.wheeling_bike(me) == (moved <= walk * 1.4) || raised(&w, k), "{moved:.1} m in a minute");
+        }
+        was = k;
+    }
+    assert!(up > 3, "over the bridge: {up} minutes");
+    assert!(along > 2.0 * walk && along <= pace + 0.01, "along the sidewalk {along:.1} m in a minute");
+}
+
+/// [r45-crowd] A visitor on a footbridge takes up room up on its deck, not in
+/// the street under it.
+#[test]
+fn a_visitor_on_a_footbridge_takes_up_no_room_in_the_street() {
+    let mut w = bridged_path();
+    let path = ride_over(&w, Vec2::new(0.0, 160.0), Vec2::new(0.0, -160.0));
+    let up = |w: &World, k: usize| w.walk.level_at_node(path[k]) > 3.0;
+    let step = (1..path.len()).find(|&k| up(&w, k - 1) && up(&w, k)).expect("a deck");
+    let pos = path[step - 1].lerp(path[step], 0.3);
+    let id = w.tourism.tourists.insert(crate::tourism::Tourist {
+        seed: 11,
+        age: 35,
+        class: crate::buildings::Tier::Mid,
+        pos,
+        prev_pos: pos,
+        heading: 0.0,
+        prev_heading: 0.0,
+        hotel: Default::default(),
+        via: crate::tourism::Arrival::Road,
+        port: None,
+        arrived_tick: 0,
+        leave_day: 9,
+        money: 300.0,
+        spent: 0.0,
+        state: crate::tourism::TouristState::Walking { goal: crate::tourism::Goal::Sight(crate::tourism::AttractionKind::Zoo), path: path.clone(), step },
+        next_tick: u64::MAX,
+        sights: 0,
+        commuter: None,
+        passed: 0,
+    });
+    w.move_tourists();
+    let at = w.tourism.tourists[id].pos;
+    let level = w.level_over_ground(TravelMode::Walk, &path, step, at);
+    assert!(level > 3.0, "still up on the deck: {level:.1}");
+    let clear = |level: f32| w.peds.room.clearance(crate::standing::When::End, at, level, 0, 1.0);
+    assert!(clear(level) < 0.1, "the visitor takes up room on the deck: {:.2}", clear(level));
+    assert!(clear(0.0) >= 1.0, "nobody is in the street under it: {:.2}", clear(0.0));
+}
+
+/// [r45-crowd] A ride along the avenue leaves it beside the foot of the
+/// stairs it goes up by, when it passes there, and joins it beside the foot
+/// it comes down by: it never goes on to the crossing and back again.
+#[test]
+fn a_ride_along_the_street_leaves_it_beside_the_stairs() {
+    let w = bridged_path();
+    let f = &w.walk.footbridges[0];
+    let mut seen = 0;
+    for side in [160.0, -160.0] {
+        for end in [300.0, -300.0] {
+            let (path_end, street_end) = (Vec2::new(0.0, side), Vec2::new(end, 0.0));
+            for (a, b) in [(street_end, path_end), (path_end, street_end)] {
+                let nodes = w.roads.foot_path(node_at(&w, a), node_at(&w, b)).expect("a way there");
+                let mut ride = w.route_path(&nodes, TravelMode::Bike);
+                w.bike_over_footbridges(&mut ride);
+                // The stretch of it along the avenue, and the foot it takes.
+                if !ride.iter().any(|p| f.foot.iter().any(|q| q.distance(*p) < 0.01)) {
+                    continue;
+                }
+                if a == street_end {
+                    ride.reverse();
+                }
+                let down = ride.iter().rposition(|&p| w.walk.level_at_node(p) > 0.0).unwrap();
+                if ride[down + 1].x * end < 0.0 || ride[down].x.abs() > 60.0 {
+                    continue;
+                }
+                seen += 1;
+                let on = &ride[down + 1..];
+                assert!(on.windows(2).all(|l| (l[1].x - l[0].x) * end.signum() > -0.5), "from the stairs' foot on, never back: {on:?}");
+            }
+        }
+    }
+    assert!(seen >= 2, "rides that pass a stairs' foot: {seen}");
 }

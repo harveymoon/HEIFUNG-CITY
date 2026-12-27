@@ -1,6 +1,7 @@
 //! `status`, `memory` and the clock.
 
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
+use bevy::render::diagnostic::MeshAllocatorDiagnosticPlugin as OnCard;
 use serde_json::{json, Value};
 
 use super::ctx::Ctx;
@@ -20,9 +21,11 @@ pub(super) fn memory_json(ctx: &Ctx) -> Value {
     let heap = crate::memory::heap();
     let mb = |n: usize| round(n as f32 / 1_048_576.0);
     let w = &ctx.sim.world;
+    let card = |path| ctx.diagnostics.get(path).and_then(|d| d.value()).unwrap_or(0.0) as usize;
     json!({
         "working_set_mb": mb(ws), "peak_working_set_mb": mb(peak_ws), "commit_mb": mb(commit),
         "heap": { "note": "with the heap-count feature only", "live_mb": mb(heap.0), "peak_mb": mb(heap.1), "biggest_block_mb": mb(heap.2) },
+        "meshes_on_card": { "mb": mb(card(OnCard::slabs_size_diagnostic_path())), "blocks": card(OnCard::slabs_diagnostic_path()), "count": card(OnCard::allocations_diagnostic_path()) },
         "meshes": ctx.meshes.len(), "materials": ctx.materials.len(), "images": ctx.images.len(), "entities": ctx.entities.iter().count(),
         "render": { "building_entities": ctx.stats.building_entities, "people_meshes": ctx.stats.people_meshes },
         "world": { "citizens": w.citizens.len(), "buildings": w.buildings.len(), "cars": w.traffic.cars.len(), "lots": w.lots.len(), "day": w.clock.day() },
@@ -97,10 +100,12 @@ pub(super) fn status(ctx: &Ctx) -> Value {
     let k = ctx.stats.building_drawn;
     v["render"]["far"] = json!({ "cells": f[0], "meshes": f[1], "triangles": f[2] });
     v["render"]["building_drawn"] = json!({ "near_base": k[0], "far": k[1], "glow": k[2], "detail": k[3], "other": k[4] });
-    // [r17-cars] Vehicle models drawn last frame (near detail step, far and
-    // near entities, their triangles, distinct meshes).
+    // [r17-cars] Vehicle models drawn last frame (far and near entities,
+    // their triangles, distinct meshes; [r45-cars] vehicles beside the
+    // camera drawn as the closest model, and their bodies' triangles;
+    // [r45-polish] looks with their near model on the graphics card).
     let vs = ctx.stats.vehicles;
-    v["render"]["vehicles"] = json!({ "step": vs.step, "far": vs.far, "near": vs.near, "far_triangles": vs.far_triangles, "near_triangles": vs.near_triangles, "triangles": vs.far_triangles + vs.near_triangles, "meshes": vs.meshes });
+    v["render"]["vehicles"] = json!({ "close": vs.close, "close_triangles": vs.close_triangles, "far": vs.far, "near": vs.near, "far_triangles": vs.far_triangles, "near_triangles": vs.near_triangles, "triangles": vs.far_triangles + vs.near_triangles, "meshes": vs.meshes, "looks": vs.looks });
     // [r7-sim-thread] The sim thread.
     {
         let c = &sim.world;
@@ -153,13 +158,16 @@ pub(super) fn status(ctx: &Ctx) -> Value {
     // [r34-wild] Rock formations.
     v["render"]["rocks"] = json!({ "formations": st.rocks[0], "pieces": st.rocks[1], "far_pieces": st.rocks[2], "tiles": st.rocks[3], "placements": st.rock_runs[0], "scans": st.rock_runs[1], "kinds": st.rock_kinds.iter().map(|(k, n)| (k.clone(), json!(n))).collect::<serde_json::Map<String, serde_json::Value>>(), "samples": st.rock_samples.iter().map(|(k, p)| json!({ "kind": k, "at": p })).collect::<Vec<_>>() });
     // [r19-wild] Forests and wild animals.
-    v["render"]["forest"] = json!({ "plants": st.forest[0], "near_triangles": st.forest[1], "far_triangles": st.forest[2], "tiles": st.forest[3], "animals": st.wildlife, "drawn": { "forest_meshes": st.nature_drawn[0], "forest_triangles": st.nature_drawn[1], "animal_meshes": st.nature_drawn[2], "animal_triangles": st.nature_drawn[3] }, "undergrowth": { "clumps": st.undergrowth[0], "triangles": st.undergrowth[1] } });
+    v["render"]["forest"] = json!({ "plants": st.forest[0], "tiles": st.forest[1], "animals": st.wildlife, "drawn": { "animal_meshes": st.animals_drawn[0], "animal_triangles": st.animals_drawn[1] }, "undergrowth": { "clumps": st.undergrowth[0], "triangles": st.undergrowth[1] } });
+    // [r46-trees] Every plant of the city.
+    let p = st.plants;
+    v["render"]["plants"] = json!({ "groves": p.groves, "plants": p.plants, "near": p.near, "drawn": { "meshes": p.drawn, "triangles": p.triangles }, "models": st.tree_book.0, "pages": st.tree_book.1, "megabytes": round(st.tree_book.2) });
     // [r18-power] The outage icons drawn last frame.
     v["render"]["outage_icons"] = crate::ui::power_alert::icons_json();
     // [r24-cursor] The one box beside the pointer last frame: its source,
     // priority, title, lines and how many systems asked to show one.
     v["render"]["cursor_info"] = crate::ui::cursor_info::shown_json();
-    v["render"]["people"] = json!({ "meshes": st.people_meshes, "mesh_cap": crate::render::PEOPLE_MESH_CAP, "visible": st.people_visible, "distinct_looks_visible": st.people_looks_visible, "built_total": st.people_built, "borrowed": st.people_borrowed, "materials": 1, "near": { "drawn": st.people_near, "triangles": st.people_near_tris, "lent": st.people_near_lent, "meshes": st.people_near_meshes, "built_total": st.people_near_built } });
+    v["render"]["people"] = json!({ "meshes": st.people_meshes, "mesh_cap": crate::render::PEOPLE_MESH_CAP, "visible": st.people_visible, "distinct_looks_visible": st.people_looks_visible, "built_total": st.people_built, "borrowed": st.people_borrowed, "materials": 1, "near": { "drawn": st.people_near, "closest": st.people_closest, "triangles": st.people_near_tris, "lent": st.people_near_lent, "meshes": st.people_near_meshes, "built_total": st.people_near_built } });
     // The full alerts scan on every poll. Not cached: nothing cheap says
     // the world is unchanged (`step_sim` and other per-frame systems take
     // `Sim` mutably every frame, paused or not, so Bevy's change ticks

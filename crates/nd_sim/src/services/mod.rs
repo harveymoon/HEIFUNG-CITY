@@ -186,12 +186,14 @@ pub const PACK_UP_TICKS: u64 = 3;
 pub const SECOND_ALARM: f32 = 0.6;
 /// [fire-scene] Where an engine pulls up: at least this far (m) from the
 /// junctions at either end of the street, and this far behind the first
-/// engine for a second.
+/// engine, middle to middle, for a second (so there are four meters between
+/// them: the crew has to get at the lockers and the steps at the back).
 pub const SCENE_JUNCTION_CLEAR: f32 = 18.0;
-pub const SECOND_ENGINE_GAP: f32 = 11.0;
-/// [fire-scene] An engine's half length and half width, for where it
-/// stands at the kerb and what traffic steers round.
-pub const ENGINE_HALF: (f32, f32) = (4.1, 1.4);
+pub const SECOND_ENGINE_GAP: f32 = 14.0;
+/// [fire-scene] An engine's half length and half width (it is drawn 10 m
+/// long, 2.5 m wide), for where it stands at the kerb and what traffic steers
+/// around.
+pub const ENGINE_HALF: (f32, f32) = (5.0, 1.3);
 /// A kind counts as saturated while it has no unit free; the report raises
 /// an alert after this many saturated minutes in a day.
 pub const SATURATED_ALERT_MIN: u32 = 60;

@@ -105,7 +105,7 @@ pub fn sync_shell(
             ..default()
         });
         let mesh = meshes.add(shell_mesh(&poly, base, top));
-        let e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat.clone()), Transform::IDENTITY, NotShadowCaster, Name::new("selection shell"))).id();
+        let e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat.clone()), Transform::IDENTITY, NotShadowCaster, crate::render::depth::surface_mark(), Name::new("selection shell"))).id();
         shell.ent = Some((e, mat));
         shell.key = Some(key);
     }

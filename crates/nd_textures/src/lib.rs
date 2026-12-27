@@ -15,7 +15,9 @@
 //! materials are made in `nd_app`'s `render/materials.rs`. The CC0 credits
 //! are `assets/textures/CREDITS.md`.
 
+mod encode;
 mod sets;
+pub use encode::{encode_bc3, encode_bc5};
 pub use sets::SETS;
 
 /// One texture set as embedded.
@@ -78,6 +80,16 @@ pub fn level_bytes(format: Format, w: u32, h: u32) -> usize {
 
 /// Read a DDS with the DX10 header (BC1, BC1 sRGB or BC5).
 pub fn parse(bytes: &[u8]) -> Result<Dds<'_>, String> {
+    let (dds, rest) = first(bytes)?;
+    if !rest.is_empty() {
+        return Err(format!("{} bytes of data, want {}", dds.data.len() + rest.len(), dds.data.len()));
+    }
+    Ok(dds)
+}
+
+/// [r45-fire] The first DDS of several, one after the other, and what follows
+/// it.
+pub fn first(bytes: &[u8]) -> Result<(Dds<'_>, &[u8]), String> {
     if bytes.len() < 148 || &bytes[..4] != b"DDS " || &bytes[84..88] != b"DX10" {
         return Err("not a DX10 DDS".into());
     }
@@ -92,10 +104,10 @@ pub fn parse(bytes: &[u8]) -> Result<Dds<'_>, String> {
     };
     let data = &bytes[148..];
     let want: usize = (0..mips).map(|m| level_bytes(format, (width >> m).max(1), (height >> m).max(1))).sum();
-    if data.len() != want {
+    let Some((data, rest)) = data.split_at_checked(want) else {
         return Err(format!("{} bytes of data, want {want}", data.len()));
-    }
-    Ok(Dds { width, height, mips, format, data })
+    };
+    Ok((Dds { width, height, mips, format, data }, rest))
 }
 
 /// Decode block-compressed data to RGBA8 (for a GPU without BC support):

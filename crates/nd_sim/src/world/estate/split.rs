@@ -50,7 +50,7 @@ impl World {
             && !b.is_tenant()
             && b.notice_until.is_none()
             && b.redev_offer.is_none()
-            && b.plot.form.is_none_or(|f| !f.owner_occupied() && f != Form::Tower && f != Form::MegaBlock && f != Form::PodiumTower)
+            && b.plot.form.is_none_or(|f| !f.owner_occupied() && f != Form::Tower && f != Form::MegaBlock && f != Form::PodiumTower && !f.is_housing())
             && b.plot.tower.is_none()
             && b.plot.megablock.is_none()
     }

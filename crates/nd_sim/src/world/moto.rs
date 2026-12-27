@@ -228,7 +228,7 @@ impl World {
                     if there || (c.entering && c.pos.distance(p.meet) < 30.0) {
                         r.riding = true;
                         if !c.entering {
-                            self.traffic.pull_in(r.car, 1.0e6);
+                            self.traffic.pull_in_queued(r.car, 1.0e6);
                         }
                     }
                 }

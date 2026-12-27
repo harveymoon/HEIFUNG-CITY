@@ -33,15 +33,12 @@ pub fn pencil_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     };
     let podium_h = podium_floors as f32 * fh;
     // [r4-style] The Hong Kong detail (buildings/hk.rs) draws from its own
-    // stream: `rng` runs as it always has, so the tower, its windows and
-    // its signs stand where they did.
+    // stream.
     let mut d = hk::stream(c);
     let podium_col = mul(pick(rng, &pal.concrete), 0.85);
     // Podium over the whole footprint: shops at the street, signs over them.
     extrude(g, f, Concrete, poly, 0.0, podium_h, podium_col);
-    // The plain shopfront is drawn into nothing so `rng` runs on as
-    // before; the Hong Kong shops take its place, under a deep ledge.
-    c.signs.dry(|| storefront(&mut Geometry::default(), c, rng, &front, 0.0, fh));
+    // Hong Kong shops, under a deep ledge.
     hk::shops(g, c, &mut d, &front, 0.0, fh);
     let ledge_depth = 1.6;
     let ledge_col = mul(podium_col, 0.9 - 0.2 * c.wear);
@@ -810,7 +807,7 @@ pub fn glass_castle(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // Reflecting pool in front of the crystals, lamps along the drive.
     let pool_c = front.at(-front.len * 0.22, -6.0);
     if poly_inside(c, &rect(pool_c.x, pool_c.y, 3.4, 1.9)) && !placed.iter().any(|(p, _, r)| p.distance(pool_c) < r + 3.5) {
-        pool(g, c, pool_c.x, pool_c.y, 6.0, 3.2);
+        mirror_pool(g, c, pool_c.x, pool_c.y, 6.0, 3.2, 0.5);
     }
     for k in 0..2 {
         lamp_post_in(g, c, front.at((k as f32 - 0.5) * gate_w * 1.6, -3.5), 3.0, pal.lamp);

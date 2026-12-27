@@ -11,7 +11,7 @@
 use crate::surface::Surface;
 
 /// The texture set a surface wears (a folder under `assets/textures/`), or
-/// `None` for the unlit ones (glow and road paint).
+/// `None` for light.
 pub fn texture_set(s: Surface) -> Option<&'static str> {
     use Surface::*;
     Some(match s {
@@ -27,12 +27,13 @@ pub fn texture_set(s: Surface) -> Option<&'static str> {
         Glass => "glazing",
         Wood => "planks",
         Tarp | Net => "tarp",
-        Asphalt => "asphalt",
+        // [r45-crew] Paint has the grain of the road under it.
+        Asphalt | Paint => "asphalt",
         Paving => "paving_slabs",
         Dirt => "dirt",
         Foliage => "leaves",
         Matte => "painted_metal",
-        Glow | Paint => return None,
+        Glow => return None,
         WornConcrete => "concrete_dirty",
         WornPlaster => "plaster_damaged",
         WornBrick => "brick_old",
@@ -78,7 +79,7 @@ pub fn anti_tiling(s: Surface) -> (f32, f32) {
         Dirt | Soil | Mulch | Gravel | Sand => (0.4, 0.4),
         Foliage => (0.4, 0.34),
         Lawn => (0.35, 0.4),
-        Asphalt => (0.3, 0.22),
+        Asphalt | Paint => (0.3, 0.22),
         WornAsphalt => (0.25, 0.22),
         Paving | WornPaving | Pavers => (0.0, 0.18),
         Concrete | WornConcrete => (0.2, 0.14),
@@ -95,7 +96,7 @@ pub fn anti_tiling(s: Surface) -> (f32, f32) {
         Siding => (0.0, 0.06),
         Tactile => (0.0, 0.1),
         Matte | Trim => (0.0, 0.04),
-        Glass | Glow | Paint => (0.0, 0.0),
+        Glass | Glow => (0.0, 0.0),
         // [r36-trees] Atlas UVs must not warp; bark a little macro.
         Leaves => (0.0, 0.0),
         Bark => (0.0, 0.08),
@@ -158,6 +159,19 @@ mod tests {
         }
         for name in GROUND_SETS {
             assert!(dir.join(name).join("albedo.dds").exists(), "ground set {name} missing");
+        }
+    }
+
+    /// [r45-crew] Nothing dry underfoot shines, however old it is: the sun lay
+    /// white on worn asphalt while the new asphalt beside it stayed dark.
+    #[test]
+    fn a_dry_street_is_dull() {
+        for s in [Surface::Asphalt, Surface::WornAsphalt, Surface::Paving, Surface::WornPaving, Surface::Pavers, Surface::Concrete, Surface::WornConcrete] {
+            let set = nd_textures::get(texture_set(s).expect("a set")).expect("in the list");
+            // The last mip is the whole picture's mean; green is the roughness.
+            let texels = nd_textures::decode_rgba8(&nd_textures::parse(set.orm).expect("a picture"));
+            let rough = texels[texels.len() - 3] as f32 / 255.0 * s.roughness_scale();
+            assert!((0.7..1.0).contains(&rough), "{s:?}: {rough:.2}");
         }
     }
 

@@ -184,6 +184,20 @@ pub fn sample_heights(points: &[Vec2], spacing: f32) -> Vec<Vec2> {
 }
 
 impl RoadNetwork {
+    /// [r45-raised] The streets that leave (or join) a highway at `n`, a node
+    /// its carriageway runs through: slip roads, as a rule. None anywhere else.
+    pub fn off_highway(&self, n: NodeId) -> impl Iterator<Item = SegmentId> + '_ {
+        let through = self.streets_at(n).filter(|&s| self.segment(s).is_highway()).count() == 2;
+        self.streets_at(n).filter(move |&s| through && !self.segment(s).is_highway())
+    }
+
+    /// The ramp of a highway's merge or diverge at `n`: the one street that
+    /// leaves it there (`off_highway`).
+    pub fn gore_ramp(&self, n: NodeId) -> Option<SegmentId> {
+        let mut off = self.off_highway(n);
+        off.next().filter(|_| off.next().is_none())
+    }
+
     /// Set the derived flags of every piece: `ring` for the pieces of a
     /// roundabout, `ramp` for highway slip roads. A slip road is found from
     /// the highway outwards: a one-way street (not a ring, not a highway)

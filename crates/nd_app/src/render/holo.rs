@@ -29,12 +29,12 @@ pub struct GhostRoadTag;
 
 /// The Road tool's road being drawn.
 #[derive(Component, Clone)]
-#[require(depth::Shown = depth::both())]
+#[require(depth::Shown = depth::mark())]
 pub struct DrawHoloTag;
 
 /// Pending projects' roads.
 #[derive(Component, Clone)]
-#[require(depth::Shown = depth::both())]
+#[require(depth::Shown = depth::mark())]
 pub struct PlanHoloTag;
 
 const WARN_TINT: [f32; 3] = [1.6, 0.25, 0.2];
@@ -51,7 +51,7 @@ fn drawn_road(tools: &ToolState, sim: &Sim, cursor: Option<SVec2>) -> Option<(Ve
     // [fix/roads-tools] The circle round the centre clicked, to the pointer.
     if tools.circle && !tools.interchange && tools.kind != RoadKind::Rail {
         let (&center, c) = (tools.points.first()?, tools.cursor_pin.or(cursor)?);
-        let pts = crate::tools::circle_road(center, c);
+        let pts = crate::tools::circle_road(center, c, tools.way_spec());
         let levels = vec![tools.elevation; pts.len()];
         return Some((pts, levels));
     }
@@ -130,32 +130,18 @@ fn hologram_line(w: &World, pal: &nd_procgen::Palette, laid: &nd_sim::LaidPrevie
     // building was this estimate drawn on top of the true outlines).
     let estimate = if takes { w.road_takes(pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, car_only)) } else { Vec::new() };
     for lot in estimate {
-        let Some(l) = w.lots.get(lot) else { continue };
-        let y = w.lot_pad(lot) + 0.35;
-        let mut outline = l.polygon.clone();
-        if let Some(&first) = l.polygon.first() { outline.push(first); }
-        red.ground_polygon(&l.polygon, y, [WARN_TINT[0] * 0.25, WARN_TINT[1] * 0.25, WARN_TINT[2] * 0.25, 1.0]);
-        red.ground_strip(&outline, 0.7, y + 0.02, [WARN_TINT[0], WARN_TINT[1], WARN_TINT[2], 1.0]);
+        mark_lot(w, lot, &mut red, Some(WARN_TINT.map(|c| c * 0.25)), WARN_TINT, 0.7);
     }
     // The city's own structures in the way: implementing is refused until
     // the road is moved (`World::try_implement`), so they get a wide,
     // bright border that cannot be mistaken for an ordinary buy-out.
     for bid in w.structures_in_way(pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, car_only)) {
         let Some(lot) = w.buildings.get(bid).map(|b| b.lot) else { continue };
-        let Some(l) = w.lots.get(lot) else { continue };
-        let y = w.lot_pad(lot) + 0.45;
-        let mut outline = l.polygon.clone();
-        if let Some(&first) = l.polygon.first() { outline.push(first); }
-        red.ground_strip(&outline, 2.4, y, [WARN_TINT[0] * 2.0, WARN_TINT[1] * 1.5, WARN_TINT[2] * 1.5, 1.0]);
+        mark_lot(w, lot, &mut red, None, [WARN_TINT[0] * 2.0, WARN_TINT[1] * 1.5, WARN_TINT[2] * 1.5], 2.4);
     }
     // [tools] Buildings a column would buy out, and where the column goes.
     for (lot, _) in &plan.buyouts {
-        let Some(l) = w.lots.get(*lot) else { continue };
-        let y = w.lot_pad(*lot) + 0.4;
-        let mut outline = l.polygon.clone();
-        if let Some(&first) = l.polygon.first() { outline.push(first); }
-        red.ground_polygon(&l.polygon, y, [PILLAR_TINT[0] * 0.3, PILLAR_TINT[1] * 0.3, PILLAR_TINT[2] * 0.3, 1.0]);
-        red.ground_strip(&outline, 1.6, y + 0.02, [PILLAR_TINT[0], PILLAR_TINT[1], PILLAR_TINT[2], 1.0]);
+        mark_lot(w, *lot, &mut red, Some(PILLAR_TINT.map(|c| c * 0.3)), PILLAR_TINT, 1.6);
     }
     for p in &plan.pillars {
         let on_building = plan.buyouts.iter().any(|(lot, _)| w.lots.get(*lot).is_some_and(|l| l.contains(p.at) || nd_sim::geom::distance_to_outline(p.at, &l.polygon) < nd_sim::pillars::PILLAR_RADIUS));
@@ -243,6 +229,18 @@ fn water_troubles(w: &World, tools: &ToolState) -> Vec<(SVec2, String)> {
     drawn.into_iter().chain(planned).collect()
 }
 
+/// A lot marked on its floor: washed over (or not), and a border `wide` meters
+/// wide around it.
+fn mark_lot(w: &World, lot: nd_sim::LotId, red: &mut MeshData, wash: Option<[f32; 3]>, border: [f32; 3], wide: f32) {
+    super::lots::draw_over_lot(w, lot, red, 0.36, |m, l| {
+        let outline: Vec<_> = l.polygon.iter().chain(l.polygon.first()).copied().collect();
+        if let Some([r, g, b]) = wash {
+            m.ground_polygon(&l.polygon, 0.0, [r, g, b, 1.0]);
+        }
+        m.ground_strip(&outline, wide, 0.04, [border[0], border[1], border[2], 1.0]);
+    });
+}
+
 /// [tools] A city structure the active project would take: its lot
 /// outlined in a wide red border (also for one the rebuild loses, which no
 /// per-road hologram shows), the stretch of the road that takes it red on
@@ -250,13 +248,7 @@ fn water_troubles(w: &World, tools: &ToolState) -> Vec<(SVec2, String)> {
 fn blocker_marks(w: &World, k: &nd_sim::Blocker, red: &mut MeshData) {
     let bright = [WARN_TINT[0] * 2.0, WARN_TINT[1] * 1.5, WARN_TINT[2] * 1.5, 1.0];
     if let Some(lot) = w.buildings.get(k.building).map(|b| b.lot) {
-        if let Some(l) = w.lots.get(lot) {
-            let y = w.lot_pad(lot) + 0.45;
-            let mut outline = l.polygon.clone();
-            if let Some(&first) = l.polygon.first() { outline.push(first); }
-            red.ground_polygon(&l.polygon, y - 0.05, [WARN_TINT[0] * 0.3, WARN_TINT[1] * 0.3, WARN_TINT[2] * 0.3, 1.0]);
-            red.ground_strip(&outline, 2.4, y, bright);
-        }
+        mark_lot(w, lot, red, Some(WARN_TINT.map(|c| c * 0.3)), [bright[0], bright[1], bright[2]], 2.4);
     }
     // The road's stretch over it (or its nearest point): a red band.
     let (a, b) = if k.a.distance(k.b) < 2.0 {
@@ -378,8 +370,7 @@ pub fn sync_draw_hologram(
         for l in levels {
             l.to_bits().hash(&mut h);
         }
-        // [AR3] Hard corners too: its toggle redraws (and the grade warnings follow).
-        (tools.lanes_fwd, tools.lanes_bwd, tools.single_track, format!("{:?}", tools.kind), tools.curved, tools.circle, tools.hard_corners, w.plan_version, w.roads.version).hash(&mut h);
+        (tools.lanes_fwd, tools.lanes_bwd, tools.single_track, format!("{:?}", tools.kind), tools.curved, tools.circle, w.plan_version, w.roads.version).hash(&mut h);
         // [r22-hills] Topology aware: the way up found (a moment after the
         // pointer rests) redraws the hologram as that road.
         tools.topology.hash(&mut h);
@@ -471,16 +462,14 @@ pub fn sync_draw_hologram(
         tools.hill_tunnel = None;
     }
     // [r30-roads] The road as Enter lays it (`World::plan_road`): a path
-    // over the highway or up at its portals, sharp bends rounded (flag 32),
-    // a curve sampled, judged by the same rules. [r22-hills] Topology
-    // aware: the way up found, winding up the hill with its hairpins (laid
-    // as found, not rounded).
+    // over the highway or up at its portals, corners in curves (flag 32), a
+    // curve sampled, judged by the same rules. [r22-hills] Topology aware:
+    // the way up found, winding up the hill.
     let topology = topology_way(&tools).map(|r| (r.points.clone(), r.levels.clone()));
     let req = match &topology {
         Some((p, l)) => {
             let mut q = tools.draw_request(p, l);
             q.snapped.clear();
-            q.as_found = true;
             q
         }
         None => tools.draw_request(&ctrl, &ctrl_levels),
@@ -533,7 +522,8 @@ pub fn point_level_labels(mut contexts: bevy_egui::EguiContexts, sim: Res<Sim>, 
             ids.dedup();
             for id in ids {
                 let Some(g) = plan.gestures.get(&id).filter(|g| g.is_road()) else { continue };
-                for (i, &p) in g.points().iter().enumerate() {
+                let grips = g.grips();
+                for (i, &p) in g.points().iter().enumerate().filter(|(i, _)| grips[*i] == *i) {
                     let hot = picked.as_ref().is_some_and(|j| j.at.distance(p) < 1.0);
                     if !marks.iter().any(|m| m.0.distance(p) < 0.5) {
                         marks.push((p, g.level(i), hot));
@@ -584,14 +574,14 @@ pub(crate) fn topology_way(tools: &ToolState) -> Option<&nd_sim::HillRoute> {
 
 /// [r19-hills] The way up the hill offered for the road being drawn.
 #[derive(Component, Clone)]
-#[require(depth::Shown = depth::both())]
+#[require(depth::Shown = depth::mark())]
 pub struct HillHoloTag;
 
 /// [r19-hills] When the road being drawn has legs too steep for its kind,
 /// look for a way up the hill (`World::hill_route_along`) and a tunnel
-/// through it (`World::hill_tunnel`) once the pointer has rested a moment
-/// (the search takes a few milliseconds to a few tens), and draw the way
-/// found as a faint hologram beside the road drawn.
+/// through it (`World::hill_tunnel`) once the pointer has rested a moment,
+/// off the frame, and draw the way found as a faint hologram beside the
+/// road drawn.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_hill_offer(
     mut commands: Commands,
@@ -603,6 +593,7 @@ pub fn sync_hill_offer(
     mats: Res<Materials>,
     mut seen: Local<Option<(Option<crate::tools::HillRequest>, u64, f32)>>,
     mut done: Local<Option<(Option<crate::tools::HillRequest>, u64)>>,
+    mut looking: Local<Option<(super::cell_jobs::CellJob<crate::tools::HillOffer>, crate::tools::HillRequest, u64)>>,
     existing: Query<Entity, With<HillHoloTag>>,
 ) {
     let _t = crate::frame_stats::span("sync_hill_offer");
@@ -617,19 +608,27 @@ pub fn sync_hill_offer(
     if !fresh && !assets.palette_changed {
         return;
     }
-    if fresh && key.0.is_some() && !rested {
-        return;
+    if let (true, Some(req)) = (fresh, &key.0) {
+        // One search at a time, for what is asked now; an edit or another road drawn, and
+        // it is looked for again.
+        let found = looking.take_if(|(job, ..)| job.finished()).and_then(|(mut job, of, roads)| job.take().filter(|_| of == *req && roads == key.1));
+        let offer = match found {
+            Some(offer) => offer,
+            None if !rested || looking.is_some() => return,
+            None if super::cell_jobs::off_thread(&sim) => {
+                let of = req.clone();
+                *looking = Some((super::cell_jobs::CellJob::start(sim.world.lend(), move |w, _| Some(of.look(w))), req.clone(), key.1));
+                return;
+            }
+            None => req.look(w),
+        };
+        tools.offer_hill(offer);
     }
     despawn_all(&mut commands, &existing);
     *done = Some(key.clone());
     let Some(req) = key.0 else {
         return;
     };
-    if fresh {
-        tools.hill = w.hill_route_along(&req.points, &req.levels, req.spec());
-        tools.switchback = tools.hill.as_ref().and_then(|h| h.as_ref().ok()).map(|r| r.points.clone());
-        tools.hill_tunnel = if req.points.len() == 2 && req.levels.iter().all(|l| *l == 0.0) { w.hill_tunnel(req.points[0], req.points[1], req.spec()) } else { None };
-    }
     // [r22-hills] Topology aware draws the way up as the road itself
     // (`sync_draw_hologram`), not faint beside it.
     if tools.topology {
@@ -710,12 +709,7 @@ pub fn sync_plan_holograms(
     // road; this catches any other the recut would reshape away).
     for &bid in &check.lost {
         let Some(lot) = w.buildings.get(bid).map(|b| b.lot) else { continue };
-        let Some(l) = w.lots.get(lot) else { continue };
-        let y = w.lot_pad(lot) + 0.36;
-        let mut outline = l.polygon.clone();
-        if let Some(&first) = l.polygon.first() { outline.push(first); }
-        red.ground_polygon(&l.polygon, y, [WARN_TINT[0] * 0.25, WARN_TINT[1] * 0.25, WARN_TINT[2] * 0.25, 1.0]);
-        red.ground_strip(&outline, 0.7, y + 0.02, [WARN_TINT[0], WARN_TINT[1], WARN_TINT[2], 1.0]);
+        mark_lot(w, lot, &mut red, Some(WARN_TINT.map(|c| c * 0.25)), WARN_TINT, 0.7);
     }
     if !all.is_empty() {
         spawn_overlay(&mut commands, &mut meshes, &mats, &all, PlanHoloTag);
@@ -747,6 +741,7 @@ pub fn ghost_centre_lines(tools: Res<ToolState>, sim: Res<Sim>, mut gizmos: Gizm
 /// the Road tool is used at street level, so a tunnel a new road could
 /// join (with a portal ramp) is seen without switching views.
 #[derive(Component)]
+#[require(depth::Shown = depth::surface_mark())]
 pub struct TunnelHintTag;
 
 /// The ribbons' colour (linear, see-through) and their dashed centre line.

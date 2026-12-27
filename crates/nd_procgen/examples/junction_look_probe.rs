@@ -263,9 +263,7 @@ fn main() {
         let mut g = Geometry::default();
         nd_procgen::terrain::bench_verges(&w, &nd_procgen::lot_ground::TerrainProbe::new(&w), &mut g, concrete);
         println!("  bench_verges tris {}", inside(&g));
-        let mut g = Geometry::default();
-        nd_procgen::terrain::viaducts(&w, &mut g, concrete, steel);
-        println!("  viaducts tris {}", inside(&g));
+        println!("  viaducts tris {}", inside(&nd_procgen::terrain::raised_ways(&w)));
         let (walls, caps) = nd_procgen::terrain::retaining_walls(&w, &pal);
         let mut g = Geometry::default();
         g.part(nd_procgen::surface::Surface::Concrete).append(&walls);

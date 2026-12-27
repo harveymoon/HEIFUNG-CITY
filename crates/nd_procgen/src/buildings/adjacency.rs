@@ -20,7 +20,7 @@ use glam::Vec2;
 use nd_sim::buildings::BuildingId;
 use nd_sim::world::World;
 use nd_sim::{LandUse, Tier};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Neighbours further than this (lot centre to lot centre) do not count.
 pub const RADIUS: f32 = 60.0;
@@ -351,7 +351,7 @@ pub struct StyleBook {
 fn role(b: &nd_sim::Building) -> u16 {
     // [land] A McMansion, mansion, mega hotel or museum is its own look.
     if let Some(f) = b.plot.form {
-        return 90 + f as u16;
+        return 20 + f as u16;
     }
     if let Some(s) = b.service {
         return 1000 + nd_sim::ServiceKind::ALL.iter().position(|k| *k == s.kind).unwrap_or(0) as u16;
@@ -442,14 +442,14 @@ impl StyleBook {
         self.entries.retain(|id, _| world.buildings.contains_key(*id));
         // A rooftop pad picks a pad-capable style, so it is part of the key.
         let key_of = |id: BuildingId, b: &nd_sim::Building| Key {
-            seed: b.seed,
+            seed: world.looks_seed(id),
             land_use: b.land_use,
             tier: b.tier,
             floors: b.floors,
             role: role(b),
             rooftop: world.air.has_rooftop(id),
             look: b.look,
-            story: story_of(world, b),
+            story: story_of(world, id),
             hq: world.brand_mark(id).is_some_and(|m| m.role == nd_sim::corp::BrandRole::Headquarters),
             landmark: world.story_landmark_style(id).is_some(),
             annex: b.annex,
@@ -521,21 +521,24 @@ impl StyleBook {
             // under the book's eyes, among today's.
             // One where only the trade is new keeps its neighbors too.
             let key = key_of(id, b);
+            // [r46-estates] The blocks of an estate share one seed for their
+            // looks: styled once, painted once.
+            let seed = key.seed;
             let new_trade = |e: &Entry| e.key == Key { business: e.key.business, ..key };
-            let near = match (self.entries.get(&id), styled_among(world, b.seed)) {
+            let near = match (self.entries.get(&id), styled_among(world, seed)) {
                 (None, Some(kept)) => kept,
                 (Some(e), _) if new_trade(e) => e.neighbours.clone(),
                 _ => around(),
             };
-            world.paintwork.keep_beside(b.seed, near.iter().map(|n| (n.style as u16, n.distance)));
+            world.paintwork.keep_beside(seed, near.iter().map(|n| (n.style as u16, n.distance)));
             let extras = style_extras(world, id, &near);
-            let style = choose_style(lot, b.land_use, b.floors, b.tier, b.seed, rules, &extras);
+            let style = choose_style(lot, b.land_use, b.floors, b.tier, seed, rules, &extras);
             // [r42-look] What it was painted, once and for all; else the coat
             // least like those of the older buildings around it.
             let painted = |style, look, land_use, seed| world.paintwork.of(seed).and_then(|p| coat::painted(style, look, land_use, seed, p));
             let coat = if b.service.is_some() || b.plant.is_some() {
                 None
-            } else if let Some(c) = painted(style, b.look, b.land_use, b.seed) {
+            } else if let Some(c) = painted(style, b.look, b.land_use, seed) {
                 Some(c)
             } else {
                 let coats = coats.get_or_insert_with(|| {
@@ -545,22 +548,32 @@ impl StyleBook {
                     }
                     wider
                 });
-                let mut beside: Vec<Beside> = Vec::new();
-                let (wx, wy) = wide(c);
-                for (other, oc) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (wx + dx, wy + dy))).filter_map(|k| coats.get(&k)).flatten() {
-                    let distance = oc.distance(c);
-                    if *other == id || distance >= coat::SAME_STYLE_REACH || rank(&world.buildings[*other]) >= my_rank {
-                        continue;
-                    }
-                    if let Some((s, k)) = self.entries.get(other).and_then(|e| e.coat.map(|k| (e.style, k))) {
-                        beside.push(Beside { coat: k, akin: coat::akin(s, style), distance });
+                // [r46-estates] An estate is painted as one building: what
+                // stands around any of its blocks counts, the blocks
+                // themselves do not, and another estate counts once, by its
+                // nearest block.
+                let from: Vec<Vec2> = world.housing_of(id).filter(|_| seed != b.seed).map_or_else(|| vec![c], |(_, e, _)| e.blocks.iter().map(|b| b.at).collect());
+                let mut beside: BTreeMap<u64, Beside> = BTreeMap::new();
+                for c in from {
+                    let (wx, wy) = wide(c);
+                    for (other, oc) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (wx + dx, wy + dy))).filter_map(|k| coats.get(&k)).flatten() {
+                        let distance = oc.distance(c);
+                        let whose = world.looks_seed(*other);
+                        if whose == seed || distance >= coat::SAME_STYLE_REACH || rank(&world.buildings[*other]) >= my_rank {
+                            continue;
+                        }
+                        if let Some((s, k)) = self.entries.get(other).and_then(|e| e.coat.map(|k| (e.style, k))) {
+                            let b = beside.entry(whose).or_insert(Beside { coat: k, akin: coat::akin(s, style), distance });
+                            b.distance = b.distance.min(distance);
+                        }
                     }
                 }
+                let mut beside: Vec<Beside> = beside.into_values().collect();
                 beside.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-                coat::pick(style, b.look, b.land_use, b.tier, b.seed, &beside)
+                coat::pick(style, b.look, b.land_use, b.tier, seed, &beside)
             };
             if let Some(c) = &coat {
-                world.paintwork.keep(b.seed, c.paint);
+                world.paintwork.keep(seed, c.paint);
             }
             let coming_down = b.demolition.as_ref().filter(|d| d.seed != b.seed).map(|d| {
                 let neighbors = styled_among(world, d.seed).unwrap_or_else(|| near.clone());
@@ -570,7 +583,7 @@ impl StyleBook {
             self.entries.insert(id, Entry { key, style, neighbours: near, coat, coming_down });
         }
         // [r42-look] The city keeps the paint of what stands.
-        let stands: std::collections::HashSet<u64> = world.buildings.values().flat_map(|b| [Some(b.seed), b.demolition.as_ref().map(|d| d.seed)]).flatten().collect();
+        let stands: std::collections::HashSet<u64> = world.buildings.iter().flat_map(|(id, b)| [Some(world.looks_seed(id)), b.demolition.as_ref().map(|d| d.seed)]).flatten().collect();
         world.paintwork.retain(|seed| stands.contains(&seed));
     }
 }
@@ -583,10 +596,20 @@ fn real_stack(world: &World, id: BuildingId) -> bool {
 /// [r25-walled] The story a building's style follows beyond its look: the
 /// Walled Quarter's or Afterglow Mile's (`district::story_styles`), else
 /// `None` (so no other building is restyled when a story changes).
-fn story_of(world: &World, b: &nd_sim::Building) -> Option<nd_sim::stories::Story> {
+fn story_of(world: &World, id: BuildingId) -> Option<nd_sim::stories::Story> {
     // [r25-stories] the stories with their own menus or night tint in the
     // story table (today the Walled Quarter and Afterglow Mile)
-    world.district_of_lot(b.lot).and_then(|d| d.story).filter(|s| !s.def().styles.is_empty() || s.def().night.tints())
+    district_of(world, id).and_then(|d| d.story).filter(|s| !s.def().styles.is_empty() || s.def().night.tints())
+}
+
+/// The district a building is lit and styled for: its lot's.
+/// [r46-estates] A block's is its estate's, so one that stands across a
+/// district line looks like its sisters.
+fn district_of(world: &World, id: BuildingId) -> Option<&nd_sim::districts::District> {
+    match world.housing_of(id) {
+        Some((_, e, _)) => world.districts.story_at(e.center()),
+        None => world.district_of_lot(world.buildings.get(id)?.lot),
+    }
 }
 
 /// The inputs of a building that decide its style, and nothing else:
@@ -624,14 +647,16 @@ pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neigh
         business: b.business().map(|z| z.kind),
         look: b.look,
         // [r25-walled] the Walled Quarter's and Afterglow Mile's own menus
-        story: story_of(world, b),
+        story: story_of(world, id),
+        // [r46-estates] a block of a housing estate: the estate's design
+        housing: super::housing::BlockLook::of(world, id),
         // [r25-art] a story with its own night light keeps its window colours
         // (the neon strip's offices and flats only as an accent: Harvey's
         // flag PT30-7 was an office tower on an Afterglow Mile)
         // [r25-stories] its district's landmark (a story with a height limit)
         landmark: world.story_landmark_style(id).and_then(super::district::style_named),
         // [r25-stories] the stories whose night palette has a light of its own
-        night_story: world.district_of_lot(b.lot).and_then(|d| d.story).and_then(|s| s.def().night.own_light.then_some(if b.look == Some(nd_sim::districts::Look::NeonStrip) { super::NEON_STRIP_ACCENT } else { 1.0 })),
+        night_story: district_of(world, id).and_then(|d| d.story).and_then(|s| s.def().night.own_light.then_some(if b.look == Some(nd_sim::districts::Look::NeonStrip) { super::NEON_STRIP_ACCENT } else { 1.0 })),
         metro: b.metro,
         cable: b.cable,
         form: b.plot.form,

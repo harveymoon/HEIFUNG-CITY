@@ -116,10 +116,10 @@ fn a_job_on_the_pool_draws_what_the_main_thread_draws() {
     for (a, b) in here.iter().zip(&there) {
         assert_eq!((a.cell, a.hash), (b.cell, b.hash));
         assert_eq!(a.meshes.len(), b.meshes.len());
-        for ((sa, ma, _), (sb, mb, _)) in a.meshes.iter().zip(&b.meshes) {
-            assert_eq!(sa, sb);
-            assert_eq!(ma.count_vertices(), mb.count_vertices());
-            assert_eq!(format!("{:?}", ma.attribute(Mesh::ATTRIBUTE_POSITION)), format!("{:?}", mb.attribute(Mesh::ATTRIBUTE_POSITION)));
+        for (a, b) in a.meshes.iter().zip(&b.meshes) {
+            assert_eq!((a.surface, a.lod, a.at), (b.surface, b.lod, b.at));
+            assert_eq!(a.mesh.count_vertices(), b.mesh.count_vertices());
+            assert_eq!(format!("{:?}", a.mesh.attribute(Mesh::ATTRIBUTE_POSITION)), format!("{:?}", b.mesh.attribute(Mesh::ATTRIBUTE_POSITION)));
         }
     }
 }
@@ -184,4 +184,61 @@ fn an_rv_under_a_viaduct_stays_on_the_ground() {
     let g = build_piece(&w, &Piece::Rv { pos, heading: 0.0, camper: true, seed: 3, abandoned: false }, &nd_procgen::Palette::default());
     let top = g.parts.iter().flat_map(|p| p.positions.iter()).map(|p| p[1]).fold(f32::MIN, f32::max);
     assert!(top < ground + 4.5, "the camper stands on the ground ({ground}), its top at {top} (deck {deck})");
+}
+
+/// [r46-estates] However full the bins of an estate's blocks, nothing of the
+/// heaps lies in the way of its gate, or within 3 m to either side of it: not
+/// where bike racks to both sides of the doors leave them only the plots'
+/// corners, and the gate is at one.
+#[test]
+fn no_trash_lies_by_an_estates_gate() {
+    use nd_sim::districts::ResidentialSpec::{Kowloon, Lantern};
+    use nd_sim::housing::BlockPlan;
+    let at = |x: f32, y: f32| SVec2::new(x, y);
+    let plans = [(BlockPlan::Walkup, Lantern), (BlockPlan::Slab, Kowloon), (BlockPlan::Tower, Kowloon)];
+    let mut gates = [0; 3];
+    for (k, seed) in (0..3).flat_map(|k| (0..3).map(move |seed| (k, seed))) {
+        let (plan, spec) = plans[k];
+        let mut w = World::new(nd_sim::WorldConfig { landscape: nd_sim::LandscapeParams::flat(), ..Default::default() });
+        for (a, b) in [((-70.0, -50.0), (70.0, -50.0)), ((-70.0, 50.0), (70.0, 50.0)), ((-70.0, -50.0), (-70.0, 50.0)), ((70.0, -50.0), (70.0, 50.0))] {
+            w.add_road(&[at(a.0, a.1), at(b.0, b.1)], 1, 1);
+        }
+        let block = |g: f32| vec![at(-70.0 + g, -50.0 + g), at(70.0 - g, -50.0 + g), at(70.0 - g, 50.0 - g), at(-70.0 + g, 50.0 - g)];
+        w.add_zone(block(7.0), nd_sim::LandUse::Residential);
+        let d = w.create_district(Some("Jade Bay".into())).unwrap();
+        w.paint_district_polygon(&block(0.0), d).unwrap();
+        w.set_district_policy(d, nd_sim::world::PolicyChange { residential: Some(Some(spec)), ..Default::default() }).unwrap();
+        let Ok(id) = w.force_housing(&nd_sim::world::HousingOrder { plan: Some(plan), seed, ..Default::default() }) else { continue };
+        w.finish_housing(id, u8::MAX);
+        let blocks: Vec<BuildingId> = w.estate.housing[id].blocks.iter().filter_map(|b| b.building).collect();
+        for b in blocks {
+            w.society.trash.bins.insert(b, nd_sim::trash::Bin { stored: 200.0, capacity: 100.0, ..Default::default() });
+            let lot = &w.lots[w.buildings[b].lot];
+            let (front, door) = (lot.front_edge[1] - lot.front_edge[0], lot.entrance() + lot.front_dir);
+            let along = front.normalize();
+            for off in [1.0, -1.0].map(|q| q * (front.length() * 0.28).min(5.0)) {
+                let rack = nd_sim::bike_parking::BikeRack { kind: nd_sim::bike_parking::RackKind::Loop, pos: door + along * off, along, capacity: 4, used: 0, building: Some(b), row: 0 };
+                let key = u64::MAX - w.vehicles.bikes.racks.len() as u64;
+                w.vehicles.bikes.racks.insert(key, rack);
+            }
+        }
+        let strips = super::super::streets::gate_strips(&w);
+        gates[k] += strips.len();
+        let e = &w.estate.housing[id];
+        for s in &strips {
+            let across = (s.b - s.a).normalize();
+            for (side, end) in [(-1.0, s.a), (1.0, s.b)] {
+                assert!(s.gap(end + across * side * 2.9) < 0.0, "3 m to the side of the opening");
+            }
+            assert!(s.gap(e.gate[0]) < 0.0 && s.gap(e.gate[0] + e.blocks[0].facing * 3.0) < 0.0, "and all the sidewalk before it");
+        }
+        for (_, _, piece) in society_items(&w).iter().filter(|p| matches!(p.2, Piece::Pile { .. })) {
+            let g = build_piece(&w, piece, &nd_procgen::Palette::default());
+            for p in g.parts.iter().flat_map(|m| &m.positions) {
+                let gap = strips.iter().map(|s| s.gap(at(p[0], p[2]))).fold(f32::MAX, f32::min);
+                assert!(gap > 0.0, "{plan:?} {seed}: trash {:.1} m from the opening of {}", gap + 3.0, e.name);
+            }
+        }
+    }
+    assert!(gates.iter().all(|n| *n > 0), "gates of walk-ups, slabs and towers: {gates:?}");
 }

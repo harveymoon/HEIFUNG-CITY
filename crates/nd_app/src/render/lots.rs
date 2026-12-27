@@ -209,7 +209,7 @@ pub(super) fn sync_lots(
         }
         let fill = fill_mesh_in(w, &fills, *k, pal);
         let e = (!fill.is_empty()).then(|| {
-            let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(&fill, true))), MeshMaterial3d(mats.surface(Surface::Dirt)), Transform::IDENTITY, LotsTag));
+            let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(&fill, true))), MeshMaterial3d(mats.surface(Surface::Dirt)), Transform::IDENTITY));
             // [r12-grime] Weeds and soil in from the lots' edges; [r36-tex]
             // and the ground's blend of texture sets.
             if weathering::wants_twin(Surface::Dirt, weathering::has_channel(&fill)) {
@@ -252,7 +252,8 @@ pub(super) fn fill_of(w: &World, dense: &nd_sim::world::DenseGround, id: LotId, 
     if is_backland_meadow(lot) {
         return LotFill::None;
     }
-    let own_floor = lot.land_use == nd_sim::LandUse::Park || lot.building.and_then(|b| w.buildings.get(b)).is_some_and(|b| b.service.is_some_and(|s| s.kind.is_landmark()) || b.airport.is_some() || b.military);
+    // [r46-estates] A block of an estate lies in the garden of all of them.
+    let own_floor = lot.land_use == nd_sim::LandUse::Park || lot.building.and_then(|b| w.buildings.get(b)).is_some_and(|b| b.service.is_some_and(|s| s.kind.is_landmark()) || b.airport.is_some() || b.military || b.plot.housing.is_some());
     let fill = lot_fill(lot.landlocked, lot.building.is_some(), holed.contains(&id), own_floor);
     // [r15-lots] (F8) A building alone on its own street lot has its
     // apron; a site over joined plots (a yard, a pit, a tower's podium)
@@ -269,9 +270,8 @@ pub(super) fn fill_of(w: &World, dense: &nd_sim::world::DenseGround, id: LotId, 
 }
 
 /// [r11-adopt-frames] Each chunk's fills hashed: the lots, their fill and
-/// their outlines, and the ground they are set on (`lift_spawned` lifts a
-/// fill onto the ground only when it is spawned: a regraded ground draws
-/// every chunk again, as the one mesh was).
+/// their outlines, and the ground they are set on (a regraded ground draws
+/// every chunk again).
 pub(super) fn fill_hashes(w: &World, fills: &[(ChunkKey, LotId, LotFill)]) -> HashMap<ChunkKey, u64> {
     let mut hs: HashMap<ChunkKey, DefaultHasher> = HashMap::new();
     let ground = (w.ground.version(), w.landscape.version(), w.relief);
@@ -301,12 +301,7 @@ pub(super) fn fill_mesh_in(w: &World, fills: &[(ChunkKey, LotId, LotFill)], chun
         // [r15-hillside] Earth too: a hillside lot is cut out of the
         // ground mesh to its pad (`nd_procgen::lot_ground`).
         if *f != LotFill::None {
-            // [r19-flagsR] (FL16/FL14) Cut along a stepped lot's step first,
-            // so no fill triangle runs from one pad to the other.
-            if let Some(st) = lot_step(w, *id) {
-                fill.split_by_line(from_index, st.a, st.back_dir, 0.002);
-            }
-            set_on_pad(w, *id, &mut fill.positions[from..]);
+            set_on_pad(w, *id, &mut fill, (from, from_index));
         }
     }
     fill
@@ -350,11 +345,10 @@ pub(super) fn apron(lot: &nd_sim::Lot) -> Vec<SVec2> {
 
 /// [r12-odd-lots] A built lot's gravel lies under its building's yard, on
 /// the pad the building stands on (its primary lot's, for every plot of a
-/// merged one), not on the ground vertex by vertex: `lift_spawned` adds
-/// the ground under each vertex, so each is lowered by that first. Lifted
-/// as it was, a vertex on the street edge took the pavement's height and
-/// tilted a whole triangle of the fill up through the yard: a pale wedge
-/// of gravel cutting across the plot from its far corner to the street
+/// merged one), not on the ground vertex by vertex. Lifted that way, a
+/// vertex on the street edge took the sidewalk's height and tilted a whole
+/// triangle of the fill up through the yard: a pale wedge of gravel cutting
+/// across the plot from its far corner to the street
 /// (Harvey's "large triangular cut through it in a diagonal" on Null
 /// Pointer Karaoke; 1,092 lots of his day-81 city rose over their yard,
 /// 407 by over half a metre, up the hill tens of metres).
@@ -362,26 +356,32 @@ fn fill_pad(w: &World, lot: LotId) -> f32 {
     w.lots.get(lot).and_then(|l| l.building).and_then(|b| w.buildings.get(b)).map_or_else(|| w.lot_pad(lot), |b| w.lot_pad(b.lot))
 }
 
-/// [r19-flagsR] The step a lot's fill is set across (`set_on_pad`).
-fn lot_step(w: &World, lot: LotId) -> Option<nd_sim::landscape::PadStep> {
-    if !w.relief {
-        return None;
-    }
-    let pad = fill_pad(w, lot);
-    nd_procgen::lot_ground::lot_floor(w, lot).filter(|f| f.0 == pad).and_then(|f| f.1)
-}
-
-pub(super) fn set_on_pad(w: &World, lot: LotId, verts: &mut [[f32; 3]]) {
+/// What `m` holds since `from` (vertices, indices) set on lot `lot`'s floor,
+/// at its height in the world. ([r46-estates] It used to be lowered here by
+/// the drawn ground under it and lifted again by `lift_spawned`. When a
+/// ground was graded anew the new one was put on screen in between, and the
+/// gravel of every plot drawn in that frame lay off its floor by what the
+/// ground had moved: over an estate's lawns and paths.)
+pub(super) fn set_on_pad(w: &World, lot: LotId, m: &mut MeshData, from: (usize, usize)) {
+    use nd_procgen::lot_ground::{lot_floor, set_on_floor};
     if !w.relief {
         return;
     }
+    // [r15-hillside] Behind a step, on the back pad, and [r19-flagsR]
+    // (FL16/FL14) no triangle running from one pad to the other.
     let pad = fill_pad(w, lot);
-    // [r15-hillside] Behind a step, on the back pad.
-    let floor = lot_step(w, lot);
-    for p in verts {
-        let q = SVec2::new(p[0], p[2]);
-        p[1] += floor.map_or(pad, |st| st.pad_at(q, pad)) - super::lift::lie_height(w, q);
-    }
+    let floor = lot_floor(w, lot).filter(|f| f.pad == pad).unwrap_or(nd_sim::landscape::LotFloor::level(pad));
+    set_on_floor(m, from, &floor, 0.0);
+}
+
+/// Draw something flat over lot `lot`, as if its ground were level at height
+/// 0: it hangs `over` meters above the lot's floor.
+pub(super) fn draw_over_lot(w: &World, lot: LotId, m: &mut MeshData, over: f32, draw: impl FnOnce(&mut MeshData, &nd_sim::Lot)) {
+    let Some(l) = w.lots.get(lot) else { return };
+    let from = (m.positions.len(), m.indices.len());
+    draw(m, l);
+    set_on_pad(w, lot, m, from);
+    m.positions[from.0..].iter_mut().for_each(|p| p[1] += over);
 }
 
 /// [r12-grime] How worn a lot's floor looks: its building's grime (by
@@ -498,14 +498,16 @@ pub(super) fn sync_parks(
     let _t = crate::frame_stats::span("sync_parks");
     let w = &sim.world;
     let rebuild_all = assets.palette_changed || assets.rules_changed || fresh(&sim, Turn::Parks);
-    if state.parks_gate.same((sim.generation, w.lots.version())) && !rebuild_all {
+    if state.parks_gate.same((sim.generation, w.lots.version(), w.ground.version())) && !rebuild_all {
         return;
     }
-    // Drop parks that are gone, built on, or stale.
+    // Drop parks that are gone, built on, or stale ([r46-parks] or whose
+    // ground is another now).
     let mut wanted: HashMap<LotId, u64> = HashMap::new();
     for (id, lot) in w.lots.iter() {
         if let Some(layout) = lot.park.as_ref().filter(|_| is_park_lot(lot)) {
-            wanted.insert(id, park_key(lot, layout));
+            let ground = w.ground.graded.get(&id).map_or(0, |g| g.key());
+            wanted.insert(id, park_key(lot, layout) ^ ground);
         }
     }
     let stale: Vec<LotId> = state.parks.iter().filter(|(id, (key, _))| rebuild_all || wanted.get(id) != Some(key)).map(|(id, _)| *id).collect();
@@ -524,20 +526,34 @@ pub(super) fn sync_parks(
         let seed = (lot.center.x * 31.0 + lot.center.y * 17.0).abs() as u64;
         // [r5-layered] No trees under a raised deck over the park.
         let overhead = nd_procgen::undercroft::deck_quads(w, &lot.polygon);
-        let extras = Extras { park: Some(layout), overhead: &overhead, ..Extras::default() };
+        let extras = Extras { park: Some(layout), overhead: &overhead, live_trees: true, ..Extras::default() };
         let mut geo = generate_building(lot, nd_sim::LandUse::Park, 1, layout.tier, 1.0, seed, &assets.rules, &assets.palette, &extras);
         nd_procgen::climate::snow_cover(&mut geo, assets.palette.snow);
+        // [r46-parks] On a hillside it lies on the one ground of all its lots.
+        let own = nd_procgen::lot_ground::park_floor(w, id);
+        if let Some(floor) = &own {
+            nd_procgen::lot_ground::settle(&mut geo, floor, 0.0);
+        }
         // [r36-ground] Its lawns' tufts, beds' flowers and the leaf litter
         // under its trees, near the camera; worn by the land's value.
         let mut sites = nd_procgen::ground_detail::Sites::default();
         let wear = nd_procgen::weathering::street_grime(w.land_value.at(lot.center));
         nd_procgen::ground_detail::collect(&geo, nd_procgen::ground_detail::Owner { land_use: Some(nd_sim::LandUse::Park), wear, seed }, &mut sites);
-        Some((super::cell_jobs::geometry_meshes(&geo), sites))
+        if own.is_none() && w.relief {
+            sites.lift(|p| super::lift::lie_height(w, p));
+        }
+        Some((super::cell_jobs::geometry_meshes(&geo), sites, geo.trees, own.is_some()))
     });
     for ((id, key), drawn) in todo.into_iter().zip(drawn) {
-        let Some((ready, sites)) = drawn else { continue };
+        let Some((ready, sites, trees, settled)) = drawn else { continue };
         let mut ents = super::mesh_util::spawn_meshes_varied(&mut commands, &mut meshes, &mats, ready, ParkTag);
         ents.extend(super::ground_detail::spawn_sites(&mut commands, sites, ParkTag));
+        ents.extend(super::plants::plant(&mut commands, trees, if settled { super::plants::Of::Parks } else { super::plants::Of::Lots }));
+        if settled {
+            for e in &ents {
+                commands.entity(*e).insert(super::lift::Settled);
+            }
+        }
         state.parks.insert(id, (key, ents));
     }
 }
@@ -635,13 +651,13 @@ pub(super) fn sync_vacant(
     let (styles, rules): (&StyleBook, &GameAssets) = (&sim.styles, &assets);
     let todo: Vec<(ChunkKey, (u64, Vec<Bare>))> = wanted.into_iter().filter(|(k, _)| !state.vacant_chunks.contains_key(k)).collect();
     let drawn = super::mesh_util::par_map(&todo, 2, |(k, (_, ids))| {
-        let mut geo = Geometry::default();
+        let mut geo = Geometry::with_live_trees(true);
         for &bare in ids {
             let seed_at = |p: nd_sim::Vec2| w.config.seed ^ ((p.x * 31.0 + p.y * 17.0).abs() as u64);
             let (id, court) = match bare {
                 Bare::Court(i) => {
                     let p = &w.parcels.parcels[i];
-                    geo.append(&nd_procgen::generate_court(&p.polygon, seed_at(p.center), pal));
+                    nd_procgen::generate_court(&mut geo, &p.polygon, seed_at(p.center), pal);
                     continue;
                 }
                 Bare::Lot(id, court) => (id, court),
@@ -652,7 +668,7 @@ pub(super) fn sync_vacant(
                 continue;
             }
             if court {
-                geo.append(&nd_procgen::generate_court(&lot.polygon, seed, pal));
+                nd_procgen::generate_court(&mut geo, &lot.polygon, seed, pal);
                 continue;
             }
             if is_backland_meadow(lot) {
@@ -662,9 +678,9 @@ pub(super) fn sync_vacant(
                         let owner = w.buildings.get(r.by);
                         let toward = owner.and_then(|b| w.lots.get(b.lot)).map_or(lot.center, |l| l.center);
                         let works = owner.is_some_and(|b| b.land_use == nd_sim::LandUse::Industrial);
-                        geo.append(&back_use_geometry(w, styles, rules, lot, r, toward, works, seed));
+                        draw_back_use(&mut geo, w, styles, rules, lot, r, toward, works, seed);
                     }
-                    None => geo.append(&nd_procgen::generate_backland(lot, seed, pal)),
+                    None => nd_procgen::generate_backland(&mut geo, lot, seed, pal),
                 }
                 continue;
             }
@@ -675,7 +691,7 @@ pub(super) fn sync_vacant(
             let slab = nd_procgen::lot_memory::slab_trace(w, lot).filter(|(_, s)| vacant_bucket(value) < 2 || *s < 2);
             let value = if slab.is_some() && vacant_bucket(value) == 2 { (nd_procgen::vacant::LOW + nd_procgen::vacant::HIGH) * 0.5 } else { value };
             // Dormant, going wild or kept as a parklet, by what the land is worth.
-            geo.append(&generate_vacant(lot, value, seed, pal));
+            generate_vacant(&mut geo, lot, value, seed, pal);
             if let Some((t, s)) = slab {
                 nd_procgen::lot_memory::slab(&mut geo, &lot.polygon, t, s, pal);
             }
@@ -686,11 +702,15 @@ pub(super) fn sync_vacant(
         let mut sites = nd_procgen::ground_detail::Sites::default();
         let seed = w.config.seed ^ ((k.0 as i64 as u64) << 20) ^ (k.1 as i64 as u64);
         nd_procgen::ground_detail::collect(&geo, nd_procgen::ground_detail::Owner { land_use: None, wear: 0.7, seed }, &mut sites);
-        (super::cell_jobs::geometry_meshes(&geo), sites)
+        if w.relief {
+            sites.lift(|p| super::lift::lie_height(w, p));
+        }
+        (super::cell_jobs::geometry_meshes(&geo), sites, geo.trees)
     });
-    for ((k, (key, _)), (ready, sites)) in todo.into_iter().zip(drawn) {
+    for ((k, (key, _)), (ready, sites, trees)) in todo.into_iter().zip(drawn) {
         let mut ents = super::cell_jobs::spawn_meshes(&mut commands, &mut meshes, &mats, ready, VacantTag);
         ents.extend(super::ground_detail::spawn_sites(&mut commands, sites, VacantTag));
+        ents.extend(super::plants::plant(&mut commands, trees, super::plants::Of::Lots));
         state.vacant_chunks.insert(k, (key, ents));
     }
 }
@@ -700,14 +720,14 @@ pub(super) fn sync_vacant(
 /// block in the owner's own style (`nd_procgen::back_grow`); r23's wing,
 /// yard, terrace and garden as before (`generate_back_use`).
 #[allow(clippy::too_many_arguments)]
-fn back_use_geometry(w: &World, styles: &nd_procgen::StyleBook, assets: &GameAssets, lot: &nd_sim::Lot, r: &nd_sim::estate::BackLot, toward: nd_sim::Vec2, works: bool, seed: u64) -> nd_procgen::Geometry {
+fn draw_back_use(geo: &mut Geometry, w: &World, styles: &nd_procgen::StyleBook, assets: &GameAssets, lot: &nd_sim::Lot, r: &nd_sim::estate::BackLot, toward: nd_sim::Vec2, works: bool, seed: u64) {
     use nd_sim::estate::BackUse as U;
     let pal = &assets.palette;
-    let Some(b) = w.buildings.get(r.by) else { return nd_procgen::Geometry::default() };
+    let Some(b) = w.buildings.get(r.by) else { return };
     match r.use_ {
-        U::Playground | U::Pool => nd_procgen::back_grow::back_yard(lot, toward, r.use_ == U::Pool, b.tier, seed, pal),
+        U::Playground | U::Pool => nd_procgen::back_grow::back_yard(geo, lot, toward, r.use_ == U::Pool, b.tier, seed, pal),
         // Cars in about half the bays by day: the store's customers.
-        U::CarPark => nd_procgen::back_grow::back_car_park(lot, 0.55, seed, pal),
+        U::CarPark => nd_procgen::back_grow::back_car_park(geo, lot, 0.55, seed, pal),
         U::Adu | U::Annex => {
             let foot = w.footprint(r.by);
             let poly: Vec<nd_sim::Vec2> = foot.as_ref().map_or_else(|| w.lots.get(b.lot).map_or(Vec::new(), |l| l.polygon.clone()), |l| l.polygon.clone());
@@ -716,15 +736,14 @@ fn back_use_geometry(w: &World, styles: &nd_procgen::StyleBook, assets: &GameAss
             let full = nd_procgen::style_extras(w, r.by, &[]);
             let extras = nd_procgen::Extras { look: full.look, story: full.story, night_story: full.night_story, business: full.business, prime_site: full.prime_site, split: full.split, ..nd_procgen::Extras::default() };
             let low = nd_procgen::back_grow::LOW_VARIANTS.load(std::sync::atomic::Ordering::Relaxed);
-            let g = nd_procgen::back_grow::back_building(lot, r.use_ == U::Adu, r.floors.max(1), toward, &owner, &assets.rules, pal, &extras);
+            nd_procgen::back_grow::back_building(geo, lot, r.use_ == U::Adu, r.floors.max(1), toward, &owner, &assets.rules, pal, &extras);
             // [r26-backlots] (re-review) Counted in the log: a granny flat
             // drawn as the low version of its owner's style.
             if nd_procgen::back_grow::LOW_VARIANTS.load(std::sync::atomic::Ordering::Relaxed) != low {
                 bevy::log::info!("[r26-backlots] granny flat behind {:?} drawn as a low {:?} (low versions so far: {})", r.by, owner.style, low + 1);
             }
-            g
         }
-        u => nd_procgen::vacant::generate_back_use(lot, u, toward, works, seed, pal),
+        u => nd_procgen::vacant::generate_back_use(geo, lot, u, toward, works, seed, pal),
     }
 }
 
@@ -780,10 +799,7 @@ mod lot_fill_tests {
             let from_index = whole.indices.len();
             fill_lot(&mut whole, lot, f, &pal, lot_wear(&w, lot, f));
             if f != LotFill::None {
-                if let Some(st) = lot_step(&w, id) {
-                    whole.split_by_line(from_index, st.a, st.back_dir, 0.002);
-                }
-                set_on_pad(&w, id, &mut whole.positions[from..]);
+                set_on_pad(&w, id, &mut whole, (from, from_index));
             }
         }
         let mut parts = MeshData::default();
@@ -796,11 +812,11 @@ mod lot_fill_tests {
     }
 
     /// [r12-odd-lots] A built lot's gravel lies on its building's pad at
-    /// every vertex once `lift_spawned` has set it on the ground (Harvey's
-    /// "large triangular cut through it in a diagonal": lifted vertex by
-    /// vertex, a street-side vertex took the pavement's height and tilted a
-    /// triangle of gravel up through the yard). On hilly ground, so some
-    /// vertices really do sit off the pad.
+    /// every vertex (Harvey's "large triangular cut through it in a
+    /// diagonal": lifted vertex by vertex, a street-side vertex took the
+    /// sidewalk's height and tilted a triangle of gravel up through the
+    /// yard), whatever ground was on screen when it was drawn. On hilly
+    /// ground, so some vertices really do sit off the pad.
     #[test]
     fn a_built_lots_floor_lies_on_its_pad_not_up_the_kerb() {
         let mut w = World::new(nd_sim::WorldConfig::default());
@@ -823,13 +839,27 @@ mod lot_fill_tests {
             off_pad += lot.polygon.iter().filter(|v| (super::super::lift::lie_height(&w, **v) - pad).abs() > 0.05).count();
             let mesh = fill_mesh_in(&w, &[(*k, *id, *f)], *k, &pal);
             for p in &mesh.positions {
-                let laid = p[1] + super::super::lift::lie_height(&w, SVec2::new(p[0], p[2]));
-                assert!((laid - (pad + 0.02)).abs() < 0.01, "lot {id:?}: floor at {laid:.2} m, pad {pad:.2} m");
+                assert!((p[1] - (pad + 0.02)).abs() < 0.01, "lot {id:?}: floor at {:.2} m, pad {pad:.2} m", p[1]);
             }
             checked += 1;
         }
         assert!(checked >= 4, "built lots checked: {checked}");
         assert!(off_pad > 0, "some lot vertices sit off the pad (else this proves nothing)");
+    }
+
+    /// [r46-estates] A block of a housing estate lies in the garden its own
+    /// drawing lays over the whole plot: no gravel under the lawns.
+    #[test]
+    fn a_plot_of_an_estate_takes_no_gravel() {
+        let mut w = World::new(nd_sim::WorldConfig::default());
+        nd_sim::scenarios::demo_district(&mut w);
+        let lot = w.lots.iter().filter(|(_, l)| l.usable() && l.building.is_none() && l.park.is_none()).map(|(id, _)| id).min().expect("an empty lot");
+        w.build_on(lot);
+        let fill = |w: &World| fill_of(w, &w.dense_ground(), lot, &w.lots[lot], &[]);
+        assert!(matches!(fill(&w), LotFill::Gravel | LotFill::Apron), "{:?}", fill(&w));
+        let b = w.lots[lot].building.unwrap();
+        w.buildings[b].plot.housing = Some(nd_sim::housing::HousingPlot { estate: Default::default(), no: 1, shops: 0 });
+        assert_eq!(fill(&w), LotFill::None);
     }
 
     /// [r15-lots] (F8) A wedge of a lot fanning out behind a curve, built

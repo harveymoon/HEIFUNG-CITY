@@ -19,7 +19,7 @@ use std::path::PathBuf;
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{RenderTarget, ScalingMode};
-use bevy::light::{NotShadowCaster, NotShadowReceiver};
+use bevy::light::{EnvironmentMapLight, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
@@ -49,8 +49,10 @@ const THUMB_FRAMES_MAX: u32 = 150;
 /// after a start, and longer with a city loaded meanwhile (its frames were
 /// slower, so the 150 frames took longer): the stutter after a load.
 const THUMB_BATCH: usize = 6;
-/// Frames the save camera runs before its picture is taken.
+/// Frames the save camera runs before its picture is taken, and how many
+/// more at most while pipelines are still being built for it.
 const SHOT_FRAMES: u32 = 20;
+const SHOT_WAIT: u32 = 900;
 /// Save picture size in pixels.
 const SHOT_SIZE: u32 = 512;
 /// Where the thumbnail sets stand: far outside the map, one per 2 km.
@@ -88,6 +90,7 @@ struct Shot {
     camera: Entity,
     image: Handle<Image>,
     frames: u32,
+    waited: u32,
 }
 
 /// Save pictures in flight (`ui::Saves` queues them).
@@ -353,7 +356,14 @@ fn city_square(w: &nd_sim::World) -> (SVec2, f32) {
 
 /// Run the save pictures: start a camera for each request, take its
 /// picture after `SHOT_FRAMES`, then take the camera down.
-fn save_shots(mut commands: Commands, mut shots: ResMut<SaveShots>, mut saves: ResMut<crate::ui::Saves>, mut images: ResMut<Assets<Image>>, sim: Res<Sim>) {
+fn save_shots(
+    mut commands: Commands,
+    mut shots: ResMut<SaveShots>,
+    mut saves: ResMut<crate::ui::Saves>,
+    mut images: ResMut<Assets<Image>>,
+    sim: Res<Sim>,
+    sky: Query<&EnvironmentMapLight, With<crate::camera::OrbitCamera>>,
+) {
     for path in saves.take_shots() {
         // One picture per file at a time (autosaves at high speed come
         // faster than a picture takes).
@@ -374,10 +384,20 @@ fn save_shots(mut commands: Commands, mut shots: ResMut<SaveShots>, mut saves: R
                 Transform::from_translation(centre + Vec3::Y * 1_200.0).looking_at(centre, Vec3::NEG_Z),
             ))
             .id();
-        shots.running.push(Shot { path, camera, image, frames: 0 });
+        // [r46-trees] The sky's light, as the city's own camera has it: without
+        // it all that lay in shade was black (towers' shadows, half of a wood).
+        if let Ok(sky) = sky.single() {
+            commands.entity(camera).insert(sky.clone());
+        }
+        shots.running.push(Shot { path, camera, image, frames: 0, waited: 0 });
     }
     let mut done = Vec::new();
     for (i, shot) in shots.running.iter_mut().enumerate() {
+        // (What has no pipeline yet is not in the picture.)
+        if shot.frames + 1 == SHOT_FRAMES && shot.waited < SHOT_WAIT && crate::load_card::pipelines_waiting() > 0 {
+            shot.waited += 1;
+            continue;
+        }
         shot.frames += 1;
         if shot.frames == SHOT_FRAMES {
             commands.spawn(Screenshot::image(shot.image.clone())).observe(save_to_disk(shot.path.clone()));

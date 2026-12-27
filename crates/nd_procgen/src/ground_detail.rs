@@ -118,6 +118,28 @@ impl Sites {
         }
     }
 
+    /// Keep only the lawns' borders for which `keep` says so of their middle:
+    /// where a lawn runs on over the lot line the mower misses nothing.
+    pub fn keep_borders(&mut self, keep: impl Fn(Vec2) -> bool) {
+        self.borders.retain(|(a, b, _)| {
+            let m = (*a + *b) * 0.5;
+            keep(Vec2::new(m.x, m.z))
+        });
+    }
+
+    /// [r46-parks] Up by `up` where they are, as the meshes they were found in
+    /// are laid on the land: the weeds of an empty lot stayed at the foot of
+    /// its hill.
+    pub fn lift(&mut self, up: impl Fn(Vec2) -> f32) {
+        let raise = |p: &mut Vec3| p.y += up(Vec2::new(p.x, p.z));
+        self.sites.iter_mut().flat_map(|s| &mut s.tri).chain(self.covers.iter_mut().flatten()).for_each(raise);
+        self.borders.iter_mut().for_each(|(a, b, _)| [a, b].into_iter().for_each(raise));
+        self.crowns.iter_mut().for_each(|(at, y)| *y += up(*at));
+        self.bounded = false;
+        let points: Vec<Vec3> = self.sites.iter().flat_map(|s| s.tri).chain(self.borders.iter().flat_map(|(a, b, _)| [*a, *b])).collect();
+        points.into_iter().for_each(|p| self.grow(p));
+    }
+
     /// The middle of their bounds.
     pub fn centre(&self) -> Vec3 {
         (self.lo + self.hi) * 0.5
@@ -299,6 +321,7 @@ pub fn collect(g: &Geometry, owner: Owner, out: &mut Sites) {
     let o = out.owners.len() as u16;
     out.owners.push(owner);
     let first = out.sites.len();
+    out.crowns.extend(g.trees.iter().flat_map(crown_cells));
     for (s, m) in g.iter() {
         let kind = match s {
             Surface::Lawn => Some(Ground::Lawn),
@@ -316,12 +339,28 @@ pub fn collect(g: &Geometry, owner: Owner, out: &mut Sites) {
             _ => continue,
         };
         let mut lawn_edges: HashMap<((i32, i32), (i32, i32)), (Vec3, Vec3, u32, Vec3)> = HashMap::new();
+        let mut lawn: Vec<[Vec2; 3]> = Vec::new();
         for t in m.indices.chunks_exact(3) {
             let [ia, ib, ic] = [t[0] as usize, t[1] as usize, t[2] as usize];
             let tri = [Vec3::from(m.positions[ia]), Vec3::from(m.positions[ib]), Vec3::from(m.positions[ic])];
             let n = (tri[1] - tri[0]).cross(tri[2] - tri[0]);
             let area = n.length() * 0.5;
-            if area < 0.05 || n.y.abs() < 0.92 * n.length() {
+            // Level ground, and the planted banks of a garden on a slope.
+            let level = if kind == Some(Ground::Lawn) { 0.8 } else { 0.92 };
+            if n.y.abs() <= level * n.length() {
+                continue;
+            }
+            // A lawn's outline counts every piece of it, however thin (a
+            // lawn bent over a slope is cut into many).
+            if kind == Some(Ground::Lawn) {
+                lawn.push(tri.map(|p| Vec2::new(p.x, p.z)));
+                for (p, q, third) in [(tri[0], tri[1], tri[2]), (tri[1], tri[2], tri[0]), (tri[2], tri[0], tri[1])] {
+                    let (kp, kq) = (qkey(p), qkey(q));
+                    let k = if kp < kq { (kp, kq) } else { (kq, kp) };
+                    lawn_edges.entry(k).or_insert((p, q, 0, third)).2 += 1;
+                }
+            }
+            if area < 0.05 {
                 continue;
             }
             let col = |i: usize| m.colors.get(i).map_or([0.3, 0.3, 0.25], |c| [c[0], c[1], c[2]]);
@@ -360,26 +399,26 @@ pub fn collect(g: &Geometry, owner: Owner, out: &mut Sites) {
                     continue;
                 }
             }
-            if ground == Ground::Lawn {
-                for (p, q, third) in [(tri[0], tri[1], tri[2]), (tri[1], tri[2], tri[0]), (tri[2], tri[0], tri[1])] {
-                    let (kp, kq) = (qkey(p), qkey(q));
-                    let k = if kp < kq { (kp, kq) } else { (kq, kp) };
-                    lawn_edges.entry(k).or_insert((p, q, 0, third)).2 += 1;
-                }
-            }
             out.sites.push(site);
             for p in tri {
                 out.grow(p);
             }
         }
-        // A lawn's outline: the edges only one of its triangles has.
-        let mut edges: Vec<_> = lawn_edges.into_iter().filter(|(_, e)| e.2 == 1).collect();
+        // A lawn's outline: the edges its triangles do not share, where no
+        // lawn lies on the other side. (Two pieces of one lawn may be cut at
+        // corners of their own: they share no edge and still are one.)
+        let mut edges: Vec<_> = lawn_edges.into_iter().filter(|(_, e)| e.2 % 2 == 1).collect();
         edges.sort_by_key(|(k, _)| *k);
         for (_, (a, b, _, third)) in edges {
             if a.distance(b) > 0.3 {
                 // Ordered so the lawn lies to the left ([`inward`]).
                 let inside = inward(a, b).dot(third - (a + b) * 0.5) > 0.0;
-                out.borders.push(if inside { (a, b, o) } else { (b, a, o) });
+                let (a, b) = if inside { (a, b) } else { (b, a) };
+                let beyond = (a + b) * 0.5 - inward(a, b) * 0.05;
+                let beyond = Vec2::new(beyond.x, beyond.z);
+                if !lawn.iter().any(|[a, b, c]| crate::mesh::point_in_tri(beyond, *a, *b, *c)) {
+                    out.borders.push((a, b, o));
+                }
             }
         }
     }
@@ -430,6 +469,15 @@ pub fn inward(a: Vec3, b: Vec3) -> Vec3 {
 
 fn qkey(p: Vec3) -> (i32, i32) {
     ((p.x * 50.0).round() as i32, (p.z * 50.0).round() as i32)
+}
+
+/// [r46-trees] The 2.5 m cells a plant's crown covers, with its lowest leaves.
+fn crown_cells(t: &crate::tree_models::Instance) -> impl Iterator<Item = (Vec2, f32)> + '_ {
+    let low = t.at.y + t.crown_base();
+    t.cover().flat_map(move |(c, r)| {
+        let cell = |v: f32| (v / 2.5).floor() as i32;
+        (cell(c.x - r)..=cell(c.x + r)).flat_map(move |i| (cell(c.y - r)..=cell(c.y + r)).map(move |j| (Vec2::new(i as f32 + 0.5, j as f32 + 0.5) * 2.5, low))).filter(move |(p, _)| p.distance(c) < r + 1.25)
+    })
 }
 
 /// Tree crowns in a foliage mesh: 2.5 m cells holding leaves, with the
@@ -669,10 +717,11 @@ pub fn generate(sites: &Sites, look: Look) -> MeshData {
         let per_m = (1.6 + 3.0 * owner.wear) * growth * look.density * if snow { 0.4 } else { 1.0 };
         let n = (len * per_m) as usize;
         for _ in 0..n.min(600) {
-            let t = pk.f();
-            // Hugging the line, a clump spilling a little over it.
-            let p = a.lerp(b, t) + side * pk.range(-0.05, 0.18);
-            if covers.over(p) {
+            let on = a.lerp(b, pk.f());
+            // Hugging the line, a clump spilling a little over it, but not
+            // where a path runs out over the lawn's edge.
+            let p = on + side * pk.range(-0.05, 0.18);
+            if covers.over(p) || covers.over(on + side * 0.1) {
                 continue;
             }
             let mut r = Pick::at(owner.seed, p, 0x77);
@@ -1042,6 +1091,32 @@ mod tests {
         let bins = s.clone().binned(4.0);
         let n: usize = bins.iter().map(|b| on_path(&generate(b, look))).sum();
         assert_eq!(n, 0, "roots on the path after binning");
+    }
+
+    /// [r46-estates] Two pieces of a lawn that meet within a hair are one
+    /// lawn, wherever their corners lie and whether they share them or not:
+    /// only its outline is a border.
+    #[test]
+    fn pieces_of_a_lawn_that_meet_have_no_border_between_them() {
+        for x in [5.0, 5.01 - 1e-5, 5.0033] {
+            for corner in [None, Some(3.0), Some(0.03)] {
+                let mut g = Geometry::default();
+                let mut lay = |x0: f32, x1: f32, y0: f32, y1: f32| g.part(Surface::Lawn).ground_polygon(&[Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)], 0.03, [0.2, 0.4, 0.15, 1.0]);
+                lay(0.0, x, 0.0, 8.0);
+                match corner {
+                    None => lay(x + 2e-5, 10.0, 0.0, 8.0),
+                    Some(y) => {
+                        lay(x + 2e-5, 10.0, 0.0, y);
+                        lay(x + 2e-5, 10.0, y, 8.0);
+                    }
+                }
+                let mut s = Sites::default();
+                collect(&g, Owner { land_use: Some(LandUse::Residential), wear: 0.4, seed: 7 }, &mut s);
+                assert!(s.borders.iter().all(|(a, b, _)| [a.x, b.x].iter().all(|v| *v < 0.01) || [a.x, b.x].iter().all(|v| *v > 9.99) || a.z == b.z && (a.z == 0.0 || a.z == 8.0)), "cut at {x}, {corner:?}: {:?}", s.borders);
+                let long: f32 = s.borders.iter().map(|(a, b, _)| a.distance(*b)).sum();
+                assert!((long - 36.0).abs() < 0.1, "cut at {x}, {corner:?}: {long} m of border");
+            }
+        }
     }
 
     /// [r36-ground] (review 5) A snowed lawn and bed: no flowers, no white

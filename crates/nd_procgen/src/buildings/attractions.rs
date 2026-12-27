@@ -2544,8 +2544,7 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let sq = Vec2::new(mid_u, (blo.y + lo.y) * 0.5);
     if let Some(r) = fit_radius(c, sq, 3.0, 1.5) {
         if sq.y < lo.y - r - 1.0 {
-            g.part(Stone).cylinder_capped(wv(c, sq), r, r, 0.0, 0.6, 16, false, true, rgba(stone));
-            g.part(Matte).ground_polygon(&(0..16).map(|k| wv(c, sq) + Vec2::from_angle(k as f32 / 16.0 * TAU) * (r - 0.3)).collect::<Vec<_>>(), 0.62, rgba(WATER));
+            tiered_fountain(g, wv(c, sq), r, 0.6, stone);
             neon_ring(g, c, sq, r + 0.05, 0.6, NEON_CYAN);
         }
     }
@@ -2678,9 +2677,9 @@ pub fn casino_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // The pool deck on the podium's roof, palms round it.
     let pool = fit_inside(c, &rect(pu, lo.y + (hi.y - lo.y) * 0.22, (hi.x - lo.x) * 0.25, (hi.y - lo.y) * 0.1));
     if pool.len() >= 3 {
-        ground(g, f, Matte, &pool, ph + 0.08, [0.15, 0.6, 0.75]);
         let (plo, phi) = bounds(&pool);
-        neon_line(g, c, &[plo, Vec2::new(phi.x, plo.y), phi, Vec2::new(plo.x, phi.y)], ph + 0.15, true, NEON_CYAN);
+        let (m, size) = ((plo + phi) * 0.5, phi - plo);
+        pool_at(g, c, m.x, m.y, size.x, size.y, ph);
         for k in 0..4 {
             let p = Vec2::new(if k % 2 == 0 { plo.x - 1.5 } else { phi.x + 1.5 }, if k < 2 { plo.y } else { phi.y });
             if fits(c, p, 3.6, 0.3) {

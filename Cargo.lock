@@ -4010,6 +4010,7 @@ dependencies = [
  "naga",
  "nd_audio",
  "nd_minds",
+ "nd_people",
  "nd_procgen",
  "nd_sim",
  "nd_textures",
@@ -4045,12 +4046,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nd_people"
+version = "0.1.0"
+
+[[package]]
 name = "nd_procgen"
 version = "0.1.0"
 dependencies = [
  "glam",
  "nd_minds",
+ "nd_people",
  "nd_sim",
+ "nd_textures",
  "noise",
  "rand 0.9.5",
  "rand_chacha",
@@ -6636,8 +6643,6 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "29.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97ace1c17727311c22a46e4e3faf56ea6de81af99dcc839bdfb54857b94d448d"
 dependencies = [
  "android_system_properties",
  "arrayvec",

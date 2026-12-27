@@ -14,32 +14,20 @@ pub(super) struct WildStatic;
 #[derive(Component, Clone)]
 pub(super) struct WildCamps;
 #[derive(Component)]
-pub(super) struct WildFlame;
-#[derive(Component)]
-pub(super) struct WildLight;
-#[derive(Component)]
-pub(super) struct WildSmoke;
-#[derive(Component)]
 pub(super) struct WildBurnt;
 
 #[derive(Resource, Default)]
 pub(super) struct WildRender {
     static_key: Option<u64>,
     camps_key: Option<u64>,
-    flame: Option<(Handle<Mesh>, Handle<StandardMaterial>, Handle<Mesh>, Handle<StandardMaterial>)>,
     /// [r35-burn] The burnt ground's key (store version, day / 3, ground)
     /// and the real time it was last drawn: while a fire spreads it is
     /// drawn again at most every [`BURNT_EVERY`] seconds.
     burnt_key: Option<(u64, u64, u64)>,
     burnt_at: f32,
     burnt_mat: Option<Handle<StandardMaterial>>,
-    flames: Vec<Entity>,
-    smokes: Vec<Entity>,
-    lights: Vec<Entity>,
 }
 
-/// Campfire lights at most (the nearest to the camera).
-const MAX_LIGHTS: usize = 10;
 /// Campfires and fire cells drawn within this of the camera.
 const FIRE_REACH: f32 = 1600.0;
 /// Real seconds between redraws of the burnt ground while a fire spreads.
@@ -356,13 +344,11 @@ pub(super) fn sync_wild(
     camps: Query<Entity, With<WildCamps>>,
     burnt: Query<Entity, With<WildBurnt>>,
     camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>,
-    mut flames: Query<(&mut Transform, &mut Visibility), (With<WildFlame>, Without<WildLight>, Without<WildSmoke>)>,
-    mut smokes: Query<(&mut Transform, &mut Visibility), (With<WildSmoke>, Without<WildLight>, Without<WildFlame>)>,
-    mut lights: Query<(&mut Transform, &mut Visibility, &mut PointLight), (With<WildLight>, Without<WildFlame>, Without<WildSmoke>)>,
+    mut stage: ResMut<flames::Stage>,
 ) {
     let w = &sim.world;
     let w_empty = w.wild.campgrounds.is_empty() && w.wild.parks.is_empty() && w.vegetation.is_empty() && w.wild.fires.is_empty();
-    if w_empty && st.static_key.is_none() && st.burnt_key.is_none() && st.flames.is_empty() {
+    if w_empty && st.static_key.is_none() && st.burnt_key.is_none() {
         return;
     }
     let _t = crate::frame_stats::span("sync_wild");
@@ -403,110 +389,20 @@ pub(super) fn sync_wild(
     // The flames: campfires at night and the cells of a brush fire.
     let cam = camera.iter().next().map(|t| t.translation()).unwrap_or(Vec3::ZERO);
     let cam2 = SVec2::new(cam.x, cam.z);
-    let mut fires: Vec<(SVec2, f32, bool, f32)> = Vec::new();
+    let seed = |p: SVec2| nd_sim::hash::fin32(p.x.to_bits() ^ p.y.to_bits().rotate_left(13));
     for &b in w.wild.campgrounds.keys() {
         let pad = camp_pad(w, b);
-        for p in w.campfires(b) {
-            if p.distance(cam2) < FIRE_REACH {
-                fires.push((p, 0.9, false, pad.unwrap_or_else(|| w.ground_height(p))));
-            }
+        for p in w.campfires(b).into_iter().filter(|p| p.distance(cam2) < FIRE_REACH) {
+            let at = Vec3::new(p.x, pad.unwrap_or_else(|| w.ground_height(p)) + 0.1, p.y);
+            stage.flames.push(flames::Flames { at, bed: Vec2::splat(0.55), yaw: 0.0, tall: 1.5, most: 1.5, force: 0.8, seed: seed(p) });
+            stage.smoke.push(flames::Smoke { at: at + Vec3::Y * 0.8, foot: 0.5, rise: 7.0, wide: 2.6, thick: 0.18, white: 0.5, lit: 0.5, seed: seed(p) });
         }
     }
-    // A burning cell (20 m) is a ragged line of small flames, not one
-    // block: four tongues scattered over it, the smoke from the first.
-    for (p, age) in w.wildfire_cells() {
-        if p.distance(cam2) < FIRE_REACH * 1.5 {
-            for k in 0..4u64 {
-                let h = nd_sim::hash::mix2(p.x.to_bits() as u64 ^ (p.y.to_bits() as u64) << 21, k);
-                let off = SVec2::new((h & 0xFF) as f32 / 255.0 - 0.5, ((h >> 8) & 0xFF) as f32 / 255.0 - 0.5) * 14.0;
-                let q = p + off;
-                let size = (1.8 + 2.4 * (1.0 - age)) * (0.7 + ((h >> 16) & 0xFF) as f32 / 255.0 * 0.6);
-                fires.push((q, size, k == 0, nd_procgen::drawn_ground::height(w, q)));
-            }
-        }
+    // A burning cell (20 m) is a ragged line of small flames, not one block.
+    for (p, age) in w.wildfire_cells().into_iter().filter(|(p, _)| p.distance(cam2) < FIRE_REACH * 1.5) {
+        let (at, young) = (Vec3::new(p.x, nd_procgen::drawn_ground::height(w, p), p.y), 1.0 - age);
+        stage.flames.push(flames::Flames { at, bed: Vec2::splat(17.0), yaw: 0.0, tall: 2.4 + 3.4 * young, most: 5.8, force: 0.45 + 0.55 * young, seed: seed(p) });
+        stage.smoke.push(flames::Smoke { at: at + Vec3::Y, foot: 13.0, rise: 40.0, wide: 22.0, thick: 0.35 + 0.25 * young, white: 0.4, lit: 0.7, seed: seed(p) });
     }
-    let (flame_mesh, flame_mat, smoke_mesh, smoke_mat) = st
-        .flame
-        .get_or_insert_with(|| {
-            let mut m = MeshData::default();
-            for (k, (x, z, h)) in [(0.0f32, 0.0f32, 1.0f32), (0.3, 0.2, 0.7), (-0.28, 0.22, 0.8), (0.2, -0.3, 0.6), (-0.22, -0.28, 0.75)].iter().enumerate() {
-                let col = if k % 2 == 0 { [1.8, 0.48, 0.04, 1.0] } else { [1.9, 0.95, 0.1, 1.0] };
-                m.boxed(Vec3::new(*x, h * 0.5, *z), Vec3::new(0.2, *h, 0.2), k as f32 * 0.7, col);
-            }
-            let mut s = MeshData::default();
-            for k in 0..7 {
-                let t = k as f32;
-                let r = 0.3 + t * 0.14;
-                s.boxed(Vec3::new(0.15 * t, 0.4 + t * 0.6, 0.06 * t), Vec3::new(r * 2.0, r * 1.4, r * 2.0), t * 0.6, [0.07, 0.07, 0.08, 1.0]);
-            }
-            (
-                meshes.add(shared_mesh(&m, false)),
-                materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() }),
-                meshes.add(shared_mesh(&s, false)),
-                materials.add(StandardMaterial { base_color: Color::linear_rgba(0.08, 0.08, 0.09, 0.35), alpha_mode: AlphaMode::Blend, perceptual_roughness: 1.0, ..default() }),
-            )
-        })
-        .clone();
-    // One flame per fire, a smoke column per brush-fire cell.
-    while st.flames.len() < fires.len() {
-        let e = commands.spawn((Mesh3d(flame_mesh.clone()), MeshMaterial3d(flame_mat.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NotShadowReceiver, WildFlame)).id();
-        st.flames.push(e);
-    }
-    let n_smoke = fires.iter().filter(|f| f.2).count();
-    while st.smokes.len() < n_smoke {
-        let e = commands.spawn((Mesh3d(smoke_mesh.clone()), MeshMaterial3d(smoke_mat.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NotShadowReceiver, WildSmoke)).id();
-        st.smokes.push(e);
-    }
-    let t = time.elapsed_secs();
-    let mut ks = 0;
-    for (i, &(p, size, wild, y)) in fires.iter().enumerate() {
-        let seed = (p.x * 0.37 + p.y * 0.11).fract() * 10.0;
-        let flicker = 0.8 + 0.25 * (t * 9.0 + seed).sin() + 0.12 * (t * 23.0 + seed * 2.0).sin();
-        if let Ok((mut tf, mut vis)) = flames.get_mut(st.flames[i]) {
-            tf.translation = Vec3::new(p.x, y, p.y);
-            tf.scale = Vec3::new(size, size * flicker * if wild { 0.9 } else { 1.0 }, size);
-            tf.rotation = Quat::from_rotation_y(t * 0.3 + seed + i as f32);
-            *vis = Visibility::Inherited;
-        }
-        if wild {
-            if let Ok((mut tf, mut vis)) = smokes.get_mut(st.smokes[ks]) {
-                tf.translation = Vec3::new(p.x, y + size * 0.5, p.y);
-                tf.scale = Vec3::splat(size * 1.6);
-                *vis = Visibility::Inherited;
-            }
-            ks += 1;
-        }
-    }
-    for &e in &st.flames[fires.len()..] {
-        if let Ok((_, mut vis)) = flames.get_mut(e) {
-            *vis = Visibility::Hidden;
-        }
-    }
-    for &e in &st.smokes[ks..] {
-        if let Ok((_, mut vis)) = smokes.get_mut(e) {
-            *vis = Visibility::Hidden;
-        }
-    }
-    stats.wild[2] = fires.len();
-    // Warm lights at the campfires nearest the camera.
-    let mut near: Vec<&(SVec2, f32, bool, f32)> = fires.iter().collect();
-    near.sort_by(|a, b| a.0.distance(cam2).total_cmp(&b.0.distance(cam2)));
-    near.truncate(MAX_LIGHTS);
-    while st.lights.len() < near.len() {
-        let e = commands.spawn((PointLight { color: Color::srgb(1.0, 0.55, 0.22), intensity: 0.0, range: 18.0, radius: 0.3, shadow_maps_enabled: false, ..default() }, Transform::IDENTITY, Visibility::Hidden, WildLight)).id();
-        st.lights.push(e);
-    }
-    for (i, &e) in st.lights.iter().enumerate() {
-        let Ok((mut tf, mut vis, mut light)) = lights.get_mut(e) else { continue };
-        match near.get(i) {
-            Some(&&(p, size, wild, y)) => {
-                let flicker = 0.85 + 0.15 * (t * 11.0 + i as f32).sin();
-                tf.translation = Vec3::new(p.x, y + 1.0 + size * 0.3, p.y);
-                light.intensity = if wild { 400_000.0 } else { 60_000.0 } * flicker;
-                light.range = if wild { 60.0 } else { 18.0 };
-                *vis = Visibility::Inherited;
-            }
-            None => *vis = Visibility::Hidden,
-        }
-    }
+    stats.wild[2] = stage.flames.len();
 }

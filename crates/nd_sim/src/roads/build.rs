@@ -558,6 +558,7 @@ impl RoadNetwork {
                 if self.nodes[b].segments.iter().any(|&s| self.nodes[a].segments.contains(&s)) {
                     continue;
                 }
+                self.drop_way_between(b, a);
                 let moved = std::mem::take(&mut self.nodes[b].segments);
                 for s in moved {
                     self.dirty.push(s.0);
@@ -570,12 +571,79 @@ impl RoadNetwork {
                     }
                     self.nodes[a].segments.push(s);
                 }
+                self.drop_doubles(a);
                 self.index.take();
                 self.version += 1;
                 welded = true;
             }
         }
         welded
+    }
+
+    /// [r46-tables] Two nodes about to become one junction: a short street that runs
+    /// from the one to the other, with nothing else on its way, goes. A road that bends
+    /// right over a crossing has a vertex over each street it passes, some before its
+    /// bend and some after. Once those were one, the pieces between them ran there and
+    /// back along the same line, and the junction was made as large as two streets
+    /// need that part at an angle of nothing: up to 1,800 km. Laying its asphalt never
+    /// ended.
+    fn drop_way_between(&mut self, b: usize, a: usize) {
+        /// About as long as a junction is wide, m.
+        const SHORT: f32 = 20.0;
+        for first in self.nodes[b].segments.clone() {
+            let (mut here, mut sid, mut len, mut way) = (NodeId(b as u32), first, 0.0, Vec::new());
+            let short = loop {
+                let s = self.segment(sid);
+                if !s.alive || !s.is_street() || way.contains(&sid) {
+                    break false;
+                }
+                let on = if s.a == here { s.b } else { s.a };
+                len += self.node(here).pos.distance(self.node(on).pos);
+                way.push(sid);
+                if on.0 as usize == a || len > SHORT {
+                    break len <= SHORT;
+                }
+                let mut others = self.node(on).segments.iter().copied().filter(|&o| o != sid && self.segment(o).alive);
+                let (Some(next), None) = (others.next(), others.next()) else { break false };
+                (here, sid) = (on, next);
+            };
+            if short {
+                way.into_iter().for_each(|s| self.drop_piece(s));
+            }
+        }
+    }
+
+    /// [r46-tables] Of two streets straight from node `a` to the same other node, which
+    /// lie on one another, the one goes that has no lane the other has not.
+    fn drop_doubles(&mut self, a: usize) {
+        let at = NodeId(a as u32);
+        // Where it leads, and its lanes out from `a` and back.
+        let leads = |net: &Self, s: SegmentId| {
+            let g = net.segment(s);
+            (g.alive && g.is_street()).then(|| if g.a == at { (g.b, g.lanes_fwd, g.lanes_bwd) } else { (g.a, g.lanes_bwd, g.lanes_fwd) })
+        };
+        let mut kept: Vec<SegmentId> = Vec::new();
+        for s in self.nodes[a].segments.clone() {
+            let Some((to, out, back)) = leads(self, s) else { continue };
+            let other = kept.iter().position(|&k| leads(self, k).is_some_and(|k| k.0 == to));
+            match other.map(|i| (i, leads(self, kept[i]).expect("a street kept"))) {
+                Some((_, (_, o, b))) if out <= o && back <= b => self.drop_piece(s),
+                Some((i, (_, o, b))) if o <= out && b <= back => {
+                    let gone = std::mem::replace(&mut kept[i], s);
+                    self.drop_piece(gone);
+                }
+                _ => kept.push(s),
+            }
+        }
+    }
+
+    fn drop_piece(&mut self, s: SegmentId) {
+        let g = &mut self.segments[s.0 as usize];
+        g.alive = false;
+        for n in [g.a, g.b] {
+            self.nodes[n.0 as usize].segments.retain(|&x| x != s);
+        }
+        self.touch(s);
     }
 
     /// Add a road along `points`. Crossing existing segments splits them so
@@ -616,7 +684,10 @@ impl RoadNetwork {
             // Road ends snap onto whatever road they were dropped near so a
             // T-junction forms; interior points only split roads they cross.
             let a = crate::prof!("ap_nodes", if i == 0 { self.end_node(w[0], END_SNAP_RADIUS, kind, level(0), &[]) } else { self.get_or_add_node_kind(w[0], kind, level(i), class) });
-            let b = if i + 1 == last { self.end_node(w[1], END_SNAP_RADIUS, kind, level(i + 1), &out) } else { self.get_or_add_node_kind(w[1], kind, level(i + 1), class) };
+            let mut b = if i + 1 == last { self.end_node(w[1], END_SNAP_RADIUS, kind, level(i + 1), &out) } else { self.get_or_add_node_kind(w[1], kind, level(i + 1), class) };
+            if b == a && i + 1 < last && kind == RoadKind::Street && self.goes_around(a, [points[i.saturating_sub(1)], w[0], w[1], points[i + 2]]) {
+                b = self.push_node(w[1], level(i + 1));
+            }
             out.extend(crate::prof!("ap_add_segment", self.add_segment_between(a, b, lanes_fwd, lanes_bwd, kind)));
         }
         if kind != RoadKind::Rail {
@@ -628,6 +699,21 @@ impl RoadNetwork {
             crate::prof!("ap_classify", self.classify());
         }
         out
+    }
+
+    /// [r46-bends] Is `on[2]`, laid within `SNAP_RADIUS` of the street's own last place `a`,
+    /// a place of its own: the next point of a curve (`on`: the points around it), at least
+    /// `WELD_RADIUS` on? Such points became one place, so every curve in pieces of 4 m, as
+    /// `around_corners` lays them for a two-lane street, was built from every other point:
+    /// it turned by 30 degrees at a time where the plan showed 15. (A curve turns again a
+    /// short piece before or after. One bend by itself right behind the end of a bridge is
+    /// still laid there: a piece of 4 m between the two is of no use to anyone.)
+    fn goes_around(&self, a: NodeId, on: [Vec2; 4]) -> bool {
+        let turns = |k: usize| super::bends::turn(on[k] - on[k - 1], on[k + 1] - on[k]).abs() > 0.05;
+        let short = |k: usize| on[k].distance(on[k + 1]) < 2.0 * SNAP_RADIUS;
+        // (Not where another way joins it: the room of a junction takes a piece that short.)
+        let ways = self.node(a).segments.iter().filter(|&&s| self.segment(s).alive).count();
+        ways < 2 && self.node(a).pos.distance(on[2]) >= WELD_RADIUS && (on[0] != on[1] && short(0) && turns(1) || short(2) && turns(2))
     }
 
     /// [r4-flags-look] (flag day 8 at (279,493)) A way just laid (`out`, in

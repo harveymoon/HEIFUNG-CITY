@@ -340,10 +340,15 @@ pub enum Channel {
     /// value, so one counts in full and two or three overlapping still
     /// add up to a good deal more than one (`ServiceKind::land_value`).
     Attractions,
+    /// [r45-homes] Derelict buildings: one next door is felt in full, a
+    /// street of them is a bad street, not land worth less than nothing.
+    /// They were a plain sum: 40 wrecks round a block took more than 1 off
+    /// it, whatever else was near, and the quarter never came back.
+    Wrecks,
 }
 
 impl Channel {
-    pub const COUNT: usize = 13;
+    pub const COUNT: usize = 14;
 
     /// Most the channel adds to (or takes off) a cell, and the scale of the
     /// curve (`cap x tanh(sum / scale)`: the slope at nothing is
@@ -370,6 +375,7 @@ impl Channel {
             Channel::Blight => (0.1, 0.4),
             Channel::Nuisance => (0.45, 0.6),
             Channel::Attractions => (0.5, 0.5),
+            Channel::Wrecks => (0.2, 0.2),
         })
     }
 }
@@ -517,7 +523,7 @@ impl LandValueBuilder {
         let n = self.n;
         let mut acc = Self::blurred(n, &self.acc);
         // [pt-growth] Each channel blurred, saturated at its cap, added.
-        const CHANNELS: [Channel; Channel::COUNT] = [Channel::Other, Channel::Roads, Channel::Parks, Channel::Homes, Channel::Civic, Channel::Commerce, Channel::Services, Channel::Transit, Channel::Shore, Channel::Landmarks, Channel::Blight, Channel::Nuisance, Channel::Attractions];
+        const CHANNELS: [Channel; Channel::COUNT] = [Channel::Other, Channel::Roads, Channel::Parks, Channel::Homes, Channel::Civic, Channel::Commerce, Channel::Services, Channel::Transit, Channel::Shore, Channel::Landmarks, Channel::Blight, Channel::Nuisance, Channel::Attractions, Channel::Wrecks];
         for (ch, buf) in CHANNELS.iter().zip(&self.channels) {
             if buf.len() != n * n {
                 continue;

@@ -71,6 +71,109 @@
   "res": "1k",
   "site": "ph"
  },
+ "cloth_denim": {
+  "asset": "denim_fabric_04",
+  "files": {
+   "denim_fabric_04_ao_1k.png": "00e04a9c049937d9a9d6fb0a3bbe7d474220089943f0f7a703d48f825ab00cf7",
+   "denim_fabric_04_diff_1k.png": "0f0f7a626e35ac7a5c033ee5575461241060150a74188ba170c19fb92b70987e",
+   "denim_fabric_04_disp_1k.png": "933425c115ce67834c10ddda244ed8e1f0f0bae80948d2a054be216b49ff7fb9",
+   "denim_fabric_04_metal_1k.png": "8c0524f8e5cef313a55caaf0f1c8f7bebd1dd9f8a6c4879b4b02f83dc137cb16",
+   "denim_fabric_04_nor_gl_1k.png": "9d23a38da1797ca5b3f4c603dfbb1e6bfeb3ee6434359f18b1ee3e7d79a03dd7",
+   "denim_fabric_04_rough_1k.png": "485493723ae74cd92d5563d1de14c8c00b614058b4030bb32dec0399cea5a73b"
+  },
+  "res": "1k",
+  "site": "ph"
+ },
+ "cloth_jersey": {
+  "asset": "cotton_jersey",
+  "files": {
+   "cotton_jersey_ao_1k.png": "9b7f420fddb82cc2b51640cadbbae1e4e1b9d8f2dee47823dc8bc10c396204e2",
+   "cotton_jersey_diff_1k.png": "fcaa29ddc133f0c807e964cb92abd47983cf6b210d82f63ed557d65dbd678582",
+   "cotton_jersey_disp_1k.png": "6014ad2fe586c82a0213353751c002922248cd276dd57ed38647c1493789b4ad",
+   "cotton_jersey_metal_1k.png": "76bbee42223f64ce27d3496bb88211d6a74d4bc822240f55e71be5d9bd372d14",
+   "cotton_jersey_nor_gl_1k.png": "d2d3bf79f2dd4214d8efa4c82bec9ce5ef409daea33b7d3add10d4fed08bb5a4",
+   "cotton_jersey_rough_1k.png": "4c44c3f0efa4d95ce9ee1c86aae12e6f3ac22a46b4c7ee9bc2c55804a7946c41"
+  },
+  "res": "1k",
+  "site": "ph"
+ },
+ "cloth_knit": {
+  "asset": "knitted_fleece",
+  "files": {
+   "knitted_fleece_ao_1k.png": "d038df47b73299f22c0d7403fdb73618bb7f56aa124fc7288dac9d8106c040ac",
+   "knitted_fleece_diff_1k.png": "154ad0ccafc2d2252510ee872e76c81bf2f92391ab74030553bdb00a1105b7ab",
+   "knitted_fleece_disp_1k.png": "da0c153564b076598318180f1d738ccbac11fe2545f4d50eff9ae42dd820871b",
+   "knitted_fleece_metal_1k.png": "0d046d4ab1dc93ccfdaf783667c90d851d923fbb28d4ab7787b8d9b802e4bbb0",
+   "knitted_fleece_nor_gl_1k.png": "fc25d256f1efe54c51816f55643e0ea5d34a23ce652010922a5d50fda68ed29b",
+   "knitted_fleece_rough_1k.png": "752cdb329eebea93343fe16b2cb88ce0c02fb5fcefda87bb1ef46481ade3dcd1"
+  },
+  "res": "1k",
+  "site": "ph"
+ },
+ "cloth_leather": {
+  "asset": "leather_white",
+  "files": {
+   "leather_white_ao_1k.png": "cfc95f06b204d0dff2ede6e83751f676532800d920f7efd4fc4b7e4b53ba4c0c",
+   "leather_white_diff_1k.png": "135f5f8e2cab9be85bdba85184354d119da81f663c14839c75e941102e443aa7",
+   "leather_white_disp_1k.png": "c2b07df1d7fc884a009b2e27388f67e13ca8a969a9d0116b0ef9018c175d52c3",
+   "leather_white_nor_gl_1k.png": "b4a323a1249b2d68fc4098f16ac774b2beaec6868290b271143c44dea7890ee4",
+   "leather_white_rough_1k.png": "cedf8eb5432612c54d25862cb0004b616c733a35d7d5c1d03f2548444cca254e"
+  },
+  "res": "1k",
+  "site": "ph"
+ },
+ "cloth_poplin": {
+  "asset": "stretch_poplin",
+  "files": {
+   "stretch_poplin_ao_1k.png": "73ee3964d125583109ffdde1bcfdd927d2064ae8a004106286b77e323268a70c",
+   "stretch_poplin_diff_1k.png": "ecfa9c575ab4e184229889ebda547777436117adda5fa456da08237eac0f95f3",
+   "stretch_poplin_disp_1k.png": "b8744de24b65c53b4dfb22280cad1137554f7ed8c8c5cf7997394cbd73afb6a0",
+   "stretch_poplin_metal_1k.png": "eb04bf9fcc0c05d5ba22e7f68269639ce4ed6dd2077d3dd1c7b1af669c5a2bca",
+   "stretch_poplin_nor_gl_1k.png": "00a918963b9c30336a55367adb156fe11665ab5f51dc58086c891f2cada68935",
+   "stretch_poplin_rough_1k.png": "8570b7f13098b49e9a3c339e77786fcbcf7cfc4abe3314ae7f25b1b96d001b2d"
+  },
+  "res": "1k",
+  "site": "ph"
+ },
+ "cloth_sweat": {
+  "asset": "jogging_melange",
+  "files": {
+   "jogging_melange_ao_1k.png": "55b08aca2de3e001d7fc799b207db6369fd91b63cae012ce45966ff878d8c505",
+   "jogging_melange_diff_1k.png": "a4dd5a852b19eb68adfcc39037f6e7d55acc6056917743afe7e168841d4ceba0",
+   "jogging_melange_disp_1k.png": "fbf2381d48467a619c93fe260ef2a2505ceba233273a81b7f3e3dc19ba66dabc",
+   "jogging_melange_metal_1k.png": "ce4bbd130dcad2f990a55ab46ccb476e3bd552f1fcb51c1d27a7587230785d92",
+   "jogging_melange_nor_gl_1k.png": "d46d910a5d8c3bd3facf32528b8b28f413665996824f6a47850b1723abf19b14",
+   "jogging_melange_rough_1k.png": "12d167f4128804260d11ea3ee6204c6c72087539c445263ece2d492eec05573c"
+  },
+  "res": "1k",
+  "site": "ph"
+ },
+ "cloth_twill": {
+  "asset": "terlenka",
+  "files": {
+   "terlenka_ao_1k.png": "29aa212b0a1e8683bc17fc6979f51b2c575f6883400a55bb8dafb4aeb1d0ca44",
+   "terlenka_diff_1k.png": "957d95ae7b5ba71f5a782c606c0a9ae11f5a1dfbb6729214f542945f453433fd",
+   "terlenka_disp_1k.png": "566f5939589e4527e303c2cce97e1da1781da2eec1ed9d3fa6ddb47740018f74",
+   "terlenka_metal_1k.png": "9e6197e0237f8e3e8b7e8700695735b9030135b1b1811891ea22c8887d8d022d",
+   "terlenka_nor_gl_1k.png": "0e37deb6bdd98c4b00b27045189452fe2d6a2e673a48b3037652d48882d82490",
+   "terlenka_rough_1k.png": "e63446cb216202d53cde6c0c5357857c907c7663d1f8f797b6d9861fddff4089"
+  },
+  "res": "1k",
+  "site": "ph"
+ },
+ "cloth_wool": {
+  "asset": "caban",
+  "files": {
+   "caban_ao_1k.png": "8f11433ef588eca1c5432586caf26c6dc2dd9b35090a5bb6f6e1267e6dc96e76",
+   "caban_diff_1k.png": "dd0235387bae53f121b084a1daae67b4c42657ad6c54c06933d6b8e226727826",
+   "caban_disp_1k.png": "c7175a42347bf55b99076df5df8bf436e0708c57b1d2780d471226c8e2850379",
+   "caban_metal_1k.png": "08b92c03dcddfce0bd8f95d919a3ca1809c730833994053d97a7a2ebfe8420f1",
+   "caban_nor_gl_1k.png": "8a266ba7b6f0d8018867b6261482ceb070a16de32e7f6348c2f9476c5d1f08a8",
+   "caban_rough_1k.png": "45027a10e6972763ef986afce997e07d60ebedd674e202f37e161b7c6fd69ccb"
+  },
+  "res": "1k",
+  "site": "ph"
+ },
  "concrete": {
   "asset": "concrete_wall_007",
   "files": {

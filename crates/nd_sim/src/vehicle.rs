@@ -222,6 +222,12 @@ pub enum Livery {
     /// (`crate::military`): drab olive, a canvas tilt, black bumpers, no
     /// insignia (fictional, story-neutral).
     Military,
+    /// [r45-cars] The emergency services' own vehicles. No car in the sim
+    /// wears them, so none is saved: the renderer draws the car a unit
+    /// drives as one (`nd_procgen::vehicles::Service::model`).
+    Police,
+    Ambulance,
+    Fire,
 }
 
 impl Livery {
@@ -1239,6 +1245,10 @@ pub struct Vehicles {
     /// from `cars` after a load or a road rebuild.
     #[serde(skip)]
     pub kerbs: std::collections::HashMap<crate::roads::SegmentId, std::collections::HashMap<(u8, u16), VehicleId>>,
+    /// [r45-apart] Does the traffic know who is parked where
+    /// (`World::parked_in_lanes`)?
+    #[serde(skip)]
+    pub kerbs_told: bool,
     /// Streets with no kerb parking (shopping streets keep their kerbs for
     /// loading), and the (plan version, roads version) they were found for.
     #[serde(skip)]
@@ -1363,6 +1373,7 @@ impl Vehicles {
     /// Rebuild the kerb index from where cars stand.
     pub fn reindex_kerbs(&mut self) {
         self.kerbs.clear();
+        self.kerbs_told = false;
         for (id, car) in &self.cars {
             if let Some(s) = car.spot().filter(|s| s.kind.on_street()) {
                 if let Some(seg) = s.segment {

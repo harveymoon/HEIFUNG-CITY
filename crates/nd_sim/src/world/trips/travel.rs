@@ -5,11 +5,22 @@ use super::*;
 /// [trip-review] A piece of a route shorter than this beside a junction is
 /// ridden as part of it (`route_path`), up to `SHORT_RUN` metres of them.
 const SHORT_PIECE: f32 = 12.0;
+/// [r45-crowd] A sharp turn around the tip of a block starts and ends this far
+/// from the corner, meters.
+const TIP_EASE: f32 = 3.0;
 const SHORT_RUN: f32 = 30.0;
-/// [r18-bikes] Where cars park at the kerb, the bike line runs this far
-/// inside the lane's outer edge (clear of the parked cars), metres.
-pub(in crate::world) const KERB_BIKE_INSET: f32 = 0.5;
-
+/// [r18-bikes] Where cars park at the curb, the bike line runs this far from
+/// it, clear of the parked cars, meters. [r45-crowd] So far that the nearer
+/// of two abreast has a hand's width between the handlebars and the cars
+/// (they stand 2.1 m out, `World::kerb_pose`): in the lane, with the traffic
+/// (`world/beside_cars.rs`). It ran along their doors, 2 m out.
+pub(in crate::world) const BESIDE_PARKED: f32 = 2.9;
+pub(in crate::world) const BESIDE_PARKED_ONCE: f32 = 2.0;
+/// [r45-crowd] The bike line on a footpath, right of its middle: whoever
+/// comes the other way, two abreast, has the other half. It ran 0.5 m left of
+/// it (`PATH_LINE_ONCE`), so the two ways rode at each other.
+pub(in crate::world) const PATH_LINE: f32 = 0.75;
+pub(in crate::world) const PATH_LINE_ONCE: f32 = 0.5;
 
 /// [r40-people] Ticks before someone cut off by water (`cut_off_by_water`)
 /// thinks again: as long as when the last boat has gone.
@@ -50,8 +61,8 @@ impl World {
         self.building_entrance(inside)
     }
 
-    /// [r4-metroloop] Someone waiting on a metro platform who goes
-    /// anywhere else comes up to the station's street entrance first: a
+    /// [r4-metroloop] Someone waiting on a station's platform who goes
+    /// anywhere else comes out to its street entrance first: a
     /// trip planned from the platform (under the middle of the lot) set off
     /// from underground and was snapped onto whatever walkway was nearest,
     /// a viaduct's overhead in Harvey's city. The give-up and line-closed
@@ -63,10 +74,9 @@ impl World {
             self.out_of_cable_station(id);
             return;
         }
-        if !c.on_platform() {
-            return;
-        }
-        let Some(TransitLeg::Subway { board, .. }) = c.transit.map(|t| t.leg) else { return };
+        // [r45-crowd] And from a train's platform, behind the station.
+        let waits = matches!(c.activity, Activity::Waiting { .. });
+        let Some(TransitLeg::Subway { board, .. } | TransitLeg::Rail { board, .. }) = c.transit.map(|t| t.leg).filter(|_| waits) else { return };
         if let Some(p) = self.building_entrance(board) {
             let c = &mut self.citizens[id];
             c.pos = p;
@@ -377,7 +387,7 @@ impl World {
 
     /// On foot or by bike along the streets (walkers through the blocks).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn walk_or_ride(&mut self, id: CitizenId, target: BuildingId, purpose: Purpose, mode: TravelMode, from_node: NodeId, to_node: NodeId, walk_from: Vec2, entrance: Vec2, fresh: bool) -> bool {
+    pub(in crate::world) fn walk_or_ride(&mut self, id: CitizenId, target: BuildingId, purpose: Purpose, mode: TravelMode, from_node: NodeId, to_node: NodeId, walk_from: Vec2, entrance: Vec2, fresh: bool) -> bool {
         crate::prof_scope!("walk_or_ride");
         // A walker's way through the blocks first: the street path (an A*)
         // is only searched when there is none, or for a bike.
@@ -421,6 +431,17 @@ impl World {
         if let Some(p) = exit_pos {
             c.pos = p;
             c.prev_pos = p;
+        }
+        // [r46-fix] They face the way they go: at once when they come out of a
+        // door, else they turn to it as they stand. (For a minute they stood,
+        // or sat on the bike, with their back to the street as they had gone
+        // in. Harvey: "a biker halfway thru a wall", at the top of the steps
+        // to a beach, facing the sea.)
+        if let Some(d) = path.iter().map(|q| *q - c.pos).find(|d| d.length() > 0.5) {
+            c.heading = d.to_angle();
+            if exit_pos.is_some() {
+                c.prev_heading = c.heading;
+            }
         }
         c.mode = mode;
         c.activity = Activity::Traveling { to: Some(target), purpose, path, idx: 0 };
@@ -830,7 +851,7 @@ impl World {
     /// pavement's footfall counted as on any leg of a trip
     /// (`add_footfall`). The one last stretch on foot.
     pub(in crate::world) fn walk_last_stretch(&mut self, id: CitizenId, at: Vec2, entrance: Vec2, target: BuildingId, purpose: Purpose) {
-        let path = if at.distance(entrance) > 3.0 { self.walk_path(at, entrance) } else { Some((vec![entrance], Vec::new())) };
+        let path = if at.distance(entrance) > 3.0 { self.walk_path(id, at, entrance) } else { Some((vec![entrance], Vec::new())) };
         let Some((path, nodes)) = path else {
             self.cut_off_by_water(id, at);
             return;
@@ -893,17 +914,76 @@ impl World {
     /// from the last to `to`) is over open water and no walkway goes round:
     /// it kept the straight line, and people walked across the sea.
     pub(in crate::world) fn street_path(&self, nodes: &[NodeId], mode: TravelMode, from: Vec2, to: Vec2) -> Option<Vec<Vec2>> {
-        let mut path = self.route_path(nodes, mode);
-        Self::trim_route_ends(&mut path, from, to);
+        let up = self.up_from_the_sand(from).unwrap_or_default();
+        let start = up.last().copied().unwrap_or(from);
+        let mut path = self.route_path(&self.with_front_streets(nodes, start, to), mode);
+        Self::trim_route_ends(&mut path, start, to);
         if let (Some(&first), Some(&last)) = (path.first(), path.last()) {
-            path.splice(0..0, self.round_the_water(from, first)?);
+            path.splice(0..0, self.round_the_water(start, first)?);
             path.extend(self.round_the_water(last, to)?);
         }
+        path.splice(0..0, up);
         path.push(to);
         if mode == TravelMode::Bike {
             self.bike_over_footbridges(&mut path);
         }
         Some(path)
+    }
+
+    /// [r45-crowd] Who sets out from the sand of a beach under the street
+    /// goes up to it by the boardwalk and the steps (`beach_steps`), as on
+    /// foot. (Rides took the straight line to the street, and climbed through
+    /// the air over the sand and through the wall, theirs or another's.)
+    fn up_from_the_sand(&self, from: Vec2) -> Option<Vec<Vec2>> {
+        let on_the_sand = |x: &&(LotId, crate::walk::Flight)| {
+            let (a, down) = (x.1.a, (x.1.b - x.1.a).normalize_or_zero());
+            (from - a).dot(down) > 1.0 && self.lots.get(x.0).is_some_and(|l| crate::zoning::point_in_polygon(from, &l.polygon))
+        };
+        let (_, steps) = self.walk.steps.all().iter().find(on_the_sand)?;
+        // To the sidewalk before them, not to the top step: from there the
+        // ride went aslant through the wall beside it.
+        let out = (steps.a - steps.b).normalize_or_zero();
+        let mut way = self.walk.route(from, steps.a + out)?.0;
+        if way.last().is_none_or(|p| (*p - steps.a).dot(out) < 0.0) {
+            way.push(steps.a + out);
+        }
+        Some(way)
+    }
+
+    /// [r45-crowd] The street nodes `nodes` of a way from the door at `from`
+    /// to the one at `to`, and at either end the far node of the street the
+    /// door is on when the route does not come along it: its line is kept to
+    /// the door. (From the last corner a rider went straight to the door, a
+    /// block on: slantwise through the lane, in the cars' way all along it.)
+    fn with_front_streets(&self, nodes: &[NodeId], from: Vec2, to: Vec2) -> Vec<NodeId> {
+        let front = |n: NodeId, next: Option<NodeId>, door: Vec2| {
+            let at = self.roads.node(n).pos;
+            let ways = self.roads.neighbors(n).filter(|(o, s)| Some(*o) != next && self.roads.segment(*s).is_street() && self.roads.segment(*s).walkable());
+            let abreast = ways.filter_map(|(o, _)| {
+                let line = self.roads.node(o).pos - at;
+                let t = (door - at).dot(line) / line.length_squared().max(1.0);
+                let off = (at + line * t).distance(door);
+                (t > 0.0 && t < 1.0 && off < ABREAST).then_some((off, o))
+            });
+            // (Not when it is the route's own first street that passes by.)
+            let own = next.map_or(f32::INFINITY, |o| {
+                let line = self.roads.node(o).pos - at;
+                let t = (door - at).dot(line) / line.length_squared().max(1.0);
+                if t > 0.0 && t < 1.0 { (at + line * t).distance(door) } else { f32::INFINITY }
+            });
+            abreast.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).filter(|x| x.0 < own).map(|x| x.1)
+        };
+        let (Some(&first), Some(&last)) = (nodes.first(), nodes.last()) else { return Vec::new() };
+        let k = nodes.len();
+        let start = front(first, nodes.get(1).copied(), from);
+        let end = front(last, k.checked_sub(2).map(|i| nodes[i]), to);
+        if k == 1 && start.is_some() && start == end {
+            // Both doors on one street: along it, whichever way that is.
+            let far = start.unwrap_or(first);
+            let line = self.roads.node(far).pos - self.roads.node(first).pos;
+            return if (to - from).dot(line) > 0.0 { vec![first, far] } else { vec![far, first] };
+        }
+        start.into_iter().chain(nodes.iter().copied()).chain(end).collect()
     }
 
     /// [r39-people] (PT31-7, Harvey: "this person just rode their bike over
@@ -1043,9 +1123,11 @@ impl World {
     /// else the straight line where it is dry. None where that line is over
     /// open water: nobody walks across the sea.
     /// Someone stranded (`ashore_from`) makes for the walkways first, and
-    /// walks on from there.
-    pub(in crate::world) fn walk_path(&self, from: Vec2, to: Vec2) -> Option<(Vec<Vec2>, Vec<u32>)> {
-        if let Some((mut pts, nodes)) = self.walk.route(from, to) {
+    /// walks on from there. [r45-crowd] On their own side of the street
+    /// (`hand_of`) to a stop and from a car as on any walk.
+    pub(in crate::world) fn walk_path(&self, id: CitizenId, from: Vec2, to: Vec2) -> Option<(Vec<Vec2>, Vec<u32>)> {
+        let how = crate::walk::Manner { jaywalk: false, hand: Some(self.hand_of(id)) };
+        if let Some((mut pts, nodes)) = self.walk.route_with(from, to, how) {
             pts.push(to);
             return Some((pts, nodes));
         }
@@ -1053,7 +1135,7 @@ impl World {
             return Some((vec![to], Vec::new()));
         }
         let shore = self.ashore_from(from, Some(to))?;
-        let (mut pts, nodes) = self.walk_path(shore, to)?;
+        let (mut pts, nodes) = self.walk_path(id, shore, to)?;
         pts.insert(0, shore);
         Some((pts, nodes))
     }
@@ -1092,8 +1174,8 @@ impl World {
     }
 
     /// Route along the right-hand side of each leg: walkers in the middle
-    /// of the pavement, bikes on the road shoulder; both down the middle of
-    /// a path (walkers keep right, bikes keep left).
+    /// of the sidewalk, bikes on the road shoulder; both a little right of the
+    /// middle of a path.
     ///
     /// [trip-review] Through a junction (a node of three or more ways) the
     /// ride is a curve: the way in ends level with the junction's radius
@@ -1112,6 +1194,12 @@ impl World {
     /// spun round for a frame. A plain bend of one street (two ways at the
     /// node) keeps its corner, unless that corner is out of order too.
     /// Short pieces beside a junction (`SHORT_PIECE`) are taken in with it.
+    ///
+    /// [r45-crowd] A sharp turn to the right, from one street into the next
+    /// around the tip of the block between them, goes around that tip, where
+    /// the two lines meet. On into the junction and back out it crossed its
+    /// own line, and once nobody rode through anybody the riders of the one
+    /// ride stood in each other's way for good (DC2's (183,25): a thousand).
     pub(in crate::world) fn route_path(&self, nodes: &[NodeId], mode: TravelMode) -> Vec<Vec2> {
         if nodes.len() < 2 {
             return nodes.iter().map(|&n| self.roads.node(n).pos).collect();
@@ -1127,23 +1215,19 @@ impl World {
             let b = self.roads.node(w[1]).pos;
             let d = (b - a).normalize_or_zero();
             let right = Vec2::new(-d.y, d.x);
-            let seg = self.roads.neighbors(w[0]).find(|(n, _)| *n == w[1]).map(|(_, sid)| self.roads.segment(sid));
-            let offset = match (seg.map(|s| s.kind).unwrap_or(RoadKind::Street), mode) {
-                (RoadKind::Street, TravelMode::Walk) => seg.map_or(5.0, |s| s.half_width()) + crate::zoning::SIDEWALK * 0.55,
+            let sid = self.roads.neighbors(w[0]).find(|(n, _)| *n == w[1]).map(|(_, sid)| sid);
+            let seg = sid.map(|sid| self.roads.segment(sid));
+            let hw = seg.map_or(5.0, |s| s.half_width());
+            let offset = match (seg.map_or(RoadKind::Street, |s| s.kind), mode) {
+                (RoadKind::Street, TravelMode::Walk) => hw + crate::zoning::SIDEWALK * 0.55,
                 // [r18-bikes] Against a one-way street's traffic the rider
                 // keeps to the pavement (it used to ride the wrong way up
                 // the far kerb).
-                (RoadKind::Street, TravelMode::Bike) if seg.is_some_and(|s| crate::roads::RoadNetwork::against_one_way(s, w[0])) => seg.map_or(5.0, |s| s.half_width()) + crate::zoning::SIDEWALK * 0.35,
-                // [r18-bikes] Where cars park at the kerb the bike line runs
-                // just outside them, at the edge of the lane: the line down
-                // the middle of the shoulder rode through the parked cars
-                // and the taxis waiting there (trip-review).
-                (RoadKind::Street, TravelMode::Bike) if seg.is_some() && self.roads.neighbors(w[0]).find(|(n, _)| *n == w[1]).is_some_and(|(_, sid)| self.kerb_parking(sid)) => {
-                    seg.map_or(5.0, |s| s.half_width()) - crate::roads::SHOULDER - KERB_BIKE_INSET
-                }
-                (RoadKind::Street, TravelMode::Bike) => seg.map_or(5.0, |s| s.half_width()) - crate::roads::SHOULDER * 0.5,
+                (RoadKind::Street, TravelMode::Bike) if seg.is_some_and(|s| crate::roads::RoadNetwork::against_one_way(s, w[0])) => hw + crate::zoning::SIDEWALK * 0.35,
+                (RoadKind::Street, TravelMode::Bike) if sid.is_some_and(|sid| self.kerb_parking(sid)) => hw - BESIDE_PARKED,
+                (RoadKind::Street, TravelMode::Bike) => hw - crate::roads::SHOULDER * 0.5,
                 (RoadKind::Path, TravelMode::Walk) => 0.6,
-                (RoadKind::Path, TravelMode::Bike) => -0.5,
+                (RoadKind::Path, TravelMode::Bike) => PATH_LINE,
                 (RoadKind::Rail, _) => 0.0,
             };
             let off = right * offset;
@@ -1178,7 +1262,8 @@ impl World {
             let cross = d.perp_dot(e);
             // The corner, unless the pieces run (nearly) straight on or back
             // the way they came, or it lies implausibly far off the junction.
-            let corner = (cross.abs() > 0.05).then(|| p1 + d * (q0 - p1).perp_dot(e) / cross).filter(|c| c.distance(centre) < reach);
+            let around_a_tip = cross > 0.0 && d.dot(e) < 0.0;
+            let corner = (cross.abs() > 0.05).then(|| p1 + d * (q0 - p1).perp_dot(e) / cross).filter(|c| c.distance(centre) < reach || around_a_tip);
             let last = *out.last().unwrap_or(&p0);
             // [trip-review] In order: ahead of where the ride got to on the
             // way in, and short of the way out's far end.
@@ -1216,7 +1301,11 @@ impl World {
             if (from - last).dot(d) <= 0.05 {
                 from = last;
             }
-            let to = q0 + e * r_out;
+            let mut to = q0 + e * r_out;
+            if let Some(c) = corner.filter(|&c| cross > 0.0 && ordered(c) && ((c - from).dot(d) <= 0.05 || (to - c).dot(e) <= 0.05)) {
+                from = c - d * TIP_EASE.min((c - last).dot(d) * 0.5).max((c - from).dot(d));
+                to = c + e * TIP_EASE.min((q1 - c).dot(e) * 0.5).max((to - c).dot(e));
+            }
             let turn = d.angle_to(e).abs();
             let control = corner.filter(|&c| (c - from).dot(d) > 0.05 && (to - c).dot(e) > 0.05);
             if from.distance(last) > 0.05 {
@@ -1273,10 +1362,17 @@ impl World {
     /// of its front street, up to half a block on) and back to the door.
     /// Harvey's cyclists rode up to 98 m past and back. Where the door
     /// lies abreast of the first leg (the last), the route starts (ends)
-    /// level with it on that leg.
-    pub(in crate::world) fn trim_route_ends(path: &mut [Vec2], start: Vec2, end: Vec2) {
-        // As far off the leg as a door at the back of the widest pavement.
-        const ABREAST: f32 = 25.0;
+    /// level with it on that leg. [r46-fix] And where it lies past that leg,
+    /// beside the corner the route turns at next, it goes on from there. (It
+    /// went back to the start of the block and came by the door again.)
+    pub(in crate::world) fn trim_route_ends(path: &mut Vec<Vec2>, start: Vec2, end: Vec2) {
+        let past = |p: Vec2, a: Vec2, b: Vec2| (p - b).dot(b - a) >= 0.0 && p.distance(b) < ABREAST;
+        while path.len() >= 2 && past(start, path[0], path[1]) {
+            path.remove(0);
+        }
+        while path.len() >= 2 && past(end, path[path.len() - 1], path[path.len() - 2]) {
+            path.pop();
+        }
         let abreast = |p: Vec2, a: Vec2, b: Vec2| -> Option<Vec2> {
             let ab = b - a;
             let len2 = ab.length_squared();
@@ -1287,6 +1383,15 @@ impl World {
             let at = a + ab * t;
             (t > 0.0 && t < 1.0 && at.distance(p) < ABREAST).then_some(at)
         };
+        // [r45-crowd] A route of one leg: both doors along it, or one.
+        if let [a, b] = path[..] {
+            match (abreast(start, a, b), abreast(end, a, b)) {
+                (Some(p), Some(q)) if (q - p).dot(b - a) > 0.0 => (path[0], path[1]) = (p, q),
+                (Some(p), None) => path[0] = p,
+                (None, Some(q)) => path[1] = q,
+                _ => {}
+            }
+        }
         if path.len() >= 3 {
             if let Some(at) = abreast(start, path[0], path[1]) {
                 path[0] = at;
@@ -1300,6 +1405,10 @@ impl World {
         }
     }
 }
+
+/// As far off a street's line a door along it is at the most, at the back of
+/// the widest sidewalk, meters.
+const ABREAST: f32 = 25.0;
 
 /// [r26-traffic] A drive whose best case costs more than this times the
 /// best other way, and this many points on, is not planned (no route

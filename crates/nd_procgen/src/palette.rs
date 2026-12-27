@@ -87,8 +87,6 @@ pub struct Palette {
     pub fence_mesh: [f32; 3],
     /// Site hi-vis orange: barriers, vests, hoarding stripes.
     pub hi_vis: [f32; 3],
-    /// Hard hats.
-    pub helmet: [f32; 3],
     /// Tower-crane yellow.
     pub crane: [f32; 3],
     /// Statue bronze.
@@ -170,7 +168,7 @@ impl Default for Palette {
             ground_variation: [0.03, 0.027, 0.022],
             hills: [0.085, 0.09, 0.085],
             asphalt: [0.056, 0.056, 0.059],
-            lane_marker: [0.38, 0.39, 0.36],
+            lane_marker: [0.56, 0.57, 0.53],
             curb: [0.30, 0.30, 0.29],
             paving: [0.26, 0.255, 0.245],
             lot_vacant: [0.09, 0.085, 0.072],
@@ -203,7 +201,7 @@ impl Default for Palette {
             taillight: [2.2, 0.15, 0.15],
             signal_green: [0.2, 2.2, 0.5],
             signal_red: [2.4, 0.2, 0.2],
-            lane_divider: [0.30, 0.31, 0.28],
+            lane_divider: [0.44, 0.45, 0.41],
             centre_line: [0.55, 0.45, 0.15],
             street_lamp: [1.6, 1.2, 0.7],
             lamp: [1.4, 1.1, 0.7],
@@ -265,7 +263,6 @@ impl Default for Palette {
             chalk: [0.82, 0.82, 0.76],
             fence_mesh: [0.28, 0.29, 0.30],
             hi_vis: [0.95, 0.42, 0.04],
-            helmet: [0.95, 0.80, 0.10],
             crane: [0.92, 0.70, 0.08],
             bronze: [0.35, 0.3, 0.2],
             warning_light: [2.2, 0.3, 0.2],

@@ -95,13 +95,17 @@ pub enum Flow {
     /// own buildings take (`World::buy_out_price`). Appended: old rows are
     /// padded.
     BuyOuts,
+    /// [r46-estates] What the city puts into a housing estate that stands
+    /// still, to finish it or to pull it down, and what the homes sold there
+    /// bring back (`world/housing/money.rs`). Appended: old rows are padded.
+    Housing,
 }
 
 /// Number of `Flow`s; the ledger's row length.
-pub const FLOWS: usize = 34;
+pub const FLOWS: usize = 35;
 
 impl Flow {
-    pub const ALL: [Flow; FLOWS] = [Flow::IncomeTax, Flow::BusinessTax, Flow::BusFares, Flow::RailFares, Flow::PlantUpkeep, Flow::GridImport, Flow::TransitUpkeep, Flow::RailUpkeep, Flow::Construction, Flow::ServiceUpkeep, Flow::Tickets, Flow::ParkingFines, Flow::ParkingFees, Flow::TouristTax, Flow::SubwayFares, Flow::SubwayUpkeep, Flow::ImportDuty, Flow::Tolls, Flow::TollUpkeep, Flow::GridExport, Flow::Gifts, Flow::RoadMaintenance, Flow::Fines, Flow::PropertyTax, Flow::DistrictLevies, Flow::DistrictSpending, Flow::WasteDisposal, Flow::RecyclingSales, Flow::AirportFees, Flow::AirportUpkeep, Flow::StaffWages, Flow::LandSales, Flow::Fees, Flow::BuyOuts];
+    pub const ALL: [Flow; FLOWS] = [Flow::IncomeTax, Flow::BusinessTax, Flow::BusFares, Flow::RailFares, Flow::PlantUpkeep, Flow::GridImport, Flow::TransitUpkeep, Flow::RailUpkeep, Flow::Construction, Flow::ServiceUpkeep, Flow::Tickets, Flow::ParkingFines, Flow::ParkingFees, Flow::TouristTax, Flow::SubwayFares, Flow::SubwayUpkeep, Flow::ImportDuty, Flow::Tolls, Flow::TollUpkeep, Flow::GridExport, Flow::Gifts, Flow::RoadMaintenance, Flow::Fines, Flow::PropertyTax, Flow::DistrictLevies, Flow::DistrictSpending, Flow::WasteDisposal, Flow::RecyclingSales, Flow::AirportFees, Flow::AirportUpkeep, Flow::StaffWages, Flow::LandSales, Flow::Fees, Flow::BuyOuts, Flow::Housing];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -139,6 +143,7 @@ impl Flow {
             Flow::LandSales => "land sales",
             Flow::Fees => "fees in lieu of rates",
             Flow::BuyOuts => "property buy-outs",
+            Flow::Housing => "housing estates",
         }
     }
 

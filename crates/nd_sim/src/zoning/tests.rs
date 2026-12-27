@@ -387,6 +387,50 @@ fn a_sliver_and_the_backland_behind_it_are_mended_into_one_parcel() {
     assert!((polygon_area(&out[0]).abs() - 30.0 * 33.0).abs() < 1.0);
 }
 
+/// [r46-estates] What stands on a lot goes on looking at its street: a
+/// longer street laid beside it later used to turn the lot around under the
+/// building (its door, its level, the side people come out on). An empty lot
+/// takes the longest, and a built one the street that is left.
+#[test]
+fn a_built_lot_keeps_its_front_when_a_longer_street_comes_beside_it() {
+    let (front, side) = ([Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], [Vec2::new(0.0, 0.0), Vec2::new(0.0, 200.0)]);
+    let net = |streets: &[[Vec2; 2]]| {
+        let mut r = RoadNetwork::default();
+        streets.iter().for_each(|s| {
+            r.add_polyline(s, 1, 1);
+        });
+        r
+    };
+    let one = net(&[front]);
+    let hw = one.segment(one.alive_segments().next().unwrap().0).corridor_half_width();
+    let plot = rect(hw, hw, hw + 18.0, hw + 40.0);
+    let lot = make_lot(ZoneId::default(), LandUse::Residential, ccw(&plot), inner_center(&plot), &one).unwrap();
+    assert!(lot.front_dir.y < -0.9, "it fronts the street there is");
+    let built = Lot { building: Some(crate::buildings::BuildingId::default()), ..lot.clone() };
+    let both = net(&[front, side]);
+    assert!(make_lot_again(&lot, &both).unwrap().front_dir.x < -0.9, "an empty plot takes the longer street");
+    let kept = make_lot_again(&built, &both).unwrap();
+    assert!(kept.front_dir.distance(lot.front_dir) < 1e-3 && kept.entrance().distance(lot.entrance()) < 0.1 && !kept.landlocked);
+    assert!(make_lot_again(&built, &net(&[side])).unwrap().front_dir.x < -0.9, "its street gone, it takes the other");
+}
+
+/// [r46-estates] A plot that is built on and whose outline runs out along the
+/// street in a thin spike is laid out again as wide as it is without it, like
+/// an empty one: only its shape is not judged again.
+#[test]
+fn a_built_lot_loses_its_spikes_too() {
+    // 14 x 24 m, and at the street 30 cm of it go on for 12 m.
+    let outline = [(-12.0, 0.0), (14.0, 0.0), (14.0, 24.0), (0.0, 24.0), (0.0, 0.3)].map(|(x, y)| Vec2::new(x, y));
+    let mut roads = RoadNetwork::default();
+    let off = -crate::roads::WaySpec::new(crate::roads::RoadKind::Street, 1, 1, None).widths().corridor;
+    roads.add_polyline(&[Vec2::new(-200.0, off), Vec2::new(200.0, off)], 1, 1);
+    let lot = make_lot(ZoneId::default(), LandUse::Residential, outline.to_vec(), inner_center(&outline), &roads).unwrap();
+    assert!(!lot.landlocked && lot.width() < 15.0, "{:.1} m wide while it is empty", lot.width());
+    let built = Lot { polygon: outline.to_vec(), building: Some(crate::buildings::BuildingId::default()), ..lot.clone() };
+    let again = make_lot_again(&built, &roads).unwrap();
+    assert!(!again.landlocked && (again.width() - lot.width()).abs() < 0.01, "{:.1} m wide with a house on it, {:.1} without", again.width(), lot.width());
+}
+
 /// [parcel-size] F37: no parcel is past the size cap, fronted or not.
 #[test]
 fn a_huge_piece_is_cut_down_to_the_size_cap() {

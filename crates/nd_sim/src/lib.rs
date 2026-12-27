@@ -56,6 +56,8 @@ pub mod fmt;
 pub mod hash;
 pub mod history;
 pub mod homeless;
+/// [r46-estates] Housing estates: one developer, one design, many buildings.
+pub mod housing;
 /// [identity] The city's name and game id.
 pub mod identity;
 /// [insight] The city's memory: trips, re-plans, life and building events.
@@ -77,6 +79,8 @@ pub mod leisure;
 pub mod life;
 pub mod landscape;
 pub mod level_crossing;
+/// [r46-boats] What a district's public vehicles look like: its livery.
+pub mod livery;
 /// [looks] What citizens look like.
 pub mod looks;
 pub mod market;
@@ -97,6 +101,8 @@ pub mod parking_market;
 pub mod crossing_rule;
 pub mod pedestrians;
 pub mod rider_pose;
+pub mod standing;
+pub mod time_to_go;
 pub mod pillars;
 /// [r5-layered] Life under the raised roads: bays, markets, camps.
 pub mod undercroft;
@@ -221,7 +227,7 @@ pub use world::{CableStop, SiteWant, StationSite};
 pub use world::HillRoute;
 pub use world::{DrawRequest, LaidBy, LaidPreview, LaidWay, PreviewCheck, PathLevel, PlannedRoad, RingKept, RoadRefusal};
 pub use world::{GridAsset, PlacementSite, PlantGroup, PlantJoin, PlantPreview, PlantRow, World, WorldConfig, RIGHTING_MIN};
-pub use world::{ApproachView, Blocker, Joint, CrossingView, ImpactRow, IntersectionView, LaneView, MoveView, PhaseView, PlanImpact, ProjectCheck, CheckKey, Trial};
+pub use world::{ApproachView, Blocker, Held, Joint, CrossingView, ImpactRow, IntersectionView, LaneView, MoveView, PhaseView, PlanImpact, ProjectCheck, CheckKey, Trial};
 /// [camera]
 pub use world::{Gift, Holding, GIFT_AMOUNT};
 pub use world::{TowerOrder, TowerSite};

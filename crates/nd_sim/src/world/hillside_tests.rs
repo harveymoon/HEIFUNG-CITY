@@ -10,14 +10,14 @@ use crate::landscape::{earthwork_hold, held_band, Hold, LandscapeParams, Landsca
 use crate::roads::RoadKind;
 use super::water::{land_grade, AVENUE_GRADE, LOCAL_STREET_GRADE, PATH_GRADE, STREET_GRADE};
 
-fn hilly_world() -> World {
+pub(super) fn hilly_world() -> World {
     let mut w = World::new(WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::Plains, 7), ..WorldConfig::test_town() });
     w.economy.treasury = 1e9;
     w
 }
 
 /// A dry spot well clear of the water, 200..700 m out.
-fn dry_spot(w: &World) -> Vec2 {
+pub(super) fn dry_spot(w: &World) -> Vec2 {
     let mut y = -700.0;
     while y <= 700.0 {
         let mut x = -700.0;
@@ -34,7 +34,7 @@ fn dry_spot(w: &World) -> Vec2 {
 }
 
 /// The land round `at` replaced by a plane rising `slope` along +y.
-fn plane(w: &mut World, at: Vec2, slope: f32) {
+pub(super) fn plane(w: &mut World, at: Vec2, slope: f32) {
     w.landscape.reshape_for_test(move |p, h| {
         let d = p - at;
         if d.x.abs() > 400.0 || d.y.abs() > 400.0 {
@@ -156,7 +156,7 @@ fn the_tool_warns_past_each_kinds_limit_and_offers_a_switchback() {
     // Along the contour a street is fine.
     let along = w.road_grade_warnings(&[at - Vec2::new(60.0, 0.0), at + Vec2::new(60.0, 0.0)], &[], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None));
     assert!(!along.iter().any(|m| m.contains("steeper than")), "{along:?}");
-    let z = w.switchback(a, b, crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)).expect("a zig-zag is offered");
+    let z = w.hill_route(a, b, crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)).expect("a way up is needed").expect("a zig-zag is offered").points;
     assert!(z.len() >= 3 && z[0] == a && z[z.len() - 1] == b, "{z:?}");
     // [r22-hills] At the heights the network eases it to (a hairpin's bend
     // on a bench a few metres off the 35% slope).
@@ -165,8 +165,8 @@ fn the_tool_warns_past_each_kinds_limit_and_offers_a_switchback() {
         let g = (eased[i + 1] - eased[i]).abs() / leg[0].distance(leg[1]);
         assert!(g <= LOCAL_STREET_GRADE + 0.01, "a leg climbs {g}");
     }
-    assert!(w.switchback(at - Vec2::new(60.0, 0.0), at + Vec2::new(60.0, 0.0), crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)).is_none(), "none needed along the contour");
-    assert!(w.switchback(a, b, crate::roads::WaySpec::new(RoadKind::Path, 0, 0, None)).is_none(), "a path takes 35% as it is");
+    assert!(w.hill_route(at - Vec2::new(60.0, 0.0), at + Vec2::new(60.0, 0.0), crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)).is_none(), "none needed along the contour");
+    assert!(w.hill_route(a, b, crate::roads::WaySpec::new(RoadKind::Path, 0, 0, None)).is_none(), "a path takes 35% as it is");
 }
 
 /// [r4-hillside] Cars slow on a climb, buses and lorries more, and brake
@@ -227,6 +227,9 @@ fn terraces_on_a_steep_hillside_are_walled_not_graded() {
         // [r5-hillside] (its back pad behind a step)
         let pad = w.ground.pad_near(*id, l.center).unwrap();
         assert!((w.ground_height(l.center) - pad).abs() < 0.3, "the lot's ground is its pad");
+        // [r45-homes] And the hill it is walled into is known there still.
+        let hill = w.ground.hill_at_terrace(&w.landscape, l.center).filter(|h| h.0 == *id).expect("a walled terrace");
+        assert!((hill.1 - natural(&w, l.center).clamp(pad - crate::landscape::BENCH_WALL_MAX, pad + crate::landscape::BENCH_WALL_MAX)).abs() < 0.01, "the hill at {} is {}", l.center, hill.1);
         // The hillside 10 m past the lot's back edge (away from the street)
         // is the land, unless another lot or way is there.
         let back = l.center + (l.center - w.roads.nearest_where(l.center, |s| s.is_street()).unwrap().2).normalize_or_zero() * 10.0;
@@ -414,8 +417,9 @@ fn deep_plots_on_a_steep_hillside_step_onto_two_pads() {
 /// [r14-cliffs] Harvey's Neon Market (day-81 city): a 240 m roundabout laid
 /// round a hill was held to a structure's 7% from its lowest point, so it,
 /// the lots on it and the streets off it were dug up to 64 m into the hill.
-/// A ring road follows the land like any street of its lanes; a compact
-/// roundabout keeps the gentle grade.
+/// A ring road follows the land like any street of its lanes, [r46-tables] but
+/// by its junctions, which are level; a compact roundabout lies level, on a hill
+/// as well, and so do the ends of the streets that meet it.
 #[test]
 fn a_ring_road_round_a_hill_follows_it() {
     let mut w = hilly_world();
@@ -426,24 +430,67 @@ fn a_ring_road_round_a_hill_follows_it() {
     w.implement();
     let ring: Vec<SegmentId> = w.roads.alive_segments().filter(|(_, s)| s.ring).map(|(id, _)| id).collect();
     assert!(ring.len() >= 8, "the ring's pieces ({})", ring.len());
-    let mut worst = 0.0f32;
+    let junctions: Vec<Vec2> = w.roads.nodes.iter().enumerate().filter(|(k, _)| w.roads.street_degree(NodeId(*k as u32)) >= 3).map(|(_, n)| n.pos).collect();
+    assert!(junctions.len() >= 2, "where the street comes in and goes out");
+    let (mut far, mut near, mut on_it) = (0.0f32, 0.0f32, 0);
     for sid in ring {
         assert!(w.roads.is_ring_road(w.roads.segment(sid)));
         let (a, b) = w.roads.segment_points(sid);
         for t in [0.0f32, 0.5, 1.0] {
-            worst = worst.max((w.road_height(sid, t) - natural(&w, a.lerp(b, t))).abs());
+            let p = a.lerp(b, t);
+            let off = (w.road_height(sid, t) - natural(&w, p)).abs();
+            if junctions.iter().all(|j| j.distance(p) > 75.0) {
+                (far, on_it) = (far.max(off), on_it + 1);
+            } else {
+                near = near.max(off);
+            }
         }
     }
     // The land climbs 40 m across the ring: at 7% from its foot the far
     // side stood 20 m and more under the hill.
-    assert!(worst < 1.0, "the ring road lies on the hill ({worst:.1} m off it)");
-    // A compact roundabout is still a roundabout.
+    assert!(on_it >= 8 && far < 1.0, "the ring road lies on the hill ({far:.1} m off it, at {on_it} places)");
+    assert!(near < 5.0, "and by its junctions as far off as they are level ({near:.1} m)");
+}
+
+/// [r46-tables] A compact roundabout lies level all around on a hill, also where avenues
+/// meet it, which cannot climb as steeply as the hill does. (Its nodes were eased one by
+/// one with theirs: up to 12 m from its lowest to its highest.)
+#[test]
+fn a_roundabout_on_a_hill_is_level() {
+    for (slope, radius, lanes, each) in [(0.15f32, 20.0f32, 1u8, 1u8), (0.15, 28.0, 2, 2), (0.2, 24.0, 2, 1), (0.2, 28.0, 2, 2), (0.25, 32.0, 2, 2)] {
+        roundabout_on_a_hill(slope, radius, lanes, each);
+    }
+}
+
+fn roundabout_on_a_hill(slope: f32, radius: f32, lanes: u8, each: u8) {
     let mut v = hilly_world();
     let at = dry_spot(&v);
-    v.add_road(&[at - Vec2::new(200.0, 0.0), at + Vec2::new(200.0, 0.0)], 1, 1);
-    v.add_roundabout(at, 20.0, 1).expect("ring");
+    plane(&mut v, at, slope);
+    v.add_road(&[at - Vec2::new(200.0, 0.0), at + Vec2::new(200.0, 0.0)], each, each);
+    v.add_road(&[at - Vec2::new(0.0, 200.0), at + Vec2::new(0.0, 200.0)], each, each);
+    v.add_roundabout(at, radius, lanes).expect("ring");
     v.implement();
-    assert!(v.roads.alive_segments().filter(|(_, s)| s.ring).all(|(_, s)| v.roads.is_compact_ring(s) && super::water::segment_grade(&v.roads, s) == STREET_GRADE));
+    let what = format!("a hill of {slope}, {radius} m, {lanes} lanes, arms of {each} each way");
+    let ring: Vec<SegmentId> = v.roads.alive_segments().filter(|(_, s)| s.ring).map(|(id, _)| id).collect();
+    assert!(ring.len() >= 8 && ring.iter().all(|&s| v.roads.is_compact_ring(v.roads.segment(s))));
+    let heights: Vec<f32> = ring.iter().flat_map(|&s| [v.road_height(s, 0.0), v.road_height(s, 0.5)]).collect();
+    let (lo, hi) = heights.iter().fold((f32::MAX, f32::MIN), |r, h| (r.0.min(*h), r.1.max(*h)));
+    assert!(hi - lo < 0.02, "{what}: level all around, where the land climbs {:.0} m: {lo:.2} to {hi:.2}", 2.0 * radius * slope);
+    assert!((lo - natural(&v, at)).abs() < 2.5, "{what}: at about the land's height in its middle: {lo:.2} on {:.2}", natural(&v, at));
+    let mut arms = 0;
+    for (sid, s) in v.roads.alive_segments().filter(|(_, s)| !s.ring) {
+        for (n, t) in [(s.a, 0.0), (s.b, 1.0)] {
+            if v.roads.ring_of_node(n).is_none() {
+                continue;
+            }
+            let (a, b) = v.roads.segment_points(sid);
+            let out = 7.0 / a.distance(b);
+            let over = v.road_height(sid, if t == 0.0 { out } else { 1.0 - out }) - v.road_height(sid, t);
+            assert!(over.abs() < 0.05, "{what}: 7 m out {sid:?} is {over:+.2} m off the ring");
+            arms += 1;
+        }
+    }
+    assert_eq!(arms, 4);
 }
 
 /// [r14-cliffs] A town street up ground steeper than it may climb is cut

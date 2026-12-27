@@ -79,12 +79,17 @@ impl World {
         if purpose == Purpose::Wander && to.is_none() && self.truck_arrive(id) {
             return;
         }
+        // [r45-crowd] On their feet in a park with no seat left.
+        if purpose == Purpose::Wander && to.is_none() && self.stands_about(id) {
+            return;
+        }
         // A park is not a building to go inside: walk its paths to a free
         // seat on a bench ([benches]), held from now so nobody else takes it.
         // [under-construction] A park that is a site (or coming down) has
         // no benches to sit on: the visit ends at the gate, below.
         let park_open = to.and_then(|b| self.buildings.get(b)).is_some_and(|b| b.operating());
         // [r31-people] Shut for the night by the time they got there: home.
+        // ([r45-crowd] In the rain or at dusk they turn around: `pack_up`.)
         if let (Purpose::Visit(LandUse::Park) | Purpose::Sit, Some(b), true) = (purpose, to, park_open) {
             if !self.park_open_now(b) && self.buildings.get(b).is_some_and(|x| x.land_use == LandUse::Park) {
                 let name = self.buildings[b].name.clone();
@@ -151,7 +156,9 @@ impl World {
                 c.activity = Activity::Idle;
                 c.inside = None;
                 // Not straight back to the park: give it half an hour.
-                c.next_decision_tick = tick + 30;
+                if let Some(lot) = lot {
+                    self.stand_about(id, lot);
+                }
                 return;
             }
         }
@@ -248,12 +255,14 @@ impl World {
         let mut covers: Vec<(BuildingId, f32)> = Vec::new();
         match (purpose, to) {
             (Purpose::ToStop, Some(_)) => {
+                // (Down to a platform out of sight; at any other stop their
+                // place is found once everybody has moved: `step_standing`.)
                 if let Some(p) = platform {
                     c.pos = p;
+                    c.prev_pos = p;
                 }
                 c.activity = Activity::Waiting { at: c.pos };
                 c.inside = None;
-                c.prev_pos = c.pos;
                 if let Some(t) = c.transit.as_mut() {
                     t.since = tick;
                 }

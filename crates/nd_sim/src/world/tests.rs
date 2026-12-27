@@ -161,6 +161,8 @@ fn bike_owners_cycle_long_trips_and_motion_is_tracked() {
     w.travel_to(c, Some(far), Purpose::Work);
     assert_eq!(w.citizens[c].mode, TravelMode::Bike);
     assert!(matches!(w.citizens[c].activity, Activity::Traveling { .. }));
+    // (Out to the street, and around the corner onto it.)
+    w.tick(&mut minds);
     let before = w.citizens[c].pos;
     w.tick(&mut minds);
     let cz = &w.citizens[c];
@@ -180,15 +182,16 @@ fn a_turning_cyclist_keeps_to_the_kerb_and_never_crosses_the_lanes() {
         for (from, to) in [(pts[0], pts[2]), (pts[2], pts[0])] {
             let nodes = w.roads.path(near(from), near(to)).expect("the L is one street");
             let path = w.route_path(&nodes, TravelMode::Bike);
-            let half = w.roads.alive_segments().next().unwrap().1.half_width();
-            let kerb_line = half - crate::roads::SHOULDER * 0.5;
+            // (Beside the cars parked along it, where they may be.)
+            let from_the_curb = |sid| if w.kerb_parking(sid) { super::trips::travel::BESIDE_PARKED } else { crate::roads::SHOULDER * 0.5 };
+            let curb_line = w.roads.alive_segments().map(|(sid, s)| s.half_width() - from_the_curb(sid)).fold(f32::MAX, f32::min);
             let centre = |p: Vec2| pts.windows(2).map(|s| {
                 let (a, b) = (s[0], s[1]);
                 let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
                 p.distance(a + (b - a) * t)
             }).fold(f32::MAX, f32::min);
             for p in &path {
-                assert!(centre(*p) > kerb_line - 0.2, "flip {flip}: the rider's path passes {p} only {:.2} m off the centre line (kerb line {kerb_line:.2})", centre(*p));
+                assert!(centre(*p) > curb_line - 0.2, "flip {flip}: the rider's path passes {p} only {:.2} m off the center line (curb line {curb_line:.2})", centre(*p));
             }
         }
     }
@@ -3291,7 +3294,7 @@ fn refused_station_stub_costs_nothing_and_says_why() {
 /// a site barely started) empties the one way, as one that is cleared over
 /// days does (`empty_building`): the residents are counted as displaced,
 /// their household's home and any notice on it are done with, and whoever
-/// was inside steps out at its door, ready to decide again.
+/// was inside is out before its door, ready to decide again.
 #[test]
 fn a_building_removed_at_once_empties_like_one_cleared_over_days() {
     let (mut w, _) = family_street();
@@ -3314,7 +3317,7 @@ fn a_building_removed_at_once_empties_like_one_cleared_over_days() {
     assert!(w.households[hid].notice.is_none());
     let c = &w.citizens[member];
     assert_eq!(c.inside, None);
-    assert_eq!(c.pos, door, "out at the door");
+    assert!(c.pos.distance(door) < 3.0, "out before the door: {} for {door}", c.pos);
     assert_eq!(c.next_decision_tick, w.clock.tick + 1);
     assert!(c.memories.last().unwrap().text.contains("was demolished"));
 }

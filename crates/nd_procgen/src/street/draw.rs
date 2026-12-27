@@ -96,7 +96,16 @@ impl<'a> StreetCtx<'a> {
         let (pal, roads, net) = (inp.palette, inp.roads, inp.net);
         // Everything a street draws stands within its pavements and wires
         // (or a ramp's gore): well inside this reach.
-        let lifts: Vec<Option<RunProfile>> = profiles.iter().map(|(p, z)| z.iter().any(|h| *h != 0.0).then(|| RunProfile::new(p, z, 40.0))).collect();
+        let lifts: Vec<Option<RunProfile>> = profiles
+            .iter()
+            .zip(runs)
+            .map(|((p, z), run)| {
+                z.iter().any(|h| *h != 0.0).then(|| {
+                    let (lift, street) = (RunProfile::new(p, z, 40.0), roads.segment(run.first));
+                    if street.is_street() { lift.with_bends(&run.points, street.half_width()) } else { lift }
+                })
+            })
+            .collect();
         let corners = junction_corners(roads, net, runs);
         let worth = runs.iter().map(|r| Worth::of(inp.land_value.at(point_along(&r.points, path_length(&r.points) * 0.5).0))).collect();
         let arm_run = arm_runs(runs);
@@ -126,7 +135,7 @@ impl<'a> StreetCtx<'a> {
                 continue;
             }
             let alive: Vec<SegmentId> = roads.node(n).segments.iter().copied().filter(|&s| roads.segment(s).alive).collect();
-            if alive.len() != 2 || alive.iter().any(|&s| !roads.segment(s).is_street() || roads.segment(s).ring || roads.segment(s).tunnel) {
+            if alive.len() != 2 || alive.iter().any(|&s| !roads.segment(s).is_street() || roads.segment(s).ring) {
                 continue;
             }
             let ends: Vec<(usize, bool)> = alive.iter().filter_map(|&s| arm_run.get(&(i, s.0)).map(|&ri| (ri, runs[ri].start_node == n && runs[ri].end_segs[0] == Some(s)))).collect();
@@ -234,6 +243,65 @@ impl<'a> StreetCtx<'a> {
         (w != Vec2::ZERO).then_some((here, w))
     }
 
+    /// [r46-tables] At a joint where the road turns too sharply for that, the line
+    /// painted along run `ri`'s inner edge ends where it meets the other run's: the
+    /// side it is on, and how far back from the node. (Both went on to the node,
+    /// across each other's lanes.)
+    fn inner_line_end(&self, ri: usize, start: bool) -> Option<(f32, f32)> {
+        let run = &self.runs[ri];
+        let node = if start { run.start_node } else { run.end_node };
+        let &(oi, ostart) = self.joints.get(&node.0)?.iter().find(|e| **e != (ri, start))?;
+        let away = |r: usize, start: bool| match &self.runs[r].points[..] {
+            [a, b, ..] if start => Some((*b - *a).normalize_or_zero()),
+            [.., a, b] if !start => Some((*a - *b).normalize_or_zero()),
+            _ => None,
+        };
+        let (u, v) = (away(ri, start)?, away(oi, ostart)?);
+        let (cos, sin) = (u.dot(v), u.perp_dot(v).abs());
+        if cos < -0.5 || sin < 0.05 {
+            return None;
+        }
+        let line = |r: usize| self.roads.segment(self.runs[r].first).half_width() - SHOULDER * 0.5;
+        let along = if start { u } else { -u };
+        Some((v.dot(along.perp()).signum(), ((line(oi) + line(ri) * cos) / sin).max(0.0)))
+    }
+
+    /// The line run `ri` is drawn along: its profile's points, and a
+    /// roundabout's ring around its circle. A long street's inner height
+    /// samples become vertices of its carriageway, curbs and sidewalks: drawn
+    /// through its nodes alone, a street over a rise ran straight from end to
+    /// end under the profile the ground and the cars follow, and the built
+    /// ground covered its asphalt. And a ring drawn through its nodes alone
+    /// was a polygon, its outer sidewalk a run of straight facets and its
+    /// inner edge cutting into the island: it has a vertex every 3 m or so.
+    pub(super) fn path(&self, ri: usize) -> Vec<Vec2> {
+        let nodes = &self.runs[ri].points;
+        let points = if self.heights.is_empty() { nodes } else { &self.profiles[ri].0 };
+        let Some(ring) = self.ring(ri) else { return points.clone() };
+        // [r45-pads] A sample between two of the ring's nodes lies on the chord
+        // between them, inside the circle by 40 cm and more: the ring swerved in
+        // at each, and beside a junction its asphalt began askew to the pad, a
+        // wedge of bare ground 5 m long between the two.
+        let round = |p: &Vec2| if nodes.contains(p) { *p } else { ring.center + (*p - ring.center).normalize_or_zero() * ring.radius };
+        arc_points(&points.iter().map(round).collect::<Vec<_>>(), ring.center, ring.radius)
+    }
+
+    /// The roundabout run `ri` is the ring of.
+    fn ring(&self, ri: usize) -> Option<&nd_sim::roads::Ring> {
+        let first = self.runs[ri].first;
+        self.roads.segment(first).ring.then(|| self.roads.ring_of_segment(first).and_then(|k| self.roads.rings.get(k))).flatten()
+    }
+
+    /// A roundabout's ring has a curb and sidewalk around its outside only,
+    /// which the arms' corners run into; its inner edge is the mountable
+    /// apron. The side of run `ri` (drawn along `pts`) that faces out.
+    pub(super) fn ring_out(&self, ri: usize, pts: &[Vec2], hw: f32) -> Option<f32> {
+        self.ring(ri).map(|ring| {
+            let (mid, d) = point_along(pts, path_length(pts) * 0.5);
+            if (mid + Vec2::new(-d.y, d.x) * hw).distance(ring.center) > ring.radius { 1.0f32 } else { -1.0 }
+        })
+    }
+
     pub(super) fn node_r(&self, n: NodeId) -> f32 {
         self.net.node_radius.get(n.0 as usize).copied().unwrap_or(4.0)
     }
@@ -253,10 +321,25 @@ impl<'a> StreetCtx<'a> {
         !self.roads.segment(self.runs[ri].first).tunnel && self.lifts.get(ri).and_then(|l| l.as_ref()).is_some_and(|l| l.climbs())
     }
 
-    /// The line `offset` beside run `ri`'s points `pts`, with the points it
-    /// needs to take the run's heights around a bend (`offset_bends`).
-    pub(super) fn beside(&self, ri: usize, pts: &[Vec2], offset: f32) -> Vec<Vec2> {
-        if self.climbs(ri) { offset_bends(pts, offset, offset) } else { offset_path(pts, offset) }
+    /// The curb line `offset` beside run `ri`'s points `pts`, with the points
+    /// it needs to take the run's heights around a bend (`offset_bends`), and at
+    /// each the way out from it: its sidewalk's lines are lines beside the run
+    /// too. [r45-raised] Laid beside the curb line, whose pieces around a sharp
+    /// bend point elsewhere, they had their corners up to 15 cm off the middle
+    /// of a hairpin, at the height of one leg and not midway (`Nearest`).
+    /// [r46-tables] The far edge counts, not what is beside the curb: on the
+    /// inside of a bend the two turn at places of their own (`offset_line`).
+    pub(super) fn curb(&self, ri: usize, pts: &[Vec2], offset: f32) -> [Vec<Vec2>; 2] {
+        // [r45-crew] (Along a circle square to that, so two pieces of it meet
+        // without a gap.)
+        if let (Some(ring), Some(out)) = (self.ring(ri), self.ring_out(ri, pts, offset.abs())) {
+            let ways: Vec<Vec2> = pts.iter().map(|p| (*p - ring.center).normalize_or_zero() * out * offset.signum()).collect();
+            return [pts.iter().zip(&ways).map(|(p, n)| *p + *n * offset.abs()).collect(), ways];
+        }
+        let line = |o: f32| if self.climbs(ri) { offset_bends(pts, o, offset) } else { offset_line(pts, o) };
+        let face = line(offset);
+        let out = line(offset + SIDEWALK.copysign(offset)).into_iter().zip(&face).map(|(q, p)| (q - *p) / SIDEWALK).collect();
+        [face, out]
     }
 
     /// The height at `p` between two arms (runs) of junction `node`: the
@@ -267,7 +350,7 @@ impl<'a> StreetCtx<'a> {
     /// added up, which counts the same climb twice in a corner: between two
     /// streets climbing (or falling) from a junction side by side its asphalt
     /// stood a meter and more over (or sank under) both of them.
-    fn between_arms(&self, node: NodeId, arms: [usize; 2], p: Vec2) -> f32 {
+    pub(super) fn between_arms(&self, node: NodeId, arms: [usize; 2], p: Vec2) -> f32 {
         let z0 = self.node_z(node);
         let [a, b] = arms.map(|ri| self.run_z(ri, p) - z0);
         z0 + a.max(b).max(0.0) + a.min(b).min(0.0)
@@ -283,10 +366,15 @@ impl<'a> StreetCtx<'a> {
         let off = [(0, corner.kerb.first()), (1, corner.kerb.last())].map(|(k, end)| end.map_or(0.0, |&p| self.between_arms(node, arms, p) - self.run_z(arms[k], p)));
         move |p| {
             // Bent over each half of the curb only.
-            let v = kerb_fraction(&corner.kerb, p);
+            let v = corner.around(p);
             let (wa, wb) = (1.0 - nd_sim::geom::smoothstep(0.0, 0.5, v), nd_sim::geom::smoothstep(0.5, 1.0, v));
             self.between_arms(node, arms, p) - wa * off[0] - wb * off[1]
         }
+    }
+
+    /// Where the crosswalks over the arms of `corner` cut its curb.
+    pub(super) fn corner_cuts(&self, corner: &Corner) -> Vec<Cut> {
+        corner.arms.iter().flat_map(|a| self.cuts.get(&a.2 .0).into_iter().flatten().copied()).collect()
     }
 
     /// Whether `p` lies on some carriageway at height `z`.
@@ -315,18 +403,28 @@ impl<'a> StreetCtx<'a> {
         }
     }
 
-    /// [sweep-visual] The other arms of a pad junction, as polylines with
-    /// their half widths (only those that front nothing, a ramp or a
-    /// highway, with `ramps_only`).
+    /// [sweep-visual] The other arms of a pad junction or ([r45-crew]) of a
+    /// highway's fork, as polylines with their half widths (only those that front
+    /// nothing, a ramp or a highway, with `ramps_only`). A fork has no pad, and the
+    /// sidewalk of an ordinary street that leaves a highway there lay straight
+    /// across the highway's lanes.
     pub(super) fn others_at(&self, node: NodeId, seg: Option<SegmentId>, ramps_only: bool) -> Vec<(Vec<Vec2>, f32)> {
-        let Some(list) = self.pad_mouths.get(&node.0) else { return Vec::new() };
-        junction::arms_beside(self.roads, self.runs, &self.arm_run, node, list, seg, ramps_only)
+        let arms: Vec<SegmentId> = match self.pad_mouths.get(&node.0) {
+            Some(list) => list.iter().map(|m| m.seg).collect(),
+            None if junction::gore_ramp(self.roads, node).is_some() => self.roads.streets_at(node).collect(),
+            None => return Vec::new(),
+        };
+        junction::arms_beside(self.roads, self.runs, &self.arm_run, node, &arms, seg, ramps_only)
     }
 
-    /// A street that just ends (no other street, path or track at its
-    /// end): kerbed round its end, no pad.
+    /// A street that just ends (no other street or track at its end): kerbed
+    /// round its end, no pad. [r45-crew] Footpaths may go on from there, but not
+    /// off a raised street's end: beside them its asphalt broke off with no curb,
+    /// and its sidewalks ended 5 m before it, though people walk around the end.
     pub(super) fn dead_end(&self, n: NodeId) -> bool {
-        self.roads.node(n).segments.iter().filter(|&&s| self.roads.segment(s).alive).count() == 1 && self.roads.street_degree(n) == 1
+        let alive = || self.roads.node(n).segments.iter().copied().filter(|&s| self.roads.segment(s).alive);
+        let path = |s: SegmentId| self.roads.segment(s).kind == RoadKind::Path;
+        self.roads.street_degree(n) == 1 && alive().filter(|&s| !path(s)).count() == 1 && (alive().count() == 1 || !alive().any(|s| super::deck::raised(self.roads, s)))
     }
 
     /// Set the run drawn last on its profile once it is complete.
@@ -382,6 +480,11 @@ pub fn generate_street(inp: &StreetInput) -> Geometry {
     generate_street_dressed(inp, None).0
 }
 
+/// [r45-raised] What the raised streets among them stand on, alone.
+pub fn street_decks(inp: &StreetInput) -> Geometry {
+    street_cells(inp, None, f32::INFINITY, false, None, &|| false, |c| c.decks).and_then(|mut cells| cells.pop()?.done).unwrap_or_default()
+}
+
 /// [r25-walled] [`generate_street`] with the district stories' street kits
 /// (`kit.rs`): streets in a district whose story has a kit are drawn in it,
 /// and what the kits add beside the street mesh (wires, clutter, puddles,
@@ -397,7 +500,7 @@ pub fn generate_street_dressed(inp: &StreetInput, districts: Option<&nd_sim::dis
 /// None comes back as soon as it says stop (a player's edit waiting for the
 /// world the drawing reads). Not halted, the same geometry.
 pub fn generate_street_dressed_halting(inp: &StreetInput, districts: Option<&nd_sim::districts::Districts>, halt: &(dyn Fn() -> bool + Sync)) -> Option<(Geometry, super::kit::StreetDressing)> {
-    let all = street_cells(inp, districts, f32::INFINITY, None, halt, |c| c)?.pop();
+    let all = street_cells(inp, districts, f32::INFINITY, false, None, halt, |c| c)?.pop();
     Some(all.and_then(|c| c.done).map_or_else(Default::default, |c| (c.geo, c.dress)))
 }
 
@@ -407,6 +510,8 @@ pub struct StreetCell {
     /// Which square: its corner over its side.
     pub key: (i32, i32),
     pub geo: Geometry,
+    /// [r45-raised] What the raised ones among them stand on.
+    pub decks: Geometry,
     pub dress: super::kit::StreetDressing,
 }
 
@@ -426,8 +531,8 @@ pub struct CellDone<R> {
 /// the squares it does not touch as they were, to the bit: the renderer keeps
 /// those on the graphics card. A square whose mark is `known` is not drawn.
 /// Together the squares hold what one drawing of all the streets does. None:
-/// `halt`ed.
-pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::districts::Districts>, side: f32, known: Option<Known>, halt: &(dyn Fn() -> bool + Sync), done: impl Fn(StreetCell) -> R + Sync) -> Option<Vec<CellDone<R>>> {
+/// `halt`ed. `live`: their trees as instances ([`Geometry::live_trees`]).
+pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::districts::Districts>, side: f32, live: bool, known: Option<Known>, halt: &(dyn Fn() -> bool + Sync), done: impl Fn(StreetCell) -> R + Sync) -> Option<Vec<CellDone<R>>> {
     if halt() {
         return None;
     }
@@ -460,7 +565,7 @@ pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::distr
         if known.is_some_and(|k| k(*key, mark)) {
             return Some(CellDone { key: *key, mark, done: None });
         }
-        let mut c = StreetCell { key: *key, geo: Geometry::default(), dress: Default::default() };
+        let mut c = StreetCell { key: *key, geo: Geometry::with_live_trees(live), decks: Geometry::default(), dress: Default::default() };
         draw_runs(cx, &it.runs, &mut c.geo, &mut c.dress);
         // [r23-roads] (GAP-6) The last: stop and give-way signs and markings.
         let passes: [fn(&StreetCtx, &CellItems, &mut Geometry); 7] = [draw_roundabout_aprons, draw_nodes, draw_corners, draw_midblock, draw_ped_signals, draw_signals, super::road_signs::draw_priority_signs];
@@ -470,6 +575,7 @@ pub fn street_cells<R: Send>(inp: &StreetInput, districts: Option<&nd_sim::distr
             }
             pass(cx, it, &mut c.geo);
         }
+        super::deck::draw_decks(cx, it, &mut c.decks);
         (!cx.halted()).then(|| CellDone { key: *key, mark, done: Some(done(c)) })
     });
     cells.into_iter().collect()
@@ -553,29 +659,16 @@ pub(super) fn draw_runs(cx: &StreetCtx, runs: &[usize], g: &mut Geometry, dress:
 
 pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, dress: &mut super::kit::StreetDressing, ri: usize, drawn: &mut Option<(Vec<usize>, usize)>, worn_from: &mut Option<Vec<(Surface, usize, usize)>>) {
     let (pal, roads, run) = (cx.pal, cx.roads, &cx.runs[ri]);
-    // The run is drawn through its profile's points: a long street's
-    // inner height samples become vertices of its carriageway, kerbs
-    // and pavements. Drawn through its nodes alone, a street over a
-    // rise ran straight from end to end under the profile the ground
-    // and the cars follow, and the built ground covered its asphalt.
-    let dense = if cx.heights.is_empty() {
-        run.points.clone()
-    } else {
+    if !cx.heights.is_empty() {
         *drawn = Some((marks(g), ri));
-        cx.profiles[ri].0.clone()
-    };
+    }
     let seg = roads.segment(run.first);
     if !cx.inp.layer.keeps(seg.tunnel) {
         return;
     }
     let hw = seg.half_width();
     let mut rng = rng_for(cx.inp.seed ^ (run.first.0 as u64 * 7919), 3);
-    // A roundabout's ring follows its circle, a vertex every 3 m or so:
-    // drawn through its nodes alone it was a polygon, its outer
-    // pavement a run of straight facets and its inner edge cutting into
-    // the island.
-    let on_circle = seg.ring.then(|| roads.ring_of_segment(run.first).and_then(|k| roads.rings.get(k))).flatten().map(|ring| arc_points(&dense, ring.center, ring.radius));
-    let pts = on_circle.as_ref().unwrap_or(&dense);
+    let pts = &cx.path(ri);
     if path_length(pts) < 0.5 {
         return;
     }
@@ -592,7 +685,16 @@ pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, dress: &mut super::kit:
             }
         }
         if path_length(&pts) >= 0.5 {
-            footpath(g, pal, roads, run, &pts, &mut rng, cx.lifts.get(ri).and_then(Option::as_ref));
+            // How high the streets at one of its ends lie by `p`.
+            let street = |n: NodeId, p: Vec2| {
+                let by = roads.streets_at(n).map(|s| {
+                    let (a, b) = roads.segment_points(s);
+                    let (t, q) = nd_sim::roads::project_on_segment(p, a, b);
+                    (q.distance(p), nd_sim::landscape::way_height(roads, cx.heights, cx.inp.inner, s, t))
+                });
+                by.min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0.0, |x| x.1)
+            };
+            footpath(g, pal, roads, run, &pts, &mut rng, cx.lifts.get(ri).and_then(Option::as_ref), street);
         }
         return;
     }
@@ -616,13 +718,7 @@ pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, dress: &mut super::kit:
     if grit {
         *worn_from = Some(worn_marks(g));
     }
-    // A roundabout's ring has a kerb and pavement round its outside only,
-    // which the arms' corners run into; its inner edge is the mountable
-    // apron. The side of the run that faces out:
-    let ring_out = seg.ring.then(|| roads.ring_of_segment(run.first).and_then(|k| roads.rings.get(k))).flatten().map(|ring| {
-        let (mid, d) = point_along(pts, path_length(pts) * 0.5);
-        if (mid + Vec2::new(-d.y, d.x) * hw).distance(ring.center) > ring.radius { 1.0f32 } else { -1.0 }
-    });
+    let ring_out = cx.ring_out(ri, pts, hw);
     draw_carriageway(cx, g, ri, run, pts, hw, grit, ring_out);
 
     // Kerbs and pavements stop short of the junction pads, each side as
@@ -631,14 +727,14 @@ pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, dress: &mut super::kit:
     let t0 = cx.node_r(run.start_node) + 0.6;
     let t1 = cx.node_r(run.end_node) + 0.6;
     let walk = trim(pts, t0, t1);
-    if walk.len() < 2 {
-        return;
-    }
     // Highways and ramps have hard shoulders, not pavements: a low
     // barrier at the edge and lamps, nothing else beside them.
     let motorway = seg.is_motorway() || (seg.ring && ring_out.is_none());
+    if walk.len() < 2 && (motorway || seg.tunnel) {
+        return;
+    }
     if motorway {
-        draw_hard_shoulders(cx, g, ri, run, &walk, hw);
+        draw_hard_shoulders(cx, g, ri, run, pts, &walk, hw);
         return;
     }
     if seg.tunnel {
@@ -653,7 +749,7 @@ pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, dress: &mut super::kit:
         bore_shell(g, &walk, hw, rgba(mul(pal.concrete(0), 0.75)), rgba(mul(pal.concrete(0), 0.5)), rgba(mul(pal.street_lamp, 0.9)));
         return;
     }
-    let kerb_ends = draw_kerbs(cx, g, ri, run, pts, &walk, hw, ring_out, (t0, t1));
+    let kerb_ends = draw_kerbs(cx, g, ri, run, pts, hw, (t0, t1));
     if ring_out.is_none() {
         for (start, node) in [(true, run.start_node), (false, run.end_node)] {
             if cx.dead_end(node) {
@@ -661,6 +757,10 @@ pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, dress: &mut super::kit:
                 cul_de_sac(g, p, d, hw, &cx.kerb_cols);
             }
         }
+    }
+    // (A block too short for furniture has its curbs all the same.)
+    if walk.len() < 2 {
+        return;
     }
     if let Some(side) = ring_out {
         // Round the ring: lamps on the outer pavement, nothing else.
@@ -701,26 +801,20 @@ pub(super) fn draw_carriageway(cx: &StreetCtx, g: &mut Geometry, ri: usize, run:
     let (c0, m0) = cx.end_trim(run.start_node, seg0);
     let (c1, m1) = cx.end_trim(run.end_node, seg1);
     let cut = |a: f32, b: f32| if a == 0.0 && b == 0.0 { pts.clone() } else { trim(pts, a, b) };
-    // [sweep-visual] An arm meeting a neighbour at so sharp an angle
-    // that they overlap past its first piece (a ramp drawn into a
-    // street): its own strip starts where it is clear of them, its
-    // stretch over them drawn a little under their asphalt (no
-    // coplanar flicker; it shows only where it runs out beside them)
-    // and unmarked.
+    // The stretch of an arm over a neighbor at a sharp angle is drawn a
+    // little under the neighbor's asphalt (no coplanar flicker; it shows only
+    // where it runs out beside it) and unmarked.
     let run_len = path_length(pts);
-    let rev: Vec<Vec2> = pts.iter().rev().copied().collect();
-    let own = |node: NodeId, seg: Option<SegmentId>, path: &[Vec2], c: f32| match cx.pad_mouths.get(&node.0) {
-        Some(m) => junction::strip_start(m, seg, path, hw, || cx.others_at(node, seg, false)).unwrap_or(c),
-        None => c,
-    };
-    let (s0, s1) = (own(run.start_node, seg0, pts, c0), own(run.end_node, seg1, &rev, c1));
-    let carriage = cut(s0, s1);
+    let [s0, s1] = strip_ends(cx, ri, pts, hw);
+    // [r45-crew] (However short: a stretch of less than a meter was left out,
+    // and half a meter of road was missing across the whole street.)
+    let carriage = if s0 == 0.0 && s1 == 0.0 { pts.clone() } else { part(pts, s0, run_len - s1) };
     let marked = cut(m0.max(s0), m1.max(s1));
     if carriage.len() >= 2 {
         let cuts = [(s0 == 0.0).then(|| cx.joint_cut(ri, true)).flatten(), (s1 == 0.0).then(|| cx.joint_cut(ri, false)).flatten()];
         run_strip(g.part(Asphalt), &carriage, (-hw, hw), ASPHALT_Y, asphalt_c, cuts, bends);
     }
-    for under in [(s0 > c0 + 0.1).then(|| trim(pts, c0, (run_len - s0).max(0.0))), (s1 > c1 + 0.1).then(|| trim(pts, (run_len - s1).max(0.0), c1))].into_iter().flatten() {
+    for under in [part(pts, c0, s0.min(run_len)), part(pts, (run_len - s1).max(0.0), run_len - c1)] {
         if under.len() >= 2 {
             run_strip(g.part(Asphalt), &under, (-hw, hw), ASPHALT_Y - 0.03, asphalt_c, [None, None], bends);
         }
@@ -728,8 +822,12 @@ pub(super) fn draw_carriageway(cx: &StreetCtx, g: &mut Geometry, ri: usize, run:
     let paint = |g: &mut Geometry, line: &[Vec2], off: f32, w: f32, c: [f32; 4]| run_strip(g.part(Paint), line, (off - w * 0.5, off + w * 0.5), MARK_Y, c, [None, None], bends);
     // Round a ring only the outer edge line is broken at the arms.
     let ring_lines = if ring_out.is_some() { pts.clone() } else { marked.clone() };
+    let turns = [true, false].map(|start| cx.inner_line_end(ri, start));
     for side in [-1.0f32, 1.0] {
         let line = if ring_out == Some(side) { &marked } else { &ring_lines };
+        let [a, b] = turns.map(|t| t.filter(|t| t.0 == side).map_or(0.0, |t| t.1));
+        let shorter = (a > 0.0 || b > 0.0).then(|| trim(line, a, b));
+        let line = shorter.as_ref().unwrap_or(line);
         if line.len() >= 2 {
             paint(g, line, side * (hw - SHOULDER * 0.5), 0.18, fade(cx.edge_c));
         }
@@ -763,6 +861,30 @@ pub(super) fn draw_carriageway(cx: &StreetCtx, g: &mut Geometry, ri: usize, run:
     }
 }
 
+/// How far from each end of run `ri` its own strip of asphalt begins: at a
+/// junction's mouth, or where a ramp is clear of the highway it joins.
+/// [sweep-visual] An arm meeting a neighbor at so sharp an angle that they
+/// overlap past its first piece (a ramp drawn into a street) begins where it is
+/// clear of it.
+pub(super) fn strip_ends(cx: &StreetCtx, ri: usize, pts: &[Vec2], hw: f32) -> [f32; 2] {
+    let run = &cx.runs[ri];
+    if run.kind != RoadKind::Street {
+        return [0.0; 2];
+    }
+    [(run.start_node, run.end_segs[0]), (run.end_node, run.end_segs[1])].map(|(node, seg)| {
+        let at = cx.end_trim(node, seg).0;
+        let Some(m) = cx.pad_mouths.get(&node.0).filter(|_| !cx.roads.segment(run.first).is_track()) else { return at };
+        let rev: Vec<Vec2>;
+        let path = if (node, seg) == (run.start_node, run.end_segs[0]) {
+            pts
+        } else {
+            rev = pts.iter().rev().copied().collect();
+            &rev
+        };
+        junction::strip_start(m, seg, path, hw, || cx.others_at(node, seg, false)).unwrap_or(at)
+    })
+}
+
 /// A level strip along `pts` from `across.0` to `across.1` of it (as
 /// `offset_path` counts it), its first and last edges cut along the line
 /// through `cuts[0]` / `cuts[1]` (a point and a direction) where given. On a
@@ -770,12 +892,34 @@ pub(super) fn draw_carriageway(cx: &StreetCtx, g: &mut Geometry, ri: usize, run:
 /// so that it takes the run's heights all the way around each bend and out
 /// to a cut end (`offset_bends`), either side of the middle on its own.
 fn run_strip(m: &mut crate::mesh::MeshData, pts: &[Vec2], across: (f32, f32), y: f32, color: [f32; 4], cuts: [Option<(Vec2, Vec2)>; 2], bends: Option<f32>) {
+    for StripEdges { l, r, .. } in strip_edges(pts, across, cuts, bends) {
+        for i in 0..l.len().saturating_sub(1) {
+            m.ground_polygon(&[l[i], l[i + 1], r[i + 1], r[i]], y, color);
+        }
+    }
+}
+
+/// The two edges of a strip along a way ([`run_strip`]), point by point, and
+/// where in them the corner beside each of the way's points is.
+pub(super) struct StripEdges {
+    pub(super) l: Vec<Vec2>,
+    pub(super) r: Vec<Vec2>,
+    pub(super) corners: Vec<usize>,
+}
+
+/// The edges of what [`run_strip`] lays: one strip, or one on each side of the
+/// way's middle.
+pub(super) fn strip_edges(pts: &[Vec2], across: (f32, f32), cuts: [Option<(Vec2, Vec2)>; 2], bends: Option<f32>) -> Vec<StripEdges> {
     let bends = bends.filter(|_| cuts.iter().any(Option::is_some) || (0..pts.len()).any(|i| bend(pts, i).is_some()));
     let bent = bends.is_some();
     let halves = [(across.0, 0.0), (0.0, across.1)];
     let strips = if bent && across.0 < 0.0 && across.1 > 0.0 { &halves[..] } else { std::slice::from_ref(&across) };
-    for &(lo, hi) in strips {
-        let mut lines = [lo, hi].map(|o| bends.map_or_else(|| offset_path(pts, o), |hw| offset_bends(pts, o, hw.copysign(lo + hi))));
+    let edges = |&(lo, hi): &(f32, f32)| {
+        let [(l, mut corners), (r, _)] = [lo, hi].map(|o| match bends {
+            None => (offset_line(pts, o), (0..pts.len()).collect::<Vec<usize>>()),
+            Some(hw) => offset_corners(pts, o, hw.copysign(lo + hi)),
+        });
+        let mut lines = [l, r];
         for (end, cut) in cuts.into_iter().enumerate() {
             let Some((at, w)) = cut else { continue };
             // Where the cut meets each edge, and how far past the end.
@@ -797,12 +941,18 @@ fn run_strip(m: &mut crate::mesh::MeshData, pts: &[Vec2], across: (f32, f32), y:
                     (false, _) => line[last] = p,
                 }
             }
+            // (The strip's ends stay the corners of the way's ends.)
+            let k = corners.len();
+            match (beyond, end) {
+                (true, 0) => corners.iter_mut().skip(1).for_each(|c| *c += 1),
+                (true, _) if k > 0 => corners[k - 1] += 1,
+                _ => {}
+            }
         }
-        let [l, r] = &lines;
-        for i in 0..l.len().saturating_sub(1) {
-            m.ground_polygon(&[l[i], l[i + 1], r[i + 1], r[i]], y, color);
-        }
-    }
+        let [l, r] = lines;
+        StripEdges { l, r, corners }
+    };
+    strips.iter().map(edges).collect()
 }
 
 /// [sc-street] Mounting height of a highway's lighting columns: 12 m, the
@@ -826,18 +976,23 @@ const CROSSARM: f32 = 2.4;
 const WIRE_MAX: f32 = 90.0;
 
 /// A highway's or ramp's edges: a low barrier each side (broken where it
-/// would stand on or right beside another motorway's lanes at its height,
-/// and following a taper's edge), and lamps alternating sides.
-pub(super) fn draw_hard_shoulders(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, walk: &[Vec2], hw: f32) {
+/// would stand on or right beside another motorway's lanes at its height, or
+/// on a street's, and following a taper's edge), and lamps alternating sides.
+pub(super) fn draw_hard_shoulders(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, pts: &[Vec2], walk: &[Vec2], hw: f32) {
     let (pal, roads) = (cx.pal, cx.roads);
     let seg = roads.segment(run.first);
+    // [r45-raised] Past an exit the highway's barriers run on: both stopped a
+    // junction's width before it and began again as far behind it.
+    let past = |n: NodeId| seg.is_highway() && cx.gores.contains_key(&n.0);
+    let back = |n: NodeId| if past(n) { 0.0 } else { cx.node_r(n) + 0.6 };
+    let edges = trim(pts, back(run.start_node), back(run.end_node));
     let barrier = rgba(mul(pal.concrete(0), 0.8));
     // Where a ramp runs beside the carriageway to merge or diverge,
     // neither barrier stands between them: a barrier stops where it
     // would be on (or right beside) another motorway's lanes.
     let mine = |sid: SegmentId| {
         let s = roads.segment(sid);
-        run.nodes.contains(&s.a) && run.nodes.contains(&s.b)
+        run.nodes.contains(&s.a) && run.nodes.contains(&s.b) || s.is_highway() && [s.a, s.b].iter().any(|&n| (n == run.start_node || n == run.end_node) && past(n))
     };
     // Only a way at this one's height counts: a tunnel (or any way
     // passing well under or over) is not beside it, and the
@@ -859,37 +1014,74 @@ pub(super) fn draw_hard_shoulders(cx: &StreetCtx, g: &mut Geometry, ri: usize, r
             })
         })
     };
+    // [r45-raised] Nor on the lane that widens out from the one into the other,
+    // however far the two are apart in height by there, or buried in the paved
+    // gore as it climbs to the higher one (at its outer face).
+    let joins: Vec<_> = run.nodes.iter().filter_map(|&n| cx.gores.get(&n.0).and_then(|&(ramp, _)| Some((n, ramp, gore_lines(roads, n, ramp)?)))).collect();
+    let in_join = |p: Vec2| {
+        joins.iter().any(|(n, ramp, gl)| {
+            let ramps = cx.arm_run.get(&(n.0, ramp.0)) == Some(&ri);
+            gl.widening(p, ramps) || !ramps && gl.in_gore(p) && gore_z(cx, *n, gl, *ramp)(p + gl.nh * 0.2) > cx.run_z(ri, p) + 0.2
+        })
+    };
+    // On the outside of an exit the two barriers are one line: the highway's
+    // runs until the ramp's asphalt has it, and there the ramp's begins (each
+    // stopped a meter short of the other's road, 5 m of open edge).
+    let outside = |p: Vec2, o: SegmentId| {
+        joins.iter().any(|(n, ramp, gl)| {
+            let theirs = if seg.is_highway() { o == *ramp } else { roads.segment(o).is_highway() && [roads.segment(o).a, roads.segment(o).b].contains(n) };
+            theirs && (p - gl.at).dot(gl.nr) < 0.0
+        })
+    };
     let blocked = |p: Vec2| {
-        in_taper(p) || roads.segments_in_box(p - Vec2::splat(30.0), p + Vec2::splat(30.0)).any(|o| {
+        in_taper(p) || in_join(p) || roads.segments_in_box(p - Vec2::splat(30.0), p + Vec2::splat(30.0)).any(|o| {
             let os = roads.segment(o);
-            if mine(o) || !(os.is_motorway() || os.ring) || os.tunnel != seg.tunnel {
+            if mine(o) || !os.is_street() || os.tunnel != seg.tunnel {
                 return false;
             }
             let (a, b) = roads.segment_points(o);
             let (t, q) = nd_sim::roads::project_on_segment(p, a, b);
             let oz = nd_sim::landscape::way_height(roads, cx.heights, cx.inp.inner, o, t);
-            q.distance(p) < os.half_width() + 1.2 && (oz - cx.run_z(ri, p)).abs() < 2.5
+            // [r45-crew] A street that leaves the junction beside it at a sharp
+            // angle counts as well: the barrier ran across its mouth.
+            let street = !(os.is_motorway() || os.ring);
+            q.distance(p) < os.half_width() + if street || outside(p, o) { 0.2 } else { 1.2 } && (oz - cx.run_z(ri, p)).abs() < 2.5
         })
     };
     for side in [-1.0f32, 1.0] {
-        let line = offset_path(walk, side * (hw + 0.2));
+        let line = offset_line(&edges, side * (hw + 0.2));
         let along = Polyline::new(&line);
         let len = path_length(&line);
         let steps = (len / 2.0).ceil().max(1.0) as usize;
-        let mut piece: Vec<Vec2> = Vec::new();
+        let at = |s: f32| along.at(s).0;
+        // Where it ends between a free spot and a blocked one, to 3 cm.
+        let end = |free: f32, shut: f32| {
+            let (free, _) = (0..6).fold((free, shut), |(free, shut), _| {
+                let mid = (free + shut) * 0.5;
+                if blocked(at(mid)) { (free, mid) } else { (mid, shut) }
+            });
+            at(free)
+        };
+        let mut pieces: Vec<Vec<Vec2>> = vec![Vec::new()];
+        let mut last: Option<(f32, bool)> = None;
         for k in 0..=steps {
-            let q = along.at(len * k as f32 / steps as f32).0;
-            if blocked(q) {
-                if piece.len() >= 2 {
-                    g.part(Concrete).path_box(&piece, 0.0, 0.4, 0.0, 0.8, barrier);
-                }
-                piece.clear();
-            } else {
-                piece.push(q);
+            let s = len * k as f32 / steps as f32;
+            let free = !blocked(at(s));
+            match last {
+                Some((before, false)) if free => pieces.push(vec![end(s, before)]),
+                Some((before, true)) if !free => pieces.last_mut().into_iter().for_each(|p| p.push(end(before, s))),
+                _ => {}
             }
+            if free {
+                pieces.last_mut().into_iter().for_each(|p| p.push(at(s)));
+            }
+            last = Some((s, free));
         }
-        if piece.len() >= 2 {
-            g.part(Concrete).path_box(&piece, 0.0, 0.4, 0.0, 0.8, barrier);
+        for mut piece in pieces {
+            piece.dedup_by(|b, a| b.distance(*a) < 0.05);
+            if piece.len() >= 2 {
+                g.part(Concrete).path_box(&piece, 0.0, 0.4, 0.0, 0.8, barrier);
+            }
         }
     }
     let walk_line = Polyline::new(walk);
@@ -909,65 +1101,71 @@ pub(super) fn draw_hard_shoulders(cx: &StreetCtx, g: &mut Geometry, ri: usize, r
     }
 }
 
+/// How far from one end of run `ri` (its `start`, or not) the curb and
+/// sidewalk on `side` of it begin, and where they would have but for a ramp
+/// they wait for. Without a corner of its own, a curb stays back until it is
+/// clear of the junction's other arms; at a dead end it runs to the end, where
+/// `cul_de_sac` closes it.
+pub(super) fn kerb_end(cx: &StreetCtx, ri: usize, pts: &[Vec2], hw: f32, side: f32, start: bool) -> (f32, Option<f32>) {
+    let run = &cx.runs[ri];
+    let node = if start { run.start_node } else { run.end_node };
+    if cx.dead_end(node) {
+        return (0.0, None);
+    }
+    // [sweep-visual] Past a ramp or highway joined at a sharp angle (which has
+    // no sidewalk or corner of its own on this side) the curb and sidewalk wait
+    // until they are clear of its carriageway, however far around its bends
+    // that is.
+    let seg = run.end_segs[!start as usize];
+    let corner = cx.corners.trims.get(&(ri, start, side > 0.0)).copied();
+    let ramps = cx.others_at(node, seg, true);
+    let clear = if ramps.is_empty() {
+        0.0
+    } else {
+        let (path, sgn) = if start { (pts.to_vec(), side) } else { (pts.iter().rev().copied().collect::<Vec<_>>(), -side) };
+        let (from, len, edges) = (cx.node_r(node), path_length(&path), [sgn * hw, sgn * (hw + SIDEWALK)]);
+        // [r46-tables] It goes on from its corner where the corner is out of their
+        // lanes already (the ramp is on the arm's other side): waiting for the last
+        // of its shoulder as well left a slit of a meter right across the sidewalk.
+        let lanes = || ramps.iter().map(|(way, half)| (way.clone(), half - SHOULDER * 0.5)).collect::<Vec<_>>();
+        if corner.is_some_and(|e| clears(&path, e, e, &edges, &lanes()).is_some()) {
+            0.0
+        } else {
+            // [r45-crew] Where it never is, there is none: looked for along half the
+            // street only, the sidewalk of a highway's short exit began at the
+            // junction after all and lay across the highway's lanes.
+            clears(&path, from, len, &edges, &ramps).map_or(len, |c| if c > from { c } else { 0.0 })
+        }
+    };
+    let e = match corner {
+        Some(e) => e,
+        // (The inside of a traffic circle runs on around.)
+        None if cx.ring_out(ri, pts, hw).is_some_and(|out| out != side) => 0.0,
+        None => {
+            // The run's +1 side is counter-clockwise of the way out where it
+            // starts here, clockwise where it ends.
+            let ccw = (side > 0.0) == start;
+            (cx.node_r(node) + 0.6).max(seg.map_or(0.0, |s| junction::kerb_clearance(cx.pad_mouths.get(&node.0).map(|v| v.as_slice()).unwrap_or(&[]), s, ccw)))
+        }
+    };
+    (e.max(clear), (clear > e).then_some(e))
+}
+
 /// A street's kerbs and pavements, each side to its own corners (or, past
 /// a ramp joined at a sharp angle, until clear of it), dropped wherever a
 /// crosswalk meets them. Returns where each side's kerb begins and ends
 /// (set-backs from the run's two ends), -1 side first.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_kerbs(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, pts: &Vec<Vec2>, walk: &[Vec2], hw: f32, ring_out: Option<f32>, (t0, t1): (f32, f32)) -> [(f32, f32); 2] {
+pub(super) fn draw_kerbs(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, pts: &Vec<Vec2>, hw: f32, (t0, t1): (f32, f32)) -> [(f32, f32); 2] {
     let roads = cx.roads;
     let run_cuts: Vec<Cut> = run.nodes.windows(2).filter_map(|w| segment_between(roads, w[0], w[1])).flat_map(|s| cx.cuts.get(&s.0).into_iter().flatten().copied()).collect();
     // Where each side's kerb and pavement begin and end (along the run).
     let mut kerb_ends = [(t0, t1); 2];
-    // [walk-crossings] A circus big enough to have land in the middle has
-    // a pavement round the inside too (G9), the island's lots front it and
-    // people walk it; no arm joins on that side, so it runs unbroken from
-    // node to node. A small roundabout's inside is its apron.
-    let big_ring = ring_out.is_some() && roads.ring_of_segment(run.first).and_then(|k| roads.rings.get(k)).is_some_and(|r| r.radius >= BIG_RING_RADIUS);
     // [r12-grime] The pavements wear with the street's land value.
     let base = cx.kerb_cols_kit(cx.kit(ri));
     let cols = KerbColours { grime: cx.worth[ri].grime().max(cx.kit(ri).map_or(0.0, |k| k.grime)), ..base };
     for side in [-1.0f32, 1.0] {
-        if ring_out.is_some_and(|o| o != side) {
-            if big_ring {
-                kerb_ends[(side > 0.0) as usize] = (0.0, 0.0);
-                kerb_ribbon(g, &cx.beside(ri, pts, side * hw), None, side, SIDEWALK, true, true, &run_cuts, &cols);
-            }
-            continue;
-        }
-        // Without a corner of its own, a kerb stays back until it is
-        // clear of the junction's other arms; at a dead end it runs to
-        // the end, where `cul_de_sac` closes it.
-        let end = |node: NodeId, start: bool, t: f32| {
-            if cx.dead_end(node) {
-                return (0.0, None);
-            }
-            // [sweep-visual] Past a ramp or highway joined at a sharp
-            // angle (which has no pavement or corner of its own on this
-            // side) the kerb and pavement wait until they are clear of
-            // its carriageway, however far round its bends that is.
-            let seg = run.end_segs[!start as usize];
-            let ramps = cx.others_at(node, seg, true);
-            let clear = if ramps.is_empty() {
-                0.0
-            } else {
-                let (path, sgn) = if start { (pts.clone(), side) } else { (pts.iter().rev().copied().collect::<Vec<_>>(), -side) };
-                let from = cx.node_r(node);
-                let c = clear_along(&path, from, path_length(&path) * 0.45, &[sgn * hw, sgn * (hw + SIDEWALK)], &ramps);
-                if c > from { c } else { 0.0 }
-            };
-            let e = match cx.corners.trims.get(&(ri, start, side > 0.0)) {
-                Some(&e) => e,
-                None => {
-                    // The run's +1 side is counter-clockwise of the way
-                    // out where it starts here, clockwise where it ends.
-                    let ccw = (side > 0.0) == start;
-                    t.max(seg.map_or(0.0, |s| junction::kerb_clearance(cx.pad_mouths.get(&node.0).map(|v| v.as_slice()).unwrap_or(&[]), s, ccw)))
-                }
-            };
-            (e.max(clear), (clear > e).then_some(e))
-        };
-        let ((e0, held0), (e1, held1)) = (end(run.start_node, true, t0), end(run.end_node, false, t1));
+        let [(e0, held0), (e1, held1)] = [true, false].map(|start| kerb_end(cx, ri, pts, hw, side, start));
         kerb_ends[(side > 0.0) as usize] = (e0, e1);
         // [sweep-visual] Where the kerb waits for a ramp to clear, the
         // stretch the pavement would have taken is surfaced like the
@@ -975,15 +1173,18 @@ pub(super) fn draw_kerbs(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run,
         let total = path_length(pts);
         for (start, held, e) in [(true, held0, e0), (false, held1, e1)] {
             let Some(h) = held else { continue };
-            let band = if start { trim(pts, h, (total - e).max(0.0)) } else { trim(pts, (total - e).max(0.0), h) };
+            let band = if start { part(pts, h, e.min(total)) } else { part(pts, (total - e).max(0.0), total - h) };
             if band.len() >= 2 {
                 let across = if side > 0.0 { (hw, hw + SIDEWALK) } else { (-hw - SIDEWALK, -hw) };
                 run_strip(g.part(Asphalt), &band, across, ASPHALT_Y - 0.03, cx.asphalt_c, [None, None], cx.climbs(ri).then_some(hw));
             }
         }
-        let line = if (e0, e1) == (t0, t1) { walk.to_vec() } else { trim(pts, e0, e1) };
+        // [r45-crew] (However short: between two corners that left less than a
+        // meter, a slit ran right across the sidewalk.)
+        let line = part(pts, e0, total - e1);
         if line.len() >= 2 {
-            kerb_ribbon(g, &cx.beside(ri, &line, side * hw), None, side, SIDEWALK, true, true, &run_cuts, &cols);
+            let [face, out] = cx.curb(ri, &line, side * hw);
+            kerb_ribbon(g, &face, Some(Ways::of(&out)), side, SIDEWALK, true, true, &run_cuts, &cols);
         }
     }
     kerb_ends
@@ -1092,14 +1293,6 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super
     let tree_off = hw + TREE_KERB;
     let tree_facade = SIDEWALK + 0.3 - TREE_KERB;
     let mut tree_ts: Vec<(f32, f32)> = Vec::new();
-    // [r36-trees] (fix 2) The street trees' detail layers (their outer
-    // leaf cards, limbs and close lobes): the street mesh's own detail is
-    // never drawn (`render/streets.rs` spawns its base meshes), so a street
-    // tree was its trunk, core and inner cards alone, a few loose sprays
-    // on a dark lump. They go in a dressing cell of the run's own (drawn
-    // in its bands, as a kit's clutter), set on the run's profile here (the
-    // base mesh is, by `finish_run`).
-    let mut tree_detail = Geometry::default();
     if worth.trees && kit.is_none_or(|k| k.trees) {
         let mut s = 4.0;
         while s < len - 3.0 {
@@ -1126,25 +1319,13 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super
                 // across, cut back 1 m from the facades and lifted over the
                 // carriageway (`climate::street_tree`). Was 5-7 m with a
                 // 3 m crown at the lot line.
-                let marks = g.detail_marks();
                 crate::trees::street_tree(g, pal, p, right * side, rng.random_range(9.0..12.0), rng.random_range(2.0..STREET_CROWN_MAX), TREE_KERB, tree_facade, mul(pal.foliage, rng.random_range(0.85..1.15)));
-                g.take_detail_since(&marks, &mut tree_detail);
                 tree_ts.push((s, side));
             }
             // [r43-land] A crown's width and a half apart (it was 13-16 m):
             // the crowns of a street of trees nearly touch.
             s += 8.5 + rng.random_range(0.0..2.5);
         }
-    }
-    if tree_detail.has_detail() {
-        if let Some(Some(profile)) = cx.lifts.get(ri) {
-            for (_, m) in tree_detail.meshes_mut() {
-                for q in m.positions.iter_mut() {
-                    q[1] += profile.height(Vec2::new(q[0], q[2]));
-                }
-            }
-        }
-        dress.cells.push(tree_detail);
     }
     if worth.poles && kit.is_none_or(|k| k.plain_poles) {
         let mut prev: Option<Vec3> = None;
@@ -1239,50 +1420,39 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, dress: &mut super
     }
 }
 
-/// [walk-crossings] A roundabout at least this big (centre to the middle
-/// of its lanes, metres) has a pavement round the inside of its ring.
-pub const BIG_RING_RADIUS: f32 = 40.0;
-
-/// Roundabouts: a mountable apron inside the ring lanes; the middle is
-/// open land. At the height of the ring's nodes.
+/// The inner edge of a roundabout: a low, mountable cobbled apron on the
+/// shoulder inside the ring lanes, for long vehicles to cut over. Behind it the
+/// circle has a sidewalk as it has around its outside, and the middle is land
+/// like any other. [r45-pads] Along the ring's own line and at its height,
+/// piece by piece as its asphalt (flag 34, Alder Circus, 13 m around its ring on
+/// a hillside: at one height it floated over the low side and sank into the high
+/// side, and on a circle of its own it stood apart from the ring's pieces).
 pub(super) fn draw_roundabout_aprons(cx: &StreetCtx, it: &CellItems, g: &mut Geometry) {
-    let roads = cx.roads;
-    for ring in it.rings.iter().map(|&i| &roads.rings[i]).filter(|_| cx.inp.layer != StreetLayer::Underground) {
-        let from = marks(g);
-        roundabout_apron(g, cx.pal, ring);
-        if !cx.heights.is_empty() {
-            // [r19-flags] Flag 34 (Alder Circus, 13 m round its ring on a
-            // hillside): each piece of the apron at the height of the ring
-            // beside it, between the ring's nodes either side by angle. At
-            // their mean height it floated over the low side as a ring in
-            // the air and sank into the high side.
-            let on: Vec<(f32, f32)> = roads.nodes.iter().enumerate().filter(|(_, n)| ring.on_circle(n.pos)).map(|(i, n)| ((n.pos - ring.center).to_angle(), cx.node_z(NodeId(i as u32)))).collect();
-            lift_since(g, &from, |p| ring_height_at(&on, (p - ring.center).to_angle()));
+    for &k in it.rings.iter().filter(|_| cx.inp.layer != StreetLayer::Underground) {
+        let inside = nd_sim::roads::WaySpec::ring(cx.roads.rings[k].lanes).widths().lanes + SHOULDER * 0.5;
+        for ri in (0..cx.runs.len()).filter(|&ri| cx.roads.ring_of_segment(cx.runs[ri].first) == Some(k)) {
+            let (from, path) = (marks(g), cx.path(ri));
+            let Some(out) = cx.ring_out(ri, &path, inside) else { continue };
+            // [r45-crew] (Open where a street joins from the middle.)
+            let run = &cx.runs[ri];
+            let len = path_length(&path);
+            let [e0, e1] = [true, false].map(|start| {
+                let node = if start { run.start_node } else { run.end_node };
+                let middle = cx.roads.rings[k].center - cx.roads.node(node).pos;
+                let joins: Vec<SegmentId> = cx.roads.streets_at(node).filter(|&s| cx.roads.ring_of_segment(s) != Some(k) && cx.roads.away_dir(s, node).dot(middle) > 0.0).collect();
+                let beside = junction::arms_beside(cx.roads, cx.runs, &cx.arm_run, node, &joins, None, false);
+                let (line, side) = if start { (path.clone(), -out) } else { (path.iter().rev().copied().collect(), out) };
+                clears(&line, 0.0, len, &[side * inside, side * (inside + SHOULDER)], &beside).unwrap_or(len)
+            });
+            let path = part(&path, e0, len - e1);
+            if path.len() < 2 {
+                continue;
+            }
+            g.part(Paving).path_box(&path, -out * inside, SHOULDER - 0.2, 0.0, ASPHALT_Y + 0.06, rgba(mul(cx.pal.paving, 0.85)));
+            if !cx.heights.is_empty() {
+                lift_since(g, &from, |p| cx.run_z(ri, p));
+            }
         }
-    }
-}
-
-/// [r19-flags] The height round a ring at angle `a` (radians), from its
-/// nodes' `(angle, height)`: between the two either side, by angle (0 with
-/// none, the one height with one).
-pub(super) fn ring_height_at(nodes: &[(f32, f32)], a: f32) -> f32 {
-    use std::f32::consts::TAU;
-    let fwd = |from: f32, to: f32| (to - from).rem_euclid(TAU);
-    let (mut before, mut after) = (None::<(f32, f32)>, None::<(f32, f32)>);
-    for &(na, z) in nodes {
-        let back = fwd(na, a);
-        let ahead = fwd(a, na);
-        if before.is_none_or(|(d, _)| back < d) {
-            before = Some((back, z));
-        }
-        if after.is_none_or(|(d, _)| ahead < d) {
-            after = Some((ahead, z));
-        }
-    }
-    match (before, after) {
-        (Some((db, zb)), Some((da, za))) if db + da > 1e-6 => zb + (za - zb) * db / (db + da),
-        (Some((_, z)), _) => z,
-        _ => 0.0,
     }
 }
 
@@ -1370,21 +1540,14 @@ pub(super) fn draw_node(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd
     // junction pad, crossings and stop lines.
     if let Some(ramp) = gore_ramp(roads, nid) {
         let Some(gl) = gore_lines(roads, nid, ramp) else { return };
-        let [along, own] = [gl.carriageway, ramp].map(|s| cx.arm_run.get(&(nid.0, s.0)).copied());
+        let along = cx.arm_run.get(&(nid.0, gl.carriageway.0)).copied();
         // Bright paint, as the lane arrows: the hatching is the one
         // marking that tells a driver where not to be.
         let (from, v, ix) = (marks(g), g.get(Asphalt).positions.len(), g.get(Asphalt).indices.len());
-        ramp_gore(g, &gl, cx.asphalt_c, rgba(mul(pal.lane_marker, 1.25)));
-        // [r44-bends] From the carriageway's height to the ramp's (the node
-        // pass adds the node's own). It lay level at the node's, 60 m of
-        // asphalt and hatching, while both roads climbed away beside it.
-        if let (false, Some(along), Some(own)) = (cx.lifts.is_empty(), along, own) {
-            let z0 = cx.node_z(nid);
-            lift_since(g, &from, |p| {
-                let (a, b) = (cx.run_z(along, p), cx.run_z(own, p));
-                a + (b - a) * gl.ramp_share(p) - z0
-            });
-        }
+        let (z, z0) = (gore_z(cx, nid, &gl, ramp), cx.node_z(nid));
+        ramp_gore(g, &gl, &z, cx.asphalt_c, rgba(mul(pal.lane_marker, 1.25)));
+        // (The node pass adds the node's own height.)
+        lift_since(g, &from, |p| z(p) - z0);
         // In the same asphalt as the carriageway it widens out of (a
         // highway out of town is worn; the gore was a pale patch on it).
         if along.is_some_and(|ri| cx.worth[ri].worn) {
@@ -1397,67 +1560,166 @@ pub(super) fn draw_node(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd
     draw_arm_marks(cx, g, nid, node, arms);
 }
 
-/// A junction's pad: the polygon through the arms' mouths and the corners'
-/// kerb lines (`junction::pad_outline`), each point at the height of the
-/// road beside it (the node pass adds the node's own), worn like the
-/// corners at a cheap junction.
-pub(super) fn draw_pad(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_sim::roads::Node, arms: &[Mouth]) {
+/// The heights of a ramp's gore at `node`: from the carriageway's to the
+/// ramp's. [r44-bends] It lay level at the node's, 60 m of asphalt and
+/// hatching, while both roads climbed away beside it.
+pub(super) fn gore_z<'c>(cx: &'c StreetCtx, node: NodeId, gl: &'c GoreLines, ramp: SegmentId) -> impl Fn(Vec2) -> f32 + use<'c> {
+    let runs = [gl.carriageway, ramp].map(|s| cx.arm_run.get(&(node.0, s.0)).copied());
+    move |p| match runs {
+        [Some(along), Some(own)] if !cx.lifts.is_empty() => {
+            let (a, b) = (cx.run_z(along, p), cx.run_z(own, p));
+            a + (b - a) * gl.ramp_share(p)
+        }
+        _ => cx.node_z(node),
+    }
+}
+
+/// A junction's pad: its middle, and lines around that from the inside out, each
+/// of as many points, the last of them its edge.
+pub(super) struct Pad {
+    pub middle: Vec3,
+    pub rings: Vec<Vec<Vec3>>,
+}
+
+impl Pad {
+    pub fn edge(&self) -> &[Vec3] {
+        &self.rings[self.rings.len() - 1]
+    }
+
+    /// The triangles it is made of.
+    pub fn faces(&self) -> Vec<[Vec3; 3]> {
+        let n = self.edge().len();
+        let mut out = Vec::with_capacity(n * (self.rings.len() * 2 - 1));
+        for k in 0..n {
+            let j = (k + 1) % n;
+            out.push([self.middle, self.rings[0][k], self.rings[0][j]]);
+            out.extend(self.rings.windows(2).flat_map(|w| [[w[0][k], w[1][k], w[1][j]], [w[0][k], w[1][j], w[0][j]]]));
+        }
+        out
+    }
+}
+
+/// The shape of a junction's pad: the polygon through the arms' mouths and the
+/// corners' curb lines (`junction::pad_outline`), each point at the height of
+/// the road beside it, over the node's own.
+pub(super) fn pad_shape(cx: &StreetCtx, nid: NodeId, node: &nd_sim::roads::Node, arms: &[Mouth]) -> Option<Pad> {
     let i = nid.0;
     let node_corners = cx.corners.by_node.get(&i);
-    let corner_of = |sa: SegmentId, sb: SegmentId| node_corners.into_iter().flatten().find(|c| c.arms[0].2 == sa && c.arms[1].2 == sb && c.turn < 0.0 && !c.apron.is_empty());
-    let corner_x = |sa: SegmentId, sb: SegmentId| corner_of(sa, sb).map(|c| c.apron[0]);
-    let outline = junction::pad_outline_with(node.pos, arms, &corner_x);
+    let corner_of = |sa: SegmentId, sb: SegmentId| node_corners.into_iter().flatten().find(|c| c.arms[0].2 == sa && c.arms[1].2 == sb && !c.pad.is_empty());
+    let mouth = |s: SegmentId| arms.iter().find(|m| m.seg == s).map_or(0.0, |m| m.at);
+    let outline = junction::pad_outline_with(node.pos, arms, &|sa, sb| corner_of(sa, sb).map_or_else(Vec::new, |c| c.pad_between([sa, sb].map(mouth))));
     if outline.len() < 3 {
-        return;
+        return None;
     }
     let z0 = cx.node_z(nid);
+    // How far the road stands over the node at `p`, between two arms (or beside
+    // one, both the same).
+    let rise = |two: [usize; 2], p: Vec2| match two.map(|k| cx.arm_run.get(&(i, arms[k].seg.0))) {
+        [Some(&ra), Some(&rb)] if !cx.lifts.is_empty() => cx.between_arms(nid, [ra, rb], p) - z0,
+        _ => 0.0,
+    };
     let local = |pp: &junction::PadPoint| {
-        if cx.lifts.is_empty() {
-            return 0.0;
-        }
         let [a, b] = pp.arms.map(|k| arms[k].seg);
-        if let Some(c) = corner_of(a, b).filter(|_| a != b) {
-            // The corner's own apron starts here: at its height.
-            return cx.corner_z(nid, c)(pp.p) - z0;
-        }
-        // (Beside one arm, both are the same.)
-        match [a, b].map(|s| cx.arm_run.get(&(i, s.0))) {
-            [Some(&ra), Some(&rb)] => cx.between_arms(nid, [ra, rb], pp.p) - z0,
-            _ => 0.0,
+        match corner_of(a, b).filter(|_| a != b && !cx.lifts.is_empty()) {
+            // The corner's own apron or its curb starts here: at its height.
+            Some(c) => cx.corner_z(nid, c)(pp.p) - z0,
+            None => rise(pp.arms, pp.p),
         }
     };
-    let at = |pp: &junction::PadPoint| Vec3::new(pp.p.x, ASPHALT_Y + 0.01 + local(pp), pp.p.y);
+    const TOP: f32 = ASPHALT_Y + 0.01;
+    let at = |pp: &junction::PadPoint| Vec3::new(pp.p.x, TOP + local(pp), pp.p.y);
+    // What `p`, on the curb of arm `k`, is beside: that arm. But where one leaves
+    // at a narrow angle the curb of the arm opposite it reaches past the node, and
+    // lies along the street that runs straight on.
+    let beside_at = |k: usize, p: Vec2| {
+        let along = |m: &Mouth| (p - node.pos).dot(m.dir);
+        let off = |k: usize| (p - node.pos).perp_dot(arms[k].dir).abs() - arms[k].hw;
+        let on = || (0..arms.len()).filter(|&k| along(&arms[k]) > 0.0 && arms[k].ring.is_none()).min_by(|&a, &b| off(a).total_cmp(&off(b)));
+        if along(&arms[k]) < 0.0 { on().unwrap_or(k) } else { k }
+    };
+    // The points of its edge, and the arms each is between.
     let mut ring: Vec<Vec3> = Vec::with_capacity(outline.len());
+    let mut beside: Vec<[usize; 2]> = Vec::with_capacity(outline.len());
     for (p, q) in outline.iter().zip(outline.iter().cycle().skip(1)) {
         let (a, b) = (at(p), at(q));
         ring.push(a);
+        beside.push(p.arms);
         // [r44-bends] From one arm to the next the pad's edge follows the two
         // on a slope: straight between the mouths of a ring's pieces on a
         // crest, the asphalt dipped more than a meter under the road there.
-        let arms = [p.arms[1], q.arms[0]];
-        if cx.lifts.is_empty() || arms[0] == arms[1] && p.arms == q.arms {
+        let two = [p.arms[1], q.arms[0]];
+        // (Not across a mouth, nor from point to point of one curb.)
+        if cx.lifts.is_empty() || p.arms == q.arms {
             continue;
         }
-        let n = (p.p.distance(q.p) / 1.5).ceil() as usize;
-        let between: Vec<Vec3> = (1..n).map(|k| at(&junction::PadPoint { p: p.p.lerp(q.p, k as f32 / n as f32), arms })).collect();
-        if between.iter().enumerate().any(|(k, c)| (c.y - a.y - (b.y - a.y) * (k + 1) as f32 / n as f32).abs() > 0.03) {
-            ring.extend(between);
+        // (However large a junction is said to be, no more of them than this.)
+        let n = (p.p.distance(q.p) / 1.5).ceil().min(200.0) as usize;
+        let point = |k: usize| {
+            let c = p.p.lerp(q.p, k as f32 / n as f32);
+            junction::PadPoint { p: c, arms: if two[0] == two[1] { [beside_at(two[0], c); 2] } else { two } }
+        };
+        let between: Vec<junction::PadPoint> = (1..n).map(point).collect();
+        if between.iter().enumerate().any(|(k, c)| (at(c).y - a.y - (b.y - a.y) * (k + 1) as f32 / n as f32).abs() > 0.03) {
+            beside.extend(between.iter().map(|c| c.arms));
+            ring.extend(between.iter().map(at));
         }
     }
+    // [r46-tables] And between the middle and its edge: where two streets part
+    // at a narrow angle the pad is 40 m long, level as far as the crosswalks and
+    // falling away with its arms from there. (Straight from the middle to its
+    // edge, the asphalt lay up to 1.3 m under the street people drive on.) In as
+    // few steps as follow every arm to 3 cm.
+    const FINE: usize = 24;
+    let far = |k: usize| Vec2::new(ring[k].x, ring[k].z);
+    let heights: Vec<[f32; FINE + 1]> = if ring.iter().all(|p| (p.y - TOP).abs() < 0.03) {
+        Vec::new()
+    } else {
+        let along = |k: usize| {
+            let off = ring[k].y - TOP - rise(beside[k], far(k));
+            std::array::from_fn(|s| {
+                let t = s as f32 / FINE as f32;
+                TOP + rise(beside[k], node.pos.lerp(far(k), t)) + off * t
+            })
+        };
+        (0..ring.len()).map(along).collect()
+    };
+    let follows = |steps: usize| {
+        let len = FINE / steps;
+        heights.iter().all(|h| h.chunks_exact(len).enumerate().all(|(j, part)| part.iter().enumerate().all(|(s, y)| (part[0] + (h[(j + 1) * len] - part[0]) * s as f32 / len as f32 - y).abs() < 0.03)))
+    };
+    let steps = [1, 2, 3, 4, 6, 8, 12].into_iter().find(|&n| follows(n)).unwrap_or(FINE);
+    let mut rings: Vec<Vec<Vec3>> = (1..steps)
+        .map(|j| {
+            let p = |k: usize| node.pos.lerp(far(k), j as f32 / steps as f32);
+            (0..ring.len()).map(|k| Vec3::new(p(k).x, heights[k][j * FINE / steps], p(k).y)).collect()
+        })
+        .collect();
+    rings.push(ring);
+    Some(Pad { middle: Vec3::new(node.pos.x, TOP, node.pos.y), rings })
+}
+
+/// A junction's pad (`pad_shape`; the node pass adds the node's height), worn
+/// like the corners at a cheap junction.
+pub(super) fn draw_pad(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_sim::roads::Node, arms: &[Mouth]) {
+    let i = nid.0;
+    let Some(pad) = pad_shape(cx, nid, node, arms) else { return };
     let worn = cx.node_worn(i);
     let (v, ix) = (g.get(Asphalt).positions.len(), g.get(Asphalt).indices.len());
     let asphalt_c = cx.asphalt_node(i);
-    let center = Vec3::new(node.pos.x, ASPHALT_Y + 0.01, node.pos.y);
-    g.part(Asphalt).ground_fan(center, &ring, asphalt_c);
+    g.part(Asphalt).ground_fan(pad.middle, &pad.rings[0], asphalt_c);
+    for w in pad.rings.windows(2) {
+        g.part(Asphalt).ground_band(&w[0], &w[1], asphalt_c);
+    }
     // [r44-bends] Where the curbs of two arms meet at different heights the
     // asphalt steps between them, along the line from the node to that corner.
     // The fan has the upright piece face one way only: from the other side
     // one looked through it at the sky.
-    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-        if (a.y - b.y).abs() > (a.x - b.x).hypot(a.z - b.z).max(0.02) {
-            let across = (*a - center).cross(Vec3::Y);
-            for side in [across, -across] {
-                g.part(Asphalt).tri_facing(center, *a, *b, side, asphalt_c);
+    for [a, b, c] in pad.faces() {
+        let n = (b - a).cross(c - a);
+        let step = a.y.max(b.y).max(c.y) - a.y.min(b.y).min(c.y);
+        if step > 0.02 && n.y.abs() < 0.7 * n.length() {
+            for side in [n, -n] {
+                g.part(Asphalt).tri_facing(a, b, c, side, asphalt_c);
             }
         }
     }
@@ -1467,6 +1729,7 @@ pub(super) fn draw_pad(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_
     // ground showed through. A skirt of asphalt hangs from the pad's edge
     // down past any such step (hidden on the flat, where there is none).
     if !cx.lifts.is_empty() {
+        let ring = pad.edge();
         let n = ring.len();
         let c = Vec3::new(node.pos.x, 0.0, node.pos.y);
         for k in 0..n {
@@ -1570,10 +1833,10 @@ pub(super) fn draw_corners(cx: &StreetCtx, it: &CellItems, g: &mut Geometry) {
         let worn = worn_marks(g);
         for corner in list {
             let from = marks(g);
-            let corner_cuts: Vec<Cut> = corner.arms.iter().flat_map(|a| cx.cuts.get(&a.2 .0).into_iter().flatten().copied()).collect();
+            let corner_cuts = cx.corner_cuts(corner);
             // [r25-walled] In the junction's street kit.
             let cols = cx.kerb_cols_kit(cx.node_kit(node));
-            kerb_ribbon(g, &corner.kerb, Some(&corner.normals), -1.0, CORNER_RIBBON, false, corner.stub, &corner_cuts, &cols);
+            kerb_ribbon(g, &corner.kerb, Some(corner.ways()), -1.0, CORNER_RIBBON, false, corner.stub, &corner_cuts, &cols);
             if corner.apron.len() >= 3 {
                 g.part(Asphalt).ground_polygon(&corner.apron, ASPHALT_Y + 0.01, cx.asphalt_node(node));
             }
@@ -1612,12 +1875,24 @@ fn close_apron(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, corner: &Corner) {
         return;
     }
     let (z, here, color) = (cx.corner_z(nid, corner), cx.roads.node(nid).pos, cx.asphalt_node(nid.0));
-    let tip = corner.apron[0];
-    for (&(run, _, seg), end) in corner.arms.iter().zip([corner.kerb[0], corner.kerb[corner.kerb.len() - 1]]) {
+    // Along each arm, piece by piece where it bends (`Parted`).
+    let mut pieces: Vec<(usize, SegmentId, [(f32, Vec2); 2])> = Vec::new();
+    for (k, (&(run, _, seg), end)) in corner.arms.iter().zip([corner.kerb[0], corner.kerb[corner.kerb.len() - 1]]).enumerate() {
         let Some(m) = cx.pad_mouths.get(&nid.0).and_then(|v| v.iter().find(|m| m.seg == seg)) else { continue };
-        let along = |p: Vec2| (p - here).dot(m.dir);
+        let line = match &corner.parted {
+            Some(l) => {
+                let far = l.edges[k].last().map_or(0.0, |e| e.0);
+                std::iter::once((l.along[k], l.at)).chain(l.edge(k, l.along[k], far)).chain([(far, end)]).collect()
+            }
+            None => [corner.apron[0], end].map(|p| ((p - here).dot(m.dir), p)).to_vec(),
+        };
+        // (As far as the arm's mouth the pad has the same bends.)
+        pieces.extend(line.windows(2).filter(|w| corner.parted.is_none() || w[1].0 > m.at).map(|w| (run, seg, [w[0], w[1]])));
+    }
+    for (run, seg, [(s_tip, tip), (s_end, end)]) in pieces {
+        let Some(m) = cx.pad_mouths.get(&nid.0).and_then(|v| v.iter().find(|m| m.seg == seg)) else { continue };
         // (Past 1 where the curb ends before the mouth.)
-        let mouth = ((m.at - along(tip)) / (along(end) - along(tip)).max(0.01)).max(0.0);
+        let mouth = ((m.at - s_tip) / (s_end - s_tip).max(0.01)).max(0.0);
         let [z_tip, z_end] = [tip, end].map(&z);
         let z_mouth = cx.run_z(run, tip.lerp(end, mouth));
         // The two edges at `t` of the way from tip to curb, the corner's first.
@@ -1645,34 +1920,12 @@ fn close_apron(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, corner: &Corner) {
     }
 }
 
-/// How far round a corner's kerb `p` is: the arc-length share (0 at the
-/// first arm's end, 1 at the second's) of the kerb point nearest it.
-pub(super) fn kerb_fraction(kerb: &[Vec2], p: Vec2) -> f32 {
-    let total: f32 = kerb.windows(2).map(|w| w[0].distance(w[1])).sum();
-    if total < 1e-4 {
-        return 0.5;
-    }
-    let (mut best, mut at, mut run) = (f32::MAX, 0.0, 0.0);
-    for w in kerb.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let len = a.distance(b);
-        let t = if len > 1e-6 { ((p - a).dot(b - a) / (len * len)).clamp(0.0, 1.0) } else { 0.0 };
-        let d = p.distance(a.lerp(b, t));
-        if d < best {
-            best = d;
-            at = run + t * len;
-        }
-        run += len;
-    }
-    (at / total).clamp(0.0, 1.0)
-}
-
 /// The paving filling a junction corner behind its kerb ribbon, and its
 /// edges down to the ground.
-pub(super) fn corner_fill(g: &mut Geometry, corner: &Corner, centre: Vec2, paving_c: [f32; 4]) {
+pub(super) fn corner_fill(g: &mut Geometry, corner: &Corner, center: Vec2, paving_c: [f32; 4]) {
     // 3 mm over the pavements it overlaps (theirs at KERB_H -
     // 0.01, with other UVs): one surface wins, no flicker.
-    g.part(Paving).ground_polygon(&corner.fill, CORNER_FILL_Y, paving_c);
+    corner.fill_parts().iter().for_each(|part| g.part(Paving).ground_polygon(part, CORNER_FILL_Y, paving_c));
     let mut edges: Vec<(Vec2, Vec2, Option<Vec2>)> = corner.rim.windows(2).map(|w| (w[0], w[1], None)).collect();
     if corner.stub && !corner.rim.is_empty() {
         // Where the paving stops beside a link with none: its
@@ -1684,8 +1937,8 @@ pub(super) fn corner_fill(g: &mut Geometry, corner: &Corner, centre: Vec2, pavin
     }
     for (p, q, facing) in edges {
         let n = Vec2::new(-(q - p).y, (q - p).x);
-        let towards = facing.unwrap_or((p + q) * 0.5 - centre);
-        let n = if n.dot(towards) < 0.0 { -n } else { n };
+        let toward = facing.unwrap_or((p + q) * 0.5 - center);
+        let n = if n.dot(toward) < 0.0 { -n } else { n };
         let y = CORNER_FILL_Y;
         g.part(Paving).quad_facing([Vec3::new(p.x, 0.0, p.y), Vec3::new(q.x, 0.0, q.y), Vec3::new(q.x, y, q.y), Vec3::new(p.x, y, p.y)], Vec3::new(n.x, 0.0, n.y), paving_c);
     }
@@ -1789,18 +2042,6 @@ pub(super) fn draw_signals(cx: &StreetCtx, it: &CellItems, g: &mut Geometry) {
             }
         });
     }
-}
-
-/// The inner edge of a roundabout: a low, mountable cobbled apron on the
-/// shoulder inside the ring lanes, for long vehicles to cut over. The
-/// ground inside the ring is left open, as land like any other.
-pub(super) fn roundabout_apron(g: &mut Geometry, pal: &Palette, ring: &nd_sim::roads::Ring) {
-    use std::f32::consts::TAU;
-    let r = ring.radius - nd_sim::roads::WaySpec::ring(ring.lanes).widths().lanes - SHOULDER * 0.5;
-    let n = ((TAU * r / 3.0) as usize).clamp(24, 256);
-    let mut edge: Vec<Vec2> = (0..n).map(|k| ring.center + Vec2::from_angle(k as f32 / n as f32 * TAU) * r).collect();
-    edge.push(edge[0]);
-    g.part(Paving).path_box(&edge, 0.0, SHOULDER - 0.2, 0.0, ASPHALT_Y + 0.06, rgba(mul(pal.paving, 0.85)));
 }
 
 /// Where an arm meets a roundabout: a splitter island down the middle of a

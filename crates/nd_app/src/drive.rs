@@ -529,7 +529,7 @@ pub fn spawn_point(w: &nd_sim::World, near: Vec2) -> Option<DriveCar> {
     let (p, d) = lane.point_at(s);
     let floor = w.drive_road_at(p, w.surface_height(p)).map_or_else(|| w.surface_height(p), |g| g.height());
     let (t, _) = nd_sim::geom::project_on_segment(p, w.roads.segment_points(sid).0, w.roads.segment_points(sid).1);
-    let floor = if w.relief { w.road_height(sid, t) } else { floor };
+    let floor = if w.relief { w.height_on(sid, t, p) } else { floor };
     Some(DriveCar::new(p, d.y.atan2(d.x), floor))
 }
 
@@ -539,7 +539,7 @@ pub fn nearby_bodies(sim: &Sim, p: Vec2, floor: f32) -> Vec<Body> {
     let f = sim.frac();
     let mut out = Vec::new();
     for car in w.traffic.cars.values() {
-        if car.pos.distance(p) > 40.0 {
+        if car.pos.distance(p) > 40.0 || car.out_of_sight() {
             continue;
         }
         let (pos, heading) = car.body_pose_at(f);
@@ -801,7 +801,7 @@ fn hud(mut contexts: bevy_egui::EguiContexts, sim: Res<Sim>, drive: Res<Drive>, 
                 }
                 // Other cars, as dots.
                 for other in w.traffic.cars.values() {
-                    if other.pos.distance(car.pos) < 140.0 {
+                    if other.pos.distance(car.pos) < 140.0 && !other.out_of_sight() {
                         let q = to_screen(other.pos);
                         if q.distance(c) < r - 2.0 {
                             p.circle_filled(q, 1.6, Color32::from_rgb(255, 200, 120));

@@ -3,19 +3,12 @@
 //! (`Districts::version`) or the layer is turned on. The names are drawn by
 //! the UI over the map (`ui::districts::labels`).
 //!
-//! [tourism] Visitors on foot, drawn with the citizens' figure generator
-//! and cache (`render/people.rs`) as a tourist figure: their look with a
-//! daypack and a camera. They keep a small figure cache of their own:
-//! the citizens' cache is often full of the looks on the street, and a
-//! visitor borrowing a citizen's figure would lose the daypack that marks
-//! them out.
+//! [tourism] Visitors on foot (`stand_ins` draws them): their look with a
+//! daypack and a camera.
 
-/// Visitor figures kept at most; beyond it they borrow a visitor figure of
-/// the same silhouette.
-const TOURIST_FIGURES: usize = 192;
-
+use super::stand_ins::{self, Someone};
 use super::*;
-use nd_procgen::people::{person_mesh, tourist_key, FigureCache, PersonKey};
+use nd_procgen::people::tourist_key;
 use nd_sim::districts::{DistrictGrid, COLORS};
 use nd_sim::tourism::TouristId;
 
@@ -26,18 +19,11 @@ pub(super) struct DistrictLayerTag;
 #[derive(Component)]
 pub(super) struct TouristTag;
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub(super) struct DistrictRender {
     /// Districts version and colour signature the layer was built for.
     shown: Option<(u64, u64)>,
     tourists: HashMap<TouristId, Entity>,
-    figures: FigureCache<Handle<Mesh>>,
-}
-
-impl Default for DistrictRender {
-    fn default() -> Self {
-        Self { shown: None, tourists: HashMap::new(), figures: FigureCache::new(TOURIST_FIGURES) }
-    }
 }
 
 /// The fills (one quad per run of cells in a row) and borders of every
@@ -102,19 +88,7 @@ pub(super) fn sync_district_layer(mut commands: Commands, mut meshes: ResMut<Ass
     commands.spawn((Mesh3d(meshes.add(to_mesh(&m, false))), MeshMaterial3d(mats.overlay.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, DistrictLayerTag));
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn sync_tourists(
-    mut commands: Commands,
-    sim: Res<Sim>,
-    mats: Res<Materials>,
-    mut state: ResMut<DistrictRender>,
-    mut people: ResMut<people::PeopleRender>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut q: Query<(&mut Transform, &mut Visibility, &mut Mesh3d), With<TouristTag>>,
-    (mut near, camera, lighting): (ResMut<near_people::NearPeople>, Query<&GlobalTransform, With<Camera3d>>, Res<Lighting>),
-) {
+pub(super) fn sync_tourists(mut commands: Commands, sim: Res<Sim>, people: Res<super::people::PeopleRender>, mut state: ResMut<DistrictRender>, mut q: Query<(&mut Someone, &mut Transform, &mut WayHeight), With<TouristTag>>) {
     let _t = crate::frame_stats::span("sync_tourists");
     let w = &sim.world;
     if sim.full_rebuild {
@@ -123,7 +97,6 @@ pub(super) fn sync_tourists(
             commands.entity(e).despawn();
         }
     }
-    let look_mat = people.material(&mut materials, &mut images);
     let gone: Vec<TouristId> = state.tourists.keys().copied().filter(|id| !w.tourism.tourists.contains_key(*id)).collect();
     for id in gone {
         if let Some(e) = state.tourists.remove(&id) {
@@ -131,39 +104,25 @@ pub(super) fn sync_tourists(
         }
     }
     let f = sim.frac();
-    state.figures.begin_frame();
-    // [r17-people] Visitors close to the camera get a near figure too.
-    let near_on = near_people::NearPeople::wanted(people::plain());
-    let eye = camera.iter().next().map_or(Vec3::ZERO, |t| t.translation());
-    let rain = near_on && super::climate::umbrella_weather(w, &lighting);
     for (id, t) in w.tourism.tourists.iter() {
-        let Some(&e) = state.tourists.get(&id) else {
-            let e = commands.spawn((Mesh3d(mats.citizen_mesh.clone()), MeshMaterial3d(look_mat.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, super::far_lod::MoverShadow::Person, Grounded, TouristTag)).id();
-            state.tourists.insert(id, e);
-            continue;
-        };
-        let Ok((mut tf, mut vis, mut mesh)) = q.get_mut(e) else { continue };
-        if !t.is_visible() {
-            *vis = Visibility::Hidden;
-            if mesh.0 != mats.citizen_mesh {
-                mesh.0 = mats.citizen_mesh.clone();
+        let known = state.tourists.get(&id).copied();
+        // [r45-crowd] As the residents: around the corners, and on a deck, a
+        // step or whatever is laid on the ground.
+        let drawn = t.drawn_among(&people.crowd.cars, f);
+        let foot = w.visitor_footing(t, &drawn);
+        let at = Vec3::new(drawn.pos.x, foot.top + if w.relief { 0.0 } else { foot.way.unwrap_or(0.0) }, drawn.pos.y);
+        if let Some((mut who, mut tf, mut way)) = known.and_then(|e| q.get_mut(e).ok()) {
+            who.set_if_neq(Someone { hidden: !t.is_visible(), walking: t.prev_pos.distance_squared(t.pos) > 1e-4, ..*who });
+            if t.is_visible() {
+                *tf = who.stand(at, drawn.heading);
+                if way.0 != foot.way {
+                    way.0 = foot.way;
+                }
             }
-            continue;
-        }
-        *vis = Visibility::Visible;
-        let look = nd_sim::looks::Appearance::of_seed(t.seed, t.age, t.class);
-        let key = tourist_key(&look, t.age, t.class);
-        let pos = if t.prev_pos.distance(t.pos) < 30.0 { t.prev_pos.lerp(t.pos, f) } else { t.pos };
-        tf.translation = Vec3::new(pos.x, 0.16, pos.y);
-        tf.rotation = Quat::from_rotation_y(-lerp_angle(t.prev_heading, t.heading, f));
-        tf.scale = Vec3::splat(look.stature(t.age));
-        if near_on && SVec2::new(pos.x - eye.x, pos.y - eye.z).length() < near_people::candidate_reach() {
-            let extras = nd_procgen::people_near::near_extras(&key, t.seed, t.age, rain);
-            near.candidates.push(near_people::NearCandidate { src: e, rank: nd_procgen::hash::hash2(t.seed, 0x756D_6272) as u32, key: nd_procgen::people_near::NearKey { base: key, extras }, stature: tf.scale.x, glow: 0 });
-        }
-        let wanted: Handle<Mesh> = state.figures.get_or_build(key, |k: &PersonKey| meshes.add(shared_mesh(&person_mesh(k), false))).unwrap_or_else(|| mats.citizen_mesh.clone());
-        if mesh.0 != wanted {
-            mesh.0 = wanted;
+        } else if known.is_none() {
+            let look = nd_sim::looks::Appearance::of_seed(t.seed, t.age, t.class);
+            let who = Someone { hidden: !t.is_visible(), reach: super::vehicles::MOVERS_FAR.end, ..Someone::new(tourist_key(&look, t.age, t.class), look.stature(t.age), t.seed) };
+            state.tourists.insert(id, commands.spawn((stand_ins::bundle(who, who.stand(at, drawn.heading)), Grounded, WayHeight(foot.way), TouristTag)).id());
         }
     }
 }

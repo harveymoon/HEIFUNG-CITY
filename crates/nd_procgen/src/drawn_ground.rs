@@ -29,7 +29,9 @@
 //! (industry) is not a height at all but the soil (fertility, oil, rock).
 
 use crate::holes::HoleSet;
+use crate::lot_ground::Seams;
 use glam::Vec2;
+use nd_sim::landscape::LotFloor;
 use nd_sim::World;
 use std::sync::{Arc, RwLock};
 
@@ -45,8 +47,10 @@ pub struct DrawnGround {
     holes: HoleSet,
     /// Every levelled lot's outline and floor (`lot_ground::lot_floor`),
     /// binned by 32 m square.
-    lots: Vec<(Vec<Vec2>, f32, Option<nd_sim::landscape::PadStep>)>,
+    lots: Vec<(Vec<Vec2>, LotFloor)>,
     lot_bins: std::collections::HashMap<(i32, i32), Vec<u32>>,
+    /// [r45-homes] The strips between them that lie level with one.
+    strips: Arc<Seams>,
     /// The world it was drawn for: its landscape's version base (a loaded
     /// or new city has a new one; the sim thread's copies keep it) and its
     /// land's half size.
@@ -64,9 +68,9 @@ fn key_of(w: &World) -> (u64, u32) {
 impl DrawnGround {
     /// From the mesh's own heights (`raw`: the sim's ground at each vertex,
     /// `kept`: as drawn) on an `n` by `n` grid of `cell` from `-half`.
-    pub(crate) fn from_grid(w: &World, half: f32, cell: f32, n: usize, raw: Vec<f32>, kept: Vec<f32>, holes: HoleSet) -> Self {
+    pub(crate) fn from_grid(w: &World, half: f32, cell: f32, n: usize, (raw, kept): (Vec<f32>, Vec<f32>), holes: HoleSet, strips: Arc<Seams>) -> Self {
         let (lots, lot_bins) = lot_floors(w);
-        Self { half, cell, n, raw, kept, holes, lots, lot_bins, key: key_of(w) }
+        Self { half, cell, n, raw, kept, holes, lots, lot_bins, strips, key: key_of(w) }
     }
 
     /// The ground the renderer draws for `w` at the 8 m cell, built afresh
@@ -99,9 +103,10 @@ impl DrawnGround {
         let mut lots: Vec<u32> = (b(lo.y)..=b(hi.y)).flat_map(|j| (b(lo.x)..=b(hi.x)).map(move |i| (i, j))).filter_map(|k| self.lot_bins.get(&k)).flatten().copied().collect();
         lots.sort_unstable();
         lots.dedup();
-        for (poly, pad, step) in lots.iter().map(|&k| &self.lots[k as usize]) {
+        let strips = self.strips.near(lo, hi).map(|s| (&s.outline, &s.floor));
+        for (poly, floor) in lots.iter().map(|&k| &self.lots[k as usize]).map(|(p, f)| (p, f)).chain(strips) {
             poly.iter().for_each(|p| point(p).hash(&mut h));
-            (pad.to_bits(), step.map(|s| s.back.to_bits())).hash(&mut h);
+            (floor.pad.to_bits(), floor.step.map(|s| s.back.to_bits()), floor.grade.as_ref().map(|g| g.key())).hash(&mut h);
         }
         for k in self.holes.near((lo, hi)) {
             self.holes.holes[k as usize].iter().for_each(|p| point(p).hash(&mut h));
@@ -128,13 +133,14 @@ impl DrawnGround {
         let b = |v: f32| (v / LOT_BIN).floor() as i32;
         let v = self.lot_bins.get(&(b(p.x), b(p.y)))?;
         let mut inside = None;
-        for (poly, pad, step) in v.iter().map(|&k| &self.lots[k as usize]) {
+        for (poly, floor) in v.iter().map(|&k| &self.lots[k as usize]) {
             let edge = (0..poly.len()).any(|i| nd_sim::roads::project_on_segment(p, poly[i], poly[(i + 1) % poly.len()]).1.distance(p) < LOT_EDGE);
             if edge {
-                return Some(None);
+                // (A shared ground runs on from one plot to the next.)
+                return Some(floor.grade.as_ref().map(|g| g.at(p)));
             }
             if inside.is_none() && nd_sim::geom::point_in_polygon(p, poly) {
-                inside = Some(step.map_or(*pad, |s| s.pad_at(p, *pad)));
+                inside = Some(floor.at(p));
             }
         }
         inside.map(Some)
@@ -144,6 +150,10 @@ impl DrawnGround {
     pub fn height(&self, w: &World, p: Vec2) -> f32 {
         if !w.relief || !self.fits(w) {
             return w.ground_height(p);
+        }
+        // [r45-homes] A strip between two of them: its own.
+        if let Some(z) = self.strips.floor_at(p) {
+            return z;
         }
         // A levelled lot: its floor, to its edge (cut out of the mesh and
         // capped there, or with the mesh within `CUT_FROM` of it). The
@@ -180,17 +190,17 @@ impl DrawnGround {
         // raster, which runs its slope down to a lower lot's pad over the
         // pavement's last cell: walkers on a pavement beside a car park
         // 0.8 m below the street stood waist-deep in it.
-        if tri.iter().any(|&k| self.kept[k] < self.raw[k] - 1e-4) {
-            if let Some((z, _)) = street_surface(w, p) {
-                return z;
-            }
-        }
+        let held = tri.iter().any(|&k| self.kept[k] < self.raw[k] - 1e-4);
         let h = |k: usize| self.kept[k] + DRAWN_UNDER;
-        if u + v <= 1.0 {
+        let mesh = if u + v <= 1.0 {
             h(ka) + (h(kb) - h(ka)) * u + (h(kc) - h(ka)) * v
         } else {
             h(kd) + (h(kc) - h(kd)) * (1.0 - u) + (h(kb) - h(kd)) * (1.0 - v)
-        }
+        };
+        // [r45-polish] And where a street runs on a bank over a mesh that
+        // needed no holding down: beside a beach a taco van stood in the road
+        // to its roof, and the people in its queue to the knees.
+        street_surface(w, p).filter(|(z, _)| held || *z > mesh).map_or(mesh, |(z, _)| z)
     }
 
     /// The drawn ground, or the water's surface over it.
@@ -236,7 +246,7 @@ const LOT_EDGE: f32 = 0.25;
 /// The levelled lots as `lot_ground` floors them: every lot with a pad but
 /// a bare park or a strip mine's pit.
 #[allow(clippy::type_complexity)]
-fn lot_floors(w: &World) -> (Vec<(Vec<Vec2>, f32, Option<nd_sim::landscape::PadStep>)>, std::collections::HashMap<(i32, i32), Vec<u32>>) {
+fn lot_floors(w: &World) -> (Vec<(Vec<Vec2>, LotFloor)>, std::collections::HashMap<(i32, i32), Vec<u32>>) {
     let mut lots = Vec::new();
     let mut bins: std::collections::HashMap<(i32, i32), Vec<u32>> = std::collections::HashMap::new();
     if !w.relief || w.landscape.is_flat() {
@@ -245,10 +255,10 @@ fn lot_floors(w: &World) -> (Vec<(Vec<Vec2>, f32, Option<nd_sim::landscape::PadS
     let pits = crate::holes::holed_lots(w);
     let b = |v: f32| (v / LOT_BIN).floor() as i32;
     for (id, l) in w.lots.iter() {
-        if l.polygon.len() < 3 || (l.building.is_none() && l.park.is_some()) || pits.contains(&id) {
+        if l.polygon.len() < 3 || crate::lot_ground::lies_on_mesh(w, id, l) || pits.contains(&id) {
             continue;
         }
-        let Some((pad, step)) = crate::lot_ground::lot_floor(w, id) else { continue };
+        let Some(floor) = crate::lot_ground::lot_floor(w, id) else { continue };
         let (lo, hi) = nd_sim::geom::bounds(&l.polygon);
         let k = lots.len() as u32;
         for j in b(lo.y)..=b(hi.y) {
@@ -256,7 +266,7 @@ fn lot_floors(w: &World) -> (Vec<(Vec<Vec2>, f32, Option<nd_sim::landscape::PadS
                 bins.entry((i, j)).or_default().push(k);
             }
         }
-        lots.push((l.polygon.clone(), pad, step));
+        lots.push((l.polygon.clone(), floor));
     }
     (lots, bins)
 }
@@ -384,6 +394,37 @@ mod tests {
         w
     }
 
+    /// [r45-polish] Nobody stands lower in a street than its surface is drawn,
+    /// on a bank over the ground beside it either.
+    #[test]
+    fn a_street_on_a_bank_carries_who_is_on_it() {
+        let mut w = World::new(nd_sim::WorldConfig { landscape: nd_sim::LandscapeParams { relief: 1.0, ..nd_sim::LandscapeParams::preset(nd_sim::LandscapePreset::RiverValley, 11) }, ..Default::default() });
+        nd_sim::scenarios::demo_district(&mut w);
+        let d = DrawnGround::new(&w);
+        let (mut tried, mut banks) = (0, 0);
+        for (sid, s) in w.roads.alive_segments() {
+            if s.is_rail() || s.bridge || s.viaduct || s.tunnel {
+                continue;
+            }
+            let (a, b) = w.roads.segment_points(sid);
+            let across = (b - a).normalize_or_zero().perp();
+            for k in 1..20 {
+                for off in [-1.0f32, -0.6, 0.0, 0.6, 1.0] {
+                    let p = a.lerp(b, k as f32 / 20.0) + across * (off * (s.half_width() + nd_sim::zoning::SIDEWALK - 0.4));
+                    let Some((z, _)) = street_surface(&w, p) else { continue };
+                    if d.lot_floor(p).is_some() || d.holes.contains(p) || d.strips.floor_at(p).is_some() {
+                        continue;
+                    }
+                    let h = d.height(&w, p);
+                    assert!(h > z - 0.02, "at {p}: {:.2} m under the street", z - h);
+                    tried += 1;
+                    banks += (w.landscape.height(p) < z - 0.5) as u32;
+                }
+            }
+        }
+        assert!(tried > 500 && banks > 20, "{tried} places, {banks} on a bank");
+    }
+
     /// [r16-ground] Wherever the ground mesh is what shows (no lot, hole or
     /// street there), the drawn ground is the mesh's own triangle; inside a
     /// levelled lot it is the lot's floor, edge to edge; and the answer
@@ -410,7 +451,7 @@ mod tests {
         // Lots: the floor, also where the sim's raster slopes to the edge.
         let mut lots = 0;
         for (id, l) in w.lots.iter() {
-            let Some((pad, None)) = crate::lot_ground::lot_floor(&w, id) else { continue };
+            let Some(LotFloor { pad, step: None, grade: None }) = crate::lot_ground::lot_floor(&w, id) else { continue };
             if l.park.is_some() || l.polygon.len() < 3 {
                 continue;
             }

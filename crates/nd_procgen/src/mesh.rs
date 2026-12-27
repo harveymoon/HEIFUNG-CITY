@@ -98,7 +98,7 @@ pub fn is_convex(poly: &[Vec2]) -> bool {
     true
 }
 
-fn point_in_tri(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
+pub(crate) fn point_in_tri(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
     let d1 = cross2(a, b, p);
     let d2 = cross2(b, c, p);
     let d3 = cross2(c, a, p);
@@ -113,15 +113,30 @@ fn point_in_tri(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
 /// triangles outside the outline and flip their normals; this never does.
 /// When no ear can be found (a degenerate or self-touching outline) the
 /// rest is fanned so the caller still gets a closed surface.
+/// [r45-homes] An outline that crosses itself by a hair where it runs out
+/// along a line and back is cut without that line.
 pub fn triangulate(poly: &[Vec2]) -> Vec<[usize; 3]> {
-    let n = poly.len();
+    // (From its first corner: far from the middle of the map the products of
+    // the coordinates have no centimeters left.)
+    let area = (2..poly.len()).map(|i| cross2(poly[0], poly[i - 1], poly[i])).sum::<f32>().abs() * 0.5;
+    let off = |tris: &[[usize; 3]]| (tris.iter().map(|t| cross2(poly[t[0]], poly[t[1]], poly[t[2]]).abs() * 0.5).sum::<f32>() - area).abs();
+    let whole = clip_ears(poly, (0..poly.len()).collect());
+    if off(&whole) <= area * 1e-3 + 0.01 {
+        return whole;
+    }
+    let cleaned = clip_ears(poly, nd_sim::geom::without_hairlines(poly));
+    if off(&cleaned) < off(&whole) { cleaned } else { whole }
+}
+
+/// The triangles of the outline through these corners of `poly`.
+fn clip_ears(poly: &[Vec2], mut idx: Vec<usize>) -> Vec<[usize; 3]> {
+    let n = idx.len();
     let mut out = Vec::with_capacity(n.saturating_sub(2));
     if n < 3 {
         return out;
     }
-    let area: f32 = (0..n).map(|i| poly[i].perp_dot(poly[(i + 1) % n])).sum();
+    let area: f32 = (0..n).map(|i| poly[idx[i]].perp_dot(poly[idx[(i + 1) % n]])).sum();
     let orient = if area >= 0.0 { 1.0 } else { -1.0 };
-    let mut idx: Vec<usize> = (0..n).collect();
     let mut guard = 0;
     while idx.len() > 3 && guard < n * n {
         guard += 1;
@@ -218,57 +233,53 @@ impl MeshData {
         self.indices = out;
     }
 
-    /// [r19-flagsR] (FL16/FL14) Cut every triangle from index `first` on
-    /// that crosses the line through `a` across `dir` (x, z) in two, so no
-    /// triangle spans it: the new corners on the line are made twice, one
-    /// for each side, nudged `eps` off it to that side. A lot's fill is
-    /// set on its pads corner by corner; a fill triangle straddling a
-    /// stepped lot's step became a tilted sheet from one pad to the other,
-    /// a slope of gravel across the buildings on hillside lots.
-    pub fn split_by_line(&mut self, first: usize, a: glam::Vec2, dir: glam::Vec2, eps: f32) {
-        let side = |m: &Self, i: u32| {
-            let p = m.positions[i as usize];
-            (glam::Vec2::new(p[0], p[2]) - a).dot(dir)
+    /// [r46-estates] Cut `piece` (the corners of a flat convex piece of this
+    /// mesh, in order) along `line`: what lies past it, and what before it. The
+    /// corners on the line are made twice, one for each side, its gap off it,
+    /// or once for both when it has none.
+    pub fn cut_piece(&mut self, piece: &[u32], line: &nd_sim::landscape::Crease) -> [Vec<u32>; 2] {
+        let gap = line.gap;
+        let off = |i: &u32| {
+            let p = self.positions[*i as usize];
+            line.off(Vec2::new(p[0], p[2]))
         };
-        let tris: Vec<[u32; 3]> = self.indices[first.min(self.indices.len())..].chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
-        self.indices.truncate(first.min(self.indices.len()));
+        let d: Vec<f32> = piece.iter().map(off).collect();
+        let mut sides = [Vec::with_capacity(piece.len() + 1), Vec::with_capacity(piece.len() + 1)];
+        for k in 0..piece.len() {
+            let n = (k + 1) % piece.len();
+            let parts = d[k] == 0.0 && gap > 0.0;
+            if d[k] >= 0.0 && !parts {
+                sides[0].push(piece[k]);
+            }
+            if d[k] <= 0.0 && !parts {
+                sides[1].push(piece[k]);
+            }
+            if parts || d[k] * d[n] < 0.0 {
+                let f = if parts { 0.0 } else { d[k] / (d[k] - d[n]) };
+                let v = self.lerp_vertex(piece[k], piece[n], f);
+                let mut both = [v, v];
+                if gap > 0.0 {
+                    both[1] = self.lerp_vertex(piece[k], piece[n], f);
+                    for (v, by) in both.into_iter().zip([gap, -gap]) {
+                        let p = &mut self.positions[v as usize];
+                        p[0] += line.across.x * by;
+                        p[2] += line.across.y * by;
+                    }
+                }
+                sides[0].push(both[0]);
+                sides[1].push(both[1]);
+            }
+        }
+        sides
+    }
+
+    /// A new vertex `f` of the way from `a` to `b`.
+    pub fn lerp_vertex(&mut self, a: u32, b: u32, f: f32) -> u32 {
+        let (a, b) = (a as usize, b as usize);
         let aux = !self.aux.is_empty();
         if aux {
             self.aux.resize(self.positions.len(), [0.0, 0.0]);
         }
-        for t in tris {
-            let d = t.map(|i| side(self, i));
-            if d.iter().all(|&x| x >= -1e-4) || d.iter().all(|&x| x <= 1e-4) {
-                self.indices.extend_from_slice(&t);
-                continue;
-            }
-            for sign in [1.0f32, -1.0] {
-                let mut poly: Vec<u32> = Vec::with_capacity(4);
-                for k in 0..3 {
-                    let (i, j) = (t[k], t[(k + 1) % 3]);
-                    let (di, dj) = (d[k] * sign, d[(k + 1) % 3] * sign);
-                    if di >= 0.0 {
-                        poly.push(i);
-                    }
-                    if (di >= 0.0) != (dj >= 0.0) {
-                        let f = di / (di - dj);
-                        let v = self.lerp_vertex(i, j, f, aux);
-                        let p = &mut self.positions[v as usize];
-                        p[0] += dir.x * eps * sign;
-                        p[2] += dir.y * eps * sign;
-                        poly.push(v);
-                    }
-                }
-                for k in 1..poly.len().saturating_sub(1) {
-                    self.indices.extend_from_slice(&[poly[0], poly[k], poly[k + 1]]);
-                }
-            }
-        }
-    }
-
-    /// A new vertex `f` of the way from `a` to `b`.
-    fn lerp_vertex(&mut self, a: u32, b: u32, f: f32, aux: bool) -> u32 {
-        let (a, b) = (a as usize, b as usize);
         let l = |x: f32, y: f32| x + (y - x) * f;
         let i = self.positions.len() as u32;
         let (pa, pb) = (self.positions[a], self.positions[b]);
@@ -396,6 +407,27 @@ impl MeshData {
         }
     }
 
+    /// [r45-cars] Make corners that are alike in all that is drawn one: the
+    /// same triangles with fewer corners to keep on the graphics card and to
+    /// work through. (Tangents do not count, so only for what is drawn
+    /// without them.)
+    pub fn weld(&mut self) {
+        let mut seen = std::collections::HashMap::with_capacity(self.positions.len());
+        let first: Vec<u32> = (0..self.positions.len())
+            .map(|i| {
+                let bits = |v: Option<&[f32; 2]>| v.copied().unwrap_or_default().map(f32::to_bits);
+                let normal = self.normals.get(i).map(|n| n.map(f32::to_bits));
+                let color = self.colors.get(i).map(|c| c.map(f32::to_bits));
+                let corner = (self.positions[i].map(f32::to_bits), normal, color, bits(self.uvs.get(i)), bits(self.aux.get(i)));
+                *seen.entry(corner).or_insert(i as u32)
+            })
+            .collect();
+        for i in &mut self.indices {
+            *i = first[*i as usize];
+        }
+        self.drop_unused();
+    }
+
     /// Split off everything added since the mesh had `vstart` vertices and
     /// `istart` indices, rebased to start at zero. Meshes only grow by
     /// appending, so the tail's indices all point into the tail.
@@ -435,11 +467,18 @@ impl MeshData {
     /// normal used to come from corners 0, 1 and 3 alone, and on such quads
     /// it pointed against the winding of one triangle (772 of 21,680 on a
     /// twist tower), which then lit as if seen from behind.
+    ///
+    /// [r45-crew] Where two of its corners all but coincide (a strip run to a
+    /// point) one triangle is a sliver that faces any way at all by rounding: it
+    /// has no say. Facing away from the other it canceled that one's normal, and
+    /// nothing was drawn.
     pub fn quad(&mut self, corners: [Vec3; 4], color: [f32; 4]) {
         let tri = |a: usize, b: usize, c: usize| (corners[b] - corners[a]).cross(corners[c] - corners[a]);
         // The diagonal 0-2 unless the quad folds over it (concave at 1 or 3).
         let (t0, t1) = if tri(0, 1, 2).dot(tri(0, 2, 3)) < 0.0 { ([0, 1, 3], [1, 2, 3]) } else { ([0, 1, 2], [0, 2, 3]) };
-        let (n0, n1) = (tri(t0[0], t0[1], t0[2]).normalize_or_zero(), tri(t1[0], t1[1], t1[2]).normalize_or_zero());
+        let areas = [t0, t1].map(|t| tri(t[0], t[1], t[2]));
+        let sliver = areas[0].length().max(areas[1].length()) * 0.005;
+        let [n0, n1] = areas.map(|n| if n.length() > sliver { n.normalize_or_zero() } else { Vec3::ZERO });
         let n = (n0 + n1).normalize_or_zero();
         if n == Vec3::ZERO {
             // Degenerate (zero-area) quad: nothing to draw, and its UVs would be NaN.
@@ -723,6 +762,11 @@ impl MeshData {
     pub fn append_transformed(&mut self, src: &MeshData, at: Vec3, yaw: f32) {
         let (s, c) = yaw.sin_cos();
         let rot = |p: [f32; 3]| -> [f32; 3] { [p[0] * c - p[2] * s, p[1], p[0] * s + p[2] * c] };
+        self.append_turned(src, at, rot);
+    }
+
+    /// Copy `src` in turned by `rot` and moved to `at`.
+    pub fn append_turned(&mut self, src: &MeshData, at: Vec3, rot: impl Fn([f32; 3]) -> [f32; 3]) {
         let base = self.positions.len() as u32;
         for (i, p) in src.positions.iter().enumerate() {
             let r = rot(*p);
@@ -773,6 +817,27 @@ impl MeshData {
                 self.indices.extend_from_slice(&[base, b, a]);
             } else {
                 self.indices.extend_from_slice(&[base, a, b]);
+            }
+        }
+    }
+
+    /// The ground between two closed rings of as many points, one around the
+    /// other: a `ground_fan` goes on past its first ring with it.
+    pub fn ground_band(&mut self, inner: &[Vec3], outer: &[Vec3], color: [f32; 4]) {
+        let n = inner.len().min(outer.len());
+        if n < 2 {
+            return;
+        }
+        let base = self.positions.len() as u32;
+        for p in inner[..n].iter().chain(&outer[..n]) {
+            self.push(*p, Vec3::Y, color, (Vec3::X, Vec3::NEG_Z));
+        }
+        for k in 0..n {
+            let j = (k + 1) % n;
+            for t in [[inner[k], outer[k], outer[j]], [inner[k], outer[j], inner[j]]].into_iter().zip([[k, n + k, n + j], [k, n + j, j]]) {
+                let ([a, b, c], [ia, ib, ic]) = (t.0, t.1.map(|i| base + i as u32));
+                let ccw = (b - a).x * (c - a).z - (b - a).z * (c - a).x > 0.0;
+                self.indices.extend_from_slice(&if ccw { [ia, ic, ib] } else { [ia, ib, ic] });
             }
         }
     }
@@ -1142,6 +1207,44 @@ mod tests {
         assert_eq!(m.indices.len() / 3, 24 + 20);
     }
 
+    /// [r45-homes] An outline that runs out along a line and straight back is
+    /// cut into triangles that lie in it. (Three lots of a saved city: their
+    /// floors, and the holes for them in the ground, lay over the land beside.)
+    #[test]
+    fn a_hairline_does_not_spread_the_triangles() {
+        let v = Vec2::new;
+        for outline in [
+            vec![v(1061.4042, 79.44487), v(1070.6509, 75.67453), v(1079.278, 70.18683), v(1082.4471, 67.20642), v(1082.7737, 67.452515), v(1099.9613, 80.405876), v(1106.3762, 125.13477), v(1103.7899, 107.10141), v(1066.1451, 112.500534), v(1062.7446, 88.791046)],
+            vec![v(1117.7877, 489.38623), v(1149.7184, 526.92395), v(1130.5731, 504.4168), v(1129.8353, 505.04434), v(1129.0702, 505.6952), v(1124.3503, 509.70993), v(1123.829, 510.1533), v(1140.0784, 533.17975), v(1135.8416, 536.16956), v(1126.904, 543.7718), v(1123.7856, 546.9517), v(1122.3995, 532.5313), v(1121.9326, 527.6737), v(1118.5626, 495.79968)],
+            vec![v(-761.691, 76.943665), v(-756.6996, 42.443027), v(-756.89795, 43.814125), v(-756.25543, 43.907085), v(-758.79395, 111.01251), v(-745.9032, 111.50015), v(-744.0936, 63.664207), v(-745.12, 90.79655), v(-748.29254, 174.66394), v(-761.691, 165.96054), v(-761.691, 140.46619), v(-756.07587, 140.1553), v(-756.9825, 123.78039), v(-761.691, 124.04107)],
+        ] {
+            let area = |p: &[Vec2]| (2..p.len()).map(|i| cross2(p[0], p[i - 1], p[i])).sum::<f32>().abs() * 0.5;
+            let tris: Vec<[Vec2; 3]> = triangulate(&outline).into_iter().map(|t| t.map(|k| outline[k])).collect();
+            let (own, all) = (area(&outline), tris.iter().map(|t| area(t)).sum::<f32>());
+            assert!((own - all).abs() < 0.01 * own, "the triangles of {own} m2 cover {all}");
+            for t in tris.iter().filter(|t| area(*t) > 1.0) {
+                let mid = (t[0] + t[1] + t[2]) / 3.0;
+                assert!(nd_sim::geom::point_in_polygon(mid, &outline), "{t:?} lies beside the outline");
+            }
+            // Nor does its lawn, set in from it, which is all of it but the edge.
+            let around = nd_sim::geom::perimeter(&outline);
+            for inset in [0.05, 0.3, 0.6, 1.0] {
+                let mut m = MeshData::default();
+                m.ground_polygon(&crate::buildings::parts::offset_poly(&outline, inset), 0.0, [1.0; 4]);
+                let mut lawn = 0.0;
+                for t in m.indices.chunks_exact(3) {
+                    let t = [0, 1, 2].map(|k| m.positions[t[k] as usize]).map(|p| Vec2::new(p[0], p[2]));
+                    lawn += area(&t);
+                    for (u, v) in (0..=6).flat_map(|i| (0..=6 - i).map(move |j| (i as f32 / 6.0, j as f32 / 6.0))) {
+                        let p = t[0] + (t[1] - t[0]) * u + (t[2] - t[0]) * v;
+                        assert!(nd_sim::geom::point_in_polygon(p, &outline) || nd_sim::geom::distance_to_outline(p, &outline) < inset + 0.1, "set in by {inset} m, the lawn reaches {p}");
+                    }
+                }
+                assert!(lawn > own - around * inset * 1.1 - 1.0, "set in by {inset} m, {lawn} of {own} m2 are lawn, {around} m around");
+            }
+        }
+    }
+
     #[test]
     fn concave_footprints_are_clipped_not_fanned() {
         let w = [1.0; 4];
@@ -1277,36 +1380,4 @@ mod subdivide_tests {
         assert_eq!(m.positions.len(), m.tangents.len());
     }
 
-    /// [r19-flagsR] A lot's fill cut along a step: no triangle has corners
-    /// on both sides of the line, the area is kept, and every attribute
-    /// stays one per vertex.
-    #[test]
-    fn a_fill_cut_along_a_line_has_no_triangle_across_it() {
-        let mut m = MeshData::default();
-        m.ground_polygon(&[Vec2::new(0.0, 0.0), Vec2::new(30.0, 0.0), Vec2::new(30.0, 20.0), Vec2::new(0.0, 20.0)], 0.03, [0.2, 0.5, 0.2, 1.0]);
-        let area = |m: &MeshData| -> f32 {
-            m.indices.chunks_exact(3).map(|t| {
-                let p = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
-                (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5
-            }).sum()
-        };
-        let a0 = area(&m);
-        let (a, dir) = (Vec2::new(12.0, 0.0), Vec2::new(1.0, 0.2).normalize());
-        m.split_by_line(0, a, dir, 0.002);
-        assert!((area(&m) - a0).abs() < 0.2, "area {} -> {}", a0, area(&m));
-        let mut sides = (0, 0);
-        for t in m.indices.chunks_exact(3) {
-            let d: Vec<f32> = t.iter().map(|&i| (Vec2::new(m.positions[i as usize][0], m.positions[i as usize][2]) - a).dot(dir)).collect();
-            assert!(d.iter().all(|&x| x >= -1e-4) || d.iter().all(|&x| x <= 1e-4), "a triangle across the line: {d:?}");
-            if d.iter().all(|&x| x > 0.0) {
-                sides.0 += 1;
-            } else {
-                sides.1 += 1;
-            }
-        }
-        assert!(sides.0 > 0 && sides.1 > 0);
-        assert_eq!(m.positions.len(), m.colors.len());
-        assert_eq!(m.positions.len(), m.uvs.len());
-        assert_eq!(m.positions.len(), m.normals.len());
-    }
 }

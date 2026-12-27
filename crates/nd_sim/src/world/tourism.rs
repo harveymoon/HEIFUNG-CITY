@@ -115,6 +115,7 @@ impl World {
             next_tick: self.clock.tick + 1,
             sights: 0,
             commuter: None,
+            passed: 0,
         }
     }
 
@@ -170,8 +171,9 @@ impl World {
                 LandUse::Park => {
                     let score = tm::park_score(b.tier, lot.area());
                     if score > 0.0 {
-                        // Parks are walked into: the middle of the lot.
-                        out.push(Attraction { kind: AttractionKind::Park, name: b.name.clone(), pos: lot.center, building: Some(id), score });
+                        // Parks are walked into.
+                        let pos = lot.park.as_ref().map_or(lot.center, |p| p.heart(lot.center));
+                        out.push(Attraction { kind: AttractionKind::Park, name: b.name.clone(), pos, building: Some(id), score });
                     }
                 }
                 LandUse::Entertainment if b.business().is_some_and(|z| matches!(z.kind, BusinessKind::Venue | BusinessKind::Theatre | BusinessKind::ConcertHall) && !z.closed) && !b.is_derelict() => {
@@ -279,7 +281,6 @@ impl World {
         if self.tourism.tourists.is_empty() {
             return;
         }
-        self.move_tourists();
         let due: Vec<TouristId> = self.tourism.tourists.iter().filter(|(_, t)| t.next_tick <= tick).map(|(id, _)| id).collect();
         for id in due {
             self.tourist_decide(id);
@@ -469,7 +470,8 @@ impl World {
         let Some(t) = self.tourism.tourists.get(id) else { return };
         let from = t.pos;
         let dist = from.distance(to);
-        let walked = if dist <= tm::WALK_MAX_M { self.walk.route(from, to) } else { None };
+        let how = crate::walk::Manner { jaywalk: false, hand: Some(super::pedestrians::hand_by(t.seed)) };
+        let walked = if dist <= tm::WALK_MAX_M { self.walk.route_with(from, to, how) } else { None };
         let t = &mut self.tourism.tourists[id];
         match walked {
             Some((pts, nodes)) => {
@@ -492,34 +494,67 @@ impl World {
         }
     }
 
-    /// Walk everyone on foot one tick along their path.
-    fn move_tourists(&mut self) {
+    /// Walk everyone on foot one tick along their path. [r45-crowd] Each
+    /// to their own side of it, past those who stand and those who have
+    /// walked this tick (`standing::Room`), as a citizen walks.
+    pub(super) fn move_tourists(&mut self) {
         let speed = self.config.walk_speed;
         let mut arrived: Vec<(TouristId, Goal)> = Vec::new();
-        for (id, t) in self.tourism.tourists.iter_mut() {
-            t.prev_pos = t.pos;
-            t.prev_heading = t.heading;
-            let TouristState::Walking { goal, path, step } = &mut t.state else { continue };
-            let mut left = speed;
-            while left > 0.0 && *step < path.len() {
-                let target = path[*step];
-                let d = target - t.pos;
-                let len = d.length();
-                if len <= left {
-                    t.pos = target;
-                    left -= len;
-                    *step += 1;
-                } else {
-                    t.pos += d / len * left;
-                    left = 0.0;
+        let mut beside = crate::standing::Beside::default();
+        let ids: Vec<TouristId> = self.tourism.tourists.keys().collect();
+        for id in ids {
+            let (pos, seed, base, dir, leg, gone) = {
+                let t = &mut self.tourism.tourists[id];
+                t.prev_pos = t.pos;
+                t.prev_heading = t.heading;
+                t.passed = 0;
+                let TouristState::Walking { goal, path, step } = &mut t.state else { continue };
+                let first = *step;
+                // The line of their way beside where they walk.
+                let mut base = match (step.checked_sub(1).and_then(|k| path.get(k)), path.get(*step)) {
+                    (Some(a), Some(b)) => crate::geom::project_on_segment(t.pos, *a, *b).1,
+                    _ => t.pos,
+                };
+                let (mut left, mut dir) = (speed, Vec2::from_angle(t.heading));
+                while left > 0.0 && *step < path.len() {
+                    let target = path[*step];
+                    let d = target - base;
+                    let len = d.length();
+                    if len > 0.01 {
+                        dir = d / len;
+                    }
+                    if len <= left {
+                        base = target;
+                        left -= len;
+                        *step += 1;
+                    } else {
+                        base += dir * left;
+                        left = 0.0;
+                    }
                 }
-                if len > 0.01 {
-                    t.heading = d.y.atan2(d.x);
+                t.heading = dir.y.atan2(dir.x);
+                t.passed = (*step - first).min(255) as u8;
+                if *step >= path.len() {
+                    t.pos = base;
+                    arrived.push((id, *goal));
+                    continue;
                 }
-            }
-            if *step >= path.len() {
-                arrived.push((id, *goal));
-            }
+                let start = path[step.saturating_sub(1)];
+                (t.pos, t.seed, base, dir, (start, path[*step]), base.distance(start).min(speed))
+            };
+            let (room, flat) = self.walk_leg(leg.0, leg.1, false);
+            // (Up on a footbridge's deck, not in the street under it.)
+            let level = match &self.tourism.tourists[id].state {
+                TouristState::Walking { path, step, .. } if !flat => self.level_over_ground(TravelMode::Walk, path, *step, base),
+                _ => 0.0,
+            };
+            let keep = crate::pedestrians::KEEP_SPREAD;
+            let side = (keep.0 + (keep.1 - keep.0) * crate::hash::hash01(seed, 0x5eed, 1)).clamp(room.0, room.1.max(room.0));
+            let stride = crate::standing::Stride { me: crate::standing::visitor(id), level, start: pos, base, dir, side, room, back: gone, space: crate::pedestrians::PERSONAL_SPACE };
+            let (side, back, _) = self.peds.room.way_past(&stride, &mut beside);
+            let to = base - dir * back + Vec2::new(-dir.y, dir.x) * side;
+            self.peds.room.anyone(stride.me, pos, to, level);
+            self.tourism.tourists[id].pos = to;
         }
         for (id, goal) in arrived {
             self.tourist_arrive(id, goal);
@@ -573,10 +608,11 @@ impl World {
                 }
                 self.tourism.stats.sights_today += 1;
                 // Stand back from the entrance a little, facing it.
-                let off = Vec2::new(rng.random_range(-4.0..4.0), rng.random_range(-4.0..4.0));
+                let sight = self.tourism.tourists[id].pos;
+                let at = self.visitor_place(id, sight);
                 let t = &mut self.tourism.tourists[id];
-                t.heading = (-off.y).atan2(-off.x);
-                t.pos += off;
+                t.pos = at;
+                t.heading = (sight.y - at.y).atan2(sight.x - at.x);
             }
             Goal::Shop(b) => self.tourist_shop(id, b),
             Goal::Depart => {
@@ -780,7 +816,9 @@ impl World {
         let Some(t) = self.tourism.tourists.get(id) else { return };
         let here = t.pos;
         let night = hour >= 18 || hour < 2;
-        let shop_first = if night { rng.random_bool(0.6) } else { rng.random_bool(0.3) };
+        // [r45-crowd] In the rain, somewhere indoors.
+        let dry = self.sits_out(t.seed);
+        let shop_first = rng.random_bool(if !dry { 0.8 } else if night { 0.6 } else { 0.3 });
         if shop_first {
             if let Some(b) = self.tourist_pick_shop(here, night, t.class, rng) {
                 let to = self.building_entrance(b).unwrap_or(here);
@@ -794,7 +832,7 @@ impl World {
             .attractions
             .iter()
             .enumerate()
-            .filter(|(_, a)| a.kind != AttractionKind::Nightlife && a.kind.open_at(hour))
+            .filter(|(_, a)| a.kind != AttractionKind::Nightlife && a.kind.open_at(hour) && (dry || !a.kind.in_the_open()))
             .map(|(i, a)| (i, a.score / (1.0 + a.pos.distance(here) / 600.0).powi(2)))
             .filter(|(_, w)| *w > 0.0)
             .collect();

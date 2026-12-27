@@ -78,11 +78,27 @@ pub(super) struct WeatherParams {
     /// [r42-look] rgb: the street's light at the foot of a wall now (0 by
     /// day), in the wall's own reflected brightness; a: unused.
     pub street: Vec4,
+    /// [r45-crew] Poisoned ground (`Weathering::stain_map`). x: half the side
+    /// of the square its map covers (m), 0 where the city has none; y: the
+    /// side of a cell (m); z: how much this surface takes ([`stain_share`]).
+    pub stain: Vec4,
+}
+
+/// [r45-crew] How much of the poisoned ground's stain shows on a surface: all
+/// of it on open ground, a trace on what is paved, walked on and swept, none
+/// on the walls and on the streets' asphalt.
+pub(super) fn stain_share(s: Surface) -> f32 {
+    match s {
+        Surface::Dirt | Surface::Lawn | Surface::Soil | Surface::Mulch | Surface::Sand => 1.0,
+        Surface::Gravel | Surface::WornPaving => 0.4,
+        Surface::Paving | Surface::Pavers => 0.15,
+        _ => 0.0,
+    }
 }
 
 /// [r42-look] (B21) The street's light at the foot of a wall at night:
 /// sodium lamps, shop fronts, headlights.
-const STREET_RGB: [f32; 3] = [0.56, 0.36, 0.205];
+pub(super) const STREET_RGB: [f32; 3] = [0.56, 0.36, 0.205];
 
 /// [r42-look] The street's light on the walls at `daylight`: with the lamps
 /// (`street_look::lamp_night`), in 24 steps (each a write of every
@@ -107,7 +123,7 @@ impl WeatherParams {
         // Dirt before round 36 and took its edge weeds and soil.
         let take = if matches!(s, Surface::Paving | Surface::WornPaving | Surface::Dirt | Surface::Pavers | Surface::Gravel | Surface::Soil | Surface::Mulch | Surface::Sand) { 1.0 } else { takes_grime(s) };
         let ground = ground_kind(s);
-        Self { grime: v(c.grime, strength()), moss: v(c.moss, c.damp), weeds: v(c.weeds, c.growth), surface: Vec4::new(take, STOREY, green_in(temp_c), ground), street: Vec4::ZERO }
+        Self { grime: v(c.grime, strength()), moss: v(c.moss, c.damp), weeds: v(c.weeds, c.growth), surface: Vec4::new(take, STOREY, green_in(temp_c), ground), street: Vec4::ZERO, stain: Vec4::new(0.0, 0.0, stain_share(s), 0.0) }
     }
 
     /// [r36-tex] With the weathering setting off, no grime, damp or weeds
@@ -264,6 +280,9 @@ pub(super) struct Weathering {
     pub coast_map: Handle<Image>,
     #[uniform(113)]
     pub coast: super::coast_look::CoastParams,
+    /// [r45-crew] How poisoned the ground is, a texel a cell (`grime::stain_image`).
+    #[texture(114)]
+    pub stain_map: Handle<Image>,
 }
 
 /// [r43-land] Where the pictures of the country lie, and how far its high
@@ -280,7 +299,7 @@ pub(super) struct LandParams {
 
 impl Weathering {
     pub(super) fn new(params: WeatherParams, ground: &GroundSets) -> Self {
-        Self { cut: CutParams::default(), params, ground_albedo: ground.albedo.clone(), ground_normal: ground.normal.clone(), ground_orm: ground.orm.clone(), ground: ground.params, land: LandParams::default(), land_color: ground.blank.clone(), land_shape: ground.blank.clone(), coast_map: Handle::default(), coast: Default::default() }
+        Self { cut: CutParams::default(), params, ground_albedo: ground.albedo.clone(), ground_normal: ground.normal.clone(), ground_orm: ground.orm.clone(), ground: ground.params, land: LandParams::default(), land_color: ground.blank.clone(), land_shape: ground.blank.clone(), coast_map: Handle::default(), coast: Default::default(), stain_map: Handle::default() }
     }
 }
 
@@ -313,9 +332,9 @@ impl GroundSets {
         let layers = |pick: fn(&nd_textures::Set) -> &'static [u8]| sets.iter().map(|s| nd_textures::parse(pick(s)).expect("a ground set reads")).collect::<Vec<_>>();
         let t = |k: usize| sets.get(k).map_or(1.0, |s| s.tile);
         Self {
-            albedo: images.add(super::materials::dds_layers(&layers(|s| s.albedo), bc)),
-            normal: images.add(super::materials::dds_layers(&layers(|s| s.normal), bc)),
-            orm: images.add(super::materials::dds_layers(&layers(|s| s.orm), bc)),
+            albedo: images.add(super::dds::dds_layers(&layers(|s| s.albedo), bc)),
+            normal: images.add(super::dds::dds_layers(&layers(|s| s.normal), bc)),
+            orm: images.add(super::dds::dds_layers(&layers(|s| s.orm), bc)),
             blank: images.add(land_picture(&[&[0, 0, 0, 0], &[0, 0, 0, 0]], 1, 1, false)),
             params: GroundParams { tiles_a: Vec4::new(t(0), t(1), t(2), t(3)), tiles_b: Vec4::new(t(4), t(5), t(6), t(7)), near: Vec4::new(ground_near(super::look::Quality::High), 0.0, 0.0, 0.0) },
         }
@@ -359,8 +378,10 @@ struct WeatherParams {
     weeds: vec4<f32>,
     surface: vec4<f32>,
     street: vec4<f32>,
+    stain: vec4<f32>,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> weather: WeatherParams;
+@group(#{MATERIAL_BIND_GROUP}) @binding(114) var stain_map: texture_2d<f32>;
 
 // A cheap 2D hash in 0..1 (no sines: steady at a city's coordinates).
 fn w_hash(p: vec2<f32>) -> f32 {
@@ -379,6 +400,39 @@ fn w_noise(p: vec2<f32>) -> f32 {
     let c = w_hash(i + vec2(0.0, 1.0));
     let d = w_hash(i + vec2(1.0, 1.0));
     return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
+}
+
+// [r45-crew] How poisoned the ground is at p, 0 clean to 1, blended between
+// the middles of the cells as the city's own `Contamination::at`.
+fn stain_at(p: vec2<f32>) -> f32 {
+    let q = (p + weather.stain.x) / weather.stain.y - 0.5;
+    let i = vec2<i32>(floor(q));
+    let f = q - floor(q);
+    let last = vec2<i32>(textureDimensions(stain_map)) - 1;
+    let lo = clamp(i, vec2(0), last);
+    let hi = clamp(i + 1, vec2(0), last);
+    let near_ = mix(textureLoad(stain_map, lo, 0).r, textureLoad(stain_map, vec2(hi.x, lo.y), 0).r, f.x);
+    let far_ = mix(textureLoad(stain_map, vec2(lo.x, hi.y), 0).r, textureLoad(stain_map, hi, 0).r, f.x);
+    return mix(near_, far_, f.y);
+}
+
+// [r45-crew] Poisoned ground on what faces up by `up`: a sickly yellow-green
+// where it is light, a dead brown where it is bad, in ragged blotches.
+fn stained(base: vec3<f32>, p: vec2<f32>, up: f32) -> vec3<f32> {
+    let takes = weather.stain.z * smoothstep(0.35, 0.65, up);
+    if weather.stain.x <= 0.0 || takes <= 0.0 {
+        return base;
+    }
+    let warp = vec2(w_noise(p * 0.06 + 2.7), w_noise(p * 0.06 + 11.9)) - 0.5;
+    let t = stain_at(p + warp * 24.0);
+    if t < 0.01 {
+        return base;
+    }
+    let blot = w_noise(p * 0.07 + 5.1) * 0.6 + w_noise(p * 0.31 + 1.3) * 0.4;
+    let k = clamp(t * (0.4 + 1.2 * blot), 0.0, 1.0);
+    let sick = mix(vec3(0.3, 0.34, 0.08), vec3(0.24, 0.2, 0.06), min(k / 0.4, 1.0));
+    let rgb = mix(sick, vec3(0.12, 0.08, 0.04), max(k - 0.4, 0.0) / 0.6);
+    return mix(base, rgb, min(0.05 + 0.5 * k, 0.5) * smoothstep(0.01, 0.07, k) * takes);
 }
 
 // How much of the fine detail shows at this distance: all of it close
@@ -843,7 +897,7 @@ fn weather_color(base: vec3<f32>, world: vec3<f32>, n: vec3<f32>, aux: vec2<f32>
 }
 "#;
 
-const WEATHER_MAIN_SRC: &str = r#"
+pub(super) const WEATHER_MAIN_SRC: &str = r#"
 #ifdef DISTANCE_FOG
 // The sun's glow in the haze in front of a far slope that lies in shade. The
 // haze takes the glow away wherever its last point is shaded, right close up
@@ -917,13 +971,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.N = normalize(pbr_input.N + g.bend);
         pbr_input.material.perceptual_roughness = g.rough;
         pbr_input.diffuse_occlusion = min(pbr_input.diffuse_occlusion, vec3(g.ao * here.open));
-        if weather.surface.w > 2.5 {
-            // Grass and earth do not shine: a low sun laid a glare like wet
-            // stone over an open field. Wet sand does.
-            let dull = 1.0 - max(shore.wet, shore.film) * (1.0 - shore.sunk);
-            pbr_input.material.perceptual_roughness = max(g.rough, 0.94);
-            pbr_input.material.reflectance *= mix(1.0, 0.35, dull);
-        }
+        // Grass and earth do not shine: a low sun laid a glare like wet stone
+        // over an open field ([r45-homes] and over every lawn in town). Wet sand
+        // does (the ground's own material is dull: `materials::surface_material`).
+        let shiny = max(shore.wet, shore.film) * (1.0 - shore.sunk);
+        pbr_input.material.perceptual_roughness = max(g.rough, 0.94);
+        pbr_input.material.reflectance *= mix(1.0, 2.86, shiny);
         if shore.on > 0.0 {
             // Wet sand is darker and smoother, with the water's own skin
             // over it while the wash runs; foam is white and dull.
@@ -948,6 +1001,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #endif
     }
 #endif
+    pbr_input.material.base_color = vec4(stained(pbr_input.material.base_color.rgb, in.world_position.xz, in.world_normal.y), pbr_input.material.base_color.a);
 #ifdef VERTEX_UVS_B
     let ao = pbr_input.diffuse_occlusion.g;
     // (The land's second UV set is its own normal.)
@@ -1077,11 +1131,12 @@ pub(super) fn sync_weather_materials(
         let land = std::iter::once((Surface::Dirt, mats.land.as_ref(), true));
         for (s, h, is_land) in Surface::ALL.iter().zip(&mats.weather).map(|(&s, h)| (s, h.as_ref(), false)).chain(land) {
             if let Some(mut m) = h.and_then(|h| weather_mats.get_mut(h)) {
-                m.extension.params = WeatherParams::of_at(now, s, step as f32 * 2.0).with_grime(lighting.weathering);
+                // (The stain is `grime::sync_stain`'s.)
+                let stain = m.extension.params.stain;
+                m.extension.params = WeatherParams { street, stain, ..WeatherParams::of_at(now, s, step as f32 * 2.0).with_grime(lighting.weathering) };
                 if is_land {
                     m.extension.params.surface.w = LAND_KIND;
                 }
-                m.extension.params.street = street;
                 m.extension.ground.near.x = ground_near(stats.graphics.tier);
             }
         }
@@ -1201,7 +1256,7 @@ mod tests {
     let l = land_at(b, p.xyz, vec3(0.0, 1.0, 0.0));
     let g = ground_blend(l.rgb, p.xyz, sun_leaves(l.n, p.xyz, p.zyx), 3.0, l.rock, vec3(0.0));
     let s = street_on_wall(p.xyz, vec3(0.0, 0.0, -1.0), vec2(0.6, 1.0));
-    return vec4(b * g.albedo * GROUND_GAIN + g.bend + s, g.rough * land_clear(p.xyz, vec3(0.0)) * l.open);
+    return vec4(stained(b, p.xy, 1.0) * g.albedo * GROUND_GAIN + g.bend + s, g.rough * land_clear(p.xyz, vec3(0.0)) * l.open);
 }}",
             format!("{}{WEATHER_FN_SRC}", ground_consts()).replace("#{MATERIAL_BIND_GROUP}", "2")
         );
@@ -1306,5 +1361,9 @@ mod tests {
         let snow = WeatherParams::of_at(nd_sim::Climate::Volcanic, Surface::Paving, -2.0).surface.z;
         assert_eq!(warm, 1.0);
         assert!(snow < 0.5 && snow >= 0.33, "{snow}");
+        // [r45-crew] Poison stains the ground, not the walls and the asphalt.
+        let takes = |s| WeatherParams::of(nd_sim::Climate::Tropical, s).stain.z;
+        assert_eq!((takes(Surface::Dirt), takes(Surface::Lawn), takes(Surface::Brick), takes(Surface::Asphalt)), (1.0, 1.0, 0.0, 0.0));
+        assert!((0.0..0.5).contains(&takes(Surface::Paving)));
     }
 }

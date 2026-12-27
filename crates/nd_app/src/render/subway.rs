@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use super::holo::TunnelTag;
 use crate::assets::GameAssets;
-use super::{shared_mesh, to_mesh, Materials};
+use super::{shadows_of, shared_mesh, to_mesh, Materials};
 use crate::sim::Sim;
 
 /// The tunnels' meshes.
@@ -75,71 +75,27 @@ pub(super) fn platform_spot(id_bits: u64, at: SVec2, dir: SVec2, half_len: f32, 
     at + d * u * half_len + d.perp() * v * half_width
 }
 
-/// [pt-ux] The figures waiting on the platforms in the Underground view.
-#[derive(Component)]
-#[require(super::depth::Shown = super::depth::below())]
-pub(super) struct PlatformFigure;
-
-/// [pt-ux] People waiting for a metro stand on its platform, drawn in the
-/// Underground view (at street level the station is a building and they
-/// are inside it): a pool of plain lit figures, one per person waiting,
-/// shown only underground.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn sync_platform_figures(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    sim: Res<Sim>,
-    tools: Res<crate::tools::ToolState>,
-    mut look: Local<Option<(Handle<Mesh>, Handle<StandardMaterial>)>>,
-    mut pool: Local<Vec<Entity>>,
-    mut q: Query<(&mut Transform, &mut Visibility), With<PlatformFigure>>,
-) {
-    let _t = crate::frame_stats::span("sync_platform_figures");
-    if sim.full_rebuild {
-        for e in pool.drain(..) {
-            commands.entity(e).despawn();
+/// [pt-ux] Where the people waiting for a metro stand on its platform in the
+/// Underground view (at street level the station is a building and they are
+/// inside it): each at a spot of their own, facing the nearer track, and the
+/// platform's height. [r45-people] Drawn as themselves (`people::Crowd`), no
+/// longer as lit posts.
+pub(super) fn platform_spots(w: &nd_sim::World) -> Vec<(nd_sim::CitizenId, SVec2, f32, f32)> {
+    let waiting = crate::metro_ux::waiting_by_station(w);
+    if waiting.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (s, site) in station_sites(w) {
+        let floor = ground(w, site.at) - DEPTH + 1.0;
+        for c in waiting.get(&s).into_iter().flatten() {
+            let p = platform_spot(slotmap::Key::data(c).as_ffi(), site.at, site.dir, nd_procgen::metro::PLATFORM_LEN * 0.5 - 3.0, 1.2);
+            let across = site.dir.normalize_or(SVec2::X).perp();
+            let to = if (p - site.at).dot(across) < 0.0 { -across } else { across };
+            out.push((*c, p, to.y.atan2(to.x), floor));
         }
     }
-    let under = tools.depth == crate::tools::Depth::Underground;
-    let w = &sim.world;
-    let mut spots: Vec<Vec3> = Vec::new();
-    if under {
-        let waiting = crate::metro_ux::waiting_by_station(w);
-        if !waiting.is_empty() {
-            for (s, site) in station_sites(w) {
-                let Some(people) = waiting.get(&s) else { continue };
-                let y = ground(w, site.at) - DEPTH + 1.0;
-                for c in people.iter().take(160) {
-                    let p = platform_spot(slotmap::Key::data(c).as_ffi(), site.at, site.dir, nd_procgen::metro::PLATFORM_LEN * 0.5 - 3.0, 1.2);
-                    spots.push(Vec3::new(p.x, y, p.y));
-                }
-            }
-        }
-    }
-    let (mesh, mat) = look
-        .get_or_insert_with(|| {
-            (
-                meshes.add(Capsule3d::new(0.24, 1.15)),
-                materials.add(StandardMaterial { base_color: Color::linear_rgb(0.9, 0.85, 0.75), emissive: LinearRgba::rgb(0.9, 0.75, 0.5), ..default() }),
-            )
-        })
-        .clone();
-    while pool.len() < spots.len() {
-        pool.push(commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, PlatformFigure)).id());
-    }
-    for (k, e) in pool.iter().enumerate() {
-        let Ok((mut tf, mut v)) = q.get_mut(*e) else { continue };
-        match spots.get(k) {
-            Some(p) => {
-                tf.translation = *p + Vec3::Y * 0.82;
-                v.set_if_neq(Visibility::Inherited);
-            }
-            None => {
-                v.set_if_neq(Visibility::Hidden);
-            }
-        }
-    }
+    out
 }
 
 /// Redraw the tunnels when the subway changes.
@@ -163,9 +119,7 @@ pub(super) fn sync_metro_tunnels(mut commands: Commands, mut meshes: ResMut<Asse
     let geo = tunnels(&lines, &sites, &|p| ground(w, p), &assets.palette);
     for (s, data) in geo.iter() {
         let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(data, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, TunnelTag, MetroTunnelTag, NotShadowCaster));
-        if s.is_glow() {
-            e.insert(bevy::light::NotShadowReceiver);
-        }
+        shadows_of(&mut e, s);
     }
 }
 

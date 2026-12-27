@@ -50,4 +50,12 @@ No attribution is required by CC0; it is given here anyway.
 | rock | Poly Haven `rock_face_03` https://polyhaven.com/a/rock_face_03 | CC0 1.0 | 2.7 | rock faces and steep ground |
 | leaves | Poly Haven `forest_leaves_02` https://polyhaven.com/a/forest_leaves_02 | CC0 1.0 | 3.0 | foliage and leaf litter |
 | bark | ambientCG `Bark002` https://ambientcg.com/a/Bark002 | CC0 1.0 | 0.9 | tree bark: trunks and limbs |
+| cloth_jersey | Poly Haven `cotton_jersey` https://polyhaven.com/a/cotton_jersey | CC0 1.0 | 0.26 | T-shirts, dresses |
+| cloth_poplin | Poly Haven `stretch_poplin` https://polyhaven.com/a/stretch_poplin | CC0 1.0 | 0.29 | shirts, linings, nylon |
+| cloth_sweat | Poly Haven `jogging_melange` https://polyhaven.com/a/jogging_melange | CC0 1.0 | 0.27 | hoodies, joggers |
+| cloth_knit | Poly Haven `knitted_fleece` https://polyhaven.com/a/knitted_fleece | CC0 1.0 | 0.27 | sweaters, beanies, ribs |
+| cloth_denim | Poly Haven `denim_fabric_04` https://polyhaven.com/a/denim_fabric_04 | CC0 1.0 | 0.27 | jeans, denim jackets |
+| cloth_wool | Poly Haven `caban` https://polyhaven.com/a/caban | CC0 1.0 | 0.27 | coats, suits |
+| cloth_twill | Poly Haven `terlenka` https://polyhaven.com/a/terlenka | CC0 1.0 | 0.27 | chinos, work jackets, caps |
+| cloth_leather | Poly Haven `leather_white` https://polyhaven.com/a/leather_white | CC0 1.0 | 0.3 | shoes, boots, belts, bags |
 | foliage | composited by tools/textures/atlas.py from ambientCG `LeafSet024` https://ambientcg.com/a/LeafSet024, ambientCG `LeafSet016` https://ambientcg.com/a/LeafSet016, ambientCG `LeafSet010` https://ambientcg.com/a/LeafSet010, ambientCG `LeafSet014` https://ambientcg.com/a/LeafSet014, ambientCG `LeafSet022` https://ambientcg.com/a/LeafSet022, ambientCG `LeafSet019` https://ambientcg.com/a/LeafSet019, ambientCG `LeafSet009` https://ambientcg.com/a/LeafSet009 | CC0 1.0 | atlas | leaf-cluster cards: trees, bushes, hedges |

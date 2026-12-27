@@ -7,10 +7,10 @@
 //!   [`MIN_AREA`] (trim, rails, rooftop gear, edges of small boxes) and the
 //!   window frames behind a pane (a Matte decal just behind a Glass, Glow
 //!   or boarded pane, which shows only as a 12 cm rim). Walls, roofs, panes,
-//!   trees (leaves are small triangles; thinned, a canopy goes see-through)
-//!   and every glow (lit windows, signs) stay, so the city keeps its look
-//!   by day and by night. The detail layers (Mid, Near, Close) have their
-//!   own ranges and are never part of it.
+//!   beds and lawns (small triangles; thinned they go bare) and every glow
+//!   (lit windows, signs) stay, so the city keeps its look by day and by
+//!   night. The detail layers (Mid, Near, Close) have their own ranges and
+//!   are never part of it; the trees are not in these meshes (`plants`).
 //! - **Merged.** The far meshes of a cell's chunks are one mesh per surface
 //!   (a 512 m cell instead of sixteen chunks),
 //!   merged on the async pool when a chunk in it changes.
@@ -28,8 +28,9 @@
 //!   change too often to merge) has its own far meshes, switched with its
 //!   cell. The glow keeps one mesh at every distance.
 //! - **Shadows.** The detail layers stop casting shadows past
-//!   [`detail_shadow_reach`] (by the graphics tier); far cells
-//!   cast from the simplified mesh.
+//!   [`detail_shadow_reach`] (by the graphics tier), a plant's small leaf
+//!   cards past [`leaf_shadow_reach`]; far cells cast from the simplified
+//!   mesh.
 //!
 //! `ND_FAR_LOD=0` turns it off (every chunk drawn as before).
 
@@ -112,12 +113,6 @@ pub(super) struct DrawnTris(pub u32);
 #[derive(Component, Clone)]
 pub(super) struct DetailShadow(pub Vec3);
 
-/// [r36-trees] (fix 2) A detail layer of leaf cards (a chunk's trees'
-/// outer cards and small lobes): it casts shadows over a shorter reach,
-/// by the graphics tier ([`leaf_shadow_reach`]).
-#[derive(Component, Clone, Copy)]
-pub(super) struct LeafDetail;
-
 /// [r43-light] How far from the camera a building's detail layers (balconies,
 /// sills, rooftop units) cast shadows: on High as far as they are drawn (the
 /// mid band's 700 m: at the city camera, 450 m, every balcony and roof unit
@@ -129,11 +124,17 @@ pub(super) fn detail_shadow_reach(tier: super::look::Quality) -> f32 {
     }
 }
 
-/// [r36-trees] (fix 2) How far from the camera a chunk's leaf-card detail
-/// layers cast shadows, by tier (the base cards and cores always do, so a
-/// crown keeps its shadow; the outer cards' dappling is a near-view
-/// detail): High 150 m, Medium 90 m, Low none. Every card is alpha-tested
-/// in every shadow cascade, the dearest part of the leaves' shadow cost.
+/// [r36-trees] (fix 2) A [`DetailShadow`] of a plant's small leaf cards,
+/// which has a reach of its own ([`leaf_shadow_reach`]).
+#[derive(Component, Clone, Copy)]
+pub(super) struct LeafDetail;
+
+/// [r36-trees] (fix 2) How far from the camera a plant's small leaf cards
+/// cast shadows, by tier: High 150 m, Medium 90 m, Low none. (Its large ones
+/// and the crown's middle do wherever it stands, so it always has a leafy
+/// shadow; far away its picture casts the whole of it.) Every card is
+/// alpha-tested in every shadow cascade, the most expensive part of the
+/// leaves' shadows.
 pub(super) fn leaf_shadow_reach(tier: super::look::Quality) -> f32 {
     match tier {
         super::look::Quality::High => 150.0,
@@ -153,7 +154,9 @@ pub(super) enum MoverShadow {
 
 /// How far from the camera vehicles and people cast shadows, by tier. High:
 /// every car the city camera (450 m) sees has its shadow under it, people
-/// while a figure is more than a few pixels tall. Low has none.
+/// while a figure is more than a few pixels tall. On Low only the vehicles
+/// beside you: a car stands on its shadow, and its roof keeps the sun out of
+/// the cabin.
 pub(super) fn mover_shadow_reach(tier: super::look::Quality, m: MoverShadow) -> f32 {
     use super::look::Quality;
     match (tier, m) {
@@ -161,12 +164,74 @@ pub(super) fn mover_shadow_reach(tier: super::look::Quality, m: MoverShadow) -> 
         (Quality::High, MoverShadow::Person) => 160.0,
         (Quality::Medium, MoverShadow::Vehicle) => 250.0,
         (Quality::Medium, MoverShadow::Person) => 70.0,
-        (Quality::Low, _) => 0.0,
+        (Quality::Low, MoverShadow::Vehicle) => 45.0,
+        (Quality::Low, MoverShadow::Person) => 0.0,
     }
 }
 
 /// A chunk's far mesh: per surface, world positions.
-pub(super) type FarParts = Arc<Vec<(Surface, MeshData)>>;
+pub(super) type FarParts = Arc<FarChunk>;
+
+#[derive(Default)]
+pub(super) struct FarChunk {
+    parts: Vec<(Surface, MeshData)>,
+    /// [r45-polish] Its lit signs ([`signs_of`]).
+    pub signs: Vec<Sign>,
+}
+
+/// Lit signs that hang together: where, how many square meters of them, and
+/// their color, its strongest part 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Sign {
+    pub at: Vec3,
+    pub area: f32,
+    pub color: Vec3,
+}
+
+impl std::ops::Deref for FarChunk {
+    type Target = Vec<(Surface, MeshData)>;
+    fn deref(&self) -> &Self::Target {
+        &self.parts
+    }
+}
+
+impl From<Vec<(Surface, MeshData)>> for FarChunk {
+    fn from(parts: Vec<(Surface, MeshData)>) -> Self {
+        FarChunk { parts, signs: Vec::new() }
+    }
+}
+
+impl FarChunk {
+    pub(super) fn of(geo: &Geometry) -> Self {
+        FarChunk { parts: simplify(geo).0, signs: signs_of(geo) }
+    }
+}
+
+/// [r45-polish] The lit signs of a layer, run together over a few meters.
+/// Full colors only: a lamp or a lit window is white or amber, and there is
+/// one in every street.
+fn signs_of(geo: &Geometry) -> Vec<Sign> {
+    let mut cells: std::collections::BTreeMap<(i32, i32, i32), Sign> = Default::default();
+    for (_, m) in geo.iter().filter(|p| p.0.is_glow()) {
+        for t in m.indices.chunks_exact(3) {
+            let i = t[0] as usize;
+            // (`lights::tag_windows`: 0 and up is a window, -3 a room lit
+            // only after dark.)
+            let code = m.uvs.get(i).map_or(-1.0, |u| u[0]);
+            let c = m.colors[i];
+            let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+            if code >= 0.0 || code == -3.0 || hi < 0.4 || hi - lo < 0.6 * hi {
+                continue;
+            }
+            let [a, b, d] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+            let area = (b - a).cross(d - a).length() * 0.5;
+            let mid = (a + b + d) / 3.0;
+            let e = cells.entry(cell3(mid / 3.0)).or_default();
+            *e = Sign { at: e.at + mid * area, area: e.area + area, color: e.color + Vec3::new(c[0], c[1], c[2]) * (area / hi) };
+        }
+    }
+    cells.into_values().filter(|e| e.area > 1e-3).map(|e| Sign { at: e.at / e.area, area: e.area, color: e.color / e.color.max_element().max(1e-6) }).collect()
+}
 
 /// The panes (Glass, Glow, boarded Wood) of a geometry, by 2 m cell of
 /// their triangles' centroids, for finding the frames behind them.
@@ -261,9 +326,9 @@ pub(super) fn simplify(geo: &Geometry) -> (Vec<(Surface, MeshData)>, FarCount) {
             continue;
         }
         let frames_here = s.base() == Surface::Matte;
-        // Trees are made of small leaves: thinned, a canopy would go
-        // see-through and paler from afar. Kept whole.
-        let min_area = if matches!(s.base(), Surface::Foliage | Surface::Lawn | Surface::Leaves) { 0.0 } else { MIN_AREA };
+        // Beds and lawns are made of small leaves: thinned, they would go
+        // bare and paler from afar. Kept whole.
+        let min_area = if matches!(s.base(), Surface::Foliage | Surface::Lawn) { 0.0 } else { MIN_AREA };
         let mut far = MeshData::default();
         let mut remap = vec![u32::MAX; m.positions.len()];
         let has_aux = !m.aux.is_empty();
@@ -308,11 +373,12 @@ pub(super) fn simplify(geo: &Geometry) -> (Vec<(Surface, MeshData)>, FarCount) {
 }
 
 /// Move a mesh of surface `s` by `-at` (a chunk's base mesh placed at its
-/// cell's centre). [r36-trees] (fix 3) Leaves and bark carry their
-/// plant's world x, z in the second UV set, which the foliage shader puts
-/// through the mesh's transform (`plant_of`): it moves with the positions,
-/// or every plant of a cell placed at its centre sat a cell centre away
-/// from its tree (its wind, autumn and cutaway taken from the wrong place).
+/// cell's center, a detail layer about its own middle). [r36-trees] (fix 3)
+/// Leaves and bark drawn into a mesh (a garden's bushes; the city's trees
+/// are instances) carry their plant's world x, z in the second UV set, which
+/// the foliage shader puts through the mesh's transform (`plant_of`): it
+/// moves with the positions, or the plant stands a cell away from its own
+/// leaves (its wind, autumn and distance taken from the wrong place).
 pub(super) fn offset(s: Surface, m: &mut MeshData, at: Vec3) {
     for p in m.positions.iter_mut() {
         p[0] -= at.x;
@@ -374,6 +440,8 @@ pub(super) struct FarCells {
     showing_far: HashSet<CellKey>,
     /// Live layers drawn with a far side of their own.
     live: HashSet<ChunkKey>,
+    /// [r45-cars] Counts the changes to `chunks`.
+    version: u64,
 }
 
 impl FarCells {
@@ -382,8 +450,20 @@ impl FarCells {
         range(far, switch_at(self.showing_far.contains(&k)))
     }
 
+    /// [r45-cars] The settled houses of the chunks that touch the box from
+    /// `lo` to `hi`, and a number that changes when any chunk's do.
+    pub(super) fn parts_between(&self, lo: SVec2, hi: SVec2) -> Vec<FarParts> {
+        let (a, b) = (chunk_of(lo), chunk_of(hi));
+        (a.0..=b.0).flat_map(|x| (a.1..=b.1).map(move |z| (x, z))).filter_map(|k| self.chunks.get(&k).cloned()).collect()
+    }
+
+    pub(super) fn version(&self) -> u64 {
+        self.version
+    }
+
     /// A settled chunk drawn again: its far mesh (None or empty: nothing).
     pub(super) fn set(&mut self, chunk: ChunkKey, far: Option<FarParts>) {
+        self.version += 1;
         match far.filter(|f| !f.is_empty()) {
             Some(f) => {
                 self.chunks.insert(chunk, f);
@@ -442,13 +522,7 @@ impl FarCells {
             let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
             let r = range(true, switch_at(showing_far));
             let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::from_translation(at), BuildingTag, LodCell { cell: k, far: true }, r, DrawnTris(tris as u32)));
-            // [r36-trees] (fix 3) As every other spawner (`wants_twin`):
-            // leaves and bark carry their plant in the second UV set, not
-            // the weathering channel. Read as grime, a far cell's leaves
-            // got a weathering twin (the plain building material, its plant
-            // x, z as dirt and streaks): every park and lot tree past the
-            // switch (~900 m) drew as white or sky-coloured flecks (review
-            // r36-trees fix 2 re-review, the blocker).
+            shadows_of(&mut e, s);
             if super::weathering::wants_twin(s, weathered) {
                 e.insert(super::weathering::Weathered(s));
             }
@@ -545,18 +619,16 @@ pub(super) fn switch_cells(cams: Query<&GlobalTransform, With<Camera3d>>, mut st
     }
 }
 
-/// The detail layers cast shadows only within [`detail_shadow_reach`] of the
-/// camera: past it their shadows are under a texel of the shadow map but cost
-/// its passes their triangles.
+/// The detail layers cast shadows only within [`detail_shadow_reach`]
+/// (leaves: [`leaf_shadow_reach`]) of the camera: past it their shadows are
+/// under a texel of the shadow map but cost its passes their triangles.
 pub(super) fn detail_shadows(mut commands: Commands, cams: Query<&GlobalTransform, With<Camera3d>>, stats: Res<super::RenderStats>, q: Query<(Entity, &DetailShadow, Has<NotShadowCaster>, Has<LeafDetail>)>) {
     let Some(eye) = cams.iter().next().map(|t| t.translation()) else { return };
-    let reach = detail_shadow_reach(stats.graphics.tier);
-    let (off2, on2) = (reach * reach, (reach - 30.0).powi(2));
-    let leaf = leaf_shadow_reach(stats.graphics.tier);
-    let (leaf_off2, leaf_on2) = (leaf * leaf, (leaf - 25.0).max(0.0).powi(2));
+    let tier = stats.graphics.tier;
+    let reach = [detail_shadow_reach(tier), leaf_shadow_reach(tier)].map(|r| (r * r, (r - 30.0).max(0.0).powi(2)));
     for (e, d, none, leaves) in &q {
+        let (off2, on2) = reach[leaves as usize];
         let d2 = eye.distance_squared(d.0);
-        let (off2, on2) = if leaves { (leaf_off2, leaf_on2) } else { (off2, on2) };
         if !none && d2 > off2 {
             commands.entity(e).try_insert(NotShadowCaster);
         } else if none && d2 < on2 {
@@ -565,15 +637,21 @@ pub(super) fn detail_shadows(mut commands: Commands, cams: Query<&GlobalTransfor
     }
 }
 
+/// How often [`mover_shadows`] looks them over, seconds (a car covers a few
+/// meters in that time, against a reach of hundreds).
+const LOOK_OVER: f32 = 0.13;
+
 /// [r43-light] Vehicles and people cast shadows within
-/// [`mover_shadow_reach`]: looked over every eighth frame (a car covers a
-/// few meters in that time, against a reach of hundreds).
+/// [`mover_shadow_reach`]: looked over every [`LOOK_OVER`]. [r46-tables] (Every
+/// eighth frame, whoever stood before the camera had no shadow for two seconds
+/// on a machine that drew four frames a second.)
 #[allow(clippy::type_complexity)]
-pub(super) fn mover_shadows(mut commands: Commands, mut frame: Local<u32>, cams: Query<&GlobalTransform, With<Camera3d>>, stats: Res<super::RenderStats>, q: Query<(Entity, &GlobalTransform, &MoverShadow, &InheritedVisibility, Has<NotShadowCaster>)>) {
-    *frame = frame.wrapping_add(1);
-    if *frame % 8 != 0 {
+pub(super) fn mover_shadows(mut commands: Commands, (time, mut since): (Res<Time>, Local<f32>), cams: Query<&GlobalTransform, With<Camera3d>>, stats: Res<super::RenderStats>, q: Query<(Entity, &GlobalTransform, &MoverShadow, &InheritedVisibility, Has<NotShadowCaster>)>) {
+    *since += time.delta_secs();
+    if *since < LOOK_OVER {
         return;
     }
+    *since = 0.0;
     let _t = crate::frame_stats::span("mover_shadows");
     let Some(eye) = cams.iter().next().map(|t| t.translation()) else { return };
     let reach = [MoverShadow::Vehicle, MoverShadow::Person].map(|m| mover_shadow_reach(stats.graphics.tier, m));

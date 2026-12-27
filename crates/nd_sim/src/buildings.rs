@@ -140,6 +140,11 @@ pub struct Construction {
     /// with none, with the park's other lots) and opens with it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub follows_park: bool,
+    /// [r46-estates] Nobody works here for now: a block of a housing estate
+    /// whose phase has not come, or whose developer has run out of money
+    /// (`World::hold_site`). No crew, no materials, no builder hired.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
     /// [r14-materials] Materials ordered for the stage being supplied and
     /// still on the road, each with the lorry load it rides in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -273,7 +278,7 @@ impl Construction {
     }
 
     pub fn new(days: f32) -> Self {
-        Self { progress: 0.0, days: days.clamp(1.0, 12.0), deliveries: 0, ordered: false, blocked: None, retry_at: 0, follows_park: false, due: Vec::new(), delivered: Vec::new(), contract: None, civic: None }
+        Self { progress: 0.0, days: days.clamp(1.0, 12.0), deliveries: 0, ordered: false, blocked: None, retry_at: 0, follows_park: false, held: false, due: Vec::new(), delivered: Vec::new(), contract: None, civic: None }
     }
 
     /// Build time for a building of this size and quality.
@@ -1099,7 +1104,8 @@ impl Building {
             self.homes = 0;
             // [r37-econ] (audit item 22) A firm from out of town hires one
             // crew at the gate (`builders::CREW_SIZE`), whatever the height.
-            self.jobs = if c.contract.as_ref().is_some_and(|k| k.local().is_some()) { 0 } else { crate::builders::CREW_SIZE };
+            // [r46-estates] Nobody at all while the site stands still.
+            self.jobs = if c.held || c.contract.as_ref().is_some_and(|k| k.local().is_some()) { 0 } else { crate::builders::CREW_SIZE };
             self.parking_capacity = 0;
             return;
         }
@@ -1146,6 +1152,8 @@ impl Building {
             }
             // [r42-density] A podium tower: its shaft's floor area in apartments.
             Some(crate::estate::Form::PodiumTower) => (self.podium_homes(), jobs),
+            // [r46-estates] An estate's block: whole apartments on its floors.
+            Some(crate::estate::Form::EstateBlock) => (crate::housing::block_homes(self.storey_m2(1), self.floors, self.tier), jobs),
             // [megablocks] An arcology's homes are its towers' (its plan);
             // its jobs are all in its units (tenants), none its own.
             Some(crate::estate::Form::MegaBlock) if self.plot.megablock.is_some() => (self.plot.megablock.map_or(0, |m| m.homes), 0),
@@ -1227,6 +1235,9 @@ impl Building {
         let cover = match self.plot.form {
             Some(crate::estate::Form::PodiumTower) if floor < crate::podium::podium_floors(self.floors) => crate::podium::PODIUM_COVER,
             Some(crate::estate::Form::PodiumTower) => crate::podium::TOWER_COVER,
+            // [r46-estates] An estate's block stands in its garden: its
+            // ground is what it covers (`World::measure_ground`).
+            Some(crate::estate::Form::EstateBlock) => 1.0,
             _ => crate::posts::BUILT_COVER,
         };
         self.ground_m2() * cover
@@ -1314,6 +1325,13 @@ impl Building {
         done.demolition = None;
         done.recompute_capacity();
         (done.homes, done.jobs)
+    }
+
+    /// [r45-homes] The rent of a home here against its class's ordinary one,
+    /// by the land and the market (its condition and the size of its flats
+    /// come on top): about 0.6 on worthless land, 1.3 on the dearest.
+    pub fn rent_level(&self) -> f32 {
+        (0.6 + self.land_value) * (1.0 + self.rent_adj)
     }
 
     pub fn update_rent(&mut self, land_value: f32) {
@@ -1512,10 +1530,11 @@ impl Building {
     /// Run down past use. Never a park: how a park is kept is its own
     /// measure (`ParkState::kept`), not the building's wear.
     /// [r15-polish] A condition, not emptiness: shown to the player and the
-    /// API as "dilapidated". Nobody new moves in, opens or shops here, but
-    /// households already living here stay (F11: 5,916 people lived in
-    /// Harvey's "derelict" towers); the cheap worn blocks are the homes the
-    /// poor can afford, so emptying them would only make them homeless.
+    /// API as "dilapidated". No business opens in its free units and nobody
+    /// shops here, but households stay and move in (F11: 5,916 people lived
+    /// in Harvey's "derelict" towers): it is the cheapest home there is.
+    /// [r45-homes] Its rents then mend it (`World::kept_at`), so a derelict
+    /// block is one that is mostly empty, or that a fire has gutted.
     pub fn is_derelict(&self) -> bool {
         self.land_use != LandUse::Park && self.condition < 0.3
     }

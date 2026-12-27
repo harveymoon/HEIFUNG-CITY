@@ -13,9 +13,12 @@ pub(in crate::world) const SQUEEZE_SLOT: u16 = 0xF000;
 const SQUEEZE_AT: f32 = KERB_MARGIN - KERB_PITCH * 0.5;
 /// [r11-parking] Half a parked car's length and width (a long car), and how
 /// far from a node a kerb place is checked against the other ways there.
-const PARKED_HALF_LEN: f32 = 2.4;
-const PARKED_HALF_WIDTH: f32 = 1.0;
+pub(in crate::world) const PARKED_HALF_LEN: f32 = 2.4;
+pub(super) const PARKED_HALF_WIDTH: f32 = 1.0;
 const KERB_CLEAR_REACH: f32 = 80.0;
+/// [r45-apart] How far the middle of a parked car is from the middle of a
+/// crosswalk at least, meters: the car's end half a meter from its edge.
+const CLEAR_OF_CROSSWALK: f32 = crate::walk::CROSSWALK_HALF + PARKED_HALF_LEN + 0.5;
 /// [r11-parking] Squeeze places looked for this far round a car that has to
 /// be put somewhere (taken off the road, clamped, an old save's car).
 pub(in crate::world) const SQUEEZE_REACH: [f32; 3] = [60.0, 250.0, 1000.0];
@@ -90,8 +93,17 @@ impl World {
     /// of the next (a car in slot 0 of an avenue stood 2.5 m from the
     /// centre of the avenue forking off it, in the traffic). A way going on
     /// nearly straight from the same node is the same street.
+    /// [r46-estates] Nor does it stand across the gate of a housing estate.
+    /// [r45-apart] Nor on the crosswalk there.
     pub(in crate::world) fn kerb_clear(&self, sid: SegmentId, pos: Vec2, heading: f32) -> bool {
         let Some(seg) = self.roads.try_segment(sid) else { return false };
+        if self.housing_gates().any(|g| g.blocked_by(pos, PARKED_HALF_LEN)) {
+            return false;
+        }
+        // [r45-apart] Nor on a crosswalk the player placed along the street.
+        if self.crosswalks.placed.iter().any(|z| (pos - z.at).dot(z.dir).abs() < CLEAR_OF_CROSSWALK && (pos - z.at).perp_dot(z.dir).abs() < 16.0) {
+            return false;
+        }
         let dir = Vec2::new(heading.cos(), heading.sin());
         let body = [pos, pos + dir * PARKED_HALF_LEN, pos - dir * PARKED_HALF_LEN];
         for (n, other_end) in [(seg.a, seg.b), (seg.b, seg.a)] {
@@ -100,6 +112,9 @@ impl World {
                 continue;
             }
             let out = (self.roads.node(other_end).pos - at).normalize_or_zero();
+            if crate::walk::is_junction(&self.roads, n) && (pos - at).dot(out) < crate::walk::crosswalk_setback(&self.roads, n, sid) + CLEAR_OF_CROSSWALK {
+                return false;
+            }
             for &o in &self.roads.node(n).segments {
                 let Some(s) = self.roads.try_segment(o).filter(|_| o != sid) else { continue };
                 if s.kind == RoadKind::Path {
@@ -117,6 +132,15 @@ impl World {
             }
         }
         true
+    }
+
+    /// [r45-crew] Is a place at the curb of `sid` clear of the engines standing at
+    /// a fire? [r45-apart] And of everyone who stands or waits at the curb: a truck
+    /// unloading, a car that has left its space and cannot get into the lane yet.
+    fn clear_of_others(&self, sid: SegmentId, pos: Vec2) -> bool {
+        let t = &self.traffic;
+        let there = t.scenes.iter().chain(t.at_curbs.get(&sid).into_iter().flatten());
+        !there.into_iter().any(|z| z.stands_in(pos, (PARKED_HALF_LEN + 0.5, PARKED_HALF_WIDTH)))
     }
 
     /// [r11-parking] Squeeze places along one side of a street: the two
@@ -166,7 +190,7 @@ impl World {
                     }
                     let (pos, heading) = self.squeeze_pose(sid, side, k);
                     let d = pos.distance(q);
-                    if d <= r && best.as_ref().is_none_or(|(bd, _)| d < *bd) && self.kerb_clear(sid, pos, heading) {
+                    if d <= r && best.as_ref().is_none_or(|(bd, _)| d < *bd) && self.clear_of_others(sid, pos) && self.kerb_clear(sid, pos, heading) {
                         best = Some((d, KerbSlot { segment: sid, side, slot, pos, heading }));
                     }
                 }
@@ -272,7 +296,7 @@ impl World {
                 for k in 0..=n {
                     let (pos, heading) = self.kerb_pose(sid, side, SQUEEZE_AT + k as f32 * KERB_PITCH);
                     let d = pos.distance(p);
-                    if best.is_none_or(|x| d < x.0) && self.kerb_clear(sid, pos, heading) && parked.iter().all(|q| q.distance(pos) >= 5.0) {
+                    if best.is_none_or(|x| d < x.0) && self.clear_of_others(sid, pos) && self.kerb_clear(sid, pos, heading) && parked.iter().all(|q| q.distance(pos) >= 5.0) {
                         best = Some((d, (sid, side, pos, heading)));
                     }
                 }
@@ -283,6 +307,27 @@ impl World {
 
     pub(in crate::world) fn slot_pose(&self, sid: SegmentId, side: u8, slot: u16) -> (Vec2, f32) {
         self.kerb_pose(sid, side, KERB_MARGIN + (slot as f32 + 0.5) * KERB_PITCH)
+    }
+
+    /// [r45-crowd] The car parked along `sid` in the place `p` is in (its slot,
+    /// or the squeeze place), if one is: found by the place's number.
+    fn parked_in_place(&self, sid: SegmentId, p: Vec2) -> impl Iterator<Item = &ParkSpot> {
+        let taken = self.vehicles.kerbs.get(&sid);
+        let places = taken.map(|_| {
+            let (a, b) = self.roads.segment_points(sid);
+            let d = (b - a).normalize_or_zero();
+            let side = ((p - a).dot(d.perp()) < 0.0) as u8;
+            let along = if side == 0 { (p - a).dot(d) } else { (b - p).dot(d) };
+            let squeeze = if self.slot_count(sid) == 0 { ((along - SQUEEZE_AT) / KERB_PITCH).round().max(0.0) as u16 } else { (along > a.distance(b) * 0.5) as u16 };
+            [(side, ((along - KERB_MARGIN) / KERB_PITCH).floor().max(0.0) as u16), (side, SQUEEZE_SLOT + squeeze)]
+        });
+        places.into_iter().flatten().filter_map(move |k| self.vehicles.cars.get(*taken?.get(&k)?)?.spot())
+    }
+
+    /// [r45-crowd] Someone on foot at `p`, on a crossing over `sid`, stepped
+    /// out past the nearer end of a car parked there, rather than in it.
+    pub(in crate::world) fn around_the_parked(&self, sid: SegmentId, p: Vec2) -> Vec2 {
+        self.parked_in_place(sid, p).fold(p, |p, s| super::super::beside_cars::past_its_end(p, s.pos, Vec2::from_angle(s.heading), PARKED_HALF_LEN, PARKED_HALF_WIDTH))
     }
 
     /// The free kerb slot nearest `q`, within `r`.
@@ -334,7 +379,7 @@ impl World {
                     let d = pos.distance(q);
                     // [r11-parking] Never a slot that runs into the lanes
                     // of a way meeting this street.
-                    if d <= r && best.as_ref().is_none_or(|(bd, _)| d < *bd) && self.kerb_clear(sid, pos, heading) {
+                    if d <= r && best.as_ref().is_none_or(|(bd, _)| d < *bd) && self.clear_of_others(sid, pos) && self.kerb_clear(sid, pos, heading) {
                         best = Some((d, KerbSlot { segment: sid, side, slot, pos, heading }));
                     }
                 }

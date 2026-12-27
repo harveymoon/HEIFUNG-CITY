@@ -143,7 +143,7 @@ impl World {
         if matches!(what, Placeable::Toll(_)) {
             return Some("a toll booth goes on a road".into());
         }
-        // [hq] One headquarters per city for the police and the fire brigade.
+        // [hq] One headquarters per city for the police and the fire department.
         if let Some(why) = self.hq_problem(what) {
             return Some(why);
         }
@@ -244,7 +244,7 @@ impl World {
         })
     }
 
-    /// [hq] The police and the fire brigade each run one headquarters (the
+    /// [hq] The police and the fire department each run one headquarters (the
     /// top tier) per city; posts and stations as many as wanted. Why a
     /// second cannot go down, naming the one there is; None otherwise.
     pub fn hq_problem(&self, what: Placeable) -> Option<String> {

@@ -383,10 +383,9 @@ pub fn citizen_detail(w: &World, id: CitizenId, c: &Citizen, favourite: bool) ->
         "memories": c.memories.iter().rev().map(|m| { let mut t = tick_time(m.tick); t["text"] = json!(&*m.text); t }).collect::<Vec<_>>(),
     });
     v["stress"] = stress_json;
-    // [r19-feat2] Out to lunch: the shop, where the figure is drawn and the
-    // shop's drawn door (null: a shop with no shopfront drawn).
+    // [r19-feat2] Out to lunch: the shop and where they stand at its door.
     if let Some(shop) = w.lunch_place(id) {
-        v["lunch"] = json!({ "shop": key_str(shop), "drawn_at": crate::render::lunch_pose(w, id).map(|p| v2(p.0)), "door": crate::render::drawn_shop_door(w, shop).map(|d| v2(d.0)) });
+        v["lunch"] = json!({ "shop": key_str(shop), "drawn_at": v2(c.pos) });
     }
     // [tools] On a raised walkway (a footbridge), how high (outside the
     // literal above: it is at the json! macro's recursion limit).
@@ -394,6 +393,8 @@ pub fn citizen_detail(w: &World, id: CitizenId, c: &Citizen, favourite: bool) ->
     // [footbridge] On an elevated path, viaduct or bridge: the deck's height
     // they are drawn at (null at grade).
     v["way_height"] = json!(w.walker_way_height(c, c.pos).map(round));
+    // [r45-crowd] The height of their feet as drawn.
+    v["feet_height"] = json!(round(nd_sim::rider_pose::drawn_height(w, c, c.pos)));
     // [bike-parking] where the bike is now
     v["bike_at"] = json!(w.bike_whereabouts(id));
     v["bike_pos"] = json!(w.vehicles.bikes.parked_pos(id).map(v2));
@@ -592,7 +593,7 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
         "under_construction": construction,
         "demolition": demolition,
         "look": b.look.map(|l| l.label()), "district": w.district_of_lot(b.lot).map(|d| d.name.clone()),
-        "land_value": round(b.land_value), "rent": round(b.rent), "wage": round(b.wage()), "condition": round(b.condition), "dilapidated": b.is_derelict(),
+        "land_value": round(b.land_value), "rent": round(b.rent), "wage": round(b.wage()), "condition": round(b.condition), "dilapidated": b.is_derelict(), "upkeep": w.upkeep_note(id),
         "homes": b.homes, "jobs": b.jobs, "visitors": b.visitors,
         "residents": people(&b.residents), "workers": people(&b.workers),
         "footfall_today": lot.map(|l| l.footfall_today), "footfall_hour": lot.map(|l| l.footfall_hour), "car_access": lot.map(|l| l.car_access()),
@@ -686,12 +687,13 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
         v["road_access"] = access_json(w, id, connected);
     }
     if let Some(p) = w.ports.port_of(id) {
-        v["dock"] = json!({ "kind": p.kind.label(), "road_connected": p.road_connected, "walk_connected": p.walk_connected, "reaches_elsewhere": p.reaches_elsewhere, "works": p.works(), "ferries_sail": p.sails(), "berth": v2(p.berth), "stub": points(&p.road_line()), "pier": points(&p.pier), "pier_width": p.kind.pier().1 });
-        // [r25-viewdeck] How its riders are drawn on the pier (queue or shelter).
+        v["dock"] = json!({ "kind": p.kind.label(), "road_connected": p.road_connected, "walk_connected": p.walk_connected, "reaches_elsewhere": p.reaches_elsewhere, "works": p.works(), "ferries_sail": p.sails(), "berth": v2(p.berth), "stub": points(&p.road_line()), "pier": points(&p.pier), "pier_width": p.kind.pier().1, "boats": super::ferry::boats_json(w, id) });
+        // [r25-viewdeck] Its riders on the pier, the first of them first.
         if p.kind.is_ferry() {
-            let q = crate::render::ferry_queue_of(w, id);
+            let mut q: Vec<(u64, nd_sim::Vec2)> = w.citizens.values().filter(|c| p.on_pier(c.pos)).filter_map(|c| c.transit.as_ref().filter(|t| matches!(t.leg, nd_sim::transit::TransitLeg::Ferry { board, .. } if board == id)).map(|t| (t.since, c.pos))).collect();
+            q.sort_by_key(|x| x.0);
             v["dock"]["queue_drawn"] = json!(q.len());
-            v["dock"]["queue_head"] = json!(q.first().map(|p| v2(*p)));
+            v["dock"]["queue_head"] = json!(q.first().map(|p| v2(p.1)));
         }
     }
     v["dirt"] = dirt_json(w, id);
@@ -811,6 +813,9 @@ pub fn car_row(w: &World, id: CarId, c: &Car) -> Value {
         "id": key_str(id), "kind": kind, "pos": v2(c.pos), "heading": round(c.heading), "speed_kmh": round(c.v * 3.6), "at_stop": c.hold > 0.0,
         "model": { "body": c.model.body.label(), "class": format!("{:?}", c.model.class).to_lowercase(), "wear": c.model.wear, "tuned": c.model.tuned, "livery": format!("{:?}", c.model.livery).to_lowercase() },
     });
+    if c.out_of_sight() {
+        m["inside"] = json!(true);
+    }
     if kind == "car" {
         m["citizen"] = json!(key_str(c.citizen));
         m["citizen_name"] = json!(w.citizens.get(c.citizen).map(|x| x.name.as_str()));
@@ -990,7 +995,7 @@ pub fn lanes_json(w: &World, c: &Car) -> Value {
         "ahead": c.route.iter().skip(c.idx + 1).take(12).filter_map(|&l| lane_kind(l)).collect::<Vec<_>>(),
         "route_lanes": c.route.iter().skip(c.idx).take(200).collect::<Vec<_>>(),
         "ends_at": c.route.last().and_then(|&l| net.lanes.get(l as usize)).map(|l| v2(l.point_at(c.s_end.min(l.length)).0)),
-        "entering_from_kerb": c.entering, "lateral_m": round(c.lateral), "blocked_by": c.blocked_by.map(key_str),
+        "entering_from_kerb": c.entering, "inside": c.out_of_sight(), "lateral_m": round(c.lateral), "blocked_by": c.blocked_by.map(key_str),
     })
 }
 
@@ -1014,7 +1019,7 @@ pub fn car_traffic(w: &World, c: &Car) -> Value {
         "wait": format!("{:?}", c.wait).to_lowercase(), "stalled_s": round(c.stalled), "in_junction": lane.is_connector(),
         "lane_arrows": if lane.arrows != 0 { Value::String(arrows_label(lane.arrows)) } else { Value::Null },
         "next_turn": next_turn, "left_turn_wait_s": round(c.turn_wait), "yielding_s": round(c.yielded),
-        "passing_on_shoulder": c.passing, "lateral_offset_m": round(c.lateral), "entering": c.entering,
+        "passing_on_shoulder": c.passing, "lateral_offset_m": round(c.lateral), "entering": c.entering, "inside": c.out_of_sight(),
         // [driving]
         "driver": ({
             let p = &c.drive.profile;

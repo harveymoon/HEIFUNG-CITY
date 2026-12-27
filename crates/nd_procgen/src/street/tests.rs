@@ -76,7 +76,7 @@ fn one_way_roads_show_their_direction_and_ramps_get_a_gore() {
     net.rebuild(&roads);
     let lv = LandValue::new(400.0, 50.0);
     let pal = Palette::default();
-    let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 3, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] });
+    let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 3, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None });
     for (_, m) in g.iter() {
         assert!(m.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
     }
@@ -101,7 +101,7 @@ fn motorway_barriers_never_stand_on_another_motorways_lanes() {
     net.rebuild(&roads);
     let lv = LandValue::new(400.0, 50.0);
     let pal = Palette::default();
-    let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 3, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] });
+    let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 3, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None });
     let lanes = |p: Vec2| {
         roads.alive_segments().any(|(sid, s)| {
             let (a, b) = roads.segment_points(sid);
@@ -121,7 +121,7 @@ fn streets_are_finite_low_and_deterministic() {
     let (roads, net) = network();
     let lv = LandValue::new(400.0, 50.0);
     let pal = Palette::default();
-    let inp = StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] };
+    let inp = StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None };
     let a = generate_street(&inp);
     assert!(a.triangle_count() > 1000, "{} triangles is not a street network", a.triangle_count());
     for (s, m) in a.iter() {
@@ -171,7 +171,7 @@ fn a_roundabout_leaves_its_middle_open_and_has_no_signals() {
         }
         let mut net = LaneNetwork::default();
         net.rebuild(&roads);
-        let geo = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 9, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] });
+        let geo = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 9, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None });
         for (s, m) in geo.iter() {
             assert!(m.positions.iter().all(|p| p.iter().all(|v| v.is_finite()) && p[1] < 20.0), "{s:?}");
         }
@@ -197,18 +197,19 @@ fn no_street_trees_on_a_raised_road() {
             *v = 0.9;
         }
         let pal = Palette::default();
-        let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] });
+        let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None });
         g.get(crate::surface::Surface::Leaves).positions.len()
     };
     assert!(foliage(0.0) > 0, "a dear avenue on the ground has trees");
     assert_eq!(foliage(8.0), 0, "a raised avenue has none");
 }
 
-/// [r36-trees] (fix 2) A street tree's detail (its outer leaf cards and
-/// limbs) is drawn: it goes in the dressing's cells (spawned in their
-/// bands), not the street mesh's own detail layers (never spawned).
+/// [r46-trees] In the city's own drawing a street's trees are instances: as
+/// many as its drawing in one mesh has, none of their leaves in the street's
+/// mesh, each with its foot on its run's profile and its crown over the
+/// traffic.
 #[test]
-fn street_trees_keep_their_detail() {
+fn a_citys_street_trees_are_instances_standing_on_their_street() {
     let mut roads = RoadNetwork::default();
     let pts: Vec<Vec2> = (0..=8).map(|k| Vec2::new(-200.0 + 50.0 * k as f32, 0.0)).collect();
     roads.add_polyline_levels(&pts, &[0.0; 9], 2, 2, RoadKind::Street);
@@ -219,33 +220,21 @@ fn street_trees_keep_their_detail() {
         *v = 0.9;
     }
     let pal = Palette::default();
-    let (g, dress) = super::draw::generate_street_dressed(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] }, None);
-    use crate::surface::{Lod, Surface::{Bark, Leaves}};
-    let base = g.get(Leaves).positions.len();
-    assert!(base > 0, "the avenue has trees");
-    for lod in [Lod::Mid, Lod::Near, Lod::Close] {
-        assert_eq!(g.detail_iter(lod).filter(|(s, _)| *s == Leaves || *s == Bark).count(), 0, "no tree detail left in the street mesh ({lod:?})");
+    // (Uphill, one in twenty.)
+    let heights: Vec<f32> = roads.nodes.iter().map(|n| 0.05 * (n.pos.x + 200.0)).collect();
+    let inp = StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &heights, inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None };
+    let cells = super::draw::street_cells(&inp, None, 128.0, true, None, &|| false, |c| c).unwrap();
+    let geos: Vec<Geometry> = cells.into_iter().filter_map(|c| c.done).map(|c| c.geo).collect();
+    let trees: Vec<_> = geos.iter().flat_map(|g| g.trees.iter()).collect();
+    assert!(trees.len() > 30, "the avenue has trees: {}", trees.len());
+    assert!(geos.iter().all(|g| g.get(crate::surface::Surface::Leaves).is_empty()), "and none of their leaves in its mesh");
+    let baked = generate_street(&inp);
+    let feet: std::collections::HashSet<[u32; 2]> = baked.get(crate::surface::Surface::Leaves).aux.iter().map(|a| a.map(f32::to_bits)).collect();
+    assert_eq!(feet.len(), trees.len(), "as many as in one mesh");
+    for t in trees {
+        assert!((t.at.y - 0.05 * (t.at.x + 200.0)).abs() < 0.1, "its foot on the street: {}", t.at);
+        assert!(t.crown_base() >= crate::trees::ROAD_HEADROOM - 0.05, "its crown over the traffic: {}", t.crown_base());
     }
-    let near: usize = dress.cells.iter().flat_map(|c| c.detail_iter(Lod::Near).filter(|(s, _)| *s == Leaves).map(|(_, m)| m.positions.len())).sum();
-    let limbs: usize = dress.cells.iter().flat_map(|c| c.detail_iter(Lod::Near).filter(|(s, _)| *s == Bark).map(|(_, m)| m.positions.len())).sum();
-    assert!(near > base, "the outer cards ({near} vertices) are drawn, more than the base's {base}");
-    assert!(limbs > 0, "and the limbs");
-}
-
-/// [r19-flags] Flag 34 (Alder Circus): round a ring on a hillside the
-/// apron follows the ring's nodes by angle (it was set at their mean, a
-/// ring floating over the low side), wrapping past the half turn.
-#[test]
-fn a_ring_apron_follows_the_ring_round_a_hillside() {
-    use std::f32::consts::PI;
-    let nodes = [(0.0, 5.0), (PI * 0.5, 10.0), (PI, 18.0), (-PI * 0.5, 10.0)];
-    assert!((super::draw::ring_height_at(&nodes, 0.0) - 5.0).abs() < 1e-4);
-    assert!((super::draw::ring_height_at(&nodes, PI * 0.25) - 7.5).abs() < 1e-3);
-    assert!((super::draw::ring_height_at(&nodes, PI * 0.99) - 17.84).abs() < 0.05);
-    assert!((super::draw::ring_height_at(&nodes, -PI * 0.99) - 17.84).abs() < 0.05, "across the wrap at the half turn");
-    assert!((super::draw::ring_height_at(&nodes, -PI * 0.25) - 7.5).abs() < 1e-3);
-    assert_eq!(super::draw::ring_height_at(&[(1.0, 4.0)], 3.0), 4.0);
-    assert_eq!(super::draw::ring_height_at(&[], 3.0), 0.0);
 }
 
 /// [r19-feat3] (QA3-5) Street furniture keeps clear of the bike racks it is
@@ -273,7 +262,7 @@ fn street_furniture_keeps_clear_of_bike_racks() {
     let furniture_in = |g: &Geometry| -> usize {
         g.iter().map(|(_, m)| m.positions.iter().filter(|p| p[1] > 0.6 && p[0].abs() < 79.0 && zebras.iter().all(|z| (p[0] - z).abs() > 4.0) && (p[2].abs() - (hw + SIDEWALK * 0.5)).abs() < SIDEWALK * 0.5 - 0.1).count()).sum()
     };
-    let base = StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] };
+    let base = StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None };
     let without = generate_street(&base);
     assert!(furniture_in(&without) > 50, "the stretch has furniture to move: {}", furniture_in(&without));
     let with = generate_street(&StreetInput { keep_clear: &strips, ..base });

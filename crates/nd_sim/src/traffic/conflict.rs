@@ -237,7 +237,7 @@ impl Traffic {
     /// [r27-yield] The connector car `o` will take at intersection `inter`
     /// (on its route within the next few lanes), if any.
     pub(super) fn connector_at(&self, o: &Car, inter: &Intersection) -> Option<LaneId> {
-        o.route.iter().skip(o.idx).take(4).copied().find(|&l| {
+        o.route.iter().skip(o.idx).take(LANES_AHEAD).copied().find(|&l| {
             let lane = &self.net.lanes[l as usize];
             matches!(lane.kind, LaneKind::Connector { node, .. } if node == inter.node)
         })
@@ -317,12 +317,33 @@ impl Traffic {
                 continue;
             }
             for &p in &lane.prev {
-                let pl = &lanes[p as usize];
-                if let Some(&h) = pl.cars.last() {
-                    if self.comes_into(h, lane.length + pl.length - self.cars[h].s, inter, conn, GIVE_WAY_SECONDS, false) {
+                if let Some((h, to_line)) = self.head_behind(p, lane.length) {
+                    if self.comes_into(h, to_line, inter, conn, GIVE_WAY_SECONDS, false) {
                         return Some(h);
                     }
                 }
+            }
+        }
+        None
+    }
+
+    /// [r46-bends] The first vehicle that comes along `lane` and the pieces of the same
+    /// curve before it (`Lane::joint`), and how far it is from a line `ahead` meters past
+    /// the lane's end. (Only one lane back was looked at, 4 m of a curve before a junction:
+    /// whoever came around it was seen when it was too late to stop for.)
+    fn head_behind(&self, lane: LaneId, ahead: f32) -> Option<(CarId, f32)> {
+        let (mut lane, mut ahead) = (lane, ahead);
+        for _ in 0..LANES_AHEAD {
+            let l = &self.net.lanes[lane as usize];
+            if let Some(&h) = l.cars.last() {
+                return Some((h, ahead + l.length - self.cars[h].s));
+            }
+            ahead += l.length;
+            // On around a curve only: at a junction the traffic comes from several ways.
+            let on = if l.joint { true } else { l.prev.first().is_some_and(|&p| self.net.lanes[p as usize].joint) };
+            match l.prev.first() {
+                Some(&p) if on && ahead < LOOKAHEAD => lane = p,
+                _ => return None,
             }
         }
         None
@@ -347,9 +368,7 @@ impl Traffic {
             }
         }
         inter.incoming.iter().filter(|&&(_, ap)| ap == opp).find_map(|&(lid, _)| {
-            let lane = &lanes[lid as usize];
-            let &h = lane.cars.last()?;
-            let to_line = lane.length - self.cars[h].s;
+            let (h, to_line) = self.head_behind(lid, 0.0)?;
             (to_line < 25.0 && self.comes_into(h, to_line, inter, conn, f32::INFINITY, true)).then_some(h)
         })
     }

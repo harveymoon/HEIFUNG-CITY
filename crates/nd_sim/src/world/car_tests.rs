@@ -173,7 +173,9 @@ fn a_car_parks_at_the_kerb_where_it_stops_and_pulls_out_from_there() {
     let last = *seen.last().expect("it drove");
     let spot = *w.vehicles.cars[vid].spot().expect("parked");
     assert!(matches!(spot.kind, ParkKind::Kerb | ParkKind::Overflow), "a home with no spaces: the street ({:?})", spot.kind);
-    assert!(spot.pos.distance(last) < 8.0, "parked where it stopped: {} vs {}", spot.pos, last);
+    // (`last` is the end of a tick: it rolled on for up to four seconds more,
+    // and drew in to the curb.)
+    assert!(spot.pos.distance(last) < 12.0, "parked where it stopped: {} vs {}", spot.pos, last);
     if spot.kind == ParkKind::Kerb {
         let seg = spot.segment.unwrap();
         assert!(w.kerb_allowed(seg));

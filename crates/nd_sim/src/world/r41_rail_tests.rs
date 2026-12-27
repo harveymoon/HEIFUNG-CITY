@@ -504,6 +504,23 @@ fn a_station_with_no_room_across_the_line_gets_an_island_platform() {
     // The line's corridor holds it: the bent track stays on the station's
     // side, the far one where it was.
     assert!(near + crate::roads::RAIL_HALF_WIDTH <= (w.lots[lot].center - line_mid).dot(out) + 1.0);
+    // [r45-crowd] Who waits for a train there stands on it. (They stood on
+    // the ground under it, their heads out of its floor.)
+    let waits: Vec<_> = (0..8).map(|k| w.citizens.insert(crate::citizens::Citizen::newcomer(format!("Passenger {k}"), 40 + k, 30, None, None, mid, 0))).collect();
+    let tick = w.clock.tick;
+    for &id in &waits {
+        let c = &mut w.citizens[id];
+        (c.activity, c.inside, c.pos, c.prev_pos) = (Activity::Waiting { at: mid }, None, mid, mid);
+        c.transit = Some(TransitTrip { leg: TransitLeg::Rail { board: a, alight: a }, target: a, purpose: Purpose::ToStop, since: tick, bike: false });
+    }
+    w.step_standing(waits.clone());
+    let floor = w.lot_pad(lot) + rail::PLATFORM_TOP;
+    for id in waits {
+        let c = &w.citizens[id];
+        let (_, on) = crate::geom::project_on_segment(c.pos, ia, ib);
+        assert!(on.distance(c.pos) <= rail::ISLAND_HALF, "on the island: {} m off its middle", on.distance(c.pos));
+        assert_eq!(w.person_level(c, c.pos).height(), Some(floor), "at {}", c.pos);
+    }
 }
 
 /// [r41-rail] (second pass) A yard beside the double main line: freight

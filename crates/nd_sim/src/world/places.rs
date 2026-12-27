@@ -207,6 +207,12 @@ impl World {
         let who = if lu == LandUse::Entertainment { self.outgoer(id) } else { None };
         // [megablocks] A corp with a standing arcology: its brand draws.
         let brands = self.megablock_brands();
+        // [r45-crowd] Nobody sets out for a park or a landmark in the open in
+        // the rain, and after it each goes out again when they are ready to. A
+        // day out is somewhere under a roof till then, no further off than a
+        // park would be. (With every park left out, all of a rainy Hong Kong
+        // rode to its one landmark, 3 km away.)
+        let sits_out = self.sits_out(self.citizens[id].seed);
         let ways = self.walk.ways_from(here);
         for &bid in &there {
             let Some(b) = self.buildings.get(bid) else { continue };
@@ -221,7 +227,8 @@ impl World {
             let Some(lot) = self.lots.get(b.lot) else { continue };
             // [benches] A park with every seat taken is no place to go now.
             // [waterfront] nor a beach that is shut, out of reach or deserted by the weather
-            if lu == LandUse::Park && !landmark && (self.park_full(b.lot) || !self.park_open_for_visits(b.lot)) {
+            let in_the_open = if landmark { b.service.is_some_and(|s| s.kind.in_the_open()) } else { lu == LandUse::Park };
+            if in_the_open && !sits_out || lu == LandUse::Park && !landmark && (self.park_full(b.lot) || !self.park_open(b.lot)) {
                 continue;
             }
             // [r19-rf] RF9 Not the park they are standing in: idle and
@@ -234,6 +241,9 @@ impl World {
             // [r42-hkbugs] As far as it is on foot: a park across the harbor
             // is not near.
             let d = ways.as_ref().map_or(lot.center.distance(here), |w| w.to_lot(b.lot, lot.center));
+            if lu == LandUse::Park && !sits_out && d > reach {
+                continue;
+            }
             let memory = self.citizens[id].places.get(bid);
             if memory.is_some_and(|m| m.never) {
                 continue;
@@ -469,6 +479,7 @@ impl World {
             return;
         }
         self.travel_to(mate, Some(target), purpose);
+        self.walk_together(id, mate);
         if self.citizens.get(mate).is_some_and(|x| x.activity.is_traveling() || x.to_car.is_some()) {
             self.places.outings_together_total += 1;
             self.places.outings_together_today += 1;

@@ -1,6 +1,10 @@
 //! HEIFUNG://CITY: Bevy front end. The simulation lives in `nd_sim`; this
 //! crate renders it, drives it, and gives the player tools.
 
+// The remote's longest replies (a building's card) are one `json!` each, and
+// it takes a step of recursion a field.
+#![recursion_limit = "256"]
+
 mod air_select;
 mod rider_pose;
 mod assets;
@@ -137,7 +141,7 @@ fn main() {
             ..default()
         }))
         .add_plugins((gamepad::SafeGamepadPlugin, swapchain::SwapchainGuardPlugin))
-        .add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default())
+        .add_plugins((bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(), bevy::render::diagnostic::MeshAllocatorDiagnosticPlugin))
         .add_plugins(frame_stats::FrameStatsPlugin)
         // [r20-photo] `ND_GPU_TIMING=1`: Bevy's render diagnostics (GPU timestamp
         // queries per render pass, DX12/Vulkan); `frame_stats` reports them as `gpu`.

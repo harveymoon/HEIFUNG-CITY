@@ -679,6 +679,61 @@ fn ferries_lie_alongside_either_side_of_the_pier() {
     assert!(ship.pose_at(200.0).0.distance(port.berth + port.seaward * 200.0) < 0.01, "on its path out in the river");
 }
 
+/// [r46-fix] From wherever a ferry comes, it goes around the head of its pier and
+/// down the side it lies at, and out again the same way: at no moment is it in
+/// the pier or the pontoon before it. It slid across through both.
+#[test]
+fn a_ferry_goes_around_the_head_of_its_pier() {
+    use super::hulls::{Hull, HullId};
+    for (kind, boat) in [(PortKind::FerryTerminal, ShipKind::Ferry), (PortKind::FerryTerminalLarge, ShipKind::CarFerry)] {
+        let mut w = valley(8);
+        let (p, _, n, width) = river_spot(&w);
+        let id = w.place_port(kind, p + n * (width * 0.5 + 18.0)).expect("terminal");
+        // As on open water: the pier at its full length.
+        let mut port = w.ports.port_of(id).unwrap().clone();
+        let (long, wide) = kind.pier();
+        port.pier[1] = port.pier[0] + port.seaward * long;
+        port.berth = port.pier[1] + port.seaward * 5.0;
+        let body = |at: Vec2, dir: Vec2, len: f32, beam: f32| Hull { id: HullId::Ship(Default::default()), at, dir, len, beam, moving: false, what: "" };
+        let [out, across] = crate::ports::FERRY_PONTOON;
+        let stands = [body((port.pier[0] + port.pier[1]) * 0.5, port.seaward, long, wide), body(port.pier[1] + port.seaward * out * 0.5, port.seaward, out, across)];
+        let len = Ship::length_of(boat);
+        for side in [1.0f32, -1.0] {
+            let quay = port.ferry_quay(len, side);
+            for deg in (-100i32..=100).step_by(10) {
+                let from = port.berth + Vec2::from_angle((deg as f32).to_radians()).rotate(port.seaward) * 400.0;
+                let ship = Ship { kind: boat, berth_s: 400.0, path: vec![from, port.berth], s: 0.0, prev_s: 0.0, speed: 1.0, dwell: 0, port: id, to: Some(id), cargo: Vec::new(), passengers: 0, docked: false, color: 0, remote: None, home: false, quay: Some(quay), boxes_in: 0, boxes_out: 0, cars: 0, riders: Vec::new(), home_quay: None, clear: Default::default() };
+                let mut last = ship.pose_at(150.0).0;
+                for m in 150..=400 {
+                    let (at, dir) = ship.pose_at(m as f32);
+                    let hull = body(at, dir, len, Ship::beam_of(boat));
+                    assert!(!stands.iter().any(|s| hull.overlaps(s, 0.0)), "a {} from {deg} degrees to side {side} is in its pier {} m before it lies", boat.label(), 400 - m);
+                    assert!(at.distance(last) < 4.0, "no jump: {} m from {deg} degrees", at.distance(last));
+                    last = at;
+                }
+                assert!(last.distance(quay.at) < 0.01);
+            }
+        }
+    }
+}
+
+/// [r46-fix] Its lane out ends before the far bank.
+#[test]
+fn a_ferrys_lane_ends_in_the_water() {
+    let mut w = valley(8);
+    let (p, _, n, width) = river_spot(&w);
+    let id = w.place_port(PortKind::FerryTerminal, p + n * (width * 0.5 + 18.0)).expect("terminal");
+    let port = w.ports.port_of(id).unwrap().clone();
+    let len = Ship::length_of(ShipKind::Ferry);
+    let mut quay = port.ferry_quay(len, 1.0);
+    // Far longer than any river is wide.
+    quay.lane = 3000.0;
+    let cut = w.lane_in_water(quay, len);
+    let bow = |lane: f32| quay.at + quay.dir * (lane + len * 0.5);
+    assert!(cut.lane < width && w.landscape.is_water(bow(cut.lane)), "{} m of lane over a river {width} m wide", cut.lane);
+    assert!(!w.landscape.is_water(bow(cut.lane + 8.0)), "as long as the water lets it be");
+}
+
 /// [r19-port2] (Harvey F10/F11) A lorry given a loading bay at the port
 /// drives the truck road round to it first: for `QUAY_DRIVE_MINUTES` it is
 /// "driving the truck road" and the carrier leaves it alone; then the box
@@ -895,4 +950,92 @@ fn a_ferry_sails_on_when_the_other_terminal_is_on_another_water() {
         w.tick(&mut minds);
     }
     assert!(w.ports.ports[mine].sailings > 1 && w.ports.ships.values().any(|s| s.port == a && s.remote.is_some()), "out of town instead: {} sailings", w.ports.ports[mine].sailings);
+}
+
+/// [r46-boats] The boats of a terminal look like its district, a line between
+/// two like its first terminal's at both ends, a run off the map like its
+/// own; the card's pick goes before the district's and is saved with the
+/// dock.
+#[test]
+fn a_lines_boats_look_like_its_first_terminals_district_or_what_its_card_says() {
+    use crate::livery::Livery;
+    let (mut w, a, b) = two_terminals();
+    let (ca, cb) = (w.ports.port_of(a).unwrap().center, w.ports.port_of(b).unwrap().center);
+    let net = w.water_net();
+    let line = net.lines.iter().find(|l| l.serves(a) && l.serves(b)).expect("a line across");
+    let (first, other) = (line.from, if line.from == a { b } else { a });
+    assert_eq!((w.ports.first_of(a, b), w.ports.first_of(b, a)), (first, first), "the line's first terminal, whichever end asks");
+    let boat = |from: BuildingId, to: Option<BuildingId>| {
+        Ship { kind: ShipKind::Ferry, path: vec![Vec2::ZERO, Vec2::X], berth_s: 1.0, s: 0.0, prev_s: 0.0, speed: 1.0, dwell: 0, port: from, to, cargo: Vec::new(), passengers: 0, docked: false, color: 0, remote: None, home: false, quay: None, boxes_in: 0, boxes_out: 0, cars: 0, riders: Vec::new(), home_quay: None, clear: Default::default() }
+    };
+    let (out, back, away) = (boat(first, Some(other)), boat(other, Some(first)), boat(other, None));
+    assert_eq!(w.ship_livery(&out), Livery::Plain, "no district");
+    // Kowloon on one bank, Empire on the other.
+    let (cf, co) = if first == a { (ca, cb) } else { (cb, ca) };
+    for (at, spec) in [(cf, crate::districts::ResidentialSpec::Kowloon), (co, crate::districts::ResidentialSpec::Empire)] {
+        let id = w.create_district(None).unwrap();
+        w.paint_district_circle(at, 30.0, id).unwrap();
+        w.districts.get_mut(id).unwrap().residential = Some(spec);
+    }
+    let looks = |w: &World| [&out, &back, &away].map(|s| w.ship_livery(s));
+    assert_eq!(looks(&w), [Livery::Kowloon, Livery::Kowloon, Livery::Empire]);
+    assert_eq!((w.dock_livery(first), w.dock_livery(other)), (Livery::Kowloon, Livery::Empire));
+    // The card: the other terminal's pick is for its own runs only.
+    let saved = |w: &World| ron::to_string(&w.ports).unwrap();
+    assert!(!saved(&w).contains("livery"), "nothing is saved until something is picked");
+    assert_eq!(w.set_dock_livery(other, Some(Livery::Glass)), Ok(Livery::Glass));
+    assert_eq!(looks(&w), [Livery::Kowloon, Livery::Kowloon, Livery::Glass]);
+    assert_eq!(w.set_dock_livery(first, Some(Livery::Steam)), Ok(Livery::Steam));
+    assert_eq!(looks(&w), [Livery::Steam, Livery::Steam, Livery::Glass]);
+    let again: crate::ports::Ports = ron::from_str(&saved(&w)).unwrap();
+    assert_eq!(again.port_of(first).unwrap().livery, Some(Livery::Steam));
+    assert_eq!(w.set_dock_livery(first, None), Ok(Livery::Kowloon), "like the district again");
+}
+
+/// [r46-boats] A ferry is at a pier only while it lies still beside it: not
+/// on its way back, though it has "docked" by then.
+#[test]
+fn a_ferry_is_at_a_pier_only_while_it_lies_there() {
+    let (mut w, a, b) = two_terminals();
+    w.clock = SimClock::starting_at(1, 10, 0);
+    let mut minds = IdleMind;
+    let (mut called, mut sailing_back) = (std::collections::BTreeSet::new(), 0);
+    for _ in 0..360 {
+        w.tick(&mut minds);
+        for s in w.ports.ships.values() {
+            let Some(at) = s.at_pier() else {
+                sailing_back += (s.docked && s.to.is_some()) as u32;
+                continue;
+            };
+            called.insert((at, s.docked));
+            let [root, tip] = w.ports.port_of(at).unwrap().pier;
+            let off = crate::geom::project_on_segment(s.drawn(1.0).0, root, tip).1.distance(s.drawn(1.0).0);
+            assert!(s.s == s.prev_s && off < 25.0, "said to be at a pier {off:.0} m away");
+        }
+    }
+    assert!([a, b].iter().all(|x| called.iter().any(|(y, _)| x == y)) && called.iter().any(|(_, docked)| *docked), "{called:?}");
+    assert!(sailing_back > 0, "none seen on its way back");
+}
+
+/// [r46-tables] On a narrow river, too, a ferry lies at its place at either pier, and
+/// goes over from the one to the other without a jump.
+#[test]
+fn a_ferry_lies_at_both_its_piers_on_a_narrow_river() {
+    use crate::ports::Quay;
+    for wide in [30.0f32, 55.0, 150.0, 400.0] {
+        let quay = |x: f32, y: f32, out: f32| Quay { at: Vec2::new(x, y), dir: Vec2::new(0.0, out), lane: 20.0 };
+        let (here, there) = (quay(8.0, 0.0, 1.0), quay(-8.0, wide, -1.0));
+        let path = vec![Vec2::ZERO, Vec2::new(0.0, wide), Vec2::ZERO];
+        let ship = Ship { kind: ShipKind::Ferry, berth_s: wide, path, s: 0.0, prev_s: 0.0, speed: 1.0, dwell: 0, port: Default::default(), to: None, cargo: Vec::new(), passengers: 0, docked: false, color: 0, remote: None, home: false, quay: Some(there), boxes_in: 0, boxes_out: 0, cars: 0, riders: Vec::new(), home_quay: Some(here), clear: Default::default() };
+        for (s, q) in [(0.0, here), (wide, there), (2.0 * wide, here)] {
+            let (at, dir) = ship.pose_at(s);
+            assert!(at.distance(q.at) < 0.01 && dir.dot(q.dir) > 0.999, "{wide} m wide, at {s}: {at:?} {dir:?}, its place is {q:?}");
+        }
+        let mut last = ship.pose_at(0.0).0;
+        for k in 0..=(8.0 * wide) as usize {
+            let at = ship.pose_at(k as f32 * 0.25).0;
+            assert!(at.distance(last) < 1.5, "{wide} m wide, {} m on its way: from {last:?} to {at:?}", k as f32 * 0.25);
+            last = at;
+        }
+    }
 }

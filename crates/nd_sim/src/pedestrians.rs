@@ -33,17 +33,18 @@ pub const CAUTIOUS: f32 = 0.65;
 /// The old and children never jaywalk either.
 pub const OLD: u8 = 65;
 pub const CHILD: u8 = 13;
-/// Space people keep around themselves on a pavement, metres; in a crowd
-/// (more than `CROWD` others within a few metres) they stand closer.
+/// Space people keep around themselves on a sidewalk, meters: they come
+/// nearer only where there is no other room (`standing::Room::way_past`).
 pub const PERSONAL_SPACE: f32 = 0.75;
-pub const CROWD_SPACE: f32 = 0.5;
-pub const CROWD: usize = 8;
 /// The most people step aside to pass someone, metres.
 pub const SIDESTEP_MAX: f32 = 1.2;
 /// [emergency] Where people like to walk, right of the centre line, spread
 /// wide (wider than the old 0.35-0.75 m keep-right band) so a crowd walks
 /// abreast rather than in single file; scaled up on wide paths and plazas.
 pub const KEEP_SPREAD: (f32, f32) = (-0.2, 1.05);
+/// [r45-crowd] People who walk somewhere together go this far apart side by
+/// side, meters.
+pub const TOGETHER: f32 = 0.8;
 /// Walking pace as a share of the standard, by person.
 pub const PACE: (f32, f32) = (0.86, 1.14);
 
@@ -84,8 +85,6 @@ pub fn age_pace(age: u8) -> f32 {
 pub const OPEN_ROOM: f32 = 2.6;
 /// Room kept from the kerb and the building line on a pavement.
 pub const KERB_MARGIN: f32 = 0.35;
-/// In a crush, people spill this far beyond the path's usual width.
-pub const CRUSH_SPILL: f32 = 0.9;
 /// [r27-crossings] The crossing rule's constants (gaps, patience, the
 /// stuck walker's ticks) and `gap_needed` are in `crate::crossing_rule`,
 /// shared by walkers and riders.
@@ -136,6 +135,9 @@ pub struct Walker {
     pub side: f32,
     /// Where they like to walk, right of the centre line.
     pub keep: f32,
+    /// [r45-crowd] Side by side with others (`World::walk_together`): their
+    /// place to the right of the group's middle, and half its width, meters.
+    pub abreast: (f32, f32),
     /// On the crossing of the leg that ends at this path index.
     pub crossing: Option<(u32, usize)>,
     /// Waiting at the kerb for that crossing since this tick.
@@ -151,6 +153,10 @@ pub struct Walker {
     /// (m, - left, + right), and the leg it was found for.
     pub room: (f32, f32),
     pub room_leg: usize,
+    /// [r45-crowd] That leg runs along the ground (`World::leg_at_grade`); and
+    /// how far over it they are (`World::level_over_ground`).
+    pub level: bool,
+    pub over: f32,
     /// [r27-walkjam] The crossing (index + 1; 0 none) this walk has already
     /// tried to plan round after standing at it too long (`WALK_STUCK`), so
     /// it is tried once.
@@ -161,7 +167,7 @@ impl Default for Walker {
     /// A walker with no state yet: the path key and the room are worked
     /// out afresh (`usize::MAX`), at the standard pace.
     fn default() -> Self {
-        Walker { key: (usize::MAX, 0, 0), base: Vec2::ZERO, side: 0.0, keep: 0.0, crossing: None, waiting: None, against: false, caution: 0.5, hedonism: 0.5, pace: 1.0, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX, tried: 0 }
+        Walker { key: (usize::MAX, 0, 0), base: Vec2::ZERO, side: 0.0, keep: 0.0, abreast: (0.0, 0.0), crossing: None, waiting: None, against: false, caution: 0.5, hedonism: 0.5, pace: 1.0, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX, level: false, over: 0.0, tried: 0 }
     }
 }
 
@@ -170,7 +176,25 @@ impl Default for Walker {
 pub const RIDER_CORE_STOP: u32 = 1 << 31;
 
 /// [fourth fix pass] Labels of `Pedestrians::rider_wait_why`, in its order.
-pub const RIDER_WAIT_WHY: [&str; 8] = ["red at a crosswalk", "red at a core edge", "room past the junction (crosswalk)", "room or a stop inside (core edge)", "giving way to walkers", "crossing as a walker", "two-stage turn box", "gap at an unlit arm"];
+pub const RIDER_WAIT_WHY: [&str; 9] = ["red at a crosswalk", "red at a core edge", "room past the junction (crosswalk)", "room or a stop inside (core edge)", "giving way to walkers", "crossing as a walker", "two-stage turn box", "gap at an unlit arm", "letting a driver turn right"];
+
+/// [r45-crowd] What a leg of a ride is like.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RideLeg {
+    /// Along the ground, with no other way over or under it
+    /// (`World::leg_is_plain`).
+    pub plain: bool,
+    /// Along the ground, whatever else there is near (`World::leg_at_grade`).
+    pub level: bool,
+    /// Along the walkers' way (`World::leg_on_walk_graph`): one of them, and
+    /// the bike walked where it goes up a footbridge or over a crosswalk
+    /// (`World::wheels_over`).
+    pub walked: bool,
+    /// The street whose parked cars it runs beside
+    /// (`World::beside_parked_cars`): there they ride one behind the other.
+    pub parked: Option<crate::roads::SegmentId>,
+}
 
 /// [cyclists] A cyclist's state at the crossings (`world/riders.rs`).
 /// Saved, so every field defaults.
@@ -215,6 +239,9 @@ pub struct Rider {
     /// just reached the line (and for riders far back, who could not use the
     /// room they were let into).
     pub line_since: u64,
+    /// [r45-crowd] Ticks lost in the queue they are in.
+    #[serde(default)]
+    pub lost: f32,
     /// [r29-cycling] Waiting at its own stop line for room past a junction
     /// (don't block the box): the junction's node and the street of the
     /// way out (`World::claim_room`). Riders waiting there go in before
@@ -234,11 +261,27 @@ pub struct Rider {
     /// the walkers (`World::dismount_across`) up to this point, where it gets
     /// back on (None: riding).
     pub afoot: Option<Vec2>,
+    /// [r45-crowd] What the leg they are on is like (`World::ride_leg`), and
+    /// how far over the ground they are (as `Walker::over`).
+    pub leg: RideLeg,
+    pub over: f32,
+    /// The ends of that leg and the city it was looked up in (`Feet::city`),
+    /// and where `over` was: while they are there, neither is looked up again.
+    #[serde(skip)]
+    pub leg_of: ([Vec2; 2], u64),
+    #[serde(skip)]
+    pub over_at: Vec2,
+    /// [r45-crowd] On the walkers' way, over a footbridge or beside a road
+    /// with no room in it, as one of them: how far to the right of the line of
+    /// their way, meters (None: in the road, in a place abreast). And how far
+    /// they were a tick ago (`World::wheels_beside`).
+    pub on_foot: Option<f32>,
+    pub was_beside: f32,
 }
 
 impl Default for Rider {
     fn default() -> Self {
-        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, line_since: 0, box_wait: None, box_rank: 0, afoot: None }
+        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, line_since: 0, lost: 0.0, box_wait: None, box_rank: 0, afoot: None, leg: RideLeg::default(), over: 0.0, leg_of: ([Vec2::NAN; 2], 0), over_at: Vec2::NAN, on_foot: None, was_beside: 0.0 }
     }
 }
 
@@ -332,6 +375,24 @@ pub struct Pedestrians {
     /// Walkers standing at a kerb waiting to cross, last tick.
     #[serde(skip)]
     pub waiting_now: u32,
+    /// [r45-crowd] Who takes up which spot of ground this tick, and the
+    /// places of the spots people wait at (`world/standing.rs`): both found
+    /// again from where everybody is and what the city is.
+    #[serde(skip)]
+    pub room: crate::standing::Room,
+    #[serde(skip)]
+    pub(crate) places: crate::world::standing::Places,
+    /// [r45-crowd] Walkers who found a corner full and went over by another
+    /// crossing, and walkers' ticks ended with no room but inside someone,
+    /// ever since the game started or loaded.
+    #[serde(skip)]
+    pub full_corner_total: u64,
+    #[serde(skip)]
+    pub squeezed_total: u64,
+    /// [r45-crowd] Riders' ticks ended short of where they would have ridden,
+    /// for want of room there.
+    #[serde(skip)]
+    pub bikes_kept_back_total: u64,
     /// Walkers' state on the pavement (side, crossing, waiting), saved so
     /// a game loaded mid-walk carries on exactly (REVIEW2 L7); keyed in
     /// order so the save is the same every time.
@@ -380,6 +441,13 @@ pub struct Pedestrians {
     /// `cores` by `CORE_CELL` grid cell of the middle.
     #[serde(skip)]
     pub core_grid: crate::hash::FastMap<(i32, i32), Vec<u32>>,
+    /// [r45-crowd] Each junction's box, by node (`World::junction_box`): its
+    /// middle, how far out, and whether it is a core, with no crosswalk.
+    /// Rebuilt with `cores`; and `boxes` by where they are.
+    #[serde(skip)]
+    pub boxes: Vec<(crate::roads::NodeId, Vec2, f32, bool)>,
+    #[serde(skip)]
+    pub box_grid: crate::geom::Grid,
     /// [r29-cycling] The safety nets of don't-block-the-box, ever: riders
     /// let in with no room after `BOX_RING_TICKS` because the far side had
     /// stood as long (a ring of queues), and after `BOX_STARVE_TICKS`
@@ -402,7 +470,7 @@ pub struct Pedestrians {
     /// [fourth fix pass] Rider-ticks waiting at a stop, by why
     /// (`RIDER_WAIT_WHY`), ever since the game started or loaded. Not saved.
     #[serde(skip)]
-    pub rider_wait_why: [u64; 8],
+    pub rider_wait_why: [u64; RIDER_WAIT_WHY.len()],
     /// [third fix pass] What a stop at each junction costs a rider, for the
     /// ride's route (`World::bike_route`): by node, the smoothed wait (ticks)
     /// of the riders who stopped there and the tick it was last updated

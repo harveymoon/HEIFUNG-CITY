@@ -162,29 +162,34 @@ fn raising_the_whole_road_leaves_the_points_on_roads_alone() {
 }
 
 /// [r19-flags] Flag 32 (Nguyen Street): a straight street drawn with a
-/// right-angle bend on open ground is laid with the bend rounded (its
-/// ends where clicked); with Hard corners on it is laid as clicked.
+/// right-angle bend on open ground is laid with the bend rounded, its
+/// ends where clicked. [r46-bends] One that would turn back on itself is not
+/// laid, and its points are kept.
 #[test]
-fn a_straight_street_rounds_its_sharp_bend_unless_kept_hard() {
-    for hard in [false, true] {
-        let mut sim = ramp_town();
-        let mut t = tools_at(0.0);
-        t.hard_corners = hard;
-        for (x, y) in [(-260.0, 30.0), (-160.0, 30.0), (-160.0, 100.0)] {
+fn a_straight_street_rounds_its_sharp_bend() {
+    let mut sim = ramp_town();
+    let mut t = tools_at(0.0);
+    for (x, y) in [(-260.0, 30.0), (-160.0, 30.0), (-160.0, 100.0)] {
+        click(&mut t, &sim, x, y);
+    }
+    super::road::finish_road(&mut sim, &mut t);
+    assert!(t.status.contains("added to project"), "{}", t.status);
+    let pts = sim.world.effective_plan().gestures.values().find_map(|g| match g {
+        Gesture::Road { points, .. } if points[0].distance(SVec2::new(-260.0, 30.0)) < 0.5 => Some(points.clone()),
+        _ => None,
+    });
+    let pts = pts.expect("the street was laid");
+    assert_eq!(*pts.last().unwrap(), SVec2::new(-160.0, 100.0), "its end where clicked");
+    assert!(pts.len() > 4 && pts.iter().all(|p| p.distance(SVec2::new(-160.0, 30.0)) > 4.0), "the bend rounded: {pts:?}");
+    let before = sim.world.effective_plan().gestures.len();
+    for (out, back, why) in [(220.0, 66.0, "it turns too sharply"), (260.0, 62.0, "it runs into itself")] {
+        t.points.clear();
+        t.point_levels.clear();
+        for (x, y) in [(200.0, 60.0), (out, 60.0), (200.0, back)] {
             click(&mut t, &sim, x, y);
         }
         super::road::finish_road(&mut sim, &mut t);
-        assert!(t.status.contains("added to project"), "{}", t.status);
-        let pts = sim.world.effective_plan().gestures.values().find_map(|g| match g {
-            Gesture::Road { points, .. } if points[0].distance(SVec2::new(-260.0, 30.0)) < 0.5 => Some(points.clone()),
-            _ => None,
-        });
-        let pts = pts.expect("the street was laid");
-        assert_eq!(*pts.last().unwrap(), SVec2::new(-160.0, 100.0), "its end where clicked");
-        if hard {
-            assert_eq!(pts.len(), 3, "kept as clicked: {pts:?}");
-        } else {
-            assert!(pts.len() > 4 && pts.iter().all(|p| p.distance(SVec2::new(-160.0, 30.0)) > 4.0), "the bend rounded: {pts:?}");
-        }
+        assert!(t.status.starts_with(&format!("Not added: {why}")) && t.status.contains("points are kept") && !t.status.contains("slope"), "{}", t.status);
+        assert_eq!((t.points.len(), sim.world.effective_plan().gestures.len()), (3, before));
     }
 }

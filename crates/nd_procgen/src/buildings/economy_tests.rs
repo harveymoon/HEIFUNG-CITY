@@ -185,43 +185,6 @@ fn opened_businesses_are_named_in_their_look() {
     }
 }
 
-/// Boat meshes: something for every kind, sound, and the right size.
-#[test]
-fn boat_meshes_are_sound() {
-    use crate::terrain::{boat_mesh, boat_size, ship_mesh};
-    let pal = Palette::default();
-    for kind in [ShipKind::Freighter, ShipKind::Ferry, ShipKind::FishingBoat, ShipKind::Yacht, ShipKind::Sailboat] {
-        let m = boat_mesh(kind, &pal);
-        assert!(m.indices.len() >= 36, "{kind:?} is empty");
-        assert!(m.positions.iter().flatten().all(|v| v.is_finite()));
-        assert!(m.normals.iter().flatten().all(|v| v.is_finite()));
-        assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
-        let (len, _) = boat_size(kind);
-        let reach = m.positions.iter().map(|p| p[0].abs()).fold(0.0, f32::max);
-        assert!(reach <= len * 0.5 + 1.5, "{kind:?} reaches {reach} m for a {len} m boat");
-        assert!(m.indices.len() / 3 < 3000, "{kind:?} is heavy");
-    }
-    assert_eq!(boat_mesh(ShipKind::Freighter, &pal).indices, ship_mesh(true, &pal).indices);
-    assert_eq!(boat_mesh(ShipKind::Ferry, &pal).indices, ship_mesh(false, &pal).indices);
-}
-
-/// [r19-flagsR] (FL12) The ferry's close-up dressing is sound, stays on and
-/// around its hull (no bits off in the water or the sky), and affordable.
-#[test]
-fn the_ferry_close_up_dressing_fits_its_hull() {
-    let pal = Palette::default();
-    let m = crate::terrain::ferry_detail_mesh(&pal);
-    assert!(m.positions.iter().flatten().all(|v| v.is_finite()));
-    assert!(m.normals.iter().flatten().all(|v| v.is_finite()));
-    assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
-    let (len, beam) = crate::terrain::boat_size(ShipKind::Ferry);
-    for p in &m.positions {
-        assert!(p[0].abs() <= len * 0.5 + 1.2 && p[2].abs() <= beam * 0.5 + 0.3 && p[1] > -0.5 && p[1] < 11.0, "a bit off the ferry at {p:?}");
-    }
-    let tris = m.indices.len() / 3;
-    assert!(tris > 300 && tris < 2500, "ferry dressing {tris} triangles");
-}
-
 /// Marinas and fishing ports on a river bank: drawn in their land style,
 /// with boats moored on the water side.
 #[test]

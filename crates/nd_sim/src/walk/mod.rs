@@ -23,14 +23,18 @@ use slotmap::SlotMap;
 use std::collections::{BinaryHeap, HashMap};
 
 mod build;
+mod decks;
+mod floors;
 mod footbridge;
 mod grounds;
 mod route;
 mod setbacks;
 
 pub use build::*;
+pub use decks::DeckPlan;
 pub(crate) use route::verify_routes;
-pub use route::{WaysFrom, USUAL_DETOUR};
+pub use route::{Manner, WaysFrom, USUAL_DETOUR};
+pub use floors::*;
 pub use footbridge::*;
 pub use grounds::*;
 pub use setbacks::*;
@@ -70,6 +74,9 @@ pub const CROSSWALK_HALF: f32 = 1.2;
 /// arm (`nd_procgen::street`): the nose of a sharp fork is rounded tightly
 /// rather than over tens of metres.
 pub const CORNER_TANGENT_MAX: f32 = 4.0;
+/// [r46-fix] How far the way around a corner may cut over what is beside the
+/// sidewalks' paving, m (`WalkGraph::sidewalk_corner`).
+const OFF_PAVING: f32 = 0.3;
 /// [r27-crossings] An older save's runs of street longer than this had
 /// automatic mid-block zebras, about one every `MIDBLOCK_EVERY` metres
 /// (`legacy_midblock_crossings`, used only to take them away).
@@ -183,6 +190,25 @@ pub struct WalkNode {
     /// stands on when that is not the ground (`World::node_base`). None for
     /// a lot's own walks and in a tunnel.
     pub on: Option<(SegmentId, f32)>,
+    /// [r45-crowd] On a street's sidewalk: which side of that street, from its
+    /// `a` end to its `b` end.
+    pub side: Option<Hand>,
+}
+
+/// [r45-crowd] A side of the street, for whoever walks along it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Hand {
+    Right,
+    Left,
+}
+
+impl Hand {
+    fn other(self) -> Self {
+        match self {
+            Hand::Right => Hand::Left,
+            Hand::Left => Hand::Right,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -335,6 +361,11 @@ pub struct WalkGraph {
     pub unbuilt_footbridges: Vec<Vec2>,
     /// [tools] Level of each raised node by its exact position.
     raised_at: crate::hash::PosMap<(u32, u32), f32>,
+    /// [r45-crowd] How high the footbridges' decks and steps are
+    /// (`World::lay_walk_floors`, once the graph is the city's).
+    pub floors: BridgeFloors,
+    /// And the steps down to the beaches.
+    pub steps: GroundSteps,
     /// [r4-metroloop] The footprint of every deck (`WalkNode::deck`): the
     /// way's ends, their levels and how far out from its centre line the
     /// deck and its pavements reach. Under or on it, a point may be up on

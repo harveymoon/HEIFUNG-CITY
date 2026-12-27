@@ -184,13 +184,15 @@ fn bench_wall_runs(world: &World, holds: &[Option<Hold>], probe: &crate::lot_gro
             let mut run: Vec<WallPiece> = Vec::new();
             for k in 0..steps {
                 let lone = steps >= 3 && k > 0 && k + 1 < steps && side_pieces[k].is_some() && side_pieces[k - 1].is_none() && side_pieces[k + 1].is_none();
-                match &side_pieces[k] {
-                    Some(p) if !lone => run.push(p.clone()),
-                    _ => {
-                        if !run.is_empty() {
-                            runs.push(std::mem::take(&mut run));
-                        }
+                let parts = side_pieces[k].as_ref().filter(|_| !lone).map_or_else(Vec::new, |p| open_at_steps(world, p));
+                if parts.is_empty() && !run.is_empty() {
+                    runs.push(std::mem::take(&mut run));
+                }
+                for p in parts {
+                    if run.last().is_some_and(|l| l.b.distance(p.a) > 0.01) {
+                        runs.push(std::mem::take(&mut run));
                     }
+                    run.push(p);
                 }
             }
             if !run.is_empty() {
@@ -199,6 +201,44 @@ fn bench_wall_runs(world: &World, holds: &[Option<Hold>], probe: &crate::lot_gro
         }
     }
     runs
+}
+
+/// [r46-fix] What is left of a piece of guard wall where steps go down from
+/// the sidewalk to a beach (`WalkGraph::steps`): it is open there, as wide as
+/// they are. (It ran on across their top, and everybody who came to the beach
+/// or left it went through the concrete. Harvey, 2026-12-25: "a biker halfway
+/// thru a wall".)
+fn open_at_steps(world: &World, p: &WallPiece) -> Vec<WallPiece> {
+    let len = p.a.distance(p.b);
+    let along = (p.b - p.a) / len.max(1e-3);
+    let mut parts: Vec<(f32, f32)> = vec![(0.0, len)];
+    for (_, f) in world.walk.steps.all() {
+        let (rel, down) = (f.a - p.a, (f.b - f.a).normalize_or_zero());
+        // (From the line they start at to where the wall ends they go through it.)
+        if down.dot(p.out) < 0.7 || !(-1.0..p.back).contains(&rel.dot(p.out)) {
+            continue;
+        }
+        let lean = down.dot(along) / down.dot(p.out);
+        let at = rel.dot(along) + lean * (0.5 * p.back - rel.dot(p.out));
+        let half = nd_sim::walk::BEACH_STEPS_HALF * lean.hypot(1.0) + 0.5 * p.back * lean.abs();
+        parts = parts.iter().flat_map(|&(a, b)| [(a, b.min(at - half)), (a.max(at + half), b)]).filter(|(a, b)| b - a > 0.05).collect();
+    }
+    let at = |(x, y): (f32, f32), k: f32| x + (y - x) * k;
+    let cut = |(s, t): (f32, f32)| {
+        let (j, k) = (s / len.max(1e-3), t / len.max(1e-3));
+        let (foot, top) = ((p.foot_a, p.foot_b), (p.top_a, p.top_b));
+        WallPiece {
+            a: p.a.lerp(p.b, j),
+            b: p.a.lerp(p.b, k),
+            foot_a: at(foot, j),
+            foot_b: at(foot, k),
+            top_a: at(top, j),
+            top_b: at(top, k),
+            outer_foot: p.outer_foot.map(|o| (at(o, j), at(o, k))),
+            ..p.clone()
+        }
+    };
+    parts.into_iter().map(cut).collect()
 }
 
 /// [r27-junctionlook] Whether held way `sid` is cut out of the ground mesh
@@ -614,7 +654,8 @@ fn held_edge(world: &World, holds: &[Option<Hold>], probe: &crate::lot_ground::T
             let along = (q - a).dot(dir);
             let r = world.road_height(sid, (along / len).clamp(0.0, 1.0));
             let g = probe.height(q + out * 0.02);
-            let gb = probe.height(q + out * (HELD_COPING + 0.05));
+            let back = q + out * (HELD_COPING + 0.05);
+            let gb = probe.lot_floor_at(back, None).unwrap_or(f32::MAX).min(probe.height(back));
             // (A way on a deck or a hillside far above is not in its way.)
             let top = (g + 0.15).max(r + parapet);
             // Nor is the way it bends into: its paving reaches the face at the
@@ -787,19 +828,19 @@ pub fn earthwork_walls(world: &World, probe: &crate::lot_ground::TerrainProbe, g
                     skirt(m, s, out);
                 }
                 for run in &e.runs {
-                    draw_run(m, run, wall, coping, true);
+                    draw_run(m, run, wall, coping);
                 }
             }
         }
     }
     for run in bench_wall_runs(world, &holds, probe, false) {
-        draw_run(m, &run, wall, coping, false);
+        draw_run(m, &run, wall, coping);
     }
 }
 
 /// [r27-junctionlook] A held way's wall run: each piece's face, coping
 /// and back face, and an end face closing the wall where the run stops.
-fn draw_run(m: &mut crate::mesh::MeshData, run: &[WallPiece], wall: [f32; 4], coping: [f32; 4], ends: bool) {
+fn draw_run(m: &mut crate::mesh::MeshData, run: &[WallPiece], wall: [f32; 4], coping: [f32; 4]) {
     let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
     for p in run {
         let out = Vec3::new(p.out.x, 0.0, p.out.y);
@@ -811,9 +852,6 @@ fn draw_run(m: &mut crate::mesh::MeshData, run: &[WallPiece], wall: [f32; 4], co
                 m.quad_facing([v(ca, fa), v(cb, fb), v(cb, p.top_b), v(ca, p.top_a)], out, wall);
             }
         }
-    }
-    if !ends {
-        return;
     }
     if let (Some(f), Some(l)) = (run.first(), run.last()) {
         for (p, top, foot, along) in [(f.a, f.top_a, f.foot_a.min(f.outer_foot.map_or(f.foot_a, |o| o.0)), (f.a - f.b).normalize_or_zero()), (l.b, l.top_b, l.foot_b.min(l.outer_foot.map_or(l.foot_b, |o| o.1)), (l.b - l.a).normalize_or_zero())] {

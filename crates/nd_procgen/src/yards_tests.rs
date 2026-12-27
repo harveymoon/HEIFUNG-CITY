@@ -52,7 +52,7 @@ fn local(l: &Lot, p: Vec3) -> Vec2 {
 fn free_ground_is_found_round_a_house_and_never_in_it() {
     let l = a_lot();
     let (v0, v1) = (6.0, (l.depth() - 7.0).min(16.0));
-    let s = spots(&house(&l, v0, v1), &l, false, 7);
+    let s = spots(&house(&l, v0, v1), &l, false, 7, &[]);
     assert!(!s.step.is_empty() && !s.front.is_empty() && !s.yard.is_empty(), "{s:?}");
     for p in s.all() {
         let q = local(&l, p.at);
@@ -70,7 +70,7 @@ fn free_ground_is_found_round_a_house_and_never_in_it() {
     let street = l.front_dir.normalize();
     assert!(s.step.iter().all(|p| Vec2::from_angle(p.yaw).dot(street) > 0.99));
     // The same house, the same spots; raised by the pad.
-    let mut again = spots(&house(&l, v0, v1), &l, false, 7);
+    let mut again = spots(&house(&l, v0, v1), &l, false, 7, &[]);
     assert_eq!(again, s);
     again.raise(4.0, |_| 3.0);
     assert!(again.all().all(|p| p.at.y == 4.0));
@@ -84,7 +84,7 @@ fn yard_things_stay_near_the_house() {
     let l = a_lot();
     let (v0, v1) = (4.0, 9.0);
     assert!(l.depth() > v1 + YARD_REACH + 6.0, "a deep lot: {}", l.depth());
-    let s = spots(&house(&l, v0, v1), &l, false, 7);
+    let s = spots(&house(&l, v0, v1), &l, false, 7, &[]);
     assert!(!s.yard.is_empty(), "{s:?}");
     for p in &s.yard {
         let q = local(&l, p.at);
@@ -95,7 +95,7 @@ fn yard_things_stay_near_the_house() {
 #[test]
 fn a_house_at_the_street_puts_its_step_on_the_pavement() {
     let l = a_lot();
-    let s = spots(&house(&l, 0.2, 10.0), &l, false, 3);
+    let s = spots(&house(&l, 0.2, 10.0), &l, false, 3, &[]);
     let pav: Vec<&Spot> = s.step.iter().filter(|p| p.pavement).collect();
     assert!(!pav.is_empty(), "{s:?}");
     for p in pav {
@@ -105,6 +105,30 @@ fn a_house_at_the_street_puts_its_step_on_the_pavement() {
     assert!(s.front.is_empty(), "no front garden");
 }
 
+/// [r46-estates] Nothing a home puts out stands on a way over its lot, an
+/// estate's drive in from the gate (bikes stood across the opening), nor on
+/// the sidewalk where the way comes out.
+#[test]
+fn the_ways_over_a_lot_are_kept_free() {
+    let l = a_lot();
+    let (c0, u, v) = frame(&l);
+    // Down the middle of the lot, where the door is, through a house set back
+    // from the street and one built at it.
+    let x = l.width() * 0.5;
+    let way = LevelWay { ends: [c0 + u * x, c0 + u * x + v * l.depth()], half: 1.5 };
+    for (v0, v1) in [(6.0, (l.depth() - 7.0).min(16.0)), (0.2, 10.0)] {
+        let on_it = |ways: &[LevelWay]| {
+            let s = spots(&house(&l, v0, v1), &l, false, 7, ways);
+            // (A thing takes up the free room around its spot.)
+            let on = s.all().filter(|p| (local(&l, p.at).x - x).abs() < way.half + p.room).count();
+            (on, s.step.len())
+        };
+        let ((free, _), (kept, step)) = (on_it(&[]), on_it(&[way]));
+        assert!(free > 0, "a house {v0} m back: nobody would stand there anyway");
+        assert!(kept == 0 && step > 0, "a house {v0} m back: {kept} spots on the way, {step} by the wall");
+    }
+}
+
 #[test]
 fn a_blocks_windows_are_its_street_side_ones() {
     let l = a_lot();
@@ -112,7 +136,7 @@ fn a_blocks_windows_are_its_street_side_ones() {
     let mut found = 0;
     for seed in 0..6u64 {
         let g = generate_building(&l, LandUse::Residential, 6, Tier::Low, 0.9, 40 + seed, &BuildingRules::default(), &Palette::default(), &extras);
-        let s = spots(&g, &l, true, seed);
+        let s = spots(&g, &l, true, seed, &[]);
         found += !s.windows.is_empty() as usize;
         for w in &s.windows {
             assert!(Vec2::from_angle(w.yaw).dot(l.front_dir.normalize()) > 0.3, "faces the street");
@@ -131,7 +155,7 @@ fn owners(n: usize) -> Vec<CitizenId> {
 #[test]
 fn placing_is_deterministic_and_a_click_finds_the_owner() {
     let l = a_lot();
-    let s = spots(&house(&l, 6.0, (l.depth() - 7.0).min(16.0)), &l, false, 11);
+    let s = spots(&house(&l, 6.0, (l.depth() - 7.0).min(16.0)), &l, false, 11, &[]);
     let who = owners(5);
     let hh = nd_sim::citizens::HouseholdId::default();
     let wish = |kind, owner, place, seed| Wish { kind, owner, household: hh, flat: 0, place, seed };
@@ -224,7 +248,21 @@ fn every_thing_is_drawn_small_and_believable() {
     let g = prop_geometry(PropKind::Bike, 0);
     let ys: Vec<f32> = g.iter().flat_map(|(_, m)| m.positions.iter().map(|p| p[1])).collect();
     let top = ys.iter().copied().fold(0.0, f32::max);
-    assert!((0.9..1.15).contains(&top), "bike height {top}");
+    assert!((0.9..1.2).contains(&top), "bike height {top}");
+    // [r45-polish] It is the one its rider rides (its tires round), and it
+    // leans on the wall by its handlebar, not through it.
+    for v in 0..variants(PropKind::Bike) {
+        let g = prop_geometry(PropKind::Bike, v);
+        let ps: Vec<Vec3> = g.iter().flat_map(|(_, m)| m.positions.iter().map(|p| Vec3::from(*p))).collect();
+        let wall = ps.iter().fold(f32::MAX, |x, p| x.min(p.x));
+        assert!((0.0..0.03).contains(&wall), "{v}: {wall} m from the wall");
+        let upright: Vec<Vec3> = ps.iter().map(|p| Mat3::from_rotation_z(-0.16) * *p).collect();
+        let foot = upright.iter().fold(f32::MAX, |y, p| y.min(p.y));
+        let mut turns: Vec<i32> = upright.iter().map(|p| (p.z - 0.53, p.y - foot - 0.34)).filter(|(z, y)| (z.hypot(*y) - 0.34).abs() < 1.5e-3).map(|(z, y)| (y.atan2(z) * 100.0).round() as i32).collect();
+        turns.sort_unstable();
+        turns.dedup();
+        assert!(turns.len() >= 20, "{v}: a tire of {} corners", turns.len());
+    }
 }
 
 /// [r13-detail] A household's washing goes on the building style's own

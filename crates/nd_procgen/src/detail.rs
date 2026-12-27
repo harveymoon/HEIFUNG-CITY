@@ -17,10 +17,11 @@
 //!   upper window reveals).
 //!
 //! Every band fades out over its last [`FADE_FROM`] .. 100 % (a Bevy
-//! `VisibilityRange`). The household layer is also not placed at all past
-//! [`CLOSE_REACH`] along the ground, or when the eye is more than
-//! [`CLOSE_EYE`] over it. Nothing else may keep a private fade: a new
-//! detail pass picks a band here.
+//! `VisibilityRange`), measured from the middle of each piece of a layer
+//! (`nd_app`'s `mesh_util::detail_pieces`). The household layer is also not
+//! placed at all past [`CLOSE_REACH`] along the ground, or when the eye is
+//! more than [`CLOSE_EYE`] over it. Nothing else may keep a private fade: a
+//! new detail pass picks a band here.
 
 use crate::surface::Lod;
 

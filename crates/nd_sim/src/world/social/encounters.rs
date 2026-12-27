@@ -3,21 +3,76 @@
 
 use super::*;
 
+/// [r45-crowd] People who set off together stand this near each other, and
+/// those further apart than this on the way go on by themselves, meters.
+const SAME_DOOR: f32 = 3.0;
+const LOST_SIGHT: f32 = 30.0;
+
 impl World {
     /// The citizen's people (empty when they know nobody).
     pub fn circle_of(&self, cid: CitizenId) -> Option<&Circle> {
         self.social.circles.get(&cid)
     }
 
-    /// Pace for a walker: the slower of the two when walking with a friend.
-    pub(in crate::world) fn social_pace(&self, id: CitizenId, pace: f32) -> f32 {
-        match self.social.walking_with.get(&id) {
-            Some((f, _)) => match self.peds.walkers.get(f) {
-                Some(w) if self.citizens.get(*f).is_some_and(|c| matches!(c.activity, Activity::Traveling { .. })) => pace.min(w.pace),
-                _ => pace,
-            },
-            None => pace,
+    /// Pace for a walker at `start` heading `dir`: the slowest's of those they
+    /// walk with. [r45-crowd] And slower still for whoever has got ahead, until
+    /// they are side by side again.
+    pub(in crate::world) fn social_pace(&self, id: CitizenId, pace: f32, start: Vec2, dir: Vec2) -> f32 {
+        let with = |who: CitizenId| {
+            let (f, _) = self.social.walking_with.get(&who)?;
+            let c = self.citizens.get(*f).filter(|c| matches!(c.activity, Activity::Traveling { .. }) && c.mode == TravelMode::Walk)?;
+            Some((*f, c, self.peds.walkers.get(f)?.pace))
+        };
+        let Some((f, c, theirs)) = with(id) else { return pace };
+        // (A family goes with the one whose idea it was, who goes with the
+        // last of them: all of them know the slowest of these.)
+        let slowest = with(f).map_or(theirs, |x| x.2.min(theirs)).min(pace);
+        // Where the friend was as the tick began: those with a lower id have
+        // walked already.
+        let there = if f < id { c.prev_pos } else { c.pos } - start;
+        let ahead = -there.dot(dir);
+        if ahead > 1.0 && there.length() < LOST_SIGHT { slowest * 0.6 } else { slowest }
+    }
+
+    /// [r45-crowd] `mate` has set off with `lead` for the same place from the
+    /// same door. Both on foot, they go the same way, side by side
+    /// (`Social::walking_with`).
+    pub(in crate::world) fn walk_together(&mut self, lead: CitizenId, mate: CitizenId) {
+        let on_foot = |id: CitizenId| {
+            let c = self.citizens.get(id).filter(|c| c.mode == TravelMode::Walk)?;
+            match &c.activity {
+                Activity::Traveling { path, idx: 0, .. } => Some((c.pos, path)),
+                _ => None,
+            }
+        };
+        let (Some((p, way)), Some((q, other))) = (on_foot(lead), on_foot(mate)) else { return };
+        if p.distance(q) > SAME_DOOR || way.last() != other.last() {
+            return;
         }
+        let way = way.clone();
+        let len = p.distance(way[0]) + way.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+        let until = self.clock.tick + 20 + (2.0 * len / self.config.walk_speed.max(0.1)) as u64;
+        if let Activity::Traveling { path, .. } = &mut self.citizens[mate].activity {
+            *path = way;
+        }
+        self.social.walking_with.insert(mate, (lead, until));
+        self.social.walking_with.insert(lead, (mate, until));
+    }
+
+    /// [r45-crowd] The place of `id` side by side with those who set off with
+    /// them, to the right of the middle, and half the width they all take
+    /// (`Walker::abreast`). And the one whose line of the way they all keep to
+    /// (each on their own, two friends walked up to two meters apart).
+    pub(in crate::world) fn place_abreast(&self, id: CitizenId) -> (CitizenId, (f32, f32)) {
+        let with = &self.social.walking_with;
+        let Some((f, _)) = with.get(&id) else { return (id, (0.0, 0.0)) };
+        // The one the others go with (of two, whichever comes first).
+        let goes_with = |who: CitizenId| with.iter().filter(move |(_, (l, _))| *l == who).count();
+        let lead = if goes_with(id) > 1 || (goes_with(*f) <= 1 && id < *f) { id } else { *f };
+        let all: Vec<CitizenId> = std::iter::once(lead).chain(with.iter().filter(|(who, (l, _))| *l == lead && **who != lead).map(|(who, _)| *who)).collect();
+        let half = (all.len() - 1) as f32 * crate::pedestrians::TOGETHER * 0.5;
+        let place = all.iter().position(|x| *x == id).unwrap_or(0) as f32 * crate::pedestrians::TOGETHER - half;
+        (lead, (place, half))
     }
 
     pub(in crate::world) fn encounters(&mut self) {

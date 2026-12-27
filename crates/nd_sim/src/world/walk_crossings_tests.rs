@@ -10,7 +10,7 @@ use super::*;
 use crate::citizens::TravelMode;
 use crate::junctions::{CrossingUpgrade, JunctionSettings, SignalMode};
 use crate::transit::{TransitLeg, TransitTrip, BUS_BIKE_RACK};
-use crate::walk::CrossingKind;
+use crate::walk::{CrossingKind, Manner};
 use crate::world::test_util::{finish_all, rect as square, run};
 
 fn flat() -> World {
@@ -133,7 +133,7 @@ fn a_footbridge_beside_a_busy_avenue_takes_nearly_every_crossing() {
         for dx2 in [-30.0f32, 0.0, 30.0] {
             for jay in [false, true] {
                 let (a, b) = (mid + Vec2::new(dx, 25.0), mid + Vec2::new(dx2, -25.0));
-                let Some((path, nodes)) = w.walk.route_with(a, b, jay) else { continue };
+                let Some((path, nodes)) = w.walk.route_with(a, b, Manner { jaywalk: jay, hand: None }) else { continue };
                 total += 1;
                 if nodes.iter().any(|&n| w.walk.nodes[n as usize].level > 0.0) {
                     over += 1;
@@ -304,7 +304,7 @@ fn no_walker_crosses_a_highway_ramp_except_at_a_proper_crossing() {
     let pts: Vec<Vec2> = (0..12).map(|i| Vec2::new(-500.0 + i as f32 * 90.0, if i % 2 == 0 { -175.0 } else { -145.0 })).collect();
     for &a in &pts {
         for &b in &pts {
-            let Some((path, _)) = w.walk.route_with(a, b, true) else { continue };
+            let Some((path, _)) = w.walk.route_with(a, b, Manner { jaywalk: true, hand: None }) else { continue };
             for p in path.windows(2) {
                 if let Some(k) = w.walk.crossing_between(p[0], p[1]) {
                     let c = &w.walk.crossings[k as usize];
@@ -355,7 +355,7 @@ fn a_removed_crosswalk_blocks_crossing_there() {
     let v = w.intersection_view(c.mid).expect("the crosswalk opens in the editor");
     assert!(v.crossings.iter().any(|x| x.index == k && x.upgrade == CrossingUpgrade::Removed));
     for jay in [false, true] {
-        let (after, _) = w.walk.route_with(from, to, jay).expect("still a way across, round by another crossing");
+        let (after, _) = w.walk.route_with(from, to, Manner { jaywalk: jay, hand: None }).expect("still a way across, round by another crossing");
         for p in after.windows(2) {
             if let Some(x) = w.walk.crossing_between(p[0], p[1]) {
                 let x = &w.walk.crossings[x as usize];

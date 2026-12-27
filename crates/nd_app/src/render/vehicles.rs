@@ -2,6 +2,9 @@
 //!
 //! [refactor/app] Split out of `render.rs`.
 
+use super::close_cars::{Aboard, CloseUp, Driven, Part};
+use super::switch_lamps::{LampKind, LampOf, SwitchLamp};
+use super::vehicle_pose::LOCK;
 use super::*;
 
 // ── vehicles: generated per variant (`nd_procgen::vehicles`) ─────────────────
@@ -14,26 +17,30 @@ pub struct BotTag;
 /// the same.
 #[derive(Clone)]
 pub(super) struct VariantMeshes {
+    /// [r45-cars] The variant (`close_cars` builds its closest model).
+    pub(super) key: nd_sim::VehicleModel,
     pub(super) body: Handle<Mesh>,
     pub(super) lights: Handle<Mesh>,
     pub(super) fx: Option<Handle<Mesh>>,
-    /// [r17-cars] Triangles of the far body and lights.
+    /// [r17-cars] Triangles of the far body and lights. (The near model of the
+    /// same look is `near_cars`'.)
     pub(super) tris: (u32, u32),
-    /// [r17-cars] The near model (body, lights, their triangles), drawn
-    /// within [`near_range`] of the camera instead of the far one.
-    pub(super) near: Option<NearMeshes>,
     /// [r31-vehicles] (PT31-4) Its running gear (the steering model's
     /// axles and joint).
     pub(super) gear: nd_procgen::vehicles::Gear,
     /// [r31-vehicles] (PT31-4) An articulated vehicle cut at its joint, for
     /// the road: the front and the trailer drawn as two bodies.
     pub(super) art: Option<Articulated>,
+    /// [r45-cars] Its lamps the sim switches (`VehicleMesh::switched`).
+    switched: Vec<Piece>,
 }
 
+/// A mesh and its triangles.
+pub(super) type Piece = (Handle<Mesh>, u32);
+
 /// [r31-vehicles] (PT31-4) The two halves of an articulated vehicle: for
-/// each, far and near (rolling, no road wheels) body and lamps with their
-/// triangles. The trailer's meshes stay in the body frame; it turns about
-/// the joint's pivot as a child of the front.
+/// each, body and lamps with their triangles. The trailer's meshes stay in the
+/// body frame; it turns about the joint's pivot as a child of the front.
 #[derive(Clone)]
 pub(super) struct Articulated {
     pub(super) front: Half,
@@ -42,10 +49,8 @@ pub(super) struct Articulated {
 
 #[derive(Clone)]
 pub(super) struct Half {
-    body: (Handle<Mesh>, u32),
-    lights: (Handle<Mesh>, u32),
-    near_body: Option<(Handle<Mesh>, u32)>,
-    near_lights: Option<(Handle<Mesh>, u32)>,
+    body: Piece,
+    lights: Piece,
 }
 
 /// [r31-vehicles] A trailer drawn as its own body (a child of the front's
@@ -63,31 +68,14 @@ pub(super) fn hitch_transform(pivot: f32, hitch: f32) -> Transform {
     Transform::from_translation(k - r * k).with_rotation(r)
 }
 
-#[derive(Clone)]
-pub(super) struct NearMeshes {
-    /// [r18-detail] The body with its wheels in place (parked, standing).
-    pub(super) body: Handle<Mesh>,
-    pub(super) lights: Handle<Mesh>,
-    pub(super) tris: (u32, u32),
-    /// [r18-detail] The body without its road wheels, for a vehicle on the
-    /// road whose wheels turn ([`roll_wheels`]), and its triangles.
-    pub(super) rolling: Handle<Mesh>,
-    pub(super) rolling_tris: u32,
-    /// [r18-detail] The road wheels: their meshes (shared where alike), each
-    /// one's place and triangles.
-    pub(super) wheels: std::sync::Arc<Vec<(Handle<Mesh>, nd_procgen::vehicles::WheelSpot, u32)>>,
-    /// [r23-fix] A part that turns on its own axis (the mixer's drum): its
-    /// mesh, centre, axis and triangles. Left out of `rolling` like the wheels.
-    pub(super) drum: Option<Drum>,
-}
-
-/// [r23-fix] A turning part of a near model (`nd_procgen::vehicles::Spinner`).
+/// [r23-fix] A turning part of a near model (`nd_procgen::vehicles::Spinner`):
+/// its mesh, center, axis and triangles.
 #[derive(Clone)]
 pub(super) struct Drum {
-    mesh: Handle<Mesh>,
-    centre: Vec3,
-    axis: Vec3,
-    tris: u32,
+    pub(super) mesh: Handle<Mesh>,
+    pub(super) centre: Vec3,
+    pub(super) axis: Vec3,
+    pub(super) tris: u32,
 }
 
 /// [r23-fix] How fast a mixer's drum turns on the road (rad/s, about 11
@@ -96,17 +84,6 @@ pub(super) struct Drum {
 const DRUM_TURN: f32 = 1.2;
 
 // ── [r17-cars] level of detail ──────────────────────────────────────────────
-
-/// The near model's detail step: `ND_CAR_DETAIL` (0 = far model
-/// everywhere, 1..=4 the ladder), else the step the frame-cost
-/// measurements chose (todo.md, r17-cars).
-pub(super) fn near_step() -> nd_procgen::vehicles::NearDetail {
-    let d = std::env::var("ND_CAR_DETAIL").ok().and_then(|v| v.parse::<u8>().ok()).unwrap_or(NEAR_STEP_DEFAULT);
-    nd_procgen::vehicles::NearDetail(d.min(nd_procgen::vehicles::NearDetail::MAX))
-}
-
-/// The step in use unless `ND_CAR_DETAIL` says otherwise.
-pub(super) const NEAR_STEP_DEFAULT: u8 = 3;
 
 /// Distance (m) from the camera where the near model hands over to the far
 /// one: the two cross-fade (dithered) over the last fifth, so neither pops.
@@ -121,6 +98,13 @@ pub(super) fn near_range() -> std::ops::Range<f32> {
 /// orbit camera pulled back to 8 km every car in a big city was drawn).
 pub(super) fn far_visibility() -> VisibilityRange {
     VisibilityRange { start_margin: near_range(), end_margin: MOVERS_FAR, use_aabb: false }
+}
+
+/// [r45-polish] The far model's range while no near one hangs on it: from the
+/// eye on. (One that fades, like the other: that is part of the look the
+/// graphics card draws it with, which does not follow a range.)
+pub(super) fn alone_visibility() -> VisibilityRange {
+    VisibilityRange { start_margin: -2.0..-1.0, ..far_visibility() }
 }
 
 /// [r31-island] (Zoom out further) How far from the eye cars, buses and
@@ -142,27 +126,17 @@ pub(crate) struct CarFar(pub u32);
 #[derive(Component)]
 pub(crate) struct CarDetail(pub u32);
 
-/// Spawn a vehicle part (body or lights) with `bundle`: the far mesh, and
-/// when there is a near one, the near mesh as its child, the two cross-
-/// faded by distance from the camera.
-pub(super) fn spawn_lod<M: Component + Clone>(commands: &mut Commands, far: (Handle<Mesh>, u32), near: Option<(Handle<Mesh>, u32)>, mat: M, lit: bool, bundle: impl Bundle) -> Entity {
-    let e = commands.spawn((Mesh3d(far.0), mat.clone(), CarFar(far.1), bundle)).id();
-    if let Some((mesh, tris)) = near {
-        commands.entity(e).insert(far_visibility());
-        let c = commands.spawn((Mesh3d(mesh), mat, Transform::IDENTITY, NotShadowCaster, near_visibility(), CarDetail(tris), ChildOf(e))).id();
-        if lit {
-            commands.entity(c).insert(super::far_lod::MoverShadow::Vehicle);
-        } else {
-            commands.entity(c).insert(NotShadowReceiver);
-        }
-    }
-    if lit {
-        commands.entity(e).insert(super::far_lod::MoverShadow::Vehicle);
-    }
-    e
-}
-
 impl VariantMeshes {
+    /// Spawn a part of this look with `bundle`: its far mesh, on which
+    /// `near_cars` hangs the near one when the eye is near.
+    fn spawn_part<M: Component>(&self, commands: &mut Commands, far: &Piece, part: Part, mat: M, bundle: impl Bundle) -> Entity {
+        let e = commands.spawn((Mesh3d(far.0.clone()), mat, CarFar(far.1), self.close_up(part), alone_visibility(), bundle)).id();
+        if !matches!(part, Part::Lights | Part::Half(2..) | Part::Lamp(_)) {
+            commands.entity(e).insert(super::far_lod::MoverShadow::Vehicle);
+        }
+        e
+    }
+
     /// [r31-vehicles] (PT31-4) Spawn a vehicle on the road: its body and
     /// lamps, and for an articulated one the trailer's body and lamps as
     /// their children (`[body, lights]`, the trailer's pair).
@@ -170,43 +144,62 @@ impl VariantMeshes {
         let Some(a) = self.art.as_ref() else {
             let body = self.spawn_body_rolling(commands, paint, body_b);
             let lights = self.spawn_lights(commands, glow, lights_b);
+            commands.entity(body).insert(Rolls::default());
             return ([body, lights], None);
         };
         let pivot = self.gear.joint.map_or(0.0, |j| j.pivot);
-        let body = spawn_lod(commands, a.front.body.clone(), a.front.near_body.clone(), MeshMaterial3d(paint.clone()), true, body_b);
-        let lights = spawn_lod(commands, a.front.lights.clone(), a.front.near_lights.clone(), MeshMaterial3d(glow.clone()), false, lights_b);
-        let tb = spawn_lod(commands, a.trailer.body.clone(), a.trailer.near_body.clone(), MeshMaterial3d(paint), true, (Transform::IDENTITY, NotShadowCaster, TrailerTag { pivot }, ChildOf(body)));
-        let tl = spawn_lod(commands, a.trailer.lights.clone(), a.trailer.near_lights.clone(), MeshMaterial3d(glow), false, (Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, TrailerTag { pivot }, ChildOf(lights)));
+        let body = self.spawn_part(commands, &a.front.body, Part::Half(0), MeshMaterial3d(paint.clone()), body_b);
+        let lights = self.spawn_part(commands, &a.front.lights, Part::Half(2), MeshMaterial3d(glow.clone()), lights_b);
+        let tb = self.spawn_part(commands, &a.trailer.body, Part::Half(1), MeshMaterial3d(paint), (Transform::IDENTITY, NotShadowCaster, TrailerTag { pivot }, ChildOf(body)));
+        let tl = self.spawn_part(commands, &a.trailer.lights, Part::Half(3), MeshMaterial3d(glow), (Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, TrailerTag { pivot }, ChildOf(lights)));
+        commands.entity(body).insert(Rolls { trailer: Some(tb), steer: None });
         ([body, lights], Some([tb, tl]))
     }
 
+    /// [r45-cars] Hang the lamps the sim switches on a body, off
+    /// (`switch_lamps`).
+    pub(super) fn spawn_lamps(&self, commands: &mut Commands, glow: Handle<StandardMaterial>, body: Entity, of: LampOf) {
+        let pair = self.switched.len() == 2;
+        for (i, far) in self.switched.iter().enumerate() {
+            let lamp = SwitchLamp { of, kind: if pair { LampKind::Half(i as u8) } else { LampKind::Sign } };
+            self.spawn_part(commands, far, Part::Lamp(i as u8), MeshMaterial3d(glow.clone()), (lamp, Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NotShadowReceiver, ChildOf(body)));
+        }
+    }
+
     /// [r18-detail] Spawn this variant's body for a vehicle on the road: the
-    /// near model without its road wheels, which [`roll_wheels`] adds and
-    /// turns while it is near.
+    /// near model comes without its road wheels, which [`roll_wheels`] adds
+    /// and turns while it is near.
     pub(super) fn spawn_body_rolling(&self, commands: &mut Commands, paint: Handle<super::car_paint::CarPaintMaterial>, bundle: impl Bundle) -> Entity {
-        spawn_lod(commands, (self.body.clone(), self.tris.0), self.near.as_ref().map(|n| (n.rolling.clone(), n.rolling_tris)), MeshMaterial3d(paint), true, bundle)
+        self.spawn_part(commands, &(self.body.clone(), self.tris.0), Part::Rolling, MeshMaterial3d(paint), bundle)
     }
 
     /// [r18-detail] Dress entity `e` (a parked car with its place) as this
-    /// variant's body, standing: the far mesh on it, the near model (wheels
-    /// in place) as its child.
+    /// variant's body, standing.
     pub(super) fn dress_body(&self, commands: &mut Commands, e: Entity, paint: Handle<super::car_paint::CarPaintMaterial>) {
-        commands.entity(e).insert((Mesh3d(self.body.clone()), MeshMaterial3d(paint.clone()), CarFar(self.tris.0), NotShadowCaster, super::far_lod::MoverShadow::Vehicle));
-        if let Some(n) = &self.near {
-            commands.entity(e).insert(far_visibility());
-            commands.spawn((Mesh3d(n.body.clone()), MeshMaterial3d(paint), Transform::IDENTITY, NotShadowCaster, near_visibility(), CarDetail(n.tris.0), super::far_lod::MoverShadow::Vehicle, ChildOf(e)));
-        }
+        commands.entity(e).insert((Mesh3d(self.body.clone()), MeshMaterial3d(paint), CarFar(self.tris.0), self.close_up(Part::Standing), alone_visibility(), NotShadowCaster, super::far_lod::MoverShadow::Vehicle));
     }
 
     /// Spawn this variant's body in `paint` with `bundle`.
     pub(super) fn spawn_body(&self, commands: &mut Commands, paint: Handle<super::car_paint::CarPaintMaterial>, bundle: impl Bundle) -> Entity {
-        spawn_lod(commands, (self.body.clone(), self.tris.0), self.near.as_ref().map(|n| (n.body.clone(), n.tris.0)), MeshMaterial3d(paint), true, bundle)
+        self.spawn_part(commands, &(self.body.clone(), self.tris.0), Part::Standing, MeshMaterial3d(paint), (super::lift::OnWheels(self.gear), bundle))
     }
 
     /// Spawn this variant's lamps in the glow with `bundle`.
     pub(super) fn spawn_lights(&self, commands: &mut Commands, glow: Handle<StandardMaterial>, bundle: impl Bundle) -> Entity {
-        spawn_lod(commands, (self.lights.clone(), self.tris.1), self.near.as_ref().map(|n| (n.lights.clone(), n.tris.1)), MeshMaterial3d(glow), false, bundle)
+        self.spawn_part(commands, &(self.lights.clone(), self.tris.1), Part::Lights, MeshMaterial3d(glow), (super::lift::OnWheels(self.gear), bundle))
     }
+
+    /// [r45-cars] What its `part` is drawn as beside the camera.
+    fn close_up(&self, part: Part) -> CloseUp {
+        CloseUp { key: self.key, part }
+    }
+}
+
+/// [r45-cars] Hang the turn signals `lamps` (`near_cars::NearLook::hazards`),
+/// blinking, on the `body` of car `id`, which has crashed.
+pub(super) fn spawn_hazards(commands: &mut Commands, lamps: &Piece, glow: Handle<StandardMaterial>, body: Entity, id: CarId) -> Entity {
+    let lamp = SwitchLamp { of: LampOf::Car(id), kind: LampKind::Hazard };
+    commands.spawn((Mesh3d(lamps.0.clone()), MeshMaterial3d(glow), CarFar(lamps.1), lamp, Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NotShadowReceiver, ChildOf(body))).id()
 }
 
 /// [r17-cars] Vehicles drawn last frame, for `status.render.vehicles`.
@@ -221,16 +214,22 @@ pub struct VehicleDrawStats {
     /// Distinct meshes among them (what Bevy batches by: the vehicles'
     /// share of the draw calls).
     pub meshes: usize,
-    pub step: u8,
+    /// [r45-cars] Vehicles drawn as the closest model (`close_cars`), and
+    /// their bodies' triangles.
+    pub close: usize,
+    pub close_triangles: usize,
+    /// [r45-polish] Looks whose near model is on the graphics card
+    /// (`near_cars`).
+    pub looks: usize,
 }
 
 /// Count the vehicle models the camera drew last frame (every 10 frames).
-pub(super) fn vehicle_draw_stats(far: Query<(&CarFar, &ViewVisibility, &Mesh3d)>, near: Query<(&CarDetail, &ViewVisibility, &Mesh3d)>, mut stats: ResMut<RenderStats>, mut frame: Local<u32>) {
+pub(super) fn vehicle_draw_stats(far: Query<(&CarFar, &ViewVisibility, &Mesh3d)>, near: Query<(&CarDetail, &ViewVisibility, &Mesh3d)>, closest: Res<super::close_cars::CloseCars>, mut stats: ResMut<RenderStats>, mut frame: Local<u32>) {
     *frame += 1;
     if *frame % 10 != 0 {
         return;
     }
-    let mut s = VehicleDrawStats { step: near_step().0, ..Default::default() };
+    let mut s = VehicleDrawStats { close: closest.out, close_triangles: closest.triangles, looks: stats.vehicles.looks, ..Default::default() };
     let mut ids = std::collections::HashSet::new();
     for (t, v, m) in &far {
         if v.get() {
@@ -256,8 +255,15 @@ pub(super) fn vehicle_draw_stats(far: Query<(&CarFar, &ViewVisibility, &Mesh3d)>
 #[derive(Resource, Default)]
 pub(super) struct VehicleRender {
     pub(super) variants: HashMap<nd_sim::VehicleModel, VariantMeshes>,
+    /// [r45-cars] Variants being built beside the frame ([`VehicleRender::ready`]).
+    jobs: HashMap<nd_sim::VehicleModel, bevy::tasks::Task<NewVariant>>,
     /// [r17-cars] The one paint every vehicle body wears (`car_paint`).
     pub(super) paint: Option<Handle<super::car_paint::CarPaintMaterial>>,
+    /// [r45-cars] Its clear copy, for the closest models' windows.
+    pub(super) glass: Option<Handle<super::car_paint::CarPaintMaterial>>,
+    /// [r46-boats] The same for a room one looks into from farther off than
+    /// into a car: a boat's saloon.
+    pub(super) cabin_glass: Option<Handle<super::car_paint::CarPaintMaterial>>,
     /// Paint finish by class: cheap (rough), mid, expensive (glossy).
     pub(super) finish: Vec<Handle<StandardMaterial>>,
     /// Additive, unlit: underglow and light trails; scaled by night.
@@ -269,8 +275,6 @@ pub(super) struct VehicleRender {
     /// bike: trail meshes are never removed from `Assets<Mesh>`.
     pub(super) spare_trails: Vec<(Entity, Handle<Mesh>)>,
     pub(super) bots: HashMap<nd_sim::BotId, Vec<Entity>>,
-    /// [camera] Each shop's robot fleet in its own paint (`bots::fleet_colour`).
-    pub(super) fleet_paint: HashMap<nd_sim::BuildingId, Handle<StandardMaterial>>,
     /// [K34] The look each car was drawn with: a lorry whose trailer box
     /// comes or goes is drawn again.
     pub(super) models: HashMap<CarId, nd_sim::VehicleModel>,
@@ -331,6 +335,12 @@ impl VehicleRender {
         self.paint.clone().unwrap_or_default()
     }
 
+    /// The paint and its clear copies, which share the hour, the rain and the
+    /// street they mirror.
+    pub(super) fn paints(&self) -> impl Iterator<Item = &Handle<super::car_paint::CarPaintMaterial>> {
+        [&self.paint, &self.glass, &self.cabin_glass].into_iter().flatten()
+    }
+
     pub(super) fn finish_of(&self, class: nd_sim::vehicle::VehicleClass) -> Handle<StandardMaterial> {
         self.finish.get(class as usize).or(self.finish.first()).cloned().unwrap_or_default()
     }
@@ -357,11 +367,41 @@ impl VehicleRender {
         self.fx = Some(materials.add(StandardMaterial { base_color: Color::BLACK, unlit: true, alpha_mode: AlphaMode::Add, ..default() }));
     }
 
+    /// [r45-cars] Whether `model`'s variant can be drawn this frame. One not
+    /// met before is built beside the frame where renderer work may run
+    /// there: its vehicle is drawn the frame after it is done. (A job nobody
+    /// waits for any more is taken by the next of its kind.)
+    pub(super) fn ready(&mut self, sim: &Sim, meshes: &mut Assets<Mesh>, model: &nd_sim::VehicleModel, pal: &nd_procgen::Palette) -> bool {
+        let key = nd_procgen::vehicles::variant_key(model);
+        if self.variants.contains_key(&key) {
+            return true;
+        }
+        match self.jobs.get(&key) {
+            Some(j) if !j.is_finished() => false,
+            Some(_) => {
+                let built = self.jobs.remove(&key).map(bevy::tasks::block_on);
+                self.add_variants(meshes, built.into_iter().collect());
+                true
+            }
+            None if super::cell_jobs::off_thread(sim) => {
+                let (pal, handles) = (pal.clone(), meshes.get_handle_provider());
+                self.jobs.insert(key, super::first_build::near_job(move || new_variant(&key, &pal, &handles)));
+                false
+            }
+            None => true,
+        }
+    }
+
     /// The meshes of a model's variant in the palette's paints, built once
-    /// per variant.
+    /// per variant (here and now, unless it is [`VehicleRender::ready`]).
     pub(super) fn variant(&mut self, meshes: &mut Assets<Mesh>, model: &nd_sim::VehicleModel, pal: &nd_procgen::Palette) -> VariantMeshes {
         let key = nd_procgen::vehicles::variant_key(model);
         self.variants.entry(key).or_insert_with(|| build_variant(&mut |m| meshes.add(m), &key, pal)).clone()
+    }
+
+    /// Where the axles of a model are, once its variant is built.
+    pub(super) fn gear_of(&self, model: &nd_sim::VehicleModel) -> nd_procgen::vehicles::Gear {
+        self.variants.get(&nd_procgen::vehicles::variant_key(model)).map(|v| v.gear).unwrap_or_default()
     }
 
     /// [r38-load] Take in variants built off the frame ([`new_variants`]).
@@ -383,56 +423,68 @@ pub(super) struct NewVariant {
     meshes: Vec<(AssetId<Mesh>, Mesh)>,
 }
 
-/// [r38-load] The variants of every vehicle in the city not `known` yet, on
-/// a few threads (a first load built some 100 of them in one frame, 0.9 s).
+/// [r38-load] Build a variant off the frame.
+fn new_variant(key: &nd_sim::VehicleModel, pal: &nd_procgen::Palette, handles: &bevy::asset::AssetHandleProvider) -> NewVariant {
+    let mut meshes = Vec::new();
+    let mut add = |m: Mesh| {
+        let h: Handle<Mesh> = handles.reserve_handle().typed();
+        meshes.push((h.id(), m));
+        h
+    };
+    let drawn = build_variant(&mut add, key, pal);
+    NewVariant { key: *key, drawn, meshes }
+}
+
+/// [r38-load] The variants of every vehicle in the city not `known` yet (and
+/// of the emergency services'), on a few threads (a first load built some
+/// 100 of them in one frame, 0.9 s).
 pub(super) fn new_variants(w: &World, pal: &nd_procgen::Palette, known: &HashSet<nd_sim::VehicleModel>, handles: &bevy::asset::AssetHandleProvider) -> Vec<NewVariant> {
-    let road = w.traffic.cars.iter().map(|(_, c)| car_model(c));
-    let owned = w.vehicles.cars.iter().map(|(_, c)| c.model);
+    let road = w.traffic.cars.iter().map(|(id, c)| car_model(w, id, c));
+    let parked = |c: &nd_sim::OwnedCar| c.spot().is_some_and(|s| s.kind.on_street());
+    let owned = w.vehicles.cars.iter().map(|(_, c)| if parked(c) { nd_procgen::vehicles::standing(&c.model) } else { c.model });
+    let units = nd_sim::UnitKind::ALL.into_iter().map(unit_model);
     let mut seen = HashSet::new();
-    let keys: Vec<nd_sim::VehicleModel> = road.chain(owned).map(|m| nd_procgen::vehicles::variant_key(&m)).filter(|k| !known.contains(k) && seen.insert(*k)).collect();
-    super::mesh_util::par_map(&keys, 2, |key| {
-        let mut meshes = Vec::new();
-        let mut add = |m: Mesh| {
-            let h: Handle<Mesh> = handles.reserve_handle().typed();
-            meshes.push((h.id(), m));
-            h
-        };
-        let drawn = build_variant(&mut add, key, pal);
-        NewVariant { key: *key, drawn, meshes }
-    })
+    let keys: Vec<nd_sim::VehicleModel> = road.chain(owned).chain(units).map(|m| nd_procgen::vehicles::variant_key(&m)).filter(|k| !known.contains(k) && seen.insert(*k)).collect();
+    super::mesh_util::par_map(&keys, 2, |key| new_variant(key, pal, handles))
 }
 
 /// A variant's meshes, each kept by `add`.
 fn build_variant(add: &mut dyn FnMut(Mesh) -> Handle<Mesh>, key: &nd_sim::VehicleModel, pal: &nd_procgen::Palette) -> VariantMeshes {
     let v = nd_procgen::vehicles::vehicle_mesh_with(key, pal);
     let tris = |m: &MeshData| (m.indices.len() / 3) as u32;
+    let part = |m: &MeshData| super::mesh_util::vehicle_mesh(m, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD);
+    let mut put = |m: &MeshData| -> Piece { (add(part(m)), tris(m)) };
     // [r31-vehicles] (PT31-4) An articulated one cut at its joint.
-    let near_mesh = nd_procgen::vehicles::vehicle_mesh_near(key, pal, near_step());
-    let art = v.articulated().map(|[fb, tb, fl, tl]| {
-        let near_cut = near_mesh.as_ref().and_then(|n| n.articulated());
-        let mut put = |m: &MeshData| (add(shared_mesh(m, false)), tris(m));
-        let (nfb, ntb, nfl, ntl) = match &near_cut {
-            Some([a, b, c, d]) => (Some(put(a)), Some(put(b)), Some(put(c)), Some(put(d))),
-            None => (None, None, None, None),
-        };
-        Articulated { front: Half { body: put(&fb), lights: put(&fl), near_body: nfb, near_lights: nfl }, trailer: Half { body: put(&tb), lights: put(&tl), near_body: ntb, near_lights: ntl } }
-    });
-    // [r17-cars] And its near model.
-    let near = near_mesh.map(|n| {
-        // [r18-detail] Standing (wheels in place) and rolling (wheels apart).
-        let whole = n.body_with_wheels();
-        let wm: Vec<(Handle<Mesh>, u32)> = n.wheel_meshes.iter().map(|w| (add(shared_mesh(w, false)), tris(w))).collect();
-        let wheels = n.wheels.iter().map(|w| (wm[w.mesh].0.clone(), *w, wm[w.mesh].1)).collect();
-        NearMeshes { body: add(shared_mesh(&whole, false)), lights: add(shared_mesh(&n.lights, false)), tris: (tris(&whole), tris(&n.lights)), rolling: add(shared_mesh(&n.body, false)), rolling_tris: tris(&n.body), wheels: std::sync::Arc::new(wheels), drum: n.spinner.as_ref().map(|sp| Drum { mesh: add(shared_mesh(&sp.mesh, false)), centre: sp.centre, axis: sp.axis.normalize_or(Vec3::X), tris: tris(&sp.mesh) }) }
-    });
-    VariantMeshes { body: add(shared_mesh(&v.body, false)), lights: add(shared_mesh(&v.lights, false)), fx: (!v.fx.is_empty()).then(|| add(shared_mesh(&v.fx, false))), tris: (tris(&v.body), tris(&v.lights)), near, gear: v.gear, art }
+    let art = v.articulated().map(|[fb, tb, fl, tl]| Articulated { front: Half { body: put(&fb), lights: put(&fl) }, trailer: Half { body: put(&tb), lights: put(&tl) } });
+    let switched = v.switched.iter().map(&mut put).collect();
+    VariantMeshes { key: *key, switched, body: put(&v.body).0, lights: put(&v.lights).0, fx: (!v.fx.is_empty()).then(|| put(&v.fx).0), tris: (tris(&v.body), tris(&v.lights)), gear: v.gear, art }
 }
 
-/// What a car is drawn as. Cars from saves before vehicle models (and
+/// [r45-cars] The police car driving ahead of a billionaire's convoy.
+pub(super) fn leads_a_convoy(w: &World, id: CarId) -> bool {
+    w.estate.convoys.iter().any(|c| c.police == Some(id))
+}
+
+/// [r45-cars] What a unit's vehicle is drawn as, driving or standing.
+pub(super) fn unit_model(k: nd_sim::UnitKind) -> nd_sim::VehicleModel {
+    use nd_procgen::vehicles::Service;
+    match k {
+        nd_sim::UnitKind::FireEngine => Service::Fire,
+        nd_sim::UnitKind::PoliceCar => Service::Police,
+        nd_sim::UnitKind::Ambulance => Service::Ambulance,
+    }
+    .model()
+}
+
+/// What a car is drawn as: a unit's as its service's vehicle, and so the
+/// police car ahead of a convoy. Cars from saves before vehicle models (and
 /// test spawns) carry the default; trucks and buses among them are given
 /// their kind's body, and the old colour becomes the paint.
-pub(super) fn car_model(car: &nd_sim::Car) -> nd_sim::VehicleModel {
+pub(super) fn car_model(w: &World, id: CarId, car: &nd_sim::Car) -> nd_sim::VehicleModel {
     use nd_sim::{BodyType, Livery, VehicleModel};
+    if let Some(k) = car.unit.or_else(|| leads_a_convoy(w, id).then_some(nd_sim::UnitKind::PoliceCar)) {
+        return unit_model(k);
+    }
     let mut m = car.model;
     if m == VehicleModel::default() {
         m.paint = car.color % nd_sim::vehicle::PAINTS;
@@ -447,7 +499,8 @@ pub(super) fn car_model(car: &nd_sim::Car) -> nd_sim::VehicleModel {
     if car.bus.is_some() && !m.body.is_bus() {
         m = VehicleModel { body: BodyType::BubbleBus, livery: Livery::Transit, paint: car.color % nd_sim::vehicle::PAINTS, ..Default::default() };
     }
-    m
+    // Nobody is in the saddle of a wreck.
+    if car.drive.crash.is_some_and(|k| k.wrecked) { nd_procgen::vehicles::standing(&m) } else { m }
 }
 
 /// Points kept in an Akira bike's light trail.
@@ -499,7 +552,7 @@ pub(super) fn sync_cars(
     sim: Res<Sim>,
     assets: Res<GameAssets>,
     mats: Res<Materials>,
-    selection: Res<Selection>,
+    lifted: super::LiftedNow,
     lighting: Res<Lighting>,
     mut state: ResMut<RenderState>,
     mut vr: ResMut<VehicleRender>,
@@ -514,7 +567,7 @@ pub(super) fn sync_cars(
     // [r33-fixes] (r31 review (t)) The frame's time, for easing a bike's lean.
     let dt = time.delta_secs().clamp(0.0, 0.1);
     let elapsed = time.elapsed_secs();
-    let lifted = lifts(*selection);
+    let lifted = lifted.get();
     vr.ensure_materials(&mut materials);
     let fx_mat = vr.fx.clone().expect("vehicle materials");
     // Underglow and trails only show after dark.
@@ -529,9 +582,21 @@ pub(super) fn sync_cars(
     }
     let traffic = &sim.world.traffic;
     let f = sim.frac();
-    for (id, car) in traffic.cars.iter() {
-        // [K34] A trailer's box changed: drawn again.
-        if vr.models.get(&id).is_some_and(|m| m.boxed != car_model(car).boxed) {
+    // [r45-crew] Not one that waits behind its gate, but for a truck on its way
+    // there through the port.
+    let quay: Vec<CarId> = vr.quay_bays.keys().copied().collect();
+    let seen = |id: CarId| traffic.cars.get(id).is_some_and(|c| !c.out_of_sight() || c.hold > 0.0 && quay.contains(&id));
+    for (id, car) in traffic.cars.iter().filter(|(id, _)| seen(*id)) {
+        let model = car_model(&sim.world, id, car);
+        // [r45-cars] New, or it looks different: as it was until its
+        // variant is built.
+        let drawn = vr.models.get(&id) == Some(&model) && state.cars.contains_key(&id);
+        if !drawn && !vr.ready(&sim, &mut meshes, &model, &assets.palette) {
+            continue;
+        }
+        // [K34] It looks different (a trailer's box, a load gone, a convoy
+        // the police car has left): drawn again.
+        if vr.models.get(&id).is_some_and(|m| *m != model) {
             if let Some(ents) = state.cars.remove(&id) {
                 for e in ents {
                     commands.entity(e).despawn();
@@ -550,7 +615,6 @@ pub(super) fn sync_cars(
                 commands.entity(e).insert(Visibility::Hidden);
                 vr.spare_trails.push((e, h));
             }
-            let model = car_model(car);
             let v = vr.variant(&mut meshes, &model, &assets.palette);
             let paint = vr.paint();
             // [carlife] Spawned where the car is. Entities spawned through
@@ -564,6 +628,18 @@ pub(super) fn sync_cars(
             };
             let tunnel = sim.world.car_in_tunnel(car);
             let ([body, lights], trailer) = v.spawn_road(&mut commands, paint, mats.glow(), (pose, NotShadowCaster, CarTag, SelfLifted, InTunnel(tunnel)), (pose, NotShadowCaster, NotShadowReceiver, CarTag, SelfLifted, InTunnel(tunnel)));
+            commands.entity(body).insert((Driven(id), Aboard::Car(id)));
+            v.spawn_lamps(&mut commands, mats.glow(), body, LampOf::Car(id));
+            // [layers] The Traffic layer lights the units up like the cars,
+            // the Crime layer the police (`focus`).
+            if let Some(s) = nd_procgen::vehicles::Service::of(model.livery) {
+                for e in [body, lights] {
+                    commands.entity(e).insert(super::focus::UnitTag);
+                    if s == nd_procgen::vehicles::Service::Police {
+                        commands.entity(e).insert(super::focus::PoliceTag);
+                    }
+                }
+            }
             state.cars.insert(id, [body, lights]);
             // [r31-vehicles] (PT31-4) Its trailer, and its gear for the
             // steering model (a new body starts its pose afresh).
@@ -656,7 +732,7 @@ pub(super) fn sync_cars(
             vr.truck_boxes.insert(id, (want.to_vec(), ents));
         }
     }
-    let gone: Vec<CarId> = state.cars.keys().copied().filter(|id| !traffic.cars.contains_key(*id)).collect();
+    let gone: Vec<CarId> = state.cars.keys().copied().filter(|id| !seen(*id)).collect();
     for id in gone {
         if let Some(ents) = state.cars.remove(&id) {
             // [r25-flagsb] (PT30-16) One turning in at a gate is drawn
@@ -727,8 +803,8 @@ pub(super) fn sync_cars(
         // [driving] Along the substep poses, not a chord across the turn.
         let (mut pos, mut heading) = car.body_pose_at(f);
         // Lifted when selected, whether through its driver or, for a bus or
-        // truck with nobody to inspect, as the vehicle itself.
-        let selected = lifted.citizen == Some(car.citizen) || lifted.car == Some(*id);
+        // truck with nobody to inspect, as the vehicle itself, or as its unit.
+        let selected = lifted.citizen == Some(car.citizen) || lifted.car == Some(*id) || lifted.unit.is_some_and(|u| sim.world.services.unit_of_car(*id) == Some(u));
         let fx = vr.car_fx.get(id).copied();
         // Lifted here from the road the car is on, not by `lift_movers`:
         // under the highway's decks position alone would put it up top.
@@ -758,7 +834,7 @@ pub(super) fn sync_cars(
             // [r19-port2] Pulled out of its bay at the port: out along the
             // truck road while it stands at the gate on the road's books.
             let hold0 = hold0.unwrap_or(car.hold);
-            match sim.quay_exit_pose(d, from, pos, car.hold, hold0) {
+            match sim.quay_exit_pose(d, from, (!car.out_of_sight()).then_some(pos), car.hold, hold0) {
                 Some((p, h, y)) => {
                     pos = p;
                     heading = h;
@@ -776,7 +852,10 @@ pub(super) fn sync_cars(
         let road = !car.bay && !vr.quay_bays.contains_key(id) && car.drive.stunt.is_none();
         match (road, vr.gears.get(id).copied()) {
             (true, Some((gear, bike))) => {
-                let fl = super::vehicle_pose::Follow::step(vr.poses.get(id), pos, heading, &gear, car.v, bike, dt);
+                let mut fl = super::vehicle_pose::Follow::step(vr.poses.get(id), pos, heading, &gear, car.v, bike, dt);
+                if car.entering && !sim.paused {
+                    fl.settle(heading, &gear, dt * crate::sim::SPEEDS[sim.speed_index].1);
+                }
                 pos = fl.centre;
                 heading = fl.heading;
                 lean = fl.lean;
@@ -805,7 +884,13 @@ pub(super) fn sync_cars(
                 }
             }
         }
-        let lift = lift.unwrap_or_else(|| sim.world.car_height_at(car, pos));
+        // [r45-cars] On both axles, up hill and down.
+        let height = |p: SVec2| sim.world.car_height_at(car, p);
+        let (lift, slope) = match (lift, vr.gears.get(id)) {
+            (Some(y), _) => (y, 0.0),
+            (None, Some((gear, _))) => super::lift::stance(pos, heading, gear, height),
+            (None, None) => (height(pos), 0.0),
+        };
         let tunnel = sim.world.car_in_tunnel(car);
         // [r34-offroad] Bumping along a gravel road or dirt track.
         let (bob, pitch, rock) = track_bob(traffic, car, *id, elapsed);
@@ -815,7 +900,7 @@ pub(super) fn sync_cars(
                 // [r31-fix] A tuned bike's underglow is a pad on the road:
                 // it stays flat while the bike leans over it.
                 let lean = if Some(e) == fx { 0.0 } else { lean + rock };
-                tf.rotation = Quat::from_rotation_y(-heading) * Quat::from_rotation_x(lean) * Quat::from_rotation_z(pitch);
+                tf.rotation = Quat::from_rotation_y(-heading) * Quat::from_rotation_z(slope) * Quat::from_rotation_x(lean) * Quat::from_rotation_z(pitch);
                 if let Some(mut d) = depth.filter(|d| d.0 != tunnel) {
                     d.0 = tunnel;
                 }
@@ -864,8 +949,8 @@ pub(super) fn sync_cars(
 }
 
 /// A watchdog for the moving cars: every few seconds, every car on the road
-/// must have a body entity, visible unless an emergency unit stands in for
-/// it, holding a loaded, non-empty mesh, within a few metres of the car.
+/// must have a body entity, visible, holding a loaded, non-empty mesh,
+/// within a few meters of the car.
 /// Anything else is logged with an example, since a car without a body is
 /// otherwise only noticed by eye.
 #[allow(clippy::type_complexity)]
@@ -883,7 +968,6 @@ pub(super) fn check_car_bodies(
     }
     *next = now + 5.0;
     let w = &sim.world;
-    let units: std::collections::HashSet<CarId> = w.services.units.values().filter_map(|u| u.car).collect();
     let (mut missing, mut hidden, mut no_mesh, mut far) = (0, 0, 0, 0);
     let mut example = None;
     for (id, car) in w.traffic.cars.iter() {
@@ -894,7 +978,7 @@ pub(super) fn check_car_bodies(
                 true
             }
             Ok((vis, mesh, tf)) => {
-                let h = *vis == Visibility::Hidden && !units.contains(&id);
+                let h = *vis == Visibility::Hidden;
                 let m = meshes.get(&mesh.0).is_none_or(|m| m.count_vertices() < 4);
                 // [r19-fix1] A lorry in a depot's bay is drawn in the bay
                 // (`sync_cars`), not at the kerb where the sim holds it:
@@ -960,7 +1044,6 @@ pub(super) fn sync_bots(
     vr.ensure_materials(&mut materials);
     if sim.full_rebuild {
         // Bot ids are reused by a loaded world; the livery would be stale.
-        vr.fleet_paint.clear();
         for (_, ents) in vr.bots.drain() {
             for e in ents {
                 commands.entity(e).despawn();
@@ -972,21 +1055,18 @@ pub(super) fn sync_bots(
         if vr.bots.contains_key(&id) {
             continue;
         }
-        // [camera] A plain light shell painted in the company's colour, so
-        // each shop's fleet reads as its own (all grocers' robots used to
-        // share the grocery livery).
-        let paint = (slotmap::Key::data(&bot.shop).as_ffi() % nd_sim::vehicle::PAINTS as u64) as u8;
-        let model = nd_sim::VehicleModel { body: nd_sim::BodyType::DeliveryBot, livery: nd_sim::Livery::None, paint, ..Default::default() };
+        // [camera] Its hull in the company's color, so each shop's fleet
+        // reads as its own (all grocers' robots used to share the grocery
+        // livery).
+        let model = nd_procgen::vehicles::robot_model(nd_sim::bots::fleet_colour(bot.shop));
         let v = vr.variant(&mut meshes, &model, &assets.palette);
-        let finish = vr.fleet_paint.entry(bot.shop).or_insert_with(|| {
-            let [r, g, b] = nd_sim::bots::fleet_colour(bot.shop);
-            materials.add(StandardMaterial { base_color: Color::srgb(r, g, b), perceptual_roughness: 0.45, metallic: 0.2, reflectance: 0.5, ..default() })
-        }).clone();
         // [carlife] Spawned where it is, not at the origin (see `sync_cars`).
         let pose = Transform::from_translation(Vec3::new(bot.pos.x, 0.16, bot.pos.y)).with_rotation(Quat::from_rotation_y(-bot.heading));
+        // [r45-polish] (It turns by its wheels' speeds: none of them steers.)
+        let rolls = Rolls { trailer: None, steer: Some(0.0) };
         let mut ents = vec![
-            commands.spawn((Mesh3d(v.body), MeshMaterial3d(finish), pose, NotShadowCaster, super::far_lod::MoverShadow::Vehicle, BotTag, Grounded)).id(),
-            commands.spawn((Mesh3d(v.lights), MeshMaterial3d(mats.glow()), pose, NotShadowCaster, NotShadowReceiver, BotTag, Grounded)).id(),
+            v.spawn_body_rolling(&mut commands, vr.paint(), (pose, NotShadowCaster, BotTag, Grounded, super::lift::OnWheels(v.gear), rolls)),
+            v.spawn_lights(&mut commands, mats.glow(), (pose, NotShadowCaster, NotShadowReceiver, BotTag, Grounded)),
         ];
         if let (Some(fx), Some(mat)) = (v.fx, vr.fx.clone()) {
             ents.push(commands.spawn((Mesh3d(fx), MeshMaterial3d(mat), pose, NotShadowCaster, NotShadowReceiver, BotTag, Grounded)).id());
@@ -1015,11 +1095,22 @@ pub(super) fn sync_bots(
 
 // ── [r18-detail] turning wheels ────────────────────────────────────────────
 
-/// A vehicle on the road whose near model's wheels turn: its far body
-/// entity (the wheels are its children), the wheel entities while it is
-/// near the camera, how far round they are and the steering angle.
-pub(super) struct Rolling {
-    body: Entity,
+/// [r45-cars] On the body of a vehicle that drives (`spawn_road`): its near
+/// model has no road wheels; [`roll_wheels`] adds them and turns them.
+#[derive(Component, Default)]
+pub(super) struct Rolls {
+    /// [r31-vehicles] The trailer's body: the wheels drawn as part of the
+    /// trailer ([`nd_procgen::vehicles::WheelSpot::trailer`]) turn with it.
+    pub(super) trailer: Option<Entity>,
+    /// The front wheels' angle, where somebody else has worked it out;
+    /// otherwise it comes from how the body turns.
+    pub(super) steer: Option<f32>,
+}
+
+/// A vehicle whose near model's wheels turn: the wheel entities while it is
+/// near the camera (children of its body), how far around they are and the
+/// steering angle.
+struct Rolling {
     wheels: std::sync::Arc<Vec<(Handle<Mesh>, nd_procgen::vehicles::WheelSpot, u32)>>,
     spawned: Vec<Entity>,
     last: Option<(Vec3, f32)>,
@@ -1029,19 +1120,24 @@ pub(super) struct Rolling {
     drum: Option<Drum>,
     drum_e: Option<Entity>,
     turn: f32,
-    /// [r31-vehicles] Steered this frame by the steering model.
-    last_posed: bool,
-    /// [r31-vehicles] The trailer's body: the wheels drawn as part of the
-    /// trailer ([`nd_procgen::vehicles::WheelSpot::trailer`]) turn with it.
-    trailer: Option<Entity>,
 }
 
-/// [r18-detail] The road vehicles' turning wheels.
+/// [r18-detail] The turning wheels, by the body they are on.
 #[derive(Resource, Default)]
 pub(crate) struct WheelRender {
-    rolling: HashMap<CarId, Rolling>,
+    rolling: HashMap<Entity, Rolling>,
     /// Wheel entities out now.
     pub(crate) out: usize,
+}
+
+impl WheelRender {
+    /// [r45-cars] The wheel entities out now on a body, and the near model's
+    /// wheels they were spawned from, in the same order (a turning drum
+    /// after them).
+    #[allow(clippy::type_complexity)]
+    pub(super) fn wheels_of(&self, body: Entity) -> Option<(&[Entity], Vec<Handle<Mesh>>)> {
+        self.rolling.get(&body).map(|r| (r.spawned.as_slice(), r.wheels.iter().map(|w| w.0.clone()).chain(r.drum.iter().map(|d| d.mesh.clone())).collect()))
+    }
 }
 
 /// Steering angle from the turn rate: a wheelbase `l` turning `dyaw`
@@ -1051,7 +1147,7 @@ pub(super) fn steer_angle(l: f32, dyaw: f32, ds: f32) -> f32 {
     if ds.abs() < 1e-3 {
         return 0.0;
     }
-    (l * dyaw / ds).atan().clamp(-0.6, 0.6)
+    (l * dyaw / ds).atan().clamp(-LOCK, LOCK)
 }
 
 /// The yaw (about +Y) of a rotation, as `Quat::from_rotation_y` takes it.
@@ -1060,21 +1156,20 @@ pub(super) fn yaw_of(q: Quat) -> f32 {
     (-f.z).atan2(f.x)
 }
 
-/// [r18-detail] Turn the near wheels of the vehicles on the road: they
+/// [r18-detail] Turn the near wheels of the vehicles that drive: they
 /// spin with the distance driven (backwards when reversing) and the front
-/// ones steer by the turn rate. Wheel entities exist only for vehicles
-/// within the near model's range (and a margin) of the camera; the near
-/// body on the road is drawn without its wheels (`spawn_body_rolling`).
+/// ones steer. Wheel entities exist only for vehicles within the near
+/// model's range (and a margin) of the camera; the near body is drawn
+/// without its wheels ([`Rolls`]).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn roll_wheels(
     mut commands: Commands,
-    sim: Res<Sim>,
-    state: Res<RenderState>,
     vr: Res<VehicleRender>,
+    looks: Res<super::near_cars::NearCars>,
     mut wr: ResMut<WheelRender>,
     time: Res<Time>,
     camera: Query<&GlobalTransform, With<Camera3d>>,
-    bodies: Query<&Transform, (With<CarTag>, Without<WheelTag>)>,
+    bodies: Query<(Entity, &Transform, &CloseUp, &Rolls, Option<&Driven>), Without<WheelTag>>,
     mut wheels: Query<&mut Transform, With<WheelTag>>,
 ) {
     let _t = crate::frame_stats::span("roll_wheels");
@@ -1082,44 +1177,30 @@ pub(super) fn roll_wheels(
     let eye = camera.iter().next().map(|g| g.translation());
     let range = near_range();
     let (show, drop) = (range.end + 15.0, range.end + 40.0);
-    let traffic = &sim.world.traffic;
     let st = &mut *wr;
-    // Keep the list to the vehicles drawn now, on the body they are drawn
-    // with (a redrawn lorry gets a new body; its wheels went with the old).
-    st.rolling.retain(|id, r| state.cars.get(id).is_some_and(|e| e[0] == r.body));
-    for (id, ents) in state.cars.iter() {
-        if st.rolling.contains_key(id) {
-            continue;
-        }
-        let Some(car) = traffic.cars.get(*id) else { continue };
-        let Some(v) = vr.variants.get(&nd_procgen::vehicles::variant_key(&car_model(car))) else { continue };
-        let Some(n) = &v.near else { continue };
-        if n.wheels.is_empty() {
-            continue;
-        }
-        let trailer = vr.trailers.get(id).map(|t| t[0]);
-        st.rolling.insert(*id, Rolling { body: ents[0], wheels: n.wheels.clone(), spawned: Vec::new(), last: None, spin: 0.0, steer: 0.0, drum: n.drum.clone(), drum_e: None, turn: 0.0, trailer, last_posed: false });
-    }
-    // [r31-vehicles] (PT31-4) The front wheels point along the path: the
-    // steering model's angle (`vehicle_pose`), where it posed the vehicle.
-    for (id, r) in st.rolling.iter_mut() {
-        if let Some(p) = vr.poses.get(id) {
-            r.steer = -p.steer;
-            r.last_posed = true;
-        }
-    }
+    st.rolling.retain(|e, _| bodies.contains(*e));
     let dt = time.delta_secs().clamp(0.0, 0.1);
     let mut out = 0;
-    for r in st.rolling.values_mut() {
-        let Ok(tf) = bodies.get(r.body) else { continue };
+    for (body, tf, up, rolls, driven) in &bodies {
         let dist = eye.map_or(f32::MAX, |e| e.distance(tf.translation));
         if dist > drop {
-            for e in r.spawned.drain(..) {
+            for e in st.rolling.remove(&body).into_iter().flat_map(|r| r.spawned) {
                 commands.entity(e).despawn();
             }
-            r.drum_e = None;
-            r.last = None;
             continue;
+        }
+        let r = match st.rolling.entry(body) {
+            std::collections::hash_map::Entry::Occupied(r) => r.into_mut(),
+            std::collections::hash_map::Entry::Vacant(r) => {
+                let Some(n) = looks.have(&up.key).filter(|n| !n.wheels.is_empty()) else { continue };
+                r.insert(Rolling { wheels: n.wheels.clone(), spawned: Vec::new(), last: None, spin: 0.0, steer: 0.0, drum: n.drum.clone(), drum_e: None, turn: 0.0 })
+            }
+        };
+        // [r31-vehicles] (PT31-4) The front wheels point along the path: the
+        // steering model's angle (`vehicle_pose`), where it posed the vehicle.
+        let posed = driven.and_then(|d| vr.poses.get(&d.0)).map(|p| -p.steer).or(rolls.steer);
+        if let Some(a) = posed {
+            r.steer = a.clamp(-LOCK, LOCK);
         }
         // How far it went along its nose, and how much it turned.
         let yaw = yaw_of(tf.rotation);
@@ -1143,14 +1224,13 @@ pub(super) fn roll_wheels(
                     r.turn = (r.turn + DRUM_TURN * dt).rem_euclid(std::f32::consts::TAU);
                 }
                 // Eased, so a jerky tick does not flick the wheels.
-                if ds.abs() > 1e-3 && !r.last_posed {
+                if ds.abs() > 1e-3 && posed.is_none() {
                     let want = steer_angle((hi - lo).max(1.0), dyaw, ds);
                     r.steer += (want - r.steer) * (dt * 6.0).min(1.0);
                 }
             }
         }
         r.last = Some((tf.translation, yaw));
-        r.last_posed = false;
         if r.spawned.is_empty() {
             if dist > show {
                 continue;
@@ -1159,16 +1239,12 @@ pub(super) fn roll_wheels(
                 // [r31-fix] By where the wheel was drawn, not by which side
                 // of the kingpin it sits: a tractor's drive axle is just
                 // behind its kingpin and stays on the tractor.
-                let on = match r.trailer {
-                    Some(t) if spot.trailer => t,
-                    _ => r.body,
-                };
-                let e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(spot.centre), NotShadowCaster, near_visibility(), CarDetail(*tris), WheelTag, ChildOf(on))).id();
-                r.spawned.push(e);
+                let on = rolls.trailer.filter(|_| spot.trailer).unwrap_or(body);
+                r.spawned.push(super::fresh_children::spawn_on(&mut commands, on, (Mesh3d(mesh.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(spot.centre), NotShadowCaster, near_visibility(), CarDetail(*tris), WheelTag)));
             }
             // [r23-fix] The drum, a child like the wheels (it goes with them).
             if let Some(d) = &r.drum {
-                let e = commands.spawn((Mesh3d(d.mesh.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(d.centre), NotShadowCaster, near_visibility(), CarDetail(d.tris), WheelTag, ChildOf(r.body))).id();
+                let e = super::fresh_children::spawn_on(&mut commands, body, (Mesh3d(d.mesh.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(d.centre), NotShadowCaster, near_visibility(), CarDetail(d.tris), WheelTag));
                 r.spawned.push(e);
                 r.drum_e = Some(e);
             }
@@ -1207,6 +1283,41 @@ mod wheel_tests {
         assert!(steer_angle(2.6, 0.05, 1.0) > 0.0);
         assert!(steer_angle(2.6, 0.05, -1.0) < 0.0);
         assert_eq!(steer_angle(2.6, 0.05, 0.0), 0.0);
-        assert!(steer_angle(2.6, 3.0, 0.1) <= 0.6);
+        assert!(steer_angle(2.6, 3.0, 0.1) <= LOCK);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [r45-cars] While the sim runs on its thread a variant the city has
+    /// not driven before is built beside the frame, once, and is whole when
+    /// it is ready; without the thread it is built in the frame.
+    #[test]
+    fn a_new_variant_is_built_beside_the_frame() {
+        let (mut vr, mut meshes, pal) = (VehicleRender::default(), Assets::<Mesh>::default(), nd_procgen::Palette::default());
+        let model = |body| nd_sim::VehicleModel { body, ..default() };
+        let mut sim = Sim::new();
+        assert!(vr.ready(&sim, &mut meshes, &model(nd_sim::BodyType::Sedan), &pal) && vr.jobs.is_empty());
+        sim.paused = false;
+        for _ in 0..1000 {
+            sim.advance(1.0);
+            if sim.world.threaded() {
+                break;
+            }
+        }
+        let suv = model(nd_sim::BodyType::Suv);
+        assert!(!vr.ready(&sim, &mut meshes, &suv, &pal), "built in the frame");
+        assert!(vr.variants.is_empty() && vr.jobs.len() == 1);
+        while !vr.ready(&sim, &mut meshes, &suv, &pal) {
+            assert_eq!(vr.jobs.len(), 1);
+            std::thread::yield_now();
+        }
+        assert!(vr.jobs.is_empty() && vr.variants.len() == 1);
+        let v = vr.variant(&mut meshes, &suv, &pal);
+        for h in [&v.body, &v.lights] {
+            assert!(meshes.get(h).is_some_and(|m| m.count_vertices() > 0));
+        }
     }
 }

@@ -19,27 +19,44 @@ use bevy::tasks::{block_on, Task};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// One surface's mesh, made off the main thread, ready to add.
-pub(super) type ReadyMesh = (Surface, Mesh, nd_procgen::Lod);
-
-/// The meshes [`spawn_geometry`] would make from `geo`, in its order: one
-/// per non-empty surface, then the detail layers.
-pub(super) fn geometry_meshes(geo: &Geometry) -> Vec<ReadyMesh> {
-    geometry_layers(geo).map(|(l, s, data)| (s, to_mesh(data, !s.is_glow()), l)).collect()
+/// One surface's mesh of one layer, made off the main thread, ready to add.
+pub(super) struct ReadyMesh {
+    pub surface: Surface,
+    pub lod: nd_procgen::Lod,
+    /// Where its origin lies: the base mesh's at the world's, a piece of a
+    /// detail layer's in its own middle ([`detail_pieces`]).
+    pub at: Vec3,
+    pub mesh: Mesh,
 }
 
-/// Spawn meshes from [`geometry_meshes`]: the same entities
-/// [`spawn_geometry`] spawns.
+/// The meshes of a geometry in world coordinates: one per non-empty surface,
+/// then the detail layers.
+pub(super) fn geometry_meshes(geo: &Geometry) -> Vec<ReadyMesh> {
+    let made = |surface: Surface, lod, at, data: &MeshData| ReadyMesh { surface, lod, at, mesh: to_mesh(data, !surface.is_glow()) };
+    let mut out: Vec<ReadyMesh> = geo.iter().map(|(s, data)| made(s, nd_procgen::Lod::Base, Vec3::ZERO, data)).collect();
+    for lod in nd_procgen::Lod::DETAIL {
+        for (at, parts) in detail_pieces(geo, lod) {
+            out.extend(parts.iter().map(|(s, data)| made(*s, lod, at, data)));
+        }
+    }
+    out
+}
+
+/// Spawn meshes from [`geometry_meshes`], an entity each. Glow strips are
+/// thin unlit decals: they neither cast nor receive shadows, which also
+/// keeps them out of the shadow passes.
+///
+/// [r13-detail] The detail layers each within their distance band
+/// ([`detail_range`]), as a building chunk's are: parks, vacant lots, the
+/// undercroft and every other world-placed geometry fade their detail at
+/// the same distances. (Previews and the viewer draw their own meshes.)
 pub(super) fn spawn_meshes<T: Component + Clone>(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, ready: Vec<ReadyMesh>, tag: T) -> Vec<Entity> {
     let mut out = Vec::with_capacity(ready.len());
-    for (s, mesh, lod) in ready {
-        let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag.clone()));
-        if s.is_glow() {
-            e.insert((NotShadowCaster, NotShadowReceiver));
-        }
-        // [r13-detail] Detail layers within their band, as everywhere.
-        if lod != nd_procgen::Lod::Base {
-            e.insert(detail_range(lod));
+    for m in ready {
+        let mut e = commands.spawn((Mesh3d(meshes.add(m.mesh)), MeshMaterial3d(mats.surface(m.surface)), Transform::from_translation(m.at), tag.clone()));
+        shadows_of(&mut e, m.surface);
+        if m.lod != nd_procgen::Lod::Base {
+            e.insert(detail_range(m.lod));
         }
         out.push(e.id());
     }

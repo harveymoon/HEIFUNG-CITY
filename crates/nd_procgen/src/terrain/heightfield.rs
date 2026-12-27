@@ -2,7 +2,9 @@
 //! the landscape's built ground (graded to the roads and lots).
 
 use super::*;
+use crate::lot_ground::Seams;
 use nd_sim::geom::smoothstep;
+use std::sync::Arc;
 
 /// The ground beyond the drawn square, out to `outer` (past anything in
 /// sight): a coarse height field from `height`, coloured like the hills,
@@ -147,9 +149,8 @@ pub fn build_landscape_terrain(world: &World, palette: &Palette, cell: f32) -> M
 pub fn drawn_ground(world: &World, cell: f32) -> crate::drawn_ground::DrawnGround {
     let half = world.landscape.land_half();
     let n = landscape_n(half, cell);
-    let Afresh { at, holes, .. } = Afresh::new(world, cell, n);
-    let (raw, kept) = at.for_drawn();
-    crate::drawn_ground::DrawnGround::from_grid(world, half, cell, n, raw, kept, holes)
+    let Afresh { at, holes, strips, .. } = Afresh::new(world, cell, n);
+    crate::drawn_ground::DrawnGround::from_grid(world, half, cell, n, at.for_drawn(), holes, strips)
 }
 
 /// Vertices along a side of the landscape's ground at `cell`.
@@ -334,6 +335,12 @@ pub fn coast_colors(land: &nd_sim::Landscape, palette: &Palette) -> ([f32; 3], [
     (LandColours::for_land(land, palette).sand, shallow, deep)
 }
 
+/// [r45-crew] The mud under the water as the ground mesh has it, for the bed of
+/// a cut shore beside it.
+pub(crate) fn bed_color(land: &nd_sim::Landscape, palette: &Palette) -> [f32; 3] {
+    LandColours::for_land(land, palette).mud
+}
+
 impl LandColours {
     /// `rgb` with the snow of height `h` on it, on ground facing `up` (its
     /// normal's y): deep in the beds of gullies, blown off the crests.
@@ -514,6 +521,7 @@ struct Afresh {
     coast: coast::Coast,
     at: Heights,
     holes: crate::holes::HoleSet,
+    strips: Arc<Seams>,
 }
 
 impl Afresh {
@@ -522,7 +530,7 @@ impl Afresh {
         let probe = crate::lot_ground::TerrainProbe::with_cell(world, cell);
         let at = landscape_heights(world, &probe, probe.coast(), cell, n, &depths, &natural);
         let holes = crate::holes::HoleSet::new(crate::holes::ground_holes_with(world, &probe));
-        Self { depths, natural, at, holes, coast: probe.into_coast() }
+        Self { depths, natural, at, holes, strips: probe.seams().clone(), coast: probe.into_coast() }
     }
 }
 
@@ -715,6 +723,8 @@ pub struct LandscapeTiles {
     natural: Vec<f32>,
     /// [p2-look] The holes cut through the ground (`holes::ground_holes`).
     holes: crate::holes::HoleSet,
+    /// [r45-homes] The strips between lots among them, with their floors.
+    strips: Arc<Seams>,
     meshes: Vec<MeshData>,
     /// [r43-surf] The beaches the ground was drawn with.
     coast: coast::Coast,
@@ -725,6 +735,7 @@ pub struct TilePlan {
     at: Heights,
     /// None: as they were.
     holes: Option<crate::holes::HoleSet>,
+    strips: Arc<Seams>,
     coast: Option<coast::Coast>,
     meshes: Vec<(usize, MeshData)>,
 }
@@ -749,9 +760,9 @@ impl LandscapeTiles {
         let half = world.landscape.land_half();
         let n = landscape_n(half, cell);
         let per_side = (n - 1).div_ceil(Self::TILE);
-        let Afresh { depths, natural, coast, at, holes } = Afresh::new(world, cell, n);
+        let Afresh { depths, natural, coast, at, holes, strips } = Afresh::new(world, cell, n);
         let colours = LandColours::new(world, palette);
-        let mut t = Self { coast, half, cell, n, per_side, spots: ground_spots(world, &colours, cell, n), colours, at, depths, natural, holes, meshes: Vec::new() };
+        let mut t = Self { coast, half, cell, n, per_side, spots: ground_spots(world, &colours, cell, n), colours, at, depths, natural, holes, strips, meshes: Vec::new() };
         let all: Vec<usize> = (0..per_side * per_side).collect();
         t.meshes = crate::par::par_map(&all, 16, |&k| t.build_tile(k, &t.at, &t.holes));
         t
@@ -813,13 +824,14 @@ impl LandscapeTiles {
         let changed: Vec<usize> = (0..dirty.len()).filter(|&t| dirty[t]).collect();
         let cut = holes.as_ref().unwrap_or(&self.holes);
         let meshes = crate::par::par_map(&changed, 16, |&t| self.build_tile(t, &at, cut));
-        TilePlan { at, holes, coast, meshes: changed.into_iter().zip(meshes).collect() }
+        TilePlan { at, holes, strips: probe.seams().clone(), coast, meshes: changed.into_iter().zip(meshes).collect() }
     }
 
     /// Take in a [`plan`](Self::plan) of these tiles; returns the tiles it
     /// changed (ascending).
     pub fn apply(&mut self, plan: TilePlan) -> Vec<usize> {
         self.at = plan.at;
+        self.strips = plan.strips;
         if let Some(h) = plan.holes {
             self.holes = h;
         }
@@ -834,14 +846,12 @@ impl LandscapeTiles {
 
     /// The ground as it is drawn once `plan` is taken in, to set things on.
     pub fn drawn_after(&self, plan: &TilePlan, world: &World) -> crate::drawn_ground::DrawnGround {
-        let (raw, kept) = plan.at.for_drawn();
-        crate::drawn_ground::DrawnGround::from_grid(world, self.half, self.cell, self.n, raw, kept, plan.holes.as_ref().unwrap_or(&self.holes).clone())
+        crate::drawn_ground::DrawnGround::from_grid(world, self.half, self.cell, self.n, plan.at.for_drawn(), plan.holes.as_ref().unwrap_or(&self.holes).clone(), plan.strips.clone())
     }
 
     /// [r16-ground] The ground as these tiles draw it, to set things on.
     pub fn drawn(&self, world: &World) -> crate::drawn_ground::DrawnGround {
-        let (raw, kept) = self.at.for_drawn();
-        crate::drawn_ground::DrawnGround::from_grid(world, self.half, self.cell, self.n, raw, kept, self.holes.clone())
+        crate::drawn_ground::DrawnGround::from_grid(world, self.half, self.cell, self.n, self.at.for_drawn(), self.holes.clone(), self.strips.clone())
     }
 
     /// [r43-surf] Is the ground cut out at `p`, for a quay, a bank, a lot?
@@ -907,13 +917,23 @@ impl LandscapeTiles {
     }
 }
 
-/// How far from its centre line street `s` has its lanes and pavements on
-/// the ground, or `None` when it has none there: decks and tunnels, sunken
-/// ways (their walls and portals meet the ground as built), rail, paths.
-pub(crate) fn street_on_ground(world: &World, s: &nd_sim::Segment) -> Option<f32> {
+/// How far from its center line way `s` lies on the ground: a street's lanes
+/// and sidewalks, a track's bed, a footpath's paving. `None` when it has none
+/// there: decks and tunnels, sunken ways (their walls and portals meet the
+/// ground as built).
+pub(crate) fn way_on_ground(world: &World, s: &nd_sim::Segment) -> Option<f32> {
     let sunken = |n| world.roads.node(n).level < 0.0;
-    let off = s.bridge || s.viaduct || s.tunnel || !s.is_street() || sunken(s.a) || sunken(s.b);
-    (!off).then(|| if s.is_motorway() { s.half_width() } else { s.corridor_half_width() })
+    let off = s.bridge || s.viaduct || s.tunnel || sunken(s.a) || sunken(s.b);
+    (!off).then(|| match s.kind {
+        _ if s.is_street() && !s.is_motorway() => s.corridor_half_width(),
+        nd_sim::roads::RoadKind::Path => s.half_width() + crate::street::EDGE_STONE,
+        _ => s.half_width(),
+    })
+}
+
+/// [`way_on_ground`] of a street.
+pub(crate) fn street_on_ground(world: &World, s: &nd_sim::Segment) -> Option<f32> {
+    way_on_ground(world, s).filter(|_| s.is_street())
 }
 
 /// How far from its centre line street `s`, in the earthwork `hold`, holds

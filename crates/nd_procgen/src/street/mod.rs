@@ -22,6 +22,7 @@ use rand::Rng;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod arrows;
+mod deck;
 mod draw;
 mod marks;
 mod gore;
@@ -38,6 +39,8 @@ mod tunnel;
 #[cfg(test)]
 mod arrow_tests;
 #[cfg(test)]
+mod deck_tests;
+#[cfg(test)]
 mod kerb_tests;
 #[cfg(test)]
 mod kit_tests;
@@ -47,14 +50,14 @@ mod sweep_visual_tests;
 mod tests;
 
 pub use arrows::*;
-pub use draw::{generate_street, generate_street_dressed, generate_street_dressed_halting, street_cells, CellDone, Known, StreetCell};
+pub use draw::{generate_street, generate_street_dressed, generate_street_dressed_halting, street_cells, street_decks, CellDone, Known, StreetCell};
 pub use marks::CellMark;
 pub use road_signs::{priority_signs, PrioritySign};
 use gore::*;
 pub(crate) use kerb::*;
 pub use profile::*;
 use rail_path::*;
-pub(crate) use runs::bends_into;
+pub(crate) use rail_path::EDGE_STONE;
 use runs::*;
 pub use signals::*;
 pub use tunnel::*;
@@ -96,6 +99,10 @@ pub struct StreetInput<'a> {
     /// the player's (`World::midblock_zebras`). There are no automatic
     /// ones any more.
     pub midblock: &'a [(nd_sim::roads::SegmentId, f32)],
+    /// [r45-raised] The footpaths' decks, the footbridges and their stairs
+    /// (`terrain::Floors::around_streets`): no raised street's parapet stands
+    /// there. None: nothing is looked at.
+    pub floors: Option<&'a crate::terrain::Floors>,
 }
 
 /// [r19-feat3] A strip of pavement kept clear of street furniture (a row of
@@ -162,7 +169,7 @@ impl StreetLayer {
 /// Vertex counts of every part, then the lamp count: where the next piece
 /// of drawing starts.
 pub(crate) fn marks(g: &Geometry) -> Vec<usize> {
-    g.parts.iter().map(|m| m.positions.len()).chain(std::iter::once(g.lamps.len())).collect()
+    g.parts.iter().map(|m| m.positions.len()).chain([g.lamps.len(), g.trees.len()]).collect()
 }
 
 /// Raise every vertex drawn since `from` by `h` of its (x, z), and the
@@ -179,5 +186,9 @@ pub(crate) fn lift_since(g: &mut Geometry, from: &[usize], h: impl Fn(Vec2) -> f
     let start = from.get(parts).copied().unwrap_or(g.lamps.len());
     for l in g.lamps.iter_mut().skip(start) {
         l.y += h(Vec2::new(l.x, l.z));
+    }
+    let start = from.get(parts + 1).copied().unwrap_or(g.trees.len());
+    for t in g.trees.iter_mut().skip(start) {
+        t.at.y += h(Vec2::new(t.at.x, t.at.z));
     }
 }

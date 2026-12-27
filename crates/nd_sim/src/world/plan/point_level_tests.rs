@@ -36,7 +36,7 @@ fn height_at(w: &World, p: Vec2) -> Option<f32> {
 fn set_level(w: &mut World, at: Vec2, level: f32) -> Vec<GestureId> {
     let plan = w.effective_plan().clone();
     let j = w.joint_at(&plan, at, 1.5).expect("a point there");
-    let changes = j.with_level(&plan, level);
+    let changes = w.reshaped(w.hold(&j).leveled(level)).expect("no turn is made sharper");
     let ids = changes.iter().map(|(id, _)| *id).collect();
     w.set_gestures(changes, true);
     w.try_implement().expect("implemented");
@@ -117,9 +117,12 @@ fn a_two_leg_connector_is_brought_within_grade_by_its_middle_point() {
     let id = w.add_gesture(road(&pts, &[0.0, 0.0, 10.0]));
     w.try_implement().expect("implemented");
     set_level(&mut w, mid, 5.0);
-    assert_eq!(w.master.gestures[&id].level(1), 5.0);
-    let n = w.roads.node_near(mid, 1.0).expect("the middle point");
-    assert_eq!(w.roads.node(n).level, 5.0);
+    // (It goes around its corner in a curve, which is as high in its middle.)
+    let g = &w.master.gestures[&id];
+    let i = g.grips()[g.points().len() / 2];
+    assert!(g.points()[i].distance(mid) < 3.0 && (g.level(i) - 5.0).abs() < 0.01, "{g:?}");
+    let n = w.roads.node_near(g.points()[i], 0.5).expect("the middle point");
+    assert!((w.roads.node(n).level - 5.0).abs() < 0.01);
     let hi = w.roads.node_near(high_end, 1.0).expect("the high junction");
     assert_eq!(w.roads.node(hi).level, 10.0, "the raised road stays up");
     let lo = w.roads.node_near(low_end, 1.0).expect("the low junction");

@@ -252,7 +252,11 @@ fn no_block_of_homes_is_sold_when_its_tenants_have_nowhere_to_go() {
     assert!(!w.make_offer(bid));
     let b = &w.buildings[bid];
     assert!(b.demolition.is_none() && b.notice_until.is_none() && b.redev_offer.is_none(), "the developer walks away: nobody gets notice");
-    for _ in 0..200 {
+    // (200 nights, and on until its lot is drawn for an offer.)
+    for night in 0..5000 {
+        if night >= 200 && w.estate.stats.redev_held_total > 0 {
+            break;
+        }
         w.clock.tick += 1440;
         w.redevelopment_pressure();
     }

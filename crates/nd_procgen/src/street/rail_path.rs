@@ -206,40 +206,82 @@ pub(super) fn level_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNetwor
     }
 }
 
+/// How far along a path from its end at a street its paving stays back: to the
+/// curb, `reach` away, or, where it has no room to climb after that, to where it
+/// leaves the street's surface. (It was drawn all the way to the middle of the
+/// road then, a slab across the lanes.) `street`: that surface's height.
+fn off_the_street(points: &[Vec2], start: bool, reach: f32, profile: Option<&RunProfile>, street: impl Fn(Vec2) -> f32) -> f32 {
+    let Some(profile) = profile else { return reach };
+    let len = path_length(points);
+    let over = |s: f32| {
+        let p = point_along(points, if start { s } else { len - s }).0;
+        (profile.height(p) - street(p)).abs()
+    };
+    if over(reach) < 0.4 {
+        return reach;
+    }
+    let steps = (reach / 0.25).ceil() as usize;
+    (0..=steps).map(|i| reach * i as f32 / steps.max(1) as f32).take_while(|&s| over(s) < STAIR_RISE).last().unwrap_or(0.0)
+}
+
+/// Is the whole of a path on the paving of the street it leaves? (A stub a few
+/// meters long, laid from the middle of the road: a slab with bollards across
+/// the lanes.)
+fn on_the_street(roads: &RoadNetwork, run: &Run) -> bool {
+    [run.start_node, run.end_node].iter().any(|&n| {
+        roads.streets_at(n).any(|s| {
+            let (sg, (a, b)) = (roads.segment(s), roads.segment_points(s));
+            let reach = sg.half_width() + if sg.fronts_nothing() { 0.0 } else { SIDEWALK };
+            run.points.iter().all(|&p| nd_sim::roads::project_on_segment(p, a, b).1.distance(p) < reach)
+        })
+    })
+}
+
+/// How wide the edge stones are on either side of a footpath's paving.
+pub(crate) const EDGE_STONE: f32 = 0.2;
+
 /// A path for walkers and bikes: paving with edge stones, low lamps, the odd
 /// bench and bin, and bollards where it meets a street so cars stay out.
-pub(super) fn footpath(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, run: &Run, points: &[Vec2], rng: &mut impl Rng, profile: Option<&RunProfile>) {
+pub(super) fn footpath(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, run: &Run, points: &[Vec2], rng: &mut impl Rng, profile: Option<&RunProfile>, street: impl Fn(NodeId, Vec2) -> f32) {
     // Where the path meets a street, stop at the back of that street's
     // pavement and flare out onto it, instead of running under the kerb.
+    if on_the_street(roads, run) {
+        return;
+    }
     let mut points = points.to_vec();
+    let mut aprons = Vec::new();
     for (end, node) in [(true, run.start_node), (false, run.end_node)] {
         if roads.street_degree(node) == 0 || points.len() < 2 {
             continue;
         }
-        let back = crossing_reach_to(roads, node, &points, end, PATH_HALF_WIDTH, true);
-        let (a, b) = if end { (points[1], points[0]) } else { (points[points.len() - 2], points[points.len() - 1]) };
-        let len = a.distance(b);
-        if len <= back + 1.0 {
+        let curb = crossing_reach_to(roads, node, &points, end, PATH_HALF_WIDTH, true);
+        let len = path_length(&points);
+        let back = off_the_street(&points, end, curb.min(len), profile, |p| street(node, p));
+        if len - back < 1.0 {
+            // From the one street's curb to the other's.
+            return;
+        }
+        points = if end { trim(&points, back, 0.0) } else { trim(&points, 0.0, back) };
+        if back < curb {
             continue;
         }
-        let d = (b - a) / len;
-        let stop = b - d * back;
-        if end {
-            points[0] = stop;
-        } else {
-            let n = points.len();
-            points[n - 1] = stop;
-        }
-        // A small apron onto the pavement.
+        let (a, stop) = if end { (points[1], points[0]) } else { (points[points.len() - 2], points[points.len() - 1]) };
+        let d = (stop - a).normalize_or_zero();
+        // It flares out toward the curb ([r45-raised] and not past it: the
+        // apron lay on the lanes).
         let right = Vec2::new(-d.y, d.x);
-        let apron = [stop + right * (PATH_HALF_WIDTH + 1.2), stop + right * (PATH_HALF_WIDTH + 1.2) + d * 1.6, stop - right * (PATH_HALF_WIDTH + 1.2) + d * 1.6, stop - right * (PATH_HALF_WIDTH + 1.2)];
-        g.part(Paving).ground_polygon(&apron, ASPHALT_Y + 0.02, rgba(mul(pal.paving, 1.05)));
+        let (from, wide) = (stop - d * 1.6, PATH_HALF_WIDTH + 1.2);
+        aprons.push([from + right * PATH_HALF_WIDTH, stop + right * wide, stop - right * wide, from - right * PATH_HALF_WIDTH]);
+    }
+    for apron in &aprons {
+        g.part(Paving).ground_polygon(apron, ASPHALT_Y + 0.02, rgba(mul(pal.paving, 1.05)));
     }
     let pts = &points;
     let w = PATH_HALF_WIDTH * 2.0;
     g.part(Paving).path_strip(pts, 0.0, w, ASPHALT_Y + 0.02, rgba(mul(pal.paving, 1.05)));
-    g.part(Concrete).path_box(pts, PATH_HALF_WIDTH + 0.1, 0.2, 0.0, 0.08, rgba(pal.curb));
-    g.part(Concrete).path_box(pts, -(PATH_HALF_WIDTH + 0.1), 0.2, 0.0, 0.08, rgba(pal.curb));
+    for side in [-1.0f32, 1.0] {
+        g.part(Concrete).path_box(pts, side * (PATH_HALF_WIDTH + EDGE_STONE * 0.5), EDGE_STONE, 0.0, 0.08, rgba(pal.curb));
+    }
     // Centre line for bikes to keep to one side.
     g.part(Paint).path_strip(pts, 0.0, 0.08, MARK_Y, rgba(mul(pal.lane_divider, 0.6)));
     // [pt-walk] Where it climbs steeply, steps on it.
@@ -476,6 +518,72 @@ mod pt_walk_tests {
         assert!((off - hw).abs() < 0.01, "off the side: to the kerb line (under the pavement), {off}");
         let slant = crossing_reach_to(&side, n, &[Vec2::ZERO, Vec2::new(150.0, 100.0)], true, PATH_HALF_WIDTH, true);
         assert!(slant > hw / 0.55 && slant < (hw + SIDEWALK) / 0.55, "along the street at a slant it clears the carriageway, not the pavement: {slant}");
+    }
+
+    /// [r45-raised] A path laid in short pieces (a hillside path has a point
+    /// every 6 m) stops at the curb of a wide street too: its first piece was
+    /// shorter than the way across the lanes, and it was drawn on into the
+    /// middle of the road. One without the room for that starts where it
+    /// leaves the street's surface, on its steps.
+    #[test]
+    fn a_path_in_short_pieces_stops_at_the_curb() {
+        let mut roads = RoadNetwork::default();
+        roads.add_polyline(&[Vec2::new(-100.0, 0.0), Vec2::new(100.0, 0.0)], 2, 2);
+        let line: Vec<Vec2> = (0..=10).map(|k| Vec2::new(0.0, k as f32 * 6.0)).collect();
+        roads.add_polyline_kind(&line, 0, 0, RoadKind::Path);
+        let runs = build_runs(&roads);
+        let run = runs.iter().find(|r| r.kind == RoadKind::Path).expect("the path");
+        let hw = roads.alive_segments().find(|(_, s)| s.is_street()).unwrap().1.half_width();
+        assert!(run.points.len() == line.len() && hw + 1.0 > 6.0, "its first piece ends on the lanes");
+        // How near the street's middle its paving begins.
+        let begins = |from: f32, climb: f32| {
+            let z: Vec<f32> = run.points.iter().map(|p| 7.0 + (p.y - from).max(0.0) * climb).collect();
+            let mut g = Geometry::default();
+            footpath(&mut g, &Palette::default(), &roads, run, &run.points, &mut rng_for(1, 3), Some(&RunProfile::new(&run.points, &z, 20.0)), |_, _| 7.0);
+            g.get(Surface::Paving).positions.iter().map(|p| p[2]).fold(f32::MAX, f32::min)
+        };
+        let (level, late, steep) = (begins(0.0, 0.0), begins(6.0, 0.5), begins(0.0, 0.5));
+        assert!((hw - 0.1..hw + 0.6).contains(&level), "on the level from the curb at {hw} m: {level}");
+        assert!((5.9..6.5).contains(&late), "with no room to wait for the curb, from where it climbs: {late}");
+        assert!((0.0..0.5).contains(&steep), "up a hillside from the middle of the street: {steep}");
+    }
+
+    /// [r45-raised] A path that never leaves the paving of its street is not
+    /// drawn over it, however its end lies, nor is one shorter than the way
+    /// across the lanes of the two streets it joins. (An end put down on a
+    /// sidewalk joins the street, so such a stub is what an edit leaves of a
+    /// longer path.)
+    #[test]
+    fn a_path_that_ends_on_the_sidewalk_is_not_drawn_across_the_lanes() {
+        let drawn = |end: f32, climb: f32, second: bool| {
+            let mut roads = RoadNetwork::default();
+            roads.add_polyline(&[Vec2::new(-100.0, 0.0), Vec2::new(100.0, 0.0)], 2, 2);
+            if second {
+                roads.add_polyline(&[Vec2::new(-100.0, end), Vec2::new(100.0, end)], 2, 2);
+            }
+            if second {
+                roads.add_polyline_kind(&[Vec2::ZERO, Vec2::new(0.0, end)], 0, 0, RoadKind::Path);
+            } else {
+                // An end put down on the sidewalk snaps onto the street: lay
+                // it longer and take the far piece away.
+                let laid = roads.add_polyline_kind(&[Vec2::ZERO, Vec2::new(0.0, end), Vec2::new(0.0, end + 60.0)], 0, 0, RoadKind::Path);
+                roads.segments[laid[1].0 as usize].alive = false;
+            }
+            let runs = build_runs(&roads);
+            let run = runs.iter().find(|r| r.kind == RoadKind::Path).expect("the path");
+            let z: Vec<f32> = run.points.iter().map(|p| 7.0 + p.y * climb).collect();
+            let mut g = Geometry::default();
+            footpath(&mut g, &Palette::default(), &roads, run, &run.points, &mut rng_for(1, 3), Some(&RunProfile::new(&run.points, &z, 20.0)), |_, _| 7.0);
+            !g.get(Surface::Paving).positions.is_empty()
+        };
+        let mut wide = RoadNetwork::default();
+        let hw = wide.add_polyline(&[Vec2::ZERO, Vec2::X * 50.0], 2, 2).first().map(|&s| wide.segment(s).half_width()).unwrap();
+        for climb in [0.0, 0.2] {
+            assert!(!drawn(hw + SIDEWALK - 0.5, climb, false), "it ends on the sidewalk (climbing {climb})");
+            assert!(drawn(hw + SIDEWALK + 6.0, climb, false), "one that goes on is drawn (climbing {climb})");
+        }
+        assert!(!drawn(hw * 2.0 + 0.5, 0.0, true), "from curb to curb of two streets side by side");
+        assert!(drawn(hw * 2.0 + 20.0, 0.0, true), "between two streets with room between them");
     }
 
     /// [pt-walk] F10: a steep path is drawn as steps, level treads one rise

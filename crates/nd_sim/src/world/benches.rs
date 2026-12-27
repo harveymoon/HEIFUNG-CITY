@@ -28,6 +28,8 @@ const OTHER_PARK_REACH: f32 = 600.0;
 /// Someone turned away by a full park tries one other; turned away again
 /// within this many ticks, they give up for now.
 pub const TRY_AGAIN_AFTER: u64 = 60;
+/// [r45-crowd] Whoever gives up stays this long on their feet, minutes.
+const ON_THEIR_FEET: u64 = 30;
 
 /// Key of a seat: its position to the decimetre.
 pub type SeatKey = (i32, i32);
@@ -90,8 +92,13 @@ impl World {
     /// and the bench's key. `None` when the lot has no benches or all are full.
     pub fn free_seat(&self, lot: LotId, pick: usize) -> Option<(Vec2, f32, SeatKey)> {
         let mut free: Vec<(Vec2, f32, SeatKey)> = Vec::new();
+        // [r45-crowd] On a beach in light rain, on one of the towels still out.
+        let towels = self.lots.get(lot).filter(|l| l.shore.beach).and_then(|_| self.towels_left());
         for &(node, _, facing) in self.walk.benches_in(lot) {
             let pos = self.walk.nodes[node as usize].pos;
+            if towels.as_ref().is_some_and(|t| !t.contains(&seat_key(pos))) {
+                continue;
+            }
             for s in seat_positions(pos, facing) {
                 if self.seat_free(seat_key(s)) {
                     free.push((s, facing, seat_key(pos)));
@@ -153,6 +160,31 @@ impl World {
             }
         }
         best.map(|(_, b)| b)
+    }
+
+    /// [r45-crowd] `id` found every seat in the park on `lot` taken: on in to
+    /// one of its benches (which is up to them), to stand about there. (They
+    /// all stopped at the gate for their half hour: three hundred people in
+    /// one gateway by noon.)
+    pub(super) fn stand_about(&mut self, id: CitizenId, lot: LotId) {
+        let (c, tick) = (&self.citizens[id], self.clock.tick);
+        let n = self.walk.benches_in(lot).count();
+        let pick = (hash01(c.seed, tick, 0x57A4D) * n as f32) as usize;
+        let way = self.walk.benches_in(lot).nth(pick).and_then(|b| self.walk.route(c.pos, self.walk.nodes[b.0 as usize].pos));
+        let c = &mut self.citizens[id];
+        c.next_decision_tick = tick + ON_THEIR_FEET;
+        if let Some((path, _)) = way {
+            c.mode = TravelMode::Walk;
+            c.activity = Activity::Traveling { to: None, purpose: Purpose::Wander, path, idx: 0 };
+        }
+    }
+
+    /// [r45-crowd] ... and has got there. Whether `id` was one of them.
+    pub(super) fn stands_about(&mut self, id: CitizenId) -> bool {
+        let Some(until) = self.seats.turned_away.get(&id).map(|t| t + ON_THEIR_FEET).filter(|t| *t > self.clock.tick) else { return false };
+        let c = &mut self.citizens[id];
+        (c.activity, c.inside, c.next_decision_tick) = (Activity::Idle, None, until);
+        true
     }
 
     /// `id` gets up from the bench: neighbours who sat beside them long
@@ -348,6 +380,45 @@ mod tests {
         let exit = w.leave_building(first);
         assert!(exit.is_none());
         assert_eq!(w.seats_in(lot).1, seats - 1);
+    }
+
+    /// [r45-crowd] Whoever finds no seat stands about in the park, spread
+    /// over its benches, each in a place of their own: not all in the gate.
+    #[test]
+    fn who_finds_no_seat_stands_about_in_the_park() {
+        let (mut w, _, big) = town();
+        while !w.park_open_now(big) {
+            w.clock.tick += 60;
+        }
+        let lot = w.buildings[big].lot;
+        // Somebody on every seat, here and in the other park.
+        let (someone, tick) = (w.citizens.values().next().expect("people").clone(), w.clock.tick);
+        let seats: Vec<Vec2> = w.walk.benches.iter().flat_map(|&(n, _, f)| seat_positions(w.walk.nodes[n as usize].pos, f)).collect();
+        for at in seats {
+            let who = w.citizens.insert(Citizen { activity: Activity::Sitting { at, park: big }, inside: None, pos: at, prev_pos: at, ..someone.clone() });
+            w.seats.taken.insert(seat_key(at), Seat { who, bench: seat_key(at), facing: 0.0, since: tick });
+        }
+        assert!(w.park_full(lot), "every seat is held");
+        let gate = w.lots[lot].entrance();
+        let visitors: Vec<CitizenId> = (0..20)
+            .map(|seed| {
+                let activity = Activity::Traveling { to: Some(big), purpose: Purpose::Visit(LandUse::Park), path: vec![gate], idx: 1 };
+                w.citizens.insert(Citizen { activity, inside: None, pos: gate, prev_pos: gate, seed, ..someone.clone() })
+            })
+            .collect();
+        visitors.iter().for_each(|&id| w.arrive(id));
+        for _ in 0..12 {
+            w.step_citizens(&mut IdleMind);
+            w.clock.tick += 1;
+        }
+        let at: Vec<Vec2> = visitors.iter().filter(|&&id| matches!(w.citizens[id].activity, Activity::Idle)).map(|&id| w.citizens[id].pos).collect();
+        assert!(at.len() >= 18, "{} of 20 stand about", at.len());
+        assert!(at.iter().filter(|p| crate::geom::point_in_polygon(**p, &w.lots[lot].polygon)).count() >= at.len() - 2, "in the park");
+        let near = |p: &&Vec2| p.distance(gate) < 4.0;
+        assert!(at.iter().filter(near).count() < at.len() / 2, "{} of them in the gate", at.iter().filter(near).count());
+        for (i, a) in at.iter().enumerate() {
+            assert!(at[i + 1..].iter().all(|b| a.distance(*b) > 0.4), "{at:?}");
+        }
     }
 
     /// [r31-people] (PT31-27 (c)) Parks shut at night: no visits planned

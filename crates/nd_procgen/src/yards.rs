@@ -30,12 +30,13 @@
 //! bicycle, the pots, the garments), as the styles' do.
 
 use crate::color::{mix, mul, rgba, DARK};
-use crate::props::{self, append_xf, bicycle_local, garment, washing_run, wheel, Bike, Planter, CLOTH};
+use crate::props::{self, append_xf, bicycle_close, garment, washing_run, wheel, Planter, CLOTH};
 use crate::mesh::MeshData;
 use crate::surface::{Geometry, Surface, WashLine};
 use glam::{Mat3, Vec2, Vec3};
 use nd_sim::citizens::{CitizenId, HouseholdId};
 use nd_sim::hash::mix as hmix;
+use nd_sim::landscape::LevelWay;
 use nd_sim::yards::{Place, PropKind, Wish};
 use nd_sim::zoning::point_in_polygon;
 use nd_sim::Lot;
@@ -127,7 +128,7 @@ struct Grid {
     solid: Vec<bool>,
     /// Something is overhead (a roof, a floor, a canopy).
     covered: Vec<bool>,
-    /// Inside the lot, clear of its edge.
+    /// Inside the lot, clear of its edge and of the ways over it.
     inside: Vec<bool>,
 }
 
@@ -183,6 +184,11 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     p.distance(a + ab * t)
 }
 
+/// Is `p` on one of the ways, or within `margin` m of its edge?
+fn on_way(p: Vec2, ways: &[LevelWay], margin: f32) -> bool {
+    ways.iter().any(|w| seg_dist(p, w.ends[0], w.ends[1]) < w.half + margin)
+}
+
 fn dist_to_outline(p: Vec2, poly: &[Vec2]) -> f32 {
     (0..poly.len()).map(|i| seg_dist(p, poly[i], poly[(i + 1) % poly.len()])).fold(f32::MAX, f32::min)
 }
@@ -190,17 +196,20 @@ fn dist_to_outline(p: Vec2, poly: &[Vec2]) -> f32 {
 // `0..1` from a seed and a salt.
 use nd_sim::hash::mix01 as h01;
 
-/// Every mesh of a geometry, the base and both detail layers, but the glow.
+/// Every mesh of a geometry, the base and both detail layers, but light and
+/// paint.
 fn solid_parts(g: &Geometry) -> impl Iterator<Item = &MeshData> {
-    let base = g.parts.iter().zip(Surface::ALL).filter(|(_, s)| !s.is_glow()).map(|(m, _)| m);
-    let detail = g.detail.iter().flat_map(|layer| layer.iter().zip(Surface::ALL).filter(|(_, s)| !s.is_glow()).map(|(m, _)| m));
+    let base = g.parts.iter().zip(Surface::ALL).filter(|(_, s)| !s.is_mark()).map(|(m, _)| m);
+    let detail = g.detail.iter().flat_map(|layer| layer.iter().zip(Surface::ALL).filter(|(_, s)| !s.is_mark()).map(|(m, _)| m));
     base.chain(detail)
 }
 
 /// The free places round a home drawn as `g` (world x/z, heights from its
 /// pad) on `lot` (the building's footprint lot). `block`: a block of flats,
-/// whose windows are wanted too. `seed` scatters the garden spots.
-pub fn spots(g: &Geometry, lot: &Lot, block: bool, seed: u64) -> Spots {
+/// whose windows are wanted too. `seed` scatters the garden spots. `ways`:
+/// the ways over an estate's ground, its drive in from the gate among them,
+/// where nothing stands.
+pub fn spots(g: &Geometry, lot: &Lot, block: bool, seed: u64, ways: &[LevelWay]) -> Spots {
     let mut out = Spots::default();
     let (c0, c1, c3) = (lot.corners[0], lot.corners[1], lot.corners[3]);
     let (w, d) = (c0.distance(c1), c0.distance(c3));
@@ -220,11 +229,11 @@ pub fn spots(g: &Geometry, lot: &Lot, block: bool, seed: u64) -> Spots {
         for i in 0..nu {
             let p = grid.world(i as f32 + 0.5, j as f32 + 0.5);
             let k = grid.idx(i, j);
-            grid.inside[k] = point_in_polygon(p, &lot.polygon) && dist_to_outline(p, &lot.polygon) > 0.35;
+            grid.inside[k] = point_in_polygon(p, &lot.polygon) && dist_to_outline(p, &lot.polygon) > 0.35 && !on_way(p, ways, 0.5);
         }
     }
     let dil = STANDOFF / CELL;
-    for m in solid_parts(g) {
+    for m in solid_parts(g).chain([&g.plants()]) {
         for tri in m.indices.chunks_exact(3) {
             let p = [0, 1, 2].map(|k| Vec3::from(m.positions[tri[k] as usize]));
             let (y0, y1) = (p[0].y.min(p[1].y).min(p[2].y), p[0].y.max(p[1].y).max(p[2].y));
@@ -359,6 +368,9 @@ pub fn spots(g: &Geometry, lot: &Lot, block: bool, seed: u64) -> Spots {
         let mut pav: Vec<Spot> = Vec::new();
         for (_, i) in along {
             let p = grid.world(i as f32 + 0.5, -0.9);
+            if on_way(p, ways, 1.0) {
+                continue;
+            }
             let s = Spot { at: Vec3::new(p.x, 0.0, p.y), yaw: facing, room: 0.4, pavement: true };
             if pav.len() < 3 && pav.iter().all(|o| o.at.distance(s.at) >= 1.2) {
                 pav.push(s);
@@ -711,17 +723,21 @@ pub fn prop_geometry(kind: PropKind, variant: u8) -> Geometry {
     match kind {
         PropKind::Bike => {
             const FRAMES: [[f32; 3]; 4] = [[0.42, 0.07, 0.05], [0.09, 0.18, 0.30], [0.11, 0.11, 0.12], [0.30, 0.34, 0.28]];
+            // [r45-polish] The one its rider rides, leaning on the wall behind
+            // it by the end of its handlebar.
             let mut b = Geometry::default();
-            bicycle_local(&mut b, Bike { fine: true, ..Bike::plain(FRAMES[v as usize % 4]) });
-            // Leaning on the wall behind it.
+            b.part(Matte).append(&bicycle_close(FRAMES[v as usize % 4], v % 2 == 1));
             let lean = Mat3::from_rotation_z(0.16);
-            append_xf(&mut g, &b, lean, Vec3::new(0.32, 0.0, 0.0));
+            let into = b.iter().flat_map(|(_, m)| m.positions.iter()).map(|p| (lean * Vec3::from(*p)).x).fold(0.0, f32::min);
+            append_xf(&mut g, &b, lean, Vec3::new(0.01 - into, 0.0, 0.0));
         }
         PropKind::KidBike => {
             const FRAMES: [[f32; 3]; 3] = [[0.62, 0.12, 0.30], [0.12, 0.42, 0.62], [0.70, 0.55, 0.08]];
+            let mut grown = Geometry::default();
+            grown.part(Matte).append(&bicycle_close(FRAMES[v as usize % 3], false));
             let mut b = Geometry::default();
-            bicycle_local(&mut b, Bike { scale: 0.58, fine: true, ..Bike::plain(FRAMES[v as usize % 3]) });
-            // Stabilisers.
+            append_xf(&mut b, &grown, Mat3::from_diagonal(Vec3::splat(0.58)), Vec3::ZERO);
+            // Training wheels.
             let m = b.part(Matte);
             for s in [-1.0f32, 1.0] {
                 m.tube(Vec3::new(0.0, 0.2, -0.3), Vec3::new(s * 0.17, 0.08, -0.32), 0.008, 3, rgba([0.4, 0.4, 0.42]));

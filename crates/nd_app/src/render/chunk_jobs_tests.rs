@@ -82,6 +82,29 @@ fn a_site_moving_on_redraws_only_the_live_layer_and_its_finish_both() {
     assert_eq!(marked, vec![((k.0, Layer::Settled), "changed_other"), (k, "left_layer")]);
 }
 
+/// [r46-estates] A site that is finished while a job draws it for the first
+/// time: no event names the layer the job is about to put on screen, so the
+/// layer itself says that it has to be drawn again.
+#[test]
+fn a_layer_whose_site_was_finished_meanwhile_is_drawn_again() {
+    let (mut w, _, sites) = city();
+    let (kit, site) = (kit(), sites[0]);
+    let draw = |w: &World, k: LayerKey| {
+        let mut styles = StyleBook::default();
+        styles.refresh(w, &kit.rules);
+        let ids: Vec<BuildingId> = w.buildings.keys().filter(|id| building_layer(w, *id) == Some(k)).collect();
+        ready(generate_layer(w, kit.kit(), &styles, k, &ids, &|| false).unwrap(), 0.0)
+    };
+    let live = building_layer(&w, site).unwrap();
+    let drawn = draw(&w, live);
+    assert!(!left_meanwhile(&w, &drawn));
+    w.finish_construction(site);
+    assert_eq!(changed_layers(&w, &HashMap::new(), &[SimEvent::BuildingChanged(site)]), vec![((live.0, Layer::Settled), "changed_other")]);
+    assert!(left_meanwhile(&w, &drawn), "the finished house would keep its site fence");
+    let again = draw(&w, live);
+    assert!(!left_meanwhile(&w, &again));
+}
+
 /// The two layers of a chunk draw exactly what the one merged chunk drew:
 /// the same triangles per surface, the same detail, the same pads and
 /// lamps, the same rigs.
@@ -96,7 +119,7 @@ fn the_two_layers_draw_what_the_merged_chunk_drew() {
     };
     let g = groups(&w);
     let chunks: std::collections::BTreeSet<ChunkKey> = g.iter().map(|(k, _)| k.0).collect();
-    let mut both = 0;
+    let (mut both, mut plants) = (0, 0);
     for c in chunks {
         let layers: Vec<&(LayerKey, Vec<BuildingId>)> = g.iter().filter(|(k, _)| k.0 == c).collect();
         both += (layers.len() == 2) as usize;
@@ -116,6 +139,14 @@ fn the_two_layers_draw_what_the_merged_chunk_drew() {
         assert_eq!(a, b, "lamps");
         let (a, b) = n(|g| g.cranes.len());
         assert_eq!(a, b, "cranes");
+        let (a, b) = n(|g| g.trees.len());
+        assert_eq!(a, b, "plants");
+        // [r46-trees] And no plant is built into a chunk's meshes.
+        plants += a;
+        for g in parts.iter().flat_map(|p| p.cells.iter().chain([&p.geo])) {
+            let leaves = g.get(Surface::Leaves).indices.len() + nd_procgen::Lod::DETAIL.iter().flat_map(|l| g.detail_iter(*l)).filter(|(s, _)| *s == Surface::Leaves).map(|(_, m)| m.indices.len()).sum::<usize>();
+            assert_eq!(leaves, 0, "chunk {c:?}: leaves in a mesh");
+        }
         // Every building's own triangles are the same wherever it is drawn:
         // the vertex positions of the layers are those of the merged chunk.
         let mut m: Vec<[i64; 3]> = merged.geo.parts.iter().flat_map(|p| p.positions.iter()).map(|p| p.map(|x| (x * 1000.0).round() as i64)).collect();
@@ -125,6 +156,7 @@ fn the_two_layers_draw_what_the_merged_chunk_drew() {
         assert!(m == l, "chunk {c:?}: the same vertices");
     }
     assert!(both > 0, "some chunk has both a live and a settled layer");
+    assert!(plants > 20, "gardens: {plants} plants");
 }
 
 /// A chunk built by a job on the async pool, from a lease on the screen's
@@ -212,6 +244,37 @@ fn an_edit_recalls_a_job_instead_of_copying_the_city() {
     assert_eq!(core.leases_out(), 0);
 }
 
+/// [r45-near] A chunk's detail fades by the camera's distance from it: each
+/// of its meshes stands about its cell's middle, where Bevy measures from,
+/// and is drawn where the building has it.
+#[test]
+fn a_chunks_detail_fades_from_where_it_is() {
+    use bevy::camera::visibility::VisibilityRange;
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).add_plugins(AssetPlugin::default());
+    app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>();
+    let surfaces: Vec<_> = Surface::ALL.iter().map(|_| app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default())).collect();
+    let mats = Materials { surfaces, ..Materials::for_test(default(), default()) };
+    let at = Vec3::new(-940.0, 21.0, 610.0);
+    let mut cell = Geometry::default();
+    for lod in nd_procgen::Lod::DETAIL {
+        cell.lod(lod, |g| g.part(Surface::Metal).boxed(at, Vec3::new(3.0, 1.0, 2.0), 0.3, [1.0; 4]));
+    }
+    let layer = LayerGeo { key: ((-8, 4), Layer::Settled), geo: Geometry::default(), cells: vec![cell], drawn: Vec::new(), sites: Default::default() };
+    let mut r = ready(layer, 0.0);
+    let mut meshes = app.world_mut().remove_resource::<Assets<Mesh>>().unwrap();
+    spawn_layer(&mut app.world_mut().commands(), &mut meshes, &mats, &mut r, None, 0, None, None);
+    app.world_mut().flush();
+    let w = app.world_mut();
+    let fading: Vec<_> = w.query::<(&VisibilityRange, &Transform, &Mesh3d)>().iter(w).collect();
+    assert_eq!(fading.len(), nd_procgen::Lod::DETAIL.len());
+    for (range, tf, mesh) in fading {
+        assert!(!range.use_aabb && tf.translation.distance(at) < 0.01, "measured from {:?}", tf.translation);
+        let p = meshes.get(&mesh.0).and_then(|m| m.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3()).expect("positions");
+        assert!(p.iter().all(|p| Vec3::from(*p).length() < 2.0), "its vertices lie about that point");
+    }
+}
+
 /// [r39-roads] (PT31-13) Only the glow, whose UVs `tag_windows` codes, wears
 /// the window lights; marking paint wears its own material. In the window
 /// lights its UVs (meters) read as some building's windows, and faces of
@@ -231,7 +294,7 @@ fn marking_paint_does_not_wear_the_window_lights() {
     let layer = LayerGeo { key: ((0, 0), Layer::Settled), geo, cells: Vec::new(), drawn: Vec::new(), sites: Default::default() };
     let mut r = ready(layer, 0.0);
     let mut meshes = app.world_mut().remove_resource::<Assets<Mesh>>().unwrap();
-    spawn_layer(&mut app.world_mut().commands(), &mut meshes, &mats, &mut r, 0, None, None);
+    spawn_layer(&mut app.world_mut().commands(), &mut meshes, &mats, &mut r, None, 0, None, None);
     app.world_mut().flush();
     let w = app.world_mut();
     assert_eq!(w.query::<&MeshMaterial3d<WindowMaterial>>().iter(w).count(), 1, "the glow alone");

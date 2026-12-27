@@ -35,6 +35,10 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     if ui.ctx().data_mut(|d| d.remove_temp::<bool>(rush_id)).unwrap_or(false) {
         let _ = sim.world.rush_civic_site(id);
     }
+    // [r46-estates] What the player asked for on an estate's section.
+    super::housing::answer(ui, sim, id);
+    // [r46-boats] The look picked for a dock's boats.
+    crate::ui::ferry::answer(ui, sim, id);
     // [r34-offroad] The military base's Upgrade, clicked last frame.
     let up = super::military::upgrade_key(sim.generation, id);
     if ui.ctx().data_mut(|d| d.remove_temp::<bool>(up)).unwrap_or(false) {
@@ -116,9 +120,15 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
         });
     }
     if b.is_derelict() {
-        // [r15-polish] Worn past use, not empty (F11): nobody new moves in or
-        // shops here, but those already living or working here stay.
-        card::alert(ui, "Dilapidated: nobody new moves in", WARN).on_hover_text("Worn past use (condition under 30%): nobody new moves in, opens up or shops here; people already living or working here stay until it is refitted or rebuilt.");
+        // [r15-polish] Worn past use, not empty (F11): those living or
+        // working here stay. [r45-homes] What keeps it so, from the sim.
+        let why = w.upkeep_note(id).map(|n| format!(": {n}")).unwrap_or_default();
+        let more = if b.homes > 0 {
+            "Worn past use (condition under 30%). An owner repairs homes out of their rents: more homes let, or better land, and it is mended a little every day. People still move in, because it is cheap."
+        } else {
+            "Worn past use (condition under 30%). It takes no customers and no new business opens here until it is repaired or rebuilt."
+        };
+        card::alert(ui, &format!("Dilapidated{why}"), WARN).on_hover_text(more);
     }
     if b.plant.is_none() && b.powered < nd_sim::world::power_map::FULL_SHARE && b.construction.is_none() {
         card::alert(ui, &format!("Underpowered: {:.0}% of {:.1} MW, {} dark hours today", b.powered * 100.0, nd_sim::power::demand_mw(b), b.unpowered_hours_today), WARN);
@@ -193,11 +203,16 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     // ── Key facts ──
     // [r34-offroad] The base is drawn by its own layout, not a style.
     let style = style.filter(|_| !b.military);
-    card::facts(ui, "building", building_facts(b, style.map(|s| s.label()), style.and_then(|s| nd_procgen::drawn_storeys(s, b.floors))));
+    card::facts(ui, "building", building_facts(b, w.upkeep_note(id), style.map(|s| s.label()), style.and_then(|s| nd_procgen::drawn_storeys(s, b.floors))));
     ui.separator();
 
     // ── Sections ──
     let mut pick: Option<Selection> = None;
+    // [r46-estates] A block of a housing estate: the whole estate.
+    if let Some(b) = super::housing::section(ui, w, sim.generation, id) {
+        *selection = Selection::Building(b);
+        return;
+    }
     // [pt-growth] A demolition or a building site: how far, when, why.
     let next = w.site_plan(id).and_then(|p| p.next);
     if b.demolition.is_some() || b.construction.is_some() {
@@ -319,7 +334,7 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     if does {
         let what = b.service.map(|s| capitalise(s.kind.label())).or(b.plant.map(|k| capitalise(k.label()))).unwrap_or_default();
         card::section(ui, "building", "does", "What it does", &what, true, |ui| {
-            service_and_transit(ui, w, id, b);
+            service_and_transit(ui, w, sim.generation, id, b);
             // [r34-wild] Pitches, guests tonight, takings; the campfire ban.
             if let Some(r) = &camp {
                 card::sub(ui, "CAMPGROUND");
@@ -505,7 +520,13 @@ fn building_status(w: &nd_sim::World, id: nd_sim::BuildingId, b: &nd_sim::Buildi
         return (format!("Being demolished: {:.0}%", d.progress * 100.0), Some(egui::Color32::from_rgb(230, 140, 100)));
     }
     if let Some(c) = &b.construction {
-        let why = if c.blocked.is_some() { ", on hold" } else if c.waiting_for_materials() { ", waiting for materials" } else { "" };
+        let why = if c.held {
+            // [r46-estates] An estate's block before its phase, or out of money.
+            return (match w.housing_holdup(id).0 {
+                "phase" => "A building site that waits for its phase".into(),
+                _ => format!("Work stopped at {:.0}%", c.progress * 100.0),
+            }, Some(WARN));
+        } else if c.blocked.is_some() { ", on hold" } else if c.waiting_for_materials() { ", waiting for materials" } else { "" };
         return (format!("Under construction: {:.0}%{why}", c.progress * 100.0), Some(GOLD));
     }
     if let Some(bz) = &b.business() {
@@ -527,8 +548,8 @@ fn building_status(w: &nd_sim::World, id: nd_sim::BuildingId, b: &nd_sim::Buildi
 
 /// [r27-panes] A building's key facts in words: homes or the business,
 /// staff, the day's takings, what it is (style, floors, when built), its
-/// condition and its owner.
-fn building_facts(b: &nd_sim::Building, style: Option<&str>, drawn: Option<u8>) -> Vec<crate::ui::card::Fact> {
+/// condition (and who keeps it so: `World::upkeep_note`) and its owner.
+fn building_facts(b: &nd_sim::Building, upkeep: Option<String>, style: Option<&str>, drawn: Option<u8>) -> Vec<crate::ui::card::Fact> {
     use crate::ui::card::{condition_word, good_col, Fact};
     let mut rows = Vec::new();
     if let Some(bz) = &b.business() {
@@ -567,7 +588,7 @@ fn building_facts(b: &nd_sim::Building, style: Option<&str>, drawn: Option<u8>) 
     let fact = Fact::new("Building", built.join("  ·  "));
     rows.push(if shown != b.floors { fact.hover(format!("Counted as {} floor{} (its homes, rent and height go by that); its style draws {}", b.floors, crate::ui::fmt::s(b.floors), shown)) } else { fact });
     if b.construction.is_none() && b.demolition.is_none() {
-        rows.push(Fact::col("Condition", condition_word(b.condition), good_col(b.condition)).hover(format!("{:.0}%", b.condition * 100.0)));
+        rows.push(Fact::col("Condition", condition_word(b.condition), good_col(b.condition)).hover(format!("{:.0}%{}", b.condition * 100.0, upkeep.map(|n| format!(": {n}")).unwrap_or_default())));
     }
     rows
 }
@@ -609,7 +630,10 @@ fn construction_lines(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Building
     }
     // [r19-qa2] The bar says only how far; when and why on the line under it.
     ui.add(egui::ProgressBar::new(c.progress).desired_height(18.0).fill(egui::Color32::from_rgb(200, 150, 60)).text(format!("UNDER CONSTRUCTION {:.0}%", c.progress * 100.0)));
-    card::line(ui, &format!("{}{status}", capitalise(&left)));
+    // (A site that stands still has no such day.)
+    if !c.held {
+        card::line(ui, &format!("{}{status}", capitalise(&left)));
+    }
     // [r25-flags] (PT30-6) What it is doing or waiting for, in one line.
     let (holdup, barge_note) = site_lines_cached(w, id);
     if let Some((key, text)) = holdup {
@@ -722,7 +746,7 @@ fn attraction_lines(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::BuildingId
     }
 }
 
-pub(super) fn service_and_transit(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::BuildingId, b: &nd_sim::Building) {
+pub(super) fn service_and_transit(ui: &mut egui::Ui, w: &nd_sim::World, generation: u64, id: nd_sim::BuildingId, b: &nd_sim::Building) {
     // [airport]
     if b.airport.is_some() {
         super::airport::airport_section(ui, w, id);
@@ -915,6 +939,7 @@ pub(super) fn service_and_transit(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_s
     }
     // [ferries] [ferry-routes] Its routes: where to, the boats, the next one.
     crate::ui::ferry::dock_routes(ui, w, id);
+    crate::ui::ferry::dock_boats(ui, w, generation, id);
     // [waterfront] its edge on the water, a beach, a private jetty
     crate::ui::shore::lines(ui, w, id);
     if let Some(link) = &b.rail {

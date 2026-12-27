@@ -57,11 +57,11 @@ pub enum Surface {
     /// repeat across one unit. Last in the enum so older indices stay put.
     Container,
     WornContainer,
-    /// Road paint: lane lines, stop lines, zebras, lane arrows. Unlit like
-    /// `Glow` (so markings read at night) but with a material of its own
-    /// that is not dimmed in daylight: on the shared Glow material the
-    /// markings fell to a third of their value by day and read dark grey
-    /// on sunlit asphalt.
+    /// Paint on the ground: lane lines, stop lines, zebras, lane arrows, parking
+    /// bays, courts. Flat, with no edge of its own. [r45-crew] The asphalt's own
+    /// grain under a coat of white: lit, shaded and rained on like the road it
+    /// lies on, and by night only faintly bright of itself (`daylight.rs`). (It
+    /// was unlit, and at night a hundred times as bright as the road.)
     Paint,
     /// Tactile paving at a dropped kerb: a square grid of truncated domes
     /// in the texture, so a pad is two triangles however many dots it has.
@@ -192,6 +192,12 @@ impl Surface {
     /// (1: as the photo has it). Glass and metal sheen more than their
     /// photos' roughness says (the photos are of dull, weathered samples).
     pub fn roughness_scale(self) -> f32 {
+        // [r45-crew] The photo of cracked asphalt is far glossier than the one
+        // of new asphalt (0.46 against 0.77): an old street stood white in the
+        // sun and its lines were lost in the glare.
+        if self == Surface::WornAsphalt {
+            return 1.7;
+        }
         match self.base() {
             Surface::Glass => 0.25,
             Surface::Metal | Surface::Container => 0.8,
@@ -199,6 +205,9 @@ impl Surface {
             // Glazed: it takes a sheen in the sun, seen from far off.
             Surface::Tile => 0.6,
             Surface::Matte => 0.9,
+            Surface::Paint => 0.85,
+            // [r45-homes] Grass and earth do not shine.
+            Surface::Lawn | Surface::Dirt | Surface::Soil | Surface::Mulch => 1.3,
             _ => 1.0,
         }
     }
@@ -228,8 +237,14 @@ impl Surface {
         if self == Surface::Foliage { Surface::Lawn } else { self }
     }
 
-    /// Unlit decals with no texture: the Glow surface and road paint.
+    /// Unlit, with no texture.
     pub fn is_glow(self) -> bool {
+        self == Surface::Glow
+    }
+
+    /// Light, or paint on the ground: no body of its own that throws a shadow or
+    /// that something could stand on.
+    pub fn is_mark(self) -> bool {
         matches!(self, Surface::Glow | Surface::Paint)
     }
 }
@@ -315,6 +330,24 @@ pub struct ParkedCar {
     pub model: nd_sim::VehicleModel,
 }
 
+/// [r45-polish] A bicycle left out of the mesh like a [`ParkedCar`]: where it
+/// stands, which way on the map it points, its frame's color.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LeftBike {
+    pub at: glam::Vec3,
+    pub yaw: f32,
+    pub frame: [f32; 3],
+}
+
+impl LeftBike {
+    /// The same bike in a drawing turned by `yaw` and moved to `at`
+    /// ([`Geometry::append_transformed`]).
+    fn moved(&self, at: glam::Vec3, yaw: f32) -> Self {
+        let p = glam::Vec2::from_angle(yaw).rotate(glam::Vec2::new(self.at.x, self.at.z));
+        Self { at: at + glam::Vec3::new(p.x, self.at.y, p.y), yaw: self.yaw + yaw, ..*self }
+    }
+}
+
 /// [r25-viewdeck] An observatory dome whose shutter, slit and telescope
 /// are left out of the mesh for the renderer to open and turn
 /// (`Ctx::animated_rotors`): the centre of its springing (world x/z, the
@@ -334,6 +367,11 @@ pub struct ViewerSpot {
     pub at: glam::Vec2,
     pub out: glam::Vec2,
 }
+
+/// [r46-boats] The radius (m) of the ball of light a lamp ([`Geometry::lamps`])
+/// is near the camera. It shines on whatever reaches into it from either side:
+/// a lantern less than this under a thin roof lit the top of it.
+pub const LAMP_RADIUS: f32 = 0.25;
 
 /// Mesh data split by surface. Empty surfaces are skipped by the renderer.
 #[derive(Clone, Debug, PartialEq)]
@@ -370,13 +408,17 @@ pub struct Geometry {
     /// [r18-detail] Parked vehicles left out of the mesh (only while
     /// [`Geometry::live_parked`]; otherwise they are drawn in).
     pub parked: Vec<ParkedCar>,
+    /// [r45-polish] And the bicycles (`props::bicycle`).
+    pub bikes: Vec<LeftBike>,
     /// [r18-detail] Whether `vehicles::draw_parked` leaves its vehicle in
     /// [`Geometry::parked`] instead of drawing it into the mesh.
     pub live_parked: bool,
-    /// [r19-feat2] The shop doors drawn (`buildings::shopfronts::draw`):
-    /// by unit, the foot of each shopfront's sign on the facade, world
-    /// coordinates. The renderer stands lunch-goers there.
-    pub shop_doors: Vec<ShopDoor>,
+    /// [r46-trees] The plants of a drawing shown live
+    /// ([`Geometry::live_trees`]): instances of the tree models
+    /// (`tree_models`), which the renderer draws near and as pictures far
+    /// off. In any other drawing their meshes are among the parts.
+    pub trees: Vec<crate::tree_models::Instance>,
+    pub live_trees: bool,
     /// [r21-detail] Gutters drawn along eaves (world coordinates): the
     /// finishing pass (`buildings::footing::dress`) runs a downpipe from
     /// their ends down the wall it finds under them, and empties this.
@@ -385,6 +427,14 @@ pub struct Geometry {
     pub domes: Vec<DomeRig>,
     /// [r25-viewdeck] Coin-op viewers drawn: where their users stand.
     pub viewers: Vec<ViewerSpot>,
+    /// [r45-people] People about it whom the sim does not know by name
+    /// (swimmers, the dealers of a park let go): the renderer draws them as
+    /// it draws everyone.
+    pub people: Vec<crate::people::StandIn>,
+    /// [r45-people] Where a building site's crew may stand, up on the deck
+    /// being worked and in the yard by turns. The renderer stands the site's
+    /// own people there.
+    pub footholds: Vec<glam::Vec3>,
     /// Where [`Geometry::part`] sends what is drawn now.
     lod: Lod,
 }
@@ -399,28 +449,38 @@ pub struct Gutter {
     pub out: glam::Vec2,
 }
 
-/// [r19-feat2] A shopfront's door as drawn: the unit (index into the
-/// building's `units`), the point on the facade under its sign and the
-/// facade's outward direction (world x/z).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ShopDoor {
-    pub unit: usize,
-    pub at: glam::Vec2,
-    pub out: glam::Vec2,
-}
-
 impl Default for Geometry {
     fn default() -> Self {
-        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new(), Vec::new()], parked: Vec::new(), live_parked: false, shop_doors: Vec::new(), gutters: Vec::new(), domes: Vec::new(), viewers: Vec::new(), lod: Lod::Base }
+        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new(), Vec::new()], parked: Vec::new(), bikes: Vec::new(), live_parked: false, trees: Vec::new(), live_trees: false, gutters: Vec::new(), domes: Vec::new(), viewers: Vec::new(), people: Vec::new(), footholds: Vec::new(), lod: Lod::Base }
     }
 }
 
 impl Geometry {
+    /// [r46-trees] An empty one, its plants to be kept as instances or drawn
+    /// into its meshes ([`Geometry::live_trees`]).
+    pub fn with_live_trees(live_trees: bool) -> Geometry {
+        Geometry { live_trees, ..Default::default() }
+    }
+
+    /// [r46-trees] An empty one for a part of this drawing: its parked cars and
+    /// plants are kept the same way.
+    pub fn like(&self) -> Geometry {
+        Geometry { live_parked: self.live_parked, live_trees: self.live_trees, ..Default::default() }
+    }
+
+    /// [r46-trees] Its plants kept as instances, as rough bodies (a post and a
+    /// drum each): for whatever is put where nothing stands yet.
+    pub fn plants(&self) -> MeshData {
+        let mut m = MeshData::default();
+        self.trees.iter().for_each(|t| t.rough(&mut m));
+        m
+    }
+
     /// The mesh for surface `s` in the layer being drawn ([`Geometry::lod`]):
-    /// every primitive a generator emits comes through here. Glow always
-    /// goes to the base mesh.
+    /// every primitive a generator emits comes through here. Glow and paint
+    /// always go to the base mesh.
     pub fn part(&mut self, s: Surface) -> &mut MeshData {
-        match self.lod.layer().filter(|_| !s.is_glow()) {
+        match self.lod.layer().filter(|_| !s.is_mark()) {
             None => &mut self.parts[s.index()],
             Some(k) => {
                 let layer = &mut self.detail[k];
@@ -452,28 +512,9 @@ impl Geometry {
     }
 
     /// [r36-trees] (fix 2) Where every detail layer's meshes stand now
-    /// (vertices, indices), for [`Geometry::take_detail_since`].
+    /// (vertices, indices).
     pub fn detail_marks(&self) -> [Vec<(usize, usize)>; 3] {
         self.detail.each_ref().map(|l| l.iter().map(|m| (m.positions.len(), m.indices.len())).collect())
-    }
-
-    /// [r36-trees] (fix 2) Move what the detail layers gained since
-    /// `marks` into `into`'s detail layers (same layer, same surface).
-    pub fn take_detail_since(&mut self, marks: &[Vec<(usize, usize)>; 3], into: &mut Geometry) {
-        for k in 0..3 {
-            for (si, m) in self.detail[k].iter_mut().enumerate() {
-                let (v, i) = marks[k].get(si).copied().unwrap_or((0, 0));
-                if m.positions.len() <= v {
-                    continue;
-                }
-                let tail = m.take_from(v, i);
-                let dst = &mut into.detail[k];
-                if dst.len() <= si {
-                    dst.resize_with(si + 1, MeshData::default);
-                }
-                dst[si].append(&tail);
-            }
-        }
     }
 
     /// Fold the detail layers into the base mesh (a building coming down is
@@ -507,7 +548,8 @@ impl Geometry {
     pub fn fingerprint(&self) -> u64 {
         let meshes = self.parts.iter().chain(self.detail.iter().flatten());
         let h = meshes.enumerate().filter(|(_, m)| !m.is_empty()).fold(self.lamps.len() as u64, |h, (k, m)| crate::hash::hash2_salted(h, m.fingerprint(), k as u64));
-        self.lamps.iter().flat_map(|l| l.to_array()).fold(h, |h, v| crate::hash::hash2(h, v.to_bits() as u64))
+        let h = self.lamps.iter().flat_map(|l| l.to_array()).fold(h, |h, v| crate::hash::hash2(h, v.to_bits() as u64));
+        self.trees.iter().fold(h, |h, t| t.hashed(h))
     }
 
     pub fn append(&mut self, other: &Geometry) {
@@ -532,17 +574,23 @@ impl Geometry {
         self.box_slots.extend_from_slice(&other.box_slots);
         self.washing.extend_from_slice(&other.washing);
         self.parked.extend_from_slice(&other.parked);
-        self.shop_doors.extend_from_slice(&other.shop_doors);
+        self.bikes.extend_from_slice(&other.bikes);
+        self.trees.extend_from_slice(&other.trees);
         self.gutters.extend_from_slice(&other.gutters);
         self.domes.extend_from_slice(&other.domes);
         self.viewers.extend_from_slice(&other.viewers);
+        self.people.extend_from_slice(&other.people);
+        self.footholds.extend_from_slice(&other.footholds);
     }
 
     /// [r25-art] The meshes of `other` (base and detail), turned by `yaw`
     /// about the vertical (its +x along `(cos yaw, sin yaw)` in world x, z)
     /// and moved to `at`: a part drawn once in its own coordinates and
     /// stood somewhere (`MeshData::append_transformed` per surface).
+    /// [r46-trees] Its plants too.
     pub fn append_transformed(&mut self, other: &Geometry, at: glam::Vec3, yaw: f32) {
+        self.trees.extend(other.trees.iter().map(|t| t.moved(at, yaw)));
+        self.bikes.extend(other.bikes.iter().map(|b| b.moved(at, yaw)));
         for (a, b) in self.parts.iter_mut().zip(other.parts.iter()) {
             if !b.is_empty() {
                 a.append_transformed(b, at, yaw);

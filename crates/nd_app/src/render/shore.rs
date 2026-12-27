@@ -126,7 +126,7 @@ pub(super) fn sync_coasters(
     if quays.is_empty() && st.boats.is_empty() {
         return;
     }
-    let mesh = st.mesh.get_or_insert_with(|| meshes.add(shared_mesh(&nd_procgen::terrain::boat_mesh(nd_sim::ports::ShipKind::Freighter, &assets.palette), true))).clone();
+    let mesh = st.mesh.get_or_insert_with(|| meshes.add(shared_mesh(&nd_procgen::terrain::boats::coaster(&assets.palette), true))).clone();
     let gone: Vec<BuildingId> = st.boats.keys().copied().filter(|b| sim.full_rebuild || !quays.iter().any(|(q, j)| q == b && st.boats.get(b).is_some_and(|x| x.1 == j.berth))).collect();
     for b in gone {
         if let Some((e, _, _)) = st.boats.remove(&b) {

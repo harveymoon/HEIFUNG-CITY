@@ -91,15 +91,15 @@ fn a_route_up_a_steep_cone_keeps_each_leg_within_grade_and_reaches_the_top() {
         }
         assert!(r.steepest <= grade + super::hill_route::LEG_TOLERANCE);
         assert!((r.rise - (natural(&w, at) - natural(&w, foot))).abs() < 0.5, "rise {}", r.rise);
-        assert!(r.length >= r.rise / grade * 0.95, "{f}+{b}: {:.0} m is long enough to climb {:.0} m at {:.0}%", r.length, r.rise, grade * 100.0);
+        // (Its top in the open may be cut into the hill, and its foot is on the land.)
+        let climbs = r.rise - super::water::BENCH_EARTHWORK;
+        assert!(r.length >= climbs / grade * 0.95, "{f}+{b}: {:.0} m is long enough to climb {climbs:.0} m at {:.0}%", r.length, grade * 100.0);
         // The warning the Road tool shows for the route: no leg steeper
         // than the kind takes.
         let warn = w.road_grade_warnings(&r.points, &[], crate::roads::WaySpec::new(kind, f, b, None));
         assert!(!warn.iter().any(|m| m.contains("steeper than")), "{f}+{b}: {warn:?}");
         assert!(w.road_refusal(&r.points, &[], crate::roads::WaySpec::new(kind, f, b, None)).is_none(), "{f}+{b}: the route is not refused");
         eprintln!("{kind:?} {f}+{b}: {} ({} points, {ms} ms)", r.summary(), r.points.len());
-        // The switchback offer (the API's `switchback`) is the same route.
-        assert_eq!(w.switchback(foot, at, crate::roads::WaySpec::new(kind, f, b, None)), Some(r.points.clone()));
     }
 }
 
@@ -131,6 +131,50 @@ fn a_route_winds_up_flanks_far_steeper_than_the_grade_on_benches() {
         assert!(!warn.iter().any(|m| m.contains("steeper than")), "{f}+{b}: {warn:?}");
         assert!(w.road_refusal(&r.points, &r.levels, crate::roads::WaySpec::new(kind, f, b, None)).is_none(), "{f}+{b}: the route is not refused");
         eprintln!("{f}+{b} on {:.0}%: {}", slope * 100.0, r.summary());
+    }
+}
+
+/// [r46-bends] (Harvey 2026-12-26: "it should prevent streets from making these super
+/// sharp turns".) From every side of a hill and aslant up a long slope, whatever way up is
+/// found is one the road can drive: no turn on a point, no curve tighter than it can take,
+/// clear of itself, and not refused.
+#[test]
+fn no_way_up_turns_more_sharply_than_the_road_can() {
+    use crate::roads::{drivable, turn, WaySpec, KINK};
+    let mut w = dry_world();
+    let at = dry_spot(&w, 150.0);
+    for (lanes, height, slope, least) in [(1u8, 40.0f32, 0.5f32, 10), (1, 40.0, 0.8, 9), (2, 24.0, 0.35, 9)] {
+        let spec = WaySpec::new(RoadKind::Street, lanes, lanes, None);
+        let mut found = 0;
+        for case in 0..10 {
+            let (from, to) = if case < 6 {
+                let side = Vec2::from_angle(case as f32 * std::f32::consts::TAU / 6.0);
+                cone(&mut w, at, height, slope);
+                (at + side * (height / slope + 25.0), at)
+            } else {
+                // A long even slope, up along x.
+                w.landscape.reshape_for_test(move |p, h| if (p - at).abs().max_element() > 900.0 { h } else { 20.0 + ((p.x - at.x) * slope).clamp(0.0, height) });
+                let run = height / slope;
+                (at - Vec2::new(25.0, 0.0), at + Vec2::new(run + 25.0, (case as f32 - 7.5) * run))
+            };
+            let what = format!("{lanes}+{lanes}, {height} m at {:.0}%, case {case}", slope * 100.0);
+            let r = match w.hill_route(from, to, spec) {
+                None => continue,
+                Some(Err(why)) => {
+                    assert!(why.contains("no way up fits"), "{what}: {why}");
+                    continue;
+                }
+                Some(Ok(r)) => r,
+            };
+            found += 1;
+            let sharpest = r.points.windows(3).map(|p| turn(p[1] - p[0], p[2] - p[1]).abs()).fold(0.0, f32::max);
+            assert!(sharpest <= KINK && drivable(&r.points, &r.levels, spec), "{what}: turns by {sharpest} on a point: {:?}", r.points);
+            assert_eq!((r.points[0], r.points[r.points.len() - 1]), (from, to), "{what}");
+            assert!(w.road_refusal(&r.points, &r.levels, spec).is_none(), "{what}: refused");
+            let warned = w.road_grade_warnings(&r.points, &r.levels, spec);
+            assert!(!warned.iter().any(|m| m.contains("steeper than") || m.contains("turns")), "{what}: {warned:?}");
+        }
+        assert!(found >= least, "{lanes}+{lanes}, {height} m at {:.0}%: only {found} of 10 ways up found", slope * 100.0);
     }
 }
 

@@ -1,8 +1,8 @@
 //! Drawing a road: the one sequence from the points a player (the Road
 //! tool) or a script (the remote API) put down to the road added to the
 //! project. A path at grade across the highway goes over it on a deck, one
-//! at the tunnel level comes up at its free ends; a straight street's sharp
-//! bends are rounded; a curve is sampled as it is laid; then the rules
+//! at the tunnel level comes up at its free ends; a street is laid around its
+//! corners (`roads/bends.rs`); a curve is sampled as it is laid; then the rules
 //! (`roads/rules.rs`) refuse it or warn. The hologram shows what this
 //! returns, so the preview, the tool and the API draw the same road.
 
@@ -17,9 +17,9 @@ pub struct DrawRequest {
     pub points: Vec<Vec2>,
     /// One level per point (missing ones at grade).
     pub levels: Vec<f32>,
-    /// Per point: it was snapped onto another road. Such a point is never
-    /// rounded off, and a path's snapped end keeps its level (it joins that
-    /// way there). Ignored unless there is one per point.
+    /// Per point: it was snapped onto another road. Such a point stays where
+    /// it is, and a path's snapped end keeps its level (it joins that way
+    /// there). Ignored unless there is one per point.
     pub snapped: Vec<bool>,
     pub kind: RoadKind,
     pub lanes_fwd: u8,
@@ -28,12 +28,6 @@ pub struct DrawRequest {
     pub car_only: Option<bool>,
     /// Laid as a curve through the points (a circle too).
     pub curved: bool,
-    /// Keep a straight street's sharp bends as drawn (the Road tool's Hard
-    /// corners; otherwise they are rounded, Harvey's flag 32).
-    pub hard_corners: bool,
-    /// Laid exactly as found (the way up the hill or the tunnel the Road
-    /// pane offered): its hairpins are not rounded off.
-    pub as_found: bool,
     /// A path at grade crossing the highway goes over it on a footbridge
     /// deck (false keeps it at grade).
     pub over_highway: bool,
@@ -45,8 +39,8 @@ pub struct DrawRequest {
 
 impl DrawRequest {
     /// A request for `points` at `levels` of `kind`; streets get their
-    /// lanes and use, the other kinds none. Corners rounded, paths over the
-    /// highway, nothing snapped.
+    /// lanes and use, the other kinds none. Paths over the highway, nothing
+    /// snapped.
     pub fn new(points: Vec<Vec2>, levels: Vec<f32>, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8, car_only: Option<bool>) -> Self {
         let street = kind == RoadKind::Street;
         // [r41-rail] A railway's lanes are its tracks: one each way on a
@@ -62,8 +56,6 @@ impl DrawRequest {
             lanes_bwd,
             car_only: if street { car_only } else { None },
             curved: false,
-            hard_corners: false,
-            as_found: false,
             over_highway: true,
             bridge: None,
         }
@@ -185,17 +177,15 @@ impl World {
                 path = Some(PathLevel::Portals);
             }
         }
-        // [r19-flags] Flag 32: a straight street's sharp bends rounded.
-        if kind == RoadKind::Street && !req.curved && !req.hard_corners && !req.as_found && points.len() >= 3 {
-            let keep: Vec<bool> = (0..points.len()).map(|i| req.snapped_at(i)).collect();
-            let r = crate::plan::fillet_radius(req.spec());
-            (points, levels) = crate::plan::fillet_corners(&points, &levels, r, &keep);
-        }
-        let curved = req.curved && points.len() >= 3;
-        let (built, built_levels) = if curved { (crate::plan::sample_curve(&points), crate::plan::sample_curve_levels(&points, &levels)) } else { (points.clone(), levels.clone()) };
+        // [r46-bends] A street around its corners, or where it cannot turn so sharply.
         let spec = req.spec();
+        let joined: Vec<bool> = (0..points.len()).map(|i| kind == RoadKind::Street && req.snapped_at(i)).collect();
+        let (road, curved) = self.around_corners(self.effective_plan(), None, crate::roads::Drawn { points: &points, levels: &levels, joined: &joined, ..Default::default() }, req.curved, spec, &[]);
+        let too_sharp = road.too_sharp.map(|t| (t.why, Some(t.at), false));
+        (points, levels) = (road.points, road.levels);
+        let (built, built_levels) = if curved { (crate::plan::sample_curve(&points), crate::plan::sample_curve_levels(&points, &levels)) } else { (points.clone(), levels.clone()) };
         let mut warnings = self.road_grade_warnings(&built, &built_levels, spec);
-        if req.curved {
+        if curved {
             warnings.retain(|m| !m.starts_with("turns "));
         }
         let mut laid = crate::prof!("pr_lay_preview", self.lay_preview(None, &built, &built_levels, spec));
@@ -230,8 +220,8 @@ impl World {
         // The bridge last: it is picked once the way itself can be laid.
         let placed = |(why, at): (String, Vec2)| (why, Some(at), false);
         let wants = req.bridge.is_none();
-        let refusal = water
-            .map(placed)
+        let refusal = too_sharp
+            .or_else(|| water.map(placed))
             .or_else(|| self.road_refusal(&road.built, &road.built_levels, spec).map(|why| (why, None, false)))
             .or_else(|| bridge.map(|(why, at)| (why, Some(at), wants)));
         let out = match refusal {

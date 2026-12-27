@@ -45,7 +45,7 @@ const HEAT_SHADER: Handle<Shader> = uuid_handle!("2c7d4e1a-8b3f-4f6a-9d25-7e1c0b
 
 /// Brightness the cool world is drawn at: lit surfaces, unlit glow (signs,
 /// lamps, which are bright to begin with) and translucent layers.
-const COOL_LIT: f32 = 0.035;
+pub(super) const COOL_LIT: f32 = 0.035;
 const COOL_GLOW: f32 = 0.02;
 const COOL_CLEAR: f32 = 0.02;
 /// Window lights: a building's lit rooms leak a little warmth.
@@ -237,9 +237,9 @@ pub(super) fn apply_heat(
 /// How hot an entity's body and its lights are, by what it is; `None` for
 /// the cold world.
 #[allow(clippy::type_complexity)]
-pub(super) fn temperature(tags: (bool, bool, bool, bool, bool, bool, bool, bool, bool, bool)) -> Option<(f32, f32)> {
-    let (car, citizen, bot, train, parked, ship, emergency, stunt, air, puff) = tags;
-    Some(if citizen {
+pub(super) fn temperature(tags: (bool, bool, bool, bool, bool, bool, bool, bool, bool, bool, bool)) -> Option<(f32, f32)> {
+    let (car, citizen, bot, train, parked, ship, emergency, stunt, air, puff, someone) = tags;
+    Some(if citizen || someone {
         (1.5, 1.5)
     } else if emergency {
         (0.85, 2.8)

@@ -244,7 +244,7 @@ fn buildings(out: &Out) {
         // The shore's looks with their water, and a beach's crowd.
         for (li, (name, lot)) in lots.iter().enumerate().filter(|(li, _)| [0usize, 3, 6].contains(li)) {
             let beach = shore::BeachLook::default();
-            let look = shore::ShoreLook { seaward: -lot.front_dir.perp(), drop: 1.8, bank: 0.0, beach: Some(beach), night: false };
+            let look = shore::ShoreLook { seaward: -lot.front_dir.perp(), drop: 1.8, bank: 0.0, beach: Some(beach), furled: false };
             let extras = Extras { shore: Some(look), dynamic_lights: li % 2 == 0, ..Extras::default() };
             gen(format!("b5 {style:?} {name} shore"), lot, LandUse::ALL[si % 6], 6, Tier::ALL[li % 3], 0.6, 50 + si as u64, &rules, &pal, &extras);
         }
@@ -349,8 +349,8 @@ fn buildings(out: &Out) {
     for (li, (name, lot)) in lots.iter().enumerate().filter(|(li, _)| [0usize, 3, 6].contains(li)) {
         let layout = nd_sim::shore::plan_beach(lot, Tier::ALL[li % 3]);
         for (k, (closed, night)) in [(false, false), (true, true)].into_iter().enumerate() {
-            let beach = shore::BeachLook { bathers: 40, swimmers: 25, closed, night, fire: None };
-            let look = shore::ShoreLook { seaward: -lot.front_dir.perp(), drop: 1.8, bank: 0.0, beach: Some(beach), night: false };
+            let beach = shore::BeachLook { bathers: 40, swimmers: 25, closed, night, packed: if night { 4 } else { 0 }, wet: false, fire: None };
+            let look = shore::ShoreLook { seaward: -lot.front_dir.perp(), drop: 1.8, bank: 0.0, beach: Some(beach), furled: false };
             let extras = Extras { shore: Some(look), park: Some(&layout), ..Extras::default() };
             out.geo(format!("beach {name} {k}"), &generate_styled_extras(lot, LandUse::Park, 1, Tier::Mid, 0.8, 60 + li as u64, Style::Beach, &rules, &pal, &extras));
         }
@@ -445,7 +445,7 @@ fn world_meshes(out: &Out, tag: &str, w: &World, previews: &[Vec<Vec2>]) {
     let closed = [Vec2::new(-600.0, -550.0)];
     for (ln, layer) in [("surface", StreetLayer::Surface), ("underground", StreetLayer::Underground), ("all", StreetLayer::All)] {
         for (cn, closed) in [("", &[][..]), (" closed", &closed[..])] {
-            let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer, closed, joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras() });
+            let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer, closed, joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras(), floors: None });
             out.geo(format!("{tag} street {ln}{cn}"), &g);
         }
     }
@@ -504,8 +504,14 @@ fn world_meshes(out: &Out, tag: &str, w: &World, previews: &[Vec<Vec2>]) {
     out.debug(format!("{tag} stylebook"), &ids.iter().map(|id| book.style(*id)).collect::<Vec<_>>());
     let lots: Vec<_> = w.lots.iter().filter(|(_, l)| l.building.is_none()).map(|(id, l)| (id, l.clone())).collect();
     par(&lots, |(id, lot)| {
-        out.geo(format!("{tag} vacant {id:?}"), &crate::vacant::generate_vacant(lot, w.land_value.at(lot.center), 5, &pal));
+        out.geo(format!("{tag} vacant {id:?}"), &vacant(lot, w.land_value.at(lot.center), 5, &pal));
     });
+}
+
+fn vacant(lot: &Lot, value: f32, seed: u64, pal: &Palette) -> Geometry {
+    let mut g = Geometry::default();
+    crate::vacant::generate_vacant(&mut g, lot, value, seed, pal);
+    g
 }
 
 fn misc(out: &Out) {
@@ -514,15 +520,22 @@ fn misc(out: &Out) {
     out.mesh("terrain build_terrain", &crate::terrain::build_terrain(&cfg, &pal));
     out.geo("terrain scatter", &crate::terrain::scatter_nature(&cfg, &pal, 5, &|p| p.x.abs() > 40.0));
     out.mesh("terrain far ground flat", &crate::terrain::build_far_ground(1200.0, 2000.0, 25.0, &crate::terrain::flat_height(&cfg), &|_| false, &pal));
-    for k in [nd_sim::ShipKind::Freighter, nd_sim::ShipKind::Ferry, nd_sim::ShipKind::FishingBoat, nd_sim::ShipKind::Yacht, nd_sim::ShipKind::Sailboat] {
-        out.mesh(format!("boat {k:?}"), &crate::terrain::boat_mesh(k, &pal));
-        out.debug(format!("boat size {k:?}"), &crate::terrain::boat_size(k));
-    }
-    for nets in [false, true] {
-        out.mesh(format!("trawler {nets}"), &crate::terrain::trawler_mesh(nets, &pal));
-    }
-    for f in [false, true] {
-        out.mesh(format!("ship {f}"), &crate::terrain::ship_mesh(f, &pal));
+    {
+        use crate::terrain::boats;
+        out.mesh("boat coaster", &boats::coaster(&pal));
+        out.mesh("boat freighter", &boats::freighter_hull(&pal));
+        out.mesh("boat freighter close", &boats::freighter_detail(&pal));
+        for look in [boats::BoatLook::Sailboat, boats::BoatLook::Speedboat, boats::BoatLook::Yacht, boats::BoatLook::Catamaran, boats::BoatLook::Superyacht] {
+            let (m, glow) = boats::boat_look_mesh(look, &pal);
+            out.mesh(format!("boat {look:?}"), &m);
+            out.mesh(format!("boat {look:?} glow"), &glow);
+        }
+        for l in nd_sim::livery::Livery::ALL {
+            for (what, b) in [("ferry", boats::ferry(l)), ("car ferry", boats::car_ferry(l))] {
+                out.geo(format!("boat {what} {}", l.key()), &b.geo);
+                out.debug(format!("boat {what} {} aboard", l.key()), &(&b.places, &b.lamps, &b.lanes));
+            }
+        }
     }
     for (i, m) in crate::vehicles::catalogue().iter().enumerate() {
         let v = crate::vehicles::vehicle_mesh(m);
@@ -545,14 +558,15 @@ fn misc(out: &Out) {
     for style in 0..7u8 {
         for outfit in 0..6u8 {
             for (bk, build) in [0u8, 1, 2].into_iter().enumerate() {
-                let k = crate::people::PersonKey { style, outfit, build, child: (style + outfit) % 5 == 0, skin: (style * 3 + outfit) % 8, hair: (style + bk as u8 * 4) % 14, fav: [outfit, style], wear: bk as u8, ride: outfit == 2, tourist: style == 3, sit: 0, bike: 0 };
+                let k = crate::people::PersonKey { style, outfit, build, child: (style + outfit) % 5 == 0, skin: (style * 3 + outfit) % 8, hair: (style + bk as u8 * 4) % 14, fav: [outfit, style], wear: bk as u8, ride: outfit == 2, tourist: style == 3, woman: outfit % 2 == 0, ..Default::default() };
                 out.mesh(format!("person {style} {outfit} {build}"), &crate::people::person_mesh(&k));
             }
         }
     }
-    for skin in 0..4u8 {
-        for pose in crate::people::FirePose::ALL {
-            out.mesh(format!("firefighter {skin} {pose:?}"), &crate::people::firefighter_mesh(skin, pose));
+    for (i, duty) in crate::people::Duty::ALL.into_iter().enumerate() {
+        for stance in crate::people::Stance::ALL {
+            let k = crate::people::PersonKey { duty, stance, outfit: (i % 6) as u8, build: (i % 3) as u8, skin: i as u8, woman: i % 2 == 0, wear: 1, ..Default::default() };
+            out.mesh(format!("person {duty:?} {stance:?}"), &crate::people::person_mesh(&k));
         }
     }
     for c in 0..8u8 {
@@ -592,7 +606,7 @@ fn misc(out: &Out) {
                 out.geo(format!("mural {name} a"), &a);
                 out.geo(format!("mural {name} b"), &b);
             }
-            out.geo(format!("vacant odd {name}"), &crate::vacant::generate_vacant(lot, 0.4, 7, &pal));
+            out.geo(format!("vacant odd {name}"), &vacant(lot, 0.4, 7, &pal));
             out.debug(format!("dirty vents {name}"), &dirty::dirty_vents(lot, nd_sim::BusinessKind::ALL[0]));
         }
     }
@@ -652,22 +666,24 @@ fn extra(out: &Out) {
             out.mesh(format!("corp vehicle {i} body"), &v.body);
             out.mesh(format!("corp vehicle {i} lights"), &v.lights);
         }
-        for d in 1..=crate::vehicles::NearDetail::MAX {
-            if let Some(v) = crate::vehicles::vehicle_mesh_near(m, &pal, crate::vehicles::NearDetail(d)) {
-                out.mesh(format!("near vehicle {i} {d} body"), &v.body);
-                out.mesh(format!("near vehicle {i} {d} lights"), &v.lights);
-                out.mesh(format!("near vehicle {i} {d} fx"), &v.fx);
-            }
+        for d in crate::vehicles::NearDetail::ALL {
+            let v = crate::vehicles::vehicle_mesh_near(m, &pal, d);
+            out.mesh(format!("near vehicle {i} {d:?} body"), &v.body);
+            out.mesh(format!("near vehicle {i} {d:?} lights"), &v.lights);
+            out.mesh(format!("near vehicle {i} {d:?} fx"), &v.fx);
         }
     }
-    use crate::people_near::{near_person_mesh, Carry, NearExtras, NearKey};
+    use crate::people_near::{Carry, NearExtras, NearKey};
     for style in 0..7u8 {
         for outfit in 0..7u8 {
             for hair in [0u8, 3, 6, 7, 9, 13] {
-                let base = crate::people::PersonKey { style, outfit, build: hair % 3, child: (style + outfit) % 5 == 0, skin: (style * 3 + outfit) % 8, hair, fav: [outfit, style + 2], wear: hair % 3, ride: outfit == 2, tourist: style == 3, sit: 0, bike: 0 };
+                let base = crate::people::PersonKey { style, outfit, build: hair % 3, child: (style + outfit) % 5 == 0, skin: (style * 3 + outfit) % 8, hair, fav: [outfit, style + 2], wear: hair % 3, ride: outfit == 2, tourist: style == 3, woman: outfit % 2 == 0, ..Default::default() };
                 let carry = [Carry::None, Carry::ShoulderBag, Carry::Backpack, Carry::Tote, Carry::Briefcase][(style as usize + hair as usize) % 5];
-                let extras = NearExtras { carry, umbrella: hair == 9, hood_up: hair == 13, old: style == 1 };
-                out.mesh(format!("near person {style} {outfit} {hair}"), &near_person_mesh(&NearKey { base, extras }));
+                let extras = NearExtras { carry, umbrella: hair == 9, hood_up: hair == 13, wet: false, old: style == 1 };
+                let key = NearKey { base, extras, face: hair as u32 };
+                for level in [crate::person::Level::Near, crate::person::Level::Closest] {
+                    out.mesh(format!("person {level:?} {style} {outfit} {hair}"), &crate::person::posed(&key, level, &crate::person::act_of(&key, hair as u32)));
+                }
             }
         }
     }

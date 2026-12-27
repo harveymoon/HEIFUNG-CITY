@@ -373,7 +373,8 @@ pub struct Clearance {
 impl Clearance {
     pub fn of(g: &Geometry) -> Self {
         let mut boxes = Vec::new();
-        let layers = g.iter().map(|(_, m)| m).chain(Lod::DETAIL.iter().flat_map(|l| g.detail_iter(*l).map(|(_, m)| m)));
+        let plants = g.plants();
+        let layers = g.iter().map(|(_, m)| m).chain(Lod::DETAIL.iter().flat_map(|l| g.detail_iter(*l).map(|(_, m)| m))).chain([&plants]);
         for m in layers {
             for t in m.indices.chunks_exact(3) {
                 let p = [m.positions[t[0] as usize], m.positions[t[1] as usize], m.positions[t[2] as usize]];

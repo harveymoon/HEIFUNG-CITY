@@ -22,7 +22,7 @@
 //! [`crate::surface::WashLine`] where washing may hang and the household
 //! layer hangs it, by household and weather.
 
-use crate::buildings::kit::{dome_profile, revolve, sides_for, Axis};
+use crate::buildings::kit::{revolve, sides_for, Axis};
 use crate::buildings::Frame;
 use crate::color::{mul, rgba, DARK};
 use crate::mesh::MeshData;
@@ -83,20 +83,16 @@ pub fn append_xf(dst: &mut Geometry, src: &Geometry, rot: Mat3, off: Vec3) {
 
 // ── the bicycle ─────────────────────────────────────────────────────────────
 
-/// How a bicycle looks: its frame color, its size (1 a grown-up's, ~0.6 a
-/// child's), how fine (the household layer's, seen from a few metres, or a
-/// rack's of many), and a cargo box in front.
+/// How a bicycle looks: its frame color, and a cargo box in front.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bike {
     pub frame: [f32; 3],
-    pub scale: f32,
-    pub fine: bool,
     pub cargo: Option<[f32; 3]>,
 }
 
 impl Bike {
     pub fn plain(frame: [f32; 3]) -> Self {
-        Bike { frame, scale: 1.0, fine: false, cargo: None }
+        Bike { frame, cargo: None }
     }
 }
 
@@ -136,51 +132,60 @@ fn wheel_coarse(m: &mut MeshData, c: Vec3, a: Vec3, b: Vec3, x: Vec3, r: f32, ty
     }
 }
 
-/// The one bicycle, upright along local z (wheels at z ±0.525 × scale), on
-/// the ground at x 0. Fine: tyre rings and spokes; else coarse open rings
-/// and thinner tubes (a rack of twenty).
+/// The one bicycle as it stands in a rack of twenty, upright along local z
+/// (wheels at z ±0.525), on the ground at x 0: coarse open rings and thin
+/// tubes. (Beside someone: [`bicycle_close`].)
 pub fn bicycle_local(g: &mut Geometry, look: Bike) {
-    let s = look.scale;
     let f = rgba(look.frame);
     let steel = rgba([0.42, 0.42, 0.44]);
-    let at = |z: f32, y: f32| Vec3::new(0.0, y * s, z * s);
+    let at = |z: f32, y: f32| Vec3::new(0.0, y, z);
     let r = 0.34;
     let front_z = if look.cargo.is_some() { 1.08 } else { 0.525 };
     let (rear, front) = (at(-0.525, r), at(front_z, r));
-    let sides = if look.fine { 5 } else { 3 };
     let m = g.part(Matte);
     for c in [rear, front] {
-        if look.fine {
-            wheel(m, c, Vec3::Z, Vec3::Y, r * s, 0.022 * s.max(0.8), 18, rgba(DARK), steel); // [r20-photo] 18 (was 10): a parked bike is seen from a pace away
-        } else {
-            // [r19-flagsR] (Harvey's flag FL10: parked bikes had solid disc
-            // wheels, ridden ones open spoked ones) An open tyre ring with
-            // two spokes across, like the fine bike's, only coarser.
-            wheel_coarse(m, c, Vec3::Z, Vec3::Y, Vec3::X, r * s, 0.03 * s.max(0.8), rgba(DARK), steel);
-        }
+        // [r19-flagsR] (Harvey's flag FL10: parked bikes had solid disc
+        // wheels, ridden ones open spoked ones) An open tire ring with two
+        // spokes across.
+        wheel_coarse(m, c, Vec3::Z, Vec3::Y, Vec3::X, r, 0.03, rgba(DARK), steel);
     }
     let (bb, seat, head, head_lo) = (at(-0.05, 0.28), at(-0.18, 0.82), at(0.38, 0.86), at(0.42, 0.7));
     for (a, b) in [(rear, bb), (rear, seat), (bb, seat), (seat, head), (bb, head_lo), (head_lo, front), (head, head_lo)] {
-        m.tube(a, b, 0.018 * s.max(0.8), sides, f);
+        m.tube(a, b, 0.018, 3, f);
     }
-    // Seat post and saddle, stem and bars, a chainring.
+    // Seat post and saddle, stem and bars.
     let saddle = at(-0.21, 0.95);
-    m.tube(seat, saddle, 0.012, 4.min(sides + 1), steel);
-    m.boxed(saddle + Vec3::Y * 0.02 * s, Vec3::new(0.11, 0.045, 0.25) * s, 0.0, rgba(DARK));
+    m.tube(seat, saddle, 0.012, 4, steel);
+    m.boxed(saddle + Vec3::Y * 0.02, Vec3::new(0.11, 0.045, 0.25), 0.0, rgba(DARK));
     let bar = at(0.34, 0.99);
-    m.tube(head, bar, 0.014, 4.min(sides + 1), steel);
-    m.tube(bar - Vec3::X * 0.24 * s, bar + Vec3::X * 0.24 * s, 0.012, 4.min(sides + 1), steel);
-    if look.fine {
-        m.pipe(Vec2::new(0.04, bb.z), Vec2::X, 0.015, 0.09 * s, bb.y, 8, rgba([0.2, 0.2, 0.21]));
-    }
+    m.tube(head, bar, 0.014, 4, steel);
+    m.tube(bar - Vec3::X * 0.24, bar + Vec3::X * 0.24, 0.012, 4, steel);
     if let Some(col) = look.cargo {
-        g.part(Wood).boxed(at(0.75, 0.62), Vec3::new(0.62, 0.42, 0.7) * s, 0.0, rgba(col));
+        g.part(Wood).boxed(at(0.75, 0.62), Vec3::new(0.62, 0.42, 0.7), 0.0, rgba(col));
     }
 }
 
+/// [r45-polish] A bicycle by itself for who stands beside it: the one riders
+/// ride (`person::props`), in the frame of [`bicycle_local`].
+pub fn bicycle_close(frame: [f32; 3], basket: bool) -> MeshData {
+    let mut m = crate::person::props::bicycle(frame, basket);
+    // (Ahead is +x there and +z here.)
+    for v in m.positions.iter_mut().chain(m.normals.iter_mut()) {
+        *v = [-v[2], v[1], v[0]];
+    }
+    m
+}
+
 /// A bicycle standing at `pose` (its length along the pose's +z: see
-/// [`Pose::along`]). Always near detail, whoever draws it.
+/// [`Pose::along`]). Always near detail, whoever draws it; [r45-polish] in the
+/// city it stands like those at the racks (`nd_app` render/bike_racks.rs):
+/// beside someone it is the one its rider rides.
 pub fn bicycle(g: &mut Geometry, pose: Pose, look: Bike) {
+    if g.live_parked && look.cargo.is_none() {
+        let ahead = pose.rot * Vec3::Z;
+        g.bikes.push(crate::surface::LeftBike { at: pose.at, yaw: ahead.z.atan2(ahead.x), frame: look.frame });
+        return;
+    }
     let mut b = Geometry::default();
     bicycle_local(&mut b, look);
     g.lod(Lod::Near, |g| pose.place(g, &b));
@@ -208,14 +213,10 @@ pub fn planter(g: &mut Geometry, w: Vec2, y: f32, kind: Planter, r: f32, tub: [f
             // [r19-polish] (PH6) Rounder: an eight-sided tub and a ten-sided
             // ball read as octagons close up.
             revolve(g.part(Matte), &ax, &[(r * 0.85, 0.0), (r, 0.5), (r * 0.82, 0.62), (0.0, 0.62)], (sides_for(r) + 6).min(16), None, rgba(tub));
-            // [r36-trees] A clipped shrub of leaf cards over a dark core.
-            revolve(g.part(Foliage), &ax, &dome_profile(r * 0.7, 0.55, r * 0.68, 4), 14, None, rgba(crate::color::mul(leaf, 0.5)));
             crate::trees::shrub(g, w, y + 0.55, r * 0.78, r * 0.75, leaf);
         }
         Planter::Trough { yaw } => {
             g.part(Surface::Concrete).boxed(Vec3::new(w.x, y + 0.3, w.y), Vec3::new(r * 2.0, 0.6, r * 2.0), yaw, rgba(tub));
-            g.part(Foliage).boxed(Vec3::new(w.x, y + 0.72, w.y), Vec3::new(r * 1.6, 0.34, r * 1.6), yaw, rgba(crate::color::mul(leaf, 0.5)));
-            // [r36-trees] The clipped planting's leaves (`trees::hedge`).
             let d = Vec2::from_angle(yaw) * (r * 0.85);
             crate::trees::hedge(g, w - d, w + d, y + 0.55, 0.4, r * 1.7, leaf);
         }
@@ -283,7 +284,9 @@ fn bench_in(g: &mut Geometry, w: Vec2, yaw: f32, wood: [f32; 3], metal: [f32; 3]
         m.boxed(at(o, y), Vec3::new(1.8, 0.12, 0.04), yaw, rgba(wood));
     }
     let mm = g.part(Matte);
-    for side in [-0.75f32, 0.75] {
+    // [r45-polish] The frames are at the very ends of the slats: 12 cm further
+    // in, an armrest went through the hip of whoever sat beside it.
+    for side in [-0.87f32, 0.87] {
         let o = Vec2::new(c, s) * side;
         let foot = |off: f32, y: f32, h: f32| Vec3::new(w.x + o.x + across.x * off, y + h * 0.5, w.y + o.y + across.y * off);
         // Front leg, back leg running up into the back rest, the seat
@@ -397,12 +400,9 @@ mod tests {
     }
 
     #[test]
-    fn one_bike_coarse_for_racks_fine_for_the_door() {
-        let mut fine = Geometry::default();
-        bicycle_local(&mut fine, Bike { fine: true, ..Bike::plain([0.4, 0.1, 0.1]) });
+    fn a_racks_bike_is_cheap_and_open() {
         let mut coarse = Geometry::default();
         bicycle_local(&mut coarse, Bike::plain([0.4, 0.1, 0.1]));
-        assert!(tris(&coarse) * 2 < tris(&fine), "coarse {} fine {}", tris(&coarse), tris(&fine));
         // [r20-photo] 240 (was 200): twelve-segment wheels (were eight,
         // octagons a pace from the pavement); racks are Near detail.
         assert!(tris(&coarse) < 240, "a rack bike stays cheap: {}", tris(&coarse));
@@ -430,6 +430,74 @@ mod tests {
         let xs: Vec<f32> = g.detail_iter(Lod::Near).flat_map(|(_, m)| m.positions.iter().map(|p| p[0])).collect();
         let span = xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min);
         assert!(span > 1.4, "length along x: {span}");
+    }
+
+    /// [r45-polish] A bike left out of the mesh stands where it would have been
+    /// drawn, whatever its building is turned and moved by.
+    #[test]
+    fn a_bike_left_out_stands_where_it_was_drawn() {
+        let draw = |live: bool| {
+            let mut one = Geometry::default();
+            one.live_parked = live;
+            bicycle(&mut one, Pose::along(Vec3::new(3.0, 0.4, -2.0), Vec2::new(0.8, 0.6)), Bike::plain([0.4, 0.1, 0.1]));
+            let mut g = one.like();
+            g.append_transformed(&one, Vec3::new(50.0, 2.0, 20.0), 1.1);
+            crate::terrain::move_places(&mut g, |_| 0.0);
+            g
+        };
+        let (drawn, left) = (draw(false), draw(true));
+        assert!(drawn.bikes.is_empty() && left.triangle_count() == 0);
+        let [b] = left.bikes[..] else { panic!("one bike: {:?}", left.bikes) };
+        let mut again = Geometry::default();
+        bicycle(&mut again, Pose::along(b.at, Vec2::from_angle(b.yaw)), Bike::plain(b.frame));
+        let corners = |g: &Geometry| g.detail_iter(Lod::Near).flat_map(|(_, m)| m.positions.clone()).map(Vec3::from).collect::<Vec<_>>();
+        let (a, b) = (corners(&drawn), corners(&again));
+        assert!(a.len() > 100 && a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| a.distance(*b) < 1e-3));
+    }
+
+    /// [r45-polish] The bike beside someone is the one their neighbor rides:
+    /// as long and as high as the coarse one it takes over from, on the ground,
+    /// with round wheels.
+    #[test]
+    fn a_bike_up_close_is_the_one_riders_ride() {
+        let close = bicycle_close([0.4, 0.1, 0.1], false);
+        assert!(close.positions.len() < bicycle_close([0.4, 0.1, 0.1], true).positions.len(), "some have a basket");
+        let mut g = Geometry::default();
+        bicycle_local(&mut g, Bike::plain([0.4, 0.1, 0.1]));
+        let bounds = |ps: &mut dyn Iterator<Item = [f32; 3]>| ps.fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p.into()), hi.max(p.into())));
+        let (lo, hi) = bounds(&mut close.positions.iter().copied());
+        let (clo, chi) = bounds(&mut g.iter().flat_map(|(_, m)| m.positions.iter().copied()));
+        assert!(lo.y.abs() < 0.01 && (hi.z - lo.z - chi.z + clo.z).abs() < 0.12 && (hi.y - chi.y).abs() < 0.2, "{lo} to {hi}, the coarse one {clo} to {chi}");
+        assert!(lo.z < -0.8 && hi.z > 0.8 && hi.x - lo.x < 0.75, "along z: {lo} to {hi}");
+        // Corners of a tire's outer edge.
+        let at_rim = |p: &&[f32; 3]| (((p[2] - 0.53).hypot(p[1] - 0.34)) - 0.34).abs() < 1e-3;
+        let mut turns: Vec<i32> = close.positions.iter().filter(at_rim).map(|p| ((p[1] - 0.34).atan2(p[2] - 0.53) * 100.0).round() as i32).collect();
+        turns.sort_unstable();
+        turns.dedup();
+        assert!(turns.len() >= 20, "a tire of {} corners", turns.len());
+        assert!(close.indices.len() / 3 < 2_000, "{} triangles", close.indices.len() / 3);
+        assert!(close.aux.is_empty() && close.tangents.is_empty(), "nothing left of its rider's rig");
+    }
+
+    /// [r45-polish] Three sit on a bench, the outer two against its armrests,
+    /// not in them.
+    #[test]
+    fn the_armrests_leave_room_for_those_beside_them() {
+        use nd_sim::world::benches::{seat_positions, SEATS_PER_BENCH};
+        for yaw in [0.0f32, 0.7, -2.1] {
+            let mut g = Geometry::default();
+            bench(&mut g, Vec2::ZERO, yaw, [0.4; 3], [0.1; 3], false);
+            let along = Vec2::from_angle(yaw);
+            // (The sitters face across the bench.)
+            let seats = seat_positions(Vec2::ZERO, yaw + std::f32::consts::FRAC_PI_2);
+            assert_eq!(seats.len(), SEATS_PER_BENCH);
+            for (_, m) in g.detail_iter(Lod::Near).filter(|(s, _)| *s == Matte) {
+                for p in m.positions.iter().filter(|p| p[1] > 0.5) {
+                    let gap = seats.iter().map(|s| (s.dot(along) - Vec2::new(p[0], p[2]).dot(along)).abs()).fold(f32::MAX, f32::min);
+                    assert!(gap > 0.23, "an armrest {gap} m from the middle of a seat");
+                }
+            }
+        }
     }
 
     #[test]

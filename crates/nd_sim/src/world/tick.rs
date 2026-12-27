@@ -191,6 +191,9 @@ impl World {
         crate::prof!("step_bots", self.step_bots());
         // [tourism] Arrivals on the hour, visitors' days, departures.
         crate::prof!("step_tourism", self.step_tourism());
+        // [r45-crowd] Off the beaches and out of the parks: the rain, dusk,
+        // closing time.
+        crate::prof!("pack_up", self.pack_up());
         crate::prof!("step_citizens", self.step_citizens(minds));
         // [passengers] With their drivers, in or out of the car.
         crate::prof!("step_passengers", self.step_passengers());
@@ -203,18 +206,9 @@ impl World {
         crate::prof!("step_social", self.step_social());
         // [concerns] Happiness on the hour and at midnight.
         crate::prof!("step_concerns", self.step_concerns());
-        // [insight] Everything has moved: the history takes it in.
+        // [insight] Everything has moved: the history takes it in, the ground
+        // the steps on foot, and everybody's trail goes on.
         crate::prof!("step_insight", self.step_insight());
-        // [r10-worn-paths] Every step on foot this tick, into the ground.
-        crate::prof!("step_foot_wear", self.step_foot_wear());
-        // Every system that moves people has run: lay the breadcrumbs.
-        for c in self.citizens.values_mut() {
-            c.push_trail();
-            // [pt-walk] An "o" on the trail wherever they stopped.
-            if c.inside.is_some() || matches!(c.activity, Activity::Sitting { .. } | Activity::Waiting { .. }) {
-                c.mark_stop();
-            }
-        }
         // [r25-flagsb] (PT30-14) No two hulls touch, moving or moored: last,
         // when every boat has moved and every new one is on the water.
         crate::prof!("keep_hulls_clear", self.keep_hulls_clear());
@@ -435,6 +429,9 @@ impl World {
     pub(super) fn step_traffic(&mut self) {
         // [fire-scene] What stands at the roadside for the traffic to pass.
         self.set_traffic_scenes();
+        self.riders_in_lanes();
+        self.parked_in_lanes();
+        self.aim_for_curbs();
         // [rail-crossing] Lights and barriers for the trains coming.
         self.step_level_crossings();
         // [r25-flagsb] (PT30-16) Who left the road last tick is old news.

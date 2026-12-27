@@ -1,9 +1,11 @@
 //! [taxis] Cabs standing still: in the painted bays of their company's
-//! yard (drawn as a surface lot), queued at ranks and waiting at the kerb,
+//! yard (drawn as a surface lot), queued at ranks and waiting at the curb,
 //! with a lit TAXI sign at every yard's gate. Cabs on the road are cars of
 //! the traffic model and drawn with the others; this draws the rest, so a
 //! cab is on screen wherever the sim says it is.
 
+use super::close_cars::Aboard;
+use super::switch_lamps::LampOf;
 use super::*;
 
 #[derive(Component)]
@@ -35,7 +37,7 @@ pub(super) fn sync_taxis(mut commands: Commands, sim: Res<Sim>, assets: Res<Game
     tr.key = Some(key);
     vr.ensure_materials(&mut materials);
     // Where every standing cab is drawn.
-    let mut want: Vec<(nd_sim::taxi::CabId, SVec2, f32, nd_sim::VehicleModel)> = w.parked_cabs().collect();
+    let mut want: Vec<(nd_sim::taxi::CabId, SVec2, f32, nd_sim::VehicleModel, bool)> = w.parked_cabs().map(|(id, p, h, m)| (id, p, h, m, true)).collect();
     for &c in &companies {
         let Some(lot_id) = w.buildings.get(c).map(|b| b.lot) else { continue };
         let fresh = tr.bays.get(&c).is_none_or(|(l, _)| *l != lot_id) || sim.full_rebuild;
@@ -46,7 +48,7 @@ pub(super) fn sync_taxis(mut commands: Commands, sim: Res<Sim>, assets: Res<Game
         let bays = &tr.bays[&c].1;
         let cabs = w.cabs_in_yard(c);
         for ((id, model), (p, h)) in cabs.iter().zip(bays.iter()) {
-            want.push((*id, *p, *h, *model));
+            want.push((*id, *p, *h, *model, false));
         }
         // A yard too narrow for painted bays (or more cabs than bays):
         // the rest stand side by side back from the gate.
@@ -55,15 +57,19 @@ pub(super) fn sync_taxis(mut commands: Commands, sim: Res<Sim>, assets: Res<Game
             let heading = { let a = SVec2::new(-back.y, back.x); a.y.atan2(a.x) };
             for (k, (id, model)) in cabs.iter().skip(bays.len()).enumerate() {
                 let p = lot.entrance() + back * (9.0 + 3.2 * k as f32);
-                want.push((*id, p, heading, *model));
+                want.push((*id, p, heading, *model, false));
             }
         }
     }
     let mut seen: std::collections::HashSet<nd_sim::taxi::CabId> = std::collections::HashSet::new();
-    for (id, p, heading, model) in want {
+    for (id, p, heading, model, waits) in want {
         seen.insert(id);
         let at = ((p.x * 10.0) as i32, (p.y * 10.0) as i32);
         if tr.cabs.get(&id).is_some_and(|(k, _)| *k == at) {
+            continue;
+        }
+        if !vr.ready(&sim, &mut meshes, &model, &assets.palette) {
+            tr.key = None;
             continue;
         }
         if let Some((_, es)) = tr.cabs.remove(&id) {
@@ -73,9 +79,14 @@ pub(super) fn sync_taxis(mut commands: Commands, sim: Res<Sim>, assets: Res<Game
         }
         let v = vr.variant(&mut meshes, &model, &assets.palette);
         let pose = Transform::from_translation(Vec3::new(p.x, 0.05, p.y)).with_rotation(Quat::from_rotation_y(-heading));
-        let body = v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, ParkedCabTag, Grounded));
-        // The roof sign and lamps: a cab waiting for a fare shows its light.
-        let lights = v.spawn_lights(&mut commands, mats.glow(), (pose, NotShadowCaster, NotShadowReceiver, ParkedCabTag, Grounded));
+        let curb = super::lift::AtCurb(w.taxis.cabs.get(id).and_then(|c| c.place.at_curb()).map(|(street, ..)| street));
+        let body = v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, ParkedCabTag, Grounded, curb, super::close_cars::Number::of_cab(id)));
+        v.spawn_lamps(&mut commands, mats.glow(), body, LampOf::Cab(id));
+        // [r45-cars] Its driver waits for a fare at the wheel.
+        if waits {
+            commands.entity(body).insert(Aboard::Plain { people: 1, seed: slotmap::Key::data(&id).as_ffi() });
+        }
+        let lights = v.spawn_lights(&mut commands, mats.glow(), (pose, NotShadowCaster, NotShadowReceiver, ParkedCabTag, Grounded, curb));
         tr.cabs.insert(id, (at, [body, lights]));
     }
     let gone: Vec<nd_sim::taxi::CabId> = tr.cabs.keys().copied().filter(|id| !seen.contains(id)).collect();

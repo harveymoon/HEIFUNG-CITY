@@ -5,11 +5,14 @@
 //! - **Lamps.** Every lamp post records its lantern (`Geometry::lamps`); at
 //!   night a small pool of real point lights (no shadows, clustered) is hung
 //!   on the lamps in view nearest the camera, fading out at the pool's edge
-//!   so moving the camera does not pop them (none at Low). Every lamp also
+//!   so moving the camera does not pop them. Every lamp also
 //!   throws a cheap pool of light on the ground: an additive disc under the
 //!   lantern, one merged mesh per patch of the map, that fades in where the
 //!   real lights stop, so a city seen from far off is lit street by street
 //!   instead of in a small ring round the middle of the view.
+//!   [r46-estates] The lamp posts on lots (an estate's garden, a square, a
+//!   mall's deck) do the same, lower and softer ([`LotLamps`]); [r46-boats]
+//!   so do the docks'.
 //! - **Wet roads.** While it rains the asphalt and paving darken and lose
 //!   most of their roughness (the roughness maps keep their variation, so
 //!   worn patches stay dull and the smooth ones read as puddles). They dry
@@ -41,7 +44,11 @@ use crate::tools::{Depth, ToolState};
 #[derive(Resource, Default)]
 pub(super) struct StreetLamps {
     pub lamps: Vec<Vec3>,
-    /// Bumped whenever `lamps` is rebuilt (the ground pools follow it).
+    /// [r46-estates] The lanterns on the lots, in [`by_place`]'s order
+    /// ([`gather_lot_lamps`]).
+    pub lots: Vec<Vec3>,
+    /// Bumped whenever `lamps` or `lots` is rebuilt (the ground pools follow
+    /// it).
     pub version: u64,
     /// Where the real lights end, metres from the eye: the ground pools
     /// fade in over this range. `None`: every lamp in view has a real
@@ -53,16 +60,60 @@ pub(super) struct StreetLamps {
     /// [r25-stories] The tops of the street kits' steam stacks
     /// (`street_steam.rs` puffs steam out of them).
     pub steam: Vec<Vec3>,
+    /// [r46-boats] The lamps of the boats, where they are this frame.
+    pub afloat: Vec<AfloatLamp>,
+}
+
+/// [r46-boats] A lamp on a boat: its color, and its light against a street's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct AfloatLamp {
+    pub at: Vec3,
+    pub rgb: [f32; 3],
+    pub k: f32,
 }
 
 impl StreetLamps {
     /// [r25-walled] A lamp's light: colour and brightness (1 plain), and
     /// whether it flickers.
     pub fn tone(&self, p: Vec3) -> ([f32; 3], f32, bool) {
+        if let Some(l) = self.afloat.iter().find(|l| l.at == p) {
+            return (l.rgb, l.k, false);
+        }
         match self.tones.get(&nd_procgen::street::kit::lamp_key(p)) {
             Some(t) => (t.rgb, t.k, t.flicker),
+            None if self.lots.binary_search_by(|l| by_place(l, &p)).is_ok() => (LAMP_RGB, LOT_LAMP, false),
             None => (LAMP_RGB, 1.0, false),
         }
+    }
+}
+
+/// [r46-estates] The lamp posts drawn with a chunk of buildings, [r46-boats]
+/// and the lanterns of the docks.
+#[derive(Component)]
+pub(super) struct LotLamps(pub Vec<Vec3>);
+
+/// A lamp on a lot against a street's: on a post half as high it takes a
+/// quarter of the light to be as bright underneath.
+const LOT_LAMP: f32 = 0.28;
+/// A lantern higher than this over the ground stands on a roof or a deck,
+/// which its pool would not lie on, m.
+const LOT_POST: f32 = 7.5;
+
+fn by_place(a: &Vec3, b: &Vec3) -> std::cmp::Ordering {
+    a.x.total_cmp(&b.x).then(a.z.total_cmp(&b.z)).then(a.y.total_cmp(&b.y))
+}
+
+/// Gather the lots' lamps again when a chunk with some was drawn or went.
+pub(super) fn gather_lot_lamps(mut lamps: ResMut<StreetLamps>, all: Query<&LotLamps>, new: Query<(), Added<LotLamps>>, mut gone: RemovedComponents<LotLamps>) {
+    if gone.read().count() == 0 && new.is_empty() {
+        return;
+    }
+    let mut lots: Vec<Vec3> = all.iter().flat_map(|l| l.0.iter().copied()).collect();
+    lots.sort_by(by_place);
+    // (Most redraws leave them where they were.)
+    if lots != lamps.lots {
+        lamps.lots = lots;
+        lamps.version += 1;
     }
 }
 
@@ -78,17 +129,19 @@ pub(super) fn flicker(t: f32, p: Vec3) -> f32 {
 #[derive(Component)]
 pub(super) struct LampLight;
 
-/// Most real lights at once, by tier.
+/// Most real lights at once, by tier. [r45-raised] (Low had none: the glow
+/// meant for lamps far away lay flat over the paving, the lawns and the cars
+/// right in front of the camera.)
 pub(super) fn lamp_pool(tier: Quality) -> usize {
     match tier {
         Quality::High => 40,
         Quality::Medium => 18,
-        Quality::Low => 0,
+        Quality::Low => 8,
     }
 }
 /// Farthest a lamp gets a real light, metres from the focus (the eye, for
 /// the street lamps).
-const LAMP_REACH: f32 = 320.0;
+pub(super) const LAMP_REACH: f32 = 320.0;
 /// Light of one lamp (lumens; the scene's sun is 11 klx by day, the moon
 /// 650 lx, so a lamp has to be bright to show under it).
 const LAMP_LUMENS: f32 = 2.6e6;
@@ -133,12 +186,12 @@ pub(super) fn nearest_lamps(lamps: &[Vec3], focus: Vec3, n: usize, out: &mut Vec
 /// just the lantern, in the view), within reach, nearest first, with their
 /// distance. [w1-render] Picked round the orbit target instead, zoomed out
 /// the lit lamps were a small ring in the middle of the view.
-pub(super) fn lamps_in_view(lamps: &[Vec3], eye: Vec3, n: usize, visible: impl Fn(Vec3) -> bool, out: &mut Vec<(f32, Vec3)>) {
+pub(super) fn lamps_in_view<'a>(lamps: impl IntoIterator<Item = &'a Vec3>, eye: Vec3, n: usize, visible: impl Fn(Vec3) -> bool, out: &mut Vec<(f32, Vec3)>) {
     out.clear();
     if n == 0 {
         return;
     }
-    out.extend(lamps.iter().map(|p| (p.distance(eye), *p)).filter(|(d, p)| *d < LAMP_REACH && visible(*p)));
+    out.extend(lamps.into_iter().map(|p| (p.distance(eye), *p)).filter(|(d, p)| *d < LAMP_REACH && visible(*p)));
     if out.len() > n {
         out.select_nth_unstable_by(n - 1, |a, b| a.0.total_cmp(&b.0));
         out.truncate(n);
@@ -164,7 +217,7 @@ pub(super) fn sync_lamp_lights(
     if *spawned < want {
         for _ in *spawned..want {
             commands.spawn((
-                PointLight { color: Color::linear_rgb(LAMP_RGB[0], LAMP_RGB[1], LAMP_RGB[2]), intensity: 0.0, range: LAMP_RANGE, radius: 0.25, shadow_maps_enabled: false, ..default() },
+                PointLight { color: Color::linear_rgb(LAMP_RGB[0], LAMP_RGB[1], LAMP_RGB[2]), intensity: 0.0, range: LAMP_RANGE, radius: nd_procgen::surface::LAMP_RADIUS, shadow_maps_enabled: false, ..default() },
                 super::offstage(),
                 Visibility::Hidden,
                 NotShadowCaster,
@@ -180,7 +233,7 @@ pub(super) fn sync_lamp_lights(
     if on {
         // A lamp counts as in view while its light could reach into it.
         let seen = |p: Vec3| frustum.is_none_or(|f| f.intersects_sphere(&Sphere { center: Vec3A::from(p), radius: LAMP_RANGE }, true));
-        lamps_in_view(&lamps.lamps, tf.translation(), want, seen, &mut near);
+        lamps_in_view(lamps.lamps.iter().chain(&lamps.lots).chain(lamps.afloat.iter().map(|l| &l.at)), tf.translation(), want, seen, &mut near);
     } else {
         near.clear();
     }
@@ -188,12 +241,10 @@ pub(super) fn sync_lamp_lights(
     // eases in rather than pops.
     let edge = near.last().map(|n| n.0).unwrap_or(0.0).max(30.0);
     // The ground pools take over where the real lights fade: from the
-    // start of that fade when the pool is full, everywhere when there is
-    // no pool (Low), nowhere when every lamp in view has its light.
+    // start of that fade when the pool is full, nowhere when every lamp in
+    // view has its light.
     let reach = if !on {
         None
-    } else if want == 0 {
-        Some((0.0, 0.0))
     } else if near.len() >= want {
         Some((edge * 0.75, edge * 1.001))
     } else {
@@ -413,7 +464,12 @@ pub(super) fn sync_lamp_pools(
         state.version = Some(lamps.version);
         let w = &sim.world;
         let mut patches: HashMap<(i32, i32), Vec<Vec3>> = HashMap::new();
-        for l in &lamps.lamps {
+        // [r46-boats] (Under a pier's lantern is the water.)
+        let on_ground = |l: &&Vec3| {
+            let p = nd_sim::Vec2::new(l.x, l.z);
+            !w.landscape.is_water(p) && l.y - w.surface_height_near(p, l.y - POST_PROBE) < LOT_POST
+        };
+        for l in lamps.lamps.iter().chain(lamps.lots.iter().filter(on_ground)) {
             patches.entry(((l.x / POOL_PATCH).floor() as i32, (l.z / POOL_PATCH).floor() as i32)).or_default().push(*l);
         }
         let mut keys: Vec<_> = patches.keys().copied().collect();
@@ -472,8 +528,8 @@ pub(super) fn sync_lamp_pools(
 // ── wet roads ───────────────────────────────────────────────────────────────
 
 /// The street surfaces that get wet.
-/// [r36-ground] And drives' pavers.
-const WET_SURFACES: [Surface; 6] = [Surface::Asphalt, Surface::WornAsphalt, Surface::Paving, Surface::WornPaving, Surface::Tactile, Surface::Pavers];
+/// [r36-ground] And drives' pavers. [r45-crew] And the paint on them.
+const WET_SURFACES: [Surface; 7] = [Surface::Asphalt, Surface::WornAsphalt, Surface::Paving, Surface::WornPaving, Surface::Tactile, Surface::Pavers, Surface::Paint];
 /// Seconds (real) to soak through at full rain, and to dry.
 const WET_UP_S: f32 = 12.0;
 const DRY_S: f32 = 45.0;
@@ -514,6 +570,7 @@ pub(super) fn sync_wet_roads(sim: Res<Sim>, time: Res<Time>, lighting: Res<Light
             let k = dark * super::materials::ALBEDO_GAIN;
             m.base_color = Color::linear_rgb(k, k, k);
             m.perceptual_roughness = rough * s.roughness_scale();
+            m.reflectance = super::materials::reflectance(s, key as f32 / 48.0);
             // [r36-ground] Puddles in the hollows as it gets wetter.
             m.parallax_mapping_method = bevy::pbr::ParallaxMappingMethod::Relief { max_steps: super::materials::with_wetness(super::materials::surface_code(s), key as f32 / 48.0) };
         }
@@ -651,9 +708,20 @@ mod tests {
         // Out of reach: none.
         nearest_lamps(&lamps, Vec3::new(5000.0, 0.0, 0.0), 4, &mut out);
         assert!(out.is_empty());
-        // Low tier: no pool.
-        nearest_lamps(&lamps, Vec3::ZERO, lamp_pool(Quality::Low), &mut out);
-        assert!(out.is_empty());
+    }
+
+    /// [r45-raised] On a street lit on both sides every 30 m the lamps for 40 m
+    /// about have real light at every tier: at Low nothing but the far glow lit
+    /// it, a flat patch over sidewalk, grass and cars.
+    #[test]
+    fn the_street_about_the_eye_is_really_lit_at_every_tier() {
+        let lamps: Vec<Vec3> = (-20..20).map(|i| Vec3::new(i as f32 * 15.0, 7.0, if i % 2 == 0 { 8.0 } else { -8.0 })).collect();
+        for tier in [Quality::Low, Quality::Medium, Quality::High] {
+            let mut out = Vec::new();
+            lamps_in_view(&lamps, Vec3::new(3.0, 1.7, 6.0), lamp_pool(tier), |_| true, &mut out);
+            // (The ground's glow begins at three quarters of the way to the last.)
+            assert!(out.last().is_some_and(|l| l.0 * 0.75 > 40.0), "{tier:?}: {out:?}");
+        }
     }
 
     #[test]
