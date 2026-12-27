@@ -1,6 +1,6 @@
 {
  "about": "The plan by round, shown by tools/todo_viewer (http://127.0.0.1:4830). Kept up to date by the coordinator with every lane that starts, finishes or is joined. lit = how far a part is: 0 not started, 1 being built, 2 built and tested or reviewed, 3 repaired after the review, 4 joined with its round, 5 in the game. Harvey's own moves and notes go into todo_priority.json, never in here.",
- "updated": "2026-12-27T12:34-08:00",
+ "updated": "2026-12-27T13:11-08:00",
  "main": "47",
  "released": "Already in your game since Dec 27: vehicles that face the way they drive at every speed, tracks that run right up to the sidewalk, ferries that stay on the water, and closed embankments. Since Dec 26: people and cars that look right up close, crowds and bikes that keep their distance, better trees, housing estates, boats by district, and roads without sharp turns.",
  "todo": "",
@@ -177,9 +177,31 @@
   {
    "id": "48",
    "name": "Round 48",
-   "goal": "Mechanics check and hillside houses",
-   "when": "After round 47",
+   "goal": "Wild nature, a mechanics check and hillside houses",
+   "when": "The two nature parts have started, the rest comes after round 47",
    "parts": [
+    {
+     "id": "i-wild",
+     "name": "Wild land that looks good",
+     "what": "House-size granite boulders, real Joshua trees, bare hills that look like rock. Joshua Tree is the test.",
+     "lit": 1,
+     "asked": "lets talk about a lane specificly on getting this looking good",
+     "on": "Dec 27",
+     "busy": true,
+     "branch": "r48-wild",
+     "state": "Just started. First comes one granite island at Joshua Tree, as good as it can get, and you see it next to today's picture before the rest follows."
+    },
+    {
+     "id": "i-water",
+     "name": "Niagara Falls",
+     "what": "Rivers and lakes at their real height, real waterfalls with mist and sound, and gorge walls you can build a city on.",
+     "lit": 1,
+     "asked": "i want to build a city on it and feel like its on a waterfall",
+     "on": "Dec 27",
+     "busy": true,
+     "branch": "r48-falls",
+     "state": "Just started. First comes the water at its real height at Niagara, then the falls themselves with mist, sound and lights at night."
+    },
     {
      "id": "r48-bench",
      "name": "Tools for the check",
@@ -306,24 +328,6 @@
      "asked": "port realism and build. They should work and look like real ports with the special machines and workers",
      "on": "Dec 27",
      "suggest": "A part of its own right after round 47. The plan with real sizes has existed since Nov 30."
-    },
-    {
-     "id": "i-water",
-     "name": "Niagara Falls",
-     "what": "Rivers and lakes at their real height, real waterfalls with mist and sound, and gorge walls you can build a city on.",
-     "lit": 0,
-     "asked": "i want to build a city on it and feel like its on a waterfall",
-     "on": "Dec 27",
-     "suggest": "A part of its own. I'm waiting for your go."
-    },
-    {
-     "id": "i-wild",
-     "name": "Wild land that looks good",
-     "what": "House-size granite boulders, real Joshua trees, bare hills that look like rock. Joshua Tree is the test.",
-     "lit": 0,
-     "asked": "lets talk about a lane specificly on getting this looking good",
-     "on": "Dec 27",
-     "suggest": "A part of its own. I'm waiting for your go."
     },
     {
      "id": "i-cinema",
