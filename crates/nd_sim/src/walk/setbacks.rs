@@ -261,6 +261,8 @@ pub(super) fn acute_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -
         let (a, b) = roads.segment_points(s);
         a.distance(b)
     };
+    let sharp = |theta: f32| (0.05..80f32.to_radians()).contains(&theta);
+    let usual = widest(roads, node) + CROSSWALK_BACK;
     let mut need: f32 = 0.0;
     for &s in &roads.node(node).segments {
         let o = roads.segment(s);
@@ -270,12 +272,7 @@ pub(super) fn acute_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -
         let d2 = roads.away_dir(s, node);
         let cos = d1.dot(d2).clamp(-1.0, 1.0);
         let theta = cos.acos();
-        if !(0.05..80f32.to_radians()).contains(&theta) {
-            continue;
-        }
         let h2 = o.half_width();
-        // Along `seg`, where its kerb line meets the neighbour's.
-        let (meet, theirs) = ((h2 + h1 * cos) / theta.sin(), (h1 + h2 * cos) / theta.sin());
         // The rounded kerb's run along the arm past that point (a sharp
         // fork's nose is rounded tightly, `CORNER_TANGENT_MAX`): the zebra
         // lies past it, on the straight kerb, where the kerb drops square
@@ -285,11 +282,17 @@ pub(super) fn acute_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -
             let r = (0.6 * h1.min(h2)).clamp(3.0, 6.0);
             meet + (r * ((std::f32::consts::PI - theta) * 0.5).tan()).min(CORNER_TANGENT_MAX) + CROSSWALK_HALF + 0.3
         };
-        let straight = past(meet, theta);
-        // [r47-cross] (Where one of the two bends before that, as they really run.)
-        let bends = long(seg) < straight || long(s) < theirs + CORNER_TANGENT_MAX;
+        // Along `seg`, where its curb line meets the neighbor's (and along the neighbor).
+        let (straight, theirs) = if sharp(theta) { (past((h2 + h1 * cos) / theta.sin(), theta), (h1 + h2 * cos) / theta.sin() + CORNER_TANGENT_MAX) } else { (0.0, usual) };
+        // [r47-cross] Where one of the two bends before that, as they really run: a street that
+        // leaves square and then bends to one side has a sharp corner there too.
+        let bends = long(seg) < straight.max(usual) || long(s) < theirs;
         let parted = if bends { streets_part(roads, node, (seg, h1), (s, h2)) } else { None };
-        need = need.max(parted.map_or(straight, |(at, theta)| past(at, theta)));
+        need = need.max(match parted {
+            Some((at, theta)) if sharp(theta) => past(at, theta),
+            Some((at, _)) => at + CROSSWALK_BACK,
+            None => straight,
+        });
     }
     need
 }
@@ -309,12 +312,14 @@ fn streets_part(roads: &RoadNetwork, node: NodeId, me: (SegmentId, f32), other: 
     }
     let side = roads.away_dir(me.0, node).perp_dot(roads.away_dir(other.0, node)).signum();
     // How far the point `at` of my curb line lies from their middle line, on my side of
-    // it, and the way that line runs there.
+    // it (or out beyond the junction, where that street does not go), and the way that line
+    // runs there.
     let clear = |at: Vec2| {
-        let near = |w: &[Vec2]| geom::project_on_segment(at, w[0], w[1]).1;
-        let w = theirs.windows(2).min_by(|x, y| near(x).distance(at).total_cmp(&near(y).distance(at)))?;
-        let d = (w[1] - w[0]).normalize_or_zero();
-        Some((d.perp_dot(at - w[0]) * -side, d))
+        let near = |w: &[Vec2]| geom::project_on_segment(at, w[0], w[1]);
+        let w = theirs.windows(2).min_by(|x, y| near(x).1.distance(at).total_cmp(&near(y).1.distance(at)))?;
+        let ((t, q), d) = (near(w), (w[1] - w[0]).normalize_or_zero());
+        let beyond = t <= 0.0 && w[0] == theirs[0];
+        Some((if beyond { q.distance(at) } else { q.distance(at).copysign(d.perp_dot(at - w[0]) * -side) }, d))
     };
     let mut gone = 0.0;
     for w in mine.windows(2) {

@@ -327,7 +327,7 @@ fn a_rider_turning_onto_a_bridged_street_stays_on_the_road() {
         .crossings
         .iter()
         .enumerate()
-        .filter(|(_, c)| c.segment == ramp)
+        .filter(|(_, c)| c.arm == ramp)
         .min_by(|a, b| a.1.mid.distance(junction).total_cmp(&b.1.mid.distance(junction)))
         .map(|(i, _)| i as u32)
         .expect("a crossing over the one-way street by the junction");
