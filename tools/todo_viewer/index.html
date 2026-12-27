@@ -3,149 +3,156 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HEIFUNG todo</title>
+<title>HEIFUNG plan by round</title>
 <style>
-:root{--bg:#0f1115;--panel:#171a21;--line:#272b35;--text:#e6e8ee;--mute:#8b91a1;--acc:#ff3b8d;--now:#ff3b8d;--next:#ffb020;--soon:#3bc9ff;--later:#7b84a0;--skip:#454b5c;--running:#5be37a}
+:root{--night:#14253d;--facade:#23406a;--site:#33305c;--line:#7ba3cd;--paper:#ebf2f9;--dim:#b3c6da;--lamp:#ffd075;--neon:#ff74ae;
+ --sign:Bahnschrift,"DIN Alternate","Segoe UI",sans-serif;--text:"Segoe UI",system-ui,sans-serif}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,Segoe UI,sans-serif}
-header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-header h1{font-size:16px;margin:0 8px 0 0;letter-spacing:.05em}
-header h1 span{color:var(--acc)}
-input[type=search],select{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit}
-input[type=search]{min-width:220px;flex:1;max-width:420px}
-label.chk{color:var(--mute);display:flex;gap:4px;align-items:center;cursor:pointer}
-#status{color:var(--mute);margin-left:auto;font-size:12px}
-main{display:grid;grid-template-columns:repeat(6,minmax(220px,1fr));gap:12px;padding:12px 16px;align-items:start}
-@media (max-width:1100px){main{grid-template-columns:1fr}}
-.col{background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:120px;display:flex;flex-direction:column}
-.col h2{font-size:13px;margin:0;padding:8px 10px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;text-transform:uppercase;letter-spacing:.06em}
-.col h2 small{color:var(--mute);font-weight:400;text-transform:none;letter-spacing:0}
-.col .list{padding:6px;display:flex;flex-direction:column;gap:6px;min-height:60px;flex:1}
-.col.drop{outline:2px dashed var(--acc);outline-offset:-4px}
-.col[data-b=running] h2{color:var(--running)}.card[data-b=running]{border-left-color:var(--running)}.col[data-b=now] h2{color:var(--now)}.col[data-b=next] h2{color:var(--next)}.col[data-b=soon] h2{color:var(--soon)}.col[data-b=later] h2{color:var(--later)}.col[data-b=skip] h2{color:var(--mute)}
-#inbox{grid-column:1/-1}
-#inbox .list{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
-.card{background:#1d212a;border:1px solid var(--line);border-left:3px solid var(--line);border-radius:7px;padding:6px 8px;cursor:grab}
-.card[data-b=now]{border-left-color:var(--now)}.card[data-b=next]{border-left-color:var(--next)}.card[data-b=soon]{border-left-color:var(--soon)}.card[data-b=later]{border-left-color:var(--later)}
-.card.dragging{opacity:.4}
-.card .t{font-weight:600;cursor:pointer}
-.card .meta{color:var(--mute);font-size:11px;margin-top:2px;display:flex;gap:6px;flex-wrap:wrap}
-.tag{border:1px solid var(--line);border-radius:4px;padding:0 4px}
-.tag.h{color:var(--acc);border-color:#5a2140}
-.card .note{margin-top:4px;color:#ffd27a;font-size:12px;white-space:pre-wrap}
-.card .btns{display:flex;gap:3px;margin-top:5px;flex-wrap:wrap}
-.card button{background:#262b36;color:var(--text);border:1px solid var(--line);border-radius:4px;font-size:11px;padding:1px 6px;cursor:pointer}
-.card button:hover{border-color:var(--acc)}
-.card button.on{background:var(--acc);color:#000}
-.card .body{display:none;margin-top:6px;padding-top:6px;border-top:1px solid var(--line);font-size:12.5px;white-space:pre-wrap;word-break:break-word;max-height:360px;overflow:auto}
-.card.open .body{display:block}
-.card textarea{width:100%;min-height:50px;margin-top:6px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:5px;font:inherit;font-size:12px;padding:4px}
-code{background:#000;padding:0 3px;border-radius:3px;font-size:11.5px}
-#gone{grid-column:1/-1}
-.more{color:var(--mute);font-size:12px;padding:6px;cursor:pointer;text-align:center}
+body{margin:0;background:var(--night);color:var(--paper);font:16px/1.5 var(--text)}
+a{color:inherit}
+button,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--lamp);outline-offset:2px}
+.top{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 28px;padding:18px 32px 0}
+.name{font:600 19px var(--sign);letter-spacing:.02em}
+.top nav{display:flex;gap:18px}
+.top nav a{text-decoration:none;color:var(--dim);padding:2px 0;border-bottom:2px solid transparent}
+.top nav a[aria-current]{color:var(--paper);border-color:var(--lamp)}
+.fresh{margin:0 0 0 auto;color:var(--dim);font-size:14px}
+.fresh.old{color:var(--lamp)}
+.say{padding:26px 32px 0;max-width:62rem}
+.say h1{font:600 34px/1.2 var(--sign);margin:0 0 10px;text-wrap:balance}
+.say p{margin:0;color:var(--dim);max-width:70ch}
+.board{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,460px);gap:0 40px;padding:20px 32px 48px;align-items:start}
+.sky{display:flex;flex-wrap:wrap;align-items:flex-end;row-gap:44px}
+.tower{flex:1 1 318px;max-width:400px;padding-top:58px;position:relative}
+.tower .body{margin-right:26px;display:flex;flex-direction:column}
+.crane{position:absolute;top:4px;left:18px;width:150px;height:56px;stroke:var(--neon);fill:none;stroke-width:2}
+.floor{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:44px;padding:6px 12px 6px 14px;border:0;background:var(--facade);text-align:left;cursor:pointer;font:400 17px/1.2 var(--sign);font-stretch:88%;border-top:1px solid var(--night)}
+.floor.plan{background:none;border:1px dashed var(--line);border-bottom-width:0;color:var(--dim)}
+.floor.plan:last-child{border-bottom-width:1px}
+.floor.busy{background:var(--site);box-shadow:inset 5px 0 0 var(--neon)}
+.floor:hover{color:#fff;background-color:#2d5082}
+.floor.plan:hover{background-color:#1d3555}
+.floor[aria-pressed=true]{outline:3px solid var(--paper);outline-offset:-3px;color:#fff}
+.lights{display:flex;gap:4px;flex:none}
+.lights i{width:9px;height:14px;border:1px solid var(--line)}
+.lights i.on{background:var(--lamp);border-color:var(--lamp)}
+.lights i.now{background:var(--neon);border-color:var(--neon);animation:work 2.4s ease-in-out infinite}
+@keyframes work{50%{opacity:.35}}
+.moved{font-size:13px;color:var(--lamp);display:block;margin-top:2px}
+.ground{border-top:4px solid var(--paper);padding:10px 26px 0 0}
+.ground h2{font:600 22px/1.2 var(--sign);margin:0}
+.ground p{margin:2px 0 0;color:var(--dim);font-size:15px}
+.yard .floor{margin-top:6px;border:1px solid var(--line);background:none}
+.key{display:flex;flex-wrap:wrap;gap:6px 20px;margin:34px 0 0;padding:0;list-style:none;color:var(--dim);font-size:15px;align-items:center}
+.key .lights{display:inline-flex;margin-right:8px;vertical-align:-2px}
+.inuse{margin:14px 0 0;color:var(--dim);max-width:75ch;font-size:15px}
+.card{position:sticky;top:20px;border-top:4px solid var(--lamp);padding-top:14px}
+.card h2{font:600 25px/1.2 var(--sign);margin:0 0 4px}
+.card h3{font:600 17px/1.3 var(--sign);margin:22px 0 4px}
+.card p{margin:0 0 10px;max-width:62ch}
+.card .how{color:var(--lamp)}
+.card blockquote{margin:0;padding-left:14px;border-left:3px solid var(--neon);color:var(--paper)}
+.card blockquote footer{color:var(--dim);font-size:14px}
+.log{margin:0;padding:0;list-style:none}
+.log li{padding:7px 0;border-bottom:1px solid #2b4568}
+.log time{color:var(--dim);font-size:14px;display:block}
+.card textarea{width:100%;min-height:84px;background:#0f1d31;border:1px solid var(--line);padding:8px 10px;resize:vertical}
+.card select{background:#0f1d31;border:1px solid var(--line);padding:7px 8px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+.do{background:var(--lamp);color:#1b1500;border:0;padding:8px 16px;font-weight:600;cursor:pointer}
+.link{background:none;border:0;padding:0;text-decoration:underline;color:var(--dim);cursor:pointer}
+.told{color:var(--lamp)}
+@media (max-width:1180px){.board{grid-template-columns:1fr}.card{position:static;margin-top:36px}}
+@media (max-width:760px){.top,.say,.board{padding-left:16px;padding-right:16px}.say h1{font-size:27px}.tower{max-width:none}.tower .body{margin-right:0}.fresh{margin-left:0}}
+@media (prefers-reduced-motion:reduce){.lights i.now{animation:none}}
 </style>
 </head>
 <body>
-<header>
- <h1>HEIFUNG<span>://</span>TODO</h1>
- <input type="search" id="q" placeholder="Search open items…">
- <select id="sec"><option value="">All sections</option></select>
- <label class="chk"><input type="checkbox" id="onlyH"> Harvey's requests</label>
- <label class="chk"><input type="checkbox" id="showInbox" checked> Unsorted</label>
- <span id="status"></span>
+<header class="top">
+ <span class="name">HEIFUNG://CITY</span>
+ <nav aria-label="Views"><a href="/" aria-current="page">Rounds</a><a href="/items">All open items</a></nav>
+ <p class="fresh" id="fresh" role="status"></p>
 </header>
-<main id="board"></main>
+<div class="say"><h1 id="say">Reading the plan…</h1><p id="news"></p></div>
+<main class="board">
+ <div>
+  <div class="sky" id="sky"></div>
+  <ul class="key" id="key"></ul>
+  <p class="inuse" id="inuse"></p>
+ </div>
+ <aside class="card" id="card" aria-live="polite"></aside>
+</main>
 <script>
-const B=[["running","Running now"],["now","Now (this round)"],["next","Next round"],["soon","Soon"],["later","Later"],["skip","Not now"]];
-let DATA={items:[],prio:{}},openKeys=new Set(),inboxShown=60;
-const $=s=>document.querySelector(s);
-const esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const md=s=>esc(s).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/`([^`]+)`/g,"<code>$1</code>");
-function status(t){$("#status").textContent=t}
+const $=s=>document.querySelector(s), STEPS=["built","reviewed and tested","repaired","joined with its round","in your game"];
+let plan=null, chosen=null, told="";
+function el(tag,props={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k==="class")e.className=v;else if(k.startsWith("on"))e.addEventListener(k.slice(2),v);else if(v!==false&&v!=null)e.setAttribute(k,v===true?"":v)}e.append(...kids.filter(k=>k!=null&&k!==""));return e}
+function ago(iso){const m=Math.max(0,(Date.now()-new Date(iso))/6e4);if(m<1)return"just now";if(m<90)return`${Math.round(m)} min ago`;const h=m/60;if(h<36)return`${Math.round(h)} hours ago`;return`${Math.round(h/24)} days ago`}
+const eastern=iso=>new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}).format(new Date(iso))+" ET";
+function lights(p){const n=p.busy?Math.max(p.lit-1,0):p.lit;const box=el("span",{class:"lights",role:"img","aria-label":p.lit?(p.busy?"in work, ":"")+STEPS[Math.min(p.lit,5)-1]:"not started"});for(let i=0;i<5;i++)box.append(el("i",{class:i<n?"on":p.busy&&i===n?"now":""}));return box}
+const home=(p,r)=>{const c=(plan.choices[p.id]||{}).round;return c&&plan.rounds.some(x=>x.id===c)?c:r.id};
+const partsOf=r=>plan.rounds.flatMap(o=>o.parts.filter(p=>home(p,o)===r.id));
+const roundOf=id=>plan.rounds.find(r=>r.parts.some(p=>p.id===id)), partBy=id=>plan.rounds.flatMap(r=>r.parts).find(p=>p.id===id);
+const last=p=>(plan.progress[p.branch]||[])[0];
+const count=(n,one,many)=>`${n} ${n===1?one:many}`;
+function floor(p,r){
+  const from=roundOf(p.id), moved=from.id!==r.id;
+  return el("button",{class:"floor"+(p.busy?" busy":p.lit?"":" plan"),"aria-pressed":String(chosen===p.id),onclick:()=>{chosen=chosen===p.id?null:p.id;told="";draw()}},
+    el("span",{},p.name,moved?el("span",{class:"moved"},`You moved this here from ${from.name}`):null),r.id==="none"?null:lights(p));
+}
+function crane(){const s=document.createElementNS("http://www.w3.org/2000/svg","svg");s.setAttribute("viewBox","0 0 150 56");s.setAttribute("class","crane");s.setAttribute("aria-hidden","true");s.innerHTML='<path d="M30 56V8M38 56V8M30 16l8 8M38 24l-8 8M30 32l8 8M38 40l-8 8M4 14h142M34 2L8 14M34 2l100 12M30 8h8M4 14v7h10v-7M118 14v20"/><path d="M112 34h12v8h-12z"/>';return s}
+function tower(r){
+  const parts=partsOf(r).slice().reverse(), work=parts.some(p=>p.busy), yard=r.id==="none";
+  return el("section",{class:"tower"+(yard?" yard":""),"aria-label":r.name},work?crane():null,
+    el("div",{class:"body"},...parts.map(p=>floor(p,r))),
+    el("div",{class:"ground"},el("h2",{},r.name),el("p",{},r.goal),el("p",{},r.when||"Pick one to say where it goes")));
+}
+function headline(){
+  const r=plan.rounds.find(r=>r.id===plan.main), ps=partsOf(r), done=ps.filter(p=>p.lit>=4).length, work=ps.filter(p=>p.busy).length, wait=ps.filter(p=>!p.busy&&p.lit<4).length;
+  $("#say").textContent=`${r.name} is being built: ${done} of ${ps.length} parts are ready, ${count(work,"is","are")} in work, ${count(wait,"waits","wait")}.`;
+  const f=plan.rounds[0]; $("#news").textContent=`${f.name}, the next one you can play: ${f.when.charAt(0).toLowerCase()+f.when.slice(1)}.`;
+}
+async function save(id,change,words){
+  try{const a=await fetch("/api/part",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,...change})});if(!a.ok)throw 0;plan.choices=await a.json();told=words}
+  catch{told="Not saved: the page's server isn't answering. Start tools\\todo_viewer\\todo_viewer.bat and try again."}
+  draw();
+}
+function log(p,n){const l=(plan.progress[p.branch]||[]).slice(0,n);return l.length?el("ul",{class:"log"},...l.map(c=>el("li",{},c.what,el("time",{datetime:c.at,title:eastern(c.at)},ago(c.at))))):null}
+function details(){
+  const card=$("#card"), p=chosen&&partBy(chosen); card.replaceChildren();
+  if(!p){
+    const busy=plan.rounds.flatMap(r=>r.parts.filter(p=>p.busy).map(p=>({p,r})));
+    card.append(el("h2",{},"In work right now"),el("p",{},"Pick a floor to see what it brings, and to leave a note or move it."));
+    for(const{p,r}of busy)card.append(el("h3",{},el("button",{class:"link",style:"color:inherit",onclick:()=>{chosen=p.id;draw()}},p.name)),el("p",{class:"how"},`${r.name}. ${p.state||""}`),log(p,1)||"");
+    return;
+  }
+  const from=roundOf(p.id), mine=plan.choices[p.id]||{}, note=el("textarea",{id:"note"}); note.value=mine.note||"";
+  card.append(el("h2",{},p.name),el("p",{class:"how"},p.state||(from.id==="none"?"Not planned yet.":"Waiting.")),el("p",{},p.what));
+  if(p.asked)card.append(el("h3",{},"What you asked for"),el("blockquote",{},`“${p.asked}”`,el("footer",{},p.on)));
+  if(p.suggest)card.append(el("h3",{},"My suggestion"),el("p",{},p.suggest));
+  const l=p.lit<5&&log(p,4); if(l&&(p.busy||p.lit))card.append(el("h3",{},"Latest progress"),l);
+  if(!p.busy&&!p.lit){
+    const pick=el("select",{id:"to",onchange:e=>save(p.id,{round:e.target.value===from.id?"":e.target.value},"Moved. I'll plan it that way.")},...plan.rounds.filter(r=>r.id!=="follow"||from.id==="follow").map(r=>el("option",{value:r.id,selected:home(p,from)===r.id},r.name)));
+    card.append(el("h3",{},el("label",{for:"to"},"Build it in")),pick);
+  }
+  card.append(el("h3",{},el("label",{for:"note"},"Your note")),note,el("div",{class:"row"},el("button",{class:"do",onclick:()=>save(p.id,{note:note.value},"Note saved.")},"Save note"),el("button",{class:"link",onclick:()=>{chosen=null;told="";draw()}},"Back to what's in work"),el("span",{class:"told",role:"status"},told)));
+}
+function draw(){
+  const typed=$("#note"), keep=typed&&typed.dataset.id===chosen&&document.activeElement===typed;
+  headline(); $("#sky").replaceChildren(...plan.rounds.map(tower)); if(!keep)details(); const n=$("#note"); if(n)n.dataset.id=chosen;
+  $("#key").replaceChildren(...[0,1,2,3,4,5].map(i=>el("li",{},lights({lit:i}),i?STEPS[i-1]:"not started")),el("li",{},lights({lit:1,busy:true}),"in work"));
+  $("#inuse").textContent=plan.released||"";
+}
+function fresh(){
+  if(!plan)return; const f=$("#fresh"), hours=(Date.now()-new Date(plan.updated))/36e5;
+  f.textContent=`Plan updated ${eastern(plan.updated)}${plan.read?`, progress read ${ago(plan.read)}`:""}`;
+  f.classList.toggle("old",hours>30); if(hours>30)f.textContent=`This plan is ${ago(plan.updated).replace(" ago","")} old. Ask Claude to bring it up to date.`;
+}
 async function load(){
-  const r=await fetch("/api/items");DATA=await r.json();
-  const secs=[...new Set(DATA.items.map(i=>i.section))];
-  const sel=$("#sec"),cur=sel.value;sel.innerHTML='<option value="">All sections</option>'+secs.map(s=>`<option>${esc(s)}</option>`).join("");sel.value=cur;
-  render();status(`${DATA.items.length} open items · saved ${DATA.updated||"never"}`);
+  try{const a=await fetch("/api/plan");if(!a.ok)throw new Error(await a.text());plan=await a.json();draw();fresh()}
+  catch(e){if(!plan)$("#say").textContent="The plan can't be read.";$("#fresh").textContent=e.message&&!/fetch/i.test(e.message)?e.message:"The page's server isn't answering. Start tools\\todo_viewer\\todo_viewer.bat.";$("#fresh").classList.add("old")}
 }
-async function send(changes){
-  status("saving…");
-  const r=await fetch("/api/set",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({changes})});
-  const j=await r.json();
-  for(const c of changes){const e=DATA.prio[c.key]||(DATA.prio[c.key]={});if("bucket" in c){if(c.bucket)e.bucket=c.bucket;else delete e.bucket}if("rank" in c)e.rank=c.rank;if("note" in c)e.note=c.note;if("title" in c)e.title=c.title}
-  status(`${DATA.items.length} open items · saved ${j.updated}`);
-}
-function bucketOf(it){const p=DATA.prio[it.key];return p&&p.bucket?p.bucket:(it.later?"later":"")}
-function rankOf(it){const p=DATA.prio[it.key];return p&&p.rank!=null?p.rank:it.line}
-function visible(it){
-  const q=$("#q").value.trim().toLowerCase();
-  if(q&&!(it.text.toLowerCase().includes(q)||it.section.toLowerCase().includes(q)))return false;
-  if($("#sec").value&&it.section!==$("#sec").value)return false;
-  if($("#onlyH").checked&&!it.harvey)return false;
-  return true;
-}
-function card(it){
-  const b=bucketOf(it),p=DATA.prio[it.key]||{};
-  const d=document.createElement("div");d.className="card"+(openKeys.has(it.key)?" open":"");d.dataset.key=it.key;d.dataset.b=b;d.draggable=true;
-  d.innerHTML=`<div class="t">${md(it.title)}</div>
-  <div class="meta"><span>line ${it.line}</span><span class="tag">${esc(it.section.slice(0,60))}</span>${it.harvey?'<span class="tag h">Harvey</span>':""}${it.later?'<span class="tag">Later section</span>':""}</div>
-  ${p.note?`<div class="note">✎ ${esc(p.note)}</div>`:""}
-  <div class="btns">${B.map(([k,l])=>`<button data-set="${k}" class="${b===k?"on":""}" title="${l}">${k}</button>`).join("")}${b?'<button data-set="">unsort</button>':""}<button data-mv="-1" title="move up">▲</button><button data-mv="1" title="move down">▼</button></div>
-  <div class="body">${it.parent?`<div class="meta">under: ${md(it.parent)}</div>`:""}${md(it.text)}<textarea placeholder="Your note for this item (saved when you click away)">${esc(p.note||"")}</textarea></div>`;
-  d.querySelector(".t").onclick=()=>{d.classList.toggle("open");d.classList.contains("open")?openKeys.add(it.key):openKeys.delete(it.key)};
-  d.querySelectorAll("[data-set]").forEach(x=>x.onclick=()=>setBucket(it,x.dataset.set));
-  d.querySelectorAll("[data-mv]").forEach(x=>x.onclick=()=>move(it,+x.dataset.mv));
-  d.querySelector("textarea").onchange=e=>send([{key:it.key,note:e.target.value,title:it.title}]).then(render);
-  d.ondragstart=e=>{e.dataTransfer.setData("text/plain",it.key);d.classList.add("dragging")};
-  d.ondragend=()=>d.classList.remove("dragging");
-  return d;
-}
-function listFor(b){return DATA.items.filter(i=>bucketOf(i)===b).sort((x,y)=>rankOf(x)-rankOf(y))}
-function setBucket(it,b,beforeKey){
-  const l=listFor(b).filter(i=>i.key!==it.key);let rank;
-  const idx=beforeKey?l.findIndex(i=>i.key===beforeKey):-1;
-  if(idx<0)rank=l.length?rankOf(l[l.length-1])+1:1;
-  else rank=idx===0?rankOf(l[0])-1:(rankOf(l[idx-1])+rankOf(l[idx]))/2;
-  send([{key:it.key,bucket:b,rank,title:it.title}]).then(render);
-}
-function move(it,dir){
-  const b=bucketOf(it);if(!b)return;const l=listFor(b);const i=l.findIndex(x=>x.key===it.key),j=i+dir;
-  if(j<0||j>=l.length)return;const ch=l.map((x,n)=>({key:x.key,rank:n}));ch[i].rank=j;ch[j].rank=i;send(ch).then(render);
-}
-function render(){
-  const board=$("#board");board.innerHTML="";
-  for(const [b,label] of B){
-    const items=listFor(b),vis=items.filter(visible);
-    const col=document.createElement("section");col.className="col";col.dataset.b=b;
-    col.innerHTML=`<h2>${label}<small>${vis.length}${vis.length!==items.length?" / "+items.length:""}</small></h2><div class="list"></div>`;
-    const list=col.querySelector(".list");vis.forEach(i=>list.appendChild(card(i)));
-    col.ondragover=e=>{e.preventDefault();col.classList.add("drop")};
-    col.ondragleave=()=>col.classList.remove("drop");
-    col.ondrop=e=>{e.preventDefault();col.classList.remove("drop");const k=e.dataTransfer.getData("text/plain");const it=DATA.items.find(i=>i.key===k);if(!it)return;
-      const over=e.target.closest(".card");setBucket(it,b,over&&over.dataset.key!==k?over.dataset.key:null)};
-    board.appendChild(col);
-  }
-  if($("#showInbox").checked){
-    const items=DATA.items.filter(i=>!bucketOf(i)&&visible(i)).sort((x,y)=>y.line-x.line);
-    const col=document.createElement("section");col.className="col";col.id="inbox";
-    col.innerHTML=`<h2>Unsorted (newest in the file first)<small>${items.length}</small></h2><div class="list"></div>`;
-    const list=col.querySelector(".list");items.slice(0,inboxShown).forEach(i=>list.appendChild(card(i)));
-    if(items.length>inboxShown){const m=document.createElement("div");m.className="more";m.textContent=`show ${Math.min(60,items.length-inboxShown)} more of ${items.length-inboxShown}`;m.onclick=()=>{inboxShown+=60;render()};col.appendChild(m)}
-    col.ondragover=e=>e.preventDefault();
-    col.ondrop=e=>{e.preventDefault();const k=e.dataTransfer.getData("text/plain");if(DATA.prio[k])send([{key:k,bucket:""}]).then(render)};
-    board.appendChild(col);
-  }
-  if(DATA.gone&&DATA.gone.length){
-    const col=document.createElement("section");col.className="col";col.id="gone";
-    col.innerHTML=`<h2>Prioritised but no longer open in todo.md (done, or its text changed)<small>${DATA.gone.length}</small></h2><div class="list"></div>`;
-    const list=col.querySelector(".list");
-    DATA.gone.forEach(g=>{const d=document.createElement("div");d.className="card";d.innerHTML=`<div class="t">${md(g.title||g.key)}</div><div class="meta">was: ${esc(g.bucket||"")}${g.note?" · note: "+esc(g.note):""}</div><div class="btns"><button>forget</button></div>`;
-      d.querySelector("button").onclick=()=>fetch("/api/set",{method:"POST",body:JSON.stringify({changes:[{key:g.key,remove:true}]})}).then(load);list.appendChild(d)});
-    board.appendChild(col);
-  }
-}
-["#q","#sec","#onlyH","#showInbox"].forEach(s=>$(s).addEventListener("input",()=>{inboxShown=60;render()}));
-load();
+load(); setInterval(()=>{if(!document.hidden)load()},60000); setInterval(fresh,20000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)load()});
 </script>
 </body>

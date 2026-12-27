@@ -1,9 +1,13 @@
-"""HEIFUNG://CITY todo viewer.
+"""HEIFUNG://CITY: the plan by round, and the todo list.
 
-A small local web page over todo.md: every open item ("- [ ]"), sorted into
-priority buckets that Harvey sets (Now / Next / Soon / Later / Not now), with
-his own note per item. todo.md itself is never written; the priorities live in
-todo_priority.json next to it, which the coordinator reads when planning a round.
+A small local web page with two views:
+  /       the rounds: which parts each one has, and how far each part is. It reads
+          rounds.json, which the coordinator keeps up to date, and asks git every
+          minute what the branch of each part has done last.
+  /items  every open item of todo.md ("- [ ]"), sorted into priority buckets
+          (Now / Next / Soon / Later / Not now), with a note per item.
+Neither rounds.json nor todo.md is ever written here: Harvey's moves, priorities and
+notes live in todo_priority.json, which the coordinator reads when planning a round.
 
 Run:  python tools/todo_viewer/todo_viewer.py      (or todo_viewer.bat)
 Then: http://127.0.0.1:4830
@@ -13,8 +17,10 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 TODO = os.path.join(REPO, "todo.md")
+ROUNDS = os.path.join(REPO, "rounds.json")
 PRIO = os.path.join(REPO, "todo_priority.json")
 PORT = int(os.environ.get("TODO_VIEWER_PORT", "4830"))
 BUCKETS = ["running", "now", "next", "soon", "later", "skip"]
@@ -46,8 +53,52 @@ def title_of(text):
     return t[:160] + ("…" if len(t) > 160 else "")
 
 
+def load_plan():
+    with open(ROUNDS, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def todo_file():
+    """The newest todo.md: the plan names the checkout that new entries go into first."""
+    try:
+        newer = os.path.join(REPO, load_plan().get("todo") or "")
+    except (OSError, ValueError):
+        newer = ""
+    return newer if newer and os.path.isfile(newer) else TODO
+
+
+# What each part's branch has done last: branch -> [{"at": ISO time, "what": text}].
+PROGRESS, READ_AT = {}, 0.0
+
+
+def tidy(subject):
+    """A commit's subject without the lane's own marks."""
+    s = re.sub(r"\s*\[r\d+-[a-z0-9]+\]\s*", " ", subject)
+    return re.sub(r"^\s*(r\d+-[a-z]+\s+)?WIP\s*\d*\s*[:.]?\s*", "", s).strip()
+
+
+def watch_git():
+    global READ_AT
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    while True:
+        try:
+            branches = [p["branch"] for r in load_plan()["rounds"] for p in r["parts"] if p.get("branch")]
+        except (OSError, ValueError, KeyError):
+            branches = []
+        for b in branches:
+            r = subprocess.run(["git", "-C", REPO, "log", "-5", "--no-merges", "--format=%cI%x09%s", b, "--"],
+                               capture_output=True, creationflags=flags)
+            if r.returncode == 0:
+                lines = [l.split("\t", 1) for l in r.stdout.decode("utf-8", "replace").splitlines() if "\t" in l]
+                PROGRESS[b] = [{"at": at, "what": tidy(what)} for at, what in lines]
+            else:
+                PROGRESS.pop(b, None)
+        READ_AT = time.time()
+        time.sleep(60)
+
+
 def parse_todo():
-    with open(TODO, encoding="utf-8") as f:
+    with open(todo_file(), encoding="utf-8") as f:
         lines = f.read().splitlines()
     items, section, cur, parent = [], "", None, ""
     seen = {}
@@ -101,6 +152,7 @@ def load_prio():
     except (OSError, ValueError):
         data = {}
     data.setdefault("items", {})
+    data.setdefault("parts", {})
     return data
 
 
@@ -126,10 +178,29 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def ours(self):
+        """Only this page itself may ask: no other web page open in the browser."""
+        homes = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+        origin = self.headers.get("Origin")
+        return self.headers.get("Host") in homes and (not origin or origin.split("//")[-1] in homes)
+
     def do_GET(self):
-        if self.path in ("/", "/index.html"):
-            with open(os.path.join(HERE, "index.html"), encoding="utf-8") as f:
+        if not self.ours():
+            return self.send(403, "not from here", "text/plain")
+        page = {"/": "index.html", "/index.html": "index.html", "/items": "items.html"}.get(self.path)
+        if page:
+            with open(os.path.join(HERE, page), encoding="utf-8") as f:
                 return self.send(200, f.read(), "text/html; charset=utf-8")
+        if self.path == "/api/plan":
+            try:
+                plan = load_plan()
+            except (OSError, ValueError) as e:
+                return self.send(500, f"rounds.json can't be read: {e}", "text/plain; charset=utf-8")
+            with LOCK:
+                plan["choices"] = load_prio()["parts"]
+            plan["progress"] = dict(PROGRESS)
+            plan["read"] = datetime.fromtimestamp(READ_AT).astimezone().isoformat() if READ_AT else ""
+            return self.send(200, json.dumps(plan, ensure_ascii=False), "application/json")
         if self.path == "/api/items":
             with LOCK:
                 items = parse_todo()
@@ -138,18 +209,32 @@ class Handler(BaseHTTPRequestHandler):
             gone = [dict(key=k, **v) for k, v in prio["items"].items()
                     if k not in keys and v.get("bucket") in ("now", "next", "soon")]
             out = {"items": items, "prio": prio["items"], "gone": gone,
-                   "updated": prio.get("updated", ""), "todo": TODO}
+                   "updated": prio.get("updated", ""), "todo": todo_file()}
             return self.send(200, json.dumps(out, ensure_ascii=False), "application/json")
         self.send(404, "not found", "text/plain")
 
     def do_POST(self):
-        if self.path != "/api/set":
+        if not self.ours():
+            return self.send(403, "not from here", "text/plain")
+        if self.path not in ("/api/set", "/api/part"):
             return self.send(404, "not found", "text/plain")
         n = int(self.headers.get("Content-Length", "0") or 0)
         try:
             req = json.loads(self.rfile.read(n).decode("utf-8"))
         except ValueError:
             return self.send(400, "bad json", "text/plain")
+        if self.path == "/api/part":
+            with LOCK:
+                data = load_prio()
+                e = data["parts"].setdefault(str(req.get("id", ""))[:40], {})
+                for k, most in (("round", 20), ("note", 2000)):
+                    if k in req:
+                        e[k] = str(req[k])[:most].strip()
+                        if not e[k]:
+                            e.pop(k)
+                data["parts"] = {k: v for k, v in data["parts"].items() if k and v}
+                save_prio(data)
+                return self.send(200, json.dumps(data["parts"], ensure_ascii=False), "application/json")
         with LOCK:
             data = load_prio()
             for ch in req.get("changes", []):
@@ -187,12 +272,13 @@ def main():
     if os.name == "nt":
         try:
             import ctypes
-            ctypes.windll.kernel32.SetConsoleTitleW(f"HEIFUNG todo viewer :{PORT}")
+            ctypes.windll.kernel32.SetConsoleTitleW(f"HEIFUNG plan :{PORT}")
         except Exception:
             pass
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    threading.Thread(target=watch_git, daemon=True).start()
     url = f"http://127.0.0.1:{PORT}"
-    print(f"HEIFUNG todo viewer on {url}  (reads {TODO}, writes {PRIO}); Ctrl+C to stop")
+    print(f"HEIFUNG plan and todo list on {url}  (reads {ROUNDS} and {todo_file()}, writes {PRIO}); Ctrl+C to stop")
     if "--no-browser" not in sys.argv:
         webbrowser.open(url)
     try:
