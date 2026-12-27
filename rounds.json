@@ -1,6 +1,6 @@
 {
  "about": "The plan by round, shown by tools/todo_viewer (http://127.0.0.1:4830). Kept up to date by the coordinator with every lane that starts, finishes or is joined. lit = how far a part is: 0 not started, 1 being built, 2 built and tested or reviewed, 3 repaired after the review, 4 joined with its round, 5 in the game. Harvey's own moves and notes go into todo_priority.json, never in here.",
- "updated": "2026-12-27T07:24-08:00",
+ "updated": "2026-12-27T09:02-08:00",
  "main": "47",
  "released": "Already in your game since Dec 26: people and cars that look right up close, crowds and bikes that keep their distance, better trees, housing estates, boats by district, and roads without sharp turns.",
  "todo": ".claude/worktrees/r46-fix/todo.md",
@@ -16,7 +16,7 @@
      "name": "Level crossings",
      "what": "Tracks run right up to the sidewalk, rails and road are level with each other, and cars stop clear of the track.",
      "lit": 2,
-     "state": "Built and tested. Pictures from the running game are next."
+     "state": "Built and tested."
     },
     {
      "id": "f-boats",
@@ -48,14 +48,15 @@
      "branch": "r47-small",
      "asked": "Please review carefully the directionality of all trucks, cars and everything else on the road",
      "on": "Dec 27",
-     "state": "Being finished: whoever stops at the curb steers over while still rolling, nobody is set back any more, and bikes at stops and stations no longer stand in the street. Tests are running."
+     "state": "All 2,466 simulation tests pass and the film shows every vehicle in line. The tests of the app are running."
     },
     {
      "id": "f-release",
      "name": "Full test run and new version",
      "what": "All tests, a day in three cities, then the new version goes where you start the game from.",
-     "lit": 0,
-     "state": "Takes longer than noon: the review of the directions found more to repair. Expected in the early afternoon, about 2 PM Eastern, if the last tests find nothing big."
+     "lit": 1,
+     "state": "The version to play is being built. Then all tests once more, a short run of four cities, and it's installed. Expected about 2 PM Eastern.",
+     "busy": true
     }
    ]
   },
