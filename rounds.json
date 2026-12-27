@@ -1,6 +1,6 @@
 {
  "about": "The plan by round, shown by tools/todo_viewer (http://127.0.0.1:4830). Kept up to date by the coordinator with every lane that starts, finishes or is joined. lit = how far a part is: 0 not started, 1 being built, 2 built and tested or reviewed, 3 repaired after the review, 4 joined with its round, 5 in the game. Harvey's own moves and notes go into todo_priority.json, never in here.",
- "updated": "2026-12-27T13:25-08:00",
+ "updated": "2026-12-27T13:49-08:00",
  "main": "47",
  "released": "Already in your game since Dec 27: vehicles that face the way they drive at every speed, tracks that run right up to the sidewalk, ferries that stay on the water, and closed embankments. Since Dec 26: people and cars that look right up close, crowds and bikes that keep their distance, better trees, housing estates, boats by district, and roads without sharp turns.",
  "todo": "",
@@ -86,12 +86,12 @@
      "id": "r47-speed",
      "name": "Faster simulation",
      "what": "The work of simulating the city is spread over all processor cores. The goal is 100,000 people as fast as 25,000 today.",
-     "lit": 1,
+     "lit": 2,
      "busy": true,
      "branch": "r47-speed",
      "asked": "sounds like we need a performance pass if we want it to be realistic city, line that up too",
      "on": "Dec 25",
-     "state": "The code is finished: with about 96,000 people a day at the fastest speed takes a little over 3 minutes instead of 6 and a half. Its last full test run, then the review."
+     "state": "Built and tested: with about 96,000 people a day at the fastest speed takes 2 min 52 s instead of 6 min 22 s. Now it is being reviewed."
     },
     {
      "id": "r47-ways",
@@ -189,7 +189,7 @@
      "on": "Dec 27",
      "busy": true,
      "branch": "r48-wild",
-     "state": "Just started. First comes one granite island at Joshua Tree, as good as it can get, and you see it next to today's picture before the rest follows."
+     "state": "Being built. The first granite is made the way real granite breaks, along its cracks: heaps, domes and fallen blocks. Next it gets drawn in the game, and you see it beside today's picture."
     },
     {
      "id": "i-water",
@@ -200,7 +200,7 @@
      "on": "Dec 27",
      "busy": true,
      "branch": "r48-falls",
-     "state": "Just started. First comes the water at its real height at Niagara, then the falls themselves with mist, sound and lights at night."
+     "state": "Being built. The game is learning that rivers and lakes lie at their own heights, not all at sea level; the falls themselves come after that."
     },
     {
      "id": "r48-bench",
