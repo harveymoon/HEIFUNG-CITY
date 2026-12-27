@@ -1,6 +1,6 @@
 {
  "about": "The plan by round, shown by tools/todo_viewer (http://127.0.0.1:4830). Kept up to date by the coordinator with every lane that starts, finishes or is joined. lit = how far a part is: 0 not started, 1 being built, 2 built and tested or reviewed, 3 repaired after the review, 4 joined with its round, 5 in the game. Harvey's own moves and notes go into todo_priority.json, never in here.",
- "updated": "2026-12-27T13:11-08:00",
+ "updated": "2026-12-27T13:25-08:00",
  "main": "47",
  "released": "Already in your game since Dec 27: vehicles that face the way they drive at every speed, tracks that run right up to the sidewalk, ferries that stay on the water, and closed embankments. Since Dec 26: people and cars that look right up close, crowds and bikes that keep their distance, better trees, housing estates, boats by district, and roads without sharp turns.",
  "todo": "",
@@ -178,7 +178,7 @@
    "id": "48",
    "name": "Round 48",
    "goal": "Wild nature, a mechanics check and hillside houses",
-   "when": "The two nature parts have started, the rest comes after round 47",
+   "when": "The two nature parts have started, the rest comes after round 47. Then development pauses and we review",
    "parts": [
     {
      "id": "i-wild",
@@ -270,7 +270,7 @@
    "id": "49",
    "name": "Round 49",
    "goal": "Seven districts",
-   "when": "After round 48",
+   "when": "After the pause and review that follow round 48, on your go",
    "parts": [
     {
      "id": "r49-flavors",
