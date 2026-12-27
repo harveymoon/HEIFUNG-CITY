@@ -192,16 +192,21 @@ fn crossing_reach(roads: &RoadNetwork, node: NodeId, points: &[Vec2], start: boo
 /// sleepers, the rails flush in it, ramps down to the path either side and
 /// yellow tactile strips; the path's paving used to run flat across the
 /// ballast between the sleepers. The gates and lamps are the app's
-/// (`crate::crossing`).
-pub(super) fn path_rail_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, at: Vec2, paths: &[SegmentId], rails: &[SegmentId]) {
+/// (`crate::crossing`). [r47-small] Each arm of the path has its own half, from
+/// the middle of the track out, and its ramp and strip lie on that arm's own
+/// ground (`ground(arm, p)`: its height over the crossing's): a path that turns
+/// on the track had two panels across it, and beside a bank they hung in the air.
+pub(super) fn path_rail_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, at: Vec2, paths: &[SegmentId], rails: &[SegmentId], ground: impl Fn(SegmentId, Vec2) -> f32) {
     let Some(&rail) = rails.first() else { return };
     let (ra, rb) = roads.segment_points(rail);
     let rd = (ra - rb).normalize_or_zero();
     let rn = Vec2::new(-rd.y, rd.x);
     for &path in paths {
         let (pa, pb) = roads.segment_points(path);
-        let pd = (pb - pa).normalize_or_zero();
+        // (Away from the track.)
+        let pd = if pa.distance_squared(at) < pb.distance_squared(at) { pb - pa } else { pa - pb }.normalize_or_zero();
         let p_right = Vec2::new(-pd.y, pd.x);
+        let sgn = if pd.dot(rn) < 0.0 { -1.0f32 } else { 1.0 };
         let (cu, cv) = (rd.dot(p_right), rn.dot(p_right));
         if cu.abs() <= 0.2 {
             continue;
@@ -215,27 +220,29 @@ pub(super) fn path_rail_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNe
         // sleepers (the track runs on under it), the path ramping up to it.
         const TOP: f32 = 0.35;
         let rubber = rgba([0.07, 0.07, 0.08]);
-        let panel = [at_lat(-hw, -half), at_lat(hw, -half), at_lat(hw, half), at_lat(-hw, half)];
+        let edge = half * sgn;
+        let panel = [at_lat(-hw, 0.0), at_lat(hw, 0.0), at_lat(hw, edge), at_lat(-hw, edge)];
         g.part(Matte).ground_polygon(&panel, TOP, rubber);
         let v3 = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
-        for sgn in [-1.0f32, 1.0] {
-            let (e, f) = (half * sgn, (half + 1.2) * sgn);
-            let q = [v3(at_lat(-hw, e), TOP), v3(at_lat(hw, e), TOP), v3(at_lat(hw, f), ASPHALT_Y + 0.02), v3(at_lat(-hw, f), ASPHALT_Y + 0.02)];
-            g.part(Matte).quad_facing(q, Vec3::Y, rubber);
-            // The panel's sides down to the ground.
-            for lat in [-hw, hw] {
-                let (a, b) = (at_lat(lat, -half), at_lat(lat, half));
-                let out = (at_lat(lat * 2.0, 0.0) - at_lat(0.0, 0.0)).normalize_or_zero();
-                g.part(Matte).quad_facing([v3(a, 0.0), v3(b, 0.0), v3(b, TOP), v3(a, TOP)], Vec3::new(out.x, 0.0, out.y), rubber);
-            }
+        let on = |p: Vec2, y: f32| v3(p, y + ground(path, p));
+        // The ramp, and the sides of both down to the ground.
+        let foot = (half + 1.2) * sgn;
+        let q = [v3(at_lat(-hw, edge), TOP), v3(at_lat(hw, edge), TOP), on(at_lat(hw, foot), ASPHALT_Y + 0.02), on(at_lat(-hw, foot), ASPHALT_Y + 0.02)];
+        g.part(Matte).quad_facing(q, Vec3::Y, rubber);
+        for lat in [-hw, hw] {
+            let (a, b, c) = (at_lat(lat, 0.0), at_lat(lat, edge), at_lat(lat, foot));
+            let out = (at_lat(lat * 2.0, 0.0) - at_lat(0.0, 0.0)).normalize_or_zero();
+            let out = Vec3::new(out.x, 0.0, out.y);
+            g.part(Matte).quad_facing([v3(a, 0.0), on(b, 0.0), v3(b, TOP), v3(a, TOP)], out, rubber);
+            g.part(Matte).quad_facing([on(b, 0.0), on(c, 0.0), on(c, ASPHALT_Y + 0.02), v3(b, TOP)], out, rubber);
         }
-        for v in offs.iter().flat_map(|o| [o - crate::buildings::parts::RAIL_OFFSET, o + crate::buildings::parts::RAIL_OFFSET]) {
+        for v in offs.iter().flat_map(|o| [o - crate::buildings::parts::RAIL_OFFSET, o + crate::buildings::parts::RAIL_OFFSET]).filter(|v| v * sgn > 0.0) {
             g.part(Metal).ground_strip(&[at_lat(-hw, v), at_lat(hw, v)], 0.08, TOP + 0.02, rgba(mul(pal.steel, 0.75)));
         }
-        // Tactile strips on the paving either side, yellow.
-        for v in [-(half + 1.7), half + 1.7] {
-            g.part(Paint).ground_strip(&[at_lat(-PATH_HALF_WIDTH, v), at_lat(PATH_HALF_WIDTH, v)], 0.4, ASPHALT_Y + 0.03, rgba([0.85, 0.7, 0.1]));
-        }
+        // A tactile strip on the paving before it, yellow.
+        let (near, far) = ((half + 1.5) * sgn, (half + 1.9) * sgn);
+        let strip = [(-PATH_HALF_WIDTH, near), (PATH_HALF_WIDTH, near), (PATH_HALF_WIDTH, far), (-PATH_HALF_WIDTH, far)].map(|(lat, v)| on(at_lat(lat, v), ASPHALT_Y + 0.03));
+        g.part(Paint).quad_facing(strip, Vec3::Y, rgba([0.85, 0.7, 0.1]));
     }
 }
 
@@ -612,6 +619,49 @@ mod track_end_tests {
             (s.iter().all(|x| *x >= -1e-4) || s.iter().all(|x| *x <= 1e-4)).then_some(a.y.max(b.y).max(c.y))
         });
         tops.max_by(f32::total_cmp)
+    }
+
+    /// [r47-small] A footpath that turns on the track, and falls away from it on one side:
+    /// each arm has its own half of the crossing, whose ramp ends on the path and whose
+    /// yellow strip lies on it. (Both arms had a whole one, and beside a bank it hung in the
+    /// air over the lawn.)
+    #[test]
+    fn a_footpath_over_a_track_has_its_ramps_on_its_own_ground() {
+        let arms = [(Vec2::new(-30.0, 40.0), -6.0f32), (Vec2::new(35.0, -30.0), 1.5)];
+        let mut roads = RoadNetwork::default();
+        roads.add_polyline_kind(&[Vec2::new(-150.0, 0.0), Vec2::new(150.0, 0.0)], 1, 1, RoadKind::Rail);
+        roads.add_polyline_kind(&[arms[0].0, Vec2::ZERO, arms[1].0], 0, 0, RoadKind::Path);
+        let n = roads.node_near(Vec2::ZERO, 0.5).expect("where they cross");
+        assert_eq!(roads.node(n).segments.len(), 4, "two arms of the path, two of the track");
+        let mut heights = vec![0.0f32; roads.nodes.len()];
+        for (end, z) in arms {
+            heights[roads.node_near(end, 0.5).expect("an end").0 as usize] = z;
+        }
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let (lv, pal) = (LandValue::new(400.0, 50.0), Palette::default());
+        let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 4, heights: &heights, inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[], floors: None });
+        // The path's height beside `p`.
+        let path = |p: Vec2| {
+            let near = arms.iter().map(|&(end, z)| (nd_sim::roads::project_on_segment(p, Vec2::ZERO, end), z)).min_by(|a, b| a.0 .1.distance(p).total_cmp(&b.0 .1.distance(p))).unwrap();
+            near.0 .0 * near.1
+        };
+        let of = |s: Surface, c: [f32; 3]| {
+            let (m, c) = (g.get(s), rgba(c));
+            m.positions.iter().zip(&m.colors).filter(move |(_, k)| (0..3).all(|i| (k[i] - c[i]).abs() < 1e-3)).map(|(p, _)| (Vec2::new(p[0], p[2]), p[1])).collect::<Vec<_>>()
+        };
+        let strips = of(Paint, [0.85, 0.7, 0.1]);
+        assert_eq!(strips.len(), 8, "one strip an arm");
+        for (p, y) in strips {
+            assert!((y - path(p) - ASPHALT_Y - 0.03).abs() < 0.06, "a strip at {p} is {:+.2} m over the path", y - path(p));
+        }
+        let rubber = of(Matte, [0.07, 0.07, 0.08]);
+        let edge = 1.6 + track_offsets(&roads, roads.node(n).segments.iter().copied().find(|&s| roads.segment(s).is_rail()).unwrap()).iter().fold(0.0f32, |a, o| a.max(o.abs()));
+        let feet: Vec<_> = rubber.iter().filter(|(p, _)| p.y.abs() > edge + 0.1).collect();
+        assert!(feet.len() >= 8, "ramps on both sides: {feet:?}");
+        for (p, y) in feet {
+            assert!((-0.06..0.12).contains(&(y - path(*p))), "a ramp's foot at {p} is {:+.2} m over the path", y - path(*p));
+        }
     }
 
     /// The rails and the ballast go on to the back of the sidewalks they cross,

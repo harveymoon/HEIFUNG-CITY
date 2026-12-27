@@ -469,8 +469,9 @@ fn a_ferry_gives_way_by_no_more_than_it_takes() {
             let s = &w.ports.ships[on];
             assert!(s.s > 400.0, "it goes on its way: {:.0} m", s.s);
             assert_eq!(s.clear[1], Vec2::ZERO, "at {at}, {beside} m beside, start {start}: back on its line, {most:.1} m off it at most");
-            // (Half of both beams, and the room between two hulls.)
-            assert!(most < 20.0, "at {at}, {beside} m beside, start {start}: {most:.1} m off its line");
+            // (Half of both beams and the room between two hulls are 12 m. Where it meets the
+            // other early in a tick it rather slides over by 20 m than hop there at once.)
+            assert!(most < 20.5, "at {at}, {beside} m beside, start {start}: {most:.1} m off its line");
             moved += usize::from(most > 5.0);
             for id in [still, on] {
                 w.ports.ships.remove(id);

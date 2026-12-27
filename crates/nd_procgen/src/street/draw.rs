@@ -1498,7 +1498,8 @@ pub(super) fn draw_node(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd
     // [pt-visual] A footpath over the track, no street.
     if alive.is_empty() && paths_here > 0 && !rails_here.is_empty() {
         let paths: Vec<SegmentId> = node.segments.iter().copied().filter(|&s| roads.segment(s).alive && roads.segment(s).kind == RoadKind::Path).collect();
-        path_rail_crossing(g, pal, roads, node.pos, &paths, &rails_here);
+        let z = cx.node_z(nid);
+        path_rail_crossing(g, pal, roads, node.pos, &paths, &rails_here, |arm, p| cx.arm_run.get(&(nid.0, arm.0)).map_or(0.0, |&ri| cx.run_z(ri, p) - z));
         return;
     }
     if alive.len() == 2 && paths_here > 0 {

@@ -132,7 +132,7 @@ impl Town<'_> {
         let theirs = only.map(|only| only.iter().map(|&s| roads.segment(s)).flat_map(|s| [s.a, s.b]).collect::<BTreeSet<_>>());
         let nodes: Vec<NodeId> = theirs.map_or_else(|| (0..roads.nodes.len() as u32).map(NodeId).collect(), |n| n.into_iter().collect());
         let nodes = || nodes.iter().copied();
-        let mut lay = |n: NodeId, first: SegmentId, z: &mut [f32], inner: &mut Inner| {
+        let lay = |n: NodeId, first: SegmentId, z: &mut [f32], inner: &mut Inner, laid: &mut BTreeSet<SegmentId>| {
             // (One that leaves such a road at both of its ends is met twice.)
             if laid.contains(&first) || only.is_some_and(|only| !only.contains(&first)) {
                 return;
@@ -145,8 +145,15 @@ impl Town<'_> {
         let arms = |ramps: bool| nodes().flat_map(|n| lesser_arms(roads, n).into_iter().map(move |s| (n, s))).filter(move |&(_, s)| roads.segment(s).ramp == ramps);
         let greatest = nodes().flat_map(|n| roads.streets_at(n).map(move |s| (n, s))).filter(|&(n, s)| by_junctions_alone(roads, n, s));
         let off_highways = nodes().flat_map(|n| roads.off_highway(n).map(move |s| (n, s)));
-        for (n, first) in greatest.chain(arms(false)).chain(off_highways).chain(arms(true)) {
-            lay(n, first, z, &mut inner);
+        for (n, first) in greatest.chain(arms(false)).chain(off_highways) {
+            lay(n, first, z, &mut inner, &mut laid);
+        }
+        // ([r47-small] One that ends beside a greater street was laid from there, but not
+        // always as far back as here: a curve of short pieces right behind a track fell
+        // away under the rails.)
+        let rest: Vec<_> = nodes().flat_map(|n| roads.streets_at(n).map(move |s| (n, s))).filter(|&(n, s)| !laid.contains(&s) && from_level_ground(roads, n, s)).collect();
+        for (n, first) in rest.into_iter().chain(arms(true)) {
+            lay(n, first, z, &mut inner, &mut laid);
         }
         // (The hologram of a street leaves the tracks as they are.)
         nodes().filter(|&n| only.is_none() && roads.street_degree(n) > 0).for_each(|n| self.level_tracks(n, z, &mut inner));
@@ -156,7 +163,7 @@ impl Town<'_> {
             }
         }
         for n in nodes().filter(|&n| roads.street_degree(n) > 0) {
-            paths_at(roads, n).for_each(|s| lay(n, s, z, &mut inner));
+            paths_at(roads, n).for_each(|s| lay(n, s, z, &mut inner, &mut laid));
         }
         inner
     }
@@ -348,17 +355,24 @@ fn lesser_arms(roads: &RoadNetwork, n: NodeId) -> Vec<SegmentId> {
     out
 }
 
-/// Is `sid` a street of the town (a ring road is one) that lies beside nothing at
-/// `n` or at the end of its way from there but level junctions and sharp bends?
-fn by_junctions_alone(roads: &RoadNetwork, n: NodeId, sid: SegmentId) -> bool {
+/// Does `sid` part from no greater street at `n`? (The two legs of a bend lie beside
+/// each other: it is level for both.)
+fn beside_none(roads: &RoadNetwork, n: NodeId, sid: SegmentId) -> bool {
+    roads.street_degree(n) < 3 || greater_beside(roads, n, sid).is_empty()
+}
+
+/// Is `sid` a street of the town (a ring road is one) that has level ground at `n`, a
+/// junction's, a sharp bend's or a track's, and lies beside nothing else there?
+fn from_level_ground(roads: &RoadNetwork, n: NodeId, sid: SegmentId) -> bool {
     let s = roads.segment(sid);
-    if s.is_highway() || roads.is_compact_ring(s) || s.ramp || crate::walk::level_reach(roads, n, sid) <= 0.0 || roads.off_highway(n).any(|o| o == sid) {
-        return false;
-    }
-    // (The two legs of a bend lie beside each other: it is level for both.)
-    let beside_none = |n: NodeId, sid: SegmentId| roads.street_degree(n) < 3 || greater_beside(roads, n, sid).is_empty();
-    let way = way_from(roads, n, sid, reach(roads, n, sid));
-    beside_none(n, sid) && way.last().is_none_or(|l| roads.off_highway(l.to).all(|o| o != l.sid) && beside_none(l.to, l.sid))
+    let of_town = !(s.is_highway() || roads.is_compact_ring(s) || s.ramp || roads.off_highway(n).any(|o| o == sid));
+    of_town && crate::walk::level_reach(roads, n, sid) > 0.0 && beside_none(roads, n, sid)
+}
+
+/// And is it the same at the end of its way from there?
+fn by_junctions_alone(roads: &RoadNetwork, n: NodeId, sid: SegmentId) -> bool {
+    let end = || way_from(roads, n, sid, reach(roads, n, sid)).pop();
+    from_level_ground(roads, n, sid) && end().is_none_or(|l| roads.off_highway(l.to).all(|o| o != l.sid) && beside_none(roads, l.to, l.sid))
 }
 
 /// From a way's middle to its edge line.
