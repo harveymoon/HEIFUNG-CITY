@@ -416,6 +416,43 @@ fn a_street_on_a_hill_is_level_across_a_track() {
     }
 }
 
+/// [r47-small] And a track that climbs lies level across a street, out to the back of its
+/// sidewalks, and is back at its own height some way on. (Its rails ended up to 0.2 m over
+/// or under those that lie in the road.)
+#[test]
+fn a_track_that_climbs_is_level_across_a_street() {
+    use crate::world::hillside_tests::{dry_spot, hilly_world, plane};
+    for angle in [90.0f32, 62.0] {
+        let mut w = hilly_world();
+        let at = dry_spot(&w);
+        plane(&mut w, at, 0.02);
+        let d = Vec2::from_angle((90.0 - angle).to_radians());
+        w.add_gesture(Gesture::Road { points: vec![at - Vec2::Y * 150.0, at + Vec2::Y * 150.0], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Rail, elevation: Vec::new(), car_only: None });
+        w.add_road(&[at - d * 140.0, at + d * 140.0], 2, 2);
+        let n = w.roads.node_near(at, 1.0).expect("the crossing");
+        let street = w.roads.streets_at(n).next().expect("its street");
+        let back = (w.roads.segment(street).corridor_half_width() + crate::level_crossing::rail_half_at(&w.roads, n) * d.y.abs()) / d.x;
+        let z = |s: f32| {
+            let p = at + Vec2::Y * s;
+            let here = |sid: SegmentId| {
+                let (a, b) = w.roads.segment_points(sid);
+                let (t, q) = project_on_segment(p, a, b);
+                (q.distance(p) < 0.1).then(|| w.road_height(sid, t))
+            };
+            w.roads.alive_segments().filter(|(_, r)| r.is_rail()).find_map(|(sid, _)| here(sid)).expect("the track")
+        };
+        for side in [-1.0f32, 1.0] {
+            for s in (0..100).map(|s| s as f32) {
+                let (over, on) = (z(side * s) - z(0.0), z(side * (s + 1.0)) - z(side * s));
+                assert!(s > back || over.abs() < 0.01, "at {angle} degrees it is {over:+.2} m over the street {s} m out, of {back:.1}");
+                assert!(on.abs() < 0.032, "no steeper than trains climb: {on:+.3} at {s} m");
+            }
+            let far = z(side * 90.0) - z(0.0);
+            assert!((far - side * 1.8).abs() < 0.05, "back at its own height: {far:+.2}");
+        }
+    }
+}
+
 /// [r46-tables] And in a town of short blocks up a hill, where a street has
 /// little room between its junctions: nobody's lane steps down at a corner, and
 /// no block gets so steep that a car cannot climb it.

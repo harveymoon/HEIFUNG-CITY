@@ -75,6 +75,9 @@ const REACH: f32 = 60.0;
 /// Kept over (or under) a way it crosses, besides the clearance: what the
 /// rounding of a crest takes away.
 const CREST: f32 = 0.25;
+/// [r47-small] A track that lies level across a street has its own heights again this far
+/// behind it.
+const TRACK_BACK: f32 = 40.0;
 /// Two streets that part at less than this angle lie side by side for a while.
 const SHARP: f32 = 80.0;
 /// A way with its verges, roughly.
@@ -145,6 +148,8 @@ impl Town<'_> {
         for (n, first) in greatest.chain(arms(false)).chain(off_highways).chain(arms(true)) {
             lay(n, first, z, &mut inner);
         }
+        // (The hologram of a street leaves the tracks as they are.)
+        nodes().filter(|&n| only.is_none() && roads.street_degree(n) > 0).for_each(|n| self.level_tracks(n, z, &mut inner));
         for n in nodes().filter(|&n| roads.street_degree(n) == 0) {
             if let Some(h) = self.on_sidewalk(n, z, &inner) {
                 z[n.0 as usize] = h.max(self.least_at(n));
@@ -154,6 +159,72 @@ impl Town<'_> {
             paths_at(roads, n).for_each(|s| lay(n, s, z, &mut inner));
         }
         inner
+    }
+
+    /// [r47-small] The tracks that cross a street at `n` lie level out to the back of its
+    /// sidewalks, as it does (`walk::level_reach`), and climb from there: they are back at
+    /// their own heights `TRACK_BACK` on, or midway to the next street. (They ran on
+    /// evenly, and ended up to 0.2 m over or under the rails that lie in the road.)
+    fn level_tracks(&self, n: NodeId, z: &mut [f32], inner: &mut Inner) {
+        let roads = self.roads;
+        let Some(dir) = crate::level_crossing::rail_dir_at(roads, n) else { return };
+        let half = crate::level_crossing::rail_half_at(roads, n);
+        let across = |s: SegmentId| {
+            let out = roads.away_dir(s, n);
+            (roads.segment(s).corridor_half_width() + half * out.dot(dir).abs()) / out.perp_dot(dir).abs().max(0.35)
+        };
+        let level = roads.streets_at(n).map(across).fold(0.0, f32::max) + 0.5;
+        let rails = |n: NodeId| roads.node(n).segments.iter().copied().filter(|&s| roads.segment(s).alive && roads.segment(s).is_rail());
+        let other_end = |sid: SegmentId, from: NodeId| if roads.segment(sid).a == from { roads.segment(sid).b } else { roads.segment(sid).a };
+        let len = |sid: SegmentId| roads.segment_points(sid).0.distance(roads.segment_points(sid).1).max(0.01);
+        for first in rails(n) {
+            // On to the next street, switch, bridge or raised point at most: each piece, the
+            // end it comes in by, and how far that is from here.
+            let mut way: Vec<(SegmentId, NodeId, f32)> = Vec::new();
+            let (mut from, mut sid, mut room) = (n, first, 0.0);
+            while room < level + TRACK_BACK {
+                let s = roads.segment(sid);
+                if s.bridge || s.tunnel || self.crossings.iter().any(|(c, _)| c.upper.0 == sid || c.lower.0 == sid) {
+                    break;
+                }
+                way.push((sid, from, room));
+                room += len(sid);
+                from = other_end(sid, from);
+                if roads.street_degree(from) > 0 {
+                    room *= 0.5;
+                    break;
+                }
+                let on: Vec<SegmentId> = rails(from).filter(|&o| o != sid).collect();
+                let [next] = on[..] else { break };
+                if roads.node(from).level != 0.0 || self.least_at(from) > f32::NEG_INFINITY {
+                    break;
+                }
+                sid = next;
+            }
+            let back = room.min(level + TRACK_BACK);
+            way.retain(|p| p.2 < back);
+            let Some(&(last, its_from, start)) = way.last() else { continue };
+            // (Along a piece from the end `from`, and as its own `t`: the same both ways.)
+            let turned = |sid: SegmentId, from: NodeId, u: f32| if roads.segment(sid).a == from { u } else { 1.0 - u };
+            let (z0, z1) = (z[n.0 as usize], self.height(z, inner, last, turned(last, its_from, (back - start) / len(last))));
+            if (z1 - z0).abs() < 0.01 && way.iter().all(|&(_, from, _)| (z[from.0 as usize] - z0).abs() < 0.01) {
+                continue;
+            }
+            let flat = level.min(back * 0.6);
+            let height = |d: f32| z0 + (z1 - z0) * ((d - flat) / (back - flat)).max(0.0);
+            for &(sid, from, start) in &way {
+                let end = start + len(sid);
+                let mut points = self.between(z, inner, sid);
+                points.retain(|&(t, _)| start + turned(sid, from, t) * (end - start) > back);
+                let bends = [flat, back].into_iter().filter(|&d| d > start + 0.01 && d < end - 0.01);
+                points.extend(bends.map(|d| (turned(sid, from, (d - start) / (end - start)), height(d))));
+                points.sort_by(|a, b| a.0.total_cmp(&b.0));
+                inner.insert(sid, points);
+                if end <= back {
+                    z[other_end(sid, from).0 as usize] = height(end);
+                }
+            }
+        }
     }
 
     /// The height of the street on whose sidewalk a path's node lies, just off

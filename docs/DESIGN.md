@@ -3079,7 +3079,9 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   grade of its own, so where two of them share a corner their curbs met up to 2.8 m apart, the
   asphalt stood as a step across the junction, and riders crossed it at two heights. **Inside a bend
   of 60 degrees or more a street is level in the same way**, as far back as its two legs lie on one
-  another (`walk::setbacks::bend_reach`), and climbs before and after. All that goes along a street,
+  another (`walk::setbacks::bend_reach`), and climbs before and after. **And across a track**, past
+  its ballast and the stop lines (`track_reach`); the track is level there too, out to the back of the
+  sidewalks, and has its own heights again 40 m on (`way_ends::level_tracks`). All that goes along a street,
   cars, riders and walkers, is as high as `World::height_on` says: on the inside of any bend that
   goes over evenly from the one leg to the other, and the asphalt is drawn by the same formula
   (`landscape::InBend`), so the two cannot part. (Each was as high as the nearer leg, and hopped by

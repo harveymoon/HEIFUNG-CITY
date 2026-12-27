@@ -627,7 +627,8 @@ mod track_end_tests {
             let rails: Vec<f32> = track_offsets(&roads, rail).iter().flat_map(|o| [o - crate::buildings::parts::RAIL_OFFSET, o + crate::buildings::parts::RAIL_OFFSET]).collect();
             let (steel, gravel) = (g.get(Metal), g.get(Dirt));
             let mut seen = [0; 2];
-            for s in (-160..=160).map(|k| k as f32 * 0.4).filter(|s| s.abs() > 3.0) {
+            // (Farther on a curved street comes around to the track again.)
+            for s in (-100..=100).map(|k| k as f32 * 0.4).filter(|s| s.abs() > 3.0) {
                 let place = |v: f32| {
                     let p = along * s + along.perp() * v;
                     (p, off_street(&roads, p) - back)
@@ -650,10 +651,10 @@ mod track_end_tests {
                     }
                 }
             }
-            assert!(seen[0] > 300 && seen[1] > 40, "{case}: both looked at {seen:?}");
+            assert!(seen[0] > 200 && seen[1] > 40, "{case}: both looked at {seen:?}");
             // A tie lies only where all of it has room.
-            let ties = g.get(Wood).positions.iter().filter(|p| p[1] > 0.09 && p[1] < 0.25 && Vec2::new(p[0], p[2]).perp_dot(along).abs() < bed);
-            for p in ties.map(|p| Vec2::new(p[0], p[2])) {
+            let ties = g.get(Wood).positions.iter().filter(|p| p[1] > 0.09 && p[1] < 0.25).map(|p| Vec2::new(p[0], p[2]));
+            for p in ties.filter(|p| p.perp_dot(along).abs() < bed && p.length() < 40.0) {
                 assert!(off_street(&roads, p) > back - 0.05, "{case}: a tie on the sidewalk at {p}");
             }
         }
