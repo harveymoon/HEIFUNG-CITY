@@ -1022,7 +1022,8 @@ pub(super) fn check_car_bodies(
                 // (`sync_cars`), not at the kerb where the sim holds it:
                 // that was "1 away from their car" every 5 s.
                 let p = sim.bay_pose(id).map_or_else(|| car.body_pose_at(sim.frac()).0, |b| b.0);
-                let f = SVec2::new(tf.translation.x, tf.translation.z).distance(p) > 20.0;
+                // [r47-small] (And at the port anywhere on its truck road.)
+                let f = !vr.quay_bays.contains_key(&id) && SVec2::new(tf.translation.x, tf.translation.z).distance(p) > 20.0;
                 // [r47-small] (Harvey: "looked like they were moving sideways".)
                 let ahead = tf.rotation * Vec3::X;
                 let a = vr.poses.get(&id).is_some_and(|d| SVec2::from_angle(d.facing).dot(SVec2::new(ahead.x, ahead.z)) < 0.0);
