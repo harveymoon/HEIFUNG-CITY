@@ -1,6 +1,6 @@
 {
  "about": "The plan by round, shown by tools/todo_viewer (http://127.0.0.1:4830). Kept up to date by the coordinator with every lane that starts, finishes or is joined. lit = how far a part is: 0 not started, 1 being built, 2 built and tested or reviewed, 3 repaired after the review, 4 joined with its round, 5 in the game. Harvey's own moves and notes go into todo_priority.json, never in here.",
- "updated": "2026-12-27T07:17-08:00",
+ "updated": "2026-12-27T07:24-08:00",
  "main": "47",
  "released": "Already in your game since Dec 26: people and cars that look right up close, crowds and bikes that keep their distance, better trees, housing estates, boats by district, and roads without sharp turns.",
  "todo": ".claude/worktrees/r46-fix/todo.md",
@@ -9,7 +9,7 @@
    "id": "follow",
    "name": "Follow-up version",
    "goal": "Repairs to the version you have now",
-   "when": "Today, around noon ET if the last tests are clean",
+   "when": "Today, early afternoon Eastern (about 2 PM) if the last tests are clean",
    "parts": [
     {
      "id": "f-crossings",
@@ -271,6 +271,16 @@
      "asked": "in \"empire\" district it should amke some buildings that are similar size to emprie state building, right??",
      "on": "Dec 25",
      "state": "Waiting."
+    },
+    {
+     "id": "i-trams",
+     "name": "Trams and streetcars",
+     "what": "Street trams, styled by the district their hub stands in.",
+     "lit": 0,
+     "asked": "todo: street trams, real cities have them so ours should to",
+     "on": "Dec 23",
+     "branch": "r49-trams",
+     "state": "You moved it to this round on Dec 27. It fits: the tram's style comes from the district, and this round makes the districts."
     }
    ]
   },
@@ -315,14 +325,6 @@
      "asked": "would be cool to have a view like \"heat\" that is a cynematic camera view",
      "on": "Dec 27",
      "suggest": "Together with the blurs of round 47, because both need the same camera."
-    },
-    {
-     "id": "i-trams",
-     "name": "Trams and streetcars",
-     "what": "Street trams, styled by the district their hub stands in.",
-     "lit": 0,
-     "asked": "todo: street trams, real cities have them so ours should to",
-     "on": "Dec 23"
     },
     {
      "id": "i-hydrants",
