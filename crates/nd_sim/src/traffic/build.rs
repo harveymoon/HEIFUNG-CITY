@@ -2,6 +2,7 @@
 //! junctions with their approaches and connector lanes.
 
 use super::*;
+use crate::geom;
 
 #[derive(Clone, Debug)]
 pub struct Intersection {
@@ -187,10 +188,26 @@ pub struct LaneNetwork {
     /// street whose lanes arrive at the junction in its place (the first
     /// piece of the arm that kept its lanes).
     pub swallowed: crate::hash::FastMap<SegmentId, SegmentId>,
+    /// [r47-cross] Where the lanes of such a street lead on toward the junction, by the piece
+    /// and its end there: `Led`.
+    pub(super) led: crate::hash::FastMap<(SegmentId, NodeId), Led>,
     /// [r30-junctions] Build as before r30, with no pieces taken into
     /// junctions: the lanes a save from then numbered its cars' routes by
     /// (`World::migrate_swallowed_arms`).
     pub legacy_arms: bool,
+}
+
+/// [r47-cross] An arm that comes in on a curve and has its crosswalk pieces farther out
+/// (`walk::crosswalk_place`): its lanes end before that, and from there to where the turns
+/// begin every way through the junction keeps to the street as it curves (`lead`).
+#[derive(Clone, Debug, Default)]
+pub(super) struct Led {
+    /// How far in on their piece the lanes end, and how far out from the junction the turns
+    /// begin, m.
+    ends: f32,
+    turns_at: f32,
+    /// The middle of the street from the junction out to that piece.
+    line: Vec<Vec2>,
 }
 
 /// [r30-junctions] (PT31-31) The room each arm of a junction needs (by
@@ -392,8 +409,11 @@ impl LaneNetwork {
             let dir = (pb - pa) / len;
             // [interchange] At a sharp fork the lanes end at the painted stop
             // line's distance, as at any junction.
-            let back_a = crate::walk::stop_back(roads, seg.a, sid, self.node_radius[seg.a.0 as usize]);
-            let back_b = crate::walk::stop_back(roads, seg.b, sid, self.node_radius[seg.b.0 as usize]);
+            let back = |n: NodeId| {
+                let r = self.node_radius[n.0 as usize];
+                self.led.get(&(sid, n)).map_or_else(|| crate::walk::stop_back(roads, n, sid, r), |led| (led.ends - r).max(0.0))
+            };
+            let (back_a, back_b) = (back(seg.a), back(seg.b));
             if back_a != 0.0 {
                 self.stop_back.insert((seg.a, sid), back_a);
             }
@@ -538,7 +558,7 @@ impl LaneNetwork {
             for &(inc, inc_seg) in &incoming {
                 let approach = approaches.iter().position(|&s| s == inc_seg).unwrap_or(0);
                 let (i, n) = (lane_index(&self.lanes[inc as usize]), width(&incoming, inc_seg));
-                let d_in = self.lanes[inc as usize].end_dir();
+                let d_in = self.heading(roads, inc, true);
                 // Exits from this approach, leftmost first, with their turn.
                 let mut exits: Vec<(SegmentId, f32)> = Vec::new();
                 // [r4-flags-sim] A two-way street that meets only a one-way
@@ -551,7 +571,7 @@ impl LaneNetwork {
                     if (out_seg == inc_seg && approaches.len() > 1 && other_exit) || exits.iter().any(|&(s, _)| s == out_seg) {
                         continue; // U-turns only at dead ends
                     }
-                    let d_out = self.lanes[out as usize].start_dir();
+                    let d_out = self.heading(roads, out, false);
                     exits.push((out_seg, d_in.perp_dot(d_out).atan2(d_in.dot(d_out))));
                 }
                 exits.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
@@ -584,7 +604,7 @@ impl LaneNetwork {
                     }
                     };
                     if ok {
-                        let id = self.push_connector(inc, out, nid, approach, radius, approaches.len());
+                        let id = self.push_connector(roads, inc, out, nid, approach, radius, approaches.len());
                         self.lanes[id as usize].turn = turn(angle);
                         self.lanes[id as usize].turnaround = out_seg == inc_seg;
                         connectors.push((id, approach));
@@ -604,7 +624,7 @@ impl LaneNetwork {
                 if i == 0 && approaches.len() >= 3 && uturn_street(roads, inc_seg) && approaches.iter().all(|&s| !roads.segment(s).is_highway() && !roads.segment(s).ring) {
                     let back = outgoing.iter().filter(|&&(_, s)| s == inc_seg).map(|&(l, _)| l).min_by_key(|&l| lane_index(&self.lanes[l as usize]));
                     if let Some(out) = back {
-                        let id = self.push_connector(inc, out, nid, approach, radius, approaches.len());
+                        let id = self.push_connector(roads, inc, out, nid, approach, radius, approaches.len());
                         let c = &mut self.lanes[id as usize];
                         (c.turn, c.uturn, c.permitted) = (-1, true, false);
                         connectors.push((id, approach));
@@ -637,7 +657,7 @@ impl LaneNetwork {
             let away: Vec<Vec2> = approaches
                 .iter()
                 .map(|&sid| {
-                    let (a, b) = roads.segment_points(sid);
+                    let (a, b) = roads.segment_points(self.arm_at(roads, sid, nid));
                     (if a.distance(here) < b.distance(here) { b - a } else { a - b }).normalize_or_zero()
                 })
                 .collect();
@@ -835,10 +855,14 @@ impl LaneNetwork {
     /// slip road or roundabout are left as they are, and so
     /// is every arm with room enough (nearly all). [r47-small] A level crossing
     /// needs the room up to its stop lines: a street that curves right behind the
-    /// track had its lanes end on it, and drivers waited on the rails. Returns the
-    /// (junction, node) pairs to group.
+    /// track had its lanes end on it, and drivers waited on the rails. [r47-cross]
+    /// And a street that comes in on a curve the room out to its crosswalk, to
+    /// end its lanes before that as at any junction (`Led`): they drove on over
+    /// it and waited at the junction itself. Returns the (junction, node) pairs
+    /// to group.
     fn swallow_short_arms(&mut self, roads: &RoadNetwork) -> Vec<(NodeId, NodeId)> {
         self.swallowed.clear();
+        self.led.clear();
         let mut joins = Vec::new();
         if self.legacy_arms {
             return joins;
@@ -879,6 +903,13 @@ impl LaneNetwork {
                 }
             }
             for (k, &arm) in arms.iter().enumerate() {
+                let turns_at = r_j.max(need[k]);
+                let walk = (!track).then(|| crate::walk::crosswalk_place(roads, j, arm)).filter(|p| p.on != arm);
+                if let Some(p) = walk {
+                    // (4 m before the stop line: `walk::stop_back`.)
+                    let out = crate::walk::crosswalk_setback(roads, j, arm);
+                    need[k] = need[k].max(out - p.back + 0.1).max(out + crate::walk::CROSSWALK_HALF + 0.5 - 4.0);
+                }
                 let target = if track { need[k] } else { r_j.max(need[k]) };
                 let (mut seg, mut near, mut acc) = (arm, j, 0.0f32);
                 let mut chain: Vec<SegmentId> = Vec::new();
@@ -886,7 +917,7 @@ impl LaneNetwork {
                     let x = roads.segment(seg);
                     let far = if x.a == near { x.b } else { x.a };
                     let room = target - acc;
-                    if far == j || room <= 1.0 || self.swallowed.contains_key(&seg) || chain.contains(&seg) {
+                    if far == j || room <= 1.0 || walk.is_some_and(|p| p.on == seg) || self.swallowed.contains_key(&seg) || chain.contains(&seg) {
                         break;
                     }
                     let far_streets = streets(far);
@@ -918,8 +949,15 @@ impl LaneNetwork {
                     grouped.insert(n, j);
                 }
                 // The piece that keeps its lanes ends them where the room ends.
-                let r = &mut self.node_radius[near.0 as usize];
-                *r = r.max(target - acc);
+                if let Some(p) = walk {
+                    let mut line = vec![roads.node(j).pos];
+                    line.extend(joins[joins.len() - chain.len()..].iter().map(|&(_, n)| roads.node(n).pos));
+                    let ends = if p.on == seg { target } else { turns_at } - acc;
+                    self.led.insert((seg, near), Led { ends, turns_at, line });
+                } else {
+                    let r = &mut self.node_radius[near.0 as usize];
+                    *r = r.max(target - acc);
+                }
                 for c in chain {
                     self.swallowed.insert(c, seg);
                 }
@@ -964,8 +1002,16 @@ impl LaneNetwork {
             };
             for l in self.lanes.iter().filter(|l| l.is_connector() && !l.uturn && !l.turnaround) {
                 let (Some(&inc), Some(&out)) = (l.prev.first(), l.next.first()) else { continue };
-                let (from, to) = (&self.lanes[inc as usize], &self.lanes[out as usize]);
-                let Some((before, after)) = turn_back(&l.points, from.end_dir(), to.start_dir()) else { continue };
+                // (Where the lanes lead on along a curve, between where the turn begins and ends.)
+                let (led_in, led_out) = (self.lead(roads, inc, true), self.lead(roads, out, false));
+                let turn = &l.points[led_in.len().saturating_sub(1)..l.points.len() - led_out.len().saturating_sub(1)];
+                let Some((mut before, mut after)) = turn_back(turn, self.heading(roads, inc, true), self.heading(roads, out, false)) else { continue };
+                if !led_in.is_empty() {
+                    before = 0.0;
+                }
+                if !led_out.is_empty() {
+                    after = 0.0;
+                }
                 let (Some(a), Some(b)) = (way(inc), way(out)) else { continue };
                 if before > left[&a][1] || after > left[&b][0] {
                     continue;
@@ -990,8 +1036,7 @@ impl LaneNetwork {
                 if !moved.contains(&inc) && !moved.contains(&out) {
                     continue;
                 }
-                let (from, to) = (&self.lanes[inc as usize], &self.lanes[out as usize]);
-                let pts = connector_curve(from.end(), from.end_dir(), to.start(), to.start_dir(), self.node_radius[node.0 as usize]);
+                let pts = self.way_across(roads, inc, out, self.node_radius[node.0 as usize]);
                 self.lanes[k].set_points(pts);
             }
         }
@@ -1141,10 +1186,67 @@ impl LaneNetwork {
         self.swallowed.get(&segment).copied().unwrap_or(segment)
     }
 
-    pub(super) fn push_connector(&mut self, inc: LaneId, out: LaneId, nid: NodeId, approach: usize, radius: f32, approaches: usize) -> LaneId {
-        let (p_in, d_in) = (self.lanes[inc as usize].end(), self.lanes[inc as usize].end_dir());
-        let (p_out, d_out) = (self.lanes[out as usize].start(), self.lanes[out as usize].start_dir());
-        let pts = connector_curve(p_in, d_in, p_out, d_out, radius);
+    /// [r47-cross] Does `lane` come to junction `n`, at its own node or one taken into it
+    /// (`swallow_short_arms`)?
+    pub fn comes_to(&self, lane: LaneId, n: NodeId) -> bool {
+        let at = |n: NodeId| self.node_intersection.get(n.0 as usize).copied().filter(|&k| k != usize::MAX);
+        self.lanes.get(lane as usize).is_some_and(|l| l.end_node == n || (at(n).is_some() && at(l.end_node) == at(n)))
+    }
+
+    /// [r47-cross] Which approach of intersection `k` its arm `arm` is (a piece of street at the
+    /// junction itself).
+    pub fn approach_of(&self, k: usize, arm: SegmentId) -> Option<usize> {
+        let on = self.lanes_of(arm);
+        self.intersections.get(k)?.arms.iter().position(|&s| s == on)
+    }
+
+    /// [r47-cross] The way on from the end of lane `id` (`end`) in to where the turns of its
+    /// junction begin, or from its start back in: along the street as it curves (`Led`). From
+    /// the lane on; empty where the lane ends at the junction itself.
+    fn lead(&self, roads: &RoadNetwork, id: LaneId, end: bool) -> Vec<Vec2> {
+        let lane = &self.lanes[id as usize];
+        let LaneKind::Road { segment, forward, .. } = lane.kind else { return Vec::new() };
+        let seg = roads.segment(segment);
+        let n = if forward == end { seg.b } else { seg.a };
+        let Some(led) = self.led.get(&(segment, n)) else { return Vec::new() };
+        let (p, at, out) = (if end { lane.end() } else { lane.start() }, roads.node(n).pos, roads.away_dir(segment, n));
+        let mut line = led.line.clone();
+        line.push(at + out * (p - at).dot(out).max(0.05));
+        let line = geom::polyline_from(&line, led.turns_at);
+        if geom::path_length(&line) < 0.5 {
+            return Vec::new();
+        }
+        let mut way = geom::offset_polyline(&line, out.perp_dot(p - at));
+        way.reverse();
+        way[0] = p;
+        way
+    }
+
+    /// [r47-cross] The way lane `id` runs where it comes to its junction (`end`) or leaves the
+    /// one behind it: past the curve, if one lies between.
+    fn heading(&self, roads: &RoadNetwork, id: LaneId, end: bool) -> Vec2 {
+        let (lane, lead) = (&self.lanes[id as usize], self.lead(roads, id, end));
+        match lead[..] {
+            [.., a, b] => (if end { b - a } else { a - b }).normalize_or_zero(),
+            _ if end => lane.end_dir(),
+            _ => lane.start_dir(),
+        }
+    }
+
+    /// The way from lane `inc` across its junction into lane `out`. [r47-cross] With what either
+    /// has to lead on along a curve first (`lead`).
+    fn way_across(&self, roads: &RoadNetwork, inc: LaneId, out: LaneId, radius: f32) -> Vec<Vec2> {
+        let (mut way, mut on) = (self.lead(roads, inc, true), self.lead(roads, out, false));
+        let p_in = way.pop().unwrap_or(self.lanes[inc as usize].end());
+        let p_out = on.pop().unwrap_or(self.lanes[out as usize].start());
+        way.extend(connector_curve(p_in, self.heading(roads, inc, true), p_out, self.heading(roads, out, false), radius));
+        way.extend(on.into_iter().rev());
+        way
+    }
+
+    pub(super) fn push_connector(&mut self, roads: &RoadNetwork, inc: LaneId, out: LaneId, nid: NodeId, approach: usize, radius: f32, approaches: usize) -> LaneId {
+        let (d_in, d_out) = (self.heading(roads, inc, true), self.heading(roads, out, false));
+        let pts = self.way_across(roads, inc, out, radius);
         let id = self.lanes.len() as LaneId;
         let through = self.lanes[inc as usize].speed_limit.min(self.lanes[out as usize].speed_limit);
         // Along a highway (past a ramp too) traffic keeps its speed.

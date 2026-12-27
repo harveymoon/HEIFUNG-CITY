@@ -41,9 +41,94 @@ pub fn is_junction(roads: &RoadNetwork, n: NodeId) -> bool {
     roads.street_degree(n) >= 3
 }
 
-/// Distance from a junction's centre to the middle of the crosswalk
-/// across `seg` (as `nd_procgen::street` paints it).
+/// [r47-cross] The place of a junction's crosswalk over one of its arms.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CrosswalkPlace {
+    /// The piece of street it lies on: the arm's own at the junction or, where the street comes
+    /// in on a curve (laid in pieces of a few meters), one farther out.
+    pub on: SegmentId,
+    /// That piece's end toward the junction, and how far from there the crosswalk is, m.
+    pub near: NodeId,
+    pub back: f32,
+    /// Its middle, and which way the street leads there, away from the junction.
+    pub mid: Vec2,
+    pub away: Vec2,
+}
+
+/// [r47-cross] Where the crosswalk over arm `seg` of junction `node` lies: `crosswalk_setback`
+/// out along the street as it runs (`arm_line`). For everybody: who walks there, the paint and the curbs,
+/// the walk lights, the drivers, whoever parks or stands beside it. (Each took it straight on
+/// from the junction along the first piece. In Washington's curved streets 72 of 393 crosswalks
+/// were painted more than 4 m from where people crossed, the farthest 29 m off and beside the
+/// street, and people waited for the light out on the asphalt.)
+pub fn crosswalk_place(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> CrosswalkPlace {
+    let out = crosswalk_setback(roads, node, seg);
+    let p = street_out(roads, node, seg).take_while(|p| p.start == 0.0 || p.start < out).last().expect("an arm has a first piece");
+    let (back, away) = ((out - p.start).clamp(0.0, p.len), roads.away_dir(p.seg, p.near));
+    CrosswalkPlace { on: p.seg, near: p.near, back, mid: roads.node(p.near).pos + away * back, away }
+}
+
+/// [r47-cross] The middle line of arm `seg` of junction `node`, from there out to well past its
+/// crosswalk.
+pub fn arm_line(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> Vec<Vec2> {
+    let out = street_out(roads, node, seg).take_while(|p| p.start < MOUTH_MOST);
+    std::iter::once(roads.node(node).pos).chain(out.map(|p| roads.node(p.far).pos)).collect()
+}
+
+/// How far out a junction's own ground is looked for, m (the farthest crosswalk stands 40 out).
+const MOUTH_MOST: f32 = 60.0;
+
+/// [r47-cross] The pieces that arm `seg` of junction `node` leads out over as one and the same
+/// street: as wide, as high up, and not around a corner.
+fn street_out(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> impl Iterator<Item = crate::roads::PieceOut> + '_ {
+    let same = move |s: SegmentId| {
+        let x = roads.segment(s);
+        (x.half_width(), x.is_street() && !x.ring && !x.fronts_nothing(), x.bridge, x.viaduct, x.tunnel, x.ramp)
+    };
+    let me = same(seg);
+    let mut last = None;
+    roads.pieces_from(node, seg).take_while(move |p| {
+        let away = roads.away_dir(p.seg, p.near);
+        let goes_on = last.is_none_or(|d: Vec2| me.1 && same(p.seg) == me && d.dot(away) > 0.5);
+        last = Some(away);
+        goes_on
+    })
+}
+
+/// [r47-cross] How far in from its end `end` street `seg` belongs to a junction, m: to the
+/// middle of the crosswalk there, whether the junction is at that end itself or a few pieces
+/// of a curve farther on (all of the piece, where the crosswalk lies beyond it; less than
+/// nothing, where it lies just before). `None` with no junction there.
+pub fn mouth_reach(roads: &RoadNetwork, seg: SegmentId, end: NodeId) -> Option<f32> {
+    let me = roads.segment(seg);
+    if !me.is_street() {
+        return None;
+    }
+    let len = roads.node(me.a).pos.distance(roads.node(me.b).pos);
+    if is_junction(roads, end) {
+        return Some(crosswalk_setback(roads, end, seg).min(len));
+    }
+    let other = if me.a == end { me.b } else { me.a };
+    let to = street_out(roads, other, seg).take_while(|p| p.start < len + MOUTH_MOST).find(|p| is_junction(roads, p.far))?;
+    // (Is it the same street seen from there?)
+    let between = to.start + to.len - len;
+    let from = street_out(roads, to.far, to.seg).take_while(|p| p.start < between + 0.01).last()?;
+    (from.near == end).then(|| (crosswalk_setback(roads, to.far, to.seg) - between).min(len))
+}
+
+/// How far out from junction `node` along the street `seg` the middle of the crosswalk
+/// over it lies.
 pub fn crosswalk_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
+    let set = wanted_setback(roads, node, seg);
+    // Between two junctions close together both move in.
+    let Some(end) = street_out(roads, node, seg).take_while(|p| p.start < 2.0 * MOUTH_MOST).last() else { return set };
+    let other = if is_junction(roads, end.far) { wanted_setback(roads, end.far, end.seg) } else { 0.0 };
+    let room = (end.start + end.len) * 0.8;
+    if set + other > room { set * room / (set + other) } else { set }
+}
+
+/// Where that crosswalk would lie with room for it.
+fn wanted_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
     let w = widest(roads, node);
     let usual = if roads.ring_of_node(node).is_some() && roads.ring_of_segment(seg).is_none() { w + RING_CROSSWALK_BACK } else { w + CROSSWALK_BACK };
     let set = usual.max(acute_setback(roads, node, seg));
@@ -119,7 +204,7 @@ fn track_reach(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
 }
 
 /// [r40-crossing] (BH40-1) How far from junction `node` the crosswalk
-/// across `seg` may lie, where the piece's far end is a level crossing: its
+/// across `seg` may lie, where the street comes to a level crossing: its
 /// nearest corner half a metre clear of the band walkers keep off while
 /// the crossing is shut (`level_crossing::walk_band`). A junction just past
 /// a crossing on the island city (the street meeting the track at an angle,
@@ -128,12 +213,10 @@ fn track_reach(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
 /// lane, and the lorry, the crossing and a train waited on each other for
 /// days. `None` where the far end is no level crossing.
 fn clear_of_track(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> Option<f32> {
-    let s = roads.segment(seg);
-    let far = if s.a == node { s.b } else { s.a };
+    let end = street_out(roads, node, seg).take_while(|p| p.start < MOUTH_MOST).last()?;
+    let (s, far, len) = (roads.segment(seg), end.far, end.start + end.len);
     let rail = crate::level_crossing::rail_dir_at(roads, far)?;
-    let (here, there) = (roads.node(node).pos, roads.node(far).pos);
-    let len = here.distance(there);
-    let d = (there - here) / len.max(1e-3);
+    let d = roads.away_dir(end.seg, end.near);
     let n = Vec2::new(-rail.y, rail.x);
     // Its ends are on the pavements (`walk::build`), its width along the street.
     let across = s.half_width() + SIDEWALK * 0.55;
@@ -172,37 +255,85 @@ pub(super) fn taper_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -
 /// asphalt between the two arms, with no kerb to drop and the pavement's
 /// end in the other street. Out to where it meets the corner's kerb.
 pub(super) fn acute_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -> f32 {
-    let here = roads.node(node).pos;
-    let away = |s: SegmentId| {
-        let (a, b) = roads.segment_points(s);
-        (if a.distance(here) < b.distance(here) { b - a } else { a - b }).normalize_or_zero()
-    };
     let me = roads.segment(seg);
-    let (d1, h1) = (away(seg), me.half_width());
+    let (d1, h1) = (roads.away_dir(seg, node), me.half_width());
+    let long = |s: SegmentId| {
+        let (a, b) = roads.segment_points(s);
+        a.distance(b)
+    };
     let mut need: f32 = 0.0;
     for &s in &roads.node(node).segments {
         let o = roads.segment(s);
         if s == seg || !o.alive || !o.is_street() {
             continue;
         }
-        let cos = d1.dot(away(s)).clamp(-1.0, 1.0);
+        let d2 = roads.away_dir(s, node);
+        let cos = d1.dot(d2).clamp(-1.0, 1.0);
         let theta = cos.acos();
         if !(0.05..80f32.to_radians()).contains(&theta) {
             continue;
         }
         let h2 = o.half_width();
         // Along `seg`, where its kerb line meets the neighbour's.
-        let meet = (h2 + h1 * cos) / theta.sin();
+        let (meet, theirs) = ((h2 + h1 * cos) / theta.sin(), (h1 + h2 * cos) / theta.sin());
         // The rounded kerb's run along the arm past that point (a sharp
         // fork's nose is rounded tightly, `CORNER_TANGENT_MAX`): the zebra
         // lies past it, on the straight kerb, where the kerb drops square
         // across it ([road-polish]: it used to sit half on the curve, whose
         // kerb then stood full height across one corner of the zebra).
-        let r = (0.6 * h1.min(h2)).clamp(3.0, 6.0);
-        let round = (r * ((std::f32::consts::PI - theta) * 0.5).tan()).min(CORNER_TANGENT_MAX);
-        need = need.max(meet + round + CROSSWALK_HALF + 0.3);
+        let past = |meet: f32, theta: f32| {
+            let r = (0.6 * h1.min(h2)).clamp(3.0, 6.0);
+            meet + (r * ((std::f32::consts::PI - theta) * 0.5).tan()).min(CORNER_TANGENT_MAX) + CROSSWALK_HALF + 0.3
+        };
+        let straight = past(meet, theta);
+        // [r47-cross] (Where one of the two bends before that, as they really run.)
+        let bends = long(seg) < straight || long(s) < theirs + CORNER_TANGENT_MAX;
+        let parted = if bends { streets_part(roads, node, (seg, h1), (s, h2)) } else { None };
+        need = need.max(parted.map_or(straight, |(at, theta)| past(at, theta)));
     }
     need
+}
+
+/// [r47-cross] How far out from junction `node` the curb line of arm `me` on the side of arm
+/// `other` comes clear of that street, each with its half width, and at what angle the two run
+/// there: a street that leaves at a sharp angle and curves away is soon clear of the other one,
+/// one that goes along beside it is not. `None` where they do not part, or do not bend.
+fn streets_part(roads: &RoadNetwork, node: NodeId, me: (SegmentId, f32), other: (SegmentId, f32)) -> Option<(f32, f32)> {
+    let line = |s: SegmentId| -> Vec<Vec2> {
+        let out = street_out(roads, node, s).take_while(|p| p.start < 2.0 * MOUTH_MOST);
+        std::iter::once(roads.node(node).pos).chain(out.map(|p| roads.node(p.far).pos)).collect()
+    };
+    let (mine, theirs) = (line(me.0), line(other.0));
+    if mine.len() == 2 && theirs.len() == 2 {
+        return None;
+    }
+    let side = roads.away_dir(me.0, node).perp_dot(roads.away_dir(other.0, node)).signum();
+    // How far the point `at` of my curb line lies from their middle line, on my side of
+    // it, and the way that line runs there.
+    let clear = |at: Vec2| {
+        let near = |w: &[Vec2]| geom::project_on_segment(at, w[0], w[1]).1;
+        let w = theirs.windows(2).min_by(|x, y| near(x).distance(at).total_cmp(&near(y).distance(at)))?;
+        let d = (w[1] - w[0]).normalize_or_zero();
+        Some((d.perp_dot(at - w[0]) * -side, d))
+    };
+    let mut gone = 0.0;
+    for w in mine.windows(2) {
+        let (long, d) = (w[0].distance(w[1]), (w[1] - w[0]).normalize_or_zero());
+        let mut on = 0.0;
+        while on < long {
+            let (off, their) = clear(w[0] + d * on + d.perp() * side * me.1)?;
+            if off >= other.1 {
+                return Some((gone + on, d.dot(their).clamp(-1.0, 1.0).acos().max(0.05)));
+            }
+            // (No nearer than what is missing, however they run.)
+            on += (other.1 - off).max(0.05);
+        }
+        gone += long;
+        if gone > MOUTH_MOST {
+            break;
+        }
+    }
+    None
 }
 
 /// [r27-crossings] The mid-block crosswalks the player placed
@@ -224,6 +355,11 @@ pub fn placed_crossings(roads: &RoadNetwork, placed: &[crate::junctions::PlacedC
             continue;
         }
         let t = t.clamp(0.05, 0.95);
+        // [r47-cross] (Nor between a junction and its own crosswalk.)
+        let within = |n: NodeId, on: f32| mouth_reach(roads, sid, n).is_some_and(|m| on < m);
+        if within(seg.a, t * len) || within(seg.b, (1.0 - t) * len) {
+            continue;
+        }
         if !out.iter().any(|&(s, u)| s == sid && (u - t).abs() * len < 3.0) {
             out.push((sid, t));
         }

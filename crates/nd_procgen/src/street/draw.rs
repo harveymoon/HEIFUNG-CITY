@@ -1568,7 +1568,7 @@ pub(super) fn draw_node(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd
     }
     let Some(arms) = cx.pad_mouths.get(&nid.0) else { return };
     draw_pad(cx, g, nid, node, arms);
-    draw_arm_marks(cx, g, nid, node, arms);
+    draw_arm_marks(cx, g, nid, arms);
 }
 
 /// The heights of a ramp's gore at `node`: from the carriageway's to the
@@ -1759,11 +1759,11 @@ pub(super) fn draw_pad(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_
 /// A junction's arms: the zebra where the walk graph's crosswalk is and a
 /// stop line behind it, or on a roundabout the arm's splitter island and
 /// give-way line.
-pub(super) fn draw_arm_marks(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_sim::roads::Node, arms: &[Mouth]) {
+pub(super) fn draw_arm_marks(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, arms: &[Mouth]) {
     let z0 = cx.node_z(nid);
     for m in arms {
         let from = marks(g);
-        arm_marks(cx, g, nid, node, m);
+        arm_marks(cx, g, nid, m);
         // [r44-bends] On the arm as it climbs or falls from the node (the
         // node pass adds the node's own height): all at that height, a
         // crosswalk hung over a street that falls away from its junction and
@@ -1776,16 +1776,16 @@ pub(super) fn draw_arm_marks(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node
 
 /// One arm's crosswalk and stop line, or its splitter island and give-way
 /// line, as if it lay level with the node.
-fn arm_marks(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_sim::roads::Node, m: &Mouth) {
+fn arm_marks(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, m: &Mouth) {
     let (pal, roads) = (cx.pal, cx.roads);
     let i = nid.0 as usize;
     let on_ring = roads.ring_of_node(nid).is_some();
     let r = cx.net.node_radius.get(i).copied().unwrap_or(4.0) + 0.3;
     let sid = m.seg;
     let seg = roads.segment(sid);
-    let d = m.dir;
-    let right = Vec2::new(-d.y, d.x);
     let hw = seg.half_width();
+    // [r47-cross] Out along the street as it runs.
+    let (line, place) = (nd_sim::walk::arm_line(roads, nid, sid), nd_sim::walk::crosswalk_place(roads, nid, sid));
     if on_ring {
         // No crossing on the ring itself; arms get theirs set back
         // past a splitter island, and a give-way line at the mouth.
@@ -1793,8 +1793,8 @@ fn arm_marks(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_sim::roads
             // [r1-roads] (K48) No zebra where the walk graph closed the
             // arm's crossing (a footbridge, a dead-end stub walked round).
             let mid = nd_sim::walk::crosswalk_setback(roads, nid, sid);
-            let paint = !arm_crosswalk_closed(cx.inp.closed, node.pos, d, mid);
-            roundabout_arm(g, pal, node.pos, d, r, mid, seg, seg.a.0 as usize == i, paint);
+            let paint = !crosswalk_closed(cx.inp.closed, place.mid);
+            roundabout_arm(g, pal, &line, r, mid, seg, seg.a.0 as usize == i, paint);
         }
         return;
     }
@@ -1806,11 +1806,10 @@ fn arm_marks(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_sim::roads
     // the stop line moves up to the junction's mouth.
     // [w1-roads] A lit off-ramp mouth is a marked crossing too.
     let marked = junction::has_crosswalk(roads, nid, sid) || junction::lit_ramp_mouth(roads, cx.net, nid, sid);
-    let stop = if marked && !arm_crosswalk_closed(cx.inp.closed, node.pos, d, nd_sim::walk::crosswalk_setback(roads, nid, sid)) {
-        let mid = nd_sim::walk::crosswalk_setback(roads, nid, sid);
+    let stop = if marked && !crosswalk_closed(cx.inp.closed, place.mid) {
         let half = nd_sim::walk::CROSSWALK_HALF;
-        zebra(g, pal, node.pos + d * (mid - half), node.pos + d * (mid + half), right, hw, |_| false);
-        mid + half + 0.5
+        zebra(g, pal, place.mid - place.away * half, place.mid + place.away * half, place.away.perp(), hw, |_| false);
+        nd_sim::walk::crosswalk_setback(roads, nid, sid) + half + 0.5
     } else {
         m.at + 0.5
     };
@@ -1825,7 +1824,9 @@ fn arm_marks(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_sim::roads
     }
     if incoming > 0.0 {
         let w = incoming * LANE_WIDTH;
-        let centre = node.pos + d * stop - right * (w * 0.5);
+        let (at, d) = point_along(&line, stop);
+        let right = d.perp();
+        let centre = at - right * (w * 0.5);
         g.part(Paint).ground_strip(&[centre - right * w * 0.5, centre + right * w * 0.5], 0.4, MARK_Y + 0.002, rgba(mul(pal.lane_marker, 1.1)));
     }
 }
@@ -2061,13 +2062,12 @@ pub(super) fn draw_signals(cx: &StreetCtx, it: &CellItems, g: &mut Geometry) {
 /// graph's crossing is (`nd_sim::walk::crosswalk_setback`), and a dashed
 /// give-way line across the lanes going in.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn roundabout_arm(g: &mut Geometry, pal: &Palette, at: Vec2, d: Vec2, r: f32, mid: f32, seg: &nd_sim::Segment, from_a: bool, with_zebra: bool) {
-    let right = Vec2::new(-d.y, d.x);
+pub(super) fn roundabout_arm(g: &mut Geometry, pal: &Palette, arm: &[Vec2], r: f32, mid: f32, seg: &nd_sim::Segment, from_a: bool, with_zebra: bool) {
     let hw = seg.half_width();
     let (outgoing, incoming) = if from_a { (seg.lanes_fwd, seg.lanes_bwd) } else { (seg.lanes_bwd, seg.lanes_fwd) };
     let total = (outgoing + incoming) as f32;
     // The boundary between the directions, as a lateral offset (right of
-    // `d` positive): lanes going out keep right, lanes coming in are left.
+    // the way out positive): lanes going out keep right, lanes coming in are left.
     let divide = (incoming as f32 - total * 0.5) * LANE_WIDTH;
     // [r17-roundabouts] Set back two car lengths (it was at r + 5 to
     // r + 7.4, one short car out); the island runs on past it.
@@ -2075,21 +2075,23 @@ pub(super) fn roundabout_arm(g: &mut Geometry, pal: &Palette, at: Vec2, d: Vec2,
     let (z0, z1) = ((mid - half).max(r + 2.0), (mid + half).max(r + 4.4));
     if outgoing > 0 && incoming > 0 {
         for (s0, s1, w0) in [(r + 0.9, z0 - 0.3, 0.5), (z1 + 0.3, z1 + 4.6, 0.9)] {
-            let a = at + d * s0 + right * divide;
-            let b = at + d * s1 + right * divide;
-            g.part(Concrete).path_box(&[a, b], 0.0, w0, 0.0, KERB_H, rgba(pal.curb));
-            g.part(Paint).path_strip(&[a - d * 0.6, b + d * 0.6], 0.0, w0 + 0.5, MARK_Y, rgba(mul(pal.lane_marker, 0.5)));
+            let along = |from: f32, to: f32| offset_path(&part(arm, from, to), divide);
+            g.part(Concrete).path_box(&along(s0, s1), 0.0, w0, 0.0, KERB_H, rgba(pal.curb));
+            g.part(Paint).path_strip(&along(s0 - 0.6, s1 + 0.6), 0.0, w0 + 0.5, MARK_Y, rgba(mul(pal.lane_marker, 0.5)));
         }
     }
     if with_zebra {
-        zebra(g, pal, at + d * z0, at + d * z1, right, hw, |s| !((s - divide).abs() > 0.6 || outgoing == 0 || incoming == 0));
+        let (at, d) = point_along(arm, (z0 + z1) * 0.5);
+        let half = d * (z1 - z0) * 0.5;
+        zebra(g, pal, at - half, at + half, d.perp(), hw, |s| !((s - divide).abs() > 0.6 || outgoing == 0 || incoming == 0));
     }
     if incoming > 0 {
         let (l0, l1) = (-(hw - SHOULDER), divide);
+        let (at, d) = point_along(arm, r + 0.9);
         let mut x = l0 + 0.3;
         while x + 0.6 < l1 {
-            let p = at + d * (r + 0.9) + right * x;
-            g.part(Paint).ground_strip(&[p, p + right * 0.6], 0.35, MARK_Y + 0.003, rgba(mul(pal.lane_marker, 1.1)));
+            let p = at + d.perp() * x;
+            g.part(Paint).ground_strip(&[p, p + d.perp() * 0.6], 0.35, MARK_Y + 0.003, rgba(mul(pal.lane_marker, 1.1)));
             x += 1.1;
         }
     }

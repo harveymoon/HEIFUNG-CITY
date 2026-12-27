@@ -254,6 +254,10 @@ pub struct Crossing {
     pub segment: SegmentId,
     /// The junction it belongs to, for a junction's crosswalk.
     pub node: Option<NodeId>,
+    /// [r47-cross] That junction's own piece of the street: `segment` itself but where the
+    /// street comes in on a curve and the crosswalk lies on a piece farther out
+    /// (`crosswalk_place`).
+    pub arm: SegmentId,
     pub kind: CrossingKind,
     /// Its middle, on the street's centre line.
     pub mid: Vec2,

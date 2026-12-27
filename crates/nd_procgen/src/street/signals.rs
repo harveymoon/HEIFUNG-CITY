@@ -127,17 +127,16 @@ pub(super) fn ped_signal_posts_at(roads: &RoadNetwork, net: &LaneNetwork, corner
         let node = roads.node(inter.node);
         let arms: Vec<SegmentId> = node.segments.iter().copied().filter(|&s| roads.segment(s).alive && roads.segment(s).is_street()).collect();
         let mouth_list = if pad_node(roads, inter.node) { mouths(roads, net, inter.node) } else { Vec::new() };
-        for (ap, &sid) in arms.iter().enumerate() {
+        for &sid in &arms {
             let seg = roads.segment(sid);
             // No walk lights where nobody crosses (a ramp, a tunnel: the
             // walk graph has no crosswalk there either).
             if !junction::has_crosswalk(roads, inter.node, sid) && !junction::lit_ramp_mouth(roads, net, inter.node, sid) {
                 continue;
             }
-            let (a, b) = roads.segment_points(sid);
-            let away = (if seg.a == inter.node { b - a } else { a - b }).normalize_or_zero();
+            let Some(ap) = net.approach_of(k, sid) else { continue };
+            let nd_sim::walk::CrosswalkPlace { mid, away, .. } = nd_sim::walk::crosswalk_place(roads, inter.node, sid);
             let side = Vec2::new(-away.y, away.x);
-            let mid = node.pos + away * nd_sim::walk::crosswalk_setback(roads, inter.node, sid);
             let hw = seg.half_width();
             for sgn in [-1.0f32, 1.0] {
                 // Just outside the zebra, on the kerb, facing the far kerb.

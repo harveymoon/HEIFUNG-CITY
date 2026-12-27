@@ -1014,6 +1014,37 @@ fn a_sharp_corner_gets_its_curb_cuts() {
     }
 }
 
+/// [r47-cross] The crosswalk over a street that comes in on a curve is painted across the
+/// street as it runs, its curbs drop there, and no paint lies beside the asphalt. (It went
+/// straight on from the junction: in Washington one was painted 33 m out, beside the street.)
+#[test]
+fn a_crosswalk_on_a_curve_is_painted_on_the_street() {
+    for (lanes, (deg, way, turns)) in (1..=3u8).flat_map(|l| [(90f32, 1.0f32, 3usize), (90.0, -1.0, 3), (60.0, 1.0, 4), (35.0, 1.0, 5)].map(|c| (l, c))) {
+        let what = format!("{lanes} lanes, at {deg} degrees, {turns} turns to {way}");
+        let roads = nd_sim::testkit::curved_arm(lanes, deg, way, turns);
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let g = draw(&roads, &net, &[]);
+        let no_kerb = crosswalk_ends_without_kerb(&roads, &g);
+        assert!(no_kerb.is_empty(), "{what}: crosswalk ends that meet no kerb: {no_kerb:?}");
+        let paint: Vec<Vec2> = g.get(Paint).positions.iter().map(|p| Vec2::new(p[0], p[2])).collect();
+        let node = roads.node_near(Vec2::ZERO, 0.5).expect("the junction");
+        for arm in roads.streets_at(node) {
+            let (c, hw) = (nd_sim::walk::crosswalk_place(&roads, node, arm), roads.segment(arm).half_width());
+            let bars = paint.iter().filter(|p| (**p - c.mid).dot(c.away).abs() < 1.21 && (**p - c.mid).perp_dot(c.away).abs() < hw).count();
+            assert!(bars >= 4 * (2.0 * hw - 4.0) as usize, "{what}: no crosswalk painted at {}", c.mid);
+        }
+        for p in &paint {
+            let off = |s: SegmentId| {
+                let (a, b) = roads.segment_points(s);
+                nd_sim::roads::project_on_segment(*p, a, b).1.distance(*p) - roads.segment(s).half_width()
+            };
+            let off = roads.alive_segments().map(|(s, _)| off(s)).fold(f32::MAX, f32::min);
+            assert!(off < 0.05, "{what}: paint at {p}, {off:.1} m beside the asphalt");
+        }
+    }
+}
+
 /// Curb cuts and corners are cheap: a pad is a couple of triangles (the
 /// dots are in the texture), a curb cut a few dozen, a corner a couple
 /// of hundred, so a city with thousands of crossings stays in budget.

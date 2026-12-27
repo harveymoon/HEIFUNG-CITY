@@ -80,6 +80,61 @@ fn a_corner_is_walked_around_on_its_sidewalks() {
     assert!(by_the_corner >= 4, "no crosswalk far enough out to try it: {by_the_corner}");
 }
 
+/// [r47-cross] A street that comes to its junction on a curve, laid in pieces of a few meters,
+/// is crossed out along it as it runs: from sidewalk to sidewalk, and to there and around the
+/// corners without a step onto the asphalt. Its lanes end before the crosswalk, and from there
+/// drivers keep to the street into the junction and out of it. (In Washington people waited out
+/// on the asphalt, up to 29 m from the crosswalk painted for them.)
+#[test]
+fn a_street_that_comes_in_on_a_curve_is_crossed_where_it_runs() {
+    let mut beyond = 0;
+    for (lanes, (deg, way, turns)) in (1..=3u8).flat_map(|l| [(90f32, 1.0f32, 3usize), (90.0, -1.0, 3), (60.0, 1.0, 4), (35.0, 1.0, 5)].map(|c| (l, c))) {
+        let what = format!("{lanes} lanes, at {deg} degrees, {turns} turns to {way}");
+        let roads = crate::world::test_util::curved_arm(lanes, deg, way, turns);
+        let g = WalkGraph::build(&roads, &SlotMap::with_key(), &LandValue::new(400.0, 32.0), 1, &[]);
+        let mut net = crate::traffic::LaneNetwork::default();
+        net.rebuild(&roads);
+        // How far beside every street's asphalt, and beside every street's sidewalk.
+        let past = |p: Vec2, half: fn(&crate::roads::Segment) -> f32| {
+            let one = |s: SegmentId| {
+                let (a, b) = roads.segment_points(s);
+                geom::project_on_segment(p, a, b).1.distance(p) - half(roads.segment(s))
+            };
+            roads.alive_segments().map(|(s, _)| one(s)).fold(f32::MAX, f32::min)
+        };
+        let (asphalt, paving) = (|p: Vec2| past(p, |s| s.half_width()), |p: Vec2| past(p, |s| s.corridor_half_width()));
+        assert_eq!(g.crossings.len(), 3, "{what}");
+        for c in &g.crossings {
+            let place = crosswalk_place(&roads, c.node.expect("a junction's"), c.arm);
+            assert!(place.on == c.segment && place.mid.distance(c.mid) < 0.01, "{what}: painted at {}, crossed at {}", place.mid, c.mid);
+            beyond += (c.segment != c.arm) as usize;
+            for end in [c.a, c.b].map(|k| g.nodes[k as usize].pos) {
+                assert!(asphalt(end) > 1.0 && paving(end) <= OFF_PAVING, "{what}: the end {end} of the crosswalk lies {:.1} m from the asphalt", asphalt(end));
+            }
+            // The lanes that come in here end just past it.
+            assert_eq!(net.lanes_of(c.arm), c.segment, "{what}: the lanes end on another piece");
+            for l in net.lanes_on(&c.arm).expect("lanes").iter().map(|&l| &net.lanes[l as usize]).filter(|l| l.end().distance(c.mid) < l.start().distance(c.mid)) {
+                let on = l.length - l.project(c.mid).0;
+                assert!((0.5..5.0).contains(&on), "{what}: a lane goes on {on:.1} m past the crosswalk {}", c.mid);
+            }
+        }
+        for (i, n) in g.nodes.iter().enumerate().filter(|(_, n)| n.pos.length() < 80.0) {
+            for e in g.adj[i].iter().filter(|e| e.cross == NO_CROSSING) {
+                let q = g.nodes[e.to as usize].pos;
+                for p in (0..=40).map(|k| n.pos.lerp(q, k as f32 / 40.0)) {
+                    assert!(asphalt(p) > 0.3 && paving(p) <= OFF_PAVING, "{what}: from {} to {q} over {p}, {:.1} m from the asphalt", n.pos, asphalt(p));
+                }
+            }
+        }
+        for l in net.lanes.iter().filter(|l| l.is_connector()) {
+            for p in (0..=60).map(|k| l.point_at(l.length * k as f32 / 60.0).0) {
+                assert!(asphalt(p) < -0.4, "{what}: a way through the junction leaves the asphalt at {p}: {:?}", l.points);
+            }
+        }
+    }
+    assert!(beyond >= 8, "only {beyond} crosswalks on a piece farther out");
+}
+
 /// A hand-built graph: `nodes` positions and `edges` as (a, b, interior, park).
 fn graph(nodes: &[Vec2], edges: &[(u32, u32, bool, bool)]) -> WalkGraph {
     let mut g = WalkGraph::default();

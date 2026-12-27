@@ -687,12 +687,8 @@ impl World {
                 let lit = c.kind == CrossingKind::Junction || (c.ramp && !c.button && c.node.is_some_and(off_ramp_only));
                 let signal = c.node.filter(|_| lit && !c.closed).and_then(|n| {
                     let k = *net.node_intersection.get(n.0 as usize)?;
-                    let inter = net.intersections.get(k)?;
-                    if !inter.signalized || roads.nodes.len() <= n.0 as usize {
-                        return None;
-                    }
-                    let ap = roads.node(n).segments.iter().copied().filter(|&s| roads.segment(s).alive && roads.segment(s).is_street()).position(|s| s == c.segment)?;
-                    (ap < inter.approaches).then_some((k as u32, ap as u32))
+                    net.intersections.get(k).filter(|i| i.signalized)?;
+                    Some((k as u32, net.approach_of(k, c.arm)? as u32))
                 });
                 let lanes: Vec<(LaneId, f32)> = net
                     .lanes_on(&c.segment)
@@ -705,7 +701,7 @@ impl World {
                     // drawn standing on the front cars).
                     let back = super::riders::bike_box(roads, c).map_or(0.0, |b| b.1);
                     for &(l, s) in &lanes {
-                        if net.lanes[l as usize].end_node == n {
+                        if net.comes_to(l, n) {
                             stop_lines.insert(l, (s - back).max(0.0));
                         }
                     }

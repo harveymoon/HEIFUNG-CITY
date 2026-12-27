@@ -188,7 +188,7 @@ pub(super) const BIKE_BOX_DEPTH_M: f32 = 5.0;
 /// (`World::refresh_crossings`); only at a crosswalk with lights.
 pub(super) fn bike_box(roads: &crate::roads::RoadNetwork, c: &crate::walk::Crossing) -> Option<(u8, f32)> {
     let n = c.node?;
-    let s = roads.try_segment(c.segment)?;
+    let s = roads.try_segment(c.arm)?;
     if c.ramp || s.kind != crate::roads::RoadKind::Street {
         return None;
     }
@@ -887,7 +887,7 @@ impl World {
         for k in self.peds.cross_grid.in_box(at - Vec2::splat(40.0), at + Vec2::splat(40.0)) {
             let k = k as usize;
             let Some(c) = self.walk.crossings.get(k) else { continue };
-            if c.node == Some(node) && c.segment != arm {
+            if c.node == Some(node) && c.arm != arm {
                 if let Some(info) = self.peds.crossings.get(k) {
                     crosswalks = true;
                     for &(l, s) in &info.lanes {
@@ -899,9 +899,9 @@ impl World {
         if !crosswalks {
             let net = &self.traffic.net;
             for s in self.roads.streets_at(node).filter(|&s| s != arm) {
-                for &l in net.segment_lanes.get(&s).into_iter().flatten() {
+                for &l in net.lanes_on(&s).into_iter().flatten() {
                     let lane = &net.lanes[l as usize];
-                    if lane.end_node == node {
+                    if net.comes_to(l, node) {
                         gap = gap.min(self.traffic.time_to_crossing(l, (lane.length - 1.0).max(0.0), 2.0));
                     }
                 }
@@ -1523,7 +1523,7 @@ impl World {
         if !inter.signalized || inter.phases.is_empty() {
             return None;
         }
-        Some((k, inter.arms.iter().position(|&s| s == arm)?))
+        Some((k, self.traffic.net.approach_of(k, arm)?))
     }
 
     /// [r29-cycling] Every junction core (`Pedestrians::cores`) that may
@@ -1555,7 +1555,7 @@ impl World {
     fn arm_crosswalk(&self, n: NodeId, arm: SegmentId) -> bool {
         let at = self.roads.node(n).pos;
         let reach = Vec2::splat(30.0);
-        self.peds.cross_grid.in_box(at - reach, at + reach).into_iter().any(|k| self.walk.crossings.get(k as usize).is_some_and(|c| c.node == Some(n) && c.segment == arm && !c.closed && c.kind != CrossingKind::Jay))
+        self.peds.cross_grid.in_box(at - reach, at + reach).into_iter().any(|k| self.walk.crossings.get(k as usize).is_some_and(|c| c.node == Some(n) && c.arm == arm && !c.closed && c.kind != CrossingKind::Jay))
     }
 
     /// [r29-cycling] Has junction `n` no open crosswalk (its box is its core)?
@@ -1685,14 +1685,8 @@ impl World {
     /// signals or not.
     pub(super) fn crossing_approach(&self, cr: u32) -> Option<(usize, usize)> {
         let c = self.walk.crossings.get(cr as usize)?;
-        let n = c.node?;
-        let k = *self.traffic.net.node_intersection.get(n.0 as usize)?;
-        let inter = self.traffic.net.intersections.get(k)?;
-        if self.roads.nodes.len() <= n.0 as usize {
-            return None;
-        }
-        let ap = self.roads.node(n).segments.iter().copied().filter(|&s| self.roads.segment(s).alive && self.roads.segment(s).is_street()).position(|s| s == c.segment)?;
-        (ap < inter.approaches).then_some((k, ap))
+        let k = *self.traffic.net.node_intersection.get(c.node?.0 as usize)?;
+        Some((k, self.traffic.net.approach_of(k, c.arm)?))
     }
 
     /// [r29-cycling] The way a ride over junction `n` leaves it: from the
@@ -1773,16 +1767,16 @@ impl World {
         let mut clear = cr.is_none_or(|cr| !on_foot(cr, Some(meet)));
         if clear {
             let reach = Vec2::splat(30.0);
-            let out_cr = self.peds.cross_grid.in_box(centre - reach, centre + reach).into_iter().find(|&k| self.walk.crossings.get(k as usize).is_some_and(|c| c.node == Some(n) && c.segment == out_seg && !c.closed && c.kind != CrossingKind::Jay));
+            let out_cr = self.peds.cross_grid.in_box(centre - reach, centre + reach).into_iter().find(|&k| self.walk.crossings.get(k as usize).is_some_and(|c| c.node == Some(n) && c.arm == out_seg && !c.closed && c.kind != CrossingKind::Jay));
             // Traffic coming to the way out (through the junction): over its
             // crosswalk, or where its lanes leave the junction.
             let lanes: Vec<(crate::traffic::LaneId, f32)> = match out_cr.and_then(|k| self.peds.crossings.get(k as usize)) {
                 Some(info) => info.lanes.clone(),
-                None => self.traffic.net.segment_lanes.get(&out_seg).map(|ls| ls.iter().map(|&l| (l, 0.0)).collect()).unwrap_or_default(),
+                None => self.traffic.net.lanes_on(&out_seg).map(|ls| ls.iter().map(|&l| (l, 0.0)).collect()).unwrap_or_default(),
             };
             let gap = lanes
                 .iter()
-                .filter(|&&(l, _)| self.traffic.net.lanes.get(l as usize).is_some_and(|l| l.end_node != n))
+                .filter(|&&(l, _)| !self.traffic.net.comes_to(l, n))
                 .map(|&(l, sx)| self.traffic.time_to_crossing(l, sx, CROSSWALK_HALF * 2.0 + 0.6))
                 .fold(f32::INFINITY, f32::min);
             clear = gap >= RED_GIVE_WAY_GAP_S && out_cr.is_none_or(|k| !on_foot(k, None));
@@ -2170,7 +2164,7 @@ impl World {
         let Some(n) = c.node else { return false };
         info.lanes.iter().any(|&(l, s)| {
             self.traffic.net.lanes.get(l as usize).is_some_and(|lane| {
-                lane.end_node == n && lane.cars.iter().any(|&cid| self.traffic.cars.get(cid).is_some_and(|car| car.s > s - BIKE_BOX_DEPTH_M + 0.3 && car.s - car.length() < s))
+                self.traffic.net.comes_to(l, n) && lane.cars.iter().any(|&cid| self.traffic.cars.get(cid).is_some_and(|car| car.s > s - BIKE_BOX_DEPTH_M + 0.3 && car.s - car.length() < s))
             })
         })
     }

@@ -66,11 +66,11 @@ impl World {
             if c.kind == CrossingKind::Jay || !crate::walk::is_junction(&self.roads, n) {
                 continue;
             }
-            let Some(s) = self.roads.try_segment(c.segment) else { continue };
+            if self.roads.try_segment(c.segment).is_none() || self.roads.try_segment(c.arm).is_none() {
+                continue;
+            }
             let (pa, pb) = self.roads.segment_points(c.segment);
-            let at = self.roads.node(n).pos;
-            let far = if s.a == n { pb } else { pa };
-            out.push(LegCrossing { node: n, segment: c.segment, at, mid: c.mid, dir: (pb - pa).normalize_or_zero(), leg_dir: (far - at).normalize_or_zero() });
+            out.push(LegCrossing { node: n, segment: c.segment, at: self.roads.node(n).pos, mid: c.mid, dir: (pb - pa).normalize_or_zero(), leg_dir: self.roads.away_dir(c.arm, n) });
         }
         out
     }

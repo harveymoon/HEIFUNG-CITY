@@ -422,6 +422,18 @@ impl Clone for TrackCount {
     }
 }
 
+/// [r47-cross] One piece of a way as it leads out from a junction (`RoadNetwork::pieces_from`).
+#[derive(Clone, Copy, Debug)]
+pub struct PieceOut {
+    pub seg: SegmentId,
+    /// Its end toward the junction, and the other one.
+    pub near: NodeId,
+    pub far: NodeId,
+    /// How far out from the junction it begins, along the way, and how long it is, m.
+    pub start: f32,
+    pub len: f32,
+}
+
 impl RoadNetwork {
     /// [r34-offroad] Is any piece (alive or not) a gravel road or dirt
     /// track? The frontage checks skip their edge scan when none is.
@@ -606,6 +618,24 @@ impl RoadNetwork {
     pub fn away_dir(&self, sid: SegmentId, node: NodeId) -> Vec2 {
         let (a, b) = self.segment_points(sid);
         (if self.segment(sid).a == node { b - a } else { a - b }).normalize_or_zero()
+    }
+
+    /// [r47-cross] The pieces that the way leaving `node` as `first` leads out over: on over
+    /// each joint where it goes on as one other way of its kind (a curve is laid in pieces of
+    /// a few meters), to the next junction, dead end or crossing.
+    pub fn pieces_from(&self, node: NodeId, first: SegmentId) -> impl Iterator<Item = PieceOut> + '_ {
+        let piece = |seg: SegmentId, near: NodeId, start: f32| {
+            let s = self.segment(seg);
+            let far = if s.a == near { s.b } else { s.a };
+            PieceOut { seg, near, far, start, len: self.node(near).pos.distance(self.node(far).pos) }
+        };
+        let on = move |p: &PieceOut| {
+            let mut others = self.node(p.far).segments.iter().copied().filter(|&o| o != p.seg && self.segment(o).alive);
+            let (Some(o), None) = (others.next(), others.next()) else { return None };
+            (self.segment(o).kind == self.segment(p.seg).kind).then(|| piece(o, p.far, p.start + p.len))
+        };
+        // (A loop with no junction on it never ends.)
+        std::iter::successors(Some(piece(first, node, 0.0)), on).take(200)
     }
 
     /// Closest point on any alive street (paths excluded): where a car can be.

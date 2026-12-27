@@ -110,9 +110,11 @@ pub(crate) fn crossing_cuts(roads: &RoadNetwork, midblock: &[(SegmentId, f32)]) 
             if seg.fronts_nothing() || (on_ring && roads.ring_of_segment(sid).is_some()) {
                 continue;
             }
-            let (a, b) = roads.segment_points(sid);
-            let away = (if seg.a == nid { b - a } else { a - b }).normalize_or_zero();
-            add(sid, node.pos + away * nd_sim::walk::crosswalk_setback(roads, nid, sid), away, nd_sim::walk::CROSSWALK_HALF);
+            // (On a curve farther out than the arm's own piece, up to which the corner's curb goes.)
+            let place = nd_sim::walk::crosswalk_place(roads, nid, sid);
+            for on in [place.on, sid].into_iter().take(if place.on == sid { 1 } else { 2 }) {
+                add(on, place.mid, place.away, nd_sim::walk::CROSSWALK_HALF);
+            }
         }
     }
     for &(sid, t) in midblock {
