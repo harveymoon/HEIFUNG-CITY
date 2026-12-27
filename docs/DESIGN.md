@@ -1360,8 +1360,9 @@ Citizens are rendered from their simulated positions every frame.
   (`WalkGraph::along_the_corner`), and the lanes end before it and lead on along the curve to where the
   turns begin (`LaneNetwork::led`). A street that bends beside another before it gets away has its
   crosswalk past where the two part (`streets_part`). Around a corner people walk as its curb is
-  laid (`nd_procgen::street::kerb`): along each street as far in as the junction's edge
-  (`JUNCTION_EDGE`), and straight on from there until the two meet. Where a street just bends, or
+  laid (`nd_procgen::street::kerb`): along each street in to where the round of the curb begins, on
+  whatever piece of a curve that is (`corner_begins`, no nearer than the junction's edge,
+  `JUNCTION_EDGE`), and straight on from there until the two meet. Where a street just bends, or
   goes on wider, its sidewalks end where they meet the next piece's (`joint_ends`), so nobody goes
   on past the inside of a bend and turns around. A street that goes on as a road for cars only
   (down to a highway in a tunnel) is no dead end: it has its crosswalk where that is a junction, and
@@ -2811,7 +2812,8 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   they can walk home from, or come by road. When a tunnel closes to walkers, those in it (its open cuttings included) come
   up at the nearest walkway along it (`tunnel_portal`), their trip given up when the tunnel was the
   only way (`make_for`), and anyone off every walkway makes for the
-  nearest first (`ashore_from`).
+  nearest first (`ashore_from`). Whose way changes only farther on goes on along the stretch they
+  are on, in a tunnel too, or turns around on it (`walk_on_along`).
   A cab done with a fare takes the nearest unserved rider, else waits at a rank with room (4 cabs
   each: station forecourts, the six busiest open venues, its own gate), else goes home. The rota
   puts a share of each fleet on duty by the hour (all from 20:00 to 03:00, 80% in the evening rush,

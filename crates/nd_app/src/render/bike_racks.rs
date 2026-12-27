@@ -505,10 +505,6 @@ pub(super) fn close_bikes(
 mod tests {
     use super::*;
 
-    fn rack(pos: SVec2) -> BikeRack {
-        BikeRack { kind: RackKind::Loop, pos, along: SVec2::X, capacity: 6, used: 6, building: None, row: 0 }
-    }
-
     /// [r45-polish] Bikes left without a rack stand side by side, none in
     /// another, in whoever sits there or on a wall: here a dozen of them all
     /// left on one point, a towel beside it and a terrace's edge behind it.
