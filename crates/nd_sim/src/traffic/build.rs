@@ -394,10 +394,10 @@ impl LaneNetwork {
             // line's distance, as at any junction.
             let back_a = crate::walk::stop_back(roads, seg.a, sid, self.node_radius[seg.a.0 as usize]);
             let back_b = crate::walk::stop_back(roads, seg.b, sid, self.node_radius[seg.b.0 as usize]);
-            if back_a > 0.0 {
+            if back_a != 0.0 {
                 self.stop_back.insert((seg.a, sid), back_a);
             }
-            if back_b > 0.0 {
+            if back_b != 0.0 {
                 self.stop_back.insert((seg.b, sid), back_b);
             }
             let (ra, rb) = cut_back(len, self.node_radius[seg.a.0 as usize] + back_a, self.node_radius[seg.b.0 as usize] + back_b);
@@ -832,9 +832,11 @@ impl LaneNetwork {
     /// into the junction instead: it gets no lanes, its far node joins the
     /// junction's group (built at the junction's node), and the next piece
     /// out ends its lanes where the room ends. Junctions with a highway,
-    /// slip road, roundabout or level crossing are left as they are, and so
-    /// is every arm with room enough (nearly all). Returns the (junction,
-    /// node) pairs to group.
+    /// slip road or roundabout are left as they are, and so
+    /// is every arm with room enough (nearly all). [r47-small] A level crossing
+    /// needs the room up to its stop lines: a street that curves right behind the
+    /// track had its lanes end on it, and drivers waited on the rails. Returns the
+    /// (junction, node) pairs to group.
     fn swallow_short_arms(&mut self, roads: &RoadNetwork) -> Vec<(NodeId, NodeId)> {
         self.swallowed.clear();
         let mut joins = Vec::new();
@@ -865,13 +867,19 @@ impl LaneNetwork {
         for ni in 0..roads.nodes.len() {
             let j = NodeId(ni as u32);
             let arms = streets(j);
-            if arms.len() < 3 || !arms.iter().all(|&s| plain(s)) || crossing(j) {
+            let track = !arms.is_empty() && crossing(j);
+            if arms.len() < 3 && !track || !arms.iter().all(|&s| plain(s)) {
                 continue;
             }
             let r_j = self.node_radius[ni];
-            let need = arm_room(roads, j, &arms);
+            let mut need = if arms.len() < 3 { vec![0.0; arms.len()] } else { arm_room(roads, j, &arms) };
+            if track {
+                for (n, &s) in need.iter_mut().zip(&arms) {
+                    *n = n.max(r_j + crate::walk::stop_back(roads, j, s, r_j));
+                }
+            }
             for (k, &arm) in arms.iter().enumerate() {
-                let target = r_j.max(need[k]);
+                let target = if track { need[k] } else { r_j.max(need[k]) };
                 let (mut seg, mut near, mut acc) = (arm, j, 0.0f32);
                 let mut chain: Vec<SegmentId> = Vec::new();
                 loop {

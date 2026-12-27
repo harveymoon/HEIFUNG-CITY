@@ -249,32 +249,34 @@ pub(super) fn path_rail_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNe
 /// Where track crosses a street: planks between the rails over the
 /// carriageway, crossbuck signs and barrier posts on both sides.
 pub(super) fn level_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNetwork, node: NodeId, at: Vec2, streets: &[SegmentId], rails: &[SegmentId]) {
-    let Some(&street) = streets.first() else { return };
-    let Some(&rail) = rails.first() else { return };
-    let (sa, sb) = roads.segment_points(street);
-    let sd = (sb - sa).normalize_or_zero();
-    let s_right = Vec2::new(-sd.y, sd.x);
+    let (Some(&first), Some(&rail)) = (streets.first(), rails.first()) else { return };
     let (ra, rb) = roads.segment_points(rail);
     let rd = (ra - rb).normalize_or_zero();
-    let hw = roads.segment(street).half_width();
     // The rails laid flush into the road: a crossing panel between and
     // beside them over the carriageway, cut square to the kerb lines (the
     // planks used to float 15 cm over the asphalt and run out over the
     // pavements), and the two rails over it and across the pavements at
     // their height. The track itself stops at the back of the pavements
-    // (`railway`).
+    // (`railway`). [r47-small] On either side of the track's middle by the curb lines of the
+    // street there: one that curves has two directions at the crossing.
     let rn = Vec2::new(-rd.y, rd.x);
-    let (cu, cv) = (rd.dot(s_right), rn.dot(s_right));
-    if cu.abs() > 0.2 {
+    for sgn in [-1.0f32, 1.0] {
+        let street = streets.iter().copied().find(|&s| roads.away_dir(s, node).dot(rn) * sgn > 0.0).unwrap_or(first);
+        let s_right = roads.away_dir(street, node).perp();
+        let hw = roads.segment(street).half_width();
+        let (cu, cv) = (rd.dot(s_right), rn.dot(s_right));
+        if cu.abs() <= 0.2 {
+            continue;
+        }
         // The point on the rail's line `v` across it whose offset from the
         // street's centre line is `lat`.
         let at_lat = |lat: f32, v: f32| at + rd * ((lat - v * cv) / cu) + rn * v;
         // [r41-rail] Across both tracks of a double line.
         let offs = track_offsets(roads, rail);
         let half = RAIL_HALF_WIDTH.min(1.6) + offs.iter().fold(0.0f32, |a, o| a.max(o.abs()));
-        let panel = [at_lat(-hw, -half), at_lat(hw, -half), at_lat(hw, half), at_lat(-hw, half)];
+        let panel = [at_lat(-hw, 0.0), at_lat(hw, 0.0), at_lat(hw, half * sgn), at_lat(-hw, half * sgn)];
         g.part(Wood).ground_polygon(&panel, MARK_Y + 0.001, rgba(mul(pal.wood, 0.45)));
-        for v in offs.iter().flat_map(|o| [o - crate::buildings::parts::RAIL_OFFSET, o + crate::buildings::parts::RAIL_OFFSET]) {
+        for v in offs.iter().flat_map(|o| [o - crate::buildings::parts::RAIL_OFFSET, o + crate::buildings::parts::RAIL_OFFSET]).filter(|v| v * sgn > 0.0) {
             g.part(Metal).ground_strip(&[at_lat(-hw, v), at_lat(hw, v)], 0.08, MARK_Y + 0.006, rgba(mul(pal.steel, 0.75)));
             for side in [-1.0f32, 1.0] {
                 g.part(Metal).ground_strip(&[at_lat(side * hw, v), at_lat(side * (hw + SIDEWALK), v)], 0.08, KERB_H - 0.004, rgba(mul(pal.steel, 0.75)));
@@ -289,7 +291,7 @@ pub(super) fn level_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNetwor
             let h = a.heading();
             let right = Vec2::new(-h.y, h.x);
             let total = (a.lanes_in + a.lanes_out) as f32;
-            let p = at + a.away * (a.stop + 1.0);
+            let p = a.middle(at, a.stop + 1.0);
             let (from, to) = (-total * 0.5 * LANE_WIDTH + a.lanes_out as f32 * LANE_WIDTH, total * 0.5 * LANE_WIDTH);
             let from = if a.lanes_out > 0 { from + 0.15 } else { from };
             g.part(Paint).ground_strip(&[p + right * from, p + right * to], 0.45, MARK_Y + 0.003, rgba(mul(pal.lane_marker, 1.0)));
@@ -619,6 +621,27 @@ mod track_end_tests {
             (s.iter().all(|x| *x >= -1e-4) || s.iter().all(|x| *x <= 1e-4)).then_some(a.y.max(b.y).max(c.y))
         });
         tops.max_by(f32::total_cmp)
+    }
+
+    /// [r47-small] On a street in a curve, too, the planks lie from curb to curb on both sides
+    /// of the track, and the stop lines across the arriving lanes. (Both were laid as if it
+    /// ran straight on: planks over the curb, and stop lines up to 2 m beside the lanes.)
+    #[test]
+    fn planks_and_stop_lines_lie_on_a_curved_street() {
+        for (slant, tracks, lanes) in [(90.0f32, 1u8, 1u8), (60.0, 2, 1), (115.0, 1, 2), (75.0, 2, 2)] {
+            let (roads, _, _) = crossing(slant, tracks, lanes, true, false);
+            let c = &nd_sim::level_crossing::find(&roads)[0];
+            let (streets, rails): (Vec<SegmentId>, Vec<SegmentId>) = roads.node(c.node).segments.iter().copied().filter(|&s| roads.segment(s).alive).partition(|&s| roads.segment(s).is_street());
+            let mut g = Geometry::default();
+            level_crossing(&mut g, &Palette::default(), &roads, c.node, c.pos, &streets, &rails);
+            let hw = c.arms[0].half_width;
+            // (The lanes end a shoulder's width short of the curbs.)
+            for (part, edge, what) in [(Wood, hw, "planks"), (Paint, hw - nd_sim::roads::SHOULDER, "stop lines")] {
+                let off: Vec<f32> = g.part(part).positions.iter().map(|p| off_street(&roads, Vec2::new(p[0], p[2]))).collect();
+                let most = off.iter().copied().fold(0.0, f32::max);
+                assert!((most - edge).abs() < 0.25, "{slant} degrees, {tracks} tracks, {lanes} lanes: {what} out to {most:.2} m from the middle of the street, not {edge}");
+            }
+        }
     }
 
     /// [r47-small] A footpath that turns on the track, and falls away from it on one side:

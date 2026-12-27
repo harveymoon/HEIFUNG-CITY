@@ -105,15 +105,9 @@ pub fn road_preview_laid(world: &World, net: &RoadNetwork, spans: &[nd_sim::brid
             out.flyovers.push(c.at);
         }
     }
-    // The road alone, as a network of its own pieces.
-    let mut mini = RoadNetwork::default();
-    for &sid in &made {
-        let s = net.segment(sid).clone();
-        let (pa, pb) = (net.node(s.a).pos, net.node(s.b).pos);
-        let (la, lb) = (net.node(s.a).level, net.node(s.b).level);
-        let (f, b) = if s.lanes_fwd + s.lanes_bwd > 0 || kind != RoadKind::Street { (s.lanes_fwd, s.lanes_bwd) } else { (lanes_fwd, lanes_bwd) };
-        mini.add_polyline_use(&[pa, pb], &[la, lb], f, b, s.kind, s.car_only);
-    }
+    // The road alone, as a network of its own pieces. ([r47-small] As they are: laid one by
+    // one again, a piece of a tight curve snapped to its own start, and was missing.)
+    let mut mini = net.alone(&made);
     // A slip road is one for what it joins: alone, a ramp onto a highway is
     // just a one-way street, and was drawn with kerbs and pavements, far
     // wider than it will be built.
@@ -415,6 +409,26 @@ mod tests {
             }
             assert!(looked > 70, "{looked}");
             assert!(off.is_empty(), "{kind:?}: {} of {looked} meters shown at another height (where, how high it is built, what is shown): {:?}", off.len(), &off[..off.len().min(5)]);
+        }
+    }
+
+    /// [r47-small] All of a curve is shown, also where it crosses a street or a track:
+    /// pieces shorter than the snap radius were missing from it.
+    #[test]
+    fn a_curve_is_shown_without_a_gap() {
+        let w = world();
+        for (across, kind) in [(0.0, RoadKind::Street), (0.0, RoadKind::Path), (nd_sim::rail::TRUNK_Y, RoadKind::Street)] {
+            for back in [0.0f32, 1.4, 2.2, 3.1] {
+                let mut pts = vec![Vec2::new(-60.0, across + 38.0), Vec2::new(-60.0, across + back)];
+                (0..8).for_each(|k| pts.push(pts[pts.len() - 1] + Vec2::from_angle((-90.0 + 12.0 * k as f32).to_radians()) * 4.2));
+                let lanes = (kind == RoadKind::Street) as u8;
+                let pv = road_preview(&w, &pts, &[], lanes, lanes, kind, &Palette::default(), &[], [0.3, 0.6, 1.0], [1.0, 0.2, 0.2], 0.5);
+                let mut tops = crate::terrain::StreetTops::default();
+                tops.add(&pv.mesh, 0.2);
+                let len = nd_sim::geom::path_length(&pts);
+                let gaps: Vec<Vec2> = (2..len as usize - 1).map(|s| nd_sim::geom::point_along(&pts, s as f32).0).filter(|&p| tops.over(p).next().is_none()).collect();
+                assert!(gaps.is_empty(), "{kind:?} across y {across}, {back} m on: nothing shown at {gaps:?}");
+            }
         }
     }
 

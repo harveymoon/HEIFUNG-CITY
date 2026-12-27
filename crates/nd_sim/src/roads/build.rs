@@ -96,24 +96,33 @@ impl RoadNetwork {
         out
     }
 
-    /// [r47-small] Which way the line runs at its point `i`, if it crosses another way within
-    /// a few meters of it.
+    /// [r47-small] Which way the line runs where it crosses another way next to its point `i`,
+    /// if that is within a few meters of it.
     fn across(line: &[LinePoint], i: usize) -> Option<Vec2> {
         /// A way crossed at 25 degrees is within the snap radius for this long, m.
         const NEAR: f32 = 12.0;
-        let near = line.iter().any(|x| x.crosses && x.at.distance(line[i].at) < NEAR);
-        near.then(|| (line[i + 1].at - line[i - 1].at).normalize_or_zero())
+        let far = |k: &usize| line[*k].at.distance(line[i].at);
+        let near = (0..line.len()).filter(|k| line[*k].crosses && far(k) < NEAR).min_by(|j, k| far(j).total_cmp(&far(k)))?;
+        Some((line[(near + 1).min(line.len() - 1)].at - line[near.saturating_sub(1)].at).normalize_or_zero())
     }
 
-    /// [r47-small] Is node `n` nothing but a point of one way, which runs across direction
-    /// `d`? Then a way in that direction crosses it where the lines cross, and is not drawn
-    /// to its points. (One nearly along it is, as ever.)
+    /// [r47-small] Which way the one way at node `n` runs, if the node is nothing but a point
+    /// of it: no junction, no end, no roundabout and no corner.
+    fn mere_point(&self, n: NodeId) -> Option<Vec2> {
+        let mut ways = self.node(n).segments.iter().copied().filter(|&s| self.segment(s).alive);
+        let (Some(a), Some(b), None) = (ways.next(), ways.next(), ways.next()) else { return None };
+        let (da, db) = (self.away_dir(a, n), self.away_dir(b, n));
+        let straight = da.dot(db) < -super::KINK.cos() && !self.segment(a).ring && !self.segment(b).ring;
+        straight.then(|| (da - db).normalize_or_zero())
+    }
+
+    /// [r47-small] Is node `n` nothing but a point of a way that runs across direction `d`?
+    /// Then a way in that direction crosses it where the lines cross, and is not drawn to
+    /// its points. (One nearly along it is, as ever.)
     fn runs_across(&self, n: NodeId, d: Vec2) -> bool {
         /// The sine of 25 degrees.
         const ALONG: f32 = 0.42;
-        let mut ways = self.node(n).segments.iter().copied().filter(|&s| self.segment(s).alive);
-        let (Some(a), Some(b), None) = (ways.next(), ways.next(), ways.next()) else { return false };
-        [a, b].iter().all(|&s| !self.segment(s).ring && self.away_dir(s, n).perp_dot(d).abs() > ALONG)
+        self.mere_point(n).is_some_and(|w| w.perp_dot(d).abs() > ALONG)
     }
 
     /// [r47-small] Node where the way being laid crosses another at `x` on its line (one of
@@ -137,16 +146,21 @@ impl RoadNetwork {
 
     /// [r47-small] Node for the crossing at `x` of piece `sid` and a way of `kind` at
     /// `level`. A junction the piece leads to within `SNAP_RADIUS` is the place (a street
-    /// drawn a step beside a junction goes through it), and so is where it ends, or a
-    /// junction of others a step away. Else no line bends: a mere point of the piece's own
-    /// way a step from the crossing slides along to it, and with none the piece is split
-    /// right there.
+    /// drawn a step beside a junction goes through it), and so is its corner, or a junction
+    /// of others a step away. Else no line bends: a mere point of the piece's own way a step
+    /// from the crossing slides along to it, and so does its end; with neither the piece is
+    /// split right there.
     fn crossing_node(&mut self, sid: SegmentId, x: Vec2, kind: RoadKind, level: f32, class: WayClass) -> NodeId {
         let s = self.segment(sid).clone();
         let rail = !Self::joins(s.kind, kind);
         let ways = |net: &Self, n: NodeId| net.node(n).segments.iter().map(|&o| net.segment(o)).filter(|o| o.alive).fold((0, false), |(k, ring), o| (k + 1, ring || o.ring));
-        // (Where a street ends beside a track, the track goes on straight.)
-        let fixed = |net: &Self, n: NodeId| matches!(ways(net, n), (3.., _) | (_, true)) || !rail && ways(net, n).0 == 1;
+        // (Past a street's corner a track goes on straight, and a street that ends right
+        // behind one keeps its end.)
+        let fixed = |net: &Self, n: NodeId| match ways(net, n) {
+            (3.., _) | (_, true) => true,
+            (2, _) => !rail && net.mere_point(n).is_none(),
+            _ => false,
+        };
         let far = |net: &Self, n: NodeId| net.node(n).pos.distance(x);
         let ends = if far(self, s.a) <= far(self, s.b) { [s.a, s.b] } else { [s.b, s.a] };
         if let Some(&n) = ends.iter().find(|&&n| far(self, n) <= SNAP_RADIUS && fixed(self, n) && self.node_accepts(n, level, class)) {
@@ -154,7 +168,8 @@ impl RoadNetwork {
         }
         let beside = self.nodes_near(x, WELD_RADIUS).into_iter().map(NodeId).filter(|&n| far(self, n) < WELD_RADIUS && fixed(self, n) && self.node_accepts(n, level, class));
         let beside = beside.min_by(|&p, &q| far(self, p).total_cmp(&far(self, q)));
-        if let (None, true) = (beside, far(self, ends[0]) <= WELD_RADIUS && ways(self, ends[0]).0 > 0) {
+        let slides = if ways(self, ends[0]).0 == 1 { !rail && far(self, ends[0]) <= SNAP_RADIUS } else { far(self, ends[0]) <= WELD_RADIUS && self.mere_point(ends[0]).is_some() };
+        if beside.is_none() && slides {
             let (a, b) = self.segment_points(sid);
             let level = self.segment_level(sid, project_on_segment(x, a, b).0);
             self.slide(ends[0], x, level);
@@ -563,6 +578,19 @@ impl RoadNetwork {
         self.nodes[a.0 as usize].segments.push(id);
         self.nodes[b.0 as usize].segments.push(id);
         id
+    }
+
+    /// [r47-small] `pieces` alone, as a network of their own (a planned road's hologram).
+    pub fn alone(&self, pieces: &[SegmentId]) -> RoadNetwork {
+        let mut net = RoadNetwork::default();
+        let mut nodes: std::collections::BTreeMap<NodeId, NodeId> = Default::default();
+        for s in pieces.iter().map(|&sid| self.segment(sid)) {
+            let [a, b] = [s.a, s.b].map(|n| *nodes.entry(n).or_insert_with(|| net.push_node(self.node(n).pos, self.node(n).level)));
+            let id = net.link(a, b, s.lanes_fwd, s.lanes_bwd, s.kind);
+            net.segments[id.0 as usize].car_only = s.car_only;
+        }
+        net.classify();
+        net
     }
 
     /// [r30-roads] Piece `sid` as it is now, in order from its `a` to its

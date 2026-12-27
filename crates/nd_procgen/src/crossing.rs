@@ -80,7 +80,7 @@ pub fn rigs(c: &LevelCrossing) -> Vec<CrossingRig> {
         let right = Vec2::new(-h.y, h.x);
         let pivot = a.pivot(c.pos);
         let post = pivot + right * if a.path { 0.45 } else { 0.75 };
-        let facing = a.away;
+        let facing = -h;
         // The driver's left is the post's `-right`.
         let lamp = |side: f32| {
             let p = post + facing * 0.16 + right * side * LAMP_SPREAD;
@@ -185,7 +185,7 @@ mod tests {
 
     fn crossing(guard: CrossingGuard, fwd: u8, bwd: u8) -> LevelCrossing {
         let hw = (fwd + bwd) as f32 * 3.5 * 0.5 + 1.5;
-        let arm = |away: Vec2, lanes_in, lanes_out| CrossingArm { segment: 0, away, lanes_in, lanes_out, half_width: hw, stop: 8.0, path: false };
+        let arm = |away: Vec2, lanes_in, lanes_out| CrossingArm { segment: 0, away, lanes_in, lanes_out, half_width: hw, stop: 8.0, line: away * 8.0, out: away, path: false };
         LevelCrossing { pos: Vec2::ZERO, rail_dir: Vec2::X, guard, arms: vec![arm(Vec2::NEG_Y, fwd, bwd), arm(Vec2::Y, bwd, fwd)], ..Default::default() }
     }
 
