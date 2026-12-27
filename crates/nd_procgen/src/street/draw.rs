@@ -1803,17 +1803,18 @@ fn arm_marks(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, m: &Mouth) {
     // the set-back, so at a sharp corner the paint and the curb cut
     // were metres apart and two arms' zebras overlapped.
     // [footbridge] None where a footbridge replaced the crosswalk:
-    // the stop line moves up to the junction's mouth.
+    // the stop line moves up to the junction's mouth, or to where the lanes
+    // end if they end before it.
     // [w1-roads] A lit off-ramp mouth is a marked crossing too.
     let marked = junction::has_crosswalk(roads, nid, sid) || junction::lit_ramp_mouth(roads, cx.net, nid, sid);
-    let stop = if marked && !crosswalk_closed(cx.inp.closed, place.mid) {
+    let (at, d) = if marked && !crosswalk_closed(cx.inp.closed, place.mid) {
         let half = nd_sim::walk::CROSSWALK_HALF;
         zebra(g, pal, place.mid - place.away * half, place.mid + place.away * half, place.away.perp(), hw, |_| false);
-        nd_sim::walk::crosswalk_setback(roads, nid, sid) + half + 0.5
+        point_along(&line, nd_sim::walk::crosswalk_setback(roads, nid, sid) + half + 0.5)
     } else {
-        m.at + 0.5
+        point_along(&junction::arm_way(roads, nid, sid), m.stop)
     };
-    let incoming = if seg.a.0 as usize == i { seg.lanes_bwd } else { seg.lanes_fwd } as f32;
+    let (incoming, outgoing) = if seg.a.0 as usize == i { (seg.lanes_bwd, seg.lanes_fwd) } else { (seg.lanes_fwd, seg.lanes_bwd) };
     // [r23-roads] (GAP-6) No line across a main road at a junction
     // without signals; a side road's give-way or stop line is drawn
     // with its sign (`road_signs`).
@@ -1822,11 +1823,12 @@ fn arm_marks(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, m: &Mouth) {
     if unsignalised && control.is_some_and(|c| c != nd_sim::traffic::Control::Open) {
         return;
     }
-    if incoming > 0.0 {
-        let w = incoming * LANE_WIDTH;
-        let (at, d) = point_along(&line, stop);
+    if incoming > 0 {
+        let w = incoming as f32 * LANE_WIDTH;
         let right = d.perp();
-        let centre = at - right * (w * 0.5);
+        // [r47-cross] Across the lanes that come in. (On a one-way street they lie in the middle,
+        // and half the line lay on the sidewalk.)
+        let centre = at - right * (outgoing as f32 * LANE_WIDTH * 0.5);
         g.part(Paint).ground_strip(&[centre - right * w * 0.5, centre + right * w * 0.5], 0.4, MARK_Y + 0.002, rgba(mul(pal.lane_marker, 1.1)));
     }
 }
