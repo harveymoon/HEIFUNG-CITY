@@ -446,6 +446,10 @@ pub struct Traffic {
     /// [r5-drive] Seconds into the current step (the player's prediction).
     #[serde(skip)]
     player_clock: f32,
+    /// [r47-small] Steps taken since the city was loaded: which one the cars'
+    /// poses show (`Car::way`).
+    #[serde(skip)]
+    pub steps: u64,
     /// [r26-lanepaths] Lane path rules a rebuild dropped because the
     /// junction changed under them: (the junction, the street, why); the
     /// world tells the player (`SimEvent::LanePathsDropped`).
@@ -633,9 +637,9 @@ impl Traffic {
             car.prev_pos = car.pos;
             car.prev_heading = car.heading;
             car.age += seconds;
-            car.drive.poses.clear();
-            car.drive.poses.push((car.pos, car.heading));
+            car.drive.sets_out((car.pos, car.heading));
         }
+        self.steps += 1;
         let mut arrived = Vec::new();
         self.player_clock = 0.0;
         let mut demand = Vec::new();

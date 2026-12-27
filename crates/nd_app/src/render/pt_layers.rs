@@ -310,7 +310,7 @@ fn movers(w: &World, f: f32) -> Vec<(u64, Mover, Vec3)> {
         out.push((key_hash(2, id), Mover::Walker, Vec3::new(p.x, w.surface_height(p) + 0.6, p.y)));
     }
     for (id, b) in w.bots.bots.iter() {
-        let p = if b.prev_pos.distance(b.pos) < 30.0 { b.prev_pos.lerp(b.pos, f) } else { b.pos };
+        let p = b.drawn_at(f).0;
         out.push((key_hash(3, id), Mover::Bot, Vec3::new(p.x, w.surface_height(p) + 0.5, p.y)));
     }
     if out.len() > TRAIL_MOVERS {

@@ -4,7 +4,7 @@
 
 use super::close_cars::{Aboard, CloseUp, Driven, Part};
 use super::switch_lamps::{LampKind, LampOf, SwitchLamp};
-use super::vehicle_pose::LOCK;
+use super::vehicle_pose::{Follow, LOCK, Rig, Way};
 use super::*;
 
 // ── vehicles: generated per variant (`nd_procgen::vehicles`) ─────────────────
@@ -296,35 +296,50 @@ pub(super) struct VehicleRender {
     /// [r31-vehicles] (PT31-4) Each road vehicle's steering-model pose
     /// (`vehicle_pose`), and the trailer body and lamps of the articulated
     /// ones.
-    pub(super) poses: HashMap<CarId, super::vehicle_pose::Follow>,
+    pub(super) poses: HashMap<CarId, Follow>,
     pub(super) trailers: HashMap<CarId, [Entity; 2]>,
     /// Each road vehicle's gear, and whether it is a bike (it leans).
     pub(super) gears: HashMap<CarId, (nd_procgen::vehicles::Gear, bool)>,
 }
 
-/// [r25-flagsb] One vehicle on its way in at a gate: its drawn parts, the
-/// way from the kerb onto the lot, and when it set off.
+/// [r25-flagsb] One vehicle on its way in at a gate: its drawn parts and its
+/// trailer's, how it lies, and the way its nose takes from the curb onto the lot.
 pub(super) struct DrivingIn {
     ents: Vec<Entity>,
-    from: Vec2,
-    to: Vec2,
-    heading: f32,
-    started: std::time::Instant,
-    secs: f32,
-    /// [r31-fix] Its trailer's entities and the hitch angle it turned in
-    /// with: the trailer straightens out behind it over the drive in.
     trailer: Vec<Entity>,
-    hitch: f32,
+    body: Follow,
+    rig: Rig,
+    way: TurnIn,
+    /// How far along it is (0 to 1), and how long all of it takes (s).
+    gone: f32,
+    secs: f32,
 }
 
-/// [r25-flagsb] Where a vehicle turning in at a gate is `x` (0 to 1) of the
-/// way: it swings toward the gate over the first part and runs straight in.
-pub(super) fn drive_in_pose(from: Vec2, to: Vec2, heading: f32, x: f32) -> (Vec2, f32) {
-    let x = x.clamp(0.0, 1.0);
-    let ease = x * x * (3.0 - 2.0 * x);
-    let d = to - from;
-    let aim = if d.length_squared() > 0.01 { d.y.atan2(d.x) } else { heading };
-    (from.lerp(to, ease), lerp_angle(heading, aim, (x / 0.45).min(1.0)))
+/// [r25-flagsb] The way in at a gate from `from`, facing `heading`, to `to`. [r47-small]
+/// It curves in there as one steers, and the body follows it as on the road (it slid over
+/// to the lot in a straight line, still turning on the way).
+#[derive(Clone, Copy)]
+pub(super) struct TurnIn {
+    from: Vec2,
+    /// Straight on from there to where the way across to the lot begins.
+    corner: Vec2,
+    to: Vec2,
+}
+
+impl TurnIn {
+    pub(super) fn new(from: Vec2, heading: f32, to: Vec2) -> Self {
+        let ahead = Vec2::from_angle(heading);
+        TurnIn { from, corner: from + ahead * (to - from).dot(ahead).max(3.0), to }
+    }
+
+    /// Its nose `x` (0 to 1) of the time in, and the way it goes there.
+    pub(super) fn at(&self, x: f32) -> (Vec2, f32) {
+        let x = x.clamp(0.0, 1.0);
+        let x = x * x * (3.0 - 2.0 * x);
+        let (a, b) = (self.from.lerp(self.corner, x), self.corner.lerp(self.to, x));
+        let d = b - a;
+        (a.lerp(b, x), d.y.atan2(d.x))
+    }
 }
 
 impl VehicleRender {
@@ -741,10 +756,11 @@ pub(super) fn sync_cars(
                 let secs = ((d.from.distance(d.to) + d.length * 0.5) / 4.0).clamp(1.5, 8.0);
                 // [r31-fix] From where the steering model last drew it (no
                 // jump), its trailer still at its hitch angle.
-                let pose = vr.poses.remove(&id);
-                let (from, heading, hitch) = pose.map_or((d.from, d.heading, 0.0), |p| (p.centre, p.heading, p.hitch));
+                let (gear, bike) = vr.gears.get(&id).copied().unwrap_or_default();
+                let rig = Rig { gear, nose: d.length * 0.5, v: 0.0, bike };
+                let body = vr.poses.remove(&id).unwrap_or_else(|| Follow::straight(d.from, d.heading, &rig));
                 let trailer = vr.trailers.remove(&id).map_or(Vec::new(), |t| t.to_vec());
-                vr.driving_in.push(DrivingIn { ents: ents.to_vec(), from, to: d.to, heading, started: std::time::Instant::now(), secs, trailer, hitch });
+                vr.driving_in.push(DrivingIn { ents: ents.to_vec(), trailer, way: TurnIn::new(body.nose, body.facing, d.to), body: body.starts_anew(), rig, gone: 0.0, secs });
                 continue;
             }
             for e in ents {
@@ -753,27 +769,28 @@ pub(super) fn sync_cars(
         }
     }
     let mut still_in = Vec::new();
-    for d in std::mem::take(&mut vr.driving_in) {
-        let x = d.started.elapsed().as_secs_f32() / d.secs;
-        if x >= 1.0 {
+    // (On the city's clock: they stand while it does.)
+    let passed = if sim.paused { 0.0 } else { dt * sim.speed() * sim.world.config.traffic_seconds_per_tick };
+    for mut d in std::mem::take(&mut vr.driving_in) {
+        d.gone += passed / d.secs;
+        if d.gone >= 1.0 {
             for e in d.ents {
                 commands.entity(e).despawn();
             }
             continue;
         }
-        let (p, heading) = drive_in_pose(d.from, d.to, d.heading, x);
+        let (way, legs) = (d.way, d.secs * 2.0);
+        d.body = Follow::along(Some(&d.body), &Way { step: 0, behind: 0.0, legs, now: d.gone * legs, at: |x| way.at(x / legs) }, &d.rig, dt);
         for e in &d.ents {
             if let Ok((mut tf, _)) = q.get_mut(*e) {
-                tf.translation.x = p.x;
-                tf.translation.z = p.y;
-                tf.rotation = Quat::from_rotation_y(-heading);
+                tf.translation.x = d.body.centre.x;
+                tf.translation.z = d.body.centre.y;
+                tf.rotation = Quat::from_rotation_y(-d.body.heading);
             }
         }
-        // [r31-fix] The trailer straightens over the first part of the way.
-        let k = 1.0 - (x / 0.6).min(1.0);
         for e in &d.trailer {
             if let Ok((mut tf, t)) = trailer_q.get_mut(*e) {
-                *tf = hitch_transform(t.pivot, d.hitch * k * k);
+                *tf = hitch_transform(t.pivot, d.body.hitch);
             }
         }
         still_in.push(d);
@@ -800,7 +817,6 @@ pub(super) fn sync_cars(
     let mut quay_hold: Vec<(CarId, f32)> = Vec::new();
     for (id, ents) in state.cars.iter() {
         let Some(car) = traffic.cars.get(*id) else { continue };
-        // [driving] Along the substep poses, not a chord across the turn.
         let (mut pos, mut heading) = car.body_pose_at(f);
         // Lifted when selected, whether through its driver or, for a bus or
         // truck with nobody to inspect, as the vehicle itself, or as its unit.
@@ -846,16 +862,15 @@ pub(super) fn sync_cars(
             }
         }
         // [r31-vehicles] (PT31-4) On the road (not in a bay, at the quay
-        // or in a show): posed by the steering model, the rear axle
-        // following the front through the turn.
+        // or in a show): posed by the steering model, its body following its
+        // nose along the way it has driven.
         let mut lean = 0.0;
         let road = !car.bay && !vr.quay_bays.contains_key(id) && car.drive.stunt.is_none();
         match (road, vr.gears.get(id).copied()) {
             (true, Some((gear, bike))) => {
-                let mut fl = super::vehicle_pose::Follow::step(vr.poses.get(id), pos, heading, &gear, car.v, bike, dt);
-                if car.entering && !sim.paused {
-                    fl.settle(heading, &gear, dt * crate::sim::SPEEDS[sim.speed_index].1);
-                }
+                let (behind, legs) = car.way();
+                let way = Way { step: traffic.steps, behind, legs, now: f * legs, at: |x| car.pose_on(x) };
+                let fl = Follow::along(vr.poses.get(id), &way, &Rig { gear, nose: car.length() * 0.5, v: car.v, bike }, dt);
                 pos = fl.centre;
                 heading = fl.heading;
                 lean = fl.lean;
@@ -925,7 +940,7 @@ pub(super) fn sync_cars(
         let ids: Vec<CarId> = vr.trails.keys().copied().collect();
         for id in ids {
             let Some(car) = traffic.cars.get(id) else { continue };
-            let (pos, heading) = car.body_pose_at(f);
+            let (pos, heading) = vr.poses.get(&id).map_or_else(|| car.body_pose_at(f), |p| (p.centre, p.heading));
             let tail = pos - SVec2::new(heading.cos(), heading.sin()) * 1.4;
             // [r16-ground] At the car's own road (under a viaduct, not its deck).
             let p = Vec3::new(tail.x, 0.05 + w.car_height_at(car, tail), tail.y);
@@ -950,13 +965,14 @@ pub(super) fn sync_cars(
 
 /// A watchdog for the moving cars: every few seconds, every car on the road
 /// must have a body entity, visible, holding a loaded, non-empty mesh,
-/// within a few meters of the car.
+/// within a few meters of the car and facing the way it drives.
 /// Anything else is logged with an example, since a car without a body is
 /// otherwise only noticed by eye.
 #[allow(clippy::type_complexity)]
 pub(super) fn check_car_bodies(
     sim: Res<Sim>,
     state: Res<RenderState>,
+    vr: Res<VehicleRender>,
     meshes: Res<Assets<Mesh>>,
     time: Res<Time>,
     mut next: Local<f32>,
@@ -968,7 +984,7 @@ pub(super) fn check_car_bodies(
     }
     *next = now + 5.0;
     let w = &sim.world;
-    let (mut missing, mut hidden, mut no_mesh, mut far) = (0, 0, 0, 0);
+    let (mut missing, mut hidden, mut no_mesh, mut far, mut askew) = (0, 0, 0, 0, 0);
     let mut example = None;
     for (id, car) in w.traffic.cars.iter() {
         let Some(ents) = state.cars.get(&id) else { continue };
@@ -985,10 +1001,14 @@ pub(super) fn check_car_bodies(
                 // that was "1 away from their car" every 5 s.
                 let p = sim.bay_pose(id).map_or_else(|| car.body_pose_at(sim.frac()).0, |b| b.0);
                 let f = SVec2::new(tf.translation.x, tf.translation.z).distance(p) > 20.0;
+                // [r47-small] (Harvey: "looked like they were moving sideways".)
+                let ahead = tf.rotation * Vec3::X;
+                let a = vr.poses.get(&id).is_some_and(|d| SVec2::from_angle(d.facing).dot(SVec2::new(ahead.x, ahead.z)) < 0.0);
                 hidden += h as usize;
                 no_mesh += m as usize;
                 far += f as usize;
-                h || m || f
+                askew += a as usize;
+                h || m || f || a
             }
         };
         if bad && example.is_none() {
@@ -996,7 +1016,7 @@ pub(super) fn check_car_bodies(
         }
     }
     if let Some(id) = example {
-        warn!("car bodies: {missing} missing, {hidden} hidden, {no_mesh} without a mesh, {far} away from their car, of {} on the road (e.g. {id:?})", w.traffic.cars.len());
+        warn!("car bodies: {missing} missing, {hidden} hidden, {no_mesh} without a mesh, {far} away from their car, {askew} sideways or tail first, of {} on the road (e.g. {id:?})", w.traffic.cars.len());
     }
 }
 
@@ -1082,8 +1102,7 @@ pub(super) fn sync_bots(
     let f = sim.frac();
     for (id, ents) in vr.bots.iter() {
         let Some(bot) = w.bots.bots.get(*id) else { continue };
-        let pos = if bot.prev_pos.distance(bot.pos) < 30.0 { bot.prev_pos.lerp(bot.pos, f) } else { bot.pos };
-        let heading = lerp_angle(bot.prev_heading, bot.heading, f);
+        let (pos, heading) = bot.drawn_at(f);
         for e in ents {
             if let Ok(mut tf) = q.get_mut(*e) {
                 tf.translation = Vec3::new(pos.x, 0.16, pos.y);
@@ -1290,6 +1309,28 @@ mod wheel_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [r47-small] One that turns in at a gate drives there: its body goes the way it
+    /// points, as far as a wheel turns, from the curb to the lot.
+    #[test]
+    fn one_turning_in_at_a_gate_goes_where_it_points() {
+        let gear = nd_procgen::vehicles::vehicle_mesh_with(&nd_sim::VehicleModel::default(), &nd_procgen::Palette::default()).gear;
+        let rig = Rig { gear, nose: 2.2, v: 0.0, bike: false };
+        for (to, secs) in [(Vec2::new(4.0, 10.0), 3.0f32), (Vec2::new(14.0, 14.0), 5.0), (Vec2::new(-6.0, 18.0), 5.0), (Vec2::new(9.0, -12.0), 4.0)] {
+            let (way, legs) = (TurnIn::new(Vec2::ZERO, 0.0, to), secs * 2.0);
+            let mut body = Follow::straight(Vec2::ZERO, 0.0, &rig).starts_anew();
+            for k in 1..=(secs * 60.0) as usize {
+                let was = body;
+                body = Follow::along(Some(&was), &Way { step: 0, behind: 0.0, legs, now: k as f32 / (secs * 60.0) * legs, at: |x| way.at(x / legs) }, &rig, 1.0 / 60.0);
+                let went = body.centre - was.centre;
+                if went.length() > 0.01 {
+                    let off = went.angle_to(Vec2::from_angle(body.heading)).abs().to_degrees();
+                    assert!(off < 40.0, "to {to}, frame {k}: it slides {off:.0} degrees off the way it points");
+                }
+            }
+            assert!(body.nose.distance(to) < 0.1, "to {to}: it ends at {}", body.nose);
+        }
+    }
 
     /// [r45-cars] While the sim runs on its thread a variant the city has
     /// not driven before is built beside the frame, once, and is whole when

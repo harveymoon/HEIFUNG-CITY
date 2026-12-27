@@ -269,7 +269,7 @@ impl RoadCar {
 
 /// `f` (0..1) of the way along `way` (points, each with the leg that leads
 /// to it), facing along it; `still` when it goes nowhere.
-fn along(way: &[(SVec2, usize)], f: f32, still: f32) -> DrawnAt {
+pub(crate) fn along(way: &[(SVec2, usize)], f: f32, still: f32) -> DrawnAt {
     let total: f32 = way.windows(2).map(|w| w[0].0.distance(w[1].0)).sum();
     let s = total * f.clamp(0.0, 1.0);
     let (pos, leg) = point_at(way, s);

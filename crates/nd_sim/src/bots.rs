@@ -44,9 +44,11 @@ pub struct DeliveryBot {
     pub home: BuildingId,
     pub resource: Resource,
     pub pos: Vec2,
-    pub prev_pos: Vec2,
     pub heading: f32,
-    pub prev_heading: f32,
+    /// [r47-small] The way it went in the last step, around every corner (the picture's:
+    /// [`DeliveryBot::drawn_at`]).
+    #[serde(skip)]
+    pub way: Vec<Vec2>,
     pub path: Vec<Vec2>,
     pub idx: usize,
     /// Delivered; heading back to the shop.
@@ -67,6 +69,17 @@ pub struct DeliveryBot {
 }
 
 impl DeliveryBot {
+    /// Where it is drawn `f` (0..1) of the way through the last step, and the way it faces:
+    /// along the way it went. ([r47-small] It cut its corners, turning toward the next
+    /// street over all of a step, some six meters, wherever in it the corner was.)
+    pub fn drawn_at(&self, f: f32) -> (Vec2, f32) {
+        if self.way.len() < 2 {
+            return (self.pos, self.heading);
+        }
+        let d = crate::rider_pose::along(&self.way.iter().map(|&p| (p, 0)).collect::<Vec<_>>(), f, self.heading);
+        (d.pos, d.heading)
+    }
+
     /// Where it is heading now: the customer's door, or back to the shop.
     pub fn destination(&self) -> BuildingId {
         if self.returning {
@@ -235,7 +248,7 @@ impl World {
                 path.push(door);
                 let start = path[0];
                 let serial = self.bots.next_serial(shop);
-                self.bots.bots.insert(DeliveryBot { shop, home, resource, pos: start, prev_pos: start, heading: 0.0, prev_heading: 0.0, path, idx: 0, returning: false, age: 0, serial, amount, household: Some(hh) });
+                self.bots.bots.insert(DeliveryBot { shop, home, resource, pos: start, heading: 0.0, way: Vec::new(), path, idx: 0, returning: false, age: 0, serial, amount, household: Some(hh) });
             } else {
                 if vans >= MAX_VANS {
                     continue;
@@ -301,8 +314,8 @@ impl World {
         let step = self.config.metres_per_tick(BOT_MPS);
         let mut done = Vec::new();
         for (id, bot) in self.bots.bots.iter_mut() {
-            bot.prev_pos = bot.pos;
-            bot.prev_heading = bot.heading;
+            bot.way.clear();
+            bot.way.push(bot.pos);
             bot.age += 1;
             let mut left = step;
             while left > 0.0 && bot.idx < bot.path.len() {
@@ -320,6 +333,7 @@ impl World {
                     bot.pos += d / len * left;
                     left = 0.0;
                 }
+                bot.way.push(bot.pos);
             }
             if bot.idx >= bot.path.len() {
                 if bot.returning {

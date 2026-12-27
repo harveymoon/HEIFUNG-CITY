@@ -301,11 +301,17 @@ impl Traffic {
             return None;
         }
         let out = self.pull_out(id);
-        let c = &mut self.cars[id];
         if before.is_none() && kerb {
             // Seen from now on, at the curb or pulling away from it.
+            let (p, d) = self.net.lanes[lane as usize].point_at(self.cars[id].s);
+            let c = &mut self.cars[id];
             c.inside = false;
             c.settle_at_curb();
+            // [r47-small] It is there when it comes into sight: it does not slide
+            // over from the middle of the lane, where it was kept behind its gate.
+            (c.pos, c.heading) = (p + d.perp() * AT_CURB, d.y.atan2(d.x));
+            (c.prev_pos, c.prev_heading) = (c.pos, c.heading);
+            (c.drive.wake, c.drive.poses) = (0, Vec::new());
             let at = AtKerb { tail: c.s - c.length(), front: c.s, id, leaving: true };
             line.entry(lane).or_default().push(at);
         }

@@ -380,7 +380,7 @@ fn pick_any(sim: &Sim, p: SVec2, ray: Option<(Vec3, Vec3)>, depth: Depth, reach:
         .bots
         .bots
         .iter()
-        .map(|(id, b)| ((if b.prev_pos.distance(b.pos) < 30.0 { b.prev_pos.lerp(b.pos, f) } else { b.pos }).distance(p), id))
+        .map(|(id, b)| (b.drawn_at(f).0.distance(p), id))
         .filter(|(d, _)| reach.small && *d < 2.0)
         .min_by(|a, b| a.0.total_cmp(&b.0));
     if let Some((db, id)) = bot {

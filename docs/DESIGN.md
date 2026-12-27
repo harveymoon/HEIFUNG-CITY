@@ -2085,7 +2085,10 @@ Citizens are rendered from their simulated positions every frame.
   the same strip of land) [r41-rail]. A trunk line, double track in a new city, crosses the map 480 m south
   of the center from the start, edge to edge and on out of sight; the player lays branches off it with the
   Road tool's Rail preset. Track ends snap only to track and road ends never snap to track; a track
-  crossing a street shares a node, which renders as a level crossing. Track cuts a
+  crossing a street shares a node, which renders as a level crossing: right where the two lines
+  cross, and neither bends for it (`RoadNetwork::line_with_crossings`). Cars stop clear of the track
+  however the street curves up to it (`level_crossing::stop_place`), with the stop line, posts and
+  barriers along the curve. Track cuts a
   corridor out of parcels but never fronts them, carries no lanes or pavements, and
   walkers' and drivers' searches ignore it. Stations and freight yards are pieces
   (`rail::Facility`), as in Cities Skylines: a footprint with a stretch of track along

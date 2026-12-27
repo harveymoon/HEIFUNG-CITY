@@ -219,14 +219,30 @@ impl Car {
     /// substep instead, with a cubic tangent to the car's heading between
     /// them, so a car turning at a junction is drawn on its arc.
     pub fn pose_at(&self, f: f32) -> (Vec2, f32) {
-        let poses = &self.drive.poses;
+        self.pose_on(f.clamp(0.0, 1.0) * self.way().1)
+    }
+
+    /// [r47-small] How much is known of the way it has driven, counted in moments
+    /// written down (`DriveState::poses`): so many before the last step, so many in it.
+    pub fn way(&self) -> (f32, f32) {
+        let (n, wake) = (self.drive.poses.len(), self.drive.wake);
+        if n < wake + 2 { (0.0, 1.0) } else { (wake as f32, (n - 1 - wake) as f32) }
+    }
+
+    /// Where its nose was and which way it faced `x` moments into the last step
+    /// (negative: before it).
+    pub fn pose_on(&self, x: f32) -> (Vec2, f32) {
+        let (poses, wake) = (&self.drive.poses, self.drive.wake);
         let n = poses.len();
-        if n < 2 {
-            return (self.prev_pos.lerp(self.pos, f), lerp_angle(self.prev_heading, self.heading, f));
+        if n < wake + 2 {
+            return (self.prev_pos.lerp(self.pos, x), lerp_angle(self.prev_heading, self.heading, x));
         }
-        let x = f.clamp(0.0, 1.0) * (n - 1) as f32;
+        let x = (x + wake as f32).clamp(0.0, (n - 1) as f32);
         let k = (x.floor() as usize).min(n - 2);
         let t = x - k as f32;
+        if t == 0.0 {
+            return poses[k];
+        }
         let ((p0, h0), (p1, h1)) = (poses[k], poses[k + 1]);
         let d = p0.distance(p1);
         let heading = lerp_angle(h0, h1, t);

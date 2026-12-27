@@ -240,9 +240,13 @@ pub struct DriveState {
     pub lane: Option<LaneId>,
     pub on_lane: f32,
     /// Poses at the end of every physics substep of the last tick, the
-    /// tick's start first, for drawing the car along its real path.
+    /// tick's start first, for drawing the car along its real path. [r47-small]
+    /// Before them the last `wake` ones of the way that led there: a body swings
+    /// around a corner behind its nose, from one step into the next.
     #[serde(skip)]
     pub poses: Vec<(Vec2, f32)>,
+    #[serde(skip)]
+    pub wake: usize,
     /// [rage] The drive under way: the tick it set off and the minutes the
     /// route should have taken, judged at departure (0: not timed yet;
     /// `World::step_rage` times every car the tick after it appears).
@@ -295,6 +299,27 @@ pub struct DriveState {
     /// [r23-roads] (GAP-6) The road lane at whose end the car last stood
     /// still: a stop sign there has been obeyed.
     pub stopped_at: Option<LaneId>,
+}
+
+/// [r47-small] How many poses of its way so far a vehicle keeps as a step begins:
+/// eight seconds of it, and the longest trailer lies straight behind that.
+const WAKE: usize = 16;
+
+impl DriveState {
+    /// [r47-small] A step begins, with the car at `here`.
+    pub(super) fn sets_out(&mut self, here: (Vec2, f32)) {
+        // Where its way so far has led it; or something has moved it.
+        let goes_on = self.stunt.is_none() && self.poses.pop().is_some_and(|last| last.0.distance(here.0) < 0.1);
+        let past = if goes_on { self.poses.len().saturating_sub(WAKE) } else { self.poses.len() };
+        self.poses.drain(..past);
+        self.wake = self.poses.len();
+        self.poses.push(here);
+    }
+
+    /// The poses of the last step, its start first.
+    pub fn last_step(&self) -> &[(Vec2, f32)] {
+        &self.poses[self.wake.min(self.poses.len())..]
+    }
 }
 
 /// [rage] How angry (`0..1`) a driver gets `elapsed` minutes into a drive

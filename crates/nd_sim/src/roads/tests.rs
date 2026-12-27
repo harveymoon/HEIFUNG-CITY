@@ -217,7 +217,9 @@ fn ways_cross_where_their_lines_do() {
                     assert!(n != x || own.len() == 2, "{what}: {w:?} has {} pieces at the crossing", own.len());
                     if let [s, t] = own[..] {
                         let turn = (-net.away_dir(s, n).dot(net.away_dir(t, n))).clamp(-1.0, 1.0).acos().to_degrees();
-                        assert!(turn < w.2.abs() + 6.0, "{what}: {w:?} turns by {turn:.0} degrees at {:?}", net.node(n).pos);
+                        // (A footpath loses the points nearest to the crossing: its bend is shared out
+                        // over fewer.)
+                        assert!(turn < w.2.abs() + if w.0 == Path { 11.0 } else { 6.0 }, "{what}: {w:?} turns by {turn:.0} degrees at {:?}", net.node(n).pos);
                     }
                 }
                 for p in l {

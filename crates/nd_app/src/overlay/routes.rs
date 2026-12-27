@@ -118,7 +118,7 @@ pub fn bus_lines(gizmos: &mut Gizmos, tools: &ToolState, cursor: &Cursor, sim: &
                 let f = sim.frac();
                 let bright = Color::linear_rgb(c[0] * (1.6 + pulse), c[1] * (1.6 + pulse), c[2] * (1.6 + pulse));
                 for car in sim.world.traffic.cars.values().filter(|car| car.bus.as_ref().is_some_and(|b| b.route == id)) {
-                    let p = car.prev_pos.lerp(car.pos, f);
+                    let p = car.pose_at(f).0;
                     let at = Vec3::new(p.x, sim.world.car_height(car) + 0.3, p.y);
                     gizmos.circle(flat_at(at), 7.0 + 1.5 * pulse, bright);
                     gizmos.line(at + Vec3::Y * 4.0, at + Vec3::Y * 16.0, bright);

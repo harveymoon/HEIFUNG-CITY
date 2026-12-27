@@ -8,6 +8,9 @@ impl Traffic {
     /// drawing (`Car::pose_at`).
     pub(super) fn place_cars(&mut self, dt: f32) {
         for car in self.cars.values_mut() {
+            if car.drive.poses.is_empty() {
+                car.drive.poses.push((car.pos, car.heading));
+            }
             if let Some(mut st) = car.drive.stunt.filter(|s| matches!(s.kind, StuntKind::Manoeuvre { .. })) {
                 // [scene] A slow move at work, along its waypoints.
                 let (pos, heading, v) = scene::step_manoeuvre(&mut st, &mut car.drive.path, car.pos, car.heading, dt);

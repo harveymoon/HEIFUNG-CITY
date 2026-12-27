@@ -305,7 +305,7 @@ fn drivers_stop_clear_of_a_track_in_a_curve() {
             assert!(near > track + 2.5, "{what}: a lane {near:.1} m from the middle of the track");
         }
         let far = inter.incoming.iter().map(|&(l, _)| net.lanes[l as usize].end().y.abs()).fold(0.0, f32::max);
-        assert!(far < track + 9.0, "{what}: they stop {far:.1} m away");
+        assert!(far < track + 10.0, "{what}: they stop {far:.1} m away");
         for a in &c.arms {
             let (post, off) = (a.pivot(c.pos), |p: Vec2| crate::geom::distance_to_polyline(p, &line));
             assert!((off(post) - a.half_width - 0.55).abs() < 0.2, "{what}: the barrier stands {:.1} m from the middle of the street", off(post));

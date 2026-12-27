@@ -149,7 +149,8 @@ impl RoadNetwork {
     /// drawn a step beside a junction goes through it), and so is its corner, or a junction
     /// of others a step away. Else no line bends: a mere point of the piece's own way a step
     /// from the crossing slides along to it, and so does its end; with neither the piece is
-    /// split right there.
+    /// split right there. It lies at the height of the way that was there first, or of the
+    /// track (which can't follow a road down its ramp).
     fn crossing_node(&mut self, sid: SegmentId, x: Vec2, kind: RoadKind, level: f32, class: WayClass) -> NodeId {
         let s = self.segment(sid).clone();
         let rail = !Self::joins(s.kind, kind);
@@ -169,9 +170,13 @@ impl RoadNetwork {
         let beside = self.nodes_near(x, WELD_RADIUS).into_iter().map(NodeId).filter(|&n| far(self, n) < WELD_RADIUS && fixed(self, n) && self.node_accepts(n, level, class));
         let beside = beside.min_by(|&p, &q| far(self, p).total_cmp(&far(self, q)));
         let slides = if ways(self, ends[0]).0 == 1 { !rail && far(self, ends[0]) <= SNAP_RADIUS } else { far(self, ends[0]) <= WELD_RADIUS && self.mere_point(ends[0]).is_some() };
-        if beside.is_none() && slides {
+        let level = if rail && kind == RoadKind::Rail {
+            level
+        } else {
             let (a, b) = self.segment_points(sid);
-            let level = self.segment_level(sid, project_on_segment(x, a, b).0);
+            self.segment_level(sid, project_on_segment(x, a, b).0)
+        };
+        if beside.is_none() && slides {
             self.slide(ends[0], x, level);
             return ends[0];
         }

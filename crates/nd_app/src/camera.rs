@@ -544,8 +544,8 @@ fn subject(sim: &Sim, sel: Selection) -> Option<Placed> {
         // [K34] Stood on the box's roof; not chased.
         Selection::Box(id) => crate::box_select::pose(sim, id).map(|(p, h, _)| at(Vec2::new(p.x, p.z), Some(h), p.y + nd_procgen::CONTAINER_H, EYE_HEIGHT, None)),
         Selection::Bot(id) => w.bots.bots.get(id).map(|b| {
-            let p = if b.prev_pos.distance(b.pos) < 30.0 { b.prev_pos.lerp(b.pos, f) } else { b.pos };
-            at(p, Some(lerp_angle(b.prev_heading, b.heading, f)), ground(p), 0.75, Some(SubjectKind::Bot))
+            let (p, heading) = b.drawn_at(f);
+            at(p, Some(heading), ground(p), 0.75, Some(SubjectKind::Bot))
         }),
         Selection::Citizen(id) => {
             let c = w.citizens.get(id)?;
