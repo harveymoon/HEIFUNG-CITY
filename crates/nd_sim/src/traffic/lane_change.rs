@@ -147,6 +147,12 @@ impl Traffic {
         Some(acc)
     }
 
+    /// [r46-bends] Is there room between `leader` and `follower` (`neighbours_at`) for one who
+    /// has waited so long that it goes: `least` meters to each, and whoever comes can still stop?
+    pub(super) fn room_to_commit(&self, (leader, follower): (Option<(CarId, f32)>, Option<(CarId, f32)>), least: f32) -> bool {
+        leader.is_none_or(|(_, gap)| gap >= least) && follower.is_none_or(|(f, gap)| gap >= least && self.cars[f].v.powi(2) <= 2.0 * LC_FORCED_BRAKE * gap)
+    }
+
     /// Move a car into the lane beside it, on its route's next step or on a
     /// new route that starts there.
     pub(super) fn change_lane(&mut self, id: CarId, target: LaneId, new_route: Option<Vec<LaneId>>) {
@@ -278,7 +284,11 @@ impl Traffic {
                 }
                 let c = &self.cars[id];
                 let forced = lane.length - c.s < 8.0 && c.v < 1.0;
-                if self.change_ok(id, target, if forced { LC_FORCED_BRAKE.max(safe_brake) } else { safe_brake }).is_some() {
+                // [r46-bends] One who has stood there long enough to be let in goes as from the
+                // curb (`pull_out`). (Beside a stream at full speed nobody ever leaves so much room
+                // that no one has to brake hard: they stood there for minutes.)
+                let commits = || forced && c.stuck_at(Rung::LetIn) && self.room_to_commit(self.neighbours_at(target, c.s.min(self.net.lanes[target as usize].length), c.length(), id), IDM_MIN_GAP * 0.5);
+                if self.change_ok(id, target, if forced { LC_FORCED_BRAKE.max(safe_brake) } else { safe_brake }).is_some() || commits() {
                     self.change_lane(id, target, None);
                 } else if forced && c.stuck_at(Rung::Swap) {
                     self.swap_lanes(id, target);

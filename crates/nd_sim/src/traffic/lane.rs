@@ -77,9 +77,10 @@ pub struct Lane {
     /// [r2-traffic] A connector round a dead end's turning circle.
     pub turnaround: bool,
     /// [r46-bends] A connector where the street just runs on, lane into lane: a bend, or two
-    /// of its pieces end to end, and no other way there. Nobody keeps it clear as one does a
-    /// junction: one drives up to whoever is ahead. (Cars stopped at every joint of a curve
-    /// until the piece after it was free, and a fifth fewer came around it.)
+    /// of its pieces end to end, and no other way there (nor a roundabout's ring). Nobody
+    /// keeps it clear as one does a junction: one drives up to whoever is ahead. (Cars stopped
+    /// at every joint of a curve until the piece after it was free, and a fifth fewer came
+    /// around it.)
     pub joint: bool,
     /// [r34-offroad] A lane of a gravel road or dirt track: only off-road
     /// capable vehicles route along it, others only to or from a place on

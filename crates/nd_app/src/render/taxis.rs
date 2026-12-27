@@ -79,13 +79,14 @@ pub(super) fn sync_taxis(mut commands: Commands, sim: Res<Sim>, assets: Res<Game
         }
         let v = vr.variant(&mut meshes, &model, &assets.palette);
         let pose = Transform::from_translation(Vec3::new(p.x, 0.05, p.y)).with_rotation(Quat::from_rotation_y(-heading));
-        let body = v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, ParkedCabTag, Grounded, super::close_cars::Number::of_cab(id)));
+        let curb = super::lift::AtCurb(w.taxis.cabs.get(id).and_then(|c| c.place.at_curb()).map(|(street, ..)| street));
+        let body = v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, ParkedCabTag, Grounded, curb, super::close_cars::Number::of_cab(id)));
         v.spawn_lamps(&mut commands, mats.glow(), body, LampOf::Cab(id));
         // [r45-cars] Its driver waits for a fare at the wheel.
         if waits {
             commands.entity(body).insert(Aboard::Plain { people: 1, seed: slotmap::Key::data(&id).as_ffi() });
         }
-        let lights = v.spawn_lights(&mut commands, mats.glow(), (pose, NotShadowCaster, NotShadowReceiver, ParkedCabTag, Grounded));
+        let lights = v.spawn_lights(&mut commands, mats.glow(), (pose, NotShadowCaster, NotShadowReceiver, ParkedCabTag, Grounded, curb));
         tr.cabs.insert(id, (at, [body, lights]));
     }
     let gone: Vec<nd_sim::taxi::CabId> = tr.cabs.keys().copied().filter(|id| !seen.contains(id)).collect();

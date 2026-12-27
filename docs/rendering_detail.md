@@ -585,7 +585,10 @@ unless whoever hangs it keeps a list and takes it down itself (`near_cars`,
   the heights under the front and the rear axle of its `Gear` give the height
   of its middle and its pitch), on the road, parked, on a unit's beat. Drawn
   level it had one end's tires 7 cm in the road on a 5 % grade. Whatever stands
-  (`Grounded`) carries its axles as `lift::OnWheels`.
+  (`Grounded`) carries its axles as `lift::OnWheels`. What is left at a curb (parked
+  cars, cabs at their ranks, food trucks) carries the street it stands on as
+  `lift::AtCurb` [r46-fix] and is as high as that: where another street crosses over
+  it, the drawn ground is the upper one's, and they stood on the bridge.
 - **Turning wheels.** A near model's road wheels are built apart from its
   body (`VehicleMesh::wheels`: each wheel's axle center, radius, whether it
   steers, and one of `wheel_meshes`, shared where alike). Vehicles on the

@@ -8,7 +8,7 @@
 
 use super::*;
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(super) struct FoodTruckTag;
 
 #[derive(Resource, Default)]
@@ -57,9 +57,10 @@ pub(super) fn sync_food_trucks(mut commands: Commands, sim: Res<Sim>, assets: Re
         let v = vr.variant(&mut meshes, &model, &assets.palette);
         let finish = vr.finish_of(model.class);
         let pose = Transform::from_translation(Vec3::new(p.x, 0.05, p.y)).with_rotation(Quat::from_rotation_y(-heading));
+        let on = (FoodTruckTag, Grounded, super::lift::AtCurb(w.food_trucks.trucks.get(id).and_then(|t| t.place.pitch()).map(|p| p.segment)));
         let mut es = vec![
-            v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, FoodTruckTag, Grounded)),
-            v.spawn_lights(&mut commands, mats.glow(), (pose, NotShadowCaster, NotShadowReceiver, FoodTruckTag, Grounded)),
+            v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, on)),
+            v.spawn_lights(&mut commands, mats.glow(), (pose, NotShadowCaster, NotShadowReceiver, on)),
         ];
         if open {
             let k = kind as u8;
@@ -71,8 +72,8 @@ pub(super) fn sync_food_trucks(mut commands: Commands, sim: Res<Sim>, assets: Re
                     (meshes.add(to_mesh(&b, true)), meshes.add(to_mesh(&l, false)))
                 })
                 .clone();
-            es.push(commands.spawn((Mesh3d(body), MeshMaterial3d(finish), pose, NotShadowCaster, FoodTruckTag, Grounded)).id());
-            es.push(commands.spawn((Mesh3d(lights), MeshMaterial3d(mats.glow()), pose, NotShadowCaster, NotShadowReceiver, FoodTruckTag, Grounded)).id());
+            es.push(commands.spawn((Mesh3d(body), MeshMaterial3d(finish), pose, NotShadowCaster, on)).id());
+            es.push(commands.spawn((Mesh3d(lights), MeshMaterial3d(mats.glow()), pose, NotShadowCaster, NotShadowReceiver, on)).id());
         }
         fr.trucks.insert(id, (at, open, es));
     }

@@ -71,7 +71,8 @@ pub(super) fn sync_parked_cars(mut commands: Commands, sim: Res<Sim>, assets: Re
         let v = vr.variant(&mut meshes, &model, &assets.palette);
         let pose = Transform::from_translation(Vec3::new(spot.pos.x, 0.05, spot.pos.y)).with_rotation(Quat::from_rotation_y(-spot.heading));
         // [r17-cars] Near and far models in the car paint.
-        let e = v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, ParkedTag, Grounded, super::close_cars::Number::of_vehicle(vid)));
+        let curb = super::lift::AtCurb(spot.segment.filter(|_| spot.kind.on_street()));
+        let e = v.spawn_body(&mut commands, vr.paint(), (pose, NotShadowCaster, ParkedTag, Grounded, curb, super::close_cars::Number::of_vehicle(vid)));
         // [boot] An orange clamp on the front wheel on the street side.
         let clamp = spot.booted.then(|| {
             let (mesh, mat) = pr.clamp.get_or_insert_with(|| (meshes.add(clamp_mesh()), materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.45, 0.02), emissive: LinearRgba::rgb(0.9, 0.3, 0.0), perceptual_roughness: 0.5, ..default() }))).clone();
@@ -84,7 +85,7 @@ pub(super) fn sync_parked_cars(mut commands: Commands, sim: Res<Sim>, assets: Re
             let hub = v.gear.hub * Vec3::new(1.0, 1.0, side);
             let turn = if side > 0.0 { 0.0 } else { std::f32::consts::PI };
             let t = pose * Transform::from_translation(hub.with_z(hub.z + side * if two { 0.10 } else { 0.15 })).with_rotation(Quat::from_rotation_y(turn));
-            commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat), t, NotShadowCaster, ParkedTag, Grounded)).id()
+            commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat), t, NotShadowCaster, ParkedTag, Grounded, curb)).id()
         });
         pr.cars.insert(vid, (at, e, clamp));
     }

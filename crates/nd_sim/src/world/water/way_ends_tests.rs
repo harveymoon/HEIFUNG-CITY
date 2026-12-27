@@ -539,7 +539,11 @@ fn a_street_laid_by_the_road_tool_is_climbed_evenly_around_its_bends() {
             for leg in beside(side).windows(2) {
                 let steps = (leg[0].distance(leg[1]) / 0.25).ceil().max(1.0) as usize;
                 for p in (0..=steps).map(|k| leg[0].lerp(leg[1], k as f32 / steps as f32)) {
-                    let z = w.paved_at(p, w.ground_height(p)).unwrap_or_else(|| panic!("{what}: no street at {p:?}")).0;
+                    // (About as high as a step before, as whoever walks there is: the widest
+                    // zigzag runs along the edge of the deep cutting the map's own tracks lie in
+                    // under this hill, and right beside it the ground is meters lower.)
+                    let about = last.map_or_else(|| w.ground_height(line[0]), |l| l.1);
+                    let z = w.paved_at(p, about).unwrap_or_else(|| panic!("{what}: no street at {p:?}")).0;
                     climbs = (climbs.0.min(z), climbs.1.max(z));
                     if let Some((q, before)) = last.replace((p, z)) {
                         let hop = (z - before).abs();

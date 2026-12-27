@@ -9,7 +9,7 @@ use super::*;
 /// Marker for anything that moves and should stand on the ground (hills,
 /// bridge decks): add it to a moving entity and `lift_movers` raises it each
 /// frame after its pose is written. Citizens, cars and trains have it implied.
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub struct Grounded;
 
 /// [r45-cars] On a vehicle that stands (`Grounded`): where its axles are. It
@@ -31,6 +31,23 @@ pub(super) fn stance(at: SVec2, heading: f32, gear: &nd_procgen::vehicles::Gear,
         return (height(at), 0.0);
     }
     ((front + rear) * 0.5 - rise * (gear.front + gear.rear) * 0.5, rise.atan())
+}
+
+/// [r46-fix] On a vehicle left at the curb: the street it stands on. It is set down at that
+/// one's height, as whoever drives there. (By the place alone, cars left on a street that
+/// runs under another stood up on the bridge.)
+#[derive(Component, Clone, Copy)]
+pub(super) struct AtCurb(pub Option<nd_sim::SegmentId>);
+
+impl AtCurb {
+    /// The height of the street at `p`; none where the street is gone or `p` is not on it.
+    fn height(&self, w: &World, p: SVec2) -> Option<f32> {
+        let sid = self.0?;
+        let s = w.roads.try_segment(sid).filter(|s| s.alive)?;
+        let (a, b) = w.roads.segment_points(sid);
+        let (t, q) = nd_sim::geom::project_on_segment(p, a, b);
+        (q.distance(p) <= s.half_width() + nd_sim::zoning::SIDEWALK).then(|| w.height_on(sid, t, p))
+    }
 }
 
 /// The lift `lift_movers` last applied, and the height it left the entity
@@ -159,7 +176,7 @@ pub(super) fn lift_movers(
     mut commands: Commands,
     sim: Res<Sim>,
     mut surfaces: Local<Option<(u64, u64, u64, u64)>>,
-    mut q: Query<(Entity, &mut Transform, Option<&mut Lifted>, Option<Ref<WayHeight>>, Option<&OnWheels>), (Or<(With<CitizenTag>, With<CarTag>, With<TrainTag>, With<Grounded>)>, Without<SelfLifted>)>,
+    mut q: Query<(Entity, &mut Transform, Option<&mut Lifted>, Option<Ref<WayHeight>>, Option<&OnWheels>, Option<&AtCurb>), (Or<(With<CitizenTag>, With<CarTag>, With<TrainTag>, With<Grounded>)>, Without<SelfLifted>)>,
 ) {
     let _t = crate::frame_stats::span("lift_movers");
     let w = &sim.world;
@@ -176,7 +193,7 @@ pub(super) fn lift_movers(
     // [r16-ground] People, cars' riders and props on the ground as drawn.
     let drawn = nd_procgen::drawn_ground::current(w);
     *surfaces = Some(key);
-    for (e, mut tf, lifted, way, wheels) in &mut q {
+    for (e, mut tf, lifted, way, wheels, curb) in &mut q {
         if same_surfaces && lifted.is_some() && !tf.is_changed() && way.as_ref().is_none_or(|h| !h.is_changed()) {
             continue;
         }
@@ -187,13 +204,14 @@ pub(super) fn lift_movers(
         };
         // Keep to the level it was on: under a viaduct or on it.
         let at = SVec2::new(tf.translation.x, tf.translation.z);
-        let height = |at: SVec2| match (&way, &lifted) {
+        let lies = |at: SVec2| match (&way, &lifted) {
             // [footbridge] A person: on the raised way they are on, else on
             // the ground.
             (Some(h), _) if h.0.is_some() => h.0.unwrap_or_default(),
             (None, Some(l)) => drawn.as_ref().map_or_else(|| w.surface_height_near(at, l.lift), |d| d.near(w, at, l.lift)),
             _ => drawn.as_ref().map_or_else(|| w.surface_height_near(at, w.ground_height(at)), |d| d.lie(w, at)),
         };
+        let height = |at: SVec2| curb.and_then(|c| c.height(w, at)).unwrap_or_else(|| lies(at));
         let lift = match wheels {
             Some(g) => {
                 let ahead = tf.rotation * Vec3::X;
@@ -308,6 +326,59 @@ mod tests {
         }
         let terrace = |p: SVec2| if p.x > 1.0 { 2.5 } else { 0.0 };
         assert_eq!(stance(SVec2::ZERO, 0.0, &GEAR, terrace), (0.0, 0.0));
+    }
+
+    /// [r46-fix] Cars left on a street that runs under another stand on it, and those on the
+    /// bridge over it up there; and they stay where they are.
+    #[test]
+    fn a_car_left_under_a_bridge_stands_on_its_own_street() {
+        let mut sim = Sim::new();
+        let mut w = World::new(nd_sim::WorldConfig::default());
+        let road = |points: &[(f32, f32)], elevation: Vec<f32>| nd_sim::Gesture::Road {
+            points: points.iter().map(|&(x, y)| SVec2::new(x, y)).collect(),
+            lanes_fwd: 1,
+            lanes_bwd: 1,
+            curved: false,
+            kind: nd_sim::roads::RoadKind::Street,
+            elevation,
+            car_only: None,
+        };
+        w.add_gesture(road(&[(-300.0, 0.0), (300.0, 0.0)], Vec::new()));
+        w.add_gesture(road(&[(60.0, -300.0), (60.0, -150.0), (60.0, 150.0), (60.0, 300.0)], vec![0.0, -4.5, -4.5, 0.0]));
+        w.implement();
+        let u = w.ground.underpasses.iter().find(|u| u.at.distance(SVec2::new(60.0, 0.0)) < 1.0).expect("one runs under the other").clone();
+        let of = |dir: SVec2| w.roads.nearest_where(u.at + dir * 3.0, |s| (w.roads.node(s.b).pos - w.roads.node(s.a).pos).normalize().dot(dir).abs() > 0.9).expect("a street").0;
+        // Along both curbs of either, under the bridge and on it.
+        let mut cars = Vec::new();
+        for (street, dir) in [(of(u.under_dir), u.under_dir), (of(u.over_dir), u.over_dir)] {
+            for (along, side) in [-4.0f32, 0.0, 4.0].into_iter().flat_map(|a| [(a, 4.0f32), (a, -4.0)]) {
+                cars.push((street, u.at + dir * along + dir.perp() * side, dir));
+            }
+        }
+        // (Where what is drawn nearest is the bridge.)
+        let _drawn = nd_procgen::drawn_ground::TestGround::of(&w);
+        assert!(cars[..6].iter().any(|(_, p, _)| lie_height(&w, *p) - u.under_z > 3.0));
+        let own = |w: &World, street: nd_sim::SegmentId, p: SVec2| {
+            let (a, b) = w.roads.segment_points(street);
+            w.road_height(street, nd_sim::geom::project_on_segment(p, a, b).0)
+        };
+        assert!(cars.iter().map(|&(s, p, _)| own(&w, s, p)).enumerate().all(|(k, z)| (z - if k < 6 { u.under_z } else { u.over_z }).abs() < 1.0));
+        *sim.world = w;
+        let mut app = App::new();
+        let bodies: Vec<Entity> = cars.iter().map(|&(s, p, dir)| app.world_mut().spawn((Transform::from_xyz(p.x, 0.05, p.y).with_rotation(Quat::from_rotation_y(-dir.y.atan2(dir.x))), Grounded, OnWheels(GEAR), AtCurb(Some(s)))).id()).collect();
+        app.insert_resource(sim).add_systems(Update, lift_movers);
+        for _ in 0..3 {
+            app.update();
+            let w = &app.world().resource::<Sim>().world;
+            for (&(street, ..), e) in cars.iter().zip(&bodies) {
+                for (p, y) in axles(app.world().get::<Transform>(*e).unwrap()) {
+                    assert!((y - 0.05 - own(w, street, p)).abs() < 0.05, "a tire at {y} on a street at {}", own(w, street, p));
+                }
+            }
+            for e in &bodies {
+                app.world_mut().get_mut::<Transform>(*e).unwrap().set_changed();
+            }
+        }
     }
 
     /// [r45-cars] A car left on a hillside stands on it, body and lamps alike,

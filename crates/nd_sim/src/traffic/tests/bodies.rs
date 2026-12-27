@@ -161,8 +161,9 @@ fn a_wreck_at_the_edge_has_no_tail_in_the_way() {
 }
 
 /// On a short piece of street before the turning, the drivers on the piece before it
-/// leave a gap for one who has to get over; they saw them only when beside them, and
-/// the one waiting stood there for as long as the stream went on.
+/// leave a gap for one who has to get over, or they push in where those can still stop. They
+/// saw them only when beside them, and the one waiting stood there for as long as the stream
+/// went on.
 #[test]
 fn one_on_a_short_piece_is_let_in_by_those_on_the_piece_before() {
     let mut roads = RoadNetwork::default();

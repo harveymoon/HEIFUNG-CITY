@@ -705,12 +705,15 @@ impl RoadNetwork {
     /// a place of its own: the next point of a curve (`on`: the points around it), at least
     /// `WELD_RADIUS` on? Such points became one place, so every curve in pieces of 4 m, as
     /// `around_corners` lays them for a two-lane street, was built from every other point:
-    /// it turned by 30 degrees at a time where the plan showed 15.
+    /// it turned by 30 degrees at a time where the plan showed 15. (A curve turns again a
+    /// short piece before or after. One bend by itself right behind the end of a bridge is
+    /// still laid there: a piece of 4 m between the two is of no use to anyone.)
     fn goes_around(&self, a: NodeId, on: [Vec2; 4]) -> bool {
         let turns = |k: usize| super::bends::turn(on[k] - on[k - 1], on[k + 1] - on[k]).abs() > 0.05;
+        let short = |k: usize| on[k].distance(on[k + 1]) < 2.0 * SNAP_RADIUS;
         // (Not where another way joins it: the room of a junction takes a piece that short.)
         let ways = self.node(a).segments.iter().filter(|&&s| self.segment(s).alive).count();
-        ways < 2 && self.node(a).pos.distance(on[2]) >= WELD_RADIUS && (on[0] != on[1] && turns(1) || turns(2))
+        ways < 2 && self.node(a).pos.distance(on[2]) >= WELD_RADIUS && (on[0] != on[1] && short(0) && turns(1) || short(2) && turns(2))
     }
 
     /// [r4-flags-look] (flag day 8 at (279,493)) A way just laid (`out`, in
