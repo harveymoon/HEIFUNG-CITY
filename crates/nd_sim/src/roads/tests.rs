@@ -144,6 +144,22 @@ fn a_track_laid_over_a_streets_own_point_makes_a_level_crossing() {
     }
 }
 
+/// [r47-small] A footpath that turns right on a track crosses it there, like a street:
+/// it went over the rails without a crossing.
+#[test]
+fn a_footpath_with_a_point_on_a_track_crosses_it_there() {
+    for off in [0.0f32, 0.3] {
+        let mut net = RoadNetwork::default();
+        net.add_polyline_kind(&[Vec2::new(-100.0, 0.0), Vec2::new(100.0, 0.0)], 1, 1, RoadKind::Rail);
+        net.add_polyline_kind(&[Vec2::new(-30.0, 40.0), Vec2::new(0.0, off), Vec2::new(35.0, -30.0)], 0, 0, RoadKind::Path);
+        let crossing = net.node_near(Vec2::new(0.0, off), 0.5).expect("the path's point");
+        let kinds: Vec<RoadKind> = net.neighbors(crossing).map(|(_, s)| net.segment(s).kind).collect();
+        for kind in [RoadKind::Rail, RoadKind::Path] {
+            assert_eq!(kinds.iter().filter(|k| **k == kind).count(), 2, "{off} m beside it: {kind:?} goes on on both sides: {kinds:?}");
+        }
+    }
+}
+
 #[test]
 fn a_self_crossing_polyline_splits_itself_at_the_crossing() {
     let mut net = RoadNetwork::default();

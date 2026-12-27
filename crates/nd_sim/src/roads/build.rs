@@ -12,6 +12,15 @@ pub(super) enum EndTarget {
     On(SegmentId, f32, Vec2),
 }
 
+/// [r47-small] A point a way is laid through: one it was drawn with, or (`crosses`) the
+/// place where its line crosses another way at grade.
+#[derive(Clone, Copy, Debug)]
+struct LinePoint {
+    at: Vec2,
+    level: f32,
+    crosses: bool,
+}
+
 impl RoadNetwork {
     /// May a way at `level` (a highway or not) share node `n`? A node with
     /// no ways yet takes anything; otherwise some way there must be one it
@@ -32,26 +41,150 @@ impl RoadNetwork {
         NodeId((self.nodes.len() - 1) as u32)
     }
 
-    /// Node for a junction where a way at `level` crosses another at grade:
-    /// a node of any kind nearby that the way may meet, else a new one.
-    pub(super) fn get_or_add_node(&mut self, p: Vec2, level: f32, class: WayClass) -> NodeId {
-        let near = self
-            .nodes_near(p, SNAP_RADIUS)
-            .into_iter()
-            .map(|i| (NodeId(i), self.nodes[i as usize].pos.distance(p)))
-            .filter(|&(id, d)| d <= SNAP_RADIUS && self.node_accepts(id, level, class))
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        match near {
-            Some((id, _)) => id,
-            None => self.push_node(p, level),
+    /// [r47-small] The points a way is laid through: those it was drawn with, and every
+    /// place where its line crosses another way at grade. Two lines cross where they cross,
+    /// and neither bends for it: the crossing used to go to the nearest point of either
+    /// within `SNAP_RADIUS`, and a curve has a point every few meters. So a track made a
+    /// step of up to 4 m toward a curved street, or got no crossing at all where the street
+    /// ran right over one of its points; and a street across a curve went through two of the
+    /// curve's points, two junctions 5 m apart in place of one, with the signals of both in
+    /// the middle of the road. A point of the way's own a step from a crossing gives way to
+    /// it, and so does an end with nothing behind it (a track keeps its ends).
+    fn line_with_crossings(&self, points: &[Vec2], levels: &[f32], kind: RoadKind, class: WayClass) -> Vec<LinePoint> {
+        let level = |i: usize| levels.get(i).copied().filter(|l| l.is_finite()).unwrap_or(0.0);
+        let mut out: Vec<LinePoint> = Vec::with_capacity(points.len() + 4);
+        let last = points.len().saturating_sub(1);
+        // The ends lie where they land.
+        let lands = |i: usize| (i == 0 || i == last).then(|| self.end_landing_at(points[i], kind, level(i))).flatten();
+        let ends = [lands(0), lands(last)];
+        let landed = |i: usize| if i == 0 { ends[0] } else if i == last { ends[1] } else { None };
+        let place = |i: usize| landed(i).unwrap_or((points[i], level(i)));
+        for i in 0..points.len() {
+            // (A roundabout keeps its circle: whatever crosses it meets it at its points.)
+            if i > 0 && !self.laying_ring {
+                let ((pa, la), (pb, lb)) = (place(i - 1), place(i));
+                let mut over: Vec<(f32, LinePoint)> = self
+                    .segments_in_box(pa.min(pb), pa.max(pb))
+                    .filter_map(|sid| {
+                        let (p0, p1) = self.segment_points(sid);
+                        let (t, u) = crate::geom::segment_intersection_closed(pa, pb, p0, p1, 1e-4)?;
+                        let (at, level) = (pa.lerp(pb, t), la + (lb - la) * t);
+                        let crosses = !separated(class, level, self.segment(sid).class(), self.segment_level(sid, u));
+                        // (Not the way it ends on.)
+                        let end = i == 1 && at.distance(pa) < 0.05 || i == last && at.distance(pb) < 0.05;
+                        (crosses && !end).then_some((t, LinePoint { at, level, crosses }))
+                    })
+                    .collect();
+                over.sort_by(|x, y| x.0.total_cmp(&y.0));
+                for (_, x) in over {
+                    // (One right at a point of either line is found from both sides of it.)
+                    if !out.iter().rev().take(2).any(|o| o.crosses && o.at.distance(x.at) < 0.05) {
+                        out.push(x);
+                    }
+                }
+            }
+            out.push(LinePoint { at: points[i], level: level(i), crosses: false });
         }
+        let gives_way = |k: usize| {
+            let end = if k == 0 { Some(ends[0]) } else if k + 1 == out.len() { Some(ends[1]) } else { None };
+            let beside = |o: Option<&LinePoint>| o.is_some_and(|o| o.crosses && o.at.distance(out[k].at) < WELD_RADIUS);
+            !out[k].crosses && !end.is_some_and(|landed| landed.is_some() || kind == RoadKind::Rail || out.len() < 4) && (beside(out.get(k + 1)) || k > 0 && beside(out.get(k - 1)))
+        };
+        let keep: Vec<bool> = (0..out.len()).map(|k| !gives_way(k)).collect();
+        let mut keep = keep.into_iter();
+        out.retain(|_| keep.next().unwrap_or(true));
+        out
+    }
+
+    /// [r47-small] Which way the line runs at its point `i`, if it crosses another way within
+    /// a few meters of it.
+    fn across(line: &[LinePoint], i: usize) -> Option<Vec2> {
+        /// A way crossed at 25 degrees is within the snap radius for this long, m.
+        const NEAR: f32 = 12.0;
+        let near = line.iter().any(|x| x.crosses && x.at.distance(line[i].at) < NEAR);
+        near.then(|| (line[i + 1].at - line[i - 1].at).normalize_or_zero())
+    }
+
+    /// [r47-small] Is node `n` nothing but a point of one way, which runs across direction
+    /// `d`? Then a way in that direction crosses it where the lines cross, and is not drawn
+    /// to its points. (One nearly along it is, as ever.)
+    fn runs_across(&self, n: NodeId, d: Vec2) -> bool {
+        /// The sine of 25 degrees.
+        const ALONG: f32 = 0.42;
+        let mut ways = self.node(n).segments.iter().copied().filter(|&s| self.segment(s).alive);
+        let (Some(a), Some(b), None) = (ways.next(), ways.next(), ways.next()) else { return false };
+        [a, b].iter().all(|&s| !self.segment(s).ring && self.away_dir(s, n).perp_dot(d).abs() > ALONG)
+    }
+
+    /// [r47-small] Node where the way being laid crosses another at `x` on its line (one of
+    /// `line_with_crossings`).
+    fn cross_at(&mut self, x: Vec2, kind: RoadKind, level: f32, class: WayClass) -> NodeId {
+        let m = Vec2::splat(SNAP_EXACT);
+        let over = self
+            .segments_in_box(x - m, x + m)
+            .filter_map(|sid| {
+                let (a, b) = self.segment_points(sid);
+                let (t, q) = project_on_segment(x, a, b);
+                let meets = q.distance(x) < SNAP_EXACT && !separated(class, level, self.segment(sid).class(), self.segment_level(sid, t));
+                meets.then_some((q.distance(x), sid))
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        match over {
+            Some((_, sid)) => self.crossing_node(sid, x, kind, level, class),
+            None => self.push_node(x, level),
+        }
+    }
+
+    /// [r47-small] Node for the crossing at `x` of piece `sid` and a way of `kind` at
+    /// `level`. A junction the piece leads to within `SNAP_RADIUS` is the place (a street
+    /// drawn a step beside a junction goes through it), and so is where it ends, or a
+    /// junction of others a step away. Else no line bends: a mere point of the piece's own
+    /// way a step from the crossing slides along to it, and with none the piece is split
+    /// right there.
+    fn crossing_node(&mut self, sid: SegmentId, x: Vec2, kind: RoadKind, level: f32, class: WayClass) -> NodeId {
+        let s = self.segment(sid).clone();
+        let rail = !Self::joins(s.kind, kind);
+        let ways = |net: &Self, n: NodeId| net.node(n).segments.iter().map(|&o| net.segment(o)).filter(|o| o.alive).fold((0, false), |(k, ring), o| (k + 1, ring || o.ring));
+        // (Where a street ends beside a track, the track goes on straight.)
+        let fixed = |net: &Self, n: NodeId| matches!(ways(net, n), (3.., _) | (_, true)) || !rail && ways(net, n).0 == 1;
+        let far = |net: &Self, n: NodeId| net.node(n).pos.distance(x);
+        let ends = if far(self, s.a) <= far(self, s.b) { [s.a, s.b] } else { [s.b, s.a] };
+        if let Some(&n) = ends.iter().find(|&&n| far(self, n) <= SNAP_RADIUS && fixed(self, n) && self.node_accepts(n, level, class)) {
+            return n;
+        }
+        let beside = self.nodes_near(x, WELD_RADIUS).into_iter().map(NodeId).filter(|&n| far(self, n) < WELD_RADIUS && fixed(self, n) && self.node_accepts(n, level, class));
+        let beside = beside.min_by(|&p, &q| far(self, p).total_cmp(&far(self, q)));
+        if let (None, true) = (beside, far(self, ends[0]) <= WELD_RADIUS && ways(self, ends[0]).0 > 0) {
+            let (a, b) = self.segment_points(sid);
+            let level = self.segment_level(sid, project_on_segment(x, a, b).0);
+            self.slide(ends[0], x, level);
+            return ends[0];
+        }
+        let n = beside.unwrap_or_else(|| self.push_node(x, level));
+        self.split_segment(sid, n);
+        n
+    }
+
+    /// [r47-small] Move node `n` to `to`, with the ends of its ways.
+    fn slide(&mut self, n: NodeId, to: Vec2, level: f32) {
+        if self.node(n).pos == to {
+            return;
+        }
+        for s in self.node(n).segments.clone() {
+            self.touch(s);
+        }
+        (self.nodes[n.0 as usize].pos, self.nodes[n.0 as usize].level) = (to, level);
+        // (Both grids go by where things are.)
+        self.node_index.take();
+        self.index.take();
     }
 
     /// Node for an interior vertex: only a node its kind can join at its
     /// level, so a street vertex passing near the track does not become a
-    /// crossing, nor a viaduct vertex over a street a junction.
-    pub(super) fn get_or_add_node_kind(&mut self, p: Vec2, kind: RoadKind, level: f32, class: WayClass) -> NodeId {
-        if let Some(id) = self.node_near_kind_where(p, SNAP_RADIUS, kind, |net, n| net.node_accepts(n, level, class)) {
+    /// crossing, nor a viaduct vertex over a street a junction. `across`: the
+    /// line's direction where it crosses another way near by (`runs_across`).
+    fn get_or_add_node_kind(&mut self, p: Vec2, kind: RoadKind, level: f32, class: WayClass, across: Option<Vec2>) -> NodeId {
+        if let Some(id) = self.node_near_kind_where(p, SNAP_RADIUS, kind, |net, n| net.node_accepts(n, level, class) && !across.is_some_and(|d| net.runs_across(n, d))) {
             return id;
         }
         // [interchange] A vertex right on a node (the tool snaps a click to
@@ -61,29 +194,9 @@ impl RoadNetwork {
         if let Some(id) = self.node_near_kind_where(p, SNAP_EXACT, kind, |net, n| net.node_accepts(n, level, class.snapped())) {
             return id;
         }
-        // A vertex lying on a way it may meet (a height sample of one road
-        // falling on another) splits it there: a crossing exactly at a
-        // vertex is no crossing to the segment test.
-        // A street's vertex lying on the track at grade is a level crossing
-        // there ([road-polish]: the crossing test between pieces does not
-        // see a crossing at a piece's end, so the street used to pass under
-        // the track at grade, the track drawn floating over its lanes).
-        let level_crossing = |s: &Segment| s.kind == RoadKind::Rail && kind == RoadKind::Street;
-        let on = self.nearest_where(p, |s| s.alive).filter(|&(sid, t, q)| {
-            let s = self.segment(sid);
-            q.distance(p) < 0.5 && ((s.kind == RoadKind::Rail) == (kind == RoadKind::Rail) || level_crossing(s)) && !separated(s.class(), self.segment_level(sid, t), class.snapped(), level)
-        });
-        if let Some((sid, _, _)) = on {
-            // On one of the track's own nodes: cross there.
-            let s = self.segment(sid);
-            if level_crossing(s) {
-                for n in [s.a, s.b] {
-                    if self.node(n).pos.distance(p) < 0.5 {
-                        return n;
-                    }
-                }
-            }
-        }
+        // A vertex lying on a way it may join (a height sample of one road
+        // falling on another) splits it there.
+        let on = self.nearest_where(p, |s| s.alive && Self::joins(s.kind, kind)).filter(|&(sid, t, q)| q.distance(p) < 0.5 && !separated(self.segment(sid).class(), self.segment_level(sid, t), class.snapped(), level));
         let id = self.push_node(p, level);
         if let Some((sid, _, _)) = on {
             self.split_segment(sid, id);
@@ -673,22 +786,22 @@ impl RoadNetwork {
     /// the crossing instead, so it can be lifted clear of the lower.
     pub fn add_polyline_levels(&mut self, points: &[Vec2], levels: &[f32], lanes_fwd: u8, lanes_bwd: u8, kind: RoadKind) -> Vec<SegmentId> {
         let mut out = Vec::new();
-        let last = points.len().saturating_sub(1);
         self.laying_ring = crate::prof!("ap_ring_way", self.is_ring_way(points, lanes_fwd, lanes_bwd, kind));
         let class = WaySpec { kind, lanes_fwd, lanes_bwd, car_only: self.laying_use, ring: self.laying_ring, surface: self.laying_surface }.laying().class();
-        let level = |i: usize| levels.get(i).copied().filter(|l| l.is_finite()).unwrap_or(0.0);
-        for (i, w) in points.windows(2).enumerate() {
-            if w[0].distance(w[1]) < 0.5 {
+        let line = crate::prof!("ap_crossings", self.line_with_crossings(points, levels, kind, class));
+        let last = line.len().saturating_sub(1);
+        let mut before: Option<NodeId> = None;
+        for (i, w) in line.windows(2).enumerate() {
+            if w[0].at.distance(w[1].at) < 0.5 {
                 continue;
             }
-            // Road ends snap onto whatever road they were dropped near so a
-            // T-junction forms; interior points only split roads they cross.
-            let a = crate::prof!("ap_nodes", if i == 0 { self.end_node(w[0], END_SNAP_RADIUS, kind, level(0), &[]) } else { self.get_or_add_node_kind(w[0], kind, level(i), class) });
-            let mut b = if i + 1 == last { self.end_node(w[1], END_SNAP_RADIUS, kind, level(i + 1), &out) } else { self.get_or_add_node_kind(w[1], kind, level(i + 1), class) };
-            if b == a && i + 1 < last && kind == RoadKind::Street && self.goes_around(a, [points[i.saturating_sub(1)], w[0], w[1], points[i + 2]]) {
-                b = self.push_node(w[1], level(i + 1));
+            let a = before.unwrap_or_else(|| crate::prof!("ap_nodes", self.node_of(&line, i, kind, class, &[])));
+            let mut b = crate::prof!("ap_nodes", self.node_of(&line, i + 1, kind, class, &out));
+            if b == a && i + 1 < last && !w[1].crosses && self.goes_on_from(a, &line, i + 1, kind) {
+                b = self.push_node(w[1].at, w[1].level);
             }
             out.extend(crate::prof!("ap_add_segment", self.add_segment_between(a, b, lanes_fwd, lanes_bwd, kind)));
+            before = Some(b);
         }
         if kind != RoadKind::Rail {
             crate::prof!("ap_weld_own", self.weld_own_ends(&mut out));
@@ -699,6 +812,29 @@ impl RoadNetwork {
             crate::prof!("ap_classify", self.classify());
         }
         out
+    }
+
+    /// The node for point `i` of the way being laid, whose pieces so far are `own`. Road ends
+    /// snap onto whatever road they were dropped near so a T-junction forms; interior
+    /// points only split roads they cross.
+    fn node_of(&mut self, line: &[LinePoint], i: usize, kind: RoadKind, class: WayClass, own: &[SegmentId]) -> NodeId {
+        let LinePoint { at, level, crosses } = line[i];
+        if crosses {
+            self.cross_at(at, kind, level, class)
+        } else if i == 0 || i + 1 == line.len() {
+            self.end_node(at, END_SNAP_RADIUS, kind, level, own)
+        } else {
+            self.get_or_add_node_kind(at, kind, level, class, Self::across(line, i))
+        }
+    }
+
+    /// Is point `i` of the way being laid, within `SNAP_RADIUS` of its last place `a`, a
+    /// place of its own: the next point of a curve, or the first one behind a crossing?
+    fn goes_on_from(&self, a: NodeId, line: &[LinePoint], i: usize, kind: RoadKind) -> bool {
+        if line[i - 1].crosses && line[i - 1].at == self.node(a).pos {
+            return line[i - 1].at.distance(line[i].at) >= WELD_RADIUS;
+        }
+        kind == RoadKind::Street && self.goes_around(a, [i.saturating_sub(2), i - 1, i, i + 1].map(|k| line[k].at))
     }
 
     /// [r46-bends] Is `on[2]`, laid within `SNAP_RADIUS` of the street's own last place `a`,
@@ -822,18 +958,22 @@ impl RoadNetwork {
                     // the vertex: no stub of street a metre or two long.)
                     continue;
                 }
-                let n = self.get_or_add_node(x, mine, class);
-                if n != s.a && n != s.b {
-                    self.split_segment(SegmentId(i), n);
-                }
+                // ([r47-small] The crossings known before the way was laid are points of it by
+                // now: this is one with itself, or with a point that snapped elsewhere.)
+                let own = [a, b].into_iter().map(|n| (self.node(n).pos.distance(x), n)).filter(|o| o.0 <= WELD_RADIUS).min_by(|p, q| p.0.total_cmp(&q.0));
+                let n = match own {
+                    Some((_, n)) => {
+                        self.split_segment(SegmentId(i), n);
+                        n
+                    }
+                    None => self.crossing_node(SegmentId(i), x, kind, mine, class),
+                };
                 cuts.push((t, n));
             }
         }
         // Crossings exactly at an existing node are skipped above (the
         // parametric test excludes the ends), so a way drawn through a
-        // junction, or over a vertex of another way, joins it here.
-        /// How near a way's line runs to a point of another to run over it, m.
-        const ON_A_POINT: f32 = 0.05;
+        // junction, or along the vertices of another way, joins it here.
         let len = pa.distance(pb);
         if len > SNAP_RADIUS * 2.0 {
             // [r32-edit] Only nodes in the piece's box (grown by the snap
@@ -855,10 +995,7 @@ impl RoadNetwork {
                     continue;
                 }
                 let mut alive = n.segments.iter().copied().filter(|&s| self.segments[s.0 as usize].alive).peekable();
-                // [r47-small] (A track over a street's own point, or the other way about,
-                // crosses it there as it would a step beside it: the crossing was missed.)
-                let on_it = q.distance(n.pos) < ON_A_POINT;
-                if alive.peek().is_none() || !on_it && !alive.any(|s| Self::joins(self.segments[s.0 as usize].kind, kind)) {
+                if alive.peek().is_none() || !alive.any(|s| Self::joins(self.segments[s.0 as usize].kind, kind)) || self.runs_across(id, (pb - pa) / len) {
                     continue;
                 }
                 // Only a node this way could meet: not one on a highway (or
