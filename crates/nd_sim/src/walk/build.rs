@@ -186,26 +186,22 @@ impl WalkGraph {
     /// out: from the end `p` of the one's sidewalk in along it, to where it meets the other's,
     /// and out along that to `q`. Each arm by its piece at the junction and the one its crosswalk
     /// is on. Past `around` where one of the two is a footpath. As the curbs are laid there
-    /// (`nd_procgen::street`): along each street as far in as the junction's edge, and from
-    /// there straight on until they meet.
+    /// (`nd_procgen::street`): along each street in to where the round of the corner begins, and
+    /// from there straight on until they meet.
     fn along_the_corner(&self, roads: &RoadNetwork, nid: NodeId, (p, s): (u32, (SegmentId, SegmentId)), (q, u): (u32, (SegmentId, SegmentId)), around: Option<Vec2>) -> Vec<Vec2> {
         let (p, q) = (self.nodes[p as usize].pos, self.nodes[q as usize].pos);
         let half = |arm: SegmentId| roads.segment(arm).half_width();
-        // An arm's middle line from the junction out past its crosswalk.
-        let line = |(arm, on): (SegmentId, SegmentId)| -> Vec<Vec2> {
+        // An arm's middle line from the junction out, and how much of it leads past its crosswalk.
+        let line = |(arm, on): (SegmentId, SegmentId)| -> (Vec<Vec2>, usize) {
             if !roads.segment(arm).is_street() {
-                return Vec::new();
+                return Default::default();
             }
-            let mut line = vec![roads.node(nid).pos];
-            for x in roads.pieces_from(nid, arm) {
-                line.push(roads.node(x.far).pos);
-                if x.seg == on {
-                    break;
-                }
-            }
-            line
+            let pieces: Vec<_> = roads.pieces_from(nid, arm).collect();
+            let to = pieces.iter().position(|x| x.seg == on).unwrap_or(pieces.len() - 1);
+            (std::iter::once(nid).chain(pieces.iter().map(|x| x.far)).map(|n| roads.node(n).pos).collect(), to + 2)
         };
-        // That line from `from` meters out on, no farther out than its crosswalk's `end`.
+        // Where on that line its sidewalk begins: `from` meters out, no farther than its
+        // crosswalk's `end`; and what is left of it from there on.
         let start = |line: &[Vec2], end: Vec2, from: f32| from.min(geom::project_on_poly(line, end).map_or(0.0, |x| x.0) - 0.5).max(0.0);
         let cut = |line: &[Vec2], end: Vec2, from: f32| geom::polyline_from(line, start(line, end, from));
         // The middle of the sidewalk on its left (`side` 1) or right, as far out as `end`.
@@ -221,8 +217,9 @@ impl WalkGraph {
             walk
         };
         let edge = widest(roads, nid) + JUNCTION_EDGE;
-        let (mine, theirs) = (line(s), line(u));
-        let (near_a, near_b) = (cut(&mine, p, edge), cut(&theirs, q, edge));
+        let (whole_a, whole_b) = (line(s), line(u));
+        let (mine, theirs) = (&whole_a.0[..whole_a.1], &whole_b.0[..whole_b.1]);
+        let (a, b) = (walk(&cut(mine, p, edge), s.0, p, 1.0), walk(&cut(theirs, q, edge), u.0, q, -1.0));
         // In along `a` as far as its piece `i`, around the `corner`, and out along `b` from its
         // piece `j`.
         let way = |a: &[Vec2], i: usize, corner: &[Vec2], j: usize, b: &[Vec2]| -> Vec<Vec2> {
@@ -230,15 +227,10 @@ impl WalkGraph {
             bends(a, i).into_iter().rev().chain(corner.iter().copied()).chain(bends(b, j)).collect()
         };
         if mine.is_empty() || theirs.is_empty() {
-            return way(&walk(&near_a, s.0, p, 1.0), 0, around.as_slice(), 0, &walk(&near_b, u.0, q, -1.0));
+            return way(&a, 0, around.as_slice(), 0, &b);
         }
-        // Straight on from the junction's edge, behind it.
-        const BACK: f32 = 60.0;
-        let [da, db] = [&near_a, &near_b].map(|l| (l[1] - l[0]).normalize_or_zero());
-        let back = |line: &[Vec2], d: Vec2, by: f32| [&[line[0] - d * by], &line[1..]].concat();
-        let (a, b) = (walk(&back(&near_a, da, BACK), s.0, p, 1.0), walk(&back(&near_b, db, BACK), u.0, q, -1.0));
         let dw = half(s.0) - half(u.0);
-        let [ta, tb] = [&mine, &theirs].map(|l| (l[1] - l[0]).normalize_or_zero());
+        let [ta, tb] = [mine, theirs].map(|l| (l[1] - l[0]).normalize_or_zero());
         // One street that goes on wider or narrower, but where a third one takes up the room at
         // one of the curb's three points: abreast of the junction's edge (the narrower one's not
         // before it is as narrow), and at the joint.
@@ -252,7 +244,7 @@ impl WalkGraph {
         };
         let room = || {
             let [x, y] = joint_ends(mine[0], (ta, half(s.0)), (tb, half(u.0)), 1.0);
-            ![abreast(&mine, s.0, 1.0, x), if dw > 0.0 { x } else { y }, abreast(&theirs, u.0, -1.0, y)].into_iter().any(taken)
+            ![abreast(mine, s.0, 1.0, x), if dw > 0.0 { x } else { y }, abreast(theirs, u.0, -1.0, y)].into_iter().any(taken)
         };
         if dw.abs() > 0.5 && ta.dot(tb) < -0.5 && room() {
             let [x, y] = joint_ends(mine[0], (ta, half(s.0) + BESIDE_CURB), (tb, half(u.0) + BESIDE_CURB), 1.0);
@@ -261,52 +253,47 @@ impl WalkGraph {
             }
             // (The narrower one's from the junction's edge on, at the nearest.)
             return if dw > 0.0 {
-                let b = walk(&cut(&theirs, q, (y - mine[0]).dot(tb).max(edge)), u.0, q, -1.0);
+                let b = walk(&cut(theirs, q, (y - mine[0]).dot(tb).max(edge)), u.0, q, -1.0);
                 way(&a, 0, &[x, b[0]], 0, &b)
             } else {
-                let a = walk(&cut(&mine, p, (x - mine[0]).dot(ta).max(edge)), s.0, p, 1.0);
+                let a = walk(&cut(mine, p, (x - mine[0]).dot(ta).max(edge)), s.0, p, 1.0);
                 way(&a, 0, &[a[0], y], 0, &b)
             };
         }
-        // At the tip of a sharp corner whoever stands at the one's end stands beside the other street
-        // already: along that one from there, or just across the tip.
-        let turn = da.perp_dot(db);
-        let beside = |x: Vec2, line: &[Vec2], d: Vec2, arm: SegmentId, side: f32| {
-            turn > 0.0 && beside_line(&back(line, d, edge), side, x).is_some_and(|(off, _)| off > 0.0 && off < half(arm) + BESIDE_CURB)
+        // The tip: where the two meet, each straight on from the piece on which its curb leaves it.
+        let begins = corner_begins([(&whole_a.0, half(s.0)), (&whole_b.0, half(u.0))], edge);
+        let beside = |line: &[Vec2], at: f32, off: f32| {
+            let (x, d) = geom::point_along(line, at);
+            (x + d.perp() * off, d)
         };
-        let piece = |walk: &[Vec2], x: Vec2| {
-            let far = |k: usize| geom::project_on_segment(x, walk[k], walk[k + 1]).1.distance(x);
-            (0..walk.len() - 1).min_by(|&i, &j| far(i).total_cmp(&far(j))).unwrap_or(0)
+        let ((x, ta), (y, tb)) = (beside(&whole_a.0, begins[0], half(s.0) + BESIDE_CURB), beside(&whole_b.0, begins[1], -half(u.0) - BESIDE_CURB));
+        let across = ta.perp_dot(tb);
+        let on = [tb, ta].map(|d| (y - x).perp_dot(d) / across);
+        // (Two that go straight on into one another meet anywhere; and around the outside of a bend
+        // a much narrower one's would run across the wider one's lanes: straight across there.)
+        if across.abs() < 0.05 || (across < 0.0 && dw.abs() > 0.5 && (begins[0] + on[0]).max(begins[1] + on[1]) > 2.0) {
+            return way(&a, 0, &[a[0], b[0]], 0, &b);
+        }
+        let tip = x + ta * on[0];
+        // On which piece of its walk that is: so many bends lie before it.
+        let piece = |line: &[Vec2], walk: &[Vec2], end: Vec2, to: f32| {
+            let (from, mut at) = (start(line, end, edge), 0.0);
+            let bends = line.windows(2).filter(|w| {
+                at += w[0].distance(w[1]);
+                at > from && at < to
+            });
+            bends.count().min(walk.len() - 2)
         };
-        match (beside(p, &near_b, db, u.0, -1.0), beside(q, &near_a, da, s.0, 1.0)) {
-            (true, true) => return Vec::new(),
-            (true, false) => return way(&a, a.len(), &[], piece(&b, p), &b),
-            (false, true) => return way(&a, piece(&a, q), &[], b.len(), &b),
-            _ => {}
+        let (i, j) = (piece(mine, &a, p, begins[0]), piece(theirs, &b, q, begins[1]));
+        // Where the tip lies past one's crosswalk, whoever stands at its end stands beside the
+        // other street already: along that one from there.
+        let past = |line: &[Vec2], end: Vec2| line.windows(2).last().is_some_and(|w| (tip - end).dot(w[1] - w[0]) > 0.0);
+        match (past(mine, p), past(theirs, q)) {
+            (true, true) => Vec::new(),
+            (true, false) => way(&a, a.len(), &[], j, &b),
+            (false, true) => way(&a, i, &[], b.len(), &b),
+            (false, false) => way(&a, i, &[tip], j, &b),
         }
-        // Where the two meet, on the pieces of either that the drawn curb runs straight on from.
-        // (Two that go straight on into one another meet anywhere, and around the outside of a
-        // bend a much narrower one's would run across the wider one's lanes.)
-        let from_a = near_a[0] + da.perp() * (half(s.0) + BESIDE_CURB);
-        let from_b = near_b[0] - db.perp() * (half(u.0) + BESIDE_CURB);
-        let begins = corner_begins([(&mine, half(s.0)), (&theirs, half(u.0))], edge);
-        let [(pa, ta), (pb, tb)] = [(&mine, begins[0]), (&theirs, begins[1])].map(|(line, s)| geom::point_along(line, s));
-        let (x, y, across) = (pa + ta.perp() * (half(s.0) + BESIDE_CURB), pb - tb.perp() * (half(u.0) + BESIDE_CURB), ta.perp_dot(tb));
-        let past = [tb, ta].map(|d| (y - x).perp_dot(d) / across);
-        if across.abs() > 0.05 && (across > 0.0 || dw.abs() <= 0.5 || (begins[0] + past[0]).max(begins[1] + past[1]) <= 2.0) {
-            // (Which of its pieces that is: so many bends lie before it.)
-            let on = |line: &[Vec2], walk: &[Vec2], end: Vec2, s: f32| {
-                let (from, mut at) = (start(line, end, edge), 0.0);
-                let bends = line.windows(2).filter(|w| {
-                    at += w[0].distance(w[1]);
-                    at > from && at < s
-                });
-                bends.count().min(walk.len() - 2)
-            };
-            return way(&a, on(&mine, &a, p, begins[0]), &[x + ta * past[0]], on(&theirs, &b, q, begins[1]), &b);
-        }
-        // Nowhere: straight across from the one to the other.
-        way(&a, 0, &[from_a, from_b], 0, &b)
     }
 
     /// [r46-fix] Where the sidewalks of two arms side by side meet, when the

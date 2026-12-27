@@ -1362,7 +1362,8 @@ Citizens are rendered from their simulated positions every frame.
   crosswalk past where the two part (`streets_part`). Around a corner people walk as its curb is
   laid (`nd_procgen::street::kerb`): along each street in to where the round of the curb begins, on
   whatever piece of a curve that is (`corner_begins`, no nearer than the junction's edge,
-  `JUNCTION_EDGE`), and straight on from there until the two meet. Where a street just bends, or
+  `JUNCTION_EDGE`), and straight on from there until the two meet, or to the crosswalk's end where
+  the tip lies past that. Where a street just bends, or
   goes on wider, its sidewalks end where they meet the next piece's (`joint_ends`), so nobody goes
   on past the inside of a bend and turns around. A street that goes on as a road for cars only
   (down to a highway in a tunnel) is no dead end: it has its crosswalk where that is a junction, and

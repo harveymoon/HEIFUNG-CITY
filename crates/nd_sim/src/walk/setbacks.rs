@@ -285,7 +285,7 @@ pub(super) fn joint_in(roads: &RoadNetwork, node: NodeId, seg: SegmentId, beside
 /// on to the tip. As `nd_procgen::street` lays it (`corner_between`).
 pub(super) fn corner_begins([(a, ha), (b, hb)]: [(&[Vec2], f32); 2], edge: f32) -> [f32; 2] {
     let round = (0.6 * ha.min(hb)).clamp(3.0, 6.0);
-    let most = [a, b].map(geom::path_length);
+    let most = [a, b].map(|line| geom::path_length(line).min(edge + 100.0));
     let mut out = most.map(|m| edge.min(m));
     for _ in 0..4 {
         let ((pa, ta), (pb, tb)) = (geom::point_along(a, out[0]), geom::point_along(b, out[1]));
@@ -411,7 +411,7 @@ fn streets_part(roads: &RoadNetwork, node: NodeId, me: (SegmentId, f32), other: 
 /// out), on its left (`side` 1) or right, and the way the line runs there: less than nothing, where
 /// it lies on the other side, and just how far out beyond the junction, where that street does
 /// not go.
-pub(super) fn beside_line(line: &[Vec2], side: f32, at: Vec2) -> Option<(f32, Vec2)> {
+fn beside_line(line: &[Vec2], side: f32, at: Vec2) -> Option<(f32, Vec2)> {
     let near = |w: &[Vec2]| geom::project_on_segment(at, w[0], w[1]);
     let w = line.windows(2).min_by(|x, y| near(x).1.distance(at).total_cmp(&near(y).1.distance(at)))?;
     let ((t, q), d) = (near(w), (w[1] - w[0]).normalize_or_zero());
