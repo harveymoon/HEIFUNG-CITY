@@ -539,34 +539,44 @@ pub(crate) fn rail_dir_at(roads: &RoadNetwork, node: NodeId) -> Option<Vec2> {
 /// The farthest from a crossing's middle its stop lines stand, m (a street along the track).
 const STOP_MOST: f32 = 40.0;
 
-/// [r47-small] Where along arm `first` of the crossing at `node`, with the track along
-/// `rail`, its stop line stands: from there on all of its width is `clear` of the track's
-/// middle. How far along the arm, the place, and which way the arm runs there. (A curve is
-/// laid in short pieces: on over their joints.)
-fn stop_place(roads: &RoadNetwork, node: NodeId, first: SegmentId, rail: Vec2, clear: f32) -> (f32, Vec2, Vec2) {
-    let (at, hw) = (roads.node(node).pos, roads.segment(first).half_width());
-    let side = if away_from(roads, node, first).dot(rail.perp()) < 0.0 { -rail.perp() } else { rail.perp() };
-    let (mut n, mut s, mut gone) = (node, first, 0.0);
+/// [r47-small] The middle of arm `first` of the crossing at `node`, from the track out, for
+/// `STOP_MOST` meters or to the next junction. (A curve is laid in short pieces: on over
+/// their joints.)
+pub fn arm_line(roads: &RoadNetwork, node: NodeId, first: SegmentId) -> Vec<Vec2> {
+    let (mut line, mut n, mut s, mut gone) = (vec![roads.node(node).pos], node, first, 0.0);
     loop {
-        let (from, d) = (roads.node(n).pos, away_from(roads, n, s));
         let seg = roads.segment(s);
         let far = if seg.a == n { seg.b } else { seg.a };
-        let len = from.distance(roads.node(far).pos);
-        let (over, climb) = ((from - at).dot(side), d.dot(side));
-        let on = (clear + hw * d.dot(rail).abs() - over).max(0.0) / climb.max(1e-3);
+        let to = roads.node(far).pos;
+        gone += to.distance(roads.node(n).pos);
+        line.push(to);
         let mut ways = roads.node(far).segments.iter().copied().filter(|&o| o != s && roads.segment(o).alive);
-        let next = match (ways.next(), ways.next()) {
-            (Some(o), None) if gone + len < STOP_MOST && roads.segment(o).kind == seg.kind => Some(o),
-            _ => None,
-        };
-        match next {
-            Some(o) if on > len => (n, s, gone) = (far, o, gone + len),
-            _ => {
-                let on = on.min(STOP_MOST - gone);
-                return (gone + on, from + d * on, d);
-            }
+        match (ways.next(), ways.next()) {
+            (Some(o), None) if gone < STOP_MOST && roads.segment(o).kind == seg.kind => (n, s) = (far, o),
+            _ => return line,
         }
     }
+}
+
+/// [r47-small] Where along arm `first` of the crossing at `node`, with the track along
+/// `rail`, its stop line stands: from there on all of its width is `clear` of the track's
+/// middle. How far along the arm, the place, and which way the arm runs there.
+fn stop_place(roads: &RoadNetwork, node: NodeId, first: SegmentId, rail: Vec2, clear: f32) -> (f32, Vec2, Vec2) {
+    let (line, hw) = (arm_line(roads, node, first), roads.segment(first).half_width());
+    let side = if (line[1] - line[0]).dot(rail.perp()) < 0.0 { -rail.perp() } else { rail.perp() };
+    let mut gone = 0.0;
+    for (k, leg) in line.windows(2).enumerate() {
+        let len = leg[0].distance(leg[1]);
+        let d = (leg[1] - leg[0]).normalize_or_zero();
+        let (over, climb) = ((leg[0] - line[0]).dot(side), d.dot(side));
+        let on = (clear + hw * d.dot(rail).abs() - over).max(0.0) / climb.max(1e-3);
+        if on <= len || k + 2 == line.len() {
+            let on = on.min(STOP_MOST - gone);
+            return (gone + on, leg[0] + d * on, d);
+        }
+        gone += len;
+    }
+    (0.0, line[0], side)
 }
 
 /// [r47-small] How far from the crossing at `node` along its street `seg` the lanes end, at

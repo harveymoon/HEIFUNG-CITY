@@ -257,29 +257,42 @@ pub(super) fn level_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNetwor
     // planks used to float 15 cm over the asphalt and run out over the
     // pavements), and the two rails over it and across the pavements at
     // their height. The track itself stops at the back of the pavements
-    // (`railway`). [r47-small] On either side of the track's middle by the curb lines of the
-    // street there: one that curves has two directions at the crossing.
+    // (`railway`). [r47-small] By the street's own curb lines, over the bends of one in a
+    // curve: a slanted track lies on it for more than one of its pieces.
     let rn = Vec2::new(-rd.y, rd.x);
+    let arm = |sgn: f32| streets.iter().copied().find(|&s| roads.away_dir(s, node).dot(rn) * sgn > 0.0);
+    let line = |sgn: f32| arm(sgn).map(|s| nd_sim::level_crossing::arm_line(roads, node, s));
+    let (back, on) = (line(-1.0), line(1.0));
+    // (One that ends on the track, as if it ran on.)
+    let straight_on = |of: &Option<Vec<Vec2>>| of.as_ref().map_or(vec![at], |l| vec![at, at + (at - l[1]).normalize_or_zero() * 40.0]);
+    let (back, on) = (back.clone().unwrap_or_else(|| straight_on(&on)), on.unwrap_or_else(|| straight_on(&back)));
+    let middle: Vec<Vec2> = back.into_iter().rev().chain(on.into_iter().skip(1)).collect();
+    // The place on the line `lat` to the side of the street's middle that lies `v` across the track.
+    let at_lat = |lat: f32, v: f32| {
+        let line = nd_sim::geom::offset_polyline(&middle, lat);
+        let over = |p: Vec2| (p - at).dot(rn) - v;
+        let places = line.windows(2).filter(|l| (over(l[0]) < 0.0) != (over(l[1]) < 0.0)).map(|l| l[0].lerp(l[1], over(l[0]) / (over(l[0]) - over(l[1]))));
+        places.min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
+    };
+    // [r41-rail] Across both tracks of a double line.
+    let offs = track_offsets(roads, rail);
+    let half = RAIL_HALF_WIDTH.min(1.6) + offs.iter().fold(0.0f32, |a, o| a.max(o.abs()));
     for sgn in [-1.0f32, 1.0] {
-        let street = streets.iter().copied().find(|&s| roads.away_dir(s, node).dot(rn) * sgn > 0.0).unwrap_or(first);
-        let s_right = roads.away_dir(street, node).perp();
-        let hw = roads.segment(street).half_width();
-        let (cu, cv) = (rd.dot(s_right), rn.dot(s_right));
-        if cu.abs() <= 0.2 {
-            continue;
+        let hw = roads.segment(arm(sgn).unwrap_or(first)).half_width();
+        // From curb to curb, `v` across the track.
+        let across = |v: f32| Some([at_lat(-hw, v)?, at_lat(hw, v)?]);
+        const SLICES: usize = 3;
+        for k in 0..SLICES {
+            let [Some([a, b]), Some([d, c])] = [k, k + 1].map(|k| across(half * sgn * k as f32 / SLICES as f32)) else { continue };
+            g.part(Wood).ground_polygon(&[a, b, c, d], MARK_Y + 0.001, rgba(mul(pal.wood, 0.45)));
         }
-        // The point on the rail's line `v` across it whose offset from the
-        // street's centre line is `lat`.
-        let at_lat = |lat: f32, v: f32| at + rd * ((lat - v * cv) / cu) + rn * v;
-        // [r41-rail] Across both tracks of a double line.
-        let offs = track_offsets(roads, rail);
-        let half = RAIL_HALF_WIDTH.min(1.6) + offs.iter().fold(0.0f32, |a, o| a.max(o.abs()));
-        let panel = [at_lat(-hw, 0.0), at_lat(hw, 0.0), at_lat(hw, half * sgn), at_lat(-hw, half * sgn)];
-        g.part(Wood).ground_polygon(&panel, MARK_Y + 0.001, rgba(mul(pal.wood, 0.45)));
         for v in offs.iter().flat_map(|o| [o - crate::buildings::parts::RAIL_OFFSET, o + crate::buildings::parts::RAIL_OFFSET]).filter(|v| v * sgn > 0.0) {
-            g.part(Metal).ground_strip(&[at_lat(-hw, v), at_lat(hw, v)], 0.08, MARK_Y + 0.006, rgba(mul(pal.steel, 0.75)));
-            for side in [-1.0f32, 1.0] {
-                g.part(Metal).ground_strip(&[at_lat(side * hw, v), at_lat(side * (hw + SIDEWALK), v)], 0.08, KERB_H - 0.004, rgba(mul(pal.steel, 0.75)));
+            let Some([a, b]) = across(v) else { continue };
+            g.part(Metal).ground_strip(&[a, b], 0.08, MARK_Y + 0.006, rgba(mul(pal.steel, 0.75)));
+            for (curb, side) in [(a, -1.0f32), (b, 1.0)] {
+                if let Some(back) = at_lat(side * (hw + SIDEWALK), v) {
+                    g.part(Metal).ground_strip(&[curb, back], 0.08, KERB_H - 0.004, rgba(mul(pal.steel, 0.75)));
+                }
             }
         }
     }

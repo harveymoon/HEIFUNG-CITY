@@ -1499,7 +1499,13 @@ pub(super) fn draw_node(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd
     if alive.is_empty() && paths_here > 0 && !rails_here.is_empty() {
         let paths: Vec<SegmentId> = node.segments.iter().copied().filter(|&s| roads.segment(s).alive && roads.segment(s).kind == RoadKind::Path).collect();
         let z = cx.node_z(nid);
-        path_rail_crossing(g, pal, roads, node.pos, &paths, &rails_here, |arm, p| cx.arm_run.get(&(nid.0, arm.0)).map_or(0.0, |&ri| cx.run_z(ri, p) - z));
+        // (A path goes on over the track: the crossing lies within its run, not at the end of one.)
+        let run_of = |arm: SegmentId| {
+            let far = oriented(roads, arm, nid).0;
+            cx.runs.iter().position(|r| r.nodes.windows(2).any(|w| w == [nid, far] || w == [far, nid]))
+        };
+        let on: Vec<(SegmentId, Option<usize>)> = paths.iter().map(|&p| (p, run_of(p))).collect();
+        path_rail_crossing(g, pal, roads, node.pos, &paths, &rails_here, |arm, p| on.iter().find(|o| o.0 == arm).and_then(|o| o.1).map_or(0.0, |ri| cx.run_z(ri, p) - z));
         return;
     }
     if alive.len() == 2 && paths_here > 0 {
