@@ -110,7 +110,7 @@ function tower(r){
 function headline(){
   const r=plan.rounds.find(r=>r.id===plan.main), ps=partsOf(r), done=ps.filter(p=>p.lit>=4).length, work=ps.filter(p=>p.busy).length, wait=ps.filter(p=>!p.busy&&p.lit<4).length;
   $("#say").textContent=`${r.name} is being built: ${done} of ${ps.length} parts are ready, ${count(work,"is","are")} in work, ${count(wait,"waits","wait")}.`;
-  const f=plan.rounds[0]; $("#news").textContent=`${f.name}, the next one you can play: ${f.when.charAt(0).toLowerCase()+f.when.slice(1)}.`;
+  const f=plan.rounds[0]; $("#news").textContent=`${f.name}${f.parts.every(p=>p.lit===5)?"":", the next one you can play"}: ${f.when.charAt(0).toLowerCase()+f.when.slice(1)}.`;
 }
 async function save(id,change,words){
   try{const a=await fetch("/api/part",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,...change})});if(!a.ok)throw 0;plan.choices=await a.json();told=words}
