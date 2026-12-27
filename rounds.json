@@ -1,62 +1,60 @@
 {
  "about": "The plan by round, shown by tools/todo_viewer (http://127.0.0.1:4830). Kept up to date by the coordinator with every lane that starts, finishes or is joined. lit = how far a part is: 0 not started, 1 being built, 2 built and tested or reviewed, 3 repaired after the review, 4 joined with its round, 5 in the game. Harvey's own moves and notes go into todo_priority.json, never in here.",
- "updated": "2026-12-27T09:02-08:00",
+ "updated": "2026-12-27T10:25-08:00",
  "main": "47",
- "released": "Already in your game since Dec 26: people and cars that look right up close, crowds and bikes that keep their distance, better trees, housing estates, boats by district, and roads without sharp turns.",
- "todo": ".claude/worktrees/r46-fix/todo.md",
+ "released": "Already in your game since Dec 27: vehicles that face the way they drive at every speed, tracks that run right up to the sidewalk, ferries that stay on the water, and closed embankments. Since Dec 26: people and cars that look right up close, crowds and bikes that keep their distance, better trees, housing estates, boats by district, and roads without sharp turns.",
+ "todo": "",
  "rounds": [
   {
    "id": "follow",
    "name": "Follow-up version",
    "goal": "Repairs to the version you have now",
-   "when": "Today, early afternoon Eastern (about 2 PM) if the last tests are clean",
+   "when": "In your game since Dec 27, early afternoon",
    "parts": [
     {
      "id": "f-crossings",
      "name": "Level crossings",
      "what": "Tracks run right up to the sidewalk, rails and road are level with each other, and cars stop clear of the track.",
-     "lit": 2,
-     "state": "Built and tested."
+     "lit": 5,
+     "state": "In your game."
     },
     {
      "id": "f-boats",
      "name": "Ferries stay on the water",
      "what": "No ferry ends up on a beach any more, in four test cities over a whole day.",
-     "lit": 2,
-     "state": "Built and tested."
+     "lit": 5,
+     "state": "In your game."
     },
     {
      "id": "f-banks",
      "name": "Tracks and paths on slopes",
      "what": "Embankments are closed at the sides, so tracks and footpaths no longer hover over the grass.",
-     "lit": 2,
-     "state": "Built and tested."
+     "lit": 5,
+     "state": "In your game."
     },
     {
      "id": "f-trains",
      "name": "Trains don't block each other",
      "what": "A freight train loading at a yard and a passenger train could wait for each other forever. That was an old bug.",
-     "lit": 2,
-     "state": "Built and tested."
+     "lit": 5,
+     "state": "In your game."
     },
     {
      "id": "f-face",
      "name": "Vehicles face the way they drive",
      "what": "Every car, truck, bus, tow truck and robot follows the path it really drove, at every speed. That includes trucks at the port and trucks turning in at a gate.",
-     "lit": 2,
-     "busy": true,
+     "lit": 5,
      "branch": "r47-small",
      "asked": "Please review carefully the directionality of all trucks, cars and everything else on the road",
      "on": "Dec 27",
-     "state": "All 2,466 simulation tests pass and the film shows every vehicle in line. The tests of the app are running."
+     "state": "In your game."
     },
     {
      "id": "f-release",
      "name": "Full test run and new version",
-     "what": "All tests, a day in three cities, then the new version goes where you start the game from.",
-     "lit": 1,
-     "state": "The version to play is being built. Then all tests once more, a short run of four cities, and it's installed. Expected about 2 PM Eastern.",
-     "busy": true
+     "what": "All tests and a run of four cities, then the new version goes where you start the game from.",
+     "lit": 5,
+     "state": "In your game. All 3,960 tests passed, and four cities ran at the fastest speed without an error."
     }
    ]
   },
@@ -138,6 +136,15 @@
      "on": "Dec 25",
      "state": "Being built, on a second computer.",
      "busy": true
+    },
+    {
+     "id": "r47-cross",
+     "name": "Crosswalks on curves",
+     "what": "Where a street reaches a junction on a curve, people wait on the sidewalk and cross on the stripes. Today some of them wait out on the road.",
+     "lit": 1,
+     "busy": true,
+     "branch": "r47-cross",
+     "state": "Built. Its tests are running."
     },
     {
      "id": "r47-lapse",
