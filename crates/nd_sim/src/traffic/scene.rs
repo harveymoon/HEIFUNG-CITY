@@ -129,9 +129,9 @@ impl Traffic {
     }
 
     /// Ease every car's dodge towards what its scene asks (back to the
-    /// lane once past).
+    /// lane once past), as it rolls.
     pub(super) fn ease_dodge(car: &mut Car, want: f32, dt: f32) {
-        let step = DODGE_RATE * dt;
+        let step = car.steers_aside(0.0, DODGE_RATE, dt);
         let d = want - car.drive.dodge;
         car.drive.dodge += d.clamp(-step, step);
     }

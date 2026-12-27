@@ -181,6 +181,8 @@ const ADAPT_SECONDS: f32 = 600.0;
 const PASS_MAX_SPEED: f32 = 8.0;
 const CAR_WIDTH: f32 = 1.8;
 const PASS_LATERAL_SPEED: f32 = 1.4;
+/// (One that stands right behind the turner edges out by as much.)
+const PASS_EDGES_OUT: f32 = 0.7;
 const CROSSING_SETBACK: f32 = 3.0;
 /// [rail-crossing] Hardest a driver brakes to stop for a level crossing's
 /// lights; closer than that they go on over.
@@ -250,17 +252,29 @@ const SHORT_LINK: f32 = 60.0;
 const GLIDE_SECONDS: f32 = 3.0;
 const GLIDE_MIN: f32 = 8.0;
 const GLIDE_MAX: f32 = 45.0;
-/// Metres a second a stopped car mid-change still creeps across by.
+/// Metres a second a stopped car mid-change still creeps across by, while it is in the way of
+/// the lane it leaves.
 const GLIDE_CREEP: f32 = 0.8;
+/// [r47-small] A vehicle goes to the side as it rolls, by at most this much of what it goes on
+/// (it steers so far). Slid over on the spot, cars skated sideways in every standing queue.
+const STEERS_ASIDE: f32 = 0.4;
+/// [r47-small] One that stands drives over into the lane beside it only with this much room
+/// ahead there, meters.
+const ROOM_TO_STEER: f32 = 5.0;
 /// Hardest braking (m/s per s) a lane change may ask of the changer or of its
 /// new follower; a car stopped at the end of its lane accepts a little more.
 const LC_SAFE_BRAKE: f32 = 3.0;
 const LC_FORCED_BRAKE: f32 = 4.5;
 /// Acceleration gain (m/s per s) that makes an overtake worth it.
 const OVERTAKE_GAIN: f32 = 0.6;
+// TRIAL ONLY
+pub(crate) fn lat(bit: u32) -> bool {
+    static L: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *L.get_or_init(|| std::env::var("ND_LAT").ok().and_then(|v| v.parse().ok()).unwrap_or(7)) & bit != 0
+}
 /// Seconds after a lane change before the next discretionary one.
 const LC_COOLDOWN: f32 = 4.0;
-/// Sideways speed (m/s) of the drift into the new lane.
+/// Sideways speed (m/s) of the drift back to the middle of the lane, at most.
 const LC_LATERAL_SPEED: f32 = 0.9;
 /// [rage] A way round a full exit is taken only if it is at most this many
 /// metres, or this share of the drive left, longer (whichever is more):

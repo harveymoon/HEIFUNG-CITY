@@ -330,22 +330,23 @@ impl Traffic {
                 // Out onto the shoulder (the offset was checked against
                 // the kerb when the pass began).
                 let target = CAR_WIDTH + 0.25;
-                let rate = PASS_LATERAL_SPEED * (car.v / 3.0).clamp(0.5, 1.0) * dt;
+                let rate = car.steers_aside(PASS_EDGES_OUT, PASS_LATERAL_SPEED, dt);
                 car.lateral = (car.lateral + rate).min(target.max(car.lateral));
             } else if car.glide_from != 0.0 && (car.lateral - car.glide_at()).abs() < 0.05 {
                 // Eased out and back in along a half cosine (a car
-                // standing mid-change still creeps across).
-                car.glide_done += car.v.max(GLIDE_CREEP) * dt;
+                // standing mid-change still creeps out of the way).
+                let creeps = if car.lateral.abs() > car.clear_of_the_lane_it_left() || !lat(4) { GLIDE_CREEP } else { 0.0 };
+                car.glide_done += car.v.max(creeps) * dt;
                 car.lateral = car.glide_at();
                 if car.glide_done >= car.glide_len {
                     car.lateral = 0.0;
                     car.glide_from = 0.0;
                 }
-            } else if car.lateral != 0.0 {
+            } else if car.lateral != 0.0 && !std::mem::take(&mut car.drive.makes_way) {
                 // Settling back from a nudge (pulled aside for a siren,
                 // back from the shoulder): no glide under way.
                 car.glide_from = 0.0;
-                let rate = LC_LATERAL_SPEED * (car.v / 3.0).clamp(0.3, 1.0) * dt;
+                let rate = car.steers_aside(0.0, LC_LATERAL_SPEED, dt);
                 car.lateral -= car.lateral.signum() * car.lateral.abs().min(rate);
             }
         }

@@ -389,6 +389,18 @@ impl Car {
     }
 
     /// The sideways offset a glide under way puts the car at now.
+    /// [r47-small] How far (m) it goes to the side in `dt` seconds: as it steers and rolls, at
+    /// `most` meters a second; `least` for one that has to edge over even standing.
+    pub(super) fn steers_aside(&self, least: f32, most: f32, dt: f32) -> f32 {
+        (STEERS_ASIDE * self.v).clamp(least, most) * dt
+    }
+
+    /// [r47-small] This close (m) to the middle of its new lane, one that changes lanes leaves
+    /// room for a car in the lane it comes from.
+    pub(super) fn clear_of_the_lane_it_left(&self) -> f32 {
+        LANE_WIDTH - (super::hazard::body_width(self) + CAR_WIDTH) * 0.5 - 0.2
+    }
+
     pub(super) fn glide_at(&self) -> f32 {
         let u = (self.glide_done / self.glide_len.max(0.1)).min(1.0);
         self.glide_from * 0.5 * (1.0 + (std::f32::consts::PI * u).cos())

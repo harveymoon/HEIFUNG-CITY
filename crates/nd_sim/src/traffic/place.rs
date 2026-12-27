@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// [r47-small] The most a vehicle goes to the side for each meter on, as it changes lanes at a
+/// crawl (`GLIDE_MIN`).
+const MOST_ASLANT: f32 = 0.7;
+
 impl Traffic {
     /// Positions and headings after a substep: lane, lane-change drift,
     /// weave, long vehicles swinging wide, stunts. Records the pose for
@@ -59,26 +63,14 @@ impl Traffic {
                 }
             }
             car.pos = p + right * side;
-            let mut heading = d.y.atan2(d.x);
-            if car.glide_from != 0.0 && car.glide_len > 0.0 {
-                // Nose along the glide: the slope of the eased offset.
-                let u = (car.glide_done / car.glide_len).min(1.0);
-                let slope = -car.glide_from * 0.5 * std::f32::consts::PI / car.glide_len * (std::f32::consts::PI * u).sin();
-                heading += slope.atan();
-            } else if car.lateral.abs() > 0.05 && car.v > 0.5 {
-                // Nose turned toward the lane it is drifting into.
-                heading += (-car.lateral.signum() * LC_LATERAL_SPEED).atan2(car.v.max(2.0));
+            // [r47-small] It points the way it goes: along its lane, and across by as much as it
+            // has gone to the side on the way (whatever for). One that stands stays as it is.
+            let (on, across) = (car.v * dt, side - car.drive.side.replace(side).unwrap_or(side));
+            if on > 0.1 {
+                car.drive.slant = (across / on).clamp(-MOST_ASLANT, MOST_ASLANT).atan();
             }
-            if amp > 0.0 && car.v > 1.0 {
-                let t = car.age * 0.45 + car.drive.profile.phase * 37.0;
-                let dw = amp * 0.45 * (0.75 * 0.9 * (t * 0.9).cos() + 0.25 * 2.3 * (t * 2.3 + 1.7).cos());
-                heading += dw.atan2(car.v.max(2.0));
-            }
-            if car.drive.offlaw.slew != 0.0 && car.v > 0.5 {
-                heading += car.drive.offlaw.slew.atan2(car.v.max(2.0));
-            }
-            car.heading = heading;
-            car.drive.poses.push((car.pos, heading));
+            car.heading = d.y.atan2(d.x) + car.drive.slant;
+            car.drive.poses.push((car.pos, car.heading));
         }
     }
 }

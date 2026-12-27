@@ -153,6 +153,15 @@ impl Traffic {
         leader.is_none_or(|(_, gap)| gap >= least) && follower.is_none_or(|(f, gap)| gap >= least && self.cars[f].v.powi(2) <= 2.0 * LC_FORCED_BRAKE * gap)
     }
 
+    /// [r47-small] Can car `id` drive over into `target` from where it is? One that stands
+    /// needs a few meters to go on there: it can't slide over on the spot.
+    fn can_steer_over(&self, id: CarId, target: LaneId) -> bool {
+        let c = &self.cars[id];
+        let room = ROOM_TO_STEER - c.v * GLIDE_SECONDS;
+        let s = c.s.min(self.net.lanes[target as usize].length);
+        room <= 0.0 || self.neighbours_at(target, s, c.length(), id).0.is_none_or(|(l, gap)| gap + self.cars[l].v * GLIDE_SECONDS >= room)
+    }
+
     /// Move a car into the lane beside it, on its route's next step or on a
     /// new route that starts there.
     pub(super) fn change_lane(&mut self, id: CarId, target: LaneId, new_route: Option<Vec<LaneId>>) {
@@ -166,7 +175,9 @@ impl Traffic {
             None => c.idx += 1,
         }
         c.s = c.s.min(len);
-        c.lateral = (c.lateral + shift).clamp(-1.5 * LANE_WIDTH, 1.5 * LANE_WIDTH);
+        let was = c.lateral;
+        c.lateral = (was + shift).clamp(-1.5 * LANE_WIDTH, 1.5 * LANE_WIDTH);
+        c.drive.side = c.drive.side.map(|side| side + c.lateral - was);
         // A glide across, longer the faster the car goes.
         c.glide_from = c.lateral;
         c.glide_len = (GLIDE_SECONDS * c.v).clamp(GLIDE_MIN, GLIDE_MAX);
@@ -288,7 +299,7 @@ impl Traffic {
                 // curb (`pull_out`). (Beside a stream at full speed nobody ever leaves so much room
                 // that no one has to brake hard: they stood there for minutes.)
                 let commits = || forced && c.stuck_at(Rung::LetIn) && self.room_to_commit(self.neighbours_at(target, c.s.min(self.net.lanes[target as usize].length), c.length(), id), IDM_MIN_GAP * 0.5);
-                if self.change_ok(id, target, if forced { LC_FORCED_BRAKE.max(safe_brake) } else { safe_brake }).is_some() || commits() {
+                if (!lat(2) || self.can_steer_over(id, target)) && (self.change_ok(id, target, if forced { LC_FORCED_BRAKE.max(safe_brake) } else { safe_brake }).is_some() || commits()) {
                     self.change_lane(id, target, None);
                 } else if forced && c.stuck_at(Rung::Swap) {
                     self.swap_lanes(id, target);

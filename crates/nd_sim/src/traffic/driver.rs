@@ -239,6 +239,15 @@ pub struct DriveState {
     /// that has just merged or changed lanes is not yet "following".
     pub lane: Option<LaneId>,
     pub on_lane: f32,
+    /// [r47-small] How far (m) to the side of its lane it was after the last substep, and how
+    /// far (rad) it points off along the lane: a vehicle points the way it goes.
+    #[serde(skip)]
+    pub(super) side: Option<f32>,
+    #[serde(skip)]
+    pub(super) slant: f32,
+    /// [r47-small] It keeps to the side for a siren right now (`Traffic::sirens`).
+    #[serde(skip)]
+    pub(super) makes_way: bool,
     /// Poses at the end of every physics substep of the last tick, the
     /// tick's start first, for drawing the car along its real path. [r47-small]
     /// Before them the last `wake` ones of the way that led there: a body swings
