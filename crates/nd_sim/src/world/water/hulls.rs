@@ -137,6 +137,8 @@ const CLEAR_PUSH: f32 = 0.3;
 const CLEAR_EASE: f32 = 1.5;
 /// Rounds of pushing apart in one tick.
 const CLEAR_ROUNDS: usize = 24;
+/// [r47-small] How far around its own place a hull looks for free water, meters.
+const ASIDE: [f32; 13] = [1.5, 3.0, 4.5, 6.0, 8.0, 10.0, 13.0, 16.0, 20.0, 25.0, 31.0, 38.0, 46.0];
 
 /// The moments of a tick the keep-clear pass looks at (1.0: now; past it:
 /// where a vessel under way will be, so it starts giving way in time).
@@ -216,7 +218,7 @@ impl Body {
 }
 
 /// The ways to move hull `a` clear of `b` (each grown by `pad`): along each
-/// side of each rectangle, shortest first; empty when they are clear.
+/// side of each rectangle; empty when they are clear.
 fn ways_clear(a: &Hull, b: &Hull, pad: f32, more: f32) -> Vec<Vec2> {
     if !a.overlaps(b, pad) {
         return Vec::new();
@@ -233,8 +235,26 @@ fn ways_clear(a: &Hull, b: &Hull, pad: f32, more: f32) -> Vec<Vec2> {
         out.push(n * (reach - along));
         out.push(-n * (reach + along));
     }
-    out.sort_by(|x, y| x.length_squared().total_cmp(&y.length_squared()));
     out
+}
+
+/// [r47-small] The nearest place for hull `m` where it lies on water all along its run and
+/// touches no other hull: some way `ways` from where it lies, or anywhere around its own
+/// place. Nearest to its own line, and to where it lay last tick (so that it stays on the
+/// side it took). A hull looked only along its own sides and the other's, up to 3.5 times
+/// as far as it took, and passed on from one to the next it could end 90 m away.
+fn free_water(bodies: &[Body], m: usize, land: &crate::landscape::Landscape, ways: &[Vec2]) -> Option<Vec2> {
+    let me = &bodies[m];
+    let ahead = me.line[7].1;
+    let around = ASIDE.iter().flat_map(|r| (0..16).map(move |k| Vec2::from_angle(k as f32 * std::f32::consts::TAU / 16.0).rotate(ahead) * *r));
+    let cost = |off: Vec2| off.length() + off.distance(me.prev_off);
+    let mut places: Vec<(f32, Vec2)> = std::iter::once(Vec2::ZERO).chain(ways.iter().map(|w| me.off + *w)).chain(around).map(|off| (cost(off), off)).collect();
+    places.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut t = me.clone();
+    places.into_iter().map(|p| p.1).find(|&off| {
+        t.off = off;
+        t.afloat(land, off) && bodies.iter().enumerate().all(|(j, o)| j == m || t.touch(o, CLEAR_PAD).is_none())
+    })
 }
 
 impl World {
@@ -294,6 +314,13 @@ impl World {
             if !free {
                 bodies[i].off = was;
             }
+            // (Its own way leads in to its pier, and with it so far aside it would be
+            // carried ashore.)
+            if !bodies[i].afloat(land, bodies[i].off) {
+                if let Some(off) = free_water(&bodies, i, land, &[]) {
+                    bodies[i].off = off;
+                }
+            }
         }
         for round in 0..CLEAR_ROUNDS {
             let mut any = false;
@@ -315,34 +342,22 @@ impl World {
                     };
                     let second = if first == i { j } else { i };
                     // Where the one giving way goes: the nearest place
-                    // clear of every hull with water under it (further off
-                    // in a crowded dock), the other one if it has none;
-                    // failing that the nearest water, and the pass comes
-                    // back to whoever it then lies on; and late in the pass,
-                    // clear of the other hull comes before the water.
+                    // clear of every hull with water under it, the other
+                    // one if it has none; failing that the nearest water,
+                    // and the pass comes back to whoever it then lies on;
+                    // and late in the pass, clear of the other hull comes
+                    // before the water.
                     let place = |bodies: &[Body], m: usize, o: usize, need_wet: bool, need_free: bool| -> Option<Vec2> {
                         let k = bodies[m].touch(&bodies[o], CLEAR_PAD)?;
-                        let ways = ways_clear(&bodies[m].hull(k), &bodies[o].hull(k), CLEAR_PAD, CLEAR_PUSH);
-                        for more in [1.0, 2.0, 3.5] {
-                            for w in &ways {
-                                let off = bodies[m].off + *w * more;
-                                if need_wet && !bodies[m].afloat(land, off) {
-                                    continue;
-                                }
-                                if need_free {
-                                    let mut t = bodies[m].clone();
-                                    t.off = off;
-                                    if !bodies.iter().enumerate().all(|(j, x)| j == m || t.touch(x, CLEAR_PAD).is_none()) {
-                                        continue;
-                                    }
-                                }
-                                return Some(off);
-                            }
-                            if !need_free {
-                                break;
-                            }
+                        let mut ways = ways_clear(&bodies[m].hull(k), &bodies[o].hull(k), CLEAR_PAD, CLEAR_PUSH);
+                        if need_wet && need_free {
+                            return free_water(bodies, m, land, &ways);
                         }
-                        None
+                        ways.sort_by(|x, y| x.length_squared().total_cmp(&y.length_squared()));
+                        ways.into_iter().map(|w| bodies[m].off + w).find(|&off| {
+                            let t = Body { off, ..bodies[m].clone() };
+                            (!need_wet || t.afloat(land, off)) && (!need_free || bodies.iter().enumerate().all(|(j, x)| j == m || t.touch(x, CLEAR_PAD).is_none()))
+                        })
                     };
                     let late = round >= CLEAR_ROUNDS / 2;
                     let tries: [(usize, usize, bool, bool); 6] = [(first, second, true, true), (second, first, true, true), (first, second, true, false), (second, first, true, false), (first, second, false, true), (first, second, false, false)];

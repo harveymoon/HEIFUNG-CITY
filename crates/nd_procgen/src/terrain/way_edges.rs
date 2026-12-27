@@ -33,8 +33,7 @@ pub(super) fn way_edges(world: &World, palette: &Palette, probe: &TerrainProbe, 
     }
     let mut squares: std::collections::BTreeMap<(i32, i32), Vec<SegmentId>> = std::collections::BTreeMap::new();
     for (sid, s) in world.roads.alive_segments() {
-        // (One in a bench or a held cutting has the ground cut out beside it.)
-        if !s.is_street() && way_on_ground(world, s).is_some() && !probe.held(sid) {
+        if !s.is_street() && way_on_ground(world, s).is_some() && !probe.benched(sid) {
             let c = world.roads.node(s.a).pos / side;
             squares.entry((c.x.floor() as i32, c.y.floor() as i32)).or_default().push(sid);
         }
@@ -161,7 +160,7 @@ mod tests {
         let probe = TerrainProbe::new(&w);
         let (mut looks, mut from) = (Vec::new(), Vec::new());
         let mut deepest = [0.0f32; 2];
-        for (sid, s) in w.roads.alive_segments().filter(|(sid, s)| !s.is_street() && !probe.held(*sid)) {
+        for (sid, s) in w.roads.alive_segments().filter(|(sid, s)| !s.is_street() && !probe.benched(*sid)) {
             let Some(reach) = way_on_ground(&w, s) else { continue };
             let (a, b) = w.roads.segment_points(sid);
             let n = (a.distance(b) / 1.7).ceil() as usize;
