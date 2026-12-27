@@ -231,7 +231,8 @@ impl Fleet {
     pub fn boat_pose(&self, k: usize, frac: f32) -> (Vec2, Vec2) {
         let b = &self.boats[k];
         if b.phase.at_sea() && b.path.len() >= 2 {
-            let s = b.prev_s + (b.s - b.prev_s) * frac.clamp(0.0, 1.0);
+            // (Past 1: where it will be if it goes on as it does.)
+            let s = b.prev_s + (b.s - b.prev_s) * frac.max(0.0);
             b.pose_at(s)
         } else {
             let (p, yaw) = self.mooring(b.slot);

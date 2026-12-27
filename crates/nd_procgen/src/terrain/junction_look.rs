@@ -698,12 +698,13 @@ fn works_meshes(w: &World) -> Vec<(&'static str, crate::surface::Geometry)> {
         g
     };
     type Make<'a> = &'a (dyn Fn(&mut crate::surface::Geometry) + Sync);
-    let makes: [(&'static str, Make); 9] = [
+    let makes: [(&'static str, Make); 10] = [
         ("raised street", &|g| *g = of_streets(w, crate::street::street_decks)),
         ("raised footpath", &|g| *g = raised_paths(w)),
         ("cutting or tunnel", &|g| super::tunnel_works(w, &probe, g, gray, gray)),
         ("underpass", &|g| super::works::underpasses(w, &probe, g, gray, gray, gray)),
         ("bench verge", &|g| super::bench_verges(w, &probe, g, gray)),
+        ("way edge", &|g| super::way_edges::way_edges(w, &pal, &probe, f32::INFINITY).iter().for_each(|e| g.append(e))),
         ("retaining wall", &|g| g.append(&both(super::retaining_walls(w, &pal)))),
         ("lot floor", &|g| g.append(&both(crate::lot_ground::lot_ground(w, &pal)))),
         ("shore", &|g| crate::water_edge::water_edges_cells(w, &pal, &probe, f32::INFINITY).iter().for_each(|e| g.append(e))),

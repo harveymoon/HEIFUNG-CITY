@@ -158,23 +158,22 @@ struct Body {
     weight: u8,
     /// Lying still (moored, docked, hove to).
     pinned: bool,
+    /// Moves over to its new place a little at each moment, as it is drawn doing; else
+    /// it lies there from the start.
+    slides: bool,
     /// A ship easing in to or out of its berth: moored small craft make
     /// room for it, not it for them.
     berthing: bool,
-    /// Metres of water it keeps between its middle and the shore.
-    shore: f32,
     /// How far it runs this tick.
     run: f32,
 }
 
 impl Body {
     fn new(id: HullId, at: impl Fn(f32) -> (Vec2, Vec2), size: (f32, f32), clear: [Vec2; 2], weight: u8, berthing: bool) -> Body {
-        let (p0, p1) = (at(0.0).0, at(1.0));
-        let mut line = [p1; 10];
-        for (k, f) in CLEAR_AT.iter().enumerate() {
-            line[k] = if *f <= 1.0 { at(*f) } else { (p1.0 + (p1.0 - p0) * (*f - 1.0), p1.1) };
-        }
-        Body { id, line, len: size.0, beam: size.1, prev_off: clear[1], off: clear[1], weight, pinned: p0.distance_squared(p1.0) < 1e-4, berthing, shore: 0.0, run: p0.distance(p1.0) }
+        // (Past now it goes on along its own way: straight on, a ferry that turns into its
+        // pier would run into whatever lies behind it.)
+        let (p0, p1, line) = (at(0.0).0, at(1.0).0, CLEAR_AT.map(at));
+        Body { id, line, len: size.0, beam: size.1, prev_off: clear[1], off: clear[1], weight, pinned: p0.distance_squared(p1) < 1e-4, slides: false, berthing, run: p0.distance(p1) }
     }
 
     /// Where it lies now on its own line.
@@ -182,10 +181,9 @@ impl Body {
         self.line[7].0
     }
 
-    /// Its hull at moment `k` of `CLEAR_AT`: one lying still is where it
-    /// lies now, one under way slides from where it was drawn to there.
+    /// Its hull at moment `k` of `CLEAR_AT`.
     fn hull(&self, k: usize) -> Hull {
-        let off = if self.pinned { self.off } else { self.prev_off.lerp(self.off, CLEAR_AT[k].min(1.0)) };
+        let off = if self.slides { self.prev_off.lerp(self.off, CLEAR_AT[k].min(1.0)) } else { self.off };
         Hull { id: self.id, at: self.line[k].0 + off, dir: self.line[k].1, len: self.len, beam: self.beam, moving: !self.pinned, what: "" }
     }
 
@@ -201,6 +199,19 @@ impl Body {
             return None;
         }
         (0..CLEAR_AT.len()).find(|&k| self.hull(k).overlaps(&o.hull(k), pad))
+    }
+
+    /// Does it lie on water all along its run this tick when it lies `off` its line? Under
+    /// bow, middle and stern as much as its own line has there, up to its beam.
+    fn afloat(&self, land: &crate::landscape::Landscape, off: Vec2) -> bool {
+        let water = |p: Vec2| -land.water_distance(p);
+        self.line[if self.pinned { 7 } else { 0 }..8].iter().all(|&(at, dir)| {
+            land.is_water(at + off)
+                && [-0.45, 0.0, 0.45].iter().all(|e| {
+                    let own = at + dir * (self.len * e);
+                    water(own + off) >= water(own).clamp(0.0, self.beam * 0.5 + 1.0) - 0.05
+                })
+        })
     }
 }
 
@@ -230,7 +241,10 @@ impl World {
     /// [r25-flagsb] (PT30-14) Keep every hull clear of every other, moving
     /// or moored: where two would touch, the lighter one (or the one under
     /// way, round one lying still) lies off its own line by as much as it
-    /// takes, and eases back when the water is clear. Only where the hulls
+    /// takes, and eases back when the water is clear. ([r47-small] By no more: one
+    /// touched early in the tick was sent up to eight times as far, because it was
+    /// still on its way over then. In the island city ferries were 290 m off their
+    /// line, on the beach among the bathers.) Only where the hulls
     /// are drawn moves (`Ship::drawn`, `Boat::drawn`, `Fleet::boat_drawn`);
     /// their trips, times and loads are untouched, so nothing waits and
     /// nothing is late for it.
@@ -267,14 +281,6 @@ impl World {
             return;
         }
         let land = &self.landscape;
-        for b in &mut bodies {
-            // As much water under it as its own line has, up to its beam.
-            b.shore = (-land.water_distance(b.base())).clamp(0.0, b.beam * 0.5 + 1.0);
-        }
-        let wet = |b: &Body, off: Vec2| {
-            let p = b.base() + off;
-            land.is_water(p) && -land.water_distance(p) >= b.shore - 0.05
-        };
         // Ease back toward its own line where that keeps it clear.
         for i in 0..bodies.len() {
             let was = bodies[i].off;
@@ -316,14 +322,11 @@ impl World {
                     // clear of the other hull comes before the water.
                     let place = |bodies: &[Body], m: usize, o: usize, need_wet: bool, need_free: bool| -> Option<Vec2> {
                         let k = bodies[m].touch(&bodies[o], CLEAR_PAD)?;
-                        // (Under way it is only part of the way over to its
-                        // new place at that moment: so much the further.)
-                        let scale = if bodies[m].pinned { 1.0 } else { 1.0 / CLEAR_AT[k].min(1.0) };
                         let ways = ways_clear(&bodies[m].hull(k), &bodies[o].hull(k), CLEAR_PAD, CLEAR_PUSH);
                         for more in [1.0, 2.0, 3.5] {
                             for w in &ways {
-                                let off = bodies[m].off + *w * scale * more;
-                                if need_wet && !wet(&bodies[m], off) {
+                                let off = bodies[m].off + *w * more;
+                                if need_wet && !bodies[m].afloat(land, off) {
                                     continue;
                                 }
                                 if need_free {
@@ -368,28 +371,15 @@ impl World {
                 }
             }
         }
-        // One lying still slides over to its new place where that is clear
-        // all the way; else (home from a trip and turned to its berth, new
-        // at a quay on top of another) it is there at once.
+        // Each slides over to its new place where that is clear all the way;
+        // else (home from a trip and turned to its berth, new at a quay on top
+        // of another, touched as the tick begins) it is there at once.
         // (Twice: one that goes over at once may now be in the way of
         // another's slide.)
         for _ in 0..2 {
-            let drawn: Vec<Body> = bodies
-                .iter()
-                .map(|b| {
-                    let mut d = b.clone();
-                    if b.pinned && b.prev_off != b.off {
-                        d.pinned = false;
-                        d.run = (b.off - b.prev_off).length();
-                    }
-                    d
-                })
-                .collect();
+            let drawn: Vec<Body> = bodies.iter().map(|b| Body { slides: b.prev_off != b.off, ..b.clone() }).collect();
             for i in 0..bodies.len() {
-                if !bodies[i].pinned || bodies[i].prev_off == bodies[i].off {
-                    continue;
-                }
-                if drawn.iter().enumerate().any(|(j, o)| j != i && drawn[i].touch(o, 0.3).is_some()) {
+                if drawn[i].slides && drawn.iter().enumerate().any(|(j, o)| j != i && drawn[i].touch(o, 0.3).is_some()) {
                     bodies[i].prev_off = bodies[i].off;
                 }
             }

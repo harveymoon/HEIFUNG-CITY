@@ -832,6 +832,8 @@ impl RoadNetwork {
         // Crossings exactly at an existing node are skipped above (the
         // parametric test excludes the ends), so a way drawn through a
         // junction, or over a vertex of another way, joins it here.
+        /// How near a way's line runs to a point of another to run over it, m.
+        const ON_A_POINT: f32 = 0.05;
         let len = pa.distance(pb);
         if len > SNAP_RADIUS * 2.0 {
             // [r32-edit] Only nodes in the piece's box (grown by the snap
@@ -853,7 +855,10 @@ impl RoadNetwork {
                     continue;
                 }
                 let mut alive = n.segments.iter().copied().filter(|&s| self.segments[s.0 as usize].alive).peekable();
-                if alive.peek().is_none() || !alive.any(|s| Self::joins(self.segments[s.0 as usize].kind, kind)) {
+                // [r47-small] (A track over a street's own point, or the other way about,
+                // crosses it there as it would a step beside it: the crossing was missed.)
+                let on_it = q.distance(n.pos) < ON_A_POINT;
+                if alive.peek().is_none() || !on_it && !alive.any(|s| Self::joins(self.segments[s.0 as usize].kind, kind)) {
                     continue;
                 }
                 // Only a node this way could meet: not one on a highway (or

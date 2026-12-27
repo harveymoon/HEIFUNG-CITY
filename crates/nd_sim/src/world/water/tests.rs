@@ -423,6 +423,56 @@ fn two_ferries_each_nearer_the_others_berth_do_not_wait_for_good() {
     assert!(home.0 && home.1, "both tied up at home: {home:?}");
 }
 
+/// [r47-small] A ferry comes around a bend and another lies right in its way, out in the
+/// river and close to the bank: it gives way by as much as it takes and no more, on water
+/// from bow to stern, and is back on its line soon after. One that was touched early in a
+/// tick used to be sent up to eight times as far: in the island city 290 m, onto the beach
+/// among the bathers.
+#[test]
+fn a_ferry_gives_way_by_no_more_than_it_takes() {
+    let mut w = valley(8);
+    let (p, flow, n, _) = river_spot(&w);
+    let speed = w.config.metres_per_tick(ports::FERRY_SPEED);
+    let ship = |kind: ShipKind, path: Vec<Vec2>, s: f32, docked: bool| Ship { kind, berth_s: if docked { 0.0 } else { 1e6 }, path, s, prev_s: s, speed: if docked { 0.0 } else { speed }, dwell: if docked { 10_000 } else { 0 }, port: BuildingId::default(), to: None, cargo: Vec::new(), passengers: 0, docked, color: 0, remote: None, home: false, quay: None, boxes_in: 0, boxes_out: 0, cars: 0, riders: Vec::new(), home_quay: None, clear: Default::default() };
+    let bank = (1..400).find(|k| !w.landscape.is_water(p + n * *k as f32)).expect("a bank") as f32;
+    assert!(bank > 30.0, "a wide enough river: {bank} m from its middle to the bank");
+    let mut moved = 0;
+    for (across, beside) in [(0.0, 0.0), (0.0, 3.0), (bank - 14.0, 2.0)] {
+        for start in 0..8 {
+            let at = p + n * across;
+            let still = w.ports.ships.insert(ship(ShipKind::CarFerry, vec![at, at + flow * 50.0], 0.0, true));
+            // It turns right behind the other's stern: straight on it would pass clear of it.
+            let turn = at - flow * 34.0 + n * beside;
+            let on = w.ports.ships.insert(ship(ShipKind::Ferry, vec![turn - n * 40.0, turn, turn + flow * 700.0], start as f32 * speed / 8.0, false));
+            let mut most = 0.0f32;
+            for t in 0..18 {
+                w.step_ships();
+                w.keep_hulls_clear();
+                if let Some((a, b)) = w.hull_overlaps(8).first() {
+                    panic!("{across} m across, start {start}, tick {t}: a {} at {} and a {} at {} overlap", a.what, a.at, b.what, b.at);
+                }
+                let s = &w.ports.ships[on];
+                most = most.max(s.clear[1].length());
+                for f in 1..=8 {
+                    let (q, dir) = s.drawn(f as f32 / 8.0);
+                    let dry = [-0.45, 0.0, 0.45].iter().find(|e| !w.landscape.is_water(q + dir * (s.length() * **e)));
+                    assert!(dry.is_none(), "{across} m across, start {start}, tick {t}: over land at {q}, {:.1} off its line", s.clear[1]);
+                }
+            }
+            let s = &w.ports.ships[on];
+            assert!(s.s > 400.0, "it goes on its way: {:.0} m", s.s);
+            assert_eq!(s.clear[1], Vec2::ZERO, "{across} m across, start {start}: back on its line");
+            // (Half of both beams, and the room between two hulls.)
+            assert!(most < 20.0, "{across} m across, start {start}: {most:.1} m off its line");
+            moved += usize::from(most > 5.0);
+            for id in [still, on] {
+                w.ports.ships.remove(id);
+            }
+        }
+    }
+    assert!(moved >= 20, "it met the other one: {moved} times");
+}
+
 /// [r4-flags-sim] Ships keep to the right of their route, so two going
 /// opposite ways on the same water pass apart instead of through each other.
 #[test]

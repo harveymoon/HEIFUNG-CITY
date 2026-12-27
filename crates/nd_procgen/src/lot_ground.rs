@@ -129,6 +129,11 @@ impl<'a> TerrainProbe<'a> {
         Self { world, cell, half, reach, paved, max_reach, holds, cache, blocks, cut_ways: OnceLock::new(), uncut: OnceLock::new(), coast: OnceLock::new(), cut_lots: OnceLock::new(), on_mesh: OnceLock::new(), lot_index: OnceLock::new(), seams: OnceLock::new(), cut_shore: OnceLock::new() }
     }
 
+    /// Does way `sid` stand in a bench, a cutting or a fill held by walls?
+    pub(crate) fn held(&self, sid: nd_sim::SegmentId) -> bool {
+        self.holds.get(sid.0 as usize).is_some_and(|h| h.is_some())
+    }
+
     /// The ground cut out along the ways in benches, cuttings and fills.
     pub(crate) fn cut_ways(&self) -> &crate::holes::HoleSet {
         self.cut_ways.get_or_init(|| crate::holes::HoleSet::new(crate::holes::way_holes(self.world, &self.holds)))

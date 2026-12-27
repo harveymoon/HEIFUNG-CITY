@@ -1406,6 +1406,7 @@ fn waterworks_parts(world: &World, palette: &Palette, probe: &crate::lot_ground:
         part(&mut g);
         g
     });
+    out.extend(super::way_edges::way_edges(world, palette, probe, side));
     if !flat {
         // [r15-water] Quay walls and banks where the shore was cut out.
         out.extend(crate::water_edge::water_edges_cells(world, palette, probe, side));

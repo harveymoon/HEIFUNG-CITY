@@ -126,6 +126,24 @@ fn a_street_vertex_on_the_track_makes_a_level_crossing() {
     }
 }
 
+/// [r47-small] The other way about: a track laid right over a point of a street that
+/// is there already crosses it there. The street's curve has a point every few meters;
+/// a track over one of them ran through the street as if there were none, without a
+/// crossing, its rails on top of the lanes.
+#[test]
+fn a_track_laid_over_a_streets_own_point_makes_a_level_crossing() {
+    for off in [0.0f32, 0.0004, 0.03] {
+        let mut net = RoadNetwork::default();
+        net.add_polyline(&[Vec2::new(off, -100.0), Vec2::new(off, 0.0), Vec2::new(30.0, 100.0)], 1, 1);
+        net.add_polyline_kind(&[Vec2::new(-100.0, 0.0), Vec2::new(100.0, 0.0)], 0, 0, RoadKind::Rail);
+        let crossing = net.node_near(Vec2::new(off, 0.0), 0.1).expect("the street's point");
+        let kinds: Vec<RoadKind> = net.neighbors(crossing).map(|(_, s)| net.segment(s).kind).collect();
+        for kind in [RoadKind::Rail, RoadKind::Street] {
+            assert_eq!(kinds.iter().filter(|k| **k == kind).count(), 2, "{off} m beside it: {kind:?} goes on on both sides: {kinds:?}");
+        }
+    }
+}
+
 #[test]
 fn a_self_crossing_polyline_splits_itself_at_the_crossing() {
     let mut net = RoadNetwork::default();

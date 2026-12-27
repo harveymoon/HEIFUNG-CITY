@@ -128,6 +128,55 @@ pub fn railway_rails(g: &mut Geometry, pal: &Palette, pts: &[Vec2]) {
     }
 }
 
+/// [rail-ends] A stretch of railway whose ends are not cut square: `at(s, v)`
+/// is the place `s` meters along it and `v` to the right of its middle, and
+/// what lies `v` beside it runs from `from(v)` to `to(v)`: the bed `bed_w`
+/// wide, on it each of `tracks` (how far beside the middle) with its own
+/// ballast top and rails, and the ties that have room for their whole length.
+pub fn railway_slanted(g: &mut Geometry, pal: &Palette, at: &dyn Fn(f32, f32) -> Vec2, bed_w: f32, tracks: &[f32], from: &dyn Fn(f32) -> f32, to: &dyn Fn(f32) -> f32) {
+    // Ballast in columns at most a meter wide, each as long as it is there.
+    let mut ballast = |middle: f32, width: f32, y: f32, color: [f32; 4]| {
+        let n = width.ceil() as usize;
+        let ends = |k: usize| {
+            let v = middle + width * (k as f32 / n as f32 - 0.5);
+            (v, from(v), to(v).max(from(v)))
+        };
+        for ((v, v0, v1), (w, w0, w1)) in (0..n).map(|k| (ends(k), ends(k + 1))) {
+            let rows = ((v1 - v0).max(w1 - w0) / 4.0).ceil() as usize;
+            let row = |k: usize| k as f32 / rows as f32;
+            for (a, b) in (0..rows).map(|k| (row(k), row(k + 1))) {
+                let on = |s0: f32, s1: f32, share: f32| s0 + (s1 - s0) * share;
+                g.part(Dirt).ground_polygon(&[at(on(v0, v1, a), v), at(on(v0, v1, b), v), at(on(w0, w1, b), w), at(on(w0, w1, a), w)], y, color);
+            }
+        }
+    };
+    ballast(0.0, bed_w, 0.04, rgba(mul(pal.gravel, 0.85)));
+    for &track in tracks {
+        ballast(track, BALLAST_TOP, 0.1, rgba(pal.gravel));
+    }
+    for &track in tracks {
+        for v in [track - RAIL_OFFSET, track + RAIL_OFFSET] {
+            let (a, b) = (from(v), to(v));
+            if b - a > 0.05 {
+                let n = ((b - a) / 3.0).ceil();
+                let rail: Vec<Vec2> = (0..=n as usize).map(|k| at(a + (b - a) * k as f32 / n, v)).collect();
+                g.part(Metal).path_box(&rail, 0.0, RAIL_HEAD, 0.24, 0.38, rgba(mul(pal.steel, 0.75)));
+            }
+        }
+        // (Counted from the far end, where the ties of the track go on.)
+        let across = [-0.5f32, 0.0, 0.5].map(|k| track + SLEEPER.0 * k);
+        let (first, last) = (across.map(from).into_iter().fold(0.0, f32::max) + SLEEPER.1, across.map(to).into_iter().fold(f32::MAX, f32::min) - SLEEPER.1);
+        let mut s = to(track) - SLEEPER.2 * 0.5;
+        while s > first {
+            if s < last {
+                let (p, d) = (at(s, track), at(s, across[2]) - at(s, across[0]));
+                g.part(Wood).boxed(Vec3::new(p.x, 0.17, p.y), Vec3::new(SLEEPER.1, 0.14, SLEEPER.0), (-d.x).atan2(d.y), rgba(mul(pal.wood, 0.55)));
+            }
+            s -= SLEEPER.2;
+        }
+    }
+}
+
 /// [r41-rail] A double-track line: one ballast bed `bed_w` wide under two
 /// tracks `spacing` apart (center to center), each on its own ballast top.
 pub fn railway_double_track(g: &mut Geometry, pal: &Palette, pts: &[Vec2], bed_w: f32, spacing: f32) {
