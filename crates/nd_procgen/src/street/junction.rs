@@ -34,8 +34,13 @@ pub(crate) struct Mouth {
     /// Distance from the node where the arm's own carriageway begins.
     pub at: f32,
     /// Distance from the node where its lane markings begin: the stop line
-    /// beyond its crosswalk, the give-way line at a roundabout, or the mouth.
+    /// beyond its crosswalk, the give-way line at a roundabout, or the mouth
+    /// (farther out, where its lanes end before that).
     pub marks: f32,
+    /// [r47-cross] How far out its stop line lies where no crosswalk is before
+    /// it: just before the end of its lanes, where their drivers wait (on the
+    /// junction's own asphalt, where that reaches farther out than they do).
+    pub stop: f32,
     /// A roundabout's ring: its centre and radius. The arm follows the
     /// circle (`dir` is its tangent at the node).
     pub ring: Option<(Vec2, f32)>,
@@ -87,6 +92,27 @@ impl Mouth {
         let from = tip.and_then(|p| (0..edge.len() - 1).min_by(|&a, &b| far(&edge[a..], p).total_cmp(&far(&edge[b..], p)))).unwrap_or(0);
         edge[from + 1..edge.len() - 1].iter().copied().filter(|p| tip.is_none_or(|t| t.distance(*p) > 0.05)).collect()
     }
+}
+
+/// How far out along its arms a junction's own marks and poles are looked for, m.
+const ARM_MOST: f32 = 60.0;
+
+/// [r47-cross] The middle of arm `s` of junction `n` as it runs, over all of its pieces: beyond
+/// what people walk along as one street (`nd_sim::walk::arm_line`), and on a highway.
+pub(super) fn arm_way(roads: &RoadNetwork, n: NodeId, s: SegmentId) -> Vec<Vec2> {
+    let out = roads.pieces_from(n, s).take_while(|p| p.start < ARM_MOST);
+    std::iter::once(roads.node(n).pos).chain(out.map(|p| roads.node(p.far).pos)).collect()
+}
+
+/// [r47-cross] How far out along arm `s` of junction `n` the lanes that come in over it end: where
+/// their drivers wait. 0 with none. (A highway's end 30 m out, several pieces on, where a street
+/// comes in at a narrow angle; the stop line lay across the middle of the junction.)
+fn lanes_end(roads: &RoadNetwork, net: &LaneNetwork, n: NodeId, s: SegmentId) -> f32 {
+    let Some(lanes) = net.lanes_on(&s) else { return 0.0 };
+    let way = arm_way(roads, n, s);
+    let out = |p: Vec2| nd_sim::geom::project_on_poly(&way, p).map_or(0.0, |(s, _)| s);
+    let ends = lanes.iter().filter(|&&l| net.comes_to(l, n)).map(|&l| &net.lanes[l as usize]).map(|l| (out(l.start()), out(l.end())));
+    ends.filter(|(start, end)| end < start).map(|(_, end)| end).fold(0.0, f32::max)
 }
 
 /// [r45-crew] Where the street that leaves `n` as `s` bends nearer than `at`, from there out.
@@ -197,15 +223,16 @@ pub(crate) fn mouths(roads: &RoadNetwork, net: &LaneNetwork, n: NodeId) -> Vec<M
             // but never past most of the piece itself.
             let sep = arms.iter().filter(|o| o.0 != sid).map(|o| separation(hw, o.2, d.dot(o.1).clamp(-1.0, 1.0).acos())).fold(0.0f32, f32::max);
             let at = r.max(sep.min((len - 1.0).max(r)));
+            let lanes = if on_ring { 0.0 } else { lanes_end(roads, net, n, sid) };
             let marks = if on_ring && roads.ring_of_segment(sid).is_none() {
                 r + 0.9
             } else if has_crosswalk(roads, n, sid) && !on_ring {
                 nd_sim::walk::crosswalk_setback(roads, n, sid) + nd_sim::walk::CROSSWALK_HALF + 0.5
             } else {
-                at
+                lanes
             };
             let bends = if ring.is_some() { Vec::new() } else { bends_before(roads, n, sid, at) };
-            Mouth { seg: sid, dir: d, hw, at, marks: marks.max(at), ring, bends, want: r.max(sep) }
+            Mouth { seg: sid, dir: d, hw, at, marks: marks.max(at), stop: if lanes > 0.0 { lanes } else { at } + 0.5, ring, bends, want: r.max(sep) }
         })
         .collect()
 }
@@ -377,7 +404,7 @@ fn moved_off(way: &[Vec2], p: Vec2, off: f32) -> Option<Vec2> {
 pub(crate) fn place_pole(roads: &RoadNetwork, net: &LaneNetwork, n: NodeId, m: &[Mouth], seg: SegmentId, p: Vec2, clear: f32) -> Vec2 {
     let here = roads.node(n).pos;
     let way = |a: &Mouth| {
-        let line = nd_sim::walk::arm_line(roads, n, a.seg);
+        let line = arm_way(roads, n, a.seg);
         // (A ring's arm goes off on the circle's tangent.)
         (if line.len() > 1 { line } else { vec![here, here + a.dir * 60.0] }, a.hw + clear)
     };

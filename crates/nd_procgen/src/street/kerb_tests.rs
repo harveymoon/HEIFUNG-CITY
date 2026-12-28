@@ -1015,6 +1015,75 @@ fn a_sharp_corner_gets_its_curb_cuts() {
     }
 }
 
+/// [r47-cross] At a junction with lights a stop line lies across the lanes that come in, over
+/// all of them and nothing beside them, just before the place where they end. On a one-way
+/// street half of it lay on the sidewalk; on a highway laid in short pieces, whose lanes end
+/// far out where a street comes in at a narrow angle, it lay across the middle of the junction.
+#[test]
+fn a_stop_line_lies_across_the_lanes_that_end_there() {
+    let mut cases = Vec::new();
+    for (fwd, bwd) in [(1u8, 0u8), (2, 0), (1, 1), (2, 1), (2, 2), (3, 3)] {
+        for deg in [90.0f32, 55.0] {
+            let mut roads = RoadNetwork::default();
+            roads.add_polyline(&[Vec2::new(-150.0, 0.0), Vec2::new(150.0, 0.0)], 2, 2);
+            let d = Vec2::from_angle(deg.to_radians()) * 150.0;
+            roads.add_polyline(&[-d, d], fwd, bwd);
+            cases.push((format!("{fwd}+{bwd} lanes at {deg} degrees"), roads));
+        }
+    }
+    for deg in [90.0f32, 60.0, 35.0] {
+        let mut roads = RoadNetwork::default();
+        let bent = |k: i32| Vec2::new(k as f32 * 7.0, (k as f32 * 7.0).powi(2) * 0.002);
+        roads.add_polyline(&(-20..=20).map(bent).collect::<Vec<_>>(), 4, 4);
+        roads.add_polyline(&[Vec2::ZERO, Vec2::from_angle(deg.to_radians()) * 150.0], 2, 2);
+        for s in roads.segments.iter_mut().filter(|s| s.lanes_fwd == 4) {
+            s.tunnel = true;
+        }
+        cases.push((format!("a tunnel of 4+4 lanes, a street in at {deg} degrees"), roads));
+    }
+    let (mut lanes, mut wrong) = (0, Vec::new());
+    for (what, roads) in &cases {
+        let mut net = LaneNetwork::default();
+        net.rebuild(roads);
+        let g = draw(roads, &net, &[]);
+        // The stop lines, from end to end: strips 0.4 m wide.
+        let m = g.get(Paint);
+        let mut lines: Vec<(Vec2, Vec2, usize)> = Vec::new();
+        for q in m.indices.chunks_exact(6) {
+            let mut v = q.to_vec();
+            v.sort();
+            v.dedup();
+            let p: Vec<Vec2> = v.iter().map(|&i| m.positions[i as usize]).filter(|p| (p[1] - (MARK_Y + 0.002)).abs() < 3e-4).map(|p| Vec2::new(p[0], p[2])).collect();
+            let near: Vec<Vec2> = (0..p.len()).flat_map(|i| (0..i).map(move |k| (i, k))).filter(|&(i, k)| (p[i].distance(p[k]) - 0.4).abs() < 0.01).map(|(i, k)| (p[i] + p[k]) * 0.5).collect();
+            if let ([_, _, _, _], [a, b]) = (&p[..], &near[..]) {
+                lines.push((*a, *b, 0));
+            }
+        }
+        for lane in net.lanes.iter().filter(|l| !l.is_connector()) {
+            let Some(it) = net.node_intersection.get(lane.end_node.0 as usize).and_then(|&k| net.intersections.get(k)) else { continue };
+            if !it.signalized || it.approaches < 3 {
+                continue;
+            }
+            let from = lane.point_at((lane.length - 5.0).max(0.0)).0;
+            let mut hit = 0;
+            for l in lines.iter_mut().filter(|l| nd_sim::geom::segment_intersection_closed(from, lane.end(), l.0, l.1, 1e-3).is_some()) {
+                (hit, l.2) = (hit + 1, l.2 + 1);
+            }
+            lanes += 1;
+            if hit != 1 {
+                wrong.push(format!("{what}: {hit} stop lines before the end of the lane at {}", lane.end()));
+            }
+        }
+        for (a, b, over) in &lines {
+            if (a.distance(*b) - *over as f32 * LANE_WIDTH).abs() > 0.05 {
+                wrong.push(format!("{what}: a stop line {:.1} m long at {} lies before {over} lanes", a.distance(*b), (*a + *b) * 0.5));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} places:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(lanes > 80, "{lanes} lanes looked at");
+}
+
 /// [r47-cross] The crosswalk over a street that comes in on a curve is painted across the
 /// street as it runs, its curbs drop there, and no paint lies beside the asphalt. (It went
 /// straight on from the junction: in Washington one was painted 33 m out, beside the street.)
