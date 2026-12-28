@@ -38,7 +38,8 @@ pub(crate) struct Mouth {
     /// (farther out, where its lanes end before that).
     pub marks: f32,
     /// [r47-cross] How far out its stop line lies where no crosswalk is before
-    /// it: just before the end of its lanes, and never within the mouth.
+    /// it: just before the end of its lanes, where their drivers wait (on the
+    /// junction's own asphalt, where that reaches farther out than they do).
     pub stop: f32,
     /// A roundabout's ring: its centre and radius. The arm follows the
     /// circle (`dir` is its tangent at the node).
@@ -222,16 +223,16 @@ pub(crate) fn mouths(roads: &RoadNetwork, net: &LaneNetwork, n: NodeId) -> Vec<M
             // but never past most of the piece itself.
             let sep = arms.iter().filter(|o| o.0 != sid).map(|o| separation(hw, o.2, d.dot(o.1).clamp(-1.0, 1.0).acos())).fold(0.0f32, f32::max);
             let at = r.max(sep.min((len - 1.0).max(r)));
-            let ends = if on_ring { at } else { at.max(lanes_end(roads, net, n, sid)) };
+            let lanes = if on_ring { 0.0 } else { lanes_end(roads, net, n, sid) };
             let marks = if on_ring && roads.ring_of_segment(sid).is_none() {
                 r + 0.9
             } else if has_crosswalk(roads, n, sid) && !on_ring {
                 nd_sim::walk::crosswalk_setback(roads, n, sid) + nd_sim::walk::CROSSWALK_HALF + 0.5
             } else {
-                ends
+                lanes
             };
             let bends = if ring.is_some() { Vec::new() } else { bends_before(roads, n, sid, at) };
-            Mouth { seg: sid, dir: d, hw, at, marks: marks.max(at), stop: ends + 0.5, ring, bends, want: r.max(sep) }
+            Mouth { seg: sid, dir: d, hw, at, marks: marks.max(at), stop: if lanes > 0.0 { lanes } else { at } + 0.5, ring, bends, want: r.max(sep) }
         })
         .collect()
 }
