@@ -1,6 +1,6 @@
 {
  "about": "The plan by round, shown by tools/todo_viewer (http://127.0.0.1:4830). Kept up to date by the coordinator with every lane that starts, finishes or is joined. lit = how far a part is: 0 not started, 1 being built, 2 built and tested or reviewed, 3 repaired after the review, 4 joined with its round, 5 in the game. Harvey's own moves and notes go into todo_priority.json, never in here.",
- "updated": "2026-12-27T20:05-08:00",
+ "updated": "2026-12-27T20:47-08:00",
  "main": "47",
  "released": "Already in your game since Dec 27: vehicles that face the way they drive at every speed, tracks that run right up to the sidewalk, ferries that stay on the water, and closed embankments. Since Dec 26: people and cars that look right up close, crowds and bikes that keep their distance, better trees, housing estates, boats by district, and roads without sharp turns.",
  "todo": "",
@@ -156,11 +156,12 @@
      "id": "r47-lapse",
      "name": "Blurs at fast speed",
      "what": "In fast-forward, people and cars become motion blurs, calculated like a real camera exposure. On pause everything is sharp and in full detail.",
-     "lit": 0,
+     "lit": 1,
      "branch": "r47-lapse",
      "asked": "it might render faster if we moved people/cars into motion blurs at fast speed",
      "on": "Dec 27",
-     "state": "Waiting."
+     "state": "Started tonight. First comes one avenue at two speeds, by day and by night, next to today's picture.",
+     "busy": true
     },
     {
      "id": "r47-motion",
