@@ -1,6 +1,6 @@
 {
  "about": "The plan by round, shown by tools/todo_viewer (http://127.0.0.1:4830). Kept up to date by the coordinator with every lane that starts, finishes or is joined. lit = how far a part is: 0 not started, 1 being built, 2 built and tested or reviewed, 3 repaired after the review, 4 joined with its round, 5 in the game. Harvey's own moves and notes go into todo_priority.json, never in here.",
- "updated": "2026-12-27T20:47-08:00",
+ "updated": "2026-12-28T04:58-08:00",
  "main": "47",
  "released": "Already in your game since Dec 27: vehicles that face the way they drive at every speed, tracks that run right up to the sidewalk, ferries that stay on the water, and closed embankments. Since Dec 26: people and cars that look right up close, crowds and bikes that keep their distance, better trees, housing estates, boats by district, and roads without sharp turns.",
  "todo": "",
@@ -62,7 +62,7 @@
    "id": "47",
    "name": "Round 47",
    "goal": "Real time and real numbers",
-   "when": "In work now",
+   "when": "Paused on your word since Dec 28, 7:34 AM Eastern",
    "parts": [
     {
      "id": "r47-clock",
@@ -96,23 +96,21 @@
      "id": "r47-ways",
      "name": "How people get around",
      "what": "People choose between walking, biking, driving and transit like real people do. Adds bike lanes as a road option and buses worth taking.",
-     "lit": 1,
-     "busy": true,
+     "lit": 2,
      "branch": "r47-ways",
      "asked": "Let's review how to make our movement through the city as realistic as possible",
      "on": "Dec 25",
-     "state": "The code is finished, its last tests are running. Then the review."
+     "state": "Finished and tested, paused in the middle of its review on December 28. In four test cities 3 of 100 trips are by bike now, 35 to 52 before; most short ways are walked. The review found a few things to look at: some very short drives, bikes left behind in the rain, and bike lanes that changed nothing in one city."
     },
     {
      "id": "r47-traffic",
      "name": "Traffic as part of the game",
      "what": "A jam your streets cause stays, and the game tells you why it's there. Jams that are only a fault get repaired.",
      "lit": 1,
-     "busy": true,
      "branch": "r47-traffic",
      "asked": "traffic mitigation is one of the fun parts of city games so your goal should not be to remove traffic entirely",
      "on": "Dec 25",
-     "state": "Being built."
+     "state": "Paused on December 28, everything is saved. A jam that comes from your streets stays, and the game tells you why it is there. Three days in each of five test cities left two suspicious jams. Next: one roundabout that lets too few cars in, then pictures."
     },
     {
      "id": "r47-people",
@@ -122,8 +120,7 @@
      "branch": "r47-people",
      "asked": "how many people occupy a skyscraper in real life vs our game? make it realistic please",
      "on": "Dec 25",
-     "state": "Being built. A test town rebuilt nearly every young house; a new rule stops that, and why people there are less happy is being looked at.",
-     "busy": true
+     "state": "Paused on December 28, everything is saved. Homes and offices now have the floor space one sees from outside, and an office tower fills up over years. Next: run its tests again and measure the five test cities once more."
     },
     {
      "id": "r47-commute",
@@ -133,8 +130,7 @@
      "branch": "r47-commute",
      "asked": "also people can commute from out of town to work, right?",
      "on": "Dec 25",
-     "state": "Being built: people come by car, train, ferry and coach. Its tests are being repaired.",
-     "busy": true
+     "state": "Paused on December 28, everything is saved. All of it is written: people come in to work by car, train, ferry and coach, the same ones every day. Next: the full test run."
     },
     {
      "id": "r47-cross",
@@ -160,8 +156,7 @@
      "branch": "r47-lapse",
      "asked": "it might render faster if we moved people/cars into motion blurs at fast speed",
      "on": "Dec 27",
-     "state": "Started tonight. First comes one avenue at two speeds, by day and by night, next to today's picture.",
-     "busy": true
+     "state": "Paused on December 28, everything is saved. In fast-forward cars, people, trains, boats and planes are streaks and light trails, and a pause shows them sharp; the first pictures went to you that morning. Next: a visible seam in the wake of ships, more speed at the middle speeds, and the comparison pictures."
     },
     {
      "id": "r47-motion",
@@ -185,7 +180,7 @@
    "id": "48",
    "name": "Round 48",
    "goal": "Wild nature, a mechanics check and hillside houses",
-   "when": "The two nature parts have started, the rest comes after round 47. Then development pauses and we review",
+   "when": "Paused on your word since Dec 28. The two nature parts had started, the rest comes after round 47, then we review",
    "parts": [
     {
      "id": "i-wild",
@@ -194,9 +189,8 @@
      "lit": 1,
      "asked": "lets talk about a lane specificly on getting this looking good",
      "on": "Dec 27",
-     "busy": true,
      "branch": "r48-wild",
-     "state": "Being built. The first stage is done: granite hills, boulders and a plain with Joshua trees, the picture of before and after went to you on December 27. Next: rubble, cracks and shrubs that hold up close, then the other regions."
+     "state": "Paused on December 28, everything is saved. Granite hills, boulders, desert plants and a small town among them are there. The newest changes make the picture faster and are not tested yet. Next: test them, then the second picture for you."
     },
     {
      "id": "i-water",
@@ -205,9 +199,8 @@
      "lit": 1,
      "asked": "i want to build a city on it and feel like its on a waterfall",
      "on": "Dec 27",
-     "busy": true,
      "branch": "r48-falls",
-     "state": "Being built. The falls run without a gap, with mist and foam, and a first street and promenade along the rim; the picture of before and after went to you on December 27. Next: rocks at the foot that look broken, foam that drifts away downstream, a level promenade, bridges and boats."
+     "state": "Paused on December 28, everything is saved. The falls, the gorge, the rapids and the mist are there. Next: make the Niagara map once more, because the flat park beside the falls came out about 15 meters too high, finish the small brooks, then build the city on the rim."
     },
     {
      "id": "r48-bench",
