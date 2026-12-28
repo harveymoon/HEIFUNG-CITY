@@ -146,6 +146,15 @@
      "state": "In your game since December 27, 8:52 PM Eastern, ahead of the rest of round 47. All 3,966 tests passed, and four cities ran at the fastest speed without an error."
     },
     {
+     "id": "r47-curbs",
+     "name": "Curbs around curved corners",
+     "what": "At corners of curved streets the curb follows the street around its bend. It used to cut straight across, so bare ground showed beside the road or the sidewalk stood in a lane.",
+     "lit": 2,
+     "branch": "r47-cross",
+     "busy": true,
+     "state": "Built. At 1,500 random curved junctions 7 square meters of bare ground are left of 1,448. The last tests are running, then it joins the round."
+    },
+    {
      "id": "r47-lapse",
      "name": "Blurs at fast speed",
      "what": "In fast-forward, people and cars become motion blurs, calculated like a real camera exposure. On pause everything is sharp and in full detail.",
