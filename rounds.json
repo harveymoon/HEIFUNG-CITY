@@ -1,6 +1,6 @@
 {
  "about": "The plan by round, shown by tools/todo_viewer (http://127.0.0.1:4830). Kept up to date by the coordinator with every lane that starts, finishes or is joined. lit = how far a part is: 0 not started, 1 being built, 2 built and tested or reviewed, 3 repaired after the review, 4 joined with its round, 5 in the game. Harvey's own moves and notes go into todo_priority.json, never in here.",
- "updated": "2026-12-27T17:52-08:00",
+ "updated": "2026-12-27T17:54-08:00",
  "main": "47",
  "released": "Already in your game since Dec 27: vehicles that face the way they drive at every speed, tracks that run right up to the sidewalk, ferries that stay on the water, and closed embankments. Since Dec 26: people and cars that look right up close, crowds and bikes that keep their distance, better trees, housing estates, boats by district, and roads without sharp turns.",
  "todo": "",
@@ -188,7 +188,7 @@
      "on": "Dec 27",
      "busy": true,
      "branch": "r48-wild",
-     "state": "Being built. Granite domes, slopes of boulders and dry washes look like the real place from the air. Next: shrubs and Joshua trees of all ages, and rocks that hold up close. A picture of before and after follows."
+     "state": "Being built. The first stage is done: granite hills, boulders and a plain with Joshua trees, the picture of before and after went to you on December 27. Next: rubble, cracks and shrubs that hold up close, then the other regions."
     },
     {
      "id": "i-water",
@@ -199,7 +199,7 @@
      "on": "Dec 27",
      "busy": true,
      "branch": "r48-falls",
-     "state": "Being built. The water falls around the whole horseshoe, with a green edge at the crest, mist, and layered cliffs. Next: foam and rocks at the foot, rapids above, building along the rim. A picture of before and after follows."
+     "state": "Being built. The falls run, with cliffs, mist and rapids, and a first street and promenade along the rim. Next: foam and rocks at the foot, a level promenade, bridges and boats. A picture of before and after follows."
     },
     {
      "id": "r48-bench",
