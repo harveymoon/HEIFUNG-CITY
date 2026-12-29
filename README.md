@@ -167,9 +167,11 @@ More on the [project page](https://harveymoon.github.io/HEIFUNG-CITY/), all take
 
 ## Build and run
 
-Requirements: Windows 10 or 11, a GPU with Vulkan or DirectX 12, and stable Rust from
-[rustup.rs](https://rustup.rs) (MSVC toolchain). The first build compiles Bevy and takes several
-minutes.
+Requirements: Windows 10 or 11, a GPU with Vulkan or DirectX 12, stable Rust from
+[rustup.rs](https://rustup.rs) (MSVC toolchain), and [Git LFS](https://git-lfs.com) (part of Git for
+Windows): the people and the textures are stored with it, and the build stops without them. If you
+cloned without it, run `git lfs install` and `git lfs pull` in the folder. The first build compiles
+Bevy and takes several minutes.
 
 ```
 git clone https://github.com/harveymoon/HEIFUNG-CITY
